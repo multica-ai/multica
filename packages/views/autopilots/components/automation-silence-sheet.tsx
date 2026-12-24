@@ -22,6 +22,7 @@ import { useWorkspaceId } from "@multica/core/hooks";
 import { useCurrentWorkspace } from "@multica/core/paths";
 import { memberListOptions } from "@multica/core/workspace/queries";
 import type { CheckinQuietHours } from "@multica/core/types";
+import { useSaveOnLeave } from "../../common/use-save-on-leave";
 import { browserTimezone, timezoneOptions } from "../../common/timezone-select";
 import { useT } from "../../i18n";
 import { TimezonePicker } from "./pickers/timezone-picker";
@@ -67,6 +68,7 @@ export function QuietHoursOverrideControl({
   const [draft, setDraft] = useState<Pick<CheckinQuietHours, "start" | "end">>();
   const { start, end } = draft ?? baseWindow;
   const equal = start === end;
+  useSaveOnLeave(() => commit(baseWindow));
 
   function commit(nextBase: CheckinQuietHours) {
     if (!draft || equal || disabled) return;
@@ -234,6 +236,7 @@ export function WorkspaceQuietHoursPopover() {
   const equal = start === end;
   const busy = updateSettings.isPending || !workspace || !isAdmin;
   const quietSummary = formatQuietHoursWindow(settings.quietHours);
+  useSaveOnLeave(() => commitQuiet());
 
   if (!isAdmin) {
     if (!quietSummary) return null;

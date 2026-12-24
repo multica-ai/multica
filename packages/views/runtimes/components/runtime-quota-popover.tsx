@@ -326,10 +326,12 @@ function PopoverRuntimeCard({
 export function RuntimeQuotaStatus({
   wsId,
   tooltipDelay,
+  pendingSlot,
   variant = "rail",
 }: {
   wsId: string;
   tooltipDelay?: number;
+  pendingSlot?: React.ReactNode;
   /**
    * - `rail`: monochrome icon button in the legacy AppRail.
    * - `v1-inline`: quiet monochrome icon button beside Settings in V1Sidebar.
@@ -342,17 +344,17 @@ export function RuntimeQuotaStatus({
   const { push } = useNavigation();
   // Gate runtime queries on resolved non-guest membership so guests never fire
   // a 403 request while workspace members load.
-  const { userId, role } = useCurrentMember(wsId);
+  const { userId, role, isLoading: roleLoading } = useCurrentMember(wsId);
   const canReadRuntimes = role !== null && role !== "guest";
   const now = useMinuteTick();
   const [open, setOpen] = useState(false);
   const [selectedTab, setSelectedTab] = useState<QuotaTab | null>(null);
 
-  const { data: runtimes = [] } = useQuery({
+  const { data: runtimes = [], isLoading: runtimesLoading } = useQuery({
     ...runtimeListOptions(wsId),
     enabled: canReadRuntimes,
   });
-  const { data: rateLimitsResp } = useQuery({
+  const { data: rateLimitsResp, isLoading: limitsLoading } = useQuery({
     ...workspaceRuntimeRateLimitsOptions(wsId),
     enabled: canReadRuntimes,
   });
@@ -370,6 +372,7 @@ export function RuntimeQuotaStatus({
 
   const othersCount = partitioned.myOffline.length + partitioned.shared.length;
   const totalCount = partitioned.myOnline.length + othersCount;
+  if (roleLoading || runtimesLoading || limitsLoading) return pendingSlot ?? null;
   if (totalCount === 0) return null;
 
   const showTabs = partitioned.myOnline.length > 0 && othersCount > 0;

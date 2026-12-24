@@ -233,7 +233,7 @@ describe("redactSecrets", () => {
       "GITHUB TOKEN", "GITLAB TOKEN", "GOOGLE API KEY", "JWT", "PRIVATE KEY", "SLACK TOKEN", "STRIPE KEY",
       "URL CREDENTIALS",
     ];
-    for (const marker of ["[REDACTED]", "[REDACTED_MULTICA_TOKEN]", "[REDACTED_HUGGING_FACE_TOKEN]", "[REDACTED_NPM_TOKEN]", ...labels.map((l) => `[REDACTED ${l}]`)]) {
+    for (const marker of ["[REDACTED]", "[REDACTED_MULTICA_TOKEN]", "[REDACTED_HUGGING_FACE_TOKEN]", "[REDACTED_NPM_TOKEN]", "[REDACTED_XAI_API_KEY]", ...labels.map((l) => `[REDACTED ${l}]`)]) {
       expect(redactSecrets(`API_KEY=${marker}`)).toBe(`API_KEY=${marker}`);
     }
   });
@@ -311,5 +311,87 @@ describe("redactSecrets", () => {
     ]) {
       expect(redactSecrets(s)).toBe(s);
     }
+  });
+
+  describe("xAI API keys", () => {
+    const key = "xai-" + "aB3_dE6f".repeat(10);
+
+    it("redacts a key wherever it appears", () => {
+      for (const [input, want] of [
+        [`key is ${key} ok`, "key is [REDACTED_XAI_API_KEY] ok"],
+        [`{"XAI_API_KEY":"${key}"}`, '{"XAI_API_KEY":"[REDACTED_XAI_API_KEY]"}'],
+        [`https://example.com/v1?key=${key}&a=1`, "https://example.com/v1?key=[REDACTED_XAI_API_KEY]&a=1"],
+        [`XAI_API_KEY=${key}`, "XAI_API_KEY=[REDACTED_XAI_API_KEY]"],
+        [`Authorization: Bearer ${key}`, "Authorization: Bearer [REDACTED]"],
+        [String.raw`{"t":"line1\n${key}\t${key}"}`, String.raw`{"t":"line1\n[REDACTED_XAI_API_KEY]\t[REDACTED_XAI_API_KEY]"}`],
+      ] as const) {
+        expect(redactSecrets(input)).toBe(want);
+        expect(redactSecrets(want)).toBe(want);
+      }
+    });
+
+    it("masks the whole surrounding password or assigned value", () => {
+      expect(redactSecrets(`redis://app:pre-${key}-tail@cache.example.com:6379`)).toBe(
+        "[REDACTED CONNECTION STRING]@cache.example.com:6379",
+      );
+      expect(redactSecrets(`DB_PASSWORD=pre-${key}-tail`)).toBe("DB_PASSWORD=[REDACTED CREDENTIAL]");
+    });
+
+    it("leaves xai- strings without the key shape alone", () => {
+      for (const s of [
+        key.slice(0, -1),
+        key + "0",
+        key + "_",
+        "X" + key,
+        "_" + key,
+        key.slice(0, 40) + "-" + key.slice(41),
+        "xai-grok-runtime",
+      ]) {
+        expect(redactSecrets(s)).toBe(s);
+      }
+    });
+  });
+  describe("DigitalOcean tokens", () => {
+    const hex64 = "0123456789abcdef".repeat(4);
+    const tokens = ["dop_v1_", "doo_v1_", "dor_v1_"].map((prefix) => prefix + hex64);
+
+    it("redacts personal access, OAuth access and OAuth refresh tokens wherever they appear", () => {
+      for (const tok of tokens) {
+        for (const [input, want] of [
+          [`token ${tok} leaked`, "token [REDACTED_DIGITALOCEAN_TOKEN] leaked"],
+          [`{"DIGITALOCEAN_ACCESS_TOKEN":"${tok}"}`, '{"DIGITALOCEAN_ACCESS_TOKEN":"[REDACTED_DIGITALOCEAN_TOKEN]"}'],
+          [`DIGITALOCEAN_TOKEN=${tok}`, "DIGITALOCEAN_TOKEN=[REDACTED_DIGITALOCEAN_TOKEN]"],
+          [`Authorization: Bearer ${tok}`, "Authorization: Bearer [REDACTED]"],
+          [String.raw`{"t":"line1\n${tok}\t${tok}"}`, String.raw`{"t":"line1\n[REDACTED_DIGITALOCEAN_TOKEN]\t[REDACTED_DIGITALOCEAN_TOKEN]"}`],
+        ] as const) {
+          expect(redactSecrets(input)).toBe(want);
+          expect(redactSecrets(want)).toBe(want);
+        }
+      }
+    });
+
+    it("masks the whole surrounding password or assigned value", () => {
+      const tok = tokens[0];
+      expect(redactSecrets(`redis://app:pre-${tok}-tail@cache.example.com:6379`)).toBe(
+        "[REDACTED CONNECTION STRING]@cache.example.com:6379",
+      );
+      expect(redactSecrets(`DB_PASSWORD=pre-${tok}-tail`)).toBe("DB_PASSWORD=[REDACTED CREDENTIAL]");
+    });
+
+    it("leaves do*_v1_ strings without the token shape alone", () => {
+      const tok = "dop_v1_" + hex64;
+      for (const s of [
+        tok.slice(0, -1),
+        tok + "0",
+        "dop_v1_" + hex64.toUpperCase(),
+        "dox_v1_" + hex64,
+        "dop_v2_" + hex64,
+        "X" + tok,
+        "_" + tok,
+        "dop_v1_short",
+      ]) {
+        expect(redactSecrets(s)).toBe(s);
+      }
+    });
   });
 });

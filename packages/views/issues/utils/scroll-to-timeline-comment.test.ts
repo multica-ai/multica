@@ -16,6 +16,24 @@ function anchor(container: HTMLElement, top: number) {
 describe("scrollToTimelineComment", () => {
   afterEach(() => { document.body.innerHTML = ""; });
 
+  it.each([
+    [undefined, "center", "center"],
+    [undefined, "start", "start"],
+    [135, "center", "start"],
+  ] as const)("uses the intended alignment on the first range request (offset %s, align %s)", async (offset, align, expected) => {
+    const container = document.createElement("div");
+    const virtualizer = { scrollIntoView: vi.fn(), scrollToIndex: vi.fn() };
+    const stop = scrollToTimelineComment({
+      container, virtualizer: virtualizer as never, index: 42, commentId: "target", offset, align,
+    });
+    expect(virtualizer.scrollIntoView).not.toHaveBeenCalled();
+    await frame();
+    stop();
+    expect(virtualizer.scrollIntoView).toHaveBeenCalledWith(
+      expect.objectContaining({ index: 42, align: expected }),
+    );
+  });
+
   it("applies the saved reading offset on the first frame containing the target", async () => {
     const container = document.createElement("div");
     document.body.append(container);

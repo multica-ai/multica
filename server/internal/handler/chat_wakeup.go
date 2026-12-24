@@ -18,36 +18,36 @@ import (
 
 // ChatWakeupResponse is one chat wakeup as clients and the CLI see it.
 type ChatWakeupResponse struct {
-	ID               string          `json:"id"`
-	ChatSessionID    string          `json:"chat_session_id"`
-	ChatSessionTitle string          `json:"chat_session_title,omitempty"`
-	ProjectID        *string         `json:"project_id,omitempty"`
-	ProjectTitle     string          `json:"project_title,omitempty"`
-	IsProjectMain    bool            `json:"is_project_main,omitempty"`
-	AgentID          string          `json:"agent_id"`
-	Title            string          `json:"title"`
-	Instruction      string          `json:"instruction"`
+	ID               string                      `json:"id"`
+	ChatSessionID    string                      `json:"chat_session_id"`
+	ChatSessionTitle string                      `json:"chat_session_title,omitempty"`
+	ProjectID        *string                     `json:"project_id,omitempty"`
+	ProjectTitle     string                      `json:"project_title,omitempty"`
+	IsProjectMain    bool                        `json:"is_project_main,omitempty"`
+	AgentID          string                      `json:"agent_id"`
+	Title            string                      `json:"title"`
+	Instruction      string                      `json:"instruction"`
 	Kind             string                      `json:"kind"`
 	Condition        json.RawMessage             `json:"condition,omitempty"`
 	Progress         *service.ChatWakeupProgress `json:"progress,omitempty"`
 	IntervalSeconds  *int64                      `json:"interval_seconds"`
-	FireAt           *string         `json:"fire_at"`
-	NextEvalAt       string          `json:"next_eval_at"`
-	ExpiresAt        string          `json:"expires_at"`
-	Status           string          `json:"status"`
-	EndReason        *string         `json:"end_reason"`
-	EndedAt          *string         `json:"ended_at"`
-	CheckCount       int32           `json:"check_count"`
-	LastCheckNote    *string         `json:"last_check_note"`
-	LastCheckedAt    *string         `json:"last_checked_at"`
-	LastTaskID       *string         `json:"last_task_id"`
-	LastTaskStatus   string          `json:"last_task_status,omitempty"`
-	LastFiredAt      *string         `json:"last_fired_at"`
-	LastError        *string         `json:"last_error"`
-	SourceMessageID  *string         `json:"source_message_id"`
-	SourceTaskID     *string         `json:"source_task_id"`
-	CreatedAt        string          `json:"created_at"`
-	UpdatedAt        string          `json:"updated_at"`
+	FireAt           *string                     `json:"fire_at"`
+	NextEvalAt       string                      `json:"next_eval_at"`
+	ExpiresAt        string                      `json:"expires_at"`
+	Status           string                      `json:"status"`
+	EndReason        *string                     `json:"end_reason"`
+	EndedAt          *string                     `json:"ended_at"`
+	CheckCount       int32                       `json:"check_count"`
+	LastCheckNote    *string                     `json:"last_check_note"`
+	LastCheckedAt    *string                     `json:"last_checked_at"`
+	LastTaskID       *string                     `json:"last_task_id"`
+	LastTaskStatus   string                      `json:"last_task_status,omitempty"`
+	LastFiredAt      *string                     `json:"last_fired_at"`
+	LastError        *string                     `json:"last_error"`
+	SourceMessageID  *string                     `json:"source_message_id"`
+	SourceTaskID     *string                     `json:"source_task_id"`
+	CreatedAt        string                      `json:"created_at"`
+	UpdatedAt        string                      `json:"updated_at"`
 }
 
 func chatWakeupToResponse(w db.ChatWakeup) ChatWakeupResponse {
@@ -125,7 +125,7 @@ func (h *Handler) chatTurnTask(w http.ResponseWriter, r *http.Request) (db.Agent
 		return db.AgentTaskQueue{}, false
 	}
 	session, err := h.Queries.GetChatSession(r.Context(), task.ChatSessionID)
-	if err != nil {
+	if err != nil || session.IsProjectChannel {
 		writeError(w, http.StatusNotFound, "chat session not found")
 		return db.AgentTaskQueue{}, false
 	}

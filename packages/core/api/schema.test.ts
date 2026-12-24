@@ -1138,6 +1138,16 @@ describe("ApiClient schema fallback", () => {
       expect(config.daemon_app_url).toBeUndefined();
       expect(config.feature_flags?.composio_mcp_apps).toBe(true);
     });
+
+    it.each([
+      ["an older server that does not say", {}, false],
+      ["a server that says something else", { passkey_sign_in_available: "yes" }, false],
+      ["a server that has it on", { passkey_sign_in_available: true }, true],
+    ])("offers passkey sign-in only when the server says so: %s", async (_name, body, want) => {
+      stubFetchJson({ cdn_domain: "", ...body });
+      const config = await new ApiClient("https://api.example.test").getConfig();
+      expect(config.passkey_sign_in_available).toBe(want);
+    });
   });
 
   describe("listComments", () => {
@@ -1820,6 +1830,37 @@ describe("workspace subscription contract", () => {
     expect(malformed).not.toBeNull();
     expect(malformed?.availableActions.purchaseAutopilotRuns).toBe(false);
     expect(malformed?.autopilotAddon).toBeNull();
+  });
+
+  it("reads the trial's autopilot run limit, or none from an older or malformed summary", async () => {
+    const client = new ApiClient("https://api.example.test");
+    const base = {
+      entitlement, billing_interval: null, human_members: 2, seat_capacity: null,
+      cancel_at_period_end: false, grace_until: null, has_stripe_customer: false,
+      available_actions: { checkout: true, portal: false, purchase_seats: false, start_trial: true },
+    };
+    for (const [sent, expected] of [[40, 40], [undefined, null], ["many", null], [-1, null]]) {
+      stubFetchJson({ ...base, autopilot_trial_runs: sent });
+      const summary = await client.getWorkspaceSubscriptionSummary();
+      expect(summary).not.toBeNull();
+      expect(summary?.autopilotTrialRuns ?? null).toBe(expected);
+    }
+  });
+
+  it("reads when the counted autopilot usage began, or nothing from an older or malformed summary", async () => {
+    const client = new ApiClient("https://api.example.test");
+    const base = {
+      entitlement, billing_interval: null, human_members: 2, seat_capacity: null,
+      cancel_at_period_end: false, grace_until: null, has_stripe_customer: false,
+      available_actions: { checkout: true, portal: false, purchase_seats: false },
+    };
+    const start = "2026-11-10T12:30:00.5Z";
+    for (const [sent, expected] of [[start, start], [undefined, null], [7, null]]) {
+      stubFetchJson({ ...base, autopilot_period_start: sent });
+      const summary = await client.getWorkspaceSubscriptionSummary();
+      expect(summary).not.toBeNull();
+      expect(summary?.autopilotPeriodStart ?? null).toBe(expected);
+    }
   });
 
   it("reads optional upgrade capacities without invalidating older or malformed summaries", async () => {

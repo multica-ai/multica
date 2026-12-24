@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, screen } from "@testing-library/react";
+import { act, fireEvent, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { TimelineEntry } from "@multica/core/types";
@@ -33,6 +33,8 @@ vi.mock("../../editor", () => ({
 
 import { CommentBodyContent } from "./agent-question-card";
 import { OpenQuestionVisibilityProvider } from "../hooks/use-offscreen-open-question";
+import { QuestionAnnotationsProvider } from "./question-annotations";
+import { useCommentDraftStore } from "@multica/core/issues/stores";
 
 const ISSUE = "issue-1";
 
@@ -156,6 +158,53 @@ describe("agent question card", () => {
       commentId: "q-1",
       answers: [{ question_id: "fields", option_ids: ["items"] }],
     });
+  });
+
+  it("submits from any question once there is something to send", () => {
+    render(questionEntry());
+    const submit = () => screen.getByTestId("agent-question-submit") as HTMLButtonElement;
+
+    // Out of sight and out of reach until then, but already holding its place.
+    expect(submit().disabled).toBe(true);
+    expect(submit()).toHaveClass("invisible");
+
+    fireEvent.click(screen.getByRole("radio", { name: /Current filter/ }));
+    expect(screen.getByText("1 / 2")).toBeTruthy();
+    expect(submit()).not.toHaveClass("invisible");
+    expect(screen.getByText("1 unanswered, left to Elon")).toBeTruthy();
+    fireEvent.click(submit());
+    expect(mutateAsync).toHaveBeenCalledWith({
+      commentId: "q-1",
+      answers: [{ question_id: "scope", option_ids: ["filtered"] }],
+    });
+  });
+
+  it("goes to the next question, not to submit, with Tab and Enter from the note", async () => {
+    const user = userEvent.setup();
+    render(questionEntry());
+    await user.click(screen.getByRole("radio", { name: /Current filter/ }));
+    await user.type(screen.getByTestId("agent-question-note"), "Include refunds");
+    await user.tab();
+    expect(screen.getByRole("button", { name: "Next" })).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(mutateAsync).not.toHaveBeenCalled();
+    expect(screen.getByText("2 / 2")).toBeTruthy();
+  });
+
+  it("numbers the tabs of a long card and keeps each title as the tab's name", () => {
+    const [scope] = questionEntry().question!.questions;
+    const questions = Array.from({ length: 10 }, (_, i) => ({ ...scope!, id: `q${i + 1}`, title: `Topic ${i + 1}?` }));
+    const long = render(questionEntry({ question: { questions } }));
+    const tabs = screen.getAllByRole("tab");
+    expect(tabs.map((tab) => tab.textContent)).toEqual(["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]);
+
+    fireEvent.click(screen.getByRole("tab", { name: "10. Topic 10?" }));
+    expect(screen.getByText("10 / 10")).toBeTruthy();
+    expect(screen.getByRole("radiogroup", { name: "Topic 10?" })).toBeTruthy();
+    long.unmount();
+
+    render(questionEntry({ id: "q-2", question: { questions: questions.slice(0, 4) } }));
+    expect(screen.getAllByRole("tab")[3]!.textContent).toBe("4Topic 4?");
   });
 
   it.each([2, 3])("keeps repeated Enter on the unanswered second question of %i", async (count) => {
@@ -613,6 +662,87 @@ describe("agent question card", () => {
     render(answer, [question, answer]);
     expect(screen.getByText("Additional note")).toBeTruthy();
     expect(screen.getByText(/Skip mobile for now/)).toBeTruthy();
+  });
+
+  describe("with the thread's annotations", () => {
+    const draftKey = "reply:issue-1:c-0" as const;
+    const annotationsOf = () => useCommentDraftStore.getState().getAnnotations(draftKey);
+    const submit = () => screen.getByTestId<HTMLButtonElement>("agent-question-submit");
+    const single = () => {
+      const entry = questionEntry();
+      return { ...entry, question: { questions: [entry.question!.questions[0]!] } };
+    };
+    function renderHeld(entry: TimelineEntry, questionId = entry.id) {
+      const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      qc.setQueryData(issueKeys.timeline(ISSUE), [entry]);
+      return renderWithI18n(
+        <QueryClientProvider client={qc}>
+          <QuestionAnnotationsProvider value={{ questionId, draftKey, onEditAnnotation: () => true, isReplying: () => false }}>
+            <CommentBodyContent issueId={ISSUE} entry={entry} />
+          </QuestionAnnotationsProvider>
+        </QueryClientProvider>,
+      );
+    }
+
+    beforeEach(() => {
+      useCommentDraftStore.getState().addAnnotation(draftKey, {
+        id: "a1", sourceCommentId: "plan", sourceActorName: "Elon", quote: "send an email\n\n", note: "Use the inbox", start: 0, prefix: "", suffix: "",
+      });
+    });
+
+    it("submits them with the answer, alone if need be, and clears them once the server has them", async () => {
+      const annotations = [{ quote: "send an email", note: "Use the inbox" }];
+      mutateAsync.mockResolvedValue({ answer: { question_answer: { annotations } } });
+      useCommentDraftStore.getState().setDraft(draftKey, "half a reply");
+      renderHeld(single());
+      expect(screen.getByRole("button", { name: "1 annotation" })).toBeTruthy();
+      expect(submit().disabled).toBe(false);
+      fireEvent.click(submit());
+
+      expect(mutateAsync).toHaveBeenCalledWith({ commentId: "q-1", answers: [], annotations });
+      await vi.waitFor(() => expect(annotationsOf()).toEqual([]));
+      expect(useCommentDraftStore.getState().getDraft(draftKey)).toBe("half a reply");
+    });
+
+    it.each([
+      ["the server ignored them", () => mutateAsync.mockResolvedValue({ answer: { question_answer: { answers: [] } } })],
+      ["the answer failed", () => mutateAsync.mockRejectedValue(new Error("offline"))],
+    ])("keeps them when %s", async (_, respond) => {
+      respond();
+      renderHeld(single());
+      fireEvent.click(submit());
+      await act(async () => {});
+      expect(annotationsOf()).toHaveLength(1);
+    });
+
+    it("leaves them to the card that holds them", () => {
+      renderHeld(single(), "q-2");
+      expect(screen.queryByRole("button", { name: "1 annotation" })).toBeNull();
+      expect(submit().disabled).toBe(true);
+    });
+  });
+
+  it("does not choose an option when its text is selected", () => {
+    render(questionEntry());
+    const option = screen.getByRole("radio", { name: /All orders/ });
+    window.getSelection()!.selectAllChildren(screen.getByText("Built in the background"));
+    fireEvent.click(option);
+    expect(option.getAttribute("aria-checked")).toBe("false");
+    window.getSelection()!.removeAllRanges();
+    fireEvent.click(option);
+    expect(option.getAttribute("aria-checked")).toBe("true");
+  });
+
+  it("omits boundary lines from previously submitted quotes while keeping formatting", () => {
+    const question = questionEntry({ question_answered_at: "2026-12-16T09:00:00Z", question_answer_comment_id: "a-1" });
+    const answer: TimelineEntry = {
+      type: "comment", id: "a-1", actor_type: "member", actor_id: "user-1", content: "copy", parent_id: "q-1", created_at: "2026-12-16T09:00:00Z",
+      question_answer: { question_comment_id: "q-1", answers: [], annotations: [{ quote: "\n  send\n\nan email\n\n\n", note: "Use the **inbox**" }] },
+    };
+    render(answer, [question, answer]);
+    const list = screen.getByTestId("agent-question-answer-annotations");
+    expect(list.querySelector("blockquote")!.textContent).toBe("  send\n\nan email");
+    expect(list.textContent).toContain("Use the **inbox**");
   });
 });
 

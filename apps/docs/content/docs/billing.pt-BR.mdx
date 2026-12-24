@@ -75,7 +75,7 @@ Os membros existentes sempre permanecem.
 - Contadas por espaço de trabalho e zeradas no início de cada mês do calendário UTC. No Pro e no Business, a cota mensal cresce com os assentos; no Scale, ela é fixa para todo o espaço de trabalho.
 - Entram na cota as execuções iniciadas por programação, por webhook ou quando um agente usa **Executar agora** em nome de alguém.
 - Ficam fora da cota as execuções que um membro inicia ao clicar em **Executar agora**, atribuir uma tarefa, conversar no chat ou mencionar um agente.
-- Acima do limite, cada execução programada é ignorada e registrada como `quota_exceeded`. A automação não é pausada, então suas programações voltam a rodar quando houver execuções disponíveis. Uma entrega de webhook retorna HTTP 200 com status `ignored` e `reason_code` `quota_exceeded`, e nenhuma execução é criada. `owner` e `admin` recebem uma notificação na Caixa de entrada.
+- Acima do limite, cada execução programada é ignorada e registrada como `quota_exceeded`. A automação não é pausada, então suas programações voltam a rodar quando houver execuções disponíveis. Uma entrega de webhook retorna HTTP 200 com status `ignored` e `reason_code` `quota_exceeded`, e nenhuma execução é criada. `owner` e `admin` recebem uma notificação na Caixa de entrada, e a página de automações mostra quando as execuções voltam. Em qualquer um dos dois, eles podem obter mais execuções na hora e depois executar o que foi perdido.
 - Com uma assinatura Pro, Business ou Scale ativa (não durante um teste), `owner` e `admin` podem comprar 1.000 execuções extras em **Configurações → Faturamento**. As execuções extras valem apenas no mês UTC em que foram compradas e não se acumulam para o mês seguinte.
 
 ### Chamadas de aplicativos [#app-calls]

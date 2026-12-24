@@ -48,6 +48,8 @@
   "rule_stripe_key": "clé Stripe",
   "rule_npm_token": "jeton npm",
   "rule_huggingface_token": "jeton Hugging Face",
+  "rule_xai_api_key": "clé d'API xAI",
+  "rule_digitalocean_token": "jeton DigitalOcean",
   "rule_connection_string_password": "mot de passe de base de données",
   "rule_unknown": "secret"
 }

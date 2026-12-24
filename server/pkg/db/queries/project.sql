@@ -123,7 +123,11 @@ DELETE FROM project WHERE id = $1 AND workspace_id = $2;
 -- (MUL-11572): issues and autopilots stay, without a project; resources go.
 -- Runs after LockProjectForDelete, so no write that names the project is in
 -- flight. Each statement uses the index that leads with project_id.
-WITH detached_issues AS (
+WITH removed_channel_posts AS (
+    DELETE FROM project_channel_post WHERE project_id = @project_id AND workspace_id = @workspace_id
+), removed_channel_readers AS (
+    DELETE FROM project_channel_reader WHERE project_id = @project_id AND workspace_id = @workspace_id
+), detached_issues AS (
     UPDATE issue SET project_id = NULL
     WHERE issue.project_id = @project_id AND issue.workspace_id = @workspace_id
 ), detached_autopilots AS (
@@ -235,6 +239,7 @@ RETURNING *;
 -- name: ListDueProjectCheckinIDs :many
 SELECT id FROM project
 WHERE checkin_enabled = TRUE
+  AND channel_checkin_user_id IS NULL
   AND archived_at IS NULL
   AND lead_agent_id IS NOT NULL
   AND chat_session_id IS NOT NULL
@@ -321,13 +326,13 @@ UPDATE project SET
     checkin_last_outcome = 'checked_in_silent',
     checkin_last_note = $3,
     checkin_last_silent_task_id = $4
-WHERE id = $1 AND workspace_id = $2
+WHERE id = $1 AND workspace_id = $2 AND channel_checkin_user_id IS NULL
 RETURNING *;
 
 -- name: TouchProjectCheckinActivityByChatSession :one
 UPDATE project SET
     checkin_last_activity_at = now()
-WHERE workspace_id = $1 AND chat_session_id = $2
+WHERE workspace_id = $1 AND chat_session_id = $2 AND channel_checkin_user_id IS NULL
 RETURNING *;
 
 -- name: ShouldSilenceProjectCheckin :one

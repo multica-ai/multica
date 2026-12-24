@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/multica-ai/multica/server/internal/entitlement"
+	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/logger"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/util"
@@ -402,6 +403,9 @@ func (h *Handler) writeProjectUpdate(w http.ResponseWriter, r *http.Request, par
 	if len(access.addIDs) > 0 {
 		h.publishProjectMembersChanged(project, parseUUIDOrInvalid(actorUserID))
 	}
+	if access.visibility == projectaccess.VisibilityPrivate {
+		h.publishProjectHiddenFromWorkspace(r, project, actorUserID)
+	}
 	return project, true
 }
 
@@ -634,6 +638,9 @@ func (h *Handler) RemoveProjectMember(w http.ResponseWriter, r *http.Request) {
 		slog.Warn("touch project search index failed", append(logger.RequestAttrs(r), "project_id", uuidToString(project.ID), "error", err)...)
 	}
 	h.publishProjectMembersChanged(project, member.UserID)
+	if projectVisibilityOrDefault(project.Visibility) == projectaccess.VisibilityPrivate {
+		h.publishProjectAccessRevoked(project, uuidToString(member.UserID), target)
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -668,6 +675,35 @@ func (h *Handler) publishProjectMembersChanged(project db.Project, actorUserID p
 	h.publish(protocol.EventProjectMembersChanged, uuidToString(project.WorkspaceID), "member", uuidToString(actorUserID), map[string]any{
 		"project_id": uuidToString(project.ID),
 	})
+}
+
+// publishProjectAccessRevoked tells one member that a project is gone for them.
+func (h *Handler) publishProjectAccessRevoked(project db.Project, actorUserID string, userID pgtype.UUID) {
+	h.Bus.Publish(events.Event{
+		Type:                protocol.EventProjectAccessRevoked,
+		WorkspaceID:         uuidToString(project.WorkspaceID),
+		ActorType:           "member",
+		ActorID:             actorUserID,
+		MemberPrivateUserID: uuidToString(userID),
+		Payload:             map[string]any{"project_id": uuidToString(project.ID)},
+	})
+}
+
+// publishProjectHiddenFromWorkspace tells everyone a project that just became
+// private left out. Best effort: access itself is already enforced, and their
+// pages find out on the next read anyway.
+func (h *Handler) publishProjectHiddenFromWorkspace(r *http.Request, project db.Project, actorUserID string) {
+	ids, err := h.Queries.ListWorkspaceUserIDsOutsideProject(r.Context(), db.ListWorkspaceUserIDsOutsideProjectParams{
+		WorkspaceID: project.WorkspaceID,
+		ProjectID:   project.ID,
+	})
+	if err != nil {
+		slog.Warn("list members who lost a project failed", append(logger.RequestAttrs(r), "project_id", uuidToString(project.ID), "error", err)...)
+		return
+	}
+	for _, id := range ids {
+		h.publishProjectAccessRevoked(project, actorUserID, id)
+	}
 }
 
 // touchProjectSearchIndex re-announces a project's issues and comments to

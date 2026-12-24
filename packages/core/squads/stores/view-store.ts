@@ -60,7 +60,8 @@ export const EMPTY_SQUAD_FILTERS: SquadListFilters = {
 
 export interface SquadsViewState
   extends CollectionViewCore<SquadSortField, SquadColumnKey, SquadListFilters> {
-  scope: SquadsScope;
+  /** Null until the user picks one; the page then shows its layout's default. */
+  scope: SquadsScope | null;
   setScope: (scope: SquadsScope) => void;
   /** Metadata key the list is grouped by; empty when ungrouped. */
   groupBy: string;
@@ -71,7 +72,7 @@ export const useSquadsViewStore = createCollectionViewStore<
   SquadSortField,
   SquadColumnKey,
   SquadListFilters,
-  { scope: SquadsScope; groupBy: string },
+  { scope: SquadsScope | null; groupBy: string },
   { setScope: (scope: SquadsScope) => void; setGroupBy: (key: string) => void }
 >({
   name: "multica_squads_view",
@@ -79,7 +80,7 @@ export const useSquadsViewStore = createCollectionViewStore<
   sortDefaultDirection: SQUAD_SORT_DEFAULT_DIRECTION,
   defaultHiddenColumns: SQUAD_DEFAULT_HIDDEN_COLUMNS,
   emptyFilters: EMPTY_SQUAD_FILTERS,
-  extraState: { scope: "mine", groupBy: "" },
+  extraState: { scope: null, groupBy: "" },
   extraActions: (set) => ({
     setScope: (scope) => set({ scope }),
     setGroupBy: (groupBy) => set({ groupBy }),

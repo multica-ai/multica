@@ -186,6 +186,12 @@
   max-width: 100%;
 }
 
+/* In a chat grid the column already supplies a definite width. Using the
+   single-image fallback here would leave space inside each cell until decode. */
+[data-slot="user-message-media"][data-layout="grid"] .image-figure[data-pending] {
+  width: 100%;
+}
+
 .image-figure[data-pending] .image-content {
   width: 100%;
   aspect-ratio: 16 / 10;

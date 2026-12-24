@@ -423,6 +423,13 @@
     "queue_label": "웨이크업: {{title}}",
     "queue_fallback": "웨이크업"
   },
+  "quote": {
+    "reply": "인용 답장",
+    "clear": "인용 삭제",
+    "you": "나",
+    "unavailable": "원본 메시지를 볼 수 없습니다",
+    "send_failed_toast": "인용한 메시지를 더 이상 사용할 수 없습니다. 인용을 삭제하면 보낼 수 있습니다."
+  },
   "minimap": {
     "aria_label": "대화 개요",
     "heading": "대화 · {{count}}턴",

@@ -93,7 +93,8 @@ const AGENT_VIEW_STORE_VERSION = 2;
 
 export interface AgentsViewState
   extends CollectionViewCore<AgentSortField, AgentColumnKey, AgentListFilters> {
-  scope: AgentsScope;
+  /** Null until the user picks one; the page then shows its layout's default. */
+  scope: AgentsScope | null;
   setScope: (scope: AgentsScope) => void;
   /** Metadata key the list is grouped by; empty when ungrouped. */
   groupBy: string;
@@ -104,7 +105,7 @@ export const useAgentsViewStore = createCollectionViewStore<
   AgentSortField,
   AgentColumnKey,
   AgentListFilters,
-  { scope: AgentsScope; groupBy: string },
+  { scope: AgentsScope | null; groupBy: string },
   { setScope: (scope: AgentsScope) => void; setGroupBy: (key: string) => void }
 >({
   name: "multica_agents_view",
@@ -134,9 +135,7 @@ export const useAgentsViewStore = createCollectionViewStore<
   sortDefaultDirection: AGENT_SORT_DEFAULT_DIRECTION,
   defaultHiddenColumns: AGENT_DEFAULT_HIDDEN_COLUMNS,
   emptyFilters: EMPTY_AGENT_FILTERS,
-  // "mine" is the historical default — most members care about their own
-  // agents first; admins flip to "all".
-  extraState: { scope: "mine", groupBy: "" },
+  extraState: { scope: null, groupBy: "" },
   // "Mine" is the clean personal view: entering it clears all filters, so
   // Mine never carries filters. Switching to all/archived leaves filters
   // intact (you can carry "owner = Bob" between them).
@@ -150,6 +149,6 @@ export const useAgentsViewStore = createCollectionViewStore<
   // Applying any filter leaves the clean "mine" view for "all". Archived
   // keeps its own scope (it can carry filters).
   onToggleFilter: (state) => ({
-    scope: state.scope === "mine" ? "all" : state.scope,
+    scope: state.scope === "archived" ? state.scope : "all",
   }),
 });

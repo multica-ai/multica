@@ -14,6 +14,7 @@ export function runNowToastKind(status: string | undefined): RunNowToastKind {
   switch (status) {
     case "issue_created":
     case "running":
+    case "completed": // A repeated request gets back the run it already started.
       return "success";
     case "skipped":
       // Admission blocked / target not ready — recoverable, informational.

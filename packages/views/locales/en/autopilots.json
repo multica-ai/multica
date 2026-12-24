@@ -14,7 +14,8 @@
       "created": "Created"
     },
     "no_matches": "No autopilots match",
-    "retry": "Retry"
+    "retry": "Retry",
+    "next_run_after": "After {{date}}"
   },
   "status": {
     "active": "Active",

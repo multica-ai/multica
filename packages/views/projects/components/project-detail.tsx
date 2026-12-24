@@ -2,7 +2,7 @@
 
 import { lazy, Suspense, useMemo, useState, useCallback, useRef, useEffect } from "react";
 import { useRegisterCommandBarContext } from "../../search/register-context";
-import { useDefaultLayout, usePanelRef } from "react-resizable-panels";
+import { useDefaultLayout } from "react-resizable-panels";
 import { Activity, Archive, ArchiveRestore, FileQuestion, Link2, MessageSquare, Pencil, Trash2, Type } from "@multica/ui/icons";
 import { BellToggleIcon, PinToggleIcon } from "@multica/ui/components/common/toggle-icons";
 import { SidebarToggleIcon } from "@multica/ui/components/ui/sidebar";
@@ -12,6 +12,7 @@ import { copyText, copyTextAndHtml } from "@multica/ui/lib/clipboard";
 import { toast } from "sonner";
 import { isFeatureLockedError } from "@multica/core/billing";
 import type { ProjectStatus } from "@multica/core/types";
+import { api } from "@multica/core/api";
 import { useAuthStore } from "@multica/core/auth";
 import { canDeleteProject } from "@multica/core/projects/deletion-permissions";
 import { projectDetailOptions, projectSubscriptionOptions } from "@multica/core/projects/queries";
@@ -235,6 +236,18 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
   const wsPaths = useWorkspacePaths();
   const router = useNavigation();
   const userId = useAuthStore((s) => s.user?.id);
+  // A delayed click must never fall back to a different member's session,
+  // initiate a new conversation, or render a stale transcript during revalidation.
+  const target = router.searchParams.get("chat");
+  const alert = router.searchParams.get("alert");
+  const destination = useQuery({
+    queryKey: ["project-chat-target", wsId, userId, projectId, target, alert],
+    queryFn: () => api.projectChatActivity({ workspaceId: wsId }, target!),
+    enabled: !!target && !!userId && workbenchEnabled,
+    retry: false,
+    gcTime: 0,
+    refetchOnWindowFocus: false,
+  });
   const deleteProject = useDeleteProject();
   const deleted = deleteProject.isSuccess && deleteProject.variables === projectId;
   const { requestArchive, dialog: archiveDialog } = useArchiveProjects();
@@ -345,7 +358,6 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
   const { defaultLayout, onLayoutChanged } = useDefaultLayout({
     id: PROJECT_DETAIL_LAYOUT_ID,
   });
-  const sidebarRef = usePanelRef();
   const rightSidebarShortcutTargetRef = useRef<HTMLDivElement | null>(null);
   const desktopSidebarInitialOpen = getAnimatedRightSidebarInitialOpen(
     true,
@@ -357,9 +369,10 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
   // with its modal backdrop and locking scroll — leaving the page unresponsive.
   const {
     open: desktopSidebarOpen,
-    visualOpen: desktopSidebarVisualOpen,
-    motionEnabled: desktopSidebarMotionEnabled,
-    beginToggle: beginDesktopSidebarToggle,
+    defaultOpen: sidebarDefaultOpen,
+    toggle: toggleDesktopSidebar,
+    panelRef: sidebarRef,
+    contentRef: sidebarContentRef,
     handleResize: handleDesktopSidebarResize,
   } = useAnimatedRightSidebarState(desktopSidebarInitialOpen);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
@@ -384,15 +397,8 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
       return;
     }
 
-    const panel = sidebarRef.current;
-    if (!panel) return;
-    const nextOpen = panel.isCollapsed();
-    beginDesktopSidebarToggle(nextOpen);
-    window.requestAnimationFrame(() => {
-      if (nextOpen) panel.expand();
-      else panel.collapse();
-    });
-  }, [beginDesktopSidebarToggle, breakpointReady, isMobile, sidebarRef]);
+    toggleDesktopSidebar();
+  }, [toggleDesktopSidebar, breakpointReady, isMobile]);
 
   useRightSidebarShortcut(rightSidebarShortcutTargetRef, handleToggleSidebar);
 
@@ -436,11 +442,14 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
     });
   }, [project, deleteProject, router, wsPaths, t]);
 
-  if (isLoading || deleted) {
+  if (isLoading || deleted || (target && destination.isLoading)) {
     return <ProjectDetailSkeleton sidebar={!isMobile && desktopSidebarOpen} />;
   }
 
-  if (!project) {
+  if (!project || (target && (!workbenchEnabled || !destination.isSuccess ||
+      destination.data[0]?.project_id !== projectId || destination.data[0]?.session_id !== target ||
+      project.chat_session_id !== target ||
+      project.chat_session_owner_id !== userId))) {
     return (
       <div className="flex h-full flex-col">
         <CollectionPageState
@@ -728,7 +737,8 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
   const projectPage = showWorkbench ? (
     <Suspense fallback={<ProjectDetailSkeleton sidebar={false} />}>
       <ProjectWorkbench
-        key={project.id}
+        key={target ? `${project.id}:${target}:${alert}` : project.id}
+        openConversation={!!target}
         adopted={adoptedId === project.id}
         isMobile={isMobile}
         initialRightTab={tabParam === "overview" || tabParam === "issues" ? tabParam : undefined}
@@ -765,8 +775,7 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
       <ResizablePanel
         id="sidebar"
         {...rightSidebarPanelMotionProps}
-        data-right-sidebar-motion={desktopSidebarMotionEnabled ? "enabled" : undefined}
-        defaultSize={desktopSidebarOpen ? 320 : 0}
+        defaultSize={sidebarDefaultOpen ? 320 : 0}
         minSize={260}
         maxSize={420}
         collapsible
@@ -774,7 +783,7 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
         panelRef={sidebarRef}
         onResize={handleDesktopSidebarResize}
       >
-        <AnimatedRightSidebar open={desktopSidebarVisualOpen} motionEnabled={desktopSidebarMotionEnabled}>
+        <AnimatedRightSidebar open={desktopSidebarOpen} contentRef={sidebarContentRef}>
           {sidebarContent}
         </AnimatedRightSidebar>
       </ResizablePanel>

@@ -431,6 +431,13 @@
     "queue_label": "Recordatorio: {{title}}",
     "queue_fallback": "Recordatorio"
   },
+  "quote": {
+    "reply": "Citar y responder",
+    "clear": "Quitar cita",
+    "you": "Tú",
+    "unavailable": "Mensaje original no disponible",
+    "send_failed_toast": "El mensaje citado ya no está disponible. Quita la cita para enviar."
+  },
   "minimap": {
     "aria_label": "Esquema de conversación",
     "heading": "Conversación · {{count}} turnos",

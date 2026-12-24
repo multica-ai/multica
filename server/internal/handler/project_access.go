@@ -174,6 +174,16 @@ func (h *Handler) requireTaskVisible(w http.ResponseWriter, r *http.Request, wor
 	return true
 }
 
+// projectChatProjectID returns the project whose conversation a chat session
+// is, or an invalid id for every other chat, which only its creator bounds.
+func (h *Handler) projectChatProjectID(ctx context.Context, sessionID pgtype.UUID) (pgtype.UUID, error) {
+	session, err := h.Queries.GetChatSession(ctx, sessionID)
+	if err != nil || !session.IsProjectMain {
+		return pgtype.UUID{}, err
+	}
+	return session.ProjectID, nil
+}
+
 // commentInHiddenProject reports whether a comment sits on an issue in a
 // private project the request cannot see. A missing comment is not hidden;
 // the caller's own lookup answers for it.

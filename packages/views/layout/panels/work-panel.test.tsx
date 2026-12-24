@@ -274,6 +274,7 @@ beforeEach(() => {
     sectionTabByWorkspace: {},
     sectionTabSyncedUrlByWorkspace: {},
   });
+  apiMock.listArchivedInboxPage.mockResolvedValue({ items: [], nextCursor: null, hasMore: false });
   apiMock.listIssueTableRows.mockResolvedValue({
     rows: [ISSUE, OTHER].map((issue) => ({ issue })),
     total: 2,

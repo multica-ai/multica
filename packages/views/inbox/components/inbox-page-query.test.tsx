@@ -25,9 +25,6 @@ vi.mock("@multica/core/paths", () => ({
     issueDetail: (id: string) => `/acme/issues/${id}`,
   }),
 }));
-vi.mock("../../modals/use-limit-recovery-prompt", () => ({
-  useLimitRecoveryPrompt: () => vi.fn(),
-}));
 
 const detailUnmounted = vi.hoisted(() => vi.fn());
 vi.mock("../../issues/components/issue-detail", () => ({
@@ -257,6 +254,50 @@ it.each([false, true])("clears an older unread assignment when opening a read ro
   await waitFor(() => expect(markInboxRead).toHaveBeenCalledExactlyOnceWith("comment"));
   await waitFor(() => expect(listInbox).toHaveBeenCalledTimes(2));
   expect(qc.getQueryData<InboxItem[]>(inboxKeys.list("workspace-1"))?.every((row) => row.read)).toBe(true);
+});
+
+it("sends no read when moving between issues with nothing unread, and still reads one that arrives while open", async () => {
+  useInboxFilterStore.setState({ filtersByWorkspace: {} });
+  let rows = [
+    item({ read: true }),
+    item({ id: "inbox-b", issue_id: "issue-b", read: true }),
+  ];
+  const markInboxRead = vi.fn(async (id: string) => {
+    rows = rows.map((row) => ({ ...row, read: true }));
+    return rows.find((row) => row.id === id)!;
+  });
+  setApiInstance({ listInbox: async () => rows, markInboxRead, getInboxUnreadSummary: async () => [] } as unknown as ApiClient);
+  const view = renderPage();
+  await screen.findByText("inbox-a");
+  const open = async (issue: string) => {
+    searchParams = new URLSearchParams({ issue });
+    view.rerender(<QueryClientProvider client={qc}><InboxPage /></QueryClientProvider>);
+    await waitFor(() => expect(screen.getByTestId("detail")).toHaveTextContent(issue));
+  };
+  for (const issue of ["issue-a", "issue-b", "issue-a", "issue-b"]) await open(issue);
+  expect(markInboxRead).not.toHaveBeenCalled();
+
+  rows = [
+    item({ id: "inbox-b2", issue_id: "issue-b", created_at: "2026-06-15T08:05:00Z" }),
+    ...rows,
+  ];
+  await act(async () => { await onInboxListsInvalidate(qc, "workspace-1"); });
+  await waitFor(() => expect(markInboxRead).toHaveBeenCalledExactlyOnceWith("inbox-b2"));
+});
+
+it("still reads an already-read notification opened from the archive", async () => {
+  useInboxFilterStore.setState({ filtersByWorkspace: {} });
+  searchParams = new URLSearchParams("view=archived");
+  qc.setQueryDefaults(inboxKeys.list("workspace-1"), { gcTime: Infinity });
+  qc.setQueryData(inboxKeys.list("workspace-1"), [item({ id: "inbox-b", issue_id: "issue-b", read: true })]);
+  const archived = item({ archived: true, read: true });
+  const markInboxRead = vi.fn(async () => archived);
+  setApiInstance({ listArchivedInboxPage: async () => page([archived]), markInboxRead,
+    getInboxUnreadSummary: async () => [],
+  } as unknown as ApiClient);
+  renderPage();
+  fireEvent.click(await screen.findByText("inbox-a"));
+  await waitFor(() => expect(markInboxRead).toHaveBeenCalledExactlyOnceWith("inbox-a"));
 });
 
 function archivedFixture() {

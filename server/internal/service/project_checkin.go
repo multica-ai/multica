@@ -109,20 +109,21 @@ func (s *ProjectCheckinService) Tick(ctx context.Context) error {
 }
 
 type projectCheckinChangeSummary struct {
-	Manual             bool
-	ChangedIssues      []string
-	NewComments        int64
-	ResourcesMoved     bool
-	OverviewMoved      bool
-	StalledIssues      []string
-	RelevantIssueIDs   []pgtype.UUID
-	InboxNeedsMeIssues []string
-	HasAnyChange       bool
-	OverviewHash       string
-	ResourcesHash      string
-	Instructions       string
-	PreviousBrief      string
-	PreviousBriefAt    time.Time
+	Manual              bool
+	ChangedIssues       []string
+	NewComments         int64
+	ResourcesMoved      bool
+	OverviewMoved       bool
+	StalledIssues       []string
+	RelevantIssueIDs    []pgtype.UUID
+	InboxNeedsMeIssues  []string
+	SilentOnSelfHandled bool
+	HasAnyChange        bool
+	OverviewHash        string
+	ResourcesHash       string
+	Instructions        string
+	PreviousBrief       string
+	PreviousBriefAt     time.Time
 }
 
 // A check-in is a single chat turn, including any runtime retries. Only the
@@ -263,6 +264,14 @@ func (s *ProjectCheckinService) evaluate(ctx context.Context, projectID pgtype.U
 		}
 		if manual && (!req.userID.Valid || proj.WorkspaceID != req.workspaceID) {
 			return ErrCheckinForbidden
+		}
+		// A channel schedule belongs to its original destination. Keep it
+		// dormant, including its instructions and manual run controls.
+		if proj.ChannelCheckinUserID.Valid {
+			if manual {
+				return ErrCheckinForbidden
+			}
+			return nil
 		}
 		now := s.clock()
 		if !manual && (!proj.CheckinEnabled || !proj.CheckinNextAt.Valid || proj.CheckinNextAt.Time.After(now)) {
@@ -502,6 +511,7 @@ func (s *ProjectCheckinService) evaluate(ctx context.Context, projectID pgtype.U
 			changes.PreviousBrief = truncateRunes(brief.Content, projectCheckinBriefMax)
 			changes.PreviousBriefAt = brief.CreatedAt.Time
 		}
+		changes.SilentOnSelfHandled = wsSettings.SilentOnSelfHandled && !manual
 		prompt := buildProjectCheckinPrompt(proj, changes, now)
 		ctxMeta, err := json.Marshal(checkinSnapshot{
 			ProjectCheckin:  true,
@@ -811,6 +821,9 @@ func buildProjectCheckinPrompt(proj db.Project, changes projectCheckinChangeSumm
 	if len(changes.InboxNeedsMeIssues) > 0 {
 		b.WriteString("- Do NOT repeat pending decision/review items already listed in the user's Inbox (Needs me) above unless there is a brand-new cross-issue blocker, scope conflict, or long stall requiring project-level intervention.\n")
 	}
+	if changes.SilentOnSelfHandled {
+		b.WriteString("- Skip a single-issue echo only if the recipient personally answered the decision or closed the issue and nothing new needs attention. A view, ordinary comment, or another person's action does not count. Always report new questions, failures and cross-issue summaries.\n")
+	}
 	fmt.Fprintf(&b, "- If there is nothing to send, run `multica project checkin-silent %s --note \"<brief reason>\"` and end without replying so no message or unread indicator is added.\n", projectID)
 	return b.String()
 }
@@ -889,9 +902,9 @@ func (s *ProjectCheckinService) RecordSilentCheckin(
 // agent run is active on it (`Working`), EXCEPT when it still holds something
 // for the user, in which case `Needs me` takes priority:
 //   - a live `agent_question` (MUL-12001);
-//   - a live result: a mention, a failed run or a comment that is not a squad
-//     handoff, unless the user has started a newer run that is still active
-//     (MUL-12028);
+//   - a live result: a mention, a question follow-up, a failed run or a
+//     comment that is not a squad handoff, unless the user has started a
+//     newer run that is still active (MUL-12028);
 //   - a decidable `pending` Connected Apps request (MUL-12001).
 func (s *ProjectCheckinService) listInboxNeedsMeIssuesForCheckin(
 	ctx context.Context,
@@ -949,7 +962,7 @@ func (s *ProjectCheckinService) listInboxNeedsMeIssuesForCheckin(
 				  AND (
 					ii.type = 'agent_question'
 					OR (
-						(ii.type IN ('mentioned', 'task_failed')
+						(ii.type IN ('mentioned', 'question_follow_up', 'task_failed')
 						 OR (ii.type = 'new_comment' AND ii.details->>'squad_handoff' IS DISTINCT FROM 'true'))
 						AND NOT EXISTS (
 							SELECT 1 FROM agent_task_queue t

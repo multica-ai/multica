@@ -15,6 +15,7 @@ const h = vi.hoisted(() => ({
   wsId: "ws-1",
   userId: "u-1",
   v1Enabled: true,
+  agentsSection: true,
   activeSessionId: null as string | null,
   selectedAgentId: null as string | null,
   agents: [] as Agent[],
@@ -131,6 +132,9 @@ vi.mock("@multica/core/navigation", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@multica/core/navigation")>();
   return {
     ...actual,
+    get V1_SIDEBAR_AGENTS_ENABLED() {
+      return h.agentsSection;
+    },
     useV1SidebarPrefs: () => ({
       ...(h.prefs ?? actual.DEFAULT_V1_SIDEBAR_PREFS),
       loaded: true,
@@ -185,6 +189,7 @@ function makeWrapper(qc: QueryClient) {
 describe("useChatWorkspaceController V1 sidebar auto-add on 1:1 DM send", () => {
   beforeEach(() => {
     h.v1Enabled = true;
+    h.agentsSection = true;
     h.activeSessionId = "sess-b";
     h.selectedAgentId = "ag-b";
     h.agents = [
@@ -284,6 +289,36 @@ describe("useChatWorkspaceController V1 sidebar auto-add on 1:1 DM send", () => 
     });
     expect(h.addAgent).toHaveBeenCalledTimes(1);
     expect(h.addAgent).toHaveBeenCalledWith("agent:ag-b", ["agent:ag-a"]);
+  });
+
+  it("leaves saved sidebar agents alone while the section is not offered", async () => {
+    h.agentsSection = false;
+    h.activeSessionId = null;
+    h.selectedAgentId = "ag-b";
+    h.createChatSession.mockResolvedValue({
+      ...h.sessions[0],
+      id: "sess-b-new",
+      last_message: null,
+    });
+    h.sendChatMessage.mockResolvedValueOnce({
+      message_id: "msg-1",
+      task_id: "task-1",
+      created_at: "2026-03-01T00:11:00Z",
+    });
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    qc.setQueryData(["workspaces", "ws-1", "agents"], h.agents);
+    qc.setQueryData(["workspaces", "ws-1", "members"], [{ user_id: "u-1", role: "admin" }]);
+    qc.setQueryData(["chat", "ws-1", "sessions"], h.sessions);
+
+    const { result } = renderHook(() => useChatWorkspaceController(), {
+      wrapper: makeWrapper(qc),
+    });
+    await act(async () => {
+      await result.current.handleSend("hello");
+    });
+    expect(h.sendChatMessage).toHaveBeenCalledTimes(1);
+    expect(h.addAgent).not.toHaveBeenCalled();
   });
 
   it("does not write sidebar prefs when starting a new 1:1 DM with an agent already in the sidebar", async () => {

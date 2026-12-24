@@ -33,7 +33,7 @@ import {
 import { useAuthStore } from "@multica/core/auth";
 import { chatSessionsOptions } from "@multica/core/chat/queries";
 import { useWorkspaceId } from "@multica/core/hooks";
-import { getV1LatestChatByAgent } from "@multica/core/navigation";
+import { V1_SIDEBAR_AGENTS_ENABLED, getV1LatestChatByAgent } from "@multica/core/navigation";
 import { matchesMetadataFilter } from "@multica/core/metadata";
 import { useWorkspacePaths } from "@multica/core/paths";
 import { useIsGuest } from "@multica/core/permissions";
@@ -407,6 +407,7 @@ export function AgentsPage(_props: AgentsPageProps = {}) {
   const guest = useIsGuest(wsId || undefined);
   const shell = useAppShell();
   const v1Enabled = Boolean(shell?.v1Enabled);
+  const starsEnabled = V1_SIDEBAR_AGENTS_ENABLED && v1Enabled && !guest;
 
   const {
     data: agents = [],
@@ -423,11 +424,11 @@ export function AgentsPage(_props: AgentsPageProps = {}) {
   );
   const { data: chatSessions = [] } = useQuery({
     ...chatSessionsOptions(wsId),
-    enabled: v1Enabled && !guest && !!wsId,
+    enabled: starsEnabled && !!wsId,
   });
   const latestChatByAgent = useMemo(
-    () => (v1Enabled && !guest ? getV1LatestChatByAgent(chatSessions) : new Map<string, number>()),
-    [v1Enabled, guest, chatSessions],
+    () => (starsEnabled ? getV1LatestChatByAgent(chatSessions) : new Map<string, number>()),
+    [starsEnabled, chatSessions],
   );
   const { byAgent: presenceMap, loading: presenceLoading } =
     useWorkspacePresenceMap(wsId);
@@ -438,7 +439,10 @@ export function AgentsPage(_props: AgentsPageProps = {}) {
     new Set(),
   );
   const rawScope = useAgentsViewStore((s) => s.scope);
-  const scope = AGENT_SCOPES.includes(rawScope) ? rawScope : "mine";
+  // The Multica 1.0 sidebar opens this page as the directory of everyone's
+  // agents, so a new member must not land on an empty "My agents".
+  const scope: AgentsScope =
+    rawScope && AGENT_SCOPES.includes(rawScope) ? rawScope : v1Enabled ? "all" : "mine";
   const setScope = useAgentsViewStore((s) => s.setScope);
   const sortField = useAgentsViewStore((s) => s.sortField);
   const sortDirection = useAgentsViewStore((s) => s.sortDirection);
@@ -682,7 +686,7 @@ export function AgentsPage(_props: AgentsPageProps = {}) {
           </span>
         ),
       },
-      ...(v1Enabled && !guest && scope !== "archived"
+      ...(starsEnabled && scope !== "archived"
         ? [
             {
               key: "sidebar",
@@ -700,7 +704,7 @@ export function AgentsPage(_props: AgentsPageProps = {}) {
           ]
         : []),
     ],
-    [t, locale, v1Enabled, guest, scope, wsId, latestChatByAgent],
+    [t, locale, starsEnabled, scope, wsId, latestChatByAgent],
   );
 
   const sort: CollectionSort = {

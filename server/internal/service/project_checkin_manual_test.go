@@ -517,12 +517,14 @@ func TestProjectCheckin_InboxNeedsMeDedupeAlignsWithV1Sections(t *testing.T) {
 	held := []string{
 		resultIssue("Agent result", "new_comment", `{}`, nil),
 		resultIssue("Mention", "mentioned", `{}`, nil),
+		resultIssue("Follow-up", "question_follow_up", `{}`, nil),
 		resultIssue("Failed run", "task_failed", `{}`, nil),
 		resultIssue("Result after the user's run started", "new_comment", `{}`, ownEarlier),
 	}
 	released := []string{
 		resultIssue("Squad handoff", "new_comment", `{"squad_handoff":"true"}`, nil),
 		resultIssue("Asked again", "new_comment", `{}`, own),
+		resultIssue("Followed up", "question_follow_up", `{}`, own),
 	}
 
 	proj := f.load(t)

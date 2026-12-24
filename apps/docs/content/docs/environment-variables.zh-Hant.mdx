@@ -269,10 +269,10 @@ collab 只能執行單一執行個體：每份開啟的文件狀態都存放在�
 | `MULTICA_LLM_API_KEY` | 空 | OpenAI 相容 API key |
 | `MULTICA_LLM_BASE_URL` | 空 | OpenAI 相容 endpoint |
 | `MULTICA_LLM_DEFAULT_MODEL` | `gpt-6-luna` | 請求未指定模型時使用 |
-| `MULTICA_LLM_MAX_RETRIES` | `2` | 單次呼叫的重試上限；`0` 表示禁用重試，`1`–`5` 表示最多重試 N 次 |
+| `MULTICA_LLM_MAX_RETRIES` | `2` | 每個請求的傳輸重試次數（`0`–`5`）。設為 `0` 時仍可在調整參數後重新傳送請求 |
 | `MULTICA_LLM_DISABLE_THINKING` | `false` | 在每個請求中附帶 `chat_template_kwargs: {"enable_thinking": false}`，供支援該欄位的閘道器關閉模型思考 |
 
-`MULTICA_LLM_MAX_RETRIES` 是重試策略的唯一配置源。不設定時使用預設的 2 次；設為 `0` 表示關閉傳輸重試；設為 1–5 表示最多重試這麼多次。它是上限而不是配額：只有可重試的失敗才會消耗它，請求成功或呼叫方自身的超時都會讓呼叫提前結束。其它取值（負數、非數字、大於 5）會讓服務啟動失敗，不會被靜默糾正。上限是一個延遲預算：退避從 0.5s 開始翻倍，上限 8s，更大的預算會超出呼叫方自身的超時，把可重試的失敗變成超時失敗。重試覆蓋連線失敗以及 HTTP 408、409、429 和 5xx；其餘 4xx 直接返回。有一個例外不佔用這個預算：後續提問建議請求收到 HTTP 400，且指明上游不支援某個參數時（`max_completion_tokens`、`reasoning_effort`，或模型只接受預設值的 `temperature`），服務端會調整該參數後重發，每次呼叫最多兩次。設為 `0` 時同樣如此。服務啟動時會以 `llm retry policy` 列印生效策略，其中不包含任何憑據。
+`MULTICA_LLM_MAX_RETRIES` 是重試策略的唯一配置源。不設定時使用預設的 2 次；設為 `0` 表示關閉傳輸重試；設為 1–5 表示最多重試這麼多次。它是上限而不是配額：只有可重試的失敗才會消耗它，請求成功或呼叫方自身的超時都會讓呼叫提前結束。其它取值（負數、非數字、大於 5）會讓服務啟動失敗，不會被靜默糾正。上限是一個延遲預算：退避從 0.5s 開始翻倍，上限 8s，更大的預算會超出呼叫方自身的超時，把可重試的失敗變成超時失敗。重試覆蓋連線失敗以及 HTTP 408、409、429 和 5xx；其餘 4xx 直接返回。有一個例外不佔用這個預算：後續提問建議或任務自動成題的請求收到 HTTP 400，且指明上游不支援某個參數時（`max_completion_tokens`、`reasoning_effort`，或模型只接受預設值的 `temperature`），服務端會調整該參數後重發，每次呼叫最多兩次。設為 `0` 時同樣如此。服務啟動時會以 `llm retry policy` 列印生效策略，其中不包含任何憑據。
 
 `MULTICA_LLM_DISABLE_THINKING` 面向"模型會先跑一段推理（thinking）並吃掉輔助呼叫延遲預算"的閘道器。設為 `true`（或 `1`）時，服務端會在每個請求體中附帶 `chat_template_kwargs: {"enable_thinking": false}`；支援透傳該欄位的閘道器（vLLM/sglang 類部署、部分 GLM/Qwen 系的 LiteLLM 路由）會因此跳過思考階段。標準 OpenAI 端點會拒絕未知的請求體欄位，所以僅在上游接受時啟用。GPT-5.6 系模型和 GPT-6 Luna 在 JSON 輔助請求（後續提問建議和任務自動成題）中已由服務端附帶 `reasoning_effort: none`。會話自動命名不傳送推理欄位；只有當所配置的上游接受 `chat_template_kwargs` 時，此項才會影響它。可接受的取值為 `true`/`false` 和 `1`/`0`（不區分大小寫）；其它取值會讓服務啟動失敗。啟動日誌會在重試策略旁列印生效狀態。
 
@@ -342,6 +342,9 @@ API key 與 base URL 都為空時，這一層關閉，不會發出任何上游�
 | `MULTICA_GC_ARTIFACT_TTL` | `12h` | 從執行結束到守護程序清理可重新生成內容的時間。下一行的目錄名稱規則僅作用於未關閉任務與使用受管工作目錄之未歸檔聊天的 `workdir/` 下。守護程序管理的 Codex 快取也適用相同時長。設為 `0` 可保留這些快取 |
 | `MULTICA_GC_ARTIFACT_PATTERNS` | `node_modules,.next,.turbo,dist,build,out,.vite,.cache,.nuxt,.svelte-kit,coverage,.parcel-cache,.pnpm-store,target,.venv,venv,__pycache__,.pytest_cache,.mypy_cache,.ruff_cache,.tox,DerivedData,Pods,.gradle,.dart_tool,.build` | 按目錄名匹配 `workdir/` 下可再生成內容，逗號分隔。保留被 Git 追蹤的檔案、巢狀倉庫與符號連結；`dist`、`build`、`out`、`target`、`venv`、`coverage` 等通用名稱還須在 Git 檢出內經 `.gitignore` 確認。設定後**替換**預設列表；含 `/` 或 `\` 的項會被忽略 |
 | `MULTICA_GC_MAX_BYTES` | `50GiB` | 工作區根目錄的軟磁碟配額上限（支援位元組數或 `KB`/`KiB`/`MB`/`MiB`/`GB`/`GiB`/`TB`/`TiB`）。超限時按安全優先級 LRU 驅逐（終態目錄 → 建置產物 → 乾淨無改動/已合入檢出 → 乾淨已推送檢出）；`0` 表示關閉 |
+| `MULTICA_GC_GO_CACHE_MAX_BYTES` | `20GiB` | 各次執行共用的 Go 建置快取（`~/.multica` 下的 `cache/go-build`，以 `GOCACHE` 提供給執行）的容量上限。超限時從最久未使用的項目開始刪除；最近 2 小時內用過的項目和有行程正在執行的可執行檔會保留。`0` 表示執行繼續使用你自己的 Go 快取，守護程序不會清理它。你自己設定的 `GOCACHE`（守護程序的環境變數、`go env -w` 或 AI 代理的自訂環境變數）保持不變 |
+| `MULTICA_GC_DISK_LOW_WATERMARK` | `30GiB` | 工作區根目錄所在磁碟區的剩餘空間低於該值時立即清理，不等下一輪：先清理共用的 Go 建置快取，仍不足的部分再按 `MULTICA_GC_MAX_BYTES` 的配額優先級回收（該配額為 `0` 時跳過）。最多取磁碟區容量的 15%，但不低於 `MULTICA_GC_DISK_CRITICAL_WATERMARK`；`0` 表示關閉 |
+| `MULTICA_GC_DISK_CRITICAL_WATERMARK` | `5GiB` | 剩餘空間低於該值時，守護程序暫停領取新任務，空間恢復後繼續。執行中的任務不受影響，`multica daemon status` 會顯示原因；`0` 表示關閉 |
 | `MULTICA_GC_REPO_TTL` | `30d` | 不再被引用、也沒有 worktree 的裸倉庫快取，多久沒有檢出後刪除；`0` 表示不刪 |
 | `MULTICA_GC_REPO_MAINTENANCE_ENABLED` | `true` | 刪掉過期的 AI 代理分支後，是否對閒置倉庫快取執行 `git reflog expire` 和 `git gc`；設為 `false` 只關掉這一步 |
 | `MULTICA_GC_REPO_PRUNE_AGE` | `7d` | 裸倉庫維護執行 `git reflog expire` 和 `git gc --prune` 時使用的過期視窗 |
