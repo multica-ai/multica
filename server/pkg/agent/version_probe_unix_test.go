@@ -153,7 +153,7 @@ func TestDetectVersionOtherProvidersKeepRootVersion(t *testing.T) {
 
 func TestDetectVersionFailureIncludesStderr(t *testing.T) {
 	script, _ := fakeHermesForVersionProbe(t, `
-printf 'GitHub Copilot CLI was not found.\n  Run copilot to install it.\napi_key=hunter2\n' >&2
+printf 'GitHub Copilot CLI was not found.\n  Run copilot to install it.\napi_key=hunter2\nproxy https://user:example-pass@proxy.invalid:8080 and http://example-token@proxy.invalid failed\n' >&2
 exit 127`)
 	_, err := DetectVersion(context.Background(), Command{Path: script})
 	var exitErr *exec.ExitError
@@ -164,8 +164,13 @@ exit 127`)
 	if !strings.Contains(msg, "exit status 127; stderr: GitHub Copilot CLI was not found. Run copilot to install it.") {
 		t.Errorf("version probe error = %q, want the stderr on one line", msg)
 	}
-	if strings.Contains(msg, "hunter2") {
-		t.Errorf("version probe error leaked a secret: %q", msg)
+	for _, secret := range []string{"hunter2", "example-pass", "example-token"} {
+		if strings.Contains(msg, secret) {
+			t.Errorf("version probe error leaked %q: %q", secret, msg)
+		}
+	}
+	if !strings.Contains(msg, "@proxy.invalid:8080") {
+		t.Errorf("version probe error = %q, want the proxy host kept", msg)
 	}
 }
 

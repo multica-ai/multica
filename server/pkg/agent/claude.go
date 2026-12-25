@@ -2460,7 +2460,9 @@ func withVersionProbeStderr(err error) error {
 		return err
 	}
 	// Redact before cutting, so a cut cannot hide the key that marks a secret.
-	excerpt := strings.Join(strings.Fields(sanitizeAgentDiagnostic(string(exitErr.Stderr))), " ")
+	// URL credentials (a proxy address, say) are not covered by the shared rules.
+	stderr := urlUserinfoRe.ReplaceAllString(string(exitErr.Stderr), "$1[REDACTED]@")
+	excerpt := strings.Join(strings.Fields(sanitizeAgentDiagnostic(stderr)), " ")
 	if excerpt == "" {
 		return err
 	}
