@@ -167,6 +167,8 @@ const STATUS: Entry[] = [
   ["status-backlog", "Backlog status icon.", "var(--muted-foreground)"],
   ["status-todo", "Todo status icon.", "var(--muted-foreground)"],
   ["status-in-progress", "In progress status icon.", "var(--warning)"],
+  ["status-started", "In progress projects, and custom in progress statuses without a colour of their own. A mark or a fill, not text.", "var(--warning)"],
+  ["status-started-foreground", "Text on a `status-started` fill, such as the project status badge.", "white"],
   ["status-in-review", "In review status icon.", "var(--success)"],
   ["status-done", "Done status icon.", "var(--info)"],
   ["status-blocked", "Blocked status icon.", "var(--destructive)"],
