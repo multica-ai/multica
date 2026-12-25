@@ -389,6 +389,9 @@ type Handler struct {
 	WorkspaceObjectPurger *service.WorkspaceObjectPurger
 	// LarkTyping owns the durable reaction cleanup worker, started under sweepCtx.
 	LarkTyping *lark.TypingIndicatorManager
+	// SlackTyping takes back the reactions whose run ended out of its hearing,
+	// started under sweepCtx.
+	SlackTyping *slack.TypingIndicatorManager
 	// SlackInstall owns the bring-your-own-app Slack install lifecycle (register
 	// pasted tokens / list / revoke) and the at-rest encryption of each app's bot
 	// + app tokens (MUL-3666). Nil unless MULTICA_SLACK_SECRET_KEY is set.
