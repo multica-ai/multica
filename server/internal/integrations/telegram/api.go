@@ -138,16 +138,18 @@ func (a *botAPI) call(ctx context.Context, method string, params any, out any) e
 
 // do performs one prepared Bot API request and decodes the envelope.
 func (a *botAPI) do(req *http.Request, method string, out any) error {
-	var unsent atomic.Bool
+	var unsent, answered atomic.Bool
 	req = req.WithContext(httptrace.WithClientTrace(req.Context(), &httptrace.ClientTrace{
 		// The transport moves a POST to another connection only when the one it
 		// had never took the request.
 		GetConn: func(string) { unsent.Store(true) },
 		GotConn: func(httptrace.GotConnInfo) { unsent.Store(false) },
+		// A redirect asks for a connection again, after a host took the request.
+		GotFirstResponseByte: func() { answered.Store(true) },
 	}))
 	resp, err := a.client.Do(req)
 	if err != nil {
-		return &requestError{method: method, cause: err, unsent: unsent.Load()}
+		return &requestError{method: method, cause: err, unsent: unsent.Load() && !answered.Load()}
 	}
 	defer resp.Body.Close()
 	var env envelope

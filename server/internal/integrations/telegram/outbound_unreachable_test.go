@@ -187,6 +187,19 @@ func TestIsUnsent(t *testing.T) {
 		t.Cleanup(srv.Close)
 		return srv
 	}
+	// redirected is a host that takes the request and points at one that
+	// refuses the connection.
+	redirected := func(code int) func(t *testing.T) (string, *http.Client) {
+		return func(t *testing.T) (string, *http.Client) {
+			gone := serve(t, drop, false)
+			gone.Close()
+			srv := serve(t, func(w http.ResponseWriter, r *http.Request) {
+				_, _ = io.Copy(io.Discard, r.Body)
+				http.Redirect(w, r, gone.URL, code)
+			}, false)
+			return srv.URL, srv.Client()
+		}
+	}
 	for _, tc := range []struct {
 		name  string
 		setup func(t *testing.T) (string, *http.Client)
@@ -240,6 +253,9 @@ func TestIsUnsent(t *testing.T) {
 			srv := serve(t, hang, true)
 			return srv.URL, srv.Client()
 		}, false},
+		{"answered with a 302 to a host that refuses", redirected(http.StatusFound), false},
+		{"answered with a 303 to a host that refuses", redirected(http.StatusSeeOther), false},
+		{"answered with a 307 to a host that refuses", redirected(http.StatusTemporaryRedirect), false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			base, client := tc.setup(t)
