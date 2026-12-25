@@ -1,6 +1,6 @@
 import type { ReactNode, RefObject } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/react-query";
 import type { InboxListHandle, InboxListSection } from "./inbox-list";
 import { I18nProvider } from "@multica/core/i18n/react";
@@ -10,6 +10,7 @@ import { RESOURCES } from "../../locales";
 import { NavigationProvider } from "../../navigation";
 import { InboxContextMenuProvider } from "./inbox-context-menu";
 import { V1InboxSplitList } from "./v1-inbox-split-list";
+import { useInboxTimeSamples } from "./inbox-row-time";
 import type { V1InboxWorkingEntry } from "./v1-inbox-sections";
 
 const revealRow = vi.hoisted(() => vi.fn());
@@ -877,6 +878,26 @@ describe("V1InboxSplitList", () => {
     expect(container.querySelector('[data-slot="v1-inbox-working-pulse"]')).toBeNull();
   });
 
+  it("sizes times across sections using the displayed Working task time", () => {
+    const now = Date.now();
+    const recent = makeItem({ created_at: new Date(now - 180_000).toISOString() });
+    const old = makeItem({ created_at: new Date(now - 1234 * 86_400_000).toISOString() });
+    const entry: V1InboxWorkingEntry = {
+      kind: "inbox",
+      key: "iss-1",
+      issueId: "iss-1",
+      item: recent,
+      taskCreatedAt: new Date(now).toISOString(),
+    };
+    const { result, rerender } = renderHook(
+      (compact: boolean) => useInboxTimeSamples([recent], [old], compact ? undefined : [entry]),
+      { initialProps: true, wrapper: ({ children }) => wrap(children) },
+    );
+    expect(result.current.split("\n")).toEqual(["59m", "23h", "1234d"]);
+    rerender(false);
+    expect(result.current.split("\n")).toEqual(["59m", "23h", "1234d", "just now"]);
+  });
+
   it("toggles Compact view and Show all workspace via the Working settings popover, deduping standard-row agent avatars", async () => {
     const workingItem = makeItem({
       id: "wk-1",
@@ -933,6 +954,7 @@ describe("V1InboxSplitList", () => {
     );
 
     // Compact mode is on by default, and workspace-other entries render under the divider.
+    expect(container.querySelector("[data-time-samples]")).toBeNull();
     expect(container.querySelector('[data-slot="v1-inbox-working"]')?.getAttribute("data-working-density")).toBe("compact");
     expect(screen.getByText("Queued")).toBeTruthy();
     expect(container.querySelector('[data-slot="v1-inbox-working-workspace-divider"]')).toHaveTextContent(
@@ -956,7 +978,7 @@ describe("V1InboxSplitList", () => {
     );
     expect(prefState.remoteByUserWs.get("u-1:ws-1")?.inboxWorkingCompact).toBe(false);
     const standardInboxRow = screen.getByTestId("working-row-iss-1");
-    expect(standardInboxRow).toBeTruthy();
+    expect(standardInboxRow.querySelector("[data-time-samples]")).toHaveClass("text-right", "tabular-nums");
     // Standard mode renders the active agent's avatar (not the stale notification actor) and dedupes it.
     const standardInboxAvatar = standardInboxRow.querySelector('[data-testid="working-avatar"]');
     expect(standardInboxAvatar?.getAttribute("data-actor-type")).toBe("agent");

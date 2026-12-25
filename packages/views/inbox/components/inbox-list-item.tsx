@@ -22,6 +22,7 @@ import {
 } from "./inbox-display";
 import { useInboxContextMenu } from "./inbox-context-menu";
 import { useStatusLabel } from "../../issues/utils/status-label";
+import { InboxRowTime } from "./inbox-row-time";
 import { InboxRowMenu } from "./inbox-row-menu";
 import { handleRowActivationKey } from "../../common/row-actions-menu";
 import { useAppShell } from "../../layout/app-shell-context";
@@ -262,9 +263,7 @@ export function InboxListItem({
               />
             </span>
           )}
-          <span className="shrink-0 whitespace-nowrap text-caption tabular-nums text-muted-foreground">
-            {timeAgo(item.created_at)}
-          </span>
+          <InboxRowTime>{timeAgo(item.created_at)}</InboxRowTime>
         </div>
       </div>
     </div>
