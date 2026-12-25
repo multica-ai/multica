@@ -6,12 +6,13 @@ import { defaultStorage } from "../platform/storage";
 import type { TrialReminderMilestone } from "./trial";
 
 /**
- * The trial's one-time notices: the welcome card, each reminder, and the
- * "trial ended" message. Each shows once per device.
+ * The trial's one-time notices: the welcome card, each reminder, the
+ * plans after the first result, and the "trial ended" message. Each shows once per device.
  */
 export type TrialNotice =
   | "welcome"
   | `reminder:${TrialReminderMilestone}`
+  | "first-result"
   | "ended";
 
 /** Keeps the persisted record small; old trials age out first. */
