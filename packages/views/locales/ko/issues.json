@@ -1638,6 +1638,7 @@
       "progress_title": "진행",
       "progress": "{{done}}/{{total}} 완료",
       "progress_delivered": "{{done}}/{{total}} 제출됨",
+      "undelivered_other": "제출 없이 멈춤 {{count}}개",
       "waiting_on": "남은 항목 {{ids}}",
       "waiting_item": "{{id}}({{reason}})",
       "waiting_reason": {

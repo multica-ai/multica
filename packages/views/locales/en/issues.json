@@ -1715,6 +1715,8 @@
       "progress_title": "Progress",
       "progress": "{{done}}/{{total}} finished",
       "progress_delivered": "{{done}}/{{total}} delivered",
+      "undelivered_one": "{{count}} stopped without delivering",
+      "undelivered_other": "{{count}} stopped without delivering",
       "waiting_on": "waiting on {{ids}}",
       "waiting_item": "{{id}} ({{reason}})",
       "waiting_reason": {

@@ -54,9 +54,11 @@ type systemWakeupResponse struct {
 	Waiting []string `json:"waiting"`
 	// WaitingOn says what each of Waiting is doing; only with timing
 	// "delivered": running, queued, member, wakeup or sub_issues.
-	WaitingOn  []systemWakeupWait  `json:"waiting_on"`
-	NotStarted int                 `json:"not_started"`
-	Target     *systemWakeupTarget `json:"target"`
+	WaitingOn []systemWakeupWait `json:"waiting_on"`
+	// Undelivered are the sub-issues in Total that stopped without delivering.
+	Undelivered int                 `json:"undelivered"`
+	NotStarted  int                 `json:"not_started"`
+	Target      *systemWakeupTarget `json:"target"`
 	// Blocked says why the rule would not start a run right now: "backlog",
 	// "member_assignee" (it notifies the member instead) or "no_assignee".
 	Blocked string `json:"blocked"`
@@ -210,6 +212,9 @@ func (h *Handler) describeDelivery(ctx context.Context, out *systemWakeupRespons
 			continue
 		}
 		out.Total++
+		if c.Undelivered() {
+			out.Undelivered++
+		}
 		if c.State != service.SubIssueWaiting {
 			continue
 		}

@@ -69,14 +69,20 @@ ORDER BY created_at DESC,id DESC LIMIT 1;
 
 -- name: ListParentsOfChangedChildren :many
 -- Parents that have not heard yet about a change on one of these sub-issues.
-SELECT DISTINCT parent_id FROM issue_child_event
-WHERE child_id=ANY(@child_ids::uuid[]) AND processed_at IS NULL;
+-- LATERAL with OFFSET 0 looks each id up by its index; with ANY a generic plan
+-- walks every workspace's pending changes instead.
+SELECT DISTINCT e.parent_id FROM unnest(@child_ids::uuid[]) AS ids(id)
+CROSS JOIN LATERAL (
+ SELECT parent_id FROM issue_child_event WHERE child_id=ids.id AND processed_at IS NULL OFFSET 0
+) e;
 
 -- name: ListHeldChildDoneRules :many
 -- The child_done rules of these issues that owe a wake and check again on a
--- schedule (next_fire_at is only set then).
-SELECT * FROM issue_wakeup
-WHERE issue_id=ANY(@issue_ids::uuid[]) AND system_rule='child_done' AND enabled AND next_fire_at IS NOT NULL;
+-- schedule (next_fire_at is only set then). One lookup per id, as above.
+SELECT w.* FROM unnest(@issue_ids::uuid[]) AS ids(id)
+CROSS JOIN LATERAL (
+ SELECT * FROM issue_wakeup WHERE issue_id=ids.id AND system_rule='child_done' AND enabled AND next_fire_at IS NOT NULL OFFSET 0
+) w;
 
 -- name: ListHeldParentChildDoneRules :many
 -- The same for the parent of this issue.

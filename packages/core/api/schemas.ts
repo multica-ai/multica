@@ -5989,6 +5989,7 @@ export const SystemWakeupSchema = z.object({
   waiting_on: z.array(z.object({
     identifier: z.string(), reason: z.enum(["running", "queued", "member", "wakeup", "sub_issues"]).or(z.literal("")).catch(""),
   })).optional().catch(undefined),
+  undelivered: z.number().int().nonnegative().optional().catch(undefined),
   not_started: z.number().int().nonnegative().optional().catch(undefined),
   target: z.object({ type: z.enum(["agent", "squad", "member"]), id: z.string(), name: z.string() }).nullable().catch(null),
   blocked: z.enum(["", "backlog", "member_assignee", "no_assignee"]).catch(""),

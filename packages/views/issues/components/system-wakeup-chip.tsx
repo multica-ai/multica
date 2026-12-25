@@ -119,10 +119,12 @@ function SystemWakeupChip({
         })
       : wait.identifier;
   const waiting = delivered && rule.waiting_on ? rule.waiting_on.map(waitingFor) : rule.waiting;
-  const counts = { done: rule.total - rule.remaining, total: rule.total };
+  const undelivered = delivered ? (rule.undelivered ?? 0) : 0;
+  const counts = { done: rule.total - rule.remaining - undelivered, total: rule.total };
   const progress: string[] = [];
   if (!delivered) progress.push(t(($) => $.wakeups.system.progress, counts));
   else if (rule.total > 0) progress.push(t(($) => $.wakeups.system.progress_delivered, counts));
+  if (undelivered > 0) progress.push(t(($) => $.wakeups.system.undelivered, { count: undelivered }));
   if (waiting.length > 0) progress.push(t(($) => $.wakeups.system.waiting_on, { ids: waiting.join(", ") }));
   if (rule.not_started) progress.push(t(($) => $.wakeups.system.not_started, { count: rule.not_started }));
   return (

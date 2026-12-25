@@ -70,15 +70,15 @@ describe("SystemWakeupChips", () => {
     expect(screen.getByText(/2\/3 已结束/)).toHaveTextContent("还差 MUL-7704");
   });
 
-  it("says who still works on a sub-issue when the rule waits for delivery", async () => {
+  it("says what was delivered and who still works on a sub-issue when the rule waits for delivery", async () => {
     rules = [childDone({
-      timing: "delivered", total: 4, remaining: 2, not_started: 1, waiting: ["MUL-1", "MUL-2"],
+      timing: "delivered", total: 5, remaining: 2, undelivered: 1, not_started: 1, waiting: ["MUL-1", "MUL-2"],
       waiting_on: [{ identifier: "MUL-1", reason: "running" }, { identifier: "MUL-2", reason: "" }],
     })];
     renderWithI18n(<SystemWakeupChips workspaceId="ws" issueId="issue" />, { locale: "zh-Hans" });
     fireEvent.click(screen.getByRole("button", { name: "交付后唤醒 Emacs" }));
     expect(await screen.findByText("当子任务全部交付时")).toBeVisible();
-    expect(screen.getByText("2/4 已交付 · 还差 MUL-1（运行中）, MUL-2 · 1 个未开始")).toBeVisible();
+    expect(screen.getByText("2/5 已交付 · 1 个停下但没交付 · 还差 MUL-1（运行中）, MUL-2 · 1 个未开始")).toBeVisible();
     expect(screen.getByRole("combobox", { name: "什么时候唤醒" })).toHaveTextContent("全部交付后");
     expect(screen.getByText(/工作区默认：全部关闭后。/)).toBeVisible();
   });

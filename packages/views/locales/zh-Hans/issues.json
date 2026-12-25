@@ -1638,6 +1638,7 @@
       "progress_title": "进度",
       "progress": "{{done}}/{{total}} 已结束",
       "progress_delivered": "{{done}}/{{total}} 已交付",
+      "undelivered_other": "{{count}} 个停下但没交付",
       "waiting_on": "还差 {{ids}}",
       "waiting_item": "{{id}}（{{reason}}）",
       "waiting_reason": {

@@ -694,6 +694,13 @@ func (s *IssueWakeupService) dispatchSystem(ctx context.Context, prev db.IssueWa
 		if err != nil {
 			return err
 		}
+		// An agent can close its sub-issue and with it the stage while its run
+		// goes on. The rule then owes the wake, as in a parked parent, so the
+		// closed stage and the end of that run are one.
+		owed := wakes && reading.waitsFor(func(d SubIssueDelivery) bool { return d.facts.Closed })
+		if owed {
+			wakes, state = false, ""
+		}
 		finished := reading.complete() && !reading.held
 		if finished {
 			wakes = true
@@ -711,7 +718,7 @@ func (s *IssueWakeupService) dispatchSystem(ctx context.Context, prev db.IssueWa
 			reading.changed = nil
 		}
 		state = childDoneState{Stage: state, Changed: reading.changed}.String()
-		next = reading.recheck(now)
+		next = reading.recheck(now, owed)
 	}
 	if wakes {
 		// Only a run needs permission; a member assignee is just notified.

@@ -480,12 +480,14 @@ func (q *Queries) ListChildConditionWakeups(ctx context.Context, issueID pgtype.
 }
 
 const listHeldChildDoneRules = `-- name: ListHeldChildDoneRules :many
-SELECT id, workspace_id, issue_id, agent_id, created_by, source_task_id, parent_comment_id, instruction, kind, mode, event_types, filter_agent_id, filter_task_id, interval_seconds, cron_expression, timezone, next_fire_at, enabled, disabled_at, revision, last_task_id, last_error, created_at, updated_at, filter_actor_type, filter_actor_id, expires_at, expiry_seconds, on_timeout, timed_out_at, system_rule, customized_at, condition, condition_state, max_fires, fire_count, paused_reason, instruction_updated_by FROM issue_wakeup
-WHERE issue_id=ANY($1::uuid[]) AND system_rule='child_done' AND enabled AND next_fire_at IS NOT NULL
+SELECT w.id, w.workspace_id, w.issue_id, w.agent_id, w.created_by, w.source_task_id, w.parent_comment_id, w.instruction, w.kind, w.mode, w.event_types, w.filter_agent_id, w.filter_task_id, w.interval_seconds, w.cron_expression, w.timezone, w.next_fire_at, w.enabled, w.disabled_at, w.revision, w.last_task_id, w.last_error, w.created_at, w.updated_at, w.filter_actor_type, w.filter_actor_id, w.expires_at, w.expiry_seconds, w.on_timeout, w.timed_out_at, w.system_rule, w.customized_at, w.condition, w.condition_state, w.max_fires, w.fire_count, w.paused_reason, w.instruction_updated_by FROM unnest($1::uuid[]) AS ids(id)
+CROSS JOIN LATERAL (
+ SELECT id, workspace_id, issue_id, agent_id, created_by, source_task_id, parent_comment_id, instruction, kind, mode, event_types, filter_agent_id, filter_task_id, interval_seconds, cron_expression, timezone, next_fire_at, enabled, disabled_at, revision, last_task_id, last_error, created_at, updated_at, filter_actor_type, filter_actor_id, expires_at, expiry_seconds, on_timeout, timed_out_at, system_rule, customized_at, condition, condition_state, max_fires, fire_count, paused_reason, instruction_updated_by FROM issue_wakeup WHERE issue_id=ids.id AND system_rule='child_done' AND enabled AND next_fire_at IS NOT NULL OFFSET 0
+) w
 `
 
 // The child_done rules of these issues that owe a wake and check again on a
-// schedule (next_fire_at is only set then).
+// schedule (next_fire_at is only set then). One lookup per id, as above.
 func (q *Queries) ListHeldChildDoneRules(ctx context.Context, issueIds []pgtype.UUID) ([]IssueWakeup, error) {
 	rows, err := q.db.Query(ctx, listHeldChildDoneRules, issueIds)
 	if err != nil {
@@ -649,11 +651,15 @@ func (q *Queries) ListIssuePullRequestLinkers(ctx context.Context, issueID pgtyp
 }
 
 const listParentsOfChangedChildren = `-- name: ListParentsOfChangedChildren :many
-SELECT DISTINCT parent_id FROM issue_child_event
-WHERE child_id=ANY($1::uuid[]) AND processed_at IS NULL
+SELECT DISTINCT e.parent_id FROM unnest($1::uuid[]) AS ids(id)
+CROSS JOIN LATERAL (
+ SELECT parent_id FROM issue_child_event WHERE child_id=ids.id AND processed_at IS NULL OFFSET 0
+) e
 `
 
 // Parents that have not heard yet about a change on one of these sub-issues.
+// LATERAL with OFFSET 0 looks each id up by its index; with ANY a generic plan
+// walks every workspace's pending changes instead.
 func (q *Queries) ListParentsOfChangedChildren(ctx context.Context, childIds []pgtype.UUID) ([]pgtype.UUID, error) {
 	rows, err := q.db.Query(ctx, listParentsOfChangedChildren, childIds)
 	if err != nil {

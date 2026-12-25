@@ -196,6 +196,141 @@ func TestDeliveryWaitsForEveryoneAtWork(t *testing.T) {
 	c.woken(t, "cancelled before it started", 2)
 }
 
+// An agent may close its sub-issue, and with it a stage, while its run goes on.
+// The round ends with the run, and the closed stage belongs to the same wake.
+func TestDeliveryWaitsForTheRunOfAClosedSubIssue(t *testing.T) {
+	c := newDeliveryWave(t)
+	first, firstRun := c.worker(t, 0)
+	second, secondRun := c.worker(t, 0)
+	c.pass(t)
+	c.set(t, first, "in_review")
+	c.end(t, firstRun, "completed")
+	c.set(t, second, "done")
+	c.pass(t)
+	c.woken(t, "closed, its run still going", 0)
+	c.end(t, secondRun, "completed")
+	c.woken(t, "its run ended", 1)
+	c.finishParent(t)
+
+	staged, run := c.worker(t, 1)
+	c.child(t, "backlog", 2)
+	c.set(t, first, "done")
+	c.pass(t)
+	c.set(t, staged, "done")
+	c.pass(t)
+	c.tick(t)
+	c.woken(t, "stage 1 closed, its run still going", 1)
+	if n := c.Count(t, "SELECT count(*) FROM issue_wakeup WHERE issue_id=$1 AND next_fire_at IS NOT NULL", c.issue); n != 1 {
+		t.Fatal("the rule owes the closed stage but does not check again")
+	}
+	c.end(t, run, "completed")
+	c.woken(t, "that run ended too", 2)
+	c.finishParent(t)
+	c.pass(t)
+	c.tick(t)
+	c.woken(t, "nothing changed", 2)
+
+	// Done by someone else while its run waits in the queue.
+	queued := c.child(t, "todo", 0)
+	c.Exec(t, "UPDATE issue SET assignee_type='agent',assignee_id=$2 WHERE id=$1", queued, c.agent)
+	run = c.start(t, queued, "queued")
+	c.set(t, queued, "done")
+	c.pass(t)
+	c.woken(t, "closed, its run may still start", 2)
+	c.end(t, run, "cancelled")
+	c.woken(t, "closed, its run was called off", 3)
+}
+
+// A status from the round before says nothing about rework that failed. One
+// written during the failed run, or after it, does.
+func TestDeliveryReportsFailedRework(t *testing.T) {
+	c := newDeliveryWave(t)
+	a, run := c.worker(t, 0)
+	c.pass(t)
+	c.set(t, a, "in_review")
+	c.end(t, run, "completed")
+	c.woken(t, "delivered", 1)
+	c.finishParent(t)
+
+	c.end(t, c.run(t, a), "failed")
+	c.woken(t, "rework failed", 2)
+	wantOutcomes(t, "rework failed", c.outcomes(t), map[string]string{a: "run_failed*"})
+	c.finishParent(t)
+	c.end(t, c.run(t, a), "cancelled")
+	c.woken(t, "rework stopped by someone", 3)
+	wantOutcomes(t, "rework stopped", c.outcomes(t), map[string]string{a: "run_cancelled*"})
+	c.finishParent(t)
+
+	c.set(t, a, "in_progress")
+	run = c.run(t, a)
+	c.set(t, a, "in_review")
+	c.end(t, run, "failed")
+	c.woken(t, "delivered, then its run failed", 4)
+	wantOutcomes(t, "delivered in the failed run", c.outcomes(t), map[string]string{a: "delivered*"})
+	c.finishParent(t)
+
+	c.end(t, c.run(t, a), "failed")
+	c.woken(t, "rework failed again", 5)
+	c.finishParent(t)
+	c.set(t, a, "done")
+	c.pass(t)
+	c.woken(t, "accepted as it is", 5)
+	children, err := ReadSubIssueDelivery(t.Context(), c.Pool, c.q, parseTestUUID(t, c.WorkspaceID), c.issue)
+	if err != nil || len(children) != 1 || children[0].Undelivered() {
+		t.Fatalf("closed after the failure = %+v (%v)", children, err)
+	}
+}
+
+// A rule that is off records nothing that only delivery needs, on the issue and
+// as the workspace default a parent without a rule would follow.
+func TestDeliveryRecordsNothingWhileOff(t *testing.T) {
+	c := newDeliveryWave(t)
+	ctx := context.Background()
+	recorded := func() int {
+		return c.Count(t, "SELECT count(*) FROM issue_child_event WHERE workspace_id=$1 AND kind IN ('changed','ran')", c.WorkspaceID)
+	}
+	deliver := func() {
+		t.Helper()
+		a, run := c.worker(t, 0)
+		c.set(t, a, "in_review")
+		c.end(t, run, "completed")
+	}
+	c.child(t, "backlog", 0)
+	c.pass(t)
+	off, on := false, true
+	if _, err := c.s.UpdateChildDoneRule(ctx, c.issue, parseTestUUID(t, c.UserID), SystemWakeupInput{Enabled: &off}); err != nil {
+		t.Fatal(err)
+	}
+	deliver()
+	if n := recorded(); n != 0 {
+		t.Fatalf("a rule that is off recorded %d changes", n)
+	}
+	if _, err := c.s.UpdateChildDoneRule(ctx, c.issue, parseTestUUID(t, c.UserID), SystemWakeupInput{Enabled: &on}); err != nil {
+		t.Fatal(err)
+	}
+	c.woken(t, "delivered while the rule was off", 0)
+	deliver()
+	c.woken(t, "delivered after it was turned on", 1)
+
+	reads := func(settings string) (out bool) {
+		t.Helper()
+		c.Exec(t, "UPDATE workspace SET settings=$2 WHERE id=$1", c.WorkspaceID, settings)
+		c.QueryRow(t, "SELECT child_rule_reads_delivery($1,gen_random_uuid())", c.WorkspaceID).Scan(&out)
+		return out
+	}
+	for settings, want := range map[string]bool{
+		`{}`: false,
+		`{"system_wakeup_child_done_timing":"closed"}`:                                     false,
+		`{"system_wakeup_child_done_timing":"delivered"}`:                                  true,
+		`{"system_wakeup_child_done_timing":"delivered","system_wakeup_child_done":true}`:  true,
+		`{"system_wakeup_child_done_timing":"delivered","system_wakeup_child_done":false}`: false,
+	} {
+		if got := reads(settings); got != want {
+			t.Errorf("without a rule, %s reads delivery = %v, want %v", settings, got, want)
+		}
+	}
+}
+
 // A sub-issue whose agent handed out sub-issues of its own is not finished.
 func TestDeliveryFollowsNestedSubIssues(t *testing.T) {
 	c := newDeliveryWave(t)
@@ -418,7 +553,11 @@ func TestSubIssueDeliveryRead(t *testing.T) {
 		"running":                     {with(agent, func(f *subIssueFacts) { f.ActiveRun = "running" }), SubIssueWaiting, "running"},
 		"running while in review":     {with(agent, func(f *subIssueFacts) { f.ActiveRun, f.Status = "running", "in_review" }), SubIssueWaiting, "running"},
 		"retry waiting":               {with(agent, func(f *subIssueFacts) { f.ActiveRun, f.LastRun = "deferred", "failed" }), SubIssueWaiting, "queued"},
-		"closed while still running":  {with(agent, func(f *subIssueFacts) { f.ActiveRun, f.Closed = "running", true }), SubIssueSettled, "delivered"},
+		"closed while still running":  {with(agent, func(f *subIssueFacts) { f.ActiveRun, f.Closed = "running", true }), SubIssueWaiting, "running"},
+		"closed, input on its way":    {with(agent, func(f *subIssueFacts) { f.FollowUp, f.Closed = true, true }), SubIssueWaiting, "queued"},
+		"rework failed":               {with(agent, func(f *subIssueFacts) { f.Status, f.LastRun, f.Outdated = "in_review", "failed", true }), SubIssueSettled, "run_failed"},
+		"unblocking it failed":        {with(agent, func(f *subIssueFacts) { f.Status, f.LastRun, f.Outdated = "blocked", "failed", true }), SubIssueSettled, "run_failed"},
+		"called off, its run stopped": {with(agent, func(f *subIssueFacts) { f.Closed, f.Cancelled, f.LastRun, f.Outdated = true, true, "cancelled", true }), SubIssueSettled, "cancelled"},
 		"input still on its way":      {with(agent, func(f *subIssueFacts) { f.LastRun, f.FollowUp = "completed", true }), SubIssueWaiting, "queued"},
 		"ended without a result":      {with(agent, func(f *subIssueFacts) { f.LastRun = "completed" }), SubIssueSettled, "run_ended"},
 		"stopped by someone":          {with(agent, func(f *subIssueFacts) { f.LastRun = "cancelled" }), SubIssueSettled, "run_cancelled"},

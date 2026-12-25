@@ -1638,6 +1638,7 @@
       "progress_title": "進捗",
       "progress": "{{done}}/{{total}} 完了",
       "progress_delivered": "{{done}}/{{total}} 提出済み",
+      "undelivered_other": "未提出のまま停止 {{count}} 件",
       "waiting_on": "残り {{ids}}",
       "waiting_item": "{{id}}（{{reason}}）",
       "waiting_reason": {

@@ -21,18 +21,20 @@ ALTER TABLE issue_child_event
  ADD CONSTRAINT issue_child_event_kind_check
   CHECK (kind IN ('closed','reopened','attached','detached','restaged','changed','ran')) NOT VALID;
 
--- A parent's own rule decides; without one yet, the workspace default it will
--- be created with does.
+-- A parent's own rule decides, also that it is off; without one yet, the
+-- workspace default it will be created with does.
 CREATE OR REPLACE FUNCTION child_rule_reads_delivery(ws uuid, parent uuid) RETURNS boolean
 LANGUAGE plpgsql STABLE AS $$
-DECLARE timing text;
+DECLARE reads boolean;
 BEGIN
- SELECT COALESCE(condition->>'timing','closed') INTO timing FROM issue_wakeup
+ SELECT enabled AND condition->>'timing'='delivered' INTO reads FROM issue_wakeup
  WHERE issue_id=parent AND system_rule='child_done';
  IF NOT FOUND THEN
-  SELECT settings->>'system_wakeup_child_done_timing' INTO timing FROM workspace WHERE id=ws;
+  SELECT settings->>'system_wakeup_child_done_timing'='delivered'
+   AND settings->'system_wakeup_child_done' IS DISTINCT FROM 'false'::jsonb
+  INTO reads FROM workspace WHERE id=ws;
  END IF;
- RETURN COALESCE(timing='delivered',false);
+ RETURN COALESCE(reads,false);
 END $$;
 
 -- Same as 1045, plus previous_status and the 'changed' kind.

@@ -144,6 +144,8 @@ export interface SystemWakeup {
   waiting: string[];
   /** With `delivered`: what each of `waiting` is doing. */
   waiting_on?: SubIssueWait[];
+  /** With `delivered`: sub-issues in `total` that stopped without delivering. */
+  undelivered?: number;
   /** With `delivered`: sub-issues nobody was asked to work on; not in `total`. */
   not_started?: number;
   target: { type: "agent" | "squad" | "member"; id: string; name: string } | null;

@@ -1868,6 +1868,10 @@
       "progress_title": "Прогресс",
       "progress": "{{done}}/{{total}} завершено",
       "progress_delivered": "{{done}}/{{total}} сдано",
+      "undelivered_one": "{{count}} без результата",
+      "undelivered_few": "{{count}} без результата",
+      "undelivered_many": "{{count}} без результата",
+      "undelivered_other": "{{count}} без результата",
       "waiting_on": "ожидает {{ids}}",
       "waiting_item": "{{id}} ({{reason}})",
       "waiting_reason": {

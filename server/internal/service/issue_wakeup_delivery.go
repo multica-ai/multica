@@ -176,6 +176,7 @@ type subIssueFacts struct {
 	OwnWakeup    bool // its agent set a wakeup and waits for it
 	ActiveRun    string
 	LastRun      string // the last run that ended after starting, or failed
+	Outdated     bool   // the last run failed or was cancelled, and the status is from before it
 }
 
 // explicit reports a status that says by itself whether the work was delivered.
@@ -183,22 +184,30 @@ func (f subIssueFacts) explicit() bool {
 	return f.Closed || f.Status == issuestatus.InReview || f.Status == issuestatus.Blocked
 }
 
-// read decides what the sub-issue counts as. Sub-issues of its own are the
-// caller's to check (mayAwaitSubIssues).
+// queued reports a run that did not start yet.
+func (f subIssueFacts) queued() bool {
+	return f.ActiveRun == "queued" || f.ActiveRun == "deferred"
+}
+
+// read decides what the sub-issue counts as. Whatever its status says, it
+// waits while its agent has a run or input to read: an agent may deliver or
+// close its sub-issue and keep working. Sub-issues of its own are the caller's
+// to check (mayAwaitSubIssues).
 func (f subIssueFacts) read() (state, reason string) {
 	switch {
-	case f.Pending:
-		return SubIssueWaiting, "queued"
-	case f.Cancelled:
-		return SubIssueSettled, "cancelled"
-	case f.Closed:
-		return SubIssueSettled, "delivered"
-	case f.ActiveRun == "queued" || f.ActiveRun == "deferred":
+	case f.Pending || f.queued():
 		return SubIssueWaiting, "queued"
 	case f.ActiveRun != "":
 		return SubIssueWaiting, "running"
 	case f.FollowUp:
 		return SubIssueWaiting, "queued"
+	case f.Cancelled:
+		return SubIssueSettled, "cancelled"
+	case f.explicit() && f.Outdated:
+		// Rework that failed: the status still says how the round before ended.
+		return SubIssueSettled, "run_" + f.LastRun
+	case f.Closed:
+		return SubIssueSettled, "delivered"
 	case f.Status == issuestatus.InReview:
 		return SubIssueSettled, "delivered"
 	case f.Status == issuestatus.Blocked:
@@ -247,9 +256,12 @@ func (e childEvent) news(now subIssueFacts, wasParked bool) bool {
 	case now.AssigneeType == "member":
 		return true
 	}
-	return now.ActiveRun == "" && now.LastRun == ""
+	return (now.ActiveRun == "" || now.queued()) && now.LastRun == ""
 }
 
+// The recorded status changes date a sub-issue's status against its last run.
+// They are kept for seven days after they were handled; past that, a failed
+// last run speaks for the sub-issue.
 const subIssueDeliverySQL = `SELECT i.id,i.number,i.title,i.status,COALESCE(i.assignee_type,''),
  i.triage_state IS NOT NULL,
  COALESCE(p.visibility='private' AND i.project_id IS DISTINCT FROM parent.project_id,false),
@@ -259,16 +271,19 @@ const subIssueDeliverySQL = `SELECT i.id,i.number,i.title,i.status,COALESCE(i.as
  COALESCE((SELECT t.status FROM agent_task_queue t WHERE t.issue_id=i.id
   AND t.status IN ('queued','deferred','dispatched','running','waiting_local_directory')
   ORDER BY (t.status IN ('queued','deferred')) LIMIT 1),''),
- COALESCE((SELECT t.status FROM agent_task_queue t WHERE t.issue_id=i.id
-  AND (t.status IN ('completed','failed') OR t.status='cancelled' AND t.started_at IS NOT NULL)
-  ORDER BY t.completed_at DESC NULLS LAST,t.id DESC LIMIT 1),''),
- EXISTS(SELECT 1 FROM comment_delivery_obligation o WHERE o.issue_id=i.id),
+ COALESCE(last.status,''),
+ COALESCE(last.status IN ('failed','cancelled') AND NOT EXISTS(SELECT 1 FROM issue_child_event e WHERE e.child_id=i.id
+  AND (e.kind IN ('closed','reopened') OR e.kind='changed' AND e.previous_status IS NOT NULL) AND e.created_at>=last.began),false),
+ EXISTS(SELECT 1 FROM comment_delivery_obligation o WHERE o.workspace_id=$2 AND o.issue_id=i.id),
  EXISTS(SELECT 1 FROM issue_wakeup w WHERE w.issue_id=i.id AND w.enabled AND w.system_rule IS NULL AND w.mode='once'
   AND ((w.expires_at IS NOT NULL AND w.expires_at>now()) OR (w.kind='at' AND w.next_fire_at>now())
    OR (w.kind='event' AND w.condition IS NOT NULL AND w.expires_at IS NULL AND w.source_task_id IS NOT NULL))),
  EXISTS(SELECT 1 FROM issue_wakeup w WHERE w.issue_id=i.id AND w.enabled AND w.system_rule='blockers_done' AND w.condition_state='' AND w.next_fire_at IS NOT NULL),
  i.status NOT IN ('done','cancelled') AND issue_has_open_blockers(i.workspace_id,i.id)
  FROM issue i JOIN issue parent ON parent.id=i.parent_issue_id LEFT JOIN project p ON p.id=i.project_id
+ LEFT JOIN LATERAL (SELECT t.status,COALESCE(t.started_at,t.created_at) AS began FROM agent_task_queue t WHERE t.issue_id=i.id
+  AND (t.status IN ('completed','failed') OR t.status='cancelled' AND t.started_at IS NOT NULL)
+  ORDER BY t.completed_at DESC NULLS LAST,t.id DESC LIMIT 1) last ON true
  WHERE i.parent_issue_id=$1 AND i.workspace_id=$2 ORDER BY i.stage NULLS LAST,i.number`
 
 // ReadSubIssueDelivery reads what each sub-issue of an issue counts as while
@@ -289,7 +304,7 @@ func readSubIssueDelivery(ctx context.Context, conn db.DBTX, q *db.Queries, work
 		var d SubIssueDelivery
 		f := &d.facts
 		err := row.Scan(&d.ID, &d.Number, &d.Title, &d.Status, &f.AssigneeType, &f.Parked, &d.Restricted, &f.Pending,
-			&f.ActiveRun, &f.LastRun, &f.FollowUp, &f.OwnWakeup, &f.Starting, &f.Blocked)
+			&f.ActiveRun, &f.LastRun, &f.Outdated, &f.FollowUp, &f.OwnWakeup, &f.Starting, &f.Blocked)
 		f.Status = d.Status
 		return d, err
 	})
@@ -374,9 +389,9 @@ func (r deliveryReading) complete() bool {
 }
 
 // recheck is when to look again although no sub-issue change was recorded. A
-// rule that owes nothing does not.
-func (r deliveryReading) recheck(now time.Time) pgtype.Timestamptz {
-	if len(r.changed) == 0 {
+// rule that owes nothing does not. owed is a closed stage it did not report yet.
+func (r deliveryReading) recheck(now time.Time, owed bool) pgtype.Timestamptz {
+	if len(r.changed) == 0 && !owed {
 		return pgtype.Timestamptz{}
 	}
 	wait := deliveryRecheckSoon

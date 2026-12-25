@@ -291,6 +291,12 @@ func TestSystemWakeupTiming(t *testing.T) {
 	if rule = listSystemWakeupsFor(t, fx.parent.ID)[0]; rule.Enabled || rule.Timing != "delivered" {
 		t.Fatalf("turned off = %+v", rule)
 	}
+
+	// What stopped without delivering is counted apart.
+	updateChildStatus(t, idle, "blocked")
+	if rule = listSystemWakeupsFor(t, fx.parent.ID)[0]; rule.Total != 2 || rule.Remaining != 0 || rule.Undelivered != 1 || rule.NotStarted != 0 {
+		t.Fatalf("one delivered, one blocked = %+v", rule)
+	}
 }
 
 // Only new workspaces wait for delivery; one without the setting keeps waiting
