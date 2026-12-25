@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -9,7 +10,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/multica-ai/multica/server/internal/daemon/execenv"
 	"github.com/multica-ai/multica/server/internal/daemon/repocache"
 )
 
@@ -83,8 +86,9 @@ func newSquashTestCheckout(t *testing.T, wsID string, partial, isolated bool) (r
 }
 
 // GitHub #12832: a multi-commit branch squash-merged into main (with the PR
-// branch deleted) must classify as merged, even after main moves on and later
-// edits a file the PR touched.
+// branch deleted) must classify as merged, also after main moves on in other
+// files. Once main edits or reverts a file the branch touched, the checkout no
+// longer matches main and is kept.
 func TestInspectCheckoutGitState_MultiCommitSquashMergeIsMerged(t *testing.T) {
 	t.Parallel()
 
@@ -101,15 +105,20 @@ func TestInspectCheckoutGitState_MultiCommitSquashMergeIsMerged(t *testing.T) {
 		t.Fatalf("squash-merged checkout state = %s, want merged", got)
 	}
 
-	// main keeps moving: an unrelated change plus a later edit to a file the PR
-	// touched. The PR's content still landed on main, so it stays merged.
 	commitFileForGC(t, remoteDir, "other.txt", "other\n", "unrelated")
-	commitFileForGC(t, remoteDir, "src/shared.go", "package src\n\n// v3\n", "follow-up edit")
 	if err := cache.Fetch(barePath); err != nil {
 		t.Fatalf("cache.Fetch: %v", err)
 	}
 	if got := inspectCheckoutGitState(context.Background(), checkout); got != checkoutStateMerged {
-		t.Fatalf("squash-merged checkout after main advanced = %s, want merged", got)
+		t.Fatalf("squash-merged checkout after unrelated main commit = %s, want merged", got)
+	}
+
+	commitFileForGC(t, remoteDir, "src/shared.go", "package src\n\n// v1\n", "main reverts part of the PR")
+	if err := cache.Fetch(barePath); err != nil {
+		t.Fatalf("cache.Fetch: %v", err)
+	}
+	if got := inspectCheckoutGitState(context.Background(), checkout); got != checkoutStateUnpushed {
+		t.Fatalf("checkout whose file main changed again = %s, want unpushed", got)
 	}
 }
 
@@ -148,7 +157,6 @@ func TestInspectCheckoutGitState_PartialCloneSquashMergeIsMergedWithoutFetch(t *
 	commitFileForGC(t, checkout, "feature.txt", "one\ntwo\n", "feat: part 2")
 	commitFileForGC(t, checkout, "src/shared.go", "package src\n\n// v2\n", "feat: part 3")
 	squashMergeIntoRemote(t, remoteDir, checkout)
-	commitFileForGC(t, remoteDir, "src/shared.go", "package src\n\n// v3\n", "follow-up edit")
 	if err := cache.Fetch(barePath); err != nil {
 		t.Fatalf("cache.Fetch: %v", err)
 	}
@@ -216,5 +224,135 @@ func TestInspectCheckoutGitState_IsolatedOtherBranchSquashThenLocalRevertIsUnpus
 	runGitForGC(t, checkout, "checkout", taskBranch)
 	if got := inspectCheckoutGitState(context.Background(), checkout); got != checkoutStateUnpushed {
 		t.Fatalf("isolated checkout with locally reverted side branch = %s, want unpushed", got)
+	}
+}
+
+// An unpublished undo must survive GC even when what remains of the branch
+// equals a change that landed on main on its own before the squash.
+func TestGC_PartialSquashKeepsUnpublishedUndo(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []struct {
+		name           string
+		isolated, side bool
+	}{
+		{name: "linked current branch"},
+		{name: "isolated current branch", isolated: true},
+		{name: "isolated other branch", isolated: true, side: true},
+	} {
+		for _, earlierLanding := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/earlier standalone landing=%v", mode.name, earlierLanding), func(t *testing.T) {
+				t.Parallel()
+				remote, bare, cache, checkout := newSquashTestCheckout(t, "ws-partial-squash", false, mode.isolated)
+				taskBranch := strings.TrimSpace(runGitOutputForGC(t, checkout, "symbolic-ref", "--short", "HEAD"))
+				if mode.side {
+					runGitForGC(t, checkout, "checkout", "-b", "side")
+				}
+				commitFileForGC(t, checkout, "a.txt", "A\n", "add A")
+				commitFileForGC(t, checkout, "src/shared.go", "package src\n\n// v2\n", "change B")
+				if earlierLanding {
+					commitFileForGC(t, remote, "a.txt", "A\n", "land A independently")
+				}
+				squashMergeIntoRemote(t, remote, checkout)
+				if err := cache.Fetch(bare); err != nil {
+					t.Fatal(err)
+				}
+				if mode.isolated {
+					runGitForGC(t, checkout, "fetch", "origin")
+				}
+				commitFileForGC(t, checkout, "src/shared.go", "package src\n\n// v1\n", "undo B locally")
+				if mode.side {
+					runGitForGC(t, checkout, "checkout", taskBranch)
+				}
+				if got := inspectCheckoutGitState(context.Background(), checkout); got != checkoutStateUnpushed {
+					t.Errorf("unpublished undo of B classified %s, want unpushed", got)
+				}
+
+				// Run the production sweep against only this test's environment.
+				d := newGCTestDaemon(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = w.Write([]byte(`{"issues":[{"id":"issue1","found":true,"status":"in_progress","category":"started"}]}`))
+				}))
+				d.cfg.GCTTL = time.Hour
+				d.cfg.GCUnchangedCheckoutTTL = time.Hour
+				d.cfg.GCArtifactTTL = 0
+				d.cfg.GCRepoMaintenanceEnabled = false
+				taskDir := createTaskDir(t, d.cfg.WorkspacesRoot, "ws1", "task1", &execenv.GCMeta{
+					Kind: execenv.GCKindIssue, WorkspaceID: "ws1", IssueID: "issue1", TaskID: "task1",
+					CompletedAt: time.Now().Add(-48 * time.Hour),
+				})
+				workdir := filepath.Join(taskDir, "workdir")
+				if err := os.MkdirAll(workdir, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				moved := filepath.Join(workdir, "repo")
+				if mode.isolated {
+					if err := os.Rename(checkout, moved); err != nil {
+						t.Fatal(err)
+					}
+				} else {
+					runGitForGC(t, bare, "worktree", "move", checkout, moved)
+				}
+				d.runGC(context.Background())
+				if _, err := os.Stat(moved); err != nil {
+					t.Fatalf("GC removed checkout holding an unpublished undo: %v", err)
+				}
+			})
+		}
+	}
+}
+
+// Work that was committed and fully undone without ever being pushed leaves
+// HEAD equal to main, but nothing landed: keep it.
+func TestInspectCheckoutGitState_NetZeroLocalCommitsAreUnpushed(t *testing.T) {
+	t.Parallel()
+
+	_, _, _, checkout := newSquashTestWorktree(t, "ws-net-zero", false)
+	commitFileForGC(t, checkout, "src/shared.go", "package src\n\n// experiment\n", "experiment")
+	commitFileForGC(t, checkout, "src/shared.go", "package src\n\n// v1\n", "undo experiment")
+	if got := inspectCheckoutGitState(context.Background(), checkout); got != checkoutStateUnpushed {
+		t.Fatalf("net-zero local commits = %s, want unpushed", got)
+	}
+}
+
+// Merging main into the branch does not make main's files the branch's work:
+// main may keep editing them. A merge that drops main's change does.
+func TestInspectCheckoutGitState_SquashMergeOfBranchThatMergedMain(t *testing.T) {
+	t.Parallel()
+
+	for _, dropMainChange := range []bool{false, true} {
+		t.Run(fmt.Sprintf("merge drops main change=%v", dropMainChange), func(t *testing.T) {
+			t.Parallel()
+			remoteDir, barePath, cache, checkout := newSquashTestWorktree(t, "ws-squash-merged-main", false)
+			fetch := func() {
+				t.Helper()
+				if err := cache.Fetch(barePath); err != nil {
+					t.Fatalf("cache.Fetch: %v", err)
+				}
+			}
+			commitFileForGC(t, checkout, "feature.txt", "one\n", "feat: part 1")
+			commitFileForGC(t, remoteDir, "src/shared.go", "package src\n\n// v2\n", "main edits shared")
+			fetch()
+			runGitForGC(t, checkout, "-c", "commit.gpgsign=false", "merge", "--no-edit", "origin/main")
+			commitFileForGC(t, checkout, "feature.txt", "one\ntwo\n", "feat: part 2")
+			squashMergeIntoRemote(t, remoteDir, checkout)
+
+			want := checkoutStateMerged
+			if dropMainChange {
+				// Merge the squash back with a result that undoes main's edit.
+				fetch()
+				runGitForGC(t, checkout, "merge", "--no-commit", "--no-ff", "origin/main")
+				if err := os.WriteFile(filepath.Join(checkout, "src/shared.go"), []byte("package src\n\n// v1\n"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				runGitForGC(t, checkout, "-c", "commit.gpgsign=false", "commit", "-am", "merge main, dropping its edit")
+				want = checkoutStateUnpushed
+			} else {
+				commitFileForGC(t, remoteDir, "src/shared.go", "package src\n\n// v3\n", "main edits shared again")
+				fetch()
+			}
+			if got := inspectCheckoutGitState(context.Background(), checkout); got != want {
+				t.Fatalf("state = %s, want %s", got, want)
+			}
+		})
 	}
 }
