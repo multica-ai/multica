@@ -315,6 +315,7 @@ function renderWorkbenchChat(qc: QueryClient, project: Project = PROJECT_BASE, v
           project={project}
           sessionId={project.chat_session_id ?? ""}
           onSwapLeadAgent={onSwapLeadAgent}
+          onToggleRightPanel={vi.fn()}
         />
       </I18nProvider>
     </QueryClientProvider>,
@@ -598,6 +599,15 @@ describe("ProjectWorkbenchChat Round 3 regressions", () => {
 
     const header = screen.getByTestId("project-workbench-chat").querySelector("header");
     expect(header?.querySelector('[data-testid="mock-collapsed-nav-trigger"]')).toBeTruthy();
+  });
+
+  it("shows the shortcut in the right sidebar button's tooltip", async () => {
+    renderWorkbenchChat(makeQueryClient());
+    const button = screen.getByTestId("project-workbench-toggle-right-btn");
+    expect(button).toHaveAccessibleName("Toggle right sidebar");
+    act(() => button.focus());
+    const keycap = await screen.findByTitle("Enter");
+    expect(keycap.closest('[data-slot="tooltip-content"]')).toHaveTextContent("Toggle right sidebar");
   });
 
   it("MUL-11913: triggers manual Organize context from the header menu and appends the divider notice", async () => {
