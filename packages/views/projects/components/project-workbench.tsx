@@ -902,6 +902,7 @@ export function ProjectWorkbench({
         projectIssueStatusKey={projectIssueStatusKey}
         swappingLead={swappingLead}
         actionsHost={chatActions}
+        compact={compact}
         menu={menu}
         visible={!expanded && (!compact || !showRight)}
         rightPanelOpen={showRight}
@@ -934,16 +935,16 @@ export function ProjectWorkbench({
         single
           ? "relative @max-[700px]/workbench:h-22 @max-[700px]/workbench:pb-10"
           : "absolute inset-x-0 top-0 @container/project-header bg-page-canvas max-[901px]:gap-1",
-        !single && "w-[var(--chat-width,48%)] has-[input:focus]:[&>[data-sidebar=trigger]]:@max-[410px]/project-header:hidden",
+        !single && "w-[var(--chat-width,48%)] has-[input:focus]:[&>[data-sidebar=trigger]]:@max-[410px]/project-header:invisible",
       )}>
         <div className={cn(
           "flex min-w-0 items-center",
           compact
             ? "shrink-0 max-w-[35cqw] @max-[700px]/workbench:max-w-[38cqw]"
-            : "min-w-28 @max-[410px]/project-header:min-w-20 @max-[410px]/project-header:max-[901px]:min-w-12",
-          // Reserve the editor width even at rest so blur cannot move a click target.
-          // Keep 88px for editing by borrowing the icon, nav trigger and gutter at the split minimum.
-          !single && "@max-[410px]/project-header:has-[input:focus]:-ml-2 @max-[410px]/project-header:has-[input:focus]:min-w-22 @max-[410px]/project-header:has-[input:focus]:[&_[data-project-icon]]:hidden",
+            : "relative min-w-20 max-[901px]:min-w-12",
+          // Borrow the icon and nav space for the editor without reflowing
+          // the row between pointerdown (blur) and click.
+          !single && "@max-[410px]/project-header:has-[input:focus]:[&_[data-project-icon]]:invisible",
         )}>
           <ProjectIdentity ref={header} project={project} onUpdate={onUpdate} compact />
         </div>
@@ -953,7 +954,7 @@ export function ProjectWorkbench({
         <div className={compact ? "contents" : "relative flex flex-1 items-center"}>
           <div ref={setChatActions} inert={showingTasks} className={cn(
             "flex items-center",
-            compact ? "ml-auto min-w-0" : "flex-1 @max-[410px]/project-header:-mr-2.5",
+            compact ? "ml-auto min-w-0" : "flex-1 mr-[clamp(-10px,10cqw-43px,0px)]",
             showingTasks && (compact ? "hidden" : "invisible"),
           )} />
           <div ref={setTaskActions} className={cn(

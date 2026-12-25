@@ -2,7 +2,7 @@
 
 import { useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { api } from "@multica/core/api";
+import { api, ApiError } from "@multica/core/api";
 import {
   isFeatureLockedError,
   isGuestLimitReachedError,
@@ -100,7 +100,7 @@ export function InvitationsPage({ invitationId, onBack }: InvitationsPageProps) 
     ? [highlighted, ...pending.filter((inv) => inv.id !== invitationId)]
     : pending;
   const notice =
-    invitationId && !highlighted ? linkedNotice(linked.data, linked.isError) : null;
+    invitationId && !highlighted ? linkedNotice(linked.data, linked.error) : null;
   const busy = accept.isPending || decline.isPending;
 
   const handleAccept = (invitation: Invitation, name?: string) => {
@@ -240,14 +240,15 @@ export function InvitationsPage({ invitationId, onBack }: InvitationsPageProps) 
   );
 }
 
-export type LinkedNotice = "not_found" | "accepted" | "declined" | "expired";
+export type LinkedNotice = "wrong_account" | "not_found" | "accepted" | "declined" | "expired";
 
 /**
  * Why a linked invitation is not among the pending ones. A still-pending,
  * unexpired invitation gets no notice: it was just declined on this page.
  */
-function linkedNotice(invitation: Invitation | undefined, failed: boolean): LinkedNotice | null {
-  if (failed || !invitation) return "not_found";
+function linkedNotice(invitation: Invitation | undefined, error: Error | null): LinkedNotice | null {
+  if (error instanceof ApiError && error.status === 403) return "wrong_account";
+  if (error || !invitation) return "not_found";
   if (invitation.status === "accepted" || invitation.status === "declined") {
     return invitation.status;
   }

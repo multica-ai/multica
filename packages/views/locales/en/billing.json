@@ -473,7 +473,7 @@
     "started_one": "Your {{count}}-day Business trial has started",
     "started_other": "Your {{count}}-day Business trial has started",
     "unavailable_title": "This workspace can't start a trial",
-    "unavailable_body": "It has already had one, or it has a paid plan.",
+    "unavailable_body": "It has already had one or has a paid plan, or you have already used your own trial.",
     "failed": "Couldn't start the trial. Try again.",
     "card_title": "Try Business free",
     "card_description_one": "{{count}} day of Business with no card. The workspace moves back to Free when the trial ends.",

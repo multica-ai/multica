@@ -222,7 +222,9 @@ func isSixDigitCode(code string) bool {
 	return true
 }
 
-func (h *Handler) issueJWT(user db.User) (string, error) {
+// issueJWT signs a login session for user. client is the issuance channel
+// (auth.SessionClient*) stamped into the session for audit records.
+func (h *Handler) issueJWT(user db.User, client string) (string, error) {
 	if user.DeletedAt.Valid {
 		return "", auth.ErrAccountDeleted
 	}
@@ -245,8 +247,25 @@ func (h *Handler) issueJWT(user db.User) (string, error) {
 		"sid":   sid,
 		"exp":   time.Now().Add(auth.AuthTokenTTL()).Unix(),
 		"iat":   time.Now().Unix(),
+
+		auth.SessionClientClaim: client,
 	})
 	return token.SignedString(auth.JWTSecret())
+}
+
+// issueLoginSessions signs the two sessions a sign-in hands out: the browser
+// cookie (client "login") and the response-body token (client
+// "login_token"). They are separate sessions so that only the cookie a
+// browser received from the sign-in counts as a browser session: the body
+// token goes to Desktop or, through the login page, to a CLI.
+func (h *Handler) issueLoginSessions(user db.User) (cookie, body string, err error) {
+	if cookie, err = h.issueJWT(user, auth.SessionClientLogin); err != nil {
+		return "", "", err
+	}
+	if body, err = h.issueJWT(user, auth.SessionClientLoginToken); err != nil {
+		return "", "", err
+	}
+	return cookie, body, nil
 }
 
 // findOrCreateUser returns the existing user for an email, or creates one if
@@ -593,7 +612,7 @@ func (h *Handler) VerifyCode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	tokenString, err := h.issueJWT(user)
+	cookieToken, tokenString, err := h.issueLoginSessions(user)
 	if err != nil {
 		if errors.Is(err, auth.ErrTemporarilyDisabledUser) {
 			writeError(w, http.StatusForbidden, auth.TemporarilyDisabledUserError)
@@ -605,7 +624,7 @@ func (h *Handler) VerifyCode(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Set HttpOnly auth cookie (browser clients) + CSRF cookie.
-	if err := auth.SetAuthCookies(w, tokenString); err != nil {
+	if err := auth.SetAuthCookies(w, cookieToken); err != nil {
 		slog.Warn("failed to set auth cookies", "error", err)
 	}
 
@@ -877,7 +896,7 @@ func (h *Handler) GoogleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	tokenString, err := h.issueJWT(user)
+	cookieToken, tokenString, err := h.issueLoginSessions(user)
 	if err != nil {
 		if writeGoogleLoginActionableError(w, err) {
 			return
@@ -887,7 +906,7 @@ func (h *Handler) GoogleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := auth.SetAuthCookies(w, tokenString); err != nil {
+	if err := auth.SetAuthCookies(w, cookieToken); err != nil {
 		slog.Warn("failed to set auth cookies", "error", err)
 	}
 
@@ -923,7 +942,7 @@ func (h *Handler) IssueCliToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	tokenString, err := h.issueJWT(user)
+	tokenString, err := h.issueJWT(user, auth.SessionClientHandoff)
 	if err != nil {
 		if errors.Is(err, auth.ErrTemporarilyDisabledUser) {
 			writeError(w, http.StatusForbidden, auth.TemporarilyDisabledUserError)

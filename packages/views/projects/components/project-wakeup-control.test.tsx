@@ -1,4 +1,3 @@
-import { createRef } from "react";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ApiError } from "@multica/core/api";
@@ -90,13 +89,11 @@ const failed = rule("Export", { status: "fired", last_task_id: "report", last_ta
 
 function mount(wakeups: ChatWakeup[], overrides: Partial<Project> = {}) {
   const client = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
-  const anchor = createRef<HTMLElement>();
   const ui = (rules: ChatWakeup[]) => (
     <QueryClientProvider client={client}>
       <I18nProvider locale="en" resources={{ en: { autopilots, projects, chat, common, issues, inbox } }}>
-        <header ref={anchor}>
+        <header>
           <ProjectWakeupControl
-            anchor={anchor}
             project={{ ...project, ...overrides }}
             wakeups={rules}
           />

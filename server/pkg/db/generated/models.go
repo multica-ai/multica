@@ -1281,6 +1281,7 @@ type Issue struct {
 	DuplicateOfIssueID  pgtype.UUID        `json:"duplicate_of_issue_id"`
 	RequesterUserID     pgtype.UUID        `json:"requester_user_id"`
 	DescriptionRevision int64              `json:"description_revision"`
+	StatusChangedAt     pgtype.Timestamptz `json:"status_changed_at"`
 }
 
 type IssueBlocker struct {
@@ -1293,17 +1294,18 @@ type IssueBlocker struct {
 }
 
 type IssueChildEvent struct {
-	ID           pgtype.UUID        `json:"id"`
-	WorkspaceID  pgtype.UUID        `json:"workspace_id"`
-	ParentID     pgtype.UUID        `json:"parent_id"`
-	ChildID      pgtype.UUID        `json:"child_id"`
-	Kind         string             `json:"kind"`
-	SourceTaskID pgtype.UUID        `json:"source_task_id"`
-	CreatedAt    pgtype.Timestamptz `json:"created_at"`
-	ClaimedAt    pgtype.Timestamptz `json:"claimed_at"`
-	ProcessedAt  pgtype.Timestamptz `json:"processed_at"`
-	ActorType    pgtype.Text        `json:"actor_type"`
-	ActorID      pgtype.UUID        `json:"actor_id"`
+	ID             pgtype.UUID        `json:"id"`
+	WorkspaceID    pgtype.UUID        `json:"workspace_id"`
+	ParentID       pgtype.UUID        `json:"parent_id"`
+	ChildID        pgtype.UUID        `json:"child_id"`
+	Kind           string             `json:"kind"`
+	SourceTaskID   pgtype.UUID        `json:"source_task_id"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	ClaimedAt      pgtype.Timestamptz `json:"claimed_at"`
+	ProcessedAt    pgtype.Timestamptz `json:"processed_at"`
+	ActorType      pgtype.Text        `json:"actor_type"`
+	ActorID        pgtype.UUID        `json:"actor_id"`
+	PreviousStatus pgtype.Text        `json:"previous_status"`
 }
 
 type IssueDependency struct {

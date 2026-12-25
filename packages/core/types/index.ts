@@ -524,7 +524,7 @@ export type {
   AppCallUsage,
   AppCallMemberUsage,
 } from "./billing";
-export type { IssueWakeup, IssueWakeupInput, SystemWakeup, WorkspaceSystemWakeup, WakeupPreview, IssueWakeupSummaryRow, IssueWaitingSource, IssueWaitingSummaryRow, WakeupCondition, WakeupPausedReason, WakeupRun, PausedWakeup, WakeupSource } from "./issue-wakeup";
+export type { IssueWakeup, IssueWakeupInput, SystemWakeup, SystemWakeupInput, SubIssueWakeTiming, SubIssueWait, WorkspaceSystemWakeup, WakeupPreview, IssueWakeupSummaryRow, IssueWaitingSource, IssueWaitingSummaryRow, WakeupCondition, WakeupPausedReason, WakeupRun, PausedWakeup, WakeupSource } from "./issue-wakeup";
 
 export type { WorkspaceWakeup, WorkspaceWakeupPage, WorkspaceWakeupFilters, WakeupScope } from "./issue-wakeup";
 

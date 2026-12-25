@@ -9,7 +9,7 @@ No uso diário do Multica você lida principalmente com dois tipos de credenciai
 
 ## Sessões de login no navegador
 
-Depois de entrar com um código de verificação por e-mail ou com Google, o Multica armazena um JWT em um cookie HttpOnly chamado `multica_auth`. O navegador o envia automaticamente; o JavaScript não consegue lê-lo diretamente.
+Depois de entrar com um código de verificação por e-mail, com Google ou com uma [chave de acesso](/two-step-verification), o Multica armazena um JWT em um cookie HttpOnly chamado `multica_auth`. O navegador o envia automaticamente; o JavaScript não consegue lê-lo diretamente.
 
 Por padrão, uma sessão dura 30 dias, mas isso não é uma contagem regressiva a partir do login: uma sessão em uso contínuo é reemitida antes de expirar, então permanecer conectado não exige entrar novamente em uma agenda fixa. Ela só é reemitida depois de passar da metade da sua duração, portanto uma sessão deixada sem uso pode encerrar antes de 30 dias após o último acesso. Administradores de instâncias self-hosted podem ajustar a duração com `AUTH_TOKEN_TTL`; veja [Configuração de login e cadastro](/auth-setup#session-lifetime). Sair da conta limpa os cookies de autenticação e CSRF no navegador atual.
 

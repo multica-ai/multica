@@ -81,6 +81,7 @@ import { useQuickCreateStore } from "@multica/core/issues/stores/quick-create-st
 import { QuickAssigneeBar } from "./quick-assignee-bar";
 
 function renderBar(props: {
+  shortcutScope?: React.RefObject<HTMLElement | null>;
   assigneeType?: "member" | "agent" | "squad";
   assigneeId?: string;
   onChange?: (type?: "member" | "agent" | "squad", id?: string) => void;
@@ -93,6 +94,7 @@ function renderBar(props: {
     <I18nProvider locale="en" resources={{ en: { modals: enModals, issues: enIssues } }}>
       <QueryClientProvider client={qc}>
         <QuickAssigneeBar
+          shortcutScope={props.shortcutScope}
           assigneeType={props.assigneeType}
           assigneeId={props.assigneeId}
           onChange={props.onChange ?? vi.fn()}
@@ -144,6 +146,20 @@ describe("QuickAssigneeBar", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Alice", pressed: false }));
     expect(onChange).toHaveBeenCalledWith("member", "user-1");
+  });
+
+  it("leaves shortcuts to a dialog while focus is outside the tab", () => {
+    const onChange = vi.fn();
+    const shortcutScope = { current: null as HTMLElement | null };
+    const { container } = renderBar({ shortcutScope, onChange });
+    shortcutScope.current = container;
+    const shortcut = { key: "1", code: "Digit1", altKey: true };
+    fireEvent.keyDown(document, shortcut);
+    expect(onChange).not.toHaveBeenCalled();
+    const chip = container.querySelector<HTMLButtonElement>("button[aria-pressed]")!;
+    chip.focus();
+    fireEvent.keyDown(chip, shortcut);
+    expect(onChange).toHaveBeenCalledOnce();
   });
 
   it("supports idempotent Alt+1..3 shortcuts and clearing the selected chip to unassigned", () => {

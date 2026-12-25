@@ -1363,7 +1363,8 @@ func (q *Queries) SetProjectLeadAgentAndChatSession(ctx context.Context, arg Set
 const shouldSilenceProjectCheckin = `-- name: ShouldSilenceProjectCheckin :one
 SELECT (($1::boolean OR EXISTS (
     SELECT 1 FROM project p
-    WHERE p.chat_session_id = $2 AND p.checkin_last_silent_task_id = $3
+    WHERE p.workspace_id = (SELECT s.workspace_id FROM chat_session s WHERE s.id = $2)
+      AND p.chat_session_id = $2 AND p.checkin_last_silent_task_id = $3
 ) OR EXISTS (
     SELECT 1 FROM project_member_chat mc
     WHERE mc.chat_session_id = $2 AND mc.checkin_last_silent_task_id = $3
@@ -1382,6 +1383,9 @@ type ShouldSilenceProjectCheckinParams struct {
 
 // A retry shares the original input, but must earn its own silent receipt.
 // A user message (including an old steer) always takes precedence.
+// The session supplies the workspace, which idx_project_chat_session starts
+// with: without it, every check-in reads all projects on the server. A subquery
+// rather than a join, so that the workspace is always an index condition.
 func (q *Queries) ShouldSilenceProjectCheckin(ctx context.Context, arg ShouldSilenceProjectCheckinParams) (bool, error) {
 	row := q.db.QueryRow(ctx, shouldSilenceProjectCheckin,
 		arg.EmptyReply,

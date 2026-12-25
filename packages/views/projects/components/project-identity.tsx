@@ -59,7 +59,9 @@ export function ProjectIdentity({ project, compact = false, onUpdate, ref }: {
     value: draft ?? project.title,
     className: cn(
       "col-start-1 row-start-1 w-full min-w-0 rounded-sm bg-transparent text-left text-foreground outline-none hover:bg-surface-hover focus:bg-surface focus:ring-1 focus:ring-ring",
-      compact ? "h-7 px-1 text-label font-medium [&:not(:focus)]:truncate" :
+      compact && "h-7 px-1 text-label font-medium [&:not(:focus)]:truncate",
+      compact && "@max-[410px]/project-header:focus:absolute @max-[410px]/project-header:focus:right-0 @max-[410px]/project-header:focus:w-[calc(100%+8px)] @max-[410px]/project-header:max-[901px]:focus:w-[calc(100%+40px)]",
+      !compact &&
         "resize-none overflow-hidden px-1 text-title font-semibold tracking-tight [overflow-wrap:anywhere]",
     ),
     onFocus: (event: React.FocusEvent<Field>) => {
@@ -112,11 +114,11 @@ export function ProjectIdentity({ project, compact = false, onUpdate, ref }: {
           }} />
         </PopoverContent>
       </Popover>
-      <div className={cn("grid min-w-0 grid-cols-[minmax(0,1fr)]", compact ? "focus-within:min-w-22 @max-[700px]/workbench:focus-within:min-w-[30cqw]" : "flex-1")}>
+      <div className={cn("grid min-w-0 grid-cols-[minmax(0,1fr)]", compact ? "h-7 focus-within:min-w-22 @max-[410px]/project-header:focus-within:min-w-0 @max-[700px]/workbench:focus-within:min-w-[30cqw]" : "flex-1")}>
         {/* The header keeps its saved width during typing. Only the overview grows with the draft. */}
         <span aria-hidden="true" className={cn(
           "invisible col-start-1 row-start-1 px-1",
-          compact ? "truncate text-label font-medium max-md:text-base" : "whitespace-pre-wrap text-title font-semibold tracking-tight [overflow-wrap:anywhere]",
+          compact ? "min-w-22 truncate text-label font-medium max-md:text-base" : "whitespace-pre-wrap text-title font-semibold tracking-tight [overflow-wrap:anywhere]",
         )}>{compact ? project.title : draft ?? project.title}</span>
         <Tooltip disabled={draft !== null}>
           <TooltipTrigger render={compact ? <input size={1} {...field} /> : <textarea rows={1} {...field} />} />

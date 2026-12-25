@@ -1,7 +1,7 @@
 "use client";
 
 import { use, useEffect, useRef, useState, type ReactNode } from "react";
-import { Archive, ArchiveRestore, ChevronDown, MoreHorizontal, Pencil, Settings2, Trash2 } from "@multica/ui/icons";
+import { Archive, ArchiveRestore, ChevronDown, Monitor, MoreHorizontal, Pencil, Settings2, Trash2 } from "@multica/ui/icons";
 import { SidebarToggleIcon } from "@multica/ui/components/ui/sidebar";
 import { Skeleton } from "@multica/ui/components/ui/skeleton";
 import { IconButton } from "@multica/ui/components/common/icon-button";
@@ -73,7 +73,7 @@ export function ChatSessionHeader({
   const { t } = useT("chat");
   const { t: tCommon } = useT("common");
   const wsPaths = useWorkspacePaths();
-  const { push } = useNavigation();
+  const { push, openInDesktop } = useNavigation();
   const updateSession = useUpdateChatSession();
   const deleteSession = useDeleteChatSession();
   const setArchived = useSetChatSessionArchived();
@@ -180,6 +180,14 @@ export function ChatSessionHeader({
           entry={{ kind: "agent", agent }}
           iconClassName="h-4 w-4"
         />
+      )}
+      {openInDesktop && (
+        <DropdownMenuItem
+          onClick={() => openInDesktop(wsPaths.chatSession(session.id))}
+        >
+          <Monitor className="h-4 w-4" />
+          {tCommon(($) => $.navigation.open_in_desktop)}
+        </DropdownMenuItem>
       )}
       <DropdownMenuSeparator />
       {isArchived ? (

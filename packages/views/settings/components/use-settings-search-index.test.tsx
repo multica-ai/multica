@@ -7,6 +7,7 @@ import { I18nProvider } from "@multica/core/i18n/react";
 import { notificationPreferenceKeys } from "@multica/core/notification-preferences/queries";
 import { privateProjectOverviewOptions } from "@multica/core/projects/queries";
 import { slackInstallationsOptions } from "@multica/core/slack";
+import { wecomInstallationsOptions } from "@multica/core/wecom";
 import type { MemberRole } from "@multica/core/types";
 import { DEFAULT_VOICE_SETTINGS, useVoiceSettingsStore } from "@multica/core/voice";
 import enSettings from "../../locales/en/settings.json";
@@ -117,6 +118,32 @@ describe("deployment config, role, and channel anchors in settings search", () =
     expect(ownerEntries.some((e) => e.anchor === "links")).toBe(true);
     expect(ownerEntries.some((e) => e.anchor === "delete")).toBe(true);
     expect(ownerEntries.some((e) => e.anchor === "private-projects")).toBe(true);
+  });
+
+  it.each(["owner", "member"] as const)("indexes WeCom only once enabled or connected for a %s", (role) => {
+    const hasWecom = (configured?: boolean, status?: string) =>
+      renderIndex(workspacePages, {
+        role,
+        seed: (qc) => {
+          if (configured === undefined) return;
+          qc.setQueryData(wecomInstallationsOptions("ws-a").queryKey, {
+            configured,
+            installations: status ? [{
+              id: "installation-1",
+              workspace_id: "ws-a",
+              agent_id: "agent-1",
+              bot_id: "bot-1",
+              installer_user_id: "user-1",
+              status,
+            }] : [],
+          });
+        },
+      }).some((e) => e.tab === "channels" && e.anchor === "wecom");
+    expect(hasWecom()).toBe(false);
+    expect(hasWecom(false)).toBe(false);
+    expect(hasWecom(false, "revoked")).toBe(false);
+    expect(hasWecom(false, "active")).toBe(true);
+    expect(hasWecom(true)).toBe(true);
   });
 
   it("indexes channels with section anchors and drops cached unconfigured channels for plain members", () => {

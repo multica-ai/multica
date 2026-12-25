@@ -1,6 +1,7 @@
 import { inboxRowKey, nextInboxRow } from "@multica/core/inbox/open-row";
 import type { OpenInboxRowSection } from "@multica/core/inbox/selection-store";
 import { inboxRowTime, inboxSnoozeReturnedAt, isInboxItemSnoozed } from "@multica/core/inbox/snooze";
+import { buildIssueStatusCatalog, type IssueStatusCatalog } from "@multica/core/issue-statuses/queries";
 import type { V1InboxWorkingScope } from "@multica/core/navigation";
 import type {
   AppRequest,
@@ -14,6 +15,7 @@ import type { IssueActivityState } from "../../issues/surface/activity";
 export type V1InboxWorkingStatus = "running" | "queued";
 
 const NO_ISSUE_IDS: ReadonlySet<string> = new Set();
+const BUILT_IN_STATUSES = buildIssueStatusCatalog(undefined);
 
 /**
  * Where a notification shows in the Multica 1.0 Inbox. An issue is in exactly
@@ -21,8 +23,7 @@ const NO_ISSUE_IDS: ReadonlySet<string> = new Set();
  *
  * 1. `needs_me`: it holds something only the viewer can settle. It stays until
  *    they do, whatever else runs or waits on the issue.
- * 2. `updates`: it holds a finished result they have not read. Shown once, and
- *    likewise never hidden behind other work on the issue.
+ * 2. `updates`: an unread result or a read follow-up on a finished issue.
  * 3. `working`: an agent runs or is queued on it.
  * 4. `waiting`: an agent stopped until something happens and starts again by
  *    itself. The Waiting tab lists it (`buildV1WaitingEntries`).
@@ -42,7 +43,7 @@ export interface V1InboxPlacement {
   needsMeIssueIds: ReadonlySet<string>;
   /** The notifications those issues are in Needs me for, by id. */
   asks: ReadonlyMap<string, V1InboxAsk>;
-  /** Issues that stay out of Working and Waiting: `needsMeIssueIds` and those with an unread result. */
+  /** Issues held in Needs me or Updates even while an agent runs or waits. */
   heldIssueIds: ReadonlySet<string>;
   /** Issues with a live (unarchived, non-snoozed) notification. */
   liveIssueIds: ReadonlySet<string>;
@@ -178,6 +179,8 @@ export function isV1ResultInboxItem(item: Pick<InboxItem, "type" | "details">): 
 export interface V1InboxPlacementInput {
   /** The viewer's notifications, not deduplicated: an older one can still need them. */
   items: readonly InboxItem[];
+  /** Resolves custom statuses in the active workspace. */
+  categoryOf?: IssueStatusCatalog["categoryOf"];
   activityByIssueId: ReadonlyMap<string, IssueActivityState>;
   waitingIssueIds?: ReadonlySet<string>;
   /**
@@ -195,6 +198,7 @@ export interface V1InboxPlacementInput {
 /** Works out what every issue's notifications hold for the viewer (`placeV1InboxItem`). */
 export function buildV1InboxPlacement({
   items,
+  categoryOf = BUILT_IN_STATUSES.categoryOf,
   activityByIssueId,
   waitingIssueIds = NO_ISSUE_IDS,
   pendingAppRequests,
@@ -203,15 +207,23 @@ export function buildV1InboxPlacement({
 }: V1InboxPlacementInput): V1InboxPlacement {
   const liveIssueIds = new Set<string>();
   const needsMeIssueIds = new Set<string>();
-  const resultIssueIds = new Set<string>();
+  const heldUpdates = new Set<string>();
   const asks = new Map<string, V1InboxAsk>();
   const openAppRequests = (pendingAppRequests ?? []).filter(
     (request) => request.status === "pending" && request.can_decide !== false,
   );
   const openAppRequestIds = new Set(openAppRequests.map((request) => request.id));
 
-  for (const item of items) {
-    if (!item.issue_id || item.archived || isInboxItemSnoozed(item, now)) continue;
+  // A row can show an older mention while its newest comment is still unread.
+  // Decide whether it can leave Needs me across the whole live group.
+  const unreadIssueIds = new Set<string>();
+  const live = items.filter((item) => !item.archived && !isInboxItemSnoozed(item, now));
+  for (const item of live) {
+    if (item.issue_id && item.read !== true) unreadIssueIds.add(item.issue_id);
+  }
+
+  for (const item of live) {
+    if (!item.issue_id) continue;
     liveIssueIds.add(item.issue_id);
     const isAppRequest = V1_APP_ACTION_INBOX_TYPES.has(item.type);
     if (isAppRequest && pendingAppRequests) {
@@ -223,11 +235,20 @@ export function buildV1InboxPlacement({
     const isRequest = isAppRequest || item.type === "agent_question";
     if (!isRequest && askedAgain(item, activityByIssueId.get(item.issue_id), now)) continue;
     if (isV1NeedsMeInboxItem(item, now)) {
+      // Opening a row marks it read. Keep it in place until the viewer leaves.
+      const stillOpen = openRow?.section === "needs_me" && openRow.key === item.issue_id;
+      if (!isRequest && !stillOpen && !unreadIssueIds.has(item.issue_id) && item.issue_status) {
+        const category = categoryOf(item.issue_status);
+        if (category === "done" || category === "closed") {
+          heldUpdates.add(item.issue_id);
+          continue;
+        }
+      }
       needsMeIssueIds.add(item.issue_id);
       asks.set(item.id, isRequest ? "request" : "follow_up");
     } else if (isV1ResultInboxItem(item)) {
       const stillOpen = openRow?.section === "updates" && openRow.key === item.issue_id;
-      if (item.read !== true || stillOpen) resultIssueIds.add(item.issue_id);
+      if (item.read !== true || stillOpen) heldUpdates.add(item.issue_id);
     }
   }
   for (const request of openAppRequests) {
@@ -240,7 +261,7 @@ export function buildV1InboxPlacement({
     waitingIssueIds,
     needsMeIssueIds,
     asks,
-    heldIssueIds: new Set([...needsMeIssueIds, ...resultIssueIds]),
+    heldIssueIds: new Set([...needsMeIssueIds, ...heldUpdates]),
     liveIssueIds,
     openRow,
   };
@@ -362,19 +383,17 @@ function parseTimestampMs(raw: string): number {
   return Number.isNaN(parsed) ? 0 : parsed;
 }
 
-function entrySortTime(entry: V1InboxWorkingEntry): number {
-  const raw =
-    entry.kind === "inbox"
-      ? (entry.taskCreatedAt ?? entry.item.created_at)
-      : entry.createdAt;
-  return parseTimestampMs(raw);
+export function workingEntryTime(entry: V1InboxWorkingEntry): string {
+  return entry.kind === "inbox"
+    ? (entry.taskCreatedAt ?? entry.item.created_at)
+    : entry.createdAt;
 }
 
 function compareWorkingEntriesNewestFirst(
   a: V1InboxWorkingEntry,
   b: V1InboxWorkingEntry,
 ): number {
-  const diff = entrySortTime(b) - entrySortTime(a);
+  const diff = parseTimestampMs(workingEntryTime(b)) - parseTimestampMs(workingEntryTime(a));
   if (diff !== 0) return diff;
   return a.issueId.localeCompare(b.issueId);
 }

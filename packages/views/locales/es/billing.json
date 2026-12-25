@@ -473,7 +473,7 @@
     "started_one": "Tu prueba de Business de {{count}} día ha comenzado",
     "started_other": "Tu prueba de Business de {{count}} días ha comenzado",
     "unavailable_title": "Este espacio de trabajo no puede iniciar una prueba",
-    "unavailable_body": "Ya tuvo una o tiene un plan de pago.",
+    "unavailable_body": "Ya tuvo una o tiene un plan de pago, o ya usaste tu propia prueba.",
     "failed": "No se pudo iniciar la prueba. Inténtalo de nuevo.",
     "card_title": "Prueba Business gratis",
     "card_description_one": "{{count}} día de Business sin tarjeta. El espacio de trabajo vuelve a Free cuando termina la prueba.",

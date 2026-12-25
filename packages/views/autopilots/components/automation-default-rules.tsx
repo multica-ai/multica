@@ -9,8 +9,8 @@ import { useUpdateWorkspaceSystemWakeup, workspaceSystemWakeupsOptions } from "@
 import { useCurrentMember } from "@multica/core/permissions";
 import { Button } from "@multica/ui/components/ui/button";
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@multica/ui/components/ui/popover";
-import { Switch } from "@multica/ui/components/ui/switch";
 import { useT } from "../../i18n";
+import { ChildDoneTimingSelect } from "../../issues/components/child-done-timing-select";
 import { SystemWakeupInstructionDialog, useInstructionLabel } from "./system-wakeup-defaults";
 
 /** The workspace's sub-issue rule, and whether the viewer may change it. */
@@ -63,23 +63,25 @@ export function AutomationDefaultRules({
         <PopoverContent align="end" sideOffset={6} className="w-[336px] gap-0 p-4">
           {rule ? (
             <>
-              <div className="flex items-center justify-between gap-3">
-                <PopoverTitle className="text-label font-medium text-foreground">
-                  {t(($) => $.wakeups.defaults.title)}
-                </PopoverTitle>
-                <Switch
-                  checked={rule.enabled}
-                  disabled={!canManage || update.isPending}
-                  aria-label={t(($) => $.wakeups.defaults.title)}
-                  onCheckedChange={(enabled) =>
-                    void update
-                      .mutateAsync({ rule: rule.rule, enabled })
-                      .catch(() => toast.error(t(($) => $.wakeups.defaults.save_error)))
-                  }
-                />
-              </div>
-              <p className="mt-1.5 text-pretty text-caption leading-relaxed text-muted-foreground">
-                {t(($) => $.wakeups.defaults.description)}
+              <PopoverTitle className="text-label font-medium text-foreground">
+                {t(($) => $.wakeups.defaults.title)}
+              </PopoverTitle>
+              <ChildDoneTimingSelect
+                setting={rule}
+                label={t(($) => $.wakeups.defaults.title)}
+                disabled={!canManage}
+                pending={update.isPending}
+                className="mt-2 w-full"
+                onChange={(input) =>
+                  void update
+                    .mutateAsync({ rule: rule.rule, ...input })
+                    .catch(() => toast.error(t(($) => $.wakeups.defaults.save_error)))
+                }
+              />
+              <p className="mt-2 text-pretty text-caption leading-relaxed text-muted-foreground">
+                {rule.timing === "delivered"
+                  ? t(($) => $.wakeups.defaults.description_delivered)
+                  : t(($) => $.wakeups.defaults.description)}
               </p>
               {!canManage && (
                 <p className="mt-1.5 text-pretty text-caption leading-relaxed text-muted-foreground">
@@ -132,7 +134,11 @@ export function AutomationDefaultRulesNote({ onOpen }: { onOpen: () => void }) {
   return (
     <div className="mx-3 flex items-center justify-between gap-4 border-t border-surface-border/70 pt-4 text-caption text-muted-foreground">
       <span className="min-w-0 text-pretty">
-        {rule.enabled ? t(($) => $.automation.rules.child_done_on) : t(($) => $.automation.rules.child_done_off)}
+        {!rule.enabled
+          ? t(($) => $.automation.rules.child_done_off)
+          : rule.timing === "delivered"
+            ? t(($) => $.automation.rules.child_done_delivered)
+            : t(($) => $.automation.rules.child_done_on)}
       </span>
       <button
         type="button"

@@ -69,6 +69,7 @@
     "needs_me_caught_up_hint": "智能体提问、有人 @ 你或任务失败时会出现在这里",
     "working_display_settings": "显示设置",
     "working_settings_title": "运行中视图",
+    "notifications_title": "通知",
     "working_compact_label": "紧凑视图",
     "working_compact_hint": "单行展示，一屏查看更多任务",
     "working_workspace_label": "显示整个工作区",
@@ -91,7 +92,7 @@
     "quick_create_failed_body": "智能体这次没把任务建出来，内容没丢，可以重新提交。",
     "technical_details": "技术详情",
     "resubmit": "重新提交",
-    "app_tool_calls_quota_exceeded_body": "本工作区本月的 {{limit}} 次应用调用已用完。在 {{resetAt}} 重置、升级套餐或增加席位之前，智能体无法调用应用工具。",
+    "app_tool_calls_quota_exceeded_body": "本工作区的 {{limit}} 次应用调用已用完。在 {{resetAt}} 重置、升级套餐或增加席位之前，智能体无法调用应用工具。",
     "app_tool_calls_quota_action": "管理账单",
     "project_owner_joined_body": "{{name}} 是工作区所有者，已把自己加入这个私有项目，现在可以看到其中的任务、评论和附件。",
     "open_project": "打开项目",
@@ -150,8 +151,10 @@
     "commented": "评论了",
     "created_with_agent": "通过智能体创建：{{identifier}}",
     "autopilot_quota_blocked": "执行已被阻止：额度已用完",
-    "app_tool_calls_quota_blocked": "本月智能体无法再调用应用工具",
+    "app_tool_calls_quota_blocked": "额度重置前智能体无法再调用应用工具",
     "children_done_stage": "第 {{stage}} 阶段的子任务已全部结束",
+    "children_delivered": "子任务已全部交付",
+    "children_stopped": "子任务已停下，其中 {{undelivered}} 个没有交付",
     "autopilot_quota_not_run": "{{title}}没有运行"
   },
   "toasts": {

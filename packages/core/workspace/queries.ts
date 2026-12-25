@@ -1,4 +1,9 @@
-import { queryOptions, type QueryClient } from "@tanstack/react-query";
+import {
+  focusManager,
+  onlineManager,
+  queryOptions,
+  type QueryClient,
+} from "@tanstack/react-query";
 import { api } from "../api";
 import type { Agent, AgentDetail, Squad, Workspace } from "../types";
 
@@ -48,6 +53,8 @@ export function memberListOptions(wsId: string) {
   });
 }
 
+export const AGENT_AVAILABILITY_POLL_MS = 30_000;
+
 export function agentListOptions(wsId: string) {
   return queryOptions({
     queryKey: workspaceKeys.agents(wsId),
@@ -55,14 +62,67 @@ export function agentListOptions(wsId: string) {
       api.listAgents({ workspace_id: wsId, include_archived: true }),
     // Projected unstable ages offline without an event, so poll only then.
     // Every other transition is covered by daemon:register and reconnect.
-    refetchInterval: (query) =>
-      query.state.data?.some(
+    // Compute the remaining delay from the last server attempt so in-place
+    // status patches (which preserve dataUpdatedAt) do not postpone the poll.
+    refetchInterval: (query) => {
+      const shouldPoll = query.state.data?.some(
         (agent) =>
           !agent.archived_at && agent.runtime_availability === "unstable",
-      )
-        ? 30_000
-        : false,
+      );
+      if (!shouldPoll) return false;
+
+      if (query.state.fetchStatus && query.state.fetchStatus !== "idle") {
+        return AGENT_AVAILABILITY_POLL_MS;
+      }
+
+      const lastServerAttemptAt = Math.max(
+        query.state.dataUpdatedAt ?? 0,
+        query.state.errorUpdatedAt ?? 0,
+      );
+      if (lastServerAttemptAt <= 0) {
+        return AGENT_AVAILABILITY_POLL_MS;
+      }
+
+      const elapsed = Date.now() - lastServerAttemptAt;
+      if (elapsed <= 0) {
+        return AGENT_AVAILABILITY_POLL_MS;
+      }
+
+      const remaining = AGENT_AVAILABILITY_POLL_MS - elapsed;
+      if (!focusManager.isFocused() || !onlineManager.isOnline()) {
+        return AGENT_AVAILABILITY_POLL_MS;
+      }
+      return Math.max(1, remaining);
+    },
   });
+}
+
+/**
+ * TanStack Query recomputes refetchInterval only when the query updates or
+ * observer options change, not when the tab loses focus or goes offline. A
+ * short catch-up interval armed while focused would otherwise keep ticking
+ * (and skipping the fetch) in a background tab. Re-applying each observer's
+ * own options on focus and connectivity changes recomputes the interval:
+ * hidden or offline gets the full 30s, focus gets the remaining delay.
+ */
+export function subscribeAgentListPollResync(
+  qc: QueryClient,
+  wsId: string,
+): () => void {
+  const resync = () => {
+    const query = qc
+      .getQueryCache()
+      .find({ queryKey: workspaceKeys.agents(wsId), exact: true });
+    for (const observer of query?.observers ?? []) {
+      observer.setOptions(observer.options);
+    }
+  };
+  const unsubscribeFocus = focusManager.subscribe(resync);
+  const unsubscribeOnline = onlineManager.subscribe(resync);
+  return () => {
+    unsubscribeFocus();
+    unsubscribeOnline();
+  };
 }
 
 export function agentDetailOptions(wsId: string, agentId: string) {

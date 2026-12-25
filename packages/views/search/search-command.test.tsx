@@ -636,7 +636,7 @@ describe("SearchCommand", () => {
       expect(open).toHaveBeenCalledWith(
         "https://app.multica//ws-test/settings",
         "_blank",
-        "noopener,noreferrer",
+        "noopener",
       );
       expect(mockPush).not.toHaveBeenCalled();
       expect(useSearchStore.getState().open).toBe(false);
@@ -654,7 +654,7 @@ describe("SearchCommand", () => {
       expect(open).toHaveBeenCalledWith(
         "https://app.multica//ws-test/settings",
         "_blank",
-        "noopener,noreferrer",
+        "noopener",
       );
       expect(mockPush).not.toHaveBeenCalled();
       open.mockRestore();
@@ -1116,7 +1116,7 @@ describe("SearchCommand", () => {
       expect(open).toHaveBeenCalledWith(
         "https://app.multica//ws-test/issues?view=view-bugs",
         "_blank",
-        "noopener,noreferrer",
+        "noopener",
       );
       expect(mockPush).not.toHaveBeenCalled();
       expect(useActiveIssueViewStore.getState().active).toEqual({});
@@ -1511,7 +1511,7 @@ describe("SearchCommand", () => {
         {
           issue_id: issue.id,
           item_id: "inbox-1",
-          snoozed_until: "2026-12-25T09:00:00Z",
+          snoozed_until: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
           standalone: true,
         },
       ]);

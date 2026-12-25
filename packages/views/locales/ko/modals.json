@@ -198,6 +198,8 @@
     "lead_agent_offline_hint": "{{name}}은(는) 오프라인이라 먼저 말을 걸지 않습니다. 메시지를 남길 수 있습니다."
   },
   "create_issue": {
+    "add_title": "제목 추가",
+    "tab_placeholder": "완료하려는 작업을 설명하세요...",
     "sr_dialog": "새 태스크",
     "dialog_breadcrumb": "새 태스크",
     "title_placeholder_auto": "제목 (비워 두면 자동 요약)",

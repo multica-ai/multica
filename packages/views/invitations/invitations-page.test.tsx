@@ -365,6 +365,15 @@ describe("InvitationsPage", () => {
     expect(screen.getByText("Acme")).toBeInTheDocument();
   });
 
+  it("asks for the invited account without revealing the recipient on a forbidden link", async () => {
+    listMyInvitations.mockResolvedValue([]);
+    getInvitation.mockRejectedValue(new ApiError("Private details", 403, "Forbidden"));
+    renderPage({ invitationId: "inv-9" });
+    expect(await screen.findByText(/Sign in with the invited account/)).toBeInTheDocument();
+    expect(screen.queryByText("Private details")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Join" })).toBeNull();
+  });
+
   it("sends an onboarded user with nothing left to join back to the dashboard", async () => {
     auth.user = { onboarded_at: "2026-01-01T00:00:00Z" };
     listMyInvitations.mockResolvedValue([]);
@@ -478,6 +487,19 @@ describe("InvitationsPage in Multica 1.0", () => {
     expect(screen.getByText("You have 2 invitations")).toBeInTheDocument();
     expect(screen.getByRole("textbox")).toBeInTheDocument();
     for (const button of screen.getAllByRole("button", { name: "Join" })) expect(button).toBeDisabled();
+  });
+
+  it("offers to switch accounts for a forbidden link without exposing the invitee", async () => {
+    listMyInvitations.mockResolvedValue([]);
+    getInvitation.mockRejectedValue(new ApiError("invited@example.com", 403, "Forbidden"));
+    renderPage({ invitationId: "inv-x" });
+
+    expect(await screen.findByText(/Sign in with the invited account/)).toBeInTheDocument();
+    expect(screen.getByText("lin@example.com")).toBeInTheDocument();
+    expect(screen.queryByText(/invited@example.com/)).toBeNull();
+    expect(screen.queryByRole("button", { name: /Join/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /Use another account/ }));
+    expect(logout).toHaveBeenCalled();
   });
 
   it("says who is signed in when the link cannot be used", async () => {

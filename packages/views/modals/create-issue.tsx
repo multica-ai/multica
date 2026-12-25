@@ -18,6 +18,8 @@ import {
   Settings2,
   Shapes,
   Tag,
+  Type,
+  RefreshCw,
   X as XIcon,
 } from "@multica/ui/icons";
 import { cn } from "@multica/ui/lib/utils";
@@ -135,6 +137,7 @@ import {
 } from "../billing/storage-limit-notice";
 import { SourceContextPreviewCard, useSourceContextFailureMessage } from "./source-context-preview";
 import { CopyParentFields } from "./copy-parent-fields";
+import { PanelDisclosure } from "../layout/panel-nav";
 import { useDialogReturnFocus } from "../common/use-dialog-return-focus";
 
 /**
@@ -193,12 +196,24 @@ export function CreateIssuePanel({
   data,
   isExpanded,
   setIsExpanded,
+  tab,
 }: {
-  onClose: () => void;
   data?: Record<string, unknown> | null;
+} & ({
+  tab: {
+    useDraft: typeof useIssueDraftStore;
+    registryKey: string;
+    onCreated: (issue: Issue) => void;
+  };
+  onClose?: never;
+  isExpanded?: never;
+  setIsExpanded?: never;
+} | {
+  tab?: never;
+  onClose: () => void;
   isExpanded: boolean;
   setIsExpanded: (v: boolean) => void;
-}) {
+})) {
   const { t } = useT("modals");
   const { t: tIssues } = useT("issues");
   const { t: tEditor } = useT("editor");
@@ -221,15 +236,21 @@ export function CreateIssuePanel({
   const onSourceContextExpandedChange = data?.source_context_on_expanded_change as ((expanded: boolean) => void) | undefined;
   const sourceContextFailureMessage = useSourceContextFailureMessage();
 
+  const useDraft = tab?.useDraft ?? useIssueDraftStore;
+  const tabRoot = useRef<HTMLDivElement>(null);
+  const tabSubmitting = useDraft((s) => s.tabSubmitting);
+  const createdIssue = useRef<Issue | null>(null);
+  const [titleAdded, setTitleAdded] = useState(false);
+
   // Read once, not subscribed: the draft only seeds this form's local state
   // and the editors' initial text. A subscription re-rendered the whole form
   // on every input event (IME composition updates included), causing typing lag
   // on slower machines (MUL-10485).
-  const [draft] = useState(() => useIssueDraftStore.getState().draft);
-  const setDraft = useIssueDraftStore((s) => s.setDraft);
-  const beginBatchContinuation = useIssueDraftStore((s) => s.beginBatchContinuation);
-  const clearDraft = useIssueDraftStore((s) => s.clearDraft);
-  const setLastAssignee = useIssueDraftStore((s) => s.setLastAssignee);
+  const [draft] = useState(() => useDraft.getState().draft);
+  const setDraft = useDraft((s) => s.setDraft);
+  const beginBatchContinuation = useDraft((s) => s.beginBatchContinuation);
+  const clearDraft = useDraft((s) => s.clearDraft);
+  const setLastAssignee = useDraft((s) => s.setLastAssignee);
   const keepOpen = useQuickCreateStore((s) => s.keepOpen);
   const setKeepOpen = useQuickCreateStore((s) => s.setKeepOpen);
   const visibleFields = useIssueCreateSettingsStore((s) => s.issueCreateFields);
@@ -272,7 +293,7 @@ export function CreateIssuePanel({
   // immediately without touching the Title field.
   const hasExplicitInitialTitle =
     typeof data?.initial_title === "string" && data.initial_title.trim().length > 0;
-  const shouldFocusTitle = !issueAutoTitleSupported || hasExplicitInitialTitle;
+  const shouldFocusTitle = !issueAutoTitleSupported || hasExplicitInitialTitle || titleAdded;
 
   useEffect(() => {
     if (shouldFocusTitle) return;
@@ -288,7 +309,7 @@ export function CreateIssuePanel({
       ) {
         return;
       }
-      descEditorRef.current?.focus();
+      descEditorRef.current?.focus("end");
     });
     return () => cancelAnimationFrame(id);
   }, [shouldFocusTitle]);
@@ -368,14 +389,14 @@ export function CreateIssuePanel({
     return draft.projectId;
   });
   const [parentIssueId, setParentIssueId] = useState<string | undefined>(
-    (data?.parent_issue_id as string) || undefined,
+    (data?.parent_issue_id as string) || draft.parentIssueId,
   );
   const parentIssueLocked =
     anchorCommentId !== null &&
     typeof data?.parent_issue_id === "string" &&
     data.parent_issue_id.length > 0;
   const [stage, setStage] = useState<number | null>(
-    typeof data?.stage === "number" ? (data.stage as number) : null,
+    typeof data?.stage === "number" ? data.stage : draft.stage ?? null,
   );
   const [parentPickerOpen, setParentPickerOpen] = useState(false);
   const [fieldPickerOpen, setFieldPickerOpen] = useState<Exclude<
@@ -384,7 +405,11 @@ export function CreateIssuePanel({
   > | null>(null);
   const [startDatePickerOpen, setStartDatePickerOpen] = useState(false);
   const [dueDatePickerOpen, setDueDatePickerOpen] = useState(false);
-  const [childIssues, setChildIssues] = useState<Issue[]>([]);
+  const [childIssues, setChildIssues] = useState(draft.childIssues ?? []);
+  const updateChildren = (next: typeof childIssues) => {
+    setChildIssues(next);
+    if (tab) setDraft({ childIssues: next });
+  };
   const [childPickerOpen, setChildPickerOpen] = useState(false);
 
   const { data: workspaceProperties = [] } = useQuery(propertyListOptions(wsId));
@@ -400,7 +425,7 @@ export function CreateIssuePanel({
   // Prune completed uploads whose markdown reference was deleted in an earlier
   // editing session. Runs once on mount while persisted description is exact.
   useEffect(() => {
-    const { draft: current } = useIssueDraftStore.getState();
+    const { draft: current } = useDraft.getState();
     const uploads = current.attachments ?? [];
     const kept = uploads.filter(
       (u) =>
@@ -418,7 +443,7 @@ export function CreateIssuePanel({
     gate,
     storageRefusal,
     dismissStorageRefusal,
-  } = useIssueCreateUploads(uploadGate, descEditorRef);
+  } = useIssueCreateUploads(uploadGate, descEditorRef, useDraft, tab?.registryKey);
   const [storageCopyRefusal, setStorageCopyRefusal] = useState<StorageLimitRefusal | null>(null);
 
   const updateTitle = (v: string) => {
@@ -455,12 +480,13 @@ export function CreateIssuePanel({
     if (!projectsLoaded || projectId === undefined) return;
     if (projects.some((proj) => proj.id === projectId && !isProjectArchived(proj))) return;
     setProjectId(undefined);
-    if (useIssueDraftStore.getState().draft.projectId === projectId) {
+    if (useDraft.getState().draft.projectId === projectId) {
       setDraft({ projectId: undefined });
     }
-  }, [projectsLoaded, projects, projectId, setDraft]);
+  }, [projectsLoaded, projects, projectId, setDraft, useDraft]);
 
   const updateParent = (id?: string) => {
+    if (tab) setDraft({ parentIssueId: id, stage: null });
     setParentIssueId(id);
     setStage(null);
   };
@@ -553,12 +579,12 @@ export function CreateIssuePanel({
   const batchContinuationRef = useRef(false);
   useLayoutEffect(() => {
     mountedRef.current = true;
-    const sessionBackup = useIssueDraftStore.getState().isolatedDraftBackup;
+    const sessionBackup = useDraft.getState().isolatedDraftBackup;
     return () => {
       mountedRef.current = false;
       // eslint-disable-next-line react-hooks/exhaustive-deps
       const pendingDesc = descEditorRef.current?.flushPendingUpdate?.();
-      const store = useIssueDraftStore.getState();
+      const store = useDraft.getState();
       if (pendingDesc != null && store.isolatedDraftBackup === sessionBackup) {
         store.setDraft({ description: pendingDesc });
       }
@@ -566,7 +592,7 @@ export function CreateIssuePanel({
         store.endBatchContinuation();
       }
     };
-  }, []);
+  }, [useDraft]);
   const submittedDraftRef = useRef<IssueCreateDraft | null>(null);
 
   const isParkedWithAgent =
@@ -584,7 +610,7 @@ export function CreateIssuePanel({
       setUnavailablePropertyRemoved(false);
       const pendingDesc = descEditorRef.current?.flushPendingUpdate?.();
       if (pendingDesc != null) setDraft({ description: pendingDesc });
-      submittedDraftRef.current = useIssueDraftStore.getState().draft;
+      submittedDraftRef.current = useDraft.getState().draft;
       const pendingPick = submittedDraftRef.current.assigneePick;
       submittedPickRef.current =
         pendingPick?.type === assigneeType && pendingPick?.id === assigneeId
@@ -678,6 +704,7 @@ export function CreateIssuePanel({
           }
         }
 
+        createdIssue.current = issue;
         const onCreated = data?.on_created;
         if (typeof onCreated === "function") {
           (onCreated as (created: Issue) => void)(issue);
@@ -819,7 +846,7 @@ export function CreateIssuePanel({
               setPropertyErrorId(propertyId);
               setCustomPropertyPickerId(propertyId);
             } else if (availableProperties) {
-              const currentValues = useIssueDraftStore.getState().draft.propertyValues ?? {};
+              const currentValues = useDraft.getState().draft.propertyValues ?? {};
               if (Object.prototype.hasOwnProperty.call(currentValues, propertyId)) {
                 setPropertyValues((current) => {
                   const next = { ...current };
@@ -875,12 +902,24 @@ export function CreateIssuePanel({
       setLastAssignee(assigneeType, assigneeId);
       const lateDesc = descEditorRef.current?.flushPendingUpdate?.();
       if (lateDesc != null) setDraft({ description: lateDesc });
-      const untouched = useIssueDraftStore.getState().draft === submittedDraftRef.current;
+      const untouched = useDraft.getState().draft === submittedDraftRef.current;
       if (untouched) clearDraft();
-      else if (pick && useIssueDraftStore.getState().draft.assigneePick === pick) {
+      else if (pick && useDraft.getState().draft.assigneePick === pick) {
         setDraft({ assigneePick: undefined });
       }
-      if (!mountedRef.current || !untouched) return;
+      if (!untouched) return;
+      if (tab) {
+        // Complete against the originating session even after switching tabs.
+        // Remount a visible continuation so editor-local state resets too.
+        if (keepOpen) {
+          setDraft({ status, projectId, assigneeType, assigneeId });
+          useDraft.setState((s) => ({ tabBatch: (s.tabBatch ?? 0) + 1 }));
+        } else if (createdIssue.current) {
+          tab.onCreated(createdIssue.current);
+        }
+        return;
+      }
+      if (!mountedRef.current) return;
       if (keepOpen) {
         resetForNextIssue();
       } else {
@@ -898,10 +937,16 @@ export function CreateIssuePanel({
       else titleEditorRef.current?.focus();
       return;
     }
-    void composer.submit();
+    if (tab) {
+      if (useDraft.getState().tabSubmitting) return;
+      useDraft.setState({ tabSubmitting: true });
+      void composer.submit().finally(() => useDraft.setState({ tabSubmitting: false }));
+    } else {
+      void composer.submit();
+    }
   };
   handleSubmitRef.current = handleSubmit;
-  const submitting = composer.submitting;
+  const submitting = composer.submitting || tabSubmitting;
 
   const hasSubmittableContent = hasTitle || (issueAutoTitleSupported && hasDescription);
   const submitState: "submitting" | "uploading" | "missing_content" | "source_unavailable" | "ready" =
@@ -954,7 +999,31 @@ export function CreateIssuePanel({
     </Button>
   );
 
-  return (
+  const copyParent = parentIssue && (
+    <CopyParentFields
+      key={parentIssue.id}
+      parent={parentIssue}
+      properties={workspaceProperties}
+      disabled={submitBusy}
+      onCopy={(copy) => {
+        if (copy.priority !== undefined) updatePriority(copy.priority);
+        if (copy.label_ids !== undefined) updateLabelIds(copy.label_ids);
+        if (copy.start_date !== undefined) updateStartDate(copy.start_date);
+        if (copy.due_date !== undefined) updateDueDate(copy.due_date);
+        if (copy.properties) {
+          setPropertyValues((current) => ({ ...current, ...copy.properties }));
+          setDraft({
+            propertyValues: {
+              ...useDraft.getState().draft.propertyValues,
+              ...copy.properties,
+            },
+          });
+        }
+      }}
+    />
+  );
+
+  const header = !tab && (
     <>
       <DialogTitle className="sr-only">{t(($) => $.create_issue.sr_dialog)}</DialogTitle>
 
@@ -971,29 +1040,7 @@ export function CreateIssuePanel({
           <span className="font-medium">{t(($) => $.create_issue.dialog_breadcrumb)}</span>
         </div>
         <div className="ml-auto flex min-w-0 items-center gap-1">
-          {parentIssue && (
-            <CopyParentFields
-              key={parentIssue.id}
-              parent={parentIssue}
-              properties={workspaceProperties}
-              disabled={submitBusy}
-              onCopy={(copy) => {
-                if (copy.priority !== undefined) updatePriority(copy.priority);
-                if (copy.label_ids !== undefined) updateLabelIds(copy.label_ids);
-                if (copy.start_date !== undefined) updateStartDate(copy.start_date);
-                if (copy.due_date !== undefined) updateDueDate(copy.due_date);
-                if (copy.properties) {
-                  setPropertyValues((current) => ({ ...current, ...copy.properties }));
-                  setDraft({
-                    propertyValues: {
-                      ...useIssueDraftStore.getState().draft.propertyValues,
-                      ...copy.properties,
-                    },
-                  });
-                }
-              }}
-            />
-          )}
+          {copyParent}
           <DeferredTooltip
             side="bottom"
             content={
@@ -1036,45 +1083,51 @@ export function CreateIssuePanel({
           />
         </div>
       </div>
+    </>
+  );
 
-      {/* Unified "Assign to" quick-switch bar: members, agents, squads, and unassigned */}
-      <div
-        data-mc="issue-form-section"
-        data-section="assignees"
-        className="px-4 pt-1 pb-2 max-sm:pb-3 shrink-0"
-      >
-        <QuickAssigneeBar
-          assigneeType={assigneeType}
-          assigneeId={assigneeId}
-          onChange={updateAssignee}
-        />
-      </div>
+  const assignees = (
+    <div
+      data-mc="issue-form-section"
+      data-section="assignees"
+      className={tab ? "min-w-0 flex-1" : "px-4 pt-1 pb-2 max-sm:pb-3 shrink-0"}
+    >
+      <QuickAssigneeBar
+        assigneeType={assigneeType}
+        assigneeId={assigneeId}
+        shortcutScope={tab ? tabRoot : undefined}
+        onChange={updateAssignee}
+      />
+    </div>
+  );
 
-      {/* Optional Title (required only when server predates auto-title) */}
-      <div
-        data-mc="issue-form-section"
-        data-section="title"
-        className="px-4 pb-2 max-sm:pb-3 shrink-0 max-sm:max-h-24 max-sm:overflow-y-auto"
-        onFocusCapture={voice.onFocusCapture}
-      >
-        <TitleEditor
-          key={formResetKey}
-          ref={titleEditorRef}
-          autoFocus={shouldFocusTitle}
-          defaultValue={titleSeed}
-          placeholder={titlePlaceholder}
-          className={cn(
-            "text-title font-semibold",
-            issueAutoTitleSupported &&
-              "[&_.is-editor-empty:first-child::before]:font-medium [&_.is-editor-empty:first-child::before]:opacity-55",
-          )}
-          onChange={(v) => updateTitle(v)}
-          onSubmit={() => descEditorRef.current?.focus()}
-          onSubmitShortcut={handleSubmit}
-        />
-      </div>
+  const titleField = (
+    <div
+      data-mc="issue-form-section"
+      data-section="title"
+      className={tab ? "max-h-24 overflow-y-auto px-4 pt-4" : "px-4 pb-2 max-sm:pb-3 shrink-0 max-sm:max-h-24 max-sm:overflow-y-auto"}
+      onFocusCapture={voice.onFocusCapture}
+    >
+      <TitleEditor
+        key={formResetKey}
+        ref={titleEditorRef}
+        autoFocus={shouldFocusTitle}
+        defaultValue={titleSeed}
+        placeholder={titlePlaceholder}
+        className={cn(
+          "text-title font-semibold",
+          issueAutoTitleSupported &&
+            "[&_.is-editor-empty:first-child::before]:font-medium [&_.is-editor-empty:first-child::before]:opacity-55",
+        )}
+        onChange={(v) => updateTitle(v)}
+        onSubmit={() => descEditorRef.current?.focus()}
+        onSubmitShortcut={handleSubmit}
+      />
+    </div>
+  );
 
-      {/* Primary Description editor — focused by default when auto-title is supported */}
+  const description = (
+    <>
       <div
         {...descDropZoneProps}
         data-mc="issue-form-section"
@@ -1085,7 +1138,9 @@ export function CreateIssuePanel({
         }}
         style={descriptionFade}
         onFocusCapture={voice.onFocusCapture}
-        className="relative flex flex-1 min-h-0 overflow-y-auto px-4 max-sm:mb-2 max-sm:pb-3 max-sm:min-h-16"
+        className={tab
+          ? "relative flex min-h-24 max-h-[38vh] overflow-y-auto px-4 py-4"
+          : "relative flex flex-1 min-h-0 overflow-y-auto px-4 max-sm:mb-2 max-sm:pb-3 max-sm:min-h-16"}
       >
         <ContentEditor
           ref={descEditorRef}
@@ -1093,7 +1148,7 @@ export function CreateIssuePanel({
           placeholder={
             anchorCommentId
               ? t(($) => $.create_issue.source_context_description_placeholder)
-              : t(($) => $.create_issue.description_placeholder)
+              : tab ? t(($) => $.create_issue.tab_placeholder) : t(($) => $.create_issue.description_placeholder)
           }
           enableSlashCommands
           slashCommandMode="blocks"
@@ -1104,6 +1159,7 @@ export function CreateIssuePanel({
           onSubmit={handleSubmit}
           onUploadFile={handleUpload}
           onUploadingChange={uploadGate.onUploadingChange}
+          flushPendingOnUnmount={!!tab}
           debounceMs={150}
           attachments={draftAttachments}
         />
@@ -1144,8 +1200,11 @@ export function CreateIssuePanel({
           onExpandedChange={onSourceContextExpandedChange}
         />
       )}
+    </>
+  );
 
-      {/* Pre-trigger preview — shows when an agent/squad assignee will start or stay parked */}
+  const hints = (
+    <>
       {assigneeId ? (
         <CreateRunHint
           assigneeType={assigneeType}
@@ -1156,12 +1215,16 @@ export function CreateIssuePanel({
       ) : (
         <WorkflowHandoffHint projectId={projectId} status={status} />
       )}
+    </>
+  );
 
-      {/* Unified property toolbar (Assignee lives in the top QuickAssigneeBar) */}
+  const properties = (
       <div
         data-mc="issue-form-section"
         data-section="properties"
-        className="flex items-center gap-1.5 px-4 py-2 shrink-0 sm:flex-wrap max-sm:[--button-height-xs:2rem]"
+        className={tab
+          ? "flex min-w-0 flex-wrap items-center gap-1.5"
+          : "flex items-center gap-1.5 px-4 py-2 shrink-0 sm:flex-wrap max-sm:[--button-height-xs:2rem]"}
       >
         <div
           ref={fieldScroll}
@@ -1233,7 +1296,10 @@ export function CreateIssuePanel({
           {parentIssueId && (
             <StagePicker
               stage={stage}
-              onUpdate={(u) => setStage(u.stage ?? null)}
+              onUpdate={(u) => {
+                setStage(u.stage ?? null);
+                if (tab) setDraft({ stage: u.stage ?? null });
+              }}
               maxStage={maxSiblingStage(parentChildren)}
               triggerRender={<PillButton />}
               tooltip={tIssues(($) => $.detail.prop_stage)}
@@ -1355,7 +1421,7 @@ export function CreateIssuePanel({
               >
                 <button
                   type="button"
-                  onClick={() => setChildIssues((prev) => prev.filter((x) => x.id !== c.id))}
+                  onClick={() => updateChildren(childIssues.filter((x) => x.id !== c.id))}
                   className="p-1 pr-2 text-muted-foreground hover:text-foreground cursor-pointer"
                   aria-label={t(($) => $.create_issue.remove_subissue_aria, {
                     identifier: c.identifier,
@@ -1466,13 +1532,19 @@ export function CreateIssuePanel({
               </DropdownMenuSub>
             )}
             <DropdownMenuSeparator />
+            {tab && !keepOpen && (
+              <DropdownMenuItem onClick={() => setKeepOpen(true)}>
+                <RefreshCw className="size-3.5" />
+                {t(($) => $.create_issue.create_another)}
+              </DropdownMenuItem>
+            )}
             <DropdownMenuItem
               render={
                 <AppLink
                   href={`${p.settings()}?tab=preferences&section=issue`}
                   onClick={(e) => {
                     if (resolveClickIntent(e) !== "push") return;
-                    onClose();
+                    onClose?.();
                   }}
                 />
               }
@@ -1495,7 +1567,10 @@ export function CreateIssuePanel({
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
+  );
 
+  const pickers = (
+    <>
       {unavailablePropertyRemoved && (
         <p role="alert" className="px-4 pb-3 text-caption text-destructive">
           {t(($) => $.create_issue.unavailable_property_removed)}
@@ -1525,47 +1600,102 @@ export function CreateIssuePanel({
           ...(parentIssueId ? [parentIssueId] : []),
         ]}
         onSelect={(selected) => {
-          setChildIssues((prev) =>
-            prev.some((x) => x.id === selected.id) ? prev : [...prev, selected],
-          );
+          if (!childIssues.some((x) => x.id === selected.id)) {
+            updateChildren([...childIssues, { id: selected.id, identifier: selected.identifier }]);
+          }
         }}
       />
+    </>
+  );
 
-      {/* Clean unified footer — no mode-switch button */}
-      <VoiceDialogFooter voice={voice}>
-        <div
-          data-mc="issue-form-section"
-          data-section="footer"
-          className="flex flex-wrap items-center gap-2 border-t px-4 py-3 shrink-0"
-        >
-          <div className="flex min-h-7 items-center gap-2 mr-auto">
-            <FileUploadButton
-              multiple
-              onSelect={(file) => descEditorRef.current?.uploadFile(file)}
-            />
-            <VoiceMicButton voice={voice} />
-          </div>
-          <div className="flex items-center gap-2 ml-auto">
+  const footer = (
+    <VoiceDialogFooter voice={voice}>
+      <div
+        data-mc="issue-form-section"
+        data-section="footer"
+        className={cn("flex flex-wrap items-center gap-2", !tab && "shrink-0 border-t px-4 py-3")}
+      >
+        <div className={cn("mr-auto flex min-h-7 items-center", tab ? "gap-0.5" : "gap-2")}>
+          <FileUploadButton
+            multiple
+            onSelect={(file) => descEditorRef.current?.uploadFile(file)}
+          />
+          <VoiceMicButton voice={voice} />
+        </div>
+        <div className="flex items-center gap-2 ml-auto">
+          {(!tab || keepOpen) && (
             <label className="flex shrink-0 items-center gap-1.5 text-caption text-muted-foreground cursor-pointer select-none">
               <Switch size="sm" checked={keepOpen} onCheckedChange={setKeepOpen} />
               {t(($) => $.create_issue.create_another)}
             </label>
-            {submitState === "missing_content" ? (
-              <Tooltip>
-                <TooltipTrigger render={createButton} />
-                <TooltipContent side="top">
-                  {issueAutoTitleSupported
-                    ? t(($) => $.create_issue.content_required)
-                    : t(($) => $.create_issue.title_required)}
-                </TooltipContent>
-              </Tooltip>
-            ) : (
-              createButton
-            )}
-          </div>
+          )}
+          {submitState === "missing_content" ? (
+            <Tooltip>
+              <TooltipTrigger render={createButton} />
+              <TooltipContent side="top">
+                {issueAutoTitleSupported
+                  ? t(($) => $.create_issue.content_required)
+                  : t(($) => $.create_issue.title_required)}
+              </TooltipContent>
+            </Tooltip>
+          ) : (
+            createButton
+          )}
         </div>
-      </VoiceDialogFooter>
-    </>
+      </div>
+    </VoiceDialogFooter>
+  );
+
+  if (!tab) {
+    return (
+      <>
+        {header}
+        {assignees}
+        {titleField}
+        {description}
+        {hints}
+        {properties}
+        {pickers}
+        {footer}
+      </>
+    );
+  }
+
+  const showTitle = shouldFocusTitle || !!initialTitle;
+  return (
+    <div
+      ref={tabRoot}
+      inert={tabSubmitting && !composer.submitting}
+      className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto px-[clamp(18px,3.2vw,52px)] pt-6 pb-[10vh]"
+    >
+      <div className="relative mx-auto my-auto flex w-full max-w-[46rem] flex-col gap-2">
+        <div className="flex items-center gap-2 pr-1.5 pl-4">
+          {assignees}
+          {copyParent}
+          {!showTitle && (
+            <Button
+              variant="ghost"
+              size="xs"
+              className="shrink-0 font-normal text-muted-foreground"
+              onClick={() => setTitleAdded(true)}
+            >
+              <Type />
+              {t(($) => $.create_issue.add_title)}
+            </Button>
+          )}
+        </div>
+        <div className="overflow-hidden rounded-xl border border-foreground/15 bg-surface shadow-surface">
+          <PanelDisclosure open={showTitle}>{titleField}</PanelDisclosure>
+          {description}
+          <div className="flex flex-wrap items-center justify-between gap-2 px-3 pt-1.5 pb-3">
+            {properties}
+            <div className="ml-auto min-w-0">{footer}</div>
+          </div>
+          {pickers}
+        </div>
+        <div className="absolute top-full w-full pt-2">{hints}</div>
+      </div>
+    </div>
   );
 }
 

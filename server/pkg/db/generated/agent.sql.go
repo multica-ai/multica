@@ -7165,6 +7165,15 @@ const listClaimCandidateAgents = `-- name: ListClaimCandidateAgents :many
 SELECT a.id AS agent_id, r.id AS runtime_id
 FROM agent a
 JOIN agent_runtime r ON r.id = a.runtime_id
+JOIN LATERAL (
+    SELECT 1
+    FROM agent_task_queue atq
+    WHERE atq.agent_id = a.id
+      AND atq.runtime_id = r.id
+      AND atq.status = 'queued'
+      AND (atq.context->>'wakeup_id' IS NULL OR EXISTS (SELECT 1 FROM issue_wakeup w WHERE w.id=(atq.context->>'wakeup_id')::uuid AND w.disabled_at IS NULL AND w.revision=(atq.context->>'wakeup_revision')::bigint))
+    LIMIT 1
+) queued ON TRUE
 LEFT JOIN LATERAL (
     SELECT (COALESCE(atq.fire_at, atq.created_at) AT TIME ZONE 'UTC') - atq.priority * interval '1 hour' AS claim_rank
     FROM agent_task_queue atq
@@ -7224,14 +7233,6 @@ LEFT JOIN LATERAL (
 ) head ON TRUE
 WHERE r.id = ANY($1::uuid[])
   AND r.visibility IN ('public', 'private')
-  AND EXISTS (
-      SELECT 1 FROM agent_task_queue atq
-      WHERE atq.agent_id = a.id
-        AND atq.runtime_id = r.id
-        AND atq.runtime_id = ANY($1::uuid[])
-        AND atq.status = 'queued'
-        AND (atq.context->>'wakeup_id' IS NULL OR EXISTS (SELECT 1 FROM issue_wakeup w WHERE w.id=(atq.context->>'wakeup_id')::uuid AND w.disabled_at IS NULL AND w.revision=(atq.context->>'wakeup_revision')::bigint))
-  )
 ORDER BY head.claim_rank ASC NULLS LAST, a.id
 `
 
@@ -7247,9 +7248,10 @@ type ListClaimCandidateAgentsRow struct {
 // agent's older run. Agents whose queued runs are all held back come last:
 // they still show the runtime has work, so it is not cached as empty.
 // Keep the runtime check and the fences in sync with ClaimAgentTask.
-// The runtime list is repeated on the queue because Postgres does not carry an
-// ANY() filter across the join: without it, a runtime with many agents or a
-// generic plan reads every queued run on the server.
+// The queue is only read through the two LIMIT 1 laterals, one agent and
+// runtime at a time (MUL-12282). Postgres cannot turn a lateral with LIMIT into
+// a join, so neither can become a semi-join that matches the runtime list
+// against every queued run on the server, which an EXISTS here did.
 func (q *Queries) ListClaimCandidateAgents(ctx context.Context, runtimeIds []pgtype.UUID) ([]ListClaimCandidateAgentsRow, error) {
 	rows, err := q.db.Query(ctx, listClaimCandidateAgents, runtimeIds)
 	if err != nil {

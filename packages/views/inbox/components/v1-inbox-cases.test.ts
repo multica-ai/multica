@@ -135,6 +135,19 @@ const RESULT = { details: { squad_result: "true" } };
 const APPROVED_WAITING_FOR_CI = { details: { squad_result: "true", request_waiting: "true" } };
 
 const CASES: Case[] = [
+  // Closing an issue retires ordinary follow-ups only once the whole row is read.
+  { name: "a read mention on a finished issue", items: [{ type: "mentioned", issue_status: "done", read: true }], shown: "Updates" },
+  { name: "a read assignment on a cancelled issue", items: [{ type: "issue_assigned", issue_status: "cancelled", read: true }], shown: "Updates" },
+  { name: "a custom completion status while another agent runs", items: [{ type: "task_failed", issue_status: "shipped", read: true }], extra: { categoryOf: () => "done" }, runs: ["other"], shown: "Updates" },
+  { name: "a read follow-up on a finished issue with a wait", items: [{ ...FOLLOW_UP, issue_status: "done" }], waits: true, shown: "Updates" },
+  { name: "an unread mention on a finished issue", items: [{ type: "mentioned", issue_status: "done" }], shown: "Needs me", unread: { needsMe: 1 } },
+  { name: "a read mention followed by unread news on a finished issue", items: [{ type: "mentioned", issue_status: "done", read: true }, { issue_status: "done" }], shown: "Needs me", unread: { needsMe: 1 } },
+  { name: "a finished issue with only archived unread news", items: [{ archived: true }, { type: "mentioned", issue_status: "done", read: true }], shown: "Updates" },
+  { name: "an open mention just marked read", items: [{ type: "mentioned", issue_status: "done", read: true }], extra: { openRow: { key: ISSUE, section: "needs_me" } }, shown: "Needs me" },
+  { name: "a read question on a cancelled issue", items: [{ ...QUESTION, read: true, issue_status: "cancelled" }], shown: "Needs me" },
+  { name: "a pending approval on a finished issue", items: [{ type: "mentioned", issue_status: "done", read: true }], extra: { pendingAppRequests: [{ id: "req", issue_id: ISSUE, status: "pending", can_decide: true }] }, shown: "Needs me" },
+  { name: "an old read mention on an open issue", items: [{ type: "mentioned", read: true, issue_status: "in_progress", created_at: "2025-01-01T00:00:00Z" }], shown: "Needs me" },
+
   // Something only the viewer can settle: Needs me, until they do.
   { name: "an agent asks a question while another one runs", items: [QUESTION], runs: ["other"], shown: "Needs me", unread: { needsMe: 1 } },
   { name: "the question was opened, not answered", items: [{ ...QUESTION, read: true }], runs: ["other"], shown: "Needs me" },

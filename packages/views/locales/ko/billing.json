@@ -459,7 +459,7 @@
     "start": "Business 체험 시작",
     "started_other": "{{count}}일 Business 체험이 시작되었습니다",
     "unavailable_title": "이 워크스페이스는 체험을 시작할 수 없습니다",
-    "unavailable_body": "이미 체험했거나 유료 요금제를 사용 중입니다.",
+    "unavailable_body": "이 워크스페이스가 이미 체험했거나 유료 요금제를 사용 중이거나, 내 체험을 이미 사용했습니다.",
     "failed": "체험을 시작하지 못했습니다. 다시 시도해 주세요.",
     "card_title": "Business 무료 체험",
     "card_description_other": "카드 없이 {{count}}일 동안 Business를 쓸 수 있습니다. 체험이 끝나면 워크스페이스는 Free로 돌아갑니다."

@@ -1,14 +1,21 @@
 import { partialMatchKey, type QueryClient, type QueryFilters, type QueryKey } from "@tanstack/react-query";
 import { markInboxReadFresh } from "./freshness";
-import { deduplicateInboxItems, inboxKeys, mapArchivedInboxCache, type ArchivedInboxCache } from "./queries";
+import {
+  deduplicateInboxItems,
+  inboxKeys,
+  mapArchivedInboxCache,
+  snoozedListMayHold,
+  type ArchivedInboxCache,
+} from "./queries";
 import { useInboxSelectionStore } from "./selection-store";
+import { holdSyncCauses, runWithSyncCauses, type SyncCauses } from "../api/realtime-observer";
+import { markForCoalescedRefresh } from "../realtime/coalesced-refresh";
 import type {
   InboxItem,
   InboxWorkspaceUnread,
   IssueAssigneeType,
   IssuePriority,
   IssueStatus,
-  SnoozedInboxIssue,
 } from "../types";
 
 // Re-read a query because the server changed — in a way that is never answered
@@ -39,8 +46,10 @@ async function refreshInboxQuery(qc: QueryClient, queryKey: QueryKey) {
 }
 
 async function refreshInboxQueries(qc: QueryClient, filters: QueryFilters) {
+  // Causes are not followed across an `await`; carry them to the refetch.
+  const causes = holdSyncCauses();
   await qc.cancelQueries(filters);
-  await qc.invalidateQueries(filters);
+  await runWithSyncCauses(causes, () => qc.invalidateQueries(filters));
 }
 
 export async function onInboxNew(
@@ -48,21 +57,26 @@ export async function onInboxNew(
   wsId: string,
   item: InboxItem,
 ) {
-  // Refetch instead of setQueryData, so every observer is notified.
+  // Refetch instead of writing the row: the event carries no issue title,
+  // assignee or labels, which the list shows and filters on.
   //
   // Both lists: a new notification on an ARCHIVED issue puts that issue back in
   // the main inbox, which means it must also leave the archived list. The
   // server owns that split (ListArchivedInboxItems excludes issues with an
   // active row), so refetching both is what keeps them mutually exclusive.
   //
+  // The 1.0 sidebar keeps the main list mounted in every window, so the
+  // refetch is coalesced: at most one round per second, none while hidden. The
+  // lists are marked stale at once, so one opened meanwhile loads fresh.
+  const lists = inboxQueriesExceptSnoozed(wsId);
+  void qc.invalidateQueries({ ...lists, refetchType: "none" });
+  markForCoalescedRefresh(qc, wsId, [lists]);
   // A row that joins a snooze arrives as `inbox:snoozed`, never as this event.
   // So the snoozed list changes only when the row ended a snooze on its issue,
   // which takes that issue off the list.
-  const refreshes = [onInboxListsInvalidate(qc, wsId)];
   if (item.issue_id && snoozedListMayHold(qc, wsId, item.issue_id)) {
-    refreshes.push(onInboxSnoozedInvalidate(qc, wsId));
+    await onInboxSnoozedInvalidate(qc, wsId);
   }
-  await Promise.all(refreshes);
 }
 
 // An issue event only patches known rows; it cannot fulfill a pending inbox
@@ -266,9 +280,11 @@ export function cancelInboxLists(qc: QueryClient, wsId: string): boolean {
 }
 
 // THE entry point for refreshing the workspace's inbox lists — main and
-// archived. Every inbox event can move an item across that boundary (archive,
-// unarchive, or a new notification reviving an archived issue), and the split
-// is decided server-side, so the two are always refreshed together.
+// archived — at once. Every inbox event can move an item across that boundary
+// (archive, unarchive, or a new notification reviving an archived issue), and
+// the split is decided server-side, so the two are always refreshed together.
+// `inbox:new` coalesces its refresh instead (`onInboxNew`); this client's writes
+// and the other inbox events debounce theirs (`scheduleInboxRefresh`).
 //
 // Cancels first, like the summary refresh below, and for the same reason: the
 // Inbox page is the only observer that fetches the list, so its first visit
@@ -309,13 +325,56 @@ export async function onInboxSnoozedInvalidate(qc: QueryClient, wsId: string) {
   await refreshInboxQuery(qc, inboxKeys.snoozed(wsId));
 }
 
-// Whether the snoozed list may hold the issue, or any issue when `issueId` is
-// missing. A list that is not loaded yet may hold anything.
-function snoozedListMayHold(qc: QueryClient, wsId: string, issueId: string | null) {
-  const snoozed = qc.getQueryData<SnoozedInboxIssue[]>(inboxKeys.snoozed(wsId));
-  if (snoozed === undefined) return true;
-  if (!issueId) return snoozed.length > 0;
-  return snoozed.some((entry) => entry.issue_id === issueId);
+export const INBOX_REFRESH_DEBOUNCE_MS = 100;
+
+interface PendingInboxRefresh {
+  timer?: ReturnType<typeof setTimeout>;
+  /** Workspace -> whether its snoozed list is due as well. */
+  workspaces: Map<string, boolean>;
+  causes: SyncCauses;
+}
+
+const pendingInboxRefreshes = new WeakMap<QueryClient, PendingInboxRefresh>();
+
+/**
+ * Debounced refresh of a workspace's inbox lists and the unread summary, shared
+ * by this client's inbox writes and the inbox events. A write's own event
+ * arrives within a few ms of its response, so the two cost one round of
+ * requests instead of two (MUL-12320). The write still asks for itself: its
+ * event never comes when the socket is down, and guests have no socket.
+ *
+ * Requests add up until the timer fires: one without the snoozed list never
+ * takes it away from an earlier one, and each keeps the workspace it was made
+ * for. Everything due is marked stale at once, so a list opened meanwhile loads
+ * fresh. Without a workspace, only the account-level summary is refreshed.
+ *
+ * Not `markForCoalescedRefresh`: that waits a second and holds back while the
+ * page is hidden, where the desktop dock badge still has to follow.
+ */
+export function scheduleInboxRefresh(
+  qc: QueryClient,
+  wsId: string | null,
+  { snoozed = false }: { snoozed?: boolean } = {},
+) {
+  const pending: PendingInboxRefresh = pendingInboxRefreshes.get(qc) ?? { workspaces: new Map(), causes: [] };
+  pendingInboxRefreshes.set(qc, pending);
+  if (wsId) {
+    pending.workspaces.set(wsId, snoozed || pending.workspaces.get(wsId) === true);
+    const lists = snoozed ? { queryKey: inboxKeys.all(wsId) } : inboxQueriesExceptSnoozed(wsId);
+    void qc.invalidateQueries({ ...lists, refetchType: "none" });
+  }
+  void qc.invalidateQueries({ queryKey: inboxKeys.unreadSummary(), refetchType: "none" });
+  pending.causes = holdSyncCauses(pending.causes);
+  clearTimeout(pending.timer);
+  pending.timer = setTimeout(() => {
+    pendingInboxRefreshes.delete(qc);
+    runWithSyncCauses(pending.causes, () => {
+      for (const [id, withSnoozed] of pending.workspaces) {
+        void (withSnoozed ? onInboxInvalidate(qc, id) : onInboxListsInvalidate(qc, id));
+      }
+      void onInboxSummaryInvalidate(qc);
+    });
+  }, INBOX_REFRESH_DEBOUNCE_MS);
 }
 
 /**
