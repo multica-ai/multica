@@ -317,6 +317,64 @@ describe("AutopilotsPage", () => {
     expect(screen.getByRole("button", { name: "New autopilot" })).toBeVisible();
   });
 
+  it("surfaces failed, skipped, running and paused states with explicit visible labels without hover (MUL-12329)", async () => {
+    const recent = new Date(Date.now() - 30 * 60_000).toISOString();
+    vi.mocked(api.listAutopilots).mockResolvedValue({
+      autopilots: [
+        { ...autopilot("a1", "Healthy sync", "active"), last_run_at: recent, last_run_status: "completed" },
+        { ...autopilot("a2", "Broken reminder", "active"), last_run_at: recent, last_run_status: "failed" },
+        { ...autopilot("a3", "Skipped scan", "active"), last_run_at: recent, last_run_status: "skipped" },
+        { ...autopilot("a4", "Active sweep", "active"), last_run_at: recent, last_run_status: "running" },
+        { ...autopilot("a5", "Manual pause", "paused"), pause_reason: null, last_run_at: recent, last_run_status: "completed" },
+        { ...autopilot("a6", "Unbound pause", "paused"), pause_reason: "agent_runtime_required" },
+        { ...autopilot("a7", "Failure pause", "paused"), pause_reason: null, last_run_at: recent, last_run_status: "failed" },
+        { ...autopilot("a8", "Creator left pause", "paused"), pause_reason: "member_removed", last_run_at: recent, last_run_status: "completed" },
+      ],
+      total: 8,
+    });
+    mount();
+
+    const rowFor = async (title: string) =>
+      (await screen.findByText(title)).closest('[role="row"]') as HTMLElement;
+
+    const healthyRow = await rowFor("Healthy sync");
+    expect(healthyRow.querySelector('[data-slot="badge"]')).toBeNull();
+
+    const failedRow = await rowFor("Broken reminder");
+    expect(within(failedRow).getAllByText("Failed").length).toBeGreaterThan(0);
+    expect(failedRow.querySelector('[data-slot="badge"][data-variant="destructive"]')).not.toBeNull();
+
+    const skippedRow = await rowFor("Skipped scan");
+    expect(within(skippedRow).getAllByText("Skipped").length).toBeGreaterThan(0);
+    expect(skippedRow.querySelector('[data-slot="badge"][data-variant="warning"]')).not.toBeNull();
+
+    const runningRow = await rowFor("Active sweep");
+    expect(within(runningRow).getAllByText("Running").length).toBeGreaterThan(0);
+    expect(runningRow.querySelector('[data-slot="badge"][data-variant="info"]')).not.toBeNull();
+
+    const manualPauseRow = await rowFor("Manual pause");
+    expect(within(manualPauseRow).getByText("Paused")).toBeVisible();
+    expect(manualPauseRow.querySelector('[data-slot="badge"]')).toBeNull();
+
+    const autoPauseRow = await rowFor("Unbound pause");
+    const pauseBadge = autoPauseRow.querySelector('[data-slot="badge"][data-variant="warning"]');
+    expect(pauseBadge).not.toBeNull();
+    expect(pauseBadge).toHaveTextContent("Paused");
+    expect(pauseBadge).toHaveAttribute("title", "Paused — the assignee needs a runtime");
+
+    const failurePauseRow = await rowFor("Failure pause");
+    const failurePauseBadge = failurePauseRow.querySelector('[data-slot="badge"][data-variant="warning"]');
+    expect(failurePauseBadge).not.toBeNull();
+    expect(failurePauseBadge).toHaveTextContent("Paused");
+    expect(failurePauseBadge).toHaveAttribute("title", "Paused");
+
+    const creatorLeftRow = await rowFor("Creator left pause");
+    const creatorLeftBadge = creatorLeftRow.querySelector('[data-slot="badge"][data-variant="warning"]');
+    expect(creatorLeftBadge).not.toBeNull();
+    expect(creatorLeftBadge).toHaveTextContent("Paused");
+    expect(creatorLeftBadge).toHaveAttribute("title", "Paused");
+  });
+
   it("refreshes routine list and detail caches without reload when enabling workspace default quiet hours", async () => {
     const user = userEvent.setup();
     mockV1Enabled.current = true;
