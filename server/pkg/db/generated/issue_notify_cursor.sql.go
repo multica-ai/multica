@@ -41,6 +41,18 @@ func (q *Queries) DeletePendingReport(ctx context.Context, arg DeletePendingRepo
 	return err
 }
 
+const deletePendingReportsOfIssue = `-- name: DeletePendingReportsOfIssue :exec
+DELETE FROM issue_pending_report
+WHERE issue_id = $1
+`
+
+// For an issue that is gone. Deleting one clears its reports, but a server from
+// before issue_pending_report does not know them.
+func (q *Queries) DeletePendingReportsOfIssue(ctx context.Context, issueID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, deletePendingReportsOfIssue, issueID)
+	return err
+}
+
 const dropUnpostedReply = `-- name: DropUnpostedReply :execrows
 DELETE FROM issue_pending_report
 WHERE issue_id = $1 AND comment_id = $2
@@ -216,6 +228,35 @@ func (q *Queries) IsCommentTakenUp(ctx context.Context, arg IsCommentTakenUpPara
 	var taken_up bool
 	err := row.Scan(&taken_up)
 	return taken_up, err
+}
+
+const isDelegatedRecoveryStranded = `-- name: IsDelegatedRecoveryStranded :one
+SELECT EXISTS (
+    SELECT 1
+    FROM comment c
+    WHERE c.source_task_id = $1::uuid
+      AND c.author_type = 'system'
+      AND c.type = 'progress_update'
+      AND c.recovery_settled_at IS NULL
+      AND c.deleted_at IS NULL
+      AND NOT EXISTS (
+          SELECT 1 FROM agent_task_queue t
+          WHERE t.issue_id = c.issue_id
+            AND t.status IN ('queued', 'deferred', 'dispatched', 'running', 'waiting_local_directory')
+            AND (t.trigger_comment_id = c.id OR c.id = ANY(t.coalesced_comment_ids))
+      )
+)::boolean AS stranded
+`
+
+// Whether the recovery signal of @task_id's failure is unsettled and no
+// unfinished run carries it. The coordinator may take it along on a run it
+// already had queued, which can belong to another request. That run settles the
+// signal in the transaction that ends it, so one statement has to read both.
+func (q *Queries) IsDelegatedRecoveryStranded(ctx context.Context, taskID pgtype.UUID) (bool, error) {
+	row := q.db.QueryRow(ctx, isDelegatedRecoveryStranded, taskID)
+	var stranded bool
+	err := row.Scan(&stranded)
+	return stranded, err
 }
 
 const isReplyOwed = `-- name: IsReplyOwed :one
