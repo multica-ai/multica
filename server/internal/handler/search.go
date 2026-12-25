@@ -32,9 +32,16 @@ import (
 // connection. On timeout the caller sees a 503 with a descriptive error rather
 // than a stalled connection — SearchIssues / SearchProjects map SQLSTATE 57014
 // to http.StatusServiceUnavailable so the frontend can distinguish this from a
-// generic 500.
+// generic 500. A SearchIssues caller that sends allow_partial=true gets the
+// title and description matches with comments_incomplete=true instead, and a
+// 503 only if that narrower search times out too.
 const (
 	searchStatementTimeout = 8 * time.Second
+
+	// A caller that accepts partial results splits the same 8 s in two: the
+	// full search, then a title and description search if that one times out.
+	issueSearchFullTimeout    = 5 * time.Second
+	issueSearchPartialTimeout = searchStatementTimeout - issueSearchFullTimeout
 
 	searchWorkMemEnv       = "DATABASE_SEARCH_WORK_MEM_MB"
 	defaultSearchWorkMemMB = 64
@@ -100,17 +107,29 @@ func effectiveSearchStatementTimeout() time.Duration {
 	return searchStatementTimeout
 }
 
-// runSearchQuery executes a search SQL query inside a short-lived read-only
-// transaction with transaction-local timeout and working-memory settings.
-// rowsFn receives each pgx.Rows result and is responsible for scanning and
-// accumulating results before returning; runSearchQuery handles commit /
-// rollback and returns the first error encountered.
-//
-// tx uses IsoLevel ReadCommitted (Postgres default) and AccessMode ReadOnly
-// so a stuck search cannot hold row locks against writers.
+// runSearchQuery runs a search under the default search timeout.
 func runSearchQuery(
 	ctx context.Context,
 	txStarter txStarter,
+	sql string,
+	args []any,
+	rowsFn func(pgx.Rows) error,
+) error {
+	return runSearchQueryWithTimeout(ctx, txStarter, effectiveSearchStatementTimeout(), sql, args, rowsFn)
+}
+
+// runSearchQueryWithTimeout executes a search SQL query inside a short-lived
+// read-only transaction with transaction-local timeout and working-memory
+// settings. rowsFn receives each pgx.Rows result and is responsible for
+// scanning and accumulating results before returning; this function handles
+// commit / rollback and returns the first error encountered.
+//
+// tx uses IsoLevel ReadCommitted (Postgres default) and AccessMode ReadOnly
+// so a stuck search cannot hold row locks against writers.
+func runSearchQueryWithTimeout(
+	ctx context.Context,
+	txStarter txStarter,
+	timeout time.Duration,
 	sql string,
 	args []any,
 	rowsFn func(pgx.Rows) error,
@@ -131,7 +150,7 @@ func runSearchQuery(
 	// SET LOCAL is transaction-scoped, so pgxpool can safely hand this
 	// connection back out after COMMIT without search-specific settings leaking
 	// to unrelated queries.
-	timeoutMs := int(effectiveSearchStatementTimeout() / time.Millisecond)
+	timeoutMs := int(timeout / time.Millisecond)
 	if _, err := tx.Exec(ctx, fmt.Sprintf("SET LOCAL statement_timeout = %d", timeoutMs)); err != nil {
 		return fmt.Errorf("set search statement_timeout: %w", err)
 	}
