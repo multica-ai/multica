@@ -9,7 +9,7 @@ import { useStore } from "zustand";
 import { ProjectReplyMark } from "./project-chat-activity";
 import { Activity, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { AnimatePresence } from "motion/react";
+import { AnimatePresence, motion } from "motion/react";
 import { Tabs, TabsList, TabsTrigger } from "@multica/ui/components/ui/tabs";
 import { isEditableShortcutTarget, isPortalLayerShortcutTarget } from "@multica/core/shortcuts";
 import { isImeComposing } from "@multica/core/utils";
@@ -306,7 +306,12 @@ export function ProjectWorkbench({
   const [expanded, setExpanded] = useState<boolean>(() =>
     !openConversation && (initialRightTab ? initialRightTab === "issues" : readSavedWorkbenchExpanded(project.id)),
   );
-  const [opening, setOpening] = useState(false);
+  const [opening, setOpening] = useState<false | "pending" | "slow">(false);
+  useEffect(() => {
+    if (opening !== "pending") return;
+    const timer = setTimeout(() => setOpening("slow"), 200);
+    return () => clearTimeout(timer);
+  }, [opening]);
   const revealTasks = useCallback(() => setOpening(false), []);
   const layoutTrigger = useRef<HTMLButtonElement>(null);
   const [chatActions, setChatActions] = useState<HTMLDivElement | null>(null);
@@ -461,7 +466,7 @@ export function ProjectWorkbench({
     }
     setAnchor(fullStore.getState().viewMode === "list" ? captureListAnchor(rightRef.current) : null);
     setPeek(null);
-    setOpening(true);
+    setOpening("pending");
     selectSurface(true);
   }, [activeView, fullStore, hasChoice, linkedStore, selectSurface, workbenchIssueStore]);
 
@@ -625,7 +630,7 @@ export function ProjectWorkbench({
     )}>
       <button
         type="button"
-        aria-pressed={!showingTasks}
+        aria-pressed={!expanded}
         data-testid={expanded ? "project-workbench-restore-split-btn" : undefined}
         data-tour-anchor={expanded ? ("conversation" satisfies TourAnchor) : undefined}
         onClick={expanded ? handleRestoreSplit : undefined}
@@ -639,20 +644,19 @@ export function ProjectWorkbench({
         className={cn(
           "relative flex h-7 items-center rounded-md",
           expanded && "pr-4",
-          showingTasks && "bg-surface text-foreground shadow-surface",
+          expanded && "bg-surface text-foreground shadow-surface",
         )}
       >
         <button
           type="button"
           data-testid={expanded ? undefined : "project-workbench-expand-btn"}
-          aria-pressed={showingTasks}
+          aria-pressed={expanded}
           onClick={expanded ? () => layoutTrigger.current?.click() : handleExpandIssues}
           className="h-7 rounded-md px-2 hover:text-foreground"
         >
           {label}
         </button>
-        <div ref={setLayoutHost} className={cn("absolute right-0", !showingTasks && "hidden")} />
-        {opening && <Spinner className="absolute right-1 size-3.5" />}
+        <div ref={setLayoutHost} className={cn("absolute right-0", !expanded && "hidden")} />
       </div>
     </div>
   );
@@ -1019,6 +1023,22 @@ export function ProjectWorkbench({
             </IssuePeekActionsContext.Provider>
           </ListAnchorContext.Provider>
         </div>
+        {/* Fade the hint over the first real frame without holding back the board. */}
+        {expanded && (
+          <AnimatePresence>
+            {opening === "slow" && (
+              <motion.div
+                className="pointer-events-none absolute inset-0 z-20 grid place-items-center"
+                exit={{ opacity: 0 }}
+                transition={{ delay: 0.1, duration: 0.2 }}
+              >
+                <span className="inline-flex rounded-full bg-surface p-2 text-muted-foreground shadow-surface">
+                  <Spinner />
+                </span>
+              </motion.div>
+            )}
+          </AnimatePresence>
+        )}
         {/* Preserve board and column scroll nodes, but suspend hidden shortcuts and effects. */}
         {visited && (
           <Activity mode={expanded ? "visible" : "hidden"}>

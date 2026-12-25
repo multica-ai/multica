@@ -22,6 +22,7 @@ import { SidebarProvider } from "@multica/ui/components/ui/sidebar";
 import { ProjectWorkbench } from "./project-workbench";
 
 const workbenchWidthState = vi.hoisted(() => ({ narrow: false }));
+const taskSurface = vi.hoisted(() => ({ isLoading: false, filterDependencyError: false }));
 const detailMounts = vi.hoisted(() => vi.fn());
 
 vi.mock("react-resizable-panels", () => ({
@@ -167,7 +168,7 @@ vi.mock("../../issue-views/view-header", () => ({
 
 vi.mock("../../issues/surface/issue-surface", () => ({
   IssueSurface: ({ renderHeader }: { renderHeader?: (args: { controller: unknown }) => ReactNode }) => (
-    <div data-testid="mock-full-surface">{renderHeader?.({ controller: { viewMode: "board" } })}</div>
+    <div data-testid="mock-full-surface">{renderHeader?.({ controller: { viewMode: "board", ...taskSurface } })}</div>
   ),
   IssueSurfaceWithStore: () => {
     const peek = useIssuePeekActions();
@@ -485,6 +486,56 @@ describe("ProjectWorkbench right sidebar shortcut", () => {
     press(document.activeElement!);
     expect(layer()).toHaveAttribute("inert");
     await waitFor(() => expect(screen.getByTestId("project-workbench-toggle-right-btn")).toHaveFocus());
+  });
+
+  it.each(["data", "error"])("reveals the task surface immediately on %s", (outcome) => {
+    taskSurface.isLoading = true;
+    try {
+      const { rerenderWorkbench } = renderWorkbench();
+      fireEvent.click(screen.getByTestId("project-workbench-expand-btn"));
+      const board = screen.getByTestId("project-workbench-expanded");
+      expect(board).toHaveClass("invisible");
+      taskSurface.isLoading = outcome === "error";
+      taskSurface.filterDependencyError = outcome === "error";
+      rerenderWorkbench();
+      expect(board).not.toHaveClass("invisible");
+    } finally {
+      taskSurface.isLoading = false;
+      taskSurface.filterDependencyError = false;
+    }
+  });
+
+  it("selects the board and exposes its layout menu while the split is still painted", () => {
+    vi.useFakeTimers();
+    taskSurface.isLoading = true;
+    try {
+      renderWorkbench();
+      const switcher = screen.getByTestId("project-switcher");
+      const [chat, board] = switcher.querySelectorAll("button[aria-pressed]");
+      fireEvent.click(board!);
+      expect(board).toHaveAttribute("aria-pressed", "true");
+      expect(chat).toHaveAttribute("aria-pressed", "false");
+      const arrow = switcher.querySelector("button:not([aria-pressed])");
+      expect(arrow).toBeInTheDocument();
+      expect(arrow!.closest(".hidden")).toBeNull();
+      expect(screen.getByTestId("project-workbench-expanded")).toHaveClass("invisible");
+      act(() => vi.advanceTimersByTime(199));
+      expect(screen.queryByRole("status", { name: "Loading" })).toBeNull();
+      act(() => vi.advanceTimersByTime(1));
+      expect(screen.getByRole("status", { name: "Loading" })).toBeInTheDocument();
+      expect(switcher.querySelector('[data-slot="spinner"]')).toBeNull();
+      fireEvent.click(chat!);
+      expect(chat).toHaveAttribute("aria-pressed", "true");
+      expect(screen.queryByRole("status", { name: "Loading" })).toBeNull();
+      fireEvent.click(board!);
+      fireEvent.click(chat!);
+      act(() => vi.advanceTimersByTime(300));
+      expect(chat).toHaveAttribute("aria-pressed", "true");
+      expect(screen.queryByRole("status", { name: "Loading" })).toBeNull();
+    } finally {
+      taskSurface.isLoading = false;
+      vi.useRealTimers();
+    }
   });
 
   it.each([true, false])("keeps the sidebar trigger, project identity and both switch buttons mounted across round trips (mobile=%s)", (isMobile) => {
