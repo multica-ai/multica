@@ -12,9 +12,15 @@ import { renderWithI18n } from "../test/i18n";
 import { NavigationProvider, type NavigationAdapter } from "../navigation";
 
 const mocks = vi.hoisted(() => ({
+  listAgents: vi.fn((): Promise<Agent[]> => new Promise(() => {})),
   createProject: vi.fn().mockResolvedValue({ id: "p-new" }),
   push: vi.fn(),
   replace: vi.fn(),
+}));
+
+vi.mock("@multica/core/api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@multica/core/api")>()),
+  api: { listAgents: mocks.listAgents },
 }));
 
 vi.mock("@multica/core/auth", () => {
@@ -724,6 +730,20 @@ describe("CreateProjectModal workbench flow", () => {
     const sent = mocks.createProject.mock.calls[0]![0];
     expect(sent.lead_agent_id).toBeUndefined();
     expect(sent.trigger_lead_kickoff).toBeUndefined();
+  });
+
+  it("keeps the draft Lead Agent through a failed initial read and retry", async () => {
+    const user = userEvent.setup();
+    useProjectDraftStore.getState().setDraft({ title: "First project", leadAgentId: AGENT_1.id });
+    mocks.listAgents.mockRejectedValueOnce(new Error("Offline")).mockResolvedValueOnce([AGENT_1]);
+    renderModal({ agents: null });
+    const retry = await screen.findByRole("button", { name: "Retry" });
+    expect(screen.queryByText(/don’t have an agent you can use yet/)).toBeNull();
+    expect(screen.getByTestId("create-project-submit")).toBeDisabled();
+    await user.click(retry);
+    await screen.findByText(AGENT_1.name);
+    await user.click(screen.getByTestId("create-project-submit"));
+    expect(mocks.createProject.mock.calls[0]![0].lead_agent_id).toBe(AGENT_1.id);
   });
 
   it("creates without a Lead Agent when there is none to choose, but not while the list loads", async () => {

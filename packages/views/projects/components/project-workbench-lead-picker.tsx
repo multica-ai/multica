@@ -15,7 +15,6 @@ import {
   PopoverTrigger,
 } from "@multica/ui/components/ui/popover";
 import { useWorkspaceId } from "@multica/core/hooks";
-import { useWorkspaceAgentAvailability } from "@multica/core/agents";
 import { useWorkspacePaths } from "@multica/core/paths";
 import { agentListOptions } from "@multica/core/workspace/queries";
 import type { Project } from "@multica/core/types";
@@ -23,6 +22,7 @@ import { useNavigation } from "../../navigation";
 import { useLocale, useT } from "../../i18n";
 import { ActorAvatar } from "../../common/actor-avatar";
 import {
+  LeadAgentLoadError,
   LeadAgentSelectorList,
   useProjectLeadAgents,
 } from "./lead-agent-selector-list";
@@ -149,12 +149,18 @@ export function ProjectLeadChooser({
   const wsPaths = useWorkspacePaths();
   const router = useNavigation();
   const { t } = useT("projects");
-  const { options, onlyOutsideProject, isLoading } = useProjectLeadAgents(wsId, project);
-  const availability = useWorkspaceAgentAvailability();
+  const { options, onlyOutsideProject, isLoading, isPending, retryLoad } = useProjectLeadAgents(wsId, project);
   const createAgent = () => router.push(wsPaths.newAgent());
 
-  if (availability === "loading" || isLoading) return null;
-  const none = availability === "none" || onlyOutsideProject;
+  if (retryLoad) {
+    return (
+      <div className="max-w-md">
+        <LeadAgentLoadError onRetry={retryLoad} />
+      </div>
+    );
+  }
+  if (isPending || isLoading) return null;
+  const none = options.length === 0;
 
   return (
     <div data-testid="project-lead-chooser">
