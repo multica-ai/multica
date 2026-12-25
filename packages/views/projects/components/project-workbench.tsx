@@ -16,13 +16,22 @@ import { isEditableShortcutTarget, isPortalLayerShortcutTarget } from "@multica/
 import { isImeComposing } from "@multica/core/utils";
 import { hasFullscreenPreview } from "../../editor/preview-dock";
 import { captureListAnchor, ListAnchorContext, type ListAnchor } from "../../issues/components/list-anchor";
-import { CHAT_MIN, PROJECT_MIN, useWorkbenchWidth, WorkbenchDetail } from "./workbench-motion";
+import {
+  CHAT_MIN,
+  PROJECT_MIN,
+  useWorkbenchWidth,
+  WorkbenchActivityOverlay,
+  WorkbenchDetail,
+  WorkbenchDrawer,
+} from "./workbench-motion";
 import { useDefaultLayout } from "react-resizable-panels";
 import {
+  Activity as ActivityIcon,
   ArrowLeft,
   ImageIcon,
   Pencil,
   CheckCircle2,
+  ChevronRight,
   FileText,
   Filter,
   Layers,
@@ -84,6 +93,7 @@ import { PAGE_GUTTER } from "../../layout/page-header";
 import { useT } from "../../i18n";
 import type { TourAnchor } from "@multica/core/layout-tour";
 import { ArchivedProjectNotice, ArchivedProjectTag } from "./project-archive";
+import { ProjectActivityPanel } from "./project-activity";
 import { ProjectWorkbenchChat } from "./project-workbench-chat";
 import { createOverviewDraft } from "@multica/core/projects";
 import { ProjectWorkbenchOverview } from "./project-workbench-overview";
@@ -146,6 +156,14 @@ function extractFilterSnapshot(state: IssueViewState) {
   } satisfies FilterSnapshot;
 }
 
+export type WorkbenchPanel = "overview" | "activity";
+
+interface ChatActivityReturn {
+  rightTab: WorkbenchRightTab;
+  rightPanelOpen: boolean;
+  narrowRight: boolean;
+}
+
 interface ProjectWorkbenchProps {
   project: Project;
   onUpdate: (data: UpdateProjectRequest) => void;
@@ -154,11 +172,17 @@ interface ProjectWorkbenchProps {
   menu?: ReactNode;
   /** Mobile viewport (<768px): single-pane stack without ResizablePanelGroup so touch scrolling is never intercepted. */
   isMobile?: boolean;
-  /** Explicit tab requested via URL (e.g. clicking Overview/Issues from Activity). */
+  /** Explicit tab requested via URL (e.g. legacy test/caller override). */
   initialRightTab?: WorkbenchRightTab;
   /** Open the right pane immediately in compact/mobile mode when an explicit right-pane tab was selected. */
   initialCompactRightOpen?: boolean;
   openConversation?: boolean;
+  /** Start on full-page tasks on initial mount (e.g. cold-loading ?layout=board&tab=overview). */
+  initialTasks?: boolean;
+  /** Switch to full-page tasks whenever requested by URL. */
+  openTasks?: boolean;
+  /** Open Overview or Activity in-place on the active surface (Chat right pane or Tasks drawer). */
+  openPanel?: WorkbenchPanel;
   linkedStore?: ReturnType<typeof createScopedIssueViewStore>;
 }
 
@@ -266,6 +290,56 @@ function TaskSurfaceReady({ onReady }: { onReady: () => void }) {
   return null;
 }
 
+// Shared 48px header for Activity inside both the Chat right pane and Tasks drawer.
+function WorkbenchActivityHeader({
+  onBackToOverview,
+  onClose,
+}: {
+  onBackToOverview: () => void;
+  onClose: () => void;
+}) {
+  const { t } = useT("projects");
+  return (
+    <header className="flex h-12 shrink-0 items-center justify-between gap-2 border-b px-3">
+      <div className="flex min-w-0 flex-1 items-center gap-1">
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          data-testid="project-workbench-activity-back-btn"
+          aria-label={t(($) => $.workbench.tab_overview)}
+          onClick={onBackToOverview}
+          className="shrink-0 text-muted-foreground hover:text-foreground"
+        >
+          <ArrowLeft className="size-4" />
+        </Button>
+        <button
+          type="button"
+          onClick={onBackToOverview}
+          className="truncate rounded-sm px-1 text-label text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring cursor-pointer"
+        >
+          {t(($) => $.workbench.tab_overview)}
+        </button>
+        <ChevronRight className="size-3.5 shrink-0 text-faint-foreground" aria-hidden="true" />
+        <span className="truncate text-label font-medium text-foreground">
+          {t(($) => $.detail.tab_activity)}
+        </span>
+      </div>
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon-sm"
+        data-testid="project-workbench-panel-close-btn"
+        aria-label={t(($) => $.workbench.close_panel)}
+        onClick={onClose}
+        className="shrink-0 text-muted-foreground hover:text-foreground"
+      >
+        <X className="size-4" />
+      </Button>
+    </header>
+  );
+}
+
 // The split conversation stays mounted while the full task surface is visible.
 export function ProjectWorkbench({
   project,
@@ -277,6 +351,9 @@ export function ProjectWorkbench({
   initialRightTab,
   initialCompactRightOpen = false,
   openConversation = false,
+  initialTasks,
+  openTasks,
+  openPanel,
   linkedStore,
 }: ProjectWorkbenchProps) {
   const { t } = useT("projects");
@@ -301,12 +378,27 @@ export function ProjectWorkbench({
   const openModal = useModalStore((s) => s.open);
   const statusCatalog = useIssueStatuses(wsId);
 
+  const requestedTasks = openTasks ?? initialRightTab === "issues";
+  const initialExpanded = openConversation
+    ? false
+    : (initialTasks ?? requestedTasks)
+      ? true
+      : readSavedWorkbenchExpanded(project.id);
+  const requestedPanel: WorkbenchPanel | undefined =
+    openPanel ?? (initialRightTab === "overview" ? "overview" : undefined);
+
   const [rightTab, setRightTab] = useState<WorkbenchRightTab>(
-    () => initialRightTab ?? readSavedWorkbenchTab(project.id),
+    () => (requestedPanel === "overview" ? "overview" : readSavedWorkbenchTab(project.id)),
   );
-  const [expanded, setExpanded] = useState<boolean>(() =>
-    !openConversation && (initialRightTab ? initialRightTab === "issues" : readSavedWorkbenchExpanded(project.id)),
+  const [expanded, setExpanded] = useState<boolean>(initialExpanded);
+  const [chatActivityOpen, setChatActivityOpen] = useState<boolean>(
+    () => !initialExpanded && requestedPanel === "activity",
   );
+  const [chatActivityReturn, setChatActivityReturn] = useState<ChatActivityReturn | null>(null);
+  const [taskDrawer, setTaskDrawer] = useState<WorkbenchPanel | null>(
+    () => (initialExpanded ? (requestedPanel ?? null) : null),
+  );
+  const [drawerPeek, setDrawerPeek] = useState<IssuePeekState | null>(null);
   const [opening, setOpening] = useState<false | "pending" | "slow">(false);
   useEffect(() => {
     if (opening !== "pending") return;
@@ -315,12 +407,15 @@ export function ProjectWorkbench({
   }, [opening]);
   const revealTasks = useCallback(() => setOpening(false), []);
   const layoutTrigger = useRef<HTMLButtonElement>(null);
+  const overviewTriggerRef = useRef<HTMLButtonElement>(null);
+  const drawerRef = useRef<HTMLElement>(null);
   const [chatActions, setChatActions] = useState<HTMLDivElement | null>(null);
   const [taskActions, setTaskActions] = useState<HTMLDivElement | null>(null);
   const [layoutHost, setLayoutHost] = useState<HTMLDivElement | null>(null);
   const [visited, setVisited] = useState(expanded);
   const [peek, setPeek] = useState<IssuePeekState | null>(null);
   const selectedIssueId = peek?.issueId ?? null;
+  const drawerPeekId = drawerPeek?.issueId ?? null;
   const [rightPanelOpen, setRightPanelOpen] = useState(true);
   const [issueSearch, setIssueSearch] = useState("");
   const [swappingLead, setSwappingLead] = useState(false);
@@ -331,7 +426,9 @@ export function ProjectWorkbench({
   const splitRef = useRef<HTMLDivElement>(null);
   const toggleRef = useRef<HTMLButtonElement>(null);
   const backChatRef = useRef<HTMLButtonElement>(null);
-  const [narrowRight, setNarrowRight] = useState(initialCompactRightOpen);
+  const [narrowRight, setNarrowRight] = useState(
+    () => initialCompactRightOpen || (!initialExpanded && Boolean(requestedPanel)),
+  );
   const showRight = compact ? narrowRight : rightPanelOpen;
   const [anchor, setAnchor] = useState<ListAnchor | null>(null);
 
@@ -384,14 +481,97 @@ export function ProjectWorkbench({
     });
   }, [project.id, workbenchIssueStore]);
 
+  const syncPanelUrl = useCallback(
+    (nextPanel: WorkbenchPanel | null, mode: "push" | "replace") => {
+      const params = new URLSearchParams(router.searchParams);
+      if (nextPanel) {
+        params.set("tab", nextPanel);
+      } else if (!expanded && params.has("view")) {
+        params.set("tab", "chat");
+      } else {
+        params.delete("tab");
+      }
+      const nextPath = currentPath({ ...router, searchParams: params });
+      if (nextPath === currentPath(router)) return;
+      if (mode === "push") router.push(nextPath);
+      else router.replace(nextPath);
+    },
+    [expanded, router],
+  );
+
   const handleSelectTab = useCallback(
     (tab: WorkbenchRightTab) => {
       setAnchor(null);
       setRightTab(tab);
       saveWorkbenchTab(project.id, tab);
+      const currentTab = router.searchParams.get("tab");
+      if (currentTab === "overview" || currentTab === "activity") {
+        syncPanelUrl(null, "replace");
+      }
     },
-    [project.id],
+    [project.id, router.searchParams, syncPanelUrl],
   );
+
+  const openTaskDrawer = useCallback(
+    (panel: WorkbenchPanel) => {
+      const wasOpen = taskDrawer !== null;
+      setTaskDrawer(panel);
+      setDrawerPeek(null);
+      syncPanelUrl(panel, wasOpen ? "replace" : "push");
+    },
+    [syncPanelUrl, taskDrawer],
+  );
+
+  const closeTaskDrawer = useCallback(() => {
+    setTaskDrawer(null);
+    setDrawerPeek(null);
+    syncPanelUrl(null, "replace");
+    requestAnimationFrame(() => overviewTriggerRef.current?.focus({ preventScroll: true }));
+  }, [syncPanelUrl]);
+
+  const openActivityPanel = useCallback(() => {
+    if (expanded) {
+      openTaskDrawer("activity");
+      return;
+    }
+    const wasOpen = chatActivityOpen;
+    if (!wasOpen) {
+      setChatActivityReturn({ rightTab, rightPanelOpen, narrowRight });
+    }
+    setChatActivityOpen(true);
+    setRightPanelOpen(true);
+    setNarrowRight(true);
+    setPeek(null);
+    syncPanelUrl("activity", wasOpen ? "replace" : "push");
+  }, [chatActivityOpen, expanded, narrowRight, openTaskDrawer, rightPanelOpen, rightTab, syncPanelUrl]);
+
+  const returnToOverviewFromActivity = useCallback(() => {
+    if (expanded) {
+      openTaskDrawer("overview");
+      return;
+    }
+    setChatActivityOpen(false);
+    setChatActivityReturn(null);
+    setPeek(null);
+    setRightTab("overview");
+    setRightPanelOpen(true);
+    setNarrowRight(true);
+    syncPanelUrl(null, "replace");
+  }, [expanded, openTaskDrawer, syncPanelUrl]);
+
+  const closeChatActivity = useCallback(() => {
+    setChatActivityOpen(false);
+    setPeek(null);
+    if (chatActivityReturn) {
+      setRightTab(chatActivityReturn.rightTab);
+      setRightPanelOpen(chatActivityReturn.rightPanelOpen);
+      setNarrowRight(chatActivityReturn.narrowRight);
+      setChatActivityReturn(null);
+    } else if (compact) {
+      setNarrowRight(false);
+    }
+    syncPanelUrl(null, "replace");
+  }, [chatActivityReturn, compact, syncPanelUrl]);
 
   const toggleNarrow = useCallback((open: boolean) => {
     setNarrowRight(open);
@@ -415,31 +595,125 @@ export function ProjectWorkbench({
   // Detach the shortcut target while the board covers the split.
   useRightSidebarShortcut(splitRef, toggleRight);
 
-  // A new deep link can arrive while this project is already mounted. Removing
-  // its query after a manual choice must not restart chat or reset scroll nodes.
-  const entry = openConversation ? "chat" : initialRightTab;
-  const [previousEntry, setPreviousEntry] = useState(entry);
-  if (previousEntry !== entry) {
-    setPreviousEntry(entry);
-    if (entry) {
+  // A new deep link (or Browser Back/Forward) can arrive while this project is
+  // already mounted. Removing its query after a manual choice must not restart
+  // chat or reset scroll nodes.
+  const entryKey = openConversation
+    ? "chat"
+    : `${requestedTasks ? "tasks" : ""}:${requestedPanel ?? ""}`;
+  const [previousEntry, setPreviousEntry] = useState(() => ({
+    key: entryKey,
+    panel: requestedPanel,
+  }));
+  if (previousEntry.key !== entryKey) {
+    const prevPanel = previousEntry.panel;
+    setPreviousEntry({ key: entryKey, panel: requestedPanel });
+    if (openConversation) {
       setOpening(false);
-      setExpanded(entry === "issues");
-      if (entry === "issues") setVisited(true);
-      if (entry === "overview") setRightTab("overview");
-      setNarrowRight(entry === "overview");
+      setExpanded(false);
+      setTaskDrawer(null);
+      setDrawerPeek(null);
+      setChatActivityOpen(false);
+      setChatActivityReturn(null);
+      setNarrowRight(false);
       setRightPanelOpen(true);
       setPeek(null);
+    } else if (requestedTasks) {
+      setOpening(false);
+      setExpanded(true);
+      setVisited(true);
+      setTaskDrawer(requestedPanel ?? null);
+      setDrawerPeek(null);
+      setChatActivityOpen(false);
+      setChatActivityReturn(null);
+      setPeek(null);
+    } else if (requestedPanel === "activity") {
+      if (expanded) {
+        setTaskDrawer("activity");
+        setDrawerPeek(null);
+      } else {
+        if (!chatActivityOpen) {
+          setChatActivityReturn({ rightTab, rightPanelOpen, narrowRight });
+        }
+        setChatActivityOpen(true);
+        setRightPanelOpen(true);
+        setNarrowRight(true);
+        setPeek(null);
+      }
+    } else if (requestedPanel === "overview") {
+      if (expanded) {
+        setTaskDrawer("overview");
+        setDrawerPeek(null);
+      } else {
+        setChatActivityOpen(false);
+        setChatActivityReturn(null);
+        setRightTab("overview");
+        setRightPanelOpen(true);
+        setNarrowRight(true);
+        setPeek(null);
+      }
+    } else if (prevPanel) {
+      // Browser Back popped ?tab=activity or ?tab=overview.
+      if (expanded) {
+        if (taskDrawer !== null) {
+          setTaskDrawer(null);
+          setDrawerPeek(null);
+        }
+      } else if (chatActivityOpen) {
+        setChatActivityOpen(false);
+        setPeek(null);
+        if (chatActivityReturn) {
+          setRightTab(chatActivityReturn.rightTab);
+          setRightPanelOpen(chatActivityReturn.rightPanelOpen);
+          setNarrowRight(chatActivityReturn.narrowRight);
+          setChatActivityReturn(null);
+        } else if (compact) {
+          setNarrowRight(false);
+        }
+      }
     }
   }
+
+  // Browser Back can fire before an async searchParams transition flushes after
+  // history.pushState. Reconcile directly on popstate so fast Back presses
+  // always close or switch the open panel cleanly.
+  useEffect(() => {
+    if (!taskDrawer && !chatActivityOpen) return;
+    function onPopState() {
+      const nextTab = new URLSearchParams(window.location.search).get("tab");
+      if (expanded) {
+        if (nextTab === "overview" || nextTab === "activity") {
+          setTaskDrawer(nextTab);
+          setDrawerPeek(null);
+        } else {
+          setTaskDrawer(null);
+          setDrawerPeek(null);
+        }
+      } else if (chatActivityOpen && nextTab !== "activity") {
+        setChatActivityOpen(false);
+        setPeek(null);
+        if (chatActivityReturn) {
+          setRightTab(chatActivityReturn.rightTab);
+          setRightPanelOpen(chatActivityReturn.rightPanelOpen);
+          setNarrowRight(chatActivityReturn.narrowRight);
+          setChatActivityReturn(null);
+        } else if (compact) {
+          setNarrowRight(false);
+        }
+      }
+    }
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, [chatActivityOpen, chatActivityReturn, compact, expanded, taskDrawer]);
 
   // A sidebar revisit can restore the task view into the URL after chat
   // has opened. Keep that URL unambiguous on the next reload too.
   useEffect(() => {
-    if (entry || expanded || !router.searchParams.has("view")) return;
+    if (openConversation || requestedTasks || requestedPanel || expanded || !router.searchParams.has("view")) return;
     const params = new URLSearchParams(router.searchParams);
     params.set("tab", "chat");
     router.replace(currentPath({ ...router, searchParams: params }));
-  }, [entry, expanded, router]);
+  }, [expanded, openConversation, requestedPanel, requestedTasks, router]);
 
   const selectSurface = useCallback((tasks: boolean) => {
     setHasChoice(true);
@@ -467,6 +741,8 @@ export function ProjectWorkbench({
     }
     setAnchor(fullStore.getState().viewMode === "list" ? captureListAnchor(rightRef.current) : null);
     setPeek(null);
+    setChatActivityOpen(false);
+    setChatActivityReturn(null);
     setOpening("pending");
     selectSurface(true);
   }, [activeView, fullStore, hasChoice, linkedStore, selectSurface, workbenchIssueStore]);
@@ -475,6 +751,8 @@ export function ProjectWorkbench({
     const fullState = fullStore.getState();
     setAnchor(fullState.viewMode === "list" ? captureListAnchor(frame.current) : null);
     setNarrowRight(false);
+    setTaskDrawer(null);
+    setDrawerPeek(null);
     if (!activeView && !linkedStore) {
       workbenchIssueStore.setState(extractFilterSnapshot(fullState));
       if (fullState.viewMode === "list") {
@@ -524,31 +802,73 @@ export function ProjectWorkbench({
     [],
   );
 
+  const drawerPeekActions = useMemo<IssuePeekActions>(
+    () => ({
+      open: (issueId, options) => {
+        setDrawerPeek((prev) => nextOpenPeekState(prev, issueId, options));
+      },
+      toggle: (issueId, options) => {
+        setDrawerPeek((prev) => nextTogglePeekState(prev, issueId, true, options));
+      },
+      close: () => setDrawerPeek(null),
+      publishColumns: () => {},
+    }),
+    [],
+  );
+
   const focusBack = useCallback((button: HTMLButtonElement | null) => {
     button?.focus({ preventScroll: true });
   }, []);
   const previousIssueId = useRef<string | null>(null);
   useLayoutEffect(() => {
     if (previousIssueId.current && !selectedIssueId && showRight && !expanded) {
-      const rows = rightRef.current?.querySelectorAll<HTMLElement>('[data-mc="issue-row"]');
-      const row = Array.from(rows ?? []).find((el) => el.dataset.peekTarget === previousIssueId.current);
-      row?.querySelector<HTMLElement>("a")?.focus({ preventScroll: true });
+      const target = rightRef.current?.querySelector<HTMLElement>(
+        `[data-peek-target="${CSS.escape(previousIssueId.current)}"] a`,
+      );
+      target?.focus({ preventScroll: true });
     }
     previousIssueId.current = selectedIssueId;
   }, [selectedIssueId, showRight, expanded]);
 
+  const previousDrawerIssueId = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    if (previousDrawerIssueId.current && !drawerPeekId && expanded && taskDrawer) {
+      const target = drawerRef.current?.querySelector<HTMLElement>(
+        `[data-peek-target="${CSS.escape(previousDrawerIssueId.current)}"] a`,
+      );
+      target?.focus({ preventScroll: true });
+    }
+    previousDrawerIssueId.current = drawerPeekId;
+  }, [drawerPeekId, expanded, taskDrawer]);
+
   useEffect(() => {
-    if (!selectedIssueId || !showRight || expanded) return;
+    if (!showRight || expanded) return;
+    if (!selectedIssueId && !chatActivityOpen) return;
     function onKeyDown(event: KeyboardEvent) {
       if (event.key !== "Escape" || event.defaultPrevented || event.repeat || isImeComposing(event)) return;
       if (isEditableShortcutTarget(event.target) || isPortalLayerShortcutTarget(event.target)) return;
       if (hasFullscreenPreview() || useModalStore.getState().modal) return;
       event.preventDefault();
-      setPeek(null);
+      if (selectedIssueId) setPeek(null);
+      else closeChatActivity();
     }
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
-  }, [selectedIssueId, showRight, expanded]);
+  }, [chatActivityOpen, closeChatActivity, expanded, selectedIssueId, showRight]);
+
+  useEffect(() => {
+    if (!expanded || !taskDrawer) return;
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key !== "Escape" || event.defaultPrevented || event.repeat || isImeComposing(event)) return;
+      if (isEditableShortcutTarget(event.target) || isPortalLayerShortcutTarget(event.target)) return;
+      if (hasFullscreenPreview() || useModalStore.getState().modal) return;
+      event.preventDefault();
+      if (drawerPeekId) setDrawerPeek(null);
+      else closeTaskDrawer();
+    }
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [closeTaskDrawer, drawerPeekId, expanded, taskDrawer]);
 
   const handleSwapLeadAgent = useCallback(
     async (agentId: string) => {
@@ -716,6 +1036,34 @@ export function ProjectWorkbench({
                 />,
                 layoutHost,
               )}
+              beforeCreate={
+                <Tooltip>
+                  <TooltipTrigger
+                    render={
+                      <Button
+                        ref={overviewTriggerRef}
+                        type="button"
+                        variant={taskDrawer ? "secondary" : "ghost"}
+                        size="sm"
+                        data-testid="project-workbench-overview-btn"
+                        aria-label={t(($) => $.workbench.tab_overview)}
+                        aria-expanded={Boolean(taskDrawer)}
+                        onClick={() => openTaskDrawer("overview")}
+                        className={cn(
+                          "h-7 gap-1.5 px-2 text-caption",
+                          taskDrawer ? "text-foreground" : "text-muted-foreground hover:text-foreground",
+                        )}
+                      >
+                        <FileText className="size-3.5" />
+                        <span className="hidden whitespace-nowrap @min-[440px]/issue-header:inline">
+                          {t(($) => $.workbench.tab_overview)}
+                        </span>
+                      </Button>
+                    }
+                  />
+                  <TooltipContent side="bottom">{t(($) => $.workbench.tab_overview)}</TooltipContent>
+                </Tooltip>
+              }
               trailing={searchChip}
             />
             {isArchived && (
@@ -760,9 +1108,11 @@ export function ProjectWorkbench({
                   >
                     <ArrowLeft className="size-3.5" />
                     <span>
-                      {rightTab === "overview"
-                        ? t(($) => $.workbench.tab_overview)
-                        : t(($) => $.workbench.tab_issues)}
+                      {chatActivityOpen
+                        ? t(($) => $.detail.tab_activity)
+                        : rightTab === "overview"
+                          ? t(($) => $.workbench.tab_overview)
+                          : t(($) => $.workbench.tab_issues)}
                     </span>
                   </button>
                 }
@@ -772,10 +1122,30 @@ export function ProjectWorkbench({
         )}
       </AnimatePresence>
 
+      {/* In-place Activity overlay — sits over the right-pane tabs (below IssueDetail peek)
+          so Overview editor state and Issues scroll stay intact underneath. */}
+      <AnimatePresence initial={false}>
+        {chatActivityOpen && (
+          <WorkbenchActivityOverlay label={t(($) => $.detail.tab_activity)}>
+            <div
+              aria-hidden={Boolean(selectedIssueId)}
+              inert={Boolean(selectedIssueId) || undefined}
+              className="flex h-full min-h-0 min-w-0 flex-1 flex-col"
+            >
+              <WorkbenchActivityHeader
+                onBackToOverview={returnToOverviewFromActivity}
+                onClose={closeChatActivity}
+              />
+              <ProjectActivityPanel projectId={project.id} />
+            </div>
+          </WorkbenchActivityOverlay>
+        )}
+      </AnimatePresence>
+
       {/* Main Tabs Surface */}
       <div
-        aria-hidden={Boolean(selectedIssueId)}
-        inert={Boolean(selectedIssueId) || undefined}
+        aria-hidden={Boolean(selectedIssueId || chatActivityOpen)}
+        inert={Boolean(selectedIssueId || chatActivityOpen) || undefined}
         className="flex h-full min-h-0 min-w-0 flex-1 flex-col"
       >
         {/* 48px Header — Overview + Issues | + New issue */}
@@ -826,6 +1196,29 @@ export function ProjectWorkbench({
           </Tabs>
 
           <div className="flex shrink-0 items-center gap-1">
+            {rightTab === "overview" && (
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      data-testid="project-workbench-overview-activity-btn"
+                      aria-label={t(($) => $.detail.tab_activity)}
+                      onClick={openActivityPanel}
+                      className="h-7 gap-1 px-2 text-caption text-muted-foreground hover:text-foreground"
+                    >
+                      <ActivityIcon className="size-3.5" />
+                      <span className="hidden whitespace-nowrap @min-[400px]/workbench-right:inline">
+                        {t(($) => $.detail.tab_activity)}
+                      </span>
+                    </Button>
+                  }
+                />
+                <TooltipContent side="bottom">{t(($) => $.detail.tab_activity)}</TooltipContent>
+              </Tooltip>
+            )}
             {!isArchived && (
               <Tooltip>
                 <TooltipTrigger
@@ -840,7 +1233,14 @@ export function ProjectWorkbench({
                       className="h-7 gap-1 px-2 text-caption text-muted-foreground hover:text-foreground"
                     >
                       <Plus className="size-3.5" />
-                      <span className="hidden @min-[440px]/workbench-right:inline">
+                      <span
+                        className={cn(
+                          "hidden whitespace-nowrap",
+                          rightTab === "overview"
+                            ? "@min-[500px]/workbench-right:inline"
+                            : "@min-[440px]/workbench-right:inline",
+                        )}
+                      >
                         {t(($) => $.workbench.new_issue)}
                       </span>
                     </Button>
@@ -849,12 +1249,11 @@ export function ProjectWorkbench({
                 <TooltipContent side="bottom">{t(($) => $.workbench.new_issue)}</TooltipContent>
               </Tooltip>
             )}
-
           </div>
         </header>
 
         {/* TAB 1: OVERVIEW (Inline Core Properties + Living Markdown + Resources) */}
-        {rightTab === "overview" && (
+        {rightTab === "overview" && !expanded && (
           <ProjectWorkbenchOverview
             project={project}
             overview={overview}
@@ -1057,6 +1456,119 @@ export function ProjectWorkbench({
           </Activity>
         )}
       </div>
+
+      {/* Tasks-mode side drawer (Overview / Activity + in-place IssueDetail peek).
+          Overlays the right side of the task surface without resizing or remounting it. */}
+      <AnimatePresence initial={false}>
+        {expanded && taskDrawer && (
+          <WorkbenchDrawer
+            panelRef={drawerRef}
+            compact={compact}
+            label={
+              taskDrawer === "activity"
+                ? t(($) => $.detail.tab_activity)
+                : t(($) => $.workbench.tab_overview)
+            }
+          >
+            <IssuePeekActionsContext.Provider value={drawerPeekActions}>
+              <IssuePeekIdContext.Provider value={drawerPeekId}>
+                <IssuePeekAnchorContext.Provider value={null}>
+                  <IssuePeekPreferPlainClickContext.Provider value={true}>
+                    <AnimatePresence initial={false}>
+                      {drawerPeekId && (
+                        <WorkbenchDetail key={drawerPeekId}>
+                          <IssueDetail
+                            issueId={drawerPeekId}
+                            variant="peek"
+                            defaultSidebarOpen={false}
+                            onDelete={() => setDrawerPeek(null)}
+                            leadingAction={
+                              <button
+                                type="button"
+                                ref={focusBack}
+                                data-testid="project-workbench-back-btn"
+                                onClick={() => setDrawerPeek(null)}
+                                className="inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-label text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground cursor-pointer"
+                              >
+                                <ArrowLeft className="size-3.5" />
+                                <span>
+                                  {taskDrawer === "activity"
+                                    ? t(($) => $.detail.tab_activity)
+                                    : t(($) => $.workbench.tab_overview)}
+                                </span>
+                              </button>
+                            }
+                          />
+                        </WorkbenchDetail>
+                      )}
+                    </AnimatePresence>
+
+                    <div
+                      aria-hidden={Boolean(drawerPeekId)}
+                      inert={Boolean(drawerPeekId) || undefined}
+                      className="flex h-full min-h-0 min-w-0 flex-1 flex-col"
+                    >
+                      {taskDrawer === "overview" ? (
+                        <>
+                          <header className="flex h-12 shrink-0 items-center justify-between gap-2 border-b px-3">
+                            <div className="flex min-w-0 items-center gap-2">
+                              <FileText className="size-4 shrink-0 text-muted-foreground" />
+                              <h2 className="truncate text-label font-medium text-foreground">
+                                {t(($) => $.workbench.tab_overview)}
+                              </h2>
+                            </div>
+                            <div className="flex shrink-0 items-center gap-1">
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="sm"
+                                data-testid="project-workbench-overview-activity-btn"
+                                onClick={openActivityPanel}
+                                className="h-7 gap-1.5 px-2 text-caption text-muted-foreground hover:text-foreground"
+                              >
+                                <ActivityIcon className="size-3.5" />
+                                <span className="whitespace-nowrap">
+                                  {t(($) => $.detail.tab_activity)}
+                                </span>
+                              </Button>
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="icon-sm"
+                                data-testid="project-workbench-panel-close-btn"
+                                aria-label={t(($) => $.workbench.close_panel)}
+                                onClick={closeTaskDrawer}
+                                className="text-muted-foreground hover:text-foreground"
+                              >
+                                <X className="size-4" />
+                              </Button>
+                            </div>
+                          </header>
+                          <ProjectWorkbenchOverview
+                            project={project}
+                            overview={overview}
+                            onUpdate={onUpdate}
+                            onStatusChange={onStatusChange}
+                            onOpenWorkflow={onOpenWorkflow}
+                          />
+                        </>
+                      ) : (
+                        <>
+                          <WorkbenchActivityHeader
+                            onBackToOverview={returnToOverviewFromActivity}
+                            onClose={closeTaskDrawer}
+                          />
+                          <ProjectActivityPanel projectId={project.id} />
+                        </>
+                      )}
+                    </div>
+                  </IssuePeekPreferPlainClickContext.Provider>
+                </IssuePeekAnchorContext.Provider>
+              </IssuePeekIdContext.Provider>
+            </IssuePeekActionsContext.Provider>
+          </WorkbenchDrawer>
+        )}
+      </AnimatePresence>
     </div>
   );
 }

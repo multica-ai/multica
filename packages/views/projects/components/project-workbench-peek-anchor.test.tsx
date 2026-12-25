@@ -50,6 +50,50 @@ vi.mock("./workbench-motion", () => ({
   WorkbenchDetail: ({ children }: { children: ReactNode }) => (
     <div data-testid="project-workbench-issue-detail">{children}</div>
   ),
+  WorkbenchActivityOverlay: ({ children, label }: { children: ReactNode; label: string }) => (
+    <div role="region" aria-label={label} data-testid="project-workbench-activity-overlay">
+      {children}
+    </div>
+  ),
+  WorkbenchDrawer: ({
+    children,
+    compact,
+    label,
+  }: {
+    children: ReactNode;
+    compact: boolean;
+    label: string;
+  }) => (
+    <aside
+      aria-label={label}
+      data-testid="project-workbench-drawer"
+      data-compact={compact ? "true" : "false"}
+    >
+      {children}
+    </aside>
+  ),
+}));
+
+vi.mock("./project-activity", () => ({
+  ProjectActivityPanel: ({ projectId }: { projectId: string }) => {
+    const peek = useIssuePeekActions();
+    return (
+      <div data-testid="mock-activity-panel" data-project-id={projectId}>
+        <li data-peek-target="issue-26">
+          <a
+            href="/dev/issues/DEV-26"
+            data-testid="activity-open-issue-26"
+            onClick={(e) => {
+              e.preventDefault();
+              peek?.open("issue-26");
+            }}
+          >
+            DEV-26 Quick Capture fix
+          </a>
+        </li>
+      </div>
+    );
+  },
 }));
 
 vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws-1" }));
@@ -161,8 +205,11 @@ vi.mock("../../issues/components/issues-header", () => ({
 }));
 
 vi.mock("../../issue-views/view-header", () => ({
-  IssueViewHeader: ({ afterTitle }: { afterTitle?: ReactNode }) => (
-    <div data-testid="mock-expanded-header">{afterTitle}</div>
+  IssueViewHeader: ({ afterTitle, beforeCreate }: { afterTitle?: ReactNode; beforeCreate?: ReactNode }) => (
+    <div data-testid="mock-expanded-header">
+      {afterTitle}
+      {beforeCreate}
+    </div>
   ),
 }));
 
@@ -221,10 +268,14 @@ const ISSUES = [
 ] as unknown as Issue[];
 
 function renderWorkbench(options?: {
+  project?: Project;
   isMobile?: boolean;
   initialRightTab?: "overview" | "issues";
   initialCompactRightOpen?: boolean;
   openConversation?: boolean;
+  initialTasks?: boolean;
+  openTasks?: boolean;
+  openPanel?: "overview" | "activity";
   withSidebar?: boolean;
 }) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -233,26 +284,39 @@ function renderWorkbench(options?: {
       started: { issues: ISSUES, total: ISSUES.length },
     },
   });
-  const ui = () => (
-    <QueryClientProvider client={qc}>
-      <I18nProvider locale="en" resources={{ en: { common, issues, projects } }}>
-        <NavigationProvider value={navigation}>
-          <ProjectWorkbench
-            project={PROJECT}
-            openConversation={options?.openConversation}
-            isMobile={options?.isMobile}
-            initialRightTab={options?.initialRightTab}
-            initialCompactRightOpen={options?.initialCompactRightOpen}
-            onUpdate={vi.fn()}
-            onStatusChange={vi.fn()}
-            onOpenWorkflow={vi.fn()}
-          />
-        </NavigationProvider>
-      </I18nProvider>
-    </QueryClientProvider>
-  );
+  const activeProject = options?.project ?? PROJECT;
+  const ui = (overrides?: Partial<NonNullable<typeof options>>) => {
+    const merged = { ...options, ...overrides };
+    return (
+      <QueryClientProvider client={qc}>
+        <I18nProvider locale="en" resources={{ en: { common, issues, projects } }}>
+          <NavigationProvider value={navigation}>
+            <ProjectWorkbench
+              key={(merged.project ?? activeProject).id}
+              project={merged.project ?? activeProject}
+              openConversation={merged.openConversation}
+              initialTasks={merged.initialTasks}
+              openTasks={merged.openTasks}
+              openPanel={merged.openPanel}
+              isMobile={merged.isMobile}
+              initialRightTab={merged.initialRightTab}
+              initialCompactRightOpen={merged.initialCompactRightOpen}
+              onUpdate={vi.fn()}
+              onStatusChange={vi.fn()}
+              onOpenWorkflow={vi.fn()}
+            />
+          </NavigationProvider>
+        </I18nProvider>
+      </QueryClientProvider>
+    );
+  };
   const rendered = render(ui(), { wrapper: options?.withSidebar ? SidebarProvider : undefined });
-  return { ...rendered, qc, rerenderWorkbench: () => rendered.rerender(ui()) };
+  return {
+    ...rendered,
+    qc,
+    rerenderWorkbench: (overrides?: Partial<NonNullable<typeof options>>) =>
+      rendered.rerender(ui(overrides)),
+  };
 }
 
 describe("ProjectWorkbench single-point mention highlight", () => {
@@ -664,19 +728,130 @@ describe("ProjectWorkbench right sidebar shortcut", () => {
     expect(screen.queryByTestId("mock-full-surface")).toBeNull();
   });
 
-  it("remembers manual switches and lets Overview temporarily override tasks", () => {
+  it("remembers manual switches and opens Overview on the remembered surface without changing preferences", () => {
     const first = renderWorkbench();
     expect(screen.getByTestId("project-workbench-expand-btn")).toHaveTextContent("Issue board");
     fireEvent.click(screen.getByTestId("project-workbench-expand-btn"));
     first.unmount();
-    const overview = renderWorkbench({ initialRightTab: "overview" });
-    expect(screen.queryByTestId("mock-full-surface")).toBeNull();
+    const overview = renderWorkbench({ openPanel: "overview" });
+    expect(screen.getByTestId("mock-full-surface")).toBeVisible();
+    expect(screen.getByTestId("project-workbench-drawer")).toBeInTheDocument();
+    expect(screen.getByTestId("mock-overview")).toBeInTheDocument();
     overview.unmount();
     const tasks = renderWorkbench();
+    expect(screen.getByTestId("mock-full-surface")).toBeVisible();
+    expect(screen.queryByTestId("project-workbench-drawer")).toBeNull();
     fireEvent.click(screen.getByTestId("project-workbench-restore-split-btn"));
     tasks.unmount();
     renderWorkbench();
     expect(screen.queryByTestId("mock-full-surface")).toBeNull();
+  });
+
+  it("opens Overview and Activity in a side drawer over tasks, peeks issues in place, and restores board state on close or back", () => {
+    vi.mocked(navigation.push).mockClear();
+    vi.mocked(navigation.replace).mockClear();
+    const store = getIssueSurfaceViewStore("project:proj-1");
+    const { rerenderWorkbench } = renderWorkbench();
+    fireEvent.click(screen.getByTestId("project-workbench-expand-btn"));
+    act(() => store.setState({ priorityFilters: ["high"] }));
+
+    // Open Overview drawer from tasks header
+    fireEvent.click(screen.getByTestId("project-workbench-overview-btn"));
+    expect(screen.getByTestId("project-workbench-drawer")).toHaveAttribute("data-compact", "false");
+    expect(screen.getByTestId("mock-overview")).toBeInTheDocument();
+    expect(navigation.push).toHaveBeenLastCalledWith("/dev/projects/proj-1?tab=overview");
+
+    // Navigate from Overview to Activity
+    fireEvent.click(screen.getByTestId("project-workbench-overview-activity-btn"));
+    expect(screen.getByTestId("mock-activity-panel")).toHaveAttribute("data-project-id", "proj-1");
+    expect(navigation.replace).toHaveBeenLastCalledWith("/dev/projects/proj-1?tab=activity");
+
+    // Open an issue from Activity -> peek sits above Activity; Escape closes peek first
+    fireEvent.click(screen.getByTestId("activity-open-issue-26"));
+    expect(screen.getByTestId("workbench-detail-body")).toHaveAttribute("data-issue-id", "issue-26");
+    expect(screen.getByTestId("project-workbench-back-btn")).toHaveTextContent("Activity");
+    expect(screen.getByTestId("mock-activity-panel")).toBeInTheDocument();
+
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(screen.queryByTestId("workbench-detail-body")).toBeNull();
+    expect(screen.getByTestId("mock-activity-panel")).toBeInTheDocument();
+
+    // Left arrow returns to Overview
+    fireEvent.click(screen.getByTestId("project-workbench-activity-back-btn"));
+    expect(screen.getByTestId("mock-overview")).toBeInTheDocument();
+    expect(navigation.replace).toHaveBeenLastCalledWith("/dev/projects/proj-1?tab=overview");
+
+    // Close button closes drawer cleanly without touching board filters or saved preferences
+    fireEvent.click(screen.getByTestId("project-workbench-panel-close-btn"));
+    expect(screen.queryByTestId("project-workbench-drawer")).toBeNull();
+    expect(store.getState().priorityFilters).toEqual(["high"]);
+
+    // Browser Back popping ?tab=activity closes the drawer without unmounting the board
+    rerenderWorkbench({ openPanel: "activity" });
+    expect(screen.getByTestId("mock-activity-panel")).toBeInTheDocument();
+    rerenderWorkbench({ openPanel: undefined });
+    expect(screen.queryByTestId("project-workbench-drawer")).toBeNull();
+    expect(store.getState().priorityFilters).toEqual(["high"]);
+
+    // Fast Browser Back (popstate firing before router searchParams prop updates) also closes cleanly
+    fireEvent.click(screen.getByTestId("project-workbench-overview-btn"));
+    expect(screen.getByTestId("project-workbench-drawer")).toBeInTheDocument();
+    act(() => {
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    expect(screen.queryByTestId("project-workbench-drawer")).toBeNull();
+  });
+
+  it("opens Activity in-place in the chat right pane, keeps composer draft, and restores prior tab/collapse state on close or back", () => {
+    vi.mocked(navigation.push).mockClear();
+    const { rerenderWorkbench } = renderWorkbench();
+    const composer = screen.getByTestId<HTMLTextAreaElement>("mock-composer");
+    fireEvent.change(composer, { target: { value: "in-progress draft" } });
+
+    // Collapse the right pane first, then open Activity via ?tab=activity (e.g. Project menu)
+    fireEvent.click(screen.getByTestId("project-workbench-toggle-right-btn"));
+    expect(layer()).toHaveAttribute("inert");
+
+    rerenderWorkbench({ openPanel: "activity" });
+    expect(layer()).not.toHaveAttribute("inert");
+    expect(screen.getByTestId("project-workbench-activity-overlay")).toBeInTheDocument();
+    expect(screen.getByTestId("mock-activity-panel")).toBeInTheDocument();
+    expect(composer).toHaveValue("in-progress draft");
+
+    // Open an issue from Chat Activity -> Back returns to Activity
+    fireEvent.click(screen.getByTestId("activity-open-issue-26"));
+    expect(screen.getByTestId("workbench-detail-body")).toHaveAttribute("data-issue-id", "issue-26");
+    expect(screen.getByTestId("project-workbench-back-btn")).toHaveTextContent("Activity");
+    fireEvent.click(screen.getByTestId("project-workbench-back-btn"));
+    expect(screen.queryByTestId("workbench-detail-body")).toBeNull();
+    expect(screen.getByTestId("project-workbench-activity-overlay")).toBeInTheDocument();
+
+    // Closing Activity restores the previously collapsed right pane and keeps the draft
+    fireEvent.click(screen.getByTestId("project-workbench-panel-close-btn"));
+    expect(screen.queryByTestId("project-workbench-activity-overlay")).toBeNull();
+    expect(layer()).toHaveAttribute("inert");
+    expect(composer).toHaveValue("in-progress draft");
+
+    // Reopen via ?tab=activity and simulate Browser Back -> restores collapsed state too
+    rerenderWorkbench({ openPanel: undefined });
+    rerenderWorkbench({ openPanel: "activity" });
+    expect(layer()).not.toHaveAttribute("inert");
+    rerenderWorkbench({ openPanel: undefined });
+    expect(screen.queryByTestId("project-workbench-activity-overlay")).toBeNull();
+    expect(layer()).toHaveAttribute("inert");
+    expect(composer).toHaveValue("in-progress draft");
+  });
+
+  it("opens Activity full-width on narrow/mobile viewports and isolates state across projects", () => {
+    const { rerenderWorkbench } = renderWorkbench({ isMobile: true, initialTasks: true, openPanel: "activity" });
+    expect(screen.getByTestId("project-workbench-drawer")).toHaveAttribute("data-compact", "true");
+    expect(screen.getByTestId("mock-activity-panel")).toHaveAttribute("data-project-id", "proj-1");
+
+    // Switching projects resets drawer state so Activity never leaks across projects
+    const project2 = { ...PROJECT, id: "proj-2", title: "Second Project" } as Project;
+    rerenderWorkbench({ project: project2, isMobile: true, initialTasks: false, openPanel: undefined });
+    expect(screen.queryByTestId("project-workbench-drawer")).toBeNull();
+    expect(screen.queryByTestId("mock-activity-panel")).toBeNull();
   });
 
   it("leaves the split alone while Issues are expanded", () => {
