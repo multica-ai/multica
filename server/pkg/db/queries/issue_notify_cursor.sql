@@ -210,6 +210,12 @@ ORDER BY created_at, comment_id;
 DELETE FROM issue_pending_report
 WHERE issue_id = @issue_id AND comment_id = @comment_id;
 
+-- name: DeletePendingReportsOfIssue :exec
+-- For an issue that is gone. Deleting one clears its reports, but a server from
+-- before issue_pending_report does not know them.
+DELETE FROM issue_pending_report
+WHERE issue_id = @issue_id;
+
 -- name: ListCommentRecipients :many
 -- The members who already have a notification for the comment, whether they read
 -- or archived it. is_handoff marks one shown live as work in progress, is_result
@@ -323,6 +329,63 @@ SELECT EXISTS (
       AND c.recovery_settled_at IS NULL
       AND c.deleted_at IS NULL
 )::boolean AS has_recovery;
+
+-- name: IsDelegatedRecoveryStranded :one
+-- Whether the recovery signal of @task_id's failure is unsettled and no
+-- unfinished run carries it. The coordinator may take it along on a run it
+-- already had queued, which can belong to another request. That run settles the
+-- signal in the transaction that ends it, so one statement has to read both.
+SELECT EXISTS (
+    SELECT 1
+    FROM comment c
+    WHERE c.source_task_id = @task_id::uuid
+      AND c.author_type = 'system'
+      AND c.type = 'progress_update'
+      AND c.recovery_settled_at IS NULL
+      AND c.deleted_at IS NULL
+      AND NOT EXISTS (
+          SELECT 1 FROM agent_task_queue t
+          WHERE t.issue_id = c.issue_id
+            AND t.status IN ('queued', 'deferred', 'dispatched', 'running', 'waiting_local_directory')
+            AND (t.trigger_comment_id = c.id OR c.id = ANY(t.coalesced_comment_ids))
+      )
+)::boolean AS stranded;
+
+-- name: ListFailedRunsBeingRecovered :many
+-- The failed runs of the issue whose unsettled recovery signal an unfinished run
+-- carries. The signal is on the coordinator's issue, which can be another one.
+SELECT failed.id
+FROM agent_task_queue failed
+WHERE failed.issue_id = @issue_id::uuid
+  AND failed.status = 'failed'
+  AND EXISTS (
+      SELECT 1
+      FROM comment c
+      JOIN agent_task_queue t ON t.issue_id = c.issue_id
+      WHERE c.source_task_id = failed.id
+        AND c.author_type = 'system'
+        AND c.type = 'progress_update'
+        AND c.recovery_settled_at IS NULL
+        AND c.deleted_at IS NULL
+        AND t.status IN ('queued', 'deferred', 'dispatched', 'running', 'waiting_local_directory')
+        AND (t.trigger_comment_id = c.id OR c.id = ANY(t.coalesced_comment_ids))
+  );
+
+-- name: GetReportRun :one
+-- The run that wrote a report, or its last automatic retry, which answers for
+-- the attempts before it.
+WITH RECURSIVE attempt AS (
+    SELECT t.id, t.issue_id, t.status, 0 AS depth
+    FROM comment report
+    JOIN agent_task_queue t ON t.id = report.source_task_id
+    WHERE report.id = @comment_id::uuid
+    UNION ALL
+    SELECT retry.id, retry.issue_id, retry.status, a.depth + 1
+    FROM attempt a
+    JOIN agent_task_queue retry ON retry.issue_id = a.issue_id AND retry.retry_of_task_id = a.id
+    WHERE a.depth < 256
+)
+SELECT id, status FROM attempt ORDER BY depth DESC LIMIT 1;
 
 -- name: LatestLiveAgentCommentForTask :one
 -- Finds the newest live, non-system comment posted by @task_id on @issue_id.

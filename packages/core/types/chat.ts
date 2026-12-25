@@ -232,6 +232,8 @@ export interface ChatSendOptions {
   preserveOrder?: boolean;
   /** The message this one replies to. Only its id is sent. */
   quotedMessage?: ChatQuotedMessage;
+  /** Client only: a quoting send that must not scroll the reader to the live end. */
+  keepReadingPosition?: boolean;
 }
 
 export interface SendChatMessageResponse {

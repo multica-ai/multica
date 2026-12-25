@@ -139,7 +139,7 @@ multica daemon autostart disable
 
 等待直接修改模式本地目錄的執行不佔用守護程序執行槽位。開始前會重新取得槽位；等待期間仍由守護程序持有，關閉和更新時的安全檢查仍會計入這些執行。
 
-達到上限後，新執行繼續排隊。單個 AI 代理的併發數在 AI 代理設定中調整，整臺電腦的上限用 `MULTICA_DAEMON_MAX_CONCURRENT_TASKS` 調整。並行執行會同時佔用機器效能、工具帳號額度和同一工作目錄。
+達到上限後，新執行繼續排隊。優先級高的執行先開始；每等待一小時，執行的優先級就相當於提高一級，所以後來的緊急工作不會讓較早的執行一直等下去。單個 AI 代理的併發數在 AI 代理設定中調整，整臺電腦的上限用 `MULTICA_DAEMON_MAX_CONCURRENT_TASKS` 調整。並行執行會同時佔用機器效能、工具帳號額度和同一工作目錄。
 
 執行消耗的 token、費用和失敗情況在[統計](/analytics)頁按工作區彙總；單條執行時的 token 用量也可以用 `multica runtime usage <runtime-id>` 檢視。
 
@@ -240,7 +240,7 @@ CODEX_HOME=~/multica_workspaces/.codex-mcp-auth/<agent-id> codex mcp login canva
 
 當工作目錄根目錄總佔用超過 `MULTICA_GC_MAX_BYTES`（預設 `50GiB`，設 `0` 關閉）時，守護程序按 4 級安全優先級從最久未活躍開始 LRU 驅逐：已終態執行目錄 → 可再生建置產物 → 乾淨無改動/已合入 worktree → 最久未活躍的乾淨已推送 worktree。配額驅逐永遠不會移除執行中任務、活躍本地環境、直接執行記錄目錄，以及含未提交或未推送改動的檢出。你也可以透過 `multica daemon gc`（支援 `--dry-run`、`--artifacts-only`、`--max-bytes`）按需預覽或執行清理。
 
-守護程序還會每分鐘檢查工作目錄根目錄所在磁碟區的剩餘空間。低於 `MULTICA_GC_DISK_LOW_WATERMARK`（預設 `30GiB`，最多取磁碟區容量的 15%，但不低於臨界水位；設 `0` 關閉）時立即清理，不等下一輪：先清理各次執行共用的 Go 建置快取，仍不足的部分再按上述配額優先級回收。低於 `MULTICA_GC_DISK_CRITICAL_WATERMARK`（預設 `5GiB`，設 `0` 關閉）時暫停領取新任務，空間恢復後繼續；執行中的任務不受影響，`multica daemon status` 會顯示原因。
+守護程序還會每分鐘檢查工作目錄根目錄所在磁碟區的剩餘空間。低於 `MULTICA_GC_DISK_LOW_WATERMARK`（預設 `30GiB`，最多取磁碟區容量的 15%，但不低於臨界水位；設 `0` 關閉）時立即清理，不等下一輪：先清理各次執行共用的 Go 建置快取，仍不足的部分再按上述配額優先級回收。低於 `MULTICA_GC_DISK_CRITICAL_WATERMARK`（預設 `5GiB`，最多取磁碟區容量的 10%；自行設定的值按原值生效；設 `0` 關閉）時暫停領取新任務，空間恢復後繼續；執行中的任務不受影響，`multica daemon status` 會顯示原因。
 
 因超出配額或分支已合併而刪除整個目錄前，守護程序會檢查找到的 Git 儲存庫，包括巢狀儲存庫和已初始化的子模組。無法確認變更都已提交並推送時，會略過該目錄。**到期清理仍可能捨棄本機變更**。請在到期前推送提交，並將需要保留的其他檔案複製到執行目錄之外。
 

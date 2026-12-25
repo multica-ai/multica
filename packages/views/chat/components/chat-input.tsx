@@ -912,7 +912,7 @@ export function ChatInput({
       // The page goes ahead of the message as a mention, which is how chat
       // already hands the agent an issue, project, or doc to read.
       const sent = attachedPage
-        ? `[${escapeMarkdownLabel(attachedPage.label)}](mention://${attachedPage.type}/${attachedPage.id})\n\n${content}`
+        ? `[${escapeMarkdownLabel(attachedPage.privateDoc ? tEditor(($) => $.mention.private_doc) : attachedPage.label)}](mention://${attachedPage.type}/${attachedPage.id})\n\n${content}`
         : content;
       const sendArgs = [
         sent,
@@ -1012,6 +1012,7 @@ export function ChatInput({
           queue: !!queue,
           preserveOrder: !forcedMode && defaultRunReply === "steer" && !skill,
           quotedMessage: quoteAtSend,
+          keepReadingPosition: Boolean(quoteAtSend) || sentAnnotationIds.length > 0 || undefined,
         }),
       );
 

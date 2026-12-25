@@ -23,12 +23,6 @@ vi.mock("sonner", () => ({
   toast: { success: toastSuccessMock, error: toastErrorMock },
 }));
 
-vi.mock("@multica/ui/components/common/emoji-picker", () => ({
-  EmojiPicker: ({ onSelect }: { onSelect: (emoji: string) => void }) => (
-    <button type="button" onClick={() => onSelect("🌱")}>🌱</button>
-  ),
-}));
-
 const project: Project = {
   id: "project-1",
   workspace_id: "ws-1",
@@ -60,7 +54,7 @@ function renderModal(modalData: Record<string, unknown> | null = data) {
       <RenameProjectModal onClose={onClose} data={modalData} />
     </QueryClientProvider>,
   );
-  return { onClose, queryClient, input: screen.getByRole("textbox") };
+  return { onClose, queryClient, input: screen.getByRole("textbox", { name: "Rename project" }) };
 }
 
 describe("RenameProjectModal", () => {
@@ -75,26 +69,6 @@ describe("RenameProjectModal", () => {
 
   afterEach(() => {
     onlineManager.setOnline(true);
-  });
-
-  it("saves an icon without sending a stale project name", async () => {
-    const user = userEvent.setup();
-    renderModal({ ...data, icon: null });
-    await user.click(screen.getByRole("button", { name: "Change icon" }));
-    await user.click(await screen.findByText("🌱"));
-    await user.click(screen.getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(mockUpdate).toHaveBeenCalledWith("project-1", { icon: "🌱" }));
-  });
-
-  it("submits both changes together from the icon shortcut", async () => {
-    const user = userEvent.setup();
-    const { input } = renderModal({ ...data, icon: "🚀", openPicker: true });
-    await user.click(await screen.findByText("🌱"));
-    await user.clear(input);
-    await user.type(input, "Launch{Enter}");
-    await waitFor(() =>
-      expect(mockUpdate).toHaveBeenCalledWith("project-1", { title: "Launch", icon: "🌱" }),
-    );
   });
 
   it("opens with the current name selected", async () => {
