@@ -30,7 +30,10 @@ vi.mock("@multica/core/auth", () => {
 });
 vi.mock("@multica/core/realtime", () => ({ useWSEvent: () => {} }));
 vi.mock("../../auth", () => ({ useLogout: () => () => {} }));
-vi.mock("../../navigation", () => ({ useNavigation: () => ({ pathname: "/onboarding", replace: vi.fn(), push: vi.fn() }) }));
+vi.mock("../../navigation", () => {
+  const navigation = { pathname: "/onboarding", replace: vi.fn(), push: vi.fn() };
+  return { useNavigation: () => navigation, useOptionalNavigation: () => navigation };
+});
 
 import { SetupFlow } from "./setup-flow";
 
