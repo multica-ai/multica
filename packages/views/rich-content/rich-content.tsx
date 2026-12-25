@@ -70,6 +70,8 @@ import {
 } from "../editor/utils/link-handler";
 import { preprocessMarkdown } from "../editor/utils/preprocess";
 import { highlightToHtml } from "../editor/utils/highlight-markdown";
+import { RICH_LINK_TARGET_ATTRIBUTE, RichLinkContext } from "./link-context";
+import { rehypeHeadingSlugs } from "./heading-slugs";
 import { AttachmentDownloadProvider } from "../editor/attachment-download-context";
 import { useOpenAttachmentLink } from "../editor/use-open-attachment-link";
 import { Attachment as AttachmentRenderer } from "../editor/attachment";
@@ -188,6 +190,8 @@ function IdentifierIssueMentionLink({
   anchorKey?: string;
 }) {
   const issue = useResolveIssueIdentifier(identifier);
+  // Marked so that a list can wait for the chip, which is wider than the text.
+  if (issue === undefined) return <span data-awaiting-size>{fallback}</span>;
   if (!issue) return <>{fallback}</>;
   return <IssueMentionLink issueId={issue.id} label={identifier} anchorKey={anchorKey} />;
 }
@@ -266,7 +270,31 @@ function RichLink({ href, children, node }: { href?: string; children?: ReactNod
   // (web), modified clicks are left to the browser — the only way to get a
   // real background tab.
   const desktopTabs = !!useOptionalNavigation()?.openInNewTab;
-
+  const resolveRichLink = useContext(RichLinkContext);
+  const onActivate = href ? resolveRichLink?.(href) : null;
+  if (onActivate) {
+    return (
+      <a
+        role="link"
+        tabIndex={0}
+        {...{ [RICH_LINK_TARGET_ATTRIBUTE]: href }}
+        className="cursor-pointer"
+        onClick={(event) => {
+          event.preventDefault();
+          if (event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) onActivate();
+        }}
+        onAuxClick={(event) => event.preventDefault()}
+        onKeyDown={(event) => {
+          if (event.key === "Enter") {
+            event.preventDefault();
+            onActivate();
+          }
+        }}
+      >
+        {children}
+      </a>
+    );
+  }
   if (href?.startsWith("slash://skill/")) {
     const rawLabel = (childrenToLabel(children) ?? "").replace(/^[/$]/, "");
     return <span className="slash-command">${rawLabel || "?"}</span>;
@@ -710,6 +738,7 @@ const REMARK_PLUGINS = [
 const REHYPE_PLUGINS = [
   rehypeRaw,
   [rehypeSanitize, markdownSanitizeSchema],
+  rehypeHeadingSlugs,
   rehypeKatex,
 ] satisfies NonNullable<ReactMarkdownOptions["rehypePlugins"]>;
 

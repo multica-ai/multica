@@ -2,7 +2,7 @@ import { AlarmClock, BellOff, Blocks, CalendarDays, CircleDot, CircleHelp, Circl
 import type { SupportedLocale } from "@multica/core/i18n";
 import type { WorkspacePaths } from "@multica/core/paths";
 import type { ReleaseStamp } from "@multica/core/whats-new";
-import { AGENT_QUESTIONS_HERO, ANNOTATIONS_HERO, BILLING_HERO, BLOCK_EDITING_HERO, CHAT_STEERING_HERO, CHAT_WAKEUP_HERO, DOCS_HERO, ENVIRONMENTS_HERO, FILE_SPLIT_HERO, INBOX_TABS_HERO, INBOX_TRIAGE_HERO, ISSUE_RELATIONS_HERO, MULTICA_MCP_HERO, NATURAL_DATES_HERO, PINNED_COMMENTS_HERO, PROJECT_FOLDERS_HERO, PROJECT_OVERVIEW_HERO, QUICK_SWITCH_HERO, SKILL_TRIGGER_HERO, SNOOZE_HERO, THEMES_HERO, VOICE_HERO, WEIXIN_HERO, WORKFLOW_ROUTING_HERO, type WhatsNewHero } from "./heroes";
+import { AGENT_QUESTIONS_HERO, ANNOTATIONS_HERO, BILLING_HERO, BLOCK_EDITING_HERO, CHAT_STEERING_HERO, CHAT_WAKEUP_HERO, CREATE_ISSUE_HERO, DOCS_HERO, ENVIRONMENTS_HERO, FILE_SPLIT_HERO, INBOX_TABS_HERO, INBOX_TRIAGE_HERO, ISSUE_RELATIONS_HERO, MULTICA_MCP_HERO, NATURAL_DATES_HERO, PINNED_COMMENTS_HERO, PROJECT_FOLDERS_HERO, PROJECT_OVERVIEW_HERO, QUICK_SWITCH_HERO, SKILL_TRIGGER_HERO, SNOOZE_HERO, THEMES_HERO, VOICE_HERO, WEIXIN_HERO, WORKFLOW_ROUTING_HERO, type WhatsNewHero } from "./heroes";
 
 export interface HighlightCopy {
   title: string;
@@ -51,6 +51,55 @@ export type CompleteWhatsNewRelease = Omit<WhatsNewRelease, "highlights"> & {
 };
 
 export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
+  {
+    version: "0.17.2",
+    date: "2026-12-23",
+    highlights: [
+      {
+        id: "create-issue-dialog",
+        icon: SquarePlus,
+        hero: CREATE_ISSUE_HERO,
+        copy: {
+          en: {
+            title: "Create an issue without a title",
+            body: "Open New issue, pick a member, agent, or squad next to Assign to, and describe what you need. Leave the title blank and Multica fills it in from your description.",
+          },
+          "zh-Hans": {
+            title: "新建任务，标题可以留空",
+            body: "打开「新建任务」，在「指派给」旁选择成员、智能体或小队，然后直接写描述。标题留空时，Multica 会根据描述自动补上。",
+          },
+          "zh-Hant": {
+            title: "新建任務，標題可以留空",
+            body: "打開「新建任務」，在「指派給」旁選擇成員、AI 代理或小隊，然後直接寫描述。標題留空時，Multica 會根據描述自動補上。",
+          },
+          ja: {
+            title: "タイトルなしでタスクを作成",
+            body: "「新規タスク」を開き、「担当者」の横でメンバー、エージェント、スクワッドを選んで、内容を説明欄に書きます。タイトルを空欄にすると、説明をもとに Multica が付けます。",
+          },
+          ko: {
+            title: "제목 없이 태스크 만들기",
+            body: "'새 태스크'를 열고 '담당자' 옆에서 멤버, 에이전트, 스쿼드를 고른 뒤 필요한 내용을 설명에 적으세요. 제목을 비워 두면 Multica가 설명을 바탕으로 채워 줍니다.",
+          },
+          fr: {
+            title: "Créez une tâche sans titre",
+            body: "Ouvrez Nouvelle tâche, choisissez un membre, un agent ou un squad à côté de Assigner à, puis décrivez votre besoin. Si le titre reste vide, Multica le remplit à partir de la description.",
+          },
+          es: {
+            title: "Crea una tarea sin título",
+            body: "Abre Nueva tarea, elige un miembro, un agente o un squad junto a Asignar a y describe lo que necesitas. Si dejas el título vacío, Multica lo completa a partir de la descripción.",
+          },
+          ru: {
+            title: "Создавайте задачи без названия",
+            body: "Откройте «Новая задача», выберите участника, агента или команду рядом с «Назначить» и опишите, что нужно сделать. Если оставить название пустым, Multica заполнит его по описанию.",
+          },
+          "pt-BR": {
+            title: "Crie uma tarefa sem título",
+            body: "Abra Nova tarefa, escolha um membro, agente ou squad ao lado de Atribuir a e descreva o que precisa. Se o título ficar vazio, o Multica o preenche com base na descrição.",
+          },
+        },
+      },
+    ],
+  },
   {
     version: "0.17.1",
     date: "2026-12-21",
@@ -1062,40 +1111,40 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
         hero: QUICK_SWITCH_HERO,
         copy: {
           en: {
-            title: "Pick your usual agent in one keystroke",
-            body: "When you create an issue with an agent, your three most-used agents and squads sit next to Created by. Click one or press Alt/Option+1–3 to switch, or click the arrow beside them to search them all.",
+            title: "Pick your usual assignee in one keystroke",
+            body: "When you create an issue, the three members, agents, or squads you assign most sit next to Assign to. Click one or press Alt/Option+1–3 to pick it, or click the arrow beside them to search them all.",
           },
           "zh-Hans": {
-            title: "一键切换常用智能体",
-            body: "通过智能体创建任务时，「创建者」旁会列出你最常用的三个智能体或小队。点击或按 Alt/Option+1–3 即可切换，点旁边的箭头可以搜索全部。",
+            title: "一键选择常用负责人",
+            body: "新建任务时，「指派给」旁会列出你最常指派的三个成员、智能体或小队。点击或按 Alt/Option+1–3 即可选中，点旁边的箭头可以搜索全部。",
           },
           "zh-Hant": {
-            title: "一鍵切換常用 AI 代理",
-            body: "透過 AI 代理建立任務時，「建立者」旁會列出你最常用的三個 AI 代理或小隊。點選或按 Alt/Option+1–3 即可切換，點旁邊的箭頭可以搜尋全部。",
+            title: "一鍵選擇常用負責人",
+            body: "新建任務時，「指派給」旁會列出你最常指派的三個成員、AI 代理或小隊。點選或按 Alt/Option+1–3 即可選取，點旁邊的箭頭可以搜尋全部。",
           },
           ja: {
-            title: "よく使うエージェントをワンキーで選ぶ",
-            body: "エージェントでタスクを作成するとき、「作成者」の横によく使うエージェントやスクワッドが 3 つ並びます。クリックするか Alt/Option+1–3 で切り替え、横の矢印からすべてを検索できます。",
+            title: "よく使う担当者をワンキーで選ぶ",
+            body: "タスクを作成するとき、「担当者」の横によく割り当てるメンバー、エージェント、スクワッドが 3 つ並びます。クリックするか Alt/Option+1–3 で選び、横の矢印からすべてを検索できます。",
           },
           ko: {
-            title: "자주 쓰는 에이전트를 키 하나로 고르기",
-            body: "에이전트로 태스크를 만들 때 '생성자' 옆에 자주 쓰는 에이전트와 스쿼드 3개가 표시됩니다. 클릭하거나 Alt/Option+1–3으로 전환하고, 옆의 화살표를 누르면 전체를 검색할 수 있습니다.",
+            title: "자주 쓰는 담당자를 키 하나로 고르기",
+            body: "태스크를 만들 때 '담당자' 옆에 자주 배정하는 멤버, 에이전트, 스쿼드 3개가 표시됩니다. 클릭하거나 Alt/Option+1–3으로 고르고, 옆의 화살표를 누르면 전체를 검색할 수 있습니다.",
           },
           fr: {
-            title: "Choisissez votre agent habituel d'une touche",
-            body: "Quand vous créez une tâche avec un agent, vos trois agents et squads les plus utilisés s'affichent à côté de Créé par. Cliquez sur l'un d'eux ou appuyez sur Alt/Option+1–3 pour changer, ou ouvrez la flèche à côté pour les chercher tous.",
+            title: "Choisissez votre responsable habituel d'une touche",
+            body: "Quand vous créez une tâche, les trois membres, agents ou squads que vous assignez le plus s'affichent à côté de Assigner à. Cliquez sur l'un d'eux ou appuyez sur Alt/Option+1–3 pour le choisir, ou ouvrez la flèche à côté pour les chercher tous.",
           },
           es: {
-            title: "Elige tu agente habitual con una tecla",
-            body: "Al crear una tarea con un agente, tus tres agentes y squads más usados aparecen junto a Creado por. Haz clic en uno o pulsa Alt/Option+1–3 para cambiar, o abre la flecha de al lado para buscar entre todos.",
+            title: "Elige tu responsable habitual con una tecla",
+            body: "Al crear una tarea, los tres miembros, agentes o squads que más asignas aparecen junto a Asignar a. Haz clic en uno o pulsa Alt/Option+1–3 para elegirlo, o abre la flecha de al lado para buscar entre todos.",
           },
           ru: {
-            title: "Выбирайте привычного агента одной клавишей",
-            body: "При создании задачи с агентом рядом с «Создано» появляются три агента и команды, которых вы выбираете чаще всего. Нажмите на нужного или Alt/Option+1–3, а стрелка рядом открывает поиск по всем.",
+            title: "Выбирайте привычного исполнителя одной клавишей",
+            body: "При создании задачи рядом с «Назначить» появляются три участника, агента или команды, которых вы назначаете чаще всего. Нажмите на нужного или Alt/Option+1–3, а стрелка рядом открывает поиск по всем.",
           },
           "pt-BR": {
-            title: "Escolha seu agente habitual em uma tecla",
-            body: "Ao criar uma tarefa com um agente, seus três agentes e squads mais usados aparecem ao lado de Criado por. Clique em um ou pressione Alt/Option+1–3 para alternar, ou clique na seta ao lado para pesquisar todos.",
+            title: "Escolha seu responsável habitual em uma tecla",
+            body: "Ao criar uma tarefa, os três membros, agentes ou squads que você mais atribui aparecem ao lado de Atribuir a. Clique em um ou pressione Alt/Option+1–3 para escolhê-lo, ou clique na seta ao lado para pesquisar todos.",
           },
         },
       },

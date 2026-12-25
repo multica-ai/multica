@@ -56,13 +56,31 @@
       "days": "{{count}}d"
     },
     "archived_title": "Archived",
+    "waiting_title": "Waiting",
     "snoozed_title": "Snoozed",
     "archived_empty": "No archived notifications",
     "unarchive_tooltip": "Unarchive",
     "actions_aria": "Notification actions",
     "load_more": "Load more",
     "loading_more": "Loading...",
-    "retry": "Retry"
+    "retry": "Retry",
+    "needs_me_title": "Needs me",
+    "updates_title": "Updates",
+    "working_title": "Working",
+    "needs_me_caught_up": "Nothing waiting on you",
+    "needs_me_caught_up_hint": "Questions, mentions and failures show up here",
+    "working_display_settings": "Display settings",
+    "working_settings_title": "Working view",
+    "working_compact_label": "Compact view",
+    "working_compact_hint": "Single-line rows to fit more tasks",
+    "working_workspace_label": "Show all workspace",
+    "working_workspace_hint": "Include unsubscribed active team issues",
+    "working_sidebar_label": "Show count in sidebar",
+    "working_sidebar_hint": "Display running count beside Inbox",
+    "working_scope_all_badge": "All",
+    "working_workspace_others": "Workspace others",
+    "working_collapse_aria": "Collapse section",
+    "working_expand_aria": "Expand section"
   },
   "detail": {
     "select_prompt": "Select a notification to view details",
@@ -75,22 +93,14 @@
     "quick_create_failed_body": "The agent didn't create the issue this time. Your text is saved below, so you can submit it again.",
     "technical_details": "Technical details",
     "resubmit": "Submit again",
-    "autopilot_quota_exceeded_body": "This workspace has reached its limit of {{limit}} autopilot runs for the current period. Further autopilot runs will not start until the allowance resets {{resetAt}}, or until the workspace upgrades or buys more runs.",
-    "app_tool_calls_quota_exceeded_body": "This workspace has used its {{limit}} app calls for this month. Agents can't run app tools until the allowance resets {{resetAt}}, or until the workspace upgrades or adds seats.",
+    "app_tool_calls_quota_exceeded_body": "This workspace has used all {{limit}} of its app calls. Agents can't run app tools until the allowance resets {{resetAt}}, or until the workspace upgrades or adds seats.",
     "app_tool_calls_quota_action": "Manage billing",
     "project_owner_joined_body": "{{name}} is a workspace owner and added themselves to this private project. They can now see its issues, comments, and attachments.",
     "open_project": "Open project",
     "open_app": "Open app",
-    "autopilot_quota_upgrade": "View options",
     "archive": "Archive",
     "unarchive": "Unarchive",
-    "open_doc": "Open doc",
-    "autopilot_quota_upgrade_action": "Upgrade",
-    "autopilot_quota_addon_action": "Buy more runs",
-    "autopilot_quota_portal_action": "Manage billing",
-    "autopilot_quota_contact_upgrade": "Ask a workspace owner or admin to upgrade the plan.",
-    "autopilot_quota_contact_addon": "Ask a workspace owner or admin to buy more runs.",
-    "autopilot_quota_contact_addon_or_upgrade": "Ask a workspace owner or admin to buy more runs or upgrade the plan."
+    "open_doc": "Open doc"
   },
   "types": {
     "issue_assigned": "Assigned",
@@ -120,6 +130,7 @@
     "app_tool_calls_quota_exceeded": "App call limit reached",
     "app_action_requested": "Needs your confirmation",
     "agent_question": "Waiting for your answer",
+    "question_follow_up": "Follow up",
     "app_action_reminder": "Confirmation expiring soon",
     "app_connect_requested": "Connect an app",
     "app_action_result": "App action result",
@@ -141,8 +152,9 @@
     "commented": "Commented",
     "created_with_agent": "Created with agent: {{identifier}}",
     "autopilot_quota_blocked": "Run blocked because the limit was reached",
-    "app_tool_calls_quota_blocked": "Agents can no longer run app tools this month",
-    "children_done_stage": "Stage {{stage}}'s sub-issues finished"
+    "app_tool_calls_quota_blocked": "Agents can't run app tools until the allowance resets",
+    "children_done_stage": "Stage {{stage}}'s sub-issues finished",
+    "autopilot_quota_not_run": "{{title}} didn't run"
   },
   "toasts": {
     "source_context_retry_started": "Retry started with the original context",
@@ -185,6 +197,7 @@
     "unarchive_failed": "Failed to unarchive",
     "archived_load_failed": "Failed to load archived notifications",
     "load_failed": "Failed to load notifications",
+    "waiting_load_failed": "Failed to load waiting issues",
     "filters_load_failed": "Could not load filters",
     "delete_failed": "Failed to delete notification. Try again.",
     "unsubscribe_archive_failed": "Failed to unsubscribe",
@@ -216,6 +229,11 @@
     "subtree_one": "This issue and its {{count}} sub-issue",
     "subtree_other": "This issue and its {{count}} sub-issues",
     "subtree_unknown": "This issue and its sub-issues"
+  },
+  "waiting": {
+    "resumes_at": "Resumes {{time}}",
+    "view_empty": "Nothing waiting",
+    "view_empty_description": "When an agent pauses until a PR merges, CI finishes, or a set time, the issue waits here."
   },
   "snooze": {
     "action": "Snooze",

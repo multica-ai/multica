@@ -11,26 +11,21 @@ const COMPACT_BREAKPOINT = 768
 // laptops with a mouse or trackpad report `pointer: fine`, so they stay false.
 const COARSE_POINTER_QUERY = "(pointer: coarse)"
 
-function useIsBelow(breakpoint: number) {
-  const [isBelow, setIsBelow] = React.useState<boolean | undefined>(undefined)
-
-  React.useEffect(() => {
-    const mql = window.matchMedia(`(max-width: ${breakpoint - 1}px)`)
-    const onChange = () => {
-      setIsBelow(window.innerWidth < breakpoint)
-    }
-    mql.addEventListener("change", onChange)
-    setIsBelow(window.innerWidth < breakpoint)
-    return () => mql.removeEventListener("change", onChange)
+function useBreakpoint(breakpoint: number): boolean | undefined {
+  const subscribe = React.useCallback((onChange: () => void) => {
+    if (typeof window.matchMedia !== "function") return () => {}
+    const query = window.matchMedia(`(max-width: ${breakpoint - 1}px)`)
+    query.addEventListener("change", onChange)
+    return () => query.removeEventListener("change", onChange)
   }, [breakpoint])
 
-  return !!isBelow
-}
-
-function subscribeToMobileBreakpoint(onChange: () => void) {
-  const mql = window.matchMedia(`(max-width: ${MOBILE_BREAKPOINT - 1}px)`)
-  mql.addEventListener("change", onChange)
-  return () => mql.removeEventListener("change", onChange)
+  // A newly mounted page already knows its viewport. Only hydration has to
+  // match the server's snapshot before choosing a layout.
+  return React.useSyncExternalStore(
+    subscribe,
+    () => window.innerWidth < breakpoint,
+    () => undefined,
+  )
 }
 
 /** Whether the viewport is below the mobile breakpoint, read during render on
@@ -38,11 +33,7 @@ function subscribeToMobileBreakpoint(onChange: () => void) {
  *  client render matches the server. Do not mount a desktop-only layout while
  *  it is `undefined`; `useIsMobile()` is `false` in that window. */
 export function useMobileBreakpoint(): boolean | undefined {
-  return React.useSyncExternalStore(
-    subscribeToMobileBreakpoint,
-    () => window.innerWidth < MOBILE_BREAKPOINT,
-    () => undefined,
-  )
+  return useBreakpoint(MOBILE_BREAKPOINT)
 }
 
 function subscribeToCoarsePointer(onChange: () => void) {
@@ -120,9 +111,9 @@ export function useIsTouchWeb(): boolean {
 }
 
 export function useIsMobile() {
-  return useIsBelow(MOBILE_BREAKPOINT)
+  return useMobileBreakpoint() ?? false
 }
 
-export function useIsCompact() {
-  return useIsBelow(COMPACT_BREAKPOINT)
+export function useIsCompact(breakpoint: number = COMPACT_BREAKPOINT) {
+  return useBreakpoint(breakpoint) ?? false
 }

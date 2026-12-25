@@ -48,7 +48,10 @@
     "empty": "沒有符合篩選條件的任務",
     "count_other": "{{count}} 個任務",
     "search_placeholder": "搜尋任務和專案",
-    "search_no_results": "找不到與「{{query}}」相關的結果"
+    "search_no_results": "找不到與「{{query}}」相關的結果",
+    "search_comments_incomplete": "評論未搜尋完，可能有任務沒有列出。",
+    "search_no_title_matches": "標題和描述中沒有符合的結果，評論未搜尋完。",
+    "search_failed": "搜尋沒有完成。"
   },
   "detail": {
     "properties": "屬性",
@@ -119,8 +122,11 @@
     "wakeup_child_done_all_other": "{{count}} 個子任務已全部結束",
     "wakeup_child_done_woke": "，喚醒了 {{name}}",
     "wakeup_child_done_notified": "，已通知 {{name}}",
+    "wakeup_child_done_notified_instead": "，未喚醒 AI 代理，已通知 {{name}}",
+    "wakeup_instruction_updated": "修改了喚醒指令",
     "wakeup_child_done_merged": "，併入了 {{name}} 待開始的執行",
     "wakeup_child_done_acknowledged": "，{{name}} 正在處理，未重複喚醒",
+    "wakeup_child_done_blocked": "，因無專案存取權限未喚醒 {{name}}",
     "wakeup_assignee": "負責人",
     "wakeup_timed_out_wake": "等待逾時（{{condition}}），喚醒了 {{agent}} 處理逾時",
     "wakeup_timed_out_end": "喚醒已到期結束：{{condition}}",
@@ -381,6 +387,7 @@
       "queued_expired": "排隊超時",
       "runtime_offline": "執行時離線",
       "runtime_access_revoked": "權限已撤銷",
+      "project_access_revoked": "已失去專案權限",
       "runtime_recovery": "執行時重啟",
       "timeout": "超時",
       "iteration_limit": "迭代達上限",

@@ -1,10 +1,14 @@
+import { useEffect, useSyncExternalStore } from "react";
 import {
   infiniteQueryOptions,
   keepPreviousData,
   queryOptions,
+  useQueryClient,
   type QueryClient,
 } from "@tanstack/react-query";
 import { api, ApiError } from "../api";
+import { cacheIssueLabels } from "../labels/queries";
+import { useOptionalWS, type WSStatus } from "../realtime/context";
 import type {
   Issue,
   IssueAssigneeType,
@@ -33,6 +37,93 @@ export function issueTasksOptions(issueId: string, includeDescendants = false, v
     staleTime: 30_000,
     refetchOnWindowFocus: true,
   });
+}
+
+/** How often an open issue detail refreshes its runs, timeline, and state while realtime is down. */
+export const ISSUE_REALTIME_FALLBACK_POLL_MS = 5_000;
+
+const subscribeNone = () => () => {};
+const offlineStatus = (): WSStatus => "offline";
+
+/**
+ * Fallback polling for an open issue view when the realtime WebSocket is not
+ * connected (e.g. reverse proxy blocking `/ws`, or prolonged reconnect).
+ * Mirrors `usePendingChatTurnPolling` on Chat: costs zero extra requests while
+ * the socket is `connected` or `offline`, pauses while the page is hidden, and
+ * uses chained timeouts so slow responses never overlap.
+ */
+export function useIssueRealtimeFallbackPolling(
+  wsId: string | null | undefined,
+  issueId: string | null | undefined,
+  enabled = true,
+) {
+  const qc = useQueryClient();
+  const ws = useOptionalWS();
+  const status = useSyncExternalStore(
+    ws?.subscribeStatus ?? subscribeNone,
+    ws?.getStatus ?? offlineStatus,
+    offlineStatus,
+  );
+  const active =
+    enabled &&
+    !!ws &&
+    !!wsId &&
+    !!issueId &&
+    (status === "connecting" || status === "reconnecting");
+
+  useEffect(() => {
+    if (!active || !wsId || !issueId) return;
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let missedWhileHidden = false;
+    const nonErrored = {
+      predicate: (query: { state: { status: string } }) => query.state.status !== "error",
+    };
+
+    const poll = async () => {
+      if (stopped) return;
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+        missedWhileHidden = true;
+        return;
+      }
+      missedWhileHidden = false;
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: issueKeys.tasks(issueId), ...nonErrored }),
+        qc.invalidateQueries({ queryKey: issueKeys.timeline(issueId), ...nonErrored }),
+        qc.invalidateQueries({ queryKey: issueKeys.detail(wsId, issueId), ...nonErrored }),
+        qc.invalidateQueries({ queryKey: issueKeys.children(wsId, issueId), ...nonErrored }),
+        // Keyed in ./wakeups, which imports this file.
+        qc.invalidateQueries({ queryKey: ["issue-wakeups", wsId, issueId], ...nonErrored }),
+        qc.invalidateQueries({ queryKey: ["issue-system-wakeups", wsId, issueId], ...nonErrored }),
+      ]);
+      if (!stopped) {
+        timer = setTimeout(() => void poll(), ISSUE_REALTIME_FALLBACK_POLL_MS);
+      }
+    };
+
+    const onVisibilityChange = () => {
+      if (stopped || document.visibilityState !== "visible") return;
+      if (missedWhileHidden) {
+        if (timer) {
+          clearTimeout(timer);
+          timer = null;
+        }
+        void poll();
+      }
+    };
+
+    timer = setTimeout(() => void poll(), ISSUE_REALTIME_FALLBACK_POLL_MS);
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", onVisibilityChange);
+    }
+    return () => {
+      stopped = true;
+      if (timer) clearTimeout(timer);
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", onVisibilityChange);
+      }
+    };
+  }, [active, qc, wsId, issueId]);
 }
 
 export interface IssueSortParam {
@@ -489,11 +580,22 @@ export function sidebarIssuesOptions(
   });
 }
 
+function seedIssueDetail(qc: QueryClient, wsId: string, issue: Issue) {
+  // Returning the existing object would clear its invalidation flag.
+  qc.setQueryData<Issue>(issueKeys.detail(wsId, issue.id), (old) =>
+    old === undefined ? issue : undefined,
+  );
+}
+
 export function issueDetailOptions(wsId: string, id: string) {
   return queryOptions({
     queryKey: issueKeys.detail(wsId, id),
     // Bind every attempt to the key's workspace rather than the ambient one.
-    queryFn: () => api.getIssue(id, wsId ? { workspace: { workspaceId: wsId } } : undefined),
+    queryFn: async ({ client }) => {
+      const issue = await api.getIssue(id, wsId ? { workspace: { workspaceId: wsId } } : undefined);
+      cacheIssueLabels(client, wsId, issue);
+      return issue;
+    },
   });
 }
 
@@ -522,9 +624,12 @@ export function issueIdentifierOptions(wsId: string, identifier: string) {
     queryKey: issueKeys.identifier(wsId, identifier),
     // Keep this small, cacheable lookup alive when the last mention unmounts.
     // A remount can then share its request instead of aborting and restarting it.
-    queryFn: async () => {
+    queryFn: async ({ client }) => {
       try {
-        return await api.getIssue(identifier);
+        const issue = await api.getIssue(identifier);
+        // The chip reads the issue by its UUID. Save it that second request.
+        seedIssueDetail(client, wsId, issue);
+        return issue;
       } catch (err) {
         // Unknown identifier / wrong workspace prefix → render as plain text.
         // Any other failure (401/5xx) must keep propagating so the query
@@ -553,15 +658,18 @@ export function childIssueProgressOptions(wsId: string) {
   });
 }
 
-/** Both sides of an issue's duplicate relation: its original and its duplicates. */
+/**
+ * Both sides of an issue's duplicate relation: its original and its duplicates.
+ *
+ * Remounts reuse the cache. Realtime events refresh it when a mark moves
+ * (onIssueDuplicateMarkChanged) or a listed issue is renamed, changes status or
+ * is deleted (relation-refresh.ts); reconnects and workspace switches
+ * invalidate it with every other issue query.
+ */
 export function issueDuplicatesOptions(wsId: string, id: string) {
   return queryOptions({
     queryKey: issueKeys.duplicates(wsId, id),
     queryFn: () => api.listIssueDuplicates(id),
-    // Same reason as childIssuesOptions: a mark written while this workspace
-    // is not the active realtime subscription would otherwise leave the
-    // Infinity-stale snapshot wrong when the issue is opened again.
-    refetchOnMount: "always",
   });
 }
 
@@ -569,28 +677,10 @@ export function childIssuesOptions(wsId: string, id: string) {
   return queryOptions({
     queryKey: issueKeys.children(wsId, id),
     queryFn: () => api.listChildIssues(id).then((r) => r.issues),
-    // Child creation can happen while this workspace is not the active
-    // realtime subscription (for example, an agent creates it while a
-    // desktop tab is showing another workspace). The global Infinity
-    // staleTime would otherwise reuse an incomplete children snapshot when
-    // the parent is opened again, with no later event guaranteed to heal it.
-    // Force a refetch on the first active observer, and fall back to `true`
-    // (refetch only when invalidated/errored) when a secondary surface such as
-    // the Inbox header `⋯` menu mounts alongside a live observer — avoiding a
-    // redundant refetch and `isFetching` flash on fresh data while still
-    // recovering after a failed refresh or outdated mark (MUL-11438).
-    refetchOnMount: (query) => {
-      const activeObservers = query.observers.filter((observer) => {
-        const enabled = observer.options.enabled;
-        return typeof enabled === "function"
-          ? enabled(query) !== false
-          : enabled !== false;
-      }).length;
-      return activeObservers <= 1 ? "always" : true;
-    },
-    // Pinned rather than inherited: readers take `isStale` to mean a realtime
-    // event marked the list outdated (see outdated-child-lists.ts), which
-    // holds only while nothing goes stale by age.
+    // Pinned rather than inherited: opening an issue refetches this list only
+    // once an event, a reconnect or a workspace switch invalidated it, and
+    // readers take `isStale` to mean the same (see outdated-child-lists.ts).
+    // Both hold only while nothing goes stale by age.
     staleTime: Infinity,
   });
 }
@@ -697,9 +787,15 @@ export function issueTimelineOptions(issueId: string) {
  * through the identifier-keyed entry (`useCanonicalIssue`).
  */
 export async function fetchIssueByRef(qc: QueryClient, wsId: string, ref: string): Promise<Issue> {
-  const issue = await qc.fetchQuery(issueDetailOptions(wsId, ref));
+  const issue = await qc.fetchQuery({
+    ...issueDetailOptions(wsId, ref),
+    // Realtime events patch only the UUID entry. An identifier entry that
+    // outlived it may be outdated and must not be copied back under the UUID.
+    staleTime: ({ state }) =>
+      state.data && !qc.getQueryData(issueKeys.detail(wsId, state.data.id)) ? 0 : Infinity,
+  });
   if (issue.id !== ref) {
-    qc.setQueryData<Issue>(issueKeys.detail(wsId, issue.id), (old) => old ?? issue);
+    seedIssueDetail(qc, wsId, issue);
   }
   return issue;
 }

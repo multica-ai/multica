@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
   ChevronDown,
@@ -181,7 +181,10 @@ export function ChatThinkingStream({
 
   const userToggledRef = useRef(getSavedWorkLogOpen(sessionId, foldKey) !== undefined);
   const prevActiveWithStepsRef = useRef(isActivePhase && hasSteps);
-  useEffect(() => {
+  // The answer pushes the text above it up while the finished steps fold away
+  // below. Both have to land in one paint, or that text moves up and back down.
+  const [foldedByAnswer, setFoldedByAnswer] = useState(false);
+  useLayoutEffect(() => {
     const nowActiveWithSteps = isActivePhase && hasSteps;
     const wasActiveWithSteps = prevActiveWithStepsRef.current;
     prevActiveWithStepsRef.current = nowActiveWithSteps;
@@ -194,12 +197,14 @@ export function ChatThinkingStream({
     if (nowActiveWithSteps && !wasActiveWithSteps) {
       setOpen(true);
     } else if (!isActivePhase && wasActiveWithSteps) {
+      setFoldedByAnswer(true);
       setOpen(false);
     }
   }, [defaultExpanded, hasSteps, isActivePhase]);
 
   const handleOpenChange = (next: boolean) => {
     userToggledRef.current = true;
+    setFoldedByAnswer(false);
     setOpen(next);
     saveWorkLogOpen(sessionId, foldKey, next);
   };
@@ -391,7 +396,7 @@ export function ChatThinkingStream({
           </CollapsibleTrigger>
         </TruncatedTooltip>
 
-        <CollapsibleContent>
+        <CollapsibleContent className={cn(foldedByAnswer && !open && "hidden")}>
           <ol
             data-slot="thinking-steps"
             aria-live={isActivePhase ? "polite" : undefined}
@@ -834,7 +839,7 @@ function ThinkingStepRow({
               </div>
             )}
 
-            <CollapsibleContent>
+            <CollapsibleContent className="duration-260 data-ending-style:duration-200">
               <StepInspectSurface entry={entry} selectedCallSeq={selectedCallSeq} />
             </CollapsibleContent>
           </Collapsible>

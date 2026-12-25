@@ -64,7 +64,7 @@ interface IssueDraftStore {
   isolatedDraftBackup?: IssueCreateDraft;
   /** In-memory only. Snapshot of the draft a successful "Create another"
    *  create reset into the next issue of the batch. Compared by value so an
-   *  untouched continuation (which only inherits the submitted status and
+   *  untouched continuation (which only inherits the submitted status, project and
    *  assignee) is not treated as recoverable user edits, while any field the
    *  user actually changed is. */
   batchContinuationBaseline?: IssueCreateDraft;
@@ -257,14 +257,10 @@ function draftValuesEqual(a: unknown, b: unknown): boolean {
   return true;
 }
 
-function hasInheritedStatus(
-  draft: IssueCreateDraft,
-  batchContinuationBaseline?: IssueCreateDraft,
-): boolean {
-  return (
-    batchContinuationBaseline !== undefined &&
-    draftValuesEqual(draft, batchContinuationBaseline)
-  );
+function outsideBatch(draft: IssueCreateDraft, baseline?: IssueCreateDraft): IssueCreateDraft {
+  return baseline && draftValuesEqual(draft, baseline)
+    ? { ...draft, status: "todo", projectId: undefined }
+    : draft;
 }
 
 function hasRecoverableIntent(
@@ -293,9 +289,7 @@ export const useIssueDraftStore = create<IssueDraftStore>()(
           const baseline = s.batchContinuationBaseline;
           if (!baseline) return s;
           return {
-            draft: hasInheritedStatus(s.draft, baseline)
-              ? { ...s.draft, status: "todo" }
-              : s.draft,
+            draft: outsideBatch(s.draft, baseline),
             batchContinuationBaseline: undefined,
           };
         }),
@@ -341,17 +335,11 @@ export const useIssueDraftStore = create<IssueDraftStore>()(
     {
       name: "multica_issue_draft",
       storage: createJSONStorage(() => createWorkspaceAwareStorage(defaultStorage)),
-      partialize: (state) => {
-        const draft = state.isolatedDraftBackup ?? state.draft;
-        const inheritedStatus =
-          state.isolatedDraftBackup === undefined &&
-          hasInheritedStatus(state.draft, state.batchContinuationBaseline);
-        return {
-          draft: inheritedStatus ? { ...draft, status: "todo" as const } : draft,
-          lastAssigneeType: state.lastAssigneeType,
-          lastAssigneeId: state.lastAssigneeId,
-        };
-      },
+      partialize: (state) => ({
+        draft: state.isolatedDraftBackup ?? outsideBatch(state.draft, state.batchContinuationBaseline),
+        lastAssigneeType: state.lastAssigneeType,
+        lastAssigneeId: state.lastAssigneeId,
+      }),
       merge: (persistedState, currentState) => {
         const persisted = (persistedState ?? {}) as Partial<IssueDraftStore> & {
           draft?: unknown;

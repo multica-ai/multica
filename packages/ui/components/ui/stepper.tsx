@@ -294,7 +294,7 @@ function StepperTrigger({
     "data-loading": isLoading,
     className: cn(
       "inline-flex cursor-pointer items-center outline-none focus-visible:z-10 focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-60",
-      "gap-2.5 rounded-full",
+      "gap-2 rounded-full",
       className
     ),
     onClick: () => setActiveStep(step),

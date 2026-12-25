@@ -13,7 +13,6 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
-	"net/netip"
 	"strconv"
 	"strings"
 	"time"
@@ -465,10 +464,11 @@ func (h *Handler) HandleAutopilotWebhook(w http.ResponseWriter, r *http.Request)
 	// its final available_at and no worker can claim it early. Only requests
 	// that steps 8-10 would admit consume the trigger's budget (MUL-4502:
 	// valid deliveries queue, they are not refused while the queue has room).
+	inactiveReason := webhookInactiveReason(trigRow.Enabled, autopilot.Status)
 	scope := evaluateWebhookTriggerScope(trigRow.EventFilters, envelope)
 	var slot WebhookDispatchSlot
 	if sigStatus != sigStatusInvalid && sigStatus != sigStatusMissing &&
-		trigRow.Enabled && autopilot.Status == "active" && scope.Allowed {
+		inactiveReason == "" && scope.Allowed {
 		slot = h.webhookDispatchSlot(r.Context(), trigRow.ID, true)
 		if slot.Full {
 			writeWebhookQueueFull(w, slot.RetryAfter, h.Metrics)
@@ -558,21 +558,9 @@ func (h *Handler) HandleAutopilotWebhook(w http.ResponseWriter, r *http.Request)
 	//     200 so the sender's webhook-retry machinery doesn't keep hammering
 	//     us; the "ignored" status + delivery row makes the no-op visible if
 	//     the operator inspects the delivery log.
-	if !trigRow.Enabled {
-		respBody := map[string]any{"status": "ignored", "delivery_id": uuidToString(delivery.ID), "reason": "trigger_disabled"}
-		h.finaliseDeliveryTerminal(r, delivery.ID, deliveryStatusIgnored, http.StatusOK, respBody, "trigger_disabled")
-		writeJSON(w, http.StatusOK, respBody)
-		return
-	}
-	if autopilot.Status == "archived" {
-		respBody := map[string]any{"status": "ignored", "delivery_id": uuidToString(delivery.ID), "reason": "autopilot_archived"}
-		h.finaliseDeliveryTerminal(r, delivery.ID, deliveryStatusIgnored, http.StatusOK, respBody, "autopilot_archived")
-		writeJSON(w, http.StatusOK, respBody)
-		return
-	}
-	if autopilot.Status != "active" {
-		respBody := map[string]any{"status": "ignored", "delivery_id": uuidToString(delivery.ID), "reason": "autopilot_paused"}
-		h.finaliseDeliveryTerminal(r, delivery.ID, deliveryStatusIgnored, http.StatusOK, respBody, "autopilot_paused")
+	if inactiveReason != "" {
+		respBody := map[string]any{"status": "ignored", "delivery_id": uuidToString(delivery.ID), "reason": inactiveReason}
+		h.finaliseDeliveryTerminal(r, delivery.ID, deliveryStatusIgnored, http.StatusOK, respBody, inactiveReason)
 		writeJSON(w, http.StatusOK, respBody)
 		return
 	}
@@ -660,6 +648,21 @@ func (h *Handler) HandleAutopilotWebhook(w http.ResponseWriter, r *http.Request)
 		h.WebhookDeliveryWorker.Notify()
 	}
 	writeJSON(w, http.StatusOK, respBody)
+}
+
+// webhookInactiveReason says why a trigger or its autopilot accepts no webhook
+// work, or "" when it does. Ingress applies it to new requests and the worker
+// to queued deliveries, so both stop on the same states.
+func webhookInactiveReason(triggerEnabled bool, autopilotStatus string) string {
+	switch {
+	case !triggerEnabled:
+		return "trigger_disabled"
+	case autopilotStatus == "archived":
+		return "autopilot_archived"
+	case autopilotStatus != "active":
+		return "autopilot_paused"
+	}
+	return ""
 }
 
 // ── Event filter helpers ────────────────────────────────────────────────────
@@ -1237,112 +1240,11 @@ func webhookDispatchAt(delay time.Duration) pgtype.Timestamptz {
 	return pgtype.Timestamptz{Time: time.Now().Add(delay), Valid: true}
 }
 
-// clientIPForRateLimit returns the IP used as a rate-limit bucket key.
-//
-// Default behaviour: use the host portion of r.RemoteAddr. Forwarded
-// headers (X-Forwarded-For, X-Real-IP) are IGNORED unless the operator
-// has explicitly opted in via MULTICA_TRUSTED_PROXIES — and even then
-// only when r.RemoteAddr is itself inside one of the listed CIDRs.
-//
-// When X-Forwarded-For is honored, entries are walked right-to-left
-// across all header lines and the rightmost valid non-trusted IP wins
-// (matching middleware.extractIP). A malformed entry ends the walk and
-// RemoteAddr is used; X-Real-IP is consulted only when no non-empty
-// X-Forwarded-For value is present.
+// clientIPForRateLimit returns the IP used as a rate-limit bucket key: the
+// caller's exact address. Forwarding headers count only when the connection
+// came from a MULTICA_TRUSTED_PROXIES address, and X-Forwarded-For is read
+// from the right so a client-written leading entry cannot choose the key
+// (see middleware.ResolveClientIP).
 func (h *Handler) clientIPForRateLimit(r *http.Request) string {
-	remoteIP := remoteAddrHost(r.RemoteAddr)
-	if len(h.cfg.TrustedProxies) == 0 {
-		return remoteIP
-	}
-	remoteAddr, ok := parseNetIPAddr(remoteIP)
-	if !ok || !addrInPrefixes(remoteAddr, h.cfg.TrustedProxies) {
-		// Source isn't a trusted proxy — headers can't be believed.
-		return remoteIP
-	}
-	if xffValues := r.Header.Values("X-Forwarded-For"); len(xffValues) > 0 {
-		if ip, ok := extractRightmostUntrustedXFF(xffValues, h.cfg.TrustedProxies); ok {
-			return ip
-		}
-		for _, v := range xffValues {
-			if strings.TrimSpace(v) != "" {
-				return remoteIP
-			}
-		}
-	}
-	if xri := strings.TrimSpace(r.Header.Get("X-Real-IP")); xri != "" {
-		if addr, ok := parseHeaderIP(xri); ok {
-			return addr.String()
-		}
-	}
-	return remoteIP
-}
-
-func extractRightmostUntrustedXFF(headerValues []string, trusted []netip.Prefix) (string, bool) {
-	for hIdx := len(headerValues) - 1; hIdx >= 0; hIdx-- {
-		parts := strings.Split(headerValues[hIdx], ",")
-		for i := len(parts) - 1; i >= 0; i-- {
-			raw := strings.TrimSpace(parts[i])
-			if raw == "" {
-				continue
-			}
-			addr, ok := parseHeaderIP(raw)
-			if !ok {
-				// Stop at the first malformed entry rather than walking
-				// further left into potentially attacker-controlled values.
-				return "", false
-			}
-			if !addrInPrefixes(addr, trusted) {
-				return addr.String(), true
-			}
-		}
-	}
-	return "", false
-}
-
-// parseHeaderIP parses a forwarded-header value as a bare IP address.
-// Zoned addresses are rejected before Unmap, because Unmap drops the
-// zone from IPv4-mapped IPv6 addresses.
-func parseHeaderIP(s string) (netip.Addr, bool) {
-	addr, err := netip.ParseAddr(s)
-	if err != nil || addr.Zone() != "" {
-		return netip.Addr{}, false
-	}
-	return addr.Unmap(), true
-}
-
-func remoteAddrHost(remote string) string {
-	if remote == "" {
-		return ""
-	}
-	if strings.HasPrefix(remote, "[") {
-		if end := strings.IndexByte(remote, ']'); end > 0 {
-			return remote[1:end]
-		}
-	}
-	if i := strings.LastIndexByte(remote, ':'); i >= 0 && !strings.Contains(remote, "]") {
-		if strings.Count(remote, ":") == 1 {
-			return remote[:i]
-		}
-	}
-	return remote
-}
-
-func parseNetIPAddr(s string) (netip.Addr, bool) {
-	if s == "" {
-		return netip.Addr{}, false
-	}
-	addr, err := netip.ParseAddr(s)
-	if err != nil {
-		return netip.Addr{}, false
-	}
-	return addr.Unmap(), true
-}
-
-func addrInPrefixes(addr netip.Addr, prefixes []netip.Prefix) bool {
-	for _, p := range prefixes {
-		if p.Contains(addr) {
-			return true
-		}
-	}
-	return false
+	return middleware.ClientIP(r, h.cfg.TrustedProxies)
 }

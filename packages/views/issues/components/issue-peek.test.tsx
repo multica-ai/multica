@@ -274,24 +274,12 @@ describe("IssuePeekHost", () => {
     await waitForClosed();
   });
 
-  it("links to the full issue page", () => {
+  it("leaves opening the full issue page to IssueDetail's peek header without rendering a duplicate trailing link", () => {
     renderHost();
     openCard("i-3");
-    expect(screen.getByRole("link", { name: "Open full page" })).toHaveAttribute(
-      "href",
-      "/acme/issues/i-3",
-    );
-  });
-
-  // The address the issue page settles on, so opening it navigates once.
-  it("links to the full page by identifier once the issue is loaded", () => {
-    qc.setQueryData(issueKeys.detail("ws-1", "i-3"), { id: "i-3", identifier: "MUL-3" } as Issue);
-    renderHost();
-    openCard("i-3");
-    expect(screen.getByRole("link", { name: "Open full page" })).toHaveAttribute(
-      "href",
-      "/acme/issues/MUL-3",
-    );
+    expect(screen.getByTestId("detail")).toHaveAttribute("data-variant", "peek");
+    expect(screen.queryByRole("link", { name: "Open full page" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Close preview" })).toBeInTheDocument();
   });
 
   it("stays open when the view changes, stepping in the new view's order", () => {
@@ -331,11 +319,16 @@ describe("IssuePeekHost", () => {
     }
   });
 
-  it("keeps a way to close the panel when the issue fails to render", async () => {
+  it("keeps a way to close and open the full issue page when the issue fails to render", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
+    qc.setQueryData(issueKeys.detail("ws-1", "boom"), { id: "boom", identifier: "MUL-3" } as Issue);
     renderHost([["i-1", "boom"]]);
     openCard("boom");
     expect(panel()).toHaveTextContent("Could not render this issue");
+    expect(screen.getByRole("link", { name: "MUL-3: Open full page" })).toHaveAttribute(
+      "href",
+      "/acme/issues/MUL-3",
+    );
     fireEvent.click(screen.getByRole("button", { name: "Close preview" }));
     await waitForClosed();
     vi.mocked(console.error).mockRestore();
@@ -464,12 +457,12 @@ describe("IssuePeekHost docked", () => {
     useIssueOpeningStore.setState({ dockedPeekWidth: DOCKED_PEEK_WIDTH.default });
   });
 
-  function renderDocked() {
+  function renderDocked(columns: IssuePeekColumns = [["i-1", "i-2", "i-3"]], scopeLabel = "In this chat") {
     return renderWithI18n(
       <QueryClientProvider client={qc}>
         <NavigationProvider value={navigation}>
-          <IssuePeekHost layout="dock" scopeLabel="In this chat">
-            <FakeBoard columns={[["i-1", "i-2", "i-3"]]} />
+          <IssuePeekHost scopeLabel={scopeLabel}>
+            <FakeBoard columns={columns} />
           </IssuePeekHost>
         </NavigationProvider>
       </QueryClientProvider>,
@@ -502,7 +495,7 @@ describe("IssuePeekHost docked", () => {
     expect(panel()!.className).toContain("w-(--issue-peek-dock-render-width)");
   });
 
-  it("floats instead in a host too narrow for two columns", () => {
+  it("falls back to a flush overlay drawer with click-outside dismiss in a host too narrow for two columns", async () => {
     const measured = vi
       .spyOn(HTMLElement.prototype, "getBoundingClientRect")
       .mockImplementation(function (this: HTMLElement) {
@@ -512,10 +505,118 @@ describe("IssuePeekHost docked", () => {
     try {
       renderDocked();
       openCard("i-2");
-      expect(content().getAttribute("data-peek-layout") ?? content().parentElement?.getAttribute("data-peek-layout")).toBe("float");
+      expect(content().getAttribute("data-peek-layout") ?? content().parentElement?.getAttribute("data-peek-layout")).toBe("drawer");
       expect(panel()!.className).not.toContain("dock-render-width");
+      expect(panel()!.className).toContain("inset-y-0");
+      expect(panel()!.className).not.toContain("rounded-xl");
+      expect(panel()!.className).not.toContain("above-chat-launcher");
+
+      const backdrop = screen.getByTestId("issue-peek-backdrop");
+      fireEvent.click(backdrop);
+      await waitForClosed();
     } finally {
       measured.mockRestore();
+    }
+  });
+
+  it("hides the step buttons and counter when there is only one issue in context", () => {
+    renderDocked([["i-1"]], "In this issue");
+    openCard("i-1");
+    expect(panel()).not.toBeNull();
+    expect(screen.queryByRole("button", { name: "Previous issue" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Next issue" })).toBeNull();
+    expect(panel()).not.toHaveTextContent("1 / 1");
+    expect(panel()).not.toHaveAttribute("data-issue-peek-nav");
+  });
+
+  it("marks data-issue-peek-nav when multiple issues are published for stepping", () => {
+    renderDocked([["i-1", "i-2"]], "In this issue");
+    openCard("i-1");
+    expect(panel()).toHaveAttribute("data-issue-peek-nav");
+    expect(screen.getByRole("button", { name: "Previous issue" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Next issue" })).toBeEnabled();
+    expect(panel()).toHaveTextContent("In this issue1 / 2");
+  });
+
+  it("highlights only the first matching mention when stepping via keyboard or arrows with highlightStepMention enabled", () => {
+    function MentionHost() {
+      const peek = useIssuePeekActions();
+      useEffect(() => {
+        peek?.publishColumns([["i-1", "i-2"]]);
+      }, [peek]);
+      return (
+        <div>
+          <IssuePeekAnchorScope scope="description">
+            <IssueMentionCard issueId="i-1" fallbackLabel="MUL-1" anchorKey="0" />
+            <IssueMentionCard issueId="i-2" fallbackLabel="MUL-2" anchorKey="20" />
+          </IssuePeekAnchorScope>
+          <IssuePeekAnchorScope scope="comment-1">
+            <IssueMentionCard issueId="i-2" fallbackLabel="MUL-2" anchorKey="5" />
+          </IssuePeekAnchorScope>
+        </div>
+      );
+    }
+
+    renderWithI18n(
+      <QueryClientProvider client={qc}>
+        <NavigationProvider value={navigation}>
+          <IssuePeekHost scopeLabel="In this issue" highlightStepMention>
+            <MentionHost />
+          </IssuePeekHost>
+        </NavigationProvider>
+      </QueryClientProvider>,
+    );
+
+    const links = screen.getAllByRole("link");
+    const firstM1 = links[0]!;
+    const firstM2 = links[1]!;
+    const duplicateM2 = links[2]!;
+
+    // Shift+Click first mention -> highlights firstM1.
+    fireEvent.click(firstM1, { shiftKey: true });
+    expect(firstM1).toHaveAttribute("data-peeked");
+    expect(firstM2).not.toHaveAttribute("data-peeked");
+    expect(duplicateM2).not.toHaveAttribute("data-peeked");
+
+    // Step with keyboard J -> highlights ONLY the first mention of i-2, not the duplicate.
+    fireEvent.keyDown(document.body, { key: "j" });
+    expect(screen.getByTestId("detail")).toHaveTextContent("i-2");
+    expect(firstM1).not.toHaveAttribute("data-peeked");
+    expect(firstM2).toHaveAttribute("data-peeked");
+    expect(duplicateM2).not.toHaveAttribute("data-peeked");
+
+    // Step back with header Previous button -> highlights firstM1 again.
+    fireEvent.click(screen.getByRole("button", { name: "Previous issue" }));
+    expect(screen.getByTestId("detail")).toHaveTextContent("i-1");
+    expect(firstM1).toHaveAttribute("data-peeked");
+    expect(firstM2).not.toHaveAttribute("data-peeked");
+    expect(duplicateM2).not.toHaveAttribute("data-peeked");
+
+    // Step forward with header Next button -> highlights ONLY firstM2 again.
+    fireEvent.click(screen.getByRole("button", { name: "Next issue" }));
+    expect(screen.getByTestId("detail")).toHaveTextContent("i-2");
+    expect(firstM1).not.toHaveAttribute("data-peeked");
+    expect(firstM2).toHaveAttribute("data-peeked");
+    expect(duplicateM2).not.toHaveAttribute("data-peeked");
+  });
+
+  it("uses flush overlay drawer below the 768px compact breakpoint even when the host is >= 740px wide", () => {
+    const originalWidth = window.innerWidth;
+    Object.defineProperty(window, "innerWidth", { value: 760, configurable: true, writable: true });
+    const measured = vi
+      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockImplementation(function (this: HTMLElement) {
+        const width = this.hasAttribute("data-peek-layout") ? 760 : 0;
+        return { width, height: 0, top: 0, left: 0, right: width, bottom: 0, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
+      });
+    try {
+      renderDocked();
+      openCard("i-2");
+      expect(content().getAttribute("data-peek-layout") ?? content().parentElement?.getAttribute("data-peek-layout")).toBe("drawer");
+      expect(screen.getByTestId("issue-peek-backdrop")).toBeInTheDocument();
+    } finally {
+      measured.mockRestore();
+      Object.defineProperty(window, "innerWidth", { value: originalWidth, configurable: true, writable: true });
     }
   });
 
@@ -592,7 +693,7 @@ describe("IssuePeekHost docked", () => {
     renderWithI18n(
       <QueryClientProvider client={qc}>
         <NavigationProvider value={navigation}>
-          <IssuePeekHost layout="dock" scopeLabel="In this chat">
+          <IssuePeekHost scopeLabel="In this chat">
             <ChatFeed />
           </IssuePeekHost>
         </NavigationProvider>

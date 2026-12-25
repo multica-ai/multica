@@ -584,7 +584,7 @@ function MinimapTick({
           // the scrollbar. The 100ms ease-out doubles as smoothing between
           // pointer samples and as the settle on leave. Reply ticks are half
           // the length of thread ticks and share their colors.
-          "h-0.5 origin-right rounded-full transition-[scale,background-color] duration-100 ease-out",
+          "h-0.5 origin-right rounded-full transition-[scale,background-color] duration-100 ease-ui-out motion-reduce:transition-none",
           isReply ? "w-1.5" : "w-3",
           inViewport ? "bg-foreground/70" : "bg-muted-foreground/30",
           !isHighlighted && "group-hover/tick:bg-foreground",
@@ -931,7 +931,7 @@ function ThreadOutlineList({
                 <ChevronRight
                   aria-hidden="true"
                   className={cn(
-                    "size-3.5 transition-transform duration-150 ease-out motion-reduce:transition-none",
+                    "size-3.5 transition-transform duration-150 ease-ui-out motion-reduce:transition-none",
                     !folded && "rotate-90",
                   )}
                 />

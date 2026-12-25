@@ -21,10 +21,19 @@ export interface IndexTarget {
   workspaceId: string;
   /** Sent with every request the tab makes on the worker's behalf. */
   workspaceSlug: string;
+  /** The workspace's current issue prefix; search results are named with it. */
+  issuePrefix?: string;
 }
 
 export function indexTargetKey(target: Pick<IndexTarget, "userId" | "workspaceId">): string {
   return `${target.userId}:${target.workspaceId}`;
+}
+
+/** What the worker cannot see for itself about a tab. */
+export interface PageState {
+  visible: boolean;
+  /** The tab's realtime connection is up, so changes arrive as events. */
+  live: boolean;
 }
 
 export type FetchOp = "manifest" | "snapshot" | "changes";
@@ -34,7 +43,9 @@ export type TabMessage =
   | { type: "detach" }
   /** The tab is going away (pagehide); forget its port. */
   | { type: "close" }
-  | { type: "poke" }
+  | { type: "page-state"; state: PageState }
+  /** Something changed; `now` syncs at once, even while no tab is visible. */
+  | { type: "poke"; now?: boolean }
   | { type: "ping" }
   | { type: "search"; id: number; kind: SearchKind; params: IssueSearchParams }
   | { type: "get-issue"; id: number; issueId: string }

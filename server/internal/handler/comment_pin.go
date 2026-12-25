@@ -124,6 +124,9 @@ func (h *Handler) pinnedCommentResponses(r *http.Request, issue db.Issue) ([]Com
 		cid := uuidToString(c.ID)
 		resp[i] = commentToResponse(c, reactions[cid], attachments[cid])
 	}
+	if len(rows) > 0 {
+		h.decorateCommentReplyActions(r, uuidToString(rows[0].WorkspaceID), resp)
+	}
 	return resp, nil
 }
 
@@ -131,5 +134,7 @@ func (h *Handler) commentResponseWithExtras(r *http.Request, c db.Comment) Comme
 	cid := uuidToString(c.ID)
 	reactions := h.groupReactions(r, []pgtype.UUID{c.ID})
 	attachments := h.groupAttachments(r, []pgtype.UUID{c.ID})
-	return commentToResponse(c, reactions[cid], attachments[cid])
+	resp := commentToResponse(c, reactions[cid], attachments[cid])
+	h.decorateCommentReplyAction(r, uuidToString(c.WorkspaceID), &resp)
+	return resp
 }

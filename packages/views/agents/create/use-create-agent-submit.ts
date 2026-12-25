@@ -10,7 +10,7 @@ import { useModalStore } from "@multica/core/modals";
 import { useProjectDraftStore } from "@multica/core/projects";
 import { refreshFeaturesOnLockedError } from "@multica/core/billing";
 import { useWorkspacePaths } from "@multica/core/paths";
-import type { Agent } from "@multica/core/types";
+import type { AgentDetail } from "@multica/core/types";
 import {
   cacheAgentResponse,
   workspaceKeys,
@@ -58,9 +58,9 @@ export function useCreateAgentSubmit(options: {
   squadId: string | null;
   /** Creation-source attribution for the `agent_created` analytics event. */
   template?: string;
-  duplicateSource?: Agent | null;
+  duplicateSource?: AgentDetail | null;
   /** Runs after the agent is committed, before navigation. */
-  onCreated?: (agent: Agent) => Promise<void> | void;
+  onCreated?: (agent: AgentDetail) => Promise<void> | void;
 }) {
   const { t } = useT("agents");
   const wsId = useWorkspaceId();

@@ -199,7 +199,7 @@ export type WorkspaceSubscriptionInterval = "month" | "year";
  * a workspace has without an active subscription. `entitlement.plan` stays an
  * open string because Cloud may report plans this client does not know.
  */
-export type WorkspaceSubscriptionPaidPlan = "pro" | "business";
+export type WorkspaceSubscriptionPaidPlan = "pro" | "business" | "scale";
 
 export type WorkspaceEntitlementLimit =
   | { mode: "limited"; limit: number }
@@ -235,11 +235,15 @@ export interface WorkspaceSubscriptionEntitlements {
  * call, so it stays readable while Stripe is degraded.
  */
 export interface WorkspaceSubscriptionSummary {
-  /** Storage at checkout (including pending seats) or on a paid plan switch. */
+  /**
+   * Storage at checkout (including pending seats) or on a paid plan switch.
+   * `trialBytes` is the trial's own allowance, whatever the member count.
+   */
   storageUpgrade?: {
     seats: number;
     proBytes: number;
     businessBytes: number;
+    scaleBytes?: number | null;
     trialBytes: number | null;
   } | null;
   entitlement: WorkspaceSubscriptionEntitlements;
@@ -262,13 +266,19 @@ export interface WorkspaceSubscriptionSummary {
     /** Ask Cloud to settle a plan change that is still confirming. */
     checkPlanChange: boolean;
     /**
+     * Keep the current plan instead of the scheduled one. False on a cloud
+     * that predates scheduled plan changes.
+     */
+    cancelScheduledPlanChange: boolean;
+    /**
      * Buy autopilot run add-on packs for the current month. False on a cloud
      * that predates add-ons.
      */
     purchaseAutopilotRuns: boolean;
     /**
      * Start the Business trial of a workspace created before automatic trials
-     * launched: once, never after paying. False on a cloud that predates it.
+     * launched: once per workspace, once per person, never after paying. It is
+     * answered for the caller. False on a cloud that predates it.
      */
     startTrial: boolean;
   };
@@ -279,15 +289,44 @@ export interface WorkspaceSubscriptionSummary {
    */
   autopilotAddon: WorkspaceAutopilotAddonSummary | null;
   /**
+   * The monthly autopilot run limit the workspace would have right after
+   * starting its trial. Null when it cannot start one, and on a cloud that
+   * predates the field.
+   */
+  autopilotTrialRuns?: number | null;
+  /**
+   * When the autopilot usage being counted now began: the month's start, or the
+   * workspace's first payment in the month it first pays, which restarts the
+   * count. Null on a cloud that predates the field.
+   */
+  autopilotPeriodStart?: string | null;
+  /**
    * A plan change that still holds the subscription. While present, seat
    * purchases and other plan changes are unavailable.
    */
   planChange: WorkspacePlanChangeHold | null;
   /**
+   * The lower plan the subscription renews on. The current plan stays in effect
+   * until then. Null when it renews on the current plan, and on a cloud that
+   * predates scheduled plan changes.
+   */
+  scheduledPlanChange: WorkspaceScheduledPlanChange | null;
+  /**
    * The workspace's no-card trial. Null when it never had one, while a paid
    * subscription is in effect, and on a cloud that predates trials.
    */
   trial: WorkspaceTrial | null;
+}
+
+export interface WorkspaceScheduledPlanChange {
+  targetPlan: string;
+  /** End of the paid period, when the target plan starts. */
+  effectiveAt: string;
+  /**
+   * Seats the renewal would bill with the members and pending invitations as
+   * they are now. Null when Cloud does not say.
+   */
+  seats: number | null;
 }
 
 /**
@@ -354,6 +393,11 @@ export interface WorkspaceSubscriptionPrices {
   pro: WorkspaceSubscriptionPlanPrices;
   business: WorkspaceSubscriptionPlanPrices;
   /**
+   * Flat-rate unlimited-seat Business tier. Null when Cloud has not configured
+   * Scale Stripe Prices yet or on an older Cloud.
+   */
+  scale?: WorkspaceSubscriptionPlanPrices | null;
+  /**
    * The one-time autopilot add-on pack. Null when Cloud does not sell one, or
    * on a cloud that predates add-ons.
    */
@@ -388,9 +432,20 @@ export type WorkspacePlanLimitPlan = "free" | WorkspaceSubscriptionPaidPlan;
 export interface WorkspacePlanLimit {
   /** Calendar days the dashboard can read on this plan; null when unknown. */
   dashboardHistoryDays: number | null;
+  /** Fixed workspace-wide monthly autopilot runs (populated for flat-rate plans). */
+  autopilotRuns?: number | null;
+  /** Fixed workspace-wide monthly app calls (populated for flat-rate plans). */
+  appToolCalls?: number | null;
+  /** Fixed workspace-wide storage in bytes (populated for flat-rate plans). */
+  storageBytes?: number | null;
 }
 
-export type WorkspacePlanLimits = Record<WorkspacePlanLimitPlan, WorkspacePlanLimit>;
+export interface WorkspacePlanLimits {
+  free: WorkspacePlanLimit;
+  pro: WorkspacePlanLimit;
+  business: WorkspacePlanLimit;
+  scale?: WorkspacePlanLimit;
+}
 
 /** Autopilot runs bought this month, valid until the month ends. */
 export interface WorkspaceAutopilotAddonSummary {
@@ -518,7 +573,8 @@ export interface WorkspacePlanChangePreview {
   currency: string;
   /**
    * Proration in minor currency units. Positive for an upgrade, charged now;
-   * negative for a downgrade, credited against the next invoice.
+   * negative when the difference is credited against the next invoice; zero
+   * when the change waits for `effectiveAt`.
    */
   prorationAmount: number;
   /** Next full recurring invoice on the target plan, in minor units. */
@@ -526,6 +582,12 @@ export interface WorkspacePlanChangePreview {
   /** True when the proration is invoiced immediately (upgrades). */
   invoiceNow: boolean;
   quotedAt: string;
+  /**
+   * When the change takes effect: the end of the paid period for a downgrade.
+   * Null when it applies on confirmation, always so on a cloud that predates
+   * scheduled plan changes.
+   */
+  effectiveAt: string | null;
   /**
    * The monthly autopilot run limit right after the change, including this
    * month's add-ons. Null on a cloud that predates add-ons.
@@ -540,6 +602,8 @@ export interface ChangeWorkspacePlanRequest {
   acceptedProrationAmount: number;
   currency: string;
   idempotencyKey: string;
+  /** The quote's `effectiveAt`, unchanged. */
+  effectiveAt: string | null;
 }
 
 export interface ChangeWorkspacePlanResponse {
@@ -550,6 +614,8 @@ export interface ChangeWorkspacePlanResponse {
   currency: string;
   prorationAmount: number;
   invoiceNow: boolean;
+  /** Set when the change was only scheduled; `plan` starts then. */
+  effectiveAt: string | null;
 }
 
 export interface WorkspaceSubscriptionSeatReconcileResult {

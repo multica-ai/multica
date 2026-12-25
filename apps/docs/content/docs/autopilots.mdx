@@ -160,7 +160,7 @@ When debugging a sender, check Multica's responses against this table:
 
 Business-level ignores — pausing, archiving, and event filtering — return 200 rather than 4xx, so senders don't retry endlessly. On Multica Cloud, a delivery received after the workspace has used its monthly autopilot runs also returns 200 `ignored`, with `reason_code` `quota_exceeded`, and creates no run.
 
-Each webhook trigger runs at most 60 deliveries per minute, in bursts of up to 60. Deliveries above that rate are still accepted and wait in the trigger's queue, so their runs start later. Once the queue holds 5 minutes of deliveries, new requests to that trigger return 429 without being queued. Senders that don't retry automatically, such as GitHub, need those deliveries resent.
+Each webhook trigger runs at most 60 deliveries per minute, in bursts of up to 60. Deliveries above that rate are still accepted and wait in the trigger's queue, so their runs start later. If the autopilot is paused or archived, or the trigger is disabled, when a queued delivery comes due, that delivery is recorded as ignored and never runs. Once the queue holds 5 minutes of deliveries, new requests to that trigger return 429 without being queued. Senders that don't retry automatically, such as GitHub, need those deliveries resent.
 
 Event and action inference order:
 

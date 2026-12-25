@@ -18,6 +18,7 @@ export const CHECKS = [
   { name: "Check UI radius tokens", command: process.execPath, args: ["scripts/check-ui-radius-tokens.mjs"] },
   { name: "Check tests declare the files they read outside their package", command: process.execPath, args: ["scripts/check-test-cache-inputs.mjs"] },
   { name: "Check UI reduced-motion utilities", command: process.execPath, args: ["scripts/check-ui-reduced-motion.mjs"] },
+  { name: "Check UI motion tokens", command: process.execPath, args: ["scripts/check-ui-motion-tokens.mjs"] },
   { name: "Check UI visual tokens", command: process.execPath, args: ["scripts/check-ui-visual-tokens.mjs"] },
   { name: "Check shared dependencies use the pnpm catalog", command: process.execPath, args: ["scripts/check-dependency-catalog.mjs"] },
 ];

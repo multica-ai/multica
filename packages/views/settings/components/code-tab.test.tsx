@@ -49,7 +49,20 @@ vi.mock("@tanstack/react-query", () => ({
   queryOptions: <T,>(opts: T) => opts,
 }));
 vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "workspace-1" }));
-vi.mock("@multica/core/paths", () => ({ useCurrentWorkspace: () => workspaceRef.current }));
+vi.mock("@multica/core/paths", () => ({
+  useCurrentWorkspace: () => workspaceRef.current,
+  useWorkspacePaths: () => ({ apps: () => "/acme/apps" }),
+}));
+vi.mock("../../common/use-composio-available", () => ({
+  useComposioAvailable: () => false,
+}));
+vi.mock("../../navigation", () => ({
+  AppLink: ({ href, children, className }: { href: string; children: ReactNode; className?: string }) => (
+    <a href={href} className={className}>
+      {children}
+    </a>
+  ),
+}));
 vi.mock("@multica/core/permissions", () => ({
   useCurrentMember: () => ({
     role: roleRef.current,

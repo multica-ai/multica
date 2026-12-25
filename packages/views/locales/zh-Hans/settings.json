@@ -172,13 +172,14 @@
       "empty": "没有匹配的时区"
     },
     "sticky_comment_bar": {
-      "title": "固定底部评论栏"
+      "title": "固定底部评论栏",
+      "short_hint": "评论输入框吸附底部"
     },
     "running_agent_reply": {
       "title": "回复正在运行的智能体时",
       "steer": "插话到当前运行",
       "after_run": "本轮结束后开始",
-      "hint": "只决定默认选项，每条消息发送前仍可单独修改。"
+      "hint": "单条消息发送前仍可切换。"
     },
     "comment_images": {
       "title": "评论中的图片",
@@ -188,10 +189,14 @@
     },
     "auto_fold_comments": {
       "title": "自动折叠长评论",
-      "hint": "折叠较早的超长评论以保持时间线紧凑；最新、置顶和链接直达的评论保持展开。"
+      "hint": "折叠较早的超长评论以保持时间线紧凑；最新、置顶和链接直达的评论保持展开。",
+      "short_hint": "保持长讨论时间线紧凑"
     },
-    "comments_title": "评论与聊天",
-    "region_title": "语言与地区",
+    "comments_title": "评论与讨论",
+    "layout_title": "布局",
+    "classic_layout": "使用旧版布局",
+    "classic_layout_description": "仅影响当前设备，项目仍使用新版。旧版布局将在未来移除。",
+    "region_title": "语言与时间",
     "issue_fields_title": "创建任务时显示的字段",
     "issue_fields": {
       "field": "字段",
@@ -201,8 +206,13 @@
     },
     "auto_fold_agent_handoffs": {
       "title": "默认折叠小队内部过程评论",
-      "hint": "默认折叠任务评论区中智能体之间的中间交接评论；讨论首条、提及成员、决策提问、运行中或失败记录以及最终结论保持展开。"
-    }
+      "hint": "默认折叠任务评论区中智能体之间的中间交接评论；讨论首条、提及成员、决策提问、运行中或失败记录以及最终结论保持展开。",
+      "short_hint": "隐藏智能体中间过程"
+    },
+    "chat_agents_title": "对话与智能体",
+    "issues_section_title": "任务",
+    "reset_fields": "恢复默认",
+    "issue_fields_short_hint": "其余收纳在 ⋯ 菜单"
   },
   "appearance": {
     "reset": "恢复默认",
@@ -291,7 +301,7 @@
     },
     "own": {
       "title": "制作自己的主题",
-      "description": "在对话或任务里让任意智能体帮你做一个，从 .zip 或文件夹导入主题，或从当前主题的副本开始。"
+      "description": "让智能体生成、导入 .zip/文件夹，或复制当前主题修改。"
     },
     "tools": {
       "duplicate": "复制\"{{name}}\"为新主题",
@@ -369,7 +379,7 @@
     },
     "content_width": {
       "title": "页面宽度",
-      "description": "任务、文档、对话与对象详情页的内容宽度；窄分屏下自动收紧留白。",
+      "description": "详情页的阅读宽度；窄分屏下自动收紧。",
       "standard": "标准",
       "wide": "宽屏",
       "full": "铺满",
@@ -377,14 +387,14 @@
     },
     "density": {
       "title": "信息密度",
-      "description": "列表、搜索结果和侧边栏的行高，以及看板与详情页的间距。",
+      "description": "列表、看板与详情页的行高和间距。",
       "compact": "紧凑",
       "default": "标准",
       "comfortable": "宽松"
     },
     "reduce_motion": {
       "title": "减少动态效果",
-      "description": "关闭动画和过渡效果。未开启此选项时，仍遵循系统设置。"
+      "description": "关闭界面动画；关闭此项时遵循系统设置。"
     },
     "high_contrast": {
       "title": "提高对比度",
@@ -393,7 +403,7 @@
   },
   "shortcuts": {
     "title": "快捷键",
-    "description": "点击快捷键后按下新组合键；仅保存在本设备。",
+    "description": "点击快捷键后按下新组合键。",
     "search_placeholder": "搜索操作...",
     "reset_all": "恢复默认设置",
     "reset_confirm": {
@@ -658,7 +668,7 @@
       "title": "打开任务",
       "click": "点击卡片或行时打开",
       "page": "详情页",
-      "peek": "悬浮预览",
+      "peek": "侧边栏预览",
       "hint": "按住 Shift 点击会打开另一种。"
     },
     "description": "选择新建任务工具栏中常驻显示的字段。隐藏的字段仍可从 ⋯ 菜单使用，有值时会自动显示。",
@@ -721,19 +731,21 @@
       "properties": "属性",
       "quick_actions": "快捷操作",
       "plugins": "插件",
-      "mcp": "MCP 服务器",
+      "mcp": "共享 MCP 工具",
       "billing": "账单与套餐",
-      "code": "代码",
+      "code": "代码托管",
       "channels": "消息渠道",
-      "workflows": "工作流",
+      "workflows": "工作流与状态",
       "voice_input": "语音输入",
-      "multica_mcp": "Multica MCP"
+      "multica_mcp": "Multica MCP",
+      "access": "开发者接入",
+      "taxonomy": "标签与属性"
     },
     "groups": {
       "personal": "个人",
       "workspace": "工作区",
-      "issues": "任务与工作流",
-      "connections": "连接与扩展",
+      "issues": "任务定制",
+      "connections": "集成",
       "device": "本设备"
     },
     "navigate": "前往设置页面",
@@ -920,7 +932,7 @@
     },
     "usage_count": "已使用 {{count}} 次",
     "loading": "正在加载标签...",
-    "empty": "暂无 {{scope}} 标签",
+    "empty": "暂无标签",
     "no_results": "没有匹配的标签",
     "save_failed": "无法保存标签",
     "actions": {
@@ -955,7 +967,7 @@
     "click_avatar_hint": "点击上传头像",
     "name_label": "姓名",
     "profile_description_label": "关于你",
-    "profile_description_hint": "每次运行都会提供给为你工作的智能体。",
+    "profile_description_hint": "自动附带给与你协作的智能体。",
     "profile_description_placeholder": "例如：后端工程师（Go + Postgres）。喜欢简洁的 PR，改动同时附上测试。",
     "profile_description_too_long": "个人简介过长（最多 {{max}} 个字符，当前 {{count}}）。",
     "save": "更新资料",
@@ -964,7 +976,7 @@
     "toast_profile_failed": "更新资料失败",
     "delete": {
       "title": "删除账号",
-      "description": "永久删除你的账号和个人数据。",
+      "description": "永久删除账号与个人数据，无法恢复。",
       "button": "删除账号",
       "toast_deleted": "账号已删除",
       "dialog": {
@@ -1015,9 +1027,107 @@
         "deleting": "正在删除..."
       }
     },
+    "two_factor": {
+      "title": "两步验证",
+      "authenticator_label": "身份验证器应用",
+      "off_description": "每次登录时，额外要求输入身份验证器应用中的验证码。",
+      "on": "已开启",
+      "on_since": "已于 {{date}} 开启",
+      "turn_on": "开启",
+      "recovery_label": "恢复码",
+      "recovery_remaining": "剩余 {{count}} 个",
+      "recovery_low": "恢复码即将用完，请重新生成一组。",
+      "regenerate": "重新生成",
+      "toast_disabled": "两步验证已关闭",
+      "copy_failed": "复制失败，请选中内容手动复制。",
+      "passkey_label": "通行密钥",
+      "passkeys_label": "通行密钥",
+      "passkey_description": "使用指纹、面容或屏幕锁登录。",
+      "passkey_browser_only": "要添加通行密钥，请在支持通行密钥的浏览器中打开设置。",
+      "add_passkey": "添加通行密钥",
+      "passkey_added_on": "添加于 {{date}}",
+      "passkey_last_used": "上次使用于 {{date}}",
+      "passkey_never_used": "尚未使用",
+      "rename": "重命名",
+      "actions_for": "{{name}} 的操作",
+      "remove": "移除",
+      "set_up": "设置",
+      "not_set_up": "未设置",
+      "authenticator_unavailable": "已设置，但此服务器无法校验它的验证码。",
+      "toast_totp_added": "已添加身份验证器应用",
+      "toast_totp_removed": "已移除身份验证器应用",
+      "toast_passkey_removed": "已移除通行密钥",
+      "failed": "出了点问题，请重试。",
+      "setup": {
+        "title": "开启两步验证",
+        "email_sending": "正在向 {{email}} 发送验证码...",
+        "email_description": "已发送验证码至 {{email}}，输入后继续。",
+        "email_code_label": "验证码",
+        "resend_code": "重新发送",
+        "resend_in": "{{seconds}} 秒后可重新发送",
+        "send_failed": "无法发送验证码。",
+        "email_code_invalid": "验证码错误或已过期。",
+        "scan_description": "用身份验证器应用扫描二维码，然后输入应用中显示的 6 位验证码。",
+        "secret_label": "无法扫描？在应用中手动输入此密钥。",
+        "copy_secret": "复制密钥",
+        "expired": "设置已超时，请重新开始。",
+        "already_enabled": "两步验证已经开启。",
+        "failed": "无法开启两步验证，请重试。",
+        "cancel": "取消",
+        "continue": "继续",
+        "submit": "开启",
+        "submitting": "开启中...",
+        "add_title": "设置身份验证器应用",
+        "already_added": "已设置过身份验证器应用。"
+      },
+      "passkey": {
+        "add_title": "添加通行密钥",
+        "prompt": "按照浏览器的提示创建通行密钥。",
+        "saving": "正在保存通行密钥...",
+        "dismissed": "通行密钥尚未创建。准备好后请重试。",
+        "create_failed": "无法在此设备上创建通行密钥。",
+        "try_again": "重试",
+        "exists": "账号中已有此通行密钥。",
+        "limit": "通行密钥数量已达上限。移除一个后才能再添加。",
+        "unavailable": "此服务器不支持通行密钥。",
+        "not_found": "账号中已没有该通行密钥。",
+        "failed": "无法添加通行密钥，请重试。",
+        "added_title": "通行密钥已添加",
+        "added_description": "为它起个名字，方便区分多个通行密钥。",
+        "name_label": "通行密钥名称",
+        "done": "完成",
+        "close": "关闭",
+        "rename_title": "重命名通行密钥",
+        "rename_save": "保存",
+        "rename_failed": "无法重命名通行密钥，请重试。"
+      },
+      "codes": {
+        "title": "保存恢复码",
+        "description": "无法使用通行密钥或身份验证器应用时，每个恢复码可用于登录一次。恢复码不会再次显示。",
+        "copy": "复制",
+        "download": "下载",
+        "saved": "我已保存这些恢复码"
+      },
+      "confirm": {
+        "regenerate_title": "重新生成恢复码",
+        "regenerate_description": "现有恢复码将失效。",
+        "disable_title": "关闭两步验证",
+        "disable_description": "登录时将不再要求第二步验证。",
+        "not_enabled": "两步验证已不再开启。",
+        "cancel": "取消",
+        "regenerate_submit": "重新生成",
+        "disable_submit": "关闭",
+        "remove_totp_title": "移除身份验证器应用",
+        "remove_totp_description": "身份验证器应用中的验证码将无法再用于登录。",
+        "remove_passkey_title": "移除通行密钥",
+        "remove_passkey_description": "{{name}} 将无法再用于登录。",
+        "last_method": "这是唯一的验证方式。如需停用，请关闭两步验证。",
+        "passkey_description": "使用通行密钥确认后继续。"
+      }
+    },
     "git_identity": {
       "section_title": "Git 身份",
-      "section_description": "当智能体代你提交代码和创建 PR 时，用于将你标注为协作者并关联 GitHub 账号。",
+      "section_description": "用于智能体代你提交代码和 PR 时的作者归属。",
       "github_label": "GitHub",
       "status_connected": "已关联",
       "status_not_connected": "未关联",
@@ -1031,7 +1141,7 @@
       "customize": "自定义",
       "done_customizing": "完成",
       "manual_label": "手动配置提交署名",
-      "manual_hint": "使用 GitLab、自建 Git 或暂不授权 GitHub 时，可手动填写提交名与邮箱。",
+      "manual_hint": "未连接 GitHub 或使用其他 Git 平台时手动填写。",
       "manual_action": "填写",
       "git_name_label": "Git 提交名",
       "git_name_hint": "写入 Co-authored-by 的显示名称。",
@@ -1046,11 +1156,12 @@
       "toast_disconnect_failed": "断开 GitHub 身份失败",
       "toast_not_configured": "当前部署未配置 GitHub 集成",
       "toast_save_failed": "保存 Git 身份失败"
-    }
+    },
+    "email_label": "邮箱"
   },
   "notifications": {
     "title": "收件箱",
-    "description": "决定哪些动态会进入\"工作\"侧边栏的收件箱。关闭后不再产生这类通知，重新打开也找不回关闭期间的通知。",
+    "description": "选择哪些动态会进入收件箱。",
     "categories": {
       "direct": "与你直接相关",
       "issues": "你订阅的任务",
@@ -1059,7 +1170,7 @@
     },
     "others_issues": {
       "label": "别人的任务",
-      "description": "分配给他人或他人智能体、你仅因创建、评论或被 @ 而订阅的任务。关键更新包括 @你、你参与讨论的新回复，以及（开启状态变更时）审核中、已阻塞、已完成等需要人工关注的状态。",
+      "description": "@你、参与讨论的新回复，以及审核中、已阻塞、已完成等关键状态",
       "key_updates": "仅关键更新",
       "all": "全部动态"
     },
@@ -1095,7 +1206,7 @@
         "labels": "改标签"
       },
       "archived_label": "已归档的通知",
-      "archived_description": "可以在这里找回并取消归档",
+      "archived_description": "可以在这里找回并取消归档。",
       "archived_action": "查看已归档"
     },
     "toast_failed": "更新通知设置失败",
@@ -1211,7 +1322,7 @@
     "context_placeholder": "供工作区中的智能体参考的背景信息和上下文",
     "slug_label": "工作区标识（Slug）",
     "issue_prefix_label": "任务前缀",
-    "issue_prefix_hint": "用于任务编号，例如 {{example}}。",
+    "issue_prefix_hint": "如 {{example}}",
     "save": "保存",
     "saving": "保存中...",
     "toast_save_failed": "保存工作区设置失败",
@@ -1226,15 +1337,15 @@
     "leave_confirm_description": "确认离开 {{name}}？再次加入需要重新被邀请。",
     "toast_leave_failed": "离开工作区失败",
     "delete_title": "删除工作区",
-    "delete_description": "永久删除该工作区及其所有数据。",
+    "delete_description": "永久删除此工作区及其所有数据，无法恢复。",
     "delete_button": "删除工作区",
     "deleting": "删除中...",
     "toast_delete_failed": "删除工作区失败",
     "toast_delete_subscription_active": "请先在账单与套餐中取消该工作区的订阅，再删除工作区",
     "confirm_cancel": "取消",
     "confirm_action": "离开工作区",
-    "context_hint": "每次运行都会提供给这个工作区里的智能体。",
-    "slug_hint": "用于所有工作区链接，创建后不能修改。",
+    "context_hint": "自动附带给工作区内的所有智能体。",
+    "slug_hint": "用于工作区链接与 CLI 参数。",
     "copy_slug": "复制标识",
     "copy_failed": "复制失败",
     "change_prefix": "修改前缀...",
@@ -1268,7 +1379,7 @@
     "disconnect_confirm_description": "要从此工作区断开 {{login}} 吗？此账号的更新将停止，已有 PR 记录与关联会保留，其他连接不受影响。",
     "disconnect_confirm_cancel": "取消",
     "disconnect_confirm_action": "断开",
-    "not_configured": "当前部署没有配置 GitHub 集成。运维需要设置",
+    "not_configured": "当前部署尚未配置 GitHub 集成。",
     "not_configured_and": "和",
     "contact_admin_to_connect": "当前工作区尚未连接 GitHub。请让管理员或所有者完成 GitHub App 的配置。",
     "connected_by": "由 {{name}} 连接",
@@ -1283,7 +1394,7 @@
     "feature_co_author_description_suffix": "。",
     "feature_auto_link_label": "任务 ↔ PR 自动关联",
     "toast_failed": "更新 GitHub 设置失败",
-    "feature_auto_link_description": "当 PR 的分支名、标题中出现任务编号（如 {{example}}），或正文里写了\"Closes {{example}}\"时，自动关联对应任务。",
+    "feature_auto_link_description": "PR 分支名或标题含任务编号，或正文含 \"Closes {{example}}\" 时自动关联。",
     "status_paused": "已暂停",
     "pause": "暂停 GitHub 功能",
     "resume": "恢复 GitHub 功能",
@@ -1298,7 +1409,7 @@
       "verification_failed": "无法验证你对 GitHub 安装的管理权限。请重新连接；若仍失败，请联系 Multica 运维人员检查 GitHub App 配置。",
       "persist_failed": "无法保存 GitHub 连接。请从设置 → 代码重试；若仍失败，请联系 Multica 运维人员。"
     },
-    "feature_co_author_bot_description": "托管 Bot 模式下，此开关仅作用于非托管仓库（未连接 GitHub App 或自托管 Git）；已连接 GitHub 仓库独立使用成员在设置 → 个人资料中配置的触发者身份。",
+    "feature_co_author_bot_description": "托管 Bot 模式下，仅作用于非托管仓库。",
     "permissions_update_needed": "待更新权限",
     "permissions_update_action": "前往授权",
     "permissions_missing_workflows": "暂缺 CI 工作流修改权限，授权后可直接更新 CI 配置",
@@ -1593,6 +1704,7 @@
       "unpin": "取消固定标签页",
       "close": "关闭标签页",
       "close_others": "关闭其他标签页",
+      "open_tab": "在新标签页打开",
       "open_window": "在新窗口打开",
       "new": "新建标签页",
       "pinned_name": "{{title}}（已固定）",
@@ -1604,7 +1716,7 @@
       "title": "更新",
       "current_version": "当前版本",
       "automatic_updates_title": "后台自动更新",
-      "automatic_updates_description": "开启后，桌面端会在启动后和每小时检查更新，并在后台下载可用版本。",
+      "automatic_updates_description": "定期在后台检查并下载更新。",
       "automatic_updates_save_failed": "保存自动更新设置失败",
       "check_section_title": "检查更新",
       "check_section_description": "下载完成后会提示重启。",
@@ -1635,7 +1747,7 @@
       "external_description_before": "此设备的守护进程在应用之外运行（例如 WSL2 中），因此应用无法启动或停止它。请在相应环境中运行",
       "external_description_after": "。",
       "codex_hooks": "继承 Codex 用户级 Hooks",
-      "codex_hooks_description": "此守护进程上的所有 Codex 任务都可能触发已授权的本地命令，包括其他成员发起的任务。脚本必须在本机可用。",
+      "codex_hooks_description": "允许本机 Codex 任务执行已授权的本地脚本（含他人发起的任务）。",
       "codex_hooks_pending": "已保存，待守护进程空闲后重启生效。",
       "codex_hooks_override": "由环境变量管理",
       "codex_hooks_external": "请在守护进程所在机器上配置并重启。",
@@ -1645,12 +1757,10 @@
       "auto_stop_title": "退出应用时自动停止",
       "auto_stop_description": "关闭桌面端时停止守护进程。",
       "show_tray_task_count_title": "在菜单栏显示活跃任务数",
-      "show_tray_task_count_description": "开启后，当本机有活跃任务执行时，在菜单栏图标旁显示实时数量。",
       "cli_status": "CLI 状态",
-      "cli_checking": "检查中...",
-      "cli_installed": "multica CLI 已安装，并可通过 PATH 调用。",
       "cli_missing": "未找到 multica CLI。安装后才能管理守护进程。",
       "installation_guide": "安装指南",
+      "advanced_title": "高级",
       "diagnostics_title": "诊断信息",
       "state": "状态",
       "uptime": "运行时长",
@@ -1703,7 +1813,8 @@
       "waiting_logs": "正在等待日志...",
       "reconnect_failed": "无法重新连接守护进程",
       "try_again_moment": "请稍后重试。",
-      "try_again": "请重试。"
+      "try_again": "请重试。",
+      "copy_diagnostics": "复制诊断信息"
     },
     "errors": {
       "not_found_title": "此页面不存在",
@@ -1716,6 +1827,8 @@
       "report_error": "报告错误",
       "issue_unavailable_title": "无法访问此任务",
       "issue_unavailable_description": "此工作区在你的账号中已不可用。",
+      "doc_unavailable_title": "无法访问此文档",
+      "doc_unavailable_description": "此工作区或文档在你的账号中不可用。",
       "something_went_wrong": "出现了问题",
       "reload": "重新加载",
       "close_window": "关闭窗口",
@@ -1937,7 +2050,7 @@
     "github_actions": "GitHub 操作",
     "agent_git_identity": {
       "section_title": "智能体 Git 身份",
-      "section_description": "控制智能体推送代码与创建 PR 时使用的身份。存量工作区升级后默认保留兼容模式，可按需一键切换。",
+      "section_description": "控制智能体推送代码和创建 PR 时的提交身份。",
       "bot_label": "托管 Bot 身份（multica[bot]）",
       "bot_badge": "推荐",
       "bot_description": "已接入仓库的日常代码、PR 与 CI 统一由 multica[bot] 执行并自动写入 Co-authored-by；本人本机上的建仓、仓库设置与外部仓操作自动回退本地 gh。",
@@ -1949,7 +2062,9 @@
       "upgrade_action": "一键切换",
       "toast_updated": "已更新智能体 Git 身份模式",
       "toast_failed": "更新智能体 Git 身份模式失败"
-    }
+    },
+    "apps_pointer_text": "需要连接 Gmail、Linear、Notion 等外部应用？请在应用连接页管理。",
+    "apps_pointer_action": "前往应用连接"
   },
   "channels": {
     "breadcrumb": "路径",
@@ -2429,7 +2544,7 @@
     "model_hint": "模型在这台电脑上运行。下载一个，或在已下载的模型之间切换。",
     "engine_unavailable": "这台电脑暂不支持本地语音转写。",
     "enabled": {
-      "title": "语音输入",
+      "title": "启用语音输入",
       "hint": "在对话、评论和回复中显示麦克风按钮，并启用语音快捷键。"
     },
     "input_title": "输入",
@@ -2524,7 +2639,7 @@
   },
   "private_projects": {
     "title": "私有项目",
-    "description": "私有项目只有项目成员能打开。作为工作区所有者，你可以看到每个私有项目里有哪些成员，并在需要介入时把自己加进去。",
+    "description": "仅项目成员可见；工作区所有者可查看成员并在需要时加入。",
     "empty": "这个工作区还没有私有项目。",
     "load_failed": "无法加载私有项目。",
     "retry": "重试",
@@ -2584,7 +2699,7 @@
     "toast_connect_failed": "生成连接配置失败",
     "toast_disconnected": "已断开连接",
     "toast_disconnect_failed": "断开连接失败",
-    "connect_description": "支持标准 MCP OAuth 2.1，复制端点后在客户端登录即可自动授权，无需管理静态密钥。",
+    "connect_description": "通过浏览器 OAuth 2.1 授权，无需静态密钥。",
     "oauth_badge": "OAuth 2.1 免密钥",
     "oauth_hint": {
       "claude": "在终端执行后运行 /mcp，浏览器将自动打开 Multica 授权确认页。",
@@ -2670,5 +2785,18 @@
     "endpoint_badge": "Streamable HTTP · OAuth 2.1 免密钥",
     "endpoint_hint": "支持任意标准 MCP 客户端（OpenCode、Claude Code、Codex、Cursor、Claude.ai、Windsurf、Cline 或自建 harness），填入此 URL 即可在浏览器完成免密钥授权。",
     "quick_setup_title": "客户端快捷配置"
+  },
+  "access": {
+    "tabs": {
+      "mcp": "外部客户端 (MCP)",
+      "tokens": "API Token"
+    }
+  },
+  "taxonomy": {
+    "tabs": {
+      "issue_labels": "任务标签",
+      "skill_labels": "Skill 标签",
+      "properties": "自定义属性"
+    }
   }
 }

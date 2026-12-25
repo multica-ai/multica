@@ -194,7 +194,8 @@
       "mode_aria": "파일 보기",
       "mode_preview": "미리보기",
       "mode_edit": "편집",
-      "mode_raw": "일반 텍스트"
+      "mode_raw": "일반 텍스트",
+      "link_unavailable": "이 스킬에는 링크된 파일이 없습니다."
     },
     "versions": {
       "list_aria": "스킬 버전",

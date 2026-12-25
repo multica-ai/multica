@@ -54,13 +54,31 @@
       "days": "{{count}} 天"
     },
     "archived_title": "已歸檔",
+    "waiting_title": "等待中",
     "snoozed_title": "已延後",
     "archived_empty": "暫無已歸檔通知",
     "unarchive_tooltip": "取消歸檔",
     "actions_aria": "通知操作",
     "load_more": "載入更多",
     "loading_more": "載入中...",
-    "retry": "重試"
+    "retry": "重試",
+    "needs_me_title": "待我處理",
+    "updates_title": "動態",
+    "working_title": "執行中",
+    "needs_me_caught_up": "目前沒有待你處理的事項",
+    "needs_me_caught_up_hint": "智能體提問、有人 @ 你或任務失敗時會出現在這裡",
+    "working_display_settings": "顯示設定",
+    "working_settings_title": "執行中檢視",
+    "working_compact_label": "精簡檢視",
+    "working_compact_hint": "單行顯示，一屏查看更多任務",
+    "working_workspace_label": "顯示整個工作區",
+    "working_workspace_hint": "包含未訂閱的團隊執行中任務",
+    "working_sidebar_label": "在側欄顯示執行中數量",
+    "working_sidebar_hint": "在左側欄收件匣旁顯示執行中數量",
+    "working_scope_all_badge": "全部",
+    "working_workspace_others": "工作區其他",
+    "working_collapse_aria": "收合分區",
+    "working_expand_aria": "展開分區"
   },
   "detail": {
     "select_prompt": "選擇一條通知檢視詳情",
@@ -73,22 +91,14 @@
     "quick_create_failed_body": "AI 代理這次沒把任務建出來，內容沒丟，可以重新提交。",
     "technical_details": "技術詳情",
     "resubmit": "重新提交",
-    "autopilot_quota_exceeded_body": "目前週期的 {{limit}} 次自動化執行額度已用完。在 {{resetAt}} 重置、升級方案或加購之前，後續自動化執行將不會啟動。",
-    "app_tool_calls_quota_exceeded_body": "本工作區本月的 {{limit}} 次應用呼叫已用完。在 {{resetAt}} 重置、升級方案或增加席位之前，AI 代理無法呼叫應用工具。",
+    "app_tool_calls_quota_exceeded_body": "本工作區的 {{limit}} 次應用呼叫已用完。在 {{resetAt}} 重置、升級方案或增加席位之前，AI 代理無法呼叫應用工具。",
     "app_tool_calls_quota_action": "管理帳單",
     "project_owner_joined_body": "{{name}} 是工作區所有者，已把自己加入這個私有專案，現在可以看到其中的任務、評論和附件。",
     "open_project": "開啟專案",
     "open_app": "開啟應用程式",
-    "autopilot_quota_upgrade": "查看選項",
     "archive": "歸檔",
     "unarchive": "取消歸檔",
-    "open_doc": "開啟文件",
-    "autopilot_quota_upgrade_action": "升級",
-    "autopilot_quota_addon_action": "加購執行次數",
-    "autopilot_quota_portal_action": "管理帳單",
-    "autopilot_quota_contact_upgrade": "請聯絡工作區所有者或管理員升級方案。",
-    "autopilot_quota_contact_addon": "請聯絡工作區所有者或管理員加購執行次數。",
-    "autopilot_quota_contact_addon_or_upgrade": "請聯絡工作區所有者或管理員加購執行次數或升級方案。"
+    "open_doc": "開啟文件"
   },
   "types": {
     "issue_assigned": "已分配",
@@ -118,6 +128,7 @@
     "app_tool_calls_quota_exceeded": "應用呼叫次數已用完",
     "app_action_requested": "等待你確認",
     "agent_question": "等你回答",
+    "question_follow_up": "待跟進",
     "app_action_reminder": "確認即將過期",
     "app_connect_requested": "請連線應用",
     "app_action_result": "應用操作結果",
@@ -139,8 +150,9 @@
     "commented": "評論了",
     "created_with_agent": "透過 AI 代理建立：{{identifier}}",
     "autopilot_quota_blocked": "執行已被阻止：額度已用完",
-    "app_tool_calls_quota_blocked": "本月 AI 代理無法再呼叫應用工具",
-    "children_done_stage": "第 {{stage}} 階段的子任務已全部結束"
+    "app_tool_calls_quota_blocked": "額度重置前 AI 代理無法再呼叫應用工具",
+    "children_done_stage": "第 {{stage}} 階段的子任務已全部結束",
+    "autopilot_quota_not_run": "{{title}}沒有執行"
   },
   "toasts": {
     "source_context_retry_started": "已使用原始上下文開始重試",
@@ -182,6 +194,7 @@
     "unarchive_failed": "取消歸檔失敗",
     "archived_load_failed": "無法載入已歸檔通知",
     "load_failed": "無法載入通知",
+    "waiting_load_failed": "無法載入等待中的任務",
     "filters_load_failed": "無法載入篩選項",
     "delete_failed": "無法刪除通知，請重試。",
     "unsubscribe_archive_failed": "取消訂閱失敗",
@@ -211,6 +224,11 @@
     "this_issue": "僅此任務",
     "subtree_other": "此任務及其 {{count}} 個子任務",
     "subtree_unknown": "此任務及其子任務"
+  },
+  "waiting": {
+    "resumes_at": "{{time}} 繼續執行",
+    "view_empty": "沒有等待中的任務",
+    "view_empty_description": "智能體要等 PR 合併、CI 結束或到指定時間再繼續時，任務會在這裡等待。"
   },
   "snooze": {
     "action": "延後",

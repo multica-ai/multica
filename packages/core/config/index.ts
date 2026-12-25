@@ -65,6 +65,10 @@ interface ConfigState {
   // servers and off when the operator turned it off: no Browse entry, no
   // store requests.
   themeStoreEnabled: boolean;
+  // Whether the server signs in with a passkey alone. Absent on older servers
+  // and off unless the operator turned two-step verification on: the sign-in
+  // page then offers no passkey button.
+  passkeySignInAvailable: boolean;
   setConfigStatus: (status: AppConfigLoadStatus) => void;
   setCdnConfig: (config: { cdnDomain: string; cdnSigned?: boolean }) => void;
   setAttachmentPublicUrl: (url?: string) => void;
@@ -82,6 +86,7 @@ interface ConfigState {
   }) => void;
   setDaemonConfigStatus: (status: DaemonConfigStatus) => void;
   setFeatureFlags: (flags?: Record<string, boolean>) => void;
+  setFeatureFlag: (key: string, enabled: boolean) => void;
   setServerVersion: (version?: string) => void;
   setLocalWorktreeSupported: (supported?: boolean) => void;
   setAgentConversationStartersSupported: (supported?: boolean) => void;
@@ -90,6 +95,7 @@ interface ConfigState {
   setIssueAutoTitleConfig: (config: { supported?: boolean; llmEnabled?: boolean }) => void;
   setCommentDeleteKeepRepliesSupported: (supported?: boolean) => void;
   setThemeStoreEnabled: (enabled?: boolean) => void;
+  setPasskeySignInAvailable: (available?: boolean) => void;
 }
 
 export const configStore = createStore<ConfigState>((set) => ({
@@ -116,6 +122,7 @@ export const configStore = createStore<ConfigState>((set) => ({
   issueAutoTitleLlmEnabled: false,
   commentDeleteKeepRepliesSupported: false,
   themeStoreEnabled: false,
+  passkeySignInAvailable: false,
   setConfigStatus: (configStatus) => set({ configStatus }),
   setCdnConfig: ({ cdnDomain, cdnSigned = false }) => set({ cdnDomain, cdnSigned }),
   setAttachmentPublicUrl: (url = "") => set({ attachmentPublicUrl: url }),
@@ -145,6 +152,12 @@ export const configStore = createStore<ConfigState>((set) => ({
   }),
   setDaemonConfigStatus: (daemonConfigStatus) => set({ daemonConfigStatus }),
   setFeatureFlags: (flags = {}) => set({ featureFlags: { ...flags } }),
+  setFeatureFlag: (key, enabled) =>
+    set((state) =>
+      state.featureFlags[key] === enabled
+        ? state
+        : { featureFlags: { ...state.featureFlags, [key]: enabled } },
+    ),
   setServerVersion: (version = "") => set({ serverVersion: version }),
   setLocalWorktreeSupported: (supported = false) =>
     set({ localWorktreeSupported: supported === true }),
@@ -162,6 +175,8 @@ export const configStore = createStore<ConfigState>((set) => ({
   setCommentDeleteKeepRepliesSupported: (supported = false) =>
     set({ commentDeleteKeepRepliesSupported: supported === true }),
   setThemeStoreEnabled: (enabled = false) => set({ themeStoreEnabled: enabled === true }),
+  setPasskeySignInAvailable: (available = false) =>
+    set({ passkeySignInAvailable: available === true }),
 }));
 
 export function useConfigStore(): ConfigState;

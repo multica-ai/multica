@@ -16,6 +16,8 @@ import (
 
 const (
 	localGHPRPollInterval = 90 * time.Second
+	// localGHPRIdleMaxTicks caps the idle backoff at 10 ticks (15 minutes).
+	localGHPRIdleMaxTicks = 10
 	localGHPRPollPerTick  = 15
 	localGHPRViewTimeout  = 8 * time.Second
 	localGHPRJSONFields   = "number,title,body,state,isDraft,url,headRefName,headRefOid,author,createdAt,updatedAt,mergedAt,closedAt,additions,deletions,changedFiles,mergeable,mergeStateStatus,statusCheckRollup"
@@ -25,6 +27,14 @@ type localPRCursor struct {
 	Owner  string
 	Repo   string
 	Number int32
+}
+
+// localPRIdleBackoff spaces out local-prs calls for a workspace whose list
+// keeps coming back empty or failing. A workspace without an entry is polled
+// every tick.
+type localPRIdleBackoff struct {
+	every int // poll every N ticks: 2, 4, 8, then localGHPRIdleMaxTicks
+	wait  int // ticks left to skip before the next poll
 }
 
 // ghSyncPRHandler serves localhost POST /repo/gh-sync-pr for the task `gh`
@@ -88,6 +98,9 @@ func (d *Daemon) ghSyncPRHandler() http.HandlerFunc {
 			http.Error(w, "failed to sync pull request", http.StatusBadGateway)
 			return
 		}
+		// The workspace now has a local PR to refresh: drop any idle backoff
+		// so the next tick polls it.
+		d.recordLocalPRPoll(activeTask.WorkspaceID, false)
 		w.WriteHeader(http.StatusNoContent)
 	}
 }
@@ -96,7 +109,8 @@ func (d *Daemon) ghSyncPRHandler() http.HandlerFunc {
 // (installation_id = 0) across hosted workspaces using the host's `gh` CLI so
 // PR sidebar cards, CI status, and merge→Done automation stay current even
 // without a GitHub App installation (#8111). Workspaces with zero local PRs
-// incur no `gh` invocations at all.
+// incur no `gh` invocations, and their local-prs calls back off from every
+// tick to every 15 minutes while the list stays empty (MUL-11804).
 func (d *Daemon) runLocalGHPRSyncLoop(ctx context.Context) {
 	ticker := time.NewTicker(localGHPRPollInterval)
 	defer ticker.Stop()
@@ -111,18 +125,49 @@ func (d *Daemon) runLocalGHPRSyncLoop(ctx context.Context) {
 }
 
 func (d *Daemon) localPRCursorFor(wsID string) localPRCursor {
-	d.localPRPollCursorMu.Lock()
-	defer d.localPRPollCursorMu.Unlock()
+	d.localPRPollMu.Lock()
+	defer d.localPRPollMu.Unlock()
 	return d.localPRPollCursor[wsID]
 }
 
 func (d *Daemon) advanceLocalPRCursor(wsID string, next localPRCursor) {
-	d.localPRPollCursorMu.Lock()
-	defer d.localPRPollCursorMu.Unlock()
+	d.localPRPollMu.Lock()
+	defer d.localPRPollMu.Unlock()
 	if d.localPRPollCursor == nil {
 		d.localPRPollCursor = make(map[string]localPRCursor)
 	}
 	d.localPRPollCursor[wsID] = next
+}
+
+// localPRPollDue reports whether this tick should call local-prs for wsID,
+// consuming one skipped tick when the workspace is backing off.
+func (d *Daemon) localPRPollDue(wsID string) bool {
+	d.localPRPollMu.Lock()
+	defer d.localPRPollMu.Unlock()
+	b, ok := d.localPRPollIdle[wsID]
+	if !ok || b.wait <= 0 {
+		return true
+	}
+	b.wait--
+	d.localPRPollIdle[wsID] = b
+	return false
+}
+
+// recordLocalPRPoll doubles the polling interval for wsID after an empty or
+// failed local-prs call (2, 4, 8, then 10 ticks: 3m, 6m, 12m, 15m) and resets
+// it to every tick once the workspace has local PRs to refresh.
+func (d *Daemon) recordLocalPRPoll(wsID string, idle bool) {
+	d.localPRPollMu.Lock()
+	defer d.localPRPollMu.Unlock()
+	if !idle {
+		delete(d.localPRPollIdle, wsID)
+		return
+	}
+	if d.localPRPollIdle == nil {
+		d.localPRPollIdle = make(map[string]localPRIdleBackoff)
+	}
+	every := min(max(d.localPRPollIdle[wsID].every*2, 2), localGHPRIdleMaxTicks)
+	d.localPRPollIdle[wsID] = localPRIdleBackoff{every: every, wait: every - 1}
 }
 
 func (d *Daemon) pollLocalGitHubPRsOnce(ctx context.Context) {
@@ -149,14 +194,16 @@ func (d *Daemon) pollLocalGitHubPRsOnce(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
-		if !d.workspaceGitHubEnabled(wsID) {
+		if !d.workspaceGitHubEnabled(wsID) || !d.localPRPollDue(wsID) {
 			continue
 		}
 		cursor := d.localPRCursorFor(wsID)
 		listCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
 		prs, err := d.client.ListDaemonLocalGitHubPRs(listCtx, wsID, cursor.Owner, cursor.Repo, cursor.Number, localGHPRPollPerTick)
 		cancel()
-		if err != nil || len(prs) == 0 {
+		idle := err != nil || len(prs) == 0
+		d.recordLocalPRPoll(wsID, idle)
+		if idle {
 			continue
 		}
 		batch := make([]SyncGitHubPRItem, 0, len(prs))

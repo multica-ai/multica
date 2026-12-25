@@ -220,7 +220,11 @@ function toUnifiedConnections(
   });
 }
 
-export function MulticaMcpTab() {
+export function MulticaMcpTab({
+  embeddedView,
+}: {
+  embeddedView?: McpSettingsView;
+} = {}) {
   const { t } = useT("settings");
   const locale = useLocale();
   const workspace = useCurrentWorkspace();
@@ -234,7 +238,8 @@ export function MulticaMcpTab() {
   const [localFocusedComment, setLocalFocusedComment] = useState<string | null>(
     urlFocusedComment,
   );
-  const activeView: McpSettingsView = navigation ? urlView : localView;
+  const activeView: McpSettingsView =
+    embeddedView ?? (navigation ? urlView : localView);
   const focusedCommentId: string | null = navigation
     ? urlFocusedComment
     : localFocusedComment;
@@ -449,13 +454,9 @@ export function MulticaMcpTab() {
     : null;
   const isMultilineOAuth = client === "json" || client === "codex" || client === "cursor";
 
-  return (
-    <SettingsTab
-      title={t(($) => $.page.tabs.multica_mcp)}
-      description={t(($) => $.multica_mcp.description)}
-      scope={workspace ? "workspace-only" : "account"}
-    >
-      {workspace ? (
+  const body = (
+    <div className="space-y-7">
+      {workspace && !embeddedView ? (
         <SettingsViewTabs
           label={t(($) => $.page.tabs.multica_mcp)}
           items={[
@@ -523,10 +524,6 @@ export function MulticaMcpTab() {
                   : t(($) => $.multica_mcp.copy_url)}
               </Button>
             </div>
-
-            <p className="text-caption leading-5 text-muted-foreground">
-              {t(($) => $.multica_mcp.endpoint_hint)}
-            </p>
           </div>
 
           <div className="space-y-3 px-4 py-4">
@@ -552,7 +549,7 @@ export function MulticaMcpTab() {
               <>
                 <pre
                   data-slot="mcp-oauth-snippet"
-                  className="overflow-x-auto whitespace-pre-wrap break-all rounded-md border border-surface-border bg-muted/50 px-3 py-2.5 font-mono text-caption leading-5 select-all"
+                  className="overflow-x-auto whitespace-pre-wrap break-all rounded-md border border-surface-border bg-muted/50 p-3 font-mono text-caption leading-5 select-all"
                 >
                   {oauthSnippet}
                 </pre>
@@ -690,7 +687,7 @@ export function MulticaMcpTab() {
                       <>
                         <pre
                           data-slot="mcp-setup-snippet"
-                          className="overflow-x-auto whitespace-pre-wrap break-all rounded-md border border-surface-border bg-background px-3 py-2.5 font-mono text-caption leading-5 select-all"
+                          className="overflow-x-auto whitespace-pre-wrap break-all rounded-md border border-surface-border bg-background p-3 font-mono text-caption leading-5 select-all"
                         >
                           {staticSnippet}
                         </pre>
@@ -857,6 +854,18 @@ export function MulticaMcpTab() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+    </div>
+  );
+
+  if (embeddedView) return body;
+
+  return (
+    <SettingsTab
+      title={t(($) => $.page.tabs.multica_mcp)}
+      description={t(($) => $.multica_mcp.description)}
+      scope={workspace ? "workspace-only" : "account"}
+    >
+      {body}
     </SettingsTab>
   );
 }

@@ -8,6 +8,7 @@
     "autopilots": "自动化",
     "agents": "智能体",
     "squads": "小队",
+    "agents_and_squads": "智能体与小队",
     "usage": "统计",
     "runtimes": "运行时",
     "skills": "Skills",
@@ -64,6 +65,61 @@
       "next": "下一条",
       "done": "知道了",
       "page": "第 {{current}} 条，共 {{total}} 条"
+    }
+  },
+  "layout_tour": {
+    "skip": "跳过",
+    "next": "下一步",
+    "go_to_project": "去项目里看",
+    "done": "知道了",
+    "progress": "第 {{current}} 步，共 {{total}} 步",
+    "chat": {
+      "title": "聊天和智能体换了位置",
+      "body": "聊天在侧栏上方。智能体和小队收进了左下角的图标。"
+    },
+    "inbox": {
+      "title": "收件箱先看\"待我处理\"",
+      "body": "提问、@ 你、运行失败和交给你的任务在这里。办完的结果在\"动态\"，正在跑的在\"运行中\"。"
+    },
+    "lead": {
+      "title": "在项目里直接和 Lead Agent 对话",
+      "body": "选一个 Agent，告诉它你想推进什么。每个人选自己的，对话只有你能看到。",
+      "body_chosen": "这是你和 {{agent}} 的对话，只有你能看到。想换一个，点它的名字。",
+      "body_on_board": "点\"{{chat}}\"，告诉你的 Lead Agent 想推进什么。每个人选自己的，对话只有你能看到。"
+    },
+    "create": {
+      "title": "从项目开始推进一件事",
+      "body": "新建项目，选一个 Lead Agent，把目标告诉它。对话和任务看板都在项目里。"
+    },
+    "board": {
+      "title": "任务看板在这里",
+      "body": "点\"{{view}}\"看整个项目，点\"{{chat}}\"回来。"
+    },
+    "classic_note": "想先用旧版布局，可以在侧栏底部的头像菜单里切回。只影响这台设备，项目仍是新版，旧版以后会移除。",
+    "card": {
+      "title": "界面换新了",
+      "close": "关闭",
+      "chat": {
+        "title": "聊天和智能体",
+        "body": "聊天在侧栏上方，智能体和小队在侧栏底部"
+      },
+      "inbox": {
+        "title": "收件箱",
+        "body": "先看\"待我处理\"，办完的结果在\"动态\""
+      },
+      "project": {
+        "title": "项目",
+        "body": "选一个 Lead Agent，直接对话推进"
+      },
+      "board": {
+        "title": "任务看板",
+        "body": "在项目顶部，和\"对话\"来回切"
+      }
+    },
+    "replay": {
+      "title": "新布局介绍",
+      "body": "聊天、智能体、收件箱和看板现在在哪里。",
+      "action": "重新看一遍"
     }
   },
   "star_prompt": {
@@ -136,7 +192,10 @@
   },
   "bottom_bar": {
     "label": "状态栏",
-    "working_other": "{{count}} 个智能体正在工作"
+    "working_other": "{{count}} 个智能体正在工作",
+    "realtime_paused": "实时更新已暂停",
+    "realtime_reconnect": "重连",
+    "realtime_paused_hint": "实时连接已断开，当前正在后台定时刷新，点击立即重连并刷新。"
   },
   "panels": {
     "work": {
@@ -208,10 +267,12 @@
       "new_agent": "新建智能体",
       "needs_attention": "需要处理",
       "stuck_other": "{{count}} 个运行正在等待离线运行时",
+      "machine_offline_other": "{{machine}} 已离线 · {{count}} 个运行在等待",
       "working_now": "正在工作",
       "show_more_agents": "再显示 {{count}} 项...",
       "show_fewer_agents": "收起",
       "running_tasks_other": "{{count}} 个运行中",
+      "running_and_waiting_tasks": "{{running}} 个运行中 · {{waiting}} 个等待续跑",
       "all_agents": "全部智能体",
       "my_agents": "我的智能体",
       "squads_and_members": "小队与成员",
@@ -240,7 +301,9 @@
     "get_more_themes": "获取更多主题...",
     "appearance_settings": "外观设置",
     "language": "语言",
-    "shortcuts": "快捷键"
+    "shortcuts": "快捷键",
+    "switch_to_classic_layout": "切回旧版布局",
+    "switch_to_new_layout": "切回新版布局"
   },
   "collection": {
     "filter": "筛选",
@@ -289,5 +352,60 @@
     "copy_table": "复制表格",
     "copied": "已复制",
     "copy_failed": "复制失败"
+  },
+  "v1": {
+    "search_placeholder": "搜索或跳转...",
+    "workbench": "工作台",
+    "automation": "自动化",
+    "all_agents": "全部智能体",
+    "all_projects": "全部项目",
+    "squad_badge": "小队",
+    "back_to_workspace": "返回工作区",
+    "settings_capabilities": "能力与基建",
+    "pin_to_sidebar": "置顶到侧栏",
+    "unpin_from_sidebar": "取消置顶",
+    "hide_from_sidebar": "从侧栏隐藏",
+    "show_in_sidebar": "在侧栏显示",
+    "customize_agents": "管理智能体展示",
+    "customize_projects": "管理项目展示",
+    "visible_count": "默认展示数量",
+    "open_profile": "查看详情",
+    "open_chat": "开始对话",
+    "no_agents": "暂无智能体",
+    "no_projects": "暂无项目",
+    "issues_all": "全部任务",
+    "issues_mine": "我的任务",
+    "issues_views": "视图",
+    "collapse_sidebar": "收起侧栏",
+    "directory_all": "全部",
+    "open_squad": "打开小队",
+    "quota_attention": "运行额度偏紧",
+    "add_to_sidebar": "加入侧栏",
+    "remove_from_sidebar": "从侧栏移出",
+    "sidebar_not_loaded": "侧栏尚未加载成功，更改未保存，请重试。",
+    "open_project": "打开项目",
+    "create_first_agent": "新建第一个智能体",
+    "create_first_project": "新建第一个项目",
+    "no_sidebar_agents": "尚未加入任何智能体",
+    "browse_agents": "浏览全部智能体 ({{count}})",
+    "no_sidebar_projects": "还没有侧栏项目",
+    "browse_projects": "浏览全部项目 ({{count}})",
+    "customize_sidebar": "自定义侧栏...",
+    "customize_sidebar_title": "自定义侧栏",
+    "reset_sidebar_layout": "恢复默认",
+    "top_entries_label": "顶部入口",
+    "always_shown": "始终显示",
+    "sidebar_sections_label": "侧栏分组",
+    "drag_to_reorder": "可拖拽排序",
+    "section_sub_pinned": "有固定项时显示",
+    "section_sub_agents": "智能体与小队",
+    "section_sub_projects": "手动维护",
+    "section_sub_issues": "视图快捷入口",
+    "customize_sync_hint": "跨端实时同步 · 隐藏项仍可用 ⌘K 直达",
+    "hide_section": "隐藏\"{{section}}\"分组",
+    "hide_entry": "从侧栏隐藏\"{{name}}\"",
+    "toggle_item_visibility": "切换\"{{name}}\"显示状态",
+    "drag_section_handle": "拖拽调整\"{{section}}\"顺序",
+    "save_failed": "保存布局更改失败"
   }
 }

@@ -12,7 +12,7 @@ import { useWorkspaceId } from "@multica/core/hooks";
 import { useRecentVisitsStore } from "@multica/core/command-bar";
 import { useWorkspacePaths, issueRouteRef } from "@multica/core/paths";
 import { useModalStore } from "@multica/core/modals";
-import { useIsGuest } from "@multica/core/permissions";
+import { useCurrentMember } from "@multica/core/permissions";
 import { hashKey, useQuery } from "@tanstack/react-query";
 import {
   workspaceWaitingSummariesOptions,
@@ -105,6 +105,7 @@ export function IssueSurfaceWithStore({ store, baseline, ...props }: Omit<IssueS
 }
 
 export function IssueSurface({
+  overrideStore,
   scope,
   modes,
   surfaceKey,
@@ -120,7 +121,7 @@ export function IssueSurface({
   contentClassName,
   compact = false,
   externalPeekHost = false,
-}: IssueSurfaceComponentProps) {
+}: IssueSurfaceComponentProps & { overrideStore?: StoreApi<IssueViewState> }) {
   const wsId = useWorkspaceId();
   // Saved views exist on workspace / my / project surfaces only.
   const viewScope: IssueViewScope | null =
@@ -171,11 +172,12 @@ export function IssueSurface({
     if (seedDefinition) {
       seedIssueSurfaceViewState(resolvedSurfaceKey, seedDefinition);
     }
+    if (overrideStore && !seedDefinition) return overrideStore;
     const viewStore = getIssueSurfaceViewStore(resolvedSurfaceKey);
     if (viewBaseline) keepFixedFilters(viewStore, viewBaseline);
     return viewStore;
     // eslint-disable-next-line react-hooks/exhaustive-deps -- seed identity follows the key
-  }, [resolvedSurfaceKey]);
+  }, [resolvedSurfaceKey, overrideStore]);
   // Seeding happens once per key, but the stored state can be replaced later:
   // a workspace switch reloads it from that workspace's preferences, which may
   // never have held the condition. Re-apply it whenever it goes missing.
@@ -277,13 +279,12 @@ function IssueSurfaceContent({
 }: Omit<IssueSurfaceComponentProps, "surfaceKey">) {
   const workspaceId = useWorkspaceId();
   // A guest (MUL-9420) cannot create issues anywhere, sub-issues included.
-  const guest = useIsGuest(workspaceId);
-  const canCreate = allowCreate && !guest;
-  // One polling owner for the whole surface; individual cards only select cache data.
-  // Realtime refreshes the summary on wakeup activity, run ends and status
-  // changes; the slow poll only catches what changes without them.
-  useQuery({ ...workspaceWakeupSummariesOptions(workspaceId), refetchInterval: 60_000 });
-  useQuery({ ...workspaceWaitingSummariesOptions(workspaceId), refetchInterval: 60_000 });
+  const { role, isLoading: roleLoading } = useCurrentMember(workspaceId);
+  const guest = role === "guest";
+  const canCreate = allowCreate && !guest && !roleLoading;
+  // One owner for the whole surface; individual cards only select cache data.
+  useQuery(workspaceWakeupSummariesOptions(workspaceId));
+  useQuery(workspaceWaitingSummariesOptions(workspaceId));
   const { t } = useT("projects");
   const paths = useWorkspacePaths();
   const controller = useIssueSurfaceController({
@@ -292,6 +293,7 @@ function IssueSurfaceContent({
     createDefaults,
     search,
   });
+  const listGrouping = useViewStore((s) => s.listGrouping ?? "status");
   const [tableLoadedIssues, setTableLoadedIssues] = useState<Issue[]>([]);
   const handleTableLoadedIssuesChange = useCallback((next: Issue[]) => {
     setTableLoadedIssues((current) =>
@@ -355,7 +357,7 @@ function IssueSurfaceContent({
           renderLoading ? (
             renderLoading(renderContext)
           ) : (
-            <IssueSurfaceSkeleton mode={controller.viewMode} />
+            <IssueSurfaceSkeleton mode={controller.viewMode} listGrouped={listGrouping !== "none"} />
           )
         ) : controller.isEmpty || shouldShowClientEmpty ? (
           // A filtered-empty surface is NOT an empty surface. Claiming "no
@@ -411,7 +413,7 @@ function IssueSurfaceContent({
                 childProgressMap={controller.childProgressMap}
                 projectMap={controller.projectMap}
                 projectId={controller.projectId}
-                onCreateIssue={canCreate ? openCreateIssue : undefined}
+                onCreateIssue={allowCreate && roleLoading ? null : canCreate ? openCreateIssue : undefined}
                 statusPagination={controller.statusPagination}
                 groupBranches={controller.groupBranches}
               />
@@ -428,7 +430,8 @@ function IssueSurfaceContent({
                 isRefreshing={controller.isRefreshing}
                 onMoveIssue={controller.moveIssue}
                 onCreateIssue={canCreate ? openCreateIssue : undefined}
-                statusPagination={controller.statusPagination!}
+                statusPagination={controller.statusPagination}
+                flatPagination={controller.flatPagination}
               />
             )}
             {controller.viewMode === "table" && (
@@ -438,7 +441,7 @@ function IssueSurfaceContent({
                 search={controller.tableSearch}
                 onSearchChange={controller.setTableSearch}
                 onLoadedIssuesChange={handleTableLoadedIssuesChange}
-                onCreateIssue={guest ? undefined : openCreateIssue}
+                onCreateIssue={guest || roleLoading ? undefined : openCreateIssue}
                 exportIssues={controller.exportTableIssues}
                 resolveExportLookups={controller.resolveTableExportLookups}
               />
@@ -587,26 +590,46 @@ function FilteredEmptyState() {
 // reason list and board are drawn box-for-box with `ListView` (40px group
 // header, issue-row-height rows) and `BoardView` (fixed-width columns, plain
 // one-line cards).
-function IssueSurfaceSkeleton({ mode }: { mode: string }) {
+function IssueSurfaceSkeleton({ mode, listGrouped = true }: { mode: string; listGrouped?: boolean }) {
   if (mode === "list") {
+    if (!listGrouped) {
+      return (
+        <div data-slot="issue-surface-skeleton" data-mode="list" className="flex-1 min-h-0 overflow-hidden px-[var(--page-padding-x,var(--space-md,1rem))] pt-2 pb-4">
+          {Array.from({ length: 8 }).map((_, i) => (
+            <div key={i} className="flex h-[var(--issue-row-height)] items-center gap-2 rounded-md px-2.5">
+              <span className="size-4 shrink-0" aria-hidden />
+              <Skeleton className="size-3.5 shrink-0 rounded-full" />
+              <span className="min-w-[8.5ch] shrink-0">
+                <Skeleton className="h-3 w-12" />
+              </span>
+              <Skeleton className="h-3.5 w-full max-w-80" />
+            </div>
+          ))}
+        </div>
+      );
+    }
     return (
-      <div data-slot="issue-surface-skeleton" data-mode="list" className="flex-1 min-h-0 overflow-hidden p-2 pt-0">
-        <div className="space-y-1">
+      <div data-slot="issue-surface-skeleton" data-mode="list" className="flex-1 min-h-0 overflow-hidden px-[var(--page-padding-x,var(--space-md,1rem))] pt-2 pb-4">
+        <div className="space-y-3">
           {[4, 3].map((rows, g) => (
             <div key={g}>
-              <div className="flex h-10 items-center gap-2 rounded-lg bg-muted px-3">
+              <div className="flex h-[var(--issue-group-header-height,2.125rem)] items-center gap-2 rounded-issue-group-header bg-issue-group-header px-2.5">
+                <span className="size-4 shrink-0" aria-hidden />
                 <Skeleton className="size-3.5 rounded-full" />
                 <Skeleton className="h-3.5 w-20" />
               </div>
-              {Array.from({ length: rows }).map((_, i) => (
-                <div key={i} className="flex h-[var(--issue-row-height)] items-center gap-2 px-4">
-                  <Skeleton className="size-4 shrink-0 rounded-full" />
-                  <span className="min-w-16 shrink-0">
-                    <Skeleton className="h-3 w-12" />
-                  </span>
-                  <Skeleton className="h-3.5 w-full max-w-80" />
-                </div>
-              ))}
+              <div className="pt-0.5">
+                {Array.from({ length: rows }).map((_, i) => (
+                  <div key={i} className="flex h-[var(--issue-row-height)] items-center gap-2 rounded-md px-2.5">
+                    <span className="size-4 shrink-0" aria-hidden />
+                    <Skeleton className="size-3.5 shrink-0 rounded-full" />
+                    <span className="min-w-[8.5ch] shrink-0">
+                      <Skeleton className="h-3 w-12" />
+                    </span>
+                    <Skeleton className="h-3.5 w-full max-w-80" />
+                  </div>
+                ))}
+              </div>
             </div>
           ))}
         </div>

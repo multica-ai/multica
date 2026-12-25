@@ -48,7 +48,7 @@ export function DesktopAccountSwitchDialog({
             })}
           </AlertDialogDescription>
         </AlertDialogHeader>
-        <div className="rounded-lg border bg-muted/50 px-3.5 py-2.5">
+        <div className="rounded-lg border bg-muted/50 p-3">
           <p className="text-caption text-muted-foreground">
             {t(($) => $.desktop.account_switch.target_label)}
           </p>

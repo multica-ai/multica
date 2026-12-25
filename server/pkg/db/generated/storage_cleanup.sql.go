@@ -46,7 +46,7 @@ UPDATE comment
 SET revision = revision + 1
 WHERE workspace_id = $1
   AND id = ANY($2::uuid[])
-RETURNING id, issue_id, author_type, author_id, content, type, created_at, updated_at, parent_id, workspace_id, resolved_at, resolved_by_type, resolved_by_id, source_task_id, quick_action_id, via_plugin_id, revision, recovery_settled_at, deleted_at, suppressed_agent_ids, pinned_at, pinned_by_type, pinned_by_id, actor_source, actor_source_label, question, question_answer, question_answered_at, question_answer_comment_id
+RETURNING id, issue_id, author_type, author_id, content, type, created_at, updated_at, parent_id, workspace_id, resolved_at, resolved_by_type, resolved_by_id, source_task_id, quick_action_id, via_plugin_id, revision, recovery_settled_at, deleted_at, suppressed_agent_ids, pinned_at, pinned_by_type, pinned_by_id, actor_source, actor_source_label, question, question_answer, question_answered_at, question_answer_comment_id, reply_actions
 `
 
 type BumpCommentRevisionsParams struct {
@@ -93,6 +93,7 @@ func (q *Queries) BumpCommentRevisions(ctx context.Context, arg BumpCommentRevis
 			&i.QuestionAnswer,
 			&i.QuestionAnsweredAt,
 			&i.QuestionAnswerCommentID,
+			&i.ReplyActions,
 		); err != nil {
 			return nil, err
 		}
@@ -218,12 +219,14 @@ func (q *Queries) CreateStorageCleanupPreview(ctx context.Context, arg CreateSto
 const deleteExpiredStorageCleanupPreviews = `-- name: DeleteExpiredStorageCleanupPreviews :exec
 WITH expired AS (
   DELETE FROM storage_cleanup_preview p
-  WHERE (p.workspace_id, p.id) IN (
-    SELECT e.workspace_id, e.id
+  WHERE p.ctid = ANY(ARRAY(
+    SELECT e.ctid
     FROM storage_cleanup_preview e
     WHERE e.created_at < $1
+    ORDER BY e.created_at
+    LIMIT 20
     FOR UPDATE SKIP LOCKED
-  )
+  ))
   RETURNING p.workspace_id, p.id
 )
 DELETE FROM storage_cleanup_preview_attachment pa
@@ -231,8 +234,13 @@ USING expired
 WHERE pa.workspace_id = expired.workspace_id AND pa.preview_id = expired.id
 `
 
-// storage_cleanup_preview only ever holds the previews of the last day, so
-// the scan for expired ones is small; their attachments go by primary key.
+// Runs on every preview, whatever the workspace, so it must not read the
+// previews that are still valid. It takes the 20 oldest expired ones from
+// idx_storage_cleanup_preview_created_at and deletes them by ctid, which is
+// stable because the subquery locks them; joining back on the primary key let
+// the planner scan the table instead. Each preview adds one row, so batches of
+// 20 clear any backlog. A preview left for a later batch cannot be run: the
+// cleanup checks its age. Attachments go by primary key.
 //
 // Previews first, then their attachments: the order workspace deletion
 // takes them in. SKIP LOCKED leaves a preview another transaction holds —

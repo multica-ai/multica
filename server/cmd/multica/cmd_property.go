@@ -843,7 +843,7 @@ func fetchActorPropertyNames(ctx context.Context, client *cli.APIClient, directo
 	return names, nil
 }
 
-const resolvePropertiesHelp = "JSON output only: replace the properties id map with the rows `issue property list` prints (property name and type, option and member names beside the stored ids). Omit for the raw map. No effect on --output table."
+const resolvePropertiesHelp = "JSON output only: replace the properties id map with the rows \"issue property list\" prints (property name and type, option and member names beside the stored ids). Omit for the raw map. No effect on --output table."
 
 // resolveIssueProperties rewrites each issue's properties bag in place into
 // the rows issue property list prints. A nil catalog is fetched on demand,

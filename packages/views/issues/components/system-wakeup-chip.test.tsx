@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
+import { ApiError } from "@multica/core/api";
 import type { SystemWakeup } from "@multica/core/types";
 import { renderWithI18n } from "../../test/i18n";
 import { SystemWakeupChips } from "./system-wakeup-chip";
@@ -106,5 +107,18 @@ describe("SystemWakeupChips", () => {
     fireEvent.change(input, { target: { value: "Ask Jiayuan first" } });
     fireEvent.submit(input.closest("form")!);
     await waitFor(() => expect(updateSystem).toHaveBeenCalledWith({ rule: "child_done", enabled: true, instruction: "Ask Jiayuan first" }));
+  });
+
+  it("says why someone who may not run the agent cannot change its instruction", async () => {
+    updateSystem.mockRejectedValue(new ApiError("wakeup permission denied: the agent cannot be run", 403, "Forbidden", { code: "wakeup_agent_not_invocable" }));
+    rules = [childDone()];
+    renderWithI18n(<SystemWakeupChips workspaceId="ws" issueId="issue" />);
+    fireEvent.click(screen.getByRole("button", { name: "Wakes Emacs when all finish" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Edit instruction" }));
+    const input = screen.getByLabelText("What to do when woken");
+    fireEvent.change(input, { target: { value: "Ask Jiayuan first" } });
+    fireEvent.submit(input.closest("form")!);
+    expect(await screen.findByRole("alert")).toHaveTextContent("You can't run this agent. Ask its owner for access.");
+    expect(input).toHaveValue("Ask Jiayuan first");
   });
 });

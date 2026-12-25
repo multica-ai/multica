@@ -495,6 +495,31 @@ describe("new attachment preview renderers (MUL-11302)", () => {
     });
   });
 
+  it.each(["utf-16le", "utf-16be", "utf-8"])(
+    "ArchivePreview decodes non-BMP JSON content from %s before parsing",
+    async (encoding) => {
+      const json = JSON.stringify({ message: "build 🎉 完成" });
+      let bytes: Uint8Array;
+      if (encoding === "utf-8") {
+        bytes = new TextEncoder().encode(json);
+      } else {
+        const text = "\ufeff" + json;
+        bytes = new Uint8Array(text.length * 2);
+        const view = new DataView(bytes.buffer);
+        // Iterate UTF-16 code units, including both halves of the emoji.
+        for (let i = 0; i < text.length; i++) {
+          view.setUint16(i * 2, text.charCodeAt(i), encoding === "utf-16le");
+        }
+      }
+      const data = toArrayBuffer(zipSync({ "report.json": bytes }));
+      render(wrapQuery(<ArchivePreview data={data} format="zip" onErrorFallback={() => <div>err</div>} />));
+      fireEvent.click(await screen.findByRole("button", { name: /report\.json/ }));
+      // The parsed tree renders the field as a list row; the source-code
+      // fallback (used when JSON parsing fails) has no rows.
+      expect(await screen.findByRole("listitem")).toHaveTextContent('message:"build 🎉 完成"');
+    },
+  );
+
   it.each([
     ["little-endian", true],
     ["big-endian", false],

@@ -35,7 +35,7 @@ func TestBacklogToTodoSquadSameIssueMatchesPreview(t *testing.T) {
 					"assignee_type": "squad",
 					"assignee_id":   squadID,
 				})
-				dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID)
+				dbfx.Cleanup(t, testutil.DeleteTasksWhere(`issue_id = $1`), issueID)
 				actorTaskID := createHandlerTestTaskForAgentOnIssue(t, actorID, issueID)
 
 				previewReq := newRequest("POST", "/api/issues/preview-trigger?workspace_id="+testWorkspaceID, map[string]any{

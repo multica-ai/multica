@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
+import { reorderVisibleIds } from "../navigation/reorder-visible-ids";
 import type { IssueView } from "../api/schemas";
 import {
   defaultSidebarViewOrder,
   migrateSidebarViewOrder,
-  reorderSidebarViewOrder,
   resolveSidebarViewItems,
 } from "./sidebar-views";
 
@@ -82,10 +82,10 @@ describe("migrateSidebarViewOrder", () => {
   });
 });
 
-describe("reorderSidebarViewOrder", () => {
+describe("reorderVisibleIds", () => {
   it("moves visible ids and keeps unresolved ones in their slots", () => {
     expect(
-      reorderSidebarViewOrder(
+      reorderVisibleIds(
         ["builtin:my_work", "view:loading", "view:a", "builtin:all_issues"],
         ["builtin:all_issues", "builtin:my_work", "view:a"],
       ),
@@ -93,6 +93,6 @@ describe("reorderSidebarViewOrder", () => {
   });
 
   it("appends visible ids the stored order did not have", () => {
-    expect(reorderSidebarViewOrder(["view:a", "view:a"], ["view:b", "view:a"])).toEqual(["view:b", "view:a"]);
+    expect(reorderVisibleIds(["view:a", "view:a"], ["view:b", "view:a"])).toEqual(["view:b", "view:a"]);
   });
 });

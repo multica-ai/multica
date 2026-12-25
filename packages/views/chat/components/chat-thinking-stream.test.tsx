@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "@multica/core/i18n/react";
 import { TooltipProvider } from "@multica/ui/components/ui/tooltip";
 import enChat from "../../locales/en/chat.json";
@@ -147,6 +147,10 @@ describe("ChatThinkingStream", () => {
     expect(detail).not.toBeNull();
     expect(detail).toHaveTextContent("maxRetries = 3");
     expect(detail).toHaveTextContent("maxRetries = 5");
+    // Tool-call disclosure runs on the 260ms narrative tier.
+    const collapsiblePanel = detail?.closest<HTMLElement>('[data-slot="collapsible-content"]');
+    expect(collapsiblePanel?.className).toContain("duration-260");
+    expect(collapsiblePanel?.className).toContain("data-ending-style:duration-200");
   });
 
   it("caps long live runs to the newest 6 steps with a Show earlier steps toggle", () => {
@@ -274,5 +278,46 @@ describe("ChatThinkingStream", () => {
     expect(codeEls).toHaveLength(3);
     expect(codeEls[1]?.textContent).not.toContain("/bin/zsh");
     expect(codeEls[2]?.textContent).toBe("python3 - <<'PY'");
+  });
+
+  it("folds finished steps without an exit animation when the answer starts, and animates a manual fold", () => {
+    resetChatViewMemory();
+    // An animation that never ends keeps an animated panel in the document.
+    const style = document.head.appendChild(document.createElement("style"));
+    style.textContent = '[data-slot="collapsible-content"] { animation-name: none; transition-duration: 200ms; }';
+    const getAnimations = vi.fn(() => [{ finished: new Promise(() => {}) }]);
+    Object.defineProperty(Element.prototype, "getAnimations", { configurable: true, value: getAnimations });
+    try {
+      const view = (isActivePhase: boolean) =>
+        wrap(
+          <ChatThinkingStream
+            foldKey="task-fold"
+            items={[
+              { seq: 1, type: "tool_use", tool: "read_file", input: { file_path: "a.ts" } },
+              { seq: 2, type: "tool_result", tool: "read_file", output: "ok" },
+            ]}
+            isStreaming
+            isActivePhase={isActivePhase}
+          />,
+        );
+      const { rerender } = render(view(true));
+      const panel = () => document.querySelector('[data-slot="thinking-steps"]')?.closest('[data-slot="collapsible-content"]');
+      expect(panel()).not.toHaveClass("hidden");
+
+      rerender(view(false));
+      const trigger = screen.getAllByRole("button").find((el) => el.hasAttribute("aria-expanded"))!;
+      expect(trigger).toHaveAttribute("aria-expanded", "false");
+      expect(panel() === undefined || panel()!.classList.contains("hidden")).toBe(true);
+
+      fireEvent.click(trigger);
+      expect(panel()).not.toHaveClass("hidden");
+      fireEvent.click(trigger);
+      expect(trigger).toHaveAttribute("aria-expanded", "false");
+      expect(panel()).toBeInTheDocument();
+      expect(panel()).not.toHaveClass("hidden");
+    } finally {
+      style.remove();
+      delete (Element.prototype as { getAnimations?: unknown }).getAnimations;
+    }
   });
 });

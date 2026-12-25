@@ -5,14 +5,12 @@ import { useState, useRef, useEffect, useLayoutEffect } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AppLink, resolveClickIntent, useNavigation } from "../navigation";
 import {
-  AlertTriangle,
   ArrowDown,
   ArrowUp,
   CalendarClock,
   CalendarDays,
   Check,
   ChevronRight,
-  CirclePause,
   FolderKanban,
   Maximize2,
   Minimize2,
@@ -23,6 +21,8 @@ import {
   X as XIcon,
 } from "@multica/ui/icons";
 import { cn } from "@multica/ui/lib/utils";
+import { useScrollFade } from "@multica/ui/hooks/use-scroll-fade";
+import { Spinner } from "@multica/ui/components/ui/spinner";
 import { toast } from "sonner";
 import type {
   Issue,
@@ -302,6 +302,11 @@ export function CreateIssuePanel({
     onDrop: (files) => files.forEach((f) => descEditorRef.current?.uploadFile(f)),
   });
 
+  const descriptionScroll = useRef<HTMLDivElement>(null);
+  const descriptionFade = useScrollFade(descriptionScroll, 24);
+  const fieldScroll = useRef<HTMLDivElement>(null);
+  const fieldFade = useScrollFade(fieldScroll, 16, "horizontal");
+
   const wsId = useWorkspaceId();
   const queryClient = useQueryClient();
   const { categoryOf: draftStatusCategory, colorOf, iconOf, isParked } = useIssueStatuses(wsId);
@@ -519,9 +524,8 @@ export function CreateIssuePanel({
     setCustomPropertyPickerId(null);
     setPropertyErrorId(null);
     setUnavailablePropertyRemoved(false);
-    setProjectId(undefined);
     setChildIssues([]);
-    // Keep status and assignee in this batch; reset other fields for next issue.
+    // Keep project, status and assignee in this batch; reset other fields for next issue.
     setDraft({
       title: "",
       description: "",
@@ -531,7 +535,7 @@ export function CreateIssuePanel({
       assigneeId,
       startDate: null,
       dueDate: null,
-      projectId: undefined,
+      projectId,
       labelIds: [],
       propertyValues: {},
       attachments: [],
@@ -689,94 +693,80 @@ export function CreateIssuePanel({
           const createdSuppressed =
             issue.run_outcome?.status === "deferred" &&
             issue.run_outcome.reason_code === "run_suppressed";
-          const createdNotStarted = createdParkedWithAgent || createdSuppressed;
           const createdStatusLabel = statusLabelOf(issue.status);
           const todoMayHandOff =
             (!!issue.project_id && !createWorkflow) ||
             (!!createWorkflow && stepHandsOff(workflowStep(createWorkflow, "todo")));
-          toast.custom(
-            (toastId) => (
-              <div className="bg-popover text-popover-foreground border rounded-lg shadow-floating p-4 w-[360px]">
-                <div className="flex items-center gap-2 mb-2">
-                  {createdNotStarted ? (
-                    <div className="flex items-center justify-center size-5 rounded-full bg-warning/15 text-warning">
-                      <CirclePause className="size-3" />
-                    </div>
-                  ) : (
-                    <div className="flex items-center justify-center size-5 rounded-full bg-success/15 text-success">
-                      <Check className="size-3" />
-                    </div>
-                  )}
-                  <span className="text-body font-medium">
-                    {createdParkedWithAgent
-                      ? t(($) => $.create_issue.toast_created_parked, { status: createdStatusLabel })
-                      : createdSuppressed
-                        ? t(($) => $.create_issue.toast_created_suppressed)
-                        : t(($) => $.create_issue.toast_created)}
-                  </span>
-                </div>
-                <div className="flex items-center gap-2 text-body text-muted-foreground ml-7">
-                  <StatusIcon
-                    status={issue.status}
-                    icon={iconOf(issue.status)}
-                    color={colorOf(issue.status)}
-                    category={issueStatusCategory(issue) ?? undefined}
-                    className="size-3.5 shrink-0"
-                  />
-                  <span className="truncate">
-                    {issue.identifier} – {issue.title}
-                  </span>
-                </div>
-                <div className="ml-7 mt-2 flex items-center gap-3">
-                  {createdParkedWithAgent && (
-                    <button
-                      type="button"
-                      className="text-body font-medium text-primary hover:underline cursor-pointer"
-                      onClick={() => {
-                        toast.dismiss(toastId);
-                        if (todoMayHandOff) {
-                          useModalStore.getState().open("issue-workflow-handoff", {
-                            issueId: issue.id,
-                            identifier: issue.identifier,
-                            status: "todo",
-                          });
-                          return;
-                        }
-                        updateIssueMutation.mutate(
-                          { id: issue.id, status: "todo" },
-                          {
-                            onError: (err) => {
-                              toast.error(
-                                err instanceof Error && err.message
-                                  ? err.message
-                                  : tIssues(($) => $.detail.update_failed),
-                              );
-                            },
-                          },
-                        );
-                      }}
-                    >
-                      {t(($) => $.create_issue.toast_move_todo_and_start)}
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    className={cn(
-                      "text-body hover:underline cursor-pointer",
-                      createdParkedWithAgent ? "text-muted-foreground" : "text-primary",
-                    )}
-                    onClick={() => {
-                      router.push(p.issueDetail(issueRouteRef(issue)));
-                      toast.dismiss(toastId);
-                    }}
-                  >
-                    {t(($) => $.create_issue.view_issue)}
-                  </button>
-                </div>
-              </div>
-            ),
-            { duration: createdNotStarted ? 7000 : 5000 },
+          const createdTitle = createdParkedWithAgent
+            ? t(($) => $.create_issue.toast_created_parked, { status: createdStatusLabel })
+            : createdSuppressed
+              ? t(($) => $.create_issue.toast_created_suppressed)
+              : t(($) => $.create_issue.toast_created);
+          const createdDescription = (
+            <span className="flex items-center gap-1.5">
+              <StatusIcon
+                status={issue.status}
+                icon={iconOf(issue.status)}
+                color={colorOf(issue.status)}
+                category={issueStatusCategory(issue) ?? undefined}
+                className="size-3.5 shrink-0"
+              />
+              <span className="truncate">
+                {issue.identifier} – {issue.title}
+              </span>
+            </span>
           );
+          const viewAction = {
+            label: t(($) => $.create_issue.view_issue),
+            onClick: () => {
+              router.push(p.issueDetail(issueRouteRef(issue)));
+            },
+          };
+
+          if (createdParkedWithAgent) {
+            toast.warning(createdTitle, {
+              description: createdDescription,
+              duration: 7000,
+              action: {
+                label: t(($) => $.create_issue.toast_move_todo_and_start),
+                onClick: () => {
+                  if (todoMayHandOff) {
+                    useModalStore.getState().open("issue-workflow-handoff", {
+                      issueId: issue.id,
+                      identifier: issue.identifier,
+                      status: "todo",
+                    });
+                    return;
+                  }
+                  updateIssueMutation.mutate(
+                    { id: issue.id, status: "todo" },
+                    {
+                      onError: (err) => {
+                        toast.error(
+                          err instanceof Error && err.message
+                            ? err.message
+                            : tIssues(($) => $.detail.update_failed),
+                        );
+                      },
+                    },
+                  );
+                },
+              },
+              cancel: viewAction,
+            });
+          } else if (createdSuppressed) {
+            toast.warning(createdTitle, {
+              description: createdDescription,
+              duration: 7000,
+              action: viewAction,
+            });
+          } else {
+            toast.success(createdTitle, {
+              description: createdDescription,
+              duration: 5000,
+              action: viewAction,
+            });
+          }
         }
         return true;
       } catch (err) {
@@ -857,36 +847,16 @@ export function CreateIssuePanel({
             { endpoint: "POST /api/workspaces/:wsId/issues (active_duplicate_issue)" },
           );
           if (dup) {
-            toast.custom(
-              (toastId) => (
-                <div className="bg-popover text-popover-foreground border rounded-lg shadow-floating p-4 w-[360px]">
-                  <div className="flex items-center gap-2 mb-2">
-                    <div className="flex items-center justify-center size-5 rounded-full bg-warning/15 text-warning">
-                      <AlertTriangle className="size-3" />
-                    </div>
-                    <span className="text-body font-medium">
-                      {t(($) => $.create_issue.toast_duplicate_title)}
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-2 text-body text-muted-foreground ml-7">
-                    <span className="truncate">
-                      {dup.issue.identifier} – {dup.issue.title}
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    className="ml-7 mt-2 text-body text-primary hover:underline cursor-pointer"
-                    onClick={() => {
-                      router.push(p.issueDetail(issueRouteRef(dup.issue)));
-                      toast.dismiss(toastId);
-                    }}
-                  >
-                    {t(($) => $.create_issue.toast_duplicate_view)}
-                  </button>
-                </div>
-              ),
-              { duration: 5000 },
-            );
+            toast.warning(t(($) => $.create_issue.toast_duplicate_title), {
+              description: `${dup.issue.identifier} – ${dup.issue.title}`,
+              duration: 5000,
+              action: {
+                label: t(($) => $.create_issue.toast_duplicate_view),
+                onClick: () => {
+                  router.push(p.issueDetail(issueRouteRef(dup.issue)));
+                },
+              },
+            });
             return false;
           }
         }
@@ -961,26 +931,26 @@ export function CreateIssuePanel({
         submitState === "missing_content" || submitState === "source_unavailable" || undefined
       }
       aria-busy={submitBusy || undefined}
-      className="justify-self-end aria-disabled:opacity-50 aria-disabled:cursor-not-allowed aria-disabled:active:translate-y-0"
+      aria-label={
+        submitState === "submitting"
+          ? t(($) => $.create_issue.submitting)
+          : submitState === "uploading" ? tEditor(($) => $.upload.in_progress) : undefined
+      }
+      className="relative justify-self-end max-sm:h-9 aria-disabled:opacity-50 aria-disabled:cursor-not-allowed aria-disabled:active:translate-y-0"
     >
-      {submitState === "submitting" ? (
-        t(($) => $.create_issue.submitting)
-      ) : submitState === "uploading" ? (
-        tEditor(($) => $.upload.in_progress)
-      ) : (
-        <>
-          {isParkedWithAgent
-            ? t(($) => $.create_issue.submit_parked)
-            : t(($) => $.create_issue.submit)}
-          {sendShortcut ? (
-            <ShortcutKeycaps
-              shortcut={sendShortcut}
-              decorative
-              className="ml-1 max-sm:hidden"
-            />
-          ) : null}
-        </>
-      )}
+      <span className={cn("inline-flex items-center gap-[var(--button-gap-sm)]", submitBusy && "invisible")}>
+        {isParkedWithAgent
+          ? t(($) => $.create_issue.submit_parked)
+          : t(($) => $.create_issue.submit)}
+        {sendShortcut ? (
+          <ShortcutKeycaps
+            shortcut={sendShortcut}
+            decorative
+            className="ml-1 max-sm:hidden"
+          />
+        ) : null}
+      </span>
+      {submitBusy && <Spinner className="absolute" aria-hidden />}
     </Button>
   );
 
@@ -989,7 +959,12 @@ export function CreateIssuePanel({
       <DialogTitle className="sr-only">{t(($) => $.create_issue.sr_dialog)}</DialogTitle>
 
       {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-y-1 px-5 pt-3 pb-2 shrink-0">
+      <div
+        data-mc="issue-form-section"
+        data-section="header"
+        data-expanded={isExpanded || !!sourceContextExpanded}
+        className="flex flex-wrap items-center justify-between gap-y-1 px-4 pt-3 pb-2 shrink-0"
+      >
         <div className="flex items-center gap-1.5 text-caption">
           <span className="text-muted-foreground">{workspaceName}</span>
           <ChevronRight className="size-3 text-faint-foreground" />
@@ -1035,7 +1010,7 @@ export function CreateIssuePanel({
                     ? t(($) => $.common.collapse_tooltip)
                     : t(($) => $.common.expand_tooltip)
                 }
-                className="rounded-sm p-1.5 opacity-70 hover:opacity-100 hover:bg-accent/60 transition-all cursor-pointer"
+                className="rounded-button p-1.5 opacity-70 hover:opacity-100 hover:bg-accent/60 transition-all cursor-pointer"
               >
                 {isExpanded ? (
                   <Minimize2 className="size-4" />
@@ -1053,7 +1028,7 @@ export function CreateIssuePanel({
                 type="button"
                 onClick={onClose}
                 aria-label={t(($) => $.common.close)}
-                className="rounded-sm p-1.5 opacity-70 hover:opacity-100 hover:bg-accent/60 transition-all cursor-pointer"
+                className="rounded-button p-1.5 opacity-70 hover:opacity-100 hover:bg-accent/60 transition-all cursor-pointer"
               >
                 <XIcon className="size-4" />
               </button>
@@ -1063,7 +1038,11 @@ export function CreateIssuePanel({
       </div>
 
       {/* Unified "Assign to" quick-switch bar: members, agents, squads, and unassigned */}
-      <div className="px-5 pt-0.5 pb-2 shrink-0">
+      <div
+        data-mc="issue-form-section"
+        data-section="assignees"
+        className="px-4 pt-1 pb-2 max-sm:pb-3 shrink-0"
+      >
         <QuickAssigneeBar
           assigneeType={assigneeType}
           assigneeId={assigneeId}
@@ -1072,7 +1051,12 @@ export function CreateIssuePanel({
       </div>
 
       {/* Optional Title (required only when server predates auto-title) */}
-      <div className="px-5 pb-1.5 shrink-0" onFocusCapture={voice.onFocusCapture}>
+      <div
+        data-mc="issue-form-section"
+        data-section="title"
+        className="px-4 pb-2 max-sm:pb-3 shrink-0 max-sm:max-h-24 max-sm:overflow-y-auto"
+        onFocusCapture={voice.onFocusCapture}
+      >
         <TitleEditor
           key={formResetKey}
           ref={titleEditorRef}
@@ -1093,9 +1077,15 @@ export function CreateIssuePanel({
       {/* Primary Description editor — focused by default when auto-title is supported */}
       <div
         {...descDropZoneProps}
-        ref={voice.rootRef}
+        data-mc="issue-form-section"
+        data-section="description"
+        ref={(node) => {
+          descriptionScroll.current = node;
+          voice.rootRef(node);
+        }}
+        style={descriptionFade}
         onFocusCapture={voice.onFocusCapture}
-        className="relative flex flex-1 min-h-0 overflow-y-auto px-5"
+        className="relative flex flex-1 min-h-0 overflow-y-auto px-4 max-sm:mb-2 max-sm:pb-3 max-sm:min-h-16"
       >
         <ContentEditor
           ref={descEditorRef}
@@ -1168,208 +1158,221 @@ export function CreateIssuePanel({
       )}
 
       {/* Unified property toolbar (Assignee lives in the top QuickAssigneeBar) */}
-      <div className="flex items-center gap-1.5 px-4 py-2 shrink-0 flex-wrap">
-        {showField.status && (
-          <StatusPicker
-            status={status}
-            projectId={projectId ?? null}
-            onUpdate={(u) => {
-              if (u.status) updateStatus(u.status);
-            }}
-            triggerRender={<PillButton />}
-            tooltip={tIssues(($) => $.detail.prop_status)}
-            align="start"
-            open={fieldPickerOpen === "status" ? true : undefined}
-            onOpenChange={(open) => setFieldPickerOpen(open ? "status" : null)}
-          />
-        )}
+      <div
+        data-mc="issue-form-section"
+        data-section="properties"
+        className="flex items-center gap-1.5 px-4 py-2 shrink-0 sm:flex-wrap max-sm:[--button-height-xs:2rem]"
+      >
+        <div
+          ref={fieldScroll}
+          style={fieldFade}
+          className="flex min-w-0 items-center gap-1.5 overflow-x-auto sm:contents max-sm:whitespace-nowrap max-sm:[&>*]:shrink-0"
+        >
+          {showField.status && (
+            <StatusPicker
+              status={status}
+              projectId={projectId ?? null}
+              onUpdate={(u) => {
+                if (u.status) updateStatus(u.status);
+              }}
+              triggerRender={<PillButton />}
+              tooltip={tIssues(($) => $.detail.prop_status)}
+              align="start"
+              open={fieldPickerOpen === "status" ? true : undefined}
+              onOpenChange={(open) => setFieldPickerOpen(open ? "status" : null)}
+            />
+          )}
 
-        {showField.project && (
-          <ProjectPicker
-            projectId={projectId ?? null}
-            onUpdate={(u) => updateProject(u.project_id ?? undefined)}
-            triggerRender={
-              <ClearablePillButton
-                onClear={projectId ? () => updateProject(undefined) : undefined}
-                clearLabel={tProjects(($) => $.picker.clear_aria)}
-              />
-            }
-            tooltip={tIssues(($) => $.detail.prop_project)}
-            align="start"
-            open={fieldPickerOpen === "project" ? true : undefined}
-            onOpenChange={(open) => setFieldPickerOpen(open ? "project" : null)}
-          />
-        )}
-
-        {showField.priority && (
-          <PriorityPicker
-            priority={priority}
-            onUpdate={(u) => {
-              if (u.priority) updatePriority(u.priority);
-            }}
-            triggerRender={<PillButton />}
-            tooltip={tIssues(($) => $.detail.prop_priority)}
-            align="start"
-            open={fieldPickerOpen === "priority" ? true : undefined}
-            onOpenChange={(open) => setFieldPickerOpen(open ? "priority" : null)}
-          />
-        )}
-
-        {showField.labels && (
-          <LabelPicker
-            selectedIds={labelIds}
-            onSelectedIdsChange={updateLabelIds}
-            triggerRender={<PillButton />}
-            tooltip={tIssues(($) => $.detail.prop_labels)}
-            align="start"
-            open={fieldPickerOpen === "labels" ? true : undefined}
-            onOpenChange={(open) => setFieldPickerOpen(open ? "labels" : null)}
-          />
-        )}
-
-        {parentIssueId && (
-          <StagePicker
-            stage={stage}
-            onUpdate={(u) => setStage(u.stage ?? null)}
-            maxStage={maxSiblingStage(parentChildren)}
-            triggerRender={<PillButton />}
-            tooltip={tIssues(($) => $.detail.prop_stage)}
-            align="start"
-          />
-        )}
-
-        {showField.start_date && (
-          <StartDatePicker
-            startDate={startDate}
-            onUpdate={(u) => updateStartDate(u.start_date ?? null)}
-            triggerRender={<PillButton />}
-            tooltip={tIssues(($) => $.detail.prop_start_date)}
-            align="start"
-            open={startDatePickerOpen}
-            onOpenChange={setStartDatePickerOpen}
-          />
-        )}
-
-        {showField.due_date && (
-          <DueDatePicker
-            dueDate={dueDate}
-            onUpdate={(u) => updateDueDate(u.due_date ?? null)}
-            triggerRender={<PillButton />}
-            tooltip={tIssues(($) => $.detail.prop_due_date)}
-            align="start"
-            open={dueDatePickerOpen}
-            onOpenChange={setDueDatePickerOpen}
-          />
-        )}
-
-        {workspaceProperties
-          .filter(
-            (property) =>
-              Object.prototype.hasOwnProperty.call(propertyValues, property.id) ||
-              customPropertyPickerId === property.id,
-          )
-          .map((property) => {
-            const value = propertyValues[property.id];
-            return (
-              <div
-                key={property.id}
-                data-property-error={propertyErrorId === property.id || undefined}
-                className={cn(
-                  propertyErrorId === property.id && "rounded-md ring-2 ring-destructive",
-                )}
-              >
-                <CustomPropertyValueInput
-                  property={property}
-                  value={value}
-                  onChange={(next) => updatePropertyValue(property.id, next)}
-                  open={customPropertyPickerId === property.id}
-                  onOpenChange={(open) => setCustomPropertyPickerId(open ? property.id : null)}
-                  triggerRender={<PillButton />}
-                  trigger={
-                    <>
-                      <PropertyIcon property={property} className="size-3.5 text-caption" />
-                      <span className="max-w-32 truncate">{property.name}</span>
-                      {value !== undefined && (
-                        <span className="max-w-40 truncate text-muted-foreground">
-                          <CustomPropertyValueDisplay property={property} value={value} />
-                        </span>
-                      )}
-                    </>
-                  }
+          {showField.project && (
+            <ProjectPicker
+              projectId={projectId ?? null}
+              onUpdate={(u) => updateProject(u.project_id ?? undefined)}
+              triggerRender={
+                <ClearablePillButton
+                  onClear={projectId ? () => updateProject(undefined) : undefined}
+                  clearLabel={tProjects(($) => $.picker.clear_aria)}
                 />
-              </div>
-            );
-          })}
+              }
+              tooltip={tIssues(($) => $.detail.prop_project)}
+              align="start"
+              open={fieldPickerOpen === "project" ? true : undefined}
+              onOpenChange={(open) => setFieldPickerOpen(open ? "project" : null)}
+            />
+          )}
 
-        {parentIssueId && parentIssueLocked ? (
-          <span
-            data-testid="manual-sub-issue-chip"
-            className="inline-flex items-center gap-1 rounded-md bg-muted px-2 py-0.5 text-caption text-muted-foreground"
-          >
-            {t(($) => $.create_issue.subissue_of, {
-              identifier:
-                parentIssue?.identifier ??
-                (data?.parent_issue_identifier as string | undefined) ??
-                "",
+          {showField.priority && (
+            <PriorityPicker
+              priority={priority}
+              onUpdate={(u) => {
+                if (u.priority) updatePriority(u.priority);
+              }}
+              triggerRender={
+                <PillButton className={cn(priority === "none" && "max-sm:[&>span]:sr-only")} />
+              }
+              tooltip={tIssues(($) => $.detail.prop_priority)}
+              align="start"
+              open={fieldPickerOpen === "priority" ? true : undefined}
+              onOpenChange={(open) => setFieldPickerOpen(open ? "priority" : null)}
+            />
+          )}
+
+          {showField.labels && (
+            <LabelPicker
+              selectedIds={labelIds}
+              onSelectedIdsChange={updateLabelIds}
+              triggerRender={
+                <PillButton className={cn(labelIds.length === 0 && "max-sm:[&>span]:sr-only")} />
+              }
+              tooltip={tIssues(($) => $.detail.prop_labels)}
+              align="start"
+              open={fieldPickerOpen === "labels" ? true : undefined}
+              onOpenChange={(open) => setFieldPickerOpen(open ? "labels" : null)}
+            />
+          )}
+
+          {parentIssueId && (
+            <StagePicker
+              stage={stage}
+              onUpdate={(u) => setStage(u.stage ?? null)}
+              maxStage={maxSiblingStage(parentChildren)}
+              triggerRender={<PillButton />}
+              tooltip={tIssues(($) => $.detail.prop_stage)}
+              align="start"
+            />
+          )}
+
+          {showField.start_date && (
+            <StartDatePicker
+              startDate={startDate}
+              onUpdate={(u) => updateStartDate(u.start_date ?? null)}
+              triggerRender={<PillButton />}
+              tooltip={tIssues(($) => $.detail.prop_start_date)}
+              align="start"
+              open={startDatePickerOpen}
+              onOpenChange={setStartDatePickerOpen}
+            />
+          )}
+
+          {showField.due_date && (
+            <DueDatePicker
+              dueDate={dueDate}
+              onUpdate={(u) => updateDueDate(u.due_date ?? null)}
+              triggerRender={<PillButton />}
+              tooltip={tIssues(($) => $.detail.prop_due_date)}
+              align="start"
+              open={dueDatePickerOpen}
+              onOpenChange={setDueDatePickerOpen}
+            />
+          )}
+
+          {workspaceProperties
+            .filter(
+              (property) =>
+                Object.prototype.hasOwnProperty.call(propertyValues, property.id) ||
+                customPropertyPickerId === property.id,
+            )
+            .map((property) => {
+              const value = propertyValues[property.id];
+              return (
+                <div
+                  key={property.id}
+                  data-property-error={propertyErrorId === property.id || undefined}
+                  className={cn(
+                    propertyErrorId === property.id && "rounded-md ring-2 ring-destructive",
+                  )}
+                >
+                  <CustomPropertyValueInput
+                    property={property}
+                    value={value}
+                    onChange={(next) => updatePropertyValue(property.id, next)}
+                    open={customPropertyPickerId === property.id}
+                    onOpenChange={(open) => setCustomPropertyPickerId(open ? property.id : null)}
+                    triggerRender={<PillButton />}
+                    trigger={
+                      <>
+                        <PropertyIcon property={property} className="size-3.5 text-caption" />
+                        <span className="max-w-32 truncate">{property.name}</span>
+                        {value !== undefined && (
+                          <span className="max-w-40 truncate text-muted-foreground">
+                            <CustomPropertyValueDisplay property={property} value={value} />
+                          </span>
+                        )}
+                      </>
+                    }
+                  />
+                </div>
+              );
             })}
-          </span>
-        ) : parentIssueId && parentIssue ? (
-          <div className="inline-flex items-center rounded-md border text-caption transition-colors hover:bg-accent/60">
-            <button
-              type="button"
-              onClick={() => setParentPickerOpen(true)}
-              className="flex items-center gap-1.5 py-1 pl-2 cursor-pointer"
+
+          {parentIssueId && parentIssueLocked ? (
+            <span
+              data-testid="manual-sub-issue-chip"
+              className="inline-flex items-center gap-1 rounded-md bg-muted px-2 py-0.5 text-caption text-muted-foreground"
             >
-              <ArrowUp className="size-3 text-muted-foreground" />
-              <span>
-                {t(($) => $.create_issue.subissue_of, { identifier: parentIssue.identifier })}
-              </span>
-            </button>
-            <TooltipHint label={t(($) => $.create_issue.remove_parent_aria)}>
+              {t(($) => $.create_issue.subissue_of, {
+                identifier:
+                  parentIssue?.identifier ??
+                  (data?.parent_issue_identifier as string | undefined) ??
+                  "",
+              })}
+            </span>
+          ) : parentIssueId && parentIssue ? (
+            <div className="inline-flex items-center rounded-md border text-caption transition-colors hover:bg-accent/60">
               <button
                 type="button"
-                onClick={() => updateParent(undefined)}
-                className="p-1 pr-2 text-muted-foreground hover:text-foreground cursor-pointer"
-                aria-label={t(($) => $.create_issue.remove_parent_aria)}
+                onClick={() => setParentPickerOpen(true)}
+                className="flex items-center gap-1.5 py-1 pl-2 cursor-pointer"
               >
-                <XIcon className="size-3" />
+                <ArrowUp className="size-3 text-muted-foreground" />
+                <span>
+                  {t(($) => $.create_issue.subissue_of, { identifier: parentIssue.identifier })}
+                </span>
               </button>
-            </TooltipHint>
-          </div>
-        ) : null}
-
-        {childIssues.map((c) => (
-          <div
-            key={c.id}
-            className="inline-flex items-center rounded-md border text-caption transition-colors hover:bg-accent/60"
-          >
-            <div className="flex items-center gap-1.5 py-1 pl-2">
-              <ArrowDown className="size-3 text-muted-foreground" />
-              <span>{t(($) => $.create_issue.subissue_chip, { identifier: c.identifier })}</span>
+              <TooltipHint label={t(($) => $.create_issue.remove_parent_aria)}>
+                <button
+                  type="button"
+                  onClick={() => updateParent(undefined)}
+                  className="p-1 pr-2 text-muted-foreground hover:text-foreground cursor-pointer"
+                  aria-label={t(($) => $.create_issue.remove_parent_aria)}
+                >
+                  <XIcon className="size-3" />
+                </button>
+              </TooltipHint>
             </div>
-            <TooltipHint
-              label={t(($) => $.create_issue.remove_subissue_aria, { identifier: c.identifier })}
-            >
-              <button
-                type="button"
-                onClick={() => setChildIssues((prev) => prev.filter((x) => x.id !== c.id))}
-                className="p-1 pr-2 text-muted-foreground hover:text-foreground cursor-pointer"
-                aria-label={t(($) => $.create_issue.remove_subissue_aria, {
-                  identifier: c.identifier,
-                })}
-              >
-                <XIcon className="size-3" />
-              </button>
-            </TooltipHint>
-          </div>
-        ))}
+          ) : null}
 
-        {/* Overflow — always last in DOM order */}
+          {childIssues.map((c) => (
+            <div
+              key={c.id}
+              className="inline-flex items-center rounded-md border text-caption transition-colors hover:bg-accent/60"
+            >
+              <div className="flex items-center gap-1.5 py-1 pl-2">
+                <ArrowDown className="size-3 text-muted-foreground" />
+                <span>{t(($) => $.create_issue.subissue_chip, { identifier: c.identifier })}</span>
+              </div>
+              <TooltipHint
+                label={t(($) => $.create_issue.remove_subissue_aria, { identifier: c.identifier })}
+              >
+                <button
+                  type="button"
+                  onClick={() => setChildIssues((prev) => prev.filter((x) => x.id !== c.id))}
+                  className="p-1 pr-2 text-muted-foreground hover:text-foreground cursor-pointer"
+                  aria-label={t(($) => $.create_issue.remove_subissue_aria, {
+                    identifier: c.identifier,
+                  })}
+                >
+                  <XIcon className="size-3" />
+                </button>
+              </TooltipHint>
+            </div>
+          ))}
+        </div>
+        {/* Keep More reachable when the field strip scrolls. */}
         <DropdownMenu>
           <TooltipHint label={t(($) => $.create_issue.more_options_aria)}>
             <DropdownMenuTrigger
               render={
-                <PillButton aria-label={t(($) => $.create_issue.more_options_aria)}>
+                <PillButton className="shrink-0" aria-label={t(($) => $.create_issue.more_options_aria)}>
                   <MoreHorizontal className="size-3.5" />
                 </PillButton>
               }
@@ -1494,7 +1497,7 @@ export function CreateIssuePanel({
       </div>
 
       {unavailablePropertyRemoved && (
-        <p role="alert" className="px-5 pb-3 text-caption text-destructive">
+        <p role="alert" className="px-4 pb-3 text-caption text-destructive">
           {t(($) => $.create_issue.unavailable_property_removed)}
         </p>
       )}
@@ -1530,7 +1533,11 @@ export function CreateIssuePanel({
 
       {/* Clean unified footer — no mode-switch button */}
       <VoiceDialogFooter voice={voice}>
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-2.5 border-t px-4 py-3 shrink-0">
+        <div
+          data-mc="issue-form-section"
+          data-section="footer"
+          className="flex flex-wrap items-center gap-2 border-t px-4 py-3 shrink-0"
+        >
           <div className="flex min-h-7 items-center gap-2 mr-auto">
             <FileUploadButton
               multiple
@@ -1538,7 +1545,7 @@ export function CreateIssuePanel({
             />
             <VoiceMicButton voice={voice} />
           </div>
-          <div className="flex items-center gap-2.5 ml-auto">
+          <div className="flex items-center gap-2 ml-auto">
             <label className="flex shrink-0 items-center gap-1.5 text-caption text-muted-foreground cursor-pointer select-none">
               <Switch size="sm" checked={keepOpen} onCheckedChange={setKeepOpen} />
               {t(($) => $.create_issue.create_another)}
@@ -1566,10 +1573,11 @@ export function CreateIssuePanel({
 export function createIssueDialogContentClass(isExpanded: boolean) {
   return cn(
     "p-0 gap-0 flex flex-col overflow-hidden",
-    "!top-1/2 !left-1/2 !-translate-x-1/2 !-translate-y-1/2",
-    "[interpolate-size:allow-keywords] [transition-property:width,max-width,height] [transition-duration:200ms] [transition-timing-function:cubic-bezier(0.23,1,0.32,1)] motion-reduce:[transition-duration:0ms]",
-    "!w-full !max-w-[calc(100%-1.5rem)]",
-    isExpanded ? "!h-5/6 sm:!max-w-4xl" : "!h-[26rem] sm:!max-w-2xl",
+    "!left-1/2 !-translate-x-1/2 !-translate-y-1/2 !w-full",
+    "max-sm:h-full!",
+    isExpanded
+      ? "max-sm:max-w-full! max-sm:max-h-full sm:!h-5/6 sm:!max-w-4xl"
+      : "!max-w-[calc(100%-1.5rem)] sm:!h-[26rem] sm:!max-w-2xl",
   );
 }
 
@@ -1588,6 +1596,7 @@ export function CreateIssueModal(props: {
       }}
     >
       <DialogContent
+        animateSize
         finalFocus={finalFocus}
         showCloseButton={false}
         className={createIssueDialogContentClass(isExpanded)}

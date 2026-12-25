@@ -1,13 +1,18 @@
 /**
  * @vitest-environment jsdom
  */
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { renderHook } from "@testing-library/react";
+import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
+import { setApiInstance } from "../api";
+import type { ApiClient } from "../api/client";
 import type { WSClient } from "../api/ws-client";
+import { useAnswerCommentQuestion } from "../issues/mutations";
+import { questionDraftKey, useQuestionDraftStore } from "../issues/stores/question-draft-store";
+import { inboxKeys, inboxUnreadSummaryOptions } from "../inbox/queries";
 import { issueKeys, type IssueSortParam } from "../issues/queries";
-import type { Issue, ListIssuesCache } from "../types";
+import type { InboxItem, Issue, ListIssuesCache } from "../types";
 import { useRealtimeSync, type RealtimeSyncStores } from "./use-realtime-sync";
 
 vi.mock("../platform/workspace-storage", () => ({
@@ -18,6 +23,8 @@ vi.mock("../platform/workspace-storage", () => ({
   createWorkspaceAwareStorage: (adapter: unknown) => adapter,
   registerForWorkspaceRehydration: () => {},
 }));
+
+vi.mock("../hooks", () => ({ useWorkspaceId: () => "ws-1" }));
 
 vi.mock("../paths", () => ({
   useHasOnboarded: () => true,
@@ -119,6 +126,171 @@ describe("useRealtimeSync — comment activity cache coherence", () => {
     expect(
       qc.getQueryState(issueKeys.timeline("issue-1"))?.isInvalidated,
     ).toBe(true);
+  });
+
+  it("drops an unsent question answer once the question is reported closed", () => {
+    const draft = { step: 1, drafts: { scope: { selected: ["all"], other: "" } } };
+    const answered = questionDraftKey("issue-1", "q-answered");
+    const dismissed = questionDraftKey("issue-1", "q-dismissed");
+    const open = questionDraftKey("issue-1", "q-open");
+    for (const key of [answered, dismissed, open]) useQuestionDraftStore.getState().setCard(key, draft);
+
+    const { ws, handlers } = createRecordingWs();
+    renderHook(() => useRealtimeSync(ws, createStores()), { wrapper: createWrapper(qc) });
+    handlers["comment:updated"]?.({
+      comment: { id: "q-answered", issue_id: "issue-1", question_answered_at: "2026-12-16T08:01:00Z" },
+    });
+    handlers["comment:updated"]?.({
+      comment: { id: "q-dismissed", issue_id: "issue-1", question_dismissed: true },
+    });
+    handlers["comment:updated"]?.({
+      comment: { id: "q-open", issue_id: "issue-1", question_answered_at: null },
+    });
+
+    expect(useQuestionDraftStore.getState().cards).toEqual({ [open]: draft });
+    useQuestionDraftStore.setState({ cards: {} });
+  });
+
+  it("archives answers, keeps dismissed cards for follow-up and lifts the guard on reopen", async () => {
+    const qInbox = (id: string, commentId: string): InboxItem => ({
+      id,
+      workspace_id: "ws-1",
+      recipient_type: "member",
+      recipient_id: "u1",
+      actor_type: "agent",
+      actor_id: "agent-1",
+      type: "agent_question",
+      severity: "action_required",
+      issue_id: "issue-1",
+      title: "Question",
+      body: null,
+      issue_status: "in_progress",
+      read: false,
+      archived: false,
+      created_at: "2026-12-16T08:00:00Z",
+      details: { comment_id: commentId },
+    });
+    const staleList = [
+      qInbox("n-answered", "q-answered"),
+      qInbox("n-dismissed", "q-dismissed"),
+      qInbox("n-open", "q-open"),
+    ];
+    qc.setQueryData<InboxItem[]>(inboxKeys.list("ws-1"), staleList);
+
+    const { ws, handlers } = createRecordingWs();
+    renderHook(() => useRealtimeSync(ws, createStores()), { wrapper: createWrapper(qc) });
+
+    handlers["comment:updated"]?.({
+      comment: { id: "q-answered", issue_id: "issue-1", question_answered_at: "2026-12-16T08:01:00Z" },
+    });
+
+    handlers["comment:updated"]?.({
+      comment: { id: "q-dismissed", issue_id: "issue-1", question_dismissed: true, question_answered_at: "2026-12-16T08:01:00Z" },
+    });
+
+    const after = qc.getQueryData<InboxItem[]>(inboxKeys.list("ws-1"))!;
+    expect(after.find((item) => item.id === "n-answered")?.archived).toBe(true);
+    expect(after.find((item) => item.id === "n-open")?.archived).toBe(false);
+
+    expect(after.find((item) => item.id === "n-dismissed")).toMatchObject({
+      type: "question_follow_up", archived: false, read: false,
+    });
+    // A stale WS-triggered refetch keeps only the answered question archived.
+    const fetchStale = vi.fn(async () => staleList);
+    await qc.fetchQuery({ queryKey: inboxKeys.list("ws-1"), queryFn: fetchStale, staleTime: 0 });
+    expect(fetchStale).toHaveBeenCalledTimes(1);
+    expect(
+      qc.getQueryData<InboxItem[]>(inboxKeys.list("ws-1"))?.find((item) => item.id === "n-answered")?.archived,
+    ).toBe(true);
+
+    expect(qc.getQueryData<InboxItem[]>(inboxKeys.list("ws-1"))?.find((item) => item.id === "n-dismissed")).toMatchObject({
+      type: "question_follow_up", archived: false, read: false,
+    });
+
+    // Reopening the question (answer deleted) lifts the guard so a refetch brings it back.
+    handlers["comment:updated"]?.({
+      comment: {
+        id: "q-answered",
+        issue_id: "issue-1",
+        question: { text: "Choose", questions: [] },
+        question_answered_at: null,
+        question_dismissed: false,
+      },
+    });
+    await qc.fetchQuery({ queryKey: inboxKeys.list("ws-1"), queryFn: fetchStale, staleTime: 0 });
+    expect(fetchStale).toHaveBeenCalledTimes(2);
+    expect(
+      qc.getQueryData<InboxItem[]>(inboxKeys.list("ws-1"))?.find((item) => item.id === "n-answered")?.archived,
+    ).toBe(false);
+  });
+
+  it("re-reads the unread summary when a closed question's local count was applied twice", async () => {
+    // The summary already leaves the answered question out, but the list still
+    // holds it: the local decrement then takes away another issue's unread.
+    const row = {
+      id: "n-1", workspace_id: "ws-1", recipient_type: "member", recipient_id: "u1",
+      actor_type: "agent", actor_id: "agent-1", body: null, type: "agent_question", severity: "action_required", issue_id: "issue-1", title: "Question",
+      issue_status: "in_progress", read: false, archived: false, created_at: "2026-12-16T08:00:00Z",
+      details: { comment_id: "q-1" },
+    } satisfies InboxItem;
+    const summary = [{ workspace_id: "ws-1", count: 1 }];
+    const getInboxUnreadSummary = vi.fn(async () => summary);
+    setApiInstance({ getInboxUnreadSummary } as unknown as ApiClient);
+    qc.setQueryData<InboxItem[]>(inboxKeys.list("ws-1"), [row]);
+    qc.setQueryData(inboxKeys.unreadSummary(), summary);
+
+    const { ws, handlers } = createRecordingWs();
+    renderHook(
+      () => {
+        useQuery({ ...inboxUnreadSummaryOptions(), enabled: true, staleTime: Infinity });
+        useRealtimeSync(ws, createStores());
+      },
+      { wrapper: createWrapper(qc) },
+    );
+    expect(getInboxUnreadSummary).not.toHaveBeenCalled();
+    const closed = { comment: { id: "q-1", issue_id: "issue-1", question_answered_at: "2026-12-16T08:01:00Z" } };
+    act(() => handlers["comment:updated"]?.(closed));
+
+    await waitFor(() => expect(getInboxUnreadSummary).toHaveBeenCalledWith(expect.any(AbortSignal), { fresh: true }));
+    await waitFor(() => expect(qc.getQueryData(inboxKeys.unreadSummary())).toEqual(summary));
+
+    // Later updates of the same closed question (a pin) ask for nothing more.
+    await act(async () => handlers["comment:updated"]?.(closed));
+    expect(getInboxUnreadSummary).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps an unsent question answer when a comment update shows it closed during our own request", async () => {
+    const draft = { step: 0, drafts: { scope: { selected: ["all"], other: "" } } };
+    const key = questionDraftKey("issue-1", "q-1");
+    useQuestionDraftStore.getState().setCard(key, draft);
+    let fail!: (error: Error) => void;
+    const answerCommentQuestion = vi.fn(() => new Promise((_, reject) => { fail = reject; }));
+    setApiInstance({ answerCommentQuestion } as unknown as ApiClient);
+    const { ws, handlers } = createRecordingWs();
+    const { result } = renderHook(
+      () => {
+        useRealtimeSync(ws, createStores());
+        return useAnswerCommentQuestion("issue-1");
+      },
+      { wrapper: createWrapper(qc) },
+    );
+    // Someone pins the question after the answer is saved, before the agent starts.
+    const pinned = {
+      comment: { id: "q-1", issue_id: "issue-1", question_answered_at: "2026-12-16T08:01:00Z", pinned_at: "2026-12-16T08:01:01Z" },
+    };
+
+    const request = result.current.mutateAsync({ commentId: "q-1", answers: [] }).catch(() => {});
+    await vi.waitFor(() => expect(answerCommentQuestion).toHaveBeenCalled());
+    handlers["comment:updated"]?.(pinned);
+    expect(useQuestionDraftStore.getState().cards).toEqual({ [key]: draft });
+
+    fail(new Error("503"));
+    await request;
+    expect(useQuestionDraftStore.getState().cards).toEqual({ [key]: draft });
+
+    // With nothing of ours pending, the same update is a real close.
+    handlers["comment:updated"]?.(pinned);
+    expect(useQuestionDraftStore.getState().cards).toEqual({});
   });
 
   it("uses update/delete owner revisions and re-sorts only last_activity", () => {

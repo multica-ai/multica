@@ -12,7 +12,9 @@ test("waiting tasks can be added, filtered and removed without changing status",
     await page.goto(`/${slug}/issues/${downstream.identifier}`, {waitUntil:"domcontentloaded"});
     // No relation yet, so the Relations section hides and the add row offers it.
     await page.getByTestId("issue-sidebar-add-row").getByRole("button").click();
-    await page.getByRole("menuitem", { name: "Relations", exact: true }).hover();
+    // Submenus by keyboard: a menu grows as it opens, sliding another item under a
+    // pointer placed at once.
+    await page.getByRole("menuitem", { name: "Relations", exact: true }).press("ArrowRight");
     await page.getByRole("menuitem", { name: /^Wait for another task/ }).click();
     const picker = page.getByRole("dialog");
     await picker.getByPlaceholder("Search issues...").fill(blocker.title);
@@ -24,7 +26,7 @@ test("waiting tasks can be added, filtered and removed without changing status",
     await page.goto(`/${slug}/issues`, {waitUntil:"domcontentloaded"});
     await expect(page.getByLabel("Waiting for 1 task").first()).toBeVisible();
     await page.getByRole("button", {name:"Filter",exact:true}).click();
-    await page.getByRole("menuitem", {name:/^Relationships/}).click();
+    await page.getByRole("menuitem", {name:/^Relationships/}).press("ArrowRight");
     await page.getByRole("menuitemcheckbox", {name:"Blocked",exact:true}).click();
     await page.keyboard.press("Escape");
     await page.keyboard.press("Escape");

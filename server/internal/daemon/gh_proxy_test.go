@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -405,6 +406,15 @@ func TestGHSyncPRHandler_EnforcesPersonalLocalAndNonBotAuth(t *testing.T) {
 	for tok, task := range tasks {
 		d.registerActiveRepoCheckoutTask(tok, task)
 	}
+	// ws-1 starts out backing off with no local PRs; only an accepted shim
+	// sync may reset it.
+	d.recordLocalPRPoll("ws-1", true)
+	backingOff := func() bool {
+		d.localPRPollMu.Lock()
+		defer d.localPRPollMu.Unlock()
+		_, ok := d.localPRPollIdle["ws-1"]
+		return ok
+	}
 
 	postSync := func(tok string, item SyncGitHubPRItem) int {
 		payload, _ := json.Marshal(item)
@@ -439,6 +449,9 @@ func TestGHSyncPRHandler_EnforcesPersonalLocalAndNonBotAuth(t *testing.T) {
 		t.Fatalf("expected 0 forwards for rejected tasks/repos, got %+v", received)
 	}
 	mu.Unlock()
+	if !backingOff() {
+		t.Fatal("rejected shim syncs must not reset the local-prs idle backoff")
+	}
 
 	// Personal local task targeting an external unconnected repo succeeds and forwards once.
 	if code := postSync("tok-owner", extPR); code != http.StatusNoContent {
@@ -449,6 +462,9 @@ func TestGHSyncPRHandler_EnforcesPersonalLocalAndNonBotAuth(t *testing.T) {
 		t.Fatalf("received = %+v", received)
 	}
 	mu.Unlock()
+	if backingOff() || !d.localPRPollDue("ws-1") {
+		t.Fatal("an accepted shim sync must reset ws-1 to polling local-prs on the next tick")
+	}
 
 	// Pausing GitHub rejects local PR sync even for personal local runs.
 	d.mu.Lock()
@@ -545,6 +561,92 @@ printf '{"number":2,"title":"MUL-2 ok","state":"OPEN","isDraft":false,"url":"htt
 	mu.Lock()
 	if len(queries) != 2 {
 		t.Fatalf("expected paused workspace to skip polling, queries = %v", queries)
+	}
+}
+
+func TestPollLocalGitHubPRsOnce_BacksOffWhileIdle(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("unix fake gh script")
+	}
+	tmp := t.TempDir()
+	fakeBin := filepath.Join(tmp, "bin")
+	if err := os.MkdirAll(fakeBin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	fakeGHScript := `#!/bin/sh
+printf '{"number":7,"title":"MUL-7","state":"OPEN","isDraft":false,"url":"https://github.com/acme/repo/pull/7","headRefOid":"sha7","statusCheckRollup":[]}'
+`
+	if err := os.WriteFile(filepath.Join(fakeBin, "gh"), []byte(fakeGHScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", fakeBin)
+
+	// mode: "empty" lists nothing, "pr" lists one PR, "error" fails.
+	var mu sync.Mutex
+	mode := "empty"
+	listCalls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/daemon/workspaces/ws-1/github/local-prs":
+			mu.Lock()
+			listCalls++
+			m := mode
+			mu.Unlock()
+			switch m {
+			case "error":
+				http.Error(w, "boom", http.StatusInternalServerError)
+			case "pr":
+				w.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"pull_requests": []LocalGitHubPRItem{{RepoOwner: "acme", RepoName: "repo", Number: 7}},
+				})
+			default:
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"pull_requests":[]}`))
+			}
+		case "/api/daemon/workspaces/ws-1/github/sync-prs":
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"synced":1}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	d := New(Config{ServerBaseURL: srv.URL, WorkspacesRoot: filepath.Join(tmp, "ws")}, discardLogger())
+	d.client = NewClient(srv.URL)
+	d.workspaces["ws-1"] = newWorkspaceState("ws-1", nil, "v1", nil, nil)
+
+	var polled []int
+	tick := 0
+	runTicks := func(n int, setMode string) {
+		mu.Lock()
+		mode = setMode
+		mu.Unlock()
+		for i := 0; i < n; i++ {
+			tick++
+			mu.Lock()
+			before := listCalls
+			mu.Unlock()
+			d.pollLocalGitHubPRsOnce(context.Background())
+			mu.Lock()
+			if listCalls > before {
+				polled = append(polled, tick)
+			}
+			mu.Unlock()
+		}
+	}
+
+	// Empty list: intervals double 1 → 2 → 4 → 8 ticks, then cap at 10 ticks (15m).
+	runTicks(35, "empty")
+	// A PR shows up: picked up on the next due tick (45), then polled every tick.
+	runTicks(12, "pr")
+	// Errors back off like an empty list.
+	runTicks(3, "error")
+
+	want := []int{1, 3, 7, 15, 25, 35, 45, 46, 47, 48, 50}
+	if fmt.Sprint(polled) != fmt.Sprint(want) {
+		t.Fatalf("local-prs polled on ticks %v, want %v", polled, want)
 	}
 }
 

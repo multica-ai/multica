@@ -5,6 +5,7 @@ export interface DesktopRuntimeContext {
   localDaemonId: string | null;
   localMachineName: string | null;
   bootstrapping: boolean;
+  identityLoading: boolean;
 }
 
 interface DaemonIdentity {
@@ -22,7 +23,7 @@ let lastDaemonIdentity: DaemonIdentity = {
 
 /** Shared desktop bridge for both the machine list and machine detail route. */
 export function useDesktopRuntimeContext(): DesktopRuntimeContext {
-  const [status, setStatus] = useState<DaemonStatus>({ state: "stopped" });
+  const [status, setStatus] = useState<DaemonStatus | null>(null);
   const [lastIdentity, setLastIdentity] =
     useState<DaemonIdentity>(lastDaemonIdentity);
   const [hostName, setHostName] = useState<string | null>(null);
@@ -39,18 +40,32 @@ export function useDesktopRuntimeContext(): DesktopRuntimeContext {
         setLastIdentity(identity);
       }
     };
-    window.daemonAPI.getStatus().then(apply);
+    // A live update can beat the initial snapshot. Do not replace it with
+    // an older identity or let a departed route update the next one's cache.
+    let pending = true;
+    void window.daemonAPI.getStatus().then(
+      (snapshot) => { if (pending) apply(snapshot); },
+      () => { if (pending) setStatus({ state: "stopped" }); },
+    );
     window.daemonAPI.getHostName().then((name) => setHostName(name || null));
-    return window.daemonAPI.onStatusChange(apply);
+    const unsubscribe = window.daemonAPI.onStatusChange((next) => {
+      pending = false;
+      apply(next);
+    });
+    return () => {
+      pending = false;
+      unsubscribe();
+    };
   }, []);
 
   return {
-    localDaemonId: status.daemonId ?? lastIdentity.daemonId,
+    identityLoading: status === null && !lastIdentity.daemonId,
+    localDaemonId: status?.daemonId ?? lastIdentity.daemonId,
     localMachineName:
-      status.deviceName ?? lastIdentity.deviceName ?? hostName,
+      status?.deviceName ?? lastIdentity.deviceName ?? hostName,
     bootstrapping:
-      status.state === "installing_cli" ||
-      status.state === "starting" ||
-      status.state === "running",
+      status?.state === "installing_cli" ||
+      status?.state === "starting" ||
+      status?.state === "running",
   };
 }

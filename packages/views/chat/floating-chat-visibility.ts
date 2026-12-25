@@ -1,9 +1,54 @@
+import { useEffect, useSyncExternalStore } from "react";
 import {
   isMobileViewport,
   isTouchWeb,
   useIsTouchWeb,
   useMobileBreakpoint,
 } from "@multica/ui/hooks/use-mobile";
+
+const chatFabSuppressors = new Set<symbol>();
+const chatFabListeners = new Set<() => void>();
+
+function notifyChatFabListeners() {
+  for (const listener of chatFabListeners) listener();
+}
+
+function subscribeChatFabSuppression(listener: () => void) {
+  chatFabListeners.add(listener);
+  return () => {
+    chatFabListeners.delete(listener);
+  };
+}
+
+function getChatFabSuppressedSnapshot(): boolean {
+  return chatFabSuppressors.size > 0;
+}
+
+/**
+ * Suppresses the narrow-screen corner ChatFab while an embedded full-screen
+ * chat composer (such as ProjectWorkbenchChat on mobile) occupies the
+ * bottom-right corner.
+ */
+export function useSuppressChatFab(active: boolean): void {
+  useEffect(() => {
+    if (!active) return;
+    const token = Symbol("chat-fab-suppress");
+    chatFabSuppressors.add(token);
+    notifyChatFabListeners();
+    return () => {
+      chatFabSuppressors.delete(token);
+      notifyChatFabListeners();
+    };
+  }, [active]);
+}
+
+export function useIsChatFabSuppressed(): boolean {
+  return useSyncExternalStore(
+    subscribeChatFabSuppression,
+    getChatFabSuppressedSnapshot,
+    () => false,
+  );
+}
 
 /**
  * Route gate for the floating chat overlay, shared by the overlay itself and by

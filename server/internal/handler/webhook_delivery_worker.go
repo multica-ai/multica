@@ -152,24 +152,25 @@ func (w *WebhookDeliveryWorker) ProcessNext(ctx context.Context) (bool, error) {
 		return true, w.retryOrFail(ctx, delivery, fmt.Errorf("encode envelope: %w", err))
 	}
 
-	// Once ingress has synchronously admitted a run and returned accepted or
-	// skipped, that decision is durable. Re-check mutable trigger/autopilot
-	// state only for deliveries recovered from the pre-admission crash window;
-	// otherwise a pause immediately after the response could strand the run.
-	_, admissionErr := w.h.Queries.GetAutopilotRunByWebhookDelivery(ctx, delivery.ID)
+	// Ingress normally admitted a run already; it is missing only for deliveries
+	// recovered from the pre-admission crash window.
+	admitted, admissionErr := w.h.Queries.GetAutopilotRunByWebhookDelivery(ctx, delivery.ID)
 	hasAdmittedRun := admissionErr == nil
 	if admissionErr != nil && !errors.Is(admissionErr, pgx.ErrNoRows) {
 		return true, w.retryOrFail(ctx, delivery, fmt.Errorf("load admitted run: %w", admissionErr))
 	}
-	if !hasAdmittedRun {
-		switch {
-		case !trigger.Enabled:
-			return true, w.complete(ctx, delivery, deliveryStatusIgnored, pgtype.UUID{}, "trigger_disabled")
-		case autopilot.Status == "archived":
-			return true, w.complete(ctx, delivery, deliveryStatusIgnored, pgtype.UUID{}, "autopilot_archived")
-		case autopilot.Status != "active":
-			return true, w.complete(ctx, delivery, deliveryStatusIgnored, pgtype.UUID{}, "autopilot_paused")
+	// Pausing, disabling, or archiving stops queued deliveries as well as new
+	// requests (MUL-11838). Only a run whose task already exists carries on; the
+	// dispatch below then links that task instead of creating another.
+	if reason := webhookInactiveReason(trigger.Enabled, autopilot.Status); reason != "" {
+		if !hasAdmittedRun {
+			return true, w.complete(ctx, delivery, deliveryStatusIgnored, pgtype.UUID{}, reason)
 		}
+		started, err := w.ignoreAdmitted(ctx, delivery, admitted.ID, reason)
+		if err != nil || !started {
+			return true, err
+		}
+	} else if !hasAdmittedRun {
 		if decision := evaluateWebhookTriggerScope(trigger.EventFilters, envelope); !decision.Allowed {
 			return true, w.complete(ctx, delivery, deliveryStatusIgnored, pgtype.UUID{}, decision.storedError(), decision.ReasonCode)
 		}
@@ -240,6 +241,19 @@ func (w *WebhookDeliveryWorker) complete(
 	}
 	w.h.Metrics.RecordWebhookDelivery(delivery.Provider, status)
 	return nil
+}
+
+// ignoreAdmitted ignores a delivery together with the run ingress admitted for
+// it. It reports true, changing nothing, when that run already has a task. An
+// error leaves the delivery queued for the next claim after its lease expires.
+func (w *WebhookDeliveryWorker) ignoreAdmitted(ctx context.Context, delivery db.WebhookDelivery, runID pgtype.UUID, reason string) (bool, error) {
+	started, err := w.h.AutopilotService.IgnoreQueuedWebhookDelivery(ctx, delivery, runID, reason)
+	lost, err := handleWebhookLeaseMutation("ignore", delivery, err)
+	if err != nil || lost || started {
+		return started, err
+	}
+	w.h.Metrics.RecordWebhookDelivery(delivery.Provider, deliveryStatusIgnored)
+	return false, nil
 }
 
 func (w *WebhookDeliveryWorker) retryOrFail(ctx context.Context, delivery db.WebhookDelivery, cause error) error {

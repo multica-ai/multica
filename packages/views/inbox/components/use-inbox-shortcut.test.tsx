@@ -136,12 +136,31 @@ describe("useInboxShortcut", () => {
     expect(handler).not.toHaveBeenCalled();
   });
 
-  it("ignores keys while a floating Issue Peek panel is open", () => {
+  it("ignores J / K while a docked Issue Peek has a sequence to step through, or in narrow drawer mode", () => {
     const handler = vi.fn();
     renderHook(() => useInboxShortcut("nextInboxItem", handler));
-    mountTarget("<aside data-issue-peek></aside>");
+    mountTarget('<div data-peek-layout="dock"><aside data-issue-peek data-issue-peek-nav></aside></div>');
     expect(press({ key: "j", code: "KeyJ" })).toBe(true);
     expect(handler).not.toHaveBeenCalled();
+
+    document.body.innerHTML = "";
+    mountTarget('<div data-peek-layout="drawer"><aside data-issue-peek></aside></div>');
+    expect(press({ key: "j", code: "KeyJ" })).toBe(true);
+    expect(handler).not.toHaveBeenCalled();
+  });
+
+  it("keeps J / K for Inbox when a docked Issue Peek has no sequence, while still blocking mutating shortcuts", () => {
+    const nextHandler = vi.fn();
+    const archiveHandler = vi.fn();
+    renderHook(() => useInboxShortcut("nextInboxItem", nextHandler));
+    renderHook(() => useInboxShortcut("archiveInboxItem", archiveHandler));
+    mountTarget('<div data-peek-layout="dock"><aside data-issue-peek></aside></div>');
+
+    expect(press({ key: "j", code: "KeyJ" })).toBe(false);
+    expect(nextHandler).toHaveBeenCalledTimes(1);
+
+    expect(press(E)).toBe(true);
+    expect(archiveHandler).not.toHaveBeenCalled();
   });
 });
 

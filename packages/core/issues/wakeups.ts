@@ -3,20 +3,40 @@ import {
   queryOptions,
   useMutation,
   useQueryClient,
+  type QueryFilters,
 } from "@tanstack/react-query";
 import type { IssueWakeupInput, SystemWakeup, WorkspaceSystemWakeup, WorkspaceWakeupFilters } from "../types";
 import { api } from "../api";
 import { issueKeys } from "./queries";
+
+/**
+ * The workspace-wide lists and summaries of wakeup rules. They do not poll:
+ * realtime sync refreshes them (realtime/use-realtime-sync.ts).
+ */
+export function wakeupOverviewFilters(workspaceId: string): QueryFilters[] {
+  return [
+    { queryKey: ["issue-wakeup-summaries", workspaceId] },
+    { queryKey: ["issue-waiting-summaries", workspaceId] },
+    { queryKey: ["issue-wakeup-paused", workspaceId] },
+    { queryKey: ["workspace-wakeups", workspaceId] },
+  ];
+}
+
+/** Everything read from the workspace's rules, for a change that names no issue. */
+export function allWakeupFilters(workspaceId: string): QueryFilters[] {
+  return [
+    ...wakeupOverviewFilters(workspaceId),
+    { queryKey: ["issue-wakeups", workspaceId] },
+    { queryKey: ["issue-system-wakeups", workspaceId] },
+    { queryKey: ["workspace-system-wakeups", workspaceId] },
+  ];
+}
 
 export function workspaceWakeupSummariesOptions(workspaceId: string) {
   return queryOptions({
     queryKey: ["issue-wakeup-summaries", workspaceId],
     queryFn: () => api.listIssueWakeupSummaries(),
     enabled: !!workspaceId,
-    // Matches the issue surface's fallback poll. Every card and sidebar row
-    // observes this key; with a shorter staleTime, each row a virtualized
-    // list mounts while scrolling would refetch it.
-    staleTime: 60_000,
   });
 }
 
@@ -25,7 +45,6 @@ export function workspaceWaitingSummariesOptions(workspaceId: string) {
     queryKey: ["issue-waiting-summaries", workspaceId],
     queryFn: () => api.listIssueWaitingSummaries(),
     enabled: !!workspaceId,
-    staleTime: 60_000,
   });
 }
 
@@ -34,10 +53,6 @@ export function issueWakeupsOptions(workspaceId: string, issueId: string) {
     queryKey: ["issue-wakeups", workspaceId, issueId],
     queryFn: () => api.listIssueWakeups(issueId),
     enabled: !!workspaceId && !!issueId,
-    // Realtime refreshes this on wakeup activity and when the issue's runs
-    // end; the slow poll only catches fields that change without either
-    // (e.g. a condition rule's last_error).
-    refetchInterval: 60_000,
   });
 }
 
@@ -46,9 +61,6 @@ export function issueSystemWakeupsOptions(workspaceId: string, issueId: string) 
     queryKey: ["issue-system-wakeups", workspaceId, issueId],
     queryFn: () => api.listIssueSystemWakeups(issueId),
     enabled: !!workspaceId && !!issueId,
-    // Refreshed by realtime like issueWakeupsOptions, and when a sub-issue
-    // changes the counts this rule waits on.
-    refetchInterval: 60_000,
   });
 }
 
@@ -117,7 +129,6 @@ export function pausedWakeupsOptions(workspaceId: string) {
     queryKey: ["issue-wakeup-paused", workspaceId],
     queryFn: () => api.listPausedWakeups(),
     enabled: !!workspaceId,
-    staleTime: 10_000,
   });
 }
 
@@ -174,6 +185,16 @@ export function useEnableIssueWakeup(workspaceId: string, issueId: string) {
   });
 }
 
+/** Undoes a cancel and keeps the rule as it was. Enabling starts it over as the caller's. */
+export function useRestoreIssueWakeup(workspaceId: string, issueId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, revision }: { id: string; revision: number }) =>
+      api.restoreIssueWakeup(issueId, id, { revision }),
+    onSettled: () => invalidateIssueWakeups(client, workspaceId, issueId),
+  });
+}
+
 export function useEditWakeupInstruction(workspaceId: string, issueId: string) {
   const client = useQueryClient();
   return useMutation({
@@ -196,7 +217,6 @@ export function workspaceWakeupsOptions(
     queryKey: ["workspace-wakeups", workspaceId, filters],
     queryFn: () => api.listWorkspaceWakeups(filters),
     enabled: !!workspaceId,
-    refetchInterval: 10_000,
   });
 }
 
@@ -214,7 +234,6 @@ export function workspaceWakeupsInfiniteOptions(
       return lastPage.items.length > 0 && loaded < lastPage.total ? loaded : undefined;
     },
     enabled: !!workspaceId,
-    refetchInterval: 10_000,
   });
 }
 

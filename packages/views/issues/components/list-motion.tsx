@@ -32,7 +32,7 @@ export const LIST_PLAIN_ROW_BUDGET = 120;
  */
 export const LIST_MOTION_BURST_LIMIT = 5;
 
-export const LIST_GROUP_MOTION_DURATION = 0.18;
+export const LIST_GROUP_MOTION_DURATION = UI_MOTION_DURATION.standard;
 export const LIST_ARRIVAL_HIGHLIGHT_DURATION_MS = 900;
 const ARRIVAL_FRESHNESS_WINDOW_MS = 450;
 
@@ -524,19 +524,20 @@ function useHeightPresenceMotion({
   }, [durationMs, slideY]);
 
   useLayoutEffect(() => {
+    const outer = outerRef.current;
     if (isPresent) {
       exitingAnimStartedRef.current = false;
+      if (outer) outer.style.display = "";
       return;
     }
-    if (exitingAnimStartedRef.current) return;
-    const outer = outerRef.current;
-    if (!allowExitRef.current || !outer || typeof outer.animate !== "function") {
-      safeToRemoveRef.current?.();
-      return;
-    }
-    const startHeight = outer.getBoundingClientRect().height;
+    if (exitingAnimStartedRef.current || !outer) return;
+    const startHeight =
+      allowExitRef.current && typeof outer.animate === "function"
+        ? outer.getBoundingClientRect().height
+        : 0;
     if (startHeight <= 0.5) {
-      safeToRemoveRef.current?.();
+      // No tween: hide before paint, and let the effect below remove it.
+      outer.style.display = "none";
       return;
     }
     exitingAnimStartedRef.current = true;
@@ -587,6 +588,13 @@ function useHeightPresenceMotion({
       fadeAnim?.cancel();
     };
   }, [allowExitRef, durationMs, isPresent]);
+
+  // AnimatePresence registers an exiting child in its own layout effect, which
+  // runs after this component's, and ignores `safeToRemove` until then. Called
+  // from the layout effect above, it would leave the row mounted and inert.
+  useEffect(() => {
+    if (!isPresent && !exitingAnimStartedRef.current) safeToRemoveRef.current?.();
+  }, [isPresent]);
 
   return { isPresent, outerRef, innerRef };
 }
@@ -714,7 +722,7 @@ export function ListRowArrivalHighlight({
       ],
       {
         duration: LIST_ARRIVAL_HIGHLIGHT_DURATION_MS,
-        easing: "ease-out",
+        easing: UI_EASE_OUT_CSS,
         fill: "forwards",
       },
     );

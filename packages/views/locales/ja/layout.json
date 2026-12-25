@@ -8,6 +8,7 @@
     "autopilots": "オートパイロット",
     "agents": "エージェント",
     "squads": "スクワッド",
+    "agents_and_squads": "エージェントとスクワッド",
     "usage": "分析",
     "runtimes": "ランタイム",
     "skills": "スキル",
@@ -64,6 +65,61 @@
       "next": "次へ",
       "done": "了解",
       "page": "{{total}} 件中 {{current}} 件目"
+    }
+  },
+  "layout_tour": {
+    "skip": "スキップ",
+    "next": "次へ",
+    "go_to_project": "プロジェクトで見る",
+    "done": "了解",
+    "progress": "ステップ {{current}} / {{total}}",
+    "chat": {
+      "title": "チャットとエージェントの場所が変わりました",
+      "body": "チャットはサイドバーの上部にあります。エージェントとスクワッドは左下のアイコンから開けます。"
+    },
+    "inbox": {
+      "title": "インボックスはまず「要対応」から",
+      "body": "質問、メンション、実行の失敗、あなたに割り当てられたタスクはここに届きます。結果は「更新」、進行中のものは「実行中」にあります。"
+    },
+    "lead": {
+      "title": "プロジェクトで Lead Agent と直接チャット",
+      "body": "エージェントを選び、進めたいことを伝えます。各自が自分用に選び、チャットは自分だけが見られます。",
+      "body_chosen": "これはあなたと {{agent}} のチャットで、あなただけが見られます。切り替えるには名前を選択します。",
+      "body_on_board": "「{{chat}}」を選び、Lead Agent に進めたいことを伝えます。各自が自分用に選び、チャットは自分だけが見られます。"
+    },
+    "create": {
+      "title": "プロジェクトから始めましょう",
+      "body": "プロジェクトを作成し、Lead Agent を選んで目標を伝えます。チャットもタスクボードもプロジェクトの中にあります。"
+    },
+    "board": {
+      "title": "ボードはここにあります",
+      "body": "「{{view}}」でプロジェクト全体を表示し、「{{chat}}」で戻ります。"
+    },
+    "classic_note": "クラシックレイアウトを使いたい場合は、サイドバー下部のアバターメニューから戻せます。このデバイスだけに適用され、プロジェクトは新しいレイアウトのままです。クラシックレイアウトは今後廃止されます。",
+    "card": {
+      "title": "画面が新しくなりました",
+      "close": "閉じる",
+      "chat": {
+        "title": "チャットとエージェント",
+        "body": "チャットはサイドバーの上部、エージェントとスクワッドは下部"
+      },
+      "inbox": {
+        "title": "インボックス",
+        "body": "まず「要対応」を確認。結果は「更新」に表示"
+      },
+      "project": {
+        "title": "プロジェクト",
+        "body": "Lead Agent を選んで、チャットで進める"
+      },
+      "board": {
+        "title": "タスクボード",
+        "body": "プロジェクトの上部、「チャット」の隣"
+      }
+    },
+    "replay": {
+      "title": "新しいレイアウトの紹介",
+      "body": "チャット、エージェント、インボックス、ボードの場所を確認できます。",
+      "action": "もう一度見る"
     }
   },
   "star_prompt": {
@@ -136,7 +192,10 @@
   },
   "bottom_bar": {
     "label": "ステータスバー",
-    "working_other": "{{count}} 体のエージェントが作業中"
+    "working_other": "{{count}} 体のエージェントが作業中",
+    "realtime_paused": "リアルタイム更新を一時停止中",
+    "realtime_reconnect": "再接続",
+    "realtime_paused_hint": "リアルタイム接続が切れました。定期的に自動更新しています。クリックして今すぐ再接続・更新します。"
   },
   "panels": {
     "work": {
@@ -208,10 +267,12 @@
       "new_agent": "新規エージェント",
       "needs_attention": "要対応",
       "stuck_other": "オフラインのランタイム待ちの実行 {{count}} 件",
+      "machine_offline_other": "{{machine}} がオフライン · {{count}} 件の実行が待機中",
       "working_now": "作業中",
       "show_more_agents": "さらに {{count}} 件を表示…",
       "show_fewer_agents": "表示を減らす",
       "running_tasks_other": "進行中の実行 {{count}} 件",
+      "running_and_waiting_tasks": "実行中 {{running}} 件 · 待機中 {{waiting}} 件",
       "all_agents": "すべてのエージェント",
       "my_agents": "マイエージェント",
       "squads_and_members": "スクワッドとメンバー",
@@ -240,7 +301,9 @@
     "get_more_themes": "もっとテーマを探す...",
     "appearance_settings": "外観の設定",
     "language": "言語",
-    "shortcuts": "キーボードショートカット"
+    "shortcuts": "キーボードショートカット",
+    "switch_to_classic_layout": "クラシックレイアウトに切り替え",
+    "switch_to_new_layout": "新しいレイアウトに切り替え"
   },
   "collection": {
     "filter": "フィルター",
@@ -289,5 +352,60 @@
     "copy_table": "表をコピー",
     "copied": "コピーしました",
     "copy_failed": "コピーできませんでした"
+  },
+  "v1": {
+    "search_placeholder": "検索または移動...",
+    "workbench": "ワークベンチ",
+    "automation": "オートメーション",
+    "all_agents": "すべてのエージェント",
+    "all_projects": "すべてのプロジェクト",
+    "squad_badge": "スクワッド",
+    "back_to_workspace": "ワークスペースへ戻る",
+    "settings_capabilities": "機能とインフラ",
+    "pin_to_sidebar": "サイドバーに固定",
+    "unpin_from_sidebar": "固定を解除",
+    "hide_from_sidebar": "サイドバーから隠す",
+    "show_in_sidebar": "サイドバーに表示",
+    "customize_agents": "エージェント表示設定",
+    "customize_projects": "プロジェクト表示設定",
+    "visible_count": "デフォルト表示数",
+    "open_profile": "詳細を開く",
+    "open_chat": "チャットを開く",
+    "no_agents": "エージェントがありません",
+    "no_projects": "プロジェクトがありません",
+    "issues_all": "すべてのイシュー",
+    "issues_mine": "自分のイシュー",
+    "issues_views": "ビュー",
+    "collapse_sidebar": "サイドバーを折りたたむ",
+    "directory_all": "すべて",
+    "open_squad": "スクワッドを開く",
+    "quota_attention": "ランタイム使用枠が残りわずか",
+    "add_to_sidebar": "サイドバーに追加",
+    "remove_from_sidebar": "サイドバーから削除",
+    "sidebar_not_loaded": "サイドバーを読み込めていなかったため、変更は保存されませんでした。もう一度お試しください。",
+    "open_project": "プロジェクトを開く",
+    "create_first_agent": "最初のエージェントを作成",
+    "create_first_project": "最初のプロジェクトを作成",
+    "no_sidebar_agents": "サイドバーにエージェントがありません",
+    "browse_agents": "すべてのエージェント ({{count}}) を開く",
+    "no_sidebar_projects": "サイドバーにプロジェクトがありません",
+    "browse_projects": "すべてのプロジェクト ({{count}}) を開く",
+    "customize_sidebar": "サイドバーをカスタマイズ...",
+    "customize_sidebar_title": "サイドバーをカスタマイズ",
+    "reset_sidebar_layout": "リセット",
+    "top_entries_label": "上部メニュー",
+    "always_shown": "常に表示",
+    "sidebar_sections_label": "セクション",
+    "drag_to_reorder": "ドラッグで並べ替え",
+    "section_sub_pinned": "固定項目がある時に表示",
+    "section_sub_agents": "エージェントとスクワッド",
+    "section_sub_projects": "手動リスト",
+    "section_sub_issues": "クイックビュー",
+    "customize_sync_hint": "全デバイスで同期 · 非表示項目も ⌘K で開けます",
+    "hide_section": "「{{section}}」セクションを隠す",
+    "hide_entry": "サイドバーから「{{name}}」を隠す",
+    "toggle_item_visibility": "{{name}}の表示を切り替え",
+    "drag_section_handle": "{{section}}を並べ替え",
+    "save_failed": "レイアウトの変更を保存できませんでした"
   }
 }

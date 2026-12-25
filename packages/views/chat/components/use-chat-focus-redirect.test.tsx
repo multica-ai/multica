@@ -51,6 +51,7 @@ function makeHandle(overrides: Partial<ChatInputHandle> = {}): ChatInputHandle {
     focusAndInsertText: vi.fn(),
     uploadFiles: vi.fn(),
     containsNode: vi.fn(() => false),
+    quote: vi.fn(),
     ...overrides,
   };
 }
@@ -134,5 +135,58 @@ describe("useChatFocusRedirect", () => {
     // Ignored when focus sits inside a non-composer editable control (e.g. inline queue editor).
     fireEvent.keyDown(inlineTextarea, { key: "ArrowUp", altKey: true });
     expect(onEditLatestQueued).toHaveBeenCalledTimes(2);
+  });
+
+  it("only suppresses Escape stop while a quotation overlay is open, preserving paste-anywhere, Alt+ArrowUp, and marker Esc stop", () => {
+    const handle = makeHandle();
+    const onStop = vi.fn();
+    const onEditLatestQueued = vi.fn();
+    const { getByTestId } = render(
+      <Harness
+        handle={handle}
+        canStop
+        onStop={onStop}
+        onEditLatestQueued={onEditLatestQueued}
+      />,
+    );
+
+    // Active quotation popup ("Add to reply" or AnnotationComposer) suppresses Esc stop,
+    // without blocking paste-anywhere or Alt+ArrowUp from the message area.
+    const composerOverlay = document.createElement("div");
+    composerOverlay.setAttribute("data-reply-annotation-overlay", "chat:sess-1");
+    composerOverlay.setAttribute("data-reply-annotation-role", "composer");
+    document.body.appendChild(composerOverlay);
+    try {
+      const messageArea = getByTestId("message-area");
+      fireEvent.keyDown(messageArea, { key: "Escape" });
+      expect(onStop).not.toHaveBeenCalled();
+
+      const pasteEvent = new Event("paste", { bubbles: true, cancelable: true }) as ClipboardEvent;
+      Object.defineProperty(pasteEvent, "clipboardData", {
+        value: {
+          files: [],
+          getData: (type: string) => (type === "text/plain" ? "copied quote" : ""),
+        },
+      });
+      messageArea.dispatchEvent(pasteEvent);
+      expect(handle.focusAndInsertText).toHaveBeenCalledWith("copied quote");
+
+      fireEvent.keyDown(messageArea, { key: "ArrowUp", altKey: true });
+      expect(onEditLatestQueued).toHaveBeenCalledTimes(1);
+    } finally {
+      composerOverlay.remove();
+    }
+
+    // Passive numbered marker for an already-saved annotation does NOT block Esc stop.
+    const markerOverlay = document.createElement("div");
+    markerOverlay.setAttribute("data-reply-annotation-overlay", "chat:sess-1");
+    markerOverlay.setAttribute("data-reply-annotation-role", "marker");
+    document.body.appendChild(markerOverlay);
+    try {
+      fireEvent.keyDown(getByTestId("message-area"), { key: "Escape" });
+      expect(onStop).toHaveBeenCalledTimes(1);
+    } finally {
+      markerOverlay.remove();
+    }
   });
 });

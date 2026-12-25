@@ -130,6 +130,8 @@ multica issue comment unpin <comment-id>
 multica issue runs MUL-123
 ```
 
+`multica issue search` cherche dans les titres, les descriptions et les commentaires. Dans un espace de travail qui compte beaucoup de commentaires, il arrive que tous ne puissent pas être parcourus à temps. La commande affiche alors les tâches trouvées par titre et description, avec un avertissement sur stderr ; avec `--output json`, le résultat contient `"comments_incomplete": true`. Une tâche qui ne correspond que par un commentaire peut manquer : restreignez la recherche avec `--project <project-id>` ou réessayez plus tard.
+
 Lisez les descriptions ou commentaires longs depuis stdin pour ne pas avoir à gérer les retours à la ligne et les guillemets :
 
 ```bash
@@ -158,14 +160,22 @@ multica issue comment add MUL-123 --content-file note.md --steer-active
 
 Un `@Nom` isolé dans le texte d’un commentaire reste du texte brut. La CLI affiche un avertissement sur stderr sans résoudre les noms, modifier le commentaire ni faire échouer la commande. Pour mentionner un agent, un membre ou une équipe, utilisez le lien canonique avec son type et son ID, par exemple `[@Nom](mention://agent/<id>)`. Le code, les liens, les adresses e-mail et les noms de paquets ou chemins sont exclus de ce diagnostic.
 
-Sur une tâche déléguée par un autre agent, `issue comment add` peut renvoyer `no_agent_route: true`. La CLI indique aussi sur la sortie d’erreur qu’aucune mention ou règle d’équipe n’a déclenché d’agent. Vérifiez le lien de mention et les réveils existants uniquement si un autre agent doit prendre le relais. Les réponses directes à une demande humaine et les réveils programmés par l’agent pour lui-même ne produisent pas cet avis. Les anciennes versions du serveur omettent ce champ.
+`issue comment add` renvoie `no_agent_route: true` lorsque le commentaire n’a déclenché aucun agent alors qu’il répond à un autre agent, ou que la tâche est assignée à un autre agent ou à une équipe. La CLI l’indique aussi sur la sortie d’erreur. Si un autre agent doit encore intervenir et qu’aucun réveil ne le prévoit, mentionnez-le dans un nouveau commentaire. Les notes, les cartes de question et les commentaires où une personne mentionne d’autres personnes ne produisent pas cet avis. Les anciennes versions du serveur omettent ce champ ou ne le renvoient que pour un travail délégué par un autre agent.
 
-Si `issue comment add` expire ou perd sa connexion, le commentaire est peut-être déjà enregistré. Dans une exécution d'agent, relancer la même commande est sans risque : la CLI envoie une clé d'idempotence dérivée de l'exécution, du ticket, du commentaire parent, du contenu et des pièces jointes, et le serveur renvoie le commentaire enregistré au lieu de le publier une seconde fois. Ailleurs, passez la même `--idempotency-key <key>` à chaque tentative pour obtenir la même protection. Les serveurs plus anciens ignorent la clé.
-
-Quand un agent a besoin de la décision d'une personne, il publie une carte de question avec `issue question ask` plutôt qu'un commentaire ordinaire. `--file` est un fichier JSON avec les questions et leurs options (le format est dans `multica issue question ask --help`), `--content-file` ajoute un texte au-dessus de la carte, et `--parent` fonctionne comme pour `issue comment add`. La question est la réponse du run dans cette discussion : l'agent termine son tour, et la réponse arrive comme une réponse qui lance son run suivant. Voir [Répondre à la question d'un agent](/comments#répondre-à-la-question-dun-agent).
+Seul un agent en cours d’exécution peut ajouter des [boutons d’action](/comments#reply-actions) à un commentaire. Répétez `--action` jusqu’à trois fois pour des actions distinctes. Dans cet exemple, un membre peut terminer la tâche et résoudre la discussion séparément.
 
 ```bash
-multica issue question ask MUL-123 --file questions.json --content-file why.md --parent <comment-id>
+multica issue comment add MUL-123 --content-file result.md --action status=done --action resolve
+```
+
+**Formats acceptés** `status=<key>`, `duplicate=<issue-id>`, `assign=<name|id|none>`, `priority=<urgent|high|medium|low|none>`, `resolve`.
+
+Si `issue comment add` expire ou perd sa connexion, le commentaire est peut-être déjà enregistré. Dans une exécution d'agent, relancer la même commande est sans risque : la CLI envoie une clé d'idempotence dérivée de l'exécution, de la tâche, du commentaire parent, du contenu, des options `--steer` et `--steer-active`, des valeurs de `--action` après résolution ainsi que des chemins et du contenu des pièces jointes, et le serveur renvoie le commentaire enregistré au lieu de le publier une seconde fois. Ailleurs, passez la même `--idempotency-key <key>` à chaque tentative pour obtenir la même protection. Les serveurs plus anciens ignorent la clé.
+
+Quand un agent a besoin de la décision d'une personne, il publie une carte de question avec `issue question ask` plutôt qu'un commentaire ordinaire. `--file` est un fichier JSON avec les questions et leurs options (le format est dans `multica issue question ask --help`), `--content-file` ajoute un texte au-dessus de la carte, `--attachment` joint des images et des fichiers à ce texte, et `--parent` fonctionne comme pour `issue comment add`. La question est la réponse du run dans cette discussion seulement : l'agent répond aux autres discussions que traite le run, puis termine son tour, et la réponse arrive comme une réponse qui lance son run suivant. Voir [Répondre à la question d'un agent](/comments#répondre-à-la-question-dun-agent).
+
+```bash
+multica issue question ask MUL-123 --file questions.json --content-file why.md --attachment ./mockup.png --parent <comment-id>
 ```
 
 Si une tâche ouverte portant le même titre (sans tenir compte de la casse ni des espaces en trop) existe déjà sous le même projet et le même parent, `issue create` refuse et indique cette tâche. Pour en créer une autre malgré tout, ajoutez `--allow-duplicate`. Pour marquer une tâche comme doublon d'une autre, utilisez `multica issue status MUL-124 cancelled --duplicate-of MUL-123`.
@@ -229,10 +239,11 @@ multica issue comment list MUL-123 --thread <comment-id> --tail 5 --output json 
 - `--roots-only` ne renvoie que les commentaires de premier niveau, chacun avec son nombre de réponses et l'heure de sa dernière activité.
 - `--summary` réduit chaque commentaire à un court aperçu.
 - `--compact` s'applique à la sortie JSON et retire les champs sans information (comme l'`issue_id` répété et les tableaux vides).
+- Avec `--compact`, la sortie JSON omet aussi `question` et `question_answer` mais conserve l’état de la carte. `question_open: true` indique une question en attente, `question_answer_comment_id` identifie la réponse et `question_dismissed: true` indique une fermeture sans réponse.
 - `--recent N` renvoie les N fils les plus récemment actifs avec toutes leurs réponses, ce qui peut être long.
 - Les fils résolus sont repliés par défaut sur le premier commentaire et la conclusion ; ajoutez `--full` pour le texte complet.
 
-Les listes peuvent aussi se limiter aux champs utiles : `multica issue list --output json --fields id,identifier,title,status`. Le serveur projette la page lorsqu'il prend en charge le paramètre `fields`, sinon la CLI filtre côté client ; dans les deux cas la sortie et le contexte sont réduits.
+Les listes peuvent aussi se limiter aux champs utiles : `multica issue list --output json --fields id,identifier,title,status`. Le serveur projette la page lorsqu'il prend en charge le paramètre `fields`, sinon la CLI filtre côté client ; dans les deux cas la sortie et le contexte sont réduits. Une liste ne contient pas les descriptions : le champ `description` de chaque ligne vaut `null`, et `--fields` ne l'accepte pas ici. La description d'une tâche se lit avec `multica issue get`.
 
 Pour lister les tâches selon leur dernière mise à jour, fournissez ensemble `--updated-since` et `--updated-until` au format RFC3339. Le serveur renvoie les tâches dont la valeur actuelle de `updated_at` est supérieure ou égale à `since` et strictement inférieure à `until` : `[since, until)`. Ces options se combinent avec les filtres, le tri et la pagination existants. Gardez les mêmes bornes entre les pages ; des mises à jour simultanées peuvent modifier les résultats, car la pagination ne fournit pas d'instantané.
 
@@ -260,6 +271,17 @@ multica issue wakeup runs MUL-123 <wakeup-id>
 ```
 
 Créer un réveil depuis un terminal en tant que membre demande `--agent-id` ; un agent qui en crée un pendant sa propre exécution se réveille lui-même par défaut.
+
+## Rechercher dans la discussion en cours [#chat-history]
+
+Un agent ne peut lire que la discussion dans laquelle il s’exécute, y compris une conversation privée dans Multica. `chat history` affiche les messages récents. Dans Slack, cette commande liste les messages de premier niveau et `chat thread [id]` ouvre un fil.
+
+```bash
+multica chat search "release checklist" --limit 5
+multica chat history --around <message-id> --window 4
+```
+
+`chat search` recherche les messages de la discussion en cours enregistrés dans Multica. Copiez l’`id` d’un résultat dans `matches` et passez-le à `--around` pour lire les messages voisins dans l’ordre chronologique. `--window` fixe le nombre de messages de chaque côté (4 par défaut, 10 au maximum). `--around` et `--before` sont incompatibles.
 
 ## Réveils de chat [#chat-wakeups]
 
@@ -297,6 +319,8 @@ multica agent skills set <agent-id> --skill-ids <skill-id>,<skill-id>
 multica agent skills remove <agent-id> --skill-ids <skill-id>
 ```
 
+`multica agent list` n'inclut ni les instructions des agents ni la description de leurs skills. Utilisez `multica agent get <agent-id>` pour les lire.
+
 Pour détacher plusieurs skills, passez leurs ID séparés par des virgules à `remove`. La commande s'arrête à la première erreur sans rétablir les liens déjà supprimés. Vérifiez la liste avec `multica agent skills list <agent-id>` avant de réessayer.
 
 `set` remplace toute la liste de skills de l'agent par les ID fournis et détache les skills absents de la liste. Un skill qui reste dans la liste conserve son état activé ou désactivé ; les skills ajoutés sont activés.
@@ -326,11 +350,11 @@ multica agent update <agent-id> --mcp-config-file ./mcp.json
 - Les options `--custom-env` n'existent que sur `agent create`. Pour modifier les variables ensuite, utilisez `agent env set`, qui remplace l'ensemble ; les clés dont la valeur est `****` gardent leur valeur actuelle. `agent env get` et `agent env set` affichent les valeurs masquées en `****` ; ajoutez `--show-values` pour les voir, par exemple pour copier les variables vers un autre agent.
 - `agent update --mcp-config null` efface la configuration MCP.
 - `--custom-args` est un tableau JSON placé à la fin des arguments de lancement. Choisissez le modèle avec `--model` ; certains outils refusent un `--model` dans les arguments personnalisés.
-- `--permission-mode` détermine qui peut invoquer l'agent : `private` pour le propriétaire seul, ou `public_to` avec `--public-to-workspace` ou `--public-to-member <user-id>`. `--visibility private|workspace` est l'ancienne forme, convertie en `--permission-mode` ; si les deux sont fournis, `--permission-mode` l'emporte. Sur Multica Cloud, `--public-to-member` nécessite le forfait Business ; voir [Forfaits et facturation](/billing#business-features).
+- `--permission-mode` détermine qui peut invoquer l'agent : `private` pour le propriétaire seul, ou `public_to` avec `--public-to-workspace` ou `--public-to-member <user-id>`. `--visibility private|workspace` est l'ancienne forme, convertie en `--permission-mode` ; si les deux sont fournis, `--permission-mode` l'emporte. Sur Multica Cloud, `--public-to-member` nécessite le forfait Business ou Scale ; voir [Forfaits et facturation](/billing#business-features).
 
 ### Historique d'exécution d'un agent
 
-`multica agent tasks <agent-id> --limit 200` renvoie la page d'exécutions la plus récente. La taille de page par défaut et maximale est 200. S'il existe d'autres exécutions, stderr affiche un curseur ; passez-le tel quel avec `--before '<cursor>'` pour lire la page suivante. `--output json` conserve le format tableau JSON et inclut uniquement l'utilisation de cette page.
+`multica agent tasks <agent-id> --limit 200` renvoie la page d'exécutions la plus récente. La taille de page par défaut et maximale est 200. S'il existe d'autres exécutions, stderr affiche un curseur ; passez-le tel quel avec `--before '<cursor>'` pour lire la page suivante. `--output json` conserve le format tableau JSON et inclut uniquement l'utilisation de cette page. Le champ `result` de chaque ligne vaut toujours `null` : l'historique ne renvoie pas la sortie finale d'une exécution. Pour une exécution liée à une tâche à laquelle vous avez accès, listez les exécutions de cette tâche avec `multica issue runs <issue-id> --output json`. Une exécution sans tâche, par exemple lancée depuis un chat, n'a aucune commande qui renvoie son `result` ; `multica issue run-messages <run-id>` prend l'UUID complet de l'exécution et renvoie ses messages.
 
 Le point de terminaison correspondant `GET /api/agents/{id}/tasks` accepte `limit` et `before` et conserve sa réponse sous forme de tableau JSON. L'en-tête de réponse `X-Agent-Tasks-Next-Cursor` fournit le curseur suivant ; son absence indique la dernière page. Les curseurs préservent l'ordre `(created_at, id)`, y compris la précision des horodatages. Les limites ou curseurs invalides renvoient HTTP 400 ; les limites supérieures à 200 sont plafonnées. Les clients qui ne suivent pas le curseur ne reçoivent que les 200 exécutions les plus récentes.
 
@@ -459,6 +483,7 @@ multica autopilot trigger-update <autopilot-id> <trigger-id> --clear-event-filte
 | `view` | Lire les vues enregistrées et lister les tâches qu'une vue affiche |
 | `doc` | Rechercher, lire et modifier les documents et dossiers de l'espace de travail ; répondre dans les discussions des documents ; consulter et restaurer l'historique |
 | `agent`, `skill`, `squad` | Gérer les agents, les skills et les squads |
+| `chat` | [Rechercher dans la discussion en cours](#chat-history) |
 | `autopilot` | Gérer les automatisations, les déclencheurs et l'historique des exécutions |
 | `workspace` | Créer, consulter et changer d'espace de travail, et inviter des membres |
 | `repo` | Gérer les dépôts de l'espace de travail et les extraire localement |
@@ -470,8 +495,6 @@ multica autopilot trigger-update <autopilot-id> <trigger-id> --clear-event-filte
 | `auth`, `login`, `setup` | Se connecter, vérifier l'état de l'authentification et initialiser une connexion |
 | `config` | Consulter ou modifier la configuration locale du profil CLI actuel |
 | `update`, `version` | Mettre à jour le CLI ou afficher la version |
-
-`multica chat` lit **la session de messagerie externe qu'un agent traite actuellement** ; elle sert surtout aux agents des intégrations de messagerie et n'est pas une commande générale pour parcourir n'importe quelle discussion de l'espace de travail.
 
 ## ID et formats de sortie
 
@@ -523,9 +546,11 @@ Les fichiers de configuration du CLI contiennent des jetons qui permettent d'acc
 
 Les tableaux ci-dessous couvrent toutes les commandes de premier niveau actuelles, regroupées comme le CLI lui-même les regroupe. Toutes les commandes acceptent les options globales `--server-url`, `--workspace-id`, `--profile` et `--debug`. `--output` est déclarée commande par commande, et le format par défaut varie : les commandes `list` affichent par défaut un tableau, tandis que les commandes `get` et `create` renvoient le plus souvent du JSON. Les options complètes sont définies par `multica <command> --help`.
 
+En cas d’erreur HTTP 401, 403 ou 5xx de l’API, partagez uniquement le diagnostic en fin de message, par exemple `(HTTP 401, request_id=…)`, s’il est présent. Un proxy peut modifier l’identifiant généré par le CLI. Les journaux du serveur peuvent donc afficher un autre identifiant. Évitez de publier la sortie de `--debug`, qui peut contenir des chemins d’URL et des corps de réponse.
+
 ### Pièces jointes de tâche
 
-Pour `issue create`, `issue update` et `issue comment add`, chaque `--attachment` prend un chemin de fichier littéral, y compris les virgules ou guillemets doubles présents dans le nom du fichier. Répétez l'option pour plusieurs fichiers : `--attachment 'report,final.csv' --attachment notes.txt`. Omettre l'option n'attache aucun fichier ; un chemin explicitement vide renvoie une erreur. Tous les chemins locaux sont vérifiés avant tout téléversement.
+Pour `issue create`, `issue update`, `issue comment add` et `issue question ask`, chaque `--attachment` prend un chemin de fichier littéral, y compris les virgules ou guillemets doubles présents dans le nom du fichier. Répétez l'option pour plusieurs fichiers : `--attachment 'report,final.csv' --attachment notes.txt`. Omettre l'option n'attache aucun fichier ; un chemin explicitement vide renvoie une erreur. Tous les chemins locaux sont vérifiés avant tout téléversement.
 
 Migration depuis l'ancien découpage CSV : remplacez `--attachment a,b` par `--attachment a --attachment b` pour joindre deux fichiers. La première forme désigne désormais un seul fichier nommé `a,b`. Retirez les guillemets CSV supplémentaires de l'ancien contournement `--attachment '"report,final.csv"'` ; utilisez `--attachment 'report,final.csv'`, sauf si le nom du fichier contient réellement ces guillemets doubles.
 
@@ -550,8 +575,8 @@ Migration depuis l'ancien découpage CSV : remplacez `--attachment a,b` par `--a
 | | `pull-requests <id>` | Lister les PR associées | |
 | | `pull-requests link <id> <pr-url>` | Associer une PR synchronisée dont le titre et la branche ne contiennent pas la clé de la tâche | Rétablit aussi une PR retirée avec `unlink` |
 | | `pull-requests unlink <id> <pr>` | Retirer une PR associée sans qu'elle soit réassociée automatiquement | `<pr>` : URL, numéro ou id de la PR |
-| | `comment list/add/update/delete/resolve/unresolve/pin/unpin` | Gérer les commentaires | `add` : `--content` / `--content-stdin` / `--content-file`, `--parent`, `--attachment` ; `update` : `--expected-revision` (obligatoire), `--content` / `--content-stdin` / `--content-file` ; `list` : `--since`, `--thread`, `--tail`, `--recent`, `--roots-only`, `--summary`, `--compact`, `--full` ; `pin` / `unpin` : épingler ou désépingler des commentaires sur une tâche |
-| | `question ask <issue-id>` | Publier une carte de question dont dépend le prochain run de l'agent ; voir [Répondre à la question d'un agent](/comments#répondre-à-la-question-dun-agent) | `--file` (obligatoire ; questions en JSON), `--content` / `--content-stdin` / `--content-file`, `--parent`, `--idempotency-key` |
+| | `comment list/add/update/delete/resolve/unresolve/pin/unpin` | Gérer les commentaires | `add` : `--content` / `--content-stdin` / `--content-file`, `--parent`, `--attachment`, `--action`, `--steer`, `--steer-active`, `--idempotency-key` ; `update` : `--expected-revision` (obligatoire), `--content` / `--content-stdin` / `--content-file` ; `list` : `--since`, `--thread`, `--tail`, `--recent`, `--roots-only`, `--summary`, `--compact`, `--full` ; `pin` / `unpin` : épingler ou désépingler des commentaires sur une tâche |
+| | `question ask <issue-id>` | Publier une carte de question dont dépend le prochain run de l'agent ; voir [Répondre à la question d'un agent](/comments#répondre-à-la-question-dun-agent) | `--file` (obligatoire ; questions en JSON), `--content` / `--content-stdin` / `--content-file`, `--parent`, `--attachment`, `--idempotency-key` |
 | | `timeline <id>` | Lister l'activité et les commentaires dans l'ordre chronologique | `--action` (répétable), `--activity-only`, `--since`, `--tail` |
 | | `wakeup events/list/get/create/update/disable/trigger/delete/checkin/runs` | Gérer les réveils de tâche ; voir [Réveils de tâche](/issue-wakeups) | `create` / `update` : `--agent-id`, `--kind` (`event`, `at`, `every`, `cron`), `--event`, `--mode` (`once`, `continuous`), `--max-fires`, `--at` / `--after`, `--every`, `--cron`, `--timezone`, conditions `--until-*`, `--expires-in` / `--expires-at`, `--instruction` / `--instruction-file` ; `checkin` : `--note` |
 | | `subscriber list/add/remove <issue-id>` | Gérer les abonnés | `--user`, `--user-id` (par défaut, l'utilisateur actuel) |
@@ -563,7 +588,7 @@ Migration depuis l'ancien découpage CSV : remplacez `--attachment a,b` par `--a
 | | `usage <issue-id>` | Afficher la consommation de tokens agrégée | |
 | | `rerun-task <run-id>` | Relancer une exécution précise avec son agent et son contexte de déclenchement d’origine | `--issue`, `--fresh` |
 | | `cancel-task <task-id>` | Annuler une exécution en cours ou en file d'attente | `--issue` |
-| `project` | `get/create/update/delete` | Gérer les projets | `create` : `--title` (obligatoire), `--lead`, `--workflow`, `--status`, `--icon`, `--start-date`, `--due-date`, `--repo` (répétable), `--visibility` (`workspace` ou `private`), `--member` (répétable, avec `--visibility private`) ; `update` : `--visibility`, `--member` (ajoute les membres, que le projet devienne privé ou le soit déjà). Sur Multica Cloud, rendre un projet privé ou y ajouter des membres nécessite le forfait Business |
+| `project` | `get/create/update/delete` | Gérer les projets | `create` : `--title` (obligatoire), `--lead`, `--workflow`, `--status`, `--icon`, `--start-date`, `--due-date`, `--repo` (répétable), `--visibility` (`workspace` ou `private`), `--member` (répétable, avec `--visibility private`) ; `update` : `--visibility`, `--member` (ajoute les membres, que le projet devienne privé ou le soit déjà). Sur Multica Cloud, rendre un projet privé ou y ajouter des membres nécessite le forfait Business ou Scale |
 | | `list` | Lister et filtrer les projets | `--status`, `--priority`, `--lead`, `--search`, `--archived`, `--sort` (`name`, `priority`, `status`, `progress`, `start_date`, `due_date`, `created_at`, `last_activity_at`), `--direction` (`asc` / `desc`), `--limit` (1–200), `--offset` |
 | | `overview <id>` | Renvoyer en une lecture le projet, son avancement, ses ressources, les agents actifs et l'activité récente | `--output` (`json` par défaut, ou `table`) |
 | | `progress <id>` | Afficher l'avancement du projet, l'historique hebdomadaire, la prévision et la répartition | `--history`, `--by` (`assignee` ou `label`), `--output` (`table` ou `json`) |
@@ -584,7 +609,7 @@ Migration depuis l'ancien découpage CSV : remplacez `--attachment a,b` par `--a
 | | `create/update/edit` | Créer un document, remplacer son titre ou tout son contenu, ou remplacer un texte cité. `edit` ne demande pas de révision et reste sûr pendant que d'autres modifient le document | `create` : `--title`, `--folder`, `--visibility` (`workspace` ou `private`), `--content` / `--content-file` / `--content-stdin`, `--message` ; `update` : `--base-revision` (obligatoire, issu de `doc get`) ; `edit` : `--old` / `--old-file`, `--new` / `--new-file`, `--replace-all` |
 | | `move <doc-id>` | Déplacer un document dans un dossier, au niveau racine ou entre portées de visibilité | `--folder` (ID de dossier ou `root`), `--visibility` (`workspace` ou `private`, humains uniquement) |
 | | `history/restore <doc-id>` | Lister les versions ou en afficher une ; restaurer une version antérieure comme nouvelle version | `history` : `--version` ; `restore` : `--version`, `--base-revision` (tous deux obligatoires) |
-| | `comment list/add <doc-id>` | Lire les discussions d'un document et y répondre. Ouvrir, résoudre et supprimer une discussion reste réservé aux personnes | `list` : `--thread`, `--include-resolved` ; `add` : `--parent` (obligatoire), `--content` / `--content-file` / `--content-stdin` |
+| | `comment list/add <doc-id>` | Lire les discussions d'un document et y répondre. Ouvrir, résoudre et supprimer une discussion reste réservé aux personnes. Pour un commentaire racine sur tout le document, la colonne `QUOTE` affiche `-` et `anchor_quote` est vide en JSON. | `list` : `--thread`, `--include-resolved` ; `add` : `--parent` (obligatoire), `--content` / `--content-file` / `--content-stdin` |
 | | `folder list/create/update/move` | Gérer les dossiers de documents ; `update` renomme | `list` : `--scope` (`workspace`, `private`, `all`) ; `create` : `--title`, `--parent`, `--visibility` (`workspace` ou `private`) ; `update` : `--title` ; `move` : `--parent` (ID de dossier ou `root`), `--visibility` (`workspace` ou `private`, humains uniquement) |
 | `agent` | `list/get/create/update/archive/restore` | Gérer les agents | `--name`, `--runtime-id` (obligatoire pour `create`), `--instructions` / `--instructions-file`, `--conversation-starters`, `--model`, `--thinking-level`, `--custom-env` / `--custom-env-file` / `--custom-env-stdin` (`create` uniquement), `--custom-args`, `--mcp-config` / `--mcp-config-file` / `--mcp-config-stdin`, `--permission-mode`, `--visibility` (ancienne forme), `--max-concurrent-tasks` |
 | | `copy <agent-id>` | Copier dans un nouvel agent ; l'original reste intact | `--name` (par défaut, le nom d'origine suivi de ` (copy)`), `--runtime-id` (copier vers un autre runtime exige aussi `--model`), `--no-skills` ; la configuration secrète comme `custom_env`, `mcp_config` et `runtime_config` n'est pas copiée — fournissez-la à nouveau avec les mêmes options que pour `create` |
@@ -611,7 +636,9 @@ Migration depuis l'ancien découpage CSV : remplacez `--attachment a,b` par `--a
 | | `briefs <squad>` | Afficher le contexte de squad que reçoit chaque agent membre ; nécessite le droit de gérer le squad | `--agent` (nom ou ID) |
 | | `member list/add/set-role/remove` | Gérer les membres d'un squad | |
 | | `activity <issue-id> <outcome>` | Enregistrer une évaluation du chef | |
-| `chat` | `history`, `thread [id]` | Lire la session de messagerie externe qu'un agent traite actuellement | `--limit`, `--before` |
+| `chat` | `history` | Lire les derniers messages de la discussion en cours | `--limit`, `--before`, `--around`, `--window` |
+| | `thread [id]` | Lire un fil du canal Slack actuel | `--limit`, `--before` |
+| | `search <query>` | [Rechercher les messages enregistrés de la discussion en cours](#chat-history) | `--limit` |
 | | `wakeup create/list/get/update/cancel/finish/checkin` | Gérer le suivi dans l’exécution de chat en cours ; voir [Réveils de chat](#chat-wakeups) | `--title`, `--instruction` / `--instruction-file`, `--until-*`, `--at` / `--after`, `--every`, `--expires-in` / `--expires-at`; `checkin`: `--note` |
 | `inbox` | `list` | [Lister vos notifications](/inbox) sans les marquer comme lues ; `--archived` ou `--snoozed` liste celles-ci à la place | `--unread`, `--issue`, `--since` (RFC 3339 / `2h` / `1d` / `1w`), `--project`, `--type`, `--output` (`table` ou `json`) ; `--archived` lit toutes les pages |
 | | `count` | Nombre de non-lus dans cet espace de travail et dans chacun de vos espaces ; une exécution d'agent ne voit que son propre espace | `--output` |

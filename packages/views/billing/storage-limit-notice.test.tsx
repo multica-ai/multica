@@ -6,13 +6,18 @@ import type { ReactNode } from "react";
 import { I18nProvider } from "@multica/core/i18n/react";
 import { getTestResources, renderWithI18n } from "../test/i18n";
 import { StorageLimitNotice, storageLimitRefusal, useStorageLimitToast } from "./storage-limit-notice";
+import { readStorageUpload } from "./storage-upgrade";
 
 const h = vi.hoisted(() => ({
   workspace: { id: "ws-1", slug: "acme", name: "Acme Labs" } as { id: string; slug: string; name: string } | null,
   role: "owner" as "owner" | "admin" | "member",
   plan: "free" as string | undefined,
   purchased: 0,
+  storageLimit: 50_000_000_000,
   canAddSeats: false,
+  scaleBytes: undefined as number | undefined,
+  changePlan: undefined as boolean | undefined,
+  prices: undefined as Record<string, unknown> | undefined,
   trialBytes: 200_000_000_000,
   projection: true,
   canStartTrial: false,
@@ -27,24 +32,37 @@ const h = vi.hoisted(() => ({
 function summary() {
   return {
     storageUpgrade: h.projection ? {
-      seats: 2, proBytes: 20_000_000_000, businessBytes: 200_000_000_000, trialBytes: h.trialBytes,
+      seats: 2,
+      proBytes: 20_000_000_000,
+      businessBytes: 200_000_000_000,
+      ...(h.scaleBytes !== undefined ? { scaleBytes: h.scaleBytes } : {}),
+      trialBytes: h.trialBytes,
     } : null,
     entitlement: {
       workspaceId: "ws-1",
       plan: h.plan,
       seats: 1,
-      limits: { storageBytes: { mode: "limited", limit: 50_000_000_000 } },
+      limits: { storageBytes: { mode: "limited", limit: h.storageLimit } },
     },
     seatCapacity: h.purchased ? { purchased: h.purchased } : null,
-    availableActions: { checkout: h.plan === "free", changePlan: h.plan === "pro", purchaseSeats: h.canAddSeats, startTrial: h.canStartTrial },
+    availableActions: {
+      checkout: h.plan === "free",
+      changePlan: h.changePlan ?? h.plan === "pro",
+      purchaseSeats: h.canAddSeats,
+      startTrial: h.canStartTrial,
+    },
   };
 }
 
 beforeEach(() => {
   h.purchased = 0;
+  h.storageLimit = 50_000_000_000;
   h.trialBytes = 200_000_000_000;
   h.projection = true;
   h.canAddSeats = false;
+  h.scaleBytes = undefined;
+  h.changePlan = undefined;
+  h.prices = undefined;
   h.canStartTrial = false;
   h.startTrial.mockReset();
   h.usage = null;
@@ -85,6 +103,9 @@ vi.mock("@tanstack/react-query", async () => {
       }
       if (key[0] === "workspace-subscriptions" && key[2] === "summary") {
         return { data: h.plan ? summary() : undefined };
+      }
+      if (key[0] === "workspace-subscriptions" && key[2] === "prices") {
+        return { data: h.prices };
       }
       return { data: undefined };
     },
@@ -129,6 +150,7 @@ describe("StorageLimitNotice", () => {
     ["free", "Upgrade to Pro", "/acme/settings?tab=billing&upgrade=pro"],
     ["pro", "Upgrade to Business", "/acme/settings?tab=billing&upgrade=business"],
     ["business", "Manage billing", "/acme/settings?tab=billing"],
+    ["scale", "Manage billing", "/acme/settings?tab=billing"],
   ])("offers a %s admin the next step for storage", (plan, label, href) => {
     h.plan = plan;
     renderWithI18n(<StorageLimitNotice refusal={refusal} onDismiss={() => {}} />);
@@ -138,7 +160,130 @@ describe("StorageLimitNotice", () => {
       screen.getByText("Attachment storage is full (1 GB / 1 GB). Existing attachments aren't affected."),
     ).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: label }));
-    expect(h.push).toHaveBeenCalledWith(plan === "business" ? href : expect.stringContaining(href + "&storage_upload="));
+    expect(h.push).toHaveBeenCalledWith(
+      plan === "business" || plan === "scale" ? href : expect.stringContaining(href + "&storage_upload="),
+    );
+  });
+
+  it("offers Upgrade to Scale from Business when seat purchase is unavailable and Scale fits", () => {
+    h.plan = "business";
+    h.changePlan = true;
+    h.scaleBytes = 500_000_000_000;
+    renderWithI18n(<StorageLimitNotice refusal={refusal} onDismiss={() => {}} />);
+    fireEvent.click(screen.getByRole("button", { name: "Upgrade to Scale" }));
+    expect(h.push).toHaveBeenCalledWith(expect.stringContaining("upgrade=scale&storage_upload="));
+  });
+
+  it("offers Add seats alongside Upgrade to Scale on Business with both capacities and costs", () => {
+    h.plan = "business";
+    h.purchased = 2;
+    h.canAddSeats = true;
+    h.changePlan = true;
+    h.scaleBytes = 500_000_000_000;
+    h.prices = {
+      pro: {
+        month: { currency: "usd", unitAmount: 1500, interval: "month", intervalCount: 1 },
+        year: { currency: "usd", unitAmount: 14400, interval: "year", intervalCount: 1 },
+      },
+      business: {
+        month: { currency: "usd", unitAmount: 3000, interval: "month", intervalCount: 1 },
+        year: { currency: "usd", unitAmount: 28800, interval: "year", intervalCount: 1 },
+      },
+      scale: {
+        month: { currency: "usd", unitAmount: 18000, interval: "month", intervalCount: 1 },
+        year: { currency: "usd", unitAmount: 144000, interval: "year", intervalCount: 1 },
+      },
+    };
+    renderWithI18n(<StorageLimitNotice refusal={refusal} onDismiss={() => {}} />);
+
+    expect(
+      screen.getByText(
+        /Each paid seat adds 25 GB \(\$24\.00 \/ month, billed yearly\), or switch to Scale for 500 GB shared \(\$120\.00 \/ month, billed yearly\)\./,
+      ),
+    ).toBeTruthy();
+
+    // Small Business team keeps Add seats alongside Upgrade to Scale.
+    fireEvent.click(screen.getByRole("button", { name: "Add seats" }));
+    expect(h.push).toHaveBeenLastCalledWith("/acme/settings?tab=billing&upgrade=seats");
+
+    fireEvent.click(screen.getByRole("button", { name: "Upgrade to Scale" }));
+    expect(h.push).toHaveBeenLastCalledWith(expect.stringContaining("upgrade=scale&storage_upload="));
+  });
+
+  it("compares post-addition Business cost against Scale across both single-seat and multi-seat boundaries while keeping both actions", () => {
+    // Business yearly ($24/seat/mo) ties synthetic Scale ($120/mo) at 5 seats
+    // and exceeds it at 6 seats ($144/mo > $120/mo).
+    const examplePrices = {
+      pro: {
+        month: { currency: "usd", unitAmount: 1500, interval: "month", intervalCount: 1 },
+        year: { currency: "usd", unitAmount: 14400, interval: "year", intervalCount: 1 },
+      },
+      business: {
+        month: { currency: "usd", unitAmount: 3000, interval: "month", intervalCount: 1 },
+        year: { currency: "usd", unitAmount: 28800, interval: "year", intervalCount: 1 },
+      },
+      scale: {
+        month: { currency: "usd", unitAmount: 18000, interval: "month", intervalCount: 1 },
+        year: { currency: "usd", unitAmount: 144000, interval: "year", intervalCount: 1 },
+      },
+    };
+    h.plan = "business";
+    h.canAddSeats = true;
+    h.changePlan = true;
+    h.scaleBytes = 1_000_000_000_000;
+    h.prices = examplePrices;
+
+    // Case 1: 5 seats (500 GB = 100 GB/seat), storage full; adding 1 seat makes 6 seats ($144 > $120) -> Scale is primary.
+    h.purchased = 5;
+    h.storageLimit = 500_000_000_000;
+    const oneExtraSeatRefusal = {
+      requestedBytes: 1_000_000,
+      filename: "archive.zip",
+      usedBytes: 500_000_000_000,
+      limitBytes: 500_000_000_000,
+    };
+    const first = renderWithI18n(<StorageLimitNotice refusal={oneExtraSeatRefusal} onDismiss={() => {}} />);
+    const firstButtons = screen
+      .getAllByRole("button")
+      .map((btn) => btn.textContent?.trim())
+      .filter((text) => text === "Upgrade to Scale" || text === "Add seats");
+    expect(firstButtons).toEqual(["Upgrade to Scale", "Add seats"]);
+    fireEvent.click(screen.getByRole("button", { name: "Upgrade to Scale" }));
+    expect(h.push).toHaveBeenLastCalledWith(expect.stringContaining("upgrade=scale&storage_upload="));
+    fireEvent.click(screen.getByRole("button", { name: "Add seats" }));
+    expect(h.push).toHaveBeenLastCalledWith("/acme/settings?tab=billing&upgrade=seats");
+    first.unmount();
+
+    // Case 2a: 4 seats (400 GB = 100 GB/seat), 50 GB shortfall -> needs 1 extra seat (5 seats = $120 tie) -> Add seats stays primary.
+    h.purchased = 4;
+    h.storageLimit = 400_000_000_000;
+    const smallShortfall = {
+      requestedBytes: 50_000_000_000,
+      filename: "clip.mp4",
+      usedBytes: 400_000_000_000,
+      limitBytes: 400_000_000_000,
+    };
+    const second = renderWithI18n(<StorageLimitNotice refusal={smallShortfall} onDismiss={() => {}} />);
+    const secondButtons = screen
+      .getAllByRole("button")
+      .map((btn) => btn.textContent?.trim())
+      .filter((text) => text === "Upgrade to Scale" || text === "Add seats");
+    expect(secondButtons).toEqual(["Add seats", "Upgrade to Scale"]);
+    second.unmount();
+
+    // Case 2b: Same 4 seats (400 GB), 150 GB shortfall -> needs 2 extra seats (6 seats = $144 > $120) -> Scale becomes primary.
+    const multiSeatShortfall = {
+      requestedBytes: 150_000_000_000,
+      filename: "dataset.tar",
+      usedBytes: 400_000_000_000,
+      limitBytes: 400_000_000_000,
+    };
+    renderWithI18n(<StorageLimitNotice refusal={multiSeatShortfall} onDismiss={() => {}} />);
+    const thirdButtons = screen
+      .getAllByRole("button")
+      .map((btn) => btn.textContent?.trim())
+      .filter((text) => text === "Upgrade to Scale" || text === "Add seats");
+    expect(thirdButtons).toEqual(["Upgrade to Scale", "Add seats"]);
   });
 
   it("compares two seats, including the new bytes, and only offers a plan that fits", () => {
@@ -487,6 +632,126 @@ describe("useStorageLimitToast", () => {
         action: expect.objectContaining({ label: "Add seats" }),
       }),
     ));
+  });
+
+  it("prefers Upgrade to Scale in the toast when adding required Business seats exceeds Scale", async () => {
+    h.plan = "business";
+    h.purchased = 5;
+    h.storageLimit = 500_000_000_000;
+    h.canAddSeats = true;
+    h.changePlan = true;
+    h.scaleBytes = 1_000_000_000_000;
+    const client = seededClient();
+    client.setQueryData(["workspace-subscriptions", "ws-1", "prices"], {
+      pro: {
+        month: { currency: "usd", unitAmount: 1500, interval: "month", intervalCount: 1 },
+        year: { currency: "usd", unitAmount: 14400, interval: "year", intervalCount: 1 },
+      },
+      business: {
+        month: { currency: "usd", unitAmount: 3000, interval: "month", intervalCount: 1 },
+        year: { currency: "usd", unitAmount: 28800, interval: "year", intervalCount: 1 },
+      },
+      scale: {
+        month: { currency: "usd", unitAmount: 18000, interval: "month", intervalCount: 1 },
+        year: { currency: "usd", unitAmount: 144000, interval: "year", intervalCount: 1 },
+      },
+    });
+    const fullError = new ApiError("full", 403, "Forbidden", {
+      code: "storage_limit_reached",
+      requested_bytes: 1_000_000,
+      used_bytes: 500_000_000_000,
+      limit_bytes: 500_000_000_000,
+    });
+    const { result } = renderHook(() => useStorageLimitToast(), { wrapper: wrap(client) });
+    result.current(fullError, "archive.zip");
+    await waitFor(() =>
+      expect(h.toastError).toHaveBeenCalledWith(
+        "archive.zip wasn't uploaded",
+        expect.objectContaining({
+          action: expect.objectContaining({ label: "Upgrade to Scale" }),
+        }),
+      ),
+    );
+    const options = h.toastError.mock.calls[0]![1] as { action: { onClick: () => void } };
+    options.action.onClick();
+    expect(h.push).toHaveBeenCalledWith(expect.stringContaining("upgrade=scale&storage_upload="));
+  });
+
+  it("defers storage upload token creation until click so concurrent toasts preserve each file for Free -> Pro and Business -> Scale", async () => {
+    const extractToken = (href: string) => new URL(href, "https://app.test").searchParams.get("storage_upload") ?? "";
+
+    // Free -> Pro: two concurrent refusals create two toasts; clicking each recovers its own file.
+    const freeClient = seededClient();
+    const { result: freeToast, unmount } = renderHook(() => useStorageLimitToast(), { wrapper: wrap(freeClient) });
+    freeToast.current(storageError(), "first.png");
+    freeToast.current(storageError(), "second.png");
+    await waitFor(() => expect(h.toastError).toHaveBeenCalledTimes(2));
+
+    const firstFree = h.toastError.mock.calls[0]![1] as { action: { onClick: () => void } };
+    const secondFree = h.toastError.mock.calls[1]![1] as { action: { onClick: () => void } };
+
+    firstFree.action.onClick();
+    const firstFreeHref = h.push.mock.lastCall![0] as string;
+    expect(readStorageUpload(extractToken(firstFreeHref), "ws-1", "pro")?.filename).toBe("first.png");
+
+    secondFree.action.onClick();
+    const secondFreeHref = h.push.mock.lastCall![0] as string;
+    expect(readStorageUpload(extractToken(secondFreeHref), "ws-1", "pro")?.filename).toBe("second.png");
+    unmount();
+
+    // Business -> Scale (Scale preferred): two concurrent refusals both preserve their own upload on click.
+    h.toastError.mockReset();
+    h.push.mockReset();
+    h.plan = "business";
+    h.purchased = 5;
+    h.storageLimit = 500_000_000_000;
+    h.canAddSeats = true;
+    h.changePlan = true;
+    h.scaleBytes = 1_000_000_000_000;
+    const businessClient = seededClient();
+    businessClient.setQueryData(["workspace-subscriptions", "ws-1", "prices"], {
+      pro: {
+        month: { currency: "usd", unitAmount: 1500, interval: "month", intervalCount: 1 },
+        year: { currency: "usd", unitAmount: 14400, interval: "year", intervalCount: 1 },
+      },
+      business: {
+        month: { currency: "usd", unitAmount: 3000, interval: "month", intervalCount: 1 },
+        year: { currency: "usd", unitAmount: 28800, interval: "year", intervalCount: 1 },
+      },
+      scale: {
+        month: { currency: "usd", unitAmount: 18000, interval: "month", intervalCount: 1 },
+        year: { currency: "usd", unitAmount: 144000, interval: "year", intervalCount: 1 },
+      },
+    });
+    const fullError = (bytes: number) =>
+      new ApiError("full", 403, "Forbidden", {
+        code: "storage_limit_reached",
+        requested_bytes: bytes,
+        used_bytes: 500_000_000_000,
+        limit_bytes: 500_000_000_000,
+      });
+
+    const { result: businessToast } = renderHook(() => useStorageLimitToast(), { wrapper: wrap(businessClient) });
+    businessToast.current(fullError(1_000_000), "first.zip");
+    businessToast.current(fullError(2_000_000), "second.zip");
+    await waitFor(() => expect(h.toastError).toHaveBeenCalledTimes(2));
+
+    const firstBiz = h.toastError.mock.calls[0]![1] as { action: { onClick: () => void } };
+    const secondBiz = h.toastError.mock.calls[1]![1] as { action: { onClick: () => void } };
+
+    firstBiz.action.onClick();
+    const firstBizHref = h.push.mock.lastCall![0] as string;
+    expect(readStorageUpload(extractToken(firstBizHref), "ws-1", "scale")).toMatchObject({
+      filename: "first.zip",
+      bytes: 1_000_000,
+    });
+
+    secondBiz.action.onClick();
+    const secondBizHref = h.push.mock.lastCall![0] as string;
+    expect(readStorageUpload(extractToken(secondBizHref), "ws-1", "scale")).toMatchObject({
+      filename: "second.zip",
+      bytes: 2_000_000,
+    });
   });
 
   it("sends a Free admin who may start the trial to Billing, where the trial card comes first", async () => {

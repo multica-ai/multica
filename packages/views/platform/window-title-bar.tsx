@@ -12,7 +12,7 @@ import { createContext, useContext, type CSSProperties, type ReactNode } from "r
  * it (the side peek) resets this to `null`, so its own header stays a header.
  */
 export interface WindowTitleBar {
-  leadingInset: number;
+  leadingInset?: number | null;
 }
 
 const WindowTitleBarContext = createContext<WindowTitleBar | null>(null);
@@ -45,6 +45,6 @@ export const WINDOW_TITLE_BAR_CLASS =
 export function windowTitleBarStyle(titleBar: WindowTitleBar): CSSProperties {
   return {
     WebkitAppRegion: "drag",
-    paddingLeft: titleBar.leadingInset,
+    ...(titleBar.leadingInset != null ? { paddingLeft: titleBar.leadingInset } : {}),
   } as CSSProperties;
 }

@@ -29,9 +29,14 @@ export function OfflineBanner({ agentName, availability }: Props) {
   if (availability === "unstable") {
     return (
       <div className={cn(CHAT_GUTTER, "mb-2")}>
-        <div className={cn(CHAT_COLUMN, "flex items-center gap-1.5 rounded-lg bg-warning/10 px-3 py-1.5 text-caption text-foreground ring-1 ring-warning/30")}>
+        <div
+          className={cn(
+            CHAT_COLUMN,
+            "flex items-center gap-2 rounded-lg bg-warning-soft px-3 py-2 text-caption text-foreground ring-1 ring-warning/25",
+          )}
+        >
           <AlertCircle className="size-3.5 shrink-0 text-warning" />
-          <span className="truncate">
+          <span className="min-w-0 flex-1 leading-snug">
             {t(($) => $.offline_banner.unstable, { name })}
           </span>
         </div>
@@ -40,9 +45,14 @@ export function OfflineBanner({ agentName, availability }: Props) {
   }
   return (
     <div className={cn(CHAT_GUTTER, "mb-2")}>
-      <div className={cn(CHAT_COLUMN, "flex items-center gap-1.5 rounded-lg bg-surface px-3 py-1.5 text-caption text-muted-foreground ring-1 ring-surface-border")}>
+      <div
+        className={cn(
+          CHAT_COLUMN,
+          "flex items-center gap-2 rounded-lg bg-surface px-3 py-2 text-caption text-muted-foreground ring-1 ring-surface-border",
+        )}
+      >
         <WifiOff className="size-3.5 shrink-0" />
-        <span className="truncate">
+        <span className="min-w-0 flex-1 leading-snug">
           {t(($) => $.offline_banner.offline, { name })}
         </span>
       </div>

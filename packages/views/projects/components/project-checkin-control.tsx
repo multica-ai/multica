@@ -1,36 +1,51 @@
 "use client";
 
+import { useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ApiError, errorCode } from "@multica/core/api";
 import { useReducedMotion } from "@multica/core/appearance";
+import {
+  parseWorkspaceAutomationSettings,
+  resolveEffectiveQuietHours,
+} from "@multica/core/autopilots";
 import { useWorkspaceId } from "@multica/core/hooks";
+import { useWorkspaceSlug } from "@multica/core/paths";
 import { projectCheckinOptions } from "@multica/core/projects/queries";
-import { cn } from "@multica/ui/lib/utils";
+import { workspaceListOptions } from "@multica/core/workspace/queries";
+import { IconButton } from "@multica/ui/components/common/icon-button";
 import { Button } from "@multica/ui/components/ui/button";
-import { Dialog, DialogContent, DialogTitle } from "@multica/ui/components/ui/dialog";
 import { Spinner } from "@multica/ui/components/ui/spinner";
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@multica/ui/components/ui/collapsible";
+import { Collapsible, CollapsibleContent } from "@multica/ui/components/ui/collapsible";
+import { PopoverTitle } from "@multica/ui/components/ui/popover";
+import { cn } from "@multica/ui/lib/utils";
 import { toast } from "sonner";
 import { useRunProjectCheckin, useUpdateProject } from "@multica/core/projects/mutations";
-import { useState } from "react";
+import { Clock, Moon, RotateCcw, Settings2 } from "@multica/ui/icons";
 import { InputGroup, InputGroupAddon, InputGroupTimeInput } from "@multica/ui/components/ui/input-group";
-import { TimezonePicker } from "../../autopilots/components/pickers/timezone-picker";
-import { browserTimezone, timezoneOptions } from "../../common/timezone-select";
-import { formatInTimeZone } from "../../common/format-in-time-zone";
-import { CalendarClock, Clock, Moon } from "@multica/ui/icons";
 import { Tabs, TabsList, TabsTrigger } from "@multica/ui/components/ui/tabs";
 import { Switch } from "@multica/ui/components/ui/switch";
-import { DropdownMenuItem } from "@multica/ui/components/ui/dropdown-menu";
+import { browserTimezone, timezoneOptions } from "../../common/timezone-select";
+import { formatInTimeZone } from "../../common/format-in-time-zone";
 import { formatDeadlineClock } from "../../chat/components/chat-wakeups";
 import { failureReasonLabel, FAILURE_REASON_I18N_KEYS } from "../../agents/components/tabs/task-failure";
+import { clockInTimeZone } from "../../autopilots/components/automation-time";
+import { QuietHoursOverrideControl } from "../../autopilots/components/automation-silence-sheet";
+import { cityLabel, TimezonePicker } from "../../autopilots/components/pickers/timezone-picker";
 import { RichContent } from "../../rich-content";
 import { useLocale, useT } from "../../i18n";
-import type { CheckinQuietHours, Project, ProjectCheckinStatus } from "@multica/core/types";
+import type { CheckinDailyTime, Project, UpdateProjectRequest } from "@multica/core/types";
+import { CheckinInstructionsRow } from "./project-checkin-instructions";
+import { PanelPage } from "./project-panel-page";
 
 const INTERVALS = [1800, 3600, 14400, 86400] as const;
+const DAILY = 86400;
 const DEFAULT_INTERVAL = 14400;
+const DEFAULT_DAILY_TIME = "10:00";
 
-function intervalOf(project: Project) {
+export const SETTINGS_PAGE = "settings";
+export const BRIEF_PAGE = "brief";
+
+export function intervalOf(project: Project) {
   return INTERVALS.find((seconds) => seconds === project.checkin_interval_seconds) ?? DEFAULT_INTERVAL;
 }
 
@@ -45,293 +60,367 @@ export function useCheckinLabel(project: Project) {
     : t(($) => $.wakeup.cadence, { interval: t(($) => $.wakeup.intervals[seconds]) });
 }
 
-// The compact project page has no workbench header. Keep the dialog outside
-// the menu so closing the menu cannot unmount an in-flight request.
-export function ProjectCheckinMenuItem({ disabled, onOpen }: { disabled: boolean; onOpen: () => void }) {
-  const { t } = useT("projects");
-  return (
-    <DropdownMenuItem disabled={disabled} data-testid="project-checkin-menu" onClick={onOpen}>
-      <CalendarClock className="size-3.5" />
-      {t(($) => $.wakeup.project)}
-    </DropdownMenuItem>
-  );
-}
-
-export function ProjectCheckinDialog({ project, open, onOpenChange }: {
-  project: Project;
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-}) {
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="gap-0 p-0">
-        <ProjectCheckinSection project={project} dialog />
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-function useCheckinFeedback(run: ProjectCheckinStatus | undefined, error: unknown) {
-  const { t } = useT("projects");
-  const { t: agents } = useT("agents");
-  const time = formatDeadlineClock(run?.at, useLocale());
-  if (error) {
-    switch (errorCode(error)) {
-      case "chat_busy": return t(($) => $.wakeup.busy);
-      case "lead_offline": return t(($) => $.wakeup.outcomes.skipped_offline);
-      case "checkin_unavailable":
-      case "checkin_forbidden": return t(($) => $.wakeup.unavailable);
-      default: return t(($) => $.wakeup.failed);
-    }
-  }
-  if (!run || run.status === "idle") return "";
-  const stamp = run.manual ? t(($) => $.wakeup.manual, { time }) : t(($) => $.wakeup.last, { time });
-  switch (run.status) {
-    case "running": return run.manual ? stamp : t(($) => $.wakeup.started, { time });
-    case "silent": return `${stamp} · ${t(($) => $.wakeup.outcomes.checked_in_silent)}`;
-    case "reported": return stamp;
-    case "offline": return t(($) => $.wakeup.outcomes.skipped_offline);
-    case "cancelled": return t(($) => $.wakeup.cancelled);
-    case "timeout": return t(($) => $.wakeup.timeout);
-    case "failed":
-      return run.failure_reason && Object.hasOwn(FAILURE_REASON_I18N_KEYS, run.failure_reason)
-        ? failureReasonLabel(run.failure_reason, agents)
-        : t(($) => $.wakeup.failed);
-    default: return t(($) => $.wakeup.status_failed);
+/** Why a check-in could not start. */
+export function checkinErrorText(t: ReturnType<typeof useT<"projects">>["t"], error: unknown): string {
+  switch (errorCode(error)) {
+    case "chat_busy": return t(($) => $.wakeup.busy);
+    case "lead_offline": return t(($) => $.wakeup.offline);
+    case "checkin_unavailable": return t(($) => $.wakeup.unavailable);
+    case "checkin_forbidden": return t(($) => $.wakeup.no_permission);
+    default: return t(($) => $.wakeup.failed);
   }
 }
 
-export function ProjectCheckinSection({ project, dialog = false }: { project: Project; dialog?: boolean }) {
+/** The schedule, the latest check-in and what may be done about them, for every page of the card. */
+export function useProjectCheckin(project: Project) {
   const { t } = useT("projects");
-  const reduceMotion = useReducedMotion();
   const locale = useLocale();
+  const wsId = useWorkspaceId();
+  const wsSlug = useWorkspaceSlug();
+  const { data: workspaces = [] } = useQuery({ ...workspaceListOptions(), enabled: Boolean(wsSlug) });
+  const workspace = wsSlug ? workspaces.find((w) => w.slug === wsSlug) : undefined;
+  const workspaceQuiet = parseWorkspaceAutomationSettings(workspace?.settings).quietHours;
   const update = useUpdateProject();
-  const enabled = Boolean(project.checkin_enabled);
-  const interval = intervalOf(project);
   const sessionId = project.chat_session_id ?? "";
   const closed = !!project.archived_at || project.status === "completed" || project.status === "cancelled";
-  const wsId = useWorkspaceId();
   const status = useQuery(projectCheckinOptions(wsId, project.id, closed ? "" : sessionId));
   const start = useRunProjectCheckin(project.id, sessionId);
   const forbidden = status.error instanceof ApiError && [403, 404].includes(status.error.status);
-  const disabled = update.isPending || closed || forbidden || !sessionId;
   // Never show a cached brief after a permission change or while reopening.
   const run = status.isFetchedAfterMount && !status.isError ? status.data : undefined;
   const running = start.isPending || run?.status === "running";
-  const issue = running || start.context?.previousRunAt !== run?.at ? null : start.error;
-  const refresh = status.isError || run?.status === "unknown";
-  const retry = refresh || !!issue || ["offline", "failed", "cancelled", "timeout"].includes(run?.status ?? "");
-  const feedback = useCheckinFeedback(start.isPending ? undefined : run, issue);
-  const hours = project.checkin_quiet_hours;
-  const otherZone = hours?.enabled && hours.timezone !== browserTimezone();
-  const localNext = otherZone && run?.next_at
-    ? formatInTimeZone(run.next_at, undefined, locale)
-    : formatDeadlineClock(run?.next_at, locale);
-  const next = otherZone && run?.next_at ? formatInTimeZone(run.next_at, hours.timezone, locale) : localNext;
-  const overdue = !update.isPending && run?.overdue;
-  const Title = dialog ? DialogTitle : "h3";
-  const lastScheduled = project.checkin_last_outcome;
-  const checkedAt = formatDeadlineClock(project.checkin_last_checked_at, locale);
-  const lastSkip = lastScheduled === "skipped_offline" || lastScheduled === "skipped_no_change"
-    ? t(($) => $.wakeup.outcomes[lastScheduled])
-    : "";
+  const scheduled = Boolean(project.checkin_enabled) && !update.isPending ? run : undefined;
+  const { hours } = resolveEffectiveQuietHours(project.checkin_quiet_hours, workspaceQuiet);
+  const interval = intervalOf(project);
+  const dailyZone = interval === DAILY ? project.checkin_daily_time?.timezone : undefined;
+  const disabled = update.isPending || closed || forbidden || !sessionId;
 
-  function save(checked: boolean, seconds: number) {
-    if (disabled || (checked === enabled && seconds === interval)) return;
-    void update.mutateAsync({
-      id: project.id,
-      checkin_enabled: checked,
-      checkin_interval_seconds: seconds,
-    }).catch(() => toast.error(t(($) => $.wakeup.update_failed)));
+  return {
+    sessionId, closed, forbidden, disabled, status, start, run, running, workspaceQuiet,
+    locked: closed || forbidden,
+    enabled: Boolean(project.checkin_enabled),
+    interval,
+    next: formatDeadlineClock(scheduled?.next_at, locale),
+    scheduleZone: dailyZone ?? (hours?.enabled ? hours.timezone : undefined),
+    overdue: scheduled?.overdue,
+    quiet: hours?.enabled && scheduled?.quiet,
+    /** Sends only what changed: a new frequency must not turn check-ins on or forget why they paused. */
+    save(change: UpdateProjectRequest) {
+      if (disabled) return;
+      void update
+        .mutateAsync({ id: project.id, ...change })
+        .catch(() => toast.error(t(($) => $.wakeup.update_failed)));
+    },
+  };
+}
+
+type Checkin = ReturnType<typeof useProjectCheckin>;
+type Tone = "muted" | "warning" | "destructive";
+const TONES: Record<Tone, string> = {
+  muted: "text-muted-foreground",
+  warning: "text-warning",
+  destructive: "text-destructive",
+};
+
+/** What the latest check-in came to. */
+function useLatestCheckin(project: Project, { run, running, status, start }: Checkin) {
+  const { t } = useT("projects");
+  const { t: agents } = useT("agents");
+  const locale = useLocale();
+  // An error belongs to the run that was on screen when it was asked for.
+  const error = running || start.context?.previousRunAt !== run?.at ? null : start.error;
+  const refresh = status.isError || run?.status === "unknown";
+  const time = formatDeadlineClock(run?.at, locale);
+  const result = (text: string, tone: Tone = "muted", retry = tone !== "muted") => ({ text, tone, retry, refresh, error });
+
+  if (refresh) return result(t(($) => $.wakeup.status_failed), "muted", true);
+  if (error) {
+    const code = errorCode(error);
+    return result(checkinErrorText(t, error), code === "lead_offline" ? "warning" : code === "chat_busy" ? "muted" : "destructive", true);
+  }
+  if (!run) return result("");
+  if (run.status === "running") return result(t(($) => $.wakeup.started, { time }));
+  // Any later run, manual ones included, replaces a skipped outcome.
+  if (project.checkin_last_outcome === "skipped_offline") return result(t(($) => $.wakeup.offline), "warning");
+  if (project.checkin_last_outcome === "skipped_no_change") {
+    const checked = formatDeadlineClock(project.checkin_last_checked_at, locale);
+    const same = t(($) => $.wakeup.outcomes.skipped_no_change);
+    return result(checked ? `${t(($) => $.wakeup.last, { time: checked })} · ${same}` : same);
+  }
+  const stamp = run.manual ? t(($) => $.wakeup.manual, { time }) : t(($) => $.wakeup.last, { time });
+  switch (run.status) {
+    case "idle": return result(t(($) => $.wakeup.description));
+    case "silent": return result(`${stamp} · ${t(($) => $.wakeup.outcomes.checked_in_silent)}`);
+    case "reported": return result(stamp);
+    case "offline": return result(t(($) => $.wakeup.offline), "warning");
+    case "cancelled": return result(t(($) => $.wakeup.cancelled), "muted", true);
+    case "timeout": return result(t(($) => $.wakeup.timeout), "destructive");
+    case "failed":
+      return result(
+        run.failure_reason && Object.hasOwn(FAILURE_REASON_I18N_KEYS, run.failure_reason)
+          ? t(($) => $.wakeup.failed_reason, { reason: failureReasonLabel(run.failure_reason, agents) })
+          : t(($) => $.wakeup.failed),
+        "destructive",
+      );
+    default: return result(t(($) => $.wakeup.status_failed), "muted", true);
+  }
+}
+
+/**
+ * When a Daily check-in runs. One that never got a time keeps its own moment,
+ * so show that until someone picks another.
+ */
+function DailyTimeControl({ value, nextAt, disabled, onSave }: {
+  value: CheckinDailyTime | null | undefined;
+  nextAt: string | null | undefined;
+  disabled: boolean;
+  onSave: (next: CheckinDailyTime) => void;
+}) {
+  const { t } = useT("autopilots");
+  const [draft, setDraft] = useState<string>();
+  const timezone = value?.timezone ?? browserTimezone();
+  const saved = value?.time ?? (clockInTimeZone(nextAt ?? "", timezone) || DEFAULT_DAILY_TIME);
+
+  function commit() {
+    if (draft && draft !== saved && !disabled) onSave({ time: draft, timezone });
+    setDraft(undefined);
   }
 
   return (
-    <section className={cn("shrink-0 p-3.5", !dialog && "border-t border-surface-border")}>
-      <div className={cn("flex items-center justify-between gap-2", dialog && "pr-8")}>
-        <Title className="text-label font-medium text-foreground">{t(($) => $.wakeup.project)}</Title>
-        {!closed && !forbidden && (
-          <Button
-            data-testid="project-checkin-run"
-            variant="outline"
-            size="sm"
-            className="gap-1.5 px-2 text-caption font-normal"
-            disabled={disabled || running || (!run && !refresh) || (refresh && status.isFetching)}
-            onClick={() => {
-              if (refresh) void status.refetch();
-              else start.mutate();
-            }}
+    <div className="flex items-center gap-1 pt-2">
+      <span className="mr-auto text-label text-foreground">{t(($) => $.schedule_editor.time_label)}</span>
+      <TimezonePicker
+        className="h-7 w-auto min-w-0 max-w-full gap-1 border-transparent px-1 text-caption text-muted-foreground dark:bg-transparent [&>svg:first-child]:hidden"
+        value={timezone}
+        options={timezoneOptions(timezone)}
+        disabled={disabled}
+        ariaLabel={t(($) => $.schedule_editor.a11y.timezone)}
+        onChange={(next) => {
+          if (next !== timezone) onSave({ time: draft ?? saved, timezone: next });
+        }}
+      />
+      <InputGroup
+        className="h-7 w-24 shrink-0 rounded-md"
+        onBlur={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget)) commit();
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            commit();
+          }
+        }}
+      >
+        <InputGroupAddon className="pl-2 pr-0">
+          <Clock className="size-3.5 text-muted-foreground" />
+        </InputGroupAddon>
+        <InputGroupTimeInput
+          className="gap-0 px-1 [&_input]:w-5 [&_input]:text-label"
+          disabled={disabled}
+          showIcon={false}
+          value={draft ?? saved}
+          hourLabel={t(($) => $.schedule_editor.a11y.fixed_hour)}
+          minuteLabel={t(($) => $.schedule_editor.a11y.fixed_minute)}
+          onChange={setDraft}
+        />
+      </InputGroup>
+    </div>
+  );
+}
+
+/** The first screen's check-in block: when it runs next, what it last said, and its switch. */
+export function CheckinSummary({ project, checkin, onSettings, onBrief }: {
+  project: Project;
+  checkin: Checkin;
+  onSettings: () => void;
+  onBrief: (brief: { title: string; content: string }) => void;
+}) {
+  const { t } = useT("projects");
+  const { t: autopilots } = useT("autopilots");
+  const locale = useLocale();
+  const { run, running, status, start, enabled, interval, next, closed, locked, disabled } = checkin;
+  const latest = useLatestCheckin(project, checkin);
+  const cadence = interval === DAILY
+    ? t(($) => $.wakeup.intervals[DAILY])
+    : t(($) => $.wakeup.every, { interval: t(($) => $.wakeup.intervals[interval]) });
+  const nextRun = next && autopilots(($) => $.automation.popover.next_run, { time: next });
+
+  let schedule: ReactNode = [cadence, nextRun].filter(Boolean).join(" · ");
+  if (project.archived_at) schedule = t(($) => $.wakeup.archived);
+  else if (closed) schedule = t(($) => $.wakeup.closed);
+  else if (checkin.forbidden) schedule = `${cadence} · ${t(($) => $.wakeup.no_permission)}`;
+  else if (!enabled) {
+    schedule = project.checkin_paused_reason === "idle_paused"
+      ? t(($) => $.wakeup.idle)
+      : `${cadence} · ${t(($) => $.wakeup.off)}`;
+  } else if (checkin.quiet) {
+    schedule = (
+      <>
+        <Moon aria-hidden className="mr-1 inline size-3 align-[-1.5px]" />
+        {[t(($) => $.wakeup.quiet_active), nextRun].filter(Boolean).join(" · ")}
+      </>
+    );
+  } else if (checkin.overdue) {
+    schedule = <>{cadence} · <span className="text-warning">{t(($) => $.wakeup.overdue)}</span></>;
+  }
+
+  return (
+    <section className="p-1.5">
+      <div className={cn("flex min-w-0 items-center gap-2 rounded-md px-2 py-1.5 transition-colors", !locked && "hover:bg-surface-hover")}>
+        <div className="min-w-0 flex-1">
+          <PopoverTitle className="truncate text-label font-medium text-foreground">{t(($) => $.wakeup.project)}</PopoverTitle>
+          <p className="text-pretty text-caption text-muted-foreground tabular-nums">{schedule}</p>
+        </div>
+        {!locked && (
+          <IconButton
+            size="icon-xs"
+            data-panel-page={SETTINGS_PAGE}
+            className="shrink-0 text-muted-foreground"
+            label={t(($) => $.wakeup.settings)}
+            onClick={onSettings}
           >
-            {running && <Spinner aria-hidden className="size-3" />}
-            {running ? t(($) => $.wakeup.running) : retry ? t(($) => $.wakeup.retry) : t(($) => $.wakeup.run_now)}
-          </Button>
+            <Settings2 aria-hidden />
+          </IconButton>
         )}
-      </div>
-      <div role="status" className="mt-1 text-caption leading-relaxed text-muted-foreground tabular-nums">
-        {closed || forbidden ? t(($) => $.wakeup.unavailable) : refresh ? t(($) => $.wakeup.status_failed)
-          : feedback || (running ? t(($) => $.wakeup.running) : t(($) => $.wakeup.description))}
-        {run?.brief && !issue && !running && (
-          <Collapsible key={run.message_id} className="inline">
-            <CollapsibleTrigger className="ml-2 text-brand hover:underline">
-              {t(($) => $.wakeup.view_brief)}
-            </CollapsibleTrigger>
-            {/* Keep the natural height until close instead of rounding to scrollHeight for one frame. */}
-            <CollapsibleContent className={reduceMotion ? "h-auto transition-none" : undefined}>
-              <div className="pt-2 text-foreground">
-                <RichContent content={run.brief} density="compact" phase="settled" />
-              </div>
-            </CollapsibleContent>
-          </Collapsible>
-        )}
-      </div>
-      <div className="mt-3.5 flex items-center justify-between gap-2">
-        <span className="text-label text-foreground">{t(($) => $.wakeup.automatic)}</span>
         <Switch
           checked={enabled}
           disabled={disabled}
           aria-label={t(($) => $.wakeup.automatic)}
           data-testid="project-checkin-popover-switch"
-          onCheckedChange={(checked) => save(checked, interval)}
+          onCheckedChange={(checked) => checkin.save({ checkin_enabled: checked, checkin_interval_seconds: interval })}
         />
       </div>
-      {!enabled && project.checkin_paused_reason === "idle_paused" && (
-        <p className="mt-1 text-caption text-muted-foreground">{t(($) => $.wakeup.idle)}</p>
-      )}
-      {enabled && (
-        <>
-          <Tabs value={interval} onValueChange={(value) => save(true, Number(value))} className="mt-2.5">
-            <TabsList aria-label={t(($) => $.wakeup.frequency)} className="w-full">
-              {INTERVALS.map((seconds) => (
-                <TabsTrigger
-                  key={seconds}
-                  value={seconds}
-                  disabled={disabled}
-                  data-testid={`project-checkin-interval-${seconds}`}
-                  className="min-w-0 px-1 text-caption font-normal data-active:font-medium"
-                >
-                  {t(($) => $.wakeup.intervals[seconds])}
-                </TabsTrigger>
-              ))}
-            </TabsList>
-          </Tabs>
-          <QuietHoursControl
-            hours={hours}
-            disabled={disabled}
-            save={(value) => {
-              void update.mutateAsync({ id: project.id, checkin_quiet_hours: value })
-                .catch(() => toast.error(t(($) => $.wakeup.update_failed)));
-            }}
-          />
-          <div className="mt-2.5 flex flex-wrap justify-between gap-x-2 gap-y-1 text-caption text-muted-foreground tabular-nums">
-            <span className="inline-flex flex-wrap items-center gap-x-1.5 gap-y-1">
-              {hours?.enabled && run?.quiet && !update.isPending && (
-                <span className="inline-flex items-center gap-1">
-                  <Moon aria-hidden className="size-3.5" />{t(($) => $.wakeup.quiet_active)}
-                </span>
-              )}
-              {overdue ? t(($) => $.wakeup.overdue) : next && !update.isPending
-                ? t(($) => $.wakeup.next_checkin, { time: next })
-                : t(($) => $.wakeup.scheduled)}
-              {otherZone && localNext && !overdue && !update.isPending && (
-                <span>({t(($) => $.wakeup.local_time, { time: localNext })})</span>
-              )}
-            </span>
-            {lastSkip && !running && !update.isPending && (
-              <span>
-                {lastScheduled === "skipped_no_change" && checkedAt && `${t(($) => $.wakeup.last, { time: checkedAt })} · `}
-                {lastSkip}
-              </span>
+      {!locked && (
+        <div className="flex min-h-7 items-center justify-between gap-2 px-2">
+          <div role="status" className={cn("min-w-0 text-pretty text-caption tabular-nums", TONES[latest.tone])}>
+            {latest.text}
+            {run?.brief && !latest.error && !running && (
+              <button
+                type="button"
+                data-panel-page={BRIEF_PAGE}
+                className="ml-2 rounded-xs text-brand outline-none hover:underline focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
+                onClick={() => onBrief({
+                  title: t(($) => $.wakeup.brief_title, { time: formatDeadlineClock(run.at, locale) }),
+                  content: run.brief ?? "",
+                })}
+              >
+                {t(($) => $.wakeup.view_brief)}
+              </button>
             )}
           </div>
-        </>
+          <Button
+            data-testid="project-checkin-run"
+            variant="ghost"
+            size="xs"
+            className="-mr-2 shrink-0 whitespace-nowrap font-normal text-muted-foreground"
+            disabled={disabled || running || (!run && !latest.refresh) || (latest.refresh && status.isFetching)}
+            onClick={() => {
+              if (latest.refresh) void status.refetch();
+              else start.mutate();
+            }}
+          >
+            {running ? <Spinner aria-hidden className="size-3" /> : latest.retry && <RotateCcw aria-hidden />}
+            {running ? t(($) => $.wakeup.running) : latest.retry ? t(($) => $.wakeup.retry) : t(($) => $.wakeup.run_now)}
+          </Button>
+        </div>
       )}
     </section>
   );
 }
 
-function QuietHoursControl({ hours, disabled, save }: {
-  hours?: CheckinQuietHours;
-  disabled: boolean;
-  save: (value: CheckinQuietHours) => void;
+export function CheckinBriefPage({ title, content, onBack }: { title: string; content: string; onBack: () => void }) {
+  return (
+    <PanelPage title={title} onBack={onBack}>
+      <div className="max-h-[22rem] overflow-y-auto p-3">
+        <RichContent content={content} density="compact" phase="settled" />
+      </div>
+    </PanelPage>
+  );
+}
+
+/** Everything about the schedule. It can be prepared while check-ins are off, without turning them on. */
+export function CheckinSettingsPage({ project, checkin, instructionsDraft, onEditInstructions, onBack }: {
+  project: Project;
+  checkin: Checkin;
+  instructionsDraft: string | undefined;
+  onEditInstructions: () => void;
+  onBack: () => void;
 }) {
   const { t } = useT("projects");
-  const { t: schedule } = useT("autopilots");
+  const { t: autopilots } = useT("autopilots");
   const reduceMotion = useReducedMotion();
-  const saved = hours ?? { enabled: false, start: "23:00", end: "08:00", timezone: browserTimezone() };
-  const [draft, setDraft] = useState<Pick<CheckinQuietHours, "start" | "end">>();
-  const { start, end } = draft ?? saved;
-  const equal = start === end;
-
-  function commit() {
-    if (!draft || equal || disabled) return;
-    if (start !== saved.start || end !== saved.end) save({ ...saved, start, end });
-    setDraft(undefined);
-  }
-
+  const locale = useLocale();
+  const { interval, disabled, next, scheduleZone, overdue, save } = checkin;
+  const localZone = browserTimezone();
+  // Keep the two lines in the layout while saving, but hide the old times until the server replies.
+  const nextAt = checkin.enabled && !checkin.run?.overdue ? checkin.run?.next_at : undefined;
+  const compareZones = nextAt && scheduleZone && scheduleZone !== localZone;
+  const nextRun = overdue
+    ? t(($) => $.wakeup.overdue)
+    : next && autopilots(($) => $.automation.popover.next_run, { time: next });
+  // The cached state is enough here, and keeps the row focusable on the way back from its page.
+  const saved = checkin.status.isError ? undefined : checkin.status.data;
   return (
-    <Collapsible open={saved.enabled}>
-      <div className="mt-3.5 flex items-center justify-between gap-2">
-        <span className="text-label text-foreground">{t(($) => $.wakeup.quiet_hours)}</span>
-        <Switch
-          checked={saved.enabled}
-          disabled={disabled}
-          aria-label={t(($) => $.wakeup.quiet_hours)}
-          data-testid="project-quiet-hours"
-          onCheckedChange={(enabled) => {
-            setDraft(undefined);
-            save({ ...saved, enabled });
+    <PanelPage
+      title={t(($) => $.wakeup.settings)}
+      aside={!compareZones && nextRun}
+      onBack={onBack}
+    >
+      <section className="p-3">
+        <Tabs
+          value={interval}
+          onValueChange={(value) => {
+            const seconds = Number(value);
+            const pickTime = seconds === DAILY && !project.checkin_daily_time;
+            save({
+              checkin_interval_seconds: seconds,
+              ...(pickTime && { checkin_daily_time: { time: DEFAULT_DAILY_TIME, timezone: browserTimezone() } }),
+            });
           }}
+        >
+          <TabsList aria-label={t(($) => $.wakeup.frequency)} className="w-full">
+            {INTERVALS.map((seconds) => (
+              <TabsTrigger
+                key={seconds}
+                value={seconds}
+                disabled={disabled}
+                data-testid={`project-checkin-interval-${seconds}`}
+                className="min-w-0 whitespace-nowrap px-1 text-caption font-normal data-active:font-medium"
+              >
+                {t(($) => $.wakeup.intervals[seconds])}
+              </TabsTrigger>
+            ))}
+          </TabsList>
+        </Tabs>
+        <Collapsible open={interval === DAILY}>
+          <CollapsibleContent className={reduceMotion ? "transition-none" : undefined}>
+            <DailyTimeControl
+              value={project.checkin_daily_time}
+              nextAt={project.checkin_next_at}
+              disabled={disabled}
+              onSave={(daily) => save({ checkin_interval_seconds: DAILY, checkin_daily_time: daily })}
+            />
+          </CollapsibleContent>
+        </Collapsible>
+        <QuietHoursOverrideControl
+          compact
+          value={project.checkin_quiet_hours ?? null}
+          workspaceDefault={checkin.workspaceQuiet}
+          disabled={disabled}
+          onSave={(value) => save({ checkin_quiet_hours: value })}
         />
-      </div>
-      <CollapsibleContent className={reduceMotion ? "transition-none" : undefined}>
-        <div className="flex flex-wrap items-center gap-2 pt-2.5">
-          <InputGroup
-            className="h-7 min-w-[174px] flex-1 rounded-md"
-            onBlur={(e) => {
-              if (!e.currentTarget.contains(e.relatedTarget)) commit();
-            }}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") {
-                e.preventDefault();
-                commit();
-              }
-            }}
-          >
-            <InputGroupAddon className="pl-2 pr-0">
-              <Clock className="size-3.5 text-muted-foreground" />
-            </InputGroupAddon>
-            <InputGroupTimeInput
-              className="gap-0 px-1 [&_input]:w-5 [&_input]:text-label"
-              disabled={disabled}
-              showIcon={false}
-              value={start}
-              hourLabel={schedule(($) => $.schedule_editor.a11y.window_start_hour)}
-              minuteLabel={schedule(($) => $.schedule_editor.a11y.window_start_minute)}
-              onChange={(value) => setDraft({ start: value, end })}
-            />
-            <span className="text-caption text-muted-foreground">{start > end ? t(($) => $.wakeup.overnight) : "–"}</span>
-            <InputGroupTimeInput
-              className="gap-0 px-1 [&_input]:w-5 [&_input]:text-label"
-              disabled={disabled}
-              showIcon={false}
-              value={end}
-              hourLabel={schedule(($) => $.schedule_editor.a11y.window_end_hour)}
-              minuteLabel={schedule(($) => $.schedule_editor.a11y.window_end_minute)}
-              onChange={(value) => setDraft({ start, end: value })}
-            />
-          </InputGroup>
-          <TimezonePicker
-            className="h-7 w-auto max-w-full gap-1 border-transparent px-1 text-caption text-muted-foreground dark:bg-transparent [&>svg:first-child]:hidden"
-            value={saved.timezone}
-            options={timezoneOptions(saved.timezone)}
-            disabled={disabled || equal}
-            ariaLabel={schedule(($) => $.schedule_editor.a11y.timezone)}
-            onChange={(timezone) => {
-              if (timezone !== saved.timezone) save({ ...saved, timezone });
-            }}
-          />
-        </div>
-        {equal && <p role="alert" className="mt-1 text-caption text-destructive">{t(($) => $.wakeup.quiet_equal)}</p>}
-      </CollapsibleContent>
-    </Collapsible>
+        <CheckinInstructionsRow
+          saved={saved}
+          draft={instructionsDraft}
+          onOpen={onEditInstructions}
+        />
+        {compareZones && (
+          <div className={cn("mt-2 text-pretty text-caption text-muted-foreground tabular-nums", !next && "invisible")}>
+            <p>{t(($) => $.wakeup.next_checkin, { time: formatInTimeZone(nextAt, scheduleZone, locale) })} · {cityLabel(scheduleZone)}</p>
+            <p>{t(($) => $.wakeup.local_time, { time: formatInTimeZone(nextAt, localZone, locale) })} · {cityLabel(localZone)}</p>
+          </div>
+        )}
+      </section>
+    </PanelPage>
   );
 }

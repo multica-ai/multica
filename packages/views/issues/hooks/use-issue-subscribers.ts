@@ -12,7 +12,7 @@ import {
   useToggleIssueSubscriber,
   useUnsubscribeFromIssueSubtree,
 } from "@multica/core/issues/mutations";
-import { useWSEvent, useWSReconnect } from "@multica/core/realtime";
+import { useWSEvent } from "@multica/core/realtime";
 // Imported from the defining module, not the "@multica/core/api" barrel: the
 // barrel drags the client singleton and ws-client into the module graph of
 // every consumer of this hook, which measurably slowed test startup and tipped
@@ -46,14 +46,8 @@ export function useIssueSubscribers(issueId: string, userId?: string) {
   const toggleMutation = useToggleIssueSubscriber(issueId);
   const subtreeMutation = useUnsubscribeFromIssueSubtree(issueId);
 
-  // Reconnect recovery
-  useWSReconnect(
-    useCallback(() => {
-      qc.invalidateQueries({ queryKey: issueKeys.subscribers(issueId) });
-    }, [qc, issueId]),
-  );
-
   // --- WS event handlers ---
+  // Reconnect recovery lives in useRealtimeSync, for every issue at once.
 
   useWSEvent(
     "subscriber:added",

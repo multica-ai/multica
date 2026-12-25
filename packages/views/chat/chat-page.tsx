@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, Bot, MessageSquare, Plus } from "@multica/ui/icons";
+import { ArrowLeft, Bot, History, MessageSquare, Plus } from "@multica/ui/icons";
 import { toast } from "sonner";
 import { Button } from "@multica/ui/components/ui/button";
 import { IconButton } from "@multica/ui/components/common/icon-button";
@@ -12,15 +12,18 @@ import { useRequiredWorkspaceSlug, useWorkspacePaths } from "@multica/core/paths
 import { getCurrentSlug } from "@multica/core/platform";
 import { useChatStore } from "@multica/core/chat";
 import type { Agent, ChatSession } from "@multica/core/types";
+import { ActorAvatar } from "../common/actor-avatar";
 import { CollectionPageState } from "../layout/collection-page";
 import { CollapsedNavTrigger, PageHeader } from "../layout/page-header";
 import { PanelHeader } from "../layout/panel-nav";
-import { useListColumnCollapsed } from "../layout/app-shell-context";
+import { useAppShell, useListColumnCollapsed } from "../layout/app-shell-context";
 import { ListColumn } from "../layout/list-column";
+import { WindowTitleBarProvider, useWindowTitleBar } from "../platform/window-title-bar";
 import { useNavigation } from "../navigation";
 import { useT } from "../i18n";
 import type { ChatMessageEnterTransition } from "./components/chat-message-list";
 import { ChatConversationBody } from "./components/chat-conversation-body";
+import { V1ChatFollowupStrip } from "./components/chat-automation-button";
 import { ChatWakeupStrip } from "./components/chat-wakeups";
 import { ChatThreadList } from "./components/chat-thread-list";
 import { ChatSessionHeader } from "./components/chat-session-header";
@@ -71,6 +74,7 @@ export function ChatPage() {
   const reduceMotion = useReducedMotion();
   const urlSession = searchParams.get("session") || null;
   const urlAgent = searchParams.get("agent") || null;
+  const urlNew = searchParams.get("new") === "1";
 
   // "Composing a brand-new chat" — the user hit ⊕ but hasn't sent yet, so no
   // session exists. At compact widths this decides list-vs-conversation; on desktop the
@@ -81,16 +85,24 @@ export function ChatPage() {
     if (useChatStore.getState().activeSessionId) setComposingNew(false);
   }, [c.activeSessionId]);
 
+  const v1Enabled = useAppShell()?.v1Enabled ?? false;
+  // Multica 1.0 opens Chat from many places (sidebar, shortcuts, command bar,
+  // desktop menu). They all link to the bare page, which returns to the chat
+  // this window had open last.
+  const resumesLastChat = v1Enabled && !urlSession && !urlAgent && !urlNew;
+
   // URL → store: deep link, refresh, notification click, back/forward.
   useEffect(() => {
     if (!isCurrentChatRoute || getCurrentSlug() !== workspaceSlug) return;
+    if (resumesLastChat) return;
     if (urlSession !== useChatStore.getState().activeSessionId) {
       c.setActiveSession(urlSession);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- reconcile URL/route changes, not store updates
   }, [isCurrentChatRoute, workspaceSlug, urlSession]);
 
-  // store → URL: thread selection, "new chat", and sessions created by sending.
+  // store → URL: thread selection, "new chat", sessions created by sending, and
+  // the last chat when a bare link resumes it.
   useEffect(() => {
     if (!isCurrentChatRoute || getCurrentSlug() !== workspaceSlug) return;
     const live = useChatStore.getState().activeSessionId;
@@ -99,10 +111,19 @@ export function ChatPage() {
       const base = wsPaths.chat();
       replace(live ? `${base}?session=${live}` : base);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- reconcile store/route changes, not URL updates
-  }, [isCurrentChatRoute, workspaceSlug, c.activeSessionId]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- searchParams is a fresh object per render; urlSession tracks what matters
+  }, [isCurrentChatRoute, workspaceSlug, c.activeSessionId, urlSession]);
 
   const listCollapsed = useListColumnCollapsed();
+  // Under Multica 1.0 the shell's toggle folds the outer sidebar, so the thread
+  // list has a toggle of its own.
+  const [v1HistoryOpen, setV1HistoryOpen] = useState(true);
+  const effectiveListCollapsed = v1Enabled ? !v1HistoryOpen : listCollapsed;
+  const outerTitleBar = useWindowTitleBar();
+  const detailTitleBar = useMemo(
+    () => (outerTitleBar ? { leadingInset: null } : null),
+    [outerTitleBar],
+  );
 
   const consumedAgentIntent = useRef<string | null>(null);
   const supersedeAgentIntent = () => {
@@ -195,6 +216,16 @@ export function ChatPage() {
     ),
   );
 
+  // URL → new chat: `?new=1` one-shot deep link (used by shortcuts, command
+  // palette, and desktop menus under Multica 1.0 to land straight in the composer).
+  useEffect(() => {
+    if (!isCurrentChatRoute || getCurrentSlug() !== workspaceSlug) return;
+    if (!urlNew) return;
+    startNewChat(null);
+    replace(wsPaths.chat());
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- consume the one-shot ?new=1 intent once per URL change
+  }, [isCurrentChatRoute, workspaceSlug, urlNew]);
+
   // URL → new chat: `?agent=<id>` one-shot deep link.
   useEffect(() => {
     if (!isCurrentChatRoute || getCurrentSlug() !== workspaceSlug) return;
@@ -238,6 +269,7 @@ export function ChatPage() {
       <ChatThreadList
         sessions={c.sessions}
         agents={c.agents}
+        agentsLoading={c.agentsLoading}
         activeSessionId={c.activeSessionId}
         onSelectSession={handleSelect}
         onArchive={handleArchive}
@@ -278,6 +310,20 @@ export function ChatPage() {
           : "animate-chat-enter-fade"
       : undefined;
 
+  const v1HistoryToggle = v1Enabled ? (
+    <IconButton
+      label={t(($) => $.page.title)}
+      tooltipSide="bottom"
+      aria-expanded={v1HistoryOpen}
+      data-slot="v1-chat-history-toggle"
+      variant={v1HistoryOpen ? "secondary" : "ghost"}
+      className="text-muted-foreground"
+      onClick={() => setV1HistoryOpen((open) => !open)}
+    >
+      <History className="h-4 w-4" />
+    </IconButton>
+  ) : null;
+
   const conversation = (
     <div className="flex flex-1 flex-col min-h-0 @container">
       {c.currentSession ? (
@@ -292,15 +338,21 @@ export function ChatPage() {
               >
                 <ArrowLeft />
               </IconButton>
-            ) : listCollapsed ? (
+            ) : v1Enabled ? (
+              <div className="flex items-center gap-1">
+                {effectiveListCollapsed ? <CollapsedNavTrigger /> : null}
+                {v1HistoryToggle}
+              </div>
+            ) : effectiveListCollapsed ? (
               <CollapsedNavTrigger />
             ) : undefined
           }
           session={c.currentSession}
+          agentLoading={c.agentsLoading}
           agent={c.activeAgent}
           onArchive={handleArchive}
         />
-      ) : !isCompact && !listCollapsed && c.activeSessionId ? (
+      ) : !isCompact && !effectiveListCollapsed && c.activeSessionId ? (
         // Keep the 48px header band reserved while the active session row
         // resolves from the sessions query so the message area never drops
         // down when metadata lands.
@@ -313,6 +365,7 @@ export function ChatPage() {
         conversation={c.conversation}
         enterTransition={activeTransition}
         allowBodyFocusRedirect
+        onNewChat={c.activeAgent ? () => startNewChat(c.activeAgent) : undefined}
         inputContextItems={contextItems}
         emptyState={
           <div
@@ -326,9 +379,14 @@ export function ChatPage() {
             />
           </div>
         }
+        hideActiveWakeupCards
         beforeQueueSlot={
           <CollapsibleSlot slotKey="chat-wakeup-slot" visible={hasActiveWakeup}>
-            <ChatWakeupStrip sessionId={c.activeSessionId} wakeups={c.wakeups} />
+            {v1Enabled && c.activeSessionId ? (
+              <V1ChatFollowupStrip sessionId={c.activeSessionId} wakeups={c.wakeups} />
+            ) : (
+              <ChatWakeupStrip sessionId={c.activeSessionId} wakeups={c.wakeups} />
+            )}
           </CollapsibleSlot>
         }
         inputProjects={c.projects}
@@ -342,11 +400,12 @@ export function ChatPage() {
 
   // Shift+Click on an issue mention, or Preview on its hover card, opens the
   // issue beside the conversation; the conversation narrows so both stay
-  // whole. On a phone there is no room for two columns, so it floats instead.
+  // whole. On a phone there is no room for two columns, so it becomes a flush
+  // overlay drawer instead.
   const conversationWithPeek = (
     <IssuePeekHost
-      layout={isCompact ? "float" : "dock"}
       scopeLabel={tIssues(($) => $.peek.conversation_scope)}
+      scopeIcon={<MessageSquare className="size-3 shrink-0" aria-hidden="true" />}
     >
       <ChatPeekScope sessionId={c.activeSessionId} messages={c.messages} />
       {conversation}
@@ -389,30 +448,73 @@ export function ChatPage() {
 
   // -- Desktop: list column + conversation -----------------------------------
   const hasTarget = !!c.activeSessionId || composingNew;
+  const conversationStage = (
+    <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
+      {effectiveListCollapsed && !c.currentSession ? (
+        <PageHeader
+          leading={
+            v1Enabled ? (
+              <div className="flex items-center gap-1">
+                <CollapsedNavTrigger />
+                {v1HistoryToggle}
+              </div>
+            ) : undefined
+          }
+        >
+          {v1Enabled && c.activeAgent ? (
+            <div className="flex min-w-0 flex-1 items-center gap-2">
+              <ActorAvatar
+                actorType="agent"
+                actorId={c.activeAgent.id}
+                size="sm"
+                profileLink={false}
+                showStatusDot
+              />
+              <span className="truncate text-body font-medium text-foreground">
+                {c.activeAgent.name}
+              </span>
+            </div>
+          ) : (
+            <div className="flex-1" />
+          )}
+          {newChatButton}
+        </PageHeader>
+      ) : null}
+      {hasTarget ? (
+        conversationWithPeek
+      ) : noAgentPage ? (
+        noAgentState
+      ) : (
+        <div
+          className={cn(
+            "flex min-h-0 flex-1 flex-col items-center justify-center gap-3 text-muted-foreground",
+            activeTransition && !reduceMotion && "animate-chat-enter-fade",
+          )}
+        >
+          <MessageSquare className="h-10 w-10 text-faint-foreground" />
+          <p className="text-body">{t(($) => $.page.select_prompt)}</p>
+        </div>
+      )}
+    </div>
+  );
+
   return (
     <div className="flex min-h-0 flex-1">
-      <ListColumn collapsed={listCollapsed} width="list">
+      <ListColumn
+        collapsed={effectiveListCollapsed}
+        width={v1Enabled ? "chat" : "list"}
+        onToggle={v1Enabled ? () => setV1HistoryOpen((open) => !open) : undefined}
+      >
         {listHeader}
         <div className="flex min-h-0 flex-1 flex-col">{listBody}</div>
       </ListColumn>
-      <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
-        {listCollapsed && !c.currentSession && <PageHeader>{newChatButton}</PageHeader>}
-        {hasTarget ? (
-          conversationWithPeek
-        ) : noAgentPage ? (
-          noAgentState
-        ) : (
-          <div
-            className={cn(
-              "flex min-h-0 flex-1 flex-col items-center justify-center gap-3 text-muted-foreground",
-              activeTransition && !reduceMotion && "animate-chat-enter-fade",
-            )}
-          >
-            <MessageSquare className="h-10 w-10 text-faint-foreground" />
-            <p className="text-body">{t(($) => $.page.select_prompt)}</p>
-          </div>
-        )}
-      </div>
+      {v1Enabled && !effectiveListCollapsed ? (
+        <WindowTitleBarProvider value={detailTitleBar}>
+          {conversationStage}
+        </WindowTitleBarProvider>
+      ) : (
+        conversationStage
+      )}
     </div>
   );
 }

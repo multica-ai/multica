@@ -54,7 +54,7 @@ func createRuntimeLocalSkillTestRuntime(t *testing.T, ownerID string) string {
 	}
 
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent_runtime WHERE id = $1`, runtimeID)
+		testPool.Exec(context.Background(), testutil.DeleteRuntimeByID, runtimeID)
 	})
 
 	return runtimeID

@@ -8,6 +8,7 @@
     "autopilots": "Autopilots",
     "agents": "Agents",
     "squads": "Squads",
+    "agents_and_squads": "Agents & squads",
     "usage": "Analytics",
     "runtimes": "Runtimes",
     "skills": "Skills",
@@ -64,6 +65,61 @@
       "next": "Next",
       "done": "Got it",
       "page": "Update {{current}} of {{total}}"
+    }
+  },
+  "layout_tour": {
+    "skip": "Skip",
+    "next": "Next",
+    "go_to_project": "Show me in a project",
+    "done": "Got it",
+    "progress": "Step {{current}} of {{total}}",
+    "chat": {
+      "title": "Chat and agents have moved",
+      "body": "Chat is at the top of the sidebar. Agents and squads are behind the icon at the bottom left."
+    },
+    "inbox": {
+      "title": "Start with Needs me in your inbox",
+      "body": "Questions, @mentions, failed runs, and issues assigned to you are here. Results are under Updates, and anything still running is under Working."
+    },
+    "lead": {
+      "title": "Talk to a Lead Agent in your project",
+      "body": "Pick an agent and tell it what you want to get done. Everyone picks their own, and only you can see your chat.",
+      "body_chosen": "This is your chat with {{agent}}. Only you can see it. To switch, select its name.",
+      "body_on_board": "Select {{chat}} and tell your Lead Agent what you want to get done. Everyone picks their own, and only you can see your chat."
+    },
+    "create": {
+      "title": "Start with a project",
+      "body": "Create a project, pick a Lead Agent, and tell it your goal. Your chat and issue board both live in the project."
+    },
+    "board": {
+      "title": "Your board is here",
+      "body": "Select {{view}} to see the whole project, and {{chat}} to come back."
+    },
+    "classic_note": "Prefer the classic layout? Switch back from your avatar menu at the bottom of the sidebar. This only affects this device. Projects keep the new layout, and the classic one will be removed later.",
+    "card": {
+      "title": "A new look",
+      "close": "Close",
+      "chat": {
+        "title": "Chat and agents",
+        "body": "Chat is at the top of the sidebar, agents and squads at the bottom"
+      },
+      "inbox": {
+        "title": "Inbox",
+        "body": "Start with Needs me. Results are under Updates"
+      },
+      "project": {
+        "title": "Projects",
+        "body": "Pick a Lead Agent and work through chat"
+      },
+      "board": {
+        "title": "Issue board",
+        "body": "At the top of each project, next to Chat"
+      }
+    },
+    "replay": {
+      "title": "Tour of the new layout",
+      "body": "Where chat, agents, your inbox, and the board are now.",
+      "action": "Show me again"
     }
   },
   "star_prompt": {
@@ -140,7 +196,10 @@
   "bottom_bar": {
     "label": "Status bar",
     "working_one": "{{count}} agent working",
-    "working_other": "{{count}} agents working"
+    "working_other": "{{count}} agents working",
+    "realtime_paused": "Live updates paused",
+    "realtime_reconnect": "Reconnect",
+    "realtime_paused_hint": "Realtime connection lost. Refreshing periodically — click to reconnect and refresh now."
   },
   "panels": {
     "work": {
@@ -214,11 +273,14 @@
       "needs_attention": "Needs attention",
       "stuck_one": "{{count}} run waiting on an offline runtime",
       "stuck_other": "{{count}} runs waiting on an offline runtime",
+      "machine_offline_one": "{{machine}} offline · {{count}} run waiting",
+      "machine_offline_other": "{{machine}} offline · {{count}} runs waiting",
       "working_now": "Working now",
       "show_more_agents": "Show {{count}} more...",
       "show_fewer_agents": "Show fewer",
       "running_tasks_one": "{{count}} run in progress",
       "running_tasks_other": "{{count}} runs in progress",
+      "running_and_waiting_tasks": "{{running}} running · {{waiting}} waiting",
       "all_agents": "All agents",
       "my_agents": "My agents",
       "squads_and_members": "Squads & members",
@@ -249,7 +311,9 @@
     "get_more_themes": "Get more themes...",
     "appearance_settings": "Appearance settings",
     "language": "Language",
-    "shortcuts": "Keyboard shortcuts"
+    "shortcuts": "Keyboard shortcuts",
+    "switch_to_classic_layout": "Switch to classic layout",
+    "switch_to_new_layout": "Switch to new layout"
   },
   "collection": {
     "filter": "Filter",
@@ -300,5 +364,60 @@
     "copy_table": "Copy table",
     "copied": "Copied",
     "copy_failed": "Couldn't copy"
+  },
+  "v1": {
+    "search_placeholder": "Search or jump...",
+    "workbench": "Workbench",
+    "automation": "Automation",
+    "all_agents": "All agents",
+    "all_projects": "All projects",
+    "squad_badge": "Squad",
+    "back_to_workspace": "Back to workspace",
+    "settings_capabilities": "Capabilities & infra",
+    "pin_to_sidebar": "Pin to sidebar",
+    "unpin_from_sidebar": "Unpin from sidebar",
+    "hide_from_sidebar": "Hide from sidebar",
+    "show_in_sidebar": "Show in sidebar",
+    "customize_agents": "Customize agents",
+    "customize_projects": "Customize projects",
+    "visible_count": "Shown by default",
+    "open_profile": "Open profile",
+    "open_chat": "Open chat",
+    "no_agents": "No agents yet",
+    "no_projects": "No projects yet",
+    "issues_all": "All issues",
+    "issues_mine": "My issues",
+    "issues_views": "Views",
+    "collapse_sidebar": "Collapse sidebar",
+    "directory_all": "All",
+    "open_squad": "Open squad",
+    "quota_attention": "Runtime quota low",
+    "add_to_sidebar": "Add to sidebar",
+    "remove_from_sidebar": "Remove from sidebar",
+    "sidebar_not_loaded": "The sidebar hadn't loaded, so your change wasn't saved. Try again.",
+    "open_project": "Open project",
+    "create_first_agent": "Create first agent",
+    "create_first_project": "Create first project",
+    "no_sidebar_agents": "No agents in sidebar yet",
+    "browse_agents": "Browse all agents ({{count}})",
+    "no_sidebar_projects": "No projects in sidebar yet",
+    "browse_projects": "Browse all projects ({{count}})",
+    "customize_sidebar": "Customize sidebar...",
+    "customize_sidebar_title": "Customize sidebar",
+    "reset_sidebar_layout": "Reset",
+    "top_entries_label": "Top navigation",
+    "always_shown": "Always shown",
+    "sidebar_sections_label": "Sidebar sections",
+    "drag_to_reorder": "Drag to reorder",
+    "section_sub_pinned": "Shown when pinned",
+    "section_sub_agents": "Agents & squads",
+    "section_sub_projects": "Manual list",
+    "section_sub_issues": "Quick views",
+    "customize_sync_hint": "Synced across devices · Hidden items remain in ⌘K",
+    "hide_section": "Hide {{section}} section",
+    "hide_entry": "Hide {{name}} from sidebar",
+    "toggle_item_visibility": "Toggle {{name}}",
+    "drag_section_handle": "Reorder {{section}}",
+    "save_failed": "Couldn't save the layout change"
   }
 }

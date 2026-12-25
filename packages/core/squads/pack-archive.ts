@@ -512,7 +512,7 @@ export function buildSquadImportIssuePayload(input: SquadImportIssueInput): {
     "Load the `multica-platform` skill (`references/squads.md`, section *Exporting and importing squads*) and follow its workflow:",
     "1. Download and unpack the attached `.squad` archive (or clone/fetch the GitHub repository directory) inside your working directory, then read `SQUAD.md`, `agents/*.md`, and any bundled `skills/`.",
     "2. Inspect this workspace's runtimes, agents, skills, members, and squads before writing.",
-    "3. If runtime selection, existing-agent reuse, human role mapping, or skill conflicts need confirmation, ask in one interactive question card (`multica issue question ask`) with recommended defaults and wait for the answer.",
+    "3. Check who will own what you create. If runtime selection, existing-agent reuse, human role mapping, skill conflicts, or access to new agents need confirmation, ask with interactive question cards (`multica issue question ask`) with recommended defaults, and wait for the answers before creating anything.",
     "4. Reconstruct skills, agents, and the squad in dependency order, apply any customization requests above, backfill portable `@handle` mentions to real workspace member/agent mentions in both newly created agent instructions (after all member IDs exist, then verify via `multica agent get`) and squad rules, verify with `multica squad briefs`, and post a concise summary comment with a clickable link to the new squad.",
   );
 

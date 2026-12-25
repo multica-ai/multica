@@ -1,8 +1,11 @@
+import { renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   canUseFloatingChatSurface,
   isFloatingChatRouteSuppressed,
   isFloatingChatSurfaceSuppressed,
+  useIsChatFabSuppressed,
+  useSuppressChatFab,
 } from "./floating-chat-visibility";
 
 const originalInnerWidth = window.innerWidth;
@@ -89,5 +92,27 @@ describe("floating chat surface suppression", () => {
     (window as { desktopAPI?: unknown }).desktopAPI = {};
     setViewport(1280, true);
     expect(canUseFloatingChatSurface(true, "/acme/issues", "/acme/chat")).toBe(true);
+  });
+});
+
+describe("chat FAB suppression while embedded chat is active", () => {
+  it("suppresses ChatFab while active and restores it on deactivate/unmount", () => {
+    const status = renderHook(() => useIsChatFabSuppressed());
+    expect(status.result.current).toBe(false);
+
+    const holder = renderHook(({ active }) => useSuppressChatFab(active), {
+      initialProps: { active: true },
+    });
+    expect(status.result.current).toBe(true);
+
+    holder.rerender({ active: false });
+    expect(status.result.current).toBe(false);
+
+    holder.rerender({ active: true });
+    expect(status.result.current).toBe(true);
+
+    holder.unmount();
+    expect(status.result.current).toBe(false);
+    status.unmount();
   });
 });

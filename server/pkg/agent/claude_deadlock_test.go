@@ -37,6 +37,12 @@ func TestMain(m *testing.M) {
 		runFakeOpencodeStdinHelper()
 		os.Exit(0)
 	}
+	// The Antigravity stand-in records each invocation to the file its flag
+	// names (antigravity_env_test.go).
+	if record := os.Getenv(antigravityHelperEnv); record != "" {
+		runFakeAntigravity(record)
+		os.Exit(0)
+	}
 	// Cursor lifecycle fixtures re-execute this binary with the CLI's real argv.
 	if mode := os.Getenv(cursorFakeModeEnv); mode != "" {
 		runFakeCursorStream(mode)

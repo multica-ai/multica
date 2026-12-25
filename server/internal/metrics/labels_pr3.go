@@ -439,6 +439,7 @@ var (
 		"free":     "free",
 		"pro":      "pro",
 		"business": "business",
+		"scale":    "scale",
 		"none":     "none",
 		"other":    "other",
 	}

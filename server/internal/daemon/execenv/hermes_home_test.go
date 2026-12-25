@@ -1037,3 +1037,19 @@ func TestHermesTerminalConfigFailurePreservesDerivedSettings(t *testing.T) {
 		}
 	}
 }
+
+func TestHermesProfileName(t *testing.T) {
+	t.Parallel()
+	root := filepath.Join(t.TempDir(), ".hermes")
+	for home, want := range map[string]string{
+		root: "",
+		filepath.Join(root, "profiles", "code-reviewer"): "code-reviewer",
+		filepath.Join(root, "profiles", "Not A Profile"): "",
+		filepath.Join(root, "other", "code-reviewer"):    "",
+		"": "",
+	} {
+		if got := HermesProfileName(home); got != want {
+			t.Errorf("HermesProfileName(%q) = %q, want %q", home, got, want)
+		}
+	}
+}

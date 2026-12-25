@@ -23,6 +23,7 @@ import {
 import { useIsMobile } from "@multica/ui/hooks/use-mobile";
 import { ShortcutKeycaps } from "../../common/shortcut-keycaps";
 import { useT } from "../../i18n";
+import { useIsChatFabSuppressed } from "../floating-chat-visibility";
 
 const logger = createLogger("chat.ui");
 
@@ -51,7 +52,8 @@ export function ChatFab() {
   });
 
   const reduceMotion = useReducedMotion();
-  const visible = !isOpen && isMobile;
+  const suppressed = useIsChatFabSuppressed();
+  const visible = !isOpen && isMobile && !suppressed;
 
   const unreadSessionCount = countUnreadChatSessions(sessions);
   const isRunning = hasPending?.has_pending ?? false;

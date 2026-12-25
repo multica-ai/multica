@@ -58,7 +58,7 @@ const COMING_SOON = [
 const ROW = "flex w-full min-w-0 items-center gap-3 px-4 text-left";
 const INTERACTIVE =
   "transition-colors hover:bg-accent/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
-const SELECTED = "bg-brand/5 shadow-[inset_2px_0_0_var(--brand)] hover:bg-brand/5";
+const SELECTED = "bg-brand/5 hover:bg-brand/5";
 /** Lines child rows up under their machine's tile, past the chevron. */
 const CHILD_INDENT = "pl-11";
 
@@ -295,7 +295,7 @@ function MachineBlock({
         </span>
       </button>
       {open && harnesses.length === 0 ? (
-        <div className={cn(ROW, CHILD_INDENT, "gap-2.5 py-3")}>
+        <div className={cn(ROW, CHILD_INDENT, "gap-2 py-3")}>
           {starting ? (
             <Loader2
               aria-hidden="true"
@@ -337,7 +337,7 @@ function MachineBlock({
                       ROW,
                       CHILD_INDENT,
                       SELECTED,
-                      "items-start gap-2 pb-2.5 text-caption text-muted-foreground",
+                      "items-start gap-2 pb-3 text-caption text-muted-foreground",
                     )}
                   >
                     <TriangleAlert

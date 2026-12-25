@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -56,7 +57,7 @@ func newAutopilotDelegationFixture(t *testing.T, targetAgentID, autopilotCreator
 	`, testWorkspaceID, targetAgentID, autopilotCreatorUserID).Scan(&autopilotID); err != nil {
 		t.Fatalf("create autopilot: %v", err)
 	}
-	t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM autopilot WHERE id = $1`, autopilotID) })
+	t.Cleanup(func() { testPool.Exec(context.Background(), testutil.DeleteAutopilotByID, autopilotID) })
 
 	// Next per-workspace issue number (default 0 would trip uq_issue_workspace_number).
 	var number int
@@ -86,9 +87,9 @@ func newAutopilotDelegationFixture(t *testing.T, targetAgentID, autopilotCreator
 		t.Fatalf("create issue: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID)
+		testPool.Exec(context.Background(), testutil.DeleteTasksWhere(`issue_id = $1`), issueID)
 		testPool.Exec(context.Background(), `DELETE FROM comment WHERE issue_id = $1`, issueID)
-		testPool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1`, issueID)
+		testPool.Exec(context.Background(), testutil.DeleteIssueByID, issueID)
 	})
 
 	// The leader's dispatch task, running ON this issue. In create_issue mode the
@@ -167,7 +168,7 @@ func seedTaskOnIssue(t *testing.T, agentID, issueID, runtimeID string, originato
 	`, agentID, runtimeID, issueID, originator).Scan(&taskID); err != nil {
 		t.Fatalf("seed task on issue: %v", err)
 	}
-	t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE id = $1`, taskID) })
+	t.Cleanup(func() { testPool.Exec(context.Background(), testutil.DeleteTaskByID, taskID) })
 	return taskID
 }
 
@@ -321,9 +322,9 @@ func seedBareIssue(t *testing.T, creatorAgentID string) string {
 		t.Fatalf("seed bare issue: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID)
+		testPool.Exec(context.Background(), testutil.DeleteTasksWhere(`issue_id = $1`), issueID)
 		testPool.Exec(context.Background(), `DELETE FROM comment WHERE issue_id = $1`, issueID)
-		testPool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1`, issueID)
+		testPool.Exec(context.Background(), testutil.DeleteIssueByID, issueID)
 	})
 	return issueID
 }
@@ -341,7 +342,7 @@ func seedCompletedTaskOnIssueBefore(t *testing.T, agentID, issueID, runtimeID st
 	`, agentID, runtimeID, issueID).Scan(&taskID); err != nil {
 		t.Fatalf("seed completed task: %v", err)
 	}
-	t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE id = $1`, taskID) })
+	t.Cleanup(func() { testPool.Exec(context.Background(), testutil.DeleteTaskByID, taskID) })
 	return taskID
 }
 
@@ -526,7 +527,7 @@ func TestCreateComment_AutopilotWorkerResultWakesSquadLeader(t *testing.T) {
 	`, testWorkspaceID, leaderID, ownerID).Scan(&autopilotID); err != nil {
 		t.Fatalf("create autopilot: %v", err)
 	}
-	t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM autopilot WHERE id = $1`, autopilotID) })
+	t.Cleanup(func() { testPool.Exec(context.Background(), testutil.DeleteAutopilotByID, autopilotID) })
 
 	var squadID string
 	if err := testPool.QueryRow(ctx, `
@@ -535,7 +536,7 @@ func TestCreateComment_AutopilotWorkerResultWakesSquadLeader(t *testing.T) {
 	`, testWorkspaceID, leaderID, ownerID).Scan(&squadID); err != nil {
 		t.Fatalf("create squad: %v", err)
 	}
-	t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM squad WHERE id = $1`, squadID) })
+	t.Cleanup(func() { testPool.Exec(context.Background(), testutil.DeleteSquadByID, squadID) })
 
 	var issueID string
 	if err := testPool.QueryRow(ctx, `
@@ -545,9 +546,9 @@ func TestCreateComment_AutopilotWorkerResultWakesSquadLeader(t *testing.T) {
 		t.Fatalf("create squad issue: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID)
+		testPool.Exec(context.Background(), testutil.DeleteTasksWhere(`issue_id = $1`), issueID)
 		testPool.Exec(context.Background(), `DELETE FROM comment WHERE issue_id = $1`, issueID)
-		testPool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1`, issueID)
+		testPool.Exec(context.Background(), testutil.DeleteIssueByID, issueID)
 	})
 
 	// The worker runs on this autopilot issue carrying the chain's human, which is

@@ -93,8 +93,8 @@ WHERE id = $1
 RETURNING *;
 
 -- name: AddSquadMember :one
--- Takes FOR KEY SHARE on the squad, the lock the squad_id foreign key takes, so
--- the write stays fenced against workspace teardown once that key is gone (see
+-- Takes FOR KEY SHARE on the squad, the lock the dropped squad_id foreign key
+-- took, so the write is fenced against workspace teardown (see
 -- LockWorkspaceSquadsForDelete). A squad deleted meanwhile writes no row
 -- (pgx.ErrNoRows).
 INSERT INTO squad_member (squad_id, member_type, member_id, role)

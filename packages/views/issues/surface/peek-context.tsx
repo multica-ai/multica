@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useCallback, useContext, useId, useMemo, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useId, useMemo, type ReactNode, type RefObject } from "react";
 import { useIssueOpeningStore, type IssueOpenMode } from "@multica/core/issues/stores/issue-opening-store";
 import { useWorkspacePaths, issueRouteRef } from "@multica/core/paths";
 import type { Issue } from "@multica/core/types";
@@ -25,13 +25,20 @@ import { useNavigation } from "../../navigation";
  */
 export const PEEK_TARGET_ATTR = "data-peek-target";
 
+/** Only the primary issue link shares the row's keyboard shortcuts. */
+const ROW_LINK_PROPS = { "data-issue-row-link": "" };
+
+export function isIssueRowLink(target: EventTarget | null): boolean {
+  return target instanceof HTMLAnchorElement && target.hasAttribute("data-issue-row-link");
+}
+
 /**
- * The peeked state of a row (list, gantt): a brand tint plus a leading bar.
- * The bar is a shadow, so it stays visible under the row's hover background.
+ * The peeked state of a list row: a clean brand-tinted fill without a leading
+ * inset bar (which curves awkwardly around inset rounded rows).
  * The tint is opaque, for rows that sit over sticky or scrolling content.
  */
 export const PEEKED_ROW_CLASS =
-  "data-[peeked]:bg-[color-mix(in_oklab,var(--brand)_6%,var(--background))] data-[peeked]:shadow-[inset_2px_0_0_var(--brand)]";
+  "data-[peeked]:bg-[color-mix(in_oklab,var(--brand)_8%,var(--background))] data-[peeked]:hover:bg-[color-mix(in_oklab,var(--brand)_11%,var(--background))]";
 
 /**
  * Ordered issue ids per visible column, left to right. Views without columns
@@ -189,6 +196,10 @@ export const IssuePeekAnchorContext = createContext<string | null>(null);
 const IssuePeekAnchorScopeContext = createContext<string | null>(null);
 export const IssuePeekPositionContext = createContext<IssuePeekPosition | null>(null);
 export const IssuePeekColumnsContext = createContext<IssuePeekColumns | null>(null);
+/** Enclosing `IssuePeekHost` container ref, so nested docks can measure true un-narrowed width. */
+export const IssuePeekHostRefContext = createContext<RefObject<HTMLDivElement | null> | null>(null);
+/** Lets an enclosed detail view report a covered file preview so the peek header can offer a back link. */
+export const IssuePeekReturnPreviewContext = createContext<((filename: string | null) => void) | null>(null);
 /**
  * When true inside a split-pane host (e.g. ProjectWorkbench), plain-clicking
  * an issue mention or row opens it in-place in the right pane while Cmd/Ctrl
@@ -261,6 +272,16 @@ export function useIssuePeekColumns() {
   return useContext(IssuePeekColumnsContext);
 }
 
+/** The enclosing `IssuePeekHost` container ref, or `null` outside a host. */
+export function useIssuePeekHostRef() {
+  return useContext(IssuePeekHostRefContext);
+}
+
+/** Reports a covered attachment preview filename to an enclosing `IssuePeekHost`. */
+export function useIssuePeekReturnPreview() {
+  return useContext(IssuePeekReturnPreviewContext);
+}
+
 type PeekIssue = Pick<Issue, "id" | "identifier">;
 
 /**
@@ -297,7 +318,7 @@ export function useIssuePeekClick() {
   }, [peek, preferPlainClick, openMode, push, paths]);
 }
 
-/** Empty outside a peek host, so other issue links retain normal navigation. */
+/** Mark the primary link even outside a peek host, where navigation stays native. */
 export function useIssuePeekLinkProps(issue: PeekIssue) {
   const peek = useIssuePeekActions();
   const handlePeekClick = useIssuePeekClick();
@@ -306,6 +327,7 @@ export function useIssuePeekLinkProps(issue: PeekIssue) {
     () =>
       peek
         ? {
+            ...ROW_LINK_PROPS,
             // Keep the shift-click from extending the text selection.
             onMouseDown: (event: React.MouseEvent) => {
               if (event.shiftKey) event.preventDefault();
@@ -314,7 +336,7 @@ export function useIssuePeekLinkProps(issue: PeekIssue) {
               handlePeekClick({ id, identifier }, event);
             },
           }
-        : {},
+        : ROW_LINK_PROPS,
     [peek, handlePeekClick, id, identifier],
   );
 }

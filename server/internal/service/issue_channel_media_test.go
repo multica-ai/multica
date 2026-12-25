@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/multica-ai/multica/server/internal/analytics"
 	"github.com/multica-ai/multica/server/internal/events"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
@@ -565,7 +566,7 @@ func TestPublishAttachmentsChangedKeepsDuplicateMark(t *testing.T) {
 		RETURNING id`, workspaceID, userID).Scan(&originalID); err != nil {
 		t.Fatalf("seed original: %v", err)
 	}
-	t.Cleanup(func() { pool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1`, originalID) })
+	t.Cleanup(func() { pool.Exec(context.Background(), testutil.DeleteIssueByID, originalID) })
 	original, err := q.GetIssueInWorkspace(ctx, db.GetIssueInWorkspaceParams{
 		ID: util.MustParseUUID(originalID), WorkspaceID: workspaceUUID,
 	})

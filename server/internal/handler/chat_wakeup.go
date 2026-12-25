@@ -18,33 +18,36 @@ import (
 
 // ChatWakeupResponse is one chat wakeup as clients and the CLI see it.
 type ChatWakeupResponse struct {
-	ID               string          `json:"id"`
-	ChatSessionID    string          `json:"chat_session_id"`
-	ChatSessionTitle string          `json:"chat_session_title,omitempty"`
-	AgentID          string          `json:"agent_id"`
-	Title            string          `json:"title"`
-	Instruction      string          `json:"instruction"`
+	ID               string                      `json:"id"`
+	ChatSessionID    string                      `json:"chat_session_id"`
+	ChatSessionTitle string                      `json:"chat_session_title,omitempty"`
+	ProjectID        *string                     `json:"project_id,omitempty"`
+	ProjectTitle     string                      `json:"project_title,omitempty"`
+	IsProjectMain    bool                        `json:"is_project_main,omitempty"`
+	AgentID          string                      `json:"agent_id"`
+	Title            string                      `json:"title"`
+	Instruction      string                      `json:"instruction"`
 	Kind             string                      `json:"kind"`
 	Condition        json.RawMessage             `json:"condition,omitempty"`
 	Progress         *service.ChatWakeupProgress `json:"progress,omitempty"`
 	IntervalSeconds  *int64                      `json:"interval_seconds"`
-	FireAt           *string         `json:"fire_at"`
-	NextEvalAt       string          `json:"next_eval_at"`
-	ExpiresAt        string          `json:"expires_at"`
-	Status           string          `json:"status"`
-	EndReason        *string         `json:"end_reason"`
-	EndedAt          *string         `json:"ended_at"`
-	CheckCount       int32           `json:"check_count"`
-	LastCheckNote    *string         `json:"last_check_note"`
-	LastCheckedAt    *string         `json:"last_checked_at"`
-	LastTaskID       *string         `json:"last_task_id"`
-	LastTaskStatus   string          `json:"last_task_status,omitempty"`
-	LastFiredAt      *string         `json:"last_fired_at"`
-	LastError        *string         `json:"last_error"`
-	SourceMessageID  *string         `json:"source_message_id"`
-	SourceTaskID     *string         `json:"source_task_id"`
-	CreatedAt        string          `json:"created_at"`
-	UpdatedAt        string          `json:"updated_at"`
+	FireAt           *string                     `json:"fire_at"`
+	NextEvalAt       string                      `json:"next_eval_at"`
+	ExpiresAt        string                      `json:"expires_at"`
+	Status           string                      `json:"status"`
+	EndReason        *string                     `json:"end_reason"`
+	EndedAt          *string                     `json:"ended_at"`
+	CheckCount       int32                       `json:"check_count"`
+	LastCheckNote    *string                     `json:"last_check_note"`
+	LastCheckedAt    *string                     `json:"last_checked_at"`
+	LastTaskID       *string                     `json:"last_task_id"`
+	LastTaskStatus   string                      `json:"last_task_status,omitempty"`
+	LastFiredAt      *string                     `json:"last_fired_at"`
+	LastError        *string                     `json:"last_error"`
+	SourceMessageID  *string                     `json:"source_message_id"`
+	SourceTaskID     *string                     `json:"source_task_id"`
+	CreatedAt        string                      `json:"created_at"`
+	UpdatedAt        string                      `json:"updated_at"`
 }
 
 func chatWakeupToResponse(w db.ChatWakeup) ChatWakeupResponse {
@@ -122,7 +125,7 @@ func (h *Handler) chatTurnTask(w http.ResponseWriter, r *http.Request) (db.Agent
 		return db.AgentTaskQueue{}, false
 	}
 	session, err := h.Queries.GetChatSession(r.Context(), task.ChatSessionID)
-	if err != nil {
+	if err != nil || session.IsProjectChannel {
 		writeError(w, http.StatusNotFound, "chat session not found")
 		return db.AgentTaskQueue{}, false
 	}
@@ -326,7 +329,22 @@ func (h *Handler) FinishChatTurnWakeup(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	ended, err := h.chatWakeups().Finish(r.Context(), task, id)
+	var body struct {
+		Silent bool   `json:"silent"`
+		Note   string `json:"note"`
+	}
+	if r.Body != nil {
+		_ = json.NewDecoder(r.Body).Decode(&body)
+	}
+	var (
+		ended db.ChatWakeup
+		err   error
+	)
+	if body.Silent {
+		ended, err = h.chatWakeups().FinishSilent(r.Context(), task, id, body.Note)
+	} else {
+		ended, err = h.chatWakeups().Finish(r.Context(), task, id)
+	}
 	if err != nil {
 		chatWakeupError(w, err)
 		return
@@ -409,6 +427,20 @@ func (h *Handler) CancelChatSessionWakeup(w http.ResponseWriter, r *http.Request
 	writeJSON(w, http.StatusOK, chatWakeupToResponse(ended))
 }
 
+// RestoreChatSessionWakeup undoes a cancel the caller could have made.
+func (h *Handler) RestoreChatSessionWakeup(w http.ResponseWriter, r *http.Request) {
+	sessionID, id, ok := h.chatSessionWakeupForUser(w, r)
+	if !ok {
+		return
+	}
+	restored, err := h.chatWakeups().Restore(r.Context(), sessionID, id)
+	if err != nil {
+		chatWakeupError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, chatWakeupToResponse(restored))
+}
+
 // RescheduleChatSessionWakeup changes when an active wakeup runs: a reminder's
 // time, a check's interval or deadline, or a condition's deadline.
 func (h *Handler) RescheduleChatSessionWakeup(w http.ResponseWriter, r *http.Request) {
@@ -477,6 +509,10 @@ func (h *Handler) ListMyChatWakeups(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	viewerHidden, ok := h.requestHiddenProjects(w, r, workspaceID)
+	if !ok {
+		return
+	}
 	rows, err := h.Queries.ListChatWakeupsForSessionOwner(r.Context(), db.ListChatWakeupsForSessionOwnerParams{WorkspaceID: workspaceUUID, OwnerID: owner})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to list chat wakeups")
@@ -484,6 +520,9 @@ func (h *Handler) ListMyChatWakeups(w http.ResponseWriter, r *http.Request) {
 	}
 	resp := make([]ChatWakeupResponse, 0, len(rows))
 	for _, row := range rows {
+		if row.SessionProjectID.Valid && !viewerHidden.CanSeeProject(row.SessionProjectID) {
+			continue
+		}
 		item := chatWakeupToResponse(db.ChatWakeup{
 			ID: row.ID, WorkspaceID: row.WorkspaceID, ChatSessionID: row.ChatSessionID, AgentID: row.AgentID,
 			RequesterID: row.RequesterID, SourceTaskID: row.SourceTaskID, SourceMessageID: row.SourceMessageID,
@@ -496,6 +535,9 @@ func (h *Handler) ListMyChatWakeups(w http.ResponseWriter, r *http.Request) {
 		})
 		item.LastTaskStatus = row.LastTaskStatus
 		item.ChatSessionTitle = row.ChatSessionTitle
+		item.ProjectID = uuidToPtr(row.SessionProjectID)
+		item.ProjectTitle = row.ProjectTitle
+		item.IsProjectMain = row.SessionIsProjectMain
 		resp = append(resp, item)
 	}
 	writeJSON(w, http.StatusOK, resp)

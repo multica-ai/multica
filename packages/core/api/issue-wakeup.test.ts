@@ -113,6 +113,15 @@ it("sends a scoped enable request without rewriting the configuration", async ()
     at: "2099-01-01T00:00:00Z",
   });
 });
+it("restores a cancelled wakeup at the revision it had", async () => {
+  const fetcher = vi.fn().mockResolvedValue(new Response("{}"));
+  vi.stubGlobal("fetch", fetcher);
+  await client.restoreIssueWakeup("issue", "wake", { revision: 2 });
+  const [url, init] = fetcher.mock.calls[0]!;
+  expect(url).toContain("/api/issues/issue/wakeups/wake/restore");
+  expect(init.method).toBe("POST");
+  expect(JSON.parse(init.body)).toEqual({ revision: 2 });
+});
 it("surfaces a stale enable refusal instead of reporting success", async () => {
   vi.stubGlobal(
     "fetch",

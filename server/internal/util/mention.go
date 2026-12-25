@@ -19,7 +19,7 @@ import (
 // Mention represents a parsed @mention from markdown content.
 type Mention struct {
 	Type string // "member", "agent", "squad", "issue", or "all"
-	ID   string // user_id, agent_id, issue_id, or "all"
+	ID   string // user_id, agent_id, issue_id, or "all"; a UUID is in its canonical lowercase form
 }
 
 // MentionOccurrence records one canonical mention link in markdown content
@@ -122,6 +122,28 @@ func ParseMentionOccurrences(content string) []MentionOccurrence {
 	return result
 }
 
+// PlainMentions replaces every mention that would notify or start someone
+// (member, agent, squad, all) with its bare @label. Issue links stay links.
+func PlainMentions(content string) string {
+	if !strings.Contains(content, "](mention://") {
+		return content
+	}
+	var b strings.Builder
+	last := 0
+	for _, occ := range ParseMentionOccurrences(content) {
+		if occ.Type == "issue" || occ.Start < last {
+			continue
+		}
+		label := strings.TrimPrefix(occ.Raw, "[")
+		label = label[:strings.LastIndex(label, "](mention://")]
+		b.WriteString(content[last:occ.Start])
+		b.WriteString("@" + strings.TrimPrefix(label, "@"))
+		last = occ.End
+	}
+	b.WriteString(content[last:])
+	return b.String()
+}
+
 // Goldmark links expose their start, but not their end. Record the span while
 // its link parser owns the reader, before inline nodes lose that boundary.
 type mentionLinkParser struct {
@@ -155,6 +177,11 @@ func parseMentionLink(link *ast.Link, span text.Segment, source []byte) (Mention
 	mention := Mention{Type: string(raw[m[4]:m[5]]), ID: string(raw[m[6]:m[7]])}
 	if string(link.Destination) != "mention://"+mention.Type+"/"+mention.ID {
 		return Mention{}, false
+	}
+	// Callers compare and deduplicate IDs as strings, against IDs read from the
+	// database too, so every spelling of one UUID has to come out the same.
+	if id, err := ParseUUID(mention.ID); err == nil {
+		mention.ID = UUIDToString(id)
 	}
 
 	var label strings.Builder

@@ -1174,3 +1174,55 @@ func TestRegenerateChatQuickActions_DeferredActiveTurnRejected(t *testing.T) {
 		t.Fatalf("deferred-active regenerate error = %v, want ErrChatQuickActionsBusy", err)
 	}
 }
+
+// TestBuildChatMessageResponses_AutoRetryCarriesInputTaskID verifies that when
+// a chat task auto-retries and fails terminally on the retry attempt, the
+// serialized assistant failure message preserves the final attempt's task_id
+// (for WorkLog transcript loading) while exposing the originating root task in
+// input_task_id so the client can bind Retry back to the input row.
+func TestBuildChatMessageResponses_AutoRetryCarriesInputTaskID(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	ctx := context.Background()
+	agentID, sessionID, _, _ := setupDirectChatSession(t, ctx, "auto-retry input owner")
+
+	rootID := sendDirectChat(t, ctx, agentID, sessionID, "please check staging")
+	markTaskRunning(t, ctx, rootID)
+
+	retry, err := testHandler.Queries.CreateRetryTask(ctx, db.CreateRetryTaskParams{ID: parseUUID(rootID)})
+	if err != nil {
+		t.Fatalf("create retry task: %v", err)
+	}
+	retryID := uuidToString(retry.ID)
+	markTaskRunning(t, ctx, retryID)
+
+	// Force final attempt failure (non-retryable so FailTask writes the failure row).
+	if _, err := testHandler.TaskService.FailTask(ctx, retry.ID, "stream disconnected", "", "", "", "agent_error.unknown", false, "", ""); err != nil {
+		t.Fatalf("fail retry task: %v", err)
+	}
+
+	messages, err := testHandler.Queries.ListChatMessages(ctx, parseUUID(sessionID))
+	if err != nil {
+		t.Fatalf("list chat messages: %v", err)
+	}
+	resp := testHandler.buildChatMessageResponses(ctx, testWorkspaceID, messages)
+	if len(resp) != 2 {
+		t.Fatalf("expected 2 chat messages (user + failed assistant), got %d", len(resp))
+	}
+	userMsg := resp[0]
+	if userMsg.TaskID == nil || *userMsg.TaskID != rootID {
+		t.Fatalf("user message task_id = %v, want %s", userMsg.TaskID, rootID)
+	}
+	if userMsg.InputTaskID != nil {
+		t.Fatalf("user message input_task_id = %v, want nil", *userMsg.InputTaskID)
+	}
+
+	failedMsg := resp[1]
+	if failedMsg.TaskID == nil || *failedMsg.TaskID != retryID {
+		t.Fatalf("failed assistant task_id = %v, want final attempt %s", failedMsg.TaskID, retryID)
+	}
+	if failedMsg.InputTaskID == nil || *failedMsg.InputTaskID != rootID {
+		t.Fatalf("failed assistant input_task_id = %v, want root input %s", failedMsg.InputTaskID, rootID)
+	}
+}

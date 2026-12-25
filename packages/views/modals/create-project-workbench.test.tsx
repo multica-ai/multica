@@ -1,6 +1,6 @@
 import React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { screen } from "@testing-library/react";
+import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useProjectDraftStore } from "@multica/core/projects";
@@ -12,9 +12,15 @@ import { renderWithI18n } from "../test/i18n";
 import { NavigationProvider, type NavigationAdapter } from "../navigation";
 
 const mocks = vi.hoisted(() => ({
+  listAgents: vi.fn((): Promise<Agent[]> => new Promise(() => {})),
   createProject: vi.fn().mockResolvedValue({ id: "p-new" }),
   push: vi.fn(),
   replace: vi.fn(),
+}));
+
+vi.mock("@multica/core/api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@multica/core/api")>()),
+  api: { listAgents: mocks.listAgents },
 }));
 
 vi.mock("@multica/core/auth", () => {
@@ -51,7 +57,10 @@ vi.mock("@multica/core/paths", () => ({
 }));
 
 vi.mock("@multica/core/workspace/hooks", () => ({
-  useActorName: () => ({ getActorName: () => "User One" }),
+  useActorName: () => ({
+    getActorName: (_type: string, id: string) =>
+      ({ "user-1": "User One", "user-2": "User Two", "agent-1": "Alpha Lead" })[id] ?? "Unknown",
+  }),
 }));
 
 vi.mock("../editor", () => {
@@ -135,13 +144,11 @@ vi.mock("@multica/ui/components/ui/dialog", () => ({
   DialogTitle: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
 }));
 
-vi.mock("@multica/ui/components/ui/dropdown-menu", () => ({
-  DropdownMenu: ({ children }: { children: React.ReactNode }) => <>{children}</>,
-  DropdownMenuTrigger: ({ render }: { render: React.ReactNode }) => <>{render}</>,
-  DropdownMenuContent: ({ children }: { children: React.ReactNode }) => <>{children}</>,
-  DropdownMenuGroup: ({ children }: { children: React.ReactNode }) => <>{children}</>,
-  DropdownMenuLabel: ({ children }: { children: React.ReactNode }) => <>{children}</>,
-  DropdownMenuItem: ({
+vi.mock("@multica/ui/components/ui/dropdown-menu", () => {
+  // Always open. Picking an item reports the menu as closed, as Base UI does
+  // once its exit animation is over.
+  const Closed = React.createContext<(open: boolean) => void>(() => {});
+  const Item = ({
     children,
     onClick,
     ...rest
@@ -149,12 +156,48 @@ vi.mock("@multica/ui/components/ui/dropdown-menu", () => ({
     children: React.ReactNode;
     onClick?: () => void;
     "data-testid"?: string;
-  }) => (
-    <button type="button" onClick={onClick} {...rest}>
-      {children}
-    </button>
-  ),
-}));
+  }) => {
+    const onClosed = React.useContext(Closed);
+    return (
+      <button
+        type="button"
+        role="menuitem"
+        onClick={() => {
+          onClick?.();
+          onClosed(false);
+        }}
+        {...rest}
+      >
+        {children}
+      </button>
+    );
+  };
+  return {
+    DropdownMenu: ({
+      children,
+      onOpenChangeComplete = () => {},
+    }: {
+      children: React.ReactNode;
+      onOpenChangeComplete?: (open: boolean) => void;
+    }) => <Closed.Provider value={onOpenChangeComplete}>{children}</Closed.Provider>,
+    DropdownMenuTrigger: ({ render }: { render: React.ReactNode }) => <>{render}</>,
+    DropdownMenuContent: ({ children }: { children: React.ReactNode }) => <>{children}</>,
+    DropdownMenuGroup: ({ children }: { children: React.ReactNode }) => <>{children}</>,
+    DropdownMenuLabel: ({ children }: { children: React.ReactNode }) => <>{children}</>,
+    DropdownMenuItem: Item,
+    DropdownMenuSub: ({ children }: { children: React.ReactNode }) => <>{children}</>,
+    DropdownMenuSubTrigger: ({
+      children,
+      ...rest
+    }: {
+      children: React.ReactNode;
+      "data-testid"?: string;
+    }) => <div {...rest}>{children}</div>,
+    DropdownMenuSubContent: ({ children, className }: { children: React.ReactNode; className?: string }) => (
+      <div className={className}>{children}</div>
+    ),
+  };
+});
 
 vi.mock("@multica/ui/components/ui/popover", () => {
   const PopoverCtx = React.createContext<{
@@ -261,7 +304,6 @@ const AGENT_1: Agent = {
   runtime_id: "rt-1",
   name: "Alpha Lead",
   description: "Generalist lead",
-  instructions: "",
   avatar_url: null,
   runtime_mode: "local",
   runtime_config: {},
@@ -315,7 +357,8 @@ const WORKFLOWS: IssueWorkflow[] = [
 ];
 
 function renderModal(options?: {
-  agents?: Agent[];
+  /** null leaves the list loading. */
+  agents?: Agent[] | null;
   data?: { leadAgentId?: string };
   onClose?: () => void;
 }) {
@@ -333,8 +376,20 @@ function renderModal(options?: {
       role: "admin",
       created_at: "2026-08-15T00:00:00Z",
     },
+    {
+      id: "member-2",
+      workspace_id: "workspace-1",
+      user_id: "user-2",
+      name: "User Two",
+      email: "two@example.com",
+      avatar_url: null,
+      role: "member",
+      created_at: "2026-08-15T00:00:00Z",
+    },
   ]);
-  qc.setQueryData(agentListOptions("workspace-1").queryKey, options?.agents ?? [AGENT_1]);
+  if (options?.agents !== null) {
+    qc.setQueryData(agentListOptions("workspace-1").queryKey, options?.agents ?? [AGENT_1]);
+  }
   qc.setQueryData(runtimeListOptions("workspace-1").queryKey, [
     { id: "rt-1", status: "online", provider: "claude" } as unknown as AgentRuntime,
   ]);
@@ -386,8 +441,10 @@ describe("CreateProjectModal workbench flow", () => {
     renderModal();
 
     await user.type(screen.getByPlaceholderText(/project title/i), "Workbench Launch");
+    await user.click(screen.getByTestId("create-project-lead-agent-row"));
+    await user.click(screen.getByTestId(`lead-agent-option-${AGENT_1.id}`));
     await user.click(screen.getByTestId("create-project-more-workflow"));
-    await user.click(screen.getByRole("button", { name: /Release Train/i }));
+    await user.click(screen.getByRole("menuitem", { name: /Release Train/i }));
     await user.click(screen.getByTestId("create-project-submit"));
 
     expect(mocks.createProject).toHaveBeenCalledTimes(1);
@@ -398,6 +455,29 @@ describe("CreateProjectModal workbench flow", () => {
         workflow_id: "wf-custom",
       }),
     );
+  });
+
+  it("offers only agents that can work in the private project being created", async () => {
+    const user = userEvent.setup();
+    const outsiders: Agent = { ...AGENT_1, id: "agent-2", name: "Outsider's Lead", owner_id: "user-2" };
+    useProjectDraftStore.getState().setDraft({ visibility: "private", memberIds: ["user-1"], leadAgentId: "agent-2" });
+    const first = renderModal({ agents: [AGENT_1, outsiders] });
+    await user.type(screen.getByPlaceholderText(/project title/i), "Private plan");
+    // Picked while the project was open to the workspace: no longer a choice.
+    expect(screen.getByTestId("create-project-submit")).toBeDisabled();
+    await user.click(screen.getByTestId("create-project-lead-agent-row"));
+    expect(screen.getByTestId("lead-agent-option-agent-1")).toBeTruthy();
+    expect(screen.queryByTestId("lead-agent-option-agent-2")).toBeNull();
+    first.unmount();
+
+    useProjectDraftStore.getState().setDraft({ leadAgentId: undefined });
+    const second = renderModal({ agents: [outsiders] });
+    expect(screen.getByText(/belong to people who aren’t members of this project/)).toBeTruthy();
+    second.unmount();
+
+    useProjectDraftStore.getState().setDraft({ memberIds: ["user-1", "user-2"], leadAgentId: "agent-2" });
+    renderModal({ agents: [outsiders] });
+    expect(screen.getByTestId("create-project-lead-agent-row")).toHaveTextContent("Outsider's Lead");
   });
 
   it("flushes draft and passes return params when creating an agent for this project, then restores on return", async () => {
@@ -411,7 +491,7 @@ describe("CreateProjectModal workbench flow", () => {
       "Migrate billing tables safely",
     );
     await user.click(screen.getByTestId("create-project-more-workflow"));
-    await user.click(screen.getByRole("button", { name: /Release Train/i }));
+    await user.click(screen.getByRole("menuitem", { name: /Release Train/i }));
 
     await user.click(screen.getByTestId("create-project-lead-agent-row"));
     await user.click(screen.getByTestId("lead-agent-create-new"));
@@ -499,15 +579,18 @@ describe("CreateProjectModal workbench flow", () => {
     );
   });
 
-  it("auto-preselects the sole active agent even if a stale archived agent id was in draft", async () => {
+  it("never preselects a Lead Agent, even with one agent and a stale archived id in the draft", async () => {
     const user = userEvent.setup();
     useProjectDraftStore.getState().setDraft({ leadAgentId: "archived-agent-id" });
     renderModal({ agents: [AGENT_1] });
 
-    expect(screen.getByTestId("create-project-lead-agent-row").textContent).toContain(
+    expect(screen.getByTestId("create-project-lead-agent-row").textContent).not.toContain(
       "Alpha Lead",
     );
     await user.type(screen.getByPlaceholderText(/project title/i), "Solo Workspace");
+    expect(screen.getByTestId("create-project-submit")).toBeDisabled();
+    await user.click(screen.getByTestId("create-project-lead-agent-row"));
+    await user.click(screen.getByTestId(`lead-agent-option-${AGENT_1.id}`));
     expect(screen.getByTestId("create-project-submit")).not.toBeDisabled();
   });
 
@@ -557,5 +640,140 @@ describe("CreateProjectModal workbench flow", () => {
     expect(screen.getByPlaceholderText(/add goal or initial context/i)).toHaveValue(
       "Description before choosing a lead",
     );
+  });
+
+  const leadTrigger = () => screen.getByTestId("create-project-lead-trigger");
+  const row = () => within(screen.getByTestId("create-project-settings-row"));
+  const chooseAgent = async (user: ReturnType<typeof userEvent.setup>, id: string) => {
+    await user.click(screen.getByTestId("create-project-lead-agent-row"));
+    await user.click(screen.getByTestId(`lead-agent-option-${id}`));
+  };
+
+  it("makes the creator the project lead without writing the default into the draft", async () => {
+    const user = userEvent.setup();
+    renderModal();
+    expect(leadTrigger()).toHaveTextContent("Project leadUser One");
+    expect(useProjectDraftStore.getState().draft.leadType).toBeUndefined();
+
+    await user.type(screen.getByPlaceholderText(/project title/i), "Mine");
+    await chooseAgent(user, "agent-1");
+    await user.click(screen.getByTestId("create-project-submit"));
+    expect(mocks.createProject).toHaveBeenCalledWith(
+      expect.objectContaining({ lead_type: "member", lead_id: "user-1", lead_agent_id: "agent-1" }),
+    );
+  });
+
+  it("keeps a chosen “no project lead” over a close and reopen", async () => {
+    const user = userEvent.setup();
+    const first = renderModal();
+    await user.click(leadTrigger());
+    await user.click(screen.getByRole("button", { name: "No lead" }));
+    expect(leadTrigger()).toHaveTextContent("No project lead");
+    first.unmount();
+
+    renderModal();
+    expect(leadTrigger()).toHaveTextContent("No project lead");
+    await user.type(screen.getByPlaceholderText(/project title/i), "Unled");
+    await chooseAgent(user, "agent-1");
+    await user.click(screen.getByTestId("create-project-submit"));
+    const sent = mocks.createProject.mock.calls[0]![0];
+    expect(sent.lead_type).toBeUndefined();
+    expect(sent.lead_id).toBeUndefined();
+  });
+
+  it("keeps the lead an older draft already had, and can change it to an agent", async () => {
+    const user = userEvent.setup();
+    useProjectDraftStore.getState().setDraft({ leadType: "member", leadId: "user-2" });
+    renderModal();
+    expect(leadTrigger()).toHaveTextContent("User Two");
+    await user.click(leadTrigger());
+    await user.click(screen.getByRole("button", { name: "Alpha Lead" }));
+    expect(leadTrigger()).toHaveTextContent("Project leadAlpha Lead");
+    expect(useProjectDraftStore.getState().draft).toMatchObject({ leadType: "agent", leadId: "agent-1" });
+  });
+
+  it("shows every non-default setting a classic draft brings along", () => {
+    useProjectDraftStore.getState().setDraft({
+      status: "in_progress",
+      priority: "urgent",
+      startDate: "2026-09-01",
+      dueDate: "2026-09-30",
+      workflowId: "wf-custom",
+    });
+    renderModal();
+    expect(screen.getByTestId("create-project-status-trigger")).toHaveTextContent("In Progress");
+    expect(screen.getByTestId("create-project-priority-trigger")).toHaveTextContent("Urgent");
+    expect(row().getByRole("button", { name: "Start date" })).toBeTruthy();
+    expect(row().getByRole("button", { name: "Due date" })).toBeTruthy();
+    expect(row().getAllByText("Release Train").length).toBeGreaterThan(0);
+    // Nothing is left for ⋯ to hold.
+    expect(screen.queryByRole("button", { name: /more options/i })).toBeNull();
+  });
+
+  it("brings a setting out of ⋯ once chosen, and keeps it there when it is cleared", async () => {
+    const user = userEvent.setup();
+    renderModal();
+    expect(screen.queryByTestId("create-project-priority-trigger")).toBeNull();
+    await user.click(screen.getByRole("menuitem", { name: "Urgent" }));
+    expect(screen.getByTestId("create-project-priority-trigger")).toHaveTextContent("Urgent");
+    expect(screen.queryByTestId("create-project-more-priority")).toBeNull();
+    await user.click(screen.getByRole("menuitem", { name: "No priority" }));
+    expect(screen.getByTestId("create-project-priority-trigger")).toHaveTextContent("No priority");
+  });
+
+  it("names the Lead Agent a private project leaves out, says why, and does not submit it", async () => {
+    const user = userEvent.setup();
+    const outsider: Agent = { ...AGENT_1, id: "agent-2", name: "Outside Lead", owner_id: "user-2" };
+    useProjectDraftStore.getState().setDraft({
+      title: "Private plan",
+      visibility: "private",
+      memberIds: ["user-1"],
+      leadAgentId: "agent-2",
+    });
+    const first = renderModal({ agents: [AGENT_1, outsider] });
+    expect(screen.getByTestId("create-project-lead-agent-row")).toHaveTextContent("Outside Lead");
+    expect(screen.getByTestId("create-project-lead-agent-note")).toHaveTextContent(
+      "Outside Lead belongs to User Two, who isn’t a project member. Choose another agent",
+    );
+    expect(screen.getByTestId("create-project-submit")).toBeDisabled();
+    first.unmount();
+
+    // Nobody else to choose: the project can go ahead, without that agent.
+    renderModal({ agents: [outsider] });
+    expect(screen.getByTestId("create-project-lead-agent-note")).toHaveTextContent("create the project now");
+    await user.click(screen.getByTestId("create-project-submit"));
+    const sent = mocks.createProject.mock.calls[0]![0];
+    expect(sent.lead_agent_id).toBeUndefined();
+    expect(sent.trigger_lead_kickoff).toBeUndefined();
+  });
+
+  it("keeps the draft Lead Agent through a failed initial read and retry", async () => {
+    const user = userEvent.setup();
+    useProjectDraftStore.getState().setDraft({ title: "First project", leadAgentId: AGENT_1.id });
+    mocks.listAgents.mockRejectedValueOnce(new Error("Offline")).mockResolvedValueOnce([AGENT_1]);
+    renderModal({ agents: null });
+    const retry = await screen.findByRole("button", { name: "Retry" });
+    expect(screen.queryByText(/don’t have an agent you can use yet/)).toBeNull();
+    expect(screen.getByTestId("create-project-submit")).toBeDisabled();
+    await user.click(retry);
+    await screen.findByText(AGENT_1.name);
+    await user.click(screen.getByTestId("create-project-submit"));
+    expect(mocks.createProject.mock.calls[0]![0].lead_agent_id).toBe(AGENT_1.id);
+  });
+
+  it("creates without a Lead Agent when there is none to choose, but not while the list loads", async () => {
+    const user = userEvent.setup();
+    useProjectDraftStore.getState().setDraft({ title: "First project" });
+    const loading = renderModal({ agents: null });
+    expect(screen.getByTestId("create-project-submit")).toBeDisabled();
+    expect(screen.queryByText(/don’t have an agent you can use yet/)).toBeNull();
+    loading.unmount();
+
+    renderModal({ agents: [] });
+    expect(screen.getByText(/don’t have an agent you can use yet/)).toBeTruthy();
+    expect(screen.queryByText("Required")).toBeNull();
+    await user.click(screen.getByTestId("create-project-submit"));
+    expect(mocks.createProject.mock.calls[0]![0].lead_agent_id).toBeUndefined();
+    expect(mocks.push).toHaveBeenCalledWith("/test-workspace/projects/p-new");
   });
 });

@@ -13,7 +13,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/entitlement"
+	"github.com/multica-ai/multica/server/internal/entitlement/entitlementtest"
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -238,8 +241,8 @@ func TestWebhookDeliveryWorker_DistinctDeliveriesCreateSameTitleIssues(t *testin
 			t.Fatalf("MR !%d %s (key %q): issue=%v status=%s reason=%s err=%v", event.iid, event.action, event.key, run.IssueID, run.Status, run.ReasonCode.String, err)
 		}
 		seen[run.IssueID] = true
-		dbfx.Cleanup(t, `DELETE FROM issue WHERE id = $1`, run.IssueID)
-		dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, run.IssueID)
+		dbfx.Cleanup(t, testutil.DeleteIssueByID, run.IssueID)
+		dbfx.Cleanup(t, testutil.DeleteTasksWhere(`issue_id = $1`), run.IssueID)
 	}
 }
 
@@ -738,27 +741,201 @@ func TestReplay_FullTriggerQueueReturns429(t *testing.T) {
 	}
 }
 
-func TestWebhookDeliveryWorker_DispatchesRunAdmittedBeforePause(t *testing.T) {
-	agentID := createWebhookTestAgent(t, "WorkerAdmittedBeforePause Agent")
+// meterWebhookRuns turns run metering on for the test workspace and returns a
+// reader for the period's reserved and used counts.
+func meterWebhookRuns(t *testing.T) func() (reserved, used int) {
+	t.Helper()
+	start := time.Now().UTC().Truncate(time.Second)
+	end := start.Add(19 * time.Hour)
+	limit := 100
+	stub := entitlementtest.New()
+	stub.Set(uuid.MustParse(testWorkspaceID), entitlement.GateAutopilotRuns, entitlement.Decision{
+		Gate: entitlement.Gate{
+			Action: entitlement.ActionEnforce, Limit: &limit,
+			PeriodStart: &start, PeriodEnd: &end, ResetAt: &end,
+		},
+		PolicyRevision: 1, SubscriptionVersion: 1,
+	})
+	prior := testHandler.AutopilotService.Entitlements
+	testHandler.AutopilotService.Entitlements = stub
+	t.Cleanup(func() { testHandler.AutopilotService.Entitlements = prior })
+	dbfx.Cleanup(t, `DELETE FROM autopilot_quota_period WHERE workspace_id = $1 AND period_end = $2`, testWorkspaceID, end)
+	dbfx.Cleanup(t, `DELETE FROM autopilot_quota_reservation WHERE workspace_id = $1 AND period_end = $2`, testWorkspaceID, end)
+	return func() (reserved, used int) {
+		t.Helper()
+		if err := testPool.QueryRow(context.Background(), `
+			SELECT reserved_count, used_count FROM autopilot_quota_period
+			WHERE workspace_id = $1 AND period_end = $2
+		`, testWorkspaceID, end).Scan(&reserved, &used); err != nil {
+			t.Fatalf("load quota period: %v", err)
+		}
+		return reserved, used
+	}
+}
+
+func execWebhookTestSQL(t *testing.T, query string, args ...any) {
+	t.Helper()
+	if _, err := testPool.Exec(context.Background(), query, args...); err != nil {
+		t.Fatalf("%s: %v", query, err)
+	}
+}
+
+func cleanupAutopilotWork(t *testing.T, apID string) {
+	t.Helper()
+	dbfx.Cleanup(t, testutil.DeleteIssuesWhere(`origin_id = $1`), apID)
+	dbfx.Cleanup(t, testutil.DeleteTasksWhere(`issue_id IN (SELECT id FROM issue WHERE origin_id = $1)`), apID)
+	dbfx.Cleanup(t, testutil.DeleteTasksWhere(`autopilot_run_id IN (SELECT id FROM autopilot_run WHERE autopilot_id = $1)`), apID)
+}
+
+func countAutopilotTasks(t *testing.T, apID string) int {
+	t.Helper()
+	var n int
+	if err := testPool.QueryRow(context.Background(), `
+		SELECT count(*) FROM agent_task_queue
+		WHERE autopilot_run_id IN (SELECT id FROM autopilot_run WHERE autopilot_id = $1)
+		   OR issue_id IN (SELECT id FROM issue WHERE origin_id = $1)
+	`, apID).Scan(&n); err != nil {
+		t.Fatalf("count tasks: %v", err)
+	}
+	return n
+}
+
+// Pausing, disabling, or archiving voids deliveries that were accepted earlier
+// and are still queued; work that already started is left alone (MUL-11838).
+func TestWebhookDeliveryWorker_IgnoresQueuedDeliveryOnceInactive(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct{ reason, deactivate, reactivate string }{
+		{"trigger_disabled", `UPDATE autopilot_trigger SET enabled = false WHERE autopilot_id = $1`, `UPDATE autopilot_trigger SET enabled = true WHERE autopilot_id = $1`},
+		{"autopilot_paused", `UPDATE autopilot SET status = 'paused' WHERE id = $1`, `UPDATE autopilot SET status = 'active' WHERE id = $1`},
+		{"autopilot_archived", `UPDATE autopilot SET status = 'archived' WHERE id = $1`, `UPDATE autopilot SET status = 'active' WHERE id = $1`},
+	} {
+		for _, mode := range []string{"run_only", "create_issue"} {
+			t.Run(tc.reason+"/"+mode, func(t *testing.T) {
+				quota := meterWebhookRuns(t)
+				agentID := createWebhookTestAgent(t, "WorkerInactive Agent")
+				apID := createWebhookTestAutopilot(t, agentID, "active", mode)
+				trig := createWebhookTriggerViaHandler(t, apID)
+				cleanupAutopilotWork(t, apID)
+
+				started := processQueuedWebhookDelivery(t, requireAcceptedWebhookResponse(t,
+					postWebhook(t, *trig.WebhookToken, map[string]any{"n": 1}, nil)))
+				startedRun, err := testHandler.Queries.GetAutopilotRun(ctx, started.AutopilotRunID)
+				if err != nil || !startedRun.TaskID.Valid {
+					t.Fatalf("first delivery did not start: run=%+v err=%v", startedRun, err)
+				}
+				queuedID := requireAcceptedWebhookResponse(t, postWebhook(t, *trig.WebhookToken, map[string]any{"n": 2}, nil))
+				reservedBefore, usedBefore := quota()
+
+				execWebhookTestSQL(t, tc.deactivate, apID)
+				ignored := processQueuedWebhookDelivery(t, queuedID)
+				if ignored.Status != deliveryStatusIgnored || ignored.Error.String != tc.reason || !ignored.AutopilotRunID.Valid {
+					t.Fatalf("delivery: status=%s error=%q run=%v, want ignored/%s with its run", ignored.Status, ignored.Error.String, ignored.AutopilotRunID.Valid, tc.reason)
+				}
+				run, err := testHandler.Queries.GetAutopilotRun(ctx, ignored.AutopilotRunID)
+				if err != nil {
+					t.Fatalf("load ignored run: %v", err)
+				}
+				if run.Status != "skipped" || run.FailureReason.String != tc.reason || !run.CompletedAt.Valid || run.TaskID.Valid || run.IssueID.Valid {
+					t.Fatalf("run = %+v, want skipped/%s without an issue or task", run, tc.reason)
+				}
+				var state string
+				if err := testPool.QueryRow(ctx, `SELECT state FROM autopilot_quota_reservation WHERE id = $1`, run.QuotaReservationID).Scan(&state); err != nil || state != "released" {
+					t.Fatalf("reservation state = %q err=%v, want released", state, err)
+				}
+				if reserved, used := quota(); reserved != reservedBefore-1 || used != usedBefore {
+					t.Fatalf("quota reserved=%d used=%d, want %d and %d", reserved, used, reservedBefore-1, usedBefore)
+				}
+				if after, err := testHandler.Queries.GetAutopilotRun(ctx, startedRun.ID); err != nil || after.Status != startedRun.Status || after.TaskID != startedRun.TaskID {
+					t.Fatalf("started run changed: before=%+v after=%+v err=%v", startedRun, after, err)
+				}
+				if n := countAutopilotTasks(t, apID); n != 1 {
+					t.Fatalf("got %d tasks, want only the one started earlier", n)
+				}
+
+				execWebhookTestSQL(t, tc.reactivate, apID)
+				w := httptest.NewRecorder()
+				req := newRequest("POST", fmt.Sprintf("/api/autopilots/%s/deliveries/%s/replay", apID, queuedID), nil)
+				testHandler.ReplayAutopilotDelivery(w, withURLParams(req, "id", apID, "deliveryId", queuedID))
+				var replay WebhookDeliveryResponse
+				if err := json.Unmarshal(w.Body.Bytes(), &replay); err != nil || w.Code != http.StatusAccepted {
+					t.Fatalf("replay ignored delivery: %d body=%s", w.Code, w.Body.String())
+				}
+				if replayed := processQueuedWebhookDelivery(t, replay.ID); replayed.Status != deliveryStatusDispatched {
+					t.Fatalf("replayed delivery status = %s, want dispatched", replayed.Status)
+				}
+				if n := countAutopilotTasks(t, apID); n != 2 {
+					t.Fatalf("got %d tasks after replay, want 2", n)
+				}
+			})
+		}
+	}
+}
+
+// A crash can leave a delivery queued after dispatch began. Once the autopilot
+// is paused, a task that exists keeps its run and a missing one stays missing.
+func TestWebhookDeliveryWorker_PauseDuringDispatchCrashWindow(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name, mode, crash, wantDelivery, wantRun string
+		wantTasks                                int
+	}{
+		{"task committed but not linked", "run_only", `SELECT $1::uuid`, deliveryStatusDispatched, "running", 1},
+		{"issue committed without a task", "create_issue", testutil.DeleteTasksWhere(`issue_id IN (SELECT id FROM issue WHERE origin_id = $1)`), deliveryStatusIgnored, "skipped", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			agentID := createWebhookTestAgent(t, "WorkerPauseCrash Agent")
+			apID := createWebhookTestAutopilot(t, agentID, "active", tc.mode)
+			trig := createWebhookTriggerViaHandler(t, apID)
+			cleanupAutopilotWork(t, apID)
+			deliveryID := requireAcceptedWebhookResponse(t, postWebhook(t, *trig.WebhookToken, map[string]any{"n": 1}, nil))
+			processQueuedWebhookDelivery(t, deliveryID)
+
+			execWebhookTestSQL(t, tc.crash, apID)
+			execWebhookTestSQL(t, `UPDATE autopilot_run SET task_id = NULL WHERE autopilot_id = $1`, apID)
+			execWebhookTestSQL(t, `UPDATE webhook_delivery SET status = 'queued', autopilot_run_id = NULL WHERE id = $1`, deliveryID)
+			execWebhookTestSQL(t, `UPDATE autopilot SET status = 'paused' WHERE id = $1`, apID)
+
+			delivery := processQueuedWebhookDelivery(t, deliveryID)
+			run, err := testHandler.Queries.GetAutopilotRun(ctx, delivery.AutopilotRunID)
+			if err != nil {
+				t.Fatalf("load run: %v", err)
+			}
+			tasks := countAutopilotTasks(t, apID)
+			if delivery.Status != tc.wantDelivery || run.Status != tc.wantRun || tasks != tc.wantTasks || run.TaskID.Valid != (tc.wantTasks == 1) {
+				t.Fatalf("delivery=%s run=%s linked=%v tasks=%d, want %s/%s/%d", delivery.Status, run.Status, run.TaskID.Valid, tasks, tc.wantDelivery, tc.wantRun, tc.wantTasks)
+			}
+		})
+	}
+}
+
+func TestWebhookDeliveryWorker_IgnoreAfterLostLeaseWritesNothing(t *testing.T) {
+	ctx := context.Background()
+	quota := meterWebhookRuns(t)
+	agentID := createWebhookTestAgent(t, "WorkerIgnoreLease Agent")
 	apID := createWebhookTestAutopilot(t, agentID, "active", "run_only")
 	trig := createWebhookTriggerViaHandler(t, apID)
-
-	post := postWebhook(t, *trig.WebhookToken, map[string]any{"event": "accepted.before_pause"}, nil)
-	deliveryID := requireAcceptedWebhookResponse(t, post)
-	if _, err := testPool.Exec(context.Background(), `UPDATE autopilot SET status = 'paused' WHERE id = $1`, apID); err != nil {
-		t.Fatalf("pause admitted autopilot: %v", err)
-	}
-
-	delivery := processQueuedWebhookDelivery(t, deliveryID)
-	if delivery.Status != deliveryStatusDispatched || !delivery.AutopilotRunID.Valid {
-		t.Fatalf("accepted delivery was stranded after pause: status=%s run=%v", delivery.Status, delivery.AutopilotRunID.Valid)
-	}
-	run, err := testHandler.Queries.GetAutopilotRun(context.Background(), delivery.AutopilotRunID)
+	deliveryID := requireAcceptedWebhookResponse(t, postWebhook(t, *trig.WebhookToken, map[string]any{"n": 1}, nil))
+	lease := `UPDATE webhook_delivery SET lease_token = gen_random_uuid(), lease_expires_at = now() + interval '2 minutes' WHERE id = $1`
+	execWebhookTestSQL(t, lease, deliveryID)
+	stale, err := testHandler.Queries.GetWebhookDelivery(ctx, parseUUID(deliveryID))
 	if err != nil {
-		t.Fatalf("load admitted run: %v", err)
+		t.Fatal(err)
 	}
-	if !run.TaskID.Valid {
-		t.Fatalf("accepted run was not dispatched after pause: %#v", run)
+	execWebhookTestSQL(t, lease, deliveryID)
+	admitted, err := testHandler.Queries.GetAutopilotRunByWebhookDelivery(ctx, stale.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if started, err := testHandler.WebhookDeliveryWorker.ignoreAdmitted(ctx, stale, admitted.ID, "autopilot_paused"); started || err != nil {
+		t.Fatalf("stale ignore: started=%v err=%v, want a benign no-op", started, err)
+	}
+	run, err := testHandler.Queries.GetAutopilotRun(ctx, admitted.ID)
+	if err != nil || run.Status != "running" {
+		t.Fatalf("stale worker settled the run: run=%+v err=%v", run, err)
+	}
+	if reserved, used := quota(); reserved != 1 || used != 0 {
+		t.Fatalf("quota reserved=%d used=%d, want 1 and 0", reserved, used)
 	}
 }
 
@@ -885,13 +1062,13 @@ func TestWebhookDeliveryWorker_RepairsCreateIssueTaskCrashWindow(t *testing.T) {
 	}
 	issueID := uuidToString(run.IssueID)
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID)
-		testPool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1`, issueID)
+		testPool.Exec(context.Background(), testutil.DeleteTasksWhere(`issue_id = $1`), issueID)
+		testPool.Exec(context.Background(), testutil.DeleteIssueByID, issueID)
 	})
 
 	// Remove the task to model a process exit after the issue/run transaction
 	// but before task enqueue, then make the delivery recoverable again.
-	if _, err := testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID); err != nil {
+	if _, err := testPool.Exec(context.Background(), testutil.DeleteTasksWhere(`issue_id = $1`), issueID); err != nil {
 		t.Fatalf("remove issue task: %v", err)
 	}
 	if _, err := testPool.Exec(context.Background(), `
@@ -933,13 +1110,13 @@ func TestWebhookDeliveryWorker_RedeliveryRepairsCommittedIssue(t *testing.T) {
 				}
 			}
 			t.Cleanup(func() {
-				exec(`DELETE FROM agent_task_queue WHERE issue_id IN (SELECT id FROM issue WHERE origin_id = $1)`, ap)
-				exec(`DELETE FROM issue WHERE origin_id = $1`, ap)
+				exec(testutil.DeleteTasksWhere(`issue_id IN (SELECT id FROM issue WHERE origin_id = $1)`), ap)
+				exec(testutil.DeleteIssuesWhere(`origin_id = $1`), ap)
 			})
 			delivery := post()
 			if scenario == "reclaim repair" {
 				first := processQueuedWebhookDelivery(t, delivery)
-				exec(`DELETE FROM agent_task_queue WHERE issue_id = (SELECT issue_id FROM autopilot_run WHERE id = $1)`, first.AutopilotRunID)
+				exec(testutil.DeleteTasksWhere(`issue_id = (SELECT issue_id FROM autopilot_run WHERE id = $1)`), first.AutopilotRunID)
 				exec(`UPDATE autopilot_run SET task_id = NULL WHERE id = $1`, first.AutopilotRunID)
 				exec(`UPDATE webhook_delivery SET status = 'queued' WHERE id = $1`, delivery)
 			}
@@ -1041,8 +1218,8 @@ func TestWebhookDeliveryWorker_OverlappingWorkersReuseIssue(t *testing.T) {
 	if err := testPool.QueryRow(ctx, `SELECT count(*) FROM issue WHERE origin_type = 'autopilot' AND origin_id = $1`, ap.ID).Scan(&count); err != nil || count != 1 {
 		t.Fatalf("reclaimed delivery: got %d issues, want 1, err=%v", count, err)
 	}
-	dbfx.Cleanup(t, `DELETE FROM issue WHERE id = $1`, run.IssueID)
-	dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, run.IssueID)
+	dbfx.Cleanup(t, testutil.DeleteIssueByID, run.IssueID)
+	dbfx.Cleanup(t, testutil.DeleteTasksWhere(`issue_id = $1`), run.IssueID)
 }
 
 func TestWebhookHandler_InvalidSignatureCountsAgainstRateLimit(t *testing.T) {

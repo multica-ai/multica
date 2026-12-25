@@ -48,7 +48,7 @@ function AttachmentCardChrome({
   return (
     <div
       className={cn(
-        "relative flex items-center gap-2 rounded-md border border-border bg-muted/50 px-2.5 py-1 transition-colors hover:bg-muted",
+        "relative flex items-center gap-2 rounded-lg border border-border bg-muted/50 px-2 py-1 transition-colors hover:bg-muted",
         uploading && "overflow-hidden",
       )}
       onMouseDown={(e) => e.stopPropagation()}
@@ -245,7 +245,7 @@ export function AttachmentFileCard({
     <div
       ref={scopeRef}
       className={cn(
-        "group/file-card relative flex min-w-0 items-center gap-3 rounded-lg border border-border bg-card px-3 py-2.5 transition-colors hover:bg-muted/50",
+        "group/file-card relative flex min-w-0 items-center gap-3 rounded-lg border border-border bg-card p-3 transition-colors hover:bg-muted/50",
         previewed && "border-brand/60 bg-brand/5",
         uploading && "overflow-hidden",
       )}

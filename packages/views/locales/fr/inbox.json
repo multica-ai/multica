@@ -56,13 +56,31 @@
       "days": "{{count}} j"
     },
     "archived_title": "Archivées",
+    "waiting_title": "En attente",
     "snoozed_title": "Reportés",
     "archived_empty": "Aucune notification archivée",
     "unarchive_tooltip": "Désarchiver",
     "actions_aria": "Actions de notification",
     "load_more": "Charger plus",
     "loading_more": "Chargement…",
-    "retry": "Réessayer"
+    "retry": "Réessayer",
+    "needs_me_title": "À traiter",
+    "updates_title": "Mises à jour",
+    "working_title": "En cours",
+    "needs_me_caught_up": "Rien en attente de votre part",
+    "needs_me_caught_up_hint": "Les questions, mentions et échecs apparaissent ici",
+    "working_display_settings": "Paramètres d'affichage",
+    "working_settings_title": "Vue en cours",
+    "working_compact_label": "Vue compacte",
+    "working_compact_hint": "Lignes simples pour afficher plus de tâches",
+    "working_workspace_label": "Tout l'espace de travail",
+    "working_workspace_hint": "Inclure les tickets actifs non suivis de l'équipe",
+    "working_sidebar_label": "Afficher le compteur dans la barre latérale",
+    "working_sidebar_hint": "Afficher les tâches en cours à côté de la boîte de réception",
+    "working_scope_all_badge": "Tous",
+    "working_workspace_others": "Autres de l'espace",
+    "working_collapse_aria": "Réduire la section",
+    "working_expand_aria": "Développer la section"
   },
   "detail": {
     "select_prompt": "Sélectionnez une notification pour afficher les détails",
@@ -75,22 +93,14 @@
     "quick_create_failed_body": "L'agent n'a pas créé la tâche cette fois-ci. Votre texte est conservé ci-dessous : vous pouvez le soumettre à nouveau.",
     "technical_details": "Détails techniques",
     "resubmit": "Soumettre à nouveau",
-    "autopilot_quota_exceeded_body": "Cet espace de travail a atteint sa limite de {{limit}} exécutions d'autopilot pour la période en cours. Les exécutions suivantes ne démarreront pas avant la réinitialisation de l'allocation {{resetAt}}, ou avant que l'espace de travail change de forfait ou achète des exécutions.",
-    "app_tool_calls_quota_exceeded_body": "Cet espace de travail a utilisé ses {{limit}} appels d'apps de ce mois. Les agents ne peuvent plus utiliser les outils d'apps avant la réinitialisation {{resetAt}}, ou tant que l'espace de travail n'est pas passé à un plan supérieur ou n'a pas ajouté de places.",
+    "app_tool_calls_quota_exceeded_body": "Cet espace de travail a utilisé la totalité de ses {{limit}} appels d'apps. Les agents ne peuvent plus utiliser les outils d'apps avant la réinitialisation {{resetAt}}, ou tant que l'espace de travail n'est pas passé à un plan supérieur ou n'a pas ajouté de places.",
     "app_tool_calls_quota_action": "Gérer la facturation",
     "project_owner_joined_body": "{{name}}, propriétaire de l’espace de travail, s’est ajouté à ce projet privé et peut désormais voir ses tâches, commentaires et pièces jointes.",
     "open_project": "Ouvrir le projet",
     "open_app": "Ouvrir l'app",
-    "autopilot_quota_upgrade": "Voir les options",
     "archive": "Archiver",
     "unarchive": "Désarchiver",
-    "open_doc": "Ouvrir le document",
-    "autopilot_quota_upgrade_action": "Changer de forfait",
-    "autopilot_quota_addon_action": "Acheter des exécutions",
-    "autopilot_quota_portal_action": "Gérer la facturation",
-    "autopilot_quota_contact_upgrade": "Demandez à un propriétaire ou administrateur de l'espace de travail de changer de forfait.",
-    "autopilot_quota_contact_addon": "Demandez à un propriétaire ou administrateur de l'espace de travail d'acheter des exécutions.",
-    "autopilot_quota_contact_addon_or_upgrade": "Demandez à un propriétaire ou administrateur de l'espace de travail d'acheter des exécutions ou de changer de forfait."
+    "open_doc": "Ouvrir le document"
   },
   "types": {
     "issue_assigned": "Assigné",
@@ -120,6 +130,7 @@
     "app_tool_calls_quota_exceeded": "Limite d'appels d'apps atteinte",
     "app_action_requested": "Confirmation requise",
     "agent_question": "Attend votre réponse",
+    "question_follow_up": "À suivre",
     "app_action_reminder": "Confirmation bientôt expirée",
     "app_connect_requested": "Connecter une app",
     "app_action_result": "Résultat d'action d'app",
@@ -141,8 +152,9 @@
     "commented": "A commenté",
     "created_with_agent": "Créé avec un agent : {{identifier}}",
     "autopilot_quota_blocked": "Exécution bloquée car la limite a été atteinte",
-    "app_tool_calls_quota_blocked": "Les agents ne peuvent plus utiliser les outils d'apps ce mois-ci",
-    "children_done_stage": "Sous-tâches de l’étape {{stage}} terminées"
+    "app_tool_calls_quota_blocked": "Les agents ne peuvent plus utiliser les outils d'apps avant la réinitialisation",
+    "children_done_stage": "Sous-tâches de l’étape {{stage}} terminées",
+    "autopilot_quota_not_run": "{{title}} ne s'est pas exécutée"
   },
   "toasts": {
     "source_context_retry_started": "Nouvelle tentative démarrée avec le contexte d'origine",
@@ -185,6 +197,7 @@
     "unarchive_failed": "Échec du désarchivage",
     "archived_load_failed": "Échec du chargement des notifications archivées",
     "load_failed": "Échec du chargement des notifications",
+    "waiting_load_failed": "Échec du chargement des tâches en attente",
     "filters_load_failed": "Impossible de charger les filtres",
     "delete_failed": "Impossible de supprimer la notification. Réessayez.",
     "unsubscribe_archive_failed": "Échec du désabonnement",
@@ -216,6 +229,11 @@
     "subtree_one": "Cette tâche et sa {{count}} sous-tâche",
     "subtree_other": "Cette tâche et ses {{count}} sous-tâches",
     "subtree_unknown": "Cette tâche et ses sous-tâches"
+  },
+  "waiting": {
+    "resumes_at": "Reprend {{time}}",
+    "view_empty": "Rien en attente",
+    "view_empty_description": "Quand un agent attend la fusion d'une PR, la fin de la CI ou une heure précise, la tâche patiente ici."
   },
   "snooze": {
     "action": "Reporter",

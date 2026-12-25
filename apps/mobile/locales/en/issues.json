@@ -48,7 +48,10 @@
     "empty": "No issues match your filters",
     "count_other": "{{count}} issues",
     "search_placeholder": "Search issues and projects",
-    "search_no_results": "No results for \"{{query}}\""
+    "search_no_results": "No results for \"{{query}}\"",
+    "search_comments_incomplete": "Comments weren't fully searched, so some issues may be missing.",
+    "search_no_title_matches": "No matches in titles or descriptions. Comments weren't fully searched.",
+    "search_failed": "The search didn't finish."
   },
   "detail": {
     "properties": "Properties",
@@ -123,8 +126,11 @@
     "wakeup_child_done_all_other": "All {{count}} sub-issues finished",
     "wakeup_child_done_woke": " · woke {{name}}",
     "wakeup_child_done_notified": " · notified {{name}}",
+    "wakeup_child_done_notified_instead": " · agent not woken, notified {{name}}",
+    "wakeup_instruction_updated": "changed the wakeup instruction",
     "wakeup_child_done_merged": " · joined {{name}}'s waiting run",
     "wakeup_child_done_acknowledged": " · {{name}} is already on it; not woken again",
+    "wakeup_child_done_blocked": " · no project access, so {{name}} was not woken",
     "wakeup_assignee": "the assignee",
     "wakeup_timed_out_wake": "{{condition}} did not happen in time · woke {{agent}} to handle it",
     "wakeup_timed_out_end": "Wakeup ended at its deadline: {{condition}}",
@@ -388,6 +394,7 @@
       "queued_expired": "Queue expired",
       "runtime_offline": "Runtime offline",
       "runtime_access_revoked": "Access revoked",
+      "project_access_revoked": "Project access lost",
       "runtime_recovery": "Runtime recovery",
       "timeout": "Timeout",
       "iteration_limit": "Iteration limit",
