@@ -2,7 +2,8 @@
 
 import { Spinner } from "@multica/ui/components/ui/spinner";
 import { createPortal } from "react-dom";
-import { ProjectTitleButton } from "./project-title-button";
+import { DropdownMenuItem } from "@multica/ui/components/ui/dropdown-menu";
+import { ProjectIdentity, type ProjectIdentityHandle } from "./project-identity";
 import { PageHeader } from "../../layout/page-header";
 import { useStore } from "zustand";
 import { ProjectReplyMark } from "./project-chat-activity";
@@ -18,6 +19,8 @@ import { CHAT_MIN, PROJECT_MIN, useWorkbenchWidth, WorkbenchDetail } from "./wor
 import { useDefaultLayout } from "react-resizable-panels";
 import {
   ArrowLeft,
+  ImageIcon,
+  Pencil,
   CheckCircle2,
   FileText,
   Filter,
@@ -268,7 +271,7 @@ export function ProjectWorkbench({
   onUpdate,
   onStatusChange,
   onOpenWorkflow,
-  menu,
+  menu: otherActions,
   isMobile = false,
   initialRightTab,
   initialCompactRightOpen = false,
@@ -276,6 +279,21 @@ export function ProjectWorkbench({
   linkedStore,
 }: ProjectWorkbenchProps) {
   const { t } = useT("projects");
+  const header = useRef<ProjectIdentityHandle>(null);
+  // Let the menu restore focus before moving it to the shared header.
+  const menu = (
+    <>
+      <DropdownMenuItem onClick={() => requestAnimationFrame(() => header.current?.rename())}>
+        <Pencil className="size-3.5" />
+        {t(($) => $.detail.rename_action)}
+      </DropdownMenuItem>
+      <DropdownMenuItem onClick={() => requestAnimationFrame(() => header.current?.changeIcon())}>
+        <ImageIcon className="size-3.5" />
+        {t(($) => $.detail.icon_tooltip)}
+      </DropdownMenuItem>
+      {otherActions}
+    </>
+  );
   const wsId = useWorkspaceId();
   const qc = useQueryClient();
   const overview = useMemo(() => createOverviewDraft(qc, wsId, project.id), [qc, wsId, project.id]);
@@ -892,7 +910,7 @@ export function ProjectWorkbench({
     <div ref={frame} data-testid="project-workbench" className="@container/workbench relative isolate flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-page-canvas">
       <PageHeader className="relative @max-[700px]/workbench:h-22 @max-[700px]/workbench:pb-10">
         <div className="flex min-w-0 max-w-[35cqw] shrink-0 items-center @max-[700px]/workbench:max-w-[38cqw]">
-          <ProjectTitleButton project={project} compact />
+          <ProjectIdentity ref={header} project={project} onUpdate={onUpdate} compact />
         </div>
         {switcher}
         <div ref={setChatActions} className={cn("ml-auto flex min-w-0 items-center", showingTasks && "hidden")} />

@@ -39,7 +39,7 @@ import {
   useProjectStatusLabels,
 } from "./labels";
 import { ArchivedProjectTag } from "./project-archive";
-import { ProjectTitleButton } from "./project-title-button";
+import { ProjectIdentity } from "./project-identity";
 import { ProjectAccessControl } from "./project-access";
 import { ProjectDueDatePicker } from "./project-due-date-picker";
 import { ProjectLeadPicker } from "./project-lead-picker";
@@ -104,8 +104,8 @@ export function ProjectWorkbenchOverview({
         {/* Title + Flush-Left Core Properties Strip */}
         <div className="border-b border-border/60 pb-4">
           <div className="flex items-center justify-between gap-3">
-            <h2 className="flex min-w-0">
-              <ProjectTitleButton project={project} />
+            <h2 className="flex min-w-0 flex-1">
+              <ProjectIdentity project={project} onUpdate={onUpdate} />
             </h2>
             {isArchived && <ArchivedProjectTag />}
           </div>
