@@ -126,8 +126,10 @@
     "none": "優先度なし"
   },
   "lead": {
-    "agent": "担当エージェント",
+    "agent": "Lead Agent",
+    "label": "プロジェクトリード",
     "no_lead": "リードなし",
+    "no_project_lead": "プロジェクトリードなし",
     "assign_placeholder": "リードを割り当て...",
     "members_group": "メンバー",
     "agents_group": "エージェント",

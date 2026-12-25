@@ -127,8 +127,10 @@
     "none": "Sin prioridad"
   },
   "lead": {
-    "agent": "Agente responsable",
+    "agent": "Lead Agent",
+    "label": "Responsable",
     "no_lead": "Sin responsable",
+    "no_project_lead": "Sin responsable",
     "assign_placeholder": "Asignar responsable...",
     "members_group": "Miembros",
     "agents_group": "Agentes",
