@@ -500,11 +500,15 @@ func (q *Queries) ListTaskReplyFragments(ctx context.Context, taskID pgtype.UUID
 }
 
 const listTaskReplyPartsSince = `-- name: ListTaskReplyPartsSince :many
-SELECT seq, type, tool, content, input FROM task_message
-WHERE task_id = $1
-  AND seq > $2
-  AND type IN ('text', 'tool_use', 'error')
-ORDER BY seq ASC
+SELECT m.seq, m.type, m.tool, m.content, m.input,
+    (COALESCE(a.tool_details_visibility, 'restricted') = 'restricted')::boolean AS tool_details_restricted
+FROM task_message AS m
+LEFT JOIN agent_task_queue AS t ON t.id = m.task_id
+LEFT JOIN agent AS a ON a.id = t.agent_id
+WHERE m.task_id = $1
+  AND m.seq > $2
+  AND m.type IN ('text', 'tool_use', 'error')
+ORDER BY m.seq ASC
 `
 
 type ListTaskReplyPartsSinceParams struct {
@@ -513,17 +517,20 @@ type ListTaskReplyPartsSinceParams struct {
 }
 
 type ListTaskReplyPartsSinceRow struct {
-	Seq     int32       `json:"seq"`
-	Type    string      `json:"type"`
-	Tool    pgtype.Text `json:"tool"`
-	Content pgtype.Text `json:"content"`
-	Input   []byte      `json:"input"`
+	Seq                   int32       `json:"seq"`
+	Type                  string      `json:"type"`
+	Tool                  pgtype.Text `json:"tool"`
+	Content               pgtype.Text `json:"content"`
+	Input                 []byte      `json:"input"`
+	ToolDetailsRestricted bool        `json:"tool_details_restricted"`
 }
 
 // What a run added to its Telegram reply past the last row a replica holds:
 // prose, tool calls and errors. Each replica of a deployment is told about the
 // part of a run that was reported to it, and reads the rest here. Not output:
 // a tool's result is never shown and is routinely the largest column.
+// Whether the agent hides its tool details is read with the rows, because a
+// report says it only for itself; a missing agent hides them.
 func (q *Queries) ListTaskReplyPartsSince(ctx context.Context, arg ListTaskReplyPartsSinceParams) ([]ListTaskReplyPartsSinceRow, error) {
 	rows, err := q.db.Query(ctx, listTaskReplyPartsSince, arg.TaskID, arg.AfterSeq)
 	if err != nil {
@@ -539,6 +546,7 @@ func (q *Queries) ListTaskReplyPartsSince(ctx context.Context, arg ListTaskReply
 			&i.Tool,
 			&i.Content,
 			&i.Input,
+			&i.ToolDetailsRestricted,
 		); err != nil {
 			return nil, err
 		}

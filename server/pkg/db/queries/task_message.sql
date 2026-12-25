@@ -261,8 +261,14 @@ ORDER BY seq ASC;
 -- prose, tool calls and errors. Each replica of a deployment is told about the
 -- part of a run that was reported to it, and reads the rest here. Not output:
 -- a tool's result is never shown and is routinely the largest column.
-SELECT seq, type, tool, content, input FROM task_message
-WHERE task_id = @task_id
-  AND seq > @after_seq
-  AND type IN ('text', 'tool_use', 'error')
-ORDER BY seq ASC;
+-- Whether the agent hides its tool details is read with the rows, because a
+-- report says it only for itself; a missing agent hides them.
+SELECT m.seq, m.type, m.tool, m.content, m.input,
+    (COALESCE(a.tool_details_visibility, 'restricted') = 'restricted')::boolean AS tool_details_restricted
+FROM task_message AS m
+LEFT JOIN agent_task_queue AS t ON t.id = m.task_id
+LEFT JOIN agent AS a ON a.id = t.agent_id
+WHERE m.task_id = @task_id
+  AND m.seq > @after_seq
+  AND m.type IN ('text', 'tool_use', 'error')
+ORDER BY m.seq ASC;

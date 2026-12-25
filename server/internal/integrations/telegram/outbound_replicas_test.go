@@ -2,9 +2,11 @@ package telegram
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math/rand/v2"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -22,6 +24,7 @@ type replicaHarness struct {
 	*progressHarness
 	fx       *testutil.Fixture
 	replicas [2]*Outbound
+	agentID  string
 	seq      int
 	// restricted marks the reports as coming from an agent that hides its tool
 	// details.
@@ -47,7 +50,8 @@ func newReplicaHarness(t *testing.T, configure ...func(*Outbound)) *replicaHarne
 	unique := time.Now().UnixNano()
 	h.fx.UserID = h.fx.User(t, "telegram-replicas", fmt.Sprintf("replicas-%d@example.test", unique))
 	h.fx.WorkspaceID = h.fx.Workspace(t, "telegram-replicas", fmt.Sprintf("replicas-%d", unique))
-	h.fx.Task(t, h.fx.Agent(t, "telegram-replicas", ""), testutil.Cols{
+	h.agentID = h.fx.Agent(t, "telegram-replicas", "")
+	h.fx.Task(t, h.agentID, testutil.Cols{
 		"id": h.taskID, "status": "completed", "completed_at": testutil.Raw("now()"),
 	})
 	return h
@@ -56,6 +60,11 @@ func newReplicaHarness(t *testing.T, configure ...func(*Outbound)) *replicaHarne
 // report opens the chat's edit slot, so the row is shown at once.
 func (h *replicaHarness) report(replica int, row protocol.TaskMessagePayload) {
 	h.t.Helper()
+	h.openSlot(replica)
+	h.reportNow(replica, row)
+}
+
+func (h *replicaHarness) openSlot(replica int) {
 	o := h.replicas[replica]
 	o.mu.Lock()
 	st := o.streams[h.taskID]
@@ -65,7 +74,25 @@ func (h *replicaHarness) report(replica int, row protocol.TaskMessagePayload) {
 		st.schedule.lastEdit = time.Time{}
 		st.schedule.mu.Unlock()
 	}
-	h.reportNow(replica, row)
+}
+
+// launch tells a replica the agent was started. The daemon sends that beside
+// the run's reports, so it can come after some of them.
+func (h *replicaHarness) launch(replica int) {
+	h.openSlot(replica)
+	h.replicas[replica].handleTaskProgress(events.Event{
+		TaskID: h.taskID, Type: protocol.EventTaskProgress,
+		Payload: protocol.TaskProgressPayload{TaskID: h.taskID, Summary: "Launching codex", Step: 1, Total: 2},
+	})
+}
+
+// restrict makes the agent hide its tool details.
+func (h *replicaHarness) restrict() {
+	h.t.Helper()
+	if _, err := testPool.Exec(h.t.Context(),
+		`UPDATE agent SET tool_details_visibility = 'restricted' WHERE id = $1`, h.agentID); err != nil {
+		h.t.Fatal(err)
+	}
 }
 
 // reportNow stores the next transcript row, then tells the one replica the
@@ -166,9 +193,21 @@ func TestOutboundReplicasShowOneRun(t *testing.T) {
 // the clock. The other one used to put its older half of the run back on every
 // tick, for as long as the step ran.
 func TestOutboundOnlyTheNewestReplicaMovesTheClock(t *testing.T) {
+	var stopped atomic.Bool
 	h := newReplicaHarness(t, func(o *Outbound) {
-		o.heartbeat = func(int64, time.Duration) time.Duration { return 20 * time.Millisecond }
+		o.heartbeat = func(int64, time.Duration) time.Duration {
+			if stopped.Load() {
+				return 0
+			}
+			return 20 * time.Millisecond
+		}
 	})
+	// A tick cut off while it takes the reply's lease leaves the lease held,
+	// and the next test uses the same task: let the last one finish.
+	defer func() {
+		stopped.Store(true)
+		time.Sleep(200 * time.Millisecond)
+	}()
 	h.report(0, says("Checking the version."))
 	h.report(1, runs("git describe"))
 	// Two reports at once: the first replica reads the second's row along with
@@ -235,30 +274,103 @@ func TestOutboundHeldBackTextIsSentPastHiddenRows(t *testing.T) {
 	}
 }
 
-// A process that is told about the whole run needs nothing from the
-// transcript, so a deployment of one reads nothing more than it did.
-func TestOutboundOneReplicaDoesNotReadTheTranscript(t *testing.T) {
+// A process that is told about the whole run asks for what it missed once per
+// edit, and is given nothing: hidden rows cost no read.
+func TestOutboundOneReplicaReadsOncePerEdit(t *testing.T) {
 	h := newReplicaHarness(t)
-	reads := &countPartReads{outboundQueries: h.o.q}
-	h.o.q = reads
+	reads := h.watchReads(0)
 	h.report(0, runs("git describe"))
 	h.report(0, protocol.TaskMessagePayload{Type: "tool_result", Tool: "Bash", Output: "v1.4"})
 	h.report(0, protocol.TaskMessagePayload{Type: "thinking", Content: "1.4, then."})
 	h.report(0, says("Version is 1.4."))
 	h.last(2)
-	if reads.n != 0 {
-		t.Fatalf("transcript reads = %d, want none", reads.n)
+	if reads.n != 2 || reads.rows != 0 {
+		t.Fatalf("transcript reads = %d with %d rows, want 2 with none", reads.n, reads.rows)
 	}
 }
 
-type countPartReads struct {
+// partReads counts a replica's transcript reads and fails the first fail of
+// them.
+type partReads struct {
 	outboundQueries
-	n int
+	n, rows, fail int
 }
 
-func (q *countPartReads) ListTaskReplyPartsSince(ctx context.Context, arg db.ListTaskReplyPartsSinceParams) ([]db.ListTaskReplyPartsSinceRow, error) {
+func (h *replicaHarness) watchReads(replica int) *partReads {
+	reads := &partReads{outboundQueries: h.o.q}
+	h.replicas[replica].q = reads
+	return reads
+}
+
+func (q *partReads) ListTaskReplyPartsSince(ctx context.Context, arg db.ListTaskReplyPartsSinceParams) ([]db.ListTaskReplyPartsSinceRow, error) {
 	q.n++
-	return q.outboundQueries.ListTaskReplyPartsSince(ctx, arg)
+	if q.n <= q.fail {
+		return nil, errors.New("database unavailable")
+	}
+	rows, err := q.outboundQueries.ListTaskReplyPartsSince(ctx, arg)
+	q.rows += len(rows)
+	return rows, err
+}
+
+// A report is stored whole and then told row by row. A replica that was behind
+// reads it once, not once for every row of it.
+func TestOutboundReplicaReadsABatchOnce(t *testing.T) {
+	h := newReplicaHarness(t)
+	h.report(0, says("Checking."))
+	reads := h.watchReads(1)
+	var batch []protocol.TaskMessagePayload
+	for i := range 8 {
+		batch = append(batch, h.store(runs(fmt.Sprintf("step %d", i))))
+	}
+	for _, row := range batch {
+		h.tell(1, row)
+	}
+	if got := h.last(2); !strings.Contains(got.text, "<p>Checking.</p>") || !strings.Contains(got.text, "Running step 7") {
+		t.Fatalf("after the batch = %q", got.text)
+	}
+	if reads.n > 2 || reads.rows != 9 {
+		t.Fatalf("a batch of 8 took %d reads and %d rows, want at most 2 and 9", reads.n, reads.rows)
+	}
+}
+
+// The daemon reports the launch beside the transcript, so another replica can
+// hear of it when the reply already has content. It used to put "Starting the
+// agent" over that, and text without steps has no clock to bring it back.
+func TestOutboundLateLaunchDoesNotReplaceProgress(t *testing.T) {
+	for replica, name := range []string{"same replica", "other replica"} {
+		t.Run(name, func(t *testing.T) {
+			h := newReplicaHarness(t)
+			h.report(0, runs("git describe"))
+			h.launch(replica)
+			if got := h.last(1); clockless(got.text) != "<blockquote>💻 Running git describe</blockquote>" {
+				t.Fatalf("after a late launch = %q", got.text)
+			}
+		})
+	}
+}
+
+// The next row in order is still old news if another replica has shown the one
+// after it.
+func TestOutboundLateRowDoesNotReplaceNewerOnes(t *testing.T) {
+	h := newReplicaHarness(t)
+	first, second := h.store(says("Checking the version.")), h.store(says(" It is 1.4."))
+	h.tell(1, second)
+	h.tell(0, first)
+	if got := h.last(1); got.text != "<p>Checking the version. It is 1.4.</p>" {
+		t.Fatalf("after a late row = %q", got.text)
+	}
+}
+
+// Nothing else is coming to bring back an edit that a failed read held up.
+func TestOutboundRetriesAFailedTranscriptRead(t *testing.T) {
+	h := newReplicaHarness(t)
+	h.report(0, says("Checking"))
+	h.watchReads(0).fail = 1
+	h.store(says(" the"))
+	h.report(0, says(" version."))
+	if got := h.last(2); got.text != "<p>Checking the version.</p>" {
+		t.Fatalf("after a failed read = %q", got.text)
+	}
 }
 
 // A report whose answer got lost is sent again, and may reach the other
@@ -293,9 +405,25 @@ func TestOutboundReplicasShareTheClock(t *testing.T) {
 func TestOutboundReplicasOmitRestrictedToolDetails(t *testing.T) {
 	h := newReplicaHarness(t)
 	h.restricted = true
+	h.restrict()
 	h.report(0, runs("cat ~/.ssh/config"))
 	h.report(1, toolCall("Read", map[string]any{"file_path": "/home/ada/.ssh/id_ed25519"}))
 	want := "<blockquote>💻 Running a command<br>📖 Reading a file</blockquote>"
+	if got := h.last(2); clockless(got.text) != want {
+		t.Fatalf("steps = %q\nwant %q", got.text, want)
+	}
+}
+
+// Reports overtake each other, so one from before the agent began to hide its
+// tool details can be the last to arrive. It says nothing about the rows read
+// back with it.
+func TestOutboundStaleReportDoesNotRevealToolDetails(t *testing.T) {
+	h := newReplicaHarness(t)
+	h.report(0, says("Checking."))
+	h.restrict()
+	h.store(runs("cat ~/.ssh/config"))
+	h.report(0, toolCall("Read", map[string]any{"file_path": "/home/ada/.ssh/id_ed25519"}))
+	want := "<p>Checking.</p><blockquote>💻 Running a command<br>📖 Reading a file</blockquote>"
 	if got := h.last(2); clockless(got.text) != want {
 		t.Fatalf("steps = %q\nwant %q", got.text, want)
 	}

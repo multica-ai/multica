@@ -171,8 +171,6 @@ type streamFrame struct {
 	step *stepLine
 	// seq is the transcript row the frame is; 0 for one that is not a row.
 	seq int32
-	// restricted is whether the agent hides its tool details from the chat.
-	restricted bool
 }
 
 func (f streamFrame) empty() bool { return f.text == "" && f.step == nil }
@@ -180,9 +178,13 @@ func (f streamFrame) empty() bool { return f.text == "" && f.step == nil }
 // absorb keeps a frame this process was told about. Caller holds Outbound.mu.
 func (st *streamState) absorb(frame streamFrame, now time.Time) {
 	st.lastFrameAt = now
+	if frame.step != nil && frame.step.transient && (st.accumulated != "" || len(st.steps.lines) > 0) {
+		// The launch is reported beside the transcript and can come after the
+		// run's first rows. It stands in for them, not next to them.
+		return
+	}
 	if frame.seq != 0 {
 		st.heard = max(st.heard, frame.seq)
-		st.restricted = frame.restricted
 		if frame.seq != st.seq+1 {
 			// A row before it went to another replica, or the transcript has
 			// already given this one. Either way it is not next: catchUp reads
@@ -197,6 +199,9 @@ func (st *streamState) absorb(frame streamFrame, now time.Time) {
 func (st *streamState) add(frame streamFrame) {
 	if frame.seq != 0 {
 		st.seq = frame.seq
+		if !frame.empty() {
+			st.shown = frame.seq
+		}
 	}
 	if frame.text != "" {
 		if len(st.steps.lines) > 0 {
@@ -249,25 +254,29 @@ func (o *Outbound) passOver(e events.Event, seq int) {
 	}
 }
 
+// behind reports whether the stream holds a row this process was not told
+// about. Whichever process was told about it shows the whole run up to there
+// and keeps the clock, so this one leaves the message alone. Caller holds
+// Outbound.mu.
+func (st *streamState) behind() bool { return st.heard < st.shown }
+
 // catchUp completes the stream from the transcript before it is shown. A run's
 // reports land on whichever replica the load balancer picks, so a process that
 // shows only what it was told puts its part of the run over everyone else's.
+// Nothing this process holds says whether another one has gone further, so it
+// asks before every edit.
 //
-// It reports whether this process should show the stream. It should not once
-// another replica was told about a newer row: that one shows the whole run up
-// to there, and keeps the clock. The caller holds the turn's lease, so no other
-// replica edits the message between this check and the push.
-func (o *Outbound) catchUp(ctx context.Context, target *replyTarget, st *streamState, deferred bool) bool {
+// It reports whether this process should show the stream. Rows it was not told
+// about are kept all the same: a report is stored whole and then told row by
+// row, and this way it is read once. The caller holds the turn's lease, so no
+// other replica edits the message between this check and the push.
+func (o *Outbound) catchUp(ctx context.Context, target *replyTarget, st *streamState) (bool, error) {
 	o.mu.Lock()
-	after, heard, restricted := st.seq, st.heard, st.restricted
+	after := st.seq
 	o.mu.Unlock()
-	if heard <= after && !deferred {
-		return true
-	}
 	rows, err := o.q.ListTaskReplyPartsSince(ctx, db.ListTaskReplyPartsSinceParams{TaskID: target.taskID, AfterSeq: after})
 	if err != nil {
-		o.logger.WarnContext(ctx, "telegram outbound: cannot read the run's transcript; skipping stream frame", "error", err)
-		return false
+		return false, err
 	}
 	frames := make([]streamFrame, 0, len(rows))
 	for _, row := range rows {
@@ -277,32 +286,26 @@ func (o *Outbound) catchUp(ctx context.Context, target *replyTarget, st *streamS
 		if len(row.Input) > 0 {
 			_ = json.Unmarshal(row.Input, &payload.Input)
 		}
-		frame := o.frameFor(target, payload, restricted)
-		if !frame.empty() && frame.seq > heard {
-			return false
-		}
-		frames = append(frames, frame)
-	}
-	if len(frames) == 0 {
-		return true
+		frames = append(frames, o.frameFor(target, payload, row.ToolDetailsRestricted))
 	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
+	st.readFailures = 0
 	for _, frame := range frames {
 		// A batch the daemon sent again is in the transcript twice.
 		if frame.seq > st.seq {
 			st.add(frame)
+			// Another replica may have edited the message since this one did.
+			st.lastPushed = ""
 		}
 	}
-	// Another replica may have edited the message since this one last did.
-	st.lastPushed = ""
-	return true
+	return !st.behind(), nil
 }
 
 // frameFor is a transcript row as the chat it goes to is shown it; empty when
 // it is not shown.
 func (o *Outbound) frameFor(target *replyTarget, payload protocol.TaskMessagePayload, restricted bool) streamFrame {
-	frame := streamFrame{seq: int32(payload.Seq), restricted: restricted}
+	frame := streamFrame{seq: int32(payload.Seq)}
 	// A chat is not one of the people the agent shows its tool details to,
 	// whoever is in it: a step names the tool and nothing it was given.
 	if restricted {

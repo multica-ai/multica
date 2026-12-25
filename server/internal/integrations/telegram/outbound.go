@@ -134,15 +134,15 @@ type streamState struct {
 	// back for, so idle streams are reclaimed rather than kept forever.
 	lastFrameAt time.Time
 	accumulated string
-	// seq is the last transcript row the stream holds, heard the newest one
-	// this process was told about. heard is ahead when a row before it was
-	// reported to another replica: the stream reads what it is missing from
-	// the transcript before it is shown (catchUp).
-	seq, heard int32
-	// restricted is whether the agent hides its tool details from this chat,
-	// as the newest event said; the transcript does not carry it.
-	restricted bool
-	schedule   *chatSchedule
+	// seq is the last transcript row the stream holds, shown the last of those
+	// that the chat is shown, and heard the newest one this process was told
+	// about. A row before heard may have been reported to another replica: the
+	// stream reads what it is missing from the transcript before every edit
+	// (catchUp).
+	seq, shown, heard int32
+	// readFailures is how many of those reads failed in a row.
+	readFailures int
+	schedule     *chatSchedule
 	// target is where the reply goes, resolved by the frame that opened the
 	// stream and reused by every later one.
 	target *replyTarget
@@ -288,6 +288,9 @@ func (s *chatSchedule) editInterval() time.Duration { return editIntervalFor(s.k
 // settled placeholder is picked up within a check or two, and the wait can
 // never outlast the partial's own 10s send context.
 const placeholderSettleRetry = 250 * time.Millisecond
+
+// maxTranscriptReadRetries bounds armReadRetry.
+const maxTranscriptReadRetries = 6
 
 // streamSweepGrace is how quiet a streamed reply must be before this process
 // asks the database whether its turn is over.
@@ -503,6 +506,10 @@ func (o *Outbound) advanceStream(ctx context.Context, target *replyTarget, turn 
 	if !deferred {
 		now := o.now()
 		st.absorb(frame, now)
+		if st.behind() {
+			o.mu.Unlock()
+			return
+		}
 		if !st.flushAt.IsZero() && st.flushAt.Sub(now) <= st.schedule.editInterval() {
 			// A push is already waiting for the chat's next slot and carries
 			// this frame with it. A burst of tool calls costs one edit and no
@@ -543,7 +550,11 @@ func (o *Outbound) advanceStream(ctx context.Context, target *replyTarget, turn 
 		return
 	}
 
-	if !o.catchUp(ctx, target, st, deferred) {
+	if show, err := o.catchUp(ctx, target, st); err != nil {
+		o.logger.WarnContext(ctx, "telegram outbound: cannot read the run's transcript; holding the edit back", "error", err)
+		o.armReadRetry(target, st)
+		return
+	} else if !show {
 		return
 	}
 
@@ -620,6 +631,21 @@ func (o *Outbound) armFlush(target *replyTarget, st *streamState, at time.Time) 
 	gen := st.flushGen
 	st.flushAt = at
 	st.flushTimer = time.AfterFunc(max(at.Sub(o.now()), 0), func() { o.flushStream(target, st, gen) })
+}
+
+// armReadRetry pushes the stream again after a failed transcript read, since
+// the run may have nothing more to report for minutes. It waits twice as long
+// each time and gives up after about fifteen seconds; the next frame tries
+// again.
+func (o *Outbound) armReadRetry(target *replyTarget, st *streamState) {
+	o.mu.Lock()
+	wait := deliveryBusyRetry << st.readFailures
+	st.readFailures++
+	exhausted := st.readFailures > maxTranscriptReadRetries
+	o.mu.Unlock()
+	if !exhausted {
+		o.armFlush(target, st, o.now().Add(wait))
+	}
 }
 
 // armHeartbeat keeps the clock under a list of steps moving while the agent
