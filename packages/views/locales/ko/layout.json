@@ -405,6 +405,7 @@
     "hide_section": "{{section}} 섹션 숨기기",
     "hide_entry": "사이드바에서 {{name}} 숨기기",
     "toggle_item_visibility": "{{name}} 표시 전환",
-    "drag_section_handle": "{{section}} 순서 변경"
+    "drag_section_handle": "{{section}} 순서 변경",
+    "save_failed": "레이아웃 변경 사항을 저장하지 못했습니다"
   }
 }

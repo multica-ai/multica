@@ -6643,6 +6643,7 @@ export class ApiClient {
       scope_type: string;
       scope_id?: string | null;
       prefs: Record<string, unknown>;
+      changed_keys?: string[];
     },
     workspaceSlug?: string,
   ): Promise<IssueViewPreference> {
