@@ -94,8 +94,14 @@ export function useDocDraft(doc: Doc, enabled = true) {
     const behind = !landed && onServer(current.sent);
     const unchanged =
       current.title === current.baseTitle && current.content === current.baseContent;
-    // The server may still get that save, and an undo has to outlive it.
-    const mayLand = !!current.sent && current.baseRevision >= doc.revision;
+    // No telling yet whether the server got that save: an undo has to outlive it.
+    const unconfirmed = !!current.sent && !landed && !behind;
+    if (unchanged && unconfirmed && current.baseRevision < doc.revision) {
+      // Someone else saved since, perhaps on top of it. No save would find out,
+      // as nothing looks changed.
+      updateStatus("conflict");
+      return;
+    }
     // After a failure, an edit undone by hand leaves nothing to save either.
     if (
       statusRef.current === "error"
@@ -106,7 +112,7 @@ export function useDocDraft(doc: Doc, enabled = true) {
     if (behind) {
       const { title, content, backup } = current;
       setDocDraft(key, { ...fromDoc(doc), title, content, backup });
-    } else if (landed || (unchanged && !mayLand)) {
+    } else if (landed || (unchanged && !unconfirmed)) {
       if (!current.backup) removeDocDraft(key);
       else if (current.baseRevision !== doc.revision)
         setDocDraft(key, { ...fromDoc(doc), backup: current.backup });
@@ -119,6 +125,8 @@ export function useDocDraft(doc: Doc, enabled = true) {
   const catchUp = async () => {
     const latest = await api.getDoc(doc.id).catch(() => null);
     if (!latest || !inScope() || saving.current) return;
+    // A save or a later check may have answered first.
+    if (savedDoc.current && savedDoc.current.revision > latest.revision) return;
     savedDoc.current = latest;
     qc.setQueryData(docKeys.detail(wsId, doc.id), latest);
     settle(latest);

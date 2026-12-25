@@ -731,6 +731,25 @@ describe("a save sent as the page closed", () => {
       expect(view.result.current).toMatchObject({ status: "conflict", draft: { content: "Second edit" } });
     });
 
+    it("keeps an undo, as a conflict, when someone else changed the title on top of the save", async () => {
+      const view = await unanswered(doc.content, { ...refreshed, title: "Renamed", revision: 3 });
+      await wait();
+      expect(api.updateDoc).toHaveBeenCalledTimes(1);
+      expect(view.result.current).toMatchObject({ status: "conflict", draft: { content: doc.content } });
+    });
+
+    it("ignores a check that comes back after a newer save", async () => {
+      let answer = (_: Doc) => {};
+      vi.mocked(api.getDoc).mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
+      const view = await unanswered(doc.content, refreshed);
+      await act(() => view.result.current.retry());
+      expect(api.updateDoc).toHaveBeenLastCalledWith(doc.id, expect.objectContaining({ baseRevision: 2 }));
+
+      await act(async () => answer(refreshed));
+      view.rerender({ doc });
+      expect(view.result.current).toMatchObject({ status: "saved", draft: { content: doc.content } });
+    });
+
     it.each(["Second edit", doc.content])("goes on from a retry once the server can be asked (%s)", async (next) => {
       const view = await unanswered(next, new TypeError("Load failed"));
       expect(view.result.current.status).toBe("error");

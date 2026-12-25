@@ -1,6 +1,6 @@
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
 import type { Doc } from "@multica/core/types";
 import { api } from "@multica/core/api";
@@ -181,18 +181,53 @@ it("offers a retry after a failed save", async () => {
   expect(view.result.current.failed).toBe(false);
 });
 
-it("retries an undo of a title whose save got no answer", async () => {
-  const view = mount({ doc, enabled: true });
-  act(() => view.result.current.change("Renamed"));
-  vi.mocked(api.updateDoc).mockRejectedValueOnce(new TypeError("No answer"));
-  await act(async () => { window.dispatchEvent(new Event("beforeunload")); });
-  act(() => view.result.current.change(doc.title));
-  act(() => view.result.current.blur());
-  expect(view.result.current.failed).toBe(true);
-  await act(async () => view.result.current.retry());
-  expect(api.updateDoc).toHaveBeenLastCalledWith(doc.id, { baseRevision: 1, title: doc.title });
-  expect(api.updateDoc).toHaveBeenCalledTimes(2);
-  expect(view.result.current.failed).toBe(false);
+describe("undoing a title whose save got no answer", () => {
+  async function undone() {
+    const view = mount({ doc, enabled: true });
+    act(() => view.result.current.change("Renamed"));
+    vi.mocked(api.updateDoc).mockRejectedValueOnce(new TypeError("No answer"));
+    await act(async () => { window.dispatchEvent(new Event("beforeunload")); });
+    act(() => view.result.current.change(doc.title));
+    return view;
+  }
+
+  it("is saved by a retry", async () => {
+    const view = await undone();
+    expect(view.result.current.failed).toBe(true);
+    await act(async () => view.result.current.retry());
+    expect(api.updateDoc).toHaveBeenLastCalledWith(doc.id, { baseRevision: 1, title: doc.title });
+    expect(api.updateDoc).toHaveBeenCalledTimes(2);
+    expect(view.result.current.failed).toBe(false);
+  });
+
+  it("is saved when the field loses focus", async () => {
+    const view = await undone();
+    await act(async () => view.result.current.blur());
+    expect(api.updateDoc).toHaveBeenLastCalledWith(doc.id, { baseRevision: 1, title: doc.title });
+    expect(view.result.current).toMatchObject({ failed: false, value: doc.title });
+  });
+
+  it("is what a retry sends, even after the first title came in late", async () => {
+    const view = await undone();
+    vi.mocked(api.updateDoc).mockRejectedValueOnce(new TypeError("Load failed"));
+    await act(async () => view.result.current.blur());
+    view.rerender({ doc: { ...doc, title: "Renamed", revision: 2 }, enabled: true });
+    await act(async () => { await vi.advanceTimersByTimeAsync(900); });
+    expect(api.updateDoc).toHaveBeenCalledTimes(2);
+
+    await act(async () => view.result.current.retry());
+    expect(api.updateDoc).toHaveBeenLastCalledWith(doc.id, { baseRevision: 2, title: doc.title });
+  });
+
+  it("does not replace a title someone else gave it since", async () => {
+    const view = await undone();
+    await act(async () => view.result.current.blur());
+    view.rerender({ doc: { ...doc, title: "Theirs", revision: 3 }, enabled: true });
+    await act(async () => { await vi.advanceTimersByTimeAsync(900); });
+    act(() => { window.dispatchEvent(new Event("pagehide")); });
+    expect(api.updateDoc).toHaveBeenCalledTimes(2);
+    expect(view.result.current.value).toBe("Theirs");
+  });
 });
 
 it("holds a title typed while connecting and saves it once live", async () => {
