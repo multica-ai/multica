@@ -1041,8 +1041,11 @@ function subscriberTarget(
  */
 type WorkspaceScope = string | { workspaceId: string };
 
-/** `readOnly` marks a POST that changes nothing on the server. */
-type ApiRequestInit = RequestInit & { readOnly?: boolean };
+/**
+ * `readOnly` marks a POST that changes nothing on the server. `failUnanswered`
+ * is for a save that others wait behind; see `answerOrTimeout`.
+ */
+type ApiRequestInit = RequestInit & { readOnly?: boolean; failUnanswered?: boolean };
 
 function workspaceHeader(
   scope?: WorkspaceScope,
@@ -1198,6 +1201,8 @@ export class ApiClient {
           base_revision: baseRevision,
           action_ref: actionRef,
         }),
+        // The text is saved one save at a time. A title on its own is not.
+        failUnanswered: data.content !== undefined,
       }),
       "PATCH /api/docs/{id}",
     );
@@ -1556,7 +1561,7 @@ export class ApiClient {
       body: typeof init?.body === "string" ? init.body : null,
     });
 
-    const { readOnly: _readOnly, ...requestInit } = init ?? {};
+    const { readOnly: _readOnly, failUnanswered, ...requestInit } = init ?? {};
     const send = async () => {
       const keepaliveBytes = takeKeepaliveBytes(init?.body);
       try {
@@ -1566,7 +1571,7 @@ export class ApiClient {
           credentials: "include",
           ...(keepaliveBytes > 0 ? { keepalive: true } : {}),
         });
-        return await (keepaliveBytes > 0 ? answerOrTimeout(request) : request);
+        return await (failUnanswered && keepaliveBytes > 0 ? answerOrTimeout(request) : request);
       } catch (err) {
         observer?.onEnd({
           requestId: rid,

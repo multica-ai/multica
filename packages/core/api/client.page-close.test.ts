@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiClient } from "./client";
 
 function stubFetch() {
@@ -48,40 +48,52 @@ describe("ApiClient saves sent while the page closes", () => {
     expect(fetchMock.mock.calls.map(([, init]) => init?.keepalive ?? false)).toEqual([true, false]);
   });
 
-  // Safari delivers the save, but never answers a page that then stays.
-  it("fails a save that gets no answer after the page stayed", async () => {
-    vi.useFakeTimers();
-    const fetchMock = stubFetch();
-    fetchMock.mockReturnValueOnce(new Promise(() => {}));
-    const client = new ApiClient("https://api.example.test");
+  describe("without an answer", () => {
+    const docText = (content: string) => ({ baseRevision: 1, title: "Runbook", content });
+    let answerAll = () => {};
+    function stubSilentFetch() {
+      const fetchMock = stubFetch();
+      const silence = new Promise<Response>((resolve) => { answerAll = () => resolve(Response.json({})); });
+      fetchMock.mockReturnValue(silence);
+      return fetchMock;
+    }
+    beforeEach(() => { vi.useFakeTimers(); });
+    afterEach(async () => {
+      // Hands back the keepalive allowance, which every test shares.
+      answerAll();
+      await vi.runAllTimersAsync();
+      vi.useRealTimers();
+    });
 
-    window.dispatchEvent(new Event("beforeunload"));
-    const save = client.updateIssue("issue-1", { description: "a".repeat(65_000) });
-    const failed = expect(save).rejects.toBeInstanceOf(TypeError);
-    await vi.advanceTimersByTimeAsync(10_000);
-    await failed;
-    // The next one has the whole keepalive allowance again.
-    window.dispatchEvent(new Event("beforeunload"));
-    await client.updateIssue("issue-1", { description: "b".repeat(65_000) });
-    vi.useRealTimers();
+    // Safari delivers the save, but never answers a page that then stays.
+    it("fails a save of a doc's text after the page stayed", async () => {
+      const fetchMock = stubSilentFetch();
+      const client = new ApiClient("https://api.example.test");
 
-    expect(fetchMock.mock.calls.map(([, init]) => init?.keepalive ?? false)).toEqual([true, true]);
-  });
+      window.dispatchEvent(new Event("beforeunload"));
+      const failed = expect(client.updateDoc("doc-1", docText("a".repeat(65_000)))).rejects.toBeInstanceOf(TypeError);
+      await vi.advanceTimersByTimeAsync(10_000);
+      await failed;
+      // The next one has the whole keepalive allowance again.
+      window.dispatchEvent(new Event("beforeunload"));
+      void client.updateDoc("doc-1", docText("b".repeat(65_000))).catch(() => {});
 
-  it("waits as long as it takes for an ordinary save", async () => {
-    vi.useFakeTimers();
-    const fetchMock = stubFetch();
-    let answer = (_: Response) => {};
-    fetchMock.mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
-    const client = new ApiClient("https://api.example.test");
+      expect(fetchMock.mock.calls.map(([, init]) => init?.keepalive ?? false)).toEqual([true, true]);
+    });
 
-    const settled = vi.fn();
-    const save = client.updateIssue("issue-1", { description: "slow" }).then(settled, settled);
-    await vi.advanceTimersByTimeAsync(60_000);
-    expect(settled).not.toHaveBeenCalled();
-    answer(Response.json({}));
-    await save;
-    vi.useRealTimers();
+    it.each([
+      ["a doc's text while the page is open", false, (c: ApiClient) => c.updateDoc("doc-1", docText("slow"))],
+      ["a doc's title on its own", true, (c: ApiClient) => c.updateDoc("doc-1", { baseRevision: 1, title: "Slow" })],
+      ["another field", true, (c: ApiClient) => c.updateIssue("issue-1", { description: "slow" })],
+    ])("keeps waiting for a save of %s", async (_what, closing, save) => {
+      stubSilentFetch();
+      const settled = vi.fn();
+
+      if (closing) window.dispatchEvent(new Event("beforeunload"));
+      void save(new ApiClient("https://api.example.test")).then(settled, settled);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(settled).not.toHaveBeenCalled();
+    });
   });
 
   it("sends a body over the keepalive limit as an ordinary request", async () => {
