@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -22,10 +23,20 @@ import (
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
-// connectReports runs one Connect against a Bot API that gives answers in
-// turn, then holds the poll open, and returns what the loop reported.
-func connectReports(t *testing.T, settle time.Duration, answers ...string) []string {
+// polling is one Connect against a Bot API that gives answers in turn, then
+// holds the poll open.
+type polling struct {
+	answers []string
+	// settle and retry stand in for the loop's waits.
+	settle, retry time.Duration
+	// failClears is how many writes of "receiving again" fail first.
+	failClears int
+}
+
+// connectReports runs p and returns what the loop tried to record.
+func connectReports(t *testing.T, p polling) []string {
 	t.Helper()
+	answers := p.answers
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	var polls atomic.Int64
@@ -50,6 +61,10 @@ func connectReports(t *testing.T, settle time.Duration, answers ...string) []str
 				t.Errorf("reported for installation %v with token %q", id, token)
 			}
 			reports = append(reports, issue)
+			if issue == "" && p.failClears > 0 {
+				p.failClears--
+				return errors.New("database is away")
+			}
 			return nil
 		},
 	})(channel.Config{
@@ -61,43 +76,62 @@ func connectReports(t *testing.T, settle time.Duration, answers ...string) []str
 		t.Fatal(err)
 	}
 	c := built.(*telegramChannel)
-	c.receiveSettle = settle
+	c.receiveSettle, c.receiveRetry = p.settle, p.retry
 	_ = c.Connect(ctx)
 	return reports
 }
 
 func TestConnectReportsWhyNothingIsReceived(t *testing.T) {
-	const received = `{"ok":true,"result":[]}`
-	for name, tc := range map[string]struct {
-		answers []string
-		settle  time.Duration
-		want    []string
+	const (
+		received = `{"ok":true,"result":[]}`
+		conflict = `{"ok":false,"error_code":409,"description":"Conflict: terminated by other getUpdates request"}`
+	)
+	for name, p := range map[string]struct {
+		polling
+		want []string
 	}{
 		"token replaced or bot deleted": {
-			answers: []string{`{"ok":false,"error_code":401,"description":"Unauthorized"}`},
+			polling: polling{answers: []string{`{"ok":false,"error_code":401,"description":"Unauthorized"}`}},
 			want:    []string{ReceiveIssueTokenRejected},
 		},
-		"another program polls": {
-			answers: []string{`{"ok":false,"error_code":409,"description":"Conflict: terminated by other getUpdates request"}`},
+		// Somebody tried the token by hand. The bot receives again right after.
+		"one getUpdates call from elsewhere": {
+			polling: polling{answers: []string{conflict, received, received}, settle: time.Hour},
+		},
+		"another program keeps polling": {
+			polling: polling{answers: []string{conflict, received, conflict}, settle: time.Hour},
+			want:    []string{ReceiveIssueConflict},
+		},
+		"the bot has a webhook": {
+			polling: polling{answers: []string{conflict, conflict}, settle: time.Hour},
 			want:    []string{ReceiveIssueConflict},
 		},
 		"Telegram is down": {
-			answers: []string{`{"ok":false,"error_code":502,"description":"Bad Gateway"}`},
+			polling: polling{answers: []string{`{"ok":false,"error_code":502,"description":"Bad Gateway"}`}},
 		},
 		"receiving, reported once": {
-			answers: []string{received, received, received},
+			polling: polling{answers: []string{received, received, received}},
 			want:    []string{""},
 		},
 		// Two programs on one token take turns, so a poll that works right
 		// after a conflict says nothing yet.
 		"receiving for a moment": {
-			answers: []string{received, received},
-			settle:  time.Hour,
+			polling: polling{answers: []string{received, received}, settle: time.Hour},
+		},
+		"receiving, and the write fails once": {
+			polling: polling{answers: []string{received, received, received}, failClears: 1},
+			want:    []string{"", ""},
+		},
+		"receiving, and the write keeps failing": {
+			polling: polling{answers: []string{received, received, received}, failClears: 3, retry: time.Hour},
+			want:    []string{""},
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if got := connectReports(t, tc.settle, tc.answers...); !slices.Equal(got, tc.want) {
-				t.Errorf("reported %q, want %q", got, tc.want)
+			// The loop waits out a conflict and an outage.
+			t.Parallel()
+			if got := connectReports(t, p.polling); !slices.Equal(got, p.want) {
+				t.Errorf("reported %q, want %q", got, p.want)
 			}
 		})
 	}

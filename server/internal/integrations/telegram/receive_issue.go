@@ -25,13 +25,22 @@ const (
 	// ReceiveIssueConflict: another program polls with the same token, or the
 	// bot has a webhook.
 	ReceiveIssueConflict = "conflict"
+	// ReceiveIssueUnspecified stands for either of them towards somebody who
+	// cannot connect or disconnect the bot.
+	ReceiveIssueUnspecified = "unspecified"
 )
 
-// receiveSettle is how long polling has to work before a bot counts as
-// receiving again. Two programs on one token interrupt each other in turns,
-// and the Supervisor waits up to 90 seconds between attempts, so a poll that
-// works for less may only mean the other side is waiting.
+// receiveSettle is how long polling has to go without a conflict before a bot
+// counts as receiving again. Two programs on one token interrupt each other in
+// turns, and the Supervisor waits up to 90 seconds between attempts, so a poll
+// that works for less may only mean the other side is waiting. A conflict
+// that comes back within it is one that lasts. A single getUpdates call from
+// elsewhere interrupts the loop once, and is not shown.
 const receiveSettle = 2 * time.Minute
+
+// receiveRetry spaces the attempts to record that a bot receives again when
+// that write fails: a busy chat answers many polls a second.
+const receiveRetry = time.Minute
 
 // receiveIssueOf reads the receive issue off a getUpdates failure, or "".
 func receiveIssueOf(err error) string {

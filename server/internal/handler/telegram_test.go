@@ -10,6 +10,10 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/multica-ai/multica/server/internal/integrations/telegram"
+	"github.com/multica-ai/multica/server/internal/middleware"
+	"github.com/multica-ai/multica/server/internal/testutil"
+	"github.com/multica-ai/multica/server/internal/util/secretbox"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -118,5 +122,68 @@ func TestTelegramInstallationResponseCarriesReceiveIssue(t *testing.T) {
 	})
 	if got.ReceiveIssue != "conflict" {
 		t.Fatalf("receive issue = %q, want conflict", got.ReceiveIssue)
+	}
+}
+
+// Every member may list the bots. Why one receives nothing names what its
+// owner did with the token, so only those who can reconnect it get the reason.
+func TestListTelegramInstallationsKeepsTheReasonToManagers(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+	box, err := secretbox.New(make([]byte, secretbox.KeySize))
+	if err != nil {
+		t.Fatal(err)
+	}
+	service, err := telegram.NewInstallService(testHandler.Queries, testPool, box, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	previous := testHandler.TelegramInstall
+	testHandler.TelegramInstall = service
+	t.Cleanup(func() { testHandler.TelegramInstall = previous })
+
+	bot := func(appID, issue string) string {
+		config := map[string]string{"app_id": appID, "bot_token_encrypted": "sealed"}
+		if issue != "" {
+			config["receive_issue"] = issue
+		}
+		raw, err := json.Marshal(config)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return dbfx.Insert(t, "channel_installation", testutil.Cols{
+			"workspace_id":      testWorkspaceID,
+			"agent_id":          dbfx.Agent(t, "telegram-receive-"+appID, ""),
+			"channel_type":      "telegram",
+			"config":            string(raw),
+			"status":            "active",
+			"installer_user_id": testUserID,
+		})
+	}
+	stuck, fine := bot("9100001", telegram.ReceiveIssueConflict), bot("9100002", "")
+
+	for role, want := range map[string]string{
+		"owner":  telegram.ReceiveIssueConflict,
+		"admin":  telegram.ReceiveIssueConflict,
+		"member": telegram.ReceiveIssueUnspecified,
+	} {
+		req := httptest.NewRequest(http.MethodGet, "/api/workspaces/"+testWorkspaceID+"/telegram/installations", nil)
+		req = withURLParam(req, "id", testWorkspaceID)
+		req = req.WithContext(middleware.SetMemberContext(req.Context(), testWorkspaceID, db.Member{Role: role}))
+		var out struct {
+			Installations []TelegramInstallationResponse `json:"installations"`
+		}
+		testutil.Call(t, testHandler.ListTelegramInstallations, req).Want(http.StatusOK).JSON(&out)
+		got := map[string]string{}
+		for _, row := range out.Installations {
+			got[row.ID] = row.ReceiveIssue
+		}
+		if got[stuck] != want {
+			t.Errorf("%s: the bot that receives nothing says %q, want %q", role, got[stuck], want)
+		}
+		if issue, listed := got[fine]; !listed || issue != "" {
+			t.Errorf("%s: the bot that receives says %q (listed: %v), want nothing", role, issue, listed)
+		}
 	}
 }
