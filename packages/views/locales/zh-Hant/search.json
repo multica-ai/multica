@@ -77,7 +77,7 @@
     "copy_link": "複製專案連結"
   },
   "agent": {
-    "chat": "和 {{name}} 對話",
+    "chat": "與 {{name}} 新建對話",
     "assign_issue": "把任務指派給 {{name}}...",
     "new_issue": "新建任務給 {{name}}",
     "pin_in_chat": "在聊天裡固定",
@@ -133,6 +133,12 @@
     "update_failed": "更新失敗",
     "assigned": "已把 {{identifier}} 指派給 {{name}}"
   },
+  "search_status": {
+    "comments_incomplete": "評論未搜尋完，可能有任務沒有列出。",
+    "no_title_matches": "標題和描述中沒有符合的結果，評論未搜尋完。",
+    "failed": "搜尋沒有完成。",
+    "retry": "重試"
+  },
   "empty": {
     "no_results": "未找到結果。",
     "no_labels": "沒有標籤",
@@ -145,7 +151,7 @@
   },
   "best": {
     "assign": "把 {{subject}} 指派給 {{name}}",
-    "chat": "和 {{name}} 對話",
+    "chat": "與 {{name}} 新建對話",
     "new_issue_in": "在 {{name}} 下新建任務"
   },
   "types": {

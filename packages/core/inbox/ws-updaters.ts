@@ -8,6 +8,7 @@ import {
   type ArchivedInboxCache,
 } from "./queries";
 import { useInboxSelectionStore } from "./selection-store";
+import { markForCoalescedRefresh } from "../realtime/coalesced-refresh";
 import type {
   InboxItem,
   InboxWorkspaceUnread,
@@ -53,21 +54,26 @@ export async function onInboxNew(
   wsId: string,
   item: InboxItem,
 ) {
-  // Refetch instead of setQueryData, so every observer is notified.
+  // Refetch instead of writing the row: the event carries no issue title,
+  // assignee or labels, which the list shows and filters on.
   //
   // Both lists: a new notification on an ARCHIVED issue puts that issue back in
   // the main inbox, which means it must also leave the archived list. The
   // server owns that split (ListArchivedInboxItems excludes issues with an
   // active row), so refetching both is what keeps them mutually exclusive.
   //
+  // The 1.0 sidebar keeps the main list mounted in every window, so the
+  // refetch is coalesced: at most one round per second, none while hidden. The
+  // lists are marked stale at once, so one opened meanwhile loads fresh.
+  const lists = inboxQueriesExceptSnoozed(wsId);
+  void qc.invalidateQueries({ ...lists, refetchType: "none" });
+  markForCoalescedRefresh(qc, wsId, [lists]);
   // A row that joins a snooze arrives as `inbox:snoozed`, never as this event.
   // So the snoozed list changes only when the row ended a snooze on its issue,
   // which takes that issue off the list.
-  const refreshes = [onInboxListsInvalidate(qc, wsId)];
   if (item.issue_id && snoozedListMayHold(qc, wsId, item.issue_id)) {
-    refreshes.push(onInboxSnoozedInvalidate(qc, wsId));
+    await onInboxSnoozedInvalidate(qc, wsId);
   }
-  await Promise.all(refreshes);
 }
 
 // An issue event only patches known rows; it cannot fulfill a pending inbox
@@ -271,9 +277,10 @@ export function cancelInboxLists(qc: QueryClient, wsId: string): boolean {
 }
 
 // THE entry point for refreshing the workspace's inbox lists — main and
-// archived. Every inbox event can move an item across that boundary (archive,
-// unarchive, or a new notification reviving an archived issue), and the split
-// is decided server-side, so the two are always refreshed together.
+// archived — at once. Every inbox event can move an item across that boundary
+// (archive, unarchive, or a new notification reviving an archived issue), and
+// the split is decided server-side, so the two are always refreshed together.
+// Only `inbox:new` coalesces its refresh instead (`onInboxNew`).
 //
 // Cancels first, like the summary refresh below, and for the same reason: the
 // Inbox page is the only observer that fetches the list, so its first visit

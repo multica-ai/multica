@@ -145,7 +145,7 @@
     "archive_failed_toast": "Échec de l'archivage de l'agent",
     "agent_restored_toast": "Agent restauré",
     "restore_failed_toast": "Échec de la restauration de l'agent",
-    "dm": "MP",
+    "dm": "Nouvelle discussion avec {{name}}",
     "dm_no_permission_toast": "Vous n'avez pas accès à la discussion avec cet agent.",
     "runtime_required_toast": "Associez un runtime avant d'exécuter cet agent.",
     "assign_work": "Assigner du travail",

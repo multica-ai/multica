@@ -116,47 +116,58 @@ WHERE o.workspace_id = due.workspace_id AND o.comment_id = due.comment_id AND o.
 RETURNING o.*;
 
 -- name: CommentDeliveryObligationCoverage :one
+-- The issue, revision and input time come from the claimed obligation. Reading
+-- comment_delivery_obligation here would replan this statement whenever that
+-- small, busy table is analyzed, and planning costs far more than running it:
+-- each reference to agent_task_queue makes the planner check all of its
+-- indexes. So the task table is read once, in runs (MUL-12315). A claim that
+-- was overtaken by an edit is judged by its own revision; settling it is
+-- harmless because DeleteCommentDeliveryObligation matches that revision.
+WITH runs AS MATERIALIZED (
+    SELECT t.id, t.status, t.created_at, t.dispatched_at, t.cancelled_by_type, t.cancelled_by_id,
+           (t.trigger_comment_id = @comment_id OR @comment_id = ANY(t.coalesced_comment_ids)) AS assigned,
+           @comment_id = ANY(t.delivered_comment_ids) AS delivered,
+           t.context -> 'delivered_comment_revisions' -> (sqlc.arg(comment_id)::uuid)::text AS delivered_revision,
+           t.context -> 'cancelled_comment_revisions' -> (sqlc.arg(comment_id)::uuid)::text AS cancelled_revision,
+           t.context ->> 'comment_change_cancelled_task_id' AS change_cancelled_task_id
+    FROM agent_task_queue t
+    WHERE t.issue_id = @issue_id
+      -- IS TRUE keeps agent_id a plain filter. As an index condition it makes
+      -- the planner also read every task the agent ever ran.
+      AND (t.agent_id = @agent_id) IS TRUE
+      AND (t.trigger_comment_id = @comment_id OR @comment_id = ANY(t.coalesced_comment_ids)
+           OR @comment_id = ANY(t.delivered_comment_ids))
+)
 SELECT
     EXISTS (
-        SELECT 1 FROM agent_task_queue t
-        JOIN comment c ON c.id = @comment_id AND c.workspace_id = @workspace_id
-        JOIN comment_delivery_obligation o ON o.comment_id = c.id AND o.workspace_id = c.workspace_id AND o.agent_id = @agent_id
-        WHERE t.issue_id = c.issue_id AND t.agent_id = @agent_id
-          AND (
-              (t.status IN ('completed', 'failed', 'cancelled')
-               AND c.id = ANY(t.delivered_comment_ids)
+        SELECT 1 FROM runs t
+        WHERE (t.status IN ('completed', 'failed', 'cancelled') AND t.delivered
                -- Editing or deleting another input cancels the whole claimed
                -- batch and requeues the survivors. That cancellation did not
                -- finish this input, so its receipt does not cover it.
-               AND (t.context ->> 'comment_change_cancelled_task_id') IS DISTINCT FROM t.id::text
+               AND t.change_cancelled_task_id IS DISTINCT FROM t.id::text
                AND (
-                   (jsonb_typeof(t.context -> 'delivered_comment_revisions' -> c.id::text) = 'number'
-                    AND t.context -> 'delivered_comment_revisions' -> c.id::text >= to_jsonb(o.comment_revision))
+                   (jsonb_typeof(t.delivered_revision) = 'number'
+                    AND t.delivered_revision >= to_jsonb(@comment_revision::bigint))
                    -- Older claimers write IDs only. Never let that fallback
                    -- override an explicit revision or acknowledge a later edit.
-                   OR (t.context -> 'delivered_comment_revisions' -> c.id::text IS NULL
-                       AND t.dispatched_at >= o.input_updated_at)
+                   OR (t.delivered_revision IS NULL AND t.dispatched_at >= @input_updated_at)
                ))
-              OR (t.status = 'cancelled' AND t.cancelled_by_type IN ('member', 'agent')
-                  AND t.cancelled_by_id IS NOT NULL
-                  AND jsonb_typeof(t.context -> 'cancelled_comment_revisions' -> c.id::text) = 'number'
-                  AND t.context -> 'cancelled_comment_revisions' -> c.id::text >= to_jsonb(o.comment_revision)
-                  AND (t.trigger_comment_id = c.id OR c.id = ANY(t.coalesced_comment_ids)))
-          )
+           OR (t.status = 'cancelled' AND t.cancelled_by_type IN ('member', 'agent')
+               AND t.cancelled_by_id IS NOT NULL
+               AND jsonb_typeof(t.cancelled_revision) = 'number'
+               AND t.cancelled_revision >= to_jsonb(@comment_revision::bigint)
+               AND t.assigned)
     ) OR EXISTS (
         -- Stop after two system-terminated tasks created for this input.
         -- Earlier coalesced tasks do not consume a new text version's budget.
         -- Repairing a batch after a comment edit/delete is recoverable; only
         -- a marker for this exact task excludes its cancellation from the limit.
-        SELECT 1 FROM agent_task_queue t
-        JOIN comment_delivery_obligation o
-          ON o.comment_id = @comment_id AND o.workspace_id = @workspace_id AND o.agent_id = @agent_id
-        WHERE t.issue_id = o.issue_id AND t.agent_id = o.agent_id
-          AND t.created_at >= o.input_updated_at
-          AND (t.trigger_comment_id = o.comment_id OR o.comment_id = ANY(t.coalesced_comment_ids))
+        SELECT 1 FROM runs t
+        WHERE t.assigned AND t.created_at >= @input_updated_at
           AND (t.status = 'failed' OR (
               t.status = 'cancelled' AND (t.cancelled_by_type IS NULL OR t.cancelled_by_type = 'system')
-              AND (t.context ->> 'comment_change_cancelled_task_id') IS DISTINCT FROM t.id::text
+              AND t.change_cancelled_task_id IS DISTINCT FROM t.id::text
           ))
         LIMIT 1 OFFSET 1
     ) OR EXISTS (
@@ -167,11 +178,8 @@ SELECT
           AND (c.author_type <> 'agent' OR s.status = 'delivered')
     ) AS settled,
     EXISTS (
-        SELECT 1 FROM agent_task_queue t
-        JOIN comment c ON c.id = @comment_id AND c.workspace_id = @workspace_id
-        WHERE t.issue_id = c.issue_id AND t.agent_id = @agent_id
-          AND t.status IN ('queued', 'deferred', 'dispatched', 'running', 'waiting_local_directory')
-          AND (t.trigger_comment_id = c.id OR c.id = ANY(t.coalesced_comment_ids))
+        SELECT 1 FROM runs t
+        WHERE t.assigned AND t.status IN ('queued', 'deferred', 'dispatched', 'running', 'waiting_local_directory')
     ) AS planned;
 
 -- name: DeleteCommentDeliveryObligationsForIssue :exec

@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
-	"net"
 	"net/http"
+	"net/netip"
 	"strconv"
 	"strings"
 	"time"
@@ -77,7 +77,7 @@ type APIRateLimitConfig struct {
 	SessionPerHour         int
 	TaskPerHour            int
 	UnauthenticatedPerHour int
-	TrustedProxies         []*net.IPNet
+	TrustedProxies         []netip.Prefix
 }
 
 func (c APIRateLimitConfig) perHour(class APIRateLimitClass) int {

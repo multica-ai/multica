@@ -177,11 +177,12 @@
     "repos_ref_default": "기본 브랜치",
     "repos_remove_aria": "{{repo}} 제거",
     "goal_placeholder": "목표나 초기 맥락을 입력하세요(선택)...",
-    "lead_agent_label": "Lead Agent",
+    "lead_agent_label": "내 Lead Agent",
     "lead_agent_hint": "· 프로젝트 1:1 채팅 및 이슈 조율",
     "skip": "건너뛰기",
     "filter_agents_placeholder": "에이전트 필터링...",
-    "no_agents_available": "사용 가능한 에이전트가 아직 없습니다. 나중에 프로젝트 헤더에서 Lead Agent를 지정할 수 있습니다.",
+    "no_agents_available": "아직 사용할 수 있는 에이전트가 없습니다. 먼저 프로젝트를 만들고 나중에 선택할 수 있습니다.",
+    "no_agents_in_project": "사용할 수 있는 에이전트의 소유자가 이 프로젝트의 멤버가 아닙니다. 먼저 프로젝트를 만들고 나중에 선택할 수 있습니다.",
     "opens_with_agent": "시작 담당:",
     "classic_project_note": "클래식 프로젝트(Lead Agent 없음)",
     "agent_online": "온라인",
@@ -190,8 +191,11 @@
     "lead_agent_required": "필수",
     "lead_chat_private_note": "채팅은 본인만 볼 수 있습니다",
     "create_agent_cta": "Agent 만들기",
+    "lead_agent_online_hint": "만든 후 {{name}}이(가) 먼저 제안하고, 확인을 받은 뒤에만 작업을 배정합니다.",
+    "lead_agent_outside": "{{name}}의 소유자 {{owner}}은(는) 프로젝트 멤버가 아닙니다. 다른 에이전트를 선택하거나 {{owner}}을(를) 추가하세요.",
+    "lead_agent_outside_none": "{{name}}의 소유자 {{owner}}은(는) 프로젝트 멤버가 아닙니다. {{owner}}을(를) 추가하거나, 먼저 프로젝트를 만들고 나중에 선택하세요.",
     "choose_lead_agent_placeholder": "Lead Agent 선택...",
-    "lead_agent_offline_hint": "오프라인입니다. 메시지를 남길 수 있습니다."
+    "lead_agent_offline_hint": "{{name}}은(는) 오프라인이라 먼저 말을 걸지 않습니다. 메시지를 남길 수 있습니다."
   },
   "create_issue": {
     "sr_dialog": "새 태스크",

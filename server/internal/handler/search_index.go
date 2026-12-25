@@ -23,6 +23,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/logger"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
+	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/featureflag"
@@ -1077,7 +1078,8 @@ func searchIndexProjects(projects []db.Project) []SearchIndexProject {
 	out := make([]SearchIndexProject, 0, len(projects))
 	for _, p := range projects {
 		out = append(out, SearchIndexProject{
-			ProjectResponse: projectToResponse(p),
+			// Clients keep the index; it holds nobody's own chat or check-in.
+			ProjectResponse: projectToResponse(service.WithoutProjectChat(p)),
 			SearchUpdatedAt: p.UpdatedAt.Time.UTC().Format(time.RFC3339Nano),
 		})
 	}

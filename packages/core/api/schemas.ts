@@ -963,6 +963,7 @@ export const V1SidebarPrefsDocSchema = z.object({
   issuesCollapsed: z.boolean().optional().catch(undefined),
   inboxWorkingCollapsed: z.boolean().optional().catch(undefined),
   inboxWorkingOthersCollapsed: z.boolean().optional().catch(undefined),
+  inboxNotificationsCompact: z.boolean().optional().catch(undefined),
   inboxWorkingCompact: z.boolean().optional().catch(undefined),
   inboxWorkingScope: z.enum(["mine", "workspace"]).optional().catch(undefined),
   inboxWorkingShowInSidebar: z.boolean().optional().catch(undefined),
@@ -2028,6 +2029,11 @@ export const IssueSchema = z.object({
   source_context: IssueSourceContextSchema.optional().catch(undefined),
   // Detail-only lightweight origin metadata for autopilot-created issues.
   autopilot_origin: IssueAutopilotOriginSchema.optional().catch(undefined),
+  // Detail reads only. A malformed hint costs reserved space, not the issue.
+  sub_issue_layout: z
+    .object({ total: z.number().int().nonnegative(), groups: z.number().int().nonnegative() })
+    .optional()
+    .catch(undefined),
 }).loose();
 
 // A list row carries no description text: GET /api/issues sends the key with
@@ -2076,6 +2082,7 @@ const SearchIssueResultSchema = IssueSchema.extend({
 
 export const SearchIssuesResponseSchema = z.object({
   issues: z.array(SearchIssueResultSchema).default([]),
+  comments_incomplete: z.boolean().optional().catch(undefined),
 }).loose();
 
 export const EMPTY_SEARCH_ISSUES_RESPONSE: SearchIssuesResponse = {
@@ -2155,6 +2162,17 @@ export const EMPTY_PROJECT: Project = {
   creator_type: null, creator_id: null, start_date: null, due_date: null,
   created_at: "", updated_at: "", issue_count: 0, done_count: 0, resource_count: 0,
 };
+
+export const ProjectChatActivitySchema = z.array(z.object({
+  project_id: z.string().min(1),
+  title: z.string().min(1),
+  session_id: z.string().min(1),
+  message_id: z.string().nullable(),
+  failed: z.boolean(),
+  unread_failure: z.boolean(),
+  archived: z.boolean(),
+}));
+export type ProjectChatActivity = z.infer<typeof ProjectChatActivitySchema>[number];
 
 export const ListProjectsResponseSchema = z.object({
   projects: z.array(ProjectSchema).default([]),
@@ -2792,6 +2810,7 @@ const TaskAttributionSchema = z.object({
   delegated_from_task_id: z.string().optional(),
   retry_of_task_id: z.string().optional(),
   rerun_of_task_id: z.string().optional(),
+  requested_at: z.string().optional().catch(undefined),
 }).loose();
 
 const TaskCancellationActorSchema = z.object({
@@ -2876,7 +2895,7 @@ export const AgentTaskSchema = z.object({
   durable_work_dir: z.string().optional().catch(undefined),
   relative_durable_work_dir: z.string().optional().catch(undefined),
   branch_name: z.string().optional().catch(undefined),
-  attribution: TaskAttributionSchema.optional(),
+  attribution: TaskAttributionSchema.optional().catch(undefined),
   // Per-run token usage. Same independent-degradation rule as the coverage
   // arrays above: usage is additive display metadata, so one malformed entry
   // must cost the row its usage figure, not erase the whole execution log.
@@ -3783,6 +3802,7 @@ export const UserSchema = z.object({
   // No default: absence is the "server cannot track" signal. A malformed
   // value degrades to that state instead of discarding the whole user.
   whats_new_seen_version: z.string().nullable().optional().catch(undefined),
+  layout_tour_seen_at: z.string().nullable().optional().catch(undefined),
   // Same "absent means unsupported" contract as above.
   star_prompt_shown_count: z.number().int().nonnegative().optional().catch(undefined),
   star_prompt_last_shown_at: z.string().nullable().optional().catch(undefined),
@@ -3926,7 +3946,7 @@ export const TwoFactorStatusSchema = z
       status.totp_enabled_at === undefined ? status.enabled_at : status.totp_enabled_at,
   }));
 
-/** Feature off, or a server that does not have it: nothing is shown. */
+/** A server that does not have the feature: nothing is shown. */
 export const TWO_FACTOR_UNAVAILABLE: TwoFactorStatus = {
   available: false,
   enabled: false,
@@ -4155,8 +4175,11 @@ export const InboxItemListSchema = z.array(
       read: z.boolean(),
       archived: z.boolean(),
       created_at: z.string(),
+      comment_id_borrowed: z.boolean().optional().catch(undefined),
       snoozed_until: z.string().nullish(),
       snoozed_at: z.string().nullish(),
+      settled_at: z.string().nullish().catch(null),
+      result_at: z.string().nullish().catch(null),
     })
     .loose(),
 );

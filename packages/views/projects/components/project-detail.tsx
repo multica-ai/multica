@@ -1,17 +1,19 @@
 "use client";
 
 import { lazy, Suspense, useMemo, useState, useCallback, useRef, useEffect } from "react";
+import { createScopedIssueViewStore } from "@multica/core/issues/stores/view-store";
 import { useRegisterCommandBarContext } from "../../search/register-context";
-import { useDefaultLayout, usePanelRef } from "react-resizable-panels";
+import { useDefaultLayout } from "react-resizable-panels";
 import { Activity, Archive, ArchiveRestore, FileQuestion, Link2, MessageSquare, Pencil, Trash2, Type } from "@multica/ui/icons";
 import { BellToggleIcon, PinToggleIcon } from "@multica/ui/components/common/toggle-icons";
 import { SidebarToggleIcon } from "@multica/ui/components/ui/sidebar";
-import { useQuery } from "@tanstack/react-query";
+import { onlineManager, useQuery } from "@tanstack/react-query";
 import { cn } from "@multica/ui/lib/utils";
 import { copyText, copyTextAndHtml } from "@multica/ui/lib/clipboard";
 import { toast } from "sonner";
 import { isFeatureLockedError } from "@multica/core/billing";
-import type { ProjectStatus } from "@multica/core/types";
+import type { ProjectStatus, UpdateProjectRequest } from "@multica/core/types";
+import { api } from "@multica/core/api";
 import { useAuthStore } from "@multica/core/auth";
 import { canDeleteProject } from "@multica/core/projects/deletion-permissions";
 import { projectDetailOptions, projectSubscriptionOptions } from "@multica/core/projects/queries";
@@ -28,11 +30,8 @@ import { MULTICA_V1_FLAG } from "@multica/core/feature-flags";
 import { ProjectInsights } from "./project-insights";
 import { ProjectPropertiesPanel } from "./project-properties";
 import { ProjectActivityPage } from "./project-activity";
-import { getIssueSurfaceViewStore } from "@multica/core/issues/stores";
-import { issueScopeKey } from "@multica/core/issues/surface/scope";
 import { ProjectOverviewBody, ProjectOverviewHeader, ProjectTabs } from "./project-overview";
-import { ProjectWorkbenchLeadPicker } from "./project-workbench-lead-picker";
-import { saveWorkbenchExpanded, saveWorkbenchTab } from "./workbench-storage";
+import { saveWorkbenchTab } from "./workbench-storage";
 
 const ProjectWorkbench = lazy(() =>
   import("./project-workbench").then((m) => ({ default: m.ProjectWorkbench })),
@@ -235,6 +234,18 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
   const wsPaths = useWorkspacePaths();
   const router = useNavigation();
   const userId = useAuthStore((s) => s.user?.id);
+  // A delayed click must never fall back to a different member's session,
+  // initiate a new conversation, or render a stale transcript during revalidation.
+  const target = router.searchParams.get("chat");
+  const alert = router.searchParams.get("alert");
+  const destination = useQuery({
+    queryKey: ["project-chat-target", wsId, userId, projectId, target, alert],
+    queryFn: () => api.projectChatActivity({ workspaceId: wsId }, target!),
+    enabled: !!target && !!userId && workbenchEnabled,
+    retry: false,
+    gcTime: 0,
+    refetchOnWindowFocus: false,
+  });
   const deleteProject = useDeleteProject();
   const deleted = deleteProject.isSuccess && deleteProject.variables === projectId;
   const { requestArchive, dialog: archiveDialog } = useArchiveProjects();
@@ -304,7 +315,6 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
   // An Overview title edit that has not been saved yet, lifted here so a
   // layout switch that remounts the page body keeps it. Once the title is
   // saved (or changed elsewhere) the project's own title is the source again.
-  const [adoptedId, setAdoptedId] = useState<string | null>(null);
   const [titleDraft, setTitleDraft] = useState<string | undefined>(undefined);
   const projectTitle = project?.title;
   useEffect(() => {
@@ -314,14 +324,30 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
   // Overview / Issues. An explicit ?tab= wins and is remembered; otherwise the
   // project opens on the tab this person last left it on.
   const tabParam = router.searchParams.get("tab");
+  const requestedLayout = router.searchParams.get("layout") ?? router.searchParams.get("mode");
+  const linkedLayout = (["board", "list", "table", "swimlane", "gantt"] as const)
+    .find((mode) => mode === requestedLayout);
+  // Layout links get an isolated store so following one cannot change the next ordinary visit.
+  const linkedStore = useMemo(
+    () => workbenchEnabled && linkedLayout ? createScopedIssueViewStore({ viewMode: linkedLayout }) : undefined,
+    // A second project with the same layout must not inherit this temporary store.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [workbenchEnabled, linkedLayout, projectId],
+  );
+  // Both platforms can write an in-memory view into a bare project URL
+  // after mount. Only an incoming view link should override the saved surface.
+  const viewParam = router.searchParams.get("view");
+  const [arrival, setArrival] = useState(() => ({ projectId, view: viewParam }));
+  if (arrival.projectId !== projectId) setArrival({ projectId, view: viewParam });
+  const linkedIssues = !!linkedLayout || (!!viewParam && viewParam === arrival.view);
   const rememberedTab = useProjectTabStore((s) => s.lastTab[projectId]);
   const rememberTab = useProjectTabStore((s) => s.remember);
   const tab: ProjectTab = isProjectTab(tabParam)
     ? tabParam
-    : defaultProjectTab(rememberedTab, project?.issue_count ?? 0);
+    : workbenchEnabled ? "issues" : defaultProjectTab(rememberedTab, project?.issue_count ?? 0);
   useEffect(() => {
-    if (isProjectTab(tabParam)) rememberTab(projectId, tabParam);
-  }, [projectId, tabParam, rememberTab]);
+    if (!workbenchEnabled && isProjectTab(tabParam)) rememberTab(projectId, tabParam);
+  }, [projectId, tabParam, rememberTab, workbenchEnabled]);
   const handleTabChange = useCallback(
     (next: ProjectTab) => {
       rememberTab(projectId, next);
@@ -336,7 +362,7 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
   );
   const handleReturnToWorkbench = useCallback(() => {
     const params = new URLSearchParams(router.searchParams);
-    params.delete("tab");
+    params.set("tab", "chat");
     const qs = params.toString();
     router.replace(qs ? `${router.pathname}?${qs}` : router.pathname);
   }, [router]);
@@ -345,7 +371,6 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
   const { defaultLayout, onLayoutChanged } = useDefaultLayout({
     id: PROJECT_DETAIL_LAYOUT_ID,
   });
-  const sidebarRef = usePanelRef();
   const rightSidebarShortcutTargetRef = useRef<HTMLDivElement | null>(null);
   const desktopSidebarInitialOpen = getAnimatedRightSidebarInitialOpen(
     true,
@@ -357,9 +382,10 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
   // with its modal backdrop and locking scroll — leaving the page unresponsive.
   const {
     open: desktopSidebarOpen,
-    visualOpen: desktopSidebarVisualOpen,
-    motionEnabled: desktopSidebarMotionEnabled,
-    beginToggle: beginDesktopSidebarToggle,
+    defaultOpen: sidebarDefaultOpen,
+    toggle: toggleDesktopSidebar,
+    panelRef: sidebarRef,
+    contentRef: sidebarContentRef,
     handleResize: handleDesktopSidebarResize,
   } = useAnimatedRightSidebarState(desktopSidebarInitialOpen);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
@@ -384,17 +410,28 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
       return;
     }
 
-    const panel = sidebarRef.current;
-    if (!panel) return;
-    const nextOpen = panel.isCollapsed();
-    beginDesktopSidebarToggle(nextOpen);
-    window.requestAnimationFrame(() => {
-      if (nextOpen) panel.expand();
-      else panel.collapse();
-    });
-  }, [beginDesktopSidebarToggle, breakpointReady, isMobile, sidebarRef]);
+    toggleDesktopSidebar();
+  }, [toggleDesktopSidebar, breakpointReady, isMobile]);
 
   useRightSidebarShortcut(rightSidebarShortcutTargetRef, handleToggleSidebar);
+
+  // Both titles share a queue: a failed optimistic rollback must settle
+  // before the next name or icon update snapshots the project.
+  const identityWrites = useRef(Promise.resolve());
+  const saveIdentity = (change: UpdateProjectRequest) => {
+    const save = async () => {
+      try {
+        if (!onlineManager.isOnline()) throw new Error(t(($) => $.detail.identity_offline));
+        await updateProject.mutateAsync({ id: projectId, ...change });
+      } catch (error) {
+        toast.error(t(($) => $.detail.identity_failed), {
+          description: error instanceof Error ? error.message : undefined,
+          action: { label: t(($) => $.workbench.overview_retry), onClick: () => saveIdentity(change) },
+        });
+      }
+    };
+    identityWrites.current = identityWrites.current.then(save);
+  };
 
   // Lead popover
 
@@ -436,11 +473,14 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
     });
   }, [project, deleteProject, router, wsPaths, t]);
 
-  if (isLoading || deleted) {
+  if (isLoading || deleted || (target && destination.isLoading)) {
     return <ProjectDetailSkeleton sidebar={!isMobile && desktopSidebarOpen} />;
   }
 
-  if (!project) {
+  if (!project || (target && (!workbenchEnabled || !destination.isSuccess ||
+      destination.data[0]?.project_id !== projectId || destination.data[0]?.session_id !== target ||
+      project.chat_session_id !== target ||
+      project.chat_session_owner_id !== userId))) {
     return (
       <div className="flex h-full flex-col">
         <CollectionPageState
@@ -486,7 +526,9 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
   const isProjectChatOwner =
     !project.chat_session_owner_id ||
     (Boolean(userId) && project.chat_session_owner_id === userId);
-  const canUseProjectChat = hasProjectChat && isProjectChatOwner;
+  // Without a chat of their own, a person picks a Lead Agent inside the
+  // workbench. An archived project cannot start one.
+  const canUseProjectChat = isProjectChatOwner && (hasProjectChat || !archived);
 
   const canOpenWorkbench =
     workbenchEnabled &&
@@ -500,12 +542,15 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
 
   const projectMenu = (
     <>
-      {!guest && (
+      {!guest && !showWorkbench && (
         <DropdownMenuItem
           onClick={() =>
             useModalStore
               .getState()
-              .open("project-rename", { projectId: project.id, title: project.title })
+              .open("project-rename", {
+                projectId: project.id,
+                title: project.title,
+              })
           }
         >
           <Pencil className="h-3.5 w-3.5" />
@@ -609,26 +654,24 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
           <span>{tChat(($) => $.page.title)}</span>
         </Button>
       )}
-      {workbenchEnabled && !guest && !archived && !hasProjectChat && isProjectChatOwner && (
-        <ProjectWorkbenchLeadPicker
-          variant="activate"
-          leadAgentId={project.lead_agent_id}
-          projectTitle={project.title}
-          issueCount={project.issue_count}
-          onSelect={(agentId) => {
-            if (tab === "issues") {
-              saveWorkbenchTab(project.id, "issues");
-              const scopeKey = issueScopeKey({ type: "project", projectId: project.id });
-              const currentViewMode = getIssueSurfaceViewStore(scopeKey).getState().viewMode;
-              // Preserve non-list full views (Board/Table/Swimlane/Gantt) instead of yanking the user off them.
-              if (currentViewMode !== "list") {
-                saveWorkbenchExpanded(project.id, true);
-                setAdoptedId(project.id);
-              }
+      {workbenchEnabled && guest && (
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                aria-disabled
+                data-testid="project-guest-chat-note"
+                aria-label={t(($) => $.workbench.guest_chat_note)}
+                className="text-faint-foreground"
+              >
+                <MessageSquare className="size-3.5" />
+              </Button>
             }
-            handleUpdateField({ lead_agent_id: agentId, trigger_lead_kickoff: true });
-          }}
-        />
+          />
+          <TooltipContent side="bottom">{t(($) => $.workbench.guest_chat_note)}</TooltipContent>
+        </Tooltip>
       )}
       <Tooltip>
         <TooltipTrigger
@@ -685,6 +728,7 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
         </>
       ) : (
         <IssueSurface
+          overrideStore={linkedStore}
           scope={issueScope}
           modes={["board", "list", "table", "swimlane", "gantt"]}
           allowCreate={!archived}
@@ -729,12 +773,16 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
     <Suspense fallback={<ProjectDetailSkeleton sidebar={false} />}>
       <ProjectWorkbench
         key={project.id}
-        adopted={adoptedId === project.id}
+        linkedStore={linkedStore}
+        openConversation={!!target || tabParam === "chat"}
         isMobile={isMobile}
-        initialRightTab={tabParam === "overview" || tabParam === "issues" ? tabParam : undefined}
-        initialCompactRightOpen={tabParam === "overview" || tabParam === "issues"}
+        initialRightTab={tabParam === "overview" ? "overview" : linkedIssues || tabParam === "issues" ? "issues" : undefined}
+        initialCompactRightOpen={!target && tabParam === "overview"}
         project={project}
-        onUpdate={handleUpdateField}
+        onUpdate={(change) => {
+          if (change.title !== undefined || change.icon !== undefined) saveIdentity(change);
+          else handleUpdateField(change);
+        }}
         onStatusChange={handleStatusChange}
         onOpenWorkflow={openWorkflowSheet}
         menu={projectMenu}
@@ -765,8 +813,7 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
       <ResizablePanel
         id="sidebar"
         {...rightSidebarPanelMotionProps}
-        data-right-sidebar-motion={desktopSidebarMotionEnabled ? "enabled" : undefined}
-        defaultSize={desktopSidebarOpen ? 320 : 0}
+        defaultSize={sidebarDefaultOpen ? 320 : 0}
         minSize={260}
         maxSize={420}
         collapsible
@@ -774,7 +821,7 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
         panelRef={sidebarRef}
         onResize={handleDesktopSidebarResize}
       >
-        <AnimatedRightSidebar open={desktopSidebarVisualOpen} motionEnabled={desktopSidebarMotionEnabled}>
+        <AnimatedRightSidebar open={desktopSidebarOpen} contentRef={sidebarContentRef}>
           {sidebarContent}
         </AnimatedRightSidebar>
       </ResizablePanel>

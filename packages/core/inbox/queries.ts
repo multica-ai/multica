@@ -6,6 +6,7 @@ import { groupInboxItemsByIssue } from "./group";
 import { isInboxItemSnoozed } from "./snooze";
 import { infiniteQueryOptions, keepPreviousData, queryOptions, useQuery } from "@tanstack/react-query";
 import { api } from "../api";
+import { isAwaitingCoalescedRefresh } from "../realtime/coalesced-refresh";
 import type { InboxItem, InboxWorkspaceUnread, SnoozedInboxIssue } from "../types";
 import { focusManager } from "@tanstack/react-query";
 
@@ -38,11 +39,13 @@ const ACTIVE_INBOX_LIMIT = 2000;
 
 /**
  * The cached list's active rows, or undefined whenever it cannot prove that a
- * row is not there: not loaded, refetching, invalidated, or possibly cut off.
+ * row is not there: not loaded, refetching, invalidated, waiting to be
+ * refreshed for a new notification, or possibly cut off.
  */
 function knownActiveInboxRows(qc: QueryClient, wsId: string): InboxItem[] | undefined {
   const state = qc.getQueryState<InboxItem[]>(inboxKeys.list(wsId));
   if (!state?.data || state.isInvalidated || state.fetchStatus !== "idle") return undefined;
+  if (isAwaitingCoalescedRefresh(qc, wsId, inboxKeys.list(wsId))) return undefined;
   if (state.data.length >= ACTIVE_INBOX_LIMIT) return undefined;
   return state.data.filter((row) => !row.archived);
 }

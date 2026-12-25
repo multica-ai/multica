@@ -34,6 +34,32 @@ function inboxTimelineTarget(item: InboxItem): string | undefined {
   return undefined;
 }
 
+/** Where on its issue a notification points; nothing for one about the issue itself. */
+export interface InboxItemTarget {
+  /** A timeline entry: a comment, or a failed run by its task id. */
+  commentId?: string;
+  appRequestId?: string;
+}
+
+/** The place this notification itself points at, never one of another notification. */
+export function inboxItemTarget(item: InboxItem): InboxItemTarget {
+  if (item.type.startsWith("app_") && item.details?.request_id) {
+    return { appRequestId: item.details.request_id };
+  }
+  const { comment_id: _borrowed, ...own } = item.details ?? {};
+  const commentId = inboxTimelineTarget(item.comment_id_borrowed ? { ...item, details: own } : item);
+  return commentId ? { commentId } : {};
+}
+
+/**
+ * The row of the group `newest` leads, presenting another of its notifications.
+ * It stays the newest one to every action, count and guard: an issue's read
+ * state is that of its newest notification.
+ */
+export function inboxRowShowing(newest: InboxItem, shown: InboxItem): InboxItem {
+  return shown.id === newest.id ? newest : { ...shown, id: newest.id, read: newest.read };
+}
+
 /**
  * The row a group renders as, with `details.comment_id` naming the timeline
  * entry it opens at. Unread, it opens at the oldest unread comment or run, so

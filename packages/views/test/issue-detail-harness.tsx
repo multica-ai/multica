@@ -467,6 +467,10 @@ vi.mock("@multica/core/issues/stores", async () => ({
   ...(await vi.importActual<
     typeof import("@multica/core/issues/stores/issue-sidebar-sections-store")
   >("@multica/core/issues/stores/issue-sidebar-sections-store")),
+  // Real store, in-memory: whether the execution log includes sub-issue runs.
+  ...(await vi.importActual<
+    typeof import("@multica/core/issues/stores/execution-log-store")
+  >("@multica/core/issues/stores/execution-log-store")),
   // Real store, in-memory: single-comment body folding state.
   ...(await vi.importActual<
     typeof import("@multica/core/issues/stores/comment-body-fold-store")

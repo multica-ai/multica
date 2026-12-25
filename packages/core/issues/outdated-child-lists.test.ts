@@ -2,8 +2,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { createQueryClient } from "../query-client";
-import { discardCoalescedRefreshes } from "../realtime/coalesced-refresh";
-import { childIssuesOptions, issueKeys } from "./queries";
+import { discardCoalescedRefreshes, flushCoalescedRefresh } from "../realtime/coalesced-refresh";
+import { childIssuesOptions, issueDetailOptions, issueKeys } from "./queries";
+import { refreshRelationsAfterIssueUpdated } from "./relation-refresh";
 import { onIssueCreated, onIssueUpdated } from "./ws-updaters";
 import type { Issue } from "../types";
 
@@ -160,5 +161,83 @@ describe("children list invalidated while the parent is closed", () => {
     expect(fetchChildren).toHaveBeenCalledTimes(1);
     expect(observer.getCurrentResult().isStale).toBe(false);
     close();
+  });
+});
+
+// Opening an issue again reuses its cached detail unless it reads as outdated,
+// so an invalidation has to survive the updates patched in while it is closed.
+describe("issue detail invalidated while the issue is closed", () => {
+  const blocker = { id: "blocker", workspace_id: WS_ID, title: "blocker", status: "in_progress", revision: 1 } as Issue;
+  const blockedBy = (status: Issue["status"]) =>
+    [{ id: blocker.id, identifier: "MUL-1", title: blocker.title, status }] as Issue["blocked_by"];
+  const waiting = {
+    id: "waiting",
+    workspace_id: WS_ID,
+    title: "waiting",
+    status: "todo",
+    blocked_by: blockedBy("in_progress"),
+    revision: 1,
+  } as Issue;
+  const current = { ...waiting, status: "in_progress", blocked_by: blockedBy("done"), revision: 2 } as Issue;
+  let qc: QueryClient;
+  let fetchDetail: ReturnType<typeof vi.fn<() => Promise<Issue>>>;
+
+  function open() {
+    const observer = new QueryObserver(qc, { ...issueDetailOptions(WS_ID, waiting.id), queryFn: fetchDetail });
+    return { observer, close: observer.subscribe(() => {}) };
+  }
+
+  async function openAndClose() {
+    const { observer, close } = open();
+    await vi.waitFor(() => expect(observer.getCurrentResult().data).toEqual(waiting));
+    close();
+  }
+
+  // The broadcast's blockers are the writer's view and are not applied.
+  const updateIssue = () => onIssueUpdated(qc, WS_ID, { ...current, blocked_by: [] }, { statusChanged: true });
+
+  beforeEach(() => {
+    qc = createQueryClient();
+    fetchDetail = vi.fn(async () => waiting);
+  });
+
+  afterEach(() => {
+    discardCoalescedRefreshes(qc);
+    qc.clear();
+  });
+
+  it.each<[string, () => Promise<void>]>([
+    ["a reconnect or workspace switch", () => qc.invalidateQueries({ queryKey: issueKeys.all(WS_ID) })],
+    [
+      "its blocker being done",
+      () => {
+        const issue = { ...blocker, status: "done", revision: 2 } as Issue;
+        refreshRelationsAfterIssueUpdated(qc, WS_ID, { issue, status_changed: true });
+        return flushCoalescedRefresh(qc, WS_ID);
+      },
+    ],
+  ])("refetches once on open after %s, even when the issue was updated since", async (_, invalidate) => {
+    await openAndClose();
+    fetchDetail.mockResolvedValue(current);
+    await invalidate();
+    updateIssue();
+    expect(fetchDetail).toHaveBeenCalledTimes(1);
+
+    const again = open();
+    await vi.waitFor(() => expect(again.observer.getCurrentResult().data).toEqual(current));
+    again.close();
+
+    open().close();
+    expect(fetchDetail).toHaveBeenCalledTimes(2);
+  });
+
+  it("reuses the detail when the issue was only updated", async () => {
+    await openAndClose();
+    updateIssue();
+
+    const again = open();
+    expect(again.observer.getCurrentResult().data?.status).toBe("in_progress");
+    again.close();
+    expect(fetchDetail).toHaveBeenCalledTimes(1);
   });
 });

@@ -64,8 +64,9 @@ vi.mock("@multica/core/chat", () => ({
 // Reads the workspace's agents; covered by its own test.
 vi.mock("./quick-chat-agent-row", () => ({ QuickChatAgentRow: () => null }));
 
+const flags = vi.hoisted(() => ({ multica_v1: false }));
 vi.mock("@multica/core/paths", () => ({
-  useCurrentWorkspace: () => ({ id: "ws-1", name: "Acme" }),
+  useCurrentWorkspace: () => ({ id: "ws-1", name: "Acme", feature_flags: flags }),
 }));
 
 vi.mock("@multica/core/api", () => ({
@@ -128,6 +129,35 @@ type JsdomVirtualConsole = {
 const jsdomWindow = window as Window & {
   jsdom?: { virtualConsole: JsdomVirtualConsole };
 };
+
+describe("PreferencesTab — layout", () => {
+  afterEach(() => {
+    cleanup();
+    flags.multica_v1 = false;
+    userRef.current = null;
+  });
+
+  it("only offers the personal override during rollout and restores it on remount", async () => {
+    const user = userEvent.setup();
+    userRef.current = { id: "layout-user" };
+    const option = { name: "Use classic layout" };
+    const view = render(<PreferencesTab />, { wrapper: I18nWrapper });
+    expect(screen.queryByRole("switch", option)).toBeNull();
+
+    flags.multica_v1 = true;
+    view.rerender(<PreferencesTab />);
+    const toggle = screen.getByRole("switch", option);
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
+    await user.click(toggle);
+    view.unmount();
+
+    render(<PreferencesTab />, { wrapper: I18nWrapper });
+    const restored = screen.getByRole("switch", option);
+    expect(restored.getAttribute("aria-checked")).toBe("true");
+    await user.click(restored);
+    expect(restored.getAttribute("aria-checked")).toBe("false");
+  });
+});
 
 describe("PreferencesTab — Language switcher", () => {
   const originalLang = document.documentElement.lang;

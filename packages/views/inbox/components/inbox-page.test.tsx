@@ -44,18 +44,31 @@ const listData: {
 };
 
 const NO_SNOOZED: never[] = [];
+// React Query keeps the catalog and refetch stable between renders.
+const statusQuery = { data: [], refetch: vi.fn(), isError: false, isLoading: false };
 const queryCalls: Array<{ queryKey: readonly unknown[]; enabled?: boolean }> = [];
 const lookupState = { isLoading: false, isError: false, refetch: vi.fn() };
 // The active list as a read that failed before anything loaded, and is
 // possibly being tried again.
 const activeFailure = { failed: false, retrying: false, refetch: vi.fn() };
-const queryClient = vi.hoisted(() => ({ setQueryData: vi.fn(), getQueryData: vi.fn() }));
+const queryClient = vi.hoisted(() => {
+  // The sidebar document a collapse toggle builds on: loaded, never saved.
+  const sidebarQuery = { state: { status: "success", data: undefined, dataUpdatedAt: 0 } };
+  return {
+    setQueryData: vi.fn(),
+    getQueryData: vi.fn(),
+    getQueryCache: () => ({ find: () => sidebarQuery }),
+  };
+});
 vi.mock("@tanstack/react-query", () => ({
+  // A preference save compares the old and new documents with it.
+  hashKey: (key: unknown) => JSON.stringify(key),
   queryOptions: (options: unknown) => options,
   useQueryClient: () => queryClient,
-  useMutation: () => ({ mutate: vi.fn() }),
+  useMutation: () => ({ mutate: vi.fn(), mutateAsync: vi.fn(async () => undefined) }),
   useQuery: (options: { queryKey: readonly unknown[]; enabled?: boolean }) => {
     queryCalls.push(options);
+    if (options.queryKey.includes("issue-statuses")) return statusQuery;
     return ({
     data: options.queryKey.includes("archived")
       ? { items: listData.lookup ?? listData.archived, hasMore: false, nextCursor: null }
@@ -281,7 +294,6 @@ vi.mock("./inbox-list", () => ({
 vi.mock("./inbox-filter-menu", () => ({
   InboxFilterMenu: () => <button type="button">Filter inbox</button>,
 }));
-vi.mock("./inbox-list-item", () => ({ useTimeAgo: () => vi.fn() }));
 vi.mock("./inbox-filter-options", () => ({
   InboxFilterChipsBar: ({ filters }: { filters: { types: string[]; agent: string | null } }) => (
     <div data-testid="filter-chips" data-types={filters.types.join(",")} data-agent={filters.agent ?? ""} />
@@ -1791,18 +1803,51 @@ describe("InboxPage", () => {
     // With 0 personal working issues under default "mine" scope, Working shelf stays hidden.
     expect(screen.queryByText("Teammate running issue")).toBeNull();
 
-    // Opening the Inbox top-right ⋯ menu exposes the fallback Working view display toggles.
+    // Opening the Inbox top-right ⋯ menu groups compact toggles together and exposes Working view settings.
     const moreTrigger = container.querySelector('[data-trigger="dropdown-menu"]') as HTMLElement;
     expect(moreTrigger).not.toBeNull();
     fireEvent.click(moreTrigger);
-    const compactItem = document.querySelector('[data-slot="v1-inbox-menu-working-compact"]');
-    const workspaceItem = document.querySelector('[data-slot="v1-inbox-menu-working-workspace"]');
-    const sidebarCountItem = document.querySelector('[data-slot="v1-inbox-menu-working-sidebar"]');
+    const groups = Array.from(document.querySelectorAll('[data-slot="dropdown-menu-group"]'));
+    expect(groups).toHaveLength(2);
+    expect(groups[0]?.querySelector('[data-slot="dropdown-menu-label"]')).not.toBeNull();
+    expect(groups[1]?.querySelector('[data-slot="dropdown-menu-label"]')).not.toBeNull();
+
+    const notifications = groups[0]?.querySelector('[data-slot="v1-inbox-menu-notifications-compact"]');
+    const compactItem = groups[0]?.querySelector('[data-slot="v1-inbox-menu-working-compact"]');
+    const workspaceItem = groups[1]?.querySelector('[data-slot="v1-inbox-menu-working-workspace"]');
+    const sidebarCountItem = groups[1]?.querySelector('[data-slot="v1-inbox-menu-working-sidebar"]');
+    expect(notifications?.getAttribute("aria-checked")).toBe("false");
     expect(compactItem?.getAttribute("aria-checked")).toBe("true");
     expect(workspaceItem?.getAttribute("aria-checked")).toBe("false");
     expect(sidebarCountItem?.getAttribute("aria-checked")).toBe("true");
 
     listData.tasks = [];
+  });
+
+  it("shows only the Compact view group in the Inbox more menu for guests", () => {
+    reset();
+    layout.width = DESKTOP;
+    permission.guest = true;
+
+    const { container } = render(
+      <SidebarProvider>
+        <AppShellProvider v1Enabled>
+          <InboxPage />
+        </AppShellProvider>
+      </SidebarProvider>,
+    );
+
+    const moreTrigger = container.querySelector('[data-trigger="dropdown-menu"]') as HTMLElement;
+    expect(moreTrigger).not.toBeNull();
+    fireEvent.click(moreTrigger);
+
+    const groups = Array.from(document.querySelectorAll('[data-slot="dropdown-menu-group"]'));
+    expect(groups).toHaveLength(1);
+    expect(groups[0]?.querySelector('[data-slot="dropdown-menu-label"]')).not.toBeNull();
+    expect(groups[0]?.querySelector('[data-slot="v1-inbox-menu-notifications-compact"]')).not.toBeNull();
+    expect(groups[0]?.querySelector('[data-slot="v1-inbox-menu-working-compact"]')).not.toBeNull();
+    expect(document.querySelector('[data-slot="v1-inbox-menu-working-workspace"]')).toBeNull();
+    expect(document.querySelector('[data-slot="v1-inbox-menu-working-sidebar"]')).toBeNull();
   });
 
   it("clears selection instead of jumping into Working when archiving the last Needs me row from the V1 list", () => {
@@ -3156,5 +3201,151 @@ describe("InboxPage", () => {
     } finally {
       listData.v1Prefs = undefined;
     }
+  });
+});
+
+// Multica 1.0: a row opens at the notification it shows (MUL-12153).
+describe("InboxPage opening a Multica 1.0 row", () => {
+  const at = (minute: number) => `2026-12-23T10:0${minute}:00Z`;
+  const comment = (id: string, minute: number, over: Partial<InboxItem> = {}) =>
+    item({ id, read: false, created_at: at(minute), details: { comment_id: `c-${id}` }, ...over });
+  const page = () => (
+    <SidebarProvider>
+      <AppShellProvider v1Enabled>
+        <InboxPage />
+      </AppShellProvider>
+    </SidebarProvider>
+  );
+  const target = () => {
+    const props = issueDetailProps.at(-1);
+    return props?.highlightAppRequestId ?? props?.highlightCommentId;
+  };
+  const readAll = () => {
+    listData.active = listData.active.map((current) => ({ ...current, read: true }));
+  };
+
+  beforeEach(() => {
+    reset();
+    layout.width = DESKTOP;
+    configStore.setState({ featureFlags: { [COMPOSIO_MCP_APPS_FLAG]: true } });
+  });
+  afterEach(() => {
+    searchParams = new URLSearchParams();
+    configStore.setState({ featureFlags: {} });
+    reset();
+  });
+
+  it.each<[string, () => InboxItem[], string | undefined]>([
+    ["a question asked after an unread comment", () => [comment("a", 1), comment("b", 2, { type: "agent_question" })], "c-b"],
+    ["a question with a later comment", () => [comment("a", 1, { type: "agent_question" }), comment("b", 2)], "c-a"],
+    ["a mention after an unread comment", () => [comment("a", 1), comment("b", 2, { type: "mentioned" })], "c-b"],
+    ["a failed run after an unread comment", () => [comment("a", 1), comment("b", 2, { type: "task_failed", details: { task_id: "run-b" } })], "run-b"],
+    ["the newest of two updates", () => [comment("a", 1), comment("b", 2)], "c-b"],
+    ["a reaction", () => [comment("a", 1), comment("b", 2, { type: "reaction_added" })], "c-b"],
+    ["a status change, without borrowing a comment", () => [comment("a", 1), comment("b", 2, { type: "status_changed", details: null })], undefined],
+  ])("lands on %s, the same before and after reading", (_name, items, expected) => {
+    listData.active = items();
+    const view = render(page());
+    fireEvent.click(screen.getByTestId("row"));
+    expect(screen.getByTestId("issue-detail")).toBeInTheDocument();
+    expect(target()).toBe(expected);
+    readAll();
+    view.rerender(page());
+    expect(target()).toBe(expected);
+    const token = issueDetailProps.at(-1)?.highlightRequestToken;
+    fireEvent.click(screen.getByTestId("row"));
+    expect(issueDetailProps.at(-1)?.highlightRequestToken).not.toBe(token);
+    expect(target()).toBe(expected);
+  });
+
+  it("lands on what the filter left", () => {
+    listData.active = [comment("a", 1), comment("b", 2, { type: "mentioned" }), comment("c", 3)];
+    useInboxFilterStore.getState().toggleFilterValue("workspace-1", "type", "mention");
+    render(page());
+    fireEvent.click(screen.getByTestId("row"));
+    expect(target()).toBe("c-b");
+    readAll();
+    fireEvent.click(screen.getByTestId("row"));
+    expect(target()).toBe("c-b");
+  });
+
+  it("lands on a pending approval under a later comment, and reads the issue through its newest row", () => {
+    listData.active = [
+      comment("approval", 1, { type: "app_action_requested", details: { request_id: "request-1" } }),
+      comment("b", 2),
+    ];
+    listData.pendingAppRequests = [{ id: "request-1", issue_id: "issue-1", status: "pending", can_decide: true } as AppRequest];
+    render(page());
+    fireEvent.click(screen.getByTestId("row"));
+    expect(issueDetailProps.at(-1)?.highlightAppRequestId).toBe("request-1");
+    expect(issueDetailProps.at(-1)?.highlightCommentId).toBeUndefined();
+    expect(markReadMutate).toHaveBeenCalledWith("b", expect.anything());
+  });
+
+  it("stays where the reader is when something new arrives on the open issue", () => {
+    listData.active = [comment("a", 1)];
+    const view = render(page());
+    fireEvent.click(screen.getByTestId("row"));
+    expect(target()).toBe("c-a");
+    const token = issueDetailProps.at(-1)?.highlightRequestToken;
+
+    listData.active = [...listData.active, comment("q", 3, { type: "agent_question" })];
+    view.rerender(page());
+    expect(target()).toBe("c-a");
+    listData.active = [...listData.active, comment("p", 4, { type: "app_action_requested", details: { request_id: "request-1" } })];
+    listData.pendingAppRequests = [{ id: "request-1", issue_id: "issue-1", status: "pending", can_decide: true } as AppRequest];
+    view.rerender(page());
+    expect(target()).toBe("c-a");
+    expect(issueDetailProps.at(-1)?.highlightRequestToken).toBe(token);
+  });
+
+  it("opens a Working row as the issue, and stays there when its result arrives", () => {
+    listData.active = [comment("a", 1, { read: true })];
+    listData.tasks = [{ id: "t", issue_id: "issue-1", agent_id: "agent-1", status: "running", issue_title: "Busy" } as AgentTask];
+    const view = render(page());
+    fireEvent.click(screen.getByTestId("working-row-issue-1"));
+    expect(screen.getByTestId("issue-detail")).toBeInTheDocument();
+    expect(target()).toBeUndefined();
+    listData.active = [...listData.active, comment("b", 2)];
+    listData.tasks = [];
+    view.rerender(page());
+    expect(target()).toBeUndefined();
+  });
+
+  it("stays put when a followed running issue gets its first notification", () => {
+    listData.subscribed = ["issue-1"];
+    listData.tasks = [{ id: "t", issue_id: "issue-1", agent_id: "agent-1", status: "running", issue_title: "Busy" } as AgentTask];
+    const view = render(page());
+    fireEvent.keyDown(document, { key: "j" });
+    expect(screen.getByTestId("issue-detail")).toHaveTextContent("issue-1");
+    listData.active = [comment("a", 1)];
+    listData.tasks = [];
+    view.rerender(page());
+    expect(target()).toBeUndefined();
+  });
+
+  it("waits to land until it knows what the row shows", () => {
+    listData.active = [comment("a", 1, { type: "mentioned" }), comment("b", 2)];
+    listData.tasksLoading = true;
+    searchParams = new URLSearchParams("issue=issue-1");
+    const view = render(page());
+    expect(target()).toBeUndefined();
+    listData.tasksLoading = false;
+    view.rerender(page());
+    expect(target()).toBe("c-a");
+  });
+
+  it("opens an archived row at its own place only", () => {
+    searchParams = new URLSearchParams("view=archived&issue=issue-1");
+    listData.archived = [
+      item({ archived: true, type: "status_changed", details: { comment_id: "c-other" }, comment_id_borrowed: true }),
+    ];
+    const view = render(page());
+    expect(screen.getByTestId("issue-detail")).toBeInTheDocument();
+    expect(target()).toBeUndefined();
+    view.unmount();
+    listData.archived = [item({ archived: true, type: "mentioned", details: { comment_id: "c-own" } })];
+    render(page());
+    expect(target()).toBe("c-own");
   });
 });

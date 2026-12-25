@@ -5,7 +5,7 @@ import { DEFAULT_APPEARANCE, useAppearanceStore } from "@multica/core/appearance
 import { I18nProvider } from "@multica/core/i18n/react";
 import { chatKeys } from "@multica/core/chat/queries";
 import { TooltipProvider } from "@multica/ui/components/ui/tooltip";
-import type { Attachment, ChatQuickAction, TaskMessagePayload } from "@multica/core/types";
+import type { Attachment, ChatMessage, ChatQuickAction, TaskMessagePayload } from "@multica/core/types";
 import type { ReactElement } from "react";
 import enChat from "../../locales/en/chat.json";
 import zhHansAgents from "../../locales/zh-Hans/agents.json";
@@ -818,6 +818,41 @@ describe("ChatMessageList quick actions", () => {
     expect(screen.queryByText("Follow-up questions")).toBeNull();
   });
 
+  it("removes suggestions in the commit that adds the sent message", async () => {
+    const qc = new QueryClient();
+    const reply = {
+      id: "assistant-1",
+      chat_session_id: "session-1",
+      role: "assistant" as const,
+      content: "Ready.",
+      task_id: null,
+      created_at: "2026-07-22T00:00:00Z",
+      quick_actions: [{ label: "Continue", prompt: "Continue" }],
+    };
+    const view = (sent: boolean) => (
+      <I18nProvider locale="en" resources={TEST_RESOURCES}>
+        <QueryClientProvider client={qc}>
+          <ChatMessageList
+            messages={sent
+              ? [reply, { ...reply, id: "optimistic:1", role: "user" as const, content: "Next", quick_actions: undefined }]
+              : [reply]}
+            pendingTask={sent ? { task_id: "optimistic:1", status: "queued" } : null}
+            availability="online"
+            onQuickAction={vi.fn()}
+            quickActionsDisabled={sent}
+          />
+        </QueryClientProvider>
+      </I18nProvider>
+    );
+    const { rerender } = render(view(false));
+    await screen.findByRole("button", { name: "Continue" });
+
+    rerender(view(true));
+    expect(screen.getByText("Next")).toBeInTheDocument();
+    // Not an exiting copy either: it would hold its height, then pull the text down.
+    expect(screen.queryByText("Continue")).toBeNull();
+  });
+
   it("renders suggestions only on the trailing assistant turn and retires older turns", async () => {
     const qc = new QueryClient();
     const { rerender } = render(
@@ -1032,6 +1067,106 @@ describe("ChatMessageList quick actions", () => {
 
     expect(screen.getByRole("button", { name: "Continue" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Regenerate suggestions" })).toBeDisabled();
+  });
+});
+
+describe("ChatMessageList follow-ups after context compaction", () => {
+  const reply: ChatMessage = {
+    id: "reply",
+    chat_session_id: "session",
+    role: "assistant",
+    task_id: "task-1",
+    content: "The plan is ready.",
+    created_at: "2026-07-22T00:00:00Z",
+  };
+  const divider: ChatMessage = {
+    ...reply,
+    id: "divider",
+    task_id: null,
+    message_kind: "project_notice",
+    content: "Earlier context organized",
+    created_at: "2026-07-22T00:01:00Z",
+  };
+  const action = { label: "Make a checklist", prompt: "Make a checklist" };
+  const suggested = { ...reply, quick_actions: [action] };
+
+  function setup() {
+    const qc = new QueryClient();
+    const onQuickAction = vi.fn();
+    const onEditQuickAction = vi.fn();
+    const onRegenerateQuickActions = vi.fn();
+    const view = (messages: ChatMessage[], running = false) => (
+      <I18nProvider locale="en" resources={TEST_RESOURCES}>
+        <QueryClientProvider client={qc}>
+          <ChatMessageList
+            messages={messages}
+            pendingTask={running ? { task_id: "task-2", status: "running" } : null}
+            availability="online"
+            onQuickAction={onQuickAction}
+            onEditQuickAction={onEditQuickAction}
+            onRegenerateQuickActions={onRegenerateQuickActions}
+          />
+        </QueryClientProvider>
+      </I18nProvider>
+    );
+    return { view, onQuickAction, onEditQuickAction, onRegenerateQuickActions };
+  }
+
+  it("keeps actions on the reply while the divider becomes the scroll target", async () => {
+    const { view, onQuickAction, onEditQuickAction, onRegenerateQuickActions } = setup();
+    const { rerender } = render(view([suggested]));
+    const chip = await screen.findByRole("button", { name: action.label });
+    rerender(view([suggested, divider]));
+    expect(screen.getByTestId("project-chat-context-compacted").closest("[data-chat-live-end]")).toBeTruthy();
+    expect(screen.getByRole("button", { name: action.label })).toBe(chip);
+    // Exiting rows remain mounted but become inert during the collapse.
+    expect(chip.closest("[inert]")).toBeNull();
+    expect(chip.closest('[data-mc="chat-message"]')).toHaveTextContent(reply.content);
+
+    fireEvent.click(chip, { shiftKey: true });
+    expect(onEditQuickAction).toHaveBeenCalledWith(action);
+    expect(onQuickAction).not.toHaveBeenCalled();
+    const refresh = screen.getByRole("button", { name: "Regenerate suggestions" });
+    fireEvent.click(refresh);
+    expect(onRegenerateQuickActions).toHaveBeenCalledWith(suggested);
+    await waitFor(() => expect(chip).toBeEnabled());
+    fireEvent.click(chip);
+    expect(onQuickAction).toHaveBeenCalledWith(action);
+
+    const next: ChatMessage = { ...reply, id: "user", role: "user", task_id: "task-2", content: action.label };
+    rerender(view([suggested, divider, next]));
+    await waitFor(() => expect(screen.queryByRole("button", { name: action.label })).toBeNull());
+  });
+
+  it("shows late suggestions once and restores them from history", async () => {
+    const { view } = setup();
+    const { rerender, unmount } = render(view([reply, divider]));
+    rerender(view([suggested, divider]));
+    expect(await screen.findByRole("button", { name: action.label })).toBeEnabled();
+    unmount();
+    render(view([suggested, divider]));
+    expect(await screen.findByRole("button", { name: action.label })).toBeEnabled();
+  });
+
+  it.each([
+    ["a user message", { role: "user", content: "Next" }],
+    ["a failed reply", { failure_reason: "agent_error", content: "Failed" }],
+    ["a silent reply", { message_kind: "no_response", content: "" }],
+    ["a lead change", { message_kind: "project_notice", content: "Switched Lead Agent to Atlas." }],
+    ["a normal reply with the same text", { content: divider.content }],
+  ] as const)("does not revive late suggestions across %s", (_, boundary) => {
+    const { view } = setup();
+    const next = { ...reply, id: "next", task_id: null, ...boundary };
+    const { rerender } = render(view([reply, next, divider]));
+    rerender(view([suggested, next, divider]));
+    expect(screen.queryByRole("button", { name: action.label })).toBeNull();
+  });
+
+  it("does not revive late suggestions during a live run", () => {
+    const { view } = setup();
+    const { rerender } = render(view([reply, divider], true));
+    rerender(view([suggested, divider], true));
+    expect(screen.queryByRole("button", { name: action.label })).toBeNull();
   });
 });
 

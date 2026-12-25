@@ -13,6 +13,7 @@ import {
   type ShortcutChord,
 } from "@multica/core/shortcuts";
 import { cn } from "@multica/ui/lib/utils";
+import { useSaveOnLeave } from "../common/use-save-on-leave";
 import { useT } from "../i18n";
 import { createSubmitShortcutExtension } from "./extensions/submit-shortcut";
 import "./title-editor.css";
@@ -234,15 +235,10 @@ const TitleEditor = forwardRef<TitleEditorRef, TitleEditorProps>(
       onReadyRef.current?.();
     }, [editor]);
 
-    // Hosts save on blur, and a reload leaves the page without one.
-    useEffect(() => {
-      if (!editor) return;
-      const onPageHide = () => {
-        if (editor.isFocused) editor.view.dom.blur();
-      };
-      window.addEventListener("pagehide", onPageHide);
-      return () => window.removeEventListener("pagehide", onPageHide);
-    }, [editor]);
+    // Hosts save on blur, and leaving the page does not always cause one.
+    useSaveOnLeave(() => {
+      if (editor?.isFocused) editor.view.dom.blur();
+    });
 
     // Auto-focus after mount — delay to wait for Dialog open animation
     useEffect(() => {

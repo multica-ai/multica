@@ -162,8 +162,8 @@ vi.mock("@dnd-kit/utilities", () => ({
 // jsdom has no layout, so the real Virtuoso measures a 0-height viewport and
 // renders nothing. Render rows inline so the panel's contents are assertable.
 vi.mock("react-virtuoso", () => ({
-  Virtuoso: ({ data, itemContent, defaultItemHeight }: any) => (
-    <div data-testid="virtuoso-mock" data-estimated-height={defaultItemHeight}>
+  Virtuoso: ({ data, itemContent, defaultItemHeight, style }: any) => (
+    <div data-testid="virtuoso-mock" data-estimated-height={defaultItemHeight} style={style}>
       {(data ?? []).map((item: any, i: number) => (
         <div key={i}>{itemContent(i, item)}</div>
       ))}
@@ -225,14 +225,14 @@ function renderListView(
     defaultOptions: { queries: { retry: false, gcTime: 0 } },
   });
   queryClient.setQueryData(issueStatusKeys.list("ws-1"), { statuses });
-  return render(
+  const tree = () => (
     <QueryClientProvider client={queryClient}>
       <I18nProvider resources={TEST_RESOURCES} locale="en">
         <IssueContextMenuProvider>
           <ScrollRestorationProvider adapter={scrollAdapter}>
             <ListView
               issues={issues}
-              visibleStatuses={visibleStatuses}
+              visibleStatuses={[...visibleStatuses]}
               statusPagination={pagination}
               compact={compact}
               onMoveIssue={onMoveIssue}
@@ -241,8 +241,10 @@ function renderListView(
           </ScrollRestorationProvider>
         </IssueContextMenuProvider>
       </I18nProvider>
-    </QueryClientProvider>,
+    </QueryClientProvider>
   );
+  const view = render(tree());
+  return { ...view, refresh: () => view.rerender(tree()) };
 }
 
 describe("ListView status header collapse", () => {
@@ -264,6 +266,28 @@ describe("ListView status header collapse", () => {
     renderListView();
 
     expect(screen.queryByTestId("priority-icon")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    { grouping: "status", compact: false },
+    { grouping: "none", compact: true },
+  ] as const)("sizes inline identifiers across the whole list ($grouping, compact=$compact)", ({ grouping, compact }) => {
+    mockViewState.listGrouping = grouping;
+    const { container } = renderListView(
+      [
+        { ...ISSUES[0]!, identifier: "DEV-9999" },
+        { ...ISSUES[1]!, identifier: "DEV-10000", status: "in_progress" },
+      ],
+      ["todo", "in_progress"], undefined, [], undefined, undefined, compact,
+    );
+
+    const list = container.querySelector<HTMLElement>('[data-tab-scroll-root="list"]')!;
+    expect(list.style.getPropertyValue("--issue-identifier-sample")).toBe('"DEV-10000"');
+    const statuses = list.querySelectorAll('[data-slot="issue-row-status"]');
+    expect(statuses).toHaveLength(2);
+    for (const status of statuses) {
+      expect(status.previousElementSibling).toHaveClass("after:content-(--issue-identifier-sample)");
+    }
   });
 
   it.each([32, 36, 48])("reserves token-sized rows before restoring scroll and hands %ipx rows to Virtuoso", (height) => {
@@ -288,7 +312,10 @@ describe("ListView status header collapse", () => {
       expect(get).toHaveBeenCalledWith("list");
       expect(seedRows).toBe(30);
       expect(spacerHeight).toBe("calc(70 * var(--issue-row-height))");
-      expect(screen.getByTestId("virtuoso-mock")).toHaveAttribute("data-estimated-height", String(height));
+      const list = screen.getByTestId("virtuoso-mock");
+      expect(list).toHaveAttribute("data-estimated-height", String(height));
+      // The virtualizer's transient 30-row window cannot shrink the scroller.
+      expect(list.style.minHeight).toBe("calc(100 * var(--issue-row-height))");
     } finally {
       styles.remove();
     }
@@ -345,11 +372,17 @@ describe("ListView status header collapse", () => {
         identifier: `MUL-${index + 100}`,
         position: index,
       }));
-      renderListView(manyIssues, ["todo"], vi.fn(), [], { get: () => undefined }, undefined, false, {
+      const view = renderListView(manyIssues, ["todo"], vi.fn(), [], { get: () => undefined }, undefined, false, {
         todo: { ...emptyPage, total: 50 },
       } as unknown as IssueStatusPagination);
 
-      const panel = document.querySelector<HTMLElement>("[data-slot='accordion-panel']");
+      const getPanel = () => document.querySelector<HTMLElement>("[data-slot='accordion-panel']");
+      expect(getPanel()?.style.getPropertyValue("--accordion-panel-max-height")).toBe("");
+      mockViewState.listCollapsedStatuses = ["todo"];
+      view.refresh();
+      mockViewState.listCollapsedStatuses = [];
+      view.refresh();
+      const panel = getPanel();
       expect(panel).not.toBeNull();
       expect(panel?.className).toContain("transition-[height,opacity]");
       expect(panel?.className).toContain(

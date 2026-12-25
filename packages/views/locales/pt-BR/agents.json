@@ -145,7 +145,7 @@
     "archive_failed_toast": "Falha ao arquivar agente",
     "agent_restored_toast": "Agente restaurado",
     "restore_failed_toast": "Falha ao restaurar agente",
-    "dm": "Mensagem direta",
+    "dm": "Novo chat com {{name}}",
     "dm_no_permission_toast": "Você não tem acesso para conversar com este agente.",
     "runtime_required_toast": "Vincule um runtime antes de executar este agente.",
     "assign_work": "Atribuir trabalho",

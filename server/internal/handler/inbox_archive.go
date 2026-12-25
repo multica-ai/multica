@@ -263,6 +263,9 @@ func (h *Handler) ListArchivedInboxPage(w http.ResponseWriter, r *http.Request) 
 				writeError(w, http.StatusInternalServerError, "invalid archived notification details")
 				return
 			}
+			var own string
+			_ = json.Unmarshal(details["comment_id"], &own)
+			item.CommentIDBorrowed = own == ""
 			details["comment_id"], _ = json.Marshal(row.CommentID)
 			item.Details, _ = json.Marshal(details)
 		}

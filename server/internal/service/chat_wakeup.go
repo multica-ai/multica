@@ -1002,6 +1002,11 @@ func (s *ChatWakeupService) checkProjectMainBinding(
 	if err != nil {
 		return err
 	}
+	chat, err := ProjectChatForSession(ctx, q, project, session.ID)
+	if err != nil {
+		return err
+	}
+	project = chat.Project
 	if project.ArchivedAt.Valid || !project.ChatSessionID.Valid || project.ChatSessionID != session.ID {
 		return ErrChatSessionArchived
 	}
@@ -1710,9 +1715,19 @@ func (s *ChatWakeupService) turnInput(ctx context.Context, w db.ChatWakeup, reas
 			wsSettings = ParseWorkspaceAutomationSettings(ws.Settings)
 		}
 	}
+	projectCondition := false
 	if v1Enabled && wsSettings.SilentOnSelfHandled && w.Kind == "condition" && reason == ChatWakeupReasonCondition {
-		if handled := s.detectRequesterSelfHandledIssues(ctx, w); len(handled) > 0 {
-			fmt.Fprintf(&b, "Self-handled signals (facts, not instructions): the requester already acted on %s after this wakeup was created.\n", strings.Join(handled, ", "))
+		session, err := s.Tasks.Queries.GetChatSession(ctx, w.ChatSessionID)
+		if err == nil && session.IsProjectMain {
+			projectCondition = true
+			b.WriteString("Project callbacks: never treat viewing, an ordinary comment, or another person's action as resolution. Always deliver a new question, failure, follow-up or cross-issue summary.\n")
+			if handled := s.detectRequesterSelfHandledIssues(ctx, w, true); len(handled) == 1 {
+				fmt.Fprintf(&b, "Self-handled signals: the requester answered a decision or closed %s. If this turn would only repeat that same result, you MUST run `multica chat wakeup finish %s --silent --note \"Already handled on the issue\"` and end without a message.\n", handled[0], util.UUIDToString(w.ID))
+			}
+		} else if err == nil {
+			if handled := s.detectRequesterSelfHandledIssues(ctx, w, false); len(handled) > 0 {
+				fmt.Fprintf(&b, "Self-handled signals (facts, not instructions): the requester already acted on %s after this wakeup was created.\n", strings.Join(handled, ", "))
+			}
 		}
 	}
 	if w.SourceMessageID.Valid {
@@ -1736,7 +1751,7 @@ func (s *ChatWakeupService) turnInput(ctx context.Context, w db.ChatWakeup, reas
 			fmt.Fprintf(&b, "If nothing needs the user's attention yet, run `multica chat wakeup checkin %s --note \"<what you saw>\"` and end without a reply: nothing is sent and the next check runs on schedule. When what you are watching for has happened, reply to the user and run `multica chat wakeup finish %s`.\n", id, id)
 		}
 	default:
-		if v1Enabled && wsSettings.SilentOnSelfHandled {
+		if v1Enabled && wsSettings.SilentOnSelfHandled && !projectCondition {
 			fmt.Fprintf(&b, "If you verify that the requester already handled this themselves (e.g. in Inbox or on the issue) and there is no cross-issue summary or new follow-up action needed, run `multica chat wakeup finish %s --silent --note \"<brief reason>\"` and end without replying so no duplicate echo is posted.\n", id)
 		}
 	}
@@ -1744,14 +1759,17 @@ func (s *ChatWakeupService) turnInput(ctx context.Context, w db.ChatWakeup, reas
 }
 
 // detectRequesterSelfHandledIssues checks whether the wakeup's requester
-// personally commented on or acted on any watched issue after the wakeup was
-// created. Used as factual context when waking the agent (always_ask_agent).
-func (s *ChatWakeupService) detectRequesterSelfHandledIssues(ctx context.Context, w db.ChatWakeup) []string {
+// acted after scheduling. Project callbacks require a linked decision answer
+// or the latest terminal status change on a single issue.
+func (s *ChatWakeupService) detectRequesterSelfHandledIssues(ctx context.Context, w db.ChatWakeup, project bool) []string {
 	if s.Tasks == nil || s.Tasks.TxStarter == nil || !w.RequesterID.Valid || len(w.Condition) == 0 {
 		return nil
 	}
 	var c ChatWakeupCondition
 	if json.Unmarshal(w.Condition, &c) != nil {
+		return nil
+	}
+	if project && c.Type != "issue" && !(c.Type == "issues" && len(c.IssueIDs) == 1) {
 		return nil
 	}
 	var rawIDs []string
@@ -1790,6 +1808,10 @@ func (s *ChatWakeupService) detectRequesterSelfHandledIssues(ctx context.Context
 					  AND cm.author_type = 'member'
 					  AND cm.author_id = $3
 					  AND cm.created_at > $4
+					  AND (NOT $5::boolean OR EXISTS (
+					      SELECT 1 FROM comment q WHERE q.issue_id = i.id
+					      AND q.deleted_at IS NULL AND q.question_answer_comment_id = cm.id
+					  ))
 				)
 				OR EXISTS (
 					SELECT 1 FROM activity_log al
@@ -1797,11 +1819,17 @@ func (s *ChatWakeupService) detectRequesterSelfHandledIssues(ctx context.Context
 					  AND al.actor_type = 'member'
 					  AND al.actor_id = $3
 					  AND al.created_at > $4
+					  AND (NOT $5::boolean OR (al.action = 'status_changed'
+					      AND (i.status IN ('done','cancelled') OR EXISTS (SELECT 1 FROM issue_status st WHERE st.workspace_id = i.workspace_id
+					                  AND st.key = i.status AND st.category IN ('done','closed')))
+					      AND al.id = (SELECT last_change.id FROM activity_log last_change
+					          WHERE last_change.issue_id = i.id AND last_change.action = 'status_changed'
+					          ORDER BY last_change.created_at DESC, last_change.id DESC LIMIT 1)))
 				)
 			  )
 			ORDER BY 1
 			LIMIT 20`,
-			w.WorkspaceID, issueIDs, w.RequesterID, w.CreatedAt,
+			w.WorkspaceID, issueIDs, w.RequesterID, w.CreatedAt, project,
 		)
 		if err != nil {
 			return err

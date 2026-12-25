@@ -646,6 +646,27 @@ describe("ApiClient schema fallback", () => {
       const res = await client.searchIssues({ q: "bug" });
       expect(res).toEqual({ issues: [] });
     });
+
+    it.each([
+      [true, true],
+      ["yes", undefined],
+      [null, undefined],
+    ])("reads comments_incomplete %j as %j", async (raw, want) => {
+      stubFetchJson({ issues: [], comments_incomplete: raw });
+      const client = new ApiClient("https://api.example.test");
+      const res = await client.searchIssues({ q: "bug", allow_partial: true });
+      expect(res.comments_incomplete).toBe(want);
+    });
+
+    it("asks for partial results only when the caller accepts them", async () => {
+      const fetchMock = vi.fn(async (_url: string) => Response.json({ issues: [] }));
+      vi.stubGlobal("fetch", fetchMock);
+      const client = new ApiClient("https://api.example.test");
+      await client.searchIssues({ q: "bug" });
+      await client.searchIssues({ q: "bug", allow_partial: true });
+      const params = fetchMock.mock.calls.map(([url]) => new URL(url).searchParams.get("allow_partial"));
+      expect(params).toEqual([null, "true"]);
+    });
   });
 
   describe("searchProjects", () => {

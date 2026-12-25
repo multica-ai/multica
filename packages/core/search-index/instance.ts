@@ -58,7 +58,9 @@ export async function searchIssuesLite(params: SearchParams): Promise<SearchIssu
   if (local) return local;
   if (params.signal?.aborted) return { issues: [] };
   const { scope: _scope, ...apiParams } = params;
-  const remote = await api.searchIssues(apiParams);
+  // The local answer above matches titles only, so callers do not count on
+  // comment matches and have nothing to report when they are missing.
+  const remote = await api.searchIssues({ ...apiParams, allow_partial: true });
   return {
     issues: remote.issues.map((issue) => {
       const lite: SearchIssueLite = {

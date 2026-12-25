@@ -59,7 +59,7 @@ export interface TwoFactorPasskey {
 }
 
 export interface TwoFactorStatus {
-  /** False when the server has the feature off; nothing is shown then. */
+  /** False when the server can offer no method; nothing is shown then. */
   available: boolean;
   enabled: boolean;
   enabled_at: string | null;

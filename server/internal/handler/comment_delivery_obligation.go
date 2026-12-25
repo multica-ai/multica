@@ -31,6 +31,15 @@ func (h *Handler) releaseCommentDeliveryObligation(ctx context.Context, obligati
 	}
 }
 
+// commentDeliveryCoverage judges a claimed obligation by the revision it was
+// claimed at, not by one admitted since.
+func (h *Handler) commentDeliveryCoverage(ctx context.Context, claimed db.CommentDeliveryObligation) (db.CommentDeliveryObligationCoverageRow, error) {
+	return h.Queries.CommentDeliveryObligationCoverage(ctx, db.CommentDeliveryObligationCoverageParams{
+		WorkspaceID: claimed.WorkspaceID, IssueID: claimed.IssueID, CommentID: claimed.CommentID, AgentID: claimed.AgentID,
+		CommentRevision: claimed.CommentRevision, InputUpdatedAt: claimed.InputUpdatedAt,
+	})
+}
+
 // DrainCommentDeliveryObligations retries accepted input independently of the
 // task that originally blocked it. Planned input remains pending until a receipt
 // or an explicit cancellation settles it.
@@ -105,9 +114,7 @@ func (h *Handler) drainCommentDeliveryObligation(ctx context.Context, obligation
 	if agent.ArchivedAt.Valid {
 		return settle()
 	}
-	coverage, err := h.Queries.CommentDeliveryObligationCoverage(ctx, db.CommentDeliveryObligationCoverageParams{
-		WorkspaceID: obligation.WorkspaceID, CommentID: obligation.CommentID, AgentID: obligation.AgentID,
-	})
+	coverage, err := h.commentDeliveryCoverage(ctx, obligation)
 	if err != nil {
 		return err
 	}

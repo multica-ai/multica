@@ -20,7 +20,7 @@ import { useAppForeground } from "../../common/use-app-foreground";
  * The deduplicated badge can be zero while older notifications are unread, so
  * the badge never decides. An opening is skipped only when the cached inbox
  * list shows nothing unread on the issue. An arrival or a reconnect is always
- * written: it gets here before that list is marked stale.
+ * written: that list may not reflect it yet.
  * Each is written at most once: a failed write is not retried here, and the
  * next one of those tries again.
  */

@@ -48,7 +48,10 @@
     "empty": "No issues match your filters",
     "count_other": "{{count}} issues",
     "search_placeholder": "Search issues and projects",
-    "search_no_results": "No results for \"{{query}}\""
+    "search_no_results": "No results for \"{{query}}\"",
+    "search_comments_incomplete": "Comments weren't fully searched, so some issues may be missing.",
+    "search_no_title_matches": "No matches in titles or descriptions. Comments weren't fully searched.",
+    "search_failed": "The search didn't finish."
   },
   "detail": {
     "properties": "Properties",

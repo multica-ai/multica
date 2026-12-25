@@ -305,8 +305,8 @@ type settlement struct {
 }
 
 // settleReports delivers the report of every request on the issue that has
-// finished and drops the reports of aborted ones. handled is the run whose end is
-// being handled, or invalid.
+// finished and drops the reports of aborted ones, or all of them when the issue
+// is gone. handled is the run whose end is being handled, or invalid.
 //
 // A report leaves the pending list in the transaction that stores its
 // notifications. If any of that fails, nothing is stored, nobody is told, and
@@ -325,7 +325,7 @@ func settleReports(
 	if err := service.WithIssueNotifyLock(ctx, pool, queries, issueID, func(q *db.Queries) error {
 		issue, err := q.LockIssueForReports(ctx, issueID)
 		if errors.Is(err, pgx.ErrNoRows) {
-			return nil
+			return q.DeletePendingReportsOfIssue(ctx, issueID)
 		}
 		if err != nil {
 			return err

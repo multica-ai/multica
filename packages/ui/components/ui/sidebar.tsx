@@ -89,28 +89,25 @@ function useStoredWidth(
   defaultWidth: number,
   clamp: (width: number) => number
 ) {
-  const [width, setWidth] = React.useState(defaultWidth)
-  const [stored, setStored] = React.useState(false)
-  React.useEffect(() => {
-    const raw = localStorage.getItem(storageKey)
-    if (raw) {
-      const storedWidth = Number(raw)
-      if (Number.isFinite(storedWidth)) {
-        setWidth(clamp(storedWidth))
-        setStored(true)
-      }
+  // The dashboard mounts after auth. Read once here so restoring a width
+  // cannot trigger the same transition as dragging the divider.
+  const [width, setWidth] = React.useState(() => {
+    try {
+      const raw = localStorage.getItem(storageKey)
+      return raw && Number.isFinite(Number(raw)) ? clamp(Number(raw)) : null
+    } catch {
+      return null
     }
-  }, [storageKey, clamp])
+  })
   const commit = React.useCallback(
     (w: number) => {
       const clamped = clamp(w)
       setWidth(clamped)
-      setStored(true)
       localStorage.setItem(storageKey, String(clamped))
     },
     [storageKey, clamp]
   )
-  return [width, commit, stored] as const
+  return [width ?? defaultWidth, commit, width !== null] as const
 }
 
 type SidebarContextProps = {
@@ -237,7 +234,18 @@ function SidebarProvider({
   // asked for out of the `md`–`lg` band and into their next session on a wider
   // display. Persisting this needs a source that distinguishes a user toggle
   // from an automated one — not a cookie on this callback.
-  const [_open, _setOpen] = React.useState(defaultOpen)
+  const autoCollapseQuery =
+    compactBreakpoint && compactBreakpoint > 768 && compactBreakpoint < 1024
+      ? `(min-width: ${compactBreakpoint}px) and (max-width: 1023px)`
+      : SIDEBAR_AUTO_COLLAPSE_QUERY
+  // Park the original preference before the first paint as well as on
+  // later crossings. Controlled callers still own their initial state.
+  const [startCollapsed] = React.useState(() =>
+    openProp === undefined && typeof window !== "undefined" &&
+    window.matchMedia?.(autoCollapseQuery).matches
+  )
+  const parkedOpenRef = React.useRef<boolean | null>(startCollapsed ? defaultOpen : null)
+  const [_open, _setOpen] = React.useState(startCollapsed ? false : defaultOpen)
   const open = openProp ?? _open
   const setOpen = React.useCallback(
     (value: boolean | ((value: boolean) => boolean)) => {
@@ -264,11 +272,6 @@ function SidebarProvider({
   React.useEffect(() => {
     latest.current = { open, setOpen }
   })
-  const parkedOpenRef = React.useRef<boolean | null>(null)
-  const autoCollapseQuery =
-    compactBreakpoint && compactBreakpoint > 768 && compactBreakpoint < 1024
-      ? `(min-width: ${compactBreakpoint}px) and (max-width: 1023px)`
-      : SIDEBAR_AUTO_COLLAPSE_QUERY
   React.useEffect(() => {
     const mql = window.matchMedia(autoCollapseQuery)
     const apply = (matches: boolean) => {

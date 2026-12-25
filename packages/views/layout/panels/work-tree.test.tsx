@@ -362,7 +362,7 @@ describe("ProjectsSection", () => {
       "New issue in this project",
       "Rename",
       "Open in new tab",
-      "Pin to sidebar",
+      "Pin",
       "Copy link",
       "Copy link with title",
       "Archive",

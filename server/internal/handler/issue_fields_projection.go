@@ -64,6 +64,7 @@ var issueListUnsupportedFields = map[string]bool{
 	"source_context":       true,
 	"autopilot_origin":     true,
 	"pinned_comments":      true,
+	"sub_issue_layout":     true,
 	"run_outcome":          true,
 }
 

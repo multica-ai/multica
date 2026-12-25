@@ -367,11 +367,19 @@ func checkActiveChatSessionForSupplement(
 			return false, db.Project{}, false
 		}
 	}
-	loadedProj, pErr := q.GetProjectByChatSessionID(ctx, db.GetProjectByChatSessionIDParams{
-		WorkspaceID:   session.WorkspaceID,
-		ChatSessionID: session.ID,
+	loadedProj, pErr := q.GetProjectInWorkspace(ctx, db.GetProjectInWorkspaceParams{
+		ID:          session.ProjectID,
+		WorkspaceID: session.WorkspaceID,
 	})
-	if pErr != nil || loadedProj.ArchivedAt.Valid || !loadedProj.LeadAgentID.Valid || loadedProj.LeadAgentID != session.AgentID {
+	if pErr != nil {
+		return false, db.Project{}, false
+	}
+	chat, pErr := ProjectChatForSession(ctx, q, loadedProj, session.ID)
+	if pErr != nil {
+		return false, db.Project{}, false
+	}
+	loadedProj = chat.Project
+	if loadedProj.ChatSessionID != session.ID || loadedProj.ArchivedAt.Valid || !loadedProj.LeadAgentID.Valid || loadedProj.LeadAgentID != session.AgentID {
 		return false, db.Project{}, false
 	}
 	return true, loadedProj, true

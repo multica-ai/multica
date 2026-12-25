@@ -639,7 +639,7 @@ func TestPlatformSkillCoversPlatformContracts(t *testing.T) {
 				"`run_outcome` belongs to status and\nassign writes",
 				"without an agent mention",
 				"trigger_outcomes",
-				"delegated by another agent",
+				"although it replies to another agent, or the issue is assigned to another\nagent or squad",
 				"no_agent_route",
 				"Updates omit",
 				"check the corrected target in",
@@ -732,10 +732,10 @@ func TestPlatformSkillCoversPlatformContracts(t *testing.T) {
 				"Remove `<import-dir>` and nothing else",
 				"the status its map gives for finished work",
 				// Review follow-up: check ownership before creating, respect
-				// the four-question card limit, and keep leader vs member
+				// the card's question limit, and keep leader vs member
 				// access distinct.
 				"Check who will own the result",
-				"A card holds at most four questions",
+				"It holds at most ten questions",
 				"The leader's access decides who can assign the squad",
 			},
 			notWant: []string{

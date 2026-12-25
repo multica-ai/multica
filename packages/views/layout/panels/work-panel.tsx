@@ -236,6 +236,10 @@ export function WorkPanel() {
     setClickedIssue({ segment: locate.issueId, list: locate.source });
   }, [locate, currentIssueId, setExpanded, setProjectsCollapsed]);
 
+  const inboxReady = !pins.isLoading;
+  const viewsReady = inboxReady && (inboxRows.collapsed || inboxRows.list.load !== "loading");
+  const projectsReady = viewsReady && !viewActions.sidebar.orderLoading;
+
   return (
     <>
       <PanelHeader title={t(($) => $.spaces.work)} />
@@ -245,7 +249,7 @@ export function WorkPanel() {
         <PanelBody onClickCapture={rememberClickedIssue} onAuxClickCapture={rememberClickedIssue}>
           {wsId && <PinnedSection pins={pins} wsId={wsId} />}
 
-          {wsId && (
+          {wsId && inboxReady && (
             <InboxSection
               wsId={wsId}
               rows={inboxRows}
@@ -254,7 +258,7 @@ export function WorkPanel() {
           )}
           {wsId && <AutoArchivePromptDialog wsId={wsId} active={!!inboxOpenKey} />}
 
-          {wsId && (
+          {wsId && viewsReady && (
             <ViewsSection
               wsId={wsId}
               pathname={pathname}
@@ -266,7 +270,7 @@ export function WorkPanel() {
             />
           )}
 
-          {wsId && (
+          {wsId && projectsReady && (
             <ProjectsSection
               wsId={wsId}
               userId={userId}

@@ -111,6 +111,7 @@ vi.mock("@multica/views/layout", () => ({
   GlobalShortcuts: () => null,
   KeptRowsRelease: () => null,
   NavigationProgress: () => null,
+  PreferenceSaveFailureToast: () => null,
   ShellRouteDataPrefetch: ({ children }: { children: ReactNode }) => <>{children}</>,
   SpacePanel: () => <div data-testid="space-panel" />,
   V1DocsTreeColumn: () => null,
@@ -146,6 +147,7 @@ vi.mock("@multica/views/chat/floating-chat", () => ({
 vi.mock("@multica/views/star-prompt", () => ({ StarPrompt: () => null }));
 vi.mock("@multica/views/billing", () => ({ WorkspaceTrialNotices: () => null }));
 vi.mock("@multica/views/whats-new", () => ({ WhatsNewDeck: () => null }));
+vi.mock("@multica/views/layout-tour", () => ({ LayoutTour: () => null }));
 vi.mock("./tab-bar", () => ({
   TabBar: ({ v1 }: { v1?: boolean }) => (
     <div data-testid="tab-bar" data-v1={v1 ? "true" : "false"} />
@@ -312,7 +314,7 @@ describe("DesktopShell Multica 1.0 frameless layout (1A)", () => {
     act(() => {
       state.menuHandler!("toggle-chat");
     });
-    expect(state.navPush).toHaveBeenCalledWith("/acme/chat?session=s-existing");
+    expect(state.navPush).toHaveBeenCalledWith("/acme/chat");
     expect(state.chat.toggle).not.toHaveBeenCalled();
 
     state.navPush.mockClear();
