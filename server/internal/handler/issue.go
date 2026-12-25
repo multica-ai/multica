@@ -308,6 +308,21 @@ func (h *Handler) runWithIssueStatusGuard(ctx context.Context, workspaceID pgtyp
 	return tx.Commit(ctx)
 }
 
+// syncQueuedIssueTaskPriority moves the issue's waiting runs to its new
+// priority, so raising an issue also moves its queued runs up the claim order
+// (GH #11621). It runs after the issue write commits and is best effort: the
+// edit itself has already succeeded.
+func (h *Handler) syncQueuedIssueTaskPriority(ctx context.Context, issue db.Issue) {
+	n, err := h.Queries.SyncQueuedIssueTaskPriority(ctx, issue.ID)
+	if err != nil {
+		slog.Warn("sync queued run priority failed", "issue_id", uuidToString(issue.ID), "error", err)
+		return
+	}
+	if n > 0 {
+		slog.Info("queued runs follow issue priority", "issue_id", uuidToString(issue.ID), "priority", issue.Priority, "runs", n)
+	}
+}
+
 // updateIssueWithStatusGuard writes params under the status-archive guard,
 // leaving fields rawFields does not name as the locked row has them. It returns
 // the written issue and the row it replaced.
@@ -4771,6 +4786,9 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 		(prevIssue.AssigneeType.String != issue.AssigneeType.String || uuidToString(prevIssue.AssigneeID) != uuidToString(issue.AssigneeID))
 	statusChanged := (req.Status != nil || params.Status.Valid) && prevIssue.Status != issue.Status
 	priorityChanged := req.Priority != nil && prevIssue.Priority != issue.Priority
+	if priorityChanged {
+		h.syncQueuedIssueTaskPriority(r.Context(), issue)
+	}
 	// project_changed gates the client's per-project issue-list refetch the way
 	// status/assignee flags gate theirs. Without it the client must diff
 	// project_id against its own cache, which breaks once an optimistic local
@@ -5800,6 +5818,9 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 				(prevIssue.AssigneeType.String != issue.AssigneeType.String || uuidToString(prevIssue.AssigneeID) != uuidToString(issue.AssigneeID))
 			statusChanged := (req.Updates.Status != nil || params.Status.Valid) && prevIssue.Status != issue.Status
 			priorityChanged := req.Updates.Priority != nil && prevIssue.Priority != issue.Priority
+			if priorityChanged {
+				h.syncQueuedIssueTaskPriority(r.Context(), issue)
+			}
 			_, batchProjectFieldTouched := rawUpdates["project_id"]
 			projectChanged := batchProjectFieldTouched && uuidToString(prevIssue.ProjectID) != uuidToString(issue.ProjectID)
 			descriptionChanged := req.Updates.Description != nil && textToPtr(prevIssue.Description) != resp.Description
