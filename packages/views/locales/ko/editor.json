@@ -45,6 +45,7 @@
     "copy_image_failed": "이미지를 복사하지 못했습니다",
     "canvas_label": "이미지 캔버스. 드래그하여 이동, 스크롤하여 확대/축소, 두 번 클릭하여 실제 크기로 전환할 수 있습니다.",
     "unavailable": "이 이미지를 더 이상 사용할 수 없어 건너뛰었습니다.",
+    "load_failed": "이미지를 불러오지 못했습니다",
     "resize_left": "왼쪽 가장자리에서 이미지 크기 조정",
     "resize_right": "오른쪽 가장자리에서 이미지 크기 조정",
     "caption_placeholder": "캡션 추가...",

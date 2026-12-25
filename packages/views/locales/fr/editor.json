@@ -45,6 +45,7 @@
     "copy_image_failed": "Impossible de copier l'image",
     "canvas_label": "Zone d'image. Faites glisser pour déplacer, faites défiler pour zoomer, double-cliquez pour basculer en taille réelle.",
     "unavailable": "Cette image n'est plus disponible et a été ignorée.",
+    "load_failed": "Impossible de charger l'image",
     "resize_left": "Redimensionner l’image depuis le bord gauche",
     "resize_right": "Redimensionner l’image depuis le bord droit",
     "caption_placeholder": "Ajouter une légende...",
