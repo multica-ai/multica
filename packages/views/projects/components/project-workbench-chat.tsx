@@ -47,6 +47,7 @@ interface ProjectWorkbenchChatProps {
   projectIssueStatusKey?: string;
   swappingLead?: boolean;
   menu?: ReactNode;
+  navigation?: ReactNode;
   visible?: boolean;
   rightPanelOpen?: boolean;
   toggleRef?: Ref<HTMLButtonElement>;
@@ -158,6 +159,7 @@ export function ProjectWorkbenchChat({
   projectIssueStatusKey,
   swappingLead = false,
   menu,
+  navigation,
   visible = true,
   rightPanelOpen = true,
   toggleRef,
@@ -304,6 +306,7 @@ export function ProjectWorkbenchChat({
         ref={headerRef}
         className={cn(
           "flex h-12 shrink-0 items-center justify-between gap-1.5 border-b border-border px-2.5 @min-[425px]:px-3 @min-[568px]:gap-2 @min-[568px]:px-4",
+          navigation && "relative @max-[550px]:h-22 @max-[550px]:pb-10",
           titleBar.className,
         )}
         style={titleBar.style}
@@ -311,6 +314,7 @@ export function ProjectWorkbenchChat({
         <div className="flex min-w-0 items-center gap-1.5 @min-[568px]:gap-2">
           <CollapsedNavTrigger />
           <ProjectTitleButton project={project} compact />
+          {navigation}
           {!choosing && (
             <ProjectWakeupControl
               key={sessionId}

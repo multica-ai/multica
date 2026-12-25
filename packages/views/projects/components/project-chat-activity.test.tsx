@@ -1,14 +1,16 @@
-import { screen } from "@testing-library/react";
+import { useState } from "react";
+import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { api, type ProjectChatActivity } from "@multica/core/api";
 import { renderWithI18n } from "../../test/i18n";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { ProjectActivityProvider, ProjectReplyMark } from "./project-chat-activity";
+import { ProjectActivityProvider, ProjectReplyMark, useReadProjectReply } from "./project-chat-activity";
 
 vi.mock("@multica/core/api", async (load) => ({
   ...(await load<typeof import("@multica/core/api")>()),
-  api: { projectChatActivity: vi.fn() },
+  api: { projectChatActivity: vi.fn(), readProjectReply: vi.fn() },
 }));
+vi.mock("../../common/use-app-foreground", () => ({ useAppForeground: () => true }));
 vi.mock("@multica/core/auth", () => ({
   useAuthStore: (select: (s: unknown) => unknown) => select({ user: { id: "me" } }),
 }));
@@ -45,4 +47,43 @@ it.each([
   expect(mark).toHaveAttribute("data-project-reply", state);
   expect(screen.getAllByRole("img")).toHaveLength(1);
   expect(mark.querySelector("svg")).toBeNull();
+});
+
+it("only reads the matching reply after returning to chat and seeing the message", async () => {
+  const observe = vi.fn();
+  let intersect!: (height: number) => void;
+  vi.stubGlobal("IntersectionObserver", class {
+    observe = observe;
+    disconnect = vi.fn();
+    constructor(callback: IntersectionObserverCallback) {
+      intersect = (height) => callback(
+        [{ isIntersecting: height > 0, intersectionRect: { height } } as IntersectionObserverEntry],
+        this as unknown as IntersectionObserver,
+      );
+    }
+  });
+  vi.mocked(api.readProjectReply).mockResolvedValue(undefined);
+  function Pane() {
+    const [visible, setVisible] = useState(false);
+    const ref = useReadProjectReply("ws", "s-reply", visible);
+    return (
+      <section ref={ref}>
+        <button onClick={() => setVisible(true)}><ProjectReplyMark projectId="reply" /></button>
+        <div data-chat-message="m-reply">Reply</div>
+      </section>
+    );
+  }
+  try {
+    show(<Pane />);
+    await screen.findByRole("img", { name: "New reply from lead" });
+    expect(observe).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button"));
+    await waitFor(() => expect(observe).toHaveBeenCalledWith(screen.getByText("Reply")));
+    intersect(0);
+    expect(api.readProjectReply).not.toHaveBeenCalled();
+    intersect(12);
+    expect(api.readProjectReply).toHaveBeenCalledWith("ws", "s-reply", "m-reply");
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

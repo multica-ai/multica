@@ -431,10 +431,14 @@
     "agent_offline": "Offline",
     "chat_private_note": "Only you can see this conversation. Issues and the Overview are shared with the project.",
     "more_properties": "More properties",
-    "expand_project": "Expand",
-    "expand_project_tooltip": "Expand issues to full view",
-    "restore_split": "Restore split",
-    "restore_split_tooltip": "Return to split view with Lead Agent chat",
+    "conversation": "Chat",
+    "layouts": {
+      "board": "Issue board",
+      "list": "Issue list",
+      "table": "Issue table",
+      "swimlane": "Swimlanes",
+      "gantt": "Gantt"
+    },
     "running_agents_pill_one": "{{count}} issue running",
     "running_agents_pill_other": "{{count}} issues running",
     "running_agents_title": "Running in this project",
