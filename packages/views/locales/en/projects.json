@@ -128,7 +128,9 @@
   },
   "lead": {
     "agent": "Lead Agent",
+    "label": "Project lead",
     "no_lead": "No lead",
+    "no_project_lead": "No project lead",
     "assign_placeholder": "Assign lead...",
     "members_group": "Members",
     "agents_group": "Agents",

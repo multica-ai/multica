@@ -126,8 +126,10 @@
     "none": "無優先順序"
   },
   "lead": {
-    "agent": "負責代理程式",
+    "agent": "Lead Agent",
+    "label": "負責人",
     "no_lead": "無負責人",
+    "no_project_lead": "無負責人",
     "assign_placeholder": "指派負責人...",
     "members_group": "成員",
     "agents_group": "AI 代理",

@@ -11,8 +11,10 @@ interface ProjectDraft {
   description: string;
   status: ProjectStatus;
   priority: ProjectPriority;
-  leadType?: "member" | "agent";
-  leadId?: string;
+  /** Absent while nobody chose; null once "no lead" was picked, which a
+   *  default must not override. */
+  leadType?: "member" | "agent" | null;
+  leadId?: string | null;
   leadAgentId?: string | null;
   icon?: string;
   // Calendar days ("YYYY-MM-DD"); empty/undefined means unset.

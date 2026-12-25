@@ -40,7 +40,13 @@ export interface ProjectFoldersExtension {
   /** Items in a project's row menu. */
   ProjectMenuItems: ComponentType<{ project: Project }>;
   /** The new-project dialog's folder choice; the dialog files the project after creating it. */
-  CreateProjectField: ComponentType<{ value: string | null; onChange: (folderId: string | null) => void }>;
+  CreateProjectField: ComponentType<{
+    value: string | null;
+    onChange: (folderId: string | null) => void;
+    /** Controlled open state, for a ⋯ menu that reveals and opens the field. */
+    open?: boolean;
+    onOpenChange?: (open: boolean) => void;
+  }>;
   /** Mounted once per workspace layout, for the extension's dialogs and realtime sync. */
   Host: ComponentType;
 }
