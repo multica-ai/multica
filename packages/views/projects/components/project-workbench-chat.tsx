@@ -5,7 +5,7 @@ import { useIsPresent } from "motion/react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Minimize2, MoreHorizontal, Sparkles } from "@multica/ui/icons";
 import { SidebarToggleIcon } from "@multica/ui/components/ui/sidebar";
-import { Button } from "@multica/ui/components/ui/button";
+import { IconButton } from "@multica/ui/components/common/icon-button";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -14,7 +14,6 @@ import {
   DropdownMenuTrigger,
 } from "@multica/ui/components/ui/dropdown-menu";
 import { Spinner } from "@multica/ui/components/ui/spinner";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@multica/ui/components/ui/tooltip";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { agentListOptions } from "@multica/core/workspace/queries";
 import { chatKeys } from "@multica/core/chat/queries";
@@ -28,6 +27,7 @@ import { useChatContextItems } from "../../chat/components/use-chat-context-item
 import { useChatConversation } from "../../chat/components/use-chat-conversation";
 import { useSuppressChatFab } from "../../chat/floating-chat-visibility";
 import { ActorAvatar } from "../../common/actor-avatar";
+import { ActionShortcutKeycaps } from "../../common/shortcut-keycaps";
 import { useT } from "../../i18n";
 import { CollapsedNavTrigger, usePageHeaderTitleBar } from "../../layout/page-header";
 import { useReadProjectReply } from "./project-chat-activity";
@@ -370,28 +370,20 @@ export function ProjectWorkbenchChat({
             </DropdownMenu>
           )}
           {onToggleRightPanel && (
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    ref={toggleRef}
-                    data-testid="project-workbench-toggle-right-btn"
-                    aria-label={t(($) => $.detail.sidebar_tooltip)}
-                    aria-pressed={rightPanelOpen}
-                    data-sidebar-open={rightPanelOpen ? "true" : "false"}
-                    className={rightPanelOpen ? "text-foreground" : "text-muted-foreground"}
-                    onClick={onToggleRightPanel}
-                  >
-                    <SidebarToggleIcon side="right" open={rightPanelOpen} />
-                  </Button>
-                }
-              />
-              <TooltipContent side="bottom">
-                {t(($) => $.detail.sidebar_tooltip)}
-              </TooltipContent>
-            </Tooltip>
+            <IconButton
+              ref={toggleRef}
+              label={t(($) => $.detail.sidebar_tooltip)}
+              shortcut={<ActionShortcutKeycaps action="toggleRightSidebar" />}
+              tooltipSide="bottom"
+              variant="ghost"
+              data-testid="project-workbench-toggle-right-btn"
+              aria-pressed={rightPanelOpen}
+              data-sidebar-open={rightPanelOpen ? "true" : "false"}
+              className={rightPanelOpen ? "text-foreground" : "text-muted-foreground"}
+              onClick={onToggleRightPanel}
+            >
+              <SidebarToggleIcon side="right" open={rightPanelOpen} />
+            </IconButton>
           )}
         </div>
       </header>
