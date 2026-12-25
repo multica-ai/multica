@@ -32,6 +32,7 @@ import type {
   ChatPendingTask,
   ChatQueuedTask,
   ChatSession,
+  SearchChatResult,
   ChatWakeup,
   PrioritizeQueuedChatTaskResponse,
   ReorderQueuedChatTasksResponse,
@@ -3073,7 +3074,7 @@ const ChatChannelSourceSchema = z.object({
   route_revision: z.number().default(0),
 }).loose();
 
-export const ChatSessionSchema: z.ZodType<ChatSession> = z.object({
+const ChatSessionObjectSchema = z.object({
   id: z.string(),
   workspace_id: z.string().default(""),
   agent_id: z.string().default(""),
@@ -3092,6 +3093,7 @@ export const ChatSessionSchema: z.ZodType<ChatSession> = z.object({
   updated_at: z.string().default(""),
 }).loose();
 
+export const ChatSessionSchema: z.ZodType<ChatSession> = ChatSessionObjectSchema;
 export const EMPTY_CHAT_SESSION: ChatSession = {
   id: "",
   workspace_id: "",
@@ -3108,6 +3110,15 @@ export const ChatSessionListSchema = z
   .transform((sessions) => sessions.filter((session) => session.id !== ""))
   .default([]);
 export const EMPTY_CHAT_SESSION_LIST: ChatSession[] = [];
+
+const SearchChatResultSchema: z.ZodType<SearchChatResult> = ChatSessionObjectSchema.extend({
+  matched_snippet: z.string().catch(""),
+});
+export const SearchChatsResponseSchema = z.object({
+  chats: z.array(SearchChatResultSchema.catch({ ...EMPTY_CHAT_SESSION, matched_snippet: "" }))
+    .transform((hits) => hits.filter((hit) => hit.id !== ""))
+    .default([]),
+});
 
 // Deferred-cancellation draft restores
 // (`GET /api/chat/sessions/{id}/draft-restores`, #5219) feed the composer

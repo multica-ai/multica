@@ -14,7 +14,7 @@ import { selectRecentIssues, useRecentIssuesStore } from "@multica/core/issues/s
 import { WORKSPACE_PAGES, type WorkspacePageKey } from "@multica/core/paths";
 import { useIsGuest } from "@multica/core/permissions";
 import { isIssueDirectHit, partitionAggregatedSearchResults } from "@multica/core/search/cancelled-rank";
-import type { SearchDocResult, SearchIssueResult, SearchProjectResult } from "@multica/core/types";
+import type { SearchChatResult, SearchDocResult, SearchIssueResult, SearchProjectResult } from "@multica/core/types";
 import { useComposioAvailable } from "../common/use-composio-available";
 import { useT } from "../i18n";
 import { useAgentCommandGroup, useAutopilotCommandGroup, useChatCommandGroup, useInboxCommandGroup, useProjectCommandGroup } from "./commands/context-commands";
@@ -25,11 +25,12 @@ import { parseScope, scoreRow, scoreText, type SearchScope } from "./matching";
 import { boostRecentlyVisitedIssues, withRecentVisitBonus } from "./recent-boost";
 import type { IssueTarget, PaletteCommand, PaletteCommandGroup } from "./types";
 import type { AgentEntry } from "./use-actor-directory";
-import { useObjectSearch, type ObjectHits, type PaletteDoc, type Scored } from "./use-object-search";
+import { useObjectSearch, type ObjectHits, type PaletteChat, type PaletteDoc, type Scored } from "./use-object-search";
 import { useRecentItems, type RecentItem } from "./use-recent-items";
 import { useServerSearch, type SearchResults } from "./use-server-search";
 import { useSettingsSearch, type PaletteSettingHit } from "./use-settings-search";
 import { useDocSearch } from "./use-doc-search";
+import { useChatSearch } from "./use-chat-search";
 
 // The palette's Pages group is generated from WORKSPACE_PAGES, the same
 // registry the sidebar nav and the desktop tab bar read. It used to be a
@@ -157,6 +158,28 @@ export function mergeDocHits(
   return merged;
 }
 
+/** Keep instant title hits first. Only a current body hit may supply their excerpt. */
+export function mergeChatHits(
+  local: Scored<PaletteChat>[],
+  server: SearchChatResult[],
+  stale: boolean,
+): Scored<PaletteChat>[] {
+  const remaining = new Map(server.map((session) => [session.id, session]));
+  const merged = local.map((hit) => {
+    const id = hit.item.session.id;
+    const snippet = remaining.get(id)?.matched_snippet;
+    remaining.delete(id);
+    return snippet && !stale ? { ...hit, item: { ...hit.item, snippet } } : hit;
+  });
+  for (const session of remaining.values()) {
+    merged.push({
+      item: { session, snippet: session.matched_snippet, stale },
+      score: SERVER_ONLY_SCORE,
+    });
+  }
+  return merged;
+}
+
 export function projectScore(project: SearchProjectResult, q: string): number {
   return Math.max(scoreText(project.title, q), SERVER_ONLY_SCORE);
 }
@@ -217,9 +240,10 @@ export function useRootModel(
   const wsId = useWorkspaceId();
   const searching = active && scope !== "commands" && scope !== "people" ? text : "";
   const server = useServerSearch(searching, { projects: scope === "all" });
-  // A guest (MUL-9420) has no docs; the server refuses doc search.
   const guest = useIsGuest(wsId);
-  const docSearch = useDocSearch(searching, scope === "all" && !guest);
+  const searchContent = scope === "all" && !guest;
+  const docSearch = useDocSearch(searching, searchContent);
+  const chatSearch = useChatSearch(searching, searchContent);
   const objects = useObjectSearch(scope === "issues" || scope === "commands" ? "" : q, active);
   const settings = useSettingsSearch(scope === "all" ? q : "", active);
   const recent = useRecentItems(active && !rawQuery.trim());
@@ -354,7 +378,9 @@ export function useRootModel(
       members: people ? objects.members : [],
       views: scope === "all" ? objects.views : [],
       autopilots: scope === "all" ? objects.autopilots : [],
-      chats: scope === "all" ? objects.chats : [],
+      chats: searchContent
+        ? mergeChatHits(objects.chats, chatSearch.chats, chatSearch.query !== searching.trim())
+        : [],
       skills: scope === "all" ? objects.skills : [],
       docs: mergedDocs,
       workspaces: scope === "all" ? objects.workspaces : [],
@@ -441,6 +467,7 @@ export function useRootModel(
     batchGroup,
     batchTarget,
     chatGroup,
+    chatSearch,
     contexts,
     docSearch,
     frecency,
@@ -456,6 +483,7 @@ export function useRootModel(
     recentIssues,
     recentVisits,
     scope,
+    searchContent,
     searching,
     server,
     settings,
