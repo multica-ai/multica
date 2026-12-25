@@ -166,7 +166,8 @@ type Config struct {
 	GCMaxBytes                     int64                 // soft disk quota ceiling for WorkspacesRoot triggering tiered LRU eviction (default: 50 GiB; 0 disables)
 	GCGoCacheMaxBytes              int64                 // size cap of the daemon-owned Go build cache that tasks get as GOCACHE; least recently used entries are evicted past it (default: 20 GiB; 0 leaves tasks on the user's own GOCACHE and the daemon touches no Go cache). A GOCACHE the user set, in the environment or with `go env -w`, is always left in charge
 	GCDiskLowWatermark             int64                 // free space on the volume holding WorkspacesRoot below which a GC cycle runs immediately, build cache first and then the workspace quota tightened by the shortfall (default: 30 GiB, capped at 15% of the volume but never below GCDiskCriticalWatermark; 0 disables)
-	GCDiskCriticalWatermark        int64                 // free space below which the daemon stops claiming new tasks until space is back, so a full disk does not fail the tasks already running (default: 5 GiB; 0 disables)
+	GCDiskCriticalWatermark        int64                 // free space below which the daemon stops claiming new tasks until space is back, so a full disk does not fail the tasks already running (default: 5 GiB, capped at 10% of the volume unless GCDiskCriticalWatermarkSet; 0 disables)
+	GCDiskCriticalWatermarkSet     bool                  // GCDiskCriticalWatermark was set by the user, so it applies as is whatever the volume's size
 	GCRepoTTL                      time.Duration         // evict a cached bare repo under .repos once no task has created a worktree from it for this long, it has no worktrees left, and it is no longer attached to any watched workspace (default: 30d, set 0 to disable)
 	GCRepoMaintenanceEnabled       bool                  // run reflog expiry and git gc after stale agent refs are removed (default: true; disable independently as an operational kill switch)
 	GCRepoMaintenancePruneAge      time.Duration         // reflog expiry and `git gc --prune` horizon for bare repo maintenance (default: 7d)
@@ -758,6 +759,7 @@ func LoadConfig(overrides Overrides) (Config, error) {
 		GCGoCacheMaxBytes:               gcGoCacheMaxBytes,
 		GCDiskLowWatermark:              gcDiskLowWatermark,
 		GCDiskCriticalWatermark:         gcDiskCriticalWatermark,
+		GCDiskCriticalWatermarkSet:      strings.TrimSpace(os.Getenv("MULTICA_GC_DISK_CRITICAL_WATERMARK")) != "",
 		GCRepoTTL:                       gcRepoTTL,
 		GCRepoMaintenanceEnabled:        gcRepoMaintenanceEnabled,
 		GCRepoMaintenancePruneAge:       gcRepoMaintenancePruneAge,
