@@ -93,6 +93,20 @@ func (q *Queries) ArchiveProject(ctx context.Context, arg ArchiveProjectParams) 
 	return i, err
 }
 
+const chatSessionHasProjectOpening = `-- name: ChatSessionHasProjectOpening :one
+SELECT EXISTS (
+    SELECT 1 FROM chat_message
+    WHERE chat_session_id = $1 AND message_kind = 'project_opening'
+)
+`
+
+func (q *Queries) ChatSessionHasProjectOpening(ctx context.Context, chatSessionID pgtype.UUID) (bool, error) {
+	row := q.db.QueryRow(ctx, chatSessionHasProjectOpening, chatSessionID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const createProject = `-- name: CreateProject :one
 INSERT INTO project (
     workspace_id, title, description, icon, status,
@@ -230,6 +244,75 @@ type DetachProjectReferencesParams struct {
 func (q *Queries) DetachProjectReferences(ctx context.Context, arg DetachProjectReferencesParams) error {
 	_, err := q.db.Exec(ctx, detachProjectReferences, arg.ProjectID, arg.WorkspaceID)
 	return err
+}
+
+const getGuidedProject = `-- name: GetGuidedProject :one
+SELECT p.id, p.workspace_id, p.title, p.description, p.icon, p.status, p.lead_type, p.lead_id, p.created_at, p.updated_at, p.priority, p.start_date, p.due_date, p.workflow_id, p.creator_type, p.creator_id, p.visibility, p.archived_at, p.archived_by_type, p.archived_by_id, p.folder_id, p.lead_agent_id, p.chat_session_id, p.description_revision, p.overview_updated_at, p.resources_updated_at, p.checkin_enabled, p.checkin_interval_seconds, p.checkin_paused_reason, p.checkin_last_checked_at, p.checkin_last_outcome, p.checkin_last_note, p.checkin_last_task_id, p.checkin_last_silent_task_id, p.checkin_next_at, p.checkin_last_activity_at, p.checkin_last_overview_hash, p.checkin_last_resources_hash, p.checkin_quiet_hours, p.checkin_instructions, p.checkin_daily_time, p.channel_checkin_user_id FROM chat_session cs
+JOIN project p ON p.id = cs.project_id AND p.workspace_id = cs.workspace_id
+WHERE cs.workspace_id = $1 AND cs.creator_id = $2 AND cs.is_project_main
+  AND EXISTS (
+    SELECT 1 FROM chat_message m
+    WHERE m.chat_session_id = cs.id AND m.message_kind = 'project_opening'
+  )
+ORDER BY cs.created_at
+LIMIT 1
+`
+
+type GetGuidedProjectParams struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	CreatorID   pgtype.UUID `json:"creator_id"`
+}
+
+// The project onboarding created for this person in this workspace (MUL-11767):
+// the one whose own chat starts with the product-written opening.
+func (q *Queries) GetGuidedProject(ctx context.Context, arg GetGuidedProjectParams) (Project, error) {
+	row := q.db.QueryRow(ctx, getGuidedProject, arg.WorkspaceID, arg.CreatorID)
+	var i Project
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.Title,
+		&i.Description,
+		&i.Icon,
+		&i.Status,
+		&i.LeadType,
+		&i.LeadID,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Priority,
+		&i.StartDate,
+		&i.DueDate,
+		&i.WorkflowID,
+		&i.CreatorType,
+		&i.CreatorID,
+		&i.Visibility,
+		&i.ArchivedAt,
+		&i.ArchivedByType,
+		&i.ArchivedByID,
+		&i.FolderID,
+		&i.LeadAgentID,
+		&i.ChatSessionID,
+		&i.DescriptionRevision,
+		&i.OverviewUpdatedAt,
+		&i.ResourcesUpdatedAt,
+		&i.CheckinEnabled,
+		&i.CheckinIntervalSeconds,
+		&i.CheckinPausedReason,
+		&i.CheckinLastCheckedAt,
+		&i.CheckinLastOutcome,
+		&i.CheckinLastNote,
+		&i.CheckinLastTaskID,
+		&i.CheckinLastSilentTaskID,
+		&i.CheckinNextAt,
+		&i.CheckinLastActivityAt,
+		&i.CheckinLastOverviewHash,
+		&i.CheckinLastResourcesHash,
+		&i.CheckinQuietHours,
+		&i.CheckinInstructions,
+		&i.CheckinDailyTime,
+		&i.ChannelCheckinUserID,
+	)
+	return i, err
 }
 
 const getLastProjectCheckinBrief = `-- name: GetLastProjectCheckinBrief :one
@@ -477,6 +560,41 @@ LIMIT $1
 
 func (q *Queries) ListDueProjectCheckinIDs(ctx context.Context, limit int32) ([]pgtype.UUID, error) {
 	rows, err := q.db.Query(ctx, listDueProjectCheckinIDs, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []pgtype.UUID{}
+	for rows.Next() {
+		var id pgtype.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listGuidedProjectsByLeadAgent = `-- name: ListGuidedProjectsByLeadAgent :many
+SELECT DISTINCT p.id FROM chat_session cs
+JOIN project p ON p.id = cs.project_id AND p.workspace_id = cs.workspace_id
+WHERE cs.workspace_id = $1 AND cs.agent_id = $2 AND cs.is_project_main
+  AND EXISTS (
+    SELECT 1 FROM chat_message m
+    WHERE m.chat_session_id = cs.id AND m.message_kind = 'project_opening'
+  )
+`
+
+type ListGuidedProjectsByLeadAgentParams struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	AgentID     pgtype.UUID `json:"agent_id"`
+}
+
+func (q *Queries) ListGuidedProjectsByLeadAgent(ctx context.Context, arg ListGuidedProjectsByLeadAgentParams) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, listGuidedProjectsByLeadAgent, arg.WorkspaceID, arg.AgentID)
 	if err != nil {
 		return nil, err
 	}

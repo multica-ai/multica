@@ -39,6 +39,8 @@ type InvitationResponse struct {
 	InviterName   string `json:"inviter_name,omitempty"`
 	InviterEmail  string `json:"inviter_email,omitempty"`
 	WorkspaceName string `json:"workspace_name,omitempty"`
+	// FeatureFlags are the inviting workspace's, for the invitee's own reads.
+	FeatureFlags map[string]bool `json:"feature_flags,omitempty"`
 }
 
 func invitationToResponse(inv db.WorkspaceInvitation) InvitationResponse {
@@ -454,6 +456,7 @@ func (h *Handler) GetMyInvitation(w http.ResponseWriter, r *http.Request) {
 		resp.InviterName = inviter.Name
 		resp.InviterEmail = inviter.Email
 	}
+	resp.FeatureFlags = h.evaluateWorkspaceFeatureFlags(r.Context(), resp.WorkspaceID, userID)
 
 	writeJSON(w, http.StatusOK, resp)
 }
@@ -498,6 +501,7 @@ func (h *Handler) ListMyInvitations(w http.ResponseWriter, r *http.Request) {
 			WorkspaceName: row.WorkspaceName,
 			InviterName:   row.InviterName,
 			InviterEmail:  row.InviterEmail,
+			FeatureFlags:  h.evaluateWorkspaceFeatureFlags(r.Context(), uuidToString(row.WorkspaceID), userID),
 		}
 	}
 

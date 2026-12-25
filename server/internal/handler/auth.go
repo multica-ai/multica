@@ -98,8 +98,11 @@ type UserResponse struct {
 	StarPromptShownCount  int32   `json:"star_prompt_shown_count"`
 	StarPromptLastShownAt *string `json:"star_prompt_last_shown_at"`
 	StarPromptStarredAt   *string `json:"star_prompt_starred_at"`
-	CreatedAt             string  `json:"created_at"`
-	UpdatedAt             string  `json:"updated_at"`
+	// FeatureFlags are the workspace-level switches as they stand for this
+	// person before they are in a workspace, so onboarding can follow them.
+	FeatureFlags map[string]bool `json:"feature_flags"`
+	CreatedAt    string          `json:"created_at"`
+	UpdatedAt    string          `json:"updated_at"`
 }
 
 // MaxProfileDescriptionLen caps the user-supplied profile_description body.
@@ -134,6 +137,7 @@ func (h *Handler) userToResponse(u db.User) UserResponse {
 		StarPromptShownCount:    u.StarPromptShownCount,
 		StarPromptLastShownAt:   timestampToPtr(u.StarPromptLastShownAt),
 		StarPromptStarredAt:     timestampToPtr(u.StarPromptStarredAt),
+		FeatureFlags:            h.evaluateWorkspaceFeatureFlags(context.Background(), "", uuidToString(u.ID)),
 		CreatedAt:               timestampToString(u.CreatedAt),
 		UpdatedAt:               timestampToString(u.UpdatedAt),
 	}

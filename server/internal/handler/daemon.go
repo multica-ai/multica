@@ -4763,6 +4763,10 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		if cs.IsProjectMain && !service.IsProjectKickoffTask(*task) {
 			if resp.PriorSessionID == "" || len(otherAgentDelivered) > 0 {
 				handoff = h.buildProjectLeadHandoffPrefix(r.Context(), cs, messageIDs)
+				// The rules came with the kickoff, which a fresh session has not seen.
+				if guided, err := h.Queries.ChatSessionHasProjectOpening(r.Context(), cs.ID); err == nil && guided && cs.ProjectID.Valid {
+					handoff = strings.TrimSpace(handoff + "\n\n" + guidedProjectRules(uuidToString(cs.ProjectID)))
+				}
 			} else if !service.IsIsolatedProjectCheckinTask(*task) {
 				handoff = h.buildProjectIsolatedCheckinPrefix(r.Context(), cs.ID, task.AgentID)
 			}

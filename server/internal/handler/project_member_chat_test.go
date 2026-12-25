@@ -128,9 +128,14 @@ func TestProjectMemberChat_EachMemberHasTheirOwnLeadChatAndCheckin(t *testing.T)
 	if *theirs.ChatSessionID == mine || strOr(theirs.LeadAgentID) != p.leadTwo || strOr(theirs.ChatSessionOwnerID) != p.other {
 		t.Fatalf("second member's chat = %+v", theirs)
 	}
-	// Joining work under way opens with no second kickoff.
-	if n := dbfx.Count(t, `SELECT count(*) FROM agent_task_queue WHERE chat_session_id=$1`, *theirs.ChatSessionID); n != 0 {
-		t.Fatalf("second member's chat opened with %d runs", n)
+	// Their own lead brings them up to speed, once and only in their chat.
+	var brief string
+	if err := testPool.QueryRow(t.Context(), `SELECT content FROM chat_message WHERE chat_session_id=$1 AND message_kind=$2`,
+		*theirs.ChatSessionID, protocol.ChatMessageKindProjectKickoff).Scan(&brief); err != nil {
+		t.Fatalf("second member's chat has no brief: %v", err)
+	}
+	if !strings.Contains(brief, "read-only") || !strings.Contains(brief, "Second member") {
+		t.Fatalf("brief = %q", brief)
 	}
 	for i := 0; i < 2; i++ {
 		if got := p.get(t, testUserID); strOr(got.ChatSessionID) != mine || strOr(got.LeadAgentID) != p.lead {
@@ -502,6 +507,7 @@ func TestProjectMemberChat_CannotLeaveItsProject(t *testing.T) {
 func TestProjectMemberChat_ActivityFollowsEachOwner(t *testing.T) {
 	p := newProjectPair(t)
 	mine, theirs := *p.project.ChatSessionID, *p.join(t).ChatSessionID
+	dbfx.Exec(t, `UPDATE agent_task_queue SET status='completed', completed_at=now() WHERE chat_session_id=$1`, theirs) // the brief
 	outsider := createWorkspaceMemberUser(t, "No chat here", fmt.Sprintf("none-%d@example.test", time.Now().UnixNano()))
 	dbfx.Exec(t, `UPDATE chat_session SET last_read_at=now() WHERE id=ANY($1::uuid[])`, []string{mine, theirs})
 	signals := map[string]string{}
