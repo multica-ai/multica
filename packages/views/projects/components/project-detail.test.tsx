@@ -1059,6 +1059,27 @@ describe("ProjectDetail shared project with private Lead chat", () => {
     expect(mocks.push).toHaveBeenCalledWith("/test-workspace/projects/project-1?tab=activity");
   });
 
+  it("replaces ?tab=overview with ?tab=activity from the project menu so closing still pops in one step", async () => {
+    qc.setQueryData(["workspaces"], [
+      { id: "workspace-1", feature_flags: { multica_v1: true } },
+    ]);
+    qc.setQueryData(projectKeys.detail("workspace-1", PROJECT.id), {
+      ...PROJECT,
+      lead_agent_id: "agent-lead",
+      chat_session_id: "chat-owner",
+      chat_session_owner_id: "user-1",
+    });
+
+    renderProjectDetail("?tab=overview");
+    await screen.findByTestId("project-workbench");
+    mocks.push.mockClear();
+    mocks.replace.mockClear();
+
+    await userEvent.click(screen.getByRole("button", { name: "Activity" }));
+    expect(mocks.replace).toHaveBeenCalledWith("/test-workspace/projects/project-1?tab=activity");
+    expect(mocks.push).not.toHaveBeenCalled();
+  });
+
   it("opens ?tab=activity and ?tab=overview inside ProjectWorkbench instead of falling back to legacy tabs", async () => {
     mocks.isMobile = true;
     qc.setQueryData(["workspaces"], [

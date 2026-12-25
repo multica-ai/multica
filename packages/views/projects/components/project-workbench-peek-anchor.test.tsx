@@ -820,6 +820,14 @@ describe("ProjectWorkbench right sidebar shortcut", () => {
     expect(screen.queryByTestId("project-workbench-drawer")).toBeNull();
     expect(navigation.back).toHaveBeenCalledTimes(2);
 
+    // Switching directly from an open Overview drawer to Chat also pops the pushed history entry
+    fireEvent.click(screen.getByTestId("project-workbench-overview-btn"));
+    expect(screen.getByTestId("project-workbench-drawer")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("project-workbench-restore-split-btn"));
+    expect(screen.queryByTestId("project-workbench-drawer")).toBeNull();
+    expect(navigation.back).toHaveBeenCalledTimes(3);
+    fireEvent.click(screen.getByTestId("project-workbench-expand-btn"));
+
     // Browser Back popping ?tab=activity closes the drawer without unmounting the board
     rerenderWorkbench({ openPanel: "activity" });
     expect(screen.getByTestId("mock-activity-panel")).toBeInTheDocument();

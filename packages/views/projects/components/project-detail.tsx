@@ -361,10 +361,14 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
     [projectId, rememberTab, router],
   );
   const handleOpenWorkbenchActivity = useCallback(() => {
-    if (router.searchParams.get("tab") === "activity") return;
+    const currentTab = router.searchParams.get("tab");
+    if (currentTab === "activity") return;
     const params = new URLSearchParams(router.searchParams);
     params.set("tab", "activity");
-    router.push(currentPath({ ...router, searchParams: params }));
+    const nextPath = currentPath({ ...router, searchParams: params });
+    // Replace when already on ?tab=overview so closing the drawer still pops in one Back step.
+    if (currentTab === "overview") router.replace(nextPath);
+    else router.push(nextPath);
   }, [router]);
 
   // Sidebar panel
