@@ -407,7 +407,7 @@ function TourCard({ onClose }: { onClose: () => void }) {
         <X />
       </Button>
       <h2 className="pr-8 text-body-lg font-semibold">{t(($) => $.layout_tour.card.title)}</h2>
-      <ul className="mt-3.5 flex flex-col gap-3">
+      <ul className="mt-3 flex flex-col gap-3">
         {CARD_ROWS.map(({ id, icon: Icon }) => (
           <li key={id} className="flex gap-3">
             <Icon aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
@@ -418,10 +418,10 @@ function TourCard({ onClose }: { onClose: () => void }) {
           </li>
         ))}
       </ul>
-      <p className="mt-3.5 border-t border-border pt-3 text-caption text-pretty text-muted-foreground">
+      <p className="mt-3 border-t border-border pt-3 text-caption text-pretty text-muted-foreground">
         {t(($) => $.layout_tour.classic_note)}
       </p>
-      <div className="mt-3.5 flex justify-end">
+      <div className="mt-3 flex justify-end">
         <Button size="sm" onClick={onClose}>
           {t(($) => $.layout_tour.done)}
         </Button>
