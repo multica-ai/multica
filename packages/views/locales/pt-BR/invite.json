@@ -24,6 +24,7 @@
     "go_to_dashboard": "Ir para o espaço de trabalho"
   },
   "linked": {
+    "wrong_account": "Entre com a conta convidada para aceitar o convite.",
     "not_found": "Este convite pode ter expirado, sido revogado ou não pertencer à sua conta.",
     "accepted": "Este convite já foi aceito.",
     "declined": "Este convite já foi recusado.",
