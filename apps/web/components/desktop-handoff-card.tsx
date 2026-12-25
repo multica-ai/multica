@@ -42,19 +42,27 @@ function DesktopHandoffCardSurface({
   onClose: () => void;
 }) {
   const { t } = useT("common");
+  const isPrompt = notice.mode === "prompt";
 
   const handleDisableAutoOpen = () => {
     setDesktopAutoOpenPreference(false);
     onClose();
   };
 
-  const handleRetry = () => {
+  const handleOpenInDesktop = () => {
     const os = detectWebOS();
     if (isDesktopOS(os)) {
       confirmDesktopInstallation({
         os,
+        version: notice.desktopVersion,
         kind: notice.kind,
         source: "open_click",
+      });
+    }
+    if (isPrompt) {
+      useDesktopHandoffNoticeStore.getState().show({
+        ...notice,
+        mode: "opening",
       });
     }
     launchDesktopDeepLink(notice.deepLinkUrl);
@@ -69,7 +77,9 @@ function DesktopHandoffCardSurface({
             dir="auto"
             className="text-body-lg font-medium leading-6 text-foreground text-balance"
           >
-            {t(($) => $.desktop_handoff.opening_title)}
+            {isPrompt
+              ? t(($) => $.desktop_handoff.prompt_title)
+              : t(($) => $.desktop_handoff.opening_title)}
           </h2>
           <button
             type="button"
@@ -88,7 +98,9 @@ function DesktopHandoffCardSurface({
           dir="auto"
           className="mt-1 pr-6 text-label leading-5 text-muted-foreground text-pretty"
         >
-          {t(($) => $.desktop_handoff.opening_body)}
+          {isPrompt
+            ? t(($) => $.desktop_handoff.prompt_body)
+            : t(($) => $.desktop_handoff.opening_body)}
         </p>
 
         <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
@@ -97,16 +109,20 @@ function DesktopHandoffCardSurface({
             onClick={handleDisableAutoOpen}
             className="cursor-pointer whitespace-nowrap rounded-md px-0.5 py-1 text-label font-medium text-muted-foreground outline-none transition-colors duration-100 hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring"
           >
-            {t(($) => $.desktop_handoff.disable_auto_open)}
+            {isPrompt
+              ? t(($) => $.desktop_handoff.dont_ask_again)
+              : t(($) => $.desktop_handoff.disable_auto_open)}
           </button>
           <Button
             type="button"
-            variant="outline"
+            variant={isPrompt ? "default" : "outline"}
             size="sm"
             className="whitespace-nowrap"
-            onClick={handleRetry}
+            onClick={handleOpenInDesktop}
           >
-            {t(($) => $.desktop_handoff.try_again)}
+            {isPrompt
+              ? t(($) => $.desktop_handoff.open_in_desktop)
+              : t(($) => $.desktop_handoff.try_again)}
           </Button>
         </div>
       </div>

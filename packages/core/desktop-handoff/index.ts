@@ -40,4 +40,5 @@ export {
   resetCanonicalPathRewritesForTests,
   useDesktopHandoffNoticeStore,
   type DesktopHandoffNotice,
+  type DesktopHandoffNoticeMode,
 } from "./notice-store";

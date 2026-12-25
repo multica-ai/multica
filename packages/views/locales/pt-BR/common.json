@@ -151,6 +151,10 @@
     "invalid": "Informe uma data como fri, in 2 weeks ou dec 25."
   },
   "desktop_handoff": {
+    "prompt_title": "Abrir no aplicativo desktop?",
+    "prompt_body": "Abra uma vez e os próximos links serão abertos automaticamente.",
+    "open_in_desktop": "Abrir no desktop",
+    "dont_ask_again": "Não perguntar novamente",
     "opening_title": "Abrindo no aplicativo desktop",
     "opening_body": "Não abriu? Tente novamente ou continue vendo na web.",
     "disable_auto_open": "Não abrir automaticamente",
