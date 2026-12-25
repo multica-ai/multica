@@ -35,6 +35,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/multica-ai/multica/server/internal/imagemetadata"
 	"github.com/multica-ai/multica/server/internal/integrations/channel"
 	"github.com/multica-ai/multica/server/internal/integrations/channel/engine"
 	"github.com/multica-ai/multica/server/internal/util"
@@ -311,6 +312,7 @@ func (r *wecomMediaResolver) ingestOne(ctx context.Context, inst engine.Resolved
 		// reorder with it. The intent row covers the object either way.
 		return channel.MediaRef{}, fmt.Errorf("upload media: %w", err)
 	}
+	imageSize, _ := imagemetadata.Dimensions(plain)
 	return m.inline(channel.MediaRef{
 		Type:       m.Kind,
 		StorageKey: key,
@@ -318,6 +320,7 @@ func (r *wecomMediaResolver) ingestOne(ctx context.Context, inst engine.Resolved
 		Filename:   filename,
 		MimeType:   contentType,
 		SizeBytes:  int64(len(plain)),
+		ImageSize:  imageSize,
 	}), nil
 }
 
@@ -667,9 +670,9 @@ func (r *wecomMediaResolver) ingestStreaming(
 	}
 	defer plain.Close()
 
-	// The type is sniffed from the head of the file rather than from the
-	// whole thing — http.DetectContentType only ever reads 512 bytes.
-	head, err := peekFile(plain, 512)
+	// The type and an image's pixel size come from the head of the file
+	// rather than from the whole thing.
+	head, err := peekFile(plain, int(min(size, imagemetadata.HeaderBytes)))
 	if err != nil {
 		return channel.MediaRef{}, fmt.Errorf("wecom: media sniff: %w", err)
 	}
@@ -678,6 +681,7 @@ func (r *wecomMediaResolver) ingestStreaming(
 	if _, err := streamer.UploadStream(ctx, key, plain, size, contentType, filename); err != nil {
 		return channel.MediaRef{}, fmt.Errorf("upload media: %w", err)
 	}
+	imageSize, _ := imagemetadata.Dimensions(head)
 	return m.inline(channel.MediaRef{
 		Type:       m.Kind,
 		StorageKey: key,
@@ -685,5 +689,6 @@ func (r *wecomMediaResolver) ingestStreaming(
 		Filename:   filename,
 		MimeType:   contentType,
 		SizeBytes:  size,
+		ImageSize:  imageSize,
 	}), nil
 }

@@ -1058,6 +1058,8 @@ func (s *ChatSession) bindMediaRefs(ctx context.Context, qtx SessionQueries, in 
 			Url:           ref.StorageURL,
 			ContentType:   contentType,
 			SizeBytes:     ref.SizeBytes,
+			Width:         pgtype.Int4{Int32: ref.ImageSize.Width, Valid: ref.ImageSize.Width > 0},
+			Height:        pgtype.Int4{Int32: ref.ImageSize.Height, Valid: ref.ImageSize.Height > 0},
 		})
 		if err != nil {
 			return fmt.Errorf("create channel attachment: %w", err)
