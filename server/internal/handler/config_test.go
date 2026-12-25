@@ -805,3 +805,28 @@ func TestGetConfigDashboardHistory365dFlagCanBeTurnedOff(t *testing.T) {
 		t.Fatalf("dashboard_history_365d: want published false when turned off, got published=%v enabled=%v", published, enabled)
 	}
 }
+
+func TestGetConfigPublishesTheBulkAPIURL(t *testing.T) {
+	for _, tc := range []struct {
+		name, env, want string
+	}{
+		{"unset", "", ""},
+		{"set", " https://bulk.example.com/ ", "https://bulk.example.com"},
+		{"bare host", "bulk.example.com", ""},
+		{"not http", "wss://bulk.example.com", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("MULTICA_BULK_API_URL", tc.env)
+			w := httptest.NewRecorder()
+			(&Handler{}).GetConfig(w, httptest.NewRequest(http.MethodGet, "/api/config", nil))
+			var cfg map[string]any
+			if err := json.Unmarshal(w.Body.Bytes(), &cfg); err != nil {
+				t.Fatalf("decode config: %v", err)
+			}
+			got, published := cfg["bulk_api_url"]
+			if published != (tc.want != "") || (published && got != tc.want) {
+				t.Fatalf("bulk_api_url = %v (published=%v), want %q", got, published, tc.want)
+			}
+		})
+	}
+}

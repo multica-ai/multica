@@ -1145,6 +1145,9 @@ export interface AppConfigResponse {
   daemon_server_url?: string;
   daemon_app_url?: string;
   daemon_setup_target?: "cloud" | "self_host" | "unknown";
+  /** A second address of this same API for the largest reads and the realtime
+   * socket (see ./bulk-route). Absent keeps every request on the normal one. */
+  bulk_api_url?: string;
   workspace_creation_disabled?: boolean;
   /** Whether this deployment offers the self-hosted Git provider integration
    * (self-host only; off on the managed cloud). Absent/false hides the whole
@@ -1582,6 +1585,7 @@ export const AppConfigSchema = z.object({
   daemon_server_url: OptionalStringSchema,
   daemon_app_url: OptionalStringSchema,
   daemon_setup_target: z.enum(["cloud", "self_host", "unknown"]).optional().catch("unknown"),
+  bulk_api_url: OptionalStringSchema,
   workspace_creation_disabled: BooleanWithDefaultSchema(false).optional(),
   vcs_integration_available: BooleanWithDefaultSchema(false).optional(),
   feature_flags: FeatureFlagsSchema,

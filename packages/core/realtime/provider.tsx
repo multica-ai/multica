@@ -21,6 +21,7 @@ import {
 } from "../platform/workspace-storage";
 import { useLocalSearchIndexSync } from "../search-index/hooks";
 import { useGitHubConnectionStore } from "../github/connection-store";
+import { configStore } from "../config";
 import { createLogger } from "../logger";
 import { useIsGuest } from "../permissions/use-current-member";
 import { issueKeys } from "../issues/queries";
@@ -158,8 +159,12 @@ export function WSProvider({
     window.addEventListener("online", onOnline);
     window.addEventListener("focus", onFocus);
     document.addEventListener("visibilitychange", onVisibilityChange);
+    const unsubscribeConfig = configStore.subscribe((config, previous) => {
+      if (config.bulkApiUrl !== previous.bulkApiUrl) ws.leaveBulkRoute();
+    });
 
     return () => {
+      unsubscribeConfig();
       window.removeEventListener("online", onOnline);
       window.removeEventListener("focus", onFocus);
       document.removeEventListener("visibilitychange", onVisibilityChange);

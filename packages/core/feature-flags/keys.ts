@@ -20,3 +20,6 @@ export const SKILL_MEMBER_ACCESS_FLAG = "skill_member_access";
 // capabilities (starting with the dual-pane Project workbench), evaluated on
 // the server and returned on Workspace.feature_flags.
 export const MULTICA_V1_FLAG = "multica_v1";
+// The bulk API address (MUL-12261): whether this workspace uses `bulk_api_url`
+// from /api/config. Workspace-scoped, returned on Workspace.feature_flags.
+export const BULK_API_ROUTE_FLAG = "bulk_api_route";

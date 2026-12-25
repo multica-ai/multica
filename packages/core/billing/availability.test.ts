@@ -38,6 +38,16 @@ describe("billingAvailabilityOptions", () => {
     await expect(read()).resolves.toBe(true);
   });
 
+  it("follows the bulk API address as the server sets and removes it", async () => {
+    getConfig.mockResolvedValue({ bulk_api_url: "https://bulk.example.test" });
+    await read();
+    expect(configStore.getState().bulkApiUrl).toBe("https://bulk.example.test");
+
+    getConfig.mockResolvedValue({});
+    await read();
+    expect(configStore.getState().bulkApiUrl).toBe("");
+  });
+
   it("keeps what is known when the read fails", async () => {
     configStore.getState().setFeatureFlags({ [BILLING_WORKSPACE_SUBSCRIPTIONS_FLAG]: true });
     getConfig.mockRejectedValue(new Error("offline"));

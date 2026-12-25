@@ -70,6 +70,7 @@ export function AuthInitializer({
       .getConfig()
       .then((cfg) => {
         configStore.getState().setAttachmentPublicUrl(cfg.attachment_public_url);
+        configStore.getState().setBulkApiUrl(cfg.bulk_api_url);
         if (cfg.cdn_domain) {
           configStore.getState().setCdnConfig({
             cdnDomain: cfg.cdn_domain,

@@ -49,6 +49,7 @@ import { archivedInboxQuery, type ArchivedInboxFilters } from "../inbox/filters"
 import type { ArchivedInboxPage, ArchivedInboxFacets } from "../types/inbox";
 import { parseQoderConnection, parseQoderCatalog, type QoderInput } from "../runtimes/qoder-schema";
 import { configStore } from "../config";
+import { bulkReadBaseUrl, fetchBulkRead } from "./bulk-route";
 import type {
   Issue,
   IssuePriority,
@@ -1540,13 +1541,25 @@ export class ApiClient {
     const { readOnly: _readOnly, ...requestInit } = init ?? {};
     const send = async () => {
       const keepaliveBytes = takeKeepaliveBytes(init?.body);
-      try {
-        return await fetch(`${this.baseUrl}${path}`, {
+      const request = (baseUrl: string, overrides?: RequestInit) =>
+        fetch(`${baseUrl}${path}`, {
           ...requestInit,
+          ...overrides,
           headers: buildHeaders(),
           credentials: "include",
           ...(keepaliveBytes > 0 ? { keepalive: true } : {}),
         });
+      try {
+        const bulkUrl = bulkReadBaseUrl(method, path);
+        if (!bulkUrl) return await request(this.baseUrl);
+        return await fetchBulkRead(
+          (signal) => request(bulkUrl, { signal }),
+          () => {
+            this.logger.warn(`↻ ${method} ${path} (no answer from ${bulkUrl}, using the normal address)`, { rid });
+            return request(this.baseUrl);
+          },
+          requestInit.signal,
+        );
       } catch (err) {
         observer?.onEnd({
           requestId: rid,
