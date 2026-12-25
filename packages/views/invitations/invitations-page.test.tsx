@@ -316,7 +316,38 @@ describe("InvitationsPage", () => {
 
     fireEvent.click(within(items[0]!).getByRole("button", { name: "Join" }));
     await waitFor(() => expect(navigate).toHaveBeenCalledWith("/beta/issues"));
-    expect(markOnboardingComplete).not.toHaveBeenCalled();
+  });
+
+  // The layout tour must not follow the invited flow, whatever the account's age.
+  it("records the invited flow for an already onboarded user before entering", async () => {
+    auth.user = { onboarded_at: "2026-01-01T00:00:00Z" };
+    listMyInvitations.mockResolvedValue([mkInvite("inv-1", "ws-1", "Acme")]);
+    listWorkspaces.mockResolvedValue([mkWs("ws-1", "acme")]);
+    renderPage();
+    await waitFor(() => screen.getByText("Acme"));
+
+    fireEvent.click(within(row("Acme")).getByRole("button", { name: "Join" }));
+
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith("/acme/issues"));
+    expect(markOnboardingComplete).toHaveBeenCalledWith({
+      completion_path: "invite_accept",
+      workspace_id: "ws-1",
+    });
+    expect(setUser.mock.invocationCallOrder[0]!).toBeLessThan(navigate.mock.invocationCallOrder[0]!);
+  });
+
+  it("lets an already onboarded user in when recording the invited flow fails", async () => {
+    auth.user = { onboarded_at: "2026-01-01T00:00:00Z" };
+    listMyInvitations.mockResolvedValue([mkInvite("inv-1", "ws-1", "Acme")]);
+    listWorkspaces.mockResolvedValue([mkWs("ws-1", "acme")]);
+    markOnboardingComplete.mockRejectedValue(new Error("boom"));
+    refreshMe.mockRejectedValue(new Error("network"));
+    renderPage();
+    await waitFor(() => screen.getByText("Acme"));
+
+    fireEvent.click(within(row("Acme")).getByRole("button", { name: "Join" }));
+
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith("/acme/issues"));
   });
 
   it("explains a linked invitation that can no longer be joined above the others", async () => {

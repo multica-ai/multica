@@ -15,14 +15,15 @@ import {
   PopoverTrigger,
 } from "@multica/ui/components/ui/popover";
 import { useWorkspaceId } from "@multica/core/hooks";
-import { useWorkspaceAgentAvailability } from "@multica/core/agents";
 import { useWorkspacePaths } from "@multica/core/paths";
 import { agentListOptions } from "@multica/core/workspace/queries";
 import type { Project } from "@multica/core/types";
 import { useNavigation } from "../../navigation";
 import { useLocale, useT } from "../../i18n";
+import type { TourAnchor } from "@multica/core/layout-tour";
 import { ActorAvatar } from "../../common/actor-avatar";
 import {
+  LeadAgentLoadError,
   LeadAgentSelectorList,
   useProjectLeadAgents,
 } from "./lead-agent-selector-list";
@@ -79,6 +80,7 @@ export function ProjectWorkbenchLeadPicker({
       <PopoverTrigger
         disabled={disabled}
         data-testid="project-lead-agent-trigger"
+        data-tour-anchor={"lead" satisfies TourAnchor}
         aria-label={current ? `${leadLabel} · ${current.name}` : leadLabel}
         title={current?.name}
         render={
@@ -108,7 +110,7 @@ export function ProjectWorkbenchLeadPicker({
         ) : (
           <span className="font-medium text-foreground">{leadLabel}</span>
         )}
-        <ChevronDown className="size-3 text-faint-foreground" />
+        <ChevronDown className="size-3 text-faint-foreground @max-[410px]/project-header:hidden" />
       </PopoverTrigger>
       <PopoverContent align="end" sideOffset={6} collisionPadding={12} className="w-[min(320px,calc(100vw-24px))] max-h-[min(360px,var(--available-height))] gap-0 overflow-hidden p-0">
         <div className="shrink-0 border-b border-border/70 px-4 py-2 text-micro font-medium text-muted-foreground">
@@ -149,15 +151,21 @@ export function ProjectLeadChooser({
   const wsPaths = useWorkspacePaths();
   const router = useNavigation();
   const { t } = useT("projects");
-  const { options, onlyOutsideProject, isLoading } = useProjectLeadAgents(wsId, project);
-  const availability = useWorkspaceAgentAvailability();
+  const { options, onlyOutsideProject, isLoading, isPending, retryLoad } = useProjectLeadAgents(wsId, project);
   const createAgent = () => router.push(wsPaths.newAgent());
 
-  if (availability === "loading" || isLoading) return null;
-  const none = availability === "none" || onlyOutsideProject;
+  if (retryLoad) {
+    return (
+      <div className="max-w-md">
+        <LeadAgentLoadError onRetry={retryLoad} />
+      </div>
+    );
+  }
+  if (isPending || isLoading) return null;
+  const none = options.length === 0;
 
   return (
-    <div data-testid="project-lead-chooser">
+    <div data-testid="project-lead-chooser" data-tour-anchor={"lead-chooser" satisfies TourAnchor}>
       <h2 className="text-label font-medium text-foreground">
         {t(($) => $.workbench.lead_chooser_title)}
       </h2>

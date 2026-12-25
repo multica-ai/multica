@@ -35,7 +35,7 @@ func TestAnnotateTimelineHandoffFoldable(t *testing.T) {
 			{Type: "comment", ID: cA, ActorType: "agent", ActorID: agentA, ParentID: strPtr(cHuman), SourceTaskID: strPtr(tA), Content: strPtr("Agent A analysis"), CreatedAt: "2026-01-01T00:01:00Z"},
 			{Type: "comment", ID: cB, ActorType: "agent", ActorID: agentB, ParentID: strPtr(cHuman), SourceTaskID: strPtr(tB), Content: strPtr("Agent B analysis"), CreatedAt: "2026-01-01T00:02:00Z"},
 		}
-		tasks := []db.AgentTaskQueue{
+		tasks := []db.ListIssueHandoffTasksRow{
 			{ID: testPGUUID(tA), AgentID: testPGUUID(agentA), Status: "completed", TriggerCommentID: testPGUUID(cHuman)},
 			{ID: testPGUUID(tB), AgentID: testPGUUID(agentB), Status: "completed", TriggerCommentID: testPGUUID(cHuman)},
 		}
@@ -75,7 +75,7 @@ func TestAnnotateTimelineHandoffFoldable(t *testing.T) {
 			{Type: "comment", ID: cA, ActorType: "agent", ActorID: agentA, ParentID: strPtr(cHuman), SourceTaskID: strPtr(tA), Content: strPtr("All done, PR merged."), CreatedAt: "2026-01-01T00:01:00Z"},
 			{Type: "activity", ID: "act-1", ActorType: "agent", ActorID: agentA, Action: strPtr("squad_handoff"), Details: handoffDetails, CreatedAt: "2026-01-01T00:01:01Z"},
 		}
-		tasks := []db.AgentTaskQueue{
+		tasks := []db.ListIssueHandoffTasksRow{
 			{ID: testPGUUID(tA), AgentID: testPGUUID(agentA), Status: "completed", TriggerCommentID: testPGUUID(cHuman)},
 			{ID: testPGUUID(tLeader), AgentID: testPGUUID(leaderID), Status: "completed", TriggerCommentID: testPGUUID(cA)},
 		}
@@ -100,7 +100,7 @@ func TestAnnotateTimelineHandoffFoldable(t *testing.T) {
 			{Type: "activity", ID: "act-h", ActorType: "agent", ActorID: agentA, Action: strPtr("squad_handoff"), Details: humanHandoffDetails, CreatedAt: "2026-01-01T00:01:01Z"},
 			{Type: "comment", ID: cB, ActorType: "agent", ActorID: agentB, ParentID: strPtr(cHuman), SourceTaskID: strPtr(tB), Content: strPtr("Follow-up note"), CreatedAt: "2026-01-01T00:02:00Z"},
 		}
-		tasks := []db.AgentTaskQueue{
+		tasks := []db.ListIssueHandoffTasksRow{
 			{ID: testPGUUID(tA), AgentID: testPGUUID(agentA), Status: "completed", TriggerCommentID: testPGUUID(cHuman)},
 			{ID: testPGUUID(tB), AgentID: testPGUUID(agentB), Status: "completed", TriggerCommentID: testPGUUID(cA)},
 		}
@@ -118,7 +118,7 @@ func TestAnnotateTimelineHandoffFoldable(t *testing.T) {
 			{Type: "comment", ID: cA, ActorType: "agent", ActorID: agentA, ParentID: strPtr(cHuman), SourceTaskID: strPtr(tA), Content: strPtr("PR ready for [@Reviewer](mention://agent/" + agentB + ")"), CreatedAt: "2026-01-01T00:01:00Z"},
 			{Type: "comment", ID: cB, ActorType: "agent", ActorID: agentB, ParentID: strPtr(cHuman), SourceTaskID: strPtr(tB), Content: strPtr("Approved! [@Alice](mention://member/" + humanID + ")"), CreatedAt: "2026-01-01T00:02:00Z"},
 		}
-		tasks := []db.AgentTaskQueue{
+		tasks := []db.ListIssueHandoffTasksRow{
 			{ID: testPGUUID(tA), AgentID: testPGUUID(agentA), Status: "completed", TriggerCommentID: testPGUUID(cHuman)},
 			{ID: testPGUUID(tB), AgentID: testPGUUID(agentB), Status: "completed", TriggerCommentID: testPGUUID(cA)},
 		}
@@ -138,7 +138,7 @@ func TestAnnotateTimelineHandoffFoldable(t *testing.T) {
 			{Type: "comment", ID: cA, ActorType: "agent", ActorID: agentA, SourceTaskID: strPtr(tA), Content: strPtr("Settled summary"), CreatedAt: "2026-01-01T00:01:00Z"},
 			{Type: "comment", ID: cC, ActorType: "agent", ActorID: agentB, SourceTaskID: strPtr(tB), Content: strPtr("Later run"), CreatedAt: "2026-01-01T00:02:00Z"},
 		}
-		tasks := []db.AgentTaskQueue{
+		tasks := []db.ListIssueHandoffTasksRow{
 			{ID: testPGUUID(tB), AgentID: testPGUUID(agentB), Status: "completed", TriggerCommentID: testPGUUID(cA)},
 		}
 
@@ -162,7 +162,7 @@ func TestAnnotateTimelineHandoffFoldable(t *testing.T) {
 			{Type: "comment", ID: cB, ActorType: "agent", ActorID: agentB, ParentID: strPtr(cHuman), SourceTaskID: strPtr(tB), Content: strPtr("B answers human"), CreatedAt: "2026-01-01T00:02:00Z"},
 			{Type: "comment", ID: cD, ActorType: "agent", ActorID: leaderID, ParentID: strPtr(cHuman), SourceTaskID: strPtr(tC), Content: strPtr("C parallel reply"), CreatedAt: "2026-01-01T00:03:00Z"},
 		}
-		tasks := []db.AgentTaskQueue{
+		tasks := []db.ListIssueHandoffTasksRow{
 			{ID: testPGUUID(tA), AgentID: testPGUUID(agentA), Status: "completed", TriggerCommentID: testPGUUID(cHuman)},
 			{ID: testPGUUID(tB), AgentID: testPGUUID(agentB), Status: "completed", TriggerCommentID: testPGUUID(cHuman)},
 			{ID: testPGUUID(tC), AgentID: testPGUUID(leaderID), Status: "completed", TriggerCommentID: testPGUUID(cHuman)},
@@ -188,7 +188,7 @@ func TestAnnotateTimelineHandoffFoldable(t *testing.T) {
 			},
 			{Type: "comment", ID: cD, ActorType: "agent", ActorID: leaderID, ParentID: strPtr(cHuman), SourceTaskID: strPtr(tC), Content: strPtr("C parallel reply"), CreatedAt: "2026-01-01T00:03:00Z"},
 		}
-		tasks := []db.AgentTaskQueue{
+		tasks := []db.ListIssueHandoffTasksRow{
 			{ID: testPGUUID(tA), AgentID: testPGUUID(agentA), Status: "completed", TriggerCommentID: testPGUUID(cHuman)},
 			{ID: testPGUUID(tB), AgentID: testPGUUID(agentB), Status: "completed", TriggerCommentID: testPGUUID(cHuman)},
 			{ID: testPGUUID(tC), AgentID: testPGUUID(leaderID), Status: "completed", TriggerCommentID: testPGUUID(cHuman)},
@@ -209,7 +209,7 @@ func TestAnnotateTimelineHandoffFoldable(t *testing.T) {
 			{Type: "comment", ID: cA2, ActorType: "agent", ActorID: agentA, ParentID: strPtr(cHuman), SourceTaskID: strPtr(tA), Content: strPtr("Dispatch part 2"), CreatedAt: "2026-01-01T00:01:30Z"},
 			{Type: "comment", ID: cB, ActorType: "agent", ActorID: agentB, ParentID: strPtr(cHuman), SourceTaskID: strPtr(tB), Content: strPtr("Handled both! [@Alice](mention://member/" + humanID + ")"), CreatedAt: "2026-01-01T00:03:00Z"},
 		}
-		tasks := []db.AgentTaskQueue{
+		tasks := []db.ListIssueHandoffTasksRow{
 			{ID: testPGUUID(tA), AgentID: testPGUUID(agentA), Status: "completed", TriggerCommentID: testPGUUID(cHuman)},
 			{
 				ID:                  testPGUUID(tB),
@@ -273,7 +273,7 @@ func TestAnnotateTimelineHandoffFoldable(t *testing.T) {
 			{Type: "comment", ID: c2, ActorType: "agent", ActorID: agentA, ParentID: &cRoot, Content: strPtr("batch 2 dropped"), CreatedAt: "2026-01-01T00:01:10Z"},
 			{Type: "comment", ID: cB, ActorType: "agent", ActorID: agentB, ParentID: &cRoot, SourceTaskID: &tB, Content: strPtr("handled batch 1"), CreatedAt: "2026-01-01T00:02:00Z"},
 		}
-		tasks := []db.AgentTaskQueue{
+		tasks := []db.ListIssueHandoffTasksRow{
 			{
 				ID:                  testPGUUID(tB),
 				AgentID:             testPGUUID(agentB),
@@ -320,7 +320,7 @@ func TestAnnotateTimelineHandoffFoldable(t *testing.T) {
 		// cMember was only registered as planned follow-up (CoalescedCommentIds),
 		// and Leader replied cLeader to cRoot.
 		entriesRunning := makeEntries()
-		tasksRunning := []db.AgentTaskQueue{
+		tasksRunning := []db.ListIssueHandoffTasksRow{
 			{ID: testPGUUID(tMember), AgentID: testPGUUID(agentA), Status: "completed", TriggerCommentID: testPGUUID(cRoot)},
 			{
 				ID:                  testPGUUID(tLeader1),
@@ -339,7 +339,7 @@ func TestAnnotateTimelineHandoffFoldable(t *testing.T) {
 		// Phase B: User cancels leader run and clears its planned queue (0 deliveries
 		// of cMember, 0 follow-up tasks), while squad_handoff and cLeader remain.
 		entriesCancelled := makeEntries()
-		tasksCancelled := []db.AgentTaskQueue{
+		tasksCancelled := []db.ListIssueHandoffTasksRow{
 			{ID: testPGUUID(tMember), AgentID: testPGUUID(agentA), Status: "completed", TriggerCommentID: testPGUUID(cRoot)},
 			{
 				ID:                  testPGUUID(tLeader1),
@@ -379,7 +379,7 @@ func TestAnnotateTimelineHandoffFoldable(t *testing.T) {
 			{Type: "activity", ID: "act-direct-leader-q", ActorType: "agent", ActorID: agentA, Action: strPtr("squad_handoff"), Details: handoffDetails, CreatedAt: "2026-01-01T00:01:01Z"},
 			{Type: "comment", ID: cLeader1, ActorType: "agent", ActorID: leaderID, ParentID: &cRoot, SourceTaskID: &tLeader1, Content: strPtr("Answering original request"), CreatedAt: "2026-01-01T00:02:00Z"},
 		}
-		tasksQueued := []db.AgentTaskQueue{
+		tasksQueued := []db.ListIssueHandoffTasksRow{
 			{ID: testPGUUID(tMember), AgentID: testPGUUID(agentA), Status: "completed", TriggerCommentID: testPGUUID(cRoot)},
 			{
 				ID:                  testPGUUID(tLeader1),
@@ -406,7 +406,7 @@ func TestAnnotateTimelineHandoffFoldable(t *testing.T) {
 		entriesDone := append(entriesQueued, TimelineEntry{
 			Type: "comment", ID: cLeader2, ActorType: "agent", ActorID: leaderID, ParentID: &cRoot, SourceTaskID: &tLeader2, Content: strPtr("Reviewed member report"), CreatedAt: "2026-01-01T00:03:00Z",
 		})
-		tasksDone := []db.AgentTaskQueue{
+		tasksDone := []db.ListIssueHandoffTasksRow{
 			tasksQueued[0],
 			tasksQueued[1],
 			{

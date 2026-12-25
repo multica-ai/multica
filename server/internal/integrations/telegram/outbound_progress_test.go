@@ -222,7 +222,7 @@ func TestOutboundOpensTheReplyWhenTheAgentIsLaunched(t *testing.T) {
 		t.Fatalf("launch = %+v", got)
 	}
 
-	// The daemon's other milestone is the run finishing: nothing to show.
+	// Any step after the launch shows nothing.
 	h.o.handleTaskProgress(events.Event{
 		TaskID: h.taskID, Type: protocol.EventTaskProgress,
 		Payload: protocol.TaskProgressPayload{TaskID: h.taskID, Summary: "Finishing task", Step: 2, Total: 2},

@@ -89,6 +89,61 @@
       "page": "Novedad {{current}} de {{total}}"
     }
   },
+  "layout_tour": {
+    "skip": "Omitir",
+    "next": "Siguiente",
+    "go_to_project": "Verlo en un proyecto",
+    "done": "Entendido",
+    "progress": "Paso {{current}} de {{total}}",
+    "chat": {
+      "title": "El chat y los agentes han cambiado de sitio",
+      "body": "El chat está en la parte superior de la barra lateral. Los agentes y squads están en el icono de abajo a la izquierda."
+    },
+    "inbox": {
+      "title": "Empieza por «Requiere atención» en tu bandeja",
+      "body": "Aquí están las preguntas, las menciones, las ejecuciones fallidas y las tareas asignadas a ti. Los resultados están en «Novedades» y lo que sigue en marcha, en «En curso»."
+    },
+    "lead": {
+      "title": "Habla con un Lead Agent en tu proyecto",
+      "body": "Elige un agente y dile qué quieres conseguir. Cada persona elige el suyo y solo tú puedes ver tu chat.",
+      "body_chosen": "Este es tu chat con {{agent}}. Solo tú puedes verlo. Para cambiar, selecciona su nombre.",
+      "body_on_board": "Selecciona «{{chat}}» y dile a tu Lead Agent qué quieres conseguir. Cada persona elige el suyo y solo tú puedes ver tu chat."
+    },
+    "create": {
+      "title": "Empieza con un proyecto",
+      "body": "Crea un proyecto, elige un Lead Agent y cuéntale tu objetivo. El chat y el tablero están dentro del proyecto."
+    },
+    "board": {
+      "title": "Tu tablero está aquí",
+      "body": "Selecciona «{{view}}» para ver todo el proyecto y «{{chat}}» para volver."
+    },
+    "classic_note": "¿Prefieres el diseño clásico? Vuelve a él desde el menú de tu avatar, en la parte inferior de la barra lateral. Solo afecta a este dispositivo. Los proyectos mantienen el nuevo diseño y el clásico se eliminará más adelante.",
+    "card": {
+      "title": "Una nueva interfaz",
+      "close": "Cerrar",
+      "chat": {
+        "title": "Chat y agentes",
+        "body": "El chat está arriba en la barra lateral; los agentes y squads, abajo"
+      },
+      "inbox": {
+        "title": "Bandeja de entrada",
+        "body": "Empieza por «Requiere atención». Los resultados están en «Novedades»"
+      },
+      "project": {
+        "title": "Proyectos",
+        "body": "Elige un Lead Agent y avanza desde el chat"
+      },
+      "board": {
+        "title": "Tablero",
+        "body": "En la parte superior de cada proyecto, junto a «Chat»"
+      }
+    },
+    "replay": {
+      "title": "Recorrido por el nuevo diseño",
+      "body": "Dónde están ahora el chat, los agentes, la bandeja de entrada y el tablero.",
+      "action": "Ver de nuevo"
+    }
+  },
   "star_prompt": {
     "title_one": "{{agent}} ha completado {{count}} tarea",
     "title_other": "{{agent}} ha completado {{count}} tareas",
@@ -362,6 +417,7 @@
     "hide_section": "Ocultar sección {{section}}",
     "hide_entry": "Ocultar {{name}} de la barra lateral",
     "toggle_item_visibility": "Mostrar u ocultar {{name}}",
-    "drag_section_handle": "Reordenar {{section}}"
+    "drag_section_handle": "Reordenar {{section}}",
+    "save_failed": "No se ha podido guardar el cambio de diseño"
   }
 }

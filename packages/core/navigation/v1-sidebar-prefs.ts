@@ -210,11 +210,12 @@ function useSidebarCommit(
           : prefsFromSaved(data as IssueViewPreference | undefined);
       const next = updater(base);
       latestSent.set(current, { dataUpdatedAt, prefs: next });
-      await saveRemote(scope === projectScope ? {
-        projectOrder: next.projectOrder,
-        addedProjectIds: next.addedProjectIds,
-        removedProjectIds: next.removedProjectIds,
-      } : v1SidebarPrefsToDoc(next));
+      const toDoc = (from: V1WorkspaceSidebarPrefs) => scope === projectScope ? {
+        projectOrder: from.projectOrder,
+        addedProjectIds: from.addedProjectIds,
+        removedProjectIds: from.removedProjectIds,
+      } : v1SidebarPrefsToDoc(from);
+      await saveRemote(toDoc(next), toDoc(base));
     },
     [qc, wsId, enabled, scope, saveRemote, onReadError],
   );

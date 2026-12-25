@@ -2081,6 +2081,7 @@ const SearchIssueResultSchema = IssueSchema.extend({
 
 export const SearchIssuesResponseSchema = z.object({
   issues: z.array(SearchIssueResultSchema).default([]),
+  comments_incomplete: z.boolean().optional().catch(undefined),
 }).loose();
 
 export const EMPTY_SEARCH_ISSUES_RESPONSE: SearchIssuesResponse = {
@@ -2808,6 +2809,7 @@ const TaskAttributionSchema = z.object({
   delegated_from_task_id: z.string().optional(),
   retry_of_task_id: z.string().optional(),
   rerun_of_task_id: z.string().optional(),
+  requested_at: z.string().optional().catch(undefined),
 }).loose();
 
 const TaskCancellationActorSchema = z.object({
@@ -2892,7 +2894,7 @@ export const AgentTaskSchema = z.object({
   durable_work_dir: z.string().optional().catch(undefined),
   relative_durable_work_dir: z.string().optional().catch(undefined),
   branch_name: z.string().optional().catch(undefined),
-  attribution: TaskAttributionSchema.optional(),
+  attribution: TaskAttributionSchema.optional().catch(undefined),
   // Per-run token usage. Same independent-degradation rule as the coverage
   // arrays above: usage is additive display metadata, so one malformed entry
   // must cost the row its usage figure, not erase the whole execution log.
@@ -3799,6 +3801,7 @@ export const UserSchema = z.object({
   // No default: absence is the "server cannot track" signal. A malformed
   // value degrades to that state instead of discarding the whole user.
   whats_new_seen_version: z.string().nullable().optional().catch(undefined),
+  layout_tour_seen_at: z.string().nullable().optional().catch(undefined),
   // Same "absent means unsupported" contract as above.
   star_prompt_shown_count: z.number().int().nonnegative().optional().catch(undefined),
   star_prompt_last_shown_at: z.string().nullable().optional().catch(undefined),
@@ -4174,6 +4177,8 @@ export const InboxItemListSchema = z.array(
       comment_id_borrowed: z.boolean().optional().catch(undefined),
       snoozed_until: z.string().nullish(),
       snoozed_at: z.string().nullish(),
+      settled_at: z.string().nullish().catch(null),
+      result_at: z.string().nullish().catch(null),
     })
     .loose(),
 );

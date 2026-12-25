@@ -67,6 +67,61 @@
       "page": "Atualização {{current}} de {{total}}"
     }
   },
+  "layout_tour": {
+    "skip": "Pular",
+    "next": "Próximo",
+    "go_to_project": "Ver em um projeto",
+    "done": "Entendi",
+    "progress": "Etapa {{current}} de {{total}}",
+    "chat": {
+      "title": "O chat e os agentes mudaram de lugar",
+      "body": "O chat fica no topo da barra lateral. Os agentes e squads ficam no ícone do canto inferior esquerdo."
+    },
+    "inbox": {
+      "title": "Comece por “Precisa de mim” na caixa de entrada",
+      "body": "Perguntas, menções, execuções com falha e tarefas atribuídas a você ficam aqui. Os resultados ficam em “Atualizações”, e o que ainda está rodando, em “Em andamento”."
+    },
+    "lead": {
+      "title": "Converse com um Lead Agent no seu projeto",
+      "body": "Escolha um agente e diga o que você quer fazer. Cada pessoa escolhe o seu, e só você vê a sua conversa.",
+      "body_chosen": "Esta é a sua conversa com {{agent}}. Só você pode vê-la. Para trocar, selecione o nome dele.",
+      "body_on_board": "Selecione “{{chat}}” e diga ao seu Lead Agent o que você quer fazer. Cada pessoa escolhe o seu, e só você vê a sua conversa."
+    },
+    "create": {
+      "title": "Comece com um projeto",
+      "body": "Crie um projeto, escolha um Lead Agent e conte seu objetivo. A conversa e o quadro ficam no projeto."
+    },
+    "board": {
+      "title": "Seu quadro está aqui",
+      "body": "Selecione “{{view}}” para ver o projeto inteiro e “{{chat}}” para voltar."
+    },
+    "classic_note": "Prefere o layout clássico? Volte pelo menu do seu avatar, na parte inferior da barra lateral. Isso afeta apenas este dispositivo. Os projetos continuam no novo layout, e o clássico será removido no futuro.",
+    "card": {
+      "title": "Um novo visual",
+      "close": "Fechar",
+      "chat": {
+        "title": "Chat e agentes",
+        "body": "O chat fica no topo da barra lateral; agentes e squads, na parte inferior"
+      },
+      "inbox": {
+        "title": "Caixa de entrada",
+        "body": "Comece por “Precisa de mim”. Os resultados ficam em “Atualizações”"
+      },
+      "project": {
+        "title": "Projetos",
+        "body": "Escolha um Lead Agent e avance pela conversa"
+      },
+      "board": {
+        "title": "Quadro",
+        "body": "No topo de cada projeto, ao lado de “Conversa”"
+      }
+    },
+    "replay": {
+      "title": "Tour do novo layout",
+      "body": "Onde ficam agora o chat, os agentes, a caixa de entrada e o quadro.",
+      "action": "Ver de novo"
+    }
+  },
   "star_prompt": {
     "title_one": "{{agent}} concluiu {{count}} tarefa",
     "title_other": "{{agent}} concluiu {{count}} tarefas",
@@ -362,6 +417,7 @@
     "hide_section": "Ocultar seção {{section}}",
     "hide_entry": "Ocultar {{name}} da barra lateral",
     "toggle_item_visibility": "Alternar {{name}}",
-    "drag_section_handle": "Reordenar {{section}}"
+    "drag_section_handle": "Reordenar {{section}}",
+    "save_failed": "Não foi possível salvar a alteração do layout"
   }
 }

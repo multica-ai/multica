@@ -32,6 +32,7 @@ import {
   GlobalShortcuts,
   KeptRowsRelease,
   NavigationProgress,
+  PreferenceSaveFailureToast,
   ShellRouteDataPrefetch,
   SpacePanel,
   V1CompactNavSheet,
@@ -46,6 +47,7 @@ import { canUseFloatingChatSurface } from "@multica/views/chat/floating-chat-vis
 import { StarPrompt } from "@multica/views/star-prompt";
 import { WorkspaceTrialNotices } from "@multica/views/billing";
 import { WhatsNewDeck } from "@multica/views/whats-new";
+import { LayoutTour } from "@multica/views/layout-tour";
 import { ProjectActivityProvider } from "@multica/views/projects/components/project-chat-activity";
 import { WorkspaceSlugProvider, paths, useCurrentWorkspace } from "@multica/core/paths";
 import { workspaceListOptions } from "@multica/core/workspace";
@@ -703,6 +705,7 @@ export function DesktopShell() {
               >
                 <ShellRouteDataPrefetch>
                   {slug && <GlobalShortcuts />}
+                  {slug && <PreferenceSaveFailureToast />}
                   {slug && (
                     <DesktopAppMenuBridge
                       slug={slug}
@@ -775,6 +778,7 @@ export function DesktopShell() {
                           {slug && <UpdatePromptCornerCard />}
                           {slug && <StarPrompt />}
                           {slug && <WhatsNewDeck />}
+                          {slug && <LayoutTour />}
                         </MainCanvas>
                         {slug && !isV1Shell && <AppBottomBar />}
                       </div>
