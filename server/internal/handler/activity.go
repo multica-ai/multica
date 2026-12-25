@@ -268,10 +268,11 @@ func (h *Handler) ListTimeline(w http.ResponseWriter, r *http.Request) {
 	}
 
 	entries := h.mergeTimeline(r, comments, activities, !wantWrapped)
-	tasks, err := h.Queries.ListTasksByIssue(ctx, issue.ID)
+	handoffRows, err := h.Queries.ListIssueHandoffTasks(ctx, issue.ID)
 	if err != nil {
 		slog.Warn("list timeline: failed to list tasks for handoff classification", "issue_id", uuidToString(issue.ID), "error", err)
 	}
+	tasks := timelineHandoffTasks(handoffRows)
 	var settledCommentID string
 	if cursor, cursorErr := h.Queries.GetIssueNotifyCursor(ctx, issue.ID); cursorErr == nil && cursor.LastSettledCommentID.Valid {
 		settledCommentID = uuidToString(cursor.LastSettledCommentID)
@@ -307,6 +308,25 @@ func (h *Handler) ListTimeline(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, http.StatusOK, entries)
+}
+
+// timelineHandoffTasks maps the narrow handoff projection into the task shape
+// annotateTimelineHandoffFoldable reads. Only these six fields are consulted;
+// keeping the rest zero avoids loading result/context/issue_snapshot JSONB for
+// every run on the issue on each timeline read.
+func timelineHandoffTasks(rows []db.ListIssueHandoffTasksRow) []db.AgentTaskQueue {
+	tasks := make([]db.AgentTaskQueue, len(rows))
+	for i, row := range rows {
+		tasks[i] = db.AgentTaskQueue{
+			ID:                  row.ID,
+			AgentID:             row.AgentID,
+			Status:              row.Status,
+			TriggerCommentID:    row.TriggerCommentID,
+			CoalescedCommentIds: row.CoalescedCommentIds,
+			DeliveredCommentIds: row.DeliveredCommentIds,
+		}
+	}
+	return tasks
 }
 
 // mergeTimeline merges comments and activities and returns them sorted by
