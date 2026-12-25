@@ -158,6 +158,25 @@ func TestBuildIssueDescription_WithWebhookPayload(t *testing.T) {
 	}
 }
 
+func TestBuildIssueDescription_WebhookPayloadDoesNotHTMLEscapeURLs(t *testing.T) {
+	s := &AutopilotService{}
+	ap := db.Autopilot{Description: pgtype.Text{String: "triage alerts", Valid: true}}
+	wantURL := "https://example.com/alerts?detail=1&ruleId=abc&time=1700000000"
+	payload := []byte(`{"event":"alert.fired","eventPayload":{"alarmUrl":"` + wantURL + `","expr":"a < b && b > c"}}`)
+	run := db.AutopilotRun{Source: "webhook", TriggerPayload: payload, TriggeredAt: pgtype.Timestamptz{Time: time.Now().UTC(), Valid: true}}
+
+	got := s.buildIssueDescription(ap, run, "UTC").String
+	if !strings.Contains(got, `"alarmUrl": "`+wantURL+`"`) {
+		t.Fatalf("webhook payload URL should keep raw '&' instead of HTML-escaping: %q", got)
+	}
+	if strings.Contains(got, `\u0026`) || strings.Contains(got, `\u003c`) || strings.Contains(got, `\u003e`) {
+		t.Fatalf("webhook payload must not HTML-escape &, <, or >: %q", got)
+	}
+	if !strings.Contains(got, `"expr": "a < b && b > c"`) {
+		t.Fatalf("webhook payload should preserve comparison operators: %q", got)
+	}
+}
+
 // A webhook body can be far larger than an issue description may be; the
 // issue is still created, with as much of the payload as fits.
 func TestBuildIssueDescription_LargeWebhookPayloadFitsTheLimit(t *testing.T) {
