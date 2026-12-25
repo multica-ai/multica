@@ -45,7 +45,7 @@ export function ProjectWakeupControl({ anchor, project, wakeups }: WakeupProps &
 
   return (
     <Popover>
-      <div className="@container/checkin min-w-6 flex-1 @max-[410px]/project-header:mr-auto @max-[410px]/project-header:max-w-6">
+      <div className="@container/checkin min-w-6 flex-1">
         <PopoverTrigger
           aria-label={label}
           title={label}

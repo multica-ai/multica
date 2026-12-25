@@ -86,7 +86,7 @@ export function ProjectWorkbenchLeadPicker({
         render={
           <button
             type="button"
-            className="inline-flex h-7 items-center gap-1.5 rounded-md px-1 @min-[568px]:px-2 text-caption text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:outline-none disabled:opacity-50 cursor-pointer"
+            className="inline-flex h-7 items-center gap-1.5 rounded-md px-1 text-caption text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:outline-none disabled:opacity-50 cursor-pointer"
           />
         }
       >
@@ -100,8 +100,12 @@ export function ProjectWorkbenchLeadPicker({
             />
             <span
               className={cn(
-                "hidden max-w-[96px] truncate font-medium text-foreground @min-[568px]:max-w-[120px]",
-                zh ? "@min-[485px]:inline" : "@min-[545px]:inline",
+                "hidden truncate font-medium text-foreground",
+                // Leave the compact check-in label (68/99px) and the
+                // avatar, gaps and chevron (48px) in the same budget.
+                zh
+                  ? "@min-[160px]/tools:inline max-w-[min(120px,100cqw-116px)]"
+                  : "@min-[191px]/tools:inline max-w-[min(120px,100cqw-147px)]",
               )}
             >
               {current.name}
@@ -110,7 +114,7 @@ export function ProjectWorkbenchLeadPicker({
         ) : (
           <span className="font-medium text-foreground">{leadLabel}</span>
         )}
-        <ChevronDown className="size-3 text-faint-foreground @max-[410px]/project-header:hidden" />
+        <ChevronDown className="size-3 text-faint-foreground @max-[66px]/tools:hidden" />
       </PopoverTrigger>
       <PopoverContent align="end" sideOffset={6} collisionPadding={12} className="w-[min(320px,calc(100vw-24px))] max-h-[min(360px,var(--available-height))] gap-0 overflow-hidden p-0">
         <div className="shrink-0 border-b border-border/70 px-4 py-2 text-micro font-medium text-muted-foreground">

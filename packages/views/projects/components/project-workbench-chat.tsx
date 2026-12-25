@@ -292,22 +292,23 @@ export function ProjectWorkbenchChat({
     : undefined;
 
   const actions = (
-    <div ref={headerRef} className="flex flex-1 items-center justify-end gap-1 @max-[410px]/project-header:gap-0">
+    <div ref={headerRef} className="flex flex-1 items-center justify-end">
       {!choosing && (
-        <ProjectWakeupControl
-          key={sessionId}
-          anchor={headerRef}
-          project={project}
-          wakeups={conversation.wakeups}
-        />
-      )}
-
-      {!choosing && (
-        <ProjectWorkbenchLeadPicker
-          project={project}
-          onSelect={onSwapLeadAgent}
-          disabled={swappingLead || isArchived}
-        />
+        // Both labels share a fixed minimum of two icon buttons. Neither
+        // label can change the space reserved for the project or switcher.
+        <div className="@container/tools flex min-w-12 flex-1 items-center">
+          <ProjectWakeupControl
+            key={sessionId}
+            anchor={headerRef}
+            project={project}
+            wakeups={conversation.wakeups}
+          />
+          <ProjectWorkbenchLeadPicker
+            project={project}
+            onSelect={onSwapLeadAgent}
+            disabled={swappingLead || isArchived}
+          />
+        </div>
       )}
       {(menu || canCompact) && (
         <DropdownMenu>
