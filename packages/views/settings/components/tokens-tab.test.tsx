@@ -33,6 +33,25 @@ vi.mock("sonner", () => ({
   toast: toastMock,
 }));
 
+// react-qr-code renders an <svg> that jsdom does not need; a stub keeps the
+// assertion on "the QR is showing" rather than on its pixels.
+vi.mock("react-qr-code", () => ({
+  QRCode: ({ value }: { value: string }) => (
+    <div data-testid="token-qr" data-value={value} />
+  ),
+}));
+
+// The signed-in account, in the auth store's callable-plus-getState shape.
+const authState: { user: { id: string; email: string } | null } = {
+  user: { id: "user-a", email: "hazem@example.com" },
+};
+vi.mock("@multica/core/auth", () => ({
+  useAuthStore: Object.assign(
+    (selector: (s: typeof authState) => unknown) => selector(authState),
+    { getState: () => authState },
+  ),
+}));
+
 import { TokensTab, isMcpOnlyToken } from "./tokens-tab";
 
 const EXISTING_TOKEN: PersonalAccessToken = {
@@ -172,5 +191,48 @@ describe("TokensTab inline creation & convergence flow", () => {
     renderWithI18n(<TokensTab />);
     expect(await screen.findByText("Existing CLI")).toBeInTheDocument();
     expect(screen.queryByText("Claude Code · Acme")).not.toBeInTheDocument();
+  });
+
+  it("shows a scannable QR encoding the account and the one-time token, hidden after dismissal", async () => {
+    const user = userEvent.setup();
+    apiMock.listPersonalAccessTokens
+      .mockResolvedValueOnce([EXISTING_TOKEN])
+      .mockResolvedValueOnce([
+        {
+          id: CREATED_TOKEN.id,
+          name: CREATED_TOKEN.name,
+          token_prefix: CREATED_TOKEN.token_prefix,
+          expires_at: CREATED_TOKEN.expires_at,
+          last_used_at: CREATED_TOKEN.last_used_at,
+          created_at: CREATED_TOKEN.created_at,
+        },
+        EXISTING_TOKEN,
+      ]);
+
+    const { container } = renderWithI18n(<TokensTab />);
+    expect(await screen.findByText("Existing CLI")).toBeInTheDocument();
+
+    await user.type(screen.getByLabelText(/Token name/i), "Deploy Bot");
+    await user.click(screen.getByRole("button", { name: "Create" }));
+
+    // The reveal panel now carries a scannable QR next to the plaintext.
+    const qr = await screen.findByTestId("token-qr");
+    expect(JSON.parse(qr.getAttribute("data-value") ?? "{}")).toEqual({
+      username: "hazem@example.com",
+      token: CREATED_TOKEN.token,
+    });
+
+    // The plain-text fallback and the copy affordances stay in place.
+    expect(screen.getByText(CREATED_TOKEN.token)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Copy token" })).toBeInTheDocument();
+
+    // Dismissing the reveal unmounts the QR — the secret is never re-displayed.
+    const doneButton = screen.getByRole("button", { name: "Done" });
+    await user.click(screen.getByRole("checkbox"));
+    await user.click(doneButton);
+    await waitFor(() => {
+      expect(container.querySelector('[data-slot="token-qr-code"]')).toBeNull();
+    });
+    expect(screen.queryByTestId("token-qr")).not.toBeInTheDocument();
   });
 });
