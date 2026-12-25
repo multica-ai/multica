@@ -12,7 +12,6 @@ import (
 	"github.com/multica-ai/multica/server/internal/cli"
 	"github.com/multica-ai/multica/server/internal/daemon"
 	"github.com/multica-ai/multica/server/internal/daemon/execenv"
-	"github.com/multica-ai/multica/server/internal/logger"
 )
 
 // taskMarkerHint renders the tail every refusal path appends when a daemon
@@ -191,15 +190,16 @@ func leftoverMarkerSuffix(markerPath string) string {
 
 // warnOccupiedWorkspacesRootFlag prints occupiedWorkspacesRootWarning for an
 // explicit --workspaces-root, which `config set` never sees. A background start
-// passes the flag on to its own --foreground child, so a foreground start warns
-// only when someone is watching it; otherwise the warning would be repeated in
-// the child's log.
+// passes the flag on to its own --foreground child after warning, so that child
+// stays quiet; every other foreground start warns, watched or not, because a
+// container entrypoint has nobody else to do it.
 func warnOccupiedWorkspacesRootFlag(cmd *cobra.Command, foreground bool) {
 	flag := flagString(cmd, "workspaces-root")
-	if flag == "" || (foreground && !stderrIsTerminal()) {
+	profile := resolveProfile(cmd)
+	if flag == "" || (foreground && stderrIsDaemonErrLog(profile)) {
 		return
 	}
-	root, err := daemon.ResolveWorkspacesRoot(resolveProfile(cmd), flag)
+	root, err := daemon.ResolveWorkspacesRoot(profile, flag)
 	if err != nil {
 		return // the start itself reports it
 	}
@@ -208,8 +208,16 @@ func warnOccupiedWorkspacesRootFlag(cmd *cobra.Command, foreground bool) {
 	}
 }
 
-// stderrIsTerminal is a variable so tests can stand in for a terminal.
-var stderrIsTerminal = logger.StderrIsTerminal
+// stderrIsDaemonErrLog reports whether stderr is the profile's daemon.err.log,
+// which is where runDaemonBackground points its child. Any doubt reads as false.
+func stderrIsDaemonErrLog(profile string) bool {
+	stderr, err := os.Stderr.Stat()
+	if err != nil {
+		return false
+	}
+	errLog, err := os.Stat(daemonStderrLogPathForProfile(profile))
+	return err == nil && os.SameFile(stderr, errLog)
+}
 
 // occupiedWorkspacesRootWarning returns the warning for a workspaces_root that
 // already holds something other than daemon workspaces, or "" when the directory

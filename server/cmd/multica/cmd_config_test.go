@@ -678,36 +678,65 @@ func TestRunConfigSetNotesPreviousWorkspacesRootStillMarked(t *testing.T) {
 	}
 }
 
-// --workspaces-root bypasses `config set`, so a start warns itself: once for a
-// background start, once for a foreground start in a terminal, and not again
-// from the --foreground child a background start launches.
+// --workspaces-root bypasses `config set`, so a start warns itself, exactly once:
+// the --foreground child of a background start, recognized by its stderr being
+// the profile's daemon.err.log, must not repeat its parent. A foreground start
+// without a terminal, such as a container entrypoint, has no such parent.
 func TestWarnOccupiedWorkspacesRootFlag(t *testing.T) {
 	for _, tc := range []struct {
-		name                 string
-		foreground, terminal bool
-		want                 int
+		name       string
+		foreground bool
+		stderrLog  string // profile whose daemon.err.log is stderr; "" for a pipe
+		want       int
 	}{
-		{"background", false, false, 1},
-		{"background in a terminal", false, true, 1},
-		{"foreground in a terminal", true, true, 1},
-		{"foreground child of a background start", true, false, 0},
+		{"background", false, "", 1},
+		{"direct foreground without a terminal", true, "", 1},
+		{"foreground child of a background start", true, "dev", 0},
+		{"foreground writing to another profile's log", true, "other", 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			previous := stderrIsTerminal
-			stderrIsTerminal = func() bool { return tc.terminal }
-			t.Cleanup(func() { stderrIsTerminal = previous })
+			redirectTestHome(t, t.TempDir())
+			for _, profile := range []string{"dev", "other"} {
+				if err := os.MkdirAll(daemonDirForProfile(profile), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(daemonStderrLogPathForProfile(profile), nil, 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
 			root := t.TempDir()
 			if err := os.WriteFile(filepath.Join(root, "main.py"), nil, 0o644); err != nil {
 				t.Fatal(err)
 			}
 			cmd := newConfigTestCmd()
+			_ = cmd.Flags().Set("profile", "dev")
 			cmd.Flags().String("workspaces-root", root, "")
 
-			stderr := captureStderr(t)
-			defer stderr.restore()
-			warnOccupiedWorkspacesRootFlag(cmd, tc.foreground)
-			if got := strings.Count(stderr.read(), "already contains files"); got != tc.want {
-				t.Fatalf("warned %d times, want %d", got, tc.want)
+			var out string
+			if tc.stderrLog == "" {
+				stderr := captureStderr(t)
+				defer stderr.restore()
+				warnOccupiedWorkspacesRootFlag(cmd, tc.foreground)
+				out = stderr.read()
+			} else {
+				path := daemonStderrLogPathForProfile(tc.stderrLog)
+				log, err := openBoundedErrLog(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				previous := os.Stderr
+				os.Stderr = log
+				warnOccupiedWorkspacesRootFlag(cmd, tc.foreground)
+				os.Stderr = previous
+				_ = log.Close()
+				data, err := os.ReadFile(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				out = string(data)
+			}
+			if got := strings.Count(out, "already contains files"); got != tc.want {
+				t.Fatalf("warned %d times, want %d; stderr = %q", got, tc.want, out)
 			}
 		})
 	}
