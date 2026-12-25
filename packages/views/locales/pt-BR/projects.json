@@ -195,6 +195,7 @@
     "section_activity": "Atividade recente",
     "activity": {
       "empty": "Nenhuma atividade nas tarefas deste projeto ainda.",
+      "load_failed": "Não foi possível carregar a atividade.",
       "load_more": "Carregar mais",
       "view_all": "Ver tudo",
       "hint": "Alterações de status, responsável, prioridade e datas nas tarefas deste projeto."
@@ -449,6 +450,7 @@
     "compact_context_done": "Contexto anterior organizado. As próximas respostas continuarão em uma nova sessão.",
     "compact_context_already": "O contexto já está atualizado.",
     "compact_context_busy": "Aguarde a resposta atual terminar antes de organizar o contexto.",
-    "compact_context_failed": "Não foi possível organizar o contexto. Tente novamente."
+    "compact_context_failed": "Não foi possível organizar o contexto. Tente novamente.",
+    "close_panel": "Fechar"
   }
 }

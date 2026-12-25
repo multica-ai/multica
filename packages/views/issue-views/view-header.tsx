@@ -135,6 +135,7 @@ export function IssueViewHeader({
   hideCreate = false,
   actionsHost,
   afterTitle,
+  beforeCreate,
   trailing,
 }: {
   controller: IssueSurfaceController;
@@ -149,6 +150,8 @@ export function IssueViewHeader({
   actionsHost?: HTMLElement | null;
   /** Page-level navigation right after the title, e.g. the project's tabs. */
   afterTitle?: ReactNode;
+  /** View-level triggers right before New issue, e.g. the project Overview drawer button. */
+  beforeCreate?: ReactNode;
   /** Layout toggles at the far end, e.g. the project's properties panel. */
   trailing?: ReactNode;
 }) {
@@ -590,6 +593,7 @@ export function IssueViewHeader({
             onTableFacetChange={controller.setActiveTableFacet}
             iconOnly
           />}
+          {beforeCreate}
           {!hideCreate && !roleLoading && role !== "guest" && (
             <IconButton
               label={t(($) => $.views.new_issue)}
