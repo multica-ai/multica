@@ -664,6 +664,12 @@
     "ask_agent_last_used": "上次使用的"
   },
   "issue": {
+    "new_tab": {
+      "label": "新标签页打开",
+      "hint": "仅影响本机，适用于所有工作区。",
+      "create": "新建任务",
+      "issues": "全部任务"
+    },
     "opening": {
       "title": "打开任务",
       "click": "点击卡片或行时打开",

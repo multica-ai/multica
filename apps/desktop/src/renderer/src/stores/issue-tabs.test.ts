@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
+import { useIssueOpeningStore } from "@multica/core/issues/stores/issue-opening-store";
 import { useIssueDraftStore } from "@multica/core/issues/stores/draft-store";
 import { resetAllRegisteredDrafts } from "@multica/core/drafts";
 import { getActiveTab, useTabStore } from "./tab-store";
@@ -8,12 +9,36 @@ const store = useTabStore.getState;
 const current = () => getActiveTab(store())!;
 
 beforeEach(() => {
+  useIssueOpeningStore.getState().setNewTabTarget("create");
   store().reset();
   store().switchWorkspace("acme");
   return trackIssueTabs();
 });
 
 describe("desktop issue drafts", () => {
+  it("applies the device preference to new tabs only, across workspaces", () => {
+    const initial = current();
+    openIssueTab();
+    const draft = current();
+    issueTabDraft(draft.url).getState().setDraft({ title: "Keep me" });
+    useIssueOpeningStore.getState().setNewTabTarget("issues");
+    expect(current().id).toBe(draft.id);
+    openIssueTab();
+    expect(current().url).toBe("/acme/issues");
+    expect(current().id).not.toBe(initial.id);
+    store().closeTab(draft.id);
+    store().reopenClosedTab();
+    expect(current().url).toBe(draft.url);
+    expect(issueTabDraft(draft.url).getState().draft.title).toBe("Keep me");
+
+    store().switchWorkspace("second");
+    openIssueTab();
+    expect(current().url).toBe("/second/issues");
+    useIssueOpeningStore.getState().setNewTabTarget("create");
+    openIssueTab();
+    expect(current().url).toMatch(/^\/second\/compose\//);
+  });
+
   it("isolates drafts, the create dialog and workspaces, without publishing drafts to browsing history", () => {
     const dialog = useIssueDraftStore.getState().draft;
     openIssueTab();

@@ -1,5 +1,6 @@
 import ReactDOM from "react-dom/client";
 import { installUserTimingCap } from "@multica/core/diagnostics";
+import { useIssueOpeningStore } from "@multica/core/issues/stores/issue-opening-store";
 import { registerEE } from "@multica/ee";
 import App from "./App";
 import { AppCrashBoundary } from "./components/app-crash-boundary";
@@ -55,6 +56,13 @@ if (import.meta.env.DEV) installUserTimingCap();
 
 registerEE();
 trackIssueTabs();
+
+// Another workspace window can change the device-wide navigation preferences.
+window.addEventListener("storage", (event) => {
+  if (event.key === useIssueOpeningStore.persist.getOptions().name) {
+    void useIssueOpeningStore.persist.rehydrate();
+  }
+});
 
 // A window opened for a workspace starts on it rather than on whichever
 // workspace was last active in any window.

@@ -664,6 +664,12 @@
     "ask_agent_last_used": "마지막으로 사용한 에이전트"
   },
   "issue": {
+    "new_tab": {
+      "label": "새 탭에서 열기",
+      "hint": "이 기기의 모든 워크스페이스에 적용됩니다.",
+      "create": "새 태스크",
+      "issues": "전체 태스크"
+    },
     "opening": {
       "title": "태스크 열기",
       "click": "카드나 행을 클릭하면 열리는 곳",

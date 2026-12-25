@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
 import { registerDraftCleanup } from "@multica/core/drafts";
 import { createIssueDraftStore } from "@multica/core/issues/stores/draft-store";
+import { useIssueOpeningStore } from "@multica/core/issues/stores/issue-opening-store";
 import { paths, workspaceSlugForPath } from "@multica/core/paths";
 import { defaultStorage } from "@multica/core/platform";
 import { createSafeId } from "@multica/core/utils";
@@ -9,7 +10,10 @@ import { isIssueDraftPath, resourceKeyForUrl, useTabStore, type WorkspaceTabGrou
 export function openIssueTab() {
   const { activeWorkspaceSlug, addTab, setActiveTab } = useTabStore.getState();
   if (!activeWorkspaceSlug) return;
-  const url = paths.workspace(activeWorkspaceSlug).composeIssue(createSafeId());
+  const workspace = paths.workspace(activeWorkspaceSlug);
+  const url = useIssueOpeningStore.getState().newTabTarget === "issues"
+    ? workspace.issues()
+    : workspace.composeIssue(createSafeId());
   const id = addTab(url, "");
   if (id) setActiveTab(id);
 }

@@ -670,6 +670,12 @@
     "ask_agent_last_used": "Dernier utilisé"
   },
   "issue": {
+    "new_tab": {
+      "label": "À l’ouverture d’un onglet",
+      "hint": "S’applique à tous les espaces de travail sur cet appareil.",
+      "create": "Nouvelle tâche",
+      "issues": "Toutes les tâches"
+    },
     "opening": {
       "title": "Ouverture des tâches",
       "click": "Un clic sur une carte ou une ligne ouvre",
