@@ -8,8 +8,20 @@ INSERT INTO notification_preference (workspace_id, user_id, preferences)
 SELECT $1, $2, $3
 WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
 ON CONFLICT (workspace_id, user_id)
-DO UPDATE SET preferences = $3, updated_at = now()
+-- A legacy PUT replaces notification settings, not the first-result receipt.
+DO UPDATE SET preferences = EXCLUDED.preferences || CASE
+    WHEN notification_preference.preferences ? 'first_result_shown' THEN '{"first_result_shown":"yes"}'::jsonb
+    ELSE '{}'::jsonb END, updated_at = now()
 RETURNING *;
+
+-- name: ClaimFirstResultNotice :execrows
+-- Only one foreground client can show this notice for a member and workspace.
+INSERT INTO notification_preference (workspace_id, user_id, preferences)
+SELECT $1, $2, '{"first_result_shown":"yes"}'::jsonb
+WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
+ON CONFLICT (workspace_id, user_id)
+DO UPDATE SET preferences = notification_preference.preferences || EXCLUDED.preferences, updated_at = now()
+WHERE NOT (notification_preference.preferences ? 'first_result_shown');
 
 -- name: PatchNotificationPreference :one
 -- Takes the workspace write fence (see LockWorkspaceForDelete).

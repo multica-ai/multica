@@ -27,6 +27,20 @@ func TestGuidedProjectCopy(t *testing.T) {
 	}
 }
 
+func TestGuidedProjectWaitsForAReviewableResult(t *testing.T) {
+	for _, prompt := range []string{buildGuidedProjectKickoff("English", "p1", "Hello", ""), guidedProjectRules("p1")} {
+		for _, required := range []string{
+			"chat wakeup create --until-issues <issue-id> --state ready",
+			"Ask for acceptance only after showing it",
+			"multica project status p1 completed",
+		} {
+			if !strings.Contains(prompt, required) {
+				t.Errorf("missing %q in %s", required, prompt)
+			}
+		}
+	}
+}
+
 func TestRenameInGuidedProjectLeavesEditsAlone(t *testing.T) {
 	overview := guidedProjectOverview("en", "Mika")
 	overview = strings.Replace(overview, "- [ ] See how", "- [x] See how", 1)
@@ -113,6 +127,42 @@ func TestStartGuidedProject(t *testing.T) {
 
 	off, _ := newWorkbenchHandler(t, false)
 	startGuided(t, off, map[string]any{"lead_agent_id": lead, "language": "en"}, http.StatusForbidden)
+}
+
+func TestFirstResultNotice(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	h, _ := newWorkbenchHandler(t, true)
+	rt := dbfx.Runtime(t, "Notice runtime", testutil.Cols{"status": "offline"})
+	lead := dbfx.Agent(t, "Notice lead", rt)
+	p := startGuided(t, h, map[string]any{"lead_agent_id": lead, "language": "en"}, http.StatusCreated)
+	cleanupCreatedProject(t, p.ID, p.ChatSessionID)
+	dbfx.Cleanup(t, `DELETE FROM notification_preference WHERE workspace_id=$1 AND user_id=$2`, testWorkspaceID, testUserID)
+	claim := func() bool {
+		t.Helper()
+		req := withMemberEvalCtx(t, newRequest(http.MethodPost, "/api/projects/guided/first-result/claim", nil), testUserID)
+		var result struct{ Show bool }
+		testutil.Call(t, h.ClaimFirstResultNotice, req).Want(http.StatusOK).JSON(&result)
+		return result.Show
+	}
+	if claim() {
+		t.Fatal("the result has not been accepted")
+	}
+	dbfx.Exec(t, `UPDATE project SET status='completed' WHERE id=$1`, p.ID)
+	testutil.Call(t, h.PatchNotificationPreferences, notificationPreferenceRequest(t, http.MethodPatch, map[string]string{"comments": "muted"})).Want(http.StatusOK)
+	if !claim() || claim() {
+		t.Fatal("exactly one device should show the notice")
+	}
+	var pref struct{ Preferences map[string]string }
+	testutil.Call(t, h.GetNotificationPreferences, notificationPreferenceRequest(t, http.MethodGet, nil)).Want(http.StatusOK).JSON(&pref)
+	if pref.Preferences["comments"] != "muted" || pref.Preferences["first_result_shown"] != "" {
+		t.Fatalf("unexpected public preferences: %v", pref.Preferences)
+	}
+	testutil.Call(t, h.UpdateNotificationPreferences, notificationPreferenceRequest(t, http.MethodPut, map[string]string{})).Want(http.StatusOK)
+	if claim() {
+		t.Fatal("an older client's settings update reset the notice")
+	}
 }
 
 func TestRuntimeTrial(t *testing.T) {

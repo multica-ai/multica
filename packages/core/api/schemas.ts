@@ -2156,6 +2156,10 @@ export const GuidedProjectSchema = z.object({
   project: ProjectSchema.nullable().default(null),
 }).loose();
 
+export const FirstResultClaimSchema = z.object({
+  show: z.boolean().catch(false),
+}).loose();
+
 export const ArchiveProjectResponseSchema = ProjectSchema.extend({
   paused_autopilot_ids: z.array(z.string()).default([]).catch([]),
 });

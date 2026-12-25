@@ -2776,6 +2776,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 				// The project onboarding ends in (MUL-11767).
 				r.With(handler.RequireHumanActor).Get("/guided", h.GetGuidedProject)
 				r.With(handler.RequireHumanActor).Post("/guided", h.StartGuidedProject)
+				r.With(handler.RequireHumanActor).Post("/guided/first-result/claim", h.ClaimFirstResultNotice)
 				r.Get("/", h.ListProjects)
 				r.Post("/", h.CreateProject)
 				r.Route("/{id}", func(r chi.Router) {

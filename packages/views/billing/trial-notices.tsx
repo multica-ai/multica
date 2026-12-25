@@ -82,7 +82,7 @@ function formatDate(value: number, locale: string): string {
  * A workspace that predates automatic trials and has never had one gets the
  * launch offer instead, for owners and admins.
  *
- * Each shows once per device. Nothing here decides access; the server does.
+ * Only the first-result dialog is shared across devices. The server decides access.
  */
 export function WorkspaceTrialNotices() {
   const workspace = useCurrentWorkspace();
@@ -118,12 +118,7 @@ export function WorkspaceTrialNotices() {
           />
         ) : null}
         {firstResult === "accepted" ? (
-          <FirstResultDialog
-            key={`${wsId}:${trial.endsAt}:first-result`}
-            wsId={wsId}
-            userId={userId}
-            endsAt={trial.endsAt}
-          />
+          <FirstResultDialog key={`${wsId}:${userId}:first-result`} wsId={wsId} />
         ) : null}
         {/* In Multica 1.0 the guided project ends with this news, once there is a result to weigh it
             by, and people who were invited are not greeted with a plan they do not manage. */}

@@ -492,6 +492,7 @@ import {
   SearchIssuesResponseSchema,
   ProjectSchema,
   GuidedProjectSchema,
+  FirstResultClaimSchema,
   RuntimeTrialListSchema,
   RuntimeTrialSchema,
   ArchiveProjectResponseSchema,
@@ -6046,6 +6047,16 @@ export class ApiClient {
   async getGuidedProject(workspaceSlug?: string): Promise<Project | null> {
     const raw = await this.fetch<unknown>("/api/projects/guided", { headers: workspaceHeader(workspaceSlug) });
     return parseWithFallback(raw, GuidedProjectSchema, { project: null }, { endpoint: "GET /api/projects/guided" }).project;
+  }
+
+  /** Only one device can show the first-result dialog for this member and workspace. */
+  async claimFirstResultNotice(workspaceId: string): Promise<boolean> {
+    const endpoint = "/api/projects/guided/first-result/claim";
+    const raw = await this.fetch<unknown>(endpoint, {
+      method: "POST",
+      headers: workspaceHeader({ workspaceId }),
+    });
+    return parseWithFallback(raw, FirstResultClaimSchema, { show: false }, { endpoint: `POST ${endpoint}` }).show;
   }
 
   /** Creates it, or returns the one that exists. */

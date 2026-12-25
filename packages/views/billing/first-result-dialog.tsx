@@ -2,10 +2,8 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { api } from "@multica/core/api";
 import {
-  trialNoticeKey,
-  hasSeenTrialNotice,
-  useTrialNoticeStore,
   workspaceSubscriptionPricesOptions,
   workspaceSubscriptionSummaryOptions,
 } from "@multica/core/billing";
@@ -47,30 +45,46 @@ export function useFirstResult(enabled: boolean): "loading" | "none" | "working"
 }
 
 /** Shown once, after the first result has been accepted: go on with the trial, or pick a plan. */
-export function FirstResultDialog({ wsId, userId, endsAt }: { wsId: string; userId?: string | null; endsAt: number }) {
+export function FirstResultDialog({ wsId }: { wsId: string }) {
   const { t } = useT("billing");
   const navigation = useNavigation();
   const paths = useWorkspacePaths();
-  const seen = useTrialNoticeStore((s) => hasSeenTrialNotice(s.seen, wsId, endsAt, "first-result", userId));
-  const markSeenKey = useTrialNoticeStore((s) => s.markSeen);
   const surveyPending = useSessionPromptStore((s) => s.surveyPending);
   const sessionDialogOpen = useSessionPromptStore((s) => s.activeDialogs.length > 0);
   const modalOpen = useModalStore((s) => s.modal !== null);
-  const visible = !seen && !surveyPending && !sessionDialogOpen && !modalOpen;
+  const visible = !surveyPending && !sessionDialogOpen && !modalOpen;
   const [interval, setInterval] = useState<WorkspaceSubscriptionInterval>("year");
-  const prices = useQuery({ ...workspaceSubscriptionPricesOptions(wsId), enabled: !seen });
-  const summary = useQuery({ ...workspaceSubscriptionSummaryOptions(wsId), enabled: !seen });
+  const prices = useQuery(workspaceSubscriptionPricesOptions(wsId));
+  const summary = useQuery(workspaceSubscriptionSummaryOptions(wsId));
 
   // Opens with its prices in place; a failed read opens it all the same.
   const ready = !prices.isPending && !summary.isPending;
   const [opened, setOpened] = useState(false);
+  const attempted = useRef(false);
   const keepTrialRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
-    if (ready) setOpened(true);
-  }, [ready]);
-  if (!visible || !(ready || opened)) return null;
+    if (!visible || !ready || attempted.current) return;
+    // Give the member time to read the closing reply. A background window
+    // should never consume the only opportunity to see the plans.
+    let timer: ReturnType<typeof setTimeout>;
+    const schedule = () => {
+      clearTimeout(timer);
+      if (document.hidden || attempted.current) return;
+      timer = setTimeout(() => {
+        attempted.current = true;
+        void api.claimFirstResultNotice(wsId).then(setOpened).catch(() => setOpened(false));
+      }, 5000);
+    };
+    schedule();
+    document.addEventListener("visibilitychange", schedule);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", schedule);
+    };
+  }, [visible, ready, wsId]);
+  if (!visible || !opened) return null;
 
-  const markSeen = () => markSeenKey(trialNoticeKey(wsId, endsAt, "first-result", userId));
+  const markSeen = () => setOpened(false);
   const launchDiscount = prices.data?.launchDiscount ?? null;
   const discount = launchDiscount && Date.parse(launchDiscount.endsAt) > Date.now() ? launchDiscount : null;
 

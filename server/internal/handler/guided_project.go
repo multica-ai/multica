@@ -57,6 +57,34 @@ func (h *Handler) GetGuidedProject(w http.ResponseWriter, r *http.Request) {
 	h.writeGuidedProject(w, r, http.StatusOK, project)
 }
 
+// ClaimFirstResultNotice lets one device show the plans after acceptance.
+func (h *Handler) ClaimFirstResultNotice(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	member, ok := h.requireWorkspaceRole(w, r, ctxWorkspaceID(ctx), "workspace not found", "owner", "admin")
+	if !ok || !h.requireProjectWorkbenchEnabled(w, r) {
+		return
+	}
+	project, err := h.Queries.GetGuidedProject(ctx, db.GetGuidedProjectParams{
+		WorkspaceID: member.WorkspaceID, CreatorID: member.UserID,
+	})
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && (project.Status != "completed" || project.ArchivedAt.Valid)) {
+		writeJSON(w, http.StatusOK, map[string]bool{"show": false})
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to load the guided project")
+		return
+	}
+	n, err := h.Queries.ClaimFirstResultNotice(ctx, db.ClaimFirstResultNoticeParams{
+		WorkspaceID: member.WorkspaceID, UserID: member.UserID,
+	})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to claim the first result notice")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"show": n == 1})
+}
+
 // StartGuidedProject creates the one project that ends onboarding (MUL-11767):
 // its overview, the caller's own chat with the teammate, and the teammate's
 // first message, which the product writes so it is there at once whatever the
@@ -225,8 +253,11 @@ This turn is read-only: create no issue, change nothing anywhere, and end by ask
 // when the chat moves to a fresh model session, which has not seen the kickoff.
 func guidedProjectRules(projectID string) string {
 	return fmt.Sprintf(`[Guided first project — rules for the whole conversation]
+This project has its own walkthrough. Skip the multica-onboarding chat walkthrough, which ends at issue handoff.
 - Suggest, then wait. Start work, and change or send anything outside this chat, only after the member agrees to that specific thing.
 - One thing at a time. Do it as one issue in this project, and show the member the result here first.
+- If work continues on the issue, set a chat wakeup before replying: multica chat wakeup create --until-issues <issue-id> --state ready --wake-on-blocked --title "<goal>" --instruction "<report the result here for acceptance or explain the blocker>". Waiting for done would wait for the very acceptance you need to ask for.
+- Read the issue's actual result and present it here. Ask for acceptance only after showing it. A go-ahead to start, a handoff or a task status is never acceptance.
 - What you read in the member's own apps stays in this chat. Never copy it into the overview, an issue or a comment.
 - The steps are task-list items in the project overview. When one is really done, tick it by replacing its "- [ ]" with "- [x]" through `+"`multica project edit-description %[1]s`"+`. Leave text the member changed as it is.
 - The project ends when the member accepts the result, and only then. Tick the last step, run `+"`multica project status %[1]s completed`"+`, and ask whether to set up a new project for what comes next. Create it only if they say yes.

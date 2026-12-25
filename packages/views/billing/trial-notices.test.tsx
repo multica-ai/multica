@@ -44,6 +44,7 @@ const h = vi.hoisted(() => {
     /** The member and storage limit actions; undefined means not answered. */
     limitAction: "observe" as "off" | "observe" | "enforce" | undefined,
     startWorkspaceTrial: vi.fn(),
+    claimFirstResultNotice: vi.fn(),
     captureLaunchOfferAction: vi.fn(),
     push: vi.fn(),
     pathname: "/acme/issues",
@@ -57,6 +58,11 @@ const h = vi.hoisted(() => {
     })),
   };
 });
+
+vi.mock("@multica/core/api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@multica/core/api")>()),
+  api: { claimFirstResultNotice: h.claimFirstResultNotice },
+}));
 
 vi.mock("@multica/core/billing", async () => {
   const actual = await vi.importActual<typeof import("@multica/core/billing")>("@multica/core/billing");
@@ -722,12 +728,17 @@ describe("LaunchOfferDialog", () => {
 });
 
 describe("after the first result (MUL-11767)", () => {
+  const readReply = async () => {
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+  };
   const prices = {
     pro: { month: null, year: null },
     business: { month: null, year: null },
     scale: null,
   };
   beforeEach(() => {
+    vi.useFakeTimers();
+    h.claimFirstResultNotice.mockReset().mockResolvedValueOnce(true).mockResolvedValue(false);
     useTrialNoticeStore.setState({ seen: [] });
     h.workspace = { id: "ws-1", name: "Acme Labs", feature_flags: { multica_v1: true } };
     h.trial = active({ day: 1 });
@@ -737,6 +748,7 @@ describe("after the first result (MUL-11767)", () => {
     h.turnRunning = false;
     h.push.mockClear();
     return () => {
+      vi.useRealTimers();
       h.workspace = { id: "ws-1", name: "Acme Labs" };
       h.guided = undefined;
     };
@@ -751,30 +763,66 @@ describe("after the first result (MUL-11767)", () => {
     expect(welcome()).toBeNull();
   });
 
-  it("waits for the closing words, then shows the plans once, without a discount there is not", () => {
+  it("waits for the closing reply and opens only on the device granted the claim", async () => {
     h.guided = { status: "completed", chat_session_id: "s1" };
     h.turnRunning = true;
     const first = renderWithI18n(<WorkspaceTrialNotices />);
+    await readReply();
+    expect(h.claimFirstResultNotice).not.toHaveBeenCalled();
     expect(dialog()).toBeNull();
     first.unmount();
 
     h.turnRunning = false;
     const second = renderWithI18n(<WorkspaceTrialNotices />);
+    expect(dialog()).toBeNull();
+    await readReply();
+    expect(h.claimFirstResultNotice).toHaveBeenCalledWith("ws-1");
     expect(dialog()).toBeTruthy();
     expect(screen.queryByText(/launch offer/)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Continue free trial" }));
     expect(dialog()).toBeNull();
     second.unmount();
+    useTrialNoticeStore.setState({ seen: [] });
     renderWithI18n(<WorkspaceTrialNotices />);
+    await readReply();
+    expect(h.claimFirstResultNotice).toHaveBeenCalledTimes(2);
     expect(dialog()).toBeNull();
   });
 
-  it("waits behind the full-window setup of another workspace", () => {
+  it("does not consume the claim in a background tab", async () => {
+    h.guided = { status: "completed", chat_session_id: "s1" };
+    const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+    try {
+      renderWithI18n(<WorkspaceTrialNotices />);
+      await readReply();
+      expect(h.claimFirstResultNotice).not.toHaveBeenCalled();
+      hidden.mockReturnValue(false);
+      document.dispatchEvent(new Event("visibilitychange"));
+      await readReply();
+      expect(dialog()).toBeTruthy();
+    } finally {
+      hidden.mockRestore();
+    }
+  });
+
+  it("stays closed if the claim fails", async () => {
+    h.guided = { status: "completed", chat_session_id: "s1" };
+    h.claimFirstResultNotice.mockReset().mockRejectedValue(new Error("offline"));
+    renderWithI18n(<WorkspaceTrialNotices />);
+    await readReply();
+    expect(h.claimFirstResultNotice).toHaveBeenCalledOnce();
+    expect(dialog()).toBeNull();
+  });
+
+  it("waits behind the full-window setup of another workspace", async () => {
     h.guided = { status: "completed", chat_session_id: "s1" };
     useSessionPromptStore.getState().setDialogOpen(SETUP_DIALOG, true);
     renderWithI18n(<WorkspaceTrialNotices />);
+    await readReply();
+    expect(h.claimFirstResultNotice).not.toHaveBeenCalled();
     expect(dialog()).toBeNull();
     act(() => useSessionPromptStore.getState().setDialogOpen(SETUP_DIALOG, false));
+    await readReply();
     expect(dialog()).not.toBeNull();
   });
 

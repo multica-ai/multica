@@ -40,6 +40,28 @@ func notificationPreferenceRequest(
 	)
 }
 
+func TestFirstResultNoticeConcurrentDevices(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	ws := dbfx.Workspace(t, "First result", "first-result-claim")
+	dbfx.Member(t, ws, testUserID, "owner")
+	params := db.ClaimFirstResultNoticeParams{WorkspaceID: parseUUID(ws), UserID: parseUUID(testUserID)}
+	claims := make(chan int64, 2)
+	for range 2 {
+		go func() {
+			n, err := testHandler.Queries.ClaimFirstResultNotice(t.Context(), params)
+			if err != nil {
+				t.Errorf("claim: %v", err)
+			}
+			claims <- n
+		}()
+	}
+	if n := <-claims + <-claims; n != 1 {
+		t.Fatalf("got %d grants for two simultaneous devices, want one", n)
+	}
+}
+
 func TestPatchNotificationPreferencesMergesWithoutReplacing(t *testing.T) {
 	if testHandler == nil || testPool == nil {
 		t.Skip("database not available")
