@@ -684,6 +684,12 @@ func (s *IssueWakeupService) dispatchSystem(ctx context.Context, prev db.IssueWa
 		}
 		return err
 	}
+	if waitsForDelivery && !hints.closing && !hints.own {
+		// Only delivery reads these changes and the scheduled rechecks. Like an
+		// added sub-issue they close nothing: parking the next stage's work
+		// after the stage before it closed is no news about that stage.
+		hints.added = true
+	}
 	wakes, state, err := judgePass(ctx, tx, w, hints, met, crossed, fingerprint)
 	if err != nil {
 		return err
@@ -694,10 +700,14 @@ func (s *IssueWakeupService) dispatchSystem(ctx context.Context, prev db.IssueWa
 		if err != nil {
 			return err
 		}
-		if stored.Owed && met && !wakes {
-			// Still due, as the next stage still needs someone, and not this
-			// pass's doing. A pass that closed another stage is judged by itself.
-			wakes, state, hints.causes = true, fingerprint, nil
+		nextStage, _ := observed["next_stage"].(int32)
+		if stored.Owed > 0 && met {
+			wakes, state = true, fingerprint
+			// The wake stays due whoever made this pass's changes, unless they
+			// got past the owed stage: closing or moving what it still held.
+			if nextStage <= stored.Owed || !hints.closing {
+				hints.causes = nil
+			}
 		}
 		// The agent's own run on the parent closed the stage. It knows, so this
 		// starts no run (acknowledgedBySelf) and what changed stays unreported.
@@ -727,7 +737,11 @@ func (s *IssueWakeupService) dispatchSystem(ctx context.Context, prev db.IssueWa
 				reading.changed = reading.unreported()
 			}
 		}
-		state = childDoneState{Stage: state, Owed: owed, Changed: reading.changed}.String()
+		after := childDoneState{Stage: state, Changed: reading.changed}
+		if owed {
+			after.Owed = max(stored.Owed, nextStage)
+		}
+		state = after.String()
 		next = reading.recheck(now, owed)
 	}
 	if wakes {

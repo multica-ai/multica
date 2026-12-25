@@ -108,16 +108,18 @@ func childDoneConditionFor(timing string) json.RawMessage {
 // last wake.
 type childDoneState struct {
 	Stage string
-	// Owed: that stage closed and its wake still waits for a run to end.
-	Owed    bool
+	// Owed is a stage that waits for someone to promote it although the wake
+	// that says so still waits for a run to end. It is stored in place of the
+	// stage reading, which is judged again then. 0 when no wake is owed.
+	Owed    int32
 	Changed []pgtype.UUID
 }
 
 const childStageOwed = "owed:"
 
 func (s childDoneState) String() string {
-	if s.Owed {
-		s.Stage = childStageOwed + s.Stage
+	if s.Owed > 0 {
+		s.Stage = childStageOwed + strconv.Itoa(int(s.Owed))
 	}
 	if len(s.Changed) == 0 {
 		return s.Stage
@@ -131,8 +133,11 @@ func (s childDoneState) String() string {
 
 func parseChildDoneState(raw string) childDoneState {
 	stage, list, _ := strings.Cut(raw, "|")
-	var state childDoneState
-	state.Stage, state.Owed = strings.CutPrefix(stage, childStageOwed)
+	state := childDoneState{Stage: stage}
+	if owed, ok := strings.CutPrefix(stage, childStageOwed); ok {
+		n, _ := strconv.ParseInt(owed, 10, 32)
+		state = childDoneState{Owed: int32(n)}
+	}
 	for _, part := range strings.Split(list, ",") {
 		if id, err := util.ParseUUID(part); err == nil {
 			state.Changed = append(state.Changed, id)

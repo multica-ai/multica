@@ -543,15 +543,30 @@ func TestDeliveryStageWakeWaitsForTheParentRun(t *testing.T) {
 		c.woken(t, "it knows the stage is closed", 1)
 	})
 
-	// The first stage is somebody else's doing, but the agent moved on from it.
-	for name, sql := range map[string]string{
-		"closing its last sub-issue":   "UPDATE issue SET status='cancelled' WHERE id=$1",
-		"moving its last sub-issue on": "UPDATE issue SET stage=3 WHERE id=$1",
+	// Stage 1 was closed by somebody else while the agent works, so it is owed a
+	// wake about stage 2. What happens to stage 2 then decides.
+	for _, tc := range []struct {
+		name     string
+		doneToo  bool // stage 2 also holds a finished sub-issue
+		external bool
+		sql      string
+		want     int
+	}{
+		{"the agent closes what stage 2 held", false, false, "UPDATE issue SET status='cancelled' WHERE id=$1", 1},
+		{"the agent moves it on", false, false, "UPDATE issue SET stage=3 WHERE id=$1", 1},
+		{"the agent moves the last open one on", true, false, "UPDATE issue SET stage=3 WHERE id=$1", 1},
+		{"the agent takes it out of its stage", false, false, "UPDATE issue SET stage=NULL WHERE id=$1", 1},
+		{"somebody else closes what stage 2 held", false, true, "UPDATE issue SET status='cancelled' WHERE id=$1", 2},
+		{"somebody else moves it on", false, true, "UPDATE issue SET stage=3 WHERE id=$1", 2},
+		{"somebody else moves the last open one on", true, true, "UPDATE issue SET stage=3 WHERE id=$1", 2},
+		{"the agent only renames it", false, false, "UPDATE issue SET title='Renamed' WHERE id=$1", 2},
 	} {
-		t.Run("not once the agent finished the next stage by "+name, func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
 			c := newDeliveryWave(t)
 			first, run := c.worker(t, 1)
-			c.child(t, "done", 2)
+			if tc.doneToo {
+				c.child(t, "done", 2)
+			}
 			second := c.child(t, "backlog", 2)
 			c.child(t, "backlog", 3)
 			c.pass(t)
@@ -562,13 +577,91 @@ func TestDeliveryStageWakeWaitsForTheParentRun(t *testing.T) {
 			parentRun := c.run(t, util.UUIDToString(c.issue))
 			c.set(t, first, "done")
 			c.pass(t)
-			c.byRun(t, parentRun, sql, second)
+			if tc.external {
+				c.Exec(t, tc.sql, second)
+			} else {
+				c.byRun(t, parentRun, tc.sql, second)
+			}
 			c.pass(t)
+			c.woken(t, "the parent's agent is still working", 1)
 			c.end(t, parentRun, "completed")
 			c.tick(t)
-			c.woken(t, "it knows stage 3 is next", 1)
+			c.woken(t, "its run ended", tc.want)
 		})
 	}
+
+	// Stages 1 and 2 delivered and the agent heard; somebody closed them while
+	// it works. It never learns about that if the wake about stage 3 is lost.
+	twoStages := func(t *testing.T) (c deliveryWave, parentRun, first, second, third string) {
+		t.Helper()
+		c = newDeliveryWave(t)
+		first, run := c.worker(t, 1)
+		second, run2 := c.worker(t, 2)
+		third = c.child(t, "backlog", 3)
+		c.child(t, "backlog", 4)
+		c.pass(t)
+		c.set(t, first, "in_review")
+		c.end(t, run, "completed")
+		c.set(t, second, "in_review")
+		c.end(t, run2, "completed")
+		c.woken(t, "first round", 1)
+		c.finishParent(t)
+		return c, c.run(t, util.UUIDToString(c.issue)), first, second, third
+	}
+
+	t.Run("still owed after the agent moves work to an earlier stage and back", func(t *testing.T) {
+		c, parentRun, first, second, third := twoStages(t)
+		other := c.child(t, "backlog", 3)
+		c.set(t, first, "done")
+		c.set(t, second, "done")
+		c.pass(t)
+		for _, stage := range []int{2, 3} {
+			c.byRun(t, parentRun, "UPDATE issue SET stage=$2 WHERE id=$1", other, stage)
+			c.pass(t)
+		}
+		c.end(t, parentRun, "completed")
+		c.woken(t, "stage 3 still waits", 2)
+		wantOutcomes(t, "stage wake", c.outcomes(t), map[string]string{first: "delivered", second: "delivered", third: "not_started", other: "not_started",
+			c.text(t, "SELECT id::text FROM issue WHERE parent_issue_id=$1 AND stage=4", c.issue): "not_started"})
+	})
+
+	t.Run("still owed after the parent was parked", func(t *testing.T) {
+		c, parentRun, first, second, _ := twoStages(t)
+		c.set(t, first, "done")
+		c.set(t, second, "done")
+		c.pass(t)
+		c.set(t, util.UUIDToString(c.issue), "backlog")
+		c.tick(t)
+		c.set(t, c.text(t, "SELECT id::text FROM issue WHERE parent_issue_id=$1 AND stage=3", c.issue), "cancelled")
+		c.pass(t)
+		c.byRun(t, parentRun, "UPDATE issue SET status='in_progress' WHERE id=$1", c.issue)
+		c.tick(t)
+		c.woken(t, "the parent's agent is still working", 1)
+		c.end(t, parentRun, "completed")
+		c.woken(t, "stage 4 waits, by somebody else's doing", 2)
+	})
+
+	t.Run("parking the next stage's work closes nothing", func(t *testing.T) {
+		c := newDeliveryWave(t)
+		first, run := c.worker(t, 1)
+		second := c.child(t, "blocked", 2)
+		c.Exec(t, "UPDATE issue SET assignee_type='agent',assignee_id=$2 WHERE id=$1", second, c.agent)
+		c.pass(t)
+		c.set(t, first, "done")
+		c.end(t, run, "completed")
+		c.woken(t, "first round", 1)
+		c.finishParent(t)
+		c.set(t, second, "backlog")
+		c.pass(t)
+		c.tick(t)
+		c.woken(t, "somebody parked stage 2", 1)
+
+		third := c.child(t, "backlog", 3)
+		c.set(t, second, "done")
+		c.pass(t)
+		c.woken(t, "stage 2 closed, stage 3 is parked", 2)
+		wantOutcomes(t, "stage wake", c.outcomes(t), map[string]string{first: "delivered", second: "delivered*", third: "not_started"})
+	})
 
 	t.Run("a sub-issue still at work is left for the next wake", func(t *testing.T) {
 		c := newDeliveryWave(t)
@@ -863,7 +956,7 @@ func TestSubIssueDeliveryNews(t *testing.T) {
 
 func TestChildDoneStateRoundTrip(t *testing.T) {
 	id := pgtype.UUID{Bytes: [16]byte{1}, Valid: true}
-	for _, state := range []childDoneState{{}, {Stage: "stage:2"}, {Changed: []pgtype.UUID{id}}, {Stage: "stage:1", Changed: []pgtype.UUID{id, id}}, {Stage: "stage:1", Owed: true}, {Owed: true, Changed: []pgtype.UUID{id}}} {
+	for _, state := range []childDoneState{{}, {Stage: "stage:2"}, {Changed: []pgtype.UUID{id}}, {Stage: "stage:1", Changed: []pgtype.UUID{id, id}}, {Owed: 2}, {Owed: 3, Changed: []pgtype.UUID{id}}} {
 		if got := parseChildDoneState(state.String()); got.Stage != state.Stage || got.Owed != state.Owed || len(got.Changed) != len(state.Changed) {
 			t.Errorf("%q reads back as %+v", state.String(), got)
 		}
