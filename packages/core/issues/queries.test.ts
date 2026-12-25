@@ -764,6 +764,18 @@ describe("issueIdentifierOptions", () => {
     expect(qc.getQueryData(issueKeys.detail(WS_ID, "issue-7"))).toMatchObject({ id: "issue-7" });
   });
 
+  it.each(["mention", "link"])("keeps detail invalidated when resolving a %s", async (source) => {
+    const key = issueKeys.detail(WS_ID, "issue-7");
+    qc.setQueryData(key, { ...makeIssue(7), title: "Old" });
+    await qc.invalidateQueries({ queryKey: key });
+    installFakeIssueApi(vi.fn().mockResolvedValue(makeIssue(7)));
+    if (source === "mention") await qc.fetchQuery(issueIdentifierOptions(WS_ID, "MUL-7"));
+    else await fetchIssueByRef(qc, WS_ID, "MUL-7");
+    expect(qc.getQueryState(key)?.isInvalidated).toBe(true);
+    const detail = await qc.fetchQuery({ queryKey: key, staleTime: Infinity, queryFn: async () => makeIssue(7) });
+    expect(detail).toEqual(makeIssue(7));
+  });
+
   it("keeps a newer issue already cached under its UUID", async () => {
     qc.setQueryData(issueKeys.detail(WS_ID, "issue-7"), { ...makeIssue(7), title: "Renamed" });
     installFakeIssueApi(vi.fn().mockResolvedValue(makeIssue(7)));

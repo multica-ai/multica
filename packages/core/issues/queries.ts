@@ -580,6 +580,13 @@ export function sidebarIssuesOptions(
   });
 }
 
+function seedIssueDetail(qc: QueryClient, wsId: string, issue: Issue) {
+  // Returning the existing object would clear its invalidation flag.
+  qc.setQueryData<Issue>(issueKeys.detail(wsId, issue.id), (old) =>
+    old === undefined ? issue : undefined,
+  );
+}
+
 export function issueDetailOptions(wsId: string, id: string) {
   return queryOptions({
     queryKey: issueKeys.detail(wsId, id),
@@ -621,7 +628,7 @@ export function issueIdentifierOptions(wsId: string, identifier: string) {
       try {
         const issue = await api.getIssue(identifier);
         // The chip reads the issue by its UUID. Save it that second request.
-        client.setQueryData<Issue>(issueKeys.detail(wsId, issue.id), (old) => old ?? issue);
+        seedIssueDetail(client, wsId, issue);
         return issue;
       } catch (err) {
         // Unknown identifier / wrong workspace prefix → render as plain text.
@@ -788,7 +795,7 @@ export async function fetchIssueByRef(qc: QueryClient, wsId: string, ref: string
       state.data && !qc.getQueryData(issueKeys.detail(wsId, state.data.id)) ? 0 : Infinity,
   });
   if (issue.id !== ref) {
-    qc.setQueryData<Issue>(issueKeys.detail(wsId, issue.id), (old) => old ?? issue);
+    seedIssueDetail(qc, wsId, issue);
   }
   return issue;
 }

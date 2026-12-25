@@ -96,26 +96,43 @@ export default async function chatSend({ open, sample, record, check, checks, ap
       api("POST", "/api/issues", { title: `Motion ${Date.now()}-${n}: review the latency numbers of every pool` })));
     const tags = issues.map((issue) => `[${issue.identifier}](mention://issue/${issue.id})`).join(", ");
     const session = await api("POST", "/api/chat/sessions", { agent_id: agent.id, title: "Tags check" });
-    await api("POST", `/api/chat/sessions/${session.id}/messages`, { content: "What is still open?" });
+    // Keep the list overflowing, but the final question on screen. Inserting
+    // the work log can lift the question while the heading stays put.
+    await api("POST", `/api/chat/sessions/${session.id}/messages`, { content: "Show the results." });
+    await api("POST", `/api/daemon/tasks/${await startTask(session.id)}/complete`, { output: LONG_REPLY });
+    const question = await api("POST", `/api/chat/sessions/${session.id}/messages`, { content: "What is still open?" });
     const taskId = await startTask(session.id);
     await post(taskId, { seq: 1, type: "tool_use", tool: "Bash", input: { command: "ls logs" } });
     await api("POST", `/api/daemon/tasks/${taskId}/complete`, {
-      output: `${LONG_REPLY}\n\n### Open work\n\nStill open: ${tags}.\n\n${PARAGRAPH}`,
+      output: `### Open work\n\nStill open: ${tags}.\n\n${PARAGRAPH}`,
     });
+    // Recent active chats prefetch their logs before we can delay them.
+    await api("PATCH", `/api/chat/sessions/${session.id}/archive`, { archived: true });
     const { page } = await openChat(options);
-    for (const url of ["**/api/issues/*", "**/api/tasks/*/messages"]) {
+    let delayedLog = false;
+    for (const url of ["**/api/issues/*", `**/api/tasks/${taskId}/messages`]) {
       await page.route(url, async (route) => {
+        if (route.request().url().includes(taskId)) delayedLog = true;
         await new Promise((resolve) => setTimeout(resolve, LOAD_DELAY_MS));
         await route.continue();
       });
     }
-    const frames = await sample(page, `${name}: open`, { heading: '[data-chat-message][data-role="assistant"] h3' }, async () => {
+    const targets = {
+      question: `[data-chat-message="${question.message_id}"]`,
+      heading: '[data-chat-message][data-role="assistant"] h3',
+    };
+    const frames = await sample(page, `${name}: open`, targets, async () => {
       await page.evaluate((path) => history.pushState(null, "", path), `/${slug}/chat?session=${session.id}`);
       await page.locator("a.issue-mention", { hasText: "Motion" }).nth(3).waitFor();
+      await page.locator('[data-slot="chat-thinking-stream"]').first().waitFor();
     }, { quietMs: 700 });
-    const y = checks.track(frames, "heading", "y");
-    const moved = Math.max(...y) - Math.min(...y);
-    return { ok: y.length > 0 && moved <= 0.5, detail: checks.describe(y) };
+    if (!delayedLog) throw new Error("Expected a cold work log request");
+    const tracks = Object.keys(targets).map((key) => ({ key, y: checks.track(frames, key, "y") }));
+    return {
+      ok: tracks.every(({ y }) => y.length > 1 && Math.min(...y) >= 0 && Math.max(...y) < page.viewportSize().height &&
+        Math.max(...y) - Math.min(...y) <= 0.5),
+      detail: tracks.map(({ key, y }) => `${key}: ${checks.describe(y)}`).join(", "),
+    };
   }
 
   for (const { name, options } of PASSES) {
