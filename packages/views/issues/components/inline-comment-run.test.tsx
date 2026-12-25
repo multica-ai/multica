@@ -61,7 +61,8 @@ describe("InlineCommentRun", () => {
     ]);
     setup(task());
     fireEvent.click(screen.getByRole("button", { name: /View activity/ }));
-    const label = await screen.findByText(tool);
+    const labels = await screen.findAllByText("MCP · company-knowledge-base / search_documents_with_filters · release checklist");
+    const label = labels.find((element) => element.closest("summary"))!;
     label.style.overflowX = "hidden";
     Object.defineProperties(label, {
       scrollWidth: { value: 360 },
@@ -73,7 +74,7 @@ describe("InlineCommentRun", () => {
     await act(async () => { step?.focus(); });
     expect(step).toHaveFocus();
 
-    expect(document.querySelector("[data-slot='tooltip-content']")).toHaveTextContent(`${tool} · release checklist`);
+    expect(document.querySelector("[data-slot='tooltip-content']")).toHaveTextContent(`${tool} · MCP · company-knowledge-base / search_documents_with_filters · release checklist`);
   });
 
   it("places a delivered steer between the steps it arrived between", async () => {
@@ -616,6 +617,20 @@ describe("PlacedInlineCommentRun below a published reply", () => {
     fireEvent.click(screen.getByRole("button", { name: "Stop" }));
     fireEvent.click(await screen.findByRole("button", { name: "Stop run" }));
     await waitFor(() => expect(api.cancelTask).toHaveBeenCalledWith("issue", id));
+  });
+
+  it("uses the resolved MCP target without exposing withheld arguments", async () => {
+    vi.setSystemTime(startedAt + REPLY_PENDING_CALL_NOTICE_MS);
+    vi.mocked(api.listTaskMessages).mockResolvedValue([
+      { task_id: id, issue_id: "issue", seq: 1, type: "tool_use", tool: "mcp__docs__search",
+        input: { query: "private query" }, details_hidden: true, created_at: "2026-09-07T00:10:00Z" },
+    ]);
+    placed(task());
+    await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+
+    const status = await screen.findByRole("status");
+    expect(status).toHaveTextContent("MCP · docs / search");
+    expect(status).not.toHaveTextContent("private query");
   });
 
   it("stays settled when every call has returned or the run has ended", async () => {

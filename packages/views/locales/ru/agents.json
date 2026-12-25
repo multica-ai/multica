@@ -982,6 +982,8 @@
     "kind_text": "Агент",
     "kind_steer": "Добавленное сообщение",
     "kind_tool": "Инструмент",
+    "kind_skill": "Навык · {{name}}",
+    "kind_mcp": "MCP · {{server}} / {{tool}}",
     "kind_thinking": "Рассуждение",
     "kind_error": "Ошибка",
     "group_calls_one": "{{count}} вызов",

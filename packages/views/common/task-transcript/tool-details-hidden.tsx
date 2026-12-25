@@ -3,10 +3,11 @@
 import { Lock } from "@multica/ui/icons";
 import { useT } from "../../i18n";
 import type { TraceCallStep } from "./build-steps";
+import { toolCallDetailsHidden } from "./tool-call-semantics";
 
 /** The agent restricts its tool details and the server withheld this call's. */
 export function callDetailsHidden(step: TraceCallStep): boolean {
-  return step.call?.detailsHidden === true || step.result?.detailsHidden === true;
+  return toolCallDetailsHidden(step.call, step.result);
 }
 
 /** Stands in for a call's argument when the viewer may not read it. */

@@ -1,4 +1,5 @@
 import type { TimelineItem } from "./build-timeline";
+import { resolveToolCallEvent, toolCallDetailsHidden } from "./tool-call-semantics";
 
 /**
  * A run's steps, derived from the flat event stream.
@@ -73,7 +74,8 @@ export const MIN_GROUP_SIZE = 3;
  * rather than a tool-name allowlist, so it holds for every backend.
  */
 function isShellCall(step: TraceCallStep): boolean {
-  return typeof step.call?.input?.command === "string";
+  return !toolCallDetailsHidden(step.call, step.result) &&
+    typeof step.call?.input?.command === "string";
 }
 
 function timeMs(iso: string | undefined): number | undefined {
@@ -183,7 +185,11 @@ export function groupSteps(steps: TraceStep[]): TraceRow[] {
     if (
       step.kind === "call" &&
       !isShellCall(step) &&
-      (run.length === 0 || run[0]!.tool === step.tool)
+      (run.length === 0 || (
+        run[0]!.tool === step.tool &&
+        (resolveToolCallEvent(run[0]!.tool, run[0]!.call, toolCallDetailsHidden(run[0]!.call, run[0]!.result))?.identity ?? run[0]!.tool) ===
+          (resolveToolCallEvent(step.tool, step.call, toolCallDetailsHidden(step.call, step.result))?.identity ?? step.tool)
+      ))
     ) {
       run.push(step);
       continue;

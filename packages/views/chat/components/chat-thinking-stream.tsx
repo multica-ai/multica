@@ -54,6 +54,8 @@ import {
 } from "./chat-stage";
 import { getSavedWorkLogOpen, saveWorkLogOpen } from "./chat-view-memory";
 import { useT } from "../../i18n";
+import { ToolCallIcon } from "../../common/task-transcript/tool-call-icon";
+import { useToolCallLabels } from "../../common/task-transcript/use-tool-call-labels";
 import "./chat-thinking-stream.css";
 
 /** Twinkle order of the 3x3 pixel matrix — diagonal wave. */
@@ -129,11 +131,13 @@ export function ChatThinkingStream({
 }: ChatThinkingStreamProps) {
   const { t } = useT("chat");
   const { t: tAgents } = useT("agents");
+  const toolCallLabels = useToolCallLabels();
   const reduceMotion = useReducedMotion();
   const resolveStage = useResolveChatStage();
 
   const stepLabels = useMemo<ThinkingStepLabels>(
     () => ({
+      ...toolCallLabels,
       morePaths: (path: string, extraCount: number) =>
         tAgents(($) => $.transcript.patch_summary_more, {
           path,
@@ -155,7 +159,7 @@ export function ChatThinkingStream({
       editTarget: (target: string) =>
         t(($) => $.message_list.thinking.step_edit_target, { target }),
     }),
-    [t, tAgents],
+    [t, tAgents, toolCallLabels],
   );
 
   const { entries, stepCount } = useMemo(
@@ -682,7 +686,9 @@ function ThinkingStepRow({
   const useShimmer = isActive && !reduceMotion;
 
   const nodeIcon =
-    entry.kind === "search" ? (
+    entry.toolCall ? (
+      <ToolCallIcon call={entry.toolCall} className="size-4 text-muted-foreground" />
+    ) : entry.kind === "search" ? (
       entry.icon === "globe" ? (
         <GlobeSearchGlyph />
       ) : (
@@ -699,6 +705,8 @@ function ThinkingStepRow({
 
   const isToolRow = entry.kind === "search" || Boolean(entry.call);
   const commandParts = entry.kind === "step" ? entry.commandParts : undefined;
+  const rawTool = entry.kind === "search" ? entry.calls[0]?.tool : entry.call?.tool;
+  const accessibleLabel = entry.toolCall && rawTool ? `${rawTool} · ${label}` : label;
 
   const labelContent = commandParts ? (
     <span
@@ -792,7 +800,7 @@ function ThinkingStepRow({
             }}
           >
             <CollapsibleTrigger
-              aria-label={label}
+              aria-label={accessibleLabel}
               onClick={() => setSelectedCallSeq(null)}
               className="block w-full max-w-full cursor-pointer rounded-xs text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring focus-visible:outline-solid"
             >
@@ -918,7 +926,7 @@ function StepInspectSurface({
         <CallDetailBlock
           key={step.seq}
           step={step}
-          showHeader={calls.length > 1 || selectedCallSeq != null}
+          showHeader={calls.length > 1 || selectedCallSeq != null || Boolean(entry.toolCall)}
         />
       ))}
     </div>

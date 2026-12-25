@@ -931,6 +931,8 @@
     "purged_by": "Log da execução limpo por {{name}} · {{time}}",
     "kind_text": "Agente",
     "kind_tool": "Ferramenta",
+    "kind_skill": "Skill · {{name}}",
+    "kind_mcp": "MCP · {{server}} / {{tool}}",
     "kind_thinking": "Raciocínio",
     "kind_error": "Erro",
     "kind_steer": "Mensagem adicionada",

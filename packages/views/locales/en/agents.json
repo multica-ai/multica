@@ -931,6 +931,8 @@
     "purged_by": "Run log cleared by {{name}} · {{time}}",
     "kind_text": "Agent",
     "kind_tool": "Tool",
+    "kind_skill": "Skill · {{name}}",
+    "kind_mcp": "MCP · {{server}} / {{tool}}",
     "kind_thinking": "Thinking",
     "kind_error": "Error",
     "kind_steer": "Added message",

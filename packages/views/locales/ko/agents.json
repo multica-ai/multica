@@ -761,6 +761,8 @@
     "purged_by": "{{name}} 님이 실행 로그를 지웠습니다 · {{time}}",
     "kind_text": "에이전트",
     "kind_tool": "도구",
+    "kind_skill": "스킬 · {{name}}",
+    "kind_mcp": "MCP · {{server}} / {{tool}}",
     "kind_thinking": "사고",
     "kind_error": "오류",
     "kind_steer": "추가 메시지",

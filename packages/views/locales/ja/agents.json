@@ -761,6 +761,8 @@
     "purged_by": "{{name}} が実行ログを消去しました · {{time}}",
     "kind_text": "エージェント",
     "kind_tool": "ツール",
+    "kind_skill": "スキル · {{name}}",
+    "kind_mcp": "MCP · {{server}} / {{tool}}",
     "kind_thinking": "思考",
     "kind_error": "エラー",
     "kind_steer": "追加メッセージ",

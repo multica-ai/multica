@@ -905,6 +905,8 @@
     "purge_failed": "No se pudo borrar el registro de la ejecución",
     "purged_by": "Registro borrado por {{name}} · {{time}}",
     "kind_tool": "Herramienta",
+    "kind_skill": "Skill · {{name}}",
+    "kind_mcp": "MCP · {{server}} / {{tool}}",
     "kind_thinking": "Razonamiento",
     "kind_error": "Error",
     "kind_steer": "Mensaje añadido",

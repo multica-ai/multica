@@ -161,6 +161,15 @@ import {
   summarizeTaskUsage,
 } from "../../runtimes/utils";
 import { formatBytes } from "../format-bytes";
+import {
+  resolveToolCallEvent,
+  toolCallEventSummary,
+  toolCallLabel,
+  toolCallText,
+  type ToolCallLabels,
+} from "./tool-call-semantics";
+import { ToolCallIcon } from "./tool-call-icon";
+import { useToolCallLabels } from "./use-tool-call-labels";
 import "../../editor/styles/code.css";
 import "./task-transcript.css";
 
@@ -258,8 +267,14 @@ function timeMs(iso: string | undefined): number | undefined {
   return Number.isFinite(ms) ? ms : undefined;
 }
 
+function resolveStepToolCall(step: TraceCallStep) {
+  return resolveToolCallEvent(step.tool, step.call, callDetailsHidden(step));
+}
+
 function stepFilterKey(step: TranscriptStep): TranscriptFilterKey {
-  return step.kind === "call" ? `tool:${step.tool}` : step.kind;
+  return step.kind === "call"
+    ? resolveStepToolCall(step)?.identity ?? `tool:${step.tool}`
+    : step.kind;
 }
 
 /** Lowercased haystack for the in-run search. Outputs are clipped: a match
@@ -267,8 +282,11 @@ function stepFilterKey(step: TranscriptStep): TranscriptFilterKey {
 function stepHaystack(step: TranscriptStep): string {
   if (step.kind === "steer") return step.steer.content.toLowerCase();
   if (step.kind !== "call") return (step.item.content ?? "").toLowerCase();
+  const resolved = resolveStepToolCall(step);
+  const semanticLabel = resolved ? toolCallLabel(resolved) : "";
+  if (callDetailsHidden(step)) return `${step.tool} ${semanticLabel}`.toLowerCase();
   const input = step.call?.input ? JSON.stringify(step.call.input) : "";
-  return `${step.tool} ${input} ${(step.result?.output ?? "").slice(0, 4000)}`.toLowerCase();
+  return `${step.tool} ${semanticLabel} ${input} ${(step.result?.output ?? "").slice(0, 4000)}`.toLowerCase();
 }
 
 function StepIcon({ step, className }: { step: TranscriptStep; className?: string }) {
@@ -278,6 +296,9 @@ function StepIcon({ step, className }: { step: TranscriptStep; className?: strin
     if (step.kind === "error") return <CircleAlert className={className} />;
     return <Bot className={className} />;
   }
+
+  const resolved = resolveStepToolCall(step);
+  if (resolved) return <ToolCallIcon call={resolved} className={className} />;
 
   // Tool names differ per provider, so the input's shape picks the glyph.
   const input = step.call?.input;
@@ -584,24 +605,28 @@ export function AgentTranscriptDialog({
     return latest?.type === "text" ? latest.seq : null;
   }, [isLive, items]);
   const transcriptSteps = useMemo(() => interleaveTranscriptSteers(steps, steers), [steps, steers]);
+  const toolCallLabels = useToolCallLabels();
 
   const filterOptions = useMemo(() => {
     const options = new Map<string, { label: string; step: TranscriptStep }>();
     for (const step of transcriptSteps) {
       const key = stepFilterKey(step);
       if (options.has(key)) continue;
+      const resolved = step.kind === "call" ? resolveStepToolCall(step) : null;
       options.set(key, {
         label:
           step.kind === "steer"
             ? t(($) => $.transcript.kind_steer)
             : step.kind === "call"
-              ? step.tool || t(($) => $.transcript.kind_tool)
+              ? resolved
+                ? toolCallLabel(resolved, toolCallLabels)
+                : step.tool || t(($) => $.transcript.kind_tool)
               : traceEventLabel({ type: step.item.type, tool: step.item.tool }),
         step,
       });
     }
     return Array.from(options.entries()).sort((a, b) => a[1].label.localeCompare(b[1].label));
-  }, [transcriptSteps, t]);
+  }, [transcriptSteps, t, toolCallLabels]);
 
   const filterOptionKeys = useMemo(
     () => new Set(filterOptions.map(([value]) => value)),
@@ -694,11 +719,14 @@ export function AgentTranscriptDialog({
   const slowestLabel = useMemo(() => {
     if (!slowestMatch) return "";
     const step = slowestMatch.step;
-    const toolName = step.tool || t(($) => $.transcript.kind_tool);
+    const resolved = resolveStepToolCall(step);
+    const toolName = resolved
+      ? toolCallLabel(resolved, toolCallLabels)
+      : step.tool || t(($) => $.transcript.kind_tool);
     if (callDetailsHidden(step)) return toolName;
-    const summary = callSummary(step, summaryLabels);
+    const summary = callSummary(step, summaryLabels, toolCallLabels, resolved);
     return summary ? `${toolName} · ${summary}` : toolName;
-  }, [slowestMatch, summaryLabels, t]);
+  }, [slowestMatch, summaryLabels, toolCallLabels, t]);
 
   const firstItemIndex =
     sortDirection === "newest_first" ? 1_000_000 - displayRows.length : 0;
@@ -2055,15 +2083,19 @@ function StepRow({
   registerRowTrigger,
 }: Omit<TranscriptRowProps, "row"> & { row: TraceStep; depth: number }) {
   const { t } = useT("agents");
+  const toolCallLabels = useToolCallLabels();
   const detailsId = useId();
   const call = isCallStep(row) ? row : null;
+  const resolved = call ? resolveStepToolCall(call) : null;
   const label = call
-    ? call.tool || t(($) => $.transcript.kind_tool)
+    ? resolved
+      ? toolCallLabel(resolved, toolCallLabels)
+      : call.tool || t(($) => $.transcript.kind_tool)
     : row.kind === "thinking"
       ? t(($) => $.transcript.kind_thinking)
       : t(($) => $.transcript.kind_error);
   const summary = call
-    ? callSummary(call, summaryLabels)
+    ? callSummary(call, summaryLabels, toolCallLabels, resolved)
     : firstLineOf((row as TraceMessageStep).item.content);
   const pending = call !== null && isLive && !call.result;
   const selected = selectedSeq === row.seq;
@@ -2079,6 +2111,11 @@ function StepRow({
         aria-expanded={selected}
         aria-controls={selected ? detailsId : undefined}
         aria-current={selected ? "true" : undefined}
+        title={call
+          ? [call.tool, resolved ? toolCallText(resolved, summary, toolCallLabels) : summary]
+            .filter(Boolean)
+            .join(" · ")
+          : undefined}
         data-no-track={waterfallWindow ? undefined : ""}
         className={cn(
           "transcript-wf-grid group/row relative h-[34px] w-full items-center text-left transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
@@ -2180,10 +2217,12 @@ function GroupRow(props: TranscriptRowProps & { row: TraceGroupRow }) {
     onToggleGroup,
   } = props;
   const { t } = useT("agents");
+  const toolCallLabels = useToolCallLabels();
   const groupContentId = useId();
   const hasSelectedChild = selectedSeq !== null && row.steps.some((s) => s.seq === selectedSeq);
   const groupSpan = computeGroupSpan(row, waterfallWindow, isLive);
   const firstStep = row.steps[0]!;
+  const resolved = resolveStepToolCall(firstStep);
 
   return (
     <div data-group-row={row.seq} className={cn(hasSelectedChild && "bg-surface-selected/25")}>
@@ -2192,6 +2231,7 @@ function GroupRow(props: TranscriptRowProps & { row: TraceGroupRow }) {
         onClick={() => onToggleGroup(row.seq)}
         aria-expanded={expanded}
         aria-controls={expanded ? groupContentId : undefined}
+        title={row.tool}
         data-no-track={waterfallWindow ? undefined : ""}
         className="transcript-wf-grid group/row relative h-[34px] w-full items-center text-left transition-colors outline-none hover:bg-surface-hover/65 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
       >
@@ -2210,13 +2250,13 @@ function GroupRow(props: TranscriptRowProps & { row: TraceGroupRow }) {
           <StepKindChip step={firstStep} neutral />
           <span className="flex min-w-0 flex-1 items-baseline gap-1.5 overflow-hidden">
             <span className="max-w-[60%] shrink-0 truncate text-caption font-medium text-foreground">
-              {row.tool}
+              {resolved ? toolCallLabel(resolved, toolCallLabels) : row.tool}
             </span>
             <span className="min-w-0 flex-1 truncate font-mono text-micro text-muted-foreground">
               {callDetailsHidden(firstStep) ? (
                 <HiddenDetails />
               ) : (
-                callSummary(firstStep, summaryLabels)
+                callSummary(firstStep, summaryLabels, toolCallLabels, resolved)
               )}
             </span>
           </span>
@@ -2252,7 +2292,22 @@ function GroupRow(props: TranscriptRowProps & { row: TraceGroupRow }) {
   );
 }
 
-function callSummary(step: TraceCallStep, labels: TraceSummaryLabels): string {
+function callSummary(
+  step: TraceCallStep,
+  labels: TraceSummaryLabels,
+  toolCallLabels: ToolCallLabels,
+  resolved = resolveStepToolCall(step),
+): string {
+  if (callDetailsHidden(step)) return "";
+  if (resolved) {
+    return toolCallEventSummary(
+      resolved,
+      step.call,
+      false,
+      (input) => traceToolArgSummary(input, labels),
+      toolCallLabels,
+    );
+  }
   if (step.call) {
     const summary = traceToolArgSummary(step.call.input, labels);
     if (summary) return summary;
@@ -2280,6 +2335,7 @@ function StepInlineDetails({
   onClose: () => void;
 }) {
   const { t } = useT("agents");
+  const toolCallLabels = useToolCallLabels();
   const [copied, showCopied] = useCopyFeedback();
 
   const at = timeMs(step.startedAt);
@@ -2288,6 +2344,7 @@ function StepInlineDetails({
   const call = isCallStep(step) ? step : null;
   const message = call ? null : (step as TraceMessageStep);
   const detailsHidden = call !== null && callDetailsHidden(call);
+  const resolved = call ? resolveStepToolCall(call) : null;
 
   const handleCopy = useCallback(() => {
     const parts: string[] = [];
@@ -2304,7 +2361,9 @@ function StepInlineDetails({
   }, [call, message, showCopied]);
 
   const title = call
-    ? call.tool || t(($) => $.transcript.kind_tool)
+    ? resolved
+      ? toolCallLabel(resolved, toolCallLabels)
+      : call.tool || t(($) => $.transcript.kind_tool)
     : step.kind === "thinking"
       ? t(($) => $.transcript.kind_thinking)
       : step.kind === "text"
@@ -2331,7 +2390,14 @@ function StepInlineDetails({
       {/* Detail header strip */}
       <div className="mb-2 flex items-center gap-2">
         <StepIcon step={step} className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-        <h3 className="min-w-0 truncate text-caption font-semibold text-foreground">{title}</h3>
+        <div className="min-w-0">
+          <h3 className="truncate text-caption font-semibold text-foreground">{title}</h3>
+          {call && resolved && (
+            <span className="block truncate font-mono text-micro font-normal text-muted-foreground" title={call.tool}>
+              {call.tool}
+            </span>
+          )}
+        </div>
         <span className="flex flex-1 items-center gap-1.5 whitespace-nowrap text-micro text-muted-foreground">
           {offset && <span className="font-mono tabular-nums">{offset}</span>}
           {call?.durationMs !== undefined && (

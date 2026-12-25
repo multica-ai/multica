@@ -556,6 +556,25 @@ describe("AgentTranscriptDialog", () => {
     expect(useTranscriptViewStore.getState().selectedFilterKeys).toEqual(["tool:Bash"]);
   });
 
+  it("labels Skill and MCP targets independently while retaining raw audit names", () => {
+    renderDialog([
+      { seq: 1, type: "tool_use", tool: "Skill", input: { skill: "ponytail" } },
+      { seq: 2, type: "tool_use", tool: "call_mcp_tool", input: { ServerName: "docs", ToolName: "search", Arguments: { query: "release" } } },
+      { seq: 3, type: "tool_use", tool: "call_mcp_tool", input: { ServerName: "docs", ToolName: "fetch", Arguments: { url: "https://example.com" } } },
+    ]);
+
+    expect(screen.getByRole("button", { name: /^Skill · ponytail/ })).toBeInTheDocument();
+    const searchFacet = screen.getByRole("menuitemcheckbox", { name: "MCP · docs / search" });
+    expect(screen.getByRole("menuitemcheckbox", { name: "MCP · docs / fetch" })).toBeInTheDocument();
+    fireEvent.click(searchFacet);
+    expect(useTranscriptViewStore.getState().selectedFilterKeys).toEqual([
+      JSON.stringify(["mcp", "docs", "search"]),
+    ]);
+
+    fireEvent.click(screen.getByRole("button", { name: /^MCP · docs \/ search.*release/ }));
+    expect(screen.getByRole("region", { name: "MCP · docs / search" })).toHaveTextContent("call_mcp_tool");
+  });
+
   it("folds a call and its result into one step instead of two rows", () => {
     renderDialog([
       { seq: 1, type: "tool_use", tool: "Bash", input: { command: "ls" } },

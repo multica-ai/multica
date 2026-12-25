@@ -241,6 +241,47 @@ describe("groupSteps", () => {
 
     expect(groupSteps(steps).map((r) => r.kind)).toEqual(["call", "call", "text", "call"]);
   });
+
+  it("folds only consecutive calls with the same resolved Skill or MCP identity", () => {
+    const differentMcp = groupSteps(buildSteps([
+      call("call_mcp_tool", 0, { ServerName: "docs", ToolName: "search" }),
+      call("call_mcp_tool", 1, { ServerName: "docs", ToolName: "search" }),
+      call("call_mcp_tool", 2, { ServerName: "docs", ToolName: "fetch" }),
+    ]));
+    const sameMcp = groupSteps(buildSteps([
+      call("call_mcp_tool", 3, { ServerName: "docs", ToolName: "search" }),
+      call("call_mcp_tool", 4, { ServerName: "docs", ToolName: "search" }),
+      call("call_mcp_tool", 5, { ServerName: "docs", ToolName: "search" }),
+    ]));
+    const differentSkills = groupSteps(buildSteps([
+      call("Skill", 6, { skill: "ponytail" }),
+      call("Skill", 7, { skill: "ponytail" }),
+      call("Skill", 8, { skill: "pr" }),
+    ]));
+    const differentServers = groupSteps(buildSteps([
+      call("read_file", 9, { server: "filesystem", arguments: { path: "a" } }),
+      call("read_file", 10, { server: "filesystem", arguments: { path: "b" } }),
+      call("read_file", 11, { server: "git", arguments: { path: "c" } }),
+    ]));
+
+    expect(differentMcp.map((row) => row.kind)).toEqual(["call", "call", "call"]);
+    expect(sameMcp.map((row) => row.kind)).toEqual(["group"]);
+    expect(differentSkills.map((row) => row.kind)).toEqual(["call", "call", "call"]);
+    expect(differentServers.map((row) => row.kind)).toEqual(["call", "call", "call"]);
+  });
+
+  it("does not read hidden input while falling back to raw-tool grouping", () => {
+    const items = [0, 1, 2].flatMap((index) => [
+      {
+        ...call("Bash", index * 2),
+        detailsHidden: true,
+        get input(): Record<string, unknown> { throw new Error("hidden input was read"); },
+      },
+      result("Bash", index * 2 + 1),
+    ]);
+
+    expect(groupSteps(buildSteps(items)).map((row) => row.kind)).toEqual(["group"]);
+  });
 });
 
 describe("buildLanes", () => {

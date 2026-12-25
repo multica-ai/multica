@@ -904,6 +904,8 @@
     "purged_by": "运行日志已由 {{name}} 清除 · {{time}}",
     "kind_text": "智能体",
     "kind_tool": "工具",
+    "kind_skill": "Skill · {{name}}",
+    "kind_mcp": "MCP · {{server}} / {{tool}}",
     "kind_thinking": "思考",
     "kind_error": "错误",
     "kind_steer": "追加的消息",
