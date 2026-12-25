@@ -686,7 +686,8 @@
     "task_tree_summary": "{{nodes}} · {{levels}}",
     "task_tree_loaded_announcement_other": "태스크 트리를 불러왔습니다 ({{count}}개 태스크)",
     "task_tree_collapse_other": "{{identifier}}의 하위 태스크 {{count}}개 접기",
-    "task_tree_expand_other": "{{identifier}}의 하위 태스크 {{count}}개 펼치기"
+    "task_tree_expand_other": "{{identifier}}의 하위 태스크 {{count}}개 펼치기",
+    "move_issue_failed": "이슈를 이동하지 못했습니다"
   },
   "timeline": {
     "loading": "불러오는 중...",

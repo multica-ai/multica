@@ -702,7 +702,8 @@
     "task_tree_collapse_one": "Réduire {{identifier}} ({{count}} sous-tâche)",
     "task_tree_collapse_other": "Réduire {{identifier}} ({{count}} sous-tâches)",
     "task_tree_expand_one": "Développer {{identifier}} ({{count}} sous-tâche)",
-    "task_tree_expand_other": "Développer {{identifier}} ({{count}} sous-tâches)"
+    "task_tree_expand_other": "Développer {{identifier}} ({{count}} sous-tâches)",
+    "move_issue_failed": "Impossible de déplacer la tâche"
   },
   "timeline": {
     "loading": "Chargement...",

@@ -686,7 +686,8 @@
     "task_tree_summary": "共 {{nodes}} · {{levels}}",
     "task_tree_loaded_announcement_other": "任務樹已載入，共 {{count}} 個任務",
     "task_tree_collapse_other": "收合 {{identifier}} 的 {{count}} 個子任務",
-    "task_tree_expand_other": "展開 {{identifier}} 的 {{count}} 個子任務"
+    "task_tree_expand_other": "展開 {{identifier}} 的 {{count}} 個子任務",
+    "move_issue_failed": "無法移動任務"
   },
   "timeline": {
     "loading": "載入中…",

@@ -74,6 +74,14 @@ import { CollectionRowContext } from "../collection-list/row-context";
 import { useDragClickGuard } from "../use-drag-click-guard";
 import { ProjectsSectionSettings, SECTION_SETTINGS_REVEAL_CLASS } from "./sidebar-settings";
 import { PrivateProjectLock, SidebarIssueList, TreeRow, TreeToggleRow } from "./sidebar-tree";
+import {
+  isSidebarIssueDrag,
+  SIDEBAR_ISSUE_TARGET_PREFIX,
+  resolveSidebarIssueDrop,
+  sidebarIssueTargetId,
+  useMoveIssueToProject,
+  type SidebarIssueDragData,
+} from "./sidebar-issue-drag";
 
 const DRAG_MODIFIERS = [restrictToVerticalAxis, restrictToFirstScrollableAncestor];
 
@@ -231,6 +239,7 @@ export function ProjectsSection({
   }, [locate, rows, setExpanded]);
 
   const { canFile, moveProject } = folders;
+  const moveIssueToProject = useMoveIssueToProject(wsId);
 
   const onDragEnd = useCallback(
     ({ active, over }: DragEndEvent) => {
@@ -238,6 +247,12 @@ export function ProjectsSection({
       if (!over) return;
       const activeId = String(active.id);
       const overId = String(over.id);
+      if (isSidebarIssueDrag(activeId)) {
+        const drop = resolveSidebarIssueDrop(activeId, overId, active.data.current);
+        // A drop back onto the issue's own project resolves to null.
+        if (drop) moveIssueToProject(drop.issue, drop.targetProjectId);
+        return;
+      }
       const from = placement.get(activeId);
       if (!from) return;
       if (overId.startsWith(FOLDER_DROP_PREFIX)) {
@@ -263,7 +278,7 @@ export function ProjectsSection({
         projectSettings: { ordering: "manual" },
       });
     },
-    [rows, placement, projectOrder, releaseClickGuard, updatePrefs, canFile, moveProject],
+    [rows, placement, projectOrder, releaseClickGuard, updatePrefs, canFile, moveProject, moveIssueToProject],
   );
 
   const isOpenProject = (project: Project) =>
@@ -282,6 +297,7 @@ export function ProjectsSection({
       activeIssueId={litSource === projectSidebarSource(project.id) ? activeIssueId : null}
       openIssueId={activeIssueId}
       located={locatedSource === projectSidebarSource(project.id)}
+      issueDragEnabled
     />
   );
 
@@ -464,6 +480,20 @@ const projectCollisionDetection = (
   placement: ReadonlyMap<string, ProjectRowPlace>,
   canFile: boolean,
 ): CollisionDetection => (args) => {
+  if (isSidebarIssueDrag(String(args.active.id))) {
+    // An issue only lands on another project's row (or "No project"); its
+    // own project's target is no-op, so it is not a collision candidate.
+    const dragData = args.active.data.current as SidebarIssueDragData | undefined;
+    const ownTarget = sidebarIssueTargetId(dragData?.issue.project_id ?? null);
+    return pointerWithin({
+      ...args,
+      droppableContainers: args.droppableContainers.filter(
+        (container) =>
+          String(container.id).startsWith(SIDEBAR_ISSUE_TARGET_PREFIX) &&
+          String(container.id) !== ownTarget,
+      ),
+    });
+  }
   const from = placement.get(String(args.active.id));
   const isProject = from?.kind === "project";
   if (isProject && canFile) {
@@ -481,6 +511,7 @@ const projectCollisionDetection = (
     ...args,
     droppableContainers: args.droppableContainers.filter((container) => {
       if (String(container.id).startsWith(FOLDER_DROP_PREFIX)) return false;
+      if (String(container.id).startsWith(SIDEBAR_ISSUE_TARGET_PREFIX)) return false;
       if (!isProject) return placement.get(String(container.id))?.container === from?.container;
       return container.id !== from.container;
     }),
@@ -658,6 +689,17 @@ function NoProjectTreeItem({
   const { listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({
     id: NO_PROJECT_ORDER_ID,
   });
+  // An issue dropped on this row leaves every project.
+  const { setNodeRef: setIssueDropRef, isOver: issueDropOver } = useDroppable({
+    id: sidebarIssueTargetId(null),
+  });
+  const setRowRef = useCallback(
+    (node: HTMLDivElement | null) => {
+      setActivatorNodeRef(node);
+      setIssueDropRef(node);
+    },
+    [setActivatorNodeRef, setIssueDropRef],
+  );
 
   return (
     <li
@@ -667,7 +709,7 @@ function NoProjectTreeItem({
     >
       <TreeToggleRow
         ref={rowRef}
-        rowRef={setActivatorNodeRef}
+        rowRef={setRowRef}
         {...listeners}
         label={label}
         icon={<FolderMinus className="size-4 shrink-0" />}
@@ -676,6 +718,7 @@ function NoProjectTreeItem({
         onExpandedChange={setExpanded}
         listId={listId}
         onPrefetch={prefetch}
+        className={cn(issueDropOver && "bg-nav-item-hover text-nav-item-hover-foreground ring-1 ring-surface-border")}
         trailing={
           <span className="relative flex h-5 min-w-5 items-center justify-end">
             {showCount && (
@@ -708,6 +751,7 @@ function NoProjectTreeItem({
           activeIssueId={activeIssueId}
           openIssueId={openIssueId}
           ownsOpen={(issue) => !issue.project_id}
+          issueDragEnabled
           onCollapse={() => {
             setExpanded(false);
             rowRef.current?.focus();
@@ -729,6 +773,7 @@ function ProjectTreeItem({
   activeIssueId,
   openIssueId,
   located,
+  issueDragEnabled = false,
 }: {
   wsId: string;
   userId: string | undefined;
@@ -740,6 +785,7 @@ function ProjectTreeItem({
   activeIssueId: string | null;
   openIssueId: string | null;
   located: boolean;
+  issueDragEnabled?: boolean;
 }) {
   const { t } = useT("layout");
   const p = useWorkspacePaths();
@@ -755,6 +801,17 @@ function ProjectTreeItem({
   const prefetch = usePrefetch(wsId, source, params);
 
   const { listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({ id: project.id });
+  // An issue dropped on this row files into the project.
+  const { setNodeRef: setIssueDropRef, isOver: issueDropOver } = useDroppable({
+    id: sidebarIssueTargetId(project.id),
+  });
+  const setRowRef = useCallback(
+    (node: HTMLDivElement | null) => {
+      setActivatorNodeRef(node);
+      setIssueDropRef(node);
+    },
+    [setActivatorNodeRef, setIssueDropRef],
+  );
   const rowMenu = useRowMenu();
 
   return (
@@ -765,8 +822,9 @@ function ProjectTreeItem({
     >
       <TreeRow
         ref={linkRef}
-        rowRef={setActivatorNodeRef}
+        rowRef={setRowRef}
         {...listeners}
+        className={cn(issueDropOver && "bg-nav-item-hover text-nav-item-hover-foreground ring-1 ring-surface-border")}
         href={p.projectDetail(project.id)}
         label={project.title}
         icon={
@@ -820,6 +878,7 @@ function ProjectTreeItem({
           activeIssueId={activeIssueId}
           openIssueId={openIssueId}
           ownsOpen={(issue) => issue.project_id === project.id}
+          issueDragEnabled={issueDragEnabled}
           onCollapse={() => {
             setExpanded(false);
             linkRef.current?.focus();
