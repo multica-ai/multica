@@ -90,7 +90,7 @@ describe("InlineCommentRun", () => {
       { task_id: id, issue_id: "issue", seq: 2, type: "tool_result", tool, output: "done" },
     ]);
     setup(task());
-    fireEvent.click(screen.getByRole("button", { name: /View activity/ }));
+    fireEvent.click(screen.getByRole("button", { name: (name) => name.startsWith("View activity") }));
     const labels = await screen.findAllByText("MCP · company-knowledge-base / search_documents_with_filters · release checklist");
     const summary = labels.find((element) => element.closest("summary"))!.closest("summary")!;
 
