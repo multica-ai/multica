@@ -249,8 +249,9 @@ export function buildV1InboxPlacement({
  * Asking for more work on an issue settles what it held before, as
  * `auto_archive_on_comment` does by archiving it: while work the viewer asked for
  * after the notification is active, the issue belongs to Working. That includes
- * the runs their own one hands over to, which count from when the viewer asked
- * (`requested_at`): a mention from an agent on the way still needs them.
+ * the runs their own one hands over to and its automatic retries, which count
+ * from when the viewer asked (`requested_at`): a mention from an agent on the
+ * way still needs them.
  */
 function askedAgain(
   item: Pick<InboxItem, "recipient_id" | "created_at">,
@@ -259,7 +260,9 @@ function askedAgain(
   if (!activity) return false;
   return [...activity.runningTasks, ...activity.queuedTasks].some(({ attribution, created_at }) => {
     if (!attribution?.originator || attribution.originator.id !== item.recipient_id) return false;
-    const askedAt = attribution.source === "direct_human" ? created_at : attribution.requested_at;
+    // An automatic retry copies `direct_human` from the run it repeats.
+    const startedByViewer = attribution.source === "direct_human" && !attribution.retry_of_task_id;
+    const askedAt = startedByViewer ? created_at : attribution.requested_at;
     return !!askedAt && parseTimestampMs(askedAt) > parseTimestampMs(item.created_at);
   });
 }

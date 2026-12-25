@@ -723,8 +723,8 @@ type TaskAttribution struct {
 	DelegatedFromTaskID string        `json:"delegated_from_task_id,omitempty"`
 	RetryOfTaskID       string        `json:"retry_of_task_id,omitempty"`
 	RerunOfTaskID       string        `json:"rerun_of_task_id,omitempty"`
-	// RequestedAt is when the caller asked for the work an agent handoff or a
-	// wakeup now continues. Only the workspace task snapshot sets it, on the
+	// RequestedAt is when the caller asked for the work an agent handoff, an
+	// automatic retry or a wakeup now continues. Only the workspace task snapshot sets it, on the
 	// caller's own active runs.
 	RequestedAt string `json:"requested_at,omitempty"`
 }
@@ -3816,7 +3816,8 @@ func (h *Handler) ListWorkspaceAgentTaskSnapshot(w http.ResponseWriter, r *http.
 }
 
 // hydrateSnapshotRequestTimes sets Attribution.RequestedAt on the viewer's own
-// active issue runs that an agent or a wakeup started. The Inbox compares it
+// active issue runs that they did not start themselves: an agent, a wakeup or
+// an automatic retry (which copies direct_human) did. The Inbox compares it
 // with a notification's time to tell whether the viewer asked for more work
 // after it. Limited to those runs because every client reads the snapshot often.
 // Best-effort: without it, the Inbox keeps the issue in Needs me.
@@ -3829,7 +3830,7 @@ func (h *Handler) hydrateSnapshotRequestTimes(ctx context.Context, viewerID stri
 	for i, t := range tasks {
 		if resp[i].Restricted || resp[i].Attribution == nil || !t.IssueID.Valid ||
 			t.Status == "completed" || t.Status == "failed" ||
-			t.OriginatorSource.String == attribution.SourceDirectHuman.String() ||
+			(t.OriginatorSource.String == attribution.SourceDirectHuman.String() && !t.RetryOfTaskID.Valid) ||
 			uuidToString(t.OriginatorUserID) != viewerID {
 			continue
 		}

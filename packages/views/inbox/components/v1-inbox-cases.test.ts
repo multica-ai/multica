@@ -20,7 +20,7 @@ import {
  */
 type Shown = "Needs me" | "Updates" | "Working" | "Waiting";
 
-type Run = "me" | "other" | "earlier" | "handoff" | "earlier handoff" | "handoff, older server";
+type Run = "me" | "other" | "earlier" | "handoff" | "earlier handoff" | "handoff, older server" | "retry" | "earlier retry";
 
 interface Case {
   name: string;
@@ -28,7 +28,8 @@ interface Case {
   /**
    * Active runs. `me` asked for it after the notifications, `other` is anyone
    * else's. `handoff` is a new run that continues what `me` asked for after them,
-   * `earlier handoff` one that continues what `me` asked for before them.
+   * `earlier handoff` one that continues what `me` asked for before them. The
+   * same goes for an automatic `retry`, which copies its source's attribution.
    */
   runs?: Run[];
   waits?: boolean;
@@ -62,7 +63,12 @@ const notification = (over: Partial<InboxItem>, index: number): InboxItem => ({
 });
 
 const EARLIER = "2026-12-22T09:00:00Z";
-const REQUESTED_AT: Partial<Record<Run, string>> = { handoff: at(25), "earlier handoff": EARLIER };
+const REQUESTED_AT: Partial<Record<Run, string>> = {
+  handoff: at(25),
+  "earlier handoff": EARLIER,
+  retry: at(25),
+  "earlier retry": EARLIER,
+};
 
 const run = (who: Run, index: number): AgentTask => ({
   id: `task-${index}`,
@@ -81,6 +87,7 @@ const run = (who: Run, index: number): AgentTask => ({
     source: who.includes("handoff") ? "delegation" : "direct_human",
     precise: true,
     requested_at: REQUESTED_AT[who],
+    retry_of_task_id: who.includes("retry") ? "task-failed" : undefined,
     originator: { id: who === "other" ? "someone-else" : "me", name: "Someone" },
   },
 });
@@ -136,6 +143,7 @@ const CASES: Case[] = [
   { name: "the mention was opened, not handled", items: [{ type: "mentioned", read: true }], runs: ["other"], shown: "Needs me" },
   { name: "a teammate @mentions the viewer while an agent runs", items: [{ type: "mentioned", actor_type: "member" }], runs: ["other"], shown: "Needs me", unread: { needsMe: 1 } },
   { name: "the viewer's agent @mentions them and hands over to a reviewer", items: [{ type: "mentioned" }], runs: ["earlier handoff"], shown: "Needs me", unread: { needsMe: 1 } },
+  { name: "the viewer's agent @mentions them, fails and is retried automatically", items: [{ type: "mentioned" }], runs: ["earlier retry"], shown: "Needs me", unread: { needsMe: 1 } },
   { name: "a handoff from a server that does not say when it was asked for", items: [{ type: "mentioned", read: true }], runs: ["handoff, older server"], shown: "Needs me" },
   { name: "a run fails while another agent goes on", items: [{ type: "task_failed" }], runs: ["other"], shown: "Needs me", unread: { needsMe: 1 } },
   { name: "the issue is handed to the viewer before the agent's run ends", items: [{ type: "issue_assigned" }], runs: ["other"], shown: "Needs me", unread: { needsMe: 1 } },
@@ -164,6 +172,7 @@ const CASES: Case[] = [
   { name: "the viewer asked for more after the result", items: [RESULT], runs: ["me"], shown: "Working" },
   { name: "the viewer started a new run after a failure", items: [{ type: "task_failed" }], runs: ["me"], shown: "Working" },
   { name: "the agent the viewer asked after a mention hands over to a reviewer", items: [{ type: "mentioned", read: true }], runs: ["handoff"], shown: "Working" },
+  { name: "the run the viewer asked for after a mention is retried automatically", items: [{ type: "mentioned", read: true }], runs: ["retry"], shown: "Working" },
   { name: "agents hand over to each other, followed live", items: [{ details: { squad_handoff: "true" } }], runs: ["other"], shown: "Working" },
   { name: "a failed run is picked up by the leader, followed live", items: [{ type: "task_failed", details: { squad_handoff: "true" } }], runs: ["other"], shown: "Working" },
   { name: "the status moves while an agent runs", items: [{ type: "status_changed" }], runs: ["other"], shown: "Working" },

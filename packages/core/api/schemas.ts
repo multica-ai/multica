@@ -2893,7 +2893,7 @@ export const AgentTaskSchema = z.object({
   durable_work_dir: z.string().optional().catch(undefined),
   relative_durable_work_dir: z.string().optional().catch(undefined),
   branch_name: z.string().optional().catch(undefined),
-  attribution: TaskAttributionSchema.optional(),
+  attribution: TaskAttributionSchema.optional().catch(undefined),
   // Per-run token usage. Same independent-degradation rule as the coverage
   // arrays above: usage is additive display metadata, so one malformed entry
   // must cost the row its usage figure, not erase the whole execution log.

@@ -312,8 +312,8 @@ export interface TaskAttribution {
   retry_of_task_id?: string;
   rerun_of_task_id?: string;
   /**
-   * When the viewer asked for the work an agent handoff or a wakeup now
-   * continues. Only on their own active runs in the workspace task snapshot;
+   * When the viewer asked for the work an agent handoff, an automatic retry or
+   * a wakeup now continues. Only on their own active runs in the workspace task snapshot;
    * older servers never send it.
    */
   requested_at?: string;

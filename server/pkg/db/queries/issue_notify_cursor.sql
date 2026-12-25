@@ -95,10 +95,12 @@ JOIN run ON run.id = l.run_id
 ORDER BY l.run_id, l.depth DESC;
 
 -- name: ListTaskRequestTimes :many
--- When a member asked for the work each of @task_ids does: the creation time of
--- the run that started its request on this issue (the same walk as
--- GetTaskRequest). No row for a request that no member started directly, or
--- whose starting run was for someone other than the task's own originator.
+-- When a member last asked for the work each of @task_ids does. Walks back like
+-- GetTaskRequest, but stops at the nearest run a member acted on: one they
+-- started or reran, or a queued automatic retry their newer comment was folded
+-- into. An automatic retry copies its source's attribution, so it is not such a
+-- run by itself. No row when no member asked on this issue, or when it was
+-- someone other than the task's own originator.
 WITH RECURSIVE lineage AS (
     SELECT t.id AS task_id, t.originator_user_id, t.id AS node_id, 0 AS depth
     FROM agent_task_queue t
@@ -107,22 +109,25 @@ WITH RECURSIVE lineage AS (
     SELECT l.task_id, l.originator_user_id, parent.id, l.depth + 1
     FROM lineage l
     JOIN agent_task_queue t ON t.id = l.node_id
+    LEFT JOIN comment c ON c.id = t.trigger_comment_id
     JOIN agent_task_queue parent
-      ON parent.id = COALESCE(
-             t.retry_of_task_id, t.delegated_from_task_id,
-             (SELECT c.source_task_id FROM comment c WHERE c.id = t.trigger_comment_id))
+      ON parent.id = COALESCE(t.retry_of_task_id, t.delegated_from_task_id, c.source_task_id)
      AND parent.issue_id = t.issue_id
     WHERE l.depth < 256
-), root AS (
+      AND (t.originator_source IS DISTINCT FROM 'direct_human'
+           OR (t.retry_of_task_id IS NOT NULL AND (c.created_at > t.created_at) IS NOT TRUE))
+), last_node AS (
     SELECT DISTINCT ON (task_id) task_id, originator_user_id, node_id
     FROM lineage
     ORDER BY task_id, depth DESC
 )
-SELECT root.task_id, request.created_at AS requested_at
-FROM root
-JOIN agent_task_queue request ON request.id = root.node_id
+SELECT last_node.task_id, GREATEST(request.created_at, c.created_at)::timestamptz AS requested_at
+FROM last_node
+JOIN agent_task_queue request ON request.id = last_node.node_id
+LEFT JOIN comment c ON c.id = request.trigger_comment_id
 WHERE request.originator_source = 'direct_human'
-  AND request.originator_user_id = root.originator_user_id;
+  AND request.originator_user_id = last_node.originator_user_id
+  AND (request.retry_of_task_id IS NULL OR c.created_at > request.created_at);
 
 -- name: ListOnlineRuntimeIDs :many
 -- Second step of ListRequestRuns: a primary-key lookup, cheap to plan again
