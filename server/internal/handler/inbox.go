@@ -57,6 +57,9 @@ type InboxItemResponse struct {
 	ActorType         *string         `json:"actor_type"`
 	ActorID           *string         `json:"actor_id"`
 	Details           json.RawMessage `json:"details"`
+	// Set on an archived row that points at no comment of its own: its
+	// details.comment_id is the newest one another row on the issue has.
+	CommentIDBorrowed bool `json:"comment_id_borrowed,omitempty"`
 	// When the issue comes back from a snooze (MUL-9333). In the list it is
 	// always past: the issue came back on its own at that time.
 	SnoozedUntil *string `json:"snoozed_until,omitempty"`

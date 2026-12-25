@@ -29,6 +29,7 @@ import {
   type SendAcceptedContext,
 } from "./use-chat-conversation";
 import {
+  V1_SIDEBAR_AGENTS_ENABLED,
   agentEntryKey,
   resolveV1SidebarAgents,
   useV1SidebarActions,
@@ -149,10 +150,10 @@ export function useChatWorkspaceController(opts?: {
   const setSelectedProjectId = useChatStore((s) => s.setSelectedProjectId);
   const user = useAuthStore((s) => s.user);
   const shell = useAppShell();
-  const v1Enabled = Boolean(shell?.v1Enabled);
-  const v1SidebarPrefs = useV1SidebarPrefs(wsId, { enabled: v1Enabled });
-  const v1SidebarActions = useV1SidebarActions(wsId, { enabled: v1Enabled });
-  const { data: agents = [], isSuccess: agentsLoaded } = useQuery(
+  const addsAgentToSidebar = V1_SIDEBAR_AGENTS_ENABLED && Boolean(shell?.v1Enabled);
+  const v1SidebarPrefs = useV1SidebarPrefs(wsId, { enabled: addsAgentToSidebar });
+  const v1SidebarActions = useV1SidebarActions(wsId, { enabled: addsAgentToSidebar });
+  const { data: agents = [], isSuccess: agentsLoaded, isLoading: agentsLoading } = useQuery(
     agentListOptions(wsId),
   );
   const { data: members = [], isSuccess: membersLoaded } = useQuery(
@@ -285,7 +286,7 @@ export function useChatWorkspaceController(opts?: {
       if (isNewSession) {
         void refetchChatSessionsAfterCommit(qc, chatKeys.sessions(wsId));
       }
-      if (isNewSession && v1Enabled && memberRole !== "guest" && agentId) {
+      if (isNewSession && addsAgentToSidebar && memberRole !== "guest" && agentId) {
         const targetAgent = agents.find((a) => a.id === agentId);
         if (targetAgent && !targetAgent.archived_at) {
           const cachedSquads =
@@ -327,7 +328,7 @@ export function useChatWorkspaceController(opts?: {
       sessions,
       setActiveSession,
       user?.id,
-      v1Enabled,
+      addsAgentToSidebar,
       v1SidebarActions,
       v1SidebarPrefs,
       wsId,
@@ -511,6 +512,7 @@ export function useChatWorkspaceController(opts?: {
     agents,
     availableAgents,
     agentsSettled,
+    agentsLoading,
     sessions,
     projects,
     activeSessionId,

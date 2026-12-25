@@ -779,6 +779,7 @@ export function ChatMessageList({
               }
               data-mc="chat-message"
               data-role={item.kind === "live" ? "assistant" : item.message.role}
+              data-chat-message={item.kind === "message" ? item.message.id : undefined}
               data-turn-anchor={isUserRow && item.kind === "message" ? item.message.id : undefined}
               {...(item.key === liveEndKey ? { [LIVE_END_ROW_ATTR]: "" } : {})}
             >

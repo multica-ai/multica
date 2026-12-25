@@ -187,10 +187,13 @@ vi.mock("../../voice", () => ({
   VoiceStrip: () => null,
 }));
 vi.mock("./project-wakeup-control", () => ({
-  ProjectWakeupControl: () => null,
+  ProjectWakeupControl: () => <div data-testid="wakeup-control" />,
 }));
 vi.mock("./project-workbench-lead-picker", () => ({
   ProjectWorkbenchLeadPicker: () => null,
+  ProjectLeadChooser: ({ onSelect }: { onSelect: (id: string) => void }) => (
+    <button data-testid="lead-chooser" onClick={() => onSelect("agent-c")} />
+  ),
 }));
 vi.mock("./project-icon", () => ({
   ProjectIcon: () => null,
@@ -303,15 +306,15 @@ function makeQueryClient() {
   return qc;
 }
 
-function renderWorkbenchChat(qc: QueryClient, project: Project = PROJECT_BASE, visible = true) {
+function renderWorkbenchChat(qc: QueryClient, project: Project = PROJECT_BASE, visible = true, onSwapLeadAgent = vi.fn()) {
   return render(
     <QueryClientProvider client={qc}>
       <I18nProvider locale="en" resources={{ en: { chat, common, editor, issues, projects } }}>
         <ProjectWorkbenchChat
           visible={visible}
           project={project}
-          sessionId={SESSION_ID}
-          onSwapLeadAgent={vi.fn()}
+          sessionId={project.chat_session_id ?? ""}
+          onSwapLeadAgent={onSwapLeadAgent}
         />
       </I18nProvider>
     </QueryClientProvider>,
@@ -349,6 +352,21 @@ describe("ProjectWorkbenchChat Round 3 regressions", () => {
         steered: opts?.queue !== true,
       }),
     );
+  });
+
+  it("asks a member without a chat to choose, and does not let them write before", async () => {
+    const onSelect = vi.fn();
+    const project = { ...PROJECT_BASE, lead_agent_id: null, chat_session_id: null };
+    renderWorkbenchChat(makeQueryClient(), project, true, onSelect);
+
+    expect(screen.getByText(/Only you can see this conversation/)).toBeInTheDocument();
+    expect(screen.queryByTestId("wakeup-control")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("project-chat-starter-0")).not.toBeInTheDocument();
+    expect(mocks.editorProps.last).toMatchObject({ placeholder: "Choose a Lead Agent to start" });
+    expect(screen.getByTestId("workbench-chat-editor").closest("[aria-disabled=true]")).not.toBeNull();
+    fireEvent.click(screen.getByTestId("lead-chooser"));
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith("agent-c");
+    expect(mocks.sendChatMessage).not.toHaveBeenCalled();
   });
 
   it("loads recent context only for a visible workbench chat", () => {

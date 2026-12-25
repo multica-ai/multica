@@ -321,6 +321,12 @@ func (h *Handler) requireActiveProjectMainChat(
 		writeProjectArchived(w)
 		return false
 	}
+	chat, chatErr := service.ProjectChatForSession(r.Context(), h.Queries, proj, session.ID)
+	if chatErr != nil {
+		writeError(w, http.StatusInternalServerError, "failed to load project chat")
+		return false
+	}
+	proj = chat.Project
 	if !proj.ChatSessionID.Valid || proj.ChatSessionID != session.ID ||
 		!proj.LeadAgentID.Valid || proj.LeadAgentID != session.AgentID {
 		writeError(w, http.StatusConflict, "project has no active Lead Agent")
@@ -386,6 +392,12 @@ func (h *Handler) loadChatSessionForUser(w http.ResponseWriter, r *http.Request,
 		writeError(w, http.StatusForbidden, "not your chat session")
 		return db.ChatSession{}, false
 	}
+	// A project chat is part of the project: whoever loses the project loses
+	// the transcript too, and gets it back with the project (MUL-12129).
+	if session.IsProjectMain && session.ProjectID.Valid &&
+		!h.requireProjectVisible(w, r, workspaceID, session.ProjectID, http.StatusNotFound, "chat session not found") {
+		return db.ChatSession{}, false
+	}
 	return session, true
 }
 
@@ -429,6 +441,11 @@ func (h *Handler) gatePublicChatSessionForUser(w http.ResponseWriter, r *http.Re
 		WorkspaceID: session.WorkspaceID,
 	}); err != nil {
 		writeError(w, http.StatusNotFound, "chat session not found")
+		return db.ChatSession{}, false
+	}
+	// loadChatSessionForUser already required access to the project. A chat whose
+	// lead changed is not a notification target, but its owner still reads it.
+	if session.IsProjectMain && !h.requireProjectWorkbenchEnabled(w, r) {
 		return db.ChatSession{}, false
 	}
 	return session, true
@@ -513,6 +530,12 @@ func (h *Handler) UpdateChatSession(w http.ResponseWriter, r *http.Request) {
 			Title: title,
 		})
 	} else {
+		// A project chat belongs to its project for good: the project keeps
+		// pointing at it, and its access follows the project (MUL-12129).
+		if session.IsProjectMain {
+			writeError(w, http.StatusConflict, "a project chat cannot be moved to another project")
+			return
+		}
 		projectID := pgtype.UUID{Valid: false}
 		if string(req.ProjectID) != "null" {
 			var rawProjectID string
@@ -1117,12 +1140,11 @@ func (h *Handler) SendChatMessage(w http.ResponseWriter, r *http.Request) {
 	// Project proactive check-in Guardrail 3: human activity in a Project's main
 	// chat refreshes the idle clock and auto-resumes idle-paused check-ins.
 	if session.IsProjectMain && h.projectWorkbenchEnabledForRequest(r) {
-		if resumed, touchErr := h.touchProjectCheckin(r.Context(), db.TouchProjectCheckinActivityByChatSessionParams{
-			WorkspaceID:   session.WorkspaceID,
-			ChatSessionID: session.ID,
-		}); touchErr == nil {
-			h.publish(protocol.EventProjectUpdated, workspaceID, "member", userID, map[string]any{
-				"project_id": uuidToString(resumed.ID),
+		if _, touchErr := h.touchProjectCheckin(r.Context(), session); touchErr == nil {
+			h.Bus.Publish(events.Event{
+				Type: protocol.EventProjectUpdated, WorkspaceID: workspaceID, ActorType: "member", ActorID: userID,
+				MemberPrivateUserID: userID,
+				Payload:             map[string]any{"project_id": uuidToString(session.ProjectID)},
 			})
 		}
 	}
@@ -1458,6 +1480,38 @@ type UpdateQueuedChatTaskRequest struct {
 	Content string `json:"content"`
 }
 
+// ProjectChatActivity never creates or rebinds a session. An explicit target
+// may still resolve after being read or archived, for a delayed banner click.
+func (h *Handler) ProjectChatActivity(w http.ResponseWriter, r *http.Request) {
+	userID, ok := requireUserID(w, r)
+	workspaceID := ctxWorkspaceID(r.Context())
+	if !ok || !h.requireProjectWorkbenchEnabled(w, r) || !h.requireChatOwnerAccess(w, r, userID, workspaceID) {
+		return
+	}
+	workspace, ok := parseUUIDOrBadRequest(w, workspaceID, "workspace id")
+	if !ok {
+		return
+	}
+	owner, ok := parseUUIDOrBadRequest(w, userID, "user id")
+	if !ok {
+		return
+	}
+	params := db.ListProjectChatActivityParams{WorkspaceID: workspace, CreatorID: owner}
+	if sid := r.URL.Query().Get("session"); sid != "" {
+		params.TargetSession, ok = parseUUIDOrBadRequest(w, sid, "session")
+		if !ok {
+			return
+		}
+	}
+	rows, err := h.Queries.ListProjectChatActivity(r.Context(), params)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to load project activity")
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, rows)
+}
+
 // MarkChatSessionRead clears the session's unread_since (→ has_unread=false)
 // and broadcasts chat:session_read so other devices of the same user drop
 // their badges.
@@ -1474,7 +1528,21 @@ func (h *Handler) MarkChatSessionRead(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := h.Queries.MarkChatSessionRead(r.Context(), session.ID); err != nil {
+	if session.IsProjectMain && r.URL.Query().Has("through") {
+		message, ok := parseUUIDOrBadRequest(w, r.URL.Query().Get("through"), "message")
+		if !ok {
+			return
+		}
+		n, err := h.Queries.MarkProjectChatReadThrough(r.Context(), db.MarkProjectChatReadThroughParams{WorkspaceID: session.WorkspaceID, CreatorID: session.CreatorID, SessionID: session.ID, MessageID: message})
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to mark project reply read")
+			return
+		}
+		if n == 0 {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+	} else if err := h.Queries.MarkChatSessionRead(r.Context(), session.ID); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to mark session read")
 		return
 	}
@@ -2607,11 +2675,11 @@ func buildChatLastMessage(at pgtype.Timestamptz, content, role string, failure p
 type ChatMessageResponse struct {
 	ID            string  `json:"id"`
 	ChatSessionID string  `json:"chat_session_id"`
-	Role        string  `json:"role"`
-	Content     string  `json:"content"`
-	TaskID      *string `json:"task_id"`
-	InputTaskID *string `json:"input_task_id,omitempty"`
-	CreatedAt   string  `json:"created_at"`
+	Role          string  `json:"role"`
+	Content       string  `json:"content"`
+	TaskID        *string `json:"task_id"`
+	InputTaskID   *string `json:"input_task_id,omitempty"`
+	CreatedAt     string  `json:"created_at"`
 	// FailureReason flags an assistant row synthesized by FailTask's chat
 	// fallback. Front-end uses it to switch to the destructive bubble.
 	FailureReason *string `json:"failure_reason"`
@@ -2776,29 +2844,39 @@ func normalizeMessageKind(kind string) string {
 	}
 }
 
-// The activity update locks the project. Resume under that same lock so the
-// scheduler never sees an unadjusted due time or stale quiet hours.
-func (h *Handler) touchProjectCheckin(ctx context.Context, params db.TouchProjectCheckinActivityByChatSessionParams) (db.Project, error) {
+// Lock the project for the activity update, and resume under that same lock so
+// the scheduler never sees an unadjusted due time or stale quiet hours.
+func (h *Handler) touchProjectCheckin(ctx context.Context, session db.ChatSession) (db.Project, error) {
 	tx, err := h.TxStarter.Begin(ctx)
 	if err != nil {
 		return db.Project{}, err
 	}
 	defer tx.Rollback(ctx)
 	q := h.Queries.WithTx(tx)
-	p, err := q.TouchProjectCheckinActivityByChatSession(ctx, params)
+	project, err := q.LockProjectForCheckin(ctx, session.ProjectID)
 	if err != nil {
 		return db.Project{}, err
 	}
+	chat, err := service.ProjectChatForSession(ctx, q, project, session.ID)
+	if err != nil {
+		return db.Project{}, err
+	}
+	if chat.Project.ChatSessionID != session.ID || project.ChannelCheckinUserID.Valid && chat.IsOriginal() {
+		return db.Project{}, pgx.ErrNoRows
+	}
+	if err := chat.TouchCheckinActivity(ctx, q); err != nil {
+		return db.Project{}, err
+	}
+	p := chat.Project
 	if p.CheckinPausedReason.String == "idle_paused" && !p.ArchivedAt.Valid && p.LeadAgentID.Valid {
 		enabled := true
 		var wsQuiet *service.CheckinQuietHours
 		if ws, wsErr := q.GetWorkspace(ctx, p.WorkspaceID); wsErr == nil {
 			wsQuiet = service.ParseWorkspaceAutomationSettings(ws.Settings).QuietHours
 		}
-		p, err = q.UpdateProjectCheckinConfig(ctx, checkinConfig(p, &enabled, nil, nil, nil, false, wsQuiet))
-		if err != nil {
+		if err := chat.UpdateCheckinConfig(ctx, q, checkinConfig(p, &enabled, nil, nil, nil, false, wsQuiet)); err != nil {
 			return db.Project{}, err
 		}
 	}
-	return p, tx.Commit(ctx)
+	return chat.Project, tx.Commit(ctx)
 }

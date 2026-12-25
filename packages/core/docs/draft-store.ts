@@ -6,6 +6,8 @@ export interface DocDraft {
   baseTitle: string;
   baseContent: string;
   backup?: { title: string; content: string };
+  /** The save the server had not confirmed when the page went away. */
+  sent?: { title: string; content: string };
 }
 export const useDocDraftStore = createDraftStore<{
   entries: Record<string, DocDraft>;

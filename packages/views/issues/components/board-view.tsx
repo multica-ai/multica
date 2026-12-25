@@ -278,7 +278,7 @@ function BoardViewImpl({
   projectMap?: Map<string, Project>;
   /** When set, the per-column "+" pre-fills the project on the create form. */
   projectId?: string;
-  onCreateIssue?: (defaults: IssueCreateDefaults) => void;
+  onCreateIssue?: ((defaults: IssueCreateDefaults) => void) | null;
   statusPagination?: IssueStatusPagination;
   groupBranches?: IssueGroupBranches;
 }) {
@@ -992,7 +992,7 @@ const ServerPaginatedBoardColumn = memo(function ServerPaginatedBoardColumn({
   projectMap?: Map<string, Project>;
   page?: IssueStatusPageState | IssueGroupPageState;
   projectId?: string;
-  onCreateIssue?: (defaults: IssueCreateDefaults) => void;
+  onCreateIssue?: ((defaults: IssueCreateDefaults) => void) | null;
   sortLabel?: string | null;
 }) {
   const footer = page ? (

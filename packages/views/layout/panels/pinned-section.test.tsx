@@ -7,6 +7,7 @@ import type { IssueUnread, IssueWaitingSummaryRow, PinnedItem } from "@multica/c
 import { useSidebarTreeStore } from "@multica/core/issues/stores/sidebar-tree-store";
 import { renderWithI18n } from "../../test/i18n";
 import { IssueContextMenuProvider } from "../../issues/actions";
+import { V1_UNREAD_DOT_SLOT_CLASS } from "../rail-styles";
 import { PinnedSection, usePanelPins } from "./pinned-section";
 
 vi.mock("../../issues/actions/issue-actions-menu-items", () => ({
@@ -23,6 +24,13 @@ const state = vi.hoisted(() => ({
   unread: [] as IssueUnread[],
   waiting: [] as IssueWaitingSummaryRow[],
   deletePin: vi.fn(),
+  replies: [] as string[],
+}));
+
+vi.mock("../../projects/components/project-chat-activity", () => ({
+  useHasProjectReply: (id: string) => state.replies.includes(id),
+  ProjectReplyMark: ({ projectId, className }: { projectId: string; className?: string }) =>
+    state.replies.includes(projectId) ? <span role="img" aria-label="New reply from lead" className={className} /> : null,
 }));
 
 vi.mock("@multica/core/workspace/hooks", () => ({ useActorName: () => ({ getActorName: () => "Agent A" }) }));
@@ -99,6 +107,7 @@ beforeEach(() => {
   state.pins = [pin(1)];
   state.detail = { isPending: false, isError: false, data: null, error: null };
   state.unread = [];
+  state.replies = [];
   state.waiting = [];
   state.deletePin.mockReset();
   activePinnedRoute = false;
@@ -255,6 +264,23 @@ describe("PinnedSection", () => {
     renderWithI18n(<Harness pathname="/acme/issues" />);
     await screen.findByText("Fundraise");
     expect(screen.queryByRole("img", { name: "Visible to project members only" })).toBeNull();
+  });
+
+  it("puts a pinned project's unread dot in the same row-end slot as a pinned issue's", async () => {
+    state.pins = [{ ...pin(1), item_type: "project", item_id: "project-1" }];
+    state.detail = { isPending: false, isError: false, data: { id: "project-1", title: "Rocket launch", icon: null }, error: null };
+    const { unmount } = renderWithI18n(<Harness pathname="/acme/issues" variant="v1" />);
+    await screen.findByText("Rocket launch");
+    expect(screen.queryByRole("img", { name: "New reply from lead" })).toBeNull();
+    unmount();
+
+    state.replies = ["project-1"];
+    renderWithI18n(<Harness pathname="/acme/issues" variant="v1" />);
+    const label = await screen.findByText("Rocket launch");
+    const mark = screen.getByRole("img", { name: "New reply from lead" });
+    expect(label.parentElement).not.toContainElement(mark);
+    expect(label.closest("a")!.lastElementChild).toContainElement(mark);
+    expect(mark).toHaveClass(...V1_UNREAD_DOT_SLOT_CLASS.split(" "));
   });
 
   // dnd-kit stops the release's click at the document without cancelling

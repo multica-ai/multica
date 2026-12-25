@@ -193,6 +193,9 @@
       "short_hint": "긴 댓글 자동 접기"
     },
     "comments_title": "댓글 및 토론",
+    "layout_title": "레이아웃",
+    "classic_layout": "이전 레이아웃 사용",
+    "classic_layout_description": "이 기기에만 적용됩니다. 프로젝트는 새 레이아웃을 유지합니다. 이전 레이아웃은 추후 삭제됩니다.",
     "region_title": "언어 및 시간",
     "issue_fields_title": "태스크 생성 시 표시할 필드",
     "issue_fields": {

@@ -282,6 +282,16 @@ describe("IssueSchema (via ListIssuesResponseSchema)", () => {
     expect(parsed.issues[0]?.id).toBe(baseIssue.id);
     expect(parsed.issues[0]?.status_name).toBeUndefined();
   });
+  it("drops a malformed sub-issue layout hint without losing the issue", () => {
+    const layout = (value: unknown) =>
+      ListIssuesResponseSchema.parse({ issues: [{ ...baseIssue, sub_issue_layout: value }], total: 1 }).issues[0];
+    expect(layout({ total: 5, groups: 2 })).toMatchObject({ sub_issue_layout: { total: 5, groups: 2 } });
+    for (const bad of [null, { total: -1, groups: 0 }, { total: "5" }]) {
+      expect(layout(bad)?.id).toBe(baseIssue.id);
+      expect(layout(bad)?.sub_issue_layout).toBeUndefined();
+    }
+  });
+
   it("keeps the issue while independently dropping a malformed source context", () => {
     const parsed = ListIssuesResponseSchema.parse({
       issues: [{ ...baseIssue, source_context: { snapshot: "bad" } }],
@@ -2146,6 +2156,16 @@ describe("InboxItemListSchema", () => {
     archived: true,
     created_at: "2026-06-15T08:00:00Z",
     ...overrides,
+  });
+
+  it("reads a malformed or missing borrowed-comment mark as not borrowed", () => {
+    const parsed = parseWithFallback(
+      [row(), row({ comment_id_borrowed: true }), row({ comment_id_borrowed: "yes" }), row({ comment_id_borrowed: null })],
+      InboxItemListSchema,
+      EMPTY_INBOX_ITEMS,
+      ENDPOINT,
+    );
+    expect(parsed.map((item) => item.comment_id_borrowed)).toEqual([undefined, true, undefined, undefined]);
   });
 
   it("parses a well-formed archived list and tolerates extra fields", () => {

@@ -50,6 +50,7 @@ export interface NativeNotificationPayload {
   itemId: string;
   issueKey?: string;
   chatSessionId?: string;
+  projectId?: string;
   title: string;
   body: string;
 }
@@ -81,6 +82,11 @@ export function parseNativeNotificationPayload(
   const targetKey = candidate.chatSessionId === undefined ? "issueKey" : "chatSessionId";
   const target = candidate[targetKey];
   if (typeof target !== "string" || !target.trim() || target.length > 256) return null;
+  if (candidate.projectId !== undefined) {
+    const id = candidate.projectId;
+    if (targetKey !== "chatSessionId" || typeof id !== "string" || !id.trim() || id.length > 256) return null;
+    result.projectId = id;
+  }
   result[targetKey] = target;
   return result;
 }

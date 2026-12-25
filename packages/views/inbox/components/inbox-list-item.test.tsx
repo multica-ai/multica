@@ -1,10 +1,11 @@
 import { fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { WorkspaceSlugProvider } from "@multica/core/paths";
 import { buildIssueStatusCatalog } from "@multica/core/issue-statuses";
 import type { InboxItem, IssueStatusEntry } from "@multica/core/types";
 import { NavigationProvider } from "../../navigation";
 import type { NavigationAdapter } from "../../navigation";
+import { InboxContextMenuProvider } from "./inbox-context-menu";
 import { InboxListItem } from "./inbox-list-item";
 
 // The catalog is server state; these suites render leaves without a
@@ -80,6 +81,8 @@ vi.mock("./inbox-detail-label", () => ({
   }),
 }));
 vi.mock("../../i18n", () => ({ useT: () => ({ t: () => "label" }) }));
+const shell = vi.hoisted(() => ({ v1Enabled: false }));
+vi.mock("../../layout/app-shell-context", () => ({ useAppShell: () => shell }));
 
 function item(overrides: Partial<InboxItem> = {}): InboxItem {
   return {
@@ -476,5 +479,46 @@ describe("InboxListItem kept/settled row state", () => {
     );
     expect(unreadDot(container)).toBeNull();
     expect(container.querySelector("button")).toBeNull();
+  });
+});
+
+describe("InboxListItem new tab", () => {
+  const rowActions = { onMarkRead: vi.fn(), onMarkUnread: vi.fn(), onAction: vi.fn(), onDelete: vi.fn() };
+  const mention = item({ type: "mentioned", details: { comment_id: "c-1" } });
+  const openedBy = (open: (row: HTMLElement) => void) => {
+    const openInNewTab = vi.fn();
+    const { unmount } = render(
+      <WorkspaceSlugProvider slug="acme">
+        <NavigationProvider value={makeAdapter({ openInNewTab })}>
+          <InboxContextMenuProvider view="inbox" actions={rowActions}>
+            <InboxListItem item={mention} view="inbox" isSelected={false} onClick={vi.fn()} onAction={vi.fn()} />
+          </InboxContextMenuProvider>
+        </NavigationProvider>
+      </WorkspaceSlugProvider>,
+    );
+    open(screen.getByTestId("actor-avatar").closest<HTMLElement>('[role="button"]')!);
+    unmount();
+    return openInNewTab.mock.calls[0]?.[0];
+  };
+  const ways: [string, (row: HTMLElement) => void][] = [
+    ["cmd-click", (row) => fireEvent.click(row, { metaKey: true })],
+    ["middle click", (row) => fireEvent(row, new MouseEvent("auxclick", { bubbles: true, button: 1, cancelable: true }))],
+    ["the context menu", (row) => {
+      fireEvent.contextMenu(row);
+      fireEvent.click(screen.getAllByRole("menuitem")[0]!);
+    }],
+  ];
+
+  afterEach(() => {
+    shell.v1Enabled = false;
+  });
+
+  it.each(ways)("opens at the notification from %s in Multica 1.0", (_name, open) => {
+    shell.v1Enabled = true;
+    expect(openedBy(open)).toBe("/acme/issues/issue-1#comment-c-1");
+  });
+
+  it.each(ways)("opens the issue from %s in the classic Inbox", (_name, open) => {
+    expect(openedBy(open)).toBe("/acme/issues/issue-1");
   });
 });

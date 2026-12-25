@@ -97,6 +97,19 @@ func TestArchivedInboxMatchedNotificationKeepsItsCommentAnchor(t *testing.T) {
 	if page := get(""); len(page.Items) != 1 || page.Items[0].ID != newest || string(page.Items[0].Details) != `{"comment_id":"`+c2+`"}` {
 		t.Fatalf("unfiltered group did not show the newest comment: %+v", page.Items)
 	}
+	if page := get(""); page.Items[0].CommentIDBorrowed {
+		t.Fatal("a notification's own comment was reported as borrowed")
+	}
+
+	// A notification without a comment still gets the group's, marked as such.
+	change := dbfx.Insert(t, "inbox_item", testutil.Cols{
+		"workspace_id": ws, "recipient_type": "member", "recipient_id": testUserID,
+		"type": "status_changed", "severity": "info", "title": "Anchored", "issue_id": issue,
+		"archived": true, "created_at": old.Add(2 * time.Minute),
+	})
+	if page := get(""); len(page.Items) != 1 || page.Items[0].ID != change || string(page.Items[0].Details) != `{"comment_id":"`+c2+`"}` || !page.Items[0].CommentIDBorrowed {
+		t.Fatalf("borrowed comment is not marked: %+v", page.Items)
+	}
 }
 
 // An exact type, as the CLI filters, picks the group's newest notification of

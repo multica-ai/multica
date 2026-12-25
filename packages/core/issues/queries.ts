@@ -92,6 +92,9 @@ export function useIssueRealtimeFallbackPolling(
         qc.invalidateQueries({ queryKey: issueKeys.timeline(issueId), ...nonErrored }),
         qc.invalidateQueries({ queryKey: issueKeys.detail(wsId, issueId), ...nonErrored }),
         qc.invalidateQueries({ queryKey: issueKeys.children(wsId, issueId), ...nonErrored }),
+        // Keyed in ./wakeups, which imports this file.
+        qc.invalidateQueries({ queryKey: ["issue-wakeups", wsId, issueId], ...nonErrored }),
+        qc.invalidateQueries({ queryKey: ["issue-system-wakeups", wsId, issueId], ...nonErrored }),
       ]);
       if (!stopped) {
         timer = setTimeout(() => void poll(), ISSUE_REALTIME_FALLBACK_POLL_MS);

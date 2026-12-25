@@ -158,6 +158,7 @@
     "skip": "Omitir",
     "filter_agents_placeholder": "Filtrar agentes...",
     "no_agents_available": "Aún no hay agentes disponibles. Puedes asignar un Lead Agent más tarde desde la cabecera del proyecto.",
+    "no_agents_in_project": "Los agentes que puedes usar son de personas que no son miembros de este proyecto. Crea el tuyo o pide que añadan al propietario de un agente al proyecto.",
     "opens_with_agent": "Se abre con",
     "classic_project_note": "Proyecto clásico (sin Lead Agent)",
     "agent_online": "En línea",

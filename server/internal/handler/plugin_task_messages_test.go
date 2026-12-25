@@ -328,6 +328,35 @@ func TestPluginTaskMessagesPrivateChatAuthorization(t *testing.T) {
 	}
 }
 
+// The owner of a private project's conversation reads its runs only while they
+// are in the project.
+func TestPluginTaskMessagesProjectChatFollowsProjectAccess(t *testing.T) {
+	withPluginsV1Flag(t, testHandler, true)
+	cleanupPluginInstallations(t)
+	installationID := installTaskReaderPlugin(t)
+	runtimeID := dbfx.Runtime(t, "project transcript")
+	agentID := dbfx.Agent(t, "project transcript", runtimeID)
+	projectID := dbfx.Insert(t, "project", testutil.Cols{
+		"workspace_id": testWorkspaceID, "title": "Private project", "visibility": "private",
+		"creator_type": "member", "creator_id": testUserID,
+	})
+	dbfx.Exec(t, `INSERT INTO project_member (project_id, workspace_id, user_id, added_by) VALUES ($1, $2, $3, $3)`,
+		projectID, testWorkspaceID, testUserID)
+	chatID := dbfx.ChatSession(t, agentID, testutil.Cols{"project_id": projectID, "is_project_main": true})
+	taskID := dbfx.Task(t, agentID, testutil.Cols{"runtime_id": runtimeID, "chat_session_id": chatID})
+	read := func(want int) {
+		t.Helper()
+		req := pluginTaskMessagesRequest("", taskID, "")
+		req.Header.Del("Authorization")
+		req.Header.Set("X-User-ID", testUserID)
+		req.Header.Set(pluginInstallationHeader, installationID)
+		testutil.Call(t, testHandler.ListPluginTaskMessages, req).Want(want)
+	}
+	read(http.StatusOK)
+	dbfx.Exec(t, `DELETE FROM project_member WHERE project_id = $1 AND user_id = $2`, projectID, testUserID)
+	read(http.StatusNotFound)
+}
+
 func TestPluginTaskMessagesIssueScopeRejectsTasksWithoutIssue(t *testing.T) {
 	withPluginsV1Flag(t, testHandler, true)
 	cleanupPluginInstallations(t)

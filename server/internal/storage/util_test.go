@@ -133,3 +133,29 @@ func TestNeedsRFC5987Encoding(t *testing.T) {
 		t.Fatal("Chinese filename should need RFC 5987 encoding")
 	}
 }
+
+func TestKeyExt(t *testing.T) {
+	for filename, want := range map[string]string{
+		"photo.png":         ".png",
+		"PHOTO.JPG":         ".JPG",
+		"backup.tar.gz":     ".gz",
+		"archive.7z":        ".7z",
+		"\u62a5\u544a.pdf":  ".pdf",
+		".env":              ".env",
+		"README":            "",
+		"trailing.":         "",
+		"":                  "",
+		"notes.\u6587":      "",
+		"notes.a b":         "",
+		`notes.a"b`:         "",
+		"notes.a*":          "",
+		"notes.a?b":         "",
+		"notes.a%2Fb":       "",
+		"notes.txt\n":       "",
+		"dir.name/untitled": "",
+	} {
+		if got := KeyExt(filename); got != want {
+			t.Errorf("KeyExt(%q) = %q, want %q", filename, got, want)
+		}
+	}
+}

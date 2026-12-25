@@ -28,6 +28,7 @@ const membersRef = vi.hoisted(() => ({
   ] as { user_id: string; role: "owner" | "admin" | "member"; name?: string }[],
 }));
 
+vi.mock("@multica/core/projects/queries", () => ({ privateProjectOverviewOptions: () => ({}) }));
 vi.mock("@tanstack/react-query", () => ({
   useQuery: () => ({ data: membersRef.current, isFetched: true }),
   useQueryClient: () => ({
