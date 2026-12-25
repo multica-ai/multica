@@ -9,7 +9,32 @@ import (
 	"github.com/multica-ai/multica/server/internal/attribution"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
+
+func TestSquadFirstExecutorMarkerIgnoresBillingUsageSquadID(t *testing.T) {
+	squadID := util.MustParseUUID("11111111-1111-4111-8111-111111111111")
+	issueID := util.MustParseUUID("22222222-2222-4222-8222-222222222222")
+
+	// Personal sub-issue created inside a squad task inherits usage_squad_id
+	// for billing but carries NO squad_first_executor_squad_id context marker.
+	personalTask := db.AgentTaskQueue{
+		IssueID:             issueID,
+		UsageSquadID:        squadID,
+		TriggerEvidenceKind: pgtype.Text{String: string(attribution.EvidenceIssueAssignment), Valid: true},
+	}
+	if IsSquadFirstExecutorTask(personalTask) {
+		t.Fatal("personal task with only billing usage_squad_id must not be classified as squad first-executor")
+	}
+
+	// Explicit first-executor task carries the context marker.
+	firstExecTask := personalTask
+	firstExecTask.Context = []byte(`{"squad_first_executor_squad_id":"11111111-1111-4111-8111-111111111111"}`)
+	gotSquad, ok := SquadFirstExecutorSquadID(firstExecTask)
+	if !ok || gotSquad != squadID {
+		t.Fatalf("SquadFirstExecutorSquadID = (%v, %v), want (%v, true)", gotSquad, ok, squadID)
+	}
+}
 
 // TestDelegatedFailureRecoveryForDirectSquadFirstExecutor verifies that when a
 // direct-handoff squad's first-executor assignment run fails terminally, the
@@ -120,9 +145,9 @@ func TestDelegatedFailureRecoveryForDirectSquadFirstExecutor(t *testing.T) {
 					agent_id, runtime_id, issue_id, status, priority, attempt, max_attempts,
 					originator_user_id, accountable_user_id, originator_source,
 					delegated_from_task_id, trigger_evidence_kind, trigger_evidence_ref_id,
-					is_leader_task, squad_id, usage_squad_id
+					is_leader_task, squad_id, usage_squad_id, context
 				)
-				VALUES ($1, $2, $3, 'failed', 0, 1, 1, $4, $4, 'delegation', $5, $6, $3, false, NULL, $7)
+				VALUES ($1, $2, $3, 'failed', 0, 1, 1, $4, $4, 'delegation', $5, $6, $3, false, NULL, $7, jsonb_build_object('squad_first_executor_squad_id', $7::uuid::text))
 				RETURNING id`,
 				f.worker, f.runtimeID, targetIssueID, f.userID,
 				delegatedFrom, string(attribution.EvidenceIssueAssignment), squadID,
@@ -252,9 +277,9 @@ func TestDelegatedFailureRecoveryChecksCurrentLeaderInvocationPermission(t *test
 				agent_id, runtime_id, issue_id, status, priority, attempt, max_attempts,
 				originator_user_id, accountable_user_id, originator_source,
 				trigger_evidence_kind, trigger_evidence_ref_id,
-				is_leader_task, squad_id, usage_squad_id
+				is_leader_task, squad_id, usage_squad_id, context
 			)
-			VALUES ($1, $2, $3, 'failed', 0, 1, 1, $4, $4, 'direct_human', $5, $3, false, NULL, $6)
+			VALUES ($1, $2, $3, 'failed', 0, 1, 1, $4, $4, 'direct_human', $5, $3, false, NULL, $6, jsonb_build_object('squad_first_executor_squad_id', $6::uuid::text))
 			RETURNING id`,
 			f.worker, f.runtimeID, targetIssueID, f.userID,
 			string(attribution.EvidenceIssueAssignment), squadID,

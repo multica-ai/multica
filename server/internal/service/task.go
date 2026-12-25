@@ -1813,43 +1813,48 @@ func (s *TaskService) enqueueMentionTaskWithCommentPlan(ctx context.Context, iss
 	}
 	attrSource, attrDelegatedFrom, attrEvidenceKind, attrEvidenceRef := attributionCreateParams(attr)
 	resolvedSquadID := s.resolveInheritedSquadID(ctx, issue, agentID, squadID, attrDelegatedFrom)
+	isSquadAssignment := acceptedComment == nil && !workflowHandoff &&
+		!triggerCommentID.Valid && len(coalescedCommentIDs) == 0 &&
+		squadID.Valid && !rerunOfTaskID.Valid
 	roleSquadID := squadID
+	var firstExecutorSquadID pgtype.UUID
 	if !isLeader {
 		roleSquadID = pgtype.UUID{}
+		if isSquadAssignment {
+			firstExecutorSquadID = squadID
+		}
 	}
 	params := db.CreateAgentTaskParams{
-		ID:                   dbid.NewV7(),
-		AgentID:              agentID,
-		RuntimeID:            agent.RuntimeID,
-		IssueID:              issue.ID,
-		Priority:             priorityToInt(issue.Priority),
-		TriggerCommentID:     triggerCommentID,
-		CoalescedCommentIds:  coalescedCommentIDs,
-		TriggerSummary:       s.buildCommentTriggerSummary(ctx, issue.WorkspaceID, triggerCommentID),
-		IsLeaderTask:         pgtype.Bool{Bool: isLeader, Valid: isLeader},
-		ForceFreshSession:    pgtype.Bool{Bool: forceFreshSession, Valid: forceFreshSession},
-		HandoffNote:          pgtype.Text{String: handoffNote, Valid: handoffNote != ""},
-		SquadID:              roleSquadID,
-		UsageSquadID:         resolvedSquadID,
-		OriginatorUserID:     originatorUserID,
-		AccountableUserID:    attr.AccountableUserID,
-		RuleVersionID:        attr.RuleVersionID,
-		RerunOfTaskID:        rerunOfTaskID,
-		FreshRerun:           pgtype.Bool{Bool: freshRerun, Valid: true},
-		RuntimeMcpOverlay:    runtimeMCPOverlay.Overlay,
-		RuntimeConnectedApps: runtimeMCPOverlay.ConnectedApps,
-		OriginatorSource:     attrSource,
-		DelegatedFromTaskID:  attrDelegatedFrom,
-		TriggerEvidenceKind:  attrEvidenceKind,
-		TriggerEvidenceRefID: attrEvidenceRef,
+		ID:                        dbid.NewV7(),
+		AgentID:                   agentID,
+		RuntimeID:                 agent.RuntimeID,
+		IssueID:                   issue.ID,
+		Priority:                  priorityToInt(issue.Priority),
+		TriggerCommentID:          triggerCommentID,
+		CoalescedCommentIds:       coalescedCommentIDs,
+		TriggerSummary:            s.buildCommentTriggerSummary(ctx, issue.WorkspaceID, triggerCommentID),
+		IsLeaderTask:              pgtype.Bool{Bool: isLeader, Valid: isLeader},
+		ForceFreshSession:         pgtype.Bool{Bool: forceFreshSession, Valid: forceFreshSession},
+		HandoffNote:               pgtype.Text{String: handoffNote, Valid: handoffNote != ""},
+		SquadID:                   roleSquadID,
+		UsageSquadID:              resolvedSquadID,
+		SquadFirstExecutorSquadID: firstExecutorSquadID,
+		OriginatorUserID:          originatorUserID,
+		AccountableUserID:         attr.AccountableUserID,
+		RuleVersionID:             attr.RuleVersionID,
+		RerunOfTaskID:             rerunOfTaskID,
+		FreshRerun:                pgtype.Bool{Bool: freshRerun, Valid: true},
+		RuntimeMcpOverlay:         runtimeMCPOverlay.Overlay,
+		RuntimeConnectedApps:      runtimeMCPOverlay.ConnectedApps,
+		OriginatorSource:          attrSource,
+		DelegatedFromTaskID:       attrDelegatedFrom,
+		TriggerEvidenceKind:       attrEvidenceKind,
+		TriggerEvidenceRefID:      attrEvidenceRef,
 		// Stamp the reviewed head so dedup can distinguish this run's target
 		// from a later request against a new HEAD (TEN-356).
 		HeadSha: headSha,
 	}
 	var task db.AgentTaskQueue
-	isSquadAssignment := acceptedComment == nil && !workflowHandoff &&
-		!triggerCommentID.Valid && len(coalescedCommentIDs) == 0 &&
-		squadID.Valid && !rerunOfTaskID.Valid
 	if acceptedComment != nil {
 		err = s.WithAcceptedCommentWrite(ctx, issue, agent, *acceptedComment, attr.UserID, attr.AccountableUserID, func(q *db.Queries, head pgtype.Text) error {
 			params.HeadSha = head

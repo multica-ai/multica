@@ -11,7 +11,6 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/agentinvoke"
-	"github.com/multica-ai/multica/server/internal/attribution"
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/issuestatus"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
@@ -108,19 +107,35 @@ func ResolveSquadFirstExecutor(
 	return agent, true
 }
 
+// SquadFirstExecutorSquadID returns the squad ID explicitly stamped into
+// task.Context at enqueue time for a direct-mode squad initial-assignment run
+// dispatched straight to a non-leader member. Using the explicit context
+// marker rather than the billing-only usage_squad_id column guarantees that
+// personal agent issues created during a squad task (which inherit
+// usage_squad_id for cost attribution) are never misclassified as squad
+// first-executor runs.
+func SquadFirstExecutorSquadID(task db.AgentTaskQueue) (pgtype.UUID, bool) {
+	if task.IsLeaderTask || task.SquadID.Valid || !task.IssueID.Valid || len(task.Context) == 0 {
+		return pgtype.UUID{}, false
+	}
+	var payload struct {
+		SquadID string `json:"squad_first_executor_squad_id"`
+	}
+	if err := json.Unmarshal(task.Context, &payload); err != nil || payload.SquadID == "" {
+		return pgtype.UUID{}, false
+	}
+	squadID, err := util.ParseUUID(payload.SquadID)
+	if err != nil || !squadID.Valid {
+		return pgtype.UUID{}, false
+	}
+	return squadID, true
+}
+
 // IsSquadFirstExecutorTask reports whether task is a direct-mode squad
-// initial-assignment run dispatched straight to a non-leader member (not a
-// leader task, comment handoff, wakeup, or workflow stage run).
+// initial-assignment run dispatched straight to a non-leader member.
 func IsSquadFirstExecutorTask(task db.AgentTaskQueue) bool {
-	return !task.IsLeaderTask &&
-		!task.SquadID.Valid &&
-		task.UsageSquadID.Valid &&
-		task.IssueID.Valid &&
-		!task.TriggerCommentID.Valid &&
-		len(task.CoalescedCommentIds) == 0 &&
-		!task.CommentThreadID.Valid &&
-		task.TriggerEvidenceKind.Valid &&
-		task.TriggerEvidenceKind.String == string(attribution.EvidenceIssueAssignment)
+	_, ok := SquadFirstExecutorSquadID(task)
+	return ok
 }
 
 // HandOffInvalidatedFirstExecutorToLeader transfers an invalidated pre-launch
@@ -128,9 +143,12 @@ func IsSquadFirstExecutorTask(task db.AgentTaskQueue) bool {
 // It re-verifies issue ownership, lifecycle state, squad status, and the
 // original principal's invocation permission for the current leader; if the
 // issue was reassigned away or the current leader is ineligible/unauthorized,
-// it is a clean no-op.
+// it is a clean no-op. When the first executor was promoted to squad leader
+// before claim, the current leader (the same agent, now in leader role) takes
+// over once as leader subject to the same active and permission checks.
 func (s *TaskService) HandOffInvalidatedFirstExecutorToLeader(ctx context.Context, task db.AgentTaskQueue, reason string) (bool, error) {
-	if s == nil || s.Queries == nil || !IsSquadFirstExecutorTask(task) {
+	firstExecSquadID, ok := SquadFirstExecutorSquadID(task)
+	if s == nil || s.Queries == nil || !ok {
 		return false, nil
 	}
 	issue, err := s.Queries.GetIssue(ctx, task.IssueID)
@@ -141,7 +159,7 @@ func (s *TaskService) HandOffInvalidatedFirstExecutorToLeader(ctx context.Contex
 		return false, fmt.Errorf("reload issue for first-executor fallback: %w", err)
 	}
 	if !issue.AssigneeType.Valid || issue.AssigneeType.String != "squad" ||
-		!issue.AssigneeID.Valid || issue.AssigneeID != task.UsageSquadID {
+		!issue.AssigneeID.Valid || issue.AssigneeID != firstExecSquadID {
 		return false, nil
 	}
 	if issue.TriageState.Valid ||
@@ -166,7 +184,7 @@ func (s *TaskService) HandOffInvalidatedFirstExecutorToLeader(ctx context.Contex
 		}
 		return false, fmt.Errorf("load squad for first-executor fallback: %w", err)
 	}
-	if squad.ArchivedAt.Valid || squad.LeaderID == task.AgentID {
+	if squad.ArchivedAt.Valid {
 		return false, nil
 	}
 	leader, err := s.Queries.GetAgent(ctx, squad.LeaderID)
@@ -250,7 +268,8 @@ func (s *TaskService) HandOffInvalidatedFirstExecutorToLeader(ctx context.Contex
 // as Project Lead, or a human action (no source task). Recovery still lands on
 // failed.IssueID under the squad's leader.
 func squadDirectFirstExecutorLeader(ctx context.Context, q *db.Queries, failed db.AgentTaskQueue) (*db.Issue, *db.Squad, error) {
-	if !IsSquadFirstExecutorTask(failed) {
+	firstExecSquadID, ok := SquadFirstExecutorSquadID(failed)
+	if !ok || failed.TriggerCommentID.Valid {
 		return nil, nil, nil
 	}
 	issue, err := q.GetIssue(ctx, failed.IssueID)
@@ -261,7 +280,7 @@ func squadDirectFirstExecutorLeader(ctx context.Context, q *db.Queries, failed d
 		return nil, nil, fmt.Errorf("load failed issue: %w", err)
 	}
 	if !issue.AssigneeType.Valid || issue.AssigneeType.String != "squad" ||
-		!issue.AssigneeID.Valid || issue.AssigneeID != failed.UsageSquadID {
+		!issue.AssigneeID.Valid || issue.AssigneeID != firstExecSquadID {
 		return nil, nil, nil
 	}
 	squad, err := q.GetSquadInWorkspace(ctx, db.GetSquadInWorkspaceParams{

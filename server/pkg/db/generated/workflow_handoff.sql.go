@@ -148,7 +148,10 @@ SET status = 'cancelled', completed_at = now(), prepare_lease_expires_at = NULL,
     cancelled_by_id = $2,
     cancelled_by_name = $3
 WHERE issue_id = $4
-  AND (usage_squad_id = $5 OR squad_id = $5)
+  AND (
+    squad_id = $5
+    OR context->>'squad_first_executor_squad_id' = $5::uuid::text
+  )
   AND status IN ('queued', 'deferred')
   AND comment_thread_id IS NULL
   AND trigger_comment_id IS NULL
@@ -329,7 +332,7 @@ WHERE issue_id = $1
   AND status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
   AND (
     ($2::text = 'agent' AND agent_id = $3)
-    OR ($2::text = 'squad' AND (squad_id = $3 OR usage_squad_id = $3))
+    OR ($2::text = 'squad' AND (squad_id = $3 OR context->>'squad_first_executor_squad_id' = $3::uuid::text))
   )
 ORDER BY created_at DESC, id DESC
 `

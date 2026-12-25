@@ -533,6 +533,10 @@ SELECT
         WHEN sqlc.narg(workflow_handoff_revision)::bigint IS NOT NULL
         THEN jsonb_build_object('workflow_handoff_revision', sqlc.narg(workflow_handoff_revision)::bigint)
         ELSE '{}'::jsonb
+    END || CASE
+        WHEN sqlc.narg('squad_first_executor_squad_id')::uuid IS NOT NULL
+        THEN jsonb_build_object('squad_first_executor_squad_id', sqlc.narg('squad_first_executor_squad_id')::uuid::text)
+        ELSE '{}'::jsonb
     END, '{}'::jsonb),
     sqlc.narg(originator_user_id),
     sqlc.narg(accountable_user_id),
@@ -2525,7 +2529,10 @@ SELECT pg_advisory_xact_lock(hashtextextended(
 -- workflow stage handoffs stay outside this slot.
 SELECT count(*) > 0 AS has_unstarted FROM agent_task_queue
 WHERE issue_id = @issue_id
-  AND (usage_squad_id = @squad_id OR squad_id = @squad_id)
+  AND (
+    squad_id = @squad_id
+    OR context->>'squad_first_executor_squad_id' = sqlc.arg('squad_id')::uuid::text
+  )
   AND (
     status IN ('queued', 'dispatched', 'waiting_local_directory')
     OR (status = 'deferred' AND context->>'channel_issue_media_pending' = 'true')
@@ -2920,13 +2927,13 @@ LEFT JOIN agent_task_queue source ON source.id = failed.delegated_from_task_id
 -- squadDirectFirstExecutorLeader.
 LEFT JOIN issue failed_issue
   ON NOT failed.is_leader_task
+ AND failed.squad_id IS NULL
  AND failed.issue_id IS NOT NULL
  AND failed.trigger_comment_id IS NULL
- AND failed.trigger_evidence_kind = 'issue_assignment'
- AND failed.usage_squad_id IS NOT NULL
+ AND failed.context->>'squad_first_executor_squad_id' IS NOT NULL
  AND failed_issue.id = failed.issue_id
  AND failed_issue.assignee_type = 'squad'
- AND failed_issue.assignee_id = failed.usage_squad_id
+ AND failed_issue.assignee_id::text = failed.context->>'squad_first_executor_squad_id'
 LEFT JOIN squad direct_first_exec_squad
   ON failed_issue.id IS NOT NULL
  AND direct_first_exec_squad.id = failed_issue.assignee_id

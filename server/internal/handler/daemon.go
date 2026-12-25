@@ -3430,28 +3430,35 @@ func (h *Handler) cancelClaimedTaskBeforeLaunch(ctx context.Context, task *db.Ag
 // running and — when the issue is still owned by the active squad — handed off
 // once to the current squad leader.
 func (h *Handler) validateSquadFirstExecutorClaim(ctx context.Context, task *db.AgentTaskQueue, issue db.Issue, agent db.Agent) *claimBuildFailure {
+	firstExecSquadID, ok := service.SquadFirstExecutorSquadID(*task)
+	if !ok {
+		return nil
+	}
 	eligible := false
+	handoffReason := "executor_ineligible"
 	if issue.AssigneeType.Valid && issue.AssigneeType.String == "squad" &&
-		issue.AssigneeID.Valid && issue.AssigneeID == task.UsageSquadID {
+		issue.AssigneeID.Valid && issue.AssigneeID == firstExecSquadID {
 		squad, err := h.Queries.GetSquadInWorkspace(ctx, db.GetSquadInWorkspaceParams{
-			ID:          task.UsageSquadID,
+			ID:          firstExecSquadID,
 			WorkspaceID: issue.WorkspaceID,
 		})
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-			return h.rejectClaimSquadLoad(ctx, task, err, uuidToString(task.UsageSquadID))
+			return h.rejectClaimSquadLoad(ctx, task, err, uuidToString(firstExecSquadID))
 		}
-		if err == nil && !squad.ArchivedAt.Valid &&
-			squad.HandoffMode == service.SquadHandoffModeDirect &&
-			squad.LeaderID != agent.ID {
-			isMember, memberErr := h.Queries.IsSquadMember(ctx, db.IsSquadMemberParams{
-				SquadID:    squad.ID,
-				MemberType: "agent",
-				MemberID:   agent.ID,
-			})
-			if memberErr != nil {
-				return h.rejectClaimSquadLoad(ctx, task, memberErr, uuidToString(squad.ID))
+		if err == nil && !squad.ArchivedAt.Valid {
+			if squad.LeaderID == agent.ID {
+				handoffReason = "executor_promoted_to_leader"
+			} else if squad.HandoffMode == service.SquadHandoffModeDirect {
+				isMember, memberErr := h.Queries.IsSquadMember(ctx, db.IsSquadMemberParams{
+					SquadID:    squad.ID,
+					MemberType: "agent",
+					MemberID:   agent.ID,
+				})
+				if memberErr != nil {
+					return h.rejectClaimSquadLoad(ctx, task, memberErr, uuidToString(squad.ID))
+				}
+				eligible = isMember
 			}
-			eligible = isMember
 		}
 	}
 	if eligible {
@@ -3460,11 +3467,12 @@ func (h *Handler) validateSquadFirstExecutorClaim(ctx context.Context, task *db.
 	const outcome = "squad_first_executor_ineligible"
 	failure := h.cancelClaimedTaskBeforeLaunch(ctx, task, "", outcome, "squad first-executor assignment is no longer eligible")
 	if failure != nil && failure.settled && failure.outcome == outcome {
-		if _, err := h.TaskService.HandOffInvalidatedFirstExecutorToLeader(ctx, *task, "executor_ineligible"); err != nil {
+		if _, err := h.TaskService.HandOffInvalidatedFirstExecutorToLeader(ctx, *task, handoffReason); err != nil {
 			slog.Warn("task claim: squad first-executor fallback to leader failed",
 				"task_id", uuidToString(task.ID),
 				"issue_id", uuidToString(task.IssueID),
-				"squad_id", uuidToString(task.UsageSquadID),
+				"squad_id", uuidToString(firstExecSquadID),
+				"reason", handoffReason,
 				"error", err,
 			)
 		}

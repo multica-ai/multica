@@ -717,6 +717,191 @@ func TestSquadFirstExecutorPreClaimInvalidationAndReassignment(t *testing.T) {
 			t.Fatalf("new assignee must be queued, got %#v", after[1])
 		}
 	})
+
+	t.Run("personal_subissues_from_squad_runs_keep_usage_squad_and_launch_normally", func(t *testing.T) {
+		// 1. Squad leader creates a personal sub-issue (no first_executor_id).
+		parentLeaderIssue := dbfx.Issue(t, "fe-parent-leader", testutil.Cols{
+			"status": "in_progress", "assignee_type": "squad", "assignee_id": f.squadID,
+		})
+		leaderTaskID := dbfx.Task(t, f.leaderID, testutil.Cols{
+			"runtime_id": f.leaderRT, "issue_id": parentLeaderIssue, "status": "running",
+			"is_leader_task": true, "squad_id": f.squadID, "usage_squad_id": f.squadID,
+			"originator_user_id": testUserID, "accountable_user_id": testUserID,
+		})
+
+		// 2. Direct first-executor member creates a personal sub-issue (no first_executor_id).
+		parentDirect := createDirectIssue(t, "fe-parent-direct", f.memberA)
+		parentDirectTasks := loadIssueTasks(t, parentDirect.ID)
+		if len(parentDirectTasks) != 1 {
+			t.Fatalf("expected 1 direct task, got %#v", parentDirectTasks)
+		}
+		dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'running', started_at = now() WHERE id = $1`, parentDirectTasks[0].ID)
+
+		origins := []struct {
+			name     string
+			parentID string
+			agentID  string
+			taskID   string
+		}{
+			{name: "from_leader_run", parentID: parentLeaderIssue, agentID: f.leaderID, taskID: leaderTaskID},
+			{name: "from_direct_first_executor_run", parentID: parentDirect.ID, agentID: f.memberA, taskID: parentDirectTasks[0].ID},
+		}
+		for _, tc := range origins {
+			t.Run(tc.name, func(t *testing.T) {
+				childRT := dbfx.Runtime(t, "FE Child RT "+tc.name)
+				childAgent := dbfx.Agent(t, "FE Child Agent "+tc.name, childRT)
+
+				childReq := newRequest(http.MethodPost, "/api/issues?workspace_id="+testWorkspaceID, map[string]any{
+					"title":           "fe-personal-child-" + tc.name,
+					"status":          "todo",
+					"parent_issue_id": tc.parentID,
+					"assignee_type":   "agent",
+					"assignee_id":     childAgent,
+				})
+				childReq.Header.Set("X-Agent-ID", tc.agentID)
+				childReq.Header.Set("X-Task-ID", tc.taskID)
+				var child CreateIssueResponse
+				testutil.Call(t, testHandler.CreateIssue, childReq).Want(http.StatusCreated).JSON(&child)
+				t.Cleanup(func() {
+					del := withURLParam(newRequest(http.MethodDelete, "/api/issues/"+child.ID, nil), "id", child.ID)
+					testHandler.DeleteIssue(httptest.NewRecorder(), del)
+				})
+
+				tasks := loadIssueTasks(t, child.ID)
+				if len(tasks) != 1 || tasks[0].AgentID != childAgent || tasks[0].Status != "queued" {
+					t.Fatalf("child tasks = %#v, want 1 queued task for %s", tasks, childAgent)
+				}
+				if tasks[0].UsageSquadID != f.squadID {
+					t.Fatalf("child task usage_squad_id = %q, want inherited squad %s", tasks[0].UsageSquadID, f.squadID)
+				}
+
+				// Claiming the personal sub-issue must deliver it normally — NEVER cancel as squad first-executor.
+				claimReq := withURLParam(newRequest(http.MethodPost, "/api/daemon/runtimes/"+childRT+"/tasks/claim", map[string]any{}), "runtimeId", childRT)
+				var claimResp struct {
+					Task *AgentTaskResponse `json:"task"`
+				}
+				testutil.Call(t, testHandler.ClaimTaskByRuntime, claimReq).Want(http.StatusOK).JSON(&claimResp)
+				if claimResp.Task == nil || claimResp.Task.ID != tasks[0].ID {
+					t.Fatalf("personal sub-issue claim = %#v, want task %s delivered", claimResp.Task, tasks[0].ID)
+				}
+				if after := loadIssueTasks(t, child.ID); len(after) != 1 || after[0].Status != "dispatched" {
+					t.Fatalf("after claim child tasks = %#v, want single dispatched task", after)
+				}
+			})
+		}
+	})
+
+	t.Run("promoted_to_leader_before_claim_takes_over_once_as_leader", func(t *testing.T) {
+		promoRT := dbfx.Runtime(t, "FE Promo RT")
+		promoMember := dbfx.Agent(t, "FE Promotable", promoRT)
+		promoSquad := dbfx.Squad(t, "FE Promo Squad", f.leaderID, testutil.Cols{
+			"handoff_mode": service.SquadHandoffModeDirect,
+		})
+		dbfx.SquadMember(t, promoSquad, "agent", promoMember)
+
+		req := newRequest(http.MethodPost, "/api/issues?workspace_id="+testWorkspaceID, map[string]any{
+			"title":             "fe-promoted-to-leader",
+			"status":            "todo",
+			"assignee_type":     "squad",
+			"assignee_id":       promoSquad,
+			"first_executor_id": promoMember,
+		})
+		var created CreateIssueResponse
+		testutil.Call(t, testHandler.CreateIssue, req).Want(http.StatusCreated).JSON(&created)
+		t.Cleanup(func() {
+			del := withURLParam(newRequest(http.MethodDelete, "/api/issues/"+created.ID, nil), "id", created.ID)
+			testHandler.DeleteIssue(httptest.NewRecorder(), del)
+		})
+
+		// Promote promoMember to squad leader before claim.
+		dbfx.Exec(t, `UPDATE squad SET leader_id = $2 WHERE id = $1`, promoSquad, promoMember)
+
+		// First claim cancels the non-leader member run and queues ONE leader run for promoMember.
+		claim1Req := withURLParam(newRequest(http.MethodPost, "/api/daemon/runtimes/"+promoRT+"/tasks/claim", map[string]any{}), "runtimeId", promoRT)
+		var claim1 struct {
+			Task *AgentTaskResponse `json:"task"`
+		}
+		testutil.Call(t, testHandler.ClaimTaskByRuntime, claim1Req).Want(http.StatusOK).JSON(&claim1)
+		if claim1.Task != nil {
+			t.Fatalf("first claim after promotion must cancel member run, got %#v", claim1.Task)
+		}
+
+		tasks := loadIssueTasks(t, created.ID)
+		if len(tasks) != 2 {
+			t.Fatalf("expected cancelled member task + 1 leader task, got %#v", tasks)
+		}
+		if tasks[0].AgentID != promoMember || tasks[0].IsLeaderTask || tasks[0].Status != "cancelled" {
+			t.Fatalf("task[0] = %#v, want cancelled member task", tasks[0])
+		}
+		if tasks[1].AgentID != promoMember || !tasks[1].IsLeaderTask || tasks[1].SquadID != promoSquad || tasks[1].Status != "queued" {
+			t.Fatalf("task[1] = %#v, want queued leader task for promoted %s", tasks[1], promoMember)
+		}
+
+		// Second claim delivers the leader run with Squad Operating Protocol.
+		claim2Req := withURLParam(newRequest(http.MethodPost, "/api/daemon/runtimes/"+promoRT+"/tasks/claim", map[string]any{}), "runtimeId", promoRT)
+		var claim2 struct {
+			Task *AgentTaskResponse `json:"task"`
+		}
+		testutil.Call(t, testHandler.ClaimTaskByRuntime, claim2Req).Want(http.StatusOK).JSON(&claim2)
+		if claim2.Task == nil || claim2.Task.ID != tasks[1].ID || !claim2.Task.IsLeaderTask {
+			t.Fatalf("second claim = %#v, want leader task %s", claim2.Task, tasks[1].ID)
+		}
+		if !strings.Contains(claim2.Task.Agent.Instructions, "## Squad Operating Protocol") {
+			t.Fatalf("promoted leader claim missing Squad Operating Protocol")
+		}
+	})
+
+	t.Run("promoted_to_leader_with_revoked_permission_does_not_enqueue", func(t *testing.T) {
+		otherUserID := dbfx.User(t, "FE Promo Revoke User", "fe-promo-revoke@example.test")
+		dbfx.Member(t, testWorkspaceID, otherUserID, "member")
+		promoRT := dbfx.Runtime(t, "FE Promo Revoke RT", testutil.Cols{"owner_id": otherUserID})
+		promoMember := dbfx.Agent(t, "FE Promo Revokable", promoRT, testutil.Cols{
+			"owner_id":        otherUserID,
+			"visibility":      "workspace",
+			"permission_mode": "public_to",
+		})
+		dbfx.Exec(t, `INSERT INTO agent_invocation_target (agent_id, target_type, target_id) VALUES ($1, 'workspace', $2)`, promoMember, testWorkspaceID)
+		promoSquad := dbfx.Squad(t, "FE Promo Revoke Squad", f.leaderID, testutil.Cols{
+			"handoff_mode": service.SquadHandoffModeDirect,
+		})
+		dbfx.SquadMember(t, promoSquad, "agent", promoMember)
+
+		req := newRequest(http.MethodPost, "/api/issues?workspace_id="+testWorkspaceID, map[string]any{
+			"title":             "fe-promoted-revoked",
+			"status":            "todo",
+			"assignee_type":     "squad",
+			"assignee_id":       promoSquad,
+			"first_executor_id": promoMember,
+		})
+		var created CreateIssueResponse
+		testutil.Call(t, testHandler.CreateIssue, req).Want(http.StatusCreated).JSON(&created)
+		t.Cleanup(func() {
+			del := withURLParam(newRequest(http.MethodDelete, "/api/issues/"+created.ID, nil), "id", created.ID)
+			testHandler.DeleteIssue(httptest.NewRecorder(), del)
+		})
+		initialTasks := loadIssueTasks(t, created.ID)
+		if len(initialTasks) != 1 || initialTasks[0].AgentID != promoMember || initialTasks[0].IsLeaderTask {
+			t.Fatalf("initial tasks = %#v, want direct task for %s", initialTasks, promoMember)
+		}
+
+		// Promote promoMember to leader AND revoke testUserID's invocation permission.
+		dbfx.Exec(t, `UPDATE squad SET leader_id = $2 WHERE id = $1`, promoSquad, promoMember)
+		dbfx.Exec(t, `UPDATE agent SET visibility = 'private', permission_mode = 'private' WHERE id = $1`, promoMember)
+		dbfx.Exec(t, `DELETE FROM agent_invocation_target WHERE agent_id = $1`, promoMember)
+
+		claimReq := withURLParam(newRequestAs(otherUserID, http.MethodPost, "/api/daemon/runtimes/"+promoRT+"/tasks/claim", map[string]any{}), "runtimeId", promoRT)
+		var claimResp struct {
+			Task *AgentTaskResponse `json:"task"`
+		}
+		testutil.Call(t, testHandler.ClaimTaskByRuntime, claimReq).Want(http.StatusOK).JSON(&claimResp)
+		if claimResp.Task != nil {
+			t.Fatalf("claim must cancel invalidated member task, got %#v", claimResp.Task)
+		}
+		tasks := loadIssueTasks(t, created.ID)
+		if len(tasks) != 1 || tasks[0].Status != "cancelled" {
+			t.Fatalf("revoked promoted leader must not enqueue takeover task, got %#v", tasks)
+		}
+	})
 }
 
 func TestPreviewIssueTriggerCreatePrivateProjectAccessFallback(t *testing.T) {
