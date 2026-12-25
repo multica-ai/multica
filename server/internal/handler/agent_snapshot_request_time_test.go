@@ -46,6 +46,23 @@ func TestAgentTaskSnapshotRequestTime(t *testing.T) {
 	newerComment := dbfx.Comment(t, issue, "and this too", testutil.Cols{"created_at": askedLater})
 	retried := task(testutil.Cols{"originator_source": "direct_human", "status": "failed", "created_at": asked, "trigger_comment_id": ownComment})
 	otherRetried := task(testutil.Cols{"originator_source": "direct_human", "originator_user_id": otherUser, "accountable_user_id": otherUser, "status": "failed", "created_at": asked})
+	// B's run failed and its retry is queued. The viewer asks A to go on, and A's
+	// handoff comment is folded into that retry: 1h, 50m, 30m and 20m ago.
+	askedA := task(testutil.Cols{"originator_source": "direct_human", "created_at": askedLater})
+	handoff := dbfx.Comment(t, issue, "B, please take this", testutil.Cols{
+		"author_type": "agent", "author_id": agent, "source_task_id": askedA, "created_at": askedLater.Add(10 * time.Minute),
+	})
+	foldedHandoff := func(over testutil.Cols) testutil.Cols {
+		cols := testutil.Cols{
+			"retry_of_task_id": retried, "trigger_comment_id": handoff, "delegated_from_task_id": askedA,
+			"originator_source": "delegation", "created_at": asked.Add(10 * time.Minute),
+		}
+		for k, v := range over {
+			cols[k] = v
+		}
+		return cols
+	}
+	foldedRetry := task(foldedHandoff(nil))
 	retryCols := func(of, comment string) testutil.Cols {
 		return testutil.Cols{"originator_source": "direct_human", "retry_of_task_id": of, "trigger_comment_id": comment, "created_at": asked.Add(10 * time.Minute)}
 	}
@@ -62,6 +79,11 @@ func TestAgentTaskSnapshotRequestTime(t *testing.T) {
 		{"automatic retry of the viewer's own run", retryCols(retried, ownComment), asked},
 		{"automatic retry the viewer's newer comment was folded into", retryCols(retried, newerComment), askedLater},
 		{"someone else's retry the viewer's newer comment was folded into", retryCols(otherRetried, newerComment), askedLater},
+		{"automatic retry another agent's newer handoff was folded into", foldedHandoff(nil), askedLater},
+		{"the same, reacting as the assignee", foldedHandoff(testutil.Cols{"originator_source": "comment_source", "delegated_from_task_id": nil}), askedLater},
+		{"handoff from that retry", testutil.Cols{"delegated_from_task_id": foldedRetry}, askedLater},
+		{"automatic retry of that retry", testutil.Cols{"retry_of_task_id": foldedRetry, "delegated_from_task_id": askedA, "trigger_comment_id": handoff}, askedLater},
+		{"automatic retry of a handoff the viewer asked for earlier", testutil.Cols{"retry_of_task_id": failed, "delegated_from_task_id": first, "created_at": askedLater}, asked},
 		{"automatic retry whose source is gone", retryCols("00000000-0000-7000-8000-000000000001", ownComment), none},
 		{"handoff after the viewer reran an old reply", testutil.Cols{"delegated_from_task_id": rerun}, askedLater},
 		{"automatic retry of that rerun", testutil.Cols{"originator_source": "direct_human", "retry_of_task_id": rerun, "trigger_comment_id": reply}, askedLater},

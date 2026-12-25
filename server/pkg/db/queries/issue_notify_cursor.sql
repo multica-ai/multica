@@ -96,11 +96,12 @@ ORDER BY l.run_id, l.depth DESC;
 
 -- name: ListTaskRequestTimes :many
 -- When a member last asked for the work each of @task_ids does. Walks back like
--- GetTaskRequest, but stops at the nearest run a member acted on: one they
--- started or reran, or a queued automatic retry their newer comment was folded
--- into. An automatic retry copies its source's attribution, so it is not such a
--- run by itself. No row when no member asked on this issue, or when it was
--- someone other than the task's own originator.
+-- GetTaskRequest, but stops at the nearest run a member started or reran. An
+-- automatic retry copies its source's attribution and continues that source,
+-- until a newer comment is folded into it while it is queued: from then on it
+-- works on what that comment asks, and its attribution says who asked. No row
+-- when no member asked on this issue, or when it was someone other than the
+-- task's own originator.
 WITH RECURSIVE lineage AS (
     SELECT t.id AS task_id, t.originator_user_id, t.id AS node_id, 0 AS depth
     FROM agent_task_queue t
@@ -110,12 +111,14 @@ WITH RECURSIVE lineage AS (
     FROM lineage l
     JOIN agent_task_queue t ON t.id = l.node_id
     LEFT JOIN comment c ON c.id = t.trigger_comment_id
+    CROSS JOIN LATERAL (
+        SELECT CASE WHEN c.created_at > t.created_at THEN NULL ELSE t.retry_of_task_id END AS task_id
+    ) retried
     JOIN agent_task_queue parent
-      ON parent.id = COALESCE(t.retry_of_task_id, t.delegated_from_task_id, c.source_task_id)
+      ON parent.id = COALESCE(retried.task_id, t.delegated_from_task_id, c.source_task_id)
      AND parent.issue_id = t.issue_id
     WHERE l.depth < 256
-      AND (t.originator_source IS DISTINCT FROM 'direct_human'
-           OR (t.retry_of_task_id IS NOT NULL AND (c.created_at > t.created_at) IS NOT TRUE))
+      AND (t.originator_source IS DISTINCT FROM 'direct_human' OR retried.task_id IS NOT NULL)
 ), last_node AS (
     SELECT DISTINCT ON (task_id) task_id, originator_user_id, node_id
     FROM lineage
