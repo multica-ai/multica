@@ -55,6 +55,7 @@ vi.mock("../onboarding", () => ({ SourceBackfillModal: () => null }));
 vi.mock("./global-shortcuts", () => ({ GlobalShortcuts: () => null }));
 vi.mock("./navigation-progress", () => ({ NavigationProgress: () => null }));
 vi.mock("./panels/work-panel", () => ({ KeptRowsRelease: () => null }));
+vi.mock("./preference-save-failure-toast", () => ({ PreferenceSaveFailureToast: () => null }));
 vi.mock("./route-data-prefetch", () => ({
   ShellRouteDataPrefetch: ({ children }: { children: ReactNode }) => <>{children}</>,
 }));

@@ -441,6 +441,7 @@
     "hide_section": "Скрыть раздел «{{section}}»",
     "hide_entry": "Скрыть «{{name}}» с панели",
     "toggle_item_visibility": "Показать или скрыть «{{name}}»",
-    "drag_section_handle": "Изменить порядок раздела «{{section}}»"
+    "drag_section_handle": "Изменить порядок раздела «{{section}}»",
+    "save_failed": "Не удалось сохранить изменение расположения"
   }
 }

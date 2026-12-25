@@ -157,6 +157,7 @@
     "tab_people": "Membres",
     "tab_objects": "Tâches et docs",
     "doc_badge": "Doc",
+    "private_doc": "Document privé",
     "project_badge": "Projet",
     "search_objects_hint": "Saisissez pour chercher tâches, projets ou documents"
   },

@@ -563,8 +563,13 @@ var issueSearchCmd = &cobra.Command{
 		"put an unrelated local issue at the top of the results.\n\n" +
 		"The MATCH column (match_source in --output json) reports the strongest\n" +
 		"field that matched — title, description, or comment — and falls back to\n" +
-		"\"comment\" for a number-only hit. Treat it as a display hint, not a\n" +
-		"filter.",
+		"\"comment\" for a number-only hit (\"title\" when the comments were not\n" +
+		"fully searched). Treat it as a display hint, not a filter.\n\n" +
+		"If the comments cannot all be searched in time, the command still\n" +
+		"succeeds with the title and description matches. A note on stderr says\n" +
+		"so, and --output json carries \"comments_incomplete\": true. An issue that\n" +
+		"matches only in a comment may then be missing; narrow the search with\n" +
+		"--project, or try again later.",
 	Args: cobra.ExactArgs(1),
 	RunE: runIssueSearch,
 }
@@ -3342,7 +3347,7 @@ func finishIssueCommentAdd(cmd *cobra.Command, issueDisplay string, steerTargets
 		reportSteerOutcomes(os.Stderr, steerTargets, result)
 		reportBlockedMentions(os.Stderr, steerTargets, result)
 		if result["no_agent_route"] == true {
-			fmt.Fprintln(os.Stderr, "This comment triggered no agent through mentions or squad routing. If a handoff was intended, check the link and any existing wakeup.")
+			fmt.Fprintln(os.Stderr, "This comment triggered no agent. If another agent should act on it and no wakeup covers that, mention the agent in a follow-up comment. Otherwise nothing is needed.")
 		}
 	}
 
@@ -3941,6 +3946,8 @@ func runIssueSearch(cmd *cobra.Command, args []string) error {
 
 	params := url.Values{}
 	params.Set("q", args[0])
+	// The notice below is what makes a partial result safe to accept.
+	params.Set("allow_partial", "true")
 	if v, _ := cmd.Flags().GetInt("limit"); v > 0 {
 		params.Set("limit", fmt.Sprintf("%d", v))
 	}
@@ -3997,6 +4004,9 @@ func runIssueSearch(cmd *cobra.Command, args []string) error {
 		})
 	}
 	cli.PrintTable(os.Stdout, headers, rows)
+	if incomplete, _ := result["comments_incomplete"].(bool); incomplete {
+		fmt.Fprintln(os.Stderr, "Note: comments were not fully searched before the time limit. Only title and description matches are listed, so an issue that matches in a comment may be missing. Narrow the search with --project, or try again later.")
+	}
 	return nil
 }
 

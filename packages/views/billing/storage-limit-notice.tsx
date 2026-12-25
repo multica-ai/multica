@@ -101,7 +101,7 @@ function storageLimitAction(
         return plans;
       }
 
-      // Pending invitations count at checkout but not for a no-card trial.
+      // A trial has its own storage allowance, which is not the plan's.
       const trial = !changePlan && summary.availableActions.startTrial &&
         limits.trialBytes != null && required <= limits.trialBytes;
       const upgradeHref = `${billing}&upgrade=${plan}`;

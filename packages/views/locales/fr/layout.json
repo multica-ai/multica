@@ -417,6 +417,7 @@
     "hide_section": "Masquer la section {{section}}",
     "hide_entry": "Masquer {{name}} de la barre latérale",
     "toggle_item_visibility": "Afficher ou masquer {{name}}",
-    "drag_section_handle": "Réordonner {{section}}"
+    "drag_section_handle": "Réordonner {{section}}",
+    "save_failed": "Impossible d'enregistrer la modification de la disposition"
   }
 }

@@ -157,6 +157,7 @@
     "tab_people": "Personas",
     "tab_objects": "Tareas y docs",
     "doc_badge": "Doc",
+    "private_doc": "Documento privado",
     "project_badge": "Proyecto",
     "search_objects_hint": "Escribe para buscar tareas, proyectos o documentos"
   },

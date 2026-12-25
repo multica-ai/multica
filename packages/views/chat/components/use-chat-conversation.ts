@@ -1173,7 +1173,7 @@ export function useChatConversationCore(options: UseChatConversationCoreOptions)
         },
       };
       updateOptimisticEntries((prev) => [...prev, optimisticEntry]);
-      if (!willOptimisticallyQueue) {
+      if (!willOptimisticallyQueue && !sendOptions?.keepReadingPosition) {
         setSendScrollTarget({
           nonce: ++sendScrollNonceRef.current,
           sessionKey: originSessionKey,

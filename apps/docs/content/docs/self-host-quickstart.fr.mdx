@@ -147,7 +147,7 @@ handle @auth {
 }
 ```
 
-Dans `.env`, indiquez aussi dans [`RATE_LIMIT_TRUSTED_PROXIES`](/environment-variables) l'adresse du proxy de confiance vue par le backend (`/32` pour une adresse IPv4 ou `/128` pour une IPv6). Sinon, les clients derrière ce proxy partagent la même limite, même sans Redis. Le chemin `/collab` sert à la coédition des documents.
+Dans `.env`, indiquez aussi dans [`MULTICA_TRUSTED_PROXIES`](/environment-variables) l'adresse du proxy de confiance vue par le backend (`/32` pour une adresse IPv4 ou `/128` pour une IPv6). Sinon, les clients derrière ce proxy partagent la même limite, même sans Redis. Le chemin `/collab` sert à la coédition des documents.
 
 <Tabs items={["Deux domaines", "Origine unique"]}>
 <Tab value="Deux domaines">

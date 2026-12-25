@@ -1230,7 +1230,8 @@ WHERE task_id = $1
 -- ListChatMessagesForLegacyTask, ListChatMessagesPage,
 -- ReanchorClaimedDirectChatInput, ReanchorNextQueuedDirectChatInput,
 -- ListPendingChatTasksForSession, and CancelQueuedAgentTasksForSession in
--- agent.sql. Keep the eligible statuses and ordering identical: a claimed task
+-- agent.sql, and ClaimAgentTask and ListClaimCandidateAgents hold a chat's queued
+-- rows to it. Keep the eligible statuses and ordering identical: a claimed task
 -- is current, a deferred retry precedes still-queued work, and queued peers use
 -- claim priority/FIFO order. Background quick-action regeneration is invisible.
 -- This is a presentation/visibility order, not a scheduling guarantee:
@@ -1889,7 +1890,7 @@ RETURNING *;
 -- seal: a channel_command turn belongs to no batch, so it must not hold a
 -- deferred task back either.
 UPDATE agent_task_queue AS task
-SET status = 'queued', fire_at = NULL
+SET status = 'queued', fire_at = now()
 WHERE task.chat_session_id = @chat_session_id
   AND task.status = 'deferred'
   AND task.issue_id IS NULL

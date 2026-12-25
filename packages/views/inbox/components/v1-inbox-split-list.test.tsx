@@ -2,7 +2,7 @@ import type { ReactNode, RefObject } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/react-query";
-import type { VirtuosoHandle } from "react-virtuoso";
+import type { InboxListHandle, InboxListSection } from "./inbox-list";
 import { I18nProvider } from "@multica/core/i18n/react";
 import { WorkspaceSlugProvider } from "@multica/core/paths";
 import type { InboxItem } from "@multica/core/types";
@@ -12,7 +12,8 @@ import { InboxContextMenuProvider } from "./inbox-context-menu";
 import { V1InboxSplitList } from "./v1-inbox-split-list";
 import type { V1InboxWorkingEntry } from "./v1-inbox-sections";
 
-const virtuosoScrollIntoView = vi.hoisted(() => vi.fn());
+const revealRow = vi.hoisted(() => vi.fn());
+const scrollToSection = vi.hoisted(() => vi.fn());
 const prefState = vi.hoisted(() => ({
   userId: "u-1",
   remoteByUserWs: new Map<string, Record<string, unknown>>(),
@@ -62,21 +63,17 @@ vi.mock("./inbox-list", () => ({
     emptyLabel,
     emptyAction,
     emptyContent,
-    virtuosoRef,
+    listRef,
   }: {
     items: InboxItem[];
-    section?: { at: number; header: ReactNode };
+    section?: InboxListSection;
     onSelect: (item: InboxItem) => void;
     emptyLabel?: string;
     emptyAction?: ReactNode;
     emptyContent?: ReactNode;
-    virtuosoRef?: RefObject<VirtuosoHandle | null>;
+    listRef?: RefObject<InboxListHandle | null>;
   }) => {
-    if (virtuosoRef) {
-      (virtuosoRef as { current: VirtuosoHandle | null }).current = {
-        scrollIntoView: virtuosoScrollIntoView,
-      } as unknown as VirtuosoHandle;
-    }
+    if (listRef) listRef.current = { revealRow, scrollToSection };
     if (items.length === 0 && emptyContent) {
       return <div data-testid="mock-needs-me-list">{emptyContent}</div>;
     }
@@ -89,7 +86,10 @@ vi.mock("./inbox-list", () => ({
       );
     }
     return (
-      <div data-testid="mock-needs-me-list">
+      <div
+        data-testid="mock-needs-me-list"
+        onScroll={(e) => section?.onBelowChange?.(e.currentTarget.scrollTop === 0)}
+      >
         {items.map((item, index) => (
           <div key={item.id}>
             {index === section?.at && section.header}
@@ -208,7 +208,7 @@ describe("V1InboxSplitList", () => {
   beforeEach(() => {
     prefState.userId = "u-1";
     prefState.remoteByUserWs.clear();
-    virtuosoScrollIntoView.mockClear();
+    revealRow.mockClear();
     indicatorPropsSpy.mockClear();
   });
 
@@ -468,9 +468,9 @@ describe("V1InboxSplitList", () => {
 
     // ArrowUp from Working[0] steps back to Needs me[1] and scrolls Virtuoso to index 1.
     onSelect.mockClear();
-    virtuosoScrollIntoView.mockClear();
+    revealRow.mockClear();
     fireEvent.keyDown(splitList, { key: "ArrowUp" });
-    expect(virtuosoScrollIntoView).toHaveBeenCalledWith({ index: 1 });
+    expect(revealRow).toHaveBeenCalledWith(1, undefined);
     expect(onSelect).toHaveBeenCalledWith(needsMe[1]);
 
     // Arrow keys inside the sibling detail textarea must not be intercepted.
@@ -517,6 +517,38 @@ describe("V1InboxSplitList", () => {
     rerender(list([]));
     expect(screen.queryByText("Nothing waiting on you")).toBeNull();
     expect(container.querySelector('[data-slot="v1-inbox-updates"]')).toHaveTextContent(/^Updates.*1$/);
+  });
+
+  it("jumps to offscreen Updates without opening or reading the preview", async () => {
+    const onSelect = vi.fn();
+    const latest = makeItem({ id: "up", issue_id: "news", type: "new_comment", title: "New reply" });
+    const list = (read: boolean) => wrap(
+      <V1InboxSplitList
+        wsId="ws-1"
+        needsMeItems={[makeItem({})]}
+        updateItems={[
+          makeItem({ id: "seen", issue_id: "seen", title: "Already read", read: true }),
+          { ...latest, read },
+        ]}
+        workingEntries={[]}
+        selectedKey="issue-1"
+        onSelect={onSelect}
+        onSelectIssue={vi.fn()}
+        onAction={vi.fn()}
+      />,
+    );
+    const { rerender } = render(list(true));
+    const scroller = screen.getByTestId("mock-needs-me-list");
+    const button = () => screen.queryByRole("button", { name: /Updates.*New reply/ });
+    fireEvent.scroll(scroller);
+    expect(button()).toBeNull();
+    rerender(list(false));
+    expect(button()).toHaveTextContent(/Updates.*1.*New reply/);
+    fireEvent.click(button()!);
+    expect(scrollToSection).toHaveBeenCalledOnce();
+    expect(onSelect).not.toHaveBeenCalled();
+    fireEvent.scroll(scroller, { target: { scrollTop: 500 } });
+    await waitFor(() => expect(button()).toBeNull());
   });
 
   it("keeps Working anchored to the bottom when Needs me is empty and shows calm caught-up empty state", () => {

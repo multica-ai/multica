@@ -268,6 +268,28 @@ describe("ListView status header collapse", () => {
     expect(screen.queryByTestId("priority-icon")).not.toBeInTheDocument();
   });
 
+  it.each([
+    { grouping: "status", compact: false },
+    { grouping: "none", compact: true },
+  ] as const)("sizes inline identifiers across the whole list ($grouping, compact=$compact)", ({ grouping, compact }) => {
+    mockViewState.listGrouping = grouping;
+    const { container } = renderListView(
+      [
+        { ...ISSUES[0]!, identifier: "DEV-9999" },
+        { ...ISSUES[1]!, identifier: "DEV-10000", status: "in_progress" },
+      ],
+      ["todo", "in_progress"], undefined, [], undefined, undefined, compact,
+    );
+
+    const list = container.querySelector<HTMLElement>('[data-tab-scroll-root="list"]')!;
+    expect(list.style.getPropertyValue("--issue-identifier-sample")).toBe('"DEV-10000"');
+    const statuses = list.querySelectorAll('[data-slot="issue-row-status"]');
+    expect(statuses).toHaveLength(2);
+    for (const status of statuses) {
+      expect(status.previousElementSibling).toHaveClass("after:content-(--issue-identifier-sample)");
+    }
+  });
+
   it.each([32, 36, 48])("reserves token-sized rows before restoring scroll and hands %ipx rows to Virtuoso", (height) => {
     // jsdom has no layout engine or Tailwind compiler. Supply the resolved
     // row height, but inspect the real seed DOM at the restoration boundary.

@@ -10,7 +10,6 @@ import {
 } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { AnimatePresence } from "motion/react";
-import type { VirtuosoHandle } from "react-virtuoso";
 import { Check, ChevronRight, SlidersHorizontal } from "@multica/ui/icons";
 import {
   Collapsible,
@@ -22,6 +21,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@multica/ui/components/
 import { Skeleton } from "@multica/ui/components/ui/skeleton";
 import { Switch } from "@multica/ui/components/ui/switch";
 import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
+import { TruncatedTooltip } from "@multica/ui/components/common/truncated-tooltip";
 import { useReducedMotion } from "@multica/core/appearance";
 import { issueDetailOptions } from "@multica/core/issues/queries";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
@@ -30,6 +30,7 @@ import {
   type V1InboxWorkingScope,
 } from "@multica/core/navigation";
 import { useV1SidebarEdits } from "../../layout/use-v1-sidebar-edits";
+import { PanelDisclosure } from "../../layout/panel-nav";
 import { issueRouteRef, paths, useWorkspaceSlug } from "@multica/core/paths";
 import type { InboxItem } from "@multica/core/types";
 import { cn } from "@multica/ui/lib/utils";
@@ -42,7 +43,13 @@ import { useT } from "../../i18n";
 import { useInboxContextMenu } from "./inbox-context-menu";
 import { useTypeLabels } from "./inbox-detail-label";
 import { getInboxDisplayTitle, inboxIssueRef, isQuotaNotice } from "./inbox-display";
-import { InboxList, type InboxListKeptRow, type InboxListLiveMotion, type InboxListSection } from "./inbox-list";
+import {
+  InboxList,
+  type InboxListHandle,
+  type InboxListKeptRow,
+  type InboxListLiveMotion,
+  type InboxListSection,
+} from "./inbox-list";
 import { useTimeAgo } from "./inbox-list-item";
 import { InboxRowMenu } from "./inbox-row-menu";
 import { handleListArrowKey, scrollRowIntoView, useIssueRowActivation } from "./inbox-row-navigation";
@@ -630,7 +637,8 @@ export function V1InboxSplitList({
   const effectiveScope: V1InboxWorkingScope = isGuest ? "mine" : persistedScope;
 
   const splitContainerRef = useRef<HTMLDivElement>(null);
-  const needsMeVirtuosoRef = useRef<VirtuosoHandle>(null);
+  const listRef = useRef<InboxListHandle>(null);
+  const jumpRef = useRef<HTMLButtonElement>(null);
   const workingScrollRef = useRef<HTMLDivElement>(null);
   const workingRowRefs = useRef(new Map<string, HTMLDivElement>());
 
@@ -828,7 +836,7 @@ export function V1InboxSplitList({
     const target = navigationTargets[index];
     if (!target) return;
     if (target.kind === "needsMe") {
-      needsMeVirtuosoRef.current?.scrollIntoView({ index: target.index });
+      listRef.current?.revealRow(target.index, jumpRef.current?.offsetHeight);
       onSelect(target.item);
     } else {
       scrollWorkingRowIntoView(target.key);
@@ -880,11 +888,21 @@ export function V1InboxSplitList({
     );
   };
 
-  const updatesUnread = updateItems.filter((item) => item.read !== true).length;
+  const [updatesBelow, setUpdatesBelow] = useState(false);
+  const unreadUpdates = updateItems.filter((item) => item.read !== true);
+  const updatesUnread = unreadUpdates.length;
+  const latest = unreadUpdates[0];
+  const timeAgo = useTimeAgo();
+  const typeLabels = useTypeLabels();
+  const latestTitle = latest && (
+    isQuotaNotice(latest.type) ? typeLabels[latest.type] : getInboxDisplayTitle(latest)
+  );
+  const showUpdatesJump = updatesBelow && !!latest && needsMeItems.length > 0;
   const updatesSection: InboxListSection | undefined =
     updateItems.length > 0
       ? {
           at: needsMeItems.length,
+          onBelowChange: setUpdatesBelow,
           header: (
             <h2
               data-slot="v1-inbox-updates"
@@ -941,7 +959,10 @@ export function V1InboxSplitList({
       {!hideNeedsMePane && (
         <div
           data-slot="v1-inbox-needs-me"
-          className="flex min-h-0 flex-1 flex-col overflow-hidden"
+          className={cn(
+            "relative flex min-h-0 flex-1 flex-col overflow-hidden",
+            showUpdatesJump && "[&>[data-tab-scroll-root]]:scroll-pb-9",
+          )}
         >
           <InboxList
             items={listItems}
@@ -956,8 +977,30 @@ export function V1InboxSplitList({
             emptyContent={caughtUpEmptyContent}
             liveMotion={needsMeLiveMotion}
             disableArrowKeys
-            virtuosoRef={needsMeVirtuosoRef}
+            listRef={listRef}
           />
+          <PanelDisclosure open={showUpdatesJump} className="absolute inset-x-0 bottom-0 z-10 bg-sidebar">
+            {latest && (
+              <TruncatedTooltip content={latestTitle}>
+                <button
+                  type="button"
+                  ref={jumpRef}
+                  data-slot="v1-inbox-updates-jump"
+                  onClick={() => {
+                    focusSplitList();
+                    listRef.current?.scrollToSection(reducedMotion ? "auto" : "smooth");
+                  }}
+                  className="flex h-9 w-full cursor-pointer items-center gap-1.5 border-t border-border px-3 text-micro font-medium text-muted-foreground transition-colors outline-none hover:bg-sidebar-accent/70 focus-visible:outline-2 focus-visible:outline-solid focus-visible:-outline-offset-2 focus-visible:outline-ring"
+                >
+                  <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-brand" />
+                  <span className="shrink-0 text-foreground">{t(($) => $.list.updates_title)}</span>
+                  <NumberFlow value={updatesUnread} className="shrink-0 tabular-nums text-faint-foreground" />
+                  <span className="ml-1 min-w-0 flex-1 truncate text-left">{latestTitle}</span>
+                  <span className="shrink-0 tabular-nums">{timeAgo(latest.created_at)}</span>
+                </button>
+              </TruncatedTooltip>
+            )}
+          </PanelDisclosure>
         </div>
       )}
 

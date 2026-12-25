@@ -32,6 +32,7 @@ import {
   GlobalShortcuts,
   KeptRowsRelease,
   NavigationProgress,
+  PreferenceSaveFailureToast,
   ShellRouteDataPrefetch,
   SpacePanel,
   V1CompactNavSheet,
@@ -704,6 +705,7 @@ export function DesktopShell() {
               >
                 <ShellRouteDataPrefetch>
                   {slug && <GlobalShortcuts />}
+                  {slug && <PreferenceSaveFailureToast />}
                   {slug && (
                     <DesktopAppMenuBridge
                       slug={slug}
