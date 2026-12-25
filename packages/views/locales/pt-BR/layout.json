@@ -74,12 +74,14 @@
     "done": "Entendi",
     "progress": "Etapa {{current}} de {{total}}",
     "chat": {
-      "title": "O chat e os agentes mudaram de lugar",
-      "body": "O chat fica no topo da barra lateral. Os agentes e squads ficam no ícone do canto inferior esquerdo."
+      "title": "Encontre conversas e agentes",
+      "body": "Veja conversas anteriores em Chat, no topo da barra lateral. Abra Agentes e squads pelo ícone de duas pessoas no canto inferior esquerdo e selecione Novo agente."
     },
     "inbox": {
       "title": "Comece por “Precisa de mim” na caixa de entrada",
-      "body": "Perguntas, menções, execuções com falha e tarefas atribuídas a você ficam aqui. Os resultados ficam em “Atualizações”, e o que ainda está rodando, em “Em andamento”."
+      "body": "Aqui ficam perguntas, menções, execuções com falha e tarefas atribuídas a você. Veja resultados em Atualizações e progresso em Em andamento.",
+      "create": "Para criar uma tarefa, selecione o lápis no topo da barra lateral.",
+      "create_collapsed": "Para criar uma tarefa, expanda a barra lateral e selecione o lápis no topo."
     },
     "lead": {
       "title": "Converse com um Lead Agent no seu projeto",
@@ -93,7 +95,7 @@
     },
     "board": {
       "title": "Seu quadro está aqui",
-      "body": "Selecione “{{view}}” para ver o projeto inteiro e “{{chat}}” para voltar."
+      "body": "Selecione “{{view}}” para ver as tarefas e “{{chat}}” para voltar. Este dispositivo lembra sua escolha para cada projeto."
     },
     "classic_note": "Prefere o layout clássico? Volte pelo menu do seu avatar, na parte inferior da barra lateral. Isso afeta apenas este dispositivo. Os projetos continuam no novo layout, e o clássico será removido no futuro.",
     "card": {
@@ -101,11 +103,11 @@
       "close": "Fechar",
       "chat": {
         "title": "Chat e agentes",
-        "body": "O chat fica no topo da barra lateral; agentes e squads, na parte inferior"
+        "body": "Veja conversas no topo. Crie um agente pelo ícone de duas pessoas no canto inferior esquerdo."
       },
       "inbox": {
         "title": "Caixa de entrada",
-        "body": "Comece por “Precisa de mim”. Os resultados ficam em “Atualizações”"
+        "body": "Comece por “Precisa de mim”. Os resultados ficam em “Atualizações”. Expanda a barra lateral e use o lápis no topo para criar uma tarefa."
       },
       "project": {
         "title": "Projetos",
@@ -113,7 +115,7 @@
       },
       "board": {
         "title": "Quadro",
-        "body": "No topo de cada projeto, ao lado de “Conversa”"
+        "body": "Alterne entre conversa e quadro no topo. Este dispositivo lembra sua escolha por projeto."
       }
     },
     "replay": {

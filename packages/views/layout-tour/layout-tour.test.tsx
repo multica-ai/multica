@@ -12,6 +12,7 @@ const env = vi.hoisted(() => ({
   push: vi.fn(),
   v1: true,
   role: "member" as string | null,
+  open: true,
   compact: false,
   projects: [] as unknown[],
   agents: [] as unknown[],
@@ -49,7 +50,7 @@ vi.mock("@tanstack/react-query", async (importOriginal) => ({
     isSuccess: true,
   }),
 }));
-vi.mock("@multica/ui/components/ui/sidebar", () => ({ useSidebar: () => ({ isCompact: env.compact }) }));
+vi.mock("@multica/ui/components/ui/sidebar", () => ({ useSidebar: () => ({ open: env.open, isCompact: env.compact }) }));
 vi.mock("../layout/app-shell-context", () => ({ useAppShell: () => ({ v1Enabled: env.v1 }) }));
 vi.mock("../navigation", () => ({ useNavigation: () => ({ pathname: env.pathname, push: env.push }) }));
 
@@ -75,7 +76,7 @@ const click = async (name: string) => {
 const heading = (name: string) => screen.queryByRole("heading", { name });
 const ring = () => document.documentElement.dataset.layoutTour;
 
-const STEP_1 = "Chat and agents have moved";
+const STEP_1 = "Find chats and agents";
 const STEP_2 = "Start with Needs me in your inbox";
 const LEAD = "Talk to a Lead Agent in your project";
 const BOARD = "Your board is here";
@@ -83,7 +84,7 @@ const BOARD = "Your board is here";
 beforeEach(() => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   vi.stubGlobal("DOMRect", { fromRect: (r: object) => r });
-  Object.assign(env, { pathname: "/acme/issues", v1: true, role: "member", compact: false, projects: [project("p1")], agents: [] });
+  Object.assign(env, { pathname: "/acme/issues", v1: true, role: "member", open: true, compact: false, projects: [project("p1")], agents: [] });
   auth.setState({ user: { id: "u1", layout_tour_seen_at: null } });
   env.getMe.mockResolvedValue({ id: "u1", layout_tour_seen_at: null });
   env.markLayoutTourSeen.mockResolvedValue({ id: "u1" });
@@ -109,12 +110,14 @@ describe("LayoutTour", () => {
     const view = await start();
     expect(heading(STEP_1)).toBeInTheDocument();
     expect(ring()).toBe("chat agents");
+    expect(screen.getByText(/Agents & squads.*New agent/)).toBeInTheDocument();
     // Seen as soon as it shows, and it keeps release highlights away.
     expect(env.markLayoutTourSeen).toHaveBeenCalledTimes(1);
     expect(useSessionPromptStore.getState()).toMatchObject({ corner: "tour", deckDealt: true });
 
     await click("Next");
     expect(heading(STEP_2)).toBeInTheDocument();
+    expect(screen.getByText(/select the pencil at the top of the sidebar/)).toBeInTheDocument();
     expect(env.push).not.toHaveBeenCalled();
 
     await click("Show me in a project");
@@ -128,7 +131,7 @@ describe("LayoutTour", () => {
     await click("Next");
     expect(heading(BOARD)).toBeInTheDocument();
     // Named after the layout this person last used.
-    expect(screen.getByText(/Select Issue list to see the whole project/)).toBeInTheDocument();
+    expect(screen.getByText(/Select Issue list for project issues.*remembers your last choice/)).toBeInTheDocument();
     expect(screen.getByText(/Prefer the classic layout/)).toBeInTheDocument();
 
     await click("Got it");
@@ -218,6 +221,16 @@ describe("LayoutTour", () => {
     expect(heading(STEP_2)).toBeInTheDocument();
   });
 
+  it("only asks people to expand the sidebar while the pencil is hidden", async () => {
+    env.open = false;
+    const view = await start();
+    await click("Next");
+    expect(screen.getByText(/expand the sidebar and select the pencil/)).toBeInTheDocument();
+    env.open = true;
+    view.rerender(<LayoutTour />);
+    expect(screen.getByText(/select the pencil at the top of the sidebar/)).toBeInTheDocument();
+  });
+
   it("shows one card in a narrow window, once the corner is free", async () => {
     env.compact = true;
     useSessionPromptStore.getState().claimCorner("star");
@@ -226,7 +239,9 @@ describe("LayoutTour", () => {
     useSessionPromptStore.getState().releaseCorner("star");
     await wait(LAYOUT_TOUR_RETRY_MS);
     expect(heading("A new look")).toBeInTheDocument();
-    expect(screen.getByText("Start with Needs me. Results are under Updates")).toBeInTheDocument();
+    expect(screen.getByText(/two-person icon.*create an agent/)).toBeInTheDocument();
+    expect(screen.getByText(/Expand the sidebar.*create an issue/)).toBeInTheDocument();
+    expect(screen.getByText(/remembers your choice for each project/)).toBeInTheDocument();
     await click("Got it");
     expect(heading("A new look")).not.toBeInTheDocument();
   });

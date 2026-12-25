@@ -74,12 +74,14 @@
     "done": "Got it",
     "progress": "Step {{current}} of {{total}}",
     "chat": {
-      "title": "Chat and agents have moved",
-      "body": "Chat is at the top of the sidebar. Agents and squads are behind the icon at the bottom left."
+      "title": "Find chats and agents",
+      "body": "Find past conversations under Chat near the top of the sidebar. To create an agent, open Agents & squads with the two-person icon at the bottom left, then select New agent."
     },
     "inbox": {
       "title": "Start with Needs me in your inbox",
-      "body": "Questions, @mentions, failed runs, and issues assigned to you are here. Results are under Updates, and anything still running is under Working."
+      "body": "Questions, @mentions, failed runs, and issues assigned to you appear here. See Updates for results and Working for progress.",
+      "create": "To create an issue, select the pencil at the top of the sidebar.",
+      "create_collapsed": "To create an issue, expand the sidebar and select the pencil at the top."
     },
     "lead": {
       "title": "Talk to a Lead Agent in your project",
@@ -93,7 +95,7 @@
     },
     "board": {
       "title": "Your board is here",
-      "body": "Select {{view}} to see the whole project, and {{chat}} to come back."
+      "body": "Select {{view}} for project issues or {{chat}} to return. This device remembers your last choice for each project."
     },
     "classic_note": "Prefer the classic layout? Switch back from your avatar menu at the bottom of the sidebar. This only affects this device. Projects keep the new layout, and the classic one will be removed later.",
     "card": {
@@ -101,11 +103,11 @@
       "close": "Close",
       "chat": {
         "title": "Chat and agents",
-        "body": "Chat is at the top of the sidebar, agents and squads at the bottom"
+        "body": "Find past chats at the top. Use the two-person icon at the bottom left to create an agent."
       },
       "inbox": {
         "title": "Inbox",
-        "body": "Start with Needs me. Results are under Updates"
+        "body": "Start with Needs me. See Updates for results. Expand the sidebar and use the pencil at the top to create an issue."
       },
       "project": {
         "title": "Projects",
@@ -113,7 +115,7 @@
       },
       "board": {
         "title": "Issue board",
-        "body": "At the top of each project, next to Chat"
+        "body": "Switch between chat and the board at the top. This device remembers your choice for each project."
       }
     },
     "replay": {

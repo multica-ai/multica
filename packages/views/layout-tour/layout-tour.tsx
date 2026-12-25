@@ -356,7 +356,12 @@ function StepBody({ target, wsId, project }: { target: Target; wsId: string; pro
   const { t } = useT("layout");
   const { t: tProjects } = useT("projects");
   const { data: agents = [] } = useQuery({ ...agentListOptions(wsId), enabled: target.step === "lead" });
+  const { open } = useSidebar();
   const chat = tProjects(($) => $.workbench.conversation);
+  if (target.step === "inbox") {
+    const action = open ? t(($) => $.layout_tour.inbox.create) : t(($) => $.layout_tour.inbox.create_collapsed);
+    return <>{t(($) => $.layout_tour.inbox.body)} {action}</>;
+  }
   if (target.step === "board") {
     // The button is named after the layout this person last used.
     const view = target.anchor?.element.textContent?.trim() || tProjects(($) => $.workbench.layouts.board);

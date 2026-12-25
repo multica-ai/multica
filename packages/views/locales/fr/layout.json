@@ -74,12 +74,14 @@
     "done": "Compris",
     "progress": "Étape {{current}} sur {{total}}",
     "chat": {
-      "title": "Les discussions et les agents ont changé de place",
-      "body": "Les discussions sont en haut de la barre latérale. Les agents et les squads sont derrière l’icône en bas à gauche."
+      "title": "Retrouver les discussions et les agents",
+      "body": "Retrouvez vos échanges dans Discussion en haut de la barre latérale. En bas à gauche, ouvrez Agents et squads avec l’icône à deux personnes, puis choisissez Nouvel agent."
     },
     "inbox": {
       "title": "Commencez par « À traiter » dans la boîte de réception",
-      "body": "Questions, mentions, exécutions échouées et tâches qui vous sont assignées sont ici. Les résultats sont dans « Mises à jour » et ce qui tourne encore dans « En cours »."
+      "body": "Retrouvez ici les questions, mentions, échecs et tâches qui vous sont attribuées. Consultez les résultats dans « Mises à jour » et la progression dans « En cours ».",
+      "create": "Pour créer une tâche, cliquez sur le crayon en haut de la barre latérale.",
+      "create_collapsed": "Pour créer une tâche, dépliez la barre latérale et cliquez sur le crayon en haut."
     },
     "lead": {
       "title": "Discutez avec un Lead Agent dans votre projet",
@@ -93,7 +95,7 @@
     },
     "board": {
       "title": "Votre tableau est ici",
-      "body": "Sélectionnez « {{view}} » pour voir tout le projet, puis « {{chat}} » pour revenir."
+      "body": "Sélectionnez « {{view}} » pour voir les tâches et « {{chat}} » pour revenir. Cet appareil retient votre choix pour chaque projet."
     },
     "classic_note": "Vous préférez la disposition classique ? Revenez-y depuis le menu de votre avatar, en bas de la barre latérale. Cela ne concerne que cet appareil. Les projets gardent la nouvelle disposition, et la classique sera supprimée plus tard.",
     "card": {
@@ -101,11 +103,11 @@
       "close": "Fermer",
       "chat": {
         "title": "Discussions et agents",
-        "body": "Discussions en haut de la barre latérale, agents et squads en bas"
+        "body": "Retrouvez les discussions en haut. Créez un agent avec l’icône à deux personnes en bas à gauche."
       },
       "inbox": {
         "title": "Boîte de réception",
-        "body": "Commencez par « À traiter ». Les résultats sont dans « Mises à jour »"
+        "body": "Commencez par « À traiter ». Les résultats sont dans « Mises à jour ». Dépliez la barre latérale et cliquez sur le crayon en haut pour créer une tâche."
       },
       "project": {
         "title": "Projets",
@@ -113,7 +115,7 @@
       },
       "board": {
         "title": "Tableau",
-        "body": "En haut de chaque projet, à côté de « Discussion »"
+        "body": "Passez de la discussion au tableau en haut du projet. Cet appareil retient votre choix."
       }
     },
     "replay": {
