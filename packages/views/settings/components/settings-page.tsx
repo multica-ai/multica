@@ -1,7 +1,8 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Lock, Search, X } from "@multica/ui/icons";
+import { AlertCircle, Lock, Search, X } from "@multica/ui/icons";
+import { Button } from "@multica/ui/components/ui/button";
 import { prefersReducedMotion } from "@multica/core/appearance";
 import { useV1LayoutOverride } from "@multica/core/navigation";
 import { useCurrentWorkspace, useWorkspacePaths } from "@multica/core/paths";
@@ -32,7 +33,9 @@ import { McpTab } from "./mcp-tab";
 import { BillingTab } from "./billing-tab";
 import {
   SETTINGS_ANCHOR_ATTR,
+  SettingsCard,
   SettingsHeaderContext,
+  SettingsTab,
   type SettingsHeaderSlots,
 } from "./settings-layout";
 import { searchSettings } from "./settings-search";
@@ -129,7 +132,14 @@ export function SettingsPage({
 }: SettingsPageProps = {}) {
   const { t } = useT("settings");
   const workspace = useCurrentWorkspace();
-  const { role, isLoading: roleLoading } = useCurrentMember(workspace?.id ?? "");
+  const {
+    role,
+    isLoading: roleLoading,
+    isError: roleLoadError = false,
+    isFetching: roleFetching = false,
+    refetch: refetchRole,
+  } = useCurrentMember(workspace?.id ?? "");
+  const [roleRetrying, setRoleRetrying] = useState(false);
   const isMember = role === "member";
   const isGuest = role === "guest";
   const navigation = useNavigation();
@@ -544,9 +554,42 @@ export function SettingsPage({
             className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain [scrollbar-gutter:stable_both-edges]"
           >
             <div className="mx-auto w-full max-w-(--settings-column) px-4 pb-12 pt-3 sm:px-6 md:px-10 md:pb-14 md:pt-4">
-              {roleLoading && active.scopeKey === "workspace"
-                ? null
-                : renderTabContent(active.value, extraDeviceTabs)}
+              {active.scopeKey === "workspace" && (roleLoadError || roleRetrying) ? (
+                <SettingsTab title={active.label} scope="workspace">
+                  <SettingsCard>
+                    <div
+                      role="alert"
+                      className="flex items-center justify-between gap-3 px-4 py-3"
+                    >
+                      <div className="flex min-w-0 items-center gap-2.5 text-label text-foreground">
+                        <AlertCircle
+                          className="size-4 shrink-0 text-destructive"
+                          aria-hidden="true"
+                        />
+                        <span className="min-w-0 text-pretty">
+                          {t(($) => $.members.members_load_failed)}
+                        </span>
+                      </div>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="shrink-0"
+                        disabled={roleFetching || roleRetrying}
+                        onClick={() => {
+                          if (!refetchRole) return;
+                          setRoleRetrying(true);
+                          void refetchRole().finally(() => setRoleRetrying(false));
+                        }}
+                      >
+                        {t(($) => $.members.retry)}
+                      </Button>
+                    </div>
+                  </SettingsCard>
+                </SettingsTab>
+              ) : roleLoading && active.scopeKey === "workspace" ? null : (
+                renderTabContent(active.value, extraDeviceTabs)
+              )}
             </div>
           </div>
         </SettingsHeaderContext.Provider>

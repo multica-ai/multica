@@ -10,7 +10,9 @@ import {
 import { renderWithI18n } from "../../test/i18n";
 
 const mockCreateMember = vi.hoisted(() => vi.fn());
+const refetchMembers = vi.hoisted(() => vi.fn());
 const refetchInvitations = vi.hoisted(() => vi.fn());
+const refetchShareLinks = vi.hoisted(() => vi.fn());
 const mockRevokeInvitation = vi.hoisted(() => vi.fn());
 const mockUpdateMember = vi.hoisted(() => vi.fn());
 // The URL the settings router holds; `setSearch` stands in for navigation.
@@ -38,7 +40,15 @@ const data = vi.hoisted(() => ({
   guestLimit: null as Record<string, unknown> | null,
   features: null as Record<string, unknown> | null,
   projects: [] as Array<Record<string, unknown>>,
+  membersLoaded: true,
+  membersError: false as boolean | Error,
+  membersFetching: false,
   invitationsLoaded: true,
+  invitationsError: false as boolean | Error,
+  invitationsFetching: false,
+  shareLinksLoaded: true,
+  shareLinksError: false as boolean | Error,
+  shareLinksFetching: false,
 }));
 const mockInvalidateQueries = vi.hoisted(() => vi.fn(() => Promise.resolve()));
 const mockStartTrial = vi.hoisted(() => vi.fn());
@@ -51,12 +61,41 @@ vi.mock("@tanstack/react-query", () => ({
     if (key.includes("workspace-features")) return { data: data.features ?? data.summary };
     if (key.includes('"limit"')) return { data: data.memberLimit };
     if (key.includes("invitations")) {
-      return data.invitationsLoaded
-        ? { data: data.invitations, isSuccess: true, refetch: refetchInvitations }
-        : { data: undefined, isSuccess: false };
+      const isError = Boolean(data.invitationsError);
+      return {
+        data: data.invitationsLoaded ? data.invitations : undefined,
+        isPending: !data.invitationsLoaded && !isError,
+        isError,
+        error: data.invitationsError instanceof Error ? data.invitationsError : isError ? new Error("failed") : null,
+        isFetching: data.invitationsFetching,
+        isSuccess: data.invitationsLoaded && !isError,
+        refetch: refetchInvitations,
+      };
     }
-    if (key.includes("share-links")) return { data: data.shareLinks, isSuccess: true };
-    if (key.includes("members")) return { data: data.members, isSuccess: true };
+    if (key.includes("share-links")) {
+      const isError = Boolean(data.shareLinksError);
+      return {
+        data: data.shareLinksLoaded ? data.shareLinks : undefined,
+        isPending: !data.shareLinksLoaded && !isError,
+        isError,
+        error: data.shareLinksError instanceof Error ? data.shareLinksError : isError ? new Error("failed") : null,
+        isFetching: data.shareLinksFetching,
+        isSuccess: data.shareLinksLoaded && !isError,
+        refetch: refetchShareLinks,
+      };
+    }
+    if (key.includes("members")) {
+      const isError = Boolean(data.membersError);
+      return {
+        data: data.membersLoaded ? data.members : undefined,
+        isPending: !data.membersLoaded && !isError,
+        isError,
+        error: data.membersError instanceof Error ? data.membersError : isError ? new Error("failed") : null,
+        isFetching: data.membersFetching,
+        isSuccess: data.membersLoaded && !isError,
+        refetch: refetchMembers,
+      };
+    }
     if (key.includes("projects")) return { data: data.projects };
     return { data: data.summary };
   },
@@ -175,7 +214,15 @@ beforeEach(() => {
   data.guestLimit = null;
   data.features = null;
   data.projects = [];
+  data.membersLoaded = true;
+  data.membersError = false;
+  data.membersFetching = false;
   data.invitationsLoaded = true;
+  data.invitationsError = false;
+  data.invitationsFetching = false;
+  data.shareLinksLoaded = true;
+  data.shareLinksError = false;
+  data.shareLinksFetching = false;
   localStorage.clear();
   configStore.getState().setFeatureFlags({});
 });
@@ -205,6 +252,9 @@ describe("MembersTab", () => {
 
     fireEvent.change(search, { target: { value: "nobody" } });
     expect(screen.getByText("No members match this search.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
+    expect(screen.getByText("Ada Lovelace")).toBeInTheDocument();
+    expect(screen.getByText("Alan Turing")).toBeInTheDocument();
   });
 
   it("shows when each pending invitation was sent and expires", async () => {
@@ -889,5 +939,178 @@ describe("MembersTab", () => {
     expect(screen.queryByRole("button", { name: "Invite member" })).toBeNull();
     expect(screen.queryByRole("tab", { name: /General links/ })).toBeNull();
     expect(screen.queryByRole("button", { name: /^Actions for/ })).toBeNull();
+  });
+
+  describe("loading and error states", () => {
+    it("shows a matching skeleton and omits fake zero counts while general links are loading", () => {
+      data.shareLinksLoaded = false;
+      url.set("tab=members&section=links");
+      renderWithI18n(<MembersTab />);
+
+      const tab = screen.getByRole("tab", { name: "General links" });
+      expect(tab).toHaveAttribute("aria-selected", "true");
+      expect(tab).not.toHaveTextContent(/\d/);
+      expect(screen.getByRole("status", { name: "Loading general links" })).toBeInTheDocument();
+      expect(screen.queryByText("No general links yet.")).toBeNull();
+      expect(screen.queryByRole("button", { name: /Create general link|Replace general link/ })).toBeNull();
+    });
+
+    it("shows load error with retry for uncached general links while preserving the replace warning", async () => {
+      data.shareLinksLoaded = false;
+      data.shareLinksError = true;
+      url.set("tab=members&section=links");
+      const user = userEvent.setup();
+      renderWithI18n(<MembersTab />);
+
+      const tab = screen.getByRole("tab", { name: "General links" });
+      expect(tab).not.toHaveTextContent(/\d/);
+      expect(screen.queryByText("No general links yet.")).toBeNull();
+
+      const alert = screen.getByRole("alert");
+      expect(alert).toHaveTextContent("Couldn't load general links.");
+      await user.click(within(alert).getByRole("button", { name: "Retry" }));
+      expect(refetchShareLinks).toHaveBeenCalledTimes(1);
+
+      // Even when the read failed, creating a link must warn about replacing an unknown existing link.
+      await user.click(screen.getByRole("button", { name: "Replace general link" }));
+      expect(await screen.findByText(/old general link will stop working/)).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Confirm replacement" })).toBeEnabled();
+    });
+
+    it("distinguishes 403 permission loss on general links from transient load failures", () => {
+      data.shareLinksLoaded = false;
+      data.shareLinksError = new ApiError("Forbidden", 403, "Forbidden");
+      url.set("tab=members&section=links");
+      renderWithI18n(<MembersTab />);
+
+      const alert = screen.getByRole("alert");
+      expect(alert).toHaveTextContent("Only workspace owners and admins can view general links.");
+      expect(within(alert).queryByRole("button", { name: "Retry" })).toBeNull();
+      expect(screen.queryByRole("button", { name: /Create general link|Replace general link/ })).toBeNull();
+    });
+
+    it("keeps cached general links visible and reports refresh failure with retry", async () => {
+      data.shareLinks = [{ id: "link-1", code: "group", role: "member", use_count: 2 }];
+      data.shareLinksLoaded = true;
+      data.shareLinksError = true;
+      url.set("tab=members&section=links");
+      const user = userEvent.setup();
+      renderWithI18n(<MembersTab />);
+
+      expect(screen.getByRole("tab", { name: /General links\s*1/ })).toBeInTheDocument();
+      expect(screen.getByText("https://app.example/join?code=group")).toBeInTheDocument();
+      const alert = screen.getByRole("alert");
+      expect(alert).toHaveTextContent("Couldn't refresh general links. Showing the last loaded list.");
+      await user.click(within(alert).getByRole("button", { name: "Retry" }));
+      expect(refetchShareLinks).toHaveBeenCalledTimes(1);
+    });
+
+    it("keeps replacement warning when a cached empty general-links refresh fails", async () => {
+      data.shareLinks = [];
+      data.shareLinksLoaded = true;
+      data.shareLinksError = true;
+      url.set("tab=members&section=links");
+      const user = userEvent.setup();
+      renderWithI18n(<MembersTab />);
+
+      expect(screen.getByRole("alert")).toHaveTextContent("Couldn't refresh general links.");
+      expect(screen.getByText("No general links yet.")).toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "Replace general link" }));
+      expect(await screen.findByText(/old general link will stop working/)).toBeInTheDocument();
+    });
+
+    it("shows skeleton while pending invitations load and omits fake zero count", () => {
+      data.invitationsLoaded = false;
+      url.set("tab=members&section=invitations");
+      renderWithI18n(<MembersTab />);
+
+      const tab = screen.getByRole("tab", { name: "Pending invitations" });
+      expect(tab).not.toHaveTextContent(/\d/);
+      expect(screen.getByRole("status", { name: "Loading pending invitations" })).toBeInTheDocument();
+      expect(screen.queryByText("No pending invitations.")).toBeNull();
+    });
+
+    it("shows load error with retry for uncached pending invitations", async () => {
+      data.invitationsLoaded = false;
+      data.invitationsError = true;
+      url.set("tab=members&section=invitations");
+      const user = userEvent.setup();
+      renderWithI18n(<MembersTab />);
+
+      const tab = screen.getByRole("tab", { name: "Pending invitations" });
+      expect(tab).not.toHaveTextContent(/\d/);
+      expect(screen.queryByText("No pending invitations.")).toBeNull();
+      const alert = screen.getByRole("alert");
+      expect(alert).toHaveTextContent("Couldn't load pending invitations.");
+      await user.click(within(alert).getByRole("button", { name: "Retry" }));
+      expect(refetchInvitations).toHaveBeenCalledTimes(1);
+    });
+
+    it("keeps cached pending invitations visible when a refresh fails", async () => {
+      data.invitationsLoaded = true;
+      data.invitationsError = true;
+      url.set("tab=members&section=invitations");
+      const user = userEvent.setup();
+      renderWithI18n(<MembersTab />);
+
+      expect(screen.getByRole("tab", { name: /Pending invitations\s*1/ })).toBeInTheDocument();
+      expect(screen.getByText("linus@acme.dev")).toBeInTheDocument();
+      const alert = screen.getByRole("alert");
+      expect(alert).toHaveTextContent("Couldn't refresh pending invitations. Showing the last loaded list.");
+      await user.click(within(alert).getByRole("button", { name: "Retry" }));
+      expect(refetchInvitations).toHaveBeenCalledTimes(1);
+    });
+
+    it("shows confirmed empty state for pending invitations when loaded empty", () => {
+      data.invitations = [];
+      url.set("tab=members&section=invitations");
+      renderWithI18n(<MembersTab />);
+
+      expect(screen.getByRole("tab", { name: /Pending invitations\s*0/ })).toBeInTheDocument();
+      expect(screen.getByText("No pending invitations.")).toBeInTheDocument();
+    });
+
+    it("shows skeleton while members load and omits fake zero counts", () => {
+      data.membersLoaded = false;
+      renderWithI18n(<MembersTab />);
+
+      const tab = screen.getByRole("tab", { name: "Members" });
+      expect(tab).not.toHaveTextContent(/\d/);
+      expect(screen.getByRole("status", { name: "Loading members" })).toBeInTheDocument();
+      expect(screen.queryByText("No members found.")).toBeNull();
+    });
+
+    it("shows load error with retry for uncached members even when a search query is typed", async () => {
+      data.membersLoaded = false;
+      data.membersError = true;
+      const user = userEvent.setup();
+      renderWithI18n(<MembersTab />);
+
+      const tab = screen.getByRole("tab", { name: "Members" });
+      expect(tab).not.toHaveTextContent(/\d/);
+      fireEvent.change(screen.getByRole("searchbox", { name: "Search name or email" }), {
+        target: { value: "ada" },
+      });
+      expect(screen.queryByText("No members match this search.")).toBeNull();
+      expect(screen.queryByText("No members found.")).toBeNull();
+      const alert = screen.getByRole("alert");
+      expect(alert).toHaveTextContent("Couldn't load members.");
+      await user.click(within(alert).getByRole("button", { name: "Retry" }));
+      expect(refetchMembers).toHaveBeenCalledTimes(1);
+    });
+
+    it("keeps cached members visible when a refresh fails", async () => {
+      data.membersLoaded = true;
+      data.membersError = true;
+      const user = userEvent.setup();
+      renderWithI18n(<MembersTab />);
+
+      expect(screen.getByRole("tab", { name: /Members\s*3/ })).toBeInTheDocument();
+      expect(screen.getByText("Ada Lovelace")).toBeInTheDocument();
+      const alert = screen.getByRole("alert");
+      expect(alert).toHaveTextContent("Couldn't refresh members. Showing the last loaded list.");
+      await user.click(within(alert).getByRole("button", { name: "Retry" }));
+      expect(refetchMembers).toHaveBeenCalledTimes(1);
+    });
   });
 });
