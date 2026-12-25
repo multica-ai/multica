@@ -902,6 +902,7 @@ export function ProjectWorkbench({
         projectIssueStatusKey={projectIssueStatusKey}
         swappingLead={swappingLead}
         actionsHost={chatActions}
+        compact={compact}
         menu={menu}
         visible={!expanded && (!compact || !showRight)}
         rightPanelOpen={showRight}

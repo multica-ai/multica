@@ -65,4 +65,30 @@ export default async function projectHeader({ open, args, check, record }) {
       && await checkin.getAttribute("aria-expanded") === "true",
     detail: `${before.length} controls, right edge of check-in`,
   });
+
+  // A successful click can still open an unusably thin popup. Check its
+  // layout width independently of the scale animation on entry.
+  const panel = page.getByTestId("project-wakeup-panel");
+  for (const size of [360, 440, 660, 390]) {
+    if (size === 440) await resize(size, 10);
+    if (size === 660 || size === 390) {
+      await page.setViewportSize({ width: size, height: 820 });
+      await page.waitForFunction((w) => document.querySelector('[data-testid="project-workbench"] header')?.clientWidth === w, size);
+      const lead = header.getByTestId("project-lead-agent-trigger");
+      const arrow = await lead.locator(":scope > svg").last().isVisible();
+      check(`Lead at ${size}px`, {
+        ok: arrow && Boolean((await lead.innerText()).trim()) === (size === 660),
+        detail: `arrow ${arrow}, label ${await lead.innerText()}`,
+      });
+    }
+    if (size !== 360) await checkin.click();
+    await panel.waitFor();
+    const panelWidth = await panel.evaluate((el) => el.offsetWidth);
+    check(`Check-in at ${size}px`, {
+      ok: panelWidth === Math.min(370, (await header.evaluate((el) => el.clientWidth)) - 32),
+      detail: `${panelWidth}px`,
+    });
+    await checkin.click();
+    await panel.waitFor({ state: "hidden" });
+  }
 }

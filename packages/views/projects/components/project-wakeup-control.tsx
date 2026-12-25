@@ -1,6 +1,6 @@
 "use client";
 
-import { useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { AlarmClock, ArrowRight, ChevronDown } from "@multica/ui/icons";
 import { AnimatedHeight } from "@multica/ui/components/ui/animated-height";
 import { Button } from "@multica/ui/components/ui/button";
@@ -29,7 +29,7 @@ interface WakeupProps {
 }
 
 /** The project's check-in and the follow-ups still owed in this conversation. */
-export function ProjectWakeupControl({ anchor, project, wakeups }: WakeupProps & { anchor: RefObject<HTMLElement | null> }) {
+export function ProjectWakeupControl({ anchor, project, wakeups }: WakeupProps & { anchor?: HTMLElement | null }) {
   const { t } = useT("projects");
   const locale = useLocale();
   // Closing the popover to check something in the chat must not lose the text.
