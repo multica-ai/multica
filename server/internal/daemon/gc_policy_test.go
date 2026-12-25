@@ -797,8 +797,8 @@ func TestInspectCheckoutGitState_PartialCloneSkipsGitCherryNoNetworkFetch(t *tes
 		t.Fatal("expected worktree backed by partial bare cache to be detected as partial clone")
 	}
 	got := inspectCheckoutGitState(context.Background(), res.Path)
-	if got != checkoutStateUnpushed {
-		t.Fatalf("inspectCheckoutGitState = %s, want unpushed (fail-closed without invoking git cherry)", got)
+	if got != checkoutStateMerged {
+		t.Fatalf("inspectCheckoutGitState = %s, want merged (local merge-tree comparison without git cherry or lazy fetch)", got)
 	}
 
 	afterPacks, _ := os.ReadDir(packDir)

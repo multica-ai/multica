@@ -2514,6 +2514,18 @@ func runGitGCReadOnlyCommandContext(ctx context.Context, repoDir string, args ..
 	}, args...)
 }
 
+// runGitGCReadOnlyNoFetchCommandContext is the read-only GC variant that also
+// forbids partial-clone lazy fetches, so inspecting a checkout cannot mutate a
+// shared promisor cache or hit the network during --dry-run.
+func runGitGCReadOnlyNoFetchCommandContext(ctx context.Context, repoDir string, args ...string) (string, error) {
+	return runGitCommandWithEnvContext(ctx, repoDir, gitCmdTimeout, []string{
+		"GIT_OPTIONAL_LOCKS=0",
+		"GIT_TERMINAL_PROMPT=0",
+		"GCM_INTERACTIVE=never",
+		"GIT_NO_LAZY_FETCH=1",
+	}, args...)
+}
+
 func runGitCommandContext(parent context.Context, barePath string, timeout time.Duration, args ...string) (string, error) {
 	return runGitCommandWithEnvContext(parent, barePath, timeout, []string{
 		"GIT_TERMINAL_PROMPT=0",

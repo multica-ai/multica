@@ -398,7 +398,8 @@ func inspectOwnGitState(ctx context.Context, repoDir string, ignoredDirs *[]stri
 		return checkoutStateUnchanged
 	}
 
-	if allCommitsPatchMerged(ctx, repoDir, baseRef, "HEAD") {
+	if allCommitsPatchMerged(ctx, repoDir, baseRef, "HEAD") ||
+		commitsAlreadyMergedInBase(ctx, repoDir, baseRef, "HEAD") {
 		return checkoutStateMerged
 	}
 
@@ -479,7 +480,8 @@ func isolatedOtherBranchesSafe(ctx context.Context, repoDir, currentBranch, base
 		if err != nil {
 			return false
 		}
-		if n > 0 && !allCommitsPatchMerged(ctx, repoDir, baseRef, ref) {
+		if n > 0 && !allCommitsPatchMerged(ctx, repoDir, baseRef, ref) &&
+			!commitsAlreadyMergedInBase(ctx, repoDir, baseRef, ref) {
 			return false
 		}
 	}
@@ -574,6 +576,29 @@ func allCommitsPatchMerged(ctx context.Context, repoDir, baseRef, targetRef stri
 		seen++
 	}
 	return seen > 0
+}
+
+// commitsAlreadyMergedInBase reports whether applying targetRef's net changes
+// to baseRef changes nothing (merge-tree's result tree equals baseRef's tree).
+// This covers multi-commit squash merges whose individual patches match none
+// of the squash commit, and partial clones where `git cherry` is unavailable.
+// GIT_NO_LAZY_FETCH keeps the probe local on partial clones; a missing object
+// or conflict fails closed (returns false).
+func commitsAlreadyMergedInBase(ctx context.Context, repoDir, baseRef, targetRef string) bool {
+	baseTree, err := runGitGCReadOnlyCommandContext(ctx, repoDir, "rev-parse", "--verify", baseRef+"^{tree}")
+	if err != nil {
+		return false
+	}
+	baseTree = strings.TrimSpace(baseTree)
+	if baseTree == "" {
+		return false
+	}
+	out, err := runGitGCReadOnlyNoFetchCommandContext(ctx, repoDir, "merge-tree", "--write-tree", baseRef, targetRef)
+	if err != nil {
+		return false
+	}
+	first, _, _ := strings.Cut(strings.TrimSpace(out), "\n")
+	return strings.TrimSpace(first) == baseTree
 }
 
 func classifyAheadCheckoutPushState(ctx context.Context, repoDir, branch string) checkoutGitState {
