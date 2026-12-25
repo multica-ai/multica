@@ -55,7 +55,7 @@ export function InboxListItem({
 }) {
   const { t } = useT("inbox");
   const reduceMotion = useReducedMotion();
-  const typeLabels = useTypeLabels(compact);
+  const typeLabels = useTypeLabels();
   // Inbox is a cross-workspace surface, so the catalog is read against the
   // item's OWN workspace rather than the route's. (MUL-6243)
   const { categoryOf: statusCategoryOf, colorOf: statusColorOf, iconOf: statusIconOf } =
@@ -99,7 +99,7 @@ export function InboxListItem({
   const statusColor = item.issue_status ? statusColorOf(item.issue_status) : null;
 
   const title = (
-    <span className={`truncate transition-colors ${compact ? "text-label" : "text-body"} ${showUnread ? "font-medium" : "text-muted-foreground"}`}>
+    <span className={`truncate transition-colors ${compact ? "min-w-0 flex-1 text-label" : "text-body"} ${showUnread ? "font-medium" : "text-muted-foreground"}`}>
       {displayTitle}
     </span>
   );
@@ -156,6 +156,8 @@ export function InboxListItem({
       />
       <div className={compact ? "relative flex min-w-0 flex-1 items-center gap-1.5" : "min-w-0 flex-1"}>
         <div className={compact ? "contents" : "flex items-center justify-between gap-2"}>
+          {/* Keep `basis-24` in compact mode so a long waiting/wakeup indicator
+              or kept label yields width before squeezing the title. */}
           <div className={`flex min-w-0 items-center gap-1.5 ${compact ? "flex-1 basis-24" : ""}`}>
             <AnimatePresence initial={false}>
               {showUnread && (
@@ -181,7 +183,9 @@ export function InboxListItem({
                 content={
                   <>
                     <span className="block font-medium">{displayTitle}</span>
-                    {kept ?? <InboxDetailLabel item={item} />}
+                    <span className="text-muted-foreground">
+                      {kept ?? <InboxDetailLabel item={item} />}
+                    </span>
                   </>
                 }
               />
@@ -224,17 +228,17 @@ export function InboxListItem({
             but never below 32px, so the badge can neither squeeze it to nothing
             nor push the time out (MUL-12021). */}
         <div className={compact ? "contents" : "mt-0.5 flex items-center gap-1.5"}>
-          <p className={`truncate text-caption text-muted-foreground ${compact ? "max-w-[32%]" : "min-w-8 flex-1 shrink-[9999] basis-20"}`}>
-            {kept ? (
-              <span data-slot="inbox-kept-label" title={kept}>
-                {kept}
-              </span>
-            ) : compact ? (
-              typeLabels[item.type] ?? item.type
-            ) : (
-              <InboxDetailLabel item={item} />
-            )}
-          </p>
+          {(!compact || kept) && (
+            <p className={`truncate text-caption text-muted-foreground ${compact ? "max-w-[32%]" : "min-w-8 flex-1 shrink-[9999] basis-20"}`}>
+              {kept ? (
+                <span data-slot="inbox-kept-label" title={kept}>
+                  {kept}
+                </span>
+              ) : (
+                <InboxDetailLabel item={item} />
+              )}
+            </p>
+          )}
           {/* Badge only, no hover card (MUL-5189). "An agent is on this"
               is worth showing while triaging; the card behind it adds only
               elapsed time, which does not change whether you open the row.

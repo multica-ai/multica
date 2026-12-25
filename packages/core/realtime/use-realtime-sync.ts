@@ -98,12 +98,11 @@ import {
   onInboxInvalidate,
   onInboxIssueStatusChanged,
   onInboxIssueDeleted,
-  onInboxListsInvalidate,
   onInboxQuestionClosed,
   onInboxQuestionReopened,
-  onInboxSnoozedInvalidate,
   onInboxSummaryInvalidate,
   refreshInboxFromPrimary,
+  scheduleInboxRefresh,
 } from "../inbox/ws-updaters";
 import { noteInboxAutoArchive } from "../inbox/auto-archive";
 import { isWorkspaceMulticaV1Enabled, useV1LayoutOverrideStore } from "../navigation/v1-layout-override";
@@ -1089,19 +1088,6 @@ export function useRealtimeSync(
     });
 
     const refreshMap: Record<string, () => void> = {
-      inbox: () => {
-        const wsId = getCurrentWsId();
-        // The snoozed list has its own refresh in onAny, for only the events
-        // that can change it (inboxEventChangesSnoozed).
-        if (wsId) void onInboxListsInvalidate(qc, wsId);
-        // inbox:read / inbox:archived / inbox:unarchived / batch events arrive
-        // here. They can originate from a workspace other than the active one
-        // (personal events fan out to all the user's connections), so always
-        // refresh the cross-workspace summary — its dot must clear when another
-        // workspace's items are read/archived, and light again when an unread
-        // item is restored from the archive.
-        void onInboxSummaryInvalidate(qc);
-      },
       // Agent and squad members-status queries refresh through the coalesced
       // refresh in onAny.
       member: () => {
@@ -1660,13 +1646,16 @@ export function useRealtimeSync(
         }
       }
       if (prefix === "inbox") {
+        // inbox:read / inbox:archived / inbox:unarchived / batch events arrive
+        // here. They can originate from a workspace other than the active one
+        // (personal events fan out to all the user's connections), so this
+        // always refreshes the cross-workspace summary — its dot must clear
+        // when another workspace's items are read/archived, and light again
+        // when an unread item is restored from the archive.
         const wsId = getCurrentWsId();
-        if (wsId && inboxEventChangesSnoozed(qc, wsId, msg.type, msg.payload)) {
-          debouncedRefresh("inbox-snoozed", () => {
-            const currentWsId = getCurrentWsId();
-            if (currentWsId) void onInboxSnoozedInvalidate(qc, currentWsId);
-          });
-        }
+        scheduleInboxRefresh(qc, wsId, {
+          snoozed: !!wsId && inboxEventChangesSnoozed(qc, wsId, msg.type, msg.payload),
+        });
       }
       const refresh = refreshMap[prefix];
       if (refresh) debouncedRefresh(prefix, refresh);

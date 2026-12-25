@@ -163,6 +163,10 @@
     "no_grouping": "없음"
   },
   "desktop_handoff": {
+    "prompt_title": "데스크톱에서 열까요?",
+    "prompt_body": "한 번 열면 다음부터 자동으로 이동합니다.",
+    "open_in_desktop": "데스크톱에서 열기",
+    "dont_ask_again": "다시 묻지 않기",
     "opening_title": "데스크톱 앱에서 여는 중",
     "opening_body": "반응이 없나요? 다시 시도하거나 웹에서 계속 보세요.",
     "disable_auto_open": "자동으로 열지 않기",
