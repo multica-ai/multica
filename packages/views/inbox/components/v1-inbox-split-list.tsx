@@ -50,8 +50,7 @@ import {
   type InboxListLiveMotion,
   type InboxListSection,
 } from "./inbox-list";
-import { useTimeAgo } from "./inbox-list-item";
-import { InboxRowTime } from "./inbox-row-time";
+import { InboxRowTime, useTimeAgo } from "./inbox-row-time";
 import { InboxRowMenu } from "./inbox-row-menu";
 import { handleListArrowKey, scrollRowIntoView, useIssueRowActivation } from "./inbox-row-navigation";
 import {
@@ -333,7 +332,6 @@ function V1WorkingIssueRow({
   isSettled?: boolean;
   onSelect: () => void;
 }) {
-  const timeAgo = useTimeAgo();
   const typeLabels = useTypeLabels();
   const openContextMenu = useInboxContextMenu();
   const slug = useWorkspaceSlug();
@@ -488,7 +486,7 @@ function V1WorkingIssueRow({
               </span>
             )}
             {createdAt && (
-              <InboxRowTime>{timeAgo(createdAt)}</InboxRowTime>
+              <InboxRowTime createdAt={createdAt} />
             )}
           </div>
         </div>

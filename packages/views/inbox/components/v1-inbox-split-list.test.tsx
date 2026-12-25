@@ -10,7 +10,7 @@ import { RESOURCES } from "../../locales";
 import { NavigationProvider } from "../../navigation";
 import { InboxContextMenuProvider } from "./inbox-context-menu";
 import { V1InboxSplitList } from "./v1-inbox-split-list";
-import { useInboxTimeSamples } from "./inbox-row-time";
+import { InboxRowTime, InboxTimeSamples, useInboxTimeSamples, useTimeAgo } from "./inbox-row-time";
 import type { V1InboxWorkingEntry } from "./v1-inbox-sections";
 
 const revealRow = vi.hoisted(() => vi.fn());
@@ -102,10 +102,6 @@ vi.mock("./inbox-list", () => ({
       </div>
     );
   },
-}));
-
-vi.mock("./inbox-list-item", () => ({
-  useTimeAgo: () => () => "just now",
 }));
 
 vi.mock("@multica/core/issues/queries", () => ({
@@ -887,7 +883,7 @@ describe("V1InboxSplitList", () => {
       key: "iss-1",
       issueId: "iss-1",
       item: recent,
-      taskCreatedAt: new Date(now).toISOString(),
+      taskCreatedAt: new Date(now - 2345 * 86_400_000).toISOString(),
     };
     const { result, rerender } = renderHook(
       (compact: boolean) => useInboxTimeSamples([recent], [old], compact ? undefined : [entry]),
@@ -895,7 +891,42 @@ describe("V1InboxSplitList", () => {
     );
     expect(result.current.split("\n")).toEqual(["59m", "23h", "1234d"]);
     rerender(false);
-    expect(result.current.split("\n")).toEqual(["59m", "23h", "1234d", "just now"]);
+    expect(result.current.split("\n")).toEqual(["59m", "23h", "2345d"]);
+  });
+
+  it("keeps the time column stable on arrival and after a read update past one minute", () => {
+    const now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+    const existing = makeItem({ created_at: new Date(now - 31 * 60_000).toISOString() });
+    const incoming = makeItem({ id: "new", created_at: new Date(now).toISOString() });
+
+    function Rows({ items }: { items: InboxItem[] }) {
+      const samples = useInboxTimeSamples(items);
+      const timeAgo = useTimeAgo();
+      return (
+        <InboxTimeSamples value={samples}>
+          {items.map((item) => <InboxRowTime key={item.id} createdAt={item.created_at} />)}
+          <span>{timeAgo(items[0]!.created_at)}</span>
+        </InboxTimeSamples>
+      );
+    }
+
+    try {
+      const { rerender, container } = render(wrap(<Rows items={[existing]} />));
+      const column = () => Array.from(container.querySelectorAll("[data-time-samples]"));
+      const samples = column()[0]!.getAttribute("data-time-samples");
+      rerender(wrap(<Rows items={[incoming, existing]} />));
+      expect(screen.getByText("just now")).toBeTruthy();
+      expect(column().map((el) => el.textContent)).toEqual(["1m", "31m"]);
+      for (const el of column()) expect(el).toHaveAttribute("data-time-samples", samples);
+
+      clock.mockReturnValue(now + 61_000);
+      rerender(wrap(<Rows items={[{ ...incoming, read: true }, existing]} />));
+      expect(column().map((el) => el.textContent)).toEqual(["1m", "32m"]);
+      for (const el of column()) expect(el).toHaveAttribute("data-time-samples", samples);
+    } finally {
+      clock.mockRestore();
+    }
   });
 
   it("toggles Compact view and Show all workspace via the Working settings popover, deduping standard-row agent avatars", async () => {
