@@ -14,7 +14,7 @@ import { priorityLabel } from "../../issues/utils/priority-label";
 // Hook returning the inbox-item type → human label map. Replaces the
 // previous static `typeLabels` const so the labels can flow through
 // i18next. Call sites keep the same `typeLabels[type]` access pattern.
-export function useTypeLabels(compact = false): Record<InboxItemType, string> {
+export function useTypeLabels(): Record<InboxItemType, string> {
   const { t } = useT("inbox");
   return {
     issue_assigned: t(($) => $.types.issue_assigned),
@@ -28,12 +28,12 @@ export function useTypeLabels(compact = false): Record<InboxItemType, string> {
     start_date_changed: t(($) => $.types.start_date_changed),
     due_date_changed: t(($) => $.types.due_date_changed),
     new_comment: t(($) => $.types.new_comment),
-    mentioned: compact ? t(($) => $.list.compact_mention) : t(($) => $.types.mentioned),
+    mentioned: t(($) => $.types.mentioned),
     doc_comment: t(($) => $.types.doc_comment),
     doc_mentioned: t(($) => $.types.doc_mentioned),
     review_requested: t(($) => $.types.review_requested),
     task_completed: t(($) => $.types.task_completed),
-    task_failed: compact ? t(($) => $.list.compact_failure) : t(($) => $.types.task_failed),
+    task_failed: t(($) => $.types.task_failed),
     agent_blocked: t(($) => $.types.agent_blocked),
     agent_completed: t(($) => $.types.agent_completed),
     reaction_added: t(($) => $.types.reaction_added),
@@ -47,7 +47,7 @@ export function useTypeLabels(compact = false): Record<InboxItemType, string> {
     blockers_done: t(($) => $.types.blockers_done),
     project_owner_joined: t(($) => $.types.project_owner_joined),
     app_action_requested: t(($) => $.types.app_action_requested),
-    agent_question: compact ? t(($) => $.list.compact_question) : t(($) => $.types.agent_question),
+    agent_question: t(($) => $.types.agent_question),
     question_follow_up: t(($) => $.types.question_follow_up),
     app_action_reminder: t(($) => $.types.app_action_reminder),
     app_connect_requested: t(($) => $.types.app_connect_requested),
