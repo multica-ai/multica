@@ -487,21 +487,22 @@ describe("ProjectWorkbench right sidebar shortcut", () => {
     await waitFor(() => expect(screen.getByTestId("project-workbench-toggle-right-btn")).toHaveFocus());
   });
 
-  it("keeps the sidebar trigger, project identity and both switch buttons mounted across round trips", () => {
-    renderWorkbench({ withSidebar: true, isMobile: true });
+  it.each([true, false])("keeps the sidebar trigger, project identity and both switch buttons mounted across round trips (mobile=%s)", (isMobile) => {
+    renderWorkbench({ withSidebar: true, isMobile });
     const nodes = () => {
       const switcher = screen.getByTestId("project-switcher");
       const header = switcher.closest("header")!;
       return [
         header.querySelector('[data-sidebar="trigger"]'),
         header.querySelector("[data-project-icon]"),
+        header.querySelector("input[aria-label]"),
         ...switcher.querySelectorAll("button[aria-pressed]"),
       ];
     };
     const initial = nodes();
-    expect(initial).toHaveLength(4);
+    expect(initial).toHaveLength(5);
     for (const node of initial) expect(node).toBeInTheDocument();
-    for (const button of [initial[3], initial[2], initial[3], initial[2]]) {
+    for (const button of [initial[4], initial[3], initial[4], initial[3]]) {
       fireEvent.click(button!);
       nodes().forEach((node, i) => expect(node).toBe(initial[i]));
     }
