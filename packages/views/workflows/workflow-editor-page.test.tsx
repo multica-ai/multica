@@ -5,6 +5,7 @@ import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildIssueStatusCatalog } from "@multica/core/issue-statuses";
+import { issueWorkflowKeys } from "@multica/core/issue-workflows";
 import { agentListOptions, memberListOptions } from "@multica/core/workspace/queries";
 import { projectListOptions } from "@multica/core/projects/queries";
 import { renderWithI18n } from "../test/i18n";
@@ -52,7 +53,7 @@ function renderEditor(props: { template?: "content"; canCreateStatus?: boolean; 
     </QueryClientProvider>
   );
   const result = renderWithI18n(page());
-  return { ...result, refresh: () => result.rerender(page()) };
+  return { ...result, qc, refresh: () => result.rerender(page()) };
 }
 
 afterEach(() => {
@@ -343,13 +344,16 @@ describe("WorkflowEditorPage for a workflow that is gone (MUL-12296)", () => {
   it("says it could not load and offers the list when the server cannot be asked", () => {
     presence.current = "unverified";
     const onGone = vi.fn();
-    renderEditor({ workflowId: "wf-gone", onGone });
+    const { qc } = renderEditor({ workflowId: "wf-gone", onGone });
+    const invalidate = vi.spyOn(qc, "invalidateQueries");
 
     expect(screen.getByText("Could not load this workflow.")).toBeTruthy();
     expect(screen.queryByRole("textbox")).toBeNull();
     expect(onGone).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "All workflows" }));
     expect(onGone).toHaveBeenCalledTimes(1);
+    // The list behind the editor may never have loaded.
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: issueWorkflowKeys.list("ws-1") });
   });
 
   it("leaves the page for good after deleting its workflow", async () => {

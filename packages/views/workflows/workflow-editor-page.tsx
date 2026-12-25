@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   DndContext,
   KeyboardSensor,
@@ -39,6 +39,7 @@ import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
 import { statusColumnKeys } from "@multica/core/issues";
 import {
   isFixedWorkflowStatus,
+  issueWorkflowKeys,
   routesByInstructions,
   statusAcceptsHandoff,
   useCreateIssueWorkflow,
@@ -230,6 +231,7 @@ export function WorkflowEditorPage({
   const catalog = useIssueStatuses(wsId);
   const labelOf = useStatusLabel(wsId);
   const { workflows } = useIssueWorkflows(wsId);
+  const queryClient = useQueryClient();
   const presence = useIssueWorkflowPresence(wsId, workflowId);
   const { data: projects = [] } = useQuery(projectListOptions(wsId));
   const createWorkflow = useCreateIssueWorkflow();
@@ -462,11 +464,17 @@ export function WorkflowEditorPage({
     );
   }
   if (presence === "unverified") {
+    // The list page stays mounted under the editor, so a list that failed to
+    // load is not fetched again just by going back to it.
+    const leave = () => {
+      void queryClient.invalidateQueries({ queryKey: issueWorkflowKeys.list(wsId) });
+      onGone();
+    };
     return (
       <div className="space-y-4">
-        <Breadcrumb onBack={onGone} current="" />
+        <Breadcrumb onBack={leave} current="" />
         <p className="text-body text-muted-foreground">{t(($) => $.workflows.editor.load_failed)}</p>
-        <Button variant="outline" size="sm" onClick={onGone}>
+        <Button variant="outline" size="sm" onClick={leave}>
           {t(($) => $.workflows.editor.back_to_list)}
         </Button>
       </div>
