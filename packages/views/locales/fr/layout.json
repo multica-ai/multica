@@ -75,13 +75,12 @@
     "progress": "Étape {{current}} sur {{total}}",
     "chat": {
       "title": "Retrouver les discussions et les agents",
-      "body": "Retrouvez vos échanges dans Discussion en haut de la barre latérale. En bas à gauche, ouvrez Agents et squads avec l’icône à deux personnes, puis choisissez Nouvel agent."
+      "body": "Retrouvez vos échanges dans Discussion en haut de la barre latérale. En bas à gauche, ouvrez Agents et squads avec l’icône à deux robots, puis choisissez Nouvel agent."
     },
     "inbox": {
       "title": "Commencez par « À traiter » dans la boîte de réception",
-      "body": "Retrouvez ici les questions, mentions, échecs et tâches qui vous sont attribuées. Consultez les résultats dans « Mises à jour » et la progression dans « En cours ».",
-      "create": "Pour créer une tâche, cliquez sur le crayon en haut de la barre latérale.",
-      "create_collapsed": "Pour créer une tâche, dépliez la barre latérale et cliquez sur le crayon en haut."
+      "body": "Retrouvez ici les questions, mentions, échecs et tâches qui vous sont attribuées. Consultez les résultats dans « Mises à jour » et la progression dans « En cours ». Pour créer une tâche, cliquez sur le crayon en haut de la barre latérale.",
+      "body_collapsed": "Retrouvez ici les questions, mentions, échecs et tâches qui vous sont attribuées. Consultez les résultats dans « Mises à jour » et la progression dans « En cours ». Pour créer une tâche, dépliez la barre latérale et cliquez sur le crayon en haut."
     },
     "lead": {
       "title": "Discutez avec un Lead Agent dans votre projet",
@@ -103,11 +102,11 @@
       "close": "Fermer",
       "chat": {
         "title": "Discussions et agents",
-        "body": "Retrouvez les discussions en haut. Créez un agent avec l’icône à deux personnes en bas à gauche."
+        "body": "Dépliez la barre latérale pour retrouver les discussions en haut ou créer un agent avec l’icône à deux robots en bas à gauche."
       },
       "inbox": {
         "title": "Boîte de réception",
-        "body": "Commencez par « À traiter ». Les résultats sont dans « Mises à jour ». Dépliez la barre latérale et cliquez sur le crayon en haut pour créer une tâche."
+        "body": "Commencez par « À traiter ». Les résultats sont dans « Mises à jour ». Cliquez sur le crayon en haut pour créer une tâche."
       },
       "project": {
         "title": "Projets",

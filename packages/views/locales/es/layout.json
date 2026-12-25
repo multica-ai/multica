@@ -97,13 +97,12 @@
     "progress": "Paso {{current}} de {{total}}",
     "chat": {
       "title": "Encuentra chats y agentes",
-      "body": "Busca conversaciones anteriores en Chat, arriba en la barra lateral. Abre Agentes y squads con el icono de dos personas abajo a la izquierda y selecciona Nuevo agente."
+      "body": "Busca conversaciones anteriores en Chat, arriba en la barra lateral. Abre Agentes y squads con el icono de dos robots abajo a la izquierda y selecciona Nuevo agente."
     },
     "inbox": {
       "title": "Empieza por «Requiere atención» en tu bandeja",
-      "body": "Aquí verás preguntas, menciones, ejecuciones fallidas y tareas asignadas a ti. Consulta los resultados en Novedades y el progreso en En curso.",
-      "create": "Para crear una tarea, pulsa el lápiz de arriba en la barra lateral.",
-      "create_collapsed": "Para crear una tarea, expande la barra lateral y pulsa el lápiz de arriba."
+      "body": "Aquí verás preguntas, menciones, ejecuciones fallidas y tareas asignadas a ti. Consulta los resultados en Novedades y el progreso en En curso. Para crear una tarea, pulsa el lápiz de arriba en la barra lateral.",
+      "body_collapsed": "Aquí verás preguntas, menciones, ejecuciones fallidas y tareas asignadas a ti. Consulta los resultados en Novedades y el progreso en En curso. Para crear una tarea, expande la barra lateral y pulsa el lápiz de arriba."
     },
     "lead": {
       "title": "Habla con un Lead Agent en tu proyecto",
@@ -125,11 +124,11 @@
       "close": "Cerrar",
       "chat": {
         "title": "Chat y agentes",
-        "body": "Busca chats arriba. Crea agentes con el icono de dos personas abajo a la izquierda."
+        "body": "Expande la barra lateral para buscar chats arriba o crear agentes con el icono de dos robots abajo a la izquierda."
       },
       "inbox": {
         "title": "Bandeja de entrada",
-        "body": "Empieza por «Requiere atención». Los resultados están en «Novedades». Expande la barra lateral y pulsa el lápiz de arriba para crear una tarea."
+        "body": "Empieza por «Requiere atención». Los resultados están en «Novedades». Pulsa el lápiz de arriba para crear una tarea."
       },
       "project": {
         "title": "Proyectos",

@@ -75,13 +75,12 @@
     "progress": "Etapa {{current}} de {{total}}",
     "chat": {
       "title": "Encontre conversas e agentes",
-      "body": "Veja conversas anteriores em Chat, no topo da barra lateral. Abra Agentes e squads pelo ícone de duas pessoas no canto inferior esquerdo e selecione Novo agente."
+      "body": "Veja conversas anteriores em Chat, no topo da barra lateral. Abra Agentes e squads pelo ícone de dois robôs no canto inferior esquerdo e selecione Novo agente."
     },
     "inbox": {
       "title": "Comece por “Precisa de mim” na caixa de entrada",
-      "body": "Aqui ficam perguntas, menções, execuções com falha e tarefas atribuídas a você. Veja resultados em Atualizações e progresso em Em andamento.",
-      "create": "Para criar uma tarefa, selecione o lápis no topo da barra lateral.",
-      "create_collapsed": "Para criar uma tarefa, expanda a barra lateral e selecione o lápis no topo."
+      "body": "Aqui ficam perguntas, menções, execuções com falha e tarefas atribuídas a você. Veja resultados em Atualizações e progresso em Em andamento. Para criar uma tarefa, selecione o lápis no topo da barra lateral.",
+      "body_collapsed": "Aqui ficam perguntas, menções, execuções com falha e tarefas atribuídas a você. Veja resultados em Atualizações e progresso em Em andamento. Para criar uma tarefa, expanda a barra lateral e selecione o lápis no topo."
     },
     "lead": {
       "title": "Converse com um Lead Agent no seu projeto",
@@ -103,11 +102,11 @@
       "close": "Fechar",
       "chat": {
         "title": "Chat e agentes",
-        "body": "Veja conversas no topo. Crie um agente pelo ícone de duas pessoas no canto inferior esquerdo."
+        "body": "Expanda a barra lateral para ver conversas no topo ou criar um agente pelo ícone de dois robôs no canto inferior esquerdo."
       },
       "inbox": {
         "title": "Caixa de entrada",
-        "body": "Comece por “Precisa de mim”. Os resultados ficam em “Atualizações”. Expanda a barra lateral e use o lápis no topo para criar uma tarefa."
+        "body": "Comece por “Precisa de mim”. Os resultados ficam em “Atualizações”. Use o lápis no topo para criar uma tarefa."
       },
       "project": {
         "title": "Projetos",

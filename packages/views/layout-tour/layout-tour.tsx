@@ -359,8 +359,7 @@ function StepBody({ target, wsId, project }: { target: Target; wsId: string; pro
   const { open } = useSidebar();
   const chat = tProjects(($) => $.workbench.conversation);
   if (target.step === "inbox") {
-    const action = open ? t(($) => $.layout_tour.inbox.create) : t(($) => $.layout_tour.inbox.create_collapsed);
-    return <>{t(($) => $.layout_tour.inbox.body)} {action}</>;
+    return open ? t(($) => $.layout_tour.inbox.body) : t(($) => $.layout_tour.inbox.body_collapsed);
   }
   if (target.step === "board") {
     // The button is named after the layout this person last used.

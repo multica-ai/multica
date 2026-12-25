@@ -6,6 +6,7 @@ import type { Project } from "@multica/core/types";
 import { renderWithI18n } from "../test/i18n";
 import { LAYOUT_TOUR_ANCHOR_WAIT_MS, LAYOUT_TOUR_DELAY_MS, LAYOUT_TOUR_RETRY_MS, LayoutTour } from "./layout-tour";
 import { useLayoutTourStore, type TourAnchor } from "@multica/core/layout-tour";
+import { RESOURCES } from "../locales";
 
 const env = vi.hoisted(() => ({
   pathname: "/acme/issues",
@@ -110,7 +111,7 @@ describe("LayoutTour", () => {
     const view = await start();
     expect(heading(STEP_1)).toBeInTheDocument();
     expect(ring()).toBe("chat agents");
-    expect(screen.getByText(/Agents & squads.*New agent/)).toBeInTheDocument();
+    expect(screen.getByText(/two-robot icon.*New agent/)).toBeInTheDocument();
     // Seen as soon as it shows, and it keeps release highlights away.
     expect(env.markLayoutTourSeen).toHaveBeenCalledTimes(1);
     expect(useSessionPromptStore.getState()).toMatchObject({ corner: "tour", deckDealt: true });
@@ -239,8 +240,8 @@ describe("LayoutTour", () => {
     useSessionPromptStore.getState().releaseCorner("star");
     await wait(LAYOUT_TOUR_RETRY_MS);
     expect(heading("A new look")).toBeInTheDocument();
-    expect(screen.getByText(/two-person icon.*create an agent/)).toBeInTheDocument();
-    expect(screen.getByText(/Expand the sidebar.*create an issue/)).toBeInTheDocument();
+    expect(screen.getByText(/Expand the sidebar.*two-robot icon.*create an agent/)).toBeInTheDocument();
+    expect(screen.getByText(/Use the pencil at the top to create an issue/)).toBeInTheDocument();
     expect(screen.getByText(/remembers your choice for each project/)).toBeInTheDocument();
     await click("Got it");
     expect(heading("A new look")).not.toBeInTheDocument();
@@ -253,5 +254,24 @@ describe("LayoutTour", () => {
     await wait(150);
     expect(heading(STEP_1)).toBeInTheDocument();
     expect(env.markLayoutTourSeen).not.toHaveBeenCalled();
+  });
+
+  it("keeps tour copy complete and properly spaced across every locale", () => {
+    const pencilWord = /pencil|lápiz|lápis|crayon|鉛筆|연필|карандаш|铅笔/i;
+    const robotWord = /robot|robô|робот|机器人|機器人|ロボット|로봇/i;
+    type TourCopy = {
+      chat: { body: string };
+      inbox: { body: string; body_collapsed: string };
+      card: { chat: { body: string }; inbox: { body: string } };
+    };
+    for (const [locale, bundle] of Object.entries(RESOURCES)) {
+      const tour = (bundle.layout as { layout_tour: TourCopy }).layout_tour;
+      expect(tour.chat.body, `${locale} chat.body`).toMatch(robotWord);
+      expect(tour.card.chat.body, `${locale} card.chat.body`).toMatch(robotWord);
+      expect(tour.inbox.body, `${locale} inbox.body`).not.toBe(tour.inbox.body_collapsed);
+      expect(tour.inbox.body, `${locale} inbox.body spacing`).not.toContain("。 ");
+      expect(tour.inbox.body_collapsed, `${locale} inbox.body_collapsed spacing`).not.toContain("。 ");
+      expect(tour.card.inbox.body, `${locale} card.inbox.body`).toMatch(pencilWord);
+    }
   });
 });
