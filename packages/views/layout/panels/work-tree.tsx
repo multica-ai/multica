@@ -715,7 +715,12 @@ function NoProjectTreeItem({
     <li
       ref={setNodeRef}
       style={{ transform: CSS.Translate.toString(transform), transition }}
-      className={cn(isDragging && SORTABLE_ROW_DRAGGING_CLASS)}
+      className={cn(
+        isDragging && SORTABLE_ROW_DRAGGING_CLASS,
+        // The drop zone is the project's whole block: the outline wraps the
+        // row and its disclosed issue list, the row's tint marks the target.
+        issueDropOver && "rounded-lg ring-1 ring-surface-border",
+      )}
     >
       <TreeToggleRow
         ref={rowRef}
@@ -728,7 +733,7 @@ function NoProjectTreeItem({
         onExpandedChange={setExpanded}
         listId={listId}
         onPrefetch={prefetch}
-        className={cn(issueDropOver && "bg-nav-item-hover text-nav-item-hover-foreground ring-1 ring-surface-border")}
+        className={cn(issueDropOver && "bg-nav-item-hover text-nav-item-hover-foreground")}
         trailing={
           <span className="relative flex h-5 min-w-5 items-center justify-end">
             {showCount && (
@@ -828,13 +833,18 @@ function ProjectTreeItem({
     <li
       ref={setNodeRef}
       style={{ transform: CSS.Translate.toString(transform), transition }}
-      className={cn(isDragging && SORTABLE_ROW_DRAGGING_CLASS)}
+      className={cn(
+        isDragging && SORTABLE_ROW_DRAGGING_CLASS,
+        // The drop zone is the project's whole block: the outline wraps the
+        // row and its disclosed issue list, the row's tint marks the target.
+        issueDropOver && "rounded-lg ring-1 ring-surface-border",
+      )}
     >
       <TreeRow
         ref={linkRef}
         rowRef={setRowRef}
         {...listeners}
-        className={cn(issueDropOver && "bg-nav-item-hover text-nav-item-hover-foreground ring-1 ring-surface-border")}
+        className={cn(issueDropOver && "bg-nav-item-hover text-nav-item-hover-foreground")}
         href={p.projectDetail(project.id)}
         label={project.title}
         icon={
