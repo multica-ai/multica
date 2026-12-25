@@ -1244,6 +1244,7 @@ type githubContentEntry struct {
 	Name        string `json:"name"`
 	Path        string `json:"path"`
 	Type        string `json:"type"` // "file" or "dir"
+	Size        int64  `json:"size"`
 	URL         string `json:"url"`
 	GitURL      string `json:"git_url"`
 	DownloadURL string `json:"download_url"`
@@ -1692,8 +1693,12 @@ func addSupportingFilesViaCrawl(ctx context.Context, httpClient *http.Client, re
 		if entry.DownloadURL == "" {
 			return fmt.Errorf("%w: no download URL for %s", errImportSourceUnavailable, entry.Path)
 		}
-		body, err := fetchRawFile(ctx, httpClient, entry.DownloadURL)
 		relPath := strings.TrimPrefix(entry.Path, basePath)
+		if skillpkg.IsLikelyBinaryFilePath(relPath) && entry.Size > maxImportFileSize {
+			result.noteSkippedBinary(relPath, entry.Size)
+			continue
+		}
+		body, err := fetchRawFile(ctx, httpClient, entry.DownloadURL)
 		if err != nil {
 			if skipOversizedBinaryAttachment(result, relPath, err) {
 				continue
@@ -1886,10 +1891,16 @@ func addSupportingFilesFromTree(ctx context.Context, httpClient *http.Client, re
 		if lowerBase == "skill.md" || lowerBase == "license" || lowerBase == "license.txt" || lowerBase == "license.md" {
 			continue
 		}
+		// Ordinary binary assets stay out of the text bundle. An oversized one is
+		// still recorded so the import result names the attachment that was left out.
+		size := entry.size()
 		if skillpkg.IsLikelyBinaryFilePath(relPath) {
+			if size > maxImportFileSize {
+				result.noteSkippedBinary(relPath, size)
+			}
 			continue
 		}
-		eligible = append(eligible, treeFile{repoPath: entry.Path, relPath: relPath, size: entry.size()})
+		eligible = append(eligible, treeFile{repoPath: entry.Path, relPath: relPath, size: size})
 	}
 
 	// Stable order so imports are deterministic regardless of download timing.
@@ -1972,9 +1983,6 @@ func collectGitHubFiles(ctx context.Context, httpClient *http.Client, entries []
 			continue
 		}
 		if entry.Type == "file" {
-			if skillpkg.IsLikelyBinaryFilePath(entry.Path) {
-				continue
-			}
 			*out = append(*out, entry)
 		} else if entry.Type == "dir" {
 			// Fetch subdirectory contents

@@ -1602,7 +1602,7 @@ func TestFetchFromSkillsSh_SkipsOversizedPNGInCrawl(t *testing.T) {
 				writeJSON(w, http.StatusOK, []githubContentEntry{
 					{Name: "SKILL.md", Path: "skills/foo/SKILL.md", Type: "file", DownloadURL: "https://raw.githubusercontent.com/acme/skills/main/skills/foo/SKILL.md"},
 					{Name: "notes.md", Path: "skills/foo/notes.md", Type: "file", DownloadURL: "https://raw.githubusercontent.com/acme/skills/main/skills/foo/notes.md"},
-					{Name: "theme-style-grid.png", Path: "skills/foo/assets/theme-style-grid.png", Type: "file", DownloadURL: "https://raw.githubusercontent.com/acme/skills/main/skills/foo/assets/theme-style-grid.png"},
+					{Name: "theme-style-grid.png", Path: "skills/foo/assets/theme-style-grid.png", Type: "file", Size: int64(maxImportFileSize + 512), DownloadURL: "https://raw.githubusercontent.com/acme/skills/main/skills/foo/assets/theme-style-grid.png"},
 				})
 			default:
 				http.NotFound(w, r)
@@ -1635,6 +1635,11 @@ func TestFetchFromSkillsSh_SkipsOversizedPNGInCrawl(t *testing.T) {
 	}
 	if !containsString(*requests, "raw.githubusercontent.com /acme/skills/main/skills/foo/notes.md") {
 		t.Fatalf("text supporting file was not fetched: %v", *requests)
+	}
+	for _, request := range *requests {
+		if strings.Contains(request, "theme-style-grid.png") {
+			t.Fatalf("oversized png was requested: %v", *requests)
+		}
 	}
 }
 
