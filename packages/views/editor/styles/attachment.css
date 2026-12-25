@@ -223,6 +223,15 @@
   background-color: var(--muted);
 }
 
+/* A chosen width sets the box's width; its height stays within the body cap. */
+.image-figure[data-boxed][data-display-sized] {
+  width: var(--image-display-width);
+}
+
+.image-figure[data-boxed][data-display-sized] .image-content {
+  max-height: 25rem;
+}
+
 /* The label sits in the box the image would have had, over the browser's own
    broken-image frame. */
 .image-figure[data-failed] .image-content {

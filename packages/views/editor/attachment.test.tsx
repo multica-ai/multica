@@ -912,6 +912,27 @@ describe("Attachment — lazy images and reserved box (MUL-8182)", () => {
     expect(figureOf().hasAttribute("data-sized")).toBe(true);
   });
 
+  it("keeps the fixed box at a chosen width through load, error and a late record (MUL-12226)", () => {
+    const att = makeRecord({ width: 900, height: 1600 });
+    const input = { kind: "url", url: att.url, filename: "", displayWidth: 400, forceKind: "image" } as const;
+    const expectBox = () => {
+      expect(figureOf().hasAttribute("data-boxed")).toBe(true);
+      expect(figureOf().hasAttribute("data-pending")).toBe(true);
+      expect(figureOf().hasAttribute("data-sized")).toBe(false);
+      expect(figureOf().style.getPropertyValue("--image-display-width")).toBe("400px");
+    };
+    const client = newClient();
+    const { rerender } = render(wrap(client, input));
+    expectBox();
+    fireEvent.load(document.querySelector("img")!);
+    expectBox();
+    resolverState.attachments = [att];
+    rerender(wrap(client, { ...input }));
+    expectBox();
+    fireEvent.error(document.querySelector("img")!);
+    expectBox();
+  });
+
   it("replaces the browser's broken image with a label in the reserved box", () => {
     renderWithQuery(<Attachment attachment={{ kind: "record", attachment: makeRecord({ width: 900, height: 1600 }) }} />);
     expect(screen.queryByText("Couldn't load image")).toBeNull();

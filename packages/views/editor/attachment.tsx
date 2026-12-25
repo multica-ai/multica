@@ -392,10 +392,12 @@ export function Attachment({
   // An image that reaches the reader without a pixel size keeps one box for as
   // long as it is mounted: loading, failing, or a record that arrives later (a
   // streamed reply gets its attachments when it settles) must not move the text
-  // around it. An editor lets the image find its own shape, to resize it.
+  // around it. A chosen display width alone does not give the height, so it
+  // only sets the width of that box. An editor lets the image find its own
+  // shape, to resize it.
   const imageKey = attachment.kind === "url" ? attachment.url : attachment.attachment.id;
   const [boxedKey, setBoxedKey] = useState<string | null>(null);
-  const lacksSize = !(state.width && state.height) && !state.displayWidth;
+  const lacksSize = !(state.width && state.height);
   if (
     kind === "image" && lacksSize && !editable && !state.uploading && !awaitingRecord &&
     boxedKey !== imageKey
