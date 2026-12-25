@@ -394,6 +394,7 @@
     "quota_attention": "Cota de ambiente baixa",
     "add_to_sidebar": "Adicionar à barra lateral",
     "remove_from_sidebar": "Remover da barra lateral",
+    "sidebar_not_loaded": "A barra lateral não tinha sido carregada, então sua alteração não foi salva. Tente novamente.",
     "open_project": "Abrir projeto",
     "create_first_agent": "Criar primeiro agente",
     "create_first_project": "Criar primeiro projeto",

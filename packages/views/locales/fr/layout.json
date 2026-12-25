@@ -394,6 +394,7 @@
     "quota_attention": "Quota d’exécution faible",
     "add_to_sidebar": "Ajouter à la barre latérale",
     "remove_from_sidebar": "Retirer de la barre latérale",
+    "sidebar_not_loaded": "La barre latérale n'était pas chargée, votre modification n'a donc pas été enregistrée. Réessayez.",
     "open_project": "Ouvrir le projet",
     "create_first_agent": "Créer le premier agent",
     "create_first_project": "Créer le premier projet",

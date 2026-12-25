@@ -382,6 +382,7 @@
     "quota_attention": "執行額度偏緊",
     "add_to_sidebar": "加入側欄",
     "remove_from_sidebar": "從側欄移出",
+    "sidebar_not_loaded": "側欄尚未載入成功，變更未儲存，請重試。",
     "open_project": "開啟專案",
     "create_first_agent": "建立第一個智能體",
     "create_first_project": "建立第一個專案",

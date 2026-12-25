@@ -166,7 +166,6 @@ import {
   resolveV1SidebarAgents,
   resolveV1SidebarProjects,
   squadEntryKey,
-  useV1SidebarActions,
   useV1SidebarPrefs,
   useV1SidebarStore,
   type V1AgentEntryKey,
@@ -176,6 +175,7 @@ import {
   type V1TopGlobalItemKey,
   type V1WorkspaceSidebarPrefs,
 } from "@multica/core/navigation";
+import { useV1SidebarEdits } from "./use-v1-sidebar-edits";
 
 const EMPTY_PROJECTS: Project[] = [];
 const EMPTY_SQUADS: Squad[] = [];
@@ -997,7 +997,7 @@ function V1WorkspaceSidebarContent({
 
   const prefs = useV1SidebarPrefs(wsId, { projects: !guest && !roleLoading });
   const layoutLoading = isLayoutLoading(roleLoading, guest, prefs.loading);
-  const v1Actions = useV1SidebarActions(wsId, { projects: !guest && !roleLoading });
+  const v1Actions = useV1SidebarEdits(wsId, { projects: !guest && !roleLoading });
   const { inboxUnread, inboxUpdates, inboxWorkingCount, inboxWorkingTooltip } = useV1InboxSidebarCounts({
     wsId,
     guest,
