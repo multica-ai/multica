@@ -95,10 +95,11 @@ func (h *Handler) dingtalkAgentVisibility(
 	userID string,
 	member db.Member,
 ) (available map[string]struct{}, visible map[string]struct{}, ok bool) {
-	agents, err := h.Queries.ListAllAgents(ctx, workspaceID)
+	rows, err := h.Queries.ListAgentAccessRows(ctx, workspaceID)
 	if err != nil {
 		return nil, nil, false
 	}
+	agents := agentAccessFromUserRows(rows)
 	available = make(map[string]struct{}, len(agents))
 	visible = make(map[string]struct{}, len(agents))
 	for _, agent := range agents {
@@ -111,13 +112,13 @@ func (h *Handler) dingtalkAgentVisibility(
 	if roleAllowed(member.Role, "owner", "admin") {
 		return available, visible, true
 	}
-	targetsByAgent, loaded := h.loadInvocationTargetsByAgent(ctx, agents)
+	targetsByAgent, loaded := h.loadVisibilityTargets(ctx, agents, userID, member.Role)
 	if !loaded {
 		return nil, nil, false
 	}
 	for _, agent := range agents {
 		agentID := uuidToString(agent.ID)
-		if memberAllowedToViewAgent(agent, targetsByAgent[agentID], userID, member.Role) {
+		if memberAllowedToViewAgentAccess(agent, targetsByAgent[agentID], userID, member.Role) {
 			visible[agentID] = struct{}{}
 		}
 	}
