@@ -1409,10 +1409,6 @@ func (h *Handler) searchIssueByIdentifier(ctx context.Context, workspaceID pgtyp
 }
 
 func (h *Handler) SearchIssues(w http.ResponseWriter, r *http.Request) {
-	r = h.withListBlockerViewer(r)
-	ctx := r.Context()
-	workspaceID := h.resolveWorkspaceID(r)
-
 	q := r.URL.Query().Get("q")
 	if q == "" {
 		writeError(w, http.StatusBadRequest, "q parameter is required")
@@ -1437,6 +1433,46 @@ func (h *Handler) SearchIssues(w http.ResponseWriter, r *http.Request) {
 
 	includeClosed := r.URL.Query().Get("include_closed") == "true"
 
+	// Only a caller that can say "comments were not fully searched" asks for
+	// partial results; the rest keep the 503. A later page would mix two result
+	// sets and repeat or skip rows, and a digits-only query has no comment scan
+	// to drop.
+	allowPartial := r.URL.Query().Get("allow_partial") == "true" && offset == 0 && !isDigitsOnly(q)
+	if allowPartial {
+		// The deadline covers the whole request, including the lookups before and
+		// after the search. Set it before withListBlockerViewer, which keeps this
+		// request for the project access lookup behind blocked_by.
+		deadlineCtx, cancel := context.WithTimeout(r.Context(), issueSearchPartialDeadline)
+		defer cancel()
+		r = r.WithContext(deadlineCtx)
+	}
+	r = h.withListBlockerViewer(r)
+	ctx := r.Context()
+	workspaceID := h.resolveWorkspaceID(r)
+
+	commentsIncomplete := false
+	deadlinePassed := func() bool {
+		return allowPartial && errors.Is(ctx.Err(), context.DeadlineExceeded)
+	}
+	writeTimeout := func() {
+		switch {
+		case commentsIncomplete:
+			slog.Warn("search issues timed out without comments",
+				"workspace_id", workspaceID,
+				"deadline", issueSearchPartialDeadline)
+		case allowPartial:
+			slog.Warn("search issues timed out",
+				"workspace_id", workspaceID,
+				"deadline", issueSearchPartialDeadline)
+		default:
+			slog.Warn("search issues timed out",
+				"workspace_id", workspaceID,
+				"query", q,
+				"timeout", searchStatementTimeout)
+		}
+		writeError(w, http.StatusServiceUnavailable, "search timed out; please refine your query or try again")
+	}
+
 	wsUUID, ok := parseUUIDOrBadRequest(w, workspaceID, "workspace_id")
 	if !ok {
 		return
@@ -1460,6 +1496,10 @@ func (h *Handler) SearchIssues(w http.ResponseWriter, r *http.Request) {
 			if writeQueryCancellation(w, r, err) {
 				return
 			}
+			if deadlinePassed() {
+				writeTimeout()
+				return
+			}
 			slog.Warn("expand terminal status categories failed", append(logger.RequestAttrs(r), "error", err)...)
 			writeError(w, http.StatusInternalServerError, "failed to resolve status categories")
 			return
@@ -1467,12 +1507,17 @@ func (h *Handler) SearchIssues(w http.ResponseWriter, r *http.Request) {
 		terminalStatusKeys = resolvedKeys
 	}
 
-	hidden, ok := h.requestHiddenProjects(w, r, uuidToString(wsUUID))
-	if !ok {
+	hidden, err := h.hiddenProjects(r, uuidToString(wsUUID))
+	if err != nil {
+		if deadlinePassed() {
+			writeTimeout()
+			return
+		}
+		writeProjectAccessError(w, r, uuidToString(wsUUID), err)
 		return
 	}
 	prefix := h.getIssuePrefix(ctx, wsUUID)
-	runTextSearch := func(ctx context.Context, timeout time.Duration, sqlQuery string, args []any) ([]searchResult, error) {
+	runTextSearch := func(timeout time.Duration, sqlQuery string, args []any) ([]searchResult, error) {
 		// Fill placeholder args: $4 = workspace_id, last two = limit, offset
 		args[3] = wsUUID
 		args[len(args)-2] = limit
@@ -1485,34 +1530,16 @@ func (h *Handler) SearchIssues(w http.ResponseWriter, r *http.Request) {
 				return readIssueSearchResults(ctx, starter, timeout, sqlQuery, args)
 			})
 	}
-	// Only a caller that can say "comments were not fully searched" asks for
-	// partial results; the rest keep the 503. A later page would mix two result
-	// sets and repeat or skip rows, and a digits-only query has no comment scan
-	// to drop.
-	allowPartial := r.URL.Query().Get("allow_partial") == "true" && offset == 0 && !isDigitsOnly(q)
-	// A partial search can also run out of time on its shared deadline, for
-	// example while waiting for a connection.
-	timedOut := func(err error) bool {
-		return isSearchStatementTimeout(err) || (allowPartial && errors.Is(err, context.DeadlineExceeded))
-	}
-	commentsIncomplete := false
 	var results []searchResult
-	var err error
 	if number, ok := parseWorkspaceIdentifier(q, prefix); ok {
 		results, err = h.searchIssueByIdentifier(ctx, wsUUID, number, offset, includeClosed, terminalStatusKeys, projectFilter, hidden)
 	} else {
-		searchCtx := ctx
-		if allowPartial {
-			var cancel context.CancelFunc
-			searchCtx, cancel = context.WithTimeout(ctx, issueSearchPartialDeadline)
-			defer cancel()
-		}
 		sqlQuery, args := buildSearchQuery(q, terms, queryNum, hasNum, includeClosed, terminalStatusKeys, projectFilter, hidden.Param()...)
-		results, err = runTextSearch(searchCtx, effectiveSearchStatementTimeout(), sqlQuery, args)
-		if allowPartial && timedOut(err) && ctx.Err() == nil {
+		results, err = runTextSearch(effectiveSearchStatementTimeout(), sqlQuery, args)
+		if allowPartial && isSearchStatementTimeout(err) && ctx.Err() == nil {
 			commentsIncomplete = true
 			sqlQuery, args = buildSearchQueryWithoutComments(q, terms, queryNum, hasNum, includeClosed, terminalStatusKeys, projectFilter, hidden.Param()...)
-			results, err = runTextSearch(searchCtx, issueSearchPartialTimeout, sqlQuery, args)
+			results, err = runTextSearch(issueSearchPartialTimeout, sqlQuery, args)
 		}
 	}
 	if err != nil {
@@ -1524,19 +1551,8 @@ func (h *Handler) SearchIssues(w http.ResponseWriter, r *http.Request) {
 		// specific query") from a generic 500. This is the fail-fast
 		// path when GIN search indexes are absent or the database is
 		// overloaded; see runSearchQuery header for context.
-		if timedOut(err) {
-			if commentsIncomplete {
-				slog.Warn("search issues timed out without comments",
-					"workspace_id", workspaceID,
-					"full_timeout", searchStatementTimeout,
-					"partial_timeout", issueSearchPartialTimeout)
-			} else {
-				slog.Warn("search issues timed out",
-					"workspace_id", workspaceID,
-					"query", q,
-					"timeout", searchStatementTimeout)
-			}
-			writeError(w, http.StatusServiceUnavailable, "search timed out; please refine your query or try again")
+		if isSearchStatementTimeout(err) || deadlinePassed() {
+			writeTimeout()
 			return
 		}
 		slog.Warn("search issues failed", "error", err, "workspace_id", workspaceID, "query", q)
@@ -1545,12 +1561,6 @@ func (h *Handler) SearchIssues(w http.ResponseWriter, r *http.Request) {
 	}
 	if writeQueryCancellation(w, r, ctx.Err()) {
 		return
-	}
-	if commentsIncomplete {
-		slog.Warn("search issues returned partial results",
-			"workspace_id", workspaceID,
-			"full_timeout", searchStatementTimeout,
-			"results", len(results))
 	}
 
 	var originals []pgtype.UUID
@@ -1589,8 +1599,18 @@ func (h *Handler) SearchIssues(w http.ResponseWriter, r *http.Request) {
 	if writeQueryCancellation(w, r, ctx.Err()) {
 		return
 	}
+	// The lookups that fill in each issue leave out what they cannot read, so a
+	// response past the deadline would be missing fields without saying so.
+	if deadlinePassed() {
+		writeTimeout()
+		return
+	}
 	payload := map[string]any{"issues": resp}
 	if commentsIncomplete {
+		slog.Warn("search issues returned partial results",
+			"workspace_id", workspaceID,
+			"full_timeout", searchStatementTimeout,
+			"results", len(results))
 		payload["comments_incomplete"] = true
 	}
 	writeJSON(w, http.StatusOK, payload)

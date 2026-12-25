@@ -42,9 +42,10 @@ const (
 	// out gets its own 3 s. Taking it out of the 8 s instead would turn searches
 	// that finish late, but complete, into partial ones.
 	//
-	// Both run under one deadline, so waiting for a connection or retrying on
-	// primary shortens them instead of extending the request past 11 s. That
-	// stays well below the 30 s request timeout of the CLI and mobile clients.
+	// SearchIssues runs the whole request under one deadline, so waiting for a
+	// connection, retrying on primary, and the lookups around the search shorten
+	// it instead of extending the request past 11 s. That stays well below the
+	// 30 s request timeout of the CLI and mobile clients.
 	issueSearchPartialTimeout  = 3 * time.Second
 	issueSearchPartialDeadline = searchStatementTimeout + issueSearchPartialTimeout
 
