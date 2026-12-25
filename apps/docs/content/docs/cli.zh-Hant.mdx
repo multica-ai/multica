@@ -149,6 +149,15 @@ multica issue rerun-task <run-id> --issue MUL-123
 multica issue rerun-task <run-id> --issue MUL-123 --fresh
 ```
 
+已完成的任務執行會將最終結果交付到任務中。超過 1,800 個字元的結果會儲存為經過驗證的 Markdown 附件，並附上簡短留言。留言、附件記錄與執行完成狀態在同一交易中提交；交付失敗時只重試交付，不會重新執行代理。簡短結果已有明確報告時無需重複留言，較長結果仍會另外儲存為檔案。
+
+如果保留的結果未顯示在任務中，或被「輸出過大」提示取代，可以復原結果。復原不會重新執行代理，也不會觸發舊回答中的提及。重複執行不會產生重複交付；`--dry-run` 只檢查，不寫入。
+
+```bash
+multica issue recover-output MUL-123 <run-id> --dry-run
+multica issue recover-output MUL-123 <run-id>
+```
+
 把評論插話到仍在進行中的執行，而不是排隊一個後續執行（僅限支援插話的執行；你的評論能啟動哪個 AI 代理，就能向它插話）：
 
 ```bash
@@ -566,6 +575,7 @@ CLI 配置檔案包含可代表你訪問 Multica 的令牌。不要提交到倉�
 | | `property list/set/unset <issue-id>` | 設定自定義屬性值 | `set`：`--name`、`--value`（`actor` / `multi_actor` 接受成員的名稱、信箱或 id） |
 | | `runs <issue-id>` | 檢視執行歷史 | `--full-id` |
 | | `run-messages <task-id>` | 檢視單次執行的訊息 | `--since`、`--issue` |
+| | `recover-output <issue-id> <run-id>` | 復原已完成執行的保留結果 | `--dry-run`, `--output` |
 | | `usage <issue-id>` | 檢視聚合 token 用量 | |
 | | `rerun-task <run-id>` | 沿用原 AI 代理和觸發上下文，重跑指定執行 | `--issue`, `--fresh` |
 | | `cancel-task <task-id>` | 取消進行中或排隊中的執行 | `--issue` |

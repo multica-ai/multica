@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
 // openclawNoParseableOutput is the canonical error string surfaced when the
@@ -596,6 +598,9 @@ func (b *openclawBackend) processOutput(r io.Reader, ch chan<- Message) openclaw
 		if result, ok := tryParseOpenclawResult(line); ok {
 			gotEvents = true
 			res := b.buildOpenclawEventResult(result, ch, &output)
+			if res.status != "completed" {
+				finalStatus, finalError = res.status, res.errMsg
+			}
 			if res.sessionID != "" {
 				sessionID = res.sessionID
 			}
@@ -701,23 +706,27 @@ func tryParseOpenclawResult(raw string) (openclawResult, bool) {
 	if len(raw) == 0 || raw[0] != '{' {
 		return openclawResult{}, false
 	}
-	var result openclawResult
-	if err := json.Unmarshal([]byte(raw), &result); err != nil {
-		return openclawResult{}, false
-	}
-	if result.Payloads == nil && result.Meta.DurationMs == 0 {
-		return openclawResult{}, false
-	}
-	return result, true
+	return protocol.ParseOpenclawResult([]byte(raw))
 }
 
 // buildOpenclawEventResult extracts text and metadata from a final result blob.
 // Text payloads are appended to the shared output builder and emitted to ch.
 func (b *openclawBackend) buildOpenclawEventResult(result openclawResult, ch chan<- Message, output *strings.Builder) openclawEventResult {
+	if result.Failure != "" {
+		return openclawEventResult{status: "failed", errMsg: result.Failure}
+	}
+	if result.Meta.Aborted {
+		return openclawEventResult{status: "aborted", errMsg: "OpenClaw aborted the run"}
+	}
+	text, err := result.Text()
+	if err != nil {
+		return openclawEventResult{status: "failed", errMsg: err.Error()}
+	}
+	output.WriteString(text)
 	for _, p := range result.Payloads {
-		if p.Text != "" {
-			output.WriteString(p.Text)
-			trySend(ch, Message{Type: MessageText, Content: p.Text})
+		part, _ := (openclawResult{Payloads: []openclawPayload{p}}).Text()
+		if part != "" {
+			trySend(ch, Message{Type: MessageText, Content: part})
 		}
 	}
 
@@ -862,16 +871,6 @@ type openclawErrorData struct {
 
 // openclawResult represents the final JSON output from `openclaw agent --json`
 // (the legacy single-blob format with payloads + meta).
-type openclawResult struct {
-	Payloads []openclawPayload `json:"payloads"`
-	Meta     openclawMeta      `json:"meta"`
-}
-
-type openclawPayload struct {
-	Text string `json:"text"`
-}
-
-type openclawMeta struct {
-	DurationMs int64          `json:"durationMs"`
-	AgentMeta  map[string]any `json:"agentMeta"`
-}
+type openclawResult = protocol.OpenclawResult
+type openclawPayload = protocol.OpenclawPayload
+type openclawMeta = protocol.OpenclawMeta

@@ -2,18 +2,16 @@ package service
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
-	"github.com/multica-ai/multica/server/pkg/protocol"
-	"github.com/multica-ai/multica/server/pkg/redact"
 )
 
 // Every completed issue run must leave at least one agent comment, so the user
@@ -66,31 +64,30 @@ func owedFinalReply(ctx context.Context, q *db.Queries, task db.AgentTaskQueue) 
 			return "", nil
 		}
 	}
-	return finalReplyFromOutput(task), nil
+	return finalReplyFromOutput(task)
 }
 
 // finalReplyFromOutput turns a run's final output into a comment body. "" means
-// there is nothing worth posting.
-func finalReplyFromOutput(task db.AgentTaskQueue) string {
-	var payload protocol.TaskCompletedPayload
-	if err := json.Unmarshal(task.Result, &payload); err != nil || payload.Output == "" {
-		return ""
+// there is nothing worth posting. Gateway envelopes are unwrapped here so
+// transport metadata is never treated as the answer; an unsuccessful envelope
+// is an error, so a failed run cannot masquerade as a successful completion.
+func finalReplyFromOutput(task db.AgentTaskQueue) (string, error) {
+	body, err := taskOutputBody(task.Result)
+	if err != nil {
+		return "", err
 	}
-	// An agent that emitted its whole answer as one escaped blob gets its
-	// literal `\n` decoded; formatted output is stored verbatim. See
-	// util.DecodeEscapedAgentOutput for the exact contract.
-	body := util.DecodeEscapedAgentOutput(payload.Output)
+	if strings.TrimSpace(body) == "" {
+		return "", nil
+	}
 	if task.TriggerCommentID.Valid && isTrivialDoneOutput(body) {
 		slog.Warn("suppressing trivial comment-trigger fallback output",
 			"task_id", util.UUIDToString(task.ID),
 			"issue_id", util.UUIDToString(task.IssueID),
 			"agent_id", util.UUIDToString(task.AgentID),
 		)
-		return ""
+		return "", nil
 	}
-	// Redact first, then bound: a runaway raw-stream Output (GH #5455) must
-	// never reach the issue thread, even as a clipped excerpt.
-	return truncateFallbackCommentBody(redact.Prose(body), maxSynthesizedFallbackCommentRunes)
+	return body, nil
 }
 
 // FinalReplyID is the comment id of a run's final reply. Being derived from the
@@ -116,43 +113,10 @@ func reserveFinalReply(ctx context.Context, q *db.Queries, task db.AgentTaskQueu
 
 // postFinalReply posts a run's reserved final reply. TriggerCommentID threads it
 // under the comment that started the run; for an assignment it is NULL and the
-// reply is top-level.
+// reply is top-level. A long reply is delivered as a concise comment plus a
+// readback-verified attachment.
 func (s *TaskService) postFinalReply(ctx context.Context, task db.AgentTaskQueue, content string) {
-	created := s.saveAgentComment(ctx, db.CreateCommentParams{
-		ID:           FinalReplyID(task.ID),
-		IssueID:      task.IssueID,
-		AuthorID:     task.AgentID,
-		Content:      content,
-		Type:         "comment",
-		ParentID:     task.TriggerCommentID,
-		SourceTaskID: task.ID,
-	}, func(ctx context.Context, issue db.Issue, params db.CreateCommentParams) (created db.CreateCommentRow, err error) {
-		if err := s.runInTx(ctx, func(q *db.Queries) error {
-			if created, err = q.CreateComment(ctx, params); err != nil {
-				return err
-			}
-			request, err := q.MarkOwedReplyPosted(ctx, db.MarkOwedReplyPostedParams{IssueID: params.IssueID, CommentID: params.ID})
-			if err != nil {
-				return err
-			}
-			// The drafts before it go now, or they would come back if somebody
-			// deletes the reply before it is handled.
-			_, err = q.SupersedePendingReports(ctx, db.SupersedePendingReportsParams{
-				IssueID: params.IssueID, RequestTaskID: request, RunIds: []pgtype.UUID{task.ID},
-			})
-			return err
-		}); err != nil {
-			return created, err
-		}
-		s.StartFinalReplyMentions(ctx, issue, created.Comment())
-		return created, nil
-	})
-	if !created {
-		slog.Warn("final reply was not posted; the issue notify sweep tries again if it is still owed",
-			"task_id", util.UUIDToString(task.ID),
-			"issue_id", util.UUIDToString(task.IssueID),
-		)
-	}
+	s.postFinalReplyDelivery(ctx, task, content)
 }
 
 // StartFinalReplyMentions starts the agents a final reply mentions, before
@@ -183,7 +147,15 @@ func (s *TaskService) RetryFinalReply(ctx context.Context, owed db.IssuePendingR
 	}
 	content := ""
 	if err == nil {
-		content = finalReplyFromOutput(task)
+		content, err = finalReplyFromOutput(task)
+		if err != nil {
+			slog.Warn("final reply cannot be rebuilt from the run result",
+				"task_id", util.UUIDToString(task.ID),
+				"issue_id", util.UUIDToString(task.IssueID),
+				"error", err,
+			)
+			content = ""
+		}
 	}
 	if content == "" {
 		_, err := s.Queries.DropUnpostedReply(ctx, db.DropUnpostedReplyParams{IssueID: owed.IssueID, CommentID: owed.CommentID})

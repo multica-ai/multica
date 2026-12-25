@@ -149,6 +149,15 @@ multica issue rerun-task <run-id> --issue MUL-123
 multica issue rerun-task <run-id> --issue MUL-123 --fresh
 ```
 
+Completed issue runs deliver their final result to the issue. Results longer than 1,800 characters are saved as a verified Markdown attachment with a concise comment. The comment, attachment record and completion commit together; failed delivery is retried without rerunning the agent. An explicit report already delivers a short result, while a long result still gets its own file.
+
+Recover a retained result that is missing from the issue or was replaced by an oversized-output notice. Recovery does not rerun the agent or dispatch mentions in the old answer. Repeating the command does not duplicate an existing delivery; `--dry-run` inspects it without writing.
+
+```bash
+multica issue recover-output MUL-123 <run-id> --dry-run
+multica issue recover-output MUL-123 <run-id>
+```
+
 Add a comment to a run that is still working, instead of queueing a follow-up run (only runs that accept additional messages; you can steer an agent exactly when your comment could start it):
 
 ```bash
@@ -598,6 +607,7 @@ Migration from CSV parsing: replace `--attachment a,b` with `--attachment a --at
 | | `property list/set/unset <issue-id>` | Set custom property values | `set`: `--name`, `--value` (`actor` / `multi_actor` accept a member name, email, or id) |
 | | `runs <issue-id>` | View run history | `--full-id` |
 | | `run-messages <task-id>` | View the messages of a single run | `--since`, `--issue` |
+| | `recover-output <issue-id> <run-id>` | Recover a completed run’s retained result | `--dry-run`, `--output` |
 | | `usage <issue-id>` | View aggregated token usage | |
 | | `rerun-task <run-id>` | Repeat a specific run with its original agent and trigger context | `--issue`, `--fresh` |
 | | `cancel-task <task-id>` | Cancel a running or queued run | `--issue` |

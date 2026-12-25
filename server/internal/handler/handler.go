@@ -577,6 +577,7 @@ func New(queries *db.Queries, txStarter txStarter, hub *realtime.Hub, bus *event
 	}
 	taskSvc.Analytics = analyticsClient
 	taskSvc.SourceContextStorage = store
+	taskSvc.OutputStorage = store
 	// Chat follow-up suggestions and Project chat rolling summaries run through
 	// the same internal LLM layer that backs auto-titling. A deployment with no
 	// MULTICA_LLM_* configuration gets a disabled client, which turns LLM

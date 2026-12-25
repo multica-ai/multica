@@ -149,6 +149,15 @@ multica issue rerun-task <run-id> --issue MUL-123
 multica issue rerun-task <run-id> --issue MUL-123 --fresh
 ```
 
+Execuções concluídas entregam o resultado final na issue. Resultados com mais de 1.800 caracteres são salvos como um anexo Markdown verificado, acompanhado de um comentário conciso. O comentário, o registro do anexo e a conclusão são confirmados juntos; falhas de entrega são repetidas sem executar o agente novamente. Um relatório explícito já entrega um resultado curto, enquanto um resultado longo ainda recebe seu próprio arquivo.
+
+Recupere um resultado preservado que não aparece na issue ou foi substituído por um aviso de saída muito grande. A recuperação não executa o agente novamente nem aciona menções da resposta antiga. Repetir o comando não duplica a entrega; `--dry-run` permite verificar sem gravar.
+
+```bash
+multica issue recover-output MUL-123 <run-id> --dry-run
+multica issue recover-output MUL-123 <run-id>
+```
+
 Adicione um comentário a uma execução ainda em andamento em vez de enfileirar uma nova execução de acompanhamento (apenas em execuções que aceitam mensagens adicionais; você pode direcionar um agente exatamente quando seu comentário poderia iniciá-lo):
 
 ```bash
@@ -583,6 +592,7 @@ Migração da análise em CSV: substitua `--attachment a,b` por `--attachment a 
 | | `property list/set/unset <issue-id>` | Definir valores de propriedades personalizadas | `set`: `--name`, `--value` (`actor` / `multi_actor` aceitam nome, e-mail ou ID de membro) |
 | | `runs <issue-id>` | Ver histórico de execuções | `--full-id` |
 | | `run-messages <task-id>` | Ver as mensagens de uma única execução | `--since`, `--issue` |
+| | `recover-output <issue-id> <run-id>` | Recuperar o resultado preservado de uma execução concluída | `--dry-run`, `--output` |
 | | `usage <issue-id>` | Ver uso agregado de tokens | |
 | | `rerun-task <run-id>` | Repetir uma execução específica com seu agente e contexto de disparo originais | `--issue`, `--fresh` |
 | | `cancel-task <task-id>` | Cancelar uma execução em andamento ou na fila | `--issue` |

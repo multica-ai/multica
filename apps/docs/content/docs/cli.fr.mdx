@@ -149,6 +149,15 @@ multica issue rerun-task <run-id> --issue MUL-123
 multica issue rerun-task <run-id> --issue MUL-123 --fresh
 ```
 
+Les exécutions terminées livrent leur résultat final dans la tâche. Au-delà de 1 800 caractères, le résultat est enregistré dans une pièce jointe Markdown vérifiée, accompagnée d’un commentaire concis. Le commentaire, la pièce jointe et la fin de l’exécution sont validés ensemble. Un échec de livraison est retenté sans relancer l’agent. Un compte rendu explicite suffit pour un résultat court ; un résultat long conserve son propre fichier.
+
+Récupérez un résultat conservé qui manque dans la tâche ou a été remplacé par un avis de sortie trop volumineuse. La récupération ne relance pas l’agent et ne déclenche pas les mentions de l’ancienne réponse. Une nouvelle tentative ne crée pas de doublon ; `--dry-run` permet de vérifier sans écrire.
+
+```bash
+multica issue recover-output MUL-123 <run-id> --dry-run
+multica issue recover-output MUL-123 <run-id>
+```
+
 Ajouter un commentaire à une exécution encore en cours, au lieu de mettre une exécution de suivi en file d'attente (uniquement les exécutions qui acceptent des messages supplémentaires, et seulement pour un agent que votre commentaire pourrait démarrer) :
 
 ```bash
@@ -583,6 +592,7 @@ Migration depuis l'ancien découpage CSV : remplacez `--attachment a,b` par `--a
 | | `property list/set/unset <issue-id>` | Définir les valeurs des propriétés personnalisées | `set` : `--name`, `--value` (`actor` / `multi_actor` acceptent un nom de membre, un e-mail ou un ID) |
 | | `runs <issue-id>` | Afficher l'historique des exécutions | `--full-id` |
 | | `run-messages <task-id>` | Afficher les messages d'une exécution | `--since`, `--issue` |
+| | `recover-output <issue-id> <run-id>` | Récupérer le résultat conservé d’une exécution terminée | `--dry-run`, `--output` |
 | | `usage <issue-id>` | Afficher la consommation de tokens agrégée | |
 | | `rerun-task <run-id>` | Relancer une exécution précise avec son agent et son contexte de déclenchement d’origine | `--issue`, `--fresh` |
 | | `cancel-task <task-id>` | Annuler une exécution en cours ou en file d'attente | `--issue` |
