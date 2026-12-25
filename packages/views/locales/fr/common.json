@@ -143,6 +143,18 @@
     "back_to_multica": "Retour à Multica"
   },
   "navigation": {
-    "open_in_new_tab": "Ouvrir dans un nouvel onglet"
+    "open_in_new_tab": "Ouvrir dans un nouvel onglet",
+    "open_in_desktop": "Ouvrir dans l’application de bureau"
+  },
+  "date_input": {
+    "placeholder": "Essayez fri, in 2 weeks, dec 25...",
+    "invalid": "Indiquez une date comme fri, in 2 weeks ou dec 25."
+  },
+  "desktop_handoff": {
+    "opening_title": "Ouverture dans l’application de bureau",
+    "opening_body": "Rien ne se passe ? Réessayez ou continuez sur le web.",
+    "disable_auto_open": "Ne plus ouvrir automatiquement",
+    "try_again": "Réessayer",
+    "close": "Fermer"
   }
 }

@@ -31,11 +31,9 @@ func platformAutostartRefreshAllowed(profile string) bool {
 }
 
 // platformDaemonUnderOwnSupervisor reports whether THIS process was started
-// by the user unit Multica itself generates. Used by the foreground daemon's
-// binary-update handoff: under our unit it exits with
-// daemonHandoffExitStatus instead of spawning a successor, because
-// systemd's cgroup cleanup would kill a successor spawned before a clean
-// exit 0 (see runDaemonForeground).
+// by the user unit Multica itself generates. A daemon from an older CLI lets
+// that unit start its successor (see daemonHandoffExitStatus), which then has
+// no MULTICA_DAEMON_HANDOFF and learns here that it may consume the receipt.
 func platformDaemonUnderOwnSupervisor(profile string) bool {
 	if os.Getenv("INVOCATION_ID") == "" {
 		return false
@@ -50,7 +48,7 @@ func platformPreventSupervisorRestart(string) {}
 // runningUnderOwnSystemdUnit matches the unit name against this process's
 // cgroup path — systemd puts the unit name there for user services, so a
 // daemon started by the user's own differently-named unit (INVOCATION_ID set,
-// unit not ours) reads false and keeps the portable spawn handoff.
+// unit not ours) reads false.
 func runningUnderOwnSystemdUnit(profile string) bool {
 	data, err := os.ReadFile(procSelfCgroupPath)
 	if err != nil {
@@ -280,11 +278,11 @@ func platformRemoveAutostart(profile string) (autostartState, bool, error) {
 			// Remove the enablement but KEEP the managed unit file. The
 			// running daemon is still supervised by this unit, and its
 			// restart configuration (Restart=, RestartForceExitStatus=) is
-			// what lets the exit-42 binary-update handoff come back in this
-			// session: deleting the file (as disable used to) leaves the
-			// live service at LoadState=not-found / Restart=no, so the next
-			// handoff exits into failure and stays down until someone
-			// starts it manually. Unlinked, the unit never starts at the
+			// what brings it back after a crash, or after the exit-42 handoff
+			// of an older daemon, in this session: deleting the file (as
+			// disable used to) leaves the live service at
+			// LoadState=not-found / Restart=no, so it stays down until
+			// someone starts it manually. Unlinked, the unit never starts at the
 			// next login — boot autostart is off — while the current
 			// session keeps its restart policy.
 			if systemdUnitLinkedAnywhere(path) {

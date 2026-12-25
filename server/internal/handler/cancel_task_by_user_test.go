@@ -112,7 +112,7 @@ func createWorkspaceMemberUser(t *testing.T, name, email string) string {
 	dbfx.QueryRow(t,
 		`INSERT INTO "user" (name, email) VALUES ($1, $2) RETURNING id`, name, email,
 	).Scan(&userID)
-	t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM "user" WHERE id = $1`, userID) })
+	t.Cleanup(func() { testPool.Exec(context.Background(), testutil.DeleteUserByID, userID) })
 
 	dbfx.Exec(t,
 		`INSERT INTO member (workspace_id, user_id, role) VALUES ($1, $2, 'member')`, testWorkspaceID, userID,
@@ -332,7 +332,7 @@ func createStartedEmptyChatTask(t *testing.T, sessionID, agentID, content string
 		VALUES ($1, (SELECT runtime_id FROM agent WHERE id = $1), 'running', 0, NULL, $2, now())
 		RETURNING id
 	`, agentID, sessionID).Scan(&taskID)
-	t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE id = $1`, taskID) })
+	t.Cleanup(func() { testPool.Exec(context.Background(), testutil.DeleteTaskByID, taskID) })
 
 	dbfx.QueryRow(t, `
 		INSERT INTO chat_message (chat_session_id, role, content, task_id)
@@ -503,7 +503,7 @@ func TestCancelTaskByUser_QuickCreate_Succeeds(t *testing.T) {
 		        '{"type":"quick_create","workspace_id":"ws","prompt":"do a thing"}'::jsonb)
 		RETURNING id
 	`, agentID).Scan(&taskID)
-	t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE id = $1`, taskID) })
+	t.Cleanup(func() { testPool.Exec(context.Background(), testutil.DeleteTaskByID, taskID) })
 
 	w := httptest.NewRecorder()
 	testHandler.CancelTaskByUser(w, cancelTaskByUserRequest(t, testUserID, taskID))
@@ -533,7 +533,7 @@ func TestCancelTaskByUser_RetryClone_Autopilot_Succeeds(t *testing.T) {
 		FROM agent_task_queue WHERE id = $1
 		RETURNING id
 	`, parentID).Scan(&cloneID)
-	t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE id = $1`, cloneID) })
+	t.Cleanup(func() { testPool.Exec(context.Background(), testutil.DeleteTaskByID, cloneID) })
 
 	w := httptest.NewRecorder()
 	testHandler.CancelTaskByUser(w, cancelTaskByUserRequest(t, testUserID, cloneID))
@@ -560,14 +560,14 @@ func TestCancelTaskByUser_IssueTask_Succeeds(t *testing.T) {
 		VALUES ($1, 'cancel-byid-issue', 'todo', 'medium', $2, 'member', 92001, 0)
 		RETURNING id
 	`, testWorkspaceID, testUserID).Scan(&issueID)
-	t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1`, issueID) })
+	t.Cleanup(func() { testPool.Exec(context.Background(), testutil.DeleteIssueByID, issueID) })
 
 	dbfx.QueryRow(t, `
 		INSERT INTO agent_task_queue (agent_id, runtime_id, status, priority, issue_id)
 		VALUES ($1, (SELECT runtime_id FROM agent WHERE id = $1), 'queued', 0, $2)
 		RETURNING id
 	`, agentID, issueID).Scan(&taskID)
-	t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE id = $1`, taskID) })
+	t.Cleanup(func() { testPool.Exec(context.Background(), testutil.DeleteTaskByID, taskID) })
 
 	w := httptest.NewRecorder()
 	testHandler.CancelTaskByUser(w, cancelTaskByUserRequest(t, testUserID, taskID))
@@ -653,7 +653,7 @@ func TestCancelTaskByUser_ChatTask_NonCreator_Returns403(t *testing.T) {
 		VALUES ($1, (SELECT runtime_id FROM agent WHERE id = $1), 'running', 0, NULL, $2)
 		RETURNING id
 	`, agentID, sessionID).Scan(&taskID)
-	t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE id = $1`, taskID) })
+	t.Cleanup(func() { testPool.Exec(context.Background(), testutil.DeleteTaskByID, taskID) })
 
 	w := httptest.NewRecorder()
 	testHandler.CancelTaskByUser(w, cancelTaskByUserRequest(t, otherUserID, taskID))
@@ -679,7 +679,7 @@ func TestCancelTaskByUser_ChatTaskWithTranscript_PersistsAssistantSnapshot(t *te
 		VALUES ($1, (SELECT runtime_id FROM agent WHERE id = $1), 'running', 0, NULL, $2, now() - interval '5 seconds')
 		RETURNING id
 	`, agentID, sessionID).Scan(&taskID)
-	t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE id = $1`, taskID) })
+	t.Cleanup(func() { testPool.Exec(context.Background(), testutil.DeleteTaskByID, taskID) })
 
 	dbfx.Exec(t, `
 		INSERT INTO chat_message (chat_session_id, role, content, task_id)
@@ -731,7 +731,7 @@ func TestCancelTaskByUser_ChatTaskWithoutTranscript_RestoresUserDraft(t *testing
 		VALUES ($1, (SELECT runtime_id FROM agent WHERE id = $1), 'running', 0, NULL, $2)
 		RETURNING id
 	`, agentID, sessionID).Scan(&taskID)
-	t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE id = $1`, taskID) })
+	t.Cleanup(func() { testPool.Exec(context.Background(), testutil.DeleteTaskByID, taskID) })
 
 	var userMessageID string
 	const userContent = "keep this prompt"
@@ -792,7 +792,7 @@ func TestCancelTaskByUser_ChatRetryRestoresRootInput(t *testing.T) {
 		RETURNING id
 	`, agentID, sessionID).Scan(&rootTaskID)
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE id = $1`, rootTaskID)
+		testPool.Exec(context.Background(), testutil.DeleteTaskByID, rootTaskID)
 	})
 	if _, err := testPool.Exec(
 		context.Background(),
@@ -823,7 +823,7 @@ func TestCancelTaskByUser_ChatRetryRestoresRootInput(t *testing.T) {
 		RETURNING id
 	`, agentID, sessionID, rootTaskID).Scan(&retryTaskID)
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE id = $1`, retryTaskID)
+		testPool.Exec(context.Background(), testutil.DeleteTaskByID, retryTaskID)
 	})
 
 	transcript, err := testHandler.Queries.ListChatMessages(
@@ -881,7 +881,7 @@ func TestCancelTaskByUser_ChatTaskWithBoundAttachment_SurvivesCancelAndRebinds(t
 		VALUES ($1, (SELECT runtime_id FROM agent WHERE id = $1), 'running', 0, NULL, $2)
 		RETURNING id
 	`, agentID, sessionID).Scan(&taskID)
-	t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE id = $1`, taskID) })
+	t.Cleanup(func() { testPool.Exec(context.Background(), testutil.DeleteTaskByID, taskID) })
 
 	var userMessageID string
 	const userContent = "look at this attachment"
@@ -974,7 +974,7 @@ func TestCancelTaskByUser_ChatTaskWithBoundAttachment_SurvivesCancelAndRebinds(t
 		t.Fatalf("decode resend response: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE id = $1`, sendResp.TaskID)
+		testPool.Exec(context.Background(), testutil.DeleteTaskByID, sendResp.TaskID)
 	})
 
 	rebound := false

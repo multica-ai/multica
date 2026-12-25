@@ -14,60 +14,57 @@ func TestFormatHTMLBlockQuotes(t *testing.T) {
 		{
 			name: "consecutive lines share one quote",
 			in:   "Ada wrote:\n> ship it **today**\n>\n> - not `main`\nDone.",
-			want: "Ada wrote:\n<blockquote>ship it <b>today</b>\n\n• not <code>main</code></blockquote>\nDone.",
+			want: "<p>Ada wrote:</p><blockquote><p>ship it <b>today</b></p><p>• not <code>main</code></p></blockquote><p>Done.</p>",
 		},
 		{
 			name: "a line between two quotes keeps them apart",
 			in:   "> one\n\n> two",
-			want: "<blockquote>one</blockquote>\n\n<blockquote>two</blockquote>",
+			want: "<blockquote><p>one</p></blockquote><blockquote><p>two</p></blockquote>",
 		},
 		{
 			name: "code block inside a quote",
 			in:   "> ```go\n> x < 1\n> ```\n> after",
-			want: "<blockquote><pre><code class=\"language-go\">x &lt; 1</code></pre>\nafter</blockquote>",
+			want: "<blockquote><pre><code class=\"language-go\">x &lt; 1</code></pre><p>after</p></blockquote>",
 		},
 		{
 			name: "unclosed code block ends with its quote",
 			in:   "> ```\n> a\nb",
-			want: "<blockquote><pre>a</pre></blockquote>\nb",
+			want: "<blockquote><pre>a</pre></blockquote><p>b</p>",
 		},
 		{
-			// Telegram does not allow a quote inside a quote.
 			name: "nested quote keeps its inner marker",
 			in:   "> outer\n> > inner",
-			want: "<blockquote>outer\n&gt; inner</blockquote>",
+			want: "<blockquote><p>outer<br>&gt; inner</p></blockquote>",
 		},
 		{
-			// An empty entity leaves an empty message, which Telegram refuses
-			// with an error the plain text fallback does not cover.
 			name: "quote with no content stays text",
 			in:   ">\n> ",
-			want: "&gt;\n&gt; ",
+			want: "<p>&gt;<br>&gt; </p>",
 		},
 		{
 			name: "quote with only a code fence stays text",
 			in:   "> ```",
-			want: "&gt; ```",
+			want: "<p>&gt; ```</p>",
 		},
 		{
 			name: "quote with only a code fence and a language stays text",
 			in:   "> ```go",
-			want: "&gt; ```go",
+			want: "<p>&gt; ```go</p>",
 		},
 		{
 			name: "quote with an empty code block stays text",
 			in:   "> ```go\n> \n> ```",
-			want: "&gt; ```go\n&gt; \n&gt; ```",
+			want: "<p>&gt; ```go<br>&gt; <br>&gt; ```</p>",
 		},
 		{
 			name: "quote with an empty heading stays text",
 			in:   "> # ",
-			want: "&gt; # ",
+			want: "<p>&gt; # </p>",
 		},
 		{
 			name: "quote with a lone tilde is a quote",
 			in:   "> ~",
-			want: "<blockquote>~</blockquote>",
+			want: "<blockquote><p>~</p></blockquote>",
 		},
 		{
 			name: "marker inside a code block is code",
@@ -77,7 +74,7 @@ func TestFormatHTMLBlockQuotes(t *testing.T) {
 		{
 			name: "comparison is not a quote",
 			in:   ">= 3 retries\n>50% of runs",
-			want: "&gt;= 3 retries\n&gt;50% of runs",
+			want: "<p>&gt;= 3 retries<br>&gt;50% of runs</p>",
 		},
 	}
 	for _, tc := range cases {
@@ -101,7 +98,7 @@ func TestFormatHTMLBlockQuoteAcrossChunks(t *testing.T) {
 	for i, chunk := range chunks {
 		got := formatHTML(chunk)
 		assertValidTelegramHTML(t, got)
-		if !strings.HasPrefix(got, "<blockquote>quoted line\n") || !strings.HasSuffix(got, "quoted line</blockquote>") {
+		if !strings.HasPrefix(got, "<blockquote><p>quoted line<br>") || !strings.HasSuffix(got, "quoted line</p></blockquote>") {
 			t.Errorf("chunk %d = %q, want one quote", i, got)
 		}
 	}

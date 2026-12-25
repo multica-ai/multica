@@ -166,7 +166,7 @@ export function AddAgentAppDialog({
           ) : (
             <ul className="divide-y">
               {filtered.slice(0, limit).map((app) => (
-                <li key={app.slug} className="flex items-center gap-3 px-3 py-2.5">
+                <li key={app.slug} className="flex items-center gap-3 p-3">
                   <ComposioToolkitLogo slug={app.slug} name={app.name} fallbackLogo={app.logo} />
                   <div className="min-w-0 flex-1">
                     <p className="flex items-center gap-2 truncate text-body font-medium">

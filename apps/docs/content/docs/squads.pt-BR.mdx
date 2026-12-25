@@ -36,7 +36,7 @@ Ao atribuir uma tarefa a um squad, o Multica enfileira uma execução para o **a
 3. **O líder publica um comentário de delegação.** O comentário menciona com `@` o(s) membro(s) escolhido(s) usando o markdown exato de menção da lista do squad. Cada agente mencionado recebe uma nova execução, e cada membro humano mencionado recebe uma notificação.
 4. **O líder registra sua avaliação** via `multica squad activity <issue-id> action --reason "..."`. Isso grava uma entrada na linha do tempo de atividades da tarefa para que as pessoas vejam que o líder realmente avaliou o disparo.
 5. **O turno de despacho deixa a tarefa pai em `in_progress`.** Vale o mesmo contrato de status gerenciado por agentes de uma atribuição direta — coordenar o squad significa trabalhar na demanda da tarefa pai, então ela passa de `todo` para `in_progress`, e despachar membros ainda não é entrega, então ela permanece assim enquanto o squad trabalha.
-6. **O líder para.** O líder não faz a implementação por conta própria. Quando o membro delegado responde — ou quando uma subtarefa ou barreira de etapa se fecha — o líder é acionado novamente (a menos que o squad permita que os [membros passem o trabalho diretamente](#collaboration-mode)) para ler a atualização e delegar o próximo passo, escalar, mover a tarefa pai para `in_review` quando o objetivo geral for atingido ou permanecer em silêncio. O status `done` fica a cargo de um revisor humano ou de integrações existentes (por exemplo, um PR com intenção de fechamento que é mesclado).
+6. **O líder para.** O líder não faz a implementação por conta própria. Quando o membro delegado responde — ou quando o [despertar de subtarefas](/issue-wakeups#child-done) dispara — o líder é acionado novamente (a menos que o squad permita que os [membros passem o trabalho diretamente](#collaboration-mode)) para ler a atualização e delegar o próximo passo, escalar, mover a tarefa pai para `in_review` quando o objetivo geral for atingido ou permanecer em silêncio. O status `done` fica a cargo de um revisor humano ou de integrações existentes (por exemplo, um PR com intenção de fechamento que é mesclado).
 
 Como na [atribuição direta a um agente](/assigning-issues), atribuir uma tarefa a um squad em um status estacionado ou terminal não inicia uma execução. O Backlog só mantém a tarefa em espera quando o início automático está desativado para esse status.
 
@@ -74,7 +74,9 @@ Em **Membros passam diretamente**, a tarefa volta para o líder quando:
 - a execução de um membro falha;
 - a resposta de um membro não indica um próximo responsável, ou nenhum dos agentes e squads que ela menciona pode ser iniciado (por exemplo, uma menção digitada errado).
 
-Esses limites são fixos. Cada passagem aparece na linha do tempo da tarefa, com o número da rodada e, quando a tarefa volta para o líder, o motivo.
+Esses limites são fixos. Cada passagem aparece na linha do tempo da tarefa, com o número da rodada e, quando a tarefa volta para o líder, o motivo. Os limites e esses registros na linha do tempo valem apenas para tarefas atribuídas ao squad.
+
+Nos dois modos, a primeira falha de um membro acorda o líder, que pode tentar de novo ou escolher outra pessoa. A recuperação automática para quando o líder devolve o trabalho ao mesmo membro e ele falha de novo depois que o provedor recusou uma execução anterior por cota ou acesso, ou falha 3 vezes por qualquer outro motivo. Um aviso na tarefa informa o motivo. Corrija a causa e tente de novo manualmente, ou escolha outro membro.
 
 ## Regras de novo disparo do líder
 
@@ -94,7 +96,7 @@ Após o primeiro despacho, o líder é acordado automaticamente pela **maioria d
 A deduplicação se aplica acima dessas regras: se o líder já tiver uma execução em estado `queued` ou `dispatched` nessa tarefa, um novo gatilho não enfileira uma duplicata.
 
 <Callout type="info">
-O comentário com `@member` ou `@all` de um membro humano apenas notifica pessoas. O resultado de um agente executor com as mesmas menções ainda retorna ao líder do squad atribuído, ou ao líder do squad convidado em sua conversa de delegação. Uma menção explícita com `@agent` ou `@squad` roteia apenas para os destinos citados, independentemente de quem escreveu o comentário.
+O comentário com `@member` ou `@all` de um membro humano apenas notifica pessoas. O resultado de um agente executor com as mesmas menções ainda retorna ao líder do squad atribuído, ou ao líder do squad convidado em sua conversa de delegação. Com **Membros passam diretamente**, nos dois casos, o resultado de um membro do squad que menciona uma pessoa aguarda a resposta dela e não acorda o líder. Uma menção explícita com `@agent` ou `@squad` roteia apenas para os destinos citados, independentemente de quem escreveu o comentário.
 </Callout>
 
 ## Atribuir vs. mencionar um squad com `@`
@@ -128,16 +130,25 @@ Para manter os trabalhos existentes sob responsabilidade definida, tarefas, auto
 O arquivamento não pode ser desfeito.
 </Callout>
 
+## Exportar e importar squads
+
+Você pode exportar qualquer squad a que tenha acesso em um pacote `.squad` portátil (um arquivo ZIP padrão estruturado com o manifesto `SQUAD.md`, prompts em `agents/<handle>.md` e `skills/` incluídas ou referenciadas por URL). O Multica exclui automaticamente configurações gerenciadas (variáveis de ambiente, configurações MCP, vínculos de runtime) e dados de perfil dos membros (como e-mails), e converte menções internas em `@handle` portáteis. Instruções, arquivos de skill e URLs de origem são exportados como estão — revise-os antes de compartilhar e desmarque membros ou skills sensíveis se necessário.
+
+- **Exportar pelo app**: abra **Exportar squad** no menu da linha ou na página de detalhes do squad para escolher quais membros e skills incluir, baixar o arquivo `.squad` ou usar **Copiar para espaço** para enviar o pacote diretamente ao fluxo de importação de outro espaço de trabalho.
+- **Importar com um agente**: clique em **+** na página Squads e escolha **Importar squad**. Envie um pacote `.squad`/`.zip`, selecione uma pasta local com `SQUAD.md` ou cole uma URL pública do GitHub, escolha um agente deste espaço e adicione instruções opcionais de adaptação. O Multica cria uma tarefa atribuída a esse agente, que lê o pacote, pergunta sobre runtimes ou mapeamento de funções se necessário e reconstrói as skills, os agentes e o squad. Escolha um agente seu que rode no seu próprio runtime: os novos agentes pertencem ao proprietário desse runtime e são criados como **Somente eu**, a menos que você peça um acesso mais amplo.
+
 ## Usando a CLI
 
 ```bash
-multica squad create --name "Product Delivery" --leader delivery-lead
+multica squad create --name "Product Delivery" --leader delivery-lead --handoff-mode direct --instructions-file ./SQUAD.md
 multica squad member add <squad-id> \
   --member-id <agent-or-member-id> \
   --type agent \
   --role "Owns frontend implementation"
 multica squad update <squad-id> --handoff-mode direct
 multica squad briefs <squad-id> --agent <agent-name-or-id>
+multica squad export <squad-id> --out ./product-delivery.squad
+multica squad export <squad-id> --dir ./product-delivery
 ```
 
 Veja todos os comandos em [Usando a CLI](/cli).

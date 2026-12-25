@@ -3,9 +3,10 @@ package middleware
 import (
 	"encoding/json"
 	"errors"
-	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
+	"strings"
 	"testing"
 	"time"
 
@@ -140,12 +141,8 @@ func TestRateLimit_DifferentIPs(t *testing.T) {
 // X-Forwarded-For trust model tests
 // ---------------------------------------------------------------------------
 
-func mustParseCIDR(cidr string) *net.IPNet {
-	_, n, err := net.ParseCIDR(cidr)
-	if err != nil {
-		panic(err)
-	}
-	return n
+func mustParseCIDR(cidr string) netip.Prefix {
+	return netip.MustParsePrefix(cidr)
 }
 
 func TestExtractIP_NoTrustedProxies_IgnoresXFF(t *testing.T) {
@@ -160,7 +157,7 @@ func TestExtractIP_NoTrustedProxies_IgnoresXFF(t *testing.T) {
 }
 
 func TestExtractIP_TrustedProxy_HonorsXFF(t *testing.T) {
-	trusted := []*net.IPNet{mustParseCIDR("10.0.0.0/8")}
+	trusted := []netip.Prefix{mustParseCIDR("10.0.0.0/8")}
 
 	req := httptest.NewRequest(http.MethodPost, "/auth/send-code", nil)
 	req.RemoteAddr = "10.0.0.1:9000"
@@ -174,7 +171,7 @@ func TestExtractIP_TrustedProxy_HonorsXFF(t *testing.T) {
 }
 
 func TestExtractIP_UntrustedSource_IgnoresXFF(t *testing.T) {
-	trusted := []*net.IPNet{mustParseCIDR("10.0.0.0/8")}
+	trusted := []netip.Prefix{mustParseCIDR("10.0.0.0/8")}
 
 	req := httptest.NewRequest(http.MethodPost, "/auth/send-code", nil)
 	req.RemoteAddr = "203.0.113.99:9000" // Not in trusted CIDR
@@ -183,6 +180,59 @@ func TestExtractIP_UntrustedSource_IgnoresXFF(t *testing.T) {
 	ip := extractIP(req, trusted)
 	if ip != "203.0.113.99" {
 		t.Fatalf("untrusted source should use RemoteAddr; got %q", ip)
+	}
+}
+
+// Splitting a chain across X-Forwarded-For lines must not change the result,
+// so every chain is checked both as separate lines and joined into one.
+func TestExtractIP_ForwardedChain(t *testing.T) {
+	trusted := []netip.Prefix{mustParseCIDR("10.0.0.0/8")}
+
+	cases := []struct {
+		name  string
+		lines []string
+		want  string
+	}{
+		{"client on the last line", []string{"198.51.100.1", "203.0.113.50"}, "203.0.113.50"},
+		{"client before a trusted hop on the same line", []string{"198.51.100.1", "203.0.113.50, 10.0.0.5"}, "203.0.113.50"},
+		{"client before a trusted hop on its own line", []string{"198.51.100.1", "203.0.113.50", "10.0.0.5"}, "203.0.113.50"},
+		{"IPv6 client", []string{"198.51.100.1", "2001:db8:abcd:1::42"}, "2001:db8:abcd:1::/64"},
+		{"entries left of the client are not read", []string{"unknown", "", "203.0.113.50"}, "203.0.113.50"},
+		{"only trusted hops", []string{"10.0.0.6", "10.0.0.5"}, "10.0.0.1"},
+		{"unparseable hop", []string{"198.51.100.1", "unknown", "10.0.0.5"}, "10.0.0.1"},
+		{"hop with a port", []string{"198.51.100.1", "203.0.113.50:4711"}, "10.0.0.1"},
+		{"blank hop in the middle", []string{"198.51.100.1", " ", "10.0.0.5"}, "10.0.0.1"},
+		{"blank hop at the end", []string{"198.51.100.1", " "}, "10.0.0.1"},
+	}
+
+	for _, tc := range cases {
+		for form, lines := range map[string][]string{
+			"split":  tc.lines,
+			"joined": {strings.Join(tc.lines, ",")},
+		} {
+			t.Run(tc.name+"/"+form, func(t *testing.T) {
+				req := httptest.NewRequest(http.MethodPost, "/auth/send-code", nil)
+				req.RemoteAddr = "10.0.0.1:9000"
+				req.Header["X-Forwarded-For"] = lines
+				if got := extractIP(req, trusted); got != tc.want {
+					t.Fatalf("extractIP(%q) = %q, want %q", lines, got, tc.want)
+				}
+			})
+		}
+	}
+}
+
+func TestExtractIP_BracketedIPv6RemoteAddrWithoutPort(t *testing.T) {
+	req := httptest.NewRequest(http.MethodPost, "/auth/send-code", nil)
+	req.RemoteAddr = "[2001:db8:1234:5678::1]"
+	if got := extractIP(req, nil); got != "2001:db8:1234:5678::/64" {
+		t.Fatalf("expected /64 prefix key, got %q", got)
+	}
+
+	req.Header.Set("X-Forwarded-For", "203.0.113.50")
+	trusted := []netip.Prefix{mustParseCIDR("2001:db8:1234:5678::1/128")}
+	if got := extractIP(req, trusted); got != "203.0.113.50" {
+		t.Fatalf("expected the forwarded client behind a trusted proxy, got %q", got)
 	}
 }
 

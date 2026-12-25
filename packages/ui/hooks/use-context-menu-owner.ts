@@ -4,7 +4,7 @@ import * as React from "react"
 
 import { contextMenuOrigin } from "@multica/ui/lib/context-menu-origin"
 
-type Register = (element: Element) => () => void
+type Register = (element: Element, isNested?: boolean) => () => void
 
 interface OpenChangeDetails {
   reason: string
@@ -16,15 +16,43 @@ const OwnerContext = React.createContext<Register | null>(null)
 
 export const ContextMenuOwnerProvider = OwnerContext.Provider
 
-/** Whether a dismissal came from a context menu opened on one of `owned`. */
-function fromOwnContextMenu(owned: Set<Element>, details: OpenChangeDetails) {
+function containsNode(elements: Set<Element>, node: EventTarget | null | undefined) {
+  if (!(node instanceof Node)) return false
+  for (const element of elements) {
+    if (element.contains(node)) return true
+  }
+  return false
+}
+
+/**
+ * Whether a dismissal came from a nested popup (DropdownMenu / Popover) or
+ * context menu owned by this popup.
+ *
+ * - For `focus-out`, only inspect real `FocusEvent.relatedTarget` (where focus
+ *   is actually moving). Keyboard-driven `focus-out` dismissals such as Base
+ *   UI's `Shift+Tab` menu close emit a `KeyboardEvent` whose `target` is inside
+ *   the menu itself and must never be cancelled.
+ * - For nested popups, match only strictly descendant popups (`nested`), never
+ *   the popup's own element (`owned`).
+ */
+function fromOwnContextMenu(
+  owned: Set<Element>,
+  nested: Set<Element>,
+  details: OpenChangeDetails
+) {
   const { reason, event } = details
-  if (reason !== "outside-press" && reason !== "focus-out") return false
-  const target = event instanceof FocusEvent ? event.relatedTarget : event?.target
-  const origin = contextMenuOrigin(target ?? null)
-  if (origin === target || !(origin instanceof Element)) return false
-  for (const element of owned) {
-    if (element.contains(origin)) return true
+  if (reason === "focus-out") {
+    if (!(event instanceof FocusEvent)) return false
+    const destination = event.relatedTarget
+    if (containsNode(nested, destination)) return true
+    const origin = contextMenuOrigin(destination ?? null)
+    return origin !== destination && containsNode(owned, origin)
+  }
+  if (reason === "outside-press") {
+    const target = event?.target
+    if (containsNode(nested, target)) return true
+    const origin = contextMenuOrigin(target ?? null)
+    return origin !== target && containsNode(owned, origin)
   }
   return false
 }
@@ -43,19 +71,22 @@ export function useContextMenuOwner<D extends OpenChangeDetails>(
 ) {
   const parent = React.useContext(OwnerContext)
   const owned = React.useRef(new Set<Element>()).current
+  const nested = React.useRef(new Set<Element>()).current
   const register = React.useCallback<Register>(
-    (element) => {
+    (element, isNested = false) => {
       owned.add(element)
-      const releaseParent = parent?.(element)
+      if (isNested) nested.add(element)
+      const releaseParent = parent?.(element, true)
       return () => {
         owned.delete(element)
+        nested.delete(element)
         releaseParent?.()
       }
     },
-    [owned, parent]
+    [owned, nested, parent]
   )
   const handleOpenChange = (open: boolean, details: D) => {
-    if (!open && fromOwnContextMenu(owned, details)) {
+    if (!open && fromOwnContextMenu(owned, nested, details)) {
       details.cancel()
       return
     }

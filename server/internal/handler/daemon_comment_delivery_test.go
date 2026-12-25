@@ -194,7 +194,7 @@ func createCommentDeliveryFixture(t *testing.T, label string) commentDeliveryFix
 		t.Fatalf("insert comment delivery task: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID)
+		testPool.Exec(context.Background(), testutil.DeleteTasksWhere(`issue_id = $1`), issueID)
 	})
 
 	return commentDeliveryFixture{
@@ -345,14 +345,24 @@ func TestClaimTaskByRuntime_CoalescedDeliveryMatrix(t *testing.T) {
 	})
 }
 
+// deleteTriggerCommentSQL removes a comment and clears the trigger_comment_id
+// of the tasks it triggered, as every comment delete path does
+// (DetachTasksFromComments). No foreign key does the clearing any more
+// (migration 972).
+const deleteTriggerCommentSQL = `
+WITH detached AS (
+    UPDATE agent_task_queue SET trigger_comment_id = NULL WHERE trigger_comment_id = $1
+)
+DELETE FROM comment WHERE id = $1`
+
 // deletedTriggerStates are the two shapes a deleted trigger leaves behind: a
-// removed row (trigger_comment_id cleared by ON DELETE SET NULL), or a
-// tombstone for a trigger that still had replies (#8296), which keeps the id.
+// removed row (trigger_comment_id cleared), or a tombstone for a trigger that
+// still had replies (#8296), which keeps the id.
 var deletedTriggerStates = []struct {
 	name string
 	sql  string
 }{
-	{name: "removed", sql: `DELETE FROM comment WHERE id = $1`},
+	{name: "removed", sql: deleteTriggerCommentSQL},
 	{name: "tombstoned", sql: `UPDATE comment SET content = '', deleted_at = now() WHERE id = $1`},
 }
 
@@ -749,7 +759,7 @@ func TestCreateRetryTask_PreservesCommentPlanAndResetsReceipt(t *testing.T) {
 		t.Fatalf("insert retry parent: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID)
+		testPool.Exec(context.Background(), testutil.DeleteTasksWhere(`issue_id = $1`), issueID)
 	})
 
 	child, err := testHandler.Queries.CreateRetryTask(ctx, db.CreateRetryTaskParams{ID: util.MustParseUUID(parentID)})
@@ -810,7 +820,7 @@ func TestRerunIssue_PreservesSourceCommentPlanAndResetsReceipt(t *testing.T) {
 		t.Fatalf("insert manual rerun source: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID)
+		testPool.Exec(context.Background(), testutil.DeleteTasksWhere(`issue_id = $1`), issueID)
 	})
 
 	rerun, err := testHandler.TaskService.RerunIssue(ctx, util.MustParseUUID(issueID), util.MustParseUUID(sourceID), pgtype.UUID{}, pgtype.UUID{}, false, nil)
@@ -909,7 +919,7 @@ func TestSetTaskDeliveredCommentIDs_CASAndSubset(t *testing.T) {
 		t.Fatalf("insert receipt CAS task: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID)
+		testPool.Exec(context.Background(), testutil.DeleteTasksWhere(`issue_id = $1`), issueID)
 	})
 	task, err := testHandler.Queries.GetAgentTask(ctx, util.MustParseUUID(taskID))
 	if err != nil {
@@ -974,7 +984,8 @@ func TestClaimTaskByRuntime_FinalizationFailureRequeuesImmediately(t *testing.T)
 	// shared service and restore it when the test ends. failingHandler shares the
 	// same *TaskService pointer, so it observes the failing starter.
 	originalTxStarter := testHandler.TaskService.TxStarter
-	testHandler.TaskService.TxStarter = &failNthBegin{delegate: testPool, failAt: 2}
+	// Begin 1 lists the claim candidates, 2 claims the task, 3 finalizes it.
+	testHandler.TaskService.TxStarter = &failNthBegin{delegate: testPool, failAt: 3}
 	defer func() { testHandler.TaskService.TxStarter = originalTxStarter }()
 
 	w := httptest.NewRecorder()
@@ -1088,7 +1099,7 @@ func TestFinalizeTaskClaim_TriggerDeletedAfterClaimRejectsStaleProvenance(t *tes
 	if !task.TriggerCommentID.Valid {
 		t.Fatalf("claim snapshot unexpectedly lacks trigger")
 	}
-	if _, err := testPool.Exec(ctx, `DELETE FROM comment WHERE id = $1`, fixture.commentID[2]); err != nil {
+	if _, err := testPool.Exec(ctx, deleteTriggerCommentSQL, fixture.commentID[2]); err != nil {
 		t.Fatalf("delete trigger after claim snapshot: %v", err)
 	}
 

@@ -469,7 +469,7 @@ func (h *Handler) UploadFile(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal error")
 		return
 	}
-	filename := id.String() + path.Ext(header.Filename)
+	filename := id.String() + storage.KeyExt(header.Filename)
 	var key string
 	if workspaceID != "" {
 		key = "workspaces/" + workspaceID + "/" + filename
@@ -663,11 +663,13 @@ func (h *Handler) UploadFile(w http.ResponseWriter, r *http.Request) {
 				// could leave a committed attachment pointing at a missing object.
 				return
 			}
-			if params.ChatSessionID.Valid && isForeignKeyViolation(err) {
+			if params.ChatSessionID.Valid && errors.Is(err, pgx.ErrNoRows) {
 				// The chat was deleted while the file uploaded (its owner, or
-				// their account, deleted it). Nothing can reference the object,
-				// so it goes too. A failed delete leaves an object nothing
-				// points at; it is logged at error level so it can be removed.
+				// their account, deleted it), or its whole workspace was:
+				// CreateAttachment found no session or workspace to lock and
+				// wrote no row. Nothing can reference the object, so it goes
+				// too. A failed delete leaves an object nothing points at; it is
+				// logged at error level so it can be removed.
 				if delErr := h.deleteStoredObjects(r.Context(), h.storedObjectKeys([]string{link})); delErr != nil {
 					slog.Error("upload to a deleted chat: stored object left behind", "key", key, "error", delErr)
 				}
@@ -1725,8 +1727,8 @@ const attachmentOwnerLockAttempts = 3
 // which is the issue -> comment -> child order LockIssueForDelete,
 // UpdateComment, LockLiveComment and CreateComment all take. Locking the
 // attachment row and then touching its issue is the opposite order, and closes
-// a deadlock cycle with issue teardown: teardown holds the issue and reaches
-// the same attachment through the issue_id cascade.
+// a deadlock cycle with issue teardown: teardown holds the issue and then
+// deletes the same attachment by issue_id (DeleteIssueDependents).
 //
 // The row is re-read under those locks, so a link that committed while this
 // waited is seen before the write; an attachment that gained an owner is
@@ -1758,7 +1760,7 @@ func (h *Handler) attachmentOwnerLockAttempt(ctx context.Context, att db.Attachm
 	defer tx.Rollback(ctx)
 	qtx := h.Queries.WithTx(tx)
 	if att.IssueID.Valid {
-		// A missing issue is not an error here: its cascade took the attachment
+		// A missing issue is not an error here: its delete took the attachment
 		// with it, which the re-read below reports as pgx.ErrNoRows.
 		if _, err := qtx.LockIssueForWrite(ctx, db.LockIssueForWriteParams{
 			ID:          att.IssueID,

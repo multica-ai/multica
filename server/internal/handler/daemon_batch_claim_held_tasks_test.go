@@ -162,7 +162,7 @@ func TestClaimRejectionLeavesNewerGenerationAlone(t *testing.T) {
 				"error_agent_runtime_changed", http.StatusConflict, "rejected")
 		},
 		"cancel": func() *claimBuildFailure {
-			return testHandler.cancelClaimedTaskBeforeLaunch(ctx, &stale, "error_task_starter_not_member", "rejected")
+			return testHandler.cancelClaimedTaskBeforeLaunch(ctx, &stale, "", "error_task_starter_not_member", "rejected")
 		},
 	} {
 		failure := settle()

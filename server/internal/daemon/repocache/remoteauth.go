@@ -73,30 +73,53 @@ func remoteAuthFromContext(ctx context.Context) (remoteAuthEnv, bool) {
 	return auth, ok
 }
 
+type noLazyFetchKey struct{}
+
+// withNoLazyFetch disables promisor lazy fetching for local-only cache probes
+// so checking whether a commit exists in a partial clone never contacts origin
+// or leaves a dangling, treeless commit behind.
+func withNoLazyFetch(ctx context.Context) context.Context {
+	return context.WithValue(ctx, noLazyFetchKey{}, true)
+}
+
+func noLazyFetchFromContext(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	v, _ := ctx.Value(noLazyFetchKey{}).(bool)
+	return v
+}
+
 // gitEnvForContext is gitEnv plus the context's remote credentials, if any.
 // A command that carries credentials also runs with Git and curl tracing
 // forced off: GIT_TRACE_CURL with GIT_TRACE_REDACT=0, GIT_CURL_VERBOSE, or a
 // Trace2 target inherited from the host would otherwise print the header.
 func gitEnvForContext(ctx context.Context) []string {
+	var env []string
 	auth, ok := remoteAuthFromContext(ctx)
 	if !ok {
-		return gitEnv()
-	}
-	inherited := gitEnvWithConfig(auth.config)
-	env := inherited[:0:0]
-	for _, kv := range inherited {
-		name, _, _ := strings.Cut(kv, "=")
-		if strings.HasPrefix(strings.ToUpper(name), "GIT_TRACE") || strings.EqualFold(name, "GIT_CURL_VERBOSE") {
-			continue
+		env = gitEnv()
+	} else {
+		inherited := gitEnvWithConfig(auth.config)
+		env = inherited[:0:0]
+		for _, kv := range inherited {
+			name, _, _ := strings.Cut(kv, "=")
+			if strings.HasPrefix(strings.ToUpper(name), "GIT_TRACE") || strings.EqualFold(name, "GIT_CURL_VERBOSE") {
+				continue
+			}
+			env = append(env, kv)
 		}
-		env = append(env, kv)
+		env = append(env,
+			"GIT_TRACE_REDACT=1",
+			"GIT_TRACE2=0",
+			"GIT_TRACE2_PERF=0",
+			"GIT_TRACE2_EVENT=0",
+		)
 	}
-	return append(env,
-		"GIT_TRACE_REDACT=1",
-		"GIT_TRACE2=0",
-		"GIT_TRACE2_PERF=0",
-		"GIT_TRACE2_EVENT=0",
-	)
+	if noLazyFetchFromContext(ctx) {
+		env = append(env, "GIT_NO_LAZY_FETCH=1")
+	}
+	return env
 }
 
 // scrubRemoteAuth removes the context's credentials from Git output before it

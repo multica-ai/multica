@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -44,8 +45,25 @@ func TestDocCommentsDiscussNotifyAndResolve(t *testing.T) {
 		return dbfx.Count(t, "SELECT count(*) FROM inbox_item WHERE recipient_id = $1 AND type = $2 AND details->>'doc_id' = $3", user, kind, doc.ID)
 	}
 
-	// A discussion needs the text it is about.
-	testutil.Call(t, testHandler.CreateDocComment, post(map[string]any{"content": "Why?"}, "")).Want(http.StatusBadRequest)
+	// An overlong anchor quote is rejected.
+	testutil.Call(t, testHandler.CreateDocComment, post(map[string]any{
+		"content":      "Too much quoted",
+		"anchor_quote": strings.Repeat("a", docCommentMaxQuote+1),
+	}, "")).Want(http.StatusBadRequest)
+
+	// A document-level discussion needs no anchor quote; whitespace-only anchors
+	// normalize to empty and drop stray context.
+	var docLevel DocCommentResponse
+	testutil.Call(t, testHandler.CreateDocComment, post(map[string]any{
+		"content":       "Overall structure looks solid.",
+		"anchor_quote":  "   \t\n ",
+		"anchor_prefix": "ignored",
+		"anchor_suffix": "ignored",
+	}, "")).Want(http.StatusCreated).JSON(&docLevel)
+	if docLevel.ParentID != nil || docLevel.AnchorQuote != "" || docLevel.AnchorPrefix != "" || docLevel.AnchorSuffix != "" {
+		t.Fatalf("document-level comment should normalize empty anchor: %+v", docLevel)
+	}
+	testutil.Call(t, testHandler.DeleteDocComment, withURLParams(newRequest("DELETE", "/", nil), "id", doc.ID, "docCommentId", docLevel.ID)).Want(http.StatusNoContent)
 
 	var root DocCommentResponse
 	testutil.Call(t, testHandler.CreateDocComment, post(map[string]any{

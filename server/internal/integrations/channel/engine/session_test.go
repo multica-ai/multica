@@ -13,6 +13,7 @@ import (
 
 	"github.com/multica-ai/multica/server/internal/channelmedia"
 	"github.com/multica-ai/multica/server/internal/fieldlimit"
+	"github.com/multica-ai/multica/server/internal/imagemetadata"
 	"github.com/multica-ai/multica/server/internal/integrations/channel"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -898,6 +899,7 @@ func TestBindMediaRefs_CreatesAndLinksChatAttachments(t *testing.T) {
 		Filename:          "screenshot.png",
 		MimeType:          "image/png",
 		SizeBytes:         3,
+		ImageSize:         imagemetadata.Size{Width: 900, Height: 1600},
 		InlinePlaceholder: "[Image]",
 		InlineIndex:       1,
 	}
@@ -925,6 +927,9 @@ func TestBindMediaRefs_CreatesAndLinksChatAttachments(t *testing.T) {
 	if att.Filename != "screenshot.png" || att.Url != "https://cdn.example.test/lark/cli/img.png" ||
 		att.ContentType != "image/png" || att.SizeBytes != 3 {
 		t.Fatalf("attachment metadata wrong: %+v", att)
+	}
+	if att.Width.Int32 != 900 || att.Height.Int32 != 1600 || !att.Width.Valid || !att.Height.Valid {
+		t.Fatalf("attachment dimensions = %+v x %+v, want 900x1600", att.Width, att.Height)
 	}
 	if f.linked.ChatMessageID != res.MessageID || f.linked.ChatSessionID != uid(1) || f.linked.WorkspaceID != uid(9) {
 		t.Fatalf("link params wrong: %+v", f.linked)

@@ -361,7 +361,7 @@ func (q *Queries) ListSearchIndexIssueSizes(ctx context.Context, arg ListSearchI
 }
 
 const listSearchIndexIssuesByIDs = `-- name: ListSearchIndexIssuesByIDs :many
-SELECT id, workspace_id, title, description, status, priority, assignee_type, assignee_id, creator_type, creator_id, parent_issue_id, acceptance_criteria, context_refs, position, due_date, created_at, updated_at, number, project_id, origin_type, origin_id, first_executed_at, start_date, metadata, stage, properties, revision, last_activity_at, triage_state, duplicate_of_issue_id, requester_user_id, description_revision FROM issue
+SELECT id, workspace_id, title, description, status, priority, assignee_type, assignee_id, creator_type, creator_id, parent_issue_id, acceptance_criteria, context_refs, position, due_date, created_at, updated_at, number, project_id, origin_type, origin_id, first_executed_at, start_date, metadata, stage, properties, revision, last_activity_at, triage_state, duplicate_of_issue_id, requester_user_id, description_revision, status_changed_at FROM issue
 WHERE workspace_id = $1 AND id = ANY($2::uuid[])
 `
 
@@ -412,6 +412,7 @@ func (q *Queries) ListSearchIndexIssuesByIDs(ctx context.Context, arg ListSearch
 			&i.DuplicateOfIssueID,
 			&i.RequesterUserID,
 			&i.DescriptionRevision,
+			&i.StatusChangedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -424,7 +425,7 @@ func (q *Queries) ListSearchIndexIssuesByIDs(ctx context.Context, arg ListSearch
 }
 
 const listSearchIndexProjects = `-- name: ListSearchIndexProjects :many
-SELECT id, workspace_id, title, description, icon, status, lead_type, lead_id, created_at, updated_at, priority, start_date, due_date, workflow_id, creator_type, creator_id, visibility, archived_at, archived_by_type, archived_by_id, folder_id FROM project
+SELECT id, workspace_id, title, description, icon, status, lead_type, lead_id, created_at, updated_at, priority, start_date, due_date, workflow_id, creator_type, creator_id, visibility, archived_at, archived_by_type, archived_by_id, folder_id, lead_agent_id, chat_session_id, description_revision, overview_updated_at, resources_updated_at, checkin_enabled, checkin_interval_seconds, checkin_paused_reason, checkin_last_checked_at, checkin_last_outcome, checkin_last_note, checkin_last_task_id, checkin_last_silent_task_id, checkin_next_at, checkin_last_activity_at, checkin_last_overview_hash, checkin_last_resources_hash, checkin_quiet_hours, checkin_instructions, checkin_daily_time, channel_checkin_user_id FROM project
 WHERE workspace_id = $1
 ORDER BY id
 `
@@ -460,6 +461,27 @@ func (q *Queries) ListSearchIndexProjects(ctx context.Context, workspaceID pgtyp
 			&i.ArchivedByType,
 			&i.ArchivedByID,
 			&i.FolderID,
+			&i.LeadAgentID,
+			&i.ChatSessionID,
+			&i.DescriptionRevision,
+			&i.OverviewUpdatedAt,
+			&i.ResourcesUpdatedAt,
+			&i.CheckinEnabled,
+			&i.CheckinIntervalSeconds,
+			&i.CheckinPausedReason,
+			&i.CheckinLastCheckedAt,
+			&i.CheckinLastOutcome,
+			&i.CheckinLastNote,
+			&i.CheckinLastTaskID,
+			&i.CheckinLastSilentTaskID,
+			&i.CheckinNextAt,
+			&i.CheckinLastActivityAt,
+			&i.CheckinLastOverviewHash,
+			&i.CheckinLastResourcesHash,
+			&i.CheckinQuietHours,
+			&i.CheckinInstructions,
+			&i.CheckinDailyTime,
+			&i.ChannelCheckinUserID,
 		); err != nil {
 			return nil, err
 		}
@@ -472,7 +494,7 @@ func (q *Queries) ListSearchIndexProjects(ctx context.Context, workspaceID pgtyp
 }
 
 const listSearchIndexProjectsByIDs = `-- name: ListSearchIndexProjectsByIDs :many
-SELECT id, workspace_id, title, description, icon, status, lead_type, lead_id, created_at, updated_at, priority, start_date, due_date, workflow_id, creator_type, creator_id, visibility, archived_at, archived_by_type, archived_by_id, folder_id FROM project
+SELECT id, workspace_id, title, description, icon, status, lead_type, lead_id, created_at, updated_at, priority, start_date, due_date, workflow_id, creator_type, creator_id, visibility, archived_at, archived_by_type, archived_by_id, folder_id, lead_agent_id, chat_session_id, description_revision, overview_updated_at, resources_updated_at, checkin_enabled, checkin_interval_seconds, checkin_paused_reason, checkin_last_checked_at, checkin_last_outcome, checkin_last_note, checkin_last_task_id, checkin_last_silent_task_id, checkin_next_at, checkin_last_activity_at, checkin_last_overview_hash, checkin_last_resources_hash, checkin_quiet_hours, checkin_instructions, checkin_daily_time, channel_checkin_user_id FROM project
 WHERE workspace_id = $1 AND id = ANY($2::uuid[])
 `
 
@@ -512,6 +534,27 @@ func (q *Queries) ListSearchIndexProjectsByIDs(ctx context.Context, arg ListSear
 			&i.ArchivedByType,
 			&i.ArchivedByID,
 			&i.FolderID,
+			&i.LeadAgentID,
+			&i.ChatSessionID,
+			&i.DescriptionRevision,
+			&i.OverviewUpdatedAt,
+			&i.ResourcesUpdatedAt,
+			&i.CheckinEnabled,
+			&i.CheckinIntervalSeconds,
+			&i.CheckinPausedReason,
+			&i.CheckinLastCheckedAt,
+			&i.CheckinLastOutcome,
+			&i.CheckinLastNote,
+			&i.CheckinLastTaskID,
+			&i.CheckinLastSilentTaskID,
+			&i.CheckinNextAt,
+			&i.CheckinLastActivityAt,
+			&i.CheckinLastOverviewHash,
+			&i.CheckinLastResourcesHash,
+			&i.CheckinQuietHours,
+			&i.CheckinInstructions,
+			&i.CheckinDailyTime,
+			&i.ChannelCheckinUserID,
 		); err != nil {
 			return nil, err
 		}

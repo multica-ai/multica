@@ -104,7 +104,10 @@ export function useIssueActions(issue: Issue | null): UseIssueActionsResult {
       // directly. That is the existing split, not a new one: a drop is direct
       // manipulation whose card has already moved, and batch status was made
       // deliberately dialog-free in MUL-4155.
-      const intent = issue && runConfirmIntent(issue, updates, { entryOf });
+      const intent =
+        !options?.skipRunConfirm && issue
+          ? runConfirmIntent(issue, updates, { entryOf })
+          : null;
       if (intent) {
         openModal("issue-run-confirm", intent);
         return;
@@ -204,7 +207,7 @@ export function useIssueActions(issue: Issue | null): UseIssueActionsResult {
     window.open(
       navigation.getShareableUrl(path),
       "_blank",
-      "noopener,noreferrer",
+      "noopener",
     );
   }, [issueId, issueIdentifier, navigation, paths]);
 

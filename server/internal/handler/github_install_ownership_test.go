@@ -52,8 +52,31 @@ func TestGitHubSetupRejectsUnverifiedInstallation(t *testing.T) {
 	if len(rows) != 0 {
 		t.Fatalf("unverified installation was persisted: %d bindings", len(rows))
 	}
-	if rec.Code != http.StatusFound || !strings.Contains(rec.Header().Get("Location"), "github_error=missing_authorization") {
-		t.Fatalf("callback = %d %s", rec.Code, rec.Header().Get("Location"))
+	// When no OAuth code is present on an unbound installation (#12695, #6280),
+	// the callback refuses to persist anything and redirects through GitHub
+	// user OAuth with a signed install-oauth state.
+	if rec.Code != http.StatusFound || !strings.Contains(rec.Header().Get("Location"), "/login/oauth/authorize") {
+		t.Fatalf("initial callback = %d %s, want 302 to /login/oauth/authorize", rec.Code, rec.Header().Get("Location"))
+	}
+	loc, err := url.Parse(rec.Header().Get("Location"))
+	if err != nil {
+		t.Fatalf("parse redirect location: %v", err)
+	}
+	oauthState := loc.Query().Get("state")
+	// If the resumed OAuth callback still arrives without a code (e.g. user
+	// cancelled), it must refuse cleanly with missing_authorization and never loop.
+	req2 := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/api/github/setup?state=%s", url.QueryEscape(oauthState)), nil)
+	rec2 := httptest.NewRecorder()
+	testHandler.GitHubSetupCallback(rec2, req2)
+	rows2, err := testHandler.Queries.ListGitHubInstallationsByInstallationID(req2.Context(), installationID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows2) != 0 {
+		t.Fatalf("unverified installation was persisted on OAuth resume: %d bindings", len(rows2))
+	}
+	if rec2.Code != http.StatusFound || !strings.Contains(rec2.Header().Get("Location"), "github_error=missing_authorization") {
+		t.Fatalf("resume callback = %d %s, want missing_authorization", rec2.Code, rec2.Header().Get("Location"))
 	}
 }
 

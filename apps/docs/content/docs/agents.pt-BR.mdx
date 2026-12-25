@@ -34,6 +34,8 @@ Trocar de modelo ou editar instruções não cria um novo agente, e tarefas, com
 
 Um runtime pode hospedar vários agentes, e um agente pode concluir muitas execuções ao longo do tempo. Quando o runtime está offline, a identidade e o histórico do agente permanecem, mas novas execuções aguardam até o runtime voltar.
 
+Execuções de acompanhamento na mesma tarefa tentam continuar a sessão anterior do agente. Para repetir uma execução sem essa sessão e saber quais arquivos a nova sessão consegue ler, consulte [Executar novamente com uma nova sessão](/tasks#fresh-rerun).
+
 ## Formas de participação de um agente
 
 - **Assumir uma tarefa** — defina o agente como responsável; ele começa assim que a execução entra na fila.
@@ -55,7 +57,7 @@ Todo agente tem um proprietário e uma configuração de **Acesso**. O **Acesso*
 | **Todo o espaço de trabalho** | Membros com a função `owner`, `admin` ou `member`. |
 | **Pessoas específicas** | O proprietário do agente e os membros selecionados. |
 
-Novos agentes começam como **Somente eu** por padrão. No Multica Cloud, **Pessoas específicas** exige o plano Business; sem ele, as listas existentes continuam funcionando e podem ser reduzidas, mas você não pode escolher **Pessoas específicas** nem adicionar pessoas a uma lista. Veja [Planos e faturamento](/billing#business-features).
+Novos agentes começam como **Somente eu** por padrão. No Multica Cloud, **Pessoas específicas** exige o plano Business ou Scale; sem ele, as listas existentes continuam funcionando e podem ser reduzidas, mas você não pode escolher **Pessoas específicas** nem adicionar pessoas a uma lista. Veja [Planos e faturamento](/billing#business-features).
 
 A demonstração abaixo inicia em Somente eu, alterna para as outras duas opções em sequência e mostra o que cada membro passa a ver no seletor de responsável e no menu de menção com `@`.
 

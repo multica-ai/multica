@@ -2,11 +2,13 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/spf13/cobra"
@@ -216,18 +218,32 @@ var skillSourceErrorCases = []struct {
 	},
 }
 
-func newSkillSourceErrorServer(t *testing.T, wantPath string, status int, body string) *httptest.Server {
+func newSkillSourceErrorServer(t *testing.T, wantPath string, status int, body string) (*httptest.Server, func() string) {
 	t.Helper()
-	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	var requestID atomic.Value
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != wantPath {
-			t.Fatalf("path = %q, want %q", r.URL.Path, wantPath)
+			t.Errorf("path = %q, want %q", r.URL.Path, wantPath)
+			return
 		}
+		requestID.Store(r.Header.Get("X-Request-ID"))
 		if strings.HasPrefix(body, "{") {
 			w.Header().Set("Content-Type", "application/json")
 		}
 		w.WriteHeader(status)
 		_, _ = io.WriteString(w, body)
 	}))
+	return srv, func() string {
+		t.Helper()
+		if status < 500 || status >= 600 {
+			return ""
+		}
+		id, _ := requestID.Load().(string)
+		if id == "" {
+			t.Fatal("expected a request with X-Request-ID")
+		}
+		return fmt.Sprintf(" (HTTP %d, request_id=%s)", status, id)
+	}
 }
 
 func setEnglishLocale(t *testing.T) {
@@ -244,7 +260,7 @@ func TestRunSkillImportSurfacesSourceFetchErrors(t *testing.T) {
 			setEnglishLocale(t)
 			t.Setenv("MULTICA_TOKEN", "test-token")
 			t.Setenv("MULTICA_WORKSPACE_ID", "workspace-123")
-			srv := newSkillSourceErrorServer(t, "/api/skills/import", tc.status, tc.body)
+			srv, wantSuffix := newSkillSourceErrorServer(t, "/api/skills/import", tc.status, tc.body)
 			defer srv.Close()
 			t.Setenv("MULTICA_SERVER_URL", srv.URL)
 
@@ -254,7 +270,7 @@ func TestRunSkillImportSurfacesSourceFetchErrors(t *testing.T) {
 			if err == nil {
 				t.Fatal("expected import to fail")
 			}
-			want := strings.ReplaceAll(tc.want, "{leadIn}", "Skill import failed: ")
+			want := strings.ReplaceAll(tc.want, "{leadIn}", "Skill import failed: ") + wantSuffix()
 			if got := cli.FormatError(err, false); got != want {
 				t.Errorf("FormatError = %q, want %q", got, want)
 			}
@@ -269,7 +285,7 @@ func TestRunSkillRefreshSurfacesSourceFetchErrors(t *testing.T) {
 			setEnglishLocale(t)
 			t.Setenv("MULTICA_TOKEN", "test-token")
 			t.Setenv("MULTICA_WORKSPACE_ID", "workspace-123")
-			srv := newSkillSourceErrorServer(t, "/api/skills/skill-123/refresh", tc.status, tc.body)
+			srv, wantSuffix := newSkillSourceErrorServer(t, "/api/skills/skill-123/refresh", tc.status, tc.body)
 			defer srv.Close()
 			t.Setenv("MULTICA_SERVER_URL", srv.URL)
 
@@ -282,7 +298,7 @@ func TestRunSkillRefreshSurfacesSourceFetchErrors(t *testing.T) {
 			if err == nil {
 				t.Fatal("expected refresh to fail")
 			}
-			want := strings.ReplaceAll(tc.want, "{leadIn}", "Skill refresh failed: ")
+			want := strings.ReplaceAll(tc.want, "{leadIn}", "Skill refresh failed: ") + wantSuffix()
 			if got := cli.FormatError(err, false); got != want {
 				t.Errorf("FormatError = %q, want %q", got, want)
 			}

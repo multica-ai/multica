@@ -35,6 +35,10 @@ binds it again. Unbound is orthogonal to archived.
 `thinking_level`, `service_tier`, `custom_args`, `has_custom_env`,
 `custom_env_key_count`, and `skills`. It never returns plaintext `custom_env`.
 
+`agent list` is for finding agents, not for reading them: its rows leave out
+`instructions`, and each entry in `skills` has no `description`. Read either
+from `agent get <agent-id>`.
+
 ## Core model
 
 An agent is a workspace-scoped record. Creation is a single `POST /api/agents`

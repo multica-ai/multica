@@ -80,9 +80,9 @@ func newSelfMentionFixture(t *testing.T) selfMentionFixture {
 			t.Fatalf("create issue %q: %v", title, err)
 		}
 		t.Cleanup(func() {
-			testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE issue_id = $1`, id)
+			testPool.Exec(context.Background(), testutil.DeleteTasksWhere(`issue_id = $1`), id)
 			testPool.Exec(context.Background(), `DELETE FROM comment WHERE issue_id = $1`, id)
-			testPool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1`, id)
+			testPool.Exec(context.Background(), testutil.DeleteIssueByID, id)
 		})
 		return id
 	}
@@ -226,7 +226,7 @@ func TestEnqueueMentionedAgentTasks_SelfMentionDedupesAgainstPendingTask(t *test
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if _, err := testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE issue_id = $1`, fx.IssueAID); err != nil {
+			if _, err := testPool.Exec(ctx, testutil.DeleteTasksWhere(`issue_id = $1`), fx.IssueAID); err != nil {
 				t.Fatalf("reset tasks: %v", err)
 			}
 			if _, err := testPool.Exec(ctx, `

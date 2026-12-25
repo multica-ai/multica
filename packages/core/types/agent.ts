@@ -218,6 +218,7 @@ export type TaskFailureReason =
   | "codex_semantic_inactivity"
   | "runtime_offline"
   | "runtime_access_revoked"
+  | "project_access_revoked"
   | "runtime_reconnect_timeout"
   | "runtime_recovery"
   | "manual";
@@ -310,6 +311,12 @@ export interface TaskAttribution {
   delegated_from_task_id?: string;
   retry_of_task_id?: string;
   rerun_of_task_id?: string;
+  /**
+   * When the viewer asked for the work an agent handoff, an automatic retry or
+   * a wakeup now continues. Only on their own active runs in the workspace task snapshot;
+   * older servers never send it.
+   */
+  requested_at?: string;
 }
 
 /** Point-in-time identity of the actor that cancelled a run. */
@@ -353,6 +360,7 @@ export interface AgentTask {
   /** Set once an admin has cleared this run's log; absent otherwise. */
   transcript_purged_at?: string | null;
   transcript_purged_by?: string;
+  /** Always null on an agent's run history: that list does not return it. */
   result: unknown;
   error: string | null;
   // Empty string when the task is not in a failed state (the backend uses
@@ -593,6 +601,11 @@ export interface MikaBootstrapResponse extends Agent {
   onboarding_session?: ChatSession;
 }
 
+/**
+ * An agent as the agent list returns it: everything that names, places or
+ * picks one. Its prompt and the descriptions of its skills are not part of the
+ * list; `AgentDetail` (`GET /api/agents/:id`) carries them.
+ */
 export interface Agent {
   id: string;
   workspace_id: string;
@@ -610,18 +623,12 @@ export interface Agent {
   runtime_availability?: "online" | "unstable" | "offline";
   name: string;
   description: string;
-  /** What this agent's owner wrote. For a system agent this holds only the
-   *  workspace's own notes — the product half is `system_instructions`. */
-  instructions: string;
   /** Up to three agent-authored first-turn suggestions. Older servers omit it. */
   conversation_starters?: AgentConversationStarter[];
   /** Set for product-defined agents (e.g. "mika"). Absent for user- and
    *  template-created agents. Identity for "maintained by Multica" checks —
    *  never the display name, which owners may change. */
   system_key?: string;
-  /** Read-only product half of a system agent's prompt, served from the
-   *  backend binary. Absent for ordinary agents. */
-  system_instructions?: string;
   avatar_url: string | null;
   runtime_mode: AgentRuntimeMode;
   runtime_config: Record<string, unknown>;
@@ -729,13 +736,29 @@ export interface Agent {
    */
   service_tier?: string;
   owner_id: string | null;
-  skills: AgentSkillSummary[];
+  skills: AgentSkillRef[];
   /** Runtime-local skills this agent must not inherit. Older servers omit it. */
   disabled_runtime_skills?: DisabledRuntimeSkill[];
   created_at: string;
   updated_at: string;
   archived_at: string | null;
   archived_by: string | null;
+}
+
+/**
+ * An agent read on its own (`GET /api/agents/:id`, and what create, update,
+ * archive and restore answer with). Read the prompt and skill descriptions
+ * from here, never from a list row: a list row has neither, and treating the
+ * gap as an empty prompt lets a save replace the real one.
+ */
+export interface AgentDetail extends Agent {
+  /** What this agent's owner wrote. For a system agent this holds only the
+   *  workspace's own notes — the product half is `system_instructions`. */
+  instructions: string;
+  /** Read-only product half of a system agent's prompt, served from the
+   *  backend binary. Absent for ordinary agents. */
+  system_instructions?: string;
+  skills: AgentSkillSummary[];
 }
 
 export interface AgentConversationStarter {
@@ -764,16 +787,13 @@ export interface SetAgentRuntimeSkillEnabledRequest {
 }
 
 /**
- * Minimal skill shape embedded in an Agent payload (`GET /api/agents`,
- * `GET /api/agents/:id`). Only id/name/description are populated — the
- * agent list batch query joins exactly those three columns. For full skill
- * info, use `GET /api/agents/:id/skills` (returns `SkillSummary[]`) or
- * `GET /api/skills/:id` (returns the full `Skill`).
+ * A skill bound to an agent, as each row of the agent list (`GET /api/agents`)
+ * names it. The description belongs to the skill: read it from the workspace
+ * skill list (`GET /api/skills`) or from `AgentDetail`.
  */
-export interface AgentSkillSummary {
+export interface AgentSkillRef {
   id: string;
   name: string;
-  description: string;
 	/** Older servers omit this field; consumers must treat that as enabled. */
 	enabled?: boolean;
 	/**
@@ -781,6 +801,15 @@ export interface AgentSkillSummary {
 	 * agent still uses it; whoever manages the agent can toggle or remove it.
 	 */
 	restricted?: boolean;
+}
+
+/**
+ * A bound skill with its description, as `AgentDetail` embeds it. For full
+ * skill info, use `GET /api/agents/:id/skills` (returns `SkillSummary[]`) or
+ * `GET /api/skills/:id` (returns the full `Skill`).
+ */
+export interface AgentSkillSummary extends AgentSkillRef {
+  description: string;
 }
 
 export interface CreateAgentRequest {

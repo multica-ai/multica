@@ -258,8 +258,13 @@ const BUILTIN_FILTERS: Record<Exclude<BuiltinViewKey, "working">, IssueTableQuer
  * The request for an expanded built-in view: its filter, listed with the same
  * status, sub-issue and ordering settings as an expanded project. The
  * assignee setting is for projects only: a built-in already says whose
- * issues it lists. Working lists `workingIssueIds`, the issues agents are
- * running on, as the page does. `null` when the settings leave nothing to list.
+ * issues it lists.
+ *
+ * Working is the exception on status and sub-issue filtering: it lists every
+ * issue in `workingIssueIds` regardless of status (e.g. a Done issue running a
+ * deploy) or parent, keeping the expanded list aligned with the Working count
+ * while still honoring the sidebar ordering preference. Returns `null` for
+ * other built-ins when every status is hidden.
  */
 export function builtinSidebarRequest(
   builtin: BuiltinViewKey,
@@ -267,15 +272,25 @@ export function builtinSidebarRequest(
   statuses: readonly StatusRef[],
   workingIssueIds: readonly string[] = [],
 ): SidebarIssuesRequest | null {
+  if (builtin === "working") {
+    return {
+      table: {
+        scope: { kind: "workspace" },
+        filters: {
+          working_issue_ids: [...workingIssueIds].sort(),
+          include_sub_issues: true,
+        },
+        sort: { field: settings.sortBy, direction: settings.sortDirection },
+      },
+    };
+  }
   const shown = shownSidebarStatuses(settings, statuses);
   if (shown.length === 0) return null;
   return {
     table: {
       scope: { kind: "workspace" },
       filters: {
-        ...(builtin === "working"
-          ? { working_issue_ids: [...workingIssueIds].sort() }
-          : BUILTIN_FILTERS[builtin]),
+        ...BUILTIN_FILTERS[builtin],
         ...(shown.length < statuses.length ? { statuses: shown } : {}),
         include_sub_issues: settings.showSubIssues,
       },

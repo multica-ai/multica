@@ -17,16 +17,24 @@ import (
 // from registering or deregistering the same rows. The account ID comes from
 // the server because independently issued tokens can belong to one account.
 func (d *Daemon) acquireRuntimeOwnership(ctx context.Context) (*os.File, error) {
-	reqCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	defer cancel()
-	var account struct {
-		ID string `json:"id"`
-	}
-	if err := d.client.getJSON(reqCtx, "/api/me", &account); err != nil {
+	var accountID string
+	err := d.retryHandoffStartup(ctx, func() error {
+		reqCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		defer cancel()
+		var account struct {
+			ID string `json:"id"`
+		}
+		if err := d.client.getJSON(reqCtx, "/api/me", &account); err != nil {
+			return err
+		}
+		if account.ID == "" {
+			return fmt.Errorf("server returned no user ID")
+		}
+		accountID = account.ID
+		return nil
+	})
+	if err != nil {
 		return nil, fmt.Errorf("identify daemon account: %w", err)
-	}
-	if account.ID == "" {
-		return nil, fmt.Errorf("identify daemon account: server returned no user ID")
 	}
 
 	root, err := cli.ProfileDir("")
@@ -38,7 +46,7 @@ func (d *Daemon) acquireRuntimeOwnership(ctx context.Context) (*os.File, error) 
 		return nil, err
 	}
 	daemonID := strings.TrimSpace(d.cfg.DaemonID)
-	key := sha256.Sum256([]byte(d.cfg.ServerBaseURL + "\x00" + daemonID + "\x00" + account.ID))
+	key := sha256.Sum256([]byte(d.cfg.ServerBaseURL + "\x00" + daemonID + "\x00" + accountID))
 	base := filepath.Join(dir, fmt.Sprintf("%x", key))
 
 	// Keep the owner name and lock acquisition consistent when profiles race

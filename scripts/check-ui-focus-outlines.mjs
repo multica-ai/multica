@@ -78,16 +78,31 @@ function outlineRole(utility) {
   return null;
 }
 
+function legacyFocusRingFix(utility) {
+  if (/^ring-(?:3|\[3px\])$/.test(utility) || /^ring-ring\/.+/.test(utility)) {
+    return "focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring (or focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring for inputs)";
+  }
+  return null;
+}
+
 /** Checks class strings that land on one element; each finding keeps its source string. */
 export function classGroupViolations(strings) {
   const resets = new Set();
   const styles = [];
   const widths = [];
+  const legacyRings = [];
 
   for (const string of strings) {
     for (const token of string.text.split(/\s+/)) {
       if (!token) continue;
       const parsed = parseToken(token);
+      if (parsed.conditions.includes("focus-visible")) {
+        const legacyFix = legacyFocusRingFix(parsed.utility);
+        if (legacyFix) {
+          legacyRings.push({ string, token, fix: legacyFix });
+          continue;
+        }
+      }
       const role = outlineRole(parsed.utility);
       if (role === "reset") resets.add(parsed.element);
       else if (role === "style") styles.push(parsed);
@@ -95,7 +110,7 @@ export function classGroupViolations(strings) {
     }
   }
 
-  return widths
+  const cancelledOutlines = widths
     .filter(
       (width) =>
         resets.has(width.element) &&
@@ -110,18 +125,23 @@ export function classGroupViolations(strings) {
       token,
       fix: [...variants, "outline-solid"].join(":"),
     }));
+
+  return [...cancelledOutlines, ...legacyRings];
 }
 
 export function focusOutlineViolations(sourceText, filePath) {
   const file = repoPath(filePath);
+  const isTest = /\.test\.[^/]+$|\.spec\.[^/]+$|\/__tests__\/|\/test\//.test(file);
   return classGroups(sourceText, filePath).flatMap((strings) =>
-    classGroupViolations(strings).map(({ string, token, fix }) => ({
-      file,
-      line: string.line,
-      column: string.column,
-      token,
-      fix,
-    })),
+    classGroupViolations(strings)
+      .filter(({ token }) => !(isTest && legacyFocusRingFix(parseToken(token).utility)))
+      .map(({ string, token, fix }) => ({
+        file,
+        line: string.line,
+        column: string.column,
+        token,
+        fix,
+      })),
   );
 }
 
@@ -132,14 +152,14 @@ function main() {
   );
 
   if (violations.length > 0) {
-    console.error(`Focus outlines that outline-none cancels (${violations.length})`);
+    console.error(`Focus ring contract violations (${violations.length})`);
     for (const violation of violations) {
       console.error(
-        `  ${violation.file}:${violation.line}:${violation.column}  ${violation.token} draws nothing; add \`${violation.fix}\``,
+        `  ${violation.file}:${violation.line}:${violation.column}  ${violation.token} — use \`${violation.fix}\``,
       );
     }
     console.error(
-      "\nIn Tailwind v4, `outline-none` and `outline-hidden` set `--tw-outline-style: none`, and `outline-<n>` takes its style from that variable, so on the same element the ring is never drawn. Add `focus-visible:outline-solid` (under the same variants as the width) in the same place.",
+      "\nUse the unified solid keyboard focus outline (`focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring`) on controls, or `focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring` on text/select inputs. Avoid translucent `focus-visible:ring-ring/*` halos, `focus-visible:ring-3` / `focus-visible:ring-[3px]`, and `outline-none` without `focus-visible:outline-solid`.",
     );
     process.exit(1);
   }

@@ -907,6 +907,24 @@ describe("WSClient task subscriptions", () => {
     ws.disconnect();
   });
 
+  it("probe({ force: true }) redials a stalled initial connecting socket, while non-forced probe() leaves it alone", () => {
+    const ws = new WSClient("ws://example.test/ws");
+    ws.setAuth("tok", "acme");
+    ws.connect();
+    const initial = FakeWebSocket.lastInstance!;
+    const closeSpy = vi.spyOn(initial, "close");
+    expect(ws.getStatus()).toBe("connecting");
+
+    ws.probe();
+    expect(FakeWebSocket.lastInstance).toBe(initial);
+
+    ws.probe({ force: true });
+    expect(FakeWebSocket.lastInstance).not.toBe(initial);
+    expect(closeSpy).toHaveBeenCalledTimes(1);
+    expect(ws.getStatus()).toBe("connecting");
+    ws.disconnect();
+  });
+
   it("retries a subscription whose lookup failed, but not one that was refused", () => {
     const ws = new WSClient("ws://example.test/ws");
     const sock = authenticate(ws);

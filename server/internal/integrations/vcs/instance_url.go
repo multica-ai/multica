@@ -130,12 +130,18 @@ func isForbiddenInstanceHostname(host string) bool {
 var blockedInstancePrefixes = []netip.Prefix{
 	netip.MustParsePrefix("0.0.0.0/8"),
 	netip.MustParsePrefix("100.100.100.200/32"), // Alibaba metadata
-	netip.MustParsePrefix("fd00:ec2::/32"),      // AWS IPv6 metadata
+	// Only limited broadcast: the rest of 240.0.0.0/4 is in private use, for
+	// example Istio auto-allocates 240.240.0.0/16 to ServiceEntry hosts.
+	netip.MustParsePrefix("255.255.255.255/32"),
+	netip.MustParsePrefix("fd00:ec2::/32"), // AWS IPv6 metadata
+	netip.MustParsePrefix("100::/64"),      // discard-only (RFC 6666)
 	// IPv6 transition ranges carry an IPv4 destination that the checks above
-	// never see (2002:a9fe:a9fe::1 is 169.254.169.254 through a 6to4 relay).
+	// never see (2002:a9fe:a9fe::1 is 169.254.169.254 through a 6to4 relay,
+	// and Teredo embeds obfuscated IPv4 endpoints in 2001::/32).
 	// No Git instance lives here, so refuse them instead of decoding each one.
 	netip.MustParsePrefix("::/96"),          // deprecated IPv4-compatible
 	netip.MustParsePrefix("64:ff9b:1::/48"), // local-use NAT64 (RFC 8215)
+	netip.MustParsePrefix("2001::/32"),      // Teredo (RFC 4380)
 	netip.MustParsePrefix("2002::/16"),      // 6to4
 }
 

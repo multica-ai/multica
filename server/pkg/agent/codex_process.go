@@ -46,11 +46,12 @@ type codexTurnHooks struct {
 	onToolActivity           func(callID string, started bool)
 	sleep                    *codexSleep
 	onSemanticActivity       func(description string)
-	onReconnect              func(reason string)
+	onReconnect              func(reason string, counted bool)
 	onTurnDone               func(aborted bool)
 	guardianRateLimitCircuit *codexGuardianRateLimitCircuit
 	onGuardianRateLimit      func()
 	rateLimits               *rateLimitTracker
+	mcpLoginNotice           func(server string) string
 	preserveUsageBaseline    bool
 }
 
@@ -74,13 +75,17 @@ func (c *codexClient) attachTurnHooks(h codexTurnHooks) {
 	c.guardianRateLimitCircuit = h.guardianRateLimitCircuit
 	c.onGuardianRateLimit = h.onGuardianRateLimit
 	c.rateLimits = h.rateLimits
+	c.mcpLoginNotice = h.mcpLoginNotice
 
 	c.agentMessageStreams = nil
 	c.agentMessageOrder = nil
+	clear(c.openCommands)
+	c.turnUsedSubagents = false
 	c.turnCompleted = false
 	c.turnQuotaRefused = false
 	c.turnMayHaveModelWork = false
 	c.quotaRefusedBeforeWork.Store(false)
+	c.contextCompacted.Store(false)
 	c.setActiveTurnID("")
 
 	c.turnErrorMu.Lock()
@@ -115,6 +120,7 @@ func (c *codexClient) detachTurnHooks() {
 	c.onTurnDone = nil
 	c.onGuardianRateLimit = nil
 	c.rateLimits = nil
+	c.mcpLoginNotice = nil
 	c.agentMessageStreams = nil
 	c.agentMessageOrder = nil
 	c.setActiveTurnID("")
@@ -221,7 +227,8 @@ func (p *codexProcess) Close() bool {
 		startProcessWait := func() {
 			startWait.Do(func() {
 				go func() {
-					waitErr = p.cmd.Wait()
+					// Stops what codex left behind before reaping it.
+					waitErr = waitOwnedProcessLeader(p.cmd)
 					close(waitCh)
 				}()
 			})

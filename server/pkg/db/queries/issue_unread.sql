@@ -20,6 +20,35 @@ SET outcome = EXCLUDED.outcome,
     created_at = EXCLUDED.created_at
 RETURNING workspace_id, user_id;
 
+-- name: MarkIssueUnreadForSelectedSubscribers :many
+-- Marks an issue unread only for explicitly targeted active member subscribers
+-- (e.g. directed @member mentions or an addressed agent_question) and
+-- subscribers who opted into verbose squad_handoffs ("all"), unless
+-- @include_live_followers is false. Quiet bystanders stay undisturbed
+-- (MUL-11687).
+INSERT INTO issue_unread (workspace_id, user_id, issue_id, outcome, agent_id, task_id, created_at)
+SELECT i.workspace_id, s.user_id, i.id, sqlc.arg(outcome)::text, sqlc.narg(agent_id)::uuid, sqlc.narg(task_id)::uuid, now()
+FROM issue i
+JOIN issue_subscriber s
+  ON s.issue_id = i.id
+ AND s.user_type = 'member'
+ AND s.unsubscribed_at IS NULL
+ AND s.reason <> 'delegated'
+JOIN member m ON m.workspace_id = i.workspace_id AND m.user_id = s.user_id
+LEFT JOIN notification_preference np
+  ON np.workspace_id = i.workspace_id AND np.user_id = s.user_id
+WHERE i.id = sqlc.arg(issue_id)
+  AND (
+      s.user_id = ANY(@target_user_ids::uuid[])
+      OR (@include_live_followers::boolean AND np.preferences->>'squad_handoffs' = 'all')
+  )
+ON CONFLICT (workspace_id, user_id, issue_id) DO UPDATE
+SET outcome = EXCLUDED.outcome,
+    agent_id = EXCLUDED.agent_id,
+    task_id = EXCLUDED.task_id,
+    created_at = EXCLUDED.created_at
+RETURNING workspace_id, user_id;
+
 -- name: ListIssueUnread :many
 -- One page of the caller's unread issues in one workspace, newest first. Pages
 -- continue strictly after the (created_at, issue_id) of the previous page's

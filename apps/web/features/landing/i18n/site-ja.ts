@@ -44,7 +44,7 @@ export const jaSiteCopy: Pick<LandingDict, "site" | "home" | "demo" | "meta"> = 
     },
     pricing: {
       title: "料金",
-      description: "小さなチームは無料。Pro と Business はメンバー単位、Enterprise はセキュリティとセルフホスト向け。エージェントはどのプランでも無制限です。",
+      description: "小さなチームは無料。Pro と Business はメンバー単位、Scale は人数無制限の定額プラン、Enterprise はセキュリティとセルフホスト向け。エージェントはどのプランでも無制限です。",
       ogTitle: "料金 — Multica",
       ogDescription: "支払うのはチームの人数分。エージェントは使い放題。",
     },

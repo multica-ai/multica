@@ -19,17 +19,16 @@ export function QoderStatusBadge({
           : connection.status === "offline"
             ? "offline"
             : "starting";
-  const tone =
+  const variant =
     status === "online"
-      ? "bg-success/10 text-success"
+      ? "success"
       : status === "error"
-        ? "bg-destructive/10 text-destructive"
+        ? "destructive"
         : status === "starting"
-          ? "bg-warning/10 text-warning"
-          : "bg-muted text-muted-foreground";
+          ? "warning"
+          : "neutral";
   return (
-    <Badge variant="secondary" className={tone}>
-      <span aria-hidden="true" className="size-1.5 rounded-full bg-current" />
+    <Badge variant={variant} dot live={status === "starting"}>
       {t(($) => $.qoder[status])}
     </Badge>
   );

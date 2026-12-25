@@ -8,9 +8,9 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/events"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -35,24 +35,27 @@ func (s *failNthBeginTxStarter) Begin(ctx context.Context) (pgx.Tx, error) {
 	return s.inner.Begin(ctx)
 }
 
-// candidateFailDBTX passes every statement through EXCEPT the batch candidate
-// SELECT, which it fails — simulating a candidate query error after step-2
-// reclaims have already committed.
-type candidateFailDBTX struct{ inner db.DBTX }
+// candidateFailTxStarter passes every statement through EXCEPT the batch
+// candidate SELECT, which it fails — simulating a candidate query error after
+// step-2 reclaims have already committed. The SELECT runs in a transaction of
+// its own, so the failure is injected there.
+type candidateFailTxStarter struct{ inner TxStarter }
 
-func (f candidateFailDBTX) Exec(ctx context.Context, sql string, args ...interface{}) (pgconn.CommandTag, error) {
-	return f.inner.Exec(ctx, sql, args...)
+func (s candidateFailTxStarter) Begin(ctx context.Context) (pgx.Tx, error) {
+	tx, err := s.inner.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return candidateFailTx{Tx: tx}, nil
 }
 
-func (f candidateFailDBTX) Query(ctx context.Context, sql string, args ...interface{}) (pgx.Rows, error) {
-	if strings.Contains(sql, "ListQueuedClaimCandidatesByRuntimes") {
+type candidateFailTx struct{ pgx.Tx }
+
+func (tx candidateFailTx) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
+	if strings.Contains(sql, "ListClaimCandidateAgents") {
 		return nil, fmt.Errorf("injected candidate query failure")
 	}
-	return f.inner.Query(ctx, sql, args...)
-}
-
-func (f candidateFailDBTX) QueryRow(ctx context.Context, sql string, args ...interface{}) pgx.Row {
-	return f.inner.QueryRow(ctx, sql, args...)
+	return tx.Tx.Query(ctx, sql, args...)
 }
 
 // TestClaimTasksForRuntimes_PartialSuccessOnSecondAgentClaimFailure is the
@@ -63,7 +66,7 @@ func (f candidateFailDBTX) QueryRow(ctx context.Context, sql string, args ...int
 func TestClaimTasksForRuntimes_PartialSuccessOnSecondAgentClaimFailure(t *testing.T) {
 	ctx := context.Background()
 	pool := newTaskClaimRacePool(t)
-	tx := &failNthBeginTxStarter{inner: pool, failOn: 2} // 1st agent claims, 2nd errors
+	tx := &failNthBeginTxStarter{inner: pool, failOn: 3} // candidate list, 1st agent claims, 2nd errors
 	svc := NewTaskService(db.New(pool), tx, nil, events.New())
 
 	rt1, rt2 := batchClaimFixture(t, ctx, pool)
@@ -95,7 +98,7 @@ func TestClaimTasksForRuntimes_PartialSuccessOnSecondAgentClaimFailure(t *testin
 func TestClaimTasksForRuntimes_PartialSuccessOnCandidateQueryFailureAfterReclaim(t *testing.T) {
 	ctx := context.Background()
 	pool := newTaskClaimRacePool(t)
-	svc := NewTaskService(db.New(candidateFailDBTX{inner: pool}), pool, nil, events.New())
+	svc := NewTaskService(db.New(pool), candidateFailTxStarter{inner: pool}, nil, events.New())
 
 	rt1, rt2 := batchClaimFixture(t, ctx, pool)
 
@@ -124,8 +127,8 @@ func TestClaimTasksForRuntimes_PartialSuccessOnCandidateQueryFailureAfterReclaim
 	}
 	t.Cleanup(func() {
 		c := context.Background()
-		pool.Exec(c, `DELETE FROM agent_task_queue WHERE id = $1`, staleTaskID)
-		pool.Exec(c, `DELETE FROM issue WHERE id = $1`, issueID)
+		pool.Exec(c, testutil.DeleteTaskByID, staleTaskID)
+		pool.Exec(c, testutil.DeleteIssueByID, issueID)
 	})
 
 	ids := []pgtype.UUID{util.MustParseUUID(rt1), util.MustParseUUID(rt2)}

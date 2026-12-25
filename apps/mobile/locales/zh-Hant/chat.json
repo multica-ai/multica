@@ -21,7 +21,9 @@
     "file_too_large_title": "檔案過大",
     "file_too_large_message": "檔案必須小於 100 MB。",
     "working": "AI 代理正在處理…",
-    "message": "訊息…"
+    "message": "訊息…",
+    "steer": "插話到目前執行",
+    "after_run": "本輪結束後開始"
   },
   "empty": {
     "greeting": "你好，我是 {{name}}",
@@ -122,6 +124,7 @@
     "environment_prepare_failed": "無法準備執行環境",
     "runtime_access_denied": "無法存取該 AI 代理的私有執行時，暫時無法回覆。請將該執行時設為公開，或將 AI 代理綁定到可用的執行時。",
     "runtime_access_revoked": "執行時存取權限已被撤銷。再次執行前，請為 AI 代理綁定可用的執行時。",
+    "project_access_revoked": "已失去專案存取權限。發起這次執行的人或 AI 代理的所有者已無法查看該專案。",
     "invalid_task_identity": "執行身份不匹配",
     "agent_error_provider_auth_or_access": "提供商認證失敗",
     "agent_error_provider_quota_limit": "提供商配額已用盡",

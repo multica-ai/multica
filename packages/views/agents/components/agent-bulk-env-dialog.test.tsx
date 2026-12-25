@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { I18nProvider } from "@multica/core/i18n/react";
 import type {
@@ -178,14 +178,21 @@ describe("AgentBulkEnvDialog", () => {
   });
 
   it("flags an invalid name and does not ask the server", async () => {
-    renderDialog();
-    fillRow("1BAD-NAME", "x");
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      renderDialog();
+      fillRow("1BAD-NAME", "x");
 
-    expect(await screen.findByText(/isn't a valid name/)).toBeTruthy();
-    await new Promise((resolve) => setTimeout(resolve, 400));
-    expect(batchSpy).not.toHaveBeenCalled();
-    expect(
-      (screen.getByRole("button", { name: "Apply to 0 agents" }) as HTMLButtonElement).disabled,
-    ).toBe(true);
+      expect(screen.getByText(/isn't a valid name/)).toBeTruthy();
+      await act(async () => {
+        vi.advanceTimersByTime(400);
+      });
+      expect(batchSpy).not.toHaveBeenCalled();
+      expect(
+        (screen.getByRole("button", { name: "Apply to 0 agents" }) as HTMLButtonElement).disabled,
+      ).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

@@ -47,25 +47,25 @@ Choose the form that fits your report:
   environment details are optional supporting information.
 
 Select the affected area so we can route the report. Bug reports also ask for
-the deployment type. Screenshots are optional for issues; the mandatory
-screenshot rule below applies to PRs that change UI or interactions.
+the deployment type. Screenshots are optional for issue reports.
 
 ## Pull Request Requirements
 
-Use the [PR template](.github/PULL_REQUEST_TEMPLATE.md) with these five sections:
+Use the [PR template](.github/PULL_REQUEST_TEMPLATE.md) with these sections:
 
-1. **Problem:** Describe the concrete problem, who is affected, and why it matters.
-2. **Goal:** State the intended outcome of the change.
-3. **Proposal:** Explain the high-level design and why it achieves the goal.
+1. **ELI5 (recommended, optional):** 2–3 plain-English sentences (~60 words max) explaining what was broken or hard before, what changed, and what it means for users, with no file paths, symbol names, jargon, or childish metaphors. Keep **Problem** and **Goal** below focused on concrete details without repeating ELI5.
+2. **Problem:** Describe the concrete problem, who is affected, and why it matters.
+3. **Goal:** State the intended outcome of the change.
+4. **Proposal:** Explain the high-level design and why it achieves the goal.
    Make it understandable to a reader without much project background. Keep
    implementation details to a minimum.
-4. **Alternatives (optional):** When useful, briefly describe other approaches
+5. **Alternatives (optional):** When useful, briefly describe other approaches
    and why you did not choose them.
-5. **Screenshots:** For UI or interaction changes, attach screenshots or a
-   screen recording from the running app showing the affected screens and
-   states. Before/after comparisons are strongly preferred; for a new screen,
-   show the after state. If there is no UI or interaction impact, write "N/A"
-   and explain why.
+6. **Screenshots:** Show UI or interaction changes with screenshots or a
+   recording from the running app. Prefer before/after comparisons. For a new
+   screen, show the after state. [Internal PRs](#screenshots-and-recordings)
+   can refer to the Multica issue by key. External contributors must attach
+   the evidence to the PR. If there is no UI impact, write "N/A" and explain why.
 
 End the description with `Closes #<issue>` when the PR resolves an issue, and
 add `Supersedes #<pr>` when replacing an existing PR. Credit co-authors in a Git
@@ -73,10 +73,10 @@ commit on the PR branch (see [Crediting Co-Authors](#crediting-co-authors)), not
 only in the PR description. Report security vulnerabilities privately as
 described in [SECURITY.md](SECURITY.md), not in a pull request or issue.
 
-**UI or interaction PRs without screenshots or a recording are rejected by
-default.** Reviewers should request changes or close the PR until one is
-provided. PRs
-missing the problem, goal, or high-level proposal are also not ready for review.
+**External UI or interaction PRs without screenshots or a recording are rejected
+by default.** Request changes or close the PR until the contributor provides
+them. PRs missing the problem, goal, or high-level proposal are also not ready
+for review.
 
 Do not add or translate docs in `apps/docs/content/docs/` or root `README*.md`
 for features gated behind a default-off flag in
@@ -131,7 +131,12 @@ scripts/co-author --amend 4362
 
 ### Screenshots and Recordings
 
-Store PR evidence as [GitHub attachments](https://docs.github.com/en/github-cli/github-cli/attaching-files-with-github-cli).
+**Internal PRs** from team members or team agents need no GitHub attachments.
+Keep screenshots, recordings, and motion results on the Multica issue for
+review. Use only the issue key in the public PR. Missing GitHub attachments
+alone never block internal review or merge.
+
+**External PRs** with UI or interaction changes require [GitHub attachments](https://docs.github.com/en/github-cli/github-cli/attaching-files-with-github-cli).
 Their URLs do not depend on a temporary Git branch and have no preset expiry;
 GitHub does not promise permanent archival. Keep visual-test reference images
 with their tests, and use CI artifacts for temporary debugging reports. Actions
@@ -549,9 +554,11 @@ determines how `multica repo checkout` configures commits.
 For repositories covered by the workspace's GitHub App, the daemon sets
 `<agent name> (Multica)` as the author and the GitHub App bot as the committer.
 The checkout's credential helper obtains a short-lived repository token for
-pushes. Leave the checkout's identity settings in place. With **Co-authored-by**
-enabled, Multica credits the person who triggered the run when their Git
-identity is configured under **Settings → Profile**.
+pushes. Leave the checkout's identity settings in place. Multica credits the
+person who triggered the run using their Git identity from **Settings → Profile**.
+They can connect GitHub or enter a commit name and email manually. The workspace
+**Co-authored-by** switch controls the generic Multica credit in non-managed
+checkouts. Pausing GitHub features suspends both kinds of automatic credit.
 
 #### Runtime host Git identity
 

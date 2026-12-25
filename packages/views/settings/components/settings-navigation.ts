@@ -1,3 +1,5 @@
+import type { ListWecomInstallationsResponse, MemberRole } from "@multica/core/types";
+
 /** Messaging integrations that live under the Channels page. */
 export const CHANNEL_INTEGRATIONS = [
   "lark",
@@ -9,6 +11,12 @@ export const CHANNEL_INTEGRATIONS = [
 ] as const;
 
 export type ChannelIntegration = (typeof CHANNEL_INTEGRATIONS)[number];
+
+// Don't advertise WeCom before the deployment enables it. Keep existing
+// bots reachable from both the settings list and its search results.
+export function showWecomInSettings(data: ListWecomInstallationsResponse | undefined) {
+  return !!data && (data.configured || data.installations.some((bot) => bot.status === "active"));
+}
 
 export function isChannelIntegration(
   value: string | null,
@@ -29,7 +37,7 @@ const APPEARANCE_SECTIONS: Record<string, string | null> = {
 
 export interface SettingsLocation {
   tab: string;
-  /** In-page anchor to scroll to (see `SettingsSection`/`SettingsRow`). */
+  /** In-page anchor or sub-view to focus (see `SettingsSection`/`SettingsRow`). */
   section: string | null;
   /** Reserved for settings locations outside messaging. */
   integration: string | null;
@@ -51,10 +59,10 @@ function isPersonalComposioCallback(params: URLSearchParams) {
  * `?tab=apps&connected=…[&scope=team]` (once `?tab=integrations&connected=…`)
  * — so these mappings are part of the URL contract, not bookmarks we can drop.
  *
- * The workspace's apps and accounts left settings for the Apps page: `apps`
- * here means "redirect to it", and section `accounts` its Accounts tab, where
- * a personal connection returns. `accounts` and `connected-accounts` were
- * settings tabs before.
+ * Merged tabs keep every historical entry working seamlessly:
+ * - `tokens` / `multica-mcp` -> `access` (sub-view `tokens` / `mcp`)
+ * - `labels` (with optional `scope=skill`) / `properties` -> `taxonomy`
+ *   (sub-view `issue` / `skill` / `properties`)
  */
 export function resolveSettingsLocation(
   params: URLSearchParams,
@@ -63,6 +71,18 @@ export function resolveSettingsLocation(
   const section = params.get("section");
   const integration = params.get("integration");
   switch (tab) {
+    case "tokens":
+      return { tab: "access", section: section ?? "tokens", integration: null };
+    case "multica-mcp":
+      return { tab: "access", section: section ?? "mcp", integration: null };
+    case "labels":
+      return {
+        tab: "taxonomy",
+        section: section ?? (params.get("scope") === "skill" ? "skill" : "issue"),
+        integration: null,
+      };
+    case "properties":
+      return { tab: "taxonomy", section: section ?? "properties", integration: null };
     case "issue-statuses":
       return { tab: "workflows", section: null, integration: null };
     case "issue":
@@ -121,7 +141,7 @@ export function settingsHref(
   pathname: string,
   searchParams: URLSearchParams,
   tab: string,
-  detail: { section?: string; integration?: string } = {},
+  detail: { section?: string; integration?: string; view?: string } = {},
 ) {
   const params = new URLSearchParams(searchParams);
   params.set("tab", tab);
@@ -132,6 +152,7 @@ export function settingsHref(
   params.delete("comment");
   if (detail.section) params.set("section", detail.section);
   if (detail.integration) params.set("integration", detail.integration);
+  if (detail.view) params.set("view", detail.view);
   return `${pathname}?${params.toString()}`;
 }
 
@@ -145,4 +166,61 @@ export function movedAppsHref(appsPath: string, searchParams: URLSearchParams, s
   }
   const search = params.toString();
   return search ? `${appsPath}?${search}` : appsPath;
+}
+
+export type DeveloperAccessView = "mcp" | "logs" | "tokens";
+export type TaxonomyView = "issue" | "skill" | "properties";
+
+/**
+ * Workspace MCP authorization and audit logs are blocked on the server for
+ * guests (`mcpoauth/service.go`, `middleware/guest.go`). Fail closed before
+ * the workspace role resolves as well as in guest mode so segmented views,
+ * search results, and legacy links all share one visibility contract.
+ */
+export function canAccessWorkspaceMcp(
+  role: MemberRole | null | undefined,
+  hasWorkspace: boolean,
+): boolean {
+  return (
+    hasWorkspace &&
+    (role === "owner" || role === "admin" || role === "member")
+  );
+}
+
+export function visibleDeveloperAccessViews(
+  role: MemberRole | null | undefined,
+  hasWorkspace: boolean,
+): readonly DeveloperAccessView[] {
+  return canAccessWorkspaceMcp(role, hasWorkspace)
+    ? (["mcp", "logs", "tokens"] as const)
+    : (["tokens"] as const);
+}
+
+export function resolveDeveloperAccessView(
+  searchParams: URLSearchParams,
+  options: { role: MemberRole | null | undefined; hasWorkspace: boolean },
+): DeveloperAccessView {
+  const allowed = visibleDeveloperAccessViews(options.role, options.hasWorkspace);
+  const explicit = searchParams.get("view");
+  if (explicit === "tokens") return "tokens";
+  if (explicit === "logs" && allowed.includes("logs")) return "logs";
+  if (explicit === "mcp" && allowed.includes("mcp")) return "mcp";
+  const location = resolveSettingsLocation(searchParams);
+  if (location.section === "tokens") return "tokens";
+  if (location.section === "logs" && allowed.includes("logs")) return "logs";
+  if (location.section === "mcp" && allowed.includes("mcp")) return "mcp";
+  return allowed[0]!;
+}
+
+export function resolveTaxonomyView(searchParams: URLSearchParams): TaxonomyView {
+  const explicit = searchParams.get("view");
+  if (explicit === "issue" || explicit === "skill" || explicit === "properties") {
+    return explicit;
+  }
+  const scope = searchParams.get("scope");
+  if (scope === "skill") return "skill";
+  const location = resolveSettingsLocation(searchParams);
+  if (location.section === "properties") return "properties";
+  if (location.section === "skill") return "skill";
+  return "issue";
 }

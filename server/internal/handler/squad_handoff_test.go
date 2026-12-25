@@ -305,6 +305,83 @@ func TestDirectSquadHandoffRouting(t *testing.T) {
 	})
 }
 
+// asGuest moves the fixture's issue to a member, as when the squad was only
+// @mentioned into it, and has the leader delegate to member A in a comment. It
+// returns that delegation comment.
+func (f squadHandoffFixture) asGuest(t *testing.T) string {
+	t.Helper()
+	dbfx.Exec(t, `UPDATE issue SET assignee_type = 'member', assignee_id = $2 WHERE id = $1`, f.issueID, testUserID)
+	leaderTask := dbfx.Task(t, f.leaderID, testutil.Cols{
+		"runtime_id": f.leaderRuntime, "issue_id": f.issueID, "status": "completed",
+		"is_leader_task": true, "squad_id": f.squadID,
+		"originator_user_id": testUserID, "accountable_user_id": testUserID,
+	})
+	delegation := dbfx.Comment(t, f.issueID, handoffMention("agent", "Builder", f.memberA)+" please build it", testutil.Cols{
+		"author_type": "agent", "author_id": f.leaderID, "source_task_id": leaderTask,
+	})
+	dbfx.Exec(t, `UPDATE agent_task_queue SET trigger_comment_id = $2, trigger_evidence_kind = 'comment', delegated_from_task_id = $3 WHERE id = $1`,
+		f.memberATask, delegation, leaderTask)
+	dbfx.Cleanup(t, testutil.DeleteTasksWhere("issue_id = $1"), f.issueID)
+	dbfx.Cleanup(t, "DELETE FROM comment WHERE issue_id = $1", f.issueID)
+	return delegation
+}
+
+// MUL-12033: a squad @mentioned into someone else's issue follows its handoff
+// mode for replies that hand the work to a person.
+func TestGuestSquadPersonHandoffRouting(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+	person := handoffMention("member", "Owner", testUserID)
+	unknownAgent := handoffMention("agent", "Reviewer", "00000000-0000-4000-8000-000000000001")
+	for _, tc := range []struct {
+		name, mode string
+		replies    []string
+		outsider   bool // the worker is not a member of the squad
+		wantLeader int
+	}{
+		{name: "two replies to a person", mode: service.SquadHandoffModeDirect, replies: []string{person + " here is the preview", person + " which option should ship?"}},
+		{name: "refused agent next to a person", mode: service.SquadHandoffModeDirect, replies: []string{unknownAgent + " " + person + " please check"}},
+		{name: "no next owner", mode: service.SquadHandoffModeDirect, replies: []string{"Done."}, wantLeader: 1},
+		{name: "everyone is not a next owner", mode: service.SquadHandoffModeDirect, replies: []string{"[@all](mention://all/all) done"}, wantLeader: 1},
+		{name: "refused agent only", mode: service.SquadHandoffModeDirect, replies: []string{unknownAgent + " please review"}, wantLeader: 1},
+		{name: "worker outside the squad", mode: service.SquadHandoffModeDirect, replies: []string{person + " please check"}, outsider: true, wantLeader: 1},
+		{name: "leader mode", mode: service.SquadHandoffModeLeader, replies: []string{person + " please check"}, wantLeader: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newSquadHandoffFixture(t, tc.mode)
+			delegation := f.asGuest(t)
+			if tc.outsider {
+				dbfx.Exec(t, `DELETE FROM squad_member WHERE squad_id = $1 AND member_id = $2`, f.squadID, f.memberA)
+			}
+			for _, reply := range tc.replies {
+				got := postAgentComment(t, f.issueID, f.memberA, f.memberATask, map[string]any{"content": reply, "parent_id": delegation})
+				if got.NoAgentRoute {
+					t.Fatalf("reply %q got the no-route hint", reply)
+				}
+			}
+			if n := f.queuedTasks(t, f.leaderID); n != tc.wantLeader {
+				t.Fatalf("leader runs = %d, want %d", n, tc.wantLeader)
+			}
+			if got := f.handoffs(t); len(got) != 0 {
+				t.Fatalf("a guest squad must not record handoffs, got %+v", got)
+			}
+		})
+	}
+
+	t.Run("does not fall through to the assigned squad", func(t *testing.T) {
+		f := newSquadHandoffFixture(t, service.SquadHandoffModeDirect)
+		delegation := f.asGuest(t)
+		assignedLeader := dbfx.Agent(t, "Assigned leader", f.leaderRuntime)
+		dbfx.Exec(t, `UPDATE issue SET assignee_type = 'squad', assignee_id = $2 WHERE id = $1`,
+			f.issueID, dbfx.Squad(t, "Assigned squad", assignedLeader))
+		postAgentComment(t, f.issueID, f.memberA, f.memberATask, map[string]any{"content": person + " please check", "parent_id": delegation})
+		if f.queuedTasks(t, f.leaderID) != 0 || f.queuedTasks(t, assignedLeader) != 0 {
+			t.Fatal("a guest member's handoff to a person must wake neither leader")
+		}
+	})
+}
+
 func TestClaim_SquadMemberTaskGetsMemberBrief(t *testing.T) {
 	if testHandler == nil || testPool == nil {
 		t.Skip("database not available")

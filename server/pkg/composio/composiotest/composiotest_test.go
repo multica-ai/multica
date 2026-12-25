@@ -68,11 +68,11 @@ func TestCheckRejectsFieldsComposioDoesNotReturn(t *testing.T) {
 func TestCheckReportsTypesRequiredFieldsAndEnums(t *testing.T) {
 	body := composiotest.Example(t, "GET /connected_accounts", nil)
 	account := body["items"].([]any)[0].(map[string]any)
-	delete(account, "user_id")
+	delete(account, "id")
 	account["status"] = "CONNECTED"
 	account["is_disabled"] = "no"
 	err := composiotest.Check("GET /connected_accounts", 200, body)
-	wantProblem(t, err, "$.items[0]: misses required field user_id")
+	wantProblem(t, err, "$.items[0]: misses required field id")
 	wantProblem(t, err, `$.items[0].status: "CONNECTED" is not one of`)
 	wantProblem(t, err, "$.items[0].is_disabled: is string, the spec says boolean")
 }

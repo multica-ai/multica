@@ -30,7 +30,9 @@ func TestAPIRateLimitCoversRESTRoutes(t *testing.T) {
 		for i, mw := range mws {
 			name := middlewareName(mw)
 			switch {
-			case strings.HasSuffix(name, "/middleware.Auth.1"), strings.HasSuffix(name, "/middleware.Auth.func1"):
+			// Inlining changes the package prefix and numeric closure suffix.
+			// Match the Auth function boundary instead of a compiler-specific name.
+			case strings.Contains(name, ".Auth."):
 				authAt = i
 			case strings.HasSuffix(name, "(*APIRateLimiter).Middleware-fm"):
 				limitAt = i

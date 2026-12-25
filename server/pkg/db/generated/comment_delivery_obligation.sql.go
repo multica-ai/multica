@@ -75,69 +75,73 @@ func (q *Queries) ClaimCommentDeliveryObligations(ctx context.Context, batchSize
 }
 
 const commentDeliveryObligationCoverage = `-- name: CommentDeliveryObligationCoverage :one
+WITH runs AS MATERIALIZED (
+    SELECT t.id, t.status, t.created_at, t.dispatched_at, t.cancelled_by_type, t.cancelled_by_id,
+           (t.trigger_comment_id = $4 OR $4 = ANY(t.coalesced_comment_ids)) AS assigned,
+           $4 = ANY(t.delivered_comment_ids) AS delivered,
+           t.context -> 'delivered_comment_revisions' -> ($4::uuid)::text AS delivered_revision,
+           t.context -> 'cancelled_comment_revisions' -> ($4::uuid)::text AS cancelled_revision,
+           t.context ->> 'comment_change_cancelled_task_id' AS change_cancelled_task_id
+    FROM agent_task_queue t
+    WHERE t.issue_id = $6
+      -- IS TRUE keeps agent_id a plain filter. As an index condition it makes
+      -- the planner also read every task the agent ever ran.
+      AND (t.agent_id = $5) IS TRUE
+      AND (t.trigger_comment_id = $4 OR $4 = ANY(t.coalesced_comment_ids)
+           OR $4 = ANY(t.delivered_comment_ids))
+)
 SELECT
     EXISTS (
-        SELECT 1 FROM agent_task_queue t
-        JOIN comment c ON c.id = $1 AND c.workspace_id = $2
-        JOIN comment_delivery_obligation o ON o.comment_id = c.id AND o.workspace_id = c.workspace_id AND o.agent_id = $3
-        WHERE t.issue_id = c.issue_id AND t.agent_id = $3
-          AND (
-              (t.status IN ('completed', 'failed', 'cancelled')
-               AND c.id = ANY(t.delivered_comment_ids)
+        SELECT 1 FROM runs t
+        WHERE (t.status IN ('completed', 'failed', 'cancelled') AND t.delivered
                -- Editing or deleting another input cancels the whole claimed
                -- batch and requeues the survivors. That cancellation did not
                -- finish this input, so its receipt does not cover it.
-               AND (t.context ->> 'comment_change_cancelled_task_id') IS DISTINCT FROM t.id::text
+               AND t.change_cancelled_task_id IS DISTINCT FROM t.id::text
                AND (
-                   (jsonb_typeof(t.context -> 'delivered_comment_revisions' -> c.id::text) = 'number'
-                    AND t.context -> 'delivered_comment_revisions' -> c.id::text >= to_jsonb(o.comment_revision))
+                   (jsonb_typeof(t.delivered_revision) = 'number'
+                    AND t.delivered_revision >= to_jsonb($1::bigint))
                    -- Older claimers write IDs only. Never let that fallback
                    -- override an explicit revision or acknowledge a later edit.
-                   OR (t.context -> 'delivered_comment_revisions' -> c.id::text IS NULL
-                       AND t.dispatched_at >= o.input_updated_at)
+                   OR (t.delivered_revision IS NULL AND t.dispatched_at >= $2)
                ))
-              OR (t.status = 'cancelled' AND t.cancelled_by_type IN ('member', 'agent')
-                  AND t.cancelled_by_id IS NOT NULL
-                  AND jsonb_typeof(t.context -> 'cancelled_comment_revisions' -> c.id::text) = 'number'
-                  AND t.context -> 'cancelled_comment_revisions' -> c.id::text >= to_jsonb(o.comment_revision)
-                  AND (t.trigger_comment_id = c.id OR c.id = ANY(t.coalesced_comment_ids)))
-          )
+           OR (t.status = 'cancelled' AND t.cancelled_by_type IN ('member', 'agent')
+               AND t.cancelled_by_id IS NOT NULL
+               AND jsonb_typeof(t.cancelled_revision) = 'number'
+               AND t.cancelled_revision >= to_jsonb($1::bigint)
+               AND t.assigned)
     ) OR EXISTS (
         -- Stop after two system-terminated tasks created for this input.
         -- Earlier coalesced tasks do not consume a new text version's budget.
         -- Repairing a batch after a comment edit/delete is recoverable; only
         -- a marker for this exact task excludes its cancellation from the limit.
-        SELECT 1 FROM agent_task_queue t
-        JOIN comment_delivery_obligation o
-          ON o.comment_id = $1 AND o.workspace_id = $2 AND o.agent_id = $3
-        WHERE t.issue_id = o.issue_id AND t.agent_id = o.agent_id
-          AND t.created_at >= o.input_updated_at
-          AND (t.trigger_comment_id = o.comment_id OR o.comment_id = ANY(t.coalesced_comment_ids))
+        SELECT 1 FROM runs t
+        WHERE t.assigned AND t.created_at >= $2
           AND (t.status = 'failed' OR (
               t.status = 'cancelled' AND (t.cancelled_by_type IS NULL OR t.cancelled_by_type = 'system')
-              AND (t.context ->> 'comment_change_cancelled_task_id') IS DISTINCT FROM t.id::text
+              AND t.change_cancelled_task_id IS DISTINCT FROM t.id::text
           ))
         LIMIT 1 OFFSET 1
     ) OR EXISTS (
         SELECT 1 FROM task_supplement s
         JOIN agent_task_queue t ON t.id = s.task_id
         JOIN comment c ON c.id = s.comment_id AND c.workspace_id = s.workspace_id
-        WHERE s.workspace_id = $2 AND s.comment_id = $1 AND t.agent_id = $3
+        WHERE s.workspace_id = $3 AND s.comment_id = $4 AND t.agent_id = $5
           AND (c.author_type <> 'agent' OR s.status = 'delivered')
     ) AS settled,
     EXISTS (
-        SELECT 1 FROM agent_task_queue t
-        JOIN comment c ON c.id = $1 AND c.workspace_id = $2
-        WHERE t.issue_id = c.issue_id AND t.agent_id = $3
-          AND t.status IN ('queued', 'deferred', 'dispatched', 'running', 'waiting_local_directory')
-          AND (t.trigger_comment_id = c.id OR c.id = ANY(t.coalesced_comment_ids))
+        SELECT 1 FROM runs t
+        WHERE t.assigned AND t.status IN ('queued', 'deferred', 'dispatched', 'running', 'waiting_local_directory')
     ) AS planned
 `
 
 type CommentDeliveryObligationCoverageParams struct {
-	CommentID   pgtype.UUID `json:"comment_id"`
-	WorkspaceID pgtype.UUID `json:"workspace_id"`
-	AgentID     pgtype.UUID `json:"agent_id"`
+	CommentRevision int64              `json:"comment_revision"`
+	InputUpdatedAt  pgtype.Timestamptz `json:"input_updated_at"`
+	WorkspaceID     pgtype.UUID        `json:"workspace_id"`
+	CommentID       pgtype.UUID        `json:"comment_id"`
+	AgentID         pgtype.UUID        `json:"agent_id"`
+	IssueID         pgtype.UUID        `json:"issue_id"`
 }
 
 type CommentDeliveryObligationCoverageRow struct {
@@ -145,8 +149,22 @@ type CommentDeliveryObligationCoverageRow struct {
 	Planned bool        `json:"planned"`
 }
 
+// The issue, revision and input time come from the claimed obligation. Reading
+// comment_delivery_obligation here would replan this statement whenever that
+// small, busy table is analyzed, and planning costs far more than running it:
+// each reference to agent_task_queue makes the planner check all of its
+// indexes. So the task table is read once, in runs (MUL-12315). A claim that
+// was overtaken by an edit is judged by its own revision; settling it is
+// harmless because DeleteCommentDeliveryObligation matches that revision.
 func (q *Queries) CommentDeliveryObligationCoverage(ctx context.Context, arg CommentDeliveryObligationCoverageParams) (CommentDeliveryObligationCoverageRow, error) {
-	row := q.db.QueryRow(ctx, commentDeliveryObligationCoverage, arg.CommentID, arg.WorkspaceID, arg.AgentID)
+	row := q.db.QueryRow(ctx, commentDeliveryObligationCoverage,
+		arg.CommentRevision,
+		arg.InputUpdatedAt,
+		arg.WorkspaceID,
+		arg.CommentID,
+		arg.AgentID,
+		arg.IssueID,
+	)
 	var i CommentDeliveryObligationCoverageRow
 	err := row.Scan(&i.Settled, &i.Planned)
 	return i, err
@@ -354,7 +372,7 @@ func (q *Queries) LockCommentDeliveryOwners(ctx context.Context, arg LockComment
 }
 
 const lockCommentDeliverySource = `-- name: LockCommentDeliverySource :one
-SELECT id, issue_id, author_type, author_id, content, type, created_at, updated_at, parent_id, workspace_id, resolved_at, resolved_by_type, resolved_by_id, source_task_id, quick_action_id, via_plugin_id, revision, recovery_settled_at, deleted_at, suppressed_agent_ids, pinned_at, pinned_by_type, pinned_by_id, actor_source, actor_source_label, question, question_answer, question_answered_at, question_answer_comment_id FROM comment
+SELECT id, issue_id, author_type, author_id, content, type, created_at, updated_at, parent_id, workspace_id, resolved_at, resolved_by_type, resolved_by_id, source_task_id, quick_action_id, via_plugin_id, revision, recovery_settled_at, deleted_at, suppressed_agent_ids, pinned_at, pinned_by_type, pinned_by_id, actor_source, actor_source_label, question, question_answer, question_answered_at, question_answer_comment_id, reply_actions FROM comment
 WHERE id = $1 AND workspace_id = $2
 FOR SHARE
 `
@@ -397,13 +415,19 @@ func (q *Queries) LockCommentDeliverySource(ctx context.Context, arg LockComment
 		&i.QuestionAnswer,
 		&i.QuestionAnsweredAt,
 		&i.QuestionAnswerCommentID,
+		&i.ReplyActions,
 	)
 	return i, err
 }
 
 const releaseCommentDeliveryObligation = `-- name: ReleaseCommentDeliveryObligation :exec
 UPDATE comment_delivery_obligation
-SET lease_until = '-infinity'
+SET lease_until = '-infinity',
+    next_attempt_at = CASE
+        WHEN next_attempt_at = lease_until
+        THEN now() + LEAST(GREATEST(now() - created_at, interval '30 seconds'), interval '5 minutes')
+        ELSE next_attempt_at
+    END
 WHERE workspace_id = $1 AND comment_id = $2 AND agent_id = $3
   AND comment_revision = $4 AND lease_until = $5
 `
@@ -416,6 +440,12 @@ type ReleaseCommentDeliveryObligationParams struct {
 	LeaseUntil      pgtype.Timestamptz `json:"lease_until"`
 }
 
+// Input that is still pending after an attempt usually waits on an active
+// task, which WakeCommentDeliveryObligations reports when it ends. Until then
+// the next check backs off with the input's age: 30 seconds while it is new,
+// doubling to at most five minutes. A claim sets next_attempt_at equal to
+// lease_until, so a differing value is a wakeup that arrived during this
+// attempt and is kept.
 func (q *Queries) ReleaseCommentDeliveryObligation(ctx context.Context, arg ReleaseCommentDeliveryObligationParams) error {
 	_, err := q.db.Exec(ctx, releaseCommentDeliveryObligation,
 		arg.WorkspaceID,
@@ -487,7 +517,7 @@ WITH admission_agent AS MATERIALIZED (
 ), admission_source AS MATERIALIZED (
     -- Recheck the locked tuple after an owner/edit wait, before INSERT can
     -- wait on a withdrawn obligation and reuse its older statement snapshot.
-    SELECT c.id, c.issue_id, c.author_type, c.author_id, c.content, c.type, c.created_at, c.updated_at, c.parent_id, c.workspace_id, c.resolved_at, c.resolved_by_type, c.resolved_by_id, c.source_task_id, c.quick_action_id, c.via_plugin_id, c.revision, c.recovery_settled_at, c.deleted_at, c.suppressed_agent_ids, c.pinned_at, c.pinned_by_type, c.pinned_by_id, c.actor_source, c.actor_source_label, c.question, c.question_answer, c.question_answered_at, c.question_answer_comment_id FROM comment c
+    SELECT c.id, c.issue_id, c.author_type, c.author_id, c.content, c.type, c.created_at, c.updated_at, c.parent_id, c.workspace_id, c.resolved_at, c.resolved_by_type, c.resolved_by_id, c.source_task_id, c.quick_action_id, c.via_plugin_id, c.revision, c.recovery_settled_at, c.deleted_at, c.suppressed_agent_ids, c.pinned_at, c.pinned_by_type, c.pinned_by_id, c.actor_source, c.actor_source_label, c.question, c.question_answer, c.question_answered_at, c.question_answer_comment_id, c.reply_actions FROM comment c
     JOIN admission_owners a ON a.workspace_id = c.workspace_id AND a.locked
     JOIN issue i ON i.id = c.issue_id AND i.workspace_id = c.workspace_id
     WHERE c.id = $7
@@ -595,4 +625,25 @@ func (q *Queries) UpsertCommentDeliveryObligation(ctx context.Context, arg Upser
 		&i.LeaseUntil,
 	)
 	return i, err
+}
+
+const wakeCommentDeliveryObligations = `-- name: WakeCommentDeliveryObligations :exec
+UPDATE comment_delivery_obligation o
+SET next_attempt_at = now()
+FROM issue i
+WHERE i.id = $1 AND o.workspace_id = i.workspace_id AND o.issue_id = i.id
+  AND o.agent_id = $2 AND o.next_attempt_at > now()
+`
+
+type WakeCommentDeliveryObligationsParams struct {
+	IssueID pgtype.UUID `json:"issue_id"`
+	AgentID pgtype.UUID `json:"agent_id"`
+}
+
+// A task of this agent on this issue reached a terminal state. Input waiting
+// for it becomes due now instead of at the end of its backoff. This runs after
+// the task's transaction commits and locks only these rows.
+func (q *Queries) WakeCommentDeliveryObligations(ctx context.Context, arg WakeCommentDeliveryObligationsParams) error {
+	_, err := q.db.Exec(ctx, wakeCommentDeliveryObligations, arg.IssueID, arg.AgentID)
+	return err
 }

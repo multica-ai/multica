@@ -12,6 +12,8 @@ import type { IssueCreateDefaults } from "./types";
 
 export type IssueSurfaceMutationOptions = {
   errorMessage?: string;
+  /** Skip the `issue-run-confirm` gate when a workflow handoff dialog already confirmed the transition. */
+  skipRunConfirm?: boolean;
   onSuccess?: (issue: Issue) => void;
   onError?: (err: unknown) => void;
   onSettled?: () => void;

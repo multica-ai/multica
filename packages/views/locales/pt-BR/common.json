@@ -143,6 +143,18 @@
     "back_to_multica": "Voltar ao Multica"
   },
   "navigation": {
-    "open_in_new_tab": "Abrir em nova aba"
+    "open_in_new_tab": "Abrir em nova aba",
+    "open_in_desktop": "Abrir no desktop"
+  },
+  "date_input": {
+    "placeholder": "Tente fri, in 2 weeks, dec 25...",
+    "invalid": "Informe uma data como fri, in 2 weeks ou dec 25."
+  },
+  "desktop_handoff": {
+    "opening_title": "Abrindo no aplicativo desktop",
+    "opening_body": "Não abriu? Tente novamente ou continue vendo na web.",
+    "disable_auto_open": "Não abrir automaticamente",
+    "try_again": "Tentar novamente",
+    "close": "Fechar"
   }
 }

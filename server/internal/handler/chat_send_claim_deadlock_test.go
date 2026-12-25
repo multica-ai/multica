@@ -171,7 +171,7 @@ func TestDirectChatConcurrentSendsAcrossSessionsWhileDaemonClaims(t *testing.T) 
 	dbfx.Exec(t, `UPDATE agent SET max_concurrent_tasks = $1 WHERE id = $2`, (rounds+1)*sessions, agentID)
 	t.Cleanup(func() {
 		testPool.Exec(context.Background(), `DELETE FROM task_token WHERE agent_id = $1`, agentID)
-		testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE agent_id = $1`, agentID)
+		testPool.Exec(context.Background(), testutil.DeleteTasksWhere(`agent_id = $1`), agentID)
 	})
 	sessionIDs := []string{firstSessionID}
 	for i := 1; i < sessions; i++ {
