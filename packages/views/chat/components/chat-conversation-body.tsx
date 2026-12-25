@@ -114,6 +114,8 @@ export interface ChatConversationBodyProps {
   onRetryProjectCheckin?: () => void | Promise<unknown>;
   /** Optional surface-specific ChatInput affordances. */
   inputLeftAdornment?: ReactNode;
+  /** Why the composer is locked while no agent is chosen (defaults to "create an agent"). */
+  inputNoAgentPlaceholder?: string;
   inputContextItems?: MentionItem[];
   inputPageContext?: MentionItem | null;
   inputProjects?: Project[];
@@ -154,6 +156,7 @@ export function ChatConversationBody({
   freshContextMode,
   onRetryProjectCheckin,
   inputLeftAdornment,
+  inputNoAgentPlaceholder,
   inputContextItems,
   inputPageContext,
   inputProjects,
@@ -500,6 +503,7 @@ export function ChatConversationBody({
             hasOrderedFollowUps={conversation.hasOrderedFollowUps}
             disabled={conversation.inputDisabled}
             noAgent={conversation.inputNoAgent}
+            noAgentPlaceholder={inputNoAgentPlaceholder}
             agentArchived={conversation.isAgentArchived}
             agentAccessRevoked={conversation.isAgentAccessRevoked}
             agentRuntimeRequired={conversation.isAgentRuntimeRequired}

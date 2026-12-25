@@ -38,6 +38,14 @@ describe("ViewNameInput", () => {
     expect(onDone).toHaveBeenCalledWith(true);
   });
 
+  it("commits when the page goes away", () => {
+    const { onCommit } = renderInput();
+
+    fireEvent(window, new Event("pagehide"));
+
+    expect(onCommit).toHaveBeenCalledExactlyOnceWith("yanjiu");
+  });
+
   it("cancels on Escape after composition", () => {
     const { input, onCommit, onDone } = renderInput();
 

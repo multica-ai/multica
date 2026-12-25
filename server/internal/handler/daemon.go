@@ -7863,6 +7863,17 @@ func (h *Handler) loadTaskForUser(w http.ResponseWriter, r *http.Request) (db.Ag
 	if !h.requireTaskVisible(w, r, wsID, task, http.StatusNotFound, "task not found") {
 		return db.AgentTaskQueue{}, false
 	}
+	// A project conversation's run names no project itself; its session does.
+	if task.ChatSessionID.Valid {
+		projectID, err := h.projectChatProjectID(r.Context(), task.ChatSessionID)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to resolve project access")
+			return db.AgentTaskQueue{}, false
+		}
+		if projectID.Valid && !h.requireProjectVisible(w, r, wsID, projectID, http.StatusNotFound, "task not found") {
+			return db.AgentTaskQueue{}, false
+		}
+	}
 	// A doc discussion run has no project to gate it. If the doc is private
 	// (or deleted), its transcript belongs solely to its owner/originator;
 	// otherwise it follows the agent's own visibility (MUL-9933).

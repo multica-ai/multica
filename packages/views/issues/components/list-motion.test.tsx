@@ -431,6 +431,7 @@ describe("ListView live motion integration", () => {
     visibleStatuses: IssueStatus[],
     pagination: IssueStatusPagination,
     querySignature = "q1",
+    isRefreshing = false,
   ) {
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
     qc.setQueryData(issueStatusKeys.list("ws-1"), { statuses: [] });
@@ -439,6 +440,7 @@ describe("ListView live motion integration", () => {
       nextStatuses: IssueStatus[],
       nextPagination: IssueStatusPagination,
       nextQuerySignature: string,
+      nextIsRefreshing: boolean,
     ) => (
       <QueryClientProvider client={qc}>
         <I18nProvider resources={TEST_RESOURCES} locale="en">
@@ -450,13 +452,14 @@ describe("ListView live motion integration", () => {
                 statusPagination={nextPagination}
                 compact
                 querySignature={nextQuerySignature}
+                isRefreshing={nextIsRefreshing}
               />
             </ScrollRestorationProvider>
           </IssueContextMenuProvider>
         </I18nProvider>
       </QueryClientProvider>
     );
-    const view = render(ui(issues, visibleStatuses, pagination, querySignature));
+    const view = render(ui(issues, visibleStatuses, pagination, querySignature, isRefreshing));
     return {
       ...view,
       rerenderList: (
@@ -464,7 +467,11 @@ describe("ListView live motion integration", () => {
         nextStatuses = visibleStatuses,
         nextPagination = pagination,
         nextQuerySignature = querySignature,
-      ) => view.rerender(ui(nextIssues, nextStatuses, nextPagination, nextQuerySignature)),
+        nextIsRefreshing = false,
+      ) =>
+        view.rerender(
+          ui(nextIssues, nextStatuses, nextPagination, nextQuerySignature, nextIsRefreshing),
+        ),
     };
   }
 
@@ -536,6 +543,61 @@ describe("ListView live motion integration", () => {
     expect(screen.getByText("Issue 3")).toBeInTheDocument();
     expect(container.querySelector('[data-slot="issue-row-arrival-highlight"]')).toBeNull();
     expect(animateSpy).not.toHaveBeenCalled();
+  });
+
+  // Every exit below is suppressed (no tween). AnimatePresence only registers an
+  // exiting child after the child's own layout effects, so asking for removal
+  // from one is ignored and leaves the row on screen, inert, for good.
+  describe("rows leaving without an exit animation", () => {
+    const page = (count: number) =>
+      ({ todo: makePage({ total: count, loaded: count }) }) as unknown as IssueStatusPagination;
+    const issues = (count: number) =>
+      Array.from({ length: count }, (_, i) => makeIssue(String(i + 1), "todo", i + 1));
+
+    beforeEach(() => {
+      // Rows have a height and tweens never finish: a passing test proves the
+      // row left without one.
+      HTMLElement.prototype.animate = vi.fn(
+        () => ({ cancel: vi.fn(), onfinish: null }) as unknown as Animation,
+      );
+      vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({
+        height: 36,
+      } as DOMRect);
+    });
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    it("drops an issue that left while the list was unmounted once the refetch lands", () => {
+      const [i1, i2] = issues(2) as [Issue, Issue];
+      // Reopened from cache: the moved issue is still there while refetching.
+      const { container, rerenderList } = renderList([i1, i2], ["todo"], page(2), "q1", true);
+      expect(screen.getByText("Issue 2")).toBeInTheDocument();
+
+      rerenderList([i1], ["todo"], page(1));
+
+      expect(screen.queryByText("Issue 2")).not.toBeInTheDocument();
+      expect(container.querySelector("[data-exiting]")).toBeNull();
+      expect(screen.getByText("Issue 1")).toBeInTheDocument();
+    });
+
+    it("drops every row of a bulk change", () => {
+      const all = issues(LIST_MOTION_BURST_LIMIT + 2);
+      const { container, rerenderList } = renderList(all, ["todo"], page(all.length));
+
+      rerenderList([all[0]!], ["todo"], page(1));
+
+      expect(container.querySelectorAll('[data-slot="animated-list-row"]')).toHaveLength(1);
+      expect(container.querySelector("[data-exiting]")).toBeNull();
+    });
+
+    it("drops a status group that emptied while the list was unmounted", () => {
+      const { container, rerenderList } = renderList(issues(1), ["todo"], page(1), "q1", true);
+
+      rerenderList([], ["todo"], page(0));
+
+      expect(container.querySelector('[data-slot="animated-status-group"]')).toBeNull();
+    });
   });
 
   it("does not flash the empty-status placeholder while a nonzero group is fetching its rows", () => {

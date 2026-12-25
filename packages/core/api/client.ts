@@ -494,6 +494,8 @@ import {
   ProjectCheckinStatusSchema,
   CompactProjectChatResponseSchema,
   ProjectActivityPageSchema,
+  ProjectChatActivitySchema,
+  type ProjectChatActivity,
   EMPTY_PROJECT_ACTIVITY_PAGE,
   ListProjectMembersResponseSchema,
   ListPrivateProjectsResponseSchema,
@@ -1097,6 +1099,12 @@ function isReplayableBody(body: BodyInit | null | undefined): boolean {
 // save sent from a `pagehide` handler has to be `keepalive` to arrive.
 let pageClosing = false;
 if (typeof window !== "undefined") {
+  // All that Safari fires when it closes one of several tabs. The page may also
+  // stay, as it does for a link to a download, and only then does the timer run.
+  window.addEventListener("beforeunload", () => {
+    pageClosing = true;
+    setTimeout(() => { pageClosing = false; }, 0);
+  }, { capture: true });
   window.addEventListener("pagehide", () => { pageClosing = true; }, { capture: true });
   window.addEventListener("pageshow", () => { pageClosing = false; }, { capture: true });
 }
@@ -5764,6 +5772,19 @@ export class ApiClient {
 
   async hasAnyPendingChatTasks(workspace?: WorkspaceScope): Promise<HasPendingChatTasksResponse> {
     return this.fetch(`/api/chat/pending-tasks/has-any`, { headers: workspaceHeader(workspace) });
+  }
+
+  async projectChatActivity(workspace: WorkspaceScope, session?: string): Promise<ProjectChatActivity[]> {
+    const query = session ? `?session=${encodeURIComponent(session)}` : "";
+    const raw = await this.fetch<unknown>("/api/chat/project-activity" + query, { headers: workspaceHeader(workspace) });
+    return parseWithFallback(raw, ProjectChatActivitySchema, [], { endpoint: "GET /api/chat/project-activity" });
+  }
+
+  async readProjectReply(workspaceId: string, session: string, message: string): Promise<void> {
+    await this.fetch(`/api/chat/sessions/${encodeURIComponent(session)}/read?through=${encodeURIComponent(message)}`, {
+      method: "POST",
+      headers: workspaceHeader({ workspaceId }),
+    });
   }
 
   async markChatSessionRead(sessionId: string): Promise<void> {

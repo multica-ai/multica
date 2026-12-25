@@ -70,6 +70,13 @@ describe("ShownNotifications", () => {
 });
 
 describe("parseNativeNotificationPayload", () => {
+  it("only accepts a project with an explicit session", () => {
+    const target = { slug: "acme", itemId: "project:m", projectId: "p", chatSessionId: "s", title: "Project · New reply", body: "" };
+    expect(parseNativeNotificationPayload(target)).toEqual(target);
+    expect(parseNativeNotificationPayload({ ...target, projectId: "" })).toBeNull();
+    expect(parseNativeNotificationPayload({ ...target, chatSessionId: undefined, issueKey: "issue" })).toBeNull();
+  });
+
   it("accepts a direct Chat target without an inbox row", () => {
     const payload = { slug: "acme", itemId: "chat:message-1", chatSessionId: "session-1", title: "Chat reply", body: "Done" };
     expect(parseNativeNotificationPayload(payload)).toEqual(payload);

@@ -215,6 +215,18 @@ var patterns = []secretPattern{
 		literals:    []string{"xai-"},
 	},
 
+	// DigitalOcean tokens: a personal access token (dop_v1_), an OAuth access
+	// token (doo_v1_) or an OAuth refresh token (dor_v1_), each followed by 64
+	// lowercase hex characters. Its position, the kept JSON control escape and
+	// the placeholder without spaces follow the npm token rule above.
+	{
+		re:          regexp.MustCompile(`(?:\b|(\\[bfnrt]))(?P<secret>do[por]_v1_[0-9a-f]{64})\b`),
+		replacement: "${1}[REDACTED_DIGITALOCEAN_TOKEN]",
+		rule:        RuleDigitalOceanToken,
+		placeholder: "[REDACTED_DIGITALOCEAN_TOKEN]",
+		literals:    []string{"dop_v1_", "doo_v1_", "dor_v1_"},
+	},
+
 	// Telegram bot tokens: an 8 to 10 digit bot id, ":" and a 35 character
 	// secret that starts with A. Without a keyword nearby the shape is all
 	// there is to go on, so the id length, the leading A and a word boundary
@@ -254,6 +266,7 @@ const (
 	RuleConnectionPassword = "connection_string_password"
 	RuleHuggingFaceToken   = "huggingface_token"
 	RuleXAIKey             = "xai_api_key"
+	RuleDigitalOceanToken  = "digitalocean_token"
 	RuleTelegramBotToken   = "telegram_bot_token"
 )
 
@@ -584,7 +597,7 @@ var credentialAssignment = regexp.MustCompile(
 // Marker is a case-sensitive regular expression matching exactly the markers
 // Text writes in place of a secret. Code that renders redacted text again uses
 // it to leave those markers whole; add a new label here, not there.
-const Marker = `\[REDACTED(?: (?:API KEY|AWS KEY|AWS SECRET|BASE64 SECRET|CONNECTION STRING|CREDENTIAL|DEPTH LIMIT|GITHUB TOKEN|GITLAB TOKEN|GOOGLE API KEY|JWT|PRIVATE KEY|SLACK TOKEN|STRIPE KEY|URL CREDENTIALS)|_MULTICA_TOKEN|_HUGGING_FACE_TOKEN|_NPM_TOKEN|_XAI_API_KEY|_TELEGRAM_BOT_TOKEN)?\]`
+const Marker = `\[REDACTED(?: (?:API KEY|AWS KEY|AWS SECRET|BASE64 SECRET|CONNECTION STRING|CREDENTIAL|DEPTH LIMIT|GITHUB TOKEN|GITLAB TOKEN|GOOGLE API KEY|JWT|PRIVATE KEY|SLACK TOKEN|STRIPE KEY|URL CREDENTIALS)|_MULTICA_TOKEN|_HUGGING_FACE_TOKEN|_NPM_TOKEN|_XAI_API_KEY|_DIGITALOCEAN_TOKEN|_TELEGRAM_BOT_TOKEN)?\]`
 
 var exactMarker = regexp.MustCompile(`^(?:` + Marker + `)$`)
 

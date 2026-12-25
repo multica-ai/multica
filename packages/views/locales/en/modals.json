@@ -183,6 +183,7 @@
     "skip": "Skip",
     "filter_agents_placeholder": "Filter agents...",
     "no_agents_available": "No agents available yet. You can assign a Lead Agent later from the project header.",
+    "no_agents_in_project": "The agents you can use belong to people who aren’t members of this project. Create your own, or have an agent’s owner added to the project.",
     "opens_with_agent": "Opens with",
     "classic_project_note": "Classic project (no Lead Agent)",
     "agent_online": "Online",

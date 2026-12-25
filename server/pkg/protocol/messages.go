@@ -514,6 +514,13 @@ type ChatReplyNotification struct {
 	Title       string `json:"title"`
 }
 
+// ProjectChatActivityPayload deliberately omits transcript and error text.
+type ProjectChatActivityPayload struct {
+	WorkspaceID   string `json:"workspace_id"`
+	ChatSessionID string `json:"chat_session_id"`
+	MessageID     string `json:"message_id"`
+}
+
 type ChatReplyNotificationPayload struct {
 	WorkspaceID   string `json:"workspace_id"`
 	ChatSessionID string `json:"chat_session_id"`
