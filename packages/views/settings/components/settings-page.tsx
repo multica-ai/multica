@@ -33,6 +33,8 @@ import { BillingTab } from "./billing-tab";
 import {
   SETTINGS_ANCHOR_ATTR,
   SettingsHeaderContext,
+  SettingsLoadError,
+  SettingsTab,
   type SettingsHeaderSlots,
 } from "./settings-layout";
 import { searchSettings } from "./settings-search";
@@ -129,7 +131,14 @@ export function SettingsPage({
 }: SettingsPageProps = {}) {
   const { t } = useT("settings");
   const workspace = useCurrentWorkspace();
-  const { role, isLoading: roleLoading } = useCurrentMember(workspace?.id ?? "");
+  const {
+    role,
+    isLoading: roleLoading,
+    isError: roleLoadError = false,
+    isFetching: roleFetching = false,
+    refetch: refetchRole,
+  } = useCurrentMember(workspace?.id ?? "");
+  const [roleRetrying, setRoleRetrying] = useState(false);
   const isMember = role === "member";
   const isGuest = role === "guest";
   const navigation = useNavigation();
@@ -544,9 +553,24 @@ export function SettingsPage({
             className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain [scrollbar-gutter:stable_both-edges]"
           >
             <div className="mx-auto w-full max-w-(--settings-column) px-4 pb-12 pt-3 sm:px-6 md:px-10 md:pb-14 md:pt-4">
-              {roleLoading && active.scopeKey === "workspace"
-                ? null
-                : renderTabContent(active.value, extraDeviceTabs)}
+              {active.scopeKey === "workspace" &&
+              active.value !== "taxonomy" &&
+              (roleLoadError || roleRetrying) ? (
+                <SettingsTab title={active.label} scope="workspace">
+                  <SettingsLoadError
+                    message={t(($) => $.members.members_load_failed)}
+                    retryLabel={t(($) => $.members.retry)}
+                    retrying={roleFetching || roleRetrying}
+                    onRetry={() => {
+                      if (!refetchRole) return;
+                      setRoleRetrying(true);
+                      void refetchRole().finally(() => setRoleRetrying(false));
+                    }}
+                  />
+                </SettingsTab>
+              ) : roleLoading && active.scopeKey === "workspace" ? null : (
+                renderTabContent(active.value, extraDeviceTabs)
+              )}
             </div>
           </div>
         </SettingsHeaderContext.Provider>
