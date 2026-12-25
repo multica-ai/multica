@@ -119,6 +119,17 @@ beforeEach(() => {
 });
 
 describe("Project wakeups", () => {
+  it("keeps the short trigger text while follow-up details change", () => {
+    const { trigger, refresh } = mount(["A", "B", "C", "D"].map((id) => rule(id)));
+    expect(trigger).toHaveTextContent(/^Check-in$/);
+    expect(trigger).toHaveAccessibleName("Check-in every 4 hr · 4 follow-ups");
+    expect(trigger).toHaveAttribute("title", "Check-in every 4 hr · 4 follow-ups");
+
+    refresh([]);
+    expect(trigger).toHaveTextContent(/^Check-in$/);
+    expect(trigger).toHaveAccessibleName("Check-in every 4 hr");
+  });
+
   it("opts into one local overnight window without resending the cadence", async () => {
     mount([]);
     await openSettings();
@@ -150,6 +161,7 @@ describe("Project wakeups", () => {
 
   it("shows only the check-in when nothing is owed", async () => {
     const { trigger } = mount([], { checkin_enabled: false });
+    expect(trigger).toHaveTextContent(/^Check-in$/);
     expect(trigger).toHaveAccessibleName("Check-in");
     expect(await screen.findByText("Every 4 hr · Off")).toBeInTheDocument();
     expect(screen.queryByText("Follow-ups")).toBeNull();
@@ -222,6 +234,7 @@ describe("Project wakeups", () => {
 
   it("follows the current issue progress and returns home when a selected rule ends elsewhere", async () => {
     const { trigger, refresh } = mount([conditional], { checkin_enabled: false });
+    expect(trigger).toHaveTextContent(/^Check-in$/);
     expect(trigger).toHaveAccessibleName("1 follow-up");
     fireEvent.click(await screen.findByRole("button", { name: /Research/ }));
     expect(screen.getAllByText(/^(Mockups|Copy)$/).map((node) => node.textContent)).toEqual(["Mockups", "Copy"]);
@@ -229,6 +242,7 @@ describe("Project wakeups", () => {
     expect(screen.getByRole("progressbar")).toHaveAccessibleName("2/2 ready");
     refresh([{ ...conditional, status: "fired" }]);
     expect(screen.queryByRole("button", { name: "Wake now" })).toBeNull();
+    expect(trigger).toHaveTextContent(/^Check-in$/);
     expect(trigger).toHaveAccessibleName("Check-in");
     expect(screen.getByRole("button", { name: "Check-in settings" })).toHaveFocus();
     refresh([conditional]);
@@ -274,6 +288,7 @@ describe("Project wakeups", () => {
 
   it("keeps an idle pause distinct from an active check-in and respects the archive lock", async () => {
     const { trigger } = mount([], { checkin_enabled: false, checkin_paused_reason: "idle_paused", archived_at: "2026-08-12" });
+    expect(trigger).toHaveTextContent(/^Check-in$/);
     expect(trigger).toHaveAccessibleName("Check-in paused");
     const toggle = await screen.findByRole("switch");
     expect(toggle).toHaveAttribute("aria-disabled", "true");
