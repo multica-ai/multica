@@ -340,7 +340,7 @@ export function createEnDict(): LandingDict {
           "Pages keep their layout while loading, and going back to a list returns you to the same place.",
           "Changing sidebar settings in two tabs keeps both changes, and a change that can't be saved now says so.",
           "Issues moved out of a project leave its list, and a reopened Issue no longer shows finished blockers as open.",
-          "In Chat, sending no longer makes text jump or messages show twice, and sending a quote keeps your place.",
+          "Chat no longer jumps when you open it or send, messages don't show twice, and quoting keeps your place.",
           "Text in Chat and comments no longer moves as images load.",
           "On Windows, full-screen file previews open below the title bar, so closing one no longer risks closing the app.",
           "If a handed-off run fails on a closed Issue, the result still reaches your Inbox.",
