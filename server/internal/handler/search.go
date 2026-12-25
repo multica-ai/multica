@@ -38,10 +38,15 @@ import (
 const (
 	searchStatementTimeout = 8 * time.Second
 
-	// A caller that accepts partial results splits the same 8 s in two: the
-	// full search, then a title and description search if that one times out.
-	issueSearchFullTimeout    = 5 * time.Second
-	issueSearchPartialTimeout = searchStatementTimeout - issueSearchFullTimeout
+	// The title and description search that follows a full search which timed
+	// out gets its own 3 s. Taking it out of the 8 s instead would turn searches
+	// that finish late, but complete, into partial ones.
+	//
+	// Both run under one deadline, so waiting for a connection or retrying on
+	// primary shortens them instead of extending the request past 11 s. That
+	// stays well below the 30 s request timeout of the CLI and mobile clients.
+	issueSearchPartialTimeout  = 3 * time.Second
+	issueSearchPartialDeadline = searchStatementTimeout + issueSearchPartialTimeout
 
 	searchWorkMemEnv       = "DATABASE_SEARCH_WORK_MEM_MB"
 	defaultSearchWorkMemMB = 64
@@ -118,6 +123,16 @@ func runSearchQuery(
 	return runSearchQueryWithTimeout(ctx, txStarter, effectiveSearchStatementTimeout(), sql, args, rowsFn)
 }
 
+// searchStatementTimeoutMs caps timeout at the time left before ctx expires, so
+// Postgres does not keep running a search its caller has given up on. It never
+// returns 0, which would switch the statement timeout off.
+func searchStatementTimeoutMs(ctx context.Context, timeout time.Duration) int {
+	if deadline, ok := ctx.Deadline(); ok {
+		timeout = min(timeout, time.Until(deadline))
+	}
+	return max(int(timeout/time.Millisecond), 1)
+}
+
 // runSearchQueryWithTimeout executes a search SQL query inside a short-lived
 // read-only transaction with transaction-local timeout and working-memory
 // settings. rowsFn receives each pgx.Rows result and is responsible for
@@ -150,8 +165,7 @@ func runSearchQueryWithTimeout(
 	// SET LOCAL is transaction-scoped, so pgxpool can safely hand this
 	// connection back out after COMMIT without search-specific settings leaking
 	// to unrelated queries.
-	timeoutMs := int(timeout / time.Millisecond)
-	if _, err := tx.Exec(ctx, fmt.Sprintf("SET LOCAL statement_timeout = %d", timeoutMs)); err != nil {
+	if _, err := tx.Exec(ctx, fmt.Sprintf("SET LOCAL statement_timeout = %d", searchStatementTimeoutMs(ctx, timeout))); err != nil {
 		return fmt.Errorf("set search statement_timeout: %w", err)
 	}
 	if workMem := searchWorkMemValue(); workMem != "" {

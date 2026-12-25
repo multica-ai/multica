@@ -1283,7 +1283,14 @@ func buildIssueSearchQuery(skipComments bool, phrase string, terms []string, que
 		}
 		matchSourceParts = append(matchSourceParts, "WHEN ("+strings.Join(descriptionTerms, " AND ")+") THEN 'description'")
 	}
-	matchSourceExpr := "CASE " + strings.Join(matchSourceParts, " ") + " ELSE 'comment' END"
+	// Without comments, only two kinds of match get past the rules above: an
+	// issue number, labelled like an identifier lookup, and terms split between
+	// the title and the description, where the title holds at least one of them.
+	fallbackSource := "comment"
+	if skipComments {
+		fallbackSource = "title"
+	}
+	matchSourceExpr := "CASE " + strings.Join(matchSourceParts, " ") + " ELSE '" + fallbackSource + "' END"
 
 	rankedCandidatesCTE := fmt.Sprintf(`ranked_candidates AS (
 		SELECT im.issue_id, im.activity_at, cm.snippet_comment_id,
@@ -1465,7 +1472,7 @@ func (h *Handler) SearchIssues(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	prefix := h.getIssuePrefix(ctx, wsUUID)
-	runTextSearch := func(timeout time.Duration, sqlQuery string, args []any) ([]searchResult, error) {
+	runTextSearch := func(ctx context.Context, timeout time.Duration, sqlQuery string, args []any) ([]searchResult, error) {
 		// Fill placeholder args: $4 = workspace_id, last two = limit, offset
 		args[3] = wsUUID
 		args[len(args)-2] = limit
@@ -1483,22 +1490,29 @@ func (h *Handler) SearchIssues(w http.ResponseWriter, r *http.Request) {
 	// sets and repeat or skip rows, and a digits-only query has no comment scan
 	// to drop.
 	allowPartial := r.URL.Query().Get("allow_partial") == "true" && offset == 0 && !isDigitsOnly(q)
+	// A partial search can also run out of time on its shared deadline, for
+	// example while waiting for a connection.
+	timedOut := func(err error) bool {
+		return isSearchStatementTimeout(err) || (allowPartial && errors.Is(err, context.DeadlineExceeded))
+	}
 	commentsIncomplete := false
 	var results []searchResult
 	var err error
 	if number, ok := parseWorkspaceIdentifier(q, prefix); ok {
 		results, err = h.searchIssueByIdentifier(ctx, wsUUID, number, offset, includeClosed, terminalStatusKeys, projectFilter, hidden)
 	} else {
-		timeout := effectiveSearchStatementTimeout()
+		searchCtx := ctx
 		if allowPartial {
-			timeout = issueSearchFullTimeout
+			var cancel context.CancelFunc
+			searchCtx, cancel = context.WithTimeout(ctx, issueSearchPartialDeadline)
+			defer cancel()
 		}
 		sqlQuery, args := buildSearchQuery(q, terms, queryNum, hasNum, includeClosed, terminalStatusKeys, projectFilter, hidden.Param()...)
-		results, err = runTextSearch(timeout, sqlQuery, args)
-		if allowPartial && isSearchStatementTimeout(err) && ctx.Err() == nil {
+		results, err = runTextSearch(searchCtx, effectiveSearchStatementTimeout(), sqlQuery, args)
+		if allowPartial && timedOut(err) && ctx.Err() == nil {
 			commentsIncomplete = true
 			sqlQuery, args = buildSearchQueryWithoutComments(q, terms, queryNum, hasNum, includeClosed, terminalStatusKeys, projectFilter, hidden.Param()...)
-			results, err = runTextSearch(issueSearchPartialTimeout, sqlQuery, args)
+			results, err = runTextSearch(searchCtx, issueSearchPartialTimeout, sqlQuery, args)
 		}
 	}
 	if err != nil {
@@ -1510,11 +1524,11 @@ func (h *Handler) SearchIssues(w http.ResponseWriter, r *http.Request) {
 		// specific query") from a generic 500. This is the fail-fast
 		// path when GIN search indexes are absent or the database is
 		// overloaded; see runSearchQuery header for context.
-		if isSearchStatementTimeout(err) {
+		if timedOut(err) {
 			if commentsIncomplete {
 				slog.Warn("search issues timed out without comments",
 					"workspace_id", workspaceID,
-					"full_timeout", issueSearchFullTimeout,
+					"full_timeout", searchStatementTimeout,
 					"partial_timeout", issueSearchPartialTimeout)
 			} else {
 				slog.Warn("search issues timed out",
@@ -1535,7 +1549,7 @@ func (h *Handler) SearchIssues(w http.ResponseWriter, r *http.Request) {
 	if commentsIncomplete {
 		slog.Warn("search issues returned partial results",
 			"workspace_id", workspaceID,
-			"full_timeout", issueSearchFullTimeout,
+			"full_timeout", searchStatementTimeout,
 			"results", len(results))
 	}
 

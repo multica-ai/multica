@@ -563,8 +563,8 @@ var issueSearchCmd = &cobra.Command{
 		"put an unrelated local issue at the top of the results.\n\n" +
 		"The MATCH column (match_source in --output json) reports the strongest\n" +
 		"field that matched — title, description, or comment — and falls back to\n" +
-		"\"comment\" for a number-only hit. Treat it as a display hint, not a\n" +
-		"filter.\n\n" +
+		"\"comment\" for a number-only hit (\"title\" when the comments were not\n" +
+		"fully searched). Treat it as a display hint, not a filter.\n\n" +
 		"If the comments cannot all be searched in time, the command still\n" +
 		"succeeds with the title and description matches. A note on stderr says\n" +
 		"so, and --output json carries \"comments_incomplete\": true. An issue that\n" +
