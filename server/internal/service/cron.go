@@ -110,6 +110,18 @@ func ComputeNextRun(cronExpr, timezone string) (time.Time, error) {
 	return NextOccurrenceAfterUTC(cronExpr, timezone, time.Now())
 }
 
+// CronFiresOnHourOrHalfHour reports whether cronExpr's minute field includes
+// minute 0 or 30, the minutes schedules are commonly written for (MUL-11402). An
+// expression that does not parse reports false.
+func CronFiresOnHourOrHalfHour(cronExpr string) bool {
+	sched, _, err := parseCronSchedule(cronExpr, "UTC")
+	if err != nil {
+		return false
+	}
+	s, ok := sched.(wallClockSchedule)
+	return ok && s.spec.Minute&(1<<0|1<<30) != 0
+}
+
 // ValidateTimezone returns an error if the timezone string is not recognized.
 func ValidateTimezone(timezone string) error {
 	_, err := time.LoadLocation(timezone)
@@ -163,19 +175,65 @@ type wallClockSchedule struct {
 }
 
 func (s wallClockSchedule) Next(t time.Time) time.Time {
-	next := s.spec.Next(t)
-	if !s.fixedTime || next.IsZero() {
-		return next
+	loc := t.Location()
+	// robfig starts the five-year search at the first whole second after t.
+	yearLimit := t.Truncate(time.Second).Add(time.Second).Year() + 5
+
+	for start, after := t, t; start.Year() <= yearLimit; {
+		end := spanEnd(start)
+		_, seconds := start.Zone()
+		offset := time.Duration(seconds) * time.Second
+		if repeatEnd, ok := repeatedSpanEnd(start); s.fixedTime && ok {
+			// Fixed schedules fire only once. Wildcards match both occurrences.
+			if beforeFirst := repeatEnd.Add(-time.Second); beforeFirst.After(after) {
+				after = beforeFirst
+			}
+		}
+
+		// Within this span, wall time is absolute time plus a fixed offset.
+		// Let robfig match those calendar fields in UTC so its hour and day
+		// steps cannot skip a date when the real clock moves by part of an hour.
+		wall := s.spec.Next(after.UTC().Add(offset))
+		if wall.IsZero() {
+			return time.Time{}
+		}
+		next := wall.Add(-offset).In(loc)
+		if end.IsZero() || next.Before(end) {
+			if next.Year() <= yearLimit {
+				return next
+			}
+			break
+		}
+		if end.Year() > yearLimit {
+			break
+		}
+
+		_, nextSeconds := end.Zone()
+		jump := time.Duration(nextSeconds-seconds) * time.Second
+		if s.fixedTime && jump > 0 && next.Before(end.Add(jump)) {
+			// Only fixed schedules catch up. Fire at the first valid
+			// instant, which also covers a real match at that instant.
+			return end
+		}
+		// Start the following span inclusively. robfig advances to the
+		// next whole second before looking for a match.
+		start, after = end, end.Add(-time.Second)
 	}
-	if repeatEnd, ok := repeatedSpanEnd(next); ok {
-		// Resume at the end of the repeated span: robfig's Next starts at the
-		// following whole second, so back off by one.
-		next = s.spec.Next(repeatEnd.Add(-time.Second))
+	return time.Time{}
+}
+
+// spanEnd returns the end of the zone offset span containing t, or zero when
+// the offset never changes again. For years covered only by a zone's TZ rule
+// string, Go's ZoneBounds ends a leap year's last span at December 31 00:00 UTC
+// and keeps returning that instant for the rest of the day. Go starts the next
+// span at January 1 00:00 UTC, so use that instead of an end that never moves
+// past t.
+func spanEnd(t time.Time) time.Time {
+	_, end := t.ZoneBounds()
+	if end.IsZero() || end.After(t) {
+		return end
 	}
-	if jumped, ok := s.skippedWallTime(t, next); ok {
-		return jumped
-	}
-	return next
+	return time.Date(t.UTC().Year()+1, time.January, 1, 0, 0, 0, 0, time.UTC).In(t.Location())
 }
 
 // repeatedSpanEnd reports whether t falls in the span clocks were set back
@@ -190,27 +248,6 @@ func repeatedSpanEnd(t time.Time) (time.Time, bool) {
 	_, after := start.Zone()
 	end := start.Add(time.Duration(before-after) * time.Second)
 	return end, t.Before(end)
-}
-
-// skippedWallTime returns the instant clocks jumped forward when a matching
-// wall time fell inside a jump after t and no later than next.
-func (s wallClockSchedule) skippedWallTime(t, next time.Time) (time.Time, bool) {
-	for cur := t; ; {
-		_, end := cur.ZoneBounds()
-		if end.IsZero() || next.IsZero() || end.After(next) {
-			return time.Time{}, false
-		}
-		_, before := end.Add(-time.Nanosecond).Zone()
-		_, after := end.Zone()
-		if jump := time.Duration(after-before) * time.Second; jump > 0 {
-			// The pre-jump offset still has the wall times the jump removed.
-			wall := end.In(time.FixedZone("", before))
-			if m := s.spec.Next(wall.Add(-time.Second)); !m.IsZero() && m.Before(wall.Add(jump)) {
-				return end, true
-			}
-		}
-		cur = end
-	}
 }
 
 // hasFixedTime reports whether neither the minute nor the hour field starts

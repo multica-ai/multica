@@ -84,6 +84,8 @@ Todo custo em Análises é uma estimativa em USD, não uma fatura da ferramenta 
 
 Os tokens são reportados pela ferramenta de código com IA. Quando uma ferramenta não reporta nenhum, a execução ainda conta para tempo de execução e contagem de execuções, mas não adiciona tokens nem custo. O GitHub Copilot CLI atual, por exemplo, não inclui contagem de tokens na saída, então agentes que o usam exibem `≥` e a contagem não reportada no ranking.
 
+Quando o daemon confirma que o provedor recusou a primeira solicitação do Codex ou do Antigravity por limite de cota antes de o modelo começar a trabalhar, ele informa uso zero. Se o uso for incerto, a execução continua sem dados de uso. Os registros anteriores não mudam.
+
 ## Uso por runtime
 
 Abra **Runtimes** e acesse a página de detalhes de um runtime para ver o uso dele. O uso de um runtime privado é visível apenas para o proprietário; o uso de um runtime público é visível para todos os membros.

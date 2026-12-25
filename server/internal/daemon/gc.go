@@ -41,6 +41,10 @@ func (d *Daemon) gcLoop(ctx context.Context) {
 		"orphan_ttl", d.cfg.GCOrphanTTL,
 		"artifact_ttl", d.cfg.GCArtifactTTL,
 		"max_bytes", d.cfg.GCMaxBytes,
+		"go_cache_max_bytes", d.cfg.GCGoCacheMaxBytes,
+		"go_cache_dir_managed", d.goCacheDir != "",
+		"disk_low_watermark", d.cfg.GCDiskLowWatermark,
+		"disk_critical_watermark", d.cfg.GCDiskCriticalWatermark,
 		"repo_ttl", d.cfg.GCRepoTTL,
 		"repo_maintenance_enabled", d.cfg.GCRepoMaintenanceEnabled,
 		"repo_prune_age", d.cfg.GCRepoMaintenancePruneAge,
@@ -87,6 +91,7 @@ type gcStats struct {
 	repoCachesReclaimed           int            // bare repo caches under .repos evicted past their TTL
 	taskTempDirsReclaimed         int            // per-task temp dirs under the temp base reclaimed after their owning execution ended
 	taskRootIndexEntriesReclaimed int            // abandoned stable-root records and unpublished entries reclaimed past the orphan TTL
+	goCacheEntriesReclaimed       int            // least recently used entries evicted from the task Go build cache
 	bytesReclaimed                int64          // total bytes freed in this cycle
 	byPattern                     map[string]int // configured basename or managed path label -> reclaim count
 }
@@ -98,22 +103,34 @@ func (d *Daemon) runGC(ctx context.Context) {
 	d.runGCWithContext(ctx, newGCRunContext(false, d.cfg.GCMaxBytes, nil))
 }
 
-func (d *Daemon) runGCWithContext(ctx context.Context, rc *gcRunContext) {
+// runGCWithContext runs one GC cycle and returns the bytes it reclaimed.
+func (d *Daemon) runGCWithContext(ctx context.Context, rc *gcRunContext) int64 {
+	dryRun := rc != nil && rc.dryRun
+	stats := &gcStats{byPattern: map[string]int{}}
+	if !dryRun {
+		// Build output is the cheapest thing on the disk to lose, so it goes
+		// before anything a task directory holds. It lives outside
+		// WorkspacesRoot, which neither the walk nor the quota below sees.
+		var extraBytes int64
+		if rc != nil {
+			extraBytes = rc.diskShortfall
+		}
+		d.pruneTaskGoCache(ctx, extraBytes, stats)
+	}
+
 	root := d.cfg.WorkspacesRoot
 	entries, err := os.ReadDir(root)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return
+			return stats.bytesReclaimed
 		}
 		if rc != nil && rc.report != nil {
 			rc.report.Errors = append(rc.report.Errors, err.Error())
 		}
 		d.logger.Warn("gc: read workspaces root failed", "error", err)
-		return
+		return stats.bytesReclaimed
 	}
 
-	dryRun := rc != nil && rc.dryRun
-	stats := &gcStats{byPattern: map[string]int{}}
 	for _, wsEntry := range entries {
 		// Skip every daemon-internal dot directory, not just .repos. A
 		// workspace directory is always a UUID, so a dot-prefixed entry is one
@@ -221,7 +238,7 @@ func (d *Daemon) runGCWithContext(ctx context.Context, rc *gcRunContext) {
 			}
 		}
 
-		if stats.cleaned > 0 || stats.orphaned > 0 || stats.localDirectoriesRetained > 0 || stats.codexHomesReclaimed > 0 || stats.checkoutsReclaimed > 0 || stats.artifactDirs > 0 || stats.storesReclaimed > 0 || stats.claudeSessionsReclaimed > 0 || stats.hermesMemoryStoresReclaimed > 0 || stats.hermesSessionStoresReclaimed > 0 || stats.repoCachesReclaimed > 0 || stats.taskTempDirsReclaimed > 0 || stats.taskRootIndexEntriesReclaimed > 0 {
+		if stats.cleaned > 0 || stats.orphaned > 0 || stats.localDirectoriesRetained > 0 || stats.codexHomesReclaimed > 0 || stats.checkoutsReclaimed > 0 || stats.artifactDirs > 0 || stats.storesReclaimed > 0 || stats.claudeSessionsReclaimed > 0 || stats.hermesMemoryStoresReclaimed > 0 || stats.hermesSessionStoresReclaimed > 0 || stats.repoCachesReclaimed > 0 || stats.taskTempDirsReclaimed > 0 || stats.taskRootIndexEntriesReclaimed > 0 || stats.goCacheEntriesReclaimed > 0 {
 			d.logger.Info("gc: cycle complete",
 				"cleaned", stats.cleaned,
 				"orphaned", stats.orphaned,
@@ -238,11 +255,13 @@ func (d *Daemon) runGCWithContext(ctx context.Context, rc *gcRunContext) {
 				"repo_caches_reclaimed", stats.repoCachesReclaimed,
 				"task_temp_dirs_reclaimed", stats.taskTempDirsReclaimed,
 				"task_root_index_entries_reclaimed", stats.taskRootIndexEntriesReclaimed,
+				"go_cache_entries_reclaimed", stats.goCacheEntriesReclaimed,
 				"bytes_reclaimed", stats.bytesReclaimed,
 				"by_pattern", stats.byPattern,
 			)
 		}
 	}
+	return stats.bytesReclaimed
 }
 
 // gcWorkspace scans task directories inside a single workspace directory.
@@ -1147,15 +1166,17 @@ func (d *Daemon) gcDecisionIssueResultContext(ctx context.Context, taskDir strin
 		canReclaimMerged := d.cfg.GCTTL > 0 && idle > d.cfg.GCTTL
 		canReclaimUnchanged := d.cfg.GCUnchangedCheckoutTTL > 0 && idle > d.cfg.GCUnchangedCheckoutTTL
 		if canReclaimMerged || canReclaimUnchanged {
-			checkouts, hasNonCheckoutContent := inspectTaskWorkdirCheckouts(ctx, taskDir)
+			// Only the merged rule removes the whole task directory.
+			repos := scanTaskWorkdir(ctx, taskDir, canReclaimMerged)
+			checkouts := repos.checkouts
 			if len(checkouts) > 0 {
-				if canReclaimMerged && !hasNonCheckoutContent &&
+				if canReclaimMerged && !repos.hasNonCheckoutContent &&
 					allCheckoutsMatch(checkouts, func(s checkoutGitState) bool {
 						return s == checkoutStateMerged || s == checkoutStateUnchanged
 					}) &&
 					anyCheckoutMatches(checkouts, func(s checkoutGitState) bool {
 						return s == checkoutStateMerged
-					}) {
+					}) && repos.allCleanAndPushed() {
 					return gcActionClean, gcRemovalDetails{
 						reason:                  "merged branch retention expired",
 						status:                  result.Status,
@@ -2528,13 +2549,13 @@ func (d *Daemon) reverifyMergedTaskDirLocked(ctx context.Context, taskDir string
 	if d.cfg.GCTTL <= 0 || time.Since(meta.CompletedAt) <= d.cfg.GCTTL {
 		return false
 	}
-	checkouts, hasNonCheckoutContent := inspectTaskWorkdirCheckouts(ctx, taskDir)
-	if hasNonCheckoutContent || len(checkouts) == 0 {
+	repos := inspectTaskWorkdir(ctx, taskDir)
+	if repos.hasNonCheckoutContent || len(repos.checkouts) == 0 || !repos.allCleanAndPushed() {
 		return false
 	}
-	return allCheckoutsMatch(checkouts, func(s checkoutGitState) bool {
+	return allCheckoutsMatch(repos.checkouts, func(s checkoutGitState) bool {
 		return s == checkoutStateMerged || s == checkoutStateUnchanged
-	}) && anyCheckoutMatches(checkouts, func(s checkoutGitState) bool {
+	}) && anyCheckoutMatches(repos.checkouts, func(s checkoutGitState) bool {
 		return s == checkoutStateMerged
 	})
 }

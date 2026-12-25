@@ -78,6 +78,7 @@ import {
   useChatDraftsStore,
 } from "@/data/stores/chat-drafts-store";
 import { useChatSessionPickerStore } from "@/data/stores/chat-session-picker-store";
+import { useMobileRunningAgentReplyStore } from "@/data/stores/running-agent-reply-store";
 import { useChatSessionRealtime } from "@/data/realtime/use-chat-session-realtime";
 import {
   invalidatePendingTask,
@@ -121,9 +122,14 @@ export default function ChatTab() {
   );
   const selectRequest = useChatSessionPickerStore((s) => s.selectRequest);
   const consumeSelect = useChatSessionPickerStore((s) => s.consumeSelect);
+  const runningAgentReply = useMobileRunningAgentReplyStore((s) => s.runningAgentReply);
+  const hydrateRunningAgentReply = useMobileRunningAgentReplyStore((s) => s.hydratePreference);
   useEffect(() => {
     setStoreActiveSessionId(activeSessionId);
   }, [activeSessionId, setStoreActiveSessionId]);
+  useEffect(() => {
+    hydrateRunningAgentReply();
+  }, [hydrateRunningAgentReply]);
 
   // ── Server state ───────────────────────────────────────────────────────
   const { data: sessions = [] } = useQuery(chatSessionsOptions(wsId));
@@ -547,6 +553,8 @@ export default function ChatTab() {
           sending={sending}
           allowStop={pendingTask?.status !== "queued"}
           allowSendWhileSending={pendingTask?.supports_queue === true}
+          canSteerWhileSending={pendingTask?.can_supplement}
+          defaultReplyMode={runningAgentReply}
           disabled={disabled}
           disabledReason={disabledReason}
         />

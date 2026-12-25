@@ -10,6 +10,7 @@
     "inviter_fallback": "某人",
     "invited_admin": "{{inviter}} 邀请你以管理员身份加入",
     "invited_member": "{{inviter}} 邀请你以成员身份加入",
+    "invited_guest": "{{inviter}} 邀请你以访客身份加入",
     "accept": "加入",
     "joining": "加入中...",
     "decline": "拒绝",
@@ -23,6 +24,7 @@
     "go_to_dashboard": "前往主页"
   },
   "linked": {
+    "wrong_account": "请切换到受邀账号后再接受邀请。",
     "not_found": "此邀请可能已过期、已被撤销，或不属于你的账号。",
     "accepted": "此邀请已被接受。",
     "declined": "此邀请已被拒绝。",
@@ -32,6 +34,7 @@
     "accept_failed": "接受邀请失败",
     "decline_failed": "拒绝邀请失败",
     "member_limit_reached": "{{workspace}} 的成员已满。请联系邀请你的人，工作区升级后就能加入。",
+    "guest_plan_required": "{{workspace}} 需要恢复 Business 套餐才能添加访客。请联系邀请你的人。",
     "guest_limit_reached": "{{workspace}} 的访客数量已达上限，请联系管理员移除访客，或撤回待接受的访客邀请。"
   },
   "join": {

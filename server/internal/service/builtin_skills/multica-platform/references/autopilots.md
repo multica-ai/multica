@@ -12,7 +12,9 @@ run is recorded → `execution_mode` decides the output → assignee readiness c
 Webhooks have a durable admission step in front: HTTP ingress stores a queued
 webhook delivery, synchronously creates or reuses its idempotent run, and
 returns `200` with `status=accepted|skipped` plus `run_id`; a leased worker then
-resumes accepted runs and owns recoverable issue/task dispatch.
+resumes accepted runs and owns recoverable issue/task dispatch. A delivery that
+comes due while the trigger is disabled or the autopilot is paused or archived is
+voided instead: the delivery becomes `ignored` and its run `skipped`.
 
 Execution modes:
 
@@ -111,7 +113,7 @@ material into comments, logs, docs, or PRs.
 3. If assigned to a squad, inspect the squad: `multica squad get <squad-id> --output json`; execution goes to the leader.
 4. Inspect the target agent/runtime: `multica agent get <agent-id> --output json` and `multica runtime list --output json`.
 5. For webhooks, inspect deliveries with `multica autopilot deliveries <id> --output json`: `queued` means the worker has not completed dispatch; `failed` carries the worker error. A provider retry with the same `X-GitHub-Delivery` / `Idempotency-Key` reuses the original delivery.
-   An `ignored` delivery created no run, so `runs` shows nothing for it. `trigger_disabled`, `autopilot_paused`, and `autopilot_archived` are recorded in its `error`; `quota_exceeded`, `event_filtered`, and `payload_filtered` in its `reason_code`. `event_filtered` means no row matched the event or action, and `payload_filtered` means a row matched but one of its `conditions` failed — `payload_condition_failure` names that condition and the payload value it saw.
+   An `ignored` delivery started no work. One ignored on receipt has no run; one voided while queued links the `skipped` run it had been given. `trigger_disabled`, `autopilot_paused`, and `autopilot_archived` are recorded in its `error`; `quota_exceeded`, `event_filtered`, and `payload_filtered` in its `reason_code`. `event_filtered` means no row matched the event or action, and `payload_filtered` means a row matched but one of its `conditions` failed — `payload_condition_failure` names that condition and the payload value it saw.
 6. For `create_issue`, inspect the created issue if the run records one.
 
 ## Access

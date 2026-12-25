@@ -37,7 +37,7 @@ multica setup self-host
 ```
 
 The `multica setup self-host` command will:
-1. Check the backend and save the [resolved addresses](CLI_AND_DAEMON.md#setup). With no URL overrides or saved addresses, these are `http://localhost:8080` and `http://localhost:3000`.
+1. Check the backend and save the [resolved addresses](https://github.com/multica-ai/multica/blob/main/CLI_AND_DAEMON.md#setup). With no URL overrides or saved addresses, these are `http://localhost:8080` and `http://localhost:3000`.
 2. Open a browser for login. Use the emailed code when SMTP or Resend is configured. Otherwise, read the generated code from the backend logs.
 3. Discover workspaces automatically
 4. Start the daemon in the background

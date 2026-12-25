@@ -243,14 +243,14 @@ func TestRuntimeDeleteLockBlocksConcurrentAgentBinding(t *testing.T) {
 	if _, err := bindTx.Exec(ctx, `SET LOCAL lock_timeout = '50ms'`); err != nil {
 		t.Fatalf("set lock timeout: %v", err)
 	}
-	if _, err := bindTx.Exec(ctx, `
-		INSERT INTO agent (
-			workspace_id, name, description, runtime_mode, runtime_config,
-			runtime_id, visibility, max_concurrent_tasks, owner_id
-		)
-		VALUES ($1, 'concurrent bind probe', '', 'cloud', '{}'::jsonb,
-			$2, 'workspace', 1, $3)
-	`, testWorkspaceID, runtimeID, testUserID); err == nil {
+	// Agent create and update lock the runtime with
+	// LockAgentRuntimeForAccessChange before they write agent.runtime_id. No
+	// foreign key checks the binding any more (MUL-11577), so that lock is what
+	// keeps a bind out of a runtime delete.
+	if _, err := testHandler.Queries.WithTx(bindTx).LockAgentRuntimeForAccessChange(
+		ctx,
+		parseUUID(runtimeID),
+	); err == nil {
 		t.Fatal("agent bind unexpectedly bypassed the runtime delete lock")
 	}
 }
@@ -578,8 +578,8 @@ func createCascadeFixtureRuntime(t *testing.T, ctx context.Context, name string)
 		// Best-effort cleanup. The cascade endpoint deletes the runtime;
 		// these statements only matter when the test failed before the
 		// cascade ran.
-		testPool.Exec(context.Background(), `DELETE FROM agent WHERE runtime_id = $1`, runtimeID)
-		testPool.Exec(context.Background(), `DELETE FROM agent_runtime WHERE id = $1`, runtimeID)
+		testPool.Exec(context.Background(), testutil.DeleteAgentsWhere("runtime_id = $1"), runtimeID)
+		testPool.Exec(context.Background(), testutil.DeleteRuntimeByID, runtimeID)
 	})
 	return runtimeID
 }
@@ -612,8 +612,8 @@ func createProfileBackedRuntime(t *testing.T, ctx context.Context, name string) 
 	dbfx.Exec(t, `UPDATE runtime_profile SET daemon_id = $2 WHERE id = $1`, profileID, "daemon-"+profileID)
 
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent WHERE runtime_id = $1`, runtimeID)
-		testPool.Exec(context.Background(), `DELETE FROM agent_runtime WHERE id = $1`, runtimeID)
+		testPool.Exec(context.Background(), testutil.DeleteAgentsWhere("runtime_id = $1"), runtimeID)
+		testPool.Exec(context.Background(), testutil.DeleteRuntimeByID, runtimeID)
 		testPool.Exec(context.Background(), `DELETE FROM runtime_profile WHERE id = $1`, profileID)
 	})
 	return runtimeID, profileID
@@ -633,7 +633,7 @@ func createCascadeFixtureAgent(t *testing.T, ctx context.Context, runtimeID, nam
 		t.Fatalf("insert cascade fixture agent: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent WHERE id = $1`, agentID)
+		testPool.Exec(context.Background(), testutil.DeleteAgentByID, agentID)
 	})
 	return agentID
 }

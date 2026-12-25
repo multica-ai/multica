@@ -201,7 +201,7 @@ func TestSearchIndexRequestCancellation(t *testing.T) {
 	}{
 		{"manifest", "GetSearchIndexManifest", (*Handler).GetSearchIndexManifest, 404},
 		{"snapshot", "ListSearchIndexIssueSizes", (*Handler).GetSearchIndexSnapshot, 503},
-		{"changes", "SearchIndexSinceIsPruned", (*Handler).ListSearchIndexChanges, 503},
+		{"changes", "SearchIndexCursorExpired", (*Handler).ListSearchIndexChanges, 503},
 	} {
 		t.Run(endpoint.name, func(t *testing.T) {
 			cases := append(requestCancellationCases(500), requestCancellationCase{"live statement timeout", &pgconn.PgError{Code: "57014"}, false, false, endpoint.timeoutStatus})

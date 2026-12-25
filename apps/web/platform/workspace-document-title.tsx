@@ -22,6 +22,34 @@ import { SITE_TITLE, formatDocumentTitle } from "./document-title";
  * that wants a different title should teach `resolveTabPresentation` about its
  * subject rather than setting `document.title` behind this component's back.
  */
+/** The last title we wrote, and what the browser reported back for it. */
+type AppliedTitle = { intended: string; readBack: string };
+
+/**
+ * Write `intended` unless the tab already shows it.
+ *
+ * "Already shows it" cannot be `document.title === intended`: browsers
+ * canonicalize the title on read, and not identically — Chromium also folds
+ * control characters such as U+0006 into spaces, which the spec does not ask
+ * for. Comparing against our own prediction of that canonical form means any
+ * character the prediction misses makes every write look like it failed, and
+ * the observer rewrites the title forever, freezing the tab (#9538, #13050).
+ * So we remember what the browser actually read back after our last write and
+ * treat that as "ours"; anything else is an outside write to undo.
+ */
+function applyDocumentTitle(
+  intended: string,
+  applied: { current: AppliedTitle | null },
+) {
+  const current = document.title;
+  if (current === intended) return;
+  const last = applied.current;
+  if (last && last.intended === intended && last.readBack === current) return;
+
+  document.title = intended;
+  applied.current = { intended, readBack: document.title };
+}
+
 export function WorkspaceDocumentTitle() {
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -44,20 +72,19 @@ export function WorkspaceDocumentTitle() {
   // Keep one observer for the dashboard lifetime and have it read the latest
   // intended title from a ref. Recreating an observer per route leaves a window
   // where a queued callback from the previous issue can restore its stale title.
-  useEffect(() => {
-    const applyLatestTitle = () => {
-      const latest = documentTitleRef.current;
-      if (document.title !== latest) document.title = latest;
-    };
+  const appliedRef = useRef<AppliedTitle | null>(null);
 
-    const observer = new MutationObserver(applyLatestTitle);
+  useEffect(() => {
+    const observer = new MutationObserver(() =>
+      applyDocumentTitle(documentTitleRef.current, appliedRef),
+    );
     observer.observe(document.head, { childList: true, subtree: true });
 
     return () => observer.disconnect();
   }, []);
 
   useEffect(() => {
-    if (document.title !== documentTitle) document.title = documentTitle;
+    applyDocumentTitle(documentTitle, appliedRef);
   }, [documentTitle, url]);
 
   // Leaving the dashboard entirely (logout, workspace switcher, landing) drops

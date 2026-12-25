@@ -7,7 +7,7 @@ import { Callout } from "fumadocs-ui/components/callout";
 
 Este guia é voltado para equipes com vários desenvolvedores que querem compartilhar agentes de código com IA em vez de cada pessoa rodar o seu em um terminal isolado. Ele conecta recursos documentados em páginas separadas: [funções](/members-roles), [Acesso](/agents#permissions-and-access) de agentes, [compartilhamento de runtimes](/daemon-runtimes#private-and-public-runtimes), [squads](/squads) e [fluxos de trabalho](/workflows).
 
-Em um espaço de trabalho do Multica, membros e agentes trabalham nas mesmas tarefas. Qualquer tarefa pode ser atribuída a uma pessoa, a um agente ou a um squad; os agentes publicam o progresso em comentários, movem a tarefa para `in_review` quando concluem a entrega, e cada execução fica registrada na tarefa.
+Em um espaço de trabalho do Multica, membros e agentes trabalham nas mesmas tarefas. Qualquer tarefa pode ser atribuída a uma pessoa, a um agente ou a um squad. Cada execução fica registrada na tarefa. Acompanhe o progresso no [log de execução](/tasks) e consulte o resultado nos comentários.
 
 ## O que cada peça faz
 
@@ -25,14 +25,14 @@ Em um espaço de trabalho do Multica, membros e agentes trabalham nas mesmas tar
 
 ## Exemplo: uma equipe de engenharia com 10 pessoas
 
-As etapas abaixo configuram uma equipe de dez desenvolvedores compartilhando três agentes. Ajuste os nomes e quantidades à realidade da sua equipe. No Multica Cloud, convidados, compartilhamento de runtimes com membros específicos e o Acesso **Pessoas específicas** de agentes exigem o plano Business; veja [Planos e faturamento](/billing#business-features).
+As etapas abaixo configuram uma equipe de dez desenvolvedores compartilhando três agentes. Ajuste os nomes e quantidades à realidade da sua equipe. No Multica Cloud, convidados, compartilhamento de runtimes com membros específicos e a opção **Pessoas específicas** no controle de **Acesso** dos agentes exigem o plano Business ou Scale; veja [Planos e faturamento](/billing#business-features).
 
 1. **Crie o espaço de trabalho e convide as pessoas.** Um `owner` ou `admin` convida os desenvolvedores como `member` e um ou dois líderes técnicos como `admin`. Um prestador de serviço que deva acompanhar apenas um projeto entra como [convidado](/members-roles#guests) com esse projeto compartilhado.
-2. **Conecte os computadores.** Cada desenvolvedor que quiser agentes na própria máquina abre o [Multica Desktop](/desktop-app), que registra o computador como um runtime. Para agentes dos quais toda a equipe depende, conecte uma máquina compartilhada, como uma VM na nuvem, usando `multica setup`, e peça ao proprietário do runtime para torná-lo público ou compartilhá-lo com membros específicos. Compartilhar um runtime permite que outras pessoas executem agentes ali; não compartilha o login da ferramenta de código com IA.
-3. **Crie os agentes compartilhados.** Por exemplo, um agente **Frontend** no Claude Code, um agente **Backend** no Codex e um agente **Reviewer** em outra ferramenta, todos no runtime compartilhado. Forneça instruções e as [skills](/skills) da equipe. Defina o Acesso como **Todo o espaço de trabalho** para agentes que qualquer pessoa possa usar e como **Pessoas específicas** para um agente que guarda credenciais sensíveis.
+2. **Conecte os computadores.** Abra o [Multica Desktop](/desktop-app) no computador pessoal. Em uma máquina compartilhada, como uma VM na nuvem, execute `multica setup`. O daemon registra um runtime para cada ferramenta compatível. O proprietário compartilha cada runtime separadamente para que os colegas possam criar agentes nele. As execuções usam a conta conectada à ferramenta nessa máquina.
+3. **Crie os agentes compartilhados.** Por exemplo, um agente **Frontend** no Claude Code, um agente **Backend** no Codex e um agente **Reviewer** em outra ferramenta, todos na máquina compartilhada. Forneça instruções e as [skills](/skills) da equipe. Defina o Acesso como **Todo o espaço de trabalho** para agentes que qualquer pessoa possa usar e como **Pessoas específicas** para um agente que guarda credenciais sensíveis.
 4. **Adicione um squad.** Coloque os três agentes em um squad com um agente líder. As pessoas atribuem a tarefa ao squad, e o líder escolhe quem trabalha nela.
 5. **Configure a revisão.** Em um projeto, escolha um [fluxo de trabalho](/workflows) como **Entrega**: Desenvolvimento fica com um agente de engenharia, Revisão com o agente Reviewer e QA com um membro humano.
-6. **Comece a atribuir.** Os desenvolvedores registram tarefas e as atribuem a um agente, ao squad ou a um colega. Os agentes trabalham no runtime compartilhado e deixam os resultados em cada tarefa.
+6. **Comece a atribuir.** Os desenvolvedores registram tarefas e as atribuem a um agente, ao squad ou a um colega. Os agentes trabalham na máquina compartilhada e deixam os resultados em cada tarefa.
 
 Experimentos pessoais não atrapalham ninguém: um agente que um desenvolvedor mantém como **Somente eu** no próprio notebook não aparece nos seletores de nenhuma outra pessoa.
 
@@ -62,7 +62,7 @@ Projetos privados adicionam uma segunda camada de proteção. Um projeto privado
 
 Atribuições e comentários conduzem a passagem de trabalho, e a tarefa preserva o contexto entre as etapas:
 
-1. **O agente escreve o código.** Atribua a tarefa a um agente. Ele muda o status para `in_progress` ao começar, comenta durante o andamento e altera para `in_review` quando entrega, normalmente com um pull request.
+1. **O agente escreve o código.** Atribua a tarefa a um agente. Por padrão, ele muda o status para `in_progress` ao começar. Ao entregar, publica o resultado em um comentário, geralmente com o link do pull request, e muda o status para `in_review`.
 2. **Um colega revisa.** O revisor lê o registro de execução e o PR vinculado na tarefa. Com a [integração com o GitHub](/github-integration), a tarefa mostra o estado do PR, resultados de CI e conflitos.
 3. **Um agente corrige os comentários da revisão.** O revisor responde na tarefa e menciona o agente com `@` — ou outro agente — indicando o que ajustar. O agente mencionado assume a mesma tarefa com toda a discussão. Se ele ainda estiver trabalhando, a resposta pode [entrar na execução atual](/mentioning-agents#steer-a-running-agent).
 4. **O trabalho é encerrado.** Por padrão, agentes param em `in_review`; o status `done` fica a cargo de uma pessoa ou da integração com o GitHub, que por padrão move a tarefa para `done` assim que todos os PRs vinculados são mesclados.

@@ -8,6 +8,8 @@ import (
 	"net/http/httptest"
 	"testing"
 	"time"
+
+	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
 // createImportTargetSkill inserts a skill (owned by ownerID) plus the given
@@ -32,7 +34,7 @@ func createImportTargetSkill(t *testing.T, name, ownerID string, files map[strin
 		}
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM skill WHERE id = $1`, skillID)
+		testPool.Exec(context.Background(), testutil.DeleteSkillByID, skillID)
 	})
 	return skillID
 }
@@ -61,7 +63,7 @@ func bindAgentToSkill(t *testing.T, skillID string) string {
 		t.Fatalf("bind agent skill: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent WHERE id = $1`, agentID)
+		testPool.Exec(context.Background(), testutil.DeleteAgentByID, agentID)
 	})
 	return agentID
 }
@@ -320,7 +322,7 @@ func TestRuntimeLocalSkillImport_OverwriteTargetDeletedFails(t *testing.T) {
 	deletedID := createImportTargetSkill(t, name, testUserID, nil)
 	// Simulate the target being deleted between the user's confirm and the
 	// daemon report.
-	if _, err := testPool.Exec(context.Background(), `DELETE FROM skill WHERE id = $1`, deletedID); err != nil {
+	if _, err := testPool.Exec(context.Background(), testutil.DeleteSkillByID, deletedID); err != nil {
 		t.Fatalf("delete target skill: %v", err)
 	}
 

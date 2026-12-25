@@ -206,6 +206,58 @@ func TestHTTPMiddlewareCountsAllowListedRoutesByClient(t *testing.T) {
 	}
 }
 
+func TestHTTPMiddlewareCountsDaemonRoutesByVersion(t *testing.T) {
+	registry := NewRegistry(RegistryOptions{})
+
+	r := chi.NewRouter()
+	r.Use(registry.HTTP.Middleware)
+	ok := func(w http.ResponseWriter, _ *http.Request) {}
+	r.Post("/api/daemon/heartbeat", ok)
+	r.Post("/api/daemon/tasks/{taskId}/messages", ok)
+	r.Get("/api/daemon/workspaces", ok)
+
+	for _, req := range []struct{ method, path, version string }{
+		{http.MethodPost, "/api/daemon/heartbeat", "v0.16.3"},
+		{http.MethodPost, "/api/daemon/heartbeat", "0.16.0"},
+		{http.MethodPost, "/api/daemon/heartbeat", "v0.4.0"},
+		{http.MethodPost, "/api/daemon/heartbeat", ""},
+		{http.MethodPost, "/api/daemon/heartbeat", "spoofed-version-123"},
+		{http.MethodPost, "/api/daemon/tasks/task-secret/messages", "v0.16.3"},
+		{http.MethodGet, "/api/daemon/workspaces", "v0.16.3"},
+	} {
+		httpReq := httptest.NewRequest(req.method, req.path, nil)
+		if req.version != "" {
+			httpReq.Header.Set(middleware.HeaderClientVersion, req.version)
+		}
+		r.ServeHTTP(httptest.NewRecorder(), httpReq)
+	}
+
+	metricsRec := httptest.NewRecorder()
+	NewHandler(registry.Gatherer).ServeHTTP(metricsRec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	body := metricsRec.Body.String()
+	for _, want := range []string{
+		`multica_http_daemon_requests_total{daemon_version="0.16",route="/api/daemon/heartbeat"} 2`,
+		`multica_http_daemon_requests_total{daemon_version="0.4",route="/api/daemon/heartbeat"} 1`,
+		`multica_http_daemon_requests_total{daemon_version="unknown",route="/api/daemon/heartbeat"} 1`,
+		`multica_http_daemon_requests_total{daemon_version="other",route="/api/daemon/heartbeat"} 1`,
+		`multica_http_daemon_requests_total{daemon_version="0.16",route="/api/daemon/tasks/{taskId}/messages"} 1`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("metrics body missing %q\n%s", want, body)
+		}
+	}
+	for _, leaked := range []string{
+		"spoofed-version-123",
+		"task-secret",
+		// A daemon route outside the polling set is not split by version.
+		`multica_http_daemon_requests_total{daemon_version="0.16",route="/api/daemon/workspaces"}`,
+	} {
+		if strings.Contains(body, leaked) {
+			t.Fatalf("metrics body leaked %q\n%s", leaked, body)
+		}
+	}
+}
+
 func TestHTTPMiddlewareRecordsCanceledQueryErrorsAs499(t *testing.T) {
 	registry := NewRegistry(RegistryOptions{})
 

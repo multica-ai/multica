@@ -45,6 +45,7 @@
     "copy_image_failed": "Não foi possível copiar a imagem",
     "canvas_label": "Tela de imagem. Arraste para mover, role para dar zoom, clique duas vezes para alternar o tamanho real.",
     "unavailable": "Esta imagem não está mais disponível e foi ignorada.",
+    "load_failed": "Não foi possível carregar a imagem",
     "resize_left": "Redimensionar imagem pela borda esquerda",
     "resize_right": "Redimensionar imagem pela borda direita",
     "caption_placeholder": "Adicionar legenda...",
@@ -58,6 +59,14 @@
     "zoom_actual": "Tamanho real"
   },
   "attachment": {
+    "properties_and_files": "Propriedades e entregas",
+    "back_to": "Voltar para {{name}}",
+    "write_reply": "Responder",
+    "hide_reply": "Ocultar resposta",
+    "comment_on": "Comentar em {{name}}",
+    "message_to": "Enviar mensagem para {{name}}",
+    "back_to_split": "Voltar à visualização dividida",
+    "resize_preview": "Redimensionar prévia",
     "download_failed": "Não foi possível obter um link de download. Tente novamente em instantes.",
     "preparing_download": "Preparando arquivo...",
     "download_ready": "{{filename}} está pronto",
@@ -104,7 +113,23 @@
     "table_columns_other": "{{count}} colunas",
     "address": "Endereço",
     "address_hint": "?query",
-    "reload": "Recarregar"
+    "reload": "Recarregar",
+    "view_diff": "Diferenças",
+    "view_notebook": "Caderno",
+    "spreadsheet_sheets": "Planilhas",
+    "spreadsheet_truncated": "Mostrando as primeiras {{max}} linhas",
+    "docx_frame_title": "Pré-visualização do documento do Word",
+    "archive_empty": "Este arquivo compactado está vazio.",
+    "archive_filter": "Filtrar arquivos...",
+    "archive_no_matches": "Nenhum arquivo correspondente",
+    "archive_select_file": "Selecione um arquivo para visualizar",
+    "archive_truncated": "truncado",
+    "archive_files_one": "{{count}} arquivo",
+    "archive_files_other": "{{count}} arquivos",
+    "diff_files_one": "{{count}} arquivo alterado",
+    "diff_files_other": "{{count}} arquivos alterados",
+    "notebook_cells_one": "{{count}} célula",
+    "notebook_cells_other": "{{count}} células"
   },
   "link_hover": {
     "copy_link": "Copiar link",
@@ -127,14 +152,23 @@
     "group_current": "Página atual",
     "group_recent": "Visualizados recentemente",
     "group_search": "Resultados da busca",
-    "group_cancelled": "Cancelada"
+    "group_cancelled": "Cancelada",
+    "tab_all": "Tudo",
+    "tab_people": "Pessoas",
+    "tab_objects": "Tarefas e docs",
+    "doc_badge": "Doc",
+    "private_doc": "Documento privado",
+    "project_badge": "Projeto",
+    "search_objects_hint": "Digite para buscar tarefas, projetos ou documentos"
   },
   "slash_command": {
     "no_skills_configured": "Nenhuma skill configurada",
     "no_results": "Nenhuma skill correspondente",
     "commands": {
       "note": "Adicionar uma nota — não aciona nenhum agente"
-    }
+    },
+    "group_quick_actions": "Ações rápidas",
+    "group_commands": "Comandos"
   },
   "code_block": {
     "html_preview": "Visualização HTML",
@@ -153,7 +187,10 @@
     "view": "Exibir",
     "copy_source": "Copiar código-fonte",
     "show_all": "Mostrar tudo",
+    "show_less": "Mostrar menos",
     "rendering": "Renderizando...",
+    "generating_html": "Gerando visualização HTML...",
+    "generating_mermaid": "Gerando diagrama Mermaid...",
     "error_html": "A visualização encontrou um erro de script",
     "error_mermaid": "Não foi possível desenhar este diagrama",
     "error_at_line": "{{message}} (linha {{line}})",
@@ -317,5 +354,10 @@
     "created_from_doc": "Criada a partir do documento {{doc}}.",
     "create_failed": "Não foi possível criar a tarefa. Tente novamente.",
     "create_failed_with_reason": "Não foi possível criar a tarefa: {{reason}}"
+  },
+  "skill_picker": {
+    "group_enabled": "Ativo no agente",
+    "group_workspace": "Skills do espaço (para esta execução, se ambos tiverem acesso)",
+    "group_workspace_reference": "Skills do espaço (somente referência)"
   }
 }

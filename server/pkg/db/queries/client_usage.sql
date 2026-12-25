@@ -46,3 +46,15 @@ ON CONFLICT (user_id, client_type, install_id, activity_date) DO UPDATE SET
     offline_count = CASE WHEN sqlc.arg('has_runtime_probe')::boolean THEN EXCLUDED.offline_count ELSE client_usage_daily.offline_count END,
     updated_at = CURRENT_TIMESTAMP
 RETURNING *;
+
+-- name: ListRecentDesktopClientUsage :many
+SELECT DISTINCT ON (os)
+    os,
+    client_version,
+    last_active_at
+FROM client_usage_daily
+WHERE user_id = sqlc.arg('user_id')
+  AND client_type = 'desktop'
+  AND activity_date >= ((CURRENT_TIMESTAMP AT TIME ZONE 'UTC')::date - 30)
+  AND last_active_at >= (CURRENT_TIMESTAMP - INTERVAL '30 days')
+ORDER BY os, last_active_at DESC, activity_date DESC, install_id DESC;

@@ -14,7 +14,7 @@ Um ambiente chega ali de duas maneiras:
 |---|---|---|
 | De onde vem | O daemon encontra um servidor escutando dentro do diretório de uma execução | O repositório o descreve em `.multica/environments.toml`, e um agente o inicia com `multica env start` |
 | Configuração | Nenhuma | Adicione o arquivo ao repositório |
-| Após o término da execução | Continua rodando enquanto o processo existir | Supervisionado pelo daemon até ser parado ou o TTL expirar |
+| Após o término da execução | Encerrado com os outros processos da execução | Supervisionado pelo daemon até ser parado ou o TTL expirar |
 | Pela barra lateral | Abrir, copiar URL, parar | Abrir, copiar URL, iniciar, parar, reiniciar, ver logs |
 
 A detecção torna a seção útil sem configuração alguma. Declarar é o que torna um ambiente reproduzível: toda execução o inicia da mesma forma, em portas próprias, com um log que você pode ler pela barra lateral.
@@ -35,7 +35,7 @@ Ficam de fora:
 
 Um aplicativo desktop (por exemplo, um app Electron) é listado uma vez como aplicativo em vez de como uma lista de portas. Ele não tem URL; no Multica Desktop na mesma máquina, **Alternar para janela** o traz para a frente. Suas portas de depuração remota não são oferecidas como links.
 
-Um servidor detectado continua aparecendo depois que a execução termina, enquanto continuar escutando. Membros podem pará-lo pela barra lateral, mas o daemon não sabe como ele foi iniciado, portanto ele não tem log nem pode ser reiniciado. Para ter isso, declare-o.
+Um servidor detectado é encerrado quando a execução termina, junto com todos os outros processos que ela iniciou (veja [Processos iniciados por uma execução](/daemon-runtimes#run-processes)). Até lá, membros podem pará-lo pela barra lateral, mas o daemon não sabe como ele foi iniciado, portanto ele não tem log nem pode ser reiniciado. Para ter isso, e para mantê-lo rodando depois da execução, declare-o.
 
 ## Declarar ambientes [#declare]
 
@@ -189,7 +189,7 @@ Todos os três aceitam `--output json`. `multica environment` é a forma longa d
 Esses comandos usam a credencial da execução em andamento, portanto **só funcionam dentro de uma execução de agente**. Executá-los no seu próprio terminal falha com `MULTICA_DAEMON_PORT not set`. Para iniciar ou parar um ambiente você mesmo, use a barra lateral.
 </Callout>
 
-Se o comando `start` encerrar antes de ficar pronto, `multica env start` falha e imprime as últimas linhas do log. Se ainda não estiver respondendo após 10 minutos, o comando retorna, o ambiente permanece como **Iniciando** e o motivo (como "sem resposta em http://localhost:41000") é exibido junto dele.
+Se o comando `start` encerrar antes de ficar pronto, `multica env start` falha e imprime as últimas linhas do log. Se ainda não estiver respondendo após 10 minutos, o comando retorna, o ambiente permanece como **Iniciando** e o motivo (como `not answering at http://localhost:41000`) é exibido junto dele.
 
 Ambientes pertencem à tarefa, não a uma única execução: uma execução posterior na mesma tarefa consegue listar e parar o que uma anterior iniciou. Iniciar um nome novamente reutiliza o ambiente em execução somente quando ele roda a partir do mesmo checkout nesta máquina. Uma execução com um checkout diferente inicia uma segunda instância com o mesmo nome, em suas próprias portas, então verifique `multica env list` antes de iniciar outro.
 
@@ -197,7 +197,7 @@ Ambientes pertencem à tarefa, não a uma única execução: uma execução post
 
 Cada ambiente mostra seu estado, quando começou ou terminou e quem o iniciou. O horário de expiração aparece na linha quando falta menos de uma hora e no tooltip da linha antes disso. **Abrir** abre a URL e **Copiar URL** a copia. Ambientes encerrados ficam recolhidos em "N encerrados".
 
-- **Iniciar**: clique em **+** ao lado de **Ambientes**. O menu lista os ambientes que a última execução em cada máquina declarou e inicia o que você escolher no código daquela execução. Também oferece pedir a um agente, por exemplo quando aquele código já foi limpo: o agente prepara o código e executa `multica env start`, ou descobre como iniciar o projeto se nada estiver declarado. Enquanto a tarefa não tiver ambientes, a seção fica oculta; assim que uma execução tiver declarado um, use a linha **Adicionar …** na parte inferior da barra lateral, como **Adicionar ambiente** ou **Adicionar despertar ou ambiente**. Para pedir a um agente que inicie um ambiente em uma tarefa cujas execuções não declararam nenhum, mencione o agente em um comentário.
+- **Iniciar**: clique em **+** ao lado de **Ambientes**. O menu lista os ambientes que a última execução em cada máquina declarou e inicia o que você escolher no código daquela execução. Também oferece pedir a um agente, por exemplo quando aquele código já foi limpo: o agente prepara o código e executa `multica env start`, ou descobre como iniciar o projeto se nada estiver declarado. Enquanto a tarefa não tiver ambientes, a seção fica oculta; assim que uma execução tiver declarado um, escolha **Adicionar → Ambiente** no final de **Propriedades**. Para pedir a um agente que inicie um ambiente em uma tarefa cujas execuções não declararam nenhum, mencione o agente em um comentário.
 - **Parar, reiniciar, ver logs**: abra o menu **Mais ações** de um ambiente. **Reiniciar** lê novamente a declaração no checkout, portanto o checkout e o `.multica/environments.toml` precisam ainda existir. Um servidor detectado oferece apenas **Parar**, após confirmação.
 
 Iniciar, parar e reiniciar exigem um membro do espaço de trabalho que tenha acesso à tarefa e permissão para usar o runtime daquela máquina (veja [Daemon e runtimes](/daemon-runtimes)). A máquina precisa estar online e com uma versão recente do Multica compatível com controles de ambiente; caso contrário, os botões explicam o que está faltando. Ler logs exige apenas acesso à tarefa.
@@ -222,7 +222,7 @@ Qualquer pessoa com acesso à tarefa pode ler os logs de um ambiente. O Multica 
 | Em execução | Pronto ou escutando (no caso de servidor detectado). |
 | Encerrado | Os processos terminaram por conta própria, por exemplo após uma falha. O código de saída e as últimas linhas de saída são exibidos. |
 | Parado | Parado por um agente, um membro ou pelo TTL ("Parado ao expirar"). |
-| Sem resposta | A máquina que o executa não o reporta há três minutos: o daemon parou, ou a máquina entrou em suspensão ou ficou offline. Ele volta a mostrar o estado real assim que o daemon se reportar. |
+| Sem resposta | A máquina que o executa está offline, como mostra o runtime dela: o daemon parou, ou a máquina entrou em suspensão ou perdeu a conexão. Ele volta a mostrar o estado real assim que o runtime fica online de novo. |
 
 Enquanto o daemon está parado, ele não supervisiona nada; ambientes cujos processos continuam vivos são retomados quando o daemon reinicia. Um diretório de execução com um ambiente em execução não é removido pela limpeza de workspaces do daemon até que o ambiente pare.
 
@@ -238,7 +238,7 @@ O agente lê como o projeto inicia, escreve o arquivo com portas obtidas de `MUL
 
 - **Somente macOS e Linux.** No Windows, servidores não são detectados e `multica env start` informa que ambientes ainda não são suportados.
 - **Uma URL localhost abre apenas na máquina em que está rodando.** Quando o ambiente roda em outra máquina, como um servidor de build ou o computador de um colega, a barra lateral avisa; abra naquela máquina ou faça redirecionamento de porta por conta própria.
-- **Reinicializações do daemon com systemd.** No Linux com [iniciar no login](/daemon-runtimes#autostart), reiniciar ou atualizar o daemon também para seus ambientes declarados. Inicie-os novamente depois.
+- **Reinicializações do daemon com systemd.** No Linux com [iniciar no login](/daemon-runtimes#autostart), parar ou reiniciar o daemon pelo terminal também para seus ambientes declarados. Inicie-os novamente depois. Uma atualização da CLI, ou [**Reiniciar CLI**](/daemon-runtimes#restarting-cli) em **Runtimes**, os mantém em execução.
 - **Uma máquina por ambiente.** Um ambiente roda onde a execução que o iniciou rodou; ele não acompanha a tarefa para outra máquina.
 
 ## Próximos passos

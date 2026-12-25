@@ -19,7 +19,9 @@ import (
 
 type api struct {
 	base, token, workspace string
-	client                 *http.Client
+	// platform, when set, is sent as X-Client-Platform.
+	platform string
+	client   *http.Client
 }
 type apiError struct {
 	Status int
@@ -100,6 +102,9 @@ func (a *api) do(ctx context.Context, method, path, contentType string, body io.
 	if a.workspace != "" {
 		req.Header.Set("X-Workspace-ID", a.workspace)
 	}
+	if a.platform != "" {
+		req.Header.Set("X-Client-Platform", a.platform)
+	}
 	resp, err := a.client.Do(req)
 	if err != nil {
 		if ctx.Err() != nil {
@@ -155,6 +160,9 @@ func (a *api) download(ctx context.Context, rawURL string, limit int64) ([]byte,
 		req.Header.Set("Authorization", "Bearer "+a.token)
 		if a.workspace != "" {
 			req.Header.Set("X-Workspace-ID", a.workspace)
+		}
+		if a.platform != "" {
+			req.Header.Set("X-Client-Platform", a.platform)
 		}
 	}
 	client := &http.Client{Timeout: 2 * time.Minute, Transport: a.client.Transport}

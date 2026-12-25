@@ -948,6 +948,18 @@ func (s *Service) LarkAppEnabled() bool {
 	return s.lark != nil
 }
 
+// IsBuiltinCLIApp reports whether slug names a built-in CLI app, regardless of
+// whether MULTICA_APPS_SECRET_KEY is configured on this server.
+func IsBuiltinCLIApp(slug string) bool {
+	slug = NormalizeSlug(slug)
+	for _, app := range BuiltinCLIApps {
+		if NormalizeSlug(app.Slug) == slug {
+			return true
+		}
+	}
+	return false
+}
+
 // IsCLIApp reports whether slug is a built-in CLI app enabled on this server.
 func (s *Service) IsCLIApp(slug string) bool {
 	if s.lark == nil {
@@ -1643,7 +1655,7 @@ func (s *Service) ServeLarkProxy(w http.ResponseWriter, r *http.Request) {
 	acct, conn, err := s.resolveLarkAccount(r.Context(), rn.workspaceID, rn.triggeredBy, agentApp.AccountScope)
 	if err != nil {
 		writeLarkProxyError(w, http.StatusPreconditionFailed, "account_not_connected",
-			"Feishu / Lark account is not connected. Call apps_request_connection on multica_apps with app=\"feishu\" and end your turn.")
+			larkProxyNotConnectedMessage)
 		return
 	}
 	call.acct = acct
@@ -1659,7 +1671,7 @@ func (s *Service) ServeLarkProxy(w http.ResponseWriter, r *http.Request) {
 		p, _, err := s.policyFor(r.Context(), rn, agentApp, c)
 		if err != nil {
 			writeLarkProxyError(w, http.StatusPreconditionFailed, "account_not_connected",
-				"Feishu / Lark account is not connected. Call apps_request_connection on multica_apps with app=\"feishu\" and end your turn.")
+				larkProxyNotConnectedMessage)
 			return
 		}
 		if p != PolicyAllow {
@@ -1707,7 +1719,7 @@ func (s *Service) ServeLarkProxy(w http.ResponseWriter, r *http.Request) {
 		call.outcome, call.err = "error", "sign-in expired"
 		s.recordCall(r.Context(), call)
 		writeLarkProxyError(w, http.StatusUnauthorized, "sign_in_expired",
-			"Feishu / Lark sign-in expired. Call apps_request_connection on multica_apps with app=\"feishu\" and end your turn.")
+			larkProxySignInExpiredMessage)
 		return
 	}
 	if errors.Is(err, errLarkAuthorizationChanged) {
@@ -1797,6 +1809,14 @@ func (s *Service) withLarkToken(ctx context.Context, acct account, authVersion i
 	*out = resp
 	return tokenRejected, nil
 }
+
+// The proxy reports the account state only. What the agent does next depends
+// on what its run can reach (a runtime that cannot load MCP has no
+// `multica_apps`), and the Connected Apps brief already says that.
+const (
+	larkProxyNotConnectedMessage  = "Feishu / Lark account is not connected. Follow the Feishu / Lark instructions under Connected Apps and end your turn."
+	larkProxySignInExpiredMessage = "Feishu / Lark sign-in expired. Follow the Feishu / Lark instructions under Connected Apps and end your turn."
+)
 
 func writeLarkProxyError(w http.ResponseWriter, status int, subtype, message string) {
 	w.Header().Set("Content-Type", "application/json")

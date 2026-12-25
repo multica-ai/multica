@@ -115,7 +115,7 @@ test("An agent owner can connect and disconnect WeChat as a workspace member", a
       waitUntil: "domcontentloaded",
     });
     const channels = page.locator("#messaging-channels");
-    await channels.getByRole("button", { name: "Add messaging channel" }).first().click();
+    await channels.getByRole("button", { name: "Add", exact: true }).click();
     const connectDialog = page.getByRole("dialog", { name: "Connect messaging channel" });
     const wechat = connectDialog.getByRole("button", { name: "WeChat", exact: true });
     await expect(wechat).toBeEnabled();

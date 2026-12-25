@@ -7,7 +7,6 @@ import (
 	"io"
 	"os/exec"
 	"strings"
-	"syscall"
 	"time"
 )
 
@@ -55,9 +54,7 @@ func discoverMuseModels(ctx context.Context, runtimeCmd Command) (Catalog, error
 	// accumulate. Always reap the process group.
 	defer func() {
 		_ = stdin.Close()
-		signalProcessGroup(cmd, syscall.SIGKILL)
-		_, _ = cmd.Process.Wait()
-		releaseProcessGroup(cmd)
+		killOwnedProcessTree(cmd)
 	}()
 
 	scanner := bufio.NewScanner(stdout)

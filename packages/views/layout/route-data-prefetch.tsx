@@ -10,6 +10,8 @@ import {
 import { autopilotListOptions } from "@multica/core/autopilots/queries";
 import { chatSessionsOptions } from "@multica/core/chat/queries";
 import { appCatalogOptions, appsOverviewOptions } from "@multica/core/connected-apps";
+import { issueViewPreferenceOptions } from "@multica/core/issue-views/preferences";
+import { V1_SIDEBAR_PREFS_SCOPE } from "@multica/core/navigation";
 import { inboxListOptions } from "@multica/core/inbox/queries";
 import { fetchIssueByRef, prefetchIssuePage } from "@multica/core/issues/queries";
 import { useAuthStore } from "@multica/core/auth";
@@ -25,6 +27,7 @@ import {
   skillListOptions,
   squadListOptions,
 } from "@multica/core/workspace/queries";
+import { useAppShell } from "./app-shell-context";
 import { RouteDataPrefetchProvider } from "../navigation/route-data-prefetch";
 
 type WarmRoute = (qc: QueryClient, wsId: string, userId: string | null) => void;
@@ -111,11 +114,13 @@ export function RouteDataPrefetch({
   wsId,
   userId,
   guest = false,
+  warmSidebar = false,
   children,
 }: {
   wsId: string | undefined;
   userId: string | null;
   guest?: boolean;
+  warmSidebar?: boolean;
   children: ReactNode;
 }) {
   const qc = useQueryClient();
@@ -178,6 +183,14 @@ export function RouteDataPrefetch({
   useEffect(() => {
     if (!wsId) return;
     const warm = () => {
+      // Reading v1_projects initializes membership. Only the mounted new
+      // sidebar should request it, even when a switch is likely.
+      if (warmSidebar && userId && !guest) {
+        void qc.prefetchQuery({
+          ...issueViewPreferenceOptions(wsId, V1_SIDEBAR_PREFS_SCOPE),
+          retry: false,
+        });
+      }
       for (const key of guest ? GUEST_ROUTES : WARM_ON_IDLE) ROUTES[key](qc, wsId, userId);
     };
     if (typeof window.requestIdleCallback === "function") {
@@ -186,7 +199,7 @@ export function RouteDataPrefetch({
     }
     const timer = window.setTimeout(warm, 1500);
     return () => window.clearTimeout(timer);
-  }, [qc, wsId, userId, guest]);
+  }, [qc, wsId, userId, guest, warmSidebar]);
 
   return (
     <RouteDataPrefetchProvider value={prefetcher}>
@@ -200,8 +213,14 @@ export function ShellRouteDataPrefetch({ children }: { children: ReactNode }) {
   const wsId = useCurrentWorkspace()?.id;
   const userId = useAuthStore((s) => s.user?.id ?? null);
   const guest = useIsGuest(wsId);
+  const shell = useAppShell();
   return (
-    <RouteDataPrefetch wsId={wsId} userId={userId} guest={guest}>
+    <RouteDataPrefetch
+      wsId={wsId}
+      userId={userId}
+      guest={guest}
+      warmSidebar={shell?.workspaceV1 && !shell.v1Enabled}
+    >
       {children}
     </RouteDataPrefetch>
   );

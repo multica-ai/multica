@@ -174,9 +174,21 @@ function createComponents(
     },
     // Links: Make clickable with callbacks, or render as mention
     a: ({ href, children }) => {
-      // Mention links: mention://member/id, mention://agent/id, mention://issue/id, mention://project/id, mention://doc/id, mention://all/all
+      if (href?.startsWith('slash://skill/')) {
+        const label = typeof children === 'string'
+          ? children.replace(/^[/$]/, '')
+          : Array.isArray(children)
+            ? children.map((c) => (typeof c === 'string' ? c : '')).join('').replace(/^[/$]/, '')
+            : ''
+        return (
+          <span className="slash-command inline-flex items-center rounded-sm border border-info/30 bg-info/10 px-1.5 font-mono text-[0.875em] font-medium text-info mx-0.5">
+            ${label || '?'}
+          </span>
+        )
+      }
+      // Mention links: mention://member/id, mention://agent/id, mention://squad/id, mention://issue/id, mention://project/id, mention://doc/id, mention://all/all
       if (href?.startsWith('mention://')) {
-        const mentionMatch = href.match(/^mention:\/\/(member|agent|issue|project|doc|all)\/(.+)$/)
+        const mentionMatch = href.match(/^mention:\/\/(member|agent|squad|issue|project|doc|all)\/(.+)$/)
         if (mentionMatch?.[1] && mentionMatch[2]) {
           const type = mentionMatch[1]
           const id = mentionMatch[2]
@@ -198,14 +210,6 @@ function createComponents(
         }
         return (
           <span className="text-primary font-semibold mx-0.5">
-            {children}
-          </span>
-        )
-      }
-
-      if (href?.startsWith('slash://skill/')) {
-        return (
-          <span className="slash-command text-primary font-semibold mx-0.5">
             {children}
           </span>
         )

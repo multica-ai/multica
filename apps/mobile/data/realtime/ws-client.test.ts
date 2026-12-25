@@ -258,3 +258,116 @@ describe("WSClient foreground recovery", () => {
     expect(MockWebSocket.instances).toHaveLength(1);
   });
 });
+
+// The server sends an issue run's task:message frames only to clients that
+// asked for them by URL and subscribe to the run (MUL-11279).
+describe("WSClient task subscriptions", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.stubGlobal("WebSocket", MockWebSocket);
+    MockWebSocket.instances = [];
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  function scopeFrames(socket: MockWebSocket) {
+    return socket.sent
+      .map((frame) => JSON.parse(frame) as { type: string; payload?: { scope?: string; id?: string } })
+      .filter((frame) => frame.type === "subscribe" || frame.type === "unsubscribe")
+      .map((frame) => `${frame.type}:${frame.payload?.scope}:${frame.payload?.id}`);
+  }
+
+  it("asks for subscribed delivery and subscribes once per run until the last release", () => {
+    const { client, socket } = connectAuthenticatedClient();
+    expect(new URL(socket.url).searchParams.get("task_messages")).toBe("subscribed");
+    const onAny = vi.fn();
+    client.onAny(onAny);
+
+    const first = vi.fn();
+    const releaseFirst = client.subscribeTask("task-1", first);
+    const releaseSecond = client.subscribeTask("task-1");
+    expect(scopeFrames(socket)).toEqual(["subscribe:task:task-1"]);
+
+    socket.receive({ type: "subscribe_ack", payload: { scope: "task", id: "task-1" } });
+    expect(first).toHaveBeenCalledTimes(1);
+    expect(onAny).not.toHaveBeenCalled();
+
+    releaseFirst();
+    expect(scopeFrames(socket)).toEqual(["subscribe:task:task-1"]);
+    releaseSecond();
+    expect(scopeFrames(socket)).toEqual(["subscribe:task:task-1", "unsubscribe:task:task-1"]);
+    client.disconnect();
+  });
+
+  it("waits for authentication and asks again after a reconnect", () => {
+    const client = new WSClient({ url: "wss://example.test/ws", token: "token", workspaceSlug: "workspace" });
+    client.connect();
+    const first = MockWebSocket.instances[0];
+    first.open();
+    client.subscribeTask("task-1");
+    expect(scopeFrames(first)).toEqual([]);
+    first.receive({ type: "auth_ack" });
+    expect(scopeFrames(first)).toEqual(["subscribe:task:task-1"]);
+
+    client.forceReconnect();
+    const second = MockWebSocket.instances[1];
+    second.open();
+    expect(scopeFrames(second)).toEqual([]);
+    second.receive({ type: "auth_ack" });
+    expect(scopeFrames(second)).toEqual(["subscribe:task:task-1"]);
+    client.disconnect();
+  });
+
+  it("keeps one pending retry per run and drops it once superseded", () => {
+    const { client, socket } = connectAuthenticatedClient();
+    client.subscribeTask("task-1");
+    client.subscribeTask("task-2");
+    const releaseThird = client.subscribeTask("task-3");
+    const lookupFailed = (target: MockWebSocket, id: string) =>
+      target.receive({ type: "subscribe_error", payload: { scope: "task", id, error: "lookup_failed" } });
+
+    lookupFailed(socket, "task-1");
+    lookupFailed(socket, "task-1");
+    lookupFailed(socket, "task-2");
+    socket.receive({ type: "subscribe_ack", payload: { scope: "task", id: "task-2" } });
+    lookupFailed(socket, "task-3");
+    releaseThird();
+    vi.advanceTimersByTime(5_000);
+    expect(scopeFrames(socket)).toEqual([
+      "subscribe:task:task-1",
+      "subscribe:task:task-2",
+      "subscribe:task:task-3",
+      "unsubscribe:task:task-3",
+      "subscribe:task:task-1",
+    ]);
+
+    // A reconnect asks again for every run, which replaces a pending retry.
+    lookupFailed(socket, "task-1");
+    client.forceReconnect();
+    const next = MockWebSocket.instances[1];
+    next.open();
+    next.receive({ type: "auth_ack" });
+    vi.advanceTimersByTime(5_000);
+    expect(scopeFrames(next)).toEqual(["subscribe:task:task-1", "subscribe:task:task-2"]);
+    client.disconnect();
+  });
+
+  it("retries a subscription whose lookup failed, but not one that was refused", () => {
+    const { client, socket } = connectAuthenticatedClient();
+    client.subscribeTask("task-1");
+    client.subscribeTask("task-2");
+    socket.receive({ type: "subscribe_error", payload: { scope: "task", id: "task-1", error: "lookup_failed" } });
+    socket.receive({ type: "subscribe_error", payload: { scope: "task", id: "task-2", error: "forbidden" } });
+    vi.advanceTimersByTime(5_000);
+    expect(scopeFrames(socket)).toEqual([
+      "subscribe:task:task-1",
+      "subscribe:task:task-2",
+      "subscribe:task:task-1",
+    ]);
+    client.disconnect();
+  });
+});

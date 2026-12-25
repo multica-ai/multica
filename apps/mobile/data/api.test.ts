@@ -8,8 +8,54 @@ vi.hoisted(() => {
   process.env.EXPO_PUBLIC_API_URL = "https://api.example.test";
 });
 
-// The real store pulls in expo-secure-store; the client only needs the slug.
-vi.mock("@/data/workspace-store", () => ({ getCurrentSlug: () => null }));
+// The real store pulls in expo-secure-store; the client only reads the slug
+// and id.
+const workspace = vi.hoisted(() => ({ slug: null as string | null, id: null as string | null }));
+vi.mock("@/data/workspace-store", () => ({
+  getCurrentSlug: () => workspace.slug,
+  getCurrentWorkspaceId: () => workspace.id,
+}));
+
+// The server counts a request against the workspace's rate limit by its id
+// (MUL-11336); a per-call slug for another workspace does not carry it along.
+describe("workspace headers", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    workspace.slug = null;
+    workspace.id = null;
+  });
+
+  it("sends the current workspace's id with its slug", async () => {
+    workspace.slug = "acme";
+    workspace.id = "ws-1";
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => Response.json([]));
+    vi.stubGlobal("fetch", fetchMock);
+    await api.listAgents();
+    await api.updateNotificationPreferences({}, "other");
+    const [current, other] = fetchMock.mock.calls.map((call) => call[1]?.headers as Record<string, string>);
+    expect(current).toMatchObject({ "X-Workspace-Slug": "acme", "X-Workspace-ID": "ws-1" });
+    expect(other?.["X-Workspace-Slug"]).toBe("other");
+    expect(other).not.toHaveProperty("X-Workspace-ID");
+  });
+});
+
+describe("api.searchIssues", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it.each([
+    [true, true],
+    ["yes", undefined],
+  ])("asks for partial results and reads comments_incomplete %j as %j", async (raw, want) => {
+    const fetchMock = vi.fn(async () => Response.json({ issues: [], comments_incomplete: raw }));
+    vi.stubGlobal("fetch", fetchMock);
+    const res = await api.searchIssues({ q: "bug", allow_partial: true });
+    expect(res).toEqual({ issues: [], comments_incomplete: want });
+    expect(fetchMock).toHaveBeenCalledExactlyOnceWith(
+      "https://api.example.test/api/issues/search?q=bug&allow_partial=true",
+      expect.any(Object),
+    );
+  });
+});
 
 describe("api.listAgents", () => {
   afterEach(() => vi.unstubAllGlobals());

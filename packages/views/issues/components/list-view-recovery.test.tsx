@@ -12,7 +12,7 @@ import { getIssueSurfaceViewStore, pruneIssueSurfaceViewStates } from "@multica/
 import type { Agent, Issue, IssueTableRowsRequest } from "@multica/core/types";
 import { AgentWorkDialog } from "../../agents/components/agent-work-dialog";
 import { NavigationProvider } from "../../navigation";
-import { RESOURCES } from "../../locales";
+import { getTestResources } from "../../test/i18n";
 
 // jsdom has no viewport measurements. Keep the real list and footer wiring.
 vi.mock("react-virtuoso", () => ({
@@ -89,7 +89,7 @@ describe("ListView row-page recovery through the agent work dialog", () => {
   function mount() {
     return render(<QueryClientProvider client={qc}>
       <WorkspaceSlugProvider slug="synthetic">
-        <I18nProvider locale="en" resources={RESOURCES}>
+        <I18nProvider locale="en" resources={getTestResources("en")}>
           <NavigationProvider value={{ pathname: "/synthetic/agents", searchParams: new URLSearchParams(), hash: "", push: () => {}, replace: () => {}, back: () => {}, getShareableUrl: (path) => path }}>
             <AgentWorkDialog agent={{ id: actorId, name: "Synthetic agent" } as Agent} open onOpenChange={() => {}} />
           </NavigationProvider>

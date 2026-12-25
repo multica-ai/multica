@@ -358,17 +358,21 @@ func TestPlatformSkillDescriptionNamesEveryDomain(t *testing.T) {
 		// MUL-1"), and the description has no room left under its cap.
 		"references/dependencies.md":  "issue",
 		"references/batch-changes.md": "batch",
-		"references/mentions.md":      "mention",
-		"references/agents.md":        "agent",
-		"references/squads.md":        "squad",
-		"references/autopilots.md":    "autopilot",
-		"references/projects.md":      "project",
-		"references/runtimes.md":      "runtime",
-		"references/environments.md":  "local environment",
-		"references/skill-import.md":  "skill import",
-		"references/themes.md":        "theme",
-		"references/inbox.md":         "inbox",
-		"references/docs.md":          "docs",
+		// Asking for a decision happens inside issue work, and the brief that
+		// offers `issue question ask` already points at the command.
+		"references/questions.md":      "issue",
+		"references/mentions.md":       "mention",
+		"references/agents.md":         "agent",
+		"references/squads.md":         "squad",
+		"references/autopilots.md":     "autopilot",
+		"references/projects.md":       "project",
+		"references/runtimes.md":       "runtime",
+		"references/connected-apps.md": "connected apps",
+		"references/environments.md":   "local environment",
+		"references/skill-import.md":   "skill import",
+		"references/themes.md":         "theme",
+		"references/inbox.md":          "inbox",
+		"references/docs.md":           "docs",
 	}
 
 	skill, ok := findSkill(t, PlatformSkillName)
@@ -441,6 +445,7 @@ func TestPlatformSkillCoversPlatformContracts(t *testing.T) {
 				"references/autopilots.md",
 				"references/projects.md",
 				"references/runtimes.md",
+				"references/connected-apps.md",
 				"references/environments.md",
 				"references/skill-import.md",
 				"references/themes.md",
@@ -562,11 +567,12 @@ func TestPlatformSkillCoversPlatformContracts(t *testing.T) {
 				// MUL-5442: the brief's Sub-issue Creation section is a
 				// one-line map pointing here. These anchors are the demoted
 				// playbook — if they leave, the brief pointer dangles.
-				"todo starts once unblocked, backlog parks it",
+				"auto-start statuses start once unblocked, parked or unassigned waits",
 				"--status backlog",
 				"`--stage <N>`",
 				"wakes the parent assignee when a stage",
-				"multica issue status <child-id> todo",
+				"multica issue status <parked-child-id> todo",
+				"multica issue assign <unassigned-child-id> --to <agent>",
 				// MUL-8441: the brief's split rule is the short form of this
 				// section; the child-side half depends on the [Parent issue]
 				// block the daemon renders.
@@ -612,16 +618,28 @@ func TestPlatformSkillCoversPlatformContracts(t *testing.T) {
 				"do not also mention that agent",
 				"including those whose runs already finished",
 				"post one follow-up in the same thread with only the corrected mention",
+				// MUL-11391: an edit replaces the implicit squad-leader route that
+				// has no trigger_outcomes entry, so editing is the narrow case.
+				"comment provably reached no other agent",
+				"no implicit route applies",
+				"the edit cancels the leader's run",
 				"A correction is only for a link you\ngot wrong",
 				"report its `reason_code` and do not mention it again",
 				// An assignment does not always start a run; read run_outcome
 				// and never mention around a blocked one.
 				"Read `run_outcome`",
 				"`run_suppressed`",
-				"instead of using a\nmention to get around it",
+				"of using a mention to get around it",
+				// MUL-11391: deferred covers an active run, backlog parking and
+				// --no-start alike, so the reason code decides whether anything runs.
+				"`deferred` alone does not say whether anything will run",
+				"`deferred`, reason `already_active`",
+				"`deferred`, reason `deferred`",
+				"`deferred`, reason `run_suppressed`",
+				"`run_outcome` belongs to status and\nassign writes",
 				"without an agent mention",
 				"trigger_outcomes",
-				"delegated by another agent",
+				"although it replies to another agent, or the issue is assigned to another\nagent or squad",
 				"no_agent_route",
 				"Updates omit",
 				"check the corrected target in",
@@ -650,6 +668,8 @@ func TestPlatformSkillCoversPlatformContracts(t *testing.T) {
 			notWant: []string{
 				"Do not re-post a successfully queued/coalesced/deferred input.",
 				"Edit preview is the only exception:",
+				"means it runs later",
+				"was its only agent recipient",
 			},
 		},
 		{
@@ -669,6 +689,9 @@ func TestPlatformSkillCoversPlatformContracts(t *testing.T) {
 				"multica agent skills add <agent-id> --skill-ids <skill-id> --output json",
 				"multica agent skills list <agent-id> --output json",
 				"multica agent get <agent-id> --output json",
+				// The agent list carries no instructions or skill descriptions;
+				// an agent reading a row as the whole record would act on gaps.
+				"`agent list` is for finding agents, not for reading them",
 				"255",
 			},
 			notWant: []string{
@@ -702,12 +725,29 @@ func TestPlatformSkillCoversPlatformContracts(t *testing.T) {
 				// the router's bounded-reads rule.
 				"--roots-only --summary --compact --output json",
 				"--thread <thread-id> --tail 30 --compact --output json",
+				// MUL-11799: a squad import keeps new agents private unless
+				// wider access was chosen, writes only inside its own
+				// directory, and defers the final status to the brief.
+				"New agents are private (owner only) by default",
+				"Remove `<import-dir>` and nothing else",
+				"the status its map gives for finished work",
+				// Review follow-up: check ownership before creating, respect
+				// the card's question limit, and keep leader vs member
+				// access distinct.
+				"Check who will own the result",
+				"It holds at most ten questions",
+				"The leader's access decides who can assign the squad",
 			},
 			notWant: []string{
 				// MUL-5696: no unbounded comment pull. Both shapes contradict
 				// the brief's "two bounded reads, never one bulk pull".
 				"multica issue comment list <issue-id> --output json",
 				"--recent 10",
+				// MUL-11799: no default workspace-wide access, and no
+				// workdir-wide cleanup glob.
+				"--public-to-workspace --output json",
+				"`./agent-*.md`",
+				"put all open choices into ONE `multica issue question ask` card",
 			},
 		},
 		{
@@ -743,6 +783,18 @@ func TestPlatformSkillCoversPlatformContracts(t *testing.T) {
 				// metadata; every other runtime gets a linked worktree.
 				"Linux and Windows Codex",
 				"task-local Git metadata",
+				// MUL-11392: custom runtime profile instances never cascade,
+				// require a human owner/admin, and keep a legacy unbound
+				// profile's creator instance until a machine is selected.
+				// Saving that machine binding removes other machines' copies
+				// without KeepBuilderConversations, unlike single-instance
+				// retirement.
+				"When the runtime does not belong to an existing custom runtime profile",
+				"Only a human workspace owner or admin can retire an instance of an existing custom runtime profile.",
+				"It must be offline with no active agents or unfinished runs. Omit `--cascade`.",
+				"Retiring that single instance keeps the profile and its other instances, and keeps unfinished Agent Builder conversations on it for their creators to move to another runtime.",
+				"For a legacy profile with no machine selected, the profile creator's instance cannot be retired this way.",
+				"Edit the profile to choose the machine that should keep it: saving removes copies on other machines and deletes their unfinished Agent Builder conversations, so creators should move those conversations to another runtime first.",
 			},
 		},
 		{
@@ -858,10 +910,14 @@ func TestPlatformSkillCoversPlatformContracts(t *testing.T) {
 				"multica skill update <skill-id> --content-file ./SKILL.md --base-revision <revision>",
 				"revision_conflict",
 				"Do not drop `--base-revision` to force the write through",
+				// MUL-11799: --dir is the third import source.
+				"multica skill import --dir <path-to-skill-dir> --output json",
+				"Pass exactly one of `--url`, `--file`, or `--dir`",
 			},
 			notWant: []string{
 				"multica agent skills set <agent-id> --skill-ids <skill-id>",
 				"merge the new skill id with the existing ids",
+				"`--url` and `--file` are mutually exclusive",
 			},
 		},
 	}

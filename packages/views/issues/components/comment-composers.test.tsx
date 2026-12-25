@@ -676,6 +676,66 @@ describe("comment composers", () => {
     expect(shell.className).not.toContain("h-[60vh]");
   });
 
+  // GitHub #12931: the native file dialog takes focus from the page. An empty
+  // reply box must not read that as focus leaving the box and fold away the
+  // toolbar, or the file input the dialog belongs to is unmounted and the
+  // chosen file is dropped.
+  it("keeps an empty reply box open while the page loses focus to the file dialog", async () => {
+    const { container } = renderReplyInput();
+    activateComposer("reply-composer-shell");
+    act(() => screen.getByTestId("editor").focus());
+    const attach = screen.getByRole("button", { name: "Attach file" });
+    const input = container.querySelector('input[type="file"]');
+    expect(input).not.toBeNull();
+
+    act(() => attach.focus());
+    const hasFocus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
+    try {
+      fireEvent.focusOut(attach, { relatedTarget: null });
+    } finally {
+      hasFocus.mockRestore();
+    }
+
+    expect(screen.getByRole("button", { name: "Send" })).toBeInTheDocument();
+    expect(input).toBeInTheDocument();
+    apiUploadFile.mockResolvedValueOnce({
+      id: "att-1", url: "https://cdn.example/att-1.png", download_url: "https://cdn.example/att-1.png",
+      markdown_url: "https://cdn.example/att-1.png", filename: "a.png", content_type: "image/png", size_bytes: 1,
+    });
+    fireEvent.change(input!, { target: { files: [new File(["x"], "a.png", { type: "image/png" })] } });
+    await waitFor(() => expect(apiUploadFile).toHaveBeenCalledTimes(1));
+  });
+
+  // Safari does not focus a clicked button: unless the press keeps focus in
+  // the editor, it blurs to the page and the empty box folds before the click.
+  it("keeps focus in the empty reply box when the expanded paperclip is pressed", () => {
+    const { container } = renderReplyInput();
+    activateComposer("reply-composer-shell");
+    const editor = screen.getByTestId("editor");
+    act(() => editor.focus());
+    const attach = screen.getByRole("button", { name: "Attach file" });
+    const input = container.querySelector<HTMLInputElement>('input[type="file"]');
+    const openPicker = vi.spyOn(input!, "click").mockImplementation(() => {});
+
+    expect(fireEvent.mouseDown(attach)).toBe(false);
+    fireEvent.click(attach);
+
+    expect(document.activeElement).toBe(editor);
+    expect(screen.getByRole("button", { name: "Send" })).toBeInTheDocument();
+    expect(openPicker).toHaveBeenCalledTimes(1);
+  });
+
+  it("folds an empty reply box when focus moves elsewhere on the page", () => {
+    renderReplyInput();
+    activateComposer("reply-composer-shell");
+    act(() => screen.getByTestId("editor").focus());
+    expect(screen.getByRole("button", { name: "Send" })).toBeInTheDocument();
+
+    act(() => screen.getByTestId("editor").blur());
+
+    expect(screen.queryByRole("button", { name: "Send" })).not.toBeInTheDocument();
+  });
+
   it("makes room for recipients a pending annotation previews while the reply is empty", async () => {
     apiListTasksByIssue.mockResolvedValue([]);
     apiPreviewCommentTriggers.mockResolvedValue({

@@ -53,6 +53,15 @@ const twMerge = extendTailwindMerge({
       ],
     },
     classGroups: {
+      // Custom `@utility ring-hairline` in packages/ui/styles/base.css sets
+      // ring width (`--tw-ring-shadow`), not colour. Without registering it
+      // here, tailwind-merge files it under `ring-color` and drops it whenever
+      // a colour utility (`ring-page-border`, `ring-surface-border`) follows.
+      "ring-w": [
+        {
+          ring: ["hairline"],
+        },
+      ],
       z: [
         {
           z: ["sticky", "chrome", "overlay", "popover", "devtools"],

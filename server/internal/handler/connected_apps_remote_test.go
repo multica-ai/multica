@@ -27,6 +27,7 @@ type remoteFakeUpstream struct {
 	verifiers     []string
 	refreshed     []string
 	calls         []string
+	lastArgs      json.RawMessage
 	tokens        []string
 	issued        int
 	refreshErr    error
@@ -85,10 +86,11 @@ func (f *remoteFakeUpstream) ListTools(_ context.Context, _, token string) ([]js
 	}, nil
 }
 
-func (f *remoteFakeUpstream) CallTool(_ context.Context, _, token, name string, _ map[string]any) (json.RawMessage, error) {
+func (f *remoteFakeUpstream) CallTool(_ context.Context, _, token, name string, args map[string]any) (json.RawMessage, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, name)
+	f.lastArgs, _ = json.Marshal(args)
 	f.tokens = append(f.tokens, token)
 	if f.rejectTokenOf != "" && token == f.rejectTokenOf {
 		return nil, &remotemcp.StatusError{Code: http.StatusUnauthorized}
@@ -302,9 +304,12 @@ func TestRemoteApps_ConnectMountAndRun(t *testing.T) {
 	if names := f.toolNames(t, token); len(names) != 1 || names[0] != "search_screens" {
 		t.Fatalf("read-level tools = %v", names)
 	}
-	_, result := f.remote(t, token, "tools/call", map[string]any{"name": "search_screens", "arguments": map[string]any{"query": "onboarding"}})
+	_, result := f.remote(t, token, "tools/call", map[string]any{"name": "search_screens", "arguments": map[string]any{"query": "onboarding", "cursor": int64(1234567890123456789)}})
 	if !strings.Contains(string(result), `"type":"image"`) {
 		t.Fatalf("result must pass through unchanged: %s", result)
+	}
+	if want := `{"cursor":1234567890123456789,"query":"onboarding"}`; string(f.up.lastArgs) != want {
+		t.Fatalf("arguments must pass through unchanged: got %s, want %s", f.up.lastArgs, want)
 	}
 	_, blocked := f.remote(t, token, "tools/call", map[string]any{"name": "save_screen", "arguments": map[string]any{}})
 	if !strings.Contains(string(blocked), "blocked") {

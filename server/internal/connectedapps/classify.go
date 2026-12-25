@@ -1,6 +1,9 @@
 package connectedapps
 
-import "strings"
+import (
+	"encoding/json"
+	"strings"
+)
 
 // Action classes. Every tool call is one of these; rules are written per class.
 const (
@@ -212,12 +215,24 @@ func hasValue(v any) bool {
 	}
 }
 
+// nonZeroNumber reports whether a JSON number literal is non-zero, reading its
+// digits rather than converting it: as a float64, 1e-350 underflows to 0 while
+// the app still receives the non-zero literal.
+func nonZeroNumber(n string) bool {
+	if i := strings.IndexAny(n, "eE"); i >= 0 {
+		n = n[:i]
+	}
+	return strings.ContainsAny(n, "123456789")
+}
+
 func truthy(v any) bool {
 	switch t := v.(type) {
 	case bool:
 		return t
 	case float64:
 		return t != 0
+	case json.Number:
+		return nonZeroNumber(string(t))
 	case string:
 		switch strings.ToLower(strings.TrimSpace(t)) {
 		case "", "none", "false", "no", "0":

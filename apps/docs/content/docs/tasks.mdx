@@ -23,7 +23,7 @@ The same issue can be handed to different agents in turn, or run again after a f
 
 ## Trigger sources
 
-Each of the following triggers a run:
+These actions and events can start a run.
 
 - Assigning an issue to an agent or a squad.
 - Mentioning an agent in a comment.
@@ -31,7 +31,9 @@ Each of the following triggers a run:
 - An Autopilot firing on a schedule or from an external event.
 - An [issue wakeup](/issue-wakeups) firing on its event, time, or condition.
 
-The agent gets different context depending on the entry point, but execution works the same way: Multica creates a run, a runtime claims it, and the runtime invokes the AI coding tool the agent is configured with.
+If the agent is already working, a [comment](/mentioning-agents) or [chat message](/chat) can join the current run. In Chat, **Steer** adds guidance to that run. **Queue** saves the message for a new run after the current reply ends.
+
+For a new run, Multica passes along the context from the trigger. A runtime claims the run and invokes the agent’s configured AI coding tool.
 
 ## Execution lifecycle
 
@@ -70,6 +72,7 @@ In the execution log you can:
 - Stop runs that are queued, starting, waiting for a local directory, or working.
 - **Switch agent** on a `queued` issue run (also available on the inline comment run row and in the issue header's live run chip) to hand it to another eligible agent without cancelling and posting a new `@mention`. Agents are grouped into **Available now**, **Busy (will still queue)**, and **Offline**. Comment-triggered runs keep the original comment and issue assignee unchanged; switching a direct-assignment run also updates the issue assignee. If the run has already started, the switch is declined without interrupting it.
 - Retry a failed or cancelled run.
+- Tick **Include sub-issues**, shown when the issue has sub-issues, to add the runs of every sub-issue below it to the list, the run count, and the cost. The choice is remembered on this device for all issues; changing it in the **Runs** dialog affects only that dialog.
 
 The diagram below maps every state transition in a run's lifecycle, including the retry path after failure and cancellation while queued or running. Select any state to inspect its transitions.
 
@@ -155,9 +158,31 @@ multica issue runs <issue-id> --full-id
 multica issue rerun-task <run-id>
 ```
 
-A full run UUID works without `--issue`; short prefixes require `--issue` to select the issue. This repeats the original agent and trigger context with the same continuity rules as the retry button. Add `--fresh` to start a new session and working directory.
+A full run UUID works without `--issue`; short prefixes require `--issue` to select the issue. This repeats the original agent and trigger context with the same continuity rules as the retry button. Add `--fresh` to retry with a new session. Which files it sees depends on the project's resources; see [Rerun with a fresh session](#fresh-rerun).
 
-The old `multica issue rerun <issue-id>` command is deprecated and hidden from help. It remains available for existing scripts and still starts the current assignee with a fresh session and working directory.
+The old `multica issue rerun <issue-id>` command is deprecated and hidden from help. It remains available for existing scripts and still starts the current assignee with a fresh session, under the [same file rules](#fresh-rerun).
+
+### Rerun with a fresh session [#fresh-rerun]
+
+`rerun-task --fresh` sends the original request to the original agent again, without the earlier conversation. Use it to retry that request, not to move on to the next step: rerunning a run that was asked to publish asks the agent to publish again. For the next step, write a new instruction on the issue. That follow-up run continues the previous session only when it runs on the same runtime and the session is still usable.
+
+Which files the fresh rerun sees depends on where the code comes from:
+
+| Code source | What the fresh rerun sees |
+|---|---|
+| Managed repository | A new working directory, without uncommitted files from the old one. `multica repo checkout` starts from the `ref` you specify, otherwise from the remote default branch |
+| Local directory, `in_place` | The same folder, including uncommitted changes |
+| Local directory, `worktree` | The agent's branch for this issue, if Multica can confirm it owns the branch and the branch is not yet merged into your `HEAD`. Otherwise, usually your current `HEAD`. Assignment runs and all comment threads on the issue share this branch. Your uncommitted local changes are included |
+
+For local directories, see [How runs share the directory](/project-resources#how-runs-share-the-directory).
+
+Before you rerun, save progress where the new session can find it:
+
+- **Progress and next steps for one issue**: the issue description or a comment.
+- **Conventions shared across issues**: a [workspace doc](/workspace-docs) linked from the issue.
+- **Plans that change with the code**: files in the repository. In a managed repository, a commit that exists only on the previous run's branch is not in a new checkout by default. Merge it into the branch checkouts start from, or push the branch and write the repository, branch, and file path on the issue. Ask the agent to run `multica repo checkout <url> --ref <branch>` before reading the file.
+
+In the agent's instructions, ask it to read the material the issue points to first and keep it up to date. Keep paths that belong to one issue on that issue, because the agent's instructions apply to all its work. Instructions guide the agent but don't guarantee it reads or updates a file every time, so check that progress is saved before you rerun.
 
 ## Run completion and issue completion
 

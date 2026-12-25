@@ -51,7 +51,7 @@ export function CliAuthorizeCard({
         </CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-3">
-        <div className="rounded-lg border bg-muted/50 px-3.5 py-2.5 text-center">
+        <div className="rounded-lg border bg-muted/50 p-3 text-center">
           <p className="text-caption text-muted-foreground">
             {t(($) => $.cli.callback_host_label)}
           </p>

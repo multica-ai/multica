@@ -157,7 +157,7 @@ func TestPlatformSkillDomainsMatchDescription(t *testing.T) {
 func assertPlatformSkillHints(t *testing.T, provider, brief, slug string) {
 	t.Helper()
 	if slug == "" {
-		for _, unwanted := range []string{"For a Multica platform action this brief does not fully cover", "Before creating sub-issues, read"} {
+		for _, unwanted := range []string{"For a Multica platform action this brief does not fully cover", "Before creating sub-issues, read", "says how to tell"} {
 			if strings.Contains(brief, unwanted) {
 				t.Errorf("brief advertised a platform contract without a visible builtin: %q", unwanted)
 			}
@@ -168,7 +168,11 @@ func assertPlatformSkillHints(t *testing.T, provider, brief, slug string) {
 	if provider == "traecli" {
 		platformHint = "read `.traecli/skills/" + slug + "/SKILL.md` and open the reference(s)"
 	}
-	for _, want := range []string{platformHint, "Before creating sub-issues, read `references/sub-issues.md` in the `" + slug + "` skill"} {
+	for _, want := range []string{
+		platformHint,
+		"Before creating sub-issues, read `references/sub-issues.md` in the `" + slug + "` skill",
+		"provably reached no other agent (`references/mentions.md` in the `" + slug + "` skill says how to tell)",
+	} {
 		if !strings.Contains(brief, want) {
 			t.Errorf("brief missing platform hint %q", want)
 		}

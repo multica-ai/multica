@@ -14,7 +14,6 @@ func TestTraecliBriefLoadsSkillsFromFiles(t *testing.T) {
 		{IssueID: "issue-1"},
 		{ChatSessionID: "chat-1"},
 		{AutopilotRunID: "run-1"},
-		{QuickCreatePrompt: "create an issue"},
 	} {
 		kind.AgentSkills = []SkillContextForEnv{
 			{Name: "Review Helper", Description: "Use when reviewing code.", Content: "Private review instructions."},

@@ -23,6 +23,7 @@ export type RouteIconName =
   | "Inbox"
   | "MessageSquare"
   | "CircleUser"
+  | "SquarePen"
   | "ListTodo"
   | "FolderKanban"
   | "Layers"

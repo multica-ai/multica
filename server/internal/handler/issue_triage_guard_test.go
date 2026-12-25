@@ -181,7 +181,7 @@ func TestTriageIssueIsNotAnActiveDuplicate(t *testing.T) {
 	testutil.Call(t, testHandler.CreateIssue, newRequest(http.MethodPost, "/api/issues", map[string]any{
 		"title": "Duplicate guard ignores triage",
 	})).Want(http.StatusCreated).JSON(&created)
-	dbfx.Cleanup(t, `DELETE FROM issue WHERE id = $1`, parseUUID(created.ID))
+	dbfx.Cleanup(t, testutil.DeleteIssueByID, parseUUID(created.ID))
 }
 
 // A merged PR links to a triage issue but must not move it out.

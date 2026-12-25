@@ -185,6 +185,40 @@ func (p *piUnixProcessTracker) remaining() ([]int, error) {
 	return remaining, nil
 }
 
+func (p *piUnixProcessTracker) identities(pids []int) ([]ProcessIdentity, bool) {
+	ids := make([]ProcessIdentity, 0, len(pids))
+	for _, pid := range pids {
+		proc, ok := p.known[pid]
+		if !ok || proc.info.start == 0 {
+			return nil, false
+		}
+		ids = append(ids, ProcessIdentity{PID: pid, Start: proc.info.start})
+	}
+	return ids, len(ids) > 0
+}
+
+// ProcessesExited reports whether every identified process has exited. It
+// only reads process state and never signals: a PID may belong to a new
+// process by now. A zombie no longer runs code, so it counts as exited.
+func ProcessesExited(ids []ProcessIdentity) (bool, error) {
+	for _, id := range ids {
+		if id.PID <= 0 || id.Start == 0 {
+			return false, fmt.Errorf("invalid process identity %+v", id)
+		}
+		current, err := readCursorUnixProcessInfo(id.PID)
+		if piProcessMissing(id.PID, err) {
+			continue
+		}
+		if err != nil {
+			return false, fmt.Errorf("inspect process %d: %w", id.PID, err)
+		}
+		if current.start == id.Start && !current.zombie {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
 func (p *piUnixProcessTracker) close() {
 	for _, proc := range p.known {
 		proc.id.close()

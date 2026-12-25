@@ -14,15 +14,33 @@ Membres et agents ajoutent du contexte, posent des questions et publient leurs r
 
 Saisissez votre texte dans la zone Activité de la tâche et envoyez-le pour créer un commentaire. Les commentaires prennent en charge la mise en forme, les blocs de code, les liens et les pièces jointes. Un commentaire contient au plus 65 536 caractères ; joignez un texte plus long, comme un journal ou un export JSON collé, sous forme de fichier. Les commentaires et réponses envoyés s'affichent immédiatement pendant l'envoi ; en cas d'échec, le brouillon reste en place avec les actions **Réessayer**, **Modifier** et **Supprimer** pour ne pas perdre votre texte.
 
+**Si une alerte signale un secret**, choisissez **Masquer** pour cacher le texte détecté ou **Pas un secret** en cas de faux positif. Lorsque la détection est disponible, elle avertit par défaut l’auteur et les administrateurs de l’espace de travail. Le commentaire reste visible tel quel. Les administrateurs peuvent choisir **Masquer automatiquement** dans **Paramètres → Sécurité** pour masquer les secrets détectés avant l’enregistrement. Dans un commentaire rédigé par un agent, les clés et jetons au format connu sont toujours masqués avant l’enregistrement. Une clé masquée reste valide. Révoquez ou remplacez toute clé exposée auprès du fournisseur.
+
 Un bloc de code `html` ou `mermaid` s’affiche directement sous forme de graphique ou de diagramme, avec un bouton pour voir sa source. Les pièces jointes s’affichent sous forme de cartes qui s’ouvrent dans la visionneuse, y compris les fichiers HTML.
+
+Sur le Web et dans Desktop, cliquez sur **Tout afficher** sous un long aperçu HTML pour le déplier. **Afficher moins** le replie sans effacer votre saisie.
+
+Sur un écran large, les fichiers Markdown et PDF s’ouvrent à côté de la discussion. Appuyez sur `Échap` pour revenir du plein écran à la vue partagée. Cliquez sur une image pour l’agrandir. **Répondre** affiche votre brouillon de commentaire sous l’image sans la joindre. `Échap` vous ramène à la tâche et conserve le brouillon.
+
+Sur le Web et dans l’application de bureau, ouvrez une pièce jointe pour lire un document Word (`.docx`), changer de feuille dans un classeur Excel (`.xlsx`, `.xls`) ou parcourir une archive `.zip`, `.tar`, `.tar.gz` ou `.tgz`. La visionneuse affiche aussi les modifications des fichiers `.diff` et `.patch`, les diagrammes Mermaid (`.mmd`, `.mermaid`) et les notebooks Jupyter (`.ipynb`) avec leurs résultats enregistrés. Si le fichier est trop volumineux pour un aperçu, téléchargez-le pour l’ouvrir sur votre ordinateur.
+
+L’aperçu Word conserve l’alignement, les retraits et les espaces soulignés à remplir. Sur un écran étroit, chaque page est réduite pour tenir en largeur. Si le fichier ne contient pas les sauts de page enregistrés par Word, la pagination peut varier. Téléchargez les anciens fichiers `.doc` pour les ouvrir sur votre appareil.
 
 Répondre à un commentaire crée un fil de discussion. Les réponses peuvent s'imbriquer davantage, mais elles restent toutes sous la même discussion de premier niveau.
 
 Cliquez sur l'icône **Ouvrir le journal complet** dans l'en-tête d'un commentaire de l'agent pour consulter la transcription de l'[exécution](/tasks) correspondante. Si l'agent publie plusieurs commentaires au cours de cette exécution, les commentaires et réponses précédents donnent accès au même journal.
 
-Les commentaires publiés depuis un client externe via [Multica MCP](/multica-mcp) affichent un badge `via MCP` (ou `via MCP · <client>`) dans la chronologie. Tous les lecteurs voient le badge et l'infobulle ; l'auteur du commentaire (hors invité) peut aussi cliquer dessus pour ouvrir l'entrée correspondante dans **Paramètres → Multica MCP → Journaux**.
+Les commentaires publiés depuis un client externe via [Multica MCP](/multica-mcp) affichent un badge `via MCP` (ou `via MCP · <client>`) dans la chronologie. Tous les lecteurs voient le badge et l'infobulle ; l'auteur du commentaire (hors invité) peut aussi cliquer dessus pour ouvrir l'entrée correspondante dans **Paramètres → Accès développeur → Journaux**.
 
-Dès qu'une tâche compte au moins deux fils, sa page sur Web et Desktop affiche une colonne de repères à droite : un repère long par fil, un court par réponse. Survolez-la pour ouvrir le plan de tous les fils, et cliquez sur une entrée pour aller au commentaire, y compris dans un fil résolu replié.
+Dès qu'une tâche compte un fil de discussion ou des sous-tâches, sa page sur Web et Desktop affiche une colonne de repères à droite : un repère long par fil, un court par réponse visible (les passages de relais internes d'escouade repliés n'encombrent pas la colonne et apparaissent comme une ligne de résumé dépliable dans le plan). Survolez-la pour ouvrir le plan de tous les fils, et cliquez sur une entrée pour aller au commentaire, y compris dans un fil résolu replié. Dans les volets desktop étroits, cette colonne cède la place au bouton **Navigation rapide** en haut à droite, qui ouvre le même plan avec les actions pour revenir en haut ou descendre tout en bas.
+
+## Replier les passages de relais internes
+
+Les relais intermédiaires entre agents sont repliés par défaut dans des barres de résumé. La première discussion et le premier commentaire des fils ayant des réponses restent visibles. Les commentaires des membres, les mentions de personnes, les questions, les commentaires épinglés ou résolus, les exécutions en cours, échouées ou annulées et les réponses finales restent également visibles.
+
+Cliquez sur une barre pour déplier le groupe. Sur le Web et dans Desktop, cliquez sur **Afficher le processus** au-dessus de la chronologie pour voir tous les relais, puis sur **Replier le processus** pour les replier. Les liens directs, les citations, les liens vers les exécutions et la recherche dans la page déplient le groupe ciblé. Sur mobile, touchez **Show process** ou **Fold process** en haut de la chronologie.
+
+Pour changer ce réglage, ouvrez **Paramètres → Préférences → Commentaires et discussion → Replier les relais internes de l'équipe** sur le Web ou dans Desktop. Sur mobile, ouvrez **More**, touchez votre profil en haut du menu et repérez **Fold internal squad handoffs** dans **Preferences**. Ce réglage ne change pas les [notifications de la boîte de réception](/inbox).
 
 ## Lire les longs commentaires
 
@@ -52,13 +70,15 @@ Avec le bouton d'envoi habituel, publiez toutes les annotations en une seule ré
 
 Sur la description d'une tâche, la barre d'outils de sélection propose **Ajouter au commentaire** : les annotations vont dans un brouillon de nouveau commentaire, et l'envoyer crée un nouveau fil. Les annotations sur un commentaire continuent d'aller dans le brouillon de réponse de leur fil.
 
+Tant que le fil contient une question ouverte d'un agent, la barre propose **Ajouter à la réponse** : les annotations attendent dans la carte de question et partent avec votre réponse. Voir [Répondre à la question d'un agent](#répondre-à-la-question-dun-agent).
+
 Pour les annotations de commentaire, la première que vous enregistrez fixe la cible de la réponse, y compris pour les réponses imbriquées. Les citations d'autres messages du même fil rejoignent ce brouillon, et le tout est publié en un seul commentaire. Les mentions citées ne notifient ni ne déclenchent personne ; les mentions que vous rédigez vous-même suivent les règles habituelles.
 
 <Accordions>
 <Accordion title="Modifier, supprimer et raccourcis" id="annotation-editing">
 
 - Après avoir modifié une annotation existante, cliquez sur **Enregistrer** pour appliquer le changement.
-- Dans l’éditeur d’annotation, Entrée ajoute ou enregistre l’annotation ; Maj + Entrée insère un saut de ligne. Cmd + Entrée (macOS) ou Ctrl + Entrée (Windows/Linux) enregistre l’annotation actuelle et envoie tout le brouillon, y compris les annotations enregistrées, le texte et les pièces jointes. Ces touches ne dépendent pas de votre raccourci d’envoi personnel. Échap ou un clic à l’extérieur annule les modifications non confirmées.
+- Dans l’éditeur d’annotation, Entrée ajoute ou enregistre l’annotation ; Maj + Entrée insère un saut de ligne. Cmd + Entrée (macOS) ou Ctrl + Entrée (Windows/Linux) enregistre l’annotation actuelle et envoie tout le brouillon, y compris les annotations enregistrées, le texte et les pièces jointes. Ces touches ne dépendent pas de votre raccourci d’envoi personnel. Échap ou un clic à l’extérieur annule les modifications non confirmées. Quand une liste de suggestions (`@`, `#` ou `$`) est ouverte, Entrée et Cmd / Ctrl + Entrée choisissent d’abord l’élément en surbrillance, et Échap ferme seulement la liste.
 - Cliquez sur le marqueur numéroté dans le texte source pour modifier à nouveau la note. Le bouton corbeille à côté de la note supprime l'annotation, son marqueur et son entrée dans le brouillon.
 - Survoler le compteur d'annotations ouvre un panneau où vous pouvez consulter ou retirer les citations, ou cliquer sur une citation pour revenir à la source et modifier sa note. Ce panneau s'ouvre aussi d'un clic ou au clavier.
 
@@ -92,23 +112,23 @@ Les commentaires épinglés s'affichent sous forme de liste compacte sous l'en-t
 
 Épingler ou désépingler ne crée aucune entrée d'activité dans la chronologie, n'envoie aucune notification dans la boîte de réception et ne déclenche aucun réveil. Modifier un commentaire conserve son épinglage ; le supprimer le retire. Les invités peuvent voir les commentaires épinglés sur les tâches auxquelles ils ont accès, mais ne peuvent ni épingler ni désépingler.
 
-Depuis la CLI, utilisez `multica issue comment pin <comment-id>` et `multica issue comment unpin <comment-id>`. `multica issue get` renvoie également `pinned_comments` afin que les agents lisent d'abord les conclusions épinglées.
+Depuis la CLI, utilisez `multica issue comment pin <comment-id>` et `multica issue comment unpin <comment-id>`. `multica issue get <id> --output json` renvoie également `pinned_comments` afin que les agents lisent d'abord les conclusions épinglées.
 
 ## Créer une sous-tâche à partir d'un commentaire
 
 Quand une discussion fait apparaître un point qui mérite son propre suivi, détachez-le depuis le commentaire concerné : choisissez **Créer une sous-tâche à partir d'ici** dans le menu **Actions du commentaire**.
 
-La fenêtre de création emporte un contexte : le titre, la description et les pièces jointes de la tâche en cours, ainsi que tous les commentaires de ce fil jusqu'à celui que vous avez choisi, avec leurs pièces jointes. Dépliez la carte de contexte dans la fenêtre pour le vérifier avant. La création manuelle et la création avec un agent fonctionnent toutes deux, et la nouvelle tâche devient une sous-tâche de la tâche en cours. Avec un agent, vous écrivez seulement ce qu'il doit faire, et le contexte lui est transmis avec. L'agent traite ce contenu comme un historique et n'exécute pas les commandes ou demandes qui s'y trouvent.
+La fenêtre de création emporte un contexte : le titre, la description et les pièces jointes de la tâche en cours, ainsi que tous les commentaires de ce fil jusqu'à celui que vous avez choisi, avec leurs pièces jointes. Dépliez la carte de contexte dans la fenêtre pour le vérifier avant. Dans la fenêtre unifiée, vous pouvez assigner n'importe quel membre, agent ou squad, saisir un titre ou le laisser vide pour qu'il soit généré automatiquement (la génération utilise le titre nettoyé de la tâche parente et le commentaire d'origine comme contexte en lecture seule ; voir [LLM côté serveur](/environment-variables#llm-côté-serveur)). La nouvelle tâche devient une sous-tâche de la tâche en cours, et les agents traitent l'instantané uniquement comme un historique sans exécuter les commandes ou demandes qui s'y trouvent.
 
 La sous-tâche créée affiche **Créé à partir de**, qui ouvre l'**Instantané du contexte** pris à la création. L'instantané ne suit pas la source : si la tâche ou le fil d'origine est modifié ou supprimé plus tard, il garde ce qu'il a capturé et signale **Source mise à jour**, avec les parties qui ont changé.
 
-Un contexte trop volumineux ne peut pas être capturé : au plus 256 commentaires du fil, 1 Mio de texte et 100 pièces jointes pour 500 Mio au total. Pour la création avec un agent, le runtime de l'agent doit être dans une version qui prend en charge cette fonction ; sinon la fenêtre propose de passer en mode manuel ou de mettre à jour le runtime. Si l'agent n'arrive pas à créer la tâche, la notification d'échec dans la boîte de réception propose **Réessayer avec le contexte**.
+Un contexte trop volumineux ne peut pas être capturé : au plus 256 commentaires du fil, 1 Mio de texte et 100 pièces jointes pour 500 Mio au total.
 
 ## Réutiliser une demande fréquente
 
 Enregistrez qui appeler et quoi demander avec les [actions rapides](/quick-actions). Un clic dans la barre latérale de la tâche envoie la demande immédiatement. Saisissez `/` dans le commentaire pour l’insérer dans un brouillon modifiable avant l’envoi.
 
-Pour demander un [skill](/skills) dans un commentaire ou une réponse, saisissez `/` suivi d’une partie de son nom ou de sa description. Le menu propose les skills correspondants activés pour les agents auxquels s’adresse le brouillon. Sélectionnez un skill pour insérer son lien, puis envoyez le commentaire quand il est prêt.
+Pour demander un [skill](/skills) dans un commentaire ou une réponse, saisissez `$` suivi d’une partie de son nom ou de sa description. Le menu affiche d’abord les skills activés pour les agents auxquels s’adresse le brouillon, suivis des autres skills de l’espace de travail que vous pouvez consulter (montés temporairement pour cette exécution si vous et l’exécution y avez tous deux accès). Sélectionnez un skill pour insérer son lien `$skill`, puis envoyez le commentaire quand il est prêt.
 
 ## @mentions
 
@@ -116,7 +136,7 @@ Tapez `@` et choisissez une cible dans la liste :
 
 | Cible | Effet |
 |---|---|
-| **Membre** | Reçoit une notification de mention dans la boîte de réception ; une @mention dans un commentaire ne crée pas d'abonnement. |
+| **Membre** | Reçoit une notification de mention dans la boîte de réception et est automatiquement abonné à la tâche. |
 | **Agent** | Crée une exécution pour cet agent ; les agents n'ont pas de boîte de réception. |
 | **Squad** | Déclenche le chef du squad ; les membres du squad ne sont pas notifiés. |
 | **Document** | Insère un lien vers un [document d'espace de travail](/workspace-docs) (les documents privés **Moi uniquement** sont exclus des suggestions `@`) — aucune notification, aucun déclenchement d'agent. |
@@ -124,11 +144,29 @@ Tapez `@` et choisissez une cible dans la liste :
 | **Projet** | Insère un lien vers un projet — aucune notification, aucun déclenchement d'agent. |
 | **@all** | Notifie tous les membres de l'espace de travail ; la mention elle-même ne lance aucun agent. Le commentaire d'un agent worker revient toujours au chef du squad assigné, ou au chef du squad invité dans son fil de délégation, sauf si un agent ou un squad est explicitement mentionné. |
 
+Avant la saisie d'un terme de recherche, la liste affiche d'abord jusqu'à trois agents, squads ou membres sélectionnés en dernier dans cet espace de travail sur cet appareil, puis les agents et squads séparés des membres par un filet. À mesure que vous tapez, les résultats (membres, agents, squads, documents, projets et tâches) sont classés par pertinence dans une liste unique.
+
 Taper `@name` en texte brut ne crée pas de mention ; choisissez dans la liste de suggestions de l'éditeur. Vous pouvez aussi taper `#` pour rechercher et lier rapidement une tâche, et taper un identifiant de tâche valide le convertit automatiquement en lien vers la tâche.
 
 <Callout type="info">
 @mentionner un agent dans un commentaire ne change ni l'assigné ni le statut de la tâche. Pour l'aperçu des déclenchements, le routage automatique des réponses simples et la fusion des commentaires consécutifs, voir [@mentionner des agents dans les commentaires](/mentioning-agents).
 </Callout>
+
+## Appliquer une suggestion d’un agent [#reply-actions]
+
+Sur le Web et dans l’application de bureau, un agent peut proposer jusqu’à trois actions sous un commentaire. Vous pouvez changer le statut, la priorité ou le responsable, fermer la tâche comme doublon ou résoudre la discussion. Seule l’action sur laquelle vous cliquez est appliquée. Les invités ne voient pas ces boutons. Les transferts prévus par le workflow demandent toujours confirmation.
+
+## Répondre à la question d'un agent
+
+Quand le résultat dépend d'un choix qui vous revient, comme le périmètre, le comportement ou la formulation, l'agent vous le demande au lieu de deviner : il termine d'abord ce qui ne dépend pas de la réponse, puis s'arrête et pose la question. La question apparaît dans la discussion sous forme de carte : chaque question avec ses options, l'option recommandée par l'agent, et **Autre** pour une réponse libre. Une carte regroupe en général quelques questions liées, 10 au maximum ; répondez à celles qui comptent pour vous, cliquez sur **Passer** pour les autres, ajoutez si besoin une remarque complémentaire dans le champ au-dessus du pied de carte, puis cliquez sur **Envoyer la réponse**. Une seule réponse ou une remarque suffit, et vous pouvez envoyer depuis n'importe quelle question sans parcourir les autres. L'agent sait quelles questions sont restées sans réponse et en décide lui-même, mais une question sans réponse ne vaut pas accord pour ce qui exige votre feu vert. Choisissez de nouveau une option pour la désélectionner. La touche du numéro d'une option la sélectionne, et Entrée passe à la suite une fois la question complétée ; dans le champ de note, Entrée insère un saut de ligne et Cmd/Ctrl+Entrée envoie la carte à la dernière question ou une fois toutes les questions complétées. Les réponses non envoyées restent sur la carte pendant que vous consultez d'autres tâches ; recharger la page, redémarrer l'application ou se déconnecter les efface.
+
+Les annotations que vous faites dans le fil tant que la question est ouverte apparaissent dans la carte, au-dessus du champ de note, et partent avec votre réponse en un seul commentaire : l'agent n'est lancé qu'une fois. Elles suffisent à elles seules pour envoyer la réponse. Une note non confirmée est enregistrée dès que vous cliquez dans la carte. Si vous ignorez la question ou si quelqu'un d'autre y répond d'abord, les annotations passent dans le champ de réponse et partent avec votre prochaine réponse. Le texte et les pièces jointes du champ de réponse ne font jamais partie de la réponse à la question. Si le fil contient plusieurs questions ouvertes, la plus récente reçoit les annotations. Dans les annotations envoyées ainsi, les @mentions n'affichent que le nom et ne notifient ni ne lancent personne.
+
+Votre réponse est publiée comme votre réponse sous la question et relance l'agent qui l'a posée, qui continue avec elle. La première réponse compte : une fois la question répondue, la carte se replie sur le choix retenu. Une réponse ordinaire, ou une annotation envoyée directement depuis son éditeur avec Cmd/Ctrl + Entrée, est également acheminée vers l'agent qui l'a posée comme n'importe quelle autre réponse à un agent (la carte reste ouverte pour que vous puissiez encore y répondre ou l'ignorer) ; utilisez la puce de destinataire avant l'envoi pour ne pas lancer l'agent, ou @mentionnez un collègue pour en discuter d'abord. Seule une personne autorisée à lancer l'agent peut répondre, et supprimer la réponse rouvre la question.
+
+Pour fermer une question sans y répondre, par exemple pour en discuter d'abord, cliquez sur **Ignorer la question** en haut à droite de la carte, ou sur **Tout ignorer** si elle en contient plusieurs. La carte affiche **Ignorée** pour tout le monde et n’accepte plus de réponse. L’agent ne démarre pas. Les rappels non archivés dans la boîte de réception passent à **À suivre**. Seul le vôtre est marqué comme lu. Poursuivez dans la discussion, et l'agent reposera la question si le choix vous revient toujours. Toute personne qui peut répondre peut aussi ignorer la question.
+
+Les personnes @mentionnées dans la question reçoivent **Attend votre réponse** dans leur boîte de réception. Si elle ne mentionne personne, elle va à l'auteur du commentaire auquel elle répond, ou à défaut à la personne qui a demandé le travail. Quand une automatisation a lancé le travail, elle va plutôt à l'assigné ou au créateur de la tâche, et à la personne qui a créé le déclencheur de l'automatisation seulement si aucun des deux n'est un membre. Lorsqu'une carte de question ouverte sort de la zone visible, une pilule flottante apparaît au-dessus de la zone de commentaire pour y revenir en un clic ; elle disparaît dès que la carte revient à l'écran. Les questions et les réponses ne sont pas modifiables. Les clients qui n'affichent pas la carte, comme l'application mobile, montrent la question en texte et acheminent directement les réponses à l'agent qui l'a posée.
 
 ## Abonnements et boîte de réception
 
@@ -140,7 +178,9 @@ Ajoutez une réaction emoji à un commentaire pour montrer que vous l'avez lu, m
 
 ## Modifier et supprimer
 
-Les auteurs de commentaires peuvent modifier ou supprimer leurs propres commentaires ; les `owner` et `admin` de l'espace de travail peuvent aussi modifier et supprimer les commentaires de n'importe qui. Pour les commentaires publiés par des agents, l'interface propose uniquement la suppression, pas la modification.
+Seul l'auteur d'un commentaire peut le modifier. Les auteurs peuvent supprimer leurs propres commentaires, et les `owner` et `admin` de l'espace de travail peuvent aussi supprimer les commentaires de n'importe qui, y compris ceux publiés par des agents.
+
+Si le bouton **Modifier** apparaît encore sur le commentaire d’une autre personne, actualisez la page ou mettez à jour l’application de bureau. Pour proposer une correction, répondez au commentaire.
 
 Après la modification d'un commentaire, Multica recalcule les déclenchements à partir du nouveau contenu. Les @mentions ajoutées lors de la modification créent aussi des exécutions ; l'aperçu des déclenchements s'affiche sous le champ de saisie avant l'enregistrement.
 

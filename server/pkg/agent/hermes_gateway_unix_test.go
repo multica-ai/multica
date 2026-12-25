@@ -63,6 +63,62 @@ func TestStartHermesTaskGatewayLifecycle(t *testing.T) {
 	}
 }
 
+// A first-use home makes the gateway exit with Hermes's repair hint (#11605).
+// The daemon repairs once, without lazy installs disabled, and starts again.
+func TestStartHermesTaskGatewayRepair(t *testing.T) {
+	// The repair must not inherit a host-level flag; the fake records what it sees.
+	t.Setenv("HERMES_DISABLE_LAZY_INSTALLS", "")
+	const hint = "hermes: no dependency environment is committed for this install; run `hermes pm repair`"
+	const gateway = "wrapped --profile default gateway run --quiet --external-supervisor lazy=1\n"
+	const repair = "wrapped --profile default pm repair lazy=\n"
+	for _, tc := range []struct {
+		name, stderr, repair, want string
+		wantErr                    bool
+	}{
+		{name: "cold home", stderr: hint, repair: "commit", want: gateway + repair + gateway},
+		{name: "repair fails", stderr: hint, repair: "fail", wantErr: true, want: gateway + repair},
+		{name: "still cold after repair", stderr: hint, repair: "noop", wantErr: true, want: gateway + repair + gateway},
+		{name: "other failure", stderr: "hermes: config error", wantErr: true, want: gateway},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home, tools := t.TempDir(), t.TempDir()
+			path, record := filepath.Join(tools, "hermes"), filepath.Join(tools, "invocation")
+			writeTestExecutable(t, path, []byte(`#!/bin/sh
+echo "$* lazy=${HERMES_DISABLE_LAZY_INSTALLS-}" >> "$RECORD"
+case "$*" in *" pm repair")
+	[ "$REPAIR" = fail ] && exit 9
+	[ "$REPAIR" = commit ] && : > "$HERMES_HOME/committed"
+	exit 0;;
+esac
+[ -e "$HERMES_HOME/committed" ] || { echo "$STDERR" >&2; exit 1; }
+: > "$HERMES_HOME/reserved"
+exec sleep 60
+`))
+			cfg := Config{ExecutablePath: path, LaunchPrefix: []string{"wrapped"}, Logger: slog.Default(),
+				Env: map[string]string{"HERMES_HOME": home, "RECORD": record, "REPAIR": tc.repair, "STDERR": tc.stderr}}
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			stop, err := startHermesTaskGateway(ctx, cfg, home, func(string) (bool, error) {
+				_, err := os.Stat(filepath.Join(home, "reserved"))
+				return err == nil, nil
+			})
+			if tc.wantErr != (err != nil) {
+				t.Fatalf("err = %v, wantErr %v", err, tc.wantErr)
+			}
+			if err == nil {
+				stop()
+			}
+			got, readErr := os.ReadFile(record)
+			if readErr != nil {
+				t.Fatal(readErr)
+			}
+			if string(got) != tc.want {
+				t.Fatalf("invocations = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestStopHermesTaskGateway(t *testing.T) {
 	home, tools := t.TempDir(), t.TempDir()
 	record := filepath.Join(tools, "invocation")

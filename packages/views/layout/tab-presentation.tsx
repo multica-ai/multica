@@ -35,7 +35,7 @@ import {
 import { useInboxFilters } from "@multica/core/inbox/filter-store";
 import { cn } from "@multica/ui/lib/utils";
 import { Skeleton } from "@multica/ui/components/ui/skeleton";
-import { StatusIcon } from "../issues/components";
+import { StatusIcon } from "../issues/components/status-icon";
 import { ProjectIcon } from "../projects/components/project-icon";
 import { ActorAvatar } from "../common/actor-avatar";
 import { getInboxDisplayTitle } from "../inbox/components/inbox-display";
@@ -131,7 +131,7 @@ function useTabEntityData(subject: TabSubject, wsId: string, fetch: boolean): Re
   // uses an identifier, so background tabs receive realtime patches too.
   const { issue } = useCanonicalIssue(wsId, issueId, {
     enabled:
-      fetch && (subject.kind === "issue" || !!inboxItem?.issue_id || (subject.kind === "inbox" && subject.view === "snoozed")),
+      fetch && (subject.kind === "issue" || !!inboxItem?.issue_id || (subject.kind === "inbox" && (subject.view === "snoozed" || subject.view === "waiting"))),
   });
 
   const project = useQuery({
@@ -268,10 +268,12 @@ function useTabTitle(
         ? persisted
         : layoutT(($) => $.nav[spec.navKey]);
     case "tab": {
+      if (spec.tabKey === "create_issue") return layoutT(($) => $.sidebar.new_issue);
       if (pending || PENDING_RESOURCE_KEYS.has(spec.tabKey)) {
         if (persisted) return persisted;
       }
-      return layoutT(($) => $.tab[spec.tabKey]);
+      const key = spec.tabKey;
+      return layoutT(($) => $.tab[key]);
     }
   }
 }

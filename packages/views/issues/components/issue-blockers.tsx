@@ -28,6 +28,7 @@ import { useT } from "../../i18n";
 import { IssueSidebarCollapsible, IssueSidebarSectionHeader } from "./issue-sidebar-section";
 import { isIssueWaiting } from "../utils/waiting";
 import { issueRelations } from "../utils/relations";
+import { useStatusLabel } from "../utils/status-label";
 import { useIssueStatusOptions } from "../utils/status-options";
 import { StatusIcon } from "./status-icon";
 import { StagePicker, maxSiblingStage } from "./pickers/stage-picker";
@@ -38,30 +39,29 @@ const MARKER_MAX_ROWS = 8;
 const ROW_ACTION_CLASS = "text-muted-foreground opacity-0 group-hover/relation:opacity-100 focus-visible:opacity-100 data-popup-open:opacity-100 [@media(pointer:coarse)]:opacity-100";
 const stopPress = (e: React.SyntheticEvent) => e.stopPropagation();
 
-/**
- * The red flag on list rows, board cards and table titles. A bare count says
- * nothing about what it counts, so hovering opens a card naming the blockers
- * and what happens once they end — the sidebar's Waiting section, in brief.
- */
-export function IssueBlockedMarker({
-  issue,
-  className,
-  delay,
-}: {
+interface IssueBlockedMarkerProps {
   issue: Issue;
   className?: string;
   /** Tests only. */
   delay?: number;
-}) {
+}
+
+// Only waiting rows need a status subscription. Parked issues still match the
+// Blocked filter and show their prerequisites in the detail sidebar.
+export function IssueBlockedMarker(props: IssueBlockedMarkerProps) {
+  return isIssueWaiting(props.issue) ? <WaitingMarker {...props} /> : null;
+}
+
+function WaitingMarker({ issue, className, delay }: IssueBlockedMarkerProps) {
   const { t } = useT("issues");
-  if (!isIssueWaiting(issue)) return null;
-  const count = issue.blocked_count ?? 0;
-  const label = t(($) => $.waiting.count, { count });
+  const { isParked } = useIssueStatuses(useWorkspaceId());
+  if (isParked(issue.status)) return null;
+  const label = t(($) => $.waiting.count, { count: issue.blocked_count ?? 0 });
   return <HoverCard>
     {/* A span, not the trigger's default anchor: rows and cards are links. */}
     <HoverCardTrigger delay={delay} render={<span />} aria-label={label}
-      className={cn("inline-flex shrink-0 cursor-default items-center gap-1 text-destructive text-caption", className)}>
-      <Flag className="size-3.5" aria-hidden="true" />{count}
+      className={cn("cursor-default truncate text-caption text-muted-foreground", className)}>
+      {t(($) => $.waiting.marker_label)}
     </HoverCardTrigger>
     <HoverCardContent align="start" className="w-80 max-w-[calc(100vw-1rem)] p-0">
       <IssueBlockedMarkerCard issue={issue} />
@@ -69,8 +69,7 @@ export function IssueBlockedMarker({
   </HoverCard>;
 }
 
-// Mounted only while the card is open, so the catalog and directory reads
-// cost nothing per row.
+// Only read the assignee directories while the card is open.
 function IssueBlockedMarkerCard({ issue }: { issue: Issue }) {
   const { t } = useT("issues");
   const wsId = useWorkspaceId();
@@ -97,16 +96,12 @@ function IssueBlockedMarkerCard({ issue }: { issue: Issue }) {
     : issue.assignee_id;
   const runner = runnerId === undefined || !agents ? undefined : agents.find((a) => a.id === runnerId) ?? null;
   const cannotRun = runsAgent && runner !== undefined && (!runner || !runner.runtime_id || !!runner.archived_at);
-  // Mirrors the server: Backlog stays parked, a member gets an inbox
-  // notification, an agent or squad starts only if that agent can run, and
-  // nobody is woken without an assignee.
-  const footer = issue.status === "backlog" ? t(($) => $.waiting.hint_backlog)
-    : !assigneeName ? t(($) => $.waiting.marker_unassigned)
+  const footer = !assigneeName ? t(($) => $.waiting.marker_unassigned)
     : issue.assignee_type === "member" ? t(($) => $.waiting.marker_notify, { name: assigneeName })
     : cannotRun ? t(($) => $.waiting.marker_unavailable, { name: assigneeName })
     : t(($) => $.waiting.marker_auto_start, { name: assigneeName });
   return <div className="text-caption">
-    <p className="px-3 pt-2.5 pb-1.5 font-medium text-foreground">
+    <p className="px-3 pt-3 pb-1.5 font-medium text-foreground">
       {t(($) => $.waiting.marker_title, { count })}
       {finished > 0 && <span className="font-normal text-muted-foreground">
         {" · "}{t(($) => $.waiting.marker_ended, { finished, total })}
@@ -182,7 +177,8 @@ export function IssueRelationsSection({ issue, siblings, onUpdate }: {
   const blockedByMutation = useUpdateIssueBlockers(wsId, issue.id);
   const blockingMutation = useUpdateIssueBlocking(wsId, issue.id);
   const { data } = useQuery(issueDuplicatesOptions(wsId, issue.id));
-  const { categoryOf, colorOf, iconOf } = useIssueStatuses(wsId);
+  const { categoryOf, colorOf, iconOf, isParked } = useIssueStatuses(wsId);
+  const statusLabel = useStatusLabel(wsId);
   if (issue.blocked_by === undefined) return null;
   const relations = issueRelations(issue, data?.duplicates);
   if (relations.empty) return null;
@@ -209,9 +205,9 @@ export function IssueRelationsSection({ issue, siblings, onUpdate }: {
         {blockedBy.map((blocker) => <RelationRow key={blocker.id} issue={blocker} icon={statusIcon(blocker.status)}
           action={action(blocker, () => blockedByMutation.mutate({ remove_blocked_by: [blocker.id] }))} />)}
         {restricted > 0 && <p className="px-2 py-1 text-caption text-muted-foreground">{t(($) => $.waiting.restricted, { count: restricted })}</p>}
-        {/* Only the fixed backlog key parks work, matching the server's queue admission. */}
+        {/* Parked statuses pause auto-start, matching the server's queue admission. */}
         {isIssueWaiting(issue) && <p className="px-2 pt-0.5 pb-1 text-caption text-muted-foreground">
-          {issue.status === "backlog" ? t(($) => $.waiting.hint_backlog) : t(($) => $.waiting.hint)}
+          {isParked(issue.status) ? t(($) => $.waiting.hint_backlog, { status: statusLabel(issue.status) }) : t(($) => $.waiting.hint)}
         </p>}
       </>}
       {blocking.length > 0 && <>

@@ -1,6 +1,6 @@
-import type React from "react";
+import { useImperativeHandle, type Ref } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { screen, within } from "@testing-library/react";
+import { act, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { Issue, Squad, SquadMember, SquadMemberStatus } from "@multica/core/types";
 import { renderWithI18n } from "../../test/i18n";
@@ -10,6 +10,7 @@ import { SquadDetailPage } from "./squad-detail-page";
 type QueryResult = { data?: unknown; isError?: boolean; isPending?: boolean };
 
 const mocks = vi.hoisted(() => ({
+  flushInstructions: vi.fn<() => string | null>(() => null),
   queries: {} as Record<string, QueryResult>,
   userId: "creator",
   openModal: vi.fn(),
@@ -75,13 +76,20 @@ vi.mock("../../editor/readonly-content", () => ({
   ReadonlyContent: ({ content }: { content: string }) => <div>{content}</div>,
 }));
 vi.mock("../../editor/content-editor", () => ({
-  ContentEditor: ({ value, onUpdate }: { value: string; onUpdate: (v: string) => void }) => (
-    <textarea
-      aria-label="Instructions editor"
-      value={value}
-      onChange={(event: React.ChangeEvent<HTMLTextAreaElement>) => onUpdate(event.target.value)}
-    />
-  ),
+  ContentEditor: function Instructions({ ref, value, onUpdate }: {
+    ref: Ref<{ flushPendingUpdate: () => string | null }>;
+    value: string;
+    onUpdate: (v: string) => void;
+  }) {
+    useImperativeHandle(ref, () => ({ flushPendingUpdate: mocks.flushInstructions }));
+    return (
+      <textarea
+        aria-label="Instructions editor"
+        value={value}
+        onChange={(event) => onUpdate(event.target.value)}
+      />
+    );
+  },
 }));
 vi.mock("../../editor/title-editor", () => ({
   TitleEditor: ({
@@ -250,6 +258,13 @@ describe("SquadDetailPage", () => {
     expect(mocks.copyText).toHaveBeenCalledWith("https://multica.test/acme/squads/sq-1");
 
     await user.click(screen.getByRole("button", { name: "More actions" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Export squad" }));
+    expect(mocks.openModal).toHaveBeenCalledWith("export-squad", {
+      squadId: "sq-1",
+      squadName: "Strike Team",
+    });
+
+    await user.click(screen.getByRole("button", { name: "More actions" }));
     await user.click(await screen.findByRole("menuitem", { name: "Create agent" }));
     expect(push).toHaveBeenCalledWith("/acme/agents/new?squad=sq-1");
 
@@ -327,6 +342,31 @@ describe("SquadDetailPage", () => {
     expect(within(collaboration).getByText("Run failed → back to leader")).toBeInTheDocument();
   });
 
+  it.each(["Review only", ""])("saves pending instructions (%j) over an earlier edit", async (text) => {
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(within(section("Instructions")).getByRole("button", { name: "Edit" }));
+    const editor = screen.getByRole("textbox", { name: "Instructions editor" });
+    await user.clear(editor);
+    if (!text) await user.type(editor, "Earlier");
+    mocks.flushInstructions.mockReturnValueOnce(text);
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(mocks.api.updateSquad).toHaveBeenCalledWith("sq-1", { instructions: text });
+  });
+
+  it("keeps flushed instructions available for retry", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(within(section("Instructions")).getByRole("button", { name: "Edit" }));
+    await user.clear(screen.getByRole("textbox", { name: "Instructions editor" }));
+    mocks.api.updateSquad.mockRejectedValueOnce(new Error("offline"));
+    mocks.flushInstructions.mockReturnValueOnce("Review only");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(screen.getByRole("textbox", { name: "Instructions editor" })).toHaveValue("Review only");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(mocks.api.updateSquad).toHaveBeenNthCalledWith(2, "sq-1", { instructions: "Review only" });
+  });
+
   it("edits instructions in place", async () => {
     const user = userEvent.setup();
     renderPage();
@@ -389,6 +429,20 @@ describe("SquadDetailPage", () => {
     expect(screen.queryByRole("textbox", { name: "What is this squad responsible for?" })).toBeNull();
   });
 
+  it("saves the description when the page goes away", async () => {
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.click(screen.getByRole("button", { name: "Ships the risky stuff" }));
+    await user.type(screen.getByRole("textbox", { name: "What is this squad responsible for?" }), " carefully");
+    act(() => {
+      window.dispatchEvent(new Event("pagehide"));
+    });
+    expect(mocks.api.updateSquad).toHaveBeenCalledExactlyOnceWith("sq-1", {
+      description: "Ships the risky stuff carefully",
+    });
+  });
+
   it("keeps a description draft whose save failed so it can be retried", async () => {
     const user = userEvent.setup();
     mocks.api.updateSquad.mockRejectedValueOnce(new Error("offline"));
@@ -439,6 +493,7 @@ describe("SquadDetailPage", () => {
 
     await user.click(screen.getByRole("button", { name: "More actions" }));
     expect(await screen.findByRole("menuitem", { name: "Copy link" })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: "Export squad" })).toBeInTheDocument();
     expect(screen.queryByRole("menuitem", { name: "Archive" })).toBeNull();
   });
 

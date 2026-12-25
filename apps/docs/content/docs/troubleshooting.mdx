@@ -139,6 +139,8 @@ Open the issue's **execution log** and check the run's current status and what i
 3. Does the agent still have concurrency headroom?
 4. Does the daemon still have global execution capacity?
 
+The bottom bar only alerts you about runs waiting on your own offline machines. If the runtime belongs to a teammate, ask them to bring it back online.
+
 An agent executes at most 6 runs concurrently by default; a single daemon executes at most 20. At the limit, new runs stay in the queue until an active one finishes. Runs also keep queueing while the runtime is offline; they only fail once that runtime has stopped heartbeating for longer than the reconnect grace and the run has itself waited that long, so a long queue behind a busy runtime is never expired for waiting, and assigning work to a machine that is already offline still leaves a full grace to bring it back.
 
 ```bash
@@ -199,6 +201,21 @@ To restore access:
 Repeat this after every CLI upgrade. Auto-update is on by default only for daemons connected to Multica Cloud; start the daemon with `--no-auto-update` so upgrades happen only when you run them. The CLI bundled with [Multica Desktop](/desktop-app) is signed with a Developer ID, so its grants survive upgrades.
 
 </Accordion>
+<Accordion title="Hermes cannot find a login for a named profile" id="hermes-cannot-find-a-login-for-a-named-profile" value="hermes-cannot-find-a-login-for-a-named-profile">
+
+If an agent uses a named Hermes profile, its runs can fail with `No Codex credentials stored` even though `hermes -p <name>` works in your terminal. If the agent sets its own model, the error can be `model_resolution_failed` instead.
+
+When you run Hermes directly, a named profile can use logins stored in the default profile. Multica gives each run its own Hermes home, which uses the named profile's own logins but not those stored only in the default profile. Other providers you signed in to only in the default profile are affected too, not just Codex. API keys in the named profile's own `.env` still work.
+
+Sign in to the named profile once, then start a new run:
+
+```bash
+hermes -p <name> auth add openai-codex --type oauth
+```
+
+Replace `<name>` and `openai-codex` with your profile and provider. Keep `-p <name>`: the command in the Hermes message leaves it out, so running that one as is does not sign in to the named profile.
+
+</Accordion>
 <Accordion title="Hermes runs reinstall dependencies after you use the Hermes CLI" id="hermes-runs-reinstall-dependencies-after-you-use-the-hermes-cli" value="hermes-runs-reinstall-dependencies-after-you-use-the-hermes-cli">
 
 If you alternate between the Hermes CLI (or the Hermes desktop app) and Multica Hermes runs, each switch can add 30–60 seconds to startup while Hermes rebuilds its shared Python dependency environment. Each rebuild also leaves a new environment generation on disk until Hermes cleans it up.
@@ -248,7 +265,7 @@ docker compose -f docker-compose.selfhost.yml logs backend \
   | grep "EmailService:"
 ```
 
-- **DEV mode**: no email is sent; verification codes and invitation links are only written to the backend log.
+- **DEV mode**: no email is sent; verification codes and invitation links are written to the backend log. Owners and admins can also copy a pending [invitation link](/members-roles) in Settings → Members.
 - **Resend**: confirm the API key is valid and the sender address's domain is verified.
 - **SMTP**: confirm the host, port, credentials, and sender address, and use the error log to tell whether the failure happened at the connection, TLS, authentication, or delivery stage.
 
@@ -273,26 +290,36 @@ With Docker Compose, the default `backend_uploads` volume stores local attachmen
 </Accordion>
 <Accordion title="Usage shows zero" id="usage-shows-zero" value="usage-shows-zero">
 
-The Usage page reads hourly rollups, not each run's raw usage. Check the raw data and the rollup table first:
+The dashboard reads hourly usage totals. Check whether raw and aggregated data exist, then check the scheduler and the queue.
 
 ```sql
-SELECT count(*) FROM task_usage;
-SELECT count(*) FROM task_usage_hourly;
+SELECT EXISTS (SELECT 1 FROM task_usage) AS has_usage,
+       EXISTS (SELECT 1 FROM task_usage_hourly) AS has_rollups;
 
-SELECT plan_time, status, error_code, error_msg
+SELECT plan_time, status, error_code, error_msg,
+       result->>'watermark_after' AS watermark_after,
+       result->>'drain_batches' AS drain_batches
 FROM sys_cron_executions
 WHERE job_name = 'rollup_task_usage_hourly'
 ORDER BY plan_time DESC
 LIMIT 20;
+
+SELECT s.watermark_at,
+       EXISTS (SELECT 1 FROM task_usage_hourly_dirty d
+               WHERE d.enqueued_at < s.watermark_at) AS pending_before_watermark
+FROM task_usage_hourly_rollup_state s
+WHERE s.id = 1;
 ```
 
-If `task_usage` has rows, the rollup table is empty, and the scheduler records show failures, first confirm all migrations have been applied; if migration 103 rejected the upgrade, see [Migration 103 blocks an upgrade](#migration-103-blocks-an-upgrade). You can also run one rollup by hand to separate SQL problems from scheduling problems:
+Each scheduled run recomputes up to six distinct hours per transaction. A `SUCCESS` can leave older hours queued. If `pending_before_watermark` is true, compare the next few runs. The watermark tracks how far the scheduler has read, and `drain_batches` counts extra batches after the first.
+
+If runs fail, check the recorded errors and confirm that migrations finished. See [Migration 103 blocks an upgrade](#migration-103-blocks-an-upgrade). To test the SQL directly, this optional call **writes** one batch at most.
 
 ```sql
 SELECT rollup_task_usage_hourly();
 ```
 
-If the numbers look right after a manual run, the rollup function works and the problem is the backend's built-in scheduling; manual SQL only fills in one rollup and does not restore scheduling. Hourly rollups are executed by the backend's built-in scheduler — you do not need to configure pg_cron yourself.
+A zero result can also mean another writer holds the lock. A single call cannot diagnose the scheduler or clear a large backlog. The backend schedules this work every five minutes without `pg_cron`.
 
 </Accordion>
 <Accordion title="Migration 103 blocks an upgrade" id="migration-103-blocks-an-upgrade" value="migration-103-blocks-an-upgrade">

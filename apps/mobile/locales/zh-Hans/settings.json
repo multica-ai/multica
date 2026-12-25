@@ -85,5 +85,18 @@
     "system": "系统",
     "system_notifications": "系统通知",
     "chat_replies": "包含聊天回复"
+  },
+  "preferences": {
+    "title": "偏好设置",
+    "auto_fold_agent_handoffs": {
+      "title": "折叠小队内部交接",
+      "hint": "自动收起任务时间线中智能体之间的中间交接评论。"
+    },
+    "running_agent_reply": {
+      "title": "回复正在运行的智能体时",
+      "steer": "插话到当前运行",
+      "after_run": "本轮结束后开始",
+      "hint": "只决定默认选项，每条消息发送前仍可单独修改。"
+    }
   }
 }

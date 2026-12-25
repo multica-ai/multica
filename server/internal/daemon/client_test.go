@@ -158,8 +158,8 @@ func TestStartTaskCapabilityNegotiationMixedVersions(t *testing.T) {
 				if (err != nil) != tc.wantError {
 					t.Errorf("StartTask: %v", err)
 				}
-				if got != tc.negotiated {
-					t.Errorf("negotiated = %v, want %v", got, tc.negotiated)
+				if got.SupplementNegotiated != tc.negotiated {
+					t.Errorf("negotiated = %v, want %v", got.SupplementNegotiated, tc.negotiated)
 				}
 				wantCalls := 1
 				if tc.retry && task.StartClaimSupported {

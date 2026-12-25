@@ -5,9 +5,15 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  merge_group:
   schedule:
     - cron: "23 3 * * *"
   workflow_dispatch:
+
+# Every job reads the repository and writes nothing with the job token.
+# A job that needs more declares it itself, as `changes` does.
+permissions:
+  contents: read
 
 # Only a PR's runs supersede each other. A push filters paths against the
 # commit just before it, so a cancelled main run's scope is never re-checked
@@ -19,8 +25,10 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # PRs and main pushes use the same paths. Scheduled/manual runs validate all
-  # scopes, including platform stress tests, without charging every merge for them.
+  # PRs and main pushes use the same paths. Merge queue runs validate every
+  # product scope against the combined merge commit before landing on main.
+  # Scheduled/manual full runs also run daily platform stress tests and bypass
+  # Turbo cache replay without charging every merge for them.
   changes:
     runs-on: ubuntu-latest
     permissions:
@@ -41,10 +49,15 @@ jobs:
       full: ${{ steps.decide.outputs.full }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@v6.1.0
+        with:
+          # Pull requests check out refs/pull/<N>/merge; depth 2 exposes HEAD^1
+          # (base) so ci-scope.mjs can narrow PR-only E2E exclusions offline.
+          fetch-depth: 2
+          persist-credentials: false
 
       - name: Setup Node.js
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@v6.5.0
         with:
           node-version: 22
 
@@ -57,7 +70,7 @@ jobs:
       - name: Filter paths
         id: filter
         if: github.event_name == 'pull_request' || github.event_name == 'push'
-        uses: dorny/paths-filter@v3
+        uses: dorny/paths-filter@v3.0.4
         with:
           # Pushes compare before/head SHAs. PRs use the pull-request file API;
           # paths-filter ignores base/ref for pull_request events.
@@ -78,10 +91,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@v6.1.0
+        with:
+          persist-credentials: false
 
       - name: Setup Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v5.6.0
         with:
           go-version: "~1.27.4"
           check-latest: true
@@ -102,8 +117,8 @@ jobs:
   # cache miss, however, web/core/desktop/views still competed for the four
   # vCPUs on the test runner and stretched the job to ~8 minutes. Giving views
   # its own runner only reduced that to 7m23s because the suite itself remained
-  # the long pole, so two Vitest shards now split it across two runners while
-  # the remaining suites continue in parallel on another. The extra setup
+  # the long pole, so Vitest shards now split it across runners while the
+  # remaining suites continue in parallel on another. The extra setup
   # increases total runner-minutes but reduces wall-clock feedback time.
   frontend-build:
     needs: changes
@@ -112,15 +127,20 @@ jobs:
     env:
       # Pin turbo's filesystem cache somewhere actions/cache can address.
       TURBO_CACHE_DIR: .turbo/cache
+      # Scheduled/manual full runs bypass Turbo cache replay so undeclared
+      # cache inputs cannot hide behind a stale hit.
+      TURBO_FORCE: ${{ needs.changes.outputs.full }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@v6.1.0
+        with:
+          persist-credentials: false
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@v4.3.0
 
       - name: Setup Node.js
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@v6.5.0
         with:
           node-version: 22
           cache: pnpm
@@ -138,18 +158,37 @@ jobs:
         run: echo "node=$(node --version)" >> "$GITHUB_OUTPUT"
 
       # Cache entries are immutable, so the key carries the commit SHA to make
-      # every run publish a fresh one and `restore-keys` falls back to the most
-      # recent prefix match. Each frontend worker runs a disjoint task set, so
-      # it gets its own prefix rather than racing to save one key.
-      # GitHub scopes caches by branch: a PR reads main's entries (so unchanged
-      # tasks hit on the first push) and writes its own (so re-pushes hit too).
+      # each main push publish a fresh one and `restore-keys` falls back to the
+      # most recent prefix match. Each frontend worker runs a disjoint task set,
+      # so it gets its own prefix rather than racing to save one key.
+      # Only pushes to main publish an entry, after pruning stale historical
+      # hashes via scripts/prune-turbo-cache.mjs — the same policy as the Go
+      # and Next.js caches, keeping repository cache usage under the 10 GB cap
+      # so PR saves do not evict main's entries.
       - name: Restore turbo cache
-        uses: actions/cache@v6
+        id: turbocache
+        uses: actions/cache/restore@v6.1.0
         with:
           path: .turbo/cache
           key: turbo-build-${{ runner.os }}-${{ runner.arch }}-${{ steps.runtime.outputs.node }}-${{ github.sha }}
           restore-keys: |
             turbo-build-${{ runner.os }}-${{ runner.arch }}-${{ steps.runtime.outputs.node }}-
+
+      - name: Enable Turbo run summary for main cache pruning
+        if: ${{ github.event_name == 'push' && steps.turbocache.outputs.cache-hit != 'true' }}
+        run: echo "TURBO_RUN_SUMMARY=true" >> "$GITHUB_ENV"
+
+      # turbo's build outputs leave out .next/cache, so on a turbo miss `next
+      # build` used to start cold and finish last, after every typecheck and
+      # lint. Read the Next.js cache e2e publishes from main (same app, same
+      # path); this job never saves one, so it adds no cache storage.
+      - name: Restore Next.js build cache
+        uses: actions/cache/restore@v6.1.0
+        with:
+          path: apps/web/.next/cache
+          key: next-build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}
+          restore-keys: |
+            next-build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}-
 
       - name: Build, type check, and lint
         # Mobile lives in a parallel mobile-verify workflow (path-filtered
@@ -157,10 +196,27 @@ jobs:
         # ~50s of expo-lint + tsc to every web/desktop PR. Keep this
         # filter in sync with the root package.json scripts, which also
         # exclude @multica/mobile.
+        # `turbo typecheck` runs TypeScript 7 (`@typescript/native`) across all
+        # workspace packages — including @multica/web after `next typegen` — so
+        # skip the duplicate TypeScript 6 pass inside `next build`.
+        env:
+          NEXT_SKIP_TYPECHECK: "1"
         run: pnpm exec turbo build typecheck lint --filter='!@multica/docs' --filter='!@multica/mobile'
 
       - name: Check frontend quality
         uses: ./.github/actions/frontend-quality
+
+      - name: Prune turbo cache to this run's entries
+        id: turboprune
+        if: ${{ !cancelled() && github.event_name == 'push' && steps.runtime.outcome == 'success' && steps.turbocache.outputs.cache-hit != 'true' }}
+        run: node scripts/prune-turbo-cache.mjs
+
+      - name: Save turbo cache
+        if: ${{ !cancelled() && github.event_name == 'push' && steps.turboprune.outputs.pruned == 'true' }}
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: .turbo/cache
+          key: turbo-build-${{ runner.os }}-${{ runner.arch }}-${{ steps.runtime.outputs.node }}-${{ github.sha }}
 
   frontend-test:
     needs: changes
@@ -168,15 +224,18 @@ jobs:
     runs-on: ubuntu-latest
     env:
       TURBO_CACHE_DIR: .turbo/cache
+      TURBO_FORCE: ${{ needs.changes.outputs.full }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@v6.1.0
+        with:
+          persist-credentials: false
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@v4.3.0
 
       - name: Setup Node.js
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@v6.5.0
         with:
           node-version: 22
           cache: pnpm
@@ -188,17 +247,23 @@ jobs:
         id: runtime
         run: echo "node=$(node --version)" >> "$GITHUB_OUTPUT"
 
-      # See frontend-build for the key strategy. These entries are tiny (~60KB
-      # measured): `test` declares no outputs, so turbo caches exit codes and
-      # logs rather than artifacts -- yet a hit still skips the whole suite,
-      # which is the single most expensive task in the graph.
+      # See frontend-build for the key and main-only pruned-save strategy.
+      # These entries are tiny (~60KB measured): `test` declares no outputs, so
+      # turbo caches exit codes and logs rather than artifacts -- yet a hit
+      # still skips the whole suite, which is the single most expensive task in
+      # the graph.
       - name: Restore turbo cache
-        uses: actions/cache@v6
+        id: turbocache
+        uses: actions/cache/restore@v6.1.0
         with:
           path: .turbo/cache
           key: turbo-test-${{ runner.os }}-${{ runner.arch }}-${{ steps.runtime.outputs.node }}-${{ github.sha }}
           restore-keys: |
             turbo-test-${{ runner.os }}-${{ runner.arch }}-${{ steps.runtime.outputs.node }}-
+
+      - name: Enable Turbo run summary for main cache pruning
+        if: ${{ github.event_name == 'push' && steps.turbocache.outputs.cache-hit != 'true' }}
+        run: echo "TURBO_RUN_SUMMARY=true" >> "$GITHUB_ENV"
 
       - name: Test web, core, and desktop
         # Same filter rationale as frontend-build. Type errors are not this
@@ -207,8 +272,23 @@ jobs:
         # `^cache-inputs` edge (see turbo.json), so no `tsc` runs here.
         run: pnpm exec turbo test --filter='!@multica/docs' --filter='!@multica/mobile' --filter='!@multica/views'
 
-  # Split views across two runners. GitHub reports the matrix job's combined
-  # result, so the aggregate gate can continue depending on this one job ID.
+      - name: Prune turbo cache to this run's entries
+        id: turboprune
+        if: ${{ !cancelled() && github.event_name == 'push' && steps.runtime.outcome == 'success' && steps.turbocache.outputs.cache-hit != 'true' }}
+        run: node scripts/prune-turbo-cache.mjs
+
+      - name: Save turbo cache
+        if: ${{ !cancelled() && github.event_name == 'push' && steps.turboprune.outputs.pruned == 'true' }}
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: .turbo/cache
+          key: turbo-test-${{ runner.os }}-${{ runner.arch }}-${{ steps.runtime.outputs.node }}-${{ github.sha }}
+
+  # Split views across five runners. Even with vmThreads slashing per-file
+  # jsdom/import overhead, keeping ~175 files per runner avoids V8 VM-context
+  # GC pressure and keeps full runs (~2-2.5m) faster than frontend-build and e2e.
+  # GitHub reports the matrix job's combined result, so the aggregate gate can
+  # continue depending on this one job ID.
   frontend-views-test:
     name: frontend-views-test (${{ matrix.index }}/${{ matrix.total }})
     needs: changes
@@ -218,15 +298,25 @@ jobs:
       matrix:
         include:
           - index: 1
-            total: 2
+            total: 5
           - index: 2
-            total: 2
+            total: 5
+          - index: 3
+            total: 5
+          - index: 4
+            total: 5
+          - index: 5
+            total: 5
     runs-on: ubuntu-latest
     env:
       TURBO_CACHE_DIR: .turbo/cache
+      TURBO_FORCE: ${{ needs.changes.outputs.full }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@v6.1.0
+        with:
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
+          persist-credentials: false
 
       - name: Report runner CPU
         run: |
@@ -234,10 +324,10 @@ jobs:
           lscpu
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@v4.3.0
 
       - name: Setup Node.js
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@v6.5.0
         with:
           node-version: 22
           cache: pnpm
@@ -252,17 +342,40 @@ jobs:
       # Each shard has its own prefix so concurrent jobs never race to save the
       # same immutable cache key. Turbo also includes the passthrough `--shard`
       # argument in the task hash, while dependency sources still flow through
-      # turbo.json's hash-only `^cache-inputs` edge.
+      # turbo.json's hash-only `^cache-inputs` edge. Only main pushes save,
+      # after pruning stale entries (see frontend-build).
       - name: Restore turbo cache
-        uses: actions/cache@v6
+        id: turbocache
+        uses: actions/cache/restore@v6.1.0
         with:
           path: .turbo/cache
           key: turbo-views-test-${{ matrix.index }}-of-${{ matrix.total }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.runtime.outputs.node }}-${{ github.sha }}
           restore-keys: |
             turbo-views-test-${{ matrix.index }}-of-${{ matrix.total }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.runtime.outputs.node }}-
 
+      - name: Enable Turbo run summary for main cache pruning
+        if: ${{ github.event_name == 'push' && steps.turbocache.outputs.cache-hit != 'true' }}
+        run: echo "TURBO_RUN_SUMMARY=true" >> "$GITHUB_ENV"
+
       - name: Test views shard ${{ matrix.index }}/${{ matrix.total }}
-        run: pnpm exec turbo test --filter='@multica/views' -- --shard=${{ matrix.index }}/${{ matrix.total }}
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ] && [ "${{ needs.changes.outputs.full }}" != "true" ]; then
+            node scripts/run-views-tests-pr.mjs --shard "${{ matrix.index }}/${{ matrix.total }}" --base HEAD^1
+          else
+            pnpm exec turbo test --filter='@multica/views' -- --shard=${{ matrix.index }}/${{ matrix.total }}
+          fi
+
+      - name: Prune turbo cache to this run's entries
+        id: turboprune
+        if: ${{ !cancelled() && github.event_name == 'push' && steps.runtime.outcome == 'success' && steps.turbocache.outputs.cache-hit != 'true' }}
+        run: node scripts/prune-turbo-cache.mjs
+
+      - name: Save turbo cache
+        if: ${{ !cancelled() && github.event_name == 'push' && steps.turboprune.outputs.pruned == 'true' }}
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: .turbo/cache
+          key: turbo-views-test-${{ matrix.index }}-of-${{ matrix.total }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.runtime.outputs.node }}-${{ github.sha }}
 
   # The jobs above exclude docs because a per-PR `next build` of the docs site
   # was too heavy (#1279). Its Vitest suite is not: it guards content such as
@@ -276,13 +389,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@v6.1.0
+        with:
+          persist-credentials: false
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@v4.3.0
 
       - name: Setup Node.js
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@v6.5.0
         with:
           node-version: 22
           cache: pnpm
@@ -339,10 +454,13 @@ jobs:
       FF_DOCS_V1: "true"
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@v6.1.0
+        with:
+          persist-credentials: false
 
       - name: Setup Go
-        uses: actions/setup-go@v5
+        id: go
+        uses: actions/setup-go@v5.6.0
         with:
           go-version: "~1.27.4"
           check-latest: true
@@ -350,16 +468,34 @@ jobs:
 
       # Restore only: backend-tests owns publishing this entry.
       - name: Restore Go module cache
-        uses: actions/cache/restore@v6
+        uses: actions/cache/restore@v6.1.0
         with:
           path: ~/go/pkg/mod
           key: go-mod-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum') }}
 
+      # e2e builds cmd/server and cmd/migrate without -race, so it keeps its
+      # own small non-race build cache published only from main after pruning.
+      - name: Resolve Go build cache key
+        id: gocache
+        run: echo "prefix=go-build-e2e-${{ runner.os }}-${{ runner.arch }}-$ImageOS-${{ steps.go.outputs.go-version }}-" >> "$GITHUB_OUTPUT"
+
+      - name: Restore Go build cache
+        id: gobuildcache
+        uses: actions/cache/restore@v6.1.0
+        with:
+          path: ~/.cache/go-build
+          key: ${{ steps.gocache.outputs.prefix }}${{ github.sha }}
+          restore-keys: ${{ steps.gocache.outputs.prefix }}
+
+      - name: Mark Go build cache epoch
+        id: goepoch
+        run: touch -d '-1 hour' "$RUNNER_TEMP/go-build-epoch"
+
       - name: Setup pnpm
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@v4.3.0
 
       - name: Setup Node.js
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@v6.5.0
         with:
           node-version: 22
           cache: pnpm
@@ -385,13 +521,28 @@ jobs:
           go build -o bin/server ./cmd/server
           go run ./cmd/migrate up
 
+      - name: Prune Go build cache to this run's entries
+        if: ${{ github.event_name == 'push' && steps.goepoch.outcome == 'success' && steps.gobuildcache.outputs.cache-hit != 'true' }}
+        run: |
+          du -sh ~/.cache/go-build
+          find ~/.cache/go-build -mindepth 2 -maxdepth 2 \( -name '*-a' -o -name '*-d' \) \
+            ! -newer "$RUNNER_TEMP/go-build-epoch" -exec rm -rf {} +
+          du -sh ~/.cache/go-build
+
+      - name: Save Go build cache
+        if: ${{ github.event_name == 'push' && steps.gocache.outcome == 'success' && steps.gobuildcache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: ~/.cache/go-build
+          key: ${{ steps.gocache.outputs.prefix }}${{ github.sha }}
+
       # next build otherwise starts cold every run ("No build cache found").
       # Each run restores the newest entry with this prefix. The entry is
       # ~350 MB and the repository's cache storage is already at its limit,
       # so only pushes to main publish one, the same policy as the Go build
       # cache: a PR reads the latest main entry and recompiles what it changed.
       - name: Restore Next.js build cache
-        uses: actions/cache/restore@v6
+        uses: actions/cache/restore@v6.1.0
         with:
           path: apps/web/.next/cache
           key: next-build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}
@@ -399,16 +550,18 @@ jobs:
             next-build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}-
 
       # REMOTE_API_URL is a runtime setting; at build time it breaks prerendering.
+      # Type checking is owned by frontend-build (`turbo typecheck` with TS 7).
       - name: Build the web app
         env:
           NEXT_PUBLIC_API_URL: ""
           NEXT_PUBLIC_WS_URL: ""
           REMOTE_API_URL: ""
+          NEXT_SKIP_TYPECHECK: "1"
         run: pnpm --filter @multica/web build
 
       - name: Save Next.js build cache
         if: ${{ github.event_name == 'push' }}
-        uses: actions/cache/save@v6
+        uses: actions/cache/save@v6.1.0
         with:
           path: apps/web/.next/cache
           key: next-build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}
@@ -427,7 +580,9 @@ jobs:
 
       # Only the specs run in the image. Host networking reaches the API, the
       # web app and Postgres on localhost, and the checkout is mounted at its
-      # own path because pnpm's bin shims hold absolute paths.
+      # own path because pnpm's bin shims hold absolute paths. Every spec below
+      # provisions its own account and workspace per worker, so 3 workers run
+      # safely in parallel on the 4-vCPU runner.
       - name: Run browser interaction smoke specs
         env:
           IMAGE: ${{ steps.playwright.outputs.image }}
@@ -436,11 +591,11 @@ jobs:
           -v "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE" -w "$GITHUB_WORKSPACE"
           -e CI -e DATABASE_URL -e PORT -e FRONTEND_ORIGIN -e PLAYWRIGHT_BASE_URL -e MULTICA_DEV_VERIFICATION_CODE
           "$IMAGE"
-          node_modules/.bin/playwright test e2e/guest.spec.ts e2e/inbox-section-header-locales.spec.ts e2e/app-rail-labels-locales.spec.ts e2e/issue-sidebar-settings.spec.ts e2e/project-mobile-header.spec.ts
+          node_modules/.bin/playwright test --workers=3 e2e/guest.spec.ts e2e/inbox-section-header-locales.spec.ts e2e/app-rail-labels-locales.spec.ts e2e/issue-sidebar-settings.spec.ts e2e/project-mobile-header.spec.ts
 
       - name: Upload logs and Playwright results
         if: ${{ failure() }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v4.6.2
         with:
           name: e2e-results
           path: |
@@ -455,7 +610,9 @@ jobs:
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v6.1.0
+        with:
+          persist-credentials: false
       - name: Check frontend job results
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
@@ -544,11 +701,14 @@ jobs:
       GOFLAGS: -count=1
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@v6.1.0
+        with:
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
+          persist-credentials: false
 
       - name: Setup Go
         id: go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v5.6.0
         with:
           # Keep the security floor even when the setup-go manifest lags;
           # continue accepting newer patches within Go 1.27.
@@ -557,7 +717,7 @@ jobs:
           cache: false
 
       - name: Restore Go module cache
-        uses: actions/cache@v6
+        uses: actions/cache@v6.1.0
         with:
           path: ~/go/pkg/mod
           key: go-mod-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum') }}
@@ -569,7 +729,7 @@ jobs:
         run: echo "prefix=go-build-race-${{ runner.os }}-${{ runner.arch }}-$ImageOS-${{ steps.go.outputs.go-version }}-" >> "$GITHUB_OUTPUT"
 
       - name: Restore Go build cache
-        uses: actions/cache/restore@v6
+        uses: actions/cache/restore@v6.1.0
         with:
           path: ~/.cache/go-build
           key: ${{ steps.gocache.outputs.prefix }}${{ github.sha }}
@@ -583,33 +743,37 @@ jobs:
         id: goepoch
         run: touch -d '-1 hour' "$RUNNER_TEMP/go-build-epoch"
 
+      # Tagged builds (`-tags oss` and `-tags agentintegration`) run in
+      # backend-migrate-tests under the same `backend` gate, keeping them off
+      # this job's critical path and out of the published Go build cache.
       - name: Build
         run: cd server && go build -race ./...
-
-      # The open-source server, without the commercial packages in server/ee.
-      - name: Build without ee
-        run: cd server && go build -race -tags oss ./cmd/...
-
-      # The `agentintegration` files execute real agent CLIs, so no CI job runs
-      # them. Nothing compiled them either, which let them rot silently: a
-      # helper renamed in an ordinary test file, or two branches each defining
-      # the same helper in one package, breaks the tagged build with every
-      # untagged job still green. vet type-checks test files, so this is the
-      # cheapest gate that keeps them honest without needing an agent CLI.
-      - name: Vet tag-gated agent integration tests
-        run: cd server && go vet -race -tags agentintegration ./...
 
       - name: Run migrations
         run: cd server && go run ./cmd/migrate up
 
       - name: Verify Go test wrapper
-        run: bash scripts/test-go.test.sh
+        run: |
+          bash scripts/test-go.test.sh
+          node --test scripts/go-affected-packages.test.mjs scripts/test-go-handler-shard.test.mjs
+
+      # On PRs, narrow `go test` to packages transitively affected by the diff
+      # (plus repo-wide static guards); merge_group, main pushes, and scheduled
+      # runs always execute the full suite.
+      - name: Resolve affected Go packages
+        if: ${{ github.event_name == 'pull_request' && needs.changes.outputs.full != 'true' }}
+        run: node scripts/go-affected-packages.mjs --base HEAD^1 > "$RUNNER_TEMP/affected-go-packages.txt"
 
       - name: Test
         # pkg/agent, internal/handler and cmd/migrate each run on their own
         # runner: backend-agent-tests, backend-handler-tests and
         # backend-migrate-tests below.
-        run: bash scripts/test-go.sh --race --only regular
+        run: |
+          if [ -f "$RUNNER_TEMP/affected-go-packages.txt" ]; then
+            bash scripts/test-go.sh --race --only regular --packages-file "$RUNNER_TEMP/affected-go-packages.txt"
+          else
+            bash scripts/test-go.sh --race --only regular
+          fi
 
       # Go's own trim (cmd/go/internal/cache) with this run as the window
       # instead of five days: only `-a`/`-d` entries, and an executable entry
@@ -628,7 +792,7 @@ jobs:
       # under a half-formed key.
       - name: Save Go build cache
         if: ${{ !cancelled() && github.event_name == 'push' && steps.gocache.outcome == 'success' }}
-        uses: actions/cache/save@v6
+        uses: actions/cache/save@v6.1.0
         with:
           path: ~/.cache/go-build
           key: ${{ steps.gocache.outputs.prefix }}${{ github.sha }}
@@ -652,18 +816,21 @@ jobs:
       GOFLAGS: -count=1
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@v6.1.0
+        with:
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
+          persist-credentials: false
 
       - name: Setup Go
         id: go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v5.6.0
         with:
           go-version: "~1.27.4"
           check-latest: true
           cache: false
 
       - name: Restore Go module cache
-        uses: actions/cache/restore@v6
+        uses: actions/cache/restore@v6.1.0
         with:
           path: ~/go/pkg/mod
           key: go-mod-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum') }}
@@ -674,25 +841,45 @@ jobs:
         run: echo "prefix=go-build-race-${{ runner.os }}-${{ runner.arch }}-$ImageOS-${{ steps.go.outputs.go-version }}-" >> "$GITHUB_OUTPUT"
 
       - name: Restore Go build cache
-        uses: actions/cache/restore@v6
+        uses: actions/cache/restore@v6.1.0
         with:
           path: ~/.cache/go-build
           key: ${{ steps.gocache.outputs.prefix }}${{ github.sha }}
           restore-keys: ${{ steps.gocache.outputs.prefix }}
 
-      - name: Test agent package
-        run: bash scripts/test-go.sh --race --only agent
+      - name: Resolve affected Go packages
+        if: ${{ github.event_name == 'pull_request' && needs.changes.outputs.full != 'true' }}
+        run: node scripts/go-affected-packages.mjs --base HEAD^1 > "$RUNNER_TEMP/affected-go-packages.txt"
 
-  # internal/handler is the longest package by far: about 3600 tests that run
-  # serially against one database, ~3 minutes under -race. Inside
-  # backend-tests it could only start once its race build had competed with
-  # every other package's for the runner's four CPUs, and it set that job's
-  # length. Same trade as backend-agent-tests: more runner-minutes, less wall
-  # clock. It needs both service containers, and its own migrated database.
+      - name: Test agent package
+        run: |
+          if [ -f "$RUNNER_TEMP/affected-go-packages.txt" ]; then
+            bash scripts/test-go.sh --race --only agent --packages-file "$RUNNER_TEMP/affected-go-packages.txt"
+          else
+            bash scripts/test-go.sh --race --only agent
+          fi
+
+  # internal/handler is the longest package by far: ~3,900 tests that run
+  # serially against one database, ~5-6 minutes under -race. Splitting it
+  # across three matrix runners (each with its own Postgres/Redis container)
+  # cuts the backend critical path on both handler PRs and Merge Queue runs.
+  # GitHub reports the matrix job's combined result under `backend-handler-tests`,
+  # so the `backend` aggregate gate keeps depending on this one job ID.
   # Caches are restore-only; see backend-tests.
   backend-handler-tests:
+    name: backend-handler-tests (${{ matrix.index }}/${{ matrix.total }})
     needs: changes
     if: ${{ needs.changes.outputs.backend == 'true' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - index: 1
+            total: 3
+          - index: 2
+            total: 3
+          - index: 3
+            total: 3
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -723,18 +910,21 @@ jobs:
       GOFLAGS: -count=1
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@v6.1.0
+        with:
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
+          persist-credentials: false
 
       - name: Setup Go
         id: go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v5.6.0
         with:
           go-version: "~1.27.4"
           check-latest: true
           cache: false
 
       - name: Restore Go module cache
-        uses: actions/cache/restore@v6
+        uses: actions/cache/restore@v6.1.0
         with:
           path: ~/go/pkg/mod
           key: go-mod-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum') }}
@@ -745,17 +935,26 @@ jobs:
         run: echo "prefix=go-build-race-${{ runner.os }}-${{ runner.arch }}-$ImageOS-${{ steps.go.outputs.go-version }}-" >> "$GITHUB_OUTPUT"
 
       - name: Restore Go build cache
-        uses: actions/cache/restore@v6
+        uses: actions/cache/restore@v6.1.0
         with:
           path: ~/.cache/go-build
           key: ${{ steps.gocache.outputs.prefix }}${{ github.sha }}
           restore-keys: ${{ steps.gocache.outputs.prefix }}
 
+      - name: Resolve affected Go packages
+        if: ${{ github.event_name == 'pull_request' && needs.changes.outputs.full != 'true' }}
+        run: node scripts/go-affected-packages.mjs --base HEAD^1 > "$RUNNER_TEMP/affected-go-packages.txt"
+
       - name: Run migrations
         run: cd server && go run ./cmd/migrate up
 
-      - name: Test handler package
-        run: bash scripts/test-go.sh --race --only handler
+      - name: Test handler package shard ${{ matrix.index }}/${{ matrix.total }}
+        run: |
+          if [ -f "$RUNNER_TEMP/affected-go-packages.txt" ]; then
+            node scripts/test-go-handler-shard.mjs --race --shard "${{ matrix.index }}/${{ matrix.total }}" --packages-file "$RUNNER_TEMP/affected-go-packages.txt"
+          else
+            node scripts/test-go-handler-shard.mjs --race --shard "${{ matrix.index }}/${{ matrix.total }}"
+          fi
 
   # cmd/migrate ran after every other package in backend-tests, because its
   # parallel fixtures hold several pools each and had to stay within the
@@ -784,18 +983,21 @@ jobs:
       GOFLAGS: -count=1
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@v6.1.0
+        with:
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
+          persist-credentials: false
 
       - name: Setup Go
         id: go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v5.6.0
         with:
           go-version: "~1.27.4"
           check-latest: true
           cache: false
 
       - name: Restore Go module cache
-        uses: actions/cache/restore@v6
+        uses: actions/cache/restore@v6.1.0
         with:
           path: ~/go/pkg/mod
           key: go-mod-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum') }}
@@ -806,18 +1008,42 @@ jobs:
         run: echo "prefix=go-build-race-${{ runner.os }}-${{ runner.arch }}-$ImageOS-${{ steps.go.outputs.go-version }}-" >> "$GITHUB_OUTPUT"
 
       - name: Restore Go build cache
-        uses: actions/cache/restore@v6
+        uses: actions/cache/restore@v6.1.0
         with:
           path: ~/.cache/go-build
           key: ${{ steps.gocache.outputs.prefix }}${{ github.sha }}
           restore-keys: ${{ steps.gocache.outputs.prefix }}
 
+      # The open-source server, without the commercial packages in server/ee.
+      # Runs here rather than in backend-tests: both are gated by `backend`,
+      # this runner has ample slack, and it never publishes the Go build cache.
+      - name: Build without ee
+        run: cd server && go build -race -tags oss ./cmd/...
+
+      # The `agentintegration` files execute real agent CLIs, so no CI job runs
+      # them. Nothing compiled them either, which let them rot silently: a
+      # helper renamed in an ordinary test file, or two branches each defining
+      # the same helper in one package, breaks the tagged build with every
+      # untagged job still green. vet type-checks test files, so this is the
+      # cheapest gate that keeps them honest without needing an agent CLI.
+      - name: Vet tag-gated agent integration tests
+        run: cd server && go vet -race -tags agentintegration ./...
+
       # The same database state the tests saw inside backend-tests.
       - name: Run migrations
         run: cd server && go run ./cmd/migrate up
 
+      - name: Resolve affected Go packages
+        if: ${{ github.event_name == 'pull_request' && needs.changes.outputs.full != 'true' }}
+        run: node scripts/go-affected-packages.mjs --base HEAD^1 > "$RUNNER_TEMP/affected-go-packages.txt"
+
       - name: Test migrate package
-        run: bash scripts/test-go.sh --race --only migrate
+        run: |
+          if [ -f "$RUNNER_TEMP/affected-go-packages.txt" ]; then
+            bash scripts/test-go.sh --race --only migrate --packages-file "$RUNNER_TEMP/affected-go-packages.txt"
+          else
+            bash scripts/test-go.sh --race --only migrate
+          fi
 
   # Keep the live vulnerability database from hiding build and test results.
   # The aggregate backend job below still treats both jobs as one merge gate.
@@ -827,10 +1053,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@v6.1.0
+        with:
+          persist-credentials: false
 
       - name: Setup Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v5.6.0
         with:
           # Keep the security floor even when the setup-go manifest lags;
           # continue accepting newer patches within Go 1.27.
@@ -857,17 +1085,19 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@v6.1.0
+        with:
+          persist-credentials: false
 
       - name: Setup Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v5.6.0
         with:
           go-version: "~1.27.4"
           check-latest: true
           cache: false
 
       - name: Restore Go module cache
-        uses: actions/cache/restore@v6
+        uses: actions/cache/restore@v6.1.0
         with:
           path: ~/go/pkg/mod
           key: go-mod-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum') }}
@@ -886,7 +1116,9 @@ jobs:
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v6.1.0
+        with:
+          persist-credentials: false
       - name: Check backend job results
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
@@ -898,21 +1130,56 @@ jobs:
     # process. This Windows runtime test verifies Job Object cancellation kills
     # a delayed descendant before an immediate retry can reuse the same root.
     # The runtime scope includes daemon/agent sources and their Go dependencies.
+    #
+    # Each package runs once, with every Windows check that targets it joined
+    # into one -run pattern: a separate `go test` per check relinked the same
+    # test binary each time, which is slow on Windows. One invocation per step
+    # also means a failure no longer hides behind a later command's exit code
+    # (pwsh reports only the last one). -v everywhere so a silent skip (no
+    # PowerShell host, no node, a single-volume runner) or a pattern that stops
+    # matching is visible in the log instead of passing as "ok"; the test names
+    # in that log say which check failed.
     needs: changes
     if: ${{ needs.changes.outputs.runtime == 'true' }}
     runs-on: windows-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@v6.1.0
+        with:
+          persist-credentials: false
 
       - name: Setup Go
-        uses: actions/setup-go@v5
+        id: go
+        uses: actions/setup-go@v5.6.0
         with:
           # Keep the security floor even when the setup-go manifest lags;
           # continue accepting newer patches within Go 1.27.
           go-version: "~1.27.4"
           check-latest: true
-          cache-dependency-path: server/go.sum
+          cache: false
+
+      # setup-go's own cache saved a ~300 MB entry from every PR as well as
+      # from main. Those copies kept the repository's cache storage over its
+      # limit, main's entry was evicted, and this job then compiled everything
+      # cold (MUL-11261). Same policy as the Linux Go caches now: every run
+      # restores, only pushes to main save. The entry is keyed like setup-go's,
+      # by Go version and go.sum, so it holds the dependency objects that make
+      # up most of a cold build.
+      - name: Resolve Go cache paths
+        id: gopaths
+        shell: bash
+        run: |
+          echo "mod=$(go env GOMODCACHE)" >> "$GITHUB_OUTPUT"
+          echo "build=$(go env GOCACHE)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore Go caches
+        id: gocache
+        uses: actions/cache/restore@v6.1.0
+        with:
+          path: |
+            ${{ steps.gopaths.outputs.mod }}
+            ${{ steps.gopaths.outputs.build }}
+          key: go-windows-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('server/go.sum') }}
 
       - name: Test Windows WeCom media streaming and plaintext cleanup
         working-directory: server
@@ -920,20 +1187,102 @@ jobs:
         # streaming without buffered fallback, and cleanup after process exit.
         run: go test ./internal/integrations/wecom -v -run '^(TestStreamingDecrypt|TestMediaTempFile|TestPeekFile|TestIngest|TestTheStreamingPath)' -count=1 -timeout=5m
 
-      - name: Test Windows execution-environment isolation
+      - name: Test Windows execution environments (internal/daemon/execenv)
         working-directory: server
-        # Run the process-isolation and worktree cleanup regressions on Windows.
-        # The package's legacy OpenClaw HOME tests are not Windows-safe and are
-        # outside this PR; the normal backend job still runs the full package.
-        run: go test ./internal/daemon/execenv -v -run '^(TestPrepareIsolated_WindowsKillsDescendantBeforeRetry$|TestRemoveLocalWorktreeDir)' -count=1 -timeout=5m
+        # Isolation: run the process-isolation and worktree cleanup regressions
+        # on Windows. The package's legacy OpenClaw HOME tests are not
+        # Windows-safe; the normal backend job still runs the full package.
+        #
+        # OpenClaw npm shim (#6061): every OpenClaw task failed execenv prep on
+        # a Windows host with a bare `exit status 1` and no stderr. A batch shim
+        # resolves and runs fine while the `node` it re-execs is unreachable,
+        # and npm's real template prefers a co-located node.exe over PATH —
+        # none of which can be proven without a real cmd.exe host. These tests
+        # pin: the positive control (node on PATH → success), that a missing
+        # node surfaces cmd.exe's own stderr (the first run of this job
+        # disproved #6061's premise that it does not), that a genuinely silent
+        # shim DOES reach the new diagnostic, that a co-located interpreter is
+        # credited, that a context timeout is not misdiagnosed as a missing
+        # interpreter, and that TEMP/TMP are NOT load-bearing (the originally
+        # reported root cause, since retracted upstream). Scoped to the
+        # windows-tagged shim tests; the backend job runs the cross-platform
+        # half on Linux.
+        #
+        # Directory-junction link safety (MUL-6000): the per-task codex-home
+        # links the user's real skills into the task directory instead of
+        # copying them. On Windows that link is a directory junction whenever
+        # os.Symlink is denied (no Developer Mode), and a junction is the one
+        # link shape a ModeSymlink check misses: since Go 1.23 os.Lstat reports
+        # it as ModeDir|ModeIrregular with no ModeSymlink bit, while its
+        # DirEntry still answers IsDir() == true, so filepath.WalkDir descends
+        # into the target. Only Windows proves that the per-task skills wipe
+        # (os.RemoveAll) drops the junction rather than the user's files. The
+        # tests call mklink /J directly so the junction shape is exercised even
+        # on a runner where symlinks are permitted. The GC half is in the
+        # internal/daemon step below.
+        #
+        # Task temp dir sweep: the GC's task temp sweep has to cope with a file
+        # it cannot delete: a leftover child process holding one open is what
+        # left 174 directories behind in #7364. Only a real Windows filesystem
+        # produces that sharing violation — on unix an open file unlinks fine —
+        # so this is the only place we can prove the two things that matter:
+        # the failed cleanup keeps .task_lock (without it the directory reads
+        # as a pre-lock leftover and stops being reclaimable on liveness), and
+        # the next cycle removes the directory once the handle closes.
+        #
+        # Codex MCP logins (MUL-11909): runs share an agent's login through a
+        # hard-linked file and a linked lock directory, which is a junction on
+        # a host without symlink rights. Only Windows proves that a correct
+        # junction is recognized and kept while other runs use it.
+        run: |
+          $run = @(
+            '^(TestPrepareIsolated_WindowsKillsDescendantBeforeRetry$|TestRemoveLocalWorktreeDir|TestPrepareLocalWorktreeThroughJunction$)'
+            '^TestWindowsOpenclawShim'
+            '^TestCursorManaged'
+            '^(TestSeedUserCodexSkills|TestHydrateCodexSkills)'
+            '^TestPruneTaskTempDirsSurvivesRealSharingViolation$'
+            '^Test(CodexMcp|PrepareCodexMcpLogin)'
+          ) -join '|'
+          go test ./internal/daemon/execenv -v -run $run -count=1 -timeout=10m
 
-      - name: Test Windows daemon local-skill discovery
+      - name: Test Windows daemon (internal/daemon)
         working-directory: server
-        # These fixtures must redirect both the Windows user profile and the
-        # platform-native Hermes home; otherwise discovery scans the runner's
-        # real skills instead of the test directories.
-        run: go test ./internal/daemon -v -run '^(TestListRuntimeLocalSkills_HermesFollowsTaskHome|TestLocalSkills_DiscoversACPProviderRoots|TestGC_LocalCodexHomePreservesJunctionTargets)$' -count=1 -timeout=5m
+        # Local-skill discovery: these fixtures must redirect both the Windows
+        # user profile and the platform-native Hermes home; otherwise discovery
+        # scans the runner's real skills instead of the test directories.
+        #
+        # Directory-junction link safety (MUL-6000, see the execenv step): the
+        # GC's artifact sweep and size accounting must refuse to walk through a
+        # junction.
+        #
+        # Agent executable junction resolution: the standalone Codex installer
+        # exposes bin as a directory junction. filepath.EvalSymlinks cannot
+        # traverse that reparse-point shape, so only a real Windows filesystem
+        # proves both PATH discovery and an explicitly configured path reach the
+        # release executable. The same tests cover the npm shape, where the
+        # entry point is a `.cmd` shim that only the command interpreter can run.
+        #
+        # Task workdirs under a junctioned workspaces root (#8946): a workspaces
+        # root moved to another drive and left behind as a directory junction
+        # puts a junction in the middle of every task path.
+        # filepath.EvalSymlinks fails with ENOTDIR there, so every repo checkout
+        # was refused as "not owned by the active task" and every follow-up
+        # silently lost its workdir. The internal/util step covers the strict
+        # resolver itself; the ubuntu backend job covers the symlink shapes.
+        #
+        # Codex MCP login command (MUL-11909): users paste it into their own
+        # PowerShell session, so a real host proves CODEX_HOME is restored.
+        run: |
+          $run = @(
+            '^(TestListRuntimeLocalSkills_HermesFollowsTaskHome|TestLocalSkills_DiscoversACPProviderRoots|TestGC_LocalCodexHomePreservesJunctionTargets)$'
+            '^(TestCleanTaskArtifacts_DoesNotFollowDirectoryJunction|TestTaskSize_DoesNotCountDirectoryJunction)$'
+            '^(TestCanonicalExecutablePath|TestTrimExtendedLengthPrefix|TestResolveAgentExecutablePathKeeps|TestResolveAgentExecutablePath_ProfileOverride|TestResolveAgentEntry(FollowsRetargetedInstallerJunction|CanonicalizesRediscoveredJunction|ForLaunchKeepsCmdShimLaunchable|ForLaunchRejectsUnverifiedInitialJunctionTarget|ForLaunchRejectsRediscoveredJunctionWhenFinalPathResolutionFails|DoesNotSharePreRetargetSingleflightResult|ForLaunchFailsWhenJunctionKeepsRetargeting)|TestHandleTaskReportsWindowsCodexProcessStartFailure)'
+            '^(TestAuthorizeRepoCheckoutWorkDirThroughJunctionedRoot|TestAuthorizeRepoCheckoutWorkDirFollowsJunctionsInsideTheWorkdir|TestAuthorizeRepoCheckoutWorkDirExtendedLengthSpelling|TestShouldReusePriorWorkdirThroughJunctionedRoot|TestResolveWorktreePriorEnvRootThroughShortNameWorkspacesRoot)$'
+            '^TestCodexMcpLogin'
+          ) -join '|'
+          go test ./internal/daemon -v -run $run -count=1 -timeout=10m
 
+      # A separate build tag is a separate test binary, so this stays its own run.
       - name: Test Windows Git Bash temp lifecycle
         working-directory: server
         run: |
@@ -941,98 +1290,61 @@ jobs:
           if (-not (Test-Path -LiteralPath $env:MULTICA_TEST_GIT_BASH)) { throw "Git for Windows is required" }
           go test -tags=gitbashintegration ./internal/daemon -v -run '^(TestWindowsGitBashTaskTempLifecycle|TestTaskMulticaEnvironment.*|TestTaskTempBaseDir)$' -count=1 -timeout=5m
 
-      - name: Test Windows agent launcher argv/stdin handling
+      - name: Test Windows agent processes (pkg/agent)
         working-directory: server
-        # Agent prompts must never reach a Windows launcher through argv: the
-        # official cursor-agent.ps1, pi.ps1, and qwen.ps1 launch native children with
-        # `$args`, and PowerShell re-serialises them onto the child command
-        # line. Under
-        # Legacy native argument passing (powershell.exe 5.1, pwsh <= 7.2) a
-        # prompt holding embedded quotes is re-tokenised and fragments like
-        # `-X` become flags (#5649). Only a real PowerShell host proves this,
-        # so it cannot live in the ubuntu backend job. Scoped to the launcher
-        # tests, which are windows-tagged and therefore run nowhere else today;
-        # the backend job still runs the full package on Linux.
-        # -v so a silent skip (no PowerShell host resolved, or a -run pattern
-        # that stops matching) is visible in the log instead of passing as "ok".
-        run: go test ./pkg/agent -v -run '^(TestCursorExecutePromptSurvivesPowerShellShim|TestPiExecutePromptSurvivesPowerShellShim|TestQwenExecutePromptSurvivesPowerShellShim|TestPlatformCursorInvocation|TestPlatformCopilotInvocation|TestPlatformPiInvocation|TestPlatformQwenInvocation)' -count=1 -timeout=5m
-
-      - name: Test Windows OpenCode oversized prompt reaches stdin
-        working-directory: server
-        # #6538: the daemon inlined the whole task prompt as an argv element,
-        # so every OpenCode task whose prompt cleared CreateProcess's 32,767
-        # character lpCommandLine limit failed to start at all, with Go
-        # reporting ERROR_FILENAME_EXCED_RANGE as the misleading "The filename
-        # or extension is too long". Only a real CreateProcess enforces that
-        # ceiling, so this cannot run in the ubuntu backend job. The test
-        # spawns a native .exe directly (a Chocolatey-installed opencode.exe is
-        # a real PE binary, not a .cmd shim) with an oversized prompt and pins
-        # that the process starts, argv stays free of the prompt, and the full
-        # payload arrives on stdin.
-        # -v so a silent skip or a -run pattern that stops matching is visible
-        # in the log instead of passing as "ok".
-        run: go test ./pkg/agent -v -run '^TestOpencodeExecuteOversizedPromptStartsOnWindows$' -count=1 -timeout=5m
-
-      - name: Test Windows agent process-tree ownership
-        working-directory: server
-        # A Job Object is the only way to prove whole-tree termination on
-        # Windows, and only a real Windows runner can exercise it: that a
-        # grandchild dies with the tree that owns it, that an unowned process
-        # still reports cleanup as unconfirmed, and that a descendant holding
-        # inherited stdout neither keeps Result blocked nor survives cleanup.
-        # -v makes RUN/PASS evidence explicit in CI logs.
-        run: go test ./pkg/agent -v -run '^(TestStartOwnedProcessTreeCapturesImmediateDescendants|TestStartOwnedProcessTreeLeavesNoSuspendedChild|TestWaitProcessGroupGoneWithoutOwnershipReportsUnconfirmed|TestCodexInitializeRetrySupportedWithOwnedProcessTree|TestCodexWindowsDescendantsDieWithTheOwnedProcessTree|TestCodeArtsWindowsCancellationTerminatesDescendants|TestDiscoverCodeArtsModelsRetriesAfterVerboseTimeout)$' -count=1 -timeout=5m
-
-      - name: Test Windows Hermes gateway ownership and reservation
-        working-directory: server
-        run: go test ./pkg/agent -v -run '^(TestHermesGatewayWindowsCleanupOwnsDescendants|TestHermesGatewayReservation)$' -count=1 -timeout=5m
-
-      - name: Test bounded CLI output collection on Windows
-        working-directory: server
-        # MUL-5467: RunCollect / RunCollectQuiet own the pipes as well as the
-        # process tree on the OpenClaw CLI paths, which outputOwned cannot. A real
-        # Windows host proves its Job Object owns and
-        # terminates descendants, a CLI that prints its answer and then refuses
-        # to exit still yields that answer, a response still streaming at the
-        # deadline is NOT reported as success, and no collector goroutine
-        # outlives the call. Unix uses process groups, so it cannot exercise this
-        # platform lifecycle.
-        # -v so a skip (a -run pattern that stops matching) is visible in the log
-        # instead of passing as "ok".
-        run: go test ./pkg/agent -v -run '^TestWindowsRunCollect' -count=1 -timeout=5m
-
-      - name: Test Windows Pi session lock leaves the transcript readable
-        working-directory: server
-        # #7840: the session lock claimed the transcript itself, and Windows
-        # byte-range locks are mandatory. Pi's own read of the file we hand it
-        # through --session failed with EBUSY, so every Pi/omp task on Windows
-        # died ~0.5s after launch. Unix flock is advisory and never reproduces
-        # it, which is exactly how the regression shipped; the tests are
-        # windows-tagged and therefore run nowhere else today.
-        # -v so a skip (a -run pattern that stops matching) is visible in the
-        # log instead of passing as "ok".
-        run: go test ./pkg/agent -v -run '^TestPiSessionFileLock' -count=1 -timeout=5m
-
-      - name: Test Windows OpenClaw npm shim interpreter resolution
-        working-directory: server
-        # #6061: every OpenClaw task failed execenv prep on a Windows host with
-        # a bare `exit status 1` and no stderr. A batch shim resolves and runs
-        # fine while the `node` it re-execs is unreachable, and npm's real
-        # template prefers a co-located node.exe over PATH — none of which can
-        # be proven without a real cmd.exe host. These tests pin: the positive
-        # control (node on PATH → success), that a missing node surfaces
-        # cmd.exe's own stderr (the first run of this job disproved #6061's
-        # premise that it does not), that a genuinely silent shim DOES reach the
-        # new diagnostic, that a co-located interpreter is credited, that a
-        # context timeout is not misdiagnosed as a missing interpreter, and that
-        # TEMP/TMP are NOT load-bearing (the originally reported root cause,
-        # since retracted upstream).
-        # Scoped to the windows-tagged shim tests — the package's legacy
-        # OpenClaw HOME tests are not Windows-safe; the backend job still runs
-        # the full package plus the cross-platform half on Linux.
-        # -v so a skip (no node on the runner) is visible instead of passing
-        # silently as "ok".
-        run: go test ./internal/daemon/execenv -v -run '^TestWindowsOpenclawShim' -count=1 -timeout=5m
+        # Launcher argv/stdin handling: agent prompts must never reach a
+        # Windows launcher through argv: the official cursor-agent.ps1, pi.ps1,
+        # and qwen.ps1 launch native children with `$args`, and PowerShell
+        # re-serialises them onto the child command line. Under Legacy native
+        # argument passing (powershell.exe 5.1, pwsh <= 7.2) a prompt holding
+        # embedded quotes is re-tokenised and fragments like `-X` become flags
+        # (#5649). Only a real PowerShell host proves this. The launcher tests
+        # are windows-tagged and therefore run nowhere else; the backend job
+        # still runs the full package on Linux.
+        #
+        # OpenCode oversized prompt (#6538): the daemon inlined the whole task
+        # prompt as an argv element, so every OpenCode task whose prompt cleared
+        # CreateProcess's 32,767 character lpCommandLine limit failed to start
+        # at all, with Go reporting ERROR_FILENAME_EXCED_RANGE as the misleading
+        # "The filename or extension is too long". Only a real CreateProcess
+        # enforces that ceiling. The test spawns a native .exe directly (a
+        # Chocolatey-installed opencode.exe is a real PE binary, not a .cmd
+        # shim) with an oversized prompt and pins that the process starts, argv
+        # stays free of the prompt, and the full payload arrives on stdin.
+        #
+        # Process-tree ownership: a Job Object is the only way to prove
+        # whole-tree termination on Windows, and only a real Windows runner can
+        # exercise it: that a grandchild dies with the tree that owns it, that
+        # an unowned process still reports cleanup as unconfirmed, and that a
+        # descendant holding inherited stdout neither keeps Result blocked nor
+        # survives cleanup. The Hermes gateway tests pin the same ownership for
+        # the gateway and its port reservation.
+        #
+        # Bounded CLI output collection (MUL-5467): RunCollect / RunCollectQuiet
+        # own the pipes as well as the process tree on the OpenClaw CLI paths,
+        # which outputOwned cannot. A real Windows host proves its Job Object
+        # owns and terminates descendants, a CLI that prints its answer and then
+        # refuses to exit still yields that answer, a response still streaming
+        # at the deadline is NOT reported as success, and no collector goroutine
+        # outlives the call. Unix uses process groups, so it cannot exercise
+        # this platform lifecycle.
+        #
+        # Pi session lock (#7840): the session lock claimed the transcript
+        # itself, and Windows byte-range locks are mandatory. Pi's own read of
+        # the file we hand it through --session failed with EBUSY, so every
+        # Pi/omp task on Windows died ~0.5s after launch. Unix flock is advisory
+        # and never reproduces it, which is exactly how the regression shipped;
+        # the tests are windows-tagged and therefore run nowhere else.
+        run: |
+          $run = @(
+            '^(TestCursorExecutePromptSurvivesPowerShellShim|TestPiExecutePromptSurvivesPowerShellShim|TestQwenExecutePromptSurvivesPowerShellShim|TestPlatformCursorInvocation|TestPlatformCopilotInvocation|TestPlatformPiInvocation|TestPlatformQwenInvocation)'
+            '^TestOpencodeExecuteOversizedPromptStartsOnWindows$'
+            '^(TestStartOwnedProcessTreeCapturesImmediateDescendants|TestStartOwnedProcessTreeLeavesNoSuspendedChild|TestWaitProcessGroupGoneWithoutOwnershipReportsUnconfirmed|TestCodexInitializeRetrySupportedWithOwnedProcessTree|TestCodexWindowsDescendantsDieWithTheOwnedProcessTree|TestCodeArtsWindowsCancellationTerminatesDescendants|TestDiscoverCodeArtsModelsRetriesAfterVerboseTimeout)$'
+            '^(TestHermesGatewayWindowsCleanupOwnsDescendants|TestHermesGatewayReservation)$'
+            '^TestWindowsRunCollect'
+            '^TestPiSessionFileLock'
+          ) -join '|'
+          go test ./pkg/agent -v -run $run -count=1 -timeout=15m
 
       - name: Test Windows CLI workdir guard and attachment rewriting
         if: ${{ needs.changes.outputs.backend == 'true' }}
@@ -1054,103 +1366,57 @@ jobs:
         # where the package's cross-platform cases skip for want of the symlink
         # privilege; the ubuntu backend job covers those shapes instead.
         # The attachment regression covers both bare names and drive-letter file URLs.
-        # -v so a silent skip (or a -run pattern that stops matching) is visible
-        # in the log instead of passing as "ok".
         run: go test ./cmd/multica -v -run '^Test(FileWithinWorkingDirWindows|RewriteAttachmentLinksCaseInsensitiveOnWindows$)' -count=1 -timeout=5m
 
-      - name: Test Windows link-target classification in internal/util
-        if: ${{ needs.changes.outputs.backend == 'true' }}
+      - name: Test Windows path resolution (internal/util)
         working-directory: server
-        # The guard's Windows correctness rests on internal/util's link-target
-        # grammar (classifyTarget), whose branch ordering is load-bearing:
-        # VolumeName is non-empty for drive-absolute paths too, so asking it
-        # before IsAbs misreads a junction's absolute target as drive-relative
-        # and resolves it against the working directory — exactly how a
-        # junction escape read as inside the workdir for one CI run. The
-        # fixture-free table pins every branch without needing a filesystem,
-        # but windows-tagged util tests run nowhere else. Scoped to the table
-        # by name; the package's symlinked-workdir cases belong to the ubuntu
-        # backend job, which runs the whole package.
-        # -v so a silent skip or a pattern that stops matching is visible.
-        run: go test ./internal/util -v -run '^TestClassifyTarget' -count=1 -timeout=5m
+        env:
+          BACKEND_CHANGED: ${{ needs.changes.outputs.backend }}
+        # Junctioned workspaces root (#8946, see the internal/daemon step): the
+        # strict resolver has to follow junctions, walk extended-length (`\\?\`)
+        # spellings instead of comparing them as strings, and refuse
+        # volume-GUID paths it cannot walk.
+        #
+        # Link-target classification, with backend changes only (it guards the
+        # CLI step above): the guard's Windows correctness rests on
+        # internal/util's link-target grammar (classifyTarget), whose branch
+        # ordering is load-bearing: VolumeName is non-empty for drive-absolute
+        # paths too, so asking it before IsAbs misreads a junction's absolute
+        # target as drive-relative and resolves it against the working
+        # directory — exactly how a junction escape read as inside the workdir
+        # for one CI run. The fixture-free table pins every branch without
+        # needing a filesystem, but windows-tagged util tests run nowhere else.
+        # The package's symlinked-workdir cases belong to the ubuntu backend job.
+        run: |
+          $run = @('^(TestResolveSymlinksFollowsJunctions|TestResolveSymlinksExtendedLengthPaths)$')
+          if ($env:BACKEND_CHANGED -eq 'true') { $run += '^TestClassifyTarget' }
+          go test ./internal/util -v -run ($run -join '|') -count=1 -timeout=5m
 
-      - name: Test Windows isolated repo checkout is committable
+      - name: Test Windows repository checkouts (internal/daemon/repocache)
         working-directory: server
-        # #6449: on Windows the daemon now hands Codex tasks a checkout whose
-        # .git lives inside the task workdir, because a linked worktree's
-        # external gitdir stays read-only under the native sandbox and breaks
-        # `git add` / `git commit` at the end of a task. Two of the guarantees
-        # are claims about Windows itself and cannot be made on ubuntu: that
-        # Git puts the gitdir inside the task directory, and that the clone's
-        # objects are private copies rather than NTFS hard links sharing one
-        # file and one security descriptor with the daemon-owned cache. The
-        # cross-volume test covers what a hard link cannot express at all.
+        # Committable isolated checkout (#6449): on Windows the daemon hands
+        # Codex tasks a checkout whose .git lives inside the task workdir,
+        # because a linked worktree's external gitdir stays read-only under the
+        # native sandbox and breaks `git add` / `git commit` at the end of a
+        # task. Two of the guarantees are claims about Windows itself and cannot
+        # be made on ubuntu: that Git puts the gitdir inside the task directory,
+        # and that the clone's objects are private copies rather than NTFS hard
+        # links sharing one file and one security descriptor with the
+        # daemon-owned cache. The cross-volume test covers what a hard link
+        # cannot express at all (it skips on a single-volume runner).
+        #
+        # Long repository URLs and the legacy cache upgrade.
+        #
+        # Locale variables whose names Windows matches without regard to case.
+        #
         # Exact names keep unrelated package tests out of this Windows check.
-        # -v so a skip (single-volume runner) is visible instead of passing
-        # silently as "ok".
-        run: go test ./internal/daemon/repocache -v -run '^(TestIsolatedCheckoutIsCommittableOnWindows|TestIsolatedCheckoutAcrossVolumesOnWindows)$' -count=1 -timeout=5m
-
-      - name: Test Windows long repository URL checkout and cache upgrade
-        working-directory: server
-        run: go test ./internal/daemon/repocache -v -run '^(TestCheckoutLongRepoURL|TestMigrateUnusedLegacyCache|TestMigrationDoesNotOverwriteExistingDestination|TestMigrationKeepsLockedWorktree|TestMigrationFailureKeepsUsableLegacyCache|TestMigrationFailureRespectsCancellation|TestCreateWorktreeFailureDoesNotLeakBranch)$' -count=1 -timeout=5m
-
-      - name: Test Windows directory-junction link safety
-        working-directory: server
-        # MUL-6000: the per-task codex-home links the user's real skills into
-        # the task directory instead of copying them. On Windows that link is a
-        # directory junction whenever os.Symlink is denied (no Developer Mode),
-        # and a junction is the one link shape a ModeSymlink check misses:
-        # since Go 1.23 os.Lstat reports it as ModeDir|ModeIrregular with no
-        # ModeSymlink bit, while its DirEntry still answers IsDir() == true, so
-        # filepath.WalkDir descends into the target. Two claims about Windows
-        # itself cannot be made on ubuntu: that the per-task skills wipe
-        # (os.RemoveAll) drops the junction rather than the user's files, and
-        # that the GC's artifact sweep and size accounting refuse to walk
-        # through one. The tests call mklink /J directly so the junction shape
-        # is exercised even on a runner where symlinks are permitted.
-        # -v so a skip is visible instead of passing silently as "ok".
         run: |
-          go test ./internal/daemon/execenv -v -run '^(TestSeedUserCodexSkills|TestHydrateCodexSkills)' -count=1 -timeout=5m
-          go test ./internal/daemon -v -run '^(TestCleanTaskArtifacts_DoesNotFollowDirectoryJunction|TestTaskSize_DoesNotCountDirectoryJunction)$' -count=1 -timeout=5m
-
-      - name: Test Windows task temp dir sweep survives a sharing violation
-        working-directory: server
-        # The GC's task temp sweep has to cope with a file it cannot delete: a
-        # leftover child process holding one open is what left 174 directories
-        # behind in #7364. Only a real Windows filesystem produces that sharing
-        # violation — on unix an open file unlinks fine — so this is the only
-        # place we can prove the two things that matter: the failed cleanup
-        # keeps .task_lock (without it the directory reads as a pre-lock
-        # leftover and stops being reclaimable on liveness), and the next cycle
-        # removes the directory once the handle closes.
-        # -v so a skip is visible instead of passing silently as "ok".
-        run: go test ./internal/daemon/execenv -v -run '^TestPruneTaskTempDirsSurvivesRealSharingViolation$' -count=1 -timeout=5m
-
-      - name: Test Windows agent executable junction resolution
-        working-directory: server
-        # The standalone Codex installer exposes bin as a directory junction.
-        # filepath.EvalSymlinks cannot traverse that reparse-point shape, so
-        # only a real Windows filesystem proves both PATH discovery and an
-        # explicitly configured path reach the release executable. The same job
-        # covers the npm shape, where the entry point is a `.cmd` shim that only
-        # the command interpreter can run.
-        run: go test ./internal/daemon -v -run '^(TestCanonicalExecutablePath|TestTrimExtendedLengthPrefix|TestResolveAgentExecutablePathKeeps|TestResolveAgentExecutablePath_ProfileOverride|TestResolveAgentEntry(FollowsRetargetedInstallerJunction|CanonicalizesRediscoveredJunction|ForLaunchKeepsCmdShimLaunchable|ForLaunchRejectsUnverifiedInitialJunctionTarget|ForLaunchRejectsRediscoveredJunctionWhenFinalPathResolutionFails|DoesNotSharePreRetargetSingleflightResult|ForLaunchFailsWhenJunctionKeepsRetargeting)|TestHandleTaskReportsWindowsCodexProcessStartFailure)' -count=1 -timeout=5m
-
-      - name: Test Windows task workdirs under a junctioned workspaces root
-        working-directory: server
-        # #8946: a workspaces root moved to another drive and left behind as a
-        # directory junction puts a junction in the middle of every task path.
-        # filepath.EvalSymlinks fails with ENOTDIR there, so every repo checkout
-        # was refused as "not owned by the active task" and every follow-up
-        # silently lost its workdir. The strict resolver also has to walk
-        # extended-length (`\\?\`) spellings instead of comparing them as
-        # strings, and refuse volume-GUID paths it cannot walk. Only a real
-        # Windows filesystem has junctions; the ubuntu backend job covers the
-        # symlink shapes.
-        # -v so a skip or a pattern that stops matching is visible.
-        run: |
-          go test ./internal/util -v -run '^(TestResolveSymlinksFollowsJunctions|TestResolveSymlinksExtendedLengthPaths)$' -count=1 -timeout=5m
-          go test ./internal/daemon -v -run '^(TestAuthorizeRepoCheckoutWorkDirThroughJunctionedRoot|TestAuthorizeRepoCheckoutWorkDirFollowsJunctionsInsideTheWorkdir|TestAuthorizeRepoCheckoutWorkDirExtendedLengthSpelling|TestShouldReusePriorWorkdirThroughJunctionedRoot)$' -count=1 -timeout=5m
+          $run = @(
+            '^(TestIsolatedCheckoutIsCommittableOnWindows|TestIsolatedCheckoutAcrossVolumesOnWindows)$'
+            '^(TestCheckoutLongRepoURL|TestMigrateUnusedLegacyCache|TestMigrationDoesNotOverwriteExistingDestination|TestMigrationKeepsLockedWorktree|TestMigrationFailureKeepsUsableLegacyCache|TestMigrationFailureRespectsCancellation|TestCreateWorktreeFailureDoesNotLeakBranch)$'
+            '^TestGitEnvForcesCMessagesOnly$'
+          ) -join '|'
+          go test ./internal/daemon/repocache -v -run $run -count=1 -timeout=10m
 
       - name: Build Windows CLI helper entrypoint
         working-directory: server
@@ -1166,8 +1432,21 @@ jobs:
         # Last on purpose: absorbing another job's steps means this job's own
         # failure modes now truncate that job's coverage too, and Cursor
         # ownership is the newest arrival, not the load-bearing one. The ubuntu
-        # backend job still covers the untagged and Unix arms.
+        # backend job still covers the untagged and Unix arms. -race builds a
+        # separate binary, so it is not joined with the pkg/agent step.
         run: go test -race ./pkg/agent -v -run 'TestCursorBackground|TestCaptureCursorBackground' -count=1 -timeout=5m
+
+      # Publishes from main only; see "Restore Go caches". Only after every
+      # step passed: the key is immutable, so an entry saved from a run that
+      # stopped early would stay incomplete until go.sum or Go changes.
+      - name: Save Go caches
+        if: ${{ success() && github.event_name == 'push' && steps.gocache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: |
+            ${{ steps.gopaths.outputs.mod }}
+            ${{ steps.gopaths.outputs.build }}
+          key: go-windows-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('server/go.sum') }}
 
   # The daily macOS runtime runner, and the only place the darwin-only code
   # runs (backend-darwin-vet only type-checks it). It began with
@@ -1185,8 +1464,10 @@ jobs:
     if: ${{ needs.changes.outputs.full == 'true' }}
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5.6.0
         with:
           go-version: "~1.27.4"
           check-latest: true
@@ -1243,8 +1524,10 @@ jobs:
     if: ${{ needs.changes.outputs.processtree == 'true' }}
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5.6.0
         with:
           go-version: "~1.27.4"
           check-latest: true
@@ -1264,7 +1547,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@v6.1.0
         with:
           fetch-depth: 1
 
@@ -1296,7 +1579,9 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@v6.1.0
+        with:
+          persist-credentials: false
 
       - name: Test shell installers
         if: runner.os != 'Windows'
@@ -1317,8 +1602,10 @@ jobs:
     if: ${{ needs.changes.outputs.scripts == 'true' }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-node@v6
+      - uses: actions/checkout@v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6.5.0
         with:
           node-version: 22
 
@@ -1362,7 +1649,7 @@ jobs:
           git diff --exit-code -- packages/views/editor/utils/text-preview-whitelist.generated.ts
 
       - name: Setup Helm
-        uses: azure/setup-helm@v4
+        uses: azure/setup-helm@v4.3.1
 
       - name: Test Helm chart
         run: bash scripts/helm-config.test.sh
@@ -1378,9 +1665,11 @@ jobs:
     if: ${{ needs.changes.outputs.quality_only == 'true' }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v6
+      - uses: actions/checkout@v6.1.0
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4.3.0
+      - uses: actions/setup-node@v6.5.0
         with:
           node-version: 22
           cache: pnpm
@@ -1389,3 +1678,15 @@ jobs:
 
       - name: Check frontend quality
         uses: ./.github/actions/frontend-quality
+
+      - name: Prune turbo cache to this run's entries
+        id: turboprune
+        if: ${{ !cancelled() && github.event_name == 'push' && steps.runtime.outcome == 'success' && steps.turbocache.outputs.cache-hit != 'true' }}
+        run: node scripts/prune-turbo-cache.mjs
+
+      - name: Save turbo cache
+        if: ${{ !cancelled() && github.event_name == 'push' && steps.turboprune.outputs.pruned == 'true' }}
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: .turbo/cache
+          key: turbo-build-${{ runner.os }}-${{ runner.arch }}-${{ steps.runtime.outputs.node }}-${{ github.sha }}

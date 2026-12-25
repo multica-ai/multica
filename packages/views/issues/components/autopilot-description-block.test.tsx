@@ -182,7 +182,9 @@ describe("AutopilotDescriptionBlock", () => {
       </I18nProvider>,
     );
 
-    expect(inner).toHaveClass("overflow-visible");
+    const body = container.querySelector('[data-slot="autopilot-description-body"]');
+    expect(body).toHaveClass("grid", "grid-cols-1");
+    expect(inner).toHaveClass("min-w-0", "min-h-0", "overflow-visible");
     expect(inner).not.toHaveClass("overflow-hidden");
   });
 });

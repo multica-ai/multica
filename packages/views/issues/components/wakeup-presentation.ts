@@ -243,6 +243,7 @@ export function useWakeupText(workspaceId?: string) {
         }
         break;
       case "children_done":
+        if (c.timing === "delivered") return { key: "children_delivered" as const, values: {} };
         return c.stage ? { key: "children_stage" as const, values: { stage: c.stage } } : { key: "children_all" as const, values: {} };
       case "pull_request":
         return {

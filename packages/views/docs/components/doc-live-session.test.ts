@@ -1,3 +1,5 @@
+// @vitest-environment node
+import { onlineManager } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as Y from "yjs";
 
@@ -9,11 +11,14 @@ const { apiMock, providers, sockets } = vi.hoisted(() => ({
       token: () => Promise<string>;
       onSynced: (e: { state: boolean }) => void;
       onClose: (e: { event: { reason: string } }) => void;
+      onStatus: (e: { status: string }) => void;
+      onUnsyncedChanges: () => void;
       onAuthenticationFailed: (e: { reason: string }) => void;
     };
     destroyed: boolean;
     tokensSent: number;
     syncs: number;
+    hasUnsyncedChanges: boolean;
     awareness: { local: unknown; states: Map<number, unknown>; emit: () => void };
   }>,
   sockets: [] as Array<{ destroyed: boolean }>,
@@ -64,6 +69,7 @@ vi.mock("@hocuspocus/provider", () => {
     }
     tokensSent = 0;
     syncs = 0;
+    hasUnsyncedChanges = false;
     attach() {}
     async sendToken() {
       this.tokensSent++;
@@ -229,6 +235,23 @@ describe("prefetchDocLive", () => {
 });
 
 describe("doc sessions", () => {
+  it("ends a synced session when its replacement ticket requires solo editing", async () => {
+    vi.useFakeTimers();
+    const { ApiError } = await import("@multica/core/api");
+    const { url, docId } = ids();
+    const session = acquireDocSession(url, docId, "u1", `doc:${docId}`);
+    const provider = providers.at(-1)!;
+    provider.config.onSynced({ state: true });
+    apiMock.createDocCollabTicket.mockRejectedValueOnce(
+      new ApiError("too long", 409, "Conflict", { code: "doc_too_large_for_live" }),
+    );
+    provider.config.onClose({ event: { reason: "reauthenticate" } });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(session.getState()).toMatchObject({ synced: false, solo: true });
+    expect(findDocSession(url, docId, "u1")).toBeUndefined();
+    releaseDocSession(session, { discard: true });
+  });
+
   it("shows the saved state before syncing and joins with the prefetched ticket once", async () => {
     const { url, docId } = ids();
     apiMock.createDocCollabTicket.mockResolvedValueOnce(ticket(docId, { state: savedState("hello") }));
@@ -320,6 +343,48 @@ describe("doc sessions", () => {
     releaseDocSession(session, { discard: true });
   });
 
+  it("reports edits as unsent only once the connection is gone, until the server has them", () => {
+    const { url, docId } = ids();
+    const session = acquireDocSession(url, docId, "u1", `doc:${docId}`);
+    const provider = providers.at(-1)!;
+    const unsynced = (value: boolean) => {
+      provider.hasUnsyncedChanges = value;
+      provider.config.onUnsyncedChanges();
+    };
+    provider.config.onStatus({ status: "connected" });
+    unsynced(true);
+    session.ydoc.getText("t").insert(0, "typed");
+    // On its way, as every keystroke is.
+    expect(session.getState().unsent).toBe(false);
+    expect(session.hasUnsentEdits()).toBe(true);
+
+    // The network goes long before the socket notices.
+    onlineManager.setOnline(false);
+    expect(session.getState().unsent).toBe(true);
+    provider.config.onStatus({ status: "disconnected" });
+    onlineManager.setOnline(true);
+    provider.config.onStatus({ status: "connected" });
+    expect(session.getState().unsent).toBe(true);
+    unsynced(false);
+    expect(session.getState().unsent).toBe(false);
+    expect(session.hasUnsentEdits()).toBe(false);
+    releaseDocSession(session, { discard: true });
+  });
+
+  it("has nothing unsent when the connection drops while it is still joining", () => {
+    const { url, docId } = ids();
+    const session = acquireDocSession(url, docId, "u1", `doc:${docId}`);
+    const provider = providers.at(-1)!;
+    // Joining counts as an unsynced change to the provider, and the document
+    // is empty until it is done: keeping it would offer to save an empty one.
+    provider.hasUnsyncedChanges = true;
+    provider.config.onUnsyncedChanges();
+    provider.config.onStatus({ status: "disconnected" });
+    expect(session.getState().unsent).toBe(false);
+    expect(session.hasUnsentEdits()).toBe(false);
+    releaseDocSession(session, { discard: true });
+  });
+
   it("shares one socket between docs on the same server", () => {
     const { url, docId } = ids();
     const a = acquireDocSession(url, docId, "u1", `doc:${docId}`);
@@ -370,6 +435,25 @@ describe("doc sessions", () => {
     expect([provider.tokensSent, provider.syncs]).toEqual([1, 1]);
     expect(JSON.parse(await provider.config.token()).ticket).toBe("fresh");
     releaseDocSession(session, { discard: true });
+  });
+
+  it("does not carry flushed edits into solo mode after a reset", async () => {
+    const { ApiError } = await import("@multica/core/api");
+    const { url, docId } = ids();
+    const previous = acquireDocSession(url, docId, "u1", `doc:${docId}`);
+    previous.ydoc.getText("t").insert(0, "already saved");
+    expect(previous.edited).toBe(true);
+    providers.at(-1)!.config.onClose({ event: { reason: "document-reset" } });
+    releaseDocSession(previous);
+
+    const fresh = acquireDocSession(url, docId, "u1", `doc:${docId}`);
+    apiMock.createDocCollabTicket.mockRejectedValueOnce(
+      new ApiError("too long", 409, "Conflict", { code: "doc_too_large_for_live" }),
+    );
+    await expect(providers.at(-1)!.config.token()).rejects.toThrow("live editing is off");
+    expect(fresh.getState().solo).toBe(true);
+    expect(fresh.edited).toBe(false);
+    releaseDocSession(fresh, { discard: true });
   });
 
   it("ends a reset session once its page lets go, and starts the next one fresh", () => {

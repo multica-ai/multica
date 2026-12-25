@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { Editor } from "@tiptap/core";
 import { createEditorExtensions } from "../extensions";

@@ -357,6 +357,9 @@ func (h *Handler) saveQoderConnection(w http.ResponseWriter, r *http.Request, re
 	if err == nil {
 		_, err = tx.Exec(r.Context(), `INSERT INTO cloud_agent_connection(workspace_id,provider,owner_id,token_id,config_encrypted) VALUES($1,'qoder_cloud',$2,$3,$4) ON CONFLICT(workspace_id,provider) DO UPDATE SET owner_id=excluded.owner_id,token_id=excluded.token_id,config_encrypted=excluded.config_encrypted,enabled=($5 OR cloud_agent_connection.enabled),journal_encrypted='',revision=cloud_agent_connection.revision+1,status=CASE WHEN $5 OR cloud_agent_connection.enabled THEN 'starting' ELSE cloud_agent_connection.status END,last_error='',updated_at=now()`, ws, parseUUID(user), pat.ID, encrypted, resume)
 	}
+	if err == nil {
+		err = q.ResumeQoderSessionCleanup(r.Context(), ws)
+	}
 	if err != nil || tx.Commit(r.Context()) != nil {
 		writeError(w, 500, "cannot save Qoder Cloud Agents configuration")
 		return
@@ -476,6 +479,7 @@ func (h *Handler) runQoderSupervisor(ctx context.Context, conn *pgxpool.Conn, se
 			}
 		}
 		h.cleanupInactiveQoder(ctx)
+		h.drainQoderSessionCleanup(ctx)
 		for ws, rev := range desired {
 			if retryLater[ws] || time.Now().Before(retryAt[ws]) {
 				continue
@@ -515,7 +519,10 @@ func (h *Handler) runQoderSupervisor(ctx context.Context, conn *pgxpool.Conn, se
 				},
 				GitHubAppToken: func(tokenCtx context.Context, owner, repo string) (string, int64, error) {
 					return h.issueQoderRepositoryToken(tokenCtx, ws, owner, repo)
-				}}, nil)
+				},
+				ClientPlatform: "server",
+				TaskSignals:    h.qoderTaskSignals(),
+			}, nil)
 			if err != nil {
 				_, _ = conn.Exec(ctx, `UPDATE cloud_agent_connection SET status='error',last_error='invalid execution configuration' WHERE provider='qoder_cloud' AND workspace_id=$1`, ws)
 				continue
@@ -532,6 +539,16 @@ func (h *Handler) runQoderSupervisor(ctx context.Context, conn *pgxpool.Conn, se
 		case <-time.After(5 * time.Second):
 		}
 	}
+}
+
+// qoderTaskSignals feeds a managed bridge the task_available hints that wake a
+// daemon over its WebSocket. The daemon hub hears enqueues on every API node
+// through the realtime relay, so the bridge need not poll claim while idle.
+func (h *Handler) qoderTaskSignals() func(string) (<-chan struct{}, func()) {
+	if h.DaemonHub == nil {
+		return nil
+	}
+	return h.DaemonHub.WatchTaskAvailable
 }
 
 // StopQoderConnection pauses an idle connection without discarding its secrets.

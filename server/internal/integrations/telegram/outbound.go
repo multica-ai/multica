@@ -58,6 +58,8 @@ type Outbound struct {
 	// progress is how much of a run's tool calls a chat is shown. Set before
 	// Register and not changed after.
 	progress ProgressMode
+	// appURL is the web app address references in a reply link to.
+	appURL string
 	// heartbeat is how long to wait before moving the clock under a list of
 	// steps. A field so a test need not wait out the real cadence.
 	heartbeat func(chatID int64, quiet time.Duration) time.Duration
@@ -94,6 +96,7 @@ type Outbound struct {
 type outboundQueries interface {
 	GetChannelTaskDelivery(ctx context.Context, taskID pgtype.UUID) (db.ChannelTaskDelivery, error)
 	GetChannelInstallation(ctx context.Context, arg db.GetChannelInstallationParams) (db.ChannelInstallation, error)
+	GetWorkspace(ctx context.Context, id pgtype.UUID) (db.Workspace, error)
 	ListTaskReplyFragments(ctx context.Context, taskID pgtype.UUID) ([]db.ListTaskReplyFragmentsRow, error)
 	// ListAttachmentsByChatMessage is the files the agent bound to its reply,
 	// read by the attachment hop (outbound_media.go).
@@ -184,7 +187,7 @@ type terminalReply struct {
 	initialized       bool
 	target            *replyTarget
 	schedule          *chatSchedule
-	chunks            []string
+	parts             []replyPart
 	chunkIndex        int
 	streamedMessageID int64
 	placeholderEdited bool
@@ -269,7 +272,7 @@ func editIntervalFor(chatID int64) time.Duration {
 
 func (s *chatSchedule) editInterval() time.Duration { return editIntervalFor(s.key.chatID) }
 
-// placeholderSettleRetry re-checks a stream whose placeholder sendMessage is
+// placeholderSettleRetry re-checks a stream whose placeholder send is
 // still in flight. A check costs one map lookup — the delivery target is
 // resolved once and cached — so the spacing only trades added latency against
 // wasted wakeups: 250ms is shorter than a typical Telegram round trip, so a
@@ -701,10 +704,9 @@ func (o *Outbound) pushPartial(ctx context.Context, target *replyTarget, st *str
 		ctx, cancel := o.callContext(ctx)
 		defer cancel()
 		err := api.EditMessageText(ctx, editMessageTextParams{
-			ChatID:    st.chatID,
-			MessageID: msgID,
-			Text:      body,
-			ParseMode: "HTML",
+			ChatID:      st.chatID,
+			MessageID:   msgID,
+			RichMessage: &inputRichMessage{HTML: body},
 		})
 		if err != nil && !isNotModified(err) {
 			return false, o.noteEditFailure(st.schedule, err)
@@ -728,10 +730,9 @@ func (o *Outbound) pushPartial(ctx context.Context, target *replyTarget, st *str
 	if st.replyTo != 0 {
 		reply = &replyParameters{MessageID: st.replyTo, AllowSendingWithoutReply: true}
 	}
-	m, err := api.SendMessage(ctx, sendMessageParams{
+	m, err := api.SendRichMessage(ctx, sendRichMessageParams{
 		ChatID:          st.chatID,
-		Text:            firstNonEmpty(body, streamPlaceholder),
-		ParseMode:       "HTML",
+		RichMessage:     inputRichMessage{HTML: firstNonEmpty(body, formatHTML(streamPlaceholder))},
 		MessageThreadID: st.threadID,
 		ReplyParameters: reply,
 	})
@@ -1162,8 +1163,8 @@ func (o *Outbound) initializeTerminalReply(ctx context.Context, reply *terminalR
 	if reply.kind == terminalKindNotice {
 		return terminalRequestResult{retryAt: o.now()}
 	}
-	reply.chunks = chunkMessage(chatDoneContent(reply.event.Payload), maxMessageUnits)
-	if len(reply.chunks) == 0 {
+	reply.parts = o.replyParts(ctx, reply.event.WorkspaceID, chatDoneContent(reply.event.Payload))
+	if len(reply.parts) == 0 {
 		o.settleDelivery(ctx, lease, "empty_reply")
 		return terminalRequestResult{done: true}
 	}
@@ -1171,8 +1172,8 @@ func (o *Outbound) initializeTerminalReply(ctx context.Context, reply *terminalR
 	// gives the turn something to edit and delivers none of the final answer.
 	if sent := lease.chunksSent(); sent > 0 {
 		reply.placeholderEdited = reply.streamedMessageID != 0
-		reply.chunkIndex = min(sent, len(reply.chunks))
-		if reply.chunkIndex == len(reply.chunks) {
+		reply.chunkIndex = min(sent, len(reply.parts))
+		if reply.chunkIndex == len(reply.parts) {
 			o.settleDelivery(ctx, lease, "delivered")
 			return terminalRequestResult{done: true}
 		}
@@ -1198,11 +1199,11 @@ func (o *Outbound) retryDeliveryAcquire(reply *terminalReply, budget int) (time.
 func (o *Outbound) editStreamedReply(ctx context.Context, api *botAPI, reply *terminalReply, schedule *chatSchedule) terminalRequestResult {
 	params := editMessageTextParams{
 		ChatID: reply.target.chatID, MessageID: reply.streamedMessageID,
-		Text: formatHTML(reply.chunks[0]), ParseMode: "HTML",
 	}
-	if reply.plainTextEdit {
-		params.Text = reply.chunks[0]
-		params.ParseMode = ""
+	if part := reply.parts[0]; reply.plainTextEdit || part.html == "" {
+		params.Text = part.plain
+	} else {
+		params.RichMessage = &inputRichMessage{HTML: part.html}
 	}
 	err := api.EditMessageText(ctx, params)
 	if retry, ok := retryAfter(err); ok {
@@ -1212,7 +1213,7 @@ func (o *Outbound) editStreamedReply(ctx context.Context, api *botAPI, reply *te
 	}
 	switch {
 	case err == nil || isNotModified(err):
-	case isHTMLParseError(err) && !reply.plainTextEdit:
+	case isFormatRejected(err) && !reply.plainTextEdit:
 		// Telegram refused the markup, not the message: same target, plain.
 		reply.plainTextEdit = true
 		return terminalRequestResult{retryAt: o.now()}
@@ -1247,7 +1248,7 @@ func (o *Outbound) editStreamedReply(ctx context.Context, api *botAPI, reply *te
 	schedule.lastEdit = o.now()
 	schedule.setBackoffTill(time.Time{})
 	o.recordSend(ctx, reply.lease, false, reply.streamedMessageID, reply.chunkIndex, nil)
-	if reply.chunkIndex == len(reply.chunks) {
+	if reply.chunkIndex == len(reply.parts) {
 		o.settleDelivery(ctx, reply.lease, "delivered")
 		o.deliverAttachments(ctx, reply)
 		return terminalRequestResult{done: true}
@@ -1260,24 +1261,29 @@ func (o *Outbound) editStreamedReply(ctx context.Context, api *botAPI, reply *te
 // another process continues after this part rather than repeating it — and a
 // part whose result was lost stops delivery instead of being sent twice.
 func (o *Outbound) sendReplyChunk(ctx context.Context, api *botAPI, reply *terminalReply, schedule *chatSchedule) terminalRequestResult {
-	chunk := reply.chunks[reply.chunkIndex]
-	params := sendMessageParams{
-		ChatID: reply.target.chatID, Text: formatHTML(chunk), ParseMode: "HTML",
-		MessageThreadID: reply.target.threadID,
-	}
+	part := reply.parts[reply.chunkIndex]
+	var replyTo *replyParameters
 	if reply.chunkIndex == 0 {
-		params.ReplyParameters = optionalReplyParameters(reply.target.replyTo)
-	}
-	if reply.plainTextFallback {
-		params.Text = chunk
-		params.ParseMode = ""
+		replyTo = optionalReplyParameters(reply.target.replyTo)
 	}
 	if !o.claimSend(ctx, reply.lease) {
 		// Either the turn moved on, or an earlier send is still unaccounted
 		// for. Neither is a reason to put another message in the chat.
 		return terminalRequestResult{done: true}
 	}
-	sent, err := api.SendMessage(ctx, params)
+	var sent Message
+	var err error
+	if reply.plainTextFallback || part.html == "" {
+		sent, err = api.SendMessage(ctx, sendMessageParams{
+			ChatID: reply.target.chatID, Text: part.plain,
+			MessageThreadID: reply.target.threadID, ReplyParameters: replyTo,
+		})
+	} else {
+		sent, err = api.SendRichMessage(ctx, sendRichMessageParams{
+			ChatID: reply.target.chatID, RichMessage: inputRichMessage{HTML: part.html},
+			MessageThreadID: reply.target.threadID, ReplyParameters: replyTo,
+		})
+	}
 	if o.recordSend(ctx, reply.lease, false, sent.MessageID, reply.chunkIndex+1, err) == deliveryUnknown {
 		// Report it rather than ending quietly: nobody can tell from the chat
 		// whether this part arrived, so the failure has to be visible to the
@@ -1290,7 +1296,7 @@ func (o *Outbound) sendReplyChunk(ctx context.Context, api *botAPI, reply *termi
 		schedule.setBackoffTill(retryAt)
 		return terminalRequestResult{retryAt: retryAt}
 	}
-	if err != nil && !reply.plainTextFallback && isHTMLParseError(err) {
+	if err != nil && !reply.plainTextFallback && isFormatRejected(err) {
 		reply.plainTextFallback = true
 		return terminalRequestResult{retryAt: o.now()}
 	}
@@ -1302,7 +1308,7 @@ func (o *Outbound) sendReplyChunk(ctx context.Context, api *botAPI, reply *termi
 	reply.plainTextFallback = false
 	schedule.lastEdit = o.now()
 	schedule.setBackoffTill(time.Time{})
-	if reply.chunkIndex == len(reply.chunks) {
+	if reply.chunkIndex == len(reply.parts) {
 		o.settleDelivery(ctx, reply.lease, "delivered")
 		// The text is in the chat; the files the agent bound to it follow as
 		// their own messages, off this worker.

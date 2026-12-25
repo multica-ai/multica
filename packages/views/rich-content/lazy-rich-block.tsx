@@ -12,14 +12,11 @@
  *
  * Two properties make this safe inside Virtuoso's virtualized list:
  *
- * 1. STABLE SIZE. The shell reserves the block's expected height BEFORE mounting
- *    and keeps that reservation as a `min-height` afterwards. Without it, a
- *    block would measure 0px while off-screen and jump to its real height on
- *    mount — which is precisely the measurement churn that makes a virtualized
- *    list mis-estimate item sizes and lose scroll position. The reservation is
- *    not a guess local to this file: it comes from the leaf components
- *    themselves (a session-cached real diagram height when available, else their
- *    documented skeleton/iframe height), so a cache hit mounts with zero shift.
+ * 1. STABLE SIZE. The shell reserves the block's expected height BEFORE mounting.
+ *    The leaf takes over sizing once its first preview or error is ready.
+ *    A permanent floor would strand empty space below short diagrams and
+ *    filtered HTML. Each leaf supplies its session-cached size or skeleton
+ *    height so the list never measures a zero-height placeholder.
  *
  * 2. MOUNT-ONCE LATCH. Once mounted the block is never unmounted, even when
  *    scrolled far away. Unmounting would re-run Mermaid and rebuild the iframe
@@ -29,12 +26,14 @@
  */
 
 import {
+  useCallback,
   useEffect,
   useLayoutEffect,
   useRef,
   useState,
   type ReactNode,
 } from "react";
+import { PreviewReadyContext } from "../editor/hooks/use-preview-ready";
 import { useRichContentScrollRoot } from "./scroll-root";
 import {
   hasBlockMounted,
@@ -67,7 +66,7 @@ export function LazyRichBlock({
   sourceKey,
   children,
 }: {
-  /** Expected height of the mounted block; reserved before and after mount. */
+  /** Expected initial height, reserved until the preview finishes loading. */
   reservedHeightPx: number;
   /**
    * Stable identity for this block's content. Used to remember that it has
@@ -93,6 +92,47 @@ export function LazyRichBlock({
   // Everything environment-specific happens in the effect below, which never
   // runs on the server.
   const [mounted, setMounted] = useState(false);
+  const [ready, setReady] = useState(false);
+
+  // A delayed diagram may finish after the reader has scrolled past it.
+  // Virtuoso sees a whole comment as one item and cannot anchor paragraphs
+  // within it. Measure the bottom before releasing the floor.
+  const anchor = useRef<{ scroller: HTMLElement; bottom: number } | null>(null);
+  const release = useCallback(() => {
+    const shell = ref.current;
+    if (shell) {
+      let scroller = scrollRoot ?? shell.parentElement;
+      while (scroller && scroller.scrollTop === 0) scroller = scroller.parentElement;
+      if (scroller) {
+        const bottom = shell.getBoundingClientRect().bottom;
+        const top = scroller === document.scrollingElement ? 0 : scroller.getBoundingClientRect().top;
+        if (bottom <= top) anchor.current = { scroller, bottom };
+      }
+    }
+    setReady(true);
+  }, [scrollRoot]);
+
+  useIsomorphicLayoutEffect(() => {
+    if (!ready || !anchor.current || !ref.current) return;
+    const shell = ref.current;
+    const { scroller, bottom } = anchor.current;
+    anchor.current = null;
+    // Like keepThreadRowAnchored, measure after Virtuoso's resize observer.
+    // An earlier scrollTop write looks like an upward scroll to Virtuoso
+    // and can make it compensate for the same shrink a second time.
+    const settle = () => {
+      if (!scroller.contains(shell)) return;
+      const residual = shell.getBoundingClientRect().bottom - bottom;
+      if (Math.abs(residual) >= 1) scroller.scrollTop += residual;
+    };
+    if (typeof ResizeObserver === "undefined") return settle();
+    const observer = new ResizeObserver(() => {
+      observer.disconnect();
+      settle();
+    });
+    observer.observe(shell);
+    return () => observer.disconnect();
+  }, [ready]);
 
   // Restore a block this session has already built. Kept out of the initial
   // state for the same reason as everything else here: the registry is empty on
@@ -154,12 +194,13 @@ export function LazyRichBlock({
       // it collapses with the paragraphs on both sides, and the prose
       // first/last-child reset still applies.
       className="my-5"
-      // The reservation persists after mount so the shell never shrinks back
-      // and re-triggers a measurement pass. Real diagrams and the fixed-height
-      // HTML preview normally exceed it, so it rarely adds visible space.
-      style={{ minHeight: reservedHeightPx }}
+      style={{ minHeight: ready ? undefined : reservedHeightPx }}
     >
-      {mounted ? children : <RichBlockPlaceholder />}
+      {mounted ? (
+        <PreviewReadyContext.Provider value={ready ? null : release}>
+          {children}
+        </PreviewReadyContext.Provider>
+      ) : <RichBlockPlaceholder />}
     </div>
   );
 }

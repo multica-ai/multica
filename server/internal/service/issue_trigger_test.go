@@ -35,6 +35,15 @@ func TestWillEnqueueRunNamesWhyAWriteStartsNoRun(t *testing.T) {
 	unboundAgentID := f.Agent(t, "unbound agent", "")
 	archivedAgentID := f.Agent(t, "archived agent", runtimeID, testutil.Cols{"archived_at": testutil.Raw("now()")})
 	squadID := f.Squad(t, "squad with unbound leader", f.Agent(t, "unbound leader", ""))
+	readySquadID := f.Squad(t, "squad with ready leader", agentID)
+	f.Insert(t, "issue_status", testutil.Cols{
+		"workspace_id": workspaceID, "key": "custom_done", "name": "Custom Done",
+		"category": "done", "color": "#22c55e", "position": 99,
+	})
+	f.Insert(t, "issue_status", testutil.Cols{
+		"workspace_id": workspaceID, "key": "custom_closed", "name": "Custom Closed",
+		"category": "closed", "color": "#64748b", "position": 100,
+	})
 	svc := &IssueService{Queries: q, TaskService: NewTaskService(q, pool, nil, events.New())}
 
 	assigned := func(assigneeType, assigneeID, status string) testutil.Cols {
@@ -67,6 +76,18 @@ func TestWillEnqueueRunNamesWhyAWriteStartsNoRun(t *testing.T) {
 		{name: "edit that triggers nothing", issue: assigned("agent", agentID, "todo"), input: edit},
 		{name: "unassigned issue", issue: testutil.Cols{"status": "todo"}, input: promote},
 		{name: "promotion straight to done", issue: assigned("agent", agentID, "done"), input: promote},
+		{name: "create agent in done", issue: assigned("agent", agentID, "done"), input: create},
+		{name: "assign agent in done", issue: assigned("agent", agentID, "done"), input: assign},
+		{name: "create agent in cancelled", issue: assigned("agent", agentID, "cancelled"), input: create},
+		{name: "assign agent in cancelled", issue: assigned("agent", agentID, "cancelled"), input: assign},
+		{name: "create agent in custom done", issue: assigned("agent", agentID, "custom_done"), input: create},
+		{name: "assign agent in custom done", issue: assigned("agent", agentID, "custom_done"), input: assign},
+		{name: "create agent in custom closed", issue: assigned("agent", agentID, "custom_closed"), input: create},
+		{name: "assign agent in custom closed", issue: assigned("agent", agentID, "custom_closed"), input: assign},
+		{name: "create squad in done", issue: assigned("squad", readySquadID, "done"), input: create},
+		{name: "assign squad in done", issue: assigned("squad", readySquadID, "done"), input: assign},
+		{name: "create squad in custom done", issue: assigned("squad", readySquadID, "custom_done"), input: create},
+		{name: "assign squad in custom closed", issue: assigned("squad", readySquadID, "custom_closed"), input: assign},
 		{name: "edit while in triage", issue: inTriage(assigned("agent", agentID, "todo")), input: edit},
 		{name: "assignment while in triage", issue: inTriage(assigned("agent", agentID, "todo")), input: assign, want: dispatch.ReasonIssueInTriage},
 		{name: "assignment into backlog", issue: assigned("agent", agentID, "backlog"), input: assign, want: dispatch.ReasonDeferred},
@@ -92,7 +113,7 @@ func TestWillEnqueueRunNamesWhyAWriteStartsNoRun(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			issueID := f.Issue(t, tc.name, tc.issue)
-			f.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID)
+			f.Cleanup(t, testutil.DeleteTasksWhere(`issue_id = $1`), issueID)
 			if tc.pendingTask {
 				f.Task(t, agentID, testutil.Cols{"issue_id": issueID, "runtime_id": runtimeID, "status": "queued"})
 			}
@@ -152,7 +173,7 @@ func TestWillEnqueueRunReusesUnstartedRunOnPromotion(t *testing.T) {
 			issueID := f.Issue(t, "promoted while a run holds the issue", testutil.Cols{
 				"assignee_type": tc.assigneeType, "assignee_id": tc.assigneeID, "status": "backlog",
 			})
-			f.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID)
+			f.Cleanup(t, testutil.DeleteTasksWhere(`issue_id = $1`), issueID)
 			f.Task(t, agentID, testutil.Cols{
 				"issue_id": issueID, "runtime_id": runtimeID, "status": tc.taskStatus,
 			})

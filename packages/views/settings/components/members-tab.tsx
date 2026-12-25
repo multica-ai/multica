@@ -30,7 +30,9 @@ import type {
   ShareLink,
   WorkspaceSeatPurchasePreview,
 } from "@multica/core/types";
+import { copyText } from "@multica/ui/lib/clipboard";
 import { cn } from "@multica/ui/lib/utils";
+import { AnimatedHeight } from "@multica/ui/components/ui/animated-height";
 import { Input } from "@multica/ui/components/ui/input";
 import { Button } from "@multica/ui/components/ui/button";
 import { IconButton } from "@multica/ui/components/common/icon-button";
@@ -101,17 +103,18 @@ import {
   BILLING_WORKSPACE_SUBSCRIPTIONS_FLAG,
   WORKSPACE_GUESTS_FLAG,
 } from "@multica/core/feature-flags";
-import { useCurrentWorkspace } from "@multica/core/paths";
+import { paths, useCurrentWorkspace } from "@multica/core/paths";
 import {
   invitationListOptions,
   memberListOptions,
   shareLinkListOptions,
   workspaceKeys,
 } from "@multica/core/workspace/queries";
-import { api, errorCode } from "@multica/core/api";
+import { api, ApiError, errorCode } from "@multica/core/api";
 import { useLocale, useT } from "../../i18n";
 import { ObjectSectionEmpty } from "../../layout/object-page";
 import {
+  SETTINGS_SEARCH_INPUT_CLASS,
   SettingsCard,
   SettingsReadOnlyNotice,
   SettingsTab,
@@ -120,6 +123,7 @@ import {
 import { resolveSettingsLocation, settingsHref } from "./settings-navigation";
 import { formatStripeMinorAmount } from "./billing-format";
 import { PaidFeatureNotice, usePaidFeatureErrorMessage } from "../../billing";
+import { LAUNCH_TRIAL_DAYS, useStartTrialAction } from "../../billing/launch-offer";
 import { GuestProjectsDialog, GuestProjectsField, useShareableProjects } from "./guest-projects";
 import {
   isSingleSeatInvitePreview,
@@ -173,18 +177,58 @@ const ROLE_ICONS: Record<MemberRole, typeof Crown> = {
   guest: Eye,
 };
 
-// Builds the shareable URL for a share-link invite. Prefers the navigation
-// adapter's getShareableUrl (works on desktop where window.location.origin is
-// not the public web origin), falling back to the browser origin on web.
-function buildShareLinkUrl(
-  navigation: ReturnType<typeof useOptionalNavigation>,
-  code: string,
-): string {
-  const joinPath = `/join?code=${code}`;
-  if (navigation?.getShareableUrl) {
-    return navigation.getShareableUrl(joinPath);
-  }
-  return `${typeof window !== "undefined" ? window.location.origin : ""}${joinPath}`;
+// Desktop's renderer origin isn't the public web origin.
+function shareableUrl(navigation: ReturnType<typeof useOptionalNavigation>, path: string) {
+  return navigation?.getShareableUrl?.(path) ??
+    `${typeof window !== "undefined" ? window.location.origin : ""}${path}`;
+}
+
+function CopyLink({ url, primary = false, disabled = false }: {
+  url: string;
+  primary?: boolean;
+  disabled?: boolean;
+}) {
+  const { t } = useT("settings");
+  const [copied, setCopied] = useState(false);
+  const [manual, setManual] = useState(false);
+  const label = primary ? t(($) => $.members.copy_personal_link) : t(($) => $.members.share_link_copy_tooltip);
+
+  useEffect(() => {
+    if (!copied) return;
+    const timer = setTimeout(() => setCopied(false), 2000);
+    return () => clearTimeout(timer);
+  }, [copied]);
+
+  return (
+    <>
+      <Button
+        type="button"
+        variant={primary ? "default" : "ghost"}
+        size={primary ? "default" : "sm"}
+        disabled={disabled}
+        onClick={async () => {
+          const ok = await copyText(url);
+          setCopied(ok);
+          setManual(!ok);
+        }}
+      >
+        {copied ? <Check /> : <Copy />}
+        <span className="grid" aria-live="polite">
+          <span aria-hidden={copied} className={cn("col-start-1 row-start-1", copied && "invisible")}>{label}</span>
+          <span aria-hidden={!copied} className={cn("col-start-1 row-start-1", !copied && "invisible")}>{t(($) => $.members.copied)}</span>
+        </span>
+      </Button>
+      <Dialog open={manual} onOpenChange={setManual}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>{t(($) => $.members.toast_share_link_copy_failed)}</DialogTitle>
+            <DialogDescription>{t(($) => $.members.copy_manually)}</DialogDescription>
+          </DialogHeader>
+          <Input readOnly value={url} aria-label={label} onFocus={(event) => event.target.select()} />
+        </DialogContent>
+      </Dialog>
+    </>
+  );
 }
 
 function useRoleLabels() {
@@ -369,52 +413,56 @@ function MemberRow({
   );
 }
 
-function InvitationRow({
-  invitation,
-  canManage,
-  onRevoke,
-  busy,
-}: {
+function InvitationDetails({ invitation, compact = false }: { invitation: Invitation; compact?: boolean }) {
+  const { t } = useT("settings");
+  const locale = useLocale();
+  const role = useRoleLabels()[invitation.role];
+  const date = new Date(invitation.expires_at).toLocaleDateString(locale);
+  return (
+    <div className="flex min-w-0 flex-1 items-center gap-3">
+      <div className={cn("flex size-8 shrink-0 items-center justify-center rounded-full bg-muted", !compact && "max-sm:hidden")}>
+        <Mail className="size-4 text-muted-foreground" aria-hidden="true" />
+      </div>
+      <div className="min-w-0">
+        <div className="text-body font-medium [overflow-wrap:anywhere]">{invitation.invitee_email}</div>
+        <div className="text-caption text-muted-foreground">
+          {role.label} · {compact
+            ? t(($) => $.members.share_link_expires, { date })
+            : t(($) => $.members.invitation_meta, {
+                sent: new Date(invitation.created_at).toLocaleDateString(locale),
+                expires: date,
+              })}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function InvitationRow({ invitation, canManage, onRevoke, busy }: {
   invitation: Invitation;
   canManage: boolean;
   onRevoke: () => void;
   busy: boolean;
 }) {
   const { t } = useT("settings");
-  const locale = useLocale();
-  const roleConfig = useRoleLabels();
-  const rc = roleConfig[invitation.role];
-
+  const url = shareableUrl(useOptionalNavigation(), paths.invite(invitation.id));
   return (
-    <div className="flex items-center gap-3 px-4 py-3">
-      <div className="flex size-8 shrink-0 items-center justify-center rounded-full bg-muted">
-        <Mail className="size-4 text-muted-foreground" aria-hidden="true" />
-      </div>
-      <div className="min-w-0 flex-1">
-        <div className="truncate text-body font-medium">{invitation.invitee_email}</div>
-        <div className="truncate text-caption text-muted-foreground">
-          {t(($) => $.members.invitation_meta, {
-            sent: new Date(invitation.created_at).toLocaleDateString(locale),
-            expires: new Date(invitation.expires_at).toLocaleDateString(locale),
-          })}
-        </div>
-      </div>
-      <span className="w-24 shrink-0 text-body">{rc.label}</span>
-      <span className="flex size-7 shrink-0 items-center justify-center">
-        {canManage && (
+    <div className="flex items-center gap-2 px-3 py-3 sm:gap-3 sm:px-4">
+      <InvitationDetails invitation={invitation} />
+      {canManage && (
+        <>
+          <CopyLink url={url} disabled={busy} />
           <IconButton
             variant="ghost"
             size="icon-sm"
             disabled={busy}
             onClick={onRevoke}
-            label={t(($) => $.members.revoke_invitation_aria, {
-              email: invitation.invitee_email,
-            })}
+            label={t(($) => $.members.revoke_invitation_aria, { email: invitation.invitee_email })}
           >
             <X className="size-4 text-muted-foreground" />
           </IconButton>
-        )}
-      </span>
+        </>
+      )}
     </div>
   );
 }
@@ -423,23 +471,20 @@ function ShareLinkRow({
   link,
   onRevoke,
   busy,
-  onCopy,
 }: {
   link: ShareLink;
   onRevoke: () => void;
   busy: boolean;
-  onCopy: () => void;
 }) {
   const { t } = useT("settings");
   const locale = useLocale();
   const roleConfig = useRoleLabels();
   const rc = roleConfig[link.role];
-  const navigation = useOptionalNavigation();
-  const joinUrl = buildShareLinkUrl(navigation, link.code);
+  const joinUrl = shareableUrl(useOptionalNavigation(), `/join?code=${encodeURIComponent(link.code)}`);
 
   return (
-    <div className="flex items-center gap-3 px-4 py-3">
-      <div className="flex size-8 shrink-0 items-center justify-center rounded-full bg-muted">
+    <div className="flex items-center gap-2 px-3 py-3 sm:gap-3 sm:px-4">
+      <div className="hidden size-8 shrink-0 items-center justify-center rounded-full bg-muted sm:flex">
         <Link className="size-4 text-muted-foreground" aria-hidden="true" />
       </div>
       <div className="min-w-0 flex-1">
@@ -455,15 +500,8 @@ function ShareLinkRow({
           </div>
         </TruncatedTooltip>
       </div>
-      <span className="w-24 shrink-0 text-body">{rc.label}</span>
-      <IconButton
-        variant="ghost"
-        size="icon-sm"
-        onClick={onCopy}
-        label={t(($) => $.members.share_link_copy_tooltip)}
-      >
-        <Copy className="size-4 text-muted-foreground" />
-      </IconButton>
+      <span className="shrink-0 text-body">{rc.label}</span>
+      <CopyLink url={joinUrl} disabled={busy} />
       <IconButton
         variant="ghost"
         size="icon-sm"
@@ -490,12 +528,17 @@ export function MembersTab() {
   const memberListQuery = useQuery(memberListOptions(wsId));
   const invitationListQuery = useQuery(invitationListOptions(wsId));
   const members = memberListQuery.data ?? [];
-  const invitations = invitationListQuery.data ?? [];
+  // Expiration doesn't publish a realtime event. A cached row must not
+  // divert a fresh invitation to an expired personal link.
+  const invitations = (invitationListQuery.data ?? []).filter(
+    (inv) => Date.parse(inv.expires_at) > Date.now(),
+  );
   // An upgrade buys a seat for the invitation, so it waits until both lists
   // have loaded and the invitation is known to be sendable.
   const inviteChecksReady = memberListQuery.isSuccess && invitationListQuery.isSuccess;
 
   const [inviteOpen, setInviteOpen] = useState(false);
+  const [inviteResult, setInviteResult] = useState<{ invitation: Invitation; created: boolean } | null>(null);
   const [shareLinkOpen, setShareLinkOpen] = useState(false);
   const requestedView = resolveSettingsLocation(
     navigation?.searchParams ?? new URLSearchParams(),
@@ -596,7 +639,10 @@ export function MembersTab() {
   const ownerCount = members.filter((m) => m.role === "owner").length;
   // Only owners/admins may list share links; skip the request for plain
   // members (the server would 403) once the current member's role is known.
-  const { data: shareLinks = [] } = useQuery(shareLinkListOptions(wsId, canManageWorkspace));
+  const { data: shareLinks = [], isPending: loadingLinks, isError: linksUnavailable } = useQuery(shareLinkListOptions(wsId, canManageWorkspace));
+  // With no reliable list, warn about rotation rather than silently replacing a link.
+  const replacing = linksUnavailable || shareLinks.length > 0;
+  const linkTitle = replacing ? t(($) => $.members.replace_link) : t(($) => $.members.share_links_create_title);
   const billingEnabled = useFeatureEnabled(BILLING_WORKSPACE_SUBSCRIPTIONS_FLAG, false);
   const subscriptionSummary = useQuery({
     ...workspaceSubscriptionSummaryOptions(wsId),
@@ -626,6 +672,12 @@ export function MembersTab() {
     subscriptionSummary?.availableActions.checkout === false;
   const canUpgradeForInvite =
     inviteBlockedByMemberLimit && billingEnabled && !subscriptionNeedsAttention;
+  // A workspace that may still start its Business trial is offered that
+  // first (MUL-10771): it lifts the member limit at once, with no card, and
+  // the invitation goes out as soon as the trial has started.
+  const canStartTrialForInvite =
+    canUpgradeForInvite && subscriptionSummary?.availableActions.startTrial === true;
+  const { start: startTrial, isPending: trialPending } = useStartTrialAction(wsId, "member_limit");
   const guestsEnabled = useFeatureEnabled(WORKSPACE_GUESTS_FLAG, false);
   // Guests are a paid feature: a plan without them keeps its existing guests
   // (they can be removed, narrowed or made members) but adds no new ones.
@@ -661,15 +713,20 @@ export function MembersTab() {
   const inviteFull = inviteLimited && inviteBlockedByMemberLimit;
   const inviteNeedsAttention = inviteLimited && subscriptionNeedsAttention;
   const inviteCanUpgrade = inviteLimited && canUpgradeForInvite;
+  const inviteCanStartTrial = inviteLimited && canStartTrialForInvite;
   // A guest takes a guest slot instead.
   const inviteGuestFull = inviteRole === "guest" && isGuestLimitFull(guestLimit);
+  const normalizedEmail = inviteEmail.trim().toLowerCase();
+  const existing = !inviteLoading && !trialPending && !inviteResult && normalizedEmail
+    ? invitations.find((inv) => inv.invitee_email.toLowerCase() === normalizedEmail)
+    : undefined;
   const memberLimitPaywallRef = useRef(false);
   const guestLimitPaywallRef = useRef(false);
   const hasEnforcedMemberLimit = enforcedMemberLimit !== null;
   const hasEnforcedGuestLimit = enforcedGuestLimit !== null;
   const humanMemberCount = members.filter((m) => m.role !== "guest").length;
   useEffect(() => {
-    if (!inviteOpen) {
+    if (!inviteOpen || inviteResult || existing) {
       memberLimitPaywallRef.current = false;
       guestLimitPaywallRef.current = false;
       return;
@@ -703,6 +760,8 @@ export function MembersTab() {
     inviteFull,
     inviteGuestFull,
     inviteOpen,
+    existing,
+    inviteResult,
     wsId,
   ]);
   const inviteUsage =
@@ -726,25 +785,28 @@ export function MembersTab() {
         m.email.toLocaleLowerCase().includes(needle)),
   );
 
+  const showInvitation = useCallback((invitation: Invitation, created: boolean) => {
+    setInviteEmail("");
+    setInviteRole("member");
+    setInviteProjects([]);
+    setInviteResult({ invitation, created });
+    setInviteOpen(true);
+  }, []);
+
   const sendInvitation = useCallback(
     async (email: string, role: MemberRole, projectIds?: string[]) => {
       if (!workspace) return;
-      await api.createMember(
+      const invitation = await api.createMember(
         workspace.id,
         role === "guest" ? { email, role, project_ids: projectIds } : { email, role },
       );
       // The invitation is out, however it was sent (directly, after an
       // upgrade, or after buying a seat): nothing held for it still waits.
       clearUpgradeInvitesFor(workspace.slug, email);
-      setInviteEmail("");
-      setInviteRole("member");
-      setInviteProjects([]);
-      await qc.invalidateQueries({
-        queryKey: workspaceKeys.invitations(wsId),
-      });
-      toast.success(t(($) => $.members.toast_invitation_sent));
+      showInvitation(invitation, true);
+      void qc.invalidateQueries({ queryKey: workspaceKeys.invitations(wsId) });
     },
-    [qc, t, workspace, wsId],
+    [qc, showInvitation, workspace, wsId],
   );
 
   const changeRole = useCallback(
@@ -874,11 +936,19 @@ export function MembersTab() {
           await new Promise((resolve) => setTimeout(resolve, HELD_INVITE_RETRY_MS));
         }
       }
-      setInviteOpen(false);
       void qc.invalidateQueries({ queryKey: memberLimitKeys.all(wsId) });
       if (role === "guest") void qc.invalidateQueries({ queryKey: guestLimitKeys.all(wsId) });
       return true;
     } catch (e) {
+      if (e instanceof ApiError && e.status === 409) {
+        // Another manager may have just invited the same address.
+        const { data } = await invitationListQuery.refetch();
+        const pending = data?.find((inv) => inv.invitee_email.toLowerCase() === email.toLowerCase());
+        if (pending) {
+          showInvitation(pending, false);
+          return false;
+        }
+      }
       if (isGuestLimitReachedError(e)) {
         // The guest slots filled up after this dialog last read them.
         await qc.invalidateQueries({ queryKey: guestLimitKeys.all(wsId) });
@@ -941,6 +1011,24 @@ export function MembersTab() {
     setInviteOpen(false);
     const href = settingsHref(navigation.pathname, navigation.searchParams, "billing");
     navigation.push(`${href}&upgrade=pro&held_invite=${encodeURIComponent(token)}`);
+  };
+
+  // The workspace is full and may start its trial: start it, then send the
+  // invitation. The send retries a member-limit refusal, like a held
+  // invitation after an upgrade, in case a server still answers from the
+  // Free policy it read moments ago.
+  const handleTrialAndInvite = async () => {
+    const email = inviteEmail.trim();
+    const problem = upgradeInviteProblem(email);
+    if (problem) {
+      toast.error(problem);
+      return;
+    }
+    const result = await startTrial();
+    if (result === "failed") return;
+    await qc.invalidateQueries({ queryKey: memberLimitKeys.all(wsId) });
+    if (result !== "started") return;
+    await inviteMember(email, inviteRole, { retryLimitRefusals: HELD_INVITE_RETRIES });
   };
 
   const handlePurchaseSeatAndInvite = async () => {
@@ -1262,30 +1350,6 @@ export function MembersTab() {
       .finally(() => setShareLinkActionId(null));
   };
 
-  const handleCopyShareLink = (link: ShareLink) => {
-    const joinUrl = buildShareLinkUrl(navigation, link.code);
-    if (navigator.clipboard && window.isSecureContext) {
-      navigator.clipboard.writeText(joinUrl).then(
-        () => toast.success(t(($) => $.members.toast_share_link_copied)),
-        () => toast.error(t(($) => $.members.toast_share_link_copy_failed)),
-      );
-    } else {
-      const textArea = document.createElement("textarea");
-      textArea.value = joinUrl;
-      textArea.style.position = "fixed";
-      textArea.style.left = "-9999px";
-      document.body.appendChild(textArea);
-      textArea.select();
-      try {
-        document.execCommand("copy");
-        toast.success(t(($) => $.members.toast_share_link_copied));
-      } catch {
-        toast.error(t(($) => $.members.toast_share_link_copy_failed));
-      }
-      document.body.removeChild(textArea);
-    }
-  };
-
   if (!workspace) return null;
 
   const roleItems = (["member", "admin"] as const).map((value) => ({
@@ -1344,14 +1408,14 @@ export function MembersTab() {
           nav takes a share of the window. The toolbar wraps instead of
           squeezing the tabs and search into one row. */}
       <section className="@container/members space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <SettingsViewTabs
             label={t(($) => $.page.tabs.members)}
             items={views}
             value={activeView}
             onChange={setView}
           />
-          <div className="ml-auto flex w-full min-w-0 flex-wrap items-center justify-end gap-3 @lg/members:w-auto">
+          <div className="flex w-full min-w-0 flex-wrap items-center justify-start gap-2 @lg/members:ml-auto @lg/members:w-auto @lg/members:justify-end">
             {enforcedMemberLimit && !seats ? (
               <span className="shrink-0 text-caption text-muted-foreground tabular-nums">
                 {t(($) => $.members.member_limit_usage, {
@@ -1390,7 +1454,7 @@ export function MembersTab() {
               </span>
             ) : null}
             {isPeopleView ? (
-              <div className="relative w-full @lg/members:w-56">
+              <div className="relative w-full @lg/members:w-48">
                 <Search
                   aria-hidden="true"
                   className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
@@ -1401,13 +1465,13 @@ export function MembersTab() {
                   onChange={(event) => setMemberQuery(event.target.value)}
                   placeholder={t(($) => $.members.search_placeholder)}
                   aria-label={t(($) => $.members.search_placeholder)}
-                  className="pl-8"
+                  className={cn("h-8 pl-8", SETTINGS_SEARCH_INPUT_CLASS)}
                 />
               </div>
             ) : activeView === "links" ? (
-              <Button variant="outline" size="sm" onClick={() => setShareLinkOpen(true)}>
-                <Plus />
-                {t(($) => $.members.share_links_create_title)}
+              <Button variant="outline" size="sm" disabled={loadingLinks} onClick={() => setShareLinkOpen(true)}>
+                {!replacing && <Plus />}
+                {linkTitle}
               </Button>
             ) : null}
           </div>
@@ -1465,7 +1529,6 @@ export function MembersTab() {
                   link={link}
                   onRevoke={() => handleRevokeShareLink(link)}
                   busy={shareLinkActionId === link.id}
-                  onCopy={() => handleCopyShareLink(link)}
                 />
               </div>
             ))}
@@ -1476,184 +1539,266 @@ export function MembersTab() {
       </section>
 
       <Dialog
-        open={inviteOpen}
+        open={inviteOpen && canManageWorkspace}
+        onOpenChangeComplete={(open) => {
+          if (!open) setInviteResult(null);
+        }}
         onOpenChange={(open) => {
-          if (!open && !inviteLoading) setInviteOpen(false);
+          if (!open && !inviteLoading && !trialPending) setInviteOpen(false);
         }}
       >
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
-            <DialogTitle>{t(($) => $.members.invite_title)}</DialogTitle>
+            <DialogTitle className="flex items-center gap-2 pr-6" aria-live="polite">
+              {inviteResult?.created && <Check className="size-4 text-success" />}
+              {!inviteResult
+                ? t(($) => $.members.invite_title)
+                : inviteResult.created
+                  ? t(($) => $.members.invitation_created)
+                  : t(($) => $.members.invitation_pending)}
+            </DialogTitle>
           </DialogHeader>
           <form
             className="space-y-4"
             onSubmit={(event) => {
               event.preventDefault();
+              if (inviteResult || inviteLoading || trialPending) return;
+              if (existing) {
+                showInvitation(existing, false);
+                return;
+              }
               if (!inviteEmail.trim() || guestInviteMissingProjects || guestInviteLocked) return;
-              if (inviteCanUpgrade) handleUpgradeAndInvite();
+              if (inviteCanStartTrial) void handleTrialAndInvite();
+              else if (inviteCanUpgrade) handleUpgradeAndInvite();
               else if (!inviteFull && !inviteGuestFull) void handleInviteMember();
             }}
           >
-            <div className="space-y-1.5">
-              <Label htmlFor="invite-email">{t(($) => $.members.email_label)}</Label>
-              <Input
-                id="invite-email"
-                type="email"
-                name="invite-email"
-                autoComplete="email"
-                spellCheck={false}
-                value={inviteEmail}
-                onChange={(e) => setInviteEmail(e.target.value)}
-                placeholder={t(($) => $.members.invite_email_placeholder)}
-                autoFocus
-              />
-            </div>
-            <fieldset className="space-y-1.5">
-              <legend className="mb-1.5 text-body leading-none font-medium">
-                {t(($) => $.members.role_label)}
-              </legend>
-              <div className="space-y-2">
-                {inviteRoles.map((role) => (
-                  <label
-                    key={role}
-                    className={cn(
-                      "flex cursor-pointer items-start gap-3 rounded-lg border px-3 py-2.5 transition-colors",
-                      inviteRole === role
-                        ? "border-foreground"
-                        : "border-border hover:bg-surface-hover",
-                    )}
-                  >
-                    <input
-                      type="radio"
-                      name="invite-role"
-                      value={role}
-                      checked={inviteRole === role}
-                      onChange={() => setInviteRole(role)}
-                      className="mt-0.5 size-3.5 shrink-0 accent-foreground"
+            <AnimatedHeight reserveHeight>
+              {inviteResult ? (
+                <div className="space-y-4">
+                  <InvitationDetails invitation={inviteResult.invitation} compact />
+                  <DialogDescription>{t(($) => $.members.personal_link_hint)}</DialogDescription>
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  <div className="space-y-1.5">
+                    <Label htmlFor="invite-email">{t(($) => $.members.email_label)}</Label>
+                    <Input
+                      id="invite-email"
+                      type="email"
+                      name="invite-email"
+                      autoComplete="email"
+                      spellCheck={false}
+                      value={inviteEmail}
+                      onChange={(e) => setInviteEmail(e.target.value)}
+                      placeholder={t(($) => $.members.invite_email_placeholder)}
+                      autoFocus
                     />
-                    <span className="min-w-0">
-                      <span className="flex items-center gap-2 text-body font-medium">
-                        {roleConfig[role].label}
-                        {role === "guest" && guestAccess.state === "unavailable" ? (
-                          <Badge variant="secondary">
-                            {t(($) => $.members.guest_paid_tag)}
-                          </Badge>
-                        ) : role === "guest" ? (
-                          <Badge variant="secondary" className="bg-success/10 text-success">
-                            {t(($) => $.members.guest_free_tag)}
-                          </Badge>
-                        ) : null}
-                      </span>
-                      <span className="block text-caption text-muted-foreground">
-                        {roleConfig[role].description}
-                      </span>
-                    </span>
-                  </label>
-                ))}
-              </div>
-            </fieldset>
-            {inviteRole === "guest" && guestAccess.state === "unavailable" ? (
-              <PaidFeatureNotice state="unavailable" feature="guests" workspaceId={wsId} />
-            ) : inviteRole === "guest" ? (
-              <GuestProjectsField
-                id="invite-guest-projects"
-                projects={shareableProjects}
-                value={inviteProjects}
-                onChange={setInviteProjects}
-              />
-            ) : null}
-            {inviteFull && enforcedMemberLimit ? (
-              <Alert>
-                <Users aria-hidden="true" />
-                <AlertTitle>
-                  {t(($) => $.members.member_limit_full_title, { limit: enforcedMemberLimit.limit })}
-                </AlertTitle>
-                <AlertDescription>
-                  {/* Over the limit (a workspace that predates it, or a trial
-                      that ended), removing one member frees nothing: say how
-                      many slots are taken instead. */}
-                  {enforcedMemberLimit.used > enforcedMemberLimit.limit
-                    ? !billingEnabled
-                      ? t(($) => $.members.member_limit_over_description_no_upgrade, enforcedMemberLimit)
-                      : subscriptionNeedsAttention
-                        ? t(($) => $.members.member_limit_over_description_billing, enforcedMemberLimit)
-                        : t(($) => $.members.member_limit_over_description, enforcedMemberLimit)
-                    : !billingEnabled
-                    ? t(($) => $.members.member_limit_full_description_no_upgrade)
-                    : subscriptionNeedsAttention
-                      ? t(($) => $.members.member_limit_full_description_billing)
-                      : enforcedMemberLimit.pending > 0
-                      ? t(($) => $.members.member_limit_full_description_pending, {
-                          pending: enforcedMemberLimit.pending,
-                        })
-                      : t(($) => $.members.member_limit_full_description)}
-                </AlertDescription>
-              </Alert>
-            ) : null}
-            {inviteGuestFull && enforcedGuestLimit ? (
-              <Alert>
-                <Users aria-hidden="true" />
-                <AlertTitle>{t(($) => $.members.guest_limit_full_title)}</AlertTitle>
-                <AlertDescription>
-                  {t(($) => $.members.guest_limit_full_description, { limit: enforcedGuestLimit.limit })}
-                </AlertDescription>
-              </Alert>
-            ) : null}
-            <DialogFooter className={inviteUsage ? "sm:items-center sm:justify-between" : undefined}>
-              {inviteUsage ? (
-                <span className="text-caption text-muted-foreground tabular-nums">{inviteUsage}</span>
-              ) : null}
-              <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+                    <p className="text-caption text-muted-foreground [overflow-wrap:anywhere]">
+                      {existing
+                        ? t(($) => $.members.toast_invitation_pending, { email: existing.invitee_email })
+                        : t(($) => $.members.invite_link_hint)}
+                    </p>
+                  </div>
+                  {!existing && (
+                    <>
+                      <fieldset className="space-y-1.5">
+                        <legend className="mb-1.5 text-body leading-none font-medium">
+                          {t(($) => $.members.role_label)}
+                        </legend>
+                        <div className="space-y-2">
+                          {inviteRoles.map((role) => (
+                            <label
+                              key={role}
+                              className={cn(
+                                "flex cursor-pointer items-start gap-3 rounded-lg border p-3 transition-colors",
+                                inviteRole === role
+                                  ? "border-foreground"
+                                  : "border-border hover:bg-surface-hover",
+                              )}
+                            >
+                              <input
+                                type="radio"
+                                name="invite-role"
+                                value={role}
+                                checked={inviteRole === role}
+                                onChange={() => setInviteRole(role)}
+                                className="mt-0.5 size-3.5 shrink-0 accent-foreground"
+                              />
+                              <span className="min-w-0">
+                                <span className="flex items-center gap-2 text-body font-medium">
+                                  {roleConfig[role].label}
+                                  {role === "guest" && guestAccess.state === "unavailable" ? (
+                                    <Badge variant="secondary">
+                                      {t(($) => $.members.guest_paid_tag)}
+                                    </Badge>
+                                  ) : role === "guest" ? (
+                                    <Badge variant="secondary" className="bg-success/10 text-success">
+                                      {t(($) => $.members.guest_free_tag)}
+                                    </Badge>
+                                  ) : null}
+                                </span>
+                                <span className="block text-caption text-muted-foreground">
+                                  {roleConfig[role].description}
+                                </span>
+                              </span>
+                            </label>
+                          ))}
+                        </div>
+                      </fieldset>
+                      {inviteRole === "guest" && guestAccess.state === "unavailable" ? (
+                        <PaidFeatureNotice state="unavailable" feature="guests" workspaceId={wsId} />
+                      ) : inviteRole === "guest" ? (
+                        <GuestProjectsField
+                          id="invite-guest-projects"
+                          projects={shareableProjects}
+                          value={inviteProjects}
+                          onChange={setInviteProjects}
+                        />
+                      ) : null}
+                      {inviteFull && enforcedMemberLimit ? (
+                        <Alert>
+                          <Users aria-hidden="true" />
+                          <AlertTitle>
+                            {t(($) => $.members.member_limit_full_title, { limit: enforcedMemberLimit.limit })}
+                          </AlertTitle>
+                          <AlertDescription>
+                            {/* Over the limit (a workspace that predates it, or a trial
+                                that ended), removing one member frees nothing: say how
+                                many slots are taken instead. */}
+                            {inviteCanStartTrial ? (
+                              <>
+                                {t(($) => $.members.member_limit_trial_description, { count: LAUNCH_TRIAL_DAYS })}
+                                <div className="mt-1.5">
+                                  <Button
+                                    type="button"
+                                    variant="link"
+                                    size="sm"
+                                    className="h-auto p-0"
+                                    disabled={inviteLoading || trialPending || !inviteEmail.trim() || !navigation || !inviteChecksReady}
+                                    onClick={handleUpgradeAndInvite}
+                                  >
+                                    {t(($) => $.members.upgrade_instead)}
+                                  </Button>
+                                </div>
+                              </>
+                            ) : enforcedMemberLimit.used > enforcedMemberLimit.limit
+                              ? !billingEnabled
+                                ? t(($) => $.members.member_limit_over_description_no_upgrade, enforcedMemberLimit)
+                                : subscriptionNeedsAttention
+                                  ? t(($) => $.members.member_limit_over_description_billing, enforcedMemberLimit)
+                                  : t(($) => $.members.member_limit_over_description, enforcedMemberLimit)
+                              : !billingEnabled
+                              ? t(($) => $.members.member_limit_full_description_no_upgrade)
+                              : subscriptionNeedsAttention
+                                ? t(($) => $.members.member_limit_full_description_billing)
+                                : enforcedMemberLimit.pending > 0
+                                ? t(($) => $.members.member_limit_full_description_pending, {
+                                    pending: enforcedMemberLimit.pending,
+                                  })
+                                : t(($) => $.members.member_limit_full_description)}
+                          </AlertDescription>
+                        </Alert>
+                      ) : null}
+                      {inviteGuestFull && enforcedGuestLimit ? (
+                        <Alert>
+                          <Users aria-hidden="true" />
+                          <AlertTitle>{t(($) => $.members.guest_limit_full_title)}</AlertTitle>
+                          <AlertDescription>
+                            {t(($) => $.members.guest_limit_full_description, { limit: enforcedGuestLimit.limit })}
+                          </AlertDescription>
+                        </Alert>
+                      ) : null}
+                    </>
+                  )}
+                </div>
+              )}
+            </AnimatedHeight>
+            {inviteResult ? (
+              <DialogFooter className="flex-row flex-wrap items-center justify-end sm:justify-end">
                 <Button
                   type="button"
-                  variant="outline"
-                  onClick={() => setInviteOpen(false)}
-                  disabled={inviteLoading}
+                  variant="ghost"
+                  className="mr-auto"
+                  onClick={() => setInviteResult(null)}
                 >
-                  {t(($) => $.members.confirm_cancel)}
+                  {t(($) => $.members.invite_another)}
                 </Button>
-                {inviteNeedsAttention ? (
+                <Button type="button" variant="outline" onClick={() => setInviteOpen(false)}>
+                  {t(($) => $.members.invite_done)}
+                </Button>
+                <CopyLink url={shareableUrl(navigation, paths.invite(inviteResult.invitation.id))} primary />
+              </DialogFooter>
+            ) : (
+              <DialogFooter className={!existing && inviteUsage ? "sm:items-center sm:justify-between" : undefined}>
+                {!existing && inviteUsage ? (
+                  <span className="text-caption text-muted-foreground tabular-nums">{inviteUsage}</span>
+                ) : null}
+                <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
                   <Button
                     type="button"
-                    disabled={!navigation}
-                    onClick={() => {
-                      if (!navigation) return;
-                      setInviteOpen(false);
-                      navigation.push(settingsHref(navigation.pathname, navigation.searchParams, "billing"));
-                    }}
+                    variant="outline"
+                    onClick={() => setInviteOpen(false)}
+                    disabled={inviteLoading || trialPending}
                   >
-                    {t(($) => $.members.open_billing)}
+                    {t(($) => $.members.confirm_cancel)}
                   </Button>
-                ) : inviteCanUpgrade ? (
-                  <Button
-                    type="button"
-                    disabled={inviteLoading || !inviteEmail.trim() || !navigation || !inviteChecksReady}
-                    onClick={handleUpgradeAndInvite}
-                  >
-                    {t(($) => $.members.upgrade_and_invite)}
-                  </Button>
-                ) : (
-                  <Button
-                    type="submit"
-                    disabled={
-                      inviteLoading ||
-                      !inviteEmail.trim() ||
-                      inviteFull ||
-                      inviteGuestFull ||
-                      guestInviteMissingProjects ||
-                      guestInviteLocked
-                    }
-                    aria-busy={inviteLoading || undefined}
-                  >
-                    {inviteLoading
-                      ? t(($) => $.members.inviting)
-                      : inviteRole === "guest"
-                        ? t(($) => $.members.invite_guest_button)
-                        : t(($) => $.members.invite_button)}
-                  </Button>
-                )}
-              </div>
-            </DialogFooter>
+                  {existing ? (
+                    <Button type="submit">{t(($) => $.members.view_invitation)}</Button>
+                  ) : inviteNeedsAttention ? (
+                    <Button
+                      type="button"
+                      disabled={!navigation}
+                      onClick={() => {
+                        if (!navigation) return;
+                        setInviteOpen(false);
+                        navigation.push(settingsHref(navigation.pathname, navigation.searchParams, "billing"));
+                      }}
+                    >
+                      {t(($) => $.members.open_billing)}
+                    </Button>
+                  ) : inviteCanStartTrial ? (
+                    <Button
+                      type="button"
+                      disabled={inviteLoading || trialPending || !inviteEmail.trim() || !inviteChecksReady}
+                      aria-busy={inviteLoading || trialPending || undefined}
+                      onClick={() => void handleTrialAndInvite()}
+                    >
+                      {inviteLoading
+                        ? t(($) => $.members.inviting)
+                        : t(($) => $.members.trial_and_invite)}
+                    </Button>
+                  ) : inviteCanUpgrade ? (
+                    <Button
+                      type="button"
+                      disabled={inviteLoading || !inviteEmail.trim() || !navigation || !inviteChecksReady}
+                      onClick={handleUpgradeAndInvite}
+                    >
+                      {t(($) => $.members.upgrade_and_invite)}
+                    </Button>
+                  ) : (
+                    <Button
+                      type="submit"
+                      disabled={
+                        inviteLoading ||
+                        !inviteEmail.trim() ||
+                        inviteFull ||
+                        inviteGuestFull ||
+                        guestInviteMissingProjects ||
+                        guestInviteLocked
+                      }
+                      aria-busy={inviteLoading || undefined}
+                    >
+                      {inviteLoading
+                        ? t(($) => $.members.inviting)
+                        : inviteRole === "guest"
+                          ? t(($) => $.members.invite_guest_button)
+                          : t(($) => $.members.invite_button)}
+                    </Button>
+                  )}
+                </div>
+              </DialogFooter>
+            )}
           </form>
         </DialogContent>
       </Dialog>
@@ -1666,7 +1811,7 @@ export function MembersTab() {
       >
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
-            <DialogTitle>{t(($) => $.members.share_links_create_title)}</DialogTitle>
+            <DialogTitle>{linkTitle}</DialogTitle>
             <DialogDescription>{t(($) => $.members.share_links_description)}</DialogDescription>
           </DialogHeader>
           <div className="space-y-4">
@@ -1713,6 +1858,7 @@ export function MembersTab() {
                 </SelectContent>
               </Select>
             </div>
+            {replacing && <p className="text-label font-medium">{t(($) => $.members.replace_link_hint)}</p>}
           </div>
           <DialogFooter>
             <Button
@@ -1729,7 +1875,9 @@ export function MembersTab() {
             >
               {shareLinkLoading
                 ? t(($) => $.members.share_links_creating)
-                : t(($) => $.members.share_links_create_button)}
+                : replacing
+                  ? t(($) => $.members.confirm_replace)
+                  : t(($) => $.members.share_links_create_button)}
             </Button>
           </DialogFooter>
         </DialogContent>
