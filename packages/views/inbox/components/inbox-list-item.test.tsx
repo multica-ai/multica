@@ -542,3 +542,19 @@ describe("InboxListItem new tab", () => {
     expect(openedBy(open)).toBe("/acme/issues/issue-1");
   });
 });
+
+describe("InboxListItem compact archive swap", () => {
+  it("omits opacity transition on compact rows so Archive swaps with time in the same frame", () => {
+    const compactView = renderRow({ item: item(), view: "inbox", compact: true });
+    const compactBtn = compactView.container.querySelector("button");
+    expect(compactBtn?.className).not.toContain("transition-opacity");
+    expect(compactBtn?.className).not.toContain("duration-100");
+    compactView.unmount();
+
+    const standardView = renderRow({ item: item(), view: "inbox", compact: false });
+    const standardBtn = standardView.container.querySelector("button");
+    expect(standardBtn?.className).toContain("transition-opacity");
+    expect(standardBtn?.className).toContain("duration-100");
+    standardView.unmount();
+  });
+});

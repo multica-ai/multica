@@ -204,7 +204,9 @@ export function InboxListItem({
                         e.stopPropagation();
                         onAction();
                       }}
-                      className="hidden rounded-xs p-0.5 text-muted-foreground outline-none transition-opacity duration-100 hover:bg-accent hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring motion-reduce:transition-none [@media(hover:hover)]:pointer-events-none [@media(hover:hover)]:inline-flex [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:pointer-events-auto [@media(hover:hover)]:group-hover:opacity-100 [@media(hover:hover)]:group-focus-within:pointer-events-auto [@media(hover:hover)]:group-focus-within:opacity-100"
+                      className={`hidden rounded-xs p-0.5 text-muted-foreground outline-none ${
+                        compact ? "" : "transition-opacity duration-100 motion-reduce:transition-none "
+                      }hover:bg-accent hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring [@media(hover:hover)]:pointer-events-none [@media(hover:hover)]:inline-flex [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:pointer-events-auto [@media(hover:hover)]:group-hover:opacity-100 [@media(hover:hover)]:group-focus-within:pointer-events-auto [@media(hover:hover)]:group-focus-within:opacity-100`}
                     >
                       <ActionIcon className="h-3.5 w-3.5" />
                     </button>
