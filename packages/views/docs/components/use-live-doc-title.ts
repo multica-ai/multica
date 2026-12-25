@@ -25,7 +25,9 @@ export function useLiveDocTitle(doc: Doc, enabled: boolean) {
   const saved = useRef<string | null>(null);
   // The title of the save in flight: undoing it has to be saved too.
   const sending = useRef<string | null>(null);
-  const lastSent = useRef<string | null>(null);
+  // The title before the first save that is not confirmed yet, then those sent.
+  // Whatever else the doc is called now, someone else chose.
+  const unconfirmed = useRef<string[]>([]);
   const unanswered = useRef(false);
   /** The save in flight was sent as the page was closing, so it outlives it. */
   const sentClosing = useRef(false);
@@ -42,6 +44,12 @@ export function useLiveDocTitle(doc: Doc, enabled: boolean) {
       ? title
       : null;
   };
+  /** The title still to be saved, also once the field has let go of it. */
+  const unsaved = () => {
+    const { doc: current, typed: title } = latest.current;
+    const ours = unconfirmed.current.includes(current.title);
+    return title ?? (ours ? unconfirmed.current[unconfirmed.current.length - 1]! : null);
+  };
   const send = (title = pending()) => {
     if (timer.current) clearTimeout(timer.current);
     timer.current = null;
@@ -49,7 +57,8 @@ export function useLiveDocTitle(doc: Doc, enabled: boolean) {
     const { doc: current } = latest.current;
     const attempt = ++sequence.current;
     sending.current = title.trim();
-    lastSent.current = title;
+    if (unconfirmed.current.length === 0) unconfirmed.current.push(current.title);
+    unconfirmed.current.push(title.trim());
     unanswered.current = true;
     sentClosing.current = false;
     api
@@ -58,6 +67,7 @@ export function useLiveDocTitle(doc: Doc, enabled: boolean) {
         if (attempt !== sequence.current) return;
         sending.current = null;
         unanswered.current = false;
+        unconfirmed.current = [];
         saved.current = updated.title;
         setFailed(false);
         qc.setQueryData(docKeys.detail(wsId, current.id), updated);
@@ -92,14 +102,18 @@ export function useLiveDocTitle(doc: Doc, enabled: boolean) {
     const again =
       unanswered.current && (sending.current === null || (closing && !sentClosing.current));
     if (!timer.current && !again) return;
-    send(again ? typed : undefined);
+    send(again ? unsaved() : undefined);
     sentClosing.current = closing;
   });
 
   return {
     value: typed ?? doc.title,
-    failed,
-    change: (title: string) => setTyped(title),
+    failed: failed && unsaved() !== null,
+    change: (title: string) => {
+      // A new edit: the title saved before it may have been changed since.
+      if (typed === null) saved.current = null;
+      setTyped(title);
+    },
     blur: () => {
       // As on leaving the page: the server may have the unanswered title.
       send(unanswered.current && sending.current === null ? typed : undefined);
@@ -109,8 +123,8 @@ export function useLiveDocTitle(doc: Doc, enabled: boolean) {
       }
     },
     // Even if it looks saved: the server may have the title of a save that got
-    // no answer. What failed is no longer in the field once that lost focus.
-    retry: () => send(typed ?? lastSent.current),
+    // no answer.
+    retry: () => send(unsaved()),
     /** Hands over a title typed before live editing turned out to be off. */
     take: (): string | null => {
       const title = typed;

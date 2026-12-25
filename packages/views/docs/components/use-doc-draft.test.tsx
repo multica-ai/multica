@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { StrictMode, useEffect, type ReactNode } from "react";
 import type { Doc } from "@multica/core/types";
 import { api, ApiError } from "@multica/core/api";
-import { setDocDraft, useDocDraftStore } from "@multica/core/docs";
+import { docKeys, setDocDraft, useDocDraftStore } from "@multica/core/docs";
 import {
   clearClientSessionData,
   setCurrentWorkspace,
@@ -558,13 +558,21 @@ describe("a save sent as the page closed", () => {
     baseContent: doc.content,
     baseRevision: 1,
   };
-  const open = (initial: Doc) =>
-    renderHook((props: { doc: Doc }) => useDocDraft(props.doc), {
+  const open = (initial: Doc) => {
+    const client = new QueryClient();
+    const view = renderHook((props: { doc: Doc }) => useDocDraft(props.doc), {
       initialProps: { doc: initial },
       wrapper: ({ children }: { children: ReactNode }) => (
-        <QueryClientProvider client={new QueryClient()}>{children}</QueryClientProvider>
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
       ),
     });
+    /** What the page does when the doc query has a newer doc. */
+    const refresh = (next: Doc) => {
+      act(() => { client.setQueryData(docKeys.detail("ws-review", doc.id), next); });
+      view.rerender({ doc: next });
+    };
+    return { ...view, client, refresh };
+  };
 
   it("does not send the draft again once the server has it", async () => {
     setDocDraft("ws-review:doc-review", leftover);
@@ -736,6 +744,20 @@ describe("a save sent as the page closed", () => {
       await wait();
       expect(api.updateDoc).toHaveBeenCalledTimes(1);
       expect(view.result.current).toMatchObject({ status: "conflict", draft: { content: doc.content } });
+    });
+
+    it("ignores a check that comes back after the doc was refreshed past it", async () => {
+      let answer = (_: Doc) => {};
+      vi.mocked(api.getDoc).mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
+      const view = await unanswered("First edit", refreshed);
+      const theirs = { ...doc, content: "Someone else's edit", revision: 3 };
+      view.refresh(refreshed);
+      view.refresh(theirs);
+
+      await act(async () => answer(refreshed));
+      view.rerender({ doc: theirs });
+      expect(view.client.getQueryData(docKeys.detail("ws-review", doc.id))).toEqual(theirs);
+      expect(view.result.current).toMatchObject({ status: "saved", draft: { content: theirs.content } });
     });
 
     it("ignores a check that comes back after a newer save", async () => {

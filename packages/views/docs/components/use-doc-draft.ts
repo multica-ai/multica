@@ -125,10 +125,11 @@ export function useDocDraft(doc: Doc, enabled = true) {
   const catchUp = async () => {
     const latest = await api.getDoc(doc.id).catch(() => null);
     if (!latest || !inScope() || saving.current) return;
-    // A save or a later check may have answered first.
-    if (savedDoc.current && savedDoc.current.revision > latest.revision) return;
+    // A save or a refresh may have brought a newer doc first.
+    const detail = docKeys.detail(wsId, doc.id);
+    if ((qc.getQueryData<Doc>(detail)?.revision ?? 0) > latest.revision) return;
     savedDoc.current = latest;
-    qc.setQueryData(docKeys.detail(wsId, doc.id), latest);
+    qc.setQueryData(detail, latest);
     settle(latest);
   };
   const stored = draft ?? fromDoc(latestDoc);

@@ -219,14 +219,38 @@ describe("undoing a title whose save got no answer", () => {
     expect(api.updateDoc).toHaveBeenLastCalledWith(doc.id, { baseRevision: 2, title: doc.title });
   });
 
-  it("does not replace a title someone else gave it since", async () => {
+  it("is sent again when the page closes before the field's own save is answered", async () => {
     const view = await undone();
+    vi.mocked(api.updateDoc).mockReturnValueOnce(new Promise(() => {}));
+    act(() => view.result.current.blur());
+    act(() => { window.dispatchEvent(new Event("beforeunload")); });
+    act(() => { window.dispatchEvent(new Event("pagehide")); });
+    expect(vi.mocked(api.updateDoc).mock.calls.map(([, data]) => data.title)).toEqual([
+      "Renamed", doc.title, doc.title,
+    ]);
+  });
+
+  it.each(["saved", "failed", "in flight"])("gives way to a title someone else chose (undo %s)", async (state) => {
+    const view = await undone();
+    if (state === "failed") vi.mocked(api.updateDoc).mockRejectedValueOnce(new TypeError("Load failed"));
+    if (state === "in flight") vi.mocked(api.updateDoc).mockReturnValueOnce(new Promise(() => {}));
     await act(async () => view.result.current.blur());
     view.rerender({ doc: { ...doc, title: "Theirs", revision: 3 }, enabled: true });
+    expect(view.result.current).toMatchObject({ value: "Theirs", failed: false });
+
+    await act(async () => view.result.current.retry());
     await act(async () => { await vi.advanceTimersByTimeAsync(900); });
     act(() => { window.dispatchEvent(new Event("pagehide")); });
     expect(api.updateDoc).toHaveBeenCalledTimes(2);
-    expect(view.result.current.value).toBe("Theirs");
+  });
+
+  it("can be renamed back to the undone title after someone else changed it", async () => {
+    const view = await undone();
+    await act(async () => view.result.current.blur());
+    view.rerender({ doc: { ...doc, title: "Theirs", revision: 3 }, enabled: true });
+    act(() => view.result.current.change(doc.title));
+    act(() => view.result.current.blur());
+    expect(api.updateDoc).toHaveBeenLastCalledWith(doc.id, { baseRevision: 3, title: doc.title });
   });
 });
 
