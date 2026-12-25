@@ -92,7 +92,7 @@
   },
   "not_found": {
     "title": "Documento não encontrado",
-    "description": "Ele pode ter sido excluído."
+    "description": "Ele pode ter sido excluído ou você pode não ter acesso."
   },
   "edited": "Editado {{time}}",
   "view_history": "Ver histórico",

@@ -30,7 +30,10 @@ const { apiMock, ApiError, live, collabState, editorProps, editorMode, liveEditi
   }
   return {
     ApiError,
-    editorProps: { selectionAction: undefined as undefined | { onSelect: () => boolean | void } },
+    editorProps: {
+      selectionAction: undefined as undefined | { onSelect: () => boolean | void },
+      docIssueCreate: undefined as undefined | { docId: string; docTitle: string },
+    },
     editorMode: { buffered: false, consumeLiveAnswerOnCollab: false },
     liveEditingOff: new Set<string>(),
     toastError: vi.fn(),
@@ -95,7 +98,9 @@ vi.mock("../../editor", () => ({
     placeholder?: string;
     onUpdate?: (value: string) => void;
     selectionAction?: { onSelect: () => boolean | void };
-  }>(function ContentEditor({ value, defaultValue = "", placeholder, onUpdate, selectionAction }, ref) {
+    docIssueCreate?: { docId: string; docTitle: string };
+  }>(function ContentEditor({ value, defaultValue = "", placeholder, onUpdate, selectionAction, docIssueCreate }, ref) {
+    if (docIssueCreate) editorProps.docIssueCreate = docIssueCreate;
     const [text, setText] = useState(value ?? defaultValue);
     const pending = useRef<string | null>(null);
     const current = !editorMode.buffered && value !== undefined ? value : text;
@@ -242,6 +247,20 @@ it("refuses to start a discussion on a selection longer than the server accepts"
   toastError.mockClear();
   expect(select(4000)).toBe(true);
   expect(toastError).not.toHaveBeenCalled();
+});
+
+it("keeps a private doc's title out of issues created from it", async () => {
+  collabState.value = { mode: "solo" };
+  mount("Steps");
+  await screen.findByTestId("prose");
+  expect(editorProps.docIssueCreate).toEqual({ docId: "runbook", docTitle: "Release runbook" });
+
+  act(() => {
+    qc.setQueryData<Doc>(docKeys.detail("review-ws", doc.id), (old) => ({ ...old!, visibility: "private", ownerId: "reviewer" }));
+  });
+  await waitFor(() =>
+    expect(editorProps.docIssueCreate).toEqual({ docId: "runbook", docTitle: "Private doc" }),
+  );
 });
 
 it("shows the doc readonly until its editor does", async () => {

@@ -150,6 +150,7 @@
     "tab_people": "协作者",
     "tab_objects": "任务/文档",
     "doc_badge": "文档",
+    "private_doc": "私人文档",
     "project_badge": "项目",
     "search_objects_hint": "继续输入可搜索任务、项目或文档"
   },

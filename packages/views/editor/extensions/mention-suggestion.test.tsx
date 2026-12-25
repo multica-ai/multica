@@ -1720,6 +1720,20 @@ describe("MentionList cancelled demotion", () => {
       ]);
     });
 
+    it("lists the viewer's private docs with a lock but inserts a neutral label", () => {
+      const [item] = matchDocMentions(
+        [{ id: "d-1", title: "Salary review", updatedAt: "2026-10-01T00:00:00Z", visibility: "private" }],
+        "salary",
+      );
+      expect(item).toEqual({ id: "d-1", label: "Salary review", type: "doc", privateDoc: true });
+
+      const command = vi.fn();
+      render(<I18nWrapper><MentionList items={[item!]} query="salary" command={command} /></I18nWrapper>);
+      expect(screen.getByRole("img", { name: "Private doc" })).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: /Salary review/ }));
+      expect(command).toHaveBeenCalledWith(expect.objectContaining({ id: "d-1", type: "doc", label: "Private doc" }));
+    });
+
     it("reserves 5 doc slots and pins exact doc titles above MAX_ITEMS truncation", () => {
       const items: MentionItem[] = [
         ...Array.from({ length: 20 }, (_, n) => ({

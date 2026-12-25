@@ -344,6 +344,7 @@ function DocEditor({
   onDelete?: () => void;
 }) {
   const { t } = useT("docs");
+  const { t: tEditor } = useT("editor");
   const p = useWorkspacePaths();
   const wsId = useWorkspaceId();
   const docsTreeVisible = useV1DocsTreeVisible();
@@ -603,8 +604,12 @@ function DocEditor({
     ? () => navigation.openDocInNewWindow?.(p.docDetail(doc.id), headerTitle)
     : undefined;
   const docIssueCreate = useMemo(
-    () => ({ docId: doc.id, docTitle: headerTitle }),
-    [doc.id, headerTitle],
+    () => ({
+      docId: doc.id,
+      // The issue is shared: its backlink must not carry a private doc's title.
+      docTitle: isPrivate ? tEditor(($) => $.mention.private_doc) : headerTitle,
+    }),
+    [doc.id, headerTitle, isPrivate, tEditor],
   );
   const settledMode = live
     ? live.connected && live.synced

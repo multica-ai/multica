@@ -221,8 +221,8 @@ export class TestApiClient {
     }
   }
 
-  async createDoc(title: string, content: string, folderId?: string) {
-    const res = await this.authedFetch("/api/docs", {method: "POST", body: JSON.stringify({title, content, folder_id: folderId})});
+  async createDoc(title: string, content: string, folderId?: string, visibility?: "workspace" | "private") {
+    const res = await this.authedFetch("/api/docs", {method: "POST", body: JSON.stringify({title, content, folder_id: folderId, visibility})});
     if (!res.ok) throw new Error(`create doc: ${res.status} ${await res.text()}`);
     const doc = await res.json() as {id: string; revision: number; title: string; content: string};
     this.createdDocIds.push(doc.id); return doc;
