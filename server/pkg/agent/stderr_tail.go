@@ -22,8 +22,10 @@ var (
 	agentDiagnosticSecretRe    = regexp.MustCompile(`(?i)(authorization|auth|api[_-]?key|token|secret|password)(\s*[:=]\s*)([^\s,;]+)`)
 )
 
-// urlUserinfoRe matches the credentials of a URL, with or without a password.
-var urlUserinfoRe = regexp.MustCompile(`(?i)\b([a-z][a-z0-9+.\-]*://)[^/?#\s]*@`)
+// urlUserinfoRe matches the credentials of a URL, with or without a password. It
+// has no word boundary in front: the rest of a terminal sequence may touch the
+// scheme.
+var urlUserinfoRe = regexp.MustCompile(`(?i)([a-z][a-z0-9+.\-]*://)[^/?#\s]*@`)
 
 // sanitizeAgentDiagnostic removes terminal control characters and common secret
 // shapes before a child-process diagnostic is persisted in Result.Error. stderr

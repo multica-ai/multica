@@ -38,7 +38,7 @@ func TestStartupExplainsWhyNoAgentIsUsable(t *testing.T) {
 		t.Fatalf("sync error = %v, want errNoWorkspaceRuntimesRegistered", err)
 	}
 	for _, want := range []string{
-		"no usable agent CLI found",
+		NoUsableAgentCLI,
 		"copilot: version detection failed: exit status 127; stderr: GitHub Copilot CLI was not found",
 		installAgentCLIHint,
 	} {
@@ -80,6 +80,23 @@ func TestStartupDoesNotSuggestInstallingWhenTheServerFails(t *testing.T) {
 	}
 }
 
+// Without the workspace's custom runtimes, "nothing to register" is unknown, not
+// confirmed: the machine may only need the server to answer.
+func TestStartupKeepsReasonWhenCustomRuntimesCannotBeRead(t *testing.T) {
+	fx := onlyBrokenCopilot(t)
+	fx.failProfiles(true)
+	err := fx.daemon.syncWorkspacesFromAPI(context.Background(), false)
+	if !errors.Is(err, errNoWorkspaceRuntimesRegistered) {
+		t.Fatalf("sync error = %v, want errNoWorkspaceRuntimesRegistered", err)
+	}
+	if strings.Contains(err.Error(), "install") {
+		t.Errorf("sync error = %q, want no install advice", err)
+	}
+	if !strings.Contains(err.Error(), "read custom runtimes") || !strings.Contains(err.Error(), "500") {
+		t.Errorf("sync error = %q, want the failed request", err)
+	}
+}
+
 // /health is served without authentication on loopback.
 func TestHealthSkippedAgentsHidesURLCredentials(t *testing.T) {
 	if runtime.GOOS == "windows" {
@@ -88,7 +105,7 @@ func TestHealthSkippedAgentsHidesURLCredentials(t *testing.T) {
 	fx := newBatchFixture(t)
 	detectAgentVersion = agent.DetectVersion
 	cli := filepath.Join(t.TempDir(), "claude")
-	writeTestExecutable(t, cli, []byte("#!/bin/sh\necho 'proxy https://user:example-pass@proxy.invalid refused the connection' >&2\nexit 1\n"))
+	writeTestExecutable(t, cli, []byte("#!/bin/sh\nprintf 'proxy \\033[31mhttps://user:\\033[1mexample-pass@proxy.invalid\\033[0m or \\033(Bhttp://example-token@proxy.invalid refused the connection\\n' >&2\nexit 1\n"))
 	fx.daemon.cfg.Agents = map[string]AgentEntry{"claude": {Path: cli}}
 	fx.daemon.detectBuiltinRuntimes(context.Background())
 
@@ -101,7 +118,9 @@ func TestHealthSkippedAgentsHidesURLCredentials(t *testing.T) {
 	if reason := health.SkippedAgents["claude"]; !strings.Contains(reason, "proxy.invalid refused the connection") {
 		t.Errorf("skipped reason = %q, want the CLI's own message", reason)
 	}
-	if strings.Contains(rec.Body.String(), "example-pass") {
-		t.Errorf("/health leaked a URL password: %s", rec.Body.String())
+	for _, secret := range []string{"example-pass", "example-token"} {
+		if strings.Contains(rec.Body.String(), secret) {
+			t.Errorf("/health leaked %q: %s", secret, rec.Body.String())
+		}
 	}
 }

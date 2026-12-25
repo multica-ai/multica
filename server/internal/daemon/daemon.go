@@ -3295,7 +3295,7 @@ func (d *Daemon) registerRuntimesForWorkspaceBatchLocked(ctx context.Context, wo
 	// previously cached on the workspaceState.
 	registration := protocol.RestartRegistration{Incomplete: true}
 	defer func() { d.recordRestartRegistration(workspaceID, registration) }()
-	profileSig := d.appendProfileRuntimes(ctx, workspaceID, &runtimes, &failedProfiles, &registration)
+	profileSig, profileErr := d.appendProfileRuntimes(ctx, workspaceID, &runtimes, &failedProfiles, &registration)
 
 	if len(runtimes) == 0 && len(failedProfiles) == 0 {
 		// profileSig is still meaningful even when nothing resolves: the
@@ -3303,6 +3303,9 @@ func (d *Daemon) registerRuntimesForWorkspaceBatchLocked(ctx context.Context, wo
 		// disabled-everywhere state" so duplicate change notifications are a
 		// no-op instead of a re-empty-register loop. Initial-registration
 		// callers that don't care about the sig discard it via _.
+		if profileErr != nil {
+			return nil, profileSig, fmt.Errorf("%w: read custom runtimes: %w", ErrNoRuntimesToRegister, profileErr)
+		}
 		return nil, profileSig, ErrNoRuntimesToRegister
 	}
 
@@ -3402,21 +3405,21 @@ func (d *Daemon) registerBuiltinRuntimesForWorkspaceLocked(ctx context.Context, 
 // restart. Returns the empty string when the fetch failed — callers must treat
 // that as "unknown, do not overwrite a previously-stored signature" (otherwise
 // a transient 5xx would silently flip the daemon into thinking the workspace
-// has zero profiles).
-func (d *Daemon) appendProfileRuntimes(ctx context.Context, workspaceID string, runtimes *[]map[string]string, failedProfiles *[]map[string]string, registration *protocol.RestartRegistration) string {
+// has zero profiles). The error is the reason for that empty signature.
+func (d *Daemon) appendProfileRuntimes(ctx context.Context, workspaceID string, runtimes *[]map[string]string, failedProfiles *[]map[string]string, registration *protocol.RestartRegistration) (string, error) {
 	resp, err := d.client.GetRuntimeProfiles(ctx, workspaceID, d.cfg.DaemonID)
 	if err != nil {
 		// Best-effort: never fail registration because profiles couldn't be
 		// fetched. An older server with no profiles route returns 404.
 		d.logger.Info("skip custom runtime profiles: fetch failed (continuing with built-in runtimes)",
 			"workspace_id", workspaceID, "error", err)
-		return ""
+		return "", err
 	}
 	if resp == nil {
 		// Empty payload — same shape as "server has zero profiles". Return
 		// the digest of an empty list so the sync loop can still detect a
 		// later transition (zero → first profile added).
-		return profileSetSignature(nil)
+		return profileSetSignature(nil), nil
 	}
 	for _, profile := range resp.RuntimeProfiles {
 		runtimeType := agent.ProfileRuntimeType(profile.RuntimeType, profile.ProtocolFamily)
@@ -3527,7 +3530,7 @@ func (d *Daemon) appendProfileRuntimes(ctx context.Context, workspaceID string, 
 			"profile_id": profile.ID,
 		})
 	}
-	return profileSetSignature(resp.RuntimeProfiles)
+	return profileSetSignature(resp.RuntimeProfiles), nil
 }
 
 // profileSetSignature is a stable content hash of the workspace's custom
@@ -4983,6 +4986,10 @@ func workspaceSyncBackoff(base time.Duration, consecutiveFailures int) time.Dura
 	return interval
 }
 
+// NoUsableAgentCLI starts the part of the startup error that says this machine
+// has no agent to run. `daemon start` looks for it in the exit reason.
+const NoUsableAgentCLI = "no usable agent CLI found"
+
 // noUsableAgentCLIMessage explains a machine with nothing to register: why each
 // discovered CLI was dropped, and what to install. A command on PATH is not
 // proof of an installed agent (VS Code ships a `copilot` that only says Copilot
@@ -4995,7 +5002,7 @@ func noUsableAgentCLIMessage(unusable map[string]string) string {
 	}
 	sort.Strings(names)
 	var b strings.Builder
-	b.WriteString("no usable agent CLI found: ")
+	b.WriteString(NoUsableAgentCLI + ": ")
 	for _, name := range names {
 		fmt.Fprintf(&b, "%s: %s; ", name, unusable[name])
 	}
@@ -5076,6 +5083,10 @@ func (d *Daemon) syncWorkspaces(ctx context.Context, reconcile bool, listWorkspa
 	var registered int
 	var removed int
 	var nothingToRegister int
+	// customRuntimesUnknown is set when nothing could be registered but the
+	// workspace's custom runtimes could not be read, so installing an agent may
+	// not be what is missing.
+	var customRuntimesUnknown error
 	for id, info := range apiIDs {
 		name := info.Name
 		if currentIDs[id] {
@@ -5099,11 +5110,11 @@ func (d *Daemon) syncWorkspaces(ctx context.Context, reconcile bool, listWorkspa
 		var (
 			resp       *RegisterResponse
 			runtimeIDs []string
+			profileSig string
 		)
 		// Send, publish and clean up as one ordered step — see
 		// workspaceRegisterLock.
 		err := d.withWorkspaceRegisterLock(id, func() error {
-			var profileSig string
 			var err error
 			resp, profileSig, err = d.registerRuntimesForWorkspaceBatchLocked(ctx, id, payload)
 			if err != nil {
@@ -5165,7 +5176,11 @@ func (d *Daemon) syncWorkspaces(ctx context.Context, reconcile bool, listWorkspa
 		if err != nil {
 			d.logger.Error("failed to register runtimes", "workspace_id", id, "name", name, "error", err)
 			if errors.Is(err, ErrNoRuntimesToRegister) {
-				nothingToRegister++
+				if profileSig == "" {
+					customRuntimesUnknown = err
+				} else {
+					nothingToRegister++
+				}
 			}
 			continue
 		}
@@ -5220,6 +5235,8 @@ func (d *Daemon) syncWorkspaces(ctx context.Context, reconcile bool, listWorkspa
 		err := fmt.Errorf("%w for any of the %d workspace(s)", errNoWorkspaceRuntimesRegistered, len(workspaces))
 		if nothingToRegister == len(workspaces) {
 			err = fmt.Errorf("%w: %s", err, noUsableAgentCLIMessage(unusable))
+		} else if customRuntimesUnknown != nil {
+			err = fmt.Errorf("%w: %w", err, customRuntimesUnknown)
 		}
 		return err
 	}

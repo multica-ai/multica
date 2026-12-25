@@ -461,6 +461,42 @@ list workspaces: GET /api/workspaces returned 401: {"error":"invalid token"}
 		}
 	})
 
+	// Startup reports what the agent CLIs printed. Their own login and network
+	// errors must not be blamed on the Multica server.
+	const brokenAgentWarnings = `18:00:00.001 WRN skip registering runtime component=daemon name=claude attempts=2 error="detect version for /opt/claude: exit status 1; stderr: not authenticated"
+18:00:00.002 WRN skip registering runtime component=daemon name=codex attempts=2 error="detect version for /opt/codex: exit status 1; stderr: connect to proxy: connection refused"
+`
+
+	t.Run("no usable agent CLI wins over the CLIs' own errors", func(t *testing.T) {
+		t.Parallel()
+		reason := "failed to register runtimes for any of the 1 workspace(s): " + daemon.NoUsableAgentCLI +
+			": claude: version detection failed: detect version for /opt/claude: exit status 1; stderr: not authenticated; codex: version detection failed: detect version for /opt/codex: exit status 1; stderr: connect to proxy: connection refused; install claude"
+		logPath := writeLog(t, "daemon.log", brokenAgentWarnings)
+		errLogPath := writeLog(t, "daemon.err.log", reason+"\n")
+		for name, logs := range map[string]daemonStartupLogs{
+			"crash sink":     {logPath: logPath, errLogPath: errLogPath},
+			"structured log": {logPath: writeLog(t, "daemon.log", brokenAgentWarnings+reason+"\n")},
+		} {
+			msg := daemonStartupFailureError(logs, nil, "", "http://localhost:8080").Error()
+			if want := "daemon failed to start: " + reason + "\nFull log: " + logs.logPath; msg != want {
+				t.Errorf("%s: error = %q, want %q", name, msg, want)
+			}
+		}
+	})
+
+	t.Run("a CLI's own error does not hide a server failure", func(t *testing.T) {
+		t.Parallel()
+		logPath := writeLog(t, "daemon.log", brokenAgentWarnings)
+		errLogPath := writeLog(t, "daemon.err.log", "failed to register runtimes for any of the 1 workspace(s): no agent runtimes could be registered: read custom runtimes: GET /api/daemon/workspaces/ws-1/runtime-profiles returned 500: boom\n")
+		msg := daemonStartupFailureError(daemonStartupLogs{logPath: logPath, errLogPath: errLogPath}, nil, "", "http://localhost:8080").Error()
+		if strings.Contains(msg, "rejected your login token") || strings.Contains(msg, "cannot reach") {
+			t.Fatalf("error = %q, want no login or connection advice from an agent CLI's error", msg)
+		}
+		if !strings.Contains(msg, "returned 500") {
+			t.Fatalf("error = %q, want the server failure kept", msg)
+		}
+	})
+
 	t.Run("unrecognized failure keeps filtered excerpt plus crash output", func(t *testing.T) {
 		t.Parallel()
 		logPath := writeLog(t, "daemon.log", `18:00:00.001 DBG some debug detail component=daemon
