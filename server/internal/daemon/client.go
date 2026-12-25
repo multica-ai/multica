@@ -542,8 +542,16 @@ const (
 
 var errStartClaimRejected = errors.New("task start claim rejected")
 
-func (c *Client) StartTask(ctx context.Context, task Task, capabilities ...string) (bool, error) {
-	var negotiated bool
+// startTaskResult is what the server's start response tells the daemon about
+// the run. Older servers omit both fields.
+type startTaskResult struct {
+	SupplementNegotiated bool
+	// ProgressPublished means the server announced the launch itself.
+	ProgressPublished bool
+}
+
+func (c *Client) StartTask(ctx context.Context, task Task, capabilities ...string) (startTaskResult, error) {
+	var started startTaskResult
 	var decodeResponse responseDecoder = func(r io.Reader) error {
 		data, err := io.ReadAll(io.LimitReader(r, maxStartTaskResponseBytes+1))
 		if err != nil {
@@ -555,6 +563,7 @@ func (c *Client) StartTask(ctx context.Context, task Task, capabilities ...strin
 		var response struct {
 			SupplementCapability     string `json:"supplement_capability"`
 			ProcessCleanupCapability string `json:"process_cleanup_capability"`
+			StartProgressPublished   bool   `json:"start_progress_published"`
 		}
 		// Empty acknowledgements start the task without negotiating supplements.
 		// Invalid JSON fails without retrying; transport read failures can retry.
@@ -563,7 +572,10 @@ func (c *Client) StartTask(ctx context.Context, task Task, capabilities ...strin
 				return fmt.Errorf("%w: task start: %w", errInvalidResponseBody, err)
 			}
 		}
-		negotiated = response.SupplementCapability == protocol.DaemonCapabilityTaskSupplementV1
+		started = startTaskResult{
+			SupplementNegotiated: response.SupplementCapability == protocol.DaemonCapabilityTaskSupplementV1,
+			ProgressPublished:    response.StartProgressPublished,
+		}
 		if slices.Contains(capabilities, protocol.DaemonCapabilityMuseAppProcessCleanupV1) && response.ProcessCleanupCapability != protocol.DaemonCapabilityMuseAppProcessCleanupV1 {
 			return fmt.Errorf("%w: Muse app requires server support for remote execution cleanup; upgrade the Multica server before using this runtime", errInvalidResponseBody)
 		}
@@ -572,11 +584,13 @@ func (c *Client) StartTask(ctx context.Context, task Task, capabilities ...strin
 	path := fmt.Sprintf("/api/daemon/tasks/%s/start", task.ID)
 	if !task.StartClaimSupported {
 		// Old servers have no safe replay contract. Preserve one attempt.
-		err := c.postJSON(ctx, path, map[string]any{"capabilities": capabilities}, decodeResponse)
-		return err == nil && negotiated, err
+		if err := c.postJSON(ctx, path, map[string]any{"capabilities": capabilities}, decodeResponse); err != nil {
+			return startTaskResult{}, err
+		}
+		return started, nil
 	}
 	if task.RuntimeID == "" || task.DispatchedAt == "" {
-		return false, fmt.Errorf("start task: claim is missing runtime_id or dispatched_at")
+		return startTaskResult{}, fmt.Errorf("start task: claim is missing runtime_id or dispatched_at")
 	}
 	ctx, cancel := context.WithTimeout(ctx, startTaskTimeout)
 	defer cancel()
@@ -587,9 +601,12 @@ func (c *Client) StartTask(ctx context.Context, task Task, capabilities ...strin
 	}, decodeResponse, startTaskRetrySchedule)
 	var reqErr *requestError
 	if errors.As(err, &reqErr) && reqErr.StatusCode == http.StatusConflict {
-		return false, fmt.Errorf("%w: %w", errStartClaimRejected, err)
+		return startTaskResult{}, fmt.Errorf("%w: %w", errStartClaimRejected, err)
 	}
-	return err == nil && negotiated, err
+	if err != nil {
+		return startTaskResult{}, err
+	}
+	return started, nil
 }
 
 // MarkTaskWaitingLocalDirectory parks a freshly-dispatched task in the

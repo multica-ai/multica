@@ -116,7 +116,9 @@ export function SetupFlow({
   const finish = async (ws: Workspace, project: Project) => {
     // Its steps are in the overview, which the first message points at.
     saveWorkbenchTab(project.id, "overview");
-    if (mode === "first_run") await completeOnboarding("full", ws.id);
+    // For someone who had a workspace already this only settles the layout tour.
+    const recorded = completeOnboarding("full", ws.id);
+    await (mode === "first_run" ? recorded : recorded.catch(() => {}));
     onComplete(ws, project);
   };
   const finishRef = useRef(finish);

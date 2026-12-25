@@ -126,8 +126,10 @@
     "none": "无优先级"
   },
   "lead": {
-    "agent": "负责智能体",
+    "agent": "Lead Agent",
+    "label": "负责人",
     "no_lead": "无负责人",
+    "no_project_lead": "无负责人",
     "assign_placeholder": "指派负责人...",
     "members_group": "成员",
     "agents_group": "智能体",

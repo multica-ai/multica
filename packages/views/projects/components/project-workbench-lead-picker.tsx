@@ -15,7 +15,6 @@ import {
   PopoverTrigger,
 } from "@multica/ui/components/ui/popover";
 import { useWorkspaceId } from "@multica/core/hooks";
-import { useWorkspaceAgentAvailability } from "@multica/core/agents";
 import { isWorkspaceMulticaV1Enabled } from "@multica/core/navigation";
 import { useCurrentWorkspace, useWorkspacePaths } from "@multica/core/paths";
 import { agentListOptions } from "@multica/core/workspace/queries";
@@ -23,8 +22,10 @@ import type { Project } from "@multica/core/types";
 import { useNavigation } from "../../navigation";
 import { useLocale, useT } from "../../i18n";
 import { ConnectOwnAgent } from "../../onboarding/setup/connect-own-agent";
+import type { TourAnchor } from "@multica/core/layout-tour";
 import { ActorAvatar } from "../../common/actor-avatar";
 import {
+  LeadAgentLoadError,
   LeadAgentSelectorList,
   useProjectLeadAgents,
 } from "./lead-agent-selector-list";
@@ -81,6 +82,7 @@ export function ProjectWorkbenchLeadPicker({
       <PopoverTrigger
         disabled={disabled}
         data-testid="project-lead-agent-trigger"
+        data-tour-anchor={"lead" satisfies TourAnchor}
         aria-label={current ? `${leadLabel} · ${current.name}` : leadLabel}
         title={current?.name}
         render={
@@ -151,13 +153,19 @@ export function ProjectLeadChooser({
   const wsPaths = useWorkspacePaths();
   const router = useNavigation();
   const { t } = useT("projects");
-  const { options, onlyOutsideProject, isLoading } = useProjectLeadAgents(wsId, project);
-  const availability = useWorkspaceAgentAvailability();
+  const { options, onlyOutsideProject, isLoading, isPending, retryLoad } = useProjectLeadAgents(wsId, project);
   const v1 = isWorkspaceMulticaV1Enabled(useCurrentWorkspace());
   const createAgent = () => router.push(wsPaths.newAgent());
 
-  if (availability === "loading" || isLoading) return null;
-  const none = availability === "none" || onlyOutsideProject;
+  if (retryLoad) {
+    return (
+      <div className="max-w-md">
+        <LeadAgentLoadError onRetry={retryLoad} />
+      </div>
+    );
+  }
+  if (isPending || isLoading) return null;
+  const none = options.length === 0;
 
   // Nothing to choose from: make one here rather than leave the project (MUL-11767).
   if (v1 && none && !onlyOutsideProject) {
@@ -175,7 +183,7 @@ export function ProjectLeadChooser({
   }
 
   return (
-    <div data-testid="project-lead-chooser">
+    <div data-testid="project-lead-chooser" data-tour-anchor={"lead-chooser" satisfies TourAnchor}>
       <h2 className="text-label font-medium text-foreground">
         {t(($) => $.workbench.lead_chooser_title)}
       </h2>
