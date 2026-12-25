@@ -290,6 +290,16 @@ UPDATE inbox_item SET archived = true, snoozed_until = NULL, snoozed_at = NULL, 
 WHERE workspace_id = $1 AND recipient_type = $2 AND recipient_id = $3 AND issue_id = $4 AND archived = false
   AND type <> 'agent_question';
 
+-- name: SettleInboxByIssue :execrows
+-- Records that the recipient put an agent to work after these notifications
+-- (inbox.SettledAtDetail). Questions and app requests are left out: only their
+-- own answer settles them.
+UPDATE inbox_item
+SET details = COALESCE(details, '{}'::jsonb)
+    || jsonb_build_object('settled_at', to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'))
+WHERE workspace_id = $1 AND recipient_type = $2 AND recipient_id = $3 AND issue_id = $4 AND archived = false
+  AND type NOT IN ('agent_question', 'app_action_requested', 'app_action_reminder', 'app_connect_requested');
+
 -- name: UnarchiveInboxByIssueTypeAndComment :many
 -- Brings back one comment's rows of a type, e.g. an agent question's rows
 -- when its answer is deleted and the question is open again.

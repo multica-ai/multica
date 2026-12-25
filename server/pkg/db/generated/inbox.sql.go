@@ -1771,6 +1771,37 @@ func (q *Queries) RestoreQuestionCardsClosedByAnswer(ctx context.Context, arg Re
 	return items, nil
 }
 
+const settleInboxByIssue = `-- name: SettleInboxByIssue :execrows
+UPDATE inbox_item
+SET details = COALESCE(details, '{}'::jsonb)
+    || jsonb_build_object('settled_at', to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'))
+WHERE workspace_id = $1 AND recipient_type = $2 AND recipient_id = $3 AND issue_id = $4 AND archived = false
+  AND type NOT IN ('agent_question', 'app_action_requested', 'app_action_reminder', 'app_connect_requested')
+`
+
+type SettleInboxByIssueParams struct {
+	WorkspaceID   pgtype.UUID `json:"workspace_id"`
+	RecipientType string      `json:"recipient_type"`
+	RecipientID   pgtype.UUID `json:"recipient_id"`
+	IssueID       pgtype.UUID `json:"issue_id"`
+}
+
+// Records that the recipient put an agent to work after these notifications
+// (inbox.SettledAtDetail). Questions and app requests are left out: only their
+// own answer settles them.
+func (q *Queries) SettleInboxByIssue(ctx context.Context, arg SettleInboxByIssueParams) (int64, error) {
+	result, err := q.db.Exec(ctx, settleInboxByIssue,
+		arg.WorkspaceID,
+		arg.RecipientType,
+		arg.RecipientID,
+		arg.IssueID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const snoozeInboxByIssue = `-- name: SnoozeInboxByIssue :many
 WITH newest AS (
     SELECT n.id

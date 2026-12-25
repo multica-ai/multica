@@ -220,7 +220,12 @@ export function buildV1InboxPlacement({
     }
     // Only a still-answerable question survives a new run unconditionally.
     // A dismissed card is an ordinary personal follow-up.
-    if (item.type !== "agent_question" && askedAgain(item, activityByIssueId.get(item.issue_id))) continue;
+    if (
+      item.type !== "agent_question" &&
+      (isSettled(item, now) || askedAgain(item, activityByIssueId.get(item.issue_id)))
+    ) {
+      continue;
+    }
     if (isV1NeedsMeInboxItem(item, now)) {
       needsMeIssueIds.add(item.issue_id);
       asks.set(item.id, isAppRequest || item.type === "agent_question" ? "request" : "follow_up");
@@ -247,8 +252,18 @@ export function buildV1InboxPlacement({
 
 /**
  * Asking for more work on an issue settles what it held before, as
- * `auto_archive_on_comment` does by archiving it: while a run the viewer started
- * after the notification is active, the issue belongs to Working.
+ * `auto_archive_on_agent_trigger` does by archiving it. The server records it on
+ * the notification (`settled_at`), so it still holds once the run is over. An
+ * issue snoozed since then comes back as the reminder the viewer asked for.
+ */
+function isSettled(item: ClassifiedItem, now: number): boolean {
+  const settledAt = parseTimestampMs(item.details?.settled_at ?? "");
+  return settledAt > (inboxSnoozeReturnedAt(item, now) ?? 0);
+}
+
+/**
+ * The same, read from the active runs: a run the viewer started after the
+ * notification. It covers servers that do not record `settled_at`.
  */
 function askedAgain(
   item: Pick<InboxItem, "recipient_id" | "created_at">,

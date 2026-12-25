@@ -115,6 +115,7 @@ function look({ items, runs = [], waits = false, extra }: Omit<Case, "name" | "s
 const QUESTION = { type: "agent_question", severity: "action_required" } as const;
 const FOLLOW_UP = { type: "question_follow_up", severity: "action_required", read: true } as const;
 const RESULT = { details: { squad_result: "true" } };
+const SETTLED = { details: { settled_at: at(30) } };
 const APPROVED_WAITING_FOR_CI = { details: { squad_result: "true", request_waiting: "true" } };
 
 const CASES: Case[] = [
@@ -136,6 +137,16 @@ const CASES: Case[] = [
   { name: "a teammate dismissed an unread card", items: [{ ...FOLLOW_UP, read: false }], shown: "Needs me", unread: { needsMe: 1 } },
   { name: "I started a run after dismissal", items: [FOLLOW_UP], runs: ["me"], shown: "Working" },
   { name: "a separate question is still open", items: [FOLLOW_UP, QUESTION], runs: ["me"], shown: "Needs me", unread: { needsMe: 1 } },
+
+  // The viewer put an agent to work after it, and that run is over (MUL-12259).
+  { name: "a mention I followed up on, and the reply to me", items: [{ type: "mentioned", read: true, ...SETTLED }, RESULT], shown: "Updates", unread: { updates: 1 } },
+  { name: "an assignment and a failure I followed up on", items: [{ type: "issue_assigned", ...SETTLED }, { type: "task_failed", ...SETTLED }, { ...RESULT, read: true }], shown: "Updates" },
+  { name: "a new mention after I followed up on an older one", items: [{ type: "mentioned", ...SETTLED }, { type: "mentioned" }], shown: "Needs me", unread: { needsMe: 1 } },
+  { name: "a question stays open whatever I start", items: [{ ...QUESTION, ...SETTLED }, RESULT], shown: "Needs me", unread: { needsMe: 1 } },
+  { name: "I followed up, then snoozed it, and it is back", items: [{ type: "mentioned", read: true, ...SETTLED, snoozed_until: at(50) }], shown: "Needs me" },
+  { name: "I followed up after it came back from a snooze", items: [{ type: "mentioned", read: true, ...SETTLED, snoozed_until: at(20) }], shown: "Updates" },
+  { name: "I followed up on an unread result and the agent waits for CI", items: [{ ...RESULT, details: { ...RESULT.details, ...SETTLED.details } }], waits: true, shown: "Waiting" },
+  { name: "an unreadable settled time", items: [{ type: "mentioned", details: { settled_at: "soon" } }], shown: "Needs me", unread: { needsMe: 1 } },
 
   // Finished, or simply news: shown once in Updates.
   { name: "the agent is done and nothing else runs", items: [RESULT], shown: "Updates", unread: { updates: 1 } },
@@ -224,6 +235,7 @@ describe("the notification a row presents", () => {
     ["a mention over a later comment", [{ type: "mentioned" }, {}], "item-0"],
     ["a failed run over a later comment", [{ type: "task_failed" }, {}], "item-0"],
     ["the newest thing to act on", [{ type: "task_failed" }, { type: "mentioned" }, {}], "item-1"],
+    ["the reply over a mention I followed up on", [{ type: "mentioned", ...SETTLED }, {}], "item-1"],
     ["a comment over a later live handoff's question", [{}, { ...QUESTION, details: { squad_handoff: "true" } }, {}], "item-2"],
   ])("is %s", (_name, items, shown) => {
     expect(present(items)).toBe(shown);

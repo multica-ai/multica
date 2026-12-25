@@ -682,6 +682,62 @@ func TestDismissedQuestionKeepsPersonalInboxState(t *testing.T) {
 	check(snoozed, "question_follow_up", false, false, true)
 }
 
+// Replying so that an agent goes on handles what the issue asked of the member
+// before, for good. Without auto-archive the notifications stay, marked settled
+// (MUL-12259). A question or an app request still needs its own answer.
+func TestCommentThatStartsAnAgentSettlesEarlierNotifications(t *testing.T) {
+	f := newSupplementFixture(t, "claude", "completed", false)
+	dbfx.Cleanup(t, testutil.DeleteTasksWhere("issue_id = $1"), f.issueID)
+	q := postAgentComment(t, f.issueID, f.agentID, f.taskID, exportQuestionBody(f.triggerID))
+	peer := dbfx.User(t, "Peer", "settle-peer@multica.test")
+	dbfx.Member(t, testWorkspaceID, peer, "member")
+	dbfx.Cleanup(t, `DELETE FROM inbox_item WHERE issue_id = $1`, f.issueID)
+	dbfx.Exec(t, `INSERT INTO notification_preference (workspace_id, user_id, preferences)
+		VALUES ($1, $2, '{"auto_archive_on_agent_trigger": "muted"}')
+		ON CONFLICT (workspace_id, user_id) DO UPDATE SET preferences = EXCLUDED.preferences`, testWorkspaceID, testUserID)
+	dbfx.Cleanup(t, `DELETE FROM notification_preference WHERE workspace_id = $1 AND user_id = $2`, testWorkspaceID, testUserID)
+	seed := func(user, kind string, details any) string {
+		t.Helper()
+		id := uuidToString(dbid.NewV7())
+		dbfx.Exec(t, `
+			INSERT INTO inbox_item (id, workspace_id, recipient_type, recipient_id, type, severity, issue_id, title, details)
+			VALUES ($1, $2, 'member', $3, $4, 'info', $5, 'settle', $6::jsonb)
+		`, id, testWorkspaceID, user, kind, f.issueID, details)
+		return id
+	}
+	mention := seed(testUserID, "mentioned", `{"comment_id":"c-1"}`)
+	assigned := seed(testUserID, "issue_assigned", nil)
+	question := seed(testUserID, "agent_question", `{"comment_id":"`+q.ID+`"}`)
+	approval := seed(testUserID, "app_action_requested", `{"request_id":"r-1"}`)
+	peers := seed(peer, "mentioned", `{"comment_id":"c-1"}`)
+	check := func(when, id string, settled bool) {
+		t.Helper()
+		if dbfx.Count(t, `SELECT count(*) FROM inbox_item WHERE id = $1 AND NOT archived
+			AND ((details->>'settled_at')::timestamptz >= created_at) IS NOT DISTINCT FROM $2::boolean`, id, map[bool]any{true: true}[settled]) != 1 {
+			t.Errorf("%s: want %s kept with settled=%v", when, id, settled)
+		}
+	}
+	comment := func(body map[string]any) {
+		t.Helper()
+		req := newRequest(http.MethodPost, "/api/issues/"+f.issueID+"/comments", body)
+		testutil.Call(t, testHandler.CreateComment, withURLParam(req, "id", f.issueID)).Want(http.StatusCreated)
+	}
+
+	comment(map[string]any{"content": "noted", "suppress_agent_ids": []string{f.agentID}})
+	check("a comment that starts nobody", mention, false)
+
+	comment(map[string]any{"content": "please go on", "parent_id": q.ID})
+	if n := questionTaskCount(t, f.issueID, f.agentID); n == 0 {
+		t.Fatal("the reply did not reach the agent")
+	}
+	for id, settled := range map[string]bool{mention: true, assigned: true, question: false, approval: false, peers: false} {
+		check("a reply that starts the agent", id, settled)
+	}
+	if dbfx.Count(t, `SELECT count(*) FROM inbox_item WHERE id = $1 AND details->>'comment_id' = 'c-1'`, mention) != 1 {
+		t.Error("the mention lost where it points")
+	}
+}
+
 // Dismissing follows the answer's permission rule for as long as the asking
 // agent's record exists, archived included, and opens up once it is deleted.
 func TestAgentQuestionDismissNeedsPermissionWhileTheAgentExists(t *testing.T) {

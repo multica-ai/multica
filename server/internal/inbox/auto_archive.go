@@ -166,3 +166,47 @@ func ArchiveActorIssueInbox(
 	slog.Info("auto-archive actor issue inbox: archived rows",
 		"workspace_id", workspaceID, "issue_id", issueID, "reason", reason, "trigger", trigger, "row_count", count)
 }
+
+// SettleActorIssueInbox marks the actor's remaining notifications for an issue
+// as handled (SettledAtDetail) after they put an agent to work on it. Unlike
+// archiving it is not a preference: the notifications stay in the inbox, they
+// only stop asking for something. Open questions and app requests keep asking.
+func SettleActorIssueInbox(
+	ctx context.Context,
+	queries *db.Queries,
+	pub Publisher,
+	workspaceID string,
+	issueID string,
+	actorType string,
+	actorID string,
+) {
+	if actorType != "member" {
+		return
+	}
+	wsUUID, wsErr := util.ParseUUID(workspaceID)
+	actorUUID, actorErr := util.ParseUUID(actorID)
+	issueUUID, issueErr := util.ParseUUID(issueID)
+	if wsErr != nil || actorErr != nil || issueErr != nil {
+		return
+	}
+	count, err := queries.SettleInboxByIssue(ctx, db.SettleInboxByIssueParams{
+		WorkspaceID:   wsUUID,
+		RecipientType: "member",
+		RecipientID:   actorUUID,
+		IssueID:       issueUUID,
+	})
+	if err != nil {
+		slog.Error("settle actor issue inbox: query failed",
+			"workspace_id", workspaceID, "issue_id", issueID, "error", err)
+		return
+	}
+	if count == 0 {
+		return
+	}
+	// Every client refetches the inbox on a batch read of no rows.
+	publish(pub, events.Event{
+		Type:        protocol.EventInboxBatchRead,
+		WorkspaceID: workspaceID,
+		Payload:     map[string]any{"recipient_id": actorID, "count": 0},
+	})
+}

@@ -162,6 +162,12 @@ const SquadResultDetail = "squad_result"
 // report with the wait instead of announcing it as finished (MUL-12054).
 const RequestWaitingDetail = "request_waiting"
 
+// SettledAtDetail is the details key holding when (RFC 3339, UTC) the recipient
+// last put an agent to work on the issue after the notification arrived. The
+// Multica 1.0 Inbox no longer counts such a notification as something to act on,
+// also once that run is over.
+const SettledAtDetail = "settled_at"
+
 // MutedSquadHandoff reports whether a member's parsed preferences drop this
 // intermediate handoff row: it is dropped unless the member opted into "all".
 func MutedSquadHandoff(prefs map[string]string, notifType string, details []byte) bool {

@@ -225,9 +225,10 @@ WHERE issue_id = @issue_id
 
 -- name: MarkHandoffAsResult :exec
 -- Turns the live handoff rows of a comment into its request's result, with the
--- details that result carries.
+-- details that result carries. The result is news even if the recipient put an
+-- agent to work since the handoff, so it does not stay settled.
 UPDATE inbox_item
-SET details = (details - 'squad_handoff') || @result_details::jsonb
+SET details = (details - 'squad_handoff' - 'settled_at') || @result_details::jsonb
 WHERE issue_id = @issue_id
   AND recipient_type = 'member'
   AND type = 'new_comment'
