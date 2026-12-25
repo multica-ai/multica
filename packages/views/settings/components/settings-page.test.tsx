@@ -421,6 +421,18 @@ describe("SettingsPage workspace subscription feature flag", () => {
     expect(refetchRole).toHaveBeenCalledTimes(1);
     await screen.findByRole("button", { name: "Retry" });
   });
+
+  it("keeps TaxonomyTab mounted when the initial member read fails", () => {
+    navigationState.search = "tab=taxonomy";
+    shell.role = null;
+    shell.roleLoading = false;
+    shell.roleError = true;
+
+    renderWithI18n(<SettingsPage />);
+
+    expect(screen.getByText("TaxonomyTab")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
 });
 
 describe("SettingsPage information architecture", () => {

@@ -977,6 +977,41 @@ describe("MembersTab", () => {
       expect(screen.getByRole("button", { name: "Confirm replacement" })).toBeEnabled();
     });
 
+    it("keeps the replacement warning while the open dialog refetches an uncached general-links list", async () => {
+      data.shareLinksLoaded = false;
+      data.shareLinksError = true;
+      url.set("tab=members&section=links");
+      const user = userEvent.setup();
+      const { rerender } = renderWithI18n(<MembersTab />);
+
+      await user.click(screen.getByRole("button", { name: "Replace general link" }));
+      const dialog = await screen.findByRole("dialog", { name: "Replace general link" });
+      expect(within(dialog).getByText(/old general link will stop working/)).toBeInTheDocument();
+      expect(within(dialog).getByRole("button", { name: "Confirm replacement" })).toBeEnabled();
+
+      // Simulate TanStack Query starting a refetch while data is still undefined:
+      // isError clears to false while the list remains unknown.
+      data.shareLinksLoaded = false;
+      data.shareLinksError = false;
+      data.shareLinksFetching = true;
+      rerender(<MembersTab />);
+
+      expect(screen.getByRole("dialog", { name: "Replace general link" })).toBe(dialog);
+      expect(within(dialog).getByText(/old general link will stop working/)).toBeInTheDocument();
+      expect(within(dialog).getByRole("button", { name: "Confirm replacement" })).toBeEnabled();
+      expect(within(dialog).queryByRole("button", { name: "Generate" })).toBeNull();
+
+      // Only once a confirmed empty list resolves may the dialog switch to unwarned creation.
+      data.shareLinksLoaded = true;
+      data.shareLinks = [];
+      data.shareLinksFetching = false;
+      rerender(<MembersTab />);
+
+      expect(screen.getByRole("dialog", { name: "Create general link" })).toBe(dialog);
+      expect(within(dialog).queryByText(/old general link will stop working/)).toBeNull();
+      expect(within(dialog).getByRole("button", { name: "Generate" })).toBeEnabled();
+    });
+
     it("distinguishes 403 permission loss on general links from transient load failures", () => {
       data.shareLinksLoaded = false;
       data.shareLinksError = new ApiError("Forbidden", 403, "Forbidden");

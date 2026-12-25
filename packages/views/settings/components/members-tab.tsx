@@ -118,6 +118,7 @@ import { ObjectSectionEmpty } from "../../layout/object-page";
 import {
   SETTINGS_SEARCH_INPUT_CLASS,
   SettingsCard,
+  SettingsLoadError,
   SettingsReadOnlyNotice,
   SettingsSkeleton,
   SettingsTab,
@@ -522,43 +523,6 @@ function isForbiddenError(error: unknown): boolean {
   return error instanceof ApiError && error.status === 403;
 }
 
-function ListLoadError({
-  message,
-  retrying,
-  onRetry,
-}: {
-  message: string;
-  retrying?: boolean;
-  onRetry?: () => void;
-}) {
-  const { t } = useT("settings");
-  return (
-    <SettingsCard>
-      <div
-        role="alert"
-        className="flex min-h-14 items-center justify-between gap-3 px-4 py-3"
-      >
-        <div className="flex min-w-0 items-center gap-2.5 text-label text-foreground">
-          <AlertCircle className="size-4 shrink-0 text-destructive" aria-hidden="true" />
-          <span className="min-w-0 text-pretty">{message}</span>
-        </div>
-        {onRetry ? (
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            className="shrink-0"
-            disabled={retrying}
-            onClick={onRetry}
-          >
-            {t(($) => $.members.retry)}
-          </Button>
-        ) : null}
-      </div>
-    </SettingsCard>
-  );
-}
-
 function ListRefreshError({
   message,
   retrying,
@@ -572,7 +536,7 @@ function ListRefreshError({
   return (
     <div
       role="alert"
-      className="flex items-center justify-between gap-3 rounded-card border border-destructive/30 bg-destructive/5 px-3.5 py-2 text-caption text-foreground"
+      className="flex items-center justify-between gap-3 rounded-card border border-destructive/30 bg-destructive/5 px-4 py-2 text-caption text-foreground"
     >
       <div className="flex min-w-0 items-center gap-2">
         <AlertCircle className="size-3.5 shrink-0 text-destructive" aria-hidden="true" />
@@ -796,8 +760,9 @@ export function MembersTab() {
   const shareLinksInitialError = canManageWorkspace && !hasShareLinks && linksUnavailable;
   const shareLinksRefreshError = canManageWorkspace && hasShareLinks && linksUnavailable;
   const shareLinksForbidden = shareLinksInitialError && isForbiddenError(shareLinksQuery.error);
-  // With no reliable list, warn about rotation rather than silently replacing a link.
-  const replacing = linksUnavailable || shareLinks.length > 0;
+  // With no confirmed empty list (still loading, failed, or stale after a
+  // refresh failure), warn about rotation rather than silently replacing a link.
+  const replacing = !hasShareLinks || linksUnavailable || shareLinks.length > 0;
   const linkTitle = replacing ? t(($) => $.members.replace_link) : t(($) => $.members.share_links_create_title);
   const billingEnabled = useFeatureEnabled(BILLING_WORKSPACE_SUBSCRIPTIONS_FLAG, false);
   const subscriptionSummary = useQuery({
@@ -1658,8 +1623,9 @@ export function MembersTab() {
           membersInitialLoading ? (
             <MembersListSkeleton label={t(($) => $.members.loading_members)} />
           ) : membersInitialError ? (
-            <ListLoadError
+            <SettingsLoadError
               message={t(($) => $.members.members_load_failed)}
+              retryLabel={t(($) => $.members.retry)}
               retrying={Boolean(memberListQuery.isFetching)}
               onRetry={() => void memberListQuery.refetch()}
             />
@@ -1719,8 +1685,9 @@ export function MembersTab() {
               canManage={canManageWorkspace}
             />
           ) : invitationsInitialError ? (
-            <ListLoadError
+            <SettingsLoadError
               message={t(($) => $.members.invitations_load_failed)}
+              retryLabel={t(($) => $.members.retry)}
               retrying={Boolean(invitationListQuery.isFetching)}
               onRetry={() => void invitationListQuery.refetch()}
             />
@@ -1754,10 +1721,11 @@ export function MembersTab() {
         ) : shareLinksInitialLoading ? (
           <ShareLinksListSkeleton label={t(($) => $.members.loading_share_links)} />
         ) : shareLinksForbidden ? (
-          <ListLoadError message={t(($) => $.members.share_links_no_permission)} />
+          <SettingsLoadError message={t(($) => $.members.share_links_no_permission)} />
         ) : shareLinksInitialError ? (
-          <ListLoadError
+          <SettingsLoadError
             message={t(($) => $.members.share_links_load_failed)}
+            retryLabel={t(($) => $.members.retry)}
             retrying={Boolean(shareLinksQuery.isFetching)}
             onRetry={() => void shareLinksQuery.refetch()}
           />
