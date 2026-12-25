@@ -66,6 +66,13 @@ type InboxItemResponse struct {
 	// When that snooze began; the issue's rows written after it arrived
 	// while it was away.
 	SnoozedAt *string `json:"snoozed_at,omitempty"`
+	// When the recipient put an agent to work on the issue after this row
+	// arrived, which settles what it asked of them. Compared with snoozed_until,
+	// so both keep their sub-second precision.
+	SettledAt *string `json:"settled_at,omitempty"`
+	// When a handoff followed live became its request's result: news since then,
+	// not since created_at.
+	ResultAt *string `json:"result_at,omitempty"`
 }
 
 func inboxToResponse(i db.InboxItem) InboxItemResponse {
@@ -85,8 +92,10 @@ func inboxToResponse(i db.InboxItem) InboxItemResponse {
 		ActorType:     textToPtr(i.ActorType),
 		ActorID:       uuidToPtr(i.ActorID),
 		Details:       json.RawMessage(i.Details),
-		SnoozedUntil:  timestampToPtr(i.SnoozedUntil),
+		SnoozedUntil:  util.TimestampToNanoPtr(i.SnoozedUntil),
 		SnoozedAt:     timestampToPtr(i.SnoozedAt),
+		SettledAt:     util.TimestampToNanoPtr(i.SettledAt),
+		ResultAt:      util.TimestampToNanoPtr(i.ResultAt),
 	}
 }
 
@@ -183,8 +192,10 @@ func inboxRowToResponse(r db.ListInboxItemsRow, issuePrefix string) InboxItemRes
 		ActorType:         textToPtr(r.ActorType),
 		ActorID:           uuidToPtr(r.ActorID),
 		Details:           json.RawMessage(r.Details),
-		SnoozedUntil:      timestampToPtr(r.SnoozedUntil),
+		SnoozedUntil:      util.TimestampToNanoPtr(r.SnoozedUntil),
 		SnoozedAt:         timestampToPtr(r.SnoozedAt),
+		SettledAt:         util.TimestampToNanoPtr(r.SettledAt),
+		ResultAt:          util.TimestampToNanoPtr(r.ResultAt),
 	}
 }
 
