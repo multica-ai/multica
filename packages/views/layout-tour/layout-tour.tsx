@@ -311,7 +311,7 @@ function TourLegend({ rows, className }: { rows: readonly LegendRow[]; className
   return (
     <dl
       className={cn(
-        "grid grid-cols-[16px_auto_minmax(0,1fr)] items-baseline gap-x-2.5 gap-y-2.5 text-label",
+        "grid grid-cols-[16px_auto_minmax(0,1fr)] items-baseline gap-x-3 gap-y-2 text-label",
         className,
       )}
     >
@@ -479,7 +479,7 @@ function TourTip({
           <PopoverDescription className="mt-1 text-label text-pretty">{bodyText}</PopoverDescription>
         )}
         {shownStep === "dock" && (
-          <p className="mt-3.5 text-caption text-pretty text-muted-foreground">
+          <p className="mt-4 text-caption text-pretty text-muted-foreground">
             {t(($) => $.layout_tour.classic_note)}
           </p>
         )}
