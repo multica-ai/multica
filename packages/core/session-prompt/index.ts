@@ -8,6 +8,12 @@ import { create } from "zustand";
  */
 export type CornerCard = "update" | "whats-new" | "star" | "trial" | "tour";
 
+/**
+ * Held in `activeDialogs` by the full-window setup of Multica 1.0. Desktop
+ * keeps the app mounted behind it, where its prompts would float on top.
+ */
+export const SETUP_DIALOG = "setup";
+
 const CORNER_PRIORITY: Record<CornerCard, number> = {
   update: 0,
   trial: 1,

@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { WorkspaceTrialView } from "@multica/core/billing";
 import { launchOfferNoticeKey, useTrialNoticeStore } from "@multica/core/billing";
 import { useModalStore } from "@multica/core/modals";
-import { useSessionPromptStore } from "@multica/core/session-prompt";
+import { SETUP_DIALOG, useSessionPromptStore } from "@multica/core/session-prompt";
 import { ApiError } from "@multica/core/api";
 import type {
   AutopilotQuotaUsage,
@@ -767,6 +767,15 @@ describe("after the first result (MUL-11767)", () => {
     second.unmount();
     renderWithI18n(<WorkspaceTrialNotices />);
     expect(dialog()).toBeNull();
+  });
+
+  it("waits behind the full-window setup of another workspace", () => {
+    h.guided = { status: "completed", chat_session_id: "s1" };
+    useSessionPromptStore.getState().setDialogOpen(SETUP_DIALOG, true);
+    renderWithI18n(<WorkspaceTrialNotices />);
+    expect(dialog()).toBeNull();
+    act(() => useSessionPromptStore.getState().setDialogOpen(SETUP_DIALOG, false));
+    expect(dialog()).not.toBeNull();
   });
 
   it("is for owners and admins", () => {

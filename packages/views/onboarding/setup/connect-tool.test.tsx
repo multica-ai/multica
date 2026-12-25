@@ -64,6 +64,16 @@ describe("ConnectTool", () => {
   });
   afterEach(() => vi.useRealTimers());
 
+  it("says the computer went offline instead of asking to install a tool again", async () => {
+    setup();
+    await screen.findByRole("button", { name: /Connect Claude/ });
+    h.runtimes = [runtime("rt-1", "claude", "offline")];
+    await screen.findByText("The computer is not connected", undefined, { timeout: 12000 });
+    expect(screen.queryByText("Install an AI tool first")).toBeNull();
+    h.runtimes = [runtime("rt-1", "claude")];
+    await screen.findByRole("button", { name: /Connect Claude/ }, { timeout: 4000 });
+  }, 20000);
+
   it("lets an installed tool through only after it has answered", async () => {
     h.start.mockResolvedValue(trial("rt-1", "running"));
     const onConnected = setup();

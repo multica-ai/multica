@@ -95,6 +95,7 @@ export function SetupFlow({
   const user = useAuthStore((s) => s.user);
   const [workspace, setWorkspace] = useState<Workspace | null>(resume);
   const [resumed, setResumed] = useState(false);
+  const [connectedId, setConnectedId] = useState<string | null>(null);
   const [step, setStep] = useState<SetupStep | null>(resume ? null : "workspace");
   const wsId = workspace?.id ?? "";
   const slug = workspace?.slug;
@@ -186,14 +187,23 @@ export function SetupFlow({
         onRescan={onRuntimeRefresh}
         runtimesPending={runtimesPending}
         onBack={() => go("runtime", -1)}
-        onConnected={() => go("runtime", 1)}
+        onConnected={(runtime) => {
+          setConnectedId(runtime.id);
+          go("runtime", 1);
+        }}
       >
         {({ body, ...view }) => <SetupPanel {...view}>{body}</SetupPanel>}
       </ConnectTool>
     );
   } else if (step === "teammate") {
     content = (
-      <TeammateStep workspace={workspace} mika={mika} onBack={() => go("teammate", -1)} onDone={() => go("teammate", 1)} />
+      <TeammateStep
+        workspace={workspace}
+        mika={mika}
+        connectedId={connectedId}
+        onBack={() => go("teammate", -1)}
+        onDone={() => go("teammate", 1)}
+      />
     );
   } else {
     content = (
@@ -403,11 +413,14 @@ function AboutYouStep({ onBack, onDone }: { onBack: () => void; onDone: () => vo
 function TeammateStep({
   workspace,
   mika,
+  connectedId,
   onBack,
   onDone,
 }: {
   workspace: Workspace;
   mika: Agent | null;
+  /** The tool chosen in the step before, when it was not skipped. */
+  connectedId: string | null;
   onBack: () => void;
   onDone: () => void;
 }) {
@@ -417,7 +430,7 @@ function TeammateStep({
   const { data: trials = [] } = useQuery(runtimeTrialsOptions(workspace.id, workspace.slug));
   const passed = passedRuntimeIds(runtimes, trials);
   const options = runtimes.filter((rt) => passed.includes(rt.id) || rt.id === mika?.runtime_id);
-  const [picked, setPicked] = useState<string | null>(null);
+  const [picked, setPicked] = useState<string | null>(connectedId);
   const runtime = options.find((rt) => rt.id === (picked ?? mika?.runtime_id)) ?? options[0] ?? null;
   const [name, setName] = useState(mika?.name ?? "Mika");
   const [avatar, setAvatar] = useState(mika?.avatar_url ?? null);

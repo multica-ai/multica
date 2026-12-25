@@ -1,6 +1,7 @@
 "use client";
 
-import { useState, type CSSProperties, type FormEvent, type ReactNode } from "react";
+import { useEffect, useState, type CSSProperties, type FormEvent, type ReactNode } from "react";
+import { SETUP_DIALOG, useSessionPromptStore } from "@multica/core/session-prompt";
 import { ArrowLeft, Check, X } from "@multica/ui/icons";
 import { Button } from "@multica/ui/components/ui/button";
 import { Kbd, KbdGlyph } from "@multica/ui/components/ui/kbd";
@@ -29,6 +30,11 @@ export function SetupStage({
   children: ReactNode;
 }) {
   const { t } = useT("onboarding");
+  useEffect(() => {
+    const { setDialogOpen } = useSessionPromptStore.getState();
+    setDialogOpen(SETUP_DIALOG, true);
+    return () => setDialogOpen(SETUP_DIALOG, false);
+  }, []);
   return (
     <div className="flex min-h-full flex-1 flex-col bg-app-shell">
       <DragStrip />

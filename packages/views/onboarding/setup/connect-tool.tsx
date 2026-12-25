@@ -161,8 +161,12 @@ export function ConnectTool({
   // Only this computer's own app is still looking; a browser has asked already.
   const searching = useLooking(!web && runtimes.length === 0, runtimesPending);
   const looking = searching || isPending;
-  const showInstall = !web && !looking && (installing !== null || runtimes.length === 0);
-  useRescan(showInstall, onRescan);
+  // Tools this visit has seen are installed: when all are gone, the computer is off.
+  const wasOnline = useRef(false);
+  if (runtimes.length > 0) wasOnline.current = true;
+  const wentOffline = !web && installing === null && runtimes.length === 0 && wasOnline.current;
+  const showInstall = !web && !looking && !wentOffline && (installing !== null || runtimes.length === 0);
+  useRescan(showInstall || wentOffline, onRescan);
   const installed = installing ? (runtimes.find((rt) => rt.provider === installing)?.id ?? null) : null;
   useEffect(() => {
     if (!installed) return;
@@ -198,6 +202,7 @@ export function ConnectTool({
       const others = runtimes.filter((rt) => rt.id !== failed.id);
       return failedView(failed, trialProblem(trial?.reason), others);
     }
+    if (wentOffline) return offlineView();
     if (looking && runtimes.length === 0) {
       return {
         title,
@@ -300,6 +305,23 @@ export function ConnectTool({
       ),
     };
   };
+
+  const offlineView = (): ConnectView => ({
+    title: t(($) => $.setup.problem.title),
+    description: t(($) => $.setup.problem.description),
+    onSubmit: () => void onRescan?.(),
+    body: (
+      <ul className="rounded-xl border border-border">
+        <Check3 ok={false} title={t(($) => $.setup.problem.computer_off)} detail={t(($) => $.setup.problem.offline)} />
+      </ul>
+    ),
+    footer: (
+      <>
+        <SetupBack onClick={onBack} />
+        <SetupSubmit autoFocus>{t(($) => $.setup.problem.retry)}</SetupSubmit>
+      </>
+    ),
+  });
 
   const installView = (): ConnectView => {
     const open = installing ?? SETUP_TOOLS[0]!.provider;
