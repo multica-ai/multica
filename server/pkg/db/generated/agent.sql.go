@@ -2059,7 +2059,23 @@ WHERE id = (
               )
             )
       )
-    ORDER BY atq.priority DESC, atq.created_at ASC, atq.id ASC
+      -- One chat runs its queue in the order it shows ("Send now" first), so
+      -- an older message never passes its chat's head however long it waited.
+      -- Same order as the visible-head selector above ListChatMessages.
+      AND NOT EXISTS (
+          SELECT 1 FROM agent_task_queue ahead
+          WHERE ahead.chat_session_id = atq.chat_session_id
+            AND ahead.agent_id = atq.agent_id
+            AND ahead.runtime_id = atq.runtime_id
+            AND ahead.status = 'queued'
+            AND (-ahead.priority, ahead.created_at, ahead.id) < (-atq.priority, atq.created_at, atq.id)
+      )
+    -- One priority level is worth one hour of waiting, so newer higher-priority
+    -- work delays an older run but cannot starve it (#8551, #11621). Every row
+    -- ages at the same rate, so the order never changes while rows wait and
+    -- idx_agent_task_queue_claim_rank can hold it. fire_at is when a deferred
+    -- row was released; the time it was held back does not count as waiting.
+    ORDER BY (COALESCE(atq.fire_at, atq.created_at) AT TIME ZONE 'UTC') - atq.priority * interval '1 hour', atq.id
     LIMIT 1
     FOR UPDATE SKIP LOCKED
 )
@@ -7166,6 +7182,117 @@ func (q *Queries) ListChatFinalizeDeferredExpired(ctx context.Context, arg ListC
 	return items, nil
 }
 
+const listClaimCandidateAgents = `-- name: ListClaimCandidateAgents :many
+SELECT a.id AS agent_id, r.id AS runtime_id
+FROM agent a
+JOIN agent_runtime r ON r.id = a.runtime_id
+JOIN LATERAL (
+    SELECT 1
+    FROM agent_task_queue atq
+    WHERE atq.agent_id = a.id
+      AND atq.runtime_id = r.id
+      AND atq.status = 'queued'
+      AND (atq.context->>'wakeup_id' IS NULL OR EXISTS (SELECT 1 FROM issue_wakeup w WHERE w.id=(atq.context->>'wakeup_id')::uuid AND w.disabled_at IS NULL AND w.revision=(atq.context->>'wakeup_revision')::bigint))
+    LIMIT 1
+) queued ON TRUE
+LEFT JOIN LATERAL (
+    SELECT (COALESCE(atq.fire_at, atq.created_at) AT TIME ZONE 'UTC') - atq.priority * interval '1 hour' AS claim_rank
+    FROM agent_task_queue atq
+    WHERE atq.agent_id = a.id
+      AND atq.runtime_id = r.id
+      AND atq.status = 'queued'
+      AND r.status = 'online'
+      AND (atq.context->>'wakeup_id' IS NULL OR EXISTS (SELECT 1 FROM issue_wakeup w WHERE w.id=(atq.context->>'wakeup_id')::uuid AND w.disabled_at IS NULL AND w.revision=(atq.context->>'wakeup_revision')::bigint))
+      AND NOT EXISTS (
+          SELECT 1 FROM agent_task_queue checking
+          WHERE checking.agent_id = atq.agent_id
+            AND checking.runtime_id = atq.runtime_id
+            AND checking.failure_reason = 'cleanup_unconfirmed'
+            AND checking.status = 'failed'
+            AND checking.result->>'process_cleanup_confirmed' IS DISTINCT FROM 'true'
+            AND (checking.result->>'process_cleanup_check_until')::timestamptz > now()
+            AND NOT EXISTS (
+                SELECT 1 FROM agent_task_queue manual
+                WHERE manual.agent_id = atq.agent_id
+                  AND manual.runtime_id = atq.runtime_id
+                  AND manual.rerun_of_task_id IS NOT NULL
+                  AND manual.retry_of_task_id IS NULL
+                  AND manual.created_at > checking.completed_at
+                  AND (manual.id = atq.id OR manual.status = 'completed')
+            )
+      )
+      AND NOT EXISTS (
+          SELECT 1 FROM agent_task_queue active
+          WHERE active.agent_id = atq.agent_id
+            AND active.status IN ('dispatched', 'running', 'waiting_local_directory')
+            AND (
+              (atq.issue_id IS NOT NULL AND active.issue_id = atq.issue_id)
+              OR (atq.chat_session_id IS NOT NULL AND active.chat_session_id = atq.chat_session_id)
+              OR (atq.doc_id IS NOT NULL AND active.doc_id = atq.doc_id)
+              OR (
+                atq.issue_id IS NULL
+                AND atq.chat_session_id IS NULL
+                AND atq.autopilot_run_id IS NULL
+                AND atq.doc_id IS NULL
+                AND active.issue_id IS NULL
+                AND active.chat_session_id IS NULL
+                AND active.autopilot_run_id IS NULL
+                AND active.doc_id IS NULL
+              )
+            )
+      )
+      AND NOT EXISTS (
+          SELECT 1 FROM agent_task_queue ahead
+          WHERE ahead.chat_session_id = atq.chat_session_id
+            AND ahead.agent_id = atq.agent_id
+            AND ahead.runtime_id = atq.runtime_id
+            AND ahead.status = 'queued'
+            AND (-ahead.priority, ahead.created_at, ahead.id) < (-atq.priority, atq.created_at, atq.id)
+      )
+    ORDER BY (COALESCE(atq.fire_at, atq.created_at) AT TIME ZONE 'UTC') - atq.priority * interval '1 hour', atq.id
+    LIMIT 1
+) head ON TRUE
+WHERE r.id = ANY($1::uuid[])
+  AND r.visibility IN ('public', 'private')
+ORDER BY head.claim_rank ASC NULLS LAST, a.id
+`
+
+type ListClaimCandidateAgentsRow struct {
+	AgentID   pgtype.UUID `json:"agent_id"`
+	RuntimeID pgtype.UUID `json:"runtime_id"`
+}
+
+// Agents with queued work on any of the runtimes, in the order a poll should
+// try them: by the first run each could claim right now, in ClaimAgentTask's
+// order. A run its own fences hold back must not lend its age to the agent, or
+// that agent would take the slot for newer work and keep passing another
+// agent's older run. Agents whose queued runs are all held back come last:
+// they still show the runtime has work, so it is not cached as empty.
+// Keep the runtime check and the fences in sync with ClaimAgentTask.
+// The queue is only read through the two LIMIT 1 laterals, one agent and
+// runtime at a time (MUL-12282). Postgres cannot turn a lateral with LIMIT into
+// a join, so neither can become a semi-join that matches the runtime list
+// against every queued run on the server, which an EXISTS here did.
+func (q *Queries) ListClaimCandidateAgents(ctx context.Context, runtimeIds []pgtype.UUID) ([]ListClaimCandidateAgentsRow, error) {
+	rows, err := q.db.Query(ctx, listClaimCandidateAgents, runtimeIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListClaimCandidateAgentsRow{}
+	for rows.Next() {
+		var i ListClaimCandidateAgentsRow
+		if err := rows.Scan(&i.AgentID, &i.RuntimeID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listIssueTimelineTasks = `-- name: ListIssueTimelineTasks :many
 WITH RECURSIVE subtree(id) AS (
     SELECT root.id FROM issue root
@@ -7659,240 +7786,6 @@ ORDER BY priority DESC, created_at ASC
 
 func (q *Queries) ListPendingTasksByRuntime(ctx context.Context, runtimeID pgtype.UUID) ([]AgentTaskQueue, error) {
 	rows, err := q.db.Query(ctx, listPendingTasksByRuntime, runtimeID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []AgentTaskQueue{}
-	for rows.Next() {
-		var i AgentTaskQueue
-		if err := rows.Scan(
-			&i.ID,
-			&i.AgentID,
-			&i.IssueID,
-			&i.Status,
-			&i.Priority,
-			&i.DispatchedAt,
-			&i.StartedAt,
-			&i.CompletedAt,
-			&i.Result,
-			&i.Error,
-			&i.CreatedAt,
-			&i.Context,
-			&i.RuntimeID,
-			&i.SessionID,
-			&i.WorkDir,
-			&i.TriggerCommentID,
-			&i.ChatSessionID,
-			&i.AutopilotRunID,
-			&i.Attempt,
-			&i.MaxAttempts,
-			&i.ParentTaskID,
-			&i.FailureReason,
-			&i.TriggerSummary,
-			&i.ForceFreshSession,
-			&i.IsLeaderTask,
-			&i.WaitReason,
-			&i.InitiatorUserID,
-			&i.HandoffNote,
-			&i.PrepareLeaseExpiresAt,
-			&i.SquadID,
-			&i.RuntimeMcpOverlay,
-			&i.EscalationForTaskID,
-			&i.FireAt,
-			&i.OriginatorUserID,
-			&i.RuntimeConnectedApps,
-			&i.CoalescedCommentIds,
-			&i.DeliveredCommentIds,
-			&i.ChatInputTaskID,
-			&i.ChatFinalizeDeferredAt,
-			&i.OriginatorSource,
-			&i.DelegatedFromTaskID,
-			&i.RetryOfTaskID,
-			&i.RerunOfTaskID,
-			&i.RuleVersionID,
-			&i.TriggerEvidenceKind,
-			&i.TriggerEvidenceRefID,
-			&i.AccountableUserID,
-			&i.SessionRolloutMissing,
-			&i.RetiredSessionID,
-			&i.QuickActionsDisabled,
-			&i.RegenerateQuickActionsFor,
-			&i.BranchName,
-			&i.DurableWorkDir,
-			&i.ChannelContextRevision,
-			&i.CommentThreadID,
-			&i.CancelledByType,
-			&i.CancelledByID,
-			&i.CancelledByName,
-			&i.IssueSnapshot,
-			&i.WorkflowStep,
-			&i.UsageSquadID,
-			&i.DocID,
-			&i.DocThreadID,
-			&i.DocCommentID,
-			&i.TranscriptPurgedAt,
-			&i.TranscriptPurgedBy,
-			&i.FirstDispatchedAt,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listQueuedClaimCandidatesByRuntime = `-- name: ListQueuedClaimCandidatesByRuntime :many
-SELECT atq.id, atq.agent_id, atq.issue_id, atq.status, atq.priority, atq.dispatched_at, atq.started_at, atq.completed_at, atq.result, atq.error, atq.created_at, atq.context, atq.runtime_id, atq.session_id, atq.work_dir, atq.trigger_comment_id, atq.chat_session_id, atq.autopilot_run_id, atq.attempt, atq.max_attempts, atq.parent_task_id, atq.failure_reason, atq.trigger_summary, atq.force_fresh_session, atq.is_leader_task, atq.wait_reason, atq.initiator_user_id, atq.handoff_note, atq.prepare_lease_expires_at, atq.squad_id, atq.runtime_mcp_overlay, atq.escalation_for_task_id, atq.fire_at, atq.originator_user_id, atq.runtime_connected_apps, atq.coalesced_comment_ids, atq.delivered_comment_ids, atq.chat_input_task_id, atq.chat_finalize_deferred_at, atq.originator_source, atq.delegated_from_task_id, atq.retry_of_task_id, atq.rerun_of_task_id, atq.rule_version_id, atq.trigger_evidence_kind, atq.trigger_evidence_ref_id, atq.accountable_user_id, atq.session_rollout_missing, atq.retired_session_id, atq.quick_actions_disabled, atq.regenerate_quick_actions_for, atq.branch_name, atq.durable_work_dir, atq.channel_context_revision, atq.comment_thread_id, atq.cancelled_by_type, atq.cancelled_by_id, atq.cancelled_by_name, atq.issue_snapshot, atq.workflow_step, atq.usage_squad_id, atq.doc_id, atq.doc_thread_id, atq.doc_comment_id, atq.transcript_purged_at, atq.transcript_purged_by, atq.first_dispatched_at FROM agent_task_queue atq
-WHERE atq.runtime_id = $1
-  AND atq.status = 'queued'
-      AND (atq.context->>'wakeup_id' IS NULL OR EXISTS (SELECT 1 FROM issue_wakeup w WHERE w.id=(atq.context->>'wakeup_id')::uuid AND w.disabled_at IS NULL AND w.revision=(atq.context->>'wakeup_revision')::bigint))
-  AND EXISTS (
-      -- Keep this authorization fence in sync with ClaimAgentTask.
-      SELECT 1
-      FROM agent a
-      JOIN agent_runtime r ON r.id = atq.runtime_id
-      WHERE a.id = atq.agent_id
-        AND a.runtime_id = atq.runtime_id
-        AND (
-            r.visibility = 'public'
-            OR r.visibility = 'private'
-        )
-  )
-ORDER BY atq.priority DESC, atq.created_at ASC
-`
-
-// Returns rows the runtime is authorized to attempt to claim. Status is restricted to
-// 'queued' (in contrast to ListPendingTasksByRuntime which also includes
-// 'dispatched') because dispatched rows are by definition already owned
-// and cannot be re-claimed — including them in the candidate list pads
-// the result with rows that always lose the per-(issue, agent) race in
-// ClaimAgentTask, wasting CPU and a SELECT every poll cycle when the
-// runtime is busy on a long-running task. Backed by the partial index
-// idx_agent_task_queue_claim_candidates so the warm path is cheap.
-func (q *Queries) ListQueuedClaimCandidatesByRuntime(ctx context.Context, runtimeID pgtype.UUID) ([]AgentTaskQueue, error) {
-	rows, err := q.db.Query(ctx, listQueuedClaimCandidatesByRuntime, runtimeID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []AgentTaskQueue{}
-	for rows.Next() {
-		var i AgentTaskQueue
-		if err := rows.Scan(
-			&i.ID,
-			&i.AgentID,
-			&i.IssueID,
-			&i.Status,
-			&i.Priority,
-			&i.DispatchedAt,
-			&i.StartedAt,
-			&i.CompletedAt,
-			&i.Result,
-			&i.Error,
-			&i.CreatedAt,
-			&i.Context,
-			&i.RuntimeID,
-			&i.SessionID,
-			&i.WorkDir,
-			&i.TriggerCommentID,
-			&i.ChatSessionID,
-			&i.AutopilotRunID,
-			&i.Attempt,
-			&i.MaxAttempts,
-			&i.ParentTaskID,
-			&i.FailureReason,
-			&i.TriggerSummary,
-			&i.ForceFreshSession,
-			&i.IsLeaderTask,
-			&i.WaitReason,
-			&i.InitiatorUserID,
-			&i.HandoffNote,
-			&i.PrepareLeaseExpiresAt,
-			&i.SquadID,
-			&i.RuntimeMcpOverlay,
-			&i.EscalationForTaskID,
-			&i.FireAt,
-			&i.OriginatorUserID,
-			&i.RuntimeConnectedApps,
-			&i.CoalescedCommentIds,
-			&i.DeliveredCommentIds,
-			&i.ChatInputTaskID,
-			&i.ChatFinalizeDeferredAt,
-			&i.OriginatorSource,
-			&i.DelegatedFromTaskID,
-			&i.RetryOfTaskID,
-			&i.RerunOfTaskID,
-			&i.RuleVersionID,
-			&i.TriggerEvidenceKind,
-			&i.TriggerEvidenceRefID,
-			&i.AccountableUserID,
-			&i.SessionRolloutMissing,
-			&i.RetiredSessionID,
-			&i.QuickActionsDisabled,
-			&i.RegenerateQuickActionsFor,
-			&i.BranchName,
-			&i.DurableWorkDir,
-			&i.ChannelContextRevision,
-			&i.CommentThreadID,
-			&i.CancelledByType,
-			&i.CancelledByID,
-			&i.CancelledByName,
-			&i.IssueSnapshot,
-			&i.WorkflowStep,
-			&i.UsageSquadID,
-			&i.DocID,
-			&i.DocThreadID,
-			&i.DocCommentID,
-			&i.TranscriptPurgedAt,
-			&i.TranscriptPurgedBy,
-			&i.FirstDispatchedAt,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listQueuedClaimCandidatesByRuntimes = `-- name: ListQueuedClaimCandidatesByRuntimes :many
-SELECT atq.id, atq.agent_id, atq.issue_id, atq.status, atq.priority, atq.dispatched_at, atq.started_at, atq.completed_at, atq.result, atq.error, atq.created_at, atq.context, atq.runtime_id, atq.session_id, atq.work_dir, atq.trigger_comment_id, atq.chat_session_id, atq.autopilot_run_id, atq.attempt, atq.max_attempts, atq.parent_task_id, atq.failure_reason, atq.trigger_summary, atq.force_fresh_session, atq.is_leader_task, atq.wait_reason, atq.initiator_user_id, atq.handoff_note, atq.prepare_lease_expires_at, atq.squad_id, atq.runtime_mcp_overlay, atq.escalation_for_task_id, atq.fire_at, atq.originator_user_id, atq.runtime_connected_apps, atq.coalesced_comment_ids, atq.delivered_comment_ids, atq.chat_input_task_id, atq.chat_finalize_deferred_at, atq.originator_source, atq.delegated_from_task_id, atq.retry_of_task_id, atq.rerun_of_task_id, atq.rule_version_id, atq.trigger_evidence_kind, atq.trigger_evidence_ref_id, atq.accountable_user_id, atq.session_rollout_missing, atq.retired_session_id, atq.quick_actions_disabled, atq.regenerate_quick_actions_for, atq.branch_name, atq.durable_work_dir, atq.channel_context_revision, atq.comment_thread_id, atq.cancelled_by_type, atq.cancelled_by_id, atq.cancelled_by_name, atq.issue_snapshot, atq.workflow_step, atq.usage_squad_id, atq.doc_id, atq.doc_thread_id, atq.doc_comment_id, atq.transcript_purged_at, atq.transcript_purged_by, atq.first_dispatched_at FROM agent_task_queue atq
-WHERE atq.runtime_id = ANY($1::uuid[])
-  AND atq.status = 'queued'
-      AND (atq.context->>'wakeup_id' IS NULL OR EXISTS (SELECT 1 FROM issue_wakeup w WHERE w.id=(atq.context->>'wakeup_id')::uuid AND w.disabled_at IS NULL AND w.revision=(atq.context->>'wakeup_revision')::bigint))
-  AND EXISTS (
-      -- Keep this authorization fence in sync with ClaimAgentTask.
-      SELECT 1
-      FROM agent a
-      JOIN agent_runtime r ON r.id = atq.runtime_id
-      WHERE a.id = atq.agent_id
-        AND a.runtime_id = atq.runtime_id
-        AND (
-            r.visibility = 'public'
-            OR r.visibility = 'private'
-        )
-  )
-ORDER BY atq.priority DESC, atq.created_at ASC
-`
-
-// Batch variant of ListQueuedClaimCandidatesByRuntime (MUL-4257): returns
-// queued claim candidates across every runtime_id in the input set in ONE round
-// trip, so a daemon can list candidates for all of its runtimes with a single
-// query instead of one per runtime. Ordering matches the singular query
-// (priority, then FIFO) so the batch claim loop keeps the same fairness. The
-// runtime_id filter is served by the partial index
-// idx_agent_task_queue_claim_candidates; the cross-runtime ORDER BY still needs
-// a sort step (each runtime's slice is index-ordered, but merging several
-// runtimes' rows into one priority/FIFO order is not). The per-machine
-// candidate set is small, so this is cheap in practice.
-func (q *Queries) ListQueuedClaimCandidatesByRuntimes(ctx context.Context, runtimeIds []pgtype.UUID) ([]AgentTaskQueue, error) {
-	rows, err := q.db.Query(ctx, listQueuedClaimCandidatesByRuntimes, runtimeIds)
 	if err != nil {
 		return nil, err
 	}
@@ -10047,7 +9940,7 @@ func (q *Queries) NextDeferredTaskFireAtForRuntimes(ctx context.Context, runtime
 
 const promoteDeferredChannelIssueTask = `-- name: PromoteDeferredChannelIssueTask :one
 UPDATE agent_task_queue
-SET status = 'queued', fire_at = NULL
+SET status = 'queued', fire_at = now()
 WHERE id = $1 AND issue_id IS NOT NULL AND status = 'deferred'
 RETURNING id, agent_id, issue_id, status, priority, dispatched_at, started_at, completed_at, result, error, created_at, context, runtime_id, session_id, work_dir, trigger_comment_id, chat_session_id, autopilot_run_id, attempt, max_attempts, parent_task_id, failure_reason, trigger_summary, force_fresh_session, is_leader_task, wait_reason, initiator_user_id, handoff_note, prepare_lease_expires_at, squad_id, runtime_mcp_overlay, escalation_for_task_id, fire_at, originator_user_id, runtime_connected_apps, coalesced_comment_ids, delivered_comment_ids, chat_input_task_id, chat_finalize_deferred_at, originator_source, delegated_from_task_id, retry_of_task_id, rerun_of_task_id, rule_version_id, trigger_evidence_kind, trigger_evidence_ref_id, accountable_user_id, session_rollout_missing, retired_session_id, quick_actions_disabled, regenerate_quick_actions_for, branch_name, durable_work_dir, channel_context_revision, comment_thread_id, cancelled_by_type, cancelled_by_id, cancelled_by_name, issue_snapshot, workflow_step, usage_squad_id, doc_id, doc_thread_id, doc_comment_id, transcript_purged_at, transcript_purged_by, first_dispatched_at
 `
@@ -10159,7 +10052,7 @@ WITH due AS (
       )
 )
 UPDATE agent_task_queue
-SET status = 'queued'
+SET status = 'queued', fire_at = now()
 WHERE id IN (SELECT id FROM due WHERE issue_id IS NULL OR rn = 1)
 RETURNING id, agent_id, issue_id, status, priority, dispatched_at, started_at, completed_at, result, error, created_at, context, runtime_id, session_id, work_dir, trigger_comment_id, chat_session_id, autopilot_run_id, attempt, max_attempts, parent_task_id, failure_reason, trigger_summary, force_fresh_session, is_leader_task, wait_reason, initiator_user_id, handoff_note, prepare_lease_expires_at, squad_id, runtime_mcp_overlay, escalation_for_task_id, fire_at, originator_user_id, runtime_connected_apps, coalesced_comment_ids, delivered_comment_ids, chat_input_task_id, chat_finalize_deferred_at, originator_source, delegated_from_task_id, retry_of_task_id, rerun_of_task_id, rule_version_id, trigger_evidence_kind, trigger_evidence_ref_id, accountable_user_id, session_rollout_missing, retired_session_id, quick_actions_disabled, regenerate_quick_actions_for, branch_name, durable_work_dir, channel_context_revision, comment_thread_id, cancelled_by_type, cancelled_by_id, cancelled_by_name, issue_snapshot, workflow_step, usage_squad_id, doc_id, doc_thread_id, doc_comment_id, transcript_purged_at, transcript_purged_by, first_dispatched_at
 `
@@ -10297,7 +10190,7 @@ WITH due AS (
       )
 )
 UPDATE agent_task_queue
-SET status = 'queued'
+SET status = 'queued', fire_at = now()
 WHERE id IN (SELECT id FROM due WHERE issue_id IS NULL OR rn = 1)
 RETURNING id, agent_id, issue_id, status, priority, dispatched_at, started_at, completed_at, result, error, created_at, context, runtime_id, session_id, work_dir, trigger_comment_id, chat_session_id, autopilot_run_id, attempt, max_attempts, parent_task_id, failure_reason, trigger_summary, force_fresh_session, is_leader_task, wait_reason, initiator_user_id, handoff_note, prepare_lease_expires_at, squad_id, runtime_mcp_overlay, escalation_for_task_id, fire_at, originator_user_id, runtime_connected_apps, coalesced_comment_ids, delivered_comment_ids, chat_input_task_id, chat_finalize_deferred_at, originator_source, delegated_from_task_id, retry_of_task_id, rerun_of_task_id, rule_version_id, trigger_evidence_kind, trigger_evidence_ref_id, accountable_user_id, session_rollout_missing, retired_session_id, quick_actions_disabled, regenerate_quick_actions_for, branch_name, durable_work_dir, channel_context_revision, comment_thread_id, cancelled_by_type, cancelled_by_id, cancelled_by_name, issue_snapshot, workflow_step, usage_squad_id, doc_id, doc_thread_id, doc_comment_id, transcript_purged_at, transcript_purged_by, first_dispatched_at
 `
@@ -10442,7 +10335,7 @@ UPDATE agent_task_queue
 SET agent_id = $1,
     runtime_id = $2,
     status = 'queued',
-    fire_at = NULL,
+    fire_at = CASE WHEN agent_task_queue.status = 'deferred' THEN now() ELSE agent_task_queue.fire_at END,
     session_id = NULL,
     work_dir = NULL,
     accountable_user_id = $3,
@@ -11857,6 +11750,46 @@ WHERE id = $1
 // this in the same transaction that records that outcome.
 func (q *Queries) SettleDelegatedFailureRecoveryComment(ctx context.Context, commentID pgtype.UUID) (int64, error) {
 	result, err := q.db.Exec(ctx, settleDelegatedFailureRecoveryComment, commentID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const syncQueuedIssueTaskPriority = `-- name: SyncQueuedIssueTaskPriority :execrows
+UPDATE agent_task_queue AS atq
+SET priority = CASE i.priority
+    WHEN 'urgent' THEN 4
+    WHEN 'high' THEN 3
+    WHEN 'medium' THEN 2
+    WHEN 'low' THEN 1
+    ELSE 0
+END
+FROM issue AS i
+WHERE i.id = $1
+  AND atq.id IN (
+    SELECT waiting.id FROM agent_task_queue AS waiting
+    WHERE waiting.issue_id = $1
+      AND waiting.status IN ('queued', 'deferred')
+      AND waiting.chat_session_id IS NULL
+    FOR UPDATE SKIP LOCKED
+  )
+  AND atq.priority IS DISTINCT FROM (CASE i.priority
+    WHEN 'urgent' THEN 4
+    WHEN 'high' THEN 3
+    WHEN 'medium' THEN 2
+    WHEN 'low' THEN 1
+    ELSE 0
+  END)
+`
+
+// Issue runs take their priority from the issue when they are enqueued; a
+// later priority edit moves the runs still waiting with it. The value is read
+// from the issue row here, so concurrent edits settle on the latest one. Runs
+// a claim has locked are skipped: they are about to start. Chat runs keep
+// their own priority.
+func (q *Queries) SyncQueuedIssueTaskPriority(ctx context.Context, issueID pgtype.UUID) (int64, error) {
+	result, err := q.db.Exec(ctx, syncQueuedIssueTaskPriority, issueID)
 	if err != nil {
 		return 0, err
 	}

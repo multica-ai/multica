@@ -88,6 +88,11 @@ const ROW_ICON_TRIGGER_CLASS =
 const ROW_EMPTY_REVEAL_CLASS =
   "opacity-0 group-hover/row:opacity-100 group-focus-within/row:opacity-100 focus-visible:opacity-100 data-popup-open:opacity-100";
 
+// A zero-height copy of the list's sample reserves its actual font width
+// without changing the visible, selectable or accessible identifier.
+const ROW_IDENTIFIER_CLASS =
+  "shrink-0 whitespace-nowrap text-caption tabular-nums text-issue-row-identifier after:block after:h-0 after:invisible after:overflow-hidden after:content-(--issue-identifier-sample)";
+
 const stopDrag = (e: React.SyntheticEvent) => {
   e.stopPropagation();
 };
@@ -407,7 +412,7 @@ function ListRowContent({
             </div>
 
             {/* Left Track 2: identifier aligns directly beneath group header StatusIcon */}
-            <span className="hidden min-w-[7.5ch] shrink-0 whitespace-nowrap text-caption tabular-nums text-issue-row-identifier @[440px]/workbench-list:inline">
+            <span className={`hidden min-w-[7.5ch] @[440px]/workbench-list:inline ${ROW_IDENTIFIER_CLASS}`}>
               {issue.identifier}
             </span>
 
@@ -522,7 +527,7 @@ function ListRowContent({
         )}
 
         {/* Identifier (tabular-nums; clicks fall through to the stretched row link) */}
-        <span className="min-w-[8.5ch] shrink-0 whitespace-nowrap text-caption tabular-nums text-issue-row-identifier">
+        <span className={`min-w-[8.5ch] ${ROW_IDENTIFIER_CLASS}`}>
           {issue.identifier}
         </span>
 

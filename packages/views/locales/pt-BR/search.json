@@ -136,6 +136,12 @@
     "update_failed": "Falha ao atualizar",
     "assigned": "{{identifier}} atribuída a {{name}}"
   },
+  "search_status": {
+    "comments_incomplete": "Nem todos os comentários foram pesquisados, então podem faltar tarefas.",
+    "no_title_matches": "Nenhuma correspondência em títulos ou descrições. Nem todos os comentários foram pesquisados.",
+    "failed": "A pesquisa não foi concluída.",
+    "retry": "Tentar novamente"
+  },
   "empty": {
     "no_results": "Nenhum resultado encontrado.",
     "no_labels": "Nenhuma etiqueta",

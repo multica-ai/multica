@@ -169,14 +169,13 @@ services:
       # when the daemon reaches the API through a different URL than the one
       # used for public webhook URLs; otherwise MULTICA_PUBLIC_URL is used.
       MULTICA_DAEMON_SERVER_URL: ${MULTICA_DAEMON_SERVER_URL:-}
-      # Comma-separated CIDRs whose source IP is allowed to set
-      # X-Forwarded-For / X-Real-IP for the webhook per-IP rate limiter.
-      # Empty default = headers ignored, RemoteAddr used. Set e.g.
-      # "127.0.0.1/32" when running behind a same-host reverse proxy.
+      # Comma-separated CIDRs whose source IP is allowed to report the client
+      # address through X-Forwarded-For / X-Real-IP (rate limits, webhooks,
+      # request logs, audit records). Empty default = headers ignored,
+      # RemoteAddr used. Set e.g. "127.0.0.1/32" behind a same-host reverse
+      # proxy; leaving it empty there attributes every request to the proxy.
       MULTICA_TRUSTED_PROXIES: ${MULTICA_TRUSTED_PROXIES:-}
-      # Auth uses an in-memory per-IP limiter when REDIS_URL is unset.
-      # Behind a reverse proxy, set its trusted CIDRs here so clients
-      # do not share the proxy's rate limit.
+      # Deprecated alias of MULTICA_TRUSTED_PROXIES, still honored.
       RATE_LIMIT_TRUSTED_PROXIES: ${RATE_LIMIT_TRUSTED_PROXIES:-}
       # Hourly API request limits, leaky bucket (needs REDIS_URL). Empty or 0
       # = unlimited; see .env.example for what each one counts.
@@ -272,11 +271,9 @@ services:
       # Feature flags, documented in .env.example. Each is passed only when
       # set: an empty FF_ value would pin the flag off instead of leaving the
       # default. Live issue descriptions are off until
-      # FF_ISSUE_DESCRIPTION_LIVE=true and two-step verification until
-      # FF_TWO_FACTOR_AUTH=true; the others are kill switches for features
-      # that are on by default.
+      # FF_ISSUE_DESCRIPTION_LIVE=true; the others are kill switches for
+      # features that are on by default.
       FF_ISSUE_DESCRIPTION_LIVE:
-      FF_TWO_FACTOR_AUTH:
       FF_LOCAL_SEARCH_INDEX:
       FF_DASHBOARD_HISTORY_365D:
       # Encrypts authenticator secrets for two-step verification at rest.

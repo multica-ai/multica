@@ -67,12 +67,14 @@ vi.mock("./project-workbench", () => ({
   ProjectWorkbench: ({
     project,
     isMobile,
+    openConversation,
     initialRightTab,
     initialCompactRightOpen,
     menu,
   }: {
     project: Project;
     isMobile?: boolean;
+    openConversation?: boolean;
     initialRightTab?: string;
     initialCompactRightOpen?: boolean;
     menu?: React.ReactNode;
@@ -81,6 +83,7 @@ vi.mock("./project-workbench", () => ({
       data-testid="project-workbench"
       data-project-id={project.id}
       data-is-mobile={isMobile ? "true" : "false"}
+      data-open-conversation={!!openConversation}
       data-initial-right-tab={initialRightTab ?? ""}
       data-initial-compact-right-open={initialCompactRightOpen ? "true" : "false"}
     >
@@ -953,6 +956,47 @@ describe("ProjectDetail mobile layout", () => {
 });
 
 describe("ProjectDetail shared project with private Lead chat", () => {
+  it("opens incoming view links without treating a restored view as a task entry", async () => {
+    qc.setQueryData(["workspaces"], [{ id: "workspace-1", feature_flags: { multica_v1: true } }]);
+    const bare = renderProjectDetail();
+    const workbench = await screen.findByTestId("project-workbench");
+    bare.rerender(projectDetailTree("?view=saved"));
+    expect(workbench).toHaveAttribute("data-initial-right-tab", "");
+    bare.rerender(projectDetailTree("?view=saved&tab=issues"));
+    expect(screen.getByTestId("project-workbench")).toHaveAttribute("data-initial-right-tab", "issues");
+    bare.unmount();
+
+    const linked = renderProjectDetail("?view=saved");
+    expect(await screen.findByTestId("project-workbench")).toHaveAttribute("data-initial-right-tab", "issues");
+    linked.rerender(projectDetailTree("?view=saved&tab=chat"));
+    expect(screen.getByTestId("project-workbench")).toHaveAttribute("data-open-conversation", "true");
+  });
+
+  it.each(["tab=chat", "tab=overview", "tab=issues&layout=list"])(
+    "keeps the same workbench when consuming %s",
+    async (query) => {
+      qc.setQueryData(["workspaces"], [{ id: "workspace-1", feature_flags: { multica_v1: true } }]);
+      const view = renderProjectDetail(query);
+      const original = await screen.findByTestId("project-workbench");
+      view.rerender(projectDetailTree());
+      expect(screen.getByTestId("project-workbench")).toBe(original);
+    },
+  );
+
+  it("routes a verified notification to the conversation instead of remembered tasks", async () => {
+    qc.setQueryData(["workspaces"], [
+      { id: "workspace-1", feature_flags: { multica_v1: true } },
+    ]);
+    qc.setQueryData(projectKeys.detail("workspace-1", PROJECT.id), {
+      ...PROJECT, lead_agent_id: "agent-lead", chat_session_id: "mine", chat_session_owner_id: "user-1",
+    });
+    qc.setQueryData(["project-chat-target", "workspace-1", "user-1", PROJECT.id, "mine", "reply"], [
+      { session_id: "mine", project_id: PROJECT.id },
+    ]);
+    renderProjectDetail("?chat=mine&alert=reply");
+    expect(await screen.findByTestId("project-workbench")).toHaveAttribute("data-open-conversation", "true");
+  });
+
   it("stays on the shared view when an older server names another member's chat", () => {
     qc.setQueryData(["agents"], [{ id: "agent-lead", name: "Lead" }]);
     qc.setQueryData(["workspaces"], [
@@ -1022,13 +1066,13 @@ describe("ProjectDetail shared project with private Lead chat", () => {
     expect(overviewWb).toHaveAttribute("data-initial-right-tab", "overview");
     expect(overviewWb).toHaveAttribute("data-initial-compact-right-open", "true");
 
-    // Clicking Back to Chat clears ?tab so normal entry defaults to Chat.
+    // Back to Chat overrides remembered tasks without changing the preference.
     view.rerender(projectDetailTree("?tab=activity"));
     const backToChat = screen.getByTestId("project-activity-back-to-chat");
     await userEvent.click(backToChat);
-    expect(mocks.replace).toHaveBeenCalledWith("/test-workspace/projects/project-1");
+    expect(mocks.replace).toHaveBeenCalledWith("/test-workspace/projects/project-1?tab=chat");
 
-    view.rerender(projectDetailTree(""));
+    view.rerender(projectDetailTree("?tab=chat"));
     const chatWb = await screen.findByTestId("project-workbench");
     expect(chatWb).toHaveAttribute("data-initial-compact-right-open", "false");
   });

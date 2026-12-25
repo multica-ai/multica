@@ -1,5 +1,5 @@
 -- Custom key-value metadata on agents and squads, used to filter and group
--- them. Same contract as autopilot.metadata (1050).
+-- them. Same contract as autopilot.metadata (1055).
 ALTER TABLE agent
     ADD COLUMN IF NOT EXISTS metadata JSONB NOT NULL DEFAULT '{}'::jsonb
         CONSTRAINT agent_metadata_is_object CHECK (jsonb_typeof(metadata) = 'object')

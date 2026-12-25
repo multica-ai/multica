@@ -143,8 +143,13 @@ func TestGitRootLockMaxWaitBoundsAMovingQueue(t *testing.T) {
 	lockPath, _ := holdGitRootLock(t, repo)
 
 	stop := make(chan struct{})
-	defer close(stop)
+	done := make(chan struct{})
+	defer func() {
+		close(stop)
+		<-done // Finish the last holder write before TempDir removes the repo.
+	}()
 	go func() {
+		defer close(done)
 		for i := 0; ; i++ {
 			data, _ := json.Marshal(gitRootHolder{TaskID: "sibling", Op: "prepare", PID: i + 1, Since: time.Now()})
 			_ = os.WriteFile(gitRootHolderPath(lockPath), data, 0o644)

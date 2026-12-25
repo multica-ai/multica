@@ -1,17 +1,18 @@
 "use client";
 
 import { lazy, Suspense, useMemo, useState, useCallback, useRef, useEffect } from "react";
+import { createScopedIssueViewStore } from "@multica/core/issues/stores/view-store";
 import { useRegisterCommandBarContext } from "../../search/register-context";
 import { useDefaultLayout } from "react-resizable-panels";
 import { Activity, Archive, ArchiveRestore, FileQuestion, Link2, MessageSquare, Pencil, Trash2, Type } from "@multica/ui/icons";
 import { BellToggleIcon, PinToggleIcon } from "@multica/ui/components/common/toggle-icons";
 import { SidebarToggleIcon } from "@multica/ui/components/ui/sidebar";
-import { useQuery } from "@tanstack/react-query";
+import { onlineManager, useQuery } from "@tanstack/react-query";
 import { cn } from "@multica/ui/lib/utils";
 import { copyText, copyTextAndHtml } from "@multica/ui/lib/clipboard";
 import { toast } from "sonner";
 import { isFeatureLockedError } from "@multica/core/billing";
-import type { ProjectStatus } from "@multica/core/types";
+import type { ProjectStatus, UpdateProjectRequest } from "@multica/core/types";
 import { api } from "@multica/core/api";
 import { useAuthStore } from "@multica/core/auth";
 import { canDeleteProject } from "@multica/core/projects/deletion-permissions";
@@ -323,14 +324,30 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
   // Overview / Issues. An explicit ?tab= wins and is remembered; otherwise the
   // project opens on the tab this person last left it on.
   const tabParam = router.searchParams.get("tab");
+  const requestedLayout = router.searchParams.get("layout") ?? router.searchParams.get("mode");
+  const linkedLayout = (["board", "list", "table", "swimlane", "gantt"] as const)
+    .find((mode) => mode === requestedLayout);
+  // Layout links get an isolated store so following one cannot change the next ordinary visit.
+  const linkedStore = useMemo(
+    () => workbenchEnabled && linkedLayout ? createScopedIssueViewStore({ viewMode: linkedLayout }) : undefined,
+    // A second project with the same layout must not inherit this temporary store.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [workbenchEnabled, linkedLayout, projectId],
+  );
+  // Both platforms can write an in-memory view into a bare project URL
+  // after mount. Only an incoming view link should override the saved surface.
+  const viewParam = router.searchParams.get("view");
+  const [arrival, setArrival] = useState(() => ({ projectId, view: viewParam }));
+  if (arrival.projectId !== projectId) setArrival({ projectId, view: viewParam });
+  const linkedIssues = !!linkedLayout || (!!viewParam && viewParam === arrival.view);
   const rememberedTab = useProjectTabStore((s) => s.lastTab[projectId]);
   const rememberTab = useProjectTabStore((s) => s.remember);
   const tab: ProjectTab = isProjectTab(tabParam)
     ? tabParam
-    : defaultProjectTab(rememberedTab, project?.issue_count ?? 0);
+    : workbenchEnabled ? "issues" : defaultProjectTab(rememberedTab, project?.issue_count ?? 0);
   useEffect(() => {
-    if (isProjectTab(tabParam)) rememberTab(projectId, tabParam);
-  }, [projectId, tabParam, rememberTab]);
+    if (!workbenchEnabled && isProjectTab(tabParam)) rememberTab(projectId, tabParam);
+  }, [projectId, tabParam, rememberTab, workbenchEnabled]);
   const handleTabChange = useCallback(
     (next: ProjectTab) => {
       rememberTab(projectId, next);
@@ -345,7 +362,7 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
   );
   const handleReturnToWorkbench = useCallback(() => {
     const params = new URLSearchParams(router.searchParams);
-    params.delete("tab");
+    params.set("tab", "chat");
     const qs = params.toString();
     router.replace(qs ? `${router.pathname}?${qs}` : router.pathname);
   }, [router]);
@@ -397,6 +414,24 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
   }, [toggleDesktopSidebar, breakpointReady, isMobile]);
 
   useRightSidebarShortcut(rightSidebarShortcutTargetRef, handleToggleSidebar);
+
+  // Both titles share a queue: a failed optimistic rollback must settle
+  // before the next name or icon update snapshots the project.
+  const identityWrites = useRef(Promise.resolve());
+  const saveIdentity = (change: UpdateProjectRequest) => {
+    const save = async () => {
+      try {
+        if (!onlineManager.isOnline()) throw new Error(t(($) => $.detail.identity_offline));
+        await updateProject.mutateAsync({ id: projectId, ...change });
+      } catch (error) {
+        toast.error(t(($) => $.detail.identity_failed), {
+          description: error instanceof Error ? error.message : undefined,
+          action: { label: t(($) => $.workbench.overview_retry), onClick: () => saveIdentity(change) },
+        });
+      }
+    };
+    identityWrites.current = identityWrites.current.then(save);
+  };
 
   // Lead popover
 
@@ -507,7 +542,7 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
 
   const projectMenu = (
     <>
-      {!guest && (
+      {!guest && !showWorkbench && (
         <DropdownMenuItem
           onClick={() =>
             useModalStore
@@ -515,12 +550,11 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
               .open("project-rename", {
                 projectId: project.id,
                 title: project.title,
-                ...(showWorkbench && { icon: project.icon }),
               })
           }
         >
           <Pencil className="h-3.5 w-3.5" />
-          {showWorkbench ? t(($) => $.detail.edit_identity) : t(($) => $.detail.rename_action)}
+          {t(($) => $.detail.rename_action)}
         </DropdownMenuItem>
       )}
       <DropdownMenuItem onClick={() => {
@@ -694,6 +728,7 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
         </>
       ) : (
         <IssueSurface
+          overrideStore={linkedStore}
           scope={issueScope}
           modes={["board", "list", "table", "swimlane", "gantt"]}
           allowCreate={!archived}
@@ -737,13 +772,17 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
   const projectPage = showWorkbench ? (
     <Suspense fallback={<ProjectDetailSkeleton sidebar={false} />}>
       <ProjectWorkbench
-        key={target ? `${project.id}:${target}:${alert}` : project.id}
-        openConversation={!!target}
+        key={project.id}
+        linkedStore={linkedStore}
+        openConversation={!!target || tabParam === "chat"}
         isMobile={isMobile}
-        initialRightTab={tabParam === "overview" || tabParam === "issues" ? tabParam : undefined}
-        initialCompactRightOpen={tabParam === "overview" || tabParam === "issues"}
+        initialRightTab={tabParam === "overview" ? "overview" : linkedIssues || tabParam === "issues" ? "issues" : undefined}
+        initialCompactRightOpen={!target && tabParam === "overview"}
         project={project}
-        onUpdate={handleUpdateField}
+        onUpdate={(change) => {
+          if (change.title !== undefined || change.icon !== undefined) saveIdentity(change);
+          else handleUpdateField(change);
+        }}
         onStatusChange={handleStatusChange}
         onOpenWorkflow={openWorkflowSheet}
         menu={projectMenu}

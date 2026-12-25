@@ -5,6 +5,7 @@ import type { IssueViewPreferenceDoc } from "../issue-views/preferences";
 import type { Agent, ChatSession, Project, Squad } from "../types";
 import type { AgentPresenceDetail } from "../agents";
 import type { WorkspacePaths } from "../paths";
+import { reorderVisibleIds } from "./reorder-visible-ids";
 
 export type V1AgentEntryKey = `agent:${string}` | `squad:${string}`;
 export type V1SidebarSectionKey = "pinned" | "agents" | "projects" | "issues";
@@ -392,21 +393,7 @@ export function computeReorderProjects(
   prev: V1WorkspaceSidebarPrefs,
   orderedIds: readonly string[],
 ): V1WorkspaceSidebarPrefs {
-  const seen = new Set<string>();
-  const next: string[] = [];
-  for (const id of orderedIds) {
-    if (!seen.has(id)) {
-      seen.add(id);
-      next.push(id);
-    }
-  }
-  for (const id of prev.projectOrder) {
-    if (!seen.has(id)) {
-      seen.add(id);
-      next.push(id);
-    }
-  }
-  return { ...prev, projectOrder: next };
+  return { ...prev, projectOrder: reorderVisibleIds(prev.projectOrder, orderedIds) };
 }
 
 export function computeSectionCollapsed(

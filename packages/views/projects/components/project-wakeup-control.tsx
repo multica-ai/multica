@@ -1,6 +1,6 @@
 "use client";
 
-import { useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { AlarmClock, ArrowRight, ChevronDown } from "@multica/ui/icons";
 import { AnimatedHeight } from "@multica/ui/components/ui/animated-height";
 import { Button } from "@multica/ui/components/ui/button";
@@ -29,7 +29,7 @@ interface WakeupProps {
 }
 
 /** The project's check-in and the follow-ups still owed in this conversation. */
-export function ProjectWakeupControl({ anchor, project, wakeups }: WakeupProps & { anchor: RefObject<HTMLElement | null> }) {
+export function ProjectWakeupControl({ project, wakeups }: WakeupProps) {
   const { t } = useT("projects");
   const locale = useLocale();
   // Closing the popover to check something in the chat must not lose the text.
@@ -40,42 +40,39 @@ export function ProjectWakeupControl({ anchor, project, wakeups }: WakeupProps &
   const cadence = useCheckinLabel(project);
   const checkin = t(($) => $.wakeup.short_checkin);
   const label = [cadence, followups].filter(Boolean).join(" · ") || checkin;
-  const compact = followups && project.checkin_enabled ? `${checkin} · ${followups}` : label;
   const zh = locale.startsWith("zh");
 
   return (
     <Popover>
-      <PopoverTrigger
-        aria-label={label}
-        title={label}
-        data-testid="project-wakeup-trigger"
-        render={
-          <Button
-            variant="ghost"
-            size="sm"
-            className="gap-1 rounded-md px-1 text-caption font-normal text-muted-foreground data-[popup-open]:bg-surface-selected data-[popup-open]:text-foreground @min-[568px]:gap-1.5 @min-[568px]:px-2"
-          />
-        }
-      >
-        <AlarmClock aria-hidden className={cn("size-3.5", (count > 0 || project.checkin_enabled) && "text-brand")} />
-        <span className={cn("hidden max-w-[min(54cqw,320px)] truncate tabular-nums", zh ? "@min-[525px]:block" : "@min-[620px]:block")}>
-          {label}
-        </span>
-        <span className={cn(
-          "hidden max-w-[46cqw] truncate tabular-nums",
-          zh ? "@min-[440px]:block @min-[525px]:hidden" : "@min-[460px]:block @min-[620px]:hidden",
-        )}>
-          {compact}
-        </span>
-        <ChevronDown aria-hidden className={cn("hidden size-3 text-faint-foreground", zh ? "@min-[440px]:inline" : "@min-[460px]:inline")} />
-      </PopoverTrigger>
+      <div className="@container/checkin min-w-6 flex-1">
+        <PopoverTrigger
+          aria-label={label}
+          title={label}
+          data-testid="project-wakeup-trigger"
+          render={
+            <Button
+              variant="ghost"
+              size="sm"
+              className="max-w-full gap-1 rounded-md px-1 text-caption font-normal text-muted-foreground data-[popup-open]:bg-surface-selected data-[popup-open]:text-foreground"
+            />
+          }
+        >
+          <AlarmClock aria-hidden className={cn("size-3.5", (count > 0 || project.checkin_enabled) && "text-brand")} />
+          <span className={cn(
+            "hidden items-center gap-1",
+            zh ? "@min-[68px]/checkin:flex" : locale === "pt-BR" ? "@min-[120px]/checkin:flex" : "@min-[99px]/checkin:flex",
+          )}>
+            {checkin}
+            <ChevronDown aria-hidden className="size-3 text-faint-foreground" />
+          </span>
+        </PopoverTrigger>
+      </div>
       <PopoverContent
-        anchor={anchor}
         align="start"
-        alignOffset={16}
+        collisionPadding={16}
         sideOffset={6}
         data-testid="project-wakeup-panel"
-        className="max-h-[min(36rem,var(--available-height))] w-[min(370px,calc(var(--anchor-width,402px)-32px))] gap-0 overflow-x-hidden overflow-y-auto p-0"
+        className="max-h-[min(36rem,var(--available-height))] w-[min(370px,calc(100vw-32px))] gap-0 overflow-x-hidden overflow-y-auto p-0"
       >
         <WakeupPanel project={project} wakeups={open} draft={draft} onDraftChange={setDraft} />
       </PopoverContent>

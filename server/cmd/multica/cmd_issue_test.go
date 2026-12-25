@@ -7026,6 +7026,58 @@ func TestRunIssueSearchSendsProjectID(t *testing.T) {
 	}
 }
 
+func TestRunIssueSearchReportsIncompleteComments(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		output     string
+		incomplete bool
+		wantNote   bool
+		wantField  bool
+	}{
+		{"table", "table", true, true, false},
+		{"json", "json", true, false, true},
+		{"table with every comment searched", "table", false, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if got := r.URL.Query().Get("allow_partial"); got != "true" {
+					t.Errorf("allow_partial = %q, want true", got)
+				}
+				resp := map[string]any{"issues": []any{
+					map[string]any{"identifier": "MUL-7", "title": "Auth bug", "status": "todo", "match_source": "title"},
+				}}
+				if tc.incomplete {
+					resp["comments_incomplete"] = true
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(w).Encode(resp)
+			}))
+			defer srv.Close()
+			t.Setenv("MULTICA_SERVER_URL", srv.URL)
+			t.Setenv("MULTICA_WORKSPACE_ID", "ws-1")
+			t.Setenv("MULTICA_TOKEN", "mat_test-token")
+
+			cmd := newIssueSearchTestCmd()
+			_ = cmd.Flags().Set("output", tc.output)
+			stderr := captureStderr(t)
+			stdout, err := captureStdout(t, func() error { return runIssueSearch(cmd, []string{"auth"}) })
+			notes := stderr.read()
+			if err != nil {
+				t.Fatalf("runIssueSearch: %v", err)
+			}
+			if !strings.Contains(stdout, "MUL-7") {
+				t.Errorf("stdout lost the match:\n%s", stdout)
+			}
+			if got := strings.Contains(notes, "comments were not fully searched"); got != tc.wantNote {
+				t.Errorf("stderr note = %t, want %t: %q", got, tc.wantNote, notes)
+			}
+			if got := strings.Contains(stdout, `"comments_incomplete": true`); got != tc.wantField {
+				t.Errorf("comments_incomplete in stdout = %t, want %t:\n%s", got, tc.wantField, stdout)
+			}
+		})
+	}
+}
+
 func TestRunIssueSearchResolvesProjectPrefix(t *testing.T) {
 	const fullProjectID = "11111111-2222-3333-4444-555555555555"
 	var gotSearchProjectID string

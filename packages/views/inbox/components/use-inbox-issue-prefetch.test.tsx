@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "@multica/core/api";
 import { issueKeys } from "@multica/core/issues/queries";
 import type { InboxItem } from "@multica/core/types";
-import { useInboxIssuePrefetch } from "./use-inbox-issue-prefetch";
+import { ROW_HOVER_INTENT_MS, useInboxIssuePrefetch, useRowHoverIntent } from "./use-inbox-issue-prefetch";
 
 const prefetchRoute = vi.fn();
 const viewer = vi.hoisted(() => ({ guest: false }));
@@ -118,5 +118,50 @@ describe("useInboxIssuePrefetch", () => {
       "MUL-b",
       "MUL-c",
     ]);
+  });
+});
+
+describe("useRowHoverIntent", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  function setupIntent() {
+    const scroller = document.createElement("div");
+    const onIntent = vi.fn();
+    const hook = renderHook(() => useRowHoverIntent<string>(onIntent, { current: scroller }));
+    return { scroller, onIntent, hook };
+  }
+
+  it("runs for a row the pointer rests on, not for one it only crosses", () => {
+    const { onIntent, hook } = setupIntent();
+    hook.result.current.enter("a");
+    vi.advanceTimersByTime(ROW_HOVER_INTENT_MS - 1);
+    hook.result.current.leave();
+    hook.result.current.enter("b");
+    vi.advanceTimersByTime(ROW_HOVER_INTENT_MS);
+    expect(onIntent.mock.calls).toEqual([["b"]]);
+  });
+
+  it("waits for a slow scroll to stop, then runs only for the row left under the pointer", () => {
+    const { scroller, onIntent, hook } = setupIntent();
+    // Each row stays under the still pointer for longer than the wait.
+    for (const row of ["a", "b", "c"]) {
+      hook.result.current.enter(row);
+      for (let elapsed = 0; elapsed < ROW_HOVER_INTENT_MS * 3; elapsed += 16) {
+        scroller.dispatchEvent(new Event("scroll"));
+        vi.advanceTimersByTime(16);
+      }
+      expect(onIntent).not.toHaveBeenCalled();
+    }
+    vi.advanceTimersByTime(ROW_HOVER_INTENT_MS);
+    expect(onIntent.mock.calls).toEqual([["c"]]);
+  });
+
+  it("drops a pending row when the list unmounts", () => {
+    const { onIntent, hook } = setupIntent();
+    hook.result.current.enter("a");
+    hook.unmount();
+    vi.advanceTimersByTime(ROW_HOVER_INTENT_MS);
+    expect(onIntent).not.toHaveBeenCalled();
   });
 });

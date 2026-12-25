@@ -1401,7 +1401,7 @@ func TestEnqueueChatTaskDefersForChannelMediaAndPromotesWhenReady(t *testing.T) 
 	if err := pool.QueryRow(ctx, `SELECT status, fire_at FROM agent_task_queue WHERE id = $1`, task.ID).Scan(&status, &fireAt); err != nil {
 		t.Fatalf("load promoted task: %v", err)
 	}
-	if status != "queued" || fireAt.Valid {
-		t.Fatalf("promoted task = status %q fire_at %v, want queued with no deadline", status, fireAt)
+	if status != "queued" || !fireAt.Valid || time.Until(fireAt.Time) > 30*time.Second {
+		t.Fatalf("promoted task = status %q fire_at %v, want queued with its release time, not the deadline", status, fireAt)
 	}
 }
