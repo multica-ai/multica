@@ -290,6 +290,10 @@ func (r *RequestRuns) Progress(ctx context.Context, report db.IssuePendingReport
 			if err != nil || !stranded {
 				return RequestRunning, err
 			}
+			another, err := r.anyRunRecovering(ctx, report)
+			if err != nil || another {
+				return RequestRunning, err
+			}
 			// Nobody did. The failure was not announced because someone would, so
 			// dropping the report would leave people with nothing. A recovery that
 			// starts after all, say once the issue is reopened, reports what it adds.
@@ -297,4 +301,24 @@ func (r *RequestRuns) Progress(ctx context.Context, report db.IssuePendingReport
 		}
 	}
 	return RequestAborted, nil
+}
+
+// anyRunRecovering reports whether a run is taking over any failed run of the
+// report's request. That can be one that failed before the runs loaded here, and
+// the run that takes it over can belong to another request.
+func (r *RequestRuns) anyRunRecovering(ctx context.Context, report db.IssuePendingReport) (bool, error) {
+	failed, err := r.queries.ListFailedRunsBeingRecovered(ctx, report.IssueID)
+	if err != nil {
+		return false, err
+	}
+	for _, run := range failed {
+		request, err := r.queries.GetTaskRequest(ctx, run)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return false, err
+		}
+		if err == nil && request == report.RequestTaskID {
+			return true, nil
+		}
+	}
+	return false, nil
 }

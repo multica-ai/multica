@@ -351,6 +351,26 @@ SELECT EXISTS (
       )
 )::boolean AS stranded;
 
+-- name: ListFailedRunsBeingRecovered :many
+-- The failed runs of the issue whose unsettled recovery signal an unfinished run
+-- carries. The signal is on the coordinator's issue, which can be another one.
+SELECT failed.id
+FROM agent_task_queue failed
+WHERE failed.issue_id = @issue_id::uuid
+  AND failed.status = 'failed'
+  AND EXISTS (
+      SELECT 1
+      FROM comment c
+      JOIN agent_task_queue t ON t.issue_id = c.issue_id
+      WHERE c.source_task_id = failed.id
+        AND c.author_type = 'system'
+        AND c.type = 'progress_update'
+        AND c.recovery_settled_at IS NULL
+        AND c.deleted_at IS NULL
+        AND t.status IN ('queued', 'deferred', 'dispatched', 'running', 'waiting_local_directory')
+        AND (t.trigger_comment_id = c.id OR c.id = ANY(t.coalesced_comment_ids))
+  );
+
 -- name: LatestLiveAgentCommentForTask :one
 -- Finds the newest live, non-system comment posted by @task_id on @issue_id.
 SELECT *

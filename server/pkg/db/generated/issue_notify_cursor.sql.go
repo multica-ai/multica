@@ -382,6 +382,47 @@ func (q *Queries) ListCommentRecipients(ctx context.Context, arg ListCommentReci
 	return items, nil
 }
 
+const listFailedRunsBeingRecovered = `-- name: ListFailedRunsBeingRecovered :many
+SELECT failed.id
+FROM agent_task_queue failed
+WHERE failed.issue_id = $1::uuid
+  AND failed.status = 'failed'
+  AND EXISTS (
+      SELECT 1
+      FROM comment c
+      JOIN agent_task_queue t ON t.issue_id = c.issue_id
+      WHERE c.source_task_id = failed.id
+        AND c.author_type = 'system'
+        AND c.type = 'progress_update'
+        AND c.recovery_settled_at IS NULL
+        AND c.deleted_at IS NULL
+        AND t.status IN ('queued', 'deferred', 'dispatched', 'running', 'waiting_local_directory')
+        AND (t.trigger_comment_id = c.id OR c.id = ANY(t.coalesced_comment_ids))
+  )
+`
+
+// The failed runs of the issue whose unsettled recovery signal an unfinished run
+// carries. The signal is on the coordinator's issue, which can be another one.
+func (q *Queries) ListFailedRunsBeingRecovered(ctx context.Context, issueID pgtype.UUID) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, listFailedRunsBeingRecovered, issueID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []pgtype.UUID{}
+	for rows.Next() {
+		var id pgtype.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listIssuesWithPendingReports = `-- name: ListIssuesWithPendingReports :many
 SELECT issue_id, workspace_id, min(created_at)::timestamptz AS waiting_since
 FROM issue_pending_report
