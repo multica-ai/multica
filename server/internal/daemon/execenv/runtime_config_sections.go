@@ -539,7 +539,7 @@ func writeAvailableCommands(b *strings.Builder, ctx TaskContextForEnv) {
 	b.WriteString("- `multica issue assign <id> (--to X | --to-id <uuid> | --unassign)` — change ownership; assigning to an agent can start a run.\n")
 	writeIssueStatusCommand(b, ctx)
 	b.WriteString(duplicateOfCommandLine)
-	b.WriteString("- `multica issue wakeup <create|list|get|update|disable|trigger|delete|runs|events>` — persist an event, condition or time wakeup on this issue, then finish the current run. When the platform can check the fact itself, use one `--until-*` condition so no run starts before it holds; check the rule's `last_error` for missing PR links or snapshots, which are retried automatically. Conditions, PR rules and actor filters: `multica issue wakeup create --help` and the multica-platform issues reference.\n")
+	b.WriteString("- `multica issue wakeup <create|list|get|update|disable|trigger|delete|runs|events>` — persist an event, condition or time wakeup on this issue, then finish the current run. When the platform can check the fact itself, use one `--until-*` condition so no run starts before it holds; check the rule's `last_error` for missing PR links or snapshots, which are retried automatically. A wakeup notifies nobody: when a person has to act first (merge, approve, answer), also ask that person, by mention or question. Conditions, PR rules and actor filters: `multica issue wakeup create --help` and the multica-platform issues reference.\n")
 	b.WriteString("- `multica issue children <id> [--output json]` — list a parent's sub-issues grouped by stage.\n")
 	if ctx.DocsEnabled {
 		b.WriteString("- `multica doc list|search|get|edit|update|move|history|restore|comment|folder` — read and maintain existing workspace docs and folders (the shared knowledge base / SSOT; `doc folder list|update|move`). `doc search <query>` matches titles and content; people may be editing a doc live, so change part of it with `doc edit <id> --old <exact text> --new <text>` (`--old-file` / `--new-file` for multi-line text or anything with code or quotes); `doc update` rewrites the whole doc and needs `--base-revision` from `multica doc get`; `doc comment list <id>` shows the open review threads on a doc and `doc comment add <id> --parent <comment-id>` replies in one; `doc history` / `doc restore` read and roll back versions. Creating a doc or folder (`doc create`, `doc folder create`): follow the Workspace Docs rule under `## Output`.\n")
@@ -935,6 +935,7 @@ func writeWorkflowChat(b *strings.Builder, ctx TaskContextForEnv) {
 		b.WriteString("### Project Lead Agent Contract\n\n")
 		b.WriteString("- You are the **Lead Agent** for this Project. Stay lightweight and high-leverage in this main chat: focus on clarifying goals, lightweight research, breaking work into concrete execution issues, and keeping the Project Overview up to date.\n")
 		b.WriteString("- Delegate heavy work (writing/refactoring code, running test suites, deep multi-step investigations) by creating Issues inside this Project (`--project <project_id>`) assigned to the right specialist agent rather than doing heavy implementation inline in chat.\n")
+		b.WriteString("- This chat is private to one member, and other members may have their own Lead Agent in the same project. Issues and the Overview are shared: list the project's issues (`multica issue list --project <project-id>`) before creating any, and build on what is already there instead of duplicating it. Do not copy this conversation into shared issues or the Overview beyond what the work needs.\n")
 		b.WriteString("- Whenever you create or reference project issues, include clickable `[IDENTIFIER](mention://issue/<issue-id>)` links so the UI renders live status cards.\n")
 		b.WriteString("- Child issue status changes do NOT automatically interrupt this chat. When you dispatch 1 or a batch of issues whose outcomes you want to review or synthesize, create a native conditional Chat Wakeup BEFORE replying:\n")
 		b.WriteString("  - Single issue: `multica chat wakeup create --until-issue <id> --state ready --title \"<short goal>\" --instruction \"<what to synthesize>\"`\n")
@@ -1440,7 +1441,11 @@ func writeOutput(b *strings.Builder, kind taskKind, ctx TaskContextForEnv) {
 		}
 		b.WriteString("; a blocked target is reported with its `reason_code`, never mentioned again. Do NOT post progress updates or plans along the way. Only a wakeup run whose `[WAKEUP]` block offers `multica issue wakeup checkin` may check in instead of commenting, when it found nothing that needs a reply.\n\n")
 		b.WriteString("Keep comments concise and natural — state the outcome, not the process.\n\n")
-		b.WriteString("**Delivering files here:** pass `--attachment <path>` to `multica issue comment add` (repeatable) — the only way a screenshot or artifact reaches the reader.\n")
+		if askQuestionsInBrief(ctx) {
+			b.WriteString(askQuestionFileDeliveryLine)
+		} else {
+			b.WriteString("**Delivering files here:** pass `--attachment <path>` to `multica issue comment add` (repeatable) — the only way a screenshot or artifact reaches the reader.\n")
+		}
 		writeInlineBlocksPolicy(b)
 		writeDocsBoundary(b, kind, ctx)
 	}

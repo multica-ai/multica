@@ -261,7 +261,6 @@ const AGENT_1: Agent = {
   runtime_id: "rt-1",
   name: "Alpha Lead",
   description: "Generalist lead",
-  instructions: "",
   avatar_url: null,
   runtime_mode: "local",
   runtime_config: {},
@@ -371,6 +370,8 @@ describe("CreateProjectModal workbench flow", () => {
     renderModal();
 
     await user.type(screen.getByPlaceholderText(/project title/i), "Workbench Launch");
+    await user.click(screen.getByTestId("create-project-lead-agent-row"));
+    await user.click(screen.getByTestId(`lead-agent-option-${AGENT_1.id}`));
     await user.click(screen.getByTestId("create-project-more-workflow"));
     await user.click(screen.getByRole("button", { name: /Release Train/i }));
     await user.click(screen.getByTestId("create-project-submit"));
@@ -383,6 +384,28 @@ describe("CreateProjectModal workbench flow", () => {
         workflow_id: "wf-custom",
       }),
     );
+  });
+
+  it("offers only agents that can work in the private project being created", async () => {
+    const user = userEvent.setup();
+    const outsiders: Agent = { ...AGENT_1, id: "agent-2", name: "Outsider's Lead", owner_id: "user-2" };
+    useProjectDraftStore.getState().setDraft({ visibility: "private", memberIds: ["user-1"], leadAgentId: "agent-2" });
+    const first = renderModal({ agents: [AGENT_1, outsiders] });
+    await user.type(screen.getByPlaceholderText(/project title/i), "Private plan");
+    // Picked while the project was open to the workspace: no longer a choice.
+    expect(screen.getByTestId("create-project-submit")).toBeDisabled();
+    await user.click(screen.getByTestId("create-project-lead-agent-row"));
+    expect(screen.getByTestId("lead-agent-option-agent-1")).toBeTruthy();
+    expect(screen.queryByTestId("lead-agent-option-agent-2")).toBeNull();
+    first.unmount();
+
+    const second = renderModal({ agents: [outsiders] });
+    expect(screen.getByText(/belong to people who aren’t members of this project/)).toBeTruthy();
+    second.unmount();
+
+    useProjectDraftStore.getState().setDraft({ memberIds: ["user-1", "user-2"] });
+    renderModal({ agents: [outsiders] });
+    expect(screen.getByTestId("create-project-lead-agent-row")).toHaveTextContent("Outsider's Lead");
   });
 
   it("flushes draft and passes return params when creating an agent for this project, then restores on return", async () => {
@@ -484,15 +507,18 @@ describe("CreateProjectModal workbench flow", () => {
     );
   });
 
-  it("auto-preselects the sole active agent even if a stale archived agent id was in draft", async () => {
+  it("never preselects a Lead Agent, even with one agent and a stale archived id in the draft", async () => {
     const user = userEvent.setup();
     useProjectDraftStore.getState().setDraft({ leadAgentId: "archived-agent-id" });
     renderModal({ agents: [AGENT_1] });
 
-    expect(screen.getByTestId("create-project-lead-agent-row").textContent).toContain(
+    expect(screen.getByTestId("create-project-lead-agent-row").textContent).not.toContain(
       "Alpha Lead",
     );
     await user.type(screen.getByPlaceholderText(/project title/i), "Solo Workspace");
+    expect(screen.getByTestId("create-project-submit")).toBeDisabled();
+    await user.click(screen.getByTestId("create-project-lead-agent-row"));
+    await user.click(screen.getByTestId(`lead-agent-option-${AGENT_1.id}`));
     expect(screen.getByTestId("create-project-submit")).not.toBeDisabled();
   });
 

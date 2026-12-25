@@ -530,5 +530,26 @@
     "success": "已释放 {{size}}",
     "partial": "已释放 {{size}}，仍有部分附件未清理，再清理一次即可释放剩余空间。",
     "error": "清理失败，请重试。"
+  },
+  "autopilot_limit": {
+    "stopped": "本月 {{limit}} 次执行已用完，定时和 Webhook 触发已停止。",
+    "stopped_no_figures": "本月的执行次数已用完，定时和 Webhook 触发已停止。",
+    "resumes": "{{date}}恢复，手动运行不受影响。",
+    "stopped_until": "本月 {{limit}} 次执行已用完，定时和 Webhook 触发已停止，{{date}}恢复。",
+    "manual_runs": "手动运行不受影响。",
+    "subscribe_business": "订阅 Business",
+    "buy_runs": "加购执行次数",
+    "trial_note": "试用不需要绑卡，开始后立即恢复。",
+    "subscribe_note": "订阅后本月额度会重新计算，立即恢复。",
+    "admins_notified": "已通知管理员。",
+    "ask_admin": "请联系工作区管理员。",
+    "check_failed": "暂时无法加载升级选项。",
+    "recovered_title": "自动化已恢复",
+    "recovered_trial": "Business 试用已开始，{{date}}结束。之后的定时和 Webhook 触发会照常运行。",
+    "recovered_body": "之后的定时和 Webhook 触发会照常运行。",
+    "missed": "因额度用完没有运行",
+    "ran_since": "之后已经运行过",
+    "run_missed": "立即补跑",
+    "view_autopilot": "查看自动化"
   }
 }

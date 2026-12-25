@@ -2,17 +2,21 @@
 
 import { useState } from "react";
 import { toast } from "sonner";
-import { CalendarClock, ChevronLeft, ChevronRight, Clock, ListChecks, RefreshCw } from "@multica/ui/icons";
+import { CalendarClock, ChevronRight, Clock, ListChecks, RefreshCw } from "@multica/ui/icons";
 import { Button } from "@multica/ui/components/ui/button";
-import { PopoverTitle } from "@multica/ui/components/ui/popover";
 import { Progress } from "@multica/ui/components/ui/progress";
 import { cn } from "@multica/ui/lib/utils";
 import { useFireChatWakeup } from "@multica/core/chat/mutations";
 import type { ChatWakeup } from "@multica/core/types";
 import { useCancelChatFollowup } from "../../autopilots/components/use-cancel-followup";
-import { formatDeadlineClock, WakeupIssueList } from "../../chat/components/chat-wakeups";
+import { formatDeadlineClock, RetryButton, WakeupIssueList, wakeupReportState } from "../../chat/components/chat-wakeups";
 import { wakeupIntervalLabel, WakeupTimingEditor } from "../../chat/components/chat-wakeup-timing-editor";
 import { useLocale, useT } from "../../i18n";
+import { PanelPage } from "./project-panel-page";
+
+/** Names the full list in the project card, so focus returns to its row. */
+export const ALL_PAGE = "all";
+const ROWS_SHOWN = 4;
 
 function ConditionMeter({ progress }: Pick<ChatWakeup, "progress">) {
   const { t } = useT("chat");
@@ -26,7 +30,7 @@ function ConditionMeter({ progress }: Pick<ChatWakeup, "progress">) {
         aria-label={label}
         className="w-10 [&_[data-slot=progress-indicator]]:bg-brand [&_[data-slot=progress-track]]:bg-surface-border"
       />
-      {label}
+      {ready}/{total}
     </span>
   );
 }
@@ -44,32 +48,28 @@ function useTiming(wakeup: ChatWakeup) {
   return { reminder, next, deadline, interval, due: chat(($) => $.wakeup.due, { time: deadline }) };
 }
 
-export function FollowupRow({ wakeup, onSelect }: { wakeup: ChatWakeup; onSelect: () => void }) {
+function FollowupRow({ wakeup, onSelect }: { wakeup: ChatWakeup; onSelect: () => void }) {
   const { t } = useT("projects");
   const { t: chat } = useT("chat");
+  const locale = useLocale();
   const { reminder, next, interval, due } = useTiming(wakeup);
   const condition = wakeup.kind === "condition";
   const Icon = condition ? ListChecks : Clock;
-  const locale = useLocale();
+  const report = wakeupReportState(wakeup);
   const waiting = wakeup.progress?.items.filter((item) => !item.satisfied);
   const hint = waiting?.length
     ? chat(($) => $.wakeup.waiting, {
         name: new Intl.ListFormat(locale).format(waiting.map((item) => item.title || item.identifier)),
       })
     : interval;
-  return (
-    <Button
-      data-panel-page={wakeup.id}
-      variant="ghost"
-      size="sm"
-      onClick={onSelect}
-      className="h-auto w-full justify-start gap-2 px-2 py-2 text-left text-label font-normal"
-    >
-      <Icon aria-hidden className="mt-0.5 size-4 self-start text-muted-foreground" />
-      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+  const state = report ? chat(($) => $.wakeup.report[report]) : reminder ? chat(($) => $.wakeup.kind.at) : due;
+  const body = (
+    <>
+      <Icon aria-hidden className="mt-0.5 size-4 shrink-0 self-start text-muted-foreground" />
+      <span className="flex min-w-0 flex-1 flex-col">
         <span className="flex min-w-0 items-center justify-between gap-1.5 leading-5">
-          <span className="truncate text-foreground" title={wakeup.title}>{wakeup.title}</span>
-          {condition ? (
+          <span className="truncate text-label text-foreground" title={wakeup.title}>{wakeup.title}</span>
+          {report ? null : condition ? (
             <ConditionMeter progress={wakeup.progress} />
           ) : (
             <span className="shrink-0 text-caption text-muted-foreground tabular-nums">
@@ -77,13 +77,86 @@ export function FollowupRow({ wakeup, onSelect }: { wakeup: ChatWakeup; onSelect
             </span>
           )}
         </span>
-        <span className="flex gap-1 text-caption text-muted-foreground tabular-nums">
-          {hint && <><span className="truncate">{hint}</span><span aria-hidden>·</span></>}
-          <span>{reminder ? chat(($) => $.wakeup.kind.at) : due}</span>
+        <span className="flex min-w-0 gap-1 text-caption text-muted-foreground tabular-nums">
+          {!report && hint && (
+            <><span className="truncate">{hint}</span><span aria-hidden>·</span></>
+          )}
+          <span className={cn("shrink-0", report === "failed" && "text-destructive")}>{state}</span>
         </span>
       </span>
-      <ChevronRight aria-hidden className="size-3.5 text-faint-foreground" />
+    </>
+  );
+  // A follow-up that came back has nothing left to change, only a failed report to retry.
+  if (report) {
+    return (
+      <div className="flex items-center gap-2 border border-transparent px-2 py-1.5">
+        {body}
+        {report === "failed" && (
+          <RetryButton
+            wakeup={wakeup}
+            sessionId={wakeup.chat_session_id}
+            className="-mr-2 font-normal text-muted-foreground"
+          />
+        )}
+      </div>
+    );
+  }
+  return (
+    <Button
+      data-panel-page={wakeup.id}
+      variant="ghost"
+      size="sm"
+      onClick={onSelect}
+      className="h-auto w-full justify-start gap-2 px-2 py-1.5 text-left text-label font-normal"
+    >
+      {body}
+      <ChevronRight aria-hidden className="size-3.5 shrink-0 text-faint-foreground" />
     </Button>
+  );
+}
+
+interface FollowupListProps {
+  wakeups: ChatWakeup[];
+  onSelect: (id: string) => void;
+}
+
+/** The first screen shows at most four rows, so it never scrolls. */
+export function FollowupSection({ wakeups, onSelect }: FollowupListProps) {
+  const { t } = useT("projects");
+  const { t: autopilots } = useT("autopilots");
+  if (!wakeups.length) return null;
+  const shown = wakeups.length > ROWS_SHOWN ? wakeups.slice(0, ROWS_SHOWN - 1) : wakeups;
+  return (
+    <section className="border-t border-surface-border p-1.5">
+      <h3 className="flex h-7 items-center gap-1 px-2 text-caption text-muted-foreground">
+        {autopilots(($) => $.automation.tabs.followups)}
+        <span className="tabular-nums">{wakeups.length}</span>
+      </h3>
+      {shown.map((w) => <FollowupRow key={w.id} wakeup={w} onSelect={() => onSelect(w.id)} />)}
+      {shown.length < wakeups.length && (
+        <Button
+          data-panel-page={ALL_PAGE}
+          variant="ghost"
+          size="sm"
+          onClick={() => onSelect(ALL_PAGE)}
+          className="h-8 w-full justify-start px-2 pl-8 text-caption font-normal text-muted-foreground tabular-nums"
+        >
+          {t(($) => $.wakeup.more, { number: wakeups.length - shown.length })}
+          <ChevronRight aria-hidden className="ml-auto size-3.5 text-faint-foreground" />
+        </Button>
+      )}
+    </section>
+  );
+}
+
+export function FollowupListPage({ wakeups, onSelect, onBack }: FollowupListProps & { onBack: () => void }) {
+  const { t: autopilots } = useT("autopilots");
+  return (
+    <PanelPage title={autopilots(($) => $.automation.tabs.followups)} aside={wakeups.length} onBack={onBack}>
+      <div className="max-h-[22rem] overflow-y-auto p-1.5">
+        {wakeups.map((w) => <FollowupRow key={w.id} wakeup={w} onSelect={() => onSelect(w.id)} />)}
+      </div>
+    </PanelPage>
   );
 }
 
@@ -92,7 +165,11 @@ function Schedule({ wakeup }: { wakeup: ChatWakeup }) {
   const { t: chat } = useT("chat");
   const { reminder, next, interval, deadline } = useTiming(wakeup);
   const rows = [
-    { icon: Clock, label: reminder ? chat(($) => $.wakeup.timing_reminder) : t(($) => $.wakeup.next_check), value: next },
+    {
+      icon: Clock,
+      label: reminder ? chat(($) => $.wakeup.timing_reminder) : t(($) => $.wakeup.next_check),
+      value: next,
+    },
     { icon: RefreshCw, label: t(($) => $.wakeup.interval), value: interval },
     { icon: CalendarClock, label: t(($) => $.wakeup.deadline), value: reminder ? null : deadline },
   ];
@@ -108,9 +185,8 @@ function Schedule({ wakeup }: { wakeup: ChatWakeup }) {
   );
 }
 
-export function FollowupDetail({ wakeup, sessionId, onBack }: {
+export function FollowupDetail({ wakeup, onBack }: {
   wakeup: ChatWakeup;
-  sessionId: string;
   onBack: () => void;
 }) {
   const { t } = useT("projects");
@@ -121,29 +197,23 @@ export function FollowupDetail({ wakeup, sessionId, onBack }: {
   const [editing, setEditing] = useState(false);
   const condition = wakeup.kind === "condition";
   const { due } = useTiming(wakeup);
-  const target = { sessionId, wakeupId: wakeup.id };
+  const sessionId = wakeup.chat_session_id;
   const items = wakeup.progress?.items;
   return (
-    <>
-      <div className="flex min-h-10 items-center justify-between gap-2 border-b border-surface-border px-3">
-        <Button size="xs" variant="ghost" className="-ml-2 gap-1 px-1.5 font-normal text-muted-foreground" onClick={onBack}>
-          <ChevronLeft aria-hidden className="size-3.5" />
-          {t(($) => $.wakeup.title)}
-        </Button>
-        <span className="text-right text-caption text-muted-foreground">
-          {condition ? t(($) => $.wakeup.conditional) : t(($) => $.wakeup.timed)}
-        </span>
-      </div>
+    <PanelPage
+      title={condition ? t(($) => $.wakeup.conditional) : t(($) => $.wakeup.timed)}
+      onBack={onBack}
+    >
       <section className="p-3">
         <div className="flex items-center justify-between gap-2">
-          <PopoverTitle className="min-w-0 text-label font-medium text-foreground [overflow-wrap:anywhere]">
-            {wakeup.title}
-          </PopoverTitle>
+          <h3 className="min-w-0 text-label font-medium text-foreground [overflow-wrap:anywhere]">{wakeup.title}</h3>
           <ConditionMeter progress={wakeup.progress} />
         </div>
-        <p className="mt-1 text-caption leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">
-          {wakeup.instruction}
-        </p>
+        {wakeup.instruction && (
+          <p className="mt-1 text-caption leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">
+            {wakeup.instruction}
+          </p>
+        )}
         {wakeup.last_check_note && (
           <p className="mt-1 text-caption text-muted-foreground [overflow-wrap:anywhere]">
             {chat(($) => $.wakeup.last_check, { note: wakeup.last_check_note })}
@@ -175,7 +245,7 @@ export function FollowupDetail({ wakeup, sessionId, onBack }: {
               size="sm"
               className={cn("text-caption font-normal text-muted-foreground", !condition && "-ml-2 mr-auto")}
               disabled={pending}
-              onClick={() => void cancel.cancel({ ...wakeup, chat_session_id: sessionId })}
+              onClick={() => void cancel.cancel(wakeup)}
             >
               {t(($) => $.wakeup.cancel)}
             </Button>
@@ -186,7 +256,7 @@ export function FollowupDetail({ wakeup, sessionId, onBack }: {
               disabled={pending}
               onClick={() => {
                 if (!condition) setEditing(true);
-                else void fire.mutateAsync(target).catch(() => toast.error(chat(($) => $.wakeup.wake_failed)));
+                else void fire.mutateAsync({ sessionId, wakeupId: wakeup.id }).catch(() => toast.error(chat(($) => $.wakeup.wake_failed)));
               }}
             >
               {condition ? chat(($) => $.wakeup.wake) : t(($) => $.wakeup.adjust)}
@@ -194,6 +264,6 @@ export function FollowupDetail({ wakeup, sessionId, onBack }: {
           </div>
         )}
       </section>
-    </>
+    </PanelPage>
   );
 }

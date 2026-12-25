@@ -46,6 +46,12 @@ const (
 	ppPlain         = "00000000-0000-0000-0000-0000000000c4"
 	ppGuest         = "00000000-0000-0000-0000-0000000000c5"
 	ppSecretSibling = "00000000-0000-0000-0000-0000000000d4"
+
+	ppProjectChat       = "00000000-0000-0000-0000-000000000101"
+	ppPublicProjectChat = "00000000-0000-0000-0000-000000000102"
+	ppOrdinaryChat      = "00000000-0000-0000-0000-000000000103"
+	ppBrokenChat        = "00000000-0000-0000-0000-000000000104"
+	ppDeletedChat       = "00000000-0000-0000-0000-000000000105"
 )
 
 type fakeAudienceQuerier struct {
@@ -135,6 +141,20 @@ func (fakeAudienceQuerier) GetAutopilot(_ context.Context, id pgtype.UUID) (db.A
 	return db.Autopilot{}, pgx.ErrNoRows
 }
 
+func (f fakeAudienceQuerier) GetChatSession(_ context.Context, id pgtype.UUID) (db.ChatSession, error) {
+	switch util.UUIDToString(id) {
+	case ppProjectChat:
+		return db.ChatSession{ID: id, ProjectID: ppUUID(ppPrivate), IsProjectMain: true}, nil
+	case ppPublicProjectChat:
+		return db.ChatSession{ID: id, ProjectID: ppUUID(ppPublic), IsProjectMain: true}, nil
+	case ppOrdinaryChat:
+		return db.ChatSession{ID: id}, nil
+	case ppBrokenChat:
+		return db.ChatSession{}, errors.New("db down")
+	}
+	return db.ChatSession{}, pgx.ErrNoRows
+}
+
 func (f fakeAudienceQuerier) ListIssueProjectIDs(ctx context.Context, ids []pgtype.UUID) ([]db.ListIssueProjectIDsRow, error) {
 	var rows []db.ListIssueProjectIDsRow
 	for _, id := range ids {
@@ -179,6 +199,7 @@ func TestRegisterListeners_PrivateProjectEventsReachOnlyItsAudience(t *testing.T
 		{Type: protocol.EventIssueUpdated, Payload: map[string]any{"issue": map[string]any{"id": ppSecretIssue, "project_id": ppPrivate}}},
 		{Type: protocol.EventIssueUpdated, Payload: map[string]any{"issue_id": ppSecretIssue}},
 		{Type: protocol.EventCommentCreated, Payload: map[string]any{"comment": map[string]any{"id": ppSecretComment, "issue_id": ppSecretIssue}}},
+		{Type: protocol.EventWakeupChanged, Payload: map[string]any{"issue_id": ppSecretIssue}},
 		{Type: protocol.EventProjectUpdated, Payload: map[string]any{"project": map[string]any{"id": ppPrivate}}},
 		{Type: protocol.EventProjectMembersChanged, Payload: map[string]any{"project_id": ppPrivate}},
 		{Type: protocol.EventTaskMessage, TaskID: ppSecretTask, Payload: map[string]any{"task_id": ppSecretTask}},
@@ -213,6 +234,9 @@ func TestRegisterListeners_PrivateProjectEventsReachOnlyItsAudience(t *testing.T
 		// A deleted issue cannot be resolved: keep fanout, never go silent.
 		{Type: protocol.EventIssueDeleted, Payload: map[string]any{"issue_id": "00000000-0000-0000-0000-00000000dead"}},
 		{Type: protocol.EventAgentStatus, Payload: map[string]any{"agent_id": "a"}},
+		{Type: protocol.EventWakeupChanged, Payload: map[string]any{"issue_id": ppPublicIssue}},
+		// The workspace default changed: every issue's rules may follow it.
+		{Type: protocol.EventWakeupChanged, Payload: map[string]any{}},
 		{Type: protocol.EventAutopilotUpdated, Payload: map[string]any{"autopilot": map[string]any{"id": "x", "project_id": nil}}},
 		{Type: protocol.EventAutopilotDeleted, Payload: map[string]any{"autopilot_id": "00000000-0000-0000-0000-00000000dead"}},
 	}

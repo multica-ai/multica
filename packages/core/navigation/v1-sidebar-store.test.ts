@@ -6,6 +6,7 @@ import {
   DEFAULT_V1_SECTION_ORDER,
   DEFAULT_V1_SIDEBAR_PREFS,
   agentEntryKey,
+  availableV1Sections,
   computeAddAgent,
   computeAddProject,
   computeRemoveAgent,
@@ -551,6 +552,9 @@ describe("resolveV1SidebarProjects (static manually maintained)", () => {
     expect(result.totalCount).toBe(5);
     expect(result.visible.map((v) => v.project.id)).toEqual(["p-added", "p-created", "p-led"]);
     expect(result.visible[1]?.active).toBe(true);
+    // A project the person has their own chat in stays; someone else's does not count.
+    expect(isV1ProjectInSidebar({ ...projects[3]!, chat_session_owner_id: "u-1" }, prefs, "u-1")).toBe(true);
+    expect(isV1ProjectInSidebar({ ...projects[3]!, chat_session_owner_id: "u-2" }, prefs, "u-1")).toBe(false);
     expect(isV1ProjectInSidebar(projects[0]!, prefs, "u-1")).toBe(true);
     expect(isV1ProjectInSidebar(projects[2]!, prefs, "u-1")).toBe(true);
     expect(isV1ProjectInSidebar(projects[3]!, prefs, "u-1")).toBe(false);
@@ -660,6 +664,19 @@ describe("v1 sidebar preference mutators & cloud doc serialization", () => {
     expect(resilient.hiddenSections).toEqual(["agents"]);
     // Always normalizes to contain all 4 valid sections with no duplicates
     expect(resilient.sectionOrder).toEqual(["issues", "pinned", "agents", "projects"]);
+  });
+
+  it("leaves the agents section out while it is off, and keeps its saved slot when the rest is reordered", () => {
+    expect(availableV1Sections(DEFAULT_V1_SECTION_ORDER)).toEqual(["pinned", "projects", "issues"]);
+
+    const saved = computeReorderSections(DEFAULT_V1_SIDEBAR_PREFS, [
+      "projects",
+      "agents",
+      "pinned",
+      "issues",
+    ]);
+    const reordered = computeReorderSections(saved, ["issues", "projects", "pinned"]);
+    expect(reordered.sectionOrder).toEqual(["issues", "agents", "projects", "pinned"]);
   });
 
   it("toggles top items, hides/reorders sections, and resets only layout without erasing curated items", () => {

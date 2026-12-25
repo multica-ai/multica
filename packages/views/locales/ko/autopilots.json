@@ -14,7 +14,8 @@
       "created": "생성일"
     },
     "no_matches": "일치하는 자동화가 없습니다",
-    "retry": "다시 시도"
+    "retry": "다시 시도",
+    "next_run_after": "{{date}} 이후"
   },
   "status": {
     "active": "활성",

@@ -141,8 +141,8 @@ export function useSidebarViews(wsId: string, userId: string | undefined) {
     preferenceQuery.isSuccess &&
     (savedOrder !== null || (viewsQuery.isSuccess && (!userId || pinsQuery.isSuccess)));
   const write = useCallback(
-    (next: string[]) => {
-      if (ready) save({ hidden: [], order: next });
+    async (next: string[]) => {
+      if (ready) await save({ hidden: [], order: next });
     },
     [ready, save],
   );
@@ -151,12 +151,15 @@ export function useSidebarViews(wsId: string, userId: string | undefined) {
     items,
     /** Saved views are still loading; built-ins render regardless. */
     viewsPending: viewsQuery.isPending,
+    orderLoading: preferenceQuery.isLoading || viewsQuery.isLoading || pinsQuery.isLoading,
     isStarred: useCallback((id: string) => order.includes(id), [order]),
     star: useCallback((id: string) => {
-      if (!order.includes(id)) write([...order, id]);
+      if (!order.includes(id)) void write([...order, id]);
     }, [order, write]),
-    unstar: useCallback((id: string) => write(order.filter((other) => other !== id)), [order, write]),
-    /** Takes the visible items' ids in their new order. */
+    unstar: useCallback((id: string) => {
+      void write(order.filter((other) => other !== id));
+    }, [order, write]),
+    /** Takes the visible items' ids in their new order. Resolves once the write has settled. */
     reorder: useCallback((visibleIds: string[]) => write(reorderSidebarViewOrder(order, visibleIds)), [order, write]),
   };
 }

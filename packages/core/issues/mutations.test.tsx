@@ -28,6 +28,7 @@ import {
   useUpdateIssue,
 } from "./mutations";
 import {
+  issueDetailOptions,
   issueKeys,
   type IssueSortParam,
 } from "./queries";
@@ -1555,39 +1556,48 @@ describe("useDismissCommentQuestion", () => {
     );
   });
 
-  it("retires the matching agent_question inbox item immediately on dismiss and on 409 already-closed conflict", async () => {
-    qc.setQueryData<InboxItem[]>(inboxKeys.list(WS_ID), [
-      {
-        id: "inbox-q1",
-        workspace_id: WS_ID,
-        recipient_type: "member",
-        recipient_id: "user-1",
-        actor_type: "agent",
-        actor_id: "agent-1",
-        type: "agent_question",
-        severity: "action_required",
-        issue_id: ISSUE_ID,
-        title: "Question",
-        body: null,
-        issue_status: "in_progress",
-        read: false,
-        archived: false,
-        created_at: "2026-12-16T08:00:00Z",
-        details: { comment_id: "q-1" },
-      },
-    ]);
+  it("keeps a read follow-up after dismissal, including across stale refetches", async () => {
+    const key = inboxKeys.list(WS_ID);
+    const row = makeInboxItem("card", ISSUE_ID, {
+      type: "agent_question", severity: "action_required", details: { comment_id: "q-1" },
+    });
+    const sibling = makeInboxItem("other", ISSUE_ID, {
+      type: "agent_question", read: true, details: { comment_id: "q-2" },
+    });
+    qc.setQueryData(key, [row, sibling]);
+    qc.setQueryData(inboxKeys.unreadSummary(), [{ workspace_id: WS_ID, count: 1 }]);
+    dismiss.mockResolvedValue({ ...EMPTY_COMMENT, id: "q-1", question_dismissed: true });
+    const { result } = renderHook(() => useDismissCommentQuestion(ISSUE_ID), { wrapper: createWrapper(qc) });
+    await act(async () => { await result.current.mutateAsync("q-1"); });
+
+    const followUp = { ...row, type: "question_follow_up", read: true };
+    expect(qc.getQueryData(key)).toEqual([followUp, sibling]);
+    expect(qc.getQueryData(inboxKeys.unreadSummary())).toEqual([]);
+    await qc.fetchQuery({ queryKey: key, queryFn: async () => [row, sibling] });
+    expect(qc.getQueryData(key)).toEqual([followUp, sibling]);
+    // A later explicit mark-unread on the follow-up still wins.
+    const unread = { ...followUp, read: false };
+    await qc.fetchQuery({ queryKey: key, queryFn: async () => [unread] });
+    expect(qc.getQueryData(key)).toEqual([unread]);
+  });
+
+  it.each([
+    { dismissed: true, type: "question_follow_up", archived: false },
+    { dismissed: false, type: "agent_question", archived: true },
+  ])("reconciles another member's close on 409 (dismissed=$dismissed)", async ({ dismissed, type, archived }) => {
+    const key = inboxKeys.list(WS_ID);
+    const row = makeInboxItem("card", ISSUE_ID, {
+      type: "agent_question", severity: "action_required", details: { comment_id: "q-1" },
+    });
+    qc.setQueryData(key, [row]);
     dismiss.mockRejectedValue(
       new ApiError("already answered", 409, "Conflict", {
-        question: { id: "q-1", question_answered_at: "2026-12-16T08:01:00Z" },
+        question: { id: "q-1", question_answered_at: "2026-12-16T08:01:00Z", question_dismissed: dismissed },
       }),
     );
     const { result } = renderHook(() => useDismissCommentQuestion(ISSUE_ID), { wrapper: createWrapper(qc) });
-
-    await act(async () => {
-      await result.current.mutateAsync("q-1").catch(() => {});
-    });
-
-    expect(qc.getQueryData<InboxItem[]>(inboxKeys.list(WS_ID))?.[0]?.archived).toBe(true);
+    await act(async () => { await result.current.mutateAsync("q-1").catch(() => {}); });
+    expect(qc.getQueryData(key)).toEqual([{ ...row, type, archived }]);
   });
 
   it("retires the matching agent_question inbox item immediately when answering a question", async () => {
@@ -2344,6 +2354,29 @@ describe("useToggleIssueReaction — 0ms optimistic updates & rollback", () => {
         serverReaction,
       ]);
     });
+  });
+
+  // The issue page shows a list row, reaction bar included, while its first
+  // read is on the way.
+  it("lets the issue's first read finish when a reaction is added meanwhile", async () => {
+    let answerRead!: (issue: Issue) => void;
+    const getIssue = vi.fn(() => new Promise<Issue>((resolve) => { answerRead = resolve; }));
+    const addIssueReaction = vi.fn(async () => ({
+      id: "irx-1", issue_id: ISSUE_ID, actor_type: "member", actor_id: "user-1", emoji: "🚀",
+      created_at: "2026-08-19T00:00:01Z", issue_revision: 4,
+    }));
+    setApiInstance({ getIssue, addIssueReaction } as unknown as ApiClient);
+
+    const { result } = renderHook(
+      () => ({ detail: useQuery(issueDetailOptions(WS_ID, ISSUE_ID)), toggle: useToggleIssueReaction(ISSUE_ID) }),
+      { wrapper: createWrapper(qc) },
+    );
+    await act(async () => {
+      await result.current.toggle.mutateAsync({ emoji: "🚀", existing: undefined, actorId: "user-1" });
+    });
+    await act(async () => answerRead(makeIssue(1, { revision: 4 })));
+
+    await waitFor(() => expect(result.current.detail.data?.revision).toBe(4));
   });
 
   it("rolls back optimistic issue reaction add on error without clobbering concurrent field updates", async () => {

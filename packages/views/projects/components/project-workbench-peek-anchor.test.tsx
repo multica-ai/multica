@@ -1,10 +1,11 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { useEffect, type ReactNode } from "react";
+import { useEffect, type ReactNode, type Ref } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { I18nProvider } from "@multica/core/i18n/react";
 import { issueListOptions } from "@multica/core/issues/queries";
 import type { Issue, Project } from "@multica/core/types";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { configureShortcutPlatform, createShortcutChord, useShortcutStore } from "@multica/core/shortcuts";
 import common from "../../locales/en/common.json";
 import issues from "../../locales/en/issues.json";
 import projects from "../../locales/en/projects.json";
@@ -122,12 +123,16 @@ vi.mock("../../issues/components/issue-detail", () => ({
 vi.mock("./project-workbench-chat", () => ({
   ProjectWorkbenchChat: ({
     onToggleRightPanel,
+    toggleRef,
   }: {
     onToggleRightPanel?: () => void;
+    toggleRef?: Ref<HTMLButtonElement>;
   }) => (
     <div data-testid="mock-chat-pane">
+      <textarea data-testid="mock-composer" />
       <button
         type="button"
+        ref={toggleRef}
         data-testid="project-workbench-toggle-right-btn"
         onClick={onToggleRightPanel}
       >
@@ -209,7 +214,6 @@ const ISSUES = [
 
 function renderWorkbench(options?: {
   isMobile?: boolean;
-  adopted?: boolean;
   initialRightTab?: "overview" | "issues";
   initialCompactRightOpen?: boolean;
 }) {
@@ -226,7 +230,6 @@ function renderWorkbench(options?: {
           <ProjectWorkbench
             project={PROJECT}
             isMobile={options?.isMobile}
-            adopted={options?.adopted}
             initialRightTab={options?.initialRightTab}
             initialCompactRightOpen={options?.initialCompactRightOpen}
             onUpdate={vi.fn()}
@@ -386,17 +389,6 @@ describe("ProjectWorkbench single-point mention highlight", () => {
     expect(rightPane.parentElement).toHaveAttribute("inert");
   });
 
-  it("lands directly on Chat when clicking Open project chat after adopting a legacy project on mobile", () => {
-    window.localStorage.setItem("multica_project_workbench_expanded:proj-1", "true");
-    renderWorkbench({ isMobile: true, adopted: true });
-
-    const openChatBtn = screen.getByTestId("project-workbench-restore-split-btn");
-    fireEvent.click(openChatBtn);
-
-    const rightPane = screen.getByTestId("project-workbench-right");
-    expect(rightPane.parentElement).toHaveAttribute("inert");
-  });
-
   it("opens the requested Overview or Issues right pane directly on mobile while keeping Back-to-Chat", () => {
     renderWorkbench({
       isMobile: true,
@@ -424,5 +416,85 @@ describe("ProjectWorkbench single-point mention highlight", () => {
     expect(detail).toHaveAttribute("data-variant", "peek");
     expect(detail).toHaveAttribute("data-has-trailing", "false");
     expect(screen.queryByRole("link", { name: projects.workbench.open_full_page })).toBeNull();
+  });
+});
+
+describe("ProjectWorkbench right sidebar shortcut", () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+    workbenchWidthState.narrow = false;
+    configureShortcutPlatform("macos");
+    // jsdom has no layout: treat everything outside a `hidden` subtree as visible.
+    vi.spyOn(Element.prototype, "getClientRects").mockImplementation(function (this: Element) {
+      return (this.closest(".hidden") ? [] : [{}]) as unknown as DOMRectList;
+    });
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    configureShortcutPlatform(null);
+    useShortcutStore.getState().resetAll();
+  });
+
+  const layer = () => screen.getByTestId("project-workbench-right").parentElement!;
+  const press = (target: Element, init: KeyboardEventInit = { key: "/", metaKey: true }) =>
+    fireEvent.keyDown(target, init);
+
+  it("collapses and reopens from the composer, keeping its draft and focus", () => {
+    renderWorkbench();
+    const composer = screen.getByTestId<HTMLTextAreaElement>("mock-composer");
+    composer.focus();
+    fireEvent.change(composer, { target: { value: "draft" } });
+
+    press(composer);
+    expect(layer()).toHaveAttribute("inert");
+    press(composer);
+    expect(layer()).not.toHaveAttribute("inert");
+    expect(screen.getByTestId("mock-composer")).toBe(composer);
+    expect(composer).toHaveValue("draft");
+    expect(composer).toHaveFocus();
+  });
+
+  it("works outside fields and moves focus out of the pane it collapses", () => {
+    renderWorkbench({ initialRightTab: "issues" });
+    const row = screen.getByTestId("right-list-open-issue-26");
+    row.focus();
+    press(row);
+    expect(layer()).toHaveAttribute("inert");
+    expect(screen.getByTestId("project-workbench-toggle-right-btn")).toHaveFocus();
+    press(document.body);
+    expect(layer()).not.toHaveAttribute("inert");
+  });
+
+  it("opens and returns on a narrow layout, following the existing focus targets", async () => {
+    workbenchWidthState.narrow = true;
+    renderWorkbench();
+    press(screen.getByTestId("mock-composer"));
+    expect(layer()).not.toHaveAttribute("inert");
+    await waitFor(() => expect(screen.getByTestId("project-workbench-back-chat")).toHaveFocus());
+    press(document.activeElement!);
+    expect(layer()).toHaveAttribute("inert");
+    await waitFor(() => expect(screen.getByTestId("project-workbench-toggle-right-btn")).toHaveFocus());
+  });
+
+  it("leaves the split alone while Issues are expanded", () => {
+    renderWorkbench({ initialRightTab: "issues" });
+    fireEvent.click(screen.getByTestId("project-workbench-expand-btn"));
+    // fireEvent returns true when nothing claimed the key.
+    expect(press(document.body)).toBe(true);
+    fireEvent.click(screen.getByTestId("project-workbench-restore-split-btn"));
+    expect(layer()).not.toHaveAttribute("inert");
+    press(document.body);
+    expect(layer()).toHaveAttribute("inert");
+  });
+
+  it("follows a rebound shortcut without firing while typing a plain key", () => {
+    renderWorkbench();
+    const composer = screen.getByTestId("mock-composer");
+    act(() => useShortcutStore.getState().setShortcut("toggleRightSidebar", createShortcutChord("]")));
+    press(composer);
+    press(composer, { key: "]" });
+    expect(layer()).not.toHaveAttribute("inert");
+    press(document.body, { key: "]" });
+    expect(layer()).toHaveAttribute("inert");
   });
 });

@@ -677,7 +677,7 @@ func (s *IssueWakeupService) mayJoin(ctx context.Context, q *db.Queries, issue d
 	if ws, err := q.GetWorkspace(ctx, issue.WorkspaceID); err == nil {
 		settings = ws.Settings
 	}
-	return systemWakeupInstruction(w, settings), true, nil
+	return systemWakeupInstruction(withPermittedInstruction(ctx, q, w, agent), settings), true, nil
 }
 
 // takenRun is a run that took some of a rule's inputs along and has started.

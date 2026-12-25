@@ -15,7 +15,7 @@ import { dirname, join } from "node:path";
 import type { CDPSession } from "@playwright/test";
 import { settle } from "./lib/frame-metrics";
 import { ensureDataset, perfApi, resetInbox, type Manifest } from "./lib/core-dataset";
-import { inboxStorage, openInbox, switchTo } from "./lib/core-steps";
+import { inboxStorage, LAYOUT, openInbox, switchTo } from "./lib/core-steps";
 import { perfTarget, PLATFORM, type Target } from "./lib/perf-target";
 
 const enabled = process.env.PERF_SCENARIO === "inbox-heap";
@@ -64,7 +64,7 @@ async function snapshot(cdp: CDPSession, path: string) {
 test("heap while switching Inbox rows", async () => {
   test.setTimeout(3_600_000);
   await resetInbox(manifest);
-  const sample = await target.newSample({ token, viewport: VIEWPORT, cpuThrottle: 1, storage: inboxStorage(manifest.workspace.slug) });
+  const sample = await target.newSample({ token, viewport: VIEWPORT, cpuThrottle: 1, storage: await inboxStorage(token, manifest.workspace.slug) });
   const { page, cdp } = sample;
   try {
     await cdp.send("HeapProfiler.enable");
@@ -87,7 +87,7 @@ test("heap while switching Inbox rows", async () => {
     }
     if (process.env.PERF_REPORT_PATH) {
       mkdirSync(dirname(process.env.PERF_REPORT_PATH), { recursive: true });
-      writeFileSync(process.env.PERF_REPORT_PATH, JSON.stringify({ platform: PLATFORM, ref: process.env.PERF_REF ?? null, points }, null, 2));
+      writeFileSync(process.env.PERF_REPORT_PATH, JSON.stringify({ platform: PLATFORM, layout: LAYOUT, ref: process.env.PERF_REF ?? null, points }, null, 2));
     }
   } finally {
     await sample.close();

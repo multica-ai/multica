@@ -187,10 +187,13 @@ vi.mock("../../voice", () => ({
   VoiceStrip: () => null,
 }));
 vi.mock("./project-wakeup-control", () => ({
-  ProjectWakeupControl: () => null,
+  ProjectWakeupControl: () => <div data-testid="wakeup-control" />,
 }));
 vi.mock("./project-workbench-lead-picker", () => ({
   ProjectWorkbenchLeadPicker: () => null,
+  ProjectLeadChooser: ({ onSelect }: { onSelect: (id: string) => void }) => (
+    <button data-testid="lead-chooser" onClick={() => onSelect("agent-c")} />
+  ),
 }));
 vi.mock("./project-icon", () => ({
   ProjectIcon: () => null,
@@ -303,15 +306,16 @@ function makeQueryClient() {
   return qc;
 }
 
-function renderWorkbenchChat(qc: QueryClient, project: Project = PROJECT_BASE, visible = true) {
+function renderWorkbenchChat(qc: QueryClient, project: Project = PROJECT_BASE, visible = true, onSwapLeadAgent = vi.fn()) {
   return render(
     <QueryClientProvider client={qc}>
       <I18nProvider locale="en" resources={{ en: { chat, common, editor, issues, projects } }}>
         <ProjectWorkbenchChat
           visible={visible}
           project={project}
-          sessionId={SESSION_ID}
-          onSwapLeadAgent={vi.fn()}
+          sessionId={project.chat_session_id ?? ""}
+          onSwapLeadAgent={onSwapLeadAgent}
+          onToggleRightPanel={vi.fn()}
         />
       </I18nProvider>
     </QueryClientProvider>,
@@ -321,6 +325,8 @@ function renderWorkbenchChat(qc: QueryClient, project: Project = PROJECT_BASE, v
 describe("ProjectWorkbenchChat Round 3 regressions", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    // clearAllMocks leaves captured props alone; drop the previous test's.
+    mocks.messageListProps.last = null;
     const chatStore = createChatStore({
       storage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
     });
@@ -347,6 +353,21 @@ describe("ProjectWorkbenchChat Round 3 regressions", () => {
         steered: opts?.queue !== true,
       }),
     );
+  });
+
+  it("asks a member without a chat to choose, and does not let them write before", async () => {
+    const onSelect = vi.fn();
+    const project = { ...PROJECT_BASE, lead_agent_id: null, chat_session_id: null };
+    renderWorkbenchChat(makeQueryClient(), project, true, onSelect);
+
+    expect(screen.getByText(/Only you can see this conversation/)).toBeInTheDocument();
+    expect(screen.queryByTestId("wakeup-control")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("project-chat-starter-0")).not.toBeInTheDocument();
+    expect(mocks.editorProps.last).toMatchObject({ placeholder: "Choose a Lead Agent to start" });
+    expect(screen.getByTestId("workbench-chat-editor").closest("[aria-disabled=true]")).not.toBeNull();
+    fireEvent.click(screen.getByTestId("lead-chooser"));
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith("agent-c");
+    expect(mocks.sendChatMessage).not.toHaveBeenCalled();
   });
 
   it("loads recent context only for a visible workbench chat", () => {
@@ -524,6 +545,8 @@ describe("ProjectWorkbenchChat Round 3 regressions", () => {
       mocks.editorProps.last?.onSubmit?.();
     });
     expect(mocks.sendChatMessage).not.toHaveBeenCalled();
+    // The banner shows before the messages load, and the list only after.
+    expect(await screen.findByTestId("mock-chat-messages")).toBeInTheDocument();
     expect(
       (mocks.messageListProps.last?.queue as Record<string, unknown> | undefined)?.sendNowDisabled,
     ).toBe(true);
@@ -576,6 +599,15 @@ describe("ProjectWorkbenchChat Round 3 regressions", () => {
 
     const header = screen.getByTestId("project-workbench-chat").querySelector("header");
     expect(header?.querySelector('[data-testid="mock-collapsed-nav-trigger"]')).toBeTruthy();
+  });
+
+  it("shows the shortcut in the right sidebar button's tooltip", async () => {
+    renderWorkbenchChat(makeQueryClient());
+    const button = screen.getByTestId("project-workbench-toggle-right-btn");
+    expect(button).toHaveAccessibleName("Toggle right sidebar");
+    act(() => button.focus());
+    const keycap = await screen.findByTitle("Enter");
+    expect(keycap.closest('[data-slot="tooltip-content"]')).toHaveTextContent("Toggle right sidebar");
   });
 
   it("MUL-11913: triggers manual Organize context from the header menu and appends the divider notice", async () => {

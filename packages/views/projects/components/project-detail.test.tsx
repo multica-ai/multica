@@ -2,7 +2,7 @@ import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { onlineManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { setApiInstance } from "@multica/core/api";
+import { ApiError, setApiInstance } from "@multica/core/api";
 import type { ApiClient } from "@multica/core/api/client";
 import { projectKeys } from "@multica/core/projects/queries";
 import { useModalStore } from "@multica/core/modals";
@@ -20,6 +20,7 @@ const mocks = vi.hoisted(() => ({
   copyText: vi.fn(),
   copyTextAndHtml: vi.fn(),
   deleteProject: vi.fn(),
+  updateProject: vi.fn(),
   getProject: vi.fn(),
   getProjectMembers: vi.fn(),
   getProjectSubscription: vi.fn(),
@@ -54,6 +55,7 @@ vi.mock("@multica/core/workspace/queries", () => ({
     queryKey: ["members"],
     queryFn: async () => [{ user_id: "user-1", name: "User One", role: mocks.role }],
   }),
+  runtimeListOptions: () => ({ queryKey: ["runtimes"], queryFn: async () => [] }),
   agentListOptions: () => ({ queryKey: ["agents"], queryFn: async () => [] }),
   workspaceListOptions: () => ({
     queryKey: ["workspaces"],
@@ -84,14 +86,6 @@ vi.mock("./project-workbench", () => ({
     >
       {menu}
     </div>
-  ),
-}));
-
-vi.mock("./project-workbench-lead-picker", () => ({
-  ProjectWorkbenchLeadPicker: ({ variant }: { variant: string }) => (
-    <button type="button" data-testid={`project-workbench-lead-picker-${variant}`}>
-      Activate Lead Agent
-    </button>
   ),
 }));
 
@@ -316,9 +310,10 @@ vi.mock("../../layout/animated-right-sidebar", () => ({
   useRightSidebarShortcut: vi.fn(),
   useAnimatedRightSidebarState: (initialOpen: boolean) => ({
     open: initialOpen,
-    visualOpen: initialOpen,
-    motionEnabled: false,
-    beginToggle: vi.fn(),
+    defaultOpen: initialOpen,
+    toggle: vi.fn(),
+    panelRef: { current: null },
+    contentRef: { current: null },
     handleResize: vi.fn(),
   }),
 }));
@@ -388,6 +383,7 @@ beforeEach(() => {
   pending = deferred();
   mocks.copyText.mockReset().mockResolvedValue(true);
   mocks.copyTextAndHtml.mockReset().mockResolvedValue(true);
+  mocks.updateProject.mockReset();
   mocks.deleteProject.mockReset().mockReturnValue(pending.promise);
   mocks.getProject.mockReset().mockResolvedValue(PROJECT);
   mocks.getProjectMembers.mockReset().mockResolvedValue({ members: [], manager_id: null });
@@ -395,6 +391,7 @@ beforeEach(() => {
   mocks.setProjectSubscription.mockReset().mockImplementation(async (_id: string, subscribed: boolean) => subscribed);
   setApiInstance({
     deleteProject: mocks.deleteProject,
+    updateProject: mocks.updateProject,
     getProject: mocks.getProject,
     getProjectMembers: mocks.getProjectMembers,
     getProjectSubscription: mocks.getProjectSubscription,
@@ -646,6 +643,42 @@ describe("ProjectDetail copy link with title", () => {
 
     expect(mocks.toastError).toHaveBeenCalledWith("Failed to copy link");
     expect(mocks.toastSuccess).not.toHaveBeenCalled();
+  });
+});
+
+describe("ProjectDetail access refresh", () => {
+  const queryKey = projectKeys.detail("workspace-1", PROJECT.id);
+
+  it.each([403, 404])("discards a cached project after a %i and allows access to return", async (status) => {
+    renderProjectDetail();
+    expect(screen.getByTestId("project-description")).toBeInTheDocument();
+    const denial = new ApiError("Unavailable", status, "Unavailable");
+    mocks.getProject.mockRejectedValueOnce(denial);
+    await act(async () => {
+      await qc.invalidateQueries({ queryKey, exact: true });
+    });
+    expect(await screen.findByText("Project not found")).toBeInTheDocument();
+    expect(screen.queryByTestId("project-description")).not.toBeInTheDocument();
+    expect(qc.getQueryData(queryKey)).toBeUndefined();
+    expect(qc.getQueryState(queryKey)?.error).toBe(denial);
+    expect(mocks.getProject).toHaveBeenCalledOnce();
+
+    await act(async () => {
+      await qc.invalidateQueries({ queryKey, exact: true });
+    });
+    expect(await screen.findByTestId("project-description")).toBeInTheDocument();
+  });
+
+  it("keeps the current project on a transient refetch failure", async () => {
+    renderProjectDetail();
+    const failure = new ApiError("Unavailable", 503, "Service Unavailable");
+    mocks.getProject.mockRejectedValueOnce(failure);
+    await act(async () => {
+      await qc.invalidateQueries({ queryKey, exact: true });
+    });
+    expect(qc.getQueryState(queryKey)?.error).toBe(failure);
+    expect(qc.getQueryData(queryKey)).toEqual(PROJECT);
+    expect(screen.getByTestId("project-description")).toBeInTheDocument();
   });
 });
 
@@ -920,7 +953,8 @@ describe("ProjectDetail mobile layout", () => {
 });
 
 describe("ProjectDetail shared project with private Lead chat", () => {
-  it("renders standard shared project view and hides owner-only chat actions for a second member", () => {
+  it("stays on the shared view when an older server names another member's chat", () => {
+    qc.setQueryData(["agents"], [{ id: "agent-lead", name: "Lead" }]);
     qc.setQueryData(["workspaces"], [
       { id: "workspace-1", feature_flags: { multica_v1: true } },
     ]);
@@ -934,7 +968,6 @@ describe("ProjectDetail shared project with private Lead chat", () => {
     renderProjectDetail();
 
     expect(screen.queryByTestId("project-workbench")).not.toBeInTheDocument();
-    expect(screen.queryByTestId("project-workbench-lead-picker-activate")).not.toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "Overview" })).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: /Issues\s*3/ })).toBeInTheDocument();
   });
@@ -1034,12 +1067,18 @@ describe("ProjectDetail shared project with private Lead chat", () => {
     expect(await screen.findByTestId("project-workbench")).toBeInTheDocument();
   });
 
-  it("shows Activate Lead Agent on a legacy project without a bound chat session", () => {
+  it.each([
+    { name: "opens the workbench to choose a Lead Agent", project: {}, role: "member", workbench: true },
+    { name: "keeps an archived project read-only", project: { archived_at: "2026-01-01T00:00:00Z" }, role: "member", workbench: false },
+    { name: "tells a guest why there is no chat", project: {}, role: "guest", workbench: false },
+  ])("without a chat of their own: $name", async ({ project, role, workbench }) => {
     qc.setQueryData(["workspaces"], [
       { id: "workspace-1", feature_flags: { multica_v1: true } },
     ]);
+    mocks.role = role;
     qc.setQueryData(projectKeys.detail("workspace-1", PROJECT.id), {
       ...PROJECT,
+      ...project,
       lead_agent_id: null,
       chat_session_id: null,
       chat_session_owner_id: null,
@@ -1047,7 +1086,12 @@ describe("ProjectDetail shared project with private Lead chat", () => {
 
     renderProjectDetail();
 
-    expect(screen.queryByTestId("project-workbench")).not.toBeInTheDocument();
-    expect(screen.getByTestId("project-workbench-lead-picker-activate")).toBeInTheDocument();
+    if (workbench) {
+      expect(await screen.findByTestId("project-workbench")).toBeInTheDocument();
+    } else {
+      expect(screen.getByRole("tab", { name: "Overview" })).toBeInTheDocument();
+      expect(screen.queryByTestId("project-workbench")).not.toBeInTheDocument();
+    }
+    expect(Boolean(screen.queryByTestId("project-guest-chat-note"))).toBe(role === "guest");
   });
 });

@@ -1932,6 +1932,7 @@ export function IssueDisplayControls({
   hideFilter = false,
   hideCardProperties = false,
   iconOnly = false,
+  iconClassName,
 }: {
   scopedIssues: Issue[];
   hideViewToggle?: boolean;
@@ -1941,6 +1942,8 @@ export function IssueDisplayControls({
   hideCardProperties?: boolean;
   /** A ghost icon button named only by its tooltip, for the issue view header. */
   iconOnly?: boolean;
+  /** Styles the icon-only trigger's glyph without changing the button's hit area. */
+  iconClassName?: string;
   dateFilter?: IssueDateFilter | null;
   onDateFilterChange?: (filter: IssueDateFilter | null) => void;
   /** Open saved view: menu marks the view's values checked-and-disabled;
@@ -2188,7 +2191,7 @@ export function IssueDisplayControls({
                         className="text-muted-foreground"
                         aria-label={t(($) => $.display.button)}
                       >
-                        <LayoutIcon />
+                        <LayoutIcon className={iconClassName} />
                       </Button>
                     ) : (
                       <Button

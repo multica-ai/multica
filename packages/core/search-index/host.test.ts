@@ -1,8 +1,9 @@
 // @vitest-environment node
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { SearchIndexHost, type PortLike } from "./host";
 import type { IndexTarget, TabMessage, WorkerMessage } from "./protocol";
 import { MemoryIndexStore, type SearchIndexDatabaseOwner } from "./store";
+import type { WorkspaceIndexOptions } from "./sync";
 import { FakeServer, issueRecord } from "./testing";
 
 const target: IndexTarget = { userId: "user", workspaceId: "ws", workspaceSlug: "acme" };
@@ -42,9 +43,16 @@ class FakeTab implements PortLike {
 
 function setup(
   server: FakeServer,
-  options: { releaseDelayMs?: number; portTimeoutMs?: number; now?: () => number } = {},
+  options: {
+    releaseDelayMs?: number;
+    portTimeoutMs?: number;
+    now?: () => number;
+    indexOptions?: Partial<WorkspaceIndexOptions>;
+    /** Pass one map to two hosts for two dedicated workers over the same databases. */
+    stores?: Map<string, MemoryIndexStore>;
+  } = {},
 ) {
-  const stores = new Map<string, MemoryIndexStore>();
+  const stores = options.stores ?? new Map<string, MemoryIndexStore>();
   // Databases on "disk": every store ever created, by user:workspace key.
   const deleteDatabases = vi.fn(async (shouldDelete: (owner: SearchIndexDatabaseOwner) => boolean) => {
     for (const key of [...stores.keys()]) {
@@ -63,7 +71,12 @@ function setup(
       return store;
     },
     deleteDatabases,
-    indexOptions: { syncDebounceMs: 0, pollIntervalMs: 60 * 60 * 1000, retryBaseMs: 60 * 60 * 1000 },
+    indexOptions: {
+      syncDebounceMs: 0,
+      pollIntervalMs: 60 * 60 * 1000,
+      retryBaseMs: 60 * 60 * 1000,
+      ...options.indexOptions,
+    },
     releaseDelayMs: options.releaseDelayMs ?? 60_000,
     portTimeoutMs: options.portTimeoutMs,
     fetchTimeoutMs: 50,
@@ -402,5 +415,115 @@ describe("SearchIndexHost", () => {
     tab.send({ type: "search", id: 1, kind: "issues-lite", params: { q: "mul-7" } });
     await settle();
     expect(tab.last("search-result")?.result).toMatchObject({ issues: [{ identifier: "MUL-7" }] });
+  });
+});
+
+describe("SearchIndexHost and page state", () => {
+  const minutes = (n: number) => vi.advanceTimersByTimeAsync(n * 60_000);
+  const syncs = (server: FakeServer) => server.calls.filter((call) => call === "changes").length;
+
+  function state(tab: FakeTab, visible: boolean, live = true): void {
+    tab.send({ type: "page-state", state: { visible, live } });
+  }
+
+  /** What the hook sends when the browser shows the tab. */
+  function show(tab: FakeTab): void {
+    state(tab, true);
+    tab.send({ type: "poke", now: true });
+  }
+
+  /** Two tabs on one workspace, attached and settled. */
+  async function twoTabs(worker: "shared" | "dedicated") {
+    vi.useFakeTimers();
+    const server = new FakeServer();
+    server.apply({ kind: "issue", record: issueRecord(1, "First") });
+    // The real intervals: this is about when requests go out.
+    const indexOptions = { syncDebounceMs: 2_000, pollIntervalMs: 5 * 60_000, retryBaseMs: 5_000 };
+    const first = setup(server, { indexOptions });
+    const second = worker === "shared" ? first : setup(server, { indexOptions, stores: first.stores });
+    const tabs = [first.connect(), second.connect()] as const;
+    for (const tab of tabs) {
+      tab.send({ type: "attach", target });
+      state(tab, true);
+      await vi.advanceTimersByTimeAsync(5_000);
+    }
+    // As the client does; a silent tab would be swept.
+    const pings = setInterval(() => tabs.forEach((tab) => tab.send({ type: "ping" })), 20_000);
+    onTestFinished(() => clearInterval(pings));
+    server.calls = [];
+    return { server, tabs };
+  }
+
+  it.each(["shared", "dedicated"] as const)(
+    "sends nothing for events while every tab is hidden, then catches up once when one is shown (%s worker)",
+    async (worker) => {
+      const { server, tabs } = await twoTabs(worker);
+      tabs.forEach((tab) => state(tab, false));
+
+      server.apply({ kind: "issue", record: issueRecord(2, "Written meanwhile") });
+      for (let i = 0; i < 3; i++) {
+        tabs.forEach((tab) => tab.send({ type: "poke" }));
+        await vi.advanceTimersByTimeAsync(10_000);
+      }
+      expect(syncs(server)).toBe(0);
+
+      show(tabs[0]);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(syncs(server)).toBe(1);
+      tabs[0].send({ type: "search", id: 1, kind: "issues", params: { q: "meanwhile" } });
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(tabs[0].last("search-result")?.result).toMatchObject({ issues: [{ id: "issue-2" }] });
+      expect(syncs(server)).toBe(1);
+    },
+  );
+
+  it.each(["shared", "dedicated"] as const)(
+    "keeps following events while one tab is visible (%s worker)",
+    async (worker) => {
+      const { server, tabs } = await twoTabs(worker);
+      state(tabs[0], false);
+      // Both tabs hear of the change; the hidden one adds no request.
+      tabs.forEach((tab) => tab.send({ type: "poke" }));
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(syncs(server)).toBe(1);
+    },
+  );
+
+  it("treats a hidden tab's event as foreground when a tab sharing its worker is visible", async () => {
+    const { server, tabs } = await twoTabs("shared");
+    state(tabs[0], false);
+    tabs[0].send({ type: "poke" });
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(syncs(server)).toBe(1);
+  });
+
+  it("polls hidden tabs every half hour while realtime is up", async () => {
+    const { server, tabs } = await twoTabs("shared");
+    tabs.forEach((tab) => state(tab, false));
+    await minutes(24);
+    expect(syncs(server)).toBe(0);
+    await minutes(7);
+    expect(syncs(server)).toBe(1);
+  });
+
+  it("polls every 5 minutes, hidden or not, while a tab has no realtime connection", async () => {
+    // Also every guest: the client opens no connection for one.
+    const { server, tabs } = await twoTabs("shared");
+    state(tabs[0], false);
+    state(tabs[1], false, false);
+    await minutes(15);
+    expect(syncs(server)).toBe(3);
+
+    state(tabs[1], true, false);
+    await minutes(15);
+    expect(syncs(server)).toBe(6);
+  });
+
+  it("catches up at once for a hidden tab whose user's access changed", async () => {
+    const { server, tabs } = await twoTabs("shared");
+    tabs.forEach((tab) => state(tab, false));
+    tabs[0].send({ type: "poke", now: true });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(syncs(server)).toBe(1);
   });
 });

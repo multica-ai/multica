@@ -49,7 +49,7 @@ var typeGroups = map[string]string{
 	"app_action_result":  GroupAgentActivity,
 	"issue_created":      GroupNewIssues,
 
-	"issue_subscribed":         "",
+	"issue_subscribed": "",
 	// Personal snooze reminder created when snoozing an issue that is not
 	// currently in the caller's inbox (MUL-11141). Always delivered; never muted.
 	"issue_snoozed":            "",
@@ -64,10 +64,12 @@ var typeGroups = map[string]string{
 	"blockers_done":                 "",
 	"project_owner_joined":          "",
 	// The agent is stopped until the person answers these.
-	"app_action_requested":  "",
+	"app_action_requested": "",
 	// An agent asked this person a question on an issue (MUL-7067) and
 	// ended its turn waiting for the answer.
-	"agent_question":        "",
+	"agent_question": "",
+	// A dismissed card's existing row becomes an ordinary personal action.
+	"question_follow_up":    "",
 	"app_action_reminder":   "",
 	"app_connect_requested": "",
 }
@@ -153,6 +155,12 @@ const ClosedByAnswerDetail = "closed_by_answer"
 // into squad_handoffs may already have the comment as a live handoff row; that
 // row then becomes the result instead of a second one (MUL-12028).
 const SquadResultDetail = "squad_result"
+
+// RequestWaitingDetail is the new_comment details key, set to "true" next to
+// SquadResultDetail, when an agent of the request stopped to wait for something
+// that will start the work again, such as CI. The Multica 1.0 Inbox shows such a
+// report with the wait instead of announcing it as finished (MUL-12054).
+const RequestWaitingDetail = "request_waiting"
 
 // MutedSquadHandoff reports whether a member's parsed preferences drop this
 // intermediate handoff row: it is dropped unless the member opted into "all".

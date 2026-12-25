@@ -233,3 +233,45 @@ JOIN project_member pm ON pm.project_id = p.id
 WHERE pm.workspace_id = sqlc.arg('workspace_id')
   AND pm.user_id = sqlc.arg('user_id')
   AND p.lead_type = 'agent' AND p.lead_id IS NOT NULL;
+
+-- name: RunMayReadProjects :one
+-- Whether every person in user_ids may see everything a run reads: project_ids
+-- (NULL means content outside any project), the current projects of issue_ids,
+-- and the project of a run-only autopilot. The rule is that of
+-- projectaccess.ForPrincipals. It is one statement so the answer comes from one
+-- snapshot: with separate reads, removing one person and then adding the other
+-- could pass although they never had access at the same time.
+WITH target AS (
+    SELECT unnest(sqlc.arg('project_ids')::uuid[]) AS project_id
+    UNION
+    SELECT i.project_id FROM issue i
+    WHERE i.workspace_id = sqlc.arg('workspace_id') AND i.id = ANY(sqlc.arg('issue_ids')::uuid[])
+    UNION
+    SELECT a.project_id FROM autopilot_run r
+    JOIN autopilot a ON a.id = r.autopilot_id
+    WHERE a.workspace_id = sqlc.arg('workspace_id') AND r.id = sqlc.narg('autopilot_run_id')::uuid
+      AND a.project_id IS NOT NULL
+)
+SELECT (NOT EXISTS (
+    SELECT 1 FROM target
+    LEFT JOIN project p ON p.workspace_id = sqlc.arg('workspace_id') AND p.id = target.project_id
+    WHERE (p.visibility = 'private' AND cardinality(sqlc.arg('user_ids')::uuid[]) = 0)
+       OR EXISTS (
+           SELECT 1 FROM unnest(sqlc.arg('user_ids')::uuid[]) AS person(user_id)
+           LEFT JOIN member m ON m.workspace_id = sqlc.arg('workspace_id') AND m.user_id = person.user_id
+           LEFT JOIN project_member pm ON pm.workspace_id = m.workspace_id
+               AND pm.project_id = target.project_id AND pm.user_id = m.user_id
+           WHERE (p.visibility = 'private' OR m.role = 'guest') AND pm.user_id IS NULL
+       )
+))::boolean AS allowed;
+
+-- name: ListWorkspaceUserIDsOutsideProject :many
+-- Who loses sight of a project when it becomes private. Guests are left out:
+-- they saw it only as members, and hold no realtime connection.
+SELECT m.user_id FROM member m
+WHERE m.workspace_id = sqlc.arg('workspace_id') AND m.role <> 'guest'
+  AND NOT EXISTS (
+      SELECT 1 FROM project_member pm
+      WHERE pm.workspace_id = m.workspace_id
+        AND pm.project_id = sqlc.arg('project_id') AND pm.user_id = m.user_id
+  );

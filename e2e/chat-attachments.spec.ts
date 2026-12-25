@@ -210,6 +210,61 @@ test.describe("Chat attachments", () => {
     await expect(peek).toBeVisible();
   });
 
+  test("chat tiles load thumbnails while the answer and the viewer keep original pixels", async ({ page, baseURL }) => {
+    const local = (url: string) => ["localhost", "127.0.0.1", "[::1]"].includes(new URL(url).hostname);
+    test.skip(!local(baseURL!) || !local(API_BASE), "Isolated local fixtures only");
+    const { ws, pgc, sessionId } = await seedSession();
+    const image = await page.evaluate(() => {
+      const canvas = document.createElement("canvas");
+      canvas.width = 2880;
+      canvas.height = 1800;
+      const ctx = canvas.getContext("2d")!;
+      ctx.fillRect(0, 0, 1440, 900);
+      return canvas.toDataURL().split(",")[1]!;
+    });
+    const upload = async (filename: string) => {
+      const form = new FormData();
+      form.append("file", new Blob([Buffer.from(image, "base64")], { type: "image/png" }), filename);
+      form.append("chat_session_id", sessionId);
+      const response = await authedFetch(api, "/api/upload-file", {
+        method: "POST", body: form, headers: { "X-Workspace-Slug": ws.slug },
+      });
+      expect(response.ok).toBeTruthy();
+      return response.json() as Promise<{ id: string; markdown_url: string }>;
+    };
+    const tile = await upload("overview.png");
+    const detail = await upload("detail.png");
+    for (const [role, content, file] of [
+      ["user", "Check this chart", tile],
+      ["assistant", `![Details](${detail.markdown_url})`, detail],
+    ] as const) {
+      const message = await pgc.query(
+        "INSERT INTO chat_message (chat_session_id, role, content) VALUES ($1, $2, $3) RETURNING id",
+        [sessionId, role, content],
+      );
+      await pgc.query("UPDATE attachment SET chat_message_id = $1 WHERE id = $2", [message.rows[0].id, file.id]);
+    }
+
+    // Same-origin image requests use the session cookie, just as on a signed-in page.
+    await page.context().addCookies([
+      { name: "multica_auth", value: api.getToken()!, httpOnly: true, url: baseURL! },
+      { name: "multica_logged_in", value: "1", url: baseURL! },
+    ]);
+    const requests: string[] = [];
+    page.on("request", (request) => requests.push(new URL(request.url()).pathname));
+    await page.addInitScript((token) => localStorage.setItem("multica_token", token), api.getToken()!);
+    await page.goto(`/${ws.slug}/chat?session=${sessionId}`);
+    const small = page.locator('[data-slot="user-message-media"] img');
+    await expect(small).toBeVisible();
+    await expect(page.getByRole("img", { name: "Details" })).toHaveJSProperty("naturalWidth", 2880);
+    await expect.poll(() => small.evaluate((el: HTMLImageElement) => el.naturalWidth)).toBeGreaterThan(0);
+    expect(requests).toContain(`/api/attachments/${tile.id}/thumbnail`);
+    expect(requests).not.toContain(`/api/attachments/${tile.id}/download`);
+    expect(requests).not.toContain(`/api/attachments/${detail.id}/thumbnail`);
+    await small.click();
+    await expect(page.getByRole("dialog").locator("img").first()).toHaveJSProperty("naturalWidth", 2880);
+  });
+
   test("upload-file binds attachment to the chat_session; send back-fills chat_message_id", async () => {
     const { ws, pgc, sessionId } = await seedSession();
 

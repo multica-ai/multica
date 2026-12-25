@@ -153,6 +153,7 @@ vi.mock("@multica/core/inbox/queries", async () => {
     deduplicateInboxItems: actual.deduplicateInboxItems,
     deduplicateArchivedInboxItems: actual.deduplicateArchivedInboxItems,
     useInboxUnreadCount: () => 2,
+    isInboxRowKnownRead: () => false,
     findSnoozedInboxIssue: (rows: Array<{ issue_id: string }> | undefined, issueId: string | null) =>
       rows?.find((row) => row.issue_id === issueId),
   };
@@ -165,7 +166,6 @@ const markUnreadMutate = vi.fn();
 const archiveMutate = vi.fn();
 const unarchiveMutate = vi.fn();
 const retrySourceContextMutateAsync = vi.fn();
-const showAutopilotQuotaRecoveryPrompt = vi.hoisted(() => vi.fn());
 
 vi.mock("../../common/actor-avatar", () => ({
   ActorAvatar: () => <span data-testid="actor-avatar" />,
@@ -173,10 +173,6 @@ vi.mock("../../common/actor-avatar", () => ({
 
 vi.mock("../../issues/components/issue-agent-activity-indicator", () => ({
   IssueAgentActivityIndicator: () => <span data-testid="working-activity-indicator" />,
-}));
-
-vi.mock("../../modals/use-limit-recovery-prompt", () => ({
-  useLimitRecoveryPrompt: () => showAutopilotQuotaRecoveryPrompt,
 }));
 
 vi.mock("@multica/core/inbox/mutations", () => {
@@ -315,19 +311,7 @@ vi.mock("./inbox-context-menu", () => ({
 }));
 vi.mock("./inbox-detail-label", () => ({ useTypeLabels: () => ({}) }));
 vi.mock("./autopilot-quota-notice", () => ({
-  AutopilotQuotaNotice: ({
-    onOpenRecovery,
-  }: {
-    onOpenRecovery: () => void;
-  }) => (
-    <button
-      type="button"
-      data-testid="autopilot-quota-recovery"
-      onClick={onOpenRecovery}
-    >
-      Recover
-    </button>
-  ),
+  AutopilotQuotaNotice: () => <h2>Autopilot allowance</h2>,
 }));
 const archiveAllDialogProps = vi.hoisted(() => ({ count: -1, open: false }));
 vi.mock("./inbox-archive-all-dialog", async (importOriginal) => {
@@ -406,7 +390,6 @@ function reset() {
   unarchiveMutate.mockClear();
   retrySourceContextMutateAsync.mockReset();
   retrySourceContextMutateAsync.mockResolvedValue({});
-  showAutopilotQuotaRecoveryPrompt.mockClear();
   modalState.modal = null;
   vi.mocked(toast.success).mockClear();
   vi.mocked(toast.error).mockClear();
@@ -1127,7 +1110,7 @@ describe("InboxPage", () => {
     expect(screen.queryByTestId("quick-create-resubmit")).toBeNull();
   });
 
-  it("opens quota-specific recovery from an autopilot quota notice", () => {
+  it("lets the autopilot quota notice own its heading", () => {
     reset();
     listData.active = [
       item({
@@ -1139,9 +1122,10 @@ describe("InboxPage", () => {
 
     render(<InboxPage />);
     fireEvent.click(screen.getByTestId("row"));
-    fireEvent.click(screen.getByTestId("autopilot-quota-recovery"));
 
-    expect(showAutopilotQuotaRecoveryPrompt).toHaveBeenCalledTimes(1);
+    expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual([
+      "Autopilot allowance",
+    ]);
   });
 
   it("marks the opened notification read", () => {
@@ -2081,7 +2065,7 @@ describe("InboxPage", () => {
     }
   });
 
-  it("keeps an agent's result and an explicit mention in Needs me while another agent runs on the issue", () => {
+  it("lists a mention in Needs me and a finished result below it while other agents run, and counts only the mention", () => {
     reset();
     layout.width = DESKTOP;
     listData.active = [
@@ -2102,12 +2086,82 @@ describe("InboxPage", () => {
       );
 
       const needsMePane = container.querySelector('[data-slot="v1-inbox-needs-me"]') as HTMLElement;
-      expect(needsMePane.textContent).toContain("inbox-result");
-      expect(needsMePane.textContent).toContain("inbox-mention");
+      expect([...needsMePane.querySelectorAll('[data-testid="row"]')].map((row) => row.textContent)).toEqual([
+        "inbox-mention",
+        "inbox-result",
+      ]);
       expect(container.querySelector('[data-slot="v1-inbox-working"]')).toBeNull();
-      expect(container.querySelector('[data-inbox-tab="inbox"]')?.textContent).toContain("2");
+      expect(container.querySelector('[data-inbox-tab="inbox"]')?.textContent).toContain("1");
     } finally {
       listData.tasks = [];
+    }
+  });
+
+  it.each([DESKTOP, PHONE])("only marks Needs me clear when Updates remain and no request is hidden at width %s", (width) => {
+    reset();
+    layout.width = width;
+    const update = item({ id: "news", issue_id: "result", read: false });
+    const request = item({ id: "request", issue_id: "ask", type: "mentioned", read: true });
+    const page = () => (
+      <SidebarProvider>
+        <AppShellProvider v1Enabled>
+          <InboxPage />
+        </AppShellProvider>
+      </SidebarProvider>
+    );
+    listData.active = [request, update];
+    const { container, rerender } = render(page());
+    const tab = container.querySelector('[data-inbox-tab="inbox"]')!;
+
+    // A read mention still needs a response, even when filtered out.
+    expect(tab).not.toHaveAttribute("aria-description");
+    act(() => useInboxFilterStore.getState().toggleUnreadOnly("workspace-1"));
+    expect(tab).not.toHaveAttribute("aria-description");
+    act(() => useInboxFilterStore.getState().toggleUnreadOnly("workspace-1"));
+
+    listData.active = [update];
+    rerender(page());
+    expect(tab).toHaveAttribute("aria-description");
+    listData.active = [];
+    rerender(page());
+    expect(tab).not.toHaveAttribute("aria-description");
+  });
+
+  it("keeps a result where it was opened, and moves it to Working once the reader leaves", () => {
+    reset();
+    layout.width = DESKTOP;
+    const result = item({ id: "inbox-result", issue_id: "issue-result", type: "new_comment", actor_type: "agent", read: false });
+    const other = item({ id: "inbox-other", issue_id: "issue-other", type: "mentioned", actor_type: "member", read: true });
+    listData.active = [result, other];
+    listData.tasks = [
+      { id: "task-1", issue_id: "issue-result", agent_id: "agent-2", status: "running", issue_title: "Running on" } as AgentTask,
+    ];
+    const page = () => (
+      <SidebarProvider>
+        <AppShellProvider v1Enabled>
+          <InboxPage />
+        </AppShellProvider>
+      </SidebarProvider>
+    );
+    const upper = () => document.querySelector('[data-slot="v1-inbox-needs-me"]')?.textContent ?? "";
+    const working = () => document.querySelector('[data-slot="v1-inbox-working"]');
+
+    try {
+      searchParams = new URLSearchParams("issue=issue-result");
+      const view = render(page());
+      expect(markReadMutate).toHaveBeenCalledWith("inbox-result", expect.anything());
+
+      listData.active = [{ ...result, read: true }, other];
+      view.rerender(page());
+      expect(upper()).toContain("inbox-result");
+      expect(working()).toBeNull();
+
+      act(() => (screen.getByText("inbox-other") as HTMLElement).click());
+      expect(upper()).not.toContain("inbox-result");
+      expect(working()).not.toBeNull();
+    } finally {
+      listData.tasks = [];
+      searchParams = new URLSearchParams();
     }
   });
 
@@ -2482,7 +2536,7 @@ describe("InboxPage", () => {
       expect(tab("inbox")).not.toHaveTextContent("1");
     });
 
-    it("keeps an agent's result in Needs me while the issue waits, and lists the wait once it is archived", () => {
+    it("shows a finished result once while the issue waits, then lists the wait", () => {
       const result = item({ id: "n-result", issue_id: "iss-ci", type: "new_comment", actor_type: "agent", read: false });
       listData.subscribed = ["iss-ci"];
       listData.active = [result];
@@ -2490,22 +2544,40 @@ describe("InboxPage", () => {
       const view = render(page());
       const needsMe = () => document.querySelector('[data-slot="v1-inbox-needs-me"]')?.textContent ?? "";
       expect(needsMe()).toContain("n-result");
-      expect(tab("inbox")).toHaveTextContent("1");
+      expect(tab("inbox")).not.toHaveTextContent("1");
       expect(tab("waiting")).not.toHaveTextContent("1");
 
-      // Reading it is not handling it.
+      // Read, elsewhere or here: there is nothing left to tell.
       listData.active = [{ ...result, read: true }];
-      view.rerender(page());
-      expect(needsMe()).toContain("n-result");
-      expect(tab("waiting")).not.toHaveTextContent("1");
-
-      listData.active = [];
-      listData.archived = [{ ...result, read: true, archived: true }];
       view.rerender(page());
       expect(needsMe()).not.toContain("n-result");
       expect(tab("waiting")).toHaveTextContent("1");
       act(openTab);
       expect(waitingRows()).toEqual([expect.stringContaining("Waiting iss-ci")]);
+    });
+
+    it("lists a report whose request still waits only there, however unread", () => {
+      listData.subscribed = ["iss-ci"];
+      listData.active = [
+        item({
+          id: "n-approved",
+          issue_id: "iss-ci",
+          type: "new_comment",
+          actor_type: "agent",
+          read: false,
+          details: { squad_result: "true", request_waiting: "true" },
+        }),
+      ];
+      listData.waiting = [waitOn("iss-ci")];
+      const view = render(page());
+      expect(document.querySelector('[data-slot="v1-inbox-needs-me"]')?.textContent).not.toContain("n-approved");
+      expect(tab("inbox")).not.toHaveTextContent("1");
+      expect(tab("waiting")).toHaveTextContent("1");
+
+      // The wait ended without a run: the report is all there is to show.
+      listData.waiting = [];
+      view.rerender(page());
+      expect(document.querySelector('[data-slot="v1-inbox-needs-me"]')?.textContent).toContain("n-approved");
     });
 
     it("keeps both counts the same on every tab and under a filter", () => {
@@ -3084,5 +3156,151 @@ describe("InboxPage", () => {
     } finally {
       listData.v1Prefs = undefined;
     }
+  });
+});
+
+// Multica 1.0: a row opens at the notification it shows (MUL-12153).
+describe("InboxPage opening a Multica 1.0 row", () => {
+  const at = (minute: number) => `2026-12-23T10:0${minute}:00Z`;
+  const comment = (id: string, minute: number, over: Partial<InboxItem> = {}) =>
+    item({ id, read: false, created_at: at(minute), details: { comment_id: `c-${id}` }, ...over });
+  const page = () => (
+    <SidebarProvider>
+      <AppShellProvider v1Enabled>
+        <InboxPage />
+      </AppShellProvider>
+    </SidebarProvider>
+  );
+  const target = () => {
+    const props = issueDetailProps.at(-1);
+    return props?.highlightAppRequestId ?? props?.highlightCommentId;
+  };
+  const readAll = () => {
+    listData.active = listData.active.map((current) => ({ ...current, read: true }));
+  };
+
+  beforeEach(() => {
+    reset();
+    layout.width = DESKTOP;
+    configStore.setState({ featureFlags: { [COMPOSIO_MCP_APPS_FLAG]: true } });
+  });
+  afterEach(() => {
+    searchParams = new URLSearchParams();
+    configStore.setState({ featureFlags: {} });
+    reset();
+  });
+
+  it.each<[string, () => InboxItem[], string | undefined]>([
+    ["a question asked after an unread comment", () => [comment("a", 1), comment("b", 2, { type: "agent_question" })], "c-b"],
+    ["a question with a later comment", () => [comment("a", 1, { type: "agent_question" }), comment("b", 2)], "c-a"],
+    ["a mention after an unread comment", () => [comment("a", 1), comment("b", 2, { type: "mentioned" })], "c-b"],
+    ["a failed run after an unread comment", () => [comment("a", 1), comment("b", 2, { type: "task_failed", details: { task_id: "run-b" } })], "run-b"],
+    ["the newest of two updates", () => [comment("a", 1), comment("b", 2)], "c-b"],
+    ["a reaction", () => [comment("a", 1), comment("b", 2, { type: "reaction_added" })], "c-b"],
+    ["a status change, without borrowing a comment", () => [comment("a", 1), comment("b", 2, { type: "status_changed", details: null })], undefined],
+  ])("lands on %s, the same before and after reading", (_name, items, expected) => {
+    listData.active = items();
+    const view = render(page());
+    fireEvent.click(screen.getByTestId("row"));
+    expect(screen.getByTestId("issue-detail")).toBeInTheDocument();
+    expect(target()).toBe(expected);
+    readAll();
+    view.rerender(page());
+    expect(target()).toBe(expected);
+    const token = issueDetailProps.at(-1)?.highlightRequestToken;
+    fireEvent.click(screen.getByTestId("row"));
+    expect(issueDetailProps.at(-1)?.highlightRequestToken).not.toBe(token);
+    expect(target()).toBe(expected);
+  });
+
+  it("lands on what the filter left", () => {
+    listData.active = [comment("a", 1), comment("b", 2, { type: "mentioned" }), comment("c", 3)];
+    useInboxFilterStore.getState().toggleFilterValue("workspace-1", "type", "mention");
+    render(page());
+    fireEvent.click(screen.getByTestId("row"));
+    expect(target()).toBe("c-b");
+    readAll();
+    fireEvent.click(screen.getByTestId("row"));
+    expect(target()).toBe("c-b");
+  });
+
+  it("lands on a pending approval under a later comment, and reads the issue through its newest row", () => {
+    listData.active = [
+      comment("approval", 1, { type: "app_action_requested", details: { request_id: "request-1" } }),
+      comment("b", 2),
+    ];
+    listData.pendingAppRequests = [{ id: "request-1", issue_id: "issue-1", status: "pending", can_decide: true } as AppRequest];
+    render(page());
+    fireEvent.click(screen.getByTestId("row"));
+    expect(issueDetailProps.at(-1)?.highlightAppRequestId).toBe("request-1");
+    expect(issueDetailProps.at(-1)?.highlightCommentId).toBeUndefined();
+    expect(markReadMutate).toHaveBeenCalledWith("b", expect.anything());
+  });
+
+  it("stays where the reader is when something new arrives on the open issue", () => {
+    listData.active = [comment("a", 1)];
+    const view = render(page());
+    fireEvent.click(screen.getByTestId("row"));
+    expect(target()).toBe("c-a");
+    const token = issueDetailProps.at(-1)?.highlightRequestToken;
+
+    listData.active = [...listData.active, comment("q", 3, { type: "agent_question" })];
+    view.rerender(page());
+    expect(target()).toBe("c-a");
+    listData.active = [...listData.active, comment("p", 4, { type: "app_action_requested", details: { request_id: "request-1" } })];
+    listData.pendingAppRequests = [{ id: "request-1", issue_id: "issue-1", status: "pending", can_decide: true } as AppRequest];
+    view.rerender(page());
+    expect(target()).toBe("c-a");
+    expect(issueDetailProps.at(-1)?.highlightRequestToken).toBe(token);
+  });
+
+  it("opens a Working row as the issue, and stays there when its result arrives", () => {
+    listData.active = [comment("a", 1, { read: true })];
+    listData.tasks = [{ id: "t", issue_id: "issue-1", agent_id: "agent-1", status: "running", issue_title: "Busy" } as AgentTask];
+    const view = render(page());
+    fireEvent.click(screen.getByTestId("working-row-issue-1"));
+    expect(screen.getByTestId("issue-detail")).toBeInTheDocument();
+    expect(target()).toBeUndefined();
+    listData.active = [...listData.active, comment("b", 2)];
+    listData.tasks = [];
+    view.rerender(page());
+    expect(target()).toBeUndefined();
+  });
+
+  it("stays put when a followed running issue gets its first notification", () => {
+    listData.subscribed = ["issue-1"];
+    listData.tasks = [{ id: "t", issue_id: "issue-1", agent_id: "agent-1", status: "running", issue_title: "Busy" } as AgentTask];
+    const view = render(page());
+    fireEvent.keyDown(document, { key: "j" });
+    expect(screen.getByTestId("issue-detail")).toHaveTextContent("issue-1");
+    listData.active = [comment("a", 1)];
+    listData.tasks = [];
+    view.rerender(page());
+    expect(target()).toBeUndefined();
+  });
+
+  it("waits to land until it knows what the row shows", () => {
+    listData.active = [comment("a", 1, { type: "mentioned" }), comment("b", 2)];
+    listData.tasksLoading = true;
+    searchParams = new URLSearchParams("issue=issue-1");
+    const view = render(page());
+    expect(target()).toBeUndefined();
+    listData.tasksLoading = false;
+    view.rerender(page());
+    expect(target()).toBe("c-a");
+  });
+
+  it("opens an archived row at its own place only", () => {
+    searchParams = new URLSearchParams("view=archived&issue=issue-1");
+    listData.archived = [
+      item({ archived: true, type: "status_changed", details: { comment_id: "c-other" }, comment_id_borrowed: true }),
+    ];
+    const view = render(page());
+    expect(screen.getByTestId("issue-detail")).toBeInTheDocument();
+    expect(target()).toBeUndefined();
+    view.unmount();
+    listData.archived = [item({ archived: true, type: "mentioned", details: { comment_id: "c-own" } })];
+    render(page());
+    expect(target()).toBe("c-own");
   });
 });

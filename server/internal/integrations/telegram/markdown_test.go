@@ -8,9 +8,13 @@ import (
 	"time"
 )
 
+// strictHTML spells what Telegram's HTML leaves open the way XML wants it.
+var strictHTML = strings.NewReplacer("<br>", "<br/>", "<table bordered striped>", "<table>")
+
 func assertValidTelegramHTML(t *testing.T, rendered string) {
 	t.Helper()
-	dec := xml.NewDecoder(strings.NewReader("<root>" + rendered + "</root>"))
+	dec := xml.NewDecoder(strings.NewReader("<root>" + strictHTML.Replace(rendered) + "</root>"))
+	dec.Entity = map[string]string{"nbsp": "\u00a0"}
 	var stack []string
 	for {
 		tok, err := dec.Token()
@@ -33,7 +37,22 @@ func assertValidTelegramHTML(t *testing.T, rendered string) {
 				if len(stack) != 1 {
 					t.Fatalf("<blockquote> inside <%s> in %q", parent, rendered)
 				}
-			case "b", "i", "s", "a", "code", "pre":
+			case "p", "pre", "table":
+				if parent != "root" && parent != "blockquote" {
+					t.Fatalf("<%s> inside <%s> in %q", name, parent, rendered)
+				}
+			case "tr":
+				if parent != "table" {
+					t.Fatalf("<tr> inside <%s> in %q", parent, rendered)
+				}
+			case "th", "td":
+				if parent != "tr" {
+					t.Fatalf("<%s> inside <%s> in %q", name, parent, rendered)
+				}
+			case "b", "i", "s", "a", "code", "br":
+				if parent == "root" || parent == "blockquote" || parent == "table" || parent == "tr" {
+					t.Fatalf("<%s> outside a paragraph or a cell in %q", name, rendered)
+				}
 				if parent == "code" {
 					t.Fatalf("nested tag <%s> inside <code> in %q", name, rendered)
 				}
@@ -73,72 +92,72 @@ func TestFormatHTMLStrictNestingAndEdgeCases(t *testing.T) {
 		{
 			name: "bold italic triple stars nests cleanly",
 			in:   "***bold italic***",
-			want: "<b><i>bold italic</i></b>",
+			want: "<p><b><i>bold italic</i></b></p>",
 		},
 		{
 			name: "italic nested inside bold closing together",
 			in:   "**bold *and italic***",
-			want: "<b>bold <i>and italic</i></b>",
+			want: "<p><b>bold <i>and italic</i></b></p>",
 		},
 		{
 			name: "bold nested inside italic closing together",
 			in:   "*italic **and bold***",
-			want: "<i>italic <b>and bold</b></i>",
+			want: "<p><i>italic <b>and bold</b></i></p>",
 		},
 		{
 			name: "bold closing inside italic opening together",
 			in:   "***bold** and italic*",
-			want: "<i><b>bold</b> and italic</i>",
+			want: "<p><i><b>bold</b> and italic</i></p>",
 		},
 		{
 			name: "italic closing inside bold opening together",
 			in:   "***italic* and bold**",
-			want: "<b><i>italic</i> and bold</b>",
+			want: "<p><b><i>italic</i> and bold</b></p>",
 		},
 		{
 			name: "crossing bold and strikethrough stays validly nested",
 			in:   "**bold ~~both** strike~~",
-			want: "<b>bold ~~both</b> strike~~",
+			want: "<p><b>bold ~~both</b> strike~~</p>",
 		},
 		{
 			name: "crossing italic and strikethrough stays validly nested",
 			in:   "*italic ~~both* strike~~",
-			want: "<i>italic ~~both</i> strike~~",
+			want: "<p><i>italic ~~both</i> strike~~</p>",
 		},
 		{
 			name: "space-surrounded asterisks are not italic",
 			in:   "2 * 3 * 4 = 24",
-			want: "2 * 3 * 4 = 24",
+			want: "<p>2 * 3 * 4 = 24</p>",
 		},
 		{
 			name: "markdown link with balanced parentheses in URL",
 			in:   "[Go](https://en.wikipedia.org/wiki/Go_(programming_language))",
-			want: `<a href="https://en.wikipedia.org/wiki/Go_(programming_language)">Go</a>`,
+			want: `<p><a href="https://en.wikipedia.org/wiki/Go_(programming_language)">Go</a></p>`,
 		},
 		{
 			name: "markdown link with inline code and bold inside label",
 			in:   "[**read** `doc`](https://example.com/a)",
-			want: `<a href="https://example.com/a"><b>read</b> <code>doc</code></a>`,
+			want: `<p><a href="https://example.com/a"><b>read</b> <code>doc</code></a></p>`,
 		},
 		{
 			name: "multi-backtick inline code preserves inner backticks",
 			in:   "use ``a `b` c`` here",
-			want: "use <code>a `b` c</code> here",
+			want: "<p>use <code>a `b` c</code> here</p>",
 		},
 		{
 			name: "inline triple-backtick code span does not open fenced block",
 			in:   "```foo``` and **bold**",
-			want: "<code>foo</code> and <b>bold</b>",
+			want: "<p><code>foo</code> and <b>bold</b></p>",
 		},
 		{
 			name: "four-backtick fence preserves inner triple-backtick fence",
 			in:   "````markdown\n```go\nx < 1\n```\n````\nafter **bold**",
-			want: "<pre><code class=\"language-markdown\">```go\nx &lt; 1\n```</code></pre>\nafter <b>bold</b>",
+			want: "<pre><code class=\"language-markdown\">```go\nx &lt; 1\n```</code></pre><p>after <b>bold</b></p>",
 		},
 		{
 			name: "closing fence with info string stays inside code block",
 			in:   "```\n```go\n```\nafter",
-			want: "<pre>```go</pre>\nafter",
+			want: "<pre>```go</pre><p>after</p>",
 		},
 		{
 			name: "fence info string uses first language token only",
@@ -158,47 +177,47 @@ func TestFormatHTMLStrictNestingAndEdgeCases(t *testing.T) {
 		{
 			name: "CRLF input leaves no carriage returns in HTML",
 			in:   "# Title\r\n- **item**\r\n```go\r\nx := 1\r\n```\r\n",
-			want: "<b>Title</b>\n• <b>item</b>\n<pre><code class=\"language-go\">x := 1</code></pre>",
+			want: "<p><b>Title</b><br>• <b>item</b></p><pre><code class=\"language-go\">x := 1</code></pre>",
 		},
 		{
 			name: "literal placeholder-like strings do not collide with code or link spans",
 			in:   "before \x00CODE\x00 \x00LINK\x00 and `real` and [x](https://e.co)",
-			want: "before \x00CODE\x00 \x00LINK\x00 and <code>real</code> and <a href=\"https://e.co\">x</a>",
+			want: "<p>before \x00CODE\x00 \x00LINK\x00 and <code>real</code> and <a href=\"https://e.co\">x</a></p>",
 		},
 		{
 			name: "bold containing code span with stars stays balanced",
 			in:   "**bold `x ** y` end**",
-			want: "<b>bold <code>x ** y</code> end</b>",
+			want: "<p><b>bold <code>x ** y</code> end</b></p>",
 		},
 		{
 			name: "unclosed inner italic does not break enclosing bold",
 			in:   "**bold *unclosed**",
-			want: "<b>bold *unclosed</b>",
+			want: "<p><b>bold *unclosed</b></p>",
 		},
 		{
 			name: "unclosed inner bold does not break enclosing italic",
 			in:   "*italic **unclosed*",
-			want: "<i>italic **unclosed</i>",
+			want: "<p><i>italic **unclosed</i></p>",
 		},
 		{
 			name: "crossing strikethrough and bold stays validly nested",
 			in:   "~~strike **cross~~ bold**",
-			want: "<s>strike **cross</s> bold**",
+			want: "<p><s>strike **cross</s> bold**</p>",
 		},
 		{
 			name: "angle-bracketed link URL with spaces",
 			in:   "[doc](<https://example.com/a b>)",
-			want: `<a href="https://example.com/a b">doc</a>`,
+			want: `<p><a href="https://example.com/a%20b">doc</a></p>`,
 		},
 		{
 			name: "link label containing code span with closing bracket",
 			in:   "[`a]b`](https://example.com)",
-			want: `<a href="https://example.com"><code>a]b</code></a>`,
+			want: `<p><a href="https://example.com"><code>a]b</code></a></p>`,
 		},
 		{
 			name: "nested markdown link inside link label does not emit nested anchor tags",
 			in:   "[see [inner](https://a.example)](https://b.example)",
-			want: `<a href="https://b.example">see [inner](https://a.example)</a>`,
+			want: `<p><a href="https://b.example">see [inner](https://a.example)</a></p>`,
 		},
 	}
 
@@ -230,7 +249,7 @@ func TestFormatHTMLUnderscoreItalics(t *testing.T) {
 		{"inside a link label", "[_a_ b](https://example.com)", `<a href="https://example.com"><i>a</i> b</a>`},
 		{"nearest opener wins", "_id and _x_", "_id and <i>x</i>"},
 		{"crossing bold stays as text", "**a _b** c_", "<b>a _b</b> c_"},
-		{"heading and bullet", "# _a_\n- _b_", "<b><i>a</i></b>\n• <i>b</i>"},
+		{"heading and bullet", "# _a_\n- _b_", "<b><i>a</i></b><br>• <i>b</i>"},
 
 		{"snake case", "set user_id and max_run_count", "set user_id and max_run_count"},
 		{"leading underscores", "for _, x := range y and _private", "for _, x := range y and _private"},
@@ -255,8 +274,8 @@ func TestFormatHTMLUnderscoreItalics(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			got := formatHTML(tc.in)
 			assertValidTelegramHTML(t, got)
-			if got != tc.want {
-				t.Errorf("formatHTML(%q)\n got %q\nwant %q", tc.in, got, tc.want)
+			if want := "<p>" + tc.want + "</p>"; got != want {
+				t.Errorf("formatHTML(%q)\n got %q\nwant %q", tc.in, got, want)
 			}
 		})
 	}
@@ -309,10 +328,81 @@ func TestFormatHTMLImageAndFileSnippets(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			got := formatHTML(tc.in)
-			if got != tc.want {
-				t.Fatalf("formatHTML(%q)\n got: %s\nwant: %s", tc.in, got, tc.want)
+			if want := "<p>" + tc.want + "</p>"; got != want {
+				t.Fatalf("formatHTML(%q)\n got: %s\nwant: %s", tc.in, got, want)
 			}
 			assertValidTelegramHTML(t, got)
+		})
+	}
+}
+
+// Telegram reads newlines and spaces in the HTML the way a browser does, so
+// what the agent's own spacing meant has to be written out.
+func TestFormatHTMLSpacing(t *testing.T) {
+	cases := []struct {
+		name, in, want string
+	}{
+		{"line breaks", "one\ntwo", "<p>one<br>two</p>"},
+		{"blank lines separate paragraphs", "one\n\n \ntwo\n", "<p>one</p><p>two</p>"},
+		{"nested bullets keep their indent", "- a\n  - b\n\t- c", "<p>• a<br>&nbsp;&nbsp;• b<br>&nbsp;&nbsp;&nbsp;&nbsp;• c</p>"},
+		{"an empty heading is a blank line", "a\n# \nb", "<p>a</p><p>b</p>"},
+		{"tabs and lines in code", "```\nif a {\n\tb()\n}\n```", "<pre>if a {\n    b()\n}</pre>"},
+		{"an empty code block shows nothing", "a\n```go\n```\nb", "<p>a<br>b</p>"},
+		{"no text at all", "\n# \n", ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := formatHTML(tc.in)
+			assertValidTelegramHTML(t, got)
+			if got != tc.want {
+				t.Errorf("formatHTML(%q)\n got %q\nwant %q", tc.in, got, tc.want)
+			}
+		})
+	}
+}
+
+// Rich Markdown would read these as a formula, marked text, a spoiler and
+// tags. The converter must hand them over as the characters they are.
+func TestFormatHTMLKeepsRichMarkdownSyntaxAsText(t *testing.T) {
+	const in = "echo $HOME and $PATH || exit 1, ==x== ||y|| <details>z</details> <br>"
+	const want = "<p>echo $HOME and $PATH || exit 1, ==x== ||y|| &lt;details&gt;z&lt;/details&gt; &lt;br&gt;</p>"
+	if got := formatHTML(in); got != want {
+		t.Errorf("formatHTML(%q)\n got %q\nwant %q", in, got, want)
+	}
+}
+
+func TestFormatHTMLLinkAddresses(t *testing.T) {
+	cases := []struct {
+		name, in, want string
+	}{
+		{"mail and phone", "[a](mailto:a@example.com) [b](tel:+123)", `<a href="mailto:a@example.com">a</a> <a href="tel:+123">b</a>`},
+		{"characters Telegram drops a link over", "[a](<https://example.com/?q=\"b c\"\u3000d>)",
+			`<a href="https://example.com/?q=%22b%20c%22%E3%80%80d">a</a>`},
+		{"other text stays readable", "[a](https://example.com/日本?a=1&b=2)", `<a href="https://example.com/日本?a=1&amp;b=2">a</a>`},
+		{"a domain without a scheme", "[docs](example.com) [a](Example.com?q=1#b)",
+			`<a href="http://example.com">docs</a> <a href="http://Example.com?q=1#b">a</a>`},
+		{"a domain with a path or a port", "[a](docs.example.co.uk/x/README.md) [b](example.com:8080) [c](example.com:8080/x)",
+			`<a href="http://docs.example.co.uk/x/README.md">a</a> <a href="http://example.com:8080">b</a> <a href="http://example.com:8080/x">c</a>`},
+		{"a domain in another script", "[a](例子.中国) [b](<münchen.de/a b>)",
+			`<a href="http://例子.中国">a</a> <a href="http://münchen.de/a%20b">b</a>`},
+		{"an IP address", "[a](10.0.0.5:3000/x)", `<a href="http://10.0.0.5:3000/x">a</a>`},
+		{"a site on a shared domain", "[a](octocat.github.io)", `<a href="http://octocat.github.io">a</a>`},
+		{"a domain that ends like a file, with a path", "[a](docs.rs/serde)", `<a href="http://docs.rs/serde">a</a>`},
+		{"file names", "[a](README.md) [b](main.go) [c](install.sh#L3) [d](app.py:12) [e](main.go:42) [f](notes.txt)", "a b c d e f"},
+		{"paths", "[a](docs/a.md) [b](./example.com) [c](../example.com) [d](.github/x.yml) [e](/example.com/a) [f](v1.2/a.md)", "a b c d e f"},
+		{"not a host", "[a](a..com) [b](com) [c](.com) [d](example.com:99999) [e](example.com:0) [f](my_host.com) [g](me@example.com) [h](2001:db8::1)", "a b c d e f g h"},
+		{"an unlinked mention", "[**MUL-12**](mention://issue/x)", "<b>MUL-12</b>"},
+		{"a relative path", "[main.go](server/main.go) ![a](/a.png)", "main.go a"},
+		{"an anchor", "[top](#top)", "top"},
+		{"a script", "[a](javascript:alert(1))", "a"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := formatHTML(tc.in)
+			assertValidTelegramHTML(t, got)
+			if want := "<p>" + tc.want + "</p>"; got != want {
+				t.Errorf("formatHTML(%q)\n got %q\nwant %q", tc.in, got, want)
+			}
 		})
 	}
 }
@@ -399,7 +489,7 @@ func TestFormatHTMLUnfinishedMarkdown(t *testing.T) {
 				t.Fatalf("formatHTML took %v, want at most %v", elapsed, maxRenderTime)
 			}
 			assertValidTelegramHTML(t, got)
-			if tc.want != "" && got != tc.want {
+			if tc.want != "" && got != "<p>"+tc.want+"</p>" {
 				t.Errorf("formatHTML(%s) mismatch:\n got len=%d\nwant len=%d", tc.name, len(got), len(tc.want))
 			}
 		})

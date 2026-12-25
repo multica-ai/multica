@@ -32,6 +32,12 @@ export interface InboxListLiveMotion {
   arrivals: ReadonlyMap<string, V1RowArrivalMark>;
 }
 
+/** A heading shown above the row at index `at`, dividing the list in two. */
+export interface InboxListSection {
+  at: number;
+  header: ReactNode;
+}
+
 /** Kept-in-place state for the open row after it leaves the live Inbox list. */
 export interface InboxListKeptRow {
   itemId: string;
@@ -68,6 +74,7 @@ const INBOX_ROW_ESTIMATED_HEIGHT = 58;
  */
 export function InboxList({
   items,
+  section,
   view,
   selectedKey,
   keptRow,
@@ -85,6 +92,7 @@ export function InboxList({
   virtuosoRef: externalVirtuosoRef,
 }: {
   items: InboxItem[];
+  section?: InboxListSection;
   view: InboxView;
   selectedKey: string;
   /** Open row kept in place after auto-archive/snooze/filter drop (`keepOpenInboxRow`). */
@@ -244,9 +252,9 @@ export function InboxList({
       >
         <div className={items.length > 0 ? "py-1" : undefined}>
           <AnimatePresence initial={false}>
-            {items.map((item) => {
+            {items.flatMap((item, index) => {
               const rowKey = item.issue_id ?? item.id;
-              return (
+              const row = (
                 <V1AnimatedInboxRow
                   key={rowKey}
                   enterAnimated={liveMotion.enterKeys.has(rowKey)}
@@ -273,6 +281,7 @@ export function InboxList({
                   />
                 </V1AnimatedInboxRow>
               );
+              return index === section?.at ? [<div key="section-header">{section.header}</div>, row] : [row];
             })}
           </AnimatePresence>
         </div>
@@ -317,9 +326,9 @@ export function InboxList({
   }
 
   const computeItemKey = (_index: number, item: InboxItem) => item.id;
-  const itemContent = (_index: number, item: InboxItem) => {
+  const itemContent = (index: number, item: InboxItem) => {
     const rowKey = item.issue_id ?? item.id;
-    return (
+    const row = (
       <div className="relative">
         <InboxListItem
           item={item}
@@ -338,6 +347,7 @@ export function InboxList({
         )}
       </div>
     );
+    return index === section?.at ? <>{section.header}{row}</> : row;
   };
 
   // While the callback ref hasn't handed the scroll element over yet (the first

@@ -3,6 +3,7 @@
 import { use, useEffect, useRef, useState, type ReactNode } from "react";
 import { Archive, ArchiveRestore, ChevronDown, MoreHorizontal, Pencil, Settings2, Trash2 } from "@multica/ui/icons";
 import { SidebarToggleIcon } from "@multica/ui/components/ui/sidebar";
+import { Skeleton } from "@multica/ui/components/ui/skeleton";
 import { IconButton } from "@multica/ui/components/common/icon-button";
 import {
   DropdownMenu,
@@ -38,6 +39,7 @@ import { useNavigation } from "../../navigation";
 import { useT } from "../../i18n";
 import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
 import { ActionShortcutKeycaps } from "../../common/shortcut-keycaps";
+import { useSaveOnLeave } from "../../common/use-save-on-leave";
 import { ChatPreviewDockContext } from "../../editor/preview-dock";
 import { useRightSidebarShortcut } from "../../layout/animated-right-sidebar";
 import { ChatAutomationButton } from "./chat-automation-button";
@@ -51,11 +53,13 @@ import { ChatWakeupHeaderButton, useChatWakeups } from "./chat-wakeups";
 export function ChatSessionHeader({
   session,
   agent,
+  agentLoading,
   onArchive,
   leading,
 }: {
   session: ChatSession;
   agent: Agent | null;
+  agentLoading?: boolean;
   // Archiving the open conversation must move the pane off it (advance to the
   // next chat on desktop, back to the list on mobile), so the parent owns it —
   // see ChatPage.handleArchive. Falls back to a plain status flip if unwired.
@@ -89,6 +93,7 @@ export function ChatSessionHeader({
   // that intent so the final composed value is committed, not the draft.
   const commitAfterCompositionRef = useRef(false);
   const blurCommitTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useSaveOnLeave(() => inputRef.current?.blur());
 
   const title = session.title?.trim() || t(($) => $.window.untitled);
 
@@ -306,7 +311,7 @@ export function ChatSessionHeader({
               ]
             : []
         }
-        leaf={leaf}
+        leaf={agentLoading && !agent ? <Skeleton className="h-5 w-40" /> : leaf}
         actions={
           <div className="flex items-center gap-0.5">
           {v1Enabled ? (

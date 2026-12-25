@@ -423,6 +423,13 @@
     "queue_label": "ウェイクアップ：{{title}}",
     "queue_fallback": "ウェイクアップ"
   },
+  "quote": {
+    "reply": "引用返信",
+    "clear": "引用を削除",
+    "you": "あなた",
+    "unavailable": "元のメッセージは表示できません",
+    "send_failed_toast": "引用したメッセージは利用できなくなりました。引用を削除すると送信できます。"
+  },
   "minimap": {
     "aria_label": "会話アウトライン",
     "heading": "会話 · {{count}} ターン",

@@ -580,6 +580,38 @@ it("supports inline folder rename and copies shareable link from row menu", asyn
   );
 });
 
+/** A name field takes a blur from the frame after it opened. */
+const nextFrame = () => new Promise((resolve) => requestAnimationFrame(resolve));
+
+it("saves a rename when the page goes away", async () => {
+  apiMock.renameDocFolder.mockResolvedValue({ ...folder("specs", "Product Specs") });
+  renderTree();
+
+  fireEvent.click(screen.getByRole("button", { name: "More actions for Specs" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Rename" }));
+  const input = await screen.findByRole("textbox", { name: "Rename" });
+  await nextFrame();
+  fireEvent.change(input, { target: { value: "Product Specs" } });
+  fireEvent(window, new Event("pagehide"));
+  await waitFor(() =>
+    expect(apiMock.renameDocFolder).toHaveBeenCalledExactlyOnceWith("specs", "Product Specs"),
+  );
+});
+
+it("creates no folder from a half-typed name when the page goes away", async () => {
+  renderTree();
+
+  fireEvent.click(screen.getByRole("button", { name: "New in Workspace" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "New folder" }));
+  const input = await screen.findByRole("textbox", { name: "New folder" });
+  await nextFrame();
+  fireEvent.change(input, { target: { value: "Des" } });
+  fireEvent(window, new Event("pagehide"));
+  fireEvent(window, new Event("popstate"));
+  expect(input).toHaveFocus();
+  expect(apiMock.createDocFolder).not.toHaveBeenCalled();
+});
+
 it("settings popover switches sort order, doc counts, and expand/collapse all", async () => {
   qc.setQueryData(docKeys.tree("ws"), {
     folders: [
@@ -598,7 +630,10 @@ it("settings popover switches sort order, doc counts, and expand/collapse all", 
   expect(folderOrder()).toEqual(["b", "a"]);
 
   // Open settings popover and switch to Name (A–Z).
-  fireEvent.click(screen.getByRole("button", { name: "Display settings" }));
+  const settings = screen.getByRole("button", { name: "Display settings" });
+  expect(settings).toHaveAttribute("data-size", "icon-sm");
+  expect(settings.querySelector("svg")).toHaveClass("size-4");
+  fireEvent.click(settings);
   fireEvent.click(await screen.findByRole("radio", { name: "Name (A–Z)" }));
   expect(folderOrder()).toEqual(["a", "b"]);
 

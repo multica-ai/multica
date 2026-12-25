@@ -1,5 +1,6 @@
 "use client";
 
+import { defaultStorage } from "./storage";
 import { paths } from "../paths/paths";
 
 // Native system notification bridge for the WEB app.
@@ -27,14 +28,20 @@ export interface SystemNotificationPayload {
   issueKey?: string;
   /** Chat alerts open Chat directly, without an inbox item. */
   chatSessionId?: string;
+  projectId?: string;
   title: string;
   body: string;
 }
 
 export function systemNotificationPath(
-  { slug, issueKey, chatSessionId }: Pick<SystemNotificationPayload, "slug" | "issueKey" | "chatSessionId">,
+  { slug, issueKey, chatSessionId, projectId, itemId }: Pick<SystemNotificationPayload, "slug" | "issueKey" | "chatSessionId" | "projectId"> & { itemId?: string },
 ): string | null {
   if (!slug) return null;
+  if (projectId) {
+    if (!chatSessionId) return null;
+    const params = new URLSearchParams({ chat: chatSessionId, alert: itemId ?? "" });
+    return `${paths.workspace(slug).projectDetail(projectId)}?${params}`;
+  }
   if (chatSessionId) return `${paths.workspace(slug).chat()}?session=${encodeURIComponent(chatSessionId)}`;
   return issueKey ? `${paths.workspace(slug).inbox()}?issue=${encodeURIComponent(issueKey)}` : null;
 }
@@ -49,6 +56,36 @@ function getNativeNotificationAPI() {
 export function systemNotificationSuppressedByFocus(): boolean {
   return !getNativeNotificationAPI()?.showNotification &&
     typeof document !== "undefined" && document.hasFocus();
+}
+
+// A shared Web Lock lasts only while a user has a foreground tab. A crashed
+// tab automatically releases it. Desktop has the equivalent gate in main.
+export function holdProjectNotificationFocus(userId: string) {
+  if (getNativeNotificationAPI()?.showNotification || !navigator.locks) return;
+  let release!: () => void;
+  const focused = new Promise<void>(resolve => { release = resolve; });
+  void navigator.locks.request(`project-focus:${userId}`, { mode: "shared" }, () => focused).catch(() => {});
+  return release;
+}
+
+// Consume a signal even when suppressed so a late socket cannot replay it.
+// Only message IDs are stored. Browsers without locks still coalesce by tag.
+export async function claimProjectNotification(userId: string, id: string): Promise<boolean> {
+  if (getNativeNotificationAPI()?.showNotification) return true;
+  const key = `multica:project-alerts:${userId}`;
+  const claim = async () => {
+    try {
+      const ids = (defaultStorage.getItem(key) ?? "").split(",");
+      if (ids.includes(id)) return false;
+      defaultStorage.setItem(key, [...ids.slice(-199), id].join(","));
+    } catch {
+      // Storage is optional in private browsing.
+    }
+    if (systemNotificationSuppressedByFocus()) return false;
+    if (!navigator.locks) return true;
+    return navigator.locks.request(`project-focus:${userId}`, { ifAvailable: true }, lock => !!lock);
+  };
+  return navigator.locks ? navigator.locks.request(key, claim) : claim();
 }
 
 export function showSystemNotification(payload: SystemNotificationPayload): void {

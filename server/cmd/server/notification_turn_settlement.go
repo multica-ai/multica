@@ -437,6 +437,27 @@ func reportedBefore(ctx context.Context, q *db.Queries, workspaceID, issueID, ru
 	return canBeReport(parseMentions(comment.Content), isAgentQuestionPayload(comment.Question)), nil
 }
 
+// isRequestWaiting reports whether an agent of the request stopped to wait for
+// something that will start the work again. Any of its agents may have set the
+// wait, not only the one that wrote the report: a reviewer approves, and the
+// leader it hands back to waits for CI.
+func isRequestWaiting(ctx context.Context, q *db.Queries, report db.Comment, request pgtype.UUID) (bool, error) {
+	runs, err := q.ListWaitingRuns(ctx, db.ListWaitingRunsParams{WorkspaceID: report.WorkspaceID, IssueID: report.IssueID})
+	if err != nil {
+		return false, err
+	}
+	for _, run := range runs {
+		of, err := q.GetTaskRequest(ctx, run)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return false, err
+		}
+		if err == nil && of == request {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // deliverReport notifies the issue's subscribers of a request's result and marks
 // the issue unread. Whoever asked gets it wherever the agent wrote it, even on
 // someone else's issue. A report that already @mentions specific people reached
@@ -453,6 +474,18 @@ func reportedBefore(ctx context.Context, q *db.Queries, workspaceID, issueID, ru
 // statement and go on, but that statement also fails the commit.
 func deliverReport(ctx context.Context, q *db.Queries, pub inbox.Publisher, workspaceID string, issue db.LockIssueForReportsRow, request pgtype.UUID, comment db.Comment, settledElsewhere bool) error {
 	issueID, authorID := util.UUIDToString(comment.IssueID), util.UUIDToString(comment.AuthorID)
+	waiting, err := isRequestWaiting(ctx, q, comment, request)
+	if err != nil {
+		return err
+	}
+	fields := map[string]string{"comment_id": util.UUIDToString(comment.ID), inbox.SquadResultDetail: "true"}
+	if waiting {
+		fields[inbox.RequestWaitingDetail] = "true"
+	}
+	details, err := json.Marshal(fields)
+	if err != nil {
+		return err
+	}
 	recipients, err := q.ListCommentRecipients(ctx, db.ListCommentRecipientsParams{IssueID: comment.IssueID, CommentID: comment.ID})
 	if err != nil {
 		return err
@@ -468,7 +501,7 @@ func deliverReport(ctx context.Context, q *db.Queries, pub inbox.Publisher, work
 		}
 	}
 	if len(live) > 0 {
-		if err := q.MarkHandoffAsResult(ctx, db.MarkHandoffAsResultParams{IssueID: comment.IssueID, CommentID: comment.ID}); err != nil {
+		if err := q.MarkHandoffAsResult(ctx, db.MarkHandoffAsResultParams{IssueID: comment.IssueID, CommentID: comment.ID, ResultDetails: details}); err != nil {
 			return err
 		}
 		for _, id := range live {
@@ -481,13 +514,6 @@ func deliverReport(ctx context.Context, q *db.Queries, pub inbox.Publisher, work
 		}
 	}
 
-	details, err := json.Marshal(map[string]string{
-		"comment_id":            util.UUIDToString(comment.ID),
-		inbox.SquadResultDetail: "true",
-	})
-	if err != nil {
-		return err
-	}
 	author := events.Event{
 		Type:        "task:completed",
 		WorkspaceID: workspaceID,

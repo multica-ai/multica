@@ -65,7 +65,13 @@ export function SkillsTab({
   const { t } = useT("agents");
   const qc = useQueryClient();
   const wsId = useWorkspaceId();
-  const { data: workspaceSkills = [] } = useQuery(skillListOptions(wsId));
+  const { data: workspaceSkills = [], isPending: workspaceSkillsPending } =
+    useQuery(skillListOptions(wsId));
+  // The agent's own skill entries carry id and name; a description is the
+  // skill's, so it comes from the workspace skills.
+  const skillDescriptions = new Map(
+    workspaceSkills.map((skill) => [skill.id, skill.description]),
+  );
   const canReadRuntime =
     runtime != null && isRuntimeUsableForUser(runtime, currentUserId ?? null);
   const runtimeId =
@@ -189,6 +195,12 @@ export function SkillsTab({
             {agent.skills.map((skill) => {
               const enabled = skill.enabled !== false;
               const busy = busyId === skill.id;
+              // Blank rather than "No description" while it is not known yet.
+              const description =
+                skillDescriptions.get(skill.id) ||
+                (workspaceSkillsPending
+                  ? "\u00a0"
+                  : t(($) => $.tab_body.skills.no_description));
               return (
                 <li key={skill.id} className="flex items-center gap-3 p-3">
                   {skill.restricted ? (
@@ -222,7 +234,7 @@ export function SkillsTab({
                           {skill.name}
                         </span>
                         <span className="block truncate text-caption text-muted-foreground">
-                          {skill.description || t(($) => $.tab_body.skills.no_description)}
+                          {description}
                         </span>
                       </span>
                     </button>

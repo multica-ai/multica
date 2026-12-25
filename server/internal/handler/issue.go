@@ -42,6 +42,15 @@ import (
 )
 
 // IssueResponse is the JSON response for an issue.
+// subIssueLayoutResponse describes the sub-issue list an issue page is about
+// to load, counting only the children the caller can see.
+type subIssueLayoutResponse struct {
+	Total int32 `json:"total"`
+	// Groups is the number of stage headings: one per stage plus one for the
+	// unstaged rest, or 0 when no child has a stage.
+	Groups int32 `json:"groups"`
+}
+
 type IssueResponse struct {
 	ID          string  `json:"id"`
 	WorkspaceID string  `json:"workspace_id"`
@@ -133,6 +142,10 @@ type IssueResponse struct {
 	// request (MUL-11318). Omitted when not asked for or when loading failed;
 	// an issue without pins gets [].
 	PinnedComments *[]CommentResponse `json:"pinned_comments,omitempty"`
+	// SubIssueLayout is detail-only and opt-in through
+	// ?include=sub_issue_layout. The issue page reserves its sub-issue list's
+	// height from it. Omitted when not asked for or when loading failed.
+	SubIssueLayout *subIssueLayoutResponse `json:"sub_issue_layout,omitempty"`
 	// duplicateOfIssueID is the raw mark, kept off the wire; see DuplicateOf.
 	duplicateOfIssueID pgtype.UUID
 }
@@ -2691,6 +2704,8 @@ func (h *Handler) GetIssue(w http.ResponseWriter, r *http.Request) {
 			Attachments:   slices.Contains(fields, "attachments"),
 		}
 	}
+	includes := strings.Split(r.URL.Query().Get("include"), ",")
+	needs.SubIssueLayout = slices.Contains(includes, "sub_issue_layout") || slices.Contains(fields, "sub_issue_layout")
 	resp, err := h.issueDetailResponse(r, issue, hidden, needs, attachmentURLModeFromRequest(r))
 	if err != nil {
 		if writeQueryCancellation(w, r, err) {
@@ -2700,7 +2715,7 @@ func (h *Handler) GetIssue(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if slices.Contains(strings.Split(r.URL.Query().Get("include"), ","), "pinned_comments") || slices.Contains(fields, "pinned_comments") {
+	if slices.Contains(includes, "pinned_comments") || slices.Contains(fields, "pinned_comments") {
 		pinned, err := h.pinnedCommentResponses(r, issue)
 		if writeQueryCancellation(w, r, err) {
 			return
@@ -2738,7 +2753,7 @@ var errIssueSourceContext = errors.New("load issue source context")
 func (h *Handler) issueDetailResponse(r *http.Request, issue db.Issue, hidden projectaccess.Hidden, needs issueDetailReadNeeds, attachmentMode attachmentURLMode) (IssueResponse, error) {
 	prefix := h.getIssuePrefix(r.Context(), issue.WorkspaceID)
 	resp := issueToResponse(issue, prefix)
-	detail := h.readIssueDetail(r.Context(), issue, needs)
+	detail := h.readIssueDetail(r.Context(), issue, hidden, needs)
 	h.fillStatusCategory(r.Context(), issue.WorkspaceID, hidden, &resp)
 	detailLabels := labelResponsesByIssue(detail.labels, detail.labelsErr)[uuidToString(issue.ID)]
 	if detailLabels == nil {
@@ -2775,6 +2790,22 @@ func (h *Handler) issueDetailResponse(r *http.Request, issue db.Issue, hidden pr
 		// row, which the description editor needs to restore a file.
 		for _, a := range service.AttachmentsOnIssue(issue.Description.String, detail.attachments) {
 			resp.Attachments = append(resp.Attachments, h.attachmentToResponse(a, attachmentMode))
+		}
+	}
+
+	if needs.SubIssueLayout {
+		if isQueryCancellation(r, detail.subIssueLayoutErr) {
+			return IssueResponse{}, detail.subIssueLayoutErr
+		}
+		if detail.subIssueLayoutErr != nil {
+			slog.Warn("load sub-issue layout failed", append(logger.RequestAttrs(r), "issue_id", uuidToString(issue.ID), "error", detail.subIssueLayoutErr)...)
+		} else {
+			row := detail.subIssueLayout
+			layout := subIssueLayoutResponse{Total: row.Total, Groups: row.Stages}
+			if row.Staged > 0 && row.Staged < row.Total {
+				layout.Groups++
+			}
+			resp.SubIssueLayout = &layout
 		}
 	}
 
@@ -3963,6 +3994,7 @@ func (h *Handler) CreateIssue(w http.ResponseWriter, r *http.Request) {
 		h.recordPRAutoCompleteActivity(r.Context(), issue, creatorType, actualCreatorID, true)
 	}
 	resp.RunOutcome = h.createIssueRunOutcome(r, issue, res.AssignedTaskID, req.SuppressRun, creatorType, actualCreatorID, workspaceID)
+	h.processChildEvents(r.Context(), issue.ParentIssueID)
 	writeJSON(w, http.StatusCreated, CreateIssueResponse{IssueResponse: resp, PRAutoCompleteDisabled: req.PRAutoCompleteDisabled})
 }
 
@@ -5922,6 +5954,7 @@ type BatchDeleteIssuesRequest struct {
 
 func (h *Handler) BatchDeleteIssues(w http.ResponseWriter, r *http.Request) {
 	r = h.withBlockerViewer(r)
+	r = h.withWakeupActor(r)
 	var req BatchDeleteIssuesRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request body")

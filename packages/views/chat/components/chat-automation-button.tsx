@@ -16,6 +16,7 @@ import { cn } from "@multica/ui/lib/utils";
 import { parseWorkspaceAutomationSettings } from "@multica/core/autopilots";
 import { useUpdateAutopilot, useUpdateAutopilotTrigger } from "@multica/core/autopilots/mutations";
 import { autopilotDetailOptions, autopilotListOptions } from "@multica/core/autopilots/queries";
+import { isRunSkippedByLimit } from "@multica/core/billing";
 import { useFireChatWakeup } from "@multica/core/chat/mutations";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useCurrentWorkspace, useWorkspacePaths } from "@multica/core/paths";
@@ -27,6 +28,7 @@ import { parseCron, toCron } from "../../autopilots/components/schedule-editor/c
 import { getDefaultScheduleConfig, type ScheduleConfig } from "../../autopilots/components/schedule-editor/model";
 import { ScheduleEditor } from "../../autopilots/components/schedule-editor/schedule-editor";
 import { useCancelChatFollowup } from "../../autopilots/components/use-cancel-followup";
+import { useAutopilotRunsStatus, useFormatLimitDate } from "../../billing/autopilot-limit";
 import { browserTimezone } from "../../common/timezone-select";
 import { useLocale, useT } from "../../i18n";
 import { AppLink } from "../../navigation";
@@ -317,7 +319,13 @@ function RoutineItem({
   const canWrite = routine.can_write !== false;
   const active = routine.status === "active";
   const scheduled = (routine.trigger_kinds ?? []).includes("schedule");
-  const next = active ? time(routine.next_run_at) : "";
+  const { resumeAt } = useAutopilotRunsStatus(wsId);
+  const formatLimitDate = useFormatLimitDate();
+  const skipped = !!routine.next_run_at && isRunSkippedByLimit(routine.next_run_at, resumeAt);
+  const nextTime = skipped
+    ? t(($) => $.page.next_run_after, { date: formatLimitDate(resumeAt) })
+    : time(routine.next_run_at);
+  const next = active ? nextTime : "";
   const meta = [
     summary(routine, workspaceQuiet).schedule ?? (scheduled ? null : t(($) => $.automation.routines.on_event)),
     active ? next && t(($) => $.automation.popover.next_run, { time: next }) : t(($) => $.status.paused),
