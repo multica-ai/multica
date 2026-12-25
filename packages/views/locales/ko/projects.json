@@ -126,8 +126,10 @@
     "none": "우선순위 없음"
   },
   "lead": {
-    "agent": "담당 에이전트",
+    "agent": "Lead Agent",
+    "label": "프로젝트 리드",
     "no_lead": "리드 없음",
+    "no_project_lead": "프로젝트 리드 없음",
     "assign_placeholder": "리드 지정...",
     "members_group": "멤버",
     "agents_group": "에이전트",

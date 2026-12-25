@@ -550,6 +550,11 @@ type AgentTaskResponse struct {
 
 	ProcessCleanupCapability string `json:"process_cleanup_capability,omitempty"`
 
+	// StartProgressPublished is set only on the start response. It tells the
+	// daemon that the server published the run's start milestone, so the daemon
+	// must not report it. Absent on older servers, which rely on that report.
+	StartProgressPublished bool `json:"start_progress_published,omitempty"`
+
 	// MUL-8218: set only when the trigger comment was edited AFTER the run
 	// whose session this claim resumes had started, so that session's history
 	// may still hold an earlier version of the text. EditedAt is RFC3339;

@@ -78,6 +78,7 @@ import { IssueViewHeader } from "../../issue-views/view-header";
 import { useRightSidebarShortcut } from "../../layout/animated-right-sidebar";
 import { PAGE_GUTTER } from "../../layout/page-header";
 import { useT } from "../../i18n";
+import type { TourAnchor } from "@multica/core/layout-tour";
 import { ArchivedProjectNotice, ArchivedProjectTag } from "./project-archive";
 import { ProjectWorkbenchChat } from "./project-workbench-chat";
 import { createOverviewDraft } from "@multica/core/projects";
@@ -601,6 +602,7 @@ export function ProjectWorkbench({
         type="button"
         aria-pressed={!showingTasks}
         data-testid={expanded ? "project-workbench-restore-split-btn" : undefined}
+        data-tour-anchor={expanded ? ("conversation" satisfies TourAnchor) : undefined}
         onClick={expanded ? handleRestoreSplit : undefined}
         className="relative h-7 rounded-md px-2 hover:text-foreground aria-pressed:bg-surface aria-pressed:text-foreground aria-pressed:shadow-surface"
       >
@@ -608,6 +610,7 @@ export function ProjectWorkbench({
         {expanded && <ProjectReplyMark projectId={project.id} className="absolute top-0.5 right-0.5" />}
       </button>
       <div
+        data-tour-anchor={"board" satisfies TourAnchor}
         className={cn(
           "relative flex h-7 items-center rounded-md",
           expanded && "pr-4",

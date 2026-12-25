@@ -19,6 +19,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/integrations/channel"
 	"github.com/multica-ai/multica/server/internal/integrations/channel/engine"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/httptransport"
 )
 
 func TestInboundMediaWithoutStorageIsExplicitlyUnavailable(t *testing.T) {
@@ -216,7 +217,7 @@ func TestMediaUploadUsesHTTP1ToTheCDN(t *testing.T) {
 	defer server.Close()
 	base := server.Client().Transport.(*http.Transport)
 	base.ForceAttemptHTTP2 = true
-	resp, err := (&http.Client{Transport: http1Transport(base)}).Post(server.URL, "application/octet-stream", strings.NewReader("x"))
+	resp, err := (&http.Client{Transport: httptransport.HTTP1Only(base)}).Post(server.URL, "application/octet-stream", strings.NewReader("x"))
 	if err != nil {
 		t.Fatal(err)
 	}

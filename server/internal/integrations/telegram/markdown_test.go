@@ -2,6 +2,7 @@ package telegram
 
 import (
 	"encoding/xml"
+	"html"
 	"io"
 	"strings"
 	"testing"
@@ -422,76 +423,78 @@ func distinctBackticksLine(targetLen int) string {
 	return b.String()
 }
 
+// A marker that never closes must not make the renderer scan the rest of the
+// line again: rendering holds a lock that all Telegram streams share. A time
+// limit would fail on a busy machine, so the test compares a line with one 4
+// times as long. That takes about 4 times as long when the line is read once,
+// 16 times when every marker reads on to the end, and 64 times when each of
+// those reads does the same again.
 func TestFormatHTMLUnfinishedMarkdown(t *testing.T) {
-	const maxRenderTime = 100 * time.Millisecond
-
+	repeated := func(unit string) func(int) string {
+		return func(n int) string { return strings.Repeat(unit, n/len(unit)) }
+	}
 	cases := []struct {
 		name string
-		in   string
-		want string
+		in   func(n int) string
+		// maxGrowth is 8 when not set.
+		maxGrowth int
 	}{
+		{name: "mixed unfinished emphasis links strike and code", in: unfinishedMarkdownLine},
+		{name: "repeated unclosed single stars", in: repeated("*a ")},
+		{name: "repeated unclosed triple stars with links", in: repeated("***a [b ")},
+		{name: "repeated unclosed strikethrough with links", in: repeated("~~a [b ")},
+		{name: "repeated unclosed underscores with links", in: repeated("_a [b ")},
+		{name: "repeated unclosed distinct-length backtick runs", in: distinctBackticksLine},
+		{name: "repeated unclosed link destinations", in: repeated("[a](b")},
+		{name: "repeated unclosed angle-bracket destinations", in: repeated("[a](<b")},
 		{
-			name: "mixed unfinished emphasis links strike and code",
-			in:   unfinishedMarkdownLine(3500),
-		},
-		{
-			name: "repeated unclosed single stars",
-			in:   strings.Repeat("*a ", 1167),
-			want: strings.Repeat("*a ", 1167),
-		},
-		{
-			name: "repeated unclosed triple stars with links",
-			in:   strings.Repeat("***a [b ", 438),
-			want: strings.Repeat("***a [b ", 438),
-		},
-		{
-			name: "repeated unclosed strikethrough with links",
-			in:   strings.Repeat("~~a [b ", 500),
-			want: strings.Repeat("~~a [b ", 500),
-		},
-		{
-			name: "repeated unclosed underscores with links",
-			in:   strings.Repeat("_a [b ", 584),
-			want: strings.Repeat("_a [b ", 584),
-		},
-		{
-			name: "repeated unclosed distinct-length backtick runs",
-			in:   distinctBackticksLine(3500),
-			want: distinctBackticksLine(3500),
-		},
-		{
-			name: "repeated unclosed link destinations",
-			in:   strings.Repeat("[a](b", 700),
-			want: strings.Repeat("[a](b", 700),
-		},
-		{
-			name: "repeated unclosed angle-bracket destinations",
-			in:   strings.Repeat("[a](<b", 584),
-			want: strings.Repeat("[a](&lt;b", 584),
-		},
-		{
-			name: "repeated escaped open brackets with single closing bracket",
-			in:   strings.Repeat(`\[`, 1750) + "]",
-			want: strings.Repeat(`\[`, 1750) + "]",
+			// Every bracket does read on to the end here. The line is shorter
+			// to keep a single run short.
+			name:      "repeated escaped open brackets with single closing bracket",
+			in:        func(n int) string { return strings.Repeat(`\[`, n/8) + "]" },
+			maxGrowth: 32,
 		},
 		{
 			name: "unclosed bold before many closed italics",
-			in:   strings.Repeat("**a ", 437) + strings.Repeat("*b* ", 438),
-			want: strings.Repeat("**a ", 437) + strings.Repeat("<i>b</i> ", 438),
+			in: func(n int) string {
+				return strings.Repeat("**a ", n/8) + strings.Repeat("*b* ", n/8)
+			},
 		},
 	}
 
+	// The only markup in these lines that closes. The rest shows as typed.
+	closedMarkup := strings.NewReplacer(
+		"*b*", "<i>b</i>",
+		"`d ***a [b ~~c `", "<code>d ***a [b ~~c </code>",
+	)
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			start := time.Now()
-			got := formatHTML(tc.in)
-			if elapsed := time.Since(start); elapsed > maxRenderTime {
-				t.Fatalf("formatHTML took %v, want at most %v", elapsed, maxRenderTime)
-			}
+			short, long := tc.in(maxMessageUnits/4), tc.in(maxMessageUnits)
+			got := formatHTML(long)
 			assertValidTelegramHTML(t, got)
-			if tc.want != "" && got != "<p>"+tc.want+"</p>" {
-				t.Errorf("formatHTML(%s) mismatch:\n got len=%d\nwant len=%d", tc.name, len(got), len(tc.want))
+			want := "<p>" + closedMarkup.Replace(html.EscapeString(long)) + "</p>"
+			if got != want {
+				t.Errorf("formatHTML mismatch:\n got len=%d\nwant len=%d", len(got), len(want))
 			}
+
+			maxGrowth := tc.maxGrowth
+			if maxGrowth == 0 {
+				maxGrowth = 8
+			}
+			fastest := func(best time.Duration, in string) time.Duration {
+				start := time.Now()
+				formatHTML(in)
+				return min(best, time.Since(start))
+			}
+			// The fastest run of each is the one the machine did not interrupt.
+			shortTime, longTime := time.Hour, time.Hour
+			for i := range 50 {
+				shortTime, longTime = fastest(shortTime, short), fastest(longTime, long)
+				if i >= 10 && longTime <= time.Duration(maxGrowth)*shortTime {
+					return
+				}
+			}
+			t.Errorf("a line 4 times as long took %v instead of %v, over %d times as long", longTime, shortTime, maxGrowth)
 		})
 	}
 }

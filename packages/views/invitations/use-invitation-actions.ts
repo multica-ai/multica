@@ -21,23 +21,22 @@ export function useInvitationActions() {
   const accept = useMutation({
     mutationFn: async (invitation: Invitation) => {
       await api.acceptInvitation(invitation.id);
-      // The accept transaction already sets onboarded_at; this records the
-      // completion path and brings the local user out of the
-      // un-onboarded state before guards look at it. Losing the completion
-      // path is fine, but the local user must be onboarded before entering
-      // the workspace or its layout bounces back to onboarding.
-      if (!hasOnboarded) {
-        const { setUser, refreshMe } = useAuthStore.getState();
-        try {
-          setUser(
-            await api.markOnboardingComplete({
-              completion_path: "invite_accept",
-              workspace_id: invitation.workspace_id,
-            }),
-          );
-        } catch {
-          await refreshMe();
-        }
+      // The accept transaction already sets onboarded_at; this records that
+      // the person came through the invited flow, which also settles the
+      // layout tour for accounts onboarded long ago, and updates the local
+      // user before guards and the tour look at it. Losing the record is
+      // fine, but a new user must be onboarded locally before entering the
+      // workspace or its layout bounces back to onboarding.
+      const { setUser, refreshMe } = useAuthStore.getState();
+      try {
+        setUser(
+          await api.markOnboardingComplete({
+            completion_path: "invite_accept",
+            workspace_id: invitation.workspace_id,
+          }),
+        );
+      } catch {
+        if (!hasOnboarded) await refreshMe();
       }
       // staleTime: 0 forces a real fetch — the joined workspace has to be in
       // the list before its slug can be resolved.

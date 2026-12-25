@@ -129,8 +129,10 @@
     "none": "Без приоритета"
   },
   "lead": {
-    "agent": "Ведущий агент",
+    "agent": "Lead Agent",
+    "label": "Руководитель",
     "no_lead": "Нет руководителя",
+    "no_project_lead": "Нет руководителя",
     "assign_placeholder": "Назначить руководителя...",
     "members_group": "Участники",
     "agents_group": "Агенты",
