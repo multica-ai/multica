@@ -1714,22 +1714,23 @@ func TestRequestReports_IssueGone(t *testing.T) {
 	}
 }
 
-// Two agents of one request fail. Nobody takes over the one that failed last,
-// but the request stays open while the coordinator still works on the other.
-func TestRequestReports_OneOfTwoFailedRunsTakenOver(t *testing.T) {
+// Two agents work on one request, and nobody takes over the one that failed last.
+// The request stays open while the coordinator still works on the other. After
+// that, a report is delivered unless the run that wrote it has been dealt with.
+func TestRequestReports_LastFailureNobodyTakesOver(t *testing.T) {
 	type failures struct {
 		*requestFixture
-		me, root, a, b string
+		me, root, leader, a, b string
 	}
 	setup := func(t *testing.T) *failures {
 		t.Helper()
 		fx := &failures{requestFixture: newRequestFixture(t, testutil.Cols{"status": "in_progress"})}
 		fx.me = fx.member(t, "me", "manual")
-		var leader []string
-		fx.root, leader = fx.ask(t, fx.me, "", fx.leaderID)
-		fx.a = fx.run(t, fx.workerA, testutil.Cols{"delegated_from_task_id": leader[0]})
-		fx.b = fx.run(t, fx.workerB, testutil.Cols{"delegated_from_task_id": leader[0]})
-		fx.complete(t, fx.leaderID, leader[0])
+		root, runs := fx.ask(t, fx.me, "", fx.leaderID)
+		fx.root, fx.leader = root, runs[0]
+		fx.a = fx.run(t, fx.workerA, testutil.Cols{"delegated_from_task_id": fx.leader})
+		fx.b = fx.run(t, fx.workerB, testutil.Cols{"delegated_from_task_id": fx.leader})
+		fx.complete(t, fx.leaderID, fx.leader)
 		return fx
 	}
 	fail := func(t *testing.T, fx *failures, run string) {
@@ -1770,19 +1771,29 @@ func TestRequestReports_OneOfTwoFailedRunsTakenOver(t *testing.T) {
 		fx.f.Exec(t, `UPDATE issue SET status = 'done' WHERE id = $1`, fx.issueID)
 	}
 
-	for _, silent := range []bool{false, true} {
-		name := "in another request"
-		if silent {
-			// A run that failed before the oldest waiting report is not among the
-			// runs that settlement loads.
-			name += ", after failing without a word"
-		}
-		t.Run(name, func(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		// Who left a comment. A run that failed before the oldest waiting report
+		// is not among the runs that settlement loads.
+		aReports, bReports bool
+		// A's first attempt left the comment, and its automatic retry failed.
+		retried bool
+	}{
+		{name: "A reported", aReports: true},
+		{name: "A reported and was retried", aReports: true, retried: true},
+		{name: "B reported", bReports: true},
+	} {
+		t.Run("in another request/"+tc.name, func(t *testing.T) {
 			fx := setup(t)
 			other := otherRequest(t, fx)
-			var report string
-			if !silent {
-				report = fx.say(t, fx.workerA, fx.a, fx.root, "A is still checking")
+			if tc.aReports {
+				fx.say(t, fx.workerA, fx.a, fx.root, "A is still checking")
+			}
+			if tc.retried {
+				fx.end(t, fx.a, "failed")
+				fx.a = fx.run(t, fx.workerA, testutil.Cols{
+					"retry_of_task_id": fx.a, "parent_task_id": fx.a, "delegated_from_task_id": fx.leader,
+				})
 			}
 			fail(t, fx, fx.a)
 			run := carrier(t, fx)
@@ -1792,8 +1803,9 @@ func TestRequestReports_OneOfTwoFailedRunsTakenOver(t *testing.T) {
 			fx.f.Exec(t, `
 				UPDATE agent_task_queue SET status = 'running', started_at = now(), delivered_comment_ids = ARRAY[trigger_comment_id]
 				WHERE id = $1`, run)
-			if silent {
-				report = fx.say(t, fx.workerB, fx.b, fx.root, "B is still checking")
+			var want []string
+			if tc.bReports {
+				want = append(want, fx.say(t, fx.workerB, fx.b, fx.root, "B is still checking"))
 			}
 			closeIssue(t, fx)
 			fail(t, fx, fx.b)
@@ -1801,14 +1813,59 @@ func TestRequestReports_OneOfTwoFailedRunsTakenOver(t *testing.T) {
 			sweepReports(t, fx.bus)
 			fx.wantResults(t, "while the leader works on A", fx.me)
 
-			// B's failure was never announced and nobody takes it over, so its
-			// request still delivers what it has.
-			result := fx.say(t, fx.leaderID, run, fx.root, "A is taken care of")
+			// What A had written is the leader's to report on now. What B had
+			// written is not: nobody takes B over.
+			want = append(want, fx.say(t, fx.leaderID, run, fx.root, "A is taken care of"))
 			fx.end(t, run, "completed")
 			settleRecoveries(t, run)
 			publishTaskCompletedEvent(fx.bus, fx.issueID, fx.leaderID, run)
 			sweepReports(t, fx.bus)
-			fx.wantResults(t, "after the leader", fx.me, report, result)
+			fx.wantResults(t, "after the leader", fx.me, want...)
+			if got := pendingReports(t, fx.issueID); len(got) != 0 {
+				t.Fatalf("pending = %v, want none", got)
+			}
+		})
+	}
+
+	// Nobody takes B over, which left nothing. The report that A left stands or
+	// falls with A's own run.
+	for _, tc := range []struct {
+		name  string
+		end   func(t *testing.T, fx *failures)
+		stays bool
+	}{
+		{name: "completed", stays: true, end: func(t *testing.T, fx *failures) {
+			fx.complete(t, fx.workerA, fx.a)
+		}},
+		{name: "completed by a retry", stays: true, end: func(t *testing.T, fx *failures) {
+			fx.end(t, fx.a, "failed")
+			fx.complete(t, fx.workerA, fx.run(t, fx.workerA, testutil.Cols{
+				"retry_of_task_id": fx.a, "parent_task_id": fx.a, "delegated_from_task_id": fx.leader,
+			}))
+		}},
+		{name: "cancelled", end: func(t *testing.T, fx *failures) {
+			fx.end(t, fx.a, "cancelled")
+			publishTaskCancelledEvent(fx.bus, fx.issueID, fx.workerA, fx.a)
+		}},
+	} {
+		t.Run("A was "+tc.name, func(t *testing.T) {
+			fx := setup(t)
+			var want []string
+			report := fx.say(t, fx.workerA, fx.a, fx.root, "A has something to say")
+			if tc.stays {
+				want = append(want, report)
+			}
+			tc.end(t, fx)
+			closeIssue(t, fx)
+			fail(t, fx, fx.b)
+			sweepReports(t, fx.bus)
+			fx.wantResults(t, "right after the failure", fx.me)
+			fx.age(t, "20 minutes")
+			sweepReports(t, fx.bus)
+			fx.wantResults(t, "when nobody took over", fx.me, want...)
+			if got := pendingReports(t, fx.issueID); len(got) != 0 {
+				t.Fatalf("pending = %v, want none", got)
+			}
 		})
 	}
 

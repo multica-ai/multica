@@ -114,6 +114,35 @@ func (q *Queries) GetIssueNotifySweepState(ctx context.Context) (GetIssueNotifyS
 	return i, err
 }
 
+const getReportRun = `-- name: GetReportRun :one
+WITH RECURSIVE attempt AS (
+    SELECT t.id, t.issue_id, t.status, 0 AS depth
+    FROM comment report
+    JOIN agent_task_queue t ON t.id = report.source_task_id
+    WHERE report.id = $1::uuid
+    UNION ALL
+    SELECT retry.id, retry.issue_id, retry.status, a.depth + 1
+    FROM attempt a
+    JOIN agent_task_queue retry ON retry.issue_id = a.issue_id AND retry.retry_of_task_id = a.id
+    WHERE a.depth < 256
+)
+SELECT id, status FROM attempt ORDER BY depth DESC LIMIT 1
+`
+
+type GetReportRunRow struct {
+	ID     pgtype.UUID `json:"id"`
+	Status string      `json:"status"`
+}
+
+// The run that wrote a report, or its last automatic retry, which answers for
+// the attempts before it.
+func (q *Queries) GetReportRun(ctx context.Context, commentID pgtype.UUID) (GetReportRunRow, error) {
+	row := q.db.QueryRow(ctx, getReportRun, commentID)
+	var i GetReportRunRow
+	err := row.Scan(&i.ID, &i.Status)
+	return i, err
+}
+
 const getTaskRequest = `-- name: GetTaskRequest :one
 WITH RECURSIVE lineage AS (
     SELECT t.id, 0 AS depth

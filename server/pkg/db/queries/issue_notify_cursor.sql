@@ -371,6 +371,22 @@ WHERE failed.issue_id = @issue_id::uuid
         AND (t.trigger_comment_id = c.id OR c.id = ANY(t.coalesced_comment_ids))
   );
 
+-- name: GetReportRun :one
+-- The run that wrote a report, or its last automatic retry, which answers for
+-- the attempts before it.
+WITH RECURSIVE attempt AS (
+    SELECT t.id, t.issue_id, t.status, 0 AS depth
+    FROM comment report
+    JOIN agent_task_queue t ON t.id = report.source_task_id
+    WHERE report.id = @comment_id::uuid
+    UNION ALL
+    SELECT retry.id, retry.issue_id, retry.status, a.depth + 1
+    FROM attempt a
+    JOIN agent_task_queue retry ON retry.issue_id = a.issue_id AND retry.retry_of_task_id = a.id
+    WHERE a.depth < 256
+)
+SELECT id, status FROM attempt ORDER BY depth DESC LIMIT 1;
+
 -- name: LatestLiveAgentCommentForTask :one
 -- Finds the newest live, non-system comment posted by @task_id on @issue_id.
 SELECT *

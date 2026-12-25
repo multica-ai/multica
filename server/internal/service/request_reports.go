@@ -77,8 +77,8 @@ type RequestProgress int
 
 const (
 	// RequestFinished: nothing runs or is queued for the request, and its last
-	// run ended cleanly, or failed without anyone being told. A wakeup it waits
-	// for does not keep it open.
+	// run ended cleanly, or failed without anyone being told and the report still
+	// stands. A wakeup it waits for does not keep it open.
 	RequestFinished RequestProgress = iota
 	// RequestRunning: some run of the request is still going or about to start.
 	RequestRunning
@@ -294,10 +294,7 @@ func (r *RequestRuns) Progress(ctx context.Context, report db.IssuePendingReport
 			if err != nil || another {
 				return RequestRunning, err
 			}
-			// Nobody did. The failure was not announced because someone would, so
-			// dropping the report would leave people with nothing. A recovery that
-			// starts after all, say once the issue is reopened, reports what it adds.
-			return RequestFinished, nil
+			return r.withoutRecovery(ctx, report)
 		}
 	}
 	return RequestAborted, nil
@@ -321,4 +318,34 @@ func (r *RequestRuns) anyRunRecovering(ctx context.Context, report db.IssuePendi
 		}
 	}
 	return false, nil
+}
+
+// withoutRecovery is what becomes of a report when nobody takes over the
+// failure that ended its request. That failure was not announced because
+// someone would, so a report that still stands is all there is to deliver. It
+// stands or falls with the run that wrote it, as if that one had ended last: a
+// failure that was taken over or announced, or a cancelled run, leaves nothing.
+// If a recovery starts after all, say once the issue is reopened, it reports
+// what it adds.
+func (r *RequestRuns) withoutRecovery(ctx context.Context, report db.IssuePendingReport) (RequestProgress, error) {
+	author, err := r.queries.GetReportRun(ctx, report.CommentID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return RequestFinished, nil
+	}
+	if err != nil {
+		return RequestRunning, err
+	}
+	switch author.Status {
+	case "cancelled":
+		return RequestAborted, nil
+	case "failed":
+		unsettled, err := r.queries.TaskHasActiveDelegatedRecovery(ctx, author.ID)
+		if err != nil {
+			return RequestRunning, err
+		}
+		if !unsettled {
+			return RequestAborted, nil
+		}
+	}
+	return RequestFinished, nil
 }
