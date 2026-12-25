@@ -26,7 +26,7 @@ export function useLiveDocTitle(doc: Doc, enabled: boolean) {
   // The title of the save in flight: undoing it has to be saved too.
   const sending = useRef<string | null>(null);
   // The title before the first save that is not confirmed yet, then those sent.
-  // Whatever else the doc is called now, someone else chose.
+  // Emptied once a save is confirmed or someone else renames the doc.
   const unconfirmed = useRef<string[]>([]);
   const unanswered = useRef(false);
   /** The save in flight was sent as the page was closing, so it outlives it. */
@@ -45,11 +45,7 @@ export function useLiveDocTitle(doc: Doc, enabled: boolean) {
       : null;
   };
   /** The title still to be saved, also once the field has let go of it. */
-  const unsaved = () => {
-    const { doc: current, typed: title } = latest.current;
-    const ours = unconfirmed.current.includes(current.title);
-    return title ?? (ours ? unconfirmed.current[unconfirmed.current.length - 1]! : null);
-  };
+  const unsaved = () => latest.current.typed ?? unconfirmed.current.at(-1) ?? null;
   const send = (title = pending()) => {
     if (timer.current) clearTimeout(timer.current);
     timer.current = null;
@@ -59,6 +55,8 @@ export function useLiveDocTitle(doc: Doc, enabled: boolean) {
     sending.current = title.trim();
     if (unconfirmed.current.length === 0) unconfirmed.current.push(current.title);
     unconfirmed.current.push(title.trim());
+    // A refusal says nothing about the save before it.
+    const mayHaveEarlier = unanswered.current;
     unanswered.current = true;
     sentClosing.current = false;
     api
@@ -75,11 +73,29 @@ export function useLiveDocTitle(doc: Doc, enabled: boolean) {
       .catch((error) => {
         if (attempt !== sequence.current) return;
         sending.current = null;
-        unanswered.current = isUnanswered(error);
         sentClosing.current = false;
+        // Someone else renamed the doc meanwhile: there is nothing to retry.
+        if (unconfirmed.current.length === 0) return;
+        unanswered.current = mayHaveEarlier || isUnanswered(error);
         setFailed(true);
       });
   };
+
+  // A title someone else chose is newer than what was sent or undone here, so
+  // that is not sent again. What was typed since is saved as usual.
+  useEffect(() => {
+    const ours = unconfirmed.current;
+    if (ours.length === 0 || ours.includes(doc.title)) return;
+    unconfirmed.current = [];
+    unanswered.current = false;
+    setFailed(false);
+    if (typed !== null && ours.includes(typed.trim())) {
+      setTyped(null);
+      saved.current = null;
+    }
+    // Only a new title of the doc counts, not typing.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [doc.title]);
 
   useEffect(() => {
     if (!enabled || pending() === null) return;
@@ -108,7 +124,7 @@ export function useLiveDocTitle(doc: Doc, enabled: boolean) {
 
   return {
     value: typed ?? doc.title,
-    failed: failed && unsaved() !== null,
+    failed,
     change: (title: string) => {
       // A new edit: the title saved before it may have been changed since.
       if (typed === null) saved.current = null;
@@ -120,6 +136,11 @@ export function useLiveDocTitle(doc: Doc, enabled: boolean) {
       if (typed !== null && typed.trim() === (saved.current ?? doc.title)) {
         setTyped(null);
         saved.current = null;
+        // Undone, and the server does not have it: nothing is left to retry.
+        if (!unanswered.current) {
+          unconfirmed.current = [];
+          setFailed(false);
+        }
       }
     },
     // Even if it looks saved: the server may have the title of a save that got

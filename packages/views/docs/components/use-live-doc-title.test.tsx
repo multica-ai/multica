@@ -233,15 +233,70 @@ describe("undoing a title whose save got no answer", () => {
   it.each(["saved", "failed", "in flight"])("gives way to a title someone else chose (undo %s)", async (state) => {
     const view = await undone();
     if (state === "failed") vi.mocked(api.updateDoc).mockRejectedValueOnce(new TypeError("Load failed"));
-    if (state === "in flight") vi.mocked(api.updateDoc).mockReturnValueOnce(new Promise(() => {}));
+    let fail = (_: unknown) => {};
+    if (state === "in flight") vi.mocked(api.updateDoc).mockReturnValueOnce(new Promise((_, reject) => { fail = reject; }));
     await act(async () => view.result.current.blur());
     view.rerender({ doc: { ...doc, title: "Theirs", revision: 3 }, enabled: true });
+    await act(async () => fail(new TypeError("Load failed")));
     expect(view.result.current).toMatchObject({ value: "Theirs", failed: false });
 
     await act(async () => view.result.current.retry());
     await act(async () => { await vi.advanceTimersByTimeAsync(900); });
     act(() => { window.dispatchEvent(new Event("pagehide")); });
     expect(api.updateDoc).toHaveBeenCalledTimes(2);
+  });
+
+  it("is saved even if the first title was refused when sent again", async () => {
+    const view = mount({ doc, enabled: true });
+    vi.mocked(api.updateDoc)
+      .mockRejectedValueOnce(new TypeError("No answer"))
+      .mockRejectedValueOnce(new Error("refused"));
+    act(() => view.result.current.change("Renamed"));
+    await act(async () => { await vi.advanceTimersByTimeAsync(800); });
+    await act(async () => view.result.current.retry());
+    act(() => view.result.current.change(doc.title));
+    await act(async () => view.result.current.blur());
+    expect(api.updateDoc).toHaveBeenLastCalledWith(doc.id, { baseRevision: 1, title: doc.title });
+    expect(view.result.current.failed).toBe(false);
+  });
+
+  // The doc's own titles, in the order the page hears of them.
+  it.each([
+    ["the first title came in before the undo was sent", ["Renamed"], ["Theirs"]],
+    ["they put the first title back", [], ["Theirs", "Renamed"]],
+  ])("gives way to someone else when %s", async (_when, before, after) => {
+    const view = await undone();
+    let revision = 1;
+    const hear = (title: string) => {
+      revision += 1;
+      view.rerender({ doc: { ...doc, title, revision }, enabled: true });
+    };
+    before.forEach(hear);
+    vi.mocked(api.updateDoc).mockRejectedValueOnce(new TypeError("Load failed"));
+    await act(async () => view.result.current.blur());
+    expect(view.result.current.failed).toBe(true);
+    after.forEach(hear);
+    expect(view.result.current).toMatchObject({ value: after.at(-1), failed: false });
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(900); });
+    await act(async () => view.result.current.retry());
+    act(() => { window.dispatchEvent(new Event("pagehide")); });
+    expect(api.updateDoc).toHaveBeenCalledTimes(2);
+
+    act(() => view.result.current.change(doc.title));
+    act(() => view.result.current.blur());
+    expect(api.updateDoc).toHaveBeenLastCalledWith(doc.id, { baseRevision: revision, title: doc.title });
+  });
+
+  it("does not hold back a title typed after it when someone else changes the doc's", async () => {
+    const view = await undone();
+    vi.mocked(api.updateDoc).mockRejectedValueOnce(new TypeError("Load failed"));
+    await act(async () => view.result.current.blur());
+    act(() => view.result.current.change("Typed since"));
+    view.rerender({ doc: { ...doc, title: "Theirs", revision: 3 }, enabled: true });
+    await act(async () => { await vi.advanceTimersByTimeAsync(900); });
+    expect(api.updateDoc).toHaveBeenLastCalledWith(doc.id, { baseRevision: 3, title: "Typed since" });
+    expect(view.result.current).toMatchObject({ value: "Typed since", failed: false });
   });
 
   it("can be renamed back to the undone title after someone else changed it", async () => {
@@ -252,6 +307,19 @@ describe("undoing a title whose save got no answer", () => {
     act(() => view.result.current.blur());
     expect(api.updateDoc).toHaveBeenLastCalledWith(doc.id, { baseRevision: 3, title: doc.title });
   });
+});
+
+it("has nothing to retry once a refused title was undone", async () => {
+  vi.mocked(api.updateDoc).mockRejectedValueOnce(new Error("refused"));
+  const view = mount({ doc, enabled: true });
+  act(() => view.result.current.change("Renamed"));
+  await act(async () => { await vi.advanceTimersByTimeAsync(800); });
+  expect(view.result.current.failed).toBe(true);
+  act(() => view.result.current.change(doc.title));
+  act(() => view.result.current.blur());
+  expect(view.result.current.failed).toBe(false);
+  await act(async () => view.result.current.retry());
+  expect(api.updateDoc).toHaveBeenCalledOnce();
 });
 
 it("holds a title typed while connecting and saves it once live", async () => {
