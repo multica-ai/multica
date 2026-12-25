@@ -97,6 +97,7 @@ export interface V1WorkspaceSidebarPrefs {
   removedProjectIds: string[];
   /** Manual drag order locking the static Projects list. */
   projectOrder: string[];
+  projectsInitialized?: boolean;
   agentsCollapsed: boolean;
   projectsCollapsed: boolean;
   issuesCollapsed: boolean;
@@ -823,10 +824,10 @@ export function isV1ProjectInSidebar(
   // Guests have no All Projects directory to re-add removed projects, so every
   // live shared project stays listed in their sidebar regardless of prefs.
   if (guest) return true;
-  const normalized = normalizeV1SidebarPrefs(prefs);
-  if (normalized.addedProjectIds.includes(project.id)) return true;
-  if (normalized.removedProjectIds.includes(project.id)) return false;
+  if (prefs.addedProjectIds.includes(project.id)) return true;
+  if (prefs.removedProjectIds.includes(project.id)) return false;
   if (project.status && V1_CLOSED_PROJECT_STATUSES.has(project.status)) return false;
+  if (prefs.projectsInitialized) return prefs.projectOrder.includes(project.id);
   if (!userId) return false;
   return (
     project.creator_id === userId ||
@@ -838,13 +839,14 @@ export function isV1ProjectInSidebar(
 
 /**
  * Resolves the static, manually maintained Projects list:
- * - Includes projects the user explicitly added, plus projects they created or
- *   lead (unless explicitly removed).
+ * - The initialized order defines membership. Pins only mask rows while
+ *   their section is available, so unpinning preserves the original order.
  * - Order is locked by `projectOrder` (drag-and-drop); newly eligible projects
  *   append in stable creation/title order and NEVER jump around on updates.
  */
 export function resolveV1SidebarProjects(input: {
   projects: readonly Project[];
+  pinnedIds?: ReadonlySet<string>;
   activeProjectId: string | null;
   userId?: string | null;
   guest?: boolean;
@@ -862,7 +864,7 @@ export function resolveV1SidebarProjects(input: {
   const totalCount = live.length;
 
   const eligible = live.filter((project) =>
-    isV1ProjectInSidebar(project, normalized, userId, guest),
+    !input.pinnedIds?.has(project.id) && isV1ProjectInSidebar(project, prefs, userId, guest),
   );
 
   const ordered = eligible

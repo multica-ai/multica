@@ -332,7 +332,7 @@
     "create_first_project": "建立第一個專案",
     "no_sidebar_agents": "尚未加入任何智能體",
     "browse_agents": "瀏覽全部智能體 ({{count}})",
-    "no_sidebar_projects": "尚未加入任何專案",
+    "no_sidebar_projects": "側欄尚無專案",
     "browse_projects": "瀏覽全部專案 ({{count}})",
     "customize_sidebar": "自訂側欄...",
     "customize_sidebar_title": "自訂側欄",
