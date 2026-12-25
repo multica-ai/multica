@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -253,15 +255,53 @@ func writeClaudeFrame(w io.Writer, frame any) error {
 	return json.NewEncoder(w).Encode(frame)
 }
 
+// errClaudeInputClosed is returned for a write to stdin after the daemon
+// closed it. The daemon closes stdin on purpose (after a result, on stdout EOF,
+// on shutdown), so such a write is expected to go unanswered and is not a
+// protocol failure. A pipe the child closed still reports its own error.
+var errClaudeInputClosed = errors.New("claude input already closed by the daemon")
+
 // The initial prompt and SDK control replies share stdin. Serialize entire
 // frames, including prompts larger than a pipe's atomic-write limit.
+//
+// The writer also owns closing stdin, so it can tell a write the daemon's own
+// close cut off from a pipe the child broke. Close does not take mu: it must
+// be able to interrupt a write blocked on a full pipe.
 type claudeInputWriter struct {
-	mu sync.Mutex
-	w  io.Writer
+	mu        sync.Mutex
+	w         io.WriteCloser
+	closed    atomic.Bool
+	closeOnce sync.Once
 }
 
 func (w *claudeInputWriter) Write(data []byte) (int, error) {
+	if w.closed.Load() {
+		return 0, errClaudeInputClosed
+	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	return w.w.Write(data)
+	if w.closed.Load() {
+		return 0, errClaudeInputClosed
+	}
+	n, err := w.w.Write(data)
+	if err != nil && w.closed.Load() && errors.Is(err, os.ErrClosed) {
+		return n, errClaudeInputClosed
+	}
+	return n, err
+}
+
+// Close closes stdin once. The closed flag is set first, so a write that the
+// close interrupts already sees it.
+func (w *claudeInputWriter) Close() error {
+	var err error
+	w.closeOnce.Do(func() {
+		w.closed.Store(true)
+		err = w.w.Close()
+	})
+	return err
+}
+
+// Closed reports whether the daemon has closed stdin.
+func (w *claudeInputWriter) Closed() bool {
+	return w.closed.Load()
 }

@@ -21,7 +21,7 @@ As etapas de instalação estão em [Instalar ferramentas de código com IA](/in
 
 | Ferramenta | Comando detectado | Retomada de sessão | MCP gerenciado pelo Multica | Modelo escolhido no Multica | Caminho de injeção de skills |
 |---|---|---:|---:|---:|---|
-| Antigravity | `agy` | ✓ | — | ✓ | `.agents/skills/` |
+| Antigravity | `agy` | ✓ | ✓ | ✓ | `.agents/skills/` |
 | Claude Code | `claude` | ✓ | ✓ | ✓ | `.claude/skills/` |
 | CodeBuddy | `codebuddy` | ✓ | ✓ | ✓ | `.codebuddy/skills/` |
 | CodeArts | `codearts` | ✓ | ✓ | ✓ | `.codeartsdoer/skills/` |
@@ -82,7 +82,7 @@ Todas as ferramentas da tabela se conectam da mesma forma: o daemon do Multica e
    ```
 
    No Windows, use `irm https://raw.githubusercontent.com/multica-ai/multica/main/scripts/install.ps1 | iex` na primeira linha. Instâncias auto-hospedadas usam os comandos em [Guia rápido de auto-hospedagem](/self-host-quickstart).
-3. Verifique se a ferramenta aparece como um runtime sob aquele computador na página **Runtimes** ou com `multica runtime list`. Após instalar outra ferramenta, execute `multica daemon restart` ou reabra o Desktop.
+3. Verifique se a ferramenta aparece como um runtime sob aquele computador na página **Runtimes** ou com `multica runtime list`. Enquanto está em execução, o daemon procura novas ferramentas a cada dois minutos.
 4. [Crie um agente](/agents-create) naquele runtime e atribua uma tarefa a ele.
 
 Se a ferramenta estiver instalada em um local que o `PATH` do daemon não alcança, aponte `MULTICA_<PREFIX>_PATH` para ela; veja [Variáveis de ambiente](/environment-variables#daemon-configuration). Um computador pode hospedar várias ferramentas, e um espaço de trabalho pode combinar computadores, permitindo que uma equipe execute Claude Code em uma máquina e Codex ou Kimi em outra a partir do mesmo quadro.
@@ -101,7 +101,10 @@ Você pode [adicionar uma mensagem a uma execução que ainda está trabalhando]
 | Hermes | 0.22.3 |
 | Kiro CLI | 2.33.0 |
 | MiniMax Code | 0.7.4 |
+| OpenCode | 2.2.7 |
 | Pi | 1.4.0 |
+
+O OpenCode exige o transporte ACP integrado com suporte a direcionamento; comandos personalizados, argumentos de execução personalizados e o transporte `run` forçado não oferecem suporte a direcionamento.
 
 Antigravity e Cursor Agent são direcionados por meio de um arquivo de hooks que o Multica coloca no diretório de trabalho da execução (`.agents/hooks.json` ou `.cursor/hooks.json`) e remove quando a execução termina. Eles também exigem um runtime fora do Windows e um diretório de trabalho gerenciado pelo daemon, ou um diretório local no modo `worktree`, em que o arquivo de hooks fica fora da branch entregue pela execução. O direcionamento não está disponível para diretórios locais no modo `in_place`, para um diretório local que aponta para um subdiretório de um repositório, nem para um diretório de trabalho que já tem seu próprio arquivo de hooks.
 
@@ -145,9 +148,11 @@ As regras de nova tentativa e retomada de sessão estão em [Execuções](/tasks
 
 ## Configuração de MCP
 
-Amp, Factory Droid, Antigravity, GitHub Copilot CLI, DevEco Code, Muse Code e ZeroClaw ainda não leem a configuração de MCP de um agente, portanto o campo não é exibido ao criar agentes para eles.
+Amp, Factory Droid, GitHub Copilot CLI, DevEco Code, Muse Code e ZeroClaw ainda não leem a configuração de MCP de um agente, portanto o campo não é exibido ao criar agentes para eles.
 
 A entrega de MCP gerenciado para o Pi exige Pi 0.99.0 ou posterior. Versões anteriores do Pi continuam executando agentes que não possuem configuração de MCP.
+
+A entrega de MCP gerenciado para o Antigravity exige `agy` 1.5.31 ou posterior; versões anteriores continuam executando agentes que não possuem configuração de MCP. O Antigravity se conecta apenas a servidores MCP locais (stdio) e Streamable HTTP. Um servidor que usa o transporte SSE legado fica de fora da execução, e o agente é informado de que ele não está disponível.
 
 <Callout type="warning">
 Comandos, argumentos e variáveis de ambiente de servidores MCP são salvos no servidor junto com a configuração do agente. Não escreva na configuração credenciais locais que você não precisa compartilhar.

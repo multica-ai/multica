@@ -12,6 +12,7 @@ import { Button } from "@multica/ui/components/ui/button";
 import { contentReferencesAttachment, type AgentTask, type Attachment } from "@multica/core/types";
 import { useShortcut } from "@multica/core/shortcuts";
 import { ShortcutKeycaps } from "../../common/shortcut-keycaps";
+import { useCommentDraftFlush } from "../hooks/use-comment-draft-flush";
 import { useCommentDraftStore } from "@multica/core/issues/stores";
 import { usePendingCommentsStore } from "@multica/core/issues/stores/pending-comments-store";
 import { composeAnnotatedReply, hasReplyIntent } from "@multica/core/drafts/reply-annotation";
@@ -168,19 +169,7 @@ function CommentInput({
       editorRef.current?.adoptContent?.(next);
     }
   }, [content, lazy, persistedDraft]);
-  useEffect(() => {
-    const flush = () => {
-      const md = editorRef.current?.getMarkdown();
-      if (md && md.trim().length > 0) setDraft(draftKey, md);
-    };
-    const onVis = () => { if (document.visibilityState === "hidden") flush(); };
-    document.addEventListener("visibilitychange", onVis);
-    window.addEventListener("pagehide", flush);
-    return () => {
-      document.removeEventListener("visibilitychange", onVis);
-      window.removeEventListener("pagehide", flush);
-    };
-  }, [draftKey, setDraft]);
+  useCommentDraftFlush(draftKey, editorRef);
 
   // Await-then-render send (MUL-5181): the shared hook reads the markdown,
   // guards empty/in-flight, re-checks the upload gate, locks + spins via
@@ -335,13 +324,13 @@ function CommentInput({
       {...dropZoneProps}
       {...focusProps}
       className={cn(
-        "relative flex flex-col rounded-lg bg-card ring-1 transition-shadow",
+        "relative flex flex-col rounded-xl bg-card ring-1 transition-shadow",
         focused ? "ring-foreground/25" : "ring-border",
       )}
       ref={voice.rootRef}
       onFocusCapture={voice.onFocusCapture}
     >
-      {annotations.length > 0 && <div className="px-3 pt-2">
+      {annotations.length > 0 && <div className="px-3 pt-3">
         <ReplyAnnotations draftKey={draftKey} annotations={annotations} disabled={submitting}
           onEditAnnotation={onEditAnnotation} />
       </div>}
@@ -352,7 +341,7 @@ function CommentInput({
       {lazy.active && (
       <div
         className={cn(
-          "flex-1 min-h-0 overflow-y-auto px-3 py-2",
+          "flex-1 min-h-0 overflow-y-auto px-3 py-3",
           // Pinned to the viewport bottom the composer grows upward; cap it
           // so a long draft can't swallow the whole timeline (the editor
           // area scrolls internally instead).
@@ -384,6 +373,7 @@ function CommentInput({
           attachments={pendingAttachments}
           enableSlashCommands={!guest}
           slashCommandMode="command"
+          skillPickerMode="execute"
           quickActionMenu={quickActionMenu}
         />
       </div>
@@ -397,7 +387,7 @@ function CommentInput({
           role="button"
           tabIndex={0}
           aria-label={placeholder}
-          className="flex-1 min-h-0 cursor-text px-3 py-2"
+          className="flex-1 min-h-0 cursor-text px-3 py-3"
           onClick={() => lazy.activate()}
           onKeyDown={(e) => {
             if (e.key === "Enter" || e.key === " ") {
@@ -418,10 +408,15 @@ function CommentInput({
       <VoiceSetupDialog voice={voice} />
       <VoiceErrorRow voice={voice} className="mx-2 mb-1" />
       {storageRefusal && (
-        <StorageLimitNotice refusal={storageRefusal} onDismiss={dismissStorageRefusal} className="mx-2 mb-1" />
+        <StorageLimitNotice
+          refusal={storageRefusal}
+          onDismiss={dismissStorageRefusal}
+          onRetry={(file) => lazy.uploadOrQueue([file])}
+          className="mx-2 mb-1"
+        />
       )}
       <ComposerToolbar
-        className="px-1.5 pb-1"
+        className="px-2 pb-2"
         voice={voice}
         hasRecipients={guest || showsTriggerChips}
         recipients={guest ? (

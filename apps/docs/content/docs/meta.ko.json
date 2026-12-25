@@ -15,6 +15,7 @@
     "delete-account",
     "team-agent-pool",
     "analytics",
+    "billing",
     "---태스크와 프로젝트---",
     "issues",
     "projects",

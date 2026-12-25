@@ -187,12 +187,16 @@ function Kbd({
         "border border-input bg-card text-muted-foreground shadow-[0_1px_0_0_color-mix(in_oklab,var(--input)_85%,transparent)]",
         "dark:border-white/12 dark:bg-surface-raised dark:shadow-[0_1px_0_0_rgb(0_0_0/0.5)]",
         // Tooltips use a dark surface in both themes; override both light and
-        // dark default styles so keycaps stay crisp without passing a tone.
-        "in-data-[slot=tooltip-content]:border-white/14! in-data-[slot=tooltip-content]:bg-white/10! in-data-[slot=tooltip-content]:text-tooltip-foreground/90! in-data-[slot=tooltip-content]:shadow-none!",
+        // dark default styles without `!important` so unlayered theme CSS can
+        // still restyle keycaps inside tooltips cleanly.
+        "in-data-[slot=tooltip-content]:border-white/14 in-data-[slot=tooltip-content]:bg-white/10 in-data-[slot=tooltip-content]:text-tooltip-foreground/90 in-data-[slot=tooltip-content]:shadow-none",
+        "dark:in-data-[slot=tooltip-content]:border-white/14 dark:in-data-[slot=tooltip-content]:bg-white/10 dark:in-data-[slot=tooltip-content]:text-tooltip-foreground/90 dark:in-data-[slot=tooltip-content]:shadow-none",
         // Themes recolor the primary button through --button-primary-foreground
         // (appearance.css), which --primary-foreground does not follow; deriving
-        // from the label's currentColor keeps the keycap legible on every theme.
-        "in-[[data-slot=button][data-variant=default]]:border-current/25! in-[[data-slot=button][data-variant=default]]:bg-current/14! in-[[data-slot=button][data-variant=default]]:text-current! in-[[data-slot=button][data-variant=default]]:shadow-none!",
+        // from the label's currentColor keeps the keycap legible on every theme
+        // without `!important` blocking theme overrides.
+        "in-[[data-slot=button][data-variant=default]]:border-current/25 in-[[data-slot=button][data-variant=default]]:bg-current/14 in-[[data-slot=button][data-variant=default]]:text-current in-[[data-slot=button][data-variant=default]]:shadow-none",
+        "dark:in-[[data-slot=button][data-variant=default]]:border-current/25 dark:in-[[data-slot=button][data-variant=default]]:bg-current/14 dark:in-[[data-slot=button][data-variant=default]]:text-current dark:in-[[data-slot=button][data-variant=default]]:shadow-none",
         size === "md"
           ? cn(
               "h-[2.15em] min-w-[2.15em] gap-[0.34em] rounded-md text-caption",

@@ -79,7 +79,7 @@ func laggingDueScanReplica(t *testing.T, f principalFixture, w db.IssueWakeup) p
 	t.Cleanup(func() { _ = snapshot.Rollback(context.Background()) })
 	// The first statement fixes the snapshot.
 	due, err := db.New(snapshot).ListDueWakeups(ctx, db.ListDueWakeupsParams{
-		WorkspaceIds: []pgtype.UUID{w.WorkspaceID}, SkipIds: []pgtype.UUID{}, RowLimit: 100,
+		WorkspaceIds: []pgtype.UUID{w.WorkspaceID}, RowLimit: 100,
 	})
 	if err != nil {
 		t.Fatalf("scan replica snapshot: %v", err)

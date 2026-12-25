@@ -9,7 +9,7 @@ import {
   afterEach,
   vi,
 } from "vitest";
-import { render, screen, act, cleanup, waitFor, within } from "@testing-library/react";
+import { render, screen, cleanup, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { I18nProvider } from "@multica/core/i18n/react";
 import enCommon from "../../locales/en/common.json";
@@ -26,7 +26,6 @@ vi.mock("../../navigation", () => ({
 }));
 const mockPersist = vi.hoisted(() => vi.fn());
 const mockUpdateMe = vi.hoisted(() => vi.fn());
-const mockReload = vi.hoisted(() => vi.fn());
 const mockToastWarning = vi.hoisted(() => vi.fn());
 const mockToastError = vi.hoisted(() => vi.fn());
 const mockToastSuccess = vi.hoisted(() => vi.fn());
@@ -65,8 +64,9 @@ vi.mock("@multica/core/chat", () => ({
 // Reads the workspace's agents; covered by its own test.
 vi.mock("./quick-chat-agent-row", () => ({ QuickChatAgentRow: () => null }));
 
+const flags = vi.hoisted(() => ({ multica_v1: false }));
 vi.mock("@multica/core/paths", () => ({
-  useCurrentWorkspace: () => ({ id: "ws-1", name: "Acme" }),
+  useCurrentWorkspace: () => ({ id: "ws-1", name: "Acme", feature_flags: flags }),
 }));
 
 vi.mock("@multica/core/api", () => ({
@@ -105,11 +105,9 @@ import { PreferencesTab } from "./preferences-tab";
 import { useCommentComposerStore } from "@multica/core/issues/stores";
 import { useIssueOpeningStore } from "@multica/core/issues/stores/issue-opening-store";
 import {
-  DEFAULT_MANUAL_CREATE_FIELDS,
-  DEFAULT_QUICK_CREATE_FIELDS,
+  DEFAULT_ISSUE_CREATE_FIELDS,
   useIssueCreateSettingsStore,
 } from "@multica/core/issues/stores/issue-create-settings-store";
-import { useInboxBarStore } from "@multica/core/inbox/bar-store";
 
 const TEST_RESOURCES = {
   en: { common: enCommon, auth: enAuth, settings: enSettings },
@@ -123,54 +121,102 @@ function I18nWrapper({ children }: { children: ReactNode }) {
   );
 }
 
+type JsdomVirtualConsole = {
+  on(event: "jsdomError", listener: (error: Error) => void): void;
+  off(event: "jsdomError", listener: (error: Error) => void): void;
+};
+
+const jsdomWindow = window as Window & {
+  jsdom?: { virtualConsole: JsdomVirtualConsole };
+};
+
+describe("PreferencesTab — layout", () => {
+  afterEach(() => {
+    cleanup();
+    flags.multica_v1 = false;
+    userRef.current = null;
+  });
+
+  it("only offers the personal override during rollout and restores it on remount", async () => {
+    const user = userEvent.setup();
+    userRef.current = { id: "layout-user" };
+    const option = { name: "Use classic layout" };
+    const view = render(<PreferencesTab />, { wrapper: I18nWrapper });
+    expect(screen.queryByRole("switch", option)).toBeNull();
+
+    flags.multica_v1 = true;
+    view.rerender(<PreferencesTab />);
+    const toggle = screen.getByRole("switch", option);
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
+    await user.click(toggle);
+    view.unmount();
+
+    render(<PreferencesTab />, { wrapper: I18nWrapper });
+    const restored = screen.getByRole("switch", option);
+    expect(restored.getAttribute("aria-checked")).toBe("true");
+    await user.click(restored);
+    expect(restored.getAttribute("aria-checked")).toBe("false");
+  });
+});
+
 describe("PreferencesTab — Language switcher", () => {
+  const originalLang = document.documentElement.lang;
+  const navErrors: Error[] = [];
+  const onJsdomError = (error: Error) => {
+    if (error.message.includes("Not implemented: navigation")) {
+      navErrors.push(error);
+    }
+  };
+
   beforeEach(() => {
     vi.clearAllMocks();
     userRef.current = null;
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    Object.defineProperty(window, "location", {
-      writable: true,
-      configurable: true,
-      value: { reload: mockReload },
-    });
+    navErrors.length = 0;
+    // Vitest's jsdom environment emits navigation attempts (including
+    // window.location.reload()) as `jsdomError` on `window.jsdom.virtualConsole`.
+    const virtualConsole = jsdomWindow.jsdom?.virtualConsole;
+    expect(virtualConsole).toBeDefined();
+    virtualConsole?.on("jsdomError", onJsdomError);
   });
 
   afterEach(() => {
-    vi.useRealTimers();
+    jsdomWindow.jsdom?.virtualConsole.off("jsdomError", onJsdomError);
+    expect(navErrors).toEqual([]);
+    document.documentElement.lang = originalLang;
   });
 
   async function pickLanguage(
     user: ReturnType<typeof userEvent.setup>,
     name: string,
   ) {
-    await user.click(screen.getByRole("combobox", { name: "Language" }));
+    const trigger = screen.getByRole("combobox", { name: "Language" });
+    await user.click(trigger);
     await user.click(await screen.findByRole("option", { name }));
+    await waitFor(() => expect(trigger.textContent).toContain(name), { timeout: 3000 });
+    expect(document.querySelector(".language-scene")).toBeNull();
   }
 
   it("does nothing when clicking the current locale", async () => {
-    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const user = userEvent.setup();
     render(<PreferencesTab />, { wrapper: I18nWrapper });
 
     await pickLanguage(user, "English");
 
     expect(mockPersist).not.toHaveBeenCalled();
     expect(mockUpdateMe).not.toHaveBeenCalled();
-    expect(mockReload).not.toHaveBeenCalled();
   });
 
   it.each([
     { name: "한국어", locale: "ko" },
     { name: "日本語", locale: "ja" },
-  ])("when not logged in: persists $locale and reloads, no PATCH", async ({ name, locale }) => {
-    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+  ])("when not logged in: applies $locale locally without a reload or PATCH", async ({ name, locale }) => {
+    const user = userEvent.setup();
     render(<PreferencesTab />, { wrapper: I18nWrapper });
 
     await pickLanguage(user, name);
 
     expect(mockPersist).toHaveBeenCalledWith(locale);
     expect(mockUpdateMe).not.toHaveBeenCalled();
-    // The reload is the confirmation; no success toast precedes it.
-    expect(mockReload).toHaveBeenCalledTimes(1);
     expect(mockToastSuccess).not.toHaveBeenCalled();
     expect(mockToastWarning).not.toHaveBeenCalled();
   });
@@ -180,10 +226,10 @@ describe("PreferencesTab — Language switcher", () => {
     { name: "繁體中文", locale: "zh-Hant" },
     { name: "Français", locale: "fr" },
     { name: "Español", locale: "es" },
-  ])("when logged in: saves $locale before reloading", async ({ name, locale }) => {
+  ])("when logged in: applies and syncs $locale without a reload", async ({ name, locale }) => {
     userRef.current = { id: "user-1" };
     mockUpdateMe.mockResolvedValueOnce({});
-    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const user = userEvent.setup();
     render(<PreferencesTab />, { wrapper: I18nWrapper });
 
     await pickLanguage(user, name);
@@ -191,29 +237,22 @@ describe("PreferencesTab — Language switcher", () => {
     expect(mockPersist).toHaveBeenCalledWith(locale);
     expect(mockUpdateMe).toHaveBeenCalledWith({ language: locale });
     expect(mockToastWarning).not.toHaveBeenCalled();
-    await waitFor(() => expect(mockReload).toHaveBeenCalledTimes(1));
+    expect(mockSetUser).toHaveBeenCalledWith({ id: "user-1", language: locale });
   });
 
-  it("when logged in + PATCH fails: shows toast and delays reload by 2.5s", async () => {
+  it("when logged in + PATCH fails: keeps the local choice and warns without reloading", async () => {
     userRef.current = { id: "user-1" };
     mockUpdateMe.mockRejectedValueOnce(new Error("network"));
-    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const user = userEvent.setup();
     render(<PreferencesTab />, { wrapper: I18nWrapper });
 
     await pickLanguage(user, "简体中文");
 
-    // Local persist still happened so the reload below sees the new locale.
     expect(mockPersist).toHaveBeenCalledWith("zh-Hans");
     expect(mockUpdateMe).toHaveBeenCalledWith({ language: "zh-Hans" });
-    // Toast surfaced the sync failure.
     expect(mockToastWarning).toHaveBeenCalledTimes(1);
-    // Reload deferred so the toast is visible.
-    expect(mockReload).not.toHaveBeenCalled();
-
-    act(() => {
-      vi.advanceTimersByTime(2500);
-    });
-    expect(mockReload).toHaveBeenCalledTimes(1);
+    expect(mockSetUser).not.toHaveBeenCalled();
+    expect(document.documentElement.lang).toBe("zh-CN");
   });
 });
 
@@ -337,14 +376,15 @@ describe("PreferencesTab — Comments & chat", () => {
     const user = userEvent.setup();
     render(<PreferencesTab />, { wrapper: I18nWrapper });
 
-    const select = screen.getByRole("combobox", { name: "When replying to a running agent" });
-    expect(select).toHaveTextContent("Add to current run");
+    const group = screen.getByRole("group", { name: "When replying to a running agent" });
+    const steer = within(group).getByRole("button", { name: "Add to current run" });
+    const afterRun = within(group).getByRole("button", { name: "Start after this run" });
+    expect(steer).toHaveAttribute("aria-pressed", "true");
 
-    await user.click(select);
-    await user.click(await screen.findByRole("option", { name: "Start after this run" }));
+    await user.click(afterRun);
 
     expect(useCommentComposerStore.getState().runningAgentReply).toBe("after_run");
-    expect(select).toHaveTextContent("Start after this run");
+    expect(afterRun).toHaveAttribute("aria-pressed", "true");
     expect(mockToastSuccess).not.toHaveBeenCalled();
   });
 
@@ -371,8 +411,7 @@ describe("PreferencesTab — Comments & chat", () => {
 describe("PreferencesTab — Create-issue fields", () => {
   function resetStore() {
     useIssueCreateSettingsStore.setState({
-      quickCreateFields: DEFAULT_QUICK_CREATE_FIELDS,
-      manualCreateFields: DEFAULT_MANUAL_CREATE_FIELDS,
+      issueCreateFields: DEFAULT_ISSUE_CREATE_FIELDS,
     });
   }
   beforeEach(resetStore);
@@ -381,65 +420,54 @@ describe("PreferencesTab — Create-issue fields", () => {
     resetStore();
   });
 
-  it("shows one row per field with a column per create dialog", () => {
+  it("shows one toggle row per unified toolbar field", () => {
     render(<PreferencesTab />, { wrapper: I18nWrapper });
-    const table = screen.getByRole("table");
-    // 7 fields; quick create supports 3 of them, manual create all 7.
-    expect(within(table).getAllByRole("checkbox")).toHaveLength(10);
-    expect(
-      within(table).getByRole("checkbox", { name: "Project · Create with agent" }),
-    ).toBeChecked();
-    expect(
-      within(table).getByRole("checkbox", { name: "Due date · Manual create" }),
-    ).not.toBeChecked();
-    // Unsupported cells explain themselves instead of rendering a dead box.
-    expect(
-      within(table).getAllByLabelText(enSettings.preferences.issue_fields.unsupported),
-    ).toHaveLength(4);
+    expect(screen.getByRole("switch", { name: "Status" })).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByRole("switch", { name: "Project" })).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByRole("switch", { name: "Due date" })).toHaveAttribute("aria-checked", "false");
+    expect(screen.getByRole("switch", { name: "Start date" })).toHaveAttribute("aria-checked", "false");
+    expect(screen.queryByRole("switch", { name: "Assignee" })).not.toBeInTheDocument();
   });
 
-  it("persists each dialog's fields independently", async () => {
+  it("persists toolbar field visibility toggles and resets to defaults", async () => {
     const user = userEvent.setup();
     render(<PreferencesTab />, { wrapper: I18nWrapper });
 
-    await user.click(screen.getByRole("checkbox", { name: "Priority · Create with agent" }));
-    await user.click(screen.getByRole("checkbox", { name: "Labels · Manual create" }));
+    const resetBtn = screen.getByRole("button", { name: "Reset defaults" });
+    expect(resetBtn).toBeDisabled();
 
-    expect(useIssueCreateSettingsStore.getState().quickCreateFields).toEqual([
-      "project",
-      "priority",
-    ]);
-    expect(useIssueCreateSettingsStore.getState().manualCreateFields).toEqual([
+    await user.click(screen.getByRole("switch", { name: "Labels" }));
+    await user.click(screen.getByRole("switch", { name: "Due date" }));
+
+    expect(useIssueCreateSettingsStore.getState().issueCreateFields).toEqual([
       "status",
       "priority",
-      "assignee",
       "project",
+      "due_date",
     ]);
+    expect(resetBtn).toBeEnabled();
+
+    await user.click(resetBtn);
+    expect(useIssueCreateSettingsStore.getState().issueCreateFields).toEqual(
+      DEFAULT_ISSUE_CREATE_FIELDS,
+    );
+    expect(resetBtn).toBeDisabled();
   });
 });
 
-describe("PreferencesTab — Scope", () => {
+describe("PreferencesTab — Sections & issue opening", () => {
   afterEach(() => {
     cleanup();
   });
 
-  it("labels where each group of settings is stored", () => {
+  it("organizes preferences into four clean sections without noisy per-section scope badges", () => {
     render(<PreferencesTab />, { wrapper: I18nWrapper });
-    expect(screen.getByText("Account · synced")).toBeInTheDocument();
-    // Opening issues, comments & chat, the Inbox.
-    expect(screen.getAllByText("This device only")).toHaveLength(3);
-  });
-
-  it("hides the Inbox's action bar, on by default", async () => {
-    useInboxBarStore.setState({ visible: true });
-    const user = userEvent.setup();
-    render(<PreferencesTab />, { wrapper: I18nWrapper });
-    const toggle = screen.getByRole("switch", { name: enSettings.preferences.inbox_bar.title });
-    expect(toggle).toHaveAttribute("aria-checked", "true");
-
-    await user.click(toggle);
-    expect(useInboxBarStore.getState().visible).toBe(false);
-    expect(mockToastSuccess).not.toHaveBeenCalled();
+    expect(screen.getByRole("region", { name: "Language & time" })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Chat & agents" })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Comments & discussion" })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Issues" })).toBeInTheDocument();
+    expect(screen.queryByText("Account · synced")).toBeNull();
+    expect(screen.queryByText("This device only")).toBeNull();
   });
 
   it("switches what clicking a card or row opens, and says what Shift does", async () => {

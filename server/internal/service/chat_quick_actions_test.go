@@ -21,13 +21,13 @@ func TestSplitChatQuickActions(t *testing.T) {
 	if len(actions) != 3 {
 		t.Fatalf("actions len = %d, want 3: %+v", len(actions), actions)
 	}
-	if actions[0].Label != "Draft a brief" || actions[0].Prompt != "Write the full brief" || !actions[0].Primary {
+	if actions[0].Label != "Draft a brief" || actions[0].Prompt != "Draft a brief" || !actions[0].Primary {
 		t.Fatalf("first action was not normalized: %+v", actions[0])
 	}
 	if actions[1].Prompt != "Plan next steps" || actions[1].Primary {
-		t.Fatalf("second action must default its prompt and lose duplicate primary: %+v", actions[1])
+		t.Fatalf("second action must mirror label and lose duplicate primary: %+v", actions[1])
 	}
-	if actions[2].Label != "Define success" {
+	if actions[2].Label != "Define success" || actions[2].Prompt != "Define success" {
 		t.Fatalf("third action = %+v", actions[2])
 	}
 }
@@ -161,14 +161,46 @@ func TestParseChatQuickActionsOutputAppliesSanitizeContract(t *testing.T) {
 	if len(actions) != 3 {
 		t.Fatalf("cap at three after dedup, got %+v", actions)
 	}
-	if got := len([]rune(actions[0].Prompt)); got != 500 {
-		t.Fatalf("prompt must truncate to 500 runes, got %d", got)
+	if actions[0].Prompt != "A" {
+		t.Fatalf("model-supplied prompt must be discarded in favor of label, got %+v", actions[0])
 	}
 	if actions[1].Prompt != "B" {
-		t.Fatalf("empty prompt must default to label, got %+v", actions[1])
+		t.Fatalf("prompt must mirror label, got %+v", actions[1])
+	}
+	if actions[2].Prompt != "C" {
+		t.Fatalf("third action prompt must mirror label, got %+v", actions[2])
 	}
 	if !actions[0].Primary {
 		t.Fatal("first action must be promoted primary when none marked")
+	}
+}
+
+func TestDecodeChatQuickActionsNormalizesLegacyPrompts(t *testing.T) {
+	t.Parallel()
+	raw := []byte(`[
+		{"label":"建单派给 JSquad","prompt":"同意，单开一张长段脑补描述。","primary":true},
+		{"label":"先看模式提示方案","prompt":"详细列出所有方案细节。"},
+		{"label":"确认监听同步节奏","prompt":"顺便检查一下旧版本兼容。"},
+		{"label":"Extra fourth","prompt":"Should be dropped"}
+	]`)
+	actions := DecodeChatQuickActions(raw)
+	if len(actions) != 3 {
+		t.Fatalf("decoded len = %d, want 3: %+v", len(actions), actions)
+	}
+	for _, action := range actions {
+		if action.Prompt != action.Label {
+			t.Fatalf("legacy prompt must be normalized to label: %+v", action)
+		}
+	}
+	if !actions[0].Primary || actions[0].Label != "建单派给 JSquad" {
+		t.Fatalf("first decoded action = %+v", actions[0])
+	}
+
+	if got := DecodeChatQuickActions(nil); len(got) != 0 || got == nil {
+		t.Fatalf("nil raw must decode to empty non-nil slice, got %#v", got)
+	}
+	if got := DecodeChatQuickActions([]byte("not json")); len(got) != 0 || got == nil {
+		t.Fatalf("invalid raw must decode to empty non-nil slice, got %#v", got)
 	}
 }
 

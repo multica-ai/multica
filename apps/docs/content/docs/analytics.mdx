@@ -12,7 +12,7 @@ The **Analytics** page in the sidebar rolls up agent usage across the whole work
 
 The page has two tabs, **Usage** and **Errors**, which share the filters at the top right:
 
-- **Time range**: `1d`, `7d`, `30d` (default), `90d`, `180d`, `365d`. `1d` means today, starting at midnight in your time zone, not the last 24 hours.
+- **Time range**: `1d`, `7d`, `30d` (default), `90d`, `180d`, `365d`. `1d` means today, starting at midnight in your time zone, not the last 24 hours. On Multica Cloud, the ranges offered depend on the plan; see [Plans and billing](/billing#analytics-history).
 - **Project**: **All projects** by default. With a project selected, only runs on that project's issues count; runs that belong to no issue, such as chat runs, drop out.
 - **Attribution** (shown once the workspace has squads): **All attribution** by default. Choose **Standalone agents only** to inspect runs not triggered through any squad, or pick a specific squad to scope every chart, KPI, and list on both tabs to that squad — including its leader's runs, delegated member runs, and runs on squad-created sub-issues.
 
@@ -83,6 +83,8 @@ Every cost in Analytics is an estimate in USD, not a bill from the AI coding too
 - Some models charge a higher rate once a prompt passes a certain length. The rolled-up data cannot tell how long each request was, so everything is priced at the standard rate, and such runs may be underestimated.
 
 Tokens are reported by the AI coding tool. When a tool reports none, the run still counts toward run time and runs, but adds no tokens or cost. The current GitHub Copilot CLI, for example, does not include token counts in its output, so agents using it show `≥` and the unreported count on the leaderboard.
+
+When the daemon confirms that a provider rejected the first Codex or Antigravity request because of a quota limit before any model work began, it reports zero usage. Runs with uncertain usage stay unreported. This does not change past runs.
 
 ## Runtime usage
 

@@ -9,7 +9,7 @@ import { PrLinkDemo } from "@/components/demos/pr-link-demo";
 
 Depois que o GitHub é conectado, o Multica vincula pull requests automaticamente com base nos identificadores das tarefas. Os detalhes da tarefa mostram o estado do PR, o tamanho das alterações, os resultados de CI e conflitos de merge no próprio lugar.
 
-No modo **Identidade Git da máquina local** (compatibilidade), a integração com o GitHub apenas lê os repositórios autorizados na instalação. Quando **Identidade Bot gerenciada** está ativada, o GitHub App também emite tokens de curta duração por repositório para fazer push de branches e abrir pull requests como o bot Multica.
+No modo **Identidade Git da máquina local** (compatibilidade), o GitHub App lê apenas os repositórios autorizados na instalação enquanto os agentes usam as credenciais locais de Git e `gh` do host. Quando **Identidade Bot gerenciada** está ativada, o GitHub App emite tokens de curta duração por repositório sob demanda através do proxy `gh` do Multica para fazer push de branches, abrir pull requests, editar `.github/workflows/` (quando **Workflows: Read and write** é concedido) e comentar ou fechar issues do GitHub (quando **Issues: Read and write** é concedido). Para operações administrativas de conta/repositório ou repositórios fora do escopo do GitHub App conectado, o modo Bot gerenciado recorre automaticamente ao `gh` local **apenas** em um runtime local pessoal confirmado e acionado diretamente pelo proprietário — execuções na nuvem, entre membros, sem proprietário ou autopilot autônomo são bloqueadas.
 
 O Multica auto-hospedado também pode conectar instâncias auto-hospedadas do Forgejo, Gitea ou GitLab em paralelo, com o mesmo vínculo automático de PRs, mudanças de status acionadas por merge e exibição de CI. O ponto de entrada é **Configurações → Código**; consulte [Provedores Git auto-hospedados](/vcs-integration). O Multica Cloud não oferece esse ponto de entrada.
 
@@ -34,9 +34,9 @@ Volte ao Multica após a conclusão da instalação.
 </Step>
 </Steps>
 
-Use **Adicionar conta ou organização** na linha do GitHub ou no menu **Adicionar repositório** para conectar outra instalação sem desconectar uma existente. Cada conexão lista sua conta e quem a conectou; o seletor de repositórios permite alternar entre contas. **Pausar recursos do GitHub** se aplica a todas as conexões no espaço de trabalho.
+Use **Adicionar conta ou organização** na linha do GitHub ou no menu **Adicionar repositório** para conectar outra instalação sem desconectar uma existente. Se o GitHub App já estiver instalado na sua conta ou organização (ou conectado a outro espaço de trabalho) e a página de instalação do GitHub não redirecionar de volta, abra o menu **⋯** na linha do GitHub e escolha **Conectar instalação existente**: o Multica verifica o controle via GitHub OAuth, vincula imediatamente se houver apenas uma instalação disponível ou exibe um seletor. Quando uma instalação antiga não tiver permissões recomendadas (como **Workflows**), a linha exibe o aviso **Atualização de permissões necessária** com um botão **Atualizar permissões**, mantendo o funcionamento normal até a atualização. **Pausar recursos do GitHub** aplica-se a todas as conexões e também desativa a sincronização e a consulta local via `gh`.
 
-Se o GitHub não retornar nenhuma autorização de usuário, o Multica não conseguirá verificar uma nova conexão, mesmo que o App já esteja instalado ou conectado a outro espaço de trabalho. Tente conectar novamente e conclua a autorização; se o problema se repetir, peça ao operador do Multica para verificar as configurações de autorização de usuário do App. Alterar apenas o acesso aos repositórios pode não concluir uma nova conexão.
+Quando o GitHub redireciona de volta de um App já instalado sem o parâmetro OAuth `code`, o Multica retoma automaticamente a autorização do usuário no GitHub para verificar o controle e concluir o vínculo. Se a verificação ainda falhar, tente novamente ou peça ao operador do Multica para conferir as configurações de autorização de usuário do App.
 
 O status da conexão aparece na mesma página. Membros comuns podem visualizar o status, mas não podem conectar, desconectar nem alterar as opções.
 
@@ -46,18 +46,20 @@ A **conexão com o GitHub** define de quais repositórios o Multica recebe event
 
 ## Opções de recursos
 
-A seção **Pull requests e tarefas** de **Configurações → Código** oferece as configurações abaixo. **Pausar recursos do GitHub** no menu **⋯** da linha do GitHub interrompe as três opções seguintes sem desconectar o GitHub App.
+A seção **Pull requests e tarefas** de **Configurações → Código** oferece as configurações abaixo. **Pausar recursos do GitHub** no menu **⋯** da linha do GitHub pausa a sincronização de PRs e as duas formas de atribuição automática de commits sem desconectar o GitHub App.
 
 | Opção | Efeito |
 |---|---|
 | Barra lateral de PRs | Exibe pull requests vinculados nos detalhes da tarefa. |
 | Identidade Git dos agentes | Escolha **Identidade Bot gerenciada (`multica[bot]`)** (padrão para novos workspaces: push e PR via GitHub App no ambiente local e na nuvem, agente como autor principal e solicitante em `Co-authored-by`) ou **Identidade Git da máquina local** (padrão de compatibilidade para workspaces existentes). |
-| Co-authored-by | No modo Bot gerenciado, adiciona a identidade Git configurada pelo solicitante em **Configurações → Perfil** (omitido sem vínculo ou em tarefas autônomas). No modo de compatibilidade, adiciona `Co-authored-by: multica-agent <github@multica.ai>`. |
+| Co-authored-by | Adiciona `Co-authored-by: multica-agent <github@multica.ai>` aos commits em repositórios não gerenciados (modo de compatibilidade, repositórios não conectados ou Git auto-hospedado). No modo Bot gerenciado, repositórios GitHub conectados atribuem independentemente a identidade Git do solicitante em **Configurações → Perfil** (omitido quando não há uma pessoa que iniciou a execução ou falta a identidade Git dela). |
 | Vincular PRs automaticamente | Vincula um PR à tarefa cujo identificador aparece no nome da branch ou no título, ou logo após uma palavra-chave de fechamento no corpo. |
 | Após mesclar PRs, mover a tarefa para | Define o que acontece quando todos os PRs vinculados a uma tarefa são mesclados: mover para um status (`Done` — Concluído por padrão) ou não alterar. Consulte [Quando PRs mesclados movem uma tarefa](#when-merged-prs-move-an-issue). |
 | Cartão de PR → CI e capacidade de merge | Para cada PR vinculado, o Multica busca um snapshot da API do GitHub como o App e mostra seu status de CI e capacidade de merge no cartão. Consulte [Visualizar PRs em uma tarefa](#view-prs-on-an-issue). |
 
 **Após mesclar PRs, mover a tarefa para** aplica-se a todos os provedores de código, incluindo [provedores Git auto-hospedados](/vcs-integration).
+
+No modo **Identidade Bot gerenciada**, se o repositório solicitado em `https://github.com` estiver adicionado ao espaço de trabalho ou ao projeto da tarefa e o GitHub App tiver acesso a ele, `multica repo checkout` usa um token do aplicativo restrito a esse repositório para cloná-lo e atualizar o cache. Mesmo em repositórios privados, não é preciso fazer login separado no GitHub no host do runtime. Se renomear o repositório, atualize a URL no Multica: essas requisições autenticadas não seguem redirecionamentos.
 
 Para receber atribuição `Co-authored-by` no modo **Identidade Bot gerenciada**, cada membro configura sua **Identidade Git** pessoal em **Configurações → Perfil**: clique em **Conectar GitHub** para sincronizar automaticamente seu usuário e e-mail noreply do GitHub (fazendo os commits contarem nas suas contribuições), ou clique em **Configurar** para informar manualmente nome e e-mail de commit (para GitLab, Git auto-hospedado ou contas não vinculadas). O Multica nunca usa automaticamente seu e-mail de login do Multica.
 
@@ -85,7 +87,7 @@ Resolves MUL-123
 
 Uma menção simples no corpo, como `Related to MUL-123`, não vincula o PR. Mensagens de commit e comentários de PR também não acionam vinculação.
 
-Você também pode vincular um PR manualmente: no bloco **Pull requests** da tarefa, clique em **+** e cole a URL do PR. Enquanto a tarefa não tem PRs, o bloco fica oculto: use a linha **Adicionar …** na parte inferior da barra lateral, como **Adicionar pull request** ou **Adicionar despertar ou pull request**. Para desvincular um PR de uma tarefa, abra o menu **⋯** na linha dele e escolha **Remover da tarefa**; o Multica não voltará a vinculá-lo a partir do título ou da branch.
+Você também pode vincular um PR manualmente: no bloco **Pull requests** da tarefa, clique em **+** e cole a URL do PR. Enquanto a tarefa não tem PRs, o bloco fica oculto: escolha **Adicionar → Pull request** no final de **Propriedades**. Para desvincular um PR de uma tarefa, abra o menu **⋯** na linha dele e escolha **Remover da tarefa**; o Multica não voltará a vinculá-lo a partir do título ou da branch.
 
 ## Visualizar PRs em uma tarefa [#view-prs-on-an-issue]
 
@@ -98,6 +100,8 @@ Depois de vinculados, os PRs aparecem no bloco **Pull requests** dos detalhes da
 - capacidade de merge: pronto para merge (apenas quando o GitHub informa estado limpo de merge), com conflito, bloqueado ou desatualizado (behind).
 
 O status de CI e a capacidade de merge vêm de snapshots que o Multica obtém da API do GitHub, e os dois são independentes; PRs mesclados ou fechados deixam de exibir ambos. Quando o GitHub fica temporariamente indisponível, o cartão mantém o último snapshot e o marca como desatualizado. O Multica atualiza snapshots apenas para PRs vinculados a uma tarefa do Multica ou monitorados por um despertar de conversa que aguarda o fim dos checks: webhooks, eventos de CI e a atualização periódica ignoram os demais PRs, e a cota da API do GitHub da instalação é gasta somente em PRs que o Multica usa.
+
+Para repositórios sem um GitHub App conectado (como repositórios open source externos ou espaços sem o App instalado), os membros ainda podem colar qualquer URL de PR público do GitHub por **Adicionar → Pull request** na barra lateral, e agentes usando `gh` em um runtime local vinculado ao proprietário sincronizam automaticamente estado, CI e capacidade de merge. O daemon local de cada membro consulta periodicamente **apenas** os PRs locais abertos que esse próprio membro vinculou ou sincronizou (nunca PRs de outro membro), e os webhooks do GitHub App sempre têm prioridade se o App for instalado depois. Pausar os recursos do GitHub em **Configurações → Código → GitHub → ⋯ → Pausar recursos do GitHub** também desativa a sincronização e a consulta local de PRs.
 
 Abaixo da lista, uma linha informa o que acontece em seguida: por exemplo, *Move para Concluído quando #19 for mesclado*, ou qual PR foi fechado sem merge. Quando um único PR aguarda merge, sua própria linha mostra isso: *Ao mesclar → Concluído*. Nenhuma linha é exibida quando o espaço de trabalho não altera o status ou quando a tarefa já está no status de destino.
 
@@ -158,17 +162,20 @@ Permissões de repositório:
 | Permissão | Nível |
 |---|---|
 | Metadata | Somente leitura (Read-only) |
-| Pull requests | Somente leitura (Read-only) |
-| Checks | Somente leitura (Read-only); usada para exibir o status de CI |
-| Commit statuses | Somente leitura (Read-only); usada para agregar CI de status legado |
-| Actions | Opcional, somente leitura (Read-only); permite que o status de CI ignore uma execução cancelada substituída por uma execução mais recente do mesmo workflow no mesmo commit |
+| Contents | Leitura e escrita (Read and write; obrigatória para **Identidade Bot gerenciada**; não é necessária apenas para vínculo de PRs e snapshots de CI) |
+| Pull requests | Leitura e escrita (Read and write; obrigatória para **Identidade Bot gerenciada**; somente leitura basta para vínculo de PRs e snapshots de CI) |
+| Issues | Opcional. A permissão de leitura e escrita (Read and write) permite que agentes com **Identidade Bot gerenciada** comentem e fechem issues do GitHub. Os tokens dos agentes só a incluem quando a instalação a concede. |
+| Checks | Somente leitura (Read-only); usada para exibir o status de CI. Também é repassada aos tokens dos agentes com **Identidade Bot gerenciada**, para que leiam os check runs |
+| Commit statuses | Somente leitura (Read-only); usada para agregar CI de status legado. Também é repassada aos tokens dos agentes com **Identidade Bot gerenciada** |
+| Actions | Opcional, somente leitura (Read-only) ou leitura e escrita (Read and write); permite que o status de CI ignore uma execução cancelada substituída por uma execução mais recente do mesmo workflow no mesmo commit. Também permite que agentes com **Identidade Bot gerenciada** leiam as execuções de workflow e seus logs; com Read and write, eles também podem executar novamente e cancelar execuções de workflow |
+| Workflows | Recomendado, Read and write; permite que agentes com **Identidade Bot gerenciada** criem ou atualizem arquivos de CI em `.github/workflows/`. Incluído automaticamente nos tokens de agente assim que concedido pela instalação |
 
 Assine os seguintes eventos:
 
 - **Pull request**;
 - **Check suite**, **Check run** e **Status**, que acionam atualizações de CI e de capacidade de merge.
 
-Os snapshots de PR usam as APIs REST de Pull requests, Checks e Commit statuses. Acesso a Contents não é necessário. Com a permissão opcional de Actions, o Multica também lê as execuções de workflow do commit. Sem ela, uma execução cancelada ainda conta como falha mesmo depois que uma execução mais recente do mesmo workflow passa. Atualizações acionadas por webhooks, eventos de CI e a varredura periódica leem apenas PRs vinculados a uma tarefa do Multica ou monitorados por um despertar de conversa que aguarda o fim dos checks, de modo que uma instalação com muitos outros PRs consome proporcionalmente menos do seu limite de API.
+Snapshots de PR por si sós usam as APIs REST de Pull requests, Checks e Commit statuses e não exigem acesso a Contents; a **Identidade Bot gerenciada** requer permissão de escrita em Contents e Pull requests (com escrita em Issues como opcional). Com a permissão opcional de Actions, o Multica também lê as execuções de workflow do commit. Sem ela, uma execução cancelada ainda conta como falha mesmo depois que uma execução mais recente do mesmo workflow passa. Atualizações acionadas por webhooks, eventos de CI e a varredura periódica leem apenas PRs vinculados a uma tarefa do Multica ou monitorados por um despertar de conversa que aguarda o fim dos checks, de modo que uma instalação com muitos outros PRs consome proporcionalmente menos do seu limite de API.
 
 <Callout type="warning">
 Este é o **Webhook secret**, não o OAuth Client secret. Se os dois lados tiverem segredos de webhook diferentes, as entregas do GitHub retornam `401 invalid signature`.

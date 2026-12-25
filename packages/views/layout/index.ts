@@ -5,6 +5,9 @@ export { AppShellProvider, useAppShell } from "./app-shell-context";
 export { CompactNavSheet } from "./compact-nav-sheet";
 export { ShellRouteDataPrefetch } from "./route-data-prefetch";
 export { SpacePanel } from "./space-panel";
+export { KeptRowsRelease } from "./panels/work-panel";
+export { V1DocsTreeColumn, useV1DocsTreeVisible } from "./v1-docs-tree-column";
+export { V1CompactNavSheet, V1Sidebar } from "./v1-sidebar";
 export {
   CollectionCreateButton,
   CollectionDisplayButton,
@@ -36,7 +39,7 @@ export type { TabPresentationResult } from "./tab-presentation";
 export { DashboardGuard } from "./dashboard-guard";
 export { AppShellCard, DashboardLayout } from "./dashboard-layout";
 export { useDashboardGuard } from "./use-dashboard-guard";
-export { AppShellCanvasSkeleton, AppShellSkeleton, WorkspaceLoader } from "./workspace-loader";
+export { AppShellCanvasSkeleton, AppShellSkeleton } from "./workspace-loader";
 export { WorkspacePresencePrefetch } from "./workspace-presence-prefetch";
 export { GlobalShortcuts } from "./global-shortcuts";
 export { NewIssueButton, SearchButton, openCreateIssueForPath } from "./global-actions";

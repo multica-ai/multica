@@ -14,9 +14,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -28,6 +30,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/selfexec"
 	"github.com/multica-ai/multica/server/internal/util"
 	"github.com/multica-ai/multica/server/pkg/httptransport"
+	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
 var daemonCmd = &cobra.Command{
@@ -62,6 +65,12 @@ var daemonProbeRuntimesCmd = &cobra.Command{
 	Short:  "Probe locally configured runtimes for the Desktop app",
 	Hidden: true,
 	RunE:   runDaemonProbeRuntimes,
+}
+
+var daemonEnsureLarkCLICmd = &cobra.Command{
+	Use:   "ensure-lark-cli",
+	Short: "Install or verify the official lark-cli binary for Feishu / Lark apps",
+	RunE:  runDaemonEnsureLarkCLI,
 }
 
 var daemonRestartCmd = &cobra.Command{
@@ -161,6 +170,26 @@ func init() {
 	daemonCmd.AddCommand(daemonLogsCmd)
 	daemonCmd.AddCommand(daemonDiskUsageCmd)
 	daemonCmd.AddCommand(daemonGCCmd)
+	daemonCmd.AddCommand(daemonEnsureLarkCLICmd)
+}
+
+func runDaemonEnsureLarkCLI(cmd *cobra.Command, _ []string) error {
+	if err := requireHumanLocalDaemonCommand(cmd, "daemon ensure-lark-cli"); err != nil {
+		return err
+	}
+	path, version, err := daemon.EnsureLarkCLI(cmd.Context(), func(st protocol.CLIToolStatus) {
+		switch st.Status {
+		case protocol.CLIToolStatusDownloading:
+			fmt.Fprintf(cmd.ErrOrStderr(), "Downloading official lark-cli %s (%s)...\n", st.Version, st.Step)
+		case protocol.CLIToolStatusVerifying:
+			fmt.Fprintf(cmd.ErrOrStderr(), "Verifying SHA256 checksum...\n")
+		}
+	}, slog.Default())
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(cmd.OutOrStdout(), "lark-cli ready: %s (%s)\n", path, version)
+	return nil
 }
 
 type daemonRuntimeProbe struct {
@@ -720,11 +749,15 @@ func runDaemonBackground(cmd *cobra.Command) error {
 	if profile != "" {
 		fmt.Fprintf(os.Stderr, "Daemon [%s] started (pid %d, version %s)\n", profile, pid, version)
 	} else {
-		fmt.Fprintf(os.Stderr, "Daemon started (pid %d, version %s)\n", pid, version)
+		fmt.Fprintf(os.Stderr, "Daemon started (pid %d, version %s, default profile)\n", pid, version)
 	}
 	fmt.Fprintf(os.Stderr, "Logs: %s\n", logPath)
 	return nil
 }
+
+// daemonStartupPollInterval spaces the launcher's health probes while a newly
+// spawned daemon starts. Tests shorten it.
+var daemonStartupPollInterval = 500 * time.Millisecond
 
 func waitForDaemonStartup(waitCh <-chan error, pid int, profile string, startupTimeout time.Duration, logs daemonStartupLogs, serverURL string) (bool, error) {
 	// Poll the health endpoint until the daemon reports ready ("running") or we
@@ -739,7 +772,7 @@ func waitForDaemonStartup(waitCh <-chan error, pid int, profile string, startupT
 		select {
 		case waitErr := <-waitCh:
 			return false, daemonStartupFailureError(logs, waitErr, profile, serverURL)
-		case <-time.After(500 * time.Millisecond):
+		case <-time.After(daemonStartupPollInterval):
 		}
 		// The child publishes the port only after it has bound the listener.
 		// Ignore a stale record from a previous daemon, even if its port works.
@@ -758,11 +791,14 @@ func waitForDaemonStartup(waitCh <-chan error, pid int, profile string, startupT
 		}
 		lastStatus, _ = health["status"].(string)
 		if lastStatus == "running" {
+			if n, ok := health["command_fallbacks"].(float64); ok && n > 0 {
+				fmt.Fprintf(os.Stderr, "Warning: %.0f custom runtime(s) used a fallback command because the configured path is not executable. Check %s\n", n, logs.logPath)
+			}
 			return true, nil
 		}
 	}
 	if lastStatus == "starting" {
-		fmt.Fprintf(os.Stderr, "Daemon is still starting after %s (agent detection / workspace sync is taking longer than expected). Check logs:\n  %s\n", startupTimeout, logs.logPath)
+		fmt.Fprintf(os.Stderr, "Daemon is still starting after %s (%s, pid %d). Check logs:\n  %s\n", startupTimeout, describeProfile(profile), pid, logs.logPath)
 		return false, nil
 	}
 
@@ -998,8 +1034,9 @@ func buildDaemonStartArgs(cmd *cobra.Command) []string {
 	return args
 }
 
-func runDaemonForeground(cmd *cobra.Command) error {
-	util.EnsureHiddenConsole()
+func runDaemonForeground(cmd *cobra.Command) (retErr error) {
+	consoleUnshared := util.EnsureHiddenConsole()
+	toTerminal, toFile := daemonForegroundLogSinks(logger_pkg.StderrIsTerminal(), consoleUnshared)
 
 	profile := resolveProfile(cmd)
 
@@ -1009,7 +1046,7 @@ func runDaemonForeground(cmd *cobra.Command) error {
 	// entry, never touches one without our marker, and never runs under an
 	// external supervisor (see syncDaemonAutostartDefault). The hint is
 	// announced only to a watching human (stderr is a terminal).
-	syncDaemonAutostart(profile, logger_pkg.StderrIsTerminal())
+	syncDaemonAutostart(profile, toTerminal)
 
 	// Load the profile config once — several daemon knobs fall back to
 	// values persisted here when both the CLI flag and the env var are
@@ -1018,33 +1055,43 @@ func runDaemonForeground(cmd *cobra.Command) error {
 	// persisted overrides", not "cannot start".
 	fileCfg, _ := cli.LoadCLIConfigForProfile(profile)
 	logLevel := resolveDaemonLogLevel(fileCfg.LogLevel)
-	// Pick the log sink. A user who runs `daemon start --foreground` in a shell
-	// keeps live, colored logging on their terminal (a documented debugging
-	// path — see docs troubleshooting). A detached/background child, whose
-	// stderr the launcher redirected to a file, instead routes structured logs
-	// into the size-bounded, rotating daemon.log so the file can't grow without
-	// limit. We distinguish the two by whether stderr is a terminal.
-	var (
-		logger     *slog.Logger
-		logRotator *lumberjack.Logger
-	)
-	if logger_pkg.StderrIsTerminal() {
-		logger = logger_pkg.NewWriterLoggerDefault("daemon", os.Stderr, logLevel, false)
+	// Pick the log sinks (see daemonForegroundLogSinks). A user who runs
+	// `daemon start --foreground` in a shell keeps live, colored logging on
+	// their terminal (a documented debugging path — see docs troubleshooting).
+	// Anything that may be unwatched also routes structured logs into the
+	// size-bounded, rotating daemon.log so the file can't grow without limit —
+	// but only once this process owns the profile (see foregroundDaemonLog).
+	var terminal io.Writer
+	if toTerminal {
+		terminal = os.Stderr
 	} else {
 		// An older self-update launcher may have handed this process daemon.log
 		// itself as stdout/stderr. On Windows that inherited handle lacks
 		// FILE_SHARE_DELETE and would block the rotator's rename, so re-point
 		// our standard handles at the bounded crash sink first, leaving
 		// daemon.log solely owned by the rotator. No-op on Unix, where an open
-		// fd never blocks rename.
+		// fd never blocks rename. A console stays put: a Windows Terminal tab
+		// keeps showing the output and the exit error main prints.
 		repointStdioToErrLog(daemonStderrLogPathForProfile(profile))
-		logRotator = newDaemonLogRotator(daemonLogPathForProfile(profile), fileCfg)
-		defer logRotator.Close()
-		// Route both this process's structured logger and the package-global
-		// slog default through the rotator, so every log line — including
-		// LoadConfig's slog.Warn below — is captured and rotated.
-		logger = logger_pkg.NewWriterLoggerDefault("daemon", logRotator, logLevel, true)
 	}
+	// The global slog default is routed the same way, so every log line —
+	// including LoadConfig's slog.Warn below — is captured.
+	logs := newForegroundDaemonLog("daemon", logLevel, terminal, toFile,
+		daemonStderrLogPathForProfile(profile),
+		func() *lumberjack.Logger { return newDaemonLogRotator(daemonLogPathForProfile(profile), fileCfg) })
+	logger := logs.Logger()
+	// main prints the returned error to stderr, which an unwatched start never
+	// shows (a hidden console) or keeps apart from daemon.log (daemon.err.log).
+	// finish records it with a timestamp too — in daemon.log when this
+	// process owns it, else in daemon.err.log — and closes daemon.log before
+	// the profile lock is released, so no successor shares the file.
+	var lock *os.File
+	defer func() {
+		logs.finish(retErr)
+		if lock != nil {
+			_ = lock.Close()
+		}
+	}()
 
 	serverURL := resolveDaemonServerURL(cmd, profile)
 	// Each persistable daemon knob follows the same three-tier precedence:
@@ -1145,6 +1192,7 @@ func runDaemonForeground(cmd *cobra.Command) error {
 	if handshakeOverride > 0 {
 		overrides.CodexHandshakeTimeout = handshakeOverride
 	}
+	overrides.CodexInheritUserHooks = fileCfg.CodexInheritUserHooks
 	maxFlag, _ := cmd.Flags().GetInt("max-concurrent-tasks")
 	if n := resolveDaemonIntOverride(maxFlag, "MULTICA_DAEMON_MAX_CONCURRENT_TASKS", fileCfg.MaxConcurrentTasks); n > 0 {
 		overrides.MaxConcurrentTasks = n
@@ -1184,11 +1232,11 @@ func runDaemonForeground(cmd *cobra.Command) error {
 	// Set by the Electron Desktop app when it spawns the CLI so the server
 	// can mark those runtimes as "managed" and hide CLI self-update UI.
 	cfg.LaunchedBy = os.Getenv("MULTICA_LAUNCHED_BY")
-	lock, err := acquireDaemonProfileLock(profile, os.Getenv("MULTICA_DAEMON_HANDOFF") == "1")
+	handoff := os.Getenv("MULTICA_DAEMON_HANDOFF") == "1"
+	lock, err = acquireDaemonProfileLock(profile, handoff)
 	if err != nil {
 		return err
 	}
-	defer lock.Close()
 	_ = os.Unsetenv("MULTICA_DAEMON_HANDOFF")
 	// An older daemon has no profile lock. A direct --foreground start must
 	// still refuse to launch a second daemon for that same profile.
@@ -1198,6 +1246,17 @@ func runDaemonForeground(cmd *cobra.Command) error {
 	probeCancel()
 	if daemonAlive(existing) && daemonIdentityMismatch(existing, profile, port) == nil {
 		return fmt.Errorf("daemon %s is already running or starting", describeProfile(profile))
+	}
+	// This process owns the profile now; daemon.log is ours to write.
+	logs.takeOwnership()
+	logger = logs.Logger()
+	// Consume the one-shot receipt while holding the same lock as the
+	// predecessor. An ordinary interactive start never inherits a receipt.
+	var previous *daemon.RestartHandoff
+	if handoff || daemonUnderOwnSupervisor(profile) {
+		if last, err := readDaemonShutdownResult(profile); err == nil {
+			previous = last.Restart
+		}
 	}
 	if err := writeDaemonShutdownResult(profile, daemonShutdownResult{PID: os.Getpid()}); err != nil {
 		return fmt.Errorf("initialize daemon shutdown result: %w", err)
@@ -1217,6 +1276,9 @@ func runDaemonForeground(cmd *cobra.Command) error {
 	defer stop()
 
 	d := daemon.New(cfg, logger)
+	d.EnableManualRestart(func(ctx context.Context, owner string) error {
+		return checkRestartLogin(ctx, cmd, profile, cfg.ServerBaseURL, owner)
+	}, previous)
 
 	// Write PID file so "daemon stop" can find us.
 	if dir := daemonDirForProfile(profile); dir != "" {
@@ -1226,16 +1288,25 @@ func runDaemonForeground(cmd *cobra.Command) error {
 	defer os.Remove(daemonPIDPathForProfile(profile))
 
 	runErr := d.RunWithHealthListener(ctx, healthLn)
-	if err := writeDaemonShutdownResult(profile, daemonShutdownResult{PID: os.Getpid(), CleanupConfirmed: d.ShutdownCleanupConfirmed()}); err != nil {
+	if err := writeDaemonShutdownResult(profile, daemonShutdownResult{PID: os.Getpid(), CleanupConfirmed: d.ShutdownCleanupConfirmed(), Restart: d.RestartHandoff()}); err != nil {
 		return fmt.Errorf("write daemon shutdown result: %w", err)
 	}
 	if runErr != nil && !errors.Is(runErr, context.Canceled) {
 		return runErr
 	}
 
-	// Check if the daemon needs to restart after a CLI update.
+	// Follow the same handoff for upgrades and manual restarts.
 	if restartBin := d.RestartBinary(); restartBin != "" {
-		logger.Info("restarting daemon with updated binary", "path", restartBin)
+		logger.Info("restarting daemon", "path", restartBin)
+
+		args := buildDaemonStartArgs(cmd)
+		// The successor re-reads disable_tls_mlkem, so a change made while
+		// this daemon ran takes effect across the update.
+		env := append(httptransport.EnvWithoutInjectedMLKEM(os.Environ()), "MULTICA_DAEMON_HANDOFF=1")
+
+		if runtime.GOOS == "linux" {
+			return replaceDaemonInPlace(ctx, stop, restartBin, args, env)
+		}
 
 		// The successor will open daemon.log through its own rotating writer,
 		// and lumberjack does not support two writers managing one file. Stop
@@ -1243,32 +1314,25 @@ func runDaemonForeground(cmd *cobra.Command) error {
 		// this process's remaining handoff logs to the crash sink (stderr),
 		// including the package-global slog default (which would otherwise
 		// reopen daemon.log on its next write).
-		if logRotator != nil {
-			logger = logger_pkg.NewWriterLoggerDefault("daemon", os.Stderr, logLevel, true)
-			_ = logRotator.Close()
+		logs.release()
+		logger = logs.Logger()
+
+		// Under OUR OWN LaunchAgent, spawning a successor and exiting 0 can
+		// lose it: the successor is forked from a binary `brew cleanup` may
+		// already have deleted, and macOS can kill it before it runs
+		// (#11993). launchd sees exit 0 and never restarts, leaving the
+		// runtime offline until someone starts it again. Exit with the
+		// dedicated handoff status instead; the generated entry restarts on
+		// it, from the registered stable path. Anything else (no supervisor,
+		// someone else's) keeps the portable spawn handoff below.
+		if daemonUnderOwnSupervisor(profile) {
+			logger.Info("handing off restart to the autostart supervisor",
+				"path", restartBin, "exit_code", daemonHandoffExitStatus)
+			os.Exit(daemonHandoffExitStatus)
 		}
 
-		// Under OUR OWN systemd unit, spawning a successor and exiting 0
-		// loses it: systemd sees a clean stop of Type=simple and kills
-		// everything left in the cgroup — successor included (Setsid escapes
-		// a session, not a cgroup) — while Restart=on-failure never fires
-		// for exit 0. The first auto-update after a boot-autostarted start
-		// would leave the runtime offline until the next reboot. Exit with
-		// the dedicated handoff status instead; the generated unit carries
-		// RestartForceExitStatus for it, so systemd restarts the new binary.
-		// Any other supervisor (launchd's process-group kill, no supervisor
-		// at all) keeps the portable spawn handoff below.
-		if daemonUnderOwnSystemdUnit(profile) {
-			logger.Info("handing off to systemd for the updated binary",
-				"path", restartBin, "exit_code", daemonSystemdHandoffExitStatus)
-			os.Exit(daemonSystemdHandoffExitStatus)
-		}
-
-		args := buildDaemonStartArgs(cmd)
 		child := exec.Command(restartBin, args...)
-		// The successor re-reads disable_tls_mlkem, so a change made while
-		// this daemon ran takes effect across the update.
-		child.Env = append(httptransport.EnvWithoutInjectedMLKEM(os.Environ()), "MULTICA_DAEMON_HANDOFF=1")
+		child.Env = env
 
 		// The successor is a fresh foreground daemon that will open daemon.log
 		// through its own rotating writer; hand it the raw-stderr sink so its
@@ -1294,7 +1358,7 @@ func runDaemonForeground(cmd *cobra.Command) error {
 			// duplicate cleanup here.
 			if isAccessDeniedSpawnErr(err) {
 				child = exec.Command(restartBin, args...)
-				child.Env = append(httptransport.EnvWithoutInjectedMLKEM(os.Environ()), "MULTICA_DAEMON_HANDOFF=1")
+				child.Env = env
 				child.Stdout = logFile
 				child.Stderr = logFile
 				child.SysProcAttr = daemonSysProcAttr(false)
@@ -1322,6 +1386,27 @@ func runDaemonForeground(cmd *cobra.Command) error {
 	return nil
 }
 
+// replaceDaemonInPlace turns this process into the new daemon and returns only
+// when it did not. The PID never changes, so whatever supervises the daemon (a
+// systemd unit with any Restart= policy, a wrapper script, a container) sees
+// no exit. Spawning a successor instead loses it under systemd, which kills
+// everything left in the cgroup once the main process exits.
+//
+// The profile lock, health port and daemon.log are close-on-exec: the kernel
+// releases them as the new image starts, and a failed exec still holds them, so
+// the caller's normal error path reports it.
+func replaceDaemonInPlace(ctx context.Context, stopSignals context.CancelFunc, bin string, args, env []string) error {
+	// A stop signal that arrived during the drain was delivered to this image
+	// only; the new one would never learn of it.
+	if ctx.Err() != nil {
+		return nil
+	}
+	// From here on a stop signal ends the process instead of being noted.
+	stopSignals()
+	err := syscall.Exec(bin, append([]string{bin}, args...), env)
+	return fmt.Errorf("replace daemon with %s: %w", bin, err)
+}
+
 // --- daemon restart ---
 
 // requireDaemonRestartPreflight validates, before a running daemon is
@@ -1333,6 +1418,14 @@ func runDaemonForeground(cmd *cobra.Command) error {
 // the daemon will talk to with the stored token (same whoami call as
 // `multica auth status`) and refuse to touch the running daemon on failure.
 func requireDaemonRestartPreflight(cmd *cobra.Command, profile string) error {
+	ctx, cancel := cli.APIContext(context.Background())
+	defer cancel()
+	return checkRestartLogin(ctx, cmd, profile, "", "")
+}
+
+// A remote request is for this account on this server only. A local login
+// change requires an explicit restart from the terminal.
+func checkRestartLogin(ctx context.Context, cmd *cobra.Command, profile, server, owner string) error {
 	if err := requireDaemonAuth(profile); err != nil {
 		return err
 	}
@@ -1355,9 +1448,17 @@ func requireDaemonRestartPreflight(cmd *cobra.Command, profile string) error {
 		loginHint += " --profile " + profile
 	}
 
-	ctx, cancel := cli.APIContext(context.Background())
-	defer cancel()
-	if err := cli.NewAPIClient(baseURL, "", cfg.Token).GetJSON(ctx, "/api/me", nil); err != nil {
+	if server != "" && (server != baseURL || owner == "") {
+		return errors.New("restart server or owner changed")
+	}
+	var me struct {
+		ID string `json:"id"`
+	}
+	var result any
+	if owner != "" {
+		result = &me
+	}
+	if err := cli.NewAPIClient(baseURL, "", cfg.Token).GetJSON(ctx, "/api/me", result); err != nil {
 		var httpErr *cli.HTTPError
 		if errors.As(err, &httpErr) {
 			if httpErr.StatusCode == http.StatusUnauthorized {
@@ -1366,6 +1467,9 @@ func requireDaemonRestartPreflight(cmd *cobra.Command, profile string) error {
 			return fmt.Errorf("refusing to restart: preflight check against %s failed (%w); the running daemon was left untouched", baseURL, err)
 		}
 		return fmt.Errorf("refusing to restart: cannot reach the Multica server at %s (%w); the running daemon was left untouched.\nMake sure the server is running and reachable, then rerun 'multica daemon restart'", baseURL, err)
+	}
+	if owner != "" && me.ID != owner {
+		return errors.New("restart account changed")
 	}
 	return nil
 }
@@ -1400,32 +1504,23 @@ func runDaemonRestart(cmd *cobra.Command, args []string) error {
 		if err := requireDaemonRestartPreflight(cmd, profile); err != nil {
 			return err
 		}
-		pid, _ := health["pid"].(float64)
-		if pid > 0 {
-			fmt.Fprintf(os.Stderr, "Stopping daemon (pid %d)...\n", int(pid))
-			if err := requestDaemonShutdown(healthPort); err != nil {
-				if p, perr := os.FindProcess(int(pid)); perr == nil {
-					_ = p.Kill()
-				}
-			}
-			// Wait until the port is fully released (not merely past "running"),
-			// otherwise the fresh start below races the old daemon's listener.
-			for i := 0; i < 10; i++ {
-				time.Sleep(500 * time.Millisecond)
-				sctx, scancel := context.WithTimeout(context.Background(), 1*time.Second)
-				h := checkDaemonHealthOnPort(sctx, healthPort)
-				scancel()
-				if !daemonAlive(h) {
-					break
-				}
-			}
+		fmt.Fprintf(os.Stderr, "Restarting daemon for %s.\n", describeProfile(profile))
+		if err := stopRunningDaemon(profile, healthPort, health); err != nil {
+			return err
 		}
+	} else {
+		// Nothing answers, but launchd may be between restart attempts of a
+		// job that keeps failing. Release it, or it would keep trying to
+		// start next to the daemon started below.
+		preventSupervisorRestart(profile)
 	}
 
 	// Start fresh.
-	// Foreground restarts do not pass through runDaemonBackground, so they
-	// need the same shutdown wait before their short child lock timeout.
-	if foreground, _ := cmd.Flags().GetBool("foreground"); foreground {
+	// A graceful stop can outlast the health poll. Wait before the background
+	// start checks for an already-running daemon, and before a foreground
+	// start tries to acquire its short-lived lock. A first background start
+	// creates its profile directory before doing its own lock check.
+	if foreground, _ := cmd.Flags().GetBool("foreground"); foreground || daemonAlive(health) {
 		if err := waitForDaemonProfileRelease(profile, daemonShutdownLockWait); err != nil {
 			return err
 		}
@@ -1457,6 +1552,9 @@ func runDaemonStop(cmd *cobra.Command, _ []string) error {
 		return nil
 	}
 	if !daemonAlive(health) {
+		// launchd may be between restart attempts of a job that keeps
+		// failing; release it so this stop holds.
+		preventSupervisorRestart(profile)
 		label := "Daemon"
 		if profile != "" {
 			label = fmt.Sprintf("Daemon [%s]", profile)
@@ -1470,8 +1568,14 @@ func runDaemonStop(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 
+	return stopRunningDaemon(profile, healthPort, health)
+}
+
+// Both callers verify profile ownership first. Propagate missing PIDs and
+// shutdown errors to restart instead of proceeding to an already-running start.
+func stopRunningDaemon(profile string, healthPort int, health map[string]any) error {
 	pid, ok := health["pid"].(float64)
-	if !ok || pid == 0 {
+	if !ok || pid <= 1 || float64(int(pid)) != pid {
 		return fmt.Errorf("could not determine daemon PID from health endpoint")
 	}
 
@@ -1488,7 +1592,9 @@ func runDaemonStop(cmd *cobra.Command, _ []string) error {
 	// already uses for self-restart.
 	if err := requestDaemonShutdown(healthPort); err != nil {
 		fmt.Fprintf(os.Stderr, "Graceful shutdown request failed: %v — falling back to forced kill.\n", err)
-		if kerr := process.Kill(); kerr != nil {
+		preventSupervisorRestart(profile)
+		// bootout's SIGTERM may already have ended it.
+		if kerr := process.Kill(); kerr != nil && !errors.Is(kerr, os.ErrProcessDone) {
 			return fmt.Errorf("kill daemon (pid %d): %w", int(pid), kerr)
 		}
 	}
@@ -1687,6 +1793,9 @@ func printDaemonStatusReport(w io.Writer, label string, health map[string]any) {
 	if version, ok := health["cli_version"].(string); ok && version != "" {
 		rows = append(rows, row{"Version", version})
 	}
+	if n, ok := health["command_fallbacks"].(float64); ok && n > 0 {
+		rows = append(rows, row{"Command fallback", fmt.Sprintf("%.0f custom runtime(s) using an alternate command. Check path and permissions.", n)})
+	}
 	// Answers "why is a daemon running that I never started?" — the reporter's
 	// ask in #6694. Only rendered when the daemon names a manager, so a
 	// standalone daemon and an older one that cannot say both stay unchanged.
@@ -1697,6 +1806,11 @@ func printDaemonStatusReport(w io.Writer, label string, health map[string]any) {
 	// daemon to go idle, so it reads as an explanation rather than a status line.
 	if reason, ok := health["reload_pending_reason"].(string); ok && reason != "" {
 		rows = append(rows, row{"Restart pending", reason})
+	}
+	// Only present while a nearly full disk keeps the daemon from taking work,
+	// which otherwise looks like a healthy daemon ignoring its queue.
+	if reason, ok := health["claims_paused_reason"].(string); ok && reason != "" {
+		rows = append(rows, row{"Not claiming", reason})
 	}
 	if agents, ok := health["agents"].([]any); ok && len(agents) > 0 {
 		parts := make([]string, len(agents))
@@ -2546,7 +2660,8 @@ func countDiskUsageTaskDirs(root string) int {
 	}
 	count := 0
 	for _, wsEntry := range wsEntries {
-		if !wsEntry.IsDir() || wsEntry.Name() == ".repos" {
+		// Dot directories are daemon-internal, never workspaces.
+		if !wsEntry.IsDir() || strings.HasPrefix(wsEntry.Name(), ".") {
 			continue
 		}
 		taskEntries, err := os.ReadDir(filepath.Join(root, wsEntry.Name()))

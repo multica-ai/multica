@@ -286,8 +286,9 @@ const gitlabMRStatsQuery = `query($path: ID!, $iid: String!) {
 }`
 
 // gitlabStatsTimeout bounds the diff stats lookup. It runs inside webhook
-// delivery, and GitLab gives up on a webhook after 10 seconds by default.
-const gitlabStatsTimeout = 3 * time.Second
+// delivery, and GitLab gives up on a webhook after 10 seconds by default. A
+// variable so tests can time out a stalled lookup sooner.
+var gitlabStatsTimeout = 3 * time.Second
 
 // PullRequestStats reads a merge request's diff summary through GitLab's
 // GraphQL API (MergeRequest.diffStatsSummary, available since GitLab 13.2).

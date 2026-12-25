@@ -30,11 +30,12 @@ const CommentContentMaxChars = IssueDescriptionMaxChars
 // CommentContentMaxChars can take: four bytes per code point.
 const CommentContentMaxBytes = 4 * CommentContentMaxChars
 
-// DocContentMaxChars caps a workspace doc's Markdown. It is the description
-// limit, counted the same way. Every change to a live doc is computed in the
-// collaboration service, which works through one change at a time, so this
-// also bounds how long one change can hold up every other live doc.
-const DocContentMaxChars = IssueDescriptionMaxChars
+// DocContentMaxChars caps stored Markdown, counted in Unicode code points.
+const DocContentMaxChars = 262144
+
+// DocLiveMaxChars bounds synchronous conversions on the shared collaboration
+// service. Keep in sync with MAX_CONTENT_CHARS in apps/collab.
+const DocLiveMaxChars = 65536
 
 // commentTruncatedMarker ends a system-written comment that was cut down to
 // CommentContentMaxChars.
@@ -83,12 +84,9 @@ func CheckDocContent(next, current string) error {
 	return checkGrandfathered("content", DocContentMaxChars, next, current)
 }
 
-// DocContentOverLimit reports whether stored doc content is longer than
-// DocContentMaxChars, which only a doc saved before the limit can be. Such a
-// doc is edited without the collaboration service: its writes go straight to
-// the database.
-func DocContentOverLimit(content string) bool {
-	return len(content) > DocContentMaxChars && utf8.RuneCountInString(content) > DocContentMaxChars
+// DocOverLiveLimit reports whether a doc must use revision-checked API writes.
+func DocOverLiveLimit(content string) bool {
+	return len(content) > DocLiveMaxChars && utf8.RuneCountInString(content) > DocLiveMaxChars
 }
 
 // DocEditMaxBytes bounds the text find-and-replace edits may build from a

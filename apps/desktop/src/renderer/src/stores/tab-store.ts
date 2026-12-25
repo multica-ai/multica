@@ -176,7 +176,7 @@ interface TabStore {
 
   /**
    * Bumped by reloadActiveTab. The ActiveTabHost keys its subtree on
-   * `${activeTabId}:${mountGeneration}` so a bump force-remounts the whole
+   * `${workspaceSlug}:${mountGeneration}` so a bump force-remounts the whole
    * page tree (RFC: reload is a remount, never router.revalidate()).
    * Deliberately NOT persisted.
    */

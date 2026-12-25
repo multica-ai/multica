@@ -10,6 +10,7 @@
     "inviter_fallback": "誰か",
     "invited_admin": "{{inviter}}さんがあなたをadminとして招待しました",
     "invited_member": "{{inviter}}さんがあなたをmemberとして招待しました",
+    "invited_guest": "{{inviter}}さんがあなたをゲストとして招待しました",
     "accept": "参加",
     "joining": "参加中...",
     "decline": "辞退",
@@ -32,7 +33,8 @@
     "accept_failed": "招待を承認できませんでした",
     "decline_failed": "招待を辞退できませんでした",
     "member_limit_reached": "{{workspace}} はメンバーが上限に達しています。招待した人に連絡してください。ワークスペースがアップグレードされると参加できます。",
-    "guest_limit_reached": "{{workspace}} はゲストの上限に達しています。管理者に席の追加を依頼してください。"
+    "guest_plan_required": "{{workspace}} にゲストを追加するには Business プランが必要です。招待した人に連絡してください。",
+    "guest_limit_reached": "{{workspace}} はゲストの上限に達しています。管理者にゲストの削除か、保留中のゲスト招待の取り消しを依頼してください。"
   },
   "join": {
     "no_code": "招待コードが見つかりません。有効な共有リンクを使ってください。",
@@ -57,6 +59,6 @@
     "full_title": "{{workspace}} はメンバーが上限に達しています",
     "full_description": "招待した人に連絡してください。ワークスペースがアップグレードされると、このリンクは再び使えます。",
     "retry": "もう一度試す",
-    "guest_limit_reached": "このワークスペースはゲストの上限に達しています。管理者に席の追加を依頼してください。"
+    "guest_limit_reached": "このワークスペースはゲストの上限に達しています。管理者にゲストの削除か、保留中のゲスト招待の取り消しを依頼してください。"
   }
 }

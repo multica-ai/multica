@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { AppCatalogEntry } from "@multica/core/types";
 import { formatCategoryName, groupAppsByCategory, knownCategory, normalizeCategory } from "./categories";

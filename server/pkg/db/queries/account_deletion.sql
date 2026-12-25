@@ -172,17 +172,10 @@ WHERE owner_id = $1
   AND journal_encrypted = '';
 
 -- name: ListAccountDeletionChatSessions :many
--- Every chat the account started, in every workspace and state.
+-- Shared project queues belong to their project, even if the first caller leaves.
 SELECT * FROM chat_session
-WHERE creator_id = $1
+WHERE creator_id = $1 AND NOT is_project_channel
 ORDER BY created_at ASC, id ASC;
-
--- name: DeleteChatAttachmentsBySession :many
--- Files attached in a chat, returned so their stored objects can be removed
--- once the deletion commits.
-DELETE FROM attachment
-WHERE chat_session_id = $1
-RETURNING url;
 
 -- name: DeletePersonalDataByUser :exec
 -- Rows that only ever belonged to the account, in every workspace it ever
@@ -213,6 +206,9 @@ pinned_agents AS (
 ),
 remote_apps AS (
     DELETE FROM remote_app_connection WHERE scope = 'personal' AND owner_id = $1
+),
+lark_apps AS (
+    DELETE FROM lark_app_connection WHERE scope = 'personal' AND owner_id = $1
 ),
 composio AS (
     DELETE FROM user_composio_connection WHERE user_id = $1

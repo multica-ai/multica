@@ -17,7 +17,18 @@ ORDER BY m.pinned_at DESC NULLS LAST, w.created_at ASC;
 -- narrow so the periodic consistency check never reads UI-only JSON/text
 -- columns such as settings, repos, or context. A role this build does not
 -- know is no membership (see GetMemberByUserAndWorkspace).
-SELECT w.id, w.name
+--
+-- updated_at and runtime_profiles_version let a reconnecting daemon skip
+-- re-reading repos/settings and runtime profiles that have not changed
+-- (MUL-11124). Every write to settings or repos bumps updated_at, and every
+-- runtime profile write bumps its own updated_at. An empty profile set still
+-- has a version (the md5 of '').
+SELECT w.id, w.name, w.updated_at,
+       COALESCE((
+           SELECT md5(COALESCE(string_agg(p.id::text || '@' || extract(epoch FROM p.updated_at)::text, ',' ORDER BY p.id), ''))
+           FROM runtime_profile p
+           WHERE p.workspace_id = w.id
+       ), '')::text AS runtime_profiles_version
 FROM member m
 JOIN workspace w ON w.id = m.workspace_id
 WHERE m.user_id = $1
@@ -26,10 +37,16 @@ ORDER BY w.id ASC;
 
 -- name: GetDaemonWorkspace :one
 -- Workspace-scoped daemon tokens do not carry a user ID. This narrow lookup
--- lets them use the same endpoint without widening their token scope.
-SELECT id, name
-FROM workspace
-WHERE id = $1;
+-- lets them use the same endpoint without widening their token scope. Returns
+-- the same versions as ListDaemonWorkspaces.
+SELECT w.id, w.name, w.updated_at,
+       COALESCE((
+           SELECT md5(COALESCE(string_agg(p.id::text || '@' || extract(epoch FROM p.updated_at)::text, ',' ORDER BY p.id), ''))
+           FROM runtime_profile p
+           WHERE p.workspace_id = w.id
+       ), '')::text AS runtime_profiles_version
+FROM workspace w
+WHERE w.id = $1;
 
 -- name: GetWorkspace :one
 SELECT * FROM workspace
@@ -109,6 +126,20 @@ RETURNING w.issue_counter AS issue_counter,
 -- relationships into the application layer, MUL-3515). Lock order is
 -- workspace -> chat_session -> agent_task_queue; the finalizer never touches
 -- workspace, so this cannot deadlock against it.
+--
+-- The same lock is the workspace write fence for every table whose rows carry
+-- a workspace_id the legacy foreign keys used to check (MUL-11574). Each
+-- statement that inserts into one of them takes FOR KEY SHARE on the workspace
+-- row itself:
+--
+--     INSERT INTO t (...) SELECT ...
+--     WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
+--
+-- so a write racing a teardown either commits first and is deleted by it, or
+-- waits and then writes nothing (pgx.ErrNoRows for a :one query). That is the
+-- lock the foreign key took implicitly, so it costs nothing the key did not,
+-- and it lives in the writing statement, so it holds once the key is dropped.
+-- TestWorkspaceScopedInsertsTakeTheWorkspaceFence keeps every insert on it.
 SELECT id FROM workspace WHERE id = $1 FOR UPDATE;
 
 -- name: LockWorkspaceForChatSessionCreate :one
@@ -189,6 +220,12 @@ cleared_draft_restores AS (
     -- keeps FinalizeDeferredCancelledChat from inserting one behind it.
     DELETE FROM chat_draft_restore
     WHERE chat_session_id IN (SELECT id FROM chat_session WHERE workspace_id = $1)
+),
+cleared_chat_session_agent_states AS (
+    -- = ANY(ARRAY(...)) keeps this a primary-key probe per session; see
+    -- deleted_chat_session_agent_states in DeleteWorkspaceLeafData (MUL-11712).
+    DELETE FROM chat_session_agent_state
+    WHERE chat_session_id = ANY(ARRAY(SELECT id FROM chat_session WHERE workspace_id = $1))
 ),
 cleared_inbound_dedup AS (
     DELETE FROM channel_inbound_message_dedup WHERE installation_id IN (SELECT id FROM ws_installations)

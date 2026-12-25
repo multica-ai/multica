@@ -1,7 +1,8 @@
 import { autoUpdater, type UpdateDownloadedEvent } from "electron-updater";
-import { app, type BrowserWindow, type MessageBoxOptions, ipcMain } from "electron";
+import { app, BrowserWindow, type MessageBoxOptions, ipcMain } from "electron";
 import type {
   ManualUpdateCheckResult,
+  UpdatePromptState,
   UpdaterDownloadState,
   UpdaterPreferences,
 } from "../shared/updater-types";
@@ -76,9 +77,12 @@ export interface SetupAutoUpdaterOptions {
   daemonGate?: UpdaterDaemonGate;
   platform?: NodeJS.Platform;
   onDownloadStateChange?: (state: UpdaterDownloadState) => void;
+  getPreferredPromptWindow?: () => BrowserWindow | null;
 }
 
 export interface AutoUpdaterController {
+  quitUpdate: () => "manual" | "automatic" | undefined;
+  quitAfterConfirmation: (install: boolean) => void;
   checkForUpdates: () => Promise<ManualUpdateCheckResult>;
   installUpdate: () => Promise<void>;
   getDownloadState: () => UpdaterDownloadState;
@@ -194,7 +198,8 @@ type RendererChannel =
   | "updater:update-available"
   | "updater:download-progress"
   | "updater:download-state"
-  | "updater:update-downloaded";
+  | "updater:update-downloaded"
+  | "updater:prompt-state";
 
 function isDestroyedObjectError(err: unknown): boolean {
   return err instanceof Error && err.message.includes("Object has been destroyed");
@@ -261,15 +266,144 @@ export function setupAutoUpdater(
   const preferencesFilePath = updaterPreferencesPath(app.getPath("userData"));
   let automaticUpdatesEnabled =
     DEFAULT_UPDATER_PREFERENCES.automaticUpdates;
+  let dismissedVersion: string | undefined;
+  let preferencesWriteChain: Promise<void> = Promise.resolve();
   let startupCheckElapsed = false;
   let startupTimer: ReturnType<typeof setTimeout> | null = null;
   let periodicTimer: ReturnType<typeof setInterval> | null = null;
   const preferencesReady = loadUpdaterPreferences(preferencesFilePath).then(
     (preferences) => {
       automaticUpdatesEnabled = preferences.automaticUpdates;
+      dismissedVersion = preferences.dismissedVersion;
       return preferences;
     },
   );
+
+  const currentPreferences = (
+    overrides?: Partial<UpdaterPreferences>,
+  ): UpdaterPreferences => {
+    const automaticUpdates =
+      overrides?.automaticUpdates ?? automaticUpdatesEnabled;
+    const dismissed =
+      overrides && "dismissedVersion" in overrides
+        ? overrides.dismissedVersion
+        : dismissedVersion;
+    return dismissed !== undefined
+      ? { automaticUpdates, dismissedVersion: dismissed }
+      : { automaticUpdates };
+  };
+
+  const persistPreferences = (
+    overrides?: Partial<UpdaterPreferences>,
+  ): Promise<UpdaterPreferences> => {
+    const run = preferencesWriteChain.then(async () => {
+      const snapshot = currentPreferences(overrides);
+      await saveUpdaterPreferences(preferencesFilePath, snapshot);
+      if (overrides?.automaticUpdates !== undefined) {
+        automaticUpdatesEnabled = overrides.automaticUpdates;
+      }
+      return snapshot;
+    });
+    // Swallow rejection on the internal serialization tail so callers observe
+    // disk failures via `run` without leaking an unhandledRejection in Node/Electron.
+    preferencesWriteChain = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  };
+
+  let promptWindow: BrowserWindow | null = null;
+  let promptShownVersion: string | null = null;
+  const watchedPromptWindows = new WeakSet<BrowserWindow>();
+
+  const isMinimized = (win: BrowserWindow): boolean =>
+    typeof win.isMinimized === "function" && win.isMinimized();
+
+  const watchPromptWindow = (win: BrowserWindow): void => {
+    if (watchedPromptWindows.has(win) || typeof win.once !== "function") return;
+    watchedPromptWindows.add(win);
+    win.once("closed", () => {
+      if (promptWindow !== win) return;
+      promptWindow = null;
+      promptShownVersion = null;
+      if (
+        downloadState.status === "downloaded" &&
+        dismissedVersion !== downloadState.version
+      ) {
+        broadcastPromptState();
+      }
+    });
+  };
+
+  const resolvePromptWindow = (fallback?: BrowserWindow | null): BrowserWindow | null => {
+    const live = getMainWindows().filter((win) => !win.isDestroyed());
+    // Once a window has actually shown this version, keep ownership pinned to
+    // it while it remains alive (even if minimized) so new/reloaded windows do
+    // not show a duplicate Stage 1 prompt for the same version.
+    if (
+      promptWindow &&
+      live.includes(promptWindow) &&
+      downloadState.status === "downloaded" &&
+      promptShownVersion === downloadState.version
+    ) {
+      return promptWindow;
+    }
+    const visible = live.filter((win) => !isMinimized(win));
+    const candidates = visible.length > 0 ? visible : live;
+    if (promptWindow && candidates.includes(promptWindow)) return promptWindow;
+    const preferred =
+      options.getPreferredPromptWindow?.() ??
+      candidates.find((win) => typeof win.isFocused === "function" && win.isFocused()) ??
+      null;
+    const chosen =
+      preferred && candidates.includes(preferred)
+        ? preferred
+        : fallback && candidates.includes(fallback)
+          ? fallback
+          : (candidates[0] ?? null);
+    promptWindow = chosen;
+    if (chosen) watchPromptWindow(chosen);
+    return chosen;
+  };
+
+  const promptStateForWindow = (win: BrowserWindow | null): UpdatePromptState => {
+    if (downloadState.status !== "downloaded") {
+      return { version: null, shouldAutoOpen: false, dismissed: false };
+    }
+    const { version } = downloadState;
+    if (dismissedVersion === version) {
+      return { version, shouldAutoOpen: false, dismissed: true };
+    }
+    const target = resolvePromptWindow(win);
+    const shouldAutoOpen = target !== null && (win === null || win === target);
+    return { version, shouldAutoOpen, dismissed: false };
+  };
+
+  const broadcastPromptState = (): void => {
+    for (const win of getMainWindows()) {
+      sendToLiveRenderer(win, "updater:prompt-state", promptStateForWindow(win));
+    }
+  };
+
+  // While a downloaded release has not actually been shown yet, let the
+  // proactive prompt follow whichever main window the user focuses so switching
+  // or minimizing the initial window never strands the update unseen. Once the
+  // renderer reports that it actually displayed the card (`mark-prompt-shown`),
+  // lock to that window so the same version only prompts once.
+  if (typeof app.on === "function") {
+    app.on("browser-window-focus", (_event, win: BrowserWindow) => {
+      if (!win || win.isDestroyed() || isMinimized(win)) return;
+      if (downloadState.status !== "downloaded") return;
+      const { version } = downloadState;
+      if (dismissedVersion === version || promptShownVersion === version) return;
+      const live = getMainWindows().filter((w) => !w.isDestroyed());
+      if (!live.includes(win) || promptWindow === win) return;
+      promptWindow = win;
+      watchPromptWindow(win);
+      broadcastPromptState();
+    });
+  }
 
   const runAutomaticCheck = (errorMessage: string): void => {
     void preferencesReady
@@ -317,13 +451,14 @@ export function setupAutoUpdater(
     }
   };
 
+  let restarting = false;
   let updateReadyToInstall = false;
   let installFlow: Promise<void> | null = null;
   let quitRequested = false;
   let finishing = false;
   let appQuitting = false;
 
-  const finish = (install: boolean, manual: boolean): void => {
+  const finish = (install: boolean): void => {
     finishing = true;
     const previousAutoInstall = autoUpdater.autoInstallOnAppQuit;
     if (!install) autoUpdater.autoInstallOnAppQuit = false;
@@ -334,13 +469,13 @@ export function setupAutoUpdater(
       autoUpdater.autoInstallOnAppQuit = previousAutoInstall;
       daemonGate?.resumeAfterAbortedInstall();
     }, INSTALL_QUIT_WATCHDOG_MS);
-    if (install && manual) autoUpdater.quitAndInstall(false, true);
+    if (install) autoUpdater.quitAndInstall(false, true);
     else app.quit();
   };
 
   // All entry points join this promise. Once stopping starts, nobody cancels
   // or replaces its PID wait, and no other flow can resume the daemon.
-  const installWithDaemonGate = (manual: boolean): Promise<void> => {
+  const installWithDaemonGate = (): Promise<void> => {
     if (installFlow) return installFlow;
     if (finishing || !daemonGate) return Promise.resolve();
     installFlow = (async () => {
@@ -348,17 +483,17 @@ export function setupAutoUpdater(
       try {
         const prep = await daemonGate.prepare({ interruptActiveTasks: false });
         if (prep.kind === "busy") {
-          install = manual && await daemonGate.confirmInstallWhileBusy(prep.activeTasks);
+          install = await daemonGate.confirmInstallWhileBusy(prep.activeTasks);
           if (install) await daemonGate.prepare({ interruptActiveTasks: true });
         }
       } catch (err) {
         // Preserve the existing installer fallback if preparation fails.
         console.error("[updater] daemon preparation failed; installing anyway:", err);
       }
-      if (install) finish(true, manual);
+      if (install) finish(true);
       else {
         daemonGate.resumeAfterAbortedInstall();
-        if (quitRequested) finish(false, false);
+        if (quitRequested) finish(false);
       }
     })().finally(() => { installFlow = null; });
     return installFlow;
@@ -367,12 +502,11 @@ export function setupAutoUpdater(
   if (daemonGate) {
     app.on("will-quit", () => { appQuitting = true; });
     app.on("before-quit", (event) => {
-      if (finishing || !updateReadyToInstall || !autoUpdater.autoInstallOnAppQuit) return;
+      // Only an already-running install takes precedence. Ordinary quit
+      // must go through the desktop confirmation before stopping anything.
+      if (finishing || !installFlow) return;
       event.preventDefault();
       quitRequested = true;
-      void installWithDaemonGate(false).catch((err) => {
-        console.error("[updater] quit-time installation failed:", err);
-      });
     });
   }
 
@@ -394,19 +528,96 @@ export function setupAutoUpdater(
 
   autoUpdater.on("update-downloaded", (info: UpdateDownloadedEvent) => {
     updateReadyToInstall = true;
+    // Duplicate download events for a version that is already shown in a live
+    // window must preserve ownership instead of re-prompting in another window.
+    const sameShownInLiveWindow =
+      promptShownVersion === info.version &&
+      promptWindow !== null &&
+      !promptWindow.isDestroyed();
+    if (!sameShownInLiveWindow) {
+      promptWindow = null;
+      if (promptShownVersion !== info.version) {
+        promptShownVersion = null;
+      }
+    }
     setDownloadState({ status: "downloaded", version: info.version });
     broadcast("updater:update-downloaded", {
       version: info.version,
       releaseNotes: info.releaseNotes,
     });
+    void preferencesReady.then(() => {
+      if (downloadState.status === "downloaded" && downloadState.version === info.version) {
+        broadcastPromptState();
+      }
+    });
   });
 
   autoUpdater.on("error", (err) => {
+    restarting = false;
     console.error("Auto-updater error:", err);
     reportDownloadFailure(err);
   });
 
   ipcMain.handle("updater:get-download-state", (): UpdaterDownloadState => downloadState);
+
+  ipcMain.handle(
+    "updater:get-prompt-state",
+    async (event): Promise<UpdatePromptState> => {
+      await preferencesReady;
+      const senderWin =
+        event?.sender && typeof BrowserWindow.fromWebContents === "function"
+          ? BrowserWindow.fromWebContents(event.sender)
+          : null;
+      return promptStateForWindow(senderWin);
+    },
+  );
+
+  ipcMain.handle(
+    "updater:mark-prompt-shown",
+    async (event, version: unknown): Promise<void> => {
+      if (typeof version !== "string" || version.trim().length === 0) {
+        throw new TypeError("version must be a non-empty string");
+      }
+      const normalized = version.trim();
+      await preferencesReady;
+      if (
+        downloadState.status !== "downloaded" ||
+        downloadState.version !== normalized ||
+        dismissedVersion === normalized
+      ) {
+        return;
+      }
+      promptShownVersion = normalized;
+      const senderWin =
+        event?.sender && typeof BrowserWindow.fromWebContents === "function"
+          ? BrowserWindow.fromWebContents(event.sender)
+          : null;
+      if (senderWin && !senderWin.isDestroyed()) {
+        const live = getMainWindows().filter((w) => !w.isDestroyed());
+        if (live.includes(senderWin)) {
+          promptWindow = senderWin;
+          watchPromptWindow(senderWin);
+        }
+      }
+    },
+  );
+
+  ipcMain.handle(
+    "updater:dismiss-prompt",
+    async (_event, version: unknown): Promise<void> => {
+      if (typeof version !== "string" || version.trim().length === 0) {
+        throw new TypeError("version must be a non-empty string");
+      }
+      const normalized = version.trim();
+      await preferencesReady;
+      if (dismissedVersion === normalized && promptWindow === null) return;
+      dismissedVersion = normalized;
+      promptWindow = null;
+      promptShownVersion = null;
+      broadcastPromptState();
+      await persistPreferences();
+    },
+  );
 
   // Retained for IPC back-compat with older renderer bundles. With
   // autoDownload=true the renderer no longer triggers this path.
@@ -416,10 +627,12 @@ export function setupAutoUpdater(
 
   const installUpdate = async () => {
     if (!daemonGate) {
+      restarting = true;
+      setTimeout(() => { restarting = false; }, INSTALL_QUIT_WATCHDOG_MS);
       autoUpdater.quitAndInstall(false, true);
       return;
     }
-    await installWithDaemonGate(true);
+    await installWithDaemonGate();
   };
 
   ipcMain.handle("updater:install", installUpdate);
@@ -428,7 +641,7 @@ export function setupAutoUpdater(
     "updater:get-preferences",
     async (): Promise<UpdaterPreferences> => {
       await preferencesReady;
-      return { automaticUpdates: automaticUpdatesEnabled };
+      return currentPreferences();
     },
   );
 
@@ -441,9 +654,7 @@ export function setupAutoUpdater(
 
       await preferencesReady;
       const wasEnabled = automaticUpdatesEnabled;
-      const preferences = { automaticUpdates: enabled };
-      await saveUpdaterPreferences(preferencesFilePath, preferences);
-      automaticUpdatesEnabled = enabled;
+      const preferences = await persistPreferences({ automaticUpdates: enabled });
 
       if (!enabled) {
         cancelBackgroundChecks();
@@ -497,6 +708,16 @@ export function setupAutoUpdater(
   scheduleBackgroundChecks();
 
   return {
+    quitUpdate: () => {
+      if (restarting) return "manual";
+      return daemonGate && updateReadyToInstall && autoUpdater.autoInstallOnAppQuit ? "automatic" : undefined;
+    },
+    quitAfterConfirmation: (install) => {
+      // The quit flow already stopped the daemon for an approved install. Also
+      // exclude a Windows download that completed during the prompt.
+      if (daemonGate && !install) autoUpdater.autoInstallOnAppQuit = false;
+      app.quit();
+    },
     checkForUpdates: runManualUpdateCheck,
     installUpdate,
     getDownloadState: () => downloadState,

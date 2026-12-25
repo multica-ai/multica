@@ -97,7 +97,12 @@ export function AddAgentAppDialog({
           })),
           {
             toolkit_slug: app.slug,
-            account_scope: scopeForNewApp(overview.data, app.slug, app.recommended_scope, teamAccess.canAdd),
+            account_scope: scopeForNewApp(
+              overview.data,
+              app.slug,
+              app.recommended_scope,
+              teamAccess.canAdd && app.provider !== "multica_cli" && app.slug !== "feishu",
+            ),
             level: "write",
           },
         ],
@@ -114,7 +119,12 @@ export function AddAgentAppDialog({
   };
 
   const hint = (app: AppCatalogEntry) => {
-    const scope = scopeForNewApp(overview.data, app.slug, app.recommended_scope, teamAccess.canAdd);
+    const scope = scopeForNewApp(
+      overview.data,
+      app.slug,
+      app.recommended_scope,
+      teamAccess.canAdd && app.provider !== "multica_cli" && app.slug !== "feishu",
+    );
     const status = scope === "team"
       ? t(($) => $.add_app_dialog.team_connected)
       : statusLabel(appAccountStatus(overview.data, "personal", app.slug));
@@ -156,7 +166,7 @@ export function AddAgentAppDialog({
           ) : (
             <ul className="divide-y">
               {filtered.slice(0, limit).map((app) => (
-                <li key={app.slug} className="flex items-center gap-3 px-3 py-2.5">
+                <li key={app.slug} className="flex items-center gap-3 p-3">
                   <ComposioToolkitLogo slug={app.slug} name={app.name} fallbackLogo={app.logo} />
                   <div className="min-w-0 flex-1">
                     <p className="flex items-center gap-2 truncate text-body font-medium">

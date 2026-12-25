@@ -10,9 +10,6 @@ export const QUIET_ONLY_FOLD_MIN = 2;
 /** Trailing process block shows at most this many recent events by default. */
 export const TRAILING_PROCESS_VISIBLE_LIMIT = 4;
 
-/** Activity-only filter shows at most this many recent rows before a single top toggle. */
-export const ACTIVITY_FILTER_VISIBLE_LIMIT = 20;
-
 /** One non-discussion event on the unified process track. */
 export type ProcessEvent =
   | { kind: "activity"; entry: TimelineEntry }
@@ -99,12 +96,20 @@ export interface ProcessGroupDisplayState {
 export function resolveProcessGroupDisplay({
   events,
   isTrailing,
+  preserveExpanded = false,
   manuallyExpanded,
   manuallyCollapsed,
   showOlder,
 }: {
   events: readonly ProcessEvent[];
   isTrailing: boolean;
+  /**
+   * True when this block was trailing right before the user posted a comment
+   * below it in the current viewing session: keep its expanded state and
+   * visible window instead of collapsing on send, while still exposing the
+   * summary header on 3–4 event blocks so the user can manually fold/reopen it.
+   */
+  preserveExpanded?: boolean;
   manuallyExpanded: boolean;
   manuallyCollapsed: boolean;
   showOlder: boolean;
@@ -135,10 +140,12 @@ export function resolveProcessGroupDisplay({
     };
   }
 
-  if (isTrailing) {
-    // A short trailing block (3–4 events) renders directly on the spine with no
-    // redundant header; only blocks exceeding the visible limit fold older rows.
-    if (events.length <= TRAILING_PROCESS_VISIBLE_LIMIT) {
+  if (isTrailing || preserveExpanded) {
+    // A short truly-trailing block (3–4 events) renders directly on the spine
+    // with no redundant header. Once a comment lands below it (`preserveExpanded`
+    // without `isTrailing`), fall through so the block stays expanded with its
+    // summary header visible and remains manually collapsible/re-expandable.
+    if (isTrailing && events.length <= TRAILING_PROCESS_VISIBLE_LIMIT) {
       return {
         collapsible: false,
         expanded: true,
@@ -159,7 +166,10 @@ export function resolveProcessGroupDisplay({
       };
     }
 
-    const hiddenOlderCount = showOlder ? 0 : events.length - TRAILING_PROCESS_VISIBLE_LIMIT;
+    const hiddenOlderCount =
+      showOlder || events.length <= TRAILING_PROCESS_VISIBLE_LIMIT
+        ? 0
+        : events.length - TRAILING_PROCESS_VISIBLE_LIMIT;
     return {
       collapsible: true,
       expanded: true,
@@ -347,21 +357,4 @@ export function buildActivityOnlyStream(
     i += 1;
   }
   return rows;
-}
-
-/**
- * Cap the Activity-only stream to the {@link ACTIVITY_FILTER_VISIBLE_LIMIT}
- * most recent rows by default so long-lived issues never flood the tab.
- */
-export function sliceActivityStream(
-  rows: readonly ActivityStreamRow[],
-  showOlder: boolean,
-): { hiddenOlderCount: number; visibleRows: readonly ActivityStreamRow[] } {
-  if (!showOlder && rows.length > ACTIVITY_FILTER_VISIBLE_LIMIT) {
-    return {
-      hiddenOlderCount: rows.length - ACTIVITY_FILTER_VISIBLE_LIMIT,
-      visibleRows: rows.slice(-ACTIVITY_FILTER_VISIBLE_LIMIT),
-    };
-  }
-  return { hiddenOlderCount: 0, visibleRows: rows };
 }

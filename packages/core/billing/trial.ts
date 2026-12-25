@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { WorkspaceSubscriptionSummary } from "../types";
 import { autopilotKeys } from "../autopilots/queries";
+import { appCallUsageKeys } from "./app-call-limit";
 import { workspaceFeatureKeys } from "./paid-features";
 import {
   workspaceSubscriptionKeys,
@@ -164,9 +165,13 @@ export const PAID_READ_RETRY_MS = [30_000, 60_000, 120_000, 300_000] as const;
 
 type QueryClientLike = ReturnType<typeof useQueryClient>;
 
+function policyReadKeys(wsId: string) {
+  return [workspaceFeatureKeys.all(wsId), autopilotKeys.usage(wsId), appCallUsageKeys.all(wsId)];
+}
+
 /**
- * Refetch the workspace's paid-feature reads (feature states, autopilot
- * usage) that were last answered before `boundary`, including ones that never
+ * Refetch the workspace's feature states and metered usage that were
+ * last answered before `boundary`, including ones that never
  * answered at all, and keep retrying with backoff while one shown on screen
  * still fails. Reads answered after `boundary` are current and left alone.
  */
@@ -177,7 +182,7 @@ async function refreshPaidReadsBefore(
   wait: (ms: number) => Promise<void>,
   isCancelled: () => boolean,
 ): Promise<void> {
-  const keys = [workspaceFeatureKeys.all(wsId), autopilotKeys.usage(wsId)];
+  const keys = policyReadKeys(wsId);
   const outdated = (query: { state: { dataUpdatedAt: number } }) =>
     query.state.dataUpdatedAt < boundary;
   for (let attempt = 0; ; attempt++) {
@@ -214,7 +219,7 @@ const TRIAL_CLOCK_TICK_MS = 60 * 60 * 1000;
 /**
  * The trial view for a workspace, kept current. It re-renders hourly for the
  * day count and, around the end, refetches everything the end changes (plan,
- * paid-feature states, autopilot limit) instead of waiting for their stale
+ * paid-feature states, metered usage) instead of waiting for their stale
  * times:
  *
  * - at the end on this clock, and TRIAL_END_SETTLE_MS later;
@@ -339,11 +344,7 @@ export function useWorkspaceTrial(
     if (!boundaryEndRaw || !wsId) return;
     const endsAt = Date.parse(boundaryEndRaw);
     if (Number.isNaN(endsAt)) return;
-    const keys = [
-      workspaceSubscriptionKeys.all(wsId),
-      workspaceFeatureKeys.all(wsId),
-      autopilotKeys.usage(wsId),
-    ];
+    const keys = [workspaceSubscriptionKeys.all(wsId), ...policyReadKeys(wsId)];
     // Refetch what was read before `boundary`; reads made after it are current.
     const refreshReadsBefore = (boundary: number, queryKeys = keys) => {
       setNow(Date.now());

@@ -143,7 +143,7 @@ func TestTaskAndChatHistoryListsReadFromReplica(t *testing.T) {
 	}
 
 	ran := recording.ran()
-	for _, name := range []string{"ListTasksByIssue", "ListAgentTasks", "ListAgentTaskUsage", "ListTaskSupplementMetadata", "ListAllChatSessionsByCreator"} {
+	for _, name := range []string{"ListTasksByIssue", "ListAgentTasks", "ListTaskUsageByIDs", "ListTaskSupplementMetadata", "ListAllChatSessionsByCreator"} {
 		if !slices.Contains(ran, name) {
 			t.Errorf("%s did not run on the replica; replica ran %v", name, ran)
 		}
@@ -188,7 +188,7 @@ func TestAgentHistoryRedactsReplicaRunWhoseIssueIsGone(t *testing.T) {
 	if _, err := replica.Exec(ctx, "SELECT 1"); err != nil {
 		t.Fatalf("fix replica snapshot: %v", err)
 	}
-	if _, err := testPool.Exec(ctx, `DELETE FROM issue WHERE id = $1`, f.secretIssue); err != nil {
+	if _, err := testPool.Exec(ctx, testutil.DeleteIssueByID, f.secretIssue); err != nil {
 		t.Fatalf("delete issue on primary: %v", err)
 	}
 

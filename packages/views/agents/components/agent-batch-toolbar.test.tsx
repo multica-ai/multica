@@ -335,7 +335,7 @@ describe("AgentBatchToolbar — plan without member access (MUL-9491)", () => {
       MEMBERS,
     );
     fireEvent.click(screen.getByRole("button", { name: "Set access scope" }));
-    await screen.findByText("Read-only. Upgrade to edit.");
+    await screen.findByText("You can still remove, but adding needs an upgrade.");
     const members = screen.getByRole("radio", { name: /^Specific people/ });
     expect(members).toBeEnabled();
     fireEvent.click(members);
@@ -362,7 +362,7 @@ describe("AgentBatchToolbar — plan without member access (MUL-9491)", () => {
       MEMBERS,
     );
     fireEvent.click(screen.getByRole("button", { name: "Set access scope" }));
-    await screen.findByText("Read-only. Upgrade to edit.");
+    await screen.findByText("You can still remove, but adding needs an upgrade.");
     const members = screen.getByRole("radio", { name: /^Specific people/ });
     expect(members).toBeEnabled();
     fireEvent.click(members);

@@ -53,8 +53,11 @@ func (r *ManualGCReport) record(item ManualGCItem) {
 }
 
 type gcRunContext struct {
-	dryRun             bool
-	maxBytes           int64
+	dryRun   bool
+	maxBytes int64
+	// diskShortfall is how far the volume is below its low watermark when a
+	// cycle runs for disk pressure; 0 on every other cycle.
+	diskShortfall      int64
 	report             *ManualGCReport
 	terminalTaskDirs   map[string]bool
 	plannedRemovedDirs map[string]bool
@@ -230,6 +233,19 @@ func (d *Daemon) enforceDiskQuota(ctx context.Context, root string, rc *gcRunCon
 			}
 		}
 	}
+	// A low disk tightens the ceiling by what this cycle has yet to free, so
+	// the same tiers reclaim inactive task state before the disk fills rather
+	// than only once the root outgrows its quota. A disabled quota (handled
+	// above) stays disabled.
+	if rc.diskShortfall > 0 {
+		need := rc.diskShortfall
+		if stats != nil {
+			need -= stats.bytesReclaimed
+		}
+		if need > 0 {
+			rc.maxBytes = max(min(rc.maxBytes, currentBytes-need), 1)
+		}
+	}
 	if currentBytes <= rc.maxBytes {
 		return
 	}
@@ -374,6 +390,19 @@ func (d *Daemon) evictQuotaTaskDir(ctx context.Context, taskDir string, rc *gcRu
 	if ctx.Err() != nil {
 		return 0, false
 	}
+	if !rc.dryRun {
+		release, ok := d.reserveEnvRootForGC(taskDir)
+		if !ok {
+			return 0, false
+		}
+		defer release()
+		if d.environments.servesFrom(taskDir) {
+			return 0, false
+		}
+	}
+	if !inspectTaskWorkdir(ctx, taskDir).allCleanAndPushed() {
+		return 0, false
+	}
 	if rc.dryRun {
 		size, err := dirSizeContext(ctx, taskDir)
 		if err != nil {
@@ -394,14 +423,6 @@ func (d *Daemon) evictQuotaTaskDir(ctx context.Context, taskDir string, rc *gcRu
 		return size, true
 	}
 
-	release, ok := d.reserveEnvRootForGC(taskDir)
-	if !ok {
-		return 0, false
-	}
-	defer release()
-	if d.environments.servesFrom(taskDir) {
-		return 0, false
-	}
 	bytes, removed := d.cleanTaskDir(taskDir)
 	if !removed {
 		return 0, false

@@ -73,7 +73,7 @@ func (h *Handler) bindRuntimeProfileMachine(ctx context.Context, params db.Updat
 		if err != nil {
 			return result, err
 		}
-		if err := qtx.DeleteAgentRuntime(ctx, id); err != nil {
+		if err := service.DeleteAgentRuntime(ctx, qtx, id); err != nil {
 			return result, err
 		}
 		result.removed = append(result.removed, rt)

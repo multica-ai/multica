@@ -19,13 +19,15 @@ Cookies de navegador não servem para ser copiados em scripts ou na CLI; use um 
 
 Um token de acesso pessoal (PAT) começa com `mul_` e representa a sua conta. Ele acessa todos os espaços de trabalho e APIs aos quais você tem acesso, portanto proteja-o como uma senha.
 
-Ao criar um token em **Configurações → Tokens de API**, você informa um nome e escolhe um prazo de expiração de 30 dias, 90 dias, 1 ano ou nunca; 90 dias vem pré-selecionado. O token completo é exibido exatamente uma vez; depois de recolhido, o Multica guarda apenas:
+Ao criar um token em **Configurações → Acesso de desenvolvedor → Tokens de API**, você informa um nome e escolhe um prazo de expiração de 30 dias, 90 dias, 1 ano ou nunca; 90 dias vem pré-selecionado. O token completo é exibido exatamente uma vez; depois de recolhido, o Multica guarda apenas:
 
 - o hash do token;
 - os primeiros caracteres, para identificação;
 - o nome, a data de criação, a expiração e o horário do último uso.
 
 O valor completo não pode ser recuperado. Se você perdê-lo, revogue o token antigo e crie um novo.
+
+Tokens estáticos `mul_` limitados exclusivamente ao [Multica MCP](/multica-mcp) (`mcp:read` ou `mcp:read` + `mcp:write`, vinculados a um único espaço de trabalho) são criados e revogados em **Configurações → Acesso de desenvolvedor → Clientes externos (MCP)** em vez de **Configurações → Acesso de desenvolvedor → Tokens de API**, e não podem acessar endpoints REST, daemon ou WebSocket gerais.
 
 <Callout type="warning">
 Não coloque um PAT em repositórios, tarefas, comentários, capturas de tela ou logs, e não o passe diretamente em comandos de shell que ficam salvos no histórico.
@@ -42,7 +44,9 @@ Quando você executa `multica login`, a CLI abre o navegador em uma etapa explí
 
 O daemon se conecta ao Multica usando o mesmo PAT. Um PAT `mul_` com data de expiração renova-se automaticamente quando restam menos de 7 dias, estendendo a validade para 90 dias a partir daquele momento. Uma falha na renovação mantém o token inalterado; se um token tiver expirado ou sido revogado, execute `multica login` novamente.
 
-Em uma máquina sem navegador, crie primeiro um PAT pela web e deixe a CLI solicitá-lo com segurança:
+Em uma máquina cujo navegador não consegue alcançar esse callback, como uma sessão SSH, um contêiner ou uma VM na nuvem, execute `multica login --remote`. A CLI imprime uma URL; autorize a solicitação em um navegador em qualquer dispositivo, cole no terminal o código de uso único exibido pela página, e a CLI cria o mesmo PAT válido por 90 dias. O código fica vinculado a um challenge PKCE gerado por essa execução da CLI ([RFC 7636](https://www.rfc-editor.org/rfc/rfc7636)), então só a CLI que imprimiu a URL pode resgatá-lo; ele funciona uma única vez e expira após 5 minutos. Depois que o login é concluído, a URL deixa de valer: autorizá-la de novo mostra que o link já foi usado em vez de um novo código. Autorize apenas solicitações que você mesmo iniciou.
+
+Você também pode criar primeiro um PAT pela web e deixar a CLI solicitá-lo com segurança:
 
 ```bash
 multica login --token
@@ -69,17 +73,48 @@ curl https://api.multica.ai/api/issues \
 
 Em scripts, obtenha o token de um gerenciador de segredos ou de uma variável de ambiente protegida — nunca o fixe no código. Em instâncias self-hosted, substitua o domínio pelo endereço público da sua própria API.
 
+## Limites de taxa [#rate-limits]
+
+As requisições à API são limitadas por chamador com um balde furado (leaky bucket): cada balde comporta a cota de uma hora e se reabastece de forma uniforme ao longo da hora, então um cliente que distribui suas requisições não é recusado. Estes chamadores são contados separadamente:
+
+- **Tokens de acesso pessoal**: um balde por pessoa por espaço de trabalho, compartilhado por todos os tokens dessa pessoa. O espaço de trabalho é aquele ao qual o token está vinculado, ou o indicado pelo header `X-Workspace-ID` ou pelo parâmetro de consulta `workspace_id`. Requisições sem espaço de trabalho compartilham mais um balde por pessoa, assim como as que indicam o espaço de trabalho pelo slug ou indicam dois IDs diferentes.
+- **Sessões de login** na web, no Desktop e no celular, contadas à parte dos tokens, para que um script que esgote seu limite não bloqueie você no aplicativo.
+- **Execuções de agentes**: um balde por proprietário de agente por espaço de trabalho, compartilhado por todas as execuções dos agentes dessa pessoa e contado à parte dos tokens dela. Um agente sem proprietário conta para o proprietário do runtime em que ele executa.
+- **Falhas de autenticação**, por endereço IP.
+
+No Multica Cloud, o limite dos tokens de acesso pessoal depende do plano do espaço de trabalho. Instâncias auto-hospedadas não têm limite, a menos que um administrador defina limites; veja [Redis e limitação de taxa](/environment-variables#redis-and-rate-limiting).
+
+Toda resposta contada traz estes headers:
+
+| Header | Significado |
+|---|---|
+| `X-RateLimit-Requests-Limit` | Requisições permitidas por hora |
+| `X-RateLimit-Requests-Remaining` | Requisições que você pode fazer agora |
+| `X-RateLimit-Requests-Reset` | Quando o balde fica cheio de novo, em milissegundos desde a época Unix (UTC) |
+
+Uma requisição além do limite recebe HTTP `429`, um header `Retry-After` em segundos e um corpo como:
+
+```json
+{ "error": "Rate limit exceeded: ...", "code": "RATELIMITED" }
+```
+
+Aguarde o `Retry-After` antes da próxima requisição; a CLI mostra a espera e não tenta de novo por conta própria. Em vez de consultar mudanças em loop, use `multica issue wakeup` para retomar o trabalho quando uma tarefa mudar, ou ouça o fluxo de eventos `/ws`.
+
 ## Sair da conta e revogação
 
 `multica auth logout` remove apenas o PAT salvo no perfil atual da CLI; sair na web remove apenas os cookies do navegador atual. Nenhuma dessas ações revoga o token de acesso pessoal no servidor.
 
-Se houver suspeita de vazamento de um token, revogue-o imediatamente em **Configurações → Tokens de API**. Depois de revogado, o PAT nunca mais pode ser usado, e todas as outras máquinas e scripts que o salvaram também perdem acesso.
+Se houver suspeita de vazamento de um token, revogue-o imediatamente em **Configurações → Acesso de desenvolvedor → Tokens de API**. Depois de revogado, o PAT nunca mais pode ser usado, e todas as outras máquinas e scripts que o salvaram também perdem acesso.
+
+## Tokens OAuth 2.1 do Multica MCP
+
+Clientes MCP externos conectados via OAuth 2.1 do [Multica MCP](/multica-mcp) recebem um token de acesso `moa_` de 1 hora e um token de atualização rotativo `mor_` de 30 dias (reutilizar um token de atualização já rotacionado ou revogado revoga imediatamente toda a família da concessão). Tokens `moa_` funcionam apenas nos endpoints MCP e são recusados nas rotas REST e daemon. Desconecte um cliente a qualquer momento em **Configurações → Acesso de desenvolvedor → Clientes externos (MCP)** para revogar imediatamente sua concessão e seus tokens.
 
 ## Tokens temporários para execuções de agentes [#temporary-tokens-for-agent-runs]
 
 Quando o daemon assume uma execução, o servidor cria um token temporário para aquela execução, com prefixo `mat_`. Ele é vinculado ao usuário atual, ao espaço de trabalho, ao agente e à execução, vale por no máximo 24 horas e é limpo quando a execução termina.
 
-O daemon injeta esse token temporário na ferramenta de código com IA em vez de entregar o PAT do usuário ao agente. Assim, as requisições feitas pelo agente ficam registradas como ações do agente. Uma execução `mat_` atua com a menor função de espaço de trabalho entre o proprietário do runtime, o proprietário do agente, o membro que disparou a execução e o membro responsável; execuções sem um originador humano (como execuções disparadas pelo sistema ou um gatilho de automação sem criador registrado) ficam limitadas à função `member`. Operações sensíveis — incluindo configurações do espaço de trabalho, biblioteca compartilhada de servidores MCP, perfis de runtime personalizados, conexões VCS, rotas de conta/membros/convites e campos de permissão ou segredos de agentes — recusam credenciais de máquina (`mat_`, `mdt_`) e exigem uma credencial humana.
+O daemon injeta esse token temporário na ferramenta de código com IA em vez de entregar o PAT do usuário ao agente. Assim, as requisições feitas pelo agente ficam registradas como ações do agente. Uma execução `mat_` atua com a menor função de espaço de trabalho entre o proprietário do runtime, o proprietário do agente, o membro que disparou a execução e o membro responsável; execuções sem um originador humano (como execuções disparadas pelo sistema ou um gatilho de automação sem criador registrado) ficam limitadas à função `member`. Operações sensíveis — incluindo configurações do espaço de trabalho, biblioteca compartilhada de servidores MCP, perfis de runtime personalizados, conexões VCS, rotas de conta/membros/convites e campos de permissão ou segredos de agentes — recusam credenciais de máquina (`mat_`, `mdt_` e credenciais MCP) e exigem uma credencial humana.
 
 Esses tokens são criados automaticamente pelo servidor; os usuários nunca precisam salvá-los nem gerenciá-los.
 
@@ -95,6 +130,7 @@ Instalações comuns do Cloud, self-hosted e Desktop nunca precisam criá-la man
 
 ## Próximos passos
 
+- [Multica MCP](/multica-mcp) — conecte clientes MCP externos com OAuth 2.1 ou tokens estáticos com escopo de workspace.
 - [Usando a CLI](/cli) — `login`, `auth status` e configuração de perfis.
 - [Daemon e runtimes](/daemon-runtimes) — onde acontece a renovação do PAT.
 - [Configuração de login e cadastro](/auth-setup) — configuração no servidor para duração da sessão e restrições de cadastro.

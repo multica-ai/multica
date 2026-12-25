@@ -60,9 +60,9 @@ describe("useUpdateIssueViewPreference", () => {
       ),
     });
 
-    act(() => hook.result.current({ projects: { showCount: false } }));
+    act(() => void hook.result.current({ projects: { showCount: false } }));
     await waitFor(() => expect(requests).toHaveLength(1));
-    act(() => hook.result.current({ projects: { showCount: false, onlyMine: true } }));
+    act(() => void hook.result.current({ projects: { showCount: false, onlyMine: true } }));
     await waitFor(() =>
       expect(qc.getQueryData<IssueViewPreference>(issueViewPrefKeys.scope("ws-a", SCOPE))?.prefs).toMatchObject({
         projects: { onlyMine: true },

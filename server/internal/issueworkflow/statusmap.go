@@ -50,10 +50,10 @@ func statusMapBrief(in BriefInput) string {
 		writeObserverIntro(&b, in)
 	case terminal && !terminalMoves:
 		writeTerminalIntro(&b, in)
-		writeStepInstructions(&b, step)
+		writeStepInstructions(&b, in, step)
 	case step.HandsOff():
 		fmt.Fprintf(&b, "You are handling the %q step of %s.\n", in.statusName(in.StatusKey), in.IssueIdentifier)
-		writeStepInstructions(&b, step)
+		writeStepInstructions(&b, in, step)
 	}
 	// A status without a handler needs no introduction: the runtime rules
 	// say its work stays with the assignee (MUL-8231).
@@ -93,7 +93,7 @@ func writeStatusMapEntry(b *strings.Builder, in BriefInput, s Step) {
 		// other step, their first line says what its handler expects to
 		// receive, which a workspace-wide description cannot.
 		if s.StatusKey != in.StatusKey {
-			if hint := firstLine(s.Instructions); hint != "" {
+			if hint := firstLine(in.resolveStepRefs(s.Instructions)); hint != "" {
 				fmt.Fprintf(b, " Their step: %s", hint)
 			}
 		}
@@ -106,9 +106,27 @@ func writeStatusMapEntry(b *strings.Builder, in BriefInput, s Step) {
 	if s.BackStatusKey != "" {
 		routes = append(routes, fmt.Sprintf("send back `%s`", s.BackStatusKey))
 	}
-	if len(routes) > 0 {
+	switch {
+	case len(routes) > 0:
 		fmt.Fprintf(b, "    Routes: %s.\n", strings.Join(routes, ", "))
+	case s.RouteByInstructions && s.RoutesWork() && s.StatusKey == in.StatusKey && in.movesIssue():
+		fmt.Fprintf(b, "    Routes: %s\n", routeByInstructionsRule)
+	case s.RouteByInstructions && s.RoutesWork():
+		b.WriteString("    Routes: by its step instructions.\n")
 	}
+}
+
+// routeByInstructionsRule is how the handler of a step that routes by its
+// instructions picks the next status. Instructions may name no status at all,
+// so it never asks them to (MUL-11131).
+const routeByInstructionsRule = "Follow the step instructions for this outcome. If they don't cover it, choose the listed status that best fits the issue. Referenced statuses are suggestions."
+
+// movesIssue reports whether the brief's reader is the one who moves the
+// issue on from its step: not an observer, not a run whose step someone else
+// moved, and not at a terminal status, which all leave the status alone.
+func (in BriefInput) movesIssue() bool {
+	stepMoved := in.BoundStep != "" && in.BoundStep != in.StatusKey
+	return !stepMoved && !in.Observer && !in.atTerminal()
 }
 
 // routedNext is where finished work at s goes: its author's choice, or for a

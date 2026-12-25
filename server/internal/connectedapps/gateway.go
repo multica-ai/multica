@@ -1,6 +1,7 @@
 package connectedapps
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/auth"
@@ -207,18 +209,15 @@ func (s *Service) dispatch(ctx context.Context, rn *run, req rpcRequest) (rpcRes
 			"protocolVersion": version,
 			"capabilities":    map[string]any{"tools": map[string]any{}},
 			"serverInfo":      map[string]any{"name": "multica-apps", "version": "1"},
-			"instructions":    gatewayInstructions,
+			"instructions":    gatewayInstructionsFor(rn),
 		}
 	case "ping":
 		resp.Result = map[string]any{}
 	case "tools/list":
 		resp.Result = map[string]any{"tools": gatewayTools()}
 	case "tools/call":
-		var p struct {
-			Name      string         `json:"name"`
-			Arguments map[string]any `json:"arguments"`
-		}
-		if err := json.Unmarshal(req.Params, &p); err != nil {
+		p, err := decodeToolCall(req.Params)
+		if err != nil {
 			resp.Error = &rpcError{Code: -32602, Message: "invalid params"}
 			break
 		}
@@ -232,11 +231,21 @@ func (s *Service) dispatch(ctx context.Context, rn *run, req rpcRequest) (rpcRes
 	return resp, notification
 }
 
-const gatewayInstructions = "Multica apps. Use apps_list to see your apps, apps_search_tools to find a tool, apps_get_tool for its input schema, then apps_run_tool. " +
-	"Allowed calls run immediately and return their result. Never work around a blocked call. " +
-	"If an account is not connected, use apps_request_connection and end your turn; you will be resumed after it is connected. " +
-	"If you need an app that apps_list does not show, call apps_request_connection with its slug (e.g. googlecalendar) and end your turn: " +
-	"the person who started the run may add it to you and connect their account."
+func (rn *run) resumable() bool {
+	return rn != nil && (rn.task.IssueID.Valid || rn.task.ChatSessionID.Valid)
+}
+
+func gatewayInstructionsFor(rn *run) string {
+	followUp := "you will be resumed after it is connected. "
+	if !rn.resumable() {
+		followUp = "this run will not be resumed automatically; future runs will use it once connected. "
+	}
+	return "Multica apps. Use apps_list to see your apps, apps_search_tools to find a tool, apps_get_tool for its input schema, then apps_run_tool. " +
+		"Allowed calls run immediately and return their result. Never work around a blocked call. " +
+		"If the task needs an account that is not connected, use apps_request_connection and end your turn; " + followUp +
+		"If you need an app that apps_list does not show, call apps_request_connection with its slug (e.g. googlecalendar) and end your turn: " +
+		"the person who started the run may add it to you and connect their account."
+}
 
 func gatewayTools() []map[string]any {
 	str := func(desc string) map[string]any { return map[string]any{"type": "string", "description": desc} }
@@ -282,12 +291,13 @@ func gatewayTools() []map[string]any {
 		},
 		{
 			"name":        toolRequestConnection,
-			"description": "Ask for an app account that shows not_connected: your own account goes to the person who triggered this run, a team account to the workspace admins. Also adds an app you do not have yet. End your turn after calling it.",
+			"description": "Ask for an app account that shows not_connected (or missing Feishu/Lark scopes): your own account goes to the person who triggered this run, a team account to the workspace admins. Also adds an app you do not have yet. End your turn after calling it.",
 			"inputSchema": map[string]any{
 				"type": "object",
 				"properties": map[string]any{
-					"app":     str("App slug from apps_list, or the slug of an app you do not have yet, e.g. googlecalendar"),
-					"summary": str("One sentence: why you need this app."),
+					"app":     str("App slug from apps_list, or the slug of an app you do not have yet, e.g. googlecalendar or feishu"),
+					"summary": str("One sentence: why you need this app or additional permission."),
+					"scopes":  str("Optional space- or comma-separated OAuth scopes to add for an already-connected Feishu / Lark account, e.g. 'mail:user_mailbox.message:readonly'."),
 				},
 				"required": []string{"app"},
 			},
@@ -308,10 +318,63 @@ func jsonResult(v any) map[string]any {
 		return textResult("failed to encode result", true)
 	}
 	text := string(raw)
-	if len(text) > maxResultBytes {
-		text = text[:maxResultBytes] + "\n…(truncated)"
+	if len(text) <= maxResultBytes {
+		return textResult(text, false)
 	}
-	return textResult(text, false)
+	// A byte cut through the JSON (and possibly through a multi-byte
+	// character) leaves the agent text it cannot parse. Return a valid JSON
+	// envelope instead, keeping as much of the original text as fits.
+	return textResult(truncatedJSONResult(text), false)
+}
+
+// truncatedJSONResult wraps the start of an oversized JSON result in
+// {"truncated":true,"preview":"..."} and keeps the whole envelope within
+// maxResultBytes.
+func truncatedJSONResult(text string) string {
+	encode := func(preview string) string {
+		out, _ := json.Marshal(struct {
+			Truncated bool   `json:"truncated"`
+			Preview   string `json:"preview"`
+		}{Truncated: true, Preview: preview})
+		return string(out)
+	}
+	// runeFloor backs n up to the start of a UTF-8 character.
+	runeFloor := func(n int) int {
+		for n > 0 && n < len(text) && !utf8.RuneStart(text[n]) {
+			n--
+		}
+		return n
+	}
+	// The encoded size only grows as the preview gets longer, but escaping
+	// (quotes, backslashes, control characters, <>&) can expand each byte
+	// several times over. Binary-search the longest prefix whose envelope
+	// fits; an empty preview always does.
+	lo, hi := 0, min(len(text), maxResultBytes)
+	for lo < hi {
+		mid := lo + (hi-lo+1)/2
+		if len(encode(text[:runeFloor(mid)])) <= maxResultBytes {
+			lo = mid
+		} else {
+			hi = mid - 1
+		}
+	}
+	return encode(text[:runeFloor(lo)])
+}
+
+type toolCallParams struct {
+	Name      string         `json:"name"`
+	Arguments map[string]any `json:"arguments"`
+}
+
+// decodeToolCall keeps the numbers in a call's arguments as the agent wrote
+// them. As a float64, an integer ID above 2^53 changes its last digits and the
+// app acts on another record.
+func decodeToolCall(params json.RawMessage) (toolCallParams, error) {
+	var p toolCallParams
+	dec := json.NewDecoder(bytes.NewReader(params))
+	dec.UseNumber()
+	err := dec.Decode(&p)
+	return p, err
 }
 
 func argString(args map[string]any, key string) string {
@@ -334,7 +397,7 @@ func (s *Service) callTool(ctx context.Context, rn *run, name string, args map[s
 		}
 		return s.toolRun(ctx, rn, argString(args, "tool"), toolArgs, argString(args, "summary"))
 	case toolRequestConnection:
-		return s.toolRequestConnection(ctx, rn, argString(args, "app"), argString(args, "summary"))
+		return s.toolRequestConnection(ctx, rn, argString(args, "app"), argString(args, "summary"), argString(args, "scopes"))
 	}
 	return textResult("unknown tool "+name, true)
 }
@@ -366,6 +429,8 @@ func (s *Service) toolListApps(ctx context.Context, rn *run) map[string]any {
 		}
 		if remote, ok := s.RemoteApp(slug); ok {
 			view.Name, view.Server = remote.Name, remote.Slug
+		} else if s.IsCLIApp(slug) {
+			view.Name, view.Server = LarkAppName, "lark-cli"
 		}
 		out = append(out, view)
 	}
@@ -410,6 +475,9 @@ func (s *Service) toolSearch(ctx context.Context, rn *run, slug, query string) m
 	if remote, ok := s.RemoteApp(slug); ok {
 		return remoteServerHint(remote)
 	}
+	if s.IsCLIApp(slug) {
+		return cliAppHint()
+	}
 	tools, err := s.composio.ListToolkitTools(ctx, slug)
 	if err != nil {
 		slog.Warn("connectedapps: list tools failed", "toolkit", slug, "error", err)
@@ -450,9 +518,7 @@ func (s *Service) toolSearch(ctx context.Context, rn *run, slug, query string) m
 			policies[class] = policy
 		}
 		desc := t.Description
-		if len(desc) > 220 {
-			desc = desc[:220] + "…"
-		}
+		desc = truncate(desc, 220)
 		hits = append(hits, hit{Tool: t.Slug, Description: desc, Class: class, Policy: policy, score: score})
 	}
 	sort.SliceStable(hits, func(i, j int) bool { return hits[i].score > hits[j].score })
@@ -469,6 +535,9 @@ func (s *Service) toolGet(ctx context.Context, rn *run, toolSlug string) map[str
 	}
 	if remote, ok := s.RemoteApp(app.ToolkitSlug); ok {
 		return remoteServerHint(remote)
+	}
+	if s.IsCLIApp(app.ToolkitSlug) {
+		return cliAppHint()
 	}
 	tool, err := s.composio.GetTool(ctx, app.ToolkitSlug, toolSlug)
 	if err != nil {
@@ -496,6 +565,9 @@ func (s *Service) toolRun(ctx context.Context, rn *run, toolSlug string, args ma
 	slug := NormalizeSlug(app.ToolkitSlug)
 	if remote, ok := s.RemoteApp(slug); ok {
 		return remoteServerHint(remote)
+	}
+	if s.IsCLIApp(slug) {
+		return cliAppHint()
 	}
 	tool, err := s.composio.GetTool(ctx, slug, toolSlug)
 	if err != nil {
@@ -573,14 +645,47 @@ func (s *Service) refuseCall(ctx context.Context, rn *run, app db.AgentApp, call
 	return nil
 }
 
-func (s *Service) toolRequestConnection(ctx context.Context, rn *run, slug, summary string) map[string]any {
+// cliAppHint defers to the run's Connected Apps instructions and unified
+// `multica app feishu` entry point (falling back to `LARK_CLI_PATH` on older
+// daemons), never pointing at an unverified `lark-cli` on PATH.
+func cliAppHint() map[string]any {
+	return textResult("Feishu / Lark is a CLI app, not a gateway app. Follow the Feishu / Lark instructions under Connected Apps: run `multica app feishu <args...>` (or `LARK_CLI_PATH` on older daemons), never `lark-cli` from `PATH`, and if the CLI is unavailable, report that instead. For a not-connected account, an expired sign-in, or missing scopes, call apps_request_connection (passing `scopes` for additional permissions) and end your turn.", true)
+}
+
+func parseRequestedScopes(raw string) []string {
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	fields := strings.FieldsFunc(raw, func(r rune) bool {
+		return r == ',' || r == ' ' || r == '\t' || r == '\n'
+	})
+	seen := map[string]bool{}
+	var out []string
+	for _, f := range fields {
+		f = strings.TrimSpace(f)
+		if f != "" && !seen[f] {
+			seen[f] = true
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+func (s *Service) toolRequestConnection(ctx context.Context, rn *run, slug, summary, rawScopes string) map[string]any {
 	slug = NormalizeSlug(slug)
+	if s.IsDisabledBuiltinApp(slug) {
+		return textResult(fmt.Sprintf("%s is not configured on this server; do not retry, tell the person who started this run.", appLabel(slug)), true)
+	}
 	app, ok := rn.apps[slug]
 	if !ok {
 		return s.requestNewApp(ctx, rn, slug, summary)
 	}
-	if _, err := s.resolveAccount(ctx, rn.workspaceID, rn.triggeredBy, slug, app.AccountScope); err == nil {
-		return textResult("the account is already connected; use the app directly", false)
+	requestedScopes := parseRequestedScopes(rawScopes)
+	isIncrementalScopes := s.IsCLIApp(slug) && len(requestedScopes) > 0
+	if !isIncrementalScopes {
+		if _, err := s.resolveAccount(ctx, rn.workspaceID, rn.triggeredBy, slug, app.AccountScope); err == nil {
+			return textResult("the account is already connected; use the app directly", false)
+		}
 	}
 	if !rn.triggeredBy.Valid {
 		if app.AccountScope == ScopeTeam {
@@ -588,7 +693,11 @@ func (s *Service) toolRequestConnection(ctx context.Context, rn *run, slug, summ
 		}
 		return textResult("no person triggered this run, so nobody can be asked to connect an account", true)
 	}
-	req, err := s.createRequest(ctx, rn, KindConnect, app, "", "", map[string]any{}, summary)
+	reqArgs := map[string]any{}
+	if len(requestedScopes) > 0 {
+		reqArgs["scopes"] = requestedScopes
+	}
+	req, err := s.createRequest(ctx, rn, KindConnect, app, "", "", reqArgs, summary)
 	if err != nil {
 		return textResult("could not send the connection request", true)
 	}
@@ -596,7 +705,19 @@ func (s *Service) toolRequestConnection(ctx context.Context, rn *run, slug, summ
 	if app.AccountScope == ScopeTeam {
 		who = "the workspace admins are"
 	}
-	return textResult(fmt.Sprintf("requested: %s asked to connect %s (request %s). End your turn now; you will be resumed after it is connected.", who, slug, util.UUIDToString(req.ID)), false)
+	resumable := rn.resumable()
+	if isIncrementalScopes {
+		followUp := "you will be resumed after authorization."
+		if !resumable {
+			followUp = "this run will not be resumed automatically; future runs will use the updated permissions once authorized."
+		}
+		return textResult(fmt.Sprintf("requested: %s asked to grant additional %s permissions (%s) (request %s). End your turn now; %s", who, slug, strings.Join(requestedScopes, ", "), util.UUIDToString(req.ID), followUp), false)
+	}
+	followUp := "you will be resumed after it is connected."
+	if !resumable {
+		followUp = "this run will not be resumed automatically; future runs will use the account once connected."
+	}
+	return textResult(fmt.Sprintf("requested: %s asked to connect %s (request %s). End your turn now; %s", who, slug, util.UUIDToString(req.ID), followUp), false)
 }
 
 // requestNewApp asks the person who triggered the run to add an app the agent
@@ -628,13 +749,26 @@ func (s *Service) requestNewApp(ctx context.Context, rn *run, slug, summary stri
 	if err != nil {
 		return textResult("could not send the request", true)
 	}
+	followUp := "you will be resumed after they do."
+	if !rn.resumable() {
+		followUp = "this run will not be resumed automatically; future runs will use the app once added and connected."
+	}
 	return textResult(fmt.Sprintf("requested: the person who triggered this run is asked to add %s to you and connect their account (request %s). "+
-		"End your turn now; you will be resumed after they do.", slug, util.UUIDToString(req.ID)), false)
+		"End your turn now; %s", slug, util.UUIDToString(req.ID), followUp), false)
 }
 
-// knownToolkit reports whether slug names a real app: a curated one, or one
-// the provider lists tools for.
+// knownToolkit reports whether slug names a real app: an enabled built-in
+// app, a curated Composio app, or one the provider lists tools for.
 func (s *Service) knownToolkit(ctx context.Context, slug string) (bool, error) {
+	if s.IsDisabledBuiltinApp(slug) {
+		return false, nil
+	}
+	if s.IsCLIApp(slug) {
+		return true, nil
+	}
+	if _, ok := s.RemoteApp(slug); ok {
+		return true, nil
+	}
 	if _, ok := Curated(slug); ok {
 		return true, nil
 	}
@@ -645,9 +779,14 @@ func (s *Service) knownToolkit(ctx context.Context, slug string) (bool, error) {
 	return len(tools) > 0, nil
 }
 
+// truncate cuts s to at most n bytes, backing up to the start of a UTF-8
+// character so the result stays valid text (Postgres rejects invalid UTF-8).
 func truncate(s string, n int) string {
 	if len(s) <= n {
 		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
 	}
 	return s[:n] + "…"
 }

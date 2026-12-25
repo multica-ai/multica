@@ -191,17 +191,33 @@ func TestDaemonLogProfileAgeRetention(t *testing.T) {
 	if err := r.Rotate(); err != nil {
 		t.Fatal(err)
 	}
+	// The first Write and Rotate each queue a lumberjack mill pass, and the
+	// second pass compresses the backup Rotate just created. Wait for that
+	// final state too: the mill goroutine outlives Close, so returning after
+	// only the first pass lets it write into the temp dir during cleanup.
+	var rotated []string
 	waitForLogFiles(t, func() bool {
 		_, oldErr := os.Stat(old)
 		_, recentErr := os.Stat(recent)
 		_, gzErr := os.Stat(recent + ".gz")
-		return os.IsNotExist(oldErr) && os.IsNotExist(recentErr) && gzErr == nil
+		raw, _ := filepath.Glob(filepath.Join(dir, "daemon-*.log"))
+		gz, _ := filepath.Glob(filepath.Join(dir, "daemon-*.log.gz"))
+		rotated = rotated[:0]
+		for _, p := range gz {
+			if p != recent+".gz" {
+				rotated = append(rotated, p)
+			}
+		}
+		return os.IsNotExist(oldErr) && os.IsNotExist(recentErr) && gzErr == nil && len(raw) == 0 && len(rotated) == 1
 	})
 	if _, err := os.Stat(old + ".gz"); !os.IsNotExist(err) {
 		t.Fatalf("expired backup was compressed/retained: %v", err)
 	}
 	if got := readGzipLog(t, recent+".gz"); string(got) != "synthetic retained log" {
 		t.Fatalf("recent backup changed: %q", got)
+	}
+	if got := readGzipLog(t, rotated[0]); string(got) != "current" {
+		t.Fatalf("rotated backup changed: %q", got)
 	}
 }
 

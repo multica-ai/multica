@@ -7,7 +7,8 @@
       "free": "Free",
       "pro": "Pro",
       "business": "Business",
-      "unknown": "알 수 없는 요금제"
+      "unknown": "알 수 없는 요금제",
+      "scale": "Scale"
     },
     "status": {
       "inactive": "비활성",
@@ -38,7 +39,9 @@
       "continue_to_stripe": "Stripe로 이동",
       "check_status": "상태 확인",
       "billing_and_invoices": "청구 및 인보이스",
-      "compare_plans": "요금제 비교"
+      "compare_plans": "요금제 비교",
+      "compare_all_plans": "모든 플랜 비교",
+      "keep_plan": "{{plan}} 유지"
     },
     "errors": {
       "action_title": "결제 작업 실패",
@@ -99,7 +102,13 @@
       "title_with_seats": "구독 및 좌석",
       "renews_on": "{{date}} 갱신",
       "ends_on": "{{date}} 종료",
-      "dashboard_history_meta": "분석 기록 {{days}}일"
+      "scheduled_change": "{{date}}에 {{plan}}(으)로 변경",
+      "scheduled_change_description": "그때까지 {{current}} 요금제가 유지됩니다. 다음 갱신부터 {{plan}} 요금이 청구됩니다.",
+      "scheduled_change_renewal": "갱신 금액은 그날의 멤버와 대기 중인 초대 수로 계산됩니다. 현재 기준: {{renewal}}.",
+      "dashboard_history_meta": "분석 기록 {{days}}일",
+      "unlimited_members": "멤버 수 무제한, 고정 요금",
+      "scale_savings_title": "Scale로 비용 절감",
+      "scale_savings_description": "{{members}} 기준 Scale은 고정 {{scalePrice}}으로 {{plan}}({{currentPrice}})보다 저렴하며 멤버 수 제한이 없습니다."
     },
     "upgrade": {
       "title": "업그레이드",
@@ -111,25 +120,43 @@
       "unit_price_year_monthly": "사용자 좌석당 월 {{price}}, 연간 결제",
       "unit_price_year": "사용자 좌석당 연 {{price}}",
       "launch_discount_badge": "{{percent}}% 할인",
-      "launch_discount_first_year": "{{date}} 전에 연간 결제로 구독하면 첫해 {{percent}}% 할인",
-      "launch_discount_yearly": "{{date}} 전에 연간 결제로 구독하면 {{percent}}% 할인",
+      "launch_discount_first_year": "{{date}} 전에 연간 결제로 구독하면 첫해 {{discount}}",
+      "launch_discount_yearly": "{{date}} 전에 연간 결제로 구독하면 {{discount}}",
       "price_at_checkout": "결제 시 활성 사용자 멤버와 대기 중인 초대 수가 계산됩니다. 결제 전에 Stripe에서 최종 좌석당 가격과 총액을 확인할 수 있습니다.",
       "recommended": "추천",
       "features": {
         "pro_members": "멤버 수 무제한",
-        "pro_guests": "멤버당 게스트 최대 5명",
         "pro_autopilots": "멤버당 매월 자동화 실행 1,000회",
         "pro_app_calls": "멤버당 매월 앱 호출 500회",
         "pro_storage": "멤버당 첨부 파일 저장 공간 10GB",
         "pro_dashboard": "90일 분석 기록",
         "business_everything": "Pro의 모든 기능",
         "business_access": "비공개 프로젝트와 멤버별 접근 권한",
+        "business_guests": "무료 게스트 최대 50명",
         "business_apps": "팀 앱 계정",
         "business_autopilots": "멤버당 매월 자동화 실행 3,000회",
         "business_app_calls": "멤버당 매월 앱 호출 1,500회",
         "business_storage": "멤버당 첨부 파일 저장 공간 100GB",
-        "business_dashboard": "365일 분석 기록"
-      }
+        "business_dashboard": "365일 분석 기록",
+        "business_secret_scanning": "댓글 비밀 정보 스캔",
+        "business_support": "우선 이메일 지원",
+        "scale_everything": "Business의 모든 기능",
+        "scale_members": "멤버 수 무제한, 고정 요금",
+        "scale_autopilots": "월 {{limit}}회 오토파일럿 실행(공유)",
+        "scale_app_calls": "월 {{limit}}회 앱 호출(공유)",
+        "scale_storage": "{{size}} 첨부 파일 스토리지(공유)",
+        "scale_dashboard": "{{days}}일 분석 기록",
+        "scale_autopilots_fallback": "워크스페이스 공유 월간 오토파일럿 한도",
+        "scale_app_calls_fallback": "워크스페이스 공유 월간 앱 호출 한도",
+        "scale_storage_fallback": "워크스페이스 공유 첨부 파일 스토리지"
+      },
+      "flat_price_month": "월 {{price}}",
+      "flat_price_year_monthly": "월 {{price}}, 연간 결제",
+      "flat_price_year": "연 {{price}}",
+      "total_for_members": "{{members}} 총 월 {{price}}",
+      "total_for_members_year": "{{members}} 총 연 {{price}}",
+      "members_with_pending": "{{members}} + {{pending}}",
+      "flat_members_note": "멤버 수 무제한, 고정 요금"
     },
     "management": {
       "title": "구독 관리",
@@ -236,7 +263,7 @@
     },
     "plan_change": {
       "upgrade_description": "즉시 적용됩니다. 현재 결제 기간의 남은 기간에 대한 차액이 지금 청구됩니다.",
-      "downgrade_description": "즉시 적용됩니다. 사용하지 않은 차액은 다음 청구서에서 차감됩니다. 이미 구성한 Business 설정은 계속 작동하지만 읽기 전용이 됩니다.",
+      "downgrade_description": "즉시 적용됩니다. 사용하지 않은 차액은 다음 청구서에서 차감됩니다. 이미 구성한 Business 설정은 계속 작동합니다. 제거는 할 수 있지만, 추가하려면 Business가 필요합니다.",
       "seats": "좌석",
       "charge_today": "오늘 청구액",
       "credit": "다음 청구서 차감액",
@@ -255,17 +282,38 @@
       "error_title": "요금제를 변경할 수 없음",
       "success_title": "요금제가 변경됨",
       "success_description": "이제 이 워크스페이스는 {{plan}} 요금제를 사용합니다.",
+      "scheduled_title": "요금제 변경이 예약됨",
+      "scheduled_description": "이 워크스페이스는 {{date}}에 {{plan}} 요금제로 변경됩니다.",
+      "kept_title": "예약된 변경이 취소됨",
+      "kept_description": "이 워크스페이스는 {{plan}} 요금제를 계속 사용합니다.",
+      "keep_failed": "예약된 변경을 취소하지 못했습니다. 다시 시도하세요.",
       "unresolved": "이전 요금제 변경을 확인할 수 없습니다. 요금제를 변경하기 전에 지원팀에 문의하세요.",
       "check_failed": "요금제 변경을 확인할 수 없습니다. 다시 시도하세요.",
       "addon_downgrade_notice": "변경 후 이번 달 한도는 추가 구매분을 포함해 {{limit}}회가 됩니다. 이번 달에 {{used}}회를 사용했습니다.",
-      "addon_downgrade_notice_limit_only": "변경 후 이번 달 한도는 추가 구매분을 포함해 {{limit}}회가 됩니다."
+      "addon_downgrade_notice_limit_only": "변경 후 이번 달 한도는 추가 구매분을 포함해 {{limit}}회가 됩니다.",
+      "unlimited_members": "멤버 수 무제한",
+      "immediate_description": "즉시 적용됩니다.",
+      "credit_description": "즉시 적용됩니다. 미사용 차액은 다음 청구서에 크레딧으로 반영됩니다.",
+      "period_end_description": "{{date}}까지 {{current}} 요금제가 유지되고, 다음 갱신부터 {{plan}} 요금이 청구됩니다. 현재 기간에 대한 환불이나 차감은 없습니다.",
+      "next_invoice_charge_description": "즉시 적용됩니다. 남은 결제 기간의 차액은 다음 청구서에 합산됩니다.",
+      "business_features_retained": "이미 구성한 Business 설정은 계속 작동하며 제거도 가능하지만, 새로 추가하려면 Business가 필요합니다.",
+      "per_seat_resumes": "현재 멤버와 대기 중인 초대 수에 따라 좌석당 요금으로 돌아갑니다.",
+      "scale_to_business_note": "모든 Business 기능은 그대로 유지되며 현재 멤버와 대기 중인 초대 수에 따라 좌석당 요금으로 돌아갑니다.",
+      "business_features_stay": "모든 Business 기능은 그대로 유지됩니다.",
+      "per_seat_at_renewal": "그 이후에는 좌석당 요금이 적용됩니다. 갱신 금액은 그날의 멤버와 대기 중인 초대 수로 계산되므로, 그 전에 인원을 추가하면 금액이 올라갑니다.",
+      "scale_flat_note": "모든 Business 기능이 포함되며 멤버 수 무제한 고정 요금이 적용됩니다.",
+      "next_invoice_adjustment": "다음 청구서에 합산"
     },
     "confirm": {
       "title": "Stripe Checkout으로 이동할까요?",
       "description": "요금제: {{plan}}. 결제 주기: {{interval}}. 좌석: {{count}}. Stripe가 좌석을 다시 계산하고 결제 전에 최종 금액을 표시합니다.",
       "description_members": "요금제: {{plan}}. 결제 주기: {{interval}}. 현재 사용자 멤버: {{count}}. Stripe가 좌석을 다시 계산하고 결제 전에 최종 금액을 표시합니다.",
       "pending": "대기 중인 초대도 유료 좌석을 차지합니다(현재 {{pending}}개).",
-      "held_invite": "{{email}}에게 보낼 초대를 위한 유료 좌석 1개가 추가됩니다. 결제가 완료되면 결제 및 요금제에서 초대를 보내세요."
+      "held_invite": "{{email}}에게 보낼 초대를 위한 유료 좌석 1개가 추가됩니다. 결제가 완료되면 결제 및 요금제에서 초대를 보내세요.",
+      "description_scale": "플랜: {{plan}}. 결제 주기: {{interval}}. 워크스페이스 고정 요금으로 좌석 제한 없이 멤버 무제한입니다.",
+      "estimated_total": "{{members}} 예상 합계: {{price}}.",
+      "scale_cheaper_hint": "{{members}} 기준 Scale이 더 저렴합니다(고정 {{scalePrice}} vs {{planPrice}}).",
+      "held_invite_scale": "결제가 완료되면 결제 설정에서 {{email}}님에게 초대를 보내세요."
     },
     "held_invite": {
       "title": "워크스페이스가 이제 {{plan}} 요금제입니다",
@@ -279,7 +327,8 @@
       "title": "요금제 비교",
       "description": "모든 요금제에서 에이전트와 런타임은 무제한이며 좌석을 차지하지 않습니다.",
       "current_badge": "현재 요금제",
-      "active_plan": "사용 중"
+      "active_plan": "사용 중",
+      "scheduled": "{{date}} 시작"
     }
   },
   "return_page": {
@@ -292,7 +341,7 @@
     "go_to_app": "Multica로 이동"
   },
   "paid_feature": {
-    "read_only": "읽기 전용입니다. 편집하려면 업그레이드하세요.",
+    "read_only": "제거는 할 수 있지만, 추가하려면 업그레이드가 필요합니다.",
     "unavailable": "이 워크스페이스의 요금제에 포함되어 있지 않습니다.",
     "view_plans": "요금제 보기",
     "locked_error": "이 워크스페이스의 요금제에 포함되어 있지 않습니다. 기존 설정은 계속 적용되며, 추가하려면 업그레이드하세요.",
@@ -309,6 +358,10 @@
       "runtime_member_sharing": {
         "title": "런타임을 특정 멤버와 공유하는 것은 Business 기능입니다",
         "description": "\"비공개\"와 \"공개\"는 모든 요금제에서 사용할 수 있습니다."
+      },
+      "skill_access_members": {
+        "title": "스킬을 볼 수 있는 사용자를 제한하는 것은 Business 기능입니다",
+        "description": "\"모두\"는 모든 요금제에서 사용할 수 있습니다."
       }
     }
   },
@@ -343,13 +396,18 @@
       "description": "{{workspace}}이(가) Free로 전환되었습니다. 삭제된 데이터는 없습니다.",
       "description_without_name": "이 워크스페이스가 Free로 전환되었습니다. 삭제된 데이터는 없습니다.",
       "kept": "기존 멤버, 프로젝트, 설정은 그대로 유지됩니다.",
-      "private_projects": "비공개 프로젝트는 비공개로 유지됩니다. 접근 목록은 업그레이드 전까지 읽기 전용입니다.",
+      "private_projects": "비공개 프로젝트는 비공개로 유지됩니다. 사람을 제거하거나 공개로 바꿀 수는 있지만, 사람을 추가하려면 업그레이드가 필요합니다.",
       "autopilot": "자동화는 월 {{limit}}회이며, 이번 달 {{used}}회 사용했습니다.",
       "autopilot_paused": "자동화는 월 {{limit}}회이며, 이번 달 {{used}}회 사용해 {{date}}까지 일시 중지되었습니다.",
       "keep_free": "Free로 계속 사용",
       "upgrade": "Business로 업그레이드",
       "member_title": "이 워크스페이스는 Free로 전환되었습니다",
-      "member_description": "기존 설정은 그대로 동작합니다. 더 필요한 기능이 있으면 워크스페이스 관리자에게 문의하세요."
+      "member_description": "기존 설정은 그대로 동작합니다. 더 필요한 기능이 있으면 워크스페이스 관리자에게 문의하세요.",
+      "upgrade_to": "{{plan}}(으)로 업그레이드",
+      "scale_recommended_title": "{{members}} 추천 플랜: Scale · {{scalePrice}}",
+      "scale_recommended_body": "{{members}} 모두 유지하면서 Business 전체 기능을 고정 요금으로 이용할 수 있습니다(Business {{businessPrice}}보다 저렴).",
+      "team_prices_summary": "{{members}} 기준: Business {{businessPrice}} · Pro {{proPrice}}",
+      "team_prices_summary_with_scale": "{{members}} 기준: Business {{businessPrice}} · Pro {{proPrice}} · Scale {{scalePrice}}"
     },
     "card": {
       "title": "Business 체험",
@@ -365,14 +423,14 @@
     },
     "features": {
       "title": "체험 중인 Business 기능",
-      "description": "체험이 종료되어도 어떤 항목도 삭제되거나 꺼지지 않습니다. 기존 설정은 읽기 전용으로 계속 활성 상태를 유지하며, 새 항목만 추가할 수 없습니다.",
+      "description": "체험이 종료되어도 어떤 항목도 삭제되거나 꺼지지 않습니다. 기존 설정은 계속 작동하고 제거도 할 수 있지만, 새 항목은 추가할 수 없습니다.",
       "private_projects": {
         "name": "비공개 프로젝트",
-        "after": "체험 후에도 비공개로 유지되며, 접근 목록은 읽기 전용이 됩니다."
+        "after": "체험 후에도 비공개로 유지되며, 사람을 제거할 수는 있지만 추가할 수는 없습니다."
       },
       "guests": {
         "name": "게스트",
-        "after": "체험 후에도 기존 게스트는 접근 권한을 유지합니다. 새 게스트를 초대하려면 Pro 또는 Business가 필요합니다."
+        "after": "체험 후에도 기존 게스트는 접근 권한을 유지합니다. 새 게스트를 초대하려면 Business가 필요합니다."
       },
       "toggle": "체험 종료 후 안내"
     }
@@ -387,8 +445,8 @@
     "unchanged_body": "이 워크스페이스는 이전과 똑같이 쓸 수 있습니다.",
     "enforced_title": "Free 한도가 적용됩니다",
     "enforced_body": "한도를 넘으면 업그레이드해야 더 추가할 수 있습니다.",
-    "discount_title_first_year": "첫해 {{percent}}% 할인",
-    "discount_title_yearly": "{{percent}}% 할인",
+    "discount_title_first_year": "첫해 {{discount}}",
+    "discount_title_yearly": "{{discount}}",
     "discount_body": "연간 결제, {{date}} 전까지.",
     "view_plans": "요금제 보기",
     "later": "나중에",
@@ -405,8 +463,31 @@
     "copy_title": "하위 이슈가 생성되지 않았습니다: 원본 첨부 파일을 복사할 수 없습니다",
     "admin_body": "첨부 파일 저장 공간이 가득 찼습니다({{used}} / {{limit}}). 기존 첨부 파일에는 영향이 없습니다.",
     "admin_body_no_figures": "첨부 파일 저장 공간이 가득 찼습니다. 기존 첨부 파일에는 영향이 없습니다.",
-    "member_body": "첨부 파일 저장 공간이 가득 찼습니다. 관리자에게 요금제 업그레이드를 요청하거나 필요 없는 첨부 파일을 삭제하세요.",
-    "dismiss": "닫기"
+    "business_seats": "유료 좌석을 추가하면 좌석당 {{storage}}가 늘어납니다. 아무도 쓰지 않는 좌석은 갱신되지 않으므로, 늘어난 저장 공간은 갱신 시점에 줄어듭니다.",
+    "member_body": "첨부 파일 저장 공간이 가득 찼습니다. 관리자에게 저장 공간 추가를 요청하세요.",
+    "trial_body_other": "Business를 {{count}}일 동안 무료로 체험하면 저장 공간이 늘어납니다. 카드는 필요 없습니다.",
+    "start_trial_other": "{{count}}일 무료 체험",
+    "trial_started_title": "Business 체험이 시작되었습니다",
+    "compare": "현재 {{used}} 사용 중이며 이번 업로드에 {{size}} 더 필요합니다. 기존 첨부 파일은 유지됩니다.",
+    "fits": "공간 충분",
+    "short": "{{size}} 부족",
+    "cleaned": "{{freed}}을 확보해 현재 {{available}} 사용 가능합니다. {{filename}}({{size}}) 파일은 아직 업로드되지 않았습니다.",
+    "unverified": "저장 공간을 확인할 수 없습니다. 창을 닫고 요금제를 다시 확인하세요.",
+    "after_upgrade": "업그레이드 후 저장 공간",
+    "used": "{{size}} 사용 중",
+    "available": "{{size}} 사용 가능",
+    "confirm_fit": "업그레이드 후 {{filename}}({{size}}) 업로드 가능",
+    "insufficient": "여전히 {{size}} 부족합니다. 창을 닫고 다른 옵션을 확인하세요.",
+    "checkout_note": "결제 전 Stripe에서 좌석 수와 최종 금액을 확인하세요. 업그레이드 적용 후 다시 시도하세요.",
+    "space_available": "이 파일을 업로드할 공간이 충분합니다",
+    "trial_started_retry_body": "{{filename}}은(는) 아직 업로드되지 않았습니다. 지금 다시 업로드할 수 있습니다.",
+    "trial_started_body": "파일을 다시 추가하면 업로드됩니다.",
+    "trial_started_copy_body": "하위 이슈를 다시 만들면 첨부 파일이 복사됩니다.",
+    "retry": "다시 업로드",
+    "dismiss": "닫기",
+    "flat_plan": "멤버 수 무제한",
+    "business_seats_or_scale": "유료 좌석 1개당 {{storage}}가 추가되며(미사용 좌석은 갱신되지 않음), Scale로 전환하면 {{scaleStorage}} 공유 스토리지를 이용할 수 있습니다.",
+    "business_seats_or_scale_priced": "유료 좌석 1개당 {{storage}}({{seatPrice}})가 추가되거나, Scale로 전환해 {{scaleStorage}} 공유 스토리지({{scalePrice}})를 이용할 수 있습니다."
   },
   "autopilot_addon": {
     "title": "자동화 실행 횟수 추가 구매",
@@ -429,5 +510,46 @@
     "not_paid_description": "청구되지 않았으며 실행 횟수도 추가되지 않았습니다.",
     "cancel_title": "결제를 취소했습니다",
     "cancel_description": "청구되지 않았습니다."
+  },
+  "storage_cleanup": {
+    "action": "공간 확보",
+    "title": "첨부 파일 저장 공간 확보",
+    "description": "완료되었거나 닫힌 이슈의 오래된 첨부 파일을 삭제해 공간을 확보합니다.",
+    "description_usage": "현재 {{used}} / {{limit}} 사용 중입니다. 완료되었거나 닫힌 이슈의 오래된 첨부 파일을 삭제해 공간을 확보합니다.",
+    "options_label": "이 시점 이전에 업로드된 첨부 파일 삭제",
+    "option_days": "{{days}}일 전",
+    "estimate_label": "확보할 공간",
+    "attachments_count_other": "첨부 파일 {{count}}개",
+    "issues_count_other": "완료되었거나 닫힌 이슈 {{count}}개",
+    "empty": "이 기간에 삭제할 첨부 파일이 없습니다.",
+    "unavailable": "확보할 공간을 계산하지 못했습니다.",
+    "kept": "진행 중인 이슈, 문서, 아바타, 채팅 파일은 유지됩니다. 삭제한 첨부 파일은 복구할 수 없습니다.",
+    "cancel": "취소",
+    "confirm": "{{size}} 확보",
+    "confirm_fallback": "공간 확보",
+    "success": "{{size}}를 확보했습니다",
+    "partial": "{{size}}를 확보했습니다. 일부 첨부 파일이 남아 있으니 다시 실행해 나머지를 정리하세요.",
+    "error": "공간을 확보하지 못했습니다. 다시 시도하세요."
+  },
+  "autopilot_limit": {
+    "stopped": "이번 달 자동화 실행 {{limit}}회를 모두 사용하여 일정 및 Webhook 실행이 중지되었습니다.",
+    "stopped_no_figures": "이번 달 자동화 실행 횟수를 모두 사용하여 일정 및 Webhook 실행이 중지되었습니다.",
+    "resumes": "{{date}}에 재개됩니다. 수동 실행은 계속할 수 있습니다.",
+    "stopped_until": "이번 달 자동화 실행 {{limit}}회를 모두 사용하여 일정 및 Webhook 실행이 {{date}}까지 중지되었습니다.",
+    "manual_runs": "수동 실행은 계속할 수 있습니다.",
+    "subscribe_business": "Business 구독",
+    "buy_runs": "실행 횟수 추가 구매",
+    "trial_note": "카드가 필요 없습니다. 체험을 시작하면 바로 재개됩니다.",
+    "subscribe_note": "구독하면 이번 달 사용량이 다시 시작되어 바로 재개됩니다.",
+    "admins_notified": "관리자에게 알렸습니다.",
+    "ask_admin": "실행 횟수를 늘리려면 워크스페이스 관리자에게 요청하세요.",
+    "check_failed": "업그레이드 옵션을 불러오지 못했습니다.",
+    "recovered_title": "자동화가 다시 실행됩니다",
+    "recovered_trial": "Business 체험이 시작되었으며 {{date}}에 종료됩니다. 이후 일정 및 Webhook 실행은 평소대로 시작됩니다.",
+    "recovered_body": "이후 일정 및 Webhook 실행은 평소대로 시작됩니다.",
+    "missed": "한도에 도달하여 실행되지 않음",
+    "ran_since": "이후 다시 실행됨",
+    "run_missed": "지금 실행",
+    "view_autopilot": "자동화 보기"
   }
 }

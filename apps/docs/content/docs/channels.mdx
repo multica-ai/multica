@@ -44,12 +44,12 @@ Step-by-step guides:
 ## How a message is processed
 
 1. Multica resolves the Bot to its workspace and agent.
-2. In a group or channel, only messages that explicitly @-mention the Bot continue; DMs need no mention.
-3. Multica verifies the sender's account binding and workspace membership.
+2. In a group or channel, @-mention the Bot. On Telegram, you can also reply directly to one of its messages. DMs need no mention.
+3. Multica checks the sender's account binding, workspace membership, and permission to run the agent.
 4. The message joins an [agent chat](/chat) session, and a run is created.
 5. The agent's reply goes back to the original DM or thread.
 
-Channel messages that don't @-mention the Bot never trigger the agent and never become a turn of their own. Feishu/Lark and Telegram attach the group's recent messages as read-only context in front of the turn when someone addresses the Bot; each platform's page has the details.
+Group messages that don't address the Bot don't start a turn. When you address the Bot, Feishu/Lark and Telegram include recent group messages as read-only context. See each platform's guide for details.
 
 `/issue` is a command, not a chat turn: Multica creates the issue from the message, assigns it to the agent the Bot is bound to, and posts the result back to the original chat. The command itself never appears in Multica Chat. Slack's native slash command goes through a separate asynchronous issue-creation flow.
 
@@ -74,7 +74,7 @@ On Slack, `/new` and `/clear` are native slash commands in a DM. A native slash-
 - Telegram separates sessions by chat; forum topics are isolated by topic.
 - WeChat keeps a session for the connected Bot and the account that scanned its QR code.
 
-Follow-ups in a channel still need a fresh @-mention. Apart from the recent context described above, the agent never reads the channel history automatically.
+Direct each follow-up to the Bot, even in an existing session. The session doesn't automatically include the channel's full history.
 
 ## Account binding
 

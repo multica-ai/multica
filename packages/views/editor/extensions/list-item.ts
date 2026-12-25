@@ -1,8 +1,16 @@
-import { type Editor, InputRule, type JSONContent } from "@tiptap/core";
-import { ListItem, OrderedList, TaskItem } from "@tiptap/extension-list";
+import {
+  type Editor,
+  getRenderedAttributes,
+  InputRule,
+  type JSONContent,
+  type MarkdownLexerConfiguration,
+  type MarkdownToken,
+  parseIndentedBlocks,
+} from "@tiptap/core";
+import { ListItem, OrderedList, TaskItem, TaskList } from "@tiptap/extension-list";
 import { sinkListItem as pmSinkListItem } from "@tiptap/pm/schema-list";
 import { type Command, TextSelection } from "@tiptap/pm/state";
-import type { NodeType } from "@tiptap/pm/model";
+import type { Node as PMNode, NodeType } from "@tiptap/pm/model";
 
 /**
  * Tab indent that also works for a multi-item selection whose first item is the
@@ -158,6 +166,107 @@ export const PatchedOrderedList = OrderedList.extend({
   },
 });
 
+const TASK_LIST_START_RE = /^\s*[-+*]\s+\[([ xX])\](?:[ \t]|(?=\r?\n|$))/;
+const TASK_LIST_ITEM_RE = /^(\s*)([-+*])\s+\[([ xX])\](?:[ \t]+(.*))?$/;
+
+/**
+ * Patched TaskList — allows empty task items whose trailing space after `]`
+ * was trimmed (e.g. `- [ ]` at EOF after `normalizeMarkdown().trim()`).
+ * Stock `@tiptap/extension-list` requires `\s+` after `]`, turning `- [ ]`
+ * into a bullet item with literal `[ ]` text on reload.
+ */
+export const PatchedTaskList = TaskList.extend({
+  markdownTokenizer: {
+    name: "taskList",
+    level: "block",
+    start(src: string) {
+      const index = src.match(TASK_LIST_START_RE)?.index;
+      return index !== undefined ? index : -1;
+    },
+    tokenize(src: string, _tokens: MarkdownToken[], lexer: MarkdownLexerConfiguration) {
+      const parseTaskListContent = (content: string): MarkdownToken[] => {
+        const nestedResult = parseIndentedBlocks(
+          content,
+          {
+            itemPattern: TASK_LIST_ITEM_RE,
+            extractItemData: (match) => ({
+              indentLevel: match[1]!.length,
+              mainContent: match[4] ?? "",
+              checked: match[3]!.toLowerCase() === "x",
+            }),
+            createToken: (data, nestedTokens) => ({
+              type: "taskItem",
+              raw: "",
+              mainContent: data.mainContent,
+              indentLevel: data.indentLevel,
+              checked: data.checked,
+              text: data.mainContent,
+              tokens: lexer.inlineTokens(data.mainContent),
+              nestedTokens,
+            }),
+            customNestedParser: parseTaskListContent,
+          },
+          lexer,
+        );
+        if (nestedResult) {
+          const taskListToken: MarkdownToken = {
+            type: "taskList",
+            raw: nestedResult.raw,
+            items: nestedResult.items,
+          };
+          const remainder = content.slice(nestedResult.raw.length);
+          if (remainder.trim()) {
+            return [taskListToken, ...lexer.blockTokens(remainder)];
+          }
+          return [taskListToken];
+        }
+        return lexer.blockTokens(content);
+      };
+
+      const result = parseIndentedBlocks(
+        src,
+        {
+          itemPattern: TASK_LIST_ITEM_RE,
+          extractItemData: (match) => ({
+            indentLevel: match[1]!.length,
+            mainContent: match[4] ?? "",
+            checked: match[3]!.toLowerCase() === "x",
+          }),
+          createToken: (data, nestedTokens) => ({
+            type: "taskItem",
+            raw: "",
+            mainContent: data.mainContent,
+            indentLevel: data.indentLevel,
+            checked: data.checked,
+            text: data.mainContent,
+            tokens: lexer.inlineTokens(data.mainContent),
+            nestedTokens,
+          }),
+          customNestedParser: parseTaskListContent,
+        },
+        lexer,
+      );
+      if (!result) return undefined;
+      return {
+        type: "taskList",
+        raw: result.raw,
+        items: result.items,
+      };
+    },
+  },
+});
+
+function getTaskCheckboxLabel(
+  node: PMNode,
+  checked: boolean,
+  a11y?: { checkboxLabel?: (node: PMNode, checked: boolean) => string },
+): string {
+  return (
+    a11y?.checkboxLabel?.(node, checked) ||
+    `Task item checkbox for ${node.textContent || "empty task item"}`
+  );
+}
+
 /**
  * Patched TaskItem — same "double-Enter exits list" fix as PatchedListItem,
  * applied to checkbox task items so they behave identically to bullet/ordered
@@ -171,10 +280,169 @@ export const PatchedOrderedList = OrderedList.extend({
  * rule below catches the checkbox token when it is the entire content of a
  * freshly-typed list item and converts just that item into a task item —
  * sibling items in the same list are left untouched (lift then re-wrap).
+ *
+ * The custom NodeView replaces Tiptap's stock one to prevent selection jumps
+ * and phantom text:
+ *   1. `mousedown` `preventDefault()` lives on `<label>` (not only `<input>`),
+ *      and `stopEvent` isolates pointer/change events inside `<label>`, so
+ *      clicking anywhere in the checkbox column never moves DOM selection.
+ *   2. `change` dispatches `setNodeMarkup` directly without `editor.commands.focus()`,
+ *      so toggling a checkbox on an unfocused doc never yanks the caret to the
+ *      top of the document, while an already-focused editor keeps its selection.
+ *   3. `ignoreMutation` ignores chrome mutations outside `contentDOM` and
+ *      selection landing inside `<label>`, so ProseMirror never re-parses the
+ *      whole `<li>` and resets the caret.
+ *   4. Drops the redundant visually-hidden `<span>` whose `textContent` was
+ *      rewritten on every keystroke and polluted `.innerText` / comment anchor
+ *      indexing (`<input aria-label>` already exposes the accessible name).
  */
 export const PatchedTaskItem = TaskItem.extend({
   addKeyboardShortcuts() {
     return listItemKeymap(this.editor, this.name);
+  },
+  addNodeView() {
+    return ({ node, HTMLAttributes, getPos, editor }) => {
+      const listItem = document.createElement("li");
+      const checkboxWrapper = document.createElement("label");
+      const checkbox = document.createElement("input");
+      const content = document.createElement("div");
+
+      let lastChecked = Boolean(node.attrs.checked);
+      let lastLabel = "";
+      const updateA11Y = (currentNode: PMNode) => {
+        if (editor.view?.composing) return;
+        const label = getTaskCheckboxLabel(
+          currentNode,
+          Boolean(currentNode.attrs.checked),
+          this.options.a11y,
+        );
+        if (label !== lastLabel) {
+          lastLabel = label;
+          checkbox.setAttribute("aria-label", label);
+        }
+      };
+
+      updateA11Y(node);
+      checkboxWrapper.contentEditable = "false";
+      checkboxWrapper.setAttribute("contenteditable", "false");
+      checkbox.type = "checkbox";
+      checkboxWrapper.addEventListener("mousedown", (event) => {
+        event.preventDefault();
+      });
+      checkbox.addEventListener("change", (event) => {
+        const checked = (event.target as HTMLInputElement).checked;
+        if (!editor.isEditable && !this.options.onReadOnlyChecked) {
+          checkbox.checked = !checked;
+          return;
+        }
+        if (editor.isEditable && typeof getPos === "function") {
+          const position = getPos();
+          if (typeof position !== "number") return;
+          const { tr } = editor.state;
+          const currentNode = tr.doc.nodeAt(position);
+          if (!currentNode || currentNode.type !== this.type) return;
+          tr.setNodeMarkup(position, undefined, {
+            ...currentNode.attrs,
+            checked,
+          });
+          editor.view.dispatch(tr);
+          return;
+        }
+        if (!editor.isEditable && this.options.onReadOnlyChecked) {
+          if (!this.options.onReadOnlyChecked(node, checked)) {
+            checkbox.checked = !checked;
+          }
+        }
+      });
+
+      const staticAttrs = this.options.HTMLAttributes as Record<string, string>;
+      Object.entries(staticAttrs).forEach(([key, value]) => {
+        listItem.setAttribute(key, value);
+      });
+      listItem.dataset.checked = String(lastChecked);
+      checkbox.checked = lastChecked;
+      checkboxWrapper.append(checkbox);
+      listItem.append(checkboxWrapper, content);
+      Object.entries(HTMLAttributes).forEach(([key, value]) => {
+        listItem.setAttribute(key, String(value));
+      });
+
+      const prevRenderedAttrs = new Map<string, string>(
+        Object.entries(HTMLAttributes).map(([k, v]) => [k, String(v)]),
+      );
+
+      return {
+        dom: listItem,
+        contentDOM: content,
+        stopEvent: (event: Event) => {
+          if (!(event.target instanceof Node) || !checkboxWrapper.contains(event.target)) {
+            return false;
+          }
+          // Let hover/drag-selection and block/file drag-drop events pass through.
+          return (
+            event.type !== "mousemove" &&
+            event.type !== "dragenter" &&
+            event.type !== "dragover" &&
+            event.type !== "dragleave" &&
+            event.type !== "drop"
+          );
+        },
+        ignoreMutation: (mutation) => {
+          if (mutation.type === "selection") {
+            return checkboxWrapper.contains(mutation.target);
+          }
+          return !content.contains(mutation.target);
+        },
+        update: (updatedNode) => {
+          if (updatedNode.type !== this.type) return false;
+          const checked = Boolean(updatedNode.attrs.checked);
+          if (checked !== lastChecked) {
+            lastChecked = checked;
+            listItem.dataset.checked = String(checked);
+            checkbox.checked = checked;
+          }
+          updateA11Y(updatedNode);
+
+          const extensionAttributes = editor.extensionManager.attributes;
+          const newHTMLAttributes = getRenderedAttributes(
+            updatedNode,
+            extensionAttributes,
+          );
+          const newKeys = new Set(Object.keys(newHTMLAttributes));
+
+          for (const key of prevRenderedAttrs.keys()) {
+            if (!newKeys.has(key)) {
+              if (key in staticAttrs) {
+                listItem.setAttribute(key, staticAttrs[key]!);
+              } else {
+                listItem.removeAttribute(key);
+              }
+              prevRenderedAttrs.delete(key);
+            }
+          }
+          for (const [key, value] of Object.entries(newHTMLAttributes)) {
+            if (value === null || value === undefined) {
+              if (key in staticAttrs) {
+                if (prevRenderedAttrs.get(key) !== staticAttrs[key]) {
+                  listItem.setAttribute(key, staticAttrs[key]!);
+                  prevRenderedAttrs.set(key, staticAttrs[key]!);
+                }
+              } else {
+                listItem.removeAttribute(key);
+                prevRenderedAttrs.delete(key);
+              }
+            } else {
+              const strValue = String(value);
+              if (prevRenderedAttrs.get(key) !== strValue) {
+                listItem.setAttribute(key, strValue);
+                prevRenderedAttrs.set(key, strValue);
+              }
+            }
+          }
+          return true;
+        },
+      };
+    };
   },
   addInputRules() {
     return [

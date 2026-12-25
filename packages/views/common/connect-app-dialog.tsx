@@ -20,6 +20,7 @@ import { appsOverviewOptions } from "@multica/core/connected-apps";
 import { useActorName } from "@multica/core/workspace/hooks";
 import type { AppAccountScope, AppActionClass } from "@multica/core/types";
 import { ComposioToolkitLogo } from "./composio-toolkit-logo";
+import { ConnectLarkAppDialog } from "./connect-lark-app-dialog";
 import { useViewerAppsOverview } from "./use-viewer-apps-overview";
 import { usePaidFeatureErrorMessage } from "../billing";
 import { useT } from "../i18n";
@@ -41,6 +42,8 @@ export function ConnectAppDialog({
   name,
   logo,
   returnTo,
+  initialStep,
+  requestedScopes,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -49,6 +52,52 @@ export function ConnectAppDialog({
   name: string;
   logo?: string;
   /** App path to come back to; defaults to the current page. */
+  returnTo?: string;
+  /** Optional starting step for native Lark / Feishu CLI apps ("auth" skips app creation). */
+  initialStep?: "disclosure" | "auth";
+  /** Optional incremental scopes to pre-include for Feishu / Lark re-authorization. */
+  requestedScopes?: string[];
+}) {
+  if (slug.trim().toLowerCase() === "feishu") {
+    return (
+      <ConnectLarkAppDialog
+        open={open}
+        onOpenChange={onOpenChange}
+        scope={scope}
+        name={name}
+        initialStep={initialStep}
+        requestedScopes={requestedScopes}
+      />
+    );
+  }
+  return (
+    <StandardConnectAppDialog
+      open={open}
+      onOpenChange={onOpenChange}
+      scope={scope}
+      slug={slug}
+      name={name}
+      logo={logo}
+      returnTo={returnTo}
+    />
+  );
+}
+
+function StandardConnectAppDialog({
+  open,
+  onOpenChange,
+  scope,
+  slug,
+  name,
+  logo,
+  returnTo,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  scope: AppAccountScope;
+  slug: string;
+  name: string;
+  logo?: string;
   returnTo?: string;
 }) {
   const { t } = useT("settings");

@@ -59,7 +59,9 @@ SMTP_FROM_EMAIL=noreply@example.com
 |---|---|
 | 内部の匿名 relay | `SMTP_PORT=25`。ユーザー名とパスワードは空のまま |
 | STARTTLS | `SMTP_PORT=587`。サーバーが対応していればデフォルトで TLS にアップグレード |
-| 暗黙的 TLS | `SMTP_PORT=465`、または `SMTP_TLS=implicit` を明示的に設定 |
+| 暗黙的 TLS | `SMTP_TLS=implicit` を指定するか、`SMTP_TLS` を空にして `SMTP_PORT=465` を指定 |
+
+`SMTP_USERNAME` を空にすると認証を省略します。認証が必要なリモートリレーでは TLS を使用してください。リレーが `LOGIN` を提示し、`PLAIN` を提示しない場合、Multica は最初から `LOGIN` を使います。それ以外はまず `PLAIN` を試し、リレーが `PLAIN` を未対応として拒否し、かつ `LOGIN` を提示している場合に限り `LOGIN` で再試行します。パスワードが誤っている場合は再試行しません。
 
 `SMTP_FROM_EMAIL` が未設定の場合は `RESEND_FROM_EMAIL` にフォールバックします。プライベート CA や自己署名証明書を使う場合は、CA をコンテナの信頼ストアに追加してください。`SMTP_TLS_INSECURE=true` は証明書検証をスキップするため、信頼できる内部ネットワークで一時的に使う場合に限ってください。
 

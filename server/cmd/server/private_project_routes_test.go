@@ -10,18 +10,21 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 
 	"github.com/multica-ai/multica/server/internal/analytics"
 	"github.com/multica-ai/multica/server/internal/events"
+	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/realtime"
 	"github.com/multica-ai/multica/server/internal/service"
 	dbfx "github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/featureflag"
 )
 
 // A route parameter is keyed by the literal path segment before it and its
@@ -78,17 +81,21 @@ var routeParamsOutsideProjects = map[string]outsideProjectParam{
 	"share-links/{code}":             {why: "a workspace join link"},
 	"share-links/{linkId}":           {why: "a workspace join link"},
 	"tokens/{id}":                    {why: "the caller's own access token"},
+	"passkeys/{id}":                  {why: "the caller's own passkey"},
 	"grants/{id}":                    {why: "the caller's own MCP OAuth grant"},
 	"checkout-sessions/{sessionId}":  {why: "a billing checkout"},
 	"themes/{themeId}":               {why: "a theme store entry"},
 	"screenshots/{mode}":             {why: "a theme screenshot variant"},
 	"avatars/{sig}":                  {why: "a signed avatar URL"},
+	"v1/{robotPNG}":                  {why: "an index into a fixed set of public pixel robots"},
 	"plugin-surfaces/{token}":        {why: "a signed plugin surface URL"},
 	"runtimes/{runtimeId}":           {why: "a workspace runtime; its runs are listed, not fetched through it"},
 	"update/{updateId}":              {why: "a runtime update request"},
+	"restart/{restartId}":            {why: "a daemon restart request scoped to a workspace, runtime owner and machine"},
 	"models/{requestId}":             {why: "a runtime model-list request"},
 	"local-skills/{requestId}":       {why: "a runtime local-skill request"},
 	"import/{requestId}":             {why: "a runtime local-skill import request"},
+	"cli-tools/{tool}":               {why: "a fixed runtime-supported CLI tool name, not an object inside a project"},
 	"runtime-profiles/{profileId}":   {why: "a workspace runtime profile"},
 	"agents/{id}":                    {why: "a workspace agent; its runs are listed, not fetched through it"},
 	"pinned-agents/{agentId}":        {why: "the caller's pinned agent"},
@@ -151,6 +158,7 @@ var routePrefixesNotProbed = map[string]string{
 var privateProjectRoutesNotProbed = map[string]string{
 	"GET /api/attachments/{id}/signed-download": "the signed URL is the credential, not a session; it is minted only by the attachment routes probed here",
 	"POST /api/projects/{id}/join":              "the workspace owner's way into a private project they cannot see; TestWorkspaceOwnerJoinsPrivateProject covers who may call it",
+	"POST /api/projects/{id}/checkin/silent":    "chat-turn agent task tokens only (bound to the project's own main chat session); human member sessions cannot call it",
 }
 
 // privateRouteRequest shapes the probe for a route an empty request cannot
@@ -162,6 +170,9 @@ type privateRouteRequest struct {
 }
 
 var privateProjectRouteRequests = map[string]privateRouteRequest{
+	"POST /api/inbox/issues/{issueId}/snooze": {body: func(*privateRouteFixture, string) string {
+		return fmt.Sprintf(`{"until":%q}`, time.Now().Add(time.Hour).UTC().Format(time.RFC3339))
+	}},
 	"POST /api/issues/{id}/labels": {body: func(f *privateRouteFixture, _ string) string {
 		return fmt.Sprintf(`{"label_id":%q}`, f.shared.labelID)
 	}},
@@ -456,8 +467,8 @@ func TestEveryRouteByProjectObjectIDHidesPrivateProjects(t *testing.T) {
 	fx.Member(t, fx.WorkspaceID, fx.UserID, "owner")
 	// The insider's control calls create rows no fixture names.
 	fx.Cleanup(t, `DELETE FROM project WHERE workspace_id = $1`, fx.WorkspaceID)
-	fx.Cleanup(t, `DELETE FROM autopilot WHERE workspace_id = $1`, fx.WorkspaceID)
-	fx.Cleanup(t, `DELETE FROM issue WHERE workspace_id = $1`, fx.WorkspaceID)
+	fx.Cleanup(t, dbfx.DeleteAutopilotsWhere(`workspace_id = $1`), fx.WorkspaceID)
+	fx.Cleanup(t, dbfx.DeleteIssuesWhere(`workspace_id = $1`), fx.WorkspaceID)
 	fx.Cleanup(t, `DELETE FROM issue_source_context WHERE workspace_id = $1`, fx.WorkspaceID)
 
 	// Both callers are admins, so role checks pass and only project
@@ -496,7 +507,15 @@ func TestEveryRouteByProjectObjectIDHidesPrivateProjects(t *testing.T) {
 	t.Setenv("LOCAL_UPLOAD_BASE_URL", "")
 	shared.uploadDir = t.TempDir()
 	t.Setenv("LOCAL_UPLOAD_DIR", shared.uploadDir)
-	router, _ := NewRouterWithOptions(testPool, realtime.NewHub(), events.New(), analytics.NoopClient{}, nil, RouterOptions{})
+	flagProvider := featureflag.NewStaticProvider()
+	flagProvider.Set(featureflags.MulticaV1, featureflag.Rule{
+		Default: false,
+		AllowBy: "workspace_id",
+		Allow:   []string{fx.WorkspaceID},
+	})
+	router, _ := NewRouterWithOptions(testPool, realtime.NewHub(), events.New(), analytics.NoopClient{}, nil, RouterOptions{
+		FeatureFlags: featureflag.NewService(flagProvider),
+	})
 	call := func(token, method, path, body string) routeAnswer {
 		var req *http.Request
 		switch method {
@@ -631,5 +650,65 @@ func TestEveryRouteByProjectObjectIDHidesPrivateProjects(t *testing.T) {
 		if !walked[key] {
 			t.Errorf("privateProjectRouteRequests lists %q, which the router no longer registers", key)
 		}
+	}
+}
+
+// When multica_v1 is disabled for a workspace, POST /api/projects/{id}/description/edits
+// must fail closed with 403 feature_disabled identically for insiders, outsiders, and
+// nonexistent project IDs (no existence oracle and no workbench writes when flag is off).
+func TestEditProjectDescription_DisabledFlagReturns403WithoutProbingPrivateProject(t *testing.T) {
+	fx := dbfx.New(testPool, testWorkspaceID, testUserID)
+	fx.WorkspaceID = fx.Workspace(t, "Disabled flag project routes", "disabled-flag-routes-"+uuid.NewString())
+	fx.Member(t, fx.WorkspaceID, fx.UserID, "owner")
+	fx.Cleanup(t, `DELETE FROM project WHERE workspace_id = $1`, fx.WorkspaceID)
+
+	newAdmin := func(name string) (string, string) {
+		email := "disabled-flag-" + uuid.NewString() + "@example.test"
+		id := fx.User(t, name, email)
+		fx.Member(t, fx.WorkspaceID, id, "admin")
+		token, err := generateTestJWT(id, email, name)
+		if err != nil {
+			t.Fatalf("sign %s token: %v", name, err)
+		}
+		return id, token
+	}
+	insiderID, insiderToken := newAdmin("Disabled flag insider")
+	_, outsiderToken := newAdmin("Disabled flag outsider")
+
+	projectID := fx.Project(t, "Flag-gated private project", dbfx.Cols{
+		"visibility":  projectaccess.VisibilityPrivate,
+		"description": "Original private overview",
+	})
+	fx.InsertNoID(t, "project_member", dbfx.Cols{"workspace_id": fx.WorkspaceID, "project_id": projectID, "user_id": insiderID},
+		"project_id = $1 AND user_id = $2", projectID, insiderID)
+
+	router, _ := NewRouterWithOptions(testPool, realtime.NewHub(), events.New(), analytics.NoopClient{}, nil, RouterOptions{
+		FeatureFlags: featureflag.NewService(featureflag.NewStaticProvider()),
+	})
+	callEdit := func(token, pid string) routeAnswer {
+		req := httptest.NewRequest(http.MethodPost, "/api/projects/"+pid+"/description/edits", strings.NewReader(`{"edits":[{"old_text":"Original","new_text":"Mutated"}]}`))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("X-Workspace-ID", fx.WorkspaceID)
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		return routeAnswer{rec.Code, rec.Body.String()}
+	}
+
+	missingID := uuid.NewString()
+	insiderResp := callEdit(insiderToken, projectID)
+	outsiderResp := callEdit(outsiderToken, projectID)
+	missingResp := callEdit(outsiderToken, missingID)
+	for label, resp := range map[string]routeAnswer{
+		"insider":  insiderResp,
+		"outsider": outsiderResp,
+		"missing":  missingResp,
+	} {
+		if resp.status != http.StatusForbidden || !strings.Contains(resp.body, "feature_disabled") {
+			t.Fatalf("%s edit when flag disabled = %s, want 403 feature_disabled", label, resp)
+		}
+	}
+	if outsiderResp != missingResp {
+		t.Fatalf("flag-disabled outsider response %s != missing response %s", outsiderResp, missingResp)
 	}
 }

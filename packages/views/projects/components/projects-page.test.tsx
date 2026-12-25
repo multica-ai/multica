@@ -22,6 +22,7 @@ const mocks = vi.hoisted(() => ({
   toastSuccess: vi.fn(),
   toastError: vi.fn(),
   savePrefs: vi.fn(),
+  showsProjectActivity: vi.fn(),
   projectViewState: {
     layout: "table",
     groupBy: "none",
@@ -89,6 +90,7 @@ vi.mock("@multica/core/projects", () => ({
   boardGroupBy: (groupBy: string) => (groupBy === "none" ? "status" : groupBy),
   projectLastActivityAt: (p: Project) => p.last_activity_at || p.updated_at,
   useProjectsPagePrefsSync: () => mocks.savePrefs,
+  useShowsProjectActivity: mocks.showsProjectActivity,
 }));
 
 vi.mock("@multica/core/pins", () => ({
@@ -425,6 +427,13 @@ describe("ProjectsPage sharing", () => {
 
     expect(mocks.toastError).toHaveBeenCalledWith("Failed to copy link");
     expect(mocks.toastSuccess).not.toHaveBeenCalled();
+  });
+});
+
+describe("ProjectsPage recent activity", () => {
+  it("keeps projects' recent activity current while open", () => {
+    renderProjects();
+    expect(mocks.showsProjectActivity).toHaveBeenCalledWith("workspace-1");
   });
 });
 

@@ -14,10 +14,8 @@
     "more": "その他",
     "copy_link": "リンクをコピー",
     "open_folder": "フォルダーを開く",
-    "new_workspace_doc": "ワークスペースドキュメントを作成",
-    "new_workspace_folder": "ワークスペースフォルダを作成",
-    "new_private_doc": "個人ドキュメントを作成",
-    "new_private_folder": "個人フォルダを作成"
+    "open_in_new_tab": "新しいタブで開く",
+    "open_in_new_window": "新しいウィンドウで開く"
   },
   "errors": {
     "move": "項目を移動できませんでした",
@@ -62,8 +60,7 @@
     "section_workspace": "ワークスペース",
     "section_private": "自分のみ",
     "private_empty": "自分だけが見られる非公開ドキュメント",
-    "new_workspace_doc": "ワークスペースドキュメントを作成",
-    "new_private_doc": "個人ドキュメントを作成"
+    "new_in_section": "「{{section}}」に新規作成"
   },
   "editor": {
     "placeholder": "入力するか / でコマンド...",
@@ -73,6 +70,7 @@
     "save_failed": "未保存 · 再試行",
     "retry": "再試行",
     "conflict": "{{name}} が更新しました。下書きを保持しています。再読み込みして続けてください。",
+    "solo_long": "文書が {{max}} 文字を超えたため、リアルタイム共同編集はオフです。編集と保存は引き続き可能です。",
     "too_long": "ドキュメントは最大 {{max}} 文字です（現在 {{actual}} 文字）。短くするまで変更は保存されません。",
     "too_long_uncounted": "ドキュメントは最大 {{max}} 文字です。短くするまで変更は保存されません。",
     "reload": "最新版を読み込む",
@@ -89,11 +87,12 @@
     "current": "現在",
     "restore": "このバージョンを復元",
     "loading": "読み込み中...",
-    "from_discussion": "コメントから：{{quote}}"
+    "from_discussion": "コメントから：{{quote}}",
+    "from_doc_discussion": "ドキュメントのコメントから"
   },
   "not_found": {
     "title": "ドキュメントが見つかりません",
-    "description": "削除された可能性があります。"
+    "description": "削除されたか、アクセス権がない可能性があります。"
   },
   "edited": "最終編集 {{time}}",
   "view_history": "履歴を表示",
@@ -109,6 +108,9 @@
     "quote_changed": "本文が変更済み",
     "reply_placeholder": "返信、または @ でメンション…",
     "new_placeholder": "コメントを入力、または @ でメンション...",
+    "doc_placeholder": "このドキュメントにコメント、または @ でメンション...",
+    "clear_quote": "引用を解除",
+    "doc_comment_label": "ドキュメントのコメント",
     "submit": "コメント",
     "reply": "返信",
     "cancel": "キャンセル",
@@ -117,12 +119,13 @@
     "delete": "コメントを削除",
     "resolved_by": "{{name}} が解決",
     "replies_other": "{{count}} 件の返信",
-    "empty_open": "未解決のコメントはありません。テキストを選択して「コメント」で始められます。",
+    "empty_open": "未解決のコメントはまだありません。下からドキュメント全体にコメントするか、本文を選択してコメントできます。",
     "empty_resolved": "解決済みのコメントはありません。",
     "errors": {
       "save": "コメントを投稿できませんでした",
       "delete": "コメントを削除できませんでした",
-      "resolve": "コメントを更新できませんでした"
+      "resolve": "コメントを更新できませんでした",
+      "quote_limit": "一度に選択できるのは {{count}} 文字までです。"
     },
     "run_waiting_retry": "再試行を待機中"
   },
@@ -150,7 +153,7 @@
       },
       "agents": {
         "title": "@エージェントで続きを任せる",
-        "description": "文章を選んでコメントし、エージェントを @ メンションすると、ディスカッションで返信し、ドキュメントも編集できます。"
+        "description": "ドキュメント全体や選択した文章にコメントしてエージェントを @ メンションすると、ディスカッションで返信し、ドキュメントも編集できます。"
       },
       "history": {
         "title": "すべての変更を元に戻せる",

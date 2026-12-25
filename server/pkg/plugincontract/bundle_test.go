@@ -304,3 +304,99 @@ func parseDirBundle(t *testing.T, entry string) (plugincontract.Bundle, error) {
 		return []byte(content), ok, nil
 	})
 }
+
+type zipEntry struct {
+	name    string
+	content string
+}
+
+func zipBundleOrdered(t *testing.T, entries []zipEntry) []byte {
+	t.Helper()
+	var buffer bytes.Buffer
+	writer := zip.NewWriter(&buffer)
+	for _, item := range entries {
+		entry, err := writer.Create(item.name)
+		if err != nil {
+			t.Fatalf("create zip entry %s: %v", item.name, err)
+		}
+		if _, err := entry.Write([]byte(item.content)); err != nil {
+			t.Fatalf("write zip entry %s: %v", item.name, err)
+		}
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatalf("close zip: %v", err)
+	}
+	return buffer.Bytes()
+}
+
+func TestParseBundleRejectsDuplicateEntries(t *testing.T) {
+	cases := []struct {
+		name    string
+		entries []zipEntry
+		want    string
+	}{
+		{
+			name: "duplicate surface entry",
+			entries: []zipEntry{
+				{plugincontract.ManifestFilename, bundleManifest},
+				{"ui/main.js", "console.log('first');\n"},
+				{"ui/main.js", "console.log('second');\n"},
+				{"skills/pr-review/SKILL.md", "Read the diff.\n"},
+			},
+			want: "duplicate entry",
+		},
+		{
+			name: "duplicate manifest entry",
+			entries: []zipEntry{
+				{plugincontract.ManifestFilename, bundleManifest},
+				{plugincontract.ManifestFilename, bundleManifest},
+				{"ui/main.js", "console.log('hi');\n"},
+				{"skills/pr-review/SKILL.md", "Read the diff.\n"},
+			},
+			want: "duplicate entry",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := plugincontract.ParseBundle(zipBundleOrdered(t, tc.entries))
+			if err == nil {
+				t.Fatal("ParseBundle accepted a zip with duplicate entry paths")
+			}
+			if !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("error %q does not contain %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestParseBundleRejectsRootAndSubdirManifests(t *testing.T) {
+	archive := zipBundle(t, map[string]string{
+		plugincontract.ManifestFilename:          bundleManifest,
+		"sub/" + plugincontract.ManifestFilename: bundleManifest,
+		"ui/main.js":                             "console.log('hi');\n",
+		"skills/pr-review/SKILL.md":              "Read the diff.\n",
+	})
+	_, err := plugincontract.ParseBundle(archive)
+	if err == nil {
+		t.Fatal("ParseBundle accepted a zip with both a root manifest and a subdirectory manifest")
+	}
+	if !strings.Contains(err.Error(), "more than one") {
+		t.Fatalf("error %q does not mention multiple manifests", err)
+	}
+}
+
+func TestParseBundleRejectsDotAndDotDotEntries(t *testing.T) {
+	for _, name := range []string{".", ".."} {
+		t.Run(name, func(t *testing.T) {
+			archive := zipBundle(t, map[string]string{
+				plugincontract.ManifestFilename: bundleManifest,
+				"ui/main.js":                    "console.log('hi');\n",
+				"skills/pr-review/SKILL.md":     "Read the diff.\n",
+				name:                            "ignored",
+			})
+			if _, err := plugincontract.ParseBundle(archive); err == nil {
+				t.Fatalf("ParseBundle accepted entry %q", name)
+			}
+		})
+	}
+}

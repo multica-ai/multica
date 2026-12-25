@@ -27,7 +27,8 @@ import { READING_COLUMN } from "../../layout/reading-column";
  * the base 20px, which is the old behavior rather than a broken layout. The
  * column's own cap keys off the same container (see READING_COLUMN).
  */
-export const CHAT_GUTTER = "px-5 @2xl:px-8 @4xl:px-12";
+export const CHAT_GUTTER =
+  "px-5 @2xl:px-[var(--reading-gutter-compact,2rem)] @4xl:px-[var(--reading-gutter-desktop,3rem)]";
 
 /** The reading column: centered, capped, full-width below the cap. */
 export const CHAT_COLUMN = READING_COLUMN;

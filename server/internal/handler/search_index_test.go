@@ -8,11 +8,14 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/testutil"
@@ -142,7 +145,7 @@ func TestSearchIndexBootstrapThenCatchUp(t *testing.T) {
 	dbfx.Exec(t, `UPDATE comment SET content = 'comment edited' WHERE id = $1`, editedComment)
 	dbfx.Exec(t, `UPDATE comment SET content = '', deleted_at = now() WHERE id = $1`, liveComment)
 	laterComment := dbfx.Comment(t, second, "comment on a doomed issue", testutil.Cols{"workspace_id": wsID})
-	dbfx.Exec(t, `DELETE FROM issue WHERE id = $1`, second)
+	dbfx.Exec(t, testutil.DeleteIssueByID, second)
 	third := dbfx.Issue(t, "Third indexed issue", testutil.Cols{"workspace_id": wsID})
 	dbfx.Exec(t, `UPDATE project SET title = 'Indexed project renamed' WHERE id = $1`, project)
 
@@ -165,6 +168,60 @@ func TestSearchIndexBootstrapThenCatchUp(t *testing.T) {
 	if len(settled.Issues)+len(settled.Comments)+len(settled.Deleted.Issues)+len(settled.Deleted.Comments) != 0 {
 		t.Fatalf("second catch-up = %+v, want nothing new", settled)
 	}
+}
+
+func TestSearchIndexChangesBatchesCommentProjects(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	f := newPrivateProjectFixture(t)
+	project := dbfx.Project(t, "visible project")
+	issue := dbfx.Issue(t, "visible issue", testutil.Cols{"project_id": project})
+	cursor := func(user string) string {
+		return testutil.Decode[SearchIndexManifestResponse](t, testHandler.GetSearchIndexManifest,
+			asUser(searchIndexRequest(http.MethodGet, "/api/search-index/manifest", testWorkspaceID, nil), user), http.StatusOK).Cursor
+	}
+	inside, outside := cursor(f.insider), cursor(f.outsider)
+	first := dbfx.Comment(t, issue, "first")
+	secret := dbfx.Comment(t, f.secretIssue, "private")
+	unassigned := dbfx.Comment(t, f.publicIssue, "no project")
+	second := dbfx.Comment(t, issue, "second")
+	removed := dbfx.Comment(t, issue, "removed")
+	dbfx.Exec(t, "UPDATE comment SET deleted_at = now() WHERE id = $1", removed)
+
+	request := func(user, since string) *http.Request {
+		return asUser(searchIndexRequest(http.MethodPost, "/api/search-index/changes", testWorkspaceID,
+			map[string]any{"cursor": since}), user)
+	}
+	for _, tc := range []struct {
+		name, user, since string
+		live, deleted     []string
+		lookups           int
+	}{
+		{"hidden project", f.outsider, outside, []string{first, second, unassigned}, []string{secret, removed}, 1},
+		{"all projects visible", f.insider, inside, []string{first, second, secret, unassigned}, []string{removed}, 0},
+		{"no changes", f.outsider, cursor(f.outsider), nil, nil, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spy := &queryNameSpy{DBTX: testPool}
+			got := testutil.Decode[SearchIndexChangesResponse](t, handlerOn(spy).ListSearchIndexChanges,
+				request(tc.user, tc.since), http.StatusOK)
+			assertIDs(t, "live comments", commentIDs(got.Comments), tc.live)
+			assertIDs(t, "deleted comments", sortedIDs(got.Deleted.Comments...), tc.deleted)
+			lookups := 0
+			for _, name := range spy.take() {
+				if name == "GetIssueProjectID" || name == "ListIssueProjectIDs" {
+					lookups++
+				}
+			}
+			if lookups != tc.lookups {
+				t.Errorf("issue project lookups = %d, want %d", lookups, tc.lookups)
+			}
+		})
+	}
+
+	broken := handlerOn(failQueryDBTX{DBTX: testPool, failOn: "IssueProjectID", err: fmt.Errorf("lookup failed")})
+	testutil.Call(t, broken.ListSearchIndexChanges, request(f.outsider, outside)).Want(http.StatusInternalServerError)
 }
 
 func TestSearchIndexChangesPagesThroughKeyset(t *testing.T) {
@@ -253,6 +310,241 @@ func TestSearchIndexChangesDeliverLateCommits(t *testing.T) {
 	assertIDs(t, "comments after the slow commit", commentIDs(second.Comments), []string{lateID})
 }
 
+// searchIndexChangesBySnapshotDefinition is the catch-up read as first
+// written: every change of the workspace from the since snapshot's xmin up,
+// kept when the since snapshot does not see it and the target snapshot does.
+const searchIndexChangesBySnapshotDefinition = `
+SELECT c.entity_type, c.entity_id::text, c.change_xid::text
+FROM search_index_change c
+WHERE c.workspace_id = $1
+  AND c.change_xid >= pg_snapshot_xmin(($2::text)::pg_snapshot)
+  AND c.change_xid < pg_snapshot_xmax(($3::text)::pg_snapshot)
+  AND NOT pg_visible_in_snapshot(c.change_xid, ($2::text)::pg_snapshot)
+  AND pg_visible_in_snapshot(c.change_xid, ($3::text)::pg_snapshot)
+  AND (c.change_xid, c.entity_type, c.entity_id) > (($4::text)::xid8, $5::text, $6::uuid)
+ORDER BY c.change_xid, c.entity_type, c.entity_id
+LIMIT $7`
+
+// ListSearchIndexChanges reads the since snapshot's xmax onward and its
+// in-progress xids separately. Between real snapshots taken around open
+// writers, it must return the same pages, row for row, as the plain
+// definition, including pages that cross from one part into the other.
+func TestSearchIndexChangesMatchSnapshotDefinition(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	ctx := context.Background()
+	wsID := searchIndexWorkspace(t, "SIQ")
+	issue := dbfx.Issue(t, "Snapshot definition issue", testutil.Cols{"workspace_id": wsID})
+	snapshot := func() string {
+		var s string
+		if err := testPool.QueryRow(ctx, `SELECT pg_current_snapshot()::text`).Scan(&s); err != nil {
+			t.Fatalf("snapshot: %v", err)
+		}
+		return s
+	}
+	// openWriter starts a transaction that writes n comments and stays open.
+	openWriter := func(n int) (pgx.Tx, string, []string) {
+		tx, err := testPool.Begin(ctx)
+		if err != nil {
+			t.Fatalf("begin writer: %v", err)
+		}
+		t.Cleanup(func() { tx.Rollback(context.Background()) })
+		var ids []string
+		for i := 0; i < n; i++ {
+			var id string
+			if err := tx.QueryRow(ctx, `
+				INSERT INTO comment (issue_id, workspace_id, author_type, author_id, content, type)
+				VALUES ($1, $2, 'member', $3, 'open writer comment', 'comment') RETURNING id
+			`, issue, wsID, testUserID).Scan(&id); err != nil {
+				t.Fatalf("insert open comment: %v", err)
+			}
+			t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM comment WHERE id = $1`, id) })
+			ids = append(ids, id)
+		}
+		var xid string
+		if err := tx.QueryRow(ctx, `SELECT pg_current_xact_id()::text`).Scan(&xid); err != nil {
+			t.Fatalf("writer xid: %v", err)
+		}
+		return tx, xid, ids
+	}
+
+	snaps := []string{snapshot()}
+	a, aXid, aComments := openWriter(2)
+	dbfx.Comment(t, issue, "committed 1", testutil.Cols{"workspace_id": wsID})
+	dbfx.Exec(t, `UPDATE issue SET title = 'Snapshot definition issue renamed' WHERE id = $1`, issue)
+	snaps = append(snaps, snapshot()) // a in progress
+	b, _, _ := openWriter(3)
+	dbfx.Comment(t, issue, "committed 2", testutil.Cols{"workspace_id": wsID})
+	snaps = append(snaps, snapshot()) // a and b in progress
+	if err := a.Commit(ctx); err != nil {
+		t.Fatalf("commit a: %v", err)
+	}
+	dbfx.Comment(t, issue, "committed 3", testutil.Cols{"workspace_id": wsID})
+	snaps = append(snaps, snapshot()) // b in progress
+	if err := b.Commit(ctx); err != nil {
+		t.Fatalf("commit b: %v", err)
+	}
+	dbfx.Comment(t, issue, "committed 4", testutil.Cols{"workspace_id": wsID})
+	snaps = append(snaps, snapshot())
+	if !strings.Contains(","+strings.SplitN(snaps[1], ":", 3)[2]+",", ","+aXid+",") {
+		t.Fatalf("snapshot %s does not list writer %s as in progress", snaps[1], aXid)
+	}
+
+	q := db.New(testPool)
+	pages := func(since, target string, limit int32, fromDefinition bool) []string {
+		var out []string
+		after := []string{"0", "", "00000000-0000-0000-0000-000000000000"}
+		for n := 0; ; n++ {
+			if n > 50 {
+				t.Fatal("paging did not terminate")
+			}
+			var page []string
+			if fromDefinition {
+				rows, err := testPool.Query(ctx, searchIndexChangesBySnapshotDefinition, wsID, since, target, after[0], after[1], after[2], limit)
+				if err != nil {
+					t.Fatalf("definition query: %v", err)
+				}
+				for rows.Next() {
+					var typ, id, xid string
+					if err := rows.Scan(&typ, &id, &xid); err != nil {
+						t.Fatalf("scan definition row: %v", err)
+					}
+					page = append(page, xid+"/"+typ+"/"+id)
+				}
+				if err := rows.Err(); err != nil {
+					t.Fatalf("definition rows: %v", err)
+				}
+			} else {
+				afterID, _ := parseUUIDStrict(after[2])
+				rows, err := q.ListSearchIndexChanges(ctx, db.ListSearchIndexChangesParams{
+					WorkspaceID: parseUUID(wsID), SinceSnapshot: since, TargetSnapshot: target,
+					AfterXid: after[0], AfterType: after[1], AfterID: afterID, PageLimit: limit,
+				})
+				if err != nil {
+					t.Fatalf("ListSearchIndexChanges: %v", err)
+				}
+				for _, r := range rows {
+					page = append(page, r.ChangeXid+"/"+r.EntityType+"/"+uuidToString(r.EntityID))
+				}
+			}
+			out = append(out, strings.Join(page, " "))
+			if len(page) < int(limit) {
+				return out
+			}
+			after = strings.SplitN(page[len(page)-1], "/", 3)
+		}
+	}
+
+	for i := range snaps {
+		for j := i; j < len(snaps); j++ {
+			for _, limit := range []int32{1, 2, 3, 100} {
+				want := pages(snaps[i], snaps[j], limit, true)
+				got := pages(snaps[i], snaps[j], limit, false)
+				if fmt.Sprint(got) != fmt.Sprint(want) {
+					t.Fatalf("since %d, target %d, limit %d:\n got  %q\n want %q", i, j, limit, got, want)
+				}
+			}
+		}
+	}
+	// The writer that was open at snapshot 1 is delivered from its
+	// in-progress xid once it has committed.
+	delivered := strings.Join(pages(snaps[1], snaps[3], 100, false), " ")
+	for _, id := range aComments {
+		if !strings.Contains(delivered, aXid+"/comment/"+id) {
+			t.Fatalf("comment %s of writer %s missing from %q", id, aXid, delivered)
+		}
+	}
+}
+
+// A catch-up seeks straight to what it returns: it neither walks the
+// workspace's consumed history nor rereads the changes before the keyset
+// when a page ends inside one xid's changes (a project-wide touch writes
+// thousands under one xid).
+func TestSearchIndexChangesSeekInsteadOfRescanning(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	ctx := context.Background()
+	wsID := searchIndexWorkspace(t, "SIH")
+	// Made-up xids, read through made-up snapshots below, so the counts do
+	// not depend on the database's own xids or on other tests' writers:
+	// 50,000 consumed changes, then 5,000 under xid 55000 and 5,000 under
+	// xid 70000.
+	dbfx.Exec(t, `
+		INSERT INTO search_index_change (entity_type, entity_id, workspace_id, change_xid)
+		SELECT 'comment', gen_random_uuid(), $1::uuid, (1000 + g)::text::xid8 FROM generate_series(1, 50000) g
+		UNION ALL
+		SELECT 'comment', gen_random_uuid(), $1::uuid, x::text::xid8 FROM generate_series(1, 5000), (VALUES (55000), (70000)) v(x)
+	`, wsID)
+	dbfx.Exec(t, `ANALYZE search_index_change`)
+
+	tx, err := testPool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	defer tx.Rollback(ctx)
+	for _, stmt := range []string{"SET LOCAL enable_seqscan = off", "SET LOCAL enable_bitmapscan = off"} {
+		if _, err := tx.Exec(ctx, stmt); err != nil {
+			t.Fatalf("%s: %v", stmt, err)
+		}
+	}
+	// Every page this backend has read of the table and its indexes.
+	blocks := func() int64 {
+		var n int64
+		if err := tx.QueryRow(ctx, `
+			SELECT sum(pg_stat_get_xact_blocks_fetched(oid))::bigint FROM pg_class
+			WHERE oid = 'search_index_change'::regclass
+			   OR oid IN (SELECT indexrelid FROM pg_index WHERE indrelid = 'search_index_change'::regclass)
+		`).Scan(&n); err != nil {
+			t.Fatalf("blocks fetched: %v", err)
+		}
+		return n
+	}
+	// keysetAt returns the keyset of the 4,900th change under xid.
+	keysetAt := func(xid string) db.ListSearchIndexChangesParams {
+		var typ, id string
+		if err := tx.QueryRow(ctx, `
+			SELECT entity_type, entity_id::text FROM search_index_change
+			WHERE workspace_id = $1 AND change_xid = $2::xid8
+			ORDER BY entity_type, entity_id OFFSET 4899 LIMIT 1
+		`, wsID, xid).Scan(&typ, &id); err != nil {
+			t.Fatalf("keyset under %s: %v", xid, err)
+		}
+		return db.ListSearchIndexChangesParams{AfterXid: xid, AfterType: typ, AfterID: parseUUID(id)}
+	}
+	for _, tc := range []struct {
+		name          string
+		since, target string
+		after         db.ListSearchIndexChangesParams
+		wantXid       string
+	}{
+		{"nothing new after a long history", "52000:52000:", "52000:52000:",
+			db.ListSearchIndexChangesParams{AfterXid: "0", AfterID: pgtype.UUID{Valid: true}}, ""},
+		{"page ends inside an xid past xmax", "60000:60000:", "80000:80000:", keysetAt("70000"), "70000"},
+		{"page ends inside an in-progress xid", "55000:60000:55000", "80000:80000:", keysetAt("55000"), "55000"},
+	} {
+		params := tc.after
+		params.WorkspaceID = parseUUID(wsID)
+		params.SinceSnapshot = tc.since
+		params.TargetSnapshot = tc.target
+		params.PageLimit = 1
+		before := blocks()
+		rows, err := db.New(tx).ListSearchIndexChanges(ctx, params)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		read := blocks() - before
+		if tc.wantXid == "" && len(rows) != 0 || tc.wantXid != "" && (len(rows) != 1 || rows[0].ChangeXid != tc.wantXid) {
+			t.Fatalf("%s: got %+v, want one change under %q", tc.name, rows, tc.wantXid)
+		}
+		// Rescanning thousands of index entries reads hundreds of blocks.
+		if read > 30 {
+			t.Fatalf("%s: read %d blocks, want a seek", tc.name, read)
+		}
+	}
+}
+
 func TestSearchIndexChangesExpireAfterPruning(t *testing.T) {
 	if testHandler == nil {
 		t.Skip("database not available")
@@ -279,6 +571,107 @@ func TestSearchIndexChangesExpireAfterPruning(t *testing.T) {
 	testutil.Call(t, testHandler.ListSearchIndexChanges,
 		searchIndexRequest(http.MethodPost, "/api/search-index/changes", wsID, map[string]any{"cursor": cursor})).
 		Want(http.StatusGone)
+}
+
+// xidAheadOfDatabase returns an xid far above any this database has assigned,
+// like one a logical dump carries over from a database further along.
+func xidAheadOfDatabase(t *testing.T) uint64 {
+	t.Helper()
+	var xmax string
+	if err := testPool.QueryRow(context.Background(), `SELECT pg_snapshot_xmax(pg_current_snapshot())::text`).Scan(&xmax); err != nil {
+		t.Fatalf("read xmax: %v", err)
+	}
+	n, err := strconv.ParseUint(xmax, 10, 64)
+	if err != nil {
+		t.Fatalf("parse xmax %q: %v", xmax, err)
+	}
+	return n + 1_000_000_000
+}
+
+// A logical dump restored into a database with fewer xids used carries a
+// prune mark above every snapshot the new database issues. It must not expire
+// the cursor a fresh manifest hands out, or every client rebuilds forever.
+func TestSearchIndexChangesIgnorePruneMarkAheadOfDatabase(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	ctx := context.Background()
+	wsID := searchIndexWorkspace(t, "SIM")
+
+	// The mark is one row shared by every package's tests, and the prune job
+	// resets a mark like this one. Shadow it on a connection of this test's
+	// own instead: a temporary table comes first on the search path.
+	conn, err := pgx.ConnectConfig(ctx, testPool.Config().ConnConfig.Copy())
+	if err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	t.Cleanup(func() { conn.Close(context.Background()) })
+	if _, err := conn.Exec(ctx, `CREATE TEMP TABLE search_index_prune_mark (LIKE public.search_index_prune_mark)`); err != nil {
+		t.Fatalf("shadow prune mark: %v", err)
+	}
+	if _, err := conn.Exec(ctx, `INSERT INTO search_index_prune_mark (singleton, pruned_through_xid) VALUES (TRUE, $1::text::xid8)`,
+		strconv.FormatUint(xidAheadOfDatabase(t), 10)); err != nil {
+		t.Fatalf("set mark ahead: %v", err)
+	}
+	h := *testHandler
+	h.TxStarter = conn
+
+	cursor := searchIndexManifest(t, wsID).Cursor
+	testutil.Call(t, h.ListSearchIndexChanges,
+		searchIndexRequest(http.MethodPost, "/api/search-index/changes", wsID, map[string]any{"cursor": cursor})).
+		Want(http.StatusOK)
+}
+
+// The same restore carries member_search_access markers above every snapshot
+// the new database issues; they must not expire a fresh cursor either.
+func TestSearchIndexChangesIgnoreAccessMarkerAheadOfDatabase(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	wsID := searchIndexWorkspace(t, "SIA")
+	t.Cleanup(func() {
+		testPool.Exec(context.Background(), `DELETE FROM member_search_access WHERE workspace_id = $1`, wsID)
+	})
+	dbfx.Exec(t, `
+		INSERT INTO member_search_access (workspace_id, user_id, changed_xid)
+		VALUES ($1, $2, $3::text::xid8)
+	`, wsID, testUserID, strconv.FormatUint(xidAheadOfDatabase(t), 10))
+
+	cursor := searchIndexManifest(t, wsID).Cursor
+	searchIndexChanges(t, wsID, cursor, 0)
+}
+
+// A cursor ahead of the database was issued under xids it does not share
+// (before a logical restore, or on a timeline a recovery dropped). Catching up
+// from it would treat changes made since as already seen, so it is expired.
+func TestSearchIndexChangesExpireCursorAheadOfDatabase(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	wsID := searchIndexWorkspace(t, "SIC")
+	since := searchIndexManifest(t, wsID).Cursor
+	cur, err := decodeSearchIndexCursor(since)
+	if err != nil {
+		t.Fatalf("decode manifest cursor: %v", err)
+	}
+	ahead := strconv.FormatUint(xidAheadOfDatabase(t), 10)
+	aheadSnapshot := ahead + ":" + ahead + ":"
+
+	for name, cursor := range map[string]searchIndexCursor{
+		"since ahead": {Since: aheadSnapshot},
+		"target ahead": {
+			Since: cur.Since, Target: aheadSnapshot,
+			AfterXid: "1", AfterType: "issue", AfterID: "00000000-0000-0000-0000-000000000000",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			testutil.Call(t, testHandler.ListSearchIndexChanges,
+				searchIndexRequest(http.MethodPost, "/api/search-index/changes", wsID,
+					map[string]any{"cursor": encodeSearchIndexCursor(cursor)})).
+				Want(http.StatusGone)
+		})
+	}
+	searchIndexChanges(t, wsID, since, 0)
 }
 
 func TestSearchIndexChangesRejectInvalidCursors(t *testing.T) {
@@ -331,7 +724,7 @@ func TestDeleteWorkspace_ClearsSearchIndexChanges(t *testing.T) {
 	}
 	ctx := context.Background()
 	const slug = "handler-tests-delete-search-index"
-	_, _ = testPool.Exec(ctx, `DELETE FROM workspace WHERE slug = $1`, slug)
+	_, _ = testPool.Exec(ctx, testutil.DeleteWorkspaceBySlug, slug)
 	var wsID string
 	if err := testPool.QueryRow(ctx, `
 		INSERT INTO workspace (name, slug, description) VALUES ('Search Index Teardown', $1, '') RETURNING id
@@ -340,7 +733,7 @@ func TestDeleteWorkspace_ClearsSearchIndexChanges(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		testPool.Exec(context.Background(), `DELETE FROM search_index_change WHERE workspace_id = $1`, wsID)
-		testPool.Exec(context.Background(), `DELETE FROM workspace WHERE id = $1`, wsID)
+		testPool.Exec(context.Background(), testutil.DeleteWorkspaceByID, wsID)
 	})
 	if _, err := testPool.Exec(ctx, `INSERT INTO member (workspace_id, user_id, role) VALUES ($1, $2, 'owner')`, wsID, testUserID); err != nil {
 		t.Fatalf("create owner member: %v", err)
@@ -381,11 +774,21 @@ func TestRequireLocalSearchIndexHonorsKillSwitch(t *testing.T) {
 	testutil.Call(t, guarded.ServeHTTP, newRequest(http.MethodGet, "/api/search-index/manifest", nil)).Want(http.StatusNotFound)
 }
 
+// withSearchIndexSlotWait shortens how long a request waits for a slot, for a
+// test that holds every slot and expects the request to be shed.
+func withSearchIndexSlotWait(t *testing.T, wait time.Duration) {
+	t.Helper()
+	previous := searchIndexSlotWait
+	searchIndexSlotWait = wait
+	t.Cleanup(func() { searchIndexSlotWait = previous })
+}
+
 func TestSearchIndexBootstrapReadsShedLoadWhenSaturated(t *testing.T) {
 	if testHandler == nil {
 		t.Skip("database not available")
 	}
 	wsID := searchIndexWorkspace(t, "SIS")
+	withSearchIndexSlotWait(t, 100*time.Millisecond)
 	// Occupy every slot, as a fleet of clients bootstrapping at once would.
 	for i := 0; i < cap(searchIndexBootstrapSlots); i++ {
 		searchIndexBootstrapSlots <- struct{}{}
@@ -508,6 +911,7 @@ func TestSearchIndexChangesShedLoadWhenSaturated(t *testing.T) {
 	}
 	wsID := searchIndexWorkspace(t, "SIQ")
 	cursor := searchIndexManifest(t, wsID).Cursor
+	withSearchIndexSlotWait(t, 100*time.Millisecond)
 	for i := 0; i < cap(searchIndexChangesSlots); i++ {
 		searchIndexChangesSlots <- struct{}{}
 	}
@@ -640,25 +1044,57 @@ func TestSearchIndexSnapshotServesLargeUnitAlone(t *testing.T) {
 	}
 }
 
-// A workspace holding a unit larger than any page may carry gets no local
-// copy: the manifest and the snapshot both answer 404, as for a disabled index.
-func TestSearchIndexDeclinesOversizedUnit(t *testing.T) {
+// An issue whose comments carry it past the unit bound is sent without them,
+// and one too large on its own is not sent; the rest of the workspace still
+// gets a local copy, and the manifest counts only what the snapshot sends.
+func TestSearchIndexSendsOversizedUnitWithoutComments(t *testing.T) {
 	if testHandler == nil {
 		t.Skip("database not available")
 	}
 	wsID := searchIndexWorkspace(t, "SND")
 	withSearchIndexSnapshotBounds(t, 4<<20, 64<<10)
-	issue := dbfx.Issue(t, "Growing thread", testutil.Cols{"workspace_id": wsID})
-	dbfx.Comment(t, issue, strings.Repeat("z", 40<<10), testutil.Cols{"workspace_id": wsID})
-	searchIndexManifest(t, wsID)
-	searchIndexSnapshot(t, wsID, 0, 200)
+	thread := dbfx.Issue(t, "Growing thread", testutil.Cols{"workspace_id": wsID})
+	dbfx.Comment(t, thread, strings.Repeat("z", 40<<10), testutil.Cols{"workspace_id": wsID})
+	small := dbfx.Issue(t, "Small issue", testutil.Cols{"workspace_id": wsID})
+	kept := dbfx.Comment(t, small, "short comment", testutil.Cols{"workspace_id": wsID})
+	page := searchIndexSnapshot(t, wsID, 0, 200)
+	if len(page.Comments) != 2 {
+		t.Fatalf("got %d comments, want both while the thread fits", len(page.Comments))
+	}
 
 	// Two comments that each fit can still add up past the bound.
-	dbfx.Comment(t, issue, strings.Repeat("z", 40<<10), testutil.Cols{"workspace_id": wsID})
-	testutil.Call(t, testHandler.GetSearchIndexManifest,
-		searchIndexRequest(http.MethodGet, "/api/search-index/manifest", wsID, nil)).Want(http.StatusNotFound)
-	testutil.Call(t, testHandler.GetSearchIndexSnapshot,
-		searchIndexRequest(http.MethodGet, "/api/search-index/snapshot", wsID, nil)).Want(http.StatusNotFound)
+	dbfx.Comment(t, thread, strings.Repeat("z", 40<<10), testutil.Cols{"workspace_id": wsID})
+	dbfx.Issue(t, "Huge description", testutil.Cols{"workspace_id": wsID, "description": strings.Repeat("d", 80<<10)})
+
+	manifest := searchIndexManifest(t, wsID)
+	if manifest.IssueCount != 2 || manifest.CommentCount != 1 {
+		t.Fatalf("manifest counts %d issues and %d comments, want 2 and 1", manifest.IssueCount, manifest.CommentCount)
+	}
+	if want := int64(len("Growing thread") + len("Small issue") + len("short comment")); manifest.TextBytes != want {
+		t.Fatalf("manifest text_bytes = %d, want %d", manifest.TextBytes, want)
+	}
+	page = searchIndexSnapshot(t, wsID, 0, 200)
+	if !page.Done {
+		t.Fatal("snapshot did not finish in one page")
+	}
+	assertIDs(t, "issues", issueIDs(page.Issues), sortedIDs(thread, small))
+	assertIDs(t, "comments", commentIDs(page.Comments), []string{kept})
+}
+
+// Declining 404s carry a code, so clients can tell them from a disabled index.
+func TestSearchIndexDeclineCodes(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	wsID := searchIndexWorkspace(t, "SNC")
+	withSearchIndexSnapshotBounds(t, 4<<20, 1<<10)
+	dbfx.Project(t, "Long project", testutil.Cols{"workspace_id": wsID, "description": strings.Repeat("p", 2<<10)})
+	for _, call := range []http.HandlerFunc{testHandler.GetSearchIndexManifest, testHandler.GetSearchIndexSnapshot} {
+		rec := testutil.Call(t, call, searchIndexRequest(http.MethodGet, "/api/search-index/manifest", wsID, nil)).Want(http.StatusNotFound)
+		if got := decodeErrorCode(t, rec.ResponseRecorder); got != searchIndexTooLargeCode {
+			t.Fatalf("code = %q, want %q", got, searchIndexTooLargeCode)
+		}
+	}
 }
 
 // The flag is evaluated per user, so a percent rollout turns the index on for
@@ -719,6 +1155,28 @@ func TestFitSearchIndexSnapshotPage(t *testing.T) {
 	}
 }
 
+func TestSearchIndexUnitPlan(t *testing.T) {
+	withSearchIndexSnapshotBounds(t, 4<<20, 64<<10)
+	fits := db.ListSearchIndexIssueSizesRow{TextBytes: 1 << 10, CommentBytes: 8 << 10, CommentCount: 2}
+	if part, size := searchIndexUnitPlan(fits); part != searchIndexSendAll || size != searchIndexUnitBytes(fits) {
+		t.Fatalf("got part %d size %d, want the whole unit", part, size)
+	}
+	longThread := db.ListSearchIndexIssueSizesRow{TextBytes: 1 << 10, CommentBytes: 80 << 10, CommentCount: 2}
+	issueOnly := db.ListSearchIndexIssueSizesRow{TextBytes: 1 << 10}
+	if part, size := searchIndexUnitPlan(longThread); part != searchIndexSendIssueOnly || size != searchIndexUnitBytes(issueOnly) {
+		t.Fatalf("got part %d size %d, want the issue without its comments", part, size)
+	}
+	hugeIssue := db.ListSearchIndexIssueSizesRow{TextBytes: 80 << 10, CommentBytes: 10, CommentCount: 1}
+	if part, size := searchIndexUnitPlan(hugeIssue); part != searchIndexSendNothing || size != 0 {
+		t.Fatalf("got part %d size %d, want nothing sent", part, size)
+	}
+	// A skipped unit costs a page nothing, so the next one still fits beside it.
+	kept, _, cut := fitSearchIndexSnapshotPage([]db.ListSearchIndexIssueSizesRow{fits, hugeIssue, fits}, projectaccess.Hidden{}, 0, 2*searchIndexUnitBytes(fits))
+	if len(kept) != 3 || cut {
+		t.Fatalf("got %d kept, cut=%v; want all three", len(kept), cut)
+	}
+}
+
 func TestSizeSearchIndexSnapshotUnits(t *testing.T) {
 	withSearchIndexSnapshotBounds(t, 1<<20, 16<<20)
 	// A workspace of 1000 issues, each unit estimating at size(text).
@@ -776,12 +1234,18 @@ func TestSearchIndexManifestDeclinesAfterTimeout(t *testing.T) {
 		query: "ListSearchIndexWorkspaceIssueSizes",
 		err:   &pgconn.PgError{Code: "57014"},
 	}}
-	testutil.Call(t, h.GetSearchIndexManifest,
+	rec := testutil.Call(t, h.GetSearchIndexManifest,
 		searchIndexRequest(http.MethodGet, "/api/search-index/manifest", slow, nil)).Want(http.StatusNotFound)
+	if got := decodeErrorCode(t, rec.ResponseRecorder); got != searchIndexTimedOutCode {
+		t.Fatalf("code = %q, want %q", got, searchIndexTimedOutCode)
+	}
 
 	// The real database would answer now; the decline holds without reading it.
-	testutil.Call(t, testHandler.GetSearchIndexManifest,
+	rec = testutil.Call(t, testHandler.GetSearchIndexManifest,
 		searchIndexRequest(http.MethodGet, "/api/search-index/manifest", slow, nil)).Want(http.StatusNotFound)
+	if got := decodeErrorCode(t, rec.ResponseRecorder); got != searchIndexTimedOutCode {
+		t.Fatalf("held decline code = %q, want %q", got, searchIndexTimedOutCode)
+	}
 	searchIndexManifest(t, other)
 
 	searchIndexTimedOut.Lock()

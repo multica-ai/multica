@@ -15,3 +15,8 @@ WHERE runtime_rate_limit.observed_at <= EXCLUDED.observed_at;
 SELECT runtime_id, workspace_id, snapshot, observed_at, updated_at
 FROM runtime_rate_limit
 WHERE runtime_id = $1;
+
+-- name: ListWorkspaceRuntimeRateLimits :many
+SELECT runtime_id, workspace_id, snapshot, observed_at, updated_at
+FROM runtime_rate_limit
+WHERE workspace_id = $1;

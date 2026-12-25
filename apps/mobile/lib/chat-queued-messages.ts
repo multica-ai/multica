@@ -2,6 +2,7 @@ import type {
   Attachment,
   ChatMessage,
   ChatPendingTask,
+  ChatQueuedTask,
 } from "@multica/core/types";
 import { hideQueuedChatMessages } from "@multica/core/chat/pending";
 
@@ -25,8 +26,10 @@ export interface QueuedChatMessage {
 export function queuedChatMessages(
   pending: ChatPendingTask | null | undefined,
   messages: ChatMessage[],
+  filterTask?: (task: ChatQueuedTask) => boolean,
 ): QueuedChatMessage[] {
-  const queued = pending?.queued_tasks ?? [];
+  const rawQueued = pending?.queued_tasks ?? [];
+  const queued = filterTask ? rawQueued.filter(filterTask) : rawQueued;
   if (queued.length === 0) return [];
   const shown = new Set(
     hideQueuedChatMessages(messages, pending ?? undefined).map((m) => m.id),

@@ -14,10 +14,8 @@
     "more": "More",
     "copy_link": "Copy link",
     "open_folder": "Open folder",
-    "new_workspace_doc": "New workspace doc",
-    "new_workspace_folder": "New workspace folder",
-    "new_private_doc": "New personal doc",
-    "new_private_folder": "New personal folder"
+    "open_in_new_tab": "Open in new tab",
+    "open_in_new_window": "Open in new window"
   },
   "errors": {
     "move": "Couldn't move item",
@@ -62,8 +60,7 @@
     "section_workspace": "Workspace",
     "section_private": "Only me",
     "private_empty": "Private docs only you can see",
-    "new_workspace_doc": "New workspace doc",
-    "new_private_doc": "New personal doc"
+    "new_in_section": "New in {{section}}"
   },
   "editor": {
     "placeholder": "Write, or type / for commands...",
@@ -73,6 +70,7 @@
     "save_failed": "Not saved · Retry",
     "retry": "Retry",
     "conflict": "Updated by {{name}}. Your draft is kept. Reload to continue.",
+    "solo_long": "Live co-editing is off for docs over {{max}} characters. You can still edit and save.",
     "too_long": "Docs can be up to {{max}} characters; this one has {{actual}}. Changes aren't saved until you shorten it.",
     "too_long_uncounted": "Docs can be up to {{max}} characters. Changes aren't saved until you shorten this one.",
     "reload": "Reload latest",
@@ -89,11 +87,12 @@
     "current": "Current",
     "restore": "Restore this version",
     "loading": "Loading...",
-    "from_discussion": "From comment: {{quote}}"
+    "from_discussion": "From comment: {{quote}}",
+    "from_doc_discussion": "From doc comment"
   },
   "not_found": {
     "title": "Doc not found",
-    "description": "It may have been deleted."
+    "description": "It may have been deleted, or you may not have access to it."
   },
   "edited": "Edited {{time}}",
   "view_history": "View history",
@@ -109,6 +108,9 @@
     "quote_changed": "Text changed",
     "reply_placeholder": "Reply, or @ someone...",
     "new_placeholder": "Add a comment, or @ someone...",
+    "doc_placeholder": "Comment on this doc, or @ someone...",
+    "clear_quote": "Remove quote",
+    "doc_comment_label": "Document comment",
     "submit": "Comment",
     "reply": "Reply",
     "cancel": "Cancel",
@@ -118,12 +120,13 @@
     "resolved_by": "Resolved by {{name}}",
     "replies_one": "{{count}} reply",
     "replies_other": "{{count}} replies",
-    "empty_open": "No open comments. Select text and choose Comment to start one.",
+    "empty_open": "No open comments yet. Comment on this doc below, or select text in the doc to comment on a passage.",
     "empty_resolved": "No resolved comments.",
     "errors": {
       "save": "Could not post the comment",
       "delete": "Could not delete the comment",
-      "resolve": "Could not update the comment"
+      "resolve": "Could not update the comment",
+      "quote_limit": "Select up to {{count}} characters at a time."
     },
     "run_waiting_retry": "Waiting to retry"
   },
@@ -151,7 +154,7 @@
       },
       "agents": {
         "title": "@ an agent to keep writing",
-        "description": "Comment on a passage and @ an agent. It replies in the discussion and can edit the doc."
+        "description": "Comment on the doc or a passage and @ an agent. It replies in the discussion and can edit the doc."
       },
       "history": {
         "title": "Every change can be restored",

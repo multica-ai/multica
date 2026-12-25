@@ -46,7 +46,9 @@ export function useDocCommentHighlights(
 ) {
   const rangesRef = useRef(new Map<string, Range>());
   const [missing, setMissing] = useState<ReadonlySet<string>>(new Set());
-  const threadsKey = threads.map((t) => `${t.id}:${t.quote}`).join("\n");
+  // Include prefix/suffix so moving a draft selection between two identical
+  // occurrences (e.g. "Apple" in paragraph 1 → paragraph 2) repaints at once.
+  const threadsKey = threads.map((t) => `${t.id}\0${t.quote}\0${t.prefix}\0${t.suffix}`).join("\n");
   const threadsRef = useRef(threads);
   threadsRef.current = threads;
 

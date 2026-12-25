@@ -1,0 +1,32 @@
+{
+  "version": "1.0.101",
+  "min_version": "1.0.46",
+  "repo": "larksuite/cli",
+  "npmmirror_base": "https://registry.npmmirror.com/-/binary/lark-cli",
+  "artifacts": {
+    "darwin/amd64": {
+      "archive": "lark-cli-1.0.101-darwin-amd64.tar.gz",
+      "sha256": "c87827a0fc615465d40a891b21cc1699da882bd567691b1a757fe2cbb4865c2b"
+    },
+    "darwin/arm64": {
+      "archive": "lark-cli-1.0.101-darwin-arm64.tar.gz",
+      "sha256": "c59d07d9de7e3179c29129c2d5334abc6820b2ae656d99f60b0a653c835e58d8"
+    },
+    "linux/amd64": {
+      "archive": "lark-cli-1.0.101-linux-amd64.tar.gz",
+      "sha256": "39bdfb5e290bd81061117b66d994f2cdf160a23139ee7bb2e01301c4e3253334"
+    },
+    "linux/arm64": {
+      "archive": "lark-cli-1.0.101-linux-arm64.tar.gz",
+      "sha256": "0d464632c2ab595c454de36f42f0d85d7e2f26dbc5254cd863effaabc0fcba8a"
+    },
+    "windows/amd64": {
+      "archive": "lark-cli-1.0.101-windows-amd64.zip",
+      "sha256": "3263e8368bd24c8ec523cd4757b23cff0c8c78de11d9b77cf7eb41c7d22bffde"
+    },
+    "windows/arm64": {
+      "archive": "lark-cli-1.0.101-windows-arm64.zip",
+      "sha256": "bb8528320d4af5ff1b284ca20f82a7e4c077f99646d0c20f1335fc4e6bdef888"
+    }
+  }
+}

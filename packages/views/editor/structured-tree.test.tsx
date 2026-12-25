@@ -69,6 +69,11 @@ describe("StructuredTree", () => {
     expect(screen.getByText("plain_key")).toHaveClass("hljs-attr");
   });
 
+  it("shows a bigint as a number, digit for digit", () => {
+    renderWithI18n(<StructuredTree value={{ id: 1234567890123456789n }} />);
+    expect(screen.getByText("1234567890123456789")).toHaveClass("hljs-number");
+  });
+
   it("renders a bare value", () => {
     renderWithI18n(<StructuredTree value="just text" />);
     expect(screen.getByText('"just text"')).toHaveClass("hljs-string");

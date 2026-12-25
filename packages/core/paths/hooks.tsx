@@ -61,6 +61,17 @@ export function useCurrentWorkspace(): Workspace | null {
 }
 
 /**
+ * Evaluates a workspace-scoped release/dogfood flag returned by the server on
+ * the active workspace record (`Workspace.feature_flags`). Fails closed to
+ * `defaultValue` while loading, for guests, or against older servers.
+ */
+export function useWorkspaceFeatureEnabled(key: string, defaultValue = false): boolean {
+  const workspace = useCurrentWorkspace();
+  const value = workspace?.feature_flags?.[key];
+  return typeof value === "boolean" ? value : defaultValue;
+}
+
+/**
  * Path builder bound to the current workspace. Throws if called outside a
  * workspace route — for cross-workspace links use paths.workspace(slug) directly.
  */

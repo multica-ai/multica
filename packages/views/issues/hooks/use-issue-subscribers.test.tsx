@@ -44,7 +44,6 @@ vi.mock("@multica/core/realtime", () => ({
   useWSEvent: (event: string, handler: (payload: unknown) => void) => {
     wsHandlers.set(event, handler);
   },
-  useWSReconnect: () => undefined,
 }));
 
 import { useIssueSubscribers } from "./use-issue-subscribers";

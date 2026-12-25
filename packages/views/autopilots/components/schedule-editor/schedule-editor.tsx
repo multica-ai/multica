@@ -32,6 +32,7 @@ import {
 import { TimeInput } from "@multica/ui/components/ui/time-input";
 import { cronPreviewOptions } from "@multica/core/autopilots/queries";
 import { ApiError } from "@multica/core/api";
+import { isImeComposing } from "@multica/core/utils";
 import { timezoneOptions } from "../../../common/timezone-select";
 import { useDebouncedValue } from "../../../common/use-debounced-value";
 import { SegmentedToggle } from "../../../common/segmented-toggle";
@@ -690,7 +691,7 @@ export function ScheduleEditor({
           result of the fields above, not more fields alongside them. The cron
           line inside it doubles as the advanced editing entry — clicking it
           swaps the text for an input, and the form dims while raw mode holds. */}
-      <div className="rounded-md bg-muted/40 p-2.5 text-caption text-muted-foreground">
+      <div className="rounded-md bg-muted/40 p-3 text-caption text-muted-foreground">
         <div className="space-y-2">
           {/* The plain-language sentence leads: it is the line a person reads,
               so it takes the panel's entry and the foreground color, and the
@@ -738,6 +739,7 @@ export function ScheduleEditor({
                   if (!stillAdvanced) setCronEditing(false);
                 }}
                 onKeyDown={(e) => {
+                  if (isImeComposing(e)) return;
                   if (e.key === "Enter" && cronDraft !== null) {
                     e.preventDefault();
                     // Applying can end advanced-only mode, which would collapse the
@@ -819,7 +821,7 @@ export function ScheduleEditor({
         <div
           aria-busy={previewShowsList ? previewIsPending : undefined}
           className={cn(
-            "mt-2.5 min-h-14 border-t border-border/60 pt-2.5 transition-opacity",
+            "mt-3 min-h-14 border-t border-border/60 pt-3 transition-opacity",
             previewShowsList && previewIsPending && "opacity-50",
           )}
         >

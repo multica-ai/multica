@@ -1,3 +1,4 @@
+import { inboxItemTarget } from "@multica/core/inbox/group";
 import { inboxRowKey } from "@multica/core/inbox/open-row";
 import { issueRouteRef, type IssueRouteRef, type WorkspacePaths } from "@multica/core/paths";
 import type { InboxItem } from "@multica/core/types";
@@ -50,11 +51,45 @@ export function getInboxDisplayTitle(item: InboxItem): string {
   }
 
   if (isQuickCreateOutcome(item.type)) {
-    const prompt = singleLine(details.original_prompt);
+    // The whole prompt can run to a thousand characters; a title
+    // (tab name, delete dialog, kept-row toast) only needs enough to tell
+    // which request it was. CSS truncation alone did not cover those surfaces.
+    const prompt = truncateTitle(singleLine(details.original_prompt));
     if (prompt) return prompt;
   }
 
   return currentTitle(item);
+}
+
+/** Longest quick-create prompt shown as a notification title. */
+export const QUICK_CREATE_TITLE_MAX = 80;
+
+function truncateTitle(value: string): string {
+  const chars = Array.from(value);
+  if (chars.length <= QUICK_CREATE_TITLE_MAX) return value;
+  return `${chars.slice(0, QUICK_CREATE_TITLE_MAX).join("").trimEnd()}…`;
+}
+
+/** The raw runtime error of a failed quick-create. */
+export function getQuickCreateFailureTechnicalDetail(item: InboxItem): string {
+  const details = item.details ?? {};
+  return (details.error || item.body || "").trim();
+}
+
+/** Longest failure reason shown inline instead of under "Technical details". */
+export const QUICK_CREATE_REASON_MAX = 160;
+
+/**
+ * The failure reason when it is one short line a person can read, such as
+ * "an active issue already exists: JKY-30". Multi-line or long output (stack
+ * traces) returns "" and stays folded under "Technical details", as does any
+ * error carrying a stderr tail: the daemon joins one onto a single line
+ * ("…; codex stderr: …"), so length alone does not catch it.
+ */
+export function getQuickCreateFailureReason(item: InboxItem): string {
+  const detail = getQuickCreateFailureTechnicalDetail(item);
+  if (!detail || /[\r\n]/.test(detail) || /\bstderr:/i.test(detail)) return "";
+  return Array.from(detail).length <= QUICK_CREATE_REASON_MAX ? detail : "";
 }
 
 /**
@@ -120,6 +155,13 @@ export function resolveDetailItem(
  */
 export function inboxIssueRef(item: Pick<InboxItem, "issue_identifier">, issueId: string): IssueRouteRef {
   return issueRouteRef({ id: issueId, identifier: item.issue_identifier });
+}
+
+/** A notification's issue on its own page, at the comment, run or app request it is about. */
+export function inboxItemIssueHref(p: Pick<WorkspacePaths, "issueDetail">, item: InboxItem, issueId: string): string {
+  const { commentId, appRequestId } = inboxItemTarget(item);
+  const hash = appRequestId ? `#app-request-${appRequestId}` : commentId ? `#comment-${commentId}` : "";
+  return `${p.issueDetail(inboxIssueRef(item, issueId))}${hash}`;
 }
 
 /**

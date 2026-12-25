@@ -954,6 +954,24 @@ describe("IssueSurface — filtered empty state", () => {
     expect(store.getState().relationFilters).toEqual(["subscribed"]);
   });
 
+  it("seeds Working with no hidden statuses on first open so running Done and Cancelled issues stay visible", async () => {
+    useActiveIssueViewStore.getState().setActive("ws-1:workspace", "working");
+    render(
+      <QueryClientProvider client={qc}>
+        <IssueSurface
+          scope={{ type: "workspace", actorKind: "all" }}
+          modes={["list"]}
+          renderHeader={() => null}
+          batchToolbar="never"
+        />
+      </QueryClientProvider>,
+    );
+
+    const store = getIssueSurfaceViewStore("view:working");
+    await waitFor(() => expect(store.getState().agentRunningFilter).toBe(true));
+    expect(store.getState().hiddenStatuses).toEqual([]);
+  });
+
   it("keeps Working to running agents: adding idle would list every issue", async () => {
     const store = getIssueSurfaceViewStore("view:working");
     useActiveIssueViewStore.getState().setActive("ws-1:workspace", "working");
@@ -1309,6 +1327,525 @@ describe("IssueSurface — date presets", () => {
       start: new Date(2026, 11, 2).toISOString(),
       end: new Date(2026, 11, 3).toISOString(),
     });
+    qc.clear();
+  });
+});
+
+describe("IssueSurface — expanding a collapsed list status group (MUL-11745)", () => {
+  beforeEach(() => {
+    mockWsId.current = "ws-1";
+    pruneIssueSurfaceViewStates([]);
+  });
+
+  afterEach(() => {
+    cleanup();
+    pruneIssueSurfaceViewStates([]);
+    vi.restoreAllMocks();
+  });
+
+  it("keeps ListView mounted with inline section loading instead of flashing the full-surface skeleton", async () => {
+    const todoIssue: Issue = { ...makeIssue("todo-1", "Active task", "p-collapse"), status: "todo" };
+    const doneIssue: Issue = { ...makeIssue("done-1", "Finished task", "p-collapse"), status: "done" };
+
+    let resolveDone!: (value: {
+      query_fingerprint: string;
+      group_key: string;
+      parent_id: null;
+      total: number;
+      rows: Array<{ issue: Issue; direct_child_count: number }>;
+      branch_total: number;
+      next_cursor: null;
+    }) => void;
+
+    setApiInstance({
+      listIssueStatuses: async () => ({ statuses: [], categories: [], total: 0 }),
+      listIssues: vi.fn(() => Promise.resolve({ issues: [], total: 0 })),
+      listIssueTableFacets: vi.fn(async () => ({
+        query_fingerprint: "fp-collapse",
+        total: 2,
+        facets: [
+          {
+            kind: "status",
+            values: [
+              { key: "todo", count: 1 },
+              { key: "done", count: 1 },
+            ],
+          },
+        ],
+      })),
+      listIssueTableRows: vi.fn((request: IssueTableRowsRequest) => {
+        if (request.group_key === "status:done") {
+          return new Promise<Awaited<ReturnType<ApiClient["listIssueTableRows"]>>>((resolve) => {
+            resolveDone = resolve;
+          });
+        }
+        const rows =
+          request.group_key === "status:todo"
+            ? [{ issue: todoIssue, direct_child_count: 0 }]
+            : [];
+        return Promise.resolve({
+          query_fingerprint: "fp-collapse",
+          group_key: request.group_key ?? null,
+          parent_id: null,
+          total: rows.length,
+          rows,
+          branch_total: rows.length,
+          next_cursor: null,
+        });
+      }),
+      listProjects: vi.fn(() => never()),
+      getAgentTaskSnapshot: vi.fn(() => never<AgentTask[]>()),
+      getWorkspaceWorkingAgents: vi.fn(() => Promise.resolve([])),
+      getChildIssueProgress: vi.fn(() => never()),
+      listIssueUnread: vi.fn(() => Promise.resolve([])),
+      listSubscribedIssueIds: vi.fn(() => Promise.resolve([])),
+      listIssueViews: vi.fn(() => Promise.resolve([])),
+    } as unknown as ApiClient);
+
+    const store = getIssueSurfaceViewStore("project:p-collapse");
+    act(() => {
+      store.setState({ viewMode: "list", listCollapsedStatuses: ["done"] });
+    });
+
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+    });
+    const { container } = render(
+      <QueryClientProvider client={qc}>
+        <IssueSurface
+          scope={{ type: "project", projectId: "p-collapse" }}
+          modes={["list"]}
+          compact
+          renderHeader={() => null}
+          renderLoading={() => <div data-testid="surface-loading" />}
+          batchToolbar="never"
+        />
+      </QueryClientProvider>,
+    );
+
+    await screen.findByText("Active task");
+    const scrollerBefore = container.querySelector('[data-tab-scroll-root="list"]');
+    expect(scrollerBefore).not.toBeNull();
+
+    // Expand collapsed Done while its first fetch is still in flight.
+    const doneTrigger = container.querySelector<HTMLButtonElement>(
+      '[data-status="done"] button[aria-expanded]',
+    );
+    expect(doneTrigger).not.toBeNull();
+    fireEvent.click(doneTrigger!);
+
+    // Surface must NOT unmount into the full-surface loading skeleton.
+    expect(screen.queryByTestId("surface-loading")).toBeNull();
+    expect(container.querySelector('[data-tab-scroll-root="list"]')).toBe(scrollerBefore);
+    expect(screen.getByText("Active task")).toBeInTheDocument();
+    expect(container.querySelector('[data-slot="issue-group-loading"]')).not.toBeNull();
+
+    // Once the Done rows resolve, they render directly without unmounting ListView.
+    await act(async () => {
+      resolveDone({
+        query_fingerprint: "fp-collapse",
+        group_key: "status:done",
+        parent_id: null,
+        total: 1,
+        rows: [{ issue: doneIssue, direct_child_count: 0 }],
+        branch_total: 1,
+        next_cursor: null,
+      });
+    });
+
+    await screen.findByText("Finished task");
+    expect(container.querySelector('[data-slot="issue-group-loading"]')).toBeNull();
+    expect(container.querySelector('[data-tab-scroll-root="list"]')).toBe(scrollerBefore);
+
+    // Collapsing and re-expanding from cache shows rows synchronously with no loading/empty flash.
+    fireEvent.click(doneTrigger!);
+    expect(screen.queryByText("Finished task")).toBeNull();
+    fireEvent.click(doneTrigger!);
+    expect(screen.getByText("Finished task")).toBeInTheDocument();
+
+    qc.clear();
+  });
+
+  it("keeps BoardView mounted with per-column loading when unhiding a cold status column", async () => {
+    const todoIssue: Issue = { ...makeIssue("todo-b1", "Visible board task", "p-board-unhide"), status: "todo" };
+    const cancelledIssue: Issue = { ...makeIssue("cancel-b1", "Cancelled board task", "p-board-unhide"), status: "cancelled" };
+
+    let resolveCancelled!: (value: {
+      query_fingerprint: string;
+      group_key: string;
+      parent_id: null;
+      total: number;
+      rows: Array<{ issue: Issue; direct_child_count: number }>;
+      branch_total: number;
+      next_cursor: null;
+    }) => void;
+
+    setApiInstance({
+      listIssueStatuses: async () => ({ statuses: [], categories: [], total: 0 }),
+      listIssues: vi.fn(() => Promise.resolve({ issues: [], total: 0 })),
+      listIssueTableFacets: vi.fn(async () => ({
+        query_fingerprint: "fp-board-unhide",
+        total: 2,
+        facets: [
+          {
+            kind: "status",
+            values: [
+              { key: "todo", count: 1 },
+              { key: "cancelled", count: 1 },
+            ],
+          },
+        ],
+      })),
+      listIssueTableRows: vi.fn((request: IssueTableRowsRequest) => {
+        if (request.group_key === "status:cancelled") {
+          return new Promise<Awaited<ReturnType<ApiClient["listIssueTableRows"]>>>((resolve) => {
+            resolveCancelled = resolve;
+          });
+        }
+        const rows =
+          request.group_key === "status:todo"
+            ? [{ issue: todoIssue, direct_child_count: 0 }]
+            : [];
+        return Promise.resolve({
+          query_fingerprint: "fp-board-unhide",
+          group_key: request.group_key ?? null,
+          parent_id: null,
+          total: rows.length,
+          rows,
+          branch_total: rows.length,
+          next_cursor: null,
+        });
+      }),
+      listProjects: vi.fn(() => never()),
+      getAgentTaskSnapshot: vi.fn(() => never<AgentTask[]>()),
+      getWorkspaceWorkingAgents: vi.fn(() => Promise.resolve([])),
+      getChildIssueProgress: vi.fn(() => never()),
+      listIssueUnread: vi.fn(() => Promise.resolve([])),
+      listSubscribedIssueIds: vi.fn(() => Promise.resolve([])),
+      listIssueViews: vi.fn(() => Promise.resolve([])),
+    } as unknown as ApiClient);
+
+    const store = getIssueSurfaceViewStore("project:p-board-unhide");
+    act(() => {
+      store.setState({ viewMode: "board", hiddenStatuses: ["cancelled"] });
+    });
+
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+    });
+    const { container } = render(
+      <QueryClientProvider client={qc}>
+        <IssueSurface
+          scope={{ type: "project", projectId: "p-board-unhide" }}
+          modes={["board"]}
+          renderHeader={() => null}
+          renderLoading={() => <div data-testid="surface-loading" />}
+          batchToolbar="never"
+        />
+      </QueryClientProvider>,
+    );
+
+    await screen.findByText("Visible board task");
+
+    // Unhide `cancelled` while its branch fetch is still pending.
+    act(() => {
+      store.getState().showStatus("cancelled");
+    });
+
+    // Existing BoardView stays mounted; only the new column shows loading cards.
+    expect(screen.queryByTestId("surface-loading")).toBeNull();
+    expect(screen.getByText("Visible board task")).toBeInTheDocument();
+    expect(container.querySelector('[data-slot="board-column-loading"]')).not.toBeNull();
+
+    await act(async () => {
+      resolveCancelled({
+        query_fingerprint: "fp-board-unhide",
+        group_key: "status:cancelled",
+        parent_id: null,
+        total: 1,
+        rows: [{ issue: cancelledIssue, direct_child_count: 0 }],
+        branch_total: 1,
+        next_cursor: null,
+      });
+    });
+
+    await screen.findByText("Cancelled board task");
+    expect(container.querySelector('[data-slot="board-column-loading"]')).toBeNull();
+
+    qc.clear();
+  });
+
+  it("queries flat rows with group=none and keeps hiddenStatuses excluded unless overridden by a positive status filter", async () => {
+    const todoIssue: Issue = { ...makeIssue("flat-1", "Visible flat todo", "p-flat"), status: "todo" };
+    const inProgressIssue: Issue = { ...makeIssue("flat-2", "Visible flat progress", "p-flat"), status: "in_progress" };
+    const cancelledIssue: Issue = { ...makeIssue("flat-3", "Hidden flat cancelled", "p-flat"), status: "cancelled" };
+    const allIssues = [todoIssue, inProgressIssue, cancelledIssue];
+
+    const listIssueTableRows = vi.fn((request: IssueTableRowsRequest) => {
+      const statuses = request.query.filters.statuses ?? [];
+      const negated = request.query.filters.negate?.includes("statuses") ?? false;
+      const filtered = allIssues.filter((issue) => {
+        if (statuses.length === 0) return true;
+        return negated ? !statuses.includes(issue.status) : statuses.includes(issue.status);
+      });
+      return Promise.resolve({
+        query_fingerprint: "fp-flat",
+        group_key: request.group_key ?? null,
+        parent_id: null,
+        total: filtered.length,
+        rows: filtered.map((issue) => ({ issue, direct_child_count: 0 })),
+        branch_total: filtered.length,
+        next_cursor: null,
+      });
+    });
+
+    setApiInstance({
+      listIssueStatuses: async () => ({ statuses: [], categories: [], total: 0 }),
+      listIssues: vi.fn(() => Promise.resolve({ issues: [], total: 0 })),
+      listIssueTableFacets: vi.fn(async () => ({
+        query_fingerprint: "fp-flat",
+        total: allIssues.length,
+        facets: [],
+      })),
+      listIssueTableRows,
+      listProjects: vi.fn(() => never()),
+      getAgentTaskSnapshot: vi.fn(() => never<AgentTask[]>()),
+      getWorkspaceWorkingAgents: vi.fn(() => Promise.resolve([])),
+      getChildIssueProgress: vi.fn(() => never()),
+      listIssueUnread: vi.fn(() => Promise.resolve([])),
+      listSubscribedIssueIds: vi.fn(() => Promise.resolve([])),
+      listIssueViews: vi.fn(() => Promise.resolve([])),
+    } as unknown as ApiClient);
+
+    const store = getIssueSurfaceViewStore("project:p-flat");
+    act(() => {
+      store.setState({
+        viewMode: "list",
+        listGrouping: "none",
+        hiddenStatuses: ["cancelled"],
+      });
+    });
+
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+    });
+    const { container } = render(
+      <QueryClientProvider client={qc}>
+        <IssueSurface
+          scope={{ type: "project", projectId: "p-flat" }}
+          modes={["list"]}
+          renderHeader={() => null}
+          batchToolbar="never"
+        />
+      </QueryClientProvider>,
+    );
+
+    await screen.findByText("Visible flat todo");
+    expect(screen.getByText("Visible flat progress")).toBeInTheDocument();
+    expect(screen.queryByText("Hidden flat cancelled")).not.toBeInTheDocument();
+    expect(container.querySelector('[data-slot="issue-flat-list"]')).not.toBeNull();
+    expect(container.querySelector('[data-slot="issue-group-header"]')).toBeNull();
+
+    // Verify backend request uses group=none + positive allowlist excluding hiddenStatuses.
+    expect(listIssueTableRows).toHaveBeenCalledWith(
+      expect.objectContaining({
+        group: { kind: "none" },
+        group_key: null,
+        query: expect.objectContaining({
+          filters: expect.objectContaining({
+            statuses: expect.arrayContaining(["todo", "in_progress"]),
+          }),
+        }),
+      }),
+    );
+    const flatCall = listIssueTableRows.mock.calls.find(
+      ([req]) => req.group.kind === "none",
+    )?.[0];
+    expect(flatCall?.query.filters.statuses).not.toContain("cancelled");
+    expect(flatCall?.query.filters.negate).toBeUndefined();
+
+    // Explicit positive status filter overrides hiddenStatuses (matching grouped List).
+    act(() => {
+      store.getState().toggleStatusFilter("cancelled");
+    });
+    await screen.findByText("Hidden flat cancelled");
+    expect(screen.queryByText("Visible flat todo")).not.toBeInTheDocument();
+
+    // Negated status filter merges with hiddenStatuses.
+    act(() => {
+      store.setState({ statusFilters: ["todo"], negatedFilters: ["status"] });
+    });
+    await screen.findByText("Visible flat progress");
+    expect(screen.queryByText("Visible flat todo")).not.toBeInTheDocument();
+    expect(screen.queryByText("Hidden flat cancelled")).not.toBeInTheDocument();
+
+    qc.clear();
+  });
+
+  it("shares the pre-collapse workflow-scoped visible status set across grouped and ungrouped List", async () => {
+    const todoIssue: Issue = { ...makeIssue("wf-1", "Workflow todo", "p-a"), status: "todo" };
+    const inProgressIssue: Issue = { ...makeIssue("wf-2", "Workflow in progress", "p-a"), status: "in_progress" };
+    const blockedIssue: Issue = { ...makeIssue("wf-3", "Other project blocked", "p-b"), status: "blocked" };
+    const cancelledIssue: Issue = { ...makeIssue("wf-4", "Hidden cancelled", "p-a"), status: "cancelled" };
+    const allIssues = [todoIssue, inProgressIssue, blockedIssue, cancelledIssue];
+
+    const listIssueTableRows = vi.fn((request: IssueTableRowsRequest) => {
+      const statuses = request.query.filters.statuses ?? [];
+      const negated = request.query.filters.negate?.includes("statuses") ?? false;
+      const groupStatus =
+        request.group.kind === "status" && request.group_key?.startsWith("status:")
+          ? request.group_key.slice("status:".length)
+          : null;
+      const filtered = allIssues.filter((issue) => {
+        if (groupStatus && issue.status !== groupStatus) return false;
+        if (statuses.length === 0) return true;
+        return negated ? !statuses.includes(issue.status) : statuses.includes(issue.status);
+      });
+      return Promise.resolve({
+        query_fingerprint: "fp-wf-flat",
+        group_key: request.group_key ?? null,
+        parent_id: null,
+        total: filtered.length,
+        rows: filtered.map((issue) => ({ issue, direct_child_count: 0 })),
+        branch_total: filtered.length,
+        next_cursor: null,
+      });
+    });
+
+    setApiInstance({
+      listIssueStatuses: async () => ({ statuses: [], categories: [], total: 0 }),
+      // Workspace Default workflow intentionally omits `blocked`.
+      listIssueWorkflows: async () => ({
+        workflows: [
+          {
+            id: "wf-default",
+            workspace_id: "ws-1",
+            name: "Default",
+            is_default: true,
+            steps: [
+              { status_key: "backlog", position: 0 },
+              { status_key: "todo", position: 1 },
+              { status_key: "in_progress", position: 2 },
+              { status_key: "in_review", position: 3 },
+              { status_key: "done", position: 4 },
+              { status_key: "cancelled", position: 5 },
+            ],
+          },
+        ],
+      }),
+      listIssues: vi.fn(() => Promise.resolve({ issues: [], total: 0 })),
+      listIssueTableFacets: vi.fn(async () => ({
+        query_fingerprint: "fp-wf-flat",
+        total: allIssues.length,
+        facets: [
+          {
+            kind: "status",
+            values: [
+              { key: "todo", count: 1 },
+              { key: "in_progress", count: 1 },
+              { key: "blocked", count: 1 },
+              { key: "cancelled", count: 1 },
+            ],
+          },
+        ],
+      })),
+      listIssueTableRows,
+      listProjects: vi.fn(() => never()),
+      getAgentTaskSnapshot: vi.fn(() => never<AgentTask[]>()),
+      getWorkspaceWorkingAgents: vi.fn(() => Promise.resolve([])),
+      getChildIssueProgress: vi.fn(() => never()),
+      listIssueUnread: vi.fn(() => Promise.resolve([])),
+      listSubscribedIssueIds: vi.fn(() => Promise.resolve([])),
+      listIssueViews: vi.fn(() => Promise.resolve([])),
+    } as unknown as ApiClient);
+
+    const store = getIssueSurfaceViewStore("workspace:all:wf-parity");
+    act(() => {
+      store.setState({
+        viewMode: "list",
+        listGrouping: "status",
+        hiddenStatuses: ["cancelled"],
+        listCollapsedStatuses: [],
+      });
+    });
+
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+    });
+    const { container } = render(
+      <QueryClientProvider client={qc}>
+        <IssueSurface
+          scope={{ type: "workspace", actorKind: "all" }}
+          surfaceKey="workspace:all:wf-parity"
+          modes={["list"]}
+          renderHeader={() => null}
+          batchToolbar="never"
+        />
+      </QueryClientProvider>,
+    );
+
+    // 1. Grouped List shows 2 issues (excludes cancelled + out-of-workflow blocked).
+    await screen.findByText("Workflow todo");
+    expect(screen.getByText("Workflow in progress")).toBeInTheDocument();
+    expect(screen.queryByText("Other project blocked")).not.toBeInTheDocument();
+    expect(screen.queryByText("Hidden cancelled")).not.toBeInTheDocument();
+
+    // 2. Toggle to ungrouped List: keeps the exact same 2 issues, filtering before pagination.
+    listIssueTableRows.mockClear();
+    act(() => {
+      store.getState().setListGrouping("none");
+    });
+
+    await waitFor(() => {
+      expect(container.querySelector('[data-slot="issue-flat-list"]')).not.toBeNull();
+      expect(screen.getByText("Workflow todo")).toBeInTheDocument();
+      expect(screen.getByText("Workflow in progress")).toBeInTheDocument();
+    });
+    expect(screen.queryByText("Other project blocked")).not.toBeInTheDocument();
+    expect(screen.queryByText("Hidden cancelled")).not.toBeInTheDocument();
+
+    const flatReq = listIssueTableRows.mock.calls.find(([req]) => req.group.kind === "none")?.[0];
+    expect(flatReq?.query.filters.statuses).toEqual([
+      "backlog",
+      "todo",
+      "in_progress",
+      "in_review",
+      "done",
+    ]);
+    expect(flatReq?.query.filters.negate).toBeUndefined();
+
+    // 3. Explicit positive status filter for `blocked` overrides workflow scoping and finds it.
+    act(() => {
+      store.setState({ statusFilters: ["blocked"], negatedFilters: [] });
+    });
+    await screen.findByText("Other project blocked");
+    expect(screen.queryByText("Workflow todo")).not.toBeInTheDocument();
+
+    // 4. Negated status filter ("status is not todo") excludes `todo` without bringing back `blocked` or `cancelled`.
+    act(() => {
+      store.setState({ statusFilters: ["todo"], negatedFilters: ["status"] });
+    });
+    await screen.findByText("Workflow in progress");
+    expect(screen.queryByText("Workflow todo")).not.toBeInTheDocument();
+    expect(screen.queryByText("Other project blocked")).not.toBeInTheDocument();
+    expect(screen.queryByText("Hidden cancelled")).not.toBeInTheDocument();
+
+    // 5. Hiding every workflow status sends zero flat row requests and stays mounted without leaking rows.
+    listIssueTableRows.mockClear();
+    act(() => {
+      store.setState({
+        statusFilters: [],
+        negatedFilters: [],
+        hiddenStatuses: ["backlog", "todo", "in_progress", "in_review", "done", "cancelled"],
+      });
+    });
+    await waitFor(() => {
+      expect(screen.queryByText("Workflow in progress")).not.toBeInTheDocument();
+    });
+    expect(
+      listIssueTableRows.mock.calls.filter(([req]) => req.group.kind === "none"),
+    ).toHaveLength(0);
+
     qc.clear();
   });
 });

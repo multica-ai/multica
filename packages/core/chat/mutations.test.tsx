@@ -10,6 +10,7 @@ import { setApiInstance } from "../api";
 import type { ApiClient } from "../api/client";
 import {
   useConsumeChatDraftRestore,
+  useCreateChatSession,
   useMarkAllChatSessionsRead,
   useSetChatSessionArchived,
   useSetChatSessionProject,
@@ -17,8 +18,9 @@ import {
 import { chatKeys, chatSessionsOptions } from "./queries";
 import type { ChatSession } from "../types";
 
+const workspace = vi.hoisted(() => ({ id: "ws-1" }));
 vi.mock("../hooks", () => ({
-  useWorkspaceId: () => "ws-1",
+  useWorkspaceId: () => workspace.id,
 }));
 
 const WS_ID = "ws-1";
@@ -349,5 +351,95 @@ describe("useConsumeChatDraftRestore", () => {
       restores: { id: string }[];
     };
     expect(cached.restores.map((r) => r.id)).toEqual(["r2"]);
+  });
+
+  it("cancels in-flight draft-restores refetches and prunes the row again on success", async () => {
+    const cancelSpy = vi.spyOn(qc, "cancelQueries");
+    let resolveConsume!: () => void;
+    const consumeChatDraftRestore = vi.fn(
+      () => new Promise<void>((resolve) => { resolveConsume = resolve; }),
+    );
+    setApiInstance({ consumeChatDraftRestore } as unknown as ApiClient);
+    qc.setQueryData(chatKeys.draftRestores("s1"), {
+      restores: [{ id: "r1", chat_session_id: "s1", content: "queued edit" }],
+    });
+
+    const { result } = renderHook(() => useConsumeChatDraftRestore(), {
+      wrapper: createWrapper(qc),
+    });
+
+    await act(async () => {
+      result.current.mutate({ sessionId: "s1", restoreId: "r1" });
+      await Promise.resolve();
+    });
+
+    expect(cancelSpy).toHaveBeenCalledWith({ queryKey: chatKeys.draftRestores("s1") });
+
+    // Even if a stale cache write puts r1 back mid-flight, onSuccess prunes it
+    // before the caller forgets appliedDraftRestoreIds.
+    qc.setQueryData(chatKeys.draftRestores("s1"), {
+      restores: [{ id: "r1", chat_session_id: "s1", content: "queued edit" }],
+    });
+
+    await act(async () => {
+      resolveConsume();
+    });
+
+    const cached = qc.getQueryData(chatKeys.draftRestores("s1")) as {
+      restores: { id: string }[];
+    };
+    expect(cached.restores).toEqual([]);
+  });
+});
+
+// Desktop's floating chat keeps its controller mounted across a workspace
+// switch, and a pending mutation adopts the options of later renders. The
+// create — and the list refresh after it — must stay in the workspace the send
+// started in.
+describe("useCreateChatSession", () => {
+  let qc: QueryClient;
+  let createChatSession: ReturnType<typeof vi.fn>;
+
+  beforeEach(() => {
+    workspace.id = "ws-1";
+    qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    createChatSession = vi.fn();
+    setApiInstance({ createChatSession } as unknown as ApiClient);
+  });
+
+  afterEach(() => {
+    workspace.id = "ws-1";
+    qc.clear();
+    vi.restoreAllMocks();
+  });
+
+  it("keeps an in-flight create in the workspace it started in", async () => {
+    let finish!: (session: ChatSession) => void;
+    createChatSession.mockImplementation(
+      () => new Promise<ChatSession>((resolve) => { finish = resolve; }),
+    );
+    const invalidate = vi.spyOn(qc, "invalidateQueries");
+    const { result, rerender } = renderHook(() => useCreateChatSession(), {
+      wrapper: createWrapper(qc),
+    });
+
+    let created!: Promise<ChatSession>;
+    act(() => {
+      created = result.current.mutateAsync({ workspaceId: "ws-1", agent_id: "agent-1" });
+    });
+    workspace.id = "ws-2";
+    rerender();
+    await waitFor(() => expect(createChatSession).toHaveBeenCalled());
+    await act(async () => {
+      finish(makeSession({ id: "new-session", has_unread: false, unread_count: 0 }));
+      await created;
+    });
+
+    expect(createChatSession).toHaveBeenCalledWith(
+      { agent_id: "agent-1" },
+      { workspaceId: "ws-1" },
+    );
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: chatKeys.sessions("ws-1") });
+    expect(invalidate).not.toHaveBeenCalledWith({ queryKey: chatKeys.sessions("ws-2") });
   });
 });

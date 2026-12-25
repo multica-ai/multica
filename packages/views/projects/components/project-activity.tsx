@@ -54,7 +54,7 @@ export function ProjectActivityFeed({
 
   return (
     <div>
-      <ol className={cn("flex flex-col", dense ? "gap-2.5" : "gap-4")} data-testid="project-activity">
+      <ol className={cn("flex flex-col", dense ? "gap-2" : "gap-4")} data-testid="project-activity">
         {entries.map((entry) => (
           <ActivityRow key={entry.id} entry={entry} dense={dense} />
         ))}
@@ -87,7 +87,7 @@ function ActivityRow({ entry, dense }: { entry: ProjectActivityEntry; dense: boo
   const text = formatActivity(entry, t, locale, getActorName, resolveStatusLabel);
 
   return (
-    <li className="flex gap-2.5">
+    <li className="flex gap-2">
       <ActorAvatar actorType={entry.actor_type} actorId={entry.actor_id} size="sm" />
       <div className="min-w-0 flex-1">
         <p className={cn("text-muted-foreground", dense ? "text-caption" : "text-body")}>
@@ -121,7 +121,7 @@ function ActivityRow({ entry, dense }: { entry: ProjectActivityEntry; dense: boo
 export function ProjectActivityPage({ projectId }: { projectId: string }) {
   const { t } = useT("projects");
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto">
+    <div className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable_both-edges]">
       <div className="mx-auto w-full max-w-3xl px-8 pb-16 pt-8">
         <h2 className="text-label font-medium">{t(($) => $.detail.tab_activity)}</h2>
         <p className="mb-6 mt-1 text-caption text-muted-foreground">{t(($) => $.detail.activity.hint)}</p>

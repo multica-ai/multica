@@ -85,20 +85,33 @@ func (h *Handler) UnpinComment(w http.ResponseWriter, r *http.Request) {
 }
 
 // ListPinnedComments returns an issue's pinned comments in thread order, for
-// readers that do not load the timeline (`multica issue get`).
+// readers that do not load the timeline. Older CLIs call it after every
+// `multica issue get`; newer ones read them from GetIssue with
+// ?include=pinned_comments and only fall back here.
 func (h *Handler) ListPinnedComments(w http.ResponseWriter, r *http.Request) {
 	issue, ok := h.loadIssueForUser(w, r, chi.URLParam(r, "id"))
 	if !ok {
 		return
 	}
+	resp, err := h.pinnedCommentResponses(r, issue)
+	if err != nil {
+		slog.Warn("list pinned comments failed", append(logger.RequestAttrs(r), "error", err, "issue_id", uuidToString(issue.ID))...)
+		writeError(w, http.StatusInternalServerError, "failed to list pinned comments")
+		return
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+// pinnedCommentResponses lists an already-authorized issue's pinned comments
+// in thread order. The result is never nil, so an issue without pins
+// serializes as [].
+func (h *Handler) pinnedCommentResponses(r *http.Request, issue db.Issue) ([]CommentResponse, error) {
 	rows, err := h.Queries.ListPinnedCommentsForIssue(r.Context(), db.ListPinnedCommentsForIssueParams{
 		IssueID:     issue.ID,
 		WorkspaceID: issue.WorkspaceID,
 	})
 	if err != nil {
-		slog.Warn("list pinned comments failed", append(logger.RequestAttrs(r), "error", err, "issue_id", uuidToString(issue.ID))...)
-		writeError(w, http.StatusInternalServerError, "failed to list pinned comments")
-		return
+		return nil, err
 	}
 	ids := make([]pgtype.UUID, len(rows))
 	for i, c := range rows {
@@ -111,12 +124,17 @@ func (h *Handler) ListPinnedComments(w http.ResponseWriter, r *http.Request) {
 		cid := uuidToString(c.ID)
 		resp[i] = commentToResponse(c, reactions[cid], attachments[cid])
 	}
-	writeJSON(w, http.StatusOK, resp)
+	if len(rows) > 0 {
+		h.decorateCommentReplyActions(r, uuidToString(rows[0].WorkspaceID), resp)
+	}
+	return resp, nil
 }
 
 func (h *Handler) commentResponseWithExtras(r *http.Request, c db.Comment) CommentResponse {
 	cid := uuidToString(c.ID)
 	reactions := h.groupReactions(r, []pgtype.UUID{c.ID})
 	attachments := h.groupAttachments(r, []pgtype.UUID{c.ID})
-	return commentToResponse(c, reactions[cid], attachments[cid])
+	resp := commentToResponse(c, reactions[cid], attachments[cid])
+	h.decorateCommentReplyAction(r, uuidToString(c.WorkspaceID), &resp)
+	return resp
 }

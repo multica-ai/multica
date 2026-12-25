@@ -107,8 +107,8 @@ func (h *Handler) recordIssueMetadataMutation(r *http.Request, op, result, issue
 
 // parseMetadataFilterParam reads the `metadata` query parameter (a JSON
 // object) and returns it as the JSONB filter blob passed to ListIssues /
-// CountIssues / ListOpenIssues. Empty input means "no filter" and returns
-// a nil []byte, which the SQL layer interprets as "skip the @> check".
+// CountIssues. Empty input means "no filter" and returns a nil []byte, which
+// the SQL layer interprets as "skip the @> check".
 //
 // Validates that the filter is itself a flat object of primitives, mirroring
 // the constraints we apply at write time — querying for `{key: {nested}}`

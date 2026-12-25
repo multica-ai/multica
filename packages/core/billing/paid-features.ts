@@ -12,7 +12,8 @@ import type { PaidFeature, WorkspaceFeatureState } from "../types";
  *
  * - `available`: use it normally.
  * - `read_only`: locked, and this resource already uses the feature. Show
- *   "Read-only. Upgrade to edit." and hide only the add/widen actions.
+ *   that removing still works but adding needs an upgrade, and hide only the
+ *   add/widen actions.
  * - `unavailable`: locked, and this resource does not use the feature yet.
  *   Show the upgrade prompt where the feature would be turned on.
  */

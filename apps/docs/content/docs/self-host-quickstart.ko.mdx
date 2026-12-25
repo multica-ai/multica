@@ -60,7 +60,7 @@ make selfhost
 2. `JWT_SECRET`, PostgreSQL 비밀번호, `MULTICA_VCS_SECRET_KEY`(자체 호스팅 Git 연동 암호화 키)를 임의 생성
 3. PostgreSQL, Multica backend, Multica frontend 이미지 pull
 4. persistent data volume 생성 및 세 컨테이너 시작
-5. backend가 health check에 응답할 때까지 대기
+5. 약 1분간 `/health`를 확인합니다.
 
 </Accordion>
 </Accordions>
@@ -81,10 +81,12 @@ git checkout $(git tag -l 'v*' --sort=-v:refname | head -1)
 
 ## 서비스 준비 상태 확인 [#2-서비스-준비-상태-확인]
 
+계속 실패하고 백엔드 컨테이너 상태가 `exited`, `dead`, `restarting` 중 하나이면 `make`가 로그 확인 명령을 출력하고 실패합니다. 그 외의 상태이거나 상태를 알 수 없으면 `Services are still starting`을 표시하고 정상 종료할 수 있습니다. 트래픽을 보내기 전에 아래의 `/readyz`를 확인하세요.
+
 컨테이너 상태를 확인합니다.
 
 ```bash
-docker compose -f docker-compose.selfhost.yml ps
+docker compose -f docker-compose.selfhost.yml ps --all
 ```
 
 `postgres`는 `healthy`, `backend`와 `frontend`는 실행 중으로 표시되어야 합니다. 그런 다음 backend, 데이터베이스, migration을 확인합니다.
@@ -109,7 +111,7 @@ Backend 컨테이너는 시작할 때마다 데이터베이스 migration을 먼�
 <Tabs items={["로컬에서 접근", "원격에서 접근"]}>
 <Tab value="로컬에서 접근">
 
-[http://localhost:3000](http://localhost:3000)을 바로 엽니다. 이후 `multica setup self-host`를 실행할 때도 URL을 전달할 필요가 없습니다.
+[http://localhost:3000](http://localhost:3000)을 엽니다. 저장된 주소가 없고 다른 URL을 지정하지 않으면 `multica setup self-host`는 로컬 서비스에 연결합니다. 다른 서버를 사용한 적이 있다면 진행하기 전에 주소를 확인하세요.
 
 </Tab>
 <Tab value="원격에서 접근" id="remote-access">
@@ -133,13 +135,27 @@ MULTICA_PUBLIC_URL=https://api.example.com
 
 그런 다음 DNS를 설정하고 Caddy로 로컬 port를 proxy합니다. Caddy가 TLS 인증서를 발급하고 WebSocket을 전달합니다.
 
+두 예시 모두 브라우저는 앱 도메인에서 로그인합니다. 클라이언트 IP별로 로그인 요청을 제한하려면 `app.example.com` 또는 `multica.example.com` 사이트 블록에서 나머지 경로를 처리하는 `handle` 앞에 다음 블록을 추가하세요. `POST /auth/*`는 백엔드로 바로 전달되고 `GET /auth/callback`은 프런트엔드에서 처리합니다.
+
+```text
+@auth {
+    method POST
+    path /auth/*
+}
+handle @auth {
+    reverse_proxy 127.0.0.1:8080
+}
+```
+
+또한 `.env`의 [`RATE_LIMIT_TRUSTED_PROXIES`](/environment-variables)에 백엔드에서 보이는 신뢰할 수 있는 프록시 주소를 설정하세요(단일 IPv4는 `/32`, IPv6는 `/128`). 비워 두면 Redis 없이도 프록시 뒤의 사용자들이 로그인 한도를 공유합니다. 예시의 `/collab`은 문서 공동 편집에 사용됩니다.
+
 <Tabs items={["두 개의 도메인", "단일 오리진"]}>
 <Tab value="두 개의 도메인">
 
 ```text
 app.example.com {
     # 브라우저 WebSocket을 backend로 직접 전달
-    @ws path /ws /ws/*
+    @ws path /ws /ws/* /collab
     handle @ws {
         reverse_proxy 127.0.0.1:8080 {
             flush_interval -1
@@ -171,7 +187,8 @@ multica.example.com {
     }
 
     # 브라우저 realtime WebSocket: web 이미지는 WS 업그레이드를 proxy할 수 없어 backend로 직접
-    handle /ws {
+    @ws path /ws /ws/* /collab
+    handle @ws {
         reverse_proxy 127.0.0.1:8080 {
             flush_interval -1
         }
@@ -205,7 +222,7 @@ curl -fsS https://api.example.com/readyz
 curl -fsS https://app.example.com/api/config | grep -o '"daemon_server_url":"[^"]*"'
 ```
 
-마지막 명령은 데몬이 API에 연결할 때 쓰는 URL인 `daemon_server_url`을 출력합니다. `localhost`가 출력되면 `.env`가 아직 로컬 기본값인 것입니다. `.env.example`에서 복사한 `${FRONTEND_PORT}` 참조에 의존하지 말고 `FRONTEND_ORIGIN`과 `MULTICA_APP_URL`을 공개 URL로 명시적으로 설정한 뒤 컨테이너를 다시 만드세요.
+위 명령은 도메인 두 개를 사용합니다. 단일 출처라면 `FRONTEND_ORIGIN`, `MULTICA_APP_URL`, `MULTICA_PUBLIC_URL`을 모두 `https://multica.example.com`으로 설정하세요. 서버에서 `http://localhost:8080/readyz`를 확인하고 공개 도메인에서 `/api/config`를 확인하세요. `daemon_server_url`이 잘못된 호스트를 가리키면 `MULTICA_PUBLIC_URL`보다 우선하는 `MULTICA_DAEMON_SERVER_URL`부터 확인하세요.
 
 <Accordions>
 <Accordion title="daemon_server_url이 정해지는 방식" id="how-daemon-server-url-is-resolved">
@@ -299,7 +316,9 @@ multica setup self-host \
 </Tab>
 </Tabs>
 
-서비스가 다른 컴퓨터에 있다면 앞에서 설정한 두 주소를 전달합니다. 이 명령은 먼저 `<server-url>/health`를 확인한 뒤 브라우저를 열어 로그인을 완료합니다. 로그인 후 로컬 자격 증명을 저장하고 데몬을 시작합니다. 이 단계에서 `Server not reachable` 오류가 나면 `/health` 프로브가 200을 받지 못했다는 뜻이며, 원인은 세 가지 중 하나입니다. 프록시가 모든 트래픽을 이 경로를 전달하지 않는 구버전 frontend로 보내고 있거나, 프록시가 `/health`를 backend로 라우팅하지 않거나, DNS·TLS·방화벽·타임아웃·backend의 5xx 같은 하위 계층의 문제입니다. [문제 해결](/troubleshooting#multica-setup-reports-the-server-is-not-reachable)을 참고하세요.
+원격 서비스에는 위에서 설정한 두 URL을 지정합니다. CLI는 `<server-url>/health` 확인을 마친 후 주소를 저장합니다. 확인에 실패하면 기존 설정이 유지됩니다. [문제 해결](/troubleshooting#multica-setup-reports-the-server-is-not-reachable)을 참고하세요.
+
+기본적으로 브라우저가 열립니다. SSH로 연결했다면 `multica setup self-host`에 `--remote`를 추가하세요. 웹 앱에 접속할 수 있는 기기에서 표시된 URL을 열고 로그인을 승인한 뒤 원래 터미널에 코드를 붙여넣습니다. 로그인 후 데몬이 시작됩니다.
 
 연결 상태를 확인합니다.
 
@@ -426,13 +445,14 @@ migration 103처럼 이전 데이터 backfill이 필요한 migration도 자동�
 ### `/health` 말고 `/readyz`로 검증
 
 ```bash
-curl -s localhost:8080/readyz
+curl -sS -w '\nHTTP %{http_code}\n' http://localhost:8080/readyz
 # {"status":"ok","checks":{"db":"ok","migrations":"ok"}}
+# HTTP 200
 ```
 
-HTTP 200이면서 두 검사가 모두 `ok`가 아니라면 새 버전이 migration을 마치지 못한 것입니다. 트래픽을 보내기 전에 backend 로그를 확인하세요.
+HTTP 200 응답과 두 검사 모두 `ok`가 나올 때까지 기다리세요. HTTP 503 응답에서 `checks.db`가 `error`이면 데이터베이스 검사에 실패했고, `checks.migrations`가 `unknown`이면 마이그레이션을 확인하지 못한 상태입니다. `checks.migrations`가 `out_of_date`이면 필수 마이그레이션이 누락된 상태입니다. 백엔드와 PostgreSQL 로그를 확인하세요.
 
-`/health`는 **liveness** 프로브라서 프로세스가 살아 있기만 하면 `{"status":"ok"}`를 반환하며, migration이 실패했더라도 마찬가지입니다. `/readyz`(`server/cmd/server/router.go`에 등록된 `readyHandler`, `/healthz`는 별칭)는 데이터베이스와 적용된 migration 집합을 확인하므로, 잘못된 업그레이드를 잡아내는 것은 이쪽입니다.
+`/health`는 API 프로세스의 응답만 확인합니다. 데이터베이스나 마이그레이션은 검사하지 않습니다. Docker Compose에서 `migrate up`이 실패하면 API가 시작되기 전에 컨테이너가 종료됩니다. `/healthz`는 `/readyz`의 별칭입니다.
 
 </Step>
 </Steps>
@@ -464,8 +484,8 @@ Helm은 자체 업그레이드 경로가 있습니다. values 파일에서 `imag
 | 증상 | 먼저 확인할 사항 |
 |---|---|
 | `/readyz`가 `ok`를 반환하지 않음 | `docker compose -f docker-compose.selfhost.yml logs backend postgres`를 실행합니다. |
-| 인증 코드를 받지 못함 | 인증 코드를 한 번 요청한 뒤 backend 로그에서 `Verification code`를 찾습니다. |
-| `setup self-host`에 server 접근 불가가 표시됨 | 실행 컴퓨터에서 `https://api.example.com/health`를 요청해 DNS, TLS, reverse proxy에 모두 접근할 수 있는지 확인합니다. 404가 반환되면 프록시가 `/health`를 이 경로를 전달하지 않는 구버전 web 릴리스로 보내고 있다는 뜻이니 backend로 직접 라우팅해야 합니다([문제 해결](/troubleshooting#multica-setup-reports-the-server-is-not-reachable)). |
+| 인증 코드를 받지 못함 | SMTP 또는 Resend를 설정했다면 이메일 전송 상태를 확인합니다. 둘 다 설정하지 않은 경우에만 백엔드 로그에서 `Verification code`를 검색합니다. |
+| `setup self-host`에 server 접근 불가가 표시됨 | CLI를 실행하는 컴퓨터에서 `<server-url>/health`가 HTTP 200과 `"status":"ok"`를 포함한 JSON을 반환하는지 확인합니다. [문제 해결](/troubleshooting#multica-setup-reports-the-server-is-not-reachable)을 참고하세요. |
 | 데몬의 `Agents`가 비어 있음 | AI 코딩 도구가 `PATH`에 있고 로그인되어 있는지 확인한 뒤 `multica daemon restart`를 실행합니다. |
 | 태스크가 계속 큐에서 기다림 | `multica daemon status`를 실행해 데몬이 실행 중이며 워크스페이스에 연결되었는지 확인합니다. |
 

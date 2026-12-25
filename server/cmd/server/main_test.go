@@ -3,10 +3,12 @@ package main
 import (
 	"os"
 	"strconv"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
 
+	"github.com/multica-ai/multica/server/internal/database"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -27,6 +29,51 @@ func TestRedisClientName(t *testing.T) {
 			got := redisClientName(tt.existing, tt.suffix)
 			if got != tt.want {
 				t.Errorf("redisClientName(%q, %q) = %q, want %q", tt.existing, tt.suffix, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestRequireSharedRealtimeRelay(t *testing.T) {
+	const secret = "super-secret-password"
+	// An unencoded "/" in the password ends the URL authority early, so
+	// url.Parse fails on the password as a port and quotes it in its error.
+	const leakingURL = "redis://:" + secret + "/x@cache:6379/0"
+	if _, err := database.NewRedisOptions(database.RedisConfig{URL: leakingURL}); err == nil || !strings.Contains(err.Error(), secret) {
+		t.Fatalf("fixture no longer exercises a parse error that echoes the password: %v", err)
+	}
+	tests := []struct {
+		name        string
+		replicas    int
+		url         string
+		clusterMode bool
+		wantErr     string
+	}{
+		{name: "single replica without redis", replicas: 1},
+		{name: "single replica with malformed redis", replicas: 1, url: "http://not-redis"},
+		{name: "multi replica with redis", replicas: 2, url: "rediss://:" + secret + "@cache.internal:6380/1"},
+		{name: "multi replica with redis cluster", replicas: 2, url: "redis://a:6379,b:6379/0", clusterMode: true},
+		{name: "multi replica without redis", replicas: 2, wantErr: "requires REDIS_URL"},
+		{name: "multi replica with blank redis", replicas: 3, url: "   ", wantErr: "requires REDIS_URL"},
+		{name: "multi replica with wrong scheme", replicas: 2, url: "http://:" + secret + "@cache:6379/0", wantErr: "not a valid redis://"},
+		{name: "multi replica with unparsable redis", replicas: 2, url: leakingURL, wantErr: "not a valid redis://"},
+		{name: "multi replica with several addresses outside cluster mode", replicas: 2, url: "redis://:" + secret + "@a:6379,b:6379/0", wantErr: "REDIS_CLUSTER_MODE must be true"},
+		{name: "multi replica with cluster mode on a non-zero database", replicas: 2, url: "redis://:" + secret + "@a:6379/1", clusterMode: true, wantErr: "database must be 0"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := requireSharedRealtimeRelay(tt.replicas, tt.url, tt.clusterMode)
+			if tt.wantErr == "" {
+				if err != nil {
+					t.Fatalf("requireSharedRealtimeRelay() error = %v, want nil", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("requireSharedRealtimeRelay() error = %v, want it to contain %q", err, tt.wantErr)
+			}
+			if strings.Contains(err.Error(), secret) {
+				t.Fatalf("diagnostic leaked the Redis password: %v", err)
 			}
 		})
 	}

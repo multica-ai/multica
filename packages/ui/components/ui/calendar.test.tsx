@@ -78,3 +78,74 @@ describe("Calendar keyboard focus", () => {
     expect(container.querySelector("button[data-day]")).toBeNull();
   });
 });
+
+describe("Calendar layout and state classes", () => {
+  it("stretches root and month_grid table to full container width", () => {
+    const { container } = render(
+      <Calendar mode="single" defaultMonth={new Date(2026, 11, 1)} />,
+    );
+
+    const root = container.querySelector('[data-slot="calendar"]')!;
+    const table = container.querySelector("table")!;
+    expect(root).toHaveClass("w-full");
+    expect(root).not.toHaveClass("w-fit");
+    expect(table).toHaveClass("w-full", "border-collapse");
+  });
+
+  it("styles today on the day button only when unselected and leaves the cell uncolored", () => {
+    const today = new Date();
+    const otherDay = new Date(today.getFullYear(), today.getMonth(), today.getDate() === 1 ? 2 : 1);
+
+    const onSelect = vi.fn();
+    const { container, rerender } = render(
+      <Calendar mode="single" selected={otherDay} defaultMonth={today} onSelect={onSelect} />,
+    );
+
+    const todayCell = container.querySelector('td[data-today="true"]')!;
+    const todayBtn = dayButton(container, today);
+    expect(todayCell).not.toHaveClass("bg-muted");
+    expect(todayBtn).toHaveClass("bg-muted");
+    expect(todayBtn).toHaveAttribute("data-variant", "ghost");
+
+    rerender(<Calendar mode="single" selected={today} defaultMonth={today} onSelect={onSelect} />);
+    const selectedTodayBtn = dayButton(container, today);
+    expect(selectedTodayBtn).not.toHaveClass("bg-muted");
+    expect(selectedTodayBtn).toHaveAttribute("data-variant", "default");
+  });
+
+  it("applies continuous range classes without clipping endpoints", () => {
+    const from = new Date(2026, 11, 14);
+    const mid = new Date(2026, 11, 15);
+    const to = new Date(2026, 11, 16);
+
+    const { container } = render(
+      <Calendar mode="range" selected={{ from, to }} defaultMonth={from} />,
+    );
+
+    expect(dayButton(container, from)).toHaveAttribute("data-variant", "default");
+    expect(dayButton(container, to)).toHaveAttribute("data-variant", "default");
+    expect(dayButton(container, mid)).toHaveAttribute("data-range-middle", "true");
+    expect(dayButton(container, mid).closest("td")).toHaveClass("bg-muted");
+  });
+
+  it.each([false, true])(
+    "escapes rdp range modifier underscores in arbitrary selectors (showWeekNumber=%s)",
+    (showWeekNumber) => {
+      const day = new Date(2026, 11, 14);
+      const { container } = render(
+        <Calendar
+          mode="range"
+          selected={{ from: day, to: day }}
+          defaultMonth={day}
+          showWeekNumber={showWeekNumber}
+        />,
+      );
+
+      const cellClass = dayButton(container, day).closest("td")!.className;
+      expect(cellClass).toContain(String.raw`:not(.rdp-range\_end)`);
+      expect(cellClass).toContain(String.raw`:not(.rdp-range\_start)`);
+      expect(cellClass).not.toContain(":not(.rdp-range_end)");
+      expect(cellClass).not.toContain(":not(.rdp-range_start)");
+    },
+  );
+});

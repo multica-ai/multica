@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/multica-ai/multica/server/pkg/taskfailure"
 )
 
 func quietAntigravityLogger() *slog.Logger {
@@ -889,7 +891,7 @@ func fakeAgyCancelledStreamJSONScript() string {
 printf '%s\n' '{"event":"init","conversation_id":"27a6d8f2-8523-46fc-8fc9-87e630cbe295","init":{"model":"gemini-3.8-flash-high"}}'
 printf '%s\n' '{"event":"step_update","step_update":{"conversation_id":"27a6d8f2-8523-46fc-8fc9-87e630cbe295","step_index":1,"state":"DONE","step_type":"tool","usage":{"input_tokens":100,"output_tokens":10,"cache_read_tokens":20,"total_tokens":110}}}'
 printf '%s\n' '{"event":"step_update","step_update":{"conversation_id":"27a6d8f2-8523-46fc-8fc9-87e630cbe295","step_index":1,"state":"DONE","step_type":"tool","usage":{"input_tokens":120,"output_tokens":12,"cache_read_tokens":20,"total_tokens":132}}}'
-printf '%s\n' '{"event":"step_update","step_update":{"conversation_id":"27a6d8f2-8523-46fc-8fc9-87e630cbe295","step_index":2,"state":"DONE","step_type":"agent_response","text_delta":"working","usage":{"input_tokens":50,"output_tokens":5,"cache_read_tokens":10,"total_tokens":55}}}'
+printf '%s\n' '{"event":"step_update","step_update":{"conversation_id":"27a6d8f2-8523-46fc-8fc9-87e630cbe295","step_index":2,"state":"ERROR","step_type":"agent_response","text_delta":"working","usage":{"input_tokens":50,"output_tokens":5,"cache_read_tokens":10,"total_tokens":55}}}'
 sleep 60
 `
 }
@@ -1410,7 +1412,7 @@ func TestAntigravityBackendReportsStructuredFailureUsage(t *testing.T) {
 	}
 }
 
-func TestAntigravityBackendSumsCompletedStepsWhenCancelled(t *testing.T) {
+func TestAntigravityBackendSumsTerminalStepsWhenCancelled(t *testing.T) {
 	t.Parallel()
 
 	fakePath := filepath.Join(t.TempDir(), "agy")
@@ -1434,8 +1436,8 @@ func TestAntigravityBackendSumsCompletedStepsWhenCancelled(t *testing.T) {
 	if result.Status != "aborted" {
 		t.Fatalf("status = %q, want aborted (error=%q)", result.Status, result.Error)
 	}
-	// step 1's second DONE event replaces its first snapshot; step 2 is then
-	// added once. Provider buckets retain their documented meanings.
+	// step 1's second DONE event replaces its first snapshot; failed step 2 is
+	// then added once. Provider buckets retain their documented meanings.
 	want := TokenUsage{InputTokens: 170, OutputTokens: 17, CacheReadTokens: 30}
 	if got := result.Usage["gemini-3.8-flash-high"]; got != want {
 		t.Fatalf("usage = %+v, want %+v", got, want)
@@ -1713,5 +1715,108 @@ exec sleep 30
 	}
 	if result.ResumeRejected {
 		t.Fatalf("a timed-out run must not set ResumeRejected: %+v", result)
+	}
+}
+
+// fakeAgyMidTurnProviderErrorScript reproduces #12700: agy streams steps,
+// then its next model call gets a provider error and agy exits, writing the
+// structured AGY_ERROR line to stderr. steps are "<index>:<type>" pairs, all
+// reported DONE. With conversation false, no event or log names the
+// conversation.
+func fakeAgyMidTurnProviderErrorScript(conversation bool, providerError string, steps ...string) string {
+	cid := ""
+	if conversation {
+		cid = "87a6d8f2-8523-46fc-8fc9-87e630cbe295"
+	}
+	var lines strings.Builder
+	if conversation {
+		fmt.Fprintf(&lines, "printf '%%s\\n' '{\"event\":\"init\",\"conversation_id\":\"%s\",\"init\":{}}'\n", cid)
+	}
+	for _, step := range steps {
+		index, kind, _ := strings.Cut(step, ":")
+		tool := ""
+		if kind == "tool" {
+			tool = `,"tool_name":"run_command"`
+		}
+		fmt.Fprintf(&lines, "printf '%%s\\n' '{\"event\":\"step_update\",\"step_update\":{\"conversation_id\":\"%s\",\"step_index\":%s,\"state\":\"DONE\",\"step_type\":\"%s\"%s}}'\n", cid, index, kind, tool)
+	}
+	escaped := strings.ReplaceAll(providerError, `"`, `\"`)
+	return fmt.Sprintf(`#!/bin/sh
+%s
+printf '%%s\n' 'error: %s' >&2
+printf '%%s\n' 'AGY_ERROR: {"short_error":"%s","status":"NOT_FOUND","error_code":404,"code_kind":"http","retryable":false}' >&2
+printf '%%s\n' '{"event":"result","result":{"conversation_id":"%s","status":"ERROR","error":"%s"}}'
+exit 1
+`, lines.String(), providerError, escaped, cid, escaped)
+}
+
+func runFakeAgy(t *testing.T, script string, opts ExecOptions) Result {
+	t.Helper()
+	fakePath := filepath.Join(t.TempDir(), "agy")
+	writeTestExecutable(t, fakePath, []byte(script))
+	backend, err := New("antigravity", Config{ExecutablePath: fakePath, Logger: quietAntigravityLogger()})
+	if err != nil {
+		t.Fatalf("new antigravity backend: %v", err)
+	}
+	session, err := backend.Execute(context.Background(), "prompt-ignored", opts)
+	if err != nil {
+		t.Fatalf("execute: %v", err)
+	}
+	for range session.Messages {
+	}
+	result, ok := <-session.Result
+	if !ok {
+		t.Fatal("result channel closed without a value")
+	}
+	return result
+}
+
+// A provider failure agy will not retry itself, hit partway through a turn,
+// must reach the platform as provider_network so the task is retried on the
+// same conversation instead of stopping (#12700). Everything else keeps its
+// ordinary classification.
+func TestAntigravityBackendMidTurnProviderErrorIsRetryable(t *testing.T) {
+	t.Parallel()
+
+	const notFound = "NOT_FOUND (code 404): Requested entity was not found."
+	const eof = `API error (attempt 3): request failed: Post "https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse": EOF`
+	for _, tc := range []struct {
+		name         string
+		conversation bool
+		err          string
+		steps        []string
+		want         taskfailure.Reason
+	}{
+		{name: "404 after a tool this turn", conversation: true, err: notFound, steps: []string{"1:user_input", "2:tool"}, want: taskfailure.ReasonAgentProviderNetwork},
+		{name: "404 before any tool", conversation: true, err: notFound, steps: []string{"1:user_input"}, want: taskfailure.ReasonAgentUnknown},
+		// A resumed conversation can replay a finished tool from an earlier
+		// turn before this turn's user_input; it proves nothing about this turn.
+		{name: "404 after only a replayed tool", conversation: true, err: notFound, steps: []string{"1:tool", "10:user_input"}, want: taskfailure.ReasonAgentUnknown},
+		{name: "404 after a tool with no turn start", conversation: true, err: notFound, steps: []string{"2:tool"}, want: taskfailure.ReasonAgentUnknown},
+		// Without a conversation the retry would start over and could repeat
+		// the tool's writes.
+		{name: "404 after a tool with no conversation", conversation: false, err: notFound, steps: []string{"1:user_input", "2:tool"}, want: taskfailure.ReasonAgentUnknown},
+		{name: "404 naming a missing model", conversation: true, err: "NOT_FOUND (code 404): Model gemini-x not found.", steps: []string{"1:user_input", "2:tool"}, want: taskfailure.ReasonAgentModelNotFoundOrUnavailable},
+		{name: "upstream request EOF after a tool", conversation: true, err: eof, steps: []string{"1:user_input", "2:tool"}, want: taskfailure.ReasonAgentProviderNetwork},
+		{name: "upstream request EOF before any tool", conversation: true, err: eof, steps: []string{"1:user_input"}, want: taskfailure.ReasonAgentProviderNetwork},
+		{name: "upstream request EOF before any tool or conversation", conversation: false, err: eof, want: taskfailure.ReasonAgentProviderNetwork},
+		{name: "network issue sentence", conversation: true, err: antigravityNetworkIssueError, steps: []string{"1:user_input", "2:tool"}, want: taskfailure.ReasonAgentProviderNetwork},
+		{name: "local tool EOF", conversation: true, err: "MCP tool failed: read stdin: EOF", steps: []string{"1:user_input", "2:tool"}, want: taskfailure.ReasonAgentUnknown},
+		{name: "upstream request with a non-transport cause", conversation: true, err: `API error (attempt 3): request failed: Post "https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent": model capacity exhausted`, steps: []string{"1:user_input", "2:tool"}, want: taskfailure.ReasonAgentUnknown},
+		{name: "other provider error after a tool", conversation: true, err: "INVALID_ARGUMENT (code 400): bad request", steps: []string{"1:user_input", "2:tool"}, want: taskfailure.ReasonAgentUnknown},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			result := runFakeAgy(t, fakeAgyMidTurnProviderErrorScript(tc.conversation, tc.err, tc.steps...), ExecOptions{})
+			if result.Status != "failed" {
+				t.Fatalf("status = %q, want failed (error %q)", result.Status, result.Error)
+			}
+			if got := taskfailure.Classify(result.Error); got != tc.want {
+				t.Fatalf("Classify(%q) = %q, want %q", result.Error, got, tc.want)
+			}
+			if tc.conversation && (result.SessionID != "87a6d8f2-8523-46fc-8fc9-87e630cbe295" || result.ResumeRejected) {
+				t.Fatalf("session = %q resumeRejected = %v, want the conversation kept for the retry", result.SessionID, result.ResumeRejected)
+			}
+		})
 	}
 }

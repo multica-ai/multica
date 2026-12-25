@@ -143,7 +143,7 @@ const copy = {
     issueResultSub: "Atribuída · inicia na hora",
     replyLoop: "Resposta / link da tarefa enviado ao canal",
     captions: {
-      mention: "Em um chat em grupo, apenas mensagens que @mencionam o Bot conectado iniciam uma execução. A resposta é enviada de volta na mesma thread.",
+      mention: "Em um chat em grupo, mencione o bot com @ para iniciar uma execução. No Telegram, você também pode responder diretamente a uma mensagem do bot. A resposta chega na mesma conversa.",
       issue: "Comece uma mensagem com `/issue` para criar uma tarefa acompanhada no Multica direto do chat (primeira linha = título, restante = descrição) e iniciar o agente.",
     },
   },

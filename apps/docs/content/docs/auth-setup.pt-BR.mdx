@@ -59,7 +59,9 @@ Modos de conexão comuns:
 |---|---|
 | Relay anônimo interno | `SMTP_PORT=25`, deixe usuário e senha vazios |
 | STARTTLS | `SMTP_PORT=587`; faz upgrade para TLS por padrão quando o servidor suporta |
-| TLS implícito | `SMTP_PORT=465`, ou defina `SMTP_TLS=implicit` explicitamente |
+| TLS implícito | Defina `SMTP_TLS=implicit` ou use `SMTP_PORT=465` sem definir `SMTP_TLS` |
+
+Deixe `SMTP_USERNAME` vazio para dispensar a autenticação. Use TLS se o relay remoto exigir autenticação. Se o relay anunciar `LOGIN`, mas não `PLAIN`, o Multica usa `LOGIN` diretamente. Caso contrário, tenta `PLAIN` primeiro. Só tenta de novo com `LOGIN` se o relay oferecer esse método e indicar que não aceita `PLAIN`. Uma senha incorreta não gera nova tentativa.
 
 Se `SMTP_FROM_EMAIL` não estiver definido, o valor recai em `RESEND_FROM_EMAIL`. CAs privadas ou certificados autoassinados exigem adicionar a CA ao trust store do contêiner; `SMTP_TLS_INSECURE=true` pula a verificação de certificado e só deve ser usado temporariamente em uma rede interna confiável.
 

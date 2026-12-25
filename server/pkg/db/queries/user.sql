@@ -77,8 +77,21 @@ WHERE id = $1
 RETURNING *;
 
 -- name: MarkUserOnboarded :one
+-- learned_new_layout: onboarding just introduced the new layout, so the tour
+-- made for people who knew the old one is not due any more.
 UPDATE "user" SET
+    layout_tour_seen_at = CASE
+        WHEN sqlc.arg('learned_new_layout')::boolean THEN COALESCE(layout_tour_seen_at, now())
+        ELSE layout_tour_seen_at
+    END,
     onboarded_at = COALESCE(onboarded_at, now()),
+    updated_at = now()
+WHERE id = sqlc.arg('id')
+RETURNING *;
+
+-- name: MarkLayoutTourSeen :one
+UPDATE "user" SET
+    layout_tour_seen_at = COALESCE(layout_tour_seen_at, now()),
     updated_at = now()
 WHERE id = $1
 RETURNING *;
@@ -116,23 +129,29 @@ RETURNING *;
 -- name: ClaimStarPromptShowing :one
 -- Grants one showing of the star prompt, atomically, so two tabs or devices
 -- reacting to the same moment cannot both show it. No row comes back when the
--- user already starred, used up the showings, is inside the cooldown, or has
--- an account newer than the cutoff.
+-- user already starred, used up the showings, or is inside the cooldown.
 UPDATE "user" SET
     star_prompt_shown_count = star_prompt_shown_count + 1,
     star_prompt_last_shown_at = now()
 WHERE id = sqlc.arg('id')
   AND star_prompt_starred_at IS NULL
   AND star_prompt_shown_count < sqlc.arg('max_showings')::int
-  AND created_at <= sqlc.arg('created_before')::timestamptz
   AND (star_prompt_last_shown_at IS NULL OR star_prompt_last_shown_at <= sqlc.arg('shown_before')::timestamptz)
 RETURNING *;
 
 -- name: MarkStarPromptStarred :one
--- Keeps the first click time; repeating the call is a no-op.
+-- Keeps the first confirmed star time; repeating the call is a no-op.
 UPDATE "user" SET
     star_prompt_starred_at = COALESCE(star_prompt_starred_at, now())
 WHERE id = $1
+RETURNING *;
+
+-- name: DismissStarPrompt :one
+-- Retires the prompt permanently without recording a confirmed GitHub star.
+UPDATE "user" SET
+    star_prompt_shown_count = GREATEST(star_prompt_shown_count, sqlc.arg('max_showings')::int),
+    star_prompt_last_shown_at = COALESCE(star_prompt_last_shown_at, now())
+WHERE id = sqlc.arg('id')
 RETURNING *;
 
 -- name: JoinCloudWaitlist :one
@@ -177,6 +196,7 @@ UPDATE "user" SET
     timezone = NULL,
     starter_content_state = NULL,
     whats_new_seen_version = NULL,
+    layout_tour_seen_at = NULL,
     github_user_id = NULL,
     github_login = NULL,
     git_name = NULL,

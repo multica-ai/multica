@@ -17,6 +17,7 @@ import { agentListOptions } from "@multica/core/workspace/queries";
 import { inboxKeys, snoozedInboxOptions } from "@multica/core/inbox/queries";
 import { renderWithI18n } from "../../test/i18n";
 import { NavigationProvider, type NavigationAdapter } from "../../navigation";
+import { dismissInboxUndo, hasInboxUndo } from "../../inbox/components/inbox-undo-toast";
 import { PanelBody } from "../panel-nav";
 import { InboxSection, useInboxSectionRows } from "./inbox-section";
 
@@ -24,7 +25,7 @@ const state = vi.hoisted(() => ({
   unread: 0,
   compact: false,
   archive: vi.fn(),
-  unarchive: vi.fn(() => Promise.resolve()),
+  unarchive: vi.fn(() => Promise.resolve({ archived: false, count: 1 })),
   unsubscribeArchive: vi.fn(),
   markAllRead: vi.fn(),
   archiveAll: vi.fn(),
@@ -44,7 +45,11 @@ vi.mock("@multica/core/api", async (importOriginal) => ({
 }));
 vi.mock("@multica/core/paths", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@multica/core/paths")>();
-  return { ...actual, useWorkspacePaths: () => actual.paths.workspace("acme") };
+  return {
+    ...actual,
+    useWorkspacePaths: () => actual.paths.workspace("acme"),
+    useWorkspaceSlug: () => "acme",
+  };
 });
 vi.mock("@multica/core/permissions", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@multica/core/permissions")>()),
@@ -70,6 +75,9 @@ vi.mock("@multica/core/inbox/mutations", () => ({
   useMarkInboxRead: () => ({ mutate: state.markRead }),
   useMarkInboxUnread: () => ({ mutate: state.markUnread }),
   useDeleteInbox: () => ({ mutateAsync: state.deleteInbox, isPending: false }),
+  MarkDoneUndoUnarchiveError: class MarkDoneUndoUnarchiveError extends Error {},
+  useMarkDoneArchiveInbox: () => ({ mutate: vi.fn() }),
+  undoMarkDoneArchiveInbox: vi.fn(),
   useUnsubscribeArchiveInbox: () => ({ mutate: state.unsubscribeArchive }),
   undoUnsubscribeArchiveInbox: vi.fn(),
   useSnoozeInbox: () => ({ mutateAsync: state.snooze }),
@@ -410,7 +418,9 @@ describe("InboxSection", () => {
     fireEvent.mouseEnter(rows()[0]!.firstElementChild!);
     const theirs = await screen.findByText("Their comment", { selector: "[data-inbox-card] p" }, { timeout: 2000 });
     fireEvent.click(within(theirs.closest<HTMLElement>("[data-inbox-card]")!).getByRole("button", { name: label }));
-    expect(state.unsubscribeArchive).toHaveBeenCalledWith({ id: "n1", issueId: "issue-a", scope: "issue" });
+    expect(state.unsubscribeArchive).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "n1", issueId: "issue-a", scope: "issue" }),
+    );
   });
 
   it("closes the card when the row is pressed, and keeps a pending hover from reopening it", async () => {
@@ -424,12 +434,19 @@ describe("InboxSection", () => {
     await waitFor(() => expect(card()).toBeNull());
 
     // Pressed before the hover delay ran out: the card stays shut.
-    fireEvent.mouseLeave(trigger);
-    fireEvent.pointerLeave(trigger);
-    fireEvent.mouseEnter(trigger);
-    fireEvent.pointerDown(trigger);
-    await new Promise((resolve) => setTimeout(resolve, 700));
-    expect(card()).toBeNull();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      fireEvent.mouseLeave(trigger);
+      fireEvent.pointerLeave(trigger);
+      fireEvent.mouseEnter(trigger);
+      fireEvent.pointerDown(trigger);
+      await act(async () => {
+        vi.advanceTimersByTime(700);
+      });
+      expect(card()).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
 
     // Leaving the row lets the next hover show it again.
     fireEvent.mouseLeave(trigger);
@@ -768,7 +785,42 @@ describe("InboxSection", () => {
       kind: "batch_archived",
       count: 1,
       itemIds: ["n1"],
+      href: "/acme/inbox?issue=issue-a",
     });
+  });
+
+  it("refocuses the undone row only when archiving from the sidebar took the open row", async () => {
+    const initial = [
+      item({ id: "n1", issue_id: "issue-a", title: "Open one" }),
+      item({ id: "n2", issue_id: "issue-b", title: "Other one", created_at: "2026-11-09T08:00:00Z" }),
+    ];
+    apiMock.listInbox.mockResolvedValue(initial);
+    const { nav } = renderSection(initial, "issue-a");
+
+    try {
+      // 1. Archive non-open row B -> Undo (Z) must NOT yank focus off A.
+      const archiveButtons = screen.getAllByRole("button", { name: "Archive" });
+      fireEvent.click(archiveButtons[1]!);
+      await waitFor(() => expect(hasInboxUndo()).toBe(true));
+      expect(nav.push).not.toHaveBeenCalled();
+      await act(async () => {
+        fireEvent.keyDown(document, { key: "z", code: "KeyZ" });
+      });
+      await waitFor(() => expect(state.unarchive).toHaveBeenCalledWith("n2"));
+      expect(nav.push).not.toHaveBeenCalled();
+
+      // 2. Archive open row A -> advances to B -> Undo (Z) refocuses A.
+      fireEvent.click(archiveButtons[0]!);
+      await waitFor(() => expect(hasInboxUndo()).toBe(true));
+      expect(nav.push).toHaveBeenCalledWith("/acme/inbox?issue=issue-b");
+      await act(async () => {
+        fireEvent.keyDown(document, { key: "z", code: "KeyZ" });
+      });
+      await waitFor(() => expect(nav.push).toHaveBeenLastCalledWith("/acme/inbox?issue=issue-a"));
+      expect(state.unarchive).toHaveBeenCalledWith("n1");
+    } finally {
+      dismissInboxUndo();
+    }
   });
 
   it("keeps a bulk archive that spares the open row from moving it", async () => {
@@ -806,7 +858,7 @@ describe("InboxSection", () => {
   it("snoozes a row from its hover button", async () => {
     renderSection([item({ id: "n1", issue_id: "issue-a" })]);
     fireEvent.click(screen.getByRole("button", { name: "Snooze" }));
-    fireEvent.click(await screen.findByRole("menuitem", { name: /^1 day/ }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /^(Tomorrow|Today)/ }));
     expect(state.snooze).toHaveBeenCalledWith({ id: "n1", until: expect.any(Date) });
   });
 
@@ -942,6 +994,23 @@ describe("InboxSection", () => {
     expect(state.unarchive).toHaveBeenCalledWith("a1");
   });
 
+  it("keeps the open archived question when the sidebar restores nothing", async () => {
+    apiMock.listArchivedInboxPage.mockResolvedValue({
+      items: [
+        item({ id: "a1", issue_id: "issue-x", title: "Closed", type: "agent_question", archived: true }),
+        item({ id: "a2", issue_id: "issue-y", title: "Next", archived: true }),
+      ],
+      nextCursor: null,
+      hasMore: false,
+    });
+    state.unarchive.mockResolvedValueOnce({ archived: true, count: 0 });
+    const { nav } = renderSection([], null, "/acme/inbox?view=archived&issue=issue-x");
+    const [button] = await screen.findAllByRole("button", { name: "Move back to Inbox" });
+    await act(async () => { fireEvent.click(button!); });
+    expect(state.unarchive).toHaveBeenCalledWith("a1");
+    expect(nav.replace).not.toHaveBeenCalled();
+  });
+
   it("lands again on every click of an archived row, and moves the page on when the open one is restored", async () => {
     apiMock.listArchivedInboxPage.mockResolvedValue({
       items: [
@@ -962,7 +1031,9 @@ describe("InboxSection", () => {
 
     const [restoreOpen] = screen.getAllByRole("button", { name: "Move back to Inbox" });
     fireEvent.click(restoreOpen!);
-    expect(nav.replace).toHaveBeenCalledWith("/acme/inbox?view=archived&issue=issue-y");
+    // The open row stays until the server confirms.
+    expect(nav.replace).not.toHaveBeenCalled();
+    await waitFor(() => expect(nav.replace).toHaveBeenCalledWith("/acme/inbox?view=archived&issue=issue-y"));
     expect(state.unarchive).toHaveBeenCalledWith("a1");
     expect(useInboxSelectionStore.getState().leftRowKeyByWorkspace["ws-1"]).toBe("issue-x");
     expect(useInboxSelectionStore.getState().transitionByWorkspace["ws-1"]).toMatchObject({
@@ -1083,6 +1154,95 @@ describe("InboxSection", () => {
     expect(await screen.findByText("No notifications match your filters")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
     expect(useInboxFilterStore.getState().filtersByWorkspace["ws-1"]).toBeUndefined();
+  });
+
+  it("marks archived rows an agent is working on or queued for while keeping the timestamp beside the avatar", async () => {
+    const fiveMinAgo = new Date(Date.now() - 5 * 60_000).toISOString();
+    const twoHoursAgo = new Date(Date.now() - 2 * 60 * 60_000).toISOString();
+    const oneDayAgo = new Date(Date.now() - 24 * 60 * 60_000).toISOString();
+    apiMock.listArchivedInboxPage.mockResolvedValue({
+      items: [
+        item({ id: "a1", issue_id: "issue-a", title: "Archived working", archived: true, created_at: fiveMinAgo }),
+        item({ id: "a2", issue_id: "issue-b", title: "Archived queued", archived: true, created_at: twoHoursAgo }),
+        item({ id: "a3", issue_id: "issue-c", title: "Archived idle", archived: true, created_at: oneDayAgo }),
+      ],
+      nextCursor: null,
+      hasMore: false,
+    });
+    renderSection([], null, "/acme/inbox?view=archived", [
+      { id: "t1", issue_id: "issue-a", agent_id: "a1", status: "running" },
+      { id: "t2", issue_id: "issue-b", agent_id: "a2", status: "queued" },
+    ]);
+
+    const working = await screen.findByRole("link", { name: /^Archived working/ });
+    expect(working).toHaveTextContent("Working");
+    expect(working.querySelector(".shimmer-text")).not.toBeNull();
+    const workingTime = working.querySelector(".tabular-nums")!;
+    const workingAgents = working.querySelector("[data-testid=agents]")!;
+    expect(workingTime).toHaveTextContent("5m");
+    expect(workingAgents).not.toBeNull();
+    expect(workingTime.compareDocumentPosition(workingAgents) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(working.parentElement).toHaveClass("pr-2");
+
+    const queued = screen.getByRole("link", { name: /^Archived queued/ });
+    expect(queued).toHaveTextContent("Queued");
+    expect(queued.querySelector(".shimmer-text")).toBeNull();
+    const queuedTime = queued.querySelector(".tabular-nums")!;
+    const queuedAgents = queued.querySelector("[data-testid=agents]")!;
+    expect(queuedTime).toHaveTextContent("2h");
+    expect(queuedAgents).not.toBeNull();
+    expect(queuedTime.compareDocumentPosition(queuedAgents) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(queued.parentElement).toHaveClass("pr-2");
+
+    const idle = screen.getByRole("link", { name: /^Archived idle/ });
+    expect(idle.querySelector(".shimmer-text")).toBeNull();
+    expect(idle.querySelector(".tabular-nums")).toHaveTextContent("1d");
+    expect(idle.querySelector("[data-testid=agents]")).toBeNull();
+    expect(idle.parentElement).not.toHaveClass("pr-2");
+  });
+
+  it("marks snoozed rows an agent is working on or queued for while keeping the return time beside the avatar", async () => {
+    const until = "2099-01-01T09:00:00Z";
+    renderSection(
+      [],
+      null,
+      "/acme/inbox?view=snoozed",
+      [
+        { id: "t1", issue_id: "issue-a", agent_id: "a1", status: "running" },
+        { id: "t2", issue_id: "issue-b", agent_id: "a2", status: "queued" },
+      ],
+      [
+        { issue_id: "issue-a", issue_identifier: "MUL-1", issue_title: "Snoozed working", issue_status: "in_progress", item_id: "z1", snoozed_until: until, snoozed_at: "2026-11-10T09:00:00Z", updates: 0 },
+        { issue_id: "issue-b", issue_identifier: "MUL-2", issue_title: "Snoozed queued", issue_status: "todo", item_id: "z2", snoozed_until: until, snoozed_at: "2026-11-10T09:00:00Z", updates: 0 },
+        { issue_id: "issue-c", issue_identifier: "MUL-3", issue_title: "Snoozed idle", issue_status: "todo", item_id: "z3", snoozed_until: until, snoozed_at: "2026-11-10T09:00:00Z", updates: 0 },
+      ],
+    );
+
+    const working = await screen.findByRole("link", { name: /^Snoozed working/ });
+    expect(working).toHaveTextContent("Working");
+    expect(working.querySelector(".shimmer-text")).not.toBeNull();
+    const workingTime = working.querySelector(".tabular-nums")!;
+    const workingAgents = working.querySelector("[data-testid=agents]")!;
+    expect(workingTime.textContent?.trim().length).toBeGreaterThan(0);
+    expect(workingAgents).not.toBeNull();
+    expect(workingTime.compareDocumentPosition(workingAgents) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(working.parentElement).toHaveClass("pr-2");
+
+    const queued = screen.getByRole("link", { name: /^Snoozed queued/ });
+    expect(queued).toHaveTextContent("Queued");
+    expect(queued.querySelector(".shimmer-text")).toBeNull();
+    const queuedTime = queued.querySelector(".tabular-nums")!;
+    const queuedAgents = queued.querySelector("[data-testid=agents]")!;
+    expect(queuedTime.textContent?.trim().length).toBeGreaterThan(0);
+    expect(queuedAgents).not.toBeNull();
+    expect(queuedTime.compareDocumentPosition(queuedAgents) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(queued.parentElement).toHaveClass("pr-2");
+
+    const idle = screen.getByRole("link", { name: /^Snoozed idle/ });
+    expect(idle.querySelector(".shimmer-text")).toBeNull();
+    expect(idle.querySelector(".tabular-nums")?.textContent?.trim().length).toBeGreaterThan(0);
+    expect(idle.querySelector("[data-testid=agents]")).toBeNull();
+    expect(idle.parentElement).not.toHaveClass("pr-2");
   });
 });
 
@@ -1237,6 +1397,27 @@ describe("InboxSection with every row shown", () => {
     fireEvent.click(screen.getByRole("button", { name: "Show 25 more..." }));
     expect(rows()).toHaveLength(30);
   });
+
+  it("wraps Show fewer in PanelStickyCollapse when expanded, including virtualized lists", async () => {
+    const restore = installLayout();
+    try {
+      renderInPanel(80);
+      const showMore = screen.getByRole("button", { name: /^Show \d+ more/ });
+      expect(showMore.parentElement).not.toHaveAttribute("data-slot", "panel-sticky-collapse");
+
+      fireEvent.click(showMore);
+      const showFewer = await screen.findByRole("button", { name: "Show fewer" });
+      expect(showFewer.parentElement).toHaveAttribute("data-slot", "panel-sticky-collapse");
+
+      fireEvent.click(showFewer);
+      expect(screen.getByRole("button", { name: /^Show \d+ more/ }).parentElement).not.toHaveAttribute(
+        "data-slot",
+        "panel-sticky-collapse",
+      );
+    } finally {
+      restore();
+    }
+  });
 });
 
 describe("InboxSection while the Inbox loads", () => {
@@ -1354,5 +1535,13 @@ describe("InboxSection kept open row while an agent works", () => {
     expect(
       await screen.findByText("Leo Park is working · Leaves the Inbox when you move on"),
     ).toBeInTheDocument();
+
+    // Settled sidebar row still offers Open in new tab on right-click while hiding live actions.
+    fireEvent.contextMenu(rows()[0]!.firstElementChild!);
+    const menu = await screen.findByRole("menu");
+    expect(within(menu).getByRole("menuitem", { name: "Open in new tab" })).toBeInTheDocument();
+    expect(within(menu).queryByRole("menuitem", { name: "Mark as unread" })).toBeNull();
+    expect(within(menu).queryByRole("menuitem", { name: "Archive" })).toBeNull();
+    expect(within(menu).queryByRole("menuitem", { name: "Delete" })).toBeNull();
   });
 });

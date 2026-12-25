@@ -22,7 +22,10 @@ import (
 // verdict-driven reply back to the user, mirroring slack/replier.go:
 //   - NeedsBinding: mint a single-use binding token, reply with the link to
 //     the in-product redeem page (/telegram/bind).
-//   - AgentOffline / AgentArchived: a status notice.
+//   - AgentOffline / AgentWaiting / AgentArchived: a status notice. Telegram's
+//     typing indicator is gone after a few seconds, so without one a message
+//     queued for an offline runtime looks ignored.
+//   - InvokeDenied: a permission notice, only ever in the sender's private chat.
 //   - FreshPending / ChatStarted / IssueUsage: command confirmation or corrective guidance.
 //   - Ingested with an /issue result: creation or duplicate confirmation.
 //   - Dropped addressed /issue commands: an authorization/status refusal.
@@ -32,6 +35,7 @@ const (
 	msgChatStarted    = "✅ Started a new Multica chat. Your next message will enter it."
 	msgIssueUsage     = "Please include an issue title. Use:\n\n/issue <title>\n[description] (optional)"
 	msgIssueNotMember = "You're not a member of this Multica workspace, so I can't file an issue for you. Ask a workspace admin to invite you, then send the command again."
+	msgInvokeDenied   = "⚠️ You don't have permission to run this agent. Ask its owner if you need to use it."
 	msgIssueDisabled  = "This Telegram bot isn't connected to Multica (or was disconnected). Ask a workspace admin to reconnect it."
 )
 
@@ -107,6 +111,11 @@ func (r *OutboundReplier) Reply(ctx context.Context, inst engine.ResolvedInstall
 			r.logger.WarnContext(ctx, "telegram replier: offline notice failed",
 				"installation_id", util.UUIDToString(inst.ID), "error", err)
 		}
+	case engine.OutcomeAgentWaiting:
+		if err := r.post(ctx, inst, msg, msgAgentWaiting); err != nil {
+			r.logger.WarnContext(ctx, "telegram replier: waiting notice failed",
+				"installation_id", util.UUIDToString(inst.ID), "error", err)
+		}
 	case engine.OutcomeAgentArchived:
 		if err := r.post(ctx, inst, msg, msgAgentArchived); err != nil {
 			r.logger.WarnContext(ctx, "telegram replier: archived notice failed",
@@ -130,6 +139,11 @@ func (r *OutboundReplier) Reply(ctx context.Context, inst engine.ResolvedInstall
 	case engine.OutcomeIssueUsage:
 		if err := r.post(ctx, inst, msg, msgIssueUsage); err != nil {
 			r.logger.WarnContext(ctx, "telegram replier: issue usage reply failed",
+				"installation_id", util.UUIDToString(inst.ID), "error", err)
+		}
+	case engine.OutcomeInvokeDenied:
+		if err := r.sendInvokeDenied(ctx, inst, msg); err != nil {
+			r.logger.WarnContext(ctx, "telegram replier: invoke-denied notice failed",
 				"installation_id", util.UUIDToString(inst.ID), "error", err)
 		}
 	case engine.OutcomeIngested:
@@ -181,6 +195,20 @@ func (r *OutboundReplier) sendBindingPrompt(ctx context.Context, inst engine.Res
 	bindURL := r.appURL + r.bindingPath + "?token=" + url.QueryEscape(token.Raw)
 	text := "👋 To start chatting with me, link your Telegram account to Multica:\n" + bindURL + "\n(This link expires in 15 minutes.)"
 	return r.post(ctx, inst, msg, text)
+}
+
+// sendInvokeDenied tells a member the agent is not theirs to run. A group
+// trigger is answered in the sender's own private chat, whose chat id is their
+// user id: a line in the group would tell everyone there who was refused and
+// that the agent is someone's private one. The sender normally has that chat
+// already, since the binding link is only handed out there.
+func (r *OutboundReplier) sendInvokeDenied(ctx context.Context, inst engine.ResolvedInstallation, msg channel.InboundMessage) error {
+	if msg.Source.ChatType == channel.ChatTypeGroup {
+		msg.Source.ChatID = msg.Source.SenderID
+		msg.Source.ThreadID = ""
+		msg.MessageID = ""
+	}
+	return r.post(ctx, inst, msg, msgInvokeDenied)
 }
 
 // post resolves the installation's bot token from the carried platform row

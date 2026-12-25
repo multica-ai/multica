@@ -2,19 +2,36 @@
 -- statuses plus custom ones, all stored in four lifecycle categories.
 
 -- name: SeedIssueStatusEntries :exec
--- Idempotent seed of the 7 built-ins. Safe to call concurrently from multiple
--- pods during a rolling deploy: the unique (workspace_id, key) index makes a
--- losing racer a no-op rather than an error. Initial positions are 0; the list's
--- built-in tiebreak preserves the seed order until an admin reorders the group.
-INSERT INTO issue_status (workspace_id, key, name, description, category, color, is_system, position)
+-- Idempotent seed of the 7 built-ins for existing or self-healed workspaces
+-- where backlog stays parked by default. Safe to call concurrently from
+-- multiple pods during a rolling deploy: the unique (workspace_id, key) index
+-- makes a losing racer a no-op rather than an error. Initial positions are 0;
+-- the list's built-in tiebreak preserves the seed order until an admin reorders
+-- the group.
+INSERT INTO issue_status (workspace_id, key, name, description, category, color, is_system, position, parks_agent)
 VALUES
-    (sqlc.arg('workspace_id')::uuid, 'backlog', 'Backlog', 'Parked. Assigning an issue here never starts an agent run.', 'unstarted', '#6b7280', TRUE, 0),
-    (sqlc.arg('workspace_id')::uuid, 'todo', 'Todo', 'Queued for work. Moving an issue here starts the assigned agent.', 'unstarted', '#6b7280', TRUE, 0),
-    (sqlc.arg('workspace_id')::uuid, 'in_progress', 'In Progress', 'Actively being worked on.', 'started', '#f59e0b', TRUE, 0),
-    (sqlc.arg('workspace_id')::uuid, 'in_review', 'In Review', 'Work delivered, waiting on human review. Finalizes the autopilot run.', 'started', '#22c55e', TRUE, 0),
-    (sqlc.arg('workspace_id')::uuid, 'done', 'Done', 'Completed.', 'done', '#3b82f6', TRUE, 0),
-    (sqlc.arg('workspace_id')::uuid, 'blocked', 'Blocked', 'Stalled on an external dependency.', 'started', '#ef4444', TRUE, 0),
-    (sqlc.arg('workspace_id')::uuid, 'cancelled', 'Cancelled', 'Decided not to do.', 'closed', '#6b7280', TRUE, 0)
+    (sqlc.arg('workspace_id')::uuid, 'backlog', 'Backlog', 'Parked. Assigning an issue here never starts an agent run.', 'unstarted', '#6b7280', TRUE, 0, TRUE),
+    (sqlc.arg('workspace_id')::uuid, 'todo', 'Todo', 'Queued for work. Moving an issue here starts the assigned agent.', 'unstarted', '#6b7280', TRUE, 0, FALSE),
+    (sqlc.arg('workspace_id')::uuid, 'in_progress', 'In Progress', 'Actively being worked on.', 'started', '#f59e0b', TRUE, 0, FALSE),
+    (sqlc.arg('workspace_id')::uuid, 'in_review', 'In Review', 'Work delivered, waiting on human review. Finalizes the autopilot run.', 'started', '#22c55e', TRUE, 0, FALSE),
+    (sqlc.arg('workspace_id')::uuid, 'done', 'Done', 'Completed.', 'done', '#3b82f6', TRUE, 0, FALSE),
+    (sqlc.arg('workspace_id')::uuid, 'blocked', 'Blocked', 'Stalled on an external dependency.', 'started', '#ef4444', TRUE, 0, FALSE),
+    (sqlc.arg('workspace_id')::uuid, 'cancelled', 'Cancelled', 'Decided not to do.', 'closed', '#6b7280', TRUE, 0, FALSE)
+ON CONFLICT DO NOTHING;
+
+-- name: SeedNewWorkspaceIssueStatusEntries :exec
+-- Idempotent seed for newly created workspaces (MUL-11419): backlog starts
+-- with parks_agent = FALSE so assigning an agent/squad in Backlog auto-starts
+-- by default. Admins can turn parking on per status at any time.
+INSERT INTO issue_status (workspace_id, key, name, description, category, color, is_system, position, parks_agent)
+VALUES
+    (sqlc.arg('workspace_id')::uuid, 'backlog', 'Backlog', 'Unstarted. Assigning an agent or squad here starts work right away.', 'unstarted', '#6b7280', TRUE, 0, FALSE),
+    (sqlc.arg('workspace_id')::uuid, 'todo', 'Todo', 'Queued for work. Moving an issue here starts the assigned agent.', 'unstarted', '#6b7280', TRUE, 0, FALSE),
+    (sqlc.arg('workspace_id')::uuid, 'in_progress', 'In Progress', 'Actively being worked on.', 'started', '#f59e0b', TRUE, 0, FALSE),
+    (sqlc.arg('workspace_id')::uuid, 'in_review', 'In Review', 'Work delivered, waiting on human review. Finalizes the autopilot run.', 'started', '#22c55e', TRUE, 0, FALSE),
+    (sqlc.arg('workspace_id')::uuid, 'done', 'Done', 'Completed.', 'done', '#3b82f6', TRUE, 0, FALSE),
+    (sqlc.arg('workspace_id')::uuid, 'blocked', 'Blocked', 'Stalled on an external dependency.', 'started', '#ef4444', TRUE, 0, FALSE),
+    (sqlc.arg('workspace_id')::uuid, 'cancelled', 'Cancelled', 'Decided not to do.', 'closed', '#6b7280', TRUE, 0, FALSE)
 ON CONFLICT DO NOTHING;
 
 -- name: ListIssueStatusEntries :many
@@ -52,7 +69,7 @@ WHERE id = sqlc.arg('id')::uuid
 -- name: CreateIssueStatusEntry :one
 -- Custom statuses only: is_system is never set here, so the canonical-key and
 -- non-archivable CHECK constraints can only ever apply to seeded rows.
-INSERT INTO issue_status (workspace_id, key, name, description, category, color, icon, position)
+INSERT INTO issue_status (workspace_id, key, name, description, category, color, icon, position, parks_agent)
 VALUES (
     sqlc.arg('workspace_id')::uuid,
     sqlc.arg('key')::text,
@@ -66,7 +83,8 @@ VALUES (
          WHERE workspace_id = sqlc.arg('workspace_id')::uuid
 		   AND category = sqlc.arg('category')::text),
         0
-    )
+    ),
+    sqlc.arg('parks_agent')::bool
 )
 RETURNING *;
 
@@ -80,10 +98,24 @@ UPDATE issue_status SET
     color = COALESCE(sqlc.narg('color'), color),
     icon = COALESCE(sqlc.narg('icon'), icon),
     position = COALESCE(sqlc.narg('position'), position),
+    parks_agent = COALESCE(sqlc.narg('parks_agent'), parks_agent),
     updated_at = now()
 WHERE id = sqlc.arg('id')::uuid
   AND workspace_id = sqlc.arg('workspace_id')::uuid
   AND is_system = FALSE
+  AND archived_at IS NULL
+RETURNING *;
+
+-- name: UpdateBuiltInStatusParksAgent :one
+-- Among built-in statuses, only backlog may toggle agent parking. Presentation
+-- fields stay locked by omitting them from this statement.
+UPDATE issue_status SET
+    parks_agent = sqlc.arg('parks_agent')::bool,
+    updated_at = now()
+WHERE id = sqlc.arg('id')::uuid
+  AND workspace_id = sqlc.arg('workspace_id')::uuid
+  AND is_system = TRUE
+  AND key = 'backlog'
   AND archived_at IS NULL
 RETURNING *;
 

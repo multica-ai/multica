@@ -130,6 +130,17 @@ describe("workflow helpers (MUL-7420)", () => {
     // Without a catalog the board order alone decides, as before.
     expect(workflowNextStatus(withWontFix, "editing")).toBe("wont_fix");
   });
+
+  it("names no next column for an agent step that routes by its instructions (MUL-11131)", () => {
+    const routed = (handler: IssueWorkflowStep["handler"]) => ({
+      ...content,
+      steps: content.steps.map((s) => (s.status_key === "drafting" ? { ...s, handler, route_by_instructions: true } : s)),
+    });
+    expect(workflowNextStatus(routed({ type: "agent", id: "a-1" }), "drafting")).toBe("");
+    expect(workflowNextStatus(routed({ type: "squad", id: "s-1" }), "drafting")).toBe("");
+    // Only a running handler reads instructions; anyone else keeps the board order.
+    expect(workflowNextStatus(routed({ type: "member", id: "u-1" }), "drafting")).toBe("editing");
+  });
 });
 
 describe("projectMoveMayHandOff", () => {

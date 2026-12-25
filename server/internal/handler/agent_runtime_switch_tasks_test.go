@@ -135,7 +135,7 @@ func TestUpdateAgent_RuntimeSwitch_RetryLeavesSessionOnOldRuntime(t *testing.T) 
 		"assignee_id":   agentID,
 	})
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID)
+		testPool.Exec(context.Background(), testutil.DeleteTasksWhere(`issue_id = $1`), issueID)
 	})
 	const oldSession = "session-from-old-runtime"
 	runningID := dbfx.Task(t, agentID, testutil.Cols{

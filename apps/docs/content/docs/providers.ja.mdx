@@ -21,7 +21,7 @@ Multica は 31 種類の AI コーディングツールに対応しています�
 
 | ツール | 検出コマンド | セッション再開 | Multica による MCP 管理 | Multica でのモデル選択 | スキルの注入先 |
 |---|---|---:|---:|---:|---|
-| Antigravity | `agy` | ✓ | — | ✓ | `.agents/skills/` |
+| Antigravity | `agy` | ✓ | ✓ | ✓ | `.agents/skills/` |
 | Claude Code | `claude` | ✓ | ✓ | ✓ | `.claude/skills/` |
 | CodeBuddy | `codebuddy` | ✓ | ✓ | ✓ | `.codebuddy/skills/` |
 | CodeArts | `codearts` | ✓ | ✓ | ✓ | `.codeartsdoer/skills/` |
@@ -80,7 +80,7 @@ Amp ではデーモンまたはエージェントの環境に `AMP_API_KEY` も�
    ```
 
    Windows では 1 行目を `irm https://raw.githubusercontent.com/multica-ai/multica/main/scripts/install.ps1 | iex` にします。セルフホストのインスタンスでは[セルフホストクイックスタート](/self-host-quickstart)のコマンドを使います。
-3. **ランタイム** ページでそのコンピューターの下にツールが表示されていることを確認します。`multica runtime list` でも確認できます。あとで別のツールを入れたら、`multica daemon restart` を実行するかデスクトップアプリを開き直します。
+3. **ランタイム** ページでそのコンピューターの下にツールが表示されていることを確認します。`multica runtime list` でも確認できます。起動中のデーモンは 2 分ごとに新しいツールを確認します。
 4. そのランタイムで[エージェントを作成](/agents-create)し、タスクを割り当てます。
 
 デーモンの `PATH` から見えない場所にツールを入れた場合は、`MULTICA_<PREFIX>_PATH` でその場所を指定します。[環境変数](/environment-variables#デーモン設定)を参照してください。1 台のコンピューターに複数のツールを載せられ、1 つのワークスペースに複数のコンピューターをつなげるので、同じボードの上で、あるマシンでは Claude Code、別のマシンでは Codex や Kimi を動かせます。
@@ -99,7 +99,10 @@ Amp ではデーモンまたはエージェントの環境に `AMP_API_KEY` も�
 | Hermes | 0.22.3 |
 | Kiro CLI | 2.33.0 |
 | MiniMax Code | 0.7.4 |
+| OpenCode | 2.2.7 |
 | Pi | 1.4.0 |
+
+OpenCode では、割り込みに対応した組み込みの ACP 通信方式が必要です。カスタムコマンド、カスタム実行引数、強制的に使用する `run` 通信方式は割り込みに対応していません。
 
 Antigravity と Cursor Agent の割り込みは、Multica が実行の作業ディレクトリに置くフックファイル（`.agents/hooks.json` または `.cursor/hooks.json`）を使い、実行の終了時に削除されます。さらに、Windows 以外のランタイムと、デーモンが管理する作業ディレクトリ、または `worktree` モードのローカルディレクトリが必要です（フックファイルは実行が納品するブランチに含まれません）。`in_place` モードのローカルディレクトリ、リポジトリのサブディレクトリを指すローカルディレクトリ、独自のフックファイルがすでにある作業ディレクトリでは、割り込みは利用できません。
 
@@ -143,9 +146,11 @@ Claude Code および組み込みの Qoder CLI ランタイムでは、ローカ
 
 ## MCP 設定
 
-Amp、Factory Droid、Antigravity、GitHub Copilot CLI、DevEco Code、Muse Code、ZeroClaw は、現時点ではエージェントの MCP 設定を読み取らないため、これらのツールではエージェント作成画面にこの項目が表示されません。
+Amp、Factory Droid、GitHub Copilot CLI、DevEco Code、Muse Code、ZeroClaw は、現時点ではエージェントの MCP 設定を読み取らないため、これらのツールではエージェント作成画面にこの項目が表示されません。
 
 Pi への管理 MCP 設定の引き渡しには Pi 0.99.0 以降が必要です。それより古い Pi でも、MCP 設定のないエージェントは引き続き実行できます。
+
+Antigravity への管理 MCP 設定の引き渡しには `agy` 1.5.31 以降が必要です。それより古いバージョンでも、MCP 設定のないエージェントは引き続き実行できます。Antigravity が接続できるのは、ローカル（stdio）と Streamable HTTP の MCP サーバーだけです。従来の SSE トランスポートを使うサーバーはその実行から除外され、エージェントにはそのサーバーが利用できないことが伝えられます。
 
 <Callout type="warning">
 MCP server のコマンド、引数、環境変数は、エージェント設定の一部としてサーバーに保存されます。共有する必要がないローカルの認証情報を設定へ直接入力しないでください。

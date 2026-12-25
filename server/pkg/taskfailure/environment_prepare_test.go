@@ -31,6 +31,10 @@ func TestNormalizeDaemonReasonUpgradesEnvironmentPrepare(t *testing.T) {
 		// OpenClaw CLI cannot parse is not a process the agent ran.
 		"malformed openclaw config": "prepare execution environment: execenv: prepare openclaw config: " +
 			"read openclaw agents.list: exit status 1",
+		// The per-task temp dir fails the same way, before any agent runs. The
+		// word "quota" is what sends the untagged text to provider_quota_limit,
+		// which tells the user their model account is out of credit.
+		"task temp dir disk quota": "prepare task temp dir: mkdir /tmp/multica-task-628832100: disk quota exceeded",
 	}
 
 	// Every agent-side label an older daemon can produce here is wrong for the

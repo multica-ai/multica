@@ -318,3 +318,13 @@ func TestTruncatedBodyIsReportedAsNetworkFailure(t *testing.T) {
 		t.Errorf("ExitCodeFor = %d, want %d", got, ExitNetwork)
 	}
 }
+
+func TestStallTimeoutRejectsOverflowingSeconds(t *testing.T) {
+	t.Setenv("MULTICA_HTTP_TIMEOUT", "")
+	// 1e10 seconds does not fit in a time.Duration; it must not wrap into a
+	// negative stall timeout.
+	t.Setenv("MULTICA_HTTP_STALL_TIMEOUT", "10000000000")
+	if got := StallTimeout(); got != defaultStallTimeout {
+		t.Fatalf("StallTimeout() = %v, want %v", got, defaultStallTimeout)
+	}
+}

@@ -17,6 +17,7 @@
     "chats": "对话",
     "skills": "Skills",
     "docs": "文档",
+    "settings": "设置",
     "cancelled": "已取消",
     "recent": "最近",
     "workspaces": "工作区",
@@ -41,11 +42,14 @@
     "new_autopilot": "新建自动化任务",
     "chat_with_agent": "和智能体对话",
     "change_theme": "切换主题...",
+    "cycle_page_width": "切换页面宽度",
     "send_feedback": "发送反馈",
     "copy_issue_link": "复制任务链接",
     "copy_identifier": "复制编号（{{identifier}}）",
     "fold_all_comments": "收起全部评论",
-    "unfold_all_comments": "展开全部评论"
+    "unfold_all_comments": "展开全部评论",
+    "switch_to_classic_layout": "切回旧版布局",
+    "switch_to_new_layout": "切回新版布局"
   },
   "issue": {
     "change_status": "更改状态...",
@@ -73,7 +77,7 @@
     "copy_link": "复制项目链接"
   },
   "agent": {
-    "chat": "和 {{name}} 对话",
+    "chat": "与 {{name}} 新建对话",
     "assign_issue": "把任务指派给 {{name}}...",
     "new_issue": "新建任务给 {{name}}",
     "pin_in_chat": "在对话中固定",
@@ -89,7 +93,8 @@
     "archive": "归档",
     "mark_unread": "标为未读",
     "mark_all_read": "收件箱全部标为已读",
-    "archive_all_read": "归档收件箱全部已读"
+    "archive_all_read": "归档收件箱全部已读",
+    "mark_done_archive": "标为完成并归档"
   },
   "chat": {
     "link_project": "关联到项目...",
@@ -113,7 +118,8 @@
   "theme": {
     "light": "浅色",
     "dark": "深色",
-    "system": "跟随系统"
+    "system": "跟随系统",
+    "browse_store": "浏览主题商店..."
   },
   "toast": {
     "link_copied": "已复制链接",
@@ -139,7 +145,7 @@
   },
   "best": {
     "assign": "把 {{subject}} 指派给 {{name}}",
-    "chat": "和 {{name}} 对话",
+    "chat": "与 {{name}} 新建对话",
     "new_issue_in": "在 {{name}} 下新建任务"
   },
   "types": {

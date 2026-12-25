@@ -226,7 +226,7 @@ function SourceCard({
 }) {
   return (
     <div
-      className={`rounded-md border px-3 py-2.5 transition-colors ${
+      className={`rounded-md border p-3 transition-colors ${
         active ? "border-primary bg-primary/5" : ""
       }`}
     >
@@ -305,6 +305,7 @@ function UrlForm({
             placeholder="https://clawhub.ai/owner/skill"
             className="font-mono text-body"
             onKeyDown={(e) => {
+              if (isImeComposing(e)) return;
               if (e.key === "Enter") submit();
             }}
           />

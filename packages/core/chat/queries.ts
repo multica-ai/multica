@@ -1,15 +1,22 @@
 import {
+  InfiniteQueryObserver,
   infiniteQueryOptions,
+  QueryObserver,
   queryOptions,
   useQuery,
+  useQueryClient,
   type InfiniteData,
   type QueryClient,
 } from "@tanstack/react-query";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useSyncExternalStore } from "react";
 import { api } from "../api";
+import { useOptionalWS, type WSStatus } from "../realtime/context";
+import { useTaskMessageSubscription } from "../realtime/task-message-subscription";
+import type { AgentTask } from "../types/agent";
 import type { TaskMessagePayload } from "../types/events";
 import type {
   ChatMessagesPage,
+  ChatPendingTask,
   ChatQuickActionsFailureState,
   ChatQuickActionsPendingState,
   ChatSession,
@@ -39,7 +46,6 @@ export const chatKeys = {
   all: (wsId: string) => ["chat", wsId] as const,
   /** Full sessions list (active + archived); the dropdown splits locally. */
   sessions: (wsId: string) => [...chatKeys.all(wsId), "sessions"] as const,
-  session: (wsId: string, id: string) => [...chatKeys.all(wsId), "session", id] as const,
   messagesAll: () => ["chat", "messages"] as const,
   messages: (sessionId: string) => [...chatKeys.messagesAll(), sessionId] as const,
   messagesPageAll: () => ["chat", "messages-page"] as const,
@@ -140,15 +146,6 @@ export function chatPinnedAgentsOptions(wsId: string) {
   });
 }
 
-export function chatSessionOptions(wsId: string, id: string) {
-  return queryOptions({
-    queryKey: chatKeys.session(wsId, id),
-    queryFn: () => api.getChatSession(id),
-    enabled: !!id,
-    staleTime: Infinity,
-  });
-}
-
 export function chatMessagesOptions(sessionId: string) {
   return queryOptions({
     queryKey: chatKeys.messages(sessionId),
@@ -174,7 +171,8 @@ export function chatMessagesPageOptions(sessionId: string, limit = 50) {
 /**
  * Pending task for a chat session — the "is something still running?" signal.
  * Refetched via WS invalidation in useRealtimeSync when chat:message / chat:done
- * / task:completed / task:failed arrive.
+ * / task:completed / task:failed arrive, and by usePendingChatTurnPolling while
+ * the socket is not connected.
  */
 export function pendingChatTaskOptions(sessionId: string) {
   return queryOptions({
@@ -183,6 +181,99 @@ export function pendingChatTaskOptions(sessionId: string) {
     enabled: !!sessionId,
     staleTime: Infinity,
   });
+}
+
+/** How often an open conversation re-reads its running turn while realtime is down. */
+export const PENDING_TURN_POLL_MS = 5_000;
+
+const subscribeNone = () => () => {};
+const offline = (): WSStatus => "offline";
+
+/**
+ * One poll of a running turn. While the server still has it in flight, take
+ * the server's view of it (status, queue order) and refresh its transcript.
+ * Once it has left, load the saved reply before dropping the turn — the order
+ * chat:done uses, so the live row hands over to the reply in place — then
+ * refresh what task:completed would: the session list and the running
+ * indicators. If the history fails to load the turn stays, and the next poll
+ * retries.
+ */
+async function pollPendingChatTurn(
+  qc: QueryClient,
+  wsId: string | null | undefined,
+  sessionId: string,
+  taskId: string,
+): Promise<void> {
+  const pendingKey = chatKeys.pendingTask(sessionId);
+  const before = qc.getQueryData<ChatPendingTask>(pendingKey);
+  const pending = await api.getPendingChatTask(sessionId).catch(() => null);
+  if (!pending) return;
+  if (
+    pending.task_id === taskId ||
+    pending.queued_tasks?.some((queued) => queued.task_id === taskId)
+  ) {
+    // A send or another write during the request is newer than this snapshot.
+    if (qc.getQueryData(pendingKey) === before) qc.setQueryData(pendingKey, pending);
+    void qc.invalidateQueries({ queryKey: chatKeys.taskMessages(pending.task_id ?? taskId) });
+    return;
+  }
+  try {
+    await Promise.all([
+      qc.invalidateQueries({ queryKey: chatKeys.messages(sessionId) }, { throwOnError: true }),
+      qc.invalidateQueries({ queryKey: chatKeys.messagesPage(sessionId) }, { throwOnError: true }),
+    ]);
+  } catch {
+    return;
+  }
+  void qc.invalidateQueries({ queryKey: chatKeys.taskMessages(taskId) });
+  await qc.invalidateQueries({ queryKey: pendingKey });
+  if (wsId) {
+    void qc.invalidateQueries({ queryKey: chatKeys.sessions(wsId) });
+    void qc.invalidateQueries({ queryKey: chatKeys.pendingTasks(wsId) });
+  }
+}
+
+/**
+ * A running turn moves only on realtime events: its transcript streams as
+ * task:message, and chat:done / task:completed end it. These caches never go
+ * stale on their own, and the reconnect refetch runs only once a socket
+ * authenticates, so a socket that never connects — a self-hosted proxy that
+ * does not forward `/ws`, a `wsUrl` nothing answers — left the turn running
+ * with no output until something else refetched it, such as Stop (#11627).
+ * Poll the turn while the socket is not connected; a connected one costs
+ * nothing.
+ */
+export function usePendingChatTurnPolling(
+  wsId: string | null | undefined,
+  sessionId: string,
+  taskId: string | null | undefined,
+) {
+  const qc = useQueryClient();
+  const ws = useOptionalWS();
+  const status = useSyncExternalStore(
+    ws?.subscribeStatus ?? subscribeNone,
+    ws?.getStatus ?? offline,
+    offline,
+  );
+  const pollTaskId = ws && status !== "connected" && sessionId && isTaskMessageTaskId(taskId)
+    ? taskId
+    : null;
+  useEffect(() => {
+    if (!pollTaskId) return;
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout>;
+    // Chained rather than an interval, so a slow server never has two polls
+    // cancelling each other's refetch.
+    const poll = async () => {
+      await pollPendingChatTurn(qc, wsId, sessionId, pollTaskId);
+      if (!stopped) timer = setTimeout(poll, PENDING_TURN_POLL_MS);
+    };
+    timer = setTimeout(poll, PENDING_TURN_POLL_MS);
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
+  }, [qc, wsId, sessionId, pollTaskId]);
 }
 
 /**
@@ -217,11 +308,25 @@ export function chatWakeupsOptions(sessionId: string) {
 
 /**
  * How many trailing assistant turns' task timelines to warm after prefetching
- * a session's newest message page. Keeps the visible tail from expanding
- * asynchronously when `AssistantMessage` upgrades from plain text to its
- * collapsible `TimelineView`, while capping cache entries for MUL-6396.
+ * a session's newest message page: about as many as a desktop viewport shows.
+ * Keeps the visible tail from expanding asynchronously when `AssistantMessage`
+ * upgrades from plain text to its collapsible `TimelineView`, while capping
+ * cache entries for MUL-6396.
  */
-const PREFETCH_TAIL_TASK_LIMIT = 2;
+const PREFETCH_TAIL_TASK_LIMIT = 4;
+
+/** The newest settled replies' task ids in a cached session, newest first. */
+function cachedTailTaskIds(qc: QueryClient, sessionId: string): string[] {
+  const newestMessages =
+    qc.getQueryData<InfiniteData<ChatMessagesPage>>(chatKeys.messagesPage(sessionId))
+      ?.pages?.[0]?.messages ?? [];
+  const taskIds = new Set<string>();
+  for (let i = newestMessages.length - 1; i >= 0 && taskIds.size < PREFETCH_TAIL_TASK_LIMIT; i--) {
+    const m = newestMessages[i];
+    if (m?.role === "assistant" && isTaskMessageTaskId(m.task_id)) taskIds.add(m.task_id);
+  }
+  return [...taskIds];
+}
 
 /**
  * Warms a chat session's conversation queries in parallel so archiving and
@@ -240,23 +345,31 @@ export async function prefetchChatSession(
     qc.prefetchQuery(pendingChatTaskOptions(sessionId)),
     qc.prefetchQuery(chatWakeupsOptions(sessionId)),
   ]);
+  await Promise.all(
+    cachedTailTaskIds(qc, sessionId).map((taskId) => qc.prefetchQuery(taskMessagesOptions(taskId))),
+  );
+}
 
-  const newestMessages =
-    qc.getQueryData<InfiniteData<ChatMessagesPage>>(chatKeys.messagesPage(sessionId))
-      ?.pages?.[0]?.messages ?? [];
-  const tailTaskIds: string[] = [];
-  const seen = new Set<string>();
-  for (let i = newestMessages.length - 1; i >= 0 && tailTaskIds.length < PREFETCH_TAIL_TASK_LIMIT; i--) {
-    const m = newestMessages[i];
-    if (!m || m.role !== "assistant" || !isTaskMessageTaskId(m.task_id) || seen.has(m.task_id)) {
-      continue;
-    }
-    seen.add(m.task_id);
-    tailTaskIds.push(m.task_id);
-  }
-  if (tailTaskIds.length > 0) {
-    await Promise.all(tailTaskIds.map((taskId) => qc.prefetchQuery(taskMessagesOptions(taskId))));
-  }
+/**
+ * Keeps a loaded session's queries from being garbage-collected until the
+ * returned function is called. The observers are disabled, so realtime writes
+ * still land in the cache, but an event or a reconnect only marks it stale: the
+ * refetch waits until the session is opened.
+ */
+export function holdChatSession(qc: QueryClient, sessionId: string): () => void {
+  const enabled = false;
+  const observers = [
+    new InfiniteQueryObserver(qc, { ...chatMessagesPageOptions(sessionId), enabled }),
+    new QueryObserver(qc, { ...pendingChatTaskOptions(sessionId), enabled }),
+    new QueryObserver(qc, { ...chatWakeupsOptions(sessionId), enabled }),
+    // Loaded timelines only: an empty entry would pass isTaskMessageTimelineHeld,
+    // and a late frame written into it would read as the whole transcript.
+    ...cachedTailTaskIds(qc, sessionId)
+      .filter((taskId) => qc.getQueryData(chatKeys.taskMessages(taskId)) !== undefined)
+      .map((taskId) => new QueryObserver(qc, { ...taskMessagesOptions(taskId), enabled })),
+  ];
+  const releases = observers.map((observer) => observer.subscribe(() => {}));
+  return () => releases.forEach((release) => release());
 }
 
 export function myChatWakeupsOptions(wsId: string) {
@@ -291,19 +404,48 @@ export function taskMessagesOptions(taskId: string) {
   });
 }
 
-/** A visible run follows WS updates and backfills on mount and completion. */
-export function useTaskMessages(taskId: string, isLive: boolean, enabled = true) {
+/**
+ * How long after a run ends its log can still grow. A cancelled run is marked
+ * ended first; its daemon then stops the agent and reports the last messages,
+ * which takes up to about a minute.
+ */
+export const TASK_MESSAGES_SETTLE_MS = 2 * 60_000;
+
+/**
+ * A visible run follows WS updates and backfills on mount and completion. A
+ * live run is subscribed to, since the server sends its frames only to the
+ * clients that subscribed; each confirmed subscription refetches, which covers
+ * frames written between the first fetch and the subscription.
+ *
+ * An ended run is read again only while its cache may miss the tail: frames
+ * stop once no view subscribes, so a log last written before the run settled
+ * can be cut short. One written after that is complete and is not refetched.
+ */
+export function useTaskMessages(
+  task: Pick<AgentTask, "id" | "completed_at">,
+  isLive: boolean,
+  enabled = true,
+) {
+  const taskId = task.id;
+  const settledAt = Date.parse(task.completed_at ?? "") + TASK_MESSAGES_SETTLE_MS;
   const query = useQuery({
     ...taskMessagesOptions(taskId),
     enabled: enabled && isTaskMessageTaskId(taskId),
-    refetchOnMount: "always",
-    refetchOnWindowFocus: "always",
+    // Without an end time settledAt is NaN, and the log never counts as settled.
+    staleTime: ({ state }) => (isLive || state.dataUpdatedAt >= settledAt ? Infinity : 0),
+    refetchOnMount: isLive ? "always" : true,
+    refetchOnWindowFocus: isLive ? "always" : true,
   });
   const previous = useRef({ isLive, enabled });
   const { refetch } = query;
+  useTaskMessageSubscription(
+    enabled && isLive && isTaskMessageTaskId(taskId) ? taskId : null,
+    () => void refetch(),
+  );
   useEffect(() => {
+    // Enabling an ended run needs no refetch here: the query fetches if stale.
     if (enabled && isTaskMessageTaskId(taskId)
-      && (!previous.current.enabled || (previous.current.isLive && !isLive))) {
+      && (isLive ? !previous.current.enabled : previous.current.isLive)) {
       void refetch({ cancelRefetch: false });
     }
     previous.current = { isLive, enabled };

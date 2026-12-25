@@ -21,7 +21,7 @@ export const starPromptDevFeature: DevFeature = {
         { label: "Showings", value: showings },
         { label: "Starred", value: day(user?.star_prompt_starred_at) },
       ],
-      note: "Shows when an agent's issue moves to done.",
+      note: "Shows after 3 clean completed tasks once typing settles.",
     };
   },
   actions: [

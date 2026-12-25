@@ -60,8 +60,8 @@ func TestPriceForModelAliasAnthropicCurrentGeneration(t *testing.T) {
 
 func TestPriceForModelAliasCodexCurrentGeneration(t *testing.T) {
 	// OpenAI's standard short-context rates: cache read = 0.1x input (90%
-	// cached-input discount; 0.05x on GPT-6.2 Sol, GPT-6.1 Sol, and GPT-6.1
-	// Terra), cache write = 1.25x input.
+	// cached-input discount; 0.05x on GPT-6.3 Astra, GPT-6.2 Astra, GPT-6.2
+	// Sol, GPT-6.1 Sol, and GPT-6.1 Terra), cache write = 1.25x input.
 	cases := []struct {
 		model string
 		want  ModelPrice
@@ -69,6 +69,22 @@ func TestPriceForModelAliasCodexCurrentGeneration(t *testing.T) {
 		{
 			model: "gpt-6-astra",
 			want:  ModelPrice{Provider: "openai", Model: "gpt-6-astra", InputPerM: 10, CacheReadPerM: 1, CacheWritePerM: 12.5, OutputPerM: 50},
+		},
+		{
+			model: "gpt-6.3-astra",
+			want:  ModelPrice{Provider: "openai", Model: "gpt-6.3-astra", InputPerM: 8, CacheReadPerM: 0.4, CacheWritePerM: 10, OutputPerM: 40},
+		},
+		{
+			model: "openai/gpt-6.3-astra[1m]",
+			want:  ModelPrice{Provider: "openai", Model: "gpt-6.3-astra", InputPerM: 8, CacheReadPerM: 0.4, CacheWritePerM: 10, OutputPerM: 40},
+		},
+		{
+			model: "gpt-6.2-astra",
+			want:  ModelPrice{Provider: "openai", Model: "gpt-6.2-astra", InputPerM: 8, CacheReadPerM: 0.4, CacheWritePerM: 10, OutputPerM: 40},
+		},
+		{
+			model: "codex/gpt-6.2-astra",
+			want:  ModelPrice{Provider: "openai", Model: "gpt-6.2-astra", InputPerM: 8, CacheReadPerM: 0.4, CacheWritePerM: 10, OutputPerM: 40},
 		},
 		{
 			model: "gpt-5.6-sol",
@@ -147,6 +163,10 @@ func TestPriceForModelAliasCodexCurrentGeneration(t *testing.T) {
 	// sides surface these as unmapped instead of silently pricing them.
 	for _, model := range []string{
 		"gpt-6-astra-pro",
+		"gpt-6.3-astra-pro",
+		"gpt-6-3-astra",
+		"gpt-6.2-astra-pro",
+		"gpt-6-2-astra",
 		"gpt-6.2-sol-pro",
 		"gpt-6-2-sol",
 		"gpt-6.1-sol-pro",
@@ -694,7 +714,7 @@ func TestPriceForModelAliasAnthropicFable51(t *testing.T) {
 	}
 }
 
-func TestPriceForModelAliasAnthropicSonnetAndHaiku55(t *testing.T) {
+func TestPriceForModelAliasAnthropicClaude5Minors(t *testing.T) {
 	cases := []struct {
 		aliases []string
 		want    ModelPrice
@@ -709,6 +729,32 @@ func TestPriceForModelAliasAnthropicSonnetAndHaiku55(t *testing.T) {
 				"claude-sonnet-5-latest",
 			},
 			want: ModelPrice{Provider: "anthropic", Model: "claude-sonnet-5", InputPerM: 2, CacheReadPerM: 0.2, CacheWritePerM: 2.5, OutputPerM: 10},
+		},
+		{
+			aliases: []string{
+				"claude-opus-5-6",
+				"claude-opus-5.6",
+				"anthropic/claude-opus-5-6",
+				"anthropic:claude-opus-5.6",
+				"claude-opus-5-6[1m]",
+				"claude-opus-5-6-20261201",
+				"claude-opus-5-6-2026-12-01[1m]",
+				"claude-opus-5-6-latest",
+			},
+			want: ModelPrice{Provider: "anthropic", Model: "claude-opus-5-6", InputPerM: 4, CacheReadPerM: 0.2, CacheWritePerM: 5, OutputPerM: 20},
+		},
+		{
+			aliases: []string{
+				"claude-sonnet-5-6",
+				"claude-sonnet-5.6",
+				"anthropic/claude-sonnet-5-6",
+				"anthropic:claude-sonnet-5.6",
+				"claude-sonnet-5-6[1m]",
+				"claude-sonnet-5-6-20261201",
+				"claude-sonnet-5-6-2026-12-01[1m]",
+				"claude-sonnet-5-6-latest",
+			},
+			want: ModelPrice{Provider: "anthropic", Model: "claude-sonnet-5-6", InputPerM: 2, CacheReadPerM: 0.1, CacheWritePerM: 2.5, OutputPerM: 10},
 		},
 		{
 			aliases: []string{
@@ -749,10 +795,10 @@ func TestPriceForModelAliasAnthropicSonnetAndHaiku55(t *testing.T) {
 	}
 }
 
-func TestPriceForModelAliasAnthropicSonnetAndHaikuUnknownVariants(t *testing.T) {
+func TestPriceForModelAliasAnthropicUnknownVariants(t *testing.T) {
 	for _, model := range []string{
-		"claude-sonnet-5-6",
-		"claude-sonnet-5.6",
+		"claude-sonnet-5-7",
+		"claude-sonnet-5.7",
 		"claude-sonnet-5-55",
 		"claude-haiku-5-6",
 		"claude-haiku-5.6",
@@ -763,7 +809,7 @@ func TestPriceForModelAliasAnthropicSonnetAndHaikuUnknownVariants(t *testing.T) 
 			t.Errorf("PriceForModelAlias(%q) resolved to %+v; want unmapped", model, got)
 		}
 	}
-	for _, base := range []string{"claude-sonnet-5", "claude-sonnet-5-5", "claude-haiku-5-5"} {
+	for _, base := range []string{"claude-opus-5-6", "claude-sonnet-5", "claude-sonnet-5-5", "claude-sonnet-5-6", "claude-haiku-5-5"} {
 		for _, suffix := range []string{"x", "-preview", "-latest-preview", "-20261001x", "[1m]junk", "[1m][2m]", "[]"} {
 			model := base + suffix
 			if got, ok := PriceForModelAlias(model); ok {
@@ -817,7 +863,8 @@ func TestPriceForModelAliasAnthropicOpus55(t *testing.T) {
 	// frontend's exact-key lookup.
 	for _, model := range []string{
 		"claude-opus-5-1",
-		"claude-opus-5.6",
+		"claude-opus-5-7",
+		"claude-opus-5.7",
 		"claude-opus-5-55",
 		"claude-opus-5-5x",
 		"claude-opus-5-5-latest-preview",

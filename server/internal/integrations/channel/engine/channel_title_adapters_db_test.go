@@ -49,7 +49,7 @@ func TestChannelStartTitleCommandMappingDB(t *testing.T) {
 				installType = "lark"
 			}
 			installation := fx.Insert(t, "channel_installation", dbfx.Cols{"workspace_id": fx.WorkspaceID, "agent_id": agent, "channel_type": installType, "config": dbfx.Raw("'{}'::jsonb"), "status": "active", "installer_user_id": fx.UserID})
-			fx.Cleanup(t, `DELETE FROM chat_session WHERE workspace_id=$1`, fx.WorkspaceID)
+			fx.Cleanup(t, dbfx.DeleteChatSessionsWhere("workspace_id = $1"), fx.WorkspaceID)
 			fx.Cleanup(t, `DELETE FROM channel_chat_session_binding WHERE installation_id=$1`, installation)
 			fx.Cleanup(t, `DELETE FROM channel_chat_context_generation WHERE chat_session_id IN (SELECT id FROM chat_session WHERE workspace_id=$1)`, fx.WorkspaceID)
 			fx.Cleanup(t, `DELETE FROM chat_message WHERE chat_session_id IN (SELECT id FROM chat_session WHERE workspace_id=$1)`, fx.WorkspaceID)
@@ -87,6 +87,18 @@ func TestChannelStartTitleCommandMappingDB(t *testing.T) {
 			}
 			if body != msg.Text {
 				t.Errorf("persisted context=%q, want %q", body, msg.Text)
+			}
+
+			// A bare /new sent as a reply leaves no instruction: the Chat is
+			// named after the replied-to message, not its markup.
+			bare := channel.InboundMessage{MessageID: "bare", Text: "<quoted_message message_id=\"7:3\" sender=\"Team Bot\" type=\"text\">\nHistorical subject\n</quoted_message>", HasSelectedContext: true, Source: channel.Source{ChannelType: channel.Type(platform), ChatType: channel.ChatTypeP2P, ChatID: suffix + "-bare", SenderID: "sender"}}
+			result, err = binder.StartSession(ctx, engine.StartSessionParams{Installation: engine.ResolvedInstallation{ID: asUUID(installation), WorkspaceID: asUUID(fx.WorkspaceID), AgentID: asUUID(agent)}, Creator: asUUID(fx.UserID), Sender: asUUID(fx.UserID), Message: bare, PersistMessage: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			fx.QueryRow(t, `SELECT title FROM chat_session WHERE id=$1`, result.SessionID).Scan(&title)
+			if title != "Historical subject" {
+				t.Errorf("bare reply title=%q, want the replied-to message", title)
 			}
 		})
 	}

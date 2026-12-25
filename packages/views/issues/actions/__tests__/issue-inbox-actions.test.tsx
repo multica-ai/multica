@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -6,32 +6,46 @@ import { toast } from "sonner";
 import { agentTaskSnapshotOptions } from "@multica/core/agents";
 import { setApiInstance } from "@multica/core/api";
 import type { ApiClient } from "@multica/core/api/client";
+import { configStore } from "@multica/core/config";
+import { myPendingAppRequestsOptions } from "@multica/core/connected-apps";
+import { COMPOSIO_MCP_APPS_FLAG } from "@multica/core/feature-flags";
 import { type InboxBarAction, noteInboxAutoArchive, noteInboxBarAction } from "@multica/core/inbox/auto-archive";
 import { useInboxFilterStore } from "@multica/core/inbox/filter-store";
 import { inboxListOptions, snoozedInboxOptions } from "@multica/core/inbox/queries";
 import { useInboxSelectionStore } from "@multica/core/inbox/selection-store";
-import { childIssuesOptions, issueDetailOptions, issueSubscribersOptions } from "@multica/core/issues/queries";
+import { childIssuesOptions, issueDetailOptions, issueSubscribersOptions, issueTimelineOptions } from "@multica/core/issues/queries";
 import { agentListOptions } from "@multica/core/workspace/queries";
-import type { Agent, AgentTask, InboxItem, Issue, SnoozedInboxIssue } from "@multica/core/types";
+import type { Agent, AgentTask, AppRequest, InboxItem, Issue, SnoozedInboxIssue } from "@multica/core/types";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@multica/ui/components/ui/dropdown-menu";
 import { renderWithI18n } from "../../../test/i18n";
+import { AppShellProvider } from "../../../layout/app-shell-context";
 import { NavigationProvider, type NavigationAdapter } from "../../../navigation";
 import { takeInboxUndo } from "../../../inbox/components/inbox-undo-toast";
-import { InboxBarVisibility } from "../../../inbox/components/inbox-bar";
-import { IssueInboxBar } from "../issue-inbox-actions";
+import { InboxArchivedBar } from "../../../inbox/components/inbox-bar";
+import { IssueInboxBar, IssueInboxMoreMenuItems, IssueSnoozeBar } from "../issue-inbox-actions";
 
 const state = vi.hoisted(() => ({
   archiveInbox: vi.fn(),
-  unarchiveInbox: vi.fn(() => Promise.resolve()),
+  unarchiveInbox: vi.fn(() => Promise.resolve({ archived: false, count: 1 })),
+  markDoneArchive: vi.fn(),
   unsubscribeArchive: vi.fn(),
-  markRead: vi.fn(),
-  markUnread: vi.fn(),
+  isGuest: false,
+  markRead: vi.fn(() => Promise.resolve()),
+  markUnread: vi.fn(() => Promise.resolve()),
   snooze: vi.fn(() => Promise.resolve()),
   unsnooze: vi.fn(() => Promise.resolve()),
+  snoozeIssue: vi.fn(() => Promise.resolve({ issue_id: "issue-1", item_id: "n-new", snoozed_until: "", count: 1, created: true })),
+  unsnoozeIssue: vi.fn(() => Promise.resolve({ issue_id: "issue-1", count: 0, discarded: 1 })),
 }));
 
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn(), dismiss: vi.fn() } }));
 vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws" }));
-vi.mock("@multica/core/permissions", () => ({ useIsGuest: () => false }));
+vi.mock("@multica/core/permissions", () => ({ useIsGuest: () => state.isGuest }));
 vi.mock("@multica/core/auth", () => ({
   useAuthStore: (selector: (state: { user: { id: string } }) => unknown) => selector({ user: { id: "member-1" } }),
 }));
@@ -43,13 +57,18 @@ vi.mock("@multica/core/paths", async (importOriginal) => {
 // per-call callbacks when the next issue's page replaces the header.
 vi.mock("@multica/core/inbox/mutations", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@multica/core/inbox/mutations")>()),
+  useMarkDoneArchiveInbox: () => ({ mutate: state.markDoneArchive }),
+  undoMarkDoneArchiveInbox: vi.fn(),
   useUnsubscribeArchiveInbox: () => ({ mutate: state.unsubscribeArchive }),
   undoUnsubscribeArchiveInbox: vi.fn(),
-  useMarkInboxRead: () => ({ mutate: state.markRead }),
-  useMarkInboxUnread: () => ({ mutate: state.markUnread }),
+  useMarkInboxRead: () => ({ mutateAsync: state.markRead }),
+  useMarkInboxUnread: () => ({ mutateAsync: state.markUnread }),
   useSnoozeInbox: () => ({ mutateAsync: state.snooze }),
   useUnsnoozeInbox: () => ({ mutateAsync: state.unsnooze }),
+  useSnoozeInboxIssue: () => ({ mutateAsync: state.snoozeIssue }),
+  useUnsnoozeInboxIssue: () => ({ mutateAsync: state.unsnoozeIssue }),
   cachedInboxSnoozedUntil: () => null,
+  cachedIssueSnoozedUntil: () => null,
 }));
 
 function item(overrides: Partial<InboxItem> & { id: string }): InboxItem {
@@ -81,22 +100,42 @@ const ROWS = [
   item({ id: "n-2", issue_id: "issue-2", created_at: "2026-11-11T08:00:00Z", details: { comment_id: "c-9" } }),
 ];
 
+/** Mirrors BreadcrumbHeader hosting IssueInboxBar + unified ⋯ dropdown. */
+function HeaderHarness({ issueId }: { issueId: string }) {
+  const [menuOpen, setMenuOpen] = useState(false);
+  return (
+    <header>
+      <IssueInboxBar issueId={issueId} onOpenMoreMenu={() => setMenuOpen(true)} />
+      <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
+        <DropdownMenuTrigger render={<button type="button" aria-label="More actions">⋯</button>} />
+        <DropdownMenuContent>
+          <IssueInboxMoreMenuItems issueId={issueId} />
+          <DropdownMenuItem>Copy link</DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </header>
+  );
+}
+
 function setup({
   rows = ROWS,
   issueId = "issue-1",
   snoozed = [],
+  tasks = [],
+  pendingAppRequests = [],
+  v1Enabled = false,
   theirs = false,
-  issueActions,
-  hidden = false,
+  children = [],
 }: {
   rows?: InboxItem[];
   issueId?: string;
   snoozed?: SnoozedInboxIssue[];
+  tasks?: AgentTask[];
+  pendingAppRequests?: AppRequest[];
+  v1Enabled?: boolean;
   /** The viewer follows the issue, and someone else owns it. */
   theirs?: boolean;
-  issueActions?: ReactNode;
-  /** Turned off in Settings. */
-  hidden?: boolean;
+  children?: Partial<Issue>[];
 } = {}) {
   const nav: NavigationAdapter = {
     push: vi.fn(),
@@ -113,10 +152,9 @@ function setup({
     listInbox: async () => rows,
     listSnoozedInbox: async () => snoozed,
     getInboxUnreadSummary: async () => [],
-    getAgentTaskSnapshot: async () => [],
-    // The child list refetches on mount; unsubscribing acts directly once it is known.
-    listChildIssues: async () => ({ issues: [] }),
-    // The bar's reason line shows the actor's avatar.
+    getAgentTaskSnapshot: async () => tasks,
+    listChildIssues: async () => ({ issues: children }),
+    listAppRequests: async () => ({ requests: pendingAppRequests, next_before: null }),
     getBaseUrl: () => "",
   } as unknown as ApiClient);
   const qc = new QueryClient({
@@ -124,7 +162,8 @@ function setup({
   });
   qc.setQueryData(inboxListOptions("ws").queryKey, rows);
   qc.setQueryData(snoozedInboxOptions("ws").queryKey, snoozed);
-  qc.setQueryData(agentTaskSnapshotOptions("ws").queryKey, []);
+  qc.setQueryData(agentTaskSnapshotOptions("ws").queryKey, tasks);
+  qc.setQueryData(myPendingAppRequestsOptions("ws").queryKey, pendingAppRequests);
   if (theirs) {
     qc.setQueryData(issueDetailOptions("ws", issueId).queryKey, {
       id: issueId,
@@ -135,21 +174,18 @@ function setup({
     qc.setQueryData(issueSubscribersOptions(issueId).queryKey, [
       { issue_id: issueId, user_type: "member", user_id: "member-1", reason: "commenter", created_at: SNOOZED_AT },
     ]);
-    qc.setQueryData(childIssuesOptions("ws", issueId).queryKey, []);
+    qc.setQueryData(childIssuesOptions("ws", issueId).queryKey, children as Issue[]);
   }
-  const page = (id: string | null) => (
-    <QueryClientProvider client={qc}>
-      <NavigationProvider value={nav}>
-        {id ? (
-          <InboxBarVisibility hidden={hidden}>
-            <IssueInboxBar issueId={id} issueActions={issueActions} />
-          </InboxBarVisibility>
-        ) : (
-          <span>Next issue</span>
-        )}
-      </NavigationProvider>
-    </QueryClientProvider>
-  );
+  const page = (id: string | null) => {
+    const content = id ? <HeaderHarness issueId={id} /> : <span>Next issue</span>;
+    return (
+      <QueryClientProvider client={qc}>
+        <NavigationProvider value={nav}>
+          {v1Enabled ? <AppShellProvider v1Enabled>{content}</AppShellProvider> : content}
+        </NavigationProvider>
+      </QueryClientProvider>
+    );
+  };
   const { rerender } = renderWithI18n(page(issueId));
   /** The route reaching another issue, which the same header then shows. */
   const arrive = (id: string) => rerender(page(id));
@@ -172,6 +208,7 @@ function pendingArchive() {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  state.isGuest = false;
   state.archiveInbox.mockImplementation(async (id: string) => item({ id, archived: true }));
   useInboxSelectionStore.setState({
     heldRows: {},
@@ -191,7 +228,7 @@ describe("IssueInboxBar", () => {
     state.snooze.mockRejectedValueOnce(new Error("snooze failed"));
     const nav = setup({ rows: [ROWS[0]!] });
     fireEvent.keyDown(document, { key: "h", code: "KeyH" });
-    fireEvent.click(await screen.findByRole("menuitem", { name: /^1 hour/ }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /^An hour from now/ }));
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith("snooze failed"));
     expect(nav.push).toHaveBeenCalledWith("/acme/inbox");
     expect(useInboxSelectionStore.getState().lastClearedByWorkspace.ws).toBeUndefined();
@@ -205,7 +242,7 @@ describe("IssueInboxBar", () => {
   it("keeps the last row on a later side-effect archive after undoing snooze", async () => {
     const nav = setup({ rows: [ROWS[0]!] });
     fireEvent.keyDown(document, { key: "h", code: "KeyH" });
-    fireEvent.click(await screen.findByRole("menuitem", { name: /^1 hour/ }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /^An hour from now/ }));
     await waitFor(() => expect(toast.success).toHaveBeenCalledOnce());
     act(() => nav.qc.setQueryData(inboxListOptions("ws").queryKey, []));
 
@@ -236,61 +273,70 @@ describe("IssueInboxBar", () => {
     expect(screen.queryByRole("button", { name: "Archive" })).toBeNull();
   });
 
-  it("offers the issue's actions before the notification's, without restating why it is here", () => {
-    setup({ issueActions: <button type="button">Set status</button> });
-    expect(screen.queryByText("Commented")).toBeNull();
-    const issueAction = screen.getByRole("button", { name: "Set status" });
-    const snooze = screen.getByRole("button", { name: "Snooze" });
-    expect(issueAction.compareDocumentPosition(snooze) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  });
-
-  it("leads with Archive as its one filled action, each named action with its shortcut beside it", () => {
+  it("renders open triage actions as monochrome icon-only ghost buttons and keeps names and shortcuts in tooltips", async () => {
     setup();
     const bar = document.querySelector<HTMLElement>("[data-inbox-bar]")!;
-    expect(bar.querySelectorAll('[data-slot="button"][data-variant="default"]')).toHaveLength(1);
+    expect(bar.querySelectorAll('[data-slot="button"][data-variant="default"]')).toHaveLength(0);
+    expect(bar.querySelectorAll('[data-slot="button"][data-variant="outline"]')).toHaveLength(0);
     const archive = screen.getByRole("button", { name: "Archive" });
-    expect(archive).toHaveAttribute("data-variant", "default");
-    expect(within(archive).getByText("E")).toBeInTheDocument();
-    expect(within(screen.getByRole("button", { name: "Snooze" })).getByText("H")).toBeInTheDocument();
-    // Archive ends the named actions; the rarer ones wait behind More, last.
-    const buttons = within(bar).getAllByRole("button");
-    expect(buttons.at(-2)).toBe(archive);
-    expect(buttons.at(-1)).toHaveAccessibleName("More notification actions");
+    const markDone = screen.getByRole("button", { name: "Mark as done & archive" });
+    const snooze = screen.getByRole("button", { name: "Snooze" });
+    for (const button of [snooze, markDone, archive]) {
+      expect(button).toHaveAttribute("data-variant", "ghost");
+      expect(button).toHaveAttribute("data-size", "icon-sm");
+      expect(button.textContent).toBe("");
+    }
+    expect(markDone.querySelector("svg")).not.toHaveClass("text-success");
+    expect(within(archive).queryByText("E")).toBeNull();
+    expect(within(markDone).queryByText("D")).toBeNull();
+    expect(within(snooze).queryByText("H")).toBeNull();
+    // No separate More button inside the bar: notification items live in the unified header ⋯ menu.
+    expect(within(bar).getAllByRole("button")).toEqual([snooze, markDone, archive]);
+
+    await act(async () => {
+      fireEvent.pointerEnter(archive, { pointerType: "mouse" });
+      fireEvent.mouseEnter(archive);
+      fireEvent.mouseMove(archive);
+    });
+    await waitFor(() => {
+      const tip = document.querySelector("[data-slot=tooltip-content]");
+      expect(tip).toHaveTextContent("Archive");
+      expect(tip).toHaveTextContent("E");
+    });
   });
 
-  it("moves on with Next as the settled group's one filled action", async () => {
+  it("moves on with Next as a quiet secondary action, without button-face keycaps", async () => {
     const nav = setup();
     act(() => nav.qc.setQueryData(inboxListOptions("ws").queryKey, [ROWS[1]!]));
     const next = await screen.findByRole("button", { name: "Next" });
-    expect(next).toHaveAttribute("data-variant", "default");
+    expect(next).toHaveAttribute("data-variant", "secondary");
     const undo = screen.getByRole("button", { name: "Undo archive" });
     expect(undo).toHaveAttribute("data-variant", "ghost");
-    expect(within(next).getByText("E")).toBeInTheDocument();
-    expect(within(undo).getByText("Z")).toBeInTheDocument();
+    expect(within(next).queryByText("E")).toBeNull();
+    expect(within(undo).queryByText("Z")).toBeNull();
   });
 
-  it("keeps the issue's actions once the notification has left the Inbox", async () => {
-    const nav = setup({ issueActions: <button type="button">Set status</button> });
-    act(() => nav.qc.setQueryData(inboxListOptions("ws").queryKey, [ROWS[1]!]));
-    expect(await screen.findByText("Archived")).toBeInTheDocument();
-    const issueAction = screen.getByRole("button", { name: "Set status" });
-    const undo = screen.getByRole("button", { name: "Undo archive" });
-    expect(issueAction.compareDocumentPosition(undo) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  it("renders Move back to Inbox in archived view as a quiet secondary action", () => {
+    const onRestore = vi.fn();
+    renderWithI18n(<InboxArchivedBar onRestore={onRestore} />);
+    const restore = screen.getByRole("button", { name: "Move back to Inbox" });
+    expect(restore).toHaveAttribute("data-variant", "secondary");
+    fireEvent.click(restore);
+    expect(onRestore).toHaveBeenCalledTimes(1);
   });
 
-  describe("after an action from the bar archives the notification", () => {
-    /** The bar's action, then the server's archive of it as the user's own. */
+  describe("after an action from the header archives the notification", () => {
+    /** The header's action, then the server's archive of it as the user's own. */
     const actFromBar = (nav: ReturnType<typeof setup>, action: InboxBarAction) => {
       noteInboxBarAction("issue-1", action);
       noteInboxAutoArchive({ issue_id: "issue-1", reason: "actor_acted" });
       act(() => nav.qc.setQueryData(inboxListOptions("ws").queryKey, [ROWS[1]!]));
     };
 
-    it("names the status it set, keeps the issue's actions, and undoes the archive", async () => {
-      const nav = setup({ issueActions: <button type="button">Set status</button> });
+    it("names the status it set and undoes the archive", async () => {
+      const nav = setup();
       actFromBar(nav, { type: "status", status: "in_progress" });
       expect(await screen.findByText("Changed to In Progress · Returns to Inbox on new activity")).toBeInTheDocument();
-      expect(screen.getByRole("button", { name: "Set status" })).toBeInTheDocument();
       expect(nav.push).not.toHaveBeenCalled();
 
       await act(async () => fireEvent.click(screen.getByRole("button", { name: "Undo archive" })));
@@ -324,7 +370,7 @@ describe("IssueInboxBar", () => {
     });
   });
 
-  it("keeps the mark unread and read toggle behind More, beside snooze", async () => {
+  it("prepends Mark unread/read into the unified header More menu above Issue actions", async () => {
     state.markRead.mockClear();
     state.markUnread.mockClear();
     useInboxSelectionStore.setState({ manualUnreadIdByWorkspace: {} });
@@ -332,23 +378,57 @@ describe("IssueInboxBar", () => {
     expect(screen.getByRole("button", { name: "Snooze" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Mark as unread" })).toBeNull();
 
-    fireEvent.click(screen.getByRole("button", { name: "More notification actions" }));
-    fireEvent.click(await screen.findByRole("menuitem", { name: /^Mark as unread/ }));
-    expect(state.markUnread).toHaveBeenCalledWith("n-1", expect.any(Object));
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    expect(await screen.findByText("Notification")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("menuitem", { name: /^Mark as unread/ }));
+    expect(state.markUnread).toHaveBeenCalledWith("n-1");
     expect(useInboxSelectionStore.getState().manualUnreadIdByWorkspace.ws).toBe("n-1");
     cleanup();
 
     setup({ rows: [{ ...ROWS[0]!, read: false }, ROWS[1]!] });
-    fireEvent.click(screen.getByRole("button", { name: "More notification actions" }));
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
     fireEvent.click(await screen.findByRole("menuitem", { name: /^Mark as read/ }));
-    expect(state.markRead).toHaveBeenCalledWith("n-1", expect.any(Object));
+    expect(state.markRead).toHaveBeenCalledWith("n-1");
     expect(useInboxSelectionStore.getState().manualUnreadIdByWorkspace.ws).toBeUndefined();
+  });
+
+  it("clears the manual-unread guard and reports error if mark-unread rejects after the dropdown closes", async () => {
+    let rejectUnread!: (err: Error) => void;
+    state.markUnread.mockImplementationOnce(
+      () => new Promise<void>((_, reject) => { rejectUnread = reject; }),
+    );
+    useInboxSelectionStore.setState({ manualUnreadIdByWorkspace: {} });
+    setup();
+
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /^Mark as unread/ }));
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+    expect(useInboxSelectionStore.getState().manualUnreadIdByWorkspace.ws).toBe("n-1");
+
+    await act(async () => rejectUnread(new Error("Mark unread rejected")));
+    expect(useInboxSelectionStore.getState().manualUnreadIdByWorkspace.ws).toBeUndefined();
+    expect(toast.error).toHaveBeenCalledWith("Mark unread rejected");
+  });
+
+  it("reports error if mark-read rejects after the dropdown closes", async () => {
+    let rejectRead!: (err: Error) => void;
+    state.markRead.mockImplementationOnce(
+      () => new Promise<void>((_, reject) => { rejectRead = reject; }),
+    );
+    setup({ rows: [{ ...ROWS[0]!, read: false }, ROWS[1]!] });
+
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /^Mark as read/ }));
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+
+    await act(async () => rejectRead(new Error("Mark read rejected")));
+    expect(toast.error).toHaveBeenCalledWith("Mark read rejected");
   });
 
   it("snoozes and moves on to the next notification", async () => {
     const nav = setup();
     fireEvent.keyDown(document, { key: "h", code: "KeyH" });
-    fireEvent.click(await screen.findByRole("menuitem", { name: /^1 hour/ }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /^An hour from now/ }));
     expect(state.snooze).toHaveBeenCalledWith({ id: "n-1", until: expect.any(Date) });
     expect(nav.push).toHaveBeenCalledWith("/acme/inbox?issue=issue-2");
   });
@@ -366,7 +446,7 @@ describe("IssueInboxBar", () => {
     expect(state.unsnooze).toHaveBeenCalledWith({ id: "n-1" });
   });
 
-  it("keeps when a snoozed issue comes back in the tooltip, for a group too narrow to show it", async () => {
+  it("keeps when a snoozed issue comes back in the tooltip, for a narrow header", async () => {
     const until = new Date(Date.now() + 60 * 60 * 1000).toISOString();
     setup({
       rows: [ROWS[1]!],
@@ -475,6 +555,7 @@ describe("IssueInboxBar", () => {
     const undo = vi.mocked(toast.success).mock.calls.at(-1)?.[1] as unknown as { action: { onClick: () => void } };
     await act(async () => undo.action.onClick());
     expect(state.unarchiveInbox).toHaveBeenCalledWith("n-1");
+    await waitFor(() => expect(nav.push).toHaveBeenLastCalledWith("/acme/inbox?issue=issue-1"));
   });
 
   it("still reports a failed archive after the next issue replaces this one", async () => {
@@ -549,24 +630,37 @@ describe("IssueInboxBar", () => {
     await waitFor(() => expect(state.archiveInbox).toHaveBeenCalledWith("n-1"));
   });
 
-  // Snooze, archive and unsubscribe share the bar; each key does only its own.
+  // Snooze, archive and unsubscribe share the header; each key does only its own.
   async function setupTheirs() {
     const nav = setup({ theirs: true });
-    // Unsubscribing acts directly (no scope to ask) once the More menu lists it as one item.
-    fireEvent.click(screen.getByRole("button", { name: "More notification actions" }));
-    await screen.findByRole("menuitem", { name: /^Unsubscribe & archive/ });
-    fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
-    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+    await waitFor(() => expect(nav.qc.isFetching()).toBe(0));
     return nav;
   }
 
   it("unsubscribes and moves on with Shift+E on someone else's issue", async () => {
     const nav = await setupTheirs();
     fireEvent.keyDown(document, { key: "E", code: "KeyE", shiftKey: true });
-    expect(state.unsubscribeArchive).toHaveBeenCalledWith({ id: "n-1", issueId: "issue-1", scope: "issue" });
+    expect(state.unsubscribeArchive).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "n-1", issueId: "issue-1", scope: "issue" }),
+    );
     await act(async () => {});
     expect(state.archiveInbox).not.toHaveBeenCalled();
     expect(nav.push).toHaveBeenCalledWith("/acme/inbox?issue=issue-2");
+  });
+
+  it("opens the unified header menu on Shift+E when the issue has sub-issues", async () => {
+    const nav = setup({ theirs: true, children: [{ id: "c1" }, { id: "c2" }] });
+    await waitFor(() => expect(nav.qc.isFetching()).toBe(0));
+    fireEvent.keyDown(document, { key: "E", code: "KeyE", shiftKey: true });
+    expect(await screen.findByText("This issue and its 2 sub-issues")).toBeInTheDocument();
+    expect(state.unsubscribeArchive).not.toHaveBeenCalled();
+  });
+
+  it("opens the unified header menu directly on Unsubscribe & archive without flashing scope when no sub-issues exist (MUL-11438)", async () => {
+    await setupTheirs();
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    expect(screen.getByRole("menuitem", { name: /^Unsubscribe & archive/ })).toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: "This issue only" })).toBeNull();
   });
 
   it("still only archives with E there", async () => {
@@ -579,14 +673,14 @@ describe("IssueInboxBar", () => {
   it("still only snoozes with H there", async () => {
     await setupTheirs();
     fireEvent.keyDown(document, { key: "h", code: "KeyH" });
-    expect(await screen.findByRole("menuitem", { name: /^1 hour/ })).toBeInTheDocument();
+    expect(await screen.findByRole("menuitem", { name: /^An hour from now/ })).toBeInTheDocument();
     expect(state.unsubscribeArchive).not.toHaveBeenCalled();
     expect(state.archiveInbox).not.toHaveBeenCalled();
   });
 
   it("offers no unsubscribe on an issue the viewer does not follow as a bystander", async () => {
     setup();
-    fireEvent.click(screen.getByRole("button", { name: "More notification actions" }));
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
     await screen.findByRole("menuitem", { name: /^Mark as unread/ });
     expect(screen.queryByRole("menuitem", { name: /Unsubscribe/ })).toBeNull();
   });
@@ -614,25 +708,26 @@ describe("IssueInboxBar", () => {
     );
   });
 
-  it("ends a settled group with More, which only unsubscribes, leaving the notification as it is", async () => {
+  it("places settled unsubscribe inside the unified More menu, leaving the notification as it is", async () => {
     const nav = setup({ theirs: true });
     act(() => nav.qc.setQueryData(inboxListOptions("ws").queryKey, [ROWS[1]!]));
     await screen.findByRole("button", { name: "Undo archive" });
 
-    const bar = document.querySelector<HTMLElement>("[data-inbox-bar]")!;
-    const more = within(bar).getAllByRole("button").at(-1)!;
-    expect(more).toHaveAccessibleName("More notification actions");
-    fireEvent.click(more);
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
     expect(await screen.findByRole("menuitem", { name: "Unsubscribe from this issue" })).toBeInTheDocument();
+    expect(screen.getByText("Notification")).toBeInTheDocument();
     expect(screen.queryByRole("menuitem", { name: /Mark as/ })).toBeNull();
     expect(screen.queryByRole("menuitem", { name: /archive/i })).toBeNull();
   });
 
-  it("leaves More out of a settled group with nothing behind it", async () => {
+  it("omits the Notification section from the unified More menu when settled and unsubscribing is not offered", async () => {
     const nav = setup();
     act(() => nav.qc.setQueryData(inboxListOptions("ws").queryKey, [ROWS[1]!]));
     await screen.findByRole("button", { name: "Undo archive" });
-    expect(screen.queryByRole("button", { name: "More notification actions" })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    expect(await screen.findByRole("menuitem", { name: "Copy link" })).toBeInTheDocument();
+    expect(screen.queryByText("Notification")).toBeNull();
   });
 
   it("opens the way to bring a snoozed issue back or change its time from when it comes back", async () => {
@@ -643,47 +738,58 @@ describe("IssueInboxBar", () => {
     });
     expect(screen.queryByRole("button", { name: "Change time" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: /^Back / }));
-    expect(await screen.findByText("Change time")).toBeInTheDocument();
+    expect(await screen.findByRole("textbox", { name: "Change time" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("menuitem", { name: /^Bring back now/ }));
     expect(state.unsnooze).toHaveBeenCalledWith({ id: "n-1" });
   });
-});
 
-describe("IssueInboxBar turned off in Settings", () => {
-  it("stays out of sight", () => {
-    setup({ hidden: true });
-    expect(document.querySelector("[data-inbox-bar]")!.closest(".invisible")).not.toBeNull();
-  });
+  it("reschedules and cancels a snoozed inbox reminder by issueId and clears its undo toast on H", async () => {
+    const until = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+    state.snoozeIssue.mockResolvedValue({
+      issue_id: "issue-1",
+      item_id: "n-1",
+      snoozed_until: until,
+      count: 1,
+      created: false,
+    });
+    setup({
+      rows: [ROWS[1]!],
+      snoozed: [
+        {
+          issue_id: "issue-1",
+          issue_identifier: "MUL-1",
+          issue_title: "Standalone task",
+          issue_status: "todo",
+          item_id: "n-1",
+          snoozed_until: until,
+          snoozed_at: SNOOZED_AT,
+          updates: 0,
+          standalone: true,
+        },
+      ],
+    });
 
-  it("still archives with E and moves on", async () => {
-    const nav = setup({ hidden: true });
-    fireEvent.keyDown(document, { key: "e", code: "KeyE" });
-    await waitFor(() => expect(state.archiveInbox).toHaveBeenCalledWith("n-1"));
-    expect(nav.push).toHaveBeenCalledWith("/acme/inbox?issue=issue-2");
-  });
+    // Reschedule from the Snoozed inbox header -> uses issue-level endpoint so a
+    // preceding cancel deleting n-1 cannot cause a 404.
+    fireEvent.click(screen.getByRole("button", { name: /^Back / }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /^In 3 hours/ }));
+    await waitFor(() =>
+      expect(state.snoozeIssue).toHaveBeenCalledWith(
+        expect.objectContaining({ issueId: "issue-1", issueIdentifier: "MUL-1" }),
+      ),
+    );
+    expect(state.snooze).not.toHaveBeenCalled();
 
-  it("still snoozes with H", async () => {
-    const nav = setup({ hidden: true });
+    // Press H to bring back -> dismisses the reschedule Undo toast so Z does not re-snooze.
     fireEvent.keyDown(document, { key: "h", code: "KeyH" });
-    fireEvent.click(await screen.findByRole("menuitem", { name: /^1 hour/ }));
-    expect(state.snooze).toHaveBeenCalledWith({ id: "n-1", until: expect.any(Date) });
-    expect(nav.push).toHaveBeenCalledWith("/acme/inbox?issue=issue-2");
-  });
+    await waitFor(() => expect(state.unsnooze).toHaveBeenCalledWith({ id: "n-1" }));
+    fireEvent.keyDown(document, { key: "z", code: "KeyZ" });
+    expect(state.snoozeIssue).toHaveBeenCalledTimes(1);
 
-  it("still unsubscribes with Shift+E on someone else's issue", async () => {
-    const nav = setup({ hidden: true, theirs: true });
-    // Until the child list is known it asks for the scope instead.
-    await waitFor(() => expect(nav.qc.isFetching()).toBe(0));
-    fireEvent.keyDown(document, { key: "E", code: "KeyE", shiftKey: true });
-    expect(state.unsubscribeArchive).toHaveBeenCalledWith({ id: "n-1", issueId: "issue-1", scope: "issue" });
-  });
-
-  it("still undoes a settled archive with Z", async () => {
-    const nav = setup({ hidden: true });
-    act(() => nav.qc.setQueryData(inboxListOptions("ws").queryKey, [ROWS[1]!]));
-    await screen.findByText("Archived");
-    await act(async () => fireEvent.keyDown(document, { key: "z", code: "KeyZ" }));
-    expect(state.unarchiveInbox).toHaveBeenCalledWith("n-1");
+    // Cancel snooze uses issue-level discard.
+    fireEvent.click(screen.getByRole("button", { name: /^Back / }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Cancel snooze" }));
+    expect(state.unsnoozeIssue).toHaveBeenCalledWith({ issueId: "issue-1", discard: true });
   });
 });
 
@@ -695,13 +801,14 @@ describe("IssueInboxBar once an action is undone", () => {
       rows.splice(0);
       return { ...original, archived: true };
     });
-    state.unarchiveInbox.mockImplementation(async () => { rows.push(original); });
+    state.unarchiveInbox.mockImplementation(async () => { rows.push(original); return { archived: false, count: 1 }; });
     const nav = setup({ rows });
     fireEvent.click(screen.getByRole("button", { name: "Archive" }));
     await waitFor(() => expect(toast.success).toHaveBeenCalled());
     expect(nav.push).toHaveBeenCalledWith("/acme/inbox");
     const undo = vi.mocked(toast.success).mock.calls.at(-1)?.[1] as unknown as { action: { onClick: () => void } };
     await act(async () => undo.action.onClick());
+    await waitFor(() => expect(nav.push).toHaveBeenLastCalledWith("/acme/inbox?issue=issue-1"));
     await screen.findByRole("button", { name: "Archive" });
     // The user continues reading the same issue; a later status change archives it.
     act(() => nav.qc.setQueryData(inboxListOptions("ws").queryKey, []));
@@ -765,5 +872,403 @@ describe("IssueInboxBar once an action is undone", () => {
 
     expect(await screen.findByText("Agent triggered · Returns to Inbox on new activity")).toBeInTheDocument();
     expect(nav.push).not.toHaveBeenCalled();
+  });
+  beforeEach(() => {
+    state.isGuest = false;
+  });
+
+  it("marks as done, archives, and advances to the next notification on button click and D shortcut", () => {
+    const nav = setup();
+    fireEvent.click(screen.getByRole("button", { name: "Mark as done & archive" }));
+    expect(state.markDoneArchive).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: "n-1",
+        issueId: "issue-1",
+        prevStatus: "in_progress",
+        returnHref: "/acme/inbox?issue=issue-1",
+      }),
+    );
+    expect(nav.push).toHaveBeenCalledWith("/acme/inbox?issue=issue-2");
+
+    state.markDoneArchive.mockClear();
+    (nav.push as ReturnType<typeof vi.fn>).mockClear();
+    act(() => nav.qc.setQueryData(inboxListOptions("ws").queryKey, [ROWS[1]!]));
+    nav.arrive("issue-2");
+    fireEvent.keyDown(document, { key: "d", code: "KeyD" });
+    expect(state.markDoneArchive).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: "n-2",
+        issueId: "issue-2",
+        prevStatus: "in_progress",
+        returnHref: "/acme/inbox?issue=issue-2",
+      }),
+    );
+    expect(nav.push).toHaveBeenCalledWith("/acme/inbox");
+    expect(useInboxSelectionStore.getState().lastClearedByWorkspace.ws).toMatchObject({
+      kind: "done_archived",
+      itemId: "n-2",
+      issueId: "issue-2",
+      prevStatus: "in_progress",
+    });
+  });
+
+  it.each(["done", "cancelled"] as const)(
+    "hides Mark as done and ignores D when the issue is already %s",
+    (terminalStatus) => {
+      setup({ rows: [item({ id: "n-1", issue_id: "issue-1", issue_status: terminalStatus })] });
+      expect(screen.queryByRole("button", { name: "Mark as done & archive" })).toBeNull();
+      fireEvent.keyDown(document, { key: "d", code: "KeyD" });
+      expect(state.markDoneArchive).not.toHaveBeenCalled();
+    },
+  );
+
+  it("hides Mark as done and ignores D for guests", () => {
+    state.isGuest = true;
+    setup();
+    expect(screen.queryByRole("button", { name: "Mark as done & archive" })).toBeNull();
+    fireEvent.keyDown(document, { key: "d", code: "KeyD" });
+    expect(state.markDoneArchive).not.toHaveBeenCalled();
+  });
+
+  it("hides Mark as done and ignores D for custom closed status even before status catalog loads", () => {
+    const nav = setup({
+      rows: [item({ id: "n-1", issue_id: "issue-1", issue_status: "wont_fix" })],
+    });
+    act(() => {
+      nav.qc.setQueryData(issueDetailOptions("ws", "issue-1").queryKey, {
+        id: "issue-1",
+        status: "wont_fix",
+        status_category: "closed",
+      } as Issue);
+    });
+    expect(screen.queryByRole("button", { name: "Mark as done & archive" })).toBeNull();
+    fireEvent.keyDown(document, { key: "d", code: "KeyD" });
+    expect(state.markDoneArchive).not.toHaveBeenCalled();
+  });
+
+  it("offers Mark as done & archive inside the unified header ⋯ menu when eligible", async () => {
+    setup();
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    const menuItem = await screen.findByRole("menuitem", { name: /Mark as done & archive/ });
+    fireEvent.click(menuItem);
+    expect(state.markDoneArchive).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: "n-1",
+        issueId: "issue-1",
+        prevStatus: "in_progress",
+      }),
+    );
+  });
+
+  it("skips active Working rows when archiving a Needs me issue under Multica 1.0", async () => {
+    const v1Rows = [
+      item({ id: "n-1", issue_id: "issue-1", created_at: "2026-11-12T09:00:00Z" }),
+      item({ id: "n-working", issue_id: "issue-working", type: "status_changed", created_at: "2026-11-12T08:00:00Z" }),
+      item({ id: "n-3", issue_id: "issue-3", created_at: "2026-11-12T07:00:00Z" }),
+    ];
+    const nav = setup({
+      rows: v1Rows,
+      issueId: "issue-1",
+      v1Enabled: true,
+      tasks: [{ id: "task-1", issue_id: "issue-working", agent_id: "agent-1", status: "running" } as AgentTask],
+    });
+
+    fireEvent.keyDown(document, { key: "e", code: "KeyE" });
+
+    await waitFor(() => expect(state.archiveInbox).toHaveBeenCalledWith("n-1"));
+    expect(nav.push).toHaveBeenCalledWith("/acme/inbox?issue=issue-3");
+  });
+
+  it("clears selection instead of jumping into Working when archiving the last Needs me issue under Multica 1.0", async () => {
+    const v1Rows = [
+      item({ id: "n-1", issue_id: "issue-1", created_at: "2026-11-12T09:00:00Z" }),
+      item({ id: "n-working", issue_id: "issue-working", type: "status_changed", created_at: "2026-11-12T08:00:00Z" }),
+    ];
+    const nav = setup({
+      rows: v1Rows,
+      issueId: "issue-1",
+      v1Enabled: true,
+      tasks: [{ id: "task-1", issue_id: "issue-working", agent_id: "agent-1", status: "running" } as AgentTask],
+    });
+
+    fireEvent.keyDown(document, { key: "e", code: "KeyE" });
+
+    await waitFor(() => expect(state.archiveInbox).toHaveBeenCalledWith("n-1"));
+    expect(nav.push).toHaveBeenCalledWith("/acme/inbox");
+  });
+
+  it("advances to the next Needs me row after agent-triggered auto-archive under Multica 1.0", () => {
+    const v1Rows = [
+      item({ id: "n-1", issue_id: "issue-1", created_at: "2026-11-12T09:00:00Z" }),
+      item({ id: "n-working", issue_id: "issue-working", type: "status_changed", created_at: "2026-11-12T08:00:00Z" }),
+      item({ id: "n-3", issue_id: "issue-3", created_at: "2026-11-12T07:00:00Z" }),
+    ];
+    const nav = setup({
+      rows: v1Rows,
+      issueId: "issue-1",
+      v1Enabled: true,
+      tasks: [{ id: "task-1", issue_id: "issue-working", agent_id: "agent-1", status: "running" } as AgentTask],
+    });
+
+    // User replies on issue-1 and triggers an agent: backend auto-archives n-1 and queues a task on issue-1.
+    act(() => {
+      noteInboxAutoArchive({ issue_id: "issue-1", reason: "actor_acted", trigger: "agent_triggered" });
+      nav.qc.setQueryData(inboxListOptions("ws").queryKey, v1Rows.slice(1));
+      nav.qc.setQueryData(agentTaskSnapshotOptions("ws").queryKey, [
+        { id: "task-1", issue_id: "issue-working", agent_id: "agent-1", status: "running" } as AgentTask,
+        { id: "task-2", issue_id: "issue-1", agent_id: "agent-2", status: "queued" } as AgentTask,
+      ]);
+    });
+
+    fireEvent.keyDown(document, { key: "e", code: "KeyE" });
+
+    expect(nav.push).toHaveBeenCalledWith("/acme/inbox?issue=issue-3");
+  });
+
+  it("advances in active-task order across actionable notifications when filtering agent=running under Multica 1.0", async () => {
+    // Notification timestamps: A > B > C. Active task start times: B > subscribed-only D > A > C.
+    const v1Rows = [
+      item({ id: "n-a", issue_id: "issue-a", type: "status_changed", created_at: "2026-11-12T09:00:00Z" }),
+      item({ id: "n-b", issue_id: "issue-b", type: "status_changed", created_at: "2026-11-12T08:00:00Z" }),
+      item({ id: "n-c", issue_id: "issue-c", type: "status_changed", created_at: "2026-11-12T07:00:00Z" }),
+    ];
+    useInboxFilterStore.getState().setAgent("ws", "running");
+    const nav = setup({
+      rows: v1Rows,
+      issueId: "issue-b",
+      v1Enabled: true,
+      tasks: [
+        { id: "task-b", issue_id: "issue-b", agent_id: "agent-1", status: "running", started_at: "2026-11-12T10:30:00Z" } as AgentTask,
+        { id: "task-d", issue_id: "issue-sub-only", agent_id: "agent-4", status: "running", started_at: "2026-11-12T10:25:00Z" } as AgentTask,
+        { id: "task-a", issue_id: "issue-a", agent_id: "agent-2", status: "running", started_at: "2026-11-12T10:20:00Z" } as AgentTask,
+        { id: "task-c", issue_id: "issue-c", agent_id: "agent-3", status: "running", started_at: "2026-11-12T10:10:00Z" } as AgentTask,
+      ],
+    });
+
+    fireEvent.keyDown(document, { key: "e", code: "KeyE" });
+
+    await waitFor(() => expect(state.archiveInbox).toHaveBeenCalledWith("n-b"));
+    // Must land on A (next on-screen actionable row), never skipping A to C or landing on subscribed-only D.
+    expect(nav.push).toHaveBeenCalledWith("/acme/inbox?issue=issue-a");
+  });
+
+  it("advances to an active issue with an unanswered question beneath a newer update, then skips it once the question is archived", async () => {
+    const questionRow = item({
+      id: "n-q",
+      issue_id: "issue-q",
+      type: "agent_question",
+      severity: "action_required",
+      created_at: "2026-11-12T08:00:00Z",
+    });
+    const newerUpdateRow = item({
+      id: "n-q-update",
+      issue_id: "issue-q",
+      type: "status_changed",
+      created_at: "2026-11-12T08:30:00Z",
+    });
+    const tasks = [
+      { id: "task-q", issue_id: "issue-q", agent_id: "agent-1", status: "running" } as AgentTask,
+    ];
+
+    // 1. While the earlier agent_question is still unarchived, E from issue-1 lands on issue-q.
+    const navOpen = setup({
+      rows: [
+        item({ id: "n-1", issue_id: "issue-1", type: "mentioned", created_at: "2026-11-12T09:00:00Z" }),
+        questionRow,
+        newerUpdateRow,
+        item({ id: "n-3", issue_id: "issue-3", type: "mentioned", created_at: "2026-11-12T07:00:00Z" }),
+      ],
+      issueId: "issue-1",
+      v1Enabled: true,
+      tasks,
+    });
+    fireEvent.keyDown(document, { key: "e", code: "KeyE" });
+    await waitFor(() => expect(state.archiveInbox).toHaveBeenCalledWith("n-1"));
+    expect(navOpen.push).toHaveBeenCalledWith("/acme/inbox?issue=issue-q");
+
+    // 2. Once the question is archived (leaving only the newer update on the active issue), E skips issue-q to issue-3.
+    cleanup();
+    state.archiveInbox.mockClear();
+    const navArchived = setup({
+      rows: [
+        item({ id: "n-1", issue_id: "issue-1", type: "mentioned", created_at: "2026-11-12T09:00:00Z" }),
+        { ...questionRow, archived: true },
+        newerUpdateRow,
+        item({ id: "n-3", issue_id: "issue-3", type: "mentioned", created_at: "2026-11-12T07:00:00Z" }),
+      ],
+      issueId: "issue-1",
+      v1Enabled: true,
+      tasks,
+    });
+    fireEvent.keyDown(document, { key: "e", code: "KeyE" });
+    await waitFor(() => expect(state.archiveInbox).toHaveBeenCalledWith("n-1"));
+    expect(navArchived.push).toHaveBeenCalledWith("/acme/inbox?issue=issue-3");
+  });
+
+  it("advances to an active issue while any pending app request remains, then skips it after the last request is decided even when old notifications stay unarchived", async () => {
+    const prevFlags = configStore.getState().featureFlags;
+    configStore.setState({
+      featureFlags: { ...prevFlags, [COMPOSIO_MCP_APPS_FLAG]: true },
+    });
+    const rows = [
+      item({ id: "n-1", issue_id: "issue-1", type: "mentioned", created_at: "2026-11-12T09:00:00Z" }),
+      item({
+        id: "n-app-1",
+        issue_id: "issue-app",
+        type: "app_action_requested",
+        severity: "action_required",
+        created_at: "2026-11-12T08:00:00Z",
+      }),
+      item({
+        id: "n-app-2",
+        issue_id: "issue-app",
+        type: "app_connect_requested",
+        severity: "action_required",
+        created_at: "2026-11-12T08:30:00Z",
+      }),
+      item({ id: "n-3", issue_id: "issue-3", type: "mentioned", created_at: "2026-11-12T07:00:00Z" }),
+    ];
+    const tasks = [
+      { id: "task-app", issue_id: "issue-app", agent_id: "agent-1", status: "running" } as AgentTask,
+    ];
+
+    try {
+      // 1. One pending request remains -> E lands on issue-app.
+      const navPending = setup({
+        rows,
+        issueId: "issue-1",
+        v1Enabled: true,
+        tasks,
+        pendingAppRequests: [
+          { id: "req-2", issue_id: "issue-app", status: "pending", can_decide: true } as AppRequest,
+        ],
+      });
+      fireEvent.keyDown(document, { key: "e", code: "KeyE" });
+      await waitFor(() => expect(state.archiveInbox).toHaveBeenCalledWith("n-1"));
+      expect(navPending.push).toHaveBeenCalledWith("/acme/inbox?issue=issue-app");
+
+      // 2. Last pending request decided while BOTH old app notifications remain unarchived -> E skips issue-app to issue-3.
+      cleanup();
+      state.archiveInbox.mockClear();
+      const navDecided = setup({
+        rows,
+        issueId: "issue-1",
+        v1Enabled: true,
+        tasks,
+        pendingAppRequests: [],
+      });
+      fireEvent.keyDown(document, { key: "e", code: "KeyE" });
+      await waitFor(() => expect(state.archiveInbox).toHaveBeenCalledWith("n-1"));
+      expect(navDecided.push).toHaveBeenCalledWith("/acme/inbox?issue=issue-3");
+    } finally {
+      configStore.setState({ featureFlags: prevFlags });
+    }
+  });
+  it("omits Undo archive when a settled agent_question has already been answered in the timeline", async () => {
+    const questionItem = item({
+      id: "n-q",
+      issue_id: "issue-q",
+      type: "agent_question",
+      severity: "action_required",
+      details: { comment_id: "c-q1" },
+    });
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+    qc.setQueryData(inboxListOptions("ws").queryKey, [questionItem]);
+    qc.setQueryData(snoozedInboxOptions("ws").queryKey, []);
+    qc.setQueryData(issueTimelineOptions("issue-q").queryKey, [
+      {
+        type: "comment",
+        id: "c-q1",
+        actor_type: "agent",
+        actor_id: "agent-1",
+        content: "Question",
+        parent_id: null,
+        comment_type: "comment",
+        reactions: [],
+        attachments: [],
+        created_at: "2026-11-12T08:00:00Z",
+        updated_at: "2026-11-12T08:01:00Z",
+        question_answered_at: "2026-11-12T08:01:00Z",
+      },
+    ]);
+    const nav: NavigationAdapter = {
+      push: vi.fn(),
+      replace: vi.fn(),
+      back: vi.fn(),
+      pathname: "/acme/inbox",
+      searchParams: new URLSearchParams({ issue: "issue-q" }),
+      hash: "",
+      getShareableUrl: (path) => path,
+    };
+    renderWithI18n(
+      <QueryClientProvider client={qc}>
+        <NavigationProvider value={nav}>
+          <AppShellProvider v1Enabled>
+            <IssueInboxBar issueId="issue-q" />
+          </AppShellProvider>
+        </NavigationProvider>
+      </QueryClientProvider>,
+    );
+    // Question is answered and its inbox row is archived.
+    act(() => {
+      qc.setQueryData(inboxListOptions("ws").queryKey, []);
+    });
+
+    await waitFor(() => expect(screen.getByText("Archived")).toBeInTheDocument());
+    expect(screen.queryByRole("button", { name: "Undo archive" })).toBeNull();
+
+    // Pressing E to move on from the last closed question clears into Inbox Zero
+    // with undo disabled so the empty state does not offer Undo or Z.
+    fireEvent.keyDown(document, { key: "e", code: "KeyE" });
+    expect(nav.push).toHaveBeenCalledWith("/acme/inbox");
+    expect(useInboxSelectionStore.getState().lastClearedByWorkspace.ws).toMatchObject({
+      kind: "archived",
+      itemId: "n-q",
+      undoable: false,
+    });
+  });
+});
+
+describe("IssueSnoozeBar (non-inbox issue header)", () => {
+  const sampleIssue = {
+    id: "issue-1",
+    identifier: "MUL-1",
+    title: "Standalone task",
+    status: "todo",
+  } as Issue;
+
+  function renderBar(snoozed: SnoozedInboxIssue[] = []) {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+    qc.setQueryData(snoozedInboxOptions("ws").queryKey, snoozed);
+    return renderWithI18n(
+      <QueryClientProvider client={qc}>
+        <IssueSnoozeBar issue={sampleIssue} />
+      </QueryClientProvider>,
+    );
+  }
+
+  it("renders nothing when the issue is not snoozed", () => {
+    const { container } = renderBar([]);
+    expect(container).toBeEmptyDOMElement();
+  });
+
+  it("shows the return-time pill and Cancel snooze for a standalone snooze", async () => {
+    const until = new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString();
+    renderBar([{ issue_id: "issue-1", item_id: "n-1", snoozed_until: until, snoozed_at: SNOOZED_AT, updates: 0, standalone: true }]);
+    fireEvent.click(screen.getByRole("button", { name: /^Back / }));
+    const cancelItem = await screen.findByRole("menuitem", { name: "Cancel snooze" });
+    expect(screen.getByRole("menuitem", { name: "Bring back now" })).toBeInTheDocument();
+    fireEvent.click(cancelItem);
+    expect(state.unsnoozeIssue).toHaveBeenCalledWith({ issueId: "issue-1", discard: true });
+  });
+
+  it("omits Cancel snooze when the snooze holds real inbox notifications", async () => {
+    const until = new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString();
+    renderBar([{ issue_id: "issue-1", item_id: "n-1", snoozed_until: until, snoozed_at: SNOOZED_AT, updates: 1, standalone: false }]);
+    fireEvent.click(screen.getByRole("button", { name: /^Back / }));
+    const bringBack = await screen.findByRole("menuitem", { name: "Bring back now" });
+    expect(screen.queryByRole("menuitem", { name: "Cancel snooze" })).toBeNull();
+    fireEvent.click(bringBack);
+    expect(state.unsnoozeIssue).toHaveBeenCalledWith({ issueId: "issue-1" });
   });
 });

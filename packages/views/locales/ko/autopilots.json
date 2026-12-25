@@ -14,7 +14,8 @@
       "created": "생성일"
     },
     "no_matches": "일치하는 자동화가 없습니다",
-    "retry": "다시 시도"
+    "retry": "다시 시도",
+    "next_run_after": "{{date}} 이후"
   },
   "status": {
     "active": "활성",
@@ -430,6 +431,7 @@
     "no_upcoming_runs": "이 표현식에는 예정된 실행이 없습니다.",
     "describe": {
       "days_every": "매일",
+      "days_at": "{{days}} {{time}}",
       "days_monthly": "매월 {{day}}일",
       "days_long": {
         "sun": "일요일",
@@ -618,5 +620,87 @@
     "title": "에이전트가 제때 알아서 일을 시작하게 하세요",
     "description": "일정이나 Webhook을 설정하면 실행될 때마다 태스크를 만들어 에이전트에게 맡기거나 에이전트를 바로 실행합니다. 템플릿을 골라 조금만 고치면 됩니다.",
     "templates": "템플릿으로 시작"
+  },
+  "automation": {
+    "tabs": {
+      "routines": "루틴",
+      "followups": "후속 확인"
+    },
+    "carriers": {
+      "agent_chat": "에이전트 채팅",
+      "project_chat": "프로젝트 채팅",
+      "project_chat_named": "{{project}} 프로젝트 채팅",
+      "issue": "작업 후속 확인"
+    },
+    "quiet": {
+      "column": "방해 금지",
+      "header_badge": "방해 금지 {{window}}",
+      "inherited_short": "기본 {{window}}",
+      "always_on": "항상 응답",
+      "use_default": "기본값 사용",
+      "customize": "직접 설정"
+    },
+    "routines": {
+      "new_routine": "새 루틴",
+      "active": "활성",
+      "webhook": "웹훅 이벤트로 실행",
+      "api": "API 호출로 실행",
+      "no_trigger": "트리거 없음",
+      "on_event": "이벤트 발생 시",
+      "last_failed": "지난 실행 실패",
+      "deferred": "방해 금지로 {{time}}까지 연기",
+      "deferred_override": "개별 방해 금지로 {{time}}까지 연기",
+      "checkin_started": "점검을 시작했습니다",
+      "checkin_owner_only": "프로젝트 채팅을 만든 사람만 점검을 관리할 수 있습니다",
+      "checkin_needs_lead": "먼저 프로젝트의 담당 에이전트를 지정하세요",
+      "read_only": "이 루틴을 편집할 권한이 없습니다",
+      "load_error": "루틴을 불러올 수 없습니다",
+      "loading": "루틴을 불러오는 중...",
+      "no_matches": "일치하는 루틴이 없습니다"
+    },
+    "followups": {
+      "scopes": {
+        "active": "대기 중",
+        "paused": "자동 일시 중지됨",
+        "disabled": "꺼짐",
+        "ended": "종료됨",
+        "all": "모든 후속 확인"
+      },
+      "expected": "예정",
+      "on_condition": "조건 충족 시",
+      "cancel": "후속 확인 취소",
+      "cancelled": "후속 확인을 취소했습니다",
+      "cancel_failed": "후속 확인을 취소할 수 없습니다",
+      "undo_failed": "이 후속 확인을 되돌릴 수 없습니다",
+      "load_error": "후속 확인을 불러올 수 없습니다",
+      "load_partial": "일부 후속 확인을 불러오지 못했습니다.",
+      "loading": "후속 확인을 불러오는 중...",
+      "load_more": "더 보기",
+      "no_matches": "일치하는 후속 확인이 없습니다",
+      "empty_title": "대기 중인 후속 확인이 없습니다",
+      "empty_hint": "채팅에서 \"끝나면 알려줘\" 또는 \"내일 아침에 다시 봐줘\"라고 말하면 에이전트가 제때 돌아옵니다.",
+      "read_only": "만든 사람이나 워크스페이스 관리자만 관리할 수 있습니다",
+      "auto_paused_other": "후속 확인 {{count}}건이 자동으로 일시 중지되었습니다. 최근: {{issue}}, {{reason}}"
+    },
+    "rules": {
+      "title": "기본 규칙",
+      "child_done_on": "하위 작업이 끝나면 상위 작업 담당자 깨우기: 켜짐",
+      "child_done_off": "하위 작업이 끝나면 상위 작업 담당자 깨우기: 꺼짐",
+      "adjust": "기본 규칙 조정",
+      "view": "기본 규칙 보기",
+      "loading": "기본 규칙을 불러오는 중..."
+    },
+    "popover": {
+      "title": "후속 확인과 루틴",
+      "all_automation": "모든 자동화",
+      "next_run": "다음 {{time}}",
+      "followups_empty": "이 채팅에는 후속 확인이 없습니다.",
+      "routines_empty": "이 에이전트에는 아직 루틴이 없습니다."
+    },
+    "silence": {
+      "quiet_title": "기본 방해 금지 시간",
+      "quiet_description": "이 시간대에 예약된 루틴은 종료 시각까지 미뤄집니다. 루틴마다 따로 설정할 수 있습니다.",
+      "save_error": "워크스페이스 자동화 설정을 저장할 수 없습니다"
+    }
   }
 }

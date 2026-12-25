@@ -20,8 +20,14 @@ export interface IndexMeta {
   cursor: string | null;
   /** Progress of an unfinished bootstrap, so a reload resumes it. */
   bootstrap: { cursor: string; afterNumber: number } | null;
-  /** When the workspace last exceeded the memory budget, in epoch ms. */
+  /** When the workspace last exceeded the memory budget, or the server said it is too large, in epoch ms. */
   tooLargeAt: number | null;
+  /**
+   * When the server last could not size the workspace in time, in epoch ms,
+   * and how many times in a row. Absent from copies stored before it existed.
+   */
+  timedOutAt?: number;
+  timeoutStreak?: number;
 }
 
 export function emptyIndexMeta(): IndexMeta {

@@ -59,7 +59,9 @@ SMTP_FROM_EMAIL=noreply@example.com
 |---|---|
 | 內網匿名 relay | `SMTP_PORT=25`，使用者名和密碼留空 |
 | STARTTLS | `SMTP_PORT=587`，預設會在伺服器支援時升級 TLS |
-| 隱式 TLS | `SMTP_PORT=465`，或顯式設定 `SMTP_TLS=implicit` |
+| 隱式 TLS | 設定 `SMTP_TLS=implicit`，或設定 `SMTP_PORT=465` 並將 `SMTP_TLS` 留空 |
+
+將 `SMTP_USERNAME` 留空即可略過驗證。遠端中繼需要驗證時，請使用 TLS。如果中繼宣告支援 `LOGIN` 但未列出 `PLAIN`，Multica 會直接使用 `LOGIN`。否則先用 `PLAIN`，僅當中繼明確拒絕這種驗證方式且支援 `LOGIN` 時才改用 `LOGIN` 重試。密碼錯誤不會觸發重試。
 
 如果沒有設定 `SMTP_FROM_EMAIL`，會回退到 `RESEND_FROM_EMAIL`。私有 CA 或自簽憑證需要把 CA 加入容器信任庫；`SMTP_TLS_INSECURE=true` 會跳過憑證校驗，只應在可信內網中臨時使用。
 

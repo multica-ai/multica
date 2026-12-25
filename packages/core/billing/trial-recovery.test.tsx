@@ -1,13 +1,14 @@
 // @vitest-environment jsdom
 import { act, cleanup, renderHook } from "@testing-library/react";
-import { focusManager, QueryClientProvider } from "@tanstack/react-query";
+import { focusManager, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { setApiInstance } from "../api";
 import type { ApiClient } from "../api/client";
 import { createQueryClient } from "../query-client";
 import { usePaidFeatureAccess, workspaceFeatureKeys } from "./paid-features";
-import { useWorkspaceTrial } from "./trial";
+import { appCallUsageKeys, appCallUsageOptions } from "./app-call-limit";
+import { TRIAL_END_SETTLE_MS, useWorkspaceTrial } from "./trial";
 import { workspaceSubscriptionKeys } from "./workspace-subscription-queries";
 
 afterEach(() => {
@@ -30,6 +31,41 @@ const ws = "ws-trial-recovery";
 async function advance(ms: number) {
   await act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 }
+
+it("rechecks stale app usage on an open billing page after a trial converts to the same plan", async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(endsAt - 86_400_000);
+  const getAppCallUsage = vi.fn(async () => ({ used: 0, reached: false }));
+  setApiInstance({ getAppCallUsage } as unknown as ApiClient);
+  const qc = createQueryClient();
+  qc.setQueryData(workspaceSubscriptionKeys.summary(ws), active);
+  qc.setQueryData(appCallUsageKeys.all(ws), { used: 10, reached: true });
+  const wrapper = ({ children }: { children: ReactNode }) => (
+    <QueryClientProvider client={qc}>{children}</QueryClientProvider>
+  );
+  const { result, unmount } = renderHook(() => {
+    useWorkspaceTrial(ws, true);
+    return useQuery(appCallUsageOptions(ws)).data;
+  }, { wrapper });
+  try {
+    await advance(10_000);
+    act(() => {
+      qc.setQueryData(workspaceSubscriptionKeys.summary(ws), {
+        entitlement: { plan: "business", status: "active" }, trial: null,
+      });
+    });
+    await advance(5);
+    await advance(TRIAL_END_SETTLE_MS - 6);
+    expect(getAppCallUsage).not.toHaveBeenCalled();
+    expect(result.current?.reached).toBe(true);
+    await advance(10);
+    expect(getAppCallUsage).toHaveBeenCalledExactlyOnceWith(ws);
+    expect(result.current).toMatchObject({ used: 0, reached: false });
+  } finally {
+    unmount();
+    qc.clear();
+  }
+});
 
 it("updates an open project's access when a refocus discovers a mid-trial Pro conversion", async () => {
   vi.useFakeTimers();

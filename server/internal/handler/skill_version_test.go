@@ -20,7 +20,7 @@ func createVersionTestSkill(t *testing.T, name string, files []CreateSkillFileRe
 	})).Want(http.StatusCreated).JSON(&skill)
 	t.Cleanup(func() {
 		testPool.Exec(context.Background(), `DELETE FROM skill_version WHERE skill_id = $1`, skill.ID)
-		testPool.Exec(context.Background(), `DELETE FROM skill WHERE id = $1`, skill.ID)
+		testPool.Exec(context.Background(), testutil.DeleteSkillByID, skill.ID)
 	})
 	return skill
 }

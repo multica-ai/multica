@@ -1,4 +1,5 @@
 export { useIssueTimeline } from "./use-issue-timeline";
+export { flushWorkspaceCommentDrafts } from "./use-comment-draft-flush";
 export { useIssueReactions } from "./use-issue-reactions";
 export { useIssueSubscribers } from "./use-issue-subscribers";
 export { useIssueDetailScrollRestore } from "./use-issue-detail-scroll-restore";

@@ -1,6 +1,7 @@
 import type { Issue, IssueMetadata, IssueReaction } from "./issue";
 import type { IssueProperty, IssuePropertyValues } from "./property";
 import type { Agent } from "./agent";
+import type { ChatQuotedMessage } from "./chat";
 import type { InboxItem } from "./inbox";
 import type { Comment, Reaction } from "./comment";
 import type { TimelineEntry } from "./activity";
@@ -38,6 +39,7 @@ export type WSEventType =
   | "task:progress"
   | "task:usage"
   | "task:completed"
+  | "task:owner_completed"
   | "task:failed"
   | "task:message"
   | "task:cancelled"
@@ -56,6 +58,7 @@ export type WSEventType =
   | "member:removed"
   | "daemon:heartbeat"
   | "daemon:register"
+  | "runtime:rate_limits_updated"
   | "skill:created"
   | "skill:updated"
   | "skill:deleted"
@@ -69,6 +72,7 @@ export type WSEventType =
   | "chat:message"
   | "chat:done"
   | "chat:reply_notification"
+  | "chat:project_activity"
   | "chat:quick_actions"
   | "chat:cancel_finalized"
   | "chat:wakeup_changed"
@@ -79,6 +83,8 @@ export type WSEventType =
   | "project:created"
   | "project:updated"
   | "project:deleted"
+  | "project:members_changed"
+  | "project:access_revoked"
   | "project_resource:created"
   | "project_resource:updated"
   | "project_resource:deleted"
@@ -112,7 +118,8 @@ export type WSEventType =
   | "pull_request:linked"
   | "pull_request:updated"
   | "pull_request:unlinked"
-  | "environment:changed";
+  | "environment:changed"
+  | "wakeup:changed";
 
 export interface WSMessage<T = unknown> {
   type: WSEventType;
@@ -141,6 +148,9 @@ export interface IssueUpdatedPayload {
   project_changed?: boolean;
   stage_changed?: boolean;
   title_changed?: boolean;
+  priority_changed?: boolean;
+  start_date_changed?: boolean;
+  due_date_changed?: boolean;
   parent_changed?: boolean;
   // A blocker edge was added or removed; the issue at its other end lists
   // this one under `blocking`, so the change reaches past this issue.
@@ -298,17 +308,26 @@ export interface InboxBatchArchivedPayload {
   trigger?: string;
 }
 
-export interface CommentCreatedPayload {
+/**
+ * The issue's `updated_at` / `last_activity_at` after a comment write, sent
+ * beside `issue_revision`. Absent from older servers.
+ */
+export interface CommentIssueTouch {
+  issue_updated_at?: string;
+  issue_last_activity_at?: string;
+}
+
+export interface CommentCreatedPayload extends CommentIssueTouch {
   comment: Comment;
   issue_revision?: number;
 }
 
-export interface CommentUpdatedPayload {
+export interface CommentUpdatedPayload extends CommentIssueTouch {
   comment: Comment;
   issue_revision?: number;
 }
 
-export interface CommentDeletedPayload {
+export interface CommentDeletedPayload extends CommentIssueTouch {
   comment_id: string;
   issue_id: string;
   issue_revision?: number;
@@ -462,6 +481,15 @@ export interface TaskCompletedPayload {
   issue_id: string;
   chat_session_id?: string;
   status: string;
+  /** The issue revision after the run's last write. Absent from older servers. */
+  issue_revision?: number;
+}
+
+/** Member-private completion signal delivered only to authorized issue owners. */
+export interface TaskOwnerCompletedPayload {
+  task_id: string;
+  agent_id: string;
+  issue_id: string;
 }
 
 export interface TaskFailedPayload {
@@ -472,6 +500,8 @@ export interface TaskFailedPayload {
   status: string;
   failure_reason?: string;
   retry_pending?: boolean;
+  /** The issue revision after the run's last write. Absent from older servers. */
+  issue_revision?: number;
 }
 
 export interface TaskCancelledPayload {
@@ -480,6 +510,8 @@ export interface TaskCancelledPayload {
   issue_id: string;
   chat_session_id?: string;
   status: string;
+  /** The issue revision after the run's last write. Absent from older servers. */
+  issue_revision?: number;
 }
 
 export interface ReactionAddedPayload {
@@ -518,6 +550,8 @@ export interface ChatMessageEventPayload {
   content: string;
   task_id?: string;
   created_at: string;
+  /** Set when the message replies to an earlier one. */
+  quoted_message?: ChatQuotedMessage;
 }
 
 /** Owner-only system alert, also received while connected to another workspace. */
@@ -643,6 +677,16 @@ export interface ProjectDeletedPayload {
   project_id: string;
 }
 
+/** A private project's member list changed; sent to whoever can see it afterwards. */
+export interface ProjectMembersChangedPayload {
+  project_id: string;
+}
+
+/** This member can no longer see the project; sent to them alone. */
+export interface ProjectAccessRevokedPayload {
+  project_id: string;
+}
+
 export interface ProjectResourceCreatedPayload {
   project_id: string;
   resource: ProjectResource;
@@ -738,6 +782,7 @@ export interface WSEventPayloadMap {
   "task:running": TaskRunningPayload;
   "task:waiting_local_directory": TaskWaitingLocalDirectoryPayload;
   "task:completed": TaskCompletedPayload;
+  "task:owner_completed": TaskOwnerCompletedPayload;
   "task:failed": TaskFailedPayload;
   "task:message": TaskMessagePayload;
   "task:cancelled": TaskCancelledPayload;
@@ -762,6 +807,7 @@ export interface WSEventPayloadMap {
   "chat:message": ChatMessageEventPayload;
   "chat:done": ChatDonePayload;
   "chat:reply_notification": ChatReplyNotificationPayload;
+  "chat:project_activity": Pick<ChatReplyNotificationPayload, "workspace_id" | "chat_session_id" | "message_id">;
   "chat:quick_actions": ChatQuickActionsPayload;
   "chat:cancel_finalized": ChatCancelFinalizedPayload;
   "chat:wakeup_changed": ChatWakeupChangedPayload;
@@ -772,6 +818,8 @@ export interface WSEventPayloadMap {
   "project:created": ProjectCreatedPayload;
   "project:updated": ProjectUpdatedPayload;
   "project:deleted": ProjectDeletedPayload;
+  "project:members_changed": ProjectMembersChangedPayload;
+  "project:access_revoked": ProjectAccessRevokedPayload;
   "project_resource:created": ProjectResourceCreatedPayload;
   "project_resource:updated": ProjectResourceUpdatedPayload;
   "project_resource:deleted": ProjectResourceDeletedPayload;
@@ -783,6 +831,7 @@ export interface WSEventPayloadMap {
   // currently consume as opaque triggers (refetch on receipt).
   "daemon:heartbeat": unknown;
   "daemon:register": unknown;
+  "runtime:rate_limits_updated": { runtime_id?: string };
   "skill:created": unknown;
   "skill:updated": unknown;
   "skill:deleted": unknown;
@@ -801,6 +850,8 @@ export interface WSEventPayloadMap {
   "pull_request:updated": unknown;
   "pull_request:unlinked": unknown;
   "environment:changed": { issue_id: string };
+  /** Without `issue_id` the change reaches every issue in the workspace. */
+  "wakeup:changed": { issue_id?: string };
 }
 
 /**

@@ -23,7 +23,8 @@ import { useT } from "../i18n";
 
 const SUGGESTION_LIMIT = 6;
 
-const notDuplicate = (candidate: Issue) => !isDuplicateIssue(candidate);
+const notDuplicate = (candidate: Pick<Issue, "status" | "duplicate_of">) =>
+  !isDuplicateIssue(candidate);
 
 /**
  * Marks an issue as a duplicate of the picked one (MUL-7349). A duplicate is a

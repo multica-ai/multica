@@ -324,6 +324,7 @@ func TestPublicMCPEndToEndRoutesAndIsolation(t *testing.T) {
 	}{
 		{"/api/tokens", `{"name":"escalated"}`},
 		{"/api/cli-token", `{}`},
+		{"/api/cli-login-code", `{"code_challenge":"E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"}`},
 	} {
 		req := httptest.NewRequest(http.MethodPost, tc.path, strings.NewReader(tc.body))
 		req.Header.Set("Authorization", "Bearer "+wsALockedFull)

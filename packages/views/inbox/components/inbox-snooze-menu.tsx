@@ -1,231 +1,359 @@
 "use client";
 
-import { useState, type ReactElement } from "react";
-import {
-  INBOX_SNOOZE_MAX_DAYS,
-  INBOX_SNOOZE_MORNING,
-  inboxSnoozeOptions,
-  inboxSnoozePickedTime,
-  type InboxSnoozePreset,
-} from "@multica/core/inbox/snooze";
-import { AlarmClock, ArrowLeft, CalendarDays, ChevronRight, Clock, Undo2 } from "@multica/ui/icons";
-import { Button } from "@multica/ui/components/ui/button";
+import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactElement } from "react";
+import { isImeComposing } from "@multica/core/utils";
+import { CalendarDays, Clock, Undo2, X } from "@multica/ui/icons";
 import {
   DropdownMenu,
   DropdownMenuContent,
-  DropdownMenuGroup,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
-  DropdownMenuShortcut,
   DropdownMenuTrigger,
 } from "@multica/ui/components/ui/dropdown-menu";
-import { LazyCalendar } from "@multica/ui/components/ui/lazy-calendar";
-import { TimeInput } from "@multica/ui/components/ui/time-input";
-import { useLocale, useT } from "../../i18n";
-import { formatSnoozeTime } from "./inbox-snooze-time";
+import { dropdownPrimitives, type MenuPrimitives } from "../../common/menu-primitives";
+import { useT } from "../../i18n";
+import { openSnoozeDialog, useSnoozeChoices } from "./use-snooze-choices";
 
-function useSnoozePresetLabel(): (preset: InboxSnoozePreset) => string {
-  const { t } = useT("inbox");
-  return (preset) => {
-    switch (preset) {
-      case "hours_1":
-        return t(($) => $.snooze.hours_1);
-      case "hours_3":
-        return t(($) => $.snooze.hours_3);
-      case "days_1":
-        return t(($) => $.snooze.days_1);
-      case "days_3":
-        return t(($) => $.snooze.days_3);
-      case "weeks_1":
-        return t(($) => $.snooze.weeks_1);
-    }
-  };
+export const SNOOZE_MENU_CLASS = "w-88 max-w-[calc(100vw-1rem)]";
+
+const SNOOZE_ROW_CLASS =
+  "relative flex w-full cursor-default items-center gap-2 rounded-menu-item px-2 py-1.5 text-left text-body transition-colors outline-hidden select-none active:bg-surface-selected [&_svg]:pointer-events-none [&_svg]:shrink-0";
+
+const SNOOZE_ROW_ACTIVE_CLASS = "bg-menu-item-hover text-menu-item-hover-foreground";
+
+interface SnoozeActions {
+  onSnooze: (until: Date) => void;
+  onUnsnooze?: () => void;
+  /** Clear a standalone reminder without adding it to the inbox. */
+  onCancel?: () => void;
 }
 
-/**
- * The snooze choices behind a trigger: a few durations worth one click, and a
- * date and time picker for any other time, which takes the menu's place.
- *
- * Controlled, so a shortcut can open it. `snoozed` adds the way back for an
- * issue that is already snoozed.
- */
+/** Controlled so H and the row's hover card can open the same menu. */
 export function InboxSnoozeMenu({
   open,
   onOpenChange,
   trigger,
-  snoozed = false,
-  onSnooze,
-  onUnsnooze,
   side = "bottom",
   align = "end",
-}: {
+  ...actions
+}: SnoozeActions & {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   trigger: ReactElement;
-  snoozed?: boolean;
-  onSnooze: (until: Date) => void;
-  onUnsnooze?: () => void;
   side?: "top" | "bottom" | "right";
   align?: "start" | "end";
 }) {
-  const [picking, setPicking] = useState(false);
-  // Read whenever the menu opens, from its trigger or from the parent (`H`, a
-  // hover card), so the times it lists are the ones it snoozes to.
-  const [now, setNow] = useState(() => new Date());
-  const [wasOpen, setWasOpen] = useState(open);
-  if (open !== wasOpen) {
-    setWasOpen(open);
-    if (open) {
-      setNow(new Date());
-      setPicking(false);
-    }
-  }
-
   return (
     <DropdownMenu open={open} onOpenChange={onOpenChange}>
       <DropdownMenuTrigger render={trigger} />
-      <DropdownMenuContent side={side} align={align} className={picking ? "w-auto" : "w-64"}>
-        {picking ? (
-          <SnoozeTimePicker
-            now={now}
-            onBack={() => setPicking(false)}
-            onSnooze={(until) => {
-              onSnooze(until);
-              onOpenChange(false);
-            }}
-          />
-        ) : (
-          <SnoozeChoices now={now} snoozed={snoozed} onSnooze={onSnooze} onUnsnooze={onUnsnooze} onPick={() => setPicking(true)} />
-        )}
+      <DropdownMenuContent side={side} align={align} className={SNOOZE_MENU_CLASS}>
+        <SnoozeMenuItems {...actions} primitives={dropdownPrimitives} onClose={() => onOpenChange(false)} />
       </DropdownMenuContent>
     </DropdownMenu>
   );
 }
 
-/**
- * The menu's choices, a component of their own so their times are formatted
- * only while the menu is open: every Inbox row and issue header carries a
- * closed menu, and re-renders with the page.
- */
-function SnoozeChoices({
-  now,
-  snoozed,
+/** Mounted only inside an open menu, so closed rows don't run clocks or format dates. */
+export function SnoozeMenuItems({
+  primitives: P,
+  onClose,
   onSnooze,
   onUnsnooze,
-  onPick,
-}: {
-  now: Date;
-  snoozed: boolean;
-  onSnooze: (until: Date) => void;
-  onUnsnooze?: () => void;
-  onPick: () => void;
-}) {
+  onCancel,
+}: SnoozeActions & { primitives: MenuPrimitives; onClose: () => void }) {
   const { t } = useT("inbox");
-  const locale = useLocale();
-  const presetLabel = useSnoozePresetLabel();
+  const inputRef = useRef<HTMLInputElement>(null);
+  const [query, setQuery] = useState("");
+  const { candidates, filteredOptions, error, hasQuery } = useSnoozeChoices(query);
+  const invalid = !!error;
+
+  // Keep focus inside the input even when opened as a keyboard submenu (ArrowRight).
+  // Rows are rendered as plain role="menuitem" buttons rather than MenuPrimitive.Item
+  // so Base UI's listNavigation / typeahead never steals focus from the input.
+  useEffect(() => {
+    inputRef.current?.focus();
+    const raf = requestAnimationFrame(() => {
+      inputRef.current?.focus();
+    });
+    return () => cancelAnimationFrame(raf);
+  }, []);
+
+  const hasAutoHighlight = hasQuery && (candidates.length > 0 || filteredOptions.length > 0);
+  const defaultIndex = hasAutoHighlight ? 0 : -1;
+  const [navState, setNavState] = useState<{ query: string; index: number | null }>({
+    query: "",
+    index: null,
+  });
+
+  type MenuAction =
+    | { kind: "snooze"; until: Date }
+    | { kind: "cancel" }
+    | { kind: "unsnooze" }
+    | { kind: "custom" };
+
+  const actions: MenuAction[] = [];
+  for (const candidate of candidates) {
+    actions.push({ kind: "snooze", until: candidate.until });
+  }
+  if (!hasQuery) {
+    if (onCancel) actions.push({ kind: "cancel" });
+    if (onUnsnooze) actions.push({ kind: "unsnooze" });
+  }
+  for (const option of filteredOptions) {
+    actions.push({ kind: "snooze", until: option.until });
+  }
+  actions.push({ kind: "custom" });
+
+  const rawIndex =
+    navState.query === query && navState.index !== null ? navState.index : defaultIndex;
+  const activeIndex = rawIndex >= actions.length ? defaultIndex : rawIndex;
+
+  const setActiveIndex = (index: number) => setNavState({ query, index });
+
+  // Track the last pointer position so only genuine pointer movement reclaims
+  // highlight from keyboard navigation, while never painting a second CSS :hover
+  // background alongside the active Enter target.
+  const lastPointerRef = useRef<{ x: number; y: number } | null>(null);
+  const pointerRowHandlers = (itemIdx: number) => ({
+    onMouseEnter: (event: ReactMouseEvent) => {
+      lastPointerRef.current = { x: event.clientX, y: event.clientY };
+      setActiveIndex(itemIdx);
+    },
+    onMouseMove: (event: ReactMouseEvent) => {
+      const last = lastPointerRef.current;
+      if (last && last.x === event.clientX && last.y === event.clientY) return;
+      lastPointerRef.current = { x: event.clientX, y: event.clientY };
+      if (activeIndex !== itemIdx) setActiveIndex(itemIdx);
+    },
+  });
+
+  const runAction = (action: MenuAction) => {
+    if (action.kind === "snooze") {
+      if (action.until.getTime() <= Date.now()) return;
+      onSnooze(action.until);
+      onClose();
+      return;
+    }
+    if (action.kind === "cancel") {
+      onCancel?.();
+      onClose();
+      return;
+    }
+    if (action.kind === "unsnooze") {
+      onUnsnooze?.();
+      onClose();
+      return;
+    }
+    openSnoozeDialog(onSnooze);
+    onClose();
+  };
+
+  const errorMessage =
+    error === "past"
+      ? t(($) => $.snooze.input_past)
+      : error === "too_far"
+        ? t(($) => $.snooze.input_too_far)
+        : error
+          ? t(($) => $.snooze.input_invalid)
+          : null;
+
+  let cursor = 0;
+
   return (
-    <>
-      {snoozed && onUnsnooze && (
-        <>
-          <DropdownMenuItem onClick={onUnsnooze}>
-            <Undo2 className="size-4" />
-            {t(($) => $.snooze.unsnooze)}
-          </DropdownMenuItem>
-          <DropdownMenuSeparator />
-        </>
-      )}
-      <DropdownMenuGroup>
-        <DropdownMenuLabel>
-          {snoozed ? t(($) => $.snooze.change_time) : t(($) => $.snooze.menu_title)}
-        </DropdownMenuLabel>
-        {inboxSnoozeOptions(now).map((option) => (
-          <DropdownMenuItem key={option.preset} onClick={() => onSnooze(option.until)}>
-            <Clock className="size-4" />
-            {presetLabel(option.preset)}
-            <DropdownMenuShortcut className="tracking-normal tabular-nums">
-              {formatSnoozeTime(option.until, now, locale)}
-            </DropdownMenuShortcut>
-          </DropdownMenuItem>
-        ))}
-      </DropdownMenuGroup>
-      <DropdownMenuSeparator />
-      <DropdownMenuItem closeOnClick={false} onClick={onPick}>
-        <CalendarDays className="size-4" />
-        {t(($) => $.snooze.pick_time)}
-        <ChevronRight className="ml-auto size-4 text-muted-foreground" />
-      </DropdownMenuItem>
-      <DropdownMenuSeparator />
-      <p className="px-2 py-1 text-caption text-muted-foreground">{t(($) => $.snooze.hint)}</p>
-    </>
-  );
-}
-
-function startOfDay(date: Date): Date {
-  return new Date(date.getFullYear(), date.getMonth(), date.getDate());
-}
-
-function SnoozeTimePicker({
-  now,
-  onBack,
-  onSnooze,
-}: {
-  now: Date;
-  onBack: () => void;
-  onSnooze: (until: Date) => void;
-}) {
-  const { t } = useT("inbox");
-  const locale = useLocale();
-  const today = startOfDay(now);
-  const lastDay = new Date(today.getFullYear(), today.getMonth(), today.getDate() + INBOX_SNOOZE_MAX_DAYS - 1);
-  const [day, setDay] = useState(() => new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1));
-  const [time, setTime] = useState(INBOX_SNOOZE_MORNING);
-  const until = inboxSnoozePickedTime(day, time, now);
-
-  return (
-    // The menu navigates and type-selects from the keys pressed inside it, and
-    // would take the calendar's arrows and the time's digits for its own.
     <div
-      className="flex flex-col"
       onKeyDown={(event) => {
-        if (event.key !== "Escape") event.stopPropagation();
+        if (
+          event.key !== "Escape" &&
+          event.key !== "Tab" &&
+          !(event.key === "ArrowLeft" && query === "")
+        ) {
+          event.stopPropagation();
+        }
       }}
     >
-      <div className="flex items-center gap-1 px-1 pt-1">
-        <Button size="icon-xs" variant="ghost" aria-label={t(($) => $.snooze.picker_back)} onClick={onBack}>
-          <ArrowLeft />
-        </Button>
-        <span className="text-label font-medium">{t(($) => $.snooze.picker_title)}</span>
-      </div>
-      <LazyCalendar
-        mode="single"
-        required
+      <input
+        ref={inputRef}
         autoFocus
-        selected={day}
-        defaultMonth={day}
-        onSelect={(next: Date) => setDay(next)}
-        startMonth={today}
-        endMonth={lastDay}
-        disabled={[{ before: today }, { after: lastDay }]}
-        className="bg-transparent"
+        type="text"
+        autoComplete="off"
+        aria-label={onUnsnooze ? t(($) => $.snooze.change_time) : t(($) => $.snooze.menu_title)}
+        aria-invalid={invalid}
+        aria-description={t(($) => $.snooze.hint)}
+        className="h-7 w-full bg-transparent px-2 text-body outline-none placeholder:text-muted-foreground"
+        placeholder={t(($) => $.snooze.input_placeholder)}
+        value={query}
+        onChange={(event) => {
+          const next = event.target.value;
+          setQuery(next);
+          setNavState({ query: next, index: null });
+        }}
+        onKeyDown={(event) => {
+          // Keep editing, IME, and unified arrow/Enter navigation inside the
+          // input so highlight, keyboard selection, and submitted value stay
+          // identical across Inbox popovers and Issue submenus.
+          if (isImeComposing(event)) {
+            event.stopPropagation();
+            return;
+          }
+          if (event.key === "Escape" || event.key === "Tab") return;
+          if (event.key === "ArrowLeft") {
+            // Allow ArrowLeft to close a nested submenu when the input is empty.
+            if (query === "") return;
+            event.stopPropagation();
+            return;
+          }
+          if (event.key === "ArrowRight") {
+            event.stopPropagation();
+            return;
+          }
+          if (event.key === "ArrowDown") {
+            event.preventDefault();
+            event.stopPropagation();
+            if (actions.length > 0) {
+              setActiveIndex(activeIndex < 0 ? 0 : (activeIndex + 1) % actions.length);
+            }
+            return;
+          }
+          if (event.key === "ArrowUp") {
+            event.preventDefault();
+            event.stopPropagation();
+            if (actions.length > 0) {
+              setActiveIndex(activeIndex <= 0 ? actions.length - 1 : activeIndex - 1);
+            }
+            return;
+          }
+          event.stopPropagation();
+          if (event.key === "Enter") {
+            if (activeIndex >= 0 && activeIndex < actions.length) {
+              event.preventDefault();
+              runAction(actions[activeIndex]!);
+            }
+          }
+        }}
       />
-      <div className="flex items-center justify-between gap-3 border-t px-2 py-2">
-        <span className="text-label text-muted-foreground">{t(($) => $.snooze.picker_time)}</span>
-        <TimeInput
-          value={time}
-          onChange={setTime}
-          hourLabel={t(($) => $.snooze.picker_hour)}
-          minuteLabel={t(($) => $.snooze.picker_minute)}
-        />
-      </div>
-      <div className="px-1 pb-1">
-        <Button className="w-full" disabled={!until} onClick={() => until && onSnooze(until)}>
-          <AlarmClock />
-          {until
-            ? t(($) => $.snooze.picker_submit, { time: formatSnoozeTime(until, now, locale) })
-            : t(($) => $.snooze.custom_invalid)}
-        </Button>
-      </div>
+      <P.Separator />
+      {candidates.map((candidate, index) => {
+        const itemIdx = cursor++;
+        const isActive = itemIdx === activeIndex;
+        const action = actions[itemIdx]!;
+        return (
+          <button
+            key={candidate.id}
+            type="button"
+            role="menuitem"
+            tabIndex={-1}
+            aria-live={index === 0 ? "polite" : undefined}
+            className={`${SNOOZE_ROW_CLASS}${isActive ? ` ${SNOOZE_ROW_ACTIVE_CLASS}` : ""}`}
+            onMouseDown={(event) => event.preventDefault()}
+            {...pointerRowHandlers(itemIdx)}
+            onClick={() => runAction(action)}
+          >
+            <Clock className="size-3.5 shrink-0 text-brand" />
+            <span className="min-w-0 flex-1">
+              <span className="block truncate">{candidate.label}</span>
+              {candidate.note && (
+                <span className="block truncate text-caption text-muted-foreground">
+                  {candidate.note}
+                </span>
+              )}
+            </span>
+          </button>
+        );
+      })}
+      {errorMessage && (
+        <p
+          role="status"
+          className={`px-2 py-1.5 text-caption ${
+            error === "past" || error === "too_far" ? "text-destructive" : "text-muted-foreground"
+          }`}
+        >
+          {errorMessage}
+        </p>
+      )}
+      {!hasQuery && (onCancel || onUnsnooze) && (
+        <>
+          {onCancel && (() => {
+            const itemIdx = cursor++;
+            const isActive = itemIdx === activeIndex;
+            const action = actions[itemIdx]!;
+            return (
+              <button
+                type="button"
+                role="menuitem"
+                tabIndex={-1}
+                className={`${SNOOZE_ROW_CLASS}${isActive ? ` ${SNOOZE_ROW_ACTIVE_CLASS}` : ""}`}
+                onMouseDown={(event) => event.preventDefault()}
+                {...pointerRowHandlers(itemIdx)}
+                onClick={() => runAction(action)}
+              >
+                <X className="size-3.5" />
+                <span className="min-w-0 flex-1 truncate">{t(($) => $.snooze.cancel)}</span>
+              </button>
+            );
+          })()}
+          {onUnsnooze && (() => {
+            const itemIdx = cursor++;
+            const isActive = itemIdx === activeIndex;
+            const action = actions[itemIdx]!;
+            return (
+              <button
+                type="button"
+                role="menuitem"
+                tabIndex={-1}
+                className={`${SNOOZE_ROW_CLASS}${isActive ? ` ${SNOOZE_ROW_ACTIVE_CLASS}` : ""}`}
+                onMouseDown={(event) => event.preventDefault()}
+                {...pointerRowHandlers(itemIdx)}
+                onClick={() => runAction(action)}
+              >
+                <Undo2 className="size-3.5" />
+                <span className="min-w-0 flex-1 truncate">{t(($) => $.snooze.unsnooze)}</span>
+              </button>
+            );
+          })()}
+          <P.Separator />
+        </>
+      )}
+      {candidates.length > 0 && filteredOptions.length > 0 && <P.Separator />}
+      {filteredOptions.map(({ preset, label, hint }) => {
+        const itemIdx = cursor++;
+        const isActive = itemIdx === activeIndex;
+        const action = actions[itemIdx]!;
+        return (
+          <button
+            key={preset}
+            type="button"
+            role="menuitem"
+            tabIndex={-1}
+            className={`${SNOOZE_ROW_CLASS}${isActive ? ` ${SNOOZE_ROW_ACTIVE_CLASS}` : ""}`}
+            onMouseDown={(event) => event.preventDefault()}
+            {...pointerRowHandlers(itemIdx)}
+            onClick={() => runAction(action)}
+          >
+            <Clock className="size-3.5 text-muted-foreground" />
+            <span className="min-w-0 flex-1 truncate">{label}</span>
+            <span className="shrink-0 text-caption whitespace-nowrap text-muted-foreground tabular-nums">
+              {hint}
+            </span>
+          </button>
+        );
+      })}
+      {(() => {
+        const itemIdx = cursor++;
+        const isActive = itemIdx === activeIndex;
+        const action = actions[itemIdx]!;
+        return (
+          <button
+            type="button"
+            role="menuitem"
+            tabIndex={-1}
+            className={`${SNOOZE_ROW_CLASS}${isActive ? ` ${SNOOZE_ROW_ACTIVE_CLASS}` : ""}`}
+            onMouseDown={(event) => event.preventDefault()}
+            {...pointerRowHandlers(itemIdx)}
+            onClick={() => runAction(action)}
+          >
+            <CalendarDays className="size-3.5 text-muted-foreground" />
+            <span className="min-w-0 flex-1 truncate">{t(($) => $.snooze.pick_time)}</span>
+          </button>
+        );
+      })()}
     </div>
   );
 }

@@ -199,7 +199,7 @@ func (h *Handler) SetAgentRuntimeSkillEnabled(w http.ResponseWriter, r *http.Req
 	// agentToResponse initialises Skills as []; reload the junction-table
 	// bindings so the broadcast mirrors reality instead of signalling other
 	// clients that this agent's skills were cleared (#3459).
-	if err := h.attachAgentSkills(r.Context(), &resp, locked.ID); err != nil {
+	if err := h.attachAgentSkills(r, &resp, locked.ID); err != nil {
 		slog.Warn("runtime skill toggle: load agent skills for broadcast failed",
 			append(logger.RequestAttrs(r), "error", err, "agent_id", agentID)...)
 	}

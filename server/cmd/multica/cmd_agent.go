@@ -3,8 +3,10 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -27,7 +29,11 @@ var agentCmd = &cobra.Command{
 var agentListCmd = &cobra.Command{
 	Use:   "list",
 	Short: "List agents in the workspace",
-	RunE:  runAgentList,
+	Long: `List agents in the workspace.
+
+Rows leave out each agent's instructions and the descriptions of its skills.
+Use 'multica agent get <id>' to read them.`,
+	RunE: runAgentList,
 }
 
 var agentGetCmd = &cobra.Command{
@@ -67,8 +73,16 @@ var agentRestoreCmd = &cobra.Command{
 var agentTasksCmd = &cobra.Command{
 	Use:   "tasks <id>",
 	Short: "List runs for an agent",
-	Args:  exactArgs(1),
-	RunE:  runAgentTasks,
+	Long: `List an agent's runs, newest first.
+
+Rows do not carry a run's final output: with --output json, "result" is always
+null. For a run on an issue you can access, list that issue's runs with
+"multica issue runs <issue-id> --output json". A run with no issue, such as a
+chat run, has no command that returns its result;
+"multica issue run-messages <run-id>" takes the full run UUID and returns the
+run's messages.`,
+	Args: exactArgs(1),
+	RunE: runAgentTasks,
 }
 
 var agentAvatarCmd = &cobra.Command{
@@ -131,6 +145,13 @@ var agentSkillsAddCmd = &cobra.Command{
 	RunE:  runAgentSkillsAdd,
 }
 
+var agentSkillsRemoveCmd = &cobra.Command{
+	Use:   "remove <agent-id>",
+	Short: "Remove skills from an agent without touching its other assignments",
+	Args:  exactArgs(1),
+	RunE:  runAgentSkillsRemove,
+}
+
 func init() {
 	agentCmd.AddCommand(agentListCmd)
 	agentCmd.AddCommand(agentGetCmd)
@@ -146,6 +167,7 @@ func init() {
 	agentSkillsCmd.AddCommand(agentSkillsListCmd)
 	agentSkillsCmd.AddCommand(agentSkillsSetCmd)
 	agentSkillsCmd.AddCommand(agentSkillsAddCmd)
+	agentSkillsCmd.AddCommand(agentSkillsRemoveCmd)
 
 	agentEnvCmd.AddCommand(agentEnvGetCmd)
 	agentEnvCmd.AddCommand(agentEnvSetCmd)
@@ -161,6 +183,7 @@ func init() {
 	agentCreateCmd.Flags().String("name", "", "Agent name (required)")
 	agentCreateCmd.Flags().String("description", "", "Agent description")
 	agentCreateCmd.Flags().String("instructions", "", "Agent instructions")
+	agentCreateCmd.Flags().String("instructions-file", "", "Read agent instructions from a UTF-8 file (mutually exclusive with --instructions)")
 	agentCreateCmd.Flags().String("conversation-starters", "", "Conversation starters as a JSON array of {\"label\",\"prompt\"} objects (at most 3; label ≤80, prompt ≤4000). Shown above the Chat composer; selecting one fills the composer and does not start a run. Omit to default to none.")
 	agentCreateCmd.Flags().String("runtime-id", "", "Runtime ID (required)")
 	agentCreateCmd.Flags().String("runtime-config", "", "Runtime config as JSON string")
@@ -185,6 +208,7 @@ func init() {
 	agentUpdateCmd.Flags().String("name", "", "New name")
 	agentUpdateCmd.Flags().String("description", "", "New description")
 	agentUpdateCmd.Flags().String("instructions", "", "New instructions")
+	agentUpdateCmd.Flags().String("instructions-file", "", "Read new instructions from a UTF-8 file (mutually exclusive with --instructions)")
 	agentUpdateCmd.Flags().String("conversation-starters", "", "New conversation starters as a JSON array of {\"label\",\"prompt\"} objects (at most 3; label ≤80, prompt ≤4000). Pass '[]' to clear. Omit to leave the stored value unchanged.")
 	agentUpdateCmd.Flags().String("runtime-id", "", "New runtime ID")
 	agentUpdateCmd.Flags().String("runtime-config", "", "New runtime config as JSON string")
@@ -237,6 +261,10 @@ func init() {
 	// agent skills add
 	agentSkillsAddCmd.Flags().StringSlice("skill-ids", nil, "Skill IDs to add (comma-separated)")
 	agentSkillsAddCmd.Flags().String("output", "json", "Output format: table or json")
+
+	// agent skills remove
+	agentSkillsRemoveCmd.Flags().StringSlice("skill-ids", nil, "Skill IDs to remove (comma-separated)")
+	agentSkillsRemoveCmd.Flags().String("output", "json", "Output format: table or json")
 
 	// agent env get
 	agentEnvGetCmd.Flags().String("output", "json", "Output format: json or table")
@@ -675,8 +703,10 @@ func runAgentCreate(cmd *cobra.Command, _ []string) error {
 	if v, _ := cmd.Flags().GetString("description"); v != "" {
 		body["description"] = v
 	}
-	if v, _ := cmd.Flags().GetString("instructions"); v != "" {
-		body["instructions"] = v
+	if instructions, ok, err := readInstructionsFlag(cmd); err != nil {
+		return err
+	} else if ok {
+		body["instructions"] = instructions
 	}
 	if err := applyConversationStartersFlag(cmd, body); err != nil {
 		return err
@@ -768,9 +798,10 @@ func runAgentUpdate(cmd *cobra.Command, args []string) error {
 		v, _ := cmd.Flags().GetString("description")
 		body["description"] = v
 	}
-	if cmd.Flags().Changed("instructions") {
-		v, _ := cmd.Flags().GetString("instructions")
-		body["instructions"] = v
+	if instructions, ok, err := readInstructionsFlag(cmd); err != nil {
+		return err
+	} else if ok {
+		body["instructions"] = instructions
 	}
 	if err := applyConversationStartersFlag(cmd, body); err != nil {
 		return err
@@ -1116,6 +1147,59 @@ func runAgentSkillsAdd(cmd *cobra.Command, args []string) error {
 	}
 
 	return printAgentSkillsMutationResult(cmd, args[0], result)
+}
+
+// runAgentSkillsRemove unbinds each given skill through the per-skill DELETE
+// endpoint, so assignments not named on the command line are left alone (unlike
+// `set`, which replaces the whole list). Removing a skill that is not assigned
+// is a no-op on the server. The output is the agent's skill list after the
+// last removal.
+func runAgentSkillsRemove(cmd *cobra.Command, args []string) error {
+	client, err := newAPIClient(cmd)
+	if err != nil {
+		return err
+	}
+
+	if !cmd.Flags().Changed("skill-ids") {
+		return fmt.Errorf("--skill-ids is required (comma-separated skill IDs)")
+	}
+	cleanIDs := cleanSkillIDsFlag(cmd)
+	if len(cleanIDs) == 0 {
+		return fmt.Errorf("--skill-ids must include at least one skill ID")
+	}
+
+	ctx, cancel := cli.APIContext(context.Background())
+	defer cancel()
+
+	var result json.RawMessage
+	for i, skillID := range cleanIDs {
+		path := "/api/agents/" + url.PathEscape(args[0]) + "/skills/" + url.PathEscape(skillID)
+		if err := client.DeleteJSONResponse(ctx, path, &result); err != nil {
+			return agentSkillsRemoveError(args[0], cleanIDs[:i], skillID, err)
+		}
+	}
+
+	return printAgentSkillsMutationResult(cmd, args[0], result)
+}
+
+// agentSkillsRemoveError names the skill that failed and the ones processed
+// before it. Without the user message, FormatError rebuilds the text from the
+// underlying HTTP or network error alone and the user cannot tell where the
+// loop stopped. Unwrap is kept, so the exit code is unchanged.
+//
+// A rejected task token gets no "check and retry" hint: its copy tells the
+// agent to stop (GH #7522), and another request could not succeed anyway.
+func agentSkillsRemoveError(agentID string, processed []string, failed string, err error) error {
+	msg := fmt.Sprintf("remove skill %s from agent: %s", failed, cli.UserMessage(err))
+	if len(processed) > 0 {
+		msg += fmt.Sprintf("\nAlready processed (not rolled back): %s.", strings.Join(processed, ", "))
+	}
+	var httpErr *cli.HTTPError
+	if errors.As(err, &httpErr) && httpErr.TaskScoped && httpErr.StatusCode == http.StatusUnauthorized {
+		return cli.WithUserMessage(msg, err)
+	}
+	msg += fmt.Sprintf("\nCheck the current list with `multica agent skills list %s` before retrying.", agentID)
+	return cli.WithUserMessage(msg, err)
 }
 
 func cleanSkillIDsFlag(cmd *cobra.Command) []string {

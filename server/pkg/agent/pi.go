@@ -817,6 +817,11 @@ func (b *piBackend) Execute(ctx context.Context, prompt string, opts ExecOptions
 				}
 			}
 		}
+		// stdout has ended, so Pi can no longer consume steering. Close it now
+		// rather than after process cleanup and Wait.
+		if rpcMode {
+			supplements.stop()
+		}
 		scanErr := scanner.Err()
 		if rpcMode && scanErr == nil && !supplements.isSettled() && processCtx.Err() == nil && finalStatus == "completed" {
 			finalStatus = "failed"
@@ -869,8 +874,7 @@ func (b *piBackend) Execute(ctx context.Context, prompt string, opts ExecOptions
 		}
 		<-stderrDone
 
-		waitErr := cmd.Wait()
-		releaseProcessGroup(cmd)
+		waitErr := waitOwnedProcessTree(cmd)
 		duration := time.Since(startTime)
 		lastTurnError, turnErrorGraceExpired := turnErrors.finish()
 		if cleanupErr == nil {
@@ -957,7 +961,9 @@ func (b *piBackend) Execute(ctx context.Context, prompt string, opts ExecOptions
 				finalError = fmt.Sprintf("omp session file: %v", sessionErr)
 			}
 		}
+		var residualProcesses []ProcessIdentity
 		if cleanupErr != nil {
+			residualProcesses = cleanup.residualProcesses()
 			finalStatus = "cleanup_unconfirmed"
 			finalError = fmt.Sprintf("%s process cleanup unconfirmed: %v; background processes may still be running. Check them before manually rerunning this task. %s", label, cleanupErr, finalError)
 			authoritativeTerminal = true
@@ -983,6 +989,8 @@ func (b *piBackend) Execute(ctx context.Context, prompt string, opts ExecOptions
 			DurationMs: duration.Milliseconds(),
 			SessionID:  sessionPath,
 			Usage:      usage,
+
+			ResidualProcesses: residualProcesses,
 			// Only a run that asked to resume can have had a resume refused.
 			// On a cold run the phrase cannot appear anyway, but stating the
 			// precondition keeps this honest against Result.ResumeRejected's

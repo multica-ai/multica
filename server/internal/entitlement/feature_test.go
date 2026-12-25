@@ -93,6 +93,50 @@ func TestRevisionSevenFeaturesAreReadIndependently(t *testing.T) {
 	}
 }
 
+// skill_access_members is read like the revision 7 features: delivered as
+// sent, and off with feature_missing in a policy that predates it.
+func TestSkillAccessMembersFeatureIsReadIndependently(t *testing.T) {
+	if !FeatureSkillAccessMembers.Valid() {
+		t.Fatal("skill_access_members is not a valid feature")
+	}
+	server := httptest.NewServer(featurePolicyHandler(t, `{"skill_access_members":{"action":"enforce"}}`))
+	defer server.Close()
+	client := newTestClient(t, server.URL, nil)
+	workspaceID := uuid.New()
+	if got := client.Feature(context.Background(), workspaceID, FeatureSkillAccessMembers); got.Action != ActionEnforce {
+		t.Fatalf("skill_access_members = %+v, want enforce", got)
+	}
+
+	older := httptest.NewServer(featurePolicyHandler(t, `{"private_projects":{"action":"enforce"}}`))
+	defer older.Close()
+	client = newTestClient(t, older.URL, nil)
+	if got := client.Feature(context.Background(), workspaceID, FeatureSkillAccessMembers); got.Action != ActionOff || got.Reason != ReasonFeatureMissing {
+		t.Fatalf("skill_access_members from an older policy = %+v, want off/feature_missing", got)
+	}
+}
+
+// secret_scanning is read like the other paid features: delivered as sent,
+// and off with feature_missing in a policy that predates it.
+func TestSecretScanningFeatureIsReadIndependently(t *testing.T) {
+	if !FeatureSecretScanning.Valid() {
+		t.Fatal("secret_scanning is not a valid feature")
+	}
+	server := httptest.NewServer(featurePolicyHandler(t, `{"secret_scanning":{"action":"enforce"}}`))
+	defer server.Close()
+	client := newTestClient(t, server.URL, nil)
+	workspaceID := uuid.New()
+	if got := client.Feature(context.Background(), workspaceID, FeatureSecretScanning); got.Action != ActionEnforce {
+		t.Fatalf("secret_scanning = %+v, want enforce", got)
+	}
+
+	older := httptest.NewServer(featurePolicyHandler(t, `{"private_projects":{"action":"enforce"}}`))
+	defer older.Close()
+	client = newTestClient(t, older.URL, nil)
+	if got := client.Feature(context.Background(), workspaceID, FeatureSecretScanning); got.Action != ActionOff || got.Reason != ReasonFeatureMissing {
+		t.Fatalf("secret_scanning from an older policy = %+v, want off/feature_missing", got)
+	}
+}
+
 // One feature that cannot be read falls back to off with a reason, and the
 // metered gate from the same response still enforces.
 func TestMalformedFeatureIsIsolatedFromGatesAndOtherFeatures(t *testing.T) {

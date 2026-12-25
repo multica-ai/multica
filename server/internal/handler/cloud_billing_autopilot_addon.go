@@ -30,6 +30,7 @@ type cloudSubscriptionAutopilotAddonCheckoutRequest struct {
 	ExpectedUnitAmount int64  `json:"expected_unit_amount"`
 	Currency           string `json:"currency"`
 	IdempotencyKey     string `json:"idempotency_key,omitempty"`
+	TriggerSource      string `json:"trigger_source,omitempty"`
 }
 
 // cloudSubscriptionAutopilotAddonSessionStatus is the one field Multica reads
@@ -70,14 +71,26 @@ func (h *Handler) CreateCloudWorkspaceAutopilotAddonCheckout(w http.ResponseWrit
 	}
 	in.Currency = strings.ToLower(in.Currency)
 	in.IdempotencyKey = key
-	upstreamBody, err := json.Marshal(in)
+	upstreamBody, err := json.Marshal(struct {
+		Packs              int    `json:"packs"`
+		ExpectedUnitAmount int64  `json:"expected_unit_amount"`
+		Currency           string `json:"currency"`
+		IdempotencyKey     string `json:"idempotency_key,omitempty"`
+	}{
+		Packs:              in.Packs,
+		ExpectedUnitAmount: in.ExpectedUnitAmount,
+		Currency:           in.Currency,
+		IdempotencyKey:     in.IdempotencyKey,
+	})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to build autopilot add-on purchase")
 		return
 	}
-	h.proxyCloudSubscription(w, r, http.MethodPost,
+	if resp := h.proxyCloudSubscription(w, r, http.MethodPost,
 		"/api/v1/subscriptions/"+workspaceID+"/autopilot-addon/checkout-sessions", userID, upstreamBody,
-		http.Header{idempotencyKeyHeader: []string{key}})
+		http.Header{idempotencyKeyHeader: []string{key}}); resp != nil && resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		h.recordAutopilotAddonCheckoutStarted(r.Context(), r, workspaceID, userID, in)
+	}
 }
 
 // GetCloudWorkspaceAutopilotAddonCheckout forwards a Checkout Session status

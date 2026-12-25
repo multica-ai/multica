@@ -42,6 +42,8 @@ vi.mock("../editor/link-hover-card", () => ({
 }));
 
 import { RichContent } from "./rich-content";
+import { RichTableFrame } from "./rich-table";
+import type { RichTableModel } from "./rich-table-model";
 
 const TABLE = [
   "Intro paragraph.",
@@ -264,6 +266,102 @@ describe("RichTable", () => {
       resizeTo(500);
       expect(cols(table)).toEqual([]);
     });
+
+    it("batches initial mounts in a microtask before ResizeObserver runs", async () => {
+      available = 560;
+      const reads = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect");
+      restores.push(reads.mockRestore);
+      const { container } = render(<RichContent content={[TABLE, TABLE.replace("Intro", "Outro")].join("\n\n")} />);
+      expect(measured).toEqual([]);
+      expect(reads).not.toHaveBeenCalled();
+
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(measured).toEqual([
+        ["min-content", "min-content"],
+        ["min-content", "min-content"],
+        ["max-content", "max-content"],
+        ["max-content", "max-content"],
+      ]);
+      for (const table of container.querySelectorAll("table")) {
+        expect(cols(table)).toEqual(["320px", "330px", "90px"]);
+      }
+
+      const measureCountBeforeObserver = measured.length;
+      reportSizes();
+      expect(measured).toHaveLength(measureCountBeforeObserver);
+    });
+
+    it("re-measures cleanly on remount when content metrics change", async () => {
+      available = 560;
+      const first = render(<RichContent content={TABLE} />);
+      await act(async () => {
+        await Promise.resolve();
+      });
+      const firstTable = first.container.querySelector("table")!;
+      expect(cols(firstTable)).toEqual(["320px", "330px", "90px"]);
+      first.unmount();
+
+      // Simulate a narrower inline font (e.g. --font-mono switch) where the
+      // table now fits within 560 px even though cell padding/size basis matches.
+      natural["min-content"] = [120, 180, 64];
+      measured = [];
+      const remounted = render(<RichContent content={TABLE} />);
+      await act(async () => {
+        await Promise.resolve();
+      });
+      const remountedTable = remounted.container.querySelector("table")!;
+      expect(measured).toEqual([["min-content"]]);
+      expect(cols(remountedTable)).toEqual([]);
+    });
+
+    it("skips disconnected and empty tables during initial microtask and observer fits", async () => {
+      available = 560;
+      const disconnected = render(<RichContent content={TABLE} />);
+      disconnected.unmount();
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(measured).toEqual([]);
+
+      const emptyModel: RichTableModel = {
+        header: ["A", "B", "C"],
+        rows: [],
+        headerText: ["A", "B", "C"],
+        rowText: [],
+      };
+      const frame = render(<RichTableFrame model={emptyModel} getMarkdown={() => ""} />);
+      await act(async () => {
+        await Promise.resolve();
+      });
+      reportSizes();
+      const table = frame.container.querySelector("table")!;
+      expect(measured).toEqual([]);
+      expect(cols(table)).toEqual([]);
+
+      frame.rerender(
+        <RichTableFrame model={emptyModel} getMarkdown={() => ""}>
+          <thead>
+            <tr>
+              <th>A</th>
+              <th>B</th>
+              <th>C</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>1</td>
+              <td>2</td>
+              <td>3</td>
+            </tr>
+          </tbody>
+        </RichTableFrame>,
+      );
+      reportSizes();
+      expect(measured).toEqual([["min-content"], ["max-content"]]);
+      expect(cols(table)).toEqual(["320px", "330px", "90px"]);
+    });
   });
 
   it("measures again for web fonts only while they are still loading", async () => {
@@ -338,6 +436,63 @@ describe("RichTable", () => {
         "| #9250 PATH key | none | 100 |",
       ].join("\n"),
     );
+  });
+
+  it("clears copy feedback timers on repeated copies and unmount", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const { unmount } = renderTable();
+      const button = screen.getByRole("button", { name: "Copy as Markdown" });
+      const copy = () => act(async () => { fireEvent.click(button); });
+      await copy();
+      await copy();
+      expect(vi.getTimerCount()).toBe(1);
+      unmount();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not start a copy feedback timer when copying finishes after unmount", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const { promise: pendingCopy, resolve: resolveCopy } = Promise.withResolvers<boolean>();
+      copyText.mockReturnValueOnce(pendingCopy);
+      const { unmount } = renderTable();
+      fireEvent.click(screen.getByRole("button", { name: "Copy as Markdown" }));
+      unmount();
+
+      await act(async () => {
+        resolveCopy(true);
+        await pendingCopy;
+      });
+
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps copy feedback visible for two seconds after the latest copy", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      renderTable();
+      const button = screen.getByRole("button", { name: "Copy as Markdown" });
+      const icon = button.querySelector("[data-slot='copy-check-icon']");
+      const copy = () => act(async () => { fireEvent.click(button); });
+
+      await copy();
+      act(() => vi.advanceTimersByTime(1000));
+      await copy();
+      act(() => vi.advanceTimersByTime(1000));
+      expect(icon).toHaveAttribute("data-copied");
+
+      act(() => vi.advanceTimersByTime(1000));
+      expect(icon).not.toHaveAttribute("data-copied");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("copies code, explicit links and quoted tables unchanged", async () => {

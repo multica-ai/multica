@@ -421,54 +421,6 @@ func registerActivityListeners(bus *events.Bus, queries *db.Queries) {
 			}
 		}
 	})
-
-	// task:completed — record "task_completed" activity
-	bus.Subscribe(protocol.EventTaskCompleted, func(e events.Event) {
-		handleTaskActivity(ctx, bus, queries, e, "task_completed")
-	})
-
-	// task:failed — record "task_failed" activity
-	bus.Subscribe(protocol.EventTaskFailed, func(e events.Event) {
-		handleTaskActivity(ctx, bus, queries, e, "task_failed")
-	})
-}
-
-// handleTaskActivity records an activity for task:completed or task:failed events.
-func handleTaskActivity(ctx context.Context, bus *events.Bus, queries *db.Queries, e events.Event, action string) {
-	payload, ok := e.Payload.(map[string]any)
-	if !ok {
-		return
-	}
-	agentID, _ := payload["agent_id"].(string)
-	issueID, _ := payload["issue_id"].(string)
-	if issueID == "" {
-		return
-	}
-
-	// Look up issue to get workspace_id
-	issue, err := queries.GetIssue(ctx, parseUUID(issueID))
-	if err != nil {
-		slog.Error("activity: failed to get issue for task event",
-			"issue_id", issueID, "action", action, "error", err)
-		return
-	}
-
-	activity, err := queries.CreateActivity(ctx, db.CreateActivityParams{
-		ID:          dbid.NewV7(),
-		WorkspaceID: issue.WorkspaceID,
-		IssueID:     parseUUID(issueID),
-		ActorType:   util.StrToText("agent"),
-		ActorID:     parseUUID(agentID),
-		Action:      action,
-		Details:     []byte("{}"),
-	})
-	if err != nil {
-		slog.Error("activity: failed to record task activity",
-			"issue_id", issueID, "action", action, "error", err)
-		return
-	}
-
-	publishActivityEvent(bus, e, activity)
 }
 
 // publishActivityEvent sends an activity:created event for WS broadcasting.

@@ -38,6 +38,20 @@ func TestRouterCORSContract(t *testing.T) {
 		}
 	})
 
+	t.Run("preflight result is cacheable for two hours", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodOptions, "/api/config", nil)
+		req.Header.Set("Origin", origin)
+		req.Header.Set("Access-Control-Request-Method", http.MethodGet)
+		req.Header.Set("Access-Control-Request-Headers", "X-Workspace-Slug")
+		rec := httptest.NewRecorder()
+
+		router.ServeHTTP(rec, req)
+
+		if got := rec.Header().Get("Access-Control-Max-Age"); got != "7200" {
+			t.Errorf("Access-Control-Max-Age = %q, want %q", got, "7200")
+		}
+	})
+
 	t.Run("browser can read truncation signals", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "/health", nil)
 		req.Header.Set("Origin", origin)

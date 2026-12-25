@@ -212,13 +212,13 @@ Get-Command <command>
 <Tabs items={["CLI", "Desktop"]}>
 <Tab value="CLI">
 
-启动守护进程：
+新电脑上先[配置 CLI](/cli)，登录并启动守护进程。已登录但守护进程已停止时，运行以下命令。
 
 ```bash
 multica daemon start
 ```
 
-守护进程已经在运行时，安装新工具后重新启动：
+守护进程运行期间每两分钟检查一次新工具。要立即重新检测，可以重启守护进程。
 
 ```bash
 multica daemon restart
@@ -227,7 +227,7 @@ multica daemon restart
 </Tab>
 <Tab value="Desktop">
 
-退出并重新打开 Multica Desktop。
+守护进程运行期间每两分钟检查一次新工具。要立即重新检测，可以退出并重新打开 Multica 桌面端。
 
 </Tab>
 </Tabs>

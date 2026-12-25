@@ -1,6 +1,7 @@
 "use client";
 
 import { create } from "zustand";
+import type { IssueStatus } from "../types";
 import type { HeldInboxRow } from "./open-row";
 
 /**
@@ -12,6 +13,20 @@ export type LastInboxCleared =
   | {
       kind: "archived";
       itemId: string;
+      key: string;
+      label: string;
+      href: string;
+      /** False for closed agent questions whose archived reminder cannot be undone. */
+      undoable?: boolean;
+      clearedAt: number;
+    }
+  | {
+      kind: "done_archived";
+      actionId?: number;
+      doneRevision?: number;
+      itemId: string;
+      issueId: string;
+      prevStatus: IssueStatus;
       key: string;
       label: string;
       href: string;
@@ -42,17 +57,24 @@ export type LastInboxCleared =
       count: number;
       itemIds: string[];
       key: string | null;
+      href?: string;
       clearedAt: number;
     };
 
 export type InboxTransitionDirection = "next" | "prev";
 
 /**
- * The Inbox's three tabs, in the Work panel's Inbox section and on the
- * phone's Inbox page: the live Inbox, the issues snoozed out of it, and the
- * archive.
+ * The Inbox's tabs, in the Work panel's Inbox section and on the Inbox page:
+ * the live Inbox, the issues an agent will pick back up on its own (Multica
+ * 1.0 only), the issues snoozed out of it, and the archive.
  */
-export type InboxTab = "inbox" | "snoozed" | "archived";
+export type InboxTab = "inbox" | "waiting" | "snoozed" | "archived";
+
+/** The open row, and the section of the Multica 1.0 Inbox it was opened in. */
+export interface OpenInboxRowSection {
+  key: string;
+  section: "needs_me" | "updates";
+}
 
 /**
  * Directional hint recorded right before the Inbox advances to the next item
@@ -126,6 +148,33 @@ interface InboxSelectionState {
   releaseRows: (wsId: string, openKeys: readonly string[]) => void;
   /** Forgets the row one list holds, for a list that is going away. */
   dropRow: (wsId: string, list: string) => void;
+  /**
+   * The open Archived row whose restore the server has not answered yet. It
+   * lasts only while that row is what the Archived tab shows: the shell ends it
+   * on any move away, to another workspace or the issue's own page included, so
+   * a late answer never navigates a user who has gone elsewhere.
+   */
+  restoringRow: { wsId: string; key: string } | null;
+  beginRestoringRow: (wsId: string, key: string) => void;
+  endRestoringRow: (wsId: string, key: string) => void;
+  /** Ends the pending restore unless its row is the open Archived one. */
+  releaseRestoringRow: (wsId: string, openArchivedKey: string | null) => void;
+  /**
+   * The non-notification issue currently open from the Multica 1.0 Inbox
+   * `Working` shelf, per workspace. Keeps the detail pane open after its agent
+   * task finishes and leaves the live `Working` list, until the user moves
+   * away or the issue is deleted (`forgetRows`).
+   */
+  keptWorkingIssueKeyByWorkspace: Record<string, string>;
+  holdWorkingIssue: (wsId: string, issueId: string) => void;
+  clearWorkingIssue: (wsId: string, matchKey?: string) => void;
+  /**
+   * The Multica 1.0 Inbox section the open row was opened in, per workspace.
+   * Opening a result reads it, and answering a request can archive it; the row
+   * stays where it is while the user is still on it.
+   */
+  openRowSectionByWorkspace: Record<string, OpenInboxRowSection>;
+  setOpenRowSection: (wsId: string, row: OpenInboxRowSection | null) => void;
   /** The action that just emptied the Inbox, per workspace, for the Inbox Zero screen. */
   lastClearedByWorkspace: Record<string, LastInboxCleared>;
   recordLastCleared: (wsId: string, entry: LastInboxCleared) => void;
@@ -217,12 +266,17 @@ export const useInboxSelectionStore = create<InboxSelectionState>()((set, get) =
     }),
   leftRowKeyByWorkspace: {},
   leaveRow: (wsId, key) =>
-    set((state) => ({
-      leftRowKeyByWorkspace: { ...state.leftRowKeyByWorkspace, [wsId]: key },
-      heldRows: Object.fromEntries(
-        Object.entries(state.heldRows).filter(([id, row]) => !(id.startsWith(`${wsId}:`) && row.key === key)),
-      ),
-    })),
+    set((state) => {
+      const keptWorkingGoes = state.keptWorkingIssueKeyByWorkspace[wsId] === key;
+      const { [wsId]: _keptWorking, ...otherKeptWorking } = state.keptWorkingIssueKeyByWorkspace;
+      return {
+        leftRowKeyByWorkspace: { ...state.leftRowKeyByWorkspace, [wsId]: key },
+        heldRows: Object.fromEntries(
+          Object.entries(state.heldRows).filter(([id, row]) => !(id.startsWith(`${wsId}:`) && row.key === key)),
+        ),
+        ...(keptWorkingGoes ? { keptWorkingIssueKeyByWorkspace: otherKeptWorking } : {}),
+      };
+    }),
   returnRow: (wsId, key) =>
     set((state) => {
       if (state.leftRowKeyByWorkspace[wsId] !== key) return state;
@@ -238,27 +292,35 @@ export const useInboxSelectionStore = create<InboxSelectionState>()((set, get) =
       const leftGoes = left !== undefined && keys.includes(left);
       const cleared = state.lastClearedByWorkspace[wsId];
       const clearedGoes = !!cleared?.key && keys.includes(cleared.key);
-      if (!leftGoes && !clearedGoes && held.length === Object.keys(state.heldRows).length) return state;
+      const keptWorking = state.keptWorkingIssueKeyByWorkspace[wsId];
+      const keptWorkingGoes = keptWorking !== undefined && keys.includes(keptWorking);
+      if (!leftGoes && !clearedGoes && !keptWorkingGoes && held.length === Object.keys(state.heldRows).length) return state;
       const { [wsId]: _forgotten, ...otherLeft } = state.leftRowKeyByWorkspace;
       const { [wsId]: _cleared, ...otherCleared } = state.lastClearedByWorkspace;
+      const { [wsId]: _keptWorking, ...otherKeptWorking } = state.keptWorkingIssueKeyByWorkspace;
       return {
         heldRows: Object.fromEntries(held),
         leftRowKeyByWorkspace: leftGoes ? otherLeft : state.leftRowKeyByWorkspace,
         lastClearedByWorkspace: clearedGoes ? otherCleared : state.lastClearedByWorkspace,
+        keptWorkingIssueKeyByWorkspace: keptWorkingGoes ? otherKeptWorking : state.keptWorkingIssueKeyByWorkspace,
       };
     }),
   releaseRows: (wsId, openKeys) =>
     set((state) => {
       const left = state.leftRowKeyByWorkspace[wsId];
       const leftStays = left === undefined || openKeys.includes(left);
+      const keptWorking = state.keptWorkingIssueKeyByWorkspace[wsId];
+      const keptWorkingStays = keptWorking === undefined || openKeys.includes(keptWorking);
       const held = Object.entries(state.heldRows).filter(
         ([id, row]) => !id.startsWith(`${wsId}:`) || openKeys.includes(row.key),
       );
-      if (leftStays && held.length === Object.keys(state.heldRows).length) return state;
+      if (leftStays && keptWorkingStays && held.length === Object.keys(state.heldRows).length) return state;
       const { [wsId]: _released, ...otherLeft } = state.leftRowKeyByWorkspace;
+      const { [wsId]: _keptWorking, ...otherKeptWorking } = state.keptWorkingIssueKeyByWorkspace;
       return {
         heldRows: Object.fromEntries(held),
         leftRowKeyByWorkspace: leftStays ? state.leftRowKeyByWorkspace : otherLeft,
+        keptWorkingIssueKeyByWorkspace: keptWorkingStays ? state.keptWorkingIssueKeyByWorkspace : otherKeptWorking,
       };
     }),
   dropRow: (wsId, list) =>
@@ -267,6 +329,44 @@ export const useInboxSelectionStore = create<InboxSelectionState>()((set, get) =
       if (!(id in state.heldRows)) return state;
       const { [id]: _dropped, ...heldRows } = state.heldRows;
       return { heldRows };
+    }),
+  restoringRow: null,
+  beginRestoringRow: (wsId, key) => set({ restoringRow: { wsId, key } }),
+  endRestoringRow: (wsId, key) =>
+    set((state) =>
+      state.restoringRow?.wsId === wsId && state.restoringRow.key === key ? { restoringRow: null } : state),
+  releaseRestoringRow: (wsId, openArchivedKey) =>
+    set((state) =>
+      !state.restoringRow || (state.restoringRow.wsId === wsId && state.restoringRow.key === openArchivedKey)
+        ? state
+        : { restoringRow: null }),
+  keptWorkingIssueKeyByWorkspace: {},
+  holdWorkingIssue: (wsId, issueId) =>
+    set((state) =>
+      state.keptWorkingIssueKeyByWorkspace[wsId] === issueId
+        ? state
+        : {
+            keptWorkingIssueKeyByWorkspace: {
+              ...state.keptWorkingIssueKeyByWorkspace,
+              [wsId]: issueId,
+            },
+          },
+    ),
+  clearWorkingIssue: (wsId, matchKey) =>
+    set((state) => {
+      const current = state.keptWorkingIssueKeyByWorkspace[wsId];
+      if (!current) return state;
+      if (matchKey !== undefined && current !== matchKey) return state;
+      const { [wsId]: _cleared, ...keptWorkingIssueKeyByWorkspace } = state.keptWorkingIssueKeyByWorkspace;
+      return { keptWorkingIssueKeyByWorkspace };
+    }),
+  openRowSectionByWorkspace: {},
+  setOpenRowSection: (wsId, row) =>
+    set((state) => {
+      const current = state.openRowSectionByWorkspace[wsId];
+      if (row ? current?.key === row.key && current.section === row.section : !current) return state;
+      const { [wsId]: _closed, ...others } = state.openRowSectionByWorkspace;
+      return { openRowSectionByWorkspace: row ? { ...others, [wsId]: row } : others };
     }),
   lastClearedByWorkspace: {},
   recordLastCleared: (wsId, entry) =>

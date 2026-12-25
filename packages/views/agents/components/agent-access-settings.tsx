@@ -56,6 +56,7 @@ export function AgentAccessSettings({
             }
             onDirtyChange={onDirtyChange}
             membersAccess={membersAccess}
+            workspaceId={wsId}
             onChange={(next) => onUpdate(agent.id, next)}
           />
         </SettingsCard>

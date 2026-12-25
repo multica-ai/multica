@@ -71,8 +71,13 @@ func wantFeatureLocked(t *testing.T, resp *testutil.Response) {
 
 func createPrivateProjectAs(t *testing.T, userID, title string) *testutil.Response {
 	t.Helper()
+	return createPrivateProjectWith(t, testHandler, userID, title)
+}
+
+func createPrivateProjectWith(t *testing.T, h *Handler, userID, title string) *testutil.Response {
+	t.Helper()
 	body := map[string]any{"title": title, "visibility": "private"}
-	resp := testutil.Call(t, testHandler.CreateProject, asUser(newRequest(http.MethodPost, "/api/projects", body), userID))
+	resp := testutil.Call(t, h.CreateProject, asUser(newRequest(http.MethodPost, "/api/projects", body), userID))
 	t.Cleanup(func() {
 		testPool.Exec(context.Background(), `DELETE FROM project_member WHERE project_id IN (SELECT id FROM project WHERE title = $1)`, title)
 		testPool.Exec(context.Background(), `DELETE FROM project WHERE title = $1`, title)
@@ -250,6 +255,10 @@ func TestPrivateProjectAttemptRecordCannotHoldTheResponse(t *testing.T) {
 	} {
 		t.Run(string(tc.action), func(t *testing.T) {
 			usePrivateProjectsFeature(t, entitlement.FeatureDecision{Action: tc.action})
+			// The record is expected to time out on the held row; shorten the
+			// wait on a copy that carries the stubbed feature decision.
+			h := *testHandler
+			h.featureAttemptRecordTimeout = 200 * time.Millisecond
 			ctx := context.Background()
 			// Hold today's attempt row for this workspace and feature in an
 			// open transaction, so the handler's upsert has to wait for it.
@@ -266,7 +275,7 @@ func TestPrivateProjectAttemptRecordCannotHoldTheResponse(t *testing.T) {
 
 			title := "feature contended " + string(tc.action) + " " + uuid.NewString()
 			started := time.Now()
-			resp := createPrivateProjectAs(t, testUserID, title)
+			resp := createPrivateProjectWith(t, &h, testUserID, title)
 			elapsed := time.Since(started)
 			resp.Want(tc.want)
 			if elapsed > 3*time.Second {

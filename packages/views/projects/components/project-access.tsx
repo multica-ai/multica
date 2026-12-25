@@ -16,6 +16,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Popover, PopoverContent, PopoverTrigger } from "@multica/ui/components/ui/popover";
 import { Command, CommandEmpty, CommandInput, CommandItem, CommandList } from "@multica/ui/components/ui/command";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@multica/ui/components/ui/alert-dialog";
+import { cn } from "@multica/ui/lib/utils";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { PillButton } from "../../common/pill-button";
 import { PaidFeatureNotice, usePaidFeatureErrorMessage } from "../../billing";
@@ -91,11 +92,11 @@ function AccessFields({ visibility, onVisibilityChange, members, selected, leadI
             {recipients.map((member) => {
               const isLead = member.user_id === leadId;
               const marks = [
-                isLead ? t(($) => $.table.lead) : null,
+                isLead ? t(($) => $.lead.label) : null,
                 member.user_id === managerId ? t(($) => $.access.manager) : null,
               ].filter(Boolean);
               return (
-                <div key={member.user_id} className="flex items-center gap-3 px-3 py-2.5">
+                <div key={member.user_id} className="flex items-center gap-3 p-3">
                   <ActorAvatar actorType="member" actorId={member.user_id} size="sm" />
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-body">{member.name}{member.user_id === userId ? <span className="ml-1.5 text-caption text-muted-foreground">{t(($) => $.access.you)}</span> : null}</p>
@@ -190,7 +191,7 @@ function ProjectAccessEditor({ project, onClose, changeAccess }: { project: Proj
             disabled={pending} canChangeScope={canManage} canUsePrivate={isPrivate || privateProjects.canAdd}
             canAdd={canManage && privateProjects.canAdd}
             notice={privateProjects.state === "read_only" || privateProjects.state === "unavailable"
-              ? <PaidFeatureNotice state={privateProjects.state} /> : null}
+              ? <PaidFeatureNotice state={privateProjects.state} feature="private_projects" workspaceId={wsId} /> : null}
             canRemove={(id) => canManage && id !== leadId && (isPrivate || id !== userId)}
             onAdd={async (id) => { if (isPrivate) return run({ type: "add", userId: id }); setDraftIds([...selected, id]); return true; }}
             onRemove={async (id) => {
@@ -218,12 +219,18 @@ function ProjectAccessEditor({ project, onClose, changeAccess }: { project: Proj
   );
 }
 
-export function ProjectAccessDraftPicker({ visibility, memberIds, leadId, members, onChange }: {
+export function ProjectAccessDraftPicker({ visibility, memberIds, leadId, members, onChange, opensBelow = false }: {
   visibility: ProjectVisibility;
   memberIds: string[];
   leadId?: string;
   members: MemberWithUser[];
   onChange: (visibility: ProjectVisibility, ids: string[]) => void;
+  /**
+   * Hang the choices from the pill's left edge and count the members on it:
+   * making the project private then changes neither where the choices sit nor
+   * hides who comes with it.
+   */
+  opensBelow?: boolean;
 }) {
   const { t } = useT("projects");
   const wsId = useWorkspaceId();
@@ -243,12 +250,18 @@ export function ProjectAccessDraftPicker({ visibility, memberIds, leadId, member
         <PillButton aria-label={t(($) => $.access.label)}>
           <Icon className="size-3.5 shrink-0 text-muted-foreground" />
           <span className="truncate">{visibility === "private" ? t(($) => $.access.private) : t(($) => $.access.workspace)}</span>
+          {opensBelow && visibility === "private" ? <span className="shrink-0 tabular-nums text-muted-foreground">{selected.length}</span> : null}
         </PillButton>
       } />
-      <PopoverContent side="top" align="end" className="max-h-[70dvh] w-96 max-w-[calc(100vw-2rem)] overflow-y-auto">
+      <PopoverContent
+        {...(opensBelow
+          ? { side: "bottom", align: "start", collisionPadding: 12, collisionAvoidance: { side: "none", align: "shift", fallbackAxisSide: "none" } }
+          : { side: "top", align: "end" })}
+        className={cn("w-96 max-w-[calc(100vw-2rem)] overflow-y-auto", opensBelow ? "max-h-(--available-height)" : "max-h-[70dvh]")}
+      >
         <AccessFields visibility={visibility} onVisibilityChange={(value) => onChange(value, selected)} members={members} selected={selected} leadId={leadId} managerId={managerId} userId={userId}
           disabled={false} canChangeScope canUsePrivate={privateProjects.canAdd} canAdd={privateProjects.canAdd}
-          notice={privateProjects.state === "unavailable" ? <PaidFeatureNotice state="unavailable" /> : null}
+          notice={privateProjects.state === "unavailable" ? <PaidFeatureNotice state="unavailable" feature="private_projects" workspaceId={wsId} /> : null}
           canRemove={(id) => !fixed.includes(id)}
           onAdd={(id) => onChange(visibility, [...selected, id])}
           onRemove={(id) => onChange(visibility, selected.filter((value) => value !== id))} />

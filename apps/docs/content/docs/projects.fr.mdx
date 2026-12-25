@@ -19,7 +19,7 @@ Un travail qu'une seule tâche suffit à décrire n'a pas besoin de projet. Les 
 | **Priorité** | `urgent` (Urgente), `high` (Haute), `medium` (Moyenne), `low` (Basse) ou `none` (Aucune priorité). |
 | **Responsable** | Un membre ou un agent — la personne ou l'agent qui coordonne le projet. |
 | **Accès** | Tout l'espace de travail, ou seulement les membres du projet. Voir [Projets privés](#private-projects). |
-| **Dates de début et d'échéance** | La période prévue du projet. |
+| **Dates de début et d'échéance** | La période prévue du projet. Sur le Web et dans Desktop, choisissez un jour ou saisissez `vendredi` au-dessus du calendrier et validez la date proposée avec `Entrée`. |
 | **Tâches et avancement** | Le travail du projet et la part déjà terminée. |
 | **Ressources** | Dépôts GitHub rattachés ou répertoires locaux sur des ordinateurs précis. |
 | **Workflow** | Les étapes des tâches et qui prend le relais à chacune. |
@@ -40,7 +40,7 @@ L'ouverture d'un projet propose trois onglets :
 
 Votre dernier onglet ouvert est mémorisé par projet sur cet appareil ; un projet sans tâche s'ouvre sur **Aperçu**.
 
-La barre latérale droite reste affichée sur chaque onglet : **Propriétés**, **Avancement** (tâches terminées par rapport au périmètre, barre segmentée terminé/en cours, courbe hebdomadaire et prévision de fin d'après le rythme des 4 dernières semaines dès qu'il y a assez d'historique), **Répartition** (bascule entre **Assigné** et **Étiquette** ; cliquer sur une ligne ouvre **Tâches** filtré sur cette tranche) et **Activité récente** avec **Tout voir** vers l'onglet **Activité**.
+La barre latérale droite reste affichée sur chaque onglet : **Propriétés** et **Activité récente**, avec **Tout voir** vers l'onglet **Activité**. Pour filtrer par assigné ou par étiquette, utilisez directement les filtres de l'onglet **Tâches**.
 
 ## Projets et tâches
 
@@ -52,7 +52,7 @@ L'avancement du projet est calculé automatiquement à partir des tâches liées
 avancement = tâches de la catégorie done ÷ (toutes les tâches du projet − tâches de la catégorie closed)
 ```
 
-Parmi les statuts intégrés, `done` compte comme terminé et `cancelled` appartient à closed. Une tâche closed est sortie du périmètre du projet : elle ne compte ni comme terminée ni dans le total, et le projet affiche à part le nombre de tâches annulées à côté de l'avancement. Les statuts personnalisés suivent leur catégorie. Le pourcentage est arrondi à l'inférieur, donc 100 % signifie que toutes les tâches du périmètre sont terminées. Un projet sans tâche dans son périmètre affiche 0 %.
+Parmi les statuts intégrés, `done` compte comme terminé et `cancelled` appartient à closed. Une tâche closed est sortie du périmètre du projet : elle ne compte ni comme terminée ni dans le total. Les statuts personnalisés suivent leur catégorie. Le pourcentage est arrondi à l'inférieur, donc 100 % signifie que toutes les tâches du périmètre sont terminées. Lorsqu'un projet n'a aucune tâche dans son périmètre, la liste des projets n'affiche pas d'avancement.
 
 Le statut du projet et celui des tâches sont indépendants : terminer toutes les tâches ne fait pas passer le projet à `completed`, et modifier le statut du projet ne touche pas à ses tâches.
 
@@ -83,10 +83,15 @@ Le responsable peut être un membre ou un agent ; un membre responsable peut aus
 
 L'**Accès** d'un projet est soit **Tout l’espace de travail**, soit **Membres du projet uniquement**. Un projet privé, avec ses tâches, commentaires et pièces jointes, n'est visible que des personnes inscrites sur sa liste de membres. Pour les autres, il n'apparaît ni dans les listes ni dans la recherche, et un lien vers lui s'ouvre comme introuvable.
 
+<Callout type="info">
+**Multica Cloud** : les projets privés nécessitent le forfait Business ou Scale. Sans l'un de ces forfaits, les projets privés existants continuent de fonctionner et vous pouvez retirer des membres ou les repasser en **Tout l’espace de travail**, mais vous ne pouvez ni rendre un projet privé ni ajouter de membres à sa liste. Voir [Forfaits et facturation](/billing#business-features).
+</Callout>
+
 ### Qui voit un projet privé
 
 - **Les personnes de la liste des membres, et personne d'autre.** Un rôle dans l'espace de travail n'ouvre rien : un `owner` ou un `admin` absent de la liste ne voit pas le projet. Il y est ajouté comme n'importe qui, et peut en être retiré.
 - **Les agents** suivent les personnes pour qui ils travaillent. Une exécution d'agent ne voit un projet privé que si la personne qui l'a déclenchée et le propriétaire de l'agent sont tous deux sur la liste. Une tâche d'un projet privé ne peut être assignée qu'à un agent dont le propriétaire est sur la liste.
+- **La perte d'accès est immédiate.** Quand une personne est retirée de la liste, ou qu'un projet devient privé sans elle, les pages qu'elle a ouvertes affichent aussitôt que le projet est introuvable. Les exécutions en file d'attente qui dépendent de son accès sont annulées et affichent **Accès au projet perdu** ; celles qui ont déjà commencé ne sont pas annulées.
 - Un membre qui quitte l'espace de travail quitte aussi tous ses projets privés.
 
 <Callout type="info">

@@ -5,7 +5,6 @@ import { Bot, ChevronDown } from "@multica/ui/icons";
 import { Button } from "@multica/ui/components/ui/button";
 import { Tabs, TabsList, TabsTrigger } from "@multica/ui/components/ui/tabs";
 import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
-import { cn } from "@multica/ui/lib/utils";
 import { EmojiPicker } from "@multica/ui/components/common/emoji-picker";
 import { Popover, PopoverContent, PopoverTrigger } from "@multica/ui/components/ui/popover";
 import {
@@ -132,10 +131,15 @@ export function ProjectOverviewHeader({
 export function ProjectOverviewBody({
   project,
   onUpdate,
+  titleDraft,
+  onTitleDraftChange,
   readOnly = false,
 }: {
   project: Project;
   onUpdate: (data: UpdateProjectRequest) => void;
+  /** In-progress Overview title, lifted so a layout remount cannot drop it. */
+  titleDraft?: string;
+  onTitleDraftChange?: (value: string | undefined) => void;
   /** A guest's view: the project as written, with nothing to edit. */
   readOnly?: boolean;
 }) {
@@ -144,8 +148,8 @@ export function ProjectOverviewBody({
 
   if (readOnly) {
     return (
-      <div className="min-h-0 flex-1 overflow-y-auto">
-        <div className={cn(OBJECT_PAGE_BODY, "space-y-8")}>
+      <div className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable_both-edges]">
+        <div className={OBJECT_PAGE_BODY}>
           <div className="flex items-center gap-3">
             <div className="flex size-12 shrink-0 items-center justify-center rounded-xl border bg-muted/50 text-2xl">
               {project.icon || "📁"}
@@ -166,8 +170,8 @@ export function ProjectOverviewBody({
   }
 
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto">
-      <div className={cn(OBJECT_PAGE_BODY, "space-y-8")}>
+    <div className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable_both-edges]">
+      <div className={OBJECT_PAGE_BODY}>
         <div className="flex items-center gap-3">
           <Popover open={iconPickerOpen} onOpenChange={setIconPickerOpen}>
             <TooltipHint label={t(($) => $.detail.icon_tooltip)}>
@@ -194,12 +198,16 @@ export function ProjectOverviewBody({
           </Popover>
           <TitleEditor
             key={`title-${project.id}`}
-            defaultValue={project.title}
+            defaultValue={titleDraft ?? project.title}
             placeholder={t(($) => $.detail.title_placeholder)}
             className="min-w-0 flex-1 text-title font-semibold"
+            onChange={onTitleDraftChange}
             onBlur={(value) => {
               const trimmed = value.trim();
+              // A save keeps the draft until the new title reaches the project,
+              // so the editor does not flash the old title in between.
               if (trimmed && trimmed !== project.title) onUpdate({ title: trimmed });
+              else onTitleDraftChange?.(undefined);
             }}
           />
         </div>

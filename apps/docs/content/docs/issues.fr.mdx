@@ -23,28 +23,31 @@ Une tâche est l'unité de base de Multica pour organiser le travail : une fonct
 | **Activité et journal d'exécution** | Commentaires, changements de statut, exécutions et résultats renvoyés par les agents. |
 | **Livrables** | Fichiers envoyés dans les commentaires ; un même fichier renvoyé devient une nouvelle version. |
 
-La description d'une tâche utilise le même éditeur par blocs que les [documents d'espace de travail](/workspace-docs) : tapez `/` pour insérer des titres, listes, encadrés, sections dépliables, blocs de code (avec sélecteur de langage filtrable), diagrammes Mermaid, tableaux ou fichiers ; utilisez les poignées de bloc sur la page de la tâche ou `⌥↑` / `⌥↓` (`Alt+↑` / `Alt+↓`) pour réordonner les blocs ; faites glisser les bords d'une image pour la redimensionner et ajouter une légende ; et tapez `#` pour lier rapidement une autre tâche. Le menu `/` fonctionne aussi dans la fenêtre de création manuelle.
+La description d'une tâche utilise le même éditeur par blocs que les [documents d'espace de travail](/workspace-docs) : tapez `/` pour insérer des titres, listes, encadrés, sections dépliables, blocs de code (avec sélecteur de langage filtrable), diagrammes Mermaid, tableaux ou fichiers ; utilisez les poignées de bloc sur la page de la tâche ou `⌥↑` / `⌥↓` (`Alt+↑` / `Alt+↓`) pour réordonner les blocs ; faites glisser les bords d'une image pour la redimensionner et ajouter une légende ; et tapez `#` pour lier rapidement une autre tâche. Le menu `/` fonctionne aussi dans la fenêtre de création.
+
+Le titre et la description s'enregistrent automatiquement. Pendant la modification du titre, `Esc` annule la saisie, et un titre laissé vide reprend sa valeur précédente. Si un enregistrement échoue, votre texte reste en place, avec **Réessayer** et un moyen de revenir à la version enregistrée. Il est conservé sur cet appareil, même après une actualisation, jusqu'à ce que vous choisissiez. Les modifications faites hors ligne sont enregistrées à la reconnexion.
+
+Sur le Web et dans Desktop, ouvrez la date de début, l'échéance ou une propriété personnalisée de type date. Saisissez `vendredi` au-dessus du calendrier, vérifiez la date proposée et appuyez sur `Entrée`. La commande **Définir l'échéance** accepte la même saisie. Ces champs enregistrent uniquement le jour. Pour réveiller un agent à une heure précise, utilisez un [réveil de tâche](/issue-wakeups#create).
 
 ![Détail d'une tâche : description, discussion, propriétés à droite et journal d'exécution](/images/docs/quickstart-run-result.webp)
 
 ## Créer une tâche
 
-Créez-en une depuis la page **Tâches** ou à l'intérieur d'un projet. **Nouvelle tâche** dans la barre latérale, ou `C`, ouvre la fenêtre de création dans le mode utilisé la dernière fois : avec **Créer manuellement**, vous remplissez vous-même le titre et les propriétés (un titre suffit, le reste peut attendre) ; avec **Créer avec un agent**, il suffit de décrire la demande. Le mode se change en bas de la fenêtre, sans perdre ce qui est déjà saisi.
+Créez-en une depuis la page **Tâches** ou à l'intérieur d'un projet en cliquant sur **Nouvelle tâche** dans la barre latérale ou en appuyant sur `C`. Une seule fenêtre unifiée couvre aussi bien la saisie rapide que la création détaillée, sans mode à basculer.
 
 Chaque tâche porte un numéro, par exemple `MUL-123`. Les chiffres s'incrémentent au sein de l'espace de travail ; après qu'un administrateur a modifié le préfixe des tâches de l'espace de travail, les numéros s'affichent avec le nouveau préfixe. Voir [Espaces de travail](/workspaces#créer-un-espace-de-travail).
 
-### Créer avec un agent
+### Assignation rapide et titre automatique
 
-Décrivez le travail, choisissez un agent ou un squad dans **Créé par** et cliquez sur **Créer**. La fenêtre se ferme aussitôt : l'agent travaille en arrière-plan, met la demande en forme de titre et de description, puis crée la tâche. Succès ou échec, une notification arrive dans votre boîte de réception. Celle d'un échec propose **Modifier en mode avancé**, qui reporte votre demande d'origine dans le formulaire manuel.
+Choisissez un assigné dans **Assigner à** en haut — un **membre**, un **agent** ou un **squad** (ou effacez-le pour laisser non assigné) — et saisissez directement la description. Le champ de titre au-dessus est facultatif : renseignez-le quand vous voulez un titre précis, ou laissez-le vide pour que Multica le génère de façon synchrone lors de la création :
 
 <IssueDraftDemo />
 
-- L'agent reprend fidèlement votre demande et n'ajoute ni exigence ni critère d'acceptation que vous n'avez pas formulés.
-- Si la demande nomme un assigné (« confie-la à Lei Li »), l'agent l'assigne. Sinon, l'assigné est ce que vous avez choisi dans **Créé par** : l'agent lui-même, ou le squad. Les nouvelles tâches démarrent en `todo` ; quand l'assigné est un agent, il commence donc à la traiter dès qu'elle existe.
-- Le projet, la priorité et la date d'échéance choisis dans la fenêtre sont repris tels quels ; l'agent n'en déduit pas d'autres du texte. Le projet est visible par défaut, la priorité et l'échéance sont dans le menu **⋯**. Les champs toujours affichés se règlent dans **Paramètres → Préférences → Champs affichés à la création de tâches**.
-- Avec **En créer un autre** activé, la fenêtre reste ouverte après chaque envoi pour enchaîner la demande suivante.
-- Jusqu’à trois agents ou squads apparaissent en raccourcis à côté de **Créé par**, classés selon la fréquence à laquelle vous créez des tâches avec eux ; cliquez dessus ou appuyez sur `⌥1`–`⌥3` (`Alt+1`–`Alt+3` sous Windows et Linux) pour changer rapidement.
-- **Créé par** ne liste que les agents et squads que vous avez le droit d'assigner. Si la CLI multica du runtime de l'agent est trop ancienne, la fenêtre propose de mettre à jour le daemon ou de passer en création manuelle.
+- **Génération automatique du titre** : si le titre est vide, un texte court sur une seule ligne (60 caractères maximum, sans liens, mentions, pièces jointes ni contexte de commentaire) devient directement le titre. Les descriptions plus longues ou structurées sont conservées telles quelles tandis que le [LLM côté serveur](/environment-variables#llm-côté-serveur) résume un titre concis, avec repli silencieux sur la première phrase si le modèle n'est pas configuré ou expire.
+- **Barre de sélection rapide mixte** : jusqu'à trois membres, agents et squads fréquemment assignés s'affichent à côté de **Assigner à** ; cliquez ou appuyez sur `⌥1`–`⌥3` (`Alt+1`–`Alt+3` sous Windows et Linux) pour changer, cliquez sur **×** pour revenir à Non assigné, ou ouvrez le chevron pour rechercher toutes les cibles autorisées.
+- **Toutes les propriétés sur place** : statut, projet, priorité, étiquettes, dates de début et d'échéance, tâches parentes/sous-tâches, propriétés personnalisées, pièces jointes, dictée vocale et **En créer un autre** sont accessibles sans changer de mode. Choisissez les champs toujours visibles dans **Paramètres → Préférences → Champs affichés à la création de tâches**.
+- Avec **En créer un autre**, la tâche suivante conserve le projet, le statut et la personne assignée. Vous pouvez changer de projet ou le retirer dans la barre d’outils.
+- **Récupération des anciennes notifications** : les notifications d'échec issues d'anciens clients utilisant la création rapide en arrière-plan conservent **Modifier dans le formulaire** et **Soumettre à nouveau** pour rouvrir cette fenêtre dans un brouillon isolé avec le texte d'origine, l'assigné et les pièces jointes encore accessibles.
 
 ## Choisir l'assigné
 
@@ -54,7 +57,7 @@ Décrivez le travail, choisissez un agent ou un squad dans **Créé par** et cli
 | **Agent** | Une exécution est créée pour cet agent. |
 | **Squad** | Le chef du squad la reçoit et décide qui la traite. |
 
-Lorsqu'elle est assignée à un agent ou à un squad, la tâche est immédiatement mise en file d'attente, sauf si elle est en `backlog` ; si le runtime est hors ligne, l'exécution attend dans la file. Les agents et les squads archivés ne peuvent pas être assignés.
+Lorsqu'elle est assignée à un agent ou à un squad, la tâche est immédiatement mise en file d'attente, sauf si elle a encore des [bloqueurs](#relations), si le démarrage automatique est désactivé ou si le statut est terminal (catégorie `done` ou `closed`). Si le runtime est hors ligne, l'exécution attend dans la file. Les agents et les squads archivés ne peuvent pas être assignés.
 
 L'assignation ne contourne pas l'**Accès** d'un agent ; lors d'une assignation à un squad, c'est l'Accès du chef qui est vérifié. Voir [Assigner des tâches aux agents](/assigning-issues).
 
@@ -79,7 +82,7 @@ La catégorie sert seulement à situer la tâche dans son cycle de vie. Les tabl
 
 | Statut | Signification |
 |---|---|
-| `backlog` (À planifier) | Pas encore à démarrer. Une tâche assignée à un agent ne crée une exécution qu'après avoir quitté `backlog`. |
+| `backlog` (À planifier) | Travail non démarré. Configurable par espace de travail dans **Paramètres → Workflows → Bibliothèque d’états** : démarrage automatique par défaut pour les nouveaux espaces, ou mise en attente des agents jusqu'à sortie du statut. |
 | `todo` (À faire) | Cadrée et en attente de démarrage. |
 | `in_progress` (En cours) | En cours de traitement. |
 | `in_review` (En relecture) | Un résultat attend une relecture. |
@@ -109,7 +112,7 @@ Deux changements sont effectués par le système :
 
 Un `owner` ou un `admin` peut ajouter et gérer des statuts comme **Revue de code**, **QA** ou **À corriger** dans la bibliothèque de statuts sous **Paramètres → Workflows**.
 
-À la création, choisissez sa catégorie : **Non démarré**, **Démarrage**, **Terminé** ou **Fermée**. Elle ne peut plus être changée ensuite. Un statut personnalisé ne reprend pas les comportements particuliers d’un statut intégré : l’appeler « En attente » ne met pas un agent en pause.
+À la création, choisissez sa catégorie : **Non démarré**, **Démarrage**, **Terminé** ou **Fermée**. Elle ne peut plus être changée ensuite. Un statut personnalisé ne reprend pas automatiquement les comportements particuliers d’un statut intégré, mais les administrateurs peuvent désactiver **Démarrer les agents automatiquement** sur tout statut personnalisé non terminal pour le mettre en attente.
 
 - Les statuts intégrés ne peuvent être ni renommés, ni recolorés, ni archivés.
 - Les statuts personnalisés affichent le nom saisi. Modifier leur nom ou leur couleur les met à jour partout où ils sont utilisés.
@@ -119,7 +122,7 @@ La bibliothèque contient les statuts disponibles. Le workflow d’un projet cho
 
 ## Propriétés personnalisées
 
-Les champs propres à votre équipe, comme la gravité, le client ou le budget, s'ajoutent sous forme de propriétés personnalisées. Un `owner` ou un `admin` de l'espace de travail les gère dans **Paramètres → Propriétés** ; un espace de travail peut avoir jusqu'à 20 propriétés actives.
+Les champs propres à votre équipe, comme la gravité, le client ou le budget, s'ajoutent sous forme de propriétés personnalisées. Un `owner` ou un `admin` de l'espace de travail les gère dans **Paramètres → Libellés et propriétés → Propriétés** ; un espace de travail peut avoir jusqu'à 20 propriétés actives.
 
 Les types disponibles sont texte, nombre, liste déroulante, sélection multiple, date, case à cocher, URL, membre, membres, liste de textes et liste d'URL. Le type ne peut plus être modifié après la création. Les propriétés servent dans les filtres ; un tableau peut aussi être regroupé par une propriété à liste déroulante, et les propriétés de type nombre ou date servent au tri.
 
@@ -129,13 +132,15 @@ Archivez une propriété qui ne sert plus : elle disparaît des sélecteurs et d
 
 Une tâche est l'enregistrement durable d'un travail ; une [exécution](/tasks) est une intervention concrète d'un agent. Une même tâche peut produire plusieurs exécutions au fil du temps — une première implémentation, des modifications de suivi, une nouvelle vérification. Une exécution terminée signifie seulement que cette exécution a pris fin, et un agent qui a répondu à une question n'a pas pour autant livré le travail de la tâche ; c'est le statut de la tâche qui détermine si elle est terminée.
 
-Les entrées d'activité et les exécutions de niveau supérieur terminées sans commentaire (ni sortie `result.comment`) partagent une piste de processus unifiée dans la chronologie de la tâche. Un ou deux événements consécutifs restent visibles directement (une exécution silencieuse isolée s'affiche sur une ligne compacte plutôt que dans une grande carte). À partir de trois événements plus anciens, le bloc se replie en une ligne de résumé indiquant les participants, le changement le plus significatif, le nombre d'exécutions silencieuses et l'intervalle de temps ; deux exécutions silencieuses consécutives ou plus se replient également en fin de chronologie, tandis qu'un bloc d'activité final affiche les 4 événements les plus récents avec un bouton pour révéler les précédents. Cliquez sur une ligne repliée pour la déplier sur place ; un lien direct ou la puce d'exécution de l'en-tête l'ouvre aussi automatiquement. Les exécutions échouées, annulées, actives, contenant une sortie ou situées dans un fil de commentaires restent visibles hors du repli. Lorsqu'une tâche contient à la fois des commentaires et de l'activité, le filtre **Tout** / **Commentaires** / **Activité** de l'en-tête permet de cibler la vue. Dans la vue **Activité**, les événements s'aplatissent en un flux continu unique (tout en regroupant deux exécutions silencieuses consécutives ou plus) et affichent par défaut les 20 lignes les plus récentes avec un seul bouton en haut pour révéler les précédentes.
+Les entrées d'activité et les exécutions de niveau supérieur terminées sans commentaire (ni sortie `result.comment`) partagent une piste de processus unifiée dans la chronologie de la tâche. Un ou deux événements consécutifs restent visibles directement (une exécution silencieuse isolée s'affiche sur une ligne compacte plutôt que dans une grande carte). À partir de trois événements plus anciens, le bloc se replie en une ligne de résumé indiquant les participants, le changement le plus significatif, le nombre d'exécutions silencieuses et l'intervalle de temps ; deux exécutions silencieuses consécutives ou plus se replient également en fin de chronologie, tandis qu'un bloc d'activité final affiche les 4 événements les plus récents avec un bouton pour révéler les précédents. Cliquez sur une ligne repliée pour la déplier sur place ; un lien direct ou la puce d'exécution de l'en-tête l'ouvre aussi automatiquement. Les exécutions échouées, annulées, actives, contenant une sortie ou situées dans un fil de commentaires restent visibles hors du repli. Lorsqu'une tâche contient à la fois des commentaires et de l'activité, le filtre **Tout** / **Commentaires** / **Activité** de l'en-tête permet de cibler la vue. **Activité** affiche tout l’historique par ordre chronologique, avec un aperçu des commentaires et des réponses. Si plusieurs exécutions silencieuses se suivent, elles restent regroupées sur une seule ligne que vous pouvez déplier.
 
 ## Livrables
 
 Les fichiers que les membres et les agents envoient dans les commentaires sont rassemblés dans la section **Livrables** du panneau latéral de la tâche. Elle affiche les 3 dernières images et les 4 derniers autres fichiers ; « Voir les livrables » ouvre l'ensemble, groupé par commentaire, avec des filtres images, documents, vidéos et autres. `G` dans la visionneuse ouvre la même page. Les pièces jointes de la description sont des éléments d'entrée et ne comptent pas.
 
 Envoyer de nouveau un fichier de même nom et de même type ajoute une version au même livrable. La section ne l'affiche qu'une fois, avec son numéro de version (par exemple `v2`), et chaque carte de fichier dans les commentaires indique sa version. Dans la visionneuse, cliquez sur le numéro de version pour passer à une version plus ancienne, et sur **Afficher dans les commentaires** pour revenir au commentaire qui l'a envoyée.
+
+Ouvrez un fichier Markdown ou PDF depuis la description, un commentaire ou les **Livrables** pour le lire dans le panneau de droite. Le statut et le responsable restent modifiables sous le titre de la tâche. Faites glisser le séparateur pour régler la largeur. Le bouton du panneau ou `Cmd/Ctrl + /` masque ou rétablit tout le panneau. Revenez à la disposition initiale avec la flèche de retour ou **×** si le panneau était fermé. Dans une fenêtre étroite, le document s’ouvre en plein écran.
 
 <DeliverablesDemo />
 
@@ -147,7 +152,11 @@ Un travail plus important peut être découpé en sous-tâches : la tâche paren
 
 Les sous-tâches directes d'une tâche sont listées sous **Sous-tâches**, sous sa description, avec une progression qui compte toutes les sous-tâches. Ouvrez-en une depuis cette liste.
 
-Les sous-tâches peuvent recevoir une **Étape** pour avancer par lots — 1, 2, 3. Une étape ultérieure attend automatiquement que toutes les sous-tâches des étapes précédentes atteignent `done` ou `cancelled` : les sous-tâches créées en `todo` démarrent automatiquement une fois les étapes précédentes terminées, tandis que celles laissées en `backlog` restent en attente et réveillent l'assigné du parent pour les vérifier et les sortir de `backlog`. Le parent est aussi réveillé lorsque toutes les sous-tâches sont terminées (les sous-tâches sans étape forment un seul lot et notifient une fois qu'elles sont toutes closes). Voir [Relations](#relations) et [Réveils de tâches](/issue-wakeups) pour les règles complètes.
+Lorsqu'une tâche possède une tâche parente ou des sous-tâches, la ligne de la tâche parente sous le titre et l'en-tête de la liste **Sous-tâches** sous la description proposent un bouton **Voir l'arborescence** pour afficher la hiérarchie complète de la racine aux feuilles, mettre en évidence la tâche actuelle, replier des branches et accéder à n'importe quelle tâche.
+
+Les sous-tâches peuvent recevoir une **Étape** pour avancer par lots — 1, 2, 3. Une étape ultérieure attend automatiquement que toutes les sous-tâches des étapes précédentes atteignent `done` ou `cancelled` : les sous-tâches assignées dans un statut à démarrage automatique (comme `todo`) démarrent automatiquement une fois les étapes précédentes terminées, tandis que celles laissées dans un statut en attente ou non assignées (dans un statut sans transfert de workflow) restent en pause et réveillent l'assigné du parent pour les vérifier puis les promouvoir ou les assigner. Le parent est aussi réveillé lorsque toutes les sous-tâches sont terminées (les sous-tâches sans étape forment un seul lot et notifient une fois qu'elles sont toutes closes). Voir [Relations](#relations) et [Réveils de tâches](/issue-wakeups) pour les règles complètes.
+
+Lorsque vous créez ou modifiez une sous-tâche, ouvrez **Étape** et choisissez une valeur de 1 à 10 ou saisissez un entier de 1 à 2147483647 et appuyez sur Entrée. La liste s’allonge selon les étapes utilisées et omet les grands intervalles. Les actions groupées se limitent aux choix de la liste.
 
 ## Vues et affichage [#changer-de-vue]
 
@@ -172,13 +181,15 @@ Les autres membres retrouvent les vues partagées dans **Toutes les vues** et pe
 
 La section Vues propose aussi quatre vues intégrées : **Toutes les tâches** ; **Mon travail**, les tâches assignées à vous ou à vos agents ; **En cours d'exécution**, les tâches sur lesquelles un agent travaille ; et **Abonnements**, toutes les tâches que vous suivez. Les tâches que vous avez [reportées dans la boîte de réception](/inbox#reporter-une-tâche) se trouvent dans son onglet **Reportés**. Mon travail, En cours d'exécution et Abonnements sont Toutes les tâches sous une condition fixe : d'autres filtres peuvent les restreindre, mais cette condition ne peut être ni retirée ni élargie. Le bouton de réglages dans l'en-tête de la section Vues active ou désactive chaque vue intégrée.
 
+Dans la barre latérale, développez **En cours d’exécution** pour voir aussi les sous-tâches et les tâches dont le statut est masqué, même terminées ou annulées, tant qu’un agent y travaille. Le tri de la barre latérale reste actif.
+
 ### Aperçu latéral
 
-Un clic sur une carte ou une ligne ouvre par défaut la page complète. Choisissez **L'aperçu latéral** dans **Paramètres → Préférences → Ouverture des tâches** et les tâches s'ouvrent dans un panneau à droite de la page, l'en-tête et la barre d'outils restant utilisables. Dans les deux cas, Maj+clic ouvre l'autre mode. Ce réglage ne vaut que pour l'appareil utilisé.
+Un clic sur une carte ou une ligne ouvre par défaut la page complète. Choisissez **L'aperçu latéral** dans **Paramètres → Préférences → Ouverture des tâches** et les tâches s'ouvrent dans un panneau latéral pleine hauteur ancré à droite : la vue principale se resserre pour lui faire de la place, le séparateur permet de redimensionner et mémoriser la largeur, et les fenêtres étroites ou compactes basculent sur un tiroir superposé qui se ferme en cliquant à l'extérieur ou avec `Esc`. Dans les deux cas, Maj+clic ouvre l'autre mode. Ce réglage ne vaut que pour l'appareil utilisé.
 
-Une mention de tâche fonctionne de la même façon : faites Maj+clic dessus, ou survolez-la et choisissez **Aperçu** sur sa carte, sur la page d'une tâche, dans la boîte de réception et sur la page **Discussion**. Sur la page Discussion, la tâche s'ouvre à côté de la conversation, qui se resserre pour lui faire de la place ; faites glisser le séparateur pour redimensionner l'aperçu, et `J` / `K` parcourent les tâches mentionnées dans la conversation.
+Une mention de tâche fonctionne de la même façon : faites Maj+clic dessus, ou survolez-la et choisissez **Aperçu** sur sa carte, sur la page d'une tâche, dans la boîte de réception et sur la page **Discussion**. Sur la page d'une tâche et dans la boîte de réception, l'aperçu partage l'emplacement de droite avec la barre des propriétés et les aperçus de fichiers sans superposition, et `J` / `K` (ou les flèches de l'en-tête) parcourent les tâches mentionnées dans la tâche ou la conversation en cours.
 
-Quand l'aperçu est ouvert, `J` / `K` passent à la tâche suivante ou précédente, `H` / `L` passent d'une colonne à l'autre dans un tableau, et `Esc` le ferme. **Ouvrir la page complète** mène à la page de la tâche.
+Quand l'aperçu est ouvert et que le contexte compte plusieurs tâches, `J` / `K` passent à la tâche suivante ou précédente (les flèches sont masquées lorsqu'une seule tâche est présente), `H` / `L` passent d'une colonne à l'autre dans un tableau, et `Esc` le ferme. Cliquez sur le numéro de la tâche dans l’en-tête de l’aperçu pour ouvrir la page complète.
 
 ## Modifications groupées
 
@@ -189,23 +200,24 @@ Les étiquettes indiquent si elles sont présentes sur toutes les tâches sélec
 Si certaines tâches refusent une modification, les autres sont quand même mises à jour. Le résultat indique les tâches ignorées et pourquoi, avec une action pour ne sélectionner que celles-ci afin de les corriger et de réessayer.
 
 - Si la sélection couvre plusieurs projets, le menu des statuts ne propose que ceux que tous les workflows concernés autorisent. Une tâche qui n'accepte pas la modification garde sa valeur, les autres sont mises à jour.
-- Un changement de statut groupé s'applique directement. Les tâches assignées à un agent qui quittent `backlog` démarrent normalement une exécution.
-- Une assignation groupée à un agent ou à un squad demande d'abord de confirmer les exécutions qui vont démarrer ; si toutes les tâches sélectionnées sont en `backlog`, elle s'applique directement.
+- Un changement de statut groupé s'applique directement. Passer d'un statut en attente à un statut à démarrage automatique comme `todo` lance les agents ou squads assignés dès que les bloqueurs sont levés.
+- Une assignation groupée à un agent ou à un squad ouvre la boîte de confirmation et permet de déplacer les tâches en attente vers À faire pour les démarrer ou de les laisser en attente.
 
 Les modifications réversibles sur une tâche (statut, responsable, priorité, projet), les déplacements par glisser-déposer dans les listes et tableaux ainsi que les modifications groupées d'attributs affichent une notification **Annuler** pendant 8 secondes. Hors champ de saisie et fenêtre, appuyer sur `⌘Z` (`Ctrl+Z` sous Windows et Linux) ou `Z` annule aussi le dernier changement sans lancer d'agent.
 
 ## Relations [#relations]
 
-La section **Relations** du panneau latéral regroupe les bloqueurs non terminés (**Bloquée par**), les tâches non terminées qui attendent celle-ci (**Bloque**) et les **Doublons**. Elle reste masquée lorsqu'elle est vide ; ajoutez une relation depuis son bouton **+**, la ligne d'ajout en bas du panneau latéral ou le sous-menu **Relations** du menu d'actions de la tâche.
+La section **Relations** du panneau latéral regroupe les bloqueurs non terminés (**Bloquée par**), les tâches non terminées qui attendent celle-ci (**Bloque**) et les **Doublons**. Elle reste masquée lorsqu'elle est vide ; ajoutez une relation depuis son bouton **+**, **Ajouter** dans le panneau latéral ou le sous-menu **Relations** du menu d'actions de la tâche.
 
 ### Bloqueurs et tâches en attente
 
 Choisissez **Attendre une autre tâche** pour ajouter un prérequis qui doit se terminer avant celle-ci, ou **Bloquer une autre tâche** pour qu'une autre tâche attende la fin de celle-ci. Les sous-tâches d'une étape ultérieure affichent aussi les sous-tâches non terminées des étapes précédentes. Ces blocages suivent les étapes de la tâche parente : ils n'ont pas de bouton de retrait, mais un bouton **Changer d'étape** qui indique l'étape de l'autre tâche et modifie celle de cette tâche. Sur un écran tactile, ces boutons de ligne restent toujours visibles. Les dépendances circulaires et l'auto-blocage sont refusés.
 
 - Ajouter un bloqueur ne modifie pas le statut de la tâche : utilisez le statut manuel `blocked` lorsque le travail est arrêté par une information manquante ou une condition externe.
-- Tant qu'il reste un bloqueur non terminé, assigner un agent ou un squad (ou sortir la tâche de `backlog`) ne lance pas d'exécution. Les @mentions directes et les réponses dans les commentaires s'exécutent normalement.
-- Dès que tous les bloqueurs atteignent un statut de catégorie `done` ou `closed` (`cancelled` inclus) ou sont retirés, un agent ou un squad assigné démarre automatiquement et un membre assigné reçoit une notification **Les tâches attendues sont terminées** dans la boîte de réception. Si la tâche est en `backlog`, rien ne démarre tant qu'elle n'en sort pas.
-- Les tâches non terminées qui ont des bloqueurs ouverts affichent un drapeau rouge avec leur nombre dans les listes, tableaux et grilles ; survolez le drapeau pour voir les bloqueurs et si le responsable démarrera automatiquement ou sera notifié. Utilisez le filtre **Relations → Bloqué** (ou `multica issue list --blocked`) pour trouver les tâches en attente ; les tâches déjà terminées en sont exclues. Les bloqueurs situés dans des projets privés ou invisibles pour un invité sont comptés comme prérequis à accès restreint sans révéler leur titre.
+- Tant qu'il reste un bloqueur non terminé, assigner un agent ou un squad (ou sortir la tâche d'un statut en attente) ne lance pas d'exécution. Les @mentions directes et les réponses dans les commentaires s'exécutent normalement.
+- Dès que tous les bloqueurs atteignent un statut de catégorie `done` ou `closed` (`cancelled` inclus) ou sont retirés, un agent ou un squad assigné démarre automatiquement et un membre assigné reçoit une notification **Les tâches attendues sont terminées** dans la boîte de réception. Si la tâche est dans un statut en attente, rien ne démarre tant qu'elle n'en sort pas.
+- Dans les listes complètes, les grilles, les tableaux et les couloirs, la mention **En attente de tâches** apparaît si une tâche inachevée a des prérequis en cours et que son statut autorise le démarrage automatique. Survolez cette mention pour voir les prérequis et la suite prévue.
+- Utilisez le filtre **Relations → Bloqué** (ou `multica issue list --blocked`) pour trouver les tâches en attente ; les tâches déjà terminées en sont exclues. Les bloqueurs situés dans des projets privés ou invisibles pour un invité sont comptés comme prérequis à accès restreint sans révéler leur titre.
 
 ### Marquer comme doublon
 

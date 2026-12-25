@@ -261,6 +261,7 @@ func TestParseCodexModelCatalog(t *testing.T) {
 					{"effort": "low", "description": "Fast"},
 					{"effort": "max", "description": "Maximum"},
 					{"effort": "ultra", "description": "Delegates"},
+					{"effort": "persistent"},
 					{"effort": "future", "description": "New CLI value"}
 				],
 				"service_tiers": [
@@ -343,7 +344,10 @@ func TestParseCodexModelCatalog(t *testing.T) {
 		}
 	}
 	if got[0].Thinking == nil || got[0].Thinking.DefaultLevel != "low" || !hasThinkingLevel(got[0].Thinking, "max") || !hasThinkingLevel(got[0].Thinking, "ultra") || !hasThinkingLevel(got[0].Thinking, "future") {
-		t.Errorf("unexpected per-model thinking catalog: %+v", got[0].Thinking)
+		t.Fatalf("unexpected per-model thinking catalog: %+v", got[0].Thinking)
+	}
+	if levels := got[0].Thinking.SupportedLevels; len(levels) < 4 || levels[3].Value != "persistent" || levels[3].Label != "Persistent" {
+		t.Fatalf("unexpected persistent level in %+v", levels)
 	}
 	if len(got[0].ServiceTiers) != 1 || got[0].ServiceTiers[0].ID != "priority" || got[0].ServiceTiers[0].Name != "Fast" {
 		t.Errorf("unexpected service-tier catalog: %+v", got[0].ServiceTiers)
