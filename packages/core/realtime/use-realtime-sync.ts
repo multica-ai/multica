@@ -112,6 +112,7 @@ import {
   notificationPreferenceKeys,
 } from "../notification-preferences/queries";
 import { workspaceKeys, workspaceListOptions } from "../workspace/queries";
+import { patchAgentStatusFromEvent } from "../workspace/ws-updaters";
 import { memberLimitKeys } from "../billing/member-limit";
 import { guestLimitKeys } from "../billing/guest-limit";
 import { isWorkspaceDeletePending } from "../workspace/pending-delete";
@@ -155,6 +156,7 @@ import type {
   IssueLabelsChangedPayload,
   IssueUnreadChangedPayload,
   IssueWakeupSummaryRow,
+  SystemWakeup,
   IssueMetadataChangedPayload,
   IssuePropertiesChangedPayload,
   InboxNewPayload,
@@ -1498,11 +1500,17 @@ export function useRealtimeSync(
             closeUsageWindow(issueId);
             refreshIssueRuns(issueId);
             // A child or blocker run starting/ending changes its parent or
-            // blocked issue's waiting signal (child_done / blockers_done).
+            // blocked issue's waiting signal (child_done / blockers_done), and
+            // which sub-issues a parent that waits for delivery still lacks.
             // The Automation page shows each rule's runs.
             if (wsId) {
               const filters: QueryFilters[] = [
                 { queryKey: ["issue-waiting-summaries", wsId] },
+                {
+                  queryKey: ["issue-system-wakeups", wsId],
+                  predicate: (query) =>
+                    (query.state.data as SystemWakeup[] | undefined)?.some((rule) => rule.timing === "delivered") ?? false,
+                },
                 { queryKey: ["workspace-wakeups", wsId] },
               ];
               if (isTerminalTaskEvent) filters.push({ queryKey: ["issue-wakeup-summaries", wsId] });
@@ -1618,8 +1626,9 @@ export function useRealtimeSync(
       // The agent list (with the agent details under it) and the runtime
       // lists also stay mounted in every tab, and every runtime that goes
       // offline or comes back sends daemon:register to the whole workspace,
-      // so they take the same coalesced refresh. agent:* includes the
-      // agent:status sent whenever a run starts or ends.
+      // so they take the same coalesced refresh. Task-lifecycle `agent:status`
+      // events (status_only: true) only change status and updated_at, so patch
+      // cached rows in place instead of refetching the full list.
       if (
         prefix === "agent" ||
         prefix === "daemon" ||
@@ -1628,19 +1637,26 @@ export function useRealtimeSync(
       ) {
         const wsId = getCurrentWsId();
         if (wsId) {
-          // daemon:*: shared agents may carry a redacted runtime liveness
-          // projection, so the agent list refreshes even when the private
-          // runtime is absent from this member's runtime list.
-          // skill:updated / skill:deleted: agent lists and details embed
-          // skill summaries (description, restricted flag) used by the skills
-          // tab and duplication; an edit or a visibility change rewrites them.
-          const filters: QueryFilters[] = [{ queryKey: workspaceKeys.agents(wsId) }];
-          // A run only counts as active work, which an issue can be waiting
-          // for, while its runtime is online.
-          if (prefix === "daemon") {
-            filters.push({ queryKey: runtimeKeys.all(wsId) }, { queryKey: ["issue-waiting-summaries", wsId] });
+          if (
+            msg.type === "agent:status" &&
+            patchAgentStatusFromEvent(qc, wsId, msg.payload)
+          ) {
+            // Cached list and detail rows were updated in place.
+          } else {
+            // daemon:*: shared agents may carry a redacted runtime liveness
+            // projection, so the agent list refreshes even when the private
+            // runtime is absent from this member's runtime list.
+            // skill:updated / skill:deleted: agent lists and details embed
+            // skill summaries (description, restricted flag) used by the skills
+            // tab and duplication; an edit or a visibility change rewrites them.
+            const filters: QueryFilters[] = [{ queryKey: workspaceKeys.agents(wsId) }];
+            // A run only counts as active work, which an issue can be waiting
+            // for, while its runtime is online.
+            if (prefix === "daemon") {
+              filters.push({ queryKey: runtimeKeys.all(wsId) }, { queryKey: ["issue-waiting-summaries", wsId] });
+            }
+            markForCoalescedRefresh(qc, wsId, filters);
           }
-          markForCoalescedRefresh(qc, wsId, filters);
         }
       }
       if (prefix === "inbox") {

@@ -47,7 +47,8 @@ const state = vi.hoisted(() => ({
   openIssueWindow: vi.fn(),
 }));
 
-vi.mock("@/stores/tab-store", () => {
+vi.mock("@/stores/tab-store", async (importOriginal) => {
+  const { isIssueDraftPath } = await importOriginal<typeof import("@/stores/tab-store")>();
   const store = {
     get activeWorkspaceSlug() {
       return state.activeWorkspaceSlug;
@@ -78,7 +79,7 @@ vi.mock("@/stores/tab-store", () => {
     state.activeWorkspaceSlug
       ? (state.byWorkspace[state.activeWorkspaceSlug] ?? null)
       : null;
-  return { useTabStore, useActiveGroup };
+  return { useTabStore, useActiveGroup, isIssueDraftPath };
 });
 
 vi.mock("@multica/views/navigation", () => ({
@@ -90,6 +91,7 @@ vi.mock("@multica/core/paths", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@multica/core/paths")>()),
   paths: {
     workspace: (slug: string) => ({
+      composeIssue: (id: string) => `/${slug}/compose/${id}`,
       issues: () => `/${slug}/issues`,
     }),
   },
@@ -527,6 +529,10 @@ describe("TabBar overflow", () => {
 
     const newTabButton = getByLabelText("New tab");
     expect(tabScroller).not.toContainElement(newTabButton);
+    state.addTab.mockReturnValueOnce("new");
+    fireEvent.click(newTabButton);
+    expect(state.addTab).toHaveBeenCalledWith(expect.stringMatching(/^\/acme\/compose\/.+/), "");
+    expect(state.setActiveTab).toHaveBeenCalledWith("new");
   });
 
   it("uses a directional mask instead of a visible scrollbar", async () => {

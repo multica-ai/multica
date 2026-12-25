@@ -75,7 +75,7 @@ SMTP_EHLO_NAME=mail.example.com
 
 ### Behavior without an email service
 
-The server still starts, but verification codes and invitation links are only written to the log; no email is sent. This mode is only suitable for local development.
+The server still starts, but verification codes and invitation links are written to the log; no email is sent. This mode is only suitable for local development. Owners and admins can also copy a pending [invitation link](/members-roles) in Settings → Members.
 
 The startup log states whether the current mode is `Resend API`, `SMTP relay`, or `DEV mode`.
 

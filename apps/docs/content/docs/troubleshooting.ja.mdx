@@ -265,7 +265,7 @@ docker compose -f docker-compose.selfhost.yml logs backend \
   | grep "EmailService:"
 ```
 
-- **DEV mode**: メールは送信されず、認証コードと招待リンクは backend ログに書き込まれるだけです。
+- **DEV mode**: メールは送信されず、認証コードと招待リンクは backend ログに書き込まれます。オーナーと管理者は設定 → メンバーで承認待ちの[招待リンク](/members-roles)もコピーできます。
 - **Resend**: API key が有効で、送信元アドレスのドメインが検証済みであることを確認します。
 - **SMTP**: ホスト、ポート、資格情報、送信元アドレスを確認し、エラーログから失敗が接続、TLS、認証、配送のどの段階で起きたかを判断します。
 

@@ -64,7 +64,7 @@ import { InboxSnoozeMenu } from "../../inbox/components/inbox-snooze-menu";
 import { useInboxSnooze } from "../../inbox/components/use-inbox-snooze";
 import { useFilteredInboxRows } from "../../inbox/components/use-filtered-inbox-rows";
 import { useInboxIssuePrefetch, useRowHoverIntent } from "../../inbox/components/use-inbox-issue-prefetch";
-import { useTimeAgo } from "../../inbox/components/inbox-list-item";
+import { useTimeAgo } from "../../inbox/components/inbox-row-time";
 import {
   resolveInboxIssueStatus,
   useInboxMarkDoneEligible,

@@ -47,6 +47,9 @@ type WakeupCondition struct {
 	// every stage closing while a later one waits, then every sub-issue
 	// closing. Only the platform sets it.
 	EachStage bool `json:"each_stage,omitempty"`
+	// Timing is when the child_done system rule wakes: "delivered", or on
+	// closing when empty. Only the platform sets it.
+	Timing string `json:"timing,omitempty"`
 	// pull_request: checks_finished | merged | conflicts
 	Event string `json:"event,omitempty"`
 	// other_issue: the watched issue and done | ended | in_review | blocked. The
@@ -181,6 +184,9 @@ func validateCondition(ctx context.Context, tx pgx.Tx, issue db.Issue, raw json.
 	case "children_done":
 		if c.EachStage {
 			return nil, nil, badCondition("each_stage is reserved for the platform's sub-issue rule")
+		}
+		if c.Timing != "" {
+			return nil, nil, badCondition("timing is reserved for the platform's sub-issue rule")
 		}
 		if c.Stage != nil && (*c.Stage < 1 || *c.Stage > 1000) {
 			return nil, nil, badCondition("stage must be a positive number")
@@ -480,6 +486,8 @@ type conditionHints struct {
 	// leaving or changing stage, or a close recorded by a server that does not
 	// name the sub-issue yet.
 	other bool
+	// events are the recorded changes, for a rule that waits for delivery.
+	events []childEvent
 	// own reports a change of the rule's own issue.
 	own bool
 	// people are the members and agent runs that changed the rule's own issue.
@@ -508,6 +516,7 @@ func consumeConditionHints(ctx context.Context, tx pgx.Tx, id pgtype.UUID) (cond
 			Count          int64         `json:"coalesced_count"`
 			Changes        []string      `json:"changes"`
 			ClosedChildIDs []pgtype.UUID `json:"closed_child_ids"`
+			Events         []childEvent  `json:"events"`
 		}
 		_ = json.Unmarshal(raw, &p)
 		switch {
@@ -532,6 +541,8 @@ func consumeConditionHints(ctx context.Context, tx pgx.Tx, id pgtype.UUID) (cond
 			switch change {
 			case "attached", "reopened":
 				hints.added = true
+			case "changed", "ran":
+				// Closes nothing; only delivery reads it, from events.
 			case "closed":
 				hints.closing = true
 				hints.other = hints.other || len(p.ClosedChildIDs) == 0
@@ -542,6 +553,7 @@ func consumeConditionHints(ctx context.Context, tx pgx.Tx, id pgtype.UUID) (cond
 		for _, id := range p.ClosedChildIDs {
 			hints.closed[id] = true
 		}
+		hints.events = append(hints.events, p.Events...)
 	}
 	if err = rows.Err(); err != nil {
 		return conditionHints{}, err
@@ -785,7 +797,12 @@ func loadSubIssues(ctx context.Context, tx pgx.Tx, q *db.Queries, parent, worksp
 // every sub-issue, staged or not.
 func childrenDone(c WakeupCondition, children []subIssue) (bool, string, map[string]any) {
 	if c.EachStage {
-		return stageProgress(children)
+		met, fingerprint, observed := stageProgress(children)
+		if c.Timing == ChildDoneTimingDelivered && fingerprint == "all" {
+			// Whoever waits for delivery heard about the work before it closed.
+			return false, "", observed
+		}
+		return met, fingerprint, observed
 	}
 	total, done, inStage := 0, 0, 0
 	for _, ch := range children {

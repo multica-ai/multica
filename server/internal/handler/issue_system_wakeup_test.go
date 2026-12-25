@@ -12,6 +12,7 @@ import (
 
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/testutil"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
 func createStagedChild(t *testing.T, parentID string, stage int, status string) IssueResponse {
@@ -241,5 +242,144 @@ func TestWorkspaceSystemWakeupDefault(t *testing.T) {
 	runWakeupTick(t)
 	if got := len(childDoneEntries(t, follows.parent.ID)); got != 0 {
 		t.Fatalf("re-enabling fired for an old fact: %d", got)
+	}
+}
+
+func TestSystemWakeupTiming(t *testing.T) {
+	fx := newChildDoneFixture(t, "in_progress")
+	if rule := listSystemWakeupsFor(t, fx.parent.ID)[0]; rule.Timing != "closed" || rule.WorkspaceTiming != "closed" || rule.DefaultInstruction != service.ChildDoneDefaultInstruction {
+		t.Fatalf("a workspace without the setting = %+v", rule)
+	}
+	if w := putChildDoneRule(t, fx.parent.ID, map[string]any{"timing": "sometimes"}); w.Code != http.StatusBadRequest {
+		t.Fatalf("unknown timing: %d %s", w.Code, w.Body.String())
+	}
+	if w := putChildDoneRule(t, fx.parent.ID, map[string]any{"timing": "delivered"}); w.Code != http.StatusOK {
+		t.Fatalf("set timing: %d %s", w.Code, w.Body.String())
+	}
+
+	// One sub-issue a member works on, one nobody was asked to do.
+	setIssueAssigneeDirect(t, fx.child.ID, "member", testUserID)
+	idle := dbfx.Issue(t, "not handed out", testutil.Cols{"parent_issue_id": fx.parent.ID, "status": "todo"})
+	t.Cleanup(func() { cleanupChildDoneIssue(idle) })
+	rule := listSystemWakeupsFor(t, fx.parent.ID)[0]
+	if rule.Timing != "delivered" || rule.WorkspaceTiming != "closed" || !rule.Enabled || !rule.Customized || rule.Staged ||
+		rule.DefaultInstruction != service.ChildDoneDeliveredInstruction {
+		t.Fatalf("rule = %+v", rule)
+	}
+	if rule.Total != 1 || rule.Remaining != 1 || rule.NotStarted != 1 || len(rule.Waiting) != 1 ||
+		len(rule.WaitingOn) != 1 || rule.WaitingOn[0] != (systemWakeupWait{Identifier: rule.Waiting[0], Reason: "member"}) {
+		t.Fatalf("progress = %+v", rule)
+	}
+
+	updateChildStatus(t, fx.child.ID, "in_review")
+	if rule = listSystemWakeupsFor(t, fx.parent.ID)[0]; rule.Total != 1 || rule.Remaining != 0 || len(rule.WaitingOn) != 0 {
+		t.Fatalf("after delivery = %+v", rule)
+	}
+	// Nobody is assigned to the parent, so the wake is only recorded.
+	if got := len(childDoneEntries(t, fx.parent.ID)); got != 1 {
+		t.Fatalf("recorded %d wakes for one delivery", got)
+	}
+	updateChildStatus(t, fx.child.ID, "done")
+	if got := len(childDoneEntries(t, fx.parent.ID)); got != 1 {
+		t.Fatalf("closing delivered work was recorded as another wake: %d", got)
+	}
+
+	// Turning it off keeps the timing for when it is turned on again.
+	if w := putChildDoneRule(t, fx.parent.ID, map[string]any{"enabled": false}); w.Code != http.StatusOK {
+		t.Fatalf("turn off: %d", w.Code)
+	}
+	if rule = listSystemWakeupsFor(t, fx.parent.ID)[0]; rule.Enabled || rule.Timing != "delivered" {
+		t.Fatalf("turned off = %+v", rule)
+	}
+
+	// What stopped without delivering is counted apart.
+	updateChildStatus(t, idle, "blocked")
+	if rule = listSystemWakeupsFor(t, fx.parent.ID)[0]; rule.Total != 2 || rule.Remaining != 0 || rule.Undelivered != 1 || rule.NotStarted != 0 {
+		t.Fatalf("one delivered, one blocked = %+v", rule)
+	}
+}
+
+// Only new workspaces wait for delivery; one without the setting keeps waiting
+// for closing.
+func TestNewWorkspaceWaitsForDelivery(t *testing.T) {
+	ws := createTestWorkspaceForBindExisting(t)
+	var settings []byte
+	dbfx.QueryRow(t, "SELECT settings FROM workspace WHERE id=$1", ws).Scan(&settings)
+	enabled, _ := service.SystemWakeupDefault(settings)
+	if !enabled || service.SystemWakeupTiming(settings) != service.ChildDoneTimingDelivered {
+		t.Fatalf("new workspace settings = %s", settings)
+	}
+	if service.SystemWakeupTiming([]byte(`{}`)) != service.ChildDoneTimingClosed || service.SystemWakeupTiming(nil) != service.ChildDoneTimingClosed {
+		t.Fatal("a workspace without the setting stopped waiting for closing")
+	}
+}
+
+func TestWorkspaceSystemWakeupTiming(t *testing.T) {
+	var settings []byte
+	dbfx.QueryRow(t, "SELECT settings FROM workspace WHERE id=$1", testWorkspaceID).Scan(&settings)
+	t.Cleanup(func() {
+		testPool.Exec(context.Background(), "UPDATE workspace SET settings=$2 WHERE id=$1", testWorkspaceID, settings)
+	})
+	fx := newChildDoneFixture(t, "in_progress")
+	put := func(body map[string]any) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		testHandler.UpdateWorkspaceSystemWakeup(rec, withURLParam(newRequest("PUT", "/api/system-wakeups/child_done", body), "rule", "child_done"))
+		return rec
+	}
+	if rec := put(map[string]any{"timing": ""}); rec.Code != http.StatusBadRequest {
+		t.Fatalf("empty timing: %d", rec.Code)
+	}
+	rec := put(map[string]any{"timing": "delivered"})
+	var defaults []workspaceSystemWakeupResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &defaults); rec.Code != http.StatusOK || err != nil || len(defaults) != 1 ||
+		defaults[0].Timing != "delivered" || !defaults[0].Enabled || defaults[0].BuiltinInstruction != service.ChildDoneDeliveredInstruction {
+		t.Fatalf("defaults = %d %+v (%v)", rec.Code, defaults, err)
+	}
+	if rule := listSystemWakeupsFor(t, fx.parent.ID)[0]; rule.Timing != "delivered" || rule.Customized {
+		t.Fatalf("the issue did not follow: %+v", rule)
+	}
+	rec = put(map[string]any{"timing": "closed"})
+	if err := json.Unmarshal(rec.Body.Bytes(), &defaults); rec.Code != http.StatusOK || err != nil || defaults[0].Timing != "closed" {
+		t.Fatalf("back to closed = %d %+v (%v)", rec.Code, defaults, err)
+	}
+}
+
+// Asking a delivered sub-issue's agent for changes in a comment is the usual
+// way to rework it. The comment is settled a moment after the run that read it
+// ends, and the parent hears about the rework then, not on its next recheck.
+func TestDeliveryWakesWhenReworkCommentSettles(t *testing.T) {
+	fx := newChildDoneFixture(t, "in_progress")
+	child := fx.child.ID
+	runtimeID := dbfx.Runtime(t, "rework runtime")
+	agentID := dbfx.Agent(t, "rework agent", runtimeID)
+	setIssueAssigneeDirect(t, child, "agent", agentID)
+	dbfx.Exec(t, "UPDATE issue SET status='in_review' WHERE id=$1", child)
+	if w := putChildDoneRule(t, fx.parent.ID, map[string]any{"timing": "delivered"}); w.Code != http.StatusOK {
+		t.Fatalf("set timing: %d %s", w.Code, w.Body.String())
+	}
+	dbfx.Cleanup(t, `DELETE FROM comment_delivery_obligation WHERE issue_id=$1`, child)
+	dbfx.Cleanup(t, testutil.DeleteTasksWhere(`issue_id=$1`), child)
+
+	comment := dbfx.Comment(t, child, "Please rework the header")
+	if _, err := testHandler.Queries.UpsertCommentDeliveryObligation(t.Context(), commentDeliveryAdmissionForTest(t, db.UpsertCommentDeliveryObligationParams{
+		WorkspaceID: parseUUID(testWorkspaceID), CommentID: parseUUID(comment), AgentID: parseUUID(agentID),
+	})); err != nil {
+		t.Fatal(err)
+	}
+	completeTaskViaDaemon(t, dbfx.Task(t, agentID, testutil.Cols{
+		"runtime_id": runtimeID, "issue_id": child, "trigger_comment_id": comment,
+		"status": "running", "started_at": testutil.Raw("now()"),
+		"delivered_comment_ids": []string{comment},
+		"context":               map[string]any{"delivered_comment_revisions": map[string]int64{comment: 1}},
+	}))
+	if got := len(childDoneEntries(t, fx.parent.ID)); got != 0 {
+		t.Fatalf("woke %d times while the comment might still start a run", got)
+	}
+	dbfx.Exec(t, `UPDATE comment_delivery_obligation SET next_attempt_at='-infinity' WHERE issue_id=$1`, child)
+	if err := testHandler.DrainCommentDeliveryObligations(t.Context(), 50); err != nil {
+		t.Fatal(err)
+	}
+	if got := len(childDoneEntries(t, fx.parent.ID)); got != 1 {
+		t.Fatalf("woke %d times once the rework was over, want 1", got)
 	}
 }

@@ -348,6 +348,10 @@ export function splitTabUrl(url: string): { pathname: string; suffix: string } {
   return { pathname: url.slice(0, cut), suffix: url.slice(cut) };
 }
 
+export function isIssueDraftPath(url: string): boolean {
+  return /^\/[^/]+\/compose\/[^/?#]+$/.test(url);
+}
+
 /**
  * Dedup identity of a tab URL: its pathname (search/hash are view state),
  * plus the list it opens — `?view=` names a saved view and `?scope=` a
@@ -603,7 +607,7 @@ function withBrowsingVisit(
   options: BrowsingVisitOptions = {},
 ): WorkspaceTabGroup {
   const clean = sanitizeTabPath(url);
-  if (!clean || workspaceSlugForPath(clean) !== slug) return group;
+  if (!clean || workspaceSlugForPath(clean) !== slug || isIssueDraftPath(clean)) return group;
   const historyKey = browsingHistoryKeyForUrl(clean);
   const replacedHistoryKey = options.replacedUrl
     ? browsingHistoryKeyForUrl(options.replacedUrl)

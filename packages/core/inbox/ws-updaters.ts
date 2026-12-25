@@ -1,6 +1,12 @@
 import { partialMatchKey, type QueryClient, type QueryFilters, type QueryKey } from "@tanstack/react-query";
 import { markInboxReadFresh } from "./freshness";
-import { deduplicateInboxItems, inboxKeys, mapArchivedInboxCache, type ArchivedInboxCache } from "./queries";
+import {
+  deduplicateInboxItems,
+  inboxKeys,
+  mapArchivedInboxCache,
+  snoozedListMayHold,
+  type ArchivedInboxCache,
+} from "./queries";
 import { useInboxSelectionStore } from "./selection-store";
 import { markForCoalescedRefresh } from "../realtime/coalesced-refresh";
 import type {
@@ -9,7 +15,6 @@ import type {
   IssueAssigneeType,
   IssuePriority,
   IssueStatus,
-  SnoozedInboxIssue,
 } from "../types";
 
 // Re-read a query because the server changed — in a way that is never answered
@@ -314,15 +319,6 @@ export async function onInboxListsInvalidate(qc: QueryClient, wsId: string) {
 
 export async function onInboxSnoozedInvalidate(qc: QueryClient, wsId: string) {
   await refreshInboxQuery(qc, inboxKeys.snoozed(wsId));
-}
-
-// Whether the snoozed list may hold the issue, or any issue when `issueId` is
-// missing. A list that is not loaded yet may hold anything.
-function snoozedListMayHold(qc: QueryClient, wsId: string, issueId: string | null) {
-  const snoozed = qc.getQueryData<SnoozedInboxIssue[]>(inboxKeys.snoozed(wsId));
-  if (snoozed === undefined) return true;
-  if (!issueId) return snoozed.length > 0;
-  return snoozed.some((entry) => entry.issue_id === issueId);
 }
 
 /**

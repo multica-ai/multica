@@ -350,7 +350,7 @@ function deferred() {
   return { promise, resolve, reject };
 }
 
-function projectDetailTree(search = "") {
+function projectDetailTree(search = "", extraNav?: Partial<NavigationAdapter>) {
   qc.setQueryData(["members"], [{ user_id: "user-1", name: "User One", role: mocks.role }]);
   const adapter: NavigationAdapter = {
     push: mocks.push,
@@ -360,6 +360,7 @@ function projectDetailTree(search = "") {
     searchParams: new URLSearchParams(search),
     hash: "",
     getShareableUrl: mocks.getShareableUrl,
+    ...extraNav,
   };
 
   return (
@@ -371,8 +372,8 @@ function projectDetailTree(search = "") {
   );
 }
 
-function renderProjectDetail(search = "") {
-  return renderWithI18n(projectDetailTree(search));
+function renderProjectDetail(search = "", extraNav?: Partial<NavigationAdapter>) {
+  return renderWithI18n(projectDetailTree(search, extraNav));
 }
 
 beforeEach(() => {
@@ -594,6 +595,17 @@ describe("ProjectDetail sharing", () => {
     );
     expect(mocks.copyText).toHaveBeenCalledWith(
       "https://app.example/test-workspace/projects/project-1",
+    );
+  });
+
+  it("offers Open in Desktop on web and passes the current project path", async () => {
+    const user = userEvent.setup();
+    const openInDesktop = vi.fn();
+    renderProjectDetail("tab=activity", { openInDesktop });
+
+    await user.click(screen.getByRole("button", { name: "Open in Desktop" }));
+    expect(openInDesktop).toHaveBeenCalledWith(
+      "/test-workspace/projects/project-1?tab=activity",
     );
   });
 });

@@ -655,6 +655,7 @@ describe("v1 sidebar preference mutators & cloud doc serialization", () => {
       issuesCollapsed: true,
       inboxWorkingCollapsed: true,
       inboxWorkingOthersCollapsed: true,
+      inboxNotificationsCompact: true,
       inboxWorkingCompact: false,
       inboxWorkingScope: "workspace" as const,
       inboxWorkingShowInSidebar: false,
@@ -673,6 +674,7 @@ describe("v1 sidebar preference mutators & cloud doc serialization", () => {
       issuesCollapsed: "not-a-bool",
       inboxWorkingCollapsed: "yes",
       inboxWorkingOthersCollapsed: "nope",
+      inboxNotificationsCompact: "yes",
       inboxWorkingCompact: "no",
       inboxWorkingScope: "everything",
       inboxWorkingShowInSidebar: "never",
@@ -686,6 +688,7 @@ describe("v1 sidebar preference mutators & cloud doc serialization", () => {
     expect(resilient.issuesCollapsed).toBe(false);
     expect(resilient.inboxWorkingCollapsed).toBe(false);
     expect(resilient.inboxWorkingOthersCollapsed).toBe(false);
+    expect(resilient.inboxNotificationsCompact).toBe(false);
     expect(resilient.inboxWorkingCompact).toBe(true);
     expect(resilient.inboxWorkingScope).toBe("mine");
     expect(resilient.inboxWorkingShowInSidebar).toBe(true);

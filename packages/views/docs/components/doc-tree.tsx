@@ -41,6 +41,7 @@ import {
   ListChevronsDownUp,
   ListChevronsUpDown,
   Lock,
+  Monitor,
   MoreHorizontal,
   Pencil,
   Plus,
@@ -598,6 +599,7 @@ function DocTreeSettingsPopover({
 
 export function DocTree({ leading }: { leading?: ReactNode } = {}) {
   const { t } = useT("docs");
+  const { t: tCommon } = useT("common");
   const p = useWorkspacePaths();
   const wsId = useWorkspaceId();
   const navigation = useNavigation();
@@ -1014,7 +1016,7 @@ export function DocTree({ leading }: { leading?: ReactNode } = {}) {
       typeof navigation.getShareableUrl === "function"
         ? navigation.getShareableUrl(path)
         : path;
-    window.open(url, "_blank", "noopener,noreferrer");
+    window.open(url, "_blank", "noopener");
   };
 
   const openDocInNewWindow = navigation.openDocInNewWindow
@@ -1023,6 +1025,11 @@ export function DocTree({ leading }: { leading?: ReactNode } = {}) {
           p.docDetail(doc.id),
           doc.title || t(($) => $.untitled),
         );
+      }
+    : undefined;
+  const openDocInDesktop = navigation.openInDesktop
+    ? (doc: DocSummary) => {
+        navigation.openInDesktop?.(p.docDetail(doc.id));
       }
     : undefined;
 
@@ -1067,6 +1074,12 @@ export function DocTree({ leading }: { leading?: ReactNode } = {}) {
                 <DropdownMenuItem onClick={() => openDocInNewWindow(target.item)}>
                   <AppWindow />
                   {t(($) => $.actions.open_in_new_window)}
+                </DropdownMenuItem>
+              )}
+              {openDocInDesktop && (
+                <DropdownMenuItem onClick={() => openDocInDesktop(target.item)}>
+                  <Monitor />
+                  {tCommon(($) => $.navigation.open_in_desktop)}
                 </DropdownMenuItem>
               )}
               <DropdownMenuSeparator />

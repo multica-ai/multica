@@ -78,7 +78,6 @@ vi.mock("./inbox-filter-menu", () => ({
     return <div data-testid="filter-menu" />;
   },
 }));
-vi.mock("./inbox-list-item", () => ({ useTimeAgo: () => vi.fn() }));
 vi.mock("./inbox-context-menu", () => ({
   InboxContextMenuProvider: ({ children }: { children: ReactNode }) => children,
 }));

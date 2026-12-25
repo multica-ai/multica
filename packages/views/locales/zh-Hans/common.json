@@ -143,7 +143,8 @@
     "back_to_multica": "返回 Multica"
   },
   "navigation": {
-    "open_in_new_tab": "在新标签页打开"
+    "open_in_new_tab": "在新标签页打开",
+    "open_in_desktop": "在桌面端打开"
   },
   "date_input": {
     "placeholder": "试试 fri、下周五、12月25日...",
@@ -160,5 +161,12 @@
     "save_failed": "无法保存元数据",
     "no_value": "无值",
     "no_grouping": "不分组"
+  },
+  "desktop_handoff": {
+    "opening_title": "正在用桌面端打开",
+    "opening_body": "没反应？再试一次，或直接在网页里看。",
+    "disable_auto_open": "不再自动打开",
+    "try_again": "再试一次",
+    "close": "关闭"
   }
 }

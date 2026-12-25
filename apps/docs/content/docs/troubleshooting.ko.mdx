@@ -265,7 +265,7 @@ docker compose -f docker-compose.selfhost.yml logs backend \
   | grep "EmailService:"
 ```
 
-- **DEV mode**: 이메일을 보내지 않고 인증 코드와 초대 링크를 backend 로그에만 기록합니다.
+- **DEV mode**: 이메일을 보내지 않고 인증 코드와 초대 링크를 backend 로그에 기록합니다. 소유자와 관리자는 설정 → 멤버에서도 대기 중인 [초대 링크](/members-roles)를 복사할 수 있습니다.
 - **Resend**: API key가 유효하고 발신 주소의 도메인이 인증되었는지 확인합니다.
 - **SMTP**: host, port, 자격 증명, 발신 주소를 확인하고 오류 로그에서 연결, TLS, 인증, 전달 중 어느 단계에서 실패했는지 판단합니다.
 
