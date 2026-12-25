@@ -26,10 +26,10 @@ import { useReducedMotion } from "@multica/core/appearance";
 import { issueDetailOptions } from "@multica/core/issues/queries";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
 import {
-  useV1SidebarActions,
   useV1SidebarPrefs,
   type V1InboxWorkingScope,
 } from "@multica/core/navigation";
+import { useV1SidebarEdits } from "../../layout/use-v1-sidebar-edits";
 import { issueRouteRef, paths, useWorkspaceSlug } from "@multica/core/paths";
 import type { InboxItem } from "@multica/core/types";
 import { cn } from "@multica/ui/lib/utils";
@@ -626,7 +626,7 @@ export function V1InboxSplitList({
     setInboxWorkingCompact,
     setInboxWorkingScope,
     setInboxWorkingShowInSidebar,
-  } = useV1SidebarActions(wsId);
+  } = useV1SidebarEdits(wsId);
   const effectiveScope: V1InboxWorkingScope = isGuest ? "mine" : persistedScope;
 
   const splitContainerRef = useRef<HTMLDivElement>(null);

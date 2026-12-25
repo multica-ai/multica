@@ -339,6 +339,7 @@
     "quota_attention": "Runtime quota low",
     "add_to_sidebar": "Add to sidebar",
     "remove_from_sidebar": "Remove from sidebar",
+    "sidebar_not_loaded": "The sidebar hadn't loaded, so your change wasn't saved. Try again.",
     "open_project": "Open project",
     "create_first_agent": "Create first agent",
     "create_first_project": "Create first project",

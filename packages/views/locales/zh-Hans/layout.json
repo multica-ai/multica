@@ -327,6 +327,7 @@
     "quota_attention": "运行额度偏紧",
     "add_to_sidebar": "加入侧栏",
     "remove_from_sidebar": "从侧栏移出",
+    "sidebar_not_loaded": "侧栏尚未加载成功，更改未保存，请重试。",
     "open_project": "打开项目",
     "create_first_agent": "新建第一个智能体",
     "create_first_project": "新建第一个项目",
