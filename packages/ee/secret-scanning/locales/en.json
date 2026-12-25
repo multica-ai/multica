@@ -50,6 +50,7 @@
   "rule_huggingface_token": "Hugging Face token",
   "rule_xai_api_key": "xAI API key",
   "rule_digitalocean_token": "DigitalOcean token",
+  "rule_shopify_token": "Shopify token",
   "rule_connection_string_password": "database password",
   "rule_unknown": "secret"
 }
