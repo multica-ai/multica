@@ -39,6 +39,7 @@ import { useV1LayoutOverride } from "@multica/core/navigation";
 import { useCurrentWorkspace } from "@multica/core/paths";
 import { useAuthStore } from "@multica/core/auth";
 import { useChatStore } from "@multica/core/chat";
+import { useDesktopAutoOpenPreference } from "@multica/core/desktop-handoff";
 import {
   useCommentComposerStore,
   type CommentImageLayout,
@@ -104,6 +105,14 @@ export function PreferencesTab() {
         </SettingsCard>
       </SettingsSection>
 
+      {!isDesktopShell() && (
+        <SettingsSection title={t(($) => $.preferences.desktop_app_title)} anchor="desktop-links">
+          <SettingsCard>
+            <AutoOpenInDesktopRow />
+          </SettingsCard>
+        </SettingsSection>
+      )}
+
       {canToggleLayout && (
         <SettingsSection title={t(($) => $.preferences.layout_title)} anchor="layout">
           <SettingsCard>
@@ -161,6 +170,26 @@ export function PreferencesTab() {
         </SettingsCard>
       </SettingsSection>
     </SettingsTab>
+  );
+}
+
+function AutoOpenInDesktopRow() {
+  const { t } = useT("settings");
+  const [enabled, setEnabled] = useDesktopAutoOpenPreference();
+  const label = t(($) => $.preferences.auto_open_in_desktop.title);
+
+  return (
+    <SettingsRow
+      anchor="auto-open-in-desktop"
+      label={label}
+      description={t(($) => $.preferences.auto_open_in_desktop.hint)}
+    >
+      <Switch
+        checked={enabled}
+        onCheckedChange={setEnabled}
+        aria-label={label}
+      />
+    </SettingsRow>
   );
 }
 

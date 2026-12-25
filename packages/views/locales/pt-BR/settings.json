@@ -213,7 +213,12 @@
     "chat_agents_title": "Chat e agentes",
     "issues_section_title": "Tarefas",
     "reset_fields": "Restaurar padrão",
-    "issue_fields_short_hint": "Os demais ficam no menu ⋯"
+    "issue_fields_short_hint": "Os demais ficam no menu ⋯",
+    "desktop_app_title": "Aplicativo desktop",
+    "auto_open_in_desktop": {
+      "title": "Abrir links automaticamente no desktop",
+      "hint": "Abre automaticamente no Multica Desktop links de tarefas, chats, projetos e documentos abertos fora do navegador. Salvo neste navegador."
+    }
   },
   "appearance": {
     "reset": "Restaurar padrões",

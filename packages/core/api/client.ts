@@ -727,6 +727,7 @@ import {
   McpOAuthGrantListSchema,
   GithubStarCheckResponseSchema,
   GithubStarActionResponseSchema,
+  RecentDesktopClientsResponseSchema,
   type IssueView,
   type IssueViewPreference,
   type CreateIssueViewRequest,
@@ -789,6 +790,16 @@ export interface ClientRuntimeSnapshot {
 export interface ClientUsageRequest {
   install_id: string;
   runtime?: ClientRuntimeSnapshot;
+}
+
+export interface RecentDesktopClient {
+  os: string;
+  version: string;
+  last_active_at: string;
+}
+
+export interface RecentDesktopClientsResponse {
+  clients: RecentDesktopClient[];
 }
 
 export interface LoginResponse {
@@ -2674,6 +2685,16 @@ export class ApiClient {
       method: "POST",
       body: JSON.stringify(data),
     });
+  }
+
+  async listRecentDesktopClients(): Promise<RecentDesktopClientsResponse> {
+    const raw = await this.fetch<unknown>("/api/me/desktop-clients");
+    return parseWithFallback<RecentDesktopClientsResponse>(
+      raw,
+      RecentDesktopClientsResponseSchema,
+      { clients: [] },
+      { endpoint: "GET /api/me/desktop-clients" },
+    );
   }
 
   async updateIssue(id: string, data: UpdateIssueRequest): Promise<Issue> {

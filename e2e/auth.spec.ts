@@ -27,7 +27,10 @@ test.describe("Authentication", () => {
     }
 
     await page.goto(`/${workspace.slug}/issues`, { waitUntil: "domcontentloaded" });
-    await page.waitForURL("**/login", { timeout: 10000, waitUntil: "domcontentloaded" });
+    await page.waitForURL(/\/login\?/, { timeout: 10000, waitUntil: "domcontentloaded" });
+    const redirected = new URL(page.url());
+    expect(redirected.pathname).toBe("/login");
+    expect(redirected.searchParams.get("next")).toBe(`/${workspace.slug}/issues`);
     await waitForPageText(page, "Sign in to Multica");
   });
 
@@ -41,6 +44,8 @@ test.describe("Authentication", () => {
 
     await page.waitForURL("**/login", { timeout: 10000, waitUntil: "domcontentloaded" });
     await waitForPageText(page, "Sign in to Multica");
-    await expect(page).toHaveURL(/\/login/);
+    const afterLogout = new URL(page.url());
+    expect(afterLogout.pathname).toBe("/login");
+    expect(afterLogout.searchParams.get("next")).toBeNull();
   });
 });
