@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -24,7 +25,8 @@ import (
 // The child_done system rule wakes a parent's assignee when a stage of its
 // sub-issues closes while a later stage waits, and once more when every
 // sub-issue is closed. Only a sub-issue closing, leaving or changing stage can
-// wake; adding or reopening one is recorded without a run. It is an ordinary
+// wake; adding or reopening one is recorded without a run. A rule can wait for
+// sub-issues to be delivered instead (see issue_wakeup_delivery.go). It is an ordinary
 // issue_wakeup row with system_rule set: the shared condition, receipts,
 // runaway protection, activity and run model apply. What differs is owned by
 // the platform: it has no fixed agent or creator (the target is the parent's
@@ -67,12 +69,20 @@ func SystemWakeupDefault(settings []byte) (bool, string) {
 }
 
 // ChildDoneInstruction is the instruction the rule's runs receive.
-func ChildDoneInstruction(issueInstruction string, settings []byte) string {
+func ChildDoneInstruction(issueInstruction string, settings []byte, timing string) string {
 	if s := strings.TrimSpace(issueInstruction); s != "" {
 		return s
 	}
 	if _, s := SystemWakeupDefault(settings); s != "" {
 		return s
+	}
+	return ChildDoneBuiltinInstruction(timing)
+}
+
+// ChildDoneBuiltinInstruction is the platform's own instruction for a timing.
+func ChildDoneBuiltinInstruction(timing string) string {
+	if timing == ChildDoneTimingDelivered {
+		return ChildDoneDeliveredInstruction
 	}
 	return ChildDoneDefaultInstruction
 }
@@ -83,7 +93,7 @@ func systemRuleText(rule string) pgtype.Text { return pgtype.Text{String: rule, 
 // sub-issue whose closing is still on its way reads as open, so that change
 // wakes the assignee when it arrives.
 func childDoneBaseline(ctx context.Context, tx pgx.Tx, q *db.Queries, rule db.IssueWakeup) (string, error) {
-	met, _, fingerprint, _, err := evaluateChildren(ctx, tx, q, rule, WakeupCondition{EachStage: true}, nil)
+	met, _, fingerprint, _, err := evaluateChildren(ctx, tx, q, rule, WakeupCondition{EachStage: true, Timing: ChildDoneTiming(rule)}, nil)
 	if err != nil || !met {
 		return "", err
 	}
@@ -120,13 +130,14 @@ func EnsureChildDoneRule(ctx context.Context, tx pgx.Tx, q *db.Queries, parent d
 		return rule, false, err
 	}
 	enabled, _ := SystemWakeupDefault(ws.Settings)
-	state, err := childDoneBaseline(ctx, tx, q, db.IssueWakeup{WorkspaceID: parent.WorkspaceID, IssueID: parent.ID})
+	condition := childDoneConditionFor(SystemWakeupTiming(ws.Settings))
+	state, err := childDoneBaseline(ctx, tx, q, db.IssueWakeup{WorkspaceID: parent.WorkspaceID, IssueID: parent.ID, Condition: condition})
 	if err != nil {
 		return rule, false, err
 	}
 	rule, err = q.CreateSystemWakeup(ctx, db.CreateSystemWakeupParams{
 		ID: dbid.NewV7(), WorkspaceID: parent.WorkspaceID, IssueID: parent.ID,
-		EventTypes: []string{"issue.status_changed"}, Condition: childDoneCondition, ConditionState: state,
+		EventTypes: []string{"issue.status_changed"}, Condition: condition, ConditionState: state,
 		Enabled: enabled, SystemRule: systemRuleText(SystemRuleChildDone),
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -205,6 +216,9 @@ func handOverChildEvents(ctx context.Context, tx pgx.Tx, q *db.Queries, parentID
 	ids := make([]pgtype.UUID, 0, len(events))
 	kinds := map[string]bool{}
 	var closed []pgtype.UUID
+	// changed and ran events concern only a rule that waits for delivery.
+	deliveryOnly := true
+	changed := make([]childEvent, 0, len(events))
 	// The agent runs that made the changes that can satisfy a sub-issue
 	// condition (a sub-issue closing, leaving, or changing stage), when every
 	// such change came from one. Adding or reopening a sub-issue satisfies
@@ -214,6 +228,11 @@ func handOverChildEvents(ctx context.Context, tx pgx.Tx, q *db.Queries, parentID
 	for _, e := range events {
 		ids = append(ids, e.ID)
 		kinds[e.Kind] = true
+		changed = append(changed, childEvent{ChildID: e.ChildID, Kind: e.Kind, PreviousStatus: e.PreviousStatus.String, SourceTaskID: e.SourceTaskID})
+		if e.Kind == "changed" || e.Kind == "ran" {
+			continue
+		}
+		deliveryOnly = false
 		if e.Kind == "attached" || e.Kind == "reopened" {
 			continue
 		}
@@ -250,11 +269,14 @@ func handOverChildEvents(ctx context.Context, tx pgx.Tx, q *db.Queries, parentID
 	if rules, err = q.ListChildConditionWakeups(ctx, parent.ID); err != nil {
 		return nil, created, err
 	}
+	if deliveryOnly {
+		rules = slices.DeleteFunc(rules, func(w db.IssueWakeup) bool { return !readsDelivery(w) })
+	}
 	changes := make([]string, 0, len(kinds))
 	for kind := range kinds {
 		changes = append(changes, kind)
 	}
-	hint := map[string]any{"changes": changes}
+	hint := map[string]any{"changes": changes, "events": changed}
 	if len(closed) > 0 {
 		hint["closed_child_ids"] = closed
 	}
@@ -391,9 +413,15 @@ func childDoneFacts(receipts []db.IssueWakeupReceipt) map[string]any {
 				Stage  *int32       `json:"stage"`
 				Total  int          `json:"total"`
 				Stages []stageCount `json:"stages"`
+				// Set when a finished round of deliveries caused the wake.
+				Delivery *deliveryCount `json:"delivery"`
 			} `json:"observed"`
 		}
 		_ = json.Unmarshal(receipts[i].Payload, &payload)
+		if d := payload.Observed.Delivery; d != nil {
+			facts["timing"], facts["total"], facts["undelivered"] = ChildDoneTimingDelivered, d.Delivered+d.Undelivered, d.Undelivered
+			break
+		}
 		facts["total"] = payload.Observed.Total
 		if !payload.Observed.All && payload.Observed.Stage != nil {
 			facts["stage"] = *payload.Observed.Stage
@@ -534,6 +562,14 @@ func (s *IssueWakeupService) dispatchSystem(ctx context.Context, prev db.IssueWa
 		}
 		return sleep(w.ConditionState)
 	}
+	// From here on w.ConditionState is the stage reading alone; a rule that
+	// waits for delivery keeps the sub-issues that changed next to it.
+	waitsForDelivery := readsDelivery(w)
+	var remembered []pgtype.UUID
+	if waitsForDelivery {
+		stored := parseChildDoneState(w.ConditionState)
+		w.ConditionState, remembered = stored.Stage, stored.Changed
+	}
 	blocked, err := q.HasOpenIssueBlockers(ctx, db.HasOpenIssueBlockersParams{WorkspaceID: issue.WorkspaceID, IssueID: issue.ID})
 	if err != nil {
 		return err
@@ -585,6 +621,13 @@ func (s *IssueWakeupService) dispatchSystem(ctx context.Context, prev db.IssueWa
 			if wakes {
 				state = ""
 			}
+		}
+		if waitsForDelivery && !blocked {
+			reading, err := s.readDelivery(ctx, tx, q, w, current.Agent.ID, remembered, hints.events)
+			if err != nil {
+				return err
+			}
+			state = childDoneState{Stage: state, Changed: reading.changed}.String()
 		}
 		return sleep(state)
 	}
@@ -645,6 +688,31 @@ func (s *IssueWakeupService) dispatchSystem(ctx context.Context, prev db.IssueWa
 	if err != nil {
 		return err
 	}
+	var next pgtype.Timestamptz
+	if waitsForDelivery {
+		reading, err := s.readDelivery(ctx, tx, q, w, current.Agent.ID, remembered, hints.events)
+		if err != nil {
+			return err
+		}
+		finished := reading.complete() && !reading.held
+		if finished {
+			wakes = true
+			// Not the agent's own doing, whoever closed a stage in the same pass.
+			hints.causes = nil
+		}
+		if wakes {
+			ws, err := q.GetWorkspace(ctx, issue.WorkspaceID)
+			if err != nil {
+				return err
+			}
+			reading.observe(observed, ws.IssuePrefix, finished)
+		}
+		if finished {
+			reading.changed = nil
+		}
+		state = childDoneState{Stage: state, Changed: reading.changed}.String()
+		next = reading.recheck(now)
+	}
 	if wakes {
 		// Only a run needs permission; a member assignee is just notified.
 		allowed := true
@@ -679,7 +747,8 @@ func (s *IssueWakeupService) dispatchSystem(ctx context.Context, prev db.IssueWa
 	}
 	// Issue and dependency writes rearm these rules transactionally. Status
 	// categories are immutable through the API, so waiting needs no polling.
-	if err = q.SetWakeupConditionState(ctx, db.SetWakeupConditionStateParams{ID: w.ID, ConditionState: state}); err != nil {
+	// A rule that owes a wake for delivered work checks again (recheck).
+	if err = q.SetWakeupConditionState(ctx, db.SetWakeupConditionStateParams{ID: w.ID, ConditionState: state, NextFireAt: next}); err != nil {
 		return err
 	}
 	receipts, err := q.ListPendingWakeupReceipts(ctx, db.ListPendingWakeupReceiptsParams{WakeupID: w.ID, Revision: w.Revision})
@@ -696,7 +765,7 @@ func (s *IssueWakeupService) dispatchSystem(ctx context.Context, prev db.IssueWa
 		if err = q.ConsumeWakeupReceipts(ctx, db.ConsumeWakeupReceiptsParams{Ids: receiptIDs(run.receipts), TaskID: run.task.ID}); err != nil {
 			return err
 		}
-		if err = q.AdvanceIssueWakeup(ctx, db.AdvanceIssueWakeupParams{ID: w.ID, Enabled: true, LastTaskID: run.task.ID}); err != nil {
+		if err = q.AdvanceIssueWakeup(ctx, db.AdvanceIssueWakeupParams{ID: w.ID, Enabled: true, NextFireAt: next, LastTaskID: run.task.ID}); err != nil {
 			return err
 		}
 		if err = q.CountWakeupFires(ctx, w.ID); err != nil {
@@ -871,7 +940,7 @@ func (s *IssueWakeupService) dispatchSystem(ctx context.Context, prev db.IssueWa
 	if err = q.ConsumeWakeupReceipts(ctx, db.ConsumeWakeupReceiptsParams{Ids: ids, TaskID: task.ID}); err != nil {
 		return err
 	}
-	if err = q.AdvanceIssueWakeup(ctx, db.AdvanceIssueWakeupParams{ID: w.ID, Enabled: true, LastTaskID: task.ID}); err != nil {
+	if err = q.AdvanceIssueWakeup(ctx, db.AdvanceIssueWakeupParams{ID: w.ID, Enabled: true, NextFireAt: next, LastTaskID: task.ID}); err != nil {
 		return err
 	}
 	if err = q.CountWakeupFires(ctx, w.ID); err != nil {
@@ -894,16 +963,32 @@ func (s *IssueWakeupService) dispatchSystem(ctx context.Context, prev db.IssueWa
 type SystemWakeupInput struct {
 	Enabled     *bool   `json:"enabled"`
 	Instruction *string `json:"instruction"`
+	// Timing is ChildDoneTimingClosed or ChildDoneTimingDelivered.
+	Timing *string `json:"timing"`
+}
+
+func (in SystemWakeupInput) validate() error {
+	if in.Timing != nil && !validChildDoneTiming(*in.Timing) {
+		return fmt.Errorf("%w: timing must be %s or %s", ErrWakeupInput, ChildDoneTimingClosed, ChildDoneTimingDelivered)
+	}
+	if in.Instruction != nil && len(strings.TrimSpace(*in.Instruction)) > MaxSystemWakeupInstruction {
+		return fmt.Errorf("%w: instruction must be at most %d bytes", ErrWakeupInput, MaxSystemWakeupInstruction)
+	}
+	return nil
 }
 
 // UpdateChildDoneRule applies a member's change on one issue. From then on
 // the rule no longer follows the workspace default. Turning it off withdraws
-// runs that have not started.
+// runs that have not started. Turning it on or changing its timing starts from
+// what holds now: only later changes wake.
 //
 // The instruction goes into the assigned agent's prompt, so changing it takes
 // the right to run that agent, and leaves an activity entry naming the member.
 func (s *IssueWakeupService) UpdateChildDoneRule(ctx context.Context, issueID, member pgtype.UUID, in SystemWakeupInput) (db.IssueWakeup, error) {
 	var out db.IssueWakeup
+	if err := in.validate(); err != nil {
+		return out, err
+	}
 	tx, err := s.Tasks.TxStarter.Begin(ctx)
 	if err != nil {
 		return out, err
@@ -918,7 +1003,7 @@ func (s *IssueWakeupService) UpdateChildDoneRule(ctx context.Context, issueID, m
 	// now, so turning it on below takes them as seen. This comes before
 	// creating a missing rule, the order processChildEvents locks in. The
 	// scheduler dispatches the hints.
-	if in.Enabled != nil && *in.Enabled {
+	if in.Enabled != nil && *in.Enabled || in.Timing != nil {
 		if _, _, err = handOverChildEvents(ctx, tx, q, issue.ID); err != nil {
 			return out, err
 		}
@@ -937,8 +1022,10 @@ func (s *IssueWakeupService) UpdateChildDoneRule(ctx context.Context, issueID, m
 	if in.Instruction != nil {
 		instruction = strings.TrimSpace(*in.Instruction)
 	}
-	if len(instruction) > MaxSystemWakeupInstruction {
-		return out, fmt.Errorf("%w: instruction must be at most %d bytes", ErrWakeupInput, MaxSystemWakeupInstruction)
+	timing := ChildDoneTiming(rule)
+	retimed := in.Timing != nil && *in.Timing != timing
+	if retimed {
+		timing = *in.Timing
 	}
 	// Clients send the instruction along when they only flip the switch, so
 	// an unchanged one is not an edit.
@@ -953,7 +1040,7 @@ func (s *IssueWakeupService) UpdateChildDoneRule(ctx context.Context, issueID, m
 			return out, ErrWakeupAgentNotInvocable
 		}
 	}
-	if out, err = q.CustomizeSystemWakeup(ctx, db.CustomizeSystemWakeupParams{ID: rule.ID, Enabled: enabled, Instruction: instruction, UpdatedBy: member}); err != nil {
+	if out, err = q.CustomizeSystemWakeup(ctx, db.CustomizeSystemWakeupParams{ID: rule.ID, Enabled: enabled, Instruction: instruction, Condition: childDoneConditionFor(timing), UpdatedBy: member}); err != nil {
 		return out, err
 	}
 	var activities []wakeupActivity
@@ -964,7 +1051,7 @@ func (s *IssueWakeupService) UpdateChildDoneRule(ctx context.Context, issueID, m
 		}
 		activities = append(activities, a)
 	}
-	if enabled && !rule.Enabled {
+	if enabled && (!rule.Enabled || retimed) {
 		if err = baselineChildDone(ctx, tx, q, out); err != nil {
 			return out, err
 		}
@@ -993,17 +1080,19 @@ func (s *IssueWakeupService) UpdateChildDoneRule(ctx context.Context, issueID, m
 
 // SetChildDoneDefault stores the rule's workspace default and applies it to
 // every rule nobody customized. It returns how many rules changed.
-func (s *IssueWakeupService) SetChildDoneDefault(ctx context.Context, workspaceID pgtype.UUID, enabled *bool, instruction *string) (int64, error) {
-	patch := map[string]any{}
-	if enabled != nil {
-		patch[WorkspaceSettingChildDone] = *enabled
+func (s *IssueWakeupService) SetChildDoneDefault(ctx context.Context, workspaceID pgtype.UUID, in SystemWakeupInput) (int64, error) {
+	if err := in.validate(); err != nil {
+		return 0, err
 	}
-	if instruction != nil {
-		text := strings.TrimSpace(*instruction)
-		if len(text) > MaxSystemWakeupInstruction {
-			return 0, fmt.Errorf("%w: instruction must be at most %d bytes", ErrWakeupInput, MaxSystemWakeupInstruction)
-		}
-		patch[WorkspaceSettingChildDoneInstruction] = text
+	patch := map[string]any{}
+	if in.Enabled != nil {
+		patch[WorkspaceSettingChildDone] = *in.Enabled
+	}
+	if in.Timing != nil {
+		patch[WorkspaceSettingChildDoneTiming] = *in.Timing
+	}
+	if in.Instruction != nil {
+		patch[WorkspaceSettingChildDoneInstruction] = strings.TrimSpace(*in.Instruction)
 	}
 	if len(patch) == 0 {
 		return 0, nil
@@ -1022,13 +1111,22 @@ func (s *IssueWakeupService) SetChildDoneDefault(ctx context.Context, workspaceI
 	if err = q.MergeWorkspaceSettings(ctx, db.MergeWorkspaceSettingsParams{ID: workspaceID, Patch: raw}); err != nil {
 		return 0, err
 	}
+	wasEnabled, wasInstruction := SystemWakeupDefault(ws.Settings)
+	enabled, timing := wasEnabled, SystemWakeupTiming(ws.Settings)
+	if in.Enabled != nil {
+		enabled = *in.Enabled
+	}
+	retimed := in.Timing != nil && *in.Timing != timing
+	if retimed {
+		timing = *in.Timing
+	}
 	var changed []db.IssueWakeup
-	if enabled != nil {
-		if changed, err = q.ApplySystemWakeupDefault(ctx, db.ApplySystemWakeupDefaultParams{WorkspaceID: workspaceID, SystemRule: systemRuleText(SystemRuleChildDone), Enabled: *enabled}); err != nil {
+	if in.Enabled != nil || in.Timing != nil {
+		if changed, err = q.ApplySystemWakeupDefault(ctx, db.ApplySystemWakeupDefaultParams{WorkspaceID: workspaceID, SystemRule: systemRuleText(SystemRuleChildDone), Enabled: enabled, Condition: childDoneConditionFor(timing)}); err != nil {
 			return 0, err
 		}
 		for _, rule := range changed {
-			if *enabled {
+			if enabled {
 				// As in UpdateChildDoneRule. The rule already counts as on
 				// here and gets a hint too; baselineChildDone drops it.
 				if _, _, err = handOverChildEvents(ctx, tx, q, rule.IssueID); err != nil {
@@ -1047,8 +1145,7 @@ func (s *IssueWakeupService) SetChildDoneDefault(ctx context.Context, workspaceI
 	if err = tx.Commit(ctx); err != nil {
 		return 0, err
 	}
-	wasEnabled, wasInstruction := SystemWakeupDefault(ws.Settings)
-	if len(changed) > 0 || (enabled != nil && *enabled != wasEnabled) || (instruction != nil && strings.TrimSpace(*instruction) != wasInstruction) {
+	if len(changed) > 0 || enabled != wasEnabled || retimed || (in.Instruction != nil && strings.TrimSpace(*in.Instruction) != wasInstruction) {
 		s.publishWakeupChanged(workspaceID, pgtype.UUID{})
 	}
 	return int64(len(changed)), nil

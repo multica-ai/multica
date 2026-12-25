@@ -1,0 +1,505 @@
+package service
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/issuestatus"
+	"github.com/multica-ai/multica/server/internal/testutil"
+	"github.com/multica-ai/multica/server/internal/util"
+)
+
+// deliveryWave is childWave for a rule that waits for delivery: runs start and
+// end the way a daemon reports them.
+type deliveryWave struct{ childWave }
+
+func newDeliveryWave(t *testing.T) deliveryWave {
+	t.Helper()
+	c := newChildWave(t)
+	c.Exec(t, `UPDATE workspace SET settings='{"system_wakeup_child_done_timing":"delivered"}' WHERE id=$1`, c.WorkspaceID)
+	return deliveryWave{c}
+}
+
+func (c deliveryWave) text(t *testing.T, sql string, args ...any) (out string) {
+	t.Helper()
+	c.QueryRow(t, sql, args...).Scan(&out)
+	return out
+}
+
+// worker adds a sub-issue assigned to the fixture's agent, with a run going.
+func (c deliveryWave) worker(t *testing.T, stage int) (issue, run string) {
+	t.Helper()
+	issue = c.child(t, "in_progress", stage)
+	c.Exec(t, "UPDATE issue SET assignee_type='agent',assignee_id=$2 WHERE id=$1", issue, c.agent)
+	return issue, c.run(t, issue)
+}
+
+func (c deliveryWave) run(t *testing.T, issue string) string {
+	t.Helper()
+	return c.start(t, issue, "running")
+}
+
+func (c deliveryWave) start(t *testing.T, issue, status string) string {
+	t.Helper()
+	cols := testutil.Cols{"issue_id": issue, "status": status, "originator_user_id": c.UserID, "accountable_user_id": c.UserID,
+		"runtime_id": c.text(t, "SELECT runtime_id::text FROM agent WHERE id=$1", c.agent)}
+	if status == "running" {
+		cols["started_at"] = testutil.Raw("now()")
+	}
+	return c.Task(t, c.agent, cols)
+}
+
+func (c deliveryWave) end(t *testing.T, run, status string) {
+	t.Helper()
+	c.Exec(t, "UPDATE agent_task_queue SET status=$2,completed_at=clock_timestamp() WHERE id=$1", run, status)
+	task, err := c.q.GetAgentTask(context.Background(), parseTestUUID(t, run))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.s.Tasks.NotifyTaskFinished(task)
+}
+
+// woken asserts the runs the rule has started so far. Unlike woke it leaves the
+// newest one going, so a test can end it like a run.
+func (c deliveryWave) woken(t *testing.T, step string, want int) {
+	t.Helper()
+	if n := c.Count(t, "SELECT count(*) FROM agent_task_queue WHERE issue_id=$1 AND context->>'wakeup_system'='child_done'", c.issue); n != want {
+		t.Fatalf("%s: child_done started %d runs, want %d", step, n, want)
+	}
+}
+
+// finishParent ends every run the rule started on the parent.
+func (c deliveryWave) finishParent(t *testing.T) {
+	t.Helper()
+	c.Exec(t, "UPDATE agent_task_queue SET status='completed',started_at=now(),completed_at=now() WHERE issue_id=$1 AND status='queued'", c.issue)
+}
+
+// outcomes reads the sub-issue list of the newest wake as "outcome" or
+// "outcome*" when it changed since the previous one.
+func (c deliveryWave) outcomes(t *testing.T) map[string]string {
+	t.Helper()
+	raw := c.text(t, `SELECT payload->'observed' FROM issue_wakeup_receipt r JOIN issue_wakeup w ON w.id=r.wakeup_id
+		WHERE w.issue_id=$1 AND r.event_type='condition.met' ORDER BY r.created_at DESC LIMIT 1`, c.issue)
+	var observed struct {
+		SubIssues []subIssueFact `json:"sub_issues"`
+	}
+	if err := json.Unmarshal([]byte(raw), &observed); err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]string{}
+	for _, fact := range observed.SubIssues {
+		id := c.text(t, "SELECT i.id::text FROM issue i JOIN workspace w ON w.id=i.workspace_id WHERE i.workspace_id=$1 AND w.issue_prefix||'-'||i.number=$2", c.WorkspaceID, fact.Issue)
+		if out[id] = fact.Outcome; fact.Changed {
+			out[id] += "*"
+		}
+	}
+	return out
+}
+
+func wantOutcomes(t *testing.T, step string, got, want map[string]string) {
+	t.Helper()
+	for id, outcome := range want {
+		if got[id] != outcome {
+			t.Errorf("%s: outcome %q, want %q (all: %v)", step, got[id], outcome, got)
+		}
+	}
+	if len(got) != len(want) {
+		t.Errorf("%s: %d sub-issues listed, want %d", step, len(got), len(want))
+	}
+}
+
+// One wake per round: when the last sub-issue stops, whatever each one's
+// outcome. Rework is another round although no status changes, and accepting
+// what the assignee already heard about is not.
+func TestDeliveryWakesOncePerRound(t *testing.T) {
+	c := newDeliveryWave(t)
+	first, firstRun := c.worker(t, 0)
+	second, secondRun := c.worker(t, 0)
+	third, thirdRun := c.worker(t, 0)
+	parked := c.child(t, "backlog", 0)
+	c.pass(t)
+
+	c.set(t, first, "in_review")
+	c.pass(t)
+	c.woken(t, "delivered, run still going", 0)
+	c.end(t, firstRun, "completed")
+	c.set(t, second, "blocked")
+	c.pass(t)
+	c.end(t, secondRun, "completed")
+	c.woken(t, "one delivered, one blocked, one running", 0)
+	c.end(t, thirdRun, "failed")
+	c.woken(t, "the last run failed", 1)
+	wantOutcomes(t, "first round", c.outcomes(t), map[string]string{first: "delivered*", second: "blocked*", third: "run_failed*", parked: "not_started"})
+	c.finishParent(t)
+	c.tick(t)
+	c.pass(t)
+	c.woken(t, "nothing changed", 1)
+
+	// Rework: the sub-issue stays in review while its agent runs again.
+	c.end(t, c.run(t, first), "completed")
+	c.woken(t, "reworked", 2)
+	wantOutcomes(t, "second round", c.outcomes(t), map[string]string{first: "delivered*", second: "blocked", third: "run_failed", parked: "not_started"})
+	c.finishParent(t)
+
+	c.set(t, first, "done")
+	c.pass(t)
+	c.set(t, third, "done")
+	c.pass(t)
+	c.woken(t, "accepting what stopped before", 2)
+	c.set(t, parked, "cancelled")
+	c.pass(t)
+	c.woken(t, "calling off work that never started", 2)
+	c.set(t, second, "done")
+	c.pass(t)
+	c.woken(t, "the blocked one got finished", 3)
+}
+
+// A sub-issue somebody still works on holds the round, in every way the
+// platform knows somebody is on it.
+func TestDeliveryWaitsForEveryoneAtWork(t *testing.T) {
+	c := newDeliveryWave(t)
+	_, run := c.worker(t, 0)
+	member := c.child(t, "todo", 0)
+	c.Exec(t, "UPDATE issue SET assignee_type='member',assignee_id=$2 WHERE id=$1", member, c.UserID)
+	c.pass(t)
+	c.end(t, run, "completed")
+	c.woken(t, "a member has not delivered", 0)
+	c.set(t, member, "in_review")
+	c.pass(t)
+	c.woken(t, "the member delivered", 1)
+	c.finishParent(t)
+
+	// The agent stopped, but set itself a wakeup.
+	waiting, run := c.worker(t, 0)
+	c.pass(t)
+	wakeup := wakeCreate(t, c.principalFixture, c.s, parseTestUUID(t, waiting), WakeupInput{AgentID: c.agent, Kind: "at", Mode: "once", Instruction: "Check the deploy", AfterSeconds: 3600})
+	c.Cleanup(t, "DELETE FROM issue_wakeup WHERE id=$1", wakeup.ID)
+	c.end(t, run, "completed")
+	c.woken(t, "waits for its own wakeup", 1)
+
+	// Nothing announces that the wakeup went away; the rule checks again.
+	c.Exec(t, "UPDATE issue_wakeup SET enabled=false WHERE id=$1", wakeup.ID)
+	c.Exec(t, "UPDATE issue_wakeup SET next_fire_at=now()-interval '1 second' WHERE issue_id=$1 AND next_fire_at IS NOT NULL", c.issue)
+	c.tick(t)
+	c.woken(t, "the wakeup is off", 2)
+	c.finishParent(t)
+
+	// A run that never started delivers nothing.
+	idle := c.child(t, "todo", 0)
+	c.Exec(t, "UPDATE issue SET assignee_type='agent',assignee_id=$2 WHERE id=$1", idle, c.agent)
+	queued := c.start(t, idle, "queued")
+	c.pass(t)
+	c.end(t, queued, "cancelled")
+	c.woken(t, "cancelled before it started", 2)
+}
+
+// A sub-issue whose agent handed out sub-issues of its own is not finished.
+func TestDeliveryFollowsNestedSubIssues(t *testing.T) {
+	c := newDeliveryWave(t)
+	middle, run := c.worker(t, 0)
+	c.pass(t)
+	leaf := c.Issue(t, "leaf", testutil.Cols{"parent_issue_id": middle, "status": "in_progress", "assignee_type": "agent", "assignee_id": c.agent})
+	c.Cleanup(t, "DELETE FROM issue_child_event WHERE parent_id=$1", middle)
+	c.Cleanup(t, "DELETE FROM issue_wakeup WHERE issue_id=$1", middle)
+	c.Cleanup(t, testutil.DeleteTasksWhere("issue_id=$1"), middle)
+	leafRun := c.run(t, leaf)
+	if err := c.s.ProcessChildEvents(context.Background(), parseTestUUID(t, middle)); err != nil {
+		t.Fatal(err)
+	}
+	c.end(t, run, "completed")
+	c.woken(t, "its own sub-issue is running", 0)
+
+	c.end(t, leafRun, "completed")
+	c.woken(t, "its agent is about to be woken", 0)
+	next := c.text(t, "SELECT id::text FROM agent_task_queue WHERE issue_id=$1 AND context->>'wakeup_system'='child_done'", middle)
+	c.Exec(t, "UPDATE agent_task_queue SET status='running',started_at=now() WHERE id=$1", next)
+	c.set(t, middle, "in_review")
+	c.pass(t)
+	c.end(t, next, "completed")
+	c.woken(t, "its agent wrapped up", 1)
+}
+
+// While the parent's agent works on the parent it may still hand out work, and
+// what it does there itself is no news to it.
+func TestDeliveryHoldsWhileTheParentRuns(t *testing.T) {
+	c := newDeliveryWave(t)
+	parentRun := c.run(t, util.UUIDToString(c.issue))
+	_, run := c.worker(t, 0)
+	c.pass(t)
+	c.end(t, run, "completed")
+	c.woken(t, "the parent's agent is still handing out work", 0)
+	c.end(t, parentRun, "completed")
+	c.woken(t, "its run ended", 1)
+	c.finishParent(t)
+
+	parentRun = c.run(t, util.UUIDToString(c.issue))
+	own := c.child(t, "todo", 0)
+	ctx := context.Background()
+	tx, err := c.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	if _, err = tx.Exec(ctx, "SELECT set_config('multica.source_task_id',$1,true)", parentRun); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = tx.Exec(ctx, "UPDATE issue SET status='done' WHERE id=$1", own); err != nil {
+		t.Fatal(err)
+	}
+	if err = tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	c.pass(t)
+	c.end(t, parentRun, "completed")
+	c.woken(t, "it finished the sub-issue itself", 1)
+}
+
+// Delivery does not advance stages: the assignee hears about the delivery, and
+// again when closing the stage leaves the next one to promote. A next stage the
+// platform starts by itself belongs to the next round.
+func TestDeliveryAndStages(t *testing.T) {
+	c := newDeliveryWave(t)
+	first, run := c.worker(t, 1)
+	second := c.child(t, "backlog", 2)
+	c.pass(t)
+	c.set(t, first, "in_review")
+	c.end(t, run, "completed")
+	c.woken(t, "stage 1 delivered", 1)
+	c.finishParent(t)
+	c.set(t, first, "done")
+	c.pass(t)
+	c.woken(t, "stage 1 closed, stage 2 is parked", 2)
+	c.finishParent(t)
+
+	c.Exec(t, "UPDATE issue SET assignee_type='agent',assignee_id=$2,status='todo' WHERE id=$1", second, c.agent)
+	third := c.child(t, "todo", 3)
+	c.Exec(t, "UPDATE issue SET assignee_type='agent',assignee_id=$2 WHERE id=$1", third, c.agent)
+	run = c.run(t, second)
+	c.pass(t)
+	c.set(t, second, "done")
+	c.pass(t)
+	c.end(t, run, "completed")
+	c.woken(t, "stage 2 closed, stage 3 is about to start", 2)
+	c.Exec(t, "UPDATE issue_wakeup SET condition_state='ready',next_fire_at=NULL WHERE issue_id=$1 AND system_rule='blockers_done'", third)
+	c.end(t, c.run(t, third), "completed")
+	c.woken(t, "stage 3 stopped", 3)
+}
+
+// A parked parent keeps what was delivered and hears about it on leaving.
+func TestDeliveryWhileParentParked(t *testing.T) {
+	c := newDeliveryWave(t)
+	_, run := c.worker(t, 0)
+	c.pass(t)
+	c.Exec(t, "UPDATE issue SET status='backlog' WHERE id=$1", c.issue)
+	c.end(t, run, "completed")
+	c.tick(t)
+	c.woken(t, "the parent is parked", 0)
+	ctx := context.Background()
+	tx, err := c.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	if _, err = tx.Exec(ctx, "SELECT set_config('multica.actor_type','member',true),set_config('multica.actor_id',$1,true)", c.UserID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = tx.Exec(ctx, "UPDATE issue SET status='in_progress' WHERE id=$1", c.issue); err != nil {
+		t.Fatal(err)
+	}
+	if err = tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	c.tick(t)
+	c.woken(t, "it left the backlog", 1)
+}
+
+// Changing the timing starts from what holds now, and only a rule that waits
+// for delivery records what only delivery needs.
+func TestDeliveryTimingSwitch(t *testing.T) {
+	c := deliveryWave{newChildWave(t)}
+	ctx := context.Background()
+	member := parseTestUUID(t, c.UserID)
+	delivered, closed := ChildDoneTimingDelivered, ChildDoneTimingClosed
+	first, run := c.worker(t, 0)
+	second, _ := c.worker(t, 0)
+	c.pass(t)
+	c.set(t, first, "in_review")
+	c.end(t, run, "completed")
+	if n := c.Count(t, "SELECT count(*) FROM issue_child_event WHERE parent_id=$1 AND kind IN ('changed','ran')", c.issue); n != 0 {
+		t.Fatalf("a rule that waits for closing recorded %d delivery changes", n)
+	}
+	rule, err := c.s.UpdateChildDoneRule(ctx, c.issue, member, SystemWakeupInput{Timing: &delivered})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !rule.Enabled || !readsDelivery(rule) || !rule.CustomizedAt.Valid {
+		t.Fatalf("rule after switching = %+v", rule)
+	}
+	c.set(t, first, "done")
+	c.pass(t)
+	c.tick(t)
+	c.woken(t, "delivered before the switch", 0)
+	c.end(t, c.run(t, second), "completed")
+	c.woken(t, "another run of the second is still going", 0)
+	c.Exec(t, "UPDATE agent_task_queue SET status='completed',completed_at=now() WHERE issue_id=$1 AND status='running'", second)
+	c.pass(t)
+	c.woken(t, "delivered after the switch", 1)
+	c.finishParent(t)
+
+	if _, err = c.s.UpdateChildDoneRule(ctx, c.issue, member, SystemWakeupInput{Timing: &closed}); err != nil {
+		t.Fatal(err)
+	}
+	c.set(t, second, "done")
+	c.pass(t)
+	c.woken(t, "closed after switching back", 2)
+
+	bad := "sometimes"
+	if _, err = c.s.UpdateChildDoneRule(ctx, c.issue, member, SystemWakeupInput{Timing: &bad}); err == nil {
+		t.Fatal("an unknown timing was accepted")
+	}
+}
+
+// The workspace default reaches rules nobody changed, and leaves the others.
+func TestDeliveryWorkspaceDefault(t *testing.T) {
+	c := deliveryWave{newChildWave(t)}
+	ctx := context.Background()
+	workspace := parseTestUUID(t, c.WorkspaceID)
+	delivered := ChildDoneTimingDelivered
+	_, run := c.worker(t, 0)
+	c.pass(t)
+	other := c.Issue(t, "customized parent", testutil.Cols{"status": "in_progress"})
+	c.Cleanup(t, "DELETE FROM issue_wakeup WHERE issue_id=$1", other)
+	c.Cleanup(t, "DELETE FROM activity_log WHERE issue_id=$1", other)
+	on := true
+	if _, err := c.s.UpdateChildDoneRule(ctx, parseTestUUID(t, other), parseTestUUID(t, c.UserID), SystemWakeupInput{Enabled: &on}); err != nil {
+		t.Fatal(err)
+	}
+	changed, err := c.s.SetChildDoneDefault(ctx, workspace, SystemWakeupInput{Timing: &delivered})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if changed != 1 {
+		t.Fatalf("changed %d rules, want 1", changed)
+	}
+	if n := c.Count(t, "SELECT count(*) FROM issue_wakeup WHERE issue_id=$1 AND condition ? 'timing'", other); n != 0 {
+		t.Fatal("a rule set on its issue followed the workspace")
+	}
+	c.end(t, run, "completed")
+	c.woken(t, "delivered under the new default", 1)
+}
+
+// A failed run the platform already handed back to the parent's agent is not
+// reported twice.
+func TestDeliverySkipsAFailureAlreadyHandedBack(t *testing.T) {
+	c := newDeliveryWave(t)
+	worker := c.privateAgentOwnedBy(t, c.UserID, "worker")
+	parentRun := c.run(t, util.UUIDToString(c.issue))
+	child := c.child(t, "in_progress", 0)
+	c.Exec(t, "UPDATE issue SET assignee_type='agent',assignee_id=$2 WHERE id=$1", child, worker)
+	run := c.Task(t, worker, testutil.Cols{"issue_id": child, "status": "running", "started_at": testutil.Raw("now()"), "originator_user_id": c.UserID, "accountable_user_id": c.UserID,
+		"delegated_from_task_id": parentRun, "runtime_id": c.text(t, "SELECT runtime_id::text FROM agent WHERE id=$1", worker)})
+	c.pass(t)
+	c.end(t, parentRun, "completed")
+	c.Comment(t, util.UUIDToString(c.issue), "The run failed", testutil.Cols{"author_type": "system", "author_id": "00000000-0000-0000-0000-000000000000", "type": delegatedFailureRecoveryCommentType, "source_task_id": run})
+	c.end(t, run, "failed")
+	c.woken(t, "its agent was told when the run failed", 0)
+}
+
+func TestSubIssueDeliveryRead(t *testing.T) {
+	agent := subIssueFacts{Status: "in_progress", AssigneeType: "agent"}
+	with := func(f subIssueFacts, change func(*subIssueFacts)) subIssueFacts { change(&f); return f }
+	for name, tc := range map[string]struct {
+		facts         subIssueFacts
+		state, reason string
+	}{
+		"running":                     {with(agent, func(f *subIssueFacts) { f.ActiveRun = "running" }), SubIssueWaiting, "running"},
+		"running while in review":     {with(agent, func(f *subIssueFacts) { f.ActiveRun, f.Status = "running", "in_review" }), SubIssueWaiting, "running"},
+		"retry waiting":               {with(agent, func(f *subIssueFacts) { f.ActiveRun, f.LastRun = "deferred", "failed" }), SubIssueWaiting, "queued"},
+		"closed while still running":  {with(agent, func(f *subIssueFacts) { f.ActiveRun, f.Closed = "running", true }), SubIssueSettled, "delivered"},
+		"input still on its way":      {with(agent, func(f *subIssueFacts) { f.LastRun, f.FollowUp = "completed", true }), SubIssueWaiting, "queued"},
+		"ended without a result":      {with(agent, func(f *subIssueFacts) { f.LastRun = "completed" }), SubIssueSettled, "run_ended"},
+		"stopped by someone":          {with(agent, func(f *subIssueFacts) { f.LastRun = "cancelled" }), SubIssueSettled, "run_cancelled"},
+		"never started":               {agent, SubIssueNotStarted, ""},
+		"unassigned":                  {subIssueFacts{Status: "todo"}, SubIssueNotStarted, ""},
+		"waits for an earlier stage":  {with(agent, func(f *subIssueFacts) { f.Blocked, f.Starting = true, true }), SubIssueNotStarted, ""},
+		"about to start":              {with(agent, func(f *subIssueFacts) { f.Starting = true }), SubIssueWaiting, "queued"},
+		"blocked with a wakeup":       {with(agent, func(f *subIssueFacts) { f.Status, f.OwnWakeup = "blocked", true }), SubIssueSettled, "blocked"},
+		"a member's":                  {subIssueFacts{Status: "todo", AssigneeType: "member"}, SubIssueWaiting, "member"},
+		"a member's, parked":          {subIssueFacts{Status: "backlog", AssigneeType: "member", Parked: true}, SubIssueNotStarted, ""},
+		"changed after the rule read": {with(agent, func(f *subIssueFacts) { f.Closed, f.Pending = true, true }), SubIssueWaiting, "queued"},
+	} {
+		if state, reason := tc.facts.read(); state != tc.state || reason != tc.reason {
+			t.Errorf("%s = %s/%s, want %s/%s", name, state, reason, tc.state, tc.reason)
+		}
+	}
+}
+
+func TestSubIssueDeliveryNews(t *testing.T) {
+	member := subIssueFacts{Status: "in_review", AssigneeType: "member"}
+	finished := subIssueFacts{Status: "in_review", AssigneeType: "agent", LastRun: "completed"}
+	fresh := subIssueFacts{Status: "done", AssigneeType: "agent", Closed: true}
+	cancelled := subIssueFacts{Status: "cancelled", AssigneeType: "member", Closed: true, Cancelled: true}
+	for name, tc := range map[string]struct {
+		event     childEvent
+		now       subIssueFacts
+		wasParked bool
+		want      bool
+	}{
+		"a run ended":                         {childEvent{Kind: "ran"}, finished, false, true},
+		"a member delivered":                  {childEvent{Kind: "changed", PreviousStatus: "in_progress"}, member, false, true},
+		"someone moved a finished run's work": {childEvent{Kind: "changed", PreviousStatus: "in_progress"}, finished, false, false},
+		"unblocked":                           {childEvent{Kind: "changed", PreviousStatus: "blocked"}, finished, false, true},
+		"sent back":                           {childEvent{Kind: "changed", PreviousStatus: "in_review"}, subIssueFacts{Status: "in_progress", AssigneeType: "member"}, false, false},
+		"accepted":                            {childEvent{Kind: "closed", PreviousStatus: "in_review"}, fresh, false, false},
+		"done without a run":                  {childEvent{Kind: "closed", PreviousStatus: "todo"}, fresh, false, true},
+		"a member called off their work":      {childEvent{Kind: "closed", PreviousStatus: "in_progress"}, cancelled, false, true},
+		"parked work called off":              {childEvent{Kind: "closed", PreviousStatus: "backlog"}, cancelled, true, false},
+		"reopened":                            {childEvent{Kind: "reopened", PreviousStatus: "done"}, member, false, false},
+		"added":                               {childEvent{Kind: "attached"}, member, false, false},
+	} {
+		if got := tc.event.news(tc.now, tc.wasParked); got != tc.want {
+			t.Errorf("%s: news = %v, want %v", name, got, tc.want)
+		}
+	}
+	if issuestatus.InReview != "in_review" || issuestatus.Blocked != "blocked" {
+		t.Fatal("delivery reads these built-in keys")
+	}
+}
+
+func TestChildDoneStateRoundTrip(t *testing.T) {
+	id := pgtype.UUID{Bytes: [16]byte{1}, Valid: true}
+	for _, state := range []childDoneState{{}, {Stage: "stage:2"}, {Changed: []pgtype.UUID{id}}, {Stage: "stage:1", Changed: []pgtype.UUID{id, id}}} {
+		if got := parseChildDoneState(state.String()); got.Stage != state.Stage || len(got.Changed) != len(state.Changed) {
+			t.Errorf("%q reads back as %+v", state.String(), got)
+		}
+	}
+}
+
+// The list in a wake's facts stays bounded, changed sub-issues first, and a
+// sub-issue in a private project the parent is not in stays unnamed.
+func TestDeliveryFactsAreBounded(t *testing.T) {
+	var r deliveryReading
+	for i := range 200 {
+		r.children = append(r.children, SubIssueDelivery{ID: pgtype.UUID{Bytes: [16]byte{byte(i)}, Valid: true}, Number: int32(i), Title: strings.Repeat("长", 200), Status: "in_review", State: SubIssueSettled, Reason: "delivered"})
+	}
+	r.children[199].Restricted = true
+	r.changed = []pgtype.UUID{r.children[199].ID}
+	observed := map[string]any{}
+	r.observe(observed, "MUL", true)
+	list := observed["sub_issues"].([]subIssueFact)
+	if len(list) == 0 || len(list)+observed["sub_issues_omitted"].(int) != 200 {
+		t.Fatalf("listed %d, omitted %v", len(list), observed["sub_issues_omitted"])
+	}
+	if raw, _ := json.Marshal(list); len(raw) > maxSubIssueFacts+len(list)+2 {
+		t.Fatalf("list takes %d bytes", len(raw))
+	}
+	if first := list[0]; !first.Changed || !first.Private || first.Issue != "" || first.Title != "" || first.Status != "" {
+		t.Fatalf("first = %+v", first)
+	}
+	if got := observed["delivery"].(deliveryCount); got.Delivered != 200 || got.Undelivered != 0 {
+		t.Fatalf("delivery = %+v", got)
+	}
+}

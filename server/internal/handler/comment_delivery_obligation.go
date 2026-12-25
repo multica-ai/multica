@@ -66,10 +66,14 @@ func (h *Handler) DrainCommentDeliveryObligations(ctx context.Context, maxPerTic
 func (h *Handler) drainCommentDeliveryObligation(ctx context.Context, obligation db.CommentDeliveryObligation) error {
 	defer h.releaseCommentDeliveryObligation(ctx, obligation)
 	settle := func() error {
-		return h.Queries.DeleteCommentDeliveryObligation(ctx, db.DeleteCommentDeliveryObligationParams{
+		if err := h.Queries.DeleteCommentDeliveryObligation(ctx, db.DeleteCommentDeliveryObligationParams{
 			WorkspaceID: obligation.WorkspaceID, CommentID: obligation.CommentID,
 			AgentID: obligation.AgentID, CommentRevision: obligation.CommentRevision,
-		})
+		}); err != nil {
+			return err
+		}
+		h.TaskService.NotifySubIssueInputSettled(ctx, obligation.IssueID)
+		return nil
 	}
 	comment, err := h.Queries.GetCommentInWorkspace(ctx, db.GetCommentInWorkspaceParams{
 		ID: obligation.CommentID, WorkspaceID: obligation.WorkspaceID,
