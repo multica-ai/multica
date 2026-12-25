@@ -105,6 +105,50 @@ func TestOutboundReplyOutlastsAnOutage(t *testing.T) {
 	}
 }
 
+// A reply waits for as long as Telegram cannot be reached. A bot disconnected
+// during that wait must not post once the connection is back.
+func TestOutboundDelayedReplyStopsAfterDisconnect(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		end  func(o *Outbound, e events.Event)
+	}{
+		{"the answer", func(o *Outbound, e events.Event) { o.enqueueTerminalReply(e) }},
+		{"the failure notice", func(o *Outbound, e events.Event) {
+			o.handleTaskFailed(events.Event{Type: protocol.EventTaskFailed, TaskID: e.TaskID, ChatSessionID: e.ChatSessionID})
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bot := &auditBot{}
+			o, q, c, e := review8545Setup(t, bot)
+			cutNetwork(o, c, time.Minute)
+			tc.end(o, e)
+			o.terminalMu.Lock()
+			reply := o.terminalSessions[e.ChatSessionID].queue[0]
+			o.terminalMu.Unlock()
+			waiting := false
+			for i := 0; i < 5 && !waiting; i++ {
+				result := o.sendNextTerminalRequest(context.Background(), reply)
+				if result.done {
+					t.Fatalf("the delivery ended during the outage: %v", result.err)
+				}
+				waiting = result.retryAt.Sub(c.now()) == unreachableRetryDelay
+			}
+			if !waiting {
+				t.Fatal("the reply is not waiting for Telegram to come back")
+			}
+
+			q.routing.installation.Status = "revoked"
+			c.advance(time.Minute)
+			auditDrain(t, o, c, e.ChatSessionID)
+			bot.mu.Lock()
+			defer bot.mu.Unlock()
+			if len(bot.methods) != 0 {
+				t.Fatalf("the disconnected bot called Telegram: %v, chat shows %v", bot.methods, bot.messages)
+			}
+		})
+	}
+}
+
 // deadableConn takes nothing more once it is dead, as a kept connection the
 // other side has closed.
 type deadableConn struct {

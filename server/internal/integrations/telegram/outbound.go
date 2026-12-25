@@ -1039,6 +1039,10 @@ func (o *Outbound) sendNextTerminalRequest(ctx context.Context, reply *terminalR
 	if available.After(now) {
 		return terminalRequestResult{retryAt: available}
 	}
+	api, ok := o.terminalAPI(ctx, reply)
+	if !ok {
+		return terminalRequestResult{done: true}
+	}
 	// Re-prove the turn here, not only at the top: waiting for schedule.mu can
 	// take arbitrarily long, and the call below must be authorised by a lease
 	// that is still ours at the moment it goes out.
@@ -1047,12 +1051,29 @@ func (o *Outbound) sendNextTerminalRequest(ctx context.Context, reply *terminalR
 	}
 	ctx, cancel := o.callContext(ctx)
 	defer cancel()
-	api := newBotAPI(o.apiBase, reply.target.botToken, o.client)
 
 	if reply.streamedMessageID != 0 && !reply.placeholderEdited && !reply.fallbackFreshSend {
 		return o.editStreamedReply(ctx, api, reply, schedule)
 	}
 	return o.sendReplyChunk(ctx, api, reply, schedule)
+}
+
+// terminalAPI returns a client for the reply's bot as it is connected now, or
+// false when nothing may be sent. The token was loaded when the reply was taken
+// up, and a request can go out much later: after a 429, or once Telegram can be
+// reached again. The bot may have been disconnected in between.
+func (o *Outbound) terminalAPI(ctx context.Context, reply *terminalReply) (*botAPI, bool) {
+	token, err := o.activeBotToken(ctx, reply.target.installationID)
+	if err != nil {
+		o.logger.WarnContext(ctx, "telegram outbound: cannot revalidate reply installation; not sending", "error", err)
+		return nil, false
+	}
+	if token == "" {
+		return nil, false
+	}
+	// The files of the reply go out with it.
+	reply.target.botToken = token
+	return newBotAPI(o.apiBase, token, o.client), true
 }
 
 // initializeTerminalReply resolves the destination, takes the turn, and works
@@ -1391,12 +1412,15 @@ func (o *Outbound) deliverFailureNotice(ctx context.Context, reply *terminalRepl
 	if available := o.terminalAvailableAt(schedule, target.botKey, now); available.After(now) {
 		return terminalRequestResult{retryAt: available}
 	}
+	api, ok := o.terminalAPI(ctx, reply)
+	if !ok {
+		return terminalRequestResult{done: true}
+	}
 	if !o.renewDelivery(ctx, lease) {
 		return terminalRequestResult{done: true}
 	}
 	ctx, cancel := o.callContext(ctx)
 	defer cancel()
-	api := newBotAPI(o.apiBase, target.botToken, o.client)
 
 	if messageID := lease.messageID(); messageID != 0 && !reply.fallbackFreshSend {
 		return o.editNoticeOntoPlaceholder(ctx, api, reply, schedule, messageID)
