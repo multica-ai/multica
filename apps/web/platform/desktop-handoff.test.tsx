@@ -263,6 +263,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  document.body.querySelectorAll("iframe").forEach((el) => el.remove());
   replaceStateSpy.mockRestore();
   Object.defineProperty(window, "location", {
     configurable: true,
@@ -482,37 +483,259 @@ describe("Desktop auto-handoff", () => {
     ["Safari", SAFARI_MAC_UA],
     ["Firefox", FIREFOX_MAC_UA],
     ["Feishu WebView", FEISHU_MAC_UA],
-  ])("requires browser confirmation before auto-opening in %s", async (_name, userAgent) => {
+  ])("shows a confirmation prompt card on first visit in %s, then auto-opens after clicking Open in Desktop", async (_name, userAgent) => {
+    const user = userEvent.setup();
     setEnvironment({ userAgent });
     renderWorkspaceWithCard();
-    await act(async () => {});
-    expect(state.listRecentDesktopClients).not.toHaveBeenCalled();
-    expect(hrefSetter).not.toHaveBeenCalled();
 
-    // Once confirmed on this browser, auto-open works.
+    await screen.findByText(enCommon.desktop_handoff.prompt_title);
+    expect(
+      screen.getByText(enCommon.desktop_handoff.prompt_body),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: enCommon.desktop_handoff.open_in_desktop }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: enCommon.desktop_handoff.dont_ask_again }),
+    ).toBeInTheDocument();
+
+    // Merely showing the prompt card neither launches Desktop nor confirms it.
+    expect(hrefSetter).not.toHaveBeenCalled();
+    expect(document.body.querySelector("iframe")).toBeNull();
+    expect(getConfirmedDesktop("macos")).toBeNull();
+
+    // Clicking "Open in Desktop" confirms this browser, swaps the card in place
+    // to "Opening in Desktop", and launches Desktop.
+    await user.click(
+      screen.getByRole("button", { name: enCommon.desktop_handoff.open_in_desktop }),
+    );
+    expect(getConfirmedDesktop("macos")).toMatchObject({
+      os: "macos",
+      version: "0.18.0",
+      source: "open_click",
+    });
+    expect(
+      screen.getByText(enCommon.desktop_handoff.opening_title),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText(enCommon.desktop_handoff.prompt_title),
+    ).not.toBeInTheDocument();
+    if (userAgent === FIREFOX_MAC_UA) {
+      const iframe = document.body.querySelector("iframe");
+      expect(iframe?.getAttribute("src")).toContain("multica://open/issue?");
+      expect(hrefSetter).not.toHaveBeenCalled();
+    } else {
+      expect(hrefSetter).toHaveBeenCalledWith(
+        expect.stringContaining("multica://open/issue?"),
+      );
+    }
+
+    // Second external link in a fresh tab now auto-opens without prompting.
     cleanup();
+    document.body.querySelectorAll("iframe").forEach((el) => el.remove());
     vi.clearAllMocks();
     resetInitialAppEntryForTests();
     window.sessionStorage.clear();
-    confirmDesktopInstallation({ os: "macos", kind: "issue", source: "open_click" });
-    setEnvironment({ userAgent });
+    useDesktopHandoffNoticeStore.getState().dismiss();
+    setEnvironment({ userAgent, path: "/acme/issues/MUL-456#comment-c9" });
     renderWorkspaceWithCard();
     await waitFor(() => expect(state.listRecentDesktopClients).toHaveBeenCalledTimes(1));
 
+    await screen.findByText(enCommon.desktop_handoff.opening_title);
+    expect(
+      screen.queryByText(enCommon.desktop_handoff.prompt_title),
+    ).not.toBeInTheDocument();
     if (userAgent === FIREFOX_MAC_UA) {
-      // Firefox uses a hidden iframe rather than top-level location.href.
       await waitFor(() => {
         const iframe = document.body.querySelector("iframe");
-        expect(iframe?.getAttribute("src")).toContain("multica://open/issue?");
+        expect(iframe?.getAttribute("src")).toContain("MUL-456");
       });
       expect(hrefSetter).not.toHaveBeenCalled();
     } else {
       await waitFor(() => {
         expect(hrefSetter).toHaveBeenCalledWith(
-          expect.stringContaining("multica://open/issue?"),
+          expect.stringContaining("MUL-456"),
         );
       });
     }
+  });
+
+  it("prompt card Don't ask again disables auto-open (re-enableable in Preferences) without confirming Desktop", async () => {
+    const user = userEvent.setup();
+    setEnvironment({ userAgent: SAFARI_MAC_UA });
+    renderWorkspaceWithCard();
+
+    await screen.findByText(enCommon.desktop_handoff.prompt_title);
+    await user.click(
+      screen.getByRole("button", { name: enCommon.desktop_handoff.dont_ask_again }),
+    );
+
+    expect(
+      screen.queryByText(enCommon.desktop_handoff.prompt_title),
+    ).not.toBeInTheDocument();
+    expect(getDesktopAutoOpenPreference()).toBe(false);
+    expect(getConfirmedDesktop("macos")).toBeNull();
+    expect(hrefSetter).not.toHaveBeenCalled();
+
+    // Next external visit stays silent while disabled.
+    cleanup();
+    vi.clearAllMocks();
+    resetInitialAppEntryForTests();
+    window.sessionStorage.clear();
+    setEnvironment({ userAgent: SAFARI_MAC_UA });
+    renderWorkspaceWithCard();
+    await act(async () => {});
+    expect(state.listRecentDesktopClients).not.toHaveBeenCalled();
+    expect(
+      screen.queryByText(enCommon.desktop_handoff.prompt_title),
+    ).not.toBeInTheDocument();
+
+    // Re-enabling in Preferences restores the prompt on the next external link.
+    cleanup();
+    vi.clearAllMocks();
+    resetInitialAppEntryForTests();
+    window.sessionStorage.clear();
+    setDesktopAutoOpenPreference(true);
+    setEnvironment({ userAgent: SAFARI_MAC_UA });
+    renderWorkspaceWithCard();
+    await screen.findByText(enCommon.desktop_handoff.prompt_title);
+  });
+
+  it("prompt card Close button dismisses only this time without confirming or disabling auto-open", async () => {
+    const user = userEvent.setup();
+    setEnvironment({ userAgent: SAFARI_MAC_UA });
+    renderWorkspaceWithCard();
+
+    await screen.findByText(enCommon.desktop_handoff.prompt_title);
+    await user.click(
+      screen.getByRole("button", { name: enCommon.desktop_handoff.close }),
+    );
+
+    expect(
+      screen.queryByText(enCommon.desktop_handoff.prompt_title),
+    ).not.toBeInTheDocument();
+    expect(getDesktopAutoOpenPreference()).toBe(true);
+    expect(getConfirmedDesktop("macos")).toBeNull();
+
+    // Next external visit in a new tab shows the prompt card again.
+    cleanup();
+    vi.clearAllMocks();
+    resetInitialAppEntryForTests();
+    window.sessionStorage.clear();
+    setEnvironment({ userAgent: SAFARI_MAC_UA });
+    renderWorkspaceWithCard();
+    await screen.findByText(enCommon.desktop_handoff.prompt_title);
+  });
+
+  it("does not show the prompt card on reload, in-app new tab, outdated Desktop version, or no recent Desktop usage", async () => {
+    // Reload
+    setEnvironment({ userAgent: SAFARI_MAC_UA, navigationType: "reload" });
+    renderWorkspaceWithCard();
+    await act(async () => {});
+    expect(state.listRecentDesktopClients).not.toHaveBeenCalled();
+    expect(screen.queryByText(enCommon.desktop_handoff.prompt_title)).not.toBeInTheDocument();
+
+    // In-app new tab (same-origin referrer)
+    cleanup();
+    vi.clearAllMocks();
+    resetInitialAppEntryForTests();
+    window.sessionStorage.clear();
+    setEnvironment({
+      userAgent: SAFARI_MAC_UA,
+      referrer: "https://app.multica.ai/acme/issues",
+    });
+    renderWorkspaceWithCard();
+    await act(async () => {});
+    expect(state.listRecentDesktopClients).not.toHaveBeenCalled();
+    expect(screen.queryByText(enCommon.desktop_handoff.prompt_title)).not.toBeInTheDocument();
+
+    // Outdated Desktop version (0.17.4 on project link)
+    cleanup();
+    vi.clearAllMocks();
+    resetInitialAppEntryForTests();
+    window.sessionStorage.clear();
+    state.listRecentDesktopClients.mockResolvedValue({
+      clients: [
+        { os: "macos", version: "0.17.4", last_active_at: new Date().toISOString() },
+      ],
+    });
+    setEnvironment({ userAgent: SAFARI_MAC_UA, path: "/acme/projects/proj-1" });
+    renderWorkspaceWithCard();
+    await waitFor(() => expect(state.listRecentDesktopClients).toHaveBeenCalledTimes(1));
+    expect(screen.queryByText(enCommon.desktop_handoff.prompt_title)).not.toBeInTheDocument();
+
+    // Never used Desktop
+    cleanup();
+    vi.clearAllMocks();
+    resetInitialAppEntryForTests();
+    window.sessionStorage.clear();
+    state.listRecentDesktopClients.mockResolvedValue({ clients: [] });
+    setEnvironment({ userAgent: SAFARI_MAC_UA });
+    renderWorkspaceWithCard();
+    await waitFor(() => expect(state.listRecentDesktopClients).toHaveBeenCalledTimes(1));
+    expect(screen.queryByText(enCommon.desktop_handoff.prompt_title)).not.toBeInTheDocument();
+
+    // Desktop last used >30 days ago
+    cleanup();
+    vi.clearAllMocks();
+    resetInitialAppEntryForTests();
+    window.sessionStorage.clear();
+    state.listRecentDesktopClients.mockResolvedValue({
+      clients: [
+        {
+          os: "macos",
+          version: "0.18.0",
+          last_active_at: new Date(
+            Date.now() - DESKTOP_CONFIRMATION_TTL_MS - 60_000,
+          ).toISOString(),
+        },
+      ],
+    });
+    setEnvironment({ userAgent: SAFARI_MAC_UA });
+    renderWorkspaceWithCard();
+    await waitFor(() => expect(state.listRecentDesktopClients).toHaveBeenCalledTimes(1));
+    expect(screen.queryByText(enCommon.desktop_handoff.prompt_title)).not.toBeInTheDocument();
+  });
+
+  it("keeps the prompt card across UUID/lowercase canonical rewrites and dismisses when navigating to another issue", async () => {
+    const uuidPath = "/acme/issues/cb240efb-154c-42a8-ae92-42b02676feca";
+    setEnvironment({ userAgent: SAFARI_MAC_UA, path: `${uuidPath}#comment-c5` });
+    const view = renderWorkspaceWithCard();
+
+    await screen.findByText(enCommon.desktop_handoff.prompt_title);
+
+    // UUID canonicalizes to MUL-123: prompt card stays open.
+    recordCanonicalPathRewrite(uuidPath, "/acme/issues/MUL-123");
+    state.pathname = "/acme/issues/MUL-123";
+    view.rerenderSameTree();
+    expect(
+      screen.getByText(enCommon.desktop_handoff.prompt_title),
+    ).toBeInTheDocument();
+
+    // Navigating to a different issue dismisses the prompt card.
+    state.pathname = "/acme/issues/MUL-456";
+    view.rerenderSameTree();
+    await waitFor(() => {
+      expect(
+        screen.queryByText(enCommon.desktop_handoff.prompt_title),
+      ).not.toBeInTheDocument();
+    });
+
+    // Lowercase identifier rewritten to canonical case also keeps the prompt card.
+    cleanup();
+    vi.clearAllMocks();
+    resetInitialAppEntryForTests();
+    resetCanonicalPathRewritesForTests();
+    window.sessionStorage.clear();
+    setEnvironment({ userAgent: SAFARI_MAC_UA, path: "/acme/issues/mul-123#comment-c6" });
+    const view2 = renderWorkspaceWithCard();
+    await screen.findByText(enCommon.desktop_handoff.prompt_title);
+
+    state.pathname = "/acme/issues/MUL-123";
+    view2.rerenderSameTree();
+    expect(
+      screen.getByText(enCommon.desktop_handoff.prompt_title),
+    ).toBeInTheDocument();
   });
 
   it("keeps the corner card visible when a UUID or lowercase issue URL is canonicalized, and dismisses on navigating to another issue", async () => {

@@ -151,6 +151,10 @@
     "invalid": "fri、in 2 weeks、dec 25 などの日付を入力してください。"
   },
   "desktop_handoff": {
+    "prompt_title": "デスクトップで開きますか？",
+    "prompt_body": "一度開くと、次回から自動で切り替わります。",
+    "open_in_desktop": "デスクトップで開く",
+    "dont_ask_again": "今後表示しない",
     "opening_title": "デスクトップアプリで開いています",
     "opening_body": "開かない場合は、もう一度試すか、このままブラウザでご覧ください。",
     "disable_auto_open": "次回から自動で開かない",

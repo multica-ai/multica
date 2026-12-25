@@ -151,6 +151,10 @@
     "invalid": "请输入有效日期，例如 fri、下周五或 12月25日。"
   },
   "desktop_handoff": {
+    "prompt_title": "在桌面端打开？",
+    "prompt_body": "打开一次后，以后会自动跳转",
+    "open_in_desktop": "在桌面端打开",
+    "dont_ask_again": "不再提示",
     "opening_title": "正在用桌面端打开",
     "opening_body": "没反应？再试一次，或直接在网页里看。",
     "disable_auto_open": "不再自动打开",

@@ -241,12 +241,9 @@ export function useAuthenticatedDesktopAutoHandoff({
     if (!preflight) return;
 
     const { entry, os, target, deepLinkUrl } = preflight;
-    const silentBrowser = canSilentlyAttemptUnconfirmedAutoOpen();
-    const browserConfirmed = getConfirmedDesktop(os) !== null;
-    if (!silentBrowser && !browserConfirmed) {
-      entry.evaluationStarted = true;
-      return;
-    }
+    const shouldAutoLaunch =
+      canSilentlyAttemptUnconfirmedAutoOpen() ||
+      getConfirmedDesktop(os) !== null;
 
     entry.evaluationStarted = true;
     void api
@@ -275,7 +272,9 @@ export function useAuthenticatedDesktopAutoHandoff({
         );
         if (!matchingOS) return;
 
-        syncConfirmedDesktopVersion(os, matchingOS.version);
+        if (shouldAutoLaunch) {
+          syncConfirmedDesktopVersion(os, matchingOS.version);
+        }
         if (!supportsDesktopDeepLinkKind(matchingOS.version, target.kind)) {
           return;
         }
@@ -290,10 +289,23 @@ export function useAuthenticatedDesktopAutoHandoff({
           buildDesktopDeepLinkUrl(effectiveTarget, window.location.origin) ??
           deepLinkUrl;
 
+        if (!shouldAutoLaunch) {
+          useDesktopHandoffNoticeStore.getState().show({
+            deepLinkUrl: effectiveDeepLinkUrl,
+            kind: effectiveTarget.kind,
+            sourcePath: effectiveTarget.path,
+            mode: "prompt",
+            desktopVersion: matchingOS.version,
+          });
+          return;
+        }
+
         useDesktopHandoffNoticeStore.getState().show({
           deepLinkUrl: effectiveDeepLinkUrl,
           kind: effectiveTarget.kind,
           sourcePath: effectiveTarget.path,
+          mode: "opening",
+          desktopVersion: matchingOS.version,
         });
         launchDesktopDeepLink(effectiveDeepLinkUrl);
       })
