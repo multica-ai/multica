@@ -199,6 +199,8 @@
     "lead_agent_offline_hint": "{{name}} está offline e não vai iniciar o chat. Você pode deixar uma mensagem."
   },
   "create_issue": {
+    "add_title": "Adicionar título",
+    "tab_placeholder": "Descreva a tarefa que você quer concluir...",
     "sr_dialog": "Nova tarefa",
     "dialog_breadcrumb": "Nova tarefa",
     "title_placeholder_auto": "Título (gerado automaticamente se vazio)",

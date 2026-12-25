@@ -616,6 +616,7 @@ export function V1InboxSplitList({
   const {
     inboxWorkingCollapsed: persistedCollapsed,
     inboxWorkingOthersCollapsed: persistedOthersCollapsed,
+    inboxNotificationsCompact,
     inboxWorkingCompact: workingCompact,
     inboxWorkingScope: persistedScope,
     inboxWorkingShowInSidebar: showInSidebar,
@@ -959,6 +960,7 @@ export function V1InboxSplitList({
         >
           <InboxList
             items={listItems}
+            compact={inboxNotificationsCompact}
             section={updatesSection}
             view="inbox"
             selectedKey={selectedKey}
