@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -11,10 +12,11 @@ import (
 )
 
 // SettleActorIssueInbox records on the actor's active notifications for an issue
-// that they put an agent to work on it, so what those asked stays dealt with
-// after the run is over. It keeps the rows, and whether they were read, as they
-// are. Open questions and other recipients' rows are untouched.
-func SettleActorIssueInbox(ctx context.Context, queries *db.Queries, pub Publisher, workspaceID, issueID, actorType, actorID string) {
+// that they put an agent to work on it at actedAt, so what those asked stays
+// dealt with after the run is over. It keeps the rows, and whether they were
+// read, as they are. Open questions, notifications that arrived since and other
+// recipients' rows are untouched.
+func SettleActorIssueInbox(ctx context.Context, queries *db.Queries, pub Publisher, workspaceID, issueID, actorType, actorID string, actedAt pgtype.Timestamptz) {
 	if actorType != "member" {
 		return
 	}
@@ -35,6 +37,7 @@ func SettleActorIssueInbox(ctx context.Context, queries *db.Queries, pub Publish
 		RecipientType: "member",
 		RecipientID:   actorUUID,
 		IssueID:       issueUUID,
+		ActedAt:       actedAt,
 	})
 	if err != nil {
 		slog.Error("settle actor issue inbox: query failed",

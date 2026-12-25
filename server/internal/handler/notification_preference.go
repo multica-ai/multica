@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/inbox"
 	"github.com/multica-ai/multica/server/internal/logger"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -276,9 +277,28 @@ func (h *Handler) ResolveAutoArchivePrompt(w http.ResponseWriter, r *http.Reques
 // archiveActorInboxOnAgentTrigger clears the actor's own notifications on an
 // issue they just put an agent to work on. Those their preferences keep in the
 // inbox are settled instead, so they no longer ask for anything.
-func (h *Handler) archiveActorInboxOnAgentTrigger(ctx context.Context, workspaceID, issueID, actorType, actorID string) {
-	inbox.ArchiveActorIssueInbox(ctx, h.Queries, h.Bus, workspaceID, issueID, actorType, actorID, inbox.AutoArchiveAgentTriggerPref)
-	inbox.SettleActorIssueInbox(ctx, h.Queries, h.Bus, workspaceID, issueID, actorType, actorID)
+//
+// actedAt is the database's time of the action, taken before the agent is
+// dispatched: a notification can arrive while that is under way, and the action
+// says nothing about it. Without it nothing is cleared.
+func (h *Handler) archiveActorInboxOnAgentTrigger(ctx context.Context, workspaceID, issueID, actorType, actorID string, actedAt pgtype.Timestamptz) {
+	if !actedAt.Valid {
+		return
+	}
+	inbox.ArchiveActorIssueInbox(ctx, h.Queries, h.Bus, workspaceID, issueID, actorType, actorID, actedAt, inbox.AutoArchiveAgentTriggerPref)
+	inbox.SettleActorIssueInbox(ctx, h.Queries, h.Bus, workspaceID, issueID, actorType, actorID, actedAt)
+}
+
+// agentTriggerTime is the actedAt of an action that writes no row of its own to
+// take it from: the run it asks for can be one that already exists. Call it
+// before dispatching. It is invalid when the time could not be read.
+func (h *Handler) agentTriggerTime(ctx context.Context) pgtype.Timestamptz {
+	var now pgtype.Timestamptz
+	if err := h.DB.QueryRow(ctx, "SELECT now()").Scan(&now); err != nil {
+		slog.Warn("read agent trigger time failed; keeping the actor's inbox", "error", err)
+		return pgtype.Timestamptz{}
+	}
+	return now
 }
 
 // issueRunTriggeredAgent reports whether an issue write actually handed work to

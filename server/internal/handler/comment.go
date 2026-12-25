@@ -2279,7 +2279,8 @@ func (h *Handler) triggerTasksForComment(ctx context.Context, issue db.Issue, co
 	}
 	h.recordSquadHandoffs(ctx, issue, comment, handoffPlan, enqueued)
 	if commentResultsTriggeredAgent(enqueued) {
-		h.archiveActorInboxOnAgentTrigger(ctx, uuidToString(issue.WorkspaceID), uuidToString(issue.ID), actorType, actorID)
+		// An edit triggers again, so it is the edit that counts.
+		h.archiveActorInboxOnAgentTrigger(ctx, uuidToString(issue.WorkspaceID), uuidToString(issue.ID), actorType, actorID, comment.UpdatedAt)
 	}
 	h.noteCommentInvocationDenied(ctx, issue, comment, outcomes)
 	// Blocked mentions have their own diagnostic. Suppression and direct

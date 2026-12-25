@@ -139,11 +139,14 @@ const CASES: Case[] = [
   { name: "a question asked before the viewer put an agent to work", items: [{ ...QUESTION, settled_at: at(20) }, RESULT], shown: "Needs me", unread: { needsMe: 1 } },
   { name: "a new mention after the settled one", items: [{ type: "mentioned", settled_at: at(1) }, { type: "mentioned" }], shown: "Needs me", unread: { needsMe: 1 } },
   { name: "a settled issue comes back from a later snooze", items: [{ type: "mentioned", settled_at: at(10), snoozed_until: at(20) }], shown: "Needs me", unread: { needsMe: 1 } },
+  { name: "a snooze ends in the same second, after the reply", items: [{ type: "mentioned", settled_at: "2026-12-22T10:20:00.100Z", snoozed_until: "2026-12-22T10:20:00.900Z" }], shown: "Needs me", unread: { needsMe: 1 } },
+  { name: "the settled time is unreadable", items: [{ type: "mentioned", settled_at: "soon" }], shown: "Needs me", unread: { needsMe: 1 } },
   { name: "the snooze ends while the run asked for before it goes on", items: [{ type: "mentioned", snoozed_until: at(40) }], runs: ["me"], shown: "Needs me", unread: { needsMe: 1 } },
 
   // Finished, or simply news: shown once in Updates.
   { name: "the agent answers what the viewer replied to an earlier mention", items: [{ type: "mentioned", read: true, settled_at: at(1) }, RESULT], shown: "Updates", unread: { updates: 1 } },
   { name: "an assignment and a failure settled by a new run that is over", items: [{ type: "issue_assigned", settled_at: at(20) }, { type: "task_failed", settled_at: at(20) }], shown: "Updates", unread: { updates: 1 } },
+  { name: "a reply in the same second, after the snooze ended", items: [{ type: "mentioned", snoozed_until: "2026-12-22T10:20:00.100Z", settled_at: "2026-12-22T10:20:00.900Z" }], shown: "Updates", unread: { updates: 1 } },
   { name: "the viewer replied after the snooze ended", items: [{ type: "mentioned", snoozed_until: at(10), settled_at: at(20) }], shown: "Updates", unread: { updates: 1 } },
   { name: "the agent is done and nothing else runs", items: [RESULT], shown: "Updates", unread: { updates: 1 } },
   { name: "the finished result was read", items: [{ ...RESULT, read: true }], shown: "Updates" },

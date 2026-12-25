@@ -286,18 +286,23 @@ WHERE workspace_id = $1 AND recipient_type = $2 AND recipient_id = $3 AND issue_
 -- for it) without the agent_question rows: acting on the issue, even
 -- answering one question, does not answer another agent's question. Those
 -- rows are archived when their own question is answered (MUL-7067).
+-- With arrived_before set, rows that arrived since are kept too: the action
+-- could not have been about them.
 UPDATE inbox_item SET archived = true, snoozed_until = NULL, snoozed_at = NULL, returned_at = NULL
 WHERE workspace_id = $1 AND recipient_type = $2 AND recipient_id = $3 AND issue_id = $4 AND archived = false
-  AND type <> 'agent_question';
+  AND type <> 'agent_question'
+  AND (sqlc.narg('arrived_before')::timestamptz IS NULL OR created_at < sqlc.narg('arrived_before')::timestamptz);
 
 -- name: SettleInboxByIssueKeepingQuestions :execrows
--- The recipient put an agent to work on the issue: what its active rows asked of
--- them is dealt with. An open question is not, only its answer settles it. A row
--- settled before is left alone unless a snooze brings it back after that.
-UPDATE inbox_item SET settled_at = now()
+-- The recipient put an agent to work on the issue at acted_at: what its active
+-- rows asked of them by then is dealt with. An open question is not, only its
+-- answer settles it. A row settled before is left alone unless a snooze brings it
+-- back after that.
+UPDATE inbox_item SET settled_at = sqlc.arg('acted_at')::timestamptz
 WHERE workspace_id = $1 AND recipient_type = $2 AND recipient_id = $3 AND issue_id = $4 AND archived = false
   AND type <> 'agent_question'
-  AND (settled_at IS NULL OR settled_at < snoozed_until);
+  AND created_at < sqlc.arg('acted_at')::timestamptz
+  AND (settled_at IS NULL OR (settled_at < snoozed_until AND settled_at < sqlc.arg('acted_at')::timestamptz));
 
 -- name: UnarchiveInboxByIssueTypeAndComment :many
 -- Brings back one comment's rows of a type, e.g. an agent question's rows

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/handler"
 	"github.com/multica-ai/multica/server/internal/inbox"
@@ -132,7 +133,7 @@ func TestActorAutoArchiveKeepsOpenQuestions(t *testing.T) {
 		}
 	}
 
-	inbox.ArchiveActorIssueInbox(context.Background(), queries, bus, testWorkspaceID, issueID, "member", testUserID, inbox.AutoArchiveAgentTriggerPref)
+	inbox.ArchiveActorIssueInbox(context.Background(), queries, bus, testWorkspaceID, issueID, "member", testUserID, pgtype.Timestamptz{}, inbox.AutoArchiveAgentTriggerPref)
 
 	if active, _ := countInboxByTypeForRecipient(t, testUserID, "agent_question"); active != 1 {
 		t.Fatalf("the open question's reminder must stay, active=%d", active)

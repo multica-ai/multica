@@ -167,25 +167,30 @@ const archiveInboxByIssueKeepingQuestions = `-- name: ArchiveInboxByIssueKeeping
 UPDATE inbox_item SET archived = true, snoozed_until = NULL, snoozed_at = NULL, returned_at = NULL
 WHERE workspace_id = $1 AND recipient_type = $2 AND recipient_id = $3 AND issue_id = $4 AND archived = false
   AND type <> 'agent_question'
+  AND ($5::timestamptz IS NULL OR created_at < $5::timestamptz)
 `
 
 type ArchiveInboxByIssueKeepingQuestionsParams struct {
-	WorkspaceID   pgtype.UUID `json:"workspace_id"`
-	RecipientType string      `json:"recipient_type"`
-	RecipientID   pgtype.UUID `json:"recipient_id"`
-	IssueID       pgtype.UUID `json:"issue_id"`
+	WorkspaceID   pgtype.UUID        `json:"workspace_id"`
+	RecipientType string             `json:"recipient_type"`
+	RecipientID   pgtype.UUID        `json:"recipient_id"`
+	IssueID       pgtype.UUID        `json:"issue_id"`
+	ArrivedBefore pgtype.Timestamptz `json:"arrived_before"`
 }
 
 // The actor auto-archive (acting on an issue clears your own notifications
 // for it) without the agent_question rows: acting on the issue, even
 // answering one question, does not answer another agent's question. Those
 // rows are archived when their own question is answered (MUL-7067).
+// With arrived_before set, rows that arrived since are kept too: the action
+// could not have been about them.
 func (q *Queries) ArchiveInboxByIssueKeepingQuestions(ctx context.Context, arg ArchiveInboxByIssueKeepingQuestionsParams) (int64, error) {
 	result, err := q.db.Exec(ctx, archiveInboxByIssueKeepingQuestions,
 		arg.WorkspaceID,
 		arg.RecipientType,
 		arg.RecipientID,
 		arg.IssueID,
+		arg.ArrivedBefore,
 	)
 	if err != nil {
 		return 0, err
@@ -1783,28 +1788,32 @@ func (q *Queries) RestoreQuestionCardsClosedByAnswer(ctx context.Context, arg Re
 }
 
 const settleInboxByIssueKeepingQuestions = `-- name: SettleInboxByIssueKeepingQuestions :execrows
-UPDATE inbox_item SET settled_at = now()
+UPDATE inbox_item SET settled_at = $5::timestamptz
 WHERE workspace_id = $1 AND recipient_type = $2 AND recipient_id = $3 AND issue_id = $4 AND archived = false
   AND type <> 'agent_question'
-  AND (settled_at IS NULL OR settled_at < snoozed_until)
+  AND created_at < $5::timestamptz
+  AND (settled_at IS NULL OR (settled_at < snoozed_until AND settled_at < $5::timestamptz))
 `
 
 type SettleInboxByIssueKeepingQuestionsParams struct {
-	WorkspaceID   pgtype.UUID `json:"workspace_id"`
-	RecipientType string      `json:"recipient_type"`
-	RecipientID   pgtype.UUID `json:"recipient_id"`
-	IssueID       pgtype.UUID `json:"issue_id"`
+	WorkspaceID   pgtype.UUID        `json:"workspace_id"`
+	RecipientType string             `json:"recipient_type"`
+	RecipientID   pgtype.UUID        `json:"recipient_id"`
+	IssueID       pgtype.UUID        `json:"issue_id"`
+	ActedAt       pgtype.Timestamptz `json:"acted_at"`
 }
 
-// The recipient put an agent to work on the issue: what its active rows asked of
-// them is dealt with. An open question is not, only its answer settles it. A row
-// settled before is left alone unless a snooze brings it back after that.
+// The recipient put an agent to work on the issue at acted_at: what its active
+// rows asked of them by then is dealt with. An open question is not, only its
+// answer settles it. A row settled before is left alone unless a snooze brings it
+// back after that.
 func (q *Queries) SettleInboxByIssueKeepingQuestions(ctx context.Context, arg SettleInboxByIssueKeepingQuestionsParams) (int64, error) {
 	result, err := q.db.Exec(ctx, settleInboxByIssueKeepingQuestions,
 		arg.WorkspaceID,
 		arg.RecipientType,
 		arg.RecipientID,
 		arg.IssueID,
+		arg.ActedAt,
 	)
 	if err != nil {
 		return 0, err

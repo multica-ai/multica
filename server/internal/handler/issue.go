@@ -4897,7 +4897,7 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 		h.followHandoffStep(r.Context(), prevIssue, issue)
 	}
 	if issueRunTriggeredAgent(resp.RunOutcome) {
-		h.archiveActorInboxOnAgentTrigger(r.Context(), workspaceID, uuidToString(issue.ID), actorType, actorID)
+		h.archiveActorInboxOnAgentTrigger(r.Context(), workspaceID, uuidToString(issue.ID), actorType, actorID, issue.UpdatedAt)
 	}
 
 	// Sub-issue rules on the parent (the child_done system rule and sub-issue
@@ -5880,7 +5880,7 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 				h.followHandoffStep(r.Context(), prevIssue, issue)
 			}
 			if issueRunTriggeredAgent(runOutcome) {
-				h.archiveActorInboxOnAgentTrigger(r.Context(), workspaceID, issueID, actorType, actorID)
+				h.archiveActorInboxOnAgentTrigger(r.Context(), workspaceID, issueID, actorType, actorID, issue.UpdatedAt)
 			}
 
 			// No status change — not even → cancelled — cancels active tasks here,
