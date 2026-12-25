@@ -44,6 +44,8 @@ const listData: {
 };
 
 const NO_SNOOZED: never[] = [];
+// React Query keeps the catalog and refetch stable between renders.
+const statusQuery = { data: [], refetch: vi.fn(), isError: false, isLoading: false };
 const queryCalls: Array<{ queryKey: readonly unknown[]; enabled?: boolean }> = [];
 const lookupState = { isLoading: false, isError: false, refetch: vi.fn() };
 // The active list as a read that failed before anything loaded, and is
@@ -66,6 +68,7 @@ vi.mock("@tanstack/react-query", () => ({
   useMutation: () => ({ mutate: vi.fn(), mutateAsync: vi.fn(async () => undefined) }),
   useQuery: (options: { queryKey: readonly unknown[]; enabled?: boolean }) => {
     queryCalls.push(options);
+    if (options.queryKey.includes("issue-statuses")) return statusQuery;
     return ({
     data: options.queryKey.includes("archived")
       ? { items: listData.lookup ?? listData.archived, hasMore: false, nextCursor: null }
