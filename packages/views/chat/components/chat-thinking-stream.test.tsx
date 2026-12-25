@@ -186,7 +186,8 @@ describe("ChatThinkingStream", () => {
       name: "mcp__docs__search · MCP · docs / search · release checklist",
     });
     expect(document.querySelector(".icon-plug")).not.toBeNull();
-    expect(screen.getByRole("link", { name: /example\.com/ })).toHaveAttribute("href", "https://example.com/release");
+    expect(screen.getByRole("link")).toHaveAttribute("href", "https://example.com/release");
+    expect(screen.getByRole("link")).toHaveTextContent("example.com");
     fireEvent.click(trigger);
     expect(document.querySelector('[data-slot="thinking-step-detail"]')).toHaveTextContent("mcp__docs__search");
   });

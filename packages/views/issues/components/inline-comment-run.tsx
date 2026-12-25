@@ -595,7 +595,7 @@ function InlineStep({ row, live, formatText }: { row: TraceRow; live: boolean; f
           callDetailsHidden(previewCall),
           (input) => traceToolArgSummary(input, { formatText }),
           toolCallLabels,
-        ) || (!previewResolved && previewCall.result
+        ) || (!previewResolved && !callDetailsHidden(previewCall) && previewCall.result
           ? traceEventSummary(previewCall.result, { formatText })
           : ""),
       )

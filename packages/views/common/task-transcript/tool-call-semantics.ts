@@ -169,6 +169,11 @@ export function toolCallEventSummary(
   if (!call) return summarize(item?.input);
   if (call.kind === "skill" && call.source === "file") return "";
   const input = item?.input;
-  const summary = summarize(call.kind === "mcp" ? mcpArguments(input) ?? input : input);
+  const visibleInput = call.kind === "skill" && input
+    ? Object.fromEntries(Object.entries(input).filter(([key]) => key !== "skill"))
+    : call.kind === "mcp"
+      ? mcpArguments(input) ?? input
+      : input;
+  const summary = summarize(visibleInput);
   return toolCallDetail(call, summary, labels);
 }

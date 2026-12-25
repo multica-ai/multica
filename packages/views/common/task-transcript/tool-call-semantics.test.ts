@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from "vitest";
+import { traceToolArgSummary } from "./trace-event-presenter";
 import {
   resolveToolCall,
   resolveToolCallEvent,
@@ -64,6 +65,20 @@ describe("tool call presentation", () => {
     expect(toolCallText(skillCall, "strict mode")).toBe("Skill · ponytail · strict mode");
     expect(toolCallText(skillCall, "strict mode", LABELS)).toBe("技能 · ponytail · strict mode");
     expect(toolCallLabel(skillCall, LABELS)).toBe("技能 · ponytail");
+  });
+
+  it("removes the Skill target before summarizing its remaining arguments", () => {
+    const call = resolveToolCall("Skill", { skill: "review", args: "--strict" })!;
+    const summary = toolCallEventSummary(
+      call,
+      { input: { skill: "review", args: "--strict" } },
+      false,
+      traceToolArgSummary,
+    );
+    const text = toolCallText(call, summary);
+
+    expect(text).toBe("Skill · review · --strict");
+    expect(text.split("review")).toHaveLength(2);
   });
 
   it("keeps different targets on different grouping identities", () => {

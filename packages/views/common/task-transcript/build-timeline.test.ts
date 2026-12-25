@@ -100,6 +100,28 @@ describe("task transcript timeline", () => {
     ]);
   });
 
+  it("never reads input or output while mapping withheld tool events", () => {
+    const items = buildTimeline([
+      {
+        ...message(1, "tool_use"),
+        tool: "Bash",
+        details_hidden: true,
+        get input(): Record<string, unknown> { throw new Error("hidden input was read"); },
+        get output(): string { throw new Error("hidden output was read"); },
+      },
+      {
+        ...message(2, "tool_result"),
+        tool: "Bash",
+        details_hidden: true,
+        get input(): Record<string, unknown> { throw new Error("hidden input was read"); },
+        get output(): string { throw new Error("hidden output was read"); },
+      },
+    ]);
+
+    expect(items.map((item) => item.detailsHidden)).toEqual([true, true]);
+    expect(items.every((item) => item.input === undefined && item.output === undefined)).toBe(true);
+  });
+
   it("falls back to the previous created_at when the merged fragment has none", () => {
     const items = coalesceTimelineItems([
       { seq: 1, type: "text", content: "hello ", created_at: "2026-06-09T09:00:00.000Z" },

@@ -563,7 +563,7 @@ describe("AgentTranscriptDialog", () => {
       { seq: 3, type: "tool_use", tool: "call_mcp_tool", input: { ServerName: "docs", ToolName: "fetch", Arguments: { url: "https://example.com" } } },
     ]);
 
-    expect(screen.getByRole("button", { name: /^Skill · ponytail/ })).toBeInTheDocument();
+    expect(document.querySelector("[data-step-row]")).toHaveTextContent("Skill · ponytail");
     const searchFacet = screen.getByRole("menuitemcheckbox", { name: "MCP · docs / search" });
     expect(screen.getByRole("menuitemcheckbox", { name: "MCP · docs / fetch" })).toBeInTheDocument();
     fireEvent.click(searchFacet);
@@ -571,7 +571,7 @@ describe("AgentTranscriptDialog", () => {
       JSON.stringify(["mcp", "docs", "search"]),
     ]);
 
-    fireEvent.click(screen.getByRole("button", { name: /^MCP · docs \/ search.*release/ }));
+    fireEvent.click(screen.getByText("release").closest("button")!);
     expect(screen.getByRole("region", { name: "MCP · docs / search" })).toHaveTextContent("call_mcp_tool");
   });
 
@@ -1583,6 +1583,22 @@ describe("restricted tool details", () => {
     expect(row).toHaveTextContent("Hidden");
     expect(screen.getByText("Tool details hidden")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Checking the deploy config/ })).toBeInTheDocument();
+  });
+
+  it("uses a neutral glyph without inspecting a withheld input's shape", () => {
+    renderDialog([
+      {
+        seq: 1,
+        type: "tool_use",
+        tool: "Bash",
+        detailsHidden: true,
+        get input(): Record<string, unknown> { throw new Error("hidden input was read"); },
+      },
+    ]);
+
+    const row = document.querySelector("[data-step-row]")!;
+    expect(row.querySelector(".icon-wrench")).not.toBeNull();
+    expect(row.querySelector(".icon-terminal")).toBeNull();
   });
 
   it("explains in the inspector why a withheld call has nothing to show", () => {

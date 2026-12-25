@@ -404,12 +404,9 @@ function isShellCommandStep(step: TraceCallStep): boolean {
 }
 
 function isFileReadStep(step: TraceCallStep): boolean {
-  const resolved = resolveToolCallEvent(
-    step.tool,
-    step.call,
-    toolCallDetailsHidden(step.call, step.result),
-  );
-  if (resolved?.kind === "skill" || isShellCommandStep(step)) return false;
+  if (toolCallDetailsHidden(step.call, step.result)) return false;
+  const resolved = resolveToolCallEvent(step.tool, step.call);
+  if (resolved || isShellCommandStep(step)) return false;
   return classifyToolKey(step.tool) === "reading_files";
 }
 

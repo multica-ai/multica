@@ -127,8 +127,10 @@ describe("InlineCommentRun", () => {
 
   it("says a tool call's details are hidden instead of opening empty bodies", async () => {
     vi.mocked(api.listTaskMessages).mockResolvedValue([
-      { task_id: id, issue_id: "issue", seq: 1, type: "tool_use", tool: "Bash", details_hidden: true },
-      { task_id: id, issue_id: "issue", seq: 2, type: "tool_result", tool: "Bash", output: "", details_hidden: true },
+      { task_id: id, issue_id: "issue", seq: 1, type: "tool_use", tool: "Bash",
+        input: { command: "sentinel-withheld-input" }, details_hidden: true },
+      { task_id: id, issue_id: "issue", seq: 2, type: "tool_result", tool: "Bash",
+        output: "sentinel-withheld-output", details_hidden: true },
     ]);
     setup(task());
     fireEvent.click(screen.getByRole("button", { name: /View activity/ }));
@@ -139,6 +141,8 @@ describe("InlineCommentRun", () => {
     expect(await screen.findByText("Tool input and output are hidden")).toBeInTheDocument();
     expect(screen.getByText("Only this agent's owner and workspace admins can see them.")).toBeInTheDocument();
     expect(screen.queryByTestId("step-body")).not.toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent("sentinel-withheld-input");
+    expect(document.body).not.toHaveTextContent("sentinel-withheld-output");
   });
 
   it("shows the first file in a collapsed Grok read_file group and retains its step count", async () => {

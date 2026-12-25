@@ -299,6 +299,7 @@ function StepIcon({ step, className }: { step: TranscriptStep; className?: strin
 
   const resolved = resolveStepToolCall(step);
   if (resolved) return <ToolCallIcon call={resolved} className={className} />;
+  if (callDetailsHidden(step)) return <Wrench className={className} />;
 
   // Tool names differ per provider, so the input's shape picks the glyph.
   const input = step.call?.input;
