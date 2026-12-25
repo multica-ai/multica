@@ -603,6 +603,7 @@ func runDaemonStart(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 	foreground, _ := cmd.Flags().GetBool("foreground")
+	warnOccupiedWorkspacesRootFlag(cmd, foreground)
 	if foreground {
 		return runDaemonForeground(cmd)
 	}
@@ -637,15 +638,6 @@ func runDaemonBackground(cmd *cobra.Command) error {
 
 	if err := requireDaemonAuth(profile); err != nil {
 		return err
-	}
-
-	// `config set` warns about a persisted root; the flag never goes through it.
-	if v := flagString(cmd, "workspaces-root"); v != "" {
-		if root, err := daemon.ResolveWorkspacesRoot(profile, v); err == nil {
-			if warning := occupiedWorkspacesRootWarning(root); warning != "" {
-				fmt.Fprintln(os.Stderr, warning)
-			}
-		}
 	}
 
 	// Hint about boot autostart / refresh an owned entry. Never creates a

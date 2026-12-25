@@ -616,21 +616,28 @@ func TestRunConfigSetWarnsOnOccupiedWorkspacesRoot(t *testing.T) {
 	}
 }
 
-// Moving workspaces_root off a directory leaves that directory marked, so the
-// refusals that prompted the move would continue unexplained (#13819).
-func TestRunConfigSetNamesMarkerLeftInPreviousWorkspacesRoot(t *testing.T) {
+// Changing workspaces_root leaves the old directory marked, so the refusals that
+// prompted the change would continue unexplained (#13819). The note must not
+// suggest removing the marker: the old root can still be the effective one, and
+// a task that keeps its own config root is allowed to run `config set`.
+func TestRunConfigSetNotesPreviousWorkspacesRootStillMarked(t *testing.T) {
 	for _, tc := range []struct {
-		name           string
-		marked, change bool
+		name                 string
+		marked, change, task bool
+		want                 bool
 	}{
-		{"moved off a marked root", true, true},
-		{"moved off an unmarked root", false, true},
-		{"set to the same root", true, false},
+		{name: "moved off a marked root", marked: true, change: true, want: true},
+		{name: "moved off an unmarked root", change: true},
+		{name: "set to the same root", marked: true},
+		{name: "task editing its own config", marked: true, change: true, task: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			redirectTestHome(t, t.TempDir())
 			clearDaemonEnvSignals(t)
 			t.Chdir(t.TempDir())
+			if tc.task {
+				t.Setenv(cli.TaskConfigRootEnv, t.TempDir())
+			}
 			oldRoot := t.TempDir()
 			if err := cli.SaveCLIConfig(cli.CLIConfig{WorkspacesRoot: oldRoot}); err != nil {
 				t.Fatal(err)
@@ -652,9 +659,80 @@ func TestRunConfigSetNamesMarkerLeftInPreviousWorkspacesRoot(t *testing.T) {
 			}
 			out := stderr.read()
 			markerPath := filepath.Join(oldRoot, execenv.TaskContextMarkerRelPath)
-			if got, want := strings.Contains(out, markerPath), tc.marked && tc.change; got != want {
-				t.Fatalf("named the old marker = %v, want %v; stderr = %q", got, want, out)
+			if got := strings.Contains(out, markerPath); got != tc.want {
+				t.Fatalf("named the old marker = %v, want %v; stderr = %q", got, tc.want, out)
+			}
+			for _, advice := range []string{"delete", "remove"} {
+				if strings.Contains(out, advice) {
+					t.Fatalf("must not advise removing the marker; stderr = %q", out)
+				}
+			}
+			cfg, err := cli.LoadCLIConfig()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if cfg.WorkspacesRoot != newRoot {
+				t.Fatalf("workspaces_root = %q, want %q", cfg.WorkspacesRoot, newRoot)
 			}
 		})
+	}
+}
+
+// --workspaces-root bypasses `config set`, so a start warns itself: once for a
+// background start, once for a foreground start in a terminal, and not again
+// from the --foreground child a background start launches.
+func TestWarnOccupiedWorkspacesRootFlag(t *testing.T) {
+	for _, tc := range []struct {
+		name                 string
+		foreground, terminal bool
+		want                 int
+	}{
+		{"background", false, false, 1},
+		{"background in a terminal", false, true, 1},
+		{"foreground in a terminal", true, true, 1},
+		{"foreground child of a background start", true, false, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			previous := stderrIsTerminal
+			stderrIsTerminal = func() bool { return tc.terminal }
+			t.Cleanup(func() { stderrIsTerminal = previous })
+			root := t.TempDir()
+			if err := os.WriteFile(filepath.Join(root, "main.py"), nil, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			cmd := newConfigTestCmd()
+			cmd.Flags().String("workspaces-root", root, "")
+
+			stderr := captureStderr(t)
+			defer stderr.restore()
+			warnOccupiedWorkspacesRootFlag(cmd, tc.foreground)
+			if got := strings.Count(stderr.read(), "already contains files"); got != tc.want {
+				t.Fatalf("warned %d times, want %d", got, tc.want)
+			}
+		})
+	}
+}
+
+// The start command itself must reach the warning, even when it then fails.
+func TestRunDaemonStartWarnsOnOccupiedWorkspacesRootFlag(t *testing.T) {
+	redirectTestHome(t, t.TempDir())
+	clearDaemonEnvSignals(t)
+	t.Chdir(t.TempDir())
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "main.py"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cmd := newConfigTestCmd()
+	_ = cmd.Flags().Set("profile", "occupied-root-test")
+	cmd.Flags().Bool("foreground", false, "")
+	cmd.Flags().String("workspaces-root", root, "")
+
+	stderr := captureStderr(t)
+	defer stderr.restore()
+	if err := runDaemonStart(cmd, nil); err == nil {
+		t.Fatal("daemon started without a login")
+	}
+	if got := strings.Count(stderr.read(), "already contains files"); got != 1 {
+		t.Fatalf("warned %d times, want 1", got)
 	}
 }

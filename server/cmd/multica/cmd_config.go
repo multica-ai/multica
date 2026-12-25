@@ -173,7 +173,7 @@ func runConfigSet(cmd *cobra.Command, args []string) error {
 		}
 	}
 	if oldWorkspacesRoot != "" && oldWorkspacesRoot != cfg.WorkspacesRoot {
-		if note := abandonedWorkspacesRootNote(oldWorkspacesRoot); note != "" {
+		if note := markedPreviousWorkspacesRootNote(oldWorkspacesRoot); note != "" {
 			fmt.Fprintln(os.Stderr, note)
 		}
 	}

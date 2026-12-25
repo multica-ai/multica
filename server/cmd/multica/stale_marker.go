@@ -7,8 +7,12 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/spf13/cobra"
+
 	"github.com/multica-ai/multica/server/internal/cli"
+	"github.com/multica-ai/multica/server/internal/daemon"
 	"github.com/multica-ai/multica/server/internal/daemon/execenv"
+	"github.com/multica-ai/multica/server/internal/logger"
 )
 
 // taskMarkerHint renders the tail every refusal path appends when a daemon
@@ -185,6 +189,28 @@ func leftoverMarkerSuffix(markerPath string) string {
 	return fmt.Sprintf("; detected a daemon task marker at %s — if you are not running inside an agent task this is likely a leftover, remove it and retry", markerPath)
 }
 
+// warnOccupiedWorkspacesRootFlag prints occupiedWorkspacesRootWarning for an
+// explicit --workspaces-root, which `config set` never sees. A background start
+// passes the flag on to its own --foreground child, so a foreground start warns
+// only when someone is watching it; otherwise the warning would be repeated in
+// the child's log.
+func warnOccupiedWorkspacesRootFlag(cmd *cobra.Command, foreground bool) {
+	flag := flagString(cmd, "workspaces-root")
+	if flag == "" || (foreground && !stderrIsTerminal()) {
+		return
+	}
+	root, err := daemon.ResolveWorkspacesRoot(resolveProfile(cmd), flag)
+	if err != nil {
+		return // the start itself reports it
+	}
+	if warning := occupiedWorkspacesRootWarning(root); warning != "" {
+		fmt.Fprintln(os.Stderr, warning)
+	}
+}
+
+// stderrIsTerminal is a variable so tests can stand in for a terminal.
+var stderrIsTerminal = logger.StderrIsTerminal
+
 // occupiedWorkspacesRootWarning returns the warning for a workspaces_root that
 // already holds something other than daemon workspaces, or "" when the directory
 // is missing, empty, or already marked as a workspaces root.
@@ -209,19 +235,20 @@ func occupiedWorkspacesRootWarning(root string) string {
 	return ""
 }
 
-// abandonedWorkspacesRootNote tells a user who moved workspaces_root away from
-// oldRoot that oldRoot stays reserved, or returns "" when it is not marked.
-// Without it, fixing the setting would not lift the refusals that prompted it.
+// markedPreviousWorkspacesRootNote tells a user who changed workspaces_root that
+// oldRoot is still reserved, or returns "" when it is not marked. Without it,
+// the refusals that prompted the change would continue unexplained.
 //
-// This is the one place that offers to remove a root marker. The command
-// printing it is itself refused under any marker, so an agent subprocess that
-// escaped into the tree cannot be the one reading it.
-func abandonedWorkspacesRootNote(oldRoot string) string {
+// It only states the fact. The CLI cannot tell whether oldRoot is really out of
+// use: an environment variable, the built-in default or another profile may
+// still resolve to it, so removing the marker is not advice it can give. A task
+// may edit its own task-local config, and gets no note about the host's roots.
+func markedPreviousWorkspacesRootNote(oldRoot string) string {
 	markerPath := workspacesRootMarkerPath(oldRoot)
-	if markerPath == "" {
+	if markerPath == "" || inDaemonTaskIdentityContext() {
 		return ""
 	}
-	return fmt.Sprintf("Note: multica commands are still refused under the previous root %s. After the daemon has restarted with the new root and nothing runs under the old one, delete %s to use multica there again", oldRoot, markerPath)
+	return fmt.Sprintf("Note: %s is still marked as a daemon workspaces root by %s, so multica commands under it stay refused", oldRoot, markerPath)
 }
 
 // workspacesRootMarkerPath returns the path of the workspaces root marker
