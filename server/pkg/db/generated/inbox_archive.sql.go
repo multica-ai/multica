@@ -314,7 +314,7 @@ WITH active_issue AS MATERIALIZED (
       AND base.group_id = ANY(ARRAY(SELECT selected.issue_id FROM selected WHERE selected.issue_id IS NOT NULL))
     ORDER BY base.group_id, base.created_at DESC, base.id DESC
 )
-SELECT i.id, i.workspace_id, i.recipient_type, i.recipient_id, i.type, i.severity, i.issue_id, i.title, i.body, i.read, i.archived, i.created_at, i.actor_type, i.actor_id, i.details, i.section, i.snoozed_until, i.snoozed_at, i.returned_at, i.settled_at, selected.issue_status, selected.issue_priority,
+SELECT i.id, i.workspace_id, i.recipient_type, i.recipient_id, i.type, i.severity, i.issue_id, i.title, i.body, i.read, i.archived, i.created_at, i.actor_type, i.actor_id, i.details, i.section, i.snoozed_until, i.snoozed_at, i.returned_at, i.settled_at, i.result_at, selected.issue_status, selected.issue_priority,
        iss.title AS issue_title,
        iss.number AS issue_number,
        iss.project_id AS issue_project_id,
@@ -433,6 +433,7 @@ func (q *Queries) ListArchivedInboxPage(ctx context.Context, arg ListArchivedInb
 			&i.InboxItem.SnoozedAt,
 			&i.InboxItem.ReturnedAt,
 			&i.InboxItem.SettledAt,
+			&i.InboxItem.ResultAt,
 			&i.IssueStatus,
 			&i.IssuePriority,
 			&i.IssueTitle,

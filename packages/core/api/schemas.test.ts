@@ -2168,15 +2168,15 @@ describe("InboxItemListSchema", () => {
     expect(parsed.map((item) => item.comment_id_borrowed)).toEqual([undefined, true, undefined, undefined]);
   });
 
-  it("reads an unusable settled time as not settled, without losing the list", () => {
-    const settled_at = "2026-06-15T10:00:00.123456Z";
+  it.each(["settled_at", "result_at"] as const)("reads an unusable %s as none, without losing the list", (field) => {
+    const time = "2026-06-15T10:00:00.123456Z";
     const parsed = parseWithFallback(
-      [row(), row({ settled_at }), row({ settled_at: 7 }), row({ settled_at: null })],
+      [row(), row({ [field]: time }), row({ [field]: 7 }), row({ [field]: null })],
       InboxItemListSchema,
       EMPTY_INBOX_ITEMS,
       ENDPOINT,
     );
-    expect(parsed.map((item) => item.settled_at)).toEqual([undefined, settled_at, null, null]);
+    expect(parsed.map((item) => item[field])).toEqual([undefined, time, null, null]);
   });
 
   it("parses a well-formed archived list and tolerates extra fields", () => {

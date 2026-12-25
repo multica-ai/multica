@@ -70,6 +70,9 @@ type InboxItemResponse struct {
 	// arrived, which settles what it asked of them. Compared with snoozed_until,
 	// so both keep their sub-second precision.
 	SettledAt *string `json:"settled_at,omitempty"`
+	// When a handoff followed live became its request's result: news since then,
+	// not since created_at.
+	ResultAt *string `json:"result_at,omitempty"`
 }
 
 func inboxToResponse(i db.InboxItem) InboxItemResponse {
@@ -92,6 +95,7 @@ func inboxToResponse(i db.InboxItem) InboxItemResponse {
 		SnoozedUntil:  util.TimestampToNanoPtr(i.SnoozedUntil),
 		SnoozedAt:     timestampToPtr(i.SnoozedAt),
 		SettledAt:     util.TimestampToNanoPtr(i.SettledAt),
+		ResultAt:      util.TimestampToNanoPtr(i.ResultAt),
 	}
 }
 
@@ -191,6 +195,7 @@ func inboxRowToResponse(r db.ListInboxItemsRow, issuePrefix string) InboxItemRes
 		SnoozedUntil:      util.TimestampToNanoPtr(r.SnoozedUntil),
 		SnoozedAt:         timestampToPtr(r.SnoozedAt),
 		SettledAt:         util.TimestampToNanoPtr(r.SettledAt),
+		ResultAt:          util.TimestampToNanoPtr(r.ResultAt),
 	}
 }
 

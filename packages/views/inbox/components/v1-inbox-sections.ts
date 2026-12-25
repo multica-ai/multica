@@ -251,14 +251,15 @@ export function buildV1InboxPlacement({
  * `auto_archive_on_agent_trigger` does by archiving it. The server records that
  * on the notification (`settled_at`), so it still holds once the run is over. A
  * run the viewer started that is still active says the same, for servers that do
- * not record it. A snooze that ends later brings the notification back.
+ * not record it. A snooze that ends later brings the notification back, and a
+ * handoff that became a result later is news the viewer has not acted on.
  */
 function askedAgain(
-  item: Pick<InboxItem, "recipient_id" | "created_at" | "snoozed_until" | "settled_at">,
+  item: Pick<InboxItem, "recipient_id" | "created_at" | "snoozed_until" | "settled_at" | "result_at">,
   activity: IssueActivityState | undefined,
   now: number,
 ): boolean {
-  const since = inboxRowTime(item, now);
+  const since = Math.max(inboxRowTime(item, now), parseTimestampMs(item.result_at ?? ""));
   if (item.settled_at && parseTimestampMs(item.settled_at) >= since) return true;
   if (!activity) return false;
   return [...activity.runningTasks, ...activity.queuedTasks].some(

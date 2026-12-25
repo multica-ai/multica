@@ -147,6 +147,8 @@ const CASES: Case[] = [
   { name: "the agent answers what the viewer replied to an earlier mention", items: [{ type: "mentioned", read: true, settled_at: at(1) }, RESULT], shown: "Updates", unread: { updates: 1 } },
   { name: "an assignment and a failure settled by a new run that is over", items: [{ type: "issue_assigned", settled_at: at(20) }, { type: "task_failed", settled_at: at(20) }], shown: "Updates", unread: { updates: 1 } },
   { name: "a reply in the same second, after the snooze ended", items: [{ type: "mentioned", snoozed_until: "2026-12-22T10:20:00.100Z", settled_at: "2026-12-22T10:20:00.900Z" }], shown: "Updates", unread: { updates: 1 } },
+  { name: "a followed handoff becomes the result after the viewer started another run", items: [{ ...RESULT, result_at: at(40) }], runs: ["me"], shown: "Updates", unread: { updates: 1 } },
+  { name: "the time it became the result is unreadable", items: [{ ...RESULT, result_at: "soon" }], shown: "Updates", unread: { updates: 1 } },
   { name: "the viewer replied after the snooze ended", items: [{ type: "mentioned", snoozed_until: at(10), settled_at: at(20) }], shown: "Updates", unread: { updates: 1 } },
   { name: "the agent is done and nothing else runs", items: [RESULT], shown: "Updates", unread: { updates: 1 } },
   { name: "the finished result was read", items: [{ ...RESULT, read: true }], shown: "Updates" },
@@ -160,6 +162,7 @@ const CASES: Case[] = [
   // An agent is on it and nothing is new for the viewer.
   { name: "the result was read and another agent still runs", items: [{ ...RESULT, read: true }], runs: ["other"], shown: "Working" },
   { name: "the viewer asked for more after the result", items: [RESULT], runs: ["me"], shown: "Working" },
+  { name: "the viewer asked for more after a handoff became the result", items: [{ ...RESULT, result_at: at(20) }], runs: ["me"], shown: "Working" },
   { name: "the viewer started a new run after a failure", items: [{ type: "task_failed" }], runs: ["me"], shown: "Working" },
   { name: "agents hand over to each other, followed live", items: [{ details: { squad_handoff: "true" } }], runs: ["other"], shown: "Working" },
   { name: "a failed run is picked up by the leader, followed live", items: [{ type: "task_failed", details: { squad_handoff: "true" } }], runs: ["other"], shown: "Working" },
