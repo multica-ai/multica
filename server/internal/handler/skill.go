@@ -1983,6 +1983,12 @@ func collectGitHubFiles(ctx context.Context, httpClient *http.Client, entries []
 			continue
 		}
 		if entry.Type == "file" {
+			// Binary assets are not stored as text. Keep an oversized one so the
+			// caller can name it; a within-limit binary is dropped here, the same
+			// as before, and never needs a download URL.
+			if skillpkg.IsLikelyBinaryFilePath(entry.Path) && entry.Size <= maxImportFileSize {
+				continue
+			}
 			*out = append(*out, entry)
 		} else if entry.Type == "dir" {
 			// Fetch subdirectory contents
