@@ -17,15 +17,17 @@ const (
 	// diskLowWatermarkMaxPercent bounds the low watermark by the volume's
 	// size, so a small disk is not treated as permanently low.
 	diskLowWatermarkMaxPercent = 15
-	// diskCriticalWatermarkMaxPercent does the same for the critical watermark.
-	// Without it a volume no larger than the watermark never claims anything.
+	// diskCriticalWatermarkMaxPercent does the same for the default critical
+	// watermark. Without it a volume no larger than the default never claims
+	// anything.
 	diskCriticalWatermarkMaxPercent = 10
 )
 
 // effectiveDiskCriticalWatermark returns the free-space level below which
-// claiming stops on a volume of totalBytes.
-func effectiveDiskCriticalWatermark(configured, totalBytes int64) int64 {
-	if configured <= 0 || totalBytes <= 0 {
+// claiming stops on a volume of totalBytes. Only the default is bounded by the
+// volume's size: a level the user set is how much room they want kept free.
+func effectiveDiskCriticalWatermark(configured int64, explicit bool, totalBytes int64) int64 {
+	if explicit || configured <= 0 || totalBytes <= 0 {
 		return configured
 	}
 	return min(configured, totalBytes/100*diskCriticalWatermarkMaxPercent)
@@ -90,7 +92,7 @@ func (d *Daemon) checkDiskPressure(ctx context.Context, now, notBefore time.Time
 		notBefore = time.Time{}
 	}
 
-	critical := effectiveDiskCriticalWatermark(d.cfg.GCDiskCriticalWatermark, total)
+	critical := effectiveDiskCriticalWatermark(d.cfg.GCDiskCriticalWatermark, d.cfg.GCDiskCriticalWatermarkSet, total)
 	low := effectiveDiskLowWatermark(d.cfg.GCDiskLowWatermark, critical, total)
 	if low <= 0 || free >= low || now.Before(notBefore) {
 		return notBefore
@@ -132,7 +134,7 @@ func (d *Daemon) diskSpace() (free, total int64, ok bool) {
 // updateDiskClaimPause pauses or resumes claiming for the given free space on a
 // volume of total bytes.
 func (d *Daemon) updateDiskClaimPause(free, total int64) {
-	critical := effectiveDiskCriticalWatermark(d.cfg.GCDiskCriticalWatermark, total)
+	critical := effectiveDiskCriticalWatermark(d.cfg.GCDiskCriticalWatermark, d.cfg.GCDiskCriticalWatermarkSet, total)
 	paused := d.diskClaimPause.Load() != nil
 	if critical <= 0 || free >= critical {
 		if paused {
