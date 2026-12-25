@@ -157,6 +157,7 @@
     "tab_people": "People",
     "tab_objects": "Issues & Docs",
     "doc_badge": "Doc",
+    "private_doc": "Private doc",
     "project_badge": "Project",
     "search_objects_hint": "Type to search issues, projects, or docs"
   },
