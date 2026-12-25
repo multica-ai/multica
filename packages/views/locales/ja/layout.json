@@ -327,6 +327,7 @@
     "quota_attention": "ランタイム使用枠が残りわずか",
     "add_to_sidebar": "サイドバーに追加",
     "remove_from_sidebar": "サイドバーから削除",
+    "sidebar_not_loaded": "サイドバーを読み込めていなかったため、変更は保存されませんでした。もう一度お試しください。",
     "open_project": "プロジェクトを開く",
     "create_first_agent": "最初のエージェントを作成",
     "create_first_project": "最初のプロジェクトを作成",

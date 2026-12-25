@@ -327,6 +327,7 @@
     "quota_attention": "런타임 할당량 부족",
     "add_to_sidebar": "사이드바에 추가",
     "remove_from_sidebar": "사이드바에서 제거",
+    "sidebar_not_loaded": "사이드바를 불러오지 못해 변경 사항이 저장되지 않았습니다. 다시 시도해 주세요.",
     "open_project": "프로젝트 열기",
     "create_first_agent": "첫 번째 에이전트 만들기",
     "create_first_project": "첫 번째 프로젝트 만들기",
