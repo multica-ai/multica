@@ -22,6 +22,7 @@ import { IconButton } from "@multica/ui/components/common/icon-button";
 import { Tooltip, TooltipTrigger, TooltipContent } from "@multica/ui/components/ui/tooltip";
 import { cn } from "@multica/ui/lib/utils";
 import { TruncatedTooltip } from "@multica/ui/components/common/truncated-tooltip";
+import { DeferredTooltip } from "@multica/ui/components/common/deferred-tooltip";
 import { AgentTranscriptDialog, StepBody } from "../../common/task-transcript/agent-transcript-dialog";
 import { buildTimeline } from "../../common/task-transcript/build-timeline";
 import { callDetailsHidden, HiddenDetails, HiddenDetailsNotice } from "../../common/task-transcript/tool-details-hidden";
@@ -613,21 +614,25 @@ function InlineStep({ row, live, formatText }: { row: TraceRow; live: boolean; f
       .filter(Boolean)
       .join(" · ")
     : summary;
+  const summaryContent = <summary onClick={disclosure.onTrigger} className="flex cursor-pointer list-none items-center gap-2 rounded-xs py-1.5 hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
+    {pending ? <Spinner aria-hidden className="size-3.5 text-info motion-reduce:animate-none" />
+      : previewResolved ? <ToolCallIcon call={previewResolved} className="size-3.5 shrink-0 text-muted-foreground" />
+      : <Icon aria-hidden className={cn("size-3.5 shrink-0", error ? "text-destructive" : "text-muted-foreground")} />}
+    <span className={cn("min-w-0 flex-1 truncate", error && "text-destructive")}>{summary}</span>
+    {grouped ? <span className="max-w-[40%] shrink-0 truncate text-micro text-muted-foreground">
+      {t(($) => $.inline_run.steps, { count: row.steps.length })}
+    </span> : call && (detailsHidden || !previewResolved) ? <span className="max-w-[40%] shrink-0 truncate text-micro text-muted-foreground">
+      {detailsHidden ? <HiddenDetails /> : row.tool}
+    </span> : null}
+    <ChevronRight ref={disclosure.chevronRef} aria-hidden className={cn("size-3 shrink-0 text-muted-foreground", open && "rotate-90")} />
+  </summary>;
   return <details className="min-w-0 text-caption" onToggle={onToggle}>
-    <TruncatedTooltip content={tooltip}>
-      <summary onClick={disclosure.onTrigger} className="flex cursor-pointer list-none items-center gap-2 rounded-xs py-1.5 hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
-        {pending ? <Spinner aria-hidden className="size-3.5 text-info motion-reduce:animate-none" />
-          : previewResolved ? <ToolCallIcon call={previewResolved} className="size-3.5 shrink-0 text-muted-foreground" />
-          : <Icon aria-hidden className={cn("size-3.5 shrink-0", error ? "text-destructive" : "text-muted-foreground")} />}
-        <span className={cn("min-w-0 flex-1 truncate", error && "text-destructive")}>{summary}</span>
-        {grouped ? <span className="max-w-[40%] shrink-0 truncate text-micro text-muted-foreground">
-          {t(($) => $.inline_run.steps, { count: row.steps.length })}
-        </span> : call && (detailsHidden || !previewResolved) ? <span className="max-w-[40%] shrink-0 truncate text-micro text-muted-foreground">
-          {detailsHidden ? <HiddenDetails /> : row.tool}
-        </span> : null}
-        <ChevronRight ref={disclosure.chevronRef} aria-hidden className={cn("size-3 shrink-0 text-muted-foreground", open && "rotate-90")} />
-      </summary>
-    </TruncatedTooltip>
+    {previewResolved ? <DeferredTooltip
+      trigger={summaryContent}
+      content={tooltip}
+      openOnFocus
+      contentClassName="[overflow-wrap:anywhere]"
+    /> : <TruncatedTooltip content={tooltip}>{summaryContent}</TruncatedTooltip>}
     {open && <div ref={disclosure.contentRef} className="min-w-0 space-y-2 overflow-hidden pl-5.5">
       {grouped ? <>
         {row.steps.length > limit && <button type="button" className="py-1 text-muted-foreground" onClick={() => setLimit((value) => value + 12)}>
@@ -635,6 +640,7 @@ function InlineStep({ row, live, formatText }: { row: TraceRow; live: boolean; f
         {row.steps.slice(-limit).map((step) => <InlineStep key={step.seq} row={step} live={live} formatText={formatText} />)}
       </> : call ? <>
         {detailsHidden ? <HiddenDetailsNotice className="space-y-0.5 py-1" /> : <>
+          {previewResolved && <div className="w-fit max-w-full break-all font-mono text-micro text-muted-foreground">{row.tool}</div>}
           {row.call && <StepBody item={row.call} />}
           {row.result && <StepBody item={row.result} />}
         </>}

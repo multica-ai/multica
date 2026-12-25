@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ReactNode } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import { api } from "@multica/core/api";
 import { chatKeys } from "@multica/core/chat/queries";
 import { TooltipProvider } from "@multica/ui/components/ui/tooltip";
@@ -11,6 +11,7 @@ import type { TaskMessagePayload } from "@multica/core/types/events";
 import { renderWithI18n } from "../../test/i18n";
 import { InlineCommentRun, PlacedInlineCommentRun, REPLY_PENDING_CALL_NOTICE_MS } from "./inline-comment-run";
 import type { CommentRun, DeliveredSteer } from "./comment-runs";
+import type * as AgentTranscriptDialogModule from "../../common/task-transcript/agent-transcript-dialog";
 
 const dispatchReasonCodeMock = vi.hoisted(() => vi.fn());
 
@@ -22,10 +23,14 @@ vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "workspace" }));
 vi.mock("@multica/core/workspace/hooks", () => ({ useActorName: () => ({ getActorName: () => "Reviewer" }) }));
 vi.mock("../../common/actor-avatar", () => ({ ActorAvatar: () => <span /> }));
 vi.mock("../../editor", () => ({ ReadonlyContent: ({ content }: { content: string }) => <div>{content}</div> }));
-vi.mock("../../common/task-transcript/agent-transcript-dialog", () => ({
-  AgentTranscriptDialog: ({ contentState, isLive, steers }: { contentState?: ReactNode; isLive?: boolean; steers?: readonly DeliveredSteer[] }) => <div role="dialog" data-live={isLive}>{contentState ?? "Full transcript"}{steers?.map((steer) => <div key={steer.id}>{steer.content}</div>)}</div>,
-  StepBody: ({ item }: { item: { content?: string; output?: string } }) => <div data-testid="step-body">{item.content ?? item.output}</div>,
-}));
+vi.mock("../../common/task-transcript/agent-transcript-dialog", async (importOriginal) => {
+  const actual = await importOriginal<typeof AgentTranscriptDialogModule>();
+  return {
+    ...actual,
+    AgentTranscriptDialog: ({ contentState, isLive, steers }: { contentState?: ReactNode; isLive?: boolean; steers?: readonly DeliveredSteer[] }) => <div role="dialog" data-live={isLive}>{contentState ?? "Full transcript"}{steers?.map((steer) => <div key={steer.id}>{steer.content}</div>)}</div>,
+    StepBody: (props: ComponentProps<typeof actual.StepBody>) => <div data-testid="step-body"><actual.StepBody {...props} /></div>,
+  };
+});
 
 const id = "4a2e8d1c-7f9b-4e2a-9c1d-123456789abc";
 function task(overrides: Partial<AgentTask> = {}): AgentTask {
@@ -76,6 +81,29 @@ describe("InlineCommentRun", () => {
     expect(step).toHaveFocus();
 
     expect(document.querySelector("[data-slot='tooltip-content']")).toHaveTextContent(`${tool} · MCP · company-knowledge-base / search_documents_with_filters · release checklist`);
+  });
+
+  it("reveals the raw MCP name without truncation and alongside the real expanded step body", async () => {
+    const tool = "mcp__company-knowledge-base__search_documents_with_filters";
+    vi.mocked(api.listTaskMessages).mockResolvedValue([
+      { task_id: id, issue_id: "issue", seq: 1, type: "tool_use", tool, input: { query: "release checklist" } },
+      { task_id: id, issue_id: "issue", seq: 2, type: "tool_result", tool, output: "done" },
+    ]);
+    setup(task());
+    fireEvent.click(screen.getByRole("button", { name: /View activity/ }));
+    const labels = await screen.findAllByText("MCP · company-knowledge-base / search_documents_with_filters · release checklist");
+    const summary = labels.find((element) => element.closest("summary"))!.closest("summary")!;
+
+    await act(async () => { summary.focus(); });
+    expect(document.querySelector("[data-slot='tooltip-content']")).toHaveTextContent(tool);
+
+    await act(async () => { summary.blur(); });
+    fireEvent.click(summary);
+    const details = summary.closest("details")!;
+    await waitFor(() => expect(details).toHaveAttribute("open", ""));
+    expect(details).toHaveTextContent(tool);
+    expect(details).toHaveTextContent("release checklist");
+    expect(details).toHaveTextContent("done");
   });
 
   it("places a delivered steer between the steps it arrived between", async () => {

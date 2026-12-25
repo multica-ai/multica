@@ -564,6 +564,7 @@ describe("AgentTranscriptDialog", () => {
     ]);
 
     const skillRow = screen.getByRole("button", { name: "Skill · Skill · ponytail" });
+    expect(skillRow.querySelector(".icon-book-open-text")).not.toBeNull();
     expect(within(skillRow).getByText("Skill").parentElement).toHaveClass("text-muted-foreground");
     expect(within(skillRow).getByText("ponytail")).toHaveClass("font-medium", "text-foreground");
     const searchRow = screen.getByRole("button", {
