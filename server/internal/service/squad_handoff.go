@@ -3,11 +3,16 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/attribution"
 	"github.com/multica-ai/multica/server/internal/events"
+	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/dbid"
@@ -40,6 +45,163 @@ const (
 // IsValidSquadHandoffMode reports whether mode is a handoff mode the API accepts.
 func IsValidSquadHandoffMode(mode string) bool {
 	return mode == SquadHandoffModeLeader || mode == SquadHandoffModeDirect
+}
+
+// ResolveSquadFirstExecutor validates an optional first-executor hint for a
+// squad-assigned issue. It returns the eligible member agent only when the
+// squad is active in direct handoff mode, the hinted agent is a non-leader
+// agent member of that squad in the same workspace, the caller is allowed to
+// invoke that agent, the agent owner can access the issue's project (when
+// private), and the agent's runtime is ready right now. Any failed check
+// degrades silently to (zero, false) so callers fall back to the squad leader
+// without disclosing private agent existence or dropping the issue.
+func ResolveSquadFirstExecutor(
+	ctx context.Context,
+	q *db.Queries,
+	lookup RuntimeLookup,
+	issue db.Issue,
+	squad db.Squad,
+	firstExecutorID pgtype.UUID,
+	canAccess func(db.Agent) bool,
+) (db.Agent, bool) {
+	if !firstExecutorID.Valid || squad.ArchivedAt.Valid ||
+		squad.HandoffMode != SquadHandoffModeDirect ||
+		firstExecutorID == squad.LeaderID {
+		return db.Agent{}, false
+	}
+	isMember, err := q.IsSquadMember(ctx, db.IsSquadMemberParams{
+		SquadID:    squad.ID,
+		MemberType: "agent",
+		MemberID:   firstExecutorID,
+	})
+	if err != nil || !isMember {
+		return db.Agent{}, false
+	}
+	agent, err := q.GetAgentInWorkspace(ctx, db.GetAgentInWorkspaceParams{
+		ID:          firstExecutorID,
+		WorkspaceID: issue.WorkspaceID,
+	})
+	if err != nil || agent.ArchivedAt.Valid {
+		return db.Agent{}, false
+	}
+	if canAccess != nil && !canAccess(agent) {
+		return db.Agent{}, false
+	}
+	if issue.ProjectID.Valid && agent.OwnerID.Valid {
+		project, projErr := q.GetProjectInWorkspace(ctx, db.GetProjectInWorkspaceParams{
+			ID:          issue.ProjectID,
+			WorkspaceID: issue.WorkspaceID,
+		})
+		if projErr == nil && project.Visibility == projectaccess.VisibilityPrivate {
+			hidden, accessErr := projectaccess.ForPrincipals(ctx, q, issue.WorkspaceID, agent.OwnerID)
+			if accessErr != nil || !hidden.CanSeeProject(issue.ProjectID) {
+				return db.Agent{}, false
+			}
+		}
+	}
+	verdict, err := AgentReadiness(ctx, lookup, agent)
+	if err != nil || !verdict.Ready() {
+		return db.Agent{}, false
+	}
+	return agent, true
+}
+
+// squadDirectFirstExecutorLeader resolves the direct-mode squad leader that
+// must recover a failed first-executor assignment run on the squad's own issue.
+// Unlike member-to-member comment handoffs, the originating run may be a
+// project chat session (no source issue), another issue, the same agent acting
+// as Project Lead, or a human action (no source task). Recovery still lands on
+// failed.IssueID under the squad's leader.
+func squadDirectFirstExecutorLeader(ctx context.Context, q *db.Queries, failed db.AgentTaskQueue) (*db.Issue, *db.Squad, error) {
+	if failed.IsLeaderTask || !failed.IssueID.Valid || failed.TriggerCommentID.Valid ||
+		!failed.UsageSquadID.Valid ||
+		!failed.TriggerEvidenceKind.Valid ||
+		failed.TriggerEvidenceKind.String != string(attribution.EvidenceIssueAssignment) {
+		return nil, nil, nil
+	}
+	issue, err := q.GetIssue(ctx, failed.IssueID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, nil, nil
+		}
+		return nil, nil, fmt.Errorf("load failed issue: %w", err)
+	}
+	if !issue.AssigneeType.Valid || issue.AssigneeType.String != "squad" ||
+		!issue.AssigneeID.Valid || issue.AssigneeID != failed.UsageSquadID {
+		return nil, nil, nil
+	}
+	squad, err := q.GetSquadInWorkspace(ctx, db.GetSquadInWorkspaceParams{
+		ID:          issue.AssigneeID,
+		WorkspaceID: issue.WorkspaceID,
+	})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, nil, nil
+		}
+		return nil, nil, fmt.Errorf("load direct first-executor squad: %w", err)
+	}
+	if squad.ArchivedAt.Valid || squad.HandoffMode != SquadHandoffModeDirect || squad.LeaderID == failed.AgentID {
+		return nil, nil, nil
+	}
+	return &issue, &squad, nil
+}
+
+// RecordSquadFirstExecutorDispatch writes a squad_handoff dispatch activity so
+// the timeline records the direct dispatch and resets any prior round streak.
+func RecordSquadFirstExecutorDispatch(ctx context.Context, q *db.Queries, bus *events.Bus, issue db.Issue, squadID, memberID pgtype.UUID, actorType string, actorID pgtype.UUID) {
+	if q == nil {
+		return
+	}
+	if actorType != "agent" && actorType != "member" {
+		actorType = "system"
+	}
+	details, _ := json.Marshal(map[string]string{
+		"squad_id": util.UUIDToString(squadID),
+		"kind":     "dispatch",
+		"to_type":  "agent",
+		"to_id":    util.UUIDToString(memberID),
+		"source":   "first_executor",
+	})
+	row, err := q.CreateActivity(ctx, db.CreateActivityParams{
+		ID:          dbid.NewV7(),
+		WorkspaceID: issue.WorkspaceID,
+		IssueID:     issue.ID,
+		ActorType:   pgtype.Text{String: actorType, Valid: true},
+		ActorID:     actorID,
+		Action:      SquadHandoffAction,
+		Details:     details,
+	})
+	if err != nil {
+		slog.Warn("record squad first-executor dispatch failed",
+			"issue_id", util.UUIDToString(issue.ID),
+			"squad_id", util.UUIDToString(squadID),
+			"member_id", util.UUIDToString(memberID),
+			"error", err,
+		)
+		return
+	}
+	if bus == nil {
+		return
+	}
+	actorIDStr := util.UUIDToString(row.ActorID)
+	bus.Publish(events.Event{
+		Type:        protocol.EventActivityCreated,
+		WorkspaceID: util.UUIDToString(row.WorkspaceID),
+		ActorType:   actorType,
+		ActorID:     actorIDStr,
+		Payload: map[string]any{
+			"issue_id": util.UUIDToString(row.IssueID),
+			"entry": map[string]any{
+				"type":       "activity",
+				"id":         util.UUIDToString(row.ID),
+				"actor_type": actorType,
+				"actor_id":   actorIDStr,
+				"action":     row.Action,
+				"details":    json.RawMessage(row.Details),
+				"created_at": row.CreatedAt.Time.UTC().Format(time.RFC3339Nano),
+			},
+		},
+	})
 }
 
 // squadDirectHandoffLeader returns the squad whose leader should recover a

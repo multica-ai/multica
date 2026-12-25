@@ -3508,6 +3508,11 @@ type CreateIssueRequest struct {
 	Priority      string   `json:"priority"`
 	AssigneeType  *string  `json:"assignee_type"`
 	AssigneeID    *string  `json:"assignee_id"`
+	// FirstExecutorID optionally names an eligible squad agent member to
+	// receive the initial run directly when assigning to a direct-handoff
+	// squad. Squad ownership, rules, handoff tracking, and leader fallback on
+	// failure or ineligibility stay intact.
+	FirstExecutorID *string `json:"first_executor_id,omitempty"`
 	ParentIssueID *string  `json:"parent_issue_id"`
 	ProjectID     *string  `json:"project_id"`
 	Stage         *int32   `json:"stage,omitempty"`
@@ -3740,6 +3745,7 @@ func (h *Handler) CreateIssue(w http.ResponseWriter, r *http.Request) {
 
 	var assigneeType pgtype.Text
 	var assigneeID pgtype.UUID
+	var firstExecutorID pgtype.UUID
 	if req.AssigneeType != nil {
 		assigneeType = pgtype.Text{String: *req.AssigneeType, Valid: true}
 	}
@@ -3749,6 +3755,13 @@ func (h *Handler) CreateIssue(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		assigneeID = id
+	}
+	if req.FirstExecutorID != nil && strings.TrimSpace(*req.FirstExecutorID) != "" {
+		id, ok := parseUUIDOrBadRequest(w, strings.TrimSpace(*req.FirstExecutorID), "first_executor_id")
+		if !ok {
+			return
+		}
+		firstExecutorID = id
 	}
 
 	var parentIssueID pgtype.UUID
@@ -3993,6 +4006,7 @@ func (h *Handler) CreateIssue(w http.ResponseWriter, r *http.Request) {
 	if req.Title == "" && req.AutoTitle {
 		req.Title, req.Description = h.resolveAutoIssueTitle(r.Context(), req.Description, nil, len(attachmentIDs) > 0)
 	}
+	originatorUserID := h.invokeOriginatorFromRequest(r, creatorType, actualCreatorID)
 	res, err := h.IssueService.Create(r.Context(), service.IssueCreateParams{
 		BlockedBy:              blockerIDs,
 		WorkspaceID:            wsUUID,
@@ -4021,6 +4035,10 @@ func (h *Handler) CreateIssue(w http.ResponseWriter, r *http.Request) {
 		AnalyticsAgentID: analyticsAgentID,
 		Platform:         func() string { p, _, _ := middleware.ClientMetadataFromContext(r.Context()); return p }(),
 		SuppressRun:      req.SuppressRun,
+		FirstExecutorID:  firstExecutorID,
+		CanAccessAgent: func(agent db.Agent) bool {
+			return h.canInvokeAgent(r.Context(), agent, creatorType, actualCreatorID, originatorUserID, workspaceID)
+		},
 		BroadcastPayload: func(issue db.Issue, atts []db.Attachment, labels []db.IssueLabel) map[string]any {
 			payload := issueToResponse(issue, prefix)
 			// The event other tabs receive must carry the category too — filling
@@ -4104,7 +4122,7 @@ func (h *Handler) CreateIssue(w http.ResponseWriter, r *http.Request) {
 	if req.PRAutoCompleteDisabled {
 		h.recordPRAutoCompleteActivity(r.Context(), issue, creatorType, actualCreatorID, true)
 	}
-	resp.RunOutcome = h.createIssueRunOutcome(r, issue, res.AssignedTaskID, req.SuppressRun, creatorType, actualCreatorID, workspaceID)
+	resp.RunOutcome = h.createIssueRunOutcome(r, issue, res.AssignedTaskID, req.SuppressRun, firstExecutorID, creatorType, actualCreatorID, workspaceID)
 	h.processChildEvents(r.Context(), issue.ParentIssueID)
 	writeJSON(w, http.StatusCreated, CreateIssueResponse{IssueResponse: resp, PRAutoCompleteDisabled: req.PRAutoCompleteDisabled})
 }
@@ -4114,6 +4132,7 @@ func (h *Handler) createIssueRunOutcome(
 	issue db.Issue,
 	assignedTaskID pgtype.UUID,
 	suppressRun bool,
+	firstExecutorID pgtype.UUID,
 	creatorType, creatorID, workspaceID string,
 ) *IssueRunOutcome {
 	if !issue.AssigneeType.Valid || (issue.AssigneeType.String != "agent" && issue.AssigneeType.String != "squad") || !issue.AssigneeID.Valid {
@@ -4128,7 +4147,7 @@ func (h *Handler) createIssueRunOutcome(
 		}
 	}
 	probe := h.issueTriggerPreviewProbe(r, creatorType, creatorID, workspaceID, issue)
-	trigger, wouldRun := h.IssueService.WillEnqueueRun(r.Context(), service.IssueTriggerInput{Issue: issue, IsCreate: true}, probe)
+	trigger, wouldRun := h.IssueService.WillEnqueueRun(r.Context(), service.IssueTriggerInput{Issue: issue, IsCreate: true, FirstExecutorID: firstExecutorID}, probe)
 	if suppressRun && wouldRun {
 		return &IssueRunOutcome{
 			TargetType: issue.AssigneeType.String,
@@ -4172,6 +4191,7 @@ type UpdateIssueRequest struct {
 	Priority                *string  `json:"priority"`
 	AssigneeType            *string  `json:"assignee_type"`
 	AssigneeID              *string  `json:"assignee_id"`
+	FirstExecutorID         *string  `json:"first_executor_id,omitempty"`
 	Position                *float64 `json:"position"`
 	StartDate               *string  `json:"start_date"`
 	DueDate                 *string  `json:"due_date"`
@@ -4610,6 +4630,14 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 			params.AssigneeID = pgtype.UUID{Valid: false} // explicit null = unassign
 		}
 	}
+	var firstExecutorID pgtype.UUID
+	if req.FirstExecutorID != nil && strings.TrimSpace(*req.FirstExecutorID) != "" {
+		id, ok := parseUUIDOrBadRequest(w, strings.TrimSpace(*req.FirstExecutorID), "first_executor_id")
+		if !ok {
+			return
+		}
+		firstExecutorID = id
+	}
 	if _, ok := rawFields["start_date"]; ok {
 		if req.StartDate != nil && *req.StartDate != "" {
 			d, err := util.ParseCalendarDate(*req.StartDate)
@@ -4922,6 +4950,7 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 			AssigneeChanged:    assigneeChanged || handoff != nil,
 			StatusChanged:      statusChanged,
 			EnteredHandoffStep: handoff != nil,
+			FirstExecutorID:    firstExecutorID,
 		},
 		h.issueTriggerWriteProbe(r, actorType, actorID, workspaceID, issue),
 	)
@@ -5553,6 +5582,14 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	var batchFirstExecutorID pgtype.UUID
+	if req.Updates.FirstExecutorID != nil && strings.TrimSpace(*req.Updates.FirstExecutorID) != "" {
+		id, ok := parseUUIDOrBadRequest(w, strings.TrimSpace(*req.Updates.FirstExecutorID), "first_executor_id")
+		if !ok {
+			return
+		}
+		batchFirstExecutorID = id
+	}
 
 	workspaceID := h.resolveWorkspaceID(r)
 	wsUUID, ok := parseUUIDOrBadRequest(w, workspaceID, "workspace_id")
@@ -5939,6 +5976,7 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 					AssigneeChanged:    assigneeChanged || handoff != nil,
 					StatusChanged:      statusChanged,
 					EnteredHandoffStep: handoff != nil,
+					FirstExecutorID:    batchFirstExecutorID,
 				},
 				h.issueTriggerWriteProbe(r, actorType, actorID, workspaceID, issue),
 			)

@@ -1467,6 +1467,78 @@ func (h *Handler) enqueueSquadLeaderTask(ctx context.Context, issue db.Issue, au
 	return DispatchQueued, ReasonQueued
 }
 
+// enqueueSquadFirstExecutorTask dispatches a direct-handoff squad issue's
+// first run straight to a validated non-leader member while keeping squad
+// ownership and leader fallback guarantees. If the member becomes ineligible
+// or unavailable between pre-check and enqueue, it falls back to
+// enqueueSquadLeaderTask so the issue is never dropped.
+func (h *Handler) enqueueSquadFirstExecutorTask(ctx context.Context, issue db.Issue, memberID, squadID pgtype.UUID, authorType, authorID, handoffNote string) (DispatchStatus, DispatchReasonCode) {
+	squad, err := h.Queries.GetSquadInWorkspace(ctx, db.GetSquadInWorkspaceParams{
+		ID:          issue.AssigneeID,
+		WorkspaceID: issue.WorkspaceID,
+	})
+	if err != nil || (squadID.Valid && squad.ID != squadID) {
+		return DispatchBlocked, ReasonTargetUnavailable
+	}
+	leaderOriginator := ""
+	if authorType == "member" {
+		leaderOriginator = authorID
+	} else {
+		leaderOriginator = uuidToString(h.TaskService.OriginatorForIssueTask(ctx, issue, pgtype.UUID{}))
+	}
+	if !h.canEnqueueSquadLeader(ctx, squad.LeaderID, authorType, authorID, leaderOriginator, uuidToString(issue.WorkspaceID)) {
+		return DispatchBlocked, ReasonInvocationNotAllowed
+	}
+	canAccessMember := func(agent db.Agent) bool {
+		return h.canInvokeAgent(ctx, agent, authorType, authorID, leaderOriginator, uuidToString(issue.WorkspaceID))
+	}
+	member, ok := service.ResolveSquadFirstExecutor(ctx, h.Queries, h.runtimeLookup(obsmetrics.RuntimeLookupSourceIssue), issue, squad, memberID, canAccessMember)
+	if !ok {
+		return h.enqueueSquadLeaderTask(ctx, issue, authorType, authorID, handoffNote, false)
+	}
+	headSha := h.TaskService.ResolveIssueReviewSHAParam(ctx, issue.ID)
+	for _, agentID := range []pgtype.UUID{member.ID, squad.LeaderID} {
+		hasPending, err := h.Queries.HasPendingTaskForIssueAndAgent(ctx, db.HasPendingTaskForIssueAndAgentParams{
+			IssueID: issue.ID,
+			AgentID: agentID,
+			HeadSha: headSha,
+		})
+		if err != nil {
+			slog.WarnContext(ctx, "issue write: squad first-executor pending lookup failed",
+				"issue_id", uuidToString(issue.ID),
+				"squad_id", uuidToString(squad.ID),
+				"member_id", uuidToString(member.ID),
+				"error", err,
+			)
+			return DispatchBlocked, ReasonInternalError
+		}
+		if hasPending {
+			return DispatchCoalesced, ReasonCoalesced
+		}
+	}
+	_, err = h.TaskService.EnqueueTaskForSquadFirstExecutor(ctx, issue, member.ID, squad.ID, handoffNote, memberActorUserID(authorType, authorID))
+	if err != nil {
+		if errors.Is(err, service.ErrDuplicatePendingTask) {
+			return DispatchCoalesced, ReasonCoalesced
+		}
+		if errors.Is(err, service.ErrIssueInTriage) {
+			return DispatchBlocked, ReasonIssueInTriage
+		}
+		if errors.Is(err, service.ErrAgentArchived) || errors.Is(err, service.ErrAgentNoRuntime) || errors.Is(err, service.ErrProjectAccessDenied) {
+			slog.WarnContext(ctx, "issue write: squad first-executor enqueue unavailable; falling back to leader",
+				"issue_id", uuidToString(issue.ID),
+				"squad_id", uuidToString(squad.ID),
+				"member_id", uuidToString(member.ID),
+				"error", err,
+			)
+			return h.enqueueSquadLeaderTask(ctx, issue, authorType, authorID, handoffNote, false)
+		}
+		return issueEnqueueFailure(issue, member.ID, err)
+	}
+	service.RecordSquadFirstExecutorDispatch(ctx, h.Queries, h.Bus, issue, squad.ID, member.ID, authorType, parseUUID(authorID))
+	return DispatchQueued, ReasonQueued
+}
+
 type SquadBriefResponse struct {
 	MemberType string `json:"member_type"`
 	MemberID   string `json:"member_id"`

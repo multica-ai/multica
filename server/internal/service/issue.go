@@ -142,6 +142,16 @@ type IssueCreateOpts struct {
 	// SuppressRun creates the issue and records its assignee without enqueuing
 	// an agent or squad run (MUL-11419).
 	SuppressRun bool
+
+	// FirstExecutorID is an optional squad-member hint for direct-handoff
+	// squads. Ignored when SuppressRun or AssignedAgentRunFireAt is set, or
+	// when the assignee is not an eligible direct-mode squad.
+	FirstExecutorID pgtype.UUID
+
+	// CanAccessAgent is the caller's invoke-permission predicate used when
+	// validating FirstExecutorID so a private member the caller may not invoke
+	// silently falls back to the squad leader.
+	CanAccessAgent func(db.Agent) bool
 }
 
 // ErrActiveDuplicate signals that the duplicate guard found an active
@@ -662,7 +672,7 @@ func (s *IssueService) createOnce(ctx context.Context, p IssueCreateParams, opts
 	s.publishIssueCreated(issue, attachments, labels, p.CreatorType, actorID, opts)
 	s.captureCreatedAnalytics(issue, p.CreatorType, actorID, opts)
 	if !opts.SuppressRun && opts.AssignedAgentRunFireAt.IsZero() {
-		assignedTaskID = s.maybeEnqueueOnAssign(ctx, issue, p.CreatorType, actorID, opts.AssignedAgentRunFireAt)
+		assignedTaskID = s.maybeEnqueueOnAssign(ctx, issue, p.CreatorType, actorID, opts.AssignedAgentRunFireAt, opts.FirstExecutorID, opts.CanAccessAgent)
 	}
 	// Creating an issue already assigned to an agent is the member delegating
 	// work. The run itself is attributed through the creator fallback, which
@@ -979,7 +989,7 @@ func (s *IssueService) createWorkflow(ctx context.Context, qtx *db.Queries, p Is
 	return def, err
 }
 
-func (s *IssueService) maybeEnqueueOnAssign(ctx context.Context, issue db.Issue, creatorType, actorID string, agentRunFireAt time.Time) pgtype.UUID {
+func (s *IssueService) maybeEnqueueOnAssign(ctx context.Context, issue db.Issue, creatorType, actorID string, agentRunFireAt time.Time, firstExecutorID pgtype.UUID, canAccessAgent func(db.Agent) bool) pgtype.UUID {
 	if !issue.AssigneeType.Valid || !issue.AssigneeID.Valid {
 		return pgtype.UUID{}
 	}
@@ -1017,10 +1027,78 @@ func (s *IssueService) maybeEnqueueOnAssign(ctx context.Context, issue db.Issue,
 			return task.ID
 		}
 	}
-	if s.shouldEnqueueSquadLeaderOnAssign(ctx, issue) {
-		return s.enqueueSquadLeaderTask(ctx, issue, pgtype.UUID{}, creatorType, actorID)
+	if issue.AssigneeType.String == "squad" {
+		if blocked, err := s.Queries.HasOpenIssueBlockers(ctx, db.HasOpenIssueBlockersParams{WorkspaceID: issue.WorkspaceID, IssueID: issue.ID}); err == nil && !blocked {
+			if firstExecutorID.Valid {
+				if taskID, handled := s.tryEnqueueSquadFirstExecutor(ctx, issue, firstExecutorID, canAccessAgent, creatorType, actorID); handled {
+					return taskID
+				}
+			}
+			if s.isSquadLeaderReady(ctx, issue) {
+				return s.enqueueSquadLeaderTask(ctx, issue, pgtype.UUID{}, creatorType, actorID)
+			}
+		}
 	}
 	return pgtype.UUID{}
+}
+
+func (s *IssueService) tryEnqueueSquadFirstExecutor(
+	ctx context.Context,
+	issue db.Issue,
+	firstExecutorID pgtype.UUID,
+	canAccessAgent func(db.Agent) bool,
+	creatorType, actorID string,
+) (pgtype.UUID, bool) {
+	squad, err := s.Queries.GetSquadInWorkspace(ctx, db.GetSquadInWorkspaceParams{
+		ID:          issue.AssigneeID,
+		WorkspaceID: issue.WorkspaceID,
+	})
+	if err != nil {
+		return pgtype.UUID{}, false
+	}
+	member, ok := ResolveSquadFirstExecutor(ctx, s.Queries, s.runtimeLookup(s.Queries), issue, squad, firstExecutorID, canAccessAgent)
+	if !ok {
+		return pgtype.UUID{}, false
+	}
+	headSha := headShaText(s.TaskService.ResolveIssueReviewSHA(ctx, issue.ID))
+	for _, agentID := range []pgtype.UUID{member.ID, squad.LeaderID} {
+		hasPending, err := s.Queries.HasPendingTaskForIssueAndAgent(ctx, db.HasPendingTaskForIssueAndAgentParams{
+			IssueID: issue.ID,
+			AgentID: agentID,
+			HeadSha: headSha,
+		})
+		if err != nil {
+			return pgtype.UUID{}, false
+		}
+		if hasPending {
+			return pgtype.UUID{}, true
+		}
+	}
+	var actorUserID pgtype.UUID
+	if creatorType == "member" {
+		actorUserID = issue.CreatorID
+	}
+	task, err := s.TaskService.EnqueueTaskForSquadFirstExecutor(ctx, issue, member.ID, squad.ID, "", actorUserID)
+	if err != nil {
+		if errors.Is(err, ErrDuplicatePendingTask) || errors.Is(err, ErrIssueInTriage) {
+			return pgtype.UUID{}, true
+		}
+		slog.Warn("enqueue squad first-executor task on create failed; falling back to leader",
+			"issue_id", util.UUIDToString(issue.ID),
+			"squad_id", util.UUIDToString(squad.ID),
+			"member_id", util.UUIDToString(member.ID),
+			"error", err)
+		return pgtype.UUID{}, false
+	}
+	if creatorType == "member" {
+		s.TaskService.RecordHumanDelegation(ctx, attribution.DirectHumanRun(issue.CreatorID, attribution.EvidenceIssueAssignment, issue.ID))
+	}
+	actorUUID, _ := util.ParseUUID(actorID)
+	if !actorUUID.Valid {
+		actorUUID = issue.CreatorID
+	}
+	RecordSquadFirstExecutorDispatch(ctx, s.Queries, s.Bus, issue, squad.ID, member.ID, creatorType, actorUUID)
+	return task.ID, true
 }
 
 // shouldEnqueueAgentTaskWithQueries returns true when an issue create should

@@ -771,6 +771,8 @@ func init() {
 	issueCreateCmd.Flags().String("assignee", "", "Assignee name (member, agent, or squad; fuzzy match)")
 	issueCreateCmd.Flags().String("assignee-id", "", "Assignee UUID — member, agent, or squad (mutually exclusive with --assignee)")
 	issueCreateCmd.Flags().Bool("assignee-picker", false, "Assign to the agent or squad selected in Quick Create (requires quick-create task context; mutually exclusive with --assignee and --assignee-id)")
+	issueCreateCmd.Flags().String("first-executor", "", "Optional first executor agent name (or UUID) when assigning to a direct-handoff squad; falls back to the squad leader if ineligible or unavailable")
+	issueCreateCmd.Flags().String("first-executor-id", "", "Optional first executor agent UUID when assigning to a direct-handoff squad (mutually exclusive with --first-executor)")
 	issueCreateCmd.Flags().String("parent", "", "Parent issue ID")
 	issueCreateCmd.Flags().StringArray("blocked-by", nil, "Issue to wait for before starting (repeatable; UUID or identifier)")
 	issueCreateCmd.Flags().Int("stage", 0, "Stage ordinal (>=1) grouping this sub-issue into an ordered barrier group under its parent; omit for unstaged. Later stages wait for all earlier stages. Use todo for automatic start; for a parent checkpoint, use a parked status or leave the child unassigned in a status with no workflow handoff.")
@@ -797,6 +799,8 @@ func init() {
 	issueUpdateCmd.Flags().String("pr-auto-complete", "", "Change status when linked PRs merge: on or off (on takes effect at the next PR event)")
 	issueUpdateCmd.Flags().String("assignee", "", "New assignee name (member, agent, or squad; fuzzy match)")
 	issueUpdateCmd.Flags().String("assignee-id", "", "New assignee UUID — member, agent, or squad (mutually exclusive with --assignee)")
+	issueUpdateCmd.Flags().String("first-executor", "", "Optional first executor agent name (or UUID) when assigning or promoting a direct-handoff squad issue; falls back to the squad leader if ineligible or unavailable")
+	issueUpdateCmd.Flags().String("first-executor-id", "", "Optional first executor agent UUID when assigning or promoting a direct-handoff squad issue (mutually exclusive with --first-executor)")
 	issueUpdateCmd.Flags().String("project", "", "Project ID")
 	issueUpdateCmd.Flags().String("start-date", "", "New start date (calendar day, YYYY-MM-DD; pass empty string to clear)")
 	issueUpdateCmd.Flags().String("due-date", "", "New due date (calendar day, YYYY-MM-DD)")
@@ -833,6 +837,8 @@ func init() {
 	// issue assign
 	issueAssignCmd.Flags().String("to", "", "Assignee name (member, agent, or squad; fuzzy match)")
 	issueAssignCmd.Flags().String("to-id", "", "Assignee UUID — member, agent, or squad (mutually exclusive with --to)")
+	issueAssignCmd.Flags().String("first-executor", "", "Optional first executor agent name (or UUID) when assigning to a direct-handoff squad; falls back to the squad leader if ineligible or unavailable")
+	issueAssignCmd.Flags().String("first-executor-id", "", "Optional first executor agent UUID when assigning to a direct-handoff squad (mutually exclusive with --first-executor)")
 	issueAssignCmd.Flags().Bool("unassign", false, "Remove current assignee")
 	issueAssignCmd.Flags().Bool("no-start", false, "Assign ownership without starting an agent run")
 	issueAssignCmd.Flags().String("output", "json", "Output format: table or json")
@@ -2039,6 +2045,11 @@ func runIssueCreate(cmd *cobra.Command, _ []string) error {
 		body["assignee_type"] = aType
 		body["assignee_id"] = aID
 	}
+	if feID, hasFE, feErr := pickFirstExecutorFromFlags(ctx, client, cmd); feErr != nil {
+		return fmt.Errorf("resolve first executor: %w", feErr)
+	} else if hasFE {
+		body["first_executor_id"] = feID
+	}
 
 	// Quick-create stamp: when the daemon sets MULTICA_QUICK_CREATE_TASK_ID
 	// before invoking the agent, the agent's `multica issue create` call
@@ -2296,6 +2307,11 @@ func runIssueUpdate(cmd *cobra.Command, args []string) error {
 			body["assignee_id"] = aID
 		}
 	}
+	if feID, hasFE, feErr := pickFirstExecutorFromFlags(ctx, client, cmd); feErr != nil {
+		return fmt.Errorf("resolve first executor: %w", feErr)
+	} else if hasFE {
+		body["first_executor_id"] = feID
+	}
 	if cmd.Flags().Changed("parent") {
 		v, _ := cmd.Flags().GetString("parent")
 		if v == "" {
@@ -2545,6 +2561,9 @@ func runIssueAssign(cmd *cobra.Command, args []string) error {
 	if noStart && unassign {
 		return fmt.Errorf("--no-start cannot be used with --unassign")
 	}
+	if unassign && (cmd.Flags().Changed("first-executor") || cmd.Flags().Changed("first-executor-id")) {
+		return fmt.Errorf("--first-executor/--first-executor-id cannot be used with --unassign")
+	}
 
 	client, err := newAPIClient(cmd)
 	if err != nil {
@@ -2576,6 +2595,11 @@ func runIssueAssign(cmd *cobra.Command, args []string) error {
 		}
 		if noStart {
 			body["suppress_run"] = true
+		}
+		if feID, hasFE, feErr := pickFirstExecutorFromFlags(ctx, client, cmd); feErr != nil {
+			return fmt.Errorf("resolve first executor: %w", feErr)
+		} else if hasFE {
+			body["first_executor_id"] = feID
 		}
 	}
 
@@ -4465,6 +4489,46 @@ func pickAssigneeFromFlags(ctx context.Context, client *cli.APIClient, cmd *cobr
 		return t, i, true, nil
 	}
 	return "", "", false, nil
+}
+
+// pickFirstExecutorFromFlags resolves optional --first-executor / --first-executor-id
+// flags. A UUID passed to --first-executor-id (or directly to --first-executor)
+// is forwarded verbatim to the server after syntax validation so the server owns
+// squad membership, invocation permissions, and silent leader fallback without
+// disclosing private agents at the CLI lookup step.
+func pickFirstExecutorFromFlags(ctx context.Context, client *cli.APIClient, cmd *cobra.Command) (string, bool, error) {
+	nameSet := cmd.Flags().Changed("first-executor")
+	idSet := cmd.Flags().Changed("first-executor-id")
+	if nameSet && idSet {
+		return "", false, errors.New("--first-executor and --first-executor-id are mutually exclusive")
+	}
+	if idSet {
+		raw, _ := cmd.Flags().GetString("first-executor-id")
+		raw = strings.TrimSpace(raw)
+		if raw == "" {
+			return "", false, errors.New("--first-executor-id cannot be empty")
+		}
+		if !uuidRegexp.MatchString(raw) {
+			return "", false, fmt.Errorf("invalid --first-executor-id %q: expected a UUID", raw)
+		}
+		return raw, true, nil
+	}
+	if nameSet {
+		raw, _ := cmd.Flags().GetString("first-executor")
+		raw = strings.TrimSpace(raw)
+		if raw == "" {
+			return "", false, errors.New("--first-executor cannot be empty")
+		}
+		if uuidRegexp.MatchString(raw) {
+			return raw, true, nil
+		}
+		_, id, err := resolveAssignee(ctx, client, raw, agentOnlyKinds)
+		if err != nil {
+			return "", true, err
+		}
+		return id, true, nil
+	}
+	return "", false, nil
 }
 
 func formatAssignee(issue map[string]any, actors actorDisplayLookup) string {

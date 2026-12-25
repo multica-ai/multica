@@ -2880,13 +2880,39 @@ WHERE id = @comment_id
 SELECT recovery.*
 FROM comment recovery
 JOIN agent_task_queue failed ON failed.id = recovery.source_task_id
-JOIN agent_task_queue source ON source.id = failed.delegated_from_task_id
-JOIN issue source_issue ON source_issue.id = source.issue_id
+LEFT JOIN agent_task_queue source ON source.id = failed.delegated_from_task_id
+-- A direct first-executor task on a direct-handoff squad's own issue recovers
+-- to the squad leader on failed.issue_id even when created from a chat run,
+-- another issue, a human, or the same agent acting as Project Lead. Must match
+-- squadDirectFirstExecutorLeader.
+LEFT JOIN issue failed_issue
+  ON NOT failed.is_leader_task
+ AND failed.issue_id IS NOT NULL
+ AND failed.trigger_comment_id IS NULL
+ AND failed.trigger_evidence_kind = 'issue_assignment'
+ AND failed.usage_squad_id IS NOT NULL
+ AND failed_issue.id = failed.issue_id
+ AND failed_issue.assignee_type = 'squad'
+ AND failed_issue.assignee_id = failed.usage_squad_id
+LEFT JOIN squad direct_first_exec_squad
+  ON failed_issue.id IS NOT NULL
+ AND direct_first_exec_squad.id = failed_issue.assignee_id
+ AND direct_first_exec_squad.workspace_id = failed_issue.workspace_id
+ AND direct_first_exec_squad.archived_at IS NULL
+ AND direct_first_exec_squad.handoff_mode = 'direct'
+ AND direct_first_exec_squad.leader_id <> failed.agent_id
+JOIN issue source_issue
+  ON source_issue.id = CASE
+      WHEN direct_first_exec_squad.id IS NOT NULL THEN failed_issue.id
+      ELSE source.issue_id
+  END
 -- A member turn on a direct-handoff squad's own issue recovers to the squad
 -- leader, not to the member that handed the work over. Must match
 -- squadDirectHandoffLeader, which picks the same target at dispatch.
 LEFT JOIN squad direct_squad
-  ON NOT source.is_leader_task
+  ON direct_first_exec_squad.id IS NULL
+ AND source.id IS NOT NULL
+ AND NOT source.is_leader_task
  AND failed.issue_id = source_issue.id
  AND source_issue.assignee_type = 'squad'
  AND direct_squad.id = source_issue.assignee_id
@@ -2902,7 +2928,7 @@ LEFT JOIN squad direct_squad
        AND direct_member.member_type = 'agent'
        AND direct_member.member_id = source.agent_id
  )
-JOIN agent source_agent ON source_agent.id = COALESCE(direct_squad.leader_id, source.agent_id)
+JOIN agent source_agent ON source_agent.id = COALESCE(direct_first_exec_squad.leader_id, direct_squad.leader_id, source.agent_id)
 LEFT JOIN issue_status source_status
   ON source_status.workspace_id = source_issue.workspace_id
  AND source_status.key = source_issue.status
@@ -2915,13 +2941,20 @@ WHERE recovery.author_type = 'system'
   AND recovery.issue_id = source_issue.id
   AND recovery.workspace_id = source_issue.workspace_id
   AND failed.status = 'failed'
-  AND failed.delegated_from_task_id IS NOT NULL
   AND failed.autopilot_run_id IS NULL
   AND failed.trigger_evidence_kind IS DISTINCT FROM 'delegated_failure'
-  AND source.autopilot_run_id IS NULL
-  AND source.issue_id IS NOT NULL
-  AND source.agent_id <> failed.agent_id
+  AND (
+      direct_first_exec_squad.id IS NOT NULL
+      OR (
+          failed.delegated_from_task_id IS NOT NULL
+          AND source.id IS NOT NULL
+          AND source.autopilot_run_id IS NULL
+          AND source.issue_id IS NOT NULL
+          AND source.agent_id <> failed.agent_id
+      )
+  )
   AND source_agent.id <> failed.agent_id
+  AND source_agent.workspace_id = source_issue.workspace_id
   -- Match canDispatchDelegatedFailureRecovery: lifecycle permits recovery only
   -- for open, non-parked work, and toggling parks_agent off must never
   -- retroactively sweep pre-existing signals that were created while parked.

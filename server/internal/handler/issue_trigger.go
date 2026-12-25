@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"strings"
 
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/issueworkflow"
@@ -226,6 +227,9 @@ func (h *Handler) dispatchIssueRun(ctx context.Context, issue db.Issue, trigger 
 		}
 		return issueEnqueueFailure(issue, issue.AssigneeID, err)
 	case "squad":
+		if trigger.FirstExecutor && !trigger.WorkflowHandoff {
+			return h.enqueueSquadFirstExecutorTask(ctx, issue, trigger.AgentID, trigger.SquadID, actorType, actorID, handoffNote)
+		}
 		return h.enqueueSquadLeaderTask(ctx, issue, actorType, actorID, handoffNote, trigger.WorkflowHandoff)
 	}
 	return DispatchBlocked, ReasonTargetUnavailable
@@ -277,9 +281,10 @@ type IssueTriggerPreviewRequest struct {
 	IssueIDs []string `json:"issue_ids"`
 	// IsCreate previews a not-yet-persisted issue from AssigneeType/ID/Status.
 	IsCreate     bool    `json:"is_create"`
-	AssigneeType *string `json:"assignee_type"`
-	AssigneeID   *string `json:"assignee_id"`
-	Status       *string `json:"status"`
+	AssigneeType    *string `json:"assignee_type"`
+	AssigneeID      *string `json:"assignee_id"`
+	FirstExecutorID *string `json:"first_executor_id,omitempty"`
+	Status          *string `json:"status"`
 	// ProjectID places a create preview in a project, so its workflow's
 	// starting status and starting-step handoff apply. (MUL-7420)
 	ProjectID *string `json:"project_id,omitempty"`
@@ -350,6 +355,15 @@ func (h *Handler) PreviewIssueTrigger(w http.ResponseWriter, r *http.Request) {
 		hasNewAssignee = true
 	}
 
+	var firstExecutorID pgtype.UUID
+	if req.FirstExecutorID != nil && strings.TrimSpace(*req.FirstExecutorID) != "" {
+		id, parseOK := parseUUIDOrBadRequest(w, strings.TrimSpace(*req.FirstExecutorID), "first_executor_id")
+		if !parseOK {
+			return
+		}
+		firstExecutorID = id
+	}
+
 	actorType, actorID := h.resolveActor(r, userID, workspaceID)
 	resp := IssueTriggerPreviewResponse{Triggers: make([]IssueTriggerPreviewItem, 0)}
 
@@ -394,7 +408,7 @@ func (h *Handler) PreviewIssueTrigger(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
-		appendTrigger(candidate, service.IssueTriggerInput{Issue: candidate, IsCreate: true})
+		appendTrigger(candidate, service.IssueTriggerInput{Issue: candidate, IsCreate: true, FirstExecutorID: firstExecutorID})
 		resp.TotalCount = len(resp.Triggers)
 		writeJSON(w, http.StatusOK, resp)
 		return
@@ -442,6 +456,7 @@ func (h *Handler) PreviewIssueTrigger(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		in.Issue = post
+		in.FirstExecutorID = firstExecutorID
 		appendTrigger(post, in)
 	}
 

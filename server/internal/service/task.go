@@ -1743,6 +1743,14 @@ func (s *TaskService) EnqueueTaskForSquadLeaderWithHandoff(ctx context.Context, 
 	return s.enqueueMentionTask(ctx, issue, leaderID, pgtype.UUID{}, true, squadID, false, handoffNote, actorUserID, pgtype.UUID{}, OriginDerived)
 }
 
+// EnqueueTaskForSquadFirstExecutor dispatches a direct-mode squad issue's
+// first run straight to a validated non-leader squad member while preserving
+// squad ownership, usage attribution (usage_squad_id = squadID), and the
+// non-leader role invariant (is_leader_task = false, squad_id = NULL).
+func (s *TaskService) EnqueueTaskForSquadFirstExecutor(ctx context.Context, issue db.Issue, memberID pgtype.UUID, squadID pgtype.UUID, handoffNote string, actorUserID pgtype.UUID) (db.AgentTaskQueue, error) {
+	return s.enqueueMentionTask(ctx, issue, memberID, pgtype.UUID{}, false, squadID, false, handoffNote, actorUserID, pgtype.UUID{}, OriginDerived)
+}
+
 func (s *TaskService) enqueueMentionTask(ctx context.Context, issue db.Issue, agentID pgtype.UUID, triggerCommentID pgtype.UUID, isLeader bool, squadID pgtype.UUID, forceFreshSession bool, handoffNote string, actorUserID pgtype.UUID, rerunOfTaskID pgtype.UUID, origin RunOrigin) (db.AgentTaskQueue, error) {
 	return s.enqueueMentionTaskWithCommentPlan(ctx, issue, agentID, triggerCommentID, nil, isLeader, squadID, forceFreshSession, handoffNote, actorUserID, rerunOfTaskID, origin, false, false, nil)
 }
@@ -1804,6 +1812,10 @@ func (s *TaskService) enqueueMentionTaskWithCommentPlan(ctx context.Context, iss
 	}
 	attrSource, attrDelegatedFrom, attrEvidenceKind, attrEvidenceRef := attributionCreateParams(attr)
 	resolvedSquadID := s.resolveInheritedSquadID(ctx, issue, agentID, squadID, attrDelegatedFrom)
+	roleSquadID := squadID
+	if !isLeader {
+		roleSquadID = pgtype.UUID{}
+	}
 	params := db.CreateAgentTaskParams{
 		ID:                   dbid.NewV7(),
 		AgentID:              agentID,
@@ -1816,7 +1828,7 @@ func (s *TaskService) enqueueMentionTaskWithCommentPlan(ctx context.Context, iss
 		IsLeaderTask:         pgtype.Bool{Bool: isLeader, Valid: isLeader},
 		ForceFreshSession:    pgtype.Bool{Bool: forceFreshSession, Valid: forceFreshSession},
 		HandoffNote:          pgtype.Text{String: handoffNote, Valid: handoffNote != ""},
-		SquadID:              squadID,
+		SquadID:              roleSquadID,
 		UsageSquadID:         resolvedSquadID,
 		OriginatorUserID:     originatorUserID,
 		AccountableUserID:    attr.AccountableUserID,
@@ -7814,7 +7826,7 @@ func IsDelegatedFailureRecoveryComment(comment db.Comment) bool {
 // Lifecycle is checked only at dispatch: even an unresolved or paused status
 // must leave a durable signal that can be replayed when it becomes executable.
 func loadDelegatedFailureRecoveryTarget(ctx context.Context, q *db.Queries, failed db.AgentTaskQueue) (*delegatedFailureRecoveryTarget, error) {
-	if failed.Status != "failed" || !failed.DelegatedFromTaskID.Valid || failed.AutopilotRunID.Valid ||
+	if failed.Status != "failed" || failed.AutopilotRunID.Valid ||
 		(failed.TriggerEvidenceKind.Valid && failed.TriggerEvidenceKind.String == string(attribution.EvidenceDelegatedFailure)) {
 		return nil, nil
 	}
@@ -7823,6 +7835,40 @@ func loadDelegatedFailureRecoveryTarget(ctx context.Context, q *db.Queries, fail
 		return nil, fmt.Errorf("check retry child: %w", err)
 	}
 	if hasRetry {
+		return nil, nil
+	}
+	if directIssue, directSquad, err := squadDirectFirstExecutorLeader(ctx, q, failed); err != nil {
+		return nil, err
+	} else if directIssue != nil && directSquad != nil {
+		var source db.AgentTaskQueue
+		if failed.DelegatedFromTaskID.Valid {
+			loaded, sourceErr := q.GetAgentTask(ctx, failed.DelegatedFromTaskID)
+			if sourceErr != nil && !errors.Is(sourceErr, pgx.ErrNoRows) {
+				return nil, fmt.Errorf("load source task: %w", sourceErr)
+			}
+			if sourceErr == nil {
+				source = loaded
+			}
+		}
+		agent, err := q.GetAgent(ctx, directSquad.LeaderID)
+		if err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return nil, nil
+			}
+			return nil, fmt.Errorf("load squad leader agent: %w", err)
+		}
+		if agent.ArchivedAt.Valid || !agent.RuntimeID.Valid || agent.WorkspaceID != directIssue.WorkspaceID || agent.ID == failed.AgentID {
+			return nil, nil
+		}
+		return &delegatedFailureRecoveryTarget{
+			failed:      failed,
+			source:      source,
+			issue:       *directIssue,
+			agent:       agent,
+			leaderSquad: directSquad,
+		}, nil
+	}
+	if !failed.DelegatedFromTaskID.Valid {
 		return nil, nil
 	}
 	source, err := q.GetAgentTask(ctx, failed.DelegatedFromTaskID)
