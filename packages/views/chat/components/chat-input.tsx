@@ -1012,6 +1012,7 @@ export function ChatInput({
           queue: !!queue,
           preserveOrder: !forcedMode && defaultRunReply === "steer" && !skill,
           quotedMessage: quoteAtSend,
+          keepReadingPosition: Boolean(quoteAtSend) || sentAnnotationIds.length > 0 || undefined,
         }),
       );
 

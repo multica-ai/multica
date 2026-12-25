@@ -405,6 +405,8 @@ export interface StickToBottom {
   canJump(): boolean;
   /** Follow latch state independent of `active` (for persisting scroll memory on unmount/close). */
   isLatched(): boolean;
+  /** Whether the reader is following and no output has grown out of view. */
+  isReaderAtLiveEnd(): boolean;
   /** Release the list for reading history as soon as the reader disengages. */
   following: boolean;
   /** Report changes to the measured list height. */
@@ -520,20 +522,33 @@ export function useStickToBottom(
   // during chat quotation), disengage follow before releasing suppression so
   // finishing or closing the quotation leaves the viewport calmly parked
   // instead of snapping down to the bottom.
-  const prevSuppressedRef = useRef(suppressed);
+  //
+  // Only the content counts: saving an annotation also grows the composer,
+  // which moves the bottom away without anything new to read. So growth is
+  // measured from the lowest content visible when suppression began.
+  const suppressedFromRef = useRef<number | null>(null);
+  const hasOutputBelow = useCallback(() => {
+    if (!scrollEl || distanceFromBottom(scrollEl) <= DISENGAGE_SCROLL_UP_PX) return false;
+    const from = suppressedFromRef.current;
+    return from === null || scrollEl.scrollHeight - from > DISENGAGE_SCROLL_UP_PX;
+  }, [scrollEl]);
   useEffect(() => {
-    const wasSuppressed = prevSuppressedRef.current;
-    prevSuppressedRef.current = suppressed;
-    if (
-      wasSuppressed &&
-      !suppressed &&
-      scrollEl &&
-      follow.isFollowing() &&
-      distanceFromBottom(scrollEl) > DISENGAGE_SCROLL_UP_PX
-    ) {
-      follow.disengage();
+    if (!scrollEl) return;
+    if (suppressed) {
+      suppressedFromRef.current ??= scrollEl.scrollTop + scrollEl.clientHeight;
+      return;
     }
-  }, [follow, scrollEl, suppressed]);
+    if (suppressedFromRef.current === null) return;
+    if (follow.isFollowing()) {
+      if (hasOutputBelow()) follow.disengage();
+      else pin();
+    }
+    suppressedFromRef.current = null;
+  }, [follow, hasOutputBelow, pin, scrollEl, suppressed]);
+  const isReaderAtLiveEnd = useCallback(
+    () => follow.isLatched() && !hasOutputBelow(),
+    [follow, hasOutputBelow],
+  );
 
   // Polled rather than driven off the virtual list's callbacks: `atBottomStateChange`
   // still reads true from before the rows existed, `itemsRendered` reports
@@ -583,13 +598,13 @@ export function useStickToBottom(
   const onResize = useCallback(() => {
     if (!activeRef.current || !scrollEl) return;
     if (suppressedRef.current || hasSelectionIn(scrollEl)) {
-      if (follow.isFollowing() && distanceFromBottom(scrollEl) > DISENGAGE_SCROLL_UP_PX) {
+      if (follow.isFollowing() && hasOutputBelow()) {
         follow.disengage();
       }
       return;
     }
     if (follow.onResize(scrollEl)) pin();
-  }, [scrollEl, follow, pin]);
+  }, [scrollEl, follow, hasOutputBelow, pin]);
 
   // Called in the layout effect of the committed list size.
   const onContentHeightChanged = onResize;
@@ -763,6 +778,7 @@ export function useStickToBottom(
     () => ({
       canJump,
       isLatched,
+      isReaderAtLiveEnd,
       following: active && !suppressed && followingState,
       onContentHeightChanged,
       disengage,
@@ -778,6 +794,7 @@ export function useStickToBottom(
       hasReachedLiveEnd,
       canJump,
       isLatched,
+      isReaderAtLiveEnd,
       onContentHeightChanged,
       runExplicitScroll,
       suppressed,
