@@ -3308,9 +3308,12 @@ func (d *Daemon) registerRuntimesForWorkspaceBatchLocked(ctx context.Context, wo
 		// disabled-everywhere state" so duplicate change notifications are a
 		// no-op instead of a re-empty-register loop. Initial-registration
 		// callers that don't care about the sig discard it via _.
+		// Only a server old enough to need the legacy workspace endpoint can
+		// lack custom runtimes. From any other, a 404 is a failure to answer.
 		var response *requestError
-		if profileErr != nil && !(errors.As(profileErr, &response) && response.StatusCode == http.StatusNotFound) {
-			// A 404 is an older server without custom runtimes.
+		unsupported := errors.As(profileErr, &response) && response.StatusCode == http.StatusNotFound &&
+			d.client.usesLegacyWorkspaceEndpoint()
+		if profileErr != nil && !unsupported {
 			return nil, profileSig, fmt.Errorf("%w: %w: %w", ErrNoRuntimesToRegister, errCustomRuntimesUnknown, profileErr)
 		}
 		return nil, profileSig, ErrNoRuntimesToRegister

@@ -159,6 +159,7 @@ func TestHandoffStartupStopsOnShutdown(t *testing.T) {
 func TestHandoffStartupRegistration(t *testing.T) {
 	builtin := map[string]AgentEntry{"claude": {Path: "/fake/claude"}}
 	const refused, page = `{"error":"refused"}`, "<html>maintenance</html>"
+	const legacyServer = "no tools and a server older than custom runtimes"
 	for _, tc := range []struct {
 		name          string
 		agents        map[string]AgentEntry
@@ -180,7 +181,9 @@ func TestHandoffStartupRegistration(t *testing.T) {
 		{"token rejected while fetching custom runtimes", nil, http.StatusUnauthorized, http.StatusOK, 0, refused, true, 1, 0},
 		{"rejected token", builtin, http.StatusOK, http.StatusUnauthorized, 100, refused, true, 1, 1},
 		{"runtime owned by another user", builtin, http.StatusOK, http.StatusForbidden, 100, refused, true, 1, 1},
-		{"no tools on this machine", nil, http.StatusNotFound, http.StatusOK, 0, refused, true, 1, 0},
+		{"custom runtimes unknown behind a proxy without a backend", nil, http.StatusNotFound, http.StatusOK, 0, refused, false, 3, 1},
+		{"no tools on this machine", nil, http.StatusOK, http.StatusOK, 0, `{"runtime_profiles":[]}`, true, 1, 0},
+		{legacyServer, nil, http.StatusNotFound, http.StatusOK, 0, refused, true, 1, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			defer noSleepRetry(t)()
@@ -195,6 +198,12 @@ func TestHandoffStartupRegistration(t *testing.T) {
 				case "/api/tokens/current/renew":
 					_, _ = w.Write([]byte(`{"renewed":false}`))
 				case "/api/daemon/workspaces":
+					if tc.name == legacyServer {
+						http.NotFound(w, r)
+						return
+					}
+					_, _ = w.Write([]byte(`[{"id":"ws-1","name":"one"}]`))
+				case "/api/workspaces":
 					_, _ = w.Write([]byte(`[{"id":"ws-1","name":"one"}]`))
 				case "/api/daemon/workspaces/ws-1/runtime-profiles":
 					call := profiles.Add(1)
