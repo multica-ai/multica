@@ -6607,6 +6607,85 @@ func (q *Queries) ListActiveTasksByIssueFamily(ctx context.Context, arg ListActi
 	return items, nil
 }
 
+const listAgentAccessRows = `-- name: ListAgentAccessRows :many
+SELECT id, owner_id, permission_mode, kind FROM agent
+WHERE workspace_id = $1 AND kind = 'user'
+ORDER BY created_at ASC
+`
+
+type ListAgentAccessRowsRow struct {
+	ID             pgtype.UUID `json:"id"`
+	OwnerID        pgtype.UUID `json:"owner_id"`
+	PermissionMode string      `json:"permission_mode"`
+	Kind           string      `json:"kind"`
+}
+
+// Visibility checks need no instructions, runtime config, or credentials.
+// Include archived user agents for historical aggregation and inventory.
+func (q *Queries) ListAgentAccessRows(ctx context.Context, workspaceID pgtype.UUID) ([]ListAgentAccessRowsRow, error) {
+	rows, err := q.db.Query(ctx, listAgentAccessRows, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListAgentAccessRowsRow{}
+	for rows.Next() {
+		var i ListAgentAccessRowsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.OwnerID,
+			&i.PermissionMode,
+			&i.Kind,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listAgentAccessRowsAnyKind = `-- name: ListAgentAccessRowsAnyKind :many
+SELECT id, owner_id, permission_mode, kind FROM agent
+WHERE workspace_id = $1
+ORDER BY created_at ASC
+`
+
+type ListAgentAccessRowsAnyKindRow struct {
+	ID             pgtype.UUID `json:"id"`
+	OwnerID        pgtype.UUID `json:"owner_id"`
+	PermissionMode string      `json:"permission_mode"`
+	Kind           string      `json:"kind"`
+}
+
+// Include hidden execution carriers so rollups can fold them for every actor.
+func (q *Queries) ListAgentAccessRowsAnyKind(ctx context.Context, workspaceID pgtype.UUID) ([]ListAgentAccessRowsAnyKindRow, error) {
+	rows, err := q.db.Query(ctx, listAgentAccessRowsAnyKind, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListAgentAccessRowsAnyKindRow{}
+	for rows.Next() {
+		var i ListAgentAccessRowsAnyKindRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.OwnerID,
+			&i.PermissionMode,
+			&i.Kind,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listAgentTasks = `-- name: ListAgentTasks :many
 SELECT id, agent_id, issue_id, status, priority, dispatched_at, started_at,
        completed_at, NULL::jsonb AS result, error, created_at, context,
