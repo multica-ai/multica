@@ -3673,10 +3673,11 @@ export class ApiClient {
 
   // Starts the Business trial of a workspace that predates automatic trials.
   // Cloud answers with the summary, trial included; a workspace that cannot
-  // start one (already had one, has paid) throws ApiError 409
-  // `trial_unavailable`. `triggerSource` names the surface the trial was
-  // started from, for the server's trial_started event. It travels as a query
-  // parameter: a custom header would need a CORS preflight allowance.
+  // start one (already had one, has paid), or a caller who has used their own
+  // trial, throws ApiError 409 `trial_unavailable`. `triggerSource` names the
+  // surface the trial was started from, for the server's trial_started event.
+  // It travels as a query parameter: a custom header would need a CORS
+  // preflight allowance.
   async startWorkspaceTrial(triggerSource?: string): Promise<WorkspaceSubscriptionSummary | null> {
     const query = triggerSource ? `?${new URLSearchParams({ trigger_source: triggerSource })}` : "";
     const res = await this.fetchRaw(`/api/cloud-subscriptions/trial${query}`, { method: "POST" });
