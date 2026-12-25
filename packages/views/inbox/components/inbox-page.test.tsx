@@ -49,11 +49,19 @@ const lookupState = { isLoading: false, isError: false, refetch: vi.fn() };
 // The active list as a read that failed before anything loaded, and is
 // possibly being tried again.
 const activeFailure = { failed: false, retrying: false, refetch: vi.fn() };
-const queryClient = vi.hoisted(() => ({ setQueryData: vi.fn(), getQueryData: vi.fn() }));
+const queryClient = vi.hoisted(() => {
+  // The sidebar document a collapse toggle builds on: loaded, never saved.
+  const sidebarQuery = { state: { status: "success", data: undefined, dataUpdatedAt: 0 } };
+  return {
+    setQueryData: vi.fn(),
+    getQueryData: vi.fn(),
+    getQueryCache: () => ({ find: () => sidebarQuery }),
+  };
+});
 vi.mock("@tanstack/react-query", () => ({
   queryOptions: (options: unknown) => options,
   useQueryClient: () => queryClient,
-  useMutation: () => ({ mutate: vi.fn() }),
+  useMutation: () => ({ mutate: vi.fn(), mutateAsync: vi.fn(async () => undefined) }),
   useQuery: (options: { queryKey: readonly unknown[]; enabled?: boolean }) => {
     queryCalls.push(options);
     return ({

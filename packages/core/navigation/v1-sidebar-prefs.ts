@@ -1,7 +1,7 @@
 "use client";
 
-import { useCallback, useMemo, useRef } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useCallback, useMemo } from "react";
+import { useQuery, useQueryClient, type Query } from "@tanstack/react-query";
 import {
   issueViewPreferenceOptions,
   useUpdateIssueViewPreference,
@@ -159,6 +159,14 @@ export function useV1SidebarActions(
   );
 }
 
+/**
+ * The latest document sent for each cached one, until the cache moves past the
+ * version it was built on: back-to-back clicks compose before React Query
+ * applies the first one's optimistic patch. Kept per query, not per hook, since
+ * every project row has its own hook; a cleared cache takes its entries along.
+ */
+const latestSent = new WeakMap<Query, { dataUpdatedAt: number; prefs: V1WorkspaceSidebarPrefs }>();
+
 function useSidebarCommit(
   wsId: string,
   enabled: boolean,
@@ -167,15 +175,6 @@ function useSidebarCommit(
 ) {
   const qc = useQueryClient();
   const saveRemote = useUpdateIssueViewPreference(wsId, scope);
-
-  // The latest document this hook sent, until the cache moves past the version
-  // it was built on: back-to-back clicks compose before React Query applies
-  // the first one's optimistic patch.
-  const latestRef = useRef<{
-    wsId: string;
-    dataUpdatedAt: number;
-    prefs: V1WorkspaceSidebarPrefs;
-  } | null>(null);
 
   return useCallback(
     async (
@@ -188,8 +187,8 @@ function useSidebarCommit(
       // Read from the cache, not the fetch: a logout while it was in flight
       // clears the cache, and the write must not follow into the next account.
       const read = () => {
-        const state = qc.getQueryState<IssueViewPreference>(options.queryKey);
-        return state?.status === "success" ? state : undefined;
+        const query = qc.getQueryCache().find({ queryKey: options.queryKey });
+        return query?.state.status === "success" ? query : undefined;
       };
       let current = read();
       if (!current) {
@@ -203,14 +202,14 @@ function useSidebarCommit(
           return;
         }
       }
-      const { data, dataUpdatedAt } = current;
-      const latest = latestRef.current;
+      const { data, dataUpdatedAt } = current.state;
+      const latest = latestSent.get(current);
       const base =
-        latest?.wsId === wsId && latest.dataUpdatedAt === dataUpdatedAt
+        latest?.dataUpdatedAt === dataUpdatedAt
           ? latest.prefs
-          : prefsFromSaved(data);
+          : prefsFromSaved(data as IssueViewPreference | undefined);
       const next = updater(base);
-      latestRef.current = { wsId, dataUpdatedAt, prefs: next };
+      latestSent.set(current, { dataUpdatedAt, prefs: next });
       await saveRemote(scope === projectScope ? {
         projectOrder: next.projectOrder,
         addedProjectIds: next.addedProjectIds,

@@ -132,6 +132,33 @@ describe("sidebar documents that fail to load", () => {
     await waitFor(() => expect(result.current.prefs.projectOrder).toContain("p4"));
   });
 
+  it.each([
+    ["after a failed read", 500],
+    ["on a loaded list", undefined],
+  ])("keeps both changes when two rows are clicked back to back %s", async (_name, status) => {
+    server.failWith.v1_projects = status;
+    const { mount, onReadError } = setup();
+    // Every row on All projects has its own hook instance.
+    const first = mount();
+    const second = mount();
+    await waitFor(() => expect(second.result.current.prefs.projectsLoading).toBe(false));
+    await waitFor(() => expect(first.result.current.prefs.loaded).toBe(!status));
+
+    server.failWith = {};
+    await act(async () => {
+      await Promise.all([
+        first.result.current.actions.addProject("p3"),
+        second.result.current.actions.addProject("p4"),
+      ]);
+    });
+    expect(onReadError).not.toHaveBeenCalled();
+    expect(server.puts.at(-1)?.prefs).toEqual({
+      projectOrder: ["p1", "p2", "p3", "p4"],
+      addedProjectIds: ["p1", "p3", "p4"],
+      removedProjectIds: ["p9"],
+    });
+  });
+
   it("applies a click made while the first read is still in flight", async () => {
     let release!: () => void;
     server.gate = new Promise<void>((resolve) => { release = resolve; });
