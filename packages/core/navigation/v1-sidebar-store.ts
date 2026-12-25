@@ -812,7 +812,7 @@ const V1_CLOSED_PROJECT_STATUSES: ReadonlySet<string> = new Set(["completed", "c
  * surfaces always agree on membership.
  */
 export function isV1ProjectInSidebar(
-  project: Pick<Project, "id" | "creator_id" | "lead_type" | "lead_id" | "archived_at"> & {
+  project: Pick<Project, "id" | "creator_id" | "lead_type" | "lead_id" | "archived_at" | "chat_session_owner_id"> & {
     status?: Project["status"] | null;
   },
   prefs: V1WorkspaceSidebarPrefs,
@@ -830,6 +830,8 @@ export function isV1ProjectInSidebar(
   if (!userId) return false;
   return (
     project.creator_id === userId ||
+    // The server only names the viewer's own project chat.
+    project.chat_session_owner_id === userId ||
     (project.lead_type === "member" && project.lead_id === userId)
   );
 }

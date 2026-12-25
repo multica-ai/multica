@@ -19,7 +19,14 @@ LEFT JOIN LATERAL (
 ) latest ON true
 WHERE cs.workspace_id = @workspace_id AND cs.creator_id = @creator_id
   AND cs.is_project_main AND NOT cs.is_project_channel AND cs.status = 'active'
-  AND p.lead_agent_id = a.id AND a.archived_at IS NULL AND u.role <> 'guest'
+  -- The session is its owner's current chat with their current lead: on the
+  -- project row for the original chat, on project_member_chat for every other
+  -- member's (MUL-12129).
+  AND ((p.chat_session_id = cs.id AND p.lead_agent_id = a.id) OR EXISTS (
+      SELECT 1 FROM project_member_chat mc
+      WHERE mc.chat_session_id = cs.id AND mc.project_id = p.id AND mc.lead_agent_id = a.id
+  ))
+  AND a.archived_at IS NULL AND u.role <> 'guest'
   AND (a.owner_id = u.user_id OR (a.permission_mode = 'public_to' AND EXISTS (
       SELECT 1 FROM agent_invocation_target t WHERE t.agent_id = a.id
       AND (t.target_type = 'workspace' OR (t.target_type = 'member' AND t.target_id = u.user_id))

@@ -351,4 +351,47 @@ describe("redactSecrets", () => {
       }
     });
   });
+  describe("DigitalOcean tokens", () => {
+    const hex64 = "0123456789abcdef".repeat(4);
+    const tokens = ["dop_v1_", "doo_v1_", "dor_v1_"].map((prefix) => prefix + hex64);
+
+    it("redacts personal access, OAuth access and OAuth refresh tokens wherever they appear", () => {
+      for (const tok of tokens) {
+        for (const [input, want] of [
+          [`token ${tok} leaked`, "token [REDACTED_DIGITALOCEAN_TOKEN] leaked"],
+          [`{"DIGITALOCEAN_ACCESS_TOKEN":"${tok}"}`, '{"DIGITALOCEAN_ACCESS_TOKEN":"[REDACTED_DIGITALOCEAN_TOKEN]"}'],
+          [`DIGITALOCEAN_TOKEN=${tok}`, "DIGITALOCEAN_TOKEN=[REDACTED_DIGITALOCEAN_TOKEN]"],
+          [`Authorization: Bearer ${tok}`, "Authorization: Bearer [REDACTED]"],
+          [String.raw`{"t":"line1\n${tok}\t${tok}"}`, String.raw`{"t":"line1\n[REDACTED_DIGITALOCEAN_TOKEN]\t[REDACTED_DIGITALOCEAN_TOKEN]"}`],
+        ] as const) {
+          expect(redactSecrets(input)).toBe(want);
+          expect(redactSecrets(want)).toBe(want);
+        }
+      }
+    });
+
+    it("masks the whole surrounding password or assigned value", () => {
+      const tok = tokens[0];
+      expect(redactSecrets(`redis://app:pre-${tok}-tail@cache.example.com:6379`)).toBe(
+        "[REDACTED CONNECTION STRING]@cache.example.com:6379",
+      );
+      expect(redactSecrets(`DB_PASSWORD=pre-${tok}-tail`)).toBe("DB_PASSWORD=[REDACTED CREDENTIAL]");
+    });
+
+    it("leaves do*_v1_ strings without the token shape alone", () => {
+      const tok = "dop_v1_" + hex64;
+      for (const s of [
+        tok.slice(0, -1),
+        tok + "0",
+        "dop_v1_" + hex64.toUpperCase(),
+        "dox_v1_" + hex64,
+        "dop_v2_" + hex64,
+        "X" + tok,
+        "_" + tok,
+        "dop_v1_short",
+      ]) {
+        expect(redactSecrets(s)).toBe(s);
+      }
+    });
+  });
 });

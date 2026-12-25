@@ -183,6 +183,7 @@
     "skip": "Pular",
     "filter_agents_placeholder": "Filtrar agentes...",
     "no_agents_available": "Nenhum agente disponível ainda. Você pode atribuir um Lead Agent depois no cabeçalho do projeto.",
+    "no_agents_in_project": "Os agentes que você pode usar pertencem a pessoas que não são membros deste projeto. Crie o seu ou peça para adicionar o proprietário de um agente ao projeto.",
     "opens_with_agent": "Abre com",
     "classic_project_note": "Projeto clássico (sem Lead Agent)",
     "agent_online": "Online",
