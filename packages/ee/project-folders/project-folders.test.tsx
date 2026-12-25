@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { act, fireEvent, renderHook, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { ApiError, setApiInstance } from "@multica/core/api";
 import type { ApiClient } from "@multica/core/api/client";
@@ -135,6 +135,64 @@ it("moves a project between folders from its menu", async () => {
       body: JSON.stringify({ project_id: "p1", folder_id: "f2" }),
     }),
   );
+});
+
+it("shows the move toast after the menu unmounts", async () => {
+  let finish!: () => void;
+  request.mockImplementation(async (path: string, init?: RequestInit) => {
+    if (path === "/api/project-folders/file") {
+      await new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+      return undefined;
+    }
+    if (path === "/api/project-folders" && !init) return list;
+    return undefined;
+  });
+  function MenuThenGone() {
+    const [shown, setShown] = useState(true);
+    return (
+      <>
+        <button type="button" onClick={() => setShown(false)}>
+          Hide menu
+        </button>
+        {shown ? (
+          <DropdownMenu>
+            <DropdownMenuTrigger>Open</DropdownMenuTrigger>
+            <DropdownMenuContent>
+              <ProjectMenuItems project={project} />
+            </DropdownMenuContent>
+          </DropdownMenu>
+        ) : (
+          <span>Menu gone</span>
+        )}
+      </>
+    );
+  }
+  const success = vi.spyOn(toast, "success");
+  renderWithI18n(
+    <QueryClientProvider client={qc}>
+      <MenuThenGone />
+    </QueryClientProvider>,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Open" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Move to folder" }));
+  const sales = await screen.findByRole("menuitem", { name: "Sales" });
+  await waitFor(() => expect(sales).not.toHaveAttribute("aria-disabled"));
+  fireEvent.click(sales);
+  await waitFor(() =>
+    expect(request).toHaveBeenCalledWith("/api/project-folders/file", {
+      method: "POST",
+      body: JSON.stringify({ project_id: "p1", folder_id: "f2" }),
+    }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Hide menu" }));
+  expect(screen.getByText("Menu gone")).toBeInTheDocument();
+  expect(success).not.toHaveBeenCalled();
+
+  act(() => finish());
+  await waitFor(() => expect(success).toHaveBeenCalledWith("Moved to Sales"));
+  success.mockRestore();
 });
 
 it("lists folders in the menu in the sidebar's manual order", async () => {
@@ -375,6 +433,10 @@ it("refetches folders when another member changes them", async () => {
   const calls = request.mock.calls.length;
   act(() => ws.handlers.get("project_folder:filed")!());
   await waitFor(() => expect(request.mock.calls.length).toBeGreaterThan(calls));
+
+  const afterFiled = request.mock.calls.length;
+  act(() => ws.handlers.get("project:members_changed")!());
+  await waitFor(() => expect(request.mock.calls.length).toBeGreaterThan(afterFiled));
 });
 
 it("registers the folder extension in the app", () => {

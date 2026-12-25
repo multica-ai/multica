@@ -11,13 +11,13 @@ import enChat from "../../locales/en/chat.json";
 import zhHansAgents from "../../locales/zh-Hans/agents.json";
 import zhHansChat from "../../locales/zh-Hans/chat.json";
 
-const retryWakeupMutate = vi.hoisted(() => vi.fn());
+const retryWakeupMutate = vi.hoisted(() => vi.fn(() => Promise.resolve()));
 
 vi.mock("@multica/core/chat/mutations", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@multica/core/chat/mutations")>();
   return {
     ...actual,
-    useRetryChatWakeup: () => ({ mutate: retryWakeupMutate, isPending: false }),
+    useRetryChatWakeup: () => ({ mutateAsync: retryWakeupMutate, isPending: false }),
   };
 });
 
@@ -1762,10 +1762,10 @@ describe("ChatMessageList wakeup turns", () => {
 
     retryWakeupMutate.mockClear();
     fireEvent.click(retryButtons[0]!);
-    expect(retryWakeupMutate).toHaveBeenCalledWith(
-      { sessionId: "s1", wakeupId: "w-failed-report" },
-      expect.anything(),
-    );
+    expect(retryWakeupMutate).toHaveBeenCalledWith({
+      sessionId: "s1",
+      wakeupId: "w-failed-report",
+    });
   });
 });
 

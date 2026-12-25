@@ -9,6 +9,7 @@ import { useCurrentWorkspace } from "@multica/core/paths";
 import { privateProjectOverviewOptions } from "@multica/core/projects/queries";
 import { notificationPreferenceOptions } from "@multica/core/notification-preferences/queries";
 import { notificationPreferenceValue } from "@multica/core/notification-preferences/patch";
+import { sharecrmInstallationsOptions } from "@multica/core/sharecrm";
 import { slackInstallationsOptions } from "@multica/core/slack";
 import { telegramInstallationsOptions } from "@multica/core/telegram";
 import type { MemberRole } from "@multica/core/types";
@@ -156,6 +157,7 @@ export function useSettingsSearchIndex(
   const wecomCached = useQuery({ ...wecomInstallationsOptions(wsId), enabled: false }).data;
   const telegramCached = useQuery({ ...telegramInstallationsOptions(wsId), enabled: false }).data;
   const weixinCached = useQuery({ ...weixinInstallationsOptions(wsId), enabled: false }).data;
+  const sharecrmCached = useQuery({ ...sharecrmInstallationsOptions(wsId), enabled: false }).data;
   const channelConfigured: Record<ChannelIntegration, boolean | undefined> = {
     lark: larkCached?.configured,
     slack: slackCached?.configured,
@@ -163,6 +165,7 @@ export function useSettingsSearchIndex(
     wecom: wecomCached?.configured,
     telegram: telegramCached?.configured,
     weixin: weixinCached?.configured,
+    sharecrm: sharecrmCached?.configured,
   };
   const visibleChannelsKey = CHANNEL_INTEGRATIONS.filter(
     (channel) => canManageWorkspace || channelConfigured[channel] !== false,
