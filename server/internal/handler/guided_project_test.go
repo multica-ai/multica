@@ -136,10 +136,15 @@ func TestRuntimeTrial(t *testing.T) {
 			}
 		}
 	})
+	trialRequest := func(id string) *http.Request {
+		t.Helper()
+		req := newRequest(http.MethodPost, "/api/runtimes/"+id+"/trial", nil)
+		return withURLParam(withMemberEvalCtx(t, req, testUserID), "runtimeId", id)
+	}
 	start := func(id string, code int) RuntimeTrialResponse {
 		t.Helper()
 		var out RuntimeTrialResponse
-		res := testutil.Call(t, h.StartRuntimeTrial, withURLParam(withMemberEvalCtx(t, newRequest(http.MethodPost, "/api/runtimes/"+id+"/trial", nil), testUserID), "runtimeId", id)).Want(code)
+		res := testutil.Call(t, h.StartRuntimeTrial, trialRequest(id)).Want(code)
 		if code < 300 {
 			res.JSON(&out)
 		}
@@ -166,6 +171,14 @@ func TestRuntimeTrial(t *testing.T) {
 		}
 	}
 
+	for _, actor := range []string{"task_token", "mcp"} {
+		req := trialRequest(private)
+		req.Header.Set("X-Actor-Source", actor)
+		testutil.Call(t, h.StartRuntimeTrial, req).Want(http.StatusNotFound)
+		req = trialRequest(runtime)
+		req.Header.Set("X-Actor-Source", actor)
+		testutil.Call(t, h.StartRuntimeTrial, req).Want(http.StatusForbidden)
+	}
 	start(private, http.StatusForbidden)
 	start(offline, http.StatusConflict)
 

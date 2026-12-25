@@ -3042,7 +3042,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.Get("/update/{updateId}", h.GetUpdate)
 					r.Post("/update/{updateId}/cancel", h.CancelUpdate)
 					r.Post("/cli-tools/{tool}/ensure", h.EnsureRuntimeCLITool)
-					r.With(handler.RequireHumanActor).Post("/trial", h.StartRuntimeTrial)
+					r.Post("/trial", h.StartRuntimeTrial)
 					r.Post("/models", h.InitiateListModels)
 					r.Get("/models/{requestId}", h.GetModelListRequest)
 					r.Post("/local-skills", h.InitiateListLocalSkills)

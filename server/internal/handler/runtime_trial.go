@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/multica-ai/multica/server/internal/logger"
+	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/dbid"
 	"github.com/multica-ai/multica/server/pkg/taskfailure"
@@ -99,6 +100,16 @@ func (h *Handler) ListRuntimeTrials(w http.ResponseWriter, r *http.Request) {
 // StartRuntimeTrial runs one short turn on the runtime as the caller. A trial
 // the caller already has under way there is returned instead of doubled.
 func (h *Handler) StartRuntimeTrial(w http.ResponseWriter, r *http.Request) {
+	runtimeParam := chi.URLParam(r, "runtimeId")
+	// As in RuntimeRestart, hide inaccessible runtimes before refusing machine
+	// credentials. Human requests check access under the runtime lock below.
+	if isMachineCredentialActor(r) {
+		if _, _, ok := h.requireRuntimeReadAccess(w, r, obsmetrics.RuntimeLookupSourceRuntimeAPI, runtimeParam); ok {
+			writeError(w, http.StatusForbidden, humanActorOnlyMessage)
+		}
+		return
+	}
+
 	userID, ok := requireUserID(w, r)
 	if !ok || !h.requireProjectWorkbenchEnabled(w, r) {
 		return
@@ -106,7 +117,7 @@ func (h *Handler) StartRuntimeTrial(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	workspaceID := ctxWorkspaceID(ctx)
 	wsUUID, userUUID := parseUUID(workspaceID), parseUUID(userID)
-	runtimeID, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "runtimeId"), "runtime_id")
+	runtimeID, ok := parseUUIDOrBadRequest(w, runtimeParam, "runtime_id")
 	if !ok {
 		return
 	}
