@@ -10,6 +10,9 @@ import { setCurrentWorkspace } from "../platform/workspace-storage";
 import { issueKeys } from "../issues/queries";
 import { workspaceWorkingAgentsKeys } from "../agents/queries";
 import { inboxKeys } from "../inbox/queries";
+import { configStore } from "../config";
+import { bindBulkRouteLookup } from "../query-client";
+import { workspaceKeys } from "../workspace/queries";
 import { setApiInstance } from "../api";
 import type { ApiClient } from "../api/client";
 import {
@@ -187,5 +190,58 @@ describe("WSProvider disconnected workspace fallback polling", () => {
     });
     expect(issuesFn).toHaveBeenCalledTimes(issuesAfterConnect);
     expect(workingFn).toHaveBeenCalledTimes(workingAfterConnect);
+  });
+});
+
+describe("WSProvider on the bulk API address", () => {
+  afterEach(() => {
+    cleanup();
+    setCurrentWorkspace(null, null);
+    configStore.getState().setBulkApiUrl("");
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  it("moves an open socket back once the server stops publishing the address", async () => {
+    vi.useFakeTimers();
+    FakeWebSocket.instances = [];
+    vi.stubGlobal("WebSocket", FakeWebSocket);
+    setCurrentWorkspace(WS_SLUG, WS_ID);
+    const workspaces = [{ id: WS_ID, slug: WS_SLUG, feature_flags: { bulk_api_route: true } }];
+    setApiInstance({ listWorkspaces: async () => workspaces } as unknown as ApiClient);
+    const qc = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
+    qc.setQueryData(workspaceKeys.list(), workspaces);
+    const unbind = bindBulkRouteLookup(qc);
+    configStore.getState().setBulkApiUrl("https://bulk.example.test");
+    const authStore = createAuthStore({ api: {} as ApiClient, storage: defaultStorage });
+    registerAuthStore(authStore);
+    registerChatStore(createChatStore({ storage: defaultStorage }));
+    authStore.setState({ user: { id: "user-1" } as never });
+
+    render(
+      <QueryClientProvider client={qc}>
+        <WSProvider
+          wsUrl="wss://api.example.test/ws"
+          authStore={authStore}
+          storage={defaultStorage}
+          cookieAuth
+        >
+          {null}
+        </WSProvider>
+      </QueryClientProvider>,
+    );
+    const socket = FakeWebSocket.instances[0]!;
+    expect(new URL(socket.url).host).toBe("bulk.example.test");
+    socket.close.mockImplementation(() => socket.onclose?.());
+
+    await act(async () => {
+      socket.readyState = FakeWebSocket.OPEN;
+      socket.onopen?.();
+      configStore.getState().setBulkApiUrl("");
+      await vi.advanceTimersByTimeAsync(3_000);
+    });
+    expect(FakeWebSocket.instances).toHaveLength(2);
+    expect(new URL(FakeWebSocket.instances[1]!.url).host).toBe("api.example.test");
+    unbind();
   });
 });

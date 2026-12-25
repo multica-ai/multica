@@ -48,6 +48,12 @@ const (
 	// so internal dogfood workspaces can enable them on main without affecting
 	// external users (MUL-11612). Off by default; FF_MULTICA_V1 overrides globally.
 	MulticaV1 = "multica_v1"
+	// BulkAPIRoute lets a workspace's Web and Desktop clients send their
+	// largest reads and the realtime socket to the address in
+	// MULTICA_BULK_API_URL (MUL-12261). It is evaluated per workspace, so a
+	// deployment can try the address on a few workspaces first. Off by
+	// default; it does nothing while that address is unset.
+	BulkAPIRoute = "bulk_api_route"
 	// TwoFactorAuth turns on two-step verification for sign-in (MUL-11964):
 	// people can add a passkey or an authenticator app to their account, and
 	// an account that has one needs a second factor after its email code or
@@ -116,6 +122,10 @@ func MulticaV1Enabled(ctx context.Context, flags *featureflag.Service) bool {
 	return flags.IsEnabled(ctx, MulticaV1, false)
 }
 
+func BulkAPIRouteEnabled(ctx context.Context, flags *featureflag.Service) bool {
+	return flags.IsEnabled(ctx, BulkAPIRoute, false)
+}
+
 func TwoFactorAuthEnabled(ctx context.Context, flags *featureflag.Service) bool {
 	return flags.IsEnabled(ctx, TwoFactorAuth, false)
 }
@@ -126,7 +136,8 @@ func TwoFactorAuthEnabled(ctx context.Context, flags *featureflag.Service) bool 
 // exposing internal rollout rules on the unauthenticated /api/config endpoint.
 func EvaluateWorkspaceFlags(ctx context.Context, flags *featureflag.Service) map[string]bool {
 	return map[string]bool{
-		MulticaV1: MulticaV1Enabled(ctx, flags),
+		MulticaV1:    MulticaV1Enabled(ctx, flags),
+		BulkAPIRoute: BulkAPIRouteEnabled(ctx, flags),
 	}
 }
 

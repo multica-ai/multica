@@ -1,6 +1,7 @@
 import type { WSMessage, WSEventType } from "../types/events";
 import { type Logger, noopLogger } from "../logger";
 import { getRealtimeObserver, runWithSyncCauses } from "./realtime-observer";
+import { BULK_ROUTE_TIMEOUT_MS, bulkWsUrl, suspendBulkRoute } from "./bulk-route";
 
 type EventHandler = (payload: unknown, actorId?: string, actorType?: string) => void;
 
@@ -69,6 +70,11 @@ export class WSClient {
   private hasConnectedBefore = false;
   private needsRecovery = false;
   private disconnected = false;
+  // Whether the current socket was dialed on the bulk address (./bulk-route),
+  // and whether the previous attempt failed there. A browser does not say why
+  // a handshake failed, so the next attempt simply uses the normal address.
+  private onBulkRoute = false;
+  private bulkRouteFailed = false;
   // One-shot per connection. A non-conforming frame can repeat hundreds of
   // times per session, so we log the first drop and suppress the rest. Reset
   // on each connect() so a fresh connection logs once again.
@@ -128,7 +134,9 @@ export class WSClient {
     this.teardownSocket();
     this.badFrameLogged = false;
     this.setStatus(this.reconnectAttempt > 0 || this.needsRecovery ? "reconnecting" : "connecting");
-    const url = new URL(this.baseUrl);
+    const bulkUrl = this.bulkRouteFailed ? null : bulkWsUrl();
+    this.onBulkRoute = bulkUrl !== null;
+    const url = new URL(bulkUrl ?? this.baseUrl);
     // Token is never sent as a URL query parameter — it would be logged by
     // proxies, CDNs, and browser history.  In cookie mode the HttpOnly cookie
     // is sent automatically with the upgrade request.  In token mode the token
@@ -147,6 +155,12 @@ export class WSClient {
 
     const ws = new WebSocket(url.toString());
     this.ws = ws;
+    if (this.onBulkRoute) {
+      // A browser can wait minutes for an address that never answers.
+      setTimeout(() => {
+        if (this.ws === ws && this.status !== "connected") ws.close();
+      }, BULK_ROUTE_TIMEOUT_MS);
+    }
 
     ws.onopen = () => {
       if (this.ws !== ws) return;
@@ -220,6 +234,7 @@ export class WSClient {
 
     ws.onclose = () => {
       if (this.ws !== ws) return;
+      this.bulkRouteFailed = this.onBulkRoute && this.status !== "connected";
       this.clearHeartbeat();
       this.ws = null;
       this.scheduleReconnect();
@@ -279,6 +294,10 @@ export class WSClient {
     this.reconnectAttempt = 0;
     this.needsRecovery = false;
     this.lastActivityAt = Date.now();
+    if (this.bulkRouteFailed) {
+      this.bulkRouteFailed = false;
+      suspendBulkRoute();
+    }
     this.setStatus("connected");
     this.startHeartbeat();
     // A new connection starts with no subscriptions on the server.
@@ -426,6 +445,11 @@ export class WSClient {
   /** Close the socket the way a network drop would; the usual reconnect follows. */
   drop() {
     this.ws?.close();
+  }
+
+  /** Reconnect if this socket is on the bulk address, which was just changed or removed. */
+  leaveBulkRoute() {
+    if (this.onBulkRoute) this.drop();
   }
 
   disconnect() {

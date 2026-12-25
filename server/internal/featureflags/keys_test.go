@@ -50,3 +50,23 @@ func TestMulticaV1EnvOverride(t *testing.T) {
 		t.Fatal("expected FF_MULTICA_V1=true to enable multica_v1")
 	}
 }
+
+func TestBulkAPIRouteWorkspaceTargeting(t *testing.T) {
+	provider := featureflag.NewStaticProvider()
+	provider.Set(BulkAPIRoute, featureflag.Rule{
+		Default: false,
+		AllowBy: "workspace_id",
+		Allow:   []string{"ws-trial"},
+	})
+	svc := featureflag.NewService(provider)
+
+	for workspaceID, want := range map[string]bool{"ws-trial": true, "ws-other": false} {
+		ctx := featureflag.WithEvalContext(context.Background(), featureflag.EvalContext{WorkspaceID: workspaceID})
+		if got := EvaluateWorkspaceFlags(ctx, svc)[BulkAPIRoute]; got != want {
+			t.Errorf("bulk_api_route for %s = %v, want %v", workspaceID, got, want)
+		}
+	}
+	if EvaluateWorkspaceFlags(context.Background(), featureflag.NewService(featureflag.NewStaticProvider()))[BulkAPIRoute] {
+		t.Error("bulk_api_route must be off by default")
+	}
+}

@@ -21,6 +21,9 @@ interface ConfigState {
   daemonAppUrl: string;
   daemonConfigStatus: DaemonConfigStatus;
   daemonSetupTarget: DaemonSetupTarget;
+  // A second address of the same API for the largest reads and the realtime
+  // socket (see api/bulk-route). Empty keeps every request on the normal one.
+  bulkApiUrl: string;
   // Self-host gate (#3433): when true, every "Create workspace" affordance
   // must be hidden. Defaults to false so unknown / older servers behave like
   // the managed-cloud case.
@@ -85,6 +88,7 @@ interface ConfigState {
     daemonSetupTarget?: DaemonSetupTarget;
   }) => void;
   setDaemonConfigStatus: (status: DaemonConfigStatus) => void;
+  setBulkApiUrl: (url?: string) => void;
   setFeatureFlags: (flags?: Record<string, boolean>) => void;
   setFeatureFlag: (key: string, enabled: boolean) => void;
   setServerVersion: (version?: string) => void;
@@ -110,6 +114,7 @@ export const configStore = createStore<ConfigState>((set) => ({
   daemonAppUrl: "",
   daemonConfigStatus: "loading",
   daemonSetupTarget: "unknown",
+  bulkApiUrl: "",
   workspaceCreationDisabled: false,
   vcsIntegrationAvailable: false,
   featureFlags: {},
@@ -151,6 +156,7 @@ export const configStore = createStore<ConfigState>((set) => ({
     daemonConfigStatus: "ready",
   }),
   setDaemonConfigStatus: (daemonConfigStatus) => set({ daemonConfigStatus }),
+  setBulkApiUrl: (url = "") => set({ bulkApiUrl: url }),
   setFeatureFlags: (flags = {}) => set({ featureFlags: { ...flags } }),
   setFeatureFlag: (key, enabled) =>
     set((state) =>

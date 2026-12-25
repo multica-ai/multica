@@ -2,6 +2,8 @@ import { QueryClient } from "@tanstack/react-query";
 import { inboxQueryRetry, inboxQueryRetryDelay } from "./inbox/retry";
 import { trackOutdatedIssueQueries } from "./issues/outdated-child-lists";
 import { isProjectRefused } from "./projects/retry";
+import { setBulkRouteLookup } from "./api/bulk-route";
+import { BULK_API_ROUTE_FLAG } from "./feature-flags";
 import { setWorkspaceSlugLookup } from "./paths/workspace-slugs";
 import { workspaceKeys } from "./workspace/queries";
 import type { Workspace } from "./types";
@@ -60,5 +62,15 @@ export function bindWorkspaceSlugLookup(client: QueryClient): () => void {
       client
         .getQueryData<Workspace[]>(workspaceKeys.list())
         ?.some((workspace) => workspace.slug === slug) ?? false,
+  );
+}
+
+/** Point the bulk API route at the flag on `client`'s workspace list; see above. */
+export function bindBulkRouteLookup(client: QueryClient): () => void {
+  return setBulkRouteLookup(
+    (slug) =>
+      client
+        .getQueryData<Workspace[]>(workspaceKeys.list())
+        ?.find((workspace) => workspace.slug === slug)?.feature_flags?.[BULK_API_ROUTE_FLAG] === true,
   );
 }

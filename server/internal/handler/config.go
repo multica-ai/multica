@@ -48,6 +48,13 @@ type AppConfig struct {
 	// missing self-host configuration. Older clients ignore this additive field.
 	DaemonSetupTarget string `json:"daemon_setup_target"`
 
+	// BulkAPIURL is a second public address of this same API. Web and Desktop
+	// send their largest reads and the realtime socket there, in workspaces
+	// whose bulk_api_route flag is on, and return to the normal address when
+	// it cannot be reached. Omitted unless MULTICA_BULK_API_URL is set, which
+	// keeps every request on the normal address.
+	BulkAPIURL string `json:"bulk_api_url,omitempty"`
+
 	// VCSIntegrationAvailable mirrors the MULTICA_VCS_INTEGRATION_ENABLED
 	// deployment switch so the Settings UI can hide the whole self-hosted Git
 	// provider section on deployments where it is off (the managed cloud),
@@ -176,6 +183,7 @@ func (h *Handler) GetConfig(w http.ResponseWriter, r *http.Request) {
 	}
 	config.DaemonServerURL, config.DaemonAppURL = daemonSetupURLsFromEnv()
 	config.DaemonSetupTarget = "self_host"
+	config.BulkAPIURL = bulkAPIURLFromEnv()
 	config.VCSIntegrationAvailable = h.cfg.VCSIntegrationEnabled
 	config.ThemeStoreEnabled = h.ThemeStore != nil
 	config.PasskeySignInAvailable = h.passkeySignInAvailable(r.Context())
@@ -222,6 +230,17 @@ func daemonSetupURLsFromEnv() (string, string) {
 		return "", ""
 	}
 	return serverURL, appURL
+}
+
+// bulkAPIURLFromEnv returns "" for anything but an absolute http(s) URL:
+// clients would resolve a bare host against the page they are on.
+func bulkAPIURLFromEnv() string {
+	raw := normalizePublicURL(os.Getenv("MULTICA_BULK_API_URL"))
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+		return ""
+	}
+	return raw
 }
 
 // resolveFrontendAppURL returns the operator-configured frontend origin
