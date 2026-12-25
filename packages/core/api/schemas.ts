@@ -3799,6 +3799,7 @@ export const UserSchema = z.object({
   // No default: absence is the "server cannot track" signal. A malformed
   // value degrades to that state instead of discarding the whole user.
   whats_new_seen_version: z.string().nullable().optional().catch(undefined),
+  layout_tour_seen_at: z.string().nullable().optional().catch(undefined),
   // Same "absent means unsupported" contract as above.
   star_prompt_shown_count: z.number().int().nonnegative().optional().catch(undefined),
   star_prompt_last_shown_at: z.string().nullable().optional().catch(undefined),

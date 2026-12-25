@@ -20,6 +20,7 @@ import { agentListOptions } from "@multica/core/workspace/queries";
 import type { Project } from "@multica/core/types";
 import { useNavigation } from "../../navigation";
 import { useLocale, useT } from "../../i18n";
+import type { TourAnchor } from "@multica/core/layout-tour";
 import { ActorAvatar } from "../../common/actor-avatar";
 import {
   LeadAgentLoadError,
@@ -79,6 +80,7 @@ export function ProjectWorkbenchLeadPicker({
       <PopoverTrigger
         disabled={disabled}
         data-testid="project-lead-agent-trigger"
+        data-tour-anchor={"lead" satisfies TourAnchor}
         aria-label={current ? `${leadLabel} · ${current.name}` : leadLabel}
         title={current?.name}
         render={
@@ -163,7 +165,7 @@ export function ProjectLeadChooser({
   const none = options.length === 0;
 
   return (
-    <div data-testid="project-lead-chooser">
+    <div data-testid="project-lead-chooser" data-tour-anchor={"lead-chooser" satisfies TourAnchor}>
       <h2 className="text-label font-medium text-foreground">
         {t(($) => $.workbench.lead_chooser_title)}
       </h2>
