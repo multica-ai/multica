@@ -25,17 +25,20 @@ interface WindowOverlayStore {
    */
   leaving: { overlay: WindowOverlay; path: string } | null;
   open: (overlay: WindowOverlay) => void;
-  /** Pass the destination when a navigation is what closes the overlay. */
-  close: (leavingFor?: string) => void;
+  close: () => void;
+  /** Closes the overlay because a navigation is going to `path`. */
+  leaveFor: (path: string) => void;
+  /** Ends one departure, for good. A later visit to its page is an ordinary one. */
+  endLeaving: (leaving: NonNullable<WindowOverlayStore["leaving"]>) => void;
 }
 
 export const useWindowOverlayStore = create<WindowOverlayStore>((set) => ({
   overlay: null,
   leaving: null,
   open: (overlay) => set({ overlay, leaving: null }),
-  close: (leavingFor) =>
-    set(({ overlay }) => ({
-      overlay: null,
-      leaving: overlay && leavingFor ? { overlay, path: leavingFor } : null,
-    })),
+  close: () => set({ overlay: null, leaving: null }),
+  leaveFor: (path) =>
+    set(({ overlay }) => ({ overlay: null, leaving: overlay && { overlay, path } })),
+  endLeaving: (leaving) =>
+    set((state) => (state.leaving === leaving ? { leaving: null } : state)),
 }));

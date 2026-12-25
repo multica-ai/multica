@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { AnimatePresence, motion, useIsPresent } from "motion/react";
 import { useQuery } from "@tanstack/react-query";
 import { useReducedMotion } from "@multica/core/appearance";
@@ -46,6 +47,12 @@ export function WindowOverlay() {
   const arriving =
     !!target && !!tabUrl && splitTabUrl(tabUrl).pathname === target && rendered !== target;
   const overlay = open ?? (arriving ? leaving.overlay : null);
+  // Once it has arrived or gone elsewhere the departure is over. Kept, it would
+  // bring the finished flow back on the next visit to the same page.
+  const endLeaving = useWindowOverlayStore((s) => s.endLeaving);
+  useEffect(() => {
+    if (leaving && !arriving) endLeaving(leaving);
+  }, [leaving, arriving, endLeaving]);
   const reduceMotion = useReducedMotion();
 
   if (reduceMotion) {
