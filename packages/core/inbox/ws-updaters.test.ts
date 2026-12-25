@@ -16,6 +16,7 @@ import {
 } from "./ws-updaters";
 import { isAnyInboxReadFresh, isInboxReadFresh } from "./freshness";
 import { inboxKeys } from "./queries";
+import { flushCoalescedRefresh } from "../realtime/coalesced-refresh";
 import type { InboxItem, InboxWorkspaceUnread, SnoozedInboxIssue } from "../types";
 
 const wsId = "ws-1";
@@ -417,6 +418,8 @@ describe("inbox list refresh during the first load", () => {
       await signal(qc);
       // ...and only then does the pre-change response land.
       releaseFirst([makeItem("n1", "issue-a", { read: true })]);
+      // A new notification re-reads once its window closes.
+      await flushCoalescedRefresh(qc, wsId);
 
       await vi.waitFor(() =>
         expect(qc.getQueryData<InboxItem[]>(inboxKeys.list(wsId))?.map((i) => i.id)).toEqual([
