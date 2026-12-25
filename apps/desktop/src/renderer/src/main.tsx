@@ -4,6 +4,7 @@ import { registerEE } from "@multica/ee";
 import App from "./App";
 import { AppCrashBoundary } from "./components/app-crash-boundary";
 import { launchWorkspaceSlug } from "./platform/workspace-windows";
+import { trackIssueTabs } from "./stores/issue-tabs";
 import { useTabStore } from "./stores/tab-store";
 // Inter variable font covers all weights (100-900) in a single file.
 // CJK is handled by system font fallback (see globals.css --font-sans chain).
@@ -53,6 +54,7 @@ if (import.meta.env.DEV && import.meta.env.VITE_REACT_GRAB) {
 if (import.meta.env.DEV) installUserTimingCap();
 
 registerEE();
+trackIssueTabs();
 
 // A window opened for a workspace starts on it rather than on whichever
 // workspace was last active in any window.
