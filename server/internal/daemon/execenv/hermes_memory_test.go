@@ -591,6 +591,38 @@ func TestPruneHermesMemoryStores(t *testing.T) {
 	}
 }
 
+func TestPruneHermesMemoryStoresRefreshedBeforeReservation(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+
+	store := HermesMemoryStorePath("", "agent-1", "")
+	memory := filepath.Join(store, "MEMORY.md")
+	mustWrite(t, memory, "remembered")
+	now := time.Now()
+	old := now.Add(-48 * time.Hour)
+	for _, path := range []string{memory, store} {
+		if err := os.Chtimes(path, old, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	releases := 0
+	reserve := func(dir string) (func(), bool) {
+		// A task mounted the store and finished between the idle scan and
+		// the reservation, so there is no active task left to block GC.
+		touchHermesMemoryStore(dir, testLogger())
+		return func() { releases++ }, true
+	}
+	removed, freed := PruneHermesMemoryStores("", 24*time.Hour, now, reserve, testLogger())
+	if removed != 0 || freed != 0 || releases != 1 {
+		t.Fatalf("removed=%d freed=%d releases=%d, want 0, 0, 1", removed, freed, releases)
+	}
+	if got, err := os.ReadFile(memory); err != nil || string(got) != "remembered" {
+		t.Fatalf("refreshed memory = %q, err = %v", got, err)
+	}
+}
+
 // TestPruneHermesMemoryStoresDisabled documents that retention <= 0 turns the
 // pruner off entirely, matching the Codex store knob.
 func TestPruneHermesMemoryStoresDisabled(t *testing.T) {
