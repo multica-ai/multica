@@ -1,4 +1,5 @@
 import { createContext, useContext, useMemo } from "react";
+import { cn } from "@multica/ui/lib/utils";
 import type { InboxItem } from "@multica/core/types";
 import { useT } from "../../i18n";
 import { workingEntryTime, type V1InboxWorkingEntry } from "./v1-inbox-sections";
@@ -48,14 +49,23 @@ export function useInboxTimeSamples(
 
 // The zero-height lines let the browser pick the widest localized sample
 // in the row's font, without adding text to the accessibility tree.
-export function InboxRowTime({ createdAt }: { createdAt: string }) {
+export function InboxRowTime({
+  createdAt,
+  className,
+}: {
+  createdAt: string;
+  className?: string;
+}) {
   // Keep the column stable on arrival and after the first minute, even
   // in languages where "just now" is wider than any minute label.
   const timeAgo = useTimeAgo(1);
   return (
     <span
       data-time-samples={useContext(InboxTimeSamples)}
-      className="shrink-0 whitespace-nowrap text-right text-caption tabular-nums text-muted-foreground after:invisible after:block after:h-0 after:overflow-hidden after:whitespace-pre after:content-[attr(data-time-samples)]"
+      className={cn(
+        "shrink-0 whitespace-nowrap text-right text-caption tabular-nums text-muted-foreground after:invisible after:block after:h-0 after:overflow-hidden after:whitespace-pre after:content-[attr(data-time-samples)]",
+        className,
+      )}
     >
       {timeAgo(createdAt)}
     </span>

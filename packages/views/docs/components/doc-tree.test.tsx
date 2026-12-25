@@ -775,7 +775,7 @@ it("offers Open in new tab on web and both Open in new tab + Open in new window 
   expect(openSpy).toHaveBeenCalledWith(
     `https://app.multica.ai${workspaceRef.prefix}/d1`,
     "_blank",
-    "noopener,noreferrer",
+    "noopener",
   );
 
   // Folder menu omits both doc-open items.

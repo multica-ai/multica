@@ -78,6 +78,15 @@ describe("useInboxIssuePrefetch", () => {
     expect(vi.mocked(api.listTimeline).mock.calls.map(([id]) => id)).toEqual(["a", "e"]);
   });
 
+  it("does not fetch an issue the Inbox already read by UUID", async () => {
+    const { qc } = setup([row("a"), row("b")]);
+    qc.setQueryData(issueKeys.detail("ws", "a"), { id: "a", identifier: "MUL-a" });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+
+    expect(vi.mocked(api.getIssue).mock.calls.map(([id]) => id)).toEqual(["MUL-b"]);
+    expect(qc.getQueryData(issueKeys.detail("ws", "MUL-a"))).toEqual({ id: "a", identifier: "MUL-a" });
+  });
+
   it("leaves out the runs for a guest, whose issue page has none", async () => {
     viewer.guest = true;
     const { hook } = setup([row("a")]);

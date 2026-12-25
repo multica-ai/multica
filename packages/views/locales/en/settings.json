@@ -213,7 +213,12 @@
     "chat_agents_title": "Chat & agents",
     "issues_section_title": "Issues",
     "reset_fields": "Reset defaults",
-    "issue_fields_short_hint": "Others stay in the ⋯ menu"
+    "issue_fields_short_hint": "Others stay in the ⋯ menu",
+    "desktop_app_title": "Desktop app",
+    "auto_open_in_desktop": {
+      "title": "Automatically open links in Desktop",
+      "hint": "Hand off issue, chat, project, and doc links opened from outside the browser to Multica Desktop. Saved on this browser."
+    }
   },
   "appearance": {
     "reset": "Reset to defaults",
@@ -670,6 +675,12 @@
     "ask_agent_last_used": "Last used"
   },
   "issue": {
+    "new_tab": {
+      "label": "New tabs open",
+      "hint": "Applies to all workspaces on this device.",
+      "create": "New issue",
+      "issues": "All issues"
+    },
     "opening": {
       "title": "Opening issues",
       "click": "Clicking a card or row opens",

@@ -69,6 +69,7 @@
     "needs_me_caught_up_hint": "질문, 멘션, 실패가 생기면 여기에 표시됩니다",
     "working_display_settings": "표시 설정",
     "working_settings_title": "작업 중 보기",
+    "notifications_title": "알림",
     "working_compact_label": "간결하게 보기",
     "working_compact_hint": "한 줄 표시로 더 많은 작업 확인",
     "working_workspace_label": "전체 워크스페이스 표시",
@@ -152,6 +153,8 @@
     "autopilot_quota_blocked": "한도에 도달하여 실행이 차단됨",
     "app_tool_calls_quota_blocked": "한도가 초기화될 때까지 에이전트가 앱 도구를 실행할 수 없습니다",
     "children_done_stage": "{{stage}}단계 하위 태스크가 모두 끝났습니다",
+    "children_delivered": "하위 태스크가 모두 제출되었습니다",
+    "children_stopped": "하위 태스크가 멈췄고, 그중 {{undelivered}}개는 제출되지 않았습니다",
     "autopilot_quota_not_run": "{{title}} 실행되지 않음"
   },
   "toasts": {

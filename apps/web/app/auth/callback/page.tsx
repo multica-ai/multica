@@ -32,6 +32,11 @@ import { useT } from "@multica/views/i18n";
 import { Loader2 } from "@multica/ui/icons";
 import { CliCallbackError } from "@/features/auth/cli-callback-error";
 import { setLoggedInCookie } from "@/features/auth/auth-cookie";
+import { detectWebOS } from "@/platform/client-os";
+import {
+  confirmDesktopInstallation,
+  isDesktopOS,
+} from "@multica/core/desktop-handoff";
 import { callbackErrorFrom, type CallbackError } from "./callback-error";
 
 const authLogger = createLogger("auth.callback");
@@ -256,6 +261,10 @@ function CallbackContent() {
           setError(callbackErrorFrom(err));
         });
     } else if (isDesktop) {
+      const os = detectWebOS();
+      if (isDesktopOS(os)) {
+        confirmDesktopInstallation({ os, source: "desktop_login" });
+      }
       // Desktop flow: exchange code for token, then redirect via deep link
       api
         .googleLogin(code, redirectUri)

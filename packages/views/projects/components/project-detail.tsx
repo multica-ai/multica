@@ -4,7 +4,7 @@ import { lazy, Suspense, useMemo, useState, useCallback, useRef, useEffect } fro
 import { createScopedIssueViewStore } from "@multica/core/issues/stores/view-store";
 import { useRegisterCommandBarContext } from "../../search/register-context";
 import { useDefaultLayout } from "react-resizable-panels";
-import { Activity, Archive, ArchiveRestore, FileQuestion, Link2, MessageSquare, Pencil, Trash2, Type } from "@multica/ui/icons";
+import { Activity, Archive, ArchiveRestore, FileQuestion, Link2, MessageSquare, Monitor, Pencil, Trash2, Type } from "@multica/ui/icons";
 import { BellToggleIcon, PinToggleIcon } from "@multica/ui/components/common/toggle-icons";
 import { SidebarToggleIcon } from "@multica/ui/components/ui/sidebar";
 import { onlineManager, useQuery } from "@tanstack/react-query";
@@ -226,6 +226,7 @@ export function ProjectDetailSkeleton({
 
 export function ProjectDetail({ projectId }: { projectId: string }) {
   const { t } = useT("projects");
+  const { t: tCommon } = useT("common");
   const wsId = useWorkspaceId();
   const { data: workspaceList = [] } = useQuery(workspaceListOptions());
   const workbenchEnabled =
@@ -560,6 +561,12 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
         <Link2 className="h-3.5 w-3.5" />
         {t(($) => $.detail.copy_link)}
       </DropdownMenuItem>
+      {router.openInDesktop && (
+        <DropdownMenuItem onClick={() => router.openInDesktop?.(currentPath(router))}>
+          <Monitor className="h-3.5 w-3.5" />
+          {tCommon(($) => $.navigation.open_in_desktop)}
+        </DropdownMenuItem>
+      )}
       <DropdownMenuItem onClick={() => {
         const { text, html } = titleLinkPayload(
           project.title,

@@ -198,6 +198,8 @@
     "lead_agent_offline_hint": "{{name}} 当前离线，创建后不会先开口，可以先留言。"
   },
   "create_issue": {
+    "add_title": "添加标题",
+    "tab_placeholder": "描述你想完成的任务...",
     "sr_dialog": "新建任务",
     "dialog_breadcrumb": "新建任务",
     "title_placeholder_auto": "标题（留空自动总结）",

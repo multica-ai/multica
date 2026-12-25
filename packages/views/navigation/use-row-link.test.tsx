@@ -123,13 +123,13 @@ describe("useRowLink", () => {
       1,
       "https://app.example/acme/projects/p1",
       "_blank",
-      "noopener,noreferrer",
+      "noopener",
     );
     expect(open).toHaveBeenNthCalledWith(
       2,
       "https://app.example/acme/projects/p1",
       "_blank",
-      "noopener,noreferrer",
+      "noopener",
     );
     expect(push).not.toHaveBeenCalled();
   });
@@ -172,7 +172,7 @@ describe("useRowLink", () => {
     expect(open).toHaveBeenCalledWith(
       "https://app.example/acme/projects/p1",
       "_blank",
-      "noopener,noreferrer",
+      "noopener",
     );
     expect(push).not.toHaveBeenCalled();
   });

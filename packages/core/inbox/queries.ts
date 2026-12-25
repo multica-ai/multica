@@ -38,23 +38,41 @@ export function inboxListOptions(wsId: string) {
 const ACTIVE_INBOX_LIMIT = 2000;
 
 /**
+ * The cached list's active rows, or undefined whenever it cannot prove that a
+ * row is not there: not loaded, refetching, invalidated, waiting to be
+ * refreshed for a new notification, or possibly cut off.
+ */
+function knownActiveInboxRows(qc: QueryClient, wsId: string): InboxItem[] | undefined {
+  const state = qc.getQueryState<InboxItem[]>(inboxKeys.list(wsId));
+  if (!state?.data || state.isInvalidated || state.fetchStatus !== "idle") return undefined;
+  if (isAwaitingCoalescedRefresh(qc, wsId, inboxKeys.list(wsId))) return undefined;
+  if (state.data.length >= ACTIVE_INBOX_LIMIT) return undefined;
+  return state.data.filter((row) => !row.archived);
+}
+
+/**
  * Whether the cached active list proves that reading this row would change
  * nothing: the row and every other active row on its issue are already read
- * (the set `useMarkInboxRead` reads). False whenever the list cannot tell: not
- * loaded, refetching, invalidated, waiting to be refreshed for a new
- * notification, possibly cut off, or not listing the row, as with an archived
- * or snoozed one.
+ * (the set `useMarkInboxRead` reads). False whenever the list cannot tell,
+ * including when it does not hold the row, as with an archived or snoozed one.
  */
 export function isInboxRowKnownRead(qc: QueryClient, wsId: string, itemId: string): boolean {
-  const state = qc.getQueryState<InboxItem[]>(inboxKeys.list(wsId));
-  if (!state?.data || state.isInvalidated || state.fetchStatus !== "idle") return false;
-  if (isAwaitingCoalescedRefresh(qc, wsId, inboxKeys.list(wsId))) return false;
-  if (state.data.length >= ACTIVE_INBOX_LIMIT) return false;
-  const active = state.data.filter((row) => !row.archived);
-  const target = active.find((row) => row.id === itemId);
-  if (!target) return false;
+  const active = knownActiveInboxRows(qc, wsId);
+  const target = active?.find((row) => row.id === itemId);
+  if (!active || !target) return false;
   const group = target.issue_id ? active.filter((row) => row.issue_id === target.issue_id) : [target];
   return group.every((row) => row.read);
+}
+
+/**
+ * The same for a whole issue (the set `useMarkIssueInboxRead` reads). An issue
+ * with no active row has nothing to read, unless it may be snoozed: the active
+ * list leaves its rows out, and they can be back before the caches know.
+ */
+export function isIssueInboxKnownRead(qc: QueryClient, wsId: string, issueId: string): boolean {
+  const active = knownActiveInboxRows(qc, wsId);
+  if (!active || snoozedListMayHold(qc, wsId, issueId)) return false;
+  return active.every((row) => row.issue_id !== issueId || row.read);
 }
 
 /**
@@ -67,6 +85,15 @@ export function snoozedInboxOptions(wsId: string) {
     queryKey: inboxKeys.snoozed(wsId),
     queryFn: ({ signal }) => api.listSnoozedInbox(signal),
   });
+}
+
+// Whether the snoozed list may hold the issue, or any issue when `issueId` is
+// missing. A list that is not loaded yet may hold anything.
+export function snoozedListMayHold(qc: QueryClient, wsId: string, issueId: string | null) {
+  const snoozed = qc.getQueryData<SnoozedInboxIssue[]>(inboxKeys.snoozed(wsId));
+  if (snoozed === undefined) return true;
+  if (!issueId) return snoozed.length > 0;
+  return snoozed.some((entry) => entry.issue_id === issueId);
 }
 
 /** The snoozed entry for one issue, or undefined when it is not snoozed. */

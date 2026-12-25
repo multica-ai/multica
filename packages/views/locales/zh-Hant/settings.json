@@ -212,7 +212,12 @@
     "chat_agents_title": "對話與智能體",
     "issues_section_title": "任務",
     "reset_fields": "恢復預設",
-    "issue_fields_short_hint": "其餘收納於 ⋯ 選單"
+    "issue_fields_short_hint": "其餘收納於 ⋯ 選單",
+    "desktop_app_title": "桌面版",
+    "auto_open_in_desktop": {
+      "title": "自動在桌面版開啟連結",
+      "hint": "從瀏覽器外部開啟任務、聊天、專案與文件連結時，自動轉到桌面版。僅對目前瀏覽器生效。"
+    }
   },
   "appearance": {
     "reset": "恢復預設",
@@ -664,6 +669,12 @@
     "ask_agent_last_used": "上次使用的"
   },
   "issue": {
+    "new_tab": {
+      "label": "新分頁開啟",
+      "hint": "僅影響本機，適用於所有工作區。",
+      "create": "新建任務",
+      "issues": "全部任務"
+    },
     "opening": {
       "title": "開啟任務",
       "click": "點選卡片或行時開啟",

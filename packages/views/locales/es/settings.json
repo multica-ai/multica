@@ -213,7 +213,12 @@
     "chat_agents_title": "Chat y agentes",
     "issues_section_title": "Incidencias",
     "reset_fields": "Restablecer",
-    "issue_fields_short_hint": "El resto queda en el menú ⋯"
+    "issue_fields_short_hint": "El resto queda en el menú ⋯",
+    "desktop_app_title": "Aplicación de escritorio",
+    "auto_open_in_desktop": {
+      "title": "Abrir enlaces automáticamente en escritorio",
+      "hint": "Envía automáticamente a Multica Desktop los enlaces de tareas, chats, proyectos y documentos abiertos fuera del navegador. Se guarda en este navegador."
+    }
   },
   "appearance": {
     "reset": "Restablecer valores predeterminados",
@@ -679,6 +684,12 @@
       "project": "Proyecto",
       "due_date": "Fecha de entrega",
       "start_date": "Fecha de inicio"
+    },
+    "new_tab": {
+      "label": "Al abrir una pestaña nueva",
+      "hint": "Se aplica a todos los espacios de trabajo de este dispositivo.",
+      "create": "Nueva tarea",
+      "issues": "Todas las tareas"
     },
     "opening": {
       "click": "Al hacer clic en una tarjeta o fila se abre",

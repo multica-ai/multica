@@ -543,7 +543,8 @@ describe("Default rules", () => {
     mount(FOLLOWUPS);
 
     await user.click(await screen.findByRole("button", { name: "Adjust default rules" }));
-    await user.click(await screen.findByRole("switch", { name: "When sub-issues finish" }));
+    await user.click(await screen.findByRole("combobox", { name: "Wake the parent's assignee" }));
+    await user.click(await screen.findByRole("option", { name: "Don't wake" }));
     expect(api.updateWorkspaceSystemWakeup).toHaveBeenCalledWith("child_done", { enabled: false });
   });
 
@@ -570,10 +571,7 @@ describe("Default rules", () => {
     mount(FOLLOWUPS);
 
     await user.click(await screen.findByRole("button", { name: "View default rules" }));
-    expect(await screen.findByRole("switch", { name: "When sub-issues finish" })).toHaveAttribute(
-      "aria-disabled",
-      "true",
-    );
+    expect(await screen.findByRole("combobox", { name: "Wake the parent's assignee" })).toBeDisabled();
   });
 });
 

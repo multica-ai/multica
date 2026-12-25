@@ -212,7 +212,12 @@
     "chat_agents_title": "채팅 및 에이전트",
     "issues_section_title": "이슈",
     "reset_fields": "기본값 복원",
-    "issue_fields_short_hint": "나머지는 ⋯ 메뉴에서 선택"
+    "issue_fields_short_hint": "나머지는 ⋯ 메뉴에서 선택",
+    "desktop_app_title": "데스크톱 앱",
+    "auto_open_in_desktop": {
+      "title": "데스크톱 앱에서 링크 자동으로 열기",
+      "hint": "브라우저 외부에서 연 이슈, 채팅, 프로젝트, 문서 링크를 데스크톱 앱으로 자동 연결합니다. 이 브라우저에 저장됩니다."
+    }
   },
   "appearance": {
     "reset": "기본값으로 재설정",
@@ -664,6 +669,12 @@
     "ask_agent_last_used": "마지막으로 사용한 에이전트"
   },
   "issue": {
+    "new_tab": {
+      "label": "새 탭에서 열기",
+      "hint": "이 기기의 모든 워크스페이스에 적용됩니다.",
+      "create": "새 태스크",
+      "issues": "전체 태스크"
+    },
     "opening": {
       "title": "태스크 열기",
       "click": "카드나 행을 클릭하면 열리는 곳",
