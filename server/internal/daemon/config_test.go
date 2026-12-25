@@ -731,48 +731,35 @@ func TestLoadConfig_CodexTurnInterruptTimeout(t *testing.T) {
 	}
 }
 
-// TestLoadConfig_CodexFirstTurnNoProgressTimeout pins the env-only
-// MULTICA_CODEX_FIRST_TURN_TIMEOUT resolution (GH #3262 / #5959): unset and an
-// explicit "0" both mean "keep the backend default" (0 = unset), while a positive
-// value is honored verbatim. There is deliberately no Overrides/CLI parity — this
-// knob is environment-only.
 func TestLoadConfig_CodexFirstTurnNoProgressTimeout(t *testing.T) {
 	stageFakeAgent(t)
-	t.Setenv("MULTICA_CODEX_FIRST_TURN_TIMEOUT", "")
-
-	cfg, err := LoadConfig(Overrides{
-		ServerURL:      "http://localhost:8080",
-		WorkspacesRoot: t.TempDir(),
-	})
-	if err != nil {
-		t.Fatalf("LoadConfig with unset: %v", err)
-	}
-	if cfg.CodexFirstTurnNoProgressTimeout != 0 {
-		t.Fatalf("CodexFirstTurnNoProgressTimeout = %s, want 0 when unset", cfg.CodexFirstTurnNoProgressTimeout)
-	}
-
-	t.Setenv("MULTICA_CODEX_FIRST_TURN_TIMEOUT", "30m")
-	cfg, err = LoadConfig(Overrides{
-		ServerURL:      "http://localhost:8080",
-		WorkspacesRoot: t.TempDir(),
-	})
-	if err != nil {
-		t.Fatalf("LoadConfig with env: %v", err)
-	}
-	if cfg.CodexFirstTurnNoProgressTimeout != 30*time.Minute {
-		t.Fatalf("CodexFirstTurnNoProgressTimeout = %s, want 30m from env", cfg.CodexFirstTurnNoProgressTimeout)
-	}
-
-	t.Setenv("MULTICA_CODEX_FIRST_TURN_TIMEOUT", "0")
-	cfg, err = LoadConfig(Overrides{
-		ServerURL:      "http://localhost:8080",
-		WorkspacesRoot: t.TempDir(),
-	})
-	if err != nil {
-		t.Fatalf("LoadConfig with zero env: %v", err)
-	}
-	if cfg.CodexFirstTurnNoProgressTimeout != 0 {
-		t.Fatalf("CodexFirstTurnNoProgressTimeout = %s, want 0 for explicit zero", cfg.CodexFirstTurnNoProgressTimeout)
+	zero, positive := time.Duration(0), 3*time.Minute
+	for _, tc := range []struct {
+		name, env string
+		override  *time.Duration
+		want      time.Duration
+		wantErr   bool
+	}{
+		{"unset", "", nil, 0, false},
+		{"env", "30m", nil, 30 * time.Minute, false},
+		{"zero env", "0", nil, 0, false},
+		{"legacy negative env", "-1s", nil, 0, false},
+		{"invalid env", "bad", nil, 0, true},
+		{"profile", "", &positive, positive, false},
+		{"zero flag overrides env", "30m", &zero, 0, false},
+		{"flag overrides invalid env", "bad", &positive, positive, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("MULTICA_CODEX_FIRST_TURN_TIMEOUT", tc.env)
+			cfg, err := LoadConfig(Overrides{
+				ServerURL:                       "http://localhost:8080",
+				WorkspacesRoot:                  t.TempDir(),
+				CodexFirstTurnNoProgressTimeout: tc.override,
+			})
+			if (err != nil) != tc.wantErr || cfg.CodexFirstTurnNoProgressTimeout != tc.want {
+				t.Fatalf("got %s, %v; want %s, wantErr=%t", cfg.CodexFirstTurnNoProgressTimeout, err, tc.want, tc.wantErr)
+			}
+		})
 	}
 }
 
@@ -785,7 +772,7 @@ func TestLoadConfig_CodexFirstTurnNoProgressTimeout(t *testing.T) {
 func TestLoadConfig_CodexFirstTurnTimeoutEqualToSemanticWarns(t *testing.T) {
 	stageFakeAgent(t)
 
-	const warnNeedle = "MULTICA_CODEX_FIRST_TURN_TIMEOUT is greater than or equal to the semantic-inactivity timeout"
+	const warnNeedle = "Codex first-turn timeout is greater than or equal to the semantic-inactivity timeout"
 
 	loadWithLoggedWarnings := func(t *testing.T, semantic, firstTurn string) string {
 		t.Helper()

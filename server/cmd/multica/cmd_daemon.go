@@ -121,6 +121,7 @@ func init() {
 	f.Duration("agent-timeout", 0, "Absolute per-run wall-clock cap; 0 = no cap, rely on the watchdogs (env: MULTICA_AGENT_TIMEOUT)")
 	f.Duration("agent-idle-watchdog", 0, "No-message watchdog window; 0 = disabled (env: MULTICA_AGENT_IDLE_WATCHDOG)")
 	f.Duration("agent-tool-watchdog", 0, "Silent in-flight tool watchdog window; 0 = disabled (env: MULTICA_AGENT_TOOL_WATCHDOG)")
+	f.Duration("codex-first-turn-timeout", 0, "Codex first-turn no-progress timeout; 0 = default 60s ceiling (env: MULTICA_CODEX_FIRST_TURN_TIMEOUT)")
 	f.Duration("codex-semantic-inactivity-timeout", 0, "Codex semantic inactivity timeout (env: MULTICA_CODEX_SEMANTIC_INACTIVITY_TIMEOUT)")
 	f.Duration("codex-handshake-timeout", 0, "Codex app-server startup RPC timeout (env: MULTICA_CODEX_HANDSHAKE_TIMEOUT)")
 	f.Int("max-concurrent-tasks", 0, "Maximum concurrent runs (env: MULTICA_DAEMON_MAX_CONCURRENT_TASKS)")
@@ -147,6 +148,7 @@ func init() {
 	rf.Duration("agent-timeout", 0, "Absolute per-run wall-clock cap; 0 = no cap, rely on the watchdogs (env: MULTICA_AGENT_TIMEOUT)")
 	rf.Duration("agent-idle-watchdog", 0, "No-message watchdog window; 0 = disabled (env: MULTICA_AGENT_IDLE_WATCHDOG)")
 	rf.Duration("agent-tool-watchdog", 0, "Silent in-flight tool watchdog window; 0 = disabled (env: MULTICA_AGENT_TOOL_WATCHDOG)")
+	rf.Duration("codex-first-turn-timeout", 0, "Codex first-turn no-progress timeout; 0 = default 60s ceiling (env: MULTICA_CODEX_FIRST_TURN_TIMEOUT)")
 	rf.Duration("codex-semantic-inactivity-timeout", 0, "Codex semantic inactivity timeout (env: MULTICA_CODEX_SEMANTIC_INACTIVITY_TIMEOUT)")
 	rf.Duration("codex-handshake-timeout", 0, "Codex app-server startup RPC timeout (env: MULTICA_CODEX_HANDSHAKE_TIMEOUT)")
 	rf.Int("max-concurrent-tasks", 0, "Maximum concurrent runs (env: MULTICA_DAEMON_MAX_CONCURRENT_TASKS)")
@@ -1005,6 +1007,10 @@ func buildDaemonStartArgs(cmd *cobra.Command) []string {
 		d, _ := cmd.Flags().GetDuration("agent-tool-watchdog")
 		args = append(args, "--agent-tool-watchdog", d.String())
 	}
+	if cmd.Flags().Changed("codex-first-turn-timeout") {
+		d, _ := cmd.Flags().GetDuration("codex-first-turn-timeout")
+		args = append(args, "--codex-first-turn-timeout", d.String())
+	}
 	if d, _ := cmd.Flags().GetDuration("codex-semantic-inactivity-timeout"); d > 0 {
 		args = append(args, "--codex-semantic-inactivity-timeout", d.String())
 	}
@@ -1176,6 +1182,10 @@ func runDaemonForeground(cmd *cobra.Command) (retErr error) {
 	}
 	if toolWatchdogOverride != nil {
 		overrides.AgentToolWatchdog = toolWatchdogOverride
+	}
+	overrides.CodexFirstTurnNoProgressTimeout, err = resolveDaemonWatchdogOverride(cmd, "codex-first-turn-timeout", "MULTICA_CODEX_FIRST_TURN_TIMEOUT", fileCfg.CodexFirstTurnTimeout)
+	if err != nil {
+		return err
 	}
 	semanticFlag, _ := cmd.Flags().GetDuration("codex-semantic-inactivity-timeout")
 	semanticOverride, err := resolveDaemonDurationOverride(semanticFlag, "MULTICA_CODEX_SEMANTIC_INACTIVITY_TIMEOUT", fileCfg.CodexSemanticInactivityTimeout)
@@ -2085,8 +2095,7 @@ func resolveDaemonAgentTimeoutOverride(cmd *cobra.Command, envName string, cfgVa
 	return &parsed, nil
 }
 
-// resolveDaemonWatchdogOverride preserves an explicit zero, which disables
-// the selected watchdog.
+// resolveDaemonWatchdogOverride preserves an explicit zero, whose meaning depends on the watchdog.
 func resolveDaemonWatchdogOverride(cmd *cobra.Command, flagName, envName, cfgValue string) (*time.Duration, error) {
 	if cmd.Flags().Changed(flagName) {
 		d, _ := cmd.Flags().GetDuration(flagName)

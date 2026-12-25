@@ -46,6 +46,7 @@ var configSetSupportedKeys = []string{
 	"agent_timeout",
 	"agent_idle_watchdog",
 	"agent_tool_watchdog",
+	"codex_first_turn_timeout",
 	"codex_semantic_inactivity_timeout",
 	"codex_handshake_timeout",
 	"codex_inherit_user_hooks",
@@ -63,11 +64,11 @@ var configSetCmd = &cobra.Command{
 		"device_name, runtime_name, workspaces_root, max_concurrent_tasks, poll_interval, ws_claim_poll_interval, " +
 		"daemon_log_max_size_mb, daemon_log_max_backups, daemon_log_max_age_days, " +
 		"heartbeat_interval, agent_timeout, agent_idle_watchdog, agent_tool_watchdog, " +
-		"codex_semantic_inactivity_timeout, codex_handshake_timeout, codex_inherit_user_hooks, " +
+		"codex_first_turn_timeout, codex_semantic_inactivity_timeout, codex_handshake_timeout, codex_inherit_user_hooks, " +
 		"disable_auto_update, auto_update_check_interval, disable_auto_reload, disable_tls_mlkem, log_level.\n\n" +
 		"The daemon keys (device_name, runtime_name, workspaces_root, max_concurrent_tasks, " +
 		"poll_interval, ws_claim_poll_interval, heartbeat_interval, agent_timeout, agent_idle_watchdog, agent_tool_watchdog, " +
-		"codex_semantic_inactivity_timeout, codex_handshake_timeout, " +
+		"codex_first_turn_timeout, codex_semantic_inactivity_timeout, codex_handshake_timeout, " +
 		"disable_auto_update, auto_update_check_interval, disable_auto_reload) mirror their " +
 		"--flag / env counterparts and are read by `daemon start` when " +
 		"neither the flag nor the env var is set. " +
@@ -81,6 +82,7 @@ var configSetCmd = &cobra.Command{
 		"Duration keys take a Go duration (e.g. '10s', '500ms', '1m30s'); " +
 		"most keys require a positive value, while agent_timeout, agent_idle_watchdog, " +
 		"and agent_tool_watchdog also accept '0s' to disable their limit. " +
+		"codex_first_turn_timeout accepts '0s' to restore the default 60s ceiling. " +
 		"disable_auto_update and disable_auto_reload take 'true' or 'false' " +
 		"(single-direction: setting one to 'true' turns that behavior off, " +
 		"'false' clears the override so env/default decides). Pass an empty " +
@@ -131,6 +133,7 @@ func runConfigShow(cmd *cobra.Command, _ []string) error {
 	fmt.Fprintf(os.Stdout, "%-34s %s\n", "agent_timeout:", agentTimeoutDisplay(cfg.AgentTimeout))
 	fmt.Fprintf(os.Stdout, "%-34s %s\n", "agent_idle_watchdog:", valueOrDefault(cfg.AgentIdleWatchdog, "(not set)"))
 	fmt.Fprintf(os.Stdout, "%-34s %s\n", "agent_tool_watchdog:", valueOrDefault(cfg.AgentToolWatchdog, "(not set)"))
+	fmt.Fprintf(os.Stdout, "%-34s %s\n", "codex_first_turn_timeout:", valueOrDefault(cfg.CodexFirstTurnTimeout, "(not set)"))
 	fmt.Fprintf(os.Stdout, "%-34s %s\n", "codex_semantic_inactivity_timeout:", valueOrDefault(cfg.CodexSemanticInactivityTimeout, "(not set)"))
 	fmt.Fprintf(os.Stdout, "%-34s %t\n", "codex_inherit_user_hooks:", cfg.CodexInheritUserHooks)
 	fmt.Fprintf(os.Stdout, "%-34s %s\n", "codex_handshake_timeout:", valueOrDefault(cfg.CodexHandshakeTimeout, "(not set)"))
@@ -295,6 +298,10 @@ func applyConfigSet(cfg *cli.CLIConfig, key, value string) error {
 		if err := assignNonNegativeDuration(&cfg.AgentToolWatchdog, key, value); err != nil {
 			return err
 		}
+	case "codex_first_turn_timeout":
+		if err := assignNonNegativeDuration(&cfg.CodexFirstTurnTimeout, key, value); err != nil {
+			return err
+		}
 	case "codex_semantic_inactivity_timeout":
 		if err := assignPositiveDuration(&cfg.CodexSemanticInactivityTimeout, key, value); err != nil {
 			return err
@@ -359,9 +366,7 @@ func assignBool(dst *bool, key, value string) error {
 }
 
 // assignPositiveDuration parses value as a strictly-positive Go duration
-// and writes the raw string into dst. Not used by agent_timeout,
-// agent_idle_watchdog, or agent_tool_watchdog, whose zero values are
-// meaningful.
+// and writes the trimmed string into dst.
 // Empty string clears the field.
 func assignPositiveDuration(dst *string, key, value string) error {
 	if value == "" {

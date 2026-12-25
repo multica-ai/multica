@@ -467,6 +467,7 @@ multica config show
 | `agent_timeout` | 不限制 | 單次執行的絕對時限 |
 | `agent_idle_watchdog` | `2h` | 沒有工具執行時的靜默上限；`0s` 關閉守護程序的整套 watchdog，`agent_tool_watchdog` 也隨之失效；Codex `clock.sleep`（最長 `12h`）期間的靜默不計入，等 sleep 結束或過了它宣告的結束時間才開始計時 |
 | `agent_tool_watchdog` | 同 `agent_idle_watchdog` | 工具執行期間的靜默上限；`0s` 表示守護程序的 watchdog 不會因工具靜默而停止執行，此時執行只受 `agent_timeout` 限制，而它預設不限制 |
+| `codex_first_turn_timeout` | `0` | Codex 首輪無進展逾時。零值保留 60 秒上限。`--codex-first-turn-timeout` 或 `MULTICA_CODEX_FIRST_TURN_TIMEOUT` 可覆寫此值。桌面版請指定 `--profile desktop-<host>`，設定後重新啟動守護程序。 |
 | `codex_semantic_inactivity_timeout` | 派生 | Codex 語義靜默閾值。未設定時取 idle 與 tool watchdog 預算中較大的那個；tool 預算為 `0` 時回落到 idle 預算；只有整套 watchdog 關閉時才保留 Codex 自己的 `10m`；Codex `clock.sleep`（最長 `12h`）期間會等到宣告的結束時間再加最多 `1m`，且從 sleep 開始起至少等滿此閾值 |
 | `codex_handshake_timeout` | `30s`；`thread/start`、`thread/resume`：`60s` | Codex app-server 啟動握手上限；顯式設定後會統一覆蓋兩類預算 |
 | `codex_inherit_user_hooks` | `false` | [繼承使用者層級 Hooks](/daemon-runtimes#codex-hooks) |
@@ -480,7 +481,7 @@ multica config show
 
 幾條取值規則：
 
-- duration 類鍵接受正的 Go duration（如 `10s`、`2h`），負值一律拒絕。只有 `agent_timeout`、`agent_idle_watchdog`、`agent_tool_watchdog` 還接受 `0s`：`agent_timeout` 設為 `0s` 表示明確關閉執行時限，兩個 watchdog 鍵設為 `0s` 關閉什麼見上表。
+- duration 類鍵接受正的 Go duration（如 `10s`、`2h`），負值一律拒絕。只有 `agent_timeout`、`codex_first_turn_timeout`、`agent_idle_watchdog`、`agent_tool_watchdog` 還接受 `0s`：`agent_timeout` 設為 `0s` 表示明確關閉執行時限，兩個 watchdog 鍵設為 `0s` 關閉什麼見上表。
 - 傳空字串清除已持久化的值，回到環境變數或內建預設，例如 `multica config set poll_interval ""`。
 - `max_concurrent_tasks` 要求非負整數。
 - 相對的 `workspaces_root` 值在儲存時會轉換為絕對路徑。

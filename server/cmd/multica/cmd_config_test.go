@@ -81,6 +81,7 @@ func TestRunConfigShowIncludesProfileAndDefaults(t *testing.T) {
 		"ws_claim_poll_interval:",
 		"heartbeat_interval:",
 		"agent_timeout:",
+		"codex_first_turn_timeout:",
 		"codex_semantic_inactivity_timeout:",
 		"codex_handshake_timeout:",
 		"codex_inherit_user_hooks:",
@@ -301,6 +302,31 @@ func TestApplyConfigSetPositiveDurationRoundTripsToDaemonResolver(t *testing.T) 
 				t.Fatalf("resolved duration = %v, want %v", got, 5*time.Second)
 			}
 		})
+	}
+}
+
+func TestCodexFirstTurnTimeoutProfile(t *testing.T) {
+	redirectTestHome(t, t.TempDir())
+	cmd := newConfigTestCmd()
+	_ = cmd.Flags().Set("profile", "desktop-example.org")
+	for _, tc := range []struct {
+		value, want string
+		invalid     bool
+	}{
+		{" 3m ", "3m", false},
+		{"-1s", "3m", true},
+		{"bad", "3m", true},
+		{"0", "0", false},
+		{"", "", false},
+	} {
+		err := runConfigSet(cmd, []string{"codex_first_turn_timeout", tc.value})
+		if (err != nil) != tc.invalid {
+			t.Fatalf("set %q: %v", tc.value, err)
+		}
+		cfg, err := cli.LoadCLIConfigForProfile("desktop-example.org")
+		if err != nil || cfg.CodexFirstTurnTimeout != tc.want {
+			t.Fatalf("after %q: got %q, %v; want %q", tc.value, cfg.CodexFirstTurnTimeout, err, tc.want)
+		}
 	}
 }
 
