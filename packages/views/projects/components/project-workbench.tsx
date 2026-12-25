@@ -1,5 +1,6 @@
 "use client";
 
+import { UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import { Spinner } from "@multica/ui/components/ui/spinner";
 import { createPortal } from "react-dom";
 import { DropdownMenuItem } from "@multica/ui/components/ui/dropdown-menu";
@@ -1023,21 +1024,21 @@ export function ProjectWorkbench({
             </IssuePeekActionsContext.Provider>
           </ListAnchorContext.Provider>
         </div>
-        {/* Fade the hint over the first real frame without holding back the board. */}
-        {expanded && (
-          <AnimatePresence>
-            {opening === "slow" && (
-              <motion.div
-                className="pointer-events-none absolute inset-0 z-20 grid place-items-center"
-                exit={{ opacity: 0 }}
-                transition={{ delay: 0.1, duration: 0.2 }}
-              >
-                <span className="inline-flex rounded-full bg-surface p-2 text-muted-foreground shadow-surface">
-                  <Spinner />
-                </span>
-              </motion.div>
+        {/* Fade in only. A ready board must never share a frame with the spinner. */}
+        {expanded && opening === "slow" && (
+          <motion.div
+            className={cn(
+              "pointer-events-none absolute inset-y-0 right-0 z-20 grid place-items-center",
+              single ? "w-full" : "w-[var(--workspace-width,52%)]",
             )}
-          </AnimatePresence>
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            transition={{ duration: UI_MOTION_DURATION.fast, ease: UI_EASE_OUT }}
+          >
+            <span className="inline-flex rounded-full bg-surface p-2 text-muted-foreground shadow-surface">
+              <Spinner />
+            </span>
+          </motion.div>
         )}
         {/* Preserve board and column scroll nodes, but suspend hidden shortcuts and effects. */}
         {visited && (

@@ -505,6 +505,24 @@ describe("ProjectWorkbench right sidebar shortcut", () => {
     }
   });
 
+  it("removes the slow loading indicator on the first ready board frame", () => {
+    vi.useFakeTimers();
+    taskSurface.isLoading = true;
+    try {
+      const { rerenderWorkbench } = renderWorkbench();
+      fireEvent.click(screen.getByTestId("project-workbench-expand-btn"));
+      act(() => vi.advanceTimersByTime(400));
+      const indicator = screen.getByRole("status", { name: "Loading" });
+      taskSurface.isLoading = false;
+      rerenderWorkbench();
+      expect(screen.getByTestId("project-workbench-expanded")).not.toHaveClass("invisible");
+      expect(indicator).not.toBeInTheDocument();
+    } finally {
+      taskSurface.isLoading = false;
+      vi.useRealTimers();
+    }
+  });
+
   it("selects the board and exposes its layout menu while the split is still painted", () => {
     vi.useFakeTimers();
     taskSurface.isLoading = true;
