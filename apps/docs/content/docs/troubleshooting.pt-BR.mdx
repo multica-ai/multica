@@ -139,6 +139,8 @@ Abra o **log de execução** da tarefa e confira o status atual da execução e 
 3. O agente ainda tem margem de concorrência disponível?
 4. O daemon ainda tem capacidade global de execução?
 
+A barra inferior só avisa sobre execuções que aguardam suas próprias máquinas offline. Se o runtime pertencer a um colega, peça a ele que coloque a máquina online novamente.
+
 Um agente executa no máximo 6 execuções simultâneas por padrão; um único daemon executa no máximo 20. Ao atingir o limite, novas execuções ficam na fila até que uma ativa termine. As execuções também continuam na fila enquanto o runtime está offline; elas só falham quando o runtime deixa de enviar heartbeats por mais tempo do que a janela de reconexão e a própria execução aguardou por esse mesmo tempo, então uma fila longa atrás de um runtime ocupado nunca expira por espera, e atribuir trabalho a uma máquina já offline ainda oferece a janela completa para trazê-la de volta.
 
 ```bash

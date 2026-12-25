@@ -2,6 +2,7 @@ import { act, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   configureShortcutPlatform,
+  createShortcutChord,
   useShortcutStore,
 } from "@multica/core/shortcuts";
 
@@ -131,5 +132,62 @@ describe("right sidebar shortcut", () => {
     expect(onToggle).not.toHaveBeenCalled();
     expect(event.defaultPrevented).toBe(false);
     unmount();
+  });
+
+  describe("inside editable controls", () => {
+    function setup(inDialog = false) {
+      configureShortcutPlatform("macos");
+      const onToggle = vi.fn();
+      const target = document.createElement("div");
+      vi.spyOn(target, "getClientRects").mockReturnValue([{}] as unknown as DOMRectList);
+      const host = document.createElement("div");
+      if (inDialog) host.setAttribute("role", "dialog");
+      const input = host.appendChild(document.createElement("textarea"));
+      document.body.append(host);
+      const { unmount } = renderHook(() => useRightSidebarShortcut({ current: target }, onToggle));
+      const press = (on: EventTarget, init: KeyboardEventInit) => {
+        const event = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init });
+        act(() => { on.dispatchEvent(event); });
+        return event;
+      };
+      return { input, onToggle, press, cleanup: () => { unmount(); host.remove(); } };
+    }
+
+    it("toggles on a Command chord", () => {
+      const { input, onToggle, press, cleanup } = setup();
+      expect(press(input, { key: "/", metaKey: true }).defaultPrevented).toBe(true);
+      expect(onToggle).toHaveBeenCalledTimes(1);
+      cleanup();
+    });
+
+    it("leaves chords the editor consumed or that belong to an IME alone", () => {
+      const { input, onToggle, press, cleanup } = setup();
+      press(input, { key: "/", metaKey: true, isComposing: true });
+      input.addEventListener("keydown", (event) => event.preventDefault());
+      press(input, { key: "/", metaKey: true });
+      expect(onToggle).not.toHaveBeenCalled();
+      cleanup();
+    });
+
+    it.each([
+      ["plain", createShortcutChord("]"), { key: "]" }],
+      ["Shift", createShortcutChord("B", { shift: true }), { key: "B", shiftKey: true }],
+      ["Option", createShortcutChord("B", { alt: true }), { key: "∫", code: "KeyB", altKey: true }],
+    ])("types a rebound %s key instead of toggling", (_name, shortcut, init) => {
+      const { input, onToggle, press, cleanup } = setup();
+      act(() => useShortcutStore.getState().setShortcut("toggleRightSidebar", shortcut));
+      expect(press(input, init).defaultPrevented).toBe(false);
+      expect(onToggle).not.toHaveBeenCalled();
+      press(document.body, init);
+      expect(onToggle).toHaveBeenCalledTimes(1);
+      cleanup();
+    });
+
+    it("does not toggle the page behind a dialog field", () => {
+      const { input, onToggle, press, cleanup } = setup(true);
+      expect(press(input, { key: "/", metaKey: true }).defaultPrevented).toBe(false);
+      expect(onToggle).not.toHaveBeenCalled();
+      cleanup();
+    });
   });
 });

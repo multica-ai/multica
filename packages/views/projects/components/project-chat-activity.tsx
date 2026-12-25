@@ -80,10 +80,15 @@ export function useHasUnlistedReplies(visible: string[]) {
   return use(Replies).some(row => !visible.includes(row.project_id));
 }
 
-export function ProjectReplyMark({ projectId, exclude, overlay }: {
+export function useHasProjectReply(projectId: string) {
+  return use(Replies).some(row => row.project_id === projectId);
+}
+
+export function ProjectReplyMark({ projectId, exclude, className }: {
   projectId?: string;
   exclude?: string[];
-  overlay?: boolean;
+  /** Places the dot: a row-end slot, or an icon corner. Inline by default. */
+  className?: string;
 }) {
   const rows = use(Replies);
   const { t } = useT("projects");
@@ -93,8 +98,7 @@ export function ProjectReplyMark({ projectId, exclude, overlay }: {
   const label = failed ? t(($) => $.lead_failed) : t(($) => $.lead_reply);
   return (
     <span role="img" aria-label={label} title={label} data-project-reply={failed ? "failed" : "unread"}
-      className={cn("flex items-center justify-center before:absolute before:-inset-1",
-        overlay ? "absolute -right-0.5 top-0 size-3 rounded-full bg-sidebar" : "relative shrink-0")}>
+      className={cn("relative flex shrink-0 items-center justify-center before:absolute before:-inset-1", className)}>
       <span className={cn("size-1.5 rounded-full", failed ? "bg-destructive/60 dark:bg-destructive/80" : "bg-brand")} />
     </span>
   );

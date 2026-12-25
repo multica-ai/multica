@@ -197,8 +197,8 @@ Word（`.docx`）、Excel（`.xlsx`、`.xls`）和压缩包（`.zip`、`.tar`、
 | `RATE_LIMIT_API_TASK_PER_HOUR` | `0` | 智能体执行每小时可发出的 API 请求数，按智能体所有者在每个工作区计；`0` 为不限 |
 | `RATE_LIMIT_API_UNAUTHENTICATED_PER_HOUR` | `0` | 同一客户端 IP 每小时允许的认证失败次数，超出后 API 返回 `429` 而不是 `401`；`0` 为不限 |
 | `RATE_LIMIT_API_ACTION` | `enforce` | `enforce` 用 `429` 拒绝超出 `RATE_LIMIT_API_*` 额度的请求；`observe` 只在指标和 `X-RateLimit-*` header 中报告；`off` 关闭 |
-| `RATE_LIMIT_TRUSTED_PROXIES` | 空 | 允许提供 `X-Forwarded-For` 的代理 CIDR，逗号分隔 |
-| `MULTICA_TRUSTED_PROXIES` | 空 | 自动化 webhook 与实时连接使用的可信代理 CIDR |
+| `MULTICA_TRUSTED_PROXIES` | 空 | 允许通过 `X-Forwarded-For` 上报客户端地址的代理 CIDR，逗号分隔。限流、webhook、实时连接、请求日志和审计记录都用它。部署在反向代理后面时必须设置 |
+| `RATE_LIMIT_TRUSTED_PROXIES` | 空 | `MULTICA_TRUSTED_PROXIES` 的旧名称，已弃用；两者都设置时同时信任 |
 
 反向代理后的部署需要填写真实代理网段。不要直接信任所有来源，否则客户端可以伪造转发 IP。
 
@@ -216,7 +216,7 @@ Word（`.docx`）、Excel（`.xlsx`、`.xls`）和压缩包（`.zip`、`.tar`、
 | `COMPOSE_PROFILES` | Compose | 空 | 加入 `collab`（`COMPOSE_PROFILES=collab`）以启动 collab 服务 |
 | `COLLAB_INTERNAL_URL` | backend | 空（Compose 在设置 `COLLAB_SECRET` 时推导为 `http://collab:8095`） | 后端访问 collab 的地址；此项或 `COLLAB_SECRET` 任一为空时关闭实时协同编辑 |
 | `COLLAB_CALLBACK_ADDR` | backend | `:8096` | 后端提供给 collab 读取和保存文档的回调监听地址。不要对外暴露端口或经反向代理转发；公网监听端口对这些路径返回 `403` |
-| `COLLAB_MAX_SOCKETS_PER_CLIENT` | backend | `100` | 单个客户端 IP 通过 `/collab` 可同时保持的实时编辑 WebSocket 上限；经代理时遵循 `RATE_LIMIT_TRUSTED_PROXIES` |
+| `COLLAB_MAX_SOCKETS_PER_CLIENT` | backend | `100` | 单个客户端 IP 通过 `/collab` 可同时保持的实时编辑 WebSocket 上限；经代理时遵循 `MULTICA_TRUSTED_PROXIES` |
 | `MULTICA_API_URL` | collab | 必填（Compose 设为 `http://backend:8096`） | collab 访问后端回调监听器的地址 |
 | `COLLAB_PORT` | collab | `8095` | collab 服务监听端口 |
 | `MULTICA_CDN_DOMAIN` | collab | 空 | 须与后端返回的 CDN 域名一致（使用 S3 时为 `CLOUDFRONT_DOMAIN`，使用本地上传时为 `LOCAL_UPLOAD_BASE_URL` 的主机名，未设置则留空） |
@@ -344,7 +344,7 @@ API key 与 base URL 都为空时，这一层关闭，不会发出任何上游�
 | `MULTICA_GC_MAX_BYTES` | `50GiB` | 工作区根目录的软磁盘配额上限（支持字节数或 `KB`/`KiB`/`MB`/`MiB`/`GB`/`GiB`/`TB`/`TiB`）。超限时按安全优先级 LRU 驱逐（终态目录 → 构建产物 → 干净无改动/已合入检出 → 干净已推送检出）；`0` 表示关闭 |
 | `MULTICA_GC_GO_CACHE_MAX_BYTES` | `20GiB` | 各次运行共用的 Go 构建缓存（`~/.multica` 下的 `cache/go-build`，以 `GOCACHE` 提供给运行）的容量上限。超限时从最久未使用的条目开始删除；最近 2 小时内用过的条目和有进程正在运行的可执行文件会保留。`0` 表示运行继续使用你自己的 Go 缓存，守护进程不会清理它。你自己设置的 `GOCACHE`（守护进程的环境变量、`go env -w` 或智能体的自定义环境变量）保持不变 |
 | `MULTICA_GC_DISK_LOW_WATERMARK` | `30GiB` | 工作区根目录所在卷的剩余空间低于该值时立即清理，不等下一轮：先清理共用的 Go 构建缓存，仍不足的部分再按 `MULTICA_GC_MAX_BYTES` 的配额优先级回收（该配额为 `0` 时跳过）。最多取卷容量的 15%，但不低于 `MULTICA_GC_DISK_CRITICAL_WATERMARK`；`0` 表示关闭 |
-| `MULTICA_GC_DISK_CRITICAL_WATERMARK` | `5GiB` | 剩余空间低于该值时，守护进程暂停领取新任务，空间恢复后继续。运行中的任务不受影响，`multica daemon status` 会显示原因；`0` 表示关闭 |
+| `MULTICA_GC_DISK_CRITICAL_WATERMARK` | `5GiB` | 剩余空间低于该值时，守护进程暂停领取新任务，空间恢复后继续。运行中的任务不受影响，`multica daemon status` 会显示原因。默认值最多取卷容量的 10%，自行设置的值按原值生效；`0` 表示关闭 |
 | `MULTICA_GC_REPO_TTL` | `30d` | 不再被引用、也没有 worktree 的裸仓库缓存，多久没有检出后删除；`0` 表示不删 |
 | `MULTICA_GC_REPO_MAINTENANCE_ENABLED` | `true` | 删掉过期的智能体分支后，是否对空闲仓库缓存运行 `git reflog expire` 和 `git gc`；设为 `false` 只关掉这一步 |
 | `MULTICA_GC_REPO_PRUNE_AGE` | `7d` | 裸仓库维护执行 `git reflog expire` 和 `git gc --prune` 时使用的过期窗口 |

@@ -194,6 +194,9 @@
       "short_hint": "Garder les fils longs compacts"
     },
     "comments_title": "Commentaires et discussions",
+    "layout_title": "Interface",
+    "classic_layout": "Utiliser l’ancienne interface",
+    "classic_layout_description": "Sur cet appareil uniquement. Les projets conservent la nouvelle interface. L’ancienne interface sera supprimée à terme.",
     "region_title": "Langue et heure",
     "issue_fields_title": "Champs affichés à la création de tâches",
     "issue_fields": {

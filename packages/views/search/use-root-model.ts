@@ -27,7 +27,7 @@ import type { IssueTarget, PaletteCommand, PaletteCommandGroup } from "./types";
 import type { AgentEntry } from "./use-actor-directory";
 import { useObjectSearch, type ObjectHits, type PaletteDoc, type Scored } from "./use-object-search";
 import { useRecentItems, type RecentItem } from "./use-recent-items";
-import { useServerSearch, type SearchResults } from "./use-server-search";
+import { useServerSearch, type ServerSearch } from "./use-server-search";
 import { useSettingsSearch, type PaletteSettingHit } from "./use-settings-search";
 import { useDocSearch } from "./use-doc-search";
 
@@ -98,7 +98,7 @@ export interface RootModel {
   pages: Scored<NavPage>[];
   settings: Scored<PaletteSettingHit>[];
   objects: ObjectHits;
-  server: { results: SearchResults; isLoading: boolean; stale: boolean };
+  server: ServerSearch;
   partitioned: ReturnType<typeof partitionAggregatedSearchResults>;
   liveIssueScore: number;
   liveProjectScore: number;

@@ -136,6 +136,12 @@
     "update_failed": "Update failed",
     "assigned": "Assigned {{identifier}} to {{name}}"
   },
+  "search_status": {
+    "comments_incomplete": "Comments weren't fully searched, so some issues may be missing.",
+    "no_title_matches": "No matches in titles or descriptions. Comments weren't fully searched.",
+    "failed": "The search didn't finish.",
+    "retry": "Retry"
+  },
   "empty": {
     "no_results": "No results found.",
     "no_labels": "No labels",

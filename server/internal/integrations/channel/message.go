@@ -1,6 +1,10 @@
 package channel
 
-import "encoding/json"
+import (
+	"encoding/json"
+
+	"github.com/multica-ai/multica/server/internal/imagemetadata"
+)
 
 // ChatType discriminates a 1:1 direct conversation with the bot from a
 // multi-party group chat. Product behavior differs: direct chats ingest
@@ -97,6 +101,9 @@ type MediaRef struct {
 	MimeType string
 	// SizeBytes is the object size in bytes, or 0 when unknown.
 	SizeBytes int64
+	// ImageSize is the displayed pixel size of an image, zero when unknown.
+	// It lets clients reserve the image's box before the file loads.
+	ImageSize imagemetadata.Size
 	// InlinePlaceholder is an optional exact marker in the durable message
 	// body that this attachment should replace with a stable Markdown link.
 	// Empty keeps the attachment standalone and preserves existing platform

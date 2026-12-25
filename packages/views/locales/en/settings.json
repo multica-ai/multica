@@ -194,6 +194,9 @@
       "short_hint": "Keep long discussions compact"
     },
     "comments_title": "Comments & discussion",
+    "layout_title": "Layout",
+    "classic_layout": "Use classic layout",
+    "classic_layout_description": "Only on this device. Projects keep the new layout. The classic layout will be removed in the future.",
     "region_title": "Language & time",
     "issue_fields_title": "Fields shown when creating issues",
     "issue_fields": {

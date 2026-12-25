@@ -82,17 +82,12 @@ html[lang="zh-TW"] {
   );
 }
 
-/* The same width, published for full-window overlays in shared views (the
-   attachment viewer, the deliverables overview), and the buttons' height, for
-   sheets, which start below them. They portal to <body>, so they read both
-   from <html>, which useWindowControlsRootMarker marks while the caption
-   buttons are drawn. Unset (so 0) on macOS, Linux, the web app,
+/* The caption buttons' height, published for sheets and full-window overlays
+   in shared views (the attachment viewer, the deliverables overview), which
+   start below them. They portal to <body>, so they read it from <html>, which
+   useWindowControlsRootMarker marks while the caption buttons are drawn. Unset (so 0) on macOS, Linux, the web app,
    and in Windows fullscreen. */
 html[data-titlebar-overlay="true"] {
-  --window-controls-inset-end: max(
-    0px,
-    calc(100vw - env(titlebar-area-width, calc(100vw - 138px)) - env(titlebar-area-x, 0px))
-  );
   --window-controls-inset-top: calc(
     env(titlebar-area-y, 0px) + env(titlebar-area-height, 40px)
   );

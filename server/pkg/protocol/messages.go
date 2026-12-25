@@ -286,7 +286,8 @@ type PendingWorkPayload struct {
 	Kind      string `json:"kind,omitempty"`
 }
 
-// TaskProgressPayload is sent from daemon to server during task execution.
+// TaskProgressPayload is published by the server when a run starts. Step 1 is
+// the launch, the only step published today.
 type TaskProgressPayload struct {
 	TaskID  string `json:"task_id"`
 	Summary string `json:"summary"`

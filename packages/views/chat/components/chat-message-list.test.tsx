@@ -818,6 +818,41 @@ describe("ChatMessageList quick actions", () => {
     expect(screen.queryByText("Follow-up questions")).toBeNull();
   });
 
+  it("removes suggestions in the commit that adds the sent message", async () => {
+    const qc = new QueryClient();
+    const reply = {
+      id: "assistant-1",
+      chat_session_id: "session-1",
+      role: "assistant" as const,
+      content: "Ready.",
+      task_id: null,
+      created_at: "2026-07-22T00:00:00Z",
+      quick_actions: [{ label: "Continue", prompt: "Continue" }],
+    };
+    const view = (sent: boolean) => (
+      <I18nProvider locale="en" resources={TEST_RESOURCES}>
+        <QueryClientProvider client={qc}>
+          <ChatMessageList
+            messages={sent
+              ? [reply, { ...reply, id: "optimistic:1", role: "user" as const, content: "Next", quick_actions: undefined }]
+              : [reply]}
+            pendingTask={sent ? { task_id: "optimistic:1", status: "queued" } : null}
+            availability="online"
+            onQuickAction={vi.fn()}
+            quickActionsDisabled={sent}
+          />
+        </QueryClientProvider>
+      </I18nProvider>
+    );
+    const { rerender } = render(view(false));
+    await screen.findByRole("button", { name: "Continue" });
+
+    rerender(view(true));
+    expect(screen.getByText("Next")).toBeInTheDocument();
+    // Not an exiting copy either: it would hold its height, then pull the text down.
+    expect(screen.queryByText("Continue")).toBeNull();
+  });
+
   it("renders suggestions only on the trailing assistant turn and retires older turns", async () => {
     const qc = new QueryClient();
     const { rerender } = render(

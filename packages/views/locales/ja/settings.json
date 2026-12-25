@@ -193,6 +193,9 @@
       "short_hint": "長いコメントを折りたたむ"
     },
     "comments_title": "コメントとディスカッション",
+    "layout_title": "レイアウト",
+    "classic_layout": "旧レイアウトを使用",
+    "classic_layout_description": "この端末にのみ適用されます。プロジェクトは新レイアウトのままです。旧レイアウトは将来廃止されます。",
     "region_title": "言語と時間",
     "issue_fields_title": "タスク作成時に表示するフィールド",
     "issue_fields": {

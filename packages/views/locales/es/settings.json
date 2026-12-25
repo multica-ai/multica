@@ -201,6 +201,9 @@
       "unsupported": "No disponible al crear con un agente"
     },
     "issue_fields_title": "Campos al crear tareas",
+    "layout_title": "Diseño",
+    "classic_layout": "Usar el diseño clásico",
+    "classic_layout_description": "Solo en este dispositivo. Los proyectos mantienen el nuevo diseño. El diseño clásico se eliminará en el futuro.",
     "region_title": "Idioma y hora",
     "auto_fold_agent_handoffs": {
       "title": "Contraer pases internos del equipo",

@@ -194,6 +194,9 @@
       "short_hint": "Manter discussões longas compactas"
     },
     "comments_title": "Comentários e discussões",
+    "layout_title": "Layout",
+    "classic_layout": "Usar o layout clássico",
+    "classic_layout_description": "Somente neste dispositivo. Os projetos mantêm o novo layout. O layout clássico será removido no futuro.",
     "region_title": "Idioma e fuso",
     "issue_fields_title": "Campos exibidos ao criar tarefas",
     "issue_fields": {

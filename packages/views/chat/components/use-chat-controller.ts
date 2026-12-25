@@ -597,6 +597,7 @@ export function useChatController(opts?: {
     pendingTask: workspace.conversation.pendingTask,
     pendingTaskLoading: workspace.conversation.pendingTaskLoading,
     optimisticMessages: workspace.conversation.optimisticMessages,
+    optimisticBaselineById: workspace.conversation.optimisticBaselineById,
   });
 
   const conversation = {
