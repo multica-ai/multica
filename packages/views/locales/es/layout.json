@@ -96,8 +96,9 @@
     "done": "Entendido",
     "progress": "Paso {{current}} de {{total}}",
     "chat": {
-      "title": "Encuentra chats y agentes",
-      "body": "Busca conversaciones anteriores en Chat, arriba en la barra lateral. Abre Agentes y squads con el icono de dos robots abajo a la izquierda y selecciona Nuevo agente."
+      "title": "Encuentra chats y la barra de accesos",
+      "body": "Busca conversaciones anteriores en Chat, arriba en la barra lateral. A la derecha de tu avatar, la barra de accesos rápidos reúne Agentes y squads (icono de dos robots, donde puedes crear un Nuevo agente), Runtimes, Analítica y Ajustes.",
+      "body_collapsed": "Busca conversaciones anteriores en Chat, arriba en la barra lateral. Sobre tu avatar abajo, la barra de accesos rápidos reúne Agentes y squads (icono de dos robots, donde puedes crear un Nuevo agente), Runtimes, Analítica y Ajustes."
     },
     "inbox": {
       "title": "Empieza por «Requiere atención» en tu bandeja",
@@ -123,8 +124,8 @@
       "title": "Una nueva interfaz",
       "close": "Cerrar",
       "chat": {
-        "title": "Chat y agentes",
-        "body": "Expande la barra lateral para buscar chats arriba o crear agentes con el icono de dos robots abajo a la izquierda."
+        "title": "Chat y accesos rápidos",
+        "body": "Expande la barra lateral para buscar chats arriba y usa los accesos junto a tu avatar para Agentes y squads (icono de dos robots, para crear agentes), Runtimes, Analítica y Ajustes."
       },
       "inbox": {
         "title": "Bandeja de entrada",

@@ -74,8 +74,9 @@
     "done": "Compris",
     "progress": "Étape {{current}} sur {{total}}",
     "chat": {
-      "title": "Retrouver les discussions et les agents",
-      "body": "Retrouvez vos échanges dans Discussion en haut de la barre latérale. En bas à gauche, ouvrez Agents et squads avec l’icône à deux robots, puis choisissez Nouvel agent."
+      "title": "Discussions et barre d’actions rapides",
+      "body": "Retrouvez vos échanges dans Discussion en haut de la barre latérale. À droite de votre avatar, la barre d’actions rapides regroupe Agents et squads (icône à deux robots, pour créer un Nouvel agent), Runtimes, Statistiques et Paramètres.",
+      "body_collapsed": "Retrouvez vos échanges dans Discussion en haut de la barre latérale. Au-dessus de votre avatar en bas, la barre d’actions rapides regroupe Agents et squads (icône à deux robots, pour créer un Nouvel agent), Runtimes, Statistiques et Paramètres."
     },
     "inbox": {
       "title": "Commencez par « À traiter » dans la boîte de réception",
@@ -101,8 +102,8 @@
       "title": "Une nouvelle interface",
       "close": "Fermer",
       "chat": {
-        "title": "Discussions et agents",
-        "body": "Dépliez la barre latérale pour retrouver les discussions en haut ou créer un agent avec l’icône à deux robots en bas à gauche."
+        "title": "Discussions et actions rapides",
+        "body": "Dépliez la barre latérale pour retrouver vos discussions en haut et utilisez les actions à droite de votre avatar pour Agents et squads (icône à deux robots, pour créer un agent), Runtimes, Statistiques et Paramètres."
       },
       "inbox": {
         "title": "Boîte de réception",

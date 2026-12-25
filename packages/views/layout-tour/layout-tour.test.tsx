@@ -77,7 +77,7 @@ const click = async (name: string) => {
 const heading = (name: string) => screen.queryByRole("heading", { name });
 const ring = () => document.documentElement.dataset.layoutTour;
 
-const STEP_1 = "Find chats and agents";
+const STEP_1 = "Find chats and the quick-action bar";
 const STEP_2 = "Start with Needs me in your inbox";
 const LEAD = "Talk to a Lead Agent in your project";
 const BOARD = "Your board is here";
@@ -111,7 +111,7 @@ describe("LayoutTour", () => {
     const view = await start();
     expect(heading(STEP_1)).toBeInTheDocument();
     expect(ring()).toBe("chat agents");
-    expect(screen.getByText(/two-robot icon.*New agent/)).toBeInTheDocument();
+    expect(screen.getByText(/quick-action bar to the right of your avatar.*two-robot icon.*New agent.*Runtimes, Analytics, and Settings/)).toBeInTheDocument();
     // Seen as soon as it shows, and it keeps release highlights away.
     expect(env.markLayoutTourSeen).toHaveBeenCalledTimes(1);
     expect(useSessionPromptStore.getState()).toMatchObject({ corner: "tour", deckDealt: true });
@@ -222,9 +222,10 @@ describe("LayoutTour", () => {
     expect(heading(STEP_2)).toBeInTheDocument();
   });
 
-  it("only asks people to expand the sidebar while the pencil is hidden", async () => {
+  it("adapts step 1 and inbox wording when the sidebar is collapsed", async () => {
     env.open = false;
     const view = await start();
+    expect(screen.getByText(/quick-action bar above your avatar/)).toBeInTheDocument();
     await click("Next");
     expect(screen.getByText(/expand the sidebar and select the pencil/)).toBeInTheDocument();
     env.open = true;
@@ -240,7 +241,7 @@ describe("LayoutTour", () => {
     useSessionPromptStore.getState().releaseCorner("star");
     await wait(LAYOUT_TOUR_RETRY_MS);
     expect(heading("A new look")).toBeInTheDocument();
-    expect(screen.getByText(/Expand the sidebar.*two-robot icon.*create an agent/)).toBeInTheDocument();
+    expect(screen.getByText(/Expand the sidebar.*quick-action bar beside your avatar.*two-robot icon.*Runtimes, Analytics, and Settings/)).toBeInTheDocument();
     expect(screen.getByText(/Use the pencil at the top to create an issue/)).toBeInTheDocument();
     expect(screen.getByText(/remembers your choice for each project/)).toBeInTheDocument();
     await click("Got it");
@@ -259,15 +260,21 @@ describe("LayoutTour", () => {
   it("keeps tour copy complete and properly spaced across every locale", () => {
     const pencilWord = /pencil|lápiz|lápis|crayon|鉛筆|연필|карандаш|铅笔/i;
     const robotWord = /robot|robô|робот|机器人|機器人|ロボット|로봇/i;
+    const settingsWord = /settings|ajustes|paramètres|設定|설정|configurações|настройки|设置/i;
     type TourCopy = {
-      chat: { body: string };
+      chat: { body: string; body_collapsed: string };
       inbox: { body: string; body_collapsed: string };
       card: { chat: { body: string }; inbox: { body: string } };
     };
     for (const [locale, bundle] of Object.entries(RESOURCES)) {
       const tour = (bundle.layout as { layout_tour: TourCopy }).layout_tour;
-      expect(tour.chat.body, `${locale} chat.body`).toMatch(robotWord);
-      expect(tour.card.chat.body, `${locale} card.chat.body`).toMatch(robotWord);
+      expect(tour.chat.body, `${locale} chat.body`).not.toBe(tour.chat.body_collapsed);
+      expect(tour.chat.body, `${locale} chat.body robot`).toMatch(robotWord);
+      expect(tour.chat.body, `${locale} chat.body settings`).toMatch(settingsWord);
+      expect(tour.chat.body_collapsed, `${locale} chat.body_collapsed robot`).toMatch(robotWord);
+      expect(tour.chat.body_collapsed, `${locale} chat.body_collapsed settings`).toMatch(settingsWord);
+      expect(tour.card.chat.body, `${locale} card.chat.body robot`).toMatch(robotWord);
+      expect(tour.card.chat.body, `${locale} card.chat.body settings`).toMatch(settingsWord);
       expect(tour.inbox.body, `${locale} inbox.body`).not.toBe(tour.inbox.body_collapsed);
       expect(tour.inbox.body, `${locale} inbox.body spacing`).not.toContain("。 ");
       expect(tour.inbox.body_collapsed, `${locale} inbox.body_collapsed spacing`).not.toContain("。 ");

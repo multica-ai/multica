@@ -358,6 +358,9 @@ function StepBody({ target, wsId, project }: { target: Target; wsId: string; pro
   const { data: agents = [] } = useQuery({ ...agentListOptions(wsId), enabled: target.step === "lead" });
   const { open } = useSidebar();
   const chat = tProjects(($) => $.workbench.conversation);
+  if (target.step === "chat") {
+    return open ? t(($) => $.layout_tour.chat.body) : t(($) => $.layout_tour.chat.body_collapsed);
+  }
   if (target.step === "inbox") {
     return open ? t(($) => $.layout_tour.inbox.body) : t(($) => $.layout_tour.inbox.body_collapsed);
   }

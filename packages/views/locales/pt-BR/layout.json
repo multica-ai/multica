@@ -74,8 +74,9 @@
     "done": "Entendi",
     "progress": "Etapa {{current}} de {{total}}",
     "chat": {
-      "title": "Encontre conversas e agentes",
-      "body": "Veja conversas anteriores em Chat, no topo da barra lateral. Abra Agentes e squads pelo ícone de dois robôs no canto inferior esquerdo e selecione Novo agente."
+      "title": "Conversas e barra de ações rápidas",
+      "body": "Veja conversas anteriores em Chat, no topo da barra lateral. À direita do seu avatar, a barra de ações rápidas reúne Agentes e squads (ícone de dois robôs, onde você cria um Novo agente), Runtimes, Análises e Configurações.",
+      "body_collapsed": "Veja conversas anteriores em Chat, no topo da barra lateral. Acima do seu avatar na parte inferior, a barra de ações rápidas reúne Agentes e squads (ícone de dois robôs, onde você cria um Novo agente), Runtimes, Análises e Configurações."
     },
     "inbox": {
       "title": "Comece por “Precisa de mim” na caixa de entrada",
@@ -101,8 +102,8 @@
       "title": "Um novo visual",
       "close": "Fechar",
       "chat": {
-        "title": "Chat e agentes",
-        "body": "Expanda a barra lateral para ver conversas no topo ou criar um agente pelo ícone de dois robôs no canto inferior esquerdo."
+        "title": "Chat e ações rápidas",
+        "body": "Expanda a barra lateral para ver conversas no topo e use as ações ao lado do seu avatar para Agentes e squads (ícone de dois robôs, para criar um agente), Runtimes, Análises e Configurações."
       },
       "inbox": {
         "title": "Caixa de entrada",

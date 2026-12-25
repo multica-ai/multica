@@ -74,8 +74,9 @@
     "done": "Got it",
     "progress": "Step {{current}} of {{total}}",
     "chat": {
-      "title": "Find chats and agents",
-      "body": "Find past conversations under Chat near the top of the sidebar. To create an agent, open Agents & squads with the two-robot icon at the bottom left, then select New agent."
+      "title": "Find chats and the quick-action bar",
+      "body": "Find past conversations under Chat near the top of the sidebar. The quick-action bar to the right of your avatar holds Agents & squads (the two-robot icon, where you select New agent), Runtimes, Analytics, and Settings.",
+      "body_collapsed": "Find past conversations under Chat near the top of the sidebar. The quick-action bar above your avatar at the bottom holds Agents & squads (the two-robot icon, where you select New agent), Runtimes, Analytics, and Settings."
     },
     "inbox": {
       "title": "Start with Needs me in your inbox",
@@ -101,8 +102,8 @@
       "title": "A new look",
       "close": "Close",
       "chat": {
-        "title": "Chat and agents",
-        "body": "Expand the sidebar to find past chats at the top, or use the two-robot icon at the bottom left to create an agent."
+        "title": "Chat and quick actions",
+        "body": "Expand the sidebar for past chats at the top, and use the quick-action bar beside your avatar for Agents & squads (two-robot icon, to create an agent), Runtimes, Analytics, and Settings."
       },
       "inbox": {
         "title": "Inbox",
