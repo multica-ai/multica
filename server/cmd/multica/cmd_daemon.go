@@ -639,6 +639,15 @@ func runDaemonBackground(cmd *cobra.Command) error {
 		return err
 	}
 
+	// `config set` warns about a persisted root; the flag never goes through it.
+	if v := flagString(cmd, "workspaces-root"); v != "" {
+		if root, err := daemon.ResolveWorkspacesRoot(profile, v); err == nil {
+			if warning := occupiedWorkspacesRootWarning(root); warning != "" {
+				fmt.Fprintln(os.Stderr, warning)
+			}
+		}
+	}
+
 	// Hint about boot autostart / refresh an owned entry. Never creates a
 	// registration — only 'multica daemon autostart enable' does that.
 	syncDaemonAutostart(profile, true)
@@ -1733,11 +1742,11 @@ func daemonStatusHealthPort(cmd *cobra.Command) (int, error) {
 		return resolveHealthPort(profile), nil
 	}
 	if profile != "" {
-		return 0, fmt.Errorf("daemon status --profile is not available inside a daemon-managed task")
+		return 0, fmt.Errorf("daemon status --profile is not available inside a daemon-managed task%s", taskMarkerHint())
 	}
 	raw := strings.TrimSpace(os.Getenv("MULTICA_DAEMON_PORT"))
 	if raw == "" {
-		return 0, fmt.Errorf("daemon status inside a daemon-managed task requires the daemon-injected MULTICA_DAEMON_PORT")
+		return 0, fmt.Errorf("daemon status inside a daemon-managed task requires the daemon-injected MULTICA_DAEMON_PORT%s", taskMarkerHint())
 	}
 	port, err := strconv.Atoi(raw)
 	if err != nil || port <= 0 {

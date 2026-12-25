@@ -10,6 +10,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/multica-ai/multica/server/internal/cli"
+	"github.com/multica-ai/multica/server/internal/daemon/execenv"
 )
 
 func newConfigTestCmd() *cobra.Command {
@@ -554,5 +555,106 @@ func TestConfigSetHelpMatchesDaemonStartFlags(t *testing.T) {
 	wantHooksHelp := "codex_inherit_user_hooks accepts true or false (default false). MULTICA_CODEX_INHERIT_USER_HOOKS overrides the profile. There is no startup flag. Restart the daemon to apply changes."
 	if !strings.Contains(configSetHelp, wantHooksHelp) {
 		t.Fatalf("config set --help missing expected codex_inherit_user_hooks guidance %q:\n%s", wantHooksHelp, configSetHelp)
+	}
+}
+
+// workspaces_root accepts any path, so pointing it at a directory the user
+// already works in has to say what that costs: once the daemon marks the root,
+// every command they run under it is refused (#13819).
+func TestRunConfigSetWarnsOnOccupiedWorkspacesRoot(t *testing.T) {
+	const warning = "already contains files"
+	for _, tc := range []struct {
+		name string
+		seed func(t *testing.T, root string)
+		want bool
+	}{
+		{"missing", func(t *testing.T, root string) {
+			if err := os.Remove(root); err != nil {
+				t.Fatal(err)
+			}
+		}, false},
+		{"empty", func(*testing.T, string) {}, false},
+		{"existing daemon root", func(t *testing.T, root string) {
+			if err := execenv.EnsureWorkspacesRootMarker(root); err != nil {
+				t.Fatal(err)
+			}
+		}, false},
+		{"user files", func(t *testing.T, root string) {
+			if err := os.WriteFile(filepath.Join(root, "main.py"), nil, 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			redirectTestHome(t, t.TempDir())
+			clearDaemonEnvSignals(t)
+			t.Chdir(t.TempDir())
+			root := t.TempDir()
+			tc.seed(t, root)
+
+			stderr := captureStderr(t)
+			defer stderr.restore()
+			if err := runConfigSet(newConfigTestCmd(), []string{"workspaces_root", root}); err != nil {
+				t.Fatalf("runConfigSet: %v", err)
+			}
+			out := stderr.read()
+			if got := strings.Contains(out, warning); got != tc.want {
+				t.Fatalf("warned = %v, want %v; stderr = %q", got, tc.want, out)
+			}
+			if tc.want && !strings.Contains(out, filepath.Join(root, "multica_workspaces")) {
+				t.Fatalf("warning should suggest a dedicated subdirectory; got %q", out)
+			}
+
+			cfg, err := cli.LoadCLIConfigForProfile("")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if cfg.WorkspacesRoot != root {
+				t.Fatalf("workspaces_root = %q, want %q stored either way", cfg.WorkspacesRoot, root)
+			}
+		})
+	}
+}
+
+// Moving workspaces_root off a directory leaves that directory marked, so the
+// refusals that prompted the move would continue unexplained (#13819).
+func TestRunConfigSetNamesMarkerLeftInPreviousWorkspacesRoot(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		marked, change bool
+	}{
+		{"moved off a marked root", true, true},
+		{"moved off an unmarked root", false, true},
+		{"set to the same root", true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			redirectTestHome(t, t.TempDir())
+			clearDaemonEnvSignals(t)
+			t.Chdir(t.TempDir())
+			oldRoot := t.TempDir()
+			if err := cli.SaveCLIConfig(cli.CLIConfig{WorkspacesRoot: oldRoot}); err != nil {
+				t.Fatal(err)
+			}
+			if tc.marked {
+				if err := execenv.EnsureWorkspacesRootMarker(oldRoot); err != nil {
+					t.Fatal(err)
+				}
+			}
+			newRoot := oldRoot
+			if tc.change {
+				newRoot = filepath.Join(oldRoot, "multica_workspaces")
+			}
+
+			stderr := captureStderr(t)
+			defer stderr.restore()
+			if err := runConfigSet(newConfigTestCmd(), []string{"workspaces_root", newRoot}); err != nil {
+				t.Fatalf("runConfigSet: %v", err)
+			}
+			out := stderr.read()
+			markerPath := filepath.Join(oldRoot, execenv.TaskContextMarkerRelPath)
+			if got, want := strings.Contains(out, markerPath), tc.marked && tc.change; got != want {
+				t.Fatalf("named the old marker = %v, want %v; stderr = %q", got, want, out)
+			}
+		})
 	}
 }

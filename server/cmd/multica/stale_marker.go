@@ -11,15 +11,16 @@ import (
 	"github.com/multica-ai/multica/server/internal/daemon/execenv"
 )
 
-// taskMarkerHint renders the tail every refusal path appends when a
-// task-scoped workdir marker is the only reason the CLI considers itself inside
-// a daemon-managed task, and "" otherwise:
+// taskMarkerHint renders the tail every refusal path appends when a daemon
+// marker is the only reason the CLI considers itself inside a daemon-managed
+// task, and "" otherwise:
 //
 //   - newAPIClient, for API commands
 //   - requireHumanLocalCommand, for the local daemon/profile commands
 //   - requireTaskLocalConfigRoot, for config show/set and auth status
+//   - daemonStatusHealthPort, for daemon status
 //
-// All three refusals have the same cause and the same remedy, so they say the
+// All these refusals have the same cause and the same remedy, so they say the
 // same thing. Keeping the wording in one place is what stops them from drifting
 // again — before MUL-6132 only the API path named the file, so whether a user
 // could act on the error depended on which command they happened to run first
@@ -31,10 +32,19 @@ import (
 // own task's marker turns off, for the rest of its run, the guard that keeps it
 // off the human's profiles and daemon (MUL-8857). So the hint offers removal
 // only when nothing says the task is still there.
+//
+// The workspaces root marker is never removable, but it still has to be named:
+// workspaces_root accepts any directory, and a user who pointed it at one they
+// work in is refused everywhere below it with no clue which setting did that
+// (#13819). An escaped agent subprocess reads the same text, so it states what
+// the directory is and which setting to fix, not that another cwd would work.
 func taskMarkerHint() string {
-	markerPath := identitylessTaskMarkerPath()
+	markerPath := identitylessMarkerPath()
 	if markerPath == "" {
 		return ""
+	}
+	if !markerIsTaskScoped(markerPath) {
+		return fmt.Sprintf("; %s is or was a daemon's workspaces_root, which is reserved for agent tasks (marked by %s) — if you keep your own files there, workspaces_root should be a separate, dedicated directory", taskMarkerWorkDir(markerPath), markerPath)
 	}
 	if owner := taskMarkerOwner(markerPath); owner != "" {
 		return fmt.Sprintf("; the daemon task marker at %s belongs to %s, so without the task's MULTICA_* identity this command may not use local profiles or daemons — the marker is not a leftover, do not remove it", markerPath, owner)
@@ -52,28 +62,32 @@ func leftoverDaemonTaskMarkerPath() string {
 	return markerPath
 }
 
-// identitylessTaskMarkerPath returns the workdir marker path when a
-// task-scoped marker is the ONLY reason the CLI considers itself inside a
-// daemon-managed task. It returns "" otherwise.
+// identitylessTaskMarkerPath is identitylessMarkerPath limited to task-scoped
+// markers. A marker that is not task-scoped is the permanent workspaces root
+// marker, which never expires and must never be described as removable.
+func identitylessTaskMarkerPath() string {
+	markerPath := identitylessMarkerPath()
+	if markerPath == "" || !markerIsTaskScoped(markerPath) {
+		return ""
+	}
+	return markerPath
+}
+
+// identitylessMarkerPath returns the daemon marker path when a marker is the
+// ONLY reason the CLI considers itself inside a daemon-managed task, and ""
+// otherwise.
 //
 // Any MULTICA_* task identity in the environment means the daemon really did
 // launch this process, and the plain refusal already says what is going on.
 // MULTICA_DAEMON_PORT counts here even though it is not sufficient on its own
 // for identity: it still says a daemon environment is present.
-//
-// A marker that is not task-scoped is the permanent workspaces root marker,
-// which never expires and must never be described as removable.
-func identitylessTaskMarkerPath() string {
+func identitylessMarkerPath() string {
 	if inAgentExecutionContext() ||
 		strings.TrimSpace(os.Getenv(cli.TaskConfigRootEnv)) != "" ||
 		strings.TrimSpace(os.Getenv("MULTICA_DAEMON_PORT")) != "" {
 		return ""
 	}
-	markerPath := daemonTaskContextMarkerPath()
-	if markerPath == "" || !markerIsTaskScoped(markerPath) {
-		return ""
-	}
-	return markerPath
+	return daemonTaskContextMarkerPath()
 }
 
 // taskMarkerOwner describes the task a marker still belongs to, or returns ""
@@ -138,7 +152,7 @@ func taskMarkerWorkDir(markerPath string) string {
 // start as a permanent, node-wide guard so a subprocess that escapes above its
 // workdir still fails closed. Telling anyone to delete THAT — a user, or an
 // agent subprocess that lost its environment and is reading the error — closes
-// the hole it exists to cover, so it gets the plain refusal instead.
+// the hole it exists to cover, so taskMarkerHint names it without offering that.
 //
 // Identity means agent_id OR issue_id, not both: a chat task has no issue, and
 // requiring one would misfile its marker as the root marker and lose the hint
@@ -169,4 +183,53 @@ func markerIsTaskScoped(markerPath string) bool {
 // the daemon, which can serialize it against its own claim path.
 func leftoverMarkerSuffix(markerPath string) string {
 	return fmt.Sprintf("; detected a daemon task marker at %s — if you are not running inside an agent task this is likely a leftover, remove it and retry", markerPath)
+}
+
+// occupiedWorkspacesRootWarning returns the warning for a workspaces_root that
+// already holds something other than daemon workspaces, or "" when the directory
+// is missing, empty, or already marked as a workspaces root.
+//
+// It warns rather than rejects: a non-empty directory is not proof of a mistake,
+// and the daemon never removes files it does not own from it.
+func occupiedWorkspacesRootWarning(root string) string {
+	if workspacesRootMarkerPath(root) != "" {
+		return ""
+	}
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return ""
+	}
+	for _, entry := range entries {
+		// A freshly formatted disk is the documented reason to move the root.
+		if entry.Name() == "lost+found" {
+			continue
+		}
+		return fmt.Sprintf("Warning: %s already contains files. workspaces_root must be a directory only the daemon uses: once the daemon has started, multica commands you run anywhere under it are refused. Consider a dedicated directory such as %s", root, filepath.Join(root, "multica_workspaces"))
+	}
+	return ""
+}
+
+// abandonedWorkspacesRootNote tells a user who moved workspaces_root away from
+// oldRoot that oldRoot stays reserved, or returns "" when it is not marked.
+// Without it, fixing the setting would not lift the refusals that prompted it.
+//
+// This is the one place that offers to remove a root marker. The command
+// printing it is itself refused under any marker, so an agent subprocess that
+// escaped into the tree cannot be the one reading it.
+func abandonedWorkspacesRootNote(oldRoot string) string {
+	markerPath := workspacesRootMarkerPath(oldRoot)
+	if markerPath == "" {
+		return ""
+	}
+	return fmt.Sprintf("Note: multica commands are still refused under the previous root %s. After the daemon has restarted with the new root and nothing runs under the old one, delete %s to use multica there again", oldRoot, markerPath)
+}
+
+// workspacesRootMarkerPath returns the path of the workspaces root marker
+// directly in root, or "" when root does not carry one.
+func workspacesRootMarkerPath(root string) string {
+	markerPath := filepath.Join(root, execenv.TaskContextMarkerRelPath)
+	if daemonTaskContextMarkerPathFrom(root) != markerPath || markerIsTaskScoped(markerPath) {
+		return ""
+	}
+	return markerPath
 }
