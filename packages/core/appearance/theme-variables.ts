@@ -401,7 +401,7 @@ const CODE: Entry[] = [
   ["code-background", "Inline code fill.", "color-mix(in srgb, var(--foreground) 3%, transparent)"],
   ["code-border-color", "Inline code border.", "color-mix(in srgb, var(--foreground) 5%, transparent)"],
   ["code-color", "Inline code text.", "color-mix(in srgb, var(--foreground) 75%, transparent)"],
-  ["code-padding", "Inline code padding.", "0.125rem 0.375rem"],
+  ["code-padding", "Inline code padding.", "0 0.375rem"],
   ["code-radius", "Inline code corners.", "var(--radius-sm)"],
   ["code-block-background", "Code block fill.", "var(--muted)"],
   ["code-block-border", "Code block border, e.g. `1px solid var(--border)`.", "none"],
