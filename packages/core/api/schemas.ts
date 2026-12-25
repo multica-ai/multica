@@ -3945,7 +3945,7 @@ export const TwoFactorStatusSchema = z
       status.totp_enabled_at === undefined ? status.enabled_at : status.totp_enabled_at,
   }));
 
-/** Feature off, or a server that does not have it: nothing is shown. */
+/** A server that does not have the feature: nothing is shown. */
 export const TWO_FACTOR_UNAVAILABLE: TwoFactorStatus = {
   available: false,
   enabled: false,
