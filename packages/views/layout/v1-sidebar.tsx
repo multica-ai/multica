@@ -114,6 +114,7 @@ import { SidebarTrigger, useSidebar } from "@multica/ui/components/ui/sidebar";
 import { Switch } from "@multica/ui/components/ui/switch";
 import { cn } from "@multica/ui/lib/utils";
 import { useRowMenu } from "../common/point-menu";
+import { SidebarProjectMenu } from "./sidebar-project-menu";
 import { ActionShortcutKeycaps } from "../common/shortcut-keycaps";
 import { DocTree } from "../docs/components/doc-tree";
 import {
@@ -351,11 +352,11 @@ function AgentSidebarRow({
 function ProjectSidebarRow({
   entry,
   href,
-  onRemove,
+  guest,
 }: {
   entry: V1SidebarProjectEntry;
   href: string;
-  onRemove?: () => void;
+  guest: boolean;
 }) {
   const { t } = useT("layout");
   const { push } = useNavigation();
@@ -402,22 +403,15 @@ function ProjectSidebarRow({
         <span className="min-w-0 flex-1 truncate">{entry.project.title}</span>
         <ProjectReplyMark projectId={entry.project.id} className={V1_UNREAD_DOT_SLOT_CLASS} />
       </AppLink>
-      {rowMenu.menu.point ? (
+      {!guest ? (
+        <SidebarProjectMenu project={entry.project} rowMenu={rowMenu} />
+      ) : rowMenu.menu.point ? (
         <DropdownMenu open={rowMenu.menu.open} onOpenChange={rowMenu.onOpenChange}>
           <DropdownMenuContent align="start" anchor={rowMenu.anchor} className="w-auto min-w-48">
             <DropdownMenuItem onClick={() => push(href)}>
               <Folder />
               {t(($) => $.v1.open_project)}
             </DropdownMenuItem>
-            {onRemove ? (
-              <>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem onClick={onRemove}>
-                  <EyeOff />
-                  {t(($) => $.v1.remove_from_sidebar)}
-                </DropdownMenuItem>
-              </>
-            ) : null}
           </DropdownMenuContent>
         </DropdownMenu>
       ) : null}
@@ -1549,7 +1543,7 @@ function V1WorkspaceSidebarContent({
                           key={entry.project.id}
                           entry={entry}
                           href={p.projectDetail(entry.project.id)}
-                          onRemove={guest ? undefined : () => v1Actions.removeProject(entry.project.id)}
+                          guest={guest}
                         />
                       ))}
                       {!guest ? (
