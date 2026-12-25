@@ -784,4 +784,15 @@ describe("after the first result (MUL-11767)", () => {
     renderWithI18n(<WorkspaceTrialNotices />);
     expect(dialog()).toBeNull();
   });
+
+  it("does not greet an invited member with a plan, except in the classic layout as before", () => {
+    h.guided = null;
+    h.role = "member";
+    const v1 = renderWithI18n(<WorkspaceTrialNotices />);
+    expect(welcome()).toBeNull();
+    v1.unmount();
+    h.workspace = { ...h.workspace, feature_flags: {} };
+    renderWithI18n(<WorkspaceTrialNotices />);
+    expect(welcome()).not.toBeNull();
+  });
 });

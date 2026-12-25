@@ -22,6 +22,7 @@ import {
 import { useChatStore } from "@multica/core/chat";
 import { useFeatureEnabled } from "@multica/core/config";
 import { BILLING_WORKSPACE_SUBSCRIPTIONS_FLAG } from "@multica/core/feature-flags";
+import { isWorkspaceMulticaV1Enabled } from "@multica/core/navigation";
 import { useCurrentWorkspace, useWorkspacePaths } from "@multica/core/paths";
 import { useCurrentMember } from "@multica/core/permissions";
 import { SETUP_DIALOG, useSessionPromptStore } from "@multica/core/session-prompt";
@@ -84,7 +85,8 @@ function formatDate(value: number, locale: string): string {
  * Each shows once per device. Nothing here decides access; the server does.
  */
 export function WorkspaceTrialNotices() {
-  const wsId = useCurrentWorkspace()?.id ?? "";
+  const workspace = useCurrentWorkspace();
+  const wsId = workspace?.id ?? "";
   const enabled = useFeatureEnabled(BILLING_WORKSPACE_SUBSCRIPTIONS_FLAG, false);
   const { userId, role, isLoading } = useCurrentMember(wsId);
   // Guests have no Billing and the server refuses them the summary.
@@ -123,8 +125,9 @@ export function WorkspaceTrialNotices() {
             endsAt={trial.endsAt}
           />
         ) : null}
-        {/* The guided project ends with the same news, once there is a result to weigh it by. */}
-        {trial.day === 1 && firstResult === "none" ? (
+        {/* In Multica 1.0 the guided project ends with this news, once there is a result to weigh it
+            by, and people who were invited are not greeted with a plan they do not manage. */}
+        {trial.day === 1 && firstResult === "none" && (isManager || !isWorkspaceMulticaV1Enabled(workspace)) ? (
           <TrialWelcomeCard key={`${wsId}:${trial.endsAt}`} wsId={wsId} userId={userId} trial={trial} />
         ) : null}
       </>

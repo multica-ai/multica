@@ -64,10 +64,10 @@ export function JoinWorkspace({
   // workspace has no use for a new one here, but may want to decline.
   const leave = firstTime && (
     <Button
-      type="button"
       variant="ghost"
       className="-ml-3 text-muted-foreground"
       disabled={busy}
+      nativeButton={false}
       render={<AppLink href={leaveTo} />}
     >
       {t(($) => $.v1.own_workspace)}
@@ -99,7 +99,7 @@ export function JoinWorkspace({
         footer={
           <>
             {leave || (
-              <Button variant="ghost" className="-ml-3 text-muted-foreground" render={<AppLink href={leaveTo} />}>
+              <Button variant="ghost" className="-ml-3 text-muted-foreground" nativeButton={false} render={<AppLink href={leaveTo} />}>
                 {t(($) => $.empty.go_to_dashboard)}
               </Button>
             )}
