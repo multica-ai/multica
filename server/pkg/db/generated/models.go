@@ -1281,6 +1281,7 @@ type Issue struct {
 	DuplicateOfIssueID  pgtype.UUID        `json:"duplicate_of_issue_id"`
 	RequesterUserID     pgtype.UUID        `json:"requester_user_id"`
 	DescriptionRevision int64              `json:"description_revision"`
+	StatusChangedAt     pgtype.Timestamptz `json:"status_changed_at"`
 }
 
 type IssueBlocker struct {

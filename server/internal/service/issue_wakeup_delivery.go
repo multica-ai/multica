@@ -107,11 +107,19 @@ func childDoneConditionFor(timing string) json.RawMessage {
 // stage reading both timings keep, and the sub-issues that changed since the
 // last wake.
 type childDoneState struct {
-	Stage   string
+	Stage string
+	// Owed: a stage closed and its wake waits for a run to end. It is stored in
+	// place of the stage, which is read again then.
+	Owed    bool
 	Changed []pgtype.UUID
 }
 
+const childStageOwed = "owed"
+
 func (s childDoneState) String() string {
+	if s.Owed {
+		s.Stage = childStageOwed
+	}
 	if len(s.Changed) == 0 {
 		return s.Stage
 	}
@@ -125,6 +133,9 @@ func (s childDoneState) String() string {
 func parseChildDoneState(raw string) childDoneState {
 	stage, list, _ := strings.Cut(raw, "|")
 	state := childDoneState{Stage: stage}
+	if stage == childStageOwed {
+		state = childDoneState{Owed: true}
+	}
 	for _, part := range strings.Split(list, ",") {
 		if id, err := util.ParseUUID(part); err == nil {
 			state.Changed = append(state.Changed, id)
@@ -259,9 +270,6 @@ func (e childEvent) news(now subIssueFacts, wasParked bool) bool {
 	return (now.ActiveRun == "" || now.queued()) && now.LastRun == ""
 }
 
-// The recorded status changes date a sub-issue's status against its last run.
-// They are kept for seven days after they were handled; past that, a failed
-// last run speaks for the sub-issue.
 const subIssueDeliverySQL = `SELECT i.id,i.number,i.title,i.status,COALESCE(i.assignee_type,''),
  i.triage_state IS NOT NULL,
  COALESCE(p.visibility='private' AND i.project_id IS DISTINCT FROM parent.project_id,false),
@@ -272,8 +280,7 @@ const subIssueDeliverySQL = `SELECT i.id,i.number,i.title,i.status,COALESCE(i.as
   AND t.status IN ('queued','deferred','dispatched','running','waiting_local_directory')
   ORDER BY (t.status IN ('queued','deferred')) LIMIT 1),''),
  COALESCE(last.status,''),
- COALESCE(last.status IN ('failed','cancelled') AND NOT EXISTS(SELECT 1 FROM issue_child_event e WHERE e.child_id=i.id
-  AND (e.kind IN ('closed','reopened') OR e.kind='changed' AND e.previous_status IS NOT NULL) AND e.created_at>=last.began),false),
+ COALESCE(last.status IN ('failed','cancelled') AND i.status_changed_at<last.began,false),
  EXISTS(SELECT 1 FROM comment_delivery_obligation o WHERE o.workspace_id=$2 AND o.issue_id=i.id),
  EXISTS(SELECT 1 FROM issue_wakeup w WHERE w.issue_id=i.id AND w.enabled AND w.system_rule IS NULL AND w.mode='once'
   AND ((w.expires_at IS NOT NULL AND w.expires_at>now()) OR (w.kind='at' AND w.next_fire_at>now())
@@ -374,7 +381,7 @@ type deliveryReading struct {
 	// changed are the sub-issues that handed something back since the last wake.
 	changed []pgtype.UUID
 	// held: the woken agent is still working on the parent. It may be handing
-	// out more work, so the pass waits until that run ends.
+	// out more work, so a wake waits until that run ends.
 	held bool
 }
 
@@ -418,12 +425,20 @@ func (s *IssueWakeupService) readDelivery(ctx context.Context, tx pgx.Tx, q *db.
 	}
 	for _, e := range events {
 		i := slices.IndexFunc(r.children, func(d SubIssueDelivery) bool { return d.ID == e.ChildID })
-		if i < 0 || changed[e.ChildID] {
+		if i < 0 {
 			continue
 		}
-		wasParked := e.PreviousStatus != "" && issuestatus.IsParked(ctx, q, w.WorkspaceID, e.PreviousStatus)
-		if !e.news(r.children[i].facts, wasParked) {
-			continue
+		if changed[e.ChildID] {
+			// Closing it accepts what it handed back before: no news to the
+			// agent when its own run on the parent did.
+			if e.Kind != "closed" {
+				continue
+			}
+		} else {
+			wasParked := e.PreviousStatus != "" && issuestatus.IsParked(ctx, q, w.WorkspaceID, e.PreviousStatus)
+			if !e.news(r.children[i].facts, wasParked) {
+				continue
+			}
 		}
 		known, err := s.parentKnows(ctx, q, w, agent, e)
 		if err != nil {
@@ -436,7 +451,7 @@ func (s *IssueWakeupService) readDelivery(ctx context.Context, tx pgx.Tx, q *db.
 			r.changed = append(r.changed, d.ID)
 		}
 	}
-	if agent.Valid && r.complete() {
+	if agent.Valid {
 		err = tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM agent_task_queue WHERE issue_id=$1 AND agent_id=$2 AND status IN ('dispatched','running','waiting_local_directory'))", w.IssueID, agent).Scan(&r.held)
 	}
 	return r, err

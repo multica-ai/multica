@@ -565,10 +565,10 @@ func (s *IssueWakeupService) dispatchSystem(ctx context.Context, prev db.IssueWa
 	// From here on w.ConditionState is the stage reading alone; a rule that
 	// waits for delivery keeps the sub-issues that changed next to it.
 	waitsForDelivery := readsDelivery(w)
-	var remembered []pgtype.UUID
+	var stored childDoneState
 	if waitsForDelivery {
-		stored := parseChildDoneState(w.ConditionState)
-		w.ConditionState, remembered = stored.Stage, stored.Changed
+		stored = parseChildDoneState(w.ConditionState)
+		w.ConditionState = stored.Stage
 	}
 	blocked, err := q.HasOpenIssueBlockers(ctx, db.HasOpenIssueBlockersParams{WorkspaceID: issue.WorkspaceID, IssueID: issue.ID})
 	if err != nil {
@@ -623,11 +623,11 @@ func (s *IssueWakeupService) dispatchSystem(ctx context.Context, prev db.IssueWa
 			}
 		}
 		if waitsForDelivery && !blocked {
-			reading, err := s.readDelivery(ctx, tx, q, w, current.Agent.ID, remembered, hints.events)
+			reading, err := s.readDelivery(ctx, tx, q, w, current.Agent.ID, stored.Changed, hints.events)
 			if err != nil {
 				return err
 			}
-			state = childDoneState{Stage: state, Changed: reading.changed}.String()
+			state = childDoneState{Stage: state, Owed: stored.Owed, Changed: reading.changed}.String()
 		}
 		return sleep(state)
 	}
@@ -690,22 +690,32 @@ func (s *IssueWakeupService) dispatchSystem(ctx context.Context, prev db.IssueWa
 	}
 	var next pgtype.Timestamptz
 	if waitsForDelivery {
-		reading, err := s.readDelivery(ctx, tx, q, w, current.Agent.ID, remembered, hints.events)
+		reading, err := s.readDelivery(ctx, tx, q, w, current.Agent.ID, stored.Changed, hints.events)
 		if err != nil {
 			return err
 		}
-		// An agent can close its sub-issue and with it the stage while its run
-		// goes on. The rule then owes the wake, as in a parked parent, so the
-		// closed stage and the end of that run are one.
-		owed := wakes && reading.waitsFor(func(d SubIssueDelivery) bool { return d.facts.Closed })
+		if stored.Owed {
+			// Due for as long as the next stage still needs someone, and not
+			// this pass's doing, whoever caused it.
+			wakes, state, hints.causes = met, fingerprint, nil
+		}
+		// The agent's own run on the parent closed the stage. It knows, so this
+		// starts no run (acknowledgedBySelf) and what changed stays unreported.
+		own, err := allActiveRunsOf(ctx, q, current.Agent.ID, issue.ID, hints.causes)
+		if err != nil {
+			return err
+		}
+		// Otherwise a closed stage waits for the parent's agent and for the runs
+		// of closed sub-issues: an agent can close its sub-issue and keep
+		// working. What ends meanwhile then belongs to the same wake.
+		owed := wakes && !own && (reading.held || reading.waitsFor(func(d SubIssueDelivery) bool { return d.facts.Closed }))
 		if owed {
 			wakes, state = false, ""
 		}
 		finished := reading.complete() && !reading.held
 		if finished {
-			wakes = true
 			// Not the agent's own doing, whoever closed a stage in the same pass.
-			hints.causes = nil
+			wakes, own, hints.causes = true, false, nil
 		}
 		if wakes {
 			ws, err := q.GetWorkspace(ctx, issue.WorkspaceID)
@@ -713,11 +723,11 @@ func (s *IssueWakeupService) dispatchSystem(ctx context.Context, prev db.IssueWa
 				return err
 			}
 			reading.observe(observed, ws.IssuePrefix, finished)
+			if !own {
+				reading.changed = nil
+			}
 		}
-		if finished {
-			reading.changed = nil
-		}
-		state = childDoneState{Stage: state, Changed: reading.changed}.String()
+		state = childDoneState{Stage: state, Owed: owed, Changed: reading.changed}.String()
 		next = reading.recheck(now, owed)
 	}
 	if wakes {
