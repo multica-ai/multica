@@ -66,6 +66,8 @@ func TestOnboardingInTheNewLayoutSettlesTheTour(t *testing.T) {
 		{"new account skips", true, false, "skip_existing", true},
 		{"existing account sets up another workspace", true, true, "full", true},
 		{"existing account skips", true, true, "skip_existing", false},
+		{"existing account finishes the invited flow", true, true, "invite_accept", true},
+		{"existing account, invited flow, classic layout", false, true, "invite_accept", false},
 		{"classic layout", false, false, "full", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -86,24 +88,11 @@ func TestOnboardingInTheNewLayoutSettlesTheTour(t *testing.T) {
 	}
 }
 
-func TestAcceptingAnInvitationSettlesTheTourOnlyForNewAccounts(t *testing.T) {
-	for _, tc := range []struct {
-		name      string
-		onboarded bool
-		want      bool
-	}{
-		{"new account", false, true},
-		{"existing account", true, false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			h, _ := newWorkbenchHandler(t, true)
-			email := "layout-tour-" + uuid.NewString() + "@multica.ai"
-			userID := dbfx.User(t, "Tour", email)
-			if tc.onboarded {
-				if _, err := testPool.Exec(t.Context(), `UPDATE "user" SET onboarded_at = now() WHERE id = $1`, userID); err != nil {
-					t.Fatal(err)
-				}
-			}
+// Joining alone teaches an existing account nothing about the layout. The
+// invited flow reports its own completion (path "invite_accept", above).
+func TestJoiningAloneSettlesTheTourOnlyForNewAccounts(t *testing.T) {
+	joins := map[string]func(t *testing.T, h *Handler, userID, email string){
+		"invitation": func(t *testing.T, h *Handler, userID, email string) {
 			invitationID := dbfx.Insert(t, "workspace_invitation", testutil.Cols{
 				"workspace_id":    testWorkspaceID,
 				"inviter_id":      testUserID,
@@ -115,9 +104,39 @@ func TestAcceptingAnInvitationSettlesTheTourOnlyForNewAccounts(t *testing.T) {
 			})
 			req := tourRequestAs(newRequest("POST", "/api/invitations/"+invitationID+"/accept", nil), userID)
 			testutil.Call(t, h.AcceptInvitation, withURLParam(req, "id", invitationID)).Want(http.StatusOK)
-			if got := storedLayoutTourSeenAt(t, userID) != nil; got != tc.want {
-				t.Fatalf("tour settled = %v, want %v", got, tc.want)
-			}
-		})
+		},
+		"share link": func(t *testing.T, h *Handler, userID, _ string) {
+			clearShareLinksForTestWorkspace(t)
+			link := createTestShareLink(t, testWorkspaceID, "member", 5, 0)
+			req := tourRequestAs(newRequest("POST", "/api/share-links/join", JoinByShareLinkRequest{Code: link.Code}), userID)
+			testutil.Call(t, h.JoinByShareLink, req).Want(http.StatusOK)
+		},
+	}
+	for _, tc := range []struct {
+		name      string
+		newLayout bool
+		onboarded bool
+		want      bool
+	}{
+		{"new account", true, false, true},
+		{"existing account", true, true, false},
+		{"new account, classic layout", false, false, false},
+	} {
+		for via, join := range joins {
+			t.Run(tc.name+" by "+via, func(t *testing.T) {
+				h, _ := newWorkbenchHandler(t, tc.newLayout)
+				email := "layout-tour-" + uuid.NewString() + "@multica.ai"
+				userID := dbfx.User(t, "Tour", email)
+				if tc.onboarded {
+					if _, err := testPool.Exec(t.Context(), `UPDATE "user" SET onboarded_at = now() WHERE id = $1`, userID); err != nil {
+						t.Fatal(err)
+					}
+				}
+				join(t, h, userID, email)
+				if got := storedLayoutTourSeenAt(t, userID) != nil; got != tc.want {
+					t.Fatalf("tour settled = %v, want %v", got, tc.want)
+				}
+			})
+		}
 	}
 }
