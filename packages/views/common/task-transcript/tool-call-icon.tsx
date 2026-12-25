@@ -1,5 +1,4 @@
-import { Plug } from "@multica/ui/icons";
-import { SkillIcon } from "../../skills/lib/skill-icon";
+import { BookOpenText, Plug } from "@multica/ui/icons";
 import type { ToolCallSemantics } from "./tool-call-semantics";
 
 export function ToolCallIcon({
@@ -9,6 +8,6 @@ export function ToolCallIcon({
   call: ToolCallSemantics;
   className?: string;
 }) {
-  const Icon = call.kind === "skill" ? SkillIcon : Plug;
+  const Icon = call.kind === "skill" ? BookOpenText : Plug;
   return <Icon aria-hidden className={className} />;
 }
