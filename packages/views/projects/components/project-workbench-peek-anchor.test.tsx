@@ -16,6 +16,7 @@ import {
   IssuePeekAnchorScope,
   useIssuePeekActions,
 } from "../../issues/surface/peek-context";
+import { useActiveIssueViewStore } from "@multica/core/issue-views/active-view-store";
 import { getIssueSurfaceViewStore } from "@multica/core/issues/stores/surface-view-store";
 import { ProjectWorkbench } from "./project-workbench";
 
@@ -433,6 +434,7 @@ describe("ProjectWorkbench right sidebar shortcut", () => {
   beforeEach(() => {
     window.localStorage.clear();
     workbenchWidthState.narrow = false;
+    vi.mocked(navigation.replace).mockClear();
     configureShortcutPlatform("macos");
     // jsdom has no layout: treat everything outside a `hidden` subtree as visible.
     vi.spyOn(Element.prototype, "getClientRects").mockImplementation(function (this: Element) {
@@ -502,6 +504,56 @@ describe("ProjectWorkbench right sidebar shortcut", () => {
     expect(composer).toHaveValue("draft");
     expect(layer()).toHaveAttribute("inert");
     fireEvent.click(tasks);
+    expect(store.getState().priorityFilters).toEqual(["high"]);
+  });
+
+  it.each(["tab=chat", "tab=overview", "chat=mine&alert=reply"])(
+    "consumes %s on a manual switch and restores tasks on remount",
+    (query) => {
+      navigation.searchParams = new URLSearchParams(query + "&keep=1");
+      try {
+        const first = renderWorkbench({
+          openConversation: !query.includes("overview"),
+          initialRightTab: query.includes("overview") ? "overview" : undefined,
+        });
+        fireEvent.click(screen.getByTestId("project-workbench-expand-btn"));
+        expect(navigation.replace).toHaveBeenLastCalledWith("/dev/projects/proj-1?keep=1");
+        first.unmount();
+        navigation.searchParams = new URLSearchParams("keep=1");
+        renderWorkbench();
+        expect(screen.getByTestId("mock-full-surface")).toBeVisible();
+      } finally {
+        navigation.searchParams = new URLSearchParams();
+      }
+    },
+  );
+
+  it("keeps the active saved view label but drops its link when returning to chat", () => {
+    navigation.searchParams = new URLSearchParams("view=saved");
+    const active = useActiveIssueViewStore.getState();
+    active.setActive("ws-1:project:proj-1", "saved");
+    getIssueSurfaceViewStore("view:saved").getState().setViewMode("table");
+    try {
+      const first = renderWorkbench({ initialRightTab: "issues" });
+      fireEvent.click(screen.getByTestId("project-workbench-restore-split-btn"));
+      expect(navigation.replace).toHaveBeenLastCalledWith("/dev/projects/proj-1");
+      expect(screen.getByTestId("project-workbench-expand-btn")).toHaveTextContent("Issue table");
+      first.unmount();
+    } finally {
+      navigation.searchParams = new URLSearchParams();
+      act(() => active.setActive("ws-1:project:proj-1", null));
+    }
+  });
+
+  it("keeps board filters after leaving in chat and reopening the project", () => {
+    const store = getIssueSurfaceViewStore("project:proj-1");
+    const first = renderWorkbench();
+    fireEvent.click(screen.getByTestId("project-workbench-expand-btn"));
+    act(() => store.setState({ priorityFilters: ["high"] }));
+    fireEvent.click(screen.getByTestId("project-workbench-restore-split-btn"));
+    first.unmount();
+    renderWorkbench();
+    fireEvent.click(screen.getByTestId("project-workbench-expand-btn"));
     expect(store.getState().priorityFilters).toEqual(["high"]);
   });
 

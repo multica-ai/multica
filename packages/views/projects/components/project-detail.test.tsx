@@ -956,6 +956,17 @@ describe("ProjectDetail mobile layout", () => {
 });
 
 describe("ProjectDetail shared project with private Lead chat", () => {
+  it.each(["tab=chat", "tab=overview", "tab=issues&layout=list"])(
+    "keeps the same workbench when consuming %s",
+    async (query) => {
+      qc.setQueryData(["workspaces"], [{ id: "workspace-1", feature_flags: { multica_v1: true } }]);
+      const view = renderProjectDetail(query);
+      const original = await screen.findByTestId("project-workbench");
+      view.rerender(projectDetailTree());
+      expect(screen.getByTestId("project-workbench")).toBe(original);
+    },
+  );
+
   it("routes a verified notification to the conversation instead of remembered tasks", async () => {
     qc.setQueryData(["workspaces"], [
       { id: "workspace-1", feature_flags: { multica_v1: true } },

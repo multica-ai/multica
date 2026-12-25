@@ -45,6 +45,8 @@ import {
   type NegatableFilterDimension,
 } from "@multica/core/issues/stores/view-store";
 import { useViewStore } from "@multica/core/issues/stores/view-store-context";
+import { currentPath, useNavigation } from "../../navigation";
+import { issueViewContainerKey, useActiveIssueViewStore } from "@multica/core/issue-views/active-view-store";
 import { issueScopeKey } from "@multica/core/issues/surface/scope";
 import { baselineFromQuery } from "@multica/core/issue-views/baseline";
 import { chatKeys } from "@multica/core/chat/queries";
@@ -95,6 +97,7 @@ const WORKBENCH_ISSUE_BASELINE = baselineFromQuery({});
 const FULL_PROJECT_MODES = ["list", "board", "table", "swimlane", "gantt"] as const;
 
 function createWorkbenchIssueStore(
+  source: IssueViewState,
   collapsedTerminalStatuses: string[],
   savedDisplay: Partial<WorkbenchIssueDisplayPrefs> = {},
 ) {
@@ -102,22 +105,7 @@ function createWorkbenchIssueStore(
     viewMode: "list",
     grouping: "status",
     listGrouping: "status",
-    statusFilters: [],
-    priorityFilters: [],
-    assigneeFilters: [],
-    includeNoAssignee: false,
-    creatorFilters: [],
-    projectFilters: [],
-    includeNoProject: false,
-    labelFilters: [],
-    relationFilters: [],
-    dueDateFilters: [],
-    negatedFilters: [],
-    propertyFilters: {},
-    advancedFilter: null,
-    dateFilter: null,
-    agentRunningFilter: false,
-    unreadFilter: false,
+    ...extractFilterSnapshot(source),
     showSubIssues: true,
     hiddenStatuses: [],
     listCollapsedStatuses: collapsedTerminalStatuses,
@@ -310,7 +298,10 @@ export function ProjectWorkbench({
     [project.id],
   );
   const savedStore = useMemo(() => getIssueSurfaceViewStore(issueScopeKey(issueScope)), [issueScope]);
-  const fullStore = linkedStore ?? savedStore;
+  const router = useNavigation();
+  const viewKey = issueViewContainerKey(wsId, { scope_type: "project", scope_id: project.id });
+  const activeView = useActiveIssueViewStore((s) => s.active[viewKey]);
+  const fullStore = activeView ? getIssueSurfaceViewStore(`view:${activeView}`) : linkedStore ?? savedStore;
   const layout = useStore(fullStore, (state) => state.viewMode);
   const [hasChoice, setHasChoice] = useState(() => hasWorkbenchChoice(project.id));
   const taskLabel = (mode: ViewMode) => t(($) => $.workbench.layouts[mode]);
@@ -322,6 +313,7 @@ export function ProjectWorkbench({
       .filter((entry) => entry.category === "done" || entry.category === "closed")
       .map((entry) => entry.key);
     return createWorkbenchIssueStore(
+      savedStore.getState(),
       terminalStatuses.length > 0 ? terminalStatuses : ["done", "cancelled"],
       readSavedWorkbenchDisplay(project.id),
     );
@@ -382,35 +374,64 @@ export function ProjectWorkbench({
   // unclaimed instead of toggling the pane behind them.
   useRightSidebarShortcut(splitRef, toggleRight);
 
+  // A new deep link can arrive while this project is already mounted. Removing
+  // its query after a manual choice must not restart chat or reset scroll nodes.
+  const entry = openConversation ? "chat" : initialRightTab;
+  const [previousEntry, setPreviousEntry] = useState(entry);
+  if (previousEntry !== entry) {
+    setPreviousEntry(entry);
+    if (entry) {
+      setExpanded(entry === "issues");
+      if (entry === "issues") setVisited(true);
+      if (entry === "overview") setRightTab("overview");
+      setNarrowRight(entry === "overview");
+      setRightPanelOpen(true);
+      setPeek(null);
+    }
+  }
+
+  const selectSurface = useCallback((tasks: boolean) => {
+    setHasChoice(true);
+    setExpanded(tasks);
+    saveWorkbenchExpanded(project.id, tasks);
+    const params = new URLSearchParams(router.searchParams);
+    for (const key of ["tab", "layout", "mode", "chat", "alert"]) params.delete(key);
+    // Keep the saved view in memory for the return trip, but only include it
+    // in a shareable URL while its task surface is actually on screen.
+    if (!tasks) params.delete("view");
+    else if (activeView) params.set("view", activeView);
+    if (params.toString() !== router.searchParams.toString()) {
+      router.replace(currentPath({ ...router, searchParams: params }));
+    }
+  }, [activeView, project.id, router]);
+
   const handleExpandIssues = useCallback(() => {
     const wbState = workbenchIssueStore.getState();
-    fullStore.setState({
+    if (!activeView) fullStore.setState({
       ...extractFilterSnapshot(wbState),
       ...(!hasChoice && !linkedStore ? { viewMode: "board" as const } : {}),
     });
     setVisited(true);
-    setHasChoice(true);
-    if (fullStore.getState().viewMode === "list") {
+    if (!activeView && fullStore.getState().viewMode === "list") {
       fullStore.getState().setListGrouping(wbState.listGrouping);
     }
     setAnchor(fullStore.getState().viewMode === "list" ? captureListAnchor(rightRef.current) : null);
     setPeek(null);
-    setExpanded(true);
-    saveWorkbenchExpanded(project.id, true);
-  }, [fullStore, hasChoice, linkedStore, project.id, workbenchIssueStore]);
+    selectSurface(true);
+  }, [activeView, fullStore, hasChoice, linkedStore, selectSurface, workbenchIssueStore]);
 
   const handleRestoreSplit = useCallback(() => {
     const fullState = fullStore.getState();
     setAnchor(fullState.viewMode === "list" ? captureListAnchor(frame.current) : null);
     setNarrowRight(false);
-    workbenchIssueStore.setState(extractFilterSnapshot(fullState));
-    if (fullState.viewMode === "list") {
-      workbenchIssueStore.getState().setListGrouping(fullState.listGrouping);
+    if (!activeView && !linkedStore) {
+      workbenchIssueStore.setState(extractFilterSnapshot(fullState));
+      if (fullState.viewMode === "list") {
+        workbenchIssueStore.getState().setListGrouping(fullState.listGrouping);
+      }
     }
-    setHasChoice(true);
-    setExpanded(false);
-    saveWorkbenchExpanded(project.id, false);
-  }, [frame, fullStore, project.id, workbenchIssueStore]);
+    selectSurface(false);
+  }, [activeView, frame, fullStore, linkedStore, selectSurface, workbenchIssueStore]);
 
   const { defaultLayout, onLayoutChanged } = useDefaultLayout({
     id: PROJECT_WORKBENCH_LAYOUT_ID,
@@ -571,7 +592,7 @@ export function ProjectWorkbench({
           onClick={handleExpandIssues}
           className="h-7 rounded-md px-2 hover:text-foreground"
         >
-          {taskLabel(hasChoice || linkedStore ? layout : "board")}
+          {taskLabel(hasChoice || linkedStore || activeView ? layout : "board")}
         </button>
       )}
     </div>
@@ -618,9 +639,8 @@ export function ProjectWorkbench({
                   tableFacetCounts={controller.tableFacetCounts}
                   onTableFacetChange={controller.setActiveTableFacet}
                   onLayoutSelect={(mode) => {
-                    if (linkedStore) savedStore.getState().setViewMode(mode);
-                    setHasChoice(true);
-                    saveWorkbenchExpanded(project.id, true);
+                    if (linkedStore && !activeView) savedStore.getState().setViewMode(mode);
+                    selectSurface(true);
                   }}
                   displayTrigger={
                     <Button variant="ghost" size="sm" className="h-7 gap-1 bg-surface px-2 text-label text-foreground shadow-surface">
@@ -692,7 +712,7 @@ export function ProjectWorkbench({
         inert={Boolean(selectedIssueId) || undefined}
         className="flex h-full min-h-0 min-w-0 flex-1 flex-col"
       >
-        {/* 48px Header — Overview + Issues | + New issue (+ Expand on Issues tab only) */}
+        {/* 48px Header — Overview + Issues | + New issue */}
         <header className="flex h-12 shrink-0 items-center justify-between gap-2 border-b px-3">
           {compact && (
             <Button

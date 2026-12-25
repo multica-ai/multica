@@ -750,7 +750,7 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
   const projectPage = showWorkbench ? (
     <Suspense fallback={<ProjectDetailSkeleton sidebar={false} />}>
       <ProjectWorkbench
-        key={target ? `${project.id}:${target}:${alert}` : `${project.id}:${tabParam}:${linkedLayout}`}
+        key={project.id}
         linkedStore={linkedStore}
         openConversation={!!target || tabParam === "chat"}
         isMobile={isMobile}
