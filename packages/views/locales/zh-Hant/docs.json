@@ -92,7 +92,7 @@
   },
   "not_found": {
     "title": "未找到該文件",
-    "description": "它可能已被刪除。"
+    "description": "它可能已被刪除，或你沒有存取權限。"
   },
   "edited": "{{time}}編輯",
   "view_history": "查看歷史",

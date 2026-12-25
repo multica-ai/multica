@@ -102,21 +102,16 @@ describe("document page context", () => {
 
     const reread = { id: "doc-1", title: "Release notes", visibility: "private" };
     await refresh(() => Promise.resolve(reread));
-    expect(result.current).toEqual([]);
-    await refresh(() => Promise.resolve({ ...reread, visibility: "workspace" }));
     expect(result.current).toEqual([
-      { id: "doc-1", label: "Release notes", type: "doc", group: "current" },
+      { id: "doc-1", label: "Release notes", type: "doc", group: "current", privateDoc: true },
     ]);
   });
 
-  it.each([
-    ["Draft", "private"],
-    ["   ", "workspace"],
-  ] as const)("excludes %s (%s) from the current context", async (title, visibility) => {
+  it.each(["workspace", "private"] as const)("excludes an untitled %s doc from the current context", async (visibility) => {
     const { result, loadDoc } = renderDocContext();
     loadDoc("Published", "workspace");
     await waitFor(() => expect(result.current).toHaveLength(1));
-    loadDoc(title, visibility);
+    loadDoc("   ", visibility);
     await waitFor(() => expect(result.current).toEqual([]));
   });
 });

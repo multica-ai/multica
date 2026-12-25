@@ -92,7 +92,7 @@
   },
   "not_found": {
     "title": "ドキュメントが見つかりません",
-    "description": "削除された可能性があります。"
+    "description": "削除されたか、アクセス権がない可能性があります。"
   },
   "edited": "最終編集 {{time}}",
   "view_history": "履歴を表示",
