@@ -930,6 +930,10 @@ function readySections(
   return end < 0 ? order : order.slice(0, end);
 }
 
+function projectPinIds(pins: readonly PinnedItem[]) {
+  return pins.filter(pin => pin.item_type === "project").map(pin => pin.item_id);
+}
+
 function V1WorkspaceSidebarContent({
   showCollapseButton,
   footerSlot,
@@ -949,9 +953,9 @@ function V1WorkspaceSidebarContent({
   const memberWsId = !guest && wsId ? wsId : undefined;
   const openModal = useModalStore((s) => s.open);
 
-  const prefs = useV1SidebarPrefs(wsId);
+  const prefs = useV1SidebarPrefs(wsId, { projects: !guest && !roleLoading });
   const layoutLoading = isLayoutLoading(roleLoading, guest, prefs.loading);
-  const v1Actions = useV1SidebarActions(wsId);
+  const v1Actions = useV1SidebarActions(wsId, { projects: !guest && !roleLoading });
   const { inboxUnread, inboxUpdates, inboxWorkingCount, inboxWorkingTooltip } = useV1InboxSidebarCounts({
     wsId,
     guest,
@@ -1054,18 +1058,22 @@ function V1WorkspaceSidebarContent({
     [agents, squads, sessions, byAgent, activeAgentKey, userId, prefs],
   );
 
+  const pinsHidden = guest || hiddenSectionSet.has("pinned");
+  const pinnedIds = useMemo(() => new Set(pinsHidden ? [] : projectPinIds(pins.visible)), [pinsHidden, pins.visible]);
   const effectiveActivePinnedRoute = !hiddenSectionSet.has("pinned") && pins.isActivePinnedRoute;
 
+  const markedPins = pinsHidden || pins.pinnedCollapsed ? [] : projectPinIds(pins.displayed);
   const { visible: savedProjects, totalCount: totalProjectCount } = useMemo(
     () =>
       resolveV1SidebarProjects({
         projects,
+        pinnedIds,
         activeProjectId: effectiveActivePinnedRoute ? null : activeProjectId,
         userId,
         guest,
         prefs,
       }),
-    [projects, activeProjectId, effectiveActivePinnedRoute, userId, guest, prefs],
+    [projects, activeProjectId, effectiveActivePinnedRoute, userId, guest, prefs, pinnedIds],
   );
 
   const savedAgentKeys = useMemo(() => savedAgents.map((entry) => entry.key), [savedAgents]);
@@ -1397,7 +1405,7 @@ function V1WorkspaceSidebarContent({
               <span>
                 {guest ? t(($) => $.panels.work.shared_projects) : t(($) => $.nav.projects)}
               </span>
-              {prefs.projectsCollapsed && <ProjectReplyMark />}
+              {prefs.projectsCollapsed && <ProjectReplyMark exclude={markedPins} />}
               <ChevronRight
                 className={cn(
                   "size-3 transition-transform duration-150 ease-ui-out motion-reduce:transition-none",
@@ -1464,7 +1472,7 @@ function V1WorkspaceSidebarContent({
                       <span className="min-w-0 flex-1 truncate">
                         {t(($) => $.v1.browse_projects, { count: totalProjectCount })}
                       </span>
-                      <ProjectReplyMark className={V1_UNREAD_DOT_SLOT_CLASS} />
+                      <ProjectReplyMark exclude={markedPins} className={V1_UNREAD_DOT_SLOT_CLASS} />
                     </AppLink>
                     <button
                       type="button"
@@ -1517,7 +1525,7 @@ function V1WorkspaceSidebarContent({
                             <MoreHorizontal className="size-3.5 shrink-0" aria-hidden="true" />
                           </span>
                           <span className="min-w-0 flex-1 truncate">{t(($) => $.v1.all_projects)}</span>
-                          <ProjectReplyMark exclude={visibleProjectIds} className={V1_UNREAD_DOT_SLOT_CLASS} />
+                          <ProjectReplyMark exclude={[...markedPins, ...visibleProjectIds]} className={V1_UNREAD_DOT_SLOT_CLASS} />
                         </AppLink>
                       </li>
                     ) : null}
@@ -1852,7 +1860,7 @@ function V1WorkspaceSidebarContent({
         {!layoutLoading && readySections(orderedSections, hiddenSectionSet, {
           pinned: pins.isLoading,
           agents: agentsLoading || squadsLoading || sessionsLoading,
-          projects: projectsLoading,
+          projects: projectsLoading || !!prefs.projectsLoading,
           issues: !guest && sidebarViews.orderLoading,
         }).map(renderSection)}
       </nav>
@@ -2044,7 +2052,7 @@ function V1CollapsedRailContent({
   const memberWsId = !guest && wsId ? wsId : undefined;
   const inSettingsMode = isV1SettingsPath(pathname, p);
 
-  const prefs = useV1SidebarPrefs(wsId);
+  const prefs = useV1SidebarPrefs(wsId, { projects: !guest && !roleLoading });
   const layoutLoading = isLayoutLoading(roleLoading, guest, prefs.loading);
   const builtinNav = useBuiltinViewNavigation();
   const builtinLabel = useBuiltinViewLabel();
@@ -2129,6 +2137,8 @@ function V1CollapsedRailContent({
     () => (guest ? ["projects", "issues"] : availableV1Sections(prefs.sectionOrder)),
     [guest, prefs.sectionOrder],
   );
+  const pinsHidden = guest || hiddenSectionSet.has("pinned");
+  const pinnedIds = useMemo(() => new Set(pinsHidden ? [] : projectPinIds(pins.visible)), [pinsHidden, pins.visible]);
   const effectiveActivePinnedRoute = !hiddenSectionSet.has("pinned") && pins.isActivePinnedRoute;
 
   const { visible: visibleAgents, totalCount: totalAgentCount } = useMemo(
@@ -2148,15 +2158,19 @@ function V1CollapsedRailContent({
     () =>
       resolveV1SidebarProjects({
         projects,
+        pinnedIds,
         activeProjectId: effectiveActivePinnedRoute ? null : activeProjectId,
         userId,
         guest,
         prefs,
       }),
-    [projects, activeProjectId, effectiveActivePinnedRoute, userId, guest, prefs],
+    [projects, activeProjectId, effectiveActivePinnedRoute, userId, guest, prefs, pinnedIds],
   );
 
   const visibleIds = visibleProjects.map(entry => entry.project.id);
+  if (!pinsHidden) {
+    visibleIds.push(...projectPinIds(pins.displayed));
+  }
   const unlistedReplies = useHasUnlistedReplies(visibleIds);
   const onInbox = isPathWithin(pathname, p.inbox());
   const onAllAgents = pathname === p.agents() || pathname === p.squads();
@@ -2498,7 +2512,7 @@ function V1CollapsedRailContent({
         {!layoutLoading && readySections(orderedRailSections, hiddenSectionSet, {
           pinned: pins.isLoading,
           agents: agentsLoading || squadsLoading || sessionsLoading,
-          projects: projectsLoading,
+          projects: projectsLoading || !!prefs.projectsLoading,
         }).map(renderRailSection)}
       </nav>
 
