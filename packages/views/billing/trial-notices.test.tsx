@@ -21,7 +21,9 @@ const h = vi.hoisted(() => {
   const { create } = require("zustand") as typeof import("zustand");
   return {
     trial: { kind: "none" } as WorkspaceTrialView,
-    workspace: { id: "ws-1", name: "Acme Labs" },
+    workspace: { id: "ws-1", name: "Acme Labs" } as { id: string; name: string; feature_flags?: Record<string, boolean> },
+    guided: undefined as { status: string; chat_session_id: string } | null | undefined,
+    turnRunning: false,
     userId: "u1" as string | null,
     role: "owner" as "owner" | "admin" | "member" | null,
     features: { private_projects: "available" } as Record<string, string>,
@@ -80,6 +82,10 @@ vi.mock("@tanstack/react-query", async () => {
     ...actual,
     useQuery: (options: { queryKey: readonly unknown[] }) => {
       const key = options.queryKey;
+      if (key[key.length - 1] === "guided") return { data: h.guided, isPending: h.guided === undefined };
+      if (key.includes("pending-task")) {
+        return { data: h.turnRunning ? { task_id: "t1" } : {}, isPending: false, isEnabled: true };
+      }
       if (key[0] === "workspace-features") {
         if (h.featuresFailed) {
           return { data: undefined, isPending: false, isError: true, isFetching: h.featuresRetrying, dataUpdatedAt: 0 };
@@ -712,5 +718,61 @@ describe("LaunchOfferDialog", () => {
       expect.objectContaining({ action: "view_plans", workspaceId: "ws-1" }),
     );
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+});
+
+describe("after the first result (MUL-11767)", () => {
+  const prices = {
+    pro: { month: null, year: null },
+    business: { month: null, year: null },
+    scale: null,
+  };
+  beforeEach(() => {
+    useTrialNoticeStore.setState({ seen: [] });
+    h.workspace = { id: "ws-1", name: "Acme Labs", feature_flags: { multica_v1: true } };
+    h.trial = active({ day: 1 });
+    h.role = "owner";
+    h.prices = prices;
+    h.launchDiscount = null;
+    h.turnRunning = false;
+    h.push.mockClear();
+    return () => {
+      h.workspace = { id: "ws-1", name: "Acme Labs" };
+      h.guided = undefined;
+    };
+  });
+  const dialog = () => document.querySelector("[data-slot=first-result]");
+  const welcome = () => document.querySelector("[data-slot=trial-welcome]");
+
+  it("stays quiet while the guided project is being worked on", () => {
+    h.guided = { status: "in_progress", chat_session_id: "s1" };
+    renderWithI18n(<WorkspaceTrialNotices />);
+    expect(dialog()).toBeNull();
+    expect(welcome()).toBeNull();
+  });
+
+  it("waits for the closing words, then shows the plans once, without a discount there is not", () => {
+    h.guided = { status: "completed", chat_session_id: "s1" };
+    h.turnRunning = true;
+    const first = renderWithI18n(<WorkspaceTrialNotices />);
+    expect(dialog()).toBeNull();
+    first.unmount();
+
+    h.turnRunning = false;
+    const second = renderWithI18n(<WorkspaceTrialNotices />);
+    expect(dialog()).toBeTruthy();
+    expect(screen.queryByText(/launch offer/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Continue free trial" }));
+    expect(dialog()).toBeNull();
+    second.unmount();
+    renderWithI18n(<WorkspaceTrialNotices />);
+    expect(dialog()).toBeNull();
+  });
+
+  it("is for owners and admins", () => {
+    h.guided = { status: "completed", chat_session_id: "s1" };
+    h.role = "member";
+    renderWithI18n(<WorkspaceTrialNotices />);
+    expect(dialog()).toBeNull();
   });
 });

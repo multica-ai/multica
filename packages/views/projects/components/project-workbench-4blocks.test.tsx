@@ -30,7 +30,9 @@ vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws-1" }));
 vi.mock("@multica/core/auth", () => ({
   useAuthStore: (select: (s: { user: { id: string } }) => unknown) => select({ user: { id: "user-1" } }),
 }));
+const v1 = vi.hoisted(() => ({ on: false }));
 vi.mock("@multica/core/paths", () => ({
+  useCurrentWorkspace: () => ({ id: "ws-1", feature_flags: { multica_v1: v1.on } }),
   useWorkspacePaths: () => ({
     newAgent: () => "/ws-1/agents/new",
     projects: () => "/ws-1/projects",
@@ -44,6 +46,11 @@ vi.mock("../../navigation", () => ({
 }));
 vi.mock("@multica/core/workspace/hooks", () => ({
   useActorName: () => ({ getActorName: () => "Alice" }),
+}));
+vi.mock("../../onboarding/setup/connect-own-agent", () => ({
+  ConnectOwnAgent: ({ title, onCreated }: { title: string; onCreated: (id: string) => void }) => (
+    <button type="button" onClick={() => onCreated("agent-new")}>{title}</button>
+  ),
 }));
 vi.mock("../../common/actor-avatar", () => ({
   ActorAvatar: ({ actorId }: { actorId: string }) => <span data-testid={`avatar-${actorId}`} />,
@@ -256,6 +263,18 @@ describe("Project Workbench 4-block redesign", () => {
     chooser([{ ...makeAgent(3), permission_mode: "private", owner_id: "user-2" } as Agent]);
     expect(screen.getByText(/You don’t have an agent you can use here yet/)).toBeTruthy();
     expect(screen.queryByRole("listbox")).toBeNull();
+  });
+
+  it("Block 2: in Multica 1.0 a member without a usable agent makes one right there", () => {
+    v1.on = true;
+    try {
+      const onSelect = chooser([{ ...makeAgent(3), permission_mode: "private", owner_id: "user-2" } as Agent]);
+      fireEvent.click(screen.getByRole("button", { name: /Connect a tool to chat with a Lead Agent/ }));
+      expect(onSelect).toHaveBeenCalledWith("agent-new");
+      expect(screen.getByText(/without connecting/)).toBeTruthy();
+    } finally {
+      v1.on = false;
+    }
   });
 
   it("Block 3: Overview embeds inline core properties, collapsible More properties, and omits Progress, Breakdown, and Recent activity", () => {

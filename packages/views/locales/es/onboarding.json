@@ -232,5 +232,129 @@
     "name": "Mika",
     "role": "Tu brazo derecho",
     "blurb": "Dile a Mika qué quieres hacer. Se convierte en una tarea, con el agente adecuado encargado."
+  },
+  "setup": {
+    "close": "Cerrar",
+    "save_failed": "No se ha guardado. Inténtalo de nuevo.",
+    "workspace": {
+      "title": "Nuevo espacio de trabajo",
+      "description": "El lugar donde tú, tu equipo y tus agentes trabajáis juntos",
+      "name": "Nombre del espacio de trabajo",
+      "default_name": "Espacio de {{name}}"
+    },
+    "you": {
+      "title": "¿Cómo te llamamos?",
+      "description": "Es el nombre que usarán tus compañeros y agentes",
+      "name": "Nombre",
+      "role": "¿A qué te dedicas?",
+      "optional": "Opcional",
+      "roles": {
+        "engineer": "Programación",
+        "product": "Producto",
+        "designer": "Diseño",
+        "marketing": "Marketing",
+        "writer": "Redacción",
+        "research": "Investigación",
+        "ops": "Operaciones",
+        "founder": "Emprendimiento",
+        "other": "Otro"
+      }
+    },
+    "tool": {
+      "title": "Conecta tu herramienta de IA",
+      "description": "Tu compañero trabaja con las herramientas y la suscripción que ya tienes, así que hay que conectar una para continuar",
+      "welcome_back": "Hola de nuevo, {{name}}",
+      "welcome_back_description": "Sigue conectando tu herramienta de IA. Todo lo que rellenaste sigue aquí",
+      "looking": "Buscando herramientas de IA…",
+      "installed_on": "Instalada en {{computer}}",
+      "installed": "Instalada",
+      "installed_here": "Instalada en este ordenador",
+      "not_installed": "Aún sin instalar",
+      "testing": "Pidiéndole una respuesta breve para comprobar que funciona",
+      "testing_hint": "El siguiente paso se abre solo cuando responda",
+      "trial_hint": "Se probará una vez con tu suscripción y solo dará una respuesta de una línea",
+      "selected": "Seleccionada",
+      "use": "Usar esta",
+      "install": "Instalar",
+      "connect": "Conectar {{tool}}"
+    },
+    "install": {
+      "title": "Primero instala una herramienta de IA",
+      "plan": "Usa tu suscripción de {{plan}}",
+      "step_install": "Abre una terminal, pega esto y ejecútalo",
+      "step_sign_in": "Después ejecuta esto e inicia sesión",
+      "waiting": "Continúa solo al terminar la instalación"
+    },
+    "computer": {
+      "title": "Conecta tu ordenador",
+      "description": "Tu compañero trabaja con las herramientas de IA de tu ordenador, así que hay que conectarlo para continuar",
+      "desktop": "Continuar en la aplicación de escritorio",
+      "desktop_detail": "Inicia sesión con la misma cuenta y sigue desde este paso",
+      "download": "Descargar",
+      "terminal": "Conectar desde una terminal",
+      "terminal_detail": "Para servidores y máquinas de desarrollo remotas",
+      "show_steps": "Ver pasos",
+      "have_desktop": "¿Ya tienes la aplicación de escritorio?",
+      "open_desktop": "Ábrela",
+      "waiting": "Esperando a tu ordenador"
+    },
+    "phone": {
+      "title": "Ahora necesitas un ordenador",
+      "description": "Tu compañero trabaja con las herramientas de IA de tu ordenador. Inicia sesión allí con la misma cuenta para seguir desde este paso. Todo lo que rellenaste sigue aquí.",
+      "copy": "Copiar la dirección para abrirla en el ordenador",
+      "copied": "Dirección copiada"
+    },
+    "problem": {
+      "title": "Aún no está conectada",
+      "description": "Seguirás desde aquí cuando se conecte. Todo lo que rellenaste está guardado",
+      "sign_in_title": "{{tool}} no tiene la sesión iniciada",
+      "sign_in_description": "La encontramos, pero al probarla pidió iniciar sesión",
+      "sign_in_run": "Ejecuta esto en una terminal, inicia sesión y vuelve a intentarlo",
+      "sign_in_run_unknown": "Abre {{tool}} en ese ordenador, inicia sesión y vuelve a intentarlo",
+      "or_switch": "O usa otra",
+      "computer_ok": "Este ordenador está conectado a Multica",
+      "computer_off": "El ordenador no está conectado",
+      "offline": "Se ha desconectado. Comprueba que esté encendido y que Multica esté en marcha, y vuelve a intentarlo",
+      "start_failed": "No se pudo iniciar la prueba. Inténtalo de nuevo",
+      "tool_found": "{{tool}} encontrada",
+      "no_answer": "{{tool}} no respondió",
+      "quota": "Ha alcanzado su límite de uso. Espera a que se renueve o usa otra herramienta",
+      "network": "No puede conectar con su servicio de modelos. Revisa la red o el proxy y vuelve a intentarlo",
+      "outdated": "Esta versión es demasiado antigua. Actualiza {{tool}} y vuelve a intentarlo",
+      "missing": "Ya no se puede iniciar. Vuelve a instalar {{tool}} e inténtalo de nuevo",
+      "unknown": "Abre {{tool}} por tu cuenta, comprueba que responde y vuelve a intentarlo",
+      "other_ways": "También puedes probar de otra forma",
+      "other_tool": "Usar otra herramienta",
+      "other_computer": "Usar otro ordenador",
+      "help": "Obtener ayuda",
+      "retry": "Reintentar"
+    },
+    "teammate": {
+      "title": "Crea tu primer compañero",
+      "description": "Te acompañará hasta terminar tu primer proyecto",
+      "tool": "Trabaja con",
+      "create": "Crear {{name}}",
+      "name_taken": "{{name}} ya existe en este espacio de trabajo. Elige otro nombre",
+      "own_name": "Asistente de {{name}}",
+      "own_title": "Crea tu Lead Agent",
+      "own_description": "Trabaja con {{tool}} en tu ordenador y solo tú puedes usarlo",
+      "own_create": "Crear y empezar"
+    },
+    "apps": {
+      "title": "Deja que {{name}} vea en qué estás",
+      "description": "Con estas aplicaciones conectadas puede hacerte sugerencias. Solo lee, y te pregunta antes de cambiar o enviar nada",
+      "github": "Encontrar mejoras que valgan la pena en tu código",
+      "calendar": "Saber qué reuniones tienes hoy",
+      "mail": "Encontrar correos que esperan tu respuesta",
+      "notes": "Detectar cuestiones abiertas en tus notas",
+      "calendar_name": "Google Calendar",
+      "connected": "Conectada",
+      "connect": "Conectar",
+      "start": "Empezar el primer proyecto",
+      "hint": "Puedes empezar sin ninguna y conectarlas o desconectarlas después en Ajustes",
+      "unavailable": "Ahora no se pueden conectar aplicaciones. Empieza sin ellas y conéctalas después en Ajustes.",
+      "start_failed": "No se pudo iniciar el proyecto. Inténtalo de nuevo",
+      "connect_failed": "No se pudo abrir el inicio de sesión de la aplicación. Inténtalo de nuevo"
+    }
   }
 }

@@ -45,6 +45,7 @@ import { useLocale, useT } from "../i18n";
 import { useNavigation } from "../navigation";
 import { formatStripeMinorAmount } from "../settings/components/billing-format";
 import { resolveSettingsLocation } from "../settings/components/settings-navigation";
+import { FirstResultDialog, useFirstResult } from "./first-result-dialog";
 import { LaunchOfferDialog } from "./launch-offer";
 
 type ActiveTrial = Extract<WorkspaceTrialView, { kind: "active" }>;
@@ -88,10 +89,11 @@ export function WorkspaceTrialNotices() {
   const { userId, role, isLoading } = useCurrentMember(wsId);
   // Guests have no Billing and the server refuses them the summary.
   const trial = useWorkspaceTrial(wsId, enabled && role !== null && role !== "guest");
+  const isManager = role === "owner" || role === "admin";
+  const firstResult = useFirstResult(trial.kind === "active" && isManager);
   // Who sees what depends on the role, and the notices are recorded as seen
   // per device: wait until the role is known rather than guess "member".
   if (!wsId || isLoading || role === null) return null;
-  const isManager = role === "owner" || role === "admin";
   if (trial.kind === "none") {
     // Keyed by workspace + user: a desktop window switches workspaces without
     // remounting, and each workspace decides on its own offer.
@@ -111,7 +113,16 @@ export function WorkspaceTrialNotices() {
             trial={trial}
           />
         ) : null}
-        {trial.day === 1 ? (
+        {firstResult === "accepted" ? (
+          <FirstResultDialog
+            key={`${wsId}:${trial.endsAt}:first-result`}
+            wsId={wsId}
+            userId={userId}
+            endsAt={trial.endsAt}
+          />
+        ) : null}
+        {/* The guided project ends with the same news, once there is a result to weigh it by. */}
+        {trial.day === 1 && firstResult === "none" ? (
           <TrialWelcomeCard key={`${wsId}:${trial.endsAt}`} wsId={wsId} userId={userId} trial={trial} />
         ) : null}
       </>

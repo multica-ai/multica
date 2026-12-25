@@ -445,6 +445,12 @@
         "after": "Existing guests keep their access after the trial. New guests need Business."
       },
       "toggle": "What happens after the trial?"
+    },
+    "first_result": {
+      "title": "Your first piece of work is done",
+      "body": "Business is free to try for now, and nothing is charged when the trial ends. If it’s useful, pick a plan.",
+      "body_discount": "Business is free to try for now, and nothing is charged when the trial ends. If it’s useful, yearly plans have a launch offer right now.",
+      "keep_trial": "Continue free trial"
     }
   },
   "launch": {

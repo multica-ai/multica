@@ -445,6 +445,12 @@
         "after": "Los invitados actuales conservan su acceso después de la prueba. Para invitar a nuevos invitados necesitas Business."
       },
       "toggle": "¿Qué ocurre al finalizar la prueba?"
+    },
+    "first_result": {
+      "title": "Tu primer trabajo está terminado",
+      "body": "Estás probando Business gratis y no se cobra nada al terminar. Si te resulta útil, elige un plan.",
+      "body_discount": "Estás probando Business gratis y no se cobra nada al terminar. Si te resulta útil, los planes anuales tienen ahora una oferta de lanzamiento.",
+      "keep_trial": "Seguir con la prueba gratuita"
     }
   },
   "launch": {

@@ -72,7 +72,9 @@ export default function OnboardingPage() {
       <OnboardingFlow
         onComplete={(ws, destination) => {
           completingRef.current = true;
-          if (ws && destination?.kind === "chat") {
+          if (ws && destination?.kind === "project") {
+            router.push(paths.workspace(ws.slug).projectDetail(destination.projectId));
+          } else if (ws && destination?.kind === "chat") {
             router.push(
               paths.workspace(ws.slug).chatSession(destination.sessionId),
             );

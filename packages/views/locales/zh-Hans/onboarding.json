@@ -230,5 +230,129 @@
     "name": "Mika",
     "role": "首席助理",
     "blurb": "把你想做的事告诉 Mika，它会变成一个任务，并交给合适的智能体处理。"
+  },
+  "setup": {
+    "close": "关闭",
+    "save_failed": "没有保存成功，请重试",
+    "workspace": {
+      "title": "新建工作区",
+      "description": "你和同事、智能体一起做事的地方",
+      "name": "工作区名称",
+      "default_name": "{{name}}的工作区"
+    },
+    "you": {
+      "title": "怎么称呼你？",
+      "description": "同事和智能体会这样叫你",
+      "name": "名字",
+      "role": "你做什么工作",
+      "optional": "可不选",
+      "roles": {
+        "engineer": "写代码",
+        "product": "产品",
+        "designer": "设计",
+        "marketing": "市场",
+        "writer": "写作",
+        "research": "研究",
+        "ops": "运营",
+        "founder": "创业",
+        "other": "其他"
+      }
+    },
+    "tool": {
+      "title": "连接你的 AI 工具",
+      "description": "队友用你已有的工具和订阅干活，连上才能继续",
+      "welcome_back": "欢迎回来，{{name}}",
+      "welcome_back_description": "接着连接你的 AI 工具，前面填的都在",
+      "looking": "正在查找 AI 工具...",
+      "installed_on": "已安装在 {{computer}}",
+      "installed": "已安装",
+      "installed_here": "已安装在这台电脑",
+      "not_installed": "还没安装",
+      "testing": "正在让它回一句话，确认真的能用",
+      "testing_hint": "通过后自动进入下一步",
+      "trial_hint": "会用你的订阅试运行一次，只回一句话",
+      "selected": "已选中",
+      "use": "用这个",
+      "install": "安装",
+      "connect": "连接 {{tool}}"
+    },
+    "install": {
+      "title": "先装一个 AI 工具",
+      "plan": "用你的 {{plan}} 订阅",
+      "step_install": "打开终端，粘贴运行",
+      "step_sign_in": "装好后运行它，按提示登录",
+      "waiting": "装好后自动继续"
+    },
+    "computer": {
+      "title": "连接你的电脑",
+      "description": "队友用你电脑上的 AI 工具干活，连上才能继续",
+      "desktop": "在桌面端继续",
+      "desktop_detail": "登录同一个账号，从这一步接着做",
+      "download": "下载",
+      "terminal": "用终端连接",
+      "terminal_detail": "适合服务器和远程开发机",
+      "show_steps": "查看步骤",
+      "have_desktop": "已经装了桌面端？",
+      "open_desktop": "打开它",
+      "waiting": "等待电脑连上"
+    },
+    "phone": {
+      "title": "接下来需要一台电脑",
+      "description": "队友用你电脑上的 AI 工具干活。在电脑上登录同一个账号，会从这一步接着做，前面填的都在。",
+      "copy": "复制网址，到电脑上打开",
+      "copied": "已复制网址"
+    },
+    "problem": {
+      "title": "还差一步没连上",
+      "description": "连上后从这里继续，前面填的都已保存",
+      "sign_in_title": "{{tool}} 还没登录",
+      "sign_in_description": "已经找到它，但试运行时被要求先登录",
+      "sign_in_run": "在终端运行，按提示登录后回来重试",
+      "sign_in_run_unknown": "在那台电脑上打开 {{tool}} 并登录，然后回来重试",
+      "or_switch": "或者换一个",
+      "computer_ok": "这台电脑已连上 Multica",
+      "computer_off": "电脑没有连上",
+      "offline": "它离线了。确认电脑没有休眠、Multica 正在运行，再重试",
+      "start_failed": "试运行没有开始，请重试",
+      "tool_found": "找到 {{tool}}",
+      "no_answer": "{{tool}} 没有回应",
+      "quota": "它的用量已达上限。等额度恢复，或换一个工具",
+      "network": "它连不上模型服务。检查网络或代理，再重试",
+      "outdated": "版本太旧了。更新 {{tool}} 后再重试",
+      "missing": "现在启动不了它。重新安装 {{tool}} 后再重试",
+      "unknown": "先自己打开 {{tool}}，确认它能回话，再重试",
+      "other_ways": "也可以换别的方式",
+      "other_tool": "换一个工具",
+      "other_computer": "换一台电脑",
+      "help": "查看帮助",
+      "retry": "重试"
+    },
+    "teammate": {
+      "title": "创建第一个队友",
+      "description": "它会带你做完第一个项目",
+      "tool": "用哪个工具干活",
+      "create": "创建 {{name}}",
+      "name_taken": "这个工作区已经有 {{name}} 了，换个名字",
+      "own_name": "{{name}}的助手",
+      "own_title": "创建你的 Lead Agent",
+      "own_description": "它用你电脑上的 {{tool}} 干活，只有你能用",
+      "own_create": "创建并开始"
+    },
+    "apps": {
+      "title": "让 {{name}} 看看你在忙什么",
+      "description": "连上后它能主动提建议。它只读内容，改动和发送前都会问你",
+      "github": "找出代码里值得改的地方",
+      "calendar": "知道今天有哪些会",
+      "mail": "找出在等你回复的邮件",
+      "notes": "从你的笔记里找问题",
+      "calendar_name": "Google 日历",
+      "connected": "已连接",
+      "connect": "连接",
+      "start": "开始第一个项目",
+      "hint": "都不连也能开始，以后可以在设置里连接或断开",
+      "unavailable": "现在连不了应用。可以先开始，以后在设置里连接。",
+      "start_failed": "项目没有建成，请重试",
+      "connect_failed": "打不开应用的登录页，请重试"
+    }
   }
 }

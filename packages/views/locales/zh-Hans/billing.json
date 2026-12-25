@@ -433,6 +433,12 @@
         "after": "到期后已有访客保留访问权限，邀请新访客需要 Business。"
       },
       "toggle": "到期后私有项目与访客说明"
+    },
+    "first_result": {
+      "title": "第一件事做完了",
+      "body": "Business 正在免费试用，到期不会扣款。觉得有用，可以现在选一个套餐。",
+      "body_discount": "Business 正在免费试用，到期不会扣款。觉得有用，现在选年付有上线优惠。",
+      "keep_trial": "继续免费试用"
     }
   },
   "launch": {

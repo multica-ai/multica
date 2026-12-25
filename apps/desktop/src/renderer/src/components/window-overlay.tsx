@@ -108,7 +108,9 @@ function WindowOverlayInner({
           runtimesPending={runtimesPending}
           onComplete={(ws, destination) => {
             close();
-            if (ws && destination?.kind === "chat") {
+            if (ws && destination?.kind === "project") {
+              push(paths.workspace(ws.slug).projectDetail(destination.projectId));
+            } else if (ws && destination?.kind === "chat") {
               push(paths.workspace(ws.slug).chatSession(destination.sessionId));
             } else if (ws && destination?.kind === "issue") {
               push(paths.workspace(ws.slug).issueDetail(destination.issueRef));
@@ -128,7 +130,9 @@ function WindowOverlayInner({
         <OnboardingFlow
           onComplete={(ws, destination) => {
             close();
-            if (ws && destination?.kind === "chat") {
+            if (ws && destination?.kind === "project") {
+              push(paths.workspace(ws.slug).projectDetail(destination.projectId));
+            } else if (ws && destination?.kind === "chat") {
               push(
                 paths.workspace(ws.slug).chatSession(destination.sessionId),
               );
