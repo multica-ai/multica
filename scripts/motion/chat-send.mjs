@@ -1,5 +1,6 @@
-// Scenario for scripts/motion/capture.mjs: the reply above moves once, in one
-// direction, when a chat message is sent and when the answer replaces the live
+// Scenario for scripts/motion/capture.mjs: a chat opens without moving while
+// issue titles and steps load, and the reply above moves once, in one
+// direction, when a message is sent and when the answer replaces the live
 // steps. jsdom has no layout, so unit tests can only check row identity.
 //
 //   make up C=api,web ARGS="--ephemeral"
@@ -13,13 +14,14 @@ const COMPOSER = '[data-mc="chat-input"] [contenteditable=true]';
 const SEND = '[data-mc="chat-input"] [data-slot="chat-send-button"] button';
 // The realtime event reaches the page before a slow send response does.
 const RESPONSE_DELAY_MS = 80;
+const LOAD_DELAY_MS = 80;
 
 const PASSES = [
   { name: "motion", options: {} },
   { name: "system reduced motion", options: { reducedMotion: true } },
 ];
 
-export default async function chatSend({ open, sample, record, check, checks, api, log }) {
+export default async function chatSend({ open, sample, record, check, checks, api, slug, log }) {
   const { workspace_id: workspaceId } = await api("GET", "/api/issues?limit=1").then((res) => (res.issues ?? res)[0]);
   const run = Date.now();
   const { runtimes: [runtime] } = await api("POST", "/api/daemon/register", {
@@ -88,7 +90,37 @@ export default async function chatSend({ open, sample, record, check, checks, ap
     return moved ? checks.monotonic(y) : { ok: false, detail: `did not move (${checks.describe(y)})` };
   };
 
+  // Issues no page has loaded yet: their tags start as a number and grow.
+  async function opensStill(name, options) {
+    const issues = await Promise.all([1, 2, 3, 4].map((n) =>
+      api("POST", "/api/issues", { title: `Motion ${Date.now()}-${n}: review the latency numbers of every pool` })));
+    const tags = issues.map((issue) => `[${issue.identifier}](mention://issue/${issue.id})`).join(", ");
+    const session = await api("POST", "/api/chat/sessions", { agent_id: agent.id, title: "Tags check" });
+    await api("POST", `/api/chat/sessions/${session.id}/messages`, { content: "What is still open?" });
+    const taskId = await startTask(session.id);
+    await post(taskId, { seq: 1, type: "tool_use", tool: "Bash", input: { command: "ls logs" } });
+    await api("POST", `/api/daemon/tasks/${taskId}/complete`, {
+      output: `${LONG_REPLY}\n\n### Open work\n\nStill open: ${tags}.\n\n${PARAGRAPH}`,
+    });
+    const { page } = await openChat(options);
+    for (const url of ["**/api/issues/*", "**/api/tasks/*/messages"]) {
+      await page.route(url, async (route) => {
+        await new Promise((resolve) => setTimeout(resolve, LOAD_DELAY_MS));
+        await route.continue();
+      });
+    }
+    const frames = await sample(page, `${name}: open`, { heading: '[data-chat-message][data-role="assistant"] h3' }, async () => {
+      await page.evaluate((path) => history.pushState(null, "", path), `/${slug}/chat?session=${session.id}`);
+      await page.locator("a.issue-mention", { hasText: "Motion" }).nth(3).waitFor();
+    }, { quietMs: 700 });
+    const y = checks.track(frames, "heading", "y");
+    const moved = Math.max(...y) - Math.min(...y);
+    return { ok: y.length > 0 && moved <= 0.5, detail: checks.describe(y) };
+  }
+
   for (const { name, options } of PASSES) {
+    check(`${name}: opening a chat keeps the text above its issue tags still`, await opensStill(name, options));
+
     const { page, session, target } = await openChat(options);
     const sent = await sample(page, `${name}: send`, { reply: target }, () => send(page), { quietMs: 700 });
     check(`${name}: the reply above moves one way when a message is sent`, movesOneWay(sent));

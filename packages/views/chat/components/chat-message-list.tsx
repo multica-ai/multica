@@ -1495,7 +1495,7 @@ function AssistantMessage({
   // Use the shared taskMessagesOptions so this cache entry is the same one
   // seeded by useRealtimeSync during task execution — zero refetch when the
   // task finishes, since WS already populated it.
-  const { data: taskMessages } = useQuery({
+  const { data: taskMessages, isLoading: taskMessagesLoading } = useQuery({
     ...taskMessagesOptions(taskId ?? ""),
     enabled: canFetchTaskMessages,
   });
@@ -1607,6 +1607,7 @@ function AssistantMessage({
       ) : message && timeline.length === 0 ? (
         <div
           data-chat-awaiting-history={(canFetchTaskMessages && !taskMessages) || undefined}
+          data-awaiting-size={taskMessagesLoading || undefined}
           data-comment-content={sourceId}
         >
           <RichContent
@@ -1644,9 +1645,10 @@ function AssistantMessage({
               onPick={onQuickAction}
               disabled={quickActionsDisabled || isPending}
             />
-          ) : quickActionsDisabled ? null : (
+          ) : !canShowQuickActions ? null : (
             // A send removes the chips in the commit that adds its rows, so the
             // text above moves once. Collapsing them would pull it back down.
+            // On the latest reply they ease in, e.g. when the agent loads late.
             <CollapsibleSlot
               slotKey="chat-quick-actions-slot"
               visible={followUpsContent !== null}
