@@ -254,17 +254,22 @@ export function buildV1InboxPlacement({
  * servers that do not record it. That includes the runs their own one hands over
  * to and its automatic retries, which count from when the viewer asked
  * (`requested_at`): a mention from an agent on the way still needs them. A snooze
- * that ends later brings the notification back, and a handoff that became a
- * result later is news the viewer has not acted on.
+ * that ends later brings the notification back.
+ *
+ * A handoff that became a result is news since then. Only a server that records
+ * `settled_at` says when (`result_at`), so its word is final: a run is queued a
+ * moment after the viewer asked for it, and a result that arrived in between
+ * would look older than what they asked.
  */
 function askedAgain(
   item: Pick<InboxItem, "recipient_id" | "created_at" | "snoozed_until" | "settled_at" | "result_at">,
   activity: IssueActivityState | undefined,
   now: number,
 ): boolean {
-  const since = Math.max(inboxRowTime(item, now), parseTimestampMs(item.result_at ?? ""));
+  const resultAt = parseTimestampMs(item.result_at ?? "");
+  const since = Math.max(inboxRowTime(item, now), resultAt);
   if (item.settled_at && parseTimestampMs(item.settled_at) >= since) return true;
-  if (!activity) return false;
+  if (resultAt > 0 || !activity) return false;
   return [...activity.runningTasks, ...activity.queuedTasks].some(({ attribution, created_at }) => {
     if (!attribution?.originator || attribution.originator.id !== item.recipient_id) return false;
     // An automatic retry copies `direct_human` from the run it repeats.
