@@ -177,10 +177,7 @@ func passkeyToResponse(row db.UserPasskey) PasskeyResponse {
 	}
 }
 
-func (h *Handler) requirePasskeysAvailable(w http.ResponseWriter, r *http.Request) bool {
-	if !h.requireTwoFactorSwitchedOn(w, r) {
-		return false
-	}
+func (h *Handler) requirePasskeysAvailable(w http.ResponseWriter) bool {
 	if h.Passkeys == nil {
 		writeFeatureDisabled(w, passkeysNotAvailableCode, passkeysNotAvailableMessage)
 		return false
@@ -347,7 +344,7 @@ func (h *Handler) BeginPasskeyRegistration(w http.ResponseWriter, r *http.Reques
 	if !ok {
 		return
 	}
-	if !h.requirePasskeysAvailable(w, r) {
+	if !h.requirePasskeysAvailable(w) {
 		return
 	}
 	var req MethodSetupRequest
@@ -410,7 +407,7 @@ func (h *Handler) FinishPasskeyRegistration(w http.ResponseWriter, r *http.Reque
 	if !ok {
 		return
 	}
-	if !h.requirePasskeysAvailable(w, r) {
+	if !h.requirePasskeysAvailable(w) {
 		return
 	}
 	var req PasskeyRegistrationFinishRequest
@@ -587,7 +584,7 @@ func (h *Handler) BeginPasskeyVerification(w http.ResponseWriter, r *http.Reques
 	if !ok {
 		return
 	}
-	if !h.requirePasskeysAvailable(w, r) {
+	if !h.requirePasskeysAvailable(w) {
 		return
 	}
 	user, ok := h.loadLiveUser(w, r, userID)
@@ -613,12 +610,7 @@ func (h *Handler) BeginPasskeySignIn(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "challenge is required")
 		return
 	}
-	if !h.twoFactorSwitchedOn(r.Context()) {
-		writeLoginChallengeExpired(w)
-		return
-	}
-	if h.Passkeys == nil {
-		writeFeatureDisabled(w, passkeysNotAvailableCode, passkeysNotAvailableMessage)
+	if !h.requirePasskeysAvailable(w) {
 		return
 	}
 
@@ -717,20 +709,13 @@ func (h *Handler) recordPasskeyUse(ctx context.Context, userID pgtype.UUID, pass
 	return false, nil
 }
 
-// passkeySignInAvailable reports whether this server lets a passkey sign in
-// on its own.
-func (h *Handler) passkeySignInAvailable(ctx context.Context) bool {
-	return h.Passkeys != nil && h.twoFactorSwitchedOn(ctx)
-}
-
 // BeginDirectPasskeySignIn — POST /auth/passkey/begin
 //
 // Starts a sign-in that a passkey answers on its own. Nothing names an
 // account yet, so the options list no passkeys: the browser offers the ones
 // the device holds for this site, and the one that signs names its account.
 func (h *Handler) BeginDirectPasskeySignIn(w http.ResponseWriter, r *http.Request) {
-	if !h.passkeySignInAvailable(r.Context()) {
-		writeFeatureDisabled(w, passkeysNotAvailableCode, passkeysNotAvailableMessage)
+	if !h.requirePasskeysAvailable(w) {
 		return
 	}
 	assertion, session, err := h.Passkeys.BeginDiscoverableLogin()
@@ -779,8 +764,7 @@ func (h *Handler) CompleteDirectPasskeySignIn(w http.ResponseWriter, r *http.Req
 		writeError(w, http.StatusBadRequest, "ceremony and credential are required")
 		return
 	}
-	if !h.passkeySignInAvailable(r.Context()) {
-		writeFeatureDisabled(w, passkeysNotAvailableCode, passkeysNotAvailableMessage)
+	if !h.requirePasskeysAvailable(w) {
 		return
 	}
 
@@ -882,9 +866,6 @@ func (h *Handler) RenamePasskey(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !h.requireTwoFactorSwitchedOn(w, r) {
-		return
-	}
 	id, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "id"), "id")
 	if !ok {
 		return
@@ -929,9 +910,6 @@ func (h *Handler) RenamePasskey(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) RemovePasskey(w http.ResponseWriter, r *http.Request) {
 	userID, ok := requireTwoFactorSession(w, r)
 	if !ok {
-		return
-	}
-	if !h.requireTwoFactorSwitchedOn(w, r) {
 		return
 	}
 	id, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "id"), "id")
