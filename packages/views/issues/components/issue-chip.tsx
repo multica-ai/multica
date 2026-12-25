@@ -58,6 +58,10 @@ const BASE_CLASS =
  *  loaded or lacks it, the issue's own query. Undefined until it loads, or
  *  when it is gone. */
 export function useChipIssue(issueId: string) {
+  return useChipIssueQuery(issueId).issue;
+}
+
+function useChipIssueQuery(issueId: string) {
   const wsId = useWorkspaceId();
   // Reused when something else loaded it, never requested for a chip: the
   // fallback below would start alongside it anyway.
@@ -69,7 +73,7 @@ export function useChipIssue(issueId: string) {
 
   // Fallback fetch for issues outside the list's first page (the first
   // ISSUE_PAGE_SIZE issues across all categories), or without a loaded list.
-  const { data: detailIssue } = useQuery({
+  const { data: detailIssue, isLoading } = useQuery({
     ...issueDetailOptions(wsId, issueId),
     enabled: !listIssue,
     // Recover transient failures on focus without repeatedly fetching missing
@@ -78,7 +82,7 @@ export function useChipIssue(issueId: string) {
       !(query.state.error instanceof ApiError && query.state.error.status === 404),
   });
 
-  return listIssue ?? detailIssue;
+  return { issue: listIssue ?? detailIssue, isLoading };
 }
 
 export function IssueChip({
@@ -90,7 +94,7 @@ export function IssueChip({
 }: IssueChipProps) {
   const wsId = useWorkspaceId();
   const { colorOf: statusColorOf, iconOf: statusIconOf } = useIssueStatuses(wsId);
-  const issue = useChipIssue(issueId);
+  const { issue, isLoading } = useChipIssueQuery(issueId);
   const cls = className ? `${BASE_CLASS} ${className}` : BASE_CLASS;
   const identifierClass = selected
     ? "font-semibold text-foreground"
@@ -102,7 +106,7 @@ export function IssueChip({
 
   if (!issue) {
     return (
-      <span className={cls}>
+      <span className={cls} data-awaiting-size={isLoading || undefined}>
         <span className={`min-w-0 truncate ${identifierClass}`}>
           {fallbackLabel ?? issueId.slice(0, 8)}
         </span>

@@ -427,11 +427,15 @@ WHERE failed.issue_id = $1::uuid
         AND c.deleted_at IS NULL
         AND t.status IN ('queued', 'deferred', 'dispatched', 'running', 'waiting_local_directory')
         AND (t.trigger_comment_id = c.id OR c.id = ANY(t.coalesced_comment_ids))
+      OFFSET 0
   )
 `
 
 // The failed runs of the issue whose unsettled recovery signal an unfinished run
 // carries. The signal is on the coordinator's issue, which can be another one.
+// OFFSET 0 changes no result. It keeps the planner from turning EXISTS into a
+// join that starts from every unsettled signal on the server, so signals are
+// looked up by the issue's failed runs.
 func (q *Queries) ListFailedRunsBeingRecovered(ctx context.Context, issueID pgtype.UUID) ([]pgtype.UUID, error) {
 	rows, err := q.db.Query(ctx, listFailedRunsBeingRecovered, issueID)
 	if err != nil {

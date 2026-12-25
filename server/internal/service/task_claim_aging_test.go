@@ -2,8 +2,8 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
-	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -14,7 +14,6 @@ import (
 	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
-	"github.com/multica-ai/multica/server/pkg/dbid"
 )
 
 // Queue aging (#8551, #11621): one priority level is worth one hour of waiting,
@@ -180,32 +179,129 @@ func (d *claimCandidateQuery) Query(ctx context.Context, sql string, args ...any
 	return d.DBTX.Query(ctx, sql, args...)
 }
 
-// Every poll that is not cached as empty lists candidates. Joined to the queue
-// only through the agent, the query may read every queued run on the server and
-// drop the other runtimes' rows afterwards. The filter must be on the queue
-// itself; whether it shows up as an index condition is up to the statistics.
+// Every poll that is not cached as empty lists candidates (MUL-12282). When the
+// queue was matched against the runtime list as a semi-join, the planner could
+// read every queued run on the server through idx_agent_task_queue_queued_created_at
+// and drop the other runtimes' rows afterwards. Whether it does depends on the
+// statistics, so instead of pinning a plan this copies the tables the query
+// reads, with their indexes, into a scratch schema with a backlog on other
+// runtimes, and counts the queue rows each plan reads for an idle-heavy poll.
 func TestClaimCandidatesReadOnlyTheirRuntimesQueue(t *testing.T) {
 	pool := newTaskClaimRacePool(t)
-	query := &claimCandidateQuery{DBTX: pool}
-	if _, err := db.New(query).ListClaimCandidateAgents(t.Context(), []pgtype.UUID{dbid.NewV7()}); err != nil {
+	ctx := t.Context()
+	schema := fmt.Sprintf("claim_candidates_plan_%d", time.Now().UnixNano())
+	if _, err := pool.Exec(ctx, "CREATE SCHEMA "+schema); err != nil {
 		t.Fatal(err)
 	}
-	conn, err := pool.Acquire(t.Context())
+	t.Cleanup(func() {
+		if _, err := pool.Exec(context.Background(), "DROP SCHEMA "+schema+" CASCADE"); err != nil {
+			t.Logf("drop schema %s: %v", schema, err)
+		}
+	})
+	config := pool.Config().ConnConfig.Copy()
+	config.RuntimeParams["search_path"] = schema
+	conn, err := pgx.ConnectConfig(ctx, config)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer conn.Release()
-	// The simple protocol leaves $1 unbound, as GENERIC_PLAN expects.
-	results, err := conn.Conn().PgConn().Exec(t.Context(), "EXPLAIN (GENERIC_PLAN, VERBOSE, COSTS OFF) "+query.sql).ReadAll()
+	t.Cleanup(func() { conn.Close(context.Background()) })
+
+	// Runtime 0 has two agents with one queued run each, runtimes 1 and 2 are
+	// idle, and runtimes 3-22 hold 2,000 queued runs and 10,000 finished ones.
+	runtimeID := func(n int) string { return fmt.Sprintf("00000000-0000-0000-0001-%012x", n) }
+	for _, statement := range []string{
+		`CREATE TABLE agent_runtime (LIKE public.agent_runtime INCLUDING ALL)`,
+		`CREATE TABLE agent (LIKE public.agent INCLUDING ALL)`,
+		`CREATE TABLE agent_task_queue (LIKE public.agent_task_queue INCLUDING ALL)`,
+		`CREATE TABLE issue_wakeup (LIKE public.issue_wakeup INCLUDING ALL)`,
+		`INSERT INTO agent_runtime (id, workspace_id, name, runtime_mode, provider, status, visibility)
+		 SELECT ('00000000-0000-0000-0001-' || lpad(to_hex(g), 12, '0'))::uuid, gen_random_uuid(), 'runtime', 'local', 'claude', 'online', 'private'
+		 FROM generate_series(0, 22) g`,
+		`INSERT INTO agent (id, workspace_id, name, runtime_mode, runtime_id)
+		 SELECT ('00000000-0000-0000-0002-' || lpad(to_hex(g * 4 + k), 12, '0'))::uuid, gen_random_uuid(), 'agent', 'local',
+		        ('00000000-0000-0000-0001-' || lpad(to_hex(g), 12, '0'))::uuid
+		 FROM generate_series(0, 22) g, generate_series(0, 2) k`,
+		`INSERT INTO agent_task_queue (agent_id, runtime_id, status, priority, created_at, completed_at)
+		 SELECT ('00000000-0000-0000-0002-' || lpad(to_hex((g % 20 + 3) * 4 + g % 3), 12, '0'))::uuid,
+		        ('00000000-0000-0000-0001-' || lpad(to_hex(g % 20 + 3), 12, '0'))::uuid,
+		        CASE WHEN g <= 2000 THEN 'queued' ELSE 'completed' END, 2,
+		        now() - g * interval '1 second', CASE WHEN g > 2000 THEN now() END
+		 FROM generate_series(1, 12000) g`,
+		`INSERT INTO agent_task_queue (agent_id, runtime_id, status, priority, created_at)
+		 SELECT ('00000000-0000-0000-0002-' || lpad(to_hex(k), 12, '0'))::uuid, '` + runtimeID(0) + `', 'queued', 2, now() - k * interval '1 minute'
+		 FROM generate_series(0, 1) k`,
+		`ANALYZE agent_runtime, agent, agent_task_queue, issue_wakeup`,
+	} {
+		if _, err := conn.Exec(ctx, statement); err != nil {
+			t.Fatalf("%s: %v", statement, err)
+		}
+	}
+
+	query := &claimCandidateQuery{DBTX: conn}
+	candidates, err := db.New(query).ListClaimCandidateAgents(ctx, []pgtype.UUID{util.MustParseUUID(runtimeID(0))})
 	if err != nil {
 		t.Fatal(err)
 	}
-	var plan strings.Builder
-	for _, row := range results[0].Rows {
-		plan.Write(row[0])
-		plan.WriteByte('\n')
+	if len(candidates) != 2 {
+		t.Fatalf("listed %d candidates, want runtime 0's two agents", len(candidates))
 	}
-	if !regexp.MustCompile(`atq(_\d+)?\.runtime_id = ANY`).MatchString(plan.String()) {
-		t.Fatalf("the queue is read without a runtime filter:\n%s", plan.String())
+
+	queueIndexes := map[string]bool{}
+	rows, err := conn.Query(ctx, `SELECT indexname FROM pg_indexes WHERE schemaname = $1 AND tablename = 'agent_task_queue'`, schema)
+	if err != nil {
+		t.Fatal(err)
 	}
+	names, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range names {
+		queueIndexes[name] = true
+	}
+	if _, err := conn.Exec(ctx, "PREPARE claim_candidates(uuid[]) AS "+query.sql); err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []string{"force_generic_plan", "force_custom_plan"} {
+		for _, runtimes := range [][]string{{runtimeID(0)}, {runtimeID(0), runtimeID(1), runtimeID(2)}} {
+			if _, err := conn.Exec(ctx, "SET plan_cache_mode = "+mode); err != nil {
+				t.Fatal(err)
+			}
+			var out string
+			explain := fmt.Sprintf("EXPLAIN (ANALYZE, FORMAT JSON) EXECUTE claim_candidates('{%s}'::uuid[])", strings.Join(runtimes, ","))
+			if err := conn.QueryRow(ctx, explain, pgx.QueryExecModeSimpleProtocol).Scan(&out); err != nil {
+				t.Fatal(err)
+			}
+			var plans []struct{ Plan claimPlanNode }
+			if err := json.Unmarshal([]byte(out), &plans); err != nil {
+				t.Fatal(err)
+			}
+			// The polled runtimes hold two queued runs; a read of the other
+			// runtimes' backlog shows up as thousands.
+			if read := plans[0].Plan.queueRowsRead(queueIndexes); read > 20 {
+				t.Errorf("%s with %d runtimes read %.0f queue rows, want only the polled runtimes':\n%s", mode, len(runtimes), read, out)
+			}
+		}
+	}
+}
+
+type claimPlanNode struct {
+	NodeType string          `json:"Node Type"`
+	Relation string          `json:"Relation Name"`
+	Index    string          `json:"Index Name"`
+	Rows     float64         `json:"Actual Rows"`
+	Loops    float64         `json:"Actual Loops"`
+	Plans    []claimPlanNode `json:"Plans"`
+}
+
+// queueRowsRead sums the rows every agent_task_queue scan returned, counting a
+// bitmap scan at its index.
+func (n claimPlanNode) queueRowsRead(queueIndexes map[string]bool) float64 {
+	var read float64
+	if n.Relation == "agent_task_queue" && !strings.HasPrefix(n.NodeType, "Bitmap") || queueIndexes[n.Index] && n.NodeType == "Bitmap Index Scan" {
+		read += n.Rows * n.Loops
+	}
+	for _, child := range n.Plans {
+		read += child.queueRowsRead(queueIndexes)
+	}
+	return read
 }

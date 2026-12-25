@@ -758,6 +758,31 @@ describe("issueIdentifierOptions", () => {
     expect(getIssue.mock.calls[0]?.[0]).toBe("MUL-7");
   });
 
+  it("caches the issue under its UUID, where its chip reads it", async () => {
+    installFakeIssueApi(vi.fn().mockResolvedValue(makeIssue(7)));
+    await qc.fetchQuery(issueIdentifierOptions(WS_ID, "MUL-7"));
+    expect(qc.getQueryData(issueKeys.detail(WS_ID, "issue-7"))).toMatchObject({ id: "issue-7" });
+  });
+
+  it.each(["mention", "link"])("keeps detail invalidated when resolving a %s", async (source) => {
+    const key = issueKeys.detail(WS_ID, "issue-7");
+    qc.setQueryData(key, { ...makeIssue(7), title: "Old" });
+    await qc.invalidateQueries({ queryKey: key });
+    installFakeIssueApi(vi.fn().mockResolvedValue(makeIssue(7)));
+    if (source === "mention") await qc.fetchQuery(issueIdentifierOptions(WS_ID, "MUL-7"));
+    else await fetchIssueByRef(qc, WS_ID, "MUL-7");
+    expect(qc.getQueryState(key)?.isInvalidated).toBe(true);
+    const detail = await qc.fetchQuery({ queryKey: key, staleTime: Infinity, queryFn: async () => makeIssue(7) });
+    expect(detail).toEqual(makeIssue(7));
+  });
+
+  it("keeps a newer issue already cached under its UUID", async () => {
+    qc.setQueryData(issueKeys.detail(WS_ID, "issue-7"), { ...makeIssue(7), title: "Renamed" });
+    installFakeIssueApi(vi.fn().mockResolvedValue(makeIssue(7)));
+    await qc.fetchQuery(issueIdentifierOptions(WS_ID, "MUL-7"));
+    expect(qc.getQueryData(issueKeys.detail(WS_ID, "issue-7"))).toMatchObject({ title: "Renamed" });
+  });
+
   it("returns null on 404 (unknown number or wrong workspace prefix)", async () => {
     // The server enforces the prefix now: TES-7 in a MUL workspace 404s.
     const getIssue = vi

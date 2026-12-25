@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { Archive, ArchiveRestore, ExternalLink, Link2, Pencil, Star, Trash2, Type } from "@multica/ui/icons";
 import { PinToggleIcon } from "@multica/ui/components/common/toggle-icons";
 import { copyText, copyTextAndHtml } from "@multica/ui/lib/clipboard";
+import { IconButton } from "@multica/ui/components/common/icon-button";
 import { Button } from "@multica/ui/components/ui/button";
 import { Spinner } from "@multica/ui/components/ui/spinner";
 import {
@@ -146,33 +147,43 @@ export function DeleteProjectsDialog({
   );
 }
 
-function V1ProjectSidebarMenuItem({
-  wsId,
-  userId,
-  guest,
+export function V1ProjectSidebarToggle({
   project,
+  pinned,
+  variant,
 }: {
-  wsId: string;
-  userId: string | null;
-  guest: boolean;
   project: Project;
+  pinned: boolean;
+  variant: "menu" | "star";
 }) {
-  const { t: tLayout } = useT("layout");
-  const v1SidebarPrefs = useV1SidebarPrefs(wsId, { projects: !guest });
-  const v1SidebarActions = useV1SidebarEdits(wsId, { projects: !guest });
-  const inV1Sidebar = isV1ProjectInSidebar(project, v1SidebarPrefs, userId, guest);
+  const { t } = useT("layout");
+  const wsId = useWorkspaceId();
+  const userId = useAuthStore((s) => s.user?.id ?? null);
+  const prefs = useV1SidebarPrefs(wsId, { projects: true });
+  const actions = useV1SidebarEdits(wsId, { projects: true });
+  // Pinned masks the Projects row unless the user hid the whole section.
+  if (pinned && !prefs.hiddenSections.includes("pinned")) return null;
+
+  const inSidebar = isV1ProjectInSidebar(project, prefs, userId);
+  const toggle = () => inSidebar ? actions.removeProject(project.id) : actions.addProject(project.id);
+  const label = inSidebar ? t(($) => $.v1.remove_from_sidebar) : t(($) => $.v1.add_to_sidebar);
+  if (variant === "star") {
+    return (
+      <IconButton
+        label={label}
+        aria-pressed={inSidebar}
+        size="icon-xs"
+        className={inSidebar ? "text-warning" : "text-muted-foreground"}
+        onClick={toggle}
+      >
+        <Star className={cn(inSidebar && "fill-current")} />
+      </IconButton>
+    );
+  }
   return (
-    <DropdownMenuItem
-      onClick={() =>
-        inV1Sidebar
-          ? v1SidebarActions.removeProject(project.id)
-          : v1SidebarActions.addProject(project.id)
-      }
-    >
-      <Star className={cn("size-3.5", inV1Sidebar && "fill-current text-warning")} />
-      {inV1Sidebar
-        ? tLayout(($) => $.v1.remove_from_sidebar)
-        : tLayout(($) => $.v1.add_to_sidebar)}
+    <DropdownMenuItem onClick={toggle}>
+      <Star className={cn("size-3.5", inSidebar && "fill-current text-warning")} />
+      {label}
     </DropdownMenuItem>
   );
 }
@@ -205,7 +216,6 @@ export function ProjectRowActions({
   const { t: tCommon } = useT("common");
   const { t: tLayout } = useT("layout");
   const wsId = useWorkspaceId();
-  const userId = useAuthStore((s) => s.user?.id ?? null);
   const guest = useIsGuest(wsId || undefined);
   const shell = useAppShell();
   const showV1SidebarToggle = Boolean(shell?.v1Enabled && !guest && !project.archived_at);
@@ -279,12 +289,7 @@ export function ProjectRowActions({
         {ProjectFolderItems && <ProjectFolderItems project={project} />}
         <DropdownMenuSeparator />
         {showV1SidebarToggle ? (
-          <V1ProjectSidebarMenuItem
-            wsId={wsId}
-            userId={userId}
-            guest={guest}
-            project={project}
-          />
+          <V1ProjectSidebarToggle project={project} pinned={pinned} variant="menu" />
         ) : null}
         <DropdownMenuItem onClick={togglePin}>
           <PinToggleIcon pinned={pinned} className="size-3.5" />

@@ -4462,6 +4462,31 @@ func (s *TaskService) claimTask(ctx context.Context, agentID, runtimeID pgtype.U
 	return claimed, nil
 }
 
+// listClaimCandidates runs ListClaimCandidateAgents under a generic plan.
+// Planning it costs more than running it, and a daemon's runtime list is
+// usually shorter than the planner's guess for an array parameter, so the
+// default plan_cache_mode keeps choosing a custom plan and every poll would plan
+// the statement again (MUL-12282). Each pooled connection now plans it once;
+// either plan reads the queue one agent and runtime at a time.
+func (s *TaskService) listClaimCandidates(ctx context.Context, runtimeIDs []pgtype.UUID) ([]db.ListClaimCandidateAgentsRow, error) {
+	if s.TxStarter == nil {
+		return s.Queries.ListClaimCandidateAgents(ctx, runtimeIDs)
+	}
+	tx, err := s.TxStarter.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, forceGenericPlan); err != nil {
+		return nil, err
+	}
+	candidates, err := s.Queries.WithTx(tx).ListClaimCandidateAgents(ctx, runtimeIDs)
+	if err != nil {
+		return nil, err
+	}
+	return candidates, tx.Commit(ctx)
+}
+
 // ClaimTaskForRuntime claims the next runnable task for a runtime while
 // still respecting each agent's max_concurrent_tasks limit.
 //
@@ -4560,7 +4585,7 @@ func (s *TaskService) ClaimTaskForRuntime(ctx context.Context, runtimeID pgtype.
 	preSelectVersion := emptyProbe.Version
 
 	t0 := time.Now()
-	agents, err := s.Queries.ListClaimCandidateAgents(ctx, []pgtype.UUID{runtimeID})
+	agents, err := s.listClaimCandidates(ctx, []pgtype.UUID{runtimeID})
 	listMs = time.Since(t0).Milliseconds()
 	listCount = len(agents)
 	if err != nil {
@@ -5111,7 +5136,7 @@ func (s *TaskService) ClaimTasksForRuntimesWithRecovery(ctx context.Context, run
 	}
 
 	// 4. One candidate SELECT across the non-empty set, one row per agent.
-	candidates, err := s.Queries.ListClaimCandidateAgents(ctx, nonEmpty)
+	candidates, err := s.listClaimCandidates(ctx, nonEmpty)
 	if err != nil {
 		s.recordClaimDecision(pgtype.UUID{}, pgtype.UUID{}, "error_list", claimScope{claimPath: claimPathBatch}, claimDecisionDetail{})
 		// Steps 2/6 commit reclaimed/claimed tasks in their own transactions,

@@ -21,7 +21,9 @@
  *                         records the box of every target (name → CSS
  *                         selector, first match) on each animation frame from
  *                         before `action()` until nothing has moved for
- *                         `quietMs` (default 400). Returns the frames.
+ *                         `quietMs` (default 400). Returns the frames. Boxes
+ *                         are the painted ones: read after the frame's
+ *                         ResizeObserver corrections, null while hidden.
  *   record(page, name, clip, action, options)
  *                         writes <out>/<name>.gif of `clip` (a selector or
  *                         { x, y, width, height }) while `action()` runs.
@@ -134,19 +136,35 @@ async function sample(page, label, targets, action, { quietMs = 400, timeoutMs =
     const state = { frames: [], lastChange: performance.now(), actionDone: Infinity, stopped: false, previous: "" };
     window.__motionSampler = state;
     const t0 = performance.now();
-    const frame = (now) => {
+    const push = (now, boxes) => {
       if (state.stopped) return;
-      const rects = {};
-      for (const [name, selector] of Object.entries(targets)) {
-        const el = document.querySelector(selector);
-        const r = el?.getBoundingClientRect();
-        rects[name] = r ? { x: r.x, y: r.y, w: r.width, h: r.height } : null;
-      }
+      const rects = Object.fromEntries(Object.keys(targets).map((name) => [name, boxes[name] ?? null]));
       const key = JSON.stringify(rects);
       if (key !== state.previous) state.lastChange = now;
       state.previous = key;
       state.frames.push({ t: Math.round((now - t0) * 10) / 10, rects });
+    };
+    const frame = (now) => {
+      if (state.stopped) return;
       requestAnimationFrame(frame);
+      const names = new Map();
+      for (const [name, selector] of Object.entries(targets)) {
+        const el = document.querySelector(selector);
+        if (el && getComputedStyle(el).visibility !== "hidden") names.set(el, [...(names.get(el) ?? []), name]);
+      }
+      if (names.size === 0) return push(now, {});
+      // An animation frame runs before layout and ResizeObserver callbacks, so
+      // a box read here can differ from the one painted. An intersection
+      // observer reports its first boxes after both.
+      const observer = new IntersectionObserver((entries) => {
+        observer.disconnect();
+        const boxes = {};
+        for (const { target, boundingClientRect: r } of entries) {
+          for (const name of names.get(target)) boxes[name] = { x: r.x, y: r.y, w: r.width, h: r.height };
+        }
+        push(now, boxes);
+      });
+      for (const el of names.keys()) observer.observe(el);
     };
     requestAnimationFrame(frame);
   }, targets);
