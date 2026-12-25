@@ -302,7 +302,7 @@ vi.mock("@multica/core/issues/mutations", () => ({
       data: unknown;
     }) => mockCreateCommentSubIssue(anchorCommentId, data),
   }),
-  useUpdateIssue: () => ({ mutate: mockUpdateIssue }),
+  useUpdateIssue: () => ({ mutate: mockUpdateIssue, mutateAsync: mockUpdateIssue }),
 }));
 
 vi.mock("@multica/core/labels", () => ({
@@ -615,7 +615,16 @@ vi.mock("@multica/ui/components/ui/dropdown-menu", () => ({
 }));
 
 vi.mock("./issue-picker-modal", () => ({
-  IssuePickerModal: () => null,
+  IssuePickerCommand: ({ excludeIds, onSelect, onOpenChange }: {
+    excludeIds: string[];
+    onSelect: (issue: Pick<Issue, "id" | "identifier">) => void;
+    onOpenChange: (open: boolean) => void;
+  }) => ["TES-1", "TES-2", "TES-3"].filter((id) => !excludeIds.includes(id)).map((id) => (
+    <button key={id} onClick={() => {
+      onSelect({ id, identifier: id });
+      onOpenChange(false);
+    }}>{id}</button>
+  )),
 }));
 
 vi.mock("@multica/ui/components/ui/tooltip", () => ({
@@ -822,6 +831,35 @@ describe("CreateIssueModal", () => {
     mockSetIssueProperty.mockResolvedValue({
       properties: { "property-tier": "option-enterprise" },
     });
+  });
+
+  it("picks relations in place and excludes both the parent and previously added children", async () => {
+    const user = userEvent.setup();
+    mockDraftStore.draft.title = "Release checklist";
+    mockDraftStore.draft.projectId = "project-1";
+    renderModal(<CreateIssueModal onClose={vi.fn()} />);
+    const more = screen.getByRole("button", { name: "More options" });
+    await user.click(screen.getByText("Set parent issue..."));
+    const picker = await screen.findByRole("dialog", { name: "Set parent issue" });
+    expect(picker).toHaveAttribute("data-slot", "popover-content");
+    await user.click(screen.getByText("TES-1"));
+    await user.click(screen.getByText("Add sub-issue..."));
+    expect(screen.queryByText("TES-1")).toBeNull();
+    await user.click(screen.getByText("TES-2"));
+    await user.click(screen.getByText("Add sub-issue..."));
+    expect(screen.queryByText("TES-1")).toBeNull();
+    expect(screen.queryByText("TES-2")).toBeNull();
+    expect(screen.getByText("TES-3")).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(more).toHaveFocus());
+    expect(screen.getByText("Sub-issue: TES-2")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Create issue" }));
+    expect(mockCreateIssue).toHaveBeenCalledWith(expect.objectContaining({
+      title: "Release checklist", project_id: "project-1", parent_issue_id: "TES-1",
+    }));
+    await waitFor(() => expect(mockUpdateIssue).toHaveBeenCalledWith({
+      id: "TES-2", parent_issue_id: "issue-123",
+    }));
   });
 
   it("applies selected parent fields to the submitted issue without replacing its scope", async () => {
