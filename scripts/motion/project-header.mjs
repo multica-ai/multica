@@ -69,8 +69,8 @@ export default async function projectHeader({ open, args, check, record }) {
   // A successful click can still open an unusably thin popup. Check its
   // layout width independently of the scale animation on entry.
   const panel = page.getByTestId("project-wakeup-panel");
-  for (const size of [360, 440, 660, 390]) {
-    if (size === 440) await resize(size, 10);
+  for (const size of [360, 440, 720, 660, 390]) {
+    if (size === 440 || size === 720) await resize(size, 10);
     if (size === 660 || size === 390) {
       await page.setViewportSize({ width: size, height: 820 });
       await page.waitForFunction((w) => document.querySelector('[data-testid="project-workbench"] header')?.clientWidth === w, size);
@@ -83,10 +83,18 @@ export default async function projectHeader({ open, args, check, record }) {
     }
     if (size !== 360) await checkin.click();
     await panel.waitFor();
-    const panelWidth = await panel.evaluate((el) => el.offsetWidth);
+    const popup = await panel.evaluate((el) => {
+      // Measure the positioner so the opening scale does not skew the edges.
+      const { left, right } = el.parentElement.getBoundingClientRect();
+      return { left, right, width: el.offsetWidth };
+    });
+    const trigger = await checkin.boundingBox();
+    const viewport = page.viewportSize().width;
+    const overlap = Math.min(popup.right, trigger.x + trigger.width) - Math.max(popup.left, trigger.x);
     check(`Check-in at ${size}px`, {
-      ok: panelWidth === Math.min(370, (await header.evaluate((el) => el.clientWidth)) - 32),
-      detail: `${panelWidth}px`,
+      ok: overlap > 0 && popup.width === Math.min(370, viewport - 32)
+        && popup.left >= 16 && popup.right <= viewport - 16,
+      detail: `${popup.width}px wide, ${overlap}px horizontal overlap`,
     });
     await checkin.click();
     await panel.waitFor({ state: "hidden" });

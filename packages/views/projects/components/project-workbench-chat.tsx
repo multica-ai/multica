@@ -299,7 +299,6 @@ export function ProjectWorkbenchChat({
         <div className={compact ? "contents" : "@container/tools flex min-w-12 flex-1 items-center"}>
           <ProjectWakeupControl
             key={sessionId}
-            anchor={actionsHost?.closest("header")}
             project={project}
             wakeups={conversation.wakeups}
           />

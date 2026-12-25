@@ -29,7 +29,7 @@ interface WakeupProps {
 }
 
 /** The project's check-in and the follow-ups still owed in this conversation. */
-export function ProjectWakeupControl({ anchor, project, wakeups }: WakeupProps & { anchor?: HTMLElement | null }) {
+export function ProjectWakeupControl({ project, wakeups }: WakeupProps) {
   const { t } = useT("projects");
   const locale = useLocale();
   // Closing the popover to check something in the chat must not lose the text.
@@ -72,12 +72,11 @@ export function ProjectWakeupControl({ anchor, project, wakeups }: WakeupProps &
         </PopoverTrigger>
       </div>
       <PopoverContent
-        anchor={anchor}
         align="start"
-        alignOffset={16}
+        collisionPadding={16}
         sideOffset={6}
         data-testid="project-wakeup-panel"
-        className="max-h-[min(36rem,var(--available-height))] w-[min(370px,calc(var(--anchor-width,402px)-32px))] gap-0 overflow-x-hidden overflow-y-auto p-0"
+        className="max-h-[min(36rem,var(--available-height))] w-[min(370px,calc(100vw-32px))] gap-0 overflow-x-hidden overflow-y-auto p-0"
       >
         <WakeupPanel project={project} wakeups={open} draft={draft} onDraftChange={setDraft} />
       </PopoverContent>
