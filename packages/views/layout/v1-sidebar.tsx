@@ -955,7 +955,7 @@ function ProjectRows({
         <div aria-busy="true" className={rail ? "space-y-0.5" : "space-y-px"}>
           {slots.map(({ id }) => (
             <div key={id} className={rail ? "size-8 p-2" : "flex h-7 items-center px-2"}>
-              <div className={cn("rounded bg-muted", rail ? "size-4" : "h-3 w-2/3")} />
+              <div className={cn("rounded-sm bg-muted", rail ? "size-4" : "h-3 w-2/3")} />
             </div>
           ))}
           {!rail && <div className="h-[26px]" />}
