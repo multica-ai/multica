@@ -6428,3 +6428,13 @@ export const GithubStarCheckResponseSchema = z.object({
 export const GithubStarActionResponseSchema = z.object({
   ok: z.boolean().catch(false),
 });
+
+export const RecentDesktopClientSchema = z.object({
+  os: z.string(),
+  version: z.string(),
+  last_active_at: z.string(),
+}).loose();
+
+export const RecentDesktopClientsResponseSchema = z.object({
+  clients: z.array(RecentDesktopClientSchema).default([]),
+}).loose();

@@ -11,6 +11,7 @@ import {
   getConfirmedDesktop,
   getDesktopAutoOpenPreference,
   isDesktopOS,
+  isSameDesktopHandoffPathname,
   launchDesktopDeepLink,
   parseDesktopHandoffTarget,
   stripOpenInWebParam,
@@ -148,6 +149,15 @@ interface CommonPreflightResult {
   deepLinkUrl: string;
 }
 
+function searchAndHashOf(path: string): string {
+  const qIdx = path.indexOf("?");
+  const hIdx = path.indexOf("#");
+  if (qIdx === -1 && hIdx === -1) return "";
+  if (qIdx === -1) return path.slice(hIdx);
+  if (hIdx === -1) return path.slice(qIdx);
+  return path.slice(Math.min(qIdx, hIdx));
+}
+
 function runCommonPreflight(): CommonPreflightResult | null {
   const entry = captureInitialAppEntry();
   if (!entry || entry.evaluationStarted) return null;
@@ -166,8 +176,11 @@ function runCommonPreflight(): CommonPreflightResult | null {
   const os = detectWebOS();
   if (!isDesktopOS(os)) return null;
 
-  // Ensure the tab did not already SPA-navigate elsewhere while auth resolved.
-  if (window.location.pathname !== entry.initialPathname) return null;
+  // Ensure the tab did not already SPA-navigate elsewhere while auth resolved,
+  // allowing in-place canonical rewrites of the same issue (UUID → MUL-123).
+  if (!isSameDesktopHandoffPathname(entry.initialPathname, window.location.pathname)) {
+    return null;
+  }
 
   const target = parseDesktopHandoffTarget(entry.cleanPath);
   if (!target) return null;
@@ -248,7 +261,12 @@ export function useAuthenticatedDesktopAutoHandoff({
           return;
         }
         if (!getDesktopAutoOpenPreference()) return;
-        if (window.location.pathname !== entry.initialPathname) return;
+        const currentPathname = window.location.pathname;
+        if (
+          !isSameDesktopHandoffPathname(entry.initialPathname, currentPathname)
+        ) {
+          return;
+        }
         if (useAuthStore.getState().user?.id !== userId) return;
 
         const matchingOS = response.clients.find(
@@ -262,12 +280,22 @@ export function useAuthenticatedDesktopAutoHandoff({
           return;
         }
 
+        const effectivePath =
+          currentPathname === entry.initialPathname
+            ? target.path
+            : `${currentPathname}${searchAndHashOf(entry.cleanPath)}`;
+        const effectiveTarget =
+          parseDesktopHandoffTarget(effectivePath) ?? target;
+        const effectiveDeepLinkUrl =
+          buildDesktopDeepLinkUrl(effectiveTarget, window.location.origin) ??
+          deepLinkUrl;
+
         useDesktopHandoffNoticeStore.getState().show({
-          deepLinkUrl,
-          kind: target.kind,
-          sourcePath: target.path,
+          deepLinkUrl: effectiveDeepLinkUrl,
+          kind: effectiveTarget.kind,
+          sourcePath: effectiveTarget.path,
         });
-        launchDesktopDeepLink(deepLinkUrl);
+        launchDesktopDeepLink(effectiveDeepLinkUrl);
       })
       .catch(() => {
         // Best-effort handoff: never interrupt loading the web page on error.

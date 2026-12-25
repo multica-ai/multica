@@ -5,6 +5,7 @@ import { useChatStore } from "@multica/core/chat";
 import {
   confirmDesktopInstallation,
   isDesktopOS,
+  isSameDesktopHandoffPathname,
   launchDesktopDeepLink,
   setDesktopAutoOpenPreference,
   useDesktopHandoffNoticeStore,
@@ -134,11 +135,13 @@ export function DashboardDesktopHandoffCard() {
   const onChatRoute = pathname === chatPath || pathname.startsWith(`${chatPath}/`);
   const launcherVisible = floatingChatEnabled && !chatOpen && !onChatRoute;
 
-  // Dismiss when the user navigates inside the workspace to another page.
+  // Dismiss when the user navigates inside the workspace to another page,
+  // while ignoring in-place canonical rewrites of the same issue (UUID or
+  // lowercase identifier → MUL-123).
   const sourcePathname = notice ? pathnameOf(notice.sourcePath) : null;
   useEffect(() => {
     if (!notice || !sourcePathname) return;
-    if (pathname !== sourcePathname) dismiss();
+    if (!isSameDesktopHandoffPathname(sourcePathname, pathname)) dismiss();
   }, [notice, sourcePathname, pathname, dismiss]);
 
   const active = Boolean(notice);

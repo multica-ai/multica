@@ -202,9 +202,9 @@ export function confirmDesktopInstallation(
 }
 
 /**
- * Enrich an *already-existing* browser confirmation with the latest Desktop
- * version reported by the server, without fabricating confirmation when the
- * user has never confirmed Desktop on this browser.
+ * Renew an *already-existing* browser confirmation and update its cached
+ * Desktop version when the server confirms active same-OS Desktop usage,
+ * without fabricating confirmation on browsers that never confirmed Desktop.
  */
 export function syncConfirmedDesktopVersion(
   os: DesktopOS,
@@ -212,15 +212,17 @@ export function syncConfirmedDesktopVersion(
   now = Date.now(),
   storage: KeyValueStorage | null = defaultBrowserStorage(),
 ): void {
-  if (!storage || !version.trim()) return;
+  if (!storage) return;
   const existing = getConfirmedDesktop(os, now, storage);
   if (!existing) return;
-  if (existing.version === version.trim()) return;
+  const trimmed = version.trim();
+  const next: ConfirmedDesktopRecord = {
+    ...existing,
+    confirmedAt: now,
+    ...(trimmed ? { version: trimmed } : {}),
+  };
   try {
-    storage.setItem(
-      DESKTOP_CONFIRMED_STORAGE_KEY,
-      JSON.stringify({ ...existing, version: version.trim() }),
-    );
+    storage.setItem(DESKTOP_CONFIRMED_STORAGE_KEY, JSON.stringify(next));
   } catch {
     // Ignore storage write errors.
   }

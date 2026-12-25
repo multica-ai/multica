@@ -727,6 +727,7 @@ import {
   McpOAuthGrantListSchema,
   GithubStarCheckResponseSchema,
   GithubStarActionResponseSchema,
+  RecentDesktopClientsResponseSchema,
   type IssueView,
   type IssueViewPreference,
   type CreateIssueViewRequest,
@@ -2687,12 +2688,13 @@ export class ApiClient {
   }
 
   async listRecentDesktopClients(): Promise<RecentDesktopClientsResponse> {
-    const raw = await this.fetch<RecentDesktopClientsResponse | null>(
-      "/api/me/desktop-clients",
+    const raw = await this.fetch<unknown>("/api/me/desktop-clients");
+    return parseWithFallback<RecentDesktopClientsResponse>(
+      raw,
+      RecentDesktopClientsResponseSchema,
+      { clients: [] },
+      { endpoint: "GET /api/me/desktop-clients" },
     );
-    return {
-      clients: Array.isArray(raw?.clients) ? raw.clients : [],
-    };
   }
 
   async updateIssue(id: string, data: UpdateIssueRequest): Promise<Issue> {

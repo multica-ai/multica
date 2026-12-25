@@ -35,6 +35,9 @@ export {
 } from "./browser";
 
 export {
+  isSameDesktopHandoffPathname,
+  recordCanonicalPathRewrite,
+  resetCanonicalPathRewritesForTests,
   useDesktopHandoffNoticeStore,
   type DesktopHandoffNotice,
 } from "./notice-store";

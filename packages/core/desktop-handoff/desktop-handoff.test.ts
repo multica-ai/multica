@@ -17,6 +17,11 @@ import {
   type KeyValueStorage,
 } from "./preferences";
 import { canSilentlyAttemptUnconfirmedAutoOpen, isFirefoxBrowser } from "./browser";
+import {
+  isSameDesktopHandoffPathname,
+  recordCanonicalPathRewrite,
+  resetCanonicalPathRewritesForTests,
+} from "./notice-store";
 
 function makeStorage(): KeyValueStorage {
   const map = new Map<string, string>();
@@ -188,10 +193,51 @@ describe("preferences and confirmation storage", () => {
     expect(confirmedDesktopSupportsKind(withNewVersion, "project")).toBe(true);
     expect(confirmedDesktopSupportsKind(withNewVersion, "doc")).toBe(true);
 
-    // Expires after 30 days.
+    // Renewing on day 29 (even with the same version) extends the 30-day TTL
+    // so day 31 stays confirmed while Desktop remains in active use.
+    const day = 24 * 60 * 60 * 1000;
+    const day29 = t0 + 29 * day;
+    syncConfirmedDesktopVersion("macos", "0.18.0", day29, storage);
+    const renewed = getConfirmedDesktop("macos", t0 + 31 * day, storage);
+    expect(renewed).not.toBeNull();
+    expect(renewed?.confirmedAt).toBe(day29);
+
+    // Expires 30 days after the last renewal.
     expect(
-      getConfirmedDesktop("macos", t0 + DESKTOP_CONFIRMATION_TTL_MS + 1, storage),
+      getConfirmedDesktop("macos", day29 + DESKTOP_CONFIRMATION_TTL_MS + 1, storage),
     ).toBeNull();
+  });
+});
+
+describe("canonical pathname rewrite tracking", () => {
+  it("matches case-only issue rewrites and recorded UUID-to-identifier rewrites", () => {
+    resetCanonicalPathRewritesForTests();
+    const uuidPath = "/acme/issues/cb240efb-154c-42a8-ae92-42b02676feca";
+
+    // Case-only identifier normalization is recognized directly.
+    expect(
+      isSameDesktopHandoffPathname("/acme/issues/mul-123", "/acme/issues/MUL-123"),
+    ).toBe(true);
+    expect(
+      isSameDesktopHandoffPathname("/acme/issues/MUL-123", "/acme/issues/MUL-456"),
+    ).toBe(false);
+
+    // UUID → identifier requires an explicit canonical rewrite record.
+    expect(isSameDesktopHandoffPathname(uuidPath, "/acme/issues/MUL-123")).toBe(
+      false,
+    );
+    recordCanonicalPathRewrite(uuidPath, "/acme/issues/MUL-123");
+    expect(isSameDesktopHandoffPathname(uuidPath, "/acme/issues/MUL-123")).toBe(
+      true,
+    );
+    expect(isSameDesktopHandoffPathname(uuidPath, "/acme/issues/mul-123")).toBe(
+      true,
+    );
+    expect(isSameDesktopHandoffPathname(uuidPath, "/acme/issues/MUL-456")).toBe(
+      false,
+    );
+    expect(isSameDesktopHandoffPathname(uuidPath, "/acme/issues")).toBe(false);
+    resetCanonicalPathRewritesForTests();
   });
 });
 

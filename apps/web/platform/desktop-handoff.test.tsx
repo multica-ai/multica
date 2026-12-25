@@ -7,9 +7,13 @@ import { I18nProvider } from "@multica/core/i18n/react";
 import enCommon from "@multica/views/locales/en/common.json";
 import {
   DESKTOP_AUTO_OPEN_STORAGE_KEY,
+  DESKTOP_CONFIRMATION_TTL_MS,
   DESKTOP_CONFIRMED_STORAGE_KEY,
   confirmDesktopInstallation,
+  getConfirmedDesktop,
   getDesktopAutoOpenPreference,
+  recordCanonicalPathRewrite,
+  resetCanonicalPathRewritesForTests,
   setDesktopAutoOpenPreference,
   useDesktopHandoffNoticeStore,
 } from "@multica/core/desktop-handoff";
@@ -197,11 +201,8 @@ function makeParams(workspaceSlug = "acme") {
   });
 }
 
-function renderWorkspaceWithCard(slug = "acme") {
-  const qc = new QueryClient({
-    defaultOptions: { queries: { retry: false, gcTime: Infinity } },
-  });
-  return render(
+function workspaceTree(qc: QueryClient, slug = "acme") {
+  return (
     <I18nProvider locale="en" resources={{ en: { common: enCommon } }}>
       <QueryClientProvider client={qc}>
         <Suspense fallback={null}>
@@ -211,13 +212,25 @@ function renderWorkspaceWithCard(slug = "acme") {
           </WorkspaceLayout>
         </Suspense>
       </QueryClientProvider>
-    </I18nProvider>,
+    </I18nProvider>
   );
+}
+
+function renderWorkspaceWithCard(slug = "acme") {
+  const qc = new QueryClient({
+    defaultOptions: { queries: { retry: false, gcTime: Infinity } },
+  });
+  const result = render(workspaceTree(qc, slug));
+  return {
+    ...result,
+    rerenderSameTree: () => result.rerender(workspaceTree(qc, slug)),
+  };
 }
 
 beforeEach(() => {
   vi.clearAllMocks();
   resetInitialAppEntryForTests();
+  resetCanonicalPathRewritesForTests();
   window.sessionStorage.clear();
   window.localStorage.clear();
   useDesktopHandoffNoticeStore.getState().dismiss();
@@ -499,6 +512,183 @@ describe("Desktop auto-handoff", () => {
           expect.stringContaining("multica://open/issue?"),
         );
       });
+    }
+  });
+
+  it("keeps the corner card visible when a UUID or lowercase issue URL is canonicalized, and dismisses on navigating to another issue", async () => {
+    const uuidPath = "/acme/issues/cb240efb-154c-42a8-ae92-42b02676feca";
+    setEnvironment({ path: `${uuidPath}#comment-c1` });
+    const view = renderWorkspaceWithCard();
+
+    await screen.findByText(enCommon.desktop_handoff.opening_title);
+    expect(hrefSetter).toHaveBeenCalledTimes(1);
+
+    // Issue loads and canonicalizes UUID → MUL-123: card stays open.
+    recordCanonicalPathRewrite(uuidPath, "/acme/issues/MUL-123");
+    state.pathname = "/acme/issues/MUL-123";
+    view.rerenderSameTree();
+    expect(
+      screen.getByText(enCommon.desktop_handoff.opening_title),
+    ).toBeInTheDocument();
+
+    // Navigating to a different issue dismisses the card.
+    state.pathname = "/acme/issues/MUL-456";
+    view.rerenderSameTree();
+    await waitFor(() => {
+      expect(
+        screen.queryByText(enCommon.desktop_handoff.opening_title),
+      ).not.toBeInTheDocument();
+    });
+
+    // Lowercase identifier rewritten to canonical case also keeps the card visible.
+    cleanup();
+    vi.clearAllMocks();
+    resetInitialAppEntryForTests();
+    resetCanonicalPathRewritesForTests();
+    window.sessionStorage.clear();
+    setEnvironment({ path: "/acme/issues/mul-123#comment-c2" });
+    const view2 = renderWorkspaceWithCard();
+    await screen.findByText(enCommon.desktop_handoff.opening_title);
+
+    state.pathname = "/acme/issues/MUL-123";
+    view2.rerenderSameTree();
+    expect(
+      screen.getByText(enCommon.desktop_handoff.opening_title),
+    ).toBeInTheDocument();
+  });
+
+  it("still auto-opens when a UUID URL canonicalizes before /api/me/desktop-clients resolves, and aborts if the user moves to another issue", async () => {
+    const uuidPath = "/acme/issues/cb240efb-154c-42a8-ae92-42b02676feca";
+    let resolveClients!: (value: {
+      clients: { os: string; version: string; last_active_at: string }[];
+    }) => void;
+    state.listRecentDesktopClients.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveClients = resolve;
+        }),
+    );
+
+    setEnvironment({ path: `${uuidPath}#comment-c7` });
+    const view = renderWorkspaceWithCard();
+    await waitFor(() => expect(state.listRecentDesktopClients).toHaveBeenCalledTimes(1));
+
+    // Issue canonicalizes while desktop-clients request is still in flight.
+    recordCanonicalPathRewrite(uuidPath, "/acme/issues/MUL-123");
+    setEnvironment({ path: "/acme/issues/MUL-123#comment-c7" });
+    view.rerenderSameTree();
+
+    await act(async () => {
+      resolveClients({
+        clients: [
+          { os: "macos", version: "0.18.0", last_active_at: new Date().toISOString() },
+        ],
+      });
+    });
+
+    await waitFor(() => {
+      expect(hrefSetter).toHaveBeenCalledWith(
+        `multica://open/issue?url=${encodeURIComponent("https://app.multica.ai/acme/issues/MUL-123#comment-c7")}`,
+      );
+    });
+    expect(
+      screen.getByText(enCommon.desktop_handoff.opening_title),
+    ).toBeInTheDocument();
+
+    // Navigating to a different issue while in flight aborts handoff.
+    cleanup();
+    vi.clearAllMocks();
+    resetInitialAppEntryForTests();
+    resetCanonicalPathRewritesForTests();
+    window.sessionStorage.clear();
+    let resolveSecond!: (value: {
+      clients: { os: string; version: string; last_active_at: string }[];
+    }) => void;
+    state.listRecentDesktopClients.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveSecond = resolve;
+        }),
+    );
+    setEnvironment({ path: `${uuidPath}#comment-c7` });
+    const view2 = renderWorkspaceWithCard();
+    await waitFor(() => expect(state.listRecentDesktopClients).toHaveBeenCalledTimes(1));
+
+    recordCanonicalPathRewrite(uuidPath, "/acme/issues/MUL-123");
+    setEnvironment({ path: "/acme/issues/MUL-456" });
+    view2.rerenderSameTree();
+
+    await act(async () => {
+      resolveSecond({
+        clients: [
+          { os: "macos", version: "0.18.0", last_active_at: new Date().toISOString() },
+        ],
+      });
+    });
+    expect(hrefSetter).not.toHaveBeenCalled();
+    expect(
+      screen.queryByText(enCommon.desktop_handoff.opening_title),
+    ).not.toBeInTheDocument();
+  });
+
+  it("renews Safari browser confirmation on day 29 so day 31 still auto-opens while Desktop stays active", async () => {
+    const day = 24 * 60 * 60 * 1000;
+    const t0 = Date.UTC(2026, 0, 1, 12, 0, 0);
+    const nowSpy = vi.spyOn(Date, "now");
+
+    try {
+      // Day 0: user confirms Desktop in Safari.
+      nowSpy.mockReturnValue(t0);
+      confirmDesktopInstallation(
+        { os: "macos", version: "0.17.4", kind: "issue", source: "open_click" },
+        t0,
+      );
+
+      // Day 29: signed-in external visit in Safari with unchanged Desktop version
+      // auto-opens and renews confirmedAt to day 29.
+      const day29 = t0 + 29 * day;
+      nowSpy.mockReturnValue(day29);
+      state.listRecentDesktopClients.mockResolvedValue({
+        clients: [
+          {
+            os: "macos",
+            version: "0.17.4",
+            last_active_at: new Date(day29 - 60_000).toISOString(),
+          },
+        ],
+      });
+      setEnvironment({ userAgent: SAFARI_MAC_UA });
+      renderWorkspaceWithCard();
+      await waitFor(() => expect(hrefSetter).toHaveBeenCalledTimes(1));
+      expect(getConfirmedDesktop("macos", day29)?.confirmedAt).toBe(day29);
+
+      // Day 31: still within 30 days of the day-29 renewal, so Safari keeps auto-opening.
+      cleanup();
+      vi.clearAllMocks();
+      resetInitialAppEntryForTests();
+      window.sessionStorage.clear();
+      const day31 = t0 + 31 * day;
+      nowSpy.mockReturnValue(day31);
+      state.listRecentDesktopClients.mockResolvedValue({
+        clients: [
+          {
+            os: "macos",
+            version: "0.17.4",
+            last_active_at: new Date(day31 - 60_000).toISOString(),
+          },
+        ],
+      });
+      setEnvironment({ userAgent: SAFARI_MAC_UA });
+      renderWorkspaceWithCard();
+      await waitFor(() => expect(hrefSetter).toHaveBeenCalledTimes(1));
+      expect(getConfirmedDesktop("macos", day31)?.confirmedAt).toBe(day31);
+
+      // Expires cleanly 30 days after the last renewal if untouched.
+      expect(
+        getConfirmedDesktop("macos", day31 + DESKTOP_CONFIRMATION_TTL_MS + 1),
+      ).toBeNull();
+    } finally {
+      nowSpy.mockRestore();
     }
   });
 });
