@@ -16,6 +16,7 @@ import (
 
 	"github.com/multica-ai/multica/server/internal/integrations/channel"
 	"github.com/multica-ai/multica/server/internal/integrations/slack"
+	"github.com/multica-ai/multica/server/internal/keyset"
 	"github.com/multica-ai/multica/server/internal/logger"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -631,26 +632,15 @@ func clampTranscriptLimit(n int) int {
 // carry both halves; RFC3339Nano keeps the timestamp lossless and readable to
 // an agent that inspects it.
 func transcriptCursor(createdAt time.Time, id pgtype.UUID) string {
-	return createdAt.UTC().Format(time.RFC3339Nano) + "|" + uuidToString(id)
+	return keyset.Encode(createdAt, id)
 }
 
 // parseTranscriptCursor splits a ?before cursor back into the (created_at, id)
 // tuple ListChatMessagesPage pages by. A missing or malformed cursor returns
 // zero values so the read starts at the most recent messages.
 func parseTranscriptCursor(before string) (pgtype.Timestamptz, pgtype.UUID) {
-	ts, id, ok := strings.Cut(before, "|")
-	if !ok {
-		return pgtype.Timestamptz{}, pgtype.UUID{}
-	}
-	t, err := time.Parse(time.RFC3339Nano, ts)
-	if err != nil {
-		return pgtype.Timestamptz{}, pgtype.UUID{}
-	}
-	uid, err := util.ParseUUID(id)
-	if err != nil {
-		return pgtype.Timestamptz{}, pgtype.UUID{}
-	}
-	return pgtype.Timestamptz{Time: t, Valid: true}, uid
+	at, id, _ := keyset.Decode(before)
+	return at, id
 }
 
 // transcriptAuthor labels a chat_message row with the channel vocabulary

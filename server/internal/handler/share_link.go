@@ -18,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/logger"
 	"github.com/multica-ai/multica/server/internal/seatcapacity"
+	"github.com/multica-ai/multica/server/internal/securityaudit"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
@@ -126,6 +127,15 @@ func (h *Handler) CreateShareLink(w http.ResponseWriter, r *http.Request) {
 
 	qtx := h.Queries.WithTx(tx)
 
+	// The links this one replaces, for the audit trail: replacing an active
+	// link is a reset, since the old code stops admitting anyone.
+	replaced, err := qtx.ListShareLinksByWorkspace(r.Context(), requester.WorkspaceID)
+	if err != nil {
+		slog.Warn("list share links failed", append(logger.RequestAttrs(r), "error", err)...)
+		writeError(w, http.StatusInternalServerError, "failed to create share link")
+		return
+	}
+
 	if err := qtx.DeactivateWorkspaceShareLinks(r.Context(), requester.WorkspaceID); err != nil {
 		slog.Warn("deactivate share links failed", append(logger.RequestAttrs(r), "error", err)...)
 		writeError(w, http.StatusInternalServerError, "failed to create share link")
@@ -153,6 +163,27 @@ func (h *Handler) CreateShareLink(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		slog.Warn("create share link failed", append(logger.RequestAttrs(r), "error", err)...)
+		writeError(w, http.StatusInternalServerError, "failed to create share link")
+		return
+	}
+
+	action := securityaudit.ActionShareLinkCreated
+	details := shareLinkAuditDetails(link)
+	if len(replaced) > 0 {
+		action = securityaudit.ActionShareLinkReset
+		replacedIDs := make([]string, len(replaced))
+		for i, old := range replaced {
+			replacedIDs[i] = uuidToString(old.ID)
+		}
+		details["replaced_share_link_ids"] = replacedIDs
+	}
+	if err := securityaudit.Record(r.Context(), qtx, securityaudit.Event{
+		WorkspaceID: uuidToString(link.WorkspaceID),
+		Action:      action,
+		TargetType:  auditTargetShareLink,
+		TargetID:    uuidToString(link.ID),
+		Details:     details,
+	}); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to create share link")
 		return
 	}
@@ -216,6 +247,13 @@ func (h *Handler) RevokeShareLink(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to revoke share link")
 		return
 	}
+	securityaudit.RecordBestEffort(r.Context(), h.Queries, securityaudit.Event{
+		WorkspaceID: uuidToString(workspaceUUID),
+		Action:      securityaudit.ActionShareLinkRevoked,
+		TargetType:  auditTargetShareLink,
+		TargetID:    uuidToString(linkUUID),
+		Details:     map[string]any{"share_link_id": uuidToString(linkUUID)},
+	})
 
 	slog.Info("share link revoked", "share_link_id", linkID, "workspace_id", workspaceID)
 	w.WriteHeader(http.StatusNoContent)
@@ -455,6 +493,28 @@ func (h *Handler) JoinByShareLink(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusInternalServerError, "failed to join workspace")
 			return
 		}
+	}
+	// Joining through a share link is accepting the workspace's open
+	// invitation; the row names the link (never its code) and any pending
+	// email invitation the join settled. The person joining is the actor, so
+	// their email is not repeated in the target.
+	joinDetails := shareLinkAuditDetails(link)
+	joinDetails["via"] = "share_link"
+	joinDetails["member_id"] = uuidToString(member.ID)
+	joinDetails["user_id"] = uuidToString(user.ID)
+	joinDetails["inviter_id"] = uuidToString(link.CreatedBy)
+	if settledInvitationID.Valid {
+		joinDetails["invitation_id"] = uuidToString(settledInvitationID)
+	}
+	if err := securityaudit.Record(r.Context(), qtx, securityaudit.Event{
+		WorkspaceID: uuidToString(link.WorkspaceID),
+		Action:      securityaudit.ActionInvitationAccepted,
+		TargetType:  auditTargetShareLink,
+		TargetID:    uuidToString(link.ID),
+		Details:     joinDetails,
+	}); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to join workspace")
+		return
 	}
 	if settledInvitationID.Valid && h.seatCapacityEnabled() {
 		// The settled invitation was holding a seat reservation (managed

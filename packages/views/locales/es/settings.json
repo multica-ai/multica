@@ -745,7 +745,8 @@
       "voice_input": "Entrada de voz",
       "multica_mcp": "Multica MCP",
       "access": "Acceso para desarrolladores",
-      "taxonomy": "Etiquetas y propiedades"
+      "taxonomy": "Etiquetas y propiedades",
+      "account_security": "Inicio de sesión y seguridad"
     },
     "groups": {
       "personal": "Personal",
@@ -2820,6 +2821,73 @@
       "issue_labels": "Etiquetas de incidencias",
       "skill_labels": "Etiquetas de skills",
       "properties": "Propiedades"
+    }
+  },
+  "account_security": {
+    "description": "Tus propios inicios de sesión y eventos de seguridad de la cuenta, en todos tus espacios de trabajo. Solo tú puedes verlos.",
+    "sign_ins": "Inicios de sesión recientes",
+    "sign_ins_empty": "Aún no hay inicios de sesión registrados.",
+    "failed_sign_ins": "Inicios de sesión fallidos",
+    "failed_sign_ins_empty": "No hay inicios de sesión fallidos.",
+    "events": "Eventos de seguridad de la cuenta",
+    "events_empty": "No hay eventos de seguridad de la cuenta.",
+    "unknown_client": "Cliente desconocido",
+    "new_ip": "IP nueva",
+    "new_country": "País nuevo",
+    "private_network": "Red privada",
+    "load_more": "Cargar más",
+    "load_failed": "No se pudieron cargar los eventos de seguridad.",
+    "retry": "Reintentar",
+    "forbidden": {
+      "title": "Solo disponible en un navegador web donde hayas iniciado sesión",
+      "description": "Abre esta página en un navegador web e inicia sesión allí. No está disponible en la aplicación de escritorio ni con tokens de API. Si ya estás en un navegador, cierra sesión y vuelve a iniciarla."
+    },
+    "methods": {
+      "email_code": "Código por correo",
+      "google": "Google",
+      "passkey": "Llave de acceso",
+      "cli_code": "Código de inicio de sesión de la CLI",
+      "session_handoff": "Inicio de sesión desde Desktop"
+    },
+    "reasons": {
+      "account_disabled": "Cuenta deshabilitada",
+      "account_deleted": "Cuenta eliminada",
+      "email_not_allowed": "Correo no permitido",
+      "signup_not_allowed": "Registro no permitido",
+      "locked_out": "Demasiados intentos",
+      "no_active_code": "No hay un código activo",
+      "invalid_code": "Código incorrecto",
+      "invalid_oauth_code": "Código de autorización no válido",
+      "no_email": "No se indicó un correo",
+      "user_not_found": "La cuenta no existe",
+      "second_factor_rejected": "Falló el segundo paso"
+    },
+    "severity": {
+      "high": "Alto riesgo",
+      "medium": "A vigilar",
+      "info": "Rutina"
+    },
+    "actions": {
+      "auth_logout": "Cerró sesión",
+      "auth_sessions_revoked_all": "Cerró todas las sesiones",
+      "http_denied": "Solicitud denegada",
+      "credential_pat_created": "Creó un token de acceso personal",
+      "credential_pat_revoked": "Revocó un token de acceso personal",
+      "credential_mcp_oauth_granted": "Autorizó un cliente MCP",
+      "credential_mcp_oauth_revoked": "Revocó un cliente MCP",
+      "credential_daemon_token_issued": "Emitió un token del daemon",
+      "credential_cli_login_code_created": "Creó un código de inicio de sesión de la CLI",
+      "credential_two_factor_enabled": "Activaste la verificación en dos pasos",
+      "credential_two_factor_disabled": "Desactivaste la verificación en dos pasos",
+      "credential_two_factor_changed": "Cambiaste la verificación en dos pasos"
+    },
+    "two_factor_changes": {
+      "recovery_codes_renewed": "Regeneraste los códigos de recuperación",
+      "recovery_code_used": "Usaste un código de recuperación",
+      "passkey_added": "Añadiste una llave de acceso",
+      "passkey_removed": "Quitaste una llave de acceso",
+      "authenticator_added": "Añadiste una aplicación de autenticación",
+      "authenticator_removed": "Quitaste la aplicación de autenticación"
     }
   }
 }

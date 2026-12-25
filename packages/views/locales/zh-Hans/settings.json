@@ -739,7 +739,8 @@
       "voice_input": "语音输入",
       "multica_mcp": "Multica MCP",
       "access": "开发者接入",
-      "taxonomy": "标签与属性"
+      "taxonomy": "标签与属性",
+      "account_security": "登录与安全"
     },
     "groups": {
       "personal": "个人",
@@ -2797,6 +2798,73 @@
       "issue_labels": "任务标签",
       "skill_labels": "Skill 标签",
       "properties": "自定义属性"
+    }
+  },
+  "account_security": {
+    "description": "你自己的登录记录和账号安全事件，覆盖你加入的所有工作区。只有你能看到。",
+    "sign_ins": "最近登录",
+    "sign_ins_empty": "暂无登录记录。",
+    "failed_sign_ins": "登录失败",
+    "failed_sign_ins_empty": "没有失败的登录。",
+    "events": "账号安全事件",
+    "events_empty": "暂无账号安全事件。",
+    "unknown_client": "未知客户端",
+    "new_ip": "新 IP",
+    "new_country": "新国家/地区",
+    "private_network": "私有网络",
+    "load_more": "加载更多",
+    "load_failed": "无法加载安全事件。",
+    "retry": "重试",
+    "forbidden": {
+      "title": "只能在已登录的网页浏览器中查看",
+      "description": "请在网页浏览器中打开此页面并登录。桌面端和 API Token 无法查看。如果已经在浏览器中，请退出后重新登录。"
+    },
+    "methods": {
+      "email_code": "邮箱验证码",
+      "google": "Google",
+      "passkey": "通行密钥",
+      "cli_code": "CLI 登录码",
+      "session_handoff": "桌面端登录"
+    },
+    "reasons": {
+      "account_disabled": "账号已停用",
+      "account_deleted": "账号已删除",
+      "email_not_allowed": "邮箱不在允许范围内",
+      "signup_not_allowed": "不允许注册",
+      "locked_out": "尝试次数过多",
+      "no_active_code": "没有有效的验证码",
+      "invalid_code": "验证码错误",
+      "invalid_oauth_code": "授权码无效",
+      "no_email": "未提供邮箱",
+      "user_not_found": "账号不存在",
+      "second_factor_rejected": "第二步验证未通过"
+    },
+    "severity": {
+      "high": "高风险",
+      "medium": "需关注",
+      "info": "常规"
+    },
+    "actions": {
+      "auth_logout": "退出登录",
+      "auth_sessions_revoked_all": "退出了所有会话",
+      "http_denied": "请求被拒绝",
+      "credential_pat_created": "创建了个人访问令牌",
+      "credential_pat_revoked": "吊销了个人访问令牌",
+      "credential_mcp_oauth_granted": "授权了 MCP 客户端",
+      "credential_mcp_oauth_revoked": "撤销了 MCP 客户端授权",
+      "credential_daemon_token_issued": "签发了守护进程令牌",
+      "credential_cli_login_code_created": "创建了 CLI 登录码",
+      "credential_two_factor_enabled": "开启了两步验证",
+      "credential_two_factor_disabled": "关闭了两步验证",
+      "credential_two_factor_changed": "更改了两步验证"
+    },
+    "two_factor_changes": {
+      "recovery_codes_renewed": "重新生成了恢复码",
+      "recovery_code_used": "使用了一个恢复码",
+      "passkey_added": "添加了通行密钥",
+      "passkey_removed": "移除了通行密钥",
+      "authenticator_added": "添加了身份验证器应用",
+      "authenticator_removed": "移除了身份验证器应用"
     }
   }
 }

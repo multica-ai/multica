@@ -9,6 +9,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/logger"
+	"github.com/multica-ai/multica/server/internal/securityaudit"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -444,6 +445,12 @@ func (h *Handler) AddAgentMcpServer(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "MCP server not found in this workspace")
 		return
 	}
+	before, err := qtx.ListAgentMcpServers(r.Context(), agent.ID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to add the MCP server")
+		return
+	}
+	_, alreadyBound := findAgentMcpBinding(before, serverUUID)
 	if err := qtx.AddAgentMcpServer(r.Context(), db.AddAgentMcpServerParams{
 		AgentID:  agent.ID,
 		ServerID: serverUUID,
@@ -451,6 +458,18 @@ func (h *Handler) AddAgentMcpServer(w http.ResponseWriter, r *http.Request) {
 		slog.Warn("add agent mcp server failed", append(logger.RequestAttrs(r), "error", err, "agent_id", uuidToString(agent.ID))...)
 		writeError(w, http.StatusInternalServerError, "failed to add the MCP server")
 		return
+	}
+	if !alreadyBound {
+		after, err := qtx.ListAgentMcpServers(r.Context(), agent.ID)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to add the MCP server")
+			return
+		}
+		added, _ := findAgentMcpBinding(after, serverUUID)
+		if err := securityaudit.Record(r.Context(), qtx, agentMcpBindingAuditEvent(agent, "servers_added", added.Name, serverUUID)); err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to add the MCP server")
+			return
+		}
 	}
 	if err := tx.Commit(r.Context()); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to add the MCP server")
@@ -486,6 +505,12 @@ func (h *Handler) SetAgentMcpServerEnabled(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusBadRequest, "enabled is required")
 		return
 	}
+	before, err := h.Queries.ListAgentMcpServers(r.Context(), agent.ID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to update the MCP server")
+		return
+	}
+	binding, bound := findAgentMcpBinding(before, serverUUID)
 	rows, err := h.Queries.SetAgentMcpServerEnabled(r.Context(), db.SetAgentMcpServerEnabledParams{
 		AgentID:  agent.ID,
 		ServerID: serverUUID,
@@ -498,6 +523,13 @@ func (h *Handler) SetAgentMcpServerEnabled(w http.ResponseWriter, r *http.Reques
 	if rows == 0 {
 		writeError(w, http.StatusNotFound, "this MCP server is not assigned to the agent")
 		return
+	}
+	if bound && binding.Enabled != *req.Enabled {
+		key := "servers_disabled"
+		if *req.Enabled {
+			key = "servers_enabled"
+		}
+		securityaudit.RecordBestEffort(r.Context(), h.Queries, agentMcpBindingAuditEvent(agent, key, binding.Name, serverUUID))
 	}
 	slog.Info("agent mcp server toggled", append(logger.RequestAttrs(r),
 		"agent_id", uuidToString(agent.ID), "server_id", uuidToString(serverUUID), "enabled", *req.Enabled)...)
@@ -515,6 +547,12 @@ func (h *Handler) RemoveAgentMcpServer(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	before, err := h.Queries.ListAgentMcpServers(r.Context(), agent.ID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to remove the MCP server")
+		return
+	}
+	binding, _ := findAgentMcpBinding(before, serverUUID)
 	rows, err := h.Queries.RemoveAgentMcpServer(r.Context(), db.RemoveAgentMcpServerParams{
 		AgentID:  agent.ID,
 		ServerID: serverUUID,
@@ -527,6 +565,7 @@ func (h *Handler) RemoveAgentMcpServer(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "this MCP server is not assigned to the agent")
 		return
 	}
+	securityaudit.RecordBestEffort(r.Context(), h.Queries, agentMcpBindingAuditEvent(agent, "servers_removed", binding.Name, serverUUID))
 	slog.Info("agent mcp server removed", append(logger.RequestAttrs(r),
 		"agent_id", uuidToString(agent.ID), "server_id", uuidToString(serverUUID))...)
 	h.writeAgentMcpServers(w, r, agent.ID)

@@ -7,11 +7,10 @@ import (
 	"sort"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/multica-ai/multica/server/internal/logger"
+	"github.com/multica-ai/multica/server/internal/securityaudit"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
-	"github.com/multica-ai/multica/server/pkg/dbid"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
@@ -21,18 +20,6 @@ import (
 // guard so a client that round-trips a partially-revealed map cannot
 // silently destroy real secrets by saving the masked placeholder.
 const envSentinel = "****"
-
-// agentEnvActivityRevealed and agentEnvActivityUpdated are the
-// activity_log `action` constants for the two env-management
-// endpoints. Stored on rows where `issue_id IS NULL` (env access is not
-// tied to any issue). Owners can later query them — a queryable audit
-// UI is out of scope for this PR, but the rows are written now so the
-// data is captured from day one. Workspace activity history will
-// eventually surface them; for now they're forensic-only.
-const (
-	agentEnvActivityRevealed = "agent_env_revealed"
-	agentEnvActivityUpdated  = "agent_env_updated"
-)
 
 // AgentEnvResponse is the wire shape for the dedicated env-management
 // endpoint. Kept distinct from `AgentResponse` so secrets cannot leak
@@ -128,7 +115,7 @@ func canManageAgentEnv(agent db.Agent, member db.Member) bool {
 
 // GetAgentEnv returns the plaintext custom_env map for a single agent
 // after gating through authorizeAgentEnv. Every successful read writes
-// an `agent_env_revealed` row to activity_log (keys only, never
+// an agent.env.revealed row to the security audit trail (keys only, never
 // values) so workspace owners have a trail of who saw which keys.
 //
 // Audit semantics are fail-closed: if we cannot persist the audit row
@@ -151,22 +138,20 @@ func (h *Handler) GetAgentEnv(w http.ResponseWriter, r *http.Request) {
 	}
 
 	revealedKeys := sortedKeys(customEnv)
-	details, _ := json.Marshal(map[string]any{
-		"agent_id":      uuidToString(agent.ID),
-		"agent_name":    agent.Name,
-		"revealed_keys": revealedKeys,
-		"key_count":     len(revealedKeys),
-	})
-	if _, err := h.Queries.CreateActivity(r.Context(), db.CreateActivityParams{
-		ID:          dbid.NewV7(),
-		WorkspaceID: agent.WorkspaceID,
-		IssueID:     pgtype.UUID{}, // env access is not tied to an issue
-		ActorType:   pgtype.Text{String: "member", Valid: true},
-		ActorID:     parseUUID(uuidToString(member.UserID)),
-		Action:      agentEnvActivityRevealed,
-		Details:     details,
+	if err := securityaudit.Record(r.Context(), h.Queries, securityaudit.Event{
+		WorkspaceID: uuidToString(agent.WorkspaceID),
+		ActorType:   securityaudit.ActorMember,
+		ActorID:     uuidToString(member.UserID),
+		Action:      securityaudit.ActionAgentEnvRevealed,
+		TargetType:  "agent",
+		TargetID:    uuidToString(agent.ID),
+		TargetLabel: agent.Name,
+		Details: map[string]any{
+			"revealed_keys": revealedKeys,
+			"key_count":     len(revealedKeys),
+		},
 	}); err != nil {
-		slog.Error("agent_env_revealed audit write failed; refusing to serve plaintext",
+		slog.Error("agent env reveal audit write failed; refusing to serve plaintext",
 			append(logger.RequestAttrs(r), "error", err, "agent_id", uuidToString(agent.ID))...)
 		writeError(w, http.StatusInternalServerError, "audit log write failed; refusing to serve env without a recorded reveal")
 		return
@@ -249,25 +234,22 @@ func (h *Handler) UpdateAgentEnv(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	auditDetails := map[string]any{
-		"agent_id":       uuidToString(agent.ID),
-		"agent_name":     agent.Name,
-		"added_keys":     audit.added,
-		"removed_keys":   audit.removed,
-		"changed_keys":   audit.changed,
-		"preserved_keys": audit.preserved,
-	}
-	details, _ := json.Marshal(auditDetails)
-	if _, err := qtx.CreateActivity(r.Context(), db.CreateActivityParams{
-		ID:          dbid.NewV7(),
-		WorkspaceID: agent.WorkspaceID,
-		IssueID:     pgtype.UUID{},
-		ActorType:   pgtype.Text{String: "member", Valid: true},
-		ActorID:     parseUUID(uuidToString(member.UserID)),
-		Action:      agentEnvActivityUpdated,
-		Details:     details,
+	if err := securityaudit.Record(r.Context(), qtx, securityaudit.Event{
+		WorkspaceID: uuidToString(agent.WorkspaceID),
+		ActorType:   securityaudit.ActorMember,
+		ActorID:     uuidToString(member.UserID),
+		Action:      securityaudit.ActionAgentEnvUpdated,
+		TargetType:  "agent",
+		TargetID:    uuidToString(agent.ID),
+		TargetLabel: agent.Name,
+		Details: map[string]any{
+			"added_keys":     audit.added,
+			"removed_keys":   audit.removed,
+			"changed_keys":   audit.changed,
+			"preserved_keys": audit.preserved,
+		},
 	}); err != nil {
-		slog.Error("agent_env_updated audit write failed; rolling back update",
+		slog.Error("agent env update audit write failed; rolling back update",
 			append(logger.RequestAttrs(r), "error", err, "agent_id", uuidToString(agent.ID))...)
 		writeError(w, http.StatusInternalServerError, "audit log write failed; env update rolled back")
 		return

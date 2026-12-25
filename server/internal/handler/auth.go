@@ -26,6 +26,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/auth"
 	"github.com/multica-ai/multica/server/internal/logger"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
+	"github.com/multica-ai/multica/server/internal/securityaudit"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -513,10 +514,12 @@ func (h *Handler) VerifyCode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if auth.IsTemporarilyDisabledUserEmail(email) {
+		h.auditLoginFailed(r, email, loginMethodEmailCode, loginFailureAccountDisabled)
 		writeError(w, http.StatusForbidden, auth.TemporarilyDisabledUserError)
 		return
 	}
 	if !auth.IsEmailAccessAllowed(email) {
+		h.auditLoginFailed(r, email, loginMethodEmailCode, loginFailureEmailNotAllowed)
 		writeError(w, http.StatusForbidden, ErrEmailNotAllowed.Error())
 		return
 	}
@@ -534,6 +537,7 @@ func (h *Handler) VerifyCode(w http.ResponseWriter, r *http.Request) {
 			retryAfter = 1
 		}
 		w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
+		h.auditLoginFailed(r, email, loginMethodEmailCode, loginFailureLockedOut)
 		writeError(w, http.StatusTooManyRequests, "too many failed attempts, please try again later")
 		return
 	}
@@ -548,6 +552,7 @@ func (h *Handler) VerifyCode(w http.ResponseWriter, r *http.Request) {
 			// No live code means nothing was guessed, so this does not count
 			// toward the email lockout: otherwise anyone who knows an address
 			// could lock its owner out without ever requesting a code.
+			h.auditLoginFailed(r, email, loginMethodEmailCode, loginFailureNoActiveCode)
 			writeError(w, http.StatusBadRequest, "invalid or expired code")
 			return
 		}
@@ -567,6 +572,7 @@ func (h *Handler) VerifyCode(w http.ResponseWriter, r *http.Request) {
 	}
 	if !matched {
 		h.recordVerificationFailure(r.Context(), email)
+		h.auditLoginFailed(r, email, loginMethodEmailCode, loginFailureInvalidCode)
 		writeError(w, http.StatusBadRequest, "invalid or expired code")
 		return
 	}
@@ -577,6 +583,7 @@ func (h *Handler) VerifyCode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if rowsAffected == 0 {
+		h.auditLoginFailed(r, email, loginMethodEmailCode, loginFailureInvalidCode)
 		writeError(w, http.StatusBadRequest, "invalid or expired code")
 		return
 	}
@@ -587,6 +594,9 @@ func (h *Handler) VerifyCode(w http.ResponseWriter, r *http.Request) {
 
 	user, isNew, err := h.findOrCreateUser(r.Context(), email)
 	if err != nil {
+		if reason := loginFailureReason(err); reason != "" {
+			h.auditLoginFailed(r, email, loginMethodEmailCode, reason)
+		}
 		if errors.Is(err, auth.ErrTemporarilyDisabledUser) {
 			writeError(w, http.StatusForbidden, auth.TemporarilyDisabledUserError)
 			return
@@ -610,6 +620,9 @@ func (h *Handler) VerifyCode(w http.ResponseWriter, r *http.Request) {
 
 	cookieToken, tokenString, err := h.issueLoginSessions(user)
 	if err != nil {
+		if reason := loginFailureReason(err); reason != "" {
+			h.auditLoginFailedForUser(r, user, loginMethodEmailCode, reason)
+		}
 		if errors.Is(err, auth.ErrTemporarilyDisabledUser) {
 			writeError(w, http.StatusForbidden, auth.TemporarilyDisabledUserError)
 			return
@@ -631,6 +644,7 @@ func (h *Handler) VerifyCode(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	h.auditLoginSucceeded(r, user, loginMethodEmailCode, map[string]any{"new_account": isNew})
 	slog.Info("user logged in", append(logger.RequestAttrs(r), "user_id", uuidToString(user.ID), "email", user.Email)...)
 	writeJSON(w, http.StatusOK, LoginResponse{
 		Token: tokenString,
@@ -780,6 +794,7 @@ func (h *Handler) GoogleLogin(w http.ResponseWriter, r *http.Request) {
 		// code. Configuration, provider and malformed responses are server failures.
 		if err := json.Unmarshal(tokenBody, &tokenErr); err == nil &&
 			tokenResp.StatusCode == http.StatusBadRequest && tokenErr.Error == "invalid_grant" {
+			h.auditLoginFailed(r, "", loginMethodGoogle, loginFailureInvalidOAuthCode)
 			writeErrorCode(w, http.StatusBadRequest, googleLoginCodeInvalidOAuthCode, "failed to exchange code with Google")
 			return
 		}
@@ -838,17 +853,22 @@ func (h *Handler) GoogleLogin(w http.ResponseWriter, r *http.Request) {
 
 	email := strings.ToLower(strings.TrimSpace(gUser.Email))
 	if email == "" {
+		h.auditLoginFailed(r, "", loginMethodGoogle, loginFailureNoEmail)
 		writeErrorCode(w, http.StatusBadRequest, googleLoginCodeAccountWithoutEmail, "Google did not provide an email address for this sign-in")
 		return
 	}
 
 	if auth.IsTemporarilyDisabledUserEmail(email) {
+		h.auditLoginFailed(r, email, loginMethodGoogle, loginFailureAccountDisabled)
 		writeErrorCode(w, http.StatusForbidden, googleLoginCodeAccountDisabled, auth.TemporarilyDisabledUserError)
 		return
 	}
 
 	user, isNew, err := h.findOrCreateUser(r.Context(), email)
 	if err != nil {
+		if reason := loginFailureReason(err); reason != "" {
+			h.auditLoginFailed(r, email, loginMethodGoogle, reason)
+		}
 		if writeGoogleLoginActionableError(w, err) {
 			return
 		}
@@ -894,6 +914,9 @@ func (h *Handler) GoogleLogin(w http.ResponseWriter, r *http.Request) {
 
 	cookieToken, tokenString, err := h.issueLoginSessions(user)
 	if err != nil {
+		if reason := loginFailureReason(err); reason != "" {
+			h.auditLoginFailedForUser(r, user, loginMethodGoogle, reason)
+		}
 		if writeGoogleLoginActionableError(w, err) {
 			return
 		}
@@ -912,6 +935,7 @@ func (h *Handler) GoogleLogin(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	h.auditLoginSucceeded(r, user, loginMethodGoogle, map[string]any{"new_account": isNew})
 	slog.Info("user logged in via google", append(logger.RequestAttrs(r), "user_id", uuidToString(user.ID), "email", user.Email)...)
 	writeJSON(w, http.StatusOK, LoginResponse{
 		Token: tokenString,
@@ -940,6 +964,9 @@ func (h *Handler) IssueCliToken(w http.ResponseWriter, r *http.Request) {
 
 	tokenString, err := h.issueJWT(user, auth.SessionClientHandoff)
 	if err != nil {
+		if reason := loginFailureReason(err); reason != "" {
+			h.auditLoginFailedForUser(r, user, loginMethodSessionHandoff, reason)
+		}
 		if errors.Is(err, auth.ErrTemporarilyDisabledUser) {
 			writeError(w, http.StatusForbidden, auth.TemporarilyDisabledUserError)
 			return
@@ -949,10 +976,28 @@ func (h *Handler) IssueCliToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	h.auditLoginSucceeded(r, user, loginMethodSessionHandoff, nil)
 	writeJSON(w, http.StatusOK, map[string]string{"token": tokenString})
 }
 
+// Logout clears the session cookies. Session JWTs stay valid until they
+// expire, so the audit row records that the client signed out, not that the
+// session was revoked.
 func (h *Handler) Logout(w http.ResponseWriter, r *http.Request) {
+	if userID, client := sessionUserFromRequest(r); userID != "" {
+		details := map[string]any{}
+		if client != "" {
+			details["session_client"] = client
+		}
+		securityaudit.RecordBestEffort(r.Context(), h.Queries, securityaudit.Event{
+			ActorType:  securityaudit.ActorMember,
+			ActorID:    userID,
+			Action:     securityaudit.ActionLogout,
+			TargetType: "user",
+			TargetID:   userID,
+			Details:    details,
+		})
+	}
 	auth.ClearAuthCookies(w)
 	writeJSON(w, http.StatusOK, map[string]string{"message": "logged out"})
 }

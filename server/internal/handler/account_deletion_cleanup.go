@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/cloudclient"
+	"github.com/multica-ai/multica/server/internal/securityaudit"
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/storage"
 	"github.com/multica-ai/multica/server/internal/thumbnail"
@@ -252,7 +253,13 @@ func (h *Handler) accountDeletionWorkspaces(ctx context.Context, userID pgtype.U
 				report.WorkspacesUnresolved = append(report.WorkspacesUnresolved, wsID)
 				continue
 			}
-			if err := h.deleteWorkspaceData(ctx, ws.WorkspaceID, uuidToString(userID)); err != nil {
+			if err := h.deleteWorkspaceData(ctx, ws.WorkspaceID, uuidToString(userID), securityaudit.Event{
+				ActorType: securityaudit.ActorSystem,
+				Details: map[string]any{
+					"reason":          "account_deleted",
+					"account_user_id": uuidToString(userID),
+				},
+			}); err != nil {
 				return fmt.Errorf("delete workspace %s: %w", wsID, err)
 			}
 			report.WorkspacesDeleted = append(report.WorkspacesDeleted, wsID)
@@ -303,7 +310,15 @@ func (h *Handler) closeConfirmedWorkspace(ctx context.Context, userID, wsID pgty
 var errNoOwnerSuccessor = errors.New("no admin or member can take over the workspace")
 
 func (h *Handler) accountDeletionLeaveWorkspace(ctx context.Context, userID pgtype.UUID, ws db.ListAccountDeletionWorkspacesRow, report *accountDeletionReport) error {
-	result, err := h.revokeAndRemoveMember(ctx, ws.WorkspaceID, userID, ws.MemberID, userID)
+	// The deletion worker leaves on the account's behalf. The label stays
+	// empty: an email snapshot would outlive the account it describes.
+	left := memberAuditEvent(securityaudit.ActionMemberLeft, ws.WorkspaceID, userID, "", map[string]any{
+		"member_id": uuidToString(ws.MemberID),
+		"role":      ws.Role,
+		"reason":    "account_deleted",
+	})
+	left.ActorType = securityaudit.ActorSystem
+	result, err := h.revokeAndRemoveMember(ctx, ws.WorkspaceID, userID, ws.MemberID, userID, left)
 	if errors.Is(err, errLastOwner) {
 		// The deletion checked under lock that another owner existed, but
 		// that owner may have left since, or a member may have joined a
@@ -312,7 +327,7 @@ func (h *Handler) accountDeletionLeaveWorkspace(ctx context.Context, userID pgty
 		if err := h.promoteAccountDeletionSuccessor(ctx, ws.WorkspaceID, userID, report); err != nil {
 			return err
 		}
-		result, err = h.revokeAndRemoveMember(ctx, ws.WorkspaceID, userID, ws.MemberID, userID)
+		result, err = h.revokeAndRemoveMember(ctx, ws.WorkspaceID, userID, ws.MemberID, userID, left)
 	}
 	if err != nil {
 		return err
@@ -366,6 +381,14 @@ func (h *Handler) promoteAccountDeletionSuccessor(ctx context.Context, workspace
 	if err != nil {
 		return err
 	}
+	audit := memberRoleChangeAuditEvents(candidates[0], h.auditUserEmail(ctx, candidates[0].UserID), "owner", uuidToString(userID))
+	for i := range audit {
+		audit[i].ActorType = securityaudit.ActorSystem
+		audit[i].Details["reason"] = "account_deleted"
+	}
+	if err := recordAuditEvents(ctx, qtx, audit); err != nil {
+		return err
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return err
 	}
@@ -399,6 +422,12 @@ func (h *Handler) accountDeletionPersonalData(ctx context.Context, deletionID, u
 
 	if err := h.Queries.DeletePersonalDataByUser(ctx, userID); err != nil {
 		return err
+	}
+	// The security audit trail outlives the account until retention removes
+	// it; only the personal snapshots (email, user agent) and the address
+	// history go now.
+	if err := securityaudit.AnonymizeActor(ctx, h.TxStarter, userID); err != nil {
+		return fmt.Errorf("anonymize security audit trail: %w", err)
 	}
 
 	// A Qoder connection's journal holds remote sessions that must be

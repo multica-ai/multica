@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/multica-ai/multica/server/internal/events"
+	"github.com/multica-ai/multica/server/internal/securityaudit"
 	"github.com/multica-ai/multica/server/internal/storage"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -540,7 +541,7 @@ func TestStorageCleanupPreviewAfterWorkspaceDeletionWritesNothing(t *testing.T) 
 	dbfx.Cleanup(t, "DELETE FROM storage_cleanup_preview WHERE workspace_id=$1", ws)
 	dbfx.Cleanup(t, "DELETE FROM storage_cleanup_preview_attachment WHERE workspace_id=$1", ws)
 	candidates := []db.ListStorageCleanupCandidatesRow{{ID: parseUUID(uuid.NewString())}}
-	if err := testHandler.deleteWorkspaceData(ctx, ws, testUserID); err != nil {
+	if err := testHandler.deleteWorkspaceData(ctx, ws, testUserID, securityaudit.Event{}); err != nil {
 		t.Fatal(err)
 	}
 	saved, err := testHandler.saveStorageCleanupPreview(ctx, ws, parseUUID(uuid.NewString()), parseUUID(testUserID), time.Now().UTC(), candidates)

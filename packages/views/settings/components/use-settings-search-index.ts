@@ -57,6 +57,7 @@ const PAGE_ENGLISH_KEYWORDS: Readonly<Record<string, readonly string[]>> = {
   notifications: [enSettings.page.tabs.notifications],
   shortcuts: [enSettings.page.tabs.shortcuts, "keyboard shortcuts", "hotkeys"],
   access: [enSettings.page.tabs.access],
+  "account-security": [enSettings.page.tabs.account_security, "login history", "sessions"],
   workspace: [enSettings.page.tabs.general, "workspace"],
   members: [enSettings.page.tabs.members],
   security: ["Security", "secret scanning"],
@@ -204,6 +205,9 @@ export function useSettingsSearchIndex(
         title: tr(($) => $.preferences.timezone.title),
         description: tr(($) => $.preferences.timezone.hint),
       },
+      { tab: "account-security", anchor: "sign-ins", title: tr(($) => $.account_security.sign_ins) },
+      { tab: "account-security", anchor: "failed-sign-ins", title: tr(($) => $.account_security.failed_sign_ins) },
+      { tab: "account-security", anchor: "account-events", title: tr(($) => $.account_security.events) },
       { tab: "appearance", anchor: "mode", title: tr(($) => $.appearance.mode.title) },
       {
         tab: "appearance",

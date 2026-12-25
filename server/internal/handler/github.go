@@ -30,6 +30,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/issuestatus"
 	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/qoderruntime"
+	"github.com/multica-ai/multica/server/internal/securityaudit"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
@@ -658,6 +659,24 @@ func (h *Handler) GitHubSetupCallback(w http.ResponseWriter, r *http.Request) {
 			http.Redirect(w, r, settingsURL+"&github_error=persist_failed", http.StatusFound)
 			return
 		}
+		// This public callback carries no Multica session and the signed state
+		// names only the workspace, so no member can be attributed: the event
+		// is recorded as system. GitHub-side control of the installation was
+		// verified above.
+		securityaudit.RecordBestEffort(r.Context(), h.Queries, securityaudit.Event{
+			WorkspaceID: uuidToString(inst.WorkspaceID),
+			ActorType:   securityaudit.ActorSystem,
+			Action:      securityaudit.ActionRepoConnected,
+			TargetType:  "github_installation",
+			TargetID:    uuidToString(inst.ID),
+			TargetLabel: inst.AccountLogin,
+			Details: map[string]any{
+				"provider":        "github",
+				"installation_id": inst.InstallationID,
+				"account_login":   inst.AccountLogin,
+				"account_type":    inst.AccountType,
+			},
+		})
 	}
 	h.publish(protocol.EventGitHubInstallationCreated, workspaceID, "system", "", map[string]any{
 		"installation":  githubInstallationToBroadcast(inst),

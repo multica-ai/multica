@@ -1072,6 +1072,17 @@ func (h *Handler) DaemonRegister(w http.ResponseWriter, r *http.Request) {
 		// Inserted is false for normal daemon reconnects/upserts, so
 		// runtime_ready is a first-ready-per-runtime-row signal.
 		if inserted {
+			// The audit row commits with the registration: a runtime that
+			// can receive agent credentials never appears unrecorded.
+			if err := recordRuntimeRegistered(r.Context(), qtx, registered, runtimeRegistration{
+				deviceName:     req.DeviceName,
+				runtimeVersion: runtime.Version,
+				cliVersion:     req.CLIVersion,
+				launchedBy:     req.LaunchedBy,
+			}); err != nil {
+				writeError(w, http.StatusInternalServerError, "failed to register runtime")
+				return
+			}
 			registered, provider, runtime := registered, provider, runtime
 			afterCommit = append(afterCommit, func() {
 				obsmetrics.RecordEvent(h.Analytics, h.Metrics, analytics.RuntimeRegistered(
@@ -1218,6 +1229,28 @@ func (h *Handler) DaemonRegister(w http.ResponseWriter, r *http.Request) {
 			DaemonID:    prow.DaemonID,
 			CustomName:  prow.CustomName,
 		}, prow.Inserted)
+		// A failed profile still creates the runtime row a later successful
+		// registration only updates, so its first appearance is recorded here.
+		if prow.Inserted {
+			if err := recordRuntimeRegistered(r.Context(), qtx, db.AgentRuntime{
+				ID:          prow.ID,
+				WorkspaceID: prow.WorkspaceID,
+				DaemonID:    prow.DaemonID,
+				Name:        prow.Name,
+				RuntimeMode: prow.RuntimeMode,
+				Provider:    prow.Provider,
+				OwnerID:     prow.OwnerID,
+				ProfileID:   prow.ProfileID,
+			}, runtimeRegistration{
+				deviceName: req.DeviceName,
+				cliVersion: req.CLIVersion,
+				launchedBy: req.LaunchedBy,
+				failed:     true,
+			}); err != nil {
+				writeError(w, http.StatusInternalServerError, "failed to register runtime")
+				return
+			}
+		}
 	}
 
 	if err := tx.Commit(r.Context()); err != nil {
@@ -1562,6 +1595,7 @@ func (h *Handler) DaemonDeregister(w http.ResponseWriter, r *http.Request) {
 			slog.Warn("deregister: failed to set offline", "runtime_id", rid, "error", err)
 			continue
 		}
+		recordRuntimeDeregistered(r.Context(), h.Queries, rt, len(req.OfflineReasons[rid]) > 0)
 		obsmetrics.RecordEvent(h.Analytics, h.Metrics, analytics.RuntimeOffline(
 			uuidToString(rt.OwnerID),
 			wsID,
@@ -2795,6 +2829,7 @@ func (h *Handler) ClaimTasksByRuntime(w http.ResponseWriter, r *http.Request) {
 		resp.AuthToken = tokenStr
 		resp.RemoteMCPDaemonToken = remoteMCPToken
 		resp.DeliveredCommentIDs = uuidStringsOrEmpty(receipt)
+		h.recordTaskClaimed(r.Context(), &task, rt, rtWorkspaceID, &resp)
 		out = append(out, resp)
 	}
 
@@ -5465,6 +5500,7 @@ func (h *Handler) ClaimTaskByRuntime(w http.ResponseWriter, r *http.Request) {
 	resp.RemoteMCPDaemonToken = remoteMCPToken
 	task.DeliveredCommentIds = receipt
 	resp.DeliveredCommentIDs = uuidStringsOrEmpty(receipt)
+	h.recordTaskClaimed(r.Context(), task, runtime, runtimeWorkspaceID, &resp)
 
 	slog.Info("task claimed by runtime", "task_id", uuidToString(task.ID), "runtime_id", runtimeID, "agent_id", uuidToString(task.AgentID), "prior_session", resp.PriorSessionID)
 	if resp.Agent != nil && len(resp.Agent.Skills) > 0 {

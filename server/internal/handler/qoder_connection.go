@@ -20,6 +20,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/auth"
 	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/qoderruntime"
+	"github.com/multica-ai/multica/server/internal/securityaudit"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -343,6 +344,22 @@ func (h *Handler) saveQoderConnection(w http.ResponseWriter, r *http.Request, re
 	q := h.Queries.WithTx(tx)
 	pat, err := q.CreateDaemonToken(r.Context(), db.CreateDaemonTokenParams{WorkspaceID: ws, DaemonID: "qoder-managed-" + uuidToString(ws), TokenHash: auth.HashToken(rawToken), ExpiresAt: pgtype.Timestamptz{Time: time.Now().Add(time.Hour), Valid: true}})
 	if err != nil {
+		writeError(w, 500, "cannot create service credential")
+		return
+	}
+	// The credential and its audit row commit together.
+	if err := securityaudit.Record(r.Context(), q, securityaudit.Event{
+		WorkspaceID: uuidToString(ws),
+		Action:      securityaudit.ActionDaemonTokenIssued,
+		TargetType:  "daemon_token",
+		TargetID:    uuidToString(pat.ID),
+		TargetLabel: pat.DaemonID,
+		Details: map[string]any{
+			"daemon_id":  pat.DaemonID,
+			"purpose":    "qoder_cloud",
+			"expires_at": timestampToPtr(pat.ExpiresAt),
+		},
+	}); err != nil {
 		writeError(w, 500, "cannot create service credential")
 		return
 	}

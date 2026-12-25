@@ -424,6 +424,7 @@ func TestGitHubSetupRequiresAdministrationOfAllInstallationRepositories(t *testi
 			if mode == "admin_on_later_page" && (userPages.Load() != 2 || appPages.Load() != 2) {
 				t.Fatalf("user pages=%d App pages=%d", userPages.Load(), appPages.Load())
 			}
+			assertGitHubRepoConnectedAudit(t, installationID, allowed)
 		})
 	}
 }

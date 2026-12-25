@@ -106,6 +106,12 @@ Attendez la durée de `Retry-After` avant la requête suivante ; le CLI affiche 
 
 Si un jeton a pu fuiter, révoquez-le immédiatement dans **Paramètres → Accès développeur → Jetons API**. Une fois révoqué, le PAT ne peut plus jamais être utilisé, et les autres machines et scripts qui l'avaient enregistré perdent également l'accès.
 
+## Consulter vos connexions [#review-your-sign-ins]
+
+**Paramètres → Connexion et sécurité** liste vos propres connexions, échecs de connexion et changements d'identifiants, avec l'heure, le client et l'adresse IP de chacun. Vous seul pouvez voir cette page. Elle ne s'ouvre que dans un navigateur web où vous vous êtes connecté ; l'application de bureau, la CLI et les jetons d'accès personnels sont refusés.
+
+Les événements sont conservés 365 jours. Sur un déploiement auto-hébergé, le propriétaire des tables de la base de données peut modifier cette durée dans la table `security_audit_policy` (30 jours minimum).
+
 ## Jetons OAuth 2.1 de Multica MCP
 
 Les clients MCP externes connectés via [Multica MCP](/multica-mcp) OAuth 2.1 reçoivent un jeton d'accès `moa_` valable 1 heure et un jeton de rafraîchissement rotatif `mor_` valable 30 jours (la réutilisation d'un jeton de rafraîchissement déjà renouvelé ou révoqué révoque immédiatement toute la famille d'autorisations). Les jetons `moa_` fonctionnent uniquement sur les endpoints MCP et sont refusés sur les routes REST et daemon. Déconnectez un client à tout moment dans **Paramètres → Accès développeur → Clients externes (MCP)** pour révoquer immédiatement son autorisation et ses jetons.

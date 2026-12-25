@@ -1895,6 +1895,7 @@ type PersonalAccessToken struct {
 	CreatedAt   pgtype.Timestamptz `json:"created_at"`
 	Scopes      []string           `json:"scopes"`
 	WorkspaceID pgtype.UUID        `json:"workspace_id"`
+	LastUsedIp  *netip.Addr        `json:"last_used_ip"`
 }
 
 type PinnedItem struct {
@@ -2287,6 +2288,44 @@ type SecretScanSetting struct {
 	Mode        string             `json:"mode"`
 	Salt        []byte             `json:"salt"`
 	UpdatedAt   pgtype.Timestamptz `json:"updated_at"`
+}
+
+// Append-only security audit trail. Rows are removed or anonymized only by security_audit_prune, security_audit_forget_user and the account deletion trigger.
+type SecurityAuditEvent struct {
+	ID             pgtype.UUID        `json:"id"`
+	OccurredAt     pgtype.Timestamptz `json:"occurred_at"`
+	WorkspaceID    pgtype.UUID        `json:"workspace_id"`
+	ActorType      string             `json:"actor_type"`
+	ActorID        pgtype.UUID        `json:"actor_id"`
+	ActorEmail     pgtype.Text        `json:"actor_email"`
+	CredentialType pgtype.Text        `json:"credential_type"`
+	CredentialRef  pgtype.Text        `json:"credential_ref"`
+	Action         string             `json:"action"`
+	TargetType     pgtype.Text        `json:"target_type"`
+	TargetID       pgtype.Text        `json:"target_id"`
+	TargetLabel    pgtype.Text        `json:"target_label"`
+	Outcome        string             `json:"outcome"`
+	Severity       string             `json:"severity"`
+	ClientIp       *netip.Addr        `json:"client_ip"`
+	RemoteAddr     *netip.Addr        `json:"remote_addr"`
+	UserAgent      pgtype.Text        `json:"user_agent"`
+	ClientPlatform pgtype.Text        `json:"client_platform"`
+	ClientVersion  pgtype.Text        `json:"client_version"`
+	RequestID      pgtype.Text        `json:"request_id"`
+	Details        []byte             `json:"details"`
+}
+
+type SecurityAuditPolicy struct {
+	ID            bool  `json:"id"`
+	RetentionDays int32 `json:"retention_days"`
+}
+
+type SecuritySeenIp struct {
+	UserID      pgtype.UUID        `json:"user_id"`
+	WorkspaceID pgtype.UUID        `json:"workspace_id"`
+	IpKey       string             `json:"ip_key"`
+	FirstSeenAt pgtype.Timestamptz `json:"first_seen_at"`
+	LastSeenAt  pgtype.Timestamptz `json:"last_seen_at"`
 }
 
 type SiteCounter struct {

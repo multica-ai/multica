@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/multica-ai/multica/server/internal/securityaudit"
 	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
@@ -32,7 +33,7 @@ func TestDeleteWorkspace_ClearsWorkspaceTablesBeforeTheWorkspaceRow(t *testing.T
 	fx.QueryRow(t, `SELECT id FROM feedback WHERE workspace_id = $1`, wsID).Scan(&feedbackID)
 	installWorkspaceResidueGuard(t, wsID)
 
-	if err := testHandler.deleteWorkspaceData(ctx, parseUUID(wsID), testUserID); err != nil {
+	if err := testHandler.deleteWorkspaceData(ctx, parseUUID(wsID), testUserID, securityaudit.Event{}); err != nil {
 		t.Fatalf("delete workspace: %v", err)
 	}
 

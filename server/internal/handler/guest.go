@@ -20,6 +20,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/logger"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/seatcapacity"
+	"github.com/multica-ai/multica/server/internal/securityaudit"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
@@ -401,14 +402,14 @@ const guestSeatReservation = time.Hour
 // demoteMemberToGuest revokes what a member holds that a guest may not (see
 // revokeAndDemoteToGuest) and releases the member's seat. The new guest takes
 // a guest slot, refused over an enforced guest limit.
-func (h *Handler) demoteMemberToGuest(w http.ResponseWriter, r *http.Request, requester, target db.Member, projects []pgtype.UUID) (db.Member, bool) {
+func (h *Handler) demoteMemberToGuest(w http.ResponseWriter, r *http.Request, requester, target db.Member, projects []pgtype.UUID, audit ...securityaudit.Event) (db.Member, bool) {
 	ctx := r.Context()
 	guestLimit, err := h.memberLimitFor(ctx, target.WorkspaceID, projectaccess.RoleGuest, false)
 	if err != nil {
 		writeMemberUpdateError(w, err)
 		return db.Member{}, false
 	}
-	result, err := h.revokeAndDemoteToGuest(ctx, target.WorkspaceID, target.UserID, target.ID, requester.UserID, projects, target.Role, guestLimit)
+	result, err := h.revokeAndDemoteToGuest(ctx, target.WorkspaceID, target.UserID, target.ID, requester.UserID, projects, target.Role, guestLimit, audit...)
 	if err != nil {
 		if !isLimitReached(err) {
 			slog.Warn("demote member to guest failed", append(logger.RequestAttrs(r), "error", err, "member_id", uuidToString(target.ID))...)
@@ -426,8 +427,9 @@ func (h *Handler) demoteMemberToGuest(w http.ResponseWriter, r *http.Request, re
 	return demoted, true
 }
 
-// promoteGuest gives a guest a member role, taking a seat for it.
-func (h *Handler) promoteGuest(w http.ResponseWriter, r *http.Request, target db.Member, role string) (db.Member, bool) {
+// promoteGuest gives a guest a member role, taking a seat for it. audit is
+// written in the same transaction.
+func (h *Handler) promoteGuest(w http.ResponseWriter, r *http.Request, target db.Member, role string, audit ...securityaudit.Event) (db.Member, bool) {
 	ctx := r.Context()
 	workspaceID := uuid.UUID(target.WorkspaceID.Bytes)
 	// A promoted guest takes a member slot like a new invitation does, so a
@@ -491,6 +493,9 @@ func (h *Handler) promoteGuest(w http.ResponseWriter, r *http.Request, target db
 	// The new member sees projects and project-less content its local
 	// search copy never received as a guest.
 	if err := markSearchAccessChanged(ctx, qtx, target.WorkspaceID, target.UserID); err != nil {
+		return fail()
+	}
+	if err := recordAuditEvents(ctx, qtx, audit); err != nil {
 		return fail()
 	}
 	if token != uuid.Nil {

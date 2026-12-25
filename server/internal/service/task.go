@@ -1621,6 +1621,7 @@ func (s *TaskService) enqueueIssueTaskWithCommentPlan(ctx context.Context, issue
 		s.publishDeferredWorkflowHandoff(ctx, task)
 		return task, nil
 	}
+	auditOrigin := issueRunAuditOrigin(triggerCommentID, rerunOfTaskID, auditOriginIssueAssign)
 	var task db.AgentTaskQueue
 	if acceptedComment != nil {
 		err = s.WithAcceptedCommentWrite(ctx, issue, agent, *acceptedComment, attr.UserID, attr.AccountableUserID, func(q *db.Queries, head pgtype.Text) error {
@@ -1629,12 +1630,19 @@ func (s *TaskService) enqueueIssueTaskWithCommentPlan(ctx context.Context, issue
 			if task, writeErr = q.CreateAgentTask(ctx, createParams); writeErr != nil {
 				return writeErr
 			}
+			if writeErr = recordAgentInvoked(ctx, q, task, auditOrigin); writeErr != nil {
+				return writeErr
+			}
 			return acknowledgeIssueBlockerRelease(ctx, q, origin, task.ID)
 		})
 	} else {
 		task, err = s.createIssueTaskWithBlockerRelease(ctx, origin, func(q *db.Queries) (db.AgentTaskQueue, error) {
+			var created db.AgentTaskQueue
+			var createErr error
+			createOrigin := auditOrigin
 			if fireAt.Valid {
-				return q.CreateDeferredChannelIssueTask(ctx, db.CreateDeferredChannelIssueTaskParams{
+				createOrigin = auditOriginChannelDeferred
+				created, createErr = q.CreateDeferredChannelIssueTask(ctx, db.CreateDeferredChannelIssueTaskParams{
 					ID:                   dbid.NewV7(),
 					AgentID:              createParams.AgentID,
 					RuntimeID:            createParams.RuntimeID,
@@ -1660,8 +1668,13 @@ func (s *TaskService) enqueueIssueTaskWithCommentPlan(ctx context.Context, issue
 					TriggerEvidenceRefID: createParams.TriggerEvidenceRefID,
 					FireAt:               fireAt,
 				})
+			} else {
+				created, createErr = q.CreateAgentTask(ctx, createParams)
 			}
-			return q.CreateAgentTask(ctx, createParams)
+			if createErr != nil {
+				return created, createErr
+			}
+			return created, recordAgentInvoked(ctx, q, created, createOrigin)
 		})
 	}
 	if err != nil {
@@ -1833,6 +1846,11 @@ func (s *TaskService) enqueueMentionTaskWithCommentPlan(ctx context.Context, iss
 		// from a later request against a new HEAD (TEN-356).
 		HeadSha: headSha,
 	}
+	auditOrigin := auditOriginMention
+	if isLeader {
+		auditOrigin = auditOriginSquadLeader
+	}
+	auditOrigin = issueRunAuditOrigin(pgtype.UUID{}, rerunOfTaskID, auditOrigin)
 	var task db.AgentTaskQueue
 	if acceptedComment != nil {
 		err = s.WithAcceptedCommentWrite(ctx, issue, agent, *acceptedComment, attr.UserID, attr.AccountableUserID, func(q *db.Queries, head pgtype.Text) error {
@@ -1841,13 +1859,20 @@ func (s *TaskService) enqueueMentionTaskWithCommentPlan(ctx context.Context, iss
 			if task, writeErr = q.CreateAgentTask(ctx, params); writeErr != nil {
 				return writeErr
 			}
+			if writeErr = recordAgentInvoked(ctx, q, task, auditOrigin); writeErr != nil {
+				return writeErr
+			}
 			return acknowledgeIssueBlockerRelease(ctx, q, origin, task.ID)
 		})
 	} else if workflowHandoff {
 		task, err = s.createWorkflowSquadHandoffTask(ctx, issue, params)
 	} else {
 		task, err = s.createIssueTaskWithBlockerRelease(ctx, origin, func(q *db.Queries) (db.AgentTaskQueue, error) {
-			return q.CreateAgentTask(ctx, params)
+			created, createErr := q.CreateAgentTask(ctx, params)
+			if createErr != nil {
+				return created, createErr
+			}
+			return created, recordAgentInvoked(ctx, q, created, auditOrigin)
 		})
 	}
 	if err != nil {
@@ -2045,7 +2070,13 @@ func (s *TaskService) enqueueQuickCreateTask(ctx context.Context, workspaceID, r
 	}
 	var task db.AgentTaskQueue
 	if capture == nil {
-		task, err = s.Queries.CreateQuickCreateTask(ctx, createParams)
+		err = s.runInTx(ctx, func(q *db.Queries) error {
+			var createErr error
+			if task, createErr = q.CreateQuickCreateTask(ctx, createParams); createErr != nil {
+				return createErr
+			}
+			return recordAgentInvoked(ctx, q, task, auditOriginQuickCreate)
+		})
 	} else {
 		tx, beginErr := s.TxStarter.Begin(ctx)
 		if beginErr != nil {
@@ -2076,6 +2107,9 @@ func (s *TaskService) enqueueQuickCreateTask(ctx context.Context, workspaceID, r
 		}
 		if err == nil {
 			task, err = qtx.CreateQuickCreateTask(ctx, createParams)
+		}
+		if err == nil {
+			err = recordAgentInvoked(ctx, qtx, task, auditOriginQuickCreate)
 		}
 		if err == nil {
 			_, err = PersistSourceContext(ctx, qtx, *capture, pgtype.UUID{}, task.ID)
@@ -2167,6 +2201,9 @@ func (s *TaskService) RetrySourceContextQuickCreate(ctx context.Context, workspa
 	})
 	if err != nil {
 		return nil, fmt.Errorf("create source context manual retry: %w", err)
+	}
+	if err := recordAgentInvoked(ctx, qtx, child, auditOriginManualRetry); err != nil {
+		return nil, err
 	}
 	if _, err := qtx.TransferPendingIssueSourceContextTask(ctx, db.TransferPendingIssueSourceContextTaskParams{
 		NewTaskID: child.ID, WorkspaceID: workspaceID, ID: contextID, OldTaskID: sourceTaskID,
@@ -2545,6 +2582,9 @@ func (s *TaskService) enqueueChatTaskTx(
 	})
 	if err != nil {
 		return db.AgentTaskQueue{}, fmt.Errorf("create chat task: %w", err)
+	}
+	if err := recordAgentInvoked(ctx, qtx, task, auditOriginChat); err != nil {
+		return db.AgentTaskQueue{}, err
 	}
 	if requireDelivery {
 		if _, err := qtx.CreateChannelTaskDeliveryFromSession(
@@ -2970,6 +3010,9 @@ func (s *TaskService) sendDirectChatMessage(
 			})
 			if err != nil {
 				return fmt.Errorf("create direct chat task: %w", err)
+			}
+			if err := recordAgentInvoked(ctx, qtx, task, auditOriginChat); err != nil {
+				return err
 			}
 			// Claim this task's own input batch (chat_input_task_id = id) in the same
 			// transaction, before the user message is written with task_id = task.id.
@@ -6348,6 +6391,9 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 					}); err != nil {
 						return fmt.Errorf("copy retry channel delivery: %w", err)
 					}
+					if err := recordAgentInvoked(ctx, qtx, child, auditOriginRetry); err != nil {
+						return err
+					}
 					retried = &child
 				}
 			case errors.Is(cerr, pgx.ErrNoRows):
@@ -6928,6 +6974,9 @@ func (s *TaskService) MaybeRetryFailedTask(ctx context.Context, parent db.AgentT
 		ChildTaskID: child.ID, ParentTaskID: parent.ID,
 	}); err != nil {
 		return nil, fmt.Errorf("copy auto-retry channel delivery: %w", err)
+	}
+	if err := recordAgentInvoked(ctx, qtx, child, auditOriginRetry); err != nil {
+		return nil, err
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return nil, fmt.Errorf("task auto-retry: commit: %w", err)
@@ -8216,7 +8265,8 @@ func (s *TaskService) dispatchDelegatedFailureRecovery(ctx context.Context, targ
 		// The recovery run continues the coordinator's run, so it keeps that
 		// run's squad usage attribution.
 		usageSquadID := s.resolveInheritedSquadID(ctx, target.issue, target.agent.ID, squadID, target.source.ID)
-		task, err := s.Queries.CreateAgentTask(ctx, db.CreateAgentTaskParams{
+		var task db.AgentTaskQueue
+		createParams := db.CreateAgentTaskParams{
 			ID:                   dbid.NewV7(),
 			AgentID:              target.agent.ID,
 			RuntimeID:            target.agent.RuntimeID,
@@ -8237,6 +8287,13 @@ func (s *TaskService) dispatchDelegatedFailureRecovery(ctx context.Context, targ
 			TriggerEvidenceKind:  pgtype.Text{String: string(attribution.EvidenceDelegatedFailure), Valid: true},
 			TriggerEvidenceRefID: target.failed.ID,
 			HeadSha:              headShaText(s.ResolveIssueReviewSHA(ctx, target.issue.ID)),
+		}
+		err = s.runInTx(ctx, func(q *db.Queries) error {
+			var createErr error
+			if task, createErr = q.CreateAgentTask(ctx, createParams); createErr != nil {
+				return createErr
+			}
+			return recordAgentInvoked(ctx, q, task, auditOriginDelegatedRecovery)
 		})
 		if err == nil {
 			slog.Info("delegated failure recovery task enqueued",

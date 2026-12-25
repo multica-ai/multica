@@ -9,7 +9,9 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/multica-ai/multica/server/internal/integrations/channelaudit"
 	"github.com/multica-ai/multica/server/internal/integrations/telegram"
+	"github.com/multica-ai/multica/server/internal/securityaudit"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
@@ -156,10 +158,19 @@ func (h *Handler) RegisterTelegramBot(w http.ResponseWriter, r *http.Request) {
 	}
 	// Broadcast so every open client invalidates its installations query and
 	// shows the new bot — matching the Slack install semantics.
+	resp := telegramInstallationToResponse(row)
+	securityaudit.RecordBestEffort(r.Context(), h.Queries, channelaudit.BotInstalledEvent(channelaudit.BotInstalled{
+		WorkspaceID:    row.WorkspaceID,
+		InstallationID: row.ID,
+		AgentID:        row.AgentID,
+		Platform:       string(telegram.TypeTelegram),
+		BotName:        resp.BotUsername,
+		Details:        map[string]any{"bot_id": resp.BotID},
+	}))
 	h.publish(protocol.EventTelegramInstallationCreated, uuidToString(row.WorkspaceID), "user", userID, map[string]any{
 		"id": uuidToString(row.ID),
 	})
-	writeJSON(w, http.StatusOK, telegramInstallationToResponse(row))
+	writeJSON(w, http.StatusOK, resp)
 }
 
 // RevokeTelegramInstallation (DELETE /api/workspaces/{id}/telegram/installations/{installationId})
@@ -257,6 +268,12 @@ func (h *Handler) RedeemTelegramBindingToken(w http.ResponseWriter, r *http.Requ
 		}
 		return
 	}
+	securityaudit.RecordBestEffort(r.Context(), h.Queries, channelaudit.AccountBoundEvent(channelaudit.AccountBound{
+		WorkspaceID:    redeemed.WorkspaceID,
+		InstallationID: redeemed.InstallationID,
+		Platform:       string(telegram.TypeTelegram),
+		ExternalUserID: redeemed.TelegramUserID,
+	}))
 	writeJSON(w, http.StatusOK, RedeemTelegramBindingTokenResponse{
 		WorkspaceID:    uuidToString(redeemed.WorkspaceID),
 		InstallationID: uuidToString(redeemed.InstallationID),

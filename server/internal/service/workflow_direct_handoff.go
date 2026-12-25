@@ -70,6 +70,9 @@ func (s *TaskService) createDirectWorkflowHandoffTask(ctx context.Context, issue
 		if err != nil {
 			return err
 		}
+		if err = recordAgentInvoked(ctx, q, task, auditOriginDirectHandoff); err != nil {
+			return err
+		}
 		return q.AcknowledgeIssueBlockerRelease(ctx, task.ID)
 	})
 	return task, reused, err

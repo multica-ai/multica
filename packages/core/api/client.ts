@@ -1,5 +1,7 @@
 import type { ListWeixinInstallationsResponse, WeixinLogin } from "../types/weixin";
 import type { AccountDeletionPreflight } from "../types/account-deletion";
+import type { SecurityAuditPage } from "../types/security-audit";
+import { EMPTY_SECURITY_AUDIT_PAGE, SecurityAuditPageSchema } from "../security-audit/schemas";
 import type {
   PasskeyCeremony,
   PasskeyCredentialJSON,
@@ -5415,6 +5417,18 @@ export class ApiClient {
       { logs: [], clients: [], has_more: false },
       { endpoint: "GET /api/mcp/logs" },
     ) as ListMcpCallLogsResponse;
+  }
+
+  /**
+   * The signed-in person's own security events, newest first. Only a browser
+   * session issued by a sign-in may read them; anything else gets a 403.
+   */
+  async listMySecurityEvents(cursor?: string): Promise<SecurityAuditPage> {
+    const query = cursor ? `?cursor=${encodeURIComponent(cursor)}` : "";
+    const raw = await this.fetch<unknown>(`/api/me/security-events${query}`);
+    return parseWithFallback(raw, SecurityAuditPageSchema, EMPTY_SECURITY_AUDIT_PAGE, {
+      endpoint: "GET /api/me/security-events",
+    });
   }
 
   // File Upload & Attachments

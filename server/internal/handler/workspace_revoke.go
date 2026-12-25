@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
+	"github.com/multica-ai/multica/server/internal/securityaudit"
 	"github.com/multica-ai/multica/server/internal/service"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
@@ -43,8 +44,11 @@ import (
 // archivedBy is the actor who triggered the revocation. For DeleteMember it's
 // the requester (the admin doing the kick); for LeaveWorkspace it's the leaver
 // themselves.
-func (h *Handler) revokeAndRemoveMember(ctx context.Context, workspaceID, userID, memberID, archivedBy pgtype.UUID) (revocationResult, error) {
-	return h.revokeMember(ctx, workspaceID, userID, memberID, archivedBy, nil, "", memberLimit{})
+//
+// audit is written in the same transaction, so the removal and its security
+// audit rows commit together.
+func (h *Handler) revokeAndRemoveMember(ctx context.Context, workspaceID, userID, memberID, archivedBy pgtype.UUID, audit ...securityaudit.Event) (revocationResult, error) {
+	return h.revokeMember(ctx, workspaceID, userID, memberID, archivedBy, nil, "", memberLimit{}, audit)
 }
 
 // revokeAndDemoteToGuest is revokeAndRemoveMember for a member who becomes a
@@ -56,11 +60,11 @@ func (h *Handler) revokeAndRemoveMember(ctx context.Context, workspaceID, userID
 // returned. guestLimit is the guest slot the new guest takes (memberLimitFor
 // with the guest role); over an enforced limit nothing changes and
 // errGuestLimitReached is returned.
-func (h *Handler) revokeAndDemoteToGuest(ctx context.Context, workspaceID, userID, memberID, archivedBy pgtype.UUID, guestProjects []pgtype.UUID, fromRole string, guestLimit memberLimit) (revocationResult, error) {
-	return h.revokeMember(ctx, workspaceID, userID, memberID, archivedBy, guestProjects, fromRole, guestLimit)
+func (h *Handler) revokeAndDemoteToGuest(ctx context.Context, workspaceID, userID, memberID, archivedBy pgtype.UUID, guestProjects []pgtype.UUID, fromRole string, guestLimit memberLimit, audit ...securityaudit.Event) (revocationResult, error) {
+	return h.revokeMember(ctx, workspaceID, userID, memberID, archivedBy, guestProjects, fromRole, guestLimit, audit)
 }
 
-func (h *Handler) revokeMember(ctx context.Context, workspaceID, userID, memberID, archivedBy pgtype.UUID, guestProjects []pgtype.UUID, fromRole string, guestLimit memberLimit) (revocationResult, error) {
+func (h *Handler) revokeMember(ctx context.Context, workspaceID, userID, memberID, archivedBy pgtype.UUID, guestProjects []pgtype.UUID, fromRole string, guestLimit memberLimit, audit []securityaudit.Event) (revocationResult, error) {
 	var empty revocationResult
 	demote := guestProjects != nil
 
@@ -431,6 +435,9 @@ func (h *Handler) revokeMember(ctx context.Context, workspaceID, userID, memberI
 	allCancelled = append(allCancelled, result.Retired.CancelledTasks...)
 	allCancelled = append(allCancelled, result.SharedTeardown.CancelledTasks...)
 	if err := service.SettleAutopilotRunsForTerminalTasks(ctx, qtx, allCancelled...); err != nil {
+		return empty, err
+	}
+	if err := recordAuditEvents(ctx, qtx, audit); err != nil {
 		return empty, err
 	}
 

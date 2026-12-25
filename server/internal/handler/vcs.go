@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/integrations/vcs"
 	"github.com/multica-ai/multica/server/internal/middleware"
+	"github.com/multica-ai/multica/server/internal/securityaudit"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
@@ -264,6 +265,18 @@ func (h *Handler) ConnectVCS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	securityaudit.RecordBestEffort(r.Context(), h.Queries, securityaudit.Event{
+		WorkspaceID: uuidToString(conn.WorkspaceID),
+		Action:      securityaudit.ActionRepoConnected,
+		TargetType:  "vcs_connection",
+		TargetID:    uuidToString(conn.ID),
+		TargetLabel: conn.AccountLogin,
+		Details: map[string]any{
+			"provider":      conn.Provider,
+			"instance_host": parsed.Host,
+			"account_login": conn.AccountLogin,
+		},
+	})
 	resp := h.vcsConnectionToResponse(conn)
 	h.publish(protocol.EventVCSConnectionCreated, workspaceID, "system", "", map[string]any{"id": resp.ID})
 	writeJSON(w, http.StatusOK, VCSConnectResponse{

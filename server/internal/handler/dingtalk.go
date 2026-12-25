@@ -15,7 +15,9 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/multica-ai/multica/server/internal/integrations/channelaudit"
 	"github.com/multica-ai/multica/server/internal/integrations/dingtalk"
+	"github.com/multica-ai/multica/server/internal/securityaudit"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
@@ -644,6 +646,13 @@ func (h *Handler) RegisterDingTalkBYO(w http.ResponseWriter, r *http.Request) {
 	// Broadcast so every open client (Settings, Agent Integrations, other tabs)
 	// invalidates its installations query and shows the new bot — matching the
 	// revoke event and Slack's install semantics.
+	securityaudit.RecordBestEffort(r.Context(), h.Queries, channelaudit.BotInstalledEvent(channelaudit.BotInstalled{
+		WorkspaceID:    row.WorkspaceID,
+		InstallationID: row.ID,
+		AgentID:        row.AgentID,
+		Platform:       string(dingtalk.TypeDingTalk),
+		Details:        map[string]any{"client_id": strings.TrimSpace(body.ClientID)},
+	}))
 	h.publishDingTalkInstallationCreated(row, userID)
 	writeJSON(w, http.StatusOK, dingtalkInstallationToResponse(row))
 }
@@ -771,6 +780,12 @@ func (h *Handler) RedeemDingTalkBindingToken(w http.ResponseWriter, r *http.Requ
 		}
 		return
 	}
+	securityaudit.RecordBestEffort(r.Context(), h.Queries, channelaudit.AccountBoundEvent(channelaudit.AccountBound{
+		WorkspaceID:    redeemed.WorkspaceID,
+		InstallationID: redeemed.InstallationID,
+		Platform:       string(dingtalk.TypeDingTalk),
+		ExternalUserID: redeemed.DingTalkUserID,
+	}))
 	h.publish(protocol.EventDingTalkAccountBindingUpdated, uuidToString(redeemed.WorkspaceID), "user", userID, map[string]any{
 		"id": uuidToString(redeemed.InstallationID),
 	})

@@ -8,7 +8,10 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/multica-ai/multica/server/internal/integrations/channel"
+	"github.com/multica-ai/multica/server/internal/integrations/channelaudit"
 	"github.com/multica-ai/multica/server/internal/integrations/lark"
+	"github.com/multica-ai/multica/server/internal/securityaudit"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
@@ -246,6 +249,12 @@ func (h *Handler) RedeemLarkBindingToken(w http.ResponseWriter, r *http.Request)
 		}
 		return
 	}
+	securityaudit.RecordBestEffort(r.Context(), h.Queries, channelaudit.AccountBoundEvent(channelaudit.AccountBound{
+		WorkspaceID:    redeemed.WorkspaceID,
+		InstallationID: redeemed.InstallationID,
+		Platform:       string(channel.TypeFeishu),
+		ExternalUserID: string(redeemed.LarkOpenID),
+	}))
 
 	writeJSON(w, http.StatusOK, RedeemLarkBindingTokenResponse{
 		WorkspaceID:    uuidToString(redeemed.WorkspaceID),

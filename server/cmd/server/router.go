@@ -49,6 +49,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/publicmcp"
 	"github.com/multica-ai/multica/server/internal/realtime"
 	"github.com/multica-ai/multica/server/internal/seatcapacity"
+	"github.com/multica-ai/multica/server/internal/securityaudit"
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/storage"
 	"github.com/multica-ai/multica/server/internal/themestore"
@@ -1670,6 +1671,15 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 	// Global middleware
 	r.Use(middleware.RequestMetadata(trustedProxies))
 	r.Use(middleware.ClientMetadata)
+	if pool != nil {
+		// Refused requests (401/403) go to the security audit trail, rate
+		// limited per caller. Sits inside RequestMetadata so it sees the
+		// principal the auth middleware records.
+		r.Use(securityaudit.NewDeniedRecorder(queries).Middleware)
+		// First access to a workspace from a new address goes to the
+		// security audit trail.
+		r.Use(middleware.WithWorkspaceAccessHook(h.SecurityObserver.WorkspaceAccessHook()))
+	}
 	r.Use(middleware.RequestLogger)
 	if opts.HTTPMetrics != nil {
 		r.Use(opts.HTTPMetrics.Middleware)
@@ -2050,6 +2060,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		r.Get("/api/theme-store/themes/{themeId}/package", h.GetStoreThemePackage)
 		r.Get("/api/theme-store/themes/{themeId}/screenshots/{mode}", h.GetStoreThemeScreenshot)
 		r.Get("/api/me", h.GetMe)
+		r.Get("/api/me/security-events", h.ListMySecurityEvents)
 		// A task token authenticates as its runtime owner whoever triggered
 		// the run. The profile is who the person is, so changing it needs that
 		// owner behind the run (RequireSelf) or a human credential; the other
@@ -3450,9 +3461,9 @@ func (pr *patResolver) ResolveTokenForWorkspace(ctx context.Context, token, work
 		return "", false
 	}
 
-	// Cache miss = first WS auth in this TTL window. Refresh last_used_at;
-	// subsequent connects within the window skip the write.
-	go pr.queries.UpdatePersonalAccessTokenLastUsed(context.Background(), pat.ID)
+	// Cache miss = first WS auth in this TTL window. Refresh last_used_at
+	// and last_used_ip; subsequent connects within the window skip the write.
+	middleware.TouchPersonalAccessToken(ctx, pr.queries, pat.ID)
 
 	return userID, true
 }

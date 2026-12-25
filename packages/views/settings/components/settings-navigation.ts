@@ -29,6 +29,9 @@ const APPEARANCE_SECTIONS: Record<string, string | null> = {
   style: "theme",
 };
 
+/** Personal page with the account's own sign-ins (`security` is the secret scanning page). */
+export const ACCOUNT_SECURITY_TAB = "account-security";
+
 export interface SettingsLocation {
   tab: string;
   /** In-page anchor or sub-view to focus (see `SettingsSection`/`SettingsRow`). */

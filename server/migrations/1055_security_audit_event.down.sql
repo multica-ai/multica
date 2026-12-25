@@ -1,0 +1,10 @@
+DROP TRIGGER IF EXISTS security_audit_user_deleted ON "user";
+DROP FUNCTION IF EXISTS security_audit_user_deleted();
+DROP FUNCTION IF EXISTS security_audit_forget_user(uuid);
+DROP FUNCTION IF EXISTS security_audit_prune(integer);
+DROP TABLE IF EXISTS security_audit_event;
+DROP TABLE IF EXISTS security_audit_policy;
+DROP FUNCTION IF EXISTS security_audit_event_append_only();
+DROP FUNCTION IF EXISTS security_audit_policy_owner_only();
+DROP FUNCTION IF EXISTS security_audit_retention();
+DROP FUNCTION IF EXISTS security_audit_is_owner(regclass);

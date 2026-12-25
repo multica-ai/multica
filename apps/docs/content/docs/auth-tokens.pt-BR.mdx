@@ -106,6 +106,12 @@ Aguarde o `Retry-After` antes da próxima requisição; a CLI mostra a espera e 
 
 Se houver suspeita de vazamento de um token, revogue-o imediatamente em **Configurações → Acesso de desenvolvedor → Tokens de API**. Depois de revogado, o PAT nunca mais pode ser usado, e todas as outras máquinas e scripts que o salvaram também perdem acesso.
 
+## Revise seus logins [#review-your-sign-ins]
+
+**Configurações → Login e segurança** lista seus próprios logins, logins com falha e mudanças de credenciais, com a hora, o cliente e o endereço IP de cada um. Só você pode ver. A página só abre em um navegador web em que você entrou; o app para desktop, a CLI e tokens de acesso pessoal são recusados.
+
+Os eventos são mantidos por 365 dias. Em uma implantação auto-hospedada, o proprietário das tabelas do banco de dados pode alterar isso na tabela `security_audit_policy` (mínimo de 30 dias).
+
 ## Tokens OAuth 2.1 do Multica MCP
 
 Clientes MCP externos conectados via OAuth 2.1 do [Multica MCP](/multica-mcp) recebem um token de acesso `moa_` de 1 hora e um token de atualização rotativo `mor_` de 30 dias (reutilizar um token de atualização já rotacionado ou revogado revoga imediatamente toda a família da concessão). Tokens `moa_` funcionam apenas nos endpoints MCP e são recusados nas rotas REST e daemon. Desconecte um cliente a qualquer momento em **Configurações → Acesso de desenvolvedor → Clientes externos (MCP)** para revogar imediatamente sua concessão e seus tokens.

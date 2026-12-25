@@ -36,7 +36,12 @@ func WorkspaceIDFromContext(ctx context.Context) string {
 
 // SetMemberContext injects workspace ID, member, and workspace-scoped feature
 // flag evaluation context into ctx.
+//
+// It also records workspaceID as verified on the request metadata, so code
+// outside this context (the refused-request audit) can attribute the request
+// to the workspace without trusting a client header.
 func SetMemberContext(ctx context.Context, workspaceID string, member db.Member) context.Context {
+	MarkWorkspaceVerified(ctx, workspaceID)
 	ctx = context.WithValue(ctx, ctxKeyWorkspaceID, workspaceID)
 	ctx = context.WithValue(ctx, ctxKeyMember, member)
 	ctx = featureflag.WithEvalContext(ctx, featureflag.EvalContext{
@@ -44,6 +49,15 @@ func SetMemberContext(ctx context.Context, workspaceID string, member db.Member)
 		WorkspaceID: workspaceID,
 	})
 	return ctx
+}
+
+// MarkWorkspaceVerified records that the request passed a membership check
+// for workspaceID. Handlers that resolve the workspace from an entity and
+// check membership themselves call it; SetMemberContext calls it too.
+func MarkWorkspaceVerified(ctx context.Context, workspaceID string) {
+	if meta := RequestMetaFromContext(ctx); meta != nil && workspaceID != "" {
+		meta.setVerifiedWorkspace(workspaceID)
+	}
 }
 
 // errWorkspaceNotFound is returned when a slug was provided but doesn't match
@@ -290,7 +304,31 @@ func buildMiddleware(queries *db.Queries, resolve workspaceResolver, roles []str
 			}
 
 			ctx := SetMemberContext(r.Context(), workspaceID, member)
+			if hook, _ := ctx.Value(workspaceAccessHookKey{}).(WorkspaceAccessHook); hook != nil {
+				hook(ctx, userID, workspaceID)
+			}
 			next.ServeHTTP(w, r.WithContext(ctx))
+		})
+	}
+}
+
+// WorkspaceAccessHook runs after a request passed the workspace membership
+// check, with the member's user ID and the workspace ID. The server uses it to
+// notice the first access to a workspace from a new address.
+type WorkspaceAccessHook func(ctx context.Context, userID, workspaceID string)
+
+type workspaceAccessHookKey struct{}
+
+// WithWorkspaceAccessHook makes the workspace membership middlewares below it
+// call hook after a successful check. Installed per router, so routers built
+// side by side (tests) never share it.
+func WithWorkspaceAccessHook(hook WorkspaceAccessHook) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		if hook == nil {
+			return next
+		}
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), workspaceAccessHookKey{}, hook)))
 		})
 	}
 }

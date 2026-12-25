@@ -5,11 +5,11 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/multica-ai/multica/server/internal/keyset"
 	"github.com/multica-ai/multica/server/internal/logger"
 	"github.com/multica-ai/multica/server/internal/middleware"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -81,23 +81,11 @@ func mcpCallLogToResponse(row db.ListMCPCallLogsForUserInWorkspaceRow) MCPCallLo
 }
 
 func encodeMCPCallLogCursor(row db.ListMCPCallLogsForUserInWorkspaceRow) string {
-	return row.CreatedAt.Time.UTC().Format(time.RFC3339Nano) + "|" + uuidToString(row.ID)
+	return keyset.Encode(row.CreatedAt.Time, row.ID)
 }
 
 func parseMCPCallLogCursor(raw string) (pgtype.Timestamptz, pgtype.UUID, bool) {
-	parts := strings.SplitN(strings.TrimSpace(raw), "|", 2)
-	if len(parts) != 2 {
-		return pgtype.Timestamptz{}, pgtype.UUID{}, false
-	}
-	ts, err := time.Parse(time.RFC3339Nano, parts[0])
-	if err != nil {
-		return pgtype.Timestamptz{}, pgtype.UUID{}, false
-	}
-	id, err := uuid.Parse(parts[1])
-	if err != nil {
-		return pgtype.Timestamptz{}, pgtype.UUID{}, false
-	}
-	return pgtype.Timestamptz{Time: ts, Valid: true}, pgtype.UUID{Bytes: id, Valid: true}, true
+	return keyset.Decode(raw)
 }
 
 // ListMCPCallLogs returns the signed-in member's own external MCP tool call

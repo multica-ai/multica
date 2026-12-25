@@ -745,7 +745,8 @@
       "voice_input": "Entrada de voz",
       "multica_mcp": "Multica MCP",
       "access": "Acesso de desenvolvedor",
-      "taxonomy": "Etiquetas e propriedades"
+      "taxonomy": "Etiquetas e propriedades",
+      "account_security": "Login e segurança"
     },
     "groups": {
       "personal": "Pessoal",
@@ -2820,6 +2821,73 @@
       "issue_labels": "Etiquetas de tarefas",
       "skill_labels": "Etiquetas de skills",
       "properties": "Propriedades"
+    }
+  },
+  "account_security": {
+    "description": "Seus próprios logins e eventos de segurança da conta, em todos os seus espaços de trabalho. Só você pode vê-los.",
+    "sign_ins": "Logins recentes",
+    "sign_ins_empty": "Nenhum login registrado ainda.",
+    "failed_sign_ins": "Logins com falha",
+    "failed_sign_ins_empty": "Nenhum login com falha.",
+    "events": "Eventos de segurança da conta",
+    "events_empty": "Nenhum evento de segurança da conta.",
+    "unknown_client": "Cliente desconhecido",
+    "new_ip": "IP nova",
+    "new_country": "País novo",
+    "private_network": "Rede privada",
+    "load_more": "Carregar mais",
+    "load_failed": "Não foi possível carregar os eventos de segurança.",
+    "retry": "Tentar novamente",
+    "forbidden": {
+      "title": "Disponível apenas em um navegador web com login feito",
+      "description": "Abra esta página em um navegador web e faça login nele. Ela não está disponível no aplicativo para desktop nem com tokens de API. Se você já está em um navegador, saia e faça login novamente."
+    },
+    "methods": {
+      "email_code": "Código por e-mail",
+      "google": "Google",
+      "passkey": "Chave de acesso",
+      "cli_code": "Código de login da CLI",
+      "session_handoff": "Login pelo Desktop"
+    },
+    "reasons": {
+      "account_disabled": "Conta desativada",
+      "account_deleted": "Conta excluída",
+      "email_not_allowed": "E-mail não permitido",
+      "signup_not_allowed": "Cadastro não permitido",
+      "locked_out": "Tentativas demais",
+      "no_active_code": "Nenhum código ativo",
+      "invalid_code": "Código incorreto",
+      "invalid_oauth_code": "Código de autorização inválido",
+      "no_email": "Nenhum e-mail informado",
+      "user_not_found": "Conta inexistente",
+      "second_factor_rejected": "Falha na segunda etapa"
+    },
+    "severity": {
+      "high": "Alto risco",
+      "medium": "Atenção",
+      "info": "Rotina"
+    },
+    "actions": {
+      "auth_logout": "Saiu",
+      "auth_sessions_revoked_all": "Saiu de todas as sessões",
+      "http_denied": "Solicitação negada",
+      "credential_pat_created": "Criou um token de acesso pessoal",
+      "credential_pat_revoked": "Revogou um token de acesso pessoal",
+      "credential_mcp_oauth_granted": "Autorizou um cliente MCP",
+      "credential_mcp_oauth_revoked": "Revogou um cliente MCP",
+      "credential_daemon_token_issued": "Emitiu um token do daemon",
+      "credential_cli_login_code_created": "Criou um código de login da CLI",
+      "credential_two_factor_enabled": "Ativou a verificação em duas etapas",
+      "credential_two_factor_disabled": "Desativou a verificação em duas etapas",
+      "credential_two_factor_changed": "Alterou a verificação em duas etapas"
+    },
+    "two_factor_changes": {
+      "recovery_codes_renewed": "Gerou novos códigos de recuperação",
+      "recovery_code_used": "Usou um código de recuperação",
+      "passkey_added": "Adicionou uma chave de acesso",
+      "passkey_removed": "Removeu uma chave de acesso",
+      "authenticator_added": "Adicionou um aplicativo autenticador",
+      "authenticator_removed": "Removeu o aplicativo autenticador"
     }
   }
 }

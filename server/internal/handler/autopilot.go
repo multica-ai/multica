@@ -22,6 +22,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/fieldlimit"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
+	"github.com/multica-ai/multica/server/internal/securityaudit"
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -1082,6 +1083,15 @@ func (h *Handler) CreateAutopilot(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if err := securityaudit.Record(r.Context(), qtx, autopilotAuditEvent(
+		securityaudit.ActionAutopilotCreated, autopilot, actor.UserID, map[string]any{
+			"execution_mode":   autopilot.ExecutionMode,
+			"subscriber_count": len(subscribers),
+		},
+	)); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to create autopilot")
+		return
+	}
 	if err := tx.Commit(r.Context()); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to create autopilot")
 		return
@@ -1454,7 +1464,16 @@ func (h *Handler) UpdateAutopilot(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	changedFields := autopilotChangedFields(prev, autopilot)
 	if replaceSubscribers {
+		prevSubs, err := qtx.ListAutopilotSubscribers(r.Context(), autopilot.ID)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to update subscribers")
+			return
+		}
+		if !sameAutopilotSubscribers(prevSubs, subscribers) {
+			changedFields = append(changedFields, "subscribers")
+		}
 		if err := qtx.DeleteAutopilotSubscribersForAutopilot(r.Context(), autopilot.ID); err != nil {
 			writeError(w, http.StatusInternalServerError, "failed to update subscribers")
 			return
@@ -1478,6 +1497,17 @@ func (h *Handler) UpdateAutopilot(w http.ResponseWriter, r *http.Request) {
 		}
 		effQuiet, _ := service.ResolveEffectiveQuietHours(autopilot.QuietHours, wsQuiet)
 		if err := refreshAutopilotsNextRun(r.Context(), qtx, []pgtype.UUID{autopilot.ID}, effQuiet); err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to update autopilot")
+			return
+		}
+	}
+
+	if len(changedFields) > 0 {
+		if err := securityaudit.Record(r.Context(), qtx, autopilotAuditEvent(
+			securityaudit.ActionAutopilotUpdated, autopilot, actor.UserID, map[string]any{
+				"changed_fields": changedFields,
+			},
+		)); err != nil {
 			writeError(w, http.StatusInternalServerError, "failed to update autopilot")
 			return
 		}
@@ -1728,6 +1758,12 @@ func (h *Handler) DeleteAutopilot(w http.ResponseWriter, r *http.Request) {
 	}
 	ap.Status = "archived" // reflect the post-archive state in the version snapshot
 	if err := h.recordAutopilotRuleVersion(r.Context(), qtx, ap, "member", actor.UserID); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to delete autopilot")
+		return
+	}
+	if err := securityaudit.Record(r.Context(), qtx, autopilotAuditEvent(
+		securityaudit.ActionAutopilotDeleted, ap, actor.UserID, nil,
+	)); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to delete autopilot")
 		return
 	}
@@ -2131,6 +2167,15 @@ func (h *Handler) createWebhookTriggerWithMintedToken(
 			return db.AutopilotTrigger{}, err
 		}
 		if err := h.recordAutopilotRuleVersion(ctx, qtx, ap, "member", publisherID); err != nil {
+			tx.Rollback(ctx)
+			return db.AutopilotTrigger{}, err
+		}
+		if err := securityaudit.Record(ctx, qtx, autopilotTriggerAuditEvent(
+			securityaudit.ActionWebhookTriggerCreated, ap, trigger, publisherID, map[string]any{
+				"label":             trigger.Label.String,
+				"has_event_filters": len(eventFilters) > 0,
+			},
+		)); err != nil {
 			tx.Rollback(ctx)
 			return db.AutopilotTrigger{}, err
 		}
@@ -2577,6 +2622,9 @@ func (h *Handler) RotateAutopilotTriggerWebhookToken(w http.ResponseWriter, r *h
 		writeError(w, http.StatusInternalServerError, "failed to rotate webhook token")
 		return
 	}
+	securityaudit.RecordBestEffort(r.Context(), h.Queries, autopilotTriggerAuditEvent(
+		securityaudit.ActionWebhookTriggerTokenRotated, ap, rotated, actor.UserID, nil,
+	))
 
 	resp := h.triggerToResponse(rotated)
 	h.publish(protocol.EventAutopilotUpdated, workspaceID, "member", uuidToString(actor.UserID), map[string]any{
@@ -2645,6 +2693,14 @@ func (h *Handler) SetAutopilotTriggerSigningSecret(w http.ResponseWriter, r *htt
 		writeError(w, http.StatusInternalServerError, "failed to update signing secret")
 		return
 	}
+	// Only whether a secret is configured is recorded, never the value or its
+	// hint.
+	securityaudit.RecordBestEffort(r.Context(), h.Queries, autopilotTriggerAuditEvent(
+		securityaudit.ActionWebhookTriggerSecretRotated, ap, updated, actor.UserID, map[string]any{
+			"had_signing_secret": prev.SigningSecret.Valid && prev.SigningSecret.String != "",
+			"has_signing_secret": secret != "",
+		},
+	))
 
 	resp := h.triggerToResponse(updated)
 	// Publish the trigger update so the UI can refresh the has_signing_secret

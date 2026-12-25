@@ -745,7 +745,8 @@
       "voice_input": "Saisie vocale",
       "multica_mcp": "Multica MCP",
       "access": "Accès développeur",
-      "taxonomy": "Libellés et propriétés"
+      "taxonomy": "Libellés et propriétés",
+      "account_security": "Connexion et sécurité"
     },
     "groups": {
       "personal": "Personnel",
@@ -2820,6 +2821,73 @@
       "issue_labels": "Libellés de tickets",
       "skill_labels": "Libellés de skills",
       "properties": "Propriétés"
+    }
+  },
+  "account_security": {
+    "description": "Vos propres connexions et événements de sécurité du compte, dans tous vos espaces de travail. Vous seul pouvez les voir.",
+    "sign_ins": "Connexions récentes",
+    "sign_ins_empty": "Aucune connexion enregistrée.",
+    "failed_sign_ins": "Échecs de connexion",
+    "failed_sign_ins_empty": "Aucun échec de connexion.",
+    "events": "Événements de sécurité du compte",
+    "events_empty": "Aucun événement de sécurité du compte.",
+    "unknown_client": "Client inconnu",
+    "new_ip": "Nouvelle IP",
+    "new_country": "Nouveau pays",
+    "private_network": "Réseau privé",
+    "load_more": "Charger plus",
+    "load_failed": "Impossible de charger les événements de sécurité.",
+    "retry": "Réessayer",
+    "forbidden": {
+      "title": "Disponible uniquement dans un navigateur web où vous êtes connecté",
+      "description": "Ouvrez cette page dans un navigateur web et connectez-vous-y. Elle n'est pas disponible dans l'application de bureau ni avec des jetons d'API. Si vous êtes déjà dans un navigateur, déconnectez-vous puis reconnectez-vous."
+    },
+    "methods": {
+      "email_code": "Code par e-mail",
+      "google": "Google",
+      "passkey": "Clé d'accès",
+      "cli_code": "Code de connexion CLI",
+      "session_handoff": "Connexion depuis Desktop"
+    },
+    "reasons": {
+      "account_disabled": "Compte désactivé",
+      "account_deleted": "Compte supprimé",
+      "email_not_allowed": "E-mail non autorisé",
+      "signup_not_allowed": "Inscription non autorisée",
+      "locked_out": "Trop de tentatives",
+      "no_active_code": "Aucun code actif",
+      "invalid_code": "Code incorrect",
+      "invalid_oauth_code": "Code d'autorisation invalide",
+      "no_email": "Aucun e-mail fourni",
+      "user_not_found": "Compte introuvable",
+      "second_factor_rejected": "Échec de la deuxième étape"
+    },
+    "severity": {
+      "high": "Haut risque",
+      "medium": "À surveiller",
+      "info": "Courant"
+    },
+    "actions": {
+      "auth_logout": "Déconnexion",
+      "auth_sessions_revoked_all": "Déconnexion de toutes les sessions",
+      "http_denied": "Requête refusée",
+      "credential_pat_created": "A créé un jeton d'accès personnel",
+      "credential_pat_revoked": "A révoqué un jeton d'accès personnel",
+      "credential_mcp_oauth_granted": "A autorisé un client MCP",
+      "credential_mcp_oauth_revoked": "A révoqué un client MCP",
+      "credential_daemon_token_issued": "A émis un jeton de daemon",
+      "credential_cli_login_code_created": "A créé un code de connexion CLI",
+      "credential_two_factor_enabled": "Validation en deux étapes activée",
+      "credential_two_factor_disabled": "Validation en deux étapes désactivée",
+      "credential_two_factor_changed": "Validation en deux étapes modifiée"
+    },
+    "two_factor_changes": {
+      "recovery_codes_renewed": "Codes de récupération régénérés",
+      "recovery_code_used": "Code de récupération utilisé",
+      "passkey_added": "Clé d'accès ajoutée",
+      "passkey_removed": "Clé d'accès supprimée",
+      "authenticator_added": "Application d'authentification ajoutée",
+      "authenticator_removed": "Application d'authentification supprimée"
     }
   }
 }

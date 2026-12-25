@@ -11,8 +11,8 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/attribution"
 	"github.com/multica-ai/multica/server/internal/util"
-	"github.com/multica-ai/multica/server/pkg/dbid"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/dbid"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
@@ -284,6 +284,9 @@ func (s *TaskService) ReassignQueuedIssueTask(
 					return ErrReassignTargetPendingSlotTaken
 				}
 				return fmt.Errorf("create replacement task: %w", createErr)
+			}
+			if err := recordAgentInvoked(ctx, qtx, created, auditOriginReassign); err != nil {
+				return err
 			}
 			if origin != OriginNamed {
 				if err := qtx.AcknowledgeIssueBlockerRelease(ctx, created.ID); err != nil {

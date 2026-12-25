@@ -24,6 +24,7 @@ import (
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
 	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
+	"github.com/multica-ai/multica/server/internal/securityaudit"
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -883,6 +884,7 @@ func (h *Handler) UpdateMember(w http.ResponseWriter, r *http.Request) {
 
 	wasGuest := projectaccess.IsGuestRole(target.Role)
 	toGuest := projectaccess.IsGuestRole(role)
+	audit := memberRoleChangeAuditEvents(target, h.auditUserEmail(r.Context(), target.UserID), role, uuidToString(requester.UserID))
 	var updatedMember db.Member
 	var guestProjects []pgtype.UUID
 	switch {
@@ -894,14 +896,14 @@ func (h *Handler) UpdateMember(w http.ResponseWriter, r *http.Request) {
 		if guestProjects, ok = h.parseGuestProjectIDs(w, r, target.WorkspaceID, req.ProjectIDs); !ok {
 			return
 		}
-		updatedMember, ok = h.demoteMemberToGuest(w, r, requester, target, guestProjects)
+		updatedMember, ok = h.demoteMemberToGuest(w, r, requester, target, guestProjects, audit...)
 		if ok {
 			admission.admitted(r.Context())
 		}
 	case wasGuest && !toGuest:
-		updatedMember, ok = h.promoteGuest(w, r, target, role)
+		updatedMember, ok = h.promoteGuest(w, r, target, role, audit...)
 	default:
-		updatedMember, err = h.updateMemberRoleFrom(r.Context(), target, role)
+		updatedMember, err = h.updateMemberRoleFrom(r.Context(), target, role, audit...)
 		if err != nil {
 			writeMemberUpdateError(w, err)
 			return
@@ -936,8 +938,9 @@ func (h *Handler) UpdateMember(w http.ResponseWriter, r *http.Request) {
 // updateMemberRoleFrom changes a role that neither starts nor ends as guest.
 // The row is locked and must still hold target's role: a concurrent change
 // (say the member became a guest and gave up its seat) is never overwritten
-// by a request decided on the role it had before.
-func (h *Handler) updateMemberRoleFrom(ctx context.Context, target db.Member, role string) (db.Member, error) {
+// by a request decided on the role it had before. audit is written in the same
+// transaction.
+func (h *Handler) updateMemberRoleFrom(ctx context.Context, target db.Member, role string, audit ...securityaudit.Event) (db.Member, error) {
 	tx, err := h.TxStarter.Begin(ctx)
 	if err != nil {
 		return db.Member{}, err
@@ -954,6 +957,9 @@ func (h *Handler) updateMemberRoleFrom(ctx context.Context, target db.Member, ro
 	}
 	updated, err := qtx.UpdateMemberRole(ctx, db.UpdateMemberRoleParams{ID: target.ID, Role: role})
 	if err != nil {
+		return db.Member{}, err
+	}
+	if err := recordAuditEvents(ctx, qtx, audit); err != nil {
 		return db.Member{}, err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -998,7 +1004,11 @@ func (h *Handler) DeleteMember(w http.ResponseWriter, r *http.Request) {
 	}
 
 	requesterUserID := requestUserID(r)
-	result, err := h.revokeAndRemoveMember(r.Context(), target.WorkspaceID, target.UserID, target.ID, parseUUID(requesterUserID))
+	removed := memberAuditEvent(securityaudit.ActionMemberRemoved, target.WorkspaceID, target.UserID, h.auditUserEmail(r.Context(), target.UserID), map[string]any{
+		"member_id": uuidToString(target.ID),
+		"role":      target.Role,
+	})
+	result, err := h.revokeAndRemoveMember(r.Context(), target.WorkspaceID, target.UserID, target.ID, parseUUID(requesterUserID), removed)
 	if errors.Is(err, errLastOwner) {
 		writeError(w, http.StatusBadRequest, errLastOwner.Error())
 		return
@@ -1047,7 +1057,11 @@ func (h *Handler) LeaveWorkspace(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	result, err := h.revokeAndRemoveMember(r.Context(), member.WorkspaceID, member.UserID, member.ID, member.UserID)
+	left := memberAuditEvent(securityaudit.ActionMemberLeft, member.WorkspaceID, member.UserID, h.auditUserEmail(r.Context(), member.UserID), map[string]any{
+		"member_id": uuidToString(member.ID),
+		"role":      member.Role,
+	})
+	result, err := h.revokeAndRemoveMember(r.Context(), member.WorkspaceID, member.UserID, member.ID, member.UserID, left)
 	if errors.Is(err, errLastOwner) {
 		writeError(w, http.StatusBadRequest, errLastOwner.Error())
 		return
@@ -1525,7 +1539,7 @@ func (h *Handler) DeleteWorkspace(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	timings, err := h.deleteWorkspaceDataTimed(r.Context(), requester.WorkspaceID, requestUserID(r))
+	timings, err := h.deleteWorkspaceDataTimed(r.Context(), requester.WorkspaceID, requestUserID(r), securityaudit.Event{})
 	var stepErr workspaceDeleteStepError
 	switch {
 	case errors.Is(err, errWorkspaceDeleteQoderPending):
@@ -1568,8 +1582,8 @@ type workspaceDeleteTimings struct {
 
 // deleteWorkspaceData is deleteWorkspaceDataTimed for callers that do not
 // report the timings.
-func (h *Handler) deleteWorkspaceData(ctx context.Context, wsID pgtype.UUID, actorUserID string) error {
-	_, err := h.deleteWorkspaceDataTimed(ctx, wsID, actorUserID)
+func (h *Handler) deleteWorkspaceData(ctx context.Context, wsID pgtype.UUID, actorUserID string, audit securityaudit.Event) error {
+	_, err := h.deleteWorkspaceDataTimed(ctx, wsID, actorUserID, audit)
 	return err
 }
 
@@ -1579,8 +1593,10 @@ func (h *Handler) deleteWorkspaceData(ctx context.Context, wsID pgtype.UUID, act
 // DeleteWorkspace and account deletion (MUL-10578), which removes the
 // workspaces nobody else belongs to, share it; access and subscription checks
 // stay with the callers. actorUserID is who the workspace:deleted event is
-// attributed to.
-func (h *Handler) deleteWorkspaceDataTimed(ctx context.Context, wsID pgtype.UUID, actorUserID string) (workspaceDeleteTimings, error) {
+// attributed to. audit carries the actor and details of the workspace.deleted
+// security audit row (an empty actor means the request principal); the
+// teardown fills in the action and target and writes it in its transaction.
+func (h *Handler) deleteWorkspaceDataTimed(ctx context.Context, wsID pgtype.UUID, actorUserID string, audit securityaudit.Event) (workspaceDeleteTimings, error) {
 	var timings workspaceDeleteTimings
 	workspaceID := uuidToString(wsID)
 	// Stop remote work before deleting the only durable session journal.
@@ -1930,6 +1946,30 @@ func (h *Handler) deleteWorkspaceDataTimed(ctx context.Context, wsID pgtype.UUID
 			// skipped or an overlapping rollup tick wrote back.
 			name: "record object purge",
 			run:  func() error { return qtx.RecordWorkspaceObjectPurge(ctx, wsID) },
+		},
+		{
+			// Commits with the teardown, so a deletion is never left
+			// unaudited. security_audit_event is not swept with the
+			// workspace: the row outlives it until audit retention.
+			name: "record security audit",
+			run: func() error {
+				ws, err := qtx.GetWorkspace(ctx, wsID)
+				if err != nil {
+					return err
+				}
+				details := make(map[string]any, len(audit.Details)+1)
+				for k, v := range audit.Details {
+					details[k] = v
+				}
+				details["workspace_slug"] = ws.Slug
+				audit.WorkspaceID = workspaceID
+				audit.Action = securityaudit.ActionWorkspaceDeleted
+				audit.TargetType = auditTargetWorkspace
+				audit.TargetID = workspaceID
+				audit.TargetLabel = ws.Name
+				audit.Details = details
+				return securityaudit.Record(ctx, qtx, audit)
+			},
 		},
 		{
 			// At this point workspaceMember has resolved → workspaceID is a

@@ -16,6 +16,7 @@ import {
   Plug,
   Server,
   Settings,
+  ShieldCheck,
   SlidersHorizontal,
   Tags,
   Terminal,
@@ -37,6 +38,7 @@ import {
 import { useT } from "../../i18n";
 import { isDesktopShell } from "../../platform/local-directory";
 import { localVoiceAPI } from "../../platform/local-voice";
+import { ACCOUNT_SECURITY_TAB } from "./settings-navigation";
 
 export type SettingsScopeKey = "personal" | "workspace" | "device";
 
@@ -193,6 +195,11 @@ export function useVisibleSettingsTabs({
               entry("notifications", t(($) => $.page.tabs.notifications), Bell),
               entry("shortcuts", t(($) => $.page.tabs.shortcuts), Keyboard),
               entry("access", t(($) => $.page.tabs.access), Plug),
+              entry(
+                ACCOUNT_SECURITY_TAB,
+                t(($) => $.page.tabs.account_security),
+                ShieldCheck,
+              ),
             ],
           },
         ],

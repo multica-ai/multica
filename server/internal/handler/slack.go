@@ -10,7 +10,9 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/multica-ai/multica/server/internal/integrations/channelaudit"
 	"github.com/multica-ai/multica/server/internal/integrations/slack"
+	"github.com/multica-ai/multica/server/internal/securityaudit"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
@@ -174,8 +176,16 @@ func (h *Handler) RegisterSlackBYO(w http.ResponseWriter, r *http.Request) {
 	// invalidates its installations query and shows the new bot — matching the
 	// revoke event and Lark's install semantics. The installer's own tab also
 	// invalidates locally, but other clients rely on this event.
+	resp := slackInstallationToResponse(row)
+	securityaudit.RecordBestEffort(r.Context(), h.Queries, channelaudit.BotInstalledEvent(channelaudit.BotInstalled{
+		WorkspaceID:    row.WorkspaceID,
+		InstallationID: row.ID,
+		AgentID:        row.AgentID,
+		Platform:       string(slack.TypeSlack),
+		Details:        map[string]any{"team_id": resp.TeamID, "bot_user_id": resp.BotUserID},
+	}))
 	h.publishSlackInstallationCreated(row, userID)
-	writeJSON(w, http.StatusOK, slackInstallationToResponse(row))
+	writeJSON(w, http.StatusOK, resp)
 }
 
 // publishSlackInstallationCreated emits slack_installation:created for a newly
@@ -304,6 +314,12 @@ func (h *Handler) RedeemSlackBindingToken(w http.ResponseWriter, r *http.Request
 		}
 		return
 	}
+	securityaudit.RecordBestEffort(r.Context(), h.Queries, channelaudit.AccountBoundEvent(channelaudit.AccountBound{
+		WorkspaceID:    redeemed.WorkspaceID,
+		InstallationID: redeemed.InstallationID,
+		Platform:       string(slack.TypeSlack),
+		ExternalUserID: redeemed.SlackUserID,
+	}))
 	writeJSON(w, http.StatusOK, RedeemSlackBindingTokenResponse{
 		WorkspaceID:    uuidToString(redeemed.WorkspaceID),
 		InstallationID: uuidToString(redeemed.InstallationID),

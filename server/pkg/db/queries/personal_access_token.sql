@@ -46,3 +46,10 @@ WHERE id = sqlc.arg(id)
   AND expires_at > now()
   AND expires_at <= sqlc.arg(renew_threshold_at)
 RETURNING expires_at;
+
+-- name: UpdatePersonalAccessTokenLastUsedIP :exec
+-- Written only when the address changes, so steady use costs no write.
+UPDATE personal_access_token
+SET last_used_ip = sqlc.arg(last_used_ip)
+WHERE id = sqlc.arg(id)
+  AND last_used_ip IS DISTINCT FROM sqlc.arg(last_used_ip);

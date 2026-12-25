@@ -985,6 +985,11 @@ func main() {
 	if err := schedulerMgr.Register(scheduler.MCPCallLogPruneJob(queries)); err != nil {
 		slog.Warn("scheduler: failed to register mcp call log prune job", "error", err)
 	}
+	// MUL-10297: security audit retention; the window is the database's
+	// security_audit_policy (365 days by default).
+	if err := schedulerMgr.Register(scheduler.SecurityAuditPruneJob(queries)); err != nil {
+		slog.Warn("scheduler: failed to register security audit prune job", "error", err)
+	}
 	if err := schedulerMgr.Register(scheduler.IssueWakeupJob(&service.IssueWakeupService{Tasks: taskSvc})); err != nil {
 		slog.Error("scheduler: register issue wakeups", "error", err)
 	}
