@@ -74,6 +74,7 @@ import { IssueViewHeader } from "../../issue-views/view-header";
 import { useRightSidebarShortcut } from "../../layout/animated-right-sidebar";
 import { PAGE_GUTTER } from "../../layout/page-header";
 import { useT } from "../../i18n";
+import type { TourAnchor } from "@multica/core/layout-tour";
 import { ArchivedProjectNotice, ArchivedProjectTag } from "./project-archive";
 import { ProjectWorkbenchChat } from "./project-workbench-chat";
 import { createOverviewDraft } from "@multica/core/projects";
@@ -586,6 +587,7 @@ export function ProjectWorkbench({
         type="button"
         aria-pressed={!controls}
         data-testid={controls ? "project-workbench-restore-split-btn" : undefined}
+        data-tour-anchor={controls ? ("conversation" satisfies TourAnchor) : undefined}
         onClick={controls ? handleRestoreSplit : undefined}
         className="inline-flex h-7 items-center gap-1.5 rounded-md px-2 hover:text-foreground aria-pressed:bg-surface aria-pressed:text-foreground aria-pressed:shadow-surface"
       >
@@ -597,6 +599,7 @@ export function ProjectWorkbench({
           type="button"
           aria-pressed={false}
           data-testid="project-workbench-expand-btn"
+          data-tour-anchor={"board" satisfies TourAnchor}
           onClick={handleExpandIssues}
           className="h-7 rounded-md px-2 hover:text-foreground"
         >
@@ -651,7 +654,7 @@ export function ProjectWorkbench({
                     selectSurface(true);
                   }}
                   displayTrigger={
-                    <Button variant="ghost" size="sm" className="h-7 gap-1 bg-surface px-2 text-label text-foreground shadow-surface">
+                    <Button variant="ghost" size="sm" data-tour-anchor={"board" satisfies TourAnchor} className="h-7 gap-1 bg-surface px-2 text-label text-foreground shadow-surface">
                       {taskLabel(controller.viewMode)}
                       <ChevronDown className="size-3.5 text-muted-foreground" />
                     </Button>

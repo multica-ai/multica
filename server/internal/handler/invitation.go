@@ -672,7 +672,10 @@ func (h *Handler) AcceptInvitation(w http.ResponseWriter, r *http.Request) {
 	// MarkUserOnboarded keeps the call idempotent for users joining
 	// additional workspaces after their first.
 	firstOnboardingCompletion := !user.OnboardedAt.Valid
-	onboardedUser, err := qtx.MarkUserOnboarded(r.Context(), user.ID)
+	onboardedUser, err := qtx.MarkUserOnboarded(r.Context(), db.MarkUserOnboardedParams{
+		ID:               user.ID,
+		LearnedNewLayout: firstOnboardingCompletion && h.newLayoutEnabled(r.Context(), uuidToString(accepted.WorkspaceID), userID),
+	})
 	if err != nil {
 		slog.Warn("accept invitation: mark user onboarded failed", append(logger.RequestAttrs(r), "error", err, "workspace_id", uuidToString(accepted.WorkspaceID))...)
 		writeError(w, http.StatusInternalServerError, "failed to mark user onboarded")
