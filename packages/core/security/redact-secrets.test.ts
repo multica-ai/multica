@@ -397,7 +397,7 @@ describe("redactSecrets", () => {
 
   describe("Shopify tokens", () => {
     const hex32 = "0123456789abcdef".repeat(2);
-    const tokens = ["shpat_", "shpca_", "shppa_", "shpss_"].map((prefix) => prefix + hex32);
+    const tokens = ["shpat_", "shpca_", "shppa_", "shpss_", "shpua_", "shprt_"].map((prefix) => prefix + hex32);
     tokens.push("shpat_" + hex32.toUpperCase());
 
     it("redacts access tokens and shared secrets wherever they appear", () => {
@@ -421,6 +421,12 @@ describe("redactSecrets", () => {
         "[REDACTED CONNECTION STRING]@cache.example.com:6379",
       );
       expect(redactSecrets(`DB_PASSWORD=pre-${tok}-tail`)).toBe("DB_PASSWORD=[REDACTED CREDENTIAL]");
+    });
+
+    it("masks the refresh token next to the access token in an OAuth response", () => {
+      expect(
+        redactSecrets(`{"access_token":"shpat_${hex32}","expires_in":3600,"refresh_token":"shprt_${hex32}"}`),
+      ).toBe('{"access_token":"[REDACTED_SHOPIFY_TOKEN]","expires_in":3600,"refresh_token":"[REDACTED_SHOPIFY_TOKEN]"}');
     });
 
     it("leaves shp*_ strings without the token shape alone", () => {

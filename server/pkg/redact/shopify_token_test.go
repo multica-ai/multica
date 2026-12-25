@@ -16,6 +16,8 @@ func shopifyTokens() []string {
 		asm("shpca_", shopifyHex32),                  // custom-app access token
 		asm("shppa_", shopifyHex32),                  // private-app access token
 		asm("shpss_", shopifyHex32),                  // shared secret
+		asm("shpua_", shopifyHex32),                  // user access token
+		asm("shprt_", shopifyHex32),                  // refresh token
 		asm("shpat_", strings.ToUpper(shopifyHex32)), // uppercase hex is still the token shape
 	}
 }
@@ -98,5 +100,25 @@ func TestFindShopifyToken(t *testing.T) {
 	}
 	if got, want := Mask(ms[0]), "shpat_••••••••cdef"; got != want {
 		t.Errorf("Mask = %q, want %q", got, want)
+	}
+}
+
+// An OAuth response carries a short-lived access token next to a refresh token
+// that lives for months. Masking only the first would leave the more valuable
+// credential in the clear.
+func TestRedactShopifyTokenResponse(t *testing.T) {
+	t.Parallel()
+	access, refresh := asm("shpat_", shopifyHex32), asm("shprt_", shopifyHex32)
+	input := `{"access_token":"` + access + `","expires_in":3600,"refresh_token":"` + refresh + `","refresh_token_expires_in":7776000}`
+	want := `{"access_token":"[REDACTED_SHOPIFY_TOKEN]","expires_in":3600,"refresh_token":"[REDACTED_SHOPIFY_TOKEN]","refresh_token_expires_in":7776000}`
+	if got := Text(input); got != want {
+		t.Errorf("Text = %q, want %q", got, want)
+	}
+	ms := Find(input)
+	if len(ms) != 2 || ms[0].Value != access || ms[1].Value != refresh {
+		t.Fatalf("Find = %+v, want the access token and the refresh token", ms)
+	}
+	if got := Replace(input, ms); got != want {
+		t.Errorf("Replace = %q, want %q", got, want)
 	}
 }

@@ -58,11 +58,11 @@ const patterns: { re: RegExp; replacement: string }[] = [
   // connection-string rule and keeps short JSON control escapes, as the server
   // does.
   { re: /(?:\b|(\\[bfnrt]))do[por]_v1_[0-9a-f]{64}\b/g, replacement: "$1[REDACTED_DIGITALOCEAN_TOKEN]" },
-  // Shopify Admin API access tokens, custom-app and private-app access tokens,
-  // and shared secrets (shpat_ / shpca_ / shppa_ / shpss_ + 32 hex characters).
+  // Shopify access tokens (shpat_ / shpca_ / shppa_ / shpua_), refresh tokens
+  // (shprt_) and shared secrets (shpss_), each followed by 32 hex characters.
   // Runs after the connection-string rule and keeps short JSON control escapes,
   // as the server does.
-  { re: /(?:\b|(\\[bfnrt]))shp(?:at|ca|pa|ss)_[0-9a-fA-F]{32}\b/g, replacement: "$1[REDACTED_SHOPIFY_TOKEN]" },
+  { re: /(?:\b|(\\[bfnrt]))shp(?:at|ca|pa|ua|rt|ss)_[0-9a-fA-F]{32}\b/g, replacement: "$1[REDACTED_SHOPIFY_TOKEN]" },
 ];
 
 // Apply after specific rules and recognize complete markers from the server.

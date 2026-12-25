@@ -227,17 +227,18 @@ var patterns = []secretPattern{
 		literals:    []string{"dop_v1_", "doo_v1_", "dor_v1_"},
 	},
 
-	// Shopify tokens: an Admin API access token (shpat_), a custom-app access
-	// token (shpca_), a private-app access token (shppa_) or a shared secret
-	// (shpss_), each followed by exactly 32 hex characters. Its position, the
-	// kept JSON control escape and the placeholder without spaces follow the
-	// npm token rule above.
+	// Shopify tokens: an access token (shpat_, shpca_, shppa_, shpua_), a
+	// refresh token (shprt_) or a shared secret (shpss_), each followed by
+	// exactly 32 hex characters. Shopify documents these values as opaque, so
+	// the body shape is a detection assumption, not a guarantee. Its position,
+	// the kept JSON control escape and the placeholder without spaces follow
+	// the npm token rule above.
 	{
-		re:          regexp.MustCompile(`(?:\b|(\\[bfnrt]))(?P<secret>shp(?:at|ca|pa|ss)_[0-9a-fA-F]{32})\b`),
+		re:          regexp.MustCompile(`(?:\b|(\\[bfnrt]))(?P<secret>shp(?:at|ca|pa|ua|rt|ss)_[0-9a-fA-F]{32})\b`),
 		replacement: "${1}[REDACTED_SHOPIFY_TOKEN]",
 		rule:        RuleShopifyToken,
 		placeholder: "[REDACTED_SHOPIFY_TOKEN]",
-		literals:    []string{"shpat_", "shpca_", "shppa_", "shpss_"},
+		literals:    []string{"shpat_", "shpca_", "shppa_", "shpua_", "shprt_", "shpss_"},
 	},
 }
 
