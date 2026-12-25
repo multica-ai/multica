@@ -66,7 +66,7 @@ describe("useV1SidebarPrefs / useV1SidebarActions account isolation", () => {
     const hookA = renderHook(
       () => ({
         prefs: useV1SidebarPrefs("ws-1"),
-        actions: useV1SidebarActions("ws-1"),
+        actions: useV1SidebarActions("ws-1", { projects: true }),
       }),
       { wrapper: makeWrapper(qcA) },
     );
@@ -89,7 +89,7 @@ describe("useV1SidebarPrefs / useV1SidebarActions account isolation", () => {
     const hookB = renderHook(
       () => ({
         prefs: useV1SidebarPrefs("ws-1"),
-        actions: useV1SidebarActions("ws-1"),
+        actions: useV1SidebarActions("ws-1", { projects: true }),
       }),
       { wrapper: makeWrapper(qcB) },
     );
@@ -113,7 +113,7 @@ describe("useV1SidebarPrefs / useV1SidebarActions account isolation", () => {
     const { result } = renderHook(
       () => ({
         prefs: useV1SidebarPrefs("ws-1"),
-        actions: useV1SidebarActions("ws-1"),
+        actions: useV1SidebarActions("ws-1", { projects: true }),
       }),
       { wrapper: makeWrapper(qc) },
     );
@@ -135,7 +135,7 @@ describe("useV1SidebarPrefs / useV1SidebarActions account isolation", () => {
     const hookA1 = renderHook(
       () => ({
         prefs: useV1SidebarPrefs("ws-1"),
-        actions: useV1SidebarActions("ws-1"),
+        actions: useV1SidebarActions("ws-1", { projects: true }),
       }),
       { wrapper: makeWrapper(qcA1) },
     );
@@ -172,7 +172,7 @@ describe("useV1SidebarPrefs / useV1SidebarActions account isolation", () => {
     const hookA1 = renderHook(
       () => ({
         prefs: useV1SidebarPrefs("ws-1"),
-        actions: useV1SidebarActions("ws-1"),
+        actions: useV1SidebarActions("ws-1", { projects: true }),
       }),
       { wrapper: makeWrapper(qcA1) },
     );
@@ -218,7 +218,7 @@ describe("useV1SidebarPrefs / useV1SidebarActions account isolation", () => {
     const hookA1 = renderHook(
       () => ({
         prefs: useV1SidebarPrefs("ws-1"),
-        actions: useV1SidebarActions("ws-1"),
+        actions: useV1SidebarActions("ws-1", { projects: true }),
       }),
       { wrapper: makeWrapper(qcA1) },
     );

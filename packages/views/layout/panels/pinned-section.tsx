@@ -122,6 +122,7 @@ export function usePanelPins(
     expanded,
     limit,
     isActivePinnedRoute,
+    pinnedCollapsed,
     isPinActive,
     setExpanded: (next: boolean) => setExpandedWsId(next ? wsId ?? null : null),
     setLocalPinned,

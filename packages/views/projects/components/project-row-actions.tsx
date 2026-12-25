@@ -24,9 +24,9 @@ import { useAuthStore } from "@multica/core/auth";
 import { useWorkspaceId } from "@multica/core/hooks";
 import {
   isV1ProjectInSidebar,
-  useV1SidebarActions,
   useV1SidebarPrefs,
 } from "@multica/core/navigation";
+import { useV1SidebarEdits } from "../../layout/use-v1-sidebar-edits";
 import { useModalStore } from "@multica/core/modals";
 import { useWorkspacePaths } from "@multica/core/paths";
 import { useIsGuest } from "@multica/core/permissions";
@@ -158,8 +158,8 @@ function V1ProjectSidebarMenuItem({
   project: Project;
 }) {
   const { t: tLayout } = useT("layout");
-  const v1SidebarPrefs = useV1SidebarPrefs(wsId);
-  const v1SidebarActions = useV1SidebarActions(wsId);
+  const v1SidebarPrefs = useV1SidebarPrefs(wsId, { projects: !guest });
+  const v1SidebarActions = useV1SidebarEdits(wsId, { projects: !guest });
   const inV1Sidebar = isV1ProjectInSidebar(project, v1SidebarPrefs, userId, guest);
   return (
     <DropdownMenuItem

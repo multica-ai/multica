@@ -675,6 +675,8 @@ and dark differ, both defaults are given.
 | `--status-backlog` | `var(--muted-foreground)` | Backlog status icon. |
 | `--status-todo` | `var(--muted-foreground)` | Todo status icon. |
 | `--status-in-progress` | `var(--warning)` | In progress status icon. |
+| `--status-started` | `var(--warning)` | In progress projects, and custom in progress statuses without a colour of their own. A mark or a fill, not text. |
+| `--status-started-foreground` | `white` | Text on a `status-started` fill, such as the project status badge. |
 | `--status-in-review` | `var(--success)` | In review status icon. |
 | `--status-done` | `var(--info)` | Done status icon. |
 | `--status-blocked` | `var(--destructive)` | Blocked status icon. |

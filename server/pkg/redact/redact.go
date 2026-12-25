@@ -227,6 +227,20 @@ var patterns = []secretPattern{
 		literals:    []string{"dop_v1_", "doo_v1_", "dor_v1_"},
 	},
 
+	// Shopify tokens: an access token (shpat_, shpca_, shppa_, shpua_), a
+	// refresh token (shprt_) or a shared secret (shpss_), each followed by
+	// exactly 32 hex characters. Shopify documents these values as opaque, so
+	// the body shape is a detection assumption, not a guarantee. Its position,
+	// the kept JSON control escape and the placeholder without spaces follow
+	// the npm token rule above.
+	{
+		re:          regexp.MustCompile(`(?:\b|(\\[bfnrt]))(?P<secret>shp(?:at|ca|pa|ua|rt|ss)_[0-9a-fA-F]{32})\b`),
+		replacement: "${1}[REDACTED_SHOPIFY_TOKEN]",
+		rule:        RuleShopifyToken,
+		placeholder: "[REDACTED_SHOPIFY_TOKEN]",
+		literals:    []string{"shpat_", "shpca_", "shppa_", "shpua_", "shprt_", "shpss_"},
+	},
+
 	// Telegram bot tokens: an 8 to 10 digit bot id, ":" and a 35 character
 	// secret that starts with A. Without a keyword nearby the shape is all
 	// there is to go on, so the id length, the leading A and a word boundary
@@ -267,6 +281,7 @@ const (
 	RuleHuggingFaceToken   = "huggingface_token"
 	RuleXAIKey             = "xai_api_key"
 	RuleDigitalOceanToken  = "digitalocean_token"
+	RuleShopifyToken       = "shopify_token"
 	RuleTelegramBotToken   = "telegram_bot_token"
 )
 
@@ -597,7 +612,7 @@ var credentialAssignment = regexp.MustCompile(
 // Marker is a case-sensitive regular expression matching exactly the markers
 // Text writes in place of a secret. Code that renders redacted text again uses
 // it to leave those markers whole; add a new label here, not there.
-const Marker = `\[REDACTED(?: (?:API KEY|AWS KEY|AWS SECRET|BASE64 SECRET|CONNECTION STRING|CREDENTIAL|DEPTH LIMIT|GITHUB TOKEN|GITLAB TOKEN|GOOGLE API KEY|JWT|PRIVATE KEY|SLACK TOKEN|STRIPE KEY|URL CREDENTIALS)|_MULTICA_TOKEN|_HUGGING_FACE_TOKEN|_NPM_TOKEN|_XAI_API_KEY|_DIGITALOCEAN_TOKEN|_TELEGRAM_BOT_TOKEN)?\]`
+const Marker = `\[REDACTED(?: (?:API KEY|AWS KEY|AWS SECRET|BASE64 SECRET|CONNECTION STRING|CREDENTIAL|DEPTH LIMIT|GITHUB TOKEN|GITLAB TOKEN|GOOGLE API KEY|JWT|PRIVATE KEY|SLACK TOKEN|STRIPE KEY|URL CREDENTIALS)|_MULTICA_TOKEN|_HUGGING_FACE_TOKEN|_NPM_TOKEN|_XAI_API_KEY|_DIGITALOCEAN_TOKEN|_SHOPIFY_TOKEN|_TELEGRAM_BOT_TOKEN)?\]`
 
 var exactMarker = regexp.MustCompile(`^(?:` + Marker + `)$`)
 

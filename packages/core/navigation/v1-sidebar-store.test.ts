@@ -561,6 +561,19 @@ describe("resolveV1SidebarProjects (static manually maintained)", () => {
     expect(isV1ProjectInSidebar(projects[4]!, prefs, "u-1")).toBe(false);
   });
 
+  it("keeps snapshot membership when relationships change and only masks pins", () => {
+    const projects = [
+      makeProject("mine", "Mine", { creatorId: "u-1" }),
+      makeProject("peer", "Peer", { creatorId: "u-2" }),
+    ];
+    const prefs = { ...DEFAULT_V1_SIDEBAR_PREFS, projectsInitialized: true };
+    const input = { projects, activeProjectId: null, userId: "u-1", prefs };
+    expect(resolveV1SidebarProjects(input).visible).toEqual([]);
+    const saved = { ...input, prefs: { ...prefs, projectOrder: ["peer"] } };
+    expect(resolveV1SidebarProjects({ ...saved, pinnedIds: new Set(["peer"]) }).visible).toEqual([]);
+    expect(resolveV1SidebarProjects(saved).visible.map(row => row.project.id)).toEqual(["peer"]);
+  });
+
   it("excludes cancelled and completed projects by default even when created or led by the user, while allowing explicit star override", () => {
     const projects = [
       makeProject("p-planned", "Planned", { creatorId: "u-1", status: "planned" }),

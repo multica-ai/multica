@@ -6,6 +6,7 @@ import { agentListOptions, memberListOptions } from "@multica/core/workspace/que
 import { projectMembersOptions } from "@multica/core/projects/queries";
 import type { Agent, AgentRuntime, MemberWithUser, Project, ProjectMember } from "@multica/core/types";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import agentStrings from "../../locales/en/agents.json";
 import common from "../../locales/en/common.json";
 import issues from "../../locales/en/issues.json";
 import projects from "../../locales/en/projects.json";
@@ -105,7 +106,7 @@ function wrap(ui: React.ReactNode, client?: QueryClient) {
   const qc = client ?? new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return (
     <QueryClientProvider client={qc}>
-      <I18nProvider locale="en" resources={{ en: { common, issues, projects } }}>
+      <I18nProvider locale="en" resources={{ en: { common, issues, projects, agents: agentStrings } }}>
         {ui}
       </I18nProvider>
     </QueryClientProvider>
@@ -188,6 +189,16 @@ describe("Project Workbench 4-block redesign", () => {
     }
     return qc;
   }
+
+  it("offers retry instead of a create-agent prompt when the initial list fails", async () => {
+    const qc = leadClient([]);
+    qc.removeQueries({ queryKey: agentListOptions("ws-1").queryKey });
+    const project = { id: "p1", visibility: "workspace" } as const;
+    render(wrap(<ProjectLeadChooser project={project} onSelect={vi.fn()} />, qc));
+    expect(await screen.findByText(agentStrings.page.list_load_failed)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
+    expect(screen.queryByText(projects.workbench.lead_chooser_no_agents)).toBeNull();
+  });
 
   /** `projectMembers` makes the project private to them. */
   function chooser(agents: Agent[], projectMembers?: string[]) {

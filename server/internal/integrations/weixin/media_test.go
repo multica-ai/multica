@@ -16,8 +16,10 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/integrations/channel"
 	"github.com/multica-ai/multica/server/internal/integrations/channel/engine"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/httptransport"
 )
 
 func TestInboundMediaWithoutStorageIsExplicitlyUnavailable(t *testing.T) {
@@ -123,6 +125,42 @@ func TestMediaUploadAndDownloadProtocol(t *testing.T) {
 	}
 }
 
+type sizeTestStore struct{ objectStore }
+
+func (sizeTestStore) ObjectURL(key string) string { return "https://cdn.example.test/" + key }
+
+func (sizeTestStore) Upload(_ context.Context, key string, _ []byte, _ string, _ string) (string, error) {
+	return "https://cdn.example.test/" + key, nil
+}
+
+type sizeTestLedger struct{ engine.MediaIntentLedger }
+
+func (sizeTestLedger) RecordPendingMediaObject(context.Context, engine.RecordPendingMediaObjectParams) (bool, error) {
+	return true, nil
+}
+
+func TestIngestRecordsImageSize(t *testing.T) {
+	png := []byte("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x50\x00\x00\x00\x28\x08\x02\x00\x00\x00\xe6\x02\xea\x56")
+	key := bytes.Repeat([]byte{7}, 16)
+	encrypted, err := encryptMedia(png, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(encrypted) }))
+	defer server.Close()
+	r := &mediaResolver{store: sizeTestStore{}, ledger: sizeTestLedger{}, client: providerClient(server)}
+	ref, err := r.ingest(context.Background(), engine.ResolvedInstallation{}, pgtype.UUID{}, 0, inboundMedia{
+		ref:  mediaRef{Query: "photo", AESKey: base64.StdEncoding.EncodeToString(key)},
+		kind: channel.MsgTypeImage,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ref.ImageSize.Width != 80 || ref.ImageSize.Height != 40 {
+		t.Fatalf("image size = %+v, want 80x40", ref.ImageSize)
+	}
+}
+
 func TestMediaRejectsUntrustedURLsAndOversize(t *testing.T) {
 	for _, target := range []string{"http://novac2c.cdn.weixin.qq.com/c2c/download", "https://weixin.qq.com.evil.test/file", "https://127.0.0.1/file", "https://user:pass@cdn.weixin.qq.com/file"} {
 		if trustedMediaURL(target) {
@@ -179,7 +217,7 @@ func TestMediaUploadUsesHTTP1ToTheCDN(t *testing.T) {
 	defer server.Close()
 	base := server.Client().Transport.(*http.Transport)
 	base.ForceAttemptHTTP2 = true
-	resp, err := (&http.Client{Transport: http1Transport(base)}).Post(server.URL, "application/octet-stream", strings.NewReader("x"))
+	resp, err := (&http.Client{Transport: httptransport.HTTP1Only(base)}).Post(server.URL, "application/octet-stream", strings.NewReader("x"))
 	if err != nil {
 		t.Fatal(err)
 	}

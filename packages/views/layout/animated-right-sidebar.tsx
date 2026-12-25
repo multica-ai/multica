@@ -12,6 +12,8 @@ import { useReducedMotion } from "@multica/core/appearance";
 import { usePanelRef, type Layout, type PanelSize } from "react-resizable-panels";
 import {
   isEditableShortcutTarget,
+  isPortalLayerShortcutTarget,
+  isShortcutSafeInEditable,
   shortcutMatchesEvent,
   useShortcut,
 } from "@multica/core/shortcuts";
@@ -73,8 +75,13 @@ export function useRightSidebarShortcut(
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.repeat || isImeComposing(event)) return;
-      if (isEditableShortcutTarget(event.target)) return;
       if (!shortcutMatchesEvent(shortcut, event)) return;
+      // Typing must never toggle the sidebar, nor may a field in a dialog
+      // toggle the page behind it.
+      if (
+        isEditableShortcutTarget(event.target) &&
+        (!isShortcutSafeInEditable(shortcut) || isPortalLayerShortcutTarget(event.target))
+      ) return;
 
       const target = targetRef.current;
       if (!target || target.getClientRects().length === 0) return;

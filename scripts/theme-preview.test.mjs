@@ -227,6 +227,8 @@ const NOT_DRAWN = {
     "status-backlog": "no backlog issue is listed",
     "status-blocked": "no blocked issue is listed",
     "status-cancelled": "no cancelled issue is listed",
+    "status-started": "the page shows no project status or uncoloured custom status",
+    "status-started-foreground": "the page shows no project status badge",
     "priority-none": "every listed issue has a priority",
     "pr-merged-text": "the issue's pull request list is not shown",
   },
