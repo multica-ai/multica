@@ -130,6 +130,8 @@ multica issue comment unpin <comment-id>
 multica issue runs MUL-123
 ```
 
+`multica issue search` はタイトル、説明、コメントを検索します。コメントの多いワークスペースでは、時間内にすべてのコメントを検索できないことがあります。その場合はタイトルと説明に一致したタスクだけを表示し、stderr に注意を出力します。`--output json` では結果に `"comments_incomplete": true` が含まれます。コメントにだけ一致するタスクは漏れている可能性があるため、`--project <project-id>` で範囲を絞るか、時間をおいて再実行してください。
+
 長い説明やコメントは stdin から読み込むと、改行や引用符の扱いに悩まずに済みます:
 
 ```bash

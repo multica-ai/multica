@@ -1233,6 +1233,8 @@ type InboxItem struct {
 	SnoozedUntil  pgtype.Timestamptz `json:"snoozed_until"`
 	SnoozedAt     pgtype.Timestamptz `json:"snoozed_at"`
 	ReturnedAt    pgtype.Timestamptz `json:"returned_at"`
+	SettledAt     pgtype.Timestamptz `json:"settled_at"`
+	ResultAt      pgtype.Timestamptz `json:"result_at"`
 }
 
 type InstanceTelemetryState struct {

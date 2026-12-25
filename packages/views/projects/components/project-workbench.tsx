@@ -1,5 +1,6 @@
 "use client";
 
+import { UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import { Spinner } from "@multica/ui/components/ui/spinner";
 import { createPortal } from "react-dom";
 import { DropdownMenuItem } from "@multica/ui/components/ui/dropdown-menu";
@@ -9,7 +10,7 @@ import { useStore } from "zustand";
 import { ProjectReplyMark } from "./project-chat-activity";
 import { Activity, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { AnimatePresence } from "motion/react";
+import { AnimatePresence, motion } from "motion/react";
 import { Tabs, TabsList, TabsTrigger } from "@multica/ui/components/ui/tabs";
 import { isEditableShortcutTarget, isPortalLayerShortcutTarget } from "@multica/core/shortcuts";
 import { isImeComposing } from "@multica/core/utils";
@@ -306,7 +307,12 @@ export function ProjectWorkbench({
   const [expanded, setExpanded] = useState<boolean>(() =>
     !openConversation && (initialRightTab ? initialRightTab === "issues" : readSavedWorkbenchExpanded(project.id)),
   );
-  const [opening, setOpening] = useState(false);
+  const [opening, setOpening] = useState<false | "pending" | "slow">(false);
+  useEffect(() => {
+    if (opening !== "pending") return;
+    const timer = setTimeout(() => setOpening("slow"), 200);
+    return () => clearTimeout(timer);
+  }, [opening]);
   const revealTasks = useCallback(() => setOpening(false), []);
   const layoutTrigger = useRef<HTMLButtonElement>(null);
   const [chatActions, setChatActions] = useState<HTMLDivElement | null>(null);
@@ -461,7 +467,7 @@ export function ProjectWorkbench({
     }
     setAnchor(fullStore.getState().viewMode === "list" ? captureListAnchor(rightRef.current) : null);
     setPeek(null);
-    setOpening(true);
+    setOpening("pending");
     selectSurface(true);
   }, [activeView, fullStore, hasChoice, linkedStore, selectSurface, workbenchIssueStore]);
 
@@ -612,13 +618,20 @@ export function ProjectWorkbench({
     [issueSearch, t],
   );
 
+  const single = !showRight || compact;
   const showingTasks = expanded && !opening;
   const label = taskLabel(expanded || hasChoice || linkedStore || activeView ? layout : "board");
   const switcher = (
-    <div data-testid="project-switcher" className="inline-flex h-8 shrink-0 items-center rounded-lg bg-muted p-0.5 text-label font-medium text-muted-foreground @max-[700px]/workbench:absolute @max-[700px]/workbench:bottom-2 @max-[700px]/workbench:left-4">
+    <div data-testid="project-switcher" className={cn(
+      "inline-flex h-8 shrink-0 items-center rounded-lg bg-muted p-0.5 text-label font-medium text-muted-foreground",
+      expanded && !compact && "-mr-4",
+      single
+        ? "@max-[700px]/workbench:absolute @max-[700px]/workbench:bottom-2 @max-[700px]/workbench:left-4"
+        : "max-[901px]:[&_button[aria-pressed]]:px-1",
+    )}>
       <button
         type="button"
-        aria-pressed={!showingTasks}
+        aria-pressed={!expanded}
         data-testid={expanded ? "project-workbench-restore-split-btn" : undefined}
         data-tour-anchor={expanded ? ("conversation" satisfies TourAnchor) : undefined}
         onClick={expanded ? handleRestoreSplit : undefined}
@@ -632,20 +645,19 @@ export function ProjectWorkbench({
         className={cn(
           "relative flex h-7 items-center rounded-md",
           expanded && "pr-4",
-          showingTasks && "bg-surface text-foreground shadow-surface",
+          expanded && "bg-surface text-foreground shadow-surface",
         )}
       >
         <button
           type="button"
           data-testid={expanded ? undefined : "project-workbench-expand-btn"}
-          aria-pressed={showingTasks}
+          aria-pressed={expanded}
           onClick={expanded ? () => layoutTrigger.current?.click() : handleExpandIssues}
           className="h-7 rounded-md px-2 hover:text-foreground"
         >
           {label}
         </button>
-        <div ref={setLayoutHost} className={cn("absolute right-0", !showingTasks && "hidden")} />
-        {opening && <Spinner className="absolute right-1 size-3.5" />}
+        <div ref={setLayoutHost} className={cn("absolute right-0", !expanded && "hidden")} />
       </div>
     </div>
   );
@@ -878,12 +890,11 @@ export function ProjectWorkbench({
   // Keep both panes mounted across toggles — including Expand Issues — so the
   // left Lead Agent chat retains its Virtuoso scroll position, open WorkLogs,
   // and live composer state with zero remount cost.
-  const single = !showRight || compact;
   const visiblePeekId = !expanded && showRight ? selectedIssueId : null;
   const visibleAnchorId = !expanded && showRight ? (peek?.anchorId ?? null) : null;
 
   const chatLayer = (
-    <div inert={expanded || (compact && showRight)} className={cn("h-full", single && "absolute inset-0")}>
+    <div inert={expanded || (compact && showRight)} className={cn("h-full", single ? "absolute inset-0" : "pt-12")}>
       <ProjectWorkbenchChat
         project={project}
         sessionId={sessionId}
@@ -915,13 +926,43 @@ export function ProjectWorkbench({
 
   return (
     <div ref={frame} data-testid="project-workbench" className="@container/workbench relative isolate flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-page-canvas">
-      <PageHeader className="relative @max-[700px]/workbench:h-22 @max-[700px]/workbench:pb-10">
-        <div className="flex min-w-0 max-w-[35cqw] shrink-0 items-center @max-[700px]/workbench:max-w-[38cqw]">
+      {/* Both modes size the identity from the chat pane. Only the action
+          area grows across the workspace when the board opens. Below 901px
+          the sidebar trigger also needs room in the split header. */}
+      <PageHeader className={cn(
+        "z-10",
+        single
+          ? "relative @max-[700px]/workbench:h-22 @max-[700px]/workbench:pb-10"
+          : "absolute inset-x-0 top-0 @container/project-header bg-page-canvas max-[901px]:gap-1",
+        !single && "w-[var(--chat-width,48%)] has-[input:focus]:[&>[data-sidebar=trigger]]:@max-[410px]/project-header:hidden",
+      )}>
+        <div className={cn(
+          "flex min-w-0 items-center",
+          compact
+            ? "shrink-0 max-w-[35cqw] @max-[700px]/workbench:max-w-[38cqw]"
+            : "min-w-28 @max-[410px]/project-header:min-w-20 @max-[410px]/project-header:max-[901px]:min-w-12",
+          // Reserve the editor width even at rest so blur cannot move a click target.
+          // Keep 88px for editing by borrowing the icon, nav trigger and gutter at the split minimum.
+          !single && "@max-[410px]/project-header:has-[input:focus]:-ml-2 @max-[410px]/project-header:has-[input:focus]:min-w-22 @max-[410px]/project-header:has-[input:focus]:[&_[data-project-icon]]:hidden",
+        )}>
           <ProjectIdentity ref={header} project={project} onUpdate={onUpdate} compact />
         </div>
         {switcher}
-        <div ref={setChatActions} className={cn("ml-auto flex min-w-0 items-center", showingTasks && "hidden")} />
-        <div ref={setTaskActions} className={cn("@container/issue-header flex min-w-0 flex-1 items-center gap-1", !showingTasks && "hidden")} />
+        {/* Keep chat actions in layout under the board toolbar so the title
+            has the same intrinsic space in both views, even after a resize. */}
+        <div className={compact ? "contents" : "relative flex flex-1 items-center"}>
+          <div ref={setChatActions} inert={showingTasks} className={cn(
+            "flex items-center",
+            compact ? "ml-auto min-w-0" : "flex-1 @max-[410px]/project-header:-mr-2.5",
+            showingTasks && (compact ? "hidden" : "invisible"),
+          )} />
+          <div ref={setTaskActions} className={cn(
+            "@container/issue-header flex min-w-0 flex-1 items-center gap-1",
+            !compact && "absolute left-4",
+            single ? "right-0" : "right-[calc(-1*var(--workspace-width))]",
+            !showingTasks && "hidden",
+          )} />
+        </div>
       </PageHeader>
       {/* Keep the split painted underneath. Hiding it would restart the
           sidebar visibility transition and reveal an empty first frame. */}
@@ -956,11 +997,23 @@ export function ProjectWorkbench({
                         disabled={single}
                         onLayoutChanged={single ? undefined : onLayoutChanged}
                       >
-                        <ResizablePanel id="chat" defaultSize="48%" minSize={compact ? 0 : CHAT_MIN} style={{ overflow: "visible" }}>
+                        <ResizablePanel
+                          id="chat"
+                          defaultSize="48%"
+                          minSize={compact ? 0 : CHAT_MIN}
+                          onResize={({ inPixels }) => frame.current?.style.setProperty("--chat-width", `${inPixels}px`)}
+                          style={{ overflow: "visible" }}
+                        >
                           {chatLayer}
                         </ResizablePanel>
                         <ResizableHandle disabled={single} className={single ? "invisible" : "z-20"} />
-                        <ResizablePanel id="workspace" defaultSize="52%" minSize={compact ? 0 : PROJECT_MIN} style={{ overflow: "visible" }}>
+                        <ResizablePanel
+                          id="workspace"
+                          defaultSize="52%"
+                          minSize={compact ? 0 : PROJECT_MIN}
+                          onResize={({ inPixels }) => frame.current?.style.setProperty("--workspace-width", `${inPixels}px`)}
+                          style={{ overflow: "visible" }}
+                        >
                           {workspaceLayer}
                         </ResizablePanel>
                       </ResizablePanelGroup>
@@ -971,6 +1024,22 @@ export function ProjectWorkbench({
             </IssuePeekActionsContext.Provider>
           </ListAnchorContext.Provider>
         </div>
+        {/* Fade in only. A ready board must never share a frame with the spinner. */}
+        {expanded && opening === "slow" && (
+          <motion.div
+            className={cn(
+              "pointer-events-none absolute inset-y-0 right-0 z-20 grid place-items-center",
+              single ? "w-full" : "w-[var(--workspace-width,52%)]",
+            )}
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            transition={{ duration: UI_MOTION_DURATION.fast, ease: UI_EASE_OUT }}
+          >
+            <span className="inline-flex rounded-full bg-surface p-2 text-muted-foreground shadow-surface">
+              <Spinner />
+            </span>
+          </motion.div>
+        )}
         {/* Preserve board and column scroll nodes, but suspend hidden shortcuts and effects. */}
         {visited && (
           <Activity mode={expanded ? "visible" : "hidden"}>
@@ -978,7 +1047,7 @@ export function ProjectWorkbench({
               data-mc="object-page"
               data-type="project"
               data-testid="project-workbench-expanded"
-              className={cn("absolute inset-0 z-10 flex min-h-0 min-w-0 flex-col bg-page-canvas", opening && "invisible")}
+              className={cn("absolute inset-0 z-10 flex min-h-0 min-w-0 flex-col bg-page-canvas", !single && "pt-12 before:absolute before:inset-x-0 before:top-0 before:h-12 before:border-b before:border-border", opening && "invisible")}
             >
               <ListAnchorContext.Provider value={anchor}>
                 {renderTasks()}

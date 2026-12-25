@@ -896,6 +896,17 @@ type searchResult struct {
 // trades the title, description, and comment content GIN fast paths for one
 // predictable pass over each relation within the selected workspace.
 func buildSearchQuery(phrase string, terms []string, queryNum int, hasNum bool, includeClosed bool, terminalStatusKeys []string, projectID pgtype.UUID, hiddenProjectIDs ...pgtype.UUID) (string, []any) {
+	return buildIssueSearchQuery(false, phrase, terms, queryNum, hasNum, includeClosed, terminalStatusKeys, projectID, hiddenProjectIDs...)
+}
+
+// buildSearchQueryWithoutComments is buildSearchQuery minus the comment scan,
+// its dominant cost. Number, title, and description matching and ranking are
+// the same; an issue that matches only through a comment is missing.
+func buildSearchQueryWithoutComments(phrase string, terms []string, queryNum int, hasNum bool, includeClosed bool, terminalStatusKeys []string, projectID pgtype.UUID, hiddenProjectIDs ...pgtype.UUID) (string, []any) {
+	return buildIssueSearchQuery(true, phrase, terms, queryNum, hasNum, includeClosed, terminalStatusKeys, projectID, hiddenProjectIDs...)
+}
+
+func buildIssueSearchQuery(skipComments bool, phrase string, terms []string, queryNum int, hasNum bool, includeClosed bool, terminalStatusKeys []string, projectID pgtype.UUID, hiddenProjectIDs ...pgtype.UUID) (string, []any) {
 	// Lowercase in Go so SQL only needs LOWER() on the column side.
 	phrase = strings.ToLower(phrase)
 	for i, term := range terms {
@@ -1123,14 +1134,31 @@ func buildSearchQuery(phrase string, terms []string, queryNum int, hasNum bool, 
 		commentWhere,
 		commentRowMatch,
 	)
-	// A digits-only query never scans comments. The empty stand-in carries the
-	// columns stage two reads (a digits-only query is always a single term), so
-	// number, title, and description matching and ranking stay unchanged.
-	if isDigitsOnly(phrase) {
-		commentMatchesCTE = `comment_matches AS (
-		SELECT NULL::uuid AS issue_id, FALSE AS comment_phrase, NULL::uuid AS snippet_comment_id
+	matchedCommentContent := "COALESCE(c.content, '')"
+	matchedCommentJoin := fmt.Sprintf("LEFT JOIN comment c ON c.id = pc.snippet_comment_id AND c.workspace_id = %s", wsParam)
+	// A digits-only query never reads comments, and neither does the pass that
+	// follows a full search that timed out. The empty stand-in carries every
+	// column stage two reads, so number, title, and description matching and
+	// ranking stay unchanged. The snippet join goes too: no plan can then fall
+	// back to the slow table.
+	if skipComments || isDigitsOnly(phrase) {
+		matchedCommentContent = "''::text"
+		matchedCommentJoin = ""
+		standInColumns := []string{
+			"NULL::uuid AS issue_id",
+			"FALSE AS comment_phrase",
+			"NULL::uuid AS snippet_comment_id",
+		}
+		if len(termContainsParams) > 1 {
+			for index := range termContainsParams {
+				standInColumns = append(standInColumns, fmt.Sprintf("FALSE AS comment_term_%d", index))
+			}
+			standInColumns = append(standInColumns, "FALSE AS comment_all_terms")
+		}
+		commentMatchesCTE = fmt.Sprintf(`comment_matches AS (
+		SELECT %s
 		WHERE FALSE
-	)`
+	)`, strings.Join(standInColumns, ", "))
 	}
 
 	// Stage two combines the two narrow sources, applies the legacy eligibility
@@ -1255,7 +1283,14 @@ func buildSearchQuery(phrase string, terms []string, queryNum int, hasNum bool, 
 		}
 		matchSourceParts = append(matchSourceParts, "WHEN ("+strings.Join(descriptionTerms, " AND ")+") THEN 'description'")
 	}
-	matchSourceExpr := "CASE " + strings.Join(matchSourceParts, " ") + " ELSE 'comment' END"
+	// Without comments, only two kinds of match get past the rules above: an
+	// issue number, labelled like an identifier lookup, and terms split between
+	// the title and the description, where the title holds at least one of them.
+	fallbackSource := "comment"
+	if skipComments {
+		fallbackSource = "title"
+	}
+	matchSourceExpr := "CASE " + strings.Join(matchSourceParts, " ") + " ELSE '" + fallbackSource + "' END"
 
 	rankedCandidatesCTE := fmt.Sprintf(`ranked_candidates AS (
 		SELECT im.issue_id, im.activity_at, cm.snippet_comment_id,
@@ -1286,26 +1321,27 @@ func buildSearchQuery(phrase string, terms []string, queryNum int, hasNum bool, 
 		i.start_date, i.due_date, i.created_at, i.updated_at, i.last_activity_at, i.number, i.project_id,
 		i.revision, i.duplicate_of_issue_id,
 		pc.match_source,
-		COALESCE(c.content, '') AS matched_comment_content
+		%s AS matched_comment_content
 	FROM page_candidates pc
 	JOIN issue i ON i.id = pc.issue_id AND i.workspace_id = %s
-	LEFT JOIN comment c ON c.id = pc.snippet_comment_id AND c.workspace_id = %s
+	%s
 	ORDER BY pc.cancelled_rank, pc.direct_rank, pc.search_score DESC, pc.activity_at DESC, pc.issue_id ASC`,
 		issueMatchesCTE,
 		commentMatchesCTE,
 		rankedCandidatesCTE,
 		pageCandidatesCTE,
+		matchedCommentContent,
 		wsParam,
-		wsParam,
+		matchedCommentJoin,
 	)
 
 	return query, args
 }
 
 // readIssueSearchResults runs one issue search statement on starter.
-func readIssueSearchResults(ctx context.Context, starter txStarter, sqlQuery string, args []any) ([]searchResult, error) {
+func readIssueSearchResults(ctx context.Context, starter txStarter, timeout time.Duration, sqlQuery string, args []any) ([]searchResult, error) {
 	var results []searchResult
-	err := runSearchQuery(ctx, starter, sqlQuery, args, func(rows pgx.Rows) error {
+	err := runSearchQueryWithTimeout(ctx, starter, timeout, sqlQuery, args, func(rows pgx.Rows) error {
 		for rows.Next() {
 			var sr searchResult
 			if err := rows.Scan(
@@ -1373,10 +1409,6 @@ func (h *Handler) searchIssueByIdentifier(ctx context.Context, workspaceID pgtyp
 }
 
 func (h *Handler) SearchIssues(w http.ResponseWriter, r *http.Request) {
-	r = h.withListBlockerViewer(r)
-	ctx := r.Context()
-	workspaceID := h.resolveWorkspaceID(r)
-
 	q := r.URL.Query().Get("q")
 	if q == "" {
 		writeError(w, http.StatusBadRequest, "q parameter is required")
@@ -1401,6 +1433,46 @@ func (h *Handler) SearchIssues(w http.ResponseWriter, r *http.Request) {
 
 	includeClosed := r.URL.Query().Get("include_closed") == "true"
 
+	// Only a caller that can say "comments were not fully searched" asks for
+	// partial results; the rest keep the 503. A later page would mix two result
+	// sets and repeat or skip rows, and a digits-only query has no comment scan
+	// to drop.
+	allowPartial := r.URL.Query().Get("allow_partial") == "true" && offset == 0 && !isDigitsOnly(q)
+	if allowPartial {
+		// The deadline covers the whole request, including the lookups before and
+		// after the search. Set it before withListBlockerViewer, which keeps this
+		// request for the project access lookup behind blocked_by.
+		deadlineCtx, cancel := context.WithTimeout(r.Context(), issueSearchPartialDeadline)
+		defer cancel()
+		r = r.WithContext(deadlineCtx)
+	}
+	r = h.withListBlockerViewer(r)
+	ctx := r.Context()
+	workspaceID := h.resolveWorkspaceID(r)
+
+	commentsIncomplete := false
+	deadlinePassed := func() bool {
+		return allowPartial && errors.Is(ctx.Err(), context.DeadlineExceeded)
+	}
+	writeTimeout := func() {
+		switch {
+		case commentsIncomplete:
+			slog.Warn("search issues timed out without comments",
+				"workspace_id", workspaceID,
+				"deadline", issueSearchPartialDeadline)
+		case allowPartial:
+			slog.Warn("search issues timed out",
+				"workspace_id", workspaceID,
+				"deadline", issueSearchPartialDeadline)
+		default:
+			slog.Warn("search issues timed out",
+				"workspace_id", workspaceID,
+				"query", q,
+				"timeout", searchStatementTimeout)
+		}
+		writeError(w, http.StatusServiceUnavailable, "search timed out; please refine your query or try again")
+	}
+
 	wsUUID, ok := parseUUIDOrBadRequest(w, workspaceID, "workspace_id")
 	if !ok {
 		return
@@ -1424,6 +1496,10 @@ func (h *Handler) SearchIssues(w http.ResponseWriter, r *http.Request) {
 			if writeQueryCancellation(w, r, err) {
 				return
 			}
+			if deadlinePassed() {
+				writeTimeout()
+				return
+			}
 			slog.Warn("expand terminal status categories failed", append(logger.RequestAttrs(r), "error", err)...)
 			writeError(w, http.StatusInternalServerError, "failed to resolve status categories")
 			return
@@ -1431,17 +1507,17 @@ func (h *Handler) SearchIssues(w http.ResponseWriter, r *http.Request) {
 		terminalStatusKeys = resolvedKeys
 	}
 
-	hidden, ok := h.requestHiddenProjects(w, r, uuidToString(wsUUID))
-	if !ok {
+	hidden, err := h.hiddenProjects(r, uuidToString(wsUUID))
+	if err != nil {
+		if deadlinePassed() {
+			writeTimeout()
+			return
+		}
+		writeProjectAccessError(w, r, uuidToString(wsUUID), err)
 		return
 	}
 	prefix := h.getIssuePrefix(ctx, wsUUID)
-	var results []searchResult
-	var err error
-	if number, ok := parseWorkspaceIdentifier(q, prefix); ok {
-		results, err = h.searchIssueByIdentifier(ctx, wsUUID, number, offset, includeClosed, terminalStatusKeys, projectFilter, hidden)
-	} else {
-		sqlQuery, args := buildSearchQuery(q, terms, queryNum, hasNum, includeClosed, terminalStatusKeys, projectFilter, hidden.Param()...)
+	runTextSearch := func(timeout time.Duration, sqlQuery string, args []any) ([]searchResult, error) {
 		// Fill placeholder args: $4 = workspace_id, last two = limit, offset
 		args[3] = wsUUID
 		args[len(args)-2] = limit
@@ -1449,10 +1525,22 @@ func (h *Handler) SearchIssues(w http.ResponseWriter, r *http.Request) {
 
 		// Matches may briefly lag a commit. Access was resolved on primary above and
 		// is bound into the query.
-		results, err = dbreader.ReadTx(ctx, h.ReadSelector, dbreader.BusinessIssueSearch, dbreader.EventualConsistency, h.TxStarter,
+		return dbreader.ReadTx(ctx, h.ReadSelector, dbreader.BusinessIssueSearch, dbreader.EventualConsistency, h.TxStarter,
 			func(ctx context.Context, starter dbreader.TxStarter) ([]searchResult, error) {
-				return readIssueSearchResults(ctx, starter, sqlQuery, args)
+				return readIssueSearchResults(ctx, starter, timeout, sqlQuery, args)
 			})
+	}
+	var results []searchResult
+	if number, ok := parseWorkspaceIdentifier(q, prefix); ok {
+		results, err = h.searchIssueByIdentifier(ctx, wsUUID, number, offset, includeClosed, terminalStatusKeys, projectFilter, hidden)
+	} else {
+		sqlQuery, args := buildSearchQuery(q, terms, queryNum, hasNum, includeClosed, terminalStatusKeys, projectFilter, hidden.Param()...)
+		results, err = runTextSearch(effectiveSearchStatementTimeout(), sqlQuery, args)
+		if allowPartial && isSearchStatementTimeout(err) && ctx.Err() == nil {
+			commentsIncomplete = true
+			sqlQuery, args = buildSearchQueryWithoutComments(q, terms, queryNum, hasNum, includeClosed, terminalStatusKeys, projectFilter, hidden.Param()...)
+			results, err = runTextSearch(issueSearchPartialTimeout, sqlQuery, args)
+		}
 	}
 	if err != nil {
 		if writeQueryCancellation(w, r, err) {
@@ -1463,12 +1551,8 @@ func (h *Handler) SearchIssues(w http.ResponseWriter, r *http.Request) {
 		// specific query") from a generic 500. This is the fail-fast
 		// path when GIN search indexes are absent or the database is
 		// overloaded; see runSearchQuery header for context.
-		if isSearchStatementTimeout(err) {
-			slog.Warn("search issues timed out",
-				"workspace_id", workspaceID,
-				"query", q,
-				"timeout", searchStatementTimeout)
-			writeError(w, http.StatusServiceUnavailable, "search timed out; please refine your query or try again")
+		if isSearchStatementTimeout(err) || deadlinePassed() {
+			writeTimeout()
 			return
 		}
 		slog.Warn("search issues failed", "error", err, "workspace_id", workspaceID, "query", q)
@@ -1515,9 +1599,21 @@ func (h *Handler) SearchIssues(w http.ResponseWriter, r *http.Request) {
 	if writeQueryCancellation(w, r, ctx.Err()) {
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"issues": resp,
-	})
+	// The lookups that fill in each issue leave out what they cannot read, so a
+	// response past the deadline would be missing fields without saying so.
+	if deadlinePassed() {
+		writeTimeout()
+		return
+	}
+	payload := map[string]any{"issues": resp}
+	if commentsIncomplete {
+		slog.Warn("search issues returned partial results",
+			"workspace_id", workspaceID,
+			"full_timeout", searchStatementTimeout,
+			"results", len(results))
+		payload["comments_incomplete"] = true
+	}
+	writeJSON(w, http.StatusOK, payload)
 }
 
 // QueryIssues is the POST twin of ListIssues for filter sets too large for a
@@ -4915,7 +5011,7 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 		h.followHandoffStep(r.Context(), prevIssue, issue)
 	}
 	if issueRunTriggeredAgent(resp.RunOutcome) {
-		h.archiveActorInboxOnAgentTrigger(r.Context(), workspaceID, uuidToString(issue.ID), actorType, actorID)
+		h.archiveActorInboxOnAgentTrigger(r.Context(), workspaceID, uuidToString(issue.ID), actorType, actorID, issue.UpdatedAt)
 	}
 
 	// Sub-issue rules on the parent (the child_done system rule and sub-issue
@@ -5901,7 +5997,7 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 				h.followHandoffStep(r.Context(), prevIssue, issue)
 			}
 			if issueRunTriggeredAgent(runOutcome) {
-				h.archiveActorInboxOnAgentTrigger(r.Context(), workspaceID, issueID, actorType, actorID)
+				h.archiveActorInboxOnAgentTrigger(r.Context(), workspaceID, issueID, actorType, actorID, issue.UpdatedAt)
 			}
 
 			// No status change — not even → cancelled — cancels active tasks here,

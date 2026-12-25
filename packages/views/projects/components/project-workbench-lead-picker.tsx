@@ -112,7 +112,7 @@ export function ProjectWorkbenchLeadPicker({
         ) : (
           <span className="font-medium text-foreground">{leadLabel}</span>
         )}
-        <ChevronDown className="size-3 text-faint-foreground" />
+        <ChevronDown className="size-3 text-faint-foreground @max-[410px]/project-header:hidden" />
       </PopoverTrigger>
       <PopoverContent align="end" sideOffset={6} collisionPadding={12} className="w-[min(320px,calc(100vw-24px))] max-h-[min(360px,var(--available-height))] gap-0 overflow-hidden p-0">
         <div className="shrink-0 border-b border-border/70 px-4 py-2 text-micro font-medium text-muted-foreground">

@@ -224,6 +224,7 @@ export function useIssueStatusBranches({
   facets,
   facetsUpdatedAt = 0,
   facetsPending,
+  facetsPlaceholder = false,
   facetsFetching,
   relocateLiveStatusPatches = false,
   enabled,
@@ -234,6 +235,7 @@ export function useIssueStatusBranches({
   facets: IssueTableFacetsResponse | undefined;
   facetsUpdatedAt?: number;
   facetsPending: boolean;
+  facetsPlaceholder?: boolean;
   facetsFetching: boolean;
   /** Opt-in atomic cross-branch relocation for live status patches (List only). */
   relocateLiveStatusPatches?: boolean;
@@ -729,7 +731,7 @@ export function useIssueStatusBranches({
     () => statuses.flatMap((status) => branchData.get(status)?.rows ?? []),
     [branchData, statuses],
   );
-  const isTotalKnown = facets !== undefined;
+  const isTotalKnown = facets?.total !== undefined && !facetsPlaceholder;
   const total = facets?.total ?? issues.length;
   const settledScopeRef = useRef<string | null>(null);
   // Surface-level loading reflects only each branch's HEAD page on the initial

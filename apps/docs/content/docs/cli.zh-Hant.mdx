@@ -130,6 +130,8 @@ multica issue comment unpin <comment-id>
 multica issue runs MUL-123
 ```
 
+`multica issue search` 會搜尋標題、描述和評論。工作區評論很多時，可能來不及搜尋完全部評論。這時命令只列出標題和描述符合的任務，並在 stderr 給出提示；使用 `--output json` 時，結果裡會帶上 `"comments_incomplete": true`。只在評論裡符合的任務可能沒有列出，可以用 `--project <project-id>` 縮小範圍，或稍後再試。
+
 長描述或評論從 stdin 讀取，避免處理換行和引號：
 
 ```bash

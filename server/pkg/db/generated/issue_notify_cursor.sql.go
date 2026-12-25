@@ -873,7 +873,8 @@ func (q *Queries) LockIssueNotifyCursor(ctx context.Context, issueID pgtype.UUID
 
 const markHandoffAsResult = `-- name: MarkHandoffAsResult :exec
 UPDATE inbox_item
-SET details = (details - 'squad_handoff') || $1::jsonb
+SET details = (details - 'squad_handoff') || $1::jsonb, settled_at = NULL,
+    result_at = clock_timestamp()
 WHERE issue_id = $2
   AND recipient_type = 'member'
   AND type = 'new_comment'
@@ -888,7 +889,9 @@ type MarkHandoffAsResultParams struct {
 }
 
 // Turns the live handoff rows of a comment into its request's result, with the
-// details that result carries.
+// details that result carries. The result is news even if the recipient put an
+// agent to work since the handoff, so it does not stay settled, and result_at
+// keeps an action from before it that is still being carried out from settling it.
 func (q *Queries) MarkHandoffAsResult(ctx context.Context, arg MarkHandoffAsResultParams) error {
 	_, err := q.db.Exec(ctx, markHandoffAsResult, arg.ResultDetails, arg.IssueID, arg.CommentID)
 	return err
