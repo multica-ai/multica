@@ -962,6 +962,8 @@ describe("ProjectDetail shared project with private Lead chat", () => {
     const workbench = await screen.findByTestId("project-workbench");
     bare.rerender(projectDetailTree("?view=saved"));
     expect(workbench).toHaveAttribute("data-initial-right-tab", "");
+    bare.rerender(projectDetailTree("?view=saved&tab=issues"));
+    expect(screen.getByTestId("project-workbench")).toHaveAttribute("data-initial-right-tab", "issues");
     bare.unmount();
 
     const linked = renderProjectDetail("?view=saved");
