@@ -11,8 +11,9 @@ import { renderWithI18n } from "../test/i18n";
 import type { IssueWorkflow } from "@multica/core/types";
 import { WorkflowEditorPage } from "./workflow-editor-page";
 
-const { createWorkflow, statusEntries, savedWorkflows, previewWorkflowBrief } = vi.hoisted(() => ({
+const { createWorkflow, deleteWorkflow, statusEntries, savedWorkflows, previewWorkflowBrief } = vi.hoisted(() => ({
   createWorkflow: vi.fn(),
+  deleteWorkflow: vi.fn(),
   statusEntries: { current: [] as unknown[] },
   savedWorkflows: { current: [] as unknown[] },
   previewWorkflowBrief: vi.fn(),
@@ -30,20 +31,20 @@ vi.mock("@multica/core/issue-workflows", async (importOriginal) => ({
   useIssueWorkflows: () => ({ workflows: savedWorkflows.current, isLoaded: true }),
   useCreateIssueWorkflow: () => ({ mutateAsync: createWorkflow, isPending: false }),
   useUpdateIssueWorkflow: () => ({ mutateAsync: vi.fn(), isPending: false }),
-  useDeleteIssueWorkflow: () => ({ mutateAsync: vi.fn(), isPending: false }),
+  useDeleteIssueWorkflow: () => ({ mutateAsync: deleteWorkflow, isPending: false }),
 }));
 vi.mock("../common/actor-avatar", () => ({
   ActorAvatar: ({ actorId }: { actorId: string }) => <span data-testid={`avatar-${actorId}`} />,
 }));
 
-function renderEditor(props: { template?: "content"; canCreateStatus?: boolean; seed?: IssueWorkflow; workflowId?: string } = {}) {
+function renderEditor(props: { template?: "content"; canCreateStatus?: boolean; seed?: IssueWorkflow; workflowId?: string; onBack?: () => void; onGone?: () => void } = {}) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   qc.setQueryData(projectListOptions("ws-1").queryKey, [] as never);
   qc.setQueryData(agentListOptions("ws-1").queryKey, [{ id: "agent-1", name: "Builder", archived_at: null }] as never);
   qc.setQueryData(memberListOptions("ws-1").queryKey, [] as never);
   renderWithI18n(
     <QueryClientProvider client={qc}>
-      <WorkflowEditorPage workflowId={props.workflowId ?? null} seed={props.seed ?? null} canEdit onBack={vi.fn()} onOpen={vi.fn()} template={props.template} canCreateStatus={props.canCreateStatus} />
+      <WorkflowEditorPage workflowId={props.workflowId ?? null} seed={props.seed ?? null} canEdit onBack={props.onBack ?? vi.fn()} onGone={props.onGone ?? vi.fn()} onOpen={vi.fn()} template={props.template} canCreateStatus={props.canCreateStatus} />
     </QueryClientProvider>,
   );
 }
@@ -51,6 +52,7 @@ function renderEditor(props: { template?: "content"; canCreateStatus?: boolean; 
 afterEach(() => {
   cleanup();
   createWorkflow.mockReset();
+  deleteWorkflow.mockReset();
   previewWorkflowBrief.mockReset();
   statusEntries.current = [];
   savedWorkflows.current = [];
@@ -308,6 +310,33 @@ describe("WorkflowEditorPage when the status catalog changes", () => {
     await waitFor(() => expect(createWorkflow).toHaveBeenCalled());
     const steps = createWorkflow.mock.calls[0]![0].steps as { status_key?: string }[];
     expect(steps.map((s) => s.status_key)).toEqual(expect.arrayContaining(["drafting", "editing", "scheduled"]));
+  });
+});
+
+describe("WorkflowEditorPage for a workflow that is gone (MUL-12296)", () => {
+  it("offers a button back to the list", () => {
+    const onGone = vi.fn();
+    renderEditor({ workflowId: "wf-gone", onGone });
+
+    expect(screen.getByText("This workflow no longer exists.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "All workflows" }));
+    expect(onGone).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves the page for good after deleting its workflow", async () => {
+    deleteWorkflow.mockResolvedValue(undefined);
+    savedWorkflows.current = [
+      { id: "wf-1", workspace_id: "ws-1", name: "Release", description: "", is_default: false, owner_id: null, project_ids: [], created_at: "", updated_at: "", steps: [] },
+    ];
+    const onBack = vi.fn();
+    const onGone = vi.fn();
+    renderEditor({ workflowId: "wf-1", onBack, onGone });
+
+    await userEvent.click(screen.getByRole("button", { name: "More actions" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Delete" }));
+    await waitFor(() => expect(onGone).toHaveBeenCalledTimes(1));
+    expect(deleteWorkflow).toHaveBeenCalledWith("wf-1");
+    expect(onBack).not.toHaveBeenCalled();
   });
 });
 

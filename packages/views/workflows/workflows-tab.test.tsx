@@ -10,7 +10,10 @@ import type { IssueWorkflow, Project } from "@multica/core/types";
 import { renderWithI18n } from "../test/i18n";
 import { WorkflowsTab } from "./workflows-tab";
 
-const { workflows } = vi.hoisted(() => ({ workflows: [] as IssueWorkflow[] }));
+const { workflows, nav } = vi.hoisted(() => ({
+  workflows: [] as IssueWorkflow[],
+  nav: { search: "tab=workflows", push: vi.fn(), replace: vi.fn() },
+}));
 
 vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws-1" }));
 vi.mock("@multica/core/auth", () => ({
@@ -28,13 +31,20 @@ vi.mock("../navigation", () => ({
       {children}
     </a>
   ),
-  useNavigation: () => ({ searchParams: new URLSearchParams("tab=workflows"), pathname: "/acme/settings", push: vi.fn() }),
+  useNavigation: () => ({ searchParams: new URLSearchParams(nav.search), pathname: "/acme/settings", push: nav.push, replace: nav.replace }),
 }));
 vi.mock("../common/actor-avatar", () => ({
   ActorAvatar: ({ actorId }: { actorId: string }) => <span data-testid={`avatar-${actorId}`} />,
 }));
 vi.mock("../settings/components/issue-statuses-tab", () => ({ IssueStatusesTab: () => null }));
-vi.mock("./workflow-editor-page", () => ({ WorkflowEditorPage: () => null }));
+vi.mock("./workflow-editor-page", () => ({
+  WorkflowEditorPage: ({ onBack, onGone }: { onBack: () => void; onGone: () => void }) => (
+    <>
+      <button type="button" onClick={onBack}>back</button>
+      <button type="button" onClick={onGone}>leave missing</button>
+    </>
+  ),
+}));
 
 function project(id: string, title: string, workflowId: string | null = null): Project {
   return {
@@ -75,6 +85,9 @@ function renderTab(projects: Project[]) {
 afterEach(() => {
   cleanup();
   workflows.length = 0;
+  nav.search = "tab=workflows";
+  nav.push.mockReset();
+  nav.replace.mockReset();
 });
 
 describe("WorkflowsTab list (MUL-8377)", () => {
@@ -138,5 +151,21 @@ describe("WorkflowsTab list (MUL-8377)", () => {
     expect(within(chip("TodoLambda")).getByTestId("avatar-agent-1")).toBeTruthy();
     expect(chip("In ProgressProject lead")).toBeTruthy();
     expect(chip("In Review")).toBeTruthy();
+  });
+});
+
+describe("WorkflowsTab leaving the editor (MUL-12296)", () => {
+  // Desktop persists each tab's address and history, so a pushed entry would
+  // leave the dead address behind Back and in the saved tab.
+  it("replaces the address of a workflow that is gone with the list", () => {
+    nav.search = "tab=workflows&workflow=wf-gone";
+    renderTab([]);
+
+    fireEvent.click(screen.getByRole("button", { name: "leave missing" }));
+    expect(nav.replace).toHaveBeenCalledWith("/acme/settings?tab=workflows");
+    expect(nav.push).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "back" }));
+    expect(nav.push).toHaveBeenCalledWith("/acme/settings?tab=workflows");
   });
 });

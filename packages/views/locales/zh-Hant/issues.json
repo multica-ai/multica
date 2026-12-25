@@ -1898,6 +1898,7 @@
       "select_step": "選擇一列，設定任務進入時交給誰。",
       "unsaved": "有未儲存的修改",
       "not_found": "這個工作流已不存在。",
+      "back_to_list": "全部工作流",
       "default_note": "Default 是所有未選擇工作流的專案、以及專案之外檢視使用的看板。",
       "new_badge": "新建",
       "columns": "列",

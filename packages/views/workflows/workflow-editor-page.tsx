@@ -203,6 +203,7 @@ export function WorkflowEditorPage({
   canDuplicate = canEdit,
   canCreateStatus = canEdit,
   onBack,
+  onGone,
   onOpen,
 }: {
   workflowId: string | null;
@@ -218,6 +219,8 @@ export function WorkflowEditorPage({
    */
   canCreateStatus?: boolean;
   onBack: () => void;
+  /** Leaves a workflow that no longer exists, without keeping its address in history. */
+  onGone: () => void;
   /** Navigates to another workflow's editor (after create, or to a duplicate). */
   onOpen: (target: { id: string } | { duplicateOf: string }) => void;
 }) {
@@ -417,7 +420,7 @@ export function WorkflowEditorPage({
     try {
       await deleteWorkflow.mutateAsync(workflowId);
       toast.success(t(($) => $.workflows.settings.deleted));
-      onBack();
+      onGone();
     } catch (err) {
       toast.error(clientErrorMessage(err) ?? t(($) => $.workflows.settings.delete_error));
     }
@@ -426,8 +429,11 @@ export function WorkflowEditorPage({
   if (workflowId && isLoaded && !saved) {
     return (
       <div className="space-y-4">
-        <Breadcrumb onBack={onBack} current="" />
+        <Breadcrumb onBack={onGone} current="" />
         <p className="text-body text-muted-foreground">{t(($) => $.workflows.editor.not_found)}</p>
+        <Button variant="outline" size="sm" onClick={onGone}>
+          {t(($) => $.workflows.editor.back_to_list)}
+        </Button>
       </div>
     );
   }
