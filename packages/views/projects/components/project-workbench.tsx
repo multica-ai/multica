@@ -390,20 +390,28 @@ export function ProjectWorkbench({
     }
   }
 
+  // A sidebar revisit can restore the task view into the URL after chat
+  // has opened. Keep that URL unambiguous on the next reload too.
+  useEffect(() => {
+    if (entry || expanded || !router.searchParams.has("view")) return;
+    const params = new URLSearchParams(router.searchParams);
+    params.set("tab", "chat");
+    router.replace(currentPath({ ...router, searchParams: params }));
+  }, [entry, expanded, router]);
+
   const selectSurface = useCallback((tasks: boolean) => {
     setHasChoice(true);
     setExpanded(tasks);
     saveWorkbenchExpanded(project.id, tasks);
     const params = new URLSearchParams(router.searchParams);
     for (const key of ["tab", "layout", "mode", "chat", "alert"]) params.delete(key);
-    // Keep the saved view in memory for the return trip, but only include it
-    // in a shareable URL while its task surface is actually on screen.
-    if (!tasks) params.delete("view");
-    else if (activeView) params.set("view", activeView);
+    // Removing view would close the saved view on desktop. Keep its identity
+    // and make a return to chat explicit for refresh and history navigation.
+    if (!tasks && params.has("view")) params.set("tab", "chat");
     if (params.toString() !== router.searchParams.toString()) {
       router.replace(currentPath({ ...router, searchParams: params }));
     }
-  }, [activeView, project.id, router]);
+  }, [project.id, router]);
 
   const handleExpandIssues = useCallback(() => {
     const wbState = workbenchIssueStore.getState();

@@ -38,19 +38,15 @@ export function useIssueViewUrlSync(scope: IssueViewScope) {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- adopt once per mount
   }, []);
 
-  // Projects can reopen in chat with a task view still in memory. Only a
-  // subsequent selection should put that view back into the URL.
-  const previousView = useRef(activeViewId);
   // Store → URL. replaceState keeps back-button history clean: opening and
   // closing views is view state, not navigation.
   useEffect(() => {
-    if (scope.scope_type === "project" && previousView.current === activeViewId) return;
-    previousView.current = activeViewId;
+    if (!adopted.current) return;
     const url = new URL(window.location.href);
     const current = url.searchParams.get("view");
     if ((activeViewId ?? null) === (current ?? null)) return;
     if (activeViewId) url.searchParams.set("view", activeViewId);
     else url.searchParams.delete("view");
     window.history.replaceState(window.history.state, "", url.toString());
-  }, [activeViewId, scope.scope_type]);
+  }, [activeViewId]);
 }

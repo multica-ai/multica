@@ -528,7 +528,7 @@ describe("ProjectWorkbench right sidebar shortcut", () => {
     },
   );
 
-  it("keeps the active saved view label but drops its link when returning to chat", () => {
+  it("keeps the saved view and explicitly opens chat on refresh", () => {
     navigation.searchParams = new URLSearchParams("view=saved");
     const active = useActiveIssueViewStore.getState();
     active.setActive("ws-1:project:proj-1", "saved");
@@ -536,7 +536,7 @@ describe("ProjectWorkbench right sidebar shortcut", () => {
     try {
       const first = renderWorkbench({ initialRightTab: "issues" });
       fireEvent.click(screen.getByTestId("project-workbench-restore-split-btn"));
-      expect(navigation.replace).toHaveBeenLastCalledWith("/dev/projects/proj-1");
+      expect(navigation.replace).toHaveBeenLastCalledWith("/dev/projects/proj-1?view=saved&tab=chat");
       expect(screen.getByTestId("project-workbench-expand-btn")).toHaveTextContent("Issue table");
       first.unmount();
     } finally {

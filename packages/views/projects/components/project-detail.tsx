@@ -334,7 +334,12 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [workbenchEnabled, linkedLayout, projectId],
   );
-  const linkedIssues = !!linkedLayout || !!router.searchParams.get("view");
+  // Both platforms can write an in-memory view into a bare project URL
+  // after mount. Only an incoming view link should override the saved surface.
+  const viewParam = router.searchParams.get("view");
+  const [arrival, setArrival] = useState(() => ({ projectId, view: viewParam }));
+  if (arrival.projectId !== projectId) setArrival({ projectId, view: viewParam });
+  const linkedIssues = !!linkedLayout || (!!viewParam && viewParam === arrival.view);
   const rememberedTab = useProjectTabStore((s) => s.lastTab[projectId]);
   const rememberTab = useProjectTabStore((s) => s.remember);
   const tab: ProjectTab = isProjectTab(tabParam)

@@ -956,6 +956,20 @@ describe("ProjectDetail mobile layout", () => {
 });
 
 describe("ProjectDetail shared project with private Lead chat", () => {
+  it("opens incoming view links without treating a restored view as a task entry", async () => {
+    qc.setQueryData(["workspaces"], [{ id: "workspace-1", feature_flags: { multica_v1: true } }]);
+    const bare = renderProjectDetail();
+    const workbench = await screen.findByTestId("project-workbench");
+    bare.rerender(projectDetailTree("?view=saved"));
+    expect(workbench).toHaveAttribute("data-initial-right-tab", "");
+    bare.unmount();
+
+    const linked = renderProjectDetail("?view=saved");
+    expect(await screen.findByTestId("project-workbench")).toHaveAttribute("data-initial-right-tab", "issues");
+    linked.rerender(projectDetailTree("?view=saved&tab=chat"));
+    expect(screen.getByTestId("project-workbench")).toHaveAttribute("data-open-conversation", "true");
+  });
+
   it.each(["tab=chat", "tab=overview", "tab=issues&layout=list"])(
     "keeps the same workbench when consuming %s",
     async (query) => {
