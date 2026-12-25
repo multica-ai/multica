@@ -63,6 +63,10 @@ export function InvitationsPage({ invitationId, onBack }: InvitationsPageProps) 
   const userV1 = useAuthStore((s) => isWorkspaceMulticaV1Enabled(s.user));
   const { accept, decline } = useInvitationActions();
   const [error, setError] = useState<string | null>(null);
+  const [joinedFrom, setJoinedFrom] = useState<{
+    invitations: Invitation[];
+    notice: LinkedNotice | null;
+  } | null>(null);
 
   const { data: pending = [], isLoading } = useQuery(myInvitationListOptions());
   // Read once on arrival so the notice explains why a linked invitation is
@@ -123,15 +127,30 @@ export function InvitationsPage({ invitationId, onBack }: InvitationsPageProps) 
     });
   };
 
-  if (rows.length > 0 ? rows.some((row) => isWorkspaceMulticaV1Enabled(row)) : userV1) {
+  // Joining takes the invitation off the list before the workspace opens. The
+  // card stays as it was clicked until then, instead of turning into another
+  // invitation or an empty page on the way out.
+  const joining = accept.isPending || accept.isSuccess ? accept.variables.invitation : null;
+  const entering =
+    joining && (accept.isPending || accept.data?.some((w) => w.id === joining.workspace_id));
+  const shown = (entering && joinedFrom) || { invitations: rows, notice };
+
+  if (
+    shown.invitations.length > 0
+      ? shown.invitations.some((row) => isWorkspaceMulticaV1Enabled(row))
+      : userV1
+  ) {
     return (
       <JoinWorkspace
-        invitations={rows}
-        notice={notice}
-        joining={accept.isPending ? (accept.variables?.invitation.id ?? null) : null}
-        busy={busy}
+        invitations={shown.invitations}
+        notice={shown.notice}
+        joining={entering ? joining.id : null}
+        busy={busy || !!entering}
         error={error}
-        onJoin={handleAccept}
+        onJoin={(invitation, name) => {
+          setJoinedFrom(shown);
+          handleAccept(invitation, name);
+        }}
         onDecline={handleDecline}
         onBack={onBack}
         leaveTo={resolvePostAuthDestination(workspaces, hasOnboarded)}

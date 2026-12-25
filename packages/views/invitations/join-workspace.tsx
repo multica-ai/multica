@@ -50,7 +50,8 @@ export function JoinWorkspace({
   const { t } = useT("invite");
   const logout = useLogout();
   const user = useAuthStore((s) => s.user);
-  const firstTime = user?.onboarded_at == null;
+  // As of arrival: joining itself ends "first time" while the card is still up.
+  const [firstTime] = useState(user?.onboarded_at == null);
   const [name, setName] = useState(user?.name ?? "");
   const trimmed = name.trim();
   const ready = !firstTime || trimmed !== "";

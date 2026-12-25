@@ -455,6 +455,20 @@ describe("InvitationsPage in Multica 1.0", () => {
     expect(declineInvitation).not.toHaveBeenCalled();
   });
 
+  it("keeps the card as it was while the joined workspace opens", async () => {
+    const both = [mkInvite("inv-1", "ws-1", "Acme", V1), mkInvite("inv-2", "ws-2", "Beta", V1)];
+    listMyInvitations.mockResolvedValueOnce(both).mockResolvedValue([both[1]]);
+    renderPage();
+    fireEvent.click(within(await screen.findByText("Acme").then(() => row("Acme"))).getByRole("button", { name: "Join" }));
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith("/acme/projects"));
+    await waitFor(() => expect(listMyInvitations).toHaveBeenCalledTimes(2));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(screen.getByText("You have 2 invitations")).toBeInTheDocument();
+    expect(screen.getByRole("textbox")).toBeInTheDocument();
+    for (const button of screen.getAllByRole("button", { name: "Join" })) expect(button).toBeDisabled();
+  });
+
   it("says who is signed in when the link cannot be used", async () => {
     listMyInvitations.mockResolvedValue([]);
     getInvitation.mockRejectedValue(new ApiError("not found", 404, "Not Found"));
