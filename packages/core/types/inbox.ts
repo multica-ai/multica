@@ -138,6 +138,11 @@ export interface InboxItem {
   snoozed_until?: string | null;
   /** When that snooze began. */
   snoozed_at?: string | null;
+  /**
+   * When the viewer put an agent to work on the issue after this row arrived,
+   * which settles what it asked of them. Absent on servers that do not record it.
+   */
+  settled_at?: string | null;
 }
 
 /** One snoozed issue in the viewer's inbox (`GET /api/inbox/snoozed`). */

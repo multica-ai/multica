@@ -136,8 +136,15 @@ const CASES: Case[] = [
   { name: "a teammate dismissed an unread card", items: [{ ...FOLLOW_UP, read: false }], shown: "Needs me", unread: { needsMe: 1 } },
   { name: "I started a run after dismissal", items: [FOLLOW_UP], runs: ["me"], shown: "Working" },
   { name: "a separate question is still open", items: [FOLLOW_UP, QUESTION], runs: ["me"], shown: "Needs me", unread: { needsMe: 1 } },
+  { name: "a question asked before the viewer put an agent to work", items: [{ ...QUESTION, settled_at: at(20) }, RESULT], shown: "Needs me", unread: { needsMe: 1 } },
+  { name: "a new mention after the settled one", items: [{ type: "mentioned", settled_at: at(1) }, { type: "mentioned" }], shown: "Needs me", unread: { needsMe: 1 } },
+  { name: "a settled issue comes back from a later snooze", items: [{ type: "mentioned", settled_at: at(10), snoozed_until: at(20) }], shown: "Needs me", unread: { needsMe: 1 } },
+  { name: "the snooze ends while the run asked for before it goes on", items: [{ type: "mentioned", snoozed_until: at(40) }], runs: ["me"], shown: "Needs me", unread: { needsMe: 1 } },
 
   // Finished, or simply news: shown once in Updates.
+  { name: "the agent answers what the viewer replied to an earlier mention", items: [{ type: "mentioned", read: true, settled_at: at(1) }, RESULT], shown: "Updates", unread: { updates: 1 } },
+  { name: "an assignment and a failure settled by a new run that is over", items: [{ type: "issue_assigned", settled_at: at(20) }, { type: "task_failed", settled_at: at(20) }], shown: "Updates", unread: { updates: 1 } },
+  { name: "the viewer replied after the snooze ended", items: [{ type: "mentioned", snoozed_until: at(10), settled_at: at(20) }], shown: "Updates", unread: { updates: 1 } },
   { name: "the agent is done and nothing else runs", items: [RESULT], shown: "Updates", unread: { updates: 1 } },
   { name: "the finished result was read", items: [{ ...RESULT, read: true }], shown: "Updates" },
   { name: "one of three agents asked separately is done, the others still run", items: [RESULT], runs: ["other", "earlier"], shown: "Updates", unread: { updates: 1 } },
@@ -153,6 +160,7 @@ const CASES: Case[] = [
   { name: "the viewer started a new run after a failure", items: [{ type: "task_failed" }], runs: ["me"], shown: "Working" },
   { name: "agents hand over to each other, followed live", items: [{ details: { squad_handoff: "true" } }], runs: ["other"], shown: "Working" },
   { name: "a failed run is picked up by the leader, followed live", items: [{ type: "task_failed", details: { squad_handoff: "true" } }], runs: ["other"], shown: "Working" },
+  { name: "a result the viewer asked more about, picked up by another agent", items: [{ ...RESULT, settled_at: at(20) }], runs: ["other"], shown: "Working" },
   { name: "the status moves while an agent runs", items: [{ type: "status_changed" }], runs: ["other"], shown: "Working" },
   { name: "CI finished and the agent is back on it", items: [APPROVED_WAITING_FOR_CI], runs: ["other"], shown: "Working" },
 
@@ -224,6 +232,7 @@ describe("the notification a row presents", () => {
     ["a mention over a later comment", [{ type: "mentioned" }, {}], "item-0"],
     ["a failed run over a later comment", [{ type: "task_failed" }, {}], "item-0"],
     ["the newest thing to act on", [{ type: "task_failed" }, { type: "mentioned" }, {}], "item-1"],
+    ["the newest again once what it asked is settled", [{ type: "mentioned", settled_at: at(20) }, {}], "item-1"],
     ["a comment over a later live handoff's question", [{}, { ...QUESTION, details: { squad_handoff: "true" } }, {}], "item-2"],
   ])("is %s", (_name, items, shown) => {
     expect(present(items)).toBe(shown);

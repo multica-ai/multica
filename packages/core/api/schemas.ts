@@ -4175,6 +4175,7 @@ export const InboxItemListSchema = z.array(
       comment_id_borrowed: z.boolean().optional().catch(undefined),
       snoozed_until: z.string().nullish(),
       snoozed_at: z.string().nullish(),
+      settled_at: z.string().nullish().catch(null),
     })
     .loose(),
 );

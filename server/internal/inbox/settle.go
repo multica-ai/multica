@@ -1,0 +1,53 @@
+package inbox
+
+import (
+	"context"
+	"log/slog"
+
+	"github.com/multica-ai/multica/server/internal/events"
+	"github.com/multica-ai/multica/server/internal/util"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/protocol"
+)
+
+// SettleActorIssueInbox records on the actor's active notifications for an issue
+// that they put an agent to work on it, so what those asked stays dealt with
+// after the run is over. It keeps the rows, and whether they were read, as they
+// are. Open questions and other recipients' rows are untouched.
+func SettleActorIssueInbox(ctx context.Context, queries *db.Queries, pub Publisher, workspaceID, issueID, actorType, actorID string) {
+	if actorType != "member" {
+		return
+	}
+	wsUUID, err := util.ParseUUID(workspaceID)
+	if err != nil {
+		return
+	}
+	actorUUID, err := util.ParseUUID(actorID)
+	if err != nil {
+		return
+	}
+	issueUUID, err := util.ParseUUID(issueID)
+	if err != nil {
+		return
+	}
+	count, err := queries.SettleInboxByIssueKeepingQuestions(ctx, db.SettleInboxByIssueKeepingQuestionsParams{
+		WorkspaceID:   wsUUID,
+		RecipientType: "member",
+		RecipientID:   actorUUID,
+		IssueID:       issueUUID,
+	})
+	if err != nil {
+		slog.Error("settle actor issue inbox: query failed",
+			"workspace_id", workspaceID, "issue_id", issueID, "error", err)
+		return
+	}
+	if count == 0 {
+		return
+	}
+	// Every client refetches the inbox on a batch read of no rows.
+	publish(pub, events.Event{
+		Type:        protocol.EventInboxBatchRead,
+		WorkspaceID: workspaceID,
+		Payload:     map[string]any{"recipient_id": actorID, "count": 0},
+	})
+}

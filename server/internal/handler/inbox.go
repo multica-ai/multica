@@ -66,6 +66,9 @@ type InboxItemResponse struct {
 	// When that snooze began; the issue's rows written after it arrived
 	// while it was away.
 	SnoozedAt *string `json:"snoozed_at,omitempty"`
+	// When the recipient put an agent to work on the issue after this row
+	// arrived, which settles what it asked of them.
+	SettledAt *string `json:"settled_at,omitempty"`
 }
 
 func inboxToResponse(i db.InboxItem) InboxItemResponse {
@@ -87,6 +90,7 @@ func inboxToResponse(i db.InboxItem) InboxItemResponse {
 		Details:       json.RawMessage(i.Details),
 		SnoozedUntil:  timestampToPtr(i.SnoozedUntil),
 		SnoozedAt:     timestampToPtr(i.SnoozedAt),
+		SettledAt:     timestampToPtr(i.SettledAt),
 	}
 }
 
@@ -185,6 +189,7 @@ func inboxRowToResponse(r db.ListInboxItemsRow, issuePrefix string) InboxItemRes
 		Details:           json.RawMessage(r.Details),
 		SnoozedUntil:      timestampToPtr(r.SnoozedUntil),
 		SnoozedAt:         timestampToPtr(r.SnoozedAt),
+		SettledAt:         timestampToPtr(r.SettledAt),
 	}
 }
 

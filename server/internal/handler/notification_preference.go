@@ -273,8 +273,12 @@ func (h *Handler) ResolveAutoArchivePrompt(w http.ResponseWriter, r *http.Reques
 	h.GetNotificationPreferences(w, r)
 }
 
+// archiveActorInboxOnAgentTrigger clears the actor's own notifications on an
+// issue they just put an agent to work on. Those their preferences keep in the
+// inbox are settled instead, so they no longer ask for anything.
 func (h *Handler) archiveActorInboxOnAgentTrigger(ctx context.Context, workspaceID, issueID, actorType, actorID string) {
 	inbox.ArchiveActorIssueInbox(ctx, h.Queries, h.Bus, workspaceID, issueID, actorType, actorID, inbox.AutoArchiveAgentTriggerPref)
+	inbox.SettleActorIssueInbox(ctx, h.Queries, h.Bus, workspaceID, issueID, actorType, actorID)
 }
 
 // issueRunTriggeredAgent reports whether an issue write actually handed work to
