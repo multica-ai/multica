@@ -1,8 +1,13 @@
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo } from "react";
 import { projectListOptions } from "../projects/queries";
 import type { IssueWorkflow, Project } from "../types";
-import { defaultWorkflow, issueWorkflowListOptions, resolveProjectWorkflow } from "./queries";
+import {
+  defaultWorkflow,
+  issueWorkflowExistenceOptions,
+  issueWorkflowListOptions,
+  resolveProjectWorkflow,
+} from "./queries";
 
 const EMPTY: IssueWorkflow[] = [];
 
@@ -13,37 +18,30 @@ export function useIssueWorkflows(wsId: string): { workflows: IssueWorkflow[]; i
 }
 
 /**
- * - `present`: in the list, not yet loaded, or no workflow asked for
- * - `checking`: not in the cached list; asking the server for a fresh one
- * - `gone`: not in a list fetched since, so it was deleted
- * - `unverified`: not in the cached list, and the server could not be asked
+ * - `present`: in the list, or no workflow was asked for
+ * - `checking`: still loading the list, or asking the server about a workflow it lacks
+ * - `gone`: the server's current list lacks it, so it was deleted
+ * - `unverified`: the server could not be asked, or its answer was unusable
  */
 export type IssueWorkflowPresence = "present" | "checking" | "gone" | "unverified";
 
 /**
- * Whether a workflow still exists. The cached list alone cannot tell: it lacks
- * a workflow created moments ago until its realtime event refreshes the list.
+ * Whether a workflow still exists. The cached list cannot tell on its own: it
+ * lacks a workflow created moments ago until its realtime event refreshes it.
  */
 export function useIssueWorkflowPresence(wsId: string, workflowId: string | null): IssueWorkflowPresence {
-  const { data, dataUpdatedAt, isError, isFetching, isPaused, refetch } = useQuery({
-    ...issueWorkflowListOptions(wsId),
-    enabled: Boolean(wsId),
+  const list = useQuery({ ...issueWorkflowListOptions(wsId), enabled: Boolean(wsId) });
+  const listed = list.data?.some((w) => w.id === workflowId);
+  const existence = useQuery({
+    ...issueWorkflowExistenceOptions(wsId, workflowId ?? ""),
+    enabled: Boolean(wsId) && Boolean(workflowId) && listed === false,
   });
-  const absent = Boolean(workflowId) && data !== undefined && !data.some((w) => w.id === workflowId);
-  const [asked, setAsked] = useState<{ workflowId: string | null; dataUpdatedAt: number } | null>(null);
-  useEffect(() => {
-    if (!absent) return;
-    setAsked({ workflowId, dataUpdatedAt });
-    void refetch();
-    return () => setAsked(null);
-    // Asks once per absence; the list this fetches changes `dataUpdatedAt`.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [absent, workflowId, refetch]);
-
-  if (!absent) return "present";
-  if (asked?.workflowId !== workflowId) return "checking";
-  if (dataUpdatedAt !== asked.dataUpdatedAt) return "gone";
-  return !isFetching && (isError || isPaused) ? "unverified" : "checking";
+  if (!workflowId || listed) return "present";
+  if (listed === false) {
+    if (existence.data === false) return "gone";
+    return existence.isFetching ? "checking" : "unverified";
+  }
+  return list.isPaused || list.isError ? "unverified" : "checking";
 }
 
 /**

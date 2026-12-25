@@ -420,7 +420,7 @@ export function WorkflowEditorPage({
   const notFound = t(($) => $.workflows.editor.not_found);
   const onGoneRef = useRef(onGone);
   const mountedRef = useRef(true);
-  const deletingRef = useRef(false);
+  const [deleting, setDeleting] = useState(false);
   useEffect(() => {
     onGoneRef.current = onGone;
   });
@@ -430,16 +430,17 @@ export function WorkflowEditorPage({
       mountedRef.current = false;
     };
   }, []);
-  // Deleted elsewhere, or a saved tab reopened a workflow deleted since.
+  // Deleted elsewhere, or a saved tab reopened a workflow deleted since. While
+  // this page deletes it, `remove` leaves; if that fails, this decides again.
   useEffect(() => {
-    if (presence !== "gone" || deletingRef.current) return;
+    if (presence !== "gone" || deleting) return;
     toast.info(notFound, { id: `workflow-gone:${workflowId}` });
     onGoneRef.current();
-  }, [presence, workflowId, notFound]);
+  }, [presence, deleting, workflowId, notFound]);
 
   const remove = async () => {
     if (!workflowId) return;
-    deletingRef.current = true;
+    setDeleting(true);
     try {
       await deleteWorkflow.mutateAsync(workflowId);
       toast.success(t(($) => $.workflows.settings.deleted));
@@ -447,7 +448,7 @@ export function WorkflowEditorPage({
       // would navigate the tab they are on now.
       if (mountedRef.current) onGoneRef.current();
     } catch (err) {
-      deletingRef.current = false;
+      setDeleting(false);
       toast.error(clientErrorMessage(err) ?? t(($) => $.workflows.settings.delete_error));
     }
   };
@@ -464,7 +465,7 @@ export function WorkflowEditorPage({
     return (
       <div className="space-y-4">
         <Breadcrumb onBack={onGone} current="" />
-        <p className="text-body text-muted-foreground">{notFound}</p>
+        <p className="text-body text-muted-foreground">{t(($) => $.workflows.editor.load_failed)}</p>
         <Button variant="outline" size="sm" onClick={onGone}>
           {t(($) => $.workflows.editor.back_to_list)}
         </Button>

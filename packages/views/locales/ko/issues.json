@@ -1899,6 +1899,7 @@
       "unsaved": "저장하지 않은 변경 사항",
       "not_found": "이 워크플로는 더 이상 없습니다.",
       "back_to_list": "모든 워크플로",
+      "load_failed": "이 워크플로를 불러오지 못했습니다.",
       "default_note": "Default는 워크플로를 고르지 않은 프로젝트와 프로젝트 밖 보기에서 쓰는 보드입니다.",
       "new_badge": "새로 만듦",
       "columns": "열",

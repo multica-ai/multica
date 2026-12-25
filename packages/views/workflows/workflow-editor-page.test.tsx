@@ -46,11 +46,13 @@ function renderEditor(props: { template?: "content"; canCreateStatus?: boolean; 
   qc.setQueryData(projectListOptions("ws-1").queryKey, [] as never);
   qc.setQueryData(agentListOptions("ws-1").queryKey, [{ id: "agent-1", name: "Builder", archived_at: null }] as never);
   qc.setQueryData(memberListOptions("ws-1").queryKey, [] as never);
-  return renderWithI18n(
+  const page = () => (
     <QueryClientProvider client={qc}>
       <WorkflowEditorPage workflowId={props.workflowId ?? null} seed={props.seed ?? null} canEdit onBack={props.onBack ?? vi.fn()} onGone={props.onGone ?? vi.fn()} onOpen={vi.fn()} template={props.template} canCreateStatus={props.canCreateStatus} />
-    </QueryClientProvider>,
+    </QueryClientProvider>
   );
+  const result = renderWithI18n(page());
+  return { ...result, refresh: () => result.rerender(page()) };
 }
 
 afterEach(() => {
@@ -338,12 +340,13 @@ describe("WorkflowEditorPage for a workflow that is gone (MUL-12296)", () => {
     expect(screen.queryByText("This workflow no longer exists.")).toBeNull();
   });
 
-  it("offers a button back to the list when the server cannot be asked", () => {
+  it("says it could not load and offers the list when the server cannot be asked", () => {
     presence.current = "unverified";
     const onGone = vi.fn();
     renderEditor({ workflowId: "wf-gone", onGone });
 
-    expect(screen.getByText("This workflow no longer exists.")).toBeTruthy();
+    expect(screen.getByText("Could not load this workflow.")).toBeTruthy();
+    expect(screen.queryByRole("textbox")).toBeNull();
     expect(onGone).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "All workflows" }));
     expect(onGone).toHaveBeenCalledTimes(1);
@@ -382,6 +385,39 @@ describe("WorkflowEditorPage for a workflow that is gone (MUL-12296)", () => {
     finish();
     await waitFor(() => expect(toast.success).toHaveBeenCalled());
     expect(onGone).not.toHaveBeenCalled();
+  });
+
+  // The delete can commit and still report failure: its response is lost, or
+  // someone else's delete got there first.
+  it.each(["before", "after"])("leaves once when the workflow is confirmed gone %s its delete fails", async (order) => {
+    let fail!: (error: Error) => void;
+    deleteWorkflow.mockReturnValue(new Promise<void>((_, reject) => (fail = reject)));
+    savedWorkflows.current = [
+      { id: "wf-1", workspace_id: "ws-1", name: "Release", description: "", is_default: false, owner_id: null, project_ids: [], created_at: "", updated_at: "", steps: [] },
+    ];
+    const onGone = vi.fn();
+    const { refresh } = renderEditor({ workflowId: "wf-1", onGone });
+    await userEvent.click(screen.getByRole("button", { name: "More actions" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Delete" }));
+
+    const confirmGone = () => {
+      presence.current = "gone";
+      refresh();
+    };
+    if (order === "before") {
+      confirmGone();
+      expect(onGone).not.toHaveBeenCalled();
+    }
+    fail(new Error("network"));
+    await waitFor(() => expect(toast.error).toHaveBeenCalled());
+    if (order === "after") {
+      expect(onGone).not.toHaveBeenCalled();
+      confirmGone();
+    }
+    await waitFor(() => expect(onGone).toHaveBeenCalledTimes(1));
+    refresh();
+    expect(onGone).toHaveBeenCalledTimes(1);
+    expect(toast.info).toHaveBeenCalledTimes(1);
   });
 });
 

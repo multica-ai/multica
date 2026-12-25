@@ -1899,6 +1899,7 @@
       "unsaved": "有未保存的修改",
       "not_found": "这个工作流已不存在。",
       "back_to_list": "全部工作流",
+      "load_failed": "无法加载这个工作流。",
       "default_note": "\"默认\"是所有未选择工作流的项目，以及项目外视图使用的看板。",
       "new_badge": "新建",
       "columns": "列",

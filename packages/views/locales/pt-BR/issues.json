@@ -1985,6 +1985,7 @@
       "unsaved": "Alterações não salvas",
       "not_found": "Este fluxo de trabalho não existe mais.",
       "back_to_list": "Todos os fluxos de trabalho",
+      "load_failed": "Não foi possível carregar este fluxo de trabalho.",
       "default_note": "Padrão é o quadro de todos os projetos que não escolhem um fluxo de trabalho e das visualizações fora de um projeto.",
       "new_badge": "Novo",
       "columns": "Colunas",
