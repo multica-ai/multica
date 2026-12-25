@@ -14,6 +14,7 @@ import {
   inboxKeys,
   inboxListOptions,
   isInboxRowKnownRead,
+  isIssueInboxKnownRead,
   snoozedInboxOptions,
   useInboxUnreadCount,
 } from "../inbox/queries";
@@ -433,7 +434,11 @@ describe("inbox:new list refresh (MUL-12286)", () => {
     mountShell();
     mountList();
     await advance(LATENCY_MS * 2);
-    const knownRead = () => isInboxRowKnownRead(qc, "ws-1", "seed");
+    const knownRead = () => {
+      const row = isInboxRowKnownRead(qc, "ws-1", "seed");
+      expect(isIssueInboxKnownRead(qc, "ws-1", "issue-seed")).toBe(row);
+      return row;
+    };
     expect(knownRead()).toBe(true);
 
     // A request already out when the notification arrives lands without it.
