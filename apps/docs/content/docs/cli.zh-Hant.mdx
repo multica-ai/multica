@@ -237,7 +237,7 @@ multica issue comment list MUL-123 --thread <comment-id> --tail 5 --output json 
 ```
 
 - `--roots-only` 只返回頂層評論，每條附帶回複數和最近活動時間。
-- 不帶範圍參數的 `comment list` 預設返回最新 200 條評論（保留討論串根評論，並在 stderr 輸出 `--before` / `--before-id` 翻頁游標）；需要更大視窗時可傳 `--limit`（最大 2000）。
+- 不帶範圍參數的 `comment list` 預設返回最新 200 條評論（保留回覆所需的祖先評論，並在 stderr 輸出 `--before` / `--before-id` 翻頁游標，跨頁讀取時按 `id` 去重）；需要更大視窗時可傳 `--limit`（最大 2000）。
 - `--summary` 把每條內容截成預覽。
 - `--compact` 只作用於 JSON 輸出，去掉不帶資訊的欄位（例如重複的 `issue_id`、空陣列）。
 - 使用 `--compact` 時，JSON 還會省略 `question` 和 `question_answer`，但保留提問卡片的狀態。`question_open: true` 表示待回答，`question_answer_comment_id` 指向回答，`question_dismissed: true` 表示未回答就關閉了卡片。

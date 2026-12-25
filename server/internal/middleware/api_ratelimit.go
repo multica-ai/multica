@@ -376,23 +376,96 @@ func (l *APIRateLimiter) allow(ctx context.Context, b apiBucket) (*redis_rate.Re
 	return res, true
 }
 
-// drainExtra deducts up to extra additional units from b after a large 2xx PAT
-// response. AllowAtMost is used instead of AllowN because AllowN is a no-op
-// when extra exceeds Remaining, which would let a nearly empty bucket keep
-// serving large responses at 1 unit each.
+// chargeGCRADebtScript advances a redis_rate GCRA key's theoretical arrival
+// time (tat) by extra units after an already-admitted large PAT response.
+// Unlike AllowAtMost — which clamps at 0 remaining and drops any unpaid
+// deficit when a bucket is near empty — advancing tat ensures subsequent
+// requests wait until the large response's full byte cost has refilled.
+var chargeGCRADebtScript = redis.NewScript(`
+redis.replicate_commands()
+
+local rate_limit_key = KEYS[1]
+local burst = tonumber(ARGV[1])
+local rate = tonumber(ARGV[2])
+local period = tonumber(ARGV[3])
+local extra = tonumber(ARGV[4])
+local max_debt = tonumber(ARGV[5])
+
+local emission_interval = period / rate
+local burst_offset = emission_interval * burst
+local max_tat_lead = burst_offset + (emission_interval * max_debt)
+
+local jan_1_2017 = 1483228800
+local now_parts = redis.call("TIME")
+local now = (now_parts[1] - jan_1_2017) + (now_parts[2] / 1000000)
+
+local tat = redis.call("GET", rate_limit_key)
+if not tat then
+  tat = now
+else
+  tat = tonumber(tat)
+end
+tat = math.max(tat, now)
+
+local new_tat = tat + (emission_interval * extra)
+if new_tat - now > max_tat_lead then
+  new_tat = now + max_tat_lead
+end
+
+local reset_after = new_tat - now
+if reset_after > 0 then
+  redis.call("SET", rate_limit_key, new_tat, "EX", math.ceil(reset_after))
+end
+
+local allow_at = new_tat - burst_offset
+local diff = now - allow_at
+local remaining = math.floor(diff / emission_interval)
+if remaining < 0 then
+  remaining = 0
+end
+return {remaining, tostring(reset_after)}
+`)
+
+// drainExtra deducts extra units from b after a large 2xx PAT response,
+// recording unpaid units as GCRA debt so a near-empty bucket cannot serve a
+// stream of multi-megabyte responses at 1 refilled unit each.
 func (l *APIRateLimiter) drainExtra(ctx context.Context, b apiBucket, extra int) (*redis_rate.Result, bool) {
-	if extra <= 0 {
+	if extra <= 0 || l.rdb == nil {
 		return nil, false
 	}
 	ctx, cancel := context.WithTimeout(ctx, apiRateLimitTimeout)
 	defer cancel()
-	res, err := l.limiter.AllowAtMost(ctx, b.key, redis_rate.Limit{Rate: b.limit, Burst: b.effectiveBurst(), Period: b.period}, extra)
+	v, err := chargeGCRADebtScript.Run(
+		ctx,
+		l.rdb,
+		[]string{"rate:" + b.key},
+		b.effectiveBurst(),
+		b.limit,
+		b.period.Seconds(),
+		extra,
+		DefaultPATMaxExtraUnits,
+	).Result()
 	if err != nil {
 		l.record(b, APIRateLimitFailOpen)
 		slog.Debug("api rate limit: redis unavailable during byte-cost deduction", "class", b.class, "error", err)
 		return nil, false
 	}
-	return res, true
+	vals, okCast := v.([]any)
+	if !okCast || len(vals) < 2 {
+		return nil, false
+	}
+	remInt, _ := vals[0].(int64)
+	resetStr, _ := vals[1].(string)
+	resetSec, _ := strconv.ParseFloat(resetStr, 64)
+	var resetDur time.Duration
+	if resetSec > 0 {
+		resetDur = time.Duration(resetSec * float64(time.Second))
+	}
+	return &redis_rate.Result{
+		Allowed:    extra,
+		Remaining:  int(remInt),
+		ResetAfter: resetDur,
+	}, true
 }
 
 func patResponseUnits(bytes, unitBytes int) int {
@@ -568,14 +641,12 @@ func (s *heavyCommentState) bucket() (apiBucket, bool) {
 	}, true
 }
 
-func isLightweightOrIncrementalCommentQuery(q url.Values) bool {
-	if q.Get("since") != "" {
-		// Incremental --since polls may return 0..N rows; let the handler run so
-		// small incremental polls succeed even after full reads were throttled,
-		// while oversized --since windows (>= heavyBytes) are still caught before
-		// the response body is written.
-		return true
-	}
+// isBoundedCommentProjection reports whether the query uses one of the bounded
+// projections recommended in the 429 guidance (summary=true or --thread with
+// --tail <= 50). Those projections are exempt from the per-issue heavy-comment
+// bucket in both precheck and post-marshal charging (they still count normally
+// against the caller's global byte-weighted PAT allowance).
+func isBoundedCommentProjection(q url.Values) bool {
 	if q.Get("summary") == "true" {
 		return true
 	}
@@ -605,7 +676,8 @@ func AdmitCommentListFetch(w http.ResponseWriter, r *http.Request, canonicalIssu
 }
 
 func (s *heavyCommentState) precheck(w http.ResponseWriter, r *http.Request) bool {
-	if s.action != entitlement.ActionEnforce || isLightweightOrIncrementalCommentQuery(r.URL.Query()) {
+	q := r.URL.Query()
+	if s.action != entitlement.ActionEnforce || q.Get("since") != "" || isBoundedCommentProjection(q) {
 		return true
 	}
 	b, ok := s.bucket()
@@ -654,7 +726,7 @@ func (l *APIRateLimiter) HeavyCommentRead(issueParam string) func(http.Handler) 
 
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			class, userID := requestClass(r)
-			if class != APIRateLimitPAT || userID == "" {
+			if class != APIRateLimitPAT || userID == "" || isBoundedCommentProjection(r.URL.Query()) {
 				next.ServeHTTP(w, r)
 				return
 			}
@@ -762,7 +834,7 @@ func (w *heavyCommentWriter) decideHeavyAndCommit() {
 	}
 	w.state.limiter.record(b, APIRateLimitReject)
 	w.refused = true
-	for _, h := range []string{"Content-Length", "X-Comments-Truncated", "X-Multica-Next-Before", "X-Multica-Next-Before-Id"} {
+	for _, h := range []string{"Content-Length", "X-Comments-Truncated", "X-Comments-Context-Incomplete", "X-Multica-Next-Before", "X-Multica-Next-Before-Id"} {
 		w.Header().Del(h)
 	}
 	writeAPIRateLimited(w.ResponseWriter, b, res.RetryAfter)

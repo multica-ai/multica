@@ -51,6 +51,13 @@ func apiRateLimitConfigFromEnv(trustedProxies []netip.Prefix) middleware.APIRate
 	}
 }
 
+func effectiveAPIRateLimitConfig(cfg middleware.APIRateLimitConfig, cloudEnabled bool) middleware.APIRateLimitConfig {
+	if strings.TrimSpace(os.Getenv("RATE_LIMIT_API_PAT_HEAVY_COMMENTS_PER_HOUR")) == "" && (cloudEnabled || cfg.PATPerHour > 0) {
+		cfg.PATHeavyCommentsPerHour = middleware.DefaultPATHeavyCommentsPerHour
+	}
+	return cfg
+}
+
 func newAPIRateLimiter(
 	cfg middleware.APIRateLimitConfig,
 	rdb redis.UniversalClient,
@@ -62,9 +69,7 @@ func newAPIRateLimiter(
 	if gates.Enabled() {
 		deps.Gates = gates
 	}
-	if _, explicit := os.LookupEnv("RATE_LIMIT_API_PAT_HEAVY_COMMENTS_PER_HOUR"); !explicit && (deps.Gates != nil || cfg.PATPerHour > 0) {
-		cfg.PATHeavyCommentsPerHour = middleware.DefaultPATHeavyCommentsPerHour
-	}
+	cfg = effectiveAPIRateLimitConfig(cfg, deps.Gates != nil)
 	if metrics != nil {
 		deps.Metrics = metrics
 	}

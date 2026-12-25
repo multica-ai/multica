@@ -96,4 +96,30 @@ func TestAPIRateLimitConfigFromEnvDefaultsAndOverrides(t *testing.T) {
 		t.Fatalf("overridden heavy comments = (%d, %d), want (45, 8)",
 			overridden.PATHeavyCommentsPerHour, overridden.PATHeavyCommentsBurst)
 	}
+
+	// Docker Compose passes unset env vars as empty strings (""): when PAT rate
+	// limiting is active (self-hosted PATPerHour > 0 or Cloud connected), empty
+	// string must still enable the 30/hour default, whereas explicit "0" disables it.
+	t.Setenv("RATE_LIMIT_API_ACTION", "enforce")
+	t.Setenv("RATE_LIMIT_API_PAT_PER_HOUR", "2500")
+	t.Setenv("RATE_LIMIT_API_PAT_HEAVY_COMMENTS_PER_HOUR", "")
+	t.Setenv("RATE_LIMIT_API_PAT_HEAVY_COMMENTS_ACTION", "")
+	composeCfg := effectiveAPIRateLimitConfig(apiRateLimitConfigFromEnv(nil), false)
+	if composeCfg.PATHeavyCommentsPerHour != middleware.DefaultPATHeavyCommentsPerHour {
+		t.Fatalf("empty env with PATPerHour>0: PATHeavyCommentsPerHour = %d, want %d",
+			composeCfg.PATHeavyCommentsPerHour, middleware.DefaultPATHeavyCommentsPerHour)
+	}
+
+	t.Setenv("RATE_LIMIT_API_PAT_PER_HOUR", "0")
+	cloudCfg := effectiveAPIRateLimitConfig(apiRateLimitConfigFromEnv(nil), true)
+	if cloudCfg.PATHeavyCommentsPerHour != middleware.DefaultPATHeavyCommentsPerHour {
+		t.Fatalf("empty env with Cloud enabled: PATHeavyCommentsPerHour = %d, want %d",
+			cloudCfg.PATHeavyCommentsPerHour, middleware.DefaultPATHeavyCommentsPerHour)
+	}
+
+	t.Setenv("RATE_LIMIT_API_PAT_HEAVY_COMMENTS_PER_HOUR", "0")
+	disabledCfg := effectiveAPIRateLimitConfig(apiRateLimitConfigFromEnv(nil), true)
+	if disabledCfg.PATHeavyCommentsPerHour != 0 {
+		t.Fatalf("explicit 0 env: PATHeavyCommentsPerHour = %d, want 0", disabledCfg.PATHeavyCommentsPerHour)
+	}
 }

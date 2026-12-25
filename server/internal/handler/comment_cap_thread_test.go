@@ -358,45 +358,61 @@ func TestListComments_UntailedThreadExactCapStillFolds(t *testing.T) {
 	}
 }
 
-// TestListComments_DeepChainBeyondBudgetIsPrunedNotOrphaned exercises the depth
-// budget. A chain deeper than commentThreadMaxDepth cannot be closed, so the
-// affected reply is dropped rather than returned as an unrenderable orphan. The
-// response must stay bounded and must terminate.
-func TestListComments_DeepChainBeyondBudgetIsPrunedNotOrphaned(t *testing.T) {
+// TestListComments_DeepChainBeyondBudgetPreservesNewestRepliesAndPagesCompletely
+// exercises the depth budget on ListComments. When a verified same-tenant reply
+// chain is deeper than commentThreadMaxDepth, ListComments must stay bounded,
+// retain the window's replies (advertising X-Comments-Context-Incomplete), and
+// yield every comment across --before pages without dropping the newest page to [].
+func TestListComments_DeepChainBeyondBudgetPreservesNewestRepliesAndPagesCompletely(t *testing.T) {
 	shrinkListCapsForTest(t)
 	issueID := createIssueForTimeline(t, "deep chain beyond budget")
 
 	base := time.Now().UTC().Add(-6 * time.Hour).Truncate(time.Second)
-	// A chain deeper than the walk is allowed to climb.
-	depth := commentThreadMaxDepth + 6
-	rootID := seedCommentRow(t, issueID, base, "chain root", nil, nil)
-	parent := rootID
-	for i := 0; i < depth; i++ {
-		parent = seedCommentRow(t, issueID, base.Add(time.Duration(i+1)*time.Second), "chain link", &parent, nil)
+	totalChain := commentDefaultListLimit + commentThreadMaxDepth + 5
+	var chainIDs []string
+	var parent *string
+	for i := 0; i < totalChain; i++ {
+		id := seedCommentRow(t, issueID, base.Add(time.Duration(i)*time.Second), "chain link", parent, nil)
+		chainIDs = append(chainIDs, id)
+		p := id
+		parent = &p
 	}
-	// Push the whole chain out of the window.
-	bulkSeedComments(t, issueID, base.Add(time.Hour), commentHardCap+50)
-	// The newest comment is a reply at the bottom of that chain.
-	deepReplyID := seedCommentRow(t, issueID, time.Now().UTC().Truncate(time.Second), "deep reply", &parent, nil)
+	deepReplyID := chainIDs[len(chainIDs)-1]
 
-	_, rows := listComments(t, issueID, "")
-	if rows == nil {
-		t.Fatal("ListComments returned no rows")
+	w, rows := listComments(t, issueID, "fold=true")
+	if len(rows) == 0 {
+		t.Fatal("deep same-tenant reply chain dropped the newest page to []")
 	}
-
-	// Bounded: window plus at most the ancestor budget.
-	if len(rows) > commentHardCap+commentThreadContextBudget {
+	if len(rows) > commentDefaultListLimit+commentThreadContextBudget {
 		t.Errorf("returned %d comments, exceeds the provable bound of %d",
-			len(rows), commentHardCap+commentThreadContextBudget)
+			len(rows), commentDefaultListLimit+commentThreadContextBudget)
 	}
-	// The chain could not be closed, so the deep reply is dropped rather than
-	// emitted as an orphan.
+	if got := w.Header().Get(HeaderCommentsContextIncomplete); got != "true" {
+		t.Errorf("%s = %q, want true", HeaderCommentsContextIncomplete, got)
+	}
+	foundDeep := false
+	seenAcrossPages := make(map[string]struct{})
 	for _, c := range rows {
+		seenAcrossPages[c.ID] = struct{}{}
 		if c.ID == deepReplyID {
-			t.Error("the deep reply survived without a closed parent chain")
+			foundDeep = true
 		}
 	}
-	assertNoOrphanCommentRows(t, rows)
+	if !foundDeep {
+		t.Error("newest deep reply was omitted from the first page")
+	}
+
+	before, beforeID := nextThreadCursor(w)
+	for steps := 0; before != "" && steps < 10; steps++ {
+		wp, pageRows := listComments(t, issueID, "fold=true&"+cursorQuery(0, before, beforeID))
+		for _, c := range pageRows {
+			seenAcrossPages[c.ID] = struct{}{}
+		}
+		before, beforeID = nextThreadCursor(wp)
+	}
+	if len(seenAcrossPages) != len(chainIDs) {
+		t.Fatalf("cursor walk visited %d unique comments, want all %d", len(seenAcrossPages), len(chainIDs))
+	}
 }
 
 // TestListComments_SharedAncestorFetchedOnce checks the dedup in the walk: many
@@ -759,4 +775,20 @@ func TestListComments_DefaultWindowCursorPaginatesOlderComments(t *testing.T) {
 		got = append(got, pages[i]...)
 	}
 	eqIDs(t, got, want, "cursor-paged full set")
+}
+
+func TestListComments_UnresolvedFlatThreadDoesNotInflateSmallLimitWithSiblings(t *testing.T) {
+	shrinkListCapsForTest(t)
+	issueID := createIssueForTimeline(t, "flat thread small limit")
+	base := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
+
+	rootID := seedCommentRow(t, issueID, base, "root", nil, nil)
+	var replies []string
+	for i := 0; i < 5; i++ {
+		replies = append(replies, seedCommentRow(t, issueID, base.Add(time.Duration(i+1)*time.Second), "flat reply", &rootID, nil))
+	}
+
+	_, rows := listComments(t, issueID, "limit=1&fold=true")
+	// Only the newest reply plus its restored root should be returned, not all 4 older siblings.
+	eqIDs(t, ids(rows), []string{rootID, replies[4]}, "limit=1 on flat unresolved thread")
 }

@@ -909,6 +909,11 @@ func TestListComments_FlagCombinationRules(t *testing.T) {
 			status: http.StatusBadRequest,
 		},
 		{
+			name:   "limit + since rejected",
+			query:  "limit=1&since=" + url.QueryEscape(time.Now().UTC().Add(-time.Hour).Format(time.RFC3339)),
+			status: http.StatusBadRequest,
+		},
+		{
 			name:   "zero recent rejected",
 			query:  "recent=0",
 			status: http.StatusBadRequest,

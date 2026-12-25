@@ -405,6 +405,12 @@ var (
 // truncation cannot be described as a timeline activity kind.
 const HeaderCommentsTruncated = "X-Comments-Truncated"
 
+// HeaderCommentsContextIncomplete signals that an ancestor chain exceeded the
+// per-request parent-closure depth/row budget: the window's verified
+// same-tenant replies are retained so pagination never skips comments, while
+// older ancestors reside on earlier cursor pages.
+const HeaderCommentsContextIncomplete = "X-Comments-Context-Incomplete"
+
 // commentProbeLimit reads one row past the cap so a truncated read can be told
 // apart from an issue holding exactly commentHardCap comments. The difference
 // matters: exact-cap reads are complete and must not advertise data loss.
@@ -597,8 +603,8 @@ func (h *Handler) ListComments(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, "invalid limit parameter; expected positive integer")
 			return
 		}
-		if rootsOnly || threadStr != "" || recentStr != "" {
-			writeError(w, http.StatusBadRequest, "limit cannot be combined with roots_only, thread, or recent")
+		if rootsOnly || threadStr != "" || recentStr != "" || sinceTime.Valid {
+			writeError(w, http.StatusBadRequest, "limit cannot be combined with since, roots_only, thread, or recent")
 			return
 		}
 		listLimit = min(n, commentHardCap)
@@ -664,6 +670,7 @@ func (h *Handler) ListComments(w http.ResponseWriter, r *http.Request) {
 		Issue:         issue,
 		Since:         sinceTime,
 		ListLimit:     listLimit,
+		Fold:          fold,
 		ThreadAnchor:  threadStr,
 		ThreadTail:    threadTail,
 		ThreadTailSet: threadTailSet,
@@ -792,6 +799,9 @@ func (h *Handler) ListComments(w http.ResponseWriter, r *http.Request) {
 	if result.CommentsTruncated {
 		w.Header().Set(HeaderCommentsTruncated, "true")
 	}
+	if result.ContextIncomplete {
+		w.Header().Set(HeaderCommentsContextIncomplete, "true")
+	}
 
 	writeJSON(w, http.StatusOK, resp)
 }
@@ -835,6 +845,7 @@ type fetchCommentsArgs struct {
 	Issue         db.Issue
 	Since         pgtype.Timestamptz
 	ListLimit     int
+	Fold          bool
 	RootsOnly     bool
 	RootLimit     int
 	ThreadAnchor  string
@@ -860,6 +871,10 @@ type fetchCommentsResult struct {
 	// CommentsTruncated reports that a defensive cap omitted comments. Derived
 	// from a probe read, never from the final response length.
 	CommentsTruncated bool
+	// ContextIncomplete reports that a deep same-tenant reply chain stopped
+	// climbing at the ancestor depth/row budget; the window's replies are kept
+	// rather than dropped so cursor pagination never loses rows.
+	ContextIncomplete bool
 	// FoldUnsafe reports that the response contains a known-partial thread.
 	// Truncation alone does not imply this: completeCommentThreadsForList
 	// restores small cut threads and records oversized partial threads in
@@ -867,8 +882,9 @@ type fetchCommentsResult struct {
 	// complete threads in the response.
 	FoldUnsafe bool
 	// PartialRoots marks thread root IDs whose full sibling set was not loaded
-	// (oversized cut threads, or cursor-paged historical slices). Those threads
-	// keep their restored root chain + window replies verbatim and skip folding.
+	// (oversized cut threads, budget-stopped ancestor heads, or cursor-paged
+	// historical slices). Those threads keep their returned rows verbatim and
+	// skip folding.
 	PartialRoots map[string]struct{}
 }
 
@@ -1179,22 +1195,18 @@ func (h *Handler) fetchCommentsForList(ctx context.Context, args fetchCommentsAr
 	// Since reads keep their chronological page shape. A probe makes the cap
 	// visible without skipping the next page of the incremental stream.
 	if args.Since.Valid {
-		sinceLimit := commentHardCap
-		if args.ListLimit > 0 {
-			sinceLimit = min(args.ListLimit, commentHardCap)
-		}
 		comments, err := h.Queries.ListCommentsSinceForIssue(ctx, db.ListCommentsSinceForIssueParams{
 			IssueID:     issue.ID,
 			WorkspaceID: issue.WorkspaceID,
 			CreatedAt:   args.Since,
-			Limit:       int32(sinceLimit) + 1,
+			Limit:       commentProbeLimit(),
 		})
 		if err != nil {
 			return fetchCommentsResult{}, err
 		}
-		truncated := len(comments) > sinceLimit
+		truncated := len(comments) > commentHardCap
 		if truncated {
-			comments = comments[:sinceLimit]
+			comments = comments[:commentHardCap]
 		}
 		return fetchCommentsResult{Comments: comments, CommentsTruncated: truncated}, nil
 	}
@@ -1242,8 +1254,11 @@ func (h *Handler) fetchCommentsForList(ctx context.Context, args fetchCommentsAr
 				nextBeforeID = uuidToString(oldest.ID)
 			}
 			var partialRoots map[string]struct{}
+			contextIncomplete := false
 			if truncated || args.HasCursor {
-				comments, partialRoots, err = completeCommentThreadsForList(ctx, q, issue.ID, issue.WorkspaceID, comments, args.HasCursor)
+				comments, partialRoots, contextIncomplete, err = completeCommentThreadsForList(
+					ctx, q, issue.ID, issue.WorkspaceID, comments, args.HasCursor, args.Fold,
+				)
 				if err != nil {
 					return fetchCommentsResult{}, err
 				}
@@ -1253,6 +1268,7 @@ func (h *Handler) fetchCommentsForList(ctx context.Context, args fetchCommentsAr
 				NextBefore:        nextBefore,
 				NextBeforeID:      nextBeforeID,
 				CommentsTruncated: truncated,
+				ContextIncomplete: contextIncomplete,
 				PartialRoots:      partialRoots,
 			}, nil
 		})
@@ -1447,9 +1463,10 @@ func completeCommentThreadsForList(
 	issueID, workspaceID pgtype.UUID,
 	window []db.Comment,
 	hasCursor bool,
-) ([]db.Comment, map[string]struct{}, error) {
+	fold bool,
+) ([]db.Comment, map[string]struct{}, bool, error) {
 	if len(window) == 0 {
-		return window, nil, nil
+		return window, nil, false, nil
 	}
 
 	initialIDs := make(map[string]struct{}, len(window))
@@ -1468,7 +1485,8 @@ func completeCommentThreadsForList(
 
 	ancestorBudget := max(commentThreadContextBudget, len(window))
 	added := 0
-	for depth := 0; depth < commentThreadMaxDepth; depth++ {
+	brokenParents := make(map[string]struct{})
+	collectMissingParents := func() ([]pgtype.UUID, map[string]struct{}) {
 		var missing []pgtype.UUID
 		seen := make(map[string]struct{})
 		for _, c := range byID {
@@ -1479,59 +1497,100 @@ func completeCommentThreadsForList(
 			if _, have := byID[pid]; have {
 				continue
 			}
+			if _, broken := brokenParents[pid]; broken {
+				continue
+			}
 			if _, dup := seen[pid]; dup {
 				continue
 			}
 			seen[pid] = struct{}{}
 			missing = append(missing, c.ParentID)
 		}
-		if len(missing) == 0 {
-			break
-		}
-		if added+len(missing) > ancestorBudget {
-			break
-		}
+		return missing, seen
+	}
 
+	for depth := 0; depth < commentThreadMaxDepth; depth++ {
+		missing, seen := collectMissingParents()
+		if len(missing) == 0 || added+len(missing) > ancestorBudget {
+			break
+		}
 		rows, err := q.ListCommentsByIDsForIssue(ctx, db.ListCommentsByIDsForIssueParams{
 			Ids:         missing,
 			IssueID:     issueID,
 			WorkspaceID: workspaceID,
 		})
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, false, err
 		}
-		if len(rows) == 0 {
-			break
-		}
+		fetched := make(map[string]struct{}, len(rows))
 		for _, r := range rows {
 			id := uuidToString(r.ID)
-			if _, have := byID[id]; have {
-				continue
+			fetched[id] = struct{}{}
+			if _, have := byID[id]; !have {
+				byID[id] = r
+				added++
 			}
-			byID[id] = r
-			added++
+		}
+		for pid := range seen {
+			if _, ok := fetched[pid]; !ok {
+				brokenParents[pid] = struct{}{}
+			}
 		}
 	}
 
-	connected := keepRootConnected(byID)
+	// If the depth or ancestor budget stopped the climb before reaching roots,
+	// verify the immediate unvisited parent IDs belong to this issue and
+	// workspace without expanding further: cross-tenant/missing references are
+	// still pruned, while genuinely deep same-tenant chains keep their window
+	// comments and report X-Comments-Context-Incomplete instead of dropping the
+	// page to [] and skipping rows across cursor pagination.
+	if frontierMissing, frontierSeen := collectMissingParents(); len(frontierMissing) > 0 {
+		rows, err := q.ListCommentsByIDsForIssue(ctx, db.ListCommentsByIDsForIssueParams{
+			Ids:         frontierMissing,
+			IssueID:     issueID,
+			WorkspaceID: workspaceID,
+		})
+		if err != nil {
+			return nil, nil, false, err
+		}
+		valid := make(map[string]struct{}, len(rows))
+		for _, r := range rows {
+			valid[uuidToString(r.ID)] = struct{}{}
+		}
+		for pid := range frontierSeen {
+			if _, ok := valid[pid]; !ok {
+				brokenParents[pid] = struct{}{}
+			}
+		}
+	}
+
+	connected, budgetHeads := keepValidListCommentChains(byID, brokenParents)
+	contextIncomplete := len(budgetHeads) > 0
+	partialRoots := make(map[string]struct{}, len(budgetHeads))
+	for id := range budgetHeads {
+		partialRoots[id] = struct{}{}
+	}
+
 	if hasCursor {
-		partial := make(map[string]struct{})
 		for _, c := range connected {
 			if !c.ParentID.Valid {
-				partial[uuidToString(c.ID)] = struct{}{}
+				partialRoots[uuidToString(c.ID)] = struct{}{}
 			}
 		}
 		sortCommentsChronologically(connected)
-		return connected, partial, nil
+		return connected, partialRoots, contextIncomplete, nil
 	}
 
-	byID = make(map[string]db.Comment, len(connected)+commentDefaultThreadSiblingBudget)
+	connectedIDs := make(map[string]struct{}, len(connected))
+	expandedByID := make(map[string]db.Comment, len(connected)+commentDefaultThreadSiblingBudget)
 	for _, c := range connected {
-		byID[uuidToString(c.ID)] = c
+		id := uuidToString(c.ID)
+		connectedIDs[id] = struct{}{}
+		expandedByID[id] = c
 	}
 
 	affectedRoots := make(map[string]struct{})
-	for id, c := range byID {
+	for id, c := range expandedByID {
 		if c.ParentID.Valid {
 			continue
 		}
@@ -1547,27 +1606,121 @@ func completeCommentThreadsForList(
 			q,
 			issueID,
 			workspaceID,
-			byID,
+			expandedByID,
 			affectedRoots,
 			through,
 			&siblingAdded,
 			commentDefaultThreadSiblingBudget,
 		)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, false, err
 		}
-		if !complete {
+		if !complete || !fold {
+			for id := range affectedRoots {
+				partialRoots[id] = struct{}{}
+			}
 			sortCommentsChronologically(connected)
-			return connected, affectedRoots, nil
+			return connected, partialRoots, contextIncomplete, nil
+		}
+
+		// Only keep out-of-window backfilled siblings for threads that actually
+		// carry a resolution under fold=true (where foldResolvedThreadsExcept
+		// immediately collapses them to root or root+conclusion and records
+		// folded_count). Unresolved threads keep only `connected` so a small
+		// --limit page is not inflated with unrequested sibling replies.
+		resolvedAffected := make(map[string]struct{})
+		for id, c := range expandedByID {
+			if !c.ResolvedAt.Valid {
+				continue
+			}
+			if rootID, ok := commentRootID(id, expandedByID); ok {
+				if _, affected := affectedRoots[rootID]; affected {
+					resolvedAffected[rootID] = struct{}{}
+				}
+			}
+		}
+		out := make([]db.Comment, 0, len(expandedByID))
+		for id, c := range expandedByID {
+			if _, inConnected := connectedIDs[id]; inConnected {
+				out = append(out, c)
+				continue
+			}
+			if rootID, ok := commentRootID(id, expandedByID); ok {
+				if _, keepForFold := resolvedAffected[rootID]; keepForFold {
+					out = append(out, c)
+				}
+			}
+		}
+		sortCommentsChronologically(out)
+		if len(partialRoots) == 0 {
+			partialRoots = nil
+		}
+		return out, partialRoots, contextIncomplete, nil
+	}
+
+	sortCommentsChronologically(connected)
+	if len(partialRoots) == 0 {
+		partialRoots = nil
+	}
+	return connected, partialRoots, contextIncomplete, nil
+}
+
+// keepValidListCommentChains retains comments whose parent chain either reaches
+// a true root (parent_id IS NULL) inside byID or stops at a verified same-tenant
+// comment where the ancestor depth/row budget halted expansion (returned in
+// budgetHeads). Chains that loop or reference a missing/cross-tenant parent in
+// brokenParents are pruned.
+func keepValidListCommentChains(byID map[string]db.Comment, brokenParents map[string]struct{}) ([]db.Comment, map[string]struct{}) {
+	verdictByID := make(map[string]bool, len(byID))
+	budgetHeads := make(map[string]struct{})
+
+	for id := range byID {
+		if _, decided := verdictByID[id]; decided {
+			continue
+		}
+		var path []string
+		visited := make(map[string]struct{})
+		verdict := false
+		for cur := id; ; {
+			if v, decided := verdictByID[cur]; decided {
+				verdict = v
+				break
+			}
+			if _, loop := visited[cur]; loop {
+				break
+			}
+			c, present := byID[cur]
+			if !present {
+				break
+			}
+			visited[cur] = struct{}{}
+			path = append(path, cur)
+			if !c.ParentID.Valid {
+				verdict = true
+				break
+			}
+			pid := uuidToString(c.ParentID)
+			if _, haveParent := byID[pid]; !haveParent {
+				if _, broken := brokenParents[pid]; !broken {
+					verdict = true
+					budgetHeads[cur] = struct{}{}
+				}
+				break
+			}
+			cur = pid
+		}
+		for _, p := range path {
+			verdictByID[p] = verdict
 		}
 	}
 
 	out := make([]db.Comment, 0, len(byID))
-	for _, c := range byID {
-		out = append(out, c)
+	for id, c := range byID {
+		if verdictByID[id] {
+			out = append(out, c)
+		}
 	}
-	sortCommentsChronologically(out)
-	return out, nil, nil
+	return out, budgetHeads
 }
 
 // addMissingCommentDescendants walks every affected thread breadth-first. It

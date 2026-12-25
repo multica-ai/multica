@@ -739,12 +739,16 @@ func TestAPIRateLimitPATByteWeightedCost(t *testing.T) {
 		t.Fatalf("190 KiB headers = %v, want cost=3 remaining=2", sized.Header())
 	}
 
-	// Streaming response (no Content-Length) with 300 KiB (cost 5) when only 1
-	// unit remains after admission: AllowAtMost must drain the remaining 1 unit
-	// down to 0 so the next request is refused.
+	// Streaming response (no Content-Length) with 300 KiB (cost 5 = 1 + 4 extra)
+	// when only 2 units remain: GCRA debt records all 4 extra units rather than
+	// clamping at 0, soRetry-After reflects the unpaid deficit (3 units * 600s = 1800s).
 	streamed := serveBody(patRequest(f.alice, "t", "", f.ws1), 300<<10, false, http.StatusOK)
 	wantStatus(t, streamed, http.StatusOK, "300 KiB streamed on low bucket")
-	wantStatus(t, serveBody(patRequest(f.alice, "t", "", f.ws1), 10, true, http.StatusOK), http.StatusTooManyRequests, "bucket drained by AllowAtMost")
+	debtRefused := serveBody(patRequest(f.alice, "t", "", f.ws1), 10, true, http.StatusOK)
+	wantStatus(t, debtRefused, http.StatusTooManyRequests, "bucket in GCRA debt")
+	if wait := retryAfter(t, debtRefused); wait < 2300 {
+		t.Fatalf("Retry-After after 3-unit deficit + 1-unit probe = %ds, want >= 2300s (4 * 600s)", wait)
+	}
 
 	// Sessions and agent task tokens are never byte-weighted.
 	for i := 0; i < 6; i++ {
@@ -835,10 +839,14 @@ func TestAPIRateLimitHeavyCommentReads(t *testing.T) {
 		t.Fatalf("fetch ran on pre-refused identifier alias (%d -> %d)", beforeFetch, fetchCalls.Load())
 	}
 
-	// Small incremental --since, summary scans, and bounded --thread --tail still pass immediately.
+	// Small incremental --since, summary scans, and bounded --thread --tail still
+	// pass immediately — even when summary or bounded tail responses exceed the
+	// heavy-byte threshold across many consecutive calls (matching 429 guidance).
 	wantStatus(t, call(patCommentsReq(f.alice, issueA, "since=2026-12-25T00:00:00Z")), http.StatusOK, "small --since allowed")
-	wantStatus(t, call(patCommentsReq(f.alice, issueA, "roots_only=true&summary=true")), http.StatusOK, "summary scan allowed")
-	wantStatus(t, call(patCommentsReq(f.alice, issueA, "thread="+uuid.NewString()+"&tail=30")), http.StatusOK, "bounded tail allowed")
+	for i := 0; i < 6; i++ {
+		wantStatus(t, call(patCommentsReq(f.alice, issueA, "roots_only=true&summary=true&size=large")), http.StatusOK, "large summary scan exempt from per-issue cap")
+		wantStatus(t, call(patCommentsReq(f.alice, issueA, "thread="+uuid.NewString()+"&tail=30&size=large")), http.StatusOK, "large bounded tail exempt from per-issue cap")
+	}
 
 	// Oversized --since window (e.g., fixed 3 days ago) is refused post-marshal without leaking the large body.
 	refusedSince := call(patCommentsReq(f.alice, issueA, "since=2026-12-20T00:00:00Z&size=large"))

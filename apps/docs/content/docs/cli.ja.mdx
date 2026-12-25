@@ -237,7 +237,7 @@ multica issue comment list MUL-123 --thread <comment-id> --tail 5 --output json 
 ```
 
 - `--roots-only` はトップレベルのコメントだけを返し、それぞれに返信数と最終アクティビティ時刻が付きます。
-- 範囲指定のない `comment list` はデフォルトで最新 200 件のコメントを返します（スレッドの親コメントを保持し、過去のコメントを辿るための `--before` / `--before-id` を stderr に出力します）。より広い範囲が必要な場合は `--limit`（最大 2000）を指定してください。
+- 範囲指定のない `comment list` はデフォルトで最新 200 件のコメントを返します（返信の親チェーンを保持し、過去のコメントを辿るための `--before` / `--before-id` を stderr に出力します。ページをまたぐ場合は `id` で重複を除外してください）。より広い範囲が必要な場合は `--limit`（最大 2000）を指定してください。
 - `--summary` は各コメントを短いプレビューに切り詰めます。
 - `--compact` は JSON 出力にだけ効き、情報のないフィールド（繰り返される `issue_id`、空の配列など）を省きます。
 - `--compact` を指定すると、JSON から `question` と `question_answer` も省かれ、カードの状態は残ります。回答待ちなら `question_open: true`、回答済みなら `question_answer_comment_id`、未回答のまま閉じた場合は `question_dismissed: true` が返ります。

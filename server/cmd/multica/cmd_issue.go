@@ -839,7 +839,7 @@ func init() {
 
 	// issue comment list
 	issueCommentListCmd.Flags().String("output", "table", "Output format: table or json")
-	issueCommentListCmd.Flags().Int("limit", 0, "Maximum comments to return on the default or --since list (1–2000; server default is 200 on the default list and 2000 on --since). Cannot be combined with --roots-only, --recent, or --thread.")
+	issueCommentListCmd.Flags().Int("limit", 0, "Maximum comments to return on the default list (1–2000; server default is 200). Each page also includes any ancestor comments needed to keep reply chains connected, so deduplicate by id across --before pages. Cannot be combined with --since, --roots-only, --recent, or --thread.")
 	issueCommentListCmd.Flags().String("since", "", "Only return comments created after this timestamp (RFC3339)")
 	issueCommentListCmd.Flags().String("thread", "", "Comment UUID — return the thread containing this comment (root + every descendant). May be a root or a reply id.")
 	issueCommentListCmd.Flags().Int("tail", 0, "Only valid with --thread. Cap reply count to the N most recent replies; the thread root is always included (even with --tail 0). Use --before/--before-id to scroll to older replies.")
@@ -3059,8 +3059,8 @@ func runIssueCommentList(cmd *cobra.Command, args []string) error {
 	if limitSet && (limit < 1 || limit > 2000) {
 		return fmt.Errorf("--limit must be between 1 and 2000")
 	}
-	if limitSet && (rootsOnly || recentSet || thread != "") {
-		return fmt.Errorf("--limit cannot be combined with --roots-only, --recent, or --thread")
+	if limitSet && (since != "" || rootsOnly || recentSet || thread != "") {
+		return fmt.Errorf("--limit cannot be combined with --since, --roots-only, --recent, or --thread")
 	}
 	if recentSet && recent <= 0 {
 		return fmt.Errorf("--recent must be a positive integer")
@@ -3162,19 +3162,28 @@ func runIssueCommentList(cmd *cobra.Command, args []string) error {
 	// to dig into the raw HTTP response. Label depends on which paging mode
 	// the caller is in — under --recent the cursor is a thread cursor;
 	// under --thread + --tail it is a reply cursor inside that thread.
-	if nb := respHeaders.Get("X-Multica-Next-Before"); nb != "" {
-		if nbid := respHeaders.Get("X-Multica-Next-Before-Id"); nbid != "" {
-			label := "Next comment cursor"
-			if recentSet {
-				label = "Next thread cursor"
-			} else if thread != "" && tailSet {
-				label = "Next reply cursor"
-			}
-			fmt.Fprintf(os.Stderr, "%s: --before %s --before-id %s\n", label, nb, nbid)
+	nb := respHeaders.Get("X-Multica-Next-Before")
+	nbid := respHeaders.Get("X-Multica-Next-Before-Id")
+	if nb != "" && nbid != "" {
+		label := "Next comment cursor"
+		if recentSet {
+			label = "Next thread cursor"
+		} else if thread != "" && tailSet {
+			label = "Next reply cursor"
 		}
+		fmt.Fprintf(os.Stderr, "%s: --before %s --before-id %s\n", label, nb, nbid)
 	}
 	if respHeaders.Get("X-Comments-Truncated") == "true" {
-		fmt.Fprintln(os.Stderr, "Note: older comments were omitted by the response cap; use --before / --before-id to page back, or --roots-only --summary to scan threads.")
+		if nb != "" && nbid != "" {
+			fmt.Fprintln(os.Stderr, "Note: older comments were omitted by the response cap; use --before / --before-id to page back (deduplicate by id across pages), or --roots-only --summary to scan threads.")
+		} else if since != "" {
+			fmt.Fprintln(os.Stderr, "Note: more than 2000 comments matched --since; advance --since to the newest returned created_at and deduplicate by id to continue.")
+		} else {
+			fmt.Fprintln(os.Stderr, "Note: older comments were omitted by the response cap; add --tail with --before / --before-id to page older replies.")
+		}
+	}
+	if respHeaders.Get("X-Comments-Context-Incomplete") == "true" {
+		fmt.Fprintln(os.Stderr, "Note: a deeply nested reply chain exceeded the per-page ancestor budget; older ancestors appear on earlier --before pages.")
 	}
 
 	if output == "json" {

@@ -237,7 +237,7 @@ multica issue comment list MUL-123 --thread <comment-id> --tail 5 --output json 
 ```
 
 - `--roots-only` returns only top-level comments, each with its reply count and last activity time.
-- Unscoped `comment list` reads return the newest 200 comments by default (preserving thread roots and emitting `--before` / `--before-id` on stderr to page older comments); pass `--limit` (up to 2000) when you need a wider window.
+- Unscoped `comment list` reads return the newest 200 comments by default (preserving ancestor roots for replies and emitting `--before` / `--before-id` on stderr to page older comments; deduplicate by `id` across pages); pass `--limit` (up to 2000) when you need a wider window.
 - `--summary` clips each comment to a short preview.
 - `--compact` applies to JSON output and drops fields that carry no information (such as the echoed `issue_id` and empty arrays).
 - With `--compact`, JSON also omits `question` and `question_answer` but keeps the card’s state. Look for `question_open: true` on a pending question, `question_answer_comment_id` on an answered one, or `question_dismissed: true` on one closed without an answer.

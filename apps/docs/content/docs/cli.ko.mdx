@@ -237,7 +237,7 @@ multica issue comment list MUL-123 --thread <comment-id> --tail 5 --output json 
 ```
 
 - `--roots-only`는 최상위 댓글만 반환하며 각 댓글에 답글 수와 마지막 활동 시각이 붙습니다.
-- 범위 플래그가 없는 `comment list`는 기본적으로 최신 댓글 200개를 반환합니다(스레드 루트를 보존하고 이전 댓글 탐색용 `--before` / `--before-id`를 stderr로 출력). 더 많은 댓글이 필요하면 `--limit`(최대 2000)를 전달하세요.
+- 범위 플래그가 없는 `comment list`는 기본적으로 최신 댓글 200개를 반환합니다(답글의 상위 체인을 보존하고 이전 댓글 탐색용 `--before` / `--before-id`를 stderr로 출력하며, 페이지 간에는 `id`로 중복을 제거하세요). 더 많은 댓글이 필요하면 `--limit`(최대 2000)를 전달하세요.
 - `--summary`는 각 댓글을 짧은 미리보기로 자릅니다.
 - `--compact`는 JSON 출력에만 적용되며 정보가 없는 필드(반복되는 `issue_id`, 빈 배열 등)를 뺍니다.
 - `--compact`를 사용하면 JSON에서 `question`과 `question_answer`도 생략되지만 카드 상태는 남습니다. 답변 대기 중이면 `question_open: true`, 답변했으면 `question_answer_comment_id`, 답변 없이 닫았으면 `question_dismissed: true`가 표시됩니다.

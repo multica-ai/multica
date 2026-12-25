@@ -3888,7 +3888,15 @@ func TestRunIssueCommentListFlagGuards(t *testing.T) {
 				_ = c.Flags().Set("limit", "50")
 				_ = c.Flags().Set("roots-only", "true")
 			},
-			wantMsg: "--limit cannot be combined with --roots-only, --recent, or --thread",
+			wantMsg: "--limit cannot be combined with --since, --roots-only, --recent, or --thread",
+		},
+		{
+			name: "limit + since rejected",
+			setup: func(c *cobra.Command) {
+				_ = c.Flags().Set("limit", "1")
+				_ = c.Flags().Set("since", "2026-01-01T00:00:00Z")
+			},
+			wantMsg: "--limit cannot be combined with --since, --roots-only, --recent, or --thread",
 		},
 		{
 			name: "thread + recent still rejected when --recent explicit zero", // also covers the Changed() path

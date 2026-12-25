@@ -237,7 +237,7 @@ multica issue comment list MUL-123 --thread <comment-id> --tail 5 --output json 
 ```
 
 - `--roots-only` ne renvoie que les commentaires de premier niveau, chacun avec son nombre de réponses et l'heure de sa dernière activité.
-- Sans filtre de portée, `comment list` renvoie par défaut les 200 commentaires les plus récents (en préservant les racines des discussions et en affichant `--before` / `--before-id` sur stderr pour parcourir les commentaires plus anciens) ; passez `--limit` (jusqu'à 2000) pour une fenêtre plus large.
+- Sans filtre de portée, `comment list` renvoie par défaut les 200 commentaires les plus récents (en préservant les parents nécessaires aux réponses et en affichant `--before` / `--before-id` sur stderr pour parcourir les commentaires plus anciens ; dédupliquez par `id` entre les pages) ; passez `--limit` (jusqu'à 2000) pour une fenêtre plus large.
 - `--summary` réduit chaque commentaire à un court aperçu.
 - `--compact` s'applique à la sortie JSON et retire les champs sans information (comme l'`issue_id` répété et les tableaux vides).
 - Avec `--compact`, la sortie JSON omet aussi `question` et `question_answer` mais conserve l’état de la carte. `question_open: true` indique une question en attente, `question_answer_comment_id` identifie la réponse et `question_dismissed: true` indique une fermeture sans réponse.
