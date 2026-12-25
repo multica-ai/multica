@@ -127,7 +127,15 @@ Updates are distributed per OS and CPU architecture:
 
 ## Connecting to a self-hosted instance
 
-Desktop connects to Multica Cloud by default. To connect to a self-hosted instance, create `desktop.json` inside the `.multica` directory of your home directory with this content:
+Desktop connects to Multica Cloud by default. To connect to a self-hosted instance:
+
+1. On the sign-in page, click **Change** next to **Server**, then choose **Self-hosted**.
+2. Enter the backend address, such as `localhost:8080` or `https://api.example.com`, and click **Test**.
+3. Click **Use this server**, then sign in.
+
+If the server doesn't report a web app address this computer can use, Desktop suggests one for you to check. Browser sign-in and shared links use it. Changing servers signs you out and stops the built-in daemon. To go back, choose **Multica Cloud** in the same place.
+
+Desktop saves the choice in `desktop.json`, inside the `.multica` directory of your home directory. You can also create that file yourself, for example to preconfigure a computer or set a separate WebSocket address:
 
 ```json
 {
