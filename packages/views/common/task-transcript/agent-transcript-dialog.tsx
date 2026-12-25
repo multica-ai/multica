@@ -2105,12 +2105,12 @@ function StepName({
       <span
         className={cn(
           "inline-flex h-5 max-w-[55%] items-center whitespace-nowrap rounded-xs bg-muted/70 px-1.5 text-micro leading-none text-muted-foreground ring-[0.5px] ring-border",
-          resolved.kind === "skill" ? "shrink-0" : "min-w-12 flex-[0_2_auto]",
+          resolved.kind === "skill" ? "shrink-0" : "min-w-12 flex-[0_999_auto]",
         )}
       >
         <span className="min-w-0 truncate">{toolCallBadge(resolved, labels)}</span>
       </span>
-      <span className="min-w-0 max-w-full shrink-0 truncate text-caption font-medium text-foreground">
+      <span className="min-w-0 shrink truncate text-caption font-medium text-foreground">
         {resolved.kind === "skill" ? resolved.name : resolved.tool}
       </span>
     </span>

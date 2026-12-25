@@ -767,7 +767,7 @@ function ThinkingStepRow({
       <span
         className={cn(
           "inline-flex h-5 max-w-[55%] items-center whitespace-nowrap rounded-sm bg-muted/70 px-1.5 text-micro leading-none text-muted-foreground ring-[0.5px] ring-border",
-          semanticCall.kind === "skill" ? "shrink-0" : "min-w-0 flex-[0_2_auto]",
+          semanticCall.kind === "skill" ? "shrink-0" : "min-w-12 flex-[0_999_auto]",
         )}
       >
         <span className="min-w-0 truncate">
@@ -776,7 +776,7 @@ function ThinkingStepRow({
       </span>
       <span
         className={cn(
-          "min-w-0 max-w-[60%] shrink-0 truncate font-medium",
+          "min-w-0 shrink truncate font-medium",
           useShimmer ? "chat-think__shimmer" : "text-foreground",
         )}
         data-text={useShimmer

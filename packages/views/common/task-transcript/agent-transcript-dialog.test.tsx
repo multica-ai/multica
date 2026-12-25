@@ -570,7 +570,7 @@ describe("AgentTranscriptDialog", () => {
       name: "call_mcp_tool · MCP · docs / search · release",
     });
     expect(within(searchRow).getByText("MCP · docs").parentElement).toHaveClass("text-muted-foreground");
-    expect(within(searchRow).getByText("search")).toHaveClass("font-medium", "text-foreground");
+    expect(within(searchRow).getByText("search")).toHaveClass("shrink", "font-medium", "text-foreground");
     const searchFacet = screen.getByRole("menuitemcheckbox", { name: "MCP · docs / search" });
     expect(screen.getByRole("menuitemcheckbox", { name: "MCP · docs / fetch" })).toBeInTheDocument();
     fireEvent.click(searchFacet);
@@ -597,12 +597,12 @@ describe("AgentTranscriptDialog", () => {
     const group = screen.getByRole("button", {
       name: `call_mcp_tool · MCP · ${server} / ${tool} · release · 3 calls`,
     });
-    expect(within(group).getByText(tool)).toHaveClass("font-medium", "text-foreground");
+    expect(within(group).getByText(tool)).toHaveClass("shrink", "font-medium", "text-foreground");
     expect(within(group).getByText(tool).parentElement).toHaveClass("max-w-[75%]");
     expect(within(group).getByText("release")).toHaveClass("truncate");
     expect(within(group).getByText(`MCP · ${server}`).parentElement).toHaveClass(
       "min-w-12",
-      "flex-[0_2_auto]",
+      "flex-[0_999_auto]",
       "text-muted-foreground",
     );
     expect(group.getAttribute("title")).toContain("call_mcp_tool");

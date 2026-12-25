@@ -186,7 +186,7 @@ describe("ChatThinkingStream", () => {
       name: "mcp__docs__search · MCP · docs / search · release checklist",
     });
     expect(screen.getByText("MCP · docs").parentElement).toHaveClass("bg-muted/70", "text-muted-foreground");
-    expect(screen.getByText("search")).toHaveClass("font-medium", "text-foreground");
+    expect(screen.getByText("search")).toHaveClass("shrink", "font-medium", "text-foreground");
     expect(screen.getByText("· release checklist")).toHaveClass("text-muted-foreground");
     expect(document.querySelector(".icon-plug")).not.toBeNull();
     expect(screen.getByRole("link")).toHaveAttribute("href", "https://example.com/release");
