@@ -1880,12 +1880,6 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 		}
 		replyActionsJSON = encoded
 	}
-	// Agent-written comments mask pasted credentials: an agent can paste its
-	// own task token into a comment it posts directly. Only credential shapes
-	// are masked, so code in the comment stays as written.
-	if authorType == "agent" {
-		req.Content = redact.Comment(req.Content)
-	}
 	if h.refuseGuestMention(w, r, uuidToString(issue.WorkspaceID), userID, authorType, req.Content) {
 		return
 	}
@@ -2022,9 +2016,10 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 	}
 
 	scanned, commentSaved := h.scanCommentWrite(r.Context(), issue.WorkspaceID, CommentWrite{
-		Content:  req.Content,
-		Question: questionJSON,
-		MaxRunes: fieldlimit.CommentContentMaxChars,
+		Content:      req.Content,
+		Question:     questionJSON,
+		MaxRunes:     fieldlimit.CommentContentMaxChars,
+		AgentWritten: authorType == "agent",
 	}, false)
 	createParams := db.CreateCommentParams{
 		ID:               dbid.NewV7(),
@@ -3827,11 +3822,6 @@ func (h *Handler) UpdateComment(w http.ResponseWriter, r *http.Request) {
 	// rejects before the empty check, so an edit that introduces such a byte
 	// can't 500 (GH #5388).
 	req.Content = sanitizeNullBytes(req.Content)
-	// Filter only the new text an agent writes. ContentBase stays as sent so the
-	// three-way merge still compares against what is stored.
-	if actorType == "agent" {
-		req.Content = redact.Comment(req.Content)
-	}
 	if req.ContentBase != nil {
 		sanitized := sanitizeNullBytes(*req.ContentBase)
 		req.ContentBase = &sanitized
@@ -3878,8 +3868,9 @@ func (h *Handler) UpdateComment(w http.ResponseWriter, r *http.Request) {
 	// NOTE: See CreateComment — Markdown is sanitized at render/edit time, not here.
 	maxEditRunes := max(fieldlimit.CommentContentMaxChars, utf8.RuneCountInString(existing.Content))
 	scannedEdit, commentSaved := h.scanCommentWrite(r.Context(), wsUUID, CommentWrite{
-		Content:  req.Content,
-		MaxRunes: maxEditRunes,
+		Content:      req.Content,
+		MaxRunes:     maxEditRunes,
+		AgentWritten: actorType == "agent",
 	}, true)
 	req.Content = scannedEdit.Content
 
@@ -4108,10 +4099,28 @@ func (h *Handler) UpdateComment(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) scanCommentWrite(ctx context.Context, workspaceID pgtype.UUID, write CommentWrite, edit bool) (CommentWrite, func(context.Context, db.Comment)) {
-	if h.commentScanner == nil {
-		return write, nil
+	var saved func(context.Context, db.Comment)
+	if h.commentScanner != nil {
+		write, saved = h.commentScanner.ScanComment(ctx, workspaceID, write, edit)
 	}
-	return h.commentScanner.ScanComment(ctx, workspaceID, write, edit)
+	if write.AgentWritten {
+		// After the scan, which has to see a credential to record it.
+		write = redactAgentWrite(write)
+	}
+	return write, saved
+}
+
+// redactAgentWrite masks credentials in a comment an agent writes: it can paste
+// its own task token into one. A question card's fields are masked too and its
+// Markdown copy rendered from them, so an answer quoting the card is clean.
+func redactAgentWrite(write CommentWrite) CommentWrite {
+	mask := func(text string, _ int) string { return redact.Comment(text) }
+	content, question, _, isQuestion := agentquestion.RewriteQuestionComment(write.Content, write.Question, mask, write.MaxRunes)
+	if !isQuestion {
+		content = redact.Comment(write.Content)
+	}
+	write.Content, write.Question = content, question
+	return write
 }
 
 // RewriteComment replaces a comment's text and any structured question/answer
