@@ -150,3 +150,35 @@ func TestDetectVersionOtherProvidersKeepRootVersion(t *testing.T) {
 		t.Fatalf("invocations = %q, want %q", got, want)
 	}
 }
+
+func TestDetectVersionFailureIncludesStderr(t *testing.T) {
+	script, _ := fakeHermesForVersionProbe(t, `
+printf 'GitHub Copilot CLI was not found.\n  Run copilot to install it.\napi_key=hunter2\n' >&2
+exit 127`)
+	_, err := DetectVersion(context.Background(), Command{Path: script})
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 127 {
+		t.Fatalf("version probe error = %v, want exit status 127 in the chain", err)
+	}
+	msg := err.Error()
+	if !strings.Contains(msg, "exit status 127; stderr: GitHub Copilot CLI was not found. Run copilot to install it.") {
+		t.Errorf("version probe error = %q, want the stderr on one line", msg)
+	}
+	if strings.Contains(msg, "hunter2") {
+		t.Errorf("version probe error leaked a secret: %q", msg)
+	}
+}
+
+func TestDetectVersionFailureBoundsStderr(t *testing.T) {
+	script, _ := fakeHermesForVersionProbe(t, `
+i=0; while [ $i -lt 400 ]; do echo "noise noise noise" >&2; i=$((i+1)); done
+echo "the actual reason" >&2
+exit 1`)
+	_, err := DetectVersion(context.Background(), Command{Path: script})
+	if err == nil || !strings.HasSuffix(err.Error(), "the actual reason") {
+		t.Fatalf("version probe error = %v, want the end of stderr", err)
+	}
+	if _, excerpt, _ := strings.Cut(err.Error(), "stderr: "); len(excerpt) > versionProbeStderrBytes+len("...") {
+		t.Errorf("stderr excerpt is %d bytes, want at most %d", len(excerpt), versionProbeStderrBytes)
+	}
+}

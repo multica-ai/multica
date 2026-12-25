@@ -83,7 +83,8 @@ func cachedShellResolvedAgents() map[string]string {
 // machine and returns one AgentEntry per provider that resolved.
 //
 // This is pure discovery: no version detection and no minimum-version gate
-// (detectBuiltinRuntimes owns those, per registration round). The result is
+// (detectBuiltinRuntimes owns those, per registration round). The one file it
+// runs is VS Code's Copilot launcher, see isEmptyVSCodeCopilotShim. The result is
 // therefore the machine's *availability* set, which is exactly what
 // /health.agents reports and what `multica daemon probe-runtimes` prints.
 //
@@ -120,7 +121,7 @@ var probeAgentCLIs = func() map[string]AgentEntry {
 	getShellResolved := cachedShellResolvedAgents
 	probe := func(envVar, defaultCmd, modelEnv string) (AgentEntry, bool) {
 		cmd := envOrDefault(envVar, defaultCmd)
-		if path, err := resolveAgentExecutablePath(cmd); err == nil {
+		if path, err := resolveAgentExecutablePath(cmd); err == nil && !isEmptyVSCodeCopilotShim(path) {
 			return AgentEntry{
 				Path:    path,
 				Command: cmd,
@@ -134,7 +135,7 @@ var probeAgentCLIs = func() map[string]AgentEntry {
 		if strings.ContainsAny(cmd, "/\\") {
 			return AgentEntry{}, false
 		}
-		if path, ok := getShellResolved()[cmd]; ok {
+		if path, ok := getShellResolved()[cmd]; ok && !isEmptyVSCodeCopilotShim(path) {
 			return AgentEntry{
 				Path:    path,
 				Command: cmd,
@@ -376,6 +377,39 @@ var probeAgentCLIs = func() map[string]AgentEntry {
 		}
 	}
 	return agents
+}
+
+// workingVSCodeCopilotShims remembers shims that found a Copilot CLI, so the
+// periodic discovery does not start that CLI every round. Discovery never drops
+// a provider it already found, so a remembered answer cannot go stale.
+var workingVSCodeCopilotShims sync.Map
+
+// isEmptyVSCodeCopilotShim reports whether path is the `copilot` launcher that
+// VS Code ships (<VS Code>/bin/copilot-shim/copilot, put on PATH by integrated
+// terminals and by VS Code's own installers) with no Copilot CLI behind it. Such
+// a launcher is an installation prompt, not an installed agent.
+//
+// The location alone does not decide it: the shim starts a real CLI when there
+// is one, including from install locations that are not on PATH. So the shim is
+// asked, and only its own "not found" message counts. The exit code (127) would
+// also match a real CLI whose interpreter is missing, which is installed and
+// must be reported as broken instead.
+func isEmptyVSCodeCopilotShim(path string) bool {
+	// VS Code's Linux packages link /usr/bin/copilot to the shim.
+	real := canonicalExecutablePath(path)
+	if !strings.EqualFold(filepath.Base(filepath.Dir(real)), "copilot-shim") {
+		return false
+	}
+	if _, ok := workingVSCodeCopilotShims.Load(real); ok {
+		return false
+	}
+	_, err := agent.DetectVersion(context.Background(), agent.NewCommand(real, nil))
+	if err == nil {
+		workingVSCodeCopilotShims.Store(real, struct{}{})
+		return false
+	}
+	var exitErr *exec.ExitError
+	return errors.As(err, &exitErr) && bytes.Contains(exitErr.Stderr, []byte("GitHub Copilot CLI was not found"))
 }
 
 // executableCandidate reports whether a Desktop-app bundle candidate can be
