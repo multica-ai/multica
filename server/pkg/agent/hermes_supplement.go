@@ -43,6 +43,10 @@ var hermesSupplementSettleGrace = 5 * time.Second
 // run, and the message is reported as not delivered.
 type hermesSupplementSession struct {
 	client *hermesClient
+	// stopTransport closes stdin and stops the viewer. stop uses it when the
+	// stray cancel cannot be written in time: the transport outlives task
+	// cancellation, so nothing else would release a stalled writer.
+	stopTransport func()
 
 	// steerAdvertised mirrors the latest available_commands_update.
 	steerAdvertised atomic.Bool
@@ -60,8 +64,12 @@ type hermesSupplementSession struct {
 	stopped   bool // the primary session/prompt answered
 	inFlight  bool
 	written   bool // the in-flight `/steer` frame reached Hermes' stdin
-	settled   chan struct{}
-	stopCh    chan struct{}
+	// stray marks a written, unacknowledged `/steer` whose caller gave up
+	// before Hermes answered it, e.g. because the task was cancelled. Hermes
+	// still holds it, so stop cancels it like one that missed the turn.
+	stray   bool
+	settled chan struct{}
+	stopCh  chan struct{}
 }
 
 func newHermesSupplementSession() *hermesSupplementSession {
@@ -217,6 +225,13 @@ func (s *hermesSupplementSession) send(ctx context.Context, text string) error {
 		return nil
 	}
 	if ctx.Err() != nil {
+		if err != nil {
+			s.mu.Lock()
+			if s.written && !s.stopped {
+				s.stray = true
+			}
+			s.mu.Unlock()
+		}
 		return ctx.Err()
 	}
 	s.mu.Lock()
@@ -242,13 +257,13 @@ func (s *hermesSupplementSession) stop() {
 	}
 	s.stopped = true
 	close(s.stopCh)
-	cancelStray := s.inFlight && s.written && !s.acked.Load()
+	cancelStray := ((s.inFlight && s.written) || s.stray) && !s.acked.Load()
 	settled := s.settled
 	inFlight := s.inFlight
 	sessionID := s.sessionID
 	s.mu.Unlock()
 	if cancelStray {
-		s.cancel(sessionID)
+		s.cancelBounded(sessionID)
 	}
 	if !inFlight {
 		return
@@ -258,6 +273,26 @@ func (s *hermesSupplementSession) stop() {
 	select {
 	case <-settled:
 	case <-timer.C:
+	}
+}
+
+func (s *hermesSupplementSession) cancelBounded(sessionID string) {
+	if s.stopTransport == nil {
+		s.cancel(sessionID)
+		return
+	}
+	written := make(chan struct{})
+	go func() {
+		defer close(written)
+		s.cancel(sessionID)
+	}()
+	timer := time.NewTimer(hermesPromptCancelGrace)
+	defer timer.Stop()
+	select {
+	case <-written:
+	case <-timer.C:
+		s.stopTransport()
+		<-written
 	}
 }
 

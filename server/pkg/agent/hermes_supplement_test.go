@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"errors"
+	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -20,6 +21,10 @@ import (
 //   - "noack": answer the command without an acknowledgement.
 //   - "late": the primary turn ends first; the command waits like a stray
 //     prompt until session/cancel answers it as cancelled.
+//   - "hold": acknowledge and answer the command, but keep the primary turn
+//     running until session/cancel answers it as cancelled.
+//   - "stall": leave the command unanswered; the first session/cancel answers
+//     the primary turn and any later one answers the command.
 //
 // HERMES_ADVERTISE_STEER publishes the command after session/new. Without it,
 // the primary turn ends on its own after a short delay.
@@ -27,6 +32,7 @@ func fakeHermesSteerACPScript() string {
 	return `#!/bin/sh
 prompt_id=""
 steer_id=""
+cancels=0
 while IFS= read -r line; do
   if [ -n "$HERMES_REQUESTS_FILE" ]; then
     printf '%s\n' "$line" >> "$HERMES_REQUESTS_FILE"
@@ -43,13 +49,34 @@ while IFS= read -r line; do
       fi
       ;;
     *'"method":"session/cancel"'*)
-      printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"cancelled"}}\n' "$steer_id"
+      cancels=$((cancels + 1))
+      case "$HERMES_STEER_MODE" in
+        hold)
+          printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"cancelled","usage":{"inputTokens":7,"outputTokens":3}}}\n' "$prompt_id"
+          ;;
+        stall)
+          if [ "$cancels" -eq 1 ]; then
+            printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"cancelled","usage":{"inputTokens":7,"outputTokens":3}}}\n' "$prompt_id"
+          else
+            printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"cancelled"}}\n' "$steer_id"
+          fi
+          ;;
+        *)
+          printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"cancelled"}}\n' "$steer_id"
+          ;;
+      esac
       ;;
     *'/steer '*)
       steer_id="$id"
       case "$HERMES_STEER_MODE" in
         noack)
           printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}\n' "$steer_id"
+          ;;
+        hold)
+          printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses_new","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"⏩ Steer queued for the active turn: hold\\n"}}}}\n'
+          printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}\n' "$steer_id"
+          ;;
+        stall)
           ;;
         late)
           printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses_new","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"done"}}}}\n'
@@ -264,5 +291,152 @@ func TestHermesSupplementStartsOnlyOnTurnActivity(t *testing.T) {
 	s.acceptUpdate("agent_thought_chunk", []byte(`{"content":{"type":"text","text":"thinking"}}`))
 	if !s.ready() {
 		t.Fatal("agent output for the primary prompt must open steering")
+	}
+}
+
+func startCancellableHermesSteerSession(t *testing.T, mode, requestsPath string) (*Session, context.Context, context.CancelFunc) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("shell-script fixture is POSIX-only")
+	}
+	fakePath := filepath.Join(t.TempDir(), "hermes")
+	writeTestExecutable(t, fakePath, []byte(fakeHermesSteerACPScript()))
+	backend, err := New("hermes", Config{ExecutablePath: fakePath, Logger: slog.Default(), Env: map[string]string{
+		"HERMES_ADVERTISE_STEER": "1",
+		"HERMES_STEER_MODE":      mode,
+		"HERMES_REQUESTS_FILE":   requestsPath,
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	session, err := backend.Execute(ctx, "do the task", ExecOptions{Timeout: 20 * time.Second, EnableTaskSupplement: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return session, ctx, cancel
+}
+
+func hermesSessionCancels(t *testing.T, requestsPath string) int {
+	t.Helper()
+	raw, err := os.ReadFile(requestsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	count := 0
+	for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+		if !strings.Contains(line, `"method":"session/cancel"`) {
+			continue
+		}
+		count++
+		if !strings.Contains(line, `"sessionId":"ses_new"`) {
+			t.Errorf("session/cancel for another session: %s", line)
+		}
+	}
+	return count
+}
+
+// An acknowledged `/steer` has joined the turn, so cancelling the task sends
+// one session/cancel for the primary prompt and nothing for the command.
+func TestHermesCancelAfterAcknowledgedSteer(t *testing.T) {
+	t.Parallel()
+	requestsPath := filepath.Join(t.TempDir(), "requests.jsonl")
+	session, ctx, cancel := startCancellableHermesSteerSession(t, "hold", requestsPath)
+	waitHermesSupplementReady(t, session)
+	messages := drainHermesMessages(session)
+	if err := session.Supplement(ctx, "hold"); err != nil {
+		t.Fatalf("steer: %v", err)
+	}
+	cancel()
+	result := <-session.Result
+	<-messages
+	if result.Status != "aborted" {
+		t.Fatalf("result=%+v, want aborted", result)
+	}
+	if usage := result.Usage["unknown"]; usage.InputTokens != 7 || usage.OutputTokens != 3 {
+		t.Errorf("usage=%+v, want the cancelled primary prompt's", result.Usage)
+	}
+	if got := hermesSessionCancels(t, requestsPath); got != 1 {
+		t.Fatalf("session/cancel count=%d, want 1", got)
+	}
+}
+
+// A `/steer` still waiting when the task is cancelled missed the turn. The
+// daemon sends it with the task context, so the caller gives up with the task
+// while Hermes still holds the command. The primary prompt is cancelled first;
+// once it answers, the supplement session cancels the stray command too.
+func TestHermesCancelWithSteerInFlight(t *testing.T) {
+	t.Parallel()
+	requestsPath := filepath.Join(t.TempDir(), "requests.jsonl")
+	session, ctx, cancel := startCancellableHermesSteerSession(t, "stall", requestsPath)
+	waitHermesSupplementReady(t, session)
+	messages := drainHermesMessages(session)
+	steerErr := make(chan error, 1)
+	go func() { steerErr <- session.Supplement(ctx, "late guidance") }()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		raw, _ := os.ReadFile(requestsPath)
+		if strings.Contains(string(raw), "/steer late guidance") {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the /steer never reached the fake peer")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	cancel()
+	result := <-session.Result
+	<-messages
+	if result.Status != "aborted" {
+		t.Fatalf("result=%+v, want aborted", result)
+	}
+	if usage := result.Usage["unknown"]; usage.InputTokens != 7 || usage.OutputTokens != 3 {
+		t.Errorf("usage=%+v, want the cancelled primary prompt's", result.Usage)
+	}
+	select {
+	case err := <-steerErr:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("steer err=%v, want the task's cancellation", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the in-flight /steer never settled")
+	}
+	if got := hermesSessionCancels(t, requestsPath); got != 2 {
+		t.Fatalf("session/cancel count=%d, want one for the prompt and one for the stray /steer", got)
+	}
+}
+
+// The stray cancel is written after the primary prompt answered, when the
+// transport no longer ends with the task. A peer that stopped reading stdin
+// must not hold stop forever.
+func TestHermesSupplementStopBoundsStrayCancelWrite(t *testing.T) {
+	t.Parallel()
+	reader, writer := io.Pipe()
+	t.Cleanup(func() { _ = reader.Close() })
+	s := newHermesSupplementSession()
+	s.client = &hermesClient{cfg: Config{Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}, stdin: writer}
+	stopped := make(chan struct{})
+	s.stopTransport = func() {
+		_ = writer.CloseWithError(errors.New("transport stopped"))
+		close(stopped)
+	}
+	s.open("ses_new")
+	s.stray = true
+
+	done := make(chan struct{})
+	go func() {
+		s.stop()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(hermesPromptCancelGrace + 5*time.Second):
+		t.Fatal("stop blocked behind a stalled stray cancel write")
+	}
+	select {
+	case <-stopped:
+	default:
+		t.Fatal("stop returned without stopping the stalled transport")
 	}
 }
