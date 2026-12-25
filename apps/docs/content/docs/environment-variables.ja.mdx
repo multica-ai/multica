@@ -197,8 +197,8 @@ Word（`.docx`）、Excel（`.xlsx`、`.xls`）、アーカイブ（`.zip`、`.t
 | `RATE_LIMIT_API_TASK_PER_HOUR` | `0` | エージェント実行が 1 時間に送れる API リクエスト数。エージェント所有者 1 人につきワークスペースごとに数えます。`0` で無制限 |
 | `RATE_LIMIT_API_UNAUTHENTICATED_PER_HOUR` | `0` | 1 つのクライアント IP に 1 時間あたり許す認証失敗の回数。超えると API は `401` ではなく `429` を返す。`0` で無制限 |
 | `RATE_LIMIT_API_ACTION` | `enforce` | `enforce` は `RATE_LIMIT_API_*` の上限を超えたリクエストを `429` で拒否、`observe` はメトリクスと `X-RateLimit-*` ヘッダーで報告するだけ、`off` は無効化 |
-| `RATE_LIMIT_TRUSTED_PROXIES` | 空 | `X-Forwarded-For` の提供を許可するプロキシ CIDR。カンマ区切り |
-| `MULTICA_TRUSTED_PROXIES` | 空 | オートパイロット webhook とリアルタイム接続が使う信頼済みプロキシ CIDR |
+| `MULTICA_TRUSTED_PROXIES` | 空 | `X-Forwarded-For` でクライアントのアドレスを伝えることを許可するプロキシ CIDR。カンマ区切り。レート制限、webhook、リアルタイム接続、リクエストログ、監査記録で使われます。リバースプロキシの背後では必須です |
+| `RATE_LIMIT_TRUSTED_PROXIES` | 空 | `MULTICA_TRUSTED_PROXIES` の旧名（非推奨）。両方を設定すると両方のリストを信頼します |
 
 リバースプロキシ配下のデプロイでは、実際のプロキシのネットワーク範囲を設定してください。すべての送信元を無条件に信頼してはいけません。クライアントが転送元 IP を偽装できてしまいます。
 
@@ -216,7 +216,7 @@ Word（`.docx`）、Excel（`.xlsx`、`.xls`）、アーカイブ（`.zip`、`.t
 | `COMPOSE_PROFILES` | Compose | 空 | `collab` を追加（`COMPOSE_PROFILES=collab`）すると collab サービスが起動します |
 | `COLLAB_INTERNAL_URL` | backend | 空（Compose では `COLLAB_SECRET` から `http://collab:8095` を自動設定） | backend が collab に接続する URL。これか `COLLAB_SECRET` のいずれかが空だとリアルタイム共同編集は無効です |
 | `COLLAB_CALLBACK_ADDR` | backend | `:8096` | collab がドキュメントを読み書きするための backend コールバック待受アドレス。公開ポートやリバースプロキシからは到達させないでください。公開リスナーは該当パスに `403` を返します |
-| `COLLAB_MAX_SOCKETS_PER_CLIENT` | backend | `100` | 1 つのクライアント IP が `/collab` 経由で同時に開ける WebSocket 数の上限。プロキシ背後では `RATE_LIMIT_TRUSTED_PROXIES` を参照します |
+| `COLLAB_MAX_SOCKETS_PER_CLIENT` | backend | `100` | 1 つのクライアント IP が `/collab` 経由で同時に開ける WebSocket 数の上限。プロキシ背後では `MULTICA_TRUSTED_PROXIES` を参照します |
 | `MULTICA_API_URL` | collab | 必須（Compose では `http://backend:8096`） | collab が backend のコールバックリスナーに接続する URL |
 | `COLLAB_PORT` | collab | `8095` | collab サービスの待受ポート |
 | `MULTICA_CDN_DOMAIN` | collab | 空 | backend が返す CDN ドメインと一致させる必要があります（S3 なら `CLOUDFRONT_DOMAIN`、ローカルアップロードなら `LOCAL_UPLOAD_BASE_URL` のホスト名、未設定なら空） |

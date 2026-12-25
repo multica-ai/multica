@@ -197,8 +197,8 @@ Use `ATTACHMENT_DOWNLOAD_MODE=proxy` quando o endpoint — um MinIO interno, por
 | `RATE_LIMIT_API_TASK_PER_HOUR` | `0` | Requisições à API por hora para execuções de agentes, contadas por proprietário de agente por espaço de trabalho; `0` é ilimitado |
 | `RATE_LIMIT_API_UNAUTHENTICATED_PER_HOUR` | `0` | Falhas de autenticação por hora de um mesmo IP de cliente antes de a API responder `429` em vez de `401`; `0` é ilimitado |
 | `RATE_LIMIT_API_ACTION` | `enforce` | `enforce` recusa com `429` as requisições além dos limites `RATE_LIMIT_API_*`; `observe` apenas as reporta nas métricas e nos headers `X-RateLimit-*`; `off` os desliga |
-| `RATE_LIMIT_TRUSTED_PROXIES` | vazio | CIDRs de proxies confiáveis, separados por vírgula, autorizados a fornecer `X-Forwarded-For` |
-| `MULTICA_TRUSTED_PROXIES` | vazio | CIDRs de proxies confiáveis para webhooks de automação e conexões em tempo real |
+| `MULTICA_TRUSTED_PROXIES` | vazio | CIDRs de proxies, separados por vírgula, autorizados a informar o endereço do cliente via `X-Forwarded-For`. Usado por limites de taxa, webhooks, conexões em tempo real, logs de requisição e registros de auditoria. Obrigatório atrás de um proxy reverso |
+| `RATE_LIMIT_TRUSTED_PROXIES` | vazio | Nome antigo (obsoleto) de `MULTICA_TRUSTED_PROXIES`; quando ambos estão definidos, as duas listas são confiáveis |
 
 Implantações atrás de um proxy reverso devem listar seus intervalos reais de proxy. Não confie indistintamente em todas as origens, pois clientes podem falsificar IPs encaminhados.
 
@@ -216,7 +216,7 @@ Os [documentos do espaço de trabalho](/workspace-docs) salvam sozinhos pela API
 | `COMPOSE_PROFILES` | Compose | vazio | Adicione `collab` (`COMPOSE_PROFILES=collab`) para iniciar o serviço collab |
 | `COLLAB_INTERNAL_URL` | backend | vazio (o Compose deriva `http://collab:8095` a partir de `COLLAB_SECRET`) | Onde o backend alcança o collab; a coedição em tempo real fica desativada sempre que esta variável ou `COLLAB_SECRET` estiver vazia |
 | `COLLAB_CALLBACK_ADDR` | backend | `:8096` | Endereço de escuta dos callbacks de carga e salvamento do collab no backend. Mantenha fora de portas publicadas e proxies reversos; a porta pública responde `403` para esses caminhos |
-| `COLLAB_MAX_SOCKETS_PER_CLIENT` | backend | `100` | WebSockets de coedição que um mesmo IP cliente pode manter abertos em `/collab`; usa `RATE_LIMIT_TRUSTED_PROXIES` atrás de proxy |
+| `COLLAB_MAX_SOCKETS_PER_CLIENT` | backend | `100` | WebSockets de coedição que um mesmo IP cliente pode manter abertos em `/collab`; usa `MULTICA_TRUSTED_PROXIES` atrás de proxy |
 | `MULTICA_API_URL` | collab | obrigatório (o Compose define `http://backend:8096`) | Onde o collab alcança o listener de callbacks do backend |
 | `COLLAB_PORT` | collab | `8095` | Porta de escuta do serviço collab |
 | `MULTICA_CDN_DOMAIN` | collab | vazio | Deve coincidir com o domínio de CDN informado pelo backend (`CLOUDFRONT_DOMAIN` com S3, ou o host de `LOCAL_UPLOAD_BASE_URL` com uploads locais; vazio quando não definido) |

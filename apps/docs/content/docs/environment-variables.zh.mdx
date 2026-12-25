@@ -197,8 +197,8 @@ Word（`.docx`）、Excel（`.xlsx`、`.xls`）和压缩包（`.zip`、`.tar`、
 | `RATE_LIMIT_API_TASK_PER_HOUR` | `0` | 智能体执行每小时可发出的 API 请求数，按智能体所有者在每个工作区计；`0` 为不限 |
 | `RATE_LIMIT_API_UNAUTHENTICATED_PER_HOUR` | `0` | 同一客户端 IP 每小时允许的认证失败次数，超出后 API 返回 `429` 而不是 `401`；`0` 为不限 |
 | `RATE_LIMIT_API_ACTION` | `enforce` | `enforce` 用 `429` 拒绝超出 `RATE_LIMIT_API_*` 额度的请求；`observe` 只在指标和 `X-RateLimit-*` header 中报告；`off` 关闭 |
-| `RATE_LIMIT_TRUSTED_PROXIES` | 空 | 允许提供 `X-Forwarded-For` 的代理 CIDR，逗号分隔 |
-| `MULTICA_TRUSTED_PROXIES` | 空 | 自动化 webhook 与实时连接使用的可信代理 CIDR |
+| `MULTICA_TRUSTED_PROXIES` | 空 | 允许通过 `X-Forwarded-For` 上报客户端地址的代理 CIDR，逗号分隔。限流、webhook、实时连接、请求日志和审计记录都用它。部署在反向代理后面时必须设置 |
+| `RATE_LIMIT_TRUSTED_PROXIES` | 空 | `MULTICA_TRUSTED_PROXIES` 的旧名称，已弃用；两者都设置时同时信任 |
 
 反向代理后的部署需要填写真实代理网段。不要直接信任所有来源，否则客户端可以伪造转发 IP。
 
@@ -216,7 +216,7 @@ Word（`.docx`）、Excel（`.xlsx`、`.xls`）和压缩包（`.zip`、`.tar`、
 | `COMPOSE_PROFILES` | Compose | 空 | 加入 `collab`（`COMPOSE_PROFILES=collab`）以启动 collab 服务 |
 | `COLLAB_INTERNAL_URL` | backend | 空（Compose 在设置 `COLLAB_SECRET` 时推导为 `http://collab:8095`） | 后端访问 collab 的地址；此项或 `COLLAB_SECRET` 任一为空时关闭实时协同编辑 |
 | `COLLAB_CALLBACK_ADDR` | backend | `:8096` | 后端提供给 collab 读取和保存文档的回调监听地址。不要对外暴露端口或经反向代理转发；公网监听端口对这些路径返回 `403` |
-| `COLLAB_MAX_SOCKETS_PER_CLIENT` | backend | `100` | 单个客户端 IP 通过 `/collab` 可同时保持的实时编辑 WebSocket 上限；经代理时遵循 `RATE_LIMIT_TRUSTED_PROXIES` |
+| `COLLAB_MAX_SOCKETS_PER_CLIENT` | backend | `100` | 单个客户端 IP 通过 `/collab` 可同时保持的实时编辑 WebSocket 上限；经代理时遵循 `MULTICA_TRUSTED_PROXIES` |
 | `MULTICA_API_URL` | collab | 必填（Compose 设为 `http://backend:8096`） | collab 访问后端回调监听器的地址 |
 | `COLLAB_PORT` | collab | `8095` | collab 服务监听端口 |
 | `MULTICA_CDN_DOMAIN` | collab | 空 | 须与后端返回的 CDN 域名一致（使用 S3 时为 `CLOUDFRONT_DOMAIN`，使用本地上传时为 `LOCAL_UPLOAD_BASE_URL` 的主机名，未设置则留空） |

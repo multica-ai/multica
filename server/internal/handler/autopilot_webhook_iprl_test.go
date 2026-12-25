@@ -215,20 +215,16 @@ func TestClientIPForRateLimit_IPv6UntrustedKeepsRemoteAddr(t *testing.T) {
 	}
 }
 
-func TestRemoteAddrHost(t *testing.T) {
-	cases := []struct {
-		in, want string
-	}{
-		{"203.0.113.5:1234", "203.0.113.5"},
-		{"[::1]:8080", "::1"},
-		{"[2001:db8::1]:443", "2001:db8::1"},
-		{"203.0.113.5", "203.0.113.5"}, // bare, no port
-		{"2001:db8::1", "2001:db8::1"}, // bare IPv6
-		{"", ""},
-	}
-	for _, tc := range cases {
-		if got := remoteAddrHost(tc.in); got != tc.want {
-			t.Errorf("remoteAddrHost(%q) = %q, want %q", tc.in, got, tc.want)
-		}
+func TestClientIPForRateLimit_ForgedLeadingXFFIgnored(t *testing.T) {
+	// A client can write anything to the left of what our proxy appends.
+	// The key must be the address the trusted proxy saw, not the forgery.
+	h := newClientIPHandler(t, "10.0.0.0/8")
+
+	req := httptest.NewRequest("POST", "/", nil)
+	req.RemoteAddr = "10.1.2.3:9999"
+	req.Header.Set("X-Forwarded-For", "1.1.1.1, 5.5.5.5")
+
+	if got := h.clientIPForRateLimit(req); got != "5.5.5.5" {
+		t.Fatalf("forged XFF: got %q, want 5.5.5.5 (address the trusted proxy appended)", got)
 	}
 }

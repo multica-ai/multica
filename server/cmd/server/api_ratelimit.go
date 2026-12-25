@@ -2,7 +2,7 @@ package main
 
 import (
 	"log/slog"
-	"net"
+	"net/netip"
 	"os"
 	"strings"
 
@@ -18,7 +18,7 @@ import (
 // (MUL-11336). Every limit defaults to 0, unlimited, so a deployment limits
 // nothing until it sets one. With Multica Cloud connected, PAT requests in a
 // workspace follow the workspace's api_requests gate instead.
-func apiRateLimitConfigFromEnv(trustedProxies []*net.IPNet) middleware.APIRateLimitConfig {
+func apiRateLimitConfigFromEnv(trustedProxies []netip.Prefix) middleware.APIRateLimitConfig {
 	action := entitlement.ActionEnforce
 	if raw := strings.ToLower(strings.TrimSpace(os.Getenv("RATE_LIMIT_API_ACTION"))); raw != "" {
 		switch entitlement.Action(raw) {
