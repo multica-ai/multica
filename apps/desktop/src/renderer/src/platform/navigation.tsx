@@ -71,7 +71,7 @@ function tryRouteToOverlay(path: string): boolean {
     }
   }
   // Any other navigation cancels a live overlay.
-  if (overlay.overlay) overlay.close();
+  if (overlay.overlay) overlay.close(path);
   return false;
 }
 

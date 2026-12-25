@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"strings"
 	"testing"
@@ -187,11 +188,28 @@ func TestRuntimeTrial(t *testing.T) {
 	if got := latest(); got.TaskID != third.TaskID || got.Status != runtimeTrialRunning {
 		t.Fatalf("a retry after a timeout: %+v", got)
 	}
-	set(third.TaskID, `status='completed', completed_at=now()`)
-	if got := latest(); got.Status != runtimeTrialPassed {
+	finish := func(taskID, output string) {
+		t.Helper()
+		markTaskRunning(t, t.Context(), taskID)
+		result, _ := json.Marshal(map[string]string{"output": output})
+		if _, err := h.TaskService.CompleteTask(t.Context(), parseUUID(taskID), result, "", "", "", false, "", ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A run can end well and still say nothing.
+	finish(third.TaskID, "   ")
+	if got := latest(); got.Status != runtimeTrialFailed || got.Reason != "agent_error.empty_or_unparseable_output" {
+		t.Fatalf("after an empty reply: %+v", got)
+	}
+	fourth := start(runtime, http.StatusCreated)
+	if fourth.TaskID == third.TaskID {
+		t.Fatal("an empty reply cannot be tried again")
+	}
+	finish(fourth.TaskID, "OK")
+	if got := latest(); got.TaskID != fourth.TaskID || got.Status != runtimeTrialPassed {
 		t.Fatalf("after a reply: %+v", got)
 	}
 	if n := dbfx.Count(t, `SELECT count(*) FROM agent WHERE runtime_id=$1`, runtime); n != 1 {
-		t.Fatalf("three trials left %d agents", n)
+		t.Fatalf("four trials left %d agents", n)
 	}
 }

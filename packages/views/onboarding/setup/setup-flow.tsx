@@ -389,7 +389,7 @@ function AboutYouStep({ onBack, onDone }: { onBack: () => void; onDone: () => vo
           {t(($) => $.setup.you.role)}
           <span className="font-normal text-muted-foreground">{t(($) => $.setup.you.optional)}</span>
         </legend>
-        <div className="mt-2.5 flex flex-wrap gap-2">
+        <div className="mt-3 flex flex-wrap gap-2">
           {ROLES.map((option) => (
             <Button
               key={option}
@@ -514,7 +514,7 @@ function TeammateStep({
           <SelectTrigger id="setup-runtime" className="w-full">
             <SelectValue>
               {runtime && (
-                <span className="flex items-center gap-2.5">
+                <span className="flex items-center gap-2">
                   <ProviderLogo provider={runtime.provider} className="size-4" />
                   {toolName(runtime.provider)}
                 </span>

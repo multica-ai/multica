@@ -170,7 +170,7 @@ export function SetupRow({
   action?: ReactNode;
 }) {
   return (
-    <li className="flex min-h-16 items-center gap-3 px-4 py-2.5">
+    <li className="flex min-h-16 items-center gap-3 px-4 py-2">
       <span className="flex size-6 shrink-0 items-center justify-center text-foreground [&_svg]:size-5">{icon}</span>
       <div className="min-w-0 flex-1">
         <div className="truncate text-body font-medium">{name}</div>

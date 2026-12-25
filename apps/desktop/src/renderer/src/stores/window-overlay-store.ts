@@ -19,12 +19,23 @@ export type WindowOverlay =
 
 interface WindowOverlayStore {
   overlay: WindowOverlay | null;
+  /**
+   * The overlay a navigation just closed, and where it went. It stays painted
+   * until that page is on screen, so the page underneath never shows through.
+   */
+  leaving: { overlay: WindowOverlay; path: string } | null;
   open: (overlay: WindowOverlay) => void;
-  close: () => void;
+  /** Pass the destination when a navigation is what closes the overlay. */
+  close: (leavingFor?: string) => void;
 }
 
 export const useWindowOverlayStore = create<WindowOverlayStore>((set) => ({
   overlay: null,
-  open: (overlay) => set({ overlay }),
-  close: () => set({ overlay: null }),
+  leaving: null,
+  open: (overlay) => set({ overlay, leaving: null }),
+  close: (leavingFor) =>
+    set(({ overlay }) => ({
+      overlay: null,
+      leaving: overlay && leavingFor ? { overlay, path: leavingFor } : null,
+    })),
 }));

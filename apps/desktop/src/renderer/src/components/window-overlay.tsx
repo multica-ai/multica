@@ -9,6 +9,8 @@ import { useNavigation } from "@multica/views/navigation";
 import { paths } from "@multica/core/paths";
 import { workspaceListOptions } from "@multica/core/workspace/queries";
 import { useWindowOverlayStore, type WindowOverlay as WindowOverlayData } from "@/stores/window-overlay-store";
+import { useRenderedRouteStore } from "@/stores/rendered-route-store";
+import { splitTabUrl, useActiveTabUrl } from "@/stores/tab-store";
 import { useLocalRuntimesPending } from "../platform/use-local-runtimes-pending";
 
 const OVERLAY_ENTER_DURATION = 0.18;
@@ -33,7 +35,17 @@ const OVERLAY_EXIT_DURATION = 0.16;
  * so web and desktop render identical content.
  */
 export function WindowOverlay() {
-  const overlay = useWindowOverlayStore((s) => s.overlay);
+  const open = useWindowOverlayStore((s) => s.overlay);
+  const leaving = useWindowOverlayStore((s) => s.leaving);
+  // The tab moves to its new address before the router has painted the page.
+  // Held only while this window's tab is really on its way there: a workspace
+  // that opened in another window, or a later click, lets go at once.
+  const target = leaving && splitTabUrl(leaving.path).pathname;
+  const tabUrl = useActiveTabUrl();
+  const rendered = useRenderedRouteStore((s) => s.pathname);
+  const arriving =
+    !!target && !!tabUrl && splitTabUrl(tabUrl).pathname === target && rendered !== target;
+  const overlay = open ?? (arriving ? leaving.overlay : null);
   const reduceMotion = useReducedMotion();
 
   if (reduceMotion) {
@@ -61,6 +73,7 @@ function WindowOverlayInner({
   reduceMotion: boolean;
 }) {
   const isPresent = useIsPresent();
+  const isOpen = useWindowOverlayStore((s) => s.overlay !== null);
   const close = useWindowOverlayStore((s) => s.close);
   const { push } = useNavigation();
   const { data: wsList = [] } = useQuery(workspaceListOptions());
@@ -94,7 +107,7 @@ function WindowOverlayInner({
       }}
       className={cn(
         "fixed inset-0 z-50 flex flex-col overflow-auto bg-background",
-        !isPresent && "pointer-events-none",
+        (!isPresent || !isOpen) && "pointer-events-none",
       )}
     >
       {/* Creating a workspace is the onboarding flow entered at the
@@ -107,7 +120,8 @@ function WindowOverlayInner({
           onRuntimeRefresh={restartDaemon}
           runtimesPending={runtimesPending}
           onComplete={(ws, destination) => {
-            close();
+            // Navigating closes the overlay once the page is there.
+            if (!ws) close();
             if (ws && destination?.kind === "project") {
               push(paths.workspace(ws.slug).projectDetail(destination.projectId));
             } else if (ws && destination?.kind === "chat") {
@@ -129,7 +143,6 @@ function WindowOverlayInner({
       {overlay.type === "onboarding" && (
         <OnboardingFlow
           onComplete={(ws, destination) => {
-            close();
             if (ws && destination?.kind === "project") {
               push(paths.workspace(ws.slug).projectDetail(destination.projectId));
             } else if (ws && destination?.kind === "chat") {

@@ -218,6 +218,40 @@ func TestProjectMemberChat_EachMemberHasTheirOwnLeadChatAndCheckin(t *testing.T)
 	}
 }
 
+func TestProjectMemberChat_BriefFindsTheirIssueBeyondTheSummary(t *testing.T) {
+	p := newProjectPair(t)
+	for i := range 15 {
+		dbfx.Issue(t, fmt.Sprintf("Someone else's %d", i), testutil.Cols{"project_id": p.project.ID, "position": i})
+	}
+	last := dbfx.Issue(t, "The one that is theirs", testutil.Cols{
+		"project_id": p.project.ID, "position": 99, "assignee_type": "member", "assignee_id": p.other,
+	})
+	session := *p.join(t).ChatSessionID
+	var brief string
+	if err := testPool.QueryRow(t.Context(), `SELECT content FROM chat_message WHERE chat_session_id=$1 AND message_kind=$2`,
+		session, protocol.ChatMessageKindProjectKickoff).Scan(&brief); err != nil {
+		t.Fatal(err)
+	}
+	summary, theirs, ok := strings.Cut(brief, "Assigned to them (1 shown")
+	if !ok || strings.Contains(summary, last) || !strings.Contains(theirs, last) {
+		t.Fatalf("brief = %s", brief)
+	}
+
+	project, err := p.h.Queries.GetProject(t.Context(), parseUUID(p.project.ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := p.h.buildProjectMemberKickoffPrompt(t.Context(), project, nil, nil, "", parseUUID(testUserID)); !strings.Contains(got, "Assigned to them: nothing.") {
+		t.Fatalf("with nothing assigned: %s", got)
+	}
+	broken, cancel := context.WithCancel(t.Context())
+	cancel()
+	got := p.h.buildProjectMemberKickoffPrompt(broken, project, nil, nil, "", parseUUID(p.other))
+	if !strings.Contains(got, "Assigned to them: could not be checked.") || strings.Contains(got, "Assigned to them: nothing.") {
+		t.Fatalf("when the lookup fails: %s", got)
+	}
+}
+
 func TestProjectMemberChat_SwapAndClearTouchOneMember(t *testing.T) {
 	p := newProjectPair(t)
 	theirs := *p.join(t).ChatSessionID

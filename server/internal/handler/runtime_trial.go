@@ -54,8 +54,10 @@ func runtimeTrialToResponse(row db.ListRuntimeTrialsRow) RuntimeTrialResponse {
 		TaskID:    uuidToString(row.TaskID),
 	}
 	switch {
-	case row.Status == "completed":
+	case row.Status == "completed" && row.Replied:
 		resp.Status = runtimeTrialPassed
+	case row.Status == "completed":
+		resp.Status, resp.Reason = runtimeTrialFailed, string(taskfailure.ReasonAgentEmptyOrUnparseableOutput)
 	case row.Status == "failed" || row.Status == "cancelled":
 		resp.Status, resp.Reason = runtimeTrialFailed, row.FailureReason.String
 	case row.Overdue:

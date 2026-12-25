@@ -8030,7 +8030,13 @@ func (q *Queries) ListQueuedTasksForSessionByAgent(ctx context.Context, arg List
 
 const listRuntimeTrials = `-- name: ListRuntimeTrials :many
 SELECT a.runtime_id, t.id AS task_id, t.status, t.failure_reason, t.created_at,
-       (t.created_at < now() - make_interval(secs => $3::float8))::boolean AS overdue
+       (t.created_at < now() - make_interval(secs => $3::float8))::boolean AS overdue,
+       -- A turn that ends without text still completes, with a no_response row.
+       EXISTS (
+           SELECT 1 FROM chat_message m
+           WHERE m.task_id = t.id AND m.role = 'assistant'
+             AND m.message_kind = 'message' AND m.content ~ '\S'
+       ) AS replied
 FROM agent a
 JOIN LATERAL (
     SELECT q.id, q.status, q.failure_reason, q.created_at
@@ -8056,6 +8062,7 @@ type ListRuntimeTrialsRow struct {
 	FailureReason pgtype.Text        `json:"failure_reason"`
 	CreatedAt     pgtype.Timestamptz `json:"created_at"`
 	Overdue       bool               `json:"overdue"`
+	Replied       bool               `json:"replied"`
 }
 
 // The latest connection check this person ran on each runtime of the workspace.
@@ -8075,6 +8082,7 @@ func (q *Queries) ListRuntimeTrials(ctx context.Context, arg ListRuntimeTrialsPa
 			&i.FailureReason,
 			&i.CreatedAt,
 			&i.Overdue,
+			&i.Replied,
 		); err != nil {
 			return nil, err
 		}

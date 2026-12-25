@@ -338,7 +338,7 @@ export function ConnectTool({
                   type="button"
                   aria-expanded={expanded}
                   onClick={() => setInstalling(tool.provider)}
-                  className="flex min-h-14 w-full items-center gap-3 px-4 py-2.5 text-left"
+                  className="flex min-h-14 w-full items-center gap-3 px-4 py-2 text-left"
                 >
                   <ProviderLogo provider={tool.provider} className="size-5" />
                   <span className="min-w-0 flex-1">
@@ -545,7 +545,7 @@ export function ConnectTool({
 
 function Check3({ ok, title, detail }: { ok: boolean; title: string; detail?: string }) {
   return (
-    <li className="flex gap-3 px-4 py-3.5">
+    <li className="flex gap-3 px-4 py-3">
       {ok ? (
         <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-success" />
       ) : (
