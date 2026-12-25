@@ -742,20 +742,9 @@ export function ProjectWorkbench({
   const selectSurface = useCallback((tasks: boolean) => {
     setHasChoice(true);
     setExpanded(tasks);
+    setPanelHistoryPushed(false);
     saveWorkbenchExpanded(project.id, tasks);
     const params = new URLSearchParams(router.searchParams);
-    const hadOnlyPushedPanel =
-      panelHistoryPushed &&
-      !(!tasks && params.has("view")) &&
-      !params.has("layout") &&
-      !params.has("mode") &&
-      !params.has("chat") &&
-      !params.has("alert");
-    setPanelHistoryPushed(false);
-    if (hadOnlyPushedPanel) {
-      router.back();
-      return;
-    }
     for (const key of ["tab", "layout", "mode", "chat", "alert"]) params.delete(key);
     // Removing view would close the saved view on desktop. Keep its identity
     // and make a return to chat explicit for refresh and history navigation.
@@ -763,7 +752,7 @@ export function ProjectWorkbench({
     if (params.toString() !== router.searchParams.toString()) {
       router.replace(currentPath({ ...router, searchParams: params }));
     }
-  }, [panelHistoryPushed, project.id, router]);
+  }, [project.id, router]);
 
   const handleExpandIssues = useCallback(() => {
     const wbState = workbenchIssueStore.getState();
