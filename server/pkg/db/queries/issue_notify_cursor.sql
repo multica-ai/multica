@@ -94,6 +94,36 @@ FROM lineage l
 JOIN run ON run.id = l.run_id
 ORDER BY l.run_id, l.depth DESC;
 
+-- name: ListTaskRequestTimes :many
+-- When a member asked for the work each of @task_ids does: the creation time of
+-- the run that started its request on this issue (the same walk as
+-- GetTaskRequest). No row for a request that no member started directly, or
+-- whose starting run was for someone other than the task's own originator.
+WITH RECURSIVE lineage AS (
+    SELECT t.id AS task_id, t.originator_user_id, t.id AS node_id, 0 AS depth
+    FROM agent_task_queue t
+    WHERE t.id = ANY(@task_ids::uuid[])
+    UNION ALL
+    SELECT l.task_id, l.originator_user_id, parent.id, l.depth + 1
+    FROM lineage l
+    JOIN agent_task_queue t ON t.id = l.node_id
+    JOIN agent_task_queue parent
+      ON parent.id = COALESCE(
+             t.retry_of_task_id, t.delegated_from_task_id,
+             (SELECT c.source_task_id FROM comment c WHERE c.id = t.trigger_comment_id))
+     AND parent.issue_id = t.issue_id
+    WHERE l.depth < 256
+), root AS (
+    SELECT DISTINCT ON (task_id) task_id, originator_user_id, node_id
+    FROM lineage
+    ORDER BY task_id, depth DESC
+)
+SELECT root.task_id, request.created_at AS requested_at
+FROM root
+JOIN agent_task_queue request ON request.id = root.node_id
+WHERE request.originator_source = 'direct_human'
+  AND request.originator_user_id = root.originator_user_id;
+
 -- name: ListOnlineRuntimeIDs :many
 -- Second step of ListRequestRuns: a primary-key lookup, cheap to plan again
 -- after each autovacuum pass on agent_runtime.

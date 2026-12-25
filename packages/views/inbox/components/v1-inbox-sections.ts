@@ -247,20 +247,21 @@ export function buildV1InboxPlacement({
 
 /**
  * Asking for more work on an issue settles what it held before, as
- * `auto_archive_on_comment` does by archiving it: while a run the viewer started
- * after the notification is active, the issue belongs to Working.
+ * `auto_archive_on_comment` does by archiving it: while work the viewer asked for
+ * after the notification is active, the issue belongs to Working. That includes
+ * the runs their own one hands over to, which count from when the viewer asked
+ * (`requested_at`): a mention from an agent on the way still needs them.
  */
 function askedAgain(
   item: Pick<InboxItem, "recipient_id" | "created_at">,
   activity: IssueActivityState | undefined,
 ): boolean {
   if (!activity) return false;
-  return [...activity.runningTasks, ...activity.queuedTasks].some(
-    ({ attribution, created_at }) =>
-      attribution?.source === "direct_human" &&
-      attribution.originator?.id === item.recipient_id &&
-      parseTimestampMs(created_at) > parseTimestampMs(item.created_at),
-  );
+  return [...activity.runningTasks, ...activity.queuedTasks].some(({ attribution, created_at }) => {
+    if (!attribution?.originator || attribution.originator.id !== item.recipient_id) return false;
+    const askedAt = attribution.source === "direct_human" ? created_at : attribution.requested_at;
+    return !!askedAt && parseTimestampMs(askedAt) > parseTimestampMs(item.created_at);
+  });
 }
 
 /** The one section a row belongs to. See `V1InboxSection` for the order. */

@@ -2808,6 +2808,7 @@ const TaskAttributionSchema = z.object({
   delegated_from_task_id: z.string().optional(),
   retry_of_task_id: z.string().optional(),
   rerun_of_task_id: z.string().optional(),
+  requested_at: z.string().optional().catch(undefined),
 }).loose();
 
 const TaskCancellationActorSchema = z.object({

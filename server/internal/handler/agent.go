@@ -723,6 +723,10 @@ type TaskAttribution struct {
 	DelegatedFromTaskID string        `json:"delegated_from_task_id,omitempty"`
 	RetryOfTaskID       string        `json:"retry_of_task_id,omitempty"`
 	RerunOfTaskID       string        `json:"rerun_of_task_id,omitempty"`
+	// RequestedAt is when the caller asked for the work an agent handoff or a
+	// wakeup now continues. Only the workspace task snapshot sets it, on the
+	// caller's own active runs.
+	RequestedAt string `json:"requested_at,omitempty"`
 }
 
 // AttributionUser is a departed-member-safe user ref, resolved from the global user
@@ -3806,8 +3810,43 @@ func (h *Handler) ListWorkspaceAgentTaskSnapshot(w http.ResponseWriter, r *http.
 	}
 	h.hydrateSnapshotIssueMetadata(r.Context(), workspaceID, resp)
 	h.hydrateTaskAttributions(r.Context(), attributionsOf(resp))
+	h.hydrateSnapshotRequestTimes(r.Context(), h.privateViewerID(r), kept, resp)
 
 	writeJSON(w, http.StatusOK, resp)
+}
+
+// hydrateSnapshotRequestTimes sets Attribution.RequestedAt on the viewer's own
+// active issue runs that an agent or a wakeup started. The Inbox compares it
+// with a notification's time to tell whether the viewer asked for more work
+// after it. Limited to those runs because every client reads the snapshot often.
+// Best-effort: without it, the Inbox keeps the issue in Needs me.
+func (h *Handler) hydrateSnapshotRequestTimes(ctx context.Context, viewerID string, tasks []db.AgentTaskQueue, resp []AgentTaskResponse) {
+	if viewerID == "" {
+		return
+	}
+	byID := make(map[string]*TaskAttribution)
+	var ids []pgtype.UUID
+	for i, t := range tasks {
+		if resp[i].Restricted || resp[i].Attribution == nil || !t.IssueID.Valid ||
+			t.Status == "completed" || t.Status == "failed" ||
+			t.OriginatorSource.String == attribution.SourceDirectHuman.String() ||
+			uuidToString(t.OriginatorUserID) != viewerID {
+			continue
+		}
+		byID[uuidToString(t.ID)] = resp[i].Attribution
+		ids = append(ids, t.ID)
+	}
+	if len(ids) == 0 {
+		return
+	}
+	rows, err := h.Queries.ListTaskRequestTimes(ctx, ids)
+	if err != nil {
+		slog.Warn("agent task snapshot: resolve request times failed", "error", err)
+		return
+	}
+	for _, row := range rows {
+		byID[uuidToString(row.TaskID)].RequestedAt = timestampToString(row.RequestedAt)
+	}
 }
 
 // hydrateSnapshotIssueMetadata populates issue_identifier and issue_title on

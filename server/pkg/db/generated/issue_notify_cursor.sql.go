@@ -619,6 +619,62 @@ func (q *Queries) ListRequestRuns(ctx context.Context, arg ListRequestRunsParams
 	return items, nil
 }
 
+const listTaskRequestTimes = `-- name: ListTaskRequestTimes :many
+WITH RECURSIVE lineage AS (
+    SELECT t.id AS task_id, t.originator_user_id, t.id AS node_id, 0 AS depth
+    FROM agent_task_queue t
+    WHERE t.id = ANY($1::uuid[])
+    UNION ALL
+    SELECT l.task_id, l.originator_user_id, parent.id, l.depth + 1
+    FROM lineage l
+    JOIN agent_task_queue t ON t.id = l.node_id
+    JOIN agent_task_queue parent
+      ON parent.id = COALESCE(
+             t.retry_of_task_id, t.delegated_from_task_id,
+             (SELECT c.source_task_id FROM comment c WHERE c.id = t.trigger_comment_id))
+     AND parent.issue_id = t.issue_id
+    WHERE l.depth < 256
+), root AS (
+    SELECT DISTINCT ON (task_id) task_id, originator_user_id, node_id
+    FROM lineage
+    ORDER BY task_id, depth DESC
+)
+SELECT root.task_id, request.created_at AS requested_at
+FROM root
+JOIN agent_task_queue request ON request.id = root.node_id
+WHERE request.originator_source = 'direct_human'
+  AND request.originator_user_id = root.originator_user_id
+`
+
+type ListTaskRequestTimesRow struct {
+	TaskID      pgtype.UUID        `json:"task_id"`
+	RequestedAt pgtype.Timestamptz `json:"requested_at"`
+}
+
+// When a member asked for the work each of @task_ids does: the creation time of
+// the run that started its request on this issue (the same walk as
+// GetTaskRequest). No row for a request that no member started directly, or
+// whose starting run was for someone other than the task's own originator.
+func (q *Queries) ListTaskRequestTimes(ctx context.Context, taskIds []pgtype.UUID) ([]ListTaskRequestTimesRow, error) {
+	rows, err := q.db.Query(ctx, listTaskRequestTimes, taskIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListTaskRequestTimesRow{}
+	for rows.Next() {
+		var i ListTaskRequestTimesRow
+		if err := rows.Scan(&i.TaskID, &i.RequestedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listWaitingRuns = `-- name: ListWaitingRuns :many
 SELECT DISTINCT w.source_task_id::uuid AS task_id
 FROM issue_wakeup w

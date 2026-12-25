@@ -311,6 +311,12 @@ export interface TaskAttribution {
   delegated_from_task_id?: string;
   retry_of_task_id?: string;
   rerun_of_task_id?: string;
+  /**
+   * When the viewer asked for the work an agent handoff or a wakeup now
+   * continues. Only on their own active runs in the workspace task snapshot;
+   * older servers never send it.
+   */
+  requested_at?: string;
 }
 
 /** Point-in-time identity of the actor that cancelled a run. */
