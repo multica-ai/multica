@@ -40,7 +40,6 @@ export function ProjectWakeupControl({ anchor, project, wakeups }: WakeupProps &
   const cadence = useCheckinLabel(project);
   const checkin = t(($) => $.wakeup.short_checkin);
   const label = [cadence, followups].filter(Boolean).join(" · ") || checkin;
-  const compact = followups && project.checkin_enabled ? `${checkin} · ${followups}` : label;
   const zh = locale.startsWith("zh");
 
   return (
@@ -59,16 +58,13 @@ export function ProjectWakeupControl({ anchor, project, wakeups }: WakeupProps &
           }
         >
           <AlarmClock aria-hidden className={cn("size-3.5", (count > 0 || project.checkin_enabled) && "text-brand")} />
-          <span className={cn("hidden max-w-[320px] truncate tabular-nums", zh ? "@min-[140px]/checkin:block" : "@min-[200px]/checkin:block")}>
-            {label}
-          </span>
           <span className={cn(
-            "hidden truncate tabular-nums",
-            zh ? "@min-[68px]/checkin:block @min-[140px]/checkin:hidden" : "@min-[99px]/checkin:block @min-[200px]/checkin:hidden",
+            "hidden items-center gap-1",
+            zh ? "@min-[68px]/checkin:flex" : locale === "pt-BR" ? "@min-[120px]/checkin:flex" : "@min-[99px]/checkin:flex",
           )}>
-            {compact}
+            {checkin}
+            <ChevronDown aria-hidden className="size-3 text-faint-foreground" />
           </span>
-          <ChevronDown aria-hidden className={cn("hidden size-3 text-faint-foreground", zh ? "@min-[68px]/checkin:inline" : "@min-[99px]/checkin:inline")} />
         </PopoverTrigger>
       </div>
       <PopoverContent
