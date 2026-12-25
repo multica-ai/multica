@@ -253,7 +253,11 @@ export function InboxSection({
   }
 
   const scrollRef = usePanelScrollRef();
-  const hoverIntent = useRowHoverIntent<InboxItem>((item) => void prefetchRow(item), scrollRef);
+  const hoverIntent = useRowHoverIntent<InboxItem>((item) => {
+    // The section stays mounted across a workspace switch, so the wait can end
+    // in another workspace than the row's, where its issue must not be asked for.
+    if (item.workspace_id === wsId) void prefetchRow(item);
+  }, scrollRef);
   // Rows are memoized and re-render only when their own props change, not on
   // every navigation that re-renders this section (MUL-9609); the handlers
   // keep one identity and read this render's state when they run.

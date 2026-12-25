@@ -158,9 +158,9 @@ function adapter(url: string): NavigationAdapter {
   };
 }
 
-function Harness({ pathname, openKey }: { pathname: string; openKey: string | null }) {
-  const rows = useInboxSectionRows("ws-1", openKey);
-  return <InboxSection wsId="ws-1" rows={rows} pathname={pathname} />;
+function Harness({ pathname, openKey, wsId = "ws-1" }: { pathname: string; openKey: string | null; wsId?: string }) {
+  const rows = useInboxSectionRows(wsId, openKey);
+  return <InboxSection wsId={wsId} rows={rows} pathname={pathname} />;
 }
 
 /** `openIssueId`: the notification the Inbox page has open, beside the section. */
@@ -291,6 +291,50 @@ describe("InboxSection", () => {
     });
     await waitFor(() => expect(within(rows()[2]!).getByTestId("agents")).toBeInTheDocument());
     expect(avatarRenders.count).toBe(1);
+  });
+
+  it("does not warm a hovered row's issue once the workspace has switched", async () => {
+    vi.useFakeTimers();
+    try {
+      apiMock.getIssue.mockReturnValue(new Promise(() => {}));
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+      for (const wsId of ["ws-1", "ws-2"]) {
+        // Read, so the idle warm-up of unread rows stays out of the count.
+        client.setQueryData(
+          ["inbox", wsId, "list"],
+          [item({ id: `${wsId}-n`, workspace_id: wsId, issue_id: `${wsId}-issue`, title: `${wsId} issue`, read: true })],
+        );
+        client.setQueryData(snoozedInboxOptions(wsId).queryKey, []);
+        client.setQueryData(agentListOptions(wsId).queryKey, []);
+        client.setQueryData(agentTaskSnapshotOptions(wsId).queryKey, []);
+      }
+      let switchWorkspace!: (wsId: string) => void;
+      function Switcher() {
+        const [wsId, setWsId] = useState("ws-1");
+        switchWorkspace = setWsId;
+        return <Harness wsId={wsId} pathname="/acme/issues" openKey={null} />;
+      }
+      renderWithI18n(
+        <QueryClientProvider client={client}>
+          <NavigationProvider value={adapter("/acme/issues")}>
+            <Switcher />
+          </NavigationProvider>
+        </QueryClientProvider>,
+      );
+
+      fireEvent.pointerEnter(screen.getByRole("link", { name: /^ws-1 issue/ }).closest("[data-inbox-row]")!);
+      act(() => { vi.advanceTimersByTime(40); });
+      act(() => switchWorkspace("ws-2"));
+      await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+      expect(apiMock.getIssue).not.toHaveBeenCalled();
+
+      // The new workspace's own rows still warm.
+      fireEvent.pointerEnter(screen.getByRole("link", { name: /^ws-2 issue/ }).closest("[data-inbox-row]")!);
+      await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+      expect(apiMock.getIssue.mock.calls.map(([id]) => id)).toEqual(["ws-2-issue"]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("asks the Inbox page to land again on every click, even on the issue already open", () => {
