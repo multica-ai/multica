@@ -11,6 +11,7 @@ catalog:
   '@fontsource-variable/inter': ^5.2.5
   '@formatjs/intl-localematcher': ^0.8.4
   '@hocuspocus/provider': ^4.9.0
+  '@simplewebauthn/browser': ^14.2.0
   '@tailwindcss/postcss': ^4
   '@tailwindcss/vite': ^4
   '@tanstack/react-query': ^5.96.2

@@ -614,7 +614,7 @@ describe("SettingsPage search", () => {
   });
 });
 
-describe("SettingsPage search for the browser notifications row", () => {
+describe("SettingsPage search for platform-specific preferences", () => {
   // The row only renders on web with the Notification API, so search must
   // follow the same rule or a result opens the page and finds nothing.
   class FakeNotification {
@@ -630,6 +630,20 @@ describe("SettingsPage search for the browser notifications row", () => {
       target: { value },
     });
   }
+
+  it("links desktop searches for the new-tab target to its preference", () => {
+    vi.stubGlobal("desktopAPI", { pickDirectory: vi.fn() });
+    renderWithI18n(<SettingsPage />);
+    search("new tab");
+    fireEvent.click(screen.getByRole("option", { name: /New tabs open/ }));
+    expect(push).toHaveBeenCalledWith("/acme/settings?tab=preferences&section=new-tab");
+  });
+
+  it("does not offer the desktop new-tab preference on web", () => {
+    renderWithI18n(<SettingsPage />);
+    search("new tab");
+    expect(screen.queryByRole("option", { name: /New tabs open/ })).toBeNull();
+  });
 
   it("offers it on web when the Notification API exists", () => {
     vi.stubGlobal("Notification", FakeNotification);

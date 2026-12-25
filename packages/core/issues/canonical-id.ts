@@ -2,7 +2,7 @@ import { useEffect } from "react";
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { issueRouteRef, type IssueRouteRef } from "../paths/paths";
 import type { Issue } from "../types";
-import { issueDetailOptions, issueKeys } from "./queries";
+import { cachedIssueByIdentifier, issueDetailOptions, issueKeys } from "./queries";
 import { useIssueReadState } from "./read-state";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -29,14 +29,6 @@ export function cachedIssueRouteRef(qc: QueryClient, wsId: string, issueId: stri
   return issueRouteRef({ id: issueId, identifier: data?.identifier });
 }
 
-/** An issue cached under its UUID whose identifier is `identifier`. */
-function cachedIssueByIdentifier(qc: QueryClient, wsId: string, identifier: string): Issue | undefined {
-  for (const [key, data] of qc.getQueriesData<Issue>({ queryKey: [...issueKeys.all(wsId), "detail"] })) {
-    if (data?.identifier === identifier && key[key.length - 1] === data.id) return data;
-  }
-  return undefined;
-}
-
 export interface CanonicalIssue {
   /**
    * The issue's UUID, or `null` while an identifier is still resolving or if
@@ -58,8 +50,6 @@ export interface CanonicalIssue {
    */
   notFound: boolean;
   loadFailed: boolean;
-  /** A successful primary read completed during this mount. */
-  hasLoaded: boolean;
   isRetrying: boolean;
   retry: () => Promise<void>;
 }
@@ -109,7 +99,10 @@ export function useCanonicalIssue(
     enabled: enabled && !!canonicalId && !!wsId,
     // Ignored once the entry holds data, so a row already patched by a realtime
     // event is never overwritten by this older resolution response.
-    initialData: isUuid ? undefined : resolve.data,
+    initialData: !isUuid && resolve.isFetchedAfterMount ? resolve.data : undefined,
+    // Realtime events never patch the identifier-keyed entry. A cached one that
+    // outlived the UUID entry may be outdated, so it only holds the first frame.
+    placeholderData: isUuid ? undefined : resolve.data,
   });
 
   // Mirror the loaded row into its identifier-keyed entry, the reverse of the
@@ -143,9 +136,6 @@ export function useCanonicalIssue(
 
   return {
     canonicalId,
-    hasLoaded:
-      (resolve.isSuccess && resolve.isFetchedAfterMount) ||
-      (detail.isSuccess && detail.isFetchedAfterMount),
     issue: detail.data,
     isResolving: resolveEnabled && !canonicalId && !readState.notFound && !readState.loadFailed,
     ...readState,

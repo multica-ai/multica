@@ -47,20 +47,29 @@ func newWorkbenchHandler(t *testing.T, enabled bool) (*Handler, *events.Bus) {
 	return &h, bus
 }
 
-func cleanupCreatedProject(t *testing.T, projectID string, chatSessionID *string) {
+func cleanupProjectChat(t *testing.T, chatSessionID string) {
 	t.Helper()
 	t.Cleanup(func() {
 		ctx := context.Background()
-		if chatSessionID != nil && *chatSessionID != "" {
-			testPool.Exec(ctx, `DELETE FROM task_message WHERE task_id IN (SELECT id FROM agent_task_queue WHERE chat_session_id = $1)`, *chatSessionID)
-			testPool.Exec(ctx, `DELETE FROM chat_draft_restore WHERE chat_session_id = $1`, *chatSessionID)
-			testPool.Exec(ctx, `DELETE FROM chat_task_supplement WHERE chat_session_id = $1`, *chatSessionID)
-			testPool.Exec(ctx, `DELETE FROM task_supplement_capability WHERE task_id IN (SELECT id FROM agent_task_queue WHERE chat_session_id = $1)`, *chatSessionID)
-			testPool.Exec(ctx, `DELETE FROM chat_wakeup WHERE chat_session_id = $1`, *chatSessionID)
-			testPool.Exec(ctx, `DELETE FROM chat_message WHERE chat_session_id = $1`, *chatSessionID)
-			testPool.Exec(ctx, testutil.DeleteTasksWhere(`chat_session_id = $1`), *chatSessionID)
-			testPool.Exec(ctx, testutil.DeleteChatSessionByID, *chatSessionID)
-		}
+		testPool.Exec(ctx, `DELETE FROM task_message WHERE task_id IN (SELECT id FROM agent_task_queue WHERE chat_session_id = $1)`, chatSessionID)
+		testPool.Exec(ctx, `DELETE FROM chat_draft_restore WHERE chat_session_id = $1`, chatSessionID)
+		testPool.Exec(ctx, `DELETE FROM chat_task_supplement WHERE chat_session_id = $1`, chatSessionID)
+		testPool.Exec(ctx, `DELETE FROM task_supplement_capability WHERE task_id IN (SELECT id FROM agent_task_queue WHERE chat_session_id = $1)`, chatSessionID)
+		testPool.Exec(ctx, `DELETE FROM chat_wakeup WHERE chat_session_id = $1`, chatSessionID)
+		testPool.Exec(ctx, `DELETE FROM chat_message WHERE chat_session_id = $1`, chatSessionID)
+		testPool.Exec(ctx, testutil.DeleteTasksWhere(`chat_session_id = $1`), chatSessionID)
+		testPool.Exec(ctx, testutil.DeleteChatSessionByID, chatSessionID)
+	})
+}
+
+func cleanupCreatedProject(t *testing.T, projectID string, chatSessionID *string) {
+	t.Helper()
+	if chatSessionID != nil && *chatSessionID != "" {
+		cleanupProjectChat(t, *chatSessionID)
+	}
+	t.Cleanup(func() {
+		ctx := context.Background()
+		testPool.Exec(ctx, `DELETE FROM project_member_chat WHERE project_id = $1`, projectID)
 		testPool.Exec(ctx, `DELETE FROM project_member WHERE project_id = $1`, projectID)
 		testPool.Exec(ctx, `DELETE FROM project_resource WHERE project_id = $1`, projectID)
 		testPool.Exec(ctx, `DELETE FROM search_index_change WHERE workspace_id = $1 AND entity_id = $2`, testWorkspaceID, projectID)
@@ -967,13 +976,19 @@ func TestProjectWorkbench_ClearLeadAndRebindRestoresActiveSession(t *testing.T) 
 		t.Fatalf("wakeup stayed active after clear Lead")
 	}
 
-	// Non-owner attempting to re-bind must be rejected with 403.
-	rec := httptest.NewRecorder()
-	h.UpdateProject(rec, withURLParam(withMemberEvalCtx(t, newRequestAs(otherMemberID, http.MethodPut, "/api/projects/"+proj.ID, map[string]any{
-		"lead_agent_id": agentA,
-	}), otherMemberID), "id", proj.ID))
-	if rec.Code != http.StatusForbidden {
-		t.Fatalf("non-owner re-bind status = %d %s, want 403", rec.Code, rec.Body.String())
+	// Another member's pick opens their own chat. It neither revives nor takes
+	// over the owner's (MUL-12129).
+	othersLead := dbfx.Agent(t, "Other member's lead", testRuntimeID, testutil.Cols{"owner_id": otherMemberID, "visibility": "private"})
+	var others ProjectResponse
+	testutil.Call(t, h.UpdateProject, withURLParam(withMemberEvalCtx(t, newRequestAs(otherMemberID, http.MethodPut, "/api/projects/"+proj.ID, map[string]any{
+		"lead_agent_id": othersLead,
+	}), otherMemberID), "id", proj.ID)).Want(http.StatusOK).JSON(&others)
+	cleanupProjectChat(t, *others.ChatSessionID)
+	if *others.ChatSessionID == sessionID || *others.ChatSessionOwnerID != otherMemberID {
+		t.Fatalf("another member's pick = chat %v of %v, want their own", *others.ChatSessionID, *others.ChatSessionOwnerID)
+	}
+	if sess, err := h.Queries.GetChatSession(ctx, parseUUID(sessionID)); err != nil || sess.Status != "archived" {
+		t.Fatalf("owner's chat after another member's pick = %q (err=%v), want archived", sess.Status, err)
 	}
 
 	// Owner re-binds back to Lead A -> 200, session active, check-in stays off, wakeup stays off.
@@ -2317,8 +2332,110 @@ func TestProjectWorkbench_QuietHours(t *testing.T) {
 	assertNext()
 	dbfx.Exec(t, `UPDATE project SET checkin_enabled=false, checkin_next_at=NULL,checkin_paused_reason='idle_paused' WHERE id=$1`, p.ID)
 
-	resumed, err := h.touchProjectCheckin(t.Context(), db.TouchProjectCheckinActivityByChatSessionParams{WorkspaceID: parseUUID(p.WorkspaceID), ChatSessionID: parseUUID(*p.ChatSessionID)})
+	resumed, err := h.touchProjectCheckin(t.Context(), db.ChatSession{ID: parseUUID(*p.ChatSessionID), ProjectID: parseUUID(p.ID)})
 	if err != nil || !resumed.CheckinEnabled || !resumed.CheckinNextAt.Time.Equal(end) {
 		t.Fatalf("resume: %+v %v", resumed, err)
 	}
+}
+
+func TestProjectWorkbench_CheckinInstructionsAndDailyTime(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	h, _ := newWorkbenchHandler(t, true)
+	agent := createHandlerTestAgent(t, "InstructionsLead", []byte("[]"))
+	var p ProjectResponse
+	testutil.Call(t, h.CreateProject, withMemberEvalCtx(t, newRequest(http.MethodPost, "/api/projects", map[string]any{
+		"title": "Instructions", "lead_agent_id": agent, "checkin_enabled": true, "checkin_interval_seconds": 14400,
+	}), testUserID)).Want(http.StatusCreated).JSON(&p)
+	cleanupCreatedProject(t, p.ID, p.ChatSessionID)
+	updateAs := func(userID, id string, body map[string]any, code int) string {
+		t.Helper()
+		res := testutil.Call(t, h.UpdateProject, withURLParam(withMemberEvalCtx(t, newRequestAs(userID, http.MethodPut, "/api/projects/"+id, body), userID), "id", id)).Want(code)
+		if code == http.StatusOK {
+			res.JSON(&p)
+		}
+		return res.Body.String()
+	}
+	update := func(body map[string]any, code int) string {
+		t.Helper()
+		return updateAs(testUserID, p.ID, body, code)
+	}
+	status := func(acceptLanguage string) (state service.ProjectCheckinStatus) {
+		t.Helper()
+		req := withURLParam(withMemberEvalCtx(t, newRequest(http.MethodGet, "/api/projects/"+p.ID+"/checkin", nil), testUserID), "id", p.ID)
+		req.Header.Set("Accept-Language", acceptLanguage)
+		testutil.Call(t, h.ProjectCheckin, req).Want(http.StatusOK).JSON(&state)
+		return state
+	}
+
+	// Saving the text never moves the timer, and the text stays out of the
+	// response every project viewer receives.
+	due := time.Now().UTC().Add(7 * time.Minute).Truncate(time.Second)
+	dbfx.Exec(t, `UPDATE project SET checkin_next_at=$2 WHERE id=$1`, p.ID, due)
+	assertSlot := func(want time.Time) {
+		t.Helper()
+		if p.CheckinNextAt == nil {
+			t.Fatal("missing timer")
+		}
+		next, err := time.Parse(time.RFC3339, *p.CheckinNextAt)
+		if err != nil || !next.Equal(want) {
+			t.Fatalf("next check-in %v, want %v", *p.CheckinNextAt, want)
+		}
+	}
+	body := update(map[string]any{"checkin_instructions": "  Only blocked issues.\x00\n"}, http.StatusOK)
+	assertSlot(due)
+	if strings.Contains(body, "Only blocked issues") {
+		t.Fatalf("instructions leaked into the shared project response: %s", body)
+	}
+	if got := status(""); got.Instructions != "Only blocked issues." || got.DefaultInstructions == "" {
+		t.Fatalf("status %+v", got)
+	}
+	update(map[string]any{"checkin_instructions": strings.Repeat("字", service.ProjectCheckinInstructionsMax+1)}, http.StatusBadRequest)
+	update(map[string]any{"checkin_instructions": strings.Repeat("字", service.ProjectCheckinInstructionsMax)}, http.StatusOK)
+	for _, blank := range []any{nil, " \n "} {
+		update(map[string]any{"checkin_instructions": "Custom"}, http.StatusOK)
+		update(map[string]any{"checkin_instructions": blank}, http.StatusOK)
+		if got := status("zh-CN"); got.Instructions != "" || !strings.HasPrefix(got.DefaultInstructions, "按这个顺序") {
+			t.Fatalf("%q did not restore the default: %+v", blank, got)
+		}
+	}
+
+	// A daily time is the wall-clock slot, and other settings keep it.
+	for _, bad := range []any{nil, map[string]any{"time": "10:00"}, map[string]any{"time": "25:00", "timezone": "UTC"}, map[string]any{"time": "10:00", "timezone": "Mars/Base"}} {
+		update(map[string]any{"checkin_daily_time": bad}, http.StatusBadRequest)
+	}
+	slot := time.Now().UTC().Add(3 * time.Hour).Truncate(time.Minute)
+	update(map[string]any{"checkin_interval_seconds": 86400, "checkin_daily_time": map[string]any{"time": slot.Format("15:04"), "timezone": "UTC"}}, http.StatusOK)
+	assertSlot(slot)
+	update(map[string]any{"checkin_enabled": false}, http.StatusOK)
+	update(map[string]any{"checkin_enabled": true}, http.StatusOK)
+	assertSlot(slot)
+	end := slot.Add(time.Hour)
+	update(map[string]any{"checkin_quiet_hours": map[string]any{"enabled": true, "start": slot.Add(-time.Hour).Format("15:04"), "end": end.Format("15:04"), "timezone": "UTC"}}, http.StatusOK)
+	update(map[string]any{"checkin_interval_seconds": 86400}, http.StatusOK)
+	assertSlot(end)
+
+	// An idle pause resumes on the same daily slot.
+	dbfx.Exec(t, `UPDATE project SET checkin_enabled=false,checkin_next_at=NULL,checkin_paused_reason='idle_paused' WHERE id=$1`, p.ID)
+	resumed, err := h.touchProjectCheckin(t.Context(), db.ChatSession{ID: parseUUID(*p.ChatSessionID), ProjectID: parseUUID(p.ID)})
+	if err != nil || !resumed.CheckinNextAt.Time.Equal(end) {
+		t.Fatalf("resume: %+v %v", resumed.CheckinNextAt, err)
+	}
+
+	// Leaving Daily keeps the time for later without applying it.
+	update(map[string]any{"checkin_quiet_hours": nil, "checkin_interval_seconds": 1800}, http.StatusOK)
+	if next, _ := time.Parse(time.RFC3339, *p.CheckinNextAt); next.After(time.Now().Add(31 * time.Minute)) {
+		t.Fatalf("30 min cadence used the daily time: %v", next)
+	}
+	if !strings.Contains(string(p.CheckinDailyTime), slot.Format("15:04")) {
+		t.Fatalf("lost the daily time: %s", p.CheckinDailyTime)
+	}
+
+	// Only the chat owner can change either, and there must be a chat.
+	other := createWorkspaceMemberUser(t, "Other member", fmt.Sprintf("instructions-%d@example.test", time.Now().UnixNano()))
+	updateAs(other, p.ID, map[string]any{"checkin_instructions": "Not mine"}, http.StatusForbidden)
+	updateAs(other, p.ID, map[string]any{"checkin_daily_time": map[string]any{"time": "10:00", "timezone": "UTC"}}, http.StatusForbidden)
+	plain := dbfx.Project(t, "No Lead")
+	updateAs(testUserID, plain, map[string]any{"checkin_instructions": "Nobody can see this"}, http.StatusBadRequest)
 }

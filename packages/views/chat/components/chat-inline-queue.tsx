@@ -10,6 +10,8 @@ import { cn } from "@multica/ui/lib/utils";
 import type { ChatQueuedTask, ChatWakeup } from "@multica/core/types";
 import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
 import { useT } from "../../i18n";
+import { QuotedMessageLine } from "./chat-quote";
+import { sentRowId } from "./chat-view-memory";
 
 export interface InlineChatQueueProps {
   tasks: ChatQueuedTask[];
@@ -203,7 +205,7 @@ export function InlineChatQueue({
 
           return (
             <motion.div
-              key={task.task_id}
+              key={sentRowId(task.task_id)}
               data-slot="chat-queue-bubble"
               data-editing={isEditing ? "true" : undefined}
               initial={reduceMotion ? false : { opacity: 0, y: 6 }}
@@ -223,6 +225,11 @@ export function InlineChatQueue({
               }
               className="group/queue-msg flex flex-col items-end gap-1"
             >
+              {task.quoted_message && (
+                <div className="flex max-w-[82%] justify-end">
+                  <QuotedMessageLine quoted={task.quoted_message} />
+                </div>
+              )}
               {isInlineEditing ? (
                 <div className="w-full max-w-[82%] rounded-2xl border border-dashed border-brand/60 bg-surface px-3 py-2 text-body text-foreground">
                   <textarea

@@ -15,7 +15,7 @@ La règle est enregistrée sur la tâche : rien ne tourne pendant l'attente. Les
 <Steps>
 <Step>
 
-Ouvrez la tâche et cliquez sur **+** à côté de **Réveils** dans la barre latérale. Tant que la tâche n'a aucun réveil, la section est masquée : utilisez plutôt la ligne **Ajouter …** en bas de la barre latérale, par exemple **Ajouter un réveil** ou **Ajouter un réveil ou une pull request**.
+Ouvrez la tâche et cliquez sur **+** à côté de **Réveils** dans la barre latérale. Tant que la tâche n'a aucun réveil, la section est masquée : choisissez plutôt **Ajouter → Réveil** à la fin de **Propriétés**.
 
 </Step>
 <Step>
@@ -122,19 +122,39 @@ Pour voir tous les réveils de l'espace de travail, ouvrez **Auto** dans la barr
 
 ## Réveiller le parent quand les sous-tâches se terminent [#child-done]
 
-Quand une tâche a des sous-tâches, une puce à côté de l'en-tête **Sous-tâches** affiche une règle marquée **Système**, par exemple « Réveille Lambda à la fin ». Cliquez dessus pour voir sa progression, son instruction et l'interrupteur qui la désactive pour cette tâche. Personne n'a besoin de la créer :
+Quand une tâche a des sous-tâches, une puce à côté de l'en-tête **Sous-tâches** affiche une règle marquée **Système**, par exemple « Réveille Lambda à la livraison ». Cliquez dessus pour voir sa progression, son instruction et **Quand réveiller**, le réglage de cette tâche. Personne n'a besoin de la créer :
 
-- Quand toutes les sous-tâches d'une étape sont closes alors que l'étape suivante a des sous-tâches en attente ou non assignées à lancer, elle réveille l'assigné du parent, puis une fois encore quand toutes les sous-tâches sont closes. Les sous-tâches de l'étape suivante déjà assignées dans un statut à démarrage automatique (comme `todo`) démarrent automatiquement à la fin des étapes précédentes sans réveiller le parent entre-temps. Des sous-tâches sans étape réveillent le parent une fois, à la clôture de la dernière.
+| Quand réveiller | L'assigné du parent est réveillé |
+| --- | --- |
+| Une fois toutes livrées | Quand plus personne ne travaille sur une sous-tâche et qu'au moins une s'est arrêtée depuis le dernier réveil |
+| Une fois toutes fermées | Quand une étape se ferme et que la suivante est à lancer, puis quand toutes les sous-tâches sont fermées |
+| Ne pas réveiller | Jamais |
+
+Les nouveaux espaces de travail commencent avec **Une fois toutes livrées**. Les espaces créés avant cette option gardent **Une fois toutes fermées** jusqu'à ce que quelqu'un le change.
+
+Avec **Une fois toutes livrées** :
+
+- Elle attend tant qu'une sous-tâche a une exécution en cours ou en file d'attente (nouvelles tentatives automatiques comprises), tant qu'un membre assigné n'a pas passé la sienne en `in_review`, et tant qu'un agent attend son propre réveil ou ses propres sous-tâches.
+- Une sous-tâche en `in_review` ou fermée est livrée. Une sous-tâche en `blocked`, ou dont l'exécution a échoué ou s'est terminée sans nouveau statut, s'est arrêtée sans livraison ; elle ne retient pas les autres, et l'agent réveillé voit lesquelles sont concernées.
+- Les sous-tâches que personne n'a commencées ne sont pas attendues : en attente, non assignées ou derrière une étape précédente.
+- Renvoyer une sous-tâche pour reprise réveille à nouveau le parent quand elle s'arrête. Fermer des sous-tâches déjà signalées ne le réveille pas.
+- Elle ne ferme rien et ne lance aucune étape. Une étape suivante ne commence toujours qu'à la fermeture de la précédente, et cette fermeture réveille le parent si l'étape suivante est à lancer.
+
+Pour les deux options :
+
+
+- Avec **Une fois toutes fermées**, quand toutes les sous-tâches d'une étape sont closes alors que l'étape suivante a des sous-tâches en attente ou non assignées à lancer, elle réveille l'assigné du parent, puis une fois encore quand toutes les sous-tâches sont closes. Les sous-tâches de l'étape suivante déjà assignées dans un statut à démarrage automatique (comme `todo`) démarrent automatiquement à la fin des étapes précédentes sans réveiller le parent entre-temps. Sans étapes, la tâche parente se réveille chaque fois que la dernière sous-tâche ouverte se ferme. Par exemple, si vous rouvrez ensuite une sous-tâche et la refermez, la tâche parente se réveille à nouveau.
 - Ajouter ou rouvrir une sous-tâche ne réveille personne, y compris une étape ajoutée après la clôture de toutes les autres : sortez-la de son statut en attente (ou assignez-la) pour la lancer, ou mentionnez l'assigné pour qu'il l'organise.
-- Un agent assigné est réveillé ; pour un squad, c'est son chef ; un membre assigné reçoit plutôt une notification dans sa boîte de réception. Sans assigné, personne n'est réveillé.
+- Un agent assigné est réveillé ; pour un squad, c'est son chef ; un membre assigné reçoit plutôt une notification dans sa boîte de réception. Sans assigné, personne n'est réveillé. Un agent n'est pas réveillé non plus quand le créateur du parent ou le propriétaire de l'agent ne voit pas le projet du parent ; l'activité de la tâche l'indique.
+- L'agent n'est réveillé que si la personne dont la modification a terminé les sous-tâches a le droit de l'exécuter ; voir [Permissions et accès](/agents#permissions-et-accès). Quand c'est un agent qui les termine, on regarde pour qui il travaille. Sinon, l'agent n'est pas réveillé : la personne qui a créé la tâche, ou le propriétaire de l'agent si elle n'a pas ce droit non plus, reçoit une notification dans sa boîte de réception et peut le lancer elle-même.
 - Tant que le parent est dans un statut en attente, rien n'est réveillé ; le réveil a lieu une fois le parent sorti de ce statut.
-- L'instruction par défaut indique à l'agent quelle étape s'est close et laquelle suit : vérifier ses dépendances, puis promouvoir ou assigner les sous-tâches de l'étape suivante. Quand tout est clos, il rassemble les résultats sur le parent.
+- L'instruction par défaut indique à l'agent quelle étape s'est close et laquelle suit : vérifier ses dépendances, puis promouvoir ou assigner les sous-tâches de l'étape suivante. Quand tout est clos, il rassemble les résultats sur le parent. Avec **Une fois toutes livrées**, elle demande à l'agent d'examiner ce qui a changé, de renvoyer ce qui doit être repris, puis de rassembler les résultats quand tout est bon.
 
-L'assigné du parent est déjà réveillé par cette règle : inutile d'ajouter un réveil « Les sous-tâches se terminent » pour la même chose. Pour définir des étapes, voir [Tâches](/issues#projets-et-sous-tâches). Les tâches qui attendent des [bloqueurs](/issues#relations) manuels ou d'étape disposent aussi d'un réveil système de dépendance qui démarre automatiquement leur assigné (ou notifie un membre) dès que tous les bloqueurs sont terminés, sauf si la tâche est dans un statut en attente.
+L'assigné du parent est déjà réveillé par cette règle : inutile d'ajouter un réveil « Les sous-tâches se terminent » pour la même chose. Pour définir des étapes, voir [Tâches](/issues#projets-et-sous-tâches). Les tâches qui attendent des [bloqueurs](/issues#relations) manuels ou d'étape disposent aussi d'un réveil système de dépendance qui démarre automatiquement leur assigné (ou notifie un membre) dès que tous les bloqueurs sont terminés, sauf si la tâche est dans un statut en attente. La même vérification s'applique à la personne qui termine le dernier bloqueur.
 
-Sur une tâche donnée, tout membre de l'espace de travail peut désactiver cette règle ou réécrire son instruction (jusqu'à 4 000 octets) ; les agents ne peuvent pas la modifier. Une fois modifiée, la tâche ne suit plus la valeur par défaut de l'espace de travail.
+Sur une tâche donnée, tout membre de l'espace de travail peut choisir quand cette règle réveille, ou la désactiver. Réécrire son instruction (jusqu'à 4 000 octets) demande aussi le droit d'exécuter l'agent assigné, et l'activité de la tâche indique qui l'a modifiée. Les agents ne peuvent pas modifier cette règle. Une fois modifiée, la tâche ne suit plus la valeur par défaut de l'espace de travail.
 
-Les owners et admins règlent les valeurs par défaut dans la carte en haut de l'onglet **Réveils de tâches** : activée ou non par défaut (elle l'est) et l'instruction par défaut. Sans instruction par défaut, l'instruction intégrée s'applique. La carte indique aussi combien de tâches en cours utilisent leur propre réglage ; cliquez dessus pour lister ces règles système.
+Les owners et admins règlent les valeurs par défaut dans la carte en haut de l'onglet **Réveils de tâches** : quand la règle réveille et l'instruction par défaut. Sans instruction par défaut, l'instruction intégrée s'applique. La carte indique aussi combien de tâches en cours utilisent leur propre réglage ; cliquez dessus pour lister ces règles système.
 
 ## Laisser les agents programmer leurs réveils [#cli]
 

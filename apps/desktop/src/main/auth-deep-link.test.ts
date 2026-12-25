@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import {
   PendingDesktopAuthManager,
   DESKTOP_AUTH_NONCE_TTL_MS,
+  parseDesktopLoginRequest,
 } from "./auth-deep-link";
 
 describe("PendingDesktopAuthManager", () => {
@@ -24,6 +25,23 @@ describe("PendingDesktopAuthManager", () => {
 
     // Replay of the same nonce is rejected.
     expect(manager.consumeCallback("jwt-token-1", "nonce-1")).toBeNull();
+  });
+
+  it("tells the sign-in page when the person chose a passkey", () => {
+    const manager = new PendingDesktopAuthManager({ generateNonce: () => "nonce-p" });
+
+    expect(manager.beginLogin("https://multica.ai", { method: "passkey" }).url).toBe(
+      "https://multica.ai/login?platform=desktop&desktop_nonce=nonce-p&method=passkey",
+    );
+    // The nonce guards the callback the same way whatever the method.
+    expect(manager.consumeCallback("jwt", "nonce-p")).toBe("jwt");
+  });
+
+  it("keeps only a method it knows from a request that came over IPC", () => {
+    expect(parseDesktopLoginRequest({ method: "passkey" })).toEqual({ method: "passkey" });
+    for (const raw of [undefined, null, "passkey", 1, {}, { method: "password" }, { method: ["passkey"] }]) {
+      expect(parseDesktopLoginRequest(raw)).toEqual({});
+    }
   });
 
   it("rejects auth deep links when no login is pending", () => {

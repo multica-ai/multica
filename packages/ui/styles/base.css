@@ -637,16 +637,6 @@ html[data-sidebar-resizing="true"] {
   user-select: none;
 }
 
-/* Right detail sidebars use react-resizable-panels, which sizes panels by
- * updating the outer panel's flex-grow. Animate that property for button
- * toggles only; mount-time layout restoration and resize sync should snap
- * directly to the final state. */
-[data-right-sidebar-panel][data-right-sidebar-motion="enabled"] {
-  transition-property: flex-grow;
-  transition-duration: var(--duration-ui-standard, 200ms);
-  transition-timing-function: var(--ease-ui-out);
-}
-
 /* While a panel separator is dragged (ResizableHandle marks <html>), the
  * resize cursor follows the captured pointer across the panels, and the
  * right sidebar's flex-grow tracks the pointer without easing. */
@@ -658,8 +648,8 @@ html[data-resizing="row"] * {
   cursor: row-resize;
 }
 
-html[data-resizing] [data-right-sidebar-panel] {
-  transition: none;
+html[data-resizing] [data-right-sidebar-panel] [data-sidebar-scroller] {
+  transition: none !important;
 }
 
 /* Each block owns only its own author/body, excluding nested replies.
@@ -724,7 +714,7 @@ html[data-resizing] [data-right-sidebar-panel] {
   }
 
   [data-comment-actions],
-  [data-right-sidebar-panel],
+  [data-right-sidebar-panel] [data-sidebar-scroller],
   [data-sb-fade],
   [data-sb-active="true"],
   .transition-colors[data-sb-fade],
@@ -1498,7 +1488,11 @@ html[data-resizing] [data-right-sidebar-panel] {
  * which fall back cleanly to standard circular `border-radius` with zero visual
  * distortion. True circles and full pills (`rounded-full`, `rounded-avatar`,
  * `rounded-label`, and toast close circles) are explicitly excluded so circles
- * stay round. */
+ * stay round.
+ *
+ * `corner-shape` does not inherit, so the rule also covers `::before` and
+ * `::after`: hairlines, highlights and focus rings drawn as overlays must bend
+ * exactly like the surface they trace. Overlays of excluded hosts stay round. */
 :root {
   --surface-corner-shape: round;
 }
@@ -1513,6 +1507,40 @@ html[data-resizing] [data-right-sidebar-panel] {
       .mc-toast-btn-primary,
       .mc-notice-card
     ):not([class*="rounded-full"]):not([class*="rounded-avatar"]):not([class*="rounded-label"]) {
-    corner-shape: var(--surface-corner-shape);
+    &,
+    &::before,
+    &::after {
+      corner-shape: var(--surface-corner-shape);
+    }
   }
+}
+
+/* Soft brand tint for the places the current layout-tour step talks about.
+ * The tour writes the active names on <html>, so the tint follows its elements
+ * through re-renders and scrolling. Names: `TourAnchor` in packages/core/layout-tour/store.ts. */
+:root[data-layout-tour~="new-issue"] [data-tour-anchor="new-issue"],
+:root[data-layout-tour~="inbox"] [data-tour-anchor="inbox"],
+:root[data-layout-tour~="chat"] [data-tour-anchor="chat"],
+:root[data-layout-tour~="agents"] [data-tour-anchor="agents"],
+:root[data-layout-tour~="create-project"] [data-tour-anchor="create-project"],
+:root[data-layout-tour~="lead"] [data-tour-anchor="lead"],
+:root[data-layout-tour~="conversation"] [data-tour-anchor="conversation"],
+:root[data-layout-tour~="board"] [data-tour-anchor="board"] {
+  background: color-mix(in oklab, var(--brand) 11%, transparent) !important;
+}
+:root[data-layout-tour~="new-issue"] [data-tour-anchor="new-issue"],
+:root[data-layout-tour~="inbox"] [data-tour-anchor="inbox"] svg,
+:root[data-layout-tour~="chat"] [data-tour-anchor="chat"] svg,
+:root[data-layout-tour~="agents"] [data-tour-anchor="agents"] a,
+:root[data-layout-tour~="agents"] [data-tour-anchor="agents"] button,
+:root[data-layout-tour~="create-project"] [data-tour-anchor="create-project"],
+:root[data-layout-tour~="create-project"] [data-tour-anchor="create-project"] svg,
+:root[data-layout-tour~="conversation"] [data-tour-anchor="conversation"],
+:root[data-layout-tour~="board"] [data-tour-anchor="board"] button {
+  color: var(--brand) !important;
+}
+:root[data-layout-tour~="lead-chooser"] [data-tour-anchor="lead-chooser"] {
+  border-radius: 2px;
+  background: color-mix(in oklab, var(--brand) 6%, transparent);
+  box-shadow: 0 0 0 12px color-mix(in oklab, var(--brand) 6%, transparent);
 }

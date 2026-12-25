@@ -8,6 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/events"
+	"github.com/multica-ai/multica/server/internal/inbox"
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -17,8 +18,8 @@ import (
 // registerIssueUnreadListeners marks an issue unread for its subscribed members
 // when autonomous work on it ends in failure (MUL-10815), and tells each of them
 // so their sidebar refetches. Retry-pending and delegated-recovery failures stay
-// quiet. Completed runs are marked by settleCompletedTask, which shares one
-// active-work check with turn settlement (MUL-10967).
+// quiet. Completed runs are marked by settleCompletedTask, which knows whether
+// their request is finished (MUL-10967).
 func registerIssueUnreadListeners(bus *events.Bus, queries *db.Queries) {
 	ctx := context.Background()
 
@@ -50,17 +51,13 @@ func registerIssueUnreadListeners(bus *events.Bus, queries *db.Queries) {
 	})
 }
 
-// markIssueUnreadForCompletedRun marks the issue unread once a completed run
-// leaves no active work behind. The caller has already skipped wakeup
-// check-ins and issues that still have active work.
+// markIssueUnreadForCompletedRun marks the issue unread once a run ended its
+// request without a report to deliver. deliverReport marks the others.
 //
-// When turn settlement just delivered a final squad_result comment (`settled`),
-// every active member subscriber is marked unread attributed to that settled
-// comment. Otherwise, when the completed run only produced a recipient-scoped
-// boundary comment (directed @member without @all, an addressed agent_question,
-// or an explicit @agent/@squad handoff), only the named recipients and verbose
-// squad_handoffs="all" subscribers are marked unread so quiet bystanders do not
-// see a phantom completion dot (MUL-11687).
+// When the run only produced a recipient-scoped comment (an addressed
+// agent_question or an explicit @agent/@squad handoff), only the named
+// recipients and verbose squad_handoffs="all" subscribers are marked, so quiet
+// bystanders do not see a phantom completion dot (MUL-11687).
 func markIssueUnreadForCompletedRun(
 	ctx context.Context,
 	bus *events.Bus,
@@ -69,18 +66,7 @@ func markIssueUnreadForCompletedRun(
 	issueUUID pgtype.UUID,
 	completedTask *db.AgentTaskQueue,
 	taskUUID pgtype.UUID,
-	settled *db.Comment,
-	settleFailed bool,
 ) {
-	if settled != nil {
-		attrTask := settled.SourceTaskID
-		if !attrTask.Valid {
-			attrTask = taskUUID
-		}
-		publishIssueUnread(ctx, bus, queries, issueUUID, util.UUIDToString(issueUUID), "completed", settled.AuthorID, util.UUIDToString(settled.AuthorID), attrTask)
-		return
-	}
-
 	payload, _ := e.Payload.(map[string]any)
 	agentID, _ := payload["agent_id"].(string)
 	var scopedComment *db.Comment
@@ -115,9 +101,9 @@ func markIssueUnreadForCompletedRun(
 		}
 	}
 
-	if !settleFailed && scopedComment != nil {
+	if scopedComment != nil {
 		if targetIDs, scoped := unreadRecipientScope(ctx, queries, e.WorkspaceID, util.UUIDToString(issueUUID), *scopedComment); scoped {
-			publishIssueUnreadForSelected(ctx, bus, queries, issueUUID, util.UUIDToString(issueUUID), "completed", optionalUUID(agentID), agentID, taskUUID, targetIDs)
+			publishIssueUnreadForSelected(ctx, bus, queries, issueUUID, util.UUIDToString(issueUUID), "completed", optionalUUID(agentID), agentID, taskUUID, targetIDs, true)
 			return
 		}
 	}
@@ -156,12 +142,7 @@ func unreadRecipientScope(ctx context.Context, queries *db.Queries, workspaceID,
 	return targetIDs, true
 }
 
-func markIssueUnreadForComment(ctx context.Context, bus *events.Bus, queries *db.Queries, issueUUID pgtype.UUID, comment db.Comment) {
-	agentID := util.UUIDToString(comment.AuthorID)
-	publishIssueUnread(ctx, bus, queries, issueUUID, util.UUIDToString(issueUUID), "completed", comment.AuthorID, agentID, comment.SourceTaskID)
-}
-
-func publishIssueUnread(ctx context.Context, bus *events.Bus, queries *db.Queries, issueUUID pgtype.UUID, issueID, outcome string, agentUUID pgtype.UUID, agentID string, taskUUID pgtype.UUID) {
+func publishIssueUnread(ctx context.Context, pub inbox.Publisher, queries *db.Queries, issueUUID pgtype.UUID, issueID, outcome string, agentUUID pgtype.UUID, agentID string, taskUUID pgtype.UUID) {
 	rows, err := queries.MarkIssueUnreadForSubscribers(ctx, db.MarkIssueUnreadForSubscribersParams{
 		Outcome: outcome,
 		AgentID: agentUUID,
@@ -173,32 +154,35 @@ func publishIssueUnread(ctx context.Context, bus *events.Bus, queries *db.Querie
 		return
 	}
 	for _, row := range rows {
-		emitIssueUnreadChanged(bus, util.UUIDToString(row.WorkspaceID), util.UUIDToString(row.UserID), issueID, agentID)
+		emitIssueUnreadChanged(pub, util.UUIDToString(row.WorkspaceID), util.UUIDToString(row.UserID), issueID, agentID)
 	}
 }
 
-func publishIssueUnreadForSelected(ctx context.Context, bus *events.Bus, queries *db.Queries, issueUUID pgtype.UUID, issueID, outcome string, agentUUID pgtype.UUID, agentID string, taskUUID pgtype.UUID, targetIDs []pgtype.UUID) {
+// publishIssueUnreadForSelected marks the issue unread for the named members and,
+// with includeLiveFollowers, for everyone who follows handoffs live.
+func publishIssueUnreadForSelected(ctx context.Context, pub inbox.Publisher, queries *db.Queries, issueUUID pgtype.UUID, issueID, outcome string, agentUUID pgtype.UUID, agentID string, taskUUID pgtype.UUID, targetIDs []pgtype.UUID, includeLiveFollowers bool) {
 	if targetIDs == nil {
 		targetIDs = []pgtype.UUID{}
 	}
 	rows, err := queries.MarkIssueUnreadForSelectedSubscribers(ctx, db.MarkIssueUnreadForSelectedSubscribersParams{
-		Outcome:       outcome,
-		AgentID:       agentUUID,
-		TaskID:        taskUUID,
-		IssueID:       issueUUID,
-		TargetUserIds: targetIDs,
+		Outcome:              outcome,
+		AgentID:              agentUUID,
+		TaskID:               taskUUID,
+		IssueID:              issueUUID,
+		TargetUserIds:        targetIDs,
+		IncludeLiveFollowers: includeLiveFollowers,
 	})
 	if err != nil {
 		slog.Error("issue unread: failed to mark selected subscribers", "issue_id", issueID, "error", err)
 		return
 	}
 	for _, row := range rows {
-		emitIssueUnreadChanged(bus, util.UUIDToString(row.WorkspaceID), util.UUIDToString(row.UserID), issueID, agentID)
+		emitIssueUnreadChanged(pub, util.UUIDToString(row.WorkspaceID), util.UUIDToString(row.UserID), issueID, agentID)
 	}
 }
 
-func emitIssueUnreadChanged(bus *events.Bus, workspaceID, recipientID, issueID, agentID string) {
-	bus.Publish(events.Event{
+func emitIssueUnreadChanged(pub inbox.Publisher, workspaceID, recipientID, issueID, agentID string) {
+	pub.Publish(events.Event{
 		Type:        protocol.EventIssueUnreadChanged,
 		WorkspaceID: workspaceID,
 		ActorType:   "agent",

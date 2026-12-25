@@ -8,6 +8,7 @@ import {
 } from "@multica/ui/icons";
 import { useQuery } from "@tanstack/react-query";
 import { autopilotDetailOptions, autopilotRunsOptions, autopilotRunOptions } from "@multica/core/autopilots/queries";
+import { isRunSkippedByLimit } from "@multica/core/billing";
 import { projectDetailOptions } from "@multica/core/projects/queries";
 import {
   useUpdateAutopilot,
@@ -23,6 +24,7 @@ import { useIssueRouteRef } from "@multica/core/issues/canonical-id";
 import { useWorkspacePaths } from "@multica/core/paths";
 import { useActorName } from "@multica/core/workspace/hooks";
 import { memberListOptions } from "@multica/core/workspace/queries";
+import { useAutopilotRunsStatus, useFormatLimitDate } from "../../billing/autopilot-limit";
 import { useNavigation, AppLink } from "../../navigation";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { Skeleton } from "@multica/ui/components/ui/skeleton";
@@ -365,13 +367,17 @@ export function TriggerRow({
   autopilotId,
   canWrite,
   autopilotActive,
+  resumeAt = null,
 }: {
   trigger: AutopilotTrigger;
   autopilotId: string;
   canWrite: boolean;
   autopilotActive: boolean;
+  /** When a used-up run allowance resets; runs due before that are skipped. */
+  resumeAt?: string | null;
 }) {
   const { t, i18n } = useT("autopilots");
+  const formatLimitDate = useFormatLimitDate();
   const describeSchedule = useDescribeSchedule();
   const deleteTrigger = useDeleteAutopilotTrigger();
   const rotateToken = useRotateAutopilotTriggerWebhookToken();
@@ -508,11 +514,13 @@ export function TriggerRow({
           {trigger.next_run_at && trigger.enabled && autopilotActive && (
             <span className="mr-1 hidden text-caption tabular-nums text-muted-foreground sm:inline">
               {t(($) => $.trigger_row.next_label, {
-                date: formatInTimeZone(
-                  trigger.next_run_at,
-                  trigger.timezone ?? undefined,
-                  i18n.language,
-                ),
+                date: isRunSkippedByLimit(trigger.next_run_at, resumeAt)
+                  ? t(($) => $.page.next_run_after, { date: formatLimitDate(resumeAt) })
+                  : formatInTimeZone(
+                      trigger.next_run_at,
+                      trigger.timezone ?? undefined,
+                      i18n.language,
+                    ),
               })}
             </span>
           )}
@@ -1075,6 +1083,7 @@ export function AutopilotDetailPage({ autopilotId }: { autopilotId: string }) {
 
   const { data, isLoading } = useQuery(autopilotDetailOptions(wsId, autopilotId));
   const { data: runs = [], isLoading: runsLoading } = useQuery(autopilotRunsOptions(wsId, autopilotId));
+  const { resumeAt } = useAutopilotRunsStatus(wsId);
   const deleteAutopilot = useDeleteAutopilot();
   const { runNow, isPending: runNowPending } = useRunAutopilotNow();
   const loadedAutopilot = data?.autopilot ?? null;
@@ -1313,6 +1322,7 @@ export function AutopilotDetailPage({ autopilotId }: { autopilotId: string }) {
                   autopilotId={autopilotId}
                   canWrite={canWrite}
                   autopilotActive={autopilot.status === "active"}
+                  resumeAt={resumeAt}
                 />
               ))}
             </ObjectSectionCard>
@@ -1372,6 +1382,7 @@ export function AutopilotDetailPage({ autopilotId }: { autopilotId: string }) {
             assignee_type: autopilot.assignee_type,
             assignee_id: autopilot.assignee_id,
             execution_mode: autopilot.execution_mode as AutopilotExecutionMode,
+            quiet_hours: autopilot.quiet_hours ?? null,
             subscriber_user_ids:
               autopilot.subscribers
                 ?.filter((s) => s.user_type === "member")

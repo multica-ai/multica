@@ -2,7 +2,7 @@
 
 import { useLayoutEffect, useRef, useState } from "react";
 import { Pencil, X } from "@multica/ui/icons";
-import type { Agent } from "@multica/core/types";
+import type { AgentDetail } from "@multica/core/types";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -13,6 +13,8 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@multica/ui/components/ui/alert-dialog";
+import { Button } from "@multica/ui/components/ui/button";
+import { Skeleton } from "@multica/ui/components/ui/skeleton";
 import { cn } from "@multica/ui/lib/utils";
 import { ReadonlyContent } from "../../editor/readonly-content";
 import {
@@ -25,13 +27,24 @@ import { InstructionsTab } from "./tabs/instructions-tab";
 /**
  * The agent's instructions: the prompt as it reads, clamped to a few lines,
  * and the full editor in place of it while editing.
+ *
+ * The prompt is not part of the agent list, so this takes the agent as read on
+ * its own and shows nothing editable until that read has answered: an editor
+ * opened on a prompt that is merely not loaded yet would save over the real
+ * one.
  */
 export function AgentInstructionsSection({
   agent,
+  loadFailed = false,
+  onRetry,
   canEdit,
   onUpdate,
 }: {
-  agent: Agent;
+  /** `null` until the agent's own record has loaded. */
+  agent: AgentDetail | null;
+  /** That load failed, so there is no prompt to wait for. */
+  loadFailed?: boolean;
+  onRetry?: () => void;
   canEdit: boolean;
   onUpdate: (id: string, data: Record<string, unknown>) => Promise<void>;
 }) {
@@ -49,7 +62,7 @@ export function AgentInstructionsSection({
     <ObjectSection
       title={t(($) => $.tabs.instructions)}
       action={
-        !canEdit ? null : editing ? (
+        !agent || !canEdit ? null : editing ? (
           <ObjectSectionAction
             icon={X}
             onClick={() => (dirty ? setConfirmDiscard(true) : stopEditing())}
@@ -63,7 +76,26 @@ export function AgentInstructionsSection({
         )
       }
     >
-      {editing ? (
+      {!agent ? (
+        loadFailed ? (
+          <div role="alert" className="flex flex-wrap items-center gap-3">
+            <p className="text-body text-muted-foreground">
+              {t(($) => $.detail.load_failed_default)}
+            </p>
+            {onRetry ? (
+              <Button type="button" variant="outline" size="sm" onClick={onRetry}>
+                {t(($) => $.detail.try_again)}
+              </Button>
+            ) : null}
+          </div>
+        ) : (
+          <div className="space-y-2" aria-busy="true" data-testid="agent-instructions-loading">
+            <Skeleton className="h-4 w-full" />
+            <Skeleton className="h-4 w-4/5" />
+            <Skeleton className="h-4 w-3/5" />
+          </div>
+        )
+      ) : editing ? (
         <InstructionsTab
           agent={agent}
           onSave={(updates) => onUpdate(agent.id, updates)}

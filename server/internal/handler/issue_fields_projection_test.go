@@ -49,7 +49,7 @@ func TestValidateIssueFields(t *testing.T) {
 // IssueResponse keys it actually fills: a key the endpoint never populates
 // must be a 400, not a silently empty `{}` per row.
 func TestValidateIssueFields_PerEndpoint(t *testing.T) {
-	for _, f := range []string{"description", "blocking", "reactions", "attachments", "source_context", "autopilot_origin", "pinned_comments", "description_revision", "run_outcome"} {
+	for _, f := range []string{"description", "blocking", "reactions", "attachments", "source_context", "autopilot_origin", "pinned_comments", "sub_issue_layout", "description_revision", "run_outcome"} {
 		rec := httptest.NewRecorder()
 		if validateIssueFields(rec, []string{"id", f}, issueListUnsupportedFields) {
 			t.Errorf("list accepted %q, which it never fills", f)
@@ -63,7 +63,7 @@ func TestValidateIssueFields_PerEndpoint(t *testing.T) {
 	} else if rec.Code != http.StatusBadRequest {
 		t.Errorf("detail run_outcome status = %d, want 400", rec.Code)
 	}
-	for _, f := range []string{"blocking", "reactions", "attachments", "source_context", "autopilot_origin", "pinned_comments", "description_revision", "labels"} {
+	for _, f := range []string{"blocking", "reactions", "attachments", "source_context", "autopilot_origin", "pinned_comments", "sub_issue_layout", "description_revision", "labels"} {
 		rec := httptest.NewRecorder()
 		if !validateIssueFields(rec, []string{f}, issueDetailUnsupportedFields) {
 			t.Errorf("detail rejected %q: %s", f, rec.Body.String())
@@ -329,16 +329,12 @@ func TestListIssues_FieldsProjection(t *testing.T) {
 		return resp.Issues[0]
 	}
 
-	for _, query := range []string{"", "&open_only=true"} {
-		if got := string(list(query)["description"]); got != "null" {
-			t.Fatalf("list %q description = %s, want the key present with null", query, got)
-		}
+	if got := string(list("")["description"]); got != "null" {
+		t.Fatalf("list description = %s, want the key present with null", got)
 	}
 	// Asking for it is refused rather than answered with null in every row.
-	for _, query := range []string{"", "&open_only=true"} {
-		descriptionReq := newRequest(http.MethodGet, "/api/issues?workspace_id="+testWorkspaceID+"&project_id="+projectID+query+"&fields=id,description", nil)
-		testutil.Call(t, testHandler.ListIssues, descriptionReq).Want(http.StatusBadRequest)
-	}
+	descriptionReq := newRequest(http.MethodGet, "/api/issues?workspace_id="+testWorkspaceID+"&project_id="+projectID+"&fields=id,description", nil)
+	testutil.Call(t, testHandler.ListIssues, descriptionReq).Want(http.StatusBadRequest)
 	projected := list("&fields=identifier,title,position")
 	if len(projected) != 3 || projected["identifier"] == nil || projected["title"] == nil || projected["position"] == nil {
 		t.Fatalf("fields list keys = %v, want identifier,title,position", keysOfJSON(projected))

@@ -104,6 +104,52 @@ func TestIssueWakeupAPIAndTrustedOrigin(t *testing.T) {
 	}
 }
 
+// Undo goes through its own endpoint and answers the same refusals as enable.
+func TestRestoreIssueWakeup(t *testing.T) {
+	issue := dbfx.Issue(t, "wake restore")
+	agent := dbfx.Agent(t, "wake restore agent", testRuntimeID)
+	dbfx.Cleanup(t, "DELETE FROM issue_wakeup WHERE issue_id=$1", issue)
+	svc := service.IssueWakeupService{Tasks: testHandler.TaskService}
+	ctx := context.Background()
+	w, err := svc.Create(ctx, parseUUID(issue), parseUUID(testUserID), pgtype.UUID{}, service.WakeupInput{AgentID: agent, Kind: "every", IntervalSeconds: 3600, Instruction: "check"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	restore := func(id string, body any) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		testHandler.RestoreIssueWakeup(rec, withURLParams(newRequest("POST", "/", body), "id", issue, "wakeupID", id))
+		return rec
+	}
+	id := uuidToString(w.ID)
+	if _, err := svc.Disable(ctx, parseUUID(issue), w.ID, parseUUID(testUserID)); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name string
+		id   string
+		body any
+		want int
+	}{
+		{"not a wakeup id", "nope", map[string]any{"revision": w.Revision}, 400},
+		{"unknown wakeup", uuidToString(parseUUID(issue)), map[string]any{"revision": w.Revision}, 404},
+		{"no revision", id, map[string]any{}, 400},
+		{"stale revision", id, map[string]any{"revision": w.Revision + 1}, 409},
+		{"undo", id, map[string]any{"revision": w.Revision}, 200},
+	} {
+		if rec := restore(tc.id, tc.body); rec.Code != tc.want {
+			t.Fatalf("%s: %d, want %d: %s", tc.name, rec.Code, tc.want, rec.Body.String())
+		} else if tc.want == 200 {
+			var got db.IssueWakeup
+			if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+				t.Fatal(err)
+			}
+			if !got.Enabled || got.Revision != w.Revision || !got.NextFireAt.Time.Equal(w.NextFireAt.Time) {
+				t.Fatalf("restored = %+v", got)
+			}
+		}
+	}
+}
+
 // A refusal caused by the agent carries its own code, so the form can point
 // at the agent; other refusals keep the plain 403.
 func TestCreateIssueWakeupAgentNotInvocableCode(t *testing.T) {

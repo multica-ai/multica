@@ -204,8 +204,11 @@ web-prod: ## Serve this environment's web port from a production build, then res
 # check here would make each component slower to restart on its own.
 # The commit ldflag is what makes /health's identity useful: without it every
 # environment reports "unknown" and cannot prove which revision it is serving.
+# Built, then exec'd, never `go run`: stopping a `go run` with SIGTERM leaves its
+# work directory behind, and it keeps a copy of every binary it links in the
+# Go build cache.
 api-dev: ## Run only the Go backend for the current env file
-	cd server && go run -ldflags "-X main.commit=$(COMMIT)" ./cmd/server
+	cd server && go build -ldflags "-X main.commit=$(COMMIT)" -o bin/server ./cmd/server && exec ./bin/server
 
 web-dev: ## Run only the Next.js dev server for the current env file
 	pnpm dev:web

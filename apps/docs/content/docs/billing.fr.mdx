@@ -33,10 +33,13 @@ Quand quelqu'un part, son siège reste disponible pour une autre personne jusqu'
 
 ## Essai Business [#business-trial]
 
-Chaque espace de travail peut essayer Business pendant 14 jours, une seule fois, sans carte :
+Chaque personne peut essayer Business pendant 14 jours, une seule fois, sans carte. L'essai s'applique à un seul espace de travail :
 
-- Un nouvel espace de travail démarre l'essai automatiquement à sa création.
-- Un espace de travail existant qui n'a jamais eu d'abonnement payant le démarre depuis **Paramètres → Facturation** avec **Essayer Business**. Un `owner` ou un `admin` peut aussi le démarrer là où une limite Free l'arrête : **Essayer et inviter** quand la limite de membres bloque une invitation, ou **Essayer gratuitement 14 jours** quand la limite de stockage refuse un import.
+- Le premier espace de travail que vous créez démarre l'essai automatiquement. Ceux que vous créez ensuite commencent sur Free et peuvent s'abonner à tout moment.
+- Un espace de travail créé avant que l'essai ne devienne automatique, qui n'a jamais eu d'essai ni d'abonnement payant, le démarre depuis **Paramètres → Facturation** avec **Essayer Business**, à condition que l'`owner` ou l'`admin` qui le démarre n'ait pas déjà utilisé son propre essai. Il peut aussi le démarrer là où une limite Free l'arrête : **Essayer et inviter** quand la limite de membres bloque une invitation, ou **Essayer gratuitement 14 jours** quand la limite de stockage refuse un import.
+- Rejoindre un espace de travail créé par quelqu'un d'autre n'utilise pas votre essai, et un espace de travail n'a droit qu'à un seul essai, quelle que soit la personne qui le démarre.
+
+Pendant l'essai, l'espace de travail dispose de toutes les fonctionnalités Business, avec une allocation propre à l'essai pour les appels d'apps et le stockage de fichiers : elle est partagée par tout l'espace de travail, n'augmente pas avec le nombre de membres, et les appels d'apps sont comptés sur toute la durée de l'essai plutôt que par mois. **Paramètres → Facturation** affiche les deux.
 
 Si l’offre d’essai n’est plus disponible, l’invitation n’est pas envoyée. En cas de blocage, vous pouvez relancer l’import si l’éditeur a conservé le fichier et si l’espace disponible après actualisation est suffisant.
 
@@ -44,7 +47,7 @@ Souscrire à Pro, Business ou Scale met fin à l'essai immédiatement, et il ne 
 
 - Rien n'est supprimé.
 - Les fonctionnalités Business configurées pendant l'essai continuent de fonctionner et vous pouvez toujours les retirer, mais vous ne pouvez plus en ajouter. Voir [Fonctionnalités Business](#business-features).
-- Les limites de Free s'appliquent dès lors, y compris la limite de membres. La consommation pendant l'essai compte pour le reste de ce mois.
+- Les limites de Free s'appliquent dès lors, y compris la limite de membres. Les exécutions d'automatisation utilisées pendant l'essai comptent pour le reste de ce mois ; le compteur d'appels d'apps repart de zéro.
 - Pour accepter une invitation en attente en tant qu’invité, l’espace de travail doit disposer du forfait Business ou Scale. Contactez la personne qui vous a invité.
 
 ## Mise à niveau, rétrogradation et résiliation [#plan-changes]
@@ -75,18 +78,18 @@ Les membres existants restent toujours.
 - Comptées par espace de travail et réinitialisées au début de chaque mois civil UTC. Sur Pro et Business, l'allocation mensuelle augmente avec le nombre de sièges ; sur Scale, elle est fixe pour tout l'espace de travail.
 - Comptées : les exécutions qu'une automatisation lance selon une planification ou depuis un webhook, et **Exécuter maintenant** utilisé par un agent pour le compte de quelqu'un.
 - Non comptées : **Exécuter maintenant** cliqué par un membre, et tout ce que vous lancez vous-même en assignant une tâche, en discutant avec un agent ou en le mentionnant.
-- Au-delà de la limite, chaque exécution planifiée est ignorée et enregistrée comme `quota_exceeded`. L'automatisation n'est pas mise en pause : ses planifications reprennent dès que des exécutions sont de nouveau disponibles. Une livraison de webhook renvoie HTTP 200 avec le statut `ignored` et le `reason_code` `quota_exceeded`, et aucune exécution n'est créée. `owner` et `admin` reçoivent une notification dans leur boîte de réception.
+- Au-delà de la limite, chaque exécution planifiée est ignorée et enregistrée comme `quota_exceeded`. L'automatisation n'est pas mise en pause : ses planifications reprennent dès que des exécutions sont de nouveau disponibles. Une livraison de webhook renvoie HTTP 200 avec le statut `ignored` et le `reason_code` `quota_exceeded`, et aucune exécution n'est créée. `owner` et `admin` reçoivent une notification dans leur boîte de réception, et la page des automatisations indique quand les exécutions reprennent. Depuis l'une ou l'autre, ils peuvent obtenir tout de suite plus d'exécutions, puis lancer celle qui a été manquée.
 - Avec un abonnement Pro, Business ou Scale actif (pas pendant un essai), `owner` et `admin` peuvent acheter 1 000 exécutions supplémentaires depuis **Paramètres → Facturation**. Les exécutions supplémentaires ne comptent que pour le mois UTC de leur achat et ne sont pas reportées.
 
 ### Appels d'apps [#app-calls]
 
-- Les appels que les agents font dans les apps connectées sont comptés par espace de travail et réinitialisés au début de chaque mois civil UTC. Sur Pro et Business, l'allocation augmente avec le nombre de sièges ; sur Scale, elle est fixe pour tout l'espace de travail.
+- Les appels que les agents font dans les apps connectées sont comptés par espace de travail et réinitialisés au début de chaque mois civil UTC. Sur Pro et Business, l'allocation augmente avec le nombre de sièges ; sur Scale, elle est fixe pour tout l'espace de travail. Pendant un [essai Business](#business-trial), l'espace de travail dispose d'une allocation fixe pour toute la durée de l'essai.
 - Un appel compte dès que l'agent l'effectue, même si l'app le fait ensuite échouer.
-- Au-delà de la limite, les appels d'apps de l'agent sont refusés. Si un premier abonnement, un passage à un forfait supérieur ou l'ajout de sièges laisse des appels disponibles, ils fonctionnent de nouveau immédiatement ; sinon, ils reprennent lorsque le compteur est réinitialisé le mois suivant. La première fois qu'un appel est refusé à cause de cette limite, `owner` et `admin` reçoivent une notification dans leur boîte de réception.
+- Au-delà de la limite, les appels d'apps de l'agent sont refusés. Si un premier abonnement, un passage à un forfait supérieur ou l'ajout de sièges laisse des appels disponibles, ils fonctionnent de nouveau immédiatement ; sinon, ils reprennent lorsque le compteur est réinitialisé : le mois suivant, ou à la fin d'un essai. La première fois qu'un appel est refusé à cause de cette limite, `owner` et `admin` reçoivent une notification dans leur boîte de réception.
 
 ### Stockage de fichiers [#file-storage]
 
-- Les pièces jointes comptent dans une limite de stockage qui n'est pas réinitialisée. Sur Pro et Business, elle augmente avec le nombre de sièges ; sur Scale, elle est fixe pour tout l'espace de travail.
+- Les pièces jointes comptent dans une limite de stockage qui n'est pas réinitialisée. Sur Pro et Business, elle augmente avec le nombre de sièges ; sur Scale et pendant un essai Business, elle est fixe pour tout l'espace de travail.
 - Au-delà de la limite, l'envoi de nouveaux fichiers est bloqué. Les pièces jointes existantes restent consultables et téléchargeables.
 - Il n'est pas possible d'acheter du stockage supplémentaire ; ajoutez des sièges ou passez à un forfait supérieur.
 - Si un envoi est bloqué, l’éditeur compare l’espace utilisé et la taille du fichier au stockage prévu après la mise à niveau. Si Pro ne suffit pas, les forfaits sont affichés côte à côte. Vérifiez la capacité avant de confirmer. Après le nettoyage, vous pouvez réessayer si le fichier est toujours dans l’éditeur et que l’espace suffit.

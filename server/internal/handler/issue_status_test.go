@@ -563,26 +563,36 @@ func TestCustomTerminalStatusCountsAsTerminalInSQL(t *testing.T) {
 	})
 
 	t.Run("open issue listing excludes it", func(t *testing.T) {
-		customDoneID := mkIssue("sql open-list custom done", "gate_approved_s")
-		openID := mkIssue("sql open-list active", "todo")
-		unknownID := parseUUID(dbfx.Issue(t, "sql open-list unknown legacy status", testutil.Cols{
-			"status": "legacy_unknown",
-		}))
-		rows, err := testHandler.Queries.ListOpenIssues(ctx, db.ListOpenIssuesParams{
-			WorkspaceID:        parseUUID(testWorkspaceID),
-			TerminalStatusKeys: terminalStatusKeys,
-		})
-		if err != nil {
-			t.Fatalf("ListOpenIssues: %v", err)
+		customDone := uuidToString(mkIssue("sql open-list custom done", "gate_approved_s"))
+		archivedDone := dbfx.Issue(t, "sql open-list archived custom done", testutil.Cols{"status": "gate_archived_s"})
+		cancelled := uuidToString(mkIssue("sql open-list cancelled", "cancelled"))
+		unstarted := uuidToString(mkIssue("sql open-list unstarted", "todo"))
+		started := uuidToString(mkIssue("sql open-list started", "in_progress"))
+
+		// The replacement the open_only=true rejection points callers to: one
+		// issue per page, so the total and the paging are covered as well.
+		ids := strings.Join([]string{customDone, archivedDone, cancelled, unstarted, started}, ",")
+		var got []string
+		for offset := range 3 {
+			var resp struct {
+				Issues []IssueResponse `json:"issues"`
+				Total  int64           `json:"total"`
+			}
+			testutil.Call(t, testHandler.ListIssues, newRequest(http.MethodGet, fmt.Sprintf(
+				"/api/issues?status_categories=unstarted,started&ids=%s&limit=1&offset=%d", ids, offset), nil)).
+				Want(http.StatusOK).JSON(&resp)
+			if resp.Total != 2 {
+				t.Fatalf("offset %d total = %d, want 2", offset, resp.Total)
+			}
+			for _, issue := range resp.Issues {
+				got = append(got, issue.ID)
+			}
 		}
-		var sawCustomDone, sawOpen, sawUnknown bool
-		for _, row := range rows {
-			sawCustomDone = sawCustomDone || row.ID == customDoneID
-			sawOpen = sawOpen || row.ID == openID
-			sawUnknown = sawUnknown || row.ID == unknownID
-		}
-		if sawCustomDone || !sawOpen || !sawUnknown {
-			t.Fatalf("open listing customDone/open/unknown = %v/%v/%v, want false/true/true", sawCustomDone, sawOpen, sawUnknown)
+		want := []string{unstarted, started}
+		slices.Sort(got)
+		slices.Sort(want)
+		if !slices.Equal(got, want) {
+			t.Fatalf("open listing = %v, want only the unstarted and started issues %v", got, want)
 		}
 	})
 

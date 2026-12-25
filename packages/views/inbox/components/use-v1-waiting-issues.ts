@@ -10,6 +10,7 @@ import {
   isContinuationWakeup,
   wakeupOwnEndMs,
 } from "../../issues/surface/use-issue-agent-state";
+import { inboxListLoad } from "./use-filtered-inbox-rows";
 
 const MAX_TIMEOUT_MS = 2_147_483_647;
 const EMPTY_WAITING_MAP: ReadonlyMap<string, IssueWaitingSummaryRow> = new Map();
@@ -39,6 +40,10 @@ export interface V1WaitingIssuesState {
   waitingByIssueId: ReadonlyMap<string, IssueWaitingSummaryRow>;
   waitingIssueIds: ReadonlySet<string>;
   isLoading: boolean;
+  /** Never loaded: an empty map does not mean nothing is waiting. */
+  failed: boolean;
+  retry: () => void;
+  retrying: boolean;
 }
 
 /**
@@ -61,10 +66,12 @@ export function useV1WaitingIssues(
   const [now, setNow] = useState(() => Date.now());
   const refreshedExpiredKeyRef = useRef<string | null>(null);
 
-  const { data, isLoading, refetch } = useQuery({
+  const query = useQuery({
     ...workspaceWaitingSummariesOptions(safeWsId),
     enabled: canQuery,
   });
+  const { data, refetch } = query;
+  const failed = canQuery && inboxListLoad(query) === "failed";
 
   const waitingByIssueId = useMemo(
     () => (canQuery ? buildActiveWaitingMap(data, now) : EMPTY_WAITING_MAP),
@@ -124,6 +131,9 @@ export function useV1WaitingIssues(
   return {
     waitingByIssueId,
     waitingIssueIds,
-    isLoading: canQuery && isLoading,
+    isLoading: canQuery && query.isLoading && !failed,
+    failed,
+    retry: () => void refetch(),
+    retrying: query.isFetching,
   };
 }

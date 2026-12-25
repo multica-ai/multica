@@ -134,6 +134,10 @@ func VisitAnswerTexts(raw []byte, fn func(text string)) {
 			fn(ans.Other)
 		}
 	}
+	for _, an := range a.Annotations {
+		fn(an.Quote)
+		fn(an.Note)
+	}
 	if a.Note != "" {
 		fn(a.Note)
 	}
@@ -141,9 +145,9 @@ func VisitAnswerTexts(raw []byte, fn func(text string)) {
 
 // VisitAnswerRenderedTexts invokes fn for every unescaped text source that
 // RenderAnswer copies into an answer comment's body: each free-text Other
-// response, the optional card-level supplemental note, plus the quoted
-// question title and selected option labels from the parent question payload
-// when available.
+// response, each annotation, the optional card-level supplemental note, plus every quoted
+// question title and the selected option labels from the parent question
+// payload when available.
 func VisitAnswerRenderedTexts(questionRaw, answerRaw []byte, fn func(text string)) {
 	if len(answerRaw) == 0 {
 		return
@@ -159,6 +163,10 @@ func VisitAnswerRenderedTexts(questionRaw, answerRaw []byte, fn func(text string
 			fn(ans.Other)
 		}
 	}
+	for _, an := range a.Annotations {
+		fn(an.Quote)
+		fn(an.Note)
+	}
 	if a.Note != "" {
 		fn(a.Note)
 	}
@@ -170,10 +178,8 @@ func VisitAnswerRenderedTexts(questionRaw, answerRaw []byte, fn func(text string
 		return
 	}
 	for _, q := range p.Questions {
-		ans, ok := byID[q.ID]
-		if !ok {
-			continue
-		}
+		// An unanswered question is quoted by its title alone.
+		ans := byID[q.ID]
 		if q.Title != "" {
 			fn(q.Title)
 		}
@@ -220,6 +226,17 @@ func rewriteAnswerStruct(a *AnswerPayload, fn func(text string, maxRunes int) st
 			changed = true
 		}
 	}
+	for i := range a.Annotations {
+		an := &a.Annotations[i]
+		if next := fn(an.Quote, MaxQuoteRunes); next != an.Quote {
+			an.Quote = next
+			changed = true
+		}
+		if next := fn(an.Note, 0); next != an.Note {
+			an.Note = next
+			changed = true
+		}
+	}
 	if a.Note != "" {
 		if next := fn(a.Note, MaxNoteRunes); next != a.Note {
 			a.Note = next
@@ -236,10 +253,7 @@ func rewriteQuotedQuestionFields(p *Payload, answers []Answer, fn func(text stri
 	}
 	changed := false
 	for i := range p.Questions {
-		ans, ok := byID[p.Questions[i].ID]
-		if !ok {
-			continue
-		}
+		ans := byID[p.Questions[i].ID]
 		if p.Questions[i].Title != "" {
 			if next := fn(p.Questions[i].Title, MaxTitleRunes); next != p.Questions[i].Title {
 				p.Questions[i].Title = next
@@ -290,7 +304,7 @@ func RewriteAnswerComment(existingContent string, questionRaw, answerRaw []byte,
 		return existingContent, nextAnswer, answerChanged, false
 	}
 	rewriteQuotedQuestionFields(&p, a.Answers, fn)
-	rendered := RenderAnswer(p, a.Answers, a.Note)
+	rendered := RenderAnswer(p, a)
 	if maxRunes > 0 && utf8.RuneCountInString(rendered) > maxRunes {
 		var tightA AnswerPayload
 		var tightP Payload
@@ -300,7 +314,7 @@ func RewriteAnswerComment(existingContent string, questionRaw, answerRaw []byte,
 			rewriteQuotedQuestionFields(&tightP, tightA.Answers, tightFn)
 			a = tightA
 			p = tightP
-			rendered = RenderAnswer(p, a.Answers, a.Note)
+			rendered = RenderAnswer(p, a)
 		}
 	}
 	nextAnswer = answerRaw

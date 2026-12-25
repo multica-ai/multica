@@ -394,6 +394,9 @@ deleted_unread AS (
 deleted_notify_cursors AS (
  DELETE FROM issue_notify_cursor WHERE workspace_id=$1
 ),
+deleted_pending_reports AS (
+ DELETE FROM issue_pending_report WHERE workspace_id=$1
+),
 deleted_description_collab_state AS (
  DELETE FROM issue_description_collab_state WHERE workspace_id=$1
 ),
@@ -899,6 +902,15 @@ deleted_runtime_rate_limits AS (
 ),
 deleted_profiles AS (
     DELETE FROM runtime_profile WHERE runtime_profile.workspace_id = $1
+),
+deleted_channel_posts AS (
+    DELETE FROM project_channel_post WHERE project_channel_post.workspace_id = $1
+),
+deleted_channel_readers AS (
+    DELETE FROM project_channel_reader WHERE project_channel_reader.workspace_id = $1
+),
+deleted_project_member_chats AS (
+    DELETE FROM project_member_chat WHERE project_member_chat.workspace_id = $1
 ),
 deleted_project_members AS (
     DELETE FROM project_member WHERE project_member.workspace_id = $1

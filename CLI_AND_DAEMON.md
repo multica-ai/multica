@@ -845,7 +845,7 @@ directory if needed and prints the saved path. **A successful download replaces
 a file of the same name.** The CLI rejects partial HTTP responses, downloads
 over 100 MiB and mismatches with a reported `size_bytes` before writing.
 
-Use `--attachment` on `issue create`, `issue update` or `issue comment add`
+Use `--attachment` on `issue create`, `issue update`, `issue comment add`, or `issue question ask`
 for issue files. `multica attachment upload <path>` attaches a file to a chat reply.
 
 ### Delete Issue
@@ -917,6 +917,10 @@ description or attachment changes. Moving the issue to any other status removes 
 # context windows tight.
 multica issue comment list <issue-id>
 
+# Find question cards still awaiting an answer (question_open: true), including
+# cards posted as replies. --full also covers cards in resolved threads.
+multica issue comment list <issue-id> --full --summary --output json --compact
+
 # Single thread (root + every descendant). Anchor may be the root itself
 # or any reply inside the thread — the server walks up to the root.
 multica issue comment list <issue-id> --thread <comment-id>
@@ -960,7 +964,8 @@ multica issue comment add <issue-id> --parent <comment-id> --content "Thanks!"
 multica issue comment add <issue-id> --content-file result.md --action status=done --action resolve
 
 # Ask for a decision from an agent run triggered by a comment
-multica issue question ask <issue-id> --parent <comment-id> --file questions.json
+multica issue question ask <issue-id> --parent <comment-id> --file questions.json \
+    --content-file proposal.md --attachment ./mockup.png
 
 # Add the comment to an agent's running turn instead of queueing a
 # follow-up run (--steer is repeatable; --steer-active picks every running
@@ -993,8 +998,17 @@ Use a question card when the agent needs an answer to continue.
 
 `multica issue question ask --help` shows the JSON format for a question
 card. In a comment-triggered run, use the triggering comment as `--parent`.
-Keep the file in the working directory. The card is the agent's reply for
-that turn. A person's answer starts the agent's next run.
+Keep the files in the working directory. Use `--content-file` for text above
+the card and repeat `--attachment` for each file. To place the screenshot
+in the proposal, include `![Mockup](./mockup.png)` in `proposal.md` using
+the same path. The card is the agent's reply for that thread. Finish any
+other threads before ending the turn. A person's answer starts the next run.
+
+In `issue comment list` JSON, `--summary` and `--compact` each omit the
+structured `question` and `question_answer` objects. On the original card,
+`question_open: true` means it still needs an answer. A closed card has
+`question_answered_at` and either `question_answer_comment_id` for the
+answer or `question_dismissed: true` if someone closed it without answering.
 
 Bare `@Name` in comment prose is plain text and does not notify a member or trigger an agent. `issue comment add` warns on stderr without resolving names, modifying the comment, or failing the command; use the canonical mention link (`[@Name](mention://member/<id>)`, `[@Name](mention://agent/<id>)`, or `[@Name](mention://squad/<id>)`) when you intend to mention someone. Code spans, links, email addresses, and package/path tokens are excluded from this diagnostic. If a canonical `@agent` or `@squad` mention cannot be triggered (for example, blocked by permissions or routing), the comment is still saved and the CLI prints `Mention not triggered: <type> <id> was blocked (<reason_code>).` to stderr.
 

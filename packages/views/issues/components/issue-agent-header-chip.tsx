@@ -1,11 +1,9 @@
 "use client";
 
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { AnimatePresence, motion, useIsPresent } from "motion/react";
 import { toast } from "sonner";
 import { api } from "@multica/core/api";
-import { useReducedMotion } from "@multica/core/appearance";
 import { issueTasksOptions } from "@multica/core/issues/queries";
 import type { AgentTask } from "@multica/core/types";
 import { useActorName } from "@multica/core/workspace/hooks";
@@ -28,7 +26,6 @@ import {
   ScrollText,
   Square,
 } from "@multica/ui/icons";
-import { UI_EASE_IN, UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import { cn } from "@multica/ui/lib/utils";
 import { AgentAvatarStack } from "../../agents/components/agent-avatar-stack";
 import { TranscriptButton } from "../../common/task-transcript";
@@ -50,13 +47,11 @@ import { TerminateTaskConfirmDialog } from "./terminate-task-confirm-dialog";
 //   - single running run → avatar + "{name} is working" (+ round) + compact clock + spinner ring
 //   - queued / waiting   → half-opacity avatar + "{name} is queued" + static clock icon
 //   - multi-agent/squad  → avatar stack + "{squad} is working" / "N active agents" + spinner ring
-//   - just completed     → transient 4s green check ("{name} finished") with fade-out, clickable to jump
+//   - no active run      → nothing, whether the last run completed, failed or was cancelled
 //
 // Expanded panel (hover or click, right-aligned):
 //   - single run         → avatar, name, status (+ round), elapsed clock, Jump / Full log / Switch / Stop
 //   - multi-agent/squad  → grouped by squad/agent, each row showing status, elapsed clock, and actions
-
-export const COMPLETED_LINGER_MS = 4000;
 
 /** Formats wall-clock elapsed time as `m:ss` (or `h:mm:ss` past one hour). */
 export function formatCompactClock(fromIso: string | null | undefined, nowMs: number): string {
@@ -109,28 +104,9 @@ function RingArcIcon({ className }: { className?: string }) {
   );
 }
 
-function StatusGlyph({ mode }: { mode: "working" | "queued" | "done" }) {
+function StatusGlyph({ mode }: { mode: "working" | "queued" }) {
   if (mode === "queued") {
     return <Clock3 aria-hidden="true" className="size-3.5 shrink-0 text-warning" />;
-  }
-  if (mode === "done") {
-    return (
-      <svg
-        className="size-4 shrink-0 text-success"
-        viewBox="0 0 16 16"
-        aria-hidden="true"
-      >
-        <circle cx="8" cy="8" r="7.5" fill="currentColor" fillOpacity="0.16" />
-        <path
-          d="M5 8.3l2 2 4-4.4"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.6"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-      </svg>
-    );
   }
   return (
     <Spinner
@@ -141,72 +117,6 @@ function StatusGlyph({ mode }: { mode: "working" | "queued" | "done" }) {
       className="size-4 text-brand [animation-duration:900ms]"
     />
   );
-}
-
-/**
- * Remembers a task that was actively running on the current issue and briefly
- * surfaces a settled "finished" pill when it transitions to `completed` with no
- * other active work left. Resets immediately on issue change or new active work.
- */
-function useTransientCompletedTask(
-  issueId: string,
-  tasks: readonly AgentTask[],
-  running: readonly AgentTask[],
-  queued: readonly AgentTask[],
-): { completedTask: AgentTask | null; dismiss: () => void } {
-  const [completedTask, setCompletedTask] = useState<AgentTask | null>(null);
-  const trackedIssueRef = useRef(issueId);
-  const runningIdsRef = useRef<Set<string>>(new Set());
-  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  const clearTimer = () => {
-    if (timerRef.current !== null) {
-      clearTimeout(timerRef.current);
-      timerRef.current = null;
-    }
-  };
-
-  useEffect(() => {
-    if (trackedIssueRef.current !== issueId) {
-      trackedIssueRef.current = issueId;
-      runningIdsRef.current = new Set(running.map((task) => task.id));
-      clearTimer();
-      setCompletedTask(null);
-      return;
-    }
-
-    if (running.length > 0 || queued.length > 0) {
-      clearTimer();
-      setCompletedTask(null);
-      runningIdsRef.current = new Set(running.map((task) => task.id));
-      return;
-    }
-
-    if (runningIdsRef.current.size > 0) {
-      const justFinished = tasks.find(
-        (task) => task.status === "completed" && runningIdsRef.current.has(task.id),
-      );
-      runningIdsRef.current = new Set();
-      if (justFinished) {
-        clearTimer();
-        setCompletedTask(justFinished);
-        timerRef.current = setTimeout(() => {
-          timerRef.current = null;
-          setCompletedTask(null);
-        }, COMPLETED_LINGER_MS);
-      }
-    }
-  }, [issueId, tasks, running, queued]);
-
-  useEffect(() => clearTimer, []);
-
-  return {
-    completedTask: trackedIssueRef.current === issueId ? completedTask : null,
-    dismiss: () => {
-      clearTimer();
-      setCompletedTask(null);
-    },
-  };
 }
 
 /** Ticks every second while `active` so running clocks advance smoothly. */
@@ -246,13 +156,6 @@ export const IssueAgentHeaderChip = memo(function IssueAgentHeaderChip({
     }
     return { running, queued };
   }, [tasks]);
-
-  const { completedTask, dismiss: dismissCompleted } = useTransientCompletedTask(
-    issueId,
-    tasks,
-    running,
-    queued,
-  );
 
   // Transcript dialog and cancel confirmation live here (outside the popover)
   // so closing the popover never tears down an open modal or loses focus return.
@@ -302,21 +205,6 @@ export const IssueAgentHeaderChip = memo(function IssueAgentHeaderChip({
         />
       ) : null}
 
-      {/* Keep AnimatePresence mounted so the 4s completed pill fades out instead of hard-unmounting.
-          When idle it renders zero DOM nodes, preserving the parent header container's empty:hidden. */}
-      <AnimatePresence initial={false}>
-        {!hasActive && completedTask ? (
-          <CompletedTransientChip
-            key={`completed-${completedTask.id}`}
-            task={completedTask}
-            onClick={() => {
-              dismissCompleted();
-              onJumpToRun?.(completedTask.id);
-            }}
-          />
-        ) : null}
-      </AnimatePresence>
-
       {openedTranscriptTask ? (
         <TranscriptButton
           task={openedTranscriptTask}
@@ -351,65 +239,6 @@ export const IssueAgentHeaderChip = memo(function IssueAgentHeaderChip({
     </>
   );
 });
-
-function CompletedTransientChip({
-  task,
-  onClick,
-}: {
-  task: AgentTask;
-  onClick: () => void;
-}) {
-  const { t } = useT("issues");
-  const reduceMotion = useReducedMotion();
-  const isPresent = useIsPresent();
-  const { getActorName, getActorInitials, getActorAvatarUrl } = useActorName();
-  const name = getActorName("agent", task.agent_id);
-  const label = t(($) => $.agent_live.is_finished, { name });
-
-  return (
-    <motion.button
-      type="button"
-      onClick={onClick}
-      aria-label={label}
-      data-testid="agent-completed-chip"
-      inert={!isPresent ? true : undefined}
-      initial={reduceMotion ? false : { opacity: 0, scale: 0.96 }}
-      animate={{
-        opacity: 1,
-        scale: 1,
-        transition: {
-          duration: reduceMotion ? 0 : UI_MOTION_DURATION.fast,
-          ease: UI_EASE_OUT,
-        },
-      }}
-      exit={
-        reduceMotion
-          ? undefined
-          : {
-              opacity: 0,
-              scale: 0.96,
-              transition: {
-                duration: UI_MOTION_DURATION.micro,
-                ease: UI_EASE_IN,
-              },
-            }
-      }
-      className="flex h-9 min-w-9 max-w-[14rem] shrink-0 items-center justify-center gap-1.5 rounded-md border border-success/30 bg-success/8 px-2 text-foreground outline-none transition-colors hover:bg-success/12 focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none md:h-7 md:min-w-0 md:justify-start md:px-2"
-    >
-      <ActorAvatarBase
-        name={name}
-        initials={getActorInitials("agent", task.agent_id)}
-        avatarUrl={getActorAvatarUrl("agent", task.agent_id)}
-        isAgent
-        size="sm"
-      />
-      <span className="hidden min-w-0 truncate text-caption font-medium md:inline">
-        {label}
-      </span>
-      <StatusGlyph mode="done" />
-    </motion.button>
-  );
-}
 
 interface ActiveChipProps {
   issueId: string;

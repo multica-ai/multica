@@ -51,6 +51,7 @@ function makeHandle(overrides: Partial<ChatInputHandle> = {}): ChatInputHandle {
     focusAndInsertText: vi.fn(),
     uploadFiles: vi.fn(),
     containsNode: vi.fn(() => false),
+    quote: vi.fn(),
     ...overrides,
   };
 }

@@ -134,7 +134,7 @@ func TestPrivateProjectHiddenFromLists(t *testing.T) {
 		}
 		return ids
 	}
-	for _, query := range []string{"limit=100", "open_only=true"} {
+	for _, query := range []string{"limit=100", "status_categories=unstarted,started"} {
 		outsider := listIssueIDs(f.outsider, query)
 		if outsider[f.secretIssue] || !outsider[f.publicIssue] {
 			t.Errorf("%s: outsider sees secret=%v public=%v", query, outsider[f.secretIssue], outsider[f.publicIssue])

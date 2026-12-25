@@ -68,6 +68,39 @@ describe("google-oauth-state", () => {
     expect(consumeGoogleOAuthState(s2)?.next).toBe("/second");
   });
 
+  it("carries a Desktop passkey sign-in through the round trip", () => {
+    const state = createGoogleOAuthState({
+      platform: "desktop",
+      desktopNonce: "nonce-42",
+      desktopMethod: "passkey",
+    });
+
+    expect(consumeGoogleOAuthState(state)).toMatchObject({
+      platform: "desktop",
+      desktopNonce: "nonce-42",
+      desktopMethod: "passkey",
+    });
+  });
+
+  it("rejects a stored state naming a sign-in method it does not know", () => {
+    const state = createGoogleOAuthState({
+      platform: "desktop",
+      desktopMethod: "passkey",
+    });
+    const key = Object.keys(window.sessionStorage).find((candidate) =>
+      window.sessionStorage.getItem(candidate)?.includes(state),
+    );
+    expect(key).toBeDefined();
+    window.sessionStorage.setItem(
+      key!,
+      window.sessionStorage
+        .getItem(key!)!
+        .replace('"desktopMethod":"passkey"', '"desktopMethod":"password"'),
+    );
+
+    expect(consumeGoogleOAuthState(state)).toBeNull();
+  });
+
   it("builds Desktop callback URLs with optional nonce", () => {
     expect(buildDesktopCallbackUrl("jwt-1")).toBe(
       "multica://auth/callback?token=jwt-1",

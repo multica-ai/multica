@@ -167,14 +167,14 @@ func TestListRootCommentsQueries_ThreadShapes(t *testing.T) {
 	fromAll := func(rows []db.ListRootCommentsForIssueRow) []got {
 		out := make([]got, len(rows))
 		for i, r := range rows {
-			out[i] = got{r.ID, r.ReplyCount, r.LastActivityAt, r.ResolutionID, r.ResolutionContent}
+			out[i] = got{r.Comment.ID, r.ReplyCount, r.LastActivityAt, r.ResolutionID, r.ResolutionContent}
 		}
 		return out
 	}
 	fromSince := func(rows []db.ListRootCommentsSinceForIssueRow) []got {
 		out := make([]got, len(rows))
 		for i, r := range rows {
-			out[i] = got{r.ID, r.ReplyCount, r.LastActivityAt, r.ResolutionID, r.ResolutionContent}
+			out[i] = got{r.Comment.ID, r.ReplyCount, r.LastActivityAt, r.ResolutionID, r.ResolutionContent}
 		}
 		return out
 	}

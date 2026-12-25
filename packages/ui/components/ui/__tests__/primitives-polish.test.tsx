@@ -212,6 +212,21 @@ describe("UI primitive token consistency and scrim hierarchy", () => {
     expect(hoverCard).not.toContain("bg-popover");
   });
 
+  // Windows desktop draws its native caption buttons over the top-right corner
+  // of the window; the host publishes their height (unset, so 0, elsewhere).
+  it.each(["right", "top"] as const)("starts a %s sheet below the host's window controls", (side) => {
+    render(
+      <Sheet open>
+        <SheetContent side={side}>
+          <SheetTitle>Details</SheetTitle>
+        </SheetContent>
+      </Sheet>,
+    );
+    expect(slotClasses("sheet-content")).toContain(
+      `data-[side=${side}]:top-[max(env(safe-area-inset-top),var(--window-controls-inset-top,0px))]`,
+    );
+  });
+
   it("uses semantic backdrop scrim and rounded-b-dialog footers on modal primitives", () => {
     render(
       <>
@@ -289,5 +304,15 @@ describe("UI primitive token consistency and scrim hierarchy", () => {
     expect(baseCss).toContain("--surface-corner-shape: superellipse(1.5);");
     expect(baseCss).toContain(':not([class*="rounded-full"])');
     expect(baseCss).not.toContain("calc(var(--radius) * 1.25)");
+  });
+
+  it("bends ::before and ::after overlays like the surface they trace", () => {
+    // `corner-shape` does not inherit: an overlay border left out of this rule
+    // keeps a circular arc and splits from its card at every corner. Nesting
+    // the pseudo-elements also keeps them out on avatars, pills and circles.
+    const baseCss = readFileSync(resolve(__dirname, "../../../styles/base.css"), "utf8");
+    const rule = /\[class\*="rounded-"\][^{}]*:not\(\[class\*="rounded-full"\]\):not\(\[class\*="rounded-avatar"\]\):not\(\[class\*="rounded-label"\]\)\s*\{([^{}]*)\{([^{}]*)\}/.exec(baseCss);
+    expect(rule?.[1]?.split(",").map((selector) => selector.trim())).toEqual(["&", "&::before", "&::after"]);
+    expect(rule?.[2]?.trim()).toBe("corner-shape: var(--surface-corner-shape);");
   });
 });

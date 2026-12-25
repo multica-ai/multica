@@ -6,13 +6,11 @@ import {
   useMemo,
   useRef,
   useState,
-  type KeyboardEvent,
   type ReactNode,
 } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { AnimatePresence } from "motion/react";
-import type { VirtuosoHandle } from "react-virtuoso";
-import { Bell, Check, ChevronRight, Clock3, SlidersHorizontal } from "@multica/ui/icons";
+import { Check, ChevronRight, SlidersHorizontal } from "@multica/ui/icons";
 import {
   Collapsible,
   CollapsibleContent,
@@ -23,33 +21,38 @@ import { Popover, PopoverContent, PopoverTrigger } from "@multica/ui/components/
 import { Skeleton } from "@multica/ui/components/ui/skeleton";
 import { Switch } from "@multica/ui/components/ui/switch";
 import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
+import { TruncatedTooltip } from "@multica/ui/components/common/truncated-tooltip";
 import { useReducedMotion } from "@multica/core/appearance";
 import { issueDetailOptions } from "@multica/core/issues/queries";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
 import {
-  useV1SidebarActions,
   useV1SidebarPrefs,
   type V1InboxWorkingScope,
 } from "@multica/core/navigation";
+import { useV1SidebarEdits } from "../../layout/use-v1-sidebar-edits";
+import { PanelDisclosure } from "../../layout/panel-nav";
 import { issueRouteRef, paths, useWorkspaceSlug } from "@multica/core/paths";
-import { isEditableShortcutTarget } from "@multica/core/shortcuts";
 import type { InboxItem } from "@multica/core/types";
-import { isImeComposing } from "@multica/core/utils";
 import { cn } from "@multica/ui/lib/utils";
 import { ActorAvatar } from "../../common/actor-avatar";
-import { handleRowActivationKey } from "../../common/row-actions-menu";
-import { resolveClickIntent, useOptionalNavigation } from "../../navigation";
+import { useOptionalNavigation } from "../../navigation";
 import { IssueAgentActivityIndicator } from "../../issues/components/issue-agent-activity-indicator";
 import { StatusIcon } from "../../issues/components/status-icon";
-import { useWakeupText } from "../../issues/components/wakeup-presentation";
 import { useStatusLabel } from "../../issues/utils/status-label";
 import { useT } from "../../i18n";
 import { useInboxContextMenu } from "./inbox-context-menu";
 import { useTypeLabels } from "./inbox-detail-label";
 import { getInboxDisplayTitle, inboxIssueRef, isQuotaNotice } from "./inbox-display";
-import { InboxList, type InboxListLiveMotion } from "./inbox-list";
-import { useTimeAgo } from "./inbox-list-item";
+import {
+  InboxList,
+  type InboxListHandle,
+  type InboxListKeptRow,
+  type InboxListLiveMotion,
+  type InboxListSection,
+} from "./inbox-list";
+import { InboxRowTime, useTimeAgo } from "./inbox-row-time";
 import { InboxRowMenu } from "./inbox-row-menu";
+import { handleListArrowKey, scrollRowIntoView, useIssueRowActivation } from "./inbox-row-navigation";
 import {
   V1AnimatedInboxRow,
   V1CollapsedWorkingPulse,
@@ -57,34 +60,13 @@ import {
   V1WorkingShelfPresence,
   useV1InboxMotion,
 } from "./v1-inbox-motion";
-import type { V1InboxWorkingEntry } from "./v1-inbox-sections";
+import { workingEntryTime, type V1InboxWorkingEntry } from "./v1-inbox-sections";
+
+const NO_ITEMS: readonly InboxItem[] = [];
 
 type SplitNavigationTarget =
   | { kind: "needsMe"; key: string; index: number; item: InboxItem }
   | { kind: "working"; key: string; entry: V1InboxWorkingEntry };
-
-function useOptionalIssueTabNavigate() {
-  const navigation = useOptionalNavigation();
-  return useCallback(
-    (href: string, intent: ReturnType<typeof resolveClickIntent>) => {
-      if (!navigation) return;
-      if (intent === "push") {
-        navigation.push(href);
-        return;
-      }
-      if (navigation.openInNewTab) {
-        if (intent === "foreground-tab") {
-          navigation.openInNewTab(href, undefined, { activate: true });
-        } else {
-          navigation.openInNewTab(href);
-        }
-        return;
-      }
-      window.open(navigation.getShareableUrl(href), "_blank", "noopener,noreferrer");
-    },
-    [navigation],
-  );
-}
 
 function V1WorkingSettingsPopover({
   compact,
@@ -191,57 +173,17 @@ function V1WorkingSettingsPopover({
   );
 }
 
-function V1WorkingWaitLabel({
-  wsId,
-  wakeup,
-  maxWidthClass,
-}: {
-  wsId: string;
-  wakeup: NonNullable<V1InboxWorkingEntry["waitingWakeup"]>;
-  maxWidthClass: string;
-}) {
-  const { t: tIssues } = useT("issues");
-  const wakeupText = useWakeupText(wsId);
-  // The row already renders the target agent's avatar, so for scheduled `at`
-  // waits use the short timestamp (`trigger(w, true)`) instead of repeating the
-  // agent name.
-  const label =
-    wakeup.waiting_source === "blockers_done"
-      ? tIssues(($) => $.wakeups.wait.blockers_done)
-      : wakeup.waiting_source === "child_done" && !wakeup.condition
-        ? tIssues(($) => $.wakeups.wait.children_all)
-        : wakeup.kind === "at" && !wakeup.condition
-          ? wakeupText.trigger(wakeup, true)
-          : wakeupText.waiting(wakeup);
-  const Icon = wakeup.kind === "event" ? Bell : Clock3;
-
-  return (
-    <span
-      data-slot="v1-working-waiting-label"
-      title={label}
-      className={cn(
-        "inline-flex min-w-0 items-center gap-1 text-micro text-muted-foreground",
-        maxWidthClass,
-      )}
-    >
-      <Icon
-        aria-hidden="true"
-        className="size-3 shrink-0 text-faint-foreground"
-      />
-      <span className="truncate">{label}</span>
-    </span>
-  );
-}
-
 function V1CompactWorkingRow({
   wsId,
   entry,
   isSelected,
+  isSettled = false,
   onSelect,
 }: {
   wsId: string;
   entry: V1InboxWorkingEntry;
   isSelected: boolean;
+  isSettled?: boolean;
   onSelect: () => void;
 }) {
   const { t: tIssues } = useT("issues");
@@ -250,8 +192,6 @@ function V1CompactWorkingRow({
   const openContextMenu = useInboxContextMenu();
   const slug = useWorkspaceSlug();
   const navigation = useOptionalNavigation();
-  const openIssueInTab = useOptionalIssueTabNavigate();
-  const { categoryOf, colorOf, iconOf } = useIssueStatuses(wsId);
 
   const needsIssueFallback =
     entry.kind === "issue" && !entry.issueTitle && !!wsId && !!entry.issueId;
@@ -261,7 +201,7 @@ function V1CompactWorkingRow({
   });
 
   const isInbox = entry.kind === "inbox";
-  const showUnread = isInbox && entry.item.read !== true;
+  const showUnread = isInbox && !isSettled && entry.item.read !== true;
   const title = isInbox
     ? isQuotaNotice(entry.item.type)
       ? typeLabels[entry.item.type]
@@ -272,17 +212,7 @@ function V1CompactWorkingRow({
     : (issue?.identifier ?? entry.issueIdentifier);
   const status = entry.status ?? "running";
   const isQueued = status === "queued";
-  const isWaiting = status === "waiting";
-  const waitingWakeup = isWaiting ? (entry.waitingWakeup ?? null) : null;
-  const WaitingIcon = waitingWakeup?.kind === "event" ? Bell : Clock3;
-  const issueStatus =
-    issue?.status ??
-    entry.issueStatus ??
-    (isInbox ? entry.item.issue_status : null);
-  const statusColor = issueStatus ? colorOf(issueStatus) : null;
-  const createdAt = isInbox
-    ? (entry.taskCreatedAt ?? entry.item.created_at)
-    : entry.createdAt;
+  const createdAt = workingEntryTime(entry);
   const actorType = entry.agentId
     ? "agent"
     : isInbox
@@ -303,6 +233,7 @@ function V1CompactWorkingRow({
             : issueRouteRef({ id: entry.issueId, identifier: identifier ?? null }),
         )
     : null;
+  const activation = useIssueRowActivation(issueHref, onSelect);
 
   const hoverTitle =
     title && identifier ? `${identifier} · ${title}` : (title ?? identifier ?? undefined);
@@ -319,25 +250,10 @@ function V1CompactWorkingRow({
       role="button"
       tabIndex={0}
       title={hoverTitle}
-      onClick={(e) => {
-        if (issueHref && navigation) {
-          const intent = resolveClickIntent(e);
-          if (intent !== "push") {
-            openIssueInTab(issueHref, intent);
-            return;
-          }
-        }
-        onSelect();
-      }}
-      onKeyDown={(e) => handleRowActivationKey(e, onSelect)}
-      onAuxClick={(e) => {
-        if (e.defaultPrevented || e.button !== 1 || !issueHref || !navigation) return;
-        e.preventDefault();
-        openIssueInTab(issueHref, "background-tab");
-      }}
+      {...activation}
       onContextMenu={
-        isInbox && openContextMenu
-          ? (e) => openContextMenu(entry.item, e)
+        isInbox && openContextMenu && (!isSettled || Boolean(issueHref))
+          ? (e) => openContextMenu(entry.item, e, isSettled ? { settled: true } : undefined)
           : undefined
       }
       className={cn(
@@ -353,22 +269,8 @@ function V1CompactWorkingRow({
           actorId={actorId}
           size="xs"
           profileLink={false}
-          className={cn("size-[18px]", (isQueued || isWaiting) && "opacity-60")}
+          className={cn("size-[18px]", isQueued && "opacity-60")}
         />
-      ) : isWaiting && issueStatus ? (
-        <span className="flex size-[18px] shrink-0 items-center justify-center opacity-75">
-          <StatusIcon
-            status={issueStatus}
-            category={categoryOf(issueStatus)}
-            color={statusColor}
-            icon={iconOf(issueStatus)}
-            className="size-3.5"
-          />
-        </span>
-      ) : waitingWakeup ? (
-        <span className="flex size-[18px] shrink-0 items-center justify-center text-muted-foreground">
-          <WaitingIcon aria-hidden="true" className="size-3.5" />
-        </span>
       ) : (
         <Skeleton className="size-[18px] shrink-0 rounded-full" />
       )}
@@ -386,7 +288,7 @@ function V1CompactWorkingRow({
               "min-w-0 flex-1 truncate text-label transition-colors",
               isSelected || showUnread
                 ? "font-medium text-foreground"
-                : isQueued || isWaiting
+                : isQueued
                   ? "text-muted-foreground"
                   : "text-foreground",
             )}
@@ -400,23 +302,17 @@ function V1CompactWorkingRow({
       <div className="flex shrink-0 items-center gap-1">
         <div className="relative flex shrink-0 items-center justify-end tabular-nums">
           <span className="flex items-center">
-            {waitingWakeup ? (
-              <V1WorkingWaitLabel
-                wsId={wsId}
-                wakeup={waitingWakeup}
-                maxWidthClass="max-w-28"
-              />
-            ) : isQueued ? (
-              <span className="text-micro text-faint-foreground">
+            {isQueued ? (
+              <span className="whitespace-nowrap text-micro text-faint-foreground">
                 {tIssues(($) => $.agent_activity.status_queued)}
               </span>
             ) : createdAt ? (
-              <span className="text-micro text-muted-foreground">{timeAgo(createdAt)}</span>
+              <span className="whitespace-nowrap text-micro text-muted-foreground">{timeAgo(createdAt)}</span>
             ) : null}
           </span>
         </div>
-        {isInbox && openContextMenu && navigation && (
-          <InboxRowMenu item={entry.item} view="inbox" />
+        {isInbox && openContextMenu && navigation && (!isSettled || Boolean(issueHref)) && (
+          <InboxRowMenu item={entry.item} view="inbox" settled={isSettled} />
         )}
       </div>
     </div>
@@ -427,35 +323,32 @@ function V1WorkingIssueRow({
   wsId,
   entry,
   isSelected,
+  isSettled = false,
   onSelect,
 }: {
   wsId: string;
   entry: V1InboxWorkingEntry;
   isSelected: boolean;
+  isSettled?: boolean;
   onSelect: () => void;
 }) {
-  const timeAgo = useTimeAgo();
   const typeLabels = useTypeLabels();
   const openContextMenu = useInboxContextMenu();
   const slug = useWorkspaceSlug();
   const navigation = useOptionalNavigation();
-  const openIssueInTab = useOptionalIssueTabNavigate();
   const isInbox = entry.kind === "inbox";
   const status = entry.status ?? "running";
-  const isWaiting = status === "waiting";
-  const waitingWakeup = isWaiting ? (entry.waitingWakeup ?? null) : null;
-  const WaitingIcon = waitingWakeup?.kind === "event" ? Bell : Clock3;
-  // `/api/agent-task-snapshot` and `/api/issue-waiting-summaries` already
-  // hydrate `issue_title` and `issue_identifier`, avoiding N+1 issue fetches
-  // when many issues are working; only fall back to `issueDetailOptions` if
-  // an older server omits them.
+  // `/api/agent-task-snapshot` already hydrates `issue_title` and
+  // `issue_identifier`, avoiding N+1 issue fetches when many issues are
+  // working; only fall back to `issueDetailOptions` if an older server omits
+  // them.
   const needsIssueFallback =
     !isInbox && !entry.issueTitle && !!wsId && !!entry.issueId;
   const { data: issue } = useQuery({
     ...issueDetailOptions(wsId, entry.issueId),
     enabled: needsIssueFallback,
   });
-  const showUnread = isInbox && entry.item.read !== true;
+  const showUnread = isInbox && !isSettled && entry.item.read !== true;
   const title = isInbox
     ? isQuotaNotice(entry.item.type)
       ? typeLabels[entry.item.type]
@@ -464,9 +357,7 @@ function V1WorkingIssueRow({
   const identifier = isInbox
     ? (entry.issueIdentifier ?? entry.item.issue_identifier ?? entry.item.details?.issue_identifier ?? undefined)
     : (issue?.identifier ?? entry.issueIdentifier);
-  const createdAt = isInbox
-    ? (entry.taskCreatedAt ?? entry.item.created_at)
-    : entry.createdAt;
+  const createdAt = workingEntryTime(entry);
   const issueHref = slug
     ? paths
         .workspace(slug)
@@ -476,6 +367,7 @@ function V1WorkingIssueRow({
             : issueRouteRef({ id: entry.issueId, identifier: identifier ?? null }),
         )
     : null;
+  const activation = useIssueRowActivation(issueHref, onSelect);
   const { categoryOf, colorOf, iconOf } = useIssueStatuses(wsId);
   const statusLabelOf = useStatusLabel(wsId);
   const issueStatus =
@@ -505,25 +397,10 @@ function V1WorkingIssueRow({
       data-selected={isSelected ? "true" : "false"}
       role="button"
       tabIndex={0}
-      onClick={(e) => {
-        if (issueHref && navigation) {
-          const intent = resolveClickIntent(e);
-          if (intent !== "push") {
-            openIssueInTab(issueHref, intent);
-            return;
-          }
-        }
-        onSelect();
-      }}
-      onKeyDown={(e) => handleRowActivationKey(e, onSelect)}
-      onAuxClick={(e) => {
-        if (e.defaultPrevented || e.button !== 1 || !issueHref || !navigation) return;
-        e.preventDefault();
-        openIssueInTab(issueHref, "background-tab");
-      }}
+      {...activation}
       onContextMenu={
-        isInbox && openContextMenu
-          ? (e) => openContextMenu(entry.item, e)
+        isInbox && openContextMenu && (!isSettled || Boolean(issueHref))
+          ? (e) => openContextMenu(entry.item, e, isSettled ? { settled: true } : undefined)
           : undefined
       }
       className={cn(
@@ -539,7 +416,6 @@ function V1WorkingIssueRow({
           actorId={actorId}
           size="lg"
           enableHoverCard
-          className={cn(isWaiting && "opacity-60")}
         />
       ) : (
         <span className="flex size-7 shrink-0 items-center justify-center">
@@ -549,12 +425,7 @@ function V1WorkingIssueRow({
               category={categoryOf(issueStatus)}
               color={statusColor}
               icon={iconOf(issueStatus)}
-              className={cn("size-4", isWaiting && "opacity-75")}
-            />
-          ) : waitingWakeup ? (
-            <WaitingIcon
-              aria-hidden="true"
-              className="size-4 text-muted-foreground"
+              className="size-4"
             />
           ) : (
             <Skeleton className="size-4 rounded-full" />
@@ -586,28 +457,20 @@ function V1WorkingIssueRow({
               <Skeleton className="h-4 w-3/4" />
             )}
           </div>
-          {isInbox && openContextMenu && navigation && (
-            <InboxRowMenu item={entry.item} view="inbox" />
+          {isInbox && openContextMenu && navigation && (!isSettled || Boolean(issueHref)) && (
+            <InboxRowMenu item={entry.item} view="inbox" settled={isSettled} />
           )}
         </div>
         <div className="mt-0.5 flex items-center justify-between gap-2">
-          <p className="shrink-0 text-caption text-muted-foreground">
+          <p className="shrink-0 whitespace-nowrap text-caption text-muted-foreground">
             {identifier ?? ""}
           </p>
           <div className="flex min-w-0 items-center justify-end gap-1.5">
-            {waitingWakeup ? (
-              <V1WorkingWaitLabel
-                wsId={wsId}
-                wakeup={waitingWakeup}
-                maxWidthClass="max-w-36"
-              />
-            ) : (
-              <IssueAgentActivityIndicator
-                issueId={entry.issueId}
-                hoverCard={false}
-                dedupeActorId={entry.agentId ?? null}
-              />
-            )}
+            <IssueAgentActivityIndicator
+              issueId={entry.issueId}
+              hoverCard={false}
+              dedupeActorId={entry.agentId ?? null}
+            />
             {issueStatus && (
               <span
                 title={statusLabelOf(issueStatus)}
@@ -623,9 +486,7 @@ function V1WorkingIssueRow({
               </span>
             )}
             {createdAt && (
-              <span className="shrink-0 text-caption tabular-nums text-muted-foreground">
-                {timeAgo(createdAt)}
-              </span>
+              <InboxRowTime createdAt={createdAt} />
             )}
           </div>
         </div>
@@ -701,16 +562,18 @@ export function useV1WorkspaceOthersDisclosure({
 }
 
 /**
- * Multica 1.0 Attention Center Inbox list: renders `Needs me` on top and a
- * bottom-docked collapsible `Working` shelf below whenever any eligible issue
- * has an active agent run (running or queued). Supports compact single-line vs
+ * Multica 1.0 Attention Center Inbox list: renders `Needs me` on top, `Updates`
+ * below it in the same scroller, and a bottom-docked collapsible `Working` shelf
+ * whenever any eligible issue has an active agent run (running or queued). Supports compact single-line vs
  * standard two-line display and personal vs workspace-wide scope preferences.
  */
 export function V1InboxSplitList({
   wsId,
   needsMeItems,
+  updateItems = NO_ITEMS,
   workingEntries,
   selectedKey,
+  keptRow,
   onSelect,
   onSelectIssue,
   onAction,
@@ -725,8 +588,11 @@ export function V1InboxSplitList({
 }: {
   wsId: string;
   needsMeItems: InboxItem[];
+  updateItems?: readonly InboxItem[];
   workingEntries: readonly V1InboxWorkingEntry[];
   selectedKey: string;
+  /** Open row kept in place after auto-archive/snooze/filter drop (`keepOpenInboxRow`). */
+  keptRow?: InboxListKeptRow | null;
   onSelect: (item: InboxItem) => void;
   onSelectIssue: (issueId: string) => void;
   onAction: (id: string) => void;
@@ -750,6 +616,7 @@ export function V1InboxSplitList({
   const {
     inboxWorkingCollapsed: persistedCollapsed,
     inboxWorkingOthersCollapsed: persistedOthersCollapsed,
+    inboxNotificationsCompact,
     inboxWorkingCompact: workingCompact,
     inboxWorkingScope: persistedScope,
     inboxWorkingShowInSidebar: showInSidebar,
@@ -760,11 +627,12 @@ export function V1InboxSplitList({
     setInboxWorkingCompact,
     setInboxWorkingScope,
     setInboxWorkingShowInSidebar,
-  } = useV1SidebarActions(wsId);
+  } = useV1SidebarEdits(wsId);
   const effectiveScope: V1InboxWorkingScope = isGuest ? "mine" : persistedScope;
 
   const splitContainerRef = useRef<HTMLDivElement>(null);
-  const needsMeVirtuosoRef = useRef<VirtuosoHandle>(null);
+  const listRef = useRef<InboxListHandle>(null);
+  const jumpRef = useRef<HTMLButtonElement>(null);
   const workingScrollRef = useRef<HTMLDivElement>(null);
   const workingRowRefs = useRef(new Map<string, HTMLDivElement>());
 
@@ -868,17 +736,7 @@ export function V1InboxSplitList({
   }, []);
 
   const scrollWorkingRowIntoView = useCallback((key: string) => {
-    const scroller = workingScrollRef.current;
-    const row = workingRowRefs.current.get(key);
-    if (!scroller || !row) return;
-    const scrollerRect = scroller.getBoundingClientRect();
-    const rowRect = row.getBoundingClientRect();
-    if (scrollerRect.height <= 0 || rowRect.height <= 0) return;
-    if (rowRect.top < scrollerRect.top) {
-      scroller.scrollTop += rowRect.top - scrollerRect.top;
-    } else if (rowRect.bottom > scrollerRect.bottom) {
-      scroller.scrollTop += rowRect.bottom - scrollerRect.bottom;
-    }
+    scrollRowIntoView(workingScrollRef.current, workingRowRefs.current.get(key));
   }, []);
 
   // Keep the selected Working row in view when stepping with arrows or J/K,
@@ -896,16 +754,17 @@ export function V1InboxSplitList({
     scrollWorkingRowIntoView,
   ]);
 
+  const listItems = useMemo(() => [...needsMeItems, ...updateItems], [needsMeItems, updateItems]);
   const hasWorking = orderedWorkingEntries.length > 0;
   // Only hide the upper pane under the running-only filter when there are
   // Working rows to show; otherwise keep `InboxList` mounted so the empty
   // filter state and its "Clear filters" action remain reachable.
   const hideNeedsMePane =
-    workingOnlyFilter && needsMeItems.length === 0 && hasWorking;
+    workingOnlyFilter && listItems.length === 0 && hasWorking;
 
   const needsMeKeys = useMemo(
-    () => needsMeItems.map((item) => item.issue_id ?? item.id),
-    [needsMeItems],
+    () => listItems.map((item) => item.issue_id ?? item.id),
+    [listItems],
   );
   const workingKeys = useMemo(
     () => orderedWorkingEntries.map((entry) => entry.key),
@@ -936,7 +795,7 @@ export function V1InboxSplitList({
   const navigationTargets = useMemo((): readonly SplitNavigationTarget[] => {
     const needsMeTargets: SplitNavigationTarget[] = hideNeedsMePane
       ? []
-      : needsMeItems.map((item, index) => ({
+      : listItems.map((item, index) => ({
           kind: "needsMe",
           key: item.issue_id ?? item.id,
           index,
@@ -953,7 +812,7 @@ export function V1InboxSplitList({
       }),
     );
     return [...needsMeTargets, ...workingTargets];
-  }, [hideNeedsMePane, needsMeItems, orderedWorkingEntries, mineEntries, workspaceOthersOpen]);
+  }, [hideNeedsMePane, listItems, orderedWorkingEntries, mineEntries, workspaceOthersOpen]);
 
   const selectWorkingEntry = useCallback(
     (entry: V1InboxWorkingEntry) => {
@@ -967,32 +826,11 @@ export function V1InboxSplitList({
     [focusSplitList, onSelect, onSelectIssue],
   );
 
-  const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
-    if (event.defaultPrevented || isImeComposing(event)) return;
-    if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
-    if (isEditableShortcutTarget(event.target)) return;
-    if (navigationTargets.length === 0) return;
-
-    // Claim the key even at the ends of the list so native scroll does not
-    // move the viewport away from the selected row (matches InboxList).
-    event.preventDefault();
-    focusSplitList();
-
-    const current = navigationTargets.findIndex((target) => target.key === selectedKey);
-    const step = event.key === "ArrowDown" ? 1 : -1;
-    const nextIndex =
-      current < 0
-        ? step === 1
-          ? 0
-          : navigationTargets.length - 1
-        : Math.min(Math.max(current + step, 0), navigationTargets.length - 1);
-    if (nextIndex === current) return;
-    const target = navigationTargets[nextIndex];
+  const stepTo = (index: number) => {
+    const target = navigationTargets[index];
     if (!target) return;
-
     if (target.kind === "needsMe") {
-      needsMeVirtuosoRef.current?.scrollIntoView({ index: target.index });
+      listRef.current?.revealRow(target.index, jumpRef.current?.offsetHeight);
       onSelect(target.item);
     } else {
       scrollWorkingRowIntoView(target.key);
@@ -1004,39 +842,78 @@ export function V1InboxSplitList({
     }
   };
 
-  const renderWorkingEntry = (entry: V1InboxWorkingEntry) => (
-    <V1AnimatedInboxRow
-      key={entry.key}
-      enterAnimated={motionState.enterWorkingKeys.has(entry.key)}
-      allowExitRef={allowExitRef}
-      enterSlideY={-4}
-      exitSlideY={-4}
-      rowRef={(el) => {
-        if (el) workingRowRefs.current.set(entry.key, el);
-        else workingRowRefs.current.delete(entry.key);
-      }}
-    >
-      {workingCompact ? (
-        <V1CompactWorkingRow
-          wsId={wsId}
-          entry={entry}
-          isSelected={entry.key === selectedKey}
-          onSelect={() => selectWorkingEntry(entry)}
+  const renderWorkingEntry = (entry: V1InboxWorkingEntry) => {
+    const isSettled =
+      entry.kind === "inbox" && keptRow?.itemId === entry.item.id && keptRow.settled;
+    return (
+      <V1AnimatedInboxRow
+        key={entry.key}
+        enterAnimated={motionState.enterWorkingKeys.has(entry.key)}
+        allowExitRef={allowExitRef}
+        enterSlideY={-4}
+        exitSlideY={-4}
+        rowRef={(el) => {
+          if (el) workingRowRefs.current.set(entry.key, el);
+          else workingRowRefs.current.delete(entry.key);
+        }}
+      >
+        {workingCompact ? (
+          <V1CompactWorkingRow
+            wsId={wsId}
+            entry={entry}
+            isSelected={entry.key === selectedKey}
+            isSettled={isSettled}
+            onSelect={() => selectWorkingEntry(entry)}
+          />
+        ) : (
+          <V1WorkingIssueRow
+            wsId={wsId}
+            entry={entry}
+            isSelected={entry.key === selectedKey}
+            isSettled={isSettled}
+            onSelect={() => selectWorkingEntry(entry)}
+          />
+        )}
+        <V1RowArrivalHighlight
+          arrival={motionState.workingArrivals.get(entry.key)}
+          tone="info"
         />
-      ) : (
-        <V1WorkingIssueRow
-          wsId={wsId}
-          entry={entry}
-          isSelected={entry.key === selectedKey}
-          onSelect={() => selectWorkingEntry(entry)}
-        />
-      )}
-      <V1RowArrivalHighlight
-        arrival={motionState.workingArrivals.get(entry.key)}
-        tone="info"
-      />
-    </V1AnimatedInboxRow>
+      </V1AnimatedInboxRow>
+    );
+  };
+
+  const [updatesBelow, setUpdatesBelow] = useState(false);
+  const unreadUpdates = updateItems.filter((item) => item.read !== true);
+  const updatesUnread = unreadUpdates.length;
+  const latest = unreadUpdates[0];
+  const timeAgo = useTimeAgo();
+  const typeLabels = useTypeLabels();
+  const latestTitle = latest && (
+    isQuotaNotice(latest.type) ? typeLabels[latest.type] : getInboxDisplayTitle(latest)
   );
+  const showUpdatesJump = updatesBelow && !!latest && needsMeItems.length > 0;
+  const updatesSection: InboxListSection | undefined =
+    updateItems.length > 0
+      ? {
+          at: needsMeItems.length,
+          onBelowChange: setUpdatesBelow,
+          header: (
+            <h2
+              data-slot="v1-inbox-updates"
+              className="mt-2 flex h-7 items-center gap-1.5 px-2 text-micro font-medium text-muted-foreground"
+            >
+              {t(($) => $.list.updates_title)}
+              {updatesUnread > 0 && (
+                <NumberFlow
+                  value={updatesUnread}
+                  format={{ maximumFractionDigits: 0 }}
+                  className="tabular-nums text-faint-foreground"
+                />
+              )}
+            </h2>
+          ),
+        }
+      : undefined;
 
   const caughtUpEmptyContent = hasWorking ? (
     <div
@@ -1063,18 +940,31 @@ export function V1InboxSplitList({
       ref={splitContainerRef}
       data-slot="v1-inbox-split-list"
       tabIndex={-1}
-      onKeyDown={handleKeyDown}
+      onKeyDown={(event) =>
+        handleListArrowKey(event, {
+          keys: navigationTargets.map((target) => target.key),
+          selectedKey,
+          focusList: focusSplitList,
+          onStep: stepTo,
+        })
+      }
       className="flex min-h-0 flex-1 flex-col overflow-hidden outline-none"
     >
       {!hideNeedsMePane && (
         <div
           data-slot="v1-inbox-needs-me"
-          className="flex min-h-0 flex-1 flex-col overflow-hidden"
+          className={cn(
+            "relative flex min-h-0 flex-1 flex-col overflow-hidden",
+            showUpdatesJump && "[&>[data-tab-scroll-root]]:scroll-pb-9",
+          )}
         >
           <InboxList
-            items={needsMeItems}
+            items={listItems}
+            compact={inboxNotificationsCompact}
+            section={updatesSection}
             view="inbox"
             selectedKey={selectedKey}
+            keptRow={keptRow}
             onSelect={onSelect}
             onAction={onAction}
             emptyLabel={emptyLabel}
@@ -1082,8 +972,30 @@ export function V1InboxSplitList({
             emptyContent={caughtUpEmptyContent}
             liveMotion={needsMeLiveMotion}
             disableArrowKeys
-            virtuosoRef={needsMeVirtuosoRef}
+            listRef={listRef}
           />
+          <PanelDisclosure open={showUpdatesJump} className="absolute inset-x-0 bottom-0 z-10 bg-sidebar">
+            {latest && (
+              <TruncatedTooltip content={latestTitle}>
+                <button
+                  type="button"
+                  ref={jumpRef}
+                  data-slot="v1-inbox-updates-jump"
+                  onClick={() => {
+                    focusSplitList();
+                    listRef.current?.scrollToSection(reducedMotion ? "auto" : "smooth");
+                  }}
+                  className="flex h-9 w-full cursor-pointer items-center gap-1.5 border-t border-border px-3 text-micro font-medium text-muted-foreground transition-colors outline-none hover:bg-sidebar-accent/70 focus-visible:outline-2 focus-visible:outline-solid focus-visible:-outline-offset-2 focus-visible:outline-ring"
+                >
+                  <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-brand" />
+                  <span className="shrink-0 text-foreground">{t(($) => $.list.updates_title)}</span>
+                  <NumberFlow value={updatesUnread} className="shrink-0 tabular-nums text-faint-foreground" />
+                  <span className="ml-1 min-w-0 flex-1 truncate text-left">{latestTitle}</span>
+                  <span className="shrink-0 tabular-nums">{timeAgo(latest.created_at)}</span>
+                </button>
+              </TruncatedTooltip>
+            )}
+          </PanelDisclosure>
         </div>
       )}
 
@@ -1098,7 +1010,7 @@ export function V1InboxSplitList({
               !hideNeedsMePane && "border-t border-border",
               hideNeedsMePane
                 ? "flex-1"
-                : needsMeItems.length === 0
+                : listItems.length === 0
                   ? "max-h-[65%] shrink-0"
                   : "max-h-[45%] shrink-0",
             )}

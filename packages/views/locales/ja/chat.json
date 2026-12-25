@@ -394,7 +394,8 @@
       "fired": "報告済み",
       "expired": "期限切れ",
       "cancelled": "キャンセル済み",
-      "failed": "実行できませんでした"
+      "failed": "実行できませんでした",
+      "silent_dismissed": "サイレント終了"
     },
     "report": {
       "waiting": "報告待ち",
@@ -421,6 +422,13 @@
     },
     "queue_label": "ウェイクアップ：{{title}}",
     "queue_fallback": "ウェイクアップ"
+  },
+  "quote": {
+    "reply": "引用返信",
+    "clear": "引用を削除",
+    "you": "あなた",
+    "unavailable": "元のメッセージは表示できません",
+    "send_failed_toast": "引用したメッセージは利用できなくなりました。引用を削除すると送信できます。"
   },
   "minimap": {
     "aria_label": "会話アウトライン",

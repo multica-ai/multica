@@ -256,6 +256,7 @@ func (h *Handler) rerunIssue(w http.ResponseWriter, r *http.Request, issue db.Is
 		return h.canInvokeAgent(r.Context(), agent, actorType, actorID, originatorUserID, workspaceID)
 	}
 
+	actedAt := h.agentTriggerTime(r.Context())
 	task, err := h.TaskService.RerunIssue(r.Context(), issue.ID, sourceTaskID, pgtype.UUID{}, actorUserID, fresh, canInvoke)
 	if errors.Is(err, service.ErrRerunInvokeNotAllowed) {
 		h.writeDispatchBlocked(w, http.StatusForbidden, ReasonInvocationNotAllowed)
@@ -277,7 +278,7 @@ func (h *Handler) rerunIssue(w http.ResponseWriter, r *http.Request, issue db.Is
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	h.archiveActorInboxOnAgentTrigger(r.Context(), workspaceID, uuidToString(issue.ID), actorType, actorID)
+	h.archiveActorInboxOnAgentTrigger(r.Context(), workspaceID, uuidToString(issue.ID), actorType, actorID, actedAt)
 	freshStr := "false"
 	if fresh {
 		freshStr = "true"
@@ -432,6 +433,7 @@ func (h *Handler) ReassignTaskByUser(w http.ResponseWriter, r *http.Request) {
 	}
 	cancelledBy := h.taskCancellationActor(r.Context(), actorType, actorID)
 
+	actedAt := h.agentTriggerTime(r.Context())
 	res, err := h.TaskService.ReassignQueuedIssueTask(
 		r.Context(),
 		issue,
@@ -512,7 +514,7 @@ func (h *Handler) ReassignTaskByUser(w http.ResponseWriter, r *http.Request) {
 			"to_agent_id":   uuidToString(res.Task.AgentID),
 		})
 	}
-	h.archiveActorInboxOnAgentTrigger(r.Context(), workspaceIDStr, uuidToString(issue.ID), actorType, actorID)
+	h.archiveActorInboxOnAgentTrigger(r.Context(), workspaceIDStr, uuidToString(issue.ID), actorType, actorID, actedAt)
 
 	cancelledResp := taskToResponse(res.CancelledTask, workspaceIDStr)
 	newResp := taskToResponse(res.Task, workspaceIDStr)

@@ -402,7 +402,8 @@
       "fired": "Reported back",
       "expired": "Deadline reached",
       "cancelled": "Cancelled",
-      "failed": "Couldn't run"
+      "failed": "Couldn't run",
+      "silent_dismissed": "Dismissed silently"
     },
     "report": {
       "waiting": "Waiting to report",
@@ -429,6 +430,13 @@
     },
     "queue_label": "Wakeup: {{title}}",
     "queue_fallback": "Wakeup"
+  },
+  "quote": {
+    "reply": "Reply",
+    "clear": "Remove quote",
+    "you": "You",
+    "unavailable": "Original message unavailable",
+    "send_failed_toast": "The message you're replying to is no longer available. Remove the quote to send."
   },
   "minimap": {
     "aria_label": "Conversation outline",

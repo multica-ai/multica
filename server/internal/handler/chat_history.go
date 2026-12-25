@@ -739,7 +739,7 @@ func (h *Handler) chatHistorySession(w http.ResponseWriter, r *http.Request) (ch
 	// stamped workspace. The token→task binding already guarantees the agent can
 	// only reach its own task; this makes a future wiring regression fail closed.
 	session, err := h.Queries.GetChatSession(r.Context(), task.ChatSessionID)
-	if err != nil {
+	if err != nil || session.IsProjectChannel {
 		writeError(w, http.StatusNotFound, "chat session not found")
 		return chatHistoryScope{}, false
 	}

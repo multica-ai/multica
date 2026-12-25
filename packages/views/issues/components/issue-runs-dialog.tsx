@@ -141,7 +141,10 @@ function IssueRunsDialogContent({
   includeDescendants = false,
 }: Omit<IssueRunsDialogProps, "open" | "onOpenChange">) {
   const { t } = useT("issues");
-  const [includeChildren, setIncludeChildren] = useState(includeDescendants);
+  // Follows the sidebar, whose scope can still settle while this is open, until
+  // the reader picks one here.
+  const [pickedScope, setPickedScope] = useState<boolean>();
+  const includeChildren = pickedScope ?? includeDescendants;
   const scopeLabelId = useId();
   const { data: tasks = [], isPending, isError, refetch } = useQuery(
     issueTasksOptions(issueId, includeChildren, "history"),
@@ -185,7 +188,7 @@ function IssueRunsDialogContent({
                 <Checkbox
                   className="size-3 [&_svg]:size-2.5"
                   checked={includeChildren}
-                  onCheckedChange={setIncludeChildren}
+                  onCheckedChange={setPickedScope}
                   aria-labelledby={scopeLabelId}
                 />
                 <span id={scopeLabelId}>{t(($) => $.execution_log.include_children)}</span>

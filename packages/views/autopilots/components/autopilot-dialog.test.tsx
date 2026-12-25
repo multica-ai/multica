@@ -18,6 +18,11 @@ const mockProjects = vi.hoisted(() => ({
     icon: null;
   }>,
 }));
+const mockV1Enabled = vi.hoisted(() => ({ current: false }));
+
+vi.mock("../../layout/app-shell-context", () => ({
+  useAppShell: () => ({ v1Enabled: mockV1Enabled.current }),
+}));
 
 vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws-test" }));
 vi.mock("@multica/core/paths", () => ({ useCurrentWorkspace: () => ({ name: "Acme" }) }));
@@ -694,5 +699,17 @@ describe("AutopilotDialog required-field feedback", () => {
       assignee_type: "agent",
       assignee_id: "agent-1",
     });
+  });
+
+  it("gates quiet hours control behind Multica 1.0 v1Enabled flag", () => {
+    mockV1Enabled.current = false;
+    const { unmount } = renderCreateDialog();
+    expect(screen.queryByTestId("project-quiet-hours")).not.toBeInTheDocument();
+    unmount();
+
+    mockV1Enabled.current = true;
+    renderCreateDialog();
+    expect(screen.getByTestId("project-quiet-hours")).toBeInTheDocument();
+    mockV1Enabled.current = false;
   });
 });

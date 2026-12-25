@@ -35,4 +35,5 @@ All rectangular rounded product surfaces (Web + Desktop) — including CSS-only 
 
 - Matches Multica's custom squircle icon geometry and macOS window curvature without overly boxy `squircle` (`n=2`) compression.
 - Renders natively in Chromium 139+ (including Multica Desktop) with zero JS/SVG overhead, and falls back seamlessly to standard `border-radius` on browsers without `corner-shape`.
-- Explicitly excludes `.rounded-full`, `.rounded-avatar`, and `.rounded-label` so avatars, pills, status dots, and circular send buttons remain true circles.
+- Covers `::before` and `::after` of the same surfaces. `corner-shape` does not inherit, and `rounded-[inherit]` copies only the radius, so a hairline, highlight, or focus ring drawn as an overlay would otherwise keep a circular arc and split from its host at the corners. Overlays need no `corner-shape` of their own.
+- Explicitly excludes `.rounded-full`, `.rounded-avatar`, and `.rounded-label` so avatars, pills, status dots, and circular send buttons remain true circles, along with the overlays drawn on them.

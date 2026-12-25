@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"time"
 
@@ -485,14 +486,195 @@ func readAntigravitySelectedModel(logPath, streamModel, configuredModel string) 
 // runtime CLI that replaces itself underneath a running task is unwanted for
 // its own sake; grok gets `--no-auto-update` for the same reason. agy only
 // honours the exact lowercase "true".
-const antigravityDisableAutoUpdateEnv = "AGY_CLI_DISABLE_AUTO_UPDATE=true"
+const (
+	antigravityDisableAutoUpdateEnv     = "AGY_CLI_DISABLE_AUTO_UPDATE=true"
+	antigravityForceFileTokenStorageKey = "AGY_CLI_FORCE_FILE_TOKEN_STORAGE"
+	antigravityForceFileTokenStorageEnv = antigravityForceFileTokenStorageKey + "=true"
+)
 
-// antigravityEnv returns env with agy's auto-updater disabled unless env
-// already carries a non-empty AGY_CLI_DISABLE_AUTO_UPDATE — an explicit
-// `=false` from the agent's custom_env or the daemon's environment is the
-// user's choice and is kept.
+// Overridable in tests so headless-Linux token storage rules can be verified
+// on any host OS without touching the host's D-Bus session.
+var (
+	antigravityGOOS                      = runtime.GOOS
+	antigravitySecretServiceAvailable    = probeLinuxSecretServiceAvailable
+	antigravitySecretServiceProbeTimeout = time.Second
+)
+
+// antigravityEnv returns env with agy's default guards applied:
+//   - AGY_CLI_DISABLE_AUTO_UPDATE=true unless env already sets a non-empty value.
+//   - On headless Linux hosts without an available org.freedesktop.secrets D-Bus
+//     service where the unified file token exists,
+//     AGY_CLI_FORCE_FILE_TOKEN_STORAGE=true unless env already sets a non-empty
+//     value. Without SSH_*, agy 1.6.x otherwise fails D-Bus lookup and falls
+//     back to the legacy antigravity-oauth-token path instead of the unified
+//     file (google-antigravity/antigravity-cli#2802, #13615).
 func antigravityEnv(env []string) []string {
-	return withDefaultEnv(env, antigravityDisableAutoUpdateEnv)
+	return antigravityEnvWith(antigravityGOOS, env, antigravitySecretServiceAvailable)
+}
+
+func antigravityEnvWith(goos string, env []string, secretServiceAvailable func([]string) bool) []string {
+	return withDefaultEnv(env, antigravityDefaultEnv(goos, env, secretServiceAvailable)...)
+}
+
+func antigravityDefaultEnv(goos string, env []string, secretServiceAvailable func([]string) bool) []string {
+	defaults := []string{antigravityDisableAutoUpdateEnv}
+	if shouldForceAntigravityFileTokenStorage(goos, env, secretServiceAvailable) {
+		defaults = append(defaults, antigravityForceFileTokenStorageEnv)
+	}
+	return defaults
+}
+
+// antigravityMissingDefaults returns only the default KEY=VALUE entries from
+// antigravityDefaultEnv that are not already set to a non-empty value in env.
+// Callers that append extra env entries to an inherited environment (such as
+// runProbeCommand) use this so explicit user overrides in the daemon
+// environment are never clobbered.
+func antigravityMissingDefaults(env []string) []string {
+	defaults := antigravityDefaultEnv(antigravityGOOS, env, antigravitySecretServiceAvailable)
+	var missing []string
+	for _, kv := range defaults {
+		key, _, _ := strings.Cut(kv, "=")
+		if !hasNonEmptyEnv(env, key) {
+			missing = append(missing, kv)
+		}
+	}
+	return missing
+}
+
+func shouldForceAntigravityFileTokenStorage(goos string, env []string, secretServiceAvailable func([]string) bool) bool {
+	if goos != "linux" {
+		return false
+	}
+	if hasNonEmptyEnv(env, antigravityForceFileTokenStorageKey) {
+		return false
+	}
+	if !antigravityUnifiedTokenExists(env) {
+		return false
+	}
+	if secretServiceAvailable != nil && secretServiceAvailable(env) {
+		return false
+	}
+	return true
+}
+
+func antigravityUnifiedTokenExists(env []string) bool {
+	home := envValue(env, "HOME")
+	if home == "" {
+		var err error
+		home, err = os.UserHomeDir()
+		if err != nil || home == "" {
+			return false
+		}
+	}
+	path := filepath.Join(home, ".gemini", "antigravity-cli", "antigravity-oauth-token-unified")
+	info, err := os.Stat(path)
+	return err == nil && !info.IsDir()
+}
+
+func hasNonEmptyEnv(env []string, key string) bool {
+	return envValue(env, key) != ""
+}
+
+// envValue returns the last trimmed value for key in env (matching execve
+// semantics when a key appears more than once), or "" if absent or blank.
+func envValue(env []string, key string) string {
+	val := ""
+	for _, entry := range env {
+		k, v, ok := strings.Cut(entry, "=")
+		if !ok || !envKeyEqual(k, key) {
+			continue
+		}
+		val = strings.TrimSpace(v)
+	}
+	return val
+}
+
+func hasLinuxSessionBus(env []string) bool {
+	if envValue(env, "DBUS_SESSION_BUS_ADDRESS") != "" {
+		return true
+	}
+	if xdg := envValue(env, "XDG_RUNTIME_DIR"); xdg != "" {
+		if _, err := os.Stat(filepath.Join(xdg, "bus")); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
+// probeLinuxSecretServiceAvailable reports whether org.freedesktop.secrets is
+// currently owned or activatable on the user's D-Bus session bus. It returns
+// false only when no session bus is reachable or D-Bus confirms the service is
+// absent. Every inconclusive outcome (a probe timeout, a bus that answers one
+// query but not the next, neither busctl nor dbus-send installed) fails safe
+// to true: forcing file storage on a desktop host would bypass the keyring and
+// could run agy as whichever account the token file holds.
+func probeLinuxSecretServiceAvailable(env []string) bool {
+	if !hasLinuxSessionBus(env) {
+		return false
+	}
+	if busctl, err := exec.LookPath("busctl"); err == nil {
+		owned, err := runSecretServiceProbe(env, busctl, "--user", "call",
+			"org.freedesktop.DBus", "/org/freedesktop/DBus",
+			"org.freedesktop.DBus", "NameHasOwner", "s", "org.freedesktop.secrets")
+		if err != nil {
+			return errors.Is(err, context.DeadlineExceeded)
+		}
+		if parseBusctlNameHasOwner(owned) {
+			return true
+		}
+		activatable, err := runSecretServiceProbe(env, busctl, "--user", "call",
+			"org.freedesktop.DBus", "/org/freedesktop/DBus",
+			"org.freedesktop.DBus", "ListActivatableNames")
+		return err != nil || parseBusctlListActivatableNames(activatable)
+	}
+	if dbusSend, err := exec.LookPath("dbus-send"); err == nil {
+		owned, err := runSecretServiceProbe(env, dbusSend, "--session", "--print-reply",
+			"--dest=org.freedesktop.DBus", "/org/freedesktop/DBus",
+			"org.freedesktop.DBus.NameHasOwner", "string:org.freedesktop.secrets")
+		if err != nil {
+			return errors.Is(err, context.DeadlineExceeded)
+		}
+		if parseDbusSendNameHasOwner(owned) {
+			return true
+		}
+		activatable, err := runSecretServiceProbe(env, dbusSend, "--session", "--print-reply",
+			"--dest=org.freedesktop.DBus", "/org/freedesktop/DBus",
+			"org.freedesktop.DBus.ListActivatableNames")
+		return err != nil || parseDbusSendListActivatableNames(activatable)
+	}
+	return true
+}
+
+// runSecretServiceProbe returns the probe's stdout. A probe killed by the
+// timeout reports context.DeadlineExceeded rather than its exit status, so
+// callers can tell a slow bus from an unreachable one.
+func runSecretServiceProbe(env []string, bin string, args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), antigravitySecretServiceProbeTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, bin, args...)
+	cmd.Env = env
+	out, err := cmd.Output()
+	if err != nil && ctx.Err() != nil {
+		return "", ctx.Err()
+	}
+	return string(out), err
+}
+
+func parseBusctlNameHasOwner(out string) bool {
+	fields := strings.Fields(out)
+	return len(fields) >= 2 && fields[0] == "b" && fields[1] == "true"
+}
+
+func parseBusctlListActivatableNames(out string) bool {
+	return strings.Contains(out, `"org.freedesktop.secrets"`)
+}
+
+func parseDbusSendNameHasOwner(out string) bool {
+	return strings.Contains(out, "boolean true")
+}
+
+func parseDbusSendListActivatableNames(out string) bool {
+	return strings.Contains(out, `"org.freedesktop.secrets"`)
 }
 
 func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts ExecOptions) (*Session, error) {

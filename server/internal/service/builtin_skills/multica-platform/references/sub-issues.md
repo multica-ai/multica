@@ -88,14 +88,31 @@ without a workflow handoff when no parked status exists) when the parent must
 review results before promoting it. Manual blockers combine with stage waits; a
 manual edge that cycles through a stage is rejected.
 
-The platform's sub-issue wakeup **wakes the parent assignee when a stage
-closes while the next stage has parked or unassigned work to promote** — every
-sub-issue up to that stage has reached a terminal status (`done`/`cancelled`) —
-and **once more when every sub-issue, staged or not, is closed**. A completion
-that closes nothing is silent. A sibling set with **no** stages wakes the
-parent once, when the *last* sub-issue finishes. A parent in a parked status is
-not woken; it catches up once it leaves that parked status. A member assignee
-gets an inbox notification instead of a run.
+The platform's sub-issue wakeup has two timings. People choose one per parent
+or as the workspace default.
+
+**After all are closed**, the default in workspaces created before the second
+timing existed: it **wakes the parent assignee when a stage closes while the
+next stage has parked or unassigned work to promote** — every sub-issue up to
+that stage has reached a terminal status (`done`/`cancelled`) — and **once more
+when every sub-issue, staged or not, is closed**. A completion that closes
+nothing is silent. A sibling set with **no** stages wakes the parent once, when
+the *last* sub-issue finishes. A parent in a parked status is not woken; it
+catches up once it leaves that parked status. A member assignee gets an inbox
+notification instead of a run.
+
+**After all are delivered**, the default in new workspaces: it wakes the parent
+assignee **once per round, when nobody is working on a sub-issue any more**.
+`in_review` and closed count as delivered. `blocked`, a failed run and a run
+that ended without a new status count as stopped without delivering; they do
+not hold up the others. Queued and running runs, a member who has not reached
+`in_review`, and an agent waiting for its own wakeup or its own sub-issues are
+waited for; parked, unassigned and stage-blocked sub-issues are not. The facts
+list every sub-issue with its outcome and whether it changed. To send one back,
+comment on that sub-issue and mention its agent; the parent wakes again when it
+stops. Accepting a sub-issue by closing it does not wake the parent again, but
+closing a stage still does when the next one needs promoting: delivery never
+starts a stage by itself.
 
 ```bash
 # Stages start in order on their own; the parent reviews before Ship

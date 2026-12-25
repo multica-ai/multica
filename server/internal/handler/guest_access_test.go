@@ -353,6 +353,48 @@ func TestUnknownMemberRoleGrantsNothing(t *testing.T) {
 	}
 }
 
+func TestGuestProjectNotificationsFollowMembership(t *testing.T) {
+	f := newGuestFixture(t)
+	dbfx.InsertNoID(t, "project_subscriber", testutil.Cols{
+		"workspace_id": testWorkspaceID, "project_id": f.shared, "user_id": f.guest,
+	}, "project_id = $1 AND user_id = $2", f.shared, f.guest)
+	dbfx.Cleanup(t, `DELETE FROM inbox_item WHERE issue_id = $1 AND recipient_id = $2`, f.sharedIssue, f.guest)
+	notification := db.CreateInboxItemParams{
+		WorkspaceID: parseUUID(testWorkspaceID), RecipientType: "member", RecipientID: parseUUID(f.guest),
+		IssueID: parseUUID(f.sharedIssue), Type: "issue_created", Severity: "info", Title: f.marker,
+	}
+	check := func(want bool) {
+		t.Helper()
+		rows, err := testHandler.Queries.ListProjectSubscribersForIssue(t.Context(), notification.IssueID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		subscribed := false
+		for _, row := range rows {
+			if row.UserID == notification.RecipientID {
+				subscribed = true
+			}
+		}
+		if subscribed != want {
+			t.Errorf("guest included in project subscribers = %v, want %v", subscribed, want)
+		}
+
+		// Delivery makes its own decision even if the caller selected the recipient earlier.
+		_, err = testHandler.Queries.CreateInboxItem(t.Context(), notification)
+		if want && err != nil {
+			t.Fatalf("deliver to guest in project: %v", err)
+		}
+		if !want && !errors.Is(err, pgx.ErrNoRows) {
+			t.Fatalf("deliver to guest outside project: got %v, want no row", err)
+		}
+	}
+	check(true)
+	removeProjectMemberRow(t, f.shared, f.guest)
+	check(false)
+	addProjectMemberRow(t, f.shared, f.guest)
+	check(true)
+}
+
 // A pending guest invitation reserves no member slot, so a joiner holding one
 // who comes in through a member share link takes a new slot, and cannot take
 // one another invitation reserved.

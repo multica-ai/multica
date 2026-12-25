@@ -25,7 +25,7 @@ const state = vi.hoisted(() => ({
   unread: 0,
   compact: false,
   archive: vi.fn(),
-  unarchive: vi.fn(() => Promise.resolve()),
+  unarchive: vi.fn(() => Promise.resolve({ archived: false, count: 1 })),
   unsubscribeArchive: vi.fn(),
   markAllRead: vi.fn(),
   archiveAll: vi.fn(),
@@ -45,7 +45,11 @@ vi.mock("@multica/core/api", async (importOriginal) => ({
 }));
 vi.mock("@multica/core/paths", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@multica/core/paths")>();
-  return { ...actual, useWorkspacePaths: () => actual.paths.workspace("acme") };
+  return {
+    ...actual,
+    useWorkspacePaths: () => actual.paths.workspace("acme"),
+    useWorkspaceSlug: () => "acme",
+  };
 });
 vi.mock("@multica/core/permissions", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@multica/core/permissions")>()),
@@ -90,7 +94,13 @@ vi.mock("@multica/core/notification-preferences/mutations", () => ({
 vi.mock("@multica/core/workspace/hooks", () => ({
   useActorName: () => ({ getActorName: () => "Leo Park", getActorInitials: () => "LP", getActorAvatarUrl: () => null }),
 }));
-vi.mock("../../common/actor-avatar", () => ({ ActorAvatar: () => null }));
+const avatarRenders = vi.hoisted(() => ({ count: 0 }));
+vi.mock("../../common/actor-avatar", () => ({
+  ActorAvatar: () => {
+    avatarRenders.count += 1;
+    return null;
+  },
+}));
 const contextMenuActionsSeen = vi.hoisted(() => [] as unknown[]);
 vi.mock("../../inbox/components/inbox-context-menu", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../inbox/components/inbox-context-menu")>();
@@ -148,9 +158,9 @@ function adapter(url: string): NavigationAdapter {
   };
 }
 
-function Harness({ pathname, openKey }: { pathname: string; openKey: string | null }) {
-  const rows = useInboxSectionRows("ws-1", openKey);
-  return <InboxSection wsId="ws-1" rows={rows} pathname={pathname} />;
+function Harness({ pathname, openKey, wsId = "ws-1" }: { pathname: string; openKey: string | null; wsId?: string }) {
+  const rows = useInboxSectionRows(wsId, openKey);
+  return <InboxSection wsId={wsId} rows={rows} pathname={pathname} />;
 }
 
 /** `openIssueId`: the notification the Inbox page has open, beside the section. */
@@ -264,6 +274,67 @@ describe("InboxSection", () => {
     expect(queued).toHaveTextContent("Queued");
     expect(queued!.querySelector(".shimmer-text")).toBeNull();
     expect(idle!.querySelector("[data-testid=agents]")).toBeNull();
+  });
+
+  it("re-renders only the row whose issue an agent starts on, not the whole list", async () => {
+    const list = Array.from({ length: 5 }, (_, i) => item({ id: `n${i}`, issue_id: `issue-${i}`, title: `Issue ${i}` }));
+    const { client } = renderSection(list);
+    expect(rows()).toHaveLength(5);
+
+    // Let the rows' own first reads settle, then count: a row draws one actor avatar per render.
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
+    avatarRenders.count = 0;
+    await act(async () => {
+      client.setQueryData(agentTaskSnapshotOptions("ws-1").queryKey, [
+        { id: "t1", issue_id: "issue-2", agent_id: "agent-1", status: "running" },
+      ] as AgentTask[]);
+    });
+    await waitFor(() => expect(within(rows()[2]!).getByTestId("agents")).toBeInTheDocument());
+    expect(avatarRenders.count).toBe(1);
+  });
+
+  it("does not warm a hovered row's issue once the workspace has switched", async () => {
+    vi.useFakeTimers();
+    try {
+      apiMock.getIssue.mockReturnValue(new Promise(() => {}));
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+      for (const wsId of ["ws-1", "ws-2"]) {
+        // Read, so the idle warm-up of unread rows stays out of the count.
+        client.setQueryData(
+          ["inbox", wsId, "list"],
+          [item({ id: `${wsId}-n`, workspace_id: wsId, issue_id: `${wsId}-issue`, title: `${wsId} issue`, read: true })],
+        );
+        client.setQueryData(snoozedInboxOptions(wsId).queryKey, []);
+        client.setQueryData(agentListOptions(wsId).queryKey, []);
+        client.setQueryData(agentTaskSnapshotOptions(wsId).queryKey, []);
+      }
+      let switchWorkspace!: (wsId: string) => void;
+      function Switcher() {
+        const [wsId, setWsId] = useState("ws-1");
+        switchWorkspace = setWsId;
+        return <Harness wsId={wsId} pathname="/acme/issues" openKey={null} />;
+      }
+      renderWithI18n(
+        <QueryClientProvider client={client}>
+          <NavigationProvider value={adapter("/acme/issues")}>
+            <Switcher />
+          </NavigationProvider>
+        </QueryClientProvider>,
+      );
+
+      fireEvent.pointerEnter(screen.getByRole("link", { name: /^ws-1 issue/ }).closest("[data-inbox-row]")!);
+      act(() => { vi.advanceTimersByTime(40); });
+      act(() => switchWorkspace("ws-2"));
+      await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+      expect(apiMock.getIssue).not.toHaveBeenCalled();
+
+      // The new workspace's own rows still warm.
+      fireEvent.pointerEnter(screen.getByRole("link", { name: /^ws-2 issue/ }).closest("[data-inbox-row]")!);
+      await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+      expect(apiMock.getIssue.mock.calls.map(([id]) => id)).toEqual(["ws-2-issue"]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("asks the Inbox page to land again on every click, even on the issue already open", () => {
@@ -990,6 +1061,23 @@ describe("InboxSection", () => {
     expect(state.unarchive).toHaveBeenCalledWith("a1");
   });
 
+  it("keeps the open archived question when the sidebar restores nothing", async () => {
+    apiMock.listArchivedInboxPage.mockResolvedValue({
+      items: [
+        item({ id: "a1", issue_id: "issue-x", title: "Closed", type: "agent_question", archived: true }),
+        item({ id: "a2", issue_id: "issue-y", title: "Next", archived: true }),
+      ],
+      nextCursor: null,
+      hasMore: false,
+    });
+    state.unarchive.mockResolvedValueOnce({ archived: true, count: 0 });
+    const { nav } = renderSection([], null, "/acme/inbox?view=archived&issue=issue-x");
+    const [button] = await screen.findAllByRole("button", { name: "Move back to Inbox" });
+    await act(async () => { fireEvent.click(button!); });
+    expect(state.unarchive).toHaveBeenCalledWith("a1");
+    expect(nav.replace).not.toHaveBeenCalled();
+  });
+
   it("lands again on every click of an archived row, and moves the page on when the open one is restored", async () => {
     apiMock.listArchivedInboxPage.mockResolvedValue({
       items: [
@@ -1010,7 +1098,9 @@ describe("InboxSection", () => {
 
     const [restoreOpen] = screen.getAllByRole("button", { name: "Move back to Inbox" });
     fireEvent.click(restoreOpen!);
-    expect(nav.replace).toHaveBeenCalledWith("/acme/inbox?view=archived&issue=issue-y");
+    // The open row stays until the server confirms.
+    expect(nav.replace).not.toHaveBeenCalled();
+    await waitFor(() => expect(nav.replace).toHaveBeenCalledWith("/acme/inbox?view=archived&issue=issue-y"));
     expect(state.unarchive).toHaveBeenCalledWith("a1");
     expect(useInboxSelectionStore.getState().leftRowKeyByWorkspace["ws-1"]).toBe("issue-x");
     expect(useInboxSelectionStore.getState().transitionByWorkspace["ws-1"]).toMatchObject({
@@ -1306,6 +1396,34 @@ describe("InboxSection with every row shown", () => {
     }
   });
 
+  it("warms the issue the pointer rests on, not the ones a scroll carries past it", async () => {
+    vi.useFakeTimers();
+    try {
+      apiMock.getIssue.mockReturnValue(new Promise(() => {}));
+      const { container } = renderInPanel(5, "issue-0");
+      const scroller = container.firstElementChild as HTMLElement;
+      // Let the idle warm-up start and block on its first issue.
+      await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+      apiMock.getIssue.mockClear();
+
+      const crossed = rows().slice(2);
+      for (const row of crossed) {
+        fireEvent.pointerEnter(row);
+        for (let i = 0; i < 10; i++) {
+          fireEvent.scroll(scroller);
+          act(() => { vi.advanceTimersByTime(16); });
+        }
+        if (row !== crossed.at(-1)) fireEvent.pointerLeave(row);
+      }
+      expect(apiMock.getIssue).not.toHaveBeenCalled();
+
+      act(() => { vi.advanceTimersByTime(100); });
+      expect(apiMock.getIssue.mock.calls.map(([id]) => id)).toEqual(["issue-4"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("follows a section above it that mounts or changes height", async () => {
     const restore = installLayout();
     const rect = Element.prototype.getBoundingClientRect;
@@ -1512,5 +1630,13 @@ describe("InboxSection kept open row while an agent works", () => {
     expect(
       await screen.findByText("Leo Park is working · Leaves the Inbox when you move on"),
     ).toBeInTheDocument();
+
+    // Settled sidebar row still offers Open in new tab on right-click while hiding live actions.
+    fireEvent.contextMenu(rows()[0]!.firstElementChild!);
+    const menu = await screen.findByRole("menu");
+    expect(within(menu).getByRole("menuitem", { name: "Open in new tab" })).toBeInTheDocument();
+    expect(within(menu).queryByRole("menuitem", { name: "Mark as unread" })).toBeNull();
+    expect(within(menu).queryByRole("menuitem", { name: "Archive" })).toBeNull();
+    expect(within(menu).queryByRole("menuitem", { name: "Delete" })).toBeNull();
   });
 });

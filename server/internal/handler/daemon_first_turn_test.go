@@ -30,15 +30,19 @@ type firstTurnClaim struct {
 	FirstTurnIssue json.RawMessage `json:"first_turn_issue"`
 }
 
-// claimFirstTurn claims runtimeID's next task as a daemon that advertises
-// first-turn-issue-v1 when capable is set.
-func claimFirstTurn(t *testing.T, runtimeID string, capable bool) firstTurnClaim {
-	t.Helper()
+func firstTurnClaimRequest(runtimeID string, capable bool) *http.Request {
 	req := newOwnerDaemonRequest(http.MethodPost, "/api/daemon/runtimes/"+runtimeID+"/tasks/claim", nil)
 	if capable {
 		req.Header.Set("X-Client-Capabilities", protocol.DaemonCapabilityCoalescedCommentsV1+","+protocol.DaemonCapabilityFirstTurnIssueV1)
 	}
-	req = withURLParam(req, "runtimeId", runtimeID)
+	return withURLParam(req, "runtimeId", runtimeID)
+}
+
+// claimFirstTurn claims runtimeID's next task as a daemon that advertises
+// first-turn-issue-v1 when capable is set.
+func claimFirstTurn(t *testing.T, runtimeID string, capable bool) firstTurnClaim {
+	t.Helper()
+	req := firstTurnClaimRequest(runtimeID, capable)
 	var resp struct {
 		Task *firstTurnClaim `json:"task"`
 	}
@@ -311,13 +315,16 @@ func TestClaimFirstTurnIssueFailsClosedOnFlushChangesAndErrors(t *testing.T) {
 	withFeatureFlag(t, testHandler, featureflags.IssueDescriptionLive, true)
 	ctx := context.Background()
 
-	t.Run("moved to restricted project during flush", func(t *testing.T) {
+	// Exercise preparation and final delivery independently. A cancelled
+	// claim alone cannot tell us what the optional opening read contained.
+	setupMove := func(t *testing.T) (runtimeID, taskID string) {
+		t.Helper()
 		marker := fmt.Sprintf("ftmove%d", time.Now().UnixNano())
 		outsider := createPlainMember(t, marker+"-outsider@multica.test")
 		restrictedProjectID := dbfx.Project(t, marker+" private", testutil.Cols{"visibility": projectaccess.VisibilityPrivate})
 		addProjectMemberRow(t, restrictedProjectID, testUserID)
 
-		runtimeID := createClaimReclaimRuntime(t, ctx, marker+" runtime")
+		runtimeID = createClaimReclaimRuntime(t, ctx, marker+" runtime")
 		agentID, issueID := createClaimReclaimAgentAndIssue(t, ctx, runtimeID, marker+" agent")
 		dbfx.Exec(t, `UPDATE issue SET description = 'Before move' WHERE id = $1`, issueID)
 
@@ -338,19 +345,46 @@ func TestClaimFirstTurnIssueFailsClosedOnFlushChangesAndErrors(t *testing.T) {
 			}
 			_, _ = w.Write([]byte(`{"loaded":false}`))
 		}))
-		defer service.Close()
+		t.Cleanup(service.Close)
 		useCollab(t, service.URL)
+		t.Cleanup(func() {
+			if got := flushCalls.Load(); got != 1 {
+				t.Errorf("collab flush calls = %d, want 1", got)
+			}
+		})
 
-		dbfx.Task(t, agentID, testutil.Cols{
+		taskID = dbfx.Task(t, agentID, testutil.Cols{
 			"runtime_id": runtimeID, "issue_id": issueID,
 			"originator_user_id": outsider, "accountable_user_id": outsider,
 		})
-		claim := claimFirstTurn(t, runtimeID, true)
-		if got := flushCalls.Load(); got != 1 {
-			t.Fatalf("collab flush calls = %d, want 1 (test must actually exercise post-flush recheck)", got)
+		return runtimeID, taskID
+	}
+
+	t.Run("opening read omits issue moved to restricted project", func(t *testing.T) {
+		runtimeID, taskID := setupMove(t)
+		task, err := testHandler.Queries.GetAgentTask(ctx, parseUUID(taskID))
+		if err != nil {
+			t.Fatal(err)
 		}
-		if len(claim.FirstTurnIssue) != 0 {
-			t.Fatalf("first_turn_issue leaked after concurrent move to restricted project: %s", claim.FirstTurnIssue)
+		issue, err := testHandler.Queries.GetIssue(ctx, task.IssueID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		record, snapshot := testHandler.firstTurnIssue(firstTurnClaimRequest(runtimeID, true), &task, issue)
+		if len(record) != 0 || snapshot.Description != issue.Description {
+			t.Fatal("expected no opening record and the original issue description")
+		}
+	})
+
+	t.Run("moved to restricted project during flush", func(t *testing.T) {
+		runtimeID, taskID := setupMove(t)
+		w := testutil.Call(t, testHandler.ClaimTaskByRuntime, firstTurnClaimRequest(runtimeID, true)).Want(http.StatusOK)
+		if strings.TrimSpace(w.Body.String()) != `{"task":null}` {
+			t.Fatal("expected an empty poll after the project move")
+		}
+		if dbfx.Count(t, `SELECT count(*) FROM agent_task_queue WHERE id = $1 AND status = 'cancelled'`, taskID) != 1 ||
+			dbfx.Count(t, `SELECT count(*) FROM task_token WHERE task_id = $1`, taskID) != 0 {
+			t.Fatal("expected cancellation without a task token")
 		}
 	})
 

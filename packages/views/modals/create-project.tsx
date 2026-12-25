@@ -31,12 +31,14 @@ import {
   PROJECT_PRIORITY_ORDER,
 } from "@multica/core/projects/config";
 import { splitGithubUrlRef } from "@multica/core/github";
+import { useAuthStore } from "@multica/core/auth";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useCurrentWorkspace, useWorkspacePaths } from "@multica/core/paths";
 import { MULTICA_V1_FLAG } from "@multica/core/feature-flags";
 import { memberListOptions, agentListOptions } from "@multica/core/workspace/queries";
 import { useActorName } from "@multica/core/workspace/hooks";
 import type { ProjectStatus, ProjectPriority, ProjectVisibility } from "@multica/core/types";
+import { AnimatedHeight } from "@multica/ui/components/ui/animated-height";
 import { cn } from "@multica/ui/lib/utils";
 import { toast } from "sonner";
 import { Dialog, DialogContent, DialogTitle } from "@multica/ui/components/ui/dialog";
@@ -45,6 +47,9 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@multica/ui/components/ui/dropdown-menu";
 import { Popover, PopoverTrigger, PopoverContent } from "@multica/ui/components/ui/popover";
@@ -68,6 +73,8 @@ import {
 } from "../projects/components/labels";
 import { ProjectStartDatePicker } from "../projects/components/project-start-date-picker";
 import { ProjectDueDatePicker } from "../projects/components/project-due-date-picker";
+import { LeadPicker, type ProjectLeadChoice } from "../projects/components/project-lead-picker";
+import { ProjectLeadValue } from "../projects/components/project-lead-value";
 import { ProjectAccessDraftPicker } from "../projects/components/project-access";
 import { usePaidFeatureErrorMessage } from "../billing";
 import { PillButton } from "../common/pill-button";
@@ -78,6 +85,7 @@ import {
   githubRefHasError,
 } from "../projects/components/github-ref-field";
 import {
+  LeadAgentLoadError,
   LeadAgentSelectorList,
   recordRecentLeadAgentId,
   useWorkbenchLeadAgents,
@@ -96,6 +104,9 @@ import { useConfigStore } from "@multica/core/config";
 import type { LocalDirectoryExecutionMode } from "@multica/core/types";
 import { LocalDirectoryModeOptions } from "../projects/components/local-directory-mode-options";
 import { getProjectFoldersExtension, useProjectFolders } from "../extensions";
+
+/** Settings the workbench dialog keeps in ⋯ until they are used. */
+type OptionalField = "status" | "priority" | "startDate" | "dueDate" | "workflow" | "folder";
 
 /**
  * Builds the resource_ref for a local directory attached during project
@@ -199,9 +210,15 @@ export function CreateProjectModal({
   const descEditorRef = useRef<ContentEditorRef>(null);
   const [status, setStatus] = useState<ProjectStatus>(draft.status);
   const [priority, setPriority] = useState<ProjectPriority>(draft.priority);
-  const [leadType, setLeadType] = useState<"member" | "agent" | undefined>(draft.leadType);
-  const [leadId, setLeadId] = useState<string | undefined>(draft.leadId);
-  const workbenchAgents = useWorkbenchLeadAgents(wsId);
+  // Undefined until somebody chooses, null for a chosen "no lead". Only the
+  // first takes the workbench default, so clearing the lead survives a reopen.
+  const [chosenLead, setChosenLead] = useState<ProjectLeadChoice | undefined>(() =>
+    draft.leadType && draft.leadId
+      ? { type: draft.leadType, id: draft.leadId }
+      : draft.leadType === null
+        ? null
+        : undefined,
+  );
   const [leadAgentId, setLeadAgentId] = useState<string | null>(() => {
     if (typeof data?.leadAgentId === "string" && data.leadAgentId) {
       return data.leadAgentId;
@@ -209,9 +226,7 @@ export function CreateProjectModal({
     if (draft.leadAgentId) {
       return draft.leadAgentId;
     }
-    return workbenchEnabled && workbenchAgents.length === 1
-      ? workbenchAgents[0]!.agent.id
-      : null;
+    return null;
   });
   const updateLeadAgentId = (next: string | null) => {
     setLeadAgentId(next);
@@ -229,10 +244,37 @@ export function CreateProjectModal({
   const [dueDate, setDueDate] = useState<string>(draft.dueDate ?? "");
   const [visibility, setVisibility] = useState<ProjectVisibility>(draft.visibility ?? "workspace");
   const [memberIds, setMemberIds] = useState<string[]>(draft.memberIds ?? []);
+  const currentUserId = useAuthStore((state) => state.user?.id);
+  // A workbench project is led by whoever creates it unless they say otherwise.
+  const lead: ProjectLeadChoice =
+    chosenLead === undefined && workbenchEnabled && currentUserId
+      ? { type: "member", id: currentUserId }
+      : (chosenLead ?? null);
+  const leadType = lead?.type;
+  const leadId = lead?.id;
+  // Everyone the server puts in a new private project: its creator, a lead who
+  // is a person, and the members picked here.
+  const privateTo = useMemo(
+    () =>
+      visibility === "private"
+        ? [currentUserId, leadType === "member" ? leadId : undefined, ...memberIds].filter(
+            (id): id is string => !!id,
+          )
+        : null,
+    [visibility, currentUserId, leadType, leadId, memberIds],
+  );
+  const {
+    options: workbenchAgents,
+    onlyOutsideProject,
+    outsideProject,
+    isPending: leadAgentsPending,
+    retryLoad: retryLeadAgents,
+  } = useWorkbenchLeadAgents(wsId, privateTo);
   // Optional properties stay in the ⋯ menu until selected or opened.
   const [startDatePickerOpen, setStartDatePickerOpen] = useState(false);
   const [dueDatePickerOpen, setDueDatePickerOpen] = useState(false);
   const [workflowPickerOpen, setWorkflowPickerOpen] = useState(false);
+  const [folderPickerOpen, setFolderPickerOpen] = useState(false);
   const [iconPickerOpen, setIconPickerOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [isExpanded, setIsExpanded] = useState(false);
@@ -391,9 +433,9 @@ export function CreateProjectModal({
   };
   const updateStatus = (v: ProjectStatus) => { setStatus(v); setDraft({ status: v }); };
   const updatePriority = (v: ProjectPriority) => { setPriority(v); setDraft({ priority: v }); };
-  const updateLead = (type?: "member" | "agent", id?: string) => {
-    setLeadType(type); setLeadId(id);
-    setDraft({ leadType: type, leadId: id });
+  const updateLead = (next: ProjectLeadChoice) => {
+    setChosenLead(next);
+    setDraft({ leadType: next?.type ?? null, leadId: next?.id ?? null });
   };
   const updateIcon = (v: string | undefined) => { setIcon(v); setDraft({ icon: v }); };
   const updateStartDate = (v: string) => { setStartDate(v); setDraft({ startDate: v || undefined }); };
@@ -418,15 +460,42 @@ export function CreateProjectModal({
     () => workbenchAgents.find((item) => item.agent.id === leadAgentId) ?? null,
     [workbenchAgents, leadAgentId],
   );
+  // Picked, then the project turned private without the agent's owner: named
+  // so the reason makes sense, never submitted.
+  const outsideLeadAgent = selectedLeadOption
+    ? null
+    : (outsideProject.find((agent) => agent.id === leadAgentId) ?? null);
+  // Required as long as there is one to pick. With none, the project can be
+  // created first and get its Lead Agent on its own page.
+  const leadAgentMissing =
+    !selectedLeadOption && (leadAgentsPending || retryLeadAgents !== null || workbenchAgents.length > 0);
 
-  // Only auto-select when there is a single candidate; with multiple agents,
-  // let the user pick intentionally instead of silently picking the first one.
-  useEffect(() => {
-    if (!workbenchEnabled) return;
-    if (workbenchAgents.length === 1 && !selectedLeadOption) {
-      setLeadAgentId(workbenchAgents[0]!.agent.id);
-    }
-  }, [workbenchEnabled, workbenchAgents, selectedLeadOption]);
+  // The workbench dialog's optional settings. One joins the row once it has a
+  // value or was opened from ⋯, and then stays, so the row never closes up
+  // under the pointer.
+  const [usedFields, setUsedFields] = useState<ReadonlySet<OptionalField>>(() => new Set());
+  const fieldHasValue: Record<OptionalField, boolean> = {
+    status: status !== "planned",
+    priority: priority !== "none",
+    startDate: !!startDate,
+    dueDate: !!dueDate,
+    workflow: !!workflowId,
+    folder: !!folderId,
+  };
+  const showsField = (field: OptionalField) => fieldHasValue[field] || usedFields.has(field);
+  // What a ⋯ item does waits until the menu has left the screen: a new pill
+  // moves the ⋯ button, and the closing menu would jump along with it.
+  const afterMoreMenu = useRef<(() => void) | null>(null);
+  // An item that opens a picker hands it the focus. Returned to ⋯ instead,
+  // Escape would close the whole dialog rather than the picker.
+  const moreMenuOpensPicker = useRef(false);
+  const revealAfterMenu = (field: OptionalField, action: () => void, opensPicker = false) => {
+    moreMenuOpensPicker.current = opensPicker;
+    afterMoreMenu.current = () => {
+      setUsedFields((prev) => new Set(prev).add(field));
+      action();
+    };
+  };
 
   const createProject = useCreateProject();
   const paidFeatureError = usePaidFeatureErrorMessage();
@@ -443,7 +512,7 @@ export function CreateProjectModal({
     // Checked here as well as on the button: TitleEditor's onSubmit calls this
     // directly, so a disabled button alone leaves the keyboard path open.
     if (!titleRef.current.trim() || submitting) return;
-    if (workbenchEnabled && (!selectedLeadOption || leadAgentPopoverOpen)) return;
+    if (workbenchEnabled && (leadAgentMissing || leadAgentPopoverOpen)) return;
     if (sourceMode === "repos" && hasRejectedRepoRef) return;
     // `sourceMode` decides which side's stash gets persisted — the other
     // side is silently dropped, so repos picked then abandoned for local
@@ -491,15 +560,15 @@ export function CreateProjectModal({
         start_date: startDate || undefined,
         due_date: dueDate || undefined,
         ...(workflowId ? { workflow_id: workflowId } : {}),
-        ...(workbenchEnabled && leadAgentId
-          ? { lead_agent_id: leadAgentId, trigger_lead_kickoff: true }
+        ...(workbenchEnabled && selectedLeadOption
+          ? { lead_agent_id: selectedLeadOption.agent.id, trigger_lead_kickoff: true }
           : {}),
         // Server attaches these in the same transaction as the project.
         resources,
         ...(visibility === "private" ? { visibility, member_ids: memberIds } : {}),
       });
       if (folderId && folders.canFile) folders.moveProject(project.id, folderId);
-      if (workbenchEnabled && leadAgentId) recordRecentLeadAgentId(wsId, leadAgentId);
+      if (workbenchEnabled && selectedLeadOption) recordRecentLeadAgentId(wsId, selectedLeadOption.agent.id);
       clearDraft();
       onClose();
       toast.success(t(($) => $.create_project.toast_created));
@@ -881,8 +950,6 @@ export function CreateProjectModal({
         icon,
         status,
         priority,
-        leadType,
-        leadId,
         leadAgentId,
         startDate: startDate || undefined,
         dueDate: dueDate || undefined,
@@ -907,6 +974,49 @@ export function CreateProjectModal({
       );
     };
 
+    // Without folders there is nothing to choose from, so nothing to offer.
+    const offersFolders = !!FolderField && folders.canFile && folders.folders.length > 0;
+    const moreFields = (
+      ["status", "priority", "startDate", "dueDate", "workflow", ...(offersFolders ? (["folder"] as const) : [])] as const
+    ).filter((field) => !showsField(field));
+
+    const statusItems = (onPick: (next: ProjectStatus) => void) =>
+      PROJECT_STATUS_ORDER.map((s) => (
+        <DropdownMenuItem key={s} onClick={() => onPick(s)}>
+          <span className={cn("size-2 rounded-full", PROJECT_STATUS_CONFIG[s].dotColor)} />
+          <span className="flex-1">{projectStatusLabels[s]}</span>
+          {status === s && <Check className="size-3.5" />}
+        </DropdownMenuItem>
+      ));
+    const priorityItems = (onPick: (next: ProjectPriority) => void) =>
+      PROJECT_PRIORITY_ORDER.map((pr) => (
+        <DropdownMenuItem key={pr} onClick={() => onPick(pr)}>
+          <PriorityIcon priority={pr} />
+          <span className="flex-1">{projectPriorityLabels[pr]}</span>
+          {priority === pr && <Check className="size-3.5" />}
+        </DropdownMenuItem>
+      ));
+
+    let leadAgentNote: string | null = null;
+    if (leadAgentsPending) {
+      // Nothing to say yet: a hint shown now could be replaced a moment later.
+    } else if (outsideLeadAgent) {
+      const who = {
+        name: outsideLeadAgent.name,
+        owner: getActorName("member", outsideLeadAgent.owner_id ?? ""),
+      };
+      leadAgentNote = workbenchAgents.length > 0
+        ? t(($) => $.create_project.lead_agent_outside, who)
+        : t(($) => $.create_project.lead_agent_outside_none, who);
+    } else if (selectedLeadOption) {
+      const { name } = selectedLeadOption.agent;
+      leadAgentNote = selectedLeadOption.isOnline
+        ? t(($) => $.create_project.lead_agent_online_hint, { name })
+        : t(($) => $.create_project.lead_agent_offline_hint, { name });
+    } else {
+      leadAgentNote = tProjects(($) => $.workbench.lead_chooser_hint);
+    }
+
     return (
       <Dialog
         open={open}
@@ -921,7 +1031,10 @@ export function CreateProjectModal({
         <DialogContent
           showCloseButton={false}
           data-testid="create-project-workbench-modal"
-          className="p-0 gap-0 flex flex-col overflow-hidden !top-1/2 !left-1/2 !-translate-x-1/2 !-translate-y-1/2 !max-w-[540px] !w-full max-h-[85%]"
+          // Hung from the top edge a dialog of its usual height would have when
+          // centred: a wrapped row then grows it downwards only, and what is
+          // already on screen stays put.
+          className="p-0 gap-0 flex flex-col overflow-hidden [--dialog-top:max(1rem,calc(50%-13rem))] !top-(--dialog-top) !left-1/2 !-translate-x-1/2 !translate-y-0 !max-w-[540px] !w-full max-h-[calc(100%-var(--dialog-top)-1rem)]"
         >
           <DialogTitle className="sr-only">
             {t(($) => $.create_project.title)}
@@ -994,16 +1107,237 @@ export function CreateProjectModal({
               </div>
             </div>
 
-            {/* Required Lead Agent Row — inline dropdown popover, no secondary page */}
-            <div className="space-y-2" data-testid="create-project-lead-agent-section">
+            {/* What the whole project shares: the lead and access always, the
+                rest once it is used. */}
+            <AnimatedHeight reserveHeight>
+              <div data-testid="create-project-settings-row" className="flex flex-wrap items-center gap-1.5">
+                <LeadPicker
+                  lead={lead}
+                  onSelect={updateLead}
+                  renderTrigger={(leadName) => (
+                    <PillButton data-testid="create-project-lead-trigger">
+                      <ProjectLeadValue lead={lead} name={leadName} />
+                    </PillButton>
+                  )}
+                />
+
+                <ProjectAccessDraftPicker
+                  visibility={visibility}
+                  memberIds={memberIds}
+                  members={members}
+                  leadId={leadType === "member" ? leadId : undefined}
+                  opensBelow
+                  onChange={(value, ids) => {
+                    setVisibility(value);
+                    setMemberIds(ids);
+                    setDraft({ visibility: value, memberIds: ids });
+                  }}
+                />
+
+                <Popover
+                  open={repoPopoverOpen}
+                  onOpenChange={(v) => {
+                    setRepoPopoverOpen(v);
+                    if (!v) setRepoSearch("");
+                  }}
+                >
+                  <PopoverTrigger
+                    render={
+                      <PillButton>
+                        {sourceMode === "local" ? (
+                          <>
+                            <FolderOpen className="size-3" />
+                            <span className="max-w-[12rem] truncate">
+                              {selectedLocalPath
+                                ? selectedLocalLabel ?? selectedLocalPath
+                                : t(($) => $.create_project.source_pill_local)}
+                            </span>
+                          </>
+                        ) : (
+                          <>
+                            <GithubIcon className="size-3" />
+                            <span>
+                              {selectedRepos.length === 0
+                                ? t(($) => $.create_project.repos_pill)
+                                : t(($) => $.create_project.repos_pill_count, {
+                                    count: selectedRepos.length,
+                                  })}
+                            </span>
+                          </>
+                        )}
+                      </PillButton>
+                    }
+                  />
+                  <PopoverContent side="top" align="start" className="w-72 p-2 space-y-2">
+                    {sourcePopoverBody}
+                  </PopoverContent>
+                </Popover>
+
+                {showsField("status") && (
+                  <DropdownMenu>
+                    <DropdownMenuTrigger
+                      render={
+                        <PillButton data-testid="create-project-status-trigger" aria-label={`${tProjects(($) => $.table.status)}: ${projectStatusLabels[status]}`}>
+                          <span className={cn("size-2 shrink-0 rounded-full", PROJECT_STATUS_CONFIG[status].dotColor)} />
+                          <span className="truncate">{projectStatusLabels[status]}</span>
+                        </PillButton>
+                      }
+                    />
+                    <DropdownMenuContent align="start" className="w-44">
+                      {statusItems(updateStatus)}
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                )}
+                {showsField("priority") && (
+                  <DropdownMenu>
+                    <DropdownMenuTrigger
+                      render={
+                        <PillButton data-testid="create-project-priority-trigger" aria-label={`${tProjects(($) => $.table.priority)}: ${projectPriorityLabels[priority]}`}>
+                          <PriorityIcon priority={priority} />
+                          <span className="truncate">{projectPriorityLabels[priority]}</span>
+                        </PillButton>
+                      }
+                    />
+                    <DropdownMenuContent align="start" className="w-44">
+                      {priorityItems(updatePriority)}
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                )}
+                {showsField("startDate") && (
+                  <ProjectStartDatePicker
+                    startDate={startDate || null}
+                    onUpdate={(u) => updateStartDate(u.start_date ?? "")}
+                    triggerRender={<PillButton />}
+                    open={startDatePickerOpen}
+                    onOpenChange={setStartDatePickerOpen}
+                  />
+                )}
+                {showsField("dueDate") && (
+                  <ProjectDueDatePicker
+                    dueDate={dueDate || null}
+                    onUpdate={(u) => updateDueDate(u.due_date ?? "")}
+                    triggerRender={<PillButton />}
+                    open={dueDatePickerOpen}
+                    onOpenChange={setDueDatePickerOpen}
+                  />
+                )}
+
+                {showsField("workflow") && (
+                  <WorkflowPill
+                    value={workflowId}
+                    onChange={updateWorkflowId}
+                    open={workflowPickerOpen}
+                    onOpenChange={setWorkflowPickerOpen}
+                  />
+                )}
+                {FolderField && showsField("folder") && (
+                  <FolderField
+                    value={folderId}
+                    onChange={setFolderId}
+                    open={folderPickerOpen}
+                    onOpenChange={setFolderPickerOpen}
+                  />
+                )}
+                {moreFields.length > 0 && (
+                  <DropdownMenu
+                    onOpenChange={(isOpen) => {
+                      if (isOpen) moreMenuOpensPicker.current = false;
+                    }}
+                    onOpenChangeComplete={(isOpen) => {
+                      if (isOpen) return;
+                      const run = afterMoreMenu.current;
+                      afterMoreMenu.current = null;
+                      run?.();
+                    }}
+                  >
+                    <DropdownMenuTrigger
+                      render={
+                        <PillButton
+                          ref={moreOptionsRef}
+                          aria-label={t(($) => $.create_project.more_options_aria)}
+                        >
+                          <MoreHorizontal className="size-3.5" />
+                        </PillButton>
+                      }
+                    />
+                    <DropdownMenuContent
+                      align="start"
+                      className="w-48"
+                      finalFocus={() => !moreMenuOpensPicker.current}
+                    >
+                      {!showsField("status") && (
+                        <DropdownMenuSub>
+                          <DropdownMenuSubTrigger data-testid="create-project-more-status">
+                            <span className="flex size-3.5 shrink-0 items-center justify-center">
+                              <span className={cn("size-2 rounded-full", PROJECT_STATUS_CONFIG[status].dotColor)} />
+                            </span>
+                            {tProjects(($) => $.table.status)}
+                          </DropdownMenuSubTrigger>
+                          <DropdownMenuSubContent className="w-44">
+                            {statusItems((next) => {
+                              if (next !== status) revealAfterMenu("status", () => updateStatus(next));
+                            })}
+                          </DropdownMenuSubContent>
+                        </DropdownMenuSub>
+                      )}
+                      {!showsField("priority") && (
+                        <DropdownMenuSub>
+                          <DropdownMenuSubTrigger data-testid="create-project-more-priority">
+                            <PriorityIcon priority={priority} />
+                            {tProjects(($) => $.table.priority)}
+                          </DropdownMenuSubTrigger>
+                          <DropdownMenuSubContent className="w-44">
+                            {priorityItems((next) => {
+                              if (next !== priority) revealAfterMenu("priority", () => updatePriority(next));
+                            })}
+                          </DropdownMenuSubContent>
+                        </DropdownMenuSub>
+                      )}
+                      {!showsField("startDate") && (
+                        <DropdownMenuItem onClick={() => revealAfterMenu("startDate", () => setStartDatePickerOpen(true), true)}>
+                          <CalendarClock className="size-3.5" />
+                          {tProjects(($) => $.detail.prop_start_date)}
+                        </DropdownMenuItem>
+                      )}
+                      {!showsField("dueDate") && (
+                        <DropdownMenuItem onClick={() => revealAfterMenu("dueDate", () => setDueDatePickerOpen(true), true)}>
+                          <CalendarDays className="size-3.5" />
+                          {tProjects(($) => $.detail.prop_due_date)}
+                        </DropdownMenuItem>
+                      )}
+                      {!showsField("workflow") && (
+                        <DropdownMenuItem
+                          data-testid="create-project-more-workflow"
+                          onClick={() => revealAfterMenu("workflow", () => setWorkflowPickerOpen(true), true)}
+                        >
+                          <Workflow className="size-3.5" />
+                          {tIssues(($) => $.workflows.project.label)}
+                        </DropdownMenuItem>
+                      )}
+                      {moreFields.includes("folder") && (
+                        <DropdownMenuItem onClick={() => revealAfterMenu("folder", () => setFolderPickerOpen(true), true)}>
+                          <FolderOpen className="size-3.5" />
+                          {folders.labels.group}
+                        </DropdownMenuItem>
+                      )}
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                )}
+              </div>
+            </AnimatedHeight>
+
+            {/* The creator's own Lead Agent, apart from what the project shares */}
+            <div className="min-h-24 space-y-2" data-testid="create-project-lead-agent-section">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5">
                   <span className="text-caption font-medium text-foreground">
                     {t(($) => $.create_project.lead_agent_label)}
                   </span>
-                  <span className="text-caption text-faint-foreground">
-                    {t(($) => $.create_project.lead_agent_required)}
-                  </span>
+                  {leadAgentMissing && (
+                    <span className="text-caption text-faint-foreground">
+                      {t(($) => $.create_project.lead_agent_required)}
+                    </span>
+                  )}
                 </div>
                 <span className="inline-flex items-center gap-1 text-micro text-faint-foreground">
                   <Lock className="size-3" aria-hidden="true" />
@@ -1011,9 +1345,15 @@ export function CreateProjectModal({
                 </span>
               </div>
 
-              {workbenchAgents.length === 0 ? (
+              {retryLeadAgents ? (
+                <LeadAgentLoadError onRetry={retryLeadAgents} />
+              ) : workbenchAgents.length === 0 && !leadAgentsPending && !outsideLeadAgent ? (
                 <div className="flex items-center justify-between gap-3 rounded-lg border border-dashed border-border p-3 text-caption text-muted-foreground">
-                  <span>{t(($) => $.create_project.no_agents_available)}</span>
+                  <span>
+                    {onlyOutsideProject
+                      ? t(($) => $.create_project.no_agents_in_project)
+                      : t(($) => $.create_project.no_agents_available)}
+                  </span>
                   <Button
                     type="button"
                     variant="outline"
@@ -1049,7 +1389,7 @@ export function CreateProjectModal({
                           data-testid="create-project-lead-agent-row"
                           aria-expanded={leadAgentPopoverOpen}
                           className={cn(
-                            "flex w-full items-center justify-between gap-3 rounded-lg border border-border bg-surface/50 p-3 text-left transition-colors hover:border-foreground/25 hover:bg-surface-hover cursor-pointer",
+                            "flex h-12 w-full items-center justify-between gap-3 rounded-lg border border-border bg-surface/50 px-3 text-left transition-colors hover:border-foreground/25 hover:bg-surface-hover cursor-pointer",
                             leadAgentPopoverOpen && "border-foreground/25 bg-surface-hover",
                           )}
                         >
@@ -1062,7 +1402,7 @@ export function CreateProjectModal({
                                 showStatusDot={false}
                               />
                               <div className="flex min-w-0 flex-1 items-baseline gap-2">
-                                <span className="shrink-0 text-label font-medium text-foreground">
+                                <span className="max-w-[60%] shrink-0 truncate text-label font-medium text-foreground">
                                   {selectedLeadOption.agent.name}
                                 </span>
                                 {selectedLeadOption.subtitle && (
@@ -1072,6 +1412,19 @@ export function CreateProjectModal({
                                 )}
                               </div>
                             </div>
+                          ) : outsideLeadAgent ? (
+                            <div className="flex min-w-0 flex-1 items-center gap-2 text-muted-foreground">
+                              <ActorAvatar
+                                actorType="agent"
+                                actorId={outsideLeadAgent.id}
+                                size="sm"
+                                showStatusDot={false}
+                                className="opacity-60"
+                              />
+                              <span className="min-w-0 truncate text-label font-medium">
+                                {outsideLeadAgent.name}
+                              </span>
+                            </div>
                           ) : (
                             <span className="text-label text-muted-foreground">
                               {t(($) => $.create_project.choose_lead_agent_placeholder)}
@@ -1079,7 +1432,7 @@ export function CreateProjectModal({
                           )}
 
                           <div className="flex shrink-0 items-center gap-2">
-                            {selectedLeadOption && (
+                            {selectedLeadOption && !leadAgentsPending && (
                               <span className="inline-flex items-center gap-1.5 text-caption text-muted-foreground">
                                 <span
                                   className={cn(
@@ -1120,6 +1473,7 @@ export function CreateProjectModal({
                         options={workbenchAgents}
                         selectedId={leadAgentId}
                         autoFocusSearch
+                        emptyHint={t(($) => $.create_project.no_agents_in_project)}
                         listMaxHeightClassName="max-h-[240px]"
                         onSelect={(id) => {
                           updateLeadAgentId(id);
@@ -1133,141 +1487,21 @@ export function CreateProjectModal({
                     </PopoverContent>
                   </Popover>
 
-                  {selectedLeadOption && !selectedLeadOption.isOnline && (
-                    <p className="text-micro text-muted-foreground">
-                      {t(($) => $.create_project.lead_agent_offline_hint)}
+                  <AnimatedHeight reserveHeight>
+                    <p
+                      data-testid="create-project-lead-agent-note"
+                      aria-live="polite"
+                      className={cn(
+                        "min-h-4 text-pretty text-caption",
+                        outsideLeadAgent ? "text-warning" : "text-muted-foreground",
+                      )}
+                    >
+                      {leadAgentNote}
                     </p>
-                  )}
+                  </AnimatedHeight>
                 </>
               )}
             </div>
-
-                {/* Compact Context & Optional Settings Row */}
-                <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                  <Popover
-                    open={repoPopoverOpen}
-                    onOpenChange={(v) => {
-                      setRepoPopoverOpen(v);
-                      if (!v) setRepoSearch("");
-                    }}
-                  >
-                    <PopoverTrigger
-                      render={
-                        <PillButton>
-                          {sourceMode === "local" ? (
-                            <>
-                              <FolderOpen className="size-3" />
-                              <span className="max-w-[12rem] truncate">
-                                {selectedLocalPath
-                                  ? selectedLocalLabel ?? selectedLocalPath
-                                  : t(($) => $.create_project.source_pill_local)}
-                              </span>
-                            </>
-                          ) : (
-                            <>
-                              <GithubIcon className="size-3" />
-                              <span>
-                                {selectedRepos.length === 0
-                                  ? t(($) => $.create_project.repos_pill)
-                                  : t(($) => $.create_project.repos_pill_count, {
-                                      count: selectedRepos.length,
-                                    })}
-                              </span>
-                            </>
-                          )}
-                        </PillButton>
-                      }
-                    />
-                    <PopoverContent side="top" align="start" className="w-72 p-2 space-y-2">
-                      {sourcePopoverBody}
-                    </PopoverContent>
-                  </Popover>
-
-                  <ProjectAccessDraftPicker
-                    visibility={visibility}
-                    memberIds={memberIds}
-                    members={members}
-                    leadId={leadType === "member" ? leadId : undefined}
-                    onChange={(value, ids) => {
-                      setVisibility(value);
-                      setMemberIds(ids);
-                      setDraft({ visibility: value, memberIds: ids });
-                    }}
-                  />
-
-                  {FolderField && folderId && <FolderField value={folderId} onChange={setFolderId} />}
-                  {(workflowId || workflowPickerOpen) && (
-                    <WorkflowPill
-                      value={workflowId}
-                      onChange={updateWorkflowId}
-                      open={workflowPickerOpen}
-                      onOpenChange={setWorkflowPickerOpen}
-                    />
-                  )}
-                  {(startDate || startDatePickerOpen) && (
-                    <ProjectStartDatePicker
-                      startDate={startDate || null}
-                      onUpdate={(u) => updateStartDate(u.start_date ?? "")}
-                      triggerRender={<PillButton />}
-                      open={startDatePickerOpen}
-                      onOpenChange={setStartDatePickerOpen}
-                    />
-                  )}
-                  {(dueDate || dueDatePickerOpen) && (
-                    <ProjectDueDatePicker
-                      dueDate={dueDate || null}
-                      onUpdate={(u) => updateDueDate(u.due_date ?? "")}
-                      triggerRender={<PillButton />}
-                      open={dueDatePickerOpen}
-                      onOpenChange={setDueDatePickerOpen}
-                    />
-                  )}
-
-                  <DropdownMenu>
-                    <DropdownMenuTrigger
-                      render={
-                        <PillButton
-                          ref={moreOptionsRef}
-                          aria-label={t(($) => $.create_project.more_options_aria)}
-                        >
-                          <MoreHorizontal className="size-3.5" />
-                        </PillButton>
-                      }
-                    />
-                    <DropdownMenuContent align="start" className="w-48">
-                      {PROJECT_STATUS_ORDER.map((s) => (
-                        <DropdownMenuItem key={s} onClick={() => updateStatus(s)}>
-                          <span
-                            className={cn("size-2 rounded-full", PROJECT_STATUS_CONFIG[s].dotColor)}
-                          />
-                          <span className="flex-1">{projectStatusLabels[s]}</span>
-                          {status === s && <Check className="size-3.5" />}
-                        </DropdownMenuItem>
-                      ))}
-                      {!workflowId && (
-                        <DropdownMenuItem
-                          data-testid="create-project-more-workflow"
-                          onClick={() => setWorkflowPickerOpen(true)}
-                        >
-                          <Workflow className="size-3.5" />
-                          {tIssues(($) => $.workflows.project.label)}
-                        </DropdownMenuItem>
-                      )}
-                      {!startDate && (
-                        <DropdownMenuItem onClick={() => setStartDatePickerOpen(true)}>
-                          <CalendarClock className="size-3.5" />
-                          {t(($) => $.create_project.set_start_date)}
-                        </DropdownMenuItem>
-                      )}
-                      {!dueDate && (
-                        <DropdownMenuItem onClick={() => setDueDatePickerOpen(true)}>
-                          <CalendarDays className="size-3.5" />
-                          {t(($) => $.create_project.set_due_date)}
-                        </DropdownMenuItem>
-                      )}
-                    </DropdownMenuContent>
-                  </DropdownMenu>
-                </div>
               </div>
 
               {/* Clean Footer — Cancel + Create project */}
@@ -1281,7 +1515,7 @@ export function CreateProjectModal({
                   onClick={handleSubmit}
                   disabled={
                     !hasTitle ||
-                    !selectedLeadOption ||
+                    leadAgentMissing ||
                     submitting ||
                     (sourceMode === "repos" && hasRejectedRepoRef)
                   }
@@ -1497,7 +1731,7 @@ export function CreateProjectModal({
                 <button
                   type="button"
                   onClick={() => {
-                    updateLead(undefined, undefined);
+                    updateLead(null);
                     setLeadOpen(false);
                   }}
                   className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-body hover:bg-accent transition-colors"
@@ -1515,7 +1749,7 @@ export function CreateProjectModal({
                         type="button"
                         key={m.user_id}
                         onClick={() => {
-                          updateLead("member", m.user_id);
+                          updateLead({ type: "member", id: m.user_id });
                           setLeadOpen(false);
                         }}
                         className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-body hover:bg-accent transition-colors"
@@ -1536,7 +1770,7 @@ export function CreateProjectModal({
                         type="button"
                         key={a.id}
                         onClick={() => {
-                          updateLead("agent", a.id);
+                          updateLead({ type: "agent", id: a.id });
                           setLeadOpen(false);
                         }}
                         className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-body hover:bg-accent transition-colors"

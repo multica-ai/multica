@@ -12,7 +12,7 @@ import { useWorkspaceId } from "@multica/core/hooks";
 import { useRecentVisitsStore } from "@multica/core/command-bar";
 import { useWorkspacePaths, issueRouteRef } from "@multica/core/paths";
 import { useModalStore } from "@multica/core/modals";
-import { useIsGuest } from "@multica/core/permissions";
+import { useCurrentMember } from "@multica/core/permissions";
 import { hashKey, useQuery } from "@tanstack/react-query";
 import {
   workspaceWaitingSummariesOptions,
@@ -89,6 +89,8 @@ interface IssueSurfaceComponentProps extends IssueSurfaceProps {
   /** Skip mounting an inner IssuePeekHost so an enclosing host (such as
    *  ProjectWorkbench) owns in-place issue peek without context shadowing. */
   externalPeekHost?: boolean;
+  /** Fired when the surface's own IssuePeekHost opens a side peek. */
+  onPeekOpen?: () => void;
 }
 
 /** An explicit, caller-owned store bypasses saved views and persisted surfaces. */
@@ -105,6 +107,7 @@ export function IssueSurfaceWithStore({ store, baseline, ...props }: Omit<IssueS
 }
 
 export function IssueSurface({
+  overrideStore,
   scope,
   modes,
   surfaceKey,
@@ -120,7 +123,8 @@ export function IssueSurface({
   contentClassName,
   compact = false,
   externalPeekHost = false,
-}: IssueSurfaceComponentProps) {
+  onPeekOpen,
+}: IssueSurfaceComponentProps & { overrideStore?: StoreApi<IssueViewState> }) {
   const wsId = useWorkspaceId();
   // Saved views exist on workspace / my / project surfaces only.
   const viewScope: IssueViewScope | null =
@@ -171,11 +175,12 @@ export function IssueSurface({
     if (seedDefinition) {
       seedIssueSurfaceViewState(resolvedSurfaceKey, seedDefinition);
     }
+    if (overrideStore && !seedDefinition) return overrideStore;
     const viewStore = getIssueSurfaceViewStore(resolvedSurfaceKey);
     if (viewBaseline) keepFixedFilters(viewStore, viewBaseline);
     return viewStore;
     // eslint-disable-next-line react-hooks/exhaustive-deps -- seed identity follows the key
-  }, [resolvedSurfaceKey]);
+  }, [resolvedSurfaceKey, overrideStore]);
   // Seeding happens once per key, but the stored state can be replaced later:
   // a workspace switch reloads it from that workspace's preferences, which may
   // never have held the condition. Re-apply it whenever it goes missing.
@@ -227,6 +232,7 @@ export function IssueSurface({
           contentClassName={contentClassName}
           compact={compact}
           externalPeekHost={externalPeekHost}
+          onPeekOpen={onPeekOpen}
         />
       </ViewBaselineProvider>
     </ViewStoreProvider>
@@ -274,16 +280,16 @@ function IssueSurfaceContent({
   contentClassName,
   compact = false,
   externalPeekHost = false,
+  onPeekOpen,
 }: Omit<IssueSurfaceComponentProps, "surfaceKey">) {
   const workspaceId = useWorkspaceId();
   // A guest (MUL-9420) cannot create issues anywhere, sub-issues included.
-  const guest = useIsGuest(workspaceId);
-  const canCreate = allowCreate && !guest;
-  // One polling owner for the whole surface; individual cards only select cache data.
-  // Realtime refreshes the summary on wakeup activity, run ends and status
-  // changes; the slow poll only catches what changes without them.
-  useQuery({ ...workspaceWakeupSummariesOptions(workspaceId), refetchInterval: 60_000 });
-  useQuery({ ...workspaceWaitingSummariesOptions(workspaceId), refetchInterval: 60_000 });
+  const { role, isLoading: roleLoading } = useCurrentMember(workspaceId);
+  const guest = role === "guest";
+  const canCreate = allowCreate && !guest && !roleLoading;
+  // One owner for the whole surface; individual cards only select cache data.
+  useQuery(workspaceWakeupSummariesOptions(workspaceId));
+  useQuery(workspaceWaitingSummariesOptions(workspaceId));
   const { t } = useT("projects");
   const paths = useWorkspacePaths();
   const controller = useIssueSurfaceController({
@@ -412,7 +418,7 @@ function IssueSurfaceContent({
                 childProgressMap={controller.childProgressMap}
                 projectMap={controller.projectMap}
                 projectId={controller.projectId}
-                onCreateIssue={canCreate ? openCreateIssue : undefined}
+                onCreateIssue={allowCreate && roleLoading ? null : canCreate ? openCreateIssue : undefined}
                 statusPagination={controller.statusPagination}
                 groupBranches={controller.groupBranches}
               />
@@ -440,7 +446,7 @@ function IssueSurfaceContent({
                 search={controller.tableSearch}
                 onSearchChange={controller.setTableSearch}
                 onLoadedIssuesChange={handleTableLoadedIssuesChange}
-                onCreateIssue={guest ? undefined : openCreateIssue}
+                onCreateIssue={guest || roleLoading ? undefined : openCreateIssue}
                 exportIssues={controller.exportTableIssues}
                 resolveExportLookups={controller.resolveTableExportLookups}
               />
@@ -482,7 +488,7 @@ function IssueSurfaceContent({
         {/* Every view opens the side peek on Shift+Click. The host wraps the
             loading and empty states too, so a view switch that briefly shows
             a skeleton keeps the peek open. */}
-        {externalPeekHost ? surfaceBody : <IssuePeekHost>{surfaceBody}</IssuePeekHost>}
+        {externalPeekHost ? surfaceBody : <IssuePeekHost onPeekOpen={onPeekOpen}>{surfaceBody}</IssuePeekHost>}
         {shouldShowBatchToolbar && (
           <BatchActionToolbar
             compact={compact}

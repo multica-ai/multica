@@ -5,7 +5,7 @@ import { DEFAULT_APPEARANCE, useAppearanceStore } from "@multica/core/appearance
 import { I18nProvider } from "@multica/core/i18n/react";
 import { chatKeys } from "@multica/core/chat/queries";
 import { TooltipProvider } from "@multica/ui/components/ui/tooltip";
-import type { Attachment, ChatQuickAction, TaskMessagePayload } from "@multica/core/types";
+import type { Attachment, ChatMessage, ChatQuickAction, TaskMessagePayload } from "@multica/core/types";
 import type { ReactElement } from "react";
 import enChat from "../../locales/en/chat.json";
 import zhHansAgents from "../../locales/zh-Hans/agents.json";
@@ -21,42 +21,28 @@ vi.mock("@multica/core/chat/mutations", async (importOriginal) => {
   };
 });
 
-// The live timeline is a real list row rather than Virtuoso chrome (MUL-4922),
-// so it shares one identity with the persisted assistant row and keeps its
-// Mermaid/HTML blocks mounted across task completion. Real react-virtuoso
-// renders its Footer but NO data rows under jsdom's zero-height viewport, so
-// these tests must stub it to see rows at all. computeItemKey is still applied
-// here — it is what expresses the live -> persisted identity.
-vi.mock("react-virtuoso", () => ({
-  Virtuoso: ({
+// A zero-height jsdom viewport needs an eager list. Use the real row keys
+// so the live-to-persisted handoff still exercises React reconciliation.
+vi.mock("./chat-virtual-list", () => ({
+  ChatVirtualList: ({
     data,
     itemContent,
-    computeItemKey,
-    components,
-    context,
-    followOutput,
+    footer,
+    following,
   }: {
-    data: unknown[];
+    data: { key: string }[];
     itemContent: (i: number, item: unknown) => ReactElement;
-    computeItemKey: (i: number, item: unknown) => string;
-    components?: { Footer?: (p: { context?: unknown }) => ReactElement | null };
-    context?: unknown;
-    followOutput?: boolean | "smooth" | "auto" | ((atBottom: boolean) => "smooth" | "auto" | false);
+    footer: ReactElement;
+    following: boolean;
   }) => {
-    const Footer = components?.Footer;
-    const evalFollow = (atBottom: boolean) =>
-      typeof followOutput === "function" ? followOutput(atBottom) : followOutput;
     return (
-      <div
-        data-follow-at-bottom={String(evalFollow(true))}
-        data-follow-away-from-bottom={String(evalFollow(false))}
-      >
+      <div data-follow-at-bottom={String(following)}>
         {data.map((item, i) => (
-          <div key={computeItemKey(i, item)} data-row-key={computeItemKey(i, item)}>
+          <div key={item.key} data-row-key={item.key}>
             {itemContent(i, item)}
           </div>
         ))}
-        {Footer ? <Footer context={context} /> : null}
+        {footer}
       </div>
     );
   },
@@ -146,7 +132,7 @@ function pushTaskMessage(qc: QueryClient, msg: TaskMessagePayload) {
 }
 
 describe("ChatMessageList live follow (#6697)", () => {
-  it("follows appended output immediately only while Virtuoso is at the live end", () => {
+  it("starts following on a fresh visit", () => {
     const { container } = render(
       <I18nProvider locale="en" resources={TEST_RESOURCES}>
         <QueryClientProvider client={new QueryClient()}>
@@ -160,8 +146,7 @@ describe("ChatMessageList live follow (#6697)", () => {
     );
 
     const list = container.querySelector("[data-follow-at-bottom]");
-    expect(list).toHaveAttribute("data-follow-at-bottom", "auto");
-    expect(list).toHaveAttribute("data-follow-away-from-bottom", "false");
+    expect(list).toHaveAttribute("data-follow-at-bottom", "true");
   });
 
   it("does not follow while older history is being prepended", () => {
@@ -186,10 +171,6 @@ describe("ChatMessageList live follow (#6697)", () => {
 });
 
 describe("ChatMessageList live timeline (MUL-3960 regression)", () => {
-  // The live footer is passed to Virtuoso through `components`. If that prop
-  // is rebuilt inline on render, every streamed task:message unmounts and
-  // remounts the whole footer subtree — re-parsing all Markdown and rebuilding
-  // thousands of DOM rows, which froze the renderer during long agent runs.
   it("does not remount the live timeline when a streamed message arrives", async () => {
     const qc = new QueryClient();
     renderList(qc);
@@ -837,6 +818,41 @@ describe("ChatMessageList quick actions", () => {
     expect(screen.queryByText("Follow-up questions")).toBeNull();
   });
 
+  it("removes suggestions in the commit that adds the sent message", async () => {
+    const qc = new QueryClient();
+    const reply = {
+      id: "assistant-1",
+      chat_session_id: "session-1",
+      role: "assistant" as const,
+      content: "Ready.",
+      task_id: null,
+      created_at: "2026-07-22T00:00:00Z",
+      quick_actions: [{ label: "Continue", prompt: "Continue" }],
+    };
+    const view = (sent: boolean) => (
+      <I18nProvider locale="en" resources={TEST_RESOURCES}>
+        <QueryClientProvider client={qc}>
+          <ChatMessageList
+            messages={sent
+              ? [reply, { ...reply, id: "optimistic:1", role: "user" as const, content: "Next", quick_actions: undefined }]
+              : [reply]}
+            pendingTask={sent ? { task_id: "optimistic:1", status: "queued" } : null}
+            availability="online"
+            onQuickAction={vi.fn()}
+            quickActionsDisabled={sent}
+          />
+        </QueryClientProvider>
+      </I18nProvider>
+    );
+    const { rerender } = render(view(false));
+    await screen.findByRole("button", { name: "Continue" });
+
+    rerender(view(true));
+    expect(screen.getByText("Next")).toBeInTheDocument();
+    // Not an exiting copy either: it would hold its height, then pull the text down.
+    expect(screen.queryByText("Continue")).toBeNull();
+  });
+
   it("renders suggestions only on the trailing assistant turn and retires older turns", async () => {
     const qc = new QueryClient();
     const { rerender } = render(
@@ -1051,6 +1067,106 @@ describe("ChatMessageList quick actions", () => {
 
     expect(screen.getByRole("button", { name: "Continue" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Regenerate suggestions" })).toBeDisabled();
+  });
+});
+
+describe("ChatMessageList follow-ups after context compaction", () => {
+  const reply: ChatMessage = {
+    id: "reply",
+    chat_session_id: "session",
+    role: "assistant",
+    task_id: "task-1",
+    content: "The plan is ready.",
+    created_at: "2026-07-22T00:00:00Z",
+  };
+  const divider: ChatMessage = {
+    ...reply,
+    id: "divider",
+    task_id: null,
+    message_kind: "project_notice",
+    content: "Earlier context organized",
+    created_at: "2026-07-22T00:01:00Z",
+  };
+  const action = { label: "Make a checklist", prompt: "Make a checklist" };
+  const suggested = { ...reply, quick_actions: [action] };
+
+  function setup() {
+    const qc = new QueryClient();
+    const onQuickAction = vi.fn();
+    const onEditQuickAction = vi.fn();
+    const onRegenerateQuickActions = vi.fn();
+    const view = (messages: ChatMessage[], running = false) => (
+      <I18nProvider locale="en" resources={TEST_RESOURCES}>
+        <QueryClientProvider client={qc}>
+          <ChatMessageList
+            messages={messages}
+            pendingTask={running ? { task_id: "task-2", status: "running" } : null}
+            availability="online"
+            onQuickAction={onQuickAction}
+            onEditQuickAction={onEditQuickAction}
+            onRegenerateQuickActions={onRegenerateQuickActions}
+          />
+        </QueryClientProvider>
+      </I18nProvider>
+    );
+    return { view, onQuickAction, onEditQuickAction, onRegenerateQuickActions };
+  }
+
+  it("keeps actions on the reply while the divider becomes the scroll target", async () => {
+    const { view, onQuickAction, onEditQuickAction, onRegenerateQuickActions } = setup();
+    const { rerender } = render(view([suggested]));
+    const chip = await screen.findByRole("button", { name: action.label });
+    rerender(view([suggested, divider]));
+    expect(screen.getByTestId("project-chat-context-compacted").closest("[data-chat-live-end]")).toBeTruthy();
+    expect(screen.getByRole("button", { name: action.label })).toBe(chip);
+    // Exiting rows remain mounted but become inert during the collapse.
+    expect(chip.closest("[inert]")).toBeNull();
+    expect(chip.closest('[data-mc="chat-message"]')).toHaveTextContent(reply.content);
+
+    fireEvent.click(chip, { shiftKey: true });
+    expect(onEditQuickAction).toHaveBeenCalledWith(action);
+    expect(onQuickAction).not.toHaveBeenCalled();
+    const refresh = screen.getByRole("button", { name: "Regenerate suggestions" });
+    fireEvent.click(refresh);
+    expect(onRegenerateQuickActions).toHaveBeenCalledWith(suggested);
+    await waitFor(() => expect(chip).toBeEnabled());
+    fireEvent.click(chip);
+    expect(onQuickAction).toHaveBeenCalledWith(action);
+
+    const next: ChatMessage = { ...reply, id: "user", role: "user", task_id: "task-2", content: action.label };
+    rerender(view([suggested, divider, next]));
+    await waitFor(() => expect(screen.queryByRole("button", { name: action.label })).toBeNull());
+  });
+
+  it("shows late suggestions once and restores them from history", async () => {
+    const { view } = setup();
+    const { rerender, unmount } = render(view([reply, divider]));
+    rerender(view([suggested, divider]));
+    expect(await screen.findByRole("button", { name: action.label })).toBeEnabled();
+    unmount();
+    render(view([suggested, divider]));
+    expect(await screen.findByRole("button", { name: action.label })).toBeEnabled();
+  });
+
+  it.each([
+    ["a user message", { role: "user", content: "Next" }],
+    ["a failed reply", { failure_reason: "agent_error", content: "Failed" }],
+    ["a silent reply", { message_kind: "no_response", content: "" }],
+    ["a lead change", { message_kind: "project_notice", content: "Switched Lead Agent to Atlas." }],
+    ["a normal reply with the same text", { content: divider.content }],
+  ] as const)("does not revive late suggestions across %s", (_, boundary) => {
+    const { view } = setup();
+    const next = { ...reply, id: "next", task_id: null, ...boundary };
+    const { rerender } = render(view([reply, next, divider]));
+    rerender(view([suggested, next, divider]));
+    expect(screen.queryByRole("button", { name: action.label })).toBeNull();
+  });
+
+  it("does not revive late suggestions during a live run", () => {
+    const { view } = setup();
+    const { rerender } = render(view([reply, divider], true));
+    rerender(view([suggested, divider], true));
+    expect(screen.queryByRole("button", { name: action.label })).toBeNull();
   });
 });
 
@@ -2227,7 +2343,9 @@ describe("ChatMessageList FailureBubble Retry task matching (U4)", () => {
     const retryBtn = screen.getByRole("button", { name: enChat.message_list.retry_action });
     fireEvent.click(retryBtn);
     expect(onResendMessage).toHaveBeenCalledTimes(1);
-    expect(onResendMessage).toHaveBeenCalledWith("Check staging logs");
+    expect(onResendMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "u-2", content: "Check staging logs" }),
+    );
   });
 
   const makeTestWakeup = (overrides: Partial<import("@multica/core/types").ChatWakeup>): import("@multica/core/types").ChatWakeup => ({
@@ -2440,7 +2558,9 @@ describe("ChatMessageList FailureBubble Retry task matching (U4)", () => {
     });
 
     fireEvent.click(screen.getByRole("button", { name: enChat.message_list.retry_action }));
-    expect(onResendMessage).toHaveBeenCalledWith("Inspect flaky retry");
+    expect(onResendMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "u-auto", content: "Inspect flaky retry" }),
+    );
 
     fireEvent.click(screen.getByRole("button", { name: enChat.message_list.retry_report }));
     expect(onRetryWakeup).toHaveBeenCalledWith("wk-auto");
@@ -2560,7 +2680,9 @@ describe("ChatMessageList FailureBubble Retry task matching (U4)", () => {
       name: enChat.message_list.retry_fresh_context,
     });
     fireEvent.click(retryFreshBtn);
-    expect(onResendMessage).toHaveBeenCalledWith("Summarize all project blockers");
+    expect(onResendMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "u-proj-ctx", content: "Summarize all project blockers" }),
+    );
   });
 
   it("treats cleanup_unconfirmed and cleanup_blocked as non-retryable action blockers (MUL-11898)", () => {

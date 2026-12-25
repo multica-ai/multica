@@ -126,6 +126,19 @@ describe("LocalSearchIndexClient", () => {
     ]);
   });
 
+  it("reports the page state it was given before the worker started, and every later one", () => {
+    const worker = fakeChannel();
+    const client = new LocalSearchIndexClient(fakeApi, () => worker.channel);
+    client.setPageState({ visible: false, live: false });
+    client.attach(target);
+    client.setPageState({ visible: false, live: true });
+    expect(worker.posted).toEqual([
+      { type: "attach", target },
+      { type: "page-state", state: { visible: false, live: false } },
+      { type: "page-state", state: { visible: false, live: true } },
+    ]);
+  });
+
   it("runs the worker's requests through the API with the workspace slug", async () => {
     const api = fakeApi();
     const worker = fakeChannel();

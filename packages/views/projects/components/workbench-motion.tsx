@@ -1,34 +1,8 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import { motion, useIsPresent } from "motion/react";
 import { useReducedMotion } from "@multica/core/appearance";
 import { UI_EASE_IN, UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import { cn } from "@multica/ui/lib/utils";
-
-// Both layouts render at their final width. Reveal the full list from the
-// divider instead of reflowing the editor and virtualized rows at every frame.
-export function WorkbenchLayer({
-  expanded, split, children,
-}: { expanded: boolean; split: number; children: ReactNode }) {
-  const present = useIsPresent();
-  const reduced = useReducedMotion();
-  const edge = `inset(0% 0% 0% ${split}%)`;
-  const open = "inset(0% 0% 0% 0%)";
-  return (
-    <motion.div
-      data-mc="object-page"
-      data-type="project"
-      data-testid={expanded ? "project-workbench-expanded" : "project-workbench"}
-      inert={!present}
-      className={cn("absolute inset-0 flex min-h-0 min-w-0 bg-page-canvas", expanded && "z-10 flex-col")}
-      initial={reduced ? false : expanded ? { clipPath: edge } : { opacity: 0 }}
-      animate={expanded ? { clipPath: open } : { opacity: 1 }}
-      exit={expanded ? { clipPath: edge } : { opacity: 0 }}
-      transition={{ duration: reduced ? 0 : UI_MOTION_DURATION.standard, ease: UI_EASE_OUT }}
-    >
-      {children}
-    </motion.div>
-  );
-}
 
 export function WorkbenchDetail({ children }: { children: ReactNode }) {
   const present = useIsPresent();
@@ -45,6 +19,69 @@ export function WorkbenchDetail({ children }: { children: ReactNode }) {
     >
       {children}
     </motion.div>
+  );
+}
+
+export function WorkbenchActivityOverlay({
+  children,
+  label,
+}: {
+  children: ReactNode;
+  label: string;
+}) {
+  const present = useIsPresent();
+  const reduced = useReducedMotion();
+  const hidden = { opacity: 0, x: 8 };
+  return (
+    <motion.div
+      role="region"
+      aria-label={label}
+      data-testid="project-workbench-activity-overlay"
+      className="absolute inset-0 z-10 flex min-h-0 min-w-0 flex-col bg-page-canvas"
+      inert={!present}
+      initial={reduced ? false : hidden}
+      animate={{ opacity: 1, x: 0, transition: { duration: reduced ? 0 : UI_MOTION_DURATION.fast, ease: UI_EASE_OUT } }}
+      exit={{ ...hidden, transition: { duration: reduced ? 0 : UI_MOTION_DURATION.micro, ease: UI_EASE_IN } }}
+    >
+      {children}
+    </motion.div>
+  );
+}
+
+export function WorkbenchDrawer({
+  children,
+  compact,
+  label,
+  panelRef,
+}: {
+  children: ReactNode;
+  compact: boolean;
+  label: string;
+  panelRef?: Ref<HTMLElement>;
+}) {
+  const present = useIsPresent();
+  const reduced = useReducedMotion();
+  const enter = { opacity: 0, x: 24 };
+  const exit = { opacity: 0, x: 16 };
+  return (
+    <motion.aside
+      ref={panelRef}
+      tabIndex={-1}
+      aria-label={label}
+      data-testid="project-workbench-drawer"
+      className={cn(
+        "absolute inset-y-0 right-0 z-30 flex min-h-0 flex-col overflow-hidden bg-page-canvas outline-none",
+        compact
+          ? "inset-x-0 w-full"
+          : "w-[424px] max-w-full border-l border-border shadow-floating",
+      )}
+      inert={!present}
+      initial={reduced ? false : enter}
+      animate={{ opacity: 1, x: 0, transition: { duration: reduced ? 0 : UI_MOTION_DURATION.standard, ease: UI_EASE_OUT } }}
+      exit={{ ...exit, transition: { duration: reduced ? 0 : UI_MOTION_DURATION.fast, ease: UI_EASE_IN } }}
+    >
+      {children}
+    </motion.aside>
   );
 }
 

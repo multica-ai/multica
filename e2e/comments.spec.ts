@@ -37,11 +37,8 @@ test.describe("Comments", () => {
 
     // Type a comment
     const commentText = "E2E comment " + Date.now();
-    const editor = page
-      .locator('.ProseMirror[data-placeholder="Leave a comment..."], .ProseMirror:has([data-placeholder="Leave a comment..."])')
-      .first();
+    const editor = page.locator('[data-mc="comment-composer"] [contenteditable="true"]');
     await expect(editor).toBeVisible();
-    await editor.click({ force: true });
     await editor.fill(commentText);
 
     await page.keyboard.press("ControlOrMeta+Enter");
@@ -50,6 +47,36 @@ test.describe("Comments", () => {
     await expect(page.locator(`text=${commentText}`)).toBeVisible({
       timeout: 5000,
     });
+  });
+
+  test("inline code keeps the paragraph rhythm and wrapped borders apart", async ({ page }) => {
+    const lines = ["First line", "Second line", "Read `config.json`", "Run `pnpm test`", "Last line"];
+    const path = "long_directory_name/".repeat(12) + "config.json";
+    const comment = await api.createComment(issueId, `${lines.join("  \n")}\n\n\`${path}\``);
+    await page.goto(`/${workspaceSlug}/issues/${issueId}`);
+    const body = page.locator(`[data-comment-content="${comment.id}"]`);
+    const wrapped = body.locator("code").filter({ hasText: path });
+    await expect(wrapped).toBeVisible();
+
+    const steps = await body.evaluate(async (el) => {
+      await document.fonts.ready;
+      // Each break uses the same prose font, so their offsets track the baselines.
+      const tops = Array.from(el.querySelectorAll("br"), (br) => br.getBoundingClientRect().top);
+      return tops.slice(1).map((top, i) => top - tops[i]!);
+    });
+    expect(steps).toHaveLength(3);
+    for (const step of steps.slice(1)) expect(Math.abs(step - steps[0]!)).toBeLessThanOrEqual(1);
+
+    // Default, smallest compact text, and a theme that adds vertical padding.
+    for (const style of ["", "--content-scale: calc(12 / 14); --content-leading: 1.5", "--code-padding: 2px 6px"]) {
+      const gaps = await wrapped.evaluate((code, style) => {
+        code.closest<HTMLElement>(".rich-text-editor")!.style.cssText = style;
+        const rects = Array.from(code.getClientRects());
+        return rects.slice(1).map((rect, i) => rect.top - rects[i]!.bottom);
+      }, style);
+      expect(gaps.length).toBeGreaterThan(0);
+      expect(Math.min(...gaps), style).toBeGreaterThan(0);
+    }
   });
 
   test("comment submit button is disabled when empty", async ({ page }) => {
@@ -63,8 +90,7 @@ test.describe("Comments", () => {
     // hold in shell form too, no activation needed.
     const shell = page.getByTestId("comment-composer-shell");
     await expect(shell).toBeVisible();
-    const composer = shell.locator("xpath=ancestor::div[contains(@class, 'rounded-lg')][1]");
-    const submitBtn = composer.locator("button:has(svg.icon-arrow-up)").last();
-    await expect(submitBtn).toBeDisabled();
+    const composer = page.locator('[data-mc="comment-composer"]');
+    await expect(composer.getByRole("button", { name: "Send", exact: true })).toBeDisabled();
   });
 });

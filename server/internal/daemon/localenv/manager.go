@@ -370,6 +370,21 @@ func (m *Manager) Snapshot() []Environment {
 	return out
 }
 
+// HasActive never holds up a health probe behind a start or stop. While
+// the manager is changing, callers cannot safely assume it is idle.
+func (m *Manager) HasActive() bool {
+	if !m.mu.TryLock() {
+		return true
+	}
+	defer m.mu.Unlock()
+	for _, e := range m.envs {
+		if e.live() {
+			return true
+		}
+	}
+	return false
+}
+
 // Tick expires environments past their TTL, notices adopted ones that died,
 // and forgets ended ones once they have been reported.
 func (m *Manager) Tick() {

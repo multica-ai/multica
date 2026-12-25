@@ -1,12 +1,14 @@
 import type { ReactNode } from "react";
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ApiError } from "@multica/core/api";
 import { buildIssueStatusCatalog } from "@multica/core/issue-statuses/queries";
-import type { PinnedItem } from "@multica/core/types";
+import type { IssueUnread, IssueWaitingSummaryRow, PinnedItem } from "@multica/core/types";
 import { useSidebarTreeStore } from "@multica/core/issues/stores/sidebar-tree-store";
 import { renderWithI18n } from "../../test/i18n";
 import { IssueContextMenuProvider } from "../../issues/actions";
+import { V1_UNREAD_DOT_SLOT_CLASS } from "../rail-styles";
 import { PinnedSection, usePanelPins } from "./pinned-section";
 
 vi.mock("../../issues/actions/issue-actions-menu-items", () => ({
@@ -20,13 +22,31 @@ vi.mock("../../issues/actions/use-issue-actions", () => ({ useIssueActions: () =
 const state = vi.hoisted(() => ({
   pins: [] as PinnedItem[],
   detail: { isPending: false, isError: false, data: null as unknown, error: null as unknown },
+  unread: [] as IssueUnread[],
+  waiting: [] as IssueWaitingSummaryRow[],
   deletePin: vi.fn(),
+  replies: [] as string[],
 }));
 
+vi.mock("../../projects/components/project-chat-activity", () => ({
+  useHasProjectReply: (id: string) => state.replies.includes(id),
+  ProjectReplyMark: ({ projectId, className }: { projectId: string; className?: string }) =>
+    state.replies.includes(projectId) ? <span role="img" aria-label="New reply from lead" className={className} /> : null,
+}));
+
+vi.mock("@multica/core/workspace/hooks", () => ({ useActorName: () => ({ getActorName: () => "Agent A" }) }));
+vi.mock("../../common/use-viewing-timezone", () => ({ useViewingTimezone: () => "UTC" }));
 vi.mock("@multica/core/issue-statuses/hooks", () => ({
   useIssueStatuses: () => buildIssueStatusCatalog([]),
 }));
+vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws-1" }));
+vi.mock("@multica/core/auth", () => ({
+  useAuthStore: (selector: (s: { user: { id: string } }) => unknown) => selector({ user: { id: "user-1" } }),
+}));
+vi.mock("../app-shell-context", () => ({ useAppShell: () => ({ v1Enabled: true }) }));
 vi.mock("../../navigation", () => ({
+  useIntentNavigate: () => vi.fn(),
+  useNavigation: () => ({ getShareableUrl: (path: string) => path }),
   AppLink: ({ children, href, ...props }: { children: ReactNode; href: string } & React.ComponentProps<"a">) => (
     <a href={href} {...props}>
       {children}
@@ -43,6 +63,7 @@ vi.mock("@multica/core/paths", async (importOriginal) => {
 });
 vi.mock("@multica/core/pins/queries", () => ({ pinListOptions: () => ({ queryKey: ["pins"] }) }));
 vi.mock("@multica/core/pins/mutations", () => ({
+  useCreatePin: () => ({ mutate: vi.fn() }),
   useDeletePin: () => ({ mutate: state.deletePin }),
   useReorderPins: () => ({ mutate: vi.fn() }),
 }));
@@ -53,8 +74,10 @@ vi.mock("@multica/core/issue-views/queries", () => ({
 }));
 vi.mock("@tanstack/react-query", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@tanstack/react-query")>()),
-  useQuery: ({ queryKey }: { queryKey: readonly unknown[] }) => {
+  useQuery: ({ queryKey, select }: { queryKey: readonly unknown[]; select?: (rows: unknown[]) => unknown }) => {
     if (queryKey[0] === "pins") return { data: state.pins };
+    if (queryKey[0] === "issue-unread") return { data: select?.(state.unread) };
+    if (queryKey[0] === "issue-waiting-summaries") return { data: select?.(state.waiting) };
     if (queryKey[0] === "issue" || queryKey[0] === "project") return state.detail;
     return { isPending: true, isError: false, data: undefined, error: null };
   },
@@ -92,6 +115,9 @@ function Harness({
 beforeEach(() => {
   state.pins = [pin(1)];
   state.detail = { isPending: false, isError: false, data: null, error: null };
+  state.unread = [];
+  state.replies = [];
+  state.waiting = [];
   state.deletePin.mockReset();
   activePinnedRoute = false;
   useSidebarTreeStore.setState({ pinnedCollapsed: false });
@@ -123,6 +149,38 @@ describe("PinnedSection", () => {
     expect(row).toHaveAttribute("aria-current", "page");
     expect(screen.queryByText("MUL-123 Keep this pin")).toBeNull();
     expect(activePinnedRoute).toBe(true);
+  });
+
+  it("shows an unread result next to what the pinned issue waits for", async () => {
+    state.detail = {
+      isPending: false,
+      isError: false,
+      data: { identifier: "MUL-123", title: "Keep this pin", status: "todo" },
+      error: null,
+    };
+    state.waiting = [
+      {
+        issue_id: "issue-1",
+        id: "w-1",
+        agent_id: "agent-1",
+        agent_name: "Agent A",
+        kind: "event",
+        mode: "once",
+        event_types: [],
+        condition: { type: "pull_request", event: "checks_finished" },
+        expires_at: new Date(Date.now() + 3_600_000).toISOString(),
+        waiting_source: "self",
+      } as unknown as IssueWaitingSummaryRow,
+    ];
+    state.unread = [
+      { issue_id: "issue-1", outcome: "manual", agent_id: null, task_id: null, created_at: new Date().toISOString(), comment_id: null },
+    ];
+    renderWithI18n(<Harness pathname="/acme/issues" />);
+    const row = (await screen.findByText("Keep this pin")).closest("a")!;
+    const [waiting, unread, ...rest] = within(row).getAllByRole("img");
+    expect(waiting?.querySelector("svg")).not.toBeNull();
+    expect(unread?.querySelector(".bg-brand")).not.toBeNull();
+    expect(rest).toEqual([]);
   });
 
   it("opens the sidebar issue menu when a pinned issue is right-clicked", async () => {
@@ -188,6 +246,28 @@ describe("PinnedSection", () => {
     await waitFor(() => expect(screen.queryByText("Keep this pin")).toBeNull());
   });
 
+  it("opens the project menu inside Pinned without opening the sidebar menu", async () => {
+    state.pins = [{ ...pin(1), item_type: "project", item_id: "project-1" }];
+    state.detail.data = { id: "project-1", title: "Rocket launch" };
+    const sidebarMenu = vi.fn();
+    renderWithI18n(
+      <QueryClientProvider client={new QueryClient()}>
+        <div onContextMenu={sidebarMenu}>
+          <Harness pathname="/acme/issues" variant="v1" />
+        </div>
+      </QueryClientProvider>,
+    );
+    fireEvent.contextMenu(await screen.findByText("Rocket launch"), { clientX: 30, clientY: 60 });
+    expect(sidebarMenu).not.toHaveBeenCalled();
+    const menu = within(await screen.findByRole("menu"));
+    expect(menu.getAllByRole("menuitem")[0]).toHaveTextContent("New issue in this project");
+    expect(menu.queryByText(/Add to sidebar|Remove from sidebar|Delete/)).toBeNull();
+    fireEvent.contextMenu(menu.getByRole("menuitem", { name: "Unpin" }));
+    expect(sidebarMenu).not.toHaveBeenCalled();
+    fireEvent.click(menu.getByRole("menuitem", { name: "Unpin" }));
+    expect(state.deletePin).toHaveBeenCalledWith({ itemType: "project", itemId: "project-1" });
+  });
+
   it("shows a pinned project's chosen icon, keeping the folder when it has none", async () => {
     state.pins = [{ ...pin(1), item_type: "project", item_id: "project-1" }];
     state.detail = { isPending: false, isError: false, data: { title: "Rocket launch", icon: "🚀" }, error: null };
@@ -215,6 +295,23 @@ describe("PinnedSection", () => {
     renderWithI18n(<Harness pathname="/acme/issues" />);
     await screen.findByText("Fundraise");
     expect(screen.queryByRole("img", { name: "Visible to project members only" })).toBeNull();
+  });
+
+  it("puts a pinned project's unread dot in the same row-end slot as a pinned issue's", async () => {
+    state.pins = [{ ...pin(1), item_type: "project", item_id: "project-1" }];
+    state.detail = { isPending: false, isError: false, data: { id: "project-1", title: "Rocket launch", icon: null }, error: null };
+    const { unmount } = renderWithI18n(<Harness pathname="/acme/issues" variant="v1" />);
+    await screen.findByText("Rocket launch");
+    expect(screen.queryByRole("img", { name: "New reply from lead" })).toBeNull();
+    unmount();
+
+    state.replies = ["project-1"];
+    renderWithI18n(<Harness pathname="/acme/issues" variant="v1" />);
+    const label = await screen.findByText("Rocket launch");
+    const mark = screen.getByRole("img", { name: "New reply from lead" });
+    expect(label.parentElement).not.toContainElement(mark);
+    expect(label.closest("a")!.lastElementChild).toContainElement(mark);
+    expect(mark).toHaveClass(...V1_UNREAD_DOT_SLOT_CLASS.split(" "));
   });
 
   // dnd-kit stops the release's click at the document without cancelling

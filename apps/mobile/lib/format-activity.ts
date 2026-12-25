@@ -273,17 +273,8 @@ export function formatActivity(
     case "wakeup_triggered": {
       const raw = (entry.details ?? {}) as WakeupActivityDetails;
       if (raw.rule === "child_done" || raw.rule === "blockers_done") {
-        const count = raw.total ?? 1;
-        const closed =
-          raw.rule === "blockers_done"
-            ? t("issues:activity.wakeup_blockers_done")
-            : raw.stage
-              ? count === 1
-                ? t("issues:activity.wakeup_child_done_stage_single", { stage: raw.stage })
-                : t("issues:activity.wakeup_child_done_stage", { stage: raw.stage, count })
-              : count === 1
-                ? t("issues:activity.wakeup_child_done_all_single")
-                : t("issues:activity.wakeup_child_done_all", { count });
+        const happened =
+          raw.rule === "blockers_done" ? t("issues:activity.wakeup_blockers_done") : subIssuesText(raw);
         const name =
           raw.target_type && raw.target_id
             ? resolveActorName(raw.target_type, raw.target_id)
@@ -291,15 +282,19 @@ export function formatActivity(
         const outcome = raw.outcome ?? (raw.target_type ? "woke" : "none");
         switch (outcome) {
           case "woke":
-            return `${closed}${String(t("issues:activity.wakeup_child_done_woke", { name }))}`;
+            return `${happened}${String(t("issues:activity.wakeup_child_done_woke", { name }))}`;
           case "notified":
-            return `${closed}${String(t("issues:activity.wakeup_child_done_notified", { name }))}`;
+            return raw.reason === "invocation_not_allowed"
+              ? `${happened}${String(t("issues:activity.wakeup_child_done_notified_instead", { name }))}`
+              : `${happened}${String(t("issues:activity.wakeup_child_done_notified", { name }))}`;
           case "merged":
-            return `${closed}${String(t("issues:activity.wakeup_child_done_merged", { name }))}`;
+            return `${happened}${String(t("issues:activity.wakeup_child_done_merged", { name }))}`;
           case "acknowledged":
-            return `${closed}${String(t("issues:activity.wakeup_child_done_acknowledged", { name }))}`;
+            return `${happened}${String(t("issues:activity.wakeup_child_done_acknowledged", { name }))}`;
           default:
-            return String(closed);
+            return raw.reason === "project_access_blocked"
+              ? `${happened}${String(t("issues:activity.wakeup_child_done_blocked", { name }))}`
+              : String(happened);
         }
       }
       const preview = wakeupPreviewOf(entry);
@@ -352,6 +347,8 @@ export function formatActivity(
         : "";
       return t("issues:activity.wakeup_paused", { condition });
     }
+    case "wakeup_instruction_updated":
+      return t("issues:activity.wakeup_instruction_updated");
     case "wakeup_checkin": {
       const n = entry.coalesced_count ?? 1;
       const note = details.note ?? "";
@@ -390,6 +387,9 @@ interface StoredWakeupPreview {
 interface WakeupActivityDetails {
   wakeup?: StoredWakeupPreview;
   rule?: string;
+  /** Set when a finished round of deliveries caused the wake. */
+  timing?: string;
+  undelivered?: number;
   stage?: number;
   total?: number;
   target_type?: string;
@@ -401,6 +401,7 @@ interface WakeupActivityDetails {
   triggered_by_type?: string;
   triggered_by_id?: string;
   woke?: boolean;
+  reason?: string;
 }
 
 const WAKEUP_EVENT_KEY: Record<string, string> = {
@@ -435,7 +436,33 @@ export const MOBILE_WAKEUP_ACTIVITY_ACTIONS = new Set([
   "wakeup_timed_out",
   "wakeup_paused",
   "wakeup_checkin",
+  "wakeup_instruction_updated",
 ]);
+
+/** What the sub-issues did that made the platform's rule fire. */
+function subIssuesText(details: WakeupActivityDetails): string {
+  const t = i18n.t.bind(i18n);
+  const { stage, undelivered } = details;
+  const count = details.total ?? 1;
+  if (details.timing === "delivered") {
+    if (undelivered) {
+      return count === 1
+        ? t("issues:activity.wakeup_child_done_stopped_single")
+        : t("issues:activity.wakeup_child_done_stopped", { count, undelivered });
+    }
+    return count === 1
+      ? t("issues:activity.wakeup_child_done_delivered_single")
+      : t("issues:activity.wakeup_child_done_delivered", { count });
+  }
+  if (stage) {
+    return count === 1
+      ? t("issues:activity.wakeup_child_done_stage_single", { stage })
+      : t("issues:activity.wakeup_child_done_stage", { stage, count });
+  }
+  return count === 1
+    ? t("issues:activity.wakeup_child_done_all_single")
+    : t("issues:activity.wakeup_child_done_all", { count });
+}
 
 function wakeupPreviewOf(entry: TimelineEntry): StoredWakeupPreview | null {
   const raw = (entry.details ?? {}) as WakeupActivityDetails;

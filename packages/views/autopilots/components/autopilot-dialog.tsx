@@ -47,15 +47,21 @@ import {
   useUpdateAutopilot,
   useUpdateAutopilotTrigger,
 } from "@multica/core/autopilots/mutations";
-import { buildAutopilotWebhookUrl } from "@multica/core/autopilots";
+import {
+  buildAutopilotWebhookUrl,
+  parseWorkspaceAutomationSettings,
+} from "@multica/core/autopilots";
 import { api } from "@multica/core/api";
 import type {
   AutopilotAssigneeType,
   AutopilotCollaborator,
   AutopilotExecutionMode,
   AutopilotTrigger,
+  CheckinQuietHours,
   UpdateAutopilotRequest,
 } from "@multica/core/types";
+import { QuietHoursOverrideControl } from "./automation-silence-sheet";
+import { useAppShell } from "../../layout/app-shell-context";
 import { TitleEditor, ContentEditor, type TitleEditorRef, type ContentEditorRef } from "../../editor";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { SegmentedToggle } from "../../common/segmented-toggle";
@@ -84,6 +90,7 @@ export interface AutopilotInitial {
   assignee_type: AutopilotAssigneeType;
   assignee_id: string;
   execution_mode: AutopilotExecutionMode;
+  quiet_hours?: CheckinQuietHours | null;
   subscriber_user_ids?: string[];
 }
 
@@ -122,7 +129,14 @@ const OUTPUT_MODE_ICONS: Record<AutopilotExecutionMode, typeof FilePlus2> = {
 export function AutopilotDialog(props: AutopilotDialogProps) {
   const { t } = useT("autopilots");
   const { open, onOpenChange } = props;
-  const workspaceName = useCurrentWorkspace()?.name;
+  const shell = useAppShell();
+  const v1Enabled = Boolean(shell?.v1Enabled);
+  const workspace = useCurrentWorkspace();
+  const workspaceName = workspace?.name;
+  const wsDefaultQuiet = useMemo(
+    () => parseWorkspaceAutomationSettings(workspace?.settings).quietHours,
+    [workspace?.settings],
+  );
   const wsId = useWorkspaceId();
   const { data: agents = [] } = useQuery(agentListOptions(wsId));
   const { data: squads = [] } = useQuery(squadListOptions(wsId));
@@ -148,6 +162,9 @@ export function AutopilotDialog(props: AutopilotDialogProps) {
   const [assigneeId, setAssigneeId] = useState<string>(initial.assignee_id ?? "");
   const [executionMode, setExecutionMode] = useState<AutopilotExecutionMode>(
     initial.execution_mode ?? "create_issue",
+  );
+  const [quietHours, setQuietHours] = useState<CheckinQuietHours | null>(
+    initial.quiet_hours ?? null,
   );
   const [subscriberUserIds, setSubscriberUserIds] = useState<string[]>(
     initial.subscriber_user_ids ?? [],
@@ -322,6 +339,7 @@ export function AutopilotDialog(props: AutopilotDialogProps) {
           assignee_type: assigneeType,
           assignee_id: assigneeId,
           execution_mode: executionMode,
+          ...(v1Enabled && quietHours ? { quiet_hours: quietHours } : {}),
           subscribers: subscriberUserIds.map((user_id) => ({
             user_type: "member" as const,
             user_id,
@@ -376,6 +394,9 @@ export function AutopilotDialog(props: AutopilotDialogProps) {
           changes.assignee_id = assigneeId;
         }
         if (executionMode !== opened.execution_mode) changes.execution_mode = executionMode;
+        if (v1Enabled && JSON.stringify(quietHours ?? null) !== JSON.stringify(opened.quiet_hours ?? null)) {
+          changes.quiet_hours = quietHours;
+        }
         if (subscriberUserIds.join() !== (opened.subscriber_user_ids ?? []).join()) {
           changes.subscribers = subscriberUserIds.map((user_id) => ({
             user_type: "member" as const,
@@ -661,6 +682,16 @@ export function AutopilotDialog(props: AutopilotDialogProps) {
                     // on the floor with a success toast over it.
                     disabled={submitting}
                   />
+                )}
+                {v1Enabled && (
+                  <div className="mt-4 border-t border-surface-border pt-4">
+                    <QuietHoursOverrideControl
+                      value={quietHours}
+                      workspaceDefault={wsDefaultQuiet}
+                      disabled={submitting}
+                      onSave={setQuietHours}
+                    />
+                  </div>
                 )}
               </div>
             ) : (

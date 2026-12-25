@@ -1,5 +1,6 @@
 import { onlineManager, useMutation, useQueryClient, type InfiniteData } from "@tanstack/react-query";
 import { api } from "../api";
+import { issueViewPrefKeys } from "../issue-views/preferences";
 import { projectKeys } from "./queries";
 import { chatKeys } from "../chat/queries";
 import { issueKeys } from "../issues/queries";
@@ -18,6 +19,7 @@ export function useCreateProject() {
     mutationFn: (data: CreateProjectRequest) => api.createProject(data),
     onError: (err) => refreshFeaturesOnLockedError(qc, wsId, err),
     onSuccess: (newProject) => {
+      void qc.invalidateQueries({ queryKey: issueViewPrefKeys.scope(wsId, { scope_type: "v1_projects" }) });
       qc.setQueryData<ListProjectsResponse>(projectKeys.list(wsId), (old) =>
         old && !old.projects.some((p) => p.id === newProject.id)
           ? { ...old, projects: [...old.projects, newProject], total: old.total + 1 }
@@ -44,6 +46,27 @@ export function useRunProjectCheckin(id: string, sessionId: string) {
     onSuccess: async (run) => {
       await qc.cancelQueries({ queryKey });
       qc.setQueryData(queryKey, run);
+    },
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey });
+    },
+  });
+}
+
+/** Saves the check-in instructions; null restores the default. */
+export function useUpdateProjectCheckinInstructions(id: string, sessionId: string) {
+  const qc = useQueryClient();
+  const wsId = useWorkspaceId();
+  const queryKey = projectKeys.checkin(wsId, id, sessionId);
+  return useMutation({
+    mutationFn: (instructions: string | null) =>
+      api.updateProject(id, { checkin_instructions: instructions }),
+    // Only the owner-only check-in status carries the text, not the project.
+    onSuccess: async (_project, instructions) => {
+      await qc.cancelQueries({ queryKey });
+      qc.setQueryData<ProjectCheckinStatus>(queryKey, (old) =>
+        old && { ...old, instructions: instructions ?? "" },
+      );
     },
     onSettled: () => {
       void qc.invalidateQueries({ queryKey });
@@ -97,8 +120,17 @@ export function useUpdateProject() {
       return { prevList, prevDetail, id };
     },
     onError: (err, _vars, ctx) => {
-      if (ctx?.prevList) qc.setQueryData(projectKeys.list(wsId), ctx.prevList);
-      if (ctx?.prevDetail) qc.setQueryData(projectKeys.detail(wsId, ctx.id), ctx.prevDetail);
+      // Undo this project's fields only, and only where it is still cached: a
+      // refused read may have dropped it while the update was in flight.
+      const prevRow = ctx?.prevList?.projects.find((p) => p.id === ctx.id);
+      if (prevRow) {
+        qc.setQueryData<ListProjectsResponse>(projectKeys.list(wsId), (old) =>
+          old && { ...old, projects: old.projects.map((p) => (p.id === prevRow.id ? prevRow : p)) },
+        );
+      }
+      if (ctx?.prevDetail) {
+        qc.setQueryData<Project>(projectKeys.detail(wsId, ctx.id), (old) => old && ctx.prevDetail);
+      }
       refreshFeaturesOnLockedError(qc, wsId, err);
     },
     onSettled: (_data, _err, vars) => {

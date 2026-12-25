@@ -130,6 +130,8 @@ multica issue comment unpin <comment-id>
 multica issue runs MUL-123
 ```
 
+`multica issue search` 會搜尋標題、描述和評論。工作區評論很多時，可能來不及搜尋完全部評論。這時命令只列出標題和描述符合的任務，並在 stderr 給出提示；使用 `--output json` 時，結果裡會帶上 `"comments_incomplete": true`。只在評論裡符合的任務可能沒有列出，可以用 `--project <project-id>` 縮小範圍，或稍後再試。
+
 長描述或評論從 stdin 讀取，避免處理換行和引號：
 
 ```bash
@@ -158,7 +160,7 @@ multica issue comment add MUL-123 --content-file note.md --steer-active
 
 留言正文中單獨的 `@名稱` 是純文字。CLI 會在 stderr 輸出警告，但不會解析名稱、修改留言或讓命令失敗。若要提及 AI 代理、成員或小隊，請使用包含目標類型和 ID 的標準連結，例如 `[@名稱](mention://agent/<id>)`。程式碼、連結、電子郵件地址，以及套件名稱或路徑不在此診斷範圍內。
 
-如果這次執行由另一個 AI 代理委派，在目前任務下執行 `issue comment add` 時可能收到 `no_agent_route: true`。CLI 也會在 stderr 提示，提及和小隊規則都沒有觸發 AI 代理。只有需要交接時，才要檢查提及連結和現有的喚醒規則。使用者直接發起的請求和 AI 代理為自己設定的喚醒都不會觸發這則提示。舊版伺服器會省略此欄位。
+如果評論回覆的是另一個 AI 代理，或者任務的負責人是另一個 AI 代理或小隊，而這則評論沒有觸發任何 AI 代理，`issue comment add` 會回傳 `no_agent_route: true`，CLI 也會在 stderr 提示。如果仍需要另一個 AI 代理處理，且沒有喚醒規則涵蓋，再發一則評論提及它。備註、提問卡片，以及使用者提及其他成員的評論不會觸發這則提示。舊版伺服器會省略此欄位，或只在工作由另一個 AI 代理委派時回傳。
 
 只有執行中的 AI 代理能在留言加上[操作按鈕](/comments#reply-actions)。每則留言最多可傳入 3 次 `--action`，操作不能重複。下例讓成員分別選擇完成任務或解決討論。
 
@@ -170,10 +172,10 @@ multica issue comment add MUL-123 --content-file result.md --action status=done 
 
 如果 `issue comment add` 逾時或連線中斷，留言可能已經儲存。在 AI 代理執行期間，直接重新執行同一條指令是安全的：CLI 會根據執行、任務、父留言、內容、`--steer` 和 `--steer-active` 參數、解析後的 `--action` 值、附件路徑和檔案內容產生冪等鍵，伺服器會回傳已儲存的留言，不會再發一則。在其他情境下，每次嘗試都傳同一個 `--idempotency-key <key>` 即可獲得同樣的保護。舊版伺服器會忽略這個鍵。
 
-智能體需要人來做決定時，用 `issue question ask` 送出一張提問卡片，而不是一般留言。`--file` 是包含問題和選項的 JSON 檔案（格式見 `multica issue question ask --help`），`--content-file` 是卡片上方的說明，`--parent` 的用法和 `issue comment add` 相同。提問只是這一輪在該討論裡的回覆：智能體回覆完這一輪要回的其他討論後再結束本輪，回答會以回覆的形式到達並啟動它的下一輪。參見[回答智能體的提問](/comments#回答智能體的提問)。
+智能體需要人來做決定時，用 `issue question ask` 送出一張提問卡片，而不是一般留言。`--file` 是包含問題和選項的 JSON 檔案（格式見 `multica issue question ask --help`），`--content-file` 是卡片上方的說明，`--attachment` 為說明附上圖片和檔案，`--parent` 的用法和 `issue comment add` 相同。提問只是這一輪在該討論裡的回覆：智能體回覆完這一輪要回的其他討論後再結束本輪，回答會以回覆的形式到達並啟動它的下一輪。參見[回答智能體的提問](/comments#回答智能體的提問)。
 
 ```bash
-multica issue question ask MUL-123 --file questions.json --content-file why.md --parent <comment-id>
+multica issue question ask MUL-123 --file questions.json --content-file why.md --attachment ./mockup.png --parent <comment-id>
 ```
 
 同一專案、同一父任務下已有標題相同（不區分大小寫，忽略多餘空格）且未關閉的任務時，`issue create` 會拒絕建立並給出那個任務。確實要再建一個，加 `--allow-duplicate`；要把一個任務標為另一個的重複，用 `multica issue status MUL-124 cancelled --duplicate-of MUL-123`。
@@ -237,6 +239,7 @@ multica issue comment list MUL-123 --thread <comment-id> --tail 5 --output json 
 - `--roots-only` 只返回頂層評論，每條附帶回複數和最近活動時間。
 - `--summary` 把每條內容截成預覽。
 - `--compact` 只作用於 JSON 輸出，去掉不帶資訊的欄位（例如重複的 `issue_id`、空陣列）。
+- 使用 `--compact` 時，JSON 還會省略 `question` 和 `question_answer`，但保留提問卡片的狀態。`question_open: true` 表示待回答，`question_answer_comment_id` 指向回答，`question_dismissed: true` 表示未回答就關閉了卡片。
 - `--recent N` 返回最近活躍的 N 個執行緒，每個執行緒帶上全部回覆，回覆多時輸出可能很長。
 - 已解決的執行緒預設摺疊成首條評論和結論，需要原文時加 `--full`。
 
@@ -259,6 +262,17 @@ multica issue wakeup runs MUL-123 <wakeup-id>
 ```
 
 在終端裡以成員身份建立時需要 `--agent-id`；AI 代理在自己的執行中建立時預設喚醒它自己。
+
+## 搜尋目前的對話 [#chat-history]
+
+AI 代理只能在聊天執行期間讀取目前的對話，包括 Multica 內的私人聊天。`chat history` 列出最近的訊息。在 Slack 中，它會列出頂層訊息，用 `chat thread [id]` 即可展開一個討論串。
+
+```bash
+multica chat search "release checklist" --limit 5
+multica chat history --around <message-id> --window 4
+```
+
+`chat search` 搜尋 Multica 儲存的目前對話訊息。從 `matches` 複製一筆結果的 `id`，傳給 `--around` 即可依時間順序查看前後文。`--window` 指定前後各取幾則訊息，預設各 4 則，最多各 10 則。`--around` 和 `--before` 不能同時使用。
 
 ## 聊天喚醒 [#chat-wakeups]
 
@@ -296,6 +310,8 @@ multica agent skills set <agent-id> --skill-ids <skill-id>,<skill-id>
 multica agent skills remove <agent-id> --skill-ids <skill-id>
 ```
 
+`multica agent list` 的結果不含 AI 代理的指令和 skill 的描述，需要時用 `multica agent get <agent-id>` 檢視。
+
 要解除多個 skill 的綁定，可向 `remove` 傳入以逗號分隔的 ID。指令遇到第一個錯誤就會停止，已解除的綁定不會復原。重試前先用 `multica agent skills list <agent-id>` 確認目前的綁定。
 
 `set` 會用傳入的 ID 取代 AI 代理的整個 skill 清單，不在清單裡的 skill 會被解除綁定。仍在清單裡的 skill 維持原本的啟用或停用狀態，新加入的 skill 預設啟用。
@@ -329,7 +345,7 @@ multica agent update <agent-id> --mcp-config-file ./mcp.json
 
 ### AI 代理執行記錄
 
-`multica agent tasks <agent-id> --limit 200` 返回最新一頁執行記錄。預設與最大分頁大小都是 200。還有更多執行記錄時，stderr 會印出一個 cursor；原樣帶入 `--before '<cursor>'` 即可讀取下一頁。`--output json` 維持陣列輸出，且只包含該頁的用量。
+`multica agent tasks <agent-id> --limit 200` 返回最新一頁執行記錄。預設與最大分頁大小都是 200。還有更多執行記錄時，stderr 會印出一個 cursor；原樣帶入 `--before '<cursor>'` 即可讀取下一頁。`--output json` 維持陣列輸出，且只包含該頁的用量。每筆記錄的 `result` 一律是 `null`：執行歷史不返回執行的最終輸出。執行關聯了你能存取的任務時，用 `multica issue runs <issue-id> --output json` 查看該任務的執行記錄即可讀到。沒有關聯任務的執行（例如聊天發起的執行）沒有命令能取回它的 `result`；`multica issue run-messages <run-id>` 接受完整的執行 UUID，返回這次執行的訊息。
 
 對應的 `GET /api/agents/{id}/tasks` 端點接受 `limit` 和 `before`，返回的仍是 JSON 陣列。響應頭 `X-Agent-Tasks-Next-Cursor` 提供下一個 cursor；沒有這個響應頭就表示已是最後一頁。cursor 保留 `(created_at, id)` 的順序，包含時間戳精度。無效的 limit 或 cursor 返回 HTTP 400；超過 200 的 limit 會被截到 200。不跟著 cursor 翻頁的客戶端只會拿到最新的 200 筆執行記錄。
 
@@ -458,6 +474,7 @@ multica autopilot trigger-update <autopilot-id> <trigger-id> --clear-event-filte
 | `view` | 讀取儲存的檢視，列出檢視裡的任務 |
 | `doc` | 搜尋、讀取和編輯知識庫中的文件和資料夾；在文件討論裡回覆；查看和還原歷史版本 |
 | `agent`、`skill`、`squad` | 管理 AI 代理、skill 和小隊 |
+| `chat` | [搜尋目前的對話](#chat-history) |
 | `autopilot` | 管理自動化、觸發器和執行歷史 |
 | `workspace` | 建立、檢視、切換工作區和邀請成員 |
 | `repo` | 管理工作區倉庫，並把倉庫檢出到本機 |
@@ -469,8 +486,6 @@ multica autopilot trigger-update <autopilot-id> <trigger-id> --clear-event-filte
 | `auth`、`login`、`setup` | 登入、檢視認證狀態和初始化連線 |
 | `config` | 檢視或修改當前 CLI profile 的本地配置 |
 | `update`、`version` | 更新 CLI 或檢視版本 |
-
-`multica chat` 讀取的是**AI 代理當前正在處理的外部聊天會話**，主要供聊天整合中的 AI 代理使用，不能用來瀏覽任意工作區對話。
 
 ## ID 和輸出格式
 
@@ -518,7 +533,7 @@ CLI 配置檔案包含可代表你訪問 Multica 的令牌。不要提交到倉�
 
 ### 任務附件
 
-`issue create`、`issue update` 和 `issue comment add` 的每個 `--attachment` 接受一個完整檔案路徑，保留檔名中的逗號和雙引號。多個檔案須重複 flag，例如 `--attachment 'report,final.csv' --attachment notes.txt`。省略 flag 時不新增附件；顯式傳入空路徑會報錯。所有本地路徑都通過檢查後才開始上傳。
+`issue create`、`issue update`、`issue comment add` 和 `issue question ask` 的每個 `--attachment` 接受一個完整檔案路徑，保留檔名中的逗號和雙引號。多個檔案須重複 flag，例如 `--attachment 'report,final.csv' --attachment notes.txt`。省略 flag 時不新增附件；顯式傳入空路徑會報錯。所有本地路徑都通過檢查後才開始上傳。
 
 從舊 CSV 解析方式遷移：要新增兩個檔案，將 `--attachment a,b` 改為 `--attachment a --attachment b`。前一種寫法現在只選擇名為 `a,b` 的單個檔案。舊用法 `--attachment '"report,final.csv"'` 中額外的 CSV 雙引號也須移除，改用 `--attachment 'report,final.csv'`；只有檔名本身包含雙引號時才保留。
 
@@ -544,7 +559,7 @@ CLI 配置檔案包含可代表你訪問 Multica 的令牌。不要提交到倉�
 | | `pull-requests link <id> <pr-url>` | 關聯一個已同步、但標題和分支裡沒有任務編號的 PR | 也能恢復用 `unlink` 移除的 PR |
 | | `pull-requests unlink <id> <pr>` | 移除關聯的 PR，之後不會再自動關聯 | `<pr>` 可以是 PR 連結、編號或 id |
 | | `comment list/add/update/delete/resolve/unresolve/pin/unpin` | 管理評論 | `add`：`--content` / `--content-stdin` / `--content-file`、`--parent`、`--attachment`、`--action`、`--steer`、`--steer-active`、`--idempotency-key`；`update`：`--expected-revision`（必填）、`--content` / `--content-stdin` / `--content-file`；`list`：`--since`、`--thread`、`--tail`、`--recent`、`--roots-only`、`--summary`、`--compact`、`--full`；`pin` / `unpin`：置頂或取消置頂任務評論 |
-| | `question ask <issue-id>` | 送出一張提問卡片，智能體下一輪等它的回答；參見[回答智能體的提問](/comments#回答智能體的提問) | `--file`（必填，JSON 格式的問題）、`--content` / `--content-stdin` / `--content-file`、`--parent`、`--idempotency-key` |
+| | `question ask <issue-id>` | 送出一張提問卡片，智能體下一輪等它的回答；參見[回答智能體的提問](/comments#回答智能體的提問) | `--file`（必填，JSON 格式的問題）、`--content` / `--content-stdin` / `--content-file`、`--parent`、`--attachment`、`--idempotency-key` |
 | | `timeline <id>` | 按時間列出活動記錄和評論 | `--action`（可重複）、`--activity-only`、`--since`、`--tail` |
 | | `wakeup events/list/get/create/update/disable/trigger/delete/checkin/runs` | 管理任務喚醒，詳見[任務喚醒](/issue-wakeups) | `create` / `update`：`--agent-id`、`--kind`（`event`、`at`、`every`、`cron`）、`--event`、`--mode`（`once`、`continuous`）、`--max-fires`、`--at` / `--after`、`--every`、`--cron`、`--timezone`、`--until-*` 條件、`--expires-in` / `--expires-at`、`--instruction` / `--instruction-file`；`checkin`：`--note` |
 | | `subscriber list/add/remove <issue-id>` | 管理訂閱者 | `--user`、`--user-id`（預設為當前使用者） |
@@ -604,7 +619,9 @@ CLI 配置檔案包含可代表你訪問 Multica 的令牌。不要提交到倉�
 | | `briefs <squad>` | 查看每個 AI 代理成員實際收到的小隊內容；需要有管理該小隊的權限 | `--agent`（名稱或 ID） |
 | | `member list/add/set-role/remove` | 管理小隊成員 | |
 | | `activity <issue-id> <outcome>` | 記錄隊長評價 | |
-| `chat` | `history`、`thread [id]` | 讀取 AI 代理當前正在處理的外部聊天會話 | `--limit`、`--before` |
+| `chat` | `history` | 讀取目前對話的最新訊息 | `--limit`、`--before`、`--around`、`--window` |
+| | `thread [id]` | 讀取目前 Slack 頻道中的討論串 | `--limit`、`--before` |
+| | `search <query>` | [搜尋目前對話中已儲存的訊息](#chat-history) | `--limit` |
 | | `wakeup create/list/get/update/cancel/finish/checkin` | 管理目前聊天執行的跟進；見[聊天喚醒](#chat-wakeups) | `--title`, `--instruction` / `--instruction-file`, `--until-*`, `--at` / `--after`, `--every`, `--expires-in` / `--expires-at`; `checkin`: `--note` |
 | `inbox` | `list` | [列出通知](/inbox)，不標為已讀；`--archived` 或 `--snoozed` 改為列出封存或稍後提醒的內容 | `--unread`、`--issue`、`--since`（RFC 3339、`2h`、`1d`、`1w`）、`--project`、`--type`、`--output`（`table` 或 `json`）；`--archived` 讀取全部分頁 |
 | | `count` | 目前工作區及你所在各工作區的未讀數；AI 代理執行時只回傳所在工作區 | `--output` |

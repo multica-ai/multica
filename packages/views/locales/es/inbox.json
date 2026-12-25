@@ -56,6 +56,7 @@
       "days": "{{count}} d"
     },
     "archived_title": "Archivado",
+    "waiting_title": "En espera",
     "snoozed_title": "Pospuestos",
     "archived_empty": "No hay notificaciones archivadas",
     "unarchive_tooltip": "Desarchivar",
@@ -64,11 +65,13 @@
     "loading_more": "Cargando…",
     "retry": "Reintentar",
     "needs_me_title": "Requiere atención",
+    "updates_title": "Novedades",
     "working_title": "En curso",
     "needs_me_caught_up": "Nada pendiente por tu parte",
-    "needs_me_caught_up_hint": "Los asuntos volverán aquí cuando terminen los agentes",
+    "needs_me_caught_up_hint": "Aquí aparecen las preguntas, menciones y fallos",
     "working_display_settings": "Ajustes de vista",
     "working_settings_title": "Vista en curso",
+    "notifications_title": "Notificaciones",
     "working_compact_label": "Vista compacta",
     "working_compact_hint": "Filas de una línea para ver más tareas",
     "working_workspace_label": "Mostrar todo el espacio",
@@ -91,22 +94,14 @@
     "quick_create_failed_body": "El agente no creó la tarea esta vez. Tu texto se conserva abajo, así que puedes enviarlo de nuevo.",
     "technical_details": "Detalles técnicos",
     "resubmit": "Enviar de nuevo",
-    "autopilot_quota_exceeded_body": "Este espacio de trabajo alcanzó su límite de {{limit}} ejecuciones de autopilot del periodo actual. Las siguientes ejecuciones no se iniciarán hasta que la asignación se restablezca {{resetAt}}, o hasta que el espacio de trabajo mejore su plan o compre más ejecuciones.",
-    "app_tool_calls_quota_exceeded_body": "Este espacio de trabajo usó sus {{limit}} llamadas a aplicaciones de este mes. Los agentes no pueden usar herramientas de aplicaciones hasta que el límite se restablezca {{resetAt}}, o hasta que el espacio de trabajo mejore su plan o añada puestos.",
+    "app_tool_calls_quota_exceeded_body": "Este espacio de trabajo usó todas sus {{limit}} llamadas a aplicaciones. Los agentes no pueden usar herramientas de aplicaciones hasta que el límite se restablezca {{resetAt}}, o hasta que el espacio de trabajo mejore su plan o añada puestos.",
     "app_tool_calls_quota_action": "Gestionar facturación",
     "project_owner_joined_body": "{{name}} es propietario del espacio de trabajo y se ha añadido a este proyecto privado. Ahora puede ver sus tareas, comentarios y archivos adjuntos.",
     "open_project": "Abrir proyecto",
     "open_app": "Abrir app",
-    "autopilot_quota_upgrade": "Ver opciones",
     "archive": "Archivar",
     "unarchive": "Desarchivar",
-    "open_doc": "Abrir documento",
-    "autopilot_quota_upgrade_action": "Mejorar plan",
-    "autopilot_quota_addon_action": "Comprar más ejecuciones",
-    "autopilot_quota_portal_action": "Gestionar facturación",
-    "autopilot_quota_contact_upgrade": "Pide a un propietario o administrador del espacio de trabajo que mejore el plan.",
-    "autopilot_quota_contact_addon": "Pide a un propietario o administrador del espacio de trabajo que compre más ejecuciones.",
-    "autopilot_quota_contact_addon_or_upgrade": "Pide a un propietario o administrador del espacio de trabajo que compre más ejecuciones o mejore el plan."
+    "open_doc": "Abrir documento"
   },
   "types": {
     "issue_assigned": "Asignada",
@@ -136,6 +131,7 @@
     "app_tool_calls_quota_exceeded": "Límite de llamadas a aplicaciones alcanzado",
     "app_action_requested": "Necesita tu confirmación",
     "agent_question": "Espera tu respuesta",
+    "question_follow_up": "Pendiente de seguimiento",
     "app_action_reminder": "La confirmación caduca pronto",
     "app_connect_requested": "Conectar una aplicación",
     "app_action_result": "Resultado de la acción de la aplicación",
@@ -157,8 +153,11 @@
     "commented": "Comentó",
     "created_with_agent": "Creada con agente: {{identifier}}",
     "autopilot_quota_blocked": "Ejecución bloqueada porque se alcanzó el límite",
-    "app_tool_calls_quota_blocked": "Los agentes ya no pueden usar herramientas de aplicaciones este mes",
-    "children_done_stage": "Sub-tareas de la etapa {{stage}} finalizadas"
+    "app_tool_calls_quota_blocked": "Los agentes no pueden usar herramientas de aplicaciones hasta que el límite se restablezca",
+    "children_done_stage": "Sub-tareas de la etapa {{stage}} finalizadas",
+    "children_delivered": "Subtareas entregadas",
+    "children_stopped": "Subtareas detenidas; sin entregar: {{undelivered}}",
+    "autopilot_quota_not_run": "{{title}} no se ejecutó"
   },
   "toasts": {
     "source_context_retry_started": "Reintento iniciado con el contexto original",
@@ -201,6 +200,7 @@
     "unarchive_failed": "No se ha podido desarchivar",
     "archived_load_failed": "No se han podido cargar las notificaciones archivadas",
     "load_failed": "No se han podido cargar las notificaciones",
+    "waiting_load_failed": "No se han podido cargar las tareas en espera",
     "filters_load_failed": "No se han podido cargar los filtros",
     "delete_failed": "No se pudo eliminar la notificación. Inténtalo de nuevo.",
     "unsubscribe_archive_failed": "No se pudo dar de baja",
@@ -232,6 +232,11 @@
     "subtree_one": "Esta tarea y su {{count}} subtarea",
     "subtree_other": "Esta tarea y sus {{count}} subtareas",
     "subtree_unknown": "Esta tarea y sus subtareas"
+  },
+  "waiting": {
+    "resumes_at": "Se reanuda {{time}}",
+    "view_empty": "Nada en espera",
+    "view_empty_description": "Cuando un agente espera a que se fusione un PR, termine la CI o llegue una hora concreta, la tarea espera aquí."
   },
   "snooze": {
     "action": "Posponer",

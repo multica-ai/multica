@@ -51,7 +51,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { issueIdentifierOptions } from "@multica/core/issues/queries";
 import { workspaceListOptions } from "@multica/core/workspace/queries";
 import { isIssueIdentifier } from "@multica/ui/markdown/issue-identifiers";
-import type { AgentSkillSummary, Attachment } from "@multica/core/types";
+import type { AgentSkillRef, Attachment } from "@multica/core/types";
 import {
   parseMarkdownChunked,
   MARKDOWN_CHUNK_THRESHOLD,
@@ -252,7 +252,7 @@ interface ContentEditorBaseProps {
   /** "execute" for Chat & Issue comments; "reference" elsewhere (descriptions, docs, autopilots). */
   skillPickerMode?: "execute" | "reference";
   /** Target agent's enabled skills pinned first in the `$` picker. */
-  slashSkills?: AgentSkillSummary[];
+  slashSkills?: AgentSkillRef[];
   /**
    * Show a hover handle beside each block: "+" opens the block menu on a new
    * line below, and the grip drags the block or opens turn-into, duplicate and
@@ -277,9 +277,9 @@ interface ContentEditorBaseProps {
   /** True while the caller's attachment inventory is still being fetched. */
   attachmentsLoading?: boolean;
   /**
-   * Flush a pending debounced `onUpdate` when the editor unmounts instead of
-   * dropping it. Default false ON PURPOSE: most composers clear their draft
-   * without first consuming the pending update (comment edit cancel,
+   * Flush a pending debounced `onUpdate` when the editor unmounts or the page
+   * closes instead of dropping it. Default false ON PURPOSE: most composers
+   * clear their draft without first consuming the pending update (comment edit cancel,
    * feedback submit), and a flush there would hand the discarded content
    * right back to `onUpdate`, resurrecting the cleared draft. A host that must
    * order the write against its own cleanup (create-issue) calls
@@ -484,6 +484,7 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
   ) {
     const debounceRef = useRef<ReturnType<typeof setTimeout>>(undefined);
     const flushPendingOnUnmountRef = useRef(flushPendingOnUnmount);
+    const deferUpdateDuringCompositionRef = useRef(deferUpdateDuringComposition);
     // The document at `onUpdate` time, awaiting its debounce fire. The unmount
     // flush serializes this copy — it runs mid-teardown and can't assume the
     // editor instance is still readable. Holding the document rather than its
@@ -511,7 +512,7 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
     // set is built once at mount, so a directly-captured options object would
     // freeze whatever closures existed then and stop seeing new quick actions.
     const quickActionMenuRef = useRef<BuiltinCommandSuggestionOptions | undefined>(quickActionMenu);
-    const slashSkillsRef = useRef<AgentSkillSummary[]>(slashSkills ?? []);
+    const slashSkillsRef = useRef<AgentSkillRef[]>(slashSkills ?? []);
     const quickActionMenuListeners = useRef(new Set<() => void>());
     const lastEmittedRef = useRef<string | null>(null);
     // `content` already consumes the initial synchronized value when Tiptap
@@ -631,6 +632,7 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
     quickActionMenuRef.current = quickActionMenu;
     slashSkillsRef.current = slashSkills ?? [];
     flushPendingOnUnmountRef.current = flushPendingOnUnmount;
+    deferUpdateDuringCompositionRef.current = deferUpdateDuringComposition;
 
     const queryClient = useQueryClient();
 
@@ -934,8 +936,9 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
     // not flushed — see the `flushPendingOnUnmount` prop doc for why. When the
     // owner opted in, emit the markdown cached at `onUpdate` time so a long
     // debounce can't swallow the last edit when the surrounding modal closes.
+    // Closing the window or reloading never unmounts, so `pagehide` flushes too.
     useEffect(() => {
-      return () => {
+      const flushPending = () => {
         if (!debounceRef.current) return;
         clearTimeout(debounceRef.current);
         debounceRef.current = undefined;
@@ -949,6 +952,19 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
         if (pending === lastEmittedRef.current) return;
         lastEmittedRef.current = pending;
         onUpdateRef.current?.(pending, base);
+      };
+      const onPageHide = () => {
+        if (!flushPendingOnUnmountRef.current) return;
+        // Unconfirmed IME text stays local, as it does for the timer. The timer
+        // is left armed in case the back/forward cache restores the page.
+        const ed = pendingFlushRef.current?.editor;
+        if (deferUpdateDuringCompositionRef.current && ed && !ed.isDestroyed && ed.view.composing) return;
+        flushPending();
+      };
+      window.addEventListener("pagehide", onPageHide);
+      return () => {
+        window.removeEventListener("pagehide", onPageHide);
+        flushPending();
       };
     }, []);
 

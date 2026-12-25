@@ -317,6 +317,12 @@ it("lists the sub-issue system rule with its source and turns it off per issue",
   await waitFor(() => expect(updateSystem).toHaveBeenCalledWith("parent", "child_done", { enabled: false }));
 });
 
+it("names a system rule that waits for delivery", async () => {
+  rows = [{ ...systemRow(), condition: { type: "children_done", timing: "delivered" } }];
+  mount();
+  expect(await screen.findByRole("row", { name: /Parent issue/ })).toHaveTextContent("When all sub-issues are delivered");
+});
+
 it("shows a system rule save failure after leaving the wakeup list", async () => {
   let rejectRequest!: (error: Error) => void;
   updateSystem.mockReset().mockReturnValueOnce(new Promise((_, reject) => { rejectRequest = reject; }));
@@ -460,4 +466,14 @@ it("keeps the empty list when only the current scope has no wakeups", async () =
   mount();
   expect(await screen.findByText("No matching wakeups")).toBeInTheDocument();
   expect(screen.queryByRole("region", { name: "Bring agents back at the right moment" })).toBeNull();
+});
+
+it("shows when a timed rule fires next, but not when a condition is checked next", async () => {
+  rows[0] = { ...rows[0]!, next_fire_at: "2099-01-01T09:00:00Z" };
+  rows[1] = { ...rows[1]!, kind: "every", interval_seconds: 3600, next_fire_at: "2099-01-01T09:00:00Z" };
+  mount();
+  const condition = await screen.findByRole("row", { name: /Issue a/ });
+  const timed = screen.getByRole("row", { name: /Issue b/ });
+  expect(within(timed).getByTitle(/2099/)).toBeVisible();
+  expect(within(condition).queryByTitle(/2099/)).toBeNull();
 });

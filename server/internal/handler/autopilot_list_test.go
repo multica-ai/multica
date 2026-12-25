@@ -33,10 +33,10 @@ func insertListTestAutopilot(t *testing.T, agentID, title string) string {
 	return id
 }
 
-// TestListAutopilots_DerivedFields guards the three list-only derived
+// TestListAutopilots_DerivedFields guards the list-only derived
 // columns added for the list UI (trigger badges, next run, last-run
 // outcome): trigger_kinds/next_run_at must consider ENABLED triggers only,
-// last_run_status must be the most recent run's status, and all three must
+// last_run_status must be the most recent run's status, and all of them must
 // be omitted entirely when there is nothing to derive (the optional-field
 // contract older clients rely on).
 func TestListAutopilots_DerivedFields(t *testing.T) {
@@ -58,6 +58,10 @@ func TestListAutopilots_DerivedFields(t *testing.T) {
 		 VALUES ($1, 'webhook', true, 'list-derived-tok')`,
 		`INSERT INTO autopilot_trigger (autopilot_id, kind, enabled)
 		 VALUES ($1, 'api', false)`,
+		`INSERT INTO autopilot_trigger (autopilot_id, kind, enabled, cron_expression, timezone, next_run_at)
+		 VALUES ($1, 'schedule', true, '0 18 * * 5', 'Asia/Shanghai', now() + interval '30 minutes')`,
+		`INSERT INTO autopilot_trigger (autopilot_id, kind, enabled, cron_expression, timezone)
+		 VALUES ($1, 'schedule', false, '0 3 * * *', 'UTC')`,
 	} {
 		if _, err := testPool.Exec(ctx, q, withData); err != nil {
 			t.Fatalf("failed to insert trigger: %v", err)
@@ -105,6 +109,11 @@ func TestListAutopilots_DerivedFields(t *testing.T) {
 	if s, _ := rich["next_run_at"].(string); s == "" {
 		t.Errorf("next_run_at: expected the enabled schedule trigger's time, got %v", rich["next_run_at"])
 	}
+	// Soonest next run first, and the disabled schedule stays out.
+	schedules, _ := json.Marshal(rich["schedules"])
+	if want := `[{"cron_expression":"0 18 * * 5","timezone":"Asia/Shanghai"},{"cron_expression":"0 9 * * *","timezone":"UTC"}]`; string(schedules) != want {
+		t.Errorf("schedules = %s, want %s", schedules, want)
+	}
 	if rich["last_run_status"] != "failed" {
 		t.Errorf("last_run_status: expected most recent run (failed), got %v", rich["last_run_status"])
 	}
@@ -113,7 +122,7 @@ func TestListAutopilots_DerivedFields(t *testing.T) {
 	if !ok {
 		t.Fatalf("autopilot %s missing from list", bare)
 	}
-	for _, key := range []string{"trigger_kinds", "next_run_at", "last_run_status"} {
+	for _, key := range []string{"trigger_kinds", "next_run_at", "last_run_status", "schedules"} {
 		if _, present := plain[key]; present {
 			t.Errorf("%s: expected field omitted for autopilot with no triggers/runs, got %v", key, plain[key])
 		}

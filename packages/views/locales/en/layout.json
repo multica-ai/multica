@@ -8,6 +8,7 @@
     "autopilots": "Autopilots",
     "agents": "Agents",
     "squads": "Squads",
+    "agents_and_squads": "Agents & squads",
     "usage": "Analytics",
     "runtimes": "Runtimes",
     "skills": "Skills",
@@ -64,6 +65,59 @@
       "next": "Next",
       "done": "Got it",
       "page": "Update {{current}} of {{total}}"
+    }
+  },
+  "layout_tour": {
+    "skip": "Skip",
+    "next": "Next",
+    "go_to_project": "Show me in a project",
+    "done": "Got it",
+    "progress": "Step {{current}} of {{total}}",
+    "top": {
+      "title": "Start here every day",
+      "new_issue": "Works from any page",
+      "new_issue_collapsed": "Expand the sidebar, at the top",
+      "inbox": "Clear Needs me first",
+      "chat": "Your past conversations"
+    },
+    "dock": {
+      "title": "Everything else is down here",
+      "agents": "Create agents here",
+      "runtimes": "See what's online",
+      "usage": "Tokens and cost",
+      "quota": "See what's left",
+      "settings": "Members, preferences, skills"
+    },
+    "lead": {
+      "title": "Pick a Lead Agent first",
+      "title_chosen": "Tell {{agent}} your goal",
+      "title_on_board": "Talk to your Lead Agent",
+      "body": "Tell it your goal. It splits the work and follows up.",
+      "body_chosen": "It splits the work and follows up. Select its name to switch.",
+      "body_on_board": "Select {{chat}} and tell it your goal. It splits the work and follows up."
+    },
+    "create": {
+      "title": "Start with a project",
+      "body": "Create a project, pick a Lead Agent, and tell it your goal."
+    },
+    "board": {
+      "title": "{{view}} is here",
+      "body": "Switch between it and {{chat}} any time. This device remembers your choice."
+    },
+    "classic_note": "Prefer the classic layout? Switch back from your avatar. This device only. Projects keep the new layout, and classic will be removed later.",
+    "card": {
+      "title": "A new look",
+      "close": "Close",
+      "open_sidebar": "Select {{icon}} at the top left to open the sidebar",
+      "new_issue": "Top of the sidebar",
+      "inbox": "Clear Needs me first",
+      "agents": "Bottom of the sidebar, create agents",
+      "board": "Switch at the top of a project"
+    },
+    "replay": {
+      "title": "Tour of the new layout",
+      "body": "Where chat, agents, your inbox, and the board are now.",
+      "action": "Show me again"
     }
   },
   "star_prompt": {
@@ -217,13 +271,13 @@
       "needs_attention": "Needs attention",
       "stuck_one": "{{count}} run waiting on an offline runtime",
       "stuck_other": "{{count}} runs waiting on an offline runtime",
+      "machine_offline_one": "{{machine}} offline · {{count}} run waiting",
+      "machine_offline_other": "{{machine}} offline · {{count}} runs waiting",
       "working_now": "Working now",
       "show_more_agents": "Show {{count}} more...",
       "show_fewer_agents": "Show fewer",
       "running_tasks_one": "{{count}} run in progress",
       "running_tasks_other": "{{count}} runs in progress",
-      "waiting_tasks_one": "{{count}} waiting to resume",
-      "waiting_tasks_other": "{{count}} waiting to resume",
       "running_and_waiting_tasks": "{{running}} running · {{waiting}} waiting",
       "all_agents": "All agents",
       "my_agents": "My agents",
@@ -338,6 +392,7 @@
     "quota_attention": "Runtime quota low",
     "add_to_sidebar": "Add to sidebar",
     "remove_from_sidebar": "Remove from sidebar",
+    "sidebar_not_loaded": "The sidebar hadn't loaded, so your change wasn't saved. Try again.",
     "open_project": "Open project",
     "create_first_agent": "Create first agent",
     "create_first_project": "Create first project",
@@ -360,6 +415,7 @@
     "hide_section": "Hide {{section}} section",
     "hide_entry": "Hide {{name}} from sidebar",
     "toggle_item_visibility": "Toggle {{name}}",
-    "drag_section_handle": "Reorder {{section}}"
+    "drag_section_handle": "Reorder {{section}}",
+    "save_failed": "Couldn't save the layout change"
   }
 }
