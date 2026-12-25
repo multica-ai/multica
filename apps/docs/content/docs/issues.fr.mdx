@@ -25,6 +25,8 @@ Une tâche est l'unité de base de Multica pour organiser le travail : une fonct
 
 La description d'une tâche utilise le même éditeur par blocs que les [documents d'espace de travail](/workspace-docs) : tapez `/` pour insérer des titres, listes, encadrés, sections dépliables, blocs de code (avec sélecteur de langage filtrable), diagrammes Mermaid, tableaux ou fichiers ; utilisez les poignées de bloc sur la page de la tâche ou `⌥↑` / `⌥↓` (`Alt+↑` / `Alt+↓`) pour réordonner les blocs ; faites glisser les bords d'une image pour la redimensionner et ajouter une légende ; et tapez `#` pour lier rapidement une autre tâche. Le menu `/` fonctionne aussi dans la fenêtre de création.
 
+Le titre et la description s'enregistrent automatiquement. Pendant la modification du titre, `Esc` annule la saisie, et un titre laissé vide reprend sa valeur précédente. Si un enregistrement échoue, votre texte reste en place, avec **Réessayer** et un moyen de revenir à la version enregistrée. Il est conservé sur cet appareil, même après une actualisation, jusqu'à ce que vous choisissiez. Les modifications faites hors ligne sont enregistrées à la reconnexion.
+
 Sur le Web et dans Desktop, ouvrez la date de début, l'échéance ou une propriété personnalisée de type date. Saisissez `vendredi` au-dessus du calendrier, vérifiez la date proposée et appuyez sur `Entrée`. La commande **Définir l'échéance** accepte la même saisie. Ces champs enregistrent uniquement le jour. Pour réveiller un agent à une heure précise, utilisez un [réveil de tâche](/issue-wakeups#create).
 
 ![Détail d'une tâche : description, discussion, propriétés à droite et journal d'exécution](/images/docs/quickstart-run-result.webp)
@@ -44,6 +46,7 @@ Choisissez un assigné dans **Assigner à** en haut — un **membre**, un **agen
 - **Génération automatique du titre** : si le titre est vide, un texte court sur une seule ligne (60 caractères maximum, sans liens, mentions, pièces jointes ni contexte de commentaire) devient directement le titre. Les descriptions plus longues ou structurées sont conservées telles quelles tandis que le [LLM côté serveur](/environment-variables#llm-côté-serveur) résume un titre concis, avec repli silencieux sur la première phrase si le modèle n'est pas configuré ou expire.
 - **Barre de sélection rapide mixte** : jusqu'à trois membres, agents et squads fréquemment assignés s'affichent à côté de **Assigner à** ; cliquez ou appuyez sur `⌥1`–`⌥3` (`Alt+1`–`Alt+3` sous Windows et Linux) pour changer, cliquez sur **×** pour revenir à Non assigné, ou ouvrez le chevron pour rechercher toutes les cibles autorisées.
 - **Toutes les propriétés sur place** : statut, projet, priorité, étiquettes, dates de début et d'échéance, tâches parentes/sous-tâches, propriétés personnalisées, pièces jointes, dictée vocale et **En créer un autre** sont accessibles sans changer de mode. Choisissez les champs toujours visibles dans **Paramètres → Préférences → Champs affichés à la création de tâches**.
+- Avec **En créer un autre**, la tâche suivante conserve le projet, le statut et la personne assignée. Vous pouvez changer de projet ou le retirer dans la barre d’outils.
 - **Récupération des anciennes notifications** : les notifications d'échec issues d'anciens clients utilisant la création rapide en arrière-plan conservent **Modifier dans le formulaire** et **Soumettre à nouveau** pour rouvrir cette fenêtre dans un brouillon isolé avec le texte d'origine, l'assigné et les pièces jointes encore accessibles.
 
 ## Choisir l'assigné
@@ -137,7 +140,7 @@ Les fichiers que les membres et les agents envoient dans les commentaires sont r
 
 Envoyer de nouveau un fichier de même nom et de même type ajoute une version au même livrable. La section ne l'affiche qu'une fois, avec son numéro de version (par exemple `v2`), et chaque carte de fichier dans les commentaires indique sa version. Dans la visionneuse, cliquez sur le numéro de version pour passer à une version plus ancienne, et sur **Afficher dans les commentaires** pour revenir au commentaire qui l'a envoyée.
 
-Ouvrez un fichier Markdown ou PDF depuis la description, un commentaire ou les **Livrables** pour le lire dans le panneau de droite. Le statut et le responsable restent modifiables dans l’en-tête. Faites glisser le séparateur pour régler la largeur. Le bouton du panneau ou `Cmd/Ctrl + /` masque ou rétablit tout le panneau. Revenez à la disposition initiale avec la flèche de retour ou **×** si le panneau était fermé. Dans une fenêtre étroite, le document s’ouvre en plein écran.
+Ouvrez un fichier Markdown ou PDF depuis la description, un commentaire ou les **Livrables** pour le lire dans le panneau de droite. Le statut et le responsable restent modifiables sous le titre de la tâche. Faites glisser le séparateur pour régler la largeur. Le bouton du panneau ou `Cmd/Ctrl + /` masque ou rétablit tout le panneau. Revenez à la disposition initiale avec la flèche de retour ou **×** si le panneau était fermé. Dans une fenêtre étroite, le document s’ouvre en plein écran.
 
 <DeliverablesDemo />
 
@@ -149,7 +152,7 @@ Un travail plus important peut être découpé en sous-tâches : la tâche paren
 
 Les sous-tâches directes d'une tâche sont listées sous **Sous-tâches**, sous sa description, avec une progression qui compte toutes les sous-tâches. Ouvrez-en une depuis cette liste.
 
-Lorsqu'une tâche possède une tâche parente ou des sous-tâches, l'en-tête **Tâche parente** de la barre latérale et l'en-tête de la liste **Sous-tâches** sous la description proposent un bouton **Voir l'arborescence** pour afficher la hiérarchie complète de la racine aux feuilles, mettre en évidence la tâche actuelle, replier des branches et accéder à n'importe quelle tâche.
+Lorsqu'une tâche possède une tâche parente ou des sous-tâches, la ligne de la tâche parente sous le titre et l'en-tête de la liste **Sous-tâches** sous la description proposent un bouton **Voir l'arborescence** pour afficher la hiérarchie complète de la racine aux feuilles, mettre en évidence la tâche actuelle, replier des branches et accéder à n'importe quelle tâche.
 
 Les sous-tâches peuvent recevoir une **Étape** pour avancer par lots — 1, 2, 3. Une étape ultérieure attend automatiquement que toutes les sous-tâches des étapes précédentes atteignent `done` ou `cancelled` : les sous-tâches assignées dans un statut à démarrage automatique (comme `todo`) démarrent automatiquement une fois les étapes précédentes terminées, tandis que celles laissées dans un statut en attente ou non assignées (dans un statut sans transfert de workflow) restent en pause et réveillent l'assigné du parent pour les vérifier puis les promouvoir ou les assigner. Le parent est aussi réveillé lorsque toutes les sous-tâches sont terminées (les sous-tâches sans étape forment un seul lot et notifient une fois qu'elles sont toutes closes). Voir [Relations](#relations) et [Réveils de tâches](/issue-wakeups) pour les règles complètes.
 
@@ -186,7 +189,7 @@ Un clic sur une carte ou une ligne ouvre par défaut la page complète. Choisiss
 
 Une mention de tâche fonctionne de la même façon : faites Maj+clic dessus, ou survolez-la et choisissez **Aperçu** sur sa carte, sur la page d'une tâche, dans la boîte de réception et sur la page **Discussion**. Sur la page d'une tâche et dans la boîte de réception, l'aperçu partage l'emplacement de droite avec la barre des propriétés et les aperçus de fichiers sans superposition, et `J` / `K` (ou les flèches de l'en-tête) parcourent les tâches mentionnées dans la tâche ou la conversation en cours.
 
-Quand l'aperçu est ouvert et que le contexte compte plusieurs tâches, `J` / `K` passent à la tâche suivante ou précédente (les flèches sont masquées lorsqu'une seule tâche est présente), `H` / `L` passent d'une colonne à l'autre dans un tableau, et `Esc` le ferme. **Ouvrir la page complète** mène à la page de la tâche.
+Quand l'aperçu est ouvert et que le contexte compte plusieurs tâches, `J` / `K` passent à la tâche suivante ou précédente (les flèches sont masquées lorsqu'une seule tâche est présente), `H` / `L` passent d'une colonne à l'autre dans un tableau, et `Esc` le ferme. Cliquez sur le numéro de la tâche dans l’en-tête de l’aperçu pour ouvrir la page complète.
 
 ## Modifications groupées
 
@@ -204,7 +207,7 @@ Les modifications réversibles sur une tâche (statut, responsable, priorité, p
 
 ## Relations [#relations]
 
-La section **Relations** du panneau latéral regroupe les bloqueurs non terminés (**Bloquée par**), les tâches non terminées qui attendent celle-ci (**Bloque**) et les **Doublons**. Elle reste masquée lorsqu'elle est vide ; ajoutez une relation depuis son bouton **+**, la ligne d'ajout en bas du panneau latéral ou le sous-menu **Relations** du menu d'actions de la tâche.
+La section **Relations** du panneau latéral regroupe les bloqueurs non terminés (**Bloquée par**), les tâches non terminées qui attendent celle-ci (**Bloque**) et les **Doublons**. Elle reste masquée lorsqu'elle est vide ; ajoutez une relation depuis son bouton **+**, **Ajouter** dans le panneau latéral ou le sous-menu **Relations** du menu d'actions de la tâche.
 
 ### Bloqueurs et tâches en attente
 

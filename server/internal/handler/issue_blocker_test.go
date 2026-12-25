@@ -112,7 +112,7 @@ func TestIssueBlockerChecksSkipNewTopLevelIssues(t *testing.T) {
 	if _, err := tx.Exec(ctx, `
 		CREATE OR REPLACE FUNCTION check_issue_blocker_graph(ws uuid, target uuid) RETURNS void
 		LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'blocker checks ran'; END $$;
-		CREATE OR REPLACE FUNCTION arm_issue_blocker_wakeup(ws uuid, target uuid) RETURNS void
+		CREATE OR REPLACE FUNCTION arm_issue_blocker_wakeup(ws uuid, target uuid, changed uuid DEFAULT NULL) RETURNS void
 		LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'blocker checks ran'; END $$;
 	`); err != nil {
 		t.Fatal(err)

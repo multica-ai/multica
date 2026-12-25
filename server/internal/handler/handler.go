@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/go-webauthn/webauthn/webauthn"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -486,6 +487,16 @@ type Handler struct {
 	// error rather than silently storing plaintext. Wired in
 	// cmd/server/router.go after New.
 	VCSSecretBox *secretbox.Box
+	// TwoFactorSecretBox seals the authenticator secrets of accounts with
+	// two-step verification. Nil when MULTICA_TWO_FACTOR_SECRET_KEY is not
+	// configured: nobody can then set two-step verification up, so no secret
+	// is ever stored in the clear.
+	TwoFactorSecretBox *secretbox.Box
+	// Passkeys is the WebAuthn relying party passkeys are registered for and
+	// checked against. Nil when the app is not served from an address
+	// passkeys work on (HTTPS and a domain name): nobody can then add or use
+	// one, and two-step verification falls back to its other methods.
+	Passkeys *webauthn.WebAuthn
 	// AgentSecrets seals agent custom_env / custom_args / mcp_config and
 	// workspace MCP server configs at rest. Nil when no key is configured,
 	// which keeps plaintext storage (see internal/agentsecret). Wired in
@@ -566,10 +577,12 @@ func New(queries *db.Queries, txStarter txStarter, hub *realtime.Hub, bus *event
 	}
 	taskSvc.Analytics = analyticsClient
 	taskSvc.SourceContextStorage = store
-	// Chat follow-up suggestions run through the same internal LLM layer that
-	// backs auto-titling. A deployment with no MULTICA_LLM_* configuration gets
-	// a disabled client, which turns the feature off rather than failing.
+	// Chat follow-up suggestions and Project chat rolling summaries run through
+	// the same internal LLM layer that backs auto-titling. A deployment with no
+	// MULTICA_LLM_* configuration gets a disabled client, which turns LLM
+	// assistance off rather than failing.
 	taskSvc.QuickActions = llmClient
+	taskSvc.RollingSummary = llmClient
 	h := &Handler{
 		Queries:                      queries,
 		ReadSelector:                 dbreader.NewPrimaryOnly(queries),

@@ -7,7 +7,6 @@ import { PanelDisclosure } from "../../layout/panel-nav";
 import {
   Check,
   ChevronRight,
-  User,
 } from "@multica/ui/icons";
 import { cn } from "@multica/ui/lib/utils";
 import { Button } from "@multica/ui/components/ui/button";
@@ -39,9 +38,12 @@ import {
   useProjectPriorityLabels,
   useProjectStatusLabels,
 } from "./labels";
+import { ArchivedProjectTag } from "./project-archive";
+import { ProjectTitleButton } from "./project-title-button";
 import { ProjectAccessControl } from "./project-access";
 import { ProjectDueDatePicker } from "./project-due-date-picker";
 import { ProjectLeadPicker } from "./project-lead-picker";
+import { ProjectLeadValue } from "./project-lead-value";
 import { ProjectResourcesSection } from "./project-resources-section";
 import { ProjectStartDatePicker } from "./project-start-date-picker";
 
@@ -101,9 +103,12 @@ export function ProjectWorkbenchOverview({
       <div className="mx-auto max-w-2xl space-y-6">
         {/* Title + Flush-Left Core Properties Strip */}
         <div className="border-b border-border/60 pb-4">
-          <h2 className="text-title font-semibold tracking-tight text-foreground">
-            {project.title}
-          </h2>
+          <div className="flex items-center justify-between gap-3">
+            <h2 className="flex min-w-0">
+              <ProjectTitleButton project={project} />
+            </h2>
+            {isArchived && <ArchivedProjectTag />}
+          </div>
 
           {/* -mx-1.5 aligns the inner text/glyph of both the first item and any
               wrapped More properties toggle flush with the project title above. */}
@@ -158,22 +163,10 @@ export function ProjectWorkbenchOverview({
                   data-testid="project-overview-lead-trigger"
                   className={INLINE_PROPERTY_TRIGGER}
                 >
-                  {project.lead_type && project.lead_id ? (
-                    <>
-                      <ActorAvatar
-                        actorType={project.lead_type}
-                        actorId={project.lead_id}
-                        size="xs"
-                        showStatusDot
-                      />
-                      <span className="max-w-[140px] truncate">{leadName}</span>
-                    </>
-                  ) : (
-                    <>
-                      <User className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-                      <span className="text-muted-foreground">{t(($) => $.lead.no_lead)}</span>
-                    </>
-                  )}
+                  <ProjectLeadValue
+                    lead={project.lead_type && project.lead_id ? { type: project.lead_type, id: project.lead_id } : null}
+                    name={leadName}
+                  />
                 </button>
               )}
             />
@@ -217,7 +210,7 @@ export function ProjectWorkbenchOverview({
             <div className="pt-1">
               <div
                 data-testid="project-overview-more-properties-panel"
-                className="grid grid-cols-1 gap-x-6 gap-y-1.5 rounded-lg border border-border/70 bg-surface/40 px-3.5 py-2.5 @min-[460px]/workbench-overview:grid-cols-2"
+                className="grid grid-cols-1 gap-x-6 gap-y-1.5 rounded-lg border border-border/70 bg-surface/40 p-3 @min-[460px]/workbench-overview:grid-cols-2"
               >
                 {/* Priority */}
                 <div className="flex min-h-8 items-center gap-3 text-caption">
@@ -319,7 +312,7 @@ export function ProjectWorkbenchOverview({
           <div
             data-testid="project-overview-conflict-banner"
             role="status"
-            className="space-y-2 rounded-lg border border-border bg-surface px-3.5 py-2.5 text-caption"
+            className="space-y-2 rounded-lg border border-border bg-surface p-3 text-caption"
           >
             <p>{conflict
               ? t(($) => $.workbench.overview_conflict, { revision: version })

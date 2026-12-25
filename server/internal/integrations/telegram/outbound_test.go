@@ -244,7 +244,7 @@ func TestOutboundStreamsBySendingThenEditingTheSameQuotedMessage(t *testing.T) {
 		method := r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:]
 		requests = append(requests, requestRecord{method: method, body: body})
 		w.Header().Set("Content-Type", "application/json")
-		if method == "sendMessage" {
+		if method == "sendRichMessage" {
 			_, _ = w.Write([]byte(`{"ok":true,"result":{"message_id":99,"chat":{"id":42,"type":"private"},"date":0,"text":"hello"}}`))
 			return
 		}
@@ -268,7 +268,7 @@ func TestOutboundStreamsBySendingThenEditingTheSameQuotedMessage(t *testing.T) {
 	}
 
 	o.handleTaskMessage(partial)
-	if len(requests) != 1 || requests[0].method != "sendMessage" {
+	if len(requests) != 1 || requests[0].method != "sendRichMessage" {
 		t.Fatalf("first partial requests = %+v", requests)
 	}
 	reply, ok := requests[0].body["reply_parameters"].(map[string]any)
@@ -291,7 +291,7 @@ func TestOutboundStreamsBySendingThenEditingTheSameQuotedMessage(t *testing.T) {
 	if len(requests) != 2 || requests[1].method != "editMessageText" {
 		t.Fatalf("second partial requests = %+v", requests)
 	}
-	if requests[1].body["message_id"] != float64(99) || requests[1].body["text"] != "hello world" {
+	if requests[1].body["message_id"] != float64(99) || sentText(requests[1].body) != "hello world" {
 		t.Fatalf("second partial body = %#v", requests[1].body)
 	}
 
@@ -310,7 +310,7 @@ func TestOutboundStreamsBySendingThenEditingTheSameQuotedMessage(t *testing.T) {
 	if len(requests) != 3 || requests[2].method != "editMessageText" {
 		t.Fatalf("final requests = %+v", requests)
 	}
-	if requests[2].body["message_id"] != float64(99) || requests[2].body["text"] != "hello world!" {
+	if requests[2].body["message_id"] != float64(99) || sentText(requests[2].body) != "hello world!" {
 		t.Fatalf("final body = %#v", requests[2].body)
 	}
 	if _, exists := o.streams[taskID]; exists {
@@ -711,7 +711,7 @@ func TestOutboundCompletionWaitsForRetryAfterBackoff(t *testing.T) {
 	if err := sendTerminalReplySynchronouslyForTest(context.Background(), o, done); err != nil {
 		t.Fatalf("finish chat after 429: %v", err)
 	}
-	if strings.Join(methods, ",") != "sendMessage,editMessageText,editMessageText" {
+	if strings.Join(methods, ",") != "sendRichMessage,editMessageText,editMessageText" {
 		t.Fatalf("methods = %v", methods)
 	}
 	if len(waited) != 1 || waited[0] != 2*time.Second {
@@ -925,14 +925,12 @@ func TestOutboundSameSessionSecondReplyCannotOvertakeFirst(t *testing.T) {
 	var firstOnce sync.Once
 	var secondOnce sync.Once
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var body struct {
-			Text string `json:"text"`
-		}
+		var body map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&body)
-		if body.Text == "first" {
+		if sentText(body) == "first" {
 			firstOnce.Do(func() { close(firstStarted) })
 			<-releaseFirst
-		} else if body.Text == "second" {
+		} else if sentText(body) == "second" {
 			secondOnce.Do(func() { close(secondStarted) })
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -1096,11 +1094,9 @@ func TestOutboundRetryResumesAtFailedChunkWithoutRepeatingSuccess(t *testing.T) 
 	var sequence []byte
 	var requests atomic.Int32
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var body struct {
-			Text string `json:"text"`
-		}
+		var body map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&body)
-		sequence = append(sequence, body.Text[0])
+		sequence = append(sequence, sentText(body)[0])
 		request := requests.Add(1)
 		w.Header().Set("Content-Type", "application/json")
 		if request == 2 {

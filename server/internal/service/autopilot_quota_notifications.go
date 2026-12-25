@@ -183,7 +183,10 @@ func (s *AutopilotService) createAutopilotQuotaInboxItems(
 		facts.Limit, resetAt,
 	)
 	details, err := json.Marshal(map[string]string{
-		"notice_kind":     "rejected",
+		"notice_kind": "rejected",
+		// Names the refused run to every recipient alike, so whoever catches it
+		// up sends the same request key and it runs once.
+		"rejection_id":    util.UUIDToString(dbid.NewV7()),
 		"notice_key":      autopilotQuotaFirstRejectionNoticeKey,
 		"used":            strconv.FormatInt(facts.Used, 10),
 		"reserved":        strconv.FormatInt(facts.Reserved, 10),

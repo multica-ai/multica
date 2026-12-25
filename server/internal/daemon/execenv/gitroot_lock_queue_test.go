@@ -409,7 +409,7 @@ func TestIsolatedPrepareLogsItsWaitForTheGitSection(t *testing.T) {
 		"source=preparation_helper",
 		"released the repository's git section",
 		"phases=",
-		" materialize=",
+		" baseline=",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("parent log missing %q:\n%s", want, out)

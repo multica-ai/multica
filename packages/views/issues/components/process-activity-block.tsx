@@ -532,7 +532,7 @@ export function ProcessActivityBlock({
       {display.visibleEvents.length > 0 && (
         <div
           className={cn(
-            "relative flex flex-col gap-2.5",
+            "relative flex flex-col gap-2",
             indentList && "ml-4",
             showSpine &&
               "before:pointer-events-none before:absolute before:left-[7.5px] before:top-2.5 before:bottom-2.5 before:w-px before:bg-surface-border",
@@ -683,7 +683,7 @@ export function ActivityStreamItem({
         className={cn(
           "relative flex flex-col before:pointer-events-none before:absolute before:left-[7.5px] before:w-px before:bg-surface-border",
           first ? "before:top-2.5" : "before:top-0",
-          last ? "before:bottom-2.5" : "pb-2.5 before:bottom-0",
+          last ? "before:bottom-2.5" : "pb-3 before:bottom-0",
         )}
       >
         {row.kind === "event" ? (
@@ -752,7 +752,7 @@ function QuietRunStretch({
         </span>
       </button>
       <PanelDisclosure open={expanded}>
-        <div className="relative ml-4 flex flex-col gap-2.5 before:pointer-events-none before:absolute before:left-[7.5px] before:top-2.5 before:bottom-2.5 before:w-px before:bg-surface-border">
+        <div className="relative ml-4 flex flex-col gap-2 before:pointer-events-none before:absolute before:left-[7.5px] before:top-2.5 before:bottom-2.5 before:w-px before:bg-surface-border">
           {row.runs.map((run) => (
             <InlineCommentRun
               key={run.task.id}

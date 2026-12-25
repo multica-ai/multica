@@ -82,7 +82,7 @@ func TestWriteChatCompletionOutcomeProseRedaction(t *testing.T) {
 			}
 			t.Cleanup(func() {
 				pool.Exec(context.Background(), `DELETE FROM chat_message WHERE chat_session_id = $1`, chatSessionID)
-				pool.Exec(context.Background(), `DELETE FROM chat_session WHERE id = $1`, chatSessionID)
+				pool.Exec(context.Background(), testutil.DeleteChatSessionByID, chatSessionID)
 			})
 			if err := pool.QueryRow(ctx, `SELECT gen_random_uuid()::text`).Scan(&taskID); err != nil {
 				t.Fatalf("new task id: %v", err)

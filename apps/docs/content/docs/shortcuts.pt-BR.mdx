@@ -37,7 +37,7 @@ Pressione `?` em qualquer lugar fora de um campo de texto para ver todos os atal
 | Abrir busca | `⌘K` | `Ctrl+K` | |
 | Criar tarefa | `C` | `C` | Abre o diálogo de criação. Na página de um projeto, a nova tarefa já vem preenchida com aquele projeto. |
 | Alternar barra lateral esquerda | `⌘B` | `Ctrl+B` | |
-| Alternar barra lateral direita | `⌘/` | `Ctrl+/` | Apenas em páginas com barra lateral direita, como uma tarefa. |
+| Alternar barra lateral direita | `⌘/` | `Ctrl+/` | Apenas em páginas com barra lateral direita, como uma tarefa. Também funciona enquanto você digita, a menos que você o altere para uma tecla sem `⌘` ou `Ctrl`. |
 | Alternar largura da página | `⇧W` | `Shift+W` | Alterna a largura de leitura entre Padrão, Larga e Total em tarefas, documentos, chat e páginas de detalhes. |
 | Alternar janela de chat | `⌘J` | `Ctrl+J` | Abri-la coloca o cursor no campo de mensagem. Inativo na página Chat e em telas Web largas sensíveis ao toque (use a aba Chat ou `G` `C`). Veja [Converse de qualquer página](/chat#chat-from-any-page). |
 | Perguntar ao Multica | `⇧⌘J` | `Ctrl+Shift+J` | Inicia um novo chat na janela flutuante (inativo quando a janela flutuante não está disponível). |
@@ -51,8 +51,8 @@ Pressione `?` em qualquer lugar fora de um campo de texto para ver todos os atal
 | Notificação anterior | `K` | `K` | Na página Caixa de entrada, vai para a notificação anterior na aba atual sem arquivar. |
 | Desfazer ação da caixa de entrada | `Z` | `Z` | Enquanto uma confirmação de arquivar, adiar ou cancelar inscrição está visível, desfaz essa ação (`⌘Z` / `Ctrl+Z` também funciona). Sem ela, devolve a notificação aberta após arquivada ou desfaz o que **Caixa de entrada limpa** informar. Veja [Caixa de entrada](/inbox#when-a-notification-leaves-the-inbox). |
 | Desfazer última alteração da tarefa | `⌘Z` ou `Z` | `Ctrl+Z` ou `Z` | Em qualquer página, reverte em até 8 segundos a alteração mais recente de status, responsável, prioridade, projeto, arrastar e soltar ou edição em lote de tarefas, sem iniciar execuções de agente. Não funciona em campos de texto nem diálogos; enquanto uma confirmação de desfazer da caixa de entrada estiver visível, `Z` desfaz essa ação. |
-| Enviar | `⌘↵` | `Ctrl+Enter` | Envia comentários e mensagens de chat, e também envia novas tarefas. |
-| Enviar pelo outro modo do chat | `⌥⌘↵` | `Alt+Ctrl+Enter` | Quando **Guiar** e **Fila** estiverem disponíveis, segure `Option` / `Alt` ao usar o atalho **Enviar** que você configurou para usar o outro modo só nesta mensagem. |
+| Enviar | `⌘↵` | `Ctrl+Enter` | Envia comentários e mensagens de chat, e também envia novas tarefas. Com uma lista de sugestões (`@`, `#`, `$` ou `/`) aberta, o atalho escolhe primeiro o item destacado; pressione `Esc` antes para enviar o texto como foi digitado. |
+| Enviar pelo outro modo do chat | `⌥⌘↵` | `Alt+Ctrl+Enter` | Quando **Guiar** e **Fila** estiverem disponíveis, segure `Option` / `Alt` ao usar o atalho **Enviar** que você configurou para usar o outro modo só nesta mensagem. Com uma lista de sugestões aberta, este atalho também escolhe primeiro o item destacado. |
 | Entrada por voz | Não atribuído | Não atribuído | Somente Desktop; ative primeiro em Configurações → Entrada por voz. Veja [Entrada por voz](/desktop-app#voice-input). |
 | Voltar | `⌘[` | `Ctrl+[` | |
 | Avançar | `⌘]` | `Ctrl+]` | |
@@ -92,6 +92,8 @@ Estes funcionam na tarefa diante de você: a página da tarefa aberta, a tarefa 
 | Responder | `R` | Coloca o cursor na caixa de comentários da tarefa aberta. |
 | Copiar link da tarefa | `⇧L` | `Shift+L` no Windows e Linux. Copia o link compartilhável de uma única tarefa. |
 | Copiar ID da tarefa | `⌘.` | `Ctrl+.` no Windows e Linux. Copia o identificador (ex.: `MUL-123`) de uma única tarefa. |
+
+Ao buscar um responsável ou projeto, pressione `Enter` para selecionar o primeiro responsável ou projeto que corresponde à busca. Se apenas **Sem responsável** ou **Sem projeto** aparecer, `Enter` não altera a tarefa. Para limpar o campo, clique nessa opção ou selecione-a com as setas e pressione `Enter`.
 
 Convidados só podem usar `R`, `⇧L` e `⌘.`.
 
@@ -178,7 +180,7 @@ A gravação rejeita alguns tipos de combinação e explica o motivo abaixo das 
 - **Enviar** só pode ser `↵` ou `⌘↵`.
 
 <Callout>
-Se você definir **Enviar** como `↵`, use `Shift+Enter` para uma nova linha: isso insere um parágrafo, continua uma lista ou adiciona uma quebra de linha em um bloco de código.
+Se você definir **Enviar** como `↵`, use `Shift+Enter` para uma nova linha: isso insere um parágrafo, continua uma lista ou adiciona uma quebra de linha em um bloco de código. Com uma lista de sugestões aberta, `Shift+Enter` escolhe o item destacado.
 </Callout>
 
 ## Localizar na tarefa

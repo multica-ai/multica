@@ -714,9 +714,9 @@ func (h *Handler) UpdateIssueWorkflow(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
-	ctx := r.Context()
+	ctx := h.withWakeupActor(r).Context()
 
-	tx, err := h.TxStarter.Begin(ctx)
+	tx, err := h.beginWakeupWrite(ctx)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to save workflow")
 		return
@@ -942,11 +942,13 @@ func (h *Handler) publishIssueWorkflowChanged(workspaceID string, actor db.Membe
 
 // publishProjectWorkflowUpdate announces a project whose workflow settings
 // changed and returns the project as the API shapes it.
-func (h *Handler) publishProjectWorkflowUpdate(ctx context.Context, workspaceID string, member db.Member, project db.Project) ProjectResponse {
+func (h *Handler) publishProjectWorkflowUpdate(r *http.Request, workspaceID string, member db.Member, project db.Project) ProjectResponse {
+	ctx := r.Context()
 	resp := projectToResponse(project)
+	h.fillProjectChat(r, &resp, project)
 	h.fillProjectIssueStats(ctx, &resp, project)
 	resp.ResourceCount = h.loadProjectResourceCount(ctx, project.ID)
-	h.publish(protocol.EventProjectUpdated, workspaceID, "member", uuidToString(member.UserID), map[string]any{"project": resp})
+	h.publish(protocol.EventProjectUpdated, workspaceID, "member", uuidToString(member.UserID), map[string]any{"project": h.broadcastProject(ctx, resp, project)})
 	return resp
 }
 
@@ -1012,8 +1014,8 @@ func (h *Handler) SetProjectWorkflow(w http.ResponseWriter, r *http.Request) {
 		}
 		targetID = id
 	}
-	ctx := r.Context()
-	tx, err := h.TxStarter.Begin(ctx)
+	ctx := h.withWakeupActor(r).Context()
+	tx, err := h.beginWakeupWrite(ctx)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to change workflow")
 		return
@@ -1112,7 +1114,7 @@ func (h *Handler) SetProjectWorkflow(w http.ResponseWriter, r *http.Request) {
 	}
 	h.publishIssueSnapshots(ctx, changed, "member", uuidToString(member.UserID))
 	h.broadcastCancelledWakeups(ctx, wsUUID, cancelledWakeups)
-	resp := h.publishProjectWorkflowUpdate(ctx, workspaceID, member, updated)
+	resp := h.publishProjectWorkflowUpdate(r, workspaceID, member, updated)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"project":        resp,
 		"updated_issues": len(changed),
@@ -1290,7 +1292,7 @@ func (h *Handler) saveHandoffOnProjectCopy(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	h.publishIssueWorkflowChanged(workspaceID, member, "created")
-	h.publishProjectWorkflowUpdate(ctx, workspaceID, member, updated)
+	h.publishProjectWorkflowUpdate(r, workspaceID, member, updated)
 	h.writeIssueWorkflow(w, r, http.StatusCreated, row)
 }
 

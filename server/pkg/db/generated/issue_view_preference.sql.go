@@ -11,6 +11,45 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const existingSidebarProjects = `-- name: ExistingSidebarProjects :many
+SELECT p.id FROM project p
+WHERE p.workspace_id = $1 AND p.archived_at IS NULL AND p.status NOT IN ('completed','cancelled')
+  AND (p.visibility <> 'private' OR EXISTS (
+      SELECT 1 FROM project_member pm WHERE pm.project_id = p.id AND pm.user_id = $2))
+  AND (p.creator_id = $2 OR (p.lead_type = 'member' AND p.lead_id = $2)
+    OR EXISTS (SELECT 1 FROM chat_session s WHERE s.project_id = p.id AND s.creator_id = $2
+        AND s.workspace_id = p.workspace_id AND s.is_project_main AND s.status = 'active'
+        AND (s.id = p.chat_session_id OR EXISTS (
+          SELECT 1 FROM project_member_chat mc WHERE mc.project_id = p.id AND mc.chat_session_id = s.id AND mc.user_id = $2))))
+ORDER BY date_trunc('second', p.created_at), p.title, p.id
+`
+
+type ExistingSidebarProjectsParams struct {
+	Ws     pgtype.UUID `json:"ws"`
+	Viewer pgtype.UUID `json:"viewer"`
+}
+
+// Preserve prior automatic entries in the same order as the original sidebar.
+func (q *Queries) ExistingSidebarProjects(ctx context.Context, arg ExistingSidebarProjectsParams) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, existingSidebarProjects, arg.Ws, arg.Viewer)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []pgtype.UUID{}
+	for rows.Next() {
+		var id pgtype.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const getIssueViewPreference = `-- name: GetIssueViewPreference :one
 SELECT workspace_id, user_id, scope_type, scope_id, prefs, updated_at FROM issue_view_preference
 WHERE workspace_id = $1 AND user_id = $2 AND scope_type = $3 AND scope_id = $4
@@ -40,6 +79,74 @@ func (q *Queries) GetIssueViewPreference(ctx context.Context, arg GetIssueViewPr
 		&i.UpdatedAt,
 	)
 	return i, err
+}
+
+const recentSidebarProjects = `-- name: RecentSidebarProjects :many
+WITH issue_actions AS (
+    SELECT i.id AS issue_id, i.created_at AS acted FROM issue i
+    WHERE i.workspace_id = $1 AND i.creator_type = 'member' AND i.creator_id = $2
+      AND (i.origin_type IS NULL OR i.origin_type = 'quick_create')
+      AND i.created_at >= now() - interval '30 days'
+    UNION ALL
+    SELECT c.issue_id, c.created_at FROM comment c
+    WHERE c.workspace_id = $1 AND c.author_type = 'member' AND c.author_id = $2
+      AND c.deleted_at IS NULL AND c.source_task_id IS NULL AND c.via_plugin_id IS NULL
+      AND c.actor_source IS NULL AND c.created_at >= now() - interval '30 days'
+), actions AS (
+    SELECT p.id AS pid, p.created_at AS acted FROM project p
+    WHERE p.workspace_id = $1 AND p.creator_type = 'member' AND p.creator_id = $2
+    UNION ALL
+    SELECT i.project_id, a.acted FROM issue_actions a JOIN issue i ON i.id = a.issue_id
+    WHERE i.workspace_id = $1 AND NOT EXISTS (
+        SELECT 1 FROM activity_log l WHERE l.issue_id = i.id
+          AND l.action = 'project_changed' AND l.created_at >= a.acted
+    )
+    UNION ALL
+    SELECT s.project_id, m.created_at FROM chat_session s JOIN chat_message m ON m.chat_session_id = s.id
+    LEFT JOIN agent_task_queue t ON t.id = m.task_id
+    WHERE s.workspace_id = $1 AND s.creator_id = $2 AND s.is_project_main AND NOT s.is_project_channel
+      AND m.role = 'user' AND m.message_kind = 'message' AND NOT m.channel_ingested
+      AND m.wakeup_id IS NULL AND t.autopilot_run_id IS NULL
+      AND NOT COALESCE(t.context @> '{"project_checkin":true}'::jsonb, false)
+      AND m.created_at >= now() - interval '30 days'
+)
+SELECT p.id FROM actions a JOIN project p ON p.id = a.pid
+WHERE p.workspace_id = $1 AND p.archived_at IS NULL AND p.status NOT IN ('completed','cancelled')
+  AND a.acted >= now() - interval '30 days'
+  AND (p.visibility <> 'private' OR EXISTS (
+      SELECT 1 FROM project_member pm WHERE pm.project_id = p.id AND pm.user_id = $2))
+  AND ($3::boolean OR NOT EXISTS (
+      SELECT 1 FROM pinned_item pin WHERE pin.workspace_id = $1 AND pin.user_id = $2
+        AND pin.item_type = 'project' AND pin.item_id = p.id))
+GROUP BY p.id ORDER BY max(a.acted) DESC, p.id LIMIT 5
+`
+
+type RecentSidebarProjectsParams struct {
+	Ws         pgtype.UUID `json:"ws"`
+	Viewer     pgtype.UUID `json:"viewer"`
+	PinsHidden bool        `json:"pins_hidden"`
+}
+
+// A move invalidates earlier evidence about which project the issue belonged
+// to. Status, assignment and team activity are never participation signals.
+func (q *Queries) RecentSidebarProjects(ctx context.Context, arg RecentSidebarProjectsParams) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, recentSidebarProjects, arg.Ws, arg.Viewer, arg.PinsHidden)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []pgtype.UUID{}
+	for rows.Next() {
+		var id pgtype.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const upsertIssueViewPreference = `-- name: UpsertIssueViewPreference :one

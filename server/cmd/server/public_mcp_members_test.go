@@ -56,8 +56,8 @@ func TestPublicMCPListMembersAssignmentAndVisibility(t *testing.T) {
 	}
 
 	// Clean up rows created indirectly by HTTP handlers outside fixture builders.
-	fx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id IN (SELECT id FROM issue WHERE workspace_id = $1)`, fx.WorkspaceID)
-	fx.Cleanup(t, `DELETE FROM issue WHERE workspace_id = $1`, fx.WorkspaceID)
+	fx.Cleanup(t, dbfx.DeleteTasksWhere(`issue_id IN (SELECT id FROM issue WHERE workspace_id = $1)`), fx.WorkspaceID)
+	fx.Cleanup(t, dbfx.DeleteIssuesWhere(`workspace_id = $1`), fx.WorkspaceID)
 	fx.Cleanup(t, `DELETE FROM activity_log WHERE workspace_id = $1`, fx.WorkspaceID)
 	fx.Cleanup(t, `DELETE FROM mcp_call_log WHERE workspace_id = $1`, fx.WorkspaceID)
 

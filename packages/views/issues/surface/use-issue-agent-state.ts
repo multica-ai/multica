@@ -48,7 +48,7 @@ type ContinuationWakeupCandidate = Pick<
  * schedule/expiry passes (ignoring any longer aggregate `waiting_until` from
  * overlapping continuations).
  */
-function wakeupOwnEndMs(wakeup: ContinuationWakeupCandidate): number | null {
+export function wakeupOwnEndMs(wakeup: ContinuationWakeupCandidate): number | null {
   if (
     wakeup.waiting_source === "child_done" ||
     wakeup.waiting_source === "blockers_done"
@@ -78,8 +78,7 @@ function wakeupOwnEndMs(wakeup: ContinuationWakeupCandidate): number | null {
  * Returns the wall-clock timestamp (ms) when a continuation wakeup stops
  * counting as active autonomous work, `Infinity` when it stays active until
  * disabled/completed without a fixed client deadline, or `null` if the rule
- * is not a continuation wakeup. Matches the server's IssueHasActiveWork
- * predicate (MUL-10815, MUL-11687):
+ * is not a continuation wakeup (MUL-10815, MUL-11687):
  *  - child_done / blockers_done waiting rows emitted by
  *    GET /api/issue-waiting-summaries while an open child or blocker is active;
  *  - waiting_until (aggregate wait horizon across all overlapping active
@@ -111,7 +110,7 @@ export function continuationWakeupEndMs(
 
 /**
  * Reports whether a wakeup summary represents an active autonomous continuation
- * matching the server's IssueHasActiveWork predicate (MUL-10815, MUL-11687).
+ * (MUL-10815, MUL-11687).
  * Standing continuous rules and raw event wakeups without expires_at are
  * excluded.
  */

@@ -41,6 +41,11 @@ func TestTaskRunFailureReasonLabelsEnvironmentSetup(t *testing.T) {
 			errors.New("execenv: prepare openclaw config: read openclaw agents.list: exit status 1"))),
 		"codex home": asEnvironmentSetupFailure(fmt.Errorf("prepare execution environment: %w",
 			errors.New("execenv: prepare codex-home: seed config.toml: invalid TOML at line 3"))),
+		// The per-task temp dir is created after Prepare, still before the agent
+		// process exists. Left untagged, "disk quota exceeded" contains "quota"
+		// and Classify files it as a model-account billing limit.
+		"task temp dir disk quota": asEnvironmentSetupFailure(fmt.Errorf("prepare task temp dir: %w",
+			errors.New("mkdir /tmp/multica-task-628832100: disk quota exceeded"))),
 	}
 
 	want := taskfailure.ReasonEnvironmentPrepareFailed.String()

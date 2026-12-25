@@ -97,7 +97,8 @@ func (c *httpAPIClient) doAuthedUpload(ctx context.Context, creds InstallationCr
 		if err != nil {
 			return err
 		}
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.resolveBaseURL(creds)+path, body)
+		baseURL := c.resolveBaseURL(creds)
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+path, body)
 		if err != nil {
 			return fmt.Errorf("new request: %w", err)
 		}
@@ -106,7 +107,7 @@ func (c *httpAPIClient) doAuthedUpload(ctx context.Context, creds InstallationCr
 		req.Header.Set("Authorization", "Bearer "+token)
 		uploadCtx, cancel := context.WithTimeout(ctx, c.cfg.ResourceDownloadTimeout)
 		defer cancel()
-		resp, err := c.cfg.ResourceHTTPClient.Do(req.WithContext(uploadCtx))
+		resp, err := c.uploadClientFor(baseURL).Do(req.WithContext(uploadCtx))
 		if err != nil {
 			return fmt.Errorf("http do: %w", err)
 		}

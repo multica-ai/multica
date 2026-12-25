@@ -147,20 +147,32 @@ func TestTaskRunOnAnotherRuntimeCannotManageItsTriggersAgents(t *testing.T) {
 		"runtime_id": f.runtimeID, "status": "completed", "chat_session_id": session,
 		"originator_user_id": f.memberB, "accountable_user_id": f.memberB,
 		"result": dbfx.Raw(`'{"output":"member private chat reply"}'::jsonb`),
+		"error":  "member private chat error",
 	})
 	rec := f.call(t, ownAgent, http.MethodGet, "/api/agents/"+f.agentB+"/tasks", nil)
 	f.want(t, "member's own run listing the member's agent tasks", rec, http.StatusOK)
+	// Run history returns no result to anyone, so the error is the chat content
+	// a redaction has to remove.
 	var tasks []struct {
-		ID     string `json:"id"`
-		Result any    `json:"result"`
+		ID     string  `json:"id"`
+		Result any     `json:"result"`
+		Error  *string `json:"error"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &tasks); err != nil {
 		t.Fatalf("decode agent tasks: %v", err)
 	}
+	listed := false
 	for _, task := range tasks {
-		if task.ID == chatTask && task.Result != nil {
-			t.Errorf("a run on the owner's runtime sees the member's chat reply: %v", task.Result)
+		if task.ID != chatTask {
+			continue
 		}
+		listed = true
+		if task.Result != nil || task.Error != nil {
+			t.Errorf("a run on the owner's runtime sees the member's chat content: result %v, error %v", task.Result, task.Error)
+		}
+	}
+	if !listed {
+		t.Error("the member's chat task is missing from the agent's task list")
 	}
 }
 

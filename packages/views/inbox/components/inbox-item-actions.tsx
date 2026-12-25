@@ -33,6 +33,13 @@ export interface InboxRowActions {
   canUnsubscribe?: (item: InboxItem) => boolean;
 }
 
+export interface InboxRowMenuOptions {
+  /** Kept after leaving the live Inbox, so its live actions are gone. */
+  settled?: boolean;
+  /** Where the row's own modified click leads. Defaults to the issue's page. */
+  issueHref?: string;
+}
+
 /**
  * The actions an inbox row offers, grouped the way separators divide them.
  *
@@ -47,6 +54,7 @@ export function useInboxItemActions(
   item: InboxItem,
   view: InboxView,
   actions: InboxRowActions | null,
+  options?: InboxRowMenuOptions,
 ): RowActionItem[][] {
   const { t } = useT("inbox");
   // Null-safe slug (not useWorkspacePaths, which throws): keeps the menus
@@ -56,9 +64,10 @@ export function useInboxItemActions(
   if (!actions) return [];
 
   const issueHref =
-    slug && item.issue_id
+    options?.issueHref ??
+    (slug && item.issue_id
       ? paths.workspace(slug).issueDetail(inboxIssueRef(item, item.issue_id))
-      : null;
+      : null);
   const isArchivedView = view === "archived";
 
   const groups: RowActionItem[][] = [];
@@ -75,6 +84,13 @@ export function useInboxItemActions(
         onSelect: () => intentNavigate(issueHref, "foreground-tab"),
       },
     ]);
+  }
+
+  // A settled row is kept in place only while its open issue stays selected
+  // after leaving the live Inbox. Preserve issue navigation ("Open in new tab")
+  // while hiding non-applicable live notification actions.
+  if (options?.settled) {
+    return groups;
   }
 
   // The read toggle is main-view only. Archived rows deliberately render as

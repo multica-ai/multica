@@ -7,9 +7,9 @@ package wecom
 // The daemon already broadcasts the transcript: task:message fires for every
 // tool call, every tool result, every chunk of prose, batched about twice a
 // second. That is the only mid-run signal fine-grained enough to answer "what
-// is it doing right now" — task:progress fires exactly twice per run and both
-// lines are for an operator, not a user. So this file consumes the transcript
-// and emits a sentence.
+// is it doing right now" — task:progress fires once per run, at launch, and its
+// line is for an operator, not a user. So this file consumes the transcript and
+// emits a sentence.
 //
 // TWO RULES decide what ends up in the chat, and they are independent.
 //

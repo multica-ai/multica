@@ -206,6 +206,12 @@ Each routed handoff is recorded as a `squad_handoff` activity on the issue
 (`kind` dispatch / member / human / leader, the target, `round` when above 1,
 and `reason` when a guard sent it back). These limits are fixed.
 
+When a `direct` squad is a guest (`@`-mentioned into an issue not assigned to
+it), a member's reply to the leader's delegation comment follows the same
+person rule: mentioning a person (and no agent) wakes nobody, and a reply that
+names no next owner goes back to the leader. The limits and the `squad_handoff`
+records do not apply there.
+
 ## Issue assignment behavior
 
 Issues can be assigned to squads with:
@@ -372,10 +378,10 @@ or a GitHub URL (with optional user customization):
      a `human` slot, how to handle a same-name skill with different content,
      or (when the workspace has other members) who may invoke the new agents,
      ask with `multica issue question ask` (see `references/questions.md`) and
-     end the turn to wait for the answer. A card holds at most four questions:
-     ask up to four open choices, then the rest on a new card once those are
-     answered. Create nothing until every open choice, access included, is
-     settled.
+     end the turn to wait for the answer. Put the open choices on one card.
+     It holds at most ten questions; ask any beyond that on a new card once
+     those are answered. Create nothing until every open choice, access
+     included, is settled.
    - Recommend safe defaults (online runtime, requester for human slots, reuse
      existing skill when content differs unless user wants a separate copy,
      private agents). For access, name who will own the new agents and what
@@ -389,7 +395,7 @@ or a GitHub URL (with optional user customization):
    - **Skills first**:
      - External URLs (`github.com`, `skills.sh`, `clawhub.ai`):
        `multica skill import --url <url> --on-conflict skip|rename --output json`
-       (If a GitHub URL hits an unauthenticated GitHub API rate limit, shallow-clone the repo via `git clone --depth 1` into `<import-dir>` and import the skill directory with `--dir`.)
+       (If a GitHub URL hits an unauthenticated GitHub API rate limit, shallow-clone the repo via `git clone --depth 1` into a new subdirectory such as `<import-dir>/skill-<slug>` and import the skill directory inside it with `--dir`.)
      - Bundled local directories (`skills/<slug>` in the blueprint):
        `multica skill import --dir <path-to-skill-dir> --on-conflict skip|rename --output json`
      - Record the resolved skill UUIDs (new or reused).

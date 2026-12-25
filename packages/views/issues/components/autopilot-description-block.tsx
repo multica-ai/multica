@@ -199,7 +199,7 @@ export function AutopilotDescriptionBlock({
       data-slot="autopilot-description-block"
       data-open={expanded ? "true" : "false"}
       className={cn(
-        "@container mt-3.5 rounded-lg border motion-reduce:transition-none",
+        "@container mt-3 rounded-lg border motion-reduce:transition-none",
         skipTransition
           ? "transition-none"
           : "transition-[background-color,border-color,box-shadow] duration-150 ease-ui-out",
@@ -326,7 +326,7 @@ export function AutopilotDescriptionBlock({
             overflowVisible && expanded ? "overflow-visible" : "overflow-hidden",
           )}
         >
-          <div className="px-4 pt-3.5 pb-3">{children}</div>
+          <div className="px-4 py-3">{children}</div>
         </div>
       </div>
     </div>

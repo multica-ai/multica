@@ -29,6 +29,7 @@ import {
   workspaceWorkingAgentsKeys,
 } from "../agents/queries";
 import { inboxKeys } from "../inbox/queries";
+import { workspaceKeys } from "../workspace/queries";
 import { useRealtimeSync, type RealtimeSyncStores } from "./use-realtime-sync";
 import { WSContext, type WSStatus } from "./context";
 
@@ -183,7 +184,7 @@ export function WSProvider({
   useRealtimeSync(wsClient, stores, onToast);
 
   // Keeps this workspace's local search index attached and caught up.
-  useLocalSearchIndexSync(wsClient, user?.id ?? null, wsId, wsSlug);
+  useLocalSearchIndexSync(wsClient, user?.id ?? null, wsId, wsSlug, isGuest);
 
   const subscribe = useCallback(
     (event: WSEventType, handler: EventHandler) => {
@@ -256,6 +257,8 @@ export function WSProvider({
         queryClient.invalidateQueries({ queryKey: workspaceWorkingAgentsKeys.all(wsId), ...nonErrored }),
         queryClient.invalidateQueries({ queryKey: agentTaskSnapshotKeys.all(wsId), ...nonErrored }),
         queryClient.invalidateQueries({ queryKey: inboxKeys.all(wsId), ...nonErrored }),
+        // Carries the issue prefix that local search names issues with.
+        queryClient.invalidateQueries({ queryKey: workspaceKeys.list(), ...nonErrored }),
       ]);
       if (!stopped) {
         timer = setTimeout(() => void refresh(), DISCONNECTED_WORKSPACE_REFRESH_MS);

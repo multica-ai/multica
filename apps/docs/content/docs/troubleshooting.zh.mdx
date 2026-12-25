@@ -139,6 +139,8 @@ multica --debug login
 3. 智能体是否还有可用并发额度；
 4. 守护进程是否还有全局执行容量。
 
+底栏只提醒你有哪些运行在等待你自己的离线机器。如果运行时属于队友，请联系对方让机器重新上线。
+
 智能体默认最多同时执行 6 次运行，单个守护进程默认最多同时执行 20 次。达到上限时，新运行会留在队列中，等已有执行结束后再开始。运行时离线时，运行也会继续排队。只有该运行时心跳缺席超过重连宽限期、且该运行自己也已等满这么久，运行才会失败。所以排在忙碌运行时后面的长队列不会因为等得久而被判失败，指派给已经离线的机器时，也还有完整的一个宽限期可以把它唤醒。
 
 ```bash
@@ -197,6 +199,21 @@ multica issue runs <issue-id>
 3. 按启动守护进程时的方式重启它：`multica daemon restart`；LaunchAgent 则用 `launchctl kickstart -k gui/$(id -u)/<label>`。
 
 每次升级 CLI 后都需要重复这些步骤。只有连接 Multica Cloud 的守护进程默认开启自动更新；用 `--no-auto-update` 启动守护进程后，只在你手动升级时更新。[桌面应用](/desktop-app)内置的 CLI 使用 Developer ID 签名，授权在升级后依然有效。
+
+</Accordion>
+<Accordion title="Hermes 找不到命名 profile 的登录" id="hermes-cannot-find-a-login-for-a-named-profile" value="hermes-cannot-find-a-login-for-a-named-profile">
+
+如果智能体使用命名的 Hermes profile，运行可能会报 `No Codex credentials stored`，而在终端里执行 `hermes -p <name>` 却正常。如果智能体单独设置了模型，错误也可能是 `model_resolution_failed`。
+
+直接运行 Hermes 时，命名 profile 可以使用默认 profile 里的登录。Multica 为每次运行准备独立的 Hermes 主目录，只使用命名 profile 自己的登录，不使用仅保存在默认 profile 里的登录。不只是 Codex，其他只在默认 profile 里登录过的提供方也会受影响。写在命名 profile 自己 `.env` 里的 API key 不受影响。
+
+给这个命名 profile 单独登录一次，然后重新运行：
+
+```bash
+hermes -p <name> auth add openai-codex --type oauth
+```
+
+把 `<name>` 和 `openai-codex` 换成你的 profile 和提供方。不要省略 `-p <name>`：Hermes 报错里的命令没有带它，照原样执行不会登录到这个命名 profile。
 
 </Accordion>
 <Accordion title="使用 Hermes CLI 后，Hermes 运行会重新安装依赖" id="hermes-runs-reinstall-dependencies-after-you-use-the-hermes-cli" value="hermes-runs-reinstall-dependencies-after-you-use-the-hermes-cli">

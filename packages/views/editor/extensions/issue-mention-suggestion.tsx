@@ -14,9 +14,9 @@ import Suggestion from "@tiptap/suggestion";
 import type { SuggestionOptions } from "@tiptap/suggestion";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { PluginKey } from "@tiptap/pm/state";
-import type { QueryClient } from "@tanstack/react-query";
+import { hashKey, type QueryClient } from "@tanstack/react-query";
 import { getCurrentWsId } from "@multica/core/platform";
-import { flattenIssueBuckets, issueKeys } from "@multica/core/issues/queries";
+import { flattenIssueBuckets, issueKeys, issueListOptions } from "@multica/core/issues/queries";
 import { selectRecentIssues, useRecentIssuesStore } from "@multica/core/issues/stores";
 import { issueStatusCategory } from "@multica/core/issues";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
@@ -470,6 +470,41 @@ export function createIssueHashMentionSuggestion(
 ): Omit<SuggestionOptions<IssueHashItem>, "editor"> {
   const pluginKey = new PluginKey("issueHashMentionSuggestion");
 
+  const cachedList = (wsId: string) =>
+    qc.getQueriesData<ListIssuesCache>({ queryKey: issueKeys.list(wsId) })[0]?.[1];
+
+  function cachedItems(wsId: string, query: string): IssueHashItem[] {
+    const cachedResponse = cachedList(wsId);
+    const cached = cachedResponse ? flattenIssueBuckets(cachedResponse) : [];
+    const q = query.trim().toLowerCase();
+    return cached
+      .filter(
+        (issue) =>
+          !q ||
+          issue.identifier.toLowerCase().includes(q) ||
+          issue.title.toLowerCase().includes(q) ||
+          matchesPinyinForObject(issue, issue.title, q),
+      )
+      .map((issue) => {
+        const direct = q ? Number(isIssueDirectHit(issue, q)) : 0;
+        const titleHit = !q || issue.title.toLowerCase().includes(q);
+        return {
+          issue,
+          direct,
+          score: !q ? 0 : titleHit ? scoreText(issue.title, q) : 30,
+          time: issue.last_activity_at ?? issue.updated_at ?? "",
+        };
+      })
+      .sort((a, b) => {
+        if (q) {
+          if (b.direct !== a.direct) return b.direct - a.direct;
+          if (b.score !== a.score) return b.score - a.score;
+        }
+        return b.time.localeCompare(a.time);
+      })
+      .map((entry) => toHashItem(entry.issue));
+  }
+
   return {
     char: "#",
     pluginKey,
@@ -500,38 +535,9 @@ export function createIssueHashMentionSuggestion(
     items: ({ query }) => {
       const wsId = getCurrentWsId();
       if (!wsId) return [];
-      const listQueries = qc.getQueriesData<ListIssuesCache>({
-        queryKey: issueKeys.list(wsId),
-      });
-      const cachedResponse = listQueries[0]?.[1];
-      const cached = cachedResponse ? flattenIssueBuckets(cachedResponse) : [];
-      const q = query.trim().toLowerCase();
-      return cached
-        .filter(
-          (issue) =>
-            !q ||
-            issue.identifier.toLowerCase().includes(q) ||
-            issue.title.toLowerCase().includes(q) ||
-            matchesPinyinForObject(issue, issue.title, q),
-        )
-        .map((issue) => {
-          const direct = q ? Number(isIssueDirectHit(issue, q)) : 0;
-          const titleHit = !q || issue.title.toLowerCase().includes(q);
-          return {
-            issue,
-            direct,
-            score: !q ? 0 : titleHit ? scoreText(issue.title, q) : 30,
-            time: issue.last_activity_at ?? issue.updated_at ?? "",
-          };
-        })
-        .sort((a, b) => {
-          if (q) {
-            if (b.direct !== a.direct) return b.direct - a.direct;
-            if (b.score !== a.score) return b.score - a.score;
-          }
-          return b.time.localeCompare(a.time);
-        })
-        .map((entry) => toHashItem(entry.issue));
+      // An empty query has no search behind it: this list is its only source.
+      if (!query.trim() && !cachedList(wsId)) void qc.prefetchQuery(issueListOptions(wsId));
+      return cachedItems(wsId, query);
     },
     command: ({ editor, range, props }) => {
       editor
@@ -559,8 +565,17 @@ export function createIssueHashMentionSuggestion(
       pluginKey,
       component: IssueHashList,
       placement: "bottom-start",
+      // The list may land after the keystroke that asked for it.
+      subscribe: (refresh) => {
+        const wsId = getCurrentWsId();
+        if (!wsId) return () => {};
+        const listHash = hashKey(issueListOptions(wsId).queryKey);
+        return qc.getQueryCache().subscribe((event) => {
+          if (event.type === "updated" && event.query.queryHash === listHash) refresh();
+        });
+      },
       getProps: (props) => ({
-        items: props.items,
+        items: props.items.length > 0 ? props.items : cachedItems(getCurrentWsId() ?? "", props.query),
         query: props.query,
         command: props.command,
       }),
@@ -572,6 +587,9 @@ export function createIssueHashMentionSuggestion(
 export function createIssueHashMentionExtension(qc: QueryClient) {
   return Extension.create({
     name: "issueHashMention",
+    // Match @tiptap/extension-mention (101) so an open `#` issue picker gets
+    // first refusal on Enter before submitShortcut (100) and base editor keymaps.
+    priority: 101,
     addProseMirrorPlugins() {
       return [
         Suggestion({

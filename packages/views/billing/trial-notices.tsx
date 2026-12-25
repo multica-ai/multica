@@ -44,6 +44,7 @@ import { isFloatingChatRouteSuppressed } from "../chat/floating-chat-visibility"
 import { useLocale, useT } from "../i18n";
 import { useNavigation } from "../navigation";
 import { formatStripeMinorAmount } from "../settings/components/billing-format";
+import { resolveSettingsLocation } from "../settings/components/settings-navigation";
 import { LaunchOfferDialog } from "./launch-offer";
 
 type ActiveTrial = Extract<WorkspaceTrialView, { kind: "active" }>;
@@ -160,7 +161,7 @@ function TrialReminderBanner({
     <section
       role="status"
       data-slot="trial-reminder"
-      className="mx-3 mt-3 flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 rounded-lg bg-warning/10 px-4 py-2.5 ring-1 ring-warning/30"
+      className="mx-3 mt-3 flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 rounded-lg bg-warning/10 px-4 py-3 ring-1 ring-warning/30"
     >
       <Hourglass aria-hidden="true" className="size-4 shrink-0 text-warning" />
       <p className="min-w-0 flex-1 text-body">
@@ -203,14 +204,17 @@ function TrialWelcomeCard({
   const openBilling = useOpenBilling();
   const chatOpen = useChatStore((s) => s.isOpen);
   const floatingChatEnabled = useChatStore((s) => s.floatingChatEnabled);
-  const { pathname } = useNavigation();
-  const chatPath = useWorkspacePaths().chat();
+  const { pathname, searchParams } = useNavigation();
+  const paths = useWorkspacePaths();
   const corner = useSessionPromptStore((s) => s.corner);
   const cornerStack = useSessionPromptStore((s) => s.cornerStack);
   const updatePending = useSessionPromptStore((s) => s.updatePending);
   const updateExiting = useSessionPromptStore((s) => s.updateExiting);
   const launcherVisible =
-    floatingChatEnabled && !chatOpen && !isFloatingChatRouteSuppressed(pathname, chatPath);
+    floatingChatEnabled && !chatOpen && !isFloatingChatRouteSuppressed(pathname, paths.chat());
+  // Billing opens with the trial's own section, and its plan buttons sit under this corner.
+  const onBilling =
+    pathname === paths.settings() && resolveSettingsLocation(searchParams).tab === "billing";
 
   // Join the corner notice stack whenever eligible (stacks behind higher-priority
   // update cards once mounted, yields to What's New); release once seen or unmounted.
@@ -225,10 +229,10 @@ function TrialWelcomeCard({
     corner !== null &&
     corner !== "whats-new" &&
     (corner === "trial" || cornerStack.includes("trial"));
-  const visible = !seen && inStack && !chatOpen;
+  const visible = !seen && inStack && !chatOpen && !onBilling;
   const stackSlot = useCornerNoticeStackSlot("trial", 1, cardRef, visible);
 
-  // Another exclusive card holds the corner, or the chat window covers it.
+  // Another exclusive card holds the corner, the chat window covers it, or Billing needs it clear.
   if (!visible) return null;
 
   return (
@@ -389,18 +393,18 @@ function TrialEndedDialog({
           </DialogDescription>
         </DialogHeader>
         <ul className="space-y-2.5 text-body">
-          <li className="flex items-start gap-2.5">
+          <li className="flex items-start gap-2">
             <Users aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
             <span>{t(($) => $.trial.ended.kept)}</span>
           </li>
           {privateProjectsLocked ? (
-            <li className="flex items-start gap-2.5">
+            <li className="flex items-start gap-2">
               <Lock aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
               <span>{t(($) => $.trial.ended.private_projects)}</span>
             </li>
           ) : null}
           {autopilotEnforced && usage ? (
-            <li className="flex items-start gap-2.5">
+            <li className="flex items-start gap-2">
               <Bot aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
               <span>
                 {usage.reached && usage.reset_at

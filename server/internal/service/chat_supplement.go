@@ -150,12 +150,13 @@ func RestoreUndeliveredChatSupplementToDraftTx(
 		attIDs = append(attIDs, a.ID)
 	}
 	if _, err := q.CreateChatDraftRestore(ctx, db.CreateChatDraftRestoreParams{
-		ID:            msg.ID,
-		ChatSessionID: sessionID,
-		TaskID:        taskID,
-		Content:       msg.Content,
-		AttachmentIds: attIDs,
-		CreatedAt:     msg.CreatedAt,
+		ID:              msg.ID,
+		ChatSessionID:   sessionID,
+		TaskID:          taskID,
+		Content:         msg.Content,
+		AttachmentIds:   attIDs,
+		CreatedAt:       msg.CreatedAt,
+		QuotedMessageID: msg.QuotedMessageID,
 	}); err != nil {
 		return nil, fmt.Errorf("persist chat supplement draft restore: %w", err)
 	}
@@ -240,6 +241,11 @@ func requeueChatTaskSupplementsWithService(
 		return out, fmt.Errorf("load chat session for supplement settlement: %w", err)
 	}
 
+	if session.IsProjectChannel {
+		// Supplements are channel posts. Leave their messages in place.
+		return out, nil
+	}
+
 	// Clearing Lead Agent is a sticky cancellation decision for that turn:
 	// even if the owner later re-binds Lead A or Lead B before the daemon's
 	// cancel-ack or rejection arrives, undelivered supplements must ONLY
@@ -320,6 +326,9 @@ func (s *TaskService) settleRetainedSupplementsWithoutRetryTx(
 	if err != nil {
 		return out, fmt.Errorf("load chat session for retained supplements: %w", err)
 	}
+	if session.IsProjectChannel {
+		return out, nil
+	}
 	if IsProjectLeadClearedTask(task) {
 		for _, row := range rows {
 			dr, restoreErr := RestoreUndeliveredChatSupplementToDraftTx(
@@ -344,7 +353,7 @@ func checkActiveChatSessionForSupplement(
 	q *db.Queries,
 	session db.ChatSession,
 ) (bool, db.Project, bool) {
-	if session.Status != "active" {
+	if session.IsProjectChannel || session.Status != "active" {
 		return false, db.Project{}, false
 	}
 	if !session.IsProjectMain {
@@ -358,11 +367,19 @@ func checkActiveChatSessionForSupplement(
 			return false, db.Project{}, false
 		}
 	}
-	loadedProj, pErr := q.GetProjectByChatSessionID(ctx, db.GetProjectByChatSessionIDParams{
-		WorkspaceID:   session.WorkspaceID,
-		ChatSessionID: session.ID,
+	loadedProj, pErr := q.GetProjectInWorkspace(ctx, db.GetProjectInWorkspaceParams{
+		ID:          session.ProjectID,
+		WorkspaceID: session.WorkspaceID,
 	})
-	if pErr != nil || loadedProj.ArchivedAt.Valid || !loadedProj.LeadAgentID.Valid || loadedProj.LeadAgentID != session.AgentID {
+	if pErr != nil {
+		return false, db.Project{}, false
+	}
+	chat, pErr := ProjectChatForSession(ctx, q, loadedProj, session.ID)
+	if pErr != nil {
+		return false, db.Project{}, false
+	}
+	loadedProj = chat.Project
+	if loadedProj.ChatSessionID != session.ID || loadedProj.ArchivedAt.Valid || !loadedProj.LeadAgentID.Valid || loadedProj.LeadAgentID != session.AgentID {
 		return false, db.Project{}, false
 	}
 	return true, loadedProj, true
@@ -467,7 +484,10 @@ func (s *TaskService) broadcastRestoredChatDraft(ctx context.Context, dr Restore
 		)
 		return
 	}
-	ownerID := util.UUIDToString(sess.CreatorID)
+	ownerID := privateChatOwner(sess)
+	if ownerID == "" {
+		return
+	}
 	initiatorID := util.UUIDToString(dr.InitiatorUserID)
 	if initiatorID == "" {
 		initiatorID = ownerID

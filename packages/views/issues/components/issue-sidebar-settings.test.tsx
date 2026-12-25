@@ -88,17 +88,38 @@ describe("IssueSidebarSections", () => {
 describe("IssueSidebarSections extras", () => {
   beforeEach(() => useIssueSidebarSectionsStore.getState().reset());
 
-  it("renders the add row after the sections and the footer last", () => {
-    render(
-      <I18nProvider resources={TEST_RESOURCES} locale="en">
-        <IssueSidebarSections sections={sections} available={available} addRow={<p>add-row</p>} footer={<p>footer</p>} />
-      </I18nProvider>,
-    );
-    const lastSection = screen.getByText("body:metadata");
-    const addRow = screen.getByText("add-row");
-    const footer = screen.getByText("footer");
-    expect(lastSection.compareDocumentPosition(addRow) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(addRow.compareDocumentPosition(footer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  const page = (loading?: Partial<Record<IssueSidebarSection, boolean>>) => (
+    <I18nProvider resources={TEST_RESOURCES} locale="en">
+      <IssueSidebarSections sections={sections} available={available} loading={loading} footer={<p>footer</p>} />
+    </I18nProvider>
+  );
+  const shown = (id: IssueSidebarSection) =>
+    !document.querySelector(`[data-issue-sidebar-section="${id}"]`)!.classList.contains("invisible");
+
+  it("renders the footer last", () => {
+    render(page());
+    expect(
+      screen.getByText("body:metadata").compareDocumentPosition(screen.getByText("footer")) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  it("shows sections from the top down, holding everything below one that is loading", () => {
+    useIssueSidebarSectionsStore.getState().setHidden("metadata", true);
+    const { rerender } = render(page({ wakeups: true, deliverables: true }));
+    // Mounted all the same, so that they load.
+    expect(screen.getByText("body:relations")).toBeInTheDocument();
+    expect([shown("properties"), shown("quick_actions")]).toEqual([true, true]);
+    expect([shown("wakeups"), shown("relations"), shown("deliverables")]).toEqual([false, false, false]);
+    expect(screen.queryByText("footer")).toBeNull();
+    expect(screen.queryByRole("button", { name: /1 section hidden/ })).toBeNull();
+
+    rerender(page({ deliverables: true }));
+    expect([shown("wakeups"), shown("relations"), shown("deliverables")]).toEqual([true, true, false]);
+
+    rerender(page({}));
+    expect(shown("execution_log")).toBe(true);
+    expect(screen.getByText("footer")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /1 section hidden/ })).toBeInTheDocument();
   });
 });
 

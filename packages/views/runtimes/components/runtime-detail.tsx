@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import {
+  AlertTriangle,
   Bot,
   ChevronRight,
   Lock,
@@ -38,6 +39,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@multica/ui/components/ui/dropdown-menu";
+import { Badge } from "@multica/ui/components/ui/badge";
 import { Spinner } from "@multica/ui/components/ui/spinner";
 import { ActorAvatar } from "../../common/actor-avatar";
 import {
@@ -54,6 +56,7 @@ import { AppLink, useNavigation } from "../../navigation";
 import { availabilityConfig, workloadConfig } from "../../agents/presence";
 import { HealthBadge, HealthIcon, shortDaemonId, useHealthLabel } from "./shared";
 import { ProviderLogo } from "./provider-logo";
+import { Skeleton } from "@multica/ui/components/ui/skeleton";
 import { UsageSection } from "./usage-section";
 import { RateLimitSection } from "./rate-limit-section";
 import { DeleteRuntimeDialog } from "./delete-runtime-dialog";
@@ -61,6 +64,10 @@ import { RuntimeAccessEditor, RuntimeAccessReadout } from "./runtime-access-edit
 import { RuntimeConcurrencyField } from "./runtime-concurrency-field";
 import { DeleteRuntimeProfileDialog } from "./delete-runtime-profile-dialog";
 import { runtimeRowLabel } from "./runtime-machines";
+import {
+  customRuntimeRegistrationFailure,
+  pendingRuntimeCommandName,
+} from "./pending-runtime";
 import { useT, useTimeAgo } from "../../i18n";
 import { TruncatedTooltip } from "@multica/ui/components/common/truncated-tooltip";
 
@@ -73,6 +80,16 @@ function getCliVersion(metadata: Record<string, unknown>): string | null {
     return metadata.cli_version;
   }
   return null;
+}
+
+function isCommandLookupFailure(reason: string): boolean {
+  const lower = reason.toLowerCase();
+  return (
+    lower.includes("not found") ||
+    lower.includes("not executable") ||
+    // Server fallback when the daemon reports no reason.
+    lower.includes("could not be resolved")
+  );
 }
 
 // 30s tick keeps derived runtime health honest as time-based windows
@@ -109,7 +126,7 @@ export function RuntimeDetail({
   const paths = useWorkspacePaths();
   const navigation = useNavigation();
   const { data: members = [] } = useQuery(memberListOptions(wsId));
-  const { data: agents = [] } = useQuery(agentListOptions(wsId));
+  const { data: agents = [], isLoading: agentsLoading } = useQuery(agentListOptions(wsId));
   const { data: profiles = [] } = useQuery(runtimeProfileListOptions(wsId));
   const { byAgent: presenceMap } = useWorkspacePresenceMap(wsId);
   const now = useNowTick();
@@ -117,6 +134,7 @@ export function RuntimeDetail({
   const [deleteOpen, setDeleteOpen] = useState(false);
 
   const health = deriveRuntimeHealth(runtime, now);
+  const registrationFailure = customRuntimeRegistrationFailure(runtime);
   const ownerMember = runtime.owner_id
     ? members.find((m) => m.user_id === runtime.owner_id) ?? null
     : null;
@@ -130,10 +148,17 @@ export function RuntimeDetail({
   const isRuntimeOwner = user && runtime.owner_id === user.id;
   const canEditRuntime = isAdmin || isRuntimeOwner;
   const canReadRuntime = isRuntimeUsableForUser(runtime, user?.id ?? null);
+  const usage = canReadRuntime && (
+    <ObjectSection title={t(($) => $.detail.usage_title)}>
+      <UsageSection runtime={runtime} />
+    </ObjectSection>
+  );
   const runtimeProfile: RuntimeProfile | null = runtime.profile_id
     ? profiles.find((p) => p.id === runtime.profile_id) ?? null
     : null;
   const isCustomRuntime = !!runtime.profile_id;
+  const configuredCommand =
+    pendingRuntimeCommandName(runtime) ?? runtimeProfile?.command_name ?? null;
   const canDelete = isCustomRuntime
     ? isAdmin && !!runtimeProfile
     : canEditRuntime;
@@ -192,6 +217,7 @@ export function RuntimeDetail({
           <RuntimeProperties
             runtime={runtime}
             health={health}
+            registrationFailure={registrationFailure}
             lastSeen={lastSeen}
             ownerMember={ownerMember}
             device={device}
@@ -211,7 +237,14 @@ export function RuntimeDetail({
             title={runtimeName}
             trailing={
               <>
-                <HealthBadge health={health} />
+                {registrationFailure ? (
+                  <Badge variant="destructive">
+                    <AlertTriangle aria-hidden="true" className="size-3" />
+                    {t(($) => $.list.pending_health_error)}
+                  </Badge>
+                ) : (
+                  <HealthBadge health={health} />
+                )}
                 {!canEditRuntime && (
                   <span className="inline-flex shrink-0 items-center gap-1 text-caption text-muted-foreground">
                     <Lock className="size-3" />
@@ -223,28 +256,57 @@ export function RuntimeDetail({
             description={summary}
           />
 
-          <ObjectSection
-            title={t(($) => $.page.columns.agents)}
-            count={servingAgents.length}
-          >
-            <ServingAgentList
-              agents={servingAgents}
-              presenceMap={presenceMap}
-              agentHref={(id) => paths.agentDetail(id)}
-            />
-          </ObjectSection>
-
-          {canReadRuntime && runtimeReportsRateLimits(runtime.provider) && (
-            <ObjectSection title={t(($) => $.rate_limits.title)}>
-              <RateLimitSection runtime={runtime} />
-            </ObjectSection>
+          {registrationFailure && (
+            <div
+              role="alert"
+              className="flex items-start gap-2 rounded-lg border border-destructive/30 bg-destructive/5 px-4 py-3 text-caption"
+            >
+              <AlertTriangle
+                aria-hidden="true"
+                className="mt-0.5 size-4 shrink-0 text-destructive"
+              />
+              <div className="min-w-0 flex-1 space-y-1">
+                <p className="font-medium text-foreground">
+                  {t(($) => $.detail.registration_error_title)}
+                </p>
+                <p className="break-words font-mono text-destructive">
+                  {registrationFailure}
+                </p>
+                {configuredCommand && (
+                  <p className="break-all text-muted-foreground">
+                    <span>{t(($) => $.profiles.detail.command)}: </span>
+                    <code className="font-mono text-foreground">{configuredCommand}</code>
+                  </p>
+                )}
+                {/* The daemon skips disabled profiles, so a restart won't retry them. */}
+                {runtimeProfile?.enabled !== false &&
+                  isCommandLookupFailure(registrationFailure) && (
+                    <p className="text-muted-foreground">
+                      {t(($) => $.detail.registration_error_hint)}
+                    </p>
+                  )}
+              </div>
+            </div>
           )}
 
-          {canReadRuntime && (
-            <ObjectSection title={t(($) => $.detail.usage_title)}>
-              <UsageSection runtime={runtime} />
+          {agentsLoading ? (
+            <Skeleton className="h-24 w-full rounded-lg" />
+          ) : (<>
+            <ObjectSection
+              title={t(($) => $.page.columns.agents)}
+              count={servingAgents.length}
+            >
+              <ServingAgentList
+                agents={servingAgents}
+                presenceMap={presenceMap}
+                agentHref={(id) => paths.agentDetail(id)}
+              />
             </ObjectSection>
-          )}
+
+            {canReadRuntime && runtimeReportsRateLimits(runtime.provider)
+              ? <RateLimitSection runtime={runtime}>{usage}</RateLimitSection>
+              : usage}
+          </>)}
         </div>
       </ObjectPage>
 
@@ -314,6 +376,7 @@ function RuntimeActionsMenu({ onDelete }: { onDelete: () => void }) {
 function RuntimeProperties({
   runtime,
   health,
+  registrationFailure,
   lastSeen,
   ownerMember,
   device,
@@ -323,6 +386,7 @@ function RuntimeProperties({
 }: {
   runtime: AgentRuntime;
   health: ReturnType<typeof deriveRuntimeHealth>;
+  registrationFailure: string | null;
   lastSeen: string;
   ownerMember: MemberWithUser | null;
   device: { hostname: string; runtime?: string } | null;
@@ -345,10 +409,21 @@ function RuntimeProperties({
     <div className="space-y-5">
       <ObjectPanelSection title={tLayout(($) => $.object_page.properties)}>
         <ObjectProperty label={t(($) => $.page.columns.status)}>
-          <HealthIcon health={health} />
-          <span className="truncate">
-            {health === "online" ? healthLabel(health) : `${healthLabel(health)} · ${lastSeen}`}
-          </span>
+          {registrationFailure ? (
+            <>
+              <AlertTriangle aria-hidden="true" className="size-3 shrink-0 text-destructive" />
+              <span className="truncate text-destructive">
+                {t(($) => $.list.pending_health_error)}
+              </span>
+            </>
+          ) : (
+            <>
+              <HealthIcon health={health} />
+              <span className="truncate">
+                {health === "online" ? healthLabel(health) : `${healthLabel(health)} · ${lastSeen}`}
+              </span>
+            </>
+          )}
         </ObjectProperty>
         <ObjectProperty label={t(($) => $.detail.fact_owner)}>
           {ownerMember ? (
@@ -440,7 +515,7 @@ export function ServingAgentList({
           <AppLink
             key={agent.id}
             href={agentHref(agent.id)}
-            className="group flex items-center gap-2.5 px-3 py-2 transition-colors hover:bg-accent/40 focus-visible:bg-accent/40 focus-visible:outline-none"
+            className="group flex items-center gap-2 px-3 py-2 transition-colors hover:bg-accent/40 focus-visible:bg-accent/40 focus-visible:outline-none"
           >
             <ActorAvatar actorType="agent" actorId={agent.id} size="sm" enableHoverCard showStatusDot />
             <span className="min-w-0 flex-1 truncate text-body font-medium">

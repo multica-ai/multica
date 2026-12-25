@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -36,6 +37,28 @@ type privateProjectAudience interface {
 	// than its own; see issue_ref_realtime.go.
 	IssueRefReaders(ctx context.Context, e *outboundEvent) (map[string]map[string]bool, error)
 	Members(ctx context.Context, workspaceID string) ([]string, error)
+	// ChatOwnerMayRead reports whether the owner of e's chat session may still
+	// read it; see chatOwnerMayReceive.
+	ChatOwnerMayRead(ctx context.Context, e events.Event) (bool, error)
+}
+
+// chatOwnerMayReceive decides whether a chat event still goes to the session's
+// owner. A project conversation belongs to its owner only while they can see
+// the project: a run they started keeps going after they are removed from a
+// private one, and its transcript and reply must not follow them out. Every
+// other chat is its creator's alone. An unresolved lookup drops the event.
+func chatOwnerMayReceive(audience privateProjectAudience, e events.Event) bool {
+	if audience == nil {
+		return true
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), audienceResolveTimeout)
+	defer cancel()
+	ok, err := audience.ChatOwnerMayRead(ctx, e)
+	if err != nil {
+		logAudienceFailure(e, err)
+		return false
+	}
+	return ok
 }
 
 type audienceQuerier interface {
@@ -44,6 +67,7 @@ type audienceQuerier interface {
 	GetCommentIssueProjectID(ctx context.Context, id pgtype.UUID) (pgtype.UUID, error)
 	GetAgentTask(ctx context.Context, id pgtype.UUID) (db.AgentTaskQueue, error)
 	GetAutopilot(ctx context.Context, id pgtype.UUID) (db.Autopilot, error)
+	GetChatSession(ctx context.Context, id pgtype.UUID) (db.ChatSession, error)
 	ListMembers(ctx context.Context, workspaceID pgtype.UUID) ([]db.Member, error)
 	ListProjects(ctx context.Context, arg db.ListProjectsParams) ([]db.Project, error)
 	projectaccess.TaskQuerier
@@ -60,7 +84,8 @@ type dbPrivateProjectAudience struct {
 
 	mu         sync.Mutex
 	workspaces map[string]workspaceAudience
-	// tasks maps a run (id: task id) to its projects.
+	// tasks maps a run (id: task id) or a chat session (id: session id) to its
+	// projects.
 	tasks map[projectCacheKey]taskProjects
 }
 
@@ -157,6 +182,40 @@ func (a *dbPrivateProjectAudience) Audience(ctx context.Context, e *outboundEven
 		return nil, false, nil
 	}
 	return members, true, nil
+}
+
+func (a *dbPrivateProjectAudience) ChatOwnerMayRead(ctx context.Context, e events.Event) (bool, error) {
+	ws, err := a.workspace(ctx, e.WorkspaceID)
+	if err != nil {
+		return false, err
+	}
+	if len(ws.projects) == 0 {
+		return true, nil
+	}
+	projectIDs, err := a.cachedProjects(ctx, projectCacheKey{workspaceID: e.WorkspaceID, id: e.ChatSessionID}, func(ctx context.Context) ([]string, error) {
+		sessionID, err := util.ParseUUID(e.ChatSessionID)
+		if err != nil {
+			return nil, nil
+		}
+		session, err := a.q.GetChatSession(ctx, sessionID)
+		// A deleted session still tells its owner's clients it is gone.
+		if errors.Is(err, pgx.ErrNoRows) || (err == nil && !session.IsProjectMain) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		return []string{util.UUIDToString(session.ProjectID)}, nil
+	})
+	if err != nil {
+		return false, err
+	}
+	for _, projectID := range projectIDs {
+		if members, private := ws.projects[projectID]; private && !slices.Contains(members, e.ChatSessionOwnerID) {
+			return false, nil
+		}
+	}
+	return true, nil
 }
 
 func intersect(a, b []string) []string {

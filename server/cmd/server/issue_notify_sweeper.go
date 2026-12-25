@@ -10,8 +10,10 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/multica-ai/multica/server/internal/dbreader"
 	"github.com/multica-ai/multica/server/internal/events"
+	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
 const (
@@ -19,27 +21,127 @@ const (
 	issueNotifySweepMaxRows = 1000
 )
 
-// sweepPendingIssueNotifications settles pending agent comments whose
-// autonomous work has ended without a completion event on this issue (for
-// example an expired or disabled wakeup, a runtime going offline while queued,
-// a child/blocker finishing, or a transient check failure on completion;
-// MUL-10815, MUL-11687). It never force-settles while autonomous work is still
-// active — stalled runs are owned by runtime liveness and run timeouts. It
-// persists its keyset scan position in issue_notify_sweep_state so large
-// backlogs of waiting issues never starve newer idle issues across ticks or
-// replicas. It runs as the issue_notify_sweep scheduler job (MUL-10967).
+// postOverdueReplies finishes the final replies of completed runs that were left
+// halfway: writing the comment failed, or the server stopped before or right
+// after it. The request then settles on that reply, never on the draft before it
+// (MUL-12028). It runs ahead of sweepPendingIssueNotifications in the same job.
+func postOverdueReplies(ctx context.Context, pool *pgxpool.Pool, queries *db.Queries, tasks *service.TaskService) error {
+	overdue, err := queries.ListOverdueReplies(ctx, issueNotifySweepMaxRows)
+	if err != nil {
+		return err
+	}
+	for _, owed := range overdue {
+		if ctx.Err() != nil {
+			return nil
+		}
+		if err := postOverdueReply(ctx, pool, queries, tasks, owed); err != nil {
+			slog.Warn("issue notify sweep: post overdue reply failed",
+				"issue_id", util.UUIDToString(owed.IssueID), "task_id", util.UUIDToString(owed.OwedByTaskID), "error", err)
+		}
+	}
+	return nil
+}
+
+// postOverdueReply finishes one of them. owed is as old as the sweep's list: the
+// server that owes the reply may be going on by now. So each step decides on what
+// is there, and does nothing that has been done.
+func postOverdueReply(ctx context.Context, pool *pgxpool.Pool, queries *db.Queries, tasks *service.TaskService, owed db.IssuePendingReport) error {
+	reply, err := queries.GetComment(ctx, owed.CommentID)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
+	if err == nil && !reply.DeletedAt.Valid {
+		return announceOverdueReply(ctx, pool, queries, tasks, reply)
+	}
+	if err == nil || owed.ReplyPosted {
+		// Somebody deleted it, or the issue with it.
+		return queries.DeletePendingReport(ctx, db.DeletePendingReportParams{IssueID: owed.IssueID, CommentID: owed.CommentID})
+	}
+	// A server from before issue_pending_report posts the reply under an id of
+	// its own.
+	comment, err := queries.LatestLiveAgentCommentForTask(ctx, db.LatestLiveAgentCommentForTaskParams{
+		IssueID: owed.IssueID, WorkspaceID: owed.WorkspaceID, TaskID: owed.OwedByTaskID,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return tasks.RetryFinalReply(ctx, owed)
+	}
+	if err != nil {
+		return err
+	}
+	return service.WithIssueNotifyLock(ctx, pool, queries, owed.IssueID, func(q *db.Queries) error {
+		if _, err := q.LockIssueForReports(ctx, owed.IssueID); err != nil {
+			return err
+		}
+		dropped, err := q.DropUnpostedReply(ctx, db.DropUnpostedReplyParams{IssueID: owed.IssueID, CommentID: owed.CommentID})
+		if err != nil || dropped == 0 {
+			return err
+		}
+		return recordReport(ctx, q, comment, canBeReport(parseMentions(comment.Content), isAgentQuestionPayload(comment.Question)))
+	})
+}
+
+// announceOverdueReply goes on where the server that wrote a final reply
+// stopped: it starts the agents the reply mentions and notifies people.
+func announceOverdueReply(ctx context.Context, pool *pgxpool.Pool, queries *db.Queries, tasks *service.TaskService, reply db.Comment) error {
+	issue, err := queries.GetIssue(ctx, reply.IssueID)
+	if err != nil {
+		return err
+	}
+	tasks.StartFinalReplyMentions(ctx, issue, reply)
+	workspaceID, issueID, authorID := util.UUIDToString(issue.WorkspaceID), util.UUIDToString(issue.ID), util.UUIDToString(reply.AuthorID)
+	mentions := parseMentions(reply.Content)
+	trackReport(ctx, pool, queries, tasks.Bus, commentNotice{
+		event:   events.Event{Type: protocol.EventCommentCreated, WorkspaceID: workspaceID, ActorType: "agent", ActorID: authorID},
+		issueID: issueID, issueTitle: issue.Title, issueStatus: issue.Status,
+		commentID: util.UUIDToString(reply.ID), content: reply.Content, mentions: mentions,
+		sourceTaskID: util.UUIDToString(reply.SourceTaskID),
+	})
+	subscribeCommentMentionedMembers(tasks.Bus, queries, workspaceID, issueID, authorID, mentions)
+	return nil
+}
+
+// sweepPendingIssueNotifications settles reports whose request finished without
+// a completion event reaching this process: a runtime went offline while a run
+// was queued, a server restarted, or settling on completion failed (MUL-10815,
+// MUL-11687). A request that still runs is left alone; stalled runs are owned by
+// runtime liveness and run timeouts. The keyset scan position is kept in
+// issue_notify_sweep_state, so a long backlog of busy issues never starves
+// newer finished ones across ticks or replicas. It runs as the
+// issue_notify_sweep scheduler job (MUL-10967).
 func sweepPendingIssueNotifications(ctx context.Context, pool *pgxpool.Pool, queries *db.Queries, reads *dbreader.Selector, bus *events.Bus) (int, error) {
 	settledCount := 0
 	scanned := 0
-	var afterPendingSince pgtype.Timestamptz
+	settle := func(issueID, workspaceID pgtype.UUID) {
+		result, err := settleReports(ctx, pool, queries, bus, util.UUIDToString(workspaceID), issueID, pgtype.UUID{})
+		if err != nil {
+			slog.Warn("issue notify sweep: settle issue failed",
+				"issue_id", util.UUIDToString(issueID), "error", err)
+		}
+		settledCount += result.delivered
+	}
+
+	// settleReports first adopts what a server from before issue_pending_report
+	// left on the cursor, so each issue shows up here once.
+	legacy, err := queries.ListPendingIssueNotifyCursors(ctx, issueNotifySweepMaxRows)
+	if err != nil {
+		return 0, err
+	}
+	for _, row := range legacy {
+		if ctx.Err() != nil {
+			return settledCount, nil
+		}
+		settle(row.IssueID, row.WorkspaceID)
+	}
+
+	var afterWaitingSince pgtype.Timestamptz
 	var afterIssueID pgtype.UUID
 	hadSavedCursor := false
 	wrapped := false
 
 	if state, err := queries.GetIssueNotifySweepState(ctx); err == nil {
-		afterPendingSince = state.AfterPendingSince
+		afterWaitingSince = state.AfterPendingSince
 		afterIssueID = state.AfterIssueID
-		hadSavedCursor = afterPendingSince.Valid && afterIssueID.Valid
+		hadSavedCursor = afterWaitingSince.Valid && afterIssueID.Valid
 	} else if !errors.Is(err, pgx.ErrNoRows) {
 		slog.Warn("issue notify sweep: load sweep cursor failed; starting from beginning", "error", err)
 	}
@@ -50,8 +152,8 @@ func sweepPendingIssueNotifications(ctx context.Context, pool *pgxpool.Pool, que
 		if remaining := issueNotifySweepMaxRows - scanned; remaining < limit {
 			limit = remaining
 		}
-		rows, err := queries.ListPendingIssueNotifyCursors(ctx, db.ListPendingIssueNotifyCursorsParams{
-			AfterPendingSince: afterPendingSince,
+		rows, err := queries.ListIssuesWithPendingReports(ctx, db.ListIssuesWithPendingReportsParams{
+			AfterWaitingSince: afterWaitingSince,
 			AfterIssueID:      afterIssueID,
 			RowLimit:          int32(limit),
 		})
@@ -62,7 +164,7 @@ func sweepPendingIssueNotifications(ctx context.Context, pool *pgxpool.Pool, que
 			// If the saved bookmark sat past the current tail, wrap once in
 			// this pass so we do not waste a tick scanning zero rows.
 			if scanned == 0 && hadSavedCursor && !wrapped {
-				afterPendingSince = pgtype.Timestamptz{}
+				afterWaitingSince = pgtype.Timestamptz{}
 				afterIssueID = pgtype.UUID{}
 				wrapped = true
 				continue
@@ -75,23 +177,11 @@ func sweepPendingIssueNotifications(ctx context.Context, pool *pgxpool.Pool, que
 				break
 			}
 			scanned++
-			afterPendingSince = row.PendingSince
+			afterWaitingSince = row.WaitingSince
 			afterIssueID = row.IssueID
 
-			if issueMayHaveActiveWork(ctx, pool, reads, row.IssueID) {
-				continue
-			}
-
-			wsID := util.UUIDToString(row.WorkspaceID)
-			comment, _, err := trySettleIssueTurn(ctx, pool, queries, bus, wsID, row.IssueID, nil, row.PendingCommentID)
-			if err != nil {
-				slog.Warn("issue notify sweep: settle issue failed",
-					"issue_id", util.UUIDToString(row.IssueID), "error", err)
-				continue
-			}
-			if comment != nil {
-				settledCount++
-				markIssueUnreadForComment(ctx, bus, queries, row.IssueID, *comment)
+			if anyReportSettled(ctx, pool, reads, row.IssueID) {
+				settle(row.IssueID, row.WorkspaceID)
 			}
 		}
 		if len(rows) < limit {
@@ -101,15 +191,15 @@ func sweepPendingIssueNotifications(ctx context.Context, pool *pgxpool.Pool, que
 	}
 
 	if ctx.Err() == nil {
-		var nextPendingSince pgtype.Timestamptz
+		var nextWaitingSince pgtype.Timestamptz
 		var nextIssueID pgtype.UUID
 		if !reachedEnd && scanned >= issueNotifySweepMaxRows {
-			nextPendingSince = afterPendingSince
+			nextWaitingSince = afterWaitingSince
 			nextIssueID = afterIssueID
 		}
-		if hadSavedCursor || nextPendingSince.Valid {
+		if hadSavedCursor || nextWaitingSince.Valid {
 			if err := queries.SaveIssueNotifySweepState(ctx, db.SaveIssueNotifySweepStateParams{
-				AfterPendingSince: nextPendingSince,
+				AfterPendingSince: nextWaitingSince,
 				AfterIssueID:      nextIssueID,
 			}); err != nil {
 				slog.Warn("issue notify sweep: save sweep cursor failed", "error", err)
@@ -120,24 +210,18 @@ func sweepPendingIssueNotifications(ctx context.Context, pool *pgxpool.Pool, que
 	return settledCount, nil
 }
 
-// issueMayHaveActiveWork reports whether a pending turn must keep waiting. The
-// replica screens out the issues that are still busy; an issue it reports idle
-// is confirmed on primary before settling, because a lagging replica can miss
-// work queued moments ago and a settled report cannot be taken back. A failed
-// check also keeps the turn waiting until the next sweep succeeds.
-func issueMayHaveActiveWork(ctx context.Context, primary *pgxpool.Pool, reads *dbreader.Selector, issueID pgtype.UUID) bool {
-	params := db.IssueHasActiveWorkParams{IssueID: issueID}
-	active, err := dbreader.ReadTx(ctx, reads, dbreader.BusinessIssueNotifySweep, dbreader.EventualConsistency, primary,
+// anyReportSettled lets the replica screen out the issues whose requests are all
+// still running. settleReports checks again on primary, because a lagging
+// replica can miss a run queued moments ago. A failed check waits for the next
+// sweep.
+func anyReportSettled(ctx context.Context, primary *pgxpool.Pool, reads *dbreader.Selector, issueID pgtype.UUID) bool {
+	settled, err := dbreader.ReadTx(ctx, reads, dbreader.BusinessIssueNotifySweep, dbreader.EventualConsistency, primary,
 		func(ctx context.Context, starter dbreader.TxStarter) (bool, error) {
-			return issueHasActiveWork(ctx, starter, params)
+			return service.AnyReportSettled(ctx, starter, issueID)
 		})
-	if err == nil && !active {
-		active, err = issueHasActiveWork(ctx, primary, params)
-	}
 	if err != nil {
-		slog.Warn("issue notify sweep: active-work check failed; retrying next sweep",
+		slog.Warn("issue notify sweep: progress check failed; retrying next sweep",
 			"issue_id", util.UUIDToString(issueID), "error", err)
-		return true
 	}
-	return active
+	return err == nil && settled
 }

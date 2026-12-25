@@ -15,7 +15,7 @@ The rule is stored on the issue, so nothing runs while it waits. Members create 
 <Steps>
 <Step>
 
-Open the issue and click **+** next to **Wakeups** in the issue sidebar. While the issue has no wakeups, the section is hidden: use the **Add …** row at the bottom of the sidebar instead, such as **Add wakeup** or **Add wakeup or pull request**.
+Open the issue and click **+** next to **Wakeups** in the issue sidebar. While the issue has no wakeups, the section is hidden: choose **Add → Wakeup** at the end of **Properties** instead.
 
 </Step>
 <Step>
@@ -124,15 +124,16 @@ To see every wakeup in the workspace, open **Auto** in the app rail and switch t
 
 When an issue has sub-issues, a chip next to its **Sub-issues** heading shows a rule marked **System**, such as "Wakes Lambda when all finish". Click it for the rule's progress, its instruction, and the switch that turns it off for this issue. Nobody needs to create it:
 
-- When every sub-issue in a stage is closed while the next stage has parked or unassigned sub-issues waiting for promotion, it wakes the parent's assignee, and it wakes them once more when every sub-issue is closed. Next-stage sub-issues already assigned in an auto-start status (such as `todo`) start automatically once earlier stages finish without waking the parent in between. Sub-issues without stages wake the parent once, when the last one closes.
+- When every sub-issue in a stage is closed while the next stage has parked or unassigned sub-issues waiting for promotion, it wakes the parent's assignee, and it wakes them once more when every sub-issue is closed. Next-stage sub-issues already assigned in an auto-start status (such as `todo`) start automatically once earlier stages finish without waking the parent in between. Without stages, the rule wakes the parent each time the last open sub-issue closes. For example, if you reopen one completed sub-issue and close it again, the parent wakes again.
 - Adding or reopening a sub-issue does not wake anyone, including a stage added after every sub-issue closed: move it out of its parked status (or assign it) to start it, or mention the assignee to organize it.
-- An agent assignee is woken; for a squad, its leader is woken; a member assignee gets an inbox notification instead. Without an assignee, nobody is woken.
+- An agent assignee is woken; for a squad, its leader is woken; a member assignee gets an inbox notification instead. Without an assignee, nobody is woken. An agent is not woken either when the parent's creator or the agent's owner cannot see the parent's project; the issue's activity says so.
+- The agent is woken only when the person whose change finished the sub-issues is allowed to run it; see [Permissions and Access](/agents#permissions-and-access). When an agent finishes them, the person it is working for counts. Otherwise the agent stays asleep, and the person who created the issue, or the agent's owner if the creator can't run it either, gets an inbox notification and can start it themselves.
 - While the parent is in a parked status, nothing is woken; it catches up once the parent leaves that parked status.
 - The default instruction tells the agent which stage closed and which comes next: check its dependencies, then promote or assign the next stage's sub-issues. When every sub-issue is closed, it brings their results together on the parent.
 
-The parent's assignee is already woken by this rule, so do not add a "Sub-issues finish" wakeup for the same thing. To set up stages, see [Issues](/issues#projects-and-sub-issues). Issues waiting on manual or stage [blockers](/issues#relations) also have a system dependency wakeup that automatically starts their assignee (or notifies a member) once every blocker ends, unless the issue is in a parked status.
+The parent's assignee is already woken by this rule, so do not add a "Sub-issues finish" wakeup for the same thing. To set up stages, see [Issues](/issues#projects-and-sub-issues). Issues waiting on manual or stage [blockers](/issues#relations) also have a system dependency wakeup that automatically starts their assignee (or notifies a member) once every blocker ends, unless the issue is in a parked status. The same permission check applies to whoever ends the last blocker.
 
-On a single issue, any workspace member can turn this rule off or rewrite its instruction (up to 4,000 bytes); agents cannot change it. Once changed, that issue no longer follows the workspace default.
+On a single issue, any workspace member can turn this rule on or off. Rewriting its instruction (up to 4,000 bytes) also requires permission to run the assigned agent, and the issue's activity shows who changed it. Agents cannot change the rule. Once changed, that issue no longer follows the workspace default.
 
 Workspace owners and admins set the defaults on the card at the top of the **Issue wakeups** tab: whether the rule is on by default (it is) and the default instruction. With no default instruction, the built-in one is used. The card also shows how many open issues use their own setting; click it to list the system rules.
 

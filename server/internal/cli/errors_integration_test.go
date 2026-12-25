@@ -309,6 +309,10 @@ func TestHelperStatusErrorsAreClassified(t *testing.T) {
 				if strings.Contains(msg, "/api/") || strings.Contains(msg, "returned") {
 					t.Errorf("FormatError leaked raw detail: %q", msg)
 				}
+				wantID := sc.status == 401 || sc.status == 403 || sc.status == 500
+				if strings.Contains(msg, "request_id=") != wantID {
+					t.Errorf("FormatError = %q, want request ID: %t", msg, wantID)
+				}
 			})
 		}
 

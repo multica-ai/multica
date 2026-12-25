@@ -1,51 +1,50 @@
 "use client";
 
 import { useLayoutEffect, useRef, useState, type RefObject } from "react";
-import { AlarmClock, ChevronDown, ChevronRight } from "@multica/ui/icons";
+import { AlarmClock, ArrowRight, ChevronDown } from "@multica/ui/icons";
 import { AnimatedHeight } from "@multica/ui/components/ui/animated-height";
 import { Button } from "@multica/ui/components/ui/button";
-import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@multica/ui/components/ui/popover";
+import { Popover, PopoverContent, PopoverTrigger } from "@multica/ui/components/ui/popover";
 import { cn } from "@multica/ui/lib/utils";
+import { paths, useWorkspaceSlug } from "@multica/core/paths";
 import type { ChatWakeup, Project } from "@multica/core/types";
-import { activeWakeupsByDeadline, EndedWakeups } from "../../chat/components/chat-wakeups";
+import { openWakeups } from "../../chat/components/chat-wakeups";
 import { useLocale, useT } from "../../i18n";
-import { ProjectCheckinSection, useCheckinLabel } from "./project-checkin-control";
-import { FollowupDetail, FollowupRow } from "./project-wakeup-followup";
+import { AppLink } from "../../navigation";
+import {
+  BRIEF_PAGE,
+  CheckinBriefPage,
+  CheckinSettingsPage,
+  CheckinSummary,
+  SETTINGS_PAGE,
+  useCheckinLabel,
+  useProjectCheckin,
+} from "./project-checkin-control";
+import { CheckinInstructionsPage, INSTRUCTIONS_PAGE } from "./project-checkin-instructions";
+import { ALL_PAGE, FollowupDetail, FollowupListPage, FollowupSection } from "./project-wakeup-followup";
 
 interface WakeupProps {
   project: Project;
-  sessionId: string;
   wakeups: ChatWakeup[];
-  onArrange?: () => void;
 }
 
-/** Count promises for this conversation only. The project's ongoing check-in is independent. */
-export function ProjectWakeupControl({
-  anchor, project, sessionId, wakeups, onArrange,
-}: WakeupProps & { anchor: RefObject<HTMLElement | null> }) {
+/** The project's check-in and the follow-ups still owed in this conversation. */
+export function ProjectWakeupControl({ anchor, project, wakeups }: WakeupProps & { anchor: RefObject<HTMLElement | null> }) {
   const { t } = useT("projects");
   const locale = useLocale();
-  const [open, setOpen] = useState(false);
-  const arranging = useRef(false);
-  const active = activeWakeupsByDeadline(wakeups);
-  const title = t(($) => $.wakeup.title);
-  const followups = active.length ? t(($) => $.wakeup.followups, { count: active.length }) : "";
+  // Closing the popover to check something in the chat must not lose the text.
+  const [draft, setDraft] = useState<string>();
+  const open = openWakeups(wakeups);
+  const count = open.length;
+  const followups = count ? t(($) => $.wakeup.followups, { count }) : "";
   const cadence = useCheckinLabel(project);
-  const summary = [followups, cadence].filter(Boolean).join(" · ");
-  const label = summary ? `${title} · ${summary}` : title;
-  const compact = followups && project.checkin_enabled
-    ? `${followups} · ${t(($) => $.wakeup.short_checkin)}`
-    : summary || title;
+  const checkin = t(($) => $.wakeup.short_checkin);
+  const label = [cadence, followups].filter(Boolean).join(" · ") || checkin;
+  const compact = followups && project.checkin_enabled ? `${checkin} · ${followups}` : label;
   const zh = locale.startsWith("zh");
 
   return (
-    <Popover
-      open={open}
-      onOpenChange={(next) => {
-        if (next) arranging.current = false;
-        setOpen(next);
-      }}
-    >
+    <Popover>
       <PopoverTrigger
         aria-label={label}
         title={label}
@@ -58,9 +57,9 @@ export function ProjectWakeupControl({
           />
         }
       >
-        <AlarmClock aria-hidden className={cn("size-3.5", (active.length || project.checkin_enabled) && "text-brand")} />
+        <AlarmClock aria-hidden className={cn("size-3.5", (count > 0 || project.checkin_enabled) && "text-brand")} />
         <span className={cn("hidden max-w-[min(54cqw,320px)] truncate tabular-nums", zh ? "@min-[525px]:block" : "@min-[620px]:block")}>
-          {summary || title}
+          {label}
         </span>
         <span className={cn(
           "hidden max-w-[46cqw] truncate tabular-nums",
@@ -75,41 +74,45 @@ export function ProjectWakeupControl({
         align="start"
         alignOffset={16}
         sideOffset={6}
-        finalFocus={() => !arranging.current}
         data-testid="project-wakeup-panel"
         className="max-h-[min(36rem,var(--available-height))] w-[min(370px,calc(var(--anchor-width,402px)-32px))] gap-0 overflow-x-hidden overflow-y-auto p-0"
       >
-        <WakeupPanel
-          project={project}
-          sessionId={sessionId}
-          wakeups={wakeups}
-          active={active}
-          onArrange={onArrange && (() => {
-            arranging.current = true;
-            setOpen(false);
-            onArrange();
-          })}
-        />
+        <WakeupPanel project={project} wakeups={open} draft={draft} onDraftChange={setDraft} />
       </PopoverContent>
     </Popover>
   );
 }
 
-// Keep only the selection in the popover. A live update may change progress or
+// Keep only the open page in the popover. A live update may change progress or
 // finish a follow-up while its detail is open, even on a different client.
-function WakeupPanel({
-  project, sessionId, wakeups, active, onArrange,
-}: WakeupProps & { active: ChatWakeup[] }) {
-  const { t } = useT("projects");
-  const [selectedId, setSelectedId] = useState<string | null>(null);
-  const selected = active.find((w) => w.id === selectedId);
+function WakeupPanel({ project, wakeups, draft, onDraftChange }: WakeupProps & {
+  draft: string | undefined;
+  onDraftChange: (draft: string | undefined) => void;
+}) {
+  const { t: autopilots } = useT("autopilots");
+  const slug = useWorkspaceSlug();
+  const checkin = useProjectCheckin(project);
+  // A check-in that starts while its last brief is being read must not take it away.
+  const [brief, setBrief] = useState({ title: "", content: "" });
+  const [path, setPath] = useState<string[]>([]);
+  const trail = path.filter((page) => {
+    if (page === ALL_PAGE) return wakeups.length > 0;
+    if (page === SETTINGS_PAGE || page === INSTRUCTIONS_PAGE || page === BRIEF_PAGE) return !checkin.locked;
+    return wakeups.some((w) => w.id === page && w.status === "active");
+  });
+  // Forget a page that went away, so an undone cancel does not reopen it.
+  if (trail.length < path.length) setPath(trail);
+  const current = trail.at(-1) ?? null;
+  const selected = wakeups.find((w) => w.id === current);
+  const open = (page: string) => setPath([...trail, page]);
+  const back = () => setPath(trail.slice(0, -1));
+
   const panel = useRef<HTMLDivElement>(null);
   const previous = useRef<string | null>(null);
-  const current = selected?.id ?? null;
   useLayoutEffect(() => {
     if (previous.current === current) return;
     const buttons = panel.current?.querySelectorAll<HTMLButtonElement>("button:enabled");
-    const returning = Array.from(buttons ?? []).find((b) => b.dataset.followup === previous.current);
+    const returning = Array.from(buttons ?? []).find((b) => b.dataset.panelPage === previous.current);
     (returning ?? buttons?.[0])?.focus();
     previous.current = current;
   }, [current]);
@@ -117,34 +120,51 @@ function WakeupPanel({
   return (
     <AnimatedHeight reserveHeight className="shrink-0 overflow-clip">
       <div ref={panel} key={current} className="animate-in fade-in-0 duration-150 ease-ui-out motion-reduce:animate-none">
-        {selected ? (
-          <FollowupDetail wakeup={selected} sessionId={sessionId} onBack={() => setSelectedId(null)} />
+        {current === SETTINGS_PAGE ? (
+          <CheckinSettingsPage
+            project={project}
+            checkin={checkin}
+            instructionsDraft={draft}
+            onEditInstructions={() => open(INSTRUCTIONS_PAGE)}
+            onBack={back}
+          />
+        ) : current === INSTRUCTIONS_PAGE ? (
+          <CheckinInstructionsPage
+            projectId={project.id}
+            sessionId={checkin.sessionId}
+            draft={draft}
+            onDraftChange={onDraftChange}
+            onBack={back}
+          />
+        ) : current === BRIEF_PAGE ? (
+          <CheckinBriefPage {...brief} onBack={back} />
+        ) : current === ALL_PAGE ? (
+          <FollowupListPage wakeups={wakeups} onSelect={open} onBack={back} />
+        ) : selected ? (
+          <FollowupDetail wakeup={selected} onBack={back} />
         ) : (
           <>
-            <PopoverTitle className="sr-only">{t(($) => $.wakeup.title)}</PopoverTitle>
-            <section className="px-1.5 pt-3.5 pb-1.5">
-              <h3 className="px-2 pb-1 text-label font-medium text-foreground">
-                {t(($) => $.wakeup.conversation)}
-              </h3>
-              {active.length === 0 && (
-                <div className="px-2 pb-2">
-                  <p className="text-caption leading-relaxed text-muted-foreground">{t(($) => $.wakeup.empty)}</p>
-                  {onArrange && (
-                    <Button variant="outline" size="sm" className="mt-2 gap-1.5 px-2 text-caption font-normal" onClick={onArrange}>
-                      {t(($) => $.wakeup.arrange)}
-                      <ChevronRight aria-hidden className="size-3.5 text-muted-foreground" />
-                    </Button>
-                  )}
-                </div>
-              )}
-              <div className="max-h-60 overflow-y-auto">
-                {active.map((w) => (
-                  <FollowupRow key={w.id} wakeup={w} onSelect={() => setSelectedId(w.id)} />
-                ))}
-                <EndedWakeups wakeups={wakeups} sessionId={sessionId} />
+            <CheckinSummary
+              project={project}
+              checkin={checkin}
+              onSettings={() => open(SETTINGS_PAGE)}
+              onBrief={(next) => {
+                setBrief(next);
+                open(BRIEF_PAGE);
+              }}
+            />
+            <FollowupSection wakeups={wakeups} onSelect={open} />
+            {slug && (
+              <div className="flex h-9 items-center justify-end border-t border-surface-border px-3">
+                <AppLink
+                  href={paths.workspace(slug).autopilots()}
+                  className="inline-flex items-center gap-1 whitespace-nowrap rounded-xs text-caption text-muted-foreground transition-colors hover:text-foreground"
+                >
+                  {autopilots(($) => $.automation.popover.all_automation)}
+                  <ArrowRight aria-hidden className="size-3" />
+                </AppLink>
               </div>
-            </section>
-            <ProjectCheckinSection project={project} />
+            )}
           </>
         )}
       </div>

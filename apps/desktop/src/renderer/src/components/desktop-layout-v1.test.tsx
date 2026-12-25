@@ -1,8 +1,14 @@
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import type { ApiClient } from "@multica/core/api/client";
+import { createAuthStore, registerAuthStore, useAuthStore } from "@multica/core/auth";
 import { I18nProvider } from "@multica/core/i18n/react";
+import {
+  V1_LAYOUT_OVERRIDE_STORAGE_KEY,
+  useV1LayoutOverrideStore,
+} from "@multica/core/navigation";
 import { useSidebar } from "@multica/ui/components/ui/sidebar";
 import { RESOURCES } from "@multica/views/locales";
 import { useTabStore } from "@/stores/tab-store";
@@ -14,6 +20,7 @@ const state = vi.hoisted(() => ({
   fullScreen: false,
   navPush: vi.fn(),
   menuHandler: null as ((cmd: AppMenuCommand) => void) | null,
+  tabContentMounts: 0,
   chat: {
     floatingChatEnabled: true,
     isOpen: false,
@@ -139,12 +146,29 @@ vi.mock("@multica/views/chat/floating-chat", () => ({
 vi.mock("@multica/views/star-prompt", () => ({ StarPrompt: () => null }));
 vi.mock("@multica/views/billing", () => ({ WorkspaceTrialNotices: () => null }));
 vi.mock("@multica/views/whats-new", () => ({ WhatsNewDeck: () => null }));
+vi.mock("@multica/views/layout-tour", () => ({ LayoutTour: () => null }));
 vi.mock("./tab-bar", () => ({
   TabBar: ({ v1 }: { v1?: boolean }) => (
     <div data-testid="tab-bar" data-v1={v1 ? "true" : "false"} />
   ),
 }));
-vi.mock("./tab-content", () => ({ TabContent: () => <div data-testid="tab-content" /> }));
+vi.mock("./tab-content", () => ({
+  TabContent: () => {
+    const [draft, setDraft] = useState("");
+    useEffect(() => {
+      state.tabContentMounts += 1;
+    }, []);
+    return (
+      <div data-testid="tab-content">
+        <textarea
+          aria-label="Draft editor"
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+        />
+      </div>
+    );
+  },
+}));
 vi.mock("./window-overlay", () => ({ WindowOverlay: () => null }));
 vi.mock("./daemon-panel", () => ({ DaemonPanel: () => null }));
 vi.mock("./update-notification", () => ({
@@ -178,6 +202,29 @@ describe("DesktopShell Multica 1.0 frameless layout (1A)", () => {
     state.fullScreen = false;
     state.navPush.mockReset();
     state.menuHandler = null;
+    state.tabContentMounts = 0;
+    localStorage.clear();
+    useV1LayoutOverrideStore.setState({ classicByUserId: {} });
+    registerAuthStore(
+      createAuthStore({
+        api: {} as ApiClient,
+        storage: {
+          getItem: () => null,
+          setItem: () => {},
+          removeItem: () => {},
+        },
+      }),
+    );
+    useAuthStore.setState({
+      user: {
+        id: "user-1",
+        name: "Alex",
+        email: "alex@example.com",
+        avatar_url: null,
+        created_at: "",
+        updated_at: "",
+      } as ReturnType<typeof useAuthStore.getState>["user"],
+    });
     useTabStore.getState().reset();
     useTabStore.getState().switchWorkspace("acme");
     state.chat.isOpen = false;
@@ -266,7 +313,7 @@ describe("DesktopShell Multica 1.0 frameless layout (1A)", () => {
     act(() => {
       state.menuHandler!("toggle-chat");
     });
-    expect(state.navPush).toHaveBeenCalledWith("/acme/chat?session=s-existing");
+    expect(state.navPush).toHaveBeenCalledWith("/acme/chat");
     expect(state.chat.toggle).not.toHaveBeenCalled();
 
     state.navPush.mockClear();
@@ -276,5 +323,74 @@ describe("DesktopShell Multica 1.0 frameless layout (1A)", () => {
     expect(state.chat.setActiveSession).toHaveBeenCalledWith(null);
     expect(state.chat.startNewChat).not.toHaveBeenCalled();
     expect(state.navPush).toHaveBeenCalledWith("/acme/chat?new=1");
+  });
+
+  it("keeps TabContent mounted and preserves unsaved drafts across bidirectional and cross-tab v1 <-> classic switches", () => {
+    const { getByLabelText, getByTestId, queryByTestId } = renderDesktopShell();
+
+    expect(getByTestId("v1-sidebar")).toBeInTheDocument();
+    expect(queryByTestId("app-rail")).toBeNull();
+    expect(state.tabContentMounts).toBe(1);
+
+    const draftInput = getByLabelText("Draft editor");
+    fireEvent.change(draftInput, { target: { value: "unsaved agent instructions" } });
+    expect(draftInput).toHaveValue("unsaved agent instructions");
+
+    // V1 -> Classic (direct toggle)
+    act(() => {
+      useV1LayoutOverrideStore.getState().setPreferClassic("user-1", true);
+    });
+    expect(queryByTestId("v1-sidebar")).toBeNull();
+    expect(getByTestId("app-rail")).toBeInTheDocument();
+    expect(getByTestId("app-bottom-bar")).toBeInTheDocument();
+    expect(getByTestId("floating-chat")).toBeInTheDocument();
+    expect(getByTestId("tab-bar")).toHaveAttribute("data-v1", "false");
+    expect(state.tabContentMounts).toBe(1);
+    expect(getByLabelText("Draft editor")).toHaveValue("unsaved agent instructions");
+
+    // Classic -> V1 (direct toggle)
+    act(() => {
+      useV1LayoutOverrideStore.getState().setPreferClassic("user-1", false);
+    });
+    expect(getByTestId("v1-sidebar")).toBeInTheDocument();
+    expect(queryByTestId("app-rail")).toBeNull();
+    expect(queryByTestId("app-bottom-bar")).toBeNull();
+    expect(queryByTestId("floating-chat")).toBeNull();
+    expect(getByTestId("tab-bar")).toHaveAttribute("data-v1", "true");
+    expect(state.tabContentMounts).toBe(1);
+    expect(getByLabelText("Draft editor")).toHaveValue("unsaved agent instructions");
+
+    // V1 -> Classic (cross-tab storage event)
+    const toClassic = JSON.stringify({
+      state: { classicByUserId: { "user-1": true } },
+      version: 0,
+    });
+    localStorage.setItem(V1_LAYOUT_OVERRIDE_STORAGE_KEY, toClassic);
+    act(() => {
+      window.dispatchEvent(
+        new StorageEvent("storage", {
+          key: V1_LAYOUT_OVERRIDE_STORAGE_KEY,
+          newValue: toClassic,
+        }),
+      );
+    });
+    expect(getByTestId("app-rail")).toBeInTheDocument();
+    expect(state.tabContentMounts).toBe(1);
+    expect(getByLabelText("Draft editor")).toHaveValue("unsaved agent instructions");
+
+    // Classic -> V1 (cross-tab storage event)
+    const backToV1 = JSON.stringify({ state: { classicByUserId: {} }, version: 0 });
+    localStorage.setItem(V1_LAYOUT_OVERRIDE_STORAGE_KEY, backToV1);
+    act(() => {
+      window.dispatchEvent(
+        new StorageEvent("storage", {
+          key: V1_LAYOUT_OVERRIDE_STORAGE_KEY,
+          newValue: backToV1,
+        }),
+      );
+    });
+    expect(getByTestId("v1-sidebar")).toBeInTheDocument();
+    expect(state.tabContentMounts).toBe(1);
+    expect(getByLabelText("Draft editor")).toHaveValue("unsaved agent instructions");
   });
 });

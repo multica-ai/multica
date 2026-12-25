@@ -204,7 +204,8 @@
     },
     "retry_fresh_context": "新しいコンテキストで再試行",
     "project_fresh_context_guidance": "この会話はモデルのコンテキスト上限を超えました。再試行するか新しいメッセージを送ると、プロジェクトのコンテキストを保ったまま新しいモデルセッションで続行できます。",
-    "in_place_fresh_context_guidance": "この会話はモデルのコンテキスト上限を超えました。再試行するか新しいメッセージを送ると、新しいモデルセッションで続行できます。"
+    "in_place_fresh_context_guidance": "この会話はモデルのコンテキスト上限を超えました。再試行するか新しいメッセージを送ると、新しいモデルセッションで続行できます。",
+    "context_compacted_notice": "以前のコンテキストを整理しました"
   },
   "session_history": {
     "untitled": "無題",
@@ -393,7 +394,8 @@
       "fired": "報告済み",
       "expired": "期限切れ",
       "cancelled": "キャンセル済み",
-      "failed": "実行できませんでした"
+      "failed": "実行できませんでした",
+      "silent_dismissed": "サイレント終了"
     },
     "report": {
       "waiting": "報告待ち",
@@ -420,6 +422,13 @@
     },
     "queue_label": "ウェイクアップ：{{title}}",
     "queue_fallback": "ウェイクアップ"
+  },
+  "quote": {
+    "reply": "引用返信",
+    "clear": "引用を削除",
+    "you": "あなた",
+    "unavailable": "元のメッセージは表示できません",
+    "send_failed_toast": "引用したメッセージは利用できなくなりました。引用を削除すると送信できます。"
   },
   "minimap": {
     "aria_label": "会話アウトライン",

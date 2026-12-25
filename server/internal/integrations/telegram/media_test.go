@@ -491,7 +491,8 @@ func TestMediaResolverHasMedia(t *testing.T) {
 }
 
 func TestMediaResolverIngestsPhoto(t *testing.T) {
-	jpeg := []byte("\xff\xd8\xff\xe0fake-jpeg")
+	// The bytes are an 80x40 PNG; the declared type is what gets stored.
+	jpeg := []byte("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x50\x00\x00\x00\x28\x08\x02\x00\x00\x00\xe6\x02\xea\x56")
 	bot := &fakeBotFiles{files: map[string]fakeBotFile{"p1": {path: "photos/file_9.jpg", data: jpeg}}}
 	srv := httptest.NewServer(http.HandlerFunc(bot.serve))
 	defer srv.Close()
@@ -506,6 +507,9 @@ func TestMediaResolverIngestsPhoto(t *testing.T) {
 	ref := got.MediaRefs[0]
 	if ref.Type != channel.MsgTypeImage || ref.MimeType != "image/jpeg" || ref.Filename != "file_9.jpg" || ref.SizeBytes != int64(len(jpeg)) || ref.InlinePlaceholder != "[Image]" || ref.InlineIndex != 1 {
 		t.Fatalf("ref = %+v", ref)
+	}
+	if ref.ImageSize.Width != 80 || ref.ImageSize.Height != 40 {
+		t.Fatalf("image size = %+v, want 80x40", ref.ImageSize)
 	}
 	if !strings.HasPrefix(ref.StorageKey, "workspaces/") || !strings.Contains(ref.StorageKey, "/telegram/") || ref.StorageURL != store.ObjectURL(ref.StorageKey) {
 		t.Fatalf("key/url = %q %q", ref.StorageKey, ref.StorageURL)
@@ -805,15 +809,15 @@ func (f *fakeBotUploads) serve(t *testing.T) http.HandlerFunc {
 		w.Header().Set("Content-Type", "application/json")
 		f.mu.Lock()
 		defer f.mu.Unlock()
-		if method == "sendMessage" || method == "editMessageText" {
+		if method == "sendMessage" || method == "sendRichMessage" || method == "editMessageText" {
 			if f.throttleMessages > 0 {
 				f.throttleMessages--
 				_, _ = fmt.Fprintf(w, `{"ok":false,"error_code":429,"description":"Too Many Requests: retry after %d","parameters":{"retry_after":%d}}`, f.retryAfter, f.retryAfter)
 				return
 			}
-			var body sendMessageParams
+			var body map[string]any
 			_ = json.NewDecoder(r.Body).Decode(&body)
-			f.messages = append(f.messages, body.Text)
+			f.messages = append(f.messages, sentText(body))
 			_, _ = w.Write([]byte(`{"ok":true,"result":{"message_id":3,"chat":{"id":42,"type":"private"}}}`))
 			return
 		}

@@ -804,7 +804,92 @@ func normalizeCodexMcpServerConfig(server map[string]any) map[string]any {
 		}
 	}
 	normalized["experimental_use_rmcp_client"] = true
+	if _, native := server["http_headers"]; !native {
+		translateCodexEnvHeaders(normalized)
+	}
 	return normalized
+}
+
+// codexEnvRefRe matches a header value that is exactly one environment
+// reference without a default.
+var codexEnvRefRe = regexp.MustCompile(`^\$\{([A-Za-z_][A-Za-z0-9_]*)\}$`)
+
+// translateCodexEnvHeaders moves `${NAME}` header references into the keys
+// Codex resolves from its environment. The canonical config is written for
+// Claude Code, which expands `${NAME}` in headers; Codex sends `http_headers`
+// verbatim, so a bearer token written that way reaches the server as the
+// literal placeholder and the MCP handshake fails with 401.
+//
+//   - `Authorization: Bearer ${NAME}` becomes `bearer_token_env_var = "NAME"`.
+//   - A value that is exactly `${NAME}` becomes an `env_http_headers` entry.
+//   - Anything else stays static: text mixed with a reference, and references
+//     with a default (`${NAME:-default}`, `${NAME:-}`), which Codex cannot
+//     express.
+//
+// Keys the server config already sets explicitly win: a reference for the same
+// header, compared case-insensitively as Codex does, is dropped.
+//
+// Call it only for `http_headers` that came from the canonical `headers`.
+// Native `http_headers`, such as those merged in from the user's own Codex
+// config, are literal by definition.
+func translateCodexEnvHeaders(server map[string]any) {
+	headers, ok := server["http_headers"].(map[string]any)
+	if !ok || len(headers) == 0 {
+		return
+	}
+	envHeaders := map[string]any{}
+	taken := map[string]bool{}
+	if raw, exists := server["env_http_headers"]; exists {
+		existing, ok := raw.(map[string]any)
+		if !ok {
+			return
+		}
+		for name, variable := range existing {
+			envHeaders[name] = variable
+			taken[strings.ToLower(name)] = true
+		}
+	}
+	if _, ok := server["bearer_token_env_var"]; ok {
+		taken["authorization"] = true
+	}
+
+	names := make([]string, 0, len(headers))
+	for name := range headers {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+
+	static := make(map[string]any, len(headers))
+	for _, name := range names {
+		value, _ := headers[name].(string)
+		key := strings.ToLower(name)
+		ref, bearer := value, false
+		if key == "authorization" {
+			ref, bearer = strings.CutPrefix(value, "Bearer ")
+		}
+		match := codexEnvRefRe.FindStringSubmatch(ref)
+		switch {
+		case match == nil:
+			static[name] = headers[name]
+			continue
+		case taken[key]:
+			continue
+		case bearer:
+			server["bearer_token_env_var"] = match[1]
+		default:
+			envHeaders[name] = match[1]
+		}
+		taken[key] = true
+	}
+
+	if len(static) == 0 {
+		delete(server, "http_headers")
+	} else {
+		server["http_headers"] = static
+	}
+	if len(envHeaders) > 0 {
+		server["env_http_headers"] = envHeaders
+	}
 }
 
 func isMulticaMcpSelectorKey(k string) bool {

@@ -37,6 +37,22 @@ export {
 export { useCommentComposerStore, type CommentImageLayout, type RunningAgentReply } from "./comment-composer-store";
 export { useCommentDraftStore, type CommentDraftKey, type PendingAnnotationDraft } from "./comment-draft-store";
 export {
+  useQuestionDraftStore,
+  questionDraftKey,
+  sanitizeQuestionDraft,
+  QUESTION_OTHER_OPTION,
+  type QuestionCardDraft,
+  type QuestionItemDraft,
+} from "./question-draft-store";
+export {
+  issueTextKey,
+  useUnsavedIssueText,
+  getUnsavedIssueText,
+  setUnsavedIssueText,
+  type IssueTextField,
+  type UnsavedIssueText,
+} from "./unsaved-issue-text-store";
+export {
   usePendingCommentsStore,
   EMPTY_PENDING_COMMENTS,
   selectPendingComments,
@@ -74,6 +90,7 @@ export {
   TABLE_SYSTEM_COLUMNS,
   DEFAULT_TABLE_COLUMNS,
   type ViewMode,
+  type ListGrouping,
   type SortField,
   type SortDirection,
   type CardProperties,
@@ -92,6 +109,7 @@ export {
   pruneIssueSurfaceViewStates,
   getIssueSurfaceViewStateRegistrySnapshot,
 } from "./surface-view-store";
+export { useExecutionLogStore } from "./execution-log-store";
 export { useSubIssuesCollapseStore } from "./sub-issues-collapse-store";
 export {
   useSubIssueDisplayStore,

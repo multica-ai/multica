@@ -98,7 +98,7 @@ func TestListWorkspaceAgentTaskSnapshot(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		for _, id := range insertedIDs {
-			testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE id = $1`, id)
+			testPool.Exec(ctx, testutil.DeleteTaskByID, id)
 		}
 	})
 
@@ -352,7 +352,7 @@ func TestListWorkspaceWorkingAgents(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		for _, squadID := range insertedSquadIDs {
-			testPool.Exec(ctx, `DELETE FROM squad WHERE id = $1`, squadID)
+			testPool.Exec(ctx, testutil.DeleteSquadByID, squadID)
 		}
 	})
 
@@ -434,7 +434,7 @@ func TestListWorkspaceWorkingAgents(t *testing.T) {
 	)
 	t.Cleanup(func() {
 		for _, issueID := range insertedIssueIDs {
-			testPool.Exec(ctx, `DELETE FROM issue WHERE id = $1`, issueID)
+			testPool.Exec(ctx, testutil.DeleteIssueByID, issueID)
 		}
 	})
 	chatSessionID := createHandlerTestChatSession(t, workingAgentID)
@@ -492,7 +492,7 @@ func TestListWorkspaceWorkingAgents(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		for _, taskID := range insertedTaskIDs {
-			testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE id = $1`, taskID)
+			testPool.Exec(ctx, testutil.DeleteTaskByID, taskID)
 		}
 	})
 
@@ -699,7 +699,7 @@ func TestListWorkspaceWorkingAgentsParentScope(t *testing.T) {
 	unrelatedIssueID := insertIssue("working-agents-parent-unrelated", nil)
 	t.Cleanup(func() {
 		for _, issueID := range insertedIssueIDs {
-			testPool.Exec(ctx, `DELETE FROM issue WHERE id = $1`, issueID)
+			testPool.Exec(ctx, testutil.DeleteIssueByID, issueID)
 		}
 	})
 
@@ -726,7 +726,7 @@ func TestListWorkspaceWorkingAgentsParentScope(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		for _, taskID := range insertedTaskIDs {
-			testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE id = $1`, taskID)
+			testPool.Exec(ctx, testutil.DeleteTaskByID, taskID)
 		}
 	})
 
@@ -1778,7 +1778,7 @@ func insertHandlerTestTask(t *testing.T, agentID string) string {
 		t.Fatalf("insert test task: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE id = $1`, taskID)
+		testPool.Exec(ctx, testutil.DeleteTaskByID, taskID)
 	})
 	return taskID
 }

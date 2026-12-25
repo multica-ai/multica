@@ -329,8 +329,8 @@ func TestAgentQuestionRecipient_OneCardHoweverTheMentionIsSpelled(t *testing.T) 
 	}
 }
 
-// Closing a question retires every card it leaves, wherever delivery has got to
-// when it closes.
+// Dismissing keeps delivered rows for follow-up, and never creates new work
+// for recipients who had not received the question yet.
 func TestAgentQuestionRecipient_ClosedAroundDelivery(t *testing.T) {
 	fx := newQuestionFixture(t)
 	var announced []string
@@ -348,8 +348,7 @@ func TestAgentQuestionRecipient_ClosedAroundDelivery(t *testing.T) {
 		addTestSubscriber(t, issueID, "member", fx.ann, "manual")
 		return fx.store(t, issueID, fx.autopilotRun(t, issueID), memberMention(fx.ann)+" "+memberMention(fx.ben)+" Merge?", nil)
 	}
-	// dismiss makes the writes of the dismiss endpoint and returns how many
-	// cards they archived.
+	// Mirror the dismiss endpoint while controlling the commit boundary.
 	dismiss := func(t *testing.T, q *db.Queries, question handler.CommentResponse) int {
 		t.Helper()
 		dismissed, err := q.DismissCommentQuestion(t.Context(), db.DismissCommentQuestionParams{
@@ -358,11 +357,11 @@ func TestAgentQuestionRecipient_ClosedAroundDelivery(t *testing.T) {
 		if err != nil {
 			t.Fatalf("dismiss: %v", err)
 		}
-		rows, err := q.ArchiveInboxByIssueTypeAndComment(t.Context(), db.ArchiveInboxByIssueTypeAndCommentParams{
-			WorkspaceID: dismissed.WorkspaceID, IssueID: dismissed.IssueID, Type: agentQuestionInboxType, CommentID: question.ID,
+		rows, err := q.FollowUpDismissedQuestion(t.Context(), db.FollowUpDismissedQuestionParams{
+			WorkspaceID: dismissed.WorkspaceID, IssueID: dismissed.IssueID, DismissedBy: parseUUID(fx.ann), CommentID: question.ID,
 		})
 		if err != nil {
-			t.Fatalf("archive cards: %v", err)
+			t.Fatalf("convert cards: %v", err)
 		}
 		return len(rows)
 	}
@@ -378,17 +377,20 @@ func TestAgentQuestionRecipient_ClosedAroundDelivery(t *testing.T) {
 
 	t.Run("while cards are announced", func(t *testing.T) {
 		question := setup(t)
-		archived := -1
+		converted := -1
 		onAnnounce = func() {
-			if archived < 0 {
-				archived = dismiss(t, db.New(testPool), question)
+			if converted < 0 {
+				converted = dismiss(t, db.New(testPool), question)
 			}
 		}
 		fx.publish(question)
-		if archived != 2 {
-			t.Fatalf("dismissing archived %d cards, want both", archived)
+		want := map[string][]string{fx.ann: {"question_follow_up"}, fx.ben: {"question_follow_up"}}
+		if got := fx.rows(t, question.IssueID, false); converted != 2 || !reflect.DeepEqual(got, want) {
+			t.Fatalf("converted %d cards, rows = %v, want %v", converted, got, want)
 		}
-		wantRetired(t, question.IssueID)
+		if n := fx.f.Count(t, `SELECT count(*) FROM inbox_item WHERE issue_id = $1 AND read <> (recipient_id = $2)`, question.IssueID, fx.ann); n != 0 {
+			t.Fatalf("%d incorrect read states, only the dismisser should have read the card", n)
+		}
 	})
 
 	t.Run("dismissal still committing", func(t *testing.T) {

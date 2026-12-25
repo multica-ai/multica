@@ -44,7 +44,7 @@ export function AiBuilderSessionPage({ sessionId }: { sessionId: string }) {
   const session = sessions.find((row) => row.session_id === sessionId);
 
   // Only the open conversation knows which runtime it settled on.
-  const [runtimeLabel, setRuntimeLabel] = useState<string | null>(null);
+  const [runtimeLabel, setRuntimeLabel] = useState<string | null>();
 
   // The conversation is gone — discarded here, deleted from another tab, or a
   // link that outlived it. Replace rather than push: the address no longer
@@ -82,7 +82,7 @@ export function AiBuilderSessionPage({ sessionId }: { sessionId: string }) {
       // Leaving keeps the conversation — step 1 lists it to resume — so close
       // exits the flow instead of stepping back to the runtime list.
       onClose={handleClose}
-      chips={
+      chips={runtimeLabel !== undefined && (
         <>
           <AgentCreateChip>
             {t(($) => $.creation_studio.modes.ai.title)}
@@ -91,7 +91,7 @@ export function AiBuilderSessionPage({ sessionId }: { sessionId: string }) {
             <AgentCreateChip>{runtimeLabel}</AgentCreateChip>
           ) : null}
         </>
-      }
+      )}
     >
       <BuilderWorkspace
         // Switching conversations remounts everything below: the draft, the

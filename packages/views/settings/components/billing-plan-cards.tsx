@@ -134,6 +134,8 @@ export function BillingPlanCards({
   currentPlan,
   availablePlanChange,
   availablePlanChangeTargets,
+  scheduledPlan = null,
+  scheduledPlanDate = null,
   memberCount = 0,
   pendingInvitationCount = 0,
   interval,
@@ -151,6 +153,8 @@ export function BillingPlanCards({
   currentPlan: string;
   availablePlanChange: WorkspaceSubscriptionPaidPlan | null;
   availablePlanChangeTargets?: readonly WorkspaceSubscriptionPaidPlan[];
+  scheduledPlan?: string | null;
+  scheduledPlanDate?: string | null;
   memberCount?: number;
   pendingInvitationCount?: number;
   interval: WorkspaceSubscriptionInterval;
@@ -376,6 +380,7 @@ export function BillingPlanCards({
       t(($) => $.workspace.upgrade.features.business_storage),
       t(($) => $.workspace.upgrade.features.business_dashboard),
       t(($) => $.workspace.upgrade.features.business_secret_scanning),
+      t(($) => $.workspace.upgrade.features.business_support),
     ],
     scale: [
       t(($) => $.workspace.upgrade.features.scale_everything),
@@ -538,6 +543,12 @@ export function BillingPlanCards({
                 <Button className="w-full" variant="outline" disabled>
                   {t(($) => $.workspace.compare.active_plan)}
                 </Button>
+              ) : scheduledPlan === plan && scheduledPlanDate ? (
+                <Button className="w-full" variant="outline" disabled>
+                  {t(($) => $.workspace.compare.scheduled, {
+                    date: scheduledPlanDate,
+                  })}
+                </Button>
               ) : canSwitchTo ? (
                 <Button
                   className="w-full"
@@ -632,6 +643,8 @@ export function BillingComparePlansDialog({
   currentPlan,
   availablePlanChange,
   availablePlanChangeTargets,
+  scheduledPlan = null,
+  scheduledPlanDate = null,
   memberCount = 0,
   pendingInvitationCount = 0,
   interval,
@@ -648,6 +661,8 @@ export function BillingComparePlansDialog({
   currentPlan: string;
   availablePlanChange: WorkspaceSubscriptionPaidPlan | null;
   availablePlanChangeTargets?: readonly WorkspaceSubscriptionPaidPlan[];
+  scheduledPlan?: string | null;
+  scheduledPlanDate?: string | null;
   memberCount?: number;
   pendingInvitationCount?: number;
   interval: WorkspaceSubscriptionInterval;
@@ -694,6 +709,8 @@ export function BillingComparePlansDialog({
           currentPlan={currentPlan}
           availablePlanChange={availablePlanChange}
           availablePlanChangeTargets={availablePlanChangeTargets}
+          scheduledPlan={scheduledPlan}
+          scheduledPlanDate={scheduledPlanDate}
           memberCount={memberCount}
           pendingInvitationCount={pendingInvitationCount}
           interval={interval}

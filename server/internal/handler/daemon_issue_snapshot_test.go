@@ -585,7 +585,7 @@ func TestClaimTaskByRuntime_StartedRetryWithoutProviderMustNotWaiveReads(t *test
 	if err != nil {
 		t.Fatalf("create retry task: %v", err)
 	}
-	dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE id = $1`, child.ID)
+	dbfx.Cleanup(t, testutil.DeleteTaskByID, child.ID)
 	dbfx.Cleanup(t, `DELETE FROM task_token WHERE task_id = $1`, child.ID)
 	if first := claimCommentTask(t, runtimeID, "before-provider-claim").Task; first.ID != uuidToString(child.ID) {
 		t.Fatalf("fixture did not claim the retry child: got %s", first.ID)

@@ -63,13 +63,13 @@ func newChildDoneFixture(t *testing.T, parentStatus string) childDoneFixture {
 func cleanupChildDoneIssue(id string) {
 	ctx := context.Background()
 	for _, sql := range []string{
-		`DELETE FROM agent_task_queue WHERE issue_id = $1`,
+		testutil.DeleteTasksWhere(`issue_id = $1`),
 		`DELETE FROM issue_wakeup_receipt WHERE wakeup_id IN (SELECT id FROM issue_wakeup WHERE issue_id = $1)`,
 		`DELETE FROM issue_wakeup WHERE issue_id = $1`,
 		`DELETE FROM issue_child_event WHERE parent_id = $1 OR child_id = $1`,
 		`DELETE FROM inbox_item WHERE issue_id = $1`,
 		`DELETE FROM activity_log WHERE issue_id = $1`,
-		`DELETE FROM issue WHERE id = $1`,
+		testutil.DeleteIssueByID,
 	} {
 		testPool.Exec(ctx, sql, id)
 	}
@@ -504,12 +504,7 @@ func TestChildDoneAddingOrReopeningAStageDoesNotWake(t *testing.T) {
 	expect("stage 1 closed", 1)
 	completeRuns()
 
-	// Creating a sub-issue leaves its change to the scheduler sweep; process
-	// it now, as the sweep would, before stage 2 closes.
 	next := createStagedChild(t, fx.parent.ID, 2, "todo")
-	if err := (&service.IssueWakeupService{Tasks: testHandler.TaskService}).ProcessChildEvents(context.Background(), parseUUID(fx.parent.ID)); err != nil {
-		t.Fatal(err)
-	}
 	expect("stage 2 added", 1)
 
 	updateChildStatus(t, next.ID, "done")
@@ -545,7 +540,6 @@ func TestChildDoneAddedStageKeepsAPendingCloseForItsOwnPass(t *testing.T) {
 	// Stage 3 is added and its change is handed to the rule, whose immediate
 	// pass cannot take the rule's lock. Stage 2 then closes before the
 	// scheduler's pass runs, so that pass sees the addition and the close.
-	createStagedChild(t, fx.parent.ID, 3, "backlog")
 	lock, err := testPool.Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -553,10 +547,7 @@ func TestChildDoneAddedStageKeepsAPendingCloseForItsOwnPass(t *testing.T) {
 	if _, err = lock.Exec(ctx, `SELECT 1 FROM issue_wakeup WHERE issue_id = $1 AND system_rule = 'child_done' FOR UPDATE`, fx.parent.ID); err != nil {
 		t.Fatal(err)
 	}
-	svc := &service.IssueWakeupService{Tasks: testHandler.TaskService}
-	if err = svc.ProcessChildEvents(ctx, parseUUID(fx.parent.ID)); err != nil {
-		t.Fatal(err)
-	}
+	createStagedChild(t, fx.parent.ID, 3, "backlog")
 	if err = lock.Rollback(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -566,6 +557,7 @@ func TestChildDoneAddedStageKeepsAPendingCloseForItsOwnPass(t *testing.T) {
 		t.Fatalf("the addition's pass woke the assignee: runs = %+v", runs)
 	}
 
+	svc := &service.IssueWakeupService{Tasks: testHandler.TaskService}
 	if err = svc.ProcessChildEvents(ctx, parseUUID(fx.parent.ID)); err != nil {
 		t.Fatal(err)
 	}
@@ -573,6 +565,34 @@ func TestChildDoneAddedStageKeepsAPendingCloseForItsOwnPass(t *testing.T) {
 	if len(runs) != 2 || !strings.Contains(runs[1].Note, `"next_stage":3`) {
 		t.Fatalf("stage 2 closed: runs = %+v, want a second run naming stage 3", runs)
 	}
+}
+
+// A sub-issue added after the last wave closed wakes the assignee again when it
+// closes, however soon: creating it processes its change right away, like every
+// other write (GitHub #13389).
+func TestChildDoneFollowUpCreatedAndClosedAtOnceWakes(t *testing.T) {
+	fx := newChildDoneFixture(t, "in_progress")
+	setIssueAssigneeDirect(t, fx.parent.ID, "agent", handlerTestAgentID(t))
+	updateChildStatus(t, fx.child.ID, "done")
+	if runs := childDoneRuns(t, fx.parent.ID); len(runs) != 1 {
+		t.Fatalf("first wave: runs = %+v, want 1", runs)
+	}
+	dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'completed', completed_at = now() WHERE issue_id = $1`, fx.parent.ID)
+
+	followUp := createUnstagedChild(t, fx.parent.ID, "in_progress")
+	if n := unprocessedChildEvents(t, fx.parent.ID); n != 0 {
+		t.Fatalf("creating a sub-issue left %d changes to the sweep", n)
+	}
+	updateChildStatus(t, followUp.ID, "done")
+	entries, runs := childDoneEntries(t, fx.parent.ID), childDoneRuns(t, fx.parent.ID)
+	if len(entries) != 2 || len(runs) != 2 || entries[1].Total != 2 {
+		t.Fatalf("follow-up closed: entries = %+v runs = %+v, want a second run covering 2 sub-issues", entries, runs)
+	}
+}
+
+func unprocessedChildEvents(t *testing.T, parentID string) int {
+	t.Helper()
+	return dbfx.Count(t, `SELECT count(*) FROM issue_child_event WHERE parent_id = $1 AND processed_at IS NULL`, parentID)
 }
 
 // Another run of the same agent that has not started yet reads the current

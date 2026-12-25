@@ -37,6 +37,7 @@ var cursorModelPrices = buildCursorPrices([]struct {
 	{"grok-4.5", 2, 6, 0.5, 0},
 	{"grok-4.5-fast", 4, 18, 1, 0},
 
+	{"claude-opus-5-6", 4, 20, 0.2, 5},
 	{"claude-opus-5-5", 4, 20, 0.2, 5},
 	{"claude-opus-5-5-fast", 8, 40, 0.4, 10},
 	{"claude-opus-5", 5, 25, 0.5, 6.25},
@@ -50,6 +51,7 @@ var cursorModelPrices = buildCursorPrices([]struct {
 	{"claude-fable-5-2", 8, 40, 0.2, 10},
 	{"claude-fable-5-1", 10, 50, 0.25, 12.5},
 	{"claude-fable-5", 10, 50, 1, 12.5},
+	{"claude-sonnet-5-6", 2, 10, 0.1, 2.5},
 	{"claude-sonnet-5-5", 2, 10, 0.1, 2.5},
 	{"claude-sonnet-5", 2, 10, 0.2, 2.5},
 	{"claude-4.6-sonnet", 3, 15, 0.3, 3.75},

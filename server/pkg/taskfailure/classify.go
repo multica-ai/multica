@@ -698,14 +698,17 @@ var legacyOpenclawCLITimeoutReasons = map[string]bool{
 	"agent_error":                      true,
 }
 
-// legacyEnvironmentPrepareWitnesses are the two wrappers the daemon puts on a
-// failed execenv.Prepare / execenv.Reuse. Each opens the error at character
-// zero, and no other code path emits them, so the prefix alone establishes
-// that the run died setting up its workspace directory and never reached an
-// agent.
+// legacyEnvironmentPrepareWitnesses are the wrappers the daemon puts on a
+// failed execenv.Prepare / execenv.Reuse, and on a failed per-task temp dir.
+// Each opens the error at character zero, and no other code path emits them,
+// so the prefix alone establishes that the run died setting up its workspace
+// and never reached an agent. The temp-dir wrapper is the same phase: a full
+// /tmp reports "disk quota exceeded", and Classify's billing rule matches the
+// bare word "quota", which blamed the model account for a local disk.
 var legacyEnvironmentPrepareWitnesses = []string{
 	"prepare execution environment:",
 	"reuse execution environment:",
+	"prepare task temp dir:",
 }
 
 // isCursorProviderNetworkError recognizes captured Cursor provider errors,

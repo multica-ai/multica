@@ -48,7 +48,9 @@
     "copy_issue_link": "Copier le lien de la tâche",
     "copy_identifier": "Copier l'identifiant ({{identifier}})",
     "fold_all_comments": "Replier tous les commentaires",
-    "unfold_all_comments": "Déplier tous les commentaires"
+    "unfold_all_comments": "Déplier tous les commentaires",
+    "switch_to_classic_layout": "Passer à la disposition classique",
+    "switch_to_new_layout": "Passer à la nouvelle disposition"
   },
   "issue": {
     "change_status": "Changer le statut...",
@@ -78,7 +80,7 @@
     "copy_link": "Copier le lien du projet"
   },
   "agent": {
-    "chat": "Discuter avec {{name}}",
+    "chat": "Nouvelle discussion avec {{name}}",
     "assign_issue": "Assigner une tâche à {{name}}...",
     "new_issue": "Nouvelle tâche pour {{name}}",
     "pin_in_chat": "Épingler dans la discussion",
@@ -146,7 +148,7 @@
   },
   "best": {
     "assign": "Assigner {{subject}} à {{name}}",
-    "chat": "Discuter avec {{name}}",
+    "chat": "Nouvelle discussion avec {{name}}",
     "new_issue_in": "Nouvelle tâche dans {{name}}"
   },
   "types": {

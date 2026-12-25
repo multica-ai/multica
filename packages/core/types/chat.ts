@@ -144,6 +144,21 @@ export interface HasPendingChatTasksResponse {
   has_pending: boolean;
 }
 
+/**
+ * The earlier message of the same chat a user message replies to, as a preview.
+ * The server resolves the full original for the agent from `id` alone.
+ */
+export interface ChatQuotedMessage {
+  id: string;
+  role?: "user" | "assistant";
+  /** Start of the original text; empty for an attachment-only message. */
+  content?: string;
+  /** Name of the original's first attachment. */
+  attachment_name?: string;
+  /** The original no longer exists. */
+  unavailable?: boolean;
+}
+
 export interface ChatMessage {
   id: string;
   chat_session_id: string;
@@ -165,6 +180,8 @@ export interface ChatMessage {
    * here is stable and the source of truth for click-time download.
    */
   attachments?: import("./attachment").Attachment[];
+  /** Set on a user message that replies to an earlier message. */
+  quoted_message?: ChatQuotedMessage;
   /**
    * When set, this is an assistant message synthesized by the server's
    * FailTask fallback (mirrors the issue path's failure system comment).
@@ -210,6 +227,8 @@ export interface ChatSendOptions {
   queue?: boolean;
   /** Ordinary steering follows earlier automatic queues, unlike a one-shot override. */
   preserveOrder?: boolean;
+  /** The message this one replies to. Only its id is sent. */
+  quotedMessage?: ChatQuotedMessage;
 }
 
 export interface SendChatMessageResponse {
@@ -266,6 +285,8 @@ export interface CancelledChatMessage {
    * re-bind them on re-send. Absent on servers that predate the field.
    */
   attachments?: import("./attachment").Attachment[];
+  /** The message the restored draft replies to. */
+  quoted_message?: ChatQuotedMessage;
 }
 
 export interface CancelTaskResponse extends AgentTask {
@@ -291,6 +312,8 @@ export interface ChatDraftRestore {
    * re-bind them on re-send.
    */
   attachments?: import("./attachment").Attachment[];
+  /** The message the restored draft replies to. */
+  quoted_message?: ChatQuotedMessage;
   created_at?: string;
 }
 
@@ -316,6 +339,8 @@ export interface ChatQueuedTask {
   message_id?: string;
   message_kind?: ChatMessageKind;
   content?: string;
+  /** The message this follow-up replies to. */
+  quoted_message?: ChatQuotedMessage;
   /** Set when a chat wakeup started this turn; `content` is then empty. */
   wakeup_id?: string;
 }
@@ -399,6 +424,9 @@ export interface ChatWakeup {
   chat_session_id: string;
   /** Only on the cross-conversation list. */
   chat_session_title?: string;
+  project_id?: string | null;
+  project_title?: string;
+  is_project_main?: boolean;
   agent_id: string;
   title: string;
   instruction: string;

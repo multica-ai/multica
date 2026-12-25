@@ -81,7 +81,7 @@ describe("ContentEditor options", () => {
             showBubbleMenu={false}
             disableSkills={false}
             skillPickerMode="execute"
-            slashSkills={[{ id: "skill-1", name: "review-patch", description: "Review patch" }]}
+            slashSkills={[{ id: "skill-1", name: "review-patch" }]}
           />
         </QueryClientProvider>
       </NavigationProvider>,
@@ -115,7 +115,7 @@ describe("ContentEditor options", () => {
             defaultValue=""
             showBubbleMenu={false}
             enableSlashCommands
-            slashSkills={[{ id: "skill-1", name: "review-patch", description: "Review patch" }]}
+            slashSkills={[{ id: "skill-1", name: "review-patch" }]}
           />
         </QueryClientProvider>
       </NavigationProvider>,
