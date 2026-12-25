@@ -928,16 +928,20 @@ export function ProjectWorkbench({
         single
           ? "relative @max-[700px]/workbench:h-22 @max-[700px]/workbench:pb-10"
           : "absolute inset-x-0 top-0 @container/project-header bg-page-canvas max-[901px]:gap-1",
-        !single && !showingTasks && "w-[var(--chat-width,48%)]",
+        !single && !showingTasks && "w-[var(--chat-width,48%)] has-[input:focus]:[&>[data-sidebar=trigger]]:@max-[410px]/project-header:hidden",
       )}>
         <div className={cn(
           "flex min-w-0 shrink-0 items-center",
-          single ? "max-w-[35cqw] @max-[700px]/workbench:max-w-[38cqw]" : "max-w-[clamp(48px,calc(var(--chat-width,360px)/2-144px),240px)]",
+          single
+            ? "max-w-[35cqw] @max-[700px]/workbench:max-w-[38cqw]"
+            : "min-w-20 max-w-[clamp(48px,calc(var(--chat-width,360px)/2-144px),240px)] max-[901px]:min-w-12 has-[input:focus]:min-w-28",
+          // Keep 88px for editing by borrowing the icon, nav trigger and gutter at the split minimum.
+          !single && "@max-[410px]/project-header:has-[input:focus]:-ml-2 @max-[410px]/project-header:has-[input:focus]:min-w-22 @max-[410px]/project-header:has-[input:focus]:[&_[data-project-icon]]:hidden",
         )}>
           <ProjectIdentity ref={header} project={project} onUpdate={onUpdate} compact />
         </div>
         {switcher}
-        <div ref={setChatActions} className={cn("ml-auto flex min-w-0 items-center", showingTasks && "hidden")} />
+        <div ref={setChatActions} className={cn("flex min-w-0 items-center", compact ? "ml-auto" : "flex-1 @max-[410px]/project-header:-mr-2.5", showingTasks && "hidden")} />
         <div ref={setTaskActions} className={cn("@container/issue-header flex min-w-0 flex-1 items-center gap-1", !showingTasks && "hidden")} />
       </PageHeader>
       {/* Keep the split painted underneath. Hiding it would restart the

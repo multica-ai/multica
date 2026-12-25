@@ -495,7 +495,7 @@ describe("ProjectWorkbench right sidebar shortcut", () => {
       return [
         header.querySelector('[data-sidebar="trigger"]'),
         header.querySelector("[data-project-icon]"),
-        header.querySelector("[data-project-icon] + span"),
+        header.querySelector("input[aria-label]"),
         ...switcher.querySelectorAll("button[aria-pressed]"),
       ];
     };
