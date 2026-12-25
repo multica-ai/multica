@@ -1327,11 +1327,10 @@ func (h *Handler) UpdateProject(w http.ResponseWriter, r *http.Request) {
 		(&service.ChatWakeupService{Tasks: h.TaskService}).EndForArchivedSession(r.Context(), clearedChatSessionID)
 	}
 	if req.TriggerLeadKickoff && newLeadAgent != nil && bindingRes.SessionCreated && bindingRes.Session != nil {
-		// The first chat of a project opens with a status brief. A further
-		// member joins work already under way and is brought up to speed.
-		audience := kickoffExistingProject
-		if !bindingRes.Chat.IsOriginal() {
-			audience = kickoffJoiningMember
+		// A teammate can open the first chat before the project creator does.
+		audience := kickoffJoiningMember
+		if project.CreatorType.String == "member" && project.CreatorID == bindingRes.Session.CreatorID {
+			audience = kickoffExistingProject
 		}
 		h.tryEnqueueProjectLeadKickoff(r.Context(), project, *newLeadAgent, *bindingRes.Session, nil, audience)
 	}

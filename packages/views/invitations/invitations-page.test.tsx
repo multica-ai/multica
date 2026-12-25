@@ -455,6 +455,17 @@ describe("InvitationsPage in Multica 1.0", () => {
     expect(declineInvitation).not.toHaveBeenCalled();
   });
 
+  it("keeps the last invitation visible after it leaves the pending list", async () => {
+    listMyInvitations.mockResolvedValueOnce([mkInvite("inv-1", "ws-1", "Acme", V1)]).mockResolvedValue([]);
+    renderPage();
+    fireEvent.click(await screen.findByRole("button", { name: /Join/ }));
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith("/acme/projects"));
+    await waitFor(() => expect(listMyInvitations).toHaveBeenCalledTimes(2));
+    expect(screen.getByText("Acme")).toBeInTheDocument();
+    expect(screen.getByRole("textbox")).toBeDisabled();
+    expect(screen.queryByText(/open the invitation/)).toBeNull();
+  });
+
   it("keeps the card as it was while the joined workspace opens", async () => {
     const both = [mkInvite("inv-1", "ws-1", "Acme", V1), mkInvite("inv-2", "ws-2", "Beta", V1)];
     listMyInvitations.mockResolvedValueOnce(both).mockResolvedValue([both[1]]);

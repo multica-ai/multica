@@ -1103,9 +1103,9 @@ type projectKickoffAudience int
 
 const (
 	kickoffNewProject projectKickoffAudience = iota
-	// kickoffExistingProject opens the first chat of a project that has history.
+	// kickoffExistingProject briefs the creator of an existing project.
 	kickoffExistingProject
-	// kickoffJoiningMember opens a further member's own chat (MUL-11767).
+	// kickoffJoiningMember briefs any other member in their own chat (MUL-11767).
 	kickoffJoiningMember
 )
 

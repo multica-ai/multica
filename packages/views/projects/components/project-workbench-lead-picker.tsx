@@ -21,7 +21,7 @@ import { agentListOptions } from "@multica/core/workspace/queries";
 import type { Project } from "@multica/core/types";
 import { useNavigation } from "../../navigation";
 import { useLocale, useT } from "../../i18n";
-import { ConnectOwnAgent } from "../../onboarding/setup/connect-own-agent";
+import { ConnectOwnAgent, useCreateOwnAgent } from "../../onboarding/setup/connect-own-agent";
 import type { TourAnchor } from "@multica/core/layout-tour";
 import { ActorAvatar } from "../../common/actor-avatar";
 import {
@@ -146,7 +146,7 @@ export function ProjectLeadChooser({
   disabled = false,
 }: {
   project: Pick<Project, "id" | "visibility">;
-  onSelect: (agentId: string) => void;
+  onSelect: (agentId: string) => void | Promise<void>;
   disabled?: boolean;
 }) {
   const wsId = useWorkspaceId();
@@ -154,6 +154,7 @@ export function ProjectLeadChooser({
   const router = useNavigation();
   const { t } = useT("projects");
   const { options, onlyOutsideProject, isLoading, isPending, retryLoad } = useProjectLeadAgents(wsId, project);
+  const create = useCreateOwnAgent(wsId, onSelect);
   const v1 = isWorkspaceMulticaV1Enabled(useCurrentWorkspace());
   const createAgent = () => router.push(wsPaths.newAgent());
 
@@ -168,14 +169,14 @@ export function ProjectLeadChooser({
   const none = options.length === 0;
 
   // Nothing to choose from: make one here rather than leave the project (MUL-11767).
-  if (v1 && none && !onlyOutsideProject) {
+  if (create.isPending || (v1 && none && !onlyOutsideProject)) {
     return (
       <div data-testid="project-lead-connect">
         <ConnectOwnAgent
           wsId={wsId}
           title={t(($) => $.workbench.lead_connect_title)}
           description={t(($) => $.workbench.lead_connect_description)}
-          onCreated={onSelect}
+          create={create}
         />
         <p className="mt-4 text-caption text-muted-foreground">{t(($) => $.workbench.lead_connect_optional)}</p>
       </div>

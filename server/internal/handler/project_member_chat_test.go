@@ -218,6 +218,24 @@ func TestProjectMemberChat_EachMemberHasTheirOwnLeadChatAndCheckin(t *testing.T)
 	}
 }
 
+func TestProjectMemberChat_JoiningMemberOpensFirstChat(t *testing.T) {
+	p := newProjectPair(t)
+	p.project = ProjectResponse{ID: dbfx.Project(t, "Unopened project", testutil.Cols{
+		"creator_type": "member", "creator_id": testUserID,
+	})}
+	session := *p.join(t).ChatSessionID
+	var brief string
+	if err := testPool.QueryRow(t.Context(), `SELECT content FROM chat_message WHERE chat_session_id=$1 AND message_kind=$2`,
+		session, protocol.ChatMessageKindProjectKickoff).Scan(&brief); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"Second member", "Assigned to them: nothing.", "The one thing to read first", "read-only"} {
+		if !strings.Contains(brief, want) {
+			t.Fatalf("first chat missing %q: %s", want, brief)
+		}
+	}
+}
+
 func TestProjectMemberChat_BriefFindsTheirIssueBeyondTheSummary(t *testing.T) {
 	p := newProjectPair(t)
 	for i := range 15 {

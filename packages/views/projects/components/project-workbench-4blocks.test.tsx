@@ -1,5 +1,6 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { api } from "@multica/core/api";
 import { I18nProvider } from "@multica/core/i18n/react";
 import { runtimeListOptions } from "@multica/core/runtimes";
 import { agentListOptions, memberListOptions } from "@multica/core/workspace/queries";
@@ -9,6 +10,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import agentStrings from "../../locales/en/agents.json";
 import common from "../../locales/en/common.json";
 import issues from "../../locales/en/issues.json";
+import onboarding from "../../locales/en/onboarding.json";
 import projects from "../../locales/en/projects.json";
 import {
   LeadAgentSelectorList,
@@ -28,8 +30,12 @@ import {
 } from "./workbench-storage";
 
 vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws-1" }));
+vi.mock("@multica/core/api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@multica/core/api")>()),
+  api: { listRuntimes: vi.fn(), listRuntimeTrials: vi.fn(), createAgent: vi.fn() },
+}));
 vi.mock("@multica/core/auth", () => ({
-  useAuthStore: (select: (s: { user: { id: string } }) => unknown) => select({ user: { id: "user-1" } }),
+  useAuthStore: (select: (s: { user: { id: string; name: string } }) => unknown) => select({ user: { id: "user-1", name: "Lin" } }),
 }));
 const v1 = vi.hoisted(() => ({ on: false }));
 vi.mock("@multica/core/paths", () => ({
@@ -48,11 +54,8 @@ vi.mock("../../navigation", () => ({
 vi.mock("@multica/core/workspace/hooks", () => ({
   useActorName: () => ({ getActorName: () => "Alice" }),
 }));
-vi.mock("../../onboarding/setup/connect-own-agent", () => ({
-  ConnectOwnAgent: ({ title, onCreated }: { title: string; onCreated: (id: string) => void }) => (
-    <button type="button" onClick={() => onCreated("agent-new")}>{title}</button>
-  ),
-}));
+vi.mock("@multica/core/realtime", () => ({ useWSEvent: () => {} }));
+vi.mock("../../platform", () => ({ isDesktopShell: () => true }));
 vi.mock("../../common/actor-avatar", () => ({
   ActorAvatar: ({ actorId }: { actorId: string }) => <span data-testid={`avatar-${actorId}`} />,
 }));
@@ -113,7 +116,7 @@ function wrap(ui: React.ReactNode, client?: QueryClient) {
   const qc = client ?? new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return (
     <QueryClientProvider client={qc}>
-      <I18nProvider locale="en" resources={{ en: { common, issues, projects, agents: agentStrings } }}>
+      <I18nProvider locale="en" resources={{ en: { common, issues, projects, onboarding, agents: agentStrings } }}>
         {ui}
       </I18nProvider>
     </QueryClientProvider>
@@ -276,15 +279,32 @@ describe("Project Workbench 4-block redesign", () => {
     expect(screen.queryByRole("listbox")).toBeNull();
   });
 
-  it("Block 2: in Multica 1.0 a member without a usable agent makes one right there", () => {
+  it("keeps Create and start pending when the agent arrives before its binding", async () => {
     v1.on = true;
+    const runtime = { id: "rt-1", name: "claude (Mac)", status: "online", provider: "claude", runtime_mode: "local" } as AgentRuntime;
+    vi.mocked(api.listRuntimes).mockResolvedValue([runtime]);
+    vi.mocked(api.listRuntimeTrials).mockResolvedValue([{ runtime_id: runtime.id, task_id: "t", status: "passed" }]);
+    vi.mocked(api.createAgent).mockResolvedValue(makeAgent(1) as Awaited<ReturnType<typeof api.createAgent>>);
+    const qc = leadClient([]);
+    let finish!: () => void;
+    const onSelect = vi.fn(() => new Promise<void>((resolve) => { finish = resolve; }));
     try {
-      const onSelect = chooser([{ ...makeAgent(3), permission_mode: "private", owner_id: "user-2" } as Agent]);
-      fireEvent.click(screen.getByRole("button", { name: /Connect a tool to chat with a Lead Agent/ }));
-      expect(onSelect).toHaveBeenCalledWith("agent-new");
-      expect(screen.getByText(/without connecting/)).toBeTruthy();
+      render(wrap(<ProjectLeadChooser project={{ id: "p1", visibility: "workspace" }} onSelect={onSelect} />, qc));
+      fireEvent.click(await screen.findByRole("button", { name: /Connect Claude Code/ }));
+      const submit = await screen.findByRole("button", { name: "Create and start" });
+      fireEvent.click(submit);
+      await waitFor(() => expect(onSelect).toHaveBeenCalledWith("agent-1"));
+      expect(qc.getQueryData(agentListOptions("ws-1").queryKey)).toHaveLength(1);
+      expect(submit).toBeInTheDocument();
+      expect(submit).toBeDisabled();
+      expect(screen.getByRole("textbox")).toBeDisabled();
+      expect(screen.queryByTestId("project-lead-chooser")).toBeNull();
+      // If binding failed, the new agent is available to retry without creating another.
+      await act(async () => finish());
+      expect(await screen.findByTestId("lead-agent-option-agent-1")).toBeInTheDocument();
     } finally {
       v1.on = false;
+      vi.resetAllMocks();
     }
   });
 

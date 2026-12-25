@@ -15,6 +15,20 @@ import { ConnectTool, type ConnectView } from "./connect-tool";
 import { SetupBack, SetupError, SetupSubmit } from "./setup-card";
 import { toolName } from "./tools";
 
+// Keep the mutation in the chooser: the agent list can change via either the
+// create response or a live event while the project binding is still pending.
+export function useCreateOwnAgent(wsId: string, onCreated: (agentId: string) => void | Promise<void>) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ name, runtimeId }: { name: string; runtimeId: string }) =>
+      api.createAgent({ name, runtime_id: runtimeId, permission_mode: "private" }),
+    onSuccess: (agent) => {
+      cacheAgentResponse(qc, wsId, agent);
+      return onCreated(agent.id);
+    },
+  });
+}
+
 /**
  * The setup flow's "connect a tool" and "create a teammate" where a project
  * chat will be, for a member who has no agent to use there (MUL-11767). The
@@ -24,17 +38,17 @@ export function ConnectOwnAgent({
   wsId,
   title,
   description,
-  onCreated,
+  create,
 }: {
   wsId: string;
   title: string;
   description: string;
-  onCreated: (agentId: string) => void;
+  create: ReturnType<typeof useCreateOwnAgent>;
 }) {
   const web = !isDesktopShell();
   const [runtime, setRuntime] = useState<AgentRuntime | null>(null);
   if (runtime) {
-    return <CreateOwnAgent wsId={wsId} runtime={runtime} onBack={() => setRuntime(null)} onCreated={onCreated} />;
+    return <CreateOwnAgent runtime={runtime} onBack={() => setRuntime(null)} create={create} />;
   }
   return (
     <ConnectTool
@@ -68,41 +82,32 @@ function Inline({ title, description, body, footer, onSubmit }: ConnectView) {
 }
 
 function CreateOwnAgent({
-  wsId,
   runtime,
   onBack,
-  onCreated,
+  create,
 }: {
-  wsId: string;
   runtime: AgentRuntime;
   onBack: () => void;
-  onCreated: (agentId: string) => void;
+  create: ReturnType<typeof useCreateOwnAgent>;
 }) {
   const { t } = useT("onboarding");
-  const qc = useQueryClient();
   const person = useAuthStore((s) => s.user?.name ?? "");
   const [name, setName] = useState(() => t(($) => $.setup.teammate.own_name, { name: person }));
   const trimmed = name.trim();
-  const create = useMutation({
-    mutationFn: () => api.createAgent({ name: trimmed, runtime_id: runtime.id, permission_mode: "private" }),
-    onSuccess: (agent) => {
-      cacheAgentResponse(qc, wsId, agent);
-      onCreated(agent.id);
-    },
-  });
   const taken = create.error instanceof ApiError && create.error.status === 409;
   return (
     <Inline
       title={t(($) => $.setup.teammate.own_title)}
       description={t(($) => $.setup.teammate.own_description, { tool: toolName(runtime.provider) })}
       onSubmit={() => {
-        if (trimmed && !create.isPending) create.mutate();
+        if (trimmed && !create.isPending) create.mutate({ name: trimmed, runtimeId: runtime.id });
       }}
       body={
         <div className="space-y-2">
           <Label htmlFor="own-agent-name">{t(($) => $.setup.you.name)}</Label>
           <Input
             id="own-agent-name"
+            disabled={create.isPending}
             autoFocus
             value={name}
             maxLength={60}
