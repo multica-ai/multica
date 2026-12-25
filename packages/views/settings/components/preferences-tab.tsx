@@ -39,6 +39,7 @@ import { useV1LayoutOverride } from "@multica/core/navigation";
 import { useCurrentWorkspace } from "@multica/core/paths";
 import { useAuthStore } from "@multica/core/auth";
 import { useChatStore } from "@multica/core/chat";
+import { useDesktopAutoOpenPreference } from "@multica/core/desktop-handoff";
 import {
   useCommentComposerStore,
   type CommentImageLayout,
@@ -59,6 +60,7 @@ import { cn } from "@multica/ui/lib/utils";
 import { browserTimezone, timezoneOptions } from "../../common/timezone-select";
 import { useLanguageSwitch } from "../../common/use-language-switch";
 import { SegmentedToggle } from "../../common/segmented-toggle";
+import { isDesktopShell } from "../../platform";
 import { useT } from "../../i18n";
 import { QuickChatAgentRow } from "./quick-chat-agent-row";
 import {
@@ -101,6 +103,14 @@ export function PreferencesTab() {
           <TimezoneRow />
         </SettingsCard>
       </SettingsSection>
+
+      {!isDesktopShell() && (
+        <SettingsSection title={t(($) => $.preferences.desktop_app_title)} anchor="desktop-links">
+          <SettingsCard>
+            <AutoOpenInDesktopRow />
+          </SettingsCard>
+        </SettingsSection>
+      )}
 
       {canToggleLayout && (
         <SettingsSection title={t(($) => $.preferences.layout_title)} anchor="layout">
@@ -158,6 +168,26 @@ export function PreferencesTab() {
         </SettingsCard>
       </SettingsSection>
     </SettingsTab>
+  );
+}
+
+function AutoOpenInDesktopRow() {
+  const { t } = useT("settings");
+  const [enabled, setEnabled] = useDesktopAutoOpenPreference();
+  const label = t(($) => $.preferences.auto_open_in_desktop.title);
+
+  return (
+    <SettingsRow
+      anchor="auto-open-in-desktop"
+      label={label}
+      description={t(($) => $.preferences.auto_open_in_desktop.hint)}
+    >
+      <Switch
+        checked={enabled}
+        onCheckedChange={setEnabled}
+        aria-label={label}
+      />
+    </SettingsRow>
   );
 }
 

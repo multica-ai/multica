@@ -213,7 +213,12 @@
     "chat_agents_title": "Chat et agents",
     "issues_section_title": "Tickets",
     "reset_fields": "Réinitialiser",
-    "issue_fields_short_hint": "Les autres restent dans le menu ⋯"
+    "issue_fields_short_hint": "Les autres restent dans le menu ⋯",
+    "desktop_app_title": "Application de bureau",
+    "auto_open_in_desktop": {
+      "title": "Ouvrir automatiquement les liens dans l’application",
+      "hint": "Transfère automatiquement les liens de tickets, discussions, projets et documents ouverts hors du navigateur vers l’application de bureau. Enregistré dans ce navigateur."
+    }
   },
   "appearance": {
     "reset": "Rétablir les valeurs par défaut",

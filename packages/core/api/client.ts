@@ -791,6 +791,16 @@ export interface ClientUsageRequest {
   runtime?: ClientRuntimeSnapshot;
 }
 
+export interface RecentDesktopClient {
+  os: string;
+  version: string;
+  last_active_at: string;
+}
+
+export interface RecentDesktopClientsResponse {
+  clients: RecentDesktopClient[];
+}
+
 export interface LoginResponse {
   token: string;
   user: User;
@@ -2674,6 +2684,15 @@ export class ApiClient {
       method: "POST",
       body: JSON.stringify(data),
     });
+  }
+
+  async listRecentDesktopClients(): Promise<RecentDesktopClientsResponse> {
+    const raw = await this.fetch<RecentDesktopClientsResponse | null>(
+      "/api/me/desktop-clients",
+    );
+    return {
+      clients: Array.isArray(raw?.clients) ? raw.clients : [],
+    };
   }
 
   async updateIssue(id: string, data: UpdateIssueRequest): Promise<Issue> {

@@ -212,7 +212,12 @@
     "chat_agents_title": "チャットとエージェント",
     "issues_section_title": "イシュー",
     "reset_fields": "デフォルトに戻す",
-    "issue_fields_short_hint": "その他は ⋯ メニューに収納"
+    "issue_fields_short_hint": "その他は ⋯ メニューに収納",
+    "desktop_app_title": "デスクトップアプリ",
+    "auto_open_in_desktop": {
+      "title": "リンクを自動でデスクトップアプリで開く",
+      "hint": "ブラウザ外から開いたタスク・チャット・プロジェクト・ドキュメントのリンクを自動でデスクトップアプリに渡します。このブラウザに保存されます。"
+    }
   },
   "appearance": {
     "reset": "デフォルトに戻す",

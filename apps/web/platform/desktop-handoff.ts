@@ -1,0 +1,276 @@
+"use client";
+
+import { useEffect } from "react";
+import { api } from "@multica/core/api";
+import { useAuthStore } from "@multica/core/auth";
+import {
+  DESKTOP_CONFIRMATION_TTL_MS,
+  buildDesktopDeepLinkUrl,
+  canSilentlyAttemptUnconfirmedAutoOpen,
+  confirmedDesktopSupportsKind,
+  getConfirmedDesktop,
+  getDesktopAutoOpenPreference,
+  isDesktopOS,
+  launchDesktopDeepLink,
+  parseDesktopHandoffTarget,
+  stripOpenInWebParam,
+  supportsDesktopDeepLinkKind,
+  syncConfirmedDesktopVersion,
+  useDesktopHandoffNoticeStore,
+  type DesktopOS,
+} from "@multica/core/desktop-handoff";
+import { detectWebOS } from "./client-os";
+
+export const HANDLED_SESSION_STORAGE_KEY = "multica_desktop_handoff_handled";
+
+interface InitialAppEntrySnapshot {
+  alreadyHandled: boolean;
+  hadStayInWebParam: boolean;
+  navigationType: string;
+  sameOriginReferrer: boolean;
+  initialPathname: string;
+  cleanPath: string;
+  /** Prevents duplicate triggers across StrictMode remounts or effect re-runs. */
+  evaluationStarted: boolean;
+}
+
+let initialEntry: InitialAppEntrySnapshot | null = null;
+
+/** Test helper: resets the per-document-load snapshot between test cases. */
+export function resetInitialAppEntryForTests(): void {
+  initialEntry = null;
+}
+
+function readNavigationType(): string {
+  if (typeof performance === "undefined") return "navigate";
+  try {
+    const entries = performance.getEntriesByType?.("navigation");
+    const first = entries?.[0] as PerformanceNavigationTiming | undefined;
+    if (first && typeof first.type === "string" && first.type.length > 0) {
+      return first.type;
+    }
+  } catch {
+    // Fall through to legacy check.
+  }
+  const legacy = (
+    performance as Performance & { navigation?: { type?: number } }
+  ).navigation;
+  if (legacy && typeof legacy.type === "number") {
+    if (legacy.type === 0) return "navigate";
+    if (legacy.type === 1) return "reload";
+    if (legacy.type === 2) return "back_forward";
+    return "other";
+  }
+  return "navigate";
+}
+
+function isSameOriginReferrer(referrer: string, origin: string): boolean {
+  if (!referrer) return false;
+  try {
+    return new URL(referrer).origin === origin;
+  } catch {
+    return false;
+  }
+}
+
+function isWithinLast30Days(isoTimestamp: string, now = Date.now()): boolean {
+  const ts = Date.parse(isoTimestamp);
+  if (!Number.isFinite(ts)) return false;
+  const age = now - ts;
+  return age >= -60_000 && age <= DESKTOP_CONFIRMATION_TTL_MS;
+}
+
+/**
+ * Snapshot initial tab-entry signals once per JS document load and mark
+ * `sessionStorage` handled immediately. Reloads, back/forward navigations,
+ * and cross-origin OAuth returns in the same tab all see `alreadyHandled: true`.
+ * Also strips the one-time `open_in_web` query param from the address bar.
+ */
+export function captureInitialAppEntry(): InitialAppEntrySnapshot | null {
+  if (typeof window === "undefined") return null;
+  if (initialEntry) return initialEntry;
+
+  let alreadyHandled = false;
+  try {
+    alreadyHandled =
+      window.sessionStorage.getItem(HANDLED_SESSION_STORAGE_KEY) === "1";
+    window.sessionStorage.setItem(HANDLED_SESSION_STORAGE_KEY, "1");
+  } catch {
+    // If sessionStorage is blocked, treat as handled so we never loop-open.
+    alreadyHandled = true;
+  }
+
+  const rawPath =
+    window.location.pathname + window.location.search + window.location.hash;
+  const { path: cleanPath, hadParam: hadStayInWebParam } =
+    stripOpenInWebParam(rawPath);
+  if (hadStayInWebParam) {
+    try {
+      window.history.replaceState(window.history.state, "", cleanPath);
+    } catch {
+      // Ignore history mutation errors in restricted environments.
+    }
+  }
+
+  initialEntry = {
+    alreadyHandled,
+    hadStayInWebParam,
+    navigationType: readNavigationType(),
+    sameOriginReferrer: isSameOriginReferrer(
+      typeof document === "undefined" ? "" : document.referrer,
+      window.location.origin,
+    ),
+    initialPathname: window.location.pathname,
+    cleanPath,
+    evaluationStarted: false,
+  };
+  return initialEntry;
+}
+
+/**
+ * Build the current workspace return path (`pathname + search + hash`, minus
+ * the one-time `open_in_web` param) for `/login?next=...`.
+ */
+export function buildCleanReturnPath(routedPathname: string): string {
+  if (typeof window === "undefined") return routedPathname;
+  const livePathname = window.location.pathname;
+  const raw =
+    livePathname === routedPathname
+      ? livePathname + window.location.search + window.location.hash
+      : routedPathname;
+  return stripOpenInWebParam(raw).path;
+}
+
+interface CommonPreflightResult {
+  entry: InitialAppEntrySnapshot;
+  os: DesktopOS;
+  target: NonNullable<ReturnType<typeof parseDesktopHandoffTarget>>;
+  deepLinkUrl: string;
+}
+
+function runCommonPreflight(): CommonPreflightResult | null {
+  const entry = captureInitialAppEntry();
+  if (!entry || entry.evaluationStarted) return null;
+  if (entry.alreadyHandled) return null;
+  if (entry.hadStayInWebParam) return null;
+  if (entry.navigationType !== "navigate") return null;
+  if (entry.sameOriginReferrer) return null;
+  if (
+    typeof document !== "undefined" &&
+    document.visibilityState !== "visible"
+  ) {
+    return null;
+  }
+  if (!getDesktopAutoOpenPreference()) return null;
+
+  const os = detectWebOS();
+  if (!isDesktopOS(os)) return null;
+
+  // Ensure the tab did not already SPA-navigate elsewhere while auth resolved.
+  if (window.location.pathname !== entry.initialPathname) return null;
+
+  const target = parseDesktopHandoffTarget(entry.cleanPath);
+  if (!target) return null;
+
+  const deepLinkUrl = buildDesktopDeepLinkUrl(target, window.location.origin);
+  if (!deepLinkUrl) return null;
+
+  return { entry, os, target, deepLinkUrl };
+}
+
+/**
+ * Synchronous unauthenticated auto-handoff check, called right before
+ * WorkspaceLayout bounces a logged-out visitor to `/login?next=...`.
+ */
+export function tryUnauthenticatedDesktopHandoff(): boolean {
+  const preflight = runCommonPreflight();
+  if (!preflight) return false;
+
+  const { entry, os, target, deepLinkUrl } = preflight;
+  const confirmed = getConfirmedDesktop(os);
+  if (!confirmed || !confirmedDesktopSupportsKind(confirmed, target.kind)) {
+    entry.evaluationStarted = true;
+    return false;
+  }
+
+  entry.evaluationStarted = true;
+  useDesktopHandoffNoticeStore.getState().show({
+    deepLinkUrl,
+    kind: target.kind,
+    sourcePath: target.path,
+  });
+  launchDesktopDeepLink(deepLinkUrl);
+  return true;
+}
+
+/**
+ * Workspace-layout hook that decides whether an external link arriving in a
+ * fresh browser tab should automatically open in Multica Desktop.
+ *
+ * Runs at the `[workspaceSlug]/layout.tsx` boundary before workspace or page
+ * content finishes loading. Unauthenticated visits are handled synchronously
+ * right before the `/login?next=...` redirect via `tryUnauthenticatedDesktopHandoff`.
+ */
+export function useAuthenticatedDesktopAutoHandoff({
+  userId,
+  isAuthLoading,
+}: {
+  userId: string | null;
+  isAuthLoading: boolean;
+}): void {
+  useEffect(() => {
+    // Capture immediately on mount so the tab's first entry is recorded even
+    // while auth is still settling.
+    captureInitialAppEntry();
+    if (isAuthLoading || !userId) return;
+
+    const preflight = runCommonPreflight();
+    if (!preflight) return;
+
+    const { entry, os, target, deepLinkUrl } = preflight;
+    const silentBrowser = canSilentlyAttemptUnconfirmedAutoOpen();
+    const browserConfirmed = getConfirmedDesktop(os) !== null;
+    if (!silentBrowser && !browserConfirmed) {
+      entry.evaluationStarted = true;
+      return;
+    }
+
+    entry.evaluationStarted = true;
+    void api
+      .listRecentDesktopClients()
+      .then((response) => {
+        // Re-check live guards in case the user switched tabs, navigated,
+        // disabled auto-open, or signed out while the request was in flight.
+        if (
+          typeof document !== "undefined" &&
+          document.visibilityState !== "visible"
+        ) {
+          return;
+        }
+        if (!getDesktopAutoOpenPreference()) return;
+        if (window.location.pathname !== entry.initialPathname) return;
+        if (useAuthStore.getState().user?.id !== userId) return;
+
+        const matchingOS = response.clients.find(
+          (client) =>
+            client.os === os && isWithinLast30Days(client.last_active_at),
+        );
+        if (!matchingOS) return;
+
+        syncConfirmedDesktopVersion(os, matchingOS.version);
+        if (!supportsDesktopDeepLinkKind(matchingOS.version, target.kind)) {
+          return;
+        }
+
+        useDesktopHandoffNoticeStore.getState().show({
+          deepLinkUrl,
+          kind: target.kind,
+          sourcePath: target.path,
+        });
+        launchDesktopDeepLink(deepLinkUrl);
+      })
+      .catch(() => {
+        // Best-effort handoff: never interrupt loading the web page on error.
+      });
+  }, [isAuthLoading, userId]);
+}

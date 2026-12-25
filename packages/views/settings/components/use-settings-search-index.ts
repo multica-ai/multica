@@ -17,6 +17,7 @@ import { wecomInstallationsOptions } from "@multica/core/wecom";
 import { weixinInstallationsOptions } from "@multica/core/weixin";
 import { useT } from "../../i18n";
 import enSettings from "../../locales/en/settings.json";
+import { isDesktopShell } from "../../platform";
 import { localVoiceAPI } from "../../platform/local-voice";
 import type { SettingsSearchEntry } from "./settings-search";
 import {
@@ -204,6 +205,16 @@ export function useSettingsSearchIndex(
         title: tr(($) => $.preferences.timezone.title),
         description: tr(($) => $.preferences.timezone.hint),
       },
+      ...(!isDesktopShell()
+        ? [
+            {
+              tab: "preferences",
+              anchor: "auto-open-in-desktop",
+              title: tr(($) => $.preferences.auto_open_in_desktop.title),
+              description: tr(($) => $.preferences.auto_open_in_desktop.hint),
+            },
+          ]
+        : []),
       { tab: "appearance", anchor: "mode", title: tr(($) => $.appearance.mode.title) },
       {
         tab: "appearance",
