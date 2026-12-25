@@ -1,8 +1,9 @@
-// Run with capture.mjs project-header.mjs <project-id> in a V1 workspace.
+// Run with capture.mjs scripts/motion/project-header.mjs <project-id> [locale] in a V1 workspace.
 // Start in split chat with a lead assigned. Use a long lead name to exercise
 // the transition from check-in text to an icon while the lead still fits.
 export default async function projectHeader({ open, args, check, record }) {
-  const page = await open(`/projects/${args[0]}`, { storage: { multica_locale: args[1] ?? "zh-Hans" } });
+  const [projectId, locale = "zh-CN"] = args;
+  const page = await open(`/projects/${projectId}`, { locale });
   const workbench = page.getByTestId("project-workbench");
   const divider = workbench.locator("[data-slot=resizable-handle]").first();
   const header = workbench.locator("header").first();
