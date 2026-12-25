@@ -1045,8 +1045,11 @@ function subscriberTarget(
  */
 type WorkspaceScope = string | { workspaceId: string };
 
-/** `readOnly` marks a POST that changes nothing on the server. */
-type ApiRequestInit = RequestInit & { readOnly?: boolean };
+/**
+ * `readOnly` marks a POST that changes nothing on the server. `failUnanswered`
+ * is for a save that others wait behind; see `answerOrTimeout`.
+ */
+type ApiRequestInit = RequestInit & { readOnly?: boolean; failUnanswered?: boolean };
 
 function workspaceHeader(
   scope?: WorkspaceScope,
@@ -1128,6 +1131,25 @@ function takeKeepaliveBytes(body: BodyInit | null | undefined): number {
   return bytes;
 }
 
+const KEEPALIVE_ANSWER_TIMEOUT_MS = 10_000;
+
+/**
+ * Safari delivers a save sent on `beforeunload`, but when the page then stays it
+ * never tells it how that went. Fails it as a lost connection does, so that
+ * whatever waits for this save can go on. The request itself is not cancelled.
+ */
+async function answerOrTimeout(request: Promise<Response>): Promise<Response> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new TypeError("No answer")), KEEPALIVE_ANSWER_TIMEOUT_MS);
+  });
+  try {
+    return await Promise.race([request, timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export class ApiClient {
   private parseDoc(raw: unknown, endpoint: string): Doc {
     const doc = parseWithFallback<Doc | null>(raw, DocSchema, null, {
@@ -1183,6 +1205,8 @@ export class ApiClient {
           base_revision: baseRevision,
           action_ref: actionRef,
         }),
+        // The text is saved one save at a time. A title on its own is not.
+        failUnanswered: data.content !== undefined,
       }),
       "PATCH /api/docs/{id}",
     );
@@ -1541,16 +1565,17 @@ export class ApiClient {
       body: typeof init?.body === "string" ? init.body : null,
     });
 
-    const { readOnly: _readOnly, ...requestInit } = init ?? {};
+    const { readOnly: _readOnly, failUnanswered, ...requestInit } = init ?? {};
     const send = async () => {
       const keepaliveBytes = takeKeepaliveBytes(init?.body);
       try {
-        return await fetch(`${this.baseUrl}${path}`, {
+        const request = fetch(`${this.baseUrl}${path}`, {
           ...requestInit,
           headers: buildHeaders(),
           credentials: "include",
           ...(keepaliveBytes > 0 ? { keepalive: true } : {}),
         });
+        return await (failUnanswered && keepaliveBytes > 0 ? answerOrTimeout(request) : request);
       } catch (err) {
         observer?.onEnd({
           requestId: rid,
