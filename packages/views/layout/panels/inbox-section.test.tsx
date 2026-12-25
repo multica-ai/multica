@@ -94,7 +94,13 @@ vi.mock("@multica/core/notification-preferences/mutations", () => ({
 vi.mock("@multica/core/workspace/hooks", () => ({
   useActorName: () => ({ getActorName: () => "Leo Park", getActorInitials: () => "LP", getActorAvatarUrl: () => null }),
 }));
-vi.mock("../../common/actor-avatar", () => ({ ActorAvatar: () => null }));
+const avatarRenders = vi.hoisted(() => ({ count: 0 }));
+vi.mock("../../common/actor-avatar", () => ({
+  ActorAvatar: () => {
+    avatarRenders.count += 1;
+    return null;
+  },
+}));
 const contextMenuActionsSeen = vi.hoisted(() => [] as unknown[]);
 vi.mock("../../inbox/components/inbox-context-menu", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../inbox/components/inbox-context-menu")>();
@@ -268,6 +274,23 @@ describe("InboxSection", () => {
     expect(queued).toHaveTextContent("Queued");
     expect(queued!.querySelector(".shimmer-text")).toBeNull();
     expect(idle!.querySelector("[data-testid=agents]")).toBeNull();
+  });
+
+  it("re-renders only the row whose issue an agent starts on, not the whole list", async () => {
+    const list = Array.from({ length: 5 }, (_, i) => item({ id: `n${i}`, issue_id: `issue-${i}`, title: `Issue ${i}` }));
+    const { client } = renderSection(list);
+    expect(rows()).toHaveLength(5);
+
+    // Let the rows' own first reads settle, then count: a row draws one actor avatar per render.
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
+    avatarRenders.count = 0;
+    await act(async () => {
+      client.setQueryData(agentTaskSnapshotOptions("ws-1").queryKey, [
+        { id: "t1", issue_id: "issue-2", agent_id: "agent-1", status: "running" },
+      ] as AgentTask[]);
+    });
+    await waitFor(() => expect(within(rows()[2]!).getByTestId("agents")).toBeInTheDocument());
+    expect(avatarRenders.count).toBe(1);
   });
 
   it("asks the Inbox page to land again on every click, even on the issue already open", () => {
@@ -1326,6 +1349,34 @@ describe("InboxSection with every row shown", () => {
       expect(rows().length).toBeLessThan(40);
     } finally {
       restore();
+    }
+  });
+
+  it("warms the issue the pointer rests on, not the ones a scroll carries past it", async () => {
+    vi.useFakeTimers();
+    try {
+      apiMock.getIssue.mockReturnValue(new Promise(() => {}));
+      const { container } = renderInPanel(5, "issue-0");
+      const scroller = container.firstElementChild as HTMLElement;
+      // Let the idle warm-up start and block on its first issue.
+      await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+      apiMock.getIssue.mockClear();
+
+      const crossed = rows().slice(2);
+      for (const row of crossed) {
+        fireEvent.pointerEnter(row);
+        for (let i = 0; i < 10; i++) {
+          fireEvent.scroll(scroller);
+          act(() => { vi.advanceTimersByTime(16); });
+        }
+        if (row !== crossed.at(-1)) fireEvent.pointerLeave(row);
+      }
+      expect(apiMock.getIssue).not.toHaveBeenCalled();
+
+      act(() => { vi.advanceTimersByTime(100); });
+      expect(apiMock.getIssue.mock.calls.map(([id]) => id)).toEqual(["issue-4"]);
+    } finally {
+      vi.useRealTimers();
     }
   });
 

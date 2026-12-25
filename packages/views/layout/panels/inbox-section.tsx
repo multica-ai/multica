@@ -63,7 +63,7 @@ import { InboxFilterMenu } from "../../inbox/components/inbox-filter-menu";
 import { InboxSnoozeMenu } from "../../inbox/components/inbox-snooze-menu";
 import { useInboxSnooze } from "../../inbox/components/use-inbox-snooze";
 import { useFilteredInboxRows } from "../../inbox/components/use-filtered-inbox-rows";
-import { useInboxIssuePrefetch } from "../../inbox/components/use-inbox-issue-prefetch";
+import { useInboxIssuePrefetch, useRowHoverIntent } from "../../inbox/components/use-inbox-issue-prefetch";
 import { useTimeAgo } from "../../inbox/components/inbox-list-item";
 import {
   resolveInboxIssueStatus,
@@ -253,6 +253,7 @@ export function InboxSection({
   }
 
   const scrollRef = usePanelScrollRef();
+  const hoverIntent = useRowHoverIntent<InboxItem>((item) => void prefetchRow(item), scrollRef);
   // Rows are memoized and re-render only when their own props change, not on
   // every navigation that re-renders this section (MUL-9609); the handlers
   // keep one identity and read this render's state when they run.
@@ -408,12 +409,14 @@ export function InboxSection({
   });
   const handlers = useMemo<InboxRowHandlers>(() => ({
     prefetch: (item) => latestRef.current.prefetch(item),
+    pointerEnter: hoverIntent.enter,
+    pointerLeave: hoverIntent.leave,
     markRead: (item) => latestRef.current.markRead(item),
     markUnread: (item) => latestRef.current.markUnread(item),
     archive: (item) => latestRef.current.archive(item),
     unsubscribe: (item) => latestRef.current.unsubscribe(item),
     snooze: (item, until) => latestRef.current.snooze(item, until),
-  }), []);
+  }), [hoverIntent.enter, hoverIntent.leave]);
   // Keep one stable identity for the context menu provider too: a fresh object
   // every render would churn the context value and re-render every memoized row.
   const contextMenuActions = useMemo<InboxRowActions>(() => ({
@@ -532,7 +535,7 @@ export function InboxSection({
             <VirtualInboxList items={displayed} compact={compact} renderRow={renderRow} />
           ) : (
             <PanelList data-sidebar-list={INBOX_LIST} className={compact ? undefined : "space-y-0.5"}>
-              <AnimatePresence initial={false}>
+              <AnimatePresence initial={false} presenceAffectsLayout={false}>
                 {displayed.map((item) => renderRow(item))}
               </AnimatePresence>
             </PanelList>
@@ -700,7 +703,7 @@ function InboxTabBody({
       }}
       className={cn(held !== null && "overflow-hidden")}
     >
-      <AnimatePresence mode="wait" initial={false}>
+      <AnimatePresence mode="wait" initial={false} presenceAffectsLayout={false}>
         {!loading && (
           <motion.div
             key={tab}
@@ -979,6 +982,9 @@ function InboxSectionActions({
 interface InboxRowHandlers {
   /** Warms the issue a row opens, so the click renders from cache. */
   prefetch: (item: InboxItem) => void;
+  /** The pointer's stay on a row: one that rests there warms its issue too. */
+  pointerEnter: (item: InboxItem) => void;
+  pointerLeave: () => void;
   markRead: (item: InboxItem) => void;
   markUnread: (item: InboxItem) => void;
   archive: (item: InboxItem) => void;
@@ -987,6 +993,12 @@ interface InboxRowHandlers {
   snooze: (item: InboxItem, until: Date) => void;
 }
 
+/**
+ * Every task update in the workspace re-renders the section, so a row must
+ * hold still while its own props do. `AnimatePresence` around the rows needs
+ * `presenceAffectsLayout={false}` for that: by default it renews the context
+ * `useIsPresent` reads on each render, which re-renders every row past `memo`.
+ */
 const InboxRow = memo(function InboxRow({
   item,
   measureIndex,
@@ -1316,7 +1328,8 @@ const InboxRow = memo(function InboxRow({
         data-inbox-row
         data-read={unread ? "false" : "true"}
         className="group/inbox relative"
-        onPointerEnter={onPrefetch}
+        onPointerEnter={() => handlers.pointerEnter(item)}
+        onPointerLeave={handlers.pointerLeave}
         onFocus={onPrefetch}
       >
         {rowChildren}
@@ -1339,7 +1352,8 @@ const InboxRow = memo(function InboxRow({
         transition: { duration: reduceMotion ? 0 : UI_MOTION_DURATION.fast, ease: UI_EASE_OUT },
       }}
       className={cn("group/inbox relative", !isPresent && "pointer-events-none")}
-      onPointerEnter={onPrefetch}
+      onPointerEnter={() => handlers.pointerEnter(item)}
+      onPointerLeave={handlers.pointerLeave}
       onFocus={onPrefetch}
     >
       {rowChildren}
@@ -1428,7 +1442,7 @@ function SnoozedSectionList({
   return (
     <>
       <PanelList data-sidebar-list={INBOX_LIST}>
-        <AnimatePresence initial={false}>
+        <AnimatePresence initial={false} presenceAffectsLayout={false}>
           {shown.map((entry) => (
             <SnoozedSectionRow
               key={entry.issue_id}
@@ -1587,7 +1601,7 @@ function ArchivedSectionList({
   return (
     <>
       <PanelList data-sidebar-list={INBOX_LIST}>
-        <AnimatePresence initial={false}>
+        <AnimatePresence initial={false} presenceAffectsLayout={false}>
           {shown.map((item) => (
             <ArchivedSectionRow
               key={item.id}
