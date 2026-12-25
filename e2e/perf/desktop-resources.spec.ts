@@ -22,7 +22,7 @@ import { cpus, loadavg, totalmem } from "node:os";
 import { dirname } from "node:path";
 import { median, pageNow, quantile, settle, stallsBetween } from "./lib/frame-metrics";
 import { ensureDataset, perfApi, resetInbox, type Manifest } from "./lib/core-dataset";
-import { inboxStorage, openInbox, switchTo, waitForIssue } from "./lib/core-steps";
+import { inboxStorage, LAYOUT, layoutStorage, openInbox, switchTo, waitForIssue } from "./lib/core-steps";
 import { perfTarget, PLATFORM, type Target } from "./lib/perf-target";
 import {
   cdpOwnerPid, cpuByRole, rssByRole, ROLES, slopePerMinute, snapshotTree, type TreeSnapshot,
@@ -74,6 +74,7 @@ test.afterAll(async () => {
     environment: {
       browser: await target.version(), viewport: `${VIEWPORT.width}x${VIEWPORT.height}`,
       cpu: cpus()[0]?.model, cores: cpus().length, memory_gb: Math.round(totalmem() / 2 ** 30), load_1m_end: loadavg()[0],
+      layout: LAYOUT,
     },
     ...report,
   }, null, 2));
@@ -87,7 +88,7 @@ test("idle on a big issue", async () => {
   test.skip(!runIdle, "idle scenario not selected");
   test.setTimeout(IDLE_SECONDS * 1000 + 300_000);
   const issue = manifest.issues.large!;
-  const sample = await target.newSample({ token, viewport: VIEWPORT, cpuThrottle: 1 });
+  const sample = await target.newSample({ token, viewport: VIEWPORT, cpuThrottle: 1, storage: await layoutStorage(token, manifest.workspace.slug, LAYOUT) });
   const { page, cdp, errors } = sample;
   try {
     await sample.open(`/${manifest.workspace.slug}/issues/${issue.id}`);
@@ -137,7 +138,7 @@ test("memory while switching Inbox rows", async () => {
   test.skip(!runMemory, "memory scenario not selected");
   test.setTimeout(MEMORY_SECONDS * 1000 + 300_000);
   await resetInbox(manifest);
-  const sample = await target.newSample({ token, viewport: VIEWPORT, cpuThrottle: 1, storage: inboxStorage(manifest.workspace.slug) });
+  const sample = await target.newSample({ token, viewport: VIEWPORT, cpuThrottle: 1, storage: await inboxStorage(token, manifest.workspace.slug) });
   const { page, cdp, errors } = sample;
   try {
     const rows = await openInbox(sample, manifest, "20");

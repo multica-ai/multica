@@ -15,6 +15,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/integrations/channel"
 	"github.com/multica-ai/multica/server/pkg/protocol"
+	"github.com/multica-ai/multica/server/pkg/redact"
 )
 
 // progressHarness is an Outbound wired to a Bot API that records every call.
@@ -28,7 +29,7 @@ type progressHarness struct {
 
 	mu       sync.Mutex
 	requests []progressRequest
-	// hold, when set, keeps every sendMessage unanswered until it is closed.
+	// hold, when set, keeps every sendRichMessage unanswered until it is closed.
 	hold chan struct{}
 }
 
@@ -46,7 +47,7 @@ func newProgressHarness(t *testing.T, chatType channel.ChatType, configure ...fu
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&body)
-		text, _ := body["text"].(string)
+		text := sentHTML(body)
 		h.mu.Lock()
 		h.requests = append(h.requests, progressRequest{
 			method: r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:], text: text,
@@ -54,7 +55,7 @@ func newProgressHarness(t *testing.T, chatType channel.ChatType, configure ...fu
 		hold := h.hold
 		h.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
-		if strings.HasSuffix(r.URL.Path, "/sendMessage") {
+		if strings.HasSuffix(r.URL.Path, "/sendRichMessage") {
 			if hold != nil {
 				<-hold
 			}
@@ -150,7 +151,7 @@ func toolCall(tool string, input map[string]any) protocol.TaskMessagePayload {
 	return protocol.TaskMessagePayload{Type: "tool_use", Tool: tool, Input: input}
 }
 
-var clockLine = regexp.MustCompile(`\n⏱ [^<\n]*`)
+var clockLine = regexp.MustCompile(`<br>⏱ [^<]*`)
 
 // clockless drops the clock from a body. It appears once a run is a second
 // old, which a loaded machine reaches in the middle of a test.
@@ -163,13 +164,13 @@ func TestOutboundShowsToolStepsUnderTheStreamedText(t *testing.T) {
 	h := newProgressHarness(t, channel.ChatTypeP2P)
 
 	h.text("I will check the repositories.")
-	if got := h.last(1); got.method != "sendMessage" || got.text != "I will check the repositories." {
+	if got := h.last(1); got.method != "sendRichMessage" || got.text != "<p>I will check the repositories.</p>" {
 		t.Fatalf("opening frame = %+v", got)
 	}
 
 	// The wrapper shell the command arrives in is not part of the step.
 	h.tool("exec_command", map[string]any{"command": `/bin/bash -lc "git status --short"`})
-	want := "I will check the repositories.\n\n<blockquote>💻 Running git status --short</blockquote>"
+	want := "<p>I will check the repositories.</p><blockquote>💻 Running git status --short</blockquote>"
 	if got := h.last(2); got.method != "editMessageText" || clockless(got.text) != want {
 		t.Fatalf("first step = %+v\nwant text %q", got, want)
 	}
@@ -177,7 +178,7 @@ func TestOutboundShowsToolStepsUnderTheStreamedText(t *testing.T) {
 	// The same call again is the same line, counted.
 	h.tool("exec_command", map[string]any{"command": `/bin/bash -lc "git status --short"`})
 	h.tool("Read", map[string]any{"file_path": "server/main.go"})
-	want = "I will check the repositories.\n\n<blockquote>💻 Running git status --short ×2\n📖 Reading server/main.go</blockquote>"
+	want = "<p>I will check the repositories.</p><blockquote>💻 Running git status --short ×2<br>📖 Reading server/main.go</blockquote>"
 	if got := h.last(4); clockless(got.text) != want {
 		t.Fatalf("later steps = %q\nwant %q", got.text, want)
 	}
@@ -192,7 +193,7 @@ func TestOutboundShowsToolStepsUnderTheStreamedText(t *testing.T) {
 	// The agent is writing again: what it was doing is over, and what it says
 	// now is a new paragraph.
 	h.text("Everything is clean.")
-	if got := h.last(5); got.text != "I will check the repositories.\n\nEverything is clean." {
+	if got := h.last(5); got.text != "<p>I will check the repositories.</p><p>Everything is clean.</p>" {
 		t.Fatalf("text after the steps = %q", got.text)
 	}
 }
@@ -205,7 +206,7 @@ func TestOutboundOpensTheReplyOnTheFirstToolStep(t *testing.T) {
 	h.tool("Grep", map[string]any{"pattern": "TODO <fix>"})
 	got := h.last(1)
 	// The fragment's markup characters were already replaced on the way in.
-	if got.method != "sendMessage" || clockless(got.text) != "<blockquote>🔎 Searching for TODO fix</blockquote>" {
+	if got.method != "sendRichMessage" || clockless(got.text) != "<blockquote>🔎 Searching for TODO fix</blockquote>" {
 		t.Fatalf("opening step = %+v", got)
 	}
 }
@@ -217,11 +218,11 @@ func TestOutboundOpensTheReplyWhenTheAgentIsLaunched(t *testing.T) {
 	h := newProgressHarness(t, channel.ChatTypeP2P)
 
 	h.launch()
-	if got := h.last(1); got.method != "sendMessage" || clockless(got.text) != "<blockquote>⏳ Starting the agent</blockquote>" {
+	if got := h.last(1); got.method != "sendRichMessage" || clockless(got.text) != "<blockquote>⏳ Starting the agent</blockquote>" {
 		t.Fatalf("launch = %+v", got)
 	}
 
-	// The daemon's other milestone is the run finishing: nothing to show.
+	// Any step after the launch shows nothing.
 	h.o.handleTaskProgress(events.Event{
 		TaskID: h.taskID, Type: protocol.EventTaskProgress,
 		Payload: protocol.TaskProgressPayload{TaskID: h.taskID, Summary: "Finishing task", Step: 2, Total: 2},
@@ -233,7 +234,7 @@ func TestOutboundOpensTheReplyWhenTheAgentIsLaunched(t *testing.T) {
 	}
 
 	h.text("Go 1.26.")
-	if got := h.last(3); got.text != "Go 1.26." {
+	if got := h.last(3); got.text != "<p>Go 1.26.</p>" {
 		t.Fatalf("text after launch = %q", got.text)
 	}
 }
@@ -275,7 +276,7 @@ func TestOutboundCarriesABurstOfStepsInOneEdit(t *testing.T) {
 		t.Fatalf("steps inside the edit interval sent %d requests, want them held back", len(got)-1)
 	}
 
-	want := "Looking.\n\n<blockquote>📖 Reading a.go\n📖 Reading b.go\n📖 Reading c.go</blockquote>"
+	want := "<p>Looking.</p><blockquote>📖 Reading a.go<br>📖 Reading b.go<br>📖 Reading c.go</blockquote>"
 	if got := h.last(2); clockless(got.text) != want {
 		t.Fatalf("burst = %q\nwant %q", got.text, want)
 	}
@@ -299,7 +300,7 @@ func TestOutboundKeepsTheClockMovingDuringALongStep(t *testing.T) {
 
 	// 75 seconds pass with nothing from the agent.
 	h.skew.Add(int64(75 * time.Second))
-	want := "<blockquote>💻 Running make test\n⏱ 1m 15s · 1 step</blockquote>"
+	want := "<blockquote>💻 Running make test<br>⏱ 1m 15s · 1 step</blockquote>"
 	if got := h.last(2); got.method != "editMessageText" || got.text != want {
 		t.Fatalf("clock = %+v\nwant text %q", got, want)
 	}
@@ -317,7 +318,7 @@ func TestOutboundShowsNoStepsWhenProgressIsOff(t *testing.T) {
 
 	h.tool("exec_command", map[string]any{"command": "make test"})
 	h.text("Done.")
-	if got := h.last(1); got.method != "sendMessage" || got.text != "Done." {
+	if got := h.last(1); got.method != "sendRichMessage" || got.text != "<p>Done.</p>" {
 		t.Fatalf("reply = %+v", got)
 	}
 }
@@ -337,7 +338,7 @@ func TestOutboundTakesTheStepsOffACancelledReply(t *testing.T) {
 		h.tool("exec_command", map[string]any{"command": "make test"})
 		h.last(2)
 		cancelled(h)
-		if got := h.last(3); got.method != "editMessageText" || got.text != "Checking the build." {
+		if got := h.last(3); got.method != "editMessageText" || got.text != "<p>Checking the build.</p>" {
 			t.Fatalf("after cancel = %+v", got)
 		}
 	})
@@ -365,7 +366,7 @@ func TestOutboundTakesTheStepsOffACancelledReply(t *testing.T) {
 			Payload: protocol.TaskMessagePayload{TaskID: h.taskID, Type: "text", Content: "It fails."},
 		})
 		cancelled(h)
-		if got := h.last(3); got.method != "editMessageText" || got.text != "Checking the build.\n\nIt fails." {
+		if got := h.last(3); got.method != "editMessageText" || got.text != "<p>Checking the build.</p><p>It fails.</p>" {
 			t.Fatalf("after cancel = %+v", got)
 		}
 	})
@@ -426,9 +427,36 @@ func TestOutboundStepsOmitRestrictedToolDetails(t *testing.T) {
 	frame.ToolDetailsRestricted = true
 	h.o.handleTaskMessage(frame)
 
-	want := "I will check the deploy config.\n\n<blockquote>💻 Running a command</blockquote>"
+	want := "<p>I will check the deploy config.</p><blockquote>💻 Running a command</blockquote>"
 	if got := h.last(2); clockless(got.text) != want {
 		t.Fatalf("step = %q\nwant %q", got.text, want)
+	}
+}
+
+// The server masks a credential in a tool call before the step reaches the
+// chat. The step keeps that marker whole instead of masking half of it again,
+// and still masks anything that is not exactly one of the server's markers.
+func TestStepForKeepsServerRedactionMarkers(t *testing.T) {
+	token := "mul_" + strings.Repeat("0123456789abcdef", 3)[:40]
+	cases := []struct{ command, want string }{
+		{"MULTICA_TOKEN=" + token + " multica issue list", "Running MULTICA_TOKEN=[REDACTED_MULTICA_TOKEN] multica issue list"},
+		{"export GITHUB_TOKEN=ghp_" + strings.Repeat("a1B2", 9), "Running export GITHUB_TOKEN=[REDACTED GITHUB TOKEN]"},
+		{"mysql -u root --password=hunter2 app", "Running mysql -u root --password=[REDACTED CREDENTIAL] app"},
+		{"multica login --token " + token, "Running multica login --token [REDACTED_MULTICA_TOKEN]"},
+		// Text that only looks like a marker is masked, as before.
+		{"mysql --password [REDACTED_DEMO123] app", "Running mysql --password ███ app"},
+		{"mysql --password [REDACTED]demo app", "Running mysql --password ███ app"},
+		{`mysql --password "[REDACTED CREDENTIAL] hunter2" app`, "Running mysql --password ███ app"},
+		// A marker does not shield a raw secret elsewhere on the line.
+		{"TOKEN=" + token + " mysql --password hunter2", "Running TOKEN=[REDACTED_MULTICA_TOKEN] mysql --password ███"},
+	}
+	o := &Outbound{progress: ProgressDetail}
+	for _, tc := range cases {
+		input := redact.InputMap(map[string]any{"command": tc.command})
+		step, _ := o.stepFor(&replyTarget{}, toolCall("Bash", input))
+		if step.text != tc.want {
+			t.Errorf("%s\nstep = %q\nwant   %q", tc.command, step.text, tc.want)
+		}
 	}
 }
 
@@ -492,7 +520,7 @@ func TestStepFeedKeepsTheNewestSteps(t *testing.T) {
 		feed.add(stepLine{icon: "📖", text: "Reading " + file})
 	}
 	feed.add(stepLine{icon: "📖", text: "Reading h"})
-	want := "<blockquote>📖 Reading c\n📖 Reading d\n📖 Reading e\n📖 Reading f\n📖 Reading g\n📖 Reading h ×2\n⏱ 2m · 9 steps</blockquote>"
+	want := "<blockquote>📖 Reading c<br>📖 Reading d<br>📖 Reading e<br>📖 Reading f<br>📖 Reading g<br>📖 Reading h ×2<br>⏱ 2m · 9 steps</blockquote>"
 	if got := feed.render(2 * time.Minute); got != want {
 		t.Fatalf("feed = %q\nwant %q", got, want)
 	}
@@ -511,5 +539,25 @@ func TestParseProgressMode(t *testing.T) {
 	}
 	if got, ok := ParseProgressMode("verbose"); ok || got != ProgressAuto {
 		t.Errorf("unknown mode = %s, %v; want auto reported as unknown", got, ok)
+	}
+}
+
+// Telegram drops what is past 35,000 bytes of HTML without an error, and a
+// cancelled turn has no final reply to bring it back.
+func TestStreamedReplyStaysUnderTheSizeTelegramReads(t *testing.T) {
+	text := strings.Repeat(strings.Repeat("\t", 8)+"a<b\n", 200) + "last line"
+	if n := len(formatHTML(text)); n <= maxRichBytes {
+		t.Fatalf("%d bytes of HTML, want more than %d", n, maxRichBytes)
+	}
+	h := newProgressHarness(t, channel.ChatTypeP2P)
+	h.text(text)
+	h.tool("Bash", map[string]any{"command": "true"})
+	streamed := h.last(2)
+	h.o.tidyRemnant(context.Background(), h.o.takeStream(events.Event{TaskID: h.taskID, ChatSessionID: telegramTestEvent().ChatSessionID, Type: protocol.EventTaskCancelled}))
+	for _, got := range []progressRequest{h.sent()[0], streamed, h.last(3)} {
+		assertValidTelegramHTML(t, got.text)
+		if len(got.text) > maxRichBytes || strings.Count(got.text, "a&lt;b<br>") != 200 || !strings.Contains(got.text, "last line</p>") {
+			t.Errorf("%s sent %d bytes ending in %q", got.method, len(got.text), got.text[max(0, len(got.text)-80):])
+		}
 	}
 }

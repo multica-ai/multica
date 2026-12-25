@@ -7003,6 +7003,23 @@ func TestFreshSessionMayHelp(t *testing.T) {
 	if !freshSessionMayHelp(hermesAuth) {
 		t.Fatalf("freshSessionMayHelp(auth-resolution error) = false; a fresh session cures this failure, it must report session-fixable")
 	}
+
+	// Claude Code sign-in expiry is provider_auth_or_access (GH #12753). A
+	// fresh session cannot renew the login, so the compatibility path must
+	// keep the session pointer rather than retry. Before the classifier fix
+	// this text was context_overflow on daemons before #12740 and
+	// agent_error.unknown afterwards, and freshSessionMayHelp returned true.
+	const claudeLoginExpiry = "Failed to authenticate: this login reached its time limit and cannot be renewed. Run `claude auth login` to sign in again, or use `claude setup-token` and set CLAUDE_CODE_OAUTH_TOKEN for unattended jobs"
+	if freshSessionMayHelp(claudeLoginExpiry) {
+		t.Fatalf("freshSessionMayHelp(claude login expiry) = true; auth failures must not trigger a fresh-session retry")
+	}
+	// Mixed with an explicit context overflow witness, rule 1 wins over the
+	// rule 3 auth match, as for every other auth rule, so the overflow path
+	// (a fresh session) applies.
+	mixed := claudeLoginExpiry + "\ncontext_length_exceeded"
+	if !freshSessionMayHelp(mixed) {
+		t.Fatalf("freshSessionMayHelp(expiry+context_length_exceeded) = false; explicit context overflow takes precedence over auth")
+	}
 }
 
 // TestBuildPromptSquadLeaderReplyCommandCarvesOutNoAction renders the COMPLETE

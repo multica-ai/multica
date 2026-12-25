@@ -12,7 +12,8 @@ export type CallbackError =
         | "signup_prohibited"
         | "email_not_allowed"
         | "google_account_no_email"
-        | "oauth_code_invalid";
+        | "oauth_code_invalid"
+        | "two_factor_expired";
     }
   | { kind: "raw"; text: string };
 

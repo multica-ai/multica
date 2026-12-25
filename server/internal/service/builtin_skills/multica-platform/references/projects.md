@@ -60,10 +60,21 @@ multica project progress <project-id> --output json   # scope/completed/started,
 multica project progress <project-id> --by label      # per-label breakdown table
 multica project activity <project-id> --output json   # issue changes in the project, newest first; page with --before <next_cursor>
 multica project create --title "<title>" --repo <github-url> --output json
+multica project create --title "<title>" --lead-agent <agent> --output json
+multica project create --title "<title>" --lead-agent <agent> --kickoff --checkin-every 1h --output json
 multica project create --title "<title>" --start-date 2026-03-01 --due-date 2026-03-31 --output json
 multica project update <project-id> --title "<title>" --output json
+multica project update <project-id> --lead-agent <agent> --output json
+multica project update <project-id> --clear-lead-agent --output json
 multica project update <project-id> --due-date 2026-04-15 --output json
 multica project update <project-id> --start-date "" --output json   # clear the start date
+multica project checkin get <project-id>                            # human-only: check-in status & next run
+multica project checkin run <project-id>                            # human-only: trigger a manual check-in now
+multica project checkin set <project-id> --enabled --every 1h --quiet-hours 23:00-08:00 --timezone Asia/Shanghai
+multica project checkin set <project-id> --no-quiet-hours
+multica project checkin set <project-id> --disabled
+multica project checkin silent <project-id> --note "<brief reason>" # during [PROJECT CHECK-IN] turns (alias: checkin-silent)
+multica project list --lead-agent <agent|none> --output json
 multica project status <project-id> in_progress --output json
 multica project list --archived --output json
 multica project archive <project-id> --output json
@@ -88,6 +99,15 @@ shortcuts. `project resource update` merges shortcut edits with the existing
 `--start-date` / `--due-date` are optional calendar days (`YYYY-MM-DD`, like
 issue dates). On `project update`, pass an empty string (`--start-date ""`) to
 clear a date; an unset flag leaves it untouched.
+
+`--lead-agent` is distinct from legacy `--lead` (project lead metadata):
+`--lead-agent` binds the Project's canonical Lead Agent and main chat session
+(requires the workspace's `multica_v1` workbench feature flag). Opening kickoff
+turns are off by default in the CLI; pass `--kickoff` to trigger one on creation
+or first-time binding. Unbinding requires `--clear-lead-agent`, which archives
+the main chat, cancels queued tasks, and disables proactive check-in. Proactive
+check-in presets are `30m`, `1h`, `4h`, and `1d`; `project checkin get` and
+`project checkin run` require a human credential.
 
 ## local_directory execution modes
 

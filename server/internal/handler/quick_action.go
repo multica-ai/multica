@@ -911,13 +911,18 @@ func (h *Handler) RunQuickAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	scannedBody, commentSaved := h.scanCommentWrite(r.Context(), issue.WorkspaceID, CommentWrite{
+		Content:  body,
+		MaxRunes: fieldlimit.CommentContentMaxChars,
+	}, false)
+
 	created, err := h.Queries.CreateComment(r.Context(), db.CreateCommentParams{
 		ID:          dbid.NewV7(),
 		IssueID:     issue.ID,
 		WorkspaceID: issue.WorkspaceID,
 		AuthorType:  actorType,
 		AuthorID:    parseUUID(actorID),
-		Content:     body,
+		Content:     scannedBody.Content,
 		// Deliberately an ordinary comment. The collapsed card is driven by
 		// quick_action_id, which no client can set — `type` is client-supplied
 		// on the generic comment endpoint, so a dedicated type value would be
@@ -931,6 +936,9 @@ func (h *Handler) RunQuickAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	comment := created.Comment()
+	if commentSaved != nil {
+		commentSaved(r.Context(), comment)
+	}
 
 	resp := commentToResponse(comment, nil, nil)
 	resp.IssueRevision = created.IssueRevision

@@ -103,7 +103,7 @@ func TestGetTaskStatus_TaskRowPresenceContract(t *testing.T) {
 			"runtime_id": runtimeID, "status": "running",
 			"started_at": testutil.Raw("now()"), "chat_session_id": chatID,
 		})
-		dbfx.Exec(t, "DELETE FROM chat_session WHERE id = $1", chatID)
+		dbfx.Exec(t, testutil.DeleteChatSessionByID, chatID)
 
 		req := newOwnerDaemonRequest(http.MethodGet, "/api/daemon/tasks/"+taskID+"/status", nil)
 		req = withURLParam(req, "taskId", taskID)
@@ -159,7 +159,7 @@ func TestResolveTaskWorkspaceIDChecked_SeparatesAbsenceFromFailure(t *testing.T)
 	t.Run("absent link is not an error", func(t *testing.T) {
 		chatID := dbfx.ChatSession(t, agentID)
 		taskID := dbfx.Task(t, agentID, testutil.Cols{"runtime_id": runtimeID, "chat_session_id": chatID})
-		dbfx.Exec(t, "DELETE FROM chat_session WHERE id = $1", chatID)
+		dbfx.Exec(t, testutil.DeleteChatSessionByID, chatID)
 		task, err := testHandler.Queries.GetAgentTask(ctx, parseUUID(taskID))
 		if err != nil {
 			t.Fatal(err)

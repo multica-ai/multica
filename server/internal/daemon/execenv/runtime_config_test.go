@@ -710,6 +710,9 @@ func TestOutputForbidsMidRunProgressComments(t *testing.T) {
 		// blocked, wakes the squad leader fallback again.
 		"if a mention link in your comment was wrong",
 		"post one follow-up in the same thread with only the corrected mention",
+		// MUL-11391: the edit-in-place path matches the mentions reference,
+		// which says how to tell that nobody else received the comment.
+		"or edit the comment in place only when it provably reached no other agent",
 		"a blocked target is reported with its `reason_code`, never mentioned again",
 		"Do NOT post progress updates",
 	}
@@ -812,13 +815,6 @@ func TestWorkspaceContextRenderedAcrossTaskKinds(t *testing.T) {
 			},
 		},
 		{
-			name: "quick-create",
-			ctx: TaskContextForEnv{
-				QuickCreatePrompt: "create me an issue",
-				WorkspaceContext:  wsContext,
-			},
-		},
-		{
 			name: "autopilot run-only",
 			ctx: TaskContextForEnv{
 				AutopilotRunID:   "run-1",
@@ -846,6 +842,29 @@ func TestWorkspaceContextRenderedAcrossTaskKinds(t *testing.T) {
 				t.Errorf("[%s] `## Workspace Context` must appear above `## Available Commands` (ctx=%d, cmds=%d)", tc.name, ctxIdx, cmdsIdx)
 			}
 		})
+	}
+}
+
+// A resumed session keeps the briefs of earlier runs, so every kind of brief
+// says once, ahead of any per-run list, that only the latest copy counts.
+func TestBriefSupersedesEarlierCopies(t *testing.T) {
+	t.Parallel()
+	const rule = "Follow only the latest copy"
+	for name, ctx := range map[string]TaskContextForEnv{
+		"issue":        {IssueID: "11111111-2222-3333-4444-555555555555"},
+		"chat":         {ChatSessionID: "chat-1"},
+		"autopilot":    {AutopilotRunID: "run-1"},
+		"quick-create": {QuickCreatePrompt: "file a bug"},
+	} {
+		ctx.AgentName = "Lead"
+		ctx.AgentInstructions = "## Squad Roster"
+		out := buildMetaSkillContent("claude", ctx)
+		if strings.Count(out, rule) != 1 || strings.Index(out, rule) > strings.Index(out, "\n## ") {
+			t.Errorf("%s: want %q once, before the first section", name, rule)
+		}
+		if !strings.Contains(out, "What earlier runs did still stands") {
+			t.Errorf("%s: brief must keep earlier runs' work valid", name)
+		}
 	}
 }
 
@@ -882,8 +901,10 @@ func TestWorkspaceContextHeadingSkippedWhenEmpty(t *testing.T) {
 	}
 }
 
-// Connected Apps moved to the per-turn prompt (MUL-5377): the app set is
-// resolved per run from the runtime MCP overlay.
+// Connected Apps moved to the per-turn prompt (MUL-5377) and compacted to a
+// one-line index (MUL-11662): the app set is resolved per run from the runtime
+// MCP overlay, while static protocols live in MCP tool schemas, Available
+// Commands, and `multica-platform` `references/connected-apps.md`.
 func TestConnectedAppsBlockLivesOutsideBrief(t *testing.T) {
 	t.Parallel()
 	apps := []runtimeapps.ConnectedApp{{
@@ -896,8 +917,8 @@ func TestConnectedAppsBlockLivesOutsideBrief(t *testing.T) {
 	block := BuildConnectedAppsBlock(apps)
 	for _, want := range []string{
 		"## Connected Apps",
-		"- Notion (`notion`) via MCP server `composio`",
-		"Use the listed MCP server when the task asks to read or act in one of these apps.",
+		"Use only when the task requires them:",
+		"Notion (`notion`, MCP `composio`)",
 	} {
 		if !strings.Contains(block, want) {
 			t.Fatalf("connected-apps block missing %q\n---\n%s", want, block)
@@ -915,6 +936,9 @@ func TestConnectedAppsBlockLivesOutsideBrief(t *testing.T) {
 	if strings.Contains(out, "## Connected Apps") {
 		t.Errorf("brief must not carry Connected Apps — it is per-run state (MUL-5377)\n---\n%s", out)
 	}
+	if !strings.Contains(out, "`multica app list` / `multica app feishu <args...>`") {
+		t.Errorf("brief Available Commands must include static multica app command pointer\n---\n%s", out)
+	}
 }
 
 func TestConnectedAppsBlockRemoteAppUsesItsOwnServer(t *testing.T) {
@@ -924,9 +948,8 @@ func TestConnectedAppsBlockRemoteAppUsesItsOwnServer(t *testing.T) {
 		AccountScope: "personal", Level: "read", AccountStatus: "not_connected",
 	}})
 	for _, want := range []string{
-		"- Mobbin (`mobbin`) via MCP server `mobbin` — account of the person who triggered this run, read only, not connected",
-		"Call the tools of an app on its own MCP server directly.",
-		"call `apps_request_connection` on `multica_apps`",
+		"Mobbin (`mobbin`, personal, read-only, not connected, MCP `mobbin`)",
+		"If the task requires a not-connected app, call `apps_request_connection` on `multica_apps` and end your turn.",
 	} {
 		if !strings.Contains(block, want) {
 			t.Errorf("missing %q in\n%s", want, block)
@@ -937,31 +960,20 @@ func TestConnectedAppsBlockRemoteAppUsesItsOwnServer(t *testing.T) {
 	}
 }
 
-func TestConnectedAppsBlockCLIAppUsesShellSidecar(t *testing.T) {
+func TestConnectedAppsBlockCLIAppUsesUnifiedCommand(t *testing.T) {
 	t.Parallel()
 	block := BuildConnectedAppsBlock([]runtimeapps.ConnectedApp{{
 		Provider: "multica_cli", ServerName: "lark-cli", ToolkitSlug: "feishu", ToolkitName: "Feishu / Lark",
 		AccountScope: "personal", Level: "write", AccountStatus: "connected",
 		CLIBrand: "feishu", CLIAppID: "cli_abc",
 	}})
-	for _, want := range []string{
-		"- Feishu / Lark (`feishu`) via CLI `lark-cli` — account of the person who triggered this run, can write",
-		larkCLICommand() + " skills list",
-		"Do not run `lark-cli config`, `lark-cli auth`, or `lark-cli event +subscribe`.",
-		"apps_request_connection",
-	} {
-		if !strings.Contains(block, want) {
-			t.Errorf("missing %q in\n%s", want, block)
+	if !strings.Contains(block, "Feishu / Lark (`feishu`, personal, write, CLI `multica app feishu`)") {
+		t.Errorf("missing unified CLI command entry in\n%s", block)
+	}
+	for _, forbidden := range []string{"LARK_CLI_PATH", "${LARK_CLI_PATH:-lark-cli}", "apps_run_tool"} {
+		if strings.Contains(block, forbidden) {
+			t.Errorf("compact block must not contain %q:\n%s", forbidden, block)
 		}
-	}
-	if strings.Contains(block, "${LARK_CLI_PATH:-lark-cli}") {
-		t.Errorf("must not fall back to unverified PATH lark-cli:\n%s", block)
-	}
-	if strings.Contains(block, "was not detected and could not be downloaded") {
-		t.Errorf("unexpected missing-binary note when binary is present:\n%s", block)
-	}
-	if !strings.Contains(block, "LARK_CLI_PATH") {
-		t.Errorf("expected LARK_CLI_PATH guidance in\n%s", block)
 	}
 
 	missingBlock := BuildConnectedAppsBlock([]runtimeapps.ConnectedApp{{
@@ -969,39 +981,31 @@ func TestConnectedAppsBlockCLIAppUsesShellSidecar(t *testing.T) {
 		AccountScope: "personal", Level: "write", AccountStatus: "connected",
 		CLIBrand: "feishu", CLIAppID: "cli_abc", CLIBinaryMissing: true,
 	}})
-	if !strings.Contains(missingBlock, "multica daemon ensure-lark-cli") || !strings.Contains(missingBlock, "MULTICA_LARK_CLI_PATH") {
-		t.Errorf("missing binary guidance absent:\n%s", missingBlock)
+	for _, want := range []string{"multica daemon ensure-lark-cli", "MULTICA_LARK_CLI_PATH", "do not run raw `lark-cli` from `PATH`"} {
+		if !strings.Contains(missingBlock, want) {
+			t.Errorf("missing binary guidance absent %q:\n%s", want, missingBlock)
+		}
 	}
-	if !strings.Contains(missingBlock, "Do NOT invoke an unverified `lark-cli` from `PATH`") {
-		t.Errorf("missing binary guidance must forbid unverified PATH fallback:\n%s", missingBlock)
-	}
-	if strings.Contains(missingBlock, "LARK_CLI_PATH\" skills") {
-		t.Errorf("missing binary block must not instruct invoking $LARK_CLI_PATH:\n%s", missingBlock)
+	if strings.Contains(missingBlock, "CLI `multica app feishu`") {
+		t.Errorf("missing binary block must not advertise ready CLI invocation:\n%s", missingBlock)
 	}
 }
 
-// Each app line names its own channel, so the MCP instruction must not read
-// as a blanket rule when a CLI app is listed next to MCP apps (MUL-11232).
-func TestConnectedAppsBlockScopesChannelInstructionPerApp(t *testing.T) {
+func TestConnectedAppsBlockScopesChannelPerApp(t *testing.T) {
 	t.Parallel()
 	gmail := runtimeapps.ConnectedApp{Provider: "multica", ServerName: "multica_apps", ToolkitSlug: "gmail"}
 	notion := runtimeapps.ConnectedApp{Provider: "composio", ServerName: "composio", ToolkitSlug: "notion"}
-	feishu := runtimeapps.ConnectedApp{Provider: "multica_cli", ServerName: "lark-cli", ToolkitSlug: "feishu"}
-	const (
-		blanket = "Use the listed MCP server when the task asks to read or act in one of these apps."
-		scoped  = "For an app listed via MCP server, use that server when the task asks to read or act in it. For an app listed via CLI, follow the CLI instructions below."
-	)
-	cliHint := larkCLICommand() + " skills list"
+	feishu := runtimeapps.ConnectedApp{Provider: "multica_cli", ServerName: "lark-cli", ToolkitSlug: "feishu", AccountStatus: "connected"}
 	cases := []struct {
 		name     string
 		apps     []runtimeapps.ConnectedApp
 		want     []string
 		mustSkip []string
 	}{
-		{"cli only", []runtimeapps.ConnectedApp{feishu}, []string{cliHint}, []string{blanket, scoped}},
-		{"mcp only", []runtimeapps.ConnectedApp{gmail}, []string{blanket}, []string{scoped, cliHint}},
-		{"gateway and cli", []runtimeapps.ConnectedApp{gmail, feishu}, []string{scoped, cliHint, "apps_run_tool"}, []string{blanket}},
-		{"plain mcp and cli", []runtimeapps.ConnectedApp{notion, feishu}, []string{scoped, cliHint}, []string{blanket}},
+		{"cli only", []runtimeapps.ConnectedApp{feishu}, []string{"CLI `multica app feishu`"}, []string{"MCP `multica_apps`"}},
+		{"mcp only", []runtimeapps.ConnectedApp{gmail}, []string{"MCP `multica_apps`"}, []string{"CLI `multica app"}},
+		{"gateway and cli", []runtimeapps.ConnectedApp{gmail, feishu}, []string{"MCP `multica_apps`", "CLI `multica app feishu`"}, nil},
+		{"plain mcp and cli", []runtimeapps.ConnectedApp{notion, feishu}, []string{"MCP `composio`", "CLI `multica app feishu`"}, nil},
 	}
 	for _, tc := range cases {
 		block := BuildConnectedAppsBlock(tc.apps)
@@ -1018,12 +1022,8 @@ func TestConnectedAppsBlockScopesChannelInstructionPerApp(t *testing.T) {
 	}
 }
 
-// Only a ready CLI app gets an invocation; not connected, proxy unavailable
-// and binary missing each say why the CLI is unusable, never fall back to
-// PATH, and keep the config/auth/subscribe ban (MUL-11230).
 func TestConnectedAppsBlockCLIAppStates(t *testing.T) {
 	t.Parallel()
-	invoke := larkCLICommand() + " skills list"
 	base := runtimeapps.ConnectedApp{
 		Provider: "multica_cli", ServerName: "lark-cli", ToolkitSlug: "feishu", ToolkitName: "Feishu / Lark",
 		AccountScope: "personal", Level: "write", AccountStatus: "connected", CLIBrand: "feishu", CLIAppID: "cli_abc",
@@ -1039,30 +1039,26 @@ func TestConnectedAppsBlockCLIAppStates(t *testing.T) {
 		app  runtimeapps.ConnectedApp
 		want string
 	}{
-		{"ready", base, invoke},
-		{"not connected", notConnected, "Call `apps_request_connection` on `multica_apps` and end your turn."},
-		{"proxy unavailable", proxyDown, "Multica could not start its authentication proxy"},
+		{"ready", base, "CLI `multica app feishu`"},
+		{"not connected", notConnected, "Feishu / Lark (`feishu`, personal, write, not connected)"},
+		{"proxy unavailable", proxyDown, "CLI proxy unavailable"},
 		{"binary missing", missing, "multica daemon ensure-lark-cli"},
 	}
 	for _, tc := range cases {
 		block := BuildConnectedAppsBlock([]runtimeapps.ConnectedApp{tc.app})
-		for _, want := range []string{tc.want, "Do not run `lark-cli config`, `lark-cli auth`, or `lark-cli event +subscribe`."} {
-			if !strings.Contains(block, want) {
-				t.Errorf("%s: missing %q in\n%s", tc.name, want, block)
-			}
+		if !strings.Contains(block, tc.want) {
+			t.Errorf("%s: missing %q in\n%s", tc.name, tc.want, block)
 		}
-		if tc.name != "ready" && strings.Contains(block, "LARK_CLI_PATH\" skills") {
-			t.Errorf("%s: must not print an invocation when the CLI is not ready:\n%s", tc.name, block)
+		if tc.name != "ready" && strings.Contains(block, "CLI `multica app feishu`") {
+			t.Errorf("%s: must not print ready CLI invocation when not ready:\n%s", tc.name, block)
 		}
-		if strings.Contains(block, "pre-configures proxy authentication") != (tc.name == "ready") {
-			t.Errorf("%s: proxy-ready claim must appear only when ready:\n%s", tc.name, block)
+		hasEndTurn := strings.Contains(block, connectedAppsRequestConnectionLine)
+		if wantEndTurn := tc.name == "not connected"; hasEndTurn != wantEndTurn {
+			t.Errorf("%s: request-connection-and-end-turn line present=%v, want %v:\n%s", tc.name, hasEndTurn, wantEndTurn, block)
 		}
 	}
 }
 
-// A runtime that cannot load Multica's MCP servers gets neither the gateway nor
-// any app server, so the block names the MCP apps as unavailable and never
-// points the agent at `multica_apps`, while a CLI app stays usable (MUL-11297).
 func TestConnectedAppsBlockWithoutManagedMCP(t *testing.T) {
 	t.Parallel()
 	gmail := runtimeapps.ConnectedApp{Provider: "multica", ServerName: "multica_apps", ToolkitSlug: "gmail", ToolkitName: "Gmail", MCPUnavailable: true}
@@ -1079,18 +1075,16 @@ func TestConnectedAppsBlockWithoutManagedMCP(t *testing.T) {
 		want []string
 	}{
 		{"mcp apps only", []runtimeapps.ConnectedApp{gmail, linear}, []string{
-			"- Gmail (`gmail`): not available in this run\n",
-			"- Linear (`linear`): not available in this run\n",
-			"say so in your reply instead of trying to reach it",
+			"Gmail (`gmail`, unavailable: no managed MCP)",
+			"Linear (`linear`, unavailable: no managed MCP)",
+			"say so in your reply if the task requires one",
 		}},
 		{"mcp and ready cli", []runtimeapps.ConnectedApp{gmail, feishu}, []string{
-			"- Gmail (`gmail`): not available in this run\n",
-			"via CLI `lark-cli`",
-			larkCLICommand() + " skills list",
-			"needs to be reconnected in Multica",
+			"Gmail (`gmail`, unavailable: no managed MCP)",
+			"CLI `multica app feishu`",
 		}},
 		{"cli not connected", []runtimeapps.ConnectedApp{notConnected}, []string{
-			"needs to be connected in Multica, and end your turn",
+			"not connected — if the task needs it, ask the triggerer to connect it in Multica and end your turn",
 		}},
 	}
 	for _, tc := range cases {
@@ -1100,49 +1094,9 @@ func TestConnectedAppsBlockWithoutManagedMCP(t *testing.T) {
 				t.Errorf("%s: missing %q in\n%s", tc.name, want, block)
 			}
 		}
-		for _, skip := range []string{"multica_apps", "apps_request_connection", "apps_run_tool", "via MCP server"} {
+		for _, skip := range []string{"multica_apps", "apps_request_connection", "apps_run_tool", "MCP `"} {
 			if strings.Contains(block, skip) {
 				t.Errorf("%s: unexpected %q in\n%s", tc.name, skip, block)
-			}
-		}
-	}
-}
-
-// Not parallel: mutates the package-level runtimeGOOS. Pins each host's full
-// invocation so a POSIX-only command cannot pass on Windows or vice versa.
-func TestConnectedAppsBlockCLIAppInvocationPerShell(t *testing.T) {
-	saved := runtimeGOOS
-	t.Cleanup(func() { runtimeGOOS = saved })
-	ready := runtimeapps.ConnectedApp{
-		Provider: "multica_cli", ServerName: "lark-cli", ToolkitSlug: "feishu",
-		AccountStatus: "connected", CLIAppID: "cli_abc",
-	}
-	cases := []struct {
-		goos     string
-		want     []string
-		mustSkip []string
-	}{
-		{"windows", []string{
-			"`& \"$env:LARK_CLI_PATH\" skills list`",
-			"`& \"$env:LARK_CLI_PATH\" skills read <skill>`",
-			"in Git Bash, use `\"$LARK_CLI_PATH\"` with the same arguments",
-		}, []string{"`\"$LARK_CLI_PATH\" skills list`"}},
-		{"linux", []string{
-			"`\"$LARK_CLI_PATH\" skills list`",
-			"`\"$LARK_CLI_PATH\" skills read <skill>`",
-		}, []string{"$env:LARK_CLI_PATH", "Git Bash"}},
-	}
-	for _, tc := range cases {
-		runtimeGOOS = tc.goos
-		block := BuildConnectedAppsBlock([]runtimeapps.ConnectedApp{ready})
-		for _, want := range tc.want {
-			if !strings.Contains(block, want) {
-				t.Errorf("%s: missing %q in\n%s", tc.goos, want, block)
-			}
-		}
-		for _, skip := range tc.mustSkip {
-			if strings.Contains(block, skip) {
-				t.Errorf("%s: unexpected %q in\n%s", tc.goos, skip, block)
 			}
 		}
 	}
@@ -1155,7 +1109,7 @@ func TestConnectedAppsBlockRunsDirectly(t *testing.T) {
 			Provider: "multica", ServerName: "multica_apps", ToolkitSlug: "gmail",
 			AccountScope: "personal", Level: level, AccountStatus: "not_connected",
 		}})
-		for _, want := range []string{"can write", "Allowed calls run immediately", "apps_request_connection", "not connected"} {
+		for _, want := range []string{"write", "not connected", "call `apps_request_connection` on `multica_apps` and end your turn."} {
 			if !strings.Contains(block, want) {
 				t.Errorf("level %s: missing %q in %s", level, want, block)
 			}
@@ -1163,6 +1117,41 @@ func TestConnectedAppsBlockRunsDirectly(t *testing.T) {
 		if strings.Contains(block, "confirmation") || strings.Contains(block, "submitted") {
 			t.Errorf("level %s: retired approval instructions in %s", level, block)
 		}
+	}
+}
+
+const connectedAppsRequestConnectionLine = "If the task requires a not-connected app, call `apps_request_connection` on `multica_apps` and end your turn."
+
+func TestConnectedAppsDeltaBlock(t *testing.T) {
+	t.Parallel()
+	discord := runtimeapps.ConnectedApp{Provider: "multica", ServerName: "multica_apps", ToolkitSlug: "discord", ToolkitName: "Discord", AccountScope: "personal", Level: "write", AccountStatus: "connected"}
+	feishuOff := runtimeapps.ConnectedApp{Provider: "multica_cli", ServerName: "lark-cli", ToolkitSlug: "feishu", ToolkitName: "Feishu / Lark", AccountScope: "personal", Level: "write", AccountStatus: "not_connected"}
+	feishuOn := feishuOff
+	feishuOn.AccountStatus = "connected"
+
+	if got := BuildConnectedAppsDeltaBlock([]runtimeapps.ConnectedApp{discord, feishuOn}, []runtimeapps.ConnectedApp{discord, feishuOn}); got != "" {
+		t.Fatalf("unchanged apps must emit empty delta, got:\n%s", got)
+	}
+	delta := BuildConnectedAppsDeltaBlock([]runtimeapps.ConnectedApp{discord, feishuOff}, []runtimeapps.ConnectedApp{discord, feishuOn})
+	if !strings.Contains(delta, "Updated: Feishu / Lark (`feishu`, personal, write, CLI `multica app feishu`).") {
+		t.Fatalf("unexpected status-flip delta:\n%s", delta)
+	}
+	if strings.Contains(delta, "Discord") {
+		t.Fatalf("unchanged app must not be repeated in delta:\n%s", delta)
+	}
+	disconnected := BuildConnectedAppsDeltaBlock([]runtimeapps.ConnectedApp{discord, feishuOn}, []runtimeapps.ConnectedApp{discord, feishuOff})
+	for _, want := range []string{"Updated: Feishu / Lark (`feishu`, personal, write, not connected).", connectedAppsRequestConnectionLine} {
+		if !strings.Contains(disconnected, want) {
+			t.Fatalf("CLI-only disconnect delta missing %q:\n%s", want, disconnected)
+		}
+	}
+	removed := BuildConnectedAppsDeltaBlock([]runtimeapps.ConnectedApp{discord, feishuOn}, []runtimeapps.ConnectedApp{discord})
+	if !strings.Contains(removed, "removed `feishu`") {
+		t.Fatalf("unexpected removal delta:\n%s", removed)
+	}
+	cleared := BuildConnectedAppsDeltaBlock([]runtimeapps.ConnectedApp{discord}, nil)
+	if !strings.Contains(cleared, "no external apps are attached to this run") {
+		t.Fatalf("unexpected cleared delta:\n%s", cleared)
 	}
 }
 
@@ -2689,8 +2678,8 @@ func TestBriefSkillsListIsNamesOnly(t *testing.T) {
 
 // TestBriefCarriesTheWhenToSplitRule pins the two halves of MUL-8441 that live
 // in the cached brief: the default against splitting a feature into sub-issues,
-// and the step-1 hook that makes reading a sub-issue's parent part of reading
-// the issue. Both must hold without the platform skill installed.
+// and the step-1 hook that delegates parent reads to the per-turn block.
+// Both must hold without the platform skill installed.
 func TestBriefCarriesTheWhenToSplitRule(t *testing.T) {
 	t.Parallel()
 
@@ -2699,7 +2688,7 @@ func TestBriefCarriesTheWhenToSplitRule(t *testing.T) {
 		"Default to one issue, one PR.",
 		"slice by user-visible behavior, never by layer",
 		"A PR that is large to review is not a reason to split",
-		"When the per-turn message carries a `[Parent issue]` block, this issue is a sub-issue",
+		"For sub-issues, follow the `[Parent issue]` block for parent reads.",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("brief lost %q:\n%s", want, out)

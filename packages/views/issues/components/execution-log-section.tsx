@@ -6,6 +6,7 @@ import { ChevronRight, Loader2, Maximize2, Square } from "@multica/ui/icons";
 import { toast } from "sonner";
 import { api } from "@multica/core/api";
 import { issueTasksOptions } from "@multica/core/issues/queries";
+import { useExecutionLogStore } from "@multica/core/issues/stores";
 import { useActorName } from "@multica/core/workspace/hooks";
 import { useCustomPricingStore } from "@multica/core/runtimes/custom-pricing-store";
 import type { AgentTask } from "@multica/core/types";
@@ -91,9 +92,10 @@ export function ExecutionLogSection({
   const { t } = useT("issues");
   const [open, setOpen] = useState(true);
   const [runsOpen, setRunsOpen] = useState(false);
-  const [includeChildren, setIncludeChildren] = useState(false);
+  const includeSubIssues = useExecutionLogStore((s) => s.includeSubIssues);
+  const setIncludeSubIssues = useExecutionLogStore((s) => s.setIncludeSubIssues);
   const scopeLabelId = useId();
-  const includeDescendants = hasChildren && includeChildren;
+  const includeDescendants = hasChildren && includeSubIssues;
   const pricings = useCustomPricingStore((s) => s.pricings);
 
   // Cache key registered in `issueKeys.tasks` (packages/core/issues/queries.ts)
@@ -199,7 +201,7 @@ export function ExecutionLogSection({
                 <Checkbox
                   aria-labelledby={scopeLabelId}
                   checked={includeDescendants}
-                  onCheckedChange={setIncludeChildren}
+                  onCheckedChange={setIncludeSubIssues}
                   className="size-3 [&_svg]:size-2.5"
                 />
                 <span id={scopeLabelId}>{t(($) => $.execution_log.include_children)}</span>

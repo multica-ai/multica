@@ -65,6 +65,8 @@ const TYPE_KEY: Record<InboxItemType, string> = {
   blockers_done: "type.blockers_done",
   project_owner_joined: "type.project_owner_joined",
   app_action_requested: "type.app_action_requested",
+  agent_question: "type.agent_question",
+  question_follow_up: "type.question_follow_up",
   app_action_reminder: "type.app_action_reminder",
   app_connect_requested: "type.app_connect_requested",
   app_action_result: "type.app_action_result",

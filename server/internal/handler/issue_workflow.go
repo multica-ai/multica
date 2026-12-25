@@ -237,10 +237,11 @@ func (h *Handler) workflowStatusCatalog(ctx context.Context, q *db.Queries, wsUU
 		// in_progress onto in_review because both are "started".
 		category, _ := issuestatus.ParseCategory(row.Category)
 		out[row.Key] = issueworkflow.CatalogEntry{
-			Key:      row.Key,
-			Name:     row.Name,
-			Category: category,
-			Archived: row.ArchivedAt.Valid,
+			Key:        row.Key,
+			Name:       row.Name,
+			Category:   category,
+			Archived:   row.ArchivedAt.Valid,
+			ParksAgent: issuestatus.ParksAgent(row),
 		}
 	}
 	return out, nil
@@ -713,9 +714,9 @@ func (h *Handler) UpdateIssueWorkflow(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
-	ctx := r.Context()
+	ctx := h.withWakeupActor(r).Context()
 
-	tx, err := h.TxStarter.Begin(ctx)
+	tx, err := h.beginWakeupWrite(ctx)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to save workflow")
 		return
@@ -784,7 +785,7 @@ func (h *Handler) UpdateIssueWorkflow(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to load issue statuses")
 		return
 	}
-	if err := issueworkflow.Validate(name, description, steps, current.IsDefault, catalog); err != nil {
+	if err := issueworkflow.ValidateUpdate(name, description, steps, currentSteps, current.IsDefault, catalog); err != nil {
 		writeErrorCode(w, http.StatusBadRequest, "invalid_workflow", err.Error())
 		return
 	}
@@ -941,11 +942,13 @@ func (h *Handler) publishIssueWorkflowChanged(workspaceID string, actor db.Membe
 
 // publishProjectWorkflowUpdate announces a project whose workflow settings
 // changed and returns the project as the API shapes it.
-func (h *Handler) publishProjectWorkflowUpdate(ctx context.Context, workspaceID string, member db.Member, project db.Project) ProjectResponse {
+func (h *Handler) publishProjectWorkflowUpdate(r *http.Request, workspaceID string, member db.Member, project db.Project) ProjectResponse {
+	ctx := r.Context()
 	resp := projectToResponse(project)
+	h.fillProjectChat(r, &resp, project)
 	h.fillProjectIssueStats(ctx, &resp, project)
 	resp.ResourceCount = h.loadProjectResourceCount(ctx, project.ID)
-	h.publish(protocol.EventProjectUpdated, workspaceID, "member", uuidToString(member.UserID), map[string]any{"project": resp})
+	h.publish(protocol.EventProjectUpdated, workspaceID, "member", uuidToString(member.UserID), map[string]any{"project": h.broadcastProject(ctx, resp, project)})
 	return resp
 }
 
@@ -1011,8 +1014,8 @@ func (h *Handler) SetProjectWorkflow(w http.ResponseWriter, r *http.Request) {
 		}
 		targetID = id
 	}
-	ctx := r.Context()
-	tx, err := h.TxStarter.Begin(ctx)
+	ctx := h.withWakeupActor(r).Context()
+	tx, err := h.beginWakeupWrite(ctx)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to change workflow")
 		return
@@ -1111,7 +1114,7 @@ func (h *Handler) SetProjectWorkflow(w http.ResponseWriter, r *http.Request) {
 	}
 	h.publishIssueSnapshots(ctx, changed, "member", uuidToString(member.UserID))
 	h.broadcastCancelledWakeups(ctx, wsUUID, cancelledWakeups)
-	resp := h.publishProjectWorkflowUpdate(ctx, workspaceID, member, updated)
+	resp := h.publishProjectWorkflowUpdate(r, workspaceID, member, updated)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"project":        resp,
 		"updated_issues": len(changed),
@@ -1185,8 +1188,13 @@ func (h *Handler) SetIssueWorkflowHandoff(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusInternalServerError, "failed to read workflow")
 		return
 	}
+	catalog, err := h.workflowStatusCatalog(ctx, qtx, wsUUID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to load issue statuses")
+		return
+	}
 	step := issueworkflow.NormalizeHandoff(payloadToStep(chi.URLParam(r, "status"), req.IssueWorkflowStepPayload, def.Steps))
-	if err := issueworkflow.ValidateHandoff(step, def); err != nil {
+	if err := issueworkflow.ValidateHandoffWithCatalog(step, def, catalog); err != nil {
 		writeErrorCode(w, http.StatusBadRequest, "invalid_handoff", err.Error())
 		return
 	}
@@ -1284,7 +1292,7 @@ func (h *Handler) saveHandoffOnProjectCopy(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	h.publishIssueWorkflowChanged(workspaceID, member, "created")
-	h.publishProjectWorkflowUpdate(ctx, workspaceID, member, updated)
+	h.publishProjectWorkflowUpdate(r, workspaceID, member, updated)
 	h.writeIssueWorkflow(w, r, http.StatusCreated, row)
 }
 

@@ -20,6 +20,7 @@ export const WAKEUP_ACTIVITY_ACTIONS = new Set([
   "wakeup_timed_out",
   "wakeup_paused",
   "wakeup_checkin",
+  "wakeup_instruction_updated",
 ]);
 
 interface StoredPreview {
@@ -55,6 +56,8 @@ interface WakeupDetails {
   events?: string[];
   actor_type?: string;
   actor_id?: string;
+  triggered_by_type?: string;
+  triggered_by_id?: string;
   woke?: boolean;
   reason?: "max_fires" | "loop" | "rate";
   limit?: number;
@@ -143,13 +146,18 @@ export function formatWakeupActivity(
           case "woke":
             return closed + t(($) => $.activity.wakeup_child_done_woke, { name });
           case "notified":
-            return closed + t(($) => $.activity.wakeup_child_done_notified, { name });
+            // The assignee is an agent that whoever satisfied the rule may not run.
+            return entry.details?.reason === "invocation_not_allowed"
+              ? closed + t(($) => $.activity.wakeup_child_done_notified_instead, { name })
+              : closed + t(($) => $.activity.wakeup_child_done_notified, { name });
           case "merged":
             return closed + t(($) => $.activity.wakeup_child_done_merged, { name });
           case "acknowledged":
             return closed + t(($) => $.activity.wakeup_child_done_acknowledged, { name });
           default:
-            return closed;
+            return entry.details?.reason === "project_access_blocked"
+              ? closed + t(($) => $.activity.wakeup_child_done_blocked, { name })
+              : closed;
         }
       }
       if (details.events?.length === 1 && details.events[0] === "wakeup.manual" && details.actor_id) {
@@ -165,6 +173,8 @@ export function formatWakeupActivity(
         : t(($) => $.activity.wakeup_timed_out_end, { condition });
     case "wakeup_paused":
       return text.paused({ paused_reason: details.reason ?? "rate", max_fires: details.limit ?? null, fire_count: details.limit ?? 0 }) ?? "";
+    case "wakeup_instruction_updated":
+      return t(($) => $.activity.wakeup_instruction_updated);
     case "wakeup_checkin": {
       const count = entry.coalesced_count ?? 1;
       const note = details.note ?? "";
@@ -198,7 +208,14 @@ export function wakeupActivityChip(
   ) {
     return null;
   }
-  if (entry.action === "wakeup_checkin") return text.trigger(previewOf(details.wakeup, getActorName));
+  if (entry.action === "wakeup_checkin") {
+    const condition = text.trigger(previewOf(details.wakeup, getActorName));
+    if (details.triggered_by_id) {
+      const name = getActorName(details.triggered_by_type || "member", details.triggered_by_id);
+      return t(($) => $.activity.wakeup_chip_manual, { name, condition });
+    }
+    return condition;
+  }
   const creator = details.wakeup.created_by_agent_id
     ? getActorName("agent", details.wakeup.created_by_agent_id)
     : details.wakeup.created_by

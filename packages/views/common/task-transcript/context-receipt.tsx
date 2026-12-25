@@ -28,8 +28,6 @@ export function loadTone(load: string): LoadTone {
     case "delivered":
     case "verified":
       return "ok";
-    case "verified_other_version":
-    case "unverified":
     case "not_delivered":
       return "warn";
     default:
@@ -86,7 +84,7 @@ function DeliveryPath({ path }: { path: string }) {
   ));
 }
 
-/** Rows the reader should look at first: delivery we cannot vouch for. */
+/** Only failed delivery needs attention. Missing load evidence is informational. */
 export function receiptWarnings(receipt: ContextReceipt): ContextReceiptSource[] {
   return topLevelSources(receipt).filter((s) => loadTone(s.load) === "warn");
 }
@@ -139,30 +137,29 @@ export function ContextReceiptView({ receipt }: { receipt: ContextReceipt }) {
     .join(" ");
 
   return (
-    <div className="space-y-3 text-caption" data-testid="context-receipt">
+    <div className="space-y-3 text-caption [overflow-wrap:anywhere]" data-testid="context-receipt">
       <div>
-        <div className="font-medium text-foreground">{t(($) => $.transcript.context_receipt_title)}</div>
-        <div className="text-muted-foreground">
-          {t(($) => $.transcript.context_receipt_summary, {
-            count: topLevel.length,
-          })}
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <span className="text-label font-medium text-foreground">{t(($) => $.transcript.context_receipt_title)}</span>
+          <span className="text-muted-foreground">
+            {t(($) => $.transcript.context_receipt_summary, { count: topLevel.length })}
+          </span>
         </div>
-        <div className="flex flex-wrap gap-x-3 gap-y-1 text-muted-foreground">
-          <span>{t(($) => $.transcript.context_receipt_direct_bytes, { size: formatBytes(bytes.direct) })}</span>
-          <div className="min-w-0">
-            <div>{t(($) => $.transcript.context_receipt_file_bytes, { size: formatBytes(bytes.files) })}</div>
-            <div className="flex flex-wrap gap-x-3 gap-y-1 text-micro">
-              <span>{t(($) => $.transcript.context_receipt_instruction_file_bytes, { size: formatBytes(bytes.instructionFiles) })}</span>
-              <span>{t(($) => $.transcript.context_receipt_skill_package_bytes, { size: formatBytes(bytes.skillPackages) })}</span>
-              {bytes.otherFiles > 0 && (
-                <span>{t(($) => $.transcript.context_receipt_other_file_bytes, { size: formatBytes(bytes.otherFiles) })}</span>
-              )}
-            </div>
-          </div>
-        </div>
+        <p className="mt-1 text-muted-foreground">{t(($) => $.transcript.context_receipt_scope)}</p>
       </div>
 
-      <div className="grid grid-cols-[6rem_minmax(0,1fr)] gap-x-3 gap-y-1">
+      {warnings.length > 0 && (
+        <div role="alert" className="space-y-1 rounded-md border border-warning/30 bg-warning/10 px-2.5 py-2">
+          {warnings.map((s, i) => (
+            <div key={`${s.kind}-${s.name ?? ""}-${i}`} className="flex items-start gap-1.5 text-foreground">
+              <TriangleAlert aria-hidden className="mt-0.5 h-3 w-3 shrink-0 text-warning" />
+              <span>{t(($) => $.transcript.context_receipt_warning, { source: sourceLabel(s, t) })}</span>
+            </div>
+          ))}
+        </div>
+      )}
+
+      <div className="grid grid-cols-[5rem_minmax(0,1fr)] gap-x-3 gap-y-1">
         <span className="text-muted-foreground">{t(($) => $.transcript.details_runtime)}</span>
         <span className="text-foreground">{runtimeLabel || "—"}</span>
         {receipt.model && (
@@ -185,82 +182,60 @@ export function ContextReceiptView({ receipt }: { receipt: ContextReceipt }) {
             ? receipt.mcp_servers.join(", ")
             : t(($) => $.transcript.context_receipt_mcp_none)}
         </span>
-      </div>
-
-      {warnings.length > 0 && (
-        <div className="space-y-1 rounded-md border border-warning/30 bg-warning/10 px-2.5 py-2">
-          {warnings.map((s, i) => (
-            <div key={`${s.kind}-${s.name ?? ""}-${i}`} className="flex items-start gap-1.5 text-foreground">
-              <TriangleAlert className="mt-0.5 h-3 w-3 shrink-0 text-warning" />
-              <span>
-                {t(($) => $.transcript.context_receipt_warning, {
-                  source: sourceLabel(s, t),
-                  status: loadLabel(s, t),
-                })}
-              </span>
-            </div>
-          ))}
+        <span className="text-muted-foreground">{t(($) => $.transcript.context_receipt_direct)}</span>
+        <span>{formatBytes(bytes.direct)}</span>
+        <span className="text-muted-foreground">{t(($) => $.transcript.context_receipt_files)}</span>
+        <div className="flex flex-wrap gap-x-2 text-muted-foreground">
+          <span className="text-foreground">{formatBytes(bytes.files)}</span>
+          <span>{t(($) => $.transcript.context_receipt_instruction_file_bytes, { size: formatBytes(bytes.instructionFiles) })}</span>
+          <span>{t(($) => $.transcript.context_receipt_skill_package_bytes, { size: formatBytes(bytes.skillPackages) })}</span>
+          {bytes.otherFiles > 0 && (
+            <span>{t(($) => $.transcript.context_receipt_other_file_bytes, { size: formatBytes(bytes.otherFiles) })}</span>
+          )}
         </div>
-      )}
+      </div>
 
       <table className="w-full table-fixed border-collapse">
         <thead>
           <tr className="border-b text-left text-muted-foreground">
-            <th className="w-[34%] py-1 pr-2 font-normal">{t(($) => $.transcript.context_receipt_col_source)}</th>
-            <th className="w-[20%] py-1 pr-2 text-right font-normal">{t(($) => $.transcript.context_receipt_col_size)}</th>
-            <th className="w-[22%] py-1 pr-2 font-normal">{t(($) => $.transcript.context_receipt_col_delivery)}</th>
-            <th className="py-1 font-normal">{t(($) => $.transcript.context_receipt_col_load)}</th>
+            <th className="w-[31%] py-1.5 pr-2 font-normal">{t(($) => $.transcript.context_receipt_col_source)}</th>
+            <th className="w-[15%] py-1.5 pr-3 text-right font-normal">{t(($) => $.transcript.context_receipt_col_size)}</th>
+            <th className="w-[29%] py-1.5 pr-2 font-normal">{t(($) => $.transcript.context_receipt_col_delivery)}</th>
+            <th className="py-1.5 font-normal">{t(($) => $.transcript.context_receipt_col_status)}</th>
           </tr>
         </thead>
         <tbody>
           {receipt.sources.map((s, i) => (
             <tr key={`${s.kind}-${s.name ?? ""}-${i}`} className="border-b align-top last:border-b-0">
-              <td className={cn("py-1 pr-2 text-foreground", s.parent && "pl-3 text-muted-foreground")}>
+              <td className={cn("py-1.5 pr-2 text-foreground", s.parent && "pl-3 text-muted-foreground")}>
                 {/* eslint-disable-next-line no-restricted-syntax -- technical SHA-256 hash prefix */}
-                <div className="truncate" title={s.sha256 ? `sha256 ${s.sha256}` : undefined}>
+                <div title={s.sha256 ? `sha256 ${s.sha256}` : undefined}>
                   {s.parent ? "└ " : ""}
                   {sourceLabel(s, t)}
                 </div>
-                {s.sha256 && <div className="font-mono text-micro text-faint-foreground">{s.sha256}</div>}
+                {s.sha256 && <div className="font-mono text-micro text-muted-foreground">{s.sha256}</div>}
               </td>
-              <td className="py-1 pr-2 text-right tabular-nums text-foreground">
+              <td className="py-1.5 pr-3 text-right tabular-nums text-foreground">
                 <div>{formatBytes(s.bytes)}</div>
                 {s.kind === "skill" && s.delivery === "file" && (
-                  <div className="whitespace-nowrap text-micro text-muted-foreground">{t(($) => $.transcript.context_receipt_package)}</div>
+                  <div className="text-micro text-muted-foreground">{t(($) => $.transcript.context_receipt_package)}</div>
                 )}
               </td>
-              <td className="py-1 pr-2">
+              <td className="py-1.5 pr-3">
                 <div
-                  className={s.delivery === "file" ? "font-mono text-foreground [overflow-wrap:anywhere]" : "truncate text-muted-foreground"}
+                  className={s.delivery === "file" ? "font-mono text-foreground" : "text-muted-foreground"}
                   title={sourcePath(s)}
                 >
                   {s.delivery === "file" ? <DeliveryPath path={deliveryLabel(s, t)} /> : deliveryLabel(s, t)}
                 </div>
               </td>
-              <td className="py-1">
-                {s.parent ? (
-                  <span className="text-faint-foreground">{t(($) => $.transcript.context_receipt_same_as_brief)}</span>
-                ) : (
-                  <span className="flex items-center gap-1.5">
-                    <span
-                      aria-hidden
-                      className={cn(
-                        "inline-block h-1.5 w-1.5 shrink-0 rounded-full",
-                        loadTone(s.load) === "ok" && "bg-success",
-                        loadTone(s.load) === "warn" && "bg-warning",
-                        loadTone(s.load) === "muted" && "bg-muted-foreground",
-                      )}
-                    />
-                    <span className="text-foreground">{loadLabel(s, t)}</span>
-                  </span>
-                )}
-              </td>
+              <td className="py-1.5"><SourceStatus source={s} t={t} /></td>
             </tr>
           ))}
         </tbody>
       </table>
 
-      <p className="text-micro text-faint-foreground">{t(($) => $.transcript.context_receipt_footnote)}</p>
+      <p className="text-micro text-muted-foreground">{t(($) => $.transcript.context_receipt_footnote)}</p>
     </div>
   );
 }
@@ -297,24 +272,51 @@ function deliveryLabel(source: ContextReceiptSource, t: T): string {
     case "embedded":
       return t(($) => $.transcript.context_delivery_embedded);
     case "none":
-      return t(($) => $.transcript.context_delivery_none);
+      return source.kind === "skill" ? "—" : t(($) => $.transcript.context_delivery_none);
     default:
       return source.delivery;
   }
 }
 
-function loadLabel(source: ContextReceiptSource, t: T): string {
+function SourceStatus({ source, t }: { source: ContextReceiptSource; t: T }) {
+  if (source.parent) {
+    return <span className="text-muted-foreground">{t(($) => $.transcript.context_receipt_same_as_brief)}</span>;
+  }
+  const tone = loadTone(source.load);
+  return (
+    <div className={cn("flex items-start gap-1.5", tone === "muted" && "text-muted-foreground")}>
+      {tone !== "muted" && (
+        <span aria-hidden className={cn("mt-1.5 size-1.5 shrink-0 rounded-full", tone === "ok" ? "bg-success" : "bg-warning")} />
+      )}
+      <div>{loadLabel(source, t)}</div>
+    </div>
+  );
+}
+
+function loadLabel(source: ContextReceiptSource, t: T) {
   switch (source.load) {
     case "delivered":
       return t(($) => $.transcript.context_load_delivered);
     case "verified":
       return t(($) => $.transcript.context_load_verified);
     case "verified_other_version":
-      return source.verified_version
+    case "unverified": {
+      // A prepared skill package has no per-run signal for reads or usage.
+      if (source.kind === "skill" && source.delivery === "file" && source.load === "unverified") {
+        return t(($) => $.transcript.context_load_written);
+      }
+      const evidence = source.load === "verified_other_version" && source.verified_version
         ? t(($) => $.transcript.context_load_verified_other_version, { version: source.verified_version })
         : t(($) => $.transcript.context_load_unverified);
-    case "unverified":
-      return t(($) => $.transcript.context_load_unverified);
+      // Repository instructions can already exist before Multica writes the brief.
+      if (source.delivery !== "file" || source.kind !== "runtime_brief") return evidence;
+      return (
+        <>
+          <span>{t(($) => $.transcript.context_load_written)}</span>
+          <div className="text-micro">{evidence}</div>
+        </>
+      );
+    }
     case "not_delivered":
       return t(($) => $.transcript.context_load_not_delivered);
     default:

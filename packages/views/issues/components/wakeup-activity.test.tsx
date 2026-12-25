@@ -54,6 +54,12 @@ describe("wakeup timeline entries", () => {
     expect(read(entry("wakeup_triggered", { rule: "child_done", total: 3, target_type: "member", target_id: "u", outcome: "notified" }))).toBe(
       "3 个子任务已全部结束，已通知 Jiayuan",
     );
+    expect(read(entry("wakeup_triggered", { rule: "child_done", total: 3, target_type: "member", target_id: "u", outcome: "notified", reason: "invocation_not_allowed" }))).toBe(
+      "3 个子任务已全部结束，未唤醒智能体，已通知 Jiayuan",
+    );
+    expect(read(entry("wakeup_instruction_updated", { rule: "child_done" }, { actor_type: "member", actor_id: "u" }))).toBe(
+      "修改了唤醒指令",
+    );
     expect(read(entry("wakeup_triggered", { rule: "child_done", total: 3, target_type: "agent", target_id: "a", outcome: "merged" }))).toBe(
       "3 个子任务已全部结束，并入了 Emacs 待开始的运行",
     );
@@ -62,6 +68,9 @@ describe("wakeup timeline entries", () => {
     );
     expect(read(entry("wakeup_triggered", { rule: "child_done", stage: 1, total: 2, target_type: "agent", target_id: "a", outcome: "acknowledged" }))).toBe(
       "第 1 阶段的 2 个子任务已全部结束，Emacs 正在处理，未重复唤醒",
+    );
+    expect(read(entry("wakeup_triggered", { rule: "child_done", total: 1, target_type: "agent", target_id: "a", outcome: "none", reason: "project_access_blocked" }))).toBe(
+      "子任务已结束，因无项目访问权限未唤醒 Emacs",
     );
     expect(read(entry("wakeup_triggered", { wakeup: reply, outcome: "merged" }))).toBe(
       "当此任务有新评论时（由 Jiayuan 触发），并入了 Emacs 待开始的运行",
@@ -100,6 +109,10 @@ describe("wakeup timeline entries", () => {
     expect(chip(entry("wakeup_triggered", { rule: "child_done" }))).toBe("系统规则");
     expect(chip(entry("wakeup_triggered", { wakeup: reply }))).toBe("Jiayuan 创建");
     expect(chip(entry("wakeup_triggered", { wakeup: { ...reply, created_by_agent_id: "a" } }))).toBe("Emacs 创建");
+    expect(chip(entry("wakeup_checkin", { wakeup: reply, note: "无变化" }))).toBe("当此任务有新评论时（由 Jiayuan 触发）");
+    expect(chip(entry("wakeup_checkin", { wakeup: reply, note: "无变化", triggered_by_type: "member", triggered_by_id: "u" }))).toBe(
+      "Jiayuan 立即唤醒 · 当此任务有新评论时（由 Jiayuan 触发）",
+    );
     expect(chip(entry("wakeup_created", { wakeup: reply }))).toBeNull();
   });
 

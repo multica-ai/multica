@@ -104,7 +104,7 @@ Access decides which members can run this agent (assign, @-mention, or chat):
 |---|---|
 | **Only me** | Only you can run it. The default. |
 | **Entire workspace** | Members with the `owner`, `admin`, or `member` role. |
-| **Specific people** | Only you and the selected members can run it. On Multica Cloud, this requires the Business plan; see [Plans and billing](/billing#business-features). |
+| **Specific people** | Only you and the selected members can run it. On Multica Cloud, this requires the Business or Scale plan; see [Plans and billing](/billing#business-features). |
 
 ![Access settings: Only me, Entire workspace, Specific people](/images/docs/agent-access-settings.webp)
 
@@ -162,16 +162,16 @@ An agent's **MCP** tab lists the MCP servers it can use in three groups:
 | **From the workspace library** | Shared workspace servers assigned to this agent; see the next section. |
 | **Inherited from runtime** | The AI coding tool's own user configuration on the runtime's machine, read-only. It can be read only while a local runtime is online. |
 
-When names collide, the agent's own entry wins over an assigned workspace server, and both win over a runtime server with the same name. The entry that loses is marked **Overridden** or **Overridden by Multica**.
+When names collide, the agent's own entry wins over an assigned workspace server, and both win over a runtime server with the same name. The entry that loses is marked **Overridden** or **Overridden by Multica**. Antigravity is the exception: its own server wins over a Multica server with the same name, so the runtime server is marked **Name conflict** and the run fails before it starts; see [Local MCP configuration](/daemon-runtimes#local-mcp).
 
 ### Shared workspace MCP servers
 
-When several agents need the same MCP server, you don't have to enter its URL and token on each of them. A workspace `owner` or `admin` adds it once under **Settings → MCP servers**, then assigns it to the agents that need it.
+When several agents need the same MCP server, you don't have to enter its URL and token on each of them. A workspace `owner` or `admin` adds it once under **Settings → Shared MCP tools**, then assigns it to the agents that need it.
 
 <Steps>
 <Step>
 
-An admin opens **Settings → MCP servers**, clicks **Add server**, and enters a name and configuration.
+An admin opens **Settings → Shared MCP tools**, clicks **Add server**, and enters a name and configuration.
 
 </Step>
 <Step>
@@ -186,7 +186,7 @@ Each assignment has its own switch, so you can turn a server off for one agent w
 </Step>
 </Steps>
 
-In the **Settings → MCP servers** list, each server shows "Used by N agents" or "Not assigned to any agent". Keep in mind:
+In the **Settings → Shared MCP tools** list, each server shows "Used by N agents" or "Not assigned to any agent". Keep in mind:
 
 - **Configuration is write-only.** Once saved, URLs, commands, headers, and environment values are never shown again, to anyone, owners included. To change them, click **Replace configuration** and enter a complete new configuration. Renaming keeps the configuration and every assignment.
 - **Deleting affects every agent.** Removing a server in Settings also removes it from every agent it was assigned to, starting with each agent's next run. To stop just one agent from using it, switch it off or remove it on that agent's **MCP** tab.

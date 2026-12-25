@@ -6,18 +6,54 @@
 -- Inserts a delivery row. On dedupe-key collision the unique partial index
 -- (trigger_id, dedupe_key) raises 23505 and the handler treats it as
 -- "duplicate" rather than an error.
+--
+-- Takes the workspace write fence (see LockWorkspaceForDelete), then the
+-- same FOR KEY SHARE lock on the trigger row: trigger_id has no foreign key
+-- (migration 906). The workspace comes first because teardown locks the
+-- workspace and then deletes its triggers; the other order could deadlock.
+-- DeleteAutopilotTrigger deletes the trigger before its deliveries: a delivery
+-- that took the lock first is committed before that cleanup reads, and one
+-- that waits finds the trigger gone and writes no row (pgx.ErrNoRows). The
+-- trigger must also belong to the delivery's autopilot, which that cleanup's
+-- autopilot_id filter relies on.
+-- A replay copies its original's trigger_id, and deliveries are only ever
+-- deleted together with their trigger or their workspace, so the same lock
+-- keeps replayed_from_delivery_id from outliving the original.
+-- available_at is the dispatch slot ingress reserved; NULL means now. It is
+-- written here, never afterwards, so a worker can't claim the row early.
 INSERT INTO webhook_delivery (
     workspace_id, autopilot_id, trigger_id, provider, event,
     dedupe_key, dedupe_source, signature_status, status,
     selected_headers, content_type, raw_body,
-    replayed_from_delivery_id, replay_idempotency_key, reason_code, id
-) VALUES (
+    replayed_from_delivery_id, replay_idempotency_key, reason_code, id,
+    available_at
+)
+SELECT
     $1, $2, $3, $4, $5,
     sqlc.narg('dedupe_key'), sqlc.narg('dedupe_source'), $6, $7,
     $8, sqlc.narg('content_type'), sqlc.narg('raw_body'),
     sqlc.narg('replayed_from_delivery_id'), sqlc.narg('replay_idempotency_key'),
-    sqlc.narg('reason_code'), COALESCE(sqlc.narg('id')::uuid, gen_random_uuid())
-) RETURNING *;
+    sqlc.narg('reason_code'), COALESCE(sqlc.narg('id')::uuid, gen_random_uuid()),
+    COALESCE(sqlc.narg('available_at')::timestamptz, now())
+WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
+  AND EXISTS (
+    SELECT 1 FROM autopilot_trigger
+    WHERE autopilot_trigger.id = $3
+      AND autopilot_trigger.autopilot_id = $2
+    FOR KEY SHARE
+)
+RETURNING *;
+
+-- name: DeleteWebhookDeliveriesForTrigger :exec
+-- Replaces the ON DELETE CASCADE of the dropped webhook_delivery.trigger_id
+-- foreign key; DeleteAutopilotTrigger runs it after deleting the trigger.
+-- autopilot_id adds nothing to the filter (a trigger belongs to one autopilot)
+-- but lets the statement use idx_webhook_delivery_autopilot: no index covers
+-- trigger_id alone. Replays share their original's trigger and go in the same
+-- statement.
+DELETE FROM webhook_delivery
+WHERE autopilot_id = $1
+  AND trigger_id = $2;
 
 -- name: GetWebhookReplayByIdempotencyKey :one
 SELECT * FROM webhook_delivery
@@ -90,18 +126,6 @@ SET lease_token = gen_random_uuid(),
 FROM candidate
 WHERE d.id = candidate.id
 RETURNING d.*;
-
--- name: DeferClaimedWebhookDelivery :one
--- Releases a claim without counting a dispatch attempt. Used when the
--- per-trigger worker budget is exhausted before downstream dispatch begins.
-UPDATE webhook_delivery
-SET available_at = $3,
-    lease_token = NULL,
-    lease_expires_at = NULL
-WHERE id = $1
-  AND lease_token = $2
-  AND status = 'queued'
-RETURNING *;
 
 -- name: RetryClaimedWebhookDelivery :one
 -- Records a transient worker failure and makes the delivery eligible after

@@ -252,7 +252,7 @@ function IssuePage({ compact }: { compact?: boolean }) {
               High
             </Property>
             <p className="mt-1 flex h-8 items-center gap-1.5 text-caption text-muted-foreground">
-              <Plus className="size-3.5" /> Add property
+              <Plus className="size-3.5" /> Add
             </p>
           </div>
         )}

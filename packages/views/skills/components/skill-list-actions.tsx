@@ -109,7 +109,7 @@ function AgentPickerRow({
       onClick={() => onToggle(agent)}
       aria-pressed={selected}
       className={cn(
-        "flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left transition-colors",
+        "flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left transition-colors",
         hasAll
           ? "opacity-50"
           : selected

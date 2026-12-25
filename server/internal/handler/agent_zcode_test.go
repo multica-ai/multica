@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
 func TestCreateAgentZcodeAcceptsDiscoveredThinkingLevel(t *testing.T) {
@@ -32,7 +34,7 @@ func TestCreateAgentZcodeAcceptsDiscoveredThinkingLevel(t *testing.T) {
 	if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _, _ = testPool.Exec(context.Background(), "DELETE FROM agent WHERE id=$1", result.ID) })
+	t.Cleanup(func() { _, _ = testPool.Exec(context.Background(), testutil.DeleteAgentByID, result.ID) })
 	if result.ThinkingLevel != "max" {
 		t.Fatalf("stored reasoning level = %q", result.ThinkingLevel)
 	}

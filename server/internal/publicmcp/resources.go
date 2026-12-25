@@ -303,15 +303,20 @@ func (s *Service) handleReadResource(ctx context.Context, cc *callContext, rawUR
 }
 
 func (s *Service) readIssueResourceMarkdown(ctx context.Context, cc *callContext, ws workspaceSummary, ref string) (string, error) {
-	raw, err := s.handleGetIssue(ctx, cc, ws, map[string]any{
-		"issue":            ref,
-		"include_comments": true,
-	})
+	// The Markdown is sized on its own below, so read the discussion whole
+	// rather than through get_issue's JSON paging.
+	issue, pinned, err := s.fetchIssue(ctx, cc, ws, ref, true)
 	if err != nil {
 		return "", err
 	}
-	payload, _ := raw.(map[string]any)
-	issue, _ := payload["issue"].(map[string]any)
+	issueID := stringVal(issue["id"])
+	if issueID == "" {
+		issueID = ref
+	}
+	threads, _, err := s.fetchCommentThreads(ctx, cc, ws, issueID, "", "", 0)
+	if err != nil {
+		return "", err
+	}
 
 	var b strings.Builder
 	identifier := stringVal(issue["identifier"])
@@ -333,7 +338,7 @@ func (s *Service) readIssueResourceMarkdown(ctx context.Context, cc *callContext
 		b.WriteString("\n")
 	}
 
-	if pinned, ok := payload["pinned_comments"].([]map[string]any); ok && len(pinned) > 0 {
+	if len(pinned) > 0 {
 		b.WriteString("\n## Pinned Comments\n\n")
 		for _, c := range pinned {
 			content := strings.TrimSpace(stringVal(c["content"]))
@@ -344,7 +349,7 @@ func (s *Service) readIssueResourceMarkdown(ctx context.Context, cc *callContext
 		}
 	}
 
-	if threads, ok := payload["comment_threads"].([]map[string]any); ok && len(threads) > 0 {
+	if len(threads) > 0 {
 		b.WriteString("\n## Comment Threads\n\n")
 		for _, c := range threads {
 			content := strings.TrimSpace(stringVal(c["content"]))
@@ -359,12 +364,10 @@ func (s *Service) readIssueResourceMarkdown(ctx context.Context, cc *callContext
 }
 
 func (s *Service) readDocResourceMarkdown(ctx context.Context, cc *callContext, ws workspaceSummary, docID string) (string, error) {
-	raw, err := s.handleGetDoc(ctx, cc, ws, map[string]any{"doc_id": docID})
+	doc, err := s.fetchDoc(ctx, cc, ws, map[string]any{"doc_id": docID})
 	if err != nil {
 		return "", err
 	}
-	payload, _ := raw.(map[string]any)
-	doc, _ := payload["doc"].(map[string]any)
 
 	var b strings.Builder
 	title := stringVal(doc["title"])

@@ -75,14 +75,25 @@
       "in_review": "Delivered, waiting on human review. Finalizes the autopilot run.",
       "blocked": "Stalled on an external dependency.",
       "done": "Completed.",
-      "cancelled": "Decided not to do."
+      "cancelled": "Decided not to do.",
+      "backlog_auto_start": "Unstarted. Assigning an agent or squad here starts work right away."
     },
     "pr_auto_complete_badge": "Set when PRs merge",
     "built_in_locked": "Built-in statuses drive system behavior, so they can't be edited or archived. You can still reorder them.",
     "builtin_badge": "Built-in",
     "workflow_usage_one": "{{count}} workflow uses it",
     "workflow_usage_other": "{{count}} workflows use it",
-    "workflow_usage_none": "In no workflow"
+    "workflow_usage_none": "In no workflow",
+    "auto_start_column": "Auto-start",
+    "auto_start_label": "Auto-start agents",
+    "auto_start_on_hint": "Assigning an agent or squad starts a run right away.",
+    "auto_start_off_hint": "Parked. Assigning an agent or squad here will not auto-start a run.",
+    "auto_start_safety_note": "Changes apply only to future assignments and status moves. Existing issues are never triggered.",
+    "auto_start_locked_todo": "Default workflow start status; always auto-starts.",
+    "auto_start_locked_builtin": "Built-in status keeps default execution behavior.",
+    "auto_start_locked_terminal": "Terminal statuses never start agent runs.",
+    "auto_start_toggle_aria": "Auto-start agents for {{name}}",
+    "auto_start_update_failed": "Failed to update auto-start setting"
   },
   "quick_actions": {
     "title": "Quick actions",
@@ -162,13 +173,14 @@
       "empty": "No matching time zone"
     },
     "sticky_comment_bar": {
-      "title": "Pin comment bar to bottom"
+      "title": "Pin comment bar to bottom",
+      "short_hint": "Keep composer pinned below"
     },
     "running_agent_reply": {
       "title": "When replying to a running agent",
       "steer": "Add to current run",
       "after_run": "Start after this run",
-      "hint": "Sets the default only. You can still change it for any message before sending."
+      "hint": "You can still switch per message before sending."
     },
     "comment_images": {
       "title": "Images in comments",
@@ -178,17 +190,30 @@
     },
     "auto_fold_comments": {
       "title": "Auto-fold long comments",
-      "hint": "Collapse older long comments to keep timelines scannable. The latest, pinned, and linked comments stay expanded."
+      "hint": "Collapse older long comments to keep timelines scannable. The latest, pinned, and linked comments stay expanded.",
+      "short_hint": "Keep long discussions compact"
     },
-    "comments_title": "Comments & chat",
-    "region_title": "Language & region",
+    "comments_title": "Comments & discussion",
+    "layout_title": "Layout",
+    "classic_layout": "Use classic layout",
+    "classic_layout_description": "Only on this device. Projects keep the new layout. The classic layout will be removed in the future.",
+    "region_title": "Language & time",
     "issue_fields_title": "Fields shown when creating issues",
     "issue_fields": {
       "field": "Field",
       "quick": "Create with agent",
       "manual": "Manual create",
       "unsupported": "Not available when creating with an agent"
-    }
+    },
+    "auto_fold_agent_handoffs": {
+      "title": "Fold internal squad handoffs",
+      "hint": "Collapse intermediate agent-to-agent handoffs in issue timelines. The opening comment, @mentions of people, questions, active or failed runs, and final replies stay expanded.",
+      "short_hint": "Hide intermediate agent handoffs"
+    },
+    "chat_agents_title": "Chat & agents",
+    "issues_section_title": "Issues",
+    "reset_fields": "Reset defaults",
+    "issue_fields_short_hint": "Others stay in the ⋯ menu"
   },
   "appearance": {
     "reset": "Reset to defaults",
@@ -205,7 +230,6 @@
       "title": "Theme",
       "description": "Colors, borders, shadows and corners across the app.",
       "default": "Default",
-      "pop": "Pop",
       "built_in": "Built in",
       "installed": "Installed",
       "remove": "Remove {{name}}",
@@ -239,8 +263,10 @@
     },
     "store": {
       "manage": "Manage",
+      "open": "Theme store",
+      "browse": "Browse theme store...",
       "title": "Themes",
-      "description": "The themes you installed, and themes made by the community.",
+      "description": "The themes you installed, plus official and community themes.",
       "description_local": "The themes you installed.",
       "search": "Search themes",
       "installed_only": "Show installed only",
@@ -268,7 +294,7 @@
       "installed_toast": "Installed “{{name}}”.",
       "updated": "Updated “{{name}}” to {{version}}.",
       "install_failed": "Couldn't install “{{name}}”",
-      "warning": "Themes can restyle every page, including dialogs and warnings. Store themes are checked automatically, but they are made by the community."
+      "warning": "Themes can restyle every page, including dialogs and warnings. Store themes are checked automatically before listing."
     },
     "updates": {
       "title": "Store themes",
@@ -281,7 +307,7 @@
     },
     "own": {
       "title": "Make your own",
-      "description": "Ask any agent to build one in a chat or an issue, import a theme as a .zip or folder, or start from a copy of the current one."
+      "description": "Generate with an agent, import a .zip or folder, or duplicate the current theme."
     },
     "tools": {
       "duplicate": "Duplicate “{{name}}” as a new theme",
@@ -357,16 +383,24 @@
     "layout": {
       "title": "Layout and accessibility"
     },
+    "content_width": {
+      "title": "Page width",
+      "description": "Reading width on detail pages; tightens automatically in narrow panes.",
+      "standard": "Standard",
+      "wide": "Wide",
+      "full": "Full",
+      "switched_toast": "Page width: {{width}}"
+    },
     "density": {
       "title": "Density",
-      "description": "Row height in issue lists, search and the sidebar, and spacing on the board.",
+      "description": "Row height and spacing across lists, boards, and detail pages.",
       "compact": "Compact",
       "default": "Default",
       "comfortable": "Comfortable"
     },
     "reduce_motion": {
       "title": "Reduce motion",
-      "description": "Turn off animations and transitions. When off, your system setting still applies."
+      "description": "Disable animations. Follows your system preference when off."
     },
     "high_contrast": {
       "title": "Increase contrast",
@@ -375,7 +409,7 @@
   },
   "shortcuts": {
     "title": "Keyboard shortcuts",
-    "description": "Click a shortcut, then press a new combination. Saved on this device.",
+    "description": "Click a shortcut to record a new combination.",
     "search_placeholder": "Search actions...",
     "reset_all": "Restore defaults",
     "reset_confirm": {
@@ -425,6 +459,10 @@
         "label": "Toggle right sidebar",
         "description": "Available on pages with a right sidebar."
       },
+      "cyclePageWidth": {
+        "label": "Cycle page width",
+        "description": "Switch reading width between Standard, Wide, and Full across detail pages."
+      },
       "toggleChat": {
         "label": "Toggle chat window",
         "description": "Open or close the floating chat window. Opening it focuses the message input."
@@ -440,6 +478,10 @@
       "archiveInboxItem": {
         "label": "Archive notification",
         "description": "Archive the open inbox notification, or restore it while reading the archive."
+      },
+      "markDoneArchiveInboxItem": {
+        "label": "Mark as done & archive",
+        "description": "Mark the open inbox notification’s issue as Done and archive it."
       },
       "unsubscribeArchiveInboxItem": {
         "label": "Unsubscribe & archive",
@@ -635,7 +677,7 @@
       "peek": "Side preview",
       "hint": "Shift+Click opens the other one."
     },
-    "description": "Choose which fields each create dialog keeps on its toolbar. Hidden fields stay available from the ⋯ menu and reappear while they hold a value.",
+    "description": "Choose which fields the create dialog keeps on its toolbar. Hidden fields stay available from the ⋯ menu and reappear while they hold a value.",
     "fields": {
       "status": "Status",
       "priority": "Priority",
@@ -695,19 +737,21 @@
       "properties": "Properties",
       "quick_actions": "Quick actions",
       "plugins": "Plugins",
-      "mcp": "MCP servers",
+      "mcp": "Shared MCP tools",
       "billing": "Billing",
       "code": "Code",
       "channels": "Messaging",
-      "workflows": "Workflows",
+      "workflows": "Workflows & statuses",
       "voice_input": "Voice input",
-      "multica_mcp": "Multica MCP"
+      "multica_mcp": "Multica MCP",
+      "access": "Developer access",
+      "taxonomy": "Labels & properties"
     },
     "groups": {
       "personal": "Personal",
       "workspace": "Workspace",
-      "issues": "Issues & workflow",
-      "connections": "Connections & extensions",
+      "issues": "Issues",
+      "connections": "Integrations",
       "device": "This device"
     },
     "navigate": "Go to settings page",
@@ -897,7 +941,7 @@
     },
     "usage_count": "{{count}} used",
     "loading": "Loading labels...",
-    "empty": "No {{scope}} labels yet",
+    "empty": "No labels yet",
     "no_results": "No matching labels",
     "save_failed": "Couldn't save label",
     "actions": {
@@ -933,7 +977,7 @@
     "click_avatar_hint": "Click to upload avatar",
     "name_label": "Name",
     "profile_description_label": "About you",
-    "profile_description_hint": "Included in every run performed on your behalf.",
+    "profile_description_hint": "Shared automatically with agents you work with.",
     "profile_description_placeholder": "e.g. Backend engineer (Go + Postgres). Prefer terse PRs and tests alongside the change.",
     "profile_description_too_long": "About you is too long (max {{max}} characters; currently {{count}}).",
     "save": "Update profile",
@@ -942,7 +986,7 @@
     "toast_profile_failed": "Failed to update profile",
     "delete": {
       "title": "Delete account",
-      "description": "Permanently delete your account and personal data.",
+      "description": "Permanently delete your account and data. Cannot be undone.",
       "button": "Delete account",
       "toast_deleted": "Your account has been deleted",
       "dialog": {
@@ -993,9 +1037,107 @@
         "deleting": "Deleting..."
       }
     },
+    "two_factor": {
+      "title": "Two-step verification",
+      "authenticator_label": "Authenticator app",
+      "off_description": "Ask for a code from an authenticator app each time you sign in.",
+      "on": "On",
+      "on_since": "On since {{date}}",
+      "turn_on": "Turn on",
+      "recovery_label": "Recovery codes",
+      "recovery_remaining": "{{count}} unused",
+      "recovery_low": "Running low. Regenerate to get a new set.",
+      "regenerate": "Regenerate",
+      "toast_disabled": "Two-step verification turned off",
+      "copy_failed": "Couldn't copy. Select the text and copy it manually.",
+      "passkey_label": "Passkey",
+      "passkeys_label": "Passkeys",
+      "passkey_description": "Sign in with your fingerprint, face or screen lock.",
+      "passkey_browser_only": "To add a passkey, open settings in a browser that supports passkeys.",
+      "add_passkey": "Add passkey",
+      "passkey_added_on": "Added {{date}}",
+      "passkey_last_used": "Last used {{date}}",
+      "passkey_never_used": "Not used yet",
+      "rename": "Rename",
+      "actions_for": "Actions for {{name}}",
+      "remove": "Remove",
+      "set_up": "Set up",
+      "not_set_up": "Not set up",
+      "authenticator_unavailable": "Set up, but this server can't check its codes.",
+      "toast_totp_added": "Authenticator app added",
+      "toast_totp_removed": "Authenticator app removed",
+      "toast_passkey_removed": "Passkey removed",
+      "failed": "Something went wrong. Try again.",
+      "setup": {
+        "title": "Turn on two-step verification",
+        "email_sending": "Sending a verification code to {{email}}...",
+        "email_description": "We sent a verification code to {{email}}. Enter it to continue.",
+        "email_code_label": "Verification code",
+        "resend_code": "Resend code",
+        "resend_in": "Resend in {{seconds}}s",
+        "send_failed": "Couldn't send the code.",
+        "email_code_invalid": "Invalid or expired code.",
+        "scan_description": "Scan the QR code with your authenticator app, then enter the 6-digit code it shows.",
+        "secret_label": "Can't scan it? Enter this key in the app instead.",
+        "copy_secret": "Copy key",
+        "expired": "Setup timed out. Start again.",
+        "already_enabled": "Two-step verification is already on.",
+        "failed": "Couldn't turn on two-step verification. Try again.",
+        "cancel": "Cancel",
+        "continue": "Continue",
+        "submit": "Turn on",
+        "submitting": "Turning on...",
+        "add_title": "Set up authenticator app",
+        "already_added": "An authenticator app is already set up."
+      },
+      "passkey": {
+        "add_title": "Add a passkey",
+        "prompt": "Follow your browser's steps to create the passkey.",
+        "saving": "Saving your passkey...",
+        "dismissed": "The passkey wasn't created. Try again when you're ready.",
+        "create_failed": "Couldn't create a passkey on this device.",
+        "try_again": "Try again",
+        "exists": "This passkey is already on your account.",
+        "limit": "You've reached the passkey limit. Remove one to add another.",
+        "unavailable": "Passkeys aren't available on this server.",
+        "not_found": "That passkey is no longer on your account.",
+        "failed": "Couldn't add the passkey. Try again.",
+        "added_title": "Passkey added",
+        "added_description": "Name it so you can tell your passkeys apart.",
+        "name_label": "Passkey name",
+        "done": "Done",
+        "close": "Close",
+        "rename_title": "Rename passkey",
+        "rename_save": "Save",
+        "rename_failed": "Couldn't rename the passkey. Try again."
+      },
+      "codes": {
+        "title": "Save your recovery codes",
+        "description": "If you can't use your passkey or authenticator app, each code signs you in once. They won't be shown again.",
+        "copy": "Copy",
+        "download": "Download",
+        "saved": "I've saved these codes"
+      },
+      "confirm": {
+        "regenerate_title": "Regenerate recovery codes",
+        "regenerate_description": "Your current recovery codes will stop working.",
+        "disable_title": "Turn off two-step verification",
+        "disable_description": "Signing in will no longer ask for a second step.",
+        "not_enabled": "Two-step verification is no longer on.",
+        "cancel": "Cancel",
+        "regenerate_submit": "Regenerate",
+        "disable_submit": "Turn off",
+        "remove_totp_title": "Remove authenticator app",
+        "remove_totp_description": "Codes from your authenticator app will stop working for sign-in.",
+        "remove_passkey_title": "Remove passkey",
+        "remove_passkey_description": "{{name}} will stop working for sign-in.",
+        "last_method": "This is your only verification method. To stop using it, turn off two-step verification.",
+        "passkey_description": "Confirm with your passkey to continue."
+      }
+    },
     "git_identity": {
       "section_title": "Git identity",
-      "section_description": "Used to attribute you as co-author and link your GitHub handle when agents commit code or open pull requests on your behalf.",
+      "section_description": "Attributes your commits and pull requests when agents push code for you.",
       "github_label": "GitHub",
       "status_connected": "Connected",
       "status_not_connected": "Not connected",
@@ -1009,7 +1151,7 @@
       "customize": "Customize",
       "done_customizing": "Done",
       "manual_label": "Manual commit attribution",
-      "manual_hint": "Using GitLab, self-hosted Git, or prefer not to link GitHub? Enter a commit name and email.",
+      "manual_hint": "For GitLab, self-hosted Git, or commits without linking GitHub.",
       "manual_action": "Configure",
       "git_name_label": "Git commit name",
       "git_name_hint": "Display name written into Co-authored-by.",
@@ -1024,11 +1166,12 @@
       "toast_disconnect_failed": "Failed to disconnect GitHub identity",
       "toast_not_configured": "GitHub integration is not configured on this deployment",
       "toast_save_failed": "Failed to save Git identity"
-    }
+    },
+    "email_label": "Email"
   },
   "notifications": {
     "title": "Inbox",
-    "description": "Choose which events reach the Inbox in the Work sidebar. A turned-off event creates no notification, and turning it back on doesn't bring back what you missed.",
+    "description": "Choose which events reach your Inbox.",
     "categories": {
       "direct": "About you",
       "issues": "Issues you subscribe to",
@@ -1037,7 +1180,7 @@
     },
     "others_issues": {
       "label": "Other people's issues",
-      "description": "Issues assigned to someone else or their agent that you follow because you created, commented on, or were mentioned in them. Key updates include @mentions, replies in threads you joined, and—when Status changes is on—statuses that need attention (In Review, Blocked, Done).",
+      "description": "@mentions, replies in threads you joined, and statuses that need attention",
       "key_updates": "Key updates only",
       "all": "All activity"
     },
@@ -1073,7 +1216,7 @@
         "labels": "Change labels"
       },
       "archived_label": "Archived notifications",
-      "archived_description": "Find them again and unarchive them",
+      "archived_description": "Find them again and unarchive them.",
       "archived_action": "View archived"
     },
     "toast_failed": "Failed to update notification settings",
@@ -1184,12 +1327,12 @@
     "toast_logo_failed": "Failed to upload workspace logo",
     "name_label": "Name",
     "description_label": "Description",
-    "description_placeholder": "What does this workspace focus on?",
+    "description_placeholder": "What this workspace is for",
     "context_label": "Agent context",
     "context_placeholder": "Background information and context for AI agents working in this workspace",
     "slug_label": "Slug",
     "issue_prefix_label": "Issue prefix",
-    "issue_prefix_hint": "Used in issue numbers like {{example}}.",
+    "issue_prefix_hint": "e.g. {{example}}",
     "save": "Save",
     "saving": "Saving...",
     "toast_save_failed": "Failed to save workspace settings",
@@ -1204,15 +1347,15 @@
     "leave_confirm_description": "Leave {{name}}? You will lose access until re-invited.",
     "toast_leave_failed": "Failed to leave workspace",
     "delete_title": "Delete workspace",
-    "delete_description": "Permanently delete this workspace and its data.",
+    "delete_description": "Permanently delete this workspace and its data. Cannot be undone.",
     "delete_button": "Delete workspace",
     "deleting": "Deleting...",
     "toast_delete_failed": "Failed to delete workspace",
     "toast_delete_subscription_active": "Cancel this workspace's subscription in Billing before deleting it",
     "confirm_cancel": "Cancel",
     "confirm_action": "Leave workspace",
-    "context_hint": "Given to every agent in this workspace on every run.",
-    "slug_hint": "Part of every workspace URL. It can't be changed.",
+    "context_hint": "Shared automatically with all agents in this workspace.",
+    "slug_hint": "Used in workspace URLs and CLI commands.",
     "copy_slug": "Copy slug",
     "copy_failed": "Couldn't copy to clipboard",
     "change_prefix": "Change prefix...",
@@ -1246,7 +1389,7 @@
     "disconnect_confirm_description": "Disconnect {{login}} from this workspace? Updates for this account will stop. Existing PR records and links are kept; other connections are unaffected.",
     "disconnect_confirm_cancel": "Cancel",
     "disconnect_confirm_action": "Disconnect",
-    "not_configured": "GitHub integration is not configured for this deployment. Operators must set",
+    "not_configured": "GitHub integration is not configured for this deployment.",
     "not_configured_and": "and",
     "contact_admin_to_connect": "GitHub is not connected for this workspace. Ask an admin or owner to set up the GitHub App.",
     "connected_by": "Connected by {{name}}",
@@ -1261,7 +1404,7 @@
     "feature_co_author_description_suffix": "to commits authored by agents.",
     "feature_auto_link_label": "Auto-link issues and PRs",
     "toast_failed": "Failed to update GitHub settings",
-    "feature_auto_link_description": "Automatically link a pull request when an issue ID appears in its branch name or title, or follows “Closes {{example}}” in its description.",
+    "feature_auto_link_description": "Link PRs with an issue ID in the branch or title, or \"Closes {{example}}\" in the description.",
     "status_paused": "Paused",
     "pause": "Pause GitHub features",
     "resume": "Resume GitHub features",
@@ -1276,7 +1419,22 @@
       "verification_failed": "Could not verify your GitHub installation access. Retry connecting; if it repeats, ask your Multica operator to check the GitHub App configuration.",
       "persist_failed": "Could not save the GitHub connection. Retry from Settings → Code; if it repeats, contact your Multica operator."
     },
-    "feature_co_author_bot_description": "In Managed Bot mode, agents author commits and append the human triggerer as Co-authored-by (omitted when unlinked or on unattended runs)."
+    "feature_co_author_bot_description": "In Managed Bot mode, applies only to non-managed repositories.",
+    "permissions_update_needed": "Permissions update needed",
+    "permissions_update_action": "Update permissions",
+    "permissions_missing_workflows": "Missing CI workflow permission; approve on GitHub so agents can update CI config",
+    "permissions_missing_list": "Missing permissions: {{permissions}}",
+    "permission_labels": {
+      "contents": "Contents",
+      "pull_requests": "Pull requests",
+      "workflows": "Workflows",
+      "actions": "Actions",
+      "issues": "Issues",
+      "checks": "Checks",
+      "statuses": "Commit statuses"
+    },
+    "connect_existing": "Connect existing installation",
+    "install_new": "Install on another account or organization"
   },
   "vcs": {
     "section_title": "Self-hosted Git",
@@ -1558,6 +1716,7 @@
       "unpin": "Unpin tab",
       "close": "Close tab",
       "close_others": "Close other tabs",
+      "open_tab": "Open in new tab",
       "open_window": "Open as new window",
       "new": "New tab",
       "pinned_name": "{{title}} (pinned)",
@@ -1569,7 +1728,7 @@
       "title": "Updates",
       "current_version": "Current version",
       "automatic_updates_title": "Automatic background updates",
-      "automatic_updates_description": "Check shortly after launch and every hour, then download available updates in the background.",
+      "automatic_updates_description": "Check hourly and download updates in the background.",
       "automatic_updates_save_failed": "Failed to save automatic update settings",
       "check_section_title": "Check for updates",
       "check_section_description": "You'll be prompted to restart when the download is ready.",
@@ -1599,17 +1758,21 @@
       "signin_again": "Sign in again",
       "external_description_before": "This device's daemon runs outside the app — for example inside WSL2 — so the app can't start or stop it. Start or stop it from that environment with",
       "external_description_after": ".",
+      "codex_hooks": "Inherit Codex user hooks",
+      "codex_hooks_description": "Allow Codex runs on this machine — including from other members — to run trusted local scripts.",
+      "codex_hooks_pending": "Saved. Restart the daemon when idle to apply.",
+      "codex_hooks_override": "Managed by the environment variable",
+      "codex_hooks_external": "Configure and restart the daemon on its host.",
+      "codex_hooks_unavailable": "Setting unavailable. Check the daemon version and profile.",
       "auto_start_title": "Auto-start on launch",
       "auto_start_description": "Start the daemon automatically when Desktop opens.",
       "auto_stop_title": "Auto-stop on quit",
       "auto_stop_description": "Stop the daemon when Desktop closes.",
       "show_tray_task_count_title": "Show active task count in menu bar",
-      "show_tray_task_count_description": "Display the live count of running local tasks beside the menu bar icon.",
       "cli_status": "CLI status",
-      "cli_checking": "Checking...",
-      "cli_installed": "multica CLI is installed and available in PATH.",
       "cli_missing": "multica CLI not found. Install it to enable daemon management.",
       "installation_guide": "Installation guide",
+      "advanced_title": "Advanced",
       "diagnostics_title": "Diagnostics",
       "state": "State",
       "uptime": "Uptime",
@@ -1632,6 +1795,7 @@
       "restarting": "Restarting daemon",
       "restarting_description": "Runtimes will be back online in a few seconds.",
       "view_logs": "View logs",
+      "start_local": "Start local daemon",
       "managed_externally": "Managed outside the app",
       "restart": "Restart",
       "stop": "Stop",
@@ -1665,7 +1829,8 @@
       "waiting_logs": "Waiting for logs...",
       "reconnect_failed": "Couldn't reconnect the daemon",
       "try_again_moment": "Please try again in a moment.",
-      "try_again": "Please try again."
+      "try_again": "Please try again.",
+      "copy_diagnostics": "Copy"
     },
     "errors": {
       "not_found_title": "This page doesn't exist",
@@ -1678,6 +1843,8 @@
       "report_error": "Report error",
       "issue_unavailable_title": "Issue unavailable",
       "issue_unavailable_description": "This workspace is no longer available in your account.",
+      "doc_unavailable_title": "Document unavailable",
+      "doc_unavailable_description": "This workspace or document is not available in your account.",
       "something_went_wrong": "Something went wrong",
       "reload": "Reload",
       "close_window": "Close window",
@@ -1819,6 +1986,10 @@
     "member_limit_full_description_pending": "Pending invitations take a slot too ({{pending}} now). Upgrade to Pro for unlimited members (each member is a paid seat, and the upgrade includes one for this invitation), or revoke an invitation or remove a member first.",
     "member_limit_usage": "{{used}} / {{limit}} members",
     "upgrade_and_invite": "Upgrade and invite",
+    "member_limit_trial_description_one": "Try Business free for {{count}} day and keep inviting, with no card. When the trial ends, the workspace moves back to Free and members who joined stay.",
+    "member_limit_trial_description_other": "Try Business free for {{count}} days and keep inviting, with no card. When the trial ends, the workspace moves back to Free and members who joined stay.",
+    "trial_and_invite": "Start trial and invite",
+    "upgrade_instead": "Upgrade to Pro instead",
     "toast_member_limit_reached": "The workspace is full. Upgrade to invite more members.",
     "member_limit_full_description_no_upgrade": "Revoke a pending invitation or remove a member to free a slot.",
     "toast_invalid_email": "Enter a valid email address.",
@@ -1896,10 +2067,10 @@
     "github_actions": "GitHub actions",
     "agent_git_identity": {
       "section_title": "Agent Git identity",
-      "section_description": "Choose which identity agents use when pushing code and opening pull requests. Existing workspaces keep host compatibility mode until switched.",
+      "section_description": "Choose which identity agents use when pushing code and opening pull requests.",
       "bot_label": "Managed Bot identity (multica[bot])",
       "bot_badge": "Recommended",
-      "bot_description": "Connected repositories use multica[bot] across local and cloud runtimes. Agents author commits and add the human triggerer via Co-authored-by.",
+      "bot_description": "Connected repositories use multica[bot] for code, PRs, and CI across local and cloud runtimes; on your own local machine, repo creation, repo settings, and external repos automatically fall back to local gh.",
       "host_label": "Runtime host Git identity",
       "host_badge": "Compatibility",
       "host_description": "Keep legacy behavior using the local machine Git config and credentials. Useful while updating repository CLA or review rules.",
@@ -1908,7 +2079,9 @@
       "upgrade_action": "Switch now",
       "toast_updated": "Agent Git identity mode updated",
       "toast_failed": "Failed to update agent Git identity mode"
-    }
+    },
+    "apps_pointer_text": "Looking for Gmail, Linear, or Notion? External apps live on Connected apps.",
+    "apps_pointer_action": "Open apps"
   },
   "channels": {
     "breadcrumb": "Breadcrumb",
@@ -2394,7 +2567,7 @@
     "model_hint": "Models run on this computer. Download one, or switch between the ones you have.",
     "engine_unavailable": "On-device transcription isn't available for this computer.",
     "enabled": {
-      "title": "Voice input",
+      "title": "Enable voice input",
       "hint": "Show the mic in chat, comments and replies, and turn on the voice shortcut."
     },
     "input_title": "Input",
@@ -2489,7 +2662,7 @@
   },
   "private_projects": {
     "title": "Private projects",
-    "description": "Only the members of a private project can open it. As a workspace owner you can see who is in each one, and add yourself when you need to step in.",
+    "description": "Visible only to project members. Owners can inspect membership and join when needed.",
     "empty": "This workspace has no private projects.",
     "load_failed": "Could not load private projects.",
     "retry": "Retry",
@@ -2549,7 +2722,7 @@
     "toast_connect_failed": "Failed to connect client",
     "toast_disconnected": "Client disconnected",
     "toast_disconnect_failed": "Failed to disconnect client",
-    "connect_description": "Connect with standard MCP OAuth 2.1 — sign in through your browser on first use, with no static key to paste.",
+    "connect_description": "Authorize in your browser via OAuth 2.1 — no static key needed.",
     "oauth_badge": "OAuth 2.1 · No key",
     "oauth_hint": {
       "claude": "Run /mcp after adding — your browser will open Multica to authorize.",
@@ -2616,6 +2789,7 @@
         "list_docs": "List docs",
         "get_doc": "Get doc",
         "list_agents_and_squads": "List agents & squads",
+        "list_members": "List members",
         "create_issue": "Create issue",
         "update_issue": "Update issue",
         "add_comment": "Add comment",
@@ -2634,5 +2808,18 @@
     "endpoint_badge": "Streamable HTTP · OAuth 2.1 · No key",
     "endpoint_hint": "Paste this URL into any standard MCP client (OpenCode, Claude Code, Codex, Cursor, Claude.ai, Windsurf, Cline, or custom harnesses) to authorize in your browser.",
     "quick_setup_title": "Client quick setup"
+  },
+  "access": {
+    "tabs": {
+      "mcp": "External clients (MCP)",
+      "tokens": "API tokens"
+    }
+  },
+  "taxonomy": {
+    "tabs": {
+      "issue_labels": "Issue labels",
+      "skill_labels": "Skill labels",
+      "properties": "Properties"
+    }
   }
 }

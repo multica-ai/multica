@@ -21,7 +21,8 @@
     "locked": "目前方案不包含",
     "plan": {
       "pro": "Pro",
-      "business": "Business"
+      "business": "Business",
+      "scale": "Scale"
     }
   },
   "kpi": {

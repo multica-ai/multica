@@ -321,7 +321,7 @@ export function QoderConnectForm({
             {t(($) => $.qoder.repositories_hint)}
           </p>
           {repos.map((row, index) => (
-            <div key={index} className="space-y-2 rounded-md bg-muted/40 p-2.5">
+            <div key={index} className="space-y-2 rounded-md bg-muted/40 p-3">
               <Input
                 type="url"
                 value={row.url}
@@ -467,7 +467,7 @@ function Disclosure({
         type="button"
         aria-expanded={open}
         onClick={onToggle}
-        className="flex w-full items-center gap-2 px-3 py-2.5 text-left transition-colors hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        className="flex w-full items-center gap-2 p-3 text-left transition-colors hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
       >
         <Icon aria-hidden="true" className="size-3.5 text-muted-foreground" />
         <span className="flex-1 text-label font-medium">{title}</span>

@@ -1899,3 +1899,31 @@ func TestApplyOpenclawOverride_CLITimeout(t *testing.T) {
 		}
 	})
 }
+
+func TestLoadConfig_CodexInheritUserHooks(t *testing.T) {
+	stageFakeAgent(t)
+	for _, tc := range []struct {
+		profile bool
+		env     string
+		want    bool
+	}{
+		{false, "", false},
+		{true, "", true},
+		{true, "0", false},
+		{false, "1", true},
+		{true, "off", false},
+	} {
+		t.Setenv("MULTICA_CODEX_INHERIT_USER_HOOKS", tc.env)
+		cfg, err := LoadConfig(Overrides{
+			ServerURL:             "http://localhost:8080",
+			WorkspacesRoot:        t.TempDir(),
+			CodexInheritUserHooks: tc.profile,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.CodexInheritUserHooks != tc.want || cfg.CodexHooksEnvOverride != (tc.env != "") {
+			t.Errorf("profile=%v env=%q: got %v", tc.profile, tc.env, cfg.CodexInheritUserHooks)
+		}
+	}
+}

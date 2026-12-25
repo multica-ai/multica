@@ -21,9 +21,13 @@ import { useT } from "../i18n";
 export function WorkflowPill({
   value,
   onChange,
+  open,
+  onOpenChange,
 }: {
   value: string | null;
   onChange: (workflowId: string | null) => void;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
 }) {
   const { t } = useT("issues");
   const wsId = useWorkspaceId();
@@ -34,7 +38,7 @@ export function WorkflowPill({
   const options = [{ id: null as string | null, name: defaultName, columns: workflows.find((w) => w.is_default)?.steps.length }, ...named.map((w) => ({ id: w.id as string | null, name: w.name, columns: w.steps.length }))];
 
   return (
-    <DropdownMenu>
+    <DropdownMenu open={open} onOpenChange={onOpenChange}>
       <DropdownMenuTrigger
         render={
           <PillButton>

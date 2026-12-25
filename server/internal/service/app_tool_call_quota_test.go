@@ -14,6 +14,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/entitlement"
 	"github.com/multica-ai/multica/server/internal/entitlement/entitlementtest"
 	"github.com/multica-ai/multica/server/internal/events"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -423,7 +424,7 @@ func addAppToolCallQuotaMember(t *testing.T, f *appToolCallQuotaFixture, role st
 	}
 	t.Cleanup(func() {
 		f.pool.Exec(context.Background(), `DELETE FROM member WHERE workspace_id = $1 AND user_id = $2`, f.workspaceID, userID)
-		f.pool.Exec(context.Background(), `DELETE FROM "user" WHERE id = $1`, userID)
+		f.pool.Exec(context.Background(), testutil.DeleteUserByID, userID)
 	})
 	return userID
 }

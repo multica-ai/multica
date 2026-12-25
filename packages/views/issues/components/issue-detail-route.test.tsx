@@ -197,28 +197,33 @@ describe("IssueDetailRoute with an identifier that names no issue", () => {
     );
 
     await waitFor(() => expect(getIssue).toHaveBeenCalled());
-    await new Promise((resolve) => setTimeout(resolve, 250));
-    expect(getIssue).toHaveBeenCalledTimes(1);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      await vi.advanceTimersByTimeAsync(250);
+      expect(getIssue).toHaveBeenCalledTimes(1);
 
-    rerender(
-      <QueryClientProvider client={qc}>
-        <NavigationProvider
-          value={{
-            push,
-            replace,
-            back: vi.fn(),
-            pathname: "/acme/issues/ZZZ-134",
-            searchParams: new URLSearchParams(),
-            hash: "",
-            getShareableUrl: (p: string) => `https://app.multica.com${p}`,
-          }}
-        >
-          <IssueDetailRoute routeId="ZZZ-134" />
-        </NavigationProvider>
-      </QueryClientProvider>,
-    );
-    await new Promise((resolve) => setTimeout(resolve, 250));
-    expect(getIssue).toHaveBeenCalledTimes(1);
+      rerender(
+        <QueryClientProvider client={qc}>
+          <NavigationProvider
+            value={{
+              push,
+              replace,
+              back: vi.fn(),
+              pathname: "/acme/issues/ZZZ-134",
+              searchParams: new URLSearchParams(),
+              hash: "",
+              getShareableUrl: (p: string) => `https://app.multica.com${p}`,
+            }}
+          >
+            <IssueDetailRoute routeId="ZZZ-134" />
+          </NavigationProvider>
+        </QueryClientProvider>,
+      );
+      await vi.advanceTimersByTimeAsync(250);
+      expect(getIssue).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
 
     // A failed resolve must never rewrite the URL.
     expect(replace).not.toHaveBeenCalled();

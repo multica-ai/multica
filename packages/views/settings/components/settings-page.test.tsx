@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { SidebarProvider, useSidebar } from "@multica/ui/components/ui/sidebar";
 import { configStore } from "@multica/core/config";
+import { useV1LayoutOverrideStore } from "@multica/core/navigation";
 import {
   BILLING_WORKSPACE_SUBSCRIPTIONS_FLAG,
   PLUGINS_V1_FLAG,
@@ -48,19 +49,18 @@ vi.mock("./channels-tab", async () => {
   };
 });
 vi.mock("./preferences-tab", stub("PreferencesTab"));
-vi.mock("./tokens-tab", stub("TokensTab"));
+vi.mock("./developer-access-tab", stub("DeveloperAccessTab"));
 vi.mock("./workspace-tab", stub("WorkspaceTab"));
 vi.mock("./members-tab", stub("MembersTab"));
 vi.mock("./code-tab", stub("CodeTab"));
 vi.mock("./notifications-tab", stub("NotificationsTab"));
-vi.mock("./labels-tab", stub("LabelsTab"));
+vi.mock("./taxonomy-tab", stub("TaxonomyTab"));
 vi.mock("../../workflows/workflows-tab", stub("WorkflowsTab"));
-vi.mock("./properties-tab", stub("PropertiesTab"));
 vi.mock("./quick-actions-tab", stub("QuickActionsTab"));
 vi.mock("./keyboard-shortcuts-tab", stub("KeyboardShortcutsTab"));
+vi.mock("./voice-input-tab", stub("VoiceInputTab"));
 vi.mock("./plugins-tab", stub("PluginsTab"));
 vi.mock("./mcp-tab", stub("McpTab"));
-vi.mock("./multica-mcp-tab", stub("MulticaMcpTab"));
 vi.mock("./billing-tab", stub("BillingTab"));
 // The search index reads cached notification preferences; the shell has none.
 vi.mock("@tanstack/react-query", async (importOriginal) => ({
@@ -72,13 +72,18 @@ const shell = vi.hoisted(() => ({
   appsAvailable: false,
   role: "owner" as "owner" | "admin" | "member" | "guest" | null,
   roleLoading: false,
+  v1Enabled: false,
 }));
 vi.mock("../../common/use-composio-available", () => ({
   useComposioAvailable: () => shell.appsAvailable,
 }));
 
 vi.mock("@multica/core/paths", () => ({
-  useCurrentWorkspace: () => ({ id: "ws-1", name: "Acme" }),
+  useCurrentWorkspace: () => ({
+    id: "ws-1",
+    name: "Acme",
+    feature_flags: shell.v1Enabled ? { multica_v1: true } : {},
+  }),
   useWorkspacePaths: () => ({ autopilots: () => "/acme/autopilots", apps: () => "/acme/apps" }),
 }));
 vi.mock("@multica/core/workspace/avatar-url", () => ({
@@ -140,6 +145,7 @@ beforeEach(() => {
   shell.appsAvailable = false;
   shell.role = "owner";
   shell.roleLoading = false;
+  shell.v1Enabled = false;
   tabs.channelDetail = false;
   configStore.getState().setFeatureFlags({});
   replace.mockClear();
@@ -198,29 +204,38 @@ describe("SettingsPage header", () => {
     { search: "", label: "Profile" },
     { search: "tab=preferences", label: "Preferences" },
     { search: "tab=shortcuts", label: "Shortcuts" },
+    { search: "tab=access", label: "Developer access" },
+    { search: "tab=tokens", label: "Developer access" },
+    { search: "tab=multica-mcp", label: "Developer access" },
     { search: "tab=members", label: "Members" },
+    { search: "tab=taxonomy", label: "Labels & properties" },
+    { search: "tab=labels", label: "Labels & properties" },
+    { search: "tab=properties", label: "Labels & properties" },
     { search: "tab=channels", label: "Messaging" },
-    { search: "tab=mcp", label: "MCP servers" },
-    { search: "tab=multica-mcp", label: "Multica MCP" },
-  ])("names the $label section in the page header", ({ search, label }) => {
+    { search: "tab=mcp", label: "Shared MCP tools" },
+  ])("marks the $label nav item active for ?$search", ({ search, label }) => {
     navigationState.search = search;
     renderWithI18n(<SettingsPage />);
 
-    expect(pageHeader().getByRole("heading", { level: 2 })).toHaveTextContent(label);
+    expect(within(nav()).getByRole("link", { name: label })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
   });
 
-  it("moves the section's scope and actions into the header and drops the body title", () => {
+  it("renders the page display title, description, and actions cleanly inside the reading column", () => {
     renderWithI18n(<SettingsPage />);
 
-    const header = pageHeader();
-    expect(header.getByText("Account · synced")).toBeInTheDocument();
-    expect(header.getByRole("button", { name: "Sign out" })).toBeInTheDocument();
-    expect(screen.getAllByRole("heading", { name: "Profile" })).toHaveLength(1);
+    expect(screen.getByRole("heading", { level: 2, name: "Profile" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Sign out" })).toBeInTheDocument();
     expect(screen.getByText("How you appear to your team.")).toBeInTheDocument();
-    expect(header.queryByText("How you appear to your team.")).toBeNull();
+    // Scope pill is hidden when the page's scope already matches its sidebar group.
+    expect(screen.queryByText("Account · synced")).toBeNull();
+    // Top chrome stays quiet until scrolled or in a drill-in detail page.
+    expect(pageHeader().queryByRole("heading", { level: 2 })).toBeNull();
   });
 
-  it("shows a detail page as a trail back to its section", () => {
+  it("shows a detail page as a trail back to its section in the top chrome", () => {
     navigationState.search = "tab=channels&integration=slack";
     tabs.channelDetail = true;
     renderWithI18n(<SettingsPage />);
@@ -260,9 +275,9 @@ describe("SettingsPage scroll restoration", () => {
         <SettingsPage />
       </ScrollRestorationProvider>,
     );
-    const labels = screen.getByText("LabelsTab").closest<HTMLElement>("[data-tab-scroll-root]")!;
-    expect(labels.getAttribute("data-tab-scroll-root")).toBe("settings:labels:");
-    expect(labels.scrollTop).toBe(0);
+    const taxonomy = screen.getByText("TaxonomyTab").closest<HTMLElement>("[data-tab-scroll-root]")!;
+    expect(taxonomy.getAttribute("data-tab-scroll-root")).toBe("settings:taxonomy:");
+    expect(taxonomy.scrollTop).toBe(0);
   });
 
   it("reserves symmetrical scrollbar gutters so switching between long and short tab views does not jump page width", () => {
@@ -272,6 +287,9 @@ describe("SettingsPage scroll restoration", () => {
       .getByText("AccountTab")
       .closest<HTMLElement>("[data-tab-scroll-root]")!;
     expect(scrollRoot.className).toContain("[scrollbar-gutter:stable_both-edges]");
+
+    const nav = screen.getByRole("navigation", { name: "Settings" });
+    expect(nav).toHaveClass("overflow-x-hidden", "overflow-y-auto", "scrollbar-gutter-panel");
   });
 });
 
@@ -306,7 +324,10 @@ describe("SettingsPage workflows", () => {
     renderWithI18n(<SettingsPage />);
 
     expect(screen.getByText("WorkflowsTab")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Workflows" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("link", { name: "Workflows & statuses" })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
     expect(screen.queryByRole("link", { name: "Issue statuses" })).not.toBeInTheDocument();
   });
 
@@ -316,7 +337,10 @@ describe("SettingsPage workflows", () => {
     renderWithI18n(<SettingsPage />);
 
     expect(screen.getByText("WorkflowsTab")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Workflows" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("link", { name: "Workflows & statuses" })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
   });
 
   it("sends old wakeup default links to the issue wakeups list", () => {
@@ -372,27 +396,47 @@ describe("SettingsPage workspace subscription feature flag", () => {
 });
 
 describe("SettingsPage information architecture", () => {
-  it("lists pages in flat sections under a single level of headings", () => {
+  it("lists pages under Personal and the active workspace with clean subgroups", () => {
     renderWithI18n(<SettingsPage />);
     const sections = within(nav()).getAllByRole("region");
     expect(sections.map((section) => within(section).getByRole("heading").textContent)).toEqual([
       "Personal",
-      "Workspace",
-      "Issues & workflow",
-      "Connections & extensions",
+      "Acme",
+      "Issues",
+      "Integrations",
     ]);
     const personal = within(nav()).getByRole("region", { name: "Personal" });
     expect(within(personal).getByRole("link", { name: "Preferences" })).toBeInTheDocument();
-    expect(within(personal).getByRole("link", { name: "API tokens" })).toBeInTheDocument();
+    expect(within(personal).getByRole("link", { name: "Developer access" })).toBeInTheDocument();
 
-    const workspace = within(nav()).getByRole("region", { name: "Workspace" });
+    const workspace = within(nav()).getByRole("region", { name: "Acme" });
+    expect(within(workspace).getByRole("link", { name: "General" })).toBeInTheDocument();
     expect(within(workspace).getByRole("link", { name: "Members" })).toBeInTheDocument();
-    const issues = within(nav()).getByRole("region", { name: "Issues & workflow" });
-    expect(within(issues).getByRole("link", { name: "Workflows" })).toBeInTheDocument();
-    const connections = within(nav()).getByRole("region", { name: "Connections & extensions" });
-    for (const name of ["Code", "Messaging", "MCP servers", "Multica MCP"]) {
-      expect(within(connections).getByRole("link", { name })).toBeInTheDocument();
+
+    const issues = within(nav()).getByRole("region", { name: "Issues" });
+    expect(within(issues).getByRole("link", { name: "Workflows & statuses" })).toBeInTheDocument();
+    expect(within(issues).getByRole("link", { name: "Labels & properties" })).toBeInTheDocument();
+
+    const integrations = within(nav()).getByRole("region", { name: "Integrations" });
+    for (const name of ["Code", "Messaging", "Shared MCP tools"]) {
+      expect(within(integrations).getByRole("link", { name })).toBeInTheDocument();
     }
+  });
+
+  it("opens legacy tokens, multica-mcp, labels, and properties links in their merged pages", () => {
+    navigationState.search = "tab=tokens";
+    const first = renderWithI18n(<SettingsPage />);
+    expect(screen.getByText("DeveloperAccessTab")).toBeInTheDocument();
+    first.unmount();
+
+    navigationState.search = "tab=multica-mcp";
+    const second = renderWithI18n(<SettingsPage />);
+    expect(screen.getByText("DeveloperAccessTab")).toBeInTheDocument();
+    second.unmount();
+
+    navigationState.search = "tab=properties";
+    renderWithI18n(<SettingsPage />);
+    expect(screen.getByText("TaxonomyTab")).toBeInTheDocument();
   });
 
   it("keeps retired pages out of navigation", () => {
@@ -465,11 +509,11 @@ describe("SettingsPage information architecture", () => {
     expect(
       within(general).getByLabelText("Only owners and admins can change this"),
     ).toBeInTheDocument();
-    // Labels and Multica MCP stay available to every member, so they carry no lock.
-    const labels = screen.getByRole("link", { name: "Labels" });
-    expect(within(labels).queryByLabelText(/Only owners/)).toBeNull();
-    const multicaMcp = screen.getByRole("link", { name: "Multica MCP" });
-    expect(within(multicaMcp).queryByLabelText(/Only owners/)).toBeNull();
+    // Labels & properties and Developer access stay available to every member, so they carry no lock.
+    const taxonomy = screen.getByRole("link", { name: "Labels & properties" });
+    expect(within(taxonomy).queryByLabelText(/Only owners/)).toBeNull();
+    const access = screen.getByRole("link", { name: "Developer access" });
+    expect(within(access).queryByLabelText(/Only owners/)).toBeNull();
   });
 
   it("places platform settings in a device group", () => {
@@ -526,7 +570,7 @@ describe("SettingsPage search", () => {
     fireEvent.change(input, { target: { value: "slack" } });
     fireEvent.keyDown(input, { key: "Enter" });
     expect(push).toHaveBeenCalledWith(
-      "/acme/settings?tab=channels&integration=slack",
+      "/acme/settings?tab=channels&section=slack",
     );
 
     fireEvent.keyDown(input, { key: "Escape" });
@@ -555,6 +599,18 @@ describe("SettingsPage search", () => {
       { target: { value: "plugins" } },
     );
     expect(screen.getByText("No matching settings")).toBeInTheDocument();
+  });
+
+  it("hides owner-only and manager-only anchors from plain members", () => {
+    shell.role = "member";
+    renderWithI18n(<SettingsPage />);
+    const input = screen.getByRole("searchbox", { name: "Search settings" });
+    for (const query of ["Delete workspace", "Private projects", "Share links"]) {
+      fireEvent.change(input, { target: { value: query } });
+      expect(screen.getByText("No matching settings")).toBeInTheDocument();
+    }
+    fireEvent.change(input, { target: { value: "Pending invitations" } });
+    expect(screen.getByRole("option", { name: /Pending invitations/ })).toBeInTheDocument();
   });
 });
 
@@ -616,5 +672,64 @@ describe("SettingsPage search for the browser notifications row", () => {
     expect(
       within(results).getByRole("option", { name: /Show system notifications/ }),
     ).toBeInTheDocument();
+  });
+});
+
+describe("SettingsPage under multica_v1", () => {
+  it("unmounts the inner ListColumn and its resize handle on wide screens so only the outer sidebar handle exists", () => {
+    shell.v1Enabled = true;
+    layout.compact = false;
+    const { container } = renderWithI18n(
+      <SidebarProvider>
+        <SettingsPage />
+      </SidebarProvider>,
+    );
+
+    expect(container.querySelector("[data-slot='list-column']")).toBeNull();
+    expect(container.querySelectorAll("[data-slot='space-panel-resize']")).toHaveLength(0);
+  });
+
+  it("keeps the narrow-screen navigation select without mounting a resize handle on compact screens", () => {
+    shell.v1Enabled = true;
+    layout.compact = true;
+    const { container } = renderWithI18n(
+      <SidebarProvider>
+        <SettingsPage />
+      </SidebarProvider>,
+    );
+
+    expect(screen.getByRole("combobox", { name: "Go to settings page" })).toBeInTheDocument();
+    expect(container.querySelectorAll("[data-slot='space-panel-resize']")).toHaveLength(0);
+  });
+
+  it("restores the inner ListColumn on wide screens when the user opted into classic layout under multica_v1", () => {
+    shell.v1Enabled = true;
+    layout.compact = false;
+    useV1LayoutOverrideStore.setState({ classicByUserId: { "user-1": true } });
+    const { container, unmount } = renderWithI18n(
+      <SidebarProvider>
+        <SettingsPage />
+      </SidebarProvider>,
+    );
+    try {
+      expect(container.querySelector("[data-slot='list-column']")).not.toBeNull();
+      expect(container.querySelectorAll("[data-slot='space-panel-resize']")).toHaveLength(1);
+    } finally {
+      unmount();
+      useV1LayoutOverrideStore.setState({ classicByUserId: {} });
+    }
+  });
+
+  it("control: keeps the inner ListColumn and its resize handle on wide screens when multica_v1 is off", () => {
+    shell.v1Enabled = false;
+    layout.compact = false;
+    const { container } = renderWithI18n(
+      <SidebarProvider>
+        <SettingsPage />
+      </SidebarProvider>,
+    );
+
+    expect(container.querySelector("[data-slot='list-column']")).not.toBeNull();
+    expect(container.querySelectorAll("[data-slot='space-panel-resize']")).toHaveLength(1);
   });
 });

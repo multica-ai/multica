@@ -40,6 +40,12 @@ export interface IssueStatusEntry {
    * have their category changed.
    */
   is_system: boolean;
+  /**
+   * Whether assigning an agent/squad in this status parks execution instead of
+   * auto-starting a run (MUL-11419). Absent on older servers (fall back to
+   * `key === "backlog"`).
+   */
+  parks_agent?: boolean;
   /** Ordering within the category. */
   position: number;
   archived_at: string | null;
@@ -62,6 +68,8 @@ export interface CreateIssueStatusRequest {
   category: IssueStatusCategory;
   color: string;
   icon?: IssueStatusIcon | "";
+  /** Park agent/squad execution on this status (non-terminal only). */
+  parks_agent?: boolean;
 }
 
 /**
@@ -76,4 +84,6 @@ export interface UpdateIssueStatusRequest {
   /** Omit to preserve; empty string resets to the default. */
   icon?: IssueStatusIcon | "";
   position?: number;
+  /** Toggle agent/squad parking (built-in backlog and custom non-terminal statuses). */
+  parks_agent?: boolean;
 }

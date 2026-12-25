@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import type { Attachment, Comment, TimelineEntry } from "../../types";
+import { createSafeId } from "../../utils";
 import { sortTimelineEntriesAsc } from "../timeline-sort";
 
 export type PendingCommentStatus = "pending" | "failed";
@@ -25,6 +26,12 @@ export interface PendingComment {
    * finishes reconciling steer receipts and removes the record cleanly.
    */
   serverId?: string;
+  /**
+   * Stable Idempotency-Key for this composed message (GH #12953). Generated
+   * once on enqueue and reused on retry so a timed-out POST that already
+   * committed server-side cannot create a duplicate comment.
+   */
+  idempotencyKey: string;
 }
 
 export interface EnqueuePendingCommentInput {
@@ -38,6 +45,8 @@ export interface EnqueuePendingCommentInput {
   suppressAgentIds?: string[];
   steerTaskIds?: string[];
   createdAt?: string;
+  /** Optional pre-generated Idempotency-Key; otherwise created here. */
+  idempotencyKey?: string;
 }
 
 interface PendingCommentsStore {
@@ -64,6 +73,52 @@ interface PendingCommentsStore {
 export const EMPTY_PENDING_COMMENTS: readonly PendingComment[] = [];
 
 let pendingCommentSeq = 0;
+
+/**
+ * Bounded session map keeping React / Virtuoso keys stable when an optimistic
+ * pending comment (`pending-comment-N`) reconciles to its authoritative server
+ * UUID. Without this, replacing the id tears down and remounts the enclosing
+ * CommentCard / VirtualThreadRow on confirmation.
+ */
+const MAX_STABLE_COMMENT_KEYS = 500;
+const serverIdToClientKey = new Map<string, string>();
+const clientIdToServerId = new Map<string, string>();
+
+export function recordCommittedCommentId(clientId: string, serverId: string): void {
+  const prevServer = clientIdToServerId.get(clientId);
+  if (prevServer && prevServer !== serverId) {
+    serverIdToClientKey.delete(prevServer);
+  }
+  serverIdToClientKey.delete(serverId);
+  serverIdToClientKey.set(serverId, clientId);
+  clientIdToServerId.delete(clientId);
+  clientIdToServerId.set(clientId, serverId);
+  if (serverIdToClientKey.size > MAX_STABLE_COMMENT_KEYS) {
+    const oldestServer = serverIdToClientKey.keys().next().value;
+    if (oldestServer !== undefined) {
+      const oldestClient = serverIdToClientKey.get(oldestServer);
+      serverIdToClientKey.delete(oldestServer);
+      if (oldestClient !== undefined && clientIdToServerId.get(oldestClient) === oldestServer) {
+        clientIdToServerId.delete(oldestClient);
+      }
+    }
+  }
+}
+
+/** Stable React/Virtuoso key for a comment id across its pending -> committed handoff. */
+export function stableCommentKey(commentId: string): string {
+  return serverIdToClientKey.get(commentId) ?? commentId;
+}
+
+/** Server comment id bound to an optimistic `clientId`, once confirmed. */
+export function resolvedServerCommentId(clientId: string): string | undefined {
+  return clientIdToServerId.get(clientId);
+}
+
+/** True when `commentId` was committed from a local optimistic send in this session. */
+export function isLocallyCommittedComment(commentId: string): boolean {
+  return serverIdToClientKey.has(commentId);
+}
 
 export function createPendingCommentId(): string {
   return `pending-comment-${++pendingCommentSeq}`;
@@ -110,6 +165,7 @@ export const usePendingCommentsStore = create<PendingCommentsStore>((set, get) =
       steerTaskIds: input.steerTaskIds,
       createdAt: input.createdAt ?? new Date().toISOString(),
       status: "pending",
+      idempotencyKey: input.idempotencyKey ?? createSafeId(),
     };
     set((state) => {
       const current = state.byIssue[input.issueId] ?? [];
@@ -178,6 +234,7 @@ export const usePendingCommentsStore = create<PendingCommentsStore>((set, get) =
         item.content.trim() === normalizedContent,
     );
     if (!match) return null;
+    recordCommittedCommentId(match.clientId, comment.id);
     set((state) => {
       const current = state.byIssue[issueId];
       if (!current) return state;
@@ -224,6 +281,8 @@ export const usePendingCommentsStore = create<PendingCommentsStore>((set, get) =
   },
 
   reset() {
+    serverIdToClientKey.clear();
+    clientIdToServerId.clear();
     set({ byIssue: {} });
   },
 }));

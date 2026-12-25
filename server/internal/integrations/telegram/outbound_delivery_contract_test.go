@@ -51,9 +51,9 @@ func (a *auditBot) serve(w http.ResponseWriter, r *http.Request) {
 	a.methods = append(a.methods, method)
 	w.Header().Set("Content-Type", "application/json")
 	switch method {
-	case "sendMessage":
+	case "sendRichMessage":
 		a.sends++
-		a.messages[a.sends] = body["text"].(string)
+		a.messages[a.sends] = sentText(body)
 		if a.serverErrorAfterAccept && a.sends == 1 {
 			// Accepted, then failed on the way back. The message is in the
 			// chat; the caller has no way to know that.
@@ -76,7 +76,7 @@ func (a *auditBot) serve(w http.ResponseWriter, r *http.Request) {
 			_, _ = w.Write([]byte(`{"ok":false,"error_code":400,"description":"Bad Request: message can't be edited"}`))
 			return
 		}
-		a.messages[int64(body["message_id"].(float64))] = body["text"].(string)
+		a.messages[int64(body["message_id"].(float64))] = sentText(body)
 		if a.failFirstEdit && a.edits == 1 {
 			_, _ = w.Write([]byte(`{"ok":false,"error_code":500,"description":"Internal Server Error"}`))
 			return

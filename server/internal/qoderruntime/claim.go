@@ -56,6 +56,22 @@ type claimedAgent struct {
 	ThinkingLevel string            `json:"thinking_level,omitempty"`
 	ServiceTier   string            `json:"service_tier,omitempty"`
 	RuntimeConfig json.RawMessage   `json:"runtime_config,omitempty"`
+
+	AppsOverlayMerged    bool            `json:"apps_overlay_merged,omitempty"`
+	McpConfigWithoutApps json.RawMessage `json:"mcp_config_without_apps,omitempty"`
+}
+
+// hasMcpConfig reports MCP servers the agent itself was given. The server
+// merges the Connected Apps gateway into mcp_config for every run a person
+// starts, even when the agent has no apps, so that merge is left out here like
+// the daemon does for runtimes that cannot load it (MUL-11297). Apps the agent
+// does have still arrive in connected_apps and are rejected there.
+func (a *claimedAgent) hasMcpConfig() bool {
+	config := a.McpConfig
+	if a.AppsOverlayMerged {
+		config = a.McpConfigWithoutApps
+	}
+	return len(config) > 0 && string(config) != "null" && string(config) != "{}"
 }
 
 type claimedAttachment struct {

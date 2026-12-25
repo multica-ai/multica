@@ -46,11 +46,12 @@ type codexTurnHooks struct {
 	onToolActivity           func(callID string, started bool)
 	sleep                    *codexSleep
 	onSemanticActivity       func(description string)
-	onReconnect              func(reason string)
+	onReconnect              func(reason string, counted bool)
 	onTurnDone               func(aborted bool)
 	guardianRateLimitCircuit *codexGuardianRateLimitCircuit
 	onGuardianRateLimit      func()
 	rateLimits               *rateLimitTracker
+	mcpLoginNotice           func(server string) string
 	preserveUsageBaseline    bool
 }
 
@@ -74,13 +75,17 @@ func (c *codexClient) attachTurnHooks(h codexTurnHooks) {
 	c.guardianRateLimitCircuit = h.guardianRateLimitCircuit
 	c.onGuardianRateLimit = h.onGuardianRateLimit
 	c.rateLimits = h.rateLimits
+	c.mcpLoginNotice = h.mcpLoginNotice
 
 	c.agentMessageStreams = nil
 	c.agentMessageOrder = nil
+	clear(c.openCommands)
+	c.turnUsedSubagents = false
 	c.turnCompleted = false
 	c.turnQuotaRefused = false
 	c.turnMayHaveModelWork = false
 	c.quotaRefusedBeforeWork.Store(false)
+	c.contextCompacted.Store(false)
 	c.setActiveTurnID("")
 
 	c.turnErrorMu.Lock()
@@ -115,6 +120,7 @@ func (c *codexClient) detachTurnHooks() {
 	c.onTurnDone = nil
 	c.onGuardianRateLimit = nil
 	c.rateLimits = nil
+	c.mcpLoginNotice = nil
 	c.agentMessageStreams = nil
 	c.agentMessageOrder = nil
 	c.setActiveTurnID("")
@@ -141,21 +147,22 @@ func (c *codexClient) turnUsage() TokenUsage {
 // A one-shot process inherits the task env directly and is reaped with its
 // turn.
 type codexProcess struct {
-	pooled        bool
-	fingerprint   string
-	threadID      string
-	cmd           *exec.Cmd
-	stdin         *codexSyncWriter
-	stdout        io.ReadCloser
-	stderrBuf     *stderrTail
-	client        *codexClient
-	stopProcess   context.CancelFunc
-	readerDone    chan struct{}
-	sessionDir    string
-	taskEnvFile   string
-	attempt       int
-	launchStarted time.Time
-	logger        *slog.Logger
+	pooled            bool
+	fingerprint       string
+	threadID          string
+	hookCheckReusable bool // valid only for this loaded thread and fingerprint
+	cmd               *exec.Cmd
+	stdin             *codexSyncWriter
+	stdout            io.ReadCloser
+	stderrBuf         *stderrTail
+	client            *codexClient
+	stopProcess       context.CancelFunc
+	readerDone        chan struct{}
+	sessionDir        string
+	taskEnvFile       string
+	attempt           int
+	launchStarted     time.Time
+	logger            *slog.Logger
 
 	closed           atomic.Bool
 	closeOnce        sync.Once
@@ -220,7 +227,8 @@ func (p *codexProcess) Close() bool {
 		startProcessWait := func() {
 			startWait.Do(func() {
 				go func() {
-					waitErr = p.cmd.Wait()
+					// Stops what codex left behind before reaping it.
+					waitErr = waitOwnedProcessLeader(p.cmd)
 					close(waitCh)
 				}()
 			})
@@ -495,7 +503,10 @@ func (p *codexProcess) readStdout() {
 func (b *codexBackend) warmFingerprint(execPath string, runtimeCmd Command, codexArgs []string, opts ExecOptions) string {
 	var configFiles []string
 	if codexHome := strings.TrimSpace(b.cfg.Env["CODEX_HOME"]); codexHome != "" {
-		configFiles = append(configFiles, filepath.Join(codexHome, "config.toml"))
+		configFiles = append(configFiles,
+			filepath.Join(codexHome, "config.toml"),
+			filepath.Join(codexHome, "hooks.json"),
+		)
 	}
 	return computeWarmSessionFingerprint(WarmSessionFingerprintInput{
 		Provider:      "codex",

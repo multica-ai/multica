@@ -17,6 +17,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/multica-ai/multica/server/internal/imagemetadata"
 	"github.com/multica-ai/multica/server/internal/integrations/channel"
 	"github.com/multica-ai/multica/server/internal/integrations/channel/engine"
 )
@@ -139,7 +140,7 @@ func (r *feishuMediaResolver) ResolveMedia(ctx context.Context, inst engine.Reso
 		source := lm
 		source.MessageID = res.messageID
 		filename := mediaFilename(source, res, got, contentType, resIndex)
-		uploadedBytes, err := r.uploadResource(ctx, key, got.Body, got.SizeBytes, contentType, filename)
+		uploadedBytes, imageSize, err := r.uploadResource(ctx, key, got.Body, got.SizeBytes, contentType, filename)
 		if err != nil {
 			// The store may still be processing the PUT — deleting here
 			// could reorder with it. The intent row (written above) covers
@@ -161,6 +162,7 @@ func (r *feishuMediaResolver) ResolveMedia(ctx context.Context, inst engine.Reso
 			Filename:          filename,
 			MimeType:          contentType,
 			SizeBytes:         sizeBytes,
+			ImageSize:         imageSize,
 			InlinePlaceholder: res.placeholder,
 			InlineCount:       res.occurrences,
 			InlineIDOnly:      res.placeholder != "",
@@ -232,32 +234,40 @@ func (r *feishuMediaResolver) downloadResource(ctx context.Context, creds Instal
 	}, nil
 }
 
-func (r *feishuMediaResolver) uploadResource(ctx context.Context, key string, body io.ReadCloser, sizeBytes int64, contentType string, filename string) (int64, error) {
+func (r *feishuMediaResolver) uploadResource(ctx context.Context, key string, body io.ReadCloser, sizeBytes int64, contentType string, filename string) (int64, imagemetadata.Size, error) {
 	defer body.Close()
 	counter := &countingReader{r: body}
 	if streamStorage, ok := r.storage.(mediaStreamStorage); ok && sizeBytes > 0 {
 		_, err := streamStorage.UploadStream(ctx, key, counter, sizeBytes, contentType, filename)
-		return counter.n, err
+		size, _ := imagemetadata.Dimensions(counter.head)
+		return counter.n, size, err
 	}
 	// Unknown-length HTTP bodies cannot be sent through S3 PutObject as a
 	// non-seekable stream. The transport already enforces the 100 MiB resource
 	// cap, so buffer this uncommon fallback and use the seekable Upload path.
 	data, err := io.ReadAll(counter)
 	if err != nil {
-		return counter.n, err
+		return counter.n, imagemetadata.Size{}, err
 	}
 	_, err = r.storage.Upload(ctx, key, data, contentType, filename)
-	return int64(len(data)), err
+	size, _ := imagemetadata.Dimensions(data)
+	return int64(len(data)), size, err
 }
 
+// countingReader counts what passes through it and keeps the start of it, which
+// holds an image's pixel size.
 type countingReader struct {
-	r io.Reader
-	n int64
+	r    io.Reader
+	n    int64
+	head []byte
 }
 
 func (r *countingReader) Read(p []byte) (int, error) {
 	n, err := r.r.Read(p)
 	r.n += int64(n)
+	if room := imagemetadata.HeaderBytes - len(r.head); room > 0 {
+		r.head = append(r.head, p[:min(n, room)]...)
+	}
 	return n, err
 }
 

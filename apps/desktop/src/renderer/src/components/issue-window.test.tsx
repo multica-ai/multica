@@ -98,8 +98,8 @@ vi.mock("../pages/auth-recovery", () => ({
   ),
 }));
 
-vi.mock("../platform/issue-window-navigation", () => ({
-  IssueWindowNavigationProvider: ({ children }: { children: React.ReactNode }) => (
+vi.mock("../platform/entity-window-navigation", () => ({
+  EntityWindowNavigationProvider: ({ children }: { children: React.ReactNode }) => (
     <>{children}</>
   ),
 }));

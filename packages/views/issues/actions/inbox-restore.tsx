@@ -2,9 +2,9 @@
 
 import { focusManager, useQuery } from "@tanstack/react-query";
 import { ArchiveRestore } from "@multica/ui/icons";
-import { toast } from "sonner";
 import { useWorkspaceId } from "@multica/core/hooks";
-import { archivedInboxLookupOptions, useUnarchiveInbox } from "@multica/core/inbox";
+import { archivedInboxLookupOptions } from "@multica/core/inbox";
+import { useRestoreInbox } from "../../inbox/components/use-leave-inbox-row";
 import type { MenuPrimitives } from "./issue-actions-menu-items";
 import { useT } from "../../i18n";
 
@@ -24,24 +24,9 @@ export function useArchivedInboxItemId(issueId: string, enabled: boolean): strin
 
 export function InboxRestoreMenuItem({ itemId, Item }: { itemId: string; Item: MenuPrimitives["Item"] }) {
   const { t } = useT("issues");
-  const { t: tInbox } = useT("inbox");
-  const { mutateAsync: unarchive } = useUnarchiveInbox();
+  const restore = useRestoreInbox();
   return (
-    <Item
-      // The menu closes on click and unmounts this item, so the toasts follow
-      // the request's promise rather than per-call mutation callbacks.
-      onClick={() =>
-        unarchive(itemId).then(
-          () => toast.success(tInbox(($) => $.toasts.unarchived)),
-          (err) =>
-            toast.error(
-              err instanceof Error && err.message
-                ? err.message
-                : tInbox(($) => $.errors.unarchive_failed),
-            ),
-        )
-      }
-    >
+    <Item onClick={() => void restore(itemId)}>
       <ArchiveRestore className="h-3.5 w-3.5" />
       {t(($) => $.actions.restore_to_inbox)}
     </Item>

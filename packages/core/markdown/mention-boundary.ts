@@ -64,3 +64,33 @@ export function isMentionBoundaryAfter(before: string): boolean {
   if (previous === undefined) return true;
   return SPACELESS_SCRIPT.test(previous) || !WORD_CHARACTER.test(previous);
 }
+
+/**
+ * Characters after which `/` is likely part of a URL, file path, or date
+ * (`https://`, `src/app`, `./file`, `2026/12`) rather than a command trigger.
+ */
+const SLASH_CONTINUATION_CHAR = /[\p{L}\p{N}\p{M}_/:.~-]/u;
+
+/**
+ * True when a `/` typed immediately after `before` starts a slash command or
+ * block menu rather than continuing a path, URL, or date. Supports CJK and
+ * other spaceless scripts without requiring a preceding space.
+ */
+export function isSlashTriggerBoundaryAfter(before: string): boolean {
+  const codePoints = [...before];
+  const previous = codePoints[codePoints.length - 1];
+  if (previous === undefined) return true;
+  return SPACELESS_SCRIPT.test(previous) || !SLASH_CONTINUATION_CHAR.test(previous);
+}
+
+/**
+ * True when the query typed immediately after `$` can represent a skill search
+ * rather than a currency amount (`$100`, `$50k`, `$ 10`).
+ */
+export function isDollarSkillQueryValid(query: string): boolean {
+  if (query.length === 0) return true;
+  const first = query[0]!;
+  if (first >= "0" && first <= "9") return false;
+  if (/\s/.test(first)) return false;
+  return true;
+}

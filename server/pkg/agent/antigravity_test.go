@@ -891,7 +891,7 @@ func fakeAgyCancelledStreamJSONScript() string {
 printf '%s\n' '{"event":"init","conversation_id":"27a6d8f2-8523-46fc-8fc9-87e630cbe295","init":{"model":"gemini-3.8-flash-high"}}'
 printf '%s\n' '{"event":"step_update","step_update":{"conversation_id":"27a6d8f2-8523-46fc-8fc9-87e630cbe295","step_index":1,"state":"DONE","step_type":"tool","usage":{"input_tokens":100,"output_tokens":10,"cache_read_tokens":20,"total_tokens":110}}}'
 printf '%s\n' '{"event":"step_update","step_update":{"conversation_id":"27a6d8f2-8523-46fc-8fc9-87e630cbe295","step_index":1,"state":"DONE","step_type":"tool","usage":{"input_tokens":120,"output_tokens":12,"cache_read_tokens":20,"total_tokens":132}}}'
-printf '%s\n' '{"event":"step_update","step_update":{"conversation_id":"27a6d8f2-8523-46fc-8fc9-87e630cbe295","step_index":2,"state":"DONE","step_type":"agent_response","text_delta":"working","usage":{"input_tokens":50,"output_tokens":5,"cache_read_tokens":10,"total_tokens":55}}}'
+printf '%s\n' '{"event":"step_update","step_update":{"conversation_id":"27a6d8f2-8523-46fc-8fc9-87e630cbe295","step_index":2,"state":"ERROR","step_type":"agent_response","text_delta":"working","usage":{"input_tokens":50,"output_tokens":5,"cache_read_tokens":10,"total_tokens":55}}}'
 sleep 60
 `
 }
@@ -1412,7 +1412,7 @@ func TestAntigravityBackendReportsStructuredFailureUsage(t *testing.T) {
 	}
 }
 
-func TestAntigravityBackendSumsCompletedStepsWhenCancelled(t *testing.T) {
+func TestAntigravityBackendSumsTerminalStepsWhenCancelled(t *testing.T) {
 	t.Parallel()
 
 	fakePath := filepath.Join(t.TempDir(), "agy")
@@ -1436,8 +1436,8 @@ func TestAntigravityBackendSumsCompletedStepsWhenCancelled(t *testing.T) {
 	if result.Status != "aborted" {
 		t.Fatalf("status = %q, want aborted (error=%q)", result.Status, result.Error)
 	}
-	// step 1's second DONE event replaces its first snapshot; step 2 is then
-	// added once. Provider buckets retain their documented meanings.
+	// step 1's second DONE event replaces its first snapshot; failed step 2 is
+	// then added once. Provider buckets retain their documented meanings.
 	want := TokenUsage{InputTokens: 170, OutputTokens: 17, CacheReadTokens: 30}
 	if got := result.Usage["gemini-3.8-flash-high"]; got != want {
 		t.Fatalf("usage = %+v, want %+v", got, want)

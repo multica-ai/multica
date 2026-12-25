@@ -82,7 +82,7 @@ describe("InlineCommentRun header lazy loading", () => {
     fireEvent.click(screen.getByRole("button", { name: "Open full log" }));
 
     expect(screen.getByRole("dialog")).toHaveTextContent("Full transcript");
-    expect(useTaskMessages).toHaveBeenCalledWith("task-1", false, true);
+    expect(useTaskMessages).toHaveBeenCalledWith(task, false, true);
     expect(useQuery).not.toHaveBeenCalled();
     expect(useTraceIssueLabels).not.toHaveBeenCalled();
     expect(useCancelIssueRun).not.toHaveBeenCalled();

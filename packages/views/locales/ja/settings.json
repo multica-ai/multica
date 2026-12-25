@@ -75,13 +75,24 @@
       "in_review": "納品済み、レビュー待ち。オートパイロットの実行を完了します。",
       "blocked": "外部依存でブロック中。",
       "done": "完了。",
-      "cancelled": "見送り。"
+      "cancelled": "見送り。",
+      "backlog_auto_start": "未着手。エージェントまたはスクワッドを割り当てるとすぐに開始します。"
     },
     "pr_auto_complete_badge": "PR のマージで自動設定",
     "built_in_locked": "組み込みステータスはシステムの動作に使われるため、編集やアーカイブはできません。並び順は変更できます。",
     "builtin_badge": "組み込み",
     "workflow_usage_other": "{{count}} 件のワークフローで使用中",
-    "workflow_usage_none": "ワークフローで未使用"
+    "workflow_usage_none": "ワークフローで未使用",
+    "auto_start_column": "自動開始",
+    "auto_start_label": "エージェントを自動開始",
+    "auto_start_on_hint": "エージェントやスクワッドの割り当て後すぐに実行を開始します。",
+    "auto_start_off_hint": "保留状態。エージェントやスクワッドを割り当てても自動開始しません。",
+    "auto_start_safety_note": "変更は今後の割り当てやステータス変更にのみ適用され、既存タスクは開始されません。",
+    "auto_start_locked_todo": "ワークフローの既定開始ステータスのため常に自動開始します。",
+    "auto_start_locked_builtin": "組み込みステータスは既定の実行動作を維持します。",
+    "auto_start_locked_terminal": "完了・キャンセル状態ではエージェントを実行しません。",
+    "auto_start_toggle_aria": "{{name}} のエージェント自動開始を切り替え",
+    "auto_start_update_failed": "自動開始設定の更新に失敗しました"
   },
   "quick_actions": {
     "title": "クイックアクション",
@@ -161,7 +172,8 @@
       "empty": "一致するタイムゾーンはありません"
     },
     "sticky_comment_bar": {
-      "title": "コメント欄を下部に固定"
+      "title": "コメント欄を下部に固定",
+      "short_hint": "入力欄を下部に固定"
     },
     "running_agent_reply": {
       "title": "実行中のエージェントに返信するとき",
@@ -177,17 +189,30 @@
     },
     "auto_fold_comments": {
       "title": "長いコメントを自動で折りたたむ",
-      "hint": "過去の長いコメントを折りたたんでタイムラインを見やすく保ちます。最新・ピン留め・リンク先のコメントは展開したままになります。"
+      "hint": "過去の長いコメントを折りたたんでタイムラインを見やすく保ちます。最新・ピン留め・リンク先のコメントは展開したままになります。",
+      "short_hint": "長いコメントを折りたたむ"
     },
-    "comments_title": "コメントとチャット",
-    "region_title": "言語と地域",
+    "comments_title": "コメントとディスカッション",
+    "layout_title": "レイアウト",
+    "classic_layout": "旧レイアウトを使用",
+    "classic_layout_description": "この端末にのみ適用されます。プロジェクトは新レイアウトのままです。旧レイアウトは将来廃止されます。",
+    "region_title": "言語と時間",
     "issue_fields_title": "タスク作成時に表示するフィールド",
     "issue_fields": {
       "field": "フィールド",
       "quick": "エージェントで作成",
       "manual": "手動作成",
       "unsupported": "エージェントでの作成では使用できません"
-    }
+    },
+    "auto_fold_agent_handoffs": {
+      "title": "スクワッド内部の引き継ぎを折りたたむ",
+      "hint": "タイムライン上のエージェント間の中間引き継ぎコメントを折りたたみます。先頭コメント、メンバーへの @メンション、質問、実行中・失敗の実行、最終返信は展開されたままになります。",
+      "short_hint": "エージェントの中間やり取りを折りたたむ"
+    },
+    "chat_agents_title": "チャットとエージェント",
+    "issues_section_title": "イシュー",
+    "reset_fields": "デフォルトに戻す",
+    "issue_fields_short_hint": "その他は ⋯ メニューに収納"
   },
   "appearance": {
     "reset": "デフォルトに戻す",
@@ -204,7 +229,6 @@
       "title": "テーマ",
       "description": "アプリ全体の色、枠線、影、角丸。",
       "default": "デフォルト",
-      "pop": "ポップ",
       "built_in": "組み込み",
       "installed": "インストール済み",
       "remove": "{{name}} を削除",
@@ -236,8 +260,10 @@
     },
     "store": {
       "manage": "管理",
+      "open": "テーマストア",
+      "browse": "テーマストアを見る...",
       "title": "テーマ",
-      "description": "インストールしたテーマと、コミュニティが作ったテーマです。",
+      "description": "インストール済みのテーマと、公式およびコミュニティ製のテーマ。",
       "description_local": "インストールしたテーマです。",
       "search": "テーマを検索",
       "installed_only": "インストール済みのみ表示",
@@ -263,7 +289,7 @@
       "installed_toast": "「{{name}}」をインストールしました。",
       "updated": "「{{name}}」を {{version}} に更新しました。",
       "install_failed": "「{{name}}」をインストールできませんでした",
-      "warning": "テーマはダイアログや警告を含むすべてのページのスタイルを変更できます。ストアのテーマは自動でチェックされますが、コミュニティが作成したものです。"
+      "warning": "テーマはダイアログや警告を含め、すべてのページの見た目を変えられます。ストアのテーマは公開前に自動でチェックされます。"
     },
     "updates": {
       "title": "ストアのテーマ",
@@ -275,7 +301,7 @@
     },
     "own": {
       "title": "自分で作る",
-      "description": "チャットやタスクで任意のエージェントに作ってもらうか、.zip またはフォルダからテーマを読み込むか、現在のテーマのコピーから始めます。"
+      "description": "エージェントで生成、.zip/フォルダを読み込み、または現在のテーマを複製して編集します。"
     },
     "tools": {
       "duplicate": "「{{name}}」を複製して新しいテーマにする",
@@ -351,16 +377,24 @@
     "layout": {
       "title": "レイアウトとアクセシビリティ"
     },
+    "content_width": {
+      "title": "ページ幅",
+      "description": "詳細ページの本文幅。狭いペインでは自動で調整されます。",
+      "standard": "標準",
+      "wide": "ワイド",
+      "full": "全幅",
+      "switched_toast": "ページ幅：{{width}}"
+    },
     "density": {
       "title": "表示密度",
-      "description": "課題リスト、検索結果、サイドバーの行の高さと、ボードの余白。",
+      "description": "リスト・ボード・詳細ページの行高と余白。",
       "compact": "コンパクト",
       "default": "標準",
       "comfortable": "ゆったり"
     },
     "reduce_motion": {
       "title": "視差効果を減らす",
-      "description": "アニメーションとトランジションをオフにします。オフでもシステム設定は適用されます。"
+      "description": "アニメーションをオフにします。オフ時はシステム設定に従います。"
     },
     "high_contrast": {
       "title": "コントラストを上げる",
@@ -369,7 +403,7 @@
   },
   "shortcuts": {
     "title": "キーボードショートカット",
-    "description": "ショートカットをクリックし、新しいキーを押します。このデバイスに保存されます。",
+    "description": "ショートカットをクリックして新しいキーを入力します。",
     "search_placeholder": "操作を検索...",
     "reset_all": "デフォルトに戻す",
     "reset_confirm": {
@@ -419,6 +453,10 @@
         "label": "右サイドバーを切り替え",
         "description": "右サイドバーのあるページで使用できます。"
       },
+      "cyclePageWidth": {
+        "label": "ページ幅を切り替え",
+        "description": "詳細ページの本文幅を標準・ワイド・全幅の順に切り替えます。"
+      },
       "toggleChat": {
         "label": "チャットウィンドウを切り替え",
         "description": "フローティングチャットを開閉します。開いたときは入力欄にフォーカスします。"
@@ -434,6 +472,10 @@
       "archiveInboxItem": {
         "label": "通知をアーカイブ",
         "description": "開いているインボックス通知をアーカイブします。アーカイブ表示中はアーカイブを解除します。"
+      },
+      "markDoneArchiveInboxItem": {
+        "label": "完了にしてアーカイブ",
+        "description": "開いている受信トレイ通知の課題を完了にしてアーカイブします。"
       },
       "unsubscribeArchiveInboxItem": {
         "label": "購読解除してアーカイブ",
@@ -629,7 +671,7 @@
       "peek": "サイドプレビュー",
       "hint": "Shift+クリックでもう一方で開きます。"
     },
-    "description": "各作成ダイアログのツールバーに常時表示するフィールドを選択します。非表示のフィールドは ⋯ メニューから引き続き使用でき、値がある間は自動的に表示されます。",
+    "description": "作成ダイアログのツールバーに常時表示するフィールドを選択します。非表示のフィールドは ⋯ メニューから引き続き使用でき、値がある間は自動的に表示されます。",
     "fields": {
       "status": "ステータス",
       "priority": "優先度",
@@ -689,19 +731,21 @@
       "properties": "プロパティ",
       "quick_actions": "クイックアクション",
       "plugins": "プラグイン",
-      "mcp": "MCP サーバー",
+      "mcp": "共有 MCP ツール",
       "billing": "請求とプラン",
       "code": "コード",
       "channels": "メッセージング",
-      "workflows": "ワークフロー",
+      "workflows": "ワークフローとステータス",
       "voice_input": "音声入力",
-      "multica_mcp": "Multica MCP"
+      "multica_mcp": "Multica MCP",
+      "access": "開発者アクセス",
+      "taxonomy": "ラベルとプロパティ"
     },
     "groups": {
       "personal": "個人",
       "workspace": "ワークスペース",
-      "issues": "タスクとワークフロー",
-      "connections": "接続と拡張機能",
+      "issues": "イシュー設定",
+      "connections": "連携",
       "device": "このデバイス"
     },
     "navigate": "設定ページへ移動",
@@ -888,7 +932,7 @@
     },
     "usage_count": "{{count}} 件で使用",
     "loading": "ラベルを読み込み中...",
-    "empty": "{{scope}} ラベルはまだありません",
+    "empty": "ラベルはまだありません",
     "no_results": "一致するラベルがありません",
     "save_failed": "ラベルを保存できませんでした",
     "actions": {
@@ -932,7 +976,7 @@
     "toast_profile_failed": "プロフィールを更新できませんでした",
     "delete": {
       "title": "アカウントを削除",
-      "description": "アカウントと個人データを完全に削除します。",
+      "description": "アカウントと個人データを完全に削除します。元に戻せません。",
       "button": "アカウントを削除",
       "toast_deleted": "アカウントを削除しました",
       "dialog": {
@@ -983,9 +1027,107 @@
         "deleting": "削除中..."
       }
     },
+    "two_factor": {
+      "title": "2 段階認証",
+      "authenticator_label": "認証アプリ",
+      "off_description": "ログインのたびに、認証アプリのコードの入力を求めます。",
+      "on": "オン",
+      "on_since": "{{date}} からオン",
+      "turn_on": "オンにする",
+      "recovery_label": "リカバリーコード",
+      "recovery_remaining": "未使用 {{count}} 個",
+      "recovery_low": "残りわずかです。再生成して新しいコードを取得してください。",
+      "regenerate": "再生成",
+      "toast_disabled": "2 段階認証をオフにしました",
+      "copy_failed": "コピーできませんでした。テキストを選択して手動でコピーしてください。",
+      "passkey_label": "パスキー",
+      "passkeys_label": "パスキー",
+      "passkey_description": "指紋、顔認証、画面ロックでログインします。",
+      "passkey_browser_only": "パスキーを追加するには、パスキーに対応したブラウザで設定を開いてください。",
+      "add_passkey": "パスキーを追加",
+      "passkey_added_on": "{{date}} に追加",
+      "passkey_last_used": "最終使用: {{date}}",
+      "passkey_never_used": "未使用",
+      "rename": "名前を変更",
+      "actions_for": "{{name}} の操作",
+      "remove": "削除",
+      "set_up": "設定する",
+      "not_set_up": "未設定",
+      "authenticator_unavailable": "設定済みですが、このサーバーではコードを確認できません。",
+      "toast_totp_added": "認証アプリを追加しました",
+      "toast_totp_removed": "認証アプリを削除しました",
+      "toast_passkey_removed": "パスキーを削除しました",
+      "failed": "問題が発生しました。もう一度お試しください。",
+      "setup": {
+        "title": "2 段階認証をオンにする",
+        "email_sending": "{{email}}に確認コードを送信しています...",
+        "email_description": "{{email}}に確認コードを送信しました。入力して続行してください。",
+        "email_code_label": "確認コード",
+        "resend_code": "コードを再送信",
+        "resend_in": "{{seconds}}秒後に再送信",
+        "send_failed": "コードを送信できませんでした。",
+        "email_code_invalid": "コードが正しくないか、有効期限が切れています。",
+        "scan_description": "認証アプリで QR コードをスキャンし、表示された 6 桁のコードを入力してください。",
+        "secret_label": "スキャンできない場合は、このキーをアプリに入力してください。",
+        "copy_secret": "キーをコピー",
+        "expired": "設定がタイムアウトしました。最初からやり直してください。",
+        "already_enabled": "2 段階認証はすでにオンです。",
+        "failed": "2 段階認証をオンにできませんでした。もう一度お試しください。",
+        "cancel": "キャンセル",
+        "continue": "続行",
+        "submit": "オンにする",
+        "submitting": "オンにしています...",
+        "add_title": "認証アプリを設定",
+        "already_added": "認証アプリはすでに設定されています。"
+      },
+      "passkey": {
+        "add_title": "パスキーを追加",
+        "prompt": "ブラウザの案内に従ってパスキーを作成してください。",
+        "saving": "パスキーを保存しています...",
+        "dismissed": "パスキーは作成されませんでした。準備ができたらもう一度お試しください。",
+        "create_failed": "このデバイスでパスキーを作成できませんでした。",
+        "try_again": "再試行",
+        "exists": "このパスキーはすでにアカウントに追加されています。",
+        "limit": "パスキーの数が上限に達しています。追加するには 1 つ削除してください。",
+        "unavailable": "このサーバーではパスキーを利用できません。",
+        "not_found": "このパスキーはすでにアカウントから削除されています。",
+        "failed": "パスキーを追加できませんでした。もう一度お試しください。",
+        "added_title": "パスキーを追加しました",
+        "added_description": "ほかのパスキーと区別できるように名前を付けてください。",
+        "name_label": "パスキーの名前",
+        "done": "完了",
+        "close": "閉じる",
+        "rename_title": "パスキーの名前を変更",
+        "rename_save": "保存",
+        "rename_failed": "パスキーの名前を変更できませんでした。もう一度お試しください。"
+      },
+      "codes": {
+        "title": "リカバリーコードを保存",
+        "description": "パスキーや認証アプリを使えないときは、各コードで 1 回ずつログインできます。このコードは再表示されません。",
+        "copy": "コピー",
+        "download": "ダウンロード",
+        "saved": "コードを保存しました"
+      },
+      "confirm": {
+        "regenerate_title": "リカバリーコードを再生成",
+        "regenerate_description": "現在のリカバリーコードは使えなくなります。",
+        "disable_title": "2 段階認証をオフにする",
+        "disable_description": "ログイン時に 2 つ目の手順を求められなくなります。",
+        "not_enabled": "2 段階認証はすでにオフです。",
+        "cancel": "キャンセル",
+        "regenerate_submit": "再生成",
+        "disable_submit": "オフにする",
+        "remove_totp_title": "認証アプリを削除",
+        "remove_totp_description": "認証アプリのコードではログインできなくなります。",
+        "remove_passkey_title": "パスキーを削除",
+        "remove_passkey_description": "{{name}} ではログインできなくなります。",
+        "last_method": "これが唯一の認証方法です。やめる場合は 2 段階認証をオフにしてください。",
+        "passkey_description": "続行するにはパスキーで確認してください。"
+      }
+    },
     "git_identity": {
       "section_title": "Git ID",
-      "section_description": "エージェントが代わりにコミットや PR を作成する際、共同作成者としてあなたを記載し GitHub アカウントを紐づけるために使用します。",
+      "section_description": "エージェントが代わりにコミットや PR を作成する際の作成者帰属に使われます。",
       "github_label": "GitHub",
       "status_connected": "連携済み",
       "status_not_connected": "未連携",
@@ -999,7 +1141,7 @@
       "customize": "カスタマイズ",
       "done_customizing": "完了",
       "manual_label": "手動でコミット署名を設定",
-      "manual_hint": "GitLab やセルフホスト Git を利用する場合、名前とメールアドレスを手動で設定できます。",
+      "manual_hint": "GitLab やセルフホスト Git、または GitHub 未連携時に手動入力します。",
       "manual_action": "設定",
       "git_name_label": "Git コミット名",
       "git_name_hint": "Co-authored-by に記載される表示名です。",
@@ -1014,7 +1156,8 @@
       "toast_disconnect_failed": "GitHub ID の解除に失敗しました",
       "toast_not_configured": "この環境では GitHub 連携が設定されていません",
       "toast_save_failed": "Git ID の保存に失敗しました"
-    }
+    },
+    "email_label": "メールアドレス"
   },
   "notifications": {
     "title": "インボックス",
@@ -1027,7 +1170,7 @@
     },
     "others_issues": {
       "label": "他の人のタスク",
-      "description": "他の人やそのエージェントに割り当てられたタスクで、作成・コメント・メンションによりフォローしているものです。重要な更新には、@メンション、参加したスレッドへの返信、および「ステータス変更」がオンの場合に確認が必要なステータス（レビュー中、ブロック中、完了）が含まれます。",
+      "description": "@メンション、参加したスレッドの返信、対応が必要なステータス",
       "key_updates": "重要な更新のみ",
       "all": "すべてのアクティビティ"
     },
@@ -1063,7 +1206,7 @@
         "labels": "ラベル変更"
       },
       "archived_label": "アーカイブ済みの通知",
-      "archived_description": "ここから見つけてアーカイブを解除できます",
+      "archived_description": "ここから見つけてアーカイブ解除できます。",
       "archived_action": "アーカイブ済みを表示"
     },
     "toast_failed": "通知設定を更新できませんでした",
@@ -1191,7 +1334,7 @@
     "leave_confirm_description": "{{name}} から退出しますか？再招待されるまでアクセスできなくなります。",
     "toast_leave_failed": "ワークスペースから退出できませんでした",
     "delete_title": "ワークスペースを削除",
-    "delete_description": "このワークスペースとそのデータを完全に削除します。",
+    "delete_description": "このワークスペースと全データを完全に削除します。元に戻せません。",
     "delete_button": "ワークスペースを削除",
     "deleting": "削除中...",
     "toast_delete_failed": "ワークスペースを削除できませんでした",
@@ -1251,7 +1394,7 @@
     "feature_co_author_description_suffix": "を追加します。",
     "feature_auto_link_label": "タスクと PR を自動リンク",
     "toast_failed": "GitHub 設定を更新できませんでした",
-    "feature_auto_link_description": "プルリクエストのブランチ名やタイトルにタスク ID が含まれる場合、または説明に「Closes {{example}}」と記載されている場合に、自動的にタスクを関連付けます。",
+    "feature_auto_link_description": "ブランチ名・タイトルにタスク ID、または説明に「Closes {{example}}」を含む PR を自動関連付けします。",
     "status_paused": "一時停止中",
     "pause": "GitHub 機能を一時停止",
     "resume": "GitHub 機能を再開",
@@ -1266,7 +1409,22 @@
       "verification_failed": "GitHub インストールへの管理権限を確認できませんでした。再接続し、繰り返す場合は Multica の運用担当者に GitHub App の設定確認を依頼してください。",
       "persist_failed": "GitHub 接続を保存できませんでした。設定 → コードから再試行し、繰り返す場合は Multica の運用担当者に連絡してください。"
     },
-    "feature_co_author_bot_description": "マネージド Bot モードではエージェントが主作成者となり、トリガーした人を Co-authored-by に追記します（未連携や自動実行時は省略）。"
+    "feature_co_author_bot_description": "マネージド Bot モードでは、この切り替えは非管理リポジトリ（未連携またはセルフホスト Git）にのみ適用されます。連携済み GitHub リポジトリでは、設定 → プロフィールのトリガー者 ID が独立して付与されます。",
+    "permissions_update_needed": "権限の更新が必要",
+    "permissions_update_action": "権限を更新",
+    "permissions_missing_workflows": "CI ワークフロー権限がありません。GitHub で承認すると CI 設定を更新できます",
+    "permissions_missing_list": "不足している権限: {{permissions}}",
+    "permission_labels": {
+      "contents": "Contents",
+      "pull_requests": "Pull requests",
+      "workflows": "Workflows",
+      "actions": "Actions",
+      "issues": "Issues",
+      "checks": "Checks",
+      "statuses": "Commit statuses"
+    },
+    "connect_existing": "既存のインストールを接続",
+    "install_new": "別のアカウントまたは組織にインストール"
   },
   "vcs": {
     "section_title": "セルフホスト Git",
@@ -1546,6 +1704,7 @@
       "unpin": "タブのピン留めを解除",
       "close": "タブを閉じる",
       "close_others": "他のタブを閉じる",
+      "open_tab": "新しいタブで開く",
       "open_window": "新しいウィンドウで開く",
       "new": "新しいタブ",
       "pinned_name": "{{title}}（ピン留め）",
@@ -1557,7 +1716,7 @@
       "title": "アップデート",
       "current_version": "現在のバージョン",
       "automatic_updates_title": "バックグラウンドで自動アップデート",
-      "automatic_updates_description": "有効にすると、起動直後と 1 時間ごとにアップデートを確認し、利用可能なバージョンをバックグラウンドでダウンロードします。",
+      "automatic_updates_description": "毎時チェックしてバックグラウンドで更新をダウンロードします。",
       "automatic_updates_save_failed": "自動アップデート設定を保存できませんでした",
       "check_section_title": "アップデートを確認",
       "check_section_description": "ダウンロード完了後に再起動を案内します。",
@@ -1587,17 +1746,21 @@
       "signin_again": "再度ログイン",
       "external_description_before": "このデバイスのデーモンはアプリの外部（WSL2 など）で実行されているため、アプリから起動や停止はできません。その環境で次を実行してください：",
       "external_description_after": "。",
+      "codex_hooks": "Codex のユーザーフックを継承",
+      "codex_hooks_description": "他のメンバーの依頼を含め、この端末の Codex タスクが許可済みローカルスクリプトを実行できます。",
+      "codex_hooks_pending": "保存しました。タスクの終了後にデーモンを再起動して適用してください。",
+      "codex_hooks_override": "次の環境変数で管理されています",
+      "codex_hooks_external": "デーモンの実行端末で設定し、再起動してください。",
+      "codex_hooks_unavailable": "設定を利用できません。デーモンのバージョンとプロファイルを確認してください。",
       "auto_start_title": "起動時に自動開始",
       "auto_start_description": "Multica Desktop の起動時にローカルデーモンを自動起動します",
       "auto_stop_title": "終了時に自動停止",
       "auto_stop_description": "デスクトップ版を閉じるとデーモンを停止します。",
       "show_tray_task_count_title": "メニューバーに実行中タスク数を表示",
-      "show_tray_task_count_description": "有効にすると、ローカルタスクの実行中にメニューバーアイコンの横に件数を表示します。",
       "cli_status": "CLI の状態",
-      "cli_checking": "確認中…",
-      "cli_installed": "multica CLI はインストール済みで PATH から利用できます。",
       "cli_missing": "multica CLI が見つかりません。デーモンを管理するにはインストールしてください。",
       "installation_guide": "インストールガイド",
+      "advanced_title": "詳細設定",
       "diagnostics_title": "診断情報",
       "state": "状態",
       "uptime": "稼働時間",
@@ -1620,6 +1783,7 @@
       "restarting": "デーモンを再起動しています",
       "restarting_description": "ランタイムは数秒後にオンラインへ戻ります。",
       "view_logs": "ログを表示",
+      "start_local": "ローカルデーモンを起動",
       "managed_externally": "アプリ外で管理されています",
       "restart": "再起動",
       "stop": "停止",
@@ -1649,7 +1813,8 @@
       "waiting_logs": "ログを待機中…",
       "reconnect_failed": "デーモンに再接続できませんでした",
       "try_again_moment": "しばらくしてからもう一度お試しください。",
-      "try_again": "もう一度お試しください。"
+      "try_again": "もう一度お試しください。",
+      "copy_diagnostics": "コピー"
     },
     "errors": {
       "not_found_title": "このページは存在しません",
@@ -1662,6 +1827,8 @@
       "report_error": "エラーを報告",
       "issue_unavailable_title": "タスクを利用できません",
       "issue_unavailable_description": "このワークスペースはあなたのアカウントでは利用できなくなっています。",
+      "doc_unavailable_title": "ドキュメントを利用できません",
+      "doc_unavailable_description": "このワークスペースまたはドキュメントはあなたのアカウントでは利用できません。",
       "something_went_wrong": "問題が発生しました",
       "reload": "再読み込み",
       "close_window": "ウィンドウを閉じる",
@@ -1803,6 +1970,9 @@
     "member_limit_full_description_pending": "保留中の招待も枠を使います（現在 {{pending}} 件）。Pro にアップグレードするとメンバー数は無制限です（メンバーごとに有料席が必要で、今回のアップグレードにはこの招待用の 1 席が含まれます）。先に招待を取り消すか、メンバーを削除することもできます。",
     "member_limit_usage": "{{used}} / {{limit}} 人",
     "upgrade_and_invite": "アップグレードして招待",
+    "member_limit_trial_description_other": "Business を {{count}} 日間無料で試すと、引き続きメンバーを招待できます。カード登録は不要です。トライアル終了後は Free に戻り、参加済みのメンバーはそのまま残ります。",
+    "trial_and_invite": "無料で試して招待",
+    "upgrade_instead": "代わりに Pro にアップグレード",
     "toast_member_limit_reached": "メンバーが上限に達しています。さらに招待するにはアップグレードしてください。",
     "member_limit_full_description_no_upgrade": "保留中の招待を取り消すか、メンバーを削除すると枠が空きます。",
     "toast_invalid_email": "有効なメールアドレスを入力してください。",
@@ -1880,10 +2050,10 @@
     "github_actions": "GitHub の操作",
     "agent_git_identity": {
       "section_title": "エージェントの Git ID",
-      "section_description": "エージェントがコードのプッシュや PR 作成に使用する ID を選択します。既存ワークスペースは互換モードを維持します。",
+      "section_description": "エージェントがコードのプッシュや PR 作成に使用する ID を選択します。",
       "bot_label": "マネージド Bot ID（multica[bot]）",
       "bot_badge": "推奨",
-      "bot_description": "接続済みリポジトリではローカル・クラウド共通で multica[bot] を使用し、コミット作成者をエージェント、トリガーした人を Co-authored-by に記録します。",
+      "bot_description": "接続済みリポジトリのコード・PR・CI はローカルとクラウド共通で multica[bot] を使用します。本人のローカル端末でのリポジトリ作成・設定変更・外部リポジトリ操作はローカル gh へ自動フォールバックします。",
       "host_label": "ランタイムホストの Git ID を使用",
       "host_badge": "互換モード",
       "host_description": "従来の動作を維持し、実行マシンのローカル Git 設定と認証情報を使用します。CLA やレビュー規則の移行期間に適しています。",
@@ -1892,7 +2062,9 @@
       "upgrade_action": "今すぐ切り替え",
       "toast_updated": "エージェントの Git ID モードを更新しました",
       "toast_failed": "エージェントの Git ID モードの更新に失敗しました"
-    }
+    },
+    "apps_pointer_text": "Gmail、Linear、Notion などの外部アプリは「アプリ連携」ページで管理できます。",
+    "apps_pointer_action": "アプリを開く"
   },
   "channels": {
     "breadcrumb": "パンくずリスト",
@@ -2467,7 +2639,7 @@
   },
   "private_projects": {
     "title": "プライベートプロジェクト",
-    "description": "プライベートプロジェクトを開けるのは、そのメンバーだけです。ワークスペースのオーナーは各プロジェクトのメンバーを確認でき、対応が必要なときは自分を追加できます。",
+    "description": "メンバーのみ閲覧可能。オーナーはメンバーを確認して参加できます。",
     "empty": "このワークスペースにプライベートプロジェクトはありません。",
     "load_failed": "プライベートプロジェクトを読み込めませんでした。",
     "retry": "再試行",
@@ -2527,7 +2699,7 @@
     "toast_connect_failed": "クライアントの接続に失敗しました",
     "toast_disconnected": "接続を解除しました",
     "toast_disconnect_failed": "接続解除に失敗しました",
-    "connect_description": "標準 MCP OAuth 2.1 に対応。初回接続時にブラウザで許可するだけで、静的キーは不要です。",
+    "connect_description": "ブラウザで OAuth 2.1 認可するため、静的キーは不要です。",
     "oauth_badge": "OAuth 2.1・キー不要",
     "oauth_hint": {
       "claude": "追加後に /mcp を実行すると、ブラウザで Multica の認可画面が開きます。",
@@ -2594,6 +2766,7 @@
         "list_docs": "ドキュメント一覧",
         "get_doc": "ドキュメントを取得",
         "list_agents_and_squads": "エージェント・スクワッド一覧",
+        "list_members": "メンバー一覧",
         "create_issue": "イシューを作成",
         "update_issue": "イシューを更新",
         "add_comment": "コメントを追加",
@@ -2612,5 +2785,18 @@
     "endpoint_badge": "Streamable HTTP · OAuth 2.1 · キー不要",
     "endpoint_hint": "標準の MCP OAuth 2.1 に対応する任意のクライアント（OpenCode、Claude Code、Codex、Cursor、Claude.ai、Windsurf、Cline など）にこの URL を設定すると、ブラウザで認可できます。",
     "quick_setup_title": "クライアント別クイック設定"
+  },
+  "access": {
+    "tabs": {
+      "mcp": "外部クライアント (MCP)",
+      "tokens": "API トークン"
+    }
+  },
+  "taxonomy": {
+    "tabs": {
+      "issue_labels": "イシューラベル",
+      "skill_labels": "スキルラベル",
+      "properties": "プロパティ"
+    }
   }
 }

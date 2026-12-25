@@ -43,7 +43,7 @@ func TestCreateIssueDescriptionLimit(t *testing.T) {
 	// Counted in characters: CJK text at the limit is 192 KiB and still fits.
 	var created IssueResponse
 	create(strings.Repeat("界", descMax)).Want(http.StatusCreated).JSON(&created)
-	t.Cleanup(func() { dbfx.Exec(t, `DELETE FROM issue WHERE id = $1`, created.ID) })
+	t.Cleanup(func() { dbfx.Exec(t, testutil.DeleteIssueByID, created.ID) })
 	wantDescriptionTooLong(t, create(strings.Repeat("界", descMax+1)), descMax+1)
 }
 
@@ -223,7 +223,7 @@ func TestAutopilotPromptLimit(t *testing.T) {
 	`, testWorkspaceID, strings.Repeat("p", fieldlimit.AutopilotPromptMaxChars+10), agentID, testUserID).Scan(&autopilotID); err != nil {
 		t.Fatalf("insert autopilot: %v", err)
 	}
-	t.Cleanup(func() { dbfx.Exec(t, `DELETE FROM autopilot WHERE id = $1`, autopilotID) })
+	t.Cleanup(func() { dbfx.Exec(t, testutil.DeleteAutopilotByID, autopilotID) })
 	update := func(body map[string]any) *testutil.Response {
 		req := withURLParam(newRequest("PATCH", "/api/autopilots/"+autopilotID+"?workspace_id="+testWorkspaceID, body), "id", autopilotID)
 		return testutil.Call(t, testHandler.UpdateAutopilot, req)

@@ -47,6 +47,7 @@ MULTICA_PUBLIC_URL=https://api.multica.example.com
 | `LOG_LEVEL` | 应用默认 | 日志级别 |
 | `MULTICA_SHUTDOWN_HOLD_DURATION` | `0` | 收到终止信号后，开始优雅退出前等待多久 |
 | `MULTICA_RUNTIME_RECONNECT_GRACE` | `3h` | 运行时离线后可重新连接且不终止在途运行的宽限时间；低于 `150s` 时按 `150s` 处理 |
+| `MULTICA_AUTOPILOT_SCHEDULE_JITTER` | `0`（关闭） | 如果 cron 的分钟字段包含 0 或 30，每次触发都会加上由触发器 ID 决定的固定延迟。延迟大于等于零且小于设置的 Go 时长（如 `4m`）。其他时间表不受影响。 |
 | `FF_LOCAL_SEARCH_INDEX` | `on` | Web 和 Desktop 为每个工作区维护本地搜索索引。评论总量超过 16 MiB 的任务只索引任务本身，本地搜索搜不到这些评论里的内容。设为 `off` 可切回由服务端搜索 |
 | `FF_DASHBOARD_HISTORY_365D` | `on` | 在数据统计页开启 365 天时间范围；如果整年统计查询对数据库压力过大可设为 `off` |
 
@@ -140,7 +141,9 @@ MULTICA_PUBLIC_URL=https://api.multica.example.com
 
 | 变量 | 默认值 | 说明 |
 |---|---|---|
-| `MULTICA_MAX_PREVIEW_SIZE` | `2MiB` | 文本和 HTML 在线预览的正文大小上限，最大 `16MiB`。支持正整数字节数或 `KB`/`KiB`、`MB`/`MiB`（均按二进制单位计算）。超过 `16MiB` 的有效值截断为 `16MiB`，非法值回退到默认值。调大上限可能拖慢浏览器预览，尤其是语法高亮和 Markdown 渲染。修改后需重启 API；不改变上传或下载限制。 |
+| `MULTICA_MAX_PREVIEW_SIZE` | `2MiB` | 文本和 HTML 在线预览的正文大小上限，最大 `16MiB`。上限按存储的原文件计算；带字节顺序标记（BOM）的 UTF-16 文件预览时会转成 UTF-8，响应最多可达约 1.5 倍。支持正整数字节数或 `KB`/`KiB`、`MB`/`MiB`（均按二进制单位计算）。超过 `16MiB` 的有效值截断为 `16MiB`，非法值回退到默认值。调大上限可能拖慢浏览器预览，尤其是语法高亮和 Markdown 渲染。修改后需重启 API；不改变上传或下载限制。 |
+
+Word（`.docx`）、Excel（`.xlsx`、`.xls`）和压缩包（`.zip`、`.tar`、`.tar.gz`、`.tgz`）的预览上限为 `16MiB`。仅当 `MULTICA_MAX_PREVIEW_SIZE` 小于 `2MiB` 时，这些文件的预览上限才会降到该值。
 
 ### S3 或兼容存储
 
@@ -182,18 +185,26 @@ MULTICA_PUBLIC_URL=https://api.multica.example.com
 | `REDIS_URL` | 空 | 所有 Redis 功能共用的唯一连接地址，包括共享限流、实时事件、频道 WebSocket 租约和 token cache |
 | `REDIS_CLUSTER_MODE` | `false` | 设为 `true` 后强制使用 Redis Cluster 客户端，单配置地址也适用；集群模式只能使用数据库 0，且要求 `REALTIME_RELAY_MODE=sharded` |
 | `REDIS_DISABLE_CLIENT_NAME` | `false` | 托管 Redis 禁止 `CLIENT SETNAME` 时设为 `true` |
+| `MULTICA_BACKEND_REPLICAS` | `1` | 本部署运行的后端进程数。大于 `1` 时，没有有效的 `REDIS_URL` 后端会拒绝启动，否则每个进程只会把实时事件发给连到自己的客户端。Helm chart 会按 `backend.replicas` 自动设置；用其他方式运行多个后端时请自行设置 |
 | `MULTICA_TASK_MESSAGE_SLOW_FLUSH_INTERVAL` | `2s` | 没人打开的运行，daemon 上报实时 transcript 的间隔；有人打开的运行和 chat 回复保持 `150ms`。需要 `REDIS_URL`；设为 `150ms` 则所有运行都保持实时 |
 | `RATE_LIMIT_AUTH` | `5` | 单 IP 每分钟发送验证码或发起 Google 登录的次数 |
 | `RATE_LIMIT_AUTH_VERIFY` | `20` | 单 IP 每分钟验证验证码的次数 |
 | `RATE_LIMIT_INVITATION_ACTOR_10M` | `10` | 每位邀请人在 10 分钟滑动窗口内可创建的工作区邀请数；设为 `0` 可关闭此项限流 |
 | `RATE_LIMIT_INVITATION_WORKSPACE_24H` | `50` | 同一工作区内所有管理员在 24 小时滑动窗口内可创建的邀请总数；设为 `0` 可关闭此项限流 |
 | `RATE_LIMIT_INVITATION_RECIPIENT_24H` | `6` | 同一规范化收件邮箱跨工作区在 24 小时滑动窗口内可收到的邀请数；设为 `0` 可关闭此项限流 |
+| `RATE_LIMIT_API_PAT_PER_HOUR` | `0` | 每人的个人访问令牌在每个工作区每小时可发出的 API 请求数，不带工作区的请求另计一份；`0` 为不限。需要 `REDIS_URL`。见[限流](/auth-tokens#rate-limits) |
+| `RATE_LIMIT_API_SESSION_PER_HOUR` | `0` | 网页、桌面端、移动端登录会话的同类额度，和令牌分开计；`0` 为不限 |
+| `RATE_LIMIT_API_TASK_PER_HOUR` | `0` | 智能体执行每小时可发出的 API 请求数，按智能体所有者在每个工作区计；`0` 为不限 |
+| `RATE_LIMIT_API_UNAUTHENTICATED_PER_HOUR` | `0` | 同一客户端 IP 每小时允许的认证失败次数，超出后 API 返回 `429` 而不是 `401`；`0` 为不限 |
+| `RATE_LIMIT_API_ACTION` | `enforce` | `enforce` 用 `429` 拒绝超出 `RATE_LIMIT_API_*` 额度的请求；`observe` 只在指标和 `X-RateLimit-*` header 中报告；`off` 关闭 |
 | `RATE_LIMIT_TRUSTED_PROXIES` | 空 | 允许提供 `X-Forwarded-For` 的代理 CIDR，逗号分隔 |
 | `MULTICA_TRUSTED_PROXIES` | 空 | 自动化 webhook 与实时连接使用的可信代理 CIDR |
 
 反向代理后的部署需要填写真实代理网段。不要直接信任所有来源，否则客户端可以伪造转发 IP。
 
 未配置 `REDIS_URL` 时，认证限流会回退到有界的单节点内存按 IP 限流器（IPv6 按 `/64` 聚合），邀请限流同样使用进程内存。配置 `REDIS_URL` 后，两者都在多个副本间共享额度；如果已配置的 Redis 不可用，认证接口与邀请创建都会快速失败（fail closed）并返回可重试的 `503`，避免在失去防护时放行请求。
+
+每小时的 API 限流（`RATE_LIMIT_API_*`）依赖 `REDIS_URL`。未配置时，这些限制不生效。查询 Redis 出错或超时时，限流器放行本次请求且不计数。
 
 ## 文档实时协同编辑 [#live-doc-co-editing]
 
@@ -228,6 +239,7 @@ collab 只能运行单个实例：每篇打开的文档状态都保存在该进�
 | GitHub | `GITHUB_APP_CLIENT_ID` | App 的 Client ID。新连接必需，用于校验操作者能否访问该 installation |
 | GitHub | `GITHUB_APP_CLIENT_SECRET` | 与 Client ID 配对的 client secret，新连接必需 |
 | GitHub | `GITHUB_APP_ID` | 新连接必需，用于验证安装管理权限；也用于 PR 卡片和仓库浏览 |
+| GitHub | `GITHUB_APP_BOT_USER_ID` | 可选。用于提交署名的 GitHub App 机器人账号的数字用户 ID。Multica 优先使用向 GitHub 核实的机器人 ID。通常留空，只有需要备用值时才填写。不要填 App ID。 |
 | GitHub | `GITHUB_APP_PRIVATE_KEY` | 新连接必需，用于验证安装管理权限；也用于 PR 卡片和仓库浏览 |
 | 飞书 | `MULTICA_LARK_SECRET_KEY` | base64 编码的 32 字节凭据加密密钥 |
 | 飞书 | `MULTICA_LARK_WS_PROXY_URL` | 可选，仅用于 Bot WebSocket 握手的固定 HTTP CONNECT 代理地址。不设置时握手使用标准的 `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY` 变量；其他飞书 HTTP 请求始终使用这些标准变量 |
@@ -238,9 +250,9 @@ collab 只能运行单个实例：每篇打开的文档状态都保存在该进�
 | WeChat | `MULTICA_WEIXIN_SECRET_KEY` | Base64 编码的 32 字节密钥，加密微信机器人凭据和扫码状态 |
 | Telegram | `MULTICA_TELEGRAM_TOOL_PROGRESS` | 流式回复中展示的工具步骤：`auto`（默认，私聊显示细节，群聊只显示工作类型）、`off`、`summary` 或 `detail`（开启 **限制查看工具详情** 的智能体仍不显示工具参数） |
 | 自托管 Git | `MULTICA_VCS_INTEGRATION_ENABLED` | Forgejo/Gitea/GitLab 集成开关，compose 默认开启 |
-| 自托管 Git | `MULTICA_VCS_SECRET_KEY` | base64 编码的 32 字节加密密钥（`openssl rand -base64 32`）；未配置时该功能整体不可用 |
+| 自托管 Git | `MULTICA_VCS_SECRET_KEY` | [Git 连接](/vcs-integration)和 Webhook 使用的 32 字节密钥，以 Base64 编码（`openssl rand -base64 32`）。缺少有效密钥时，集成入口仍可显示，但**连接**按钮不可用。 |
 | 密钥轮换 | `MULTICA_<NAME>_SECRET_KEY_PREVIOUS` | 可选的旧版 base64 编码 32 字节密钥，用于不停机轮换 `MULTICA_<NAME>_SECRET_KEY`（支持 `LARK`、`SLACK`、`DINGTALK`、`WECOM`、`WEIXIN`、`TELEGRAM`、`VCS`）。服务端使用新密钥加密，并同时解密新旧两把密钥的密文 |
-| 主题商店 | `MULTICA_THEME_REGISTRY_URL` | 改用其他仓库的 `index.json`，比如官方仓库的 fork；见 [主题与外观](/themes#自托管) |
+| 主题商店 | `MULTICA_THEME_REGISTRY_URL` | 主题源 `index.json` 的完整 HTTP 或 HTTPS 地址。留空使用官方主题源，地址格式无效会关闭商店。见 [主题与外观](/themes#自托管) |
 
 如需在不中断已有连接的情况下轮换集成密钥，先将新密钥写入 `MULTICA_<NAME>_SECRET_KEY`、旧密钥写入 `MULTICA_<NAME>_SECRET_KEY_PREVIOUS` 并部署，随后运行 `server/cmd/rekey_secrets` 重新加密存量数据（步骤见 `server/cmd/rekey_secrets/README.md`），待校验命令以退出码 0 完成后再移除 `*_PREVIOUS`。
 
@@ -250,28 +262,29 @@ collab 只能运行单个实例：每篇打开的文档状态都保存在该进�
 
 ## 服务端 LLM
 
-这组配置用于服务端的辅助生成能力，例如对话标题；它不是智能体运行时使用的 AI 编程工具凭据。
+这组配置用于服务端的辅助生成能力，例如对话标题、后续提问建议和任务自动成题；它不是智能体运行时使用的 AI 编程工具凭据。
 
 | 变量 | 默认值 | 说明 |
 |---|---|---|
 | `MULTICA_LLM_API_KEY` | 空 | OpenAI 兼容 API key |
 | `MULTICA_LLM_BASE_URL` | 空 | OpenAI 兼容 endpoint |
 | `MULTICA_LLM_DEFAULT_MODEL` | `gpt-6-luna` | 请求未指定模型时使用 |
-| `MULTICA_LLM_MAX_RETRIES` | `2` | 单次调用的重试上限；`0` 表示禁用重试，`1`–`5` 表示最多重试 N 次 |
+| `MULTICA_LLM_MAX_RETRIES` | `2` | 每个请求的传输重试次数（`0`–`5`）。设为 `0` 时仍可在调整参数后重新发送请求 |
 | `MULTICA_LLM_DISABLE_THINKING` | `false` | 在每个请求中附带 `chat_template_kwargs: {"enable_thinking": false}`，供支持该字段的网关关闭模型思考 |
 
-`MULTICA_LLM_MAX_RETRIES` 是重试策略的唯一配置源。不设置时使用默认的 2 次；设为 `0` 表示每次调用只发一个请求；设为 1–5 表示最多重试这么多次。它是上限而不是配额：只有可重试的失败才会消耗它，请求成功或调用方自身的超时都会让调用提前结束。其它取值（负数、非数字、大于 5）会让服务启动失败，不会被静默纠正。上限是一个延迟预算：退避从 0.5s 开始翻倍，上限 8s，更大的预算会超出调用方自身的超时，把可重试的失败变成超时失败。重试覆盖连接失败以及 HTTP 408、409、429 和 5xx；其余 4xx 直接返回。服务启动时会以 `llm retry policy` 打印生效策略，其中不包含任何凭据。
+`MULTICA_LLM_MAX_RETRIES` 是重试策略的唯一配置源。不设置时使用默认的 2 次；设为 `0` 表示关闭传输重试；设为 1–5 表示最多重试这么多次。它是上限而不是配额：只有可重试的失败才会消耗它，请求成功或调用方自身的超时都会让调用提前结束。其它取值（负数、非数字、大于 5）会让服务启动失败，不会被静默纠正。上限是一个延迟预算：退避从 0.5s 开始翻倍，上限 8s，更大的预算会超出调用方自身的超时，把可重试的失败变成超时失败。重试覆盖连接失败以及 HTTP 408、409、429 和 5xx；其余 4xx 直接返回。有一个例外不占用这个预算：后续提问建议或任务自动成题的请求收到 HTTP 400，且指明上游不支持某个参数时（`max_completion_tokens`、`reasoning_effort`，或模型只接受默认值的 `temperature`），服务端会调整该参数后重发，每次调用最多两次。设为 `0` 时同样如此。服务启动时会以 `llm retry policy` 打印生效策略，其中不包含任何凭据。
 
-`MULTICA_LLM_DISABLE_THINKING` 面向"模型会先跑一段推理（thinking）并吃掉辅助调用延迟预算"的网关。设为 `true`（或 `1`）时，服务端会在每个请求体中附带 `chat_template_kwargs: {"enable_thinking": false}`；支持透传该字段的网关（vLLM/sglang 类部署、部分 GLM/Qwen 系的 LiteLLM 路由）会因此跳过思考阶段。标准 OpenAI 端点会拒绝未知的请求体字段，所以仅在上游接受时启用。GPT-5.6 系模型和 GPT-6 Luna 在后续提问建议请求中已由服务端附带 `reasoning_effort: none`。会话自动命名不发送推理字段；只有当所配置的上游接受 `chat_template_kwargs` 时，此项才会影响它。可接受的取值为 `true`/`false` 和 `1`/`0`（不区分大小写）；其它取值会让服务启动失败。启动日志会在重试策略旁打印生效状态。
+`MULTICA_LLM_DISABLE_THINKING` 面向"模型会先跑一段推理（thinking）并吃掉辅助调用延迟预算"的网关。设为 `true`（或 `1`）时，服务端会在每个请求体中附带 `chat_template_kwargs: {"enable_thinking": false}`；支持透传该字段的网关（vLLM/sglang 类部署、部分 GLM/Qwen 系的 LiteLLM 路由）会因此跳过思考阶段。标准 OpenAI 端点会拒绝未知的请求体字段，所以仅在上游接受时启用。GPT-5.6 系模型和 GPT-6 Luna 在 JSON 辅助请求（后续提问建议和任务自动成题）中已由服务端附带 `reasoning_effort: none`。会话自动命名不发送推理字段；只有当所配置的上游接受 `chat_template_kwargs` 时，此项才会影响它。可接受的取值为 `true`/`false` 和 `1`/`0`（不区分大小写）；其它取值会让服务启动失败。启动日志会在重试策略旁打印生效状态。
 
 DeepSeek 官方 API 无需额外配置。DeepSeek 模型默认开启思考模式，所以当 `MULTICA_LLM_BASE_URL` 指向 `api.deepseek.com`（例如 `https://api.deepseek.com`）时，服务端会自动在每个请求体中附带 `thinking: {"type": "disabled"}`。其它上游（包括 OpenAI）都不会收到这个字段。架在 DeepSeek 前面的网关或中转服务不会被识别，请求格式保持不变。
 
-有两个功能会使用这一层，它们都会把聊天内容发送到你配置的 endpoint：
+有三个功能会使用这一层，它们都会把相应内容发送到你配置的 endpoint：
 
-- **对话标题自动生成** —— 发送新对话中用户的第一条消息，原文发送。附件不会包含在内。
+- **对话标题自动生成** —— 发送新对话中用户的第一条消息；超过 2000 个字符时，只发送开头和结尾各 1000 个字符。附件不会包含在内。
 - **后续提问建议**（智能体回复下方的按钮）—— 发送对话末尾的内容：最多 6 条消息，其中被追问的那条回复上限 3000 字符，更早的每条上限 800 字符。
+- **任务标题自动生成** —— 仅在创建任务时标题留空且正文非空时触发（不超过 60 个字符的单行纯文本会直接作为标题，不调用模型）。发送清理后的任务描述（超过 2000 字符时仅发送开头和结尾各 1000 字符）；从评论创建子任务时，还会附带最多 800 字符的只读背景上下文，内容来自清理后的父任务标题和所选评论。附件链接、签名下载链接和内部提及 UUID 会在发送前过滤，附件文件本身从不包含在内。
 
-API key 与 base URL 都为空时，这一层关闭，不会发出任何上游请求——上面两个功能都不再发送内容。如果你的政策不允许这一层把聊天内容发到部署之外，这就是受支持的配置方式：对话继续使用客户端根据第一条消息生成的标题，后续提问按钮不再出现，其余功能不受影响。
+API key 与 base URL 都为空时，这一层关闭，不会发出任何上游请求——上面三个功能都不再发送内容。如果你的政策不允许这一层把聊天、任务或评论内容发到部署之外，这就是受支持的配置方式：对话继续使用客户端根据第一条消息生成的标题，后续提问按钮不再出现，留空标题的任务会在本地截取正文首句作为标题，其余功能不受影响。
 
 <Callout type="info">
 这只覆盖辅助生成这一层。智能体执行是另一条数据路径：智能体回复对话时，由你的守护进程调用该智能体的 AI 编程工具，用的是那个工具自己的凭据，守护进程不会把上面的 `MULTICA_LLM_*` 配置传给它。（智能体自身需要的运行级 Multica 连接变量由守护进程单独注入。）把上面的变量留空不影响这条路径——它由智能体的运行时配置决定。
@@ -291,14 +304,16 @@ API key 与 base URL 都为空时，这一层关闭，不会发出任何上游�
 | `MULTICA_DAEMON_HEARTBEAT_INTERVAL` | `15s` | 基础心跳间隔。回退到 HTTP 批量发送时，服务端可以延长此间隔，但不能缩短 |
 | `MULTICA_DAEMON_MAX_CONCURRENT_TASKS` | `20` | 单个守护进程的并发运行上限 |
 | `MULTICA_AGENT_TIMEOUT` | `0` | 单次执行的绝对时限；`0` 表示不设置 |
-| `MULTICA_AGENT_IDLE_WATCHDOG` | `2h` | 没有输出且没有工具执行时的静默上限；`0` 表示整套 watchdog 关闭；Codex `clock.sleep`（最长 `12h`）期间的静默不计入，等 sleep 结束或过了它声明的结束时间才开始计时；Claude Code 运行中自己启动的后台任务（`run_in_background`、后台 agent、Monitor）还在跑或其结果尚未处理时，运行会保持进行中且没有输出，这段等待计入静默 |
+| `MULTICA_AGENT_IDLE_WATCHDOG` | `2h` | 没有输出且没有工具执行时的静默上限；`0` 表示整套 watchdog 关闭；Codex `clock.sleep`（最长 `12h`）期间的静默不计入，等 sleep 结束或过了它声明的结束时间才开始计时；Claude Code 上报会话状态时，运行中自己启动的非 ambient 后台任务（`run_in_background`、后台 agent、Monitor）还在跑或其结果尚未处理时，运行会保持进行中且没有输出，这段等待计入静默；不上报会话状态时，运行在首个结果处结束，若这类任务仍在跑则运行失败 |
 | `MULTICA_AGENT_TOOL_WATCHDOG` | 同 `MULTICA_AGENT_IDLE_WATCHDOG` | 单个工具调用持续静默的上限；只有希望工具比模型有更多余量时才单独设置，`0` 表示工具执行期间永不强制停止。Cursor 的后台 shell 在它启动的进程退出前一直算作执行中；到达这个上限时，守护进程会停止这些进程，并给 Cursor 一段新的 watchdog 预算来产出终态结果。若进程归属或清理无法验证，则回到普通的运行取消策略 |
+| `MULTICA_AGENT_PROCESS_CLEANUP` | `run` | 仅 Linux 和 macOS。`run` 在运行结束时停止这次运行启动的所有进程；`group` 只停止运行时的进程组，与旧版本相同。见[运行启动的进程](/daemon-runtimes#run-processes) |
 | `MULTICA_OPENCODE_IDLE_WATCHDOG` | `10m` | OpenCode 专用静默阈值 |
 | `MULTICA_CODEX_SEMANTIC_INACTIVITY_TIMEOUT` | idle 与 tool 预算中较大的值；守护进程的 watchdog 关闭时为 `10m` | Codex 语义静默阈值。Codex 的计时器无法判断是否正在执行工具。`MULTICA_AGENT_IDLE_WATCHDOG` 为 `0` 且未设置此变量时，Codex 使用自己的默认值 `10m`。Codex `clock.sleep`（最长 `12h`）期间会等到声明的结束时间再加最多 `1m`，且从 sleep 开始起至少等满此阈值。 |
 | `MULTICA_CODEX_FIRST_TURN_TIMEOUT` | `0` | 显式覆盖 Codex 首轮无进展上限；`0` 保持默认值。实际首轮等待仍受 `MULTICA_CODEX_SEMANTIC_INACTIVITY_TIMEOUT` 和总执行超时限制——需将 `MULTICA_CODEX_SEMANTIC_INACTIVITY_TIMEOUT` 设为严格大于此值（并留出余量），否则等待会被截断至该值，且会跳过模型目录启动重试。设为相等还不够：语义计时器先启动，两者相等时仍可能丢失该重试 |
 | `MULTICA_CODEX_HANDSHAKE_TIMEOUT` | `30s`；`thread/start`、`thread/resume`：`60s` | Codex app-server 启动握手上限；显式设置后会统一覆盖两类预算 |
 | `MULTICA_CODEX_MEMORY` | 关闭 | 设为 `1`、`true`、`yes` 或 `on` 时，在守护进程管理的 Codex 运行中保留 Codex 原生记忆；默认按运行关闭，见 [Codex 原生记忆与子智能体](/daemon-runtimes#codex-memory) |
 | `MULTICA_CODEX_MULTI_AGENT` | 关闭 | 取值同上，保留 Codex 原生子智能体。父线程结束时运行即判为结束，子智能体未交回的结果会丢失 |
+| `MULTICA_CODEX_INHERIT_USER_HOOKS` | 关闭 | 设为 `1`、`true`、`yes` 或 `on` 可[继承 Codex 用户级 Hooks](/daemon-runtimes#codex-hooks)。设为 `0` 可覆盖配置中的 `codex_inherit_user_hooks`，关闭继承。修改后重启守护进程。`daemon start` 没有对应参数。 |
 | `MULTICA_CODEX_TURN_INTERRUPT_TIMEOUT` | `2s` | 任务取消后等待 Codex app-server 确认 `turn/interrupt` 并发出 `turn/completed` 的宽限期，以便在强制清理进程前保留最终 token 用量。主机异常缓慢时，可根据 daemon 日志记录的中断延迟调整 |
 | `MULTICA_DAEMON_AUTO_UPDATE` | Cloud `true`；自托管 `false` | 是否自动检查并更新 CLI |
 | `MULTICA_DAEMON_AUTO_UPDATE_INTERVAL` | `6h` | 检查更新的间隔 |
@@ -327,6 +342,9 @@ API key 与 base URL 都为空时，这一层关闭，不会发出任何上游�
 | `MULTICA_GC_ARTIFACT_TTL` | `12h` | 从运行结束到守护进程清理可重新生成内容的时间。下一行的目录名规则仅作用于未关闭任务及托管工作目录未归档聊天的 `workdir/` 下。守护进程管理的 Codex 缓存也适用相同时长。设为 `0` 可保留这些缓存 |
 | `MULTICA_GC_ARTIFACT_PATTERNS` | `node_modules,.next,.turbo,dist,build,out,.vite,.cache,.nuxt,.svelte-kit,coverage,.parcel-cache,.pnpm-store,target,.venv,venv,__pycache__,.pytest_cache,.mypy_cache,.ruff_cache,.tox,DerivedData,Pods,.gradle,.dart_tool,.build` | 按目录名匹配 `workdir/` 下可再生成内容，逗号分隔。保留被 Git 跟踪的文件、嵌套仓库与符号链接；`dist`、`build`、`out`、`target`、`venv`、`coverage` 等通用名称还需在 Git 检出内经 `.gitignore` 确认。设置后**替换**默认列表；含 `/` 或 `\` 的项会被忽略 |
 | `MULTICA_GC_MAX_BYTES` | `50GiB` | 工作区根目录的软磁盘配额上限（支持字节数或 `KB`/`KiB`/`MB`/`MiB`/`GB`/`GiB`/`TB`/`TiB`）。超限时按安全优先级 LRU 驱逐（终态目录 → 构建产物 → 干净无改动/已合入检出 → 干净已推送检出）；`0` 表示关闭 |
+| `MULTICA_GC_GO_CACHE_MAX_BYTES` | `20GiB` | 各次运行共用的 Go 构建缓存（`~/.multica` 下的 `cache/go-build`，以 `GOCACHE` 提供给运行）的容量上限。超限时从最久未使用的条目开始删除；最近 2 小时内用过的条目和有进程正在运行的可执行文件会保留。`0` 表示运行继续使用你自己的 Go 缓存，守护进程不会清理它。你自己设置的 `GOCACHE`（守护进程的环境变量、`go env -w` 或智能体的自定义环境变量）保持不变 |
+| `MULTICA_GC_DISK_LOW_WATERMARK` | `30GiB` | 工作区根目录所在卷的剩余空间低于该值时立即清理，不等下一轮：先清理共用的 Go 构建缓存，仍不足的部分再按 `MULTICA_GC_MAX_BYTES` 的配额优先级回收（该配额为 `0` 时跳过）。最多取卷容量的 15%，但不低于 `MULTICA_GC_DISK_CRITICAL_WATERMARK`；`0` 表示关闭 |
+| `MULTICA_GC_DISK_CRITICAL_WATERMARK` | `5GiB` | 剩余空间低于该值时，守护进程暂停领取新任务，空间恢复后继续。运行中的任务不受影响，`multica daemon status` 会显示原因。默认值最多取卷容量的 10%，自行设置的值按原值生效；`0` 表示关闭 |
 | `MULTICA_GC_REPO_TTL` | `30d` | 不再被引用、也没有 worktree 的裸仓库缓存，多久没有检出后删除；`0` 表示不删 |
 | `MULTICA_GC_REPO_MAINTENANCE_ENABLED` | `true` | 删掉过期的智能体分支后，是否对空闲仓库缓存运行 `git reflog expire` 和 `git gc`；设为 `false` 只关掉这一步 |
 | `MULTICA_GC_REPO_PRUNE_AGE` | `7d` | 裸仓库维护执行 `git reflog expire` 和 `git gc --prune` 时使用的过期窗口 |
@@ -449,6 +467,7 @@ multica config show
 | `agent_tool_watchdog` | 同 `agent_idle_watchdog` | 工具执行期间的静默上限；`0s` 表示守护进程的 watchdog 不会因工具静默而停止执行，此时执行只受 `agent_timeout` 限制，而它默认不限制 |
 | `codex_semantic_inactivity_timeout` | 派生 | Codex 语义静默阈值。未设置时取 idle 与 tool watchdog 预算中较大的那个；tool 预算为 `0` 时回落到 idle 预算；只有整套 watchdog 关闭时才保留 Codex 自己的 `10m`；Codex `clock.sleep`（最长 `12h`）期间会等到声明的结束时间再加最多 `1m`，且从 sleep 开始起至少等满此阈值 |
 | `codex_handshake_timeout` | `30s`；`thread/start`、`thread/resume`：`60s` | Codex app-server 启动握手上限；显式设置后会统一覆盖两类预算 |
+| `codex_inherit_user_hooks` | `false` | [继承用户级 Hooks](/daemon-runtimes#codex-hooks) |
 | `disable_auto_update` | 跟随环境 | `true` 关闭自动更新；`false` 清除本地覆盖，回到环境变量或默认 |
 | `auto_update_check_interval` | `6h` | 检查更新的间隔 |
 | `disable_auto_reload` | 跟随环境 | `true` 让守护进程不再跟随磁盘上被替换的二进制；`false` 清除本地覆盖。与 `disable_auto_update` 分开解析 |

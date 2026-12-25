@@ -64,6 +64,7 @@ afterEach(() => {
 
 function mountComposer() {
   const queryClient = createQueryClient();
+  queryClient.setDefaultOptions({ queries: { ...queryClient.getDefaultOptions().queries, retryDelay: 0 } });
   return render(
     <QueryClientProvider client={queryClient}>
       <I18nProvider locale="en" resources={resources}>

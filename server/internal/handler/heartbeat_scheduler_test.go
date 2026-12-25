@@ -8,6 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/service"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -332,7 +333,7 @@ func TestBatchedHeartbeatScheduler_DeletedReceiptInvalidatesRuntime(t *testing.T
 	if err := sched.Schedule(context.Background(), rt.ID, rt.WorkspaceID); err != nil {
 		t.Fatalf("Schedule: %v", err)
 	}
-	if _, err := testPool.Exec(context.Background(), `DELETE FROM agent_runtime WHERE id = $1`, runtimeID); err != nil {
+	if _, err := testPool.Exec(context.Background(), testutil.DeleteRuntimeByID, runtimeID); err != nil {
 		t.Fatalf("delete runtime before flush: %v", err)
 	}
 

@@ -30,6 +30,7 @@ import (
 
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/integrations/channel/engine"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
@@ -153,7 +154,7 @@ func seedSiblingTurn(t *testing.T, pool *pgxpool.Pool, turn boundTurn) boundTurn
 	t.Cleanup(func() {
 		_, _ = pool.Exec(ctx, `DELETE FROM chat_message WHERE task_id = $1`, inputTaskID)
 		_, _ = pool.Exec(ctx, `DELETE FROM channel_task_delivery WHERE task_id = $1`, sibling.taskID)
-		_, _ = pool.Exec(ctx, `DELETE FROM agent_task_queue WHERE id = ANY($1)`,
+		_, _ = pool.Exec(ctx, testutil.DeleteTasksWhere(`id = ANY($1)`),
 			[]string{sibling.taskID, inputTaskID})
 	})
 	exec := func(sql string, args ...any) {

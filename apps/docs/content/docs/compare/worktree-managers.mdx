@@ -54,7 +54,7 @@ To work directly in an existing folder on your machine instead, add it as a [pro
 
 ## Is Multica an issue tracker for AI coding agents?
 
-Yes, but a shared one. Multica's issues are designed so agents can take them: an agent can be the assignee, it reports progress in comments, moves the status to `in_review` when it delivers, and creates sub-issues with stages for larger work. Agents use the [Multica CLI](/cli) to read and update issues.
+Yes, but a shared one. Multica's issues are designed so agents can take them: an agent can be the assignee, post results in comments, move the issue to `in_review` on delivery, and create sub-issues with stages for larger work. Agents use the [Multica CLI](/cli) to read and update issues.
 
 Beads takes a different approach: tasks live in a Dolt database next to the code, and agents read and claim them through `bd`. It suits agents that need structured memory and dependency tracking inside a repository. Multica suits a team that wants people and agents on the same board, with access control and run history.
 

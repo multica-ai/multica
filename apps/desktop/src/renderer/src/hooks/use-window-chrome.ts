@@ -83,11 +83,11 @@ export function useWindowChrome(): WindowChromeGeometry {
 
 /**
  * Marks `<html data-titlebar-overlay="true">` while Windows caption buttons
- * overlay the window, so globals.css can publish their width as
- * `--window-controls-inset-end`. Full-window overlays from shared views (the
- * attachment viewer, the deliverables overview) portal to `<body>`, outside
- * the tab bar and issue frame that carry their own marker, and pad their
- * top-right controls by this inset. Mount once per window, at the App root.
+ * overlay the window, so globals.css can publish their height as
+ * `--window-controls-inset-top`. Sheets and full-window overlays from shared
+ * views (the attachment viewer, the deliverables overview) portal to
+ * `<body>`, outside the tab bar and issue frame that carry their own marker,
+ * and start below this inset. Mount once per window, at the App root.
  */
 export function useWindowControlsRootMarker(): void {
   const { hasTitleBarOverlay } = useWindowChrome();

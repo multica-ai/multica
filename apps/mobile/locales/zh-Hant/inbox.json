@@ -85,6 +85,8 @@
     "run_limit_blocked": "已達到上限，本次執行被阻止",
     "app_tool_calls_limit_blocked": "本月 AI 代理無法再呼叫應用工具",
     "app_action_requested": "等待你確認",
+    "agent_question": "等你回答",
+    "question_follow_up": "待跟進",
     "app_action_reminder": "確認即將過期",
     "app_connect_requested": "請連線應用",
     "app_action_result": "應用操作結果",

@@ -269,7 +269,7 @@ func TestDaemonRegister_ConcurrentRegistrationsHaveOneOwner(t *testing.T) {
 	f := newOwnershipFixture(t, "regrace")
 	daemonID := "race-" + uuid.NewString()
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent_runtime WHERE workspace_id = $1 AND daemon_id = $2`, testWorkspaceID, daemonID)
+		testPool.Exec(context.Background(), testutil.DeleteRuntimesWhere(`workspace_id = $1 AND daemon_id = $2`), testWorkspaceID, daemonID)
 	})
 
 	users := []string{testUserID, f.attackerID}
@@ -316,7 +316,7 @@ func TestDaemonRegister_LegacyMergeRequiresOwnershipOfBothRows(t *testing.T) {
 	f := newOwnershipFixture(t, "legacymerge")
 	attackerDaemon := "attacker-" + uuid.NewString()
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent_runtime WHERE workspace_id = $1 AND daemon_id = $2`, testWorkspaceID, attackerDaemon)
+		testPool.Exec(context.Background(), testutil.DeleteRuntimesWhere(`workspace_id = $1 AND daemon_id = $2`), testWorkspaceID, attackerDaemon)
 	})
 
 	// The attacker's own registration succeeds, but naming the victim's
@@ -344,7 +344,7 @@ func TestDaemonRegister_LegacyMergeRequiresOwnershipOfBothRows(t *testing.T) {
 	// The owner migrating their own machine still merges.
 	ownerDaemon := "owner-new-" + uuid.NewString()
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent_runtime WHERE workspace_id = $1 AND daemon_id = $2`, testWorkspaceID, ownerDaemon)
+		testPool.Exec(context.Background(), testutil.DeleteRuntimesWhere(`workspace_id = $1 AND daemon_id = $2`), testWorkspaceID, ownerDaemon)
 	})
 	testutil.Call(t, testHandler.DaemonRegister, registerAs(testUserID, ownerDaemon, f.victimDaemon)).Want(http.StatusOK)
 	if rowExists(t, "agent_runtime", f.victimRuntime) {

@@ -69,17 +69,27 @@ func legacyMembershipKey(userID, workspaceID string) string {
 // Get returns whether the user is a cached member of the workspace.
 // Returns false on miss or any Redis error.
 func (c *MembershipCache) Get(ctx context.Context, userID, workspaceID string) (ok bool) {
+	ok, err := c.Lookup(ctx, userID, workspaceID)
+	if err != nil {
+		slog.Warn("membership_cache: get failed; falling back to DB", "error", err)
+	}
+	return ok
+}
+
+// Lookup is Get for a caller that must tell a miss from a failing Redis: err
+// is nil on a hit or a miss, and set only when Redis could not answer.
+func (c *MembershipCache) Lookup(ctx context.Context, userID, workspaceID string) (bool, error) {
 	if c == nil {
-		return false
+		return false, nil
 	}
 	v, err := c.rdb.Get(ctx, membershipKey(userID, workspaceID)).Result()
-	if err != nil {
-		if !errors.Is(err, redis.Nil) {
-			slog.Warn("membership_cache: get failed; falling back to DB", "error", err)
-		}
-		return false
+	if errors.Is(err, redis.Nil) {
+		return false, nil
 	}
-	return v == membershipCachedValue
+	if err != nil {
+		return false, err
+	}
+	return v == membershipCachedValue, nil
 }
 
 // Set caches the existence of membership for the given user+workspace pair,

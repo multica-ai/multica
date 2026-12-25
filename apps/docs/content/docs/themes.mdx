@@ -1,6 +1,6 @@
 ---
 title: Themes and appearance
-description: Pick light or dark mode and a theme, install community themes from the theme store, keep them up to date, import your own, and get back to the default when a theme breaks something.
+description: Pick light or dark mode and a theme, install official and community themes from the theme store, keep them up to date, import your own, and get back to the default when a theme breaks something.
 ---
 
 import { Callout } from "fumadocs-ui/components/callout";
@@ -16,7 +16,7 @@ import { Step, Steps } from "fumadocs-ui/components/steps";
 
 **Mode** is Light, Dark, or System (follows your operating system). You can also type "theme" in the search box (`⌘K`) to switch it.
 
-**Theme** sets the colors, borders, shadows, and corners across the app. Multica comes with Default, Pop, GitHub, Blueprint, and Notion; pick one from the dropdown. **Manage**, next to it, is where you install, update, and remove other themes. A theme supports light mode, dark mode, or both, and follows the mode you picked.
+**Theme** sets the colors, borders, shadows, and corners across the app. Multica ships with **Default** built in; install official and community themes—including Pop, GitHub, Blueprint, and Notion—from the **Theme store** button next to the dropdown. A theme supports light mode, dark mode, or both, and follows the mode you picked.
 
 Some themes come with options, such as an accent color or a page width. They show up under **Theme options** while that theme is in use; **Reset options** puts them back to the theme's defaults.
 
@@ -26,7 +26,7 @@ The rest of the page is independent of the theme:
 |---|---|
 | **Interface text** | Font and size for menus, buttons, lists, the sidebar, and headings. |
 | **Content text** | Font, size, and line height for issue descriptions, comments, chat, and documents, plus the code font. |
-| **Layout and accessibility** | Row density in lists, Reduce motion, and Increase contrast. |
+| **Layout and accessibility** | Page width (Standard, Wide, Full; also via `⌘K` and `⇧W`), Density (lists, boards, and detail pages), Reduce motion, and Increase contrast. |
 
 Content text matches the interface size by default. Moving the content font-size slider sets a separate size; turn on **Match interface size** to follow the interface again. These sliders change text size, not spacing or layout.
 
@@ -34,9 +34,9 @@ When you pick a font other than the default, or turn on Increase contrast, your 
 
 ## The theme store
 
-**Manage** opens one window with the themes you installed and the community theme store. The built-in themes aren't listed there; they are always in the dropdown. Search by name or author, and turn on **Show installed only** to hide what you don't have.
+**Theme store** opens one window with the themes you installed plus official and community themes. Default isn't listed there; it is always in the dropdown. Search by name or author, and turn on **Show installed only** to hide what you don't have.
 
-Each store theme has a card with a screenshot (switch between its light and dark screenshot in the corner), its author, a description, how many times it has been downloaded, and a link to its GitHub repository. Themes you haven't installed are listed most downloaded first.
+Each store theme has a card with a screenshot (switch between its light and dark screenshot in the corner), its author, a description, how many times it has been downloaded, and a link to its GitHub repository. Store themes are sorted by download count, including those already installed.
 
 <Steps>
 <Step>
@@ -59,10 +59,12 @@ Click **Use** on an installed theme, or pick any theme from the dropdown. The th
 
 Click **Remove** on an installed theme. If it was in use, Multica goes back to Default.
 
+On Desktop, a theme listed under **Themes folder** has no **Remove** button. Click **Open themes folder** and move its folder or `.zip` out of that directory.
+
 </Step>
 </Steps>
 
-Store themes are written by the community and checked automatically before they are listed: they cannot run code, load anything from the internet, or use files outside the theme. A theme can still restyle every page, including dialogs and warnings.
+Store themes include official and community themes, and all of them are checked automatically before they are listed: they cannot run code, load anything from the internet, or use files outside the theme. A theme can still restyle every page, including dialogs and warnings.
 
 The download count includes every install and every update, from everyone who uses the same Multica server.
 
@@ -109,7 +111,9 @@ A self-hosted server lists the official registry, [multica-ai/multica-themes](ht
 
 | Variable | Effect |
 |---|---|
-| `MULTICA_THEME_REGISTRY_URL` | Points the store at another registry's `index.json`, for example a fork of the official one. |
+| `MULTICA_THEME_REGISTRY_URL` | Use an absolute HTTP or HTTPS URL for the registry’s `index.json`. Leave the variable empty to use the official registry. |
+
+If the URL is malformed, the server starts with the store disabled and logs `theme store: turned off`. With installed themes, **Manage** replaces **Theme store**. Otherwise there is no button. Correct or clear the URL and restart the server with the new configuration.
 
 See [Environment variables](/environment-variables) for the rest of the server configuration.
 

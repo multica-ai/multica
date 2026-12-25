@@ -90,6 +90,7 @@ function ReceivingComposer({ ready, target = "session" }: { ready: boolean; targ
 
 function mountComposer(ready: boolean, target = "session") {
   const client = createQueryClient();
+  client.setDefaultOptions({ queries: { ...client.getDefaultOptions().queries, retryDelay: 0 } });
   const tree = (isReady: boolean) => <QueryClientProvider client={client}>
     <I18nProvider locale="en" resources={resources}>
       <ReceivingComposer ready={isReady} target={target} />

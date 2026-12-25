@@ -491,6 +491,14 @@ func (h *Handler) ConnectTeamApp(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if h.ConnectedApps.IsDisabledBuiltinApp(req.ToolkitSlug) {
+		writeFeatureDisabled(w, "apps_not_configured", connectedapps.AppLabel(req.ToolkitSlug)+" is not configured on this server")
+		return
+	}
+	if h.ConnectedApps.IsCLIApp(req.ToolkitSlug) {
+		writeError(w, http.StatusBadRequest, connectedapps.ErrLarkScopeUnsupported.Error())
+		return
+	}
 	// Reauthorizing the app's existing team account is always allowed. A new
 	// one is an addition; an observed one is recorded by the callback once
 	// the account is written (TeamAppConnectGate), so only rejections are
@@ -507,10 +515,6 @@ func (h *Handler) ConnectTeamApp(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-	}
-	if h.ConnectedApps.IsCLIApp(req.ToolkitSlug) {
-		writeError(w, http.StatusBadRequest, connectedapps.ErrLarkScopeUnsupported.Error())
-		return
 	}
 	var url string
 	var err error
@@ -540,8 +544,15 @@ func (h *Handler) ConnectPersonalApp(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if h.ConnectedApps.IsDisabledBuiltinApp(req.ToolkitSlug) {
+		writeFeatureDisabled(w, "apps_not_configured", connectedapps.AppLabel(req.ToolkitSlug)+" is not configured on this server")
+		return
+	}
 	if h.ConnectedApps.IsCLIApp(req.ToolkitSlug) {
-		writeError(w, http.StatusBadRequest, "Feishu / Lark connects through the /api/apps/lark/* device flow")
+		// Older desktop/web clients without the native Feishu / Lark device
+		// flow call this endpoint and display the error string verbatim.
+		writeErrorCode(w, http.StatusBadRequest, "client_update_required",
+			connectedapps.AppLabel(req.ToolkitSlug)+" requires a newer Multica client to connect. Update your app and try again.")
 		return
 	}
 	var url string
@@ -681,6 +692,14 @@ func (h *Handler) RequestTeamApp(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	if !h.ConnectedApps.Catalog(ctx, workspaceID).Allows(slug) {
 		writeError(w, http.StatusForbidden, "this workspace does not allow this app")
+		return
+	}
+	if h.ConnectedApps.IsDisabledBuiltinApp(slug) {
+		writeFeatureDisabled(w, "apps_not_configured", connectedapps.AppLabel(slug)+" is not configured on this server")
+		return
+	}
+	if h.ConnectedApps.IsCLIApp(slug) {
+		writeError(w, http.StatusBadRequest, connectedapps.ErrLarkScopeUnsupported.Error())
 		return
 	}
 	var agentID pgtype.UUID
@@ -1211,7 +1230,7 @@ func (h *Handler) UpdateAgentApps(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, "invalid app")
 			return
 		}
-		if h.ConnectedApps.IsCLIApp(slug) && app.AccountScope == connectedapps.ScopeTeam {
+		if connectedapps.IsBuiltinCLIApp(slug) && app.AccountScope == connectedapps.ScopeTeam {
 			writeError(w, http.StatusBadRequest, connectedapps.ErrLarkScopeUnsupported.Error())
 			return
 		}
@@ -1392,7 +1411,7 @@ func (h *Handler) ListAppRequests(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		session, serr := h.Queries.GetChatSession(ctx, sessionID)
-		if serr != nil || session.WorkspaceID != workspaceID || session.CreatorID != member.UserID {
+		if serr != nil || session.IsProjectChannel || session.WorkspaceID != workspaceID || session.CreatorID != member.UserID {
 			writeError(w, http.StatusNotFound, "chat session not found")
 			return
 		}

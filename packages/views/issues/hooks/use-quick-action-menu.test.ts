@@ -3,7 +3,11 @@ import { Editor } from "@tiptap/core";
 import type { Node } from "@tiptap/pm/model";
 import type { Agent, AgentSkillSummary, AgentTask, MemberWithUser, Squad, TimelineEntry } from "@multica/core/types";
 import { createEditorExtensions } from "../../editor/extensions";
-import { resolveIssueSlashSkills, type IssueSlashSkillContext } from "./use-quick-action-menu";
+import {
+  resolveIssueSlashSkills,
+  resolvePreviewSlashSkills,
+  type IssueSlashSkillContext,
+} from "./use-quick-action-menu";
 
 const editors: Editor[] = [];
 
@@ -162,6 +166,7 @@ describe("resolveIssueSlashSkills", () => {
     const allowed = agent("allowed", [
       skill("enabled"),
       skill("disabled", { enabled: false }),
+      skill("restricted", { restricted: true }),
     ]);
     const archivedSquadLeader = agent("squad-leader", [skill("archived-squad-skill")]);
     const assignee = agent("assignee", [skill("assignee-skill")]);
@@ -426,5 +431,21 @@ describe("resolveIssueSlashSkills", () => {
       parentId: parent.id,
       timeline: [parent],
     })).map((item) => item.id)).toEqual(["assignee-skill"]);
+  });
+});
+
+describe("resolvePreviewSlashSkills", () => {
+  it("offers the previewed targets' enabled skills the viewer can open, once each", () => {
+    const first = agent("first", [
+      skill("shared"),
+      skill("disabled", { enabled: false }),
+      skill("restricted", { restricted: true }),
+    ]);
+    const second = agent("second", [skill("shared"), skill("own")]);
+
+    expect(
+      resolvePreviewSlashSkills([{ id: first.id }, { id: second.id }, { id: "missing" }], [first, second])
+        .map((item) => item.id),
+    ).toEqual(["shared", "own"]);
   });
 });

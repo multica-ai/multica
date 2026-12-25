@@ -237,16 +237,34 @@ describe("useRealtimeSync — project recent activity", () => {
     expect(listProjects).toHaveBeenCalledTimes(1);
   });
 
-  it("refreshes project progress when a label is deleted", async () => {
-    const { anyHandlers } = mount(false);
-    const progressKey = projectKeys.progress("ws-1", "project-1");
-    qc.setQueryData(progressKey, { by_label: [] });
+  it("leaves the project list alone on non-status, non-project issue:updated edits until an activity view opens", async () => {
+    const { handlers } = mount(false);
+    const fullIssue = {
+      id: "issue-1",
+      workspace_id: "ws-1",
+      project_id: "project-1",
+      status: "in_progress",
+      title: "Edited title",
+      description: "Edited description",
+      revision: 2,
+    };
 
     act(() => {
-      for (const handler of anyHandlers) handler({ type: "label:deleted", payload: { label_id: "label-1" } });
+      handlers["issue:updated"]?.({
+        issue: fullIssue,
+        status_changed: false,
+        project_changed: false,
+        assignee_changed: false,
+        parent_changed: false,
+      });
     });
-    await advance(200);
+    await advance(2_000);
+    expect(listProjects).not.toHaveBeenCalled();
+    expect(isInvalidated()).toBe(false);
 
-    expect(qc.getQueryState(progressKey)?.isInvalidated).toBe(true);
+    openProjectsPage();
+    await advance(0);
+    expect(listProjects).toHaveBeenCalledTimes(1);
+    expect(cachedActivity()).toBe("2026-11-15T03:00:00Z");
   });
 });

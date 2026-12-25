@@ -187,6 +187,8 @@ func TestTaskSupplementNegotiationFailsClosed(t *testing.T) {
 		{name: "antigravity negotiated", provider: "antigravity", daemonAdvertises: true, wantCapabilityRow: true},
 		{name: "hermes negotiated", provider: "hermes", daemonAdvertises: true, wantCapabilityRow: true},
 		{name: "mcode negotiated", provider: "mcode", daemonAdvertises: true, wantCapabilityRow: true},
+		{name: "opencode negotiated", provider: "opencode", daemonAdvertises: true, wantCapabilityRow: true},
+		{name: "opencode old daemon", provider: "opencode", daemonAdvertises: false, wantCapabilityRow: false},
 		{name: "pi old daemon", provider: "pi", daemonAdvertises: false, wantCapabilityRow: false},
 		{name: "claude old daemon", provider: "claude", daemonAdvertises: false, wantCapabilityRow: false},
 		{name: "old daemon", provider: "codex", daemonAdvertises: false, wantCapabilityRow: false},
@@ -221,7 +223,7 @@ func TestTaskSupplementCapabilityDoesNotBreakNonIssueStarts(t *testing.T) {
 	if testHandler == nil {
 		t.Skip("database not available")
 	}
-	for _, provider := range []string{"codex", "claude", "grok", "cursor", "kiro", "pi", "antigravity", "hermes", "mcode"} {
+	for _, provider := range []string{"codex", "claude", "grok", "cursor", "kiro", "pi", "antigravity", "hermes", "mcode", "opencode"} {
 		t.Run(provider, func(t *testing.T) {
 			runtimeID := dbfx.Runtime(t, "supplement-no-issue", testutil.Cols{"provider": provider})
 			agentID := dbfx.Agent(t, "Supplement no issue", runtimeID)
@@ -244,7 +246,7 @@ func TestPiTaskSupplementLifecycle(t *testing.T) {
 	dbfx.Exec(t, `UPDATE comment SET content = $2 WHERE id = $1`, f.triggerID,
 		agentMention("Pi", f.agentID)+" original objective")
 	dbfx.Exec(t, `UPDATE agent_task_queue SET delivered_comment_ids = ARRAY[trigger_comment_id] WHERE id = $1`, f.taskID)
-	dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, f.issueID)
+	dbfx.Cleanup(t, testutil.DeleteTasksWhere(`issue_id = $1`), f.issueID)
 
 	for range 2 {
 		var started AgentTaskResponse
@@ -300,7 +302,7 @@ func TestPiTaskSupplementLifecycle(t *testing.T) {
 }
 
 func TestTaskSupplementCompletionDoesNotReplayBoundComments(t *testing.T) {
-	for _, provider := range []string{"codex", "claude", "grok", "cursor", "kiro", "pi", "antigravity", "hermes", "mcode"} {
+	for _, provider := range []string{"codex", "claude", "grok", "cursor", "kiro", "pi", "antigravity", "hermes", "mcode", "opencode"} {
 		for _, status := range []string{"pending", "delivering", "delivered", "failed"} {
 			for _, ordinary := range []string{"none", "unhandled", "queued"} {
 				t.Run(provider+"/"+status+"/"+ordinary, func(t *testing.T) {
@@ -309,7 +311,7 @@ func TestTaskSupplementCompletionDoesNotReplayBoundComments(t *testing.T) {
 					dbfx.Exec(t, `UPDATE comment SET content = $2 WHERE id = $1`, fixture.triggerID,
 						fmt.Sprintf("[@Supplement](mention://agent/%s) original objective", fixture.agentID))
 					dbfx.Exec(t, `UPDATE agent_task_queue SET delivered_comment_ids = ARRAY[trigger_comment_id] WHERE id = $1`, fixture.taskID)
-					dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, fixture.issueID)
+					dbfx.Cleanup(t, testutil.DeleteTasksWhere(`issue_id = $1`), fixture.issueID)
 
 					var ordinaryID, queuedID string
 					if ordinary != "none" {
