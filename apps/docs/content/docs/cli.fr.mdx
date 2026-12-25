@@ -130,6 +130,8 @@ multica issue comment unpin <comment-id>
 multica issue runs MUL-123
 ```
 
+`multica issue search` cherche dans les titres, les descriptions et les commentaires. Dans un espace de travail qui compte beaucoup de commentaires, il arrive que tous ne puissent pas être parcourus à temps. La commande affiche alors les tâches trouvées par titre et description, avec un avertissement sur stderr ; avec `--output json`, le résultat contient `"comments_incomplete": true`. Une tâche qui ne correspond que par un commentaire peut manquer : restreignez la recherche avec `--project <project-id>` ou réessayez plus tard.
+
 Lisez les descriptions ou commentaires longs depuis stdin pour ne pas avoir à gérer les retours à la ligne et les guillemets :
 
 ```bash

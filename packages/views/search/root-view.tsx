@@ -30,6 +30,7 @@ import { useIssueTargetWriter } from "./issue-target";
 import { usePalette } from "./palette-context";
 import { CommandGroupView, CommandRow, PaletteGroup, ROW_CLASS, ROW_ICON_CLASS, RowHint } from "./rows";
 import { ActorRow, AgentPresenceText, IssueResultRow, ObjectRow, ProjectResultRow } from "./result-rows";
+import { ServerSearchStatus } from "./server-search-status";
 import type { IssueTarget } from "./types";
 import type { PaletteView } from "./use-object-search";
 import type { BestMatch, HandToAgentSeed, RootModel } from "./use-root-model";
@@ -477,6 +478,7 @@ export function RootView({ model, rawQuery }: { model: RootModel; rawQuery: stri
 
   return (
     <>
+      <ServerSearchStatus search={server} empty={nothing} />
       {best && (
         <BestMatchGroups
           best={best}
@@ -517,11 +519,6 @@ export function RootView({ model, rawQuery }: { model: RootModel; rawQuery: stri
         gone.
       */}
       {server.isLoading && nothing && <LoadingRow />}
-      {/* A plain div, not cmdk's Empty: the hand-to-agent row below is an
-          item, so cmdk never considers this list empty. */}
-      {!server.isLoading && nothing && (
-        <div className="py-10 text-center text-body text-muted-foreground">{t(($) => $.empty.no_results)}</div>
-      )}
       {model.handToAgent && !guest && <HandToAgentRow seed={model.handToAgent} disabled={server.stale} />}
     </>
   );

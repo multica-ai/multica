@@ -52,6 +52,12 @@
     "update_failed": "La actualización falló",
     "assigned": "{{identifier}} asignada a {{name}}"
   },
+  "search_status": {
+    "comments_incomplete": "No se han podido buscar todos los comentarios, así que pueden faltar tareas.",
+    "no_title_matches": "No hay coincidencias en títulos ni descripciones. No se han podido buscar todos los comentarios.",
+    "failed": "La búsqueda no se ha completado.",
+    "retry": "Reintentar"
+  },
   "empty": {
     "no_results": "No se encontraron resultados.",
     "no_labels": "Sin etiquetas",

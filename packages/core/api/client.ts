@@ -2318,11 +2318,18 @@ export class ApiClient {
     );
   }
 
-  async searchIssues(params: { q: string; limit?: number; offset?: number; include_closed?: boolean; signal?: AbortSignal }): Promise<SearchIssuesResponse> {
+  /**
+   * `allow_partial` accepts title and description matches when the comments
+   * cannot be searched in time; without it that search fails with a 503. Only
+   * set it where `comments_incomplete` is shown, or where comment matches do
+   * not matter.
+   */
+  async searchIssues(params: { q: string; limit?: number; offset?: number; include_closed?: boolean; allow_partial?: boolean; signal?: AbortSignal }): Promise<SearchIssuesResponse> {
     const search = new URLSearchParams({ q: params.q });
     if (params.limit !== undefined) search.set("limit", String(params.limit));
     if (params.offset !== undefined) search.set("offset", String(params.offset));
     if (params.include_closed) search.set("include_closed", "true");
+    if (params.allow_partial) search.set("allow_partial", "true");
     const raw = await this.fetch<unknown>(
       `/api/issues/search?${search}`,
       params.signal ? { signal: params.signal } : undefined,
