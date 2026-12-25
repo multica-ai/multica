@@ -54,7 +54,7 @@ export function ProjectWakeupControl({ anchor, project, wakeups }: WakeupProps &
             <Button
               variant="ghost"
               size="sm"
-              className="max-w-full gap-1 rounded-md px-1 text-caption font-normal text-muted-foreground data-[popup-open]:bg-surface-selected data-[popup-open]:text-foreground @min-[120px]/checkin:gap-1.5 @min-[120px]/checkin:px-2"
+              className="max-w-full gap-1 rounded-md px-1 text-caption font-normal text-muted-foreground data-[popup-open]:bg-surface-selected data-[popup-open]:text-foreground"
             />
           }
         >
