@@ -76,6 +76,7 @@ vi.mock("./inbox-detail-label", () => ({
     <span data-testid="inbox-detail-label">{item.type}</span>
   ),
   useTypeLabels: () => ({
+    new_comment: "New comment",
     autopilot_paused: "Autopilot paused",
     autopilot_quota_exceeded: "Autopilot run limit reached",
   }),
@@ -124,6 +125,7 @@ function makeAdapter(
 function renderRow(props: {
   item: InboxItem;
   view: "inbox" | "archived";
+  compact?: boolean;
   adapter?: NavigationAdapter;
   onClick?: () => void;
   isSelected?: boolean;
@@ -135,6 +137,7 @@ function renderRow(props: {
       <NavigationProvider value={props.adapter ?? makeAdapter()}>
         <InboxListItem
           item={props.item}
+          compact={props.compact}
           view={props.view}
           isSelected={props.isSelected ?? false}
           kept={props.kept}
@@ -151,6 +154,22 @@ const unreadDot = (container: HTMLElement) => container.querySelector('[data-mc=
 const title = (container: HTMLElement) => container.querySelector(".truncate");
 
 describe("InboxListItem unread affordance", () => {
+  it("keeps the reason, unread state and keyboard activation in compact rows", () => {
+    const onClick = vi.fn();
+    const { container } = renderRow({ item: item(), compact: true, view: "inbox", onClick });
+    expect(screen.getByText("New comment")).toBeTruthy();
+    expect(unreadDot(container)).not.toBeNull();
+    fireEvent.keyDown(screen.getByRole("button", { name: /Issue title/ }), { key: "Enter" });
+    expect(onClick).toHaveBeenCalledOnce();
+  });
+
+  it("keeps the settled label instead of a compact reason after archiving", () => {
+    const { container } = renderRow({ item: item(), compact: true, view: "inbox", kept: "Archived", settled: true });
+    expect(screen.getByText("Archived")).toBeTruthy();
+    expect(screen.queryByText("New comment")).toBeNull();
+    expect(unreadDot(container)).toBeNull();
+  });
+
   it("marks an unread row in the main inbox", () => {
     const { container } = renderRow({ item: item({ read: false }), view: "inbox" });
 

@@ -58,6 +58,7 @@ vi.mock("@multica/core/issue-views/preferences", () => ({
 vi.mock("./inbox-list", () => ({
   InboxList: ({
     items,
+    compact,
     section,
     onSelect,
     emptyLabel,
@@ -66,6 +67,7 @@ vi.mock("./inbox-list", () => ({
     listRef,
   }: {
     items: InboxItem[];
+    compact?: boolean;
     section?: InboxListSection;
     onSelect: (item: InboxItem) => void;
     emptyLabel?: string;
@@ -88,6 +90,7 @@ vi.mock("./inbox-list", () => ({
     return (
       <div
         data-testid="mock-needs-me-list"
+        data-compact={compact}
         onScroll={(e) => section?.onBelowChange?.(e.currentTarget.scrollTop === 0)}
       >
         {items.map((item, index) => (
@@ -210,6 +213,29 @@ describe("V1InboxSplitList", () => {
     prefState.remoteByUserWs.clear();
     revealRow.mockClear();
     indicatorPropsSpy.mockClear();
+  });
+
+  it("applies notification density to Needs me and Updates only in the saved workspace", async () => {
+    prefState.remoteByUserWs.set("u-1:ws-1", { inboxNotificationsCompact: true });
+    const qc = new QueryClient();
+    const list = (wsId: string) => wrap(
+      <V1InboxSplitList
+        wsId={wsId}
+        needsMeItems={[makeItem({ id: "ask", issue_id: "a" })]}
+        updateItems={[makeItem({ id: "update", issue_id: "b" })]}
+        workingEntries={[]}
+        selectedKey=""
+        onSelect={vi.fn()}
+        onSelectIssue={vi.fn()}
+        onAction={vi.fn()}
+      />,
+      qc,
+    );
+    const { rerender } = render(list("ws-1"));
+    const compact = () => screen.getByTestId("mock-needs-me-list").getAttribute("data-compact");
+    await waitFor(() => expect(compact()).toBe("true"));
+    rerender(list("ws-2"));
+    await waitFor(() => expect(compact()).toBe("false"));
   });
 
   it("renders Needs me items on top, persists manual Working collapse across refresh, and isolates across accounts", async () => {

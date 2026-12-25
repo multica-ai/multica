@@ -1808,6 +1808,8 @@ describe("InboxPage", () => {
     const moreTrigger = container.querySelector('[data-trigger="dropdown-menu"]') as HTMLElement;
     expect(moreTrigger).not.toBeNull();
     fireEvent.click(moreTrigger);
+    const notifications = document.querySelector('[data-slot="v1-inbox-menu-notifications-compact"]');
+    expect(notifications?.getAttribute("aria-checked")).toBe("false");
     const compactItem = document.querySelector('[data-slot="v1-inbox-menu-working-compact"]');
     const workspaceItem = document.querySelector('[data-slot="v1-inbox-menu-working-workspace"]');
     const sidebarCountItem = document.querySelector('[data-slot="v1-inbox-menu-working-sidebar"]');

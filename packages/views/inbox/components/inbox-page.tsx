@@ -1422,6 +1422,16 @@ export function InboxPage() {
           {v1Enabled && (
             <>
               <DropdownMenuSeparator />
+              <DropdownMenuCheckboxItem
+                data-slot="v1-inbox-menu-notifications-compact"
+                checked={v1Prefs.inboxNotificationsCompact}
+                onCheckedChange={(checked) =>
+                  v1SidebarActions.setInboxNotificationsCompact(Boolean(checked))
+                }
+              >
+                {t(($) => $.list.notifications_compact_label)}
+              </DropdownMenuCheckboxItem>
+              <DropdownMenuSeparator />
               <DropdownMenuGroup>
                 <DropdownMenuLabel>
                   {t(($) => $.list.working_settings_title)}
