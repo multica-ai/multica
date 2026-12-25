@@ -3501,24 +3501,24 @@ func readRuntimeCLIVersion(metadata []byte) string {
 }
 
 type CreateIssueRequest struct {
-	BlockedBy     []string `json:"blocked_by,omitempty"`
-	Title         string   `json:"title"`
-	Description   *string  `json:"description"`
-	Status        string   `json:"status"`
-	Priority      string   `json:"priority"`
-	AssigneeType  *string  `json:"assignee_type"`
-	AssigneeID    *string  `json:"assignee_id"`
+	BlockedBy    []string `json:"blocked_by,omitempty"`
+	Title        string   `json:"title"`
+	Description  *string  `json:"description"`
+	Status       string   `json:"status"`
+	Priority     string   `json:"priority"`
+	AssigneeType *string  `json:"assignee_type"`
+	AssigneeID   *string  `json:"assignee_id"`
 	// FirstExecutorID optionally names an eligible squad agent member to
 	// receive the initial run directly when assigning to a direct-handoff
 	// squad. Squad ownership, rules, handoff tracking, and leader fallback on
 	// failure or ineligibility stay intact.
-	FirstExecutorID *string `json:"first_executor_id,omitempty"`
-	ParentIssueID *string  `json:"parent_issue_id"`
-	ProjectID     *string  `json:"project_id"`
-	Stage         *int32   `json:"stage,omitempty"`
-	StartDate     *string  `json:"start_date"`
-	DueDate       *string  `json:"due_date"`
-	AttachmentIDs []string `json:"attachment_ids,omitempty"`
+	FirstExecutorID *string  `json:"first_executor_id,omitempty"`
+	ParentIssueID   *string  `json:"parent_issue_id"`
+	ProjectID       *string  `json:"project_id"`
+	Stage           *int32   `json:"stage,omitempty"`
+	StartDate       *string  `json:"start_date"`
+	DueDate         *string  `json:"due_date"`
+	AttachmentIDs   []string `json:"attachment_ids,omitempty"`
 	// LabelIDs are issue-scoped labels to attach to the new issue in the same
 	// transaction as the create. Unknown or non-issue ids are rejected with
 	// 400 (service.ErrIssueLabelNotFound) rather than silently dropped.

@@ -3423,6 +3423,55 @@ func (h *Handler) cancelClaimedTaskBeforeLaunch(ctx context.Context, task *db.Ag
 	return &claimBuildFailure{outcome: outcome, status: http.StatusForbidden, message: claimMessage, settled: true}
 }
 
+// validateSquadFirstExecutorClaim re-checks squad ownership and member
+// eligibility right before a claimed direct first-executor task launches. If
+// the member left the squad, the squad stopped being direct/active, or the
+// issue was reassigned before launch, the claimed task is cancelled without
+// running and — when the issue is still owned by the active squad — handed off
+// once to the current squad leader.
+func (h *Handler) validateSquadFirstExecutorClaim(ctx context.Context, task *db.AgentTaskQueue, issue db.Issue, agent db.Agent) *claimBuildFailure {
+	eligible := false
+	if issue.AssigneeType.Valid && issue.AssigneeType.String == "squad" &&
+		issue.AssigneeID.Valid && issue.AssigneeID == task.UsageSquadID {
+		squad, err := h.Queries.GetSquadInWorkspace(ctx, db.GetSquadInWorkspaceParams{
+			ID:          task.UsageSquadID,
+			WorkspaceID: issue.WorkspaceID,
+		})
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return h.rejectClaimSquadLoad(ctx, task, err, uuidToString(task.UsageSquadID))
+		}
+		if err == nil && !squad.ArchivedAt.Valid &&
+			squad.HandoffMode == service.SquadHandoffModeDirect &&
+			squad.LeaderID != agent.ID {
+			isMember, memberErr := h.Queries.IsSquadMember(ctx, db.IsSquadMemberParams{
+				SquadID:    squad.ID,
+				MemberType: "agent",
+				MemberID:   agent.ID,
+			})
+			if memberErr != nil {
+				return h.rejectClaimSquadLoad(ctx, task, memberErr, uuidToString(squad.ID))
+			}
+			eligible = isMember
+		}
+	}
+	if eligible {
+		return nil
+	}
+	const outcome = "squad_first_executor_ineligible"
+	failure := h.cancelClaimedTaskBeforeLaunch(ctx, task, "", outcome, "squad first-executor assignment is no longer eligible")
+	if failure != nil && failure.settled && failure.outcome == outcome {
+		if _, err := h.TaskService.HandOffInvalidatedFirstExecutorToLeader(ctx, *task, "executor_ineligible"); err != nil {
+			slog.Warn("task claim: squad first-executor fallback to leader failed",
+				"task_id", uuidToString(task.ID),
+				"issue_id", uuidToString(task.IssueID),
+				"squad_id", uuidToString(task.UsageSquadID),
+				"error", err,
+			)
+		}
+	}
+	return failure
+}
+
 func chatSessionResumeFallbackNeeded(priorSessionID, priorWorkDir string) bool {
 	return priorSessionID == "" || priorWorkDir == ""
 }
@@ -4060,6 +4109,11 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 				)
 			}
 		} else if resp.Agent != nil {
+			if service.IsSquadFirstExecutorTask(*task) {
+				if claimErr := h.validateSquadFirstExecutorClaim(r.Context(), task, issue, agent); claimErr != nil {
+					return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, claimErr
+				}
+			}
 			// A member's run on its squad's issue carries the squad context the
 			// leader already gets: roster, rules, its role, and how to hand off.
 			brief, err := squadMemberBriefingForClaim(r.Context(), h.Queries, issue, agent)

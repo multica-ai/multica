@@ -227,10 +227,14 @@ func (h *Handler) dispatchIssueRun(ctx context.Context, issue db.Issue, trigger 
 		}
 		return issueEnqueueFailure(issue, issue.AssigneeID, err)
 	case "squad":
-		if trigger.FirstExecutor && !trigger.WorkflowHandoff {
-			return h.enqueueSquadFirstExecutorTask(ctx, issue, trigger.AgentID, trigger.SquadID, actorType, actorID, handoffNote)
+		if trigger.WorkflowHandoff {
+			return h.enqueueSquadLeaderTask(ctx, issue, actorType, actorID, handoffNote, true)
 		}
-		return h.enqueueSquadLeaderTask(ctx, issue, actorType, actorID, handoffNote, trigger.WorkflowHandoff)
+		var firstExecutorID pgtype.UUID
+		if trigger.FirstExecutor {
+			firstExecutorID = trigger.AgentID
+		}
+		return h.enqueueSquadInitialDispatch(ctx, issue, trigger.SquadID, firstExecutorID, actorType, actorID, handoffNote)
 	}
 	return DispatchBlocked, ReasonTargetUnavailable
 }
@@ -280,7 +284,7 @@ type IssueTriggerPreviewRequest struct {
 	// or a batch). Empty with IsCreate=true evaluates a candidate new issue.
 	IssueIDs []string `json:"issue_ids"`
 	// IsCreate previews a not-yet-persisted issue from AssigneeType/ID/Status.
-	IsCreate     bool    `json:"is_create"`
+	IsCreate        bool    `json:"is_create"`
 	AssigneeType    *string `json:"assignee_type"`
 	AssigneeID      *string `json:"assignee_id"`
 	FirstExecutorID *string `json:"first_executor_id,omitempty"`
@@ -398,6 +402,7 @@ func (h *Handler) PreviewIssueTrigger(w http.ResponseWriter, r *http.Request) {
 		// handoff when no assignee was picked. (MUL-7420)
 		if req.ProjectID != nil && *req.ProjectID != "" {
 			if projectUUID, err := util.ParseUUID(*req.ProjectID); err == nil && hidden.CanSeeProject(projectUUID) {
+				candidate.ProjectID = projectUUID
 				if def, project, err := issueworkflow.ForProject(r.Context(), h.Queries, wsUUID, projectUUID); err == nil && def != nil {
 					if step, ok := def.Step(candidate.Status); ok && step.HandsOff() && !hasNewAssignee {
 						if t, id, ok := issueworkflow.ResolveHandler(step, project, actorType, parseUUID(actorID)); ok {

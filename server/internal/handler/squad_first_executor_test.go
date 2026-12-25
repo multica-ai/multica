@@ -5,8 +5,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/testutil"
@@ -217,53 +219,53 @@ func TestCreateIssueFirstExecutorFallbacksAndPermissions(t *testing.T) {
 		wantIsLeader bool
 	}{
 		{
-			name: "no_hint_wakes_leader",
-			body: map[string]any{"title": "fe-no-hint", "assignee_type": "squad", "assignee_id": f.squadID},
+			name:       "no_hint_wakes_leader",
+			body:       map[string]any{"title": "fe-no-hint", "assignee_type": "squad", "assignee_id": f.squadID},
 			wantStatus: http.StatusCreated, wantAgentID: f.leaderID, wantIsLeader: true,
 		},
 		{
-			name: "leader_id_as_hint_wakes_leader_as_leader",
-			body: map[string]any{"title": "fe-leader-hint", "assignee_type": "squad", "assignee_id": f.squadID, "first_executor_id": f.leaderID},
+			name:       "leader_id_as_hint_wakes_leader_as_leader",
+			body:       map[string]any{"title": "fe-leader-hint", "assignee_type": "squad", "assignee_id": f.squadID, "first_executor_id": f.leaderID},
 			wantStatus: http.StatusCreated, wantAgentID: f.leaderID, wantIsLeader: true,
 		},
 		{
-			name: "non_member_falls_back_to_leader",
-			body: map[string]any{"title": "fe-non-member", "assignee_type": "squad", "assignee_id": f.squadID, "first_executor_id": f.outsider},
+			name:       "non_member_falls_back_to_leader",
+			body:       map[string]any{"title": "fe-non-member", "assignee_type": "squad", "assignee_id": f.squadID, "first_executor_id": f.outsider},
 			wantStatus: http.StatusCreated, wantAgentID: f.leaderID, wantIsLeader: true,
 		},
 		{
-			name: "offline_member_falls_back_to_leader",
-			body: map[string]any{"title": "fe-offline", "assignee_type": "squad", "assignee_id": f.squadID, "first_executor_id": f.offlineMember},
+			name:       "offline_member_falls_back_to_leader",
+			body:       map[string]any{"title": "fe-offline", "assignee_type": "squad", "assignee_id": f.squadID, "first_executor_id": f.offlineMember},
 			wantStatus: http.StatusCreated, wantAgentID: f.leaderID, wantIsLeader: true,
 		},
 		{
-			name: "archived_member_falls_back_to_leader",
-			body: map[string]any{"title": "fe-archived", "assignee_type": "squad", "assignee_id": f.squadID, "first_executor_id": f.archivedMem},
+			name:       "archived_member_falls_back_to_leader",
+			body:       map[string]any{"title": "fe-archived", "assignee_type": "squad", "assignee_id": f.squadID, "first_executor_id": f.archivedMem},
 			wantStatus: http.StatusCreated, wantAgentID: f.leaderID, wantIsLeader: true,
 		},
 		{
-			name: "leader_mode_squad_falls_back_to_leader",
-			body: map[string]any{"title": "fe-leader-mode", "assignee_type": "squad", "assignee_id": f.leaderSquadID, "first_executor_id": f.memberA},
+			name:       "leader_mode_squad_falls_back_to_leader",
+			body:       map[string]any{"title": "fe-leader-mode", "assignee_type": "squad", "assignee_id": f.leaderSquadID, "first_executor_id": f.memberA},
 			wantStatus: http.StatusCreated, wantAgentID: f.leaderID, wantIsLeader: true,
 		},
 		{
-			name: "private_member_silent_fallback_without_disclosure",
-			body: map[string]any{"title": "fe-private-member", "assignee_type": "squad", "assignee_id": f.squadID, "first_executor_id": privateMember},
+			name:       "private_member_silent_fallback_without_disclosure",
+			body:       map[string]any{"title": "fe-private-member", "assignee_type": "squad", "assignee_id": f.squadID, "first_executor_id": privateMember},
 			wantStatus: http.StatusCreated, wantAgentID: f.leaderID, wantIsLeader: true,
 		},
 		{
-			name: "member_without_private_project_access_falls_back_to_leader",
-			body: map[string]any{"title": "fe-proj-denied", "project_id": privateProject, "assignee_type": "squad", "assignee_id": f.squadID, "first_executor_id": otherWorkspaceAgent},
+			name:       "member_without_private_project_access_falls_back_to_leader",
+			body:       map[string]any{"title": "fe-proj-denied", "project_id": privateProject, "assignee_type": "squad", "assignee_id": f.squadID, "first_executor_id": otherWorkspaceAgent},
 			wantStatus: http.StatusCreated, wantAgentID: f.leaderID, wantIsLeader: true,
 		},
 		{
-			name: "unauthorized_squad_still_rejected_403",
-			body: map[string]any{"title": "fe-unauth-squad", "assignee_type": "squad", "assignee_id": privateSquad, "first_executor_id": f.memberA},
+			name:       "unauthorized_squad_still_rejected_403",
+			body:       map[string]any{"title": "fe-unauth-squad", "assignee_type": "squad", "assignee_id": privateSquad, "first_executor_id": f.memberA},
 			wantStatus: http.StatusForbidden,
 		},
 		{
-			name: "malformed_uuid_returns_400",
-			body: map[string]any{"title": "fe-bad-uuid", "assignee_type": "squad", "assignee_id": f.squadID, "first_executor_id": "not-a-uuid"},
+			name:       "malformed_uuid_returns_400",
+			body:       map[string]any{"title": "fe-bad-uuid", "assignee_type": "squad", "assignee_id": f.squadID, "first_executor_id": "not-a-uuid"},
 			wantStatus: http.StatusBadRequest,
 		},
 	}
@@ -442,5 +444,304 @@ func TestFirstExecutorPreservesLifecycleSemanticsAndUpdatePaths(t *testing.T) {
 	testutil.Call(t, testHandler.PreviewIssueTrigger, previewFallbackReq).Want(http.StatusOK).JSON(&previewFallback)
 	if previewFallback.TotalCount != 1 || previewFallback.Triggers[0].AgentID != f.leaderID {
 		t.Fatalf("preview fallback = %#v, want leader=%s", previewFallback, f.leaderID)
+	}
+}
+
+func TestSquadFirstExecutorAtomicDedupAcrossBacklogResumeAndConcurrency(t *testing.T) {
+	f := newFirstExecutorFixture(t)
+
+	// Create issue directly dispatched to memberA (unclaimed).
+	req := newRequest(http.MethodPost, "/api/issues?workspace_id="+testWorkspaceID, map[string]any{
+		"title":             "fe-backlog-dedup",
+		"status":            "todo",
+		"assignee_type":     "squad",
+		"assignee_id":       f.squadID,
+		"first_executor_id": f.memberA,
+	})
+	var created CreateIssueResponse
+	testutil.Call(t, testHandler.CreateIssue, req).Want(http.StatusCreated).JSON(&created)
+	t.Cleanup(func() {
+		del := withURLParam(newRequest(http.MethodDelete, "/api/issues/"+created.ID, nil), "id", created.ID)
+		testHandler.DeleteIssue(httptest.NewRecorder(), del)
+	})
+
+	// Move to backlog and resume with: (1) omitted first_executor_id (leader),
+	// (2) different first_executor_id (memberB), and (3) same first_executor_id (memberA).
+	// All three must coalesce onto memberA's existing unstarted squad assignment run.
+	resumePayloads := []struct {
+		name string
+		body map[string]any
+	}{
+		{name: "omitted_hint_leader", body: map[string]any{"status": "todo"}},
+		{name: "switched_hint_memberB", body: map[string]any{"status": "todo", "first_executor_id": f.memberB}},
+		{name: "same_hint_memberA", body: map[string]any{"status": "todo", "first_executor_id": f.memberA}},
+	}
+	for _, tc := range resumePayloads {
+		t.Run(tc.name, func(t *testing.T) {
+			dbfx.Exec(t, `UPDATE issue SET status = 'backlog' WHERE id = $1`, created.ID)
+
+			// Preview must also predict 0 new runs.
+			previewBody := map[string]any{
+				"issue_ids": []string{created.ID},
+				"status":    "todo",
+			}
+			if fe, ok := tc.body["first_executor_id"]; ok {
+				previewBody["first_executor_id"] = fe
+			}
+			var preview IssueTriggerPreviewResponse
+			testutil.Call(t, testHandler.PreviewIssueTrigger, newRequest(http.MethodPost, "/api/issues/preview-trigger?workspace_id="+testWorkspaceID, previewBody)).Want(http.StatusOK).JSON(&preview)
+			if preview.TotalCount != 0 {
+				t.Fatalf("preview %s = %#v, want 0 triggers (coalesced)", tc.name, preview)
+			}
+
+			var updated IssueResponse
+			testutil.Call(t, testHandler.UpdateIssue, withURLParam(newRequest(http.MethodPut, "/api/issues/"+created.ID, tc.body), "id", created.ID)).Want(http.StatusOK).JSON(&updated)
+			if updated.RunOutcome == nil || updated.RunOutcome.Status != DispatchCoalesced {
+				t.Fatalf("resume %s run_outcome = %#v, want coalesced", tc.name, updated.RunOutcome)
+			}
+			tasks := loadIssueTasks(t, created.ID)
+			if len(tasks) != 1 || tasks[0].AgentID != f.memberA || tasks[0].Status != "queued" {
+				t.Fatalf("resume %s tasks = %#v, want single queued task for %s", tc.name, tasks, f.memberA)
+			}
+		})
+	}
+
+	// Normal comment handoff (@memberB) MUST remain unaffected by the assignment slot.
+	commentReq := withURLParam(newRequest(http.MethodPost, "/api/issues/"+created.ID+"/comments", map[string]any{
+		"content": "Looping in [@FE Reviewer](mention://agent/" + f.memberB + ") for input.",
+	}), "id", created.ID)
+	testutil.Call(t, testHandler.CreateComment, commentReq).Want(http.StatusCreated)
+	tasksAfterComment := loadIssueTasks(t, created.ID)
+	var memberBCommentTasks int
+	for _, row := range tasksAfterComment {
+		if row.AgentID == f.memberB && row.Status == "queued" {
+			memberBCommentTasks++
+		}
+	}
+	if memberBCommentTasks != 1 {
+		t.Fatalf("comment handoff after squad assignment dedup = %d tasks for memberB, want 1", memberBCommentTasks)
+	}
+
+	// Concurrent initial squad dispatches (memberA, memberB, leader) must serialize atomically to 1 task.
+	raceIssueID := dbfx.Issue(t, "fe-concurrent-race", testutil.Cols{
+		"status":        "todo",
+		"assignee_type": "squad",
+		"assignee_id":   f.squadID,
+	})
+	raceIssue, err := testHandler.Queries.GetIssue(t.Context(), parseUUID(raceIssueID))
+	if err != nil {
+		t.Fatalf("load race issue: %v", err)
+	}
+	hints := []string{f.memberA, f.memberB, "", f.memberA, f.memberB}
+	var wg sync.WaitGroup
+	var queuedCount, coalescedCount int
+	var mu sync.Mutex
+	start := make(chan struct{})
+	for _, hint := range hints {
+		wg.Add(1)
+		go func(h string) {
+			defer wg.Done()
+			<-start
+			var fe pgtype.UUID
+			if h != "" {
+				fe = parseUUID(h)
+			}
+			res, rerr := testHandler.IssueService.EnqueueSquadInitialDispatch(t.Context(), service.SquadInitialDispatchInput{
+				Issue:           raceIssue,
+				FirstExecutorID: fe,
+				ActorType:       "member",
+				ActorID:         testUserID,
+			})
+			if rerr != nil {
+				t.Errorf("concurrent EnqueueSquadInitialDispatch(%s): %v", h, rerr)
+				return
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if res.Task.ID.Valid {
+				queuedCount++
+			} else if res.Coalesced {
+				coalescedCount++
+			}
+		}(hint)
+	}
+	close(start)
+	wg.Wait()
+	if queuedCount != 1 || coalescedCount != len(hints)-1 {
+		t.Fatalf("concurrent dispatch outcomes: queued=%d coalesced=%d, want 1/%d", queuedCount, coalescedCount, len(hints)-1)
+	}
+	if raceTasks := loadIssueTasks(t, raceIssueID); len(raceTasks) != 1 {
+		t.Fatalf("concurrent race created %d tasks, want exactly 1: %#v", len(raceTasks), raceTasks)
+	}
+}
+
+func TestSquadFirstExecutorPreClaimInvalidationAndReassignment(t *testing.T) {
+	f := newFirstExecutorFixture(t)
+
+	createDirectIssue := func(t *testing.T, title, memberID string) CreateIssueResponse {
+		t.Helper()
+		req := newRequest(http.MethodPost, "/api/issues?workspace_id="+testWorkspaceID, map[string]any{
+			"title":             title,
+			"status":            "todo",
+			"assignee_type":     "squad",
+			"assignee_id":       f.squadID,
+			"first_executor_id": memberID,
+		})
+		var created CreateIssueResponse
+		testutil.Call(t, testHandler.CreateIssue, req).Want(http.StatusCreated).JSON(&created)
+		t.Cleanup(func() {
+			del := withURLParam(newRequest(http.MethodDelete, "/api/issues/"+created.ID, nil), "id", created.ID)
+			testHandler.DeleteIssue(httptest.NewRecorder(), del)
+		})
+		return created
+	}
+
+	t.Run("removed_from_squad_before_claim_cancels_and_wakes_leader_once", func(t *testing.T) {
+		remMember := dbfx.Agent(t, "FE Removable", f.rtA)
+		dbfx.SquadMember(t, f.squadID, "agent", remMember)
+		created := createDirectIssue(t, "fe-remove-before-claim", remMember)
+
+		// Remove member from squad before its runtime claims the task.
+		dbfx.Exec(t, `DELETE FROM squad_member WHERE squad_id = $1 AND member_type = 'agent' AND member_id = $2`, f.squadID, remMember)
+
+		claimReq := withURLParam(newRequest(http.MethodPost, "/api/daemon/runtimes/"+f.rtA+"/tasks/claim", map[string]any{}), "runtimeId", f.rtA)
+		var claimResp struct {
+			Task *AgentTaskResponse `json:"task"`
+		}
+		testutil.Call(t, testHandler.ClaimTaskByRuntime, claimReq).Want(http.StatusOK).JSON(&claimResp)
+		if claimResp.Task != nil {
+			t.Fatalf("removed member must not receive task without squad rules, got %#v", claimResp.Task)
+		}
+
+		tasks := loadIssueTasks(t, created.ID)
+		if len(tasks) != 2 {
+			t.Fatalf("expected cancelled member task + 1 leader takeover task, got %#v", tasks)
+		}
+		if tasks[0].AgentID != remMember || tasks[0].Status != "cancelled" {
+			t.Fatalf("task[0] = %#v, want cancelled task for removed member %s", tasks[0], remMember)
+		}
+		if tasks[1].AgentID != f.leaderID || !tasks[1].IsLeaderTask || tasks[1].SquadID != f.squadID || tasks[1].Status != "queued" {
+			t.Fatalf("task[1] = %#v, want queued leader takeover task for %s", tasks[1], f.leaderID)
+		}
+	})
+
+	t.Run("archived_before_claim_wakes_leader_once", func(t *testing.T) {
+		archRT := dbfx.Runtime(t, "FE Arch RT")
+		archMember := dbfx.Agent(t, "FE Archivable", archRT)
+		dbfx.SquadMember(t, f.squadID, "agent", archMember)
+		created := createDirectIssue(t, "fe-archive-before-claim", archMember)
+
+		// Archive member while its direct first-executor task is still unclaimed.
+		if _, err := testHandler.TaskService.CancelTasksForArchivedAgent(t.Context(), parseUUID(archMember)); err != nil {
+			t.Fatalf("CancelTasksForArchivedAgent: %v", err)
+		}
+		tasks := loadIssueTasks(t, created.ID)
+		if len(tasks) != 2 {
+			t.Fatalf("expected cancelled archived task + 1 leader takeover task, got %#v", tasks)
+		}
+		if tasks[0].AgentID != archMember || tasks[0].Status != "cancelled" {
+			t.Fatalf("task[0] = %#v, want cancelled task for archived member", tasks[0])
+		}
+		if tasks[1].AgentID != f.leaderID || !tasks[1].IsLeaderTask || tasks[1].Status != "queued" {
+			t.Fatalf("task[1] = %#v, want queued leader takeover task", tasks[1])
+		}
+	})
+
+	t.Run("manual_cancel_does_not_wake_leader", func(t *testing.T) {
+		created := createDirectIssue(t, "fe-manual-cancel", f.memberA)
+		tasks := loadIssueTasks(t, created.ID)
+		if len(tasks) != 1 {
+			t.Fatalf("expected 1 queued task, got %#v", tasks)
+		}
+		if _, err := testHandler.TaskService.CancelTaskByUser(t.Context(), parseUUID(tasks[0].ID), service.TaskCancellationActor{
+			Type: "member",
+			ID:   parseUUID(testUserID),
+			Name: "Test User",
+		}); err != nil {
+			t.Fatalf("CancelTaskByUser: %v", err)
+		}
+		after := loadIssueTasks(t, created.ID)
+		if len(after) != 1 || after[0].Status != "cancelled" {
+			t.Fatalf("manual cancel must not trigger leader takeover, got %#v", after)
+		}
+	})
+
+	t.Run("reassign_to_personal_agent_cancels_unclaimed_first_executor_only", func(t *testing.T) {
+		created := createDirectIssue(t, "fe-reassign-unclaimed", f.memberA)
+		reassignReq := withURLParam(newRequest(http.MethodPut, "/api/issues/"+created.ID, map[string]any{
+			"assignee_type": "agent",
+			"assignee_id":   f.memberB,
+		}), "id", created.ID)
+		testutil.Call(t, testHandler.UpdateIssue, reassignReq).Want(http.StatusOK)
+
+		tasks := loadIssueTasks(t, created.ID)
+		if len(tasks) != 2 {
+			t.Fatalf("expected cancelled memberA + queued memberB, got %#v", tasks)
+		}
+		if tasks[0].AgentID != f.memberA || tasks[0].Status != "cancelled" {
+			t.Fatalf("task[0] = %#v, want cancelled unclaimed memberA", tasks[0])
+		}
+		if tasks[1].AgentID != f.memberB || tasks[1].Status != "queued" {
+			t.Fatalf("task[1] = %#v, want queued memberB", tasks[1])
+		}
+		// MemberA's runtime must NOT claim anything.
+		claimReq := withURLParam(newRequest(http.MethodPost, "/api/daemon/runtimes/"+f.rtA+"/tasks/claim", map[string]any{}), "runtimeId", f.rtA)
+		var claimResp struct {
+			Task *AgentTaskResponse `json:"task"`
+		}
+		testutil.Call(t, testHandler.ClaimTaskByRuntime, claimReq).Want(http.StatusOK).JSON(&claimResp)
+		if claimResp.Task != nil {
+			t.Fatalf("reassigned unclaimed memberA must not claim, got %#v", claimResp.Task)
+		}
+	})
+
+	t.Run("reassign_preserves_already_started_first_executor_run", func(t *testing.T) {
+		created := createDirectIssue(t, "fe-reassign-started", f.memberA)
+		tasks := loadIssueTasks(t, created.ID)
+		dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'running', started_at = now() WHERE id = $1`, tasks[0].ID)
+
+		reassignReq := withURLParam(newRequest(http.MethodPut, "/api/issues/"+created.ID, map[string]any{
+			"assignee_type": "agent",
+			"assignee_id":   f.memberB,
+		}), "id", created.ID)
+		testutil.Call(t, testHandler.UpdateIssue, reassignReq).Want(http.StatusOK)
+
+		after := loadIssueTasks(t, created.ID)
+		if len(after) != 2 {
+			t.Fatalf("expected running memberA + queued memberB, got %#v", after)
+		}
+		if after[0].AgentID != f.memberA || after[0].Status != "running" {
+			t.Fatalf("started run must be preserved, got %#v", after[0])
+		}
+		if after[1].AgentID != f.memberB || after[1].Status != "queued" {
+			t.Fatalf("new assignee must be queued, got %#v", after[1])
+		}
+	})
+}
+
+func TestPreviewIssueTriggerCreatePrivateProjectAccessFallback(t *testing.T) {
+	f := newFirstExecutorFixture(t)
+
+	otherUserID := dbfx.User(t, "FE Preview Other", "fe-preview-other@example.test")
+	dbfx.Member(t, testWorkspaceID, otherUserID, "member")
+	otherRT := dbfx.Runtime(t, "FE Preview Other RT", testutil.Cols{"owner_id": otherUserID})
+	otherMember := dbfx.Agent(t, "FE Preview Member", otherRT, testutil.Cols{"owner_id": otherUserID, "visibility": "workspace"})
+	dbfx.SquadMember(t, f.squadID, "agent", otherMember)
+
+	privateProject := dbfx.Project(t, "FE Preview Private Project", testutil.Cols{"visibility": projectaccess.VisibilityPrivate})
+	dbfx.Exec(t, `INSERT INTO project_member (project_id, workspace_id, user_id) VALUES ($1, $2, $3)`, privateProject, testWorkspaceID, testUserID)
+
+	previewReq := newRequest(http.MethodPost, "/api/issues/preview-trigger?workspace_id="+testWorkspaceID, map[string]any{
+		"is_create":         true,
+		"project_id":        privateProject,
+		"status":            "todo",
+		"assignee_type":     "squad",
+		"assignee_id":       f.squadID,
+		"first_executor_id": otherMember,
+	})
+	var preview IssueTriggerPreviewResponse
+	testutil.Call(t, testHandler.PreviewIssueTrigger, previewReq).Want(http.StatusOK).JSON(&preview)
+	if preview.TotalCount != 1 || preview.Triggers[0].AgentID != f.leaderID {
+		t.Fatalf("private project create preview = %#v, want fallback to leader %s", preview, f.leaderID)
 	}
 }

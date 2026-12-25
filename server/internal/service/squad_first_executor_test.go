@@ -22,11 +22,11 @@ import (
 // Leader-mode squads must not trigger direct first-executor recovery.
 func TestDelegatedFailureRecoveryForDirectSquadFirstExecutor(t *testing.T) {
 	cases := []struct {
-		name             string
-		mode             string
-		origin           string // "chat" | "dual_role_chat" | "human" | "cross_issue"
-		wantRecovery     bool
-		wantParentNil    bool
+		name          string
+		mode          string
+		origin        string // "chat" | "dual_role_chat" | "human" | "cross_issue"
+		wantRecovery  bool
+		wantParentNil bool
 	}{
 		{name: "direct_from_project_chat", mode: SquadHandoffModeDirect, origin: "chat", wantRecovery: true, wantParentNil: true},
 		{name: "direct_same_agent_dual_role", mode: SquadHandoffModeDirect, origin: "dual_role_chat", wantRecovery: true, wantParentNil: true},
@@ -195,4 +195,208 @@ func TestDelegatedFailureRecoveryForDirectSquadFirstExecutor(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestDelegatedFailureRecoveryChecksCurrentLeaderInvocationPermission verifies
+// that when direct-squad failure recovery resolves the squad's current leader,
+// it re-checks the original human originator's invocation permission before
+// both merging into a pending task and creating a new recovery task.
+func TestDelegatedFailureRecoveryChecksCurrentLeaderInvocationPermission(t *testing.T) {
+	ctx := context.Background()
+
+	seedSquadFailure := func(t *testing.T, leaderOwnerID, leaderPermMode string, grantWorkspaceTarget bool) (
+		f *delegatedFailureFixture, svc *TaskService, squadID, leaderID, targetIssueID string, failedID pgtype.UUID,
+	) {
+		t.Helper()
+		f, svc = seedDelegatedFailureFixture(t)
+		if leaderOwnerID == "" {
+			leaderOwnerID = f.userID
+		}
+		if err := f.pool.QueryRow(ctx, `
+			INSERT INTO agent (
+				workspace_id, name, runtime_mode, runtime_config, runtime_id, visibility,
+				permission_mode, max_concurrent_tasks, owner_id, instructions, custom_env, custom_args
+			)
+			VALUES ($1, 'perm-leader', 'cloud', '{}'::jsonb, $2, 'workspace', $3, 1, $4, '', '{}'::jsonb, '[]'::jsonb)
+			RETURNING id`, f.workspaceID, f.runtimeID, leaderPermMode, leaderOwnerID).Scan(&leaderID); err != nil {
+			t.Fatalf("seed leader: %v", err)
+		}
+		if grantWorkspaceTarget {
+			if _, err := f.pool.Exec(ctx, `
+				INSERT INTO agent_invocation_target (agent_id, target_type, target_id)
+				VALUES ($1, 'workspace', $2)`, leaderID, f.workspaceID); err != nil {
+				t.Fatalf("grant workspace target: %v", err)
+			}
+		}
+		if err := f.pool.QueryRow(ctx, `
+			INSERT INTO squad (workspace_id, name, description, leader_id, creator_id, handoff_mode)
+			VALUES ($1, 'perm-check squad', '', $2, $3, 'direct')
+			RETURNING id`, f.workspaceID, leaderID, f.userID).Scan(&squadID); err != nil {
+			t.Fatalf("seed squad: %v", err)
+		}
+		t.Cleanup(func() {
+			f.pool.Exec(context.Background(), `DELETE FROM squad_member WHERE squad_id = $1`, squadID)
+			f.pool.Exec(context.Background(), testutil.DeleteSquadByID, squadID)
+		})
+		if _, err := f.pool.Exec(ctx, `INSERT INTO squad_member (squad_id, member_type, member_id) VALUES ($1, 'agent', $2)`, squadID, f.worker); err != nil {
+			t.Fatalf("seed squad member: %v", err)
+		}
+		if err := f.pool.QueryRow(ctx, `
+			INSERT INTO issue (workspace_id, number, title, status, priority, assignee_type, assignee_id, creator_type, creator_id)
+			VALUES ($1, 9010, 'perm-check target', 'in_progress', 'none', 'squad', $2, 'member', $3)
+			RETURNING id`, f.workspaceID, squadID, f.userID).Scan(&targetIssueID); err != nil {
+			t.Fatalf("seed target issue: %v", err)
+		}
+		if err := f.pool.QueryRow(ctx, `
+			INSERT INTO agent_task_queue (
+				agent_id, runtime_id, issue_id, status, priority, attempt, max_attempts,
+				originator_user_id, accountable_user_id, originator_source,
+				trigger_evidence_kind, trigger_evidence_ref_id,
+				is_leader_task, squad_id, usage_squad_id
+			)
+			VALUES ($1, $2, $3, 'failed', 0, 1, 1, $4, $4, 'direct_human', $5, $3, false, NULL, $6)
+			RETURNING id`,
+			f.worker, f.runtimeID, targetIssueID, f.userID,
+			string(attribution.EvidenceIssueAssignment), squadID,
+		).Scan(&failedID); err != nil {
+			t.Fatalf("seed failed first-executor task: %v", err)
+		}
+		return f, svc, squadID, leaderID, targetIssueID, failedID
+	}
+
+	seedOtherMember := func(t *testing.T, f *delegatedFailureFixture, email string) string {
+		t.Helper()
+		var uid string
+		if err := f.pool.QueryRow(ctx, `
+			INSERT INTO "user" (name, email) VALUES ('Other Owner', $1) RETURNING id`, email).Scan(&uid); err != nil {
+			t.Fatalf("seed other user: %v", err)
+		}
+		if _, err := f.pool.Exec(ctx, `
+			INSERT INTO member (workspace_id, user_id, role) VALUES ($1, $2, 'member')`, f.workspaceID, uid); err != nil {
+			t.Fatalf("seed other member: %v", err)
+		}
+		t.Cleanup(func() {
+			f.pool.Exec(context.Background(), `DELETE FROM "user" WHERE id = $1`, uid)
+		})
+		return uid
+	}
+
+	t.Run("leader_swapped_to_private_agent_blocks_merge_and_create", func(t *testing.T) {
+		f, svc, squadID, _, targetIssueID, failedID := seedSquadFailure(t, "", "public_to", true)
+		otherUser := seedOtherMember(t, f, "swap-private-owner@example.test")
+
+		// Seed a private replacement leader owned by otherUser (originator f.userID cannot invoke it).
+		var newLeaderID string
+		if err := f.pool.QueryRow(ctx, `
+			INSERT INTO agent (
+				workspace_id, name, runtime_mode, runtime_config, runtime_id, visibility,
+				permission_mode, max_concurrent_tasks, owner_id, instructions, custom_env, custom_args
+			)
+			VALUES ($1, 'private-replacement-leader', 'cloud', '{}'::jsonb, $2, 'private', 'private', 1, $3, '', '{}'::jsonb, '[]'::jsonb)
+			RETURNING id`, f.workspaceID, f.runtimeID, otherUser).Scan(&newLeaderID); err != nil {
+			t.Fatalf("seed replacement leader: %v", err)
+		}
+		if _, err := f.pool.Exec(ctx, `UPDATE squad SET leader_id = $2 WHERE id = $1`, squadID, newLeaderID); err != nil {
+			t.Fatalf("swap squad leader: %v", err)
+		}
+		// Seed an existing pending queued task for newLeaderID to prove merge is also blocked.
+		var pendingTaskID string
+		if err := f.pool.QueryRow(ctx, `
+			INSERT INTO agent_task_queue (
+				agent_id, runtime_id, issue_id, status, priority, attempt, max_attempts,
+				originator_user_id, accountable_user_id, originator_source,
+				is_leader_task, squad_id, usage_squad_id
+			)
+			VALUES ($1, $2, $3, 'queued', 0, 0, 3, $4, $4, 'direct_human', true, $5, $5)
+			RETURNING id`, newLeaderID, f.runtimeID, targetIssueID, otherUser, squadID).Scan(&pendingTaskID); err != nil {
+			t.Fatalf("seed pending task for new leader: %v", err)
+		}
+
+		target, created, err := svc.ensureDelegatedFailureRecoveryComment(ctx, failedID)
+		if err != nil || target == nil || !created {
+			t.Fatalf("ensureDelegatedFailureRecoveryComment = (%v, %v, %v)", target != nil, created, err)
+		}
+		outcome, err := svc.dispatchDelegatedFailureRecovery(ctx, target, pgtype.UUID{})
+		if err != nil || outcome != delegatedFailureRecoveryCovered {
+			t.Fatalf("dispatchDelegatedFailureRecovery = (%v, %v), want (covered, nil)", outcome, err)
+		}
+		// Pending task must NOT have absorbed the recovery comment, and no extra task may exist.
+		var coalescedLen, taskCount int
+		if err := f.pool.QueryRow(ctx, `SELECT cardinality(coalesced_comment_ids) FROM agent_task_queue WHERE id = $1`, pendingTaskID).Scan(&coalescedLen); err != nil {
+			t.Fatalf("read pending task: %v", err)
+		}
+		if err := f.pool.QueryRow(ctx, `SELECT count(*) FROM agent_task_queue WHERE issue_id = $1 AND agent_id = $2`, targetIssueID, newLeaderID).Scan(&taskCount); err != nil {
+			t.Fatalf("count leader tasks: %v", err)
+		}
+		if coalescedLen != 0 || taskCount != 1 {
+			t.Fatalf("unauthorized leader received recovery: coalesced=%d taskCount=%d (want 0, 1)", coalescedLen, taskCount)
+		}
+		if !recoveryPending(t, svc, target.comment.ID) {
+			t.Fatal("recovery comment should remain pending when leader invocation is denied")
+		}
+	})
+
+	t.Run("leader_permission_revoked_blocks_create", func(t *testing.T) {
+		f, svc, _, leaderID, targetIssueID, failedID := seedSquadFailure(t, "", "public_to", true)
+		otherUser := seedOtherMember(t, f, "revoked-leader-owner@example.test")
+		if _, err := f.pool.Exec(ctx, `UPDATE agent SET owner_id = $2, visibility = 'private', permission_mode = 'private' WHERE id = $1`, leaderID, otherUser); err != nil {
+			t.Fatalf("revoke leader permission: %v", err)
+		}
+		if _, err := f.pool.Exec(ctx, `DELETE FROM agent_invocation_target WHERE agent_id = $1`, leaderID); err != nil {
+			t.Fatalf("delete invocation targets: %v", err)
+		}
+
+		target, created, err := svc.ensureDelegatedFailureRecoveryComment(ctx, failedID)
+		if err != nil || target == nil || !created {
+			t.Fatalf("ensureDelegatedFailureRecoveryComment = (%v, %v, %v)", target != nil, created, err)
+		}
+		outcome, err := svc.dispatchDelegatedFailureRecovery(ctx, target, pgtype.UUID{})
+		if err != nil || outcome != delegatedFailureRecoveryCovered {
+			t.Fatalf("dispatchDelegatedFailureRecovery = (%v, %v), want (covered, nil)", outcome, err)
+		}
+		var taskCount int
+		if err := f.pool.QueryRow(ctx, `SELECT count(*) FROM agent_task_queue WHERE issue_id = $1 AND agent_id = $2`, targetIssueID, leaderID).Scan(&taskCount); err != nil {
+			t.Fatalf("count leader tasks: %v", err)
+		}
+		if taskCount != 0 {
+			t.Fatalf("revoked leader got %d recovery tasks, want 0", taskCount)
+		}
+	})
+
+	t.Run("leader_swapped_to_authorized_agent_recovers", func(t *testing.T) {
+		f, svc, squadID, _, targetIssueID, failedID := seedSquadFailure(t, "", "public_to", true)
+		otherUser := seedOtherMember(t, f, "swap-public-owner@example.test")
+		var newLeaderID string
+		if err := f.pool.QueryRow(ctx, `
+			INSERT INTO agent (
+				workspace_id, name, runtime_mode, runtime_config, runtime_id, visibility,
+				permission_mode, max_concurrent_tasks, owner_id, instructions, custom_env, custom_args
+			)
+			VALUES ($1, 'public-replacement-leader', 'cloud', '{}'::jsonb, $2, 'workspace', 'public_to', 1, $3, '', '{}'::jsonb, '[]'::jsonb)
+			RETURNING id`, f.workspaceID, f.runtimeID, otherUser).Scan(&newLeaderID); err != nil {
+			t.Fatalf("seed public replacement leader: %v", err)
+		}
+		if _, err := f.pool.Exec(ctx, `INSERT INTO agent_invocation_target (agent_id, target_type, target_id) VALUES ($1, 'workspace', $2)`, newLeaderID, f.workspaceID); err != nil {
+			t.Fatalf("grant workspace target: %v", err)
+		}
+		if _, err := f.pool.Exec(ctx, `UPDATE squad SET leader_id = $2 WHERE id = $1`, squadID, newLeaderID); err != nil {
+			t.Fatalf("swap squad leader: %v", err)
+		}
+
+		target, created, err := svc.ensureDelegatedFailureRecoveryComment(ctx, failedID)
+		if err != nil || target == nil || !created {
+			t.Fatalf("ensureDelegatedFailureRecoveryComment = (%v, %v, %v)", target != nil, created, err)
+		}
+		outcome, err := svc.dispatchDelegatedFailureRecovery(ctx, target, pgtype.UUID{})
+		if err != nil || outcome != delegatedFailureRecoveryReplayed {
+			t.Fatalf("dispatchDelegatedFailureRecovery = (%v, %v), want (replayed, nil)", outcome, err)
+		}
+		var taskCount int
+		if err := f.pool.QueryRow(ctx, `SELECT count(*) FROM agent_task_queue WHERE issue_id = $1 AND agent_id = $2 AND status = 'queued'`, targetIssueID, newLeaderID).Scan(&taskCount); err != nil {
+			t.Fatalf("count new leader tasks: %v", err)
+		}
+		if taskCount != 1 {
+			t.Fatalf("authorized replacement leader got %d recovery tasks, want 1", taskCount)
+		}
+	})
 }

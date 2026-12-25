@@ -35,8 +35,17 @@ func (h *Handler) reconcileUnclaimedRuns(ctx context.Context, prev, issue db.Iss
 	if h.TaskService == nil {
 		return
 	}
-	// A squad keeps one run per stage it was handed, never rewritten once
-	// queued, so only an agent's own runs follow the issue.
+	// A squad keeps workflow stage runs per stage it was handed, but when an
+	// issue is reassigned away before its initial squad assignment run
+	// (leader or direct first-executor) is claimed, cancel that unclaimed run
+	// so the old squad cannot claim and run on an issue it no longer owns.
+	if prev.AssigneeType.String == "squad" && prev.AssigneeID.Valid {
+		sameSquad := issue.AssigneeType.String == "squad" && issue.AssigneeID == prev.AssigneeID
+		if !sameSquad && !handoff {
+			h.cancelUnclaimedSquadRuns(ctx, issue, prev.AssigneeID, actorType, actorID, "reassigned")
+		}
+		return
+	}
 	if prev.AssigneeType.String != "agent" || !prev.AssigneeID.Valid {
 		return
 	}
@@ -104,6 +113,25 @@ func (h *Handler) cancelUnclaimedRuns(ctx context.Context, issue db.Issue, agent
 	if len(cancelled) > 0 {
 		slog.Info("cancelled unclaimed runs",
 			"issue_id", uuidToString(issue.ID), "agent_id", uuidToString(agentID),
+			"count", len(cancelled), "reason", reason)
+	}
+}
+
+func (h *Handler) cancelUnclaimedSquadRuns(ctx context.Context, issue db.Issue, squadID pgtype.UUID, actorType, actorID, reason string) {
+	actor := service.TaskCancellationActor{Type: actorType}
+	if id, err := parseUUIDString(actorID); err == nil {
+		actor.ID = id
+		actor.Name = h.actorDisplayName(ctx, issue.WorkspaceID, actorType, id)
+	}
+	cancelled, err := h.TaskService.CancelUnclaimedSquadAssignmentTasks(ctx, issue.ID, squadID, actor)
+	if err != nil {
+		slog.Warn("cancel unclaimed squad runs failed",
+			"issue_id", uuidToString(issue.ID), "squad_id", uuidToString(squadID), "error", err)
+		return
+	}
+	if len(cancelled) > 0 {
+		slog.Info("cancelled unclaimed squad runs",
+			"issue_id", uuidToString(issue.ID), "squad_id", uuidToString(squadID),
 			"count", len(cancelled), "reason", reason)
 	}
 }

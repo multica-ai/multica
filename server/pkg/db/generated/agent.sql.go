@@ -6159,6 +6159,43 @@ func (q *Queries) HasTaskForIssue(ctx context.Context, issueID pgtype.UUID) (boo
 	return exists, err
 }
 
+const hasUnstartedSquadAssignmentTask = `-- name: HasUnstartedSquadAssignmentTask :one
+SELECT count(*) > 0 AS has_unstarted FROM agent_task_queue
+WHERE issue_id = $1
+  AND (usage_squad_id = $2 OR squad_id = $2)
+  AND (
+    status IN ('queued', 'dispatched', 'waiting_local_directory')
+    OR (status = 'deferred' AND context->>'channel_issue_media_pending' = 'true')
+  )
+  AND comment_thread_id IS NULL
+  AND trigger_comment_id IS NULL
+  AND cardinality(coalesced_comment_ids) = 0
+  AND context->>'wakeup_id' IS NULL
+  AND COALESCE(context->>'workflow_handoff_revision', '') = ''
+  AND COALESCE(trigger_evidence_kind, '') <> 'delegated_failure'
+  AND (
+    COALESCE($3::text, '') = ''
+    OR context->>'head_sha' = $3::text
+  )
+`
+
+type HasUnstartedSquadAssignmentTaskParams struct {
+	IssueID pgtype.UUID `json:"issue_id"`
+	SquadID pgtype.UUID `json:"squad_id"`
+	HeadSha pgtype.Text `json:"head_sha"`
+}
+
+// Reports whether a squad already holds an unstarted initial-assignment run
+// (either leader or direct first-executor) on the issue for the current
+// reviewed head. Comment handoffs, wakeups, delegated failure recoveries, and
+// workflow stage handoffs stay outside this slot.
+func (q *Queries) HasUnstartedSquadAssignmentTask(ctx context.Context, arg HasUnstartedSquadAssignmentTaskParams) (bool, error) {
+	row := q.db.QueryRow(ctx, hasUnstartedSquadAssignmentTask, arg.IssueID, arg.SquadID, arg.HeadSha)
+	var has_unstarted bool
+	err := row.Scan(&has_unstarted)
+	return has_unstarted, err
+}
+
 const hasUnstartedTaskForIssueAndAgent = `-- name: HasUnstartedTaskForIssueAndAgent :one
 SELECT count(*) > 0 AS has_unstarted FROM agent_task_queue
 WHERE context->>'wakeup_id' IS NULL AND issue_id = $1 AND agent_id = $2
@@ -8968,6 +9005,27 @@ func (q *Queries) LockQueuedIssueTaskForReassign(ctx context.Context, arg LockQu
 		&i.FirstDispatchedAt,
 	)
 	return i, err
+}
+
+const lockSquadAssignmentDispatch = `-- name: LockSquadAssignmentDispatch :exec
+SELECT pg_advisory_xact_lock(hashtextextended(
+  $1::uuid::text || ':squad_assignment:' || $2::uuid::text,
+  0
+))
+`
+
+type LockSquadAssignmentDispatchParams struct {
+	IssueID pgtype.UUID `json:"issue_id"`
+	SquadID pgtype.UUID `json:"squad_id"`
+}
+
+// Serialize initial assignment dispatches for one (issue, squad) pair so
+// concurrent retries, omitted hints, and executor switches cannot enqueue two
+// unstarted squad assignment runs on the same issue. Advisory lock order
+// matches LockWorkflowSquadHandoff (acquired before any task-owner row locks).
+func (q *Queries) LockSquadAssignmentDispatch(ctx context.Context, arg LockSquadAssignmentDispatchParams) error {
+	_, err := q.db.Exec(ctx, lockSquadAssignmentDispatch, arg.IssueID, arg.SquadID)
+	return err
 }
 
 const lockTaskClaimGeneration = `-- name: LockTaskClaimGeneration :one

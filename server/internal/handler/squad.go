@@ -1399,11 +1399,13 @@ func commentMentionsAnyone(content string) bool {
 // dedup in one place.
 
 // enqueueSquadLeaderTask triggers the squad leader agent for an issue assigned
-// to a squad. Assign and backlog-promotion paths use this directly; comment
-// paths go through computeCommentAgentTriggers so preview and create share the
-// same trigger set.
-// It reports whether a leader task was enqueued and, if not, why.
+// to a squad. Non-workflow dispatches route through the shared
+// enqueueSquadInitialDispatch path; workflow stage handoffs keep their own
+// workflow admission path.
 func (h *Handler) enqueueSquadLeaderTask(ctx context.Context, issue db.Issue, authorType, authorID, handoffNote string, workflowHandoff bool) (DispatchStatus, DispatchReasonCode) {
+	if !workflowHandoff {
+		return h.enqueueSquadInitialDispatch(ctx, issue, pgtype.UUID{}, pgtype.UUID{}, authorType, authorID, handoffNote)
+	}
 	squad, err := h.Queries.GetSquadInWorkspace(ctx, db.GetSquadInWorkspaceParams{
 		ID:          issue.AssigneeID,
 		WorkspaceID: issue.WorkspaceID,
@@ -1432,110 +1434,50 @@ func (h *Handler) enqueueSquadLeaderTask(ctx context.Context, issue db.Issue, au
 		return DispatchBlocked, ReasonInvocationNotAllowed
 	}
 
-	if !workflowHandoff {
-		hasPending, err := h.Queries.HasPendingTaskForIssueAndAgent(ctx, db.HasPendingTaskForIssueAndAgentParams{
-			IssueID: issue.ID,
-			AgentID: squad.LeaderID,
-			// Key dedup on the reviewed head (TEN-356).
-			HeadSha: h.TaskService.ResolveIssueReviewSHAParam(ctx, issue.ID),
-		})
-		if err != nil {
-			slog.WarnContext(ctx, "issue write: squad leader pending lookup failed",
-				"issue_id", uuidToString(issue.ID),
-				"squad_id", uuidToString(squad.ID),
-				"leader_id", uuidToString(squad.LeaderID),
-				"error", err,
-			)
-			return DispatchBlocked, ReasonInternalError
-		}
-		if hasPending {
-			return DispatchCoalesced, ReasonCoalesced
-		}
-	}
-
 	// The member who performed the assign/promote is the accountable human for the
 	// leader run (MUL-4302 §4) — the same principal the gate above judged. An agent
 	// author is not a human, so only a member actor is threaded.
-	if workflowHandoff {
-		_, err = h.TaskService.EnqueueTaskForWorkflowSquadLeader(ctx, issue, squad.LeaderID, squad.ID, handoffNote, memberActorUserID(authorType, authorID))
-	} else {
-		_, err = h.TaskService.EnqueueTaskForSquadLeaderWithHandoff(ctx, issue, squad.LeaderID, squad.ID, handoffNote, memberActorUserID(authorType, authorID))
-	}
+	_, err = h.TaskService.EnqueueTaskForWorkflowSquadLeader(ctx, issue, squad.LeaderID, squad.ID, handoffNote, memberActorUserID(authorType, authorID))
 	if err != nil {
 		return issueEnqueueFailure(issue, squad.LeaderID, err)
 	}
 	return DispatchQueued, ReasonQueued
 }
 
-// enqueueSquadFirstExecutorTask dispatches a direct-handoff squad issue's
-// first run straight to a validated non-leader member while keeping squad
-// ownership and leader fallback guarantees. If the member becomes ineligible
-// or unavailable between pre-check and enqueue, it falls back to
-// enqueueSquadLeaderTask so the issue is never dropped.
-func (h *Handler) enqueueSquadFirstExecutorTask(ctx context.Context, issue db.Issue, memberID, squadID pgtype.UUID, authorType, authorID, handoffNote string) (DispatchStatus, DispatchReasonCode) {
-	squad, err := h.Queries.GetSquadInWorkspace(ctx, db.GetSquadInWorkspaceParams{
-		ID:          issue.AssigneeID,
-		WorkspaceID: issue.WorkspaceID,
-	})
-	if err != nil || (squadID.Valid && squad.ID != squadID) {
-		return DispatchBlocked, ReasonTargetUnavailable
-	}
+// enqueueSquadInitialDispatch executes a non-workflow initial squad assignment
+// run (leader or validated direct first-executor) through the single shared
+// IssueService.EnqueueSquadInitialDispatch decision and atomic dedup path.
+func (h *Handler) enqueueSquadInitialDispatch(ctx context.Context, issue db.Issue, expectedSquadID, firstExecutorID pgtype.UUID, authorType, authorID, handoffNote string) (DispatchStatus, DispatchReasonCode) {
 	leaderOriginator := ""
 	if authorType == "member" {
 		leaderOriginator = authorID
 	} else {
 		leaderOriginator = uuidToString(h.TaskService.OriginatorForIssueTask(ctx, issue, pgtype.UUID{}))
 	}
-	if !h.canEnqueueSquadLeader(ctx, squad.LeaderID, authorType, authorID, leaderOriginator, uuidToString(issue.WorkspaceID)) {
-		return DispatchBlocked, ReasonInvocationNotAllowed
-	}
-	canAccessMember := func(agent db.Agent) bool {
-		return h.canInvokeAgent(ctx, agent, authorType, authorID, leaderOriginator, uuidToString(issue.WorkspaceID))
-	}
-	member, ok := service.ResolveSquadFirstExecutor(ctx, h.Queries, h.runtimeLookup(obsmetrics.RuntimeLookupSourceIssue), issue, squad, memberID, canAccessMember)
-	if !ok {
-		return h.enqueueSquadLeaderTask(ctx, issue, authorType, authorID, handoffNote, false)
-	}
-	headSha := h.TaskService.ResolveIssueReviewSHAParam(ctx, issue.ID)
-	for _, agentID := range []pgtype.UUID{member.ID, squad.LeaderID} {
-		hasPending, err := h.Queries.HasPendingTaskForIssueAndAgent(ctx, db.HasPendingTaskForIssueAndAgentParams{
-			IssueID: issue.ID,
-			AgentID: agentID,
-			HeadSha: headSha,
-		})
-		if err != nil {
-			slog.WarnContext(ctx, "issue write: squad first-executor pending lookup failed",
-				"issue_id", uuidToString(issue.ID),
-				"squad_id", uuidToString(squad.ID),
-				"member_id", uuidToString(member.ID),
-				"error", err,
-			)
-			return DispatchBlocked, ReasonInternalError
-		}
-		if hasPending {
-			return DispatchCoalesced, ReasonCoalesced
-		}
-	}
-	_, err = h.TaskService.EnqueueTaskForSquadFirstExecutor(ctx, issue, member.ID, squad.ID, handoffNote, memberActorUserID(authorType, authorID))
+	workspaceID := uuidToString(issue.WorkspaceID)
+	res, err := h.IssueService.EnqueueSquadInitialDispatch(ctx, service.SquadInitialDispatchInput{
+		Issue:           issue,
+		ExpectedSquadID: expectedSquadID,
+		FirstExecutorID: firstExecutorID,
+		HandoffNote:     handoffNote,
+		ActorType:       authorType,
+		ActorID:         authorID,
+		CanAccessAgent: func(agent db.Agent) bool {
+			return h.canInvokeAgent(ctx, agent, authorType, authorID, leaderOriginator, workspaceID)
+		},
+	})
 	if err != nil {
-		if errors.Is(err, service.ErrDuplicatePendingTask) {
-			return DispatchCoalesced, ReasonCoalesced
-		}
-		if errors.Is(err, service.ErrIssueInTriage) {
-			return DispatchBlocked, ReasonIssueInTriage
-		}
-		if errors.Is(err, service.ErrAgentArchived) || errors.Is(err, service.ErrAgentNoRuntime) || errors.Is(err, service.ErrProjectAccessDenied) {
-			slog.WarnContext(ctx, "issue write: squad first-executor enqueue unavailable; falling back to leader",
-				"issue_id", uuidToString(issue.ID),
-				"squad_id", uuidToString(squad.ID),
-				"member_id", uuidToString(member.ID),
-				"error", err,
-			)
-			return h.enqueueSquadLeaderTask(ctx, issue, authorType, authorID, handoffNote, false)
-		}
-		return issueEnqueueFailure(issue, member.ID, err)
+		return issueEnqueueFailure(issue, res.AgentID, err)
 	}
-	service.RecordSquadFirstExecutorDispatch(ctx, h.Queries, h.Bus, issue, squad.ID, member.ID, authorType, parseUUID(authorID))
+	if res.Coalesced {
+		return DispatchCoalesced, ReasonCoalesced
+	}
+	if res.DeclineReason != "" {
+		return DispatchBlocked, res.DeclineReason
+	}
+	if !res.Task.ID.Valid {
+		return DispatchBlocked, ReasonTargetUnavailable
+	}
 	return DispatchQueued, ReasonQueued
 }
 

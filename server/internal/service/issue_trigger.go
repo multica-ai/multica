@@ -240,6 +240,9 @@ func (s *IssueService) WillEnqueueRun(ctx context.Context, in IssueTriggerInput,
 		if !canAccess(leader) {
 			return declineRun(dispatch.ReasonInvocationNotAllowed)
 		}
+		if !in.EnteredHandoffStep && !in.IsCreate && s.hasUnstartedSquadAssignmentRun(ctx, issue.ID, squad.ID) {
+			return declineRun(dispatch.ReasonCoalesced)
+		}
 		if !in.EnteredHandoffStep && in.FirstExecutorID.Valid {
 			if member, ok := ResolveSquadFirstExecutor(ctx, s.Queries, s.runtimeLookup(s.Queries), issue, squad, in.FirstExecutorID, canAccess); ok {
 				if source == RunSourceStatus && probe.IsSelfLoop != nil && probe.IsSelfLoop(member.ID) {
@@ -248,9 +251,6 @@ func (s *IssueService) WillEnqueueRun(ctx context.Context, in IssueTriggerInput,
 				if source == RunSourceAssign && !in.IsCreate && probe.SuppressActiveSelfAssignment != nil &&
 					probe.SuppressActiveSelfAssignment(member.ID) {
 					return declineRun(dispatch.ReasonAlreadyActive)
-				}
-				if source == RunSourceStatus && (s.hasUnstartedRun(ctx, issue.ID, member.ID) || s.hasUnstartedRun(ctx, issue.ID, squad.LeaderID)) {
-					return declineRun(dispatch.ReasonCoalesced)
 				}
 				return IssueRunTrigger{
 					IssueID:       issue.ID,
@@ -316,6 +316,21 @@ func (s *IssueService) hasUnstartedRun(ctx context.Context, issueID, agentID pgt
 	unstarted, err := s.Queries.HasUnstartedTaskForIssueAndAgent(ctx, db.HasUnstartedTaskForIssueAndAgentParams{
 		IssueID: issueID,
 		AgentID: agentID,
+		HeadSha: headShaText(s.TaskService.ResolveIssueReviewSHA(ctx, issueID)),
+	})
+	if err != nil {
+		return true
+	}
+	return unstarted
+}
+
+// hasUnstartedSquadAssignmentRun reports whether squadID already holds an
+// unstarted initial-assignment run (leader or direct first-executor) on
+// issueID for the current reviewed head. Errors fail closed to "unstarted".
+func (s *IssueService) hasUnstartedSquadAssignmentRun(ctx context.Context, issueID, squadID pgtype.UUID) bool {
+	unstarted, err := s.Queries.HasUnstartedSquadAssignmentTask(ctx, db.HasUnstartedSquadAssignmentTaskParams{
+		IssueID: issueID,
+		SquadID: squadID,
 		HeadSha: headShaText(s.TaskService.ResolveIssueReviewSHA(ctx, issueID)),
 	})
 	if err != nil {

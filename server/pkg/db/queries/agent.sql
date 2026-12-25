@@ -2508,6 +2508,39 @@ WHERE context->>'wakeup_id' IS NULL AND issue_id = $1 AND agent_id = $2
     OR context->>'head_sha' = sqlc.narg('head_sha')::text
   );
 
+-- name: LockSquadAssignmentDispatch :exec
+-- Serialize initial assignment dispatches for one (issue, squad) pair so
+-- concurrent retries, omitted hints, and executor switches cannot enqueue two
+-- unstarted squad assignment runs on the same issue. Advisory lock order
+-- matches LockWorkflowSquadHandoff (acquired before any task-owner row locks).
+SELECT pg_advisory_xact_lock(hashtextextended(
+  sqlc.arg('issue_id')::uuid::text || ':squad_assignment:' || sqlc.arg('squad_id')::uuid::text,
+  0
+));
+
+-- name: HasUnstartedSquadAssignmentTask :one
+-- Reports whether a squad already holds an unstarted initial-assignment run
+-- (either leader or direct first-executor) on the issue for the current
+-- reviewed head. Comment handoffs, wakeups, delegated failure recoveries, and
+-- workflow stage handoffs stay outside this slot.
+SELECT count(*) > 0 AS has_unstarted FROM agent_task_queue
+WHERE issue_id = @issue_id
+  AND (usage_squad_id = @squad_id OR squad_id = @squad_id)
+  AND (
+    status IN ('queued', 'dispatched', 'waiting_local_directory')
+    OR (status = 'deferred' AND context->>'channel_issue_media_pending' = 'true')
+  )
+  AND comment_thread_id IS NULL
+  AND trigger_comment_id IS NULL
+  AND cardinality(coalesced_comment_ids) = 0
+  AND context->>'wakeup_id' IS NULL
+  AND COALESCE(context->>'workflow_handoff_revision', '') = ''
+  AND COALESCE(trigger_evidence_kind, '') <> 'delegated_failure'
+  AND (
+    COALESCE(sqlc.narg('head_sha')::text, '') = ''
+    OR context->>'head_sha' = sqlc.narg('head_sha')::text
+  );
+
 -- name: HasPendingTaskForIssueAndAgentInThread :one
 -- Same pending/head rules as HasPendingTaskForIssueAndAgent, scoped to one
 -- root comment and all descendants. NULL selects assignment-level work.

@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/agentinvoke"
 	"github.com/multica-ai/multica/server/internal/agentsecret"
 	"github.com/multica-ai/multica/server/internal/analytics"
 	"github.com/multica-ai/multica/server/internal/attribution"
@@ -1846,6 +1847,9 @@ func (s *TaskService) enqueueMentionTaskWithCommentPlan(ctx context.Context, iss
 		HeadSha: headSha,
 	}
 	var task db.AgentTaskQueue
+	isSquadAssignment := acceptedComment == nil && !workflowHandoff &&
+		!triggerCommentID.Valid && len(coalescedCommentIDs) == 0 &&
+		squadID.Valid && !rerunOfTaskID.Valid
 	if acceptedComment != nil {
 		err = s.WithAcceptedCommentWrite(ctx, issue, agent, *acceptedComment, attr.UserID, attr.AccountableUserID, func(q *db.Queries, head pgtype.Text) error {
 			params.HeadSha = head
@@ -1857,6 +1861,31 @@ func (s *TaskService) enqueueMentionTaskWithCommentPlan(ctx context.Context, iss
 		})
 	} else if workflowHandoff {
 		task, err = s.createWorkflowSquadHandoffTask(ctx, issue, params)
+	} else if isSquadAssignment {
+		err = s.runInTx(ctx, func(q *db.Queries) error {
+			if err := q.LockSquadAssignmentDispatch(ctx, db.LockSquadAssignmentDispatchParams{
+				IssueID: issue.ID,
+				SquadID: squadID,
+			}); err != nil {
+				return fmt.Errorf("lock squad assignment dispatch: %w", err)
+			}
+			hasUnstarted, err := q.HasUnstartedSquadAssignmentTask(ctx, db.HasUnstartedSquadAssignmentTaskParams{
+				IssueID: issue.ID,
+				SquadID: squadID,
+				HeadSha: params.HeadSha,
+			})
+			if err != nil {
+				return fmt.Errorf("check unstarted squad assignment task: %w", err)
+			}
+			if hasUnstarted {
+				return ErrDuplicatePendingTask
+			}
+			var writeErr error
+			if task, writeErr = q.CreateAgentTask(ctx, params); writeErr != nil {
+				return writeErr
+			}
+			return acknowledgeIssueBlockerRelease(ctx, q, origin, task.ID)
+		})
 	} else {
 		task, err = s.createIssueTaskWithBlockerRelease(ctx, origin, func(q *db.Queries) (db.AgentTaskQueue, error) {
 			return q.CreateAgentTask(ctx, params)
@@ -3233,6 +3262,42 @@ func (s *TaskService) CancelUnclaimedAssignmentTasks(ctx context.Context, issueI
 		s.broadcastTaskEvent(ctx, protocol.EventTaskCancelled, t)
 	}
 	s.ReconcileAgentStatus(ctx, agentID)
+	s.notifyTasksFinished(cancelled)
+	return cancelled, nil
+}
+
+// CancelUnclaimedSquadAssignmentTasks cancels unclaimed initial-assignment runs
+// (leader or direct first-executor) held by squadID on issueID when the issue
+// is reassigned away. Comment handoffs, wakeups, workflow stage handoffs, and
+// claimed/running work are untouched.
+func (s *TaskService) CancelUnclaimedSquadAssignmentTasks(ctx context.Context, issueID, squadID pgtype.UUID, actor TaskCancellationActor) ([]db.AgentTaskQueue, error) {
+	var cancelled []db.AgentTaskQueue
+	if err := s.runInTx(ctx, func(qtx *db.Queries) error {
+		var err error
+		cancelled, err = qtx.CancelUnclaimedSquadAssignmentTasks(ctx, db.CancelUnclaimedSquadAssignmentTasksParams{
+			CancelledByType: pgtype.Text{String: actor.Type, Valid: actor.Type != ""},
+			CancelledByID:   actor.ID,
+			CancelledByName: pgtype.Text{String: util.SanitizeTextForPostgres(actor.Name), Valid: actor.Name != ""},
+			IssueID:         issueID,
+			SquadID:         squadID,
+		})
+		if err != nil {
+			return err
+		}
+		return SettleTerminalTaskState(ctx, qtx, cancelled...)
+	}); err != nil {
+		return nil, err
+	}
+	if len(cancelled) == 0 {
+		return nil, nil
+	}
+	for _, t := range cancelled {
+		s.captureTaskCancelled(ctx, t)
+		s.broadcastTaskEvent(ctx, protocol.EventTaskCancelled, t)
+	}
+	for _, agentID := range distinctAgentIDs(cancelled) {
+		s.ReconcileAgentStatus(ctx, agentID)
+	}
 	s.notifyTasksFinished(cancelled)
 	return cancelled, nil
 }
@@ -7407,6 +7472,16 @@ func (s *TaskService) CancelTasksForArchivedAgent(ctx context.Context, agentID p
 		if task.ChatSessionID.Valid {
 			s.broadcastTaskEvent(ctx, protocol.EventTaskCancelled, task)
 		}
+		if IsSquadFirstExecutorTask(task) && !task.StartedAt.Valid {
+			if _, handoffErr := s.HandOffInvalidatedFirstExecutorToLeader(ctx, task, "executor_archived"); handoffErr != nil {
+				slog.Warn("squad first-executor archive fallback failed",
+					"task_id", util.UUIDToString(task.ID),
+					"issue_id", util.UUIDToString(task.IssueID),
+					"agent_id", util.UUIDToString(agentID),
+					"error", handoffErr,
+				)
+			}
+		}
 	}
 	return cancelled, nil
 }
@@ -8223,6 +8298,29 @@ func (s *TaskService) dispatchDelegatedFailureRecovery(ctx context.Context, targ
 			return delegatedFailureRecoveryCovered, nil
 		}
 
+		originator, accountable := delegatedFailureRecoveryAttribution(target)
+		if target.leaderSquad != nil {
+			if !agentinvoke.Allowed(ctx, s.Queries, target.agent, "agent", "", util.UUIDToString(originator), util.UUIDToString(target.issue.WorkspaceID)) {
+				slog.Warn("delegated failure recovery skipped: originator cannot invoke current squad leader",
+					"failed_task_id", util.UUIDToString(target.failed.ID),
+					"issue_id", util.UUIDToString(target.issue.ID),
+					"squad_id", util.UUIDToString(target.leaderSquad.ID),
+					"leader_id", util.UUIDToString(target.agent.ID),
+					"originator_user_id", util.UUIDToString(originator),
+				)
+				return delegatedFailureRecoveryCovered, nil
+			}
+			// Re-verify project access before merging into an existing pending
+			// task or creating a new one so a leader swap/revocation never
+			// delivers a recovery signal to an unauthorized leader.
+			if err := s.guardRunProjectAccess(ctx, target.issue, target.agent, originator, accountable); err != nil {
+				if errors.Is(err, ErrProjectAccessDenied) {
+					return delegatedFailureRecoveryCovered, nil
+				}
+				return delegatedFailureRecoveryCovered, err
+			}
+		}
+
 		if merged, err := s.Queries.MergeDelegatedFailureCommentIntoPendingTask(ctx, db.MergeDelegatedFailureCommentIntoPendingTaskParams{
 			CommentID:      target.comment.ID,
 			TriggerSummary: s.buildCommentTriggerSummary(ctx, target.issue.WorkspaceID, target.comment.ID),
@@ -8239,7 +8337,6 @@ func (s *TaskService) dispatchDelegatedFailureRecovery(ctx context.Context, targ
 			return delegatedFailureRecoveryCovered, fmt.Errorf("merge recovery into pending task: %w", err)
 		}
 
-		originator, accountable := delegatedFailureRecoveryAttribution(target)
 		source := attribution.SourceDelegation
 		if !originator.Valid && !accountable.Valid {
 			source = attribution.SourceUnattributed
@@ -8249,11 +8346,13 @@ func (s *TaskService) dispatchDelegatedFailureRecovery(ctx context.Context, targ
 			ruleVersionID = target.source.RuleVersionID
 		}
 		// The signal stays pending, so a later sweep recovers once access is back.
-		if err := s.guardRunProjectAccess(ctx, target.issue, target.agent, originator, accountable); err != nil {
-			if errors.Is(err, ErrProjectAccessDenied) {
-				return delegatedFailureRecoveryCovered, nil
+		if target.leaderSquad == nil {
+			if err := s.guardRunProjectAccess(ctx, target.issue, target.agent, originator, accountable); err != nil {
+				if errors.Is(err, ErrProjectAccessDenied) {
+					return delegatedFailureRecoveryCovered, nil
+				}
+				return delegatedFailureRecoveryCovered, err
 			}
-			return delegatedFailureRecoveryCovered, err
 		}
 		overlay, err := s.buildRuntimeMCPOverlay(ctx, originator, target.agent)
 		if err != nil {
