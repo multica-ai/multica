@@ -113,12 +113,14 @@ function NameCell({
 }) {
   const { t } = useT("autopilots");
   const isPaused = autopilot.status === "paused";
-  const pauseReasonTitle =
+  const isAlertPause =
+    Boolean(autopilot.pause_reason) || autopilot.last_run_status === "failed";
+  const pauseTitle =
     autopilot.pause_reason === "agent_runtime_required"
       ? t(($) => $.status.paused_runtime_required)
       : autopilot.pause_reason === "project_archived"
         ? t(($) => $.status.paused_project_archived)
-        : null;
+        : t(($) => $.status.paused);
   return (
     <CollectionNameCell
       title={autopilot.title}
@@ -126,8 +128,8 @@ function NameCell({
       badges={
         <>
           {isPaused ? (
-            pauseReasonTitle ? (
-              <Badge variant="warning" size="sm" title={pauseReasonTitle}>
+            isAlertPause ? (
+              <Badge variant="warning" size="sm" title={pauseTitle}>
                 <Pause />
                 <span>{t(($) => $.status.paused)}</span>
               </Badge>

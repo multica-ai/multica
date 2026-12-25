@@ -293,7 +293,7 @@ function StatusCell({ row }: { row: AgentListRow }) {
   }
   if (!isAgentRuntimeBound(agent)) {
     return (
-      <Badge variant="warning" size="sm">
+      <Badge variant="warning" size="sm" className="max-w-full">
         <AlertCircle />
         <span className="truncate">{t(($) => $.row.needs_runtime)}</span>
       </Badge>
@@ -326,7 +326,7 @@ function StatusCell({ row }: { row: AgentListRow }) {
   if (presence.availability === "offline") {
     if (active > 0) {
       return (
-        <Badge variant="warning" size="sm">
+        <Badge variant="warning" size="sm" className="max-w-full">
           <Clock />
           <span className="truncate">
             {t(($) => $.availability.offline)} · {workloadLabel}

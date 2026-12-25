@@ -325,10 +325,12 @@ describe("AutopilotsPage", () => {
         { ...autopilot("a2", "Broken reminder", "active"), last_run_at: recent, last_run_status: "failed" },
         { ...autopilot("a3", "Skipped scan", "active"), last_run_at: recent, last_run_status: "skipped" },
         { ...autopilot("a4", "Active sweep", "active"), last_run_at: recent, last_run_status: "running" },
-        { ...autopilot("a5", "Manual pause", "paused"), pause_reason: null },
+        { ...autopilot("a5", "Manual pause", "paused"), pause_reason: null, last_run_at: recent, last_run_status: "completed" },
         { ...autopilot("a6", "Unbound pause", "paused"), pause_reason: "agent_runtime_required" },
+        { ...autopilot("a7", "Failure pause", "paused"), pause_reason: null, last_run_at: recent, last_run_status: "failed" },
+        { ...autopilot("a8", "Creator left pause", "paused"), pause_reason: "member_removed", last_run_at: recent, last_run_status: "completed" },
       ],
-      total: 6,
+      total: 8,
     });
     mount();
 
@@ -359,6 +361,18 @@ describe("AutopilotsPage", () => {
     expect(pauseBadge).not.toBeNull();
     expect(pauseBadge).toHaveTextContent("Paused");
     expect(pauseBadge).toHaveAttribute("title", "Paused — the assignee needs a runtime");
+
+    const failurePauseRow = await rowFor("Failure pause");
+    const failurePauseBadge = failurePauseRow.querySelector('[data-slot="badge"][data-variant="warning"]');
+    expect(failurePauseBadge).not.toBeNull();
+    expect(failurePauseBadge).toHaveTextContent("Paused");
+    expect(failurePauseBadge).toHaveAttribute("title", "Paused");
+
+    const creatorLeftRow = await rowFor("Creator left pause");
+    const creatorLeftBadge = creatorLeftRow.querySelector('[data-slot="badge"][data-variant="warning"]');
+    expect(creatorLeftBadge).not.toBeNull();
+    expect(creatorLeftBadge).toHaveTextContent("Paused");
+    expect(creatorLeftBadge).toHaveAttribute("title", "Paused");
   });
 
   it("refreshes routine list and detail caches without reload when enabling workspace default quiet hours", async () => {
