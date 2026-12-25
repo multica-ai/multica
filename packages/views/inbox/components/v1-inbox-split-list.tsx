@@ -50,7 +50,7 @@ import {
   type InboxListLiveMotion,
   type InboxListSection,
 } from "./inbox-list";
-import { useTimeAgo } from "./inbox-list-item";
+import { InboxRowTime, useTimeAgo } from "./inbox-row-time";
 import { InboxRowMenu } from "./inbox-row-menu";
 import { handleListArrowKey, scrollRowIntoView, useIssueRowActivation } from "./inbox-row-navigation";
 import {
@@ -60,7 +60,7 @@ import {
   V1WorkingShelfPresence,
   useV1InboxMotion,
 } from "./v1-inbox-motion";
-import type { V1InboxWorkingEntry } from "./v1-inbox-sections";
+import { workingEntryTime, type V1InboxWorkingEntry } from "./v1-inbox-sections";
 
 const NO_ITEMS: readonly InboxItem[] = [];
 
@@ -212,9 +212,7 @@ function V1CompactWorkingRow({
     : (issue?.identifier ?? entry.issueIdentifier);
   const status = entry.status ?? "running";
   const isQueued = status === "queued";
-  const createdAt = isInbox
-    ? (entry.taskCreatedAt ?? entry.item.created_at)
-    : entry.createdAt;
+  const createdAt = workingEntryTime(entry);
   const actorType = entry.agentId
     ? "agent"
     : isInbox
@@ -334,7 +332,6 @@ function V1WorkingIssueRow({
   isSettled?: boolean;
   onSelect: () => void;
 }) {
-  const timeAgo = useTimeAgo();
   const typeLabels = useTypeLabels();
   const openContextMenu = useInboxContextMenu();
   const slug = useWorkspaceSlug();
@@ -360,9 +357,7 @@ function V1WorkingIssueRow({
   const identifier = isInbox
     ? (entry.issueIdentifier ?? entry.item.issue_identifier ?? entry.item.details?.issue_identifier ?? undefined)
     : (issue?.identifier ?? entry.issueIdentifier);
-  const createdAt = isInbox
-    ? (entry.taskCreatedAt ?? entry.item.created_at)
-    : entry.createdAt;
+  const createdAt = workingEntryTime(entry);
   const issueHref = slug
     ? paths
         .workspace(slug)
@@ -491,9 +486,7 @@ function V1WorkingIssueRow({
               </span>
             )}
             {createdAt && (
-              <span className="shrink-0 whitespace-nowrap text-caption tabular-nums text-muted-foreground">
-                {timeAgo(createdAt)}
-              </span>
+              <InboxRowTime createdAt={createdAt} />
             )}
           </div>
         </div>

@@ -22,29 +22,13 @@ import {
 } from "./inbox-display";
 import { useInboxContextMenu } from "./inbox-context-menu";
 import { useStatusLabel } from "../../issues/utils/status-label";
+import { InboxRowTime } from "./inbox-row-time";
 import { InboxRowMenu } from "./inbox-row-menu";
 import { handleRowActivationKey } from "../../common/row-actions-menu";
 import { useAppShell } from "../../layout/app-shell-context";
 import { useT } from "../../i18n";
 import { paths, useWorkspaceSlug } from "@multica/core/paths";
 import { resolveClickIntent, useIntentNavigate } from "../../navigation";
-
-// Hook returning a localized relative-time formatter — the i18n equivalent
-// of the previous static `timeAgo` function. Returning a function (rather
-// than a string) keeps call-site usage identical: `timeAgo(dateStr)`.
-export function useTimeAgo() {
-  const { t } = useT("inbox");
-  return (dateStr: string): string => {
-    const diff = Date.now() - new Date(dateStr).getTime();
-    const minutes = Math.floor(diff / 60000);
-    if (minutes < 1) return t(($) => $.list.time.just_now);
-    if (minutes < 60) return t(($) => $.list.time.minutes, { count: minutes });
-    const hours = Math.floor(minutes / 60);
-    if (hours < 24) return t(($) => $.list.time.hours, { count: hours });
-    const days = Math.floor(hours / 24);
-    return t(($) => $.list.time.days, { count: days });
-  };
-}
 
 export function InboxListItem({
   item,
@@ -69,7 +53,6 @@ export function InboxListItem({
 }) {
   const { t } = useT("inbox");
   const reduceMotion = useReducedMotion();
-  const timeAgo = useTimeAgo();
   const typeLabels = useTypeLabels();
   // Inbox is a cross-workspace surface, so the catalog is read against the
   // item's OWN workspace rather than the route's. (MUL-6243)
@@ -262,9 +245,7 @@ export function InboxListItem({
               />
             </span>
           )}
-          <span className="shrink-0 whitespace-nowrap text-caption tabular-nums text-muted-foreground">
-            {timeAgo(item.created_at)}
-          </span>
+          <InboxRowTime createdAt={item.created_at} />
         </div>
       </div>
     </div>
