@@ -67,7 +67,7 @@ import {
   panelRowStateClass,
 } from "../panel-nav";
 import { ProjectIcon } from "../../projects/components/project-icon";
-import { ProjectMenu } from "../../projects/components/project-row-actions";
+import { SidebarProjectMenu } from "../sidebar-project-menu";
 import { getProjectFoldersExtension, useProjectFolders, type ProjectFolders } from "../../extensions";
 import { shouldOpenRowMenu, useRowMenu } from "../../common/point-menu";
 import { CollectionRowContext } from "../collection-list/row-context";
@@ -755,13 +755,7 @@ function ProjectTreeItem({
   const prefetch = usePrefetch(wsId, source, params);
 
   const { listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({ id: project.id });
-  // Right-click opens the projects page's row menu at the cursor. It mounts on
-  // the first right-click, so idle rows hold no menu or its queries.
   const rowMenu = useRowMenu();
-  const rowMenuContext = useMemo(
-    () => ({ menu: rowMenu.menu, setMenu: rowMenu.setMenu }),
-    [rowMenu.menu, rowMenu.setMenu],
-  );
 
   return (
     <li
@@ -814,20 +808,7 @@ function ProjectTreeItem({
           </span>
         }
       />
-      {rowMenu.menu.point && (
-        <CollectionRowContext.Provider value={rowMenuContext}>
-          <ProjectMenu
-            project={project}
-            triggerHidden
-            leading={
-              <DropdownMenuItem onClick={() => openCreateIssueWithPreference({ project_id: project.id })}>
-                <Plus />
-                {t(($) => $.panels.work.new_issue_here)}
-              </DropdownMenuItem>
-            }
-          />
-        </CollectionRowContext.Provider>
-      )}
+      <SidebarProjectMenu project={project} rowMenu={rowMenu} />
       <PanelDisclosure open={expanded}>
         <SidebarIssueList
           id={listId}
