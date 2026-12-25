@@ -45,7 +45,10 @@ const (
 	msgSomeMediaUnavailable = "⚠️ I couldn't fetch %d of the %d files from Telegram, so the agent won't see those. Bots can only download files up to 20 MB."
 	// msgFileAfterIssue answers an album item that arrived after its album
 	// created an issue.
-	msgFileAfterIssue   = "⚠️ This file arrived after I created the issue, so it isn't attached to it. Please add it to the issue in Multica."
+	msgFileAfterIssue = "⚠️ This file arrived after I created the issue, so it isn't attached to it. Please add it to the issue in Multica."
+	// msgRestAfterIssue answers the first message of a group send that follows
+	// the one with the /issue command (see split_send.go).
+	msgRestAfterIssue   = "⚠️ This arrived as a separate message after the /issue command, so it isn't in the issue. Please add it to the issue in Multica."
 	msgBindingGroupHint = "Please message me in a direct chat first, then link your Multica account."
 )
 

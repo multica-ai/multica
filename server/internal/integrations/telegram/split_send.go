@@ -1,6 +1,7 @@
 package telegram
 
 import (
+	"context"
 	"encoding/json"
 
 	"github.com/multica-ai/multica/server/internal/integrations/channel"
@@ -35,12 +36,15 @@ type groupSend struct {
 	date     int64
 	// cut says the text is long enough to continue in the next message.
 	cut bool
+	// issue says the send began with /issue, which reads that message alone.
+	issue bool
 }
 
 // addressRestOfSend marks a group message that belongs to a send which already
 // addressed the bot as addressed too. One send is remembered per sender: the
-// parts of two people's sends can arrive in turns.
-func (c *telegramChannel) addressRestOfSend(m *Message, msg *channel.InboundMessage) {
+// parts of two people's sends can arrive in turns. The rest of a send that
+// began with /issue is not let through: its first message gets a notice.
+func (c *telegramChannel) addressRestOfSend(ctx context.Context, m *Message, msg *channel.InboundMessage) {
 	if msg.Source.ChatType != channel.ChatTypeGroup {
 		return
 	}
@@ -52,16 +56,26 @@ func (c *telegramChannel) addressRestOfSend(m *Message, msg *channel.InboundMess
 	}
 	if msg.AddressedToBot {
 		// /issue and /help end without an agent run. The rest must not start one.
-		if _, isIssue := engine.ParseIssueCommand(msg.CommandText); isIssue || engine.IsHelpCommand(msg.CommandText) {
+		cmd, issue := engine.ParseIssueCommand(msg.CommandText)
+		if engine.IsHelpCommand(msg.CommandText) || (issue && cmd.Title == "") {
+			// Both get the usage reply: there is no issue to miss the rest.
 			delete(c.groupSends, sender)
 			return
 		}
+		send.issue = issue
 	} else {
 		last, ok := c.groupSends[sender]
 		if !ok || last.threadID != send.threadID || send.date-last.date > maxSendGapSeconds {
 			return
 		}
 		if !forwarded && (!last.cut || m.Text == "") {
+			return
+		}
+		if last.issue {
+			// One notice per send: forgotten, it leaves the messages after this
+			// one unanswered.
+			delete(c.groupSends, sender)
+			c.notifyAfterIssue(ctx, m, msgRestAfterIssue)
 			return
 		}
 		if msg.Type == channel.MsgTypeUnknown || (msg.Type != channel.MsgTypeText && !c.acceptsMedia) {

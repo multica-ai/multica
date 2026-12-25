@@ -107,8 +107,7 @@ func TestGroupSendReachesTheEngineWhole(t *testing.T) {
 		{"another topic stays out", [][]Update{{part(1, ask, inTopic(7)), part(2, "c", inTopic(8))}}, "1"},
 		{"a long message nobody addressed stays out", [][]Update{{part(1, longText("a")), part(2, "b")}}, ""},
 		{"a forwarded sticker stays out", [][]Update{{part(1, "@my_bot summarise"), part(2, "", sticker, forwarded)}}, "1"},
-		// These end without an agent run; the rest must not start one.
-		{"an issue command", [][]Update{{part(1, longText("/issue@my_bot broken ")), part(2, "c")}}, "1"},
+		// It ends without an agent run; the rest must not start one.
 		{"a help command", [][]Update{{part(1, "/help@my_bot"), part(2, "a", forwarded)}}, "1"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -118,6 +117,46 @@ func TestGroupSendReachesTheEngineWhole(t *testing.T) {
 			}
 			if strings.Join(got, ",") != tt.want {
 				t.Fatalf("messages reaching the agent = %v, want %s", got, tt.want)
+			}
+		})
+	}
+}
+
+// /issue reads the message it is in. The rest of the send cannot join the
+// issue, so its first message gets a notice instead of starting a chat.
+func TestRestOfAnIssueSendGetsOneNotice(t *testing.T) {
+	issue := longText("/issue@my_bot broken ")
+	for _, tt := range []struct {
+		name    string
+		updates []Update
+		// notice is the message the notice answers, 0 for none.
+		notice int64
+	}{
+		{"long text", []Update{part(1, issue), part(2, longText("b")), part(3, "c")}, 2},
+		{"forwards sent with the command", []Update{part(1, "/issue@my_bot broken"), part(2, "a", forwarded), part(3, "b", forwarded)}, 2},
+		{"in a topic", []Update{part(1, issue, inTopic(7)), part(2, "c", inTopic(7))}, 2},
+		{"a short command is complete", []Update{part(1, "/issue@my_bot broken"), part(2, "lunch?")}, 0},
+		{"a command without a title creates no issue", []Update{part(1, "/issue@my_bot"), part(2, "a", forwarded)}, 0},
+		{"a later message", []Update{part(1, issue), part(2, "thanks", at(103))}, 0},
+		{"someone else", []Update{part(1, issue), part(2, "lunch?", from(4))}, 0},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f := &fakePoller{batches: batches(tt.updates)}
+			handled := addressedOnly(f.connect(t, 0))
+			if len(handled) != 1 || handled[0].MessageID != "-42:1" {
+				t.Fatalf("handled = %+v, want the issue command alone", handled)
+			}
+			if tt.notice == 0 {
+				if len(f.notices) != 0 {
+					t.Fatalf("notices = %+v, want none", f.notices)
+				}
+				return
+			}
+			if len(f.notices) != 1 || f.notices[0].Text != msgRestAfterIssue || f.notices[0].ReplyParameters.MessageID != tt.notice {
+				t.Fatalf("notices = %+v, want one on message %d", f.notices, tt.notice)
+			}
+			if got, want := f.notices[0].MessageThreadID, tt.updates[0].Message.MessageThreadID; got != want {
+				t.Fatalf("notice went to topic %d, want %d", got, want)
 			}
 		})
 	}
