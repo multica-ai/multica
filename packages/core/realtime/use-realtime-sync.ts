@@ -156,6 +156,7 @@ import type {
   IssueLabelsChangedPayload,
   IssueUnreadChangedPayload,
   IssueWakeupSummaryRow,
+  SystemWakeup,
   IssueMetadataChangedPayload,
   IssuePropertiesChangedPayload,
   InboxNewPayload,
@@ -1499,11 +1500,17 @@ export function useRealtimeSync(
             closeUsageWindow(issueId);
             refreshIssueRuns(issueId);
             // A child or blocker run starting/ending changes its parent or
-            // blocked issue's waiting signal (child_done / blockers_done).
+            // blocked issue's waiting signal (child_done / blockers_done), and
+            // which sub-issues a parent that waits for delivery still lacks.
             // The Automation page shows each rule's runs.
             if (wsId) {
               const filters: QueryFilters[] = [
                 { queryKey: ["issue-waiting-summaries", wsId] },
+                {
+                  queryKey: ["issue-system-wakeups", wsId],
+                  predicate: (query) =>
+                    (query.state.data as SystemWakeup[] | undefined)?.some((rule) => rule.timing === "delivered") ?? false,
+                },
                 { queryKey: ["workspace-wakeups", wsId] },
               ];
               if (isTerminalTaskEvent) filters.push({ queryKey: ["issue-wakeup-summaries", wsId] });

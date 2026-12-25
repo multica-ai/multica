@@ -158,6 +158,8 @@
     "autopilot_quota_blocked": "Exécution bloquée car la limite a été atteinte",
     "app_tool_calls_quota_blocked": "Les agents ne peuvent plus utiliser les outils d'apps avant la réinitialisation",
     "children_done_stage": "Sous-tâches de l’étape {{stage}} terminées",
+    "children_delivered": "Sous-tâches livrées",
+    "children_stopped": "Sous-tâches arrêtées, {{undelivered}} sans livraison",
     "autopilot_quota_not_run": "{{title}} ne s'est pas exécutée"
   },
   "toasts": {

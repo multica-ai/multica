@@ -158,6 +158,8 @@
     "autopilot_quota_blocked": "Run blocked because the limit was reached",
     "app_tool_calls_quota_blocked": "Agents can't run app tools until the allowance resets",
     "children_done_stage": "Stage {{stage}}'s sub-issues finished",
+    "children_delivered": "Sub-issues delivered",
+    "children_stopped": "Sub-issues stopped, {{undelivered}} without delivering",
     "autopilot_quota_not_run": "{{title}} didn't run"
   },
   "toasts": {

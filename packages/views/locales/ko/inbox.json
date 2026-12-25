@@ -156,6 +156,8 @@
     "autopilot_quota_blocked": "한도에 도달하여 실행이 차단됨",
     "app_tool_calls_quota_blocked": "한도가 초기화될 때까지 에이전트가 앱 도구를 실행할 수 없습니다",
     "children_done_stage": "{{stage}}단계 하위 태스크가 모두 끝났습니다",
+    "children_delivered": "하위 태스크가 모두 제출되었습니다",
+    "children_stopped": "하위 태스크가 멈췄고, 그중 {{undelivered}}개는 제출되지 않았습니다",
     "autopilot_quota_not_run": "{{title}} 실행되지 않음"
   },
   "toasts": {

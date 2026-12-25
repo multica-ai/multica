@@ -156,6 +156,8 @@
     "autopilot_quota_blocked": "上限に達したため実行をブロックしました",
     "app_tool_calls_quota_blocked": "リセットされるまでエージェントはアプリのツールを実行できません",
     "children_done_stage": "ステージ {{stage}} のサブタスクがすべて終わりました",
+    "children_delivered": "サブタスクがすべて提出されました",
+    "children_stopped": "サブタスクが止まり、うち {{undelivered}} 件は未提出です",
     "autopilot_quota_not_run": "{{title}} は実行されませんでした"
   },
   "toasts": {

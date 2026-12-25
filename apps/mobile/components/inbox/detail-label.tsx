@@ -181,6 +181,13 @@ export function InboxDetailLabel({
         return t("type.run_limit_blocked");
       case "app_tool_calls_quota_exceeded":
         return t("type.app_tool_calls_limit_blocked");
+      case "children_done": {
+        if (details.timing !== "delivered") return t(TYPE_KEY[item.type]);
+        const undelivered = Number(details.undelivered) || 0;
+        return undelivered > 0
+          ? t("type.children_stopped", { undelivered })
+          : t("type.children_delivered");
+      }
       default:
         return t(TYPE_KEY[item.type]) ?? item.type;
     }
