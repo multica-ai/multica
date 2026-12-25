@@ -350,6 +350,7 @@ API key と base URL の両方が空の場合、このレイヤーは無効に�
 | `MULTICA_GC_REPO_TTL` | `30d` | どこからも参照されず worktree も残っていないベアリポジトリキャッシュを、チェックアウトがないまま何日経ったら削除するか。`0` で削除しない |
 | `MULTICA_GC_REPO_MAINTENANCE_ENABLED` | `true` | 古いエージェントブランチを消したあと、アイドル状態のリポジトリキャッシュに `git reflog expire` と `git gc` を実行するか。`false` でこの手順だけを止める |
 | `MULTICA_GC_REPO_PRUNE_AGE` | `7d` | ベアリポジトリ保守で `git reflog expire` と `git gc --prune` に渡す期限ウィンドウ |
+| `MULTICA_REPO_GIT_TIMEOUT` | `10m` | リポジトリキャッシュの同期とチェックアウトにおける Git コマンドごとのタイムアウト。`30m` などの期間を指定し、`0` は既定値を使用します。 |
 | `MULTICA_REPO_PARTIAL_CLONE` | `true` | 新規ベアリポジトリキャッシュで `--filter=blob:none` の部分クローンを使うか（リモート非対応時はフルクローンへ自動フォールバック） |
 | `MULTICA_GC_CODEX_SESSION_TTL` | `14d` | 使われていない Codex セッション記録を削除するまでの時間。`0` で削除しない |
 | `MULTICA_GC_CLAUDE_SESSION_TTL` | `14d` | 対応する Multica タスクディレクトリが存在しなくなった Claude Code の孤立プロジェクト記録（`~/.claude/projects/` または `$CLAUDE_CONFIG_DIR/projects/`）を削除するまでの未使用時間。`0` で削除しない |

@@ -1876,6 +1876,57 @@ func TestCreateWorktreeReplacesCheckoutWhoseRegistrationWasReused(t *testing.T) 
 	}
 }
 
+func TestCreateWorktreePreservesFilesWhenRegistrationIsMissing(t *testing.T) {
+	t.Parallel()
+	sourceRepo := createTestRepo(t)
+	cache := New(t.TempDir(), testLogger())
+	if err := cache.Sync("ws-1", []RepoInfo{{URL: sourceRepo}}); err != nil {
+		t.Fatalf("sync failed: %v", err)
+	}
+	params := WorktreeParams{
+		WorkspaceID: "ws-1", RepoURL: sourceRepo, WorkDir: t.TempDir(),
+		AgentName: "agent", TaskID: "a1111111-0000-0000-0000-00000000000a",
+	}
+	first, err := cache.CreateWorktree(params)
+	if err != nil {
+		t.Fatalf("first checkout: %v", err)
+	}
+	const content = "keep this work\n"
+	if err := os.WriteFile(filepath.Join(first.Path, "user-work.txt"), []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(worktreeRegistration(t, first.Path)); err != nil {
+		t.Fatal(err)
+	}
+	second, err := cache.CreateWorktree(params)
+	if err != nil {
+		t.Fatalf("recover checkout: %v", err)
+	}
+	if second.Path != first.Path || currentBranchName(t, second.Path) != second.BranchName {
+		t.Fatalf("replacement checkout is not usable: %+v", second)
+	}
+	moved, err := filepath.Glob(first.Path + ".orphaned-*")
+	if err != nil || len(moved) != 1 {
+		t.Fatalf("expected one preserved checkout, got %v: %v", moved, err)
+	}
+	got, err := os.ReadFile(filepath.Join(moved[0], "user-work.txt"))
+	if err != nil || string(got) != content {
+		t.Fatalf("user work not preserved: %q: %v", got, err)
+	}
+}
+
+func TestSetGitTimeout(t *testing.T) {
+	cache := New(t.TempDir(), testLogger())
+	cache.SetGitTimeout(3 * time.Minute)
+	if got := gitTimeout(cache.withGitTimeout(context.Background())); got != 3*time.Minute {
+		t.Fatalf("configured timeout = %s, want 3m", got)
+	}
+	cache.SetGitTimeout(0)
+	if got := gitTimeout(cache.withGitTimeout(context.Background())); got != DefaultGitTimeout {
+		t.Fatalf("default timeout = %s, want %s", got, DefaultGitTimeout)
+	}
+}
+
 // Two repos with the same basename have separate bare caches and locks, so a
 // checkout from one can land on the path the other just failed to create.
 // Cleanup for one cache must not delete a tree registered in the other.

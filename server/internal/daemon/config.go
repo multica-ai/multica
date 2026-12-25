@@ -17,6 +17,7 @@ import (
 
 	"github.com/multica-ai/multica/server/internal/cli"
 	"github.com/multica-ai/multica/server/internal/daemon/execenv"
+	"github.com/multica-ai/multica/server/internal/daemon/repocache"
 	"github.com/multica-ai/multica/server/pkg/agent"
 )
 
@@ -172,6 +173,7 @@ type Config struct {
 	GCRepoTTL                      time.Duration         // evict a cached bare repo under .repos once no task has created a worktree from it for this long, it has no worktrees left, and it is no longer attached to any watched workspace (default: 30d, set 0 to disable)
 	GCRepoMaintenanceEnabled       bool                  // run reflog expiry and git gc after stale agent refs are removed (default: true; disable independently as an operational kill switch)
 	GCRepoMaintenancePruneAge      time.Duration         // reflog expiry and `git gc --prune` horizon for bare repo maintenance (default: 7d)
+	RepoGitTimeout                 time.Duration         // per-command timeout for repo cache sync and checkout Git operations
 	RepoCachePartialClone          bool                  // enable `--filter=blob:none` partial bare clones with automatic fallback when unsupported (default: true)
 	GCCodexSessionTTL              time.Duration         // reclaim a per-issue Codex session store (~/.codex/multica-sessions/<agent>/<issue>) untouched for at least this long, so a done/abandoned issue's conversation history does not accumulate forever (default: 14d, set 0 to disable)
 	GCClaudeSessionTTL             time.Duration         // reclaim orphan Claude project transcript dirs (~/.claude/projects/<encoded-cwd>/) whose Multica task workdir no longer exists (default: 14d, set 0 to disable)
@@ -612,6 +614,13 @@ func LoadConfig(overrides Overrides) (Config, error) {
 	if v := os.Getenv("MULTICA_GC_ENABLED"); v == "false" || v == "0" {
 		gcEnabled = false
 	}
+	repoGitTimeout, err := durationFromEnv("MULTICA_REPO_GIT_TIMEOUT", repocache.DefaultGitTimeout)
+	if err != nil {
+		return Config{}, err
+	}
+	if repoGitTimeout <= 0 {
+		repoGitTimeout = repocache.DefaultGitTimeout
+	}
 	gcInterval, err := durationFromEnv("MULTICA_GC_INTERVAL", DefaultGCInterval)
 	if err != nil {
 		return Config{}, err
@@ -764,6 +773,7 @@ func LoadConfig(overrides Overrides) (Config, error) {
 		GCRepoTTL:                       gcRepoTTL,
 		GCRepoMaintenanceEnabled:        gcRepoMaintenanceEnabled,
 		GCRepoMaintenancePruneAge:       gcRepoMaintenancePruneAge,
+		RepoGitTimeout:                  repoGitTimeout,
 		RepoCachePartialClone:           repoCachePartialClone,
 		GCCodexSessionTTL:               gcCodexSessionTTL,
 		GCClaudeSessionTTL:              gcClaudeSessionTTL,

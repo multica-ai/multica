@@ -347,6 +347,7 @@ Le daemon nettoie régulièrement les répertoires des exécutions, les caches d
 | `MULTICA_GC_REPO_TTL` | `30d` | Durée sans checkout après laquelle un cache de dépôt nu qui n'est plus référencé et n'a plus de worktree est supprimé ; `0` le conserve |
 | `MULTICA_GC_REPO_MAINTENANCE_ENABLED` | `true` | Exécuter ou non `git reflog expire` et `git gc` sur un cache de dépôt inactif après la suppression des branches d'agent périmées ; `false` désactive seulement cette étape |
 | `MULTICA_GC_REPO_PRUNE_AGE` | `7d` | Fenêtre d'expiration passée à `git reflog expire` et `git gc --prune` lors de la maintenance des dépôts nus |
+| `MULTICA_REPO_GIT_TIMEOUT` | `10m` | Délai par commande Git pour la synchronisation du cache et le checkout. Utilisez une durée comme `30m` ; `0` conserve la valeur par défaut. |
 | `MULTICA_REPO_PARTIAL_CLONE` | `true` | Cloner les nouveaux caches de dépôt nus avec `--filter=blob:none` (avec repli automatique sur un clone complet si le serveur distant ne prend pas en charge le filtrage) |
 | `MULTICA_GC_CODEX_SESSION_TTL` | `14d` | Durée d'inutilisation avant suppression des historiques de session Codex ; `0` les conserve |
 | `MULTICA_GC_CLAUDE_SESSION_TTL` | `14d` | Durée d'inutilisation avant suppression des transcriptions orphelines de projet Claude Code sous `~/.claude/projects/` (ou `$CLAUDE_CONFIG_DIR/projects/`) dont le répertoire de tâche Multica n'existe plus ; `0` les conserve |

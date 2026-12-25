@@ -356,6 +356,7 @@ O daemon limpa periodicamente diretórios de execução, caches de repositórios
 | `MULTICA_GC_REPO_TTL` | `30d` | Por quanto tempo um cache bare de repositório que não é mais referenciado e não tem worktrees precisa ficar sem checkout antes de ser removido; `0` mantém o cache |
 | `MULTICA_GC_REPO_MAINTENANCE_ENABLED` | `true` | Define se deve executar `git reflog expire` e `git gc` em um cache de repositório ocioso após remover branches antigos de agentes; `false` desativa apenas essa etapa |
 | `MULTICA_GC_REPO_PRUNE_AGE` | `7d` | Janela de expiração passada para `git reflog expire` e `git gc --prune` durante a manutenção de caches bare |
+| `MULTICA_REPO_GIT_TIMEOUT` | `10m` | Limite por comando Git na sincronização do cache e no checkout. Use uma duração como `30m`; `0` mantém o padrão. |
 | `MULTICA_REPO_PARTIAL_CLONE` | `true` | Define se novos caches bare usam clone parcial `--filter=blob:none` (com fallback automático para clone completo quando o remoto não suporta filtragem) |
 | `MULTICA_GC_CODEX_SESSION_TTL` | `14d` | Por quanto tempo registros de sessão do Codex ficam sem uso antes da remoção; `0` os mantém |
 | `MULTICA_GC_CLAUDE_SESSION_TTL` | `14d` | Por quanto tempo transcrições órfãs de projetos do Claude Code em `~/.claude/projects/` (ou `$CLAUDE_CONFIG_DIR/projects/`), cujo diretório de tarefa do Multica não existe mais, ficam sem uso antes da remoção; `0` as mantém |

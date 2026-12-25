@@ -1000,6 +1000,7 @@ func New(cfg Config, logger *slog.Logger) *Daemon {
 	client.SetVersion(cfg.CLIVersion)
 	repoCache := repocache.New(cacheRoot, logger)
 	repoCache.SetPartialClone(cfg.RepoCachePartialClone)
+	repoCache.SetGitTimeout(cfg.RepoGitTimeout)
 	d := &Daemon{
 		cfg:                         cfg,
 		client:                      client,

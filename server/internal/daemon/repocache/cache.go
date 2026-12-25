@@ -123,7 +123,17 @@ var agentGitExcludePatterns = []string{
 	".zcode",
 }
 
-const repoCacheGitTimeout = 10 * time.Minute
+// DefaultGitTimeout bounds each repo cache Git command unless configured otherwise.
+const DefaultGitTimeout = 10 * time.Minute
+
+type gitTimeoutContextKey struct{}
+
+func gitTimeout(ctx context.Context) time.Duration {
+	if timeout, ok := ctx.Value(gitTimeoutContextKey{}).(time.Duration); ok && timeout > 0 {
+		return timeout
+	}
+	return DefaultGitTimeout
+}
 
 func newGitCommand(args ...string) *exec.Cmd {
 	return newGitCommandContext(context.Background(), args...)
@@ -155,7 +165,7 @@ func runGitCombinedOutput(args ...string) ([]byte, error) {
 }
 
 func runGitCombinedOutputContext(ctx context.Context, args ...string) ([]byte, error) {
-	return runGitCombinedOutputWithTimeoutContext(ctx, repoCacheGitTimeout, args...)
+	return runGitCombinedOutputWithTimeoutContext(ctx, gitTimeout(ctx), args...)
 }
 
 func runGitCombinedOutputWithTimeoutContext(parent context.Context, timeout time.Duration, args ...string) ([]byte, error) {
@@ -176,7 +186,7 @@ func runGitOutput(args ...string) ([]byte, error) {
 }
 
 func runGitOutputContext(ctx context.Context, args ...string) ([]byte, error) {
-	return runGitOutputWithTimeoutContext(ctx, repoCacheGitTimeout, args...)
+	return runGitOutputWithTimeoutContext(ctx, gitTimeout(ctx), args...)
 }
 
 func runGitOutputWithTimeout(timeout time.Duration, args ...string) ([]byte, error) {
@@ -201,7 +211,7 @@ func runGit(args ...string) error {
 }
 
 func runGitContext(ctx context.Context, args ...string) error {
-	return runGitWithTimeoutContext(ctx, repoCacheGitTimeout, args...)
+	return runGitWithTimeoutContext(ctx, gitTimeout(ctx), args...)
 }
 
 func runGitWithTimeoutContext(parent context.Context, timeout time.Duration, args ...string) error {
@@ -241,6 +251,7 @@ type Cache struct {
 	cloneLocks   sync.Map // bareDirName(remote URL) -> *repoLock, across workspaces
 	caMu         sync.Mutex
 	partialClone atomic.Bool
+	gitTimeoutNS atomic.Int64
 }
 
 // ErrRepoBusy means a foreground checkout could not acquire its repository
@@ -375,6 +386,16 @@ func New(root string, logger *slog.Logger) *Cache {
 	return &Cache{root: root, logger: logger, renameCache: os.Rename}
 }
 
+// SetGitTimeout sets the per-command limit for sync and checkout operations.
+// A non-positive value restores the default. It can be changed concurrently.
+func (c *Cache) SetGitTimeout(timeout time.Duration) {
+	c.gitTimeoutNS.Store(int64(timeout))
+}
+
+func (c *Cache) withGitTimeout(ctx context.Context) context.Context {
+	return context.WithValue(ctx, gitTimeoutContextKey{}, time.Duration(c.gitTimeoutNS.Load()))
+}
+
 // SetPartialClone configures whether newly cloned bare caches attempt
 // `--filter=blob:none` partial clones (with automatic fallback to a full clone
 // when the remote does not support object filtering).
@@ -464,6 +485,7 @@ func (c *Cache) Sync(workspaceID string, repos []RepoInfo) error {
 // SyncContext is Sync with cancellation propagated through repo lock waits,
 // clone, fetch, and ref-layout migration.
 func (c *Cache) SyncContext(ctx context.Context, workspaceID string, repos []RepoInfo) error {
+	ctx = c.withGitTimeout(ctx)
 	wsDir := filepath.Join(c.root, workspaceID)
 	if err := os.MkdirAll(wsDir, 0o755); err != nil {
 		return fmt.Errorf("create workspace cache dir: %w", err)
@@ -671,7 +693,7 @@ func (c *Cache) WithRepoMaintenance(ctx context.Context, barePath string, fn fun
 // Fetch runs `git fetch origin` on a cached bare clone to get latest refs.
 func (c *Cache) Fetch(barePath string) error {
 	return c.WithRepoLock(barePath, func() error {
-		return gitFetch(barePath)
+		return gitFetchContext(c.withGitTimeout(context.Background()), barePath)
 	})
 }
 
@@ -1075,6 +1097,7 @@ func (c *Cache) CreateWorktree(params WorktreeParams) (*WorktreeResult, error) {
 // lock is held, so a client that times out behind maintenance cannot leave a
 // late, unwanted checkout.
 func (c *Cache) CreateWorktreeContext(ctx context.Context, params WorktreeParams) (*WorktreeResult, error) {
+	ctx = c.withGitTimeout(ctx)
 	sparsePaths, err := NormalizeSparsePaths(params.SparsePaths)
 	if err != nil {
 		return nil, err

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -71,6 +70,19 @@ var (
 	repoCheckoutSparsePaths []string
 	repoCheckoutNoSparse    bool
 )
+
+// repoCheckoutTimeout is an optional total deadline supplied by the caller.
+// Invalid or non-positive values leave the checkout without a CLI deadline.
+func repoCheckoutTimeout() time.Duration {
+	value := strings.TrimSpace(os.Getenv("MULTICA_REPO_CHECKOUT_TIMEOUT"))
+	if duration, err := time.ParseDuration(value); err == nil && duration > 0 {
+		return duration
+	}
+	if seconds, err := strconv.ParseInt(value, 10, 64); err == nil && seconds > 0 && seconds <= (1<<63-1)/int64(time.Second) {
+		return time.Duration(seconds) * time.Second
+	}
+	return 0
+}
 
 func init() {
 	repoListCmd.Flags().String("output", "table", "Output format: table or json")
@@ -460,57 +472,18 @@ func runRepoCheckout(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("encode request: %w", err)
 	}
 
-	parentCtx := cmd.Context()
-	if parentCtx == nil {
-		parentCtx = context.Background()
+	ctx := cmd.Context()
+	if ctx == nil {
+		ctx = context.Background()
 	}
-	ctx, cancel := context.WithTimeout(parentCtx, 5*time.Minute)
-	defer cancel()
-	client := &http.Client{}
-	checkoutURL := fmt.Sprintf("http://127.0.0.1:%s/repo/checkout", daemonPort)
-	var body []byte
-	started := time.Now()
-	sawBusy := false
-	for {
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, checkoutURL, bytes.NewReader(data))
-		if err != nil {
-			return fmt.Errorf("create daemon checkout request: %w", err)
-		}
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("Authorization", "Bearer "+taskToken)
-		resp, err := client.Do(req)
-		if err != nil {
-			// The daemon holds a retried request while it waits for the
-			// repository lock, so a busy wait usually ends here, mid-request.
-			if sawBusy && ctx.Err() != nil {
-				return repoCheckoutBusyError(ctx, time.Since(started))
-			}
-			return fmt.Errorf("connect to daemon: %w", err)
-		}
-		body, err = io.ReadAll(resp.Body)
-		closeErr := resp.Body.Close()
-		if err != nil {
-			return fmt.Errorf("read daemon checkout response: %w", err)
-		}
-		if closeErr != nil {
-			return fmt.Errorf("close daemon checkout response: %w", closeErr)
-		}
-		if resp.StatusCode == http.StatusServiceUnavailable && resp.Header.Get("X-Multica-Retryable") == "repo-busy" {
-			sawBusy = true
-			delay := repoCheckoutRetryDelay(resp.Header.Get("Retry-After"), time.Now())
-			timer := time.NewTimer(delay)
-			select {
-			case <-ctx.Done():
-				timer.Stop()
-				return repoCheckoutBusyError(ctx, time.Since(started))
-			case <-timer.C:
-				continue
-			}
-		}
-		if resp.StatusCode != http.StatusOK {
-			return fmt.Errorf("checkout failed: %s", string(body))
-		}
-		break
+	if timeout := repoCheckoutTimeout(); timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, timeout)
+		defer cancel()
+	}
+	body, err := requestRepoCheckout(ctx, &http.Client{}, fmt.Sprintf("http://127.0.0.1:%s/repo/checkout", daemonPort), taskToken, data, 5*time.Minute)
+	if err != nil {
+		return err
 	}
 
 	var result repoCheckoutResult
@@ -522,6 +495,60 @@ func runRepoCheckout(cmd *cobra.Command, args []string) error {
 	fmt.Fprintln(os.Stderr, repoCheckoutSummaryWithOptions(repoURL, result, sparsePaths, repoCheckoutNoSparse))
 
 	return nil
+}
+
+// requestRepoCheckout bounds retries when the daemon reports a busy repo, but
+// does not cancel a request that has acquired the lock and is doing Git work.
+func requestRepoCheckout(ctx context.Context, client *http.Client, checkoutURL, taskToken string, data []byte, busyWaitLimit time.Duration) ([]byte, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	started := time.Now()
+	for {
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, checkoutURL, bytes.NewReader(data))
+		if err != nil {
+			return nil, fmt.Errorf("create daemon checkout request: %w", err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+taskToken)
+		resp, err := client.Do(req)
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil, context.Cause(ctx)
+			}
+			return nil, fmt.Errorf("connect to daemon: %w", err)
+		}
+		body, err := io.ReadAll(resp.Body)
+		closeErr := resp.Body.Close()
+		if err != nil {
+			return nil, fmt.Errorf("read daemon checkout response: %w", err)
+		}
+		if closeErr != nil {
+			return nil, fmt.Errorf("close daemon checkout response: %w", closeErr)
+		}
+		if resp.StatusCode == http.StatusServiceUnavailable && resp.Header.Get("X-Multica-Retryable") == "repo-busy" {
+			remaining := busyWaitLimit - time.Since(started)
+			if remaining <= 0 {
+				return nil, repoCheckoutBusyError(time.Since(started))
+			}
+			delay := min(repoCheckoutRetryDelay(resp.Header.Get("Retry-After"), time.Now()), remaining)
+			timer := time.NewTimer(delay)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return nil, context.Cause(ctx)
+			case <-timer.C:
+				if time.Since(started) >= busyWaitLimit {
+					return nil, repoCheckoutBusyError(time.Since(started))
+				}
+				continue
+			}
+		}
+		if resp.StatusCode != http.StatusOK {
+			return nil, fmt.Errorf("checkout failed: %s", string(body))
+		}
+		return body, nil
+	}
 }
 
 // repoCheckoutResult is the daemon's /repo/checkout response. Daemons older
@@ -619,14 +646,7 @@ func repoCheckoutFetchWarning(result repoCheckoutResult) string {
 		"Fetch error: " + result.FetchError
 }
 
-// repoCheckoutBusyError explains why checkout stopped after the daemon reported
-// the repository busy. Running out of time means another checkout held the
-// repository too long, not that the daemon is unreachable; any other ending is
-// the caller's cancellation.
-func repoCheckoutBusyError(ctx context.Context, waited time.Duration) error {
-	if !errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		return context.Cause(ctx)
-	}
+func repoCheckoutBusyError(waited time.Duration) error {
 	return fmt.Errorf("repository checkout timed out after %s: the repository was busy with another checkout; retry after that checkout finishes", waited.Round(time.Second))
 }
 

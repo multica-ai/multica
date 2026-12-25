@@ -350,6 +350,7 @@ API key 与 base URL 都为空时，这一层关闭，不会发出任何上游�
 | `MULTICA_GC_REPO_TTL` | `30d` | 不再被引用、也没有 worktree 的裸仓库缓存，多久没有检出后删除；`0` 表示不删 |
 | `MULTICA_GC_REPO_MAINTENANCE_ENABLED` | `true` | 删掉过期的智能体分支后，是否对空闲仓库缓存运行 `git reflog expire` 和 `git gc`；设为 `false` 只关掉这一步 |
 | `MULTICA_GC_REPO_PRUNE_AGE` | `7d` | 裸仓库维护执行 `git reflog expire` 和 `git gc --prune` 时使用的过期窗口 |
+| `MULTICA_REPO_GIT_TIMEOUT` | `10m` | 仓库缓存同步和检出中每条 Git 命令的超时时间。使用 `30m` 等时长；`0` 保持默认值。 |
 | `MULTICA_REPO_PARTIAL_CLONE` | `true` | 新建裸仓库缓存是否默认使用 `--filter=blob:none` 部分克隆（远端不支持时自动回退完整克隆） |
 | `MULTICA_GC_CODEX_SESSION_TTL` | `14d` | Codex 会话记录多久未使用后删除；`0` 表示不删 |
 | `MULTICA_GC_CLAUDE_SESSION_TTL` | `14d` | 对应 Multica 任务目录已删除的 Claude Code 孤立项目记录（`~/.claude/projects/` 或 `$CLAUDE_CONFIG_DIR/projects/`）多久未使用后删除；`0` 表示不删 |
