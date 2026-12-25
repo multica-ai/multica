@@ -195,6 +195,7 @@
     "section_activity": "Actividad reciente",
     "activity": {
       "empty": "Las incidencias de este proyecto aún no tienen actividad.",
+      "load_failed": "No se pudo cargar la actividad.",
       "load_more": "Cargar más",
       "view_all": "Ver todo",
       "hint": "Cambios de estado, responsable, prioridad y fechas en las incidencias de este proyecto."
@@ -450,6 +451,7 @@
     "compact_context_already": "El contexto ya está al día.",
     "compact_context_busy": "Espera a que termine la respuesta actual antes de organizar el contexto.",
     "compact_context_failed": "No se pudo organizar el contexto. Inténtalo de nuevo.",
+    "close_panel": "Cerrar",
     "lead_connect_title": "Conecta una herramienta para hablar de este proyecto con un Lead Agent",
     "lead_connect_description": "Este espacio aún no tiene un agente que puedas usar. Crea uno con la herramienta de IA de tu ordenador. Solo tú ves el chat",
     "lead_connect_optional": "Sin conectar nada puedes ver el resumen, las tareas y los recursos"

@@ -193,6 +193,7 @@
     "section_activity": "最近のアクティビティ",
     "activity": {
       "empty": "このプロジェクトの課題にはまだアクティビティがありません。",
+      "load_failed": "アクティビティを読み込めませんでした。",
       "load_more": "さらに読み込む",
       "view_all": "すべて表示",
       "hint": "このプロジェクトの課題のステータス、担当者、優先度、日付の変更。"
@@ -441,6 +442,7 @@
     "compact_context_already": "コンテキストはすでに整理されています。",
     "compact_context_busy": "現在の返信が完了してから整理してください。",
     "compact_context_failed": "コンテキストの整理に失敗しました。もう一度お試しください。",
+    "close_panel": "閉じる",
     "lead_connect_title": "接続すると、このプロジェクトについて Lead Agent と話せます",
     "lead_connect_description": "このワークスペースには、あなたが使えるエージェントがまだありません。お使いのコンピュータの AI ツールで作成できます。チャットはあなたにだけ見えます",
     "lead_connect_optional": "接続しなくても概要、タスク、リソースは見られます"

@@ -195,6 +195,7 @@
     "section_activity": "Atividade recente",
     "activity": {
       "empty": "Nenhuma atividade nas tarefas deste projeto ainda.",
+      "load_failed": "Não foi possível carregar a atividade.",
       "load_more": "Carregar mais",
       "view_all": "Ver tudo",
       "hint": "Alterações de status, responsável, prioridade e datas nas tarefas deste projeto."
@@ -450,6 +451,7 @@
     "compact_context_already": "O contexto já está atualizado.",
     "compact_context_busy": "Aguarde a resposta atual terminar antes de organizar o contexto.",
     "compact_context_failed": "Não foi possível organizar o contexto. Tente novamente.",
+    "close_panel": "Fechar",
     "lead_connect_title": "Conecte uma ferramenta para conversar com um Lead Agent sobre este projeto",
     "lead_connect_description": "Este espaço ainda não tem um agente que você possa usar. Crie um com a ferramenta de IA do seu computador. Só você vê o chat",
     "lead_connect_optional": "Sem conectar, você ainda pode ver a visão geral, as tarefas e os recursos"

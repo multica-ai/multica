@@ -193,6 +193,7 @@
     "section_activity": "動態",
     "activity": {
       "empty": "這個專案的任務還沒有動態。",
+      "load_failed": "無法載入動態。",
       "load_more": "載入更多",
       "view_all": "查看全部",
       "hint": "專案內所有任務的狀態、負責人、優先級和日期變化。"
@@ -441,6 +442,7 @@
     "compact_context_already": "目前上下文已處於整理狀態。",
     "compact_context_busy": "請等目前回覆結束後再整理上下文。",
     "compact_context_failed": "整理上下文失敗，請重試。",
+    "close_panel": "關閉",
     "lead_connect_title": "連接後，就能和 Lead Agent 聊這個專案",
     "lead_connect_description": "這個工作區還沒有你能用的 AI 代理。用你電腦上的 AI 工具建立一個，對話只有你能看到",
     "lead_connect_optional": "不連接也可以看概覽、任務和資料"

@@ -193,6 +193,7 @@
     "section_activity": "动态",
     "activity": {
       "empty": "这个项目的任务还没有动态。",
+      "load_failed": "无法加载动态。",
       "load_more": "加载更多",
       "view_all": "查看全部",
       "hint": "项目内所有任务的状态、负责人、优先级和日期变化。"
@@ -441,6 +442,7 @@
     "compact_context_already": "当前上下文已处于整理状态。",
     "compact_context_busy": "请等当前回复结束后再整理上下文。",
     "compact_context_failed": "整理上下文失败，请重试。",
+    "close_panel": "关闭",
     "lead_connect_title": "连接后，就能和 Lead Agent 聊这个项目",
     "lead_connect_description": "这个工作区还没有你能用的智能体。用你电脑上的 AI 工具创建一个，对话只有你能看到",
     "lead_connect_optional": "不连接也可以看概览、任务和资料"

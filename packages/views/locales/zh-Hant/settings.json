@@ -2037,7 +2037,19 @@
     "save_projects": "儲存",
     "toast_projects_updated": "已更新可存取的專案",
     "revoke_invitation_confirm": "撤銷邀請",
-    "remove_member_confirm": "移除成員"
+    "remove_member_confirm": "移除成員",
+    "retry": "重試",
+    "clear_search": "清除搜尋",
+    "members_load_failed": "無法載入成員清單。",
+    "members_refresh_failed": "重新整理成員清單失敗，目前顯示上次載入的結果。",
+    "invitations_load_failed": "無法載入待接受的邀請。",
+    "invitations_refresh_failed": "重新整理待接受邀請失敗，目前顯示上次載入的結果。",
+    "share_links_load_failed": "無法載入通用連結。",
+    "share_links_refresh_failed": "重新整理通用連結失敗，目前顯示上次載入的結果。",
+    "share_links_no_permission": "只有工作區擁有者與管理員可以查看通用連結。",
+    "loading_members": "正在載入成員",
+    "loading_invitations": "正在載入待接受邀請",
+    "loading_share_links": "正在載入通用連結"
   },
   "integrations": {
     "status_connected": "已連線",
