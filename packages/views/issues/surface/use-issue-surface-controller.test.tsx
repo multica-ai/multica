@@ -742,6 +742,44 @@ describe("useIssueSurfaceController", () => {
     await waitFor(() => expect(result.current.isEmpty).toBe(true));
   });
 
+  it("restores the cached empty list immediately when search is cleared", async () => {
+    mockListByStatus({});
+    const { result, rerender } = renderHook(
+      (search: string) => useIssueSurfaceController({
+        scope: { type: "project", projectId: "p1" },
+        modes: ["list"],
+        search,
+      }),
+      { wrapper: makeWrapper(qc), initialProps: "" },
+    );
+    await waitFor(() => expect(result.current.isEmpty).toBe(true));
+    rerender("launch");
+    await waitFor(() => expect(result.current.tableQuerySpec.search).toBe("launch"));
+    await waitFor(() => expect(result.current.isEmpty).toBe(true));
+    rerender("");
+    expect(result.current.tableQuerySpec.search).toBeUndefined();
+    expect(result.current.isEmpty).toBe(true);
+  });
+
+  it("keeps an empty board while loading submenu counts but not after changing filters", async () => {
+    mockListByStatus({});
+    const { result } = renderHook(
+      () => useIssueSurfaceController({
+        scope: { type: "project", projectId: "p1" },
+        modes: ["board"],
+      }),
+      { wrapper: makeWrapper(qc) },
+    );
+    await waitFor(() => expect(result.current.isEmpty).toBe(true));
+    listIssueTableFacets.mockImplementation(() => never());
+    act(() => result.current.setActiveTableFacet({ kind: "priority" }));
+    await waitFor(() => expect(result.current.isRefreshing).toBe(true));
+    expect(result.current.isEmpty).toBe(true);
+    const store = getIssueSurfaceViewStore("project:p1");
+    act(() => store.getState().toggleStatusFilter("todo"));
+    expect(result.current.isEmpty).toBe(false);
+  });
+
   it("reports isRefreshing while a view change revalidates behind the previous snapshot", async () => {
     const store = getIssueSurfaceViewStore("project:p1");
     listIssues.mockResolvedValue({ issues: [], total: 0 });
