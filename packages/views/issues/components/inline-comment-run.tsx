@@ -620,9 +620,11 @@ function InlineStep({ row, live, formatText }: { row: TraceRow; live: boolean; f
           : previewResolved ? <ToolCallIcon call={previewResolved} className="size-3.5 shrink-0 text-muted-foreground" />
           : <Icon aria-hidden className={cn("size-3.5 shrink-0", error ? "text-destructive" : "text-muted-foreground")} />}
         <span className={cn("min-w-0 flex-1 truncate", error && "text-destructive")}>{summary}</span>
-        {(grouped || call) && <span className="max-w-[40%] shrink-0 truncate text-micro text-muted-foreground">
-          {grouped ? t(($) => $.inline_run.steps, { count: row.steps.length }) : detailsHidden ? <HiddenDetails /> : row.tool}
-        </span>}
+        {grouped ? <span className="max-w-[40%] shrink-0 truncate text-micro text-muted-foreground">
+          {t(($) => $.inline_run.steps, { count: row.steps.length })}
+        </span> : call && (detailsHidden || !previewResolved) ? <span className="max-w-[40%] shrink-0 truncate text-micro text-muted-foreground">
+          {detailsHidden ? <HiddenDetails /> : row.tool}
+        </span> : null}
         <ChevronRight ref={disclosure.chevronRef} aria-hidden className={cn("size-3 shrink-0 text-muted-foreground", open && "rotate-90")} />
       </summary>
     </TruncatedTooltip>

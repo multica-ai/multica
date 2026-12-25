@@ -592,9 +592,11 @@ describe("ChatMessageList tool rows (#8835 regression)", () => {
 
     fireEvent.click(await screen.findByRole("button", { name: /2 steps/i }));
 
-    expect(
-      screen.getByText("MCP · treg / call · zerobounce.people.email.verify"),
-    ).toBeInTheDocument();
+    const callRow = screen.getByRole("button", {
+      name: "mcp__treg__call · MCP · treg / call · zerobounce.people.email.verify",
+    });
+    expect(callRow).toHaveTextContent("MCP · treg");
+    expect(callRow).toHaveTextContent("zerobounce.people.email.verify");
     expect(screen.getByText("Read")).toBeInTheDocument();
   });
 

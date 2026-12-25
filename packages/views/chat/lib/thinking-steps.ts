@@ -52,6 +52,7 @@ export type ThinkingStepEntry =
       calls: TraceCallStep[];
       inspectable: boolean;
       toolCall?: ToolCallSemantics;
+      toolCallSummary?: string;
     }
   | {
       kind: "step";
@@ -572,18 +573,20 @@ export function buildThinkingEntries(
         detailsHidden ? undefined : step.result?.output,
       );
       const { sources, moreSources } = splitChips(allSources);
+      const toolCallSummary = clip(argSummary, LABEL_CLIP_MAX);
       entries.push({
         kind: "search",
         key: `call:${step.seq}`,
         seq: step.seq,
         icon: "files",
-        label: toolCallText(resolved, clip(argSummary, LABEL_CLIP_MAX), labels),
+        label: toolCallText(resolved, toolCallSummary, labels),
         sources,
         moreSources,
         running: !step.result,
         calls: [step],
         inspectable: callHasInspectableDetail(step),
         toolCall: resolved,
+        toolCallSummary,
       });
       i += 1;
       continue;

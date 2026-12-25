@@ -206,6 +206,7 @@ describe("buildThinkingEntries", () => {
       label: "MCP · treg / call · verify.email",
       running: true,
       toolCall: { kind: "mcp", server: "treg", tool: "call" },
+      toolCallSummary: "verify.email",
     });
   });
 

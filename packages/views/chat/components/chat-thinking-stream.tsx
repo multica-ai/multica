@@ -705,6 +705,8 @@ function ThinkingStepRow({
 
   const isToolRow = entry.kind === "search" || Boolean(entry.call);
   const commandParts = entry.kind === "step" ? entry.commandParts : undefined;
+  const semanticCall = entry.kind === "search" ? entry.toolCall : undefined;
+  const semanticSummary = entry.kind === "search" ? entry.toolCallSummary : undefined;
   const rawTool = entry.kind === "search" ? entry.calls[0]?.tool : entry.call?.tool;
   const accessibleLabel = entry.toolCall && rawTool ? `${rawTool} · ${label}` : label;
 
@@ -748,6 +750,48 @@ function ThinkingStepRow({
           data-text={useShimmer ? commandParts.suffix : undefined}
         >
           {commandParts.suffix}
+        </span>
+      )}
+    </span>
+  ) : semanticCall ? (
+    <span
+      className={cn(
+        "flex max-w-full min-w-0 items-center gap-1.5 leading-5",
+        inspectable &&
+          "group/step-label transition-colors duration-150 hover:text-foreground",
+      )}
+      dir="auto"
+    >
+      <span
+        className={cn(
+          "inline-flex h-5 max-w-[55%] items-center whitespace-nowrap rounded-sm bg-muted/70 px-1.5 text-micro leading-none text-muted-foreground ring-[0.5px] ring-border",
+          semanticCall.kind === "skill" ? "shrink-0" : "min-w-0 flex-[0_2_auto]",
+        )}
+      >
+        <span className="min-w-0 truncate">
+          {semanticCall.kind === "skill" ? "Skill" : `MCP · ${semanticCall.server}`}
+        </span>
+      </span>
+      <span
+        className={cn(
+          "min-w-0 max-w-[60%] shrink-0 truncate font-medium",
+          useShimmer ? "chat-think__shimmer" : "text-foreground",
+        )}
+        data-text={useShimmer
+          ? semanticCall.kind === "skill" ? semanticCall.name : semanticCall.tool
+          : undefined}
+      >
+        {semanticCall.kind === "skill" ? semanticCall.name : semanticCall.tool}
+      </span>
+      {semanticSummary && (
+        <span
+          className={cn(
+            "min-w-0 flex-1 truncate",
+            useShimmer ? "chat-think__shimmer" : "text-muted-foreground",
+          )}
+          data-text={useShimmer ? `· ${semanticSummary}` : undefined}
+        >
+          · {semanticSummary}
         </span>
       )}
     </span>

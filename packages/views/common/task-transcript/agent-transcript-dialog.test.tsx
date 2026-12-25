@@ -563,7 +563,12 @@ describe("AgentTranscriptDialog", () => {
       { seq: 3, type: "tool_use", tool: "call_mcp_tool", input: { ServerName: "docs", ToolName: "fetch", Arguments: { url: "https://example.com" } } },
     ]);
 
-    expect(document.querySelector("[data-step-row]")).toHaveTextContent("Skill · ponytail");
+    const skillRow = screen.getByRole("button", { name: /Skill/ });
+    expect(within(skillRow).getByText("Skill").parentElement).toHaveClass("text-muted-foreground");
+    expect(within(skillRow).getByText("ponytail")).toHaveClass("font-medium", "text-foreground");
+    const searchRow = screen.getByRole("button", { name: /^call_mcp_tool · MCP · docs \/ search/ });
+    expect(within(searchRow).getByText("MCP · docs").parentElement).toHaveClass("text-muted-foreground");
+    expect(within(searchRow).getByText("search")).toHaveClass("font-medium", "text-foreground");
     const searchFacet = screen.getByRole("menuitemcheckbox", { name: "MCP · docs / search" });
     expect(screen.getByRole("menuitemcheckbox", { name: "MCP · docs / fetch" })).toBeInTheDocument();
     fireEvent.click(searchFacet);
@@ -573,6 +578,29 @@ describe("AgentTranscriptDialog", () => {
 
     fireEvent.click(screen.getByText("release").closest("button")!);
     expect(screen.getByRole("region", { name: "MCP · docs / search" })).toHaveTextContent("call_mcp_tool");
+  });
+
+  it("gives the tool name priority over a long MCP server in grouped rows", () => {
+    const server = "company-knowledge-base-with-a-very-long-name";
+    const tool = "search_documents_with_filters";
+    renderDialog([
+      { seq: 1, type: "tool_use", tool: "call_mcp_tool", input: { ServerName: server, ToolName: tool, Arguments: { query: "release" } } },
+      { seq: 2, type: "tool_result", tool: "call_mcp_tool", output: "release" },
+      { seq: 3, type: "tool_use", tool: "call_mcp_tool", input: { ServerName: server, ToolName: tool, Arguments: { query: "checklist" } } },
+      { seq: 4, type: "tool_result", tool: "call_mcp_tool", output: "checklist" },
+      { seq: 5, type: "tool_use", tool: "call_mcp_tool", input: { ServerName: server, ToolName: tool, Arguments: { query: "filters" } } },
+      { seq: 6, type: "tool_result", tool: "call_mcp_tool", output: "filters" },
+    ]);
+
+    const group = screen.getByRole("button", { name: new RegExp(`${tool}.*3 calls`) });
+    expect(within(group).getByText(tool)).toHaveClass("font-medium", "text-foreground");
+    expect(within(group).getByText(`MCP · ${server}`).parentElement).toHaveClass(
+      "min-w-0",
+      "flex-[0_2_auto]",
+      "text-muted-foreground",
+    );
+    expect(group.getAttribute("title")).toContain("call_mcp_tool");
+    expect(group.getAttribute("title")).toContain(`MCP · ${server} / ${tool}`);
   });
 
   it("folds a call and its result into one step instead of two rows", () => {

@@ -167,6 +167,7 @@ import {
   toolCallLabel,
   toolCallText,
   type ToolCallLabels,
+  type ToolCallSemantics,
 } from "./tool-call-semantics";
 import { ToolCallIcon } from "./tool-call-icon";
 import { useToolCallLabels } from "./use-tool-call-labels";
@@ -2067,6 +2068,47 @@ function ProseRow({
   );
 }
 
+function StepName({
+  label,
+  resolved,
+  destructive = false,
+}: {
+  label: string;
+  resolved: ToolCallSemantics | null;
+  destructive?: boolean;
+}) {
+  if (!resolved) {
+    return (
+      <span
+        className={cn(
+          "max-w-[60%] shrink-0 truncate text-caption font-medium",
+          destructive ? "text-destructive" : "text-foreground",
+        )}
+      >
+        {label}
+      </span>
+    );
+  }
+
+  return (
+    <>
+      <span
+        className={cn(
+          "inline-flex h-5 max-w-[55%] items-center whitespace-nowrap rounded-xs bg-muted/70 px-1.5 text-micro leading-none text-muted-foreground ring-[0.5px] ring-border",
+          resolved.kind === "skill" ? "shrink-0" : "min-w-0 flex-[0_2_auto]",
+        )}
+      >
+        <span className="min-w-0 truncate">
+          {resolved.kind === "skill" ? "Skill" : `MCP · ${resolved.server}`}
+        </span>
+      </span>
+      <span className="min-w-0 max-w-[60%] shrink-0 truncate text-caption font-medium text-foreground">
+        {resolved.kind === "skill" ? resolved.name : resolved.tool}
+      </span>
+    </>
+  );
+}
+
 /** One call, thinking block, or error row with its bar and inline accordion. */
 function StepRow({
   row,
@@ -2102,6 +2144,11 @@ function StepRow({
   const selected = selectedSeq === row.seq;
   const isSlowest = slowestSeq !== null && slowestSeq === row.seq;
   const span = stepSpans.get(row.seq);
+  const title = call
+    ? [call.tool, resolved ? toolCallText(resolved, summary, toolCallLabels) : summary]
+      .filter(Boolean)
+      .join(" · ")
+    : undefined;
 
   return (
     <div data-step-row={row.seq}>
@@ -2112,11 +2159,8 @@ function StepRow({
         aria-expanded={selected}
         aria-controls={selected ? detailsId : undefined}
         aria-current={selected ? "true" : undefined}
-        title={call
-          ? [call.tool, resolved ? toolCallText(resolved, summary, toolCallLabels) : summary]
-            .filter(Boolean)
-            .join(" · ")
-          : undefined}
+        aria-label={resolved ? title : undefined}
+        title={title}
         data-no-track={waterfallWindow ? undefined : ""}
         className={cn(
           "transcript-wf-grid group/row relative h-[34px] w-full items-center text-left transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
@@ -2145,15 +2189,8 @@ function StepRow({
             className="mr-1 inline-flex size-4 shrink-0 items-center justify-center text-faint-foreground"
           />
           <StepKindChip step={row} />
-          <span className="flex min-w-0 flex-1 items-baseline gap-1.5 overflow-hidden">
-            <span
-              className={cn(
-                "max-w-[60%] shrink-0 truncate text-caption font-medium",
-                row.kind === "error" ? "text-destructive" : "text-foreground",
-              )}
-            >
-              {label}
-            </span>
+          <span className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
+            <StepName label={label} resolved={resolved} destructive={row.kind === "error"} />
             <span
               className={cn(
                 "min-w-0 flex-1 truncate text-micro text-muted-foreground",
@@ -2224,6 +2261,9 @@ function GroupRow(props: TranscriptRowProps & { row: TraceGroupRow }) {
   const groupSpan = computeGroupSpan(row, waterfallWindow, isLive);
   const firstStep = row.steps[0]!;
   const resolved = resolveStepToolCall(firstStep);
+  const summary = callSummary(firstStep, summaryLabels, toolCallLabels, resolved);
+  const semanticText = resolved ? toolCallText(resolved, summary, toolCallLabels) : "";
+  const title = [row.tool, semanticText].filter(Boolean).join(" · ");
 
   return (
     <div data-group-row={row.seq} className={cn(hasSelectedChild && "bg-surface-selected/25")}>
@@ -2232,7 +2272,10 @@ function GroupRow(props: TranscriptRowProps & { row: TraceGroupRow }) {
         onClick={() => onToggleGroup(row.seq)}
         aria-expanded={expanded}
         aria-controls={expanded ? groupContentId : undefined}
-        title={row.tool}
+        aria-label={resolved
+          ? [title, t(($) => $.transcript.group_calls, { count: row.steps.length })].join(" · ")
+          : undefined}
+        title={title}
         data-no-track={waterfallWindow ? undefined : ""}
         className="transcript-wf-grid group/row relative h-[34px] w-full items-center text-left transition-colors outline-none hover:bg-surface-hover/65 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
       >
@@ -2249,16 +2292,13 @@ function GroupRow(props: TranscriptRowProps & { row: TraceGroupRow }) {
             />
           </span>
           <StepKindChip step={firstStep} neutral />
-          <span className="flex min-w-0 flex-1 items-baseline gap-1.5 overflow-hidden">
-            <span className="max-w-[60%] shrink-0 truncate text-caption font-medium text-foreground">
-              {resolved ? toolCallLabel(resolved, toolCallLabels) : row.tool}
-            </span>
+          <span className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
+            <StepName
+              label={resolved ? toolCallLabel(resolved, toolCallLabels) : row.tool}
+              resolved={resolved}
+            />
             <span className="min-w-0 flex-1 truncate font-mono text-micro text-muted-foreground">
-              {callDetailsHidden(firstStep) ? (
-                <HiddenDetails />
-              ) : (
-                callSummary(firstStep, summaryLabels, toolCallLabels, resolved)
-              )}
+              {callDetailsHidden(firstStep) ? <HiddenDetails /> : summary}
             </span>
           </span>
           <span className="ml-1.5 inline-flex h-[18px] shrink-0 items-center rounded-xs bg-muted px-1.5 text-[10px] font-medium tabular-nums text-muted-foreground">

@@ -54,7 +54,7 @@ function setup(initialTask: AgentTask, hasReply = false, presentation: "inline" 
 }
 
 describe("InlineCommentRun", () => {
-  it("shows a clipped tool name and its summary when the activity step is focused", async () => {
+  it("shows the resolved target once and retains the raw tool name in its tooltip", async () => {
     const tool = "mcp__company-knowledge-base__search_documents_with_filters";
     vi.mocked(api.listTaskMessages).mockResolvedValue([
       { task_id: id, issue_id: "issue", seq: 1, type: "tool_use", tool, input: { query: "release checklist" } },
@@ -71,6 +71,7 @@ describe("InlineCommentRun", () => {
 
     const step = label.closest("summary");
     expect(step).not.toBeNull();
+    expect(step).not.toHaveTextContent(tool);
     await act(async () => { step?.focus(); });
     expect(step).toHaveFocus();
 
