@@ -98,6 +98,8 @@ CI, 스크립트 또는 브라우저 OAuth를 지원하지 않는 클라이언�
 
 읽기 도구(`mcp:read`): `list_workspaces`, `search`, `get_project_context`, `list_issues`, `get_issue`, `list_docs`, `get_doc`, `list_agents_and_squads`, `list_members`.
 
+제한 시간 안에 태스크 댓글을 모두 검색하지 못하면 `search`는 `comments_incomplete: true`를 반환합니다. 이때 `issues`에는 제목과 설명에서 일치한 태스크만 들어 있어, 댓글에서 일치하는 태스크가 빠질 수 있습니다.
+
 `list_members`는 이름이나 이메일(`query`)로 조회 가능한 멤버를 찾고 `current_user_id`를 함께 반환합니다. 태스크를 생성하거나 수정할 때 멤버의 `user_id`를 `assignee_id`로 사용하고 `assignee_type: member`를 지정하세요. 태스크 필터에도 같은 `user_id`를 사용합니다. 멤버십 행 ID는 담당자 ID가 아닙니다.
 
 `list_docs` 응답에 `next_offset`이 있으면 `scope`를 유지하고 그 값을 다음 호출의 `offset`에 넣으세요. `next_offset`이 없을 때까지 반복합니다. 여기서 오프셋의 단위는 문서 수입니다. 폴더 목록은 매번 반환되며, 중간에 문서를 추가하거나 삭제하면 일부 항목이 빠지거나 중복될 수 있습니다.

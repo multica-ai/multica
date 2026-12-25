@@ -130,6 +130,8 @@ multica issue comment unpin <comment-id>
 multica issue runs MUL-123
 ```
 
+`multica issue search`는 제목, 설명, 댓글을 검색합니다. 댓글이 많은 워크스페이스에서는 제한 시간 안에 모든 댓글을 검색하지 못할 수 있습니다. 이때는 제목과 설명에서 일치한 태스크만 표시하고 stderr에 안내를 출력합니다. `--output json`에서는 결과에 `"comments_incomplete": true`가 포함됩니다. 댓글에서만 일치하는 태스크가 빠질 수 있으니 `--project <project-id>`로 범위를 좁히거나 나중에 다시 시도하세요.
+
 긴 설명이나 댓글은 stdin에서 읽어 줄바꿈과 따옴표 처리를 피할 수 있습니다.
 
 ```bash
