@@ -686,7 +686,7 @@ describe("agent question card", () => {
 
     beforeEach(() => {
       useCommentDraftStore.getState().addAnnotation(draftKey, {
-        id: "a1", sourceCommentId: "plan", sourceActorName: "Elon", quote: "send an email", note: "Use the inbox", start: 0, prefix: "", suffix: "",
+        id: "a1", sourceCommentId: "plan", sourceActorName: "Elon", quote: "send an email\n\n", note: "Use the inbox", start: 0, prefix: "", suffix: "",
       });
     });
 
@@ -733,15 +733,15 @@ describe("agent question card", () => {
     expect(option.getAttribute("aria-checked")).toBe("true");
   });
 
-  it("shows submitted annotations in the answer", () => {
+  it("omits boundary lines from previously submitted quotes while keeping formatting", () => {
     const question = questionEntry({ question_answered_at: "2026-12-16T09:00:00Z", question_answer_comment_id: "a-1" });
     const answer: TimelineEntry = {
       type: "comment", id: "a-1", actor_type: "member", actor_id: "user-1", content: "copy", parent_id: "q-1", created_at: "2026-12-16T09:00:00Z",
-      question_answer: { question_comment_id: "q-1", answers: [], annotations: [{ quote: "send an email", note: "Use the **inbox**" }] },
+      question_answer: { question_comment_id: "q-1", answers: [], annotations: [{ quote: "\n  send\n\nan email\n\n\n", note: "Use the **inbox**" }] },
     };
     render(answer, [question, answer]);
     const list = screen.getByTestId("agent-question-answer-annotations");
-    expect(list.querySelector("blockquote")!.textContent).toBe("send an email");
+    expect(list.querySelector("blockquote")!.textContent).toBe("  send\n\nan email");
     expect(list.textContent).toContain("Use the **inbox**");
   });
 });

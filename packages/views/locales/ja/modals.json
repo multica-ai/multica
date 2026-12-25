@@ -182,6 +182,7 @@
     "skip": "スキップ",
     "filter_agents_placeholder": "エージェントを絞り込む...",
     "no_agents_available": "利用可能なエージェントがまだありません。プロジェクトヘッダーから後で Lead Agent を割り当てられます。",
+    "no_agents_in_project": "使えるエージェントの所有者が、このプロジェクトのメンバーではありません。新しく作成するか、所有者をプロジェクトに追加してください。",
     "opens_with_agent": "開始担当:",
     "classic_project_note": "クラシックプロジェクト（Lead Agent なし）",
     "agent_online": "オンライン",

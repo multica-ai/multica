@@ -238,6 +238,18 @@ func TestGroupDiscussionLeadChangeRequiresPrivateOwnerConfirmation(t *testing.T)
 	token.Header.Set("X-Agent-ID", previous)
 	testutil.Call(t, h.UpdateProject, withURLParam(token, "id", p.ID)).Want(http.StatusForbidden)
 	send().Want(http.StatusConflict)
+	read := func() *testutil.Response {
+		req := withMemberEvalCtx(t, newRequest(http.MethodGet, "/api/chat/sessions/"+session+"/messages", nil), testUserID)
+		return testutil.Call(t, h.ListChatMessages, withURLParam(req, "sessionId", session))
+	}
+	// The owner keeps the earlier conversation until they confirm, unless
+	// they lose the project itself.
+	read().Want(http.StatusOK)
+	dbfx.Exec(t, "UPDATE project SET visibility='private' WHERE id=$1", p.ID)
+	dbfx.Exec(t, "DELETE FROM project_member WHERE project_id=$1", p.ID)
+	read().Want(http.StatusNotFound)
+	send().Want(http.StatusNotFound)
+	dbfx.Exec(t, "UPDATE project SET visibility='workspace' WHERE id=$1", p.ID)
 	if dbfx.Count(t, "SELECT count(*) FROM chat_session WHERE id=$1 AND agent_id=$2", session, previous) != 1 {
 		t.Fatal("rebound private history without confirmation")
 	}

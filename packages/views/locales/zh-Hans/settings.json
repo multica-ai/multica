@@ -193,6 +193,9 @@
       "short_hint": "保持长讨论时间线紧凑"
     },
     "comments_title": "评论与讨论",
+    "layout_title": "布局",
+    "classic_layout": "使用旧版布局",
+    "classic_layout_description": "仅影响当前设备，项目仍使用新版。旧版布局将在未来移除。",
     "region_title": "语言与时间",
     "issue_fields_title": "创建任务时显示的字段",
     "issue_fields": {

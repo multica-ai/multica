@@ -3,8 +3,10 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"reflect"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/util"
@@ -131,6 +133,60 @@ func (s *IssueWakeupService) publishWakeupActivities(activities ...wakeupActivit
 			},
 		})
 	}
+}
+
+// publishWakeupChanged tells clients to read an issue's rules again after a
+// change that wrote no timeline entry. Without an issue it covers the whole
+// workspace.
+func (s *IssueWakeupService) publishWakeupChanged(workspaceID, issueID pgtype.UUID) {
+	if s.Tasks == nil || s.Tasks.Bus == nil {
+		return
+	}
+	payload := map[string]any{}
+	if issueID.Valid {
+		payload["issue_id"] = util.UUIDToString(issueID)
+	}
+	s.Tasks.Bus.Publish(events.Event{
+		Type: protocol.EventWakeupChanged, WorkspaceID: util.UUIDToString(workspaceID),
+		ActorType: "system", Payload: payload,
+	})
+}
+
+// wakeupChanged reports whether a reader sees a difference between two states
+// of a rule. The scheduler's own bookkeeping is not shown: the scan order, a
+// condition's last result, and when the platform checks a condition next.
+func wakeupChanged(before, after db.IssueWakeup) bool {
+	before.UpdatedAt, before.ConditionState = after.UpdatedAt, after.ConditionState
+	if len(before.Condition) > 0 && len(after.Condition) > 0 {
+		before.NextFireAt = after.NextFireAt
+	}
+	// Shown only as whether a person changed the rule.
+	if before.CustomizedAt.Valid && after.CustomizedAt.Valid {
+		before.CustomizedAt = after.CustomizedAt
+	}
+	return !reflect.DeepEqual(before, after)
+}
+
+// commitDispatch commits a pass over the rule and tells clients what changed.
+// before is the rule as the pass locked it. A pass that changes nothing, such
+// as a condition checked again with the same result, stays silent.
+func (s *IssueWakeupService) commitDispatch(ctx context.Context, tx pgx.Tx, q *db.Queries, before db.IssueWakeup, activities []wakeupActivity) error {
+	changed := false
+	if len(activities) == 0 {
+		after, err := q.LocklessWakeup(ctx, before.ID)
+		if err != nil {
+			return err
+		}
+		changed = wakeupChanged(before, after)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	s.publishWakeupActivities(activities...)
+	if changed {
+		s.publishWakeupChanged(before.WorkspaceID, before.IssueID)
+	}
+	return nil
 }
 
 // wakeupChain returns the causal chain for a new run of w: the rules that

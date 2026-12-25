@@ -182,6 +182,7 @@
     "skip": "略過",
     "filter_agents_placeholder": "篩選智能體...",
     "no_agents_available": "尚無可用智能體，稍後可在專案頂欄指定 Lead Agent。",
+    "no_agents_in_project": "你能用的智能體，擁有者都不是這個專案的成員。可以新建一個，或把智能體的擁有者加入專案。",
     "opens_with_agent": "預設進入與",
     "classic_project_note": "經典專案（未綁定 Lead Agent）",
     "agent_online": "上線",

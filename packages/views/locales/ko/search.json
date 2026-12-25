@@ -77,7 +77,7 @@
     "copy_link": "프로젝트 링크 복사"
   },
   "agent": {
-    "chat": "{{name}}와 채팅",
+    "chat": "{{name}}와 새 채팅",
     "assign_issue": "{{name}}에게 태스크 지정...",
     "new_issue": "{{name}}에게 새 태스크",
     "pin_in_chat": "채팅에 고정",
@@ -145,7 +145,7 @@
   },
   "best": {
     "assign": "{{subject}}를 {{name}}에게 지정",
-    "chat": "{{name}}와 채팅",
+    "chat": "{{name}}와 새 채팅",
     "new_issue_in": "{{name}}에 새 태스크"
   },
   "types": {

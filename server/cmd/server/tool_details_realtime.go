@@ -59,6 +59,9 @@ func sendRestrictedToolMessage(b realtime.Broadcaster, e events.Event, payload p
 				"event_type", e.Type, "chat_session_id", e.ChatSessionID, "task_id", e.TaskID)
 			return
 		}
+		if !chatOwnerMayReceive(audience, e) {
+			return
+		}
 		realtime.M.RecordEvent(e.Type)
 		toMember(e.ChatSessionOwnerID, frameFor(e.ChatSessionOwnerID))
 		return

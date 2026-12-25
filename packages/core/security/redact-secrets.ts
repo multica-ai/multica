@@ -53,6 +53,11 @@ const patterns: { re: RegExp; replacement: string }[] = [
   // connection-string rule and keeps short JSON control escapes, as the server
   // does.
   { re: /(?:\b|(\\[bfnrt]))xai-[0-9A-Za-z_]{80}\b/g, replacement: "$1[REDACTED_XAI_API_KEY]" },
+  // DigitalOcean personal access, OAuth access and OAuth refresh tokens
+  // (dop_v1_ / doo_v1_ / dor_v1_ + 64 lowercase hex characters). Runs after the
+  // connection-string rule and keeps short JSON control escapes, as the server
+  // does.
+  { re: /(?:\b|(\\[bfnrt]))do[por]_v1_[0-9a-f]{64}\b/g, replacement: "$1[REDACTED_DIGITALOCEAN_TOKEN]" },
 ];
 
 // Apply after specific rules and recognize complete markers from the server.
@@ -62,7 +67,7 @@ const patterns: { re: RegExp; replacement: string }[] = [
 const anyCase = (s: string) => s.replace(/[A-Z]/g, (c) => `[${c}${c.toLowerCase()}]`);
 const credentialAssignment = new RegExp(
   String.raw`(\b[A-Za-z0-9_]*(?:${anyCase("API_KEY|API_SECRET|SECRET_KEY|SECRET|ACCESS_TOKEN|AUTH_TOKEN|PRIVATE_KEY|DATABASE_URL|DB_PASSWORD|DB_URL|REDIS_URL|PASSWORD|TOKEN")})\s*[=:]\s*)` +
-    String.raw`(?:(["']?)(\[REDACTED(?: (?:API KEY|AWS KEY|AWS SECRET|BASE64 SECRET|CONNECTION STRING|CREDENTIAL|DEPTH LIMIT|GITHUB TOKEN|GITLAB TOKEN|GOOGLE API KEY|JWT|PRIVATE KEY|SLACK TOKEN|STRIPE KEY|URL CREDENTIALS)|_MULTICA_TOKEN|_HUGGING_FACE_TOKEN|_NPM_TOKEN|_XAI_API_KEY)?\])(\S*)|\S+)`,
+    String.raw`(?:(["']?)(\[REDACTED(?: (?:API KEY|AWS KEY|AWS SECRET|BASE64 SECRET|CONNECTION STRING|CREDENTIAL|DEPTH LIMIT|GITHUB TOKEN|GITLAB TOKEN|GOOGLE API KEY|JWT|PRIVATE KEY|SLACK TOKEN|STRIPE KEY|URL CREDENTIALS)|_MULTICA_TOKEN|_HUGGING_FACE_TOKEN|_NPM_TOKEN|_XAI_API_KEY|_DIGITALOCEAN_TOKEN)?\])(\S*)|\S+)`,
   "g",
 );
 

@@ -526,6 +526,13 @@ func TestBuildChatPromptAttachmentIDsCanBeBoundToCreatedIssues(t *testing.T) {
 		}
 	}
 
+	// A project chat's files stay in the chat; an issue gets a copy.
+	task.IsProjectMainChat = true
+	out = BuildPrompt(task, "claude")
+	if strings.Contains(out, "--attachment-id <id>") || !strings.Contains(out, "`--attachment <path>` to `multica issue create`") {
+		t.Errorf("project chat prompt does not ask for a copy\n--- output ---\n%s", out)
+	}
+
 	t.Run("external session guidance is opt-in and does not expose the value", func(t *testing.T) {
 		out := buildChatPrompt(Task{
 			ChatSessionID:     "sess-1",

@@ -63,6 +63,7 @@ export function useV1SidebarPrefs(
  * Mutations for Multica 1.0 sidebar preferences. Writes go directly through
  * `useUpdateIssueViewPreference` (optimistic React Query patch + rollback on
  * failure + real-time WebSocket sync via `issue_view_preference:changed`).
+ * Each action's promise resolves once its write has settled.
  */
 export function useV1SidebarActions(
   wsId: string,
@@ -95,7 +96,7 @@ export function useV1SidebarActions(
   }, [wsId, dataUpdatedAt, prefs]);
 
   const commit = useCallback(
-    (updater: (prev: V1WorkspaceSidebarPrefs) => V1WorkspaceSidebarPrefs) => {
+    async (updater: (prev: V1WorkspaceSidebarPrefs) => V1WorkspaceSidebarPrefs): Promise<void> => {
       if (!wsId || !loaded) return;
       const base =
         latestRef.current.wsId === wsId && latestRef.current.dataUpdatedAt === dataUpdatedAt
@@ -103,7 +104,7 @@ export function useV1SidebarActions(
           : prefs;
       const next = updater(base);
       latestRef.current = { wsId, dataUpdatedAt, prefs: next };
-      saveRemote(v1SidebarPrefsToDoc(next));
+      await saveRemote(v1SidebarPrefsToDoc(next));
     },
     [wsId, loaded, dataUpdatedAt, prefs, saveRemote],
   );

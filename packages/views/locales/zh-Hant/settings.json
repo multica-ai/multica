@@ -193,6 +193,9 @@
       "short_hint": "保持長討論時間軸緊湊"
     },
     "comments_title": "評論與討論",
+    "layout_title": "版面配置",
+    "classic_layout": "使用舊版配置",
+    "classic_layout_description": "僅影響目前裝置，專案仍使用新版。舊版配置將在日後移除。",
     "region_title": "語言與時間",
     "issue_fields_title": "建立任務時顯示的欄位",
     "issue_fields": {

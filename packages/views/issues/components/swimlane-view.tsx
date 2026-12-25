@@ -1897,7 +1897,7 @@ function SwimLaneCell({
               issue={issue}
               childProgress={childProgressMap.get(issue.id)}
               project={
-                issue.project_id ? projectMap?.get(issue.project_id) : undefined
+                issue.project_id ? (projectMap ? projectMap.get(issue.project_id) : null) : undefined
               }
               disableSorting={sortBy !== "position"}
             />
