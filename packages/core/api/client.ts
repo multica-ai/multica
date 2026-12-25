@@ -759,11 +759,27 @@ export const WORKSPACE_SUBSCRIPTION_ACTIVE_CODE = "workspace_subscription_active
 /** Why the server ended a session, when it is more than a dead credential. */
 export type SessionEndReason = typeof ACCESS_NOT_ALLOWED_CODE;
 
+/** Default deadline for a JSON API request, including reading its body. */
+export const DEFAULT_API_REQUEST_TIMEOUT_MS = 60_000;
+
+/** A request exceeded the client's request deadline. */
+export class ApiTimeoutError extends Error {
+  readonly timeoutMs: number;
+
+  constructor(timeoutMs: number) {
+    super(`Request timed out after ${timeoutMs} ms`);
+    this.name = "TimeoutError";
+    this.timeoutMs = timeoutMs;
+  }
+}
+
 export interface ApiClientOptions {
   logger?: Logger;
   onUnauthorized?: (reason?: SessionEndReason) => void;
   /** Identifies the client to the server. Sent as X-Client-* headers. */
   identity?: ApiClientIdentity;
+  /** Per-request deadline in ms; 0 disables the default timeout. */
+  requestTimeoutMs?: number;
   /**
    * Reads the bearer token from shared storage at request time (token mode
    * only; omit in cookie mode).
@@ -1042,7 +1058,39 @@ function subscriberTarget(
 type WorkspaceScope = string | { workspaceId: string };
 
 /** `readOnly` marks a POST that changes nothing on the server. */
-type ApiRequestInit = RequestInit & { readOnly?: boolean };
+type ApiRequestInit = RequestInit & { readOnly?: boolean; timeoutMs?: number };
+
+// Combine an optional caller signal with a request deadline. Uses a local
+// controller instead of AbortSignal.any/timeout so older runtimes keep working
+// and the timer is always cleared before the next request lifecycle.
+function withRequestDeadline(
+  userSignal: AbortSignal | null | undefined,
+  timeoutMs: number,
+): { signal: AbortSignal | undefined; dispose: () => void } {
+  if (timeoutMs <= 0) {
+    return { signal: userSignal ?? undefined, dispose: () => {} };
+  }
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const abortFromUser = () => controller.abort(userSignal?.reason);
+  if (userSignal) {
+    if (userSignal.aborted) {
+      controller.abort(userSignal.reason);
+    } else {
+      userSignal.addEventListener("abort", abortFromUser, { once: true });
+    }
+  }
+  if (!controller.signal.aborted) {
+    timer = setTimeout(() => controller.abort(new ApiTimeoutError(timeoutMs)), timeoutMs);
+  }
+  return {
+    signal: controller.signal,
+    dispose: () => {
+      if (timer !== undefined) clearTimeout(timer);
+      userSignal?.removeEventListener("abort", abortFromUser);
+    },
+  };
+}
 
 function workspaceHeader(
   scope?: WorkspaceScope,
@@ -1537,24 +1585,35 @@ export class ApiClient {
       body: typeof init?.body === "string" ? init.body : null,
     });
 
-    const { readOnly: _readOnly, ...requestInit } = init ?? {};
+    const {
+      readOnly: _readOnly,
+      timeoutMs: initTimeoutMs,
+      signal: userSignal,
+      ...requestInit
+    } = init ?? {};
+    const timeoutMs = initTimeoutMs ?? this.options.requestTimeoutMs ?? DEFAULT_API_REQUEST_TIMEOUT_MS;
     const send = async () => {
       const keepaliveBytes = takeKeepaliveBytes(init?.body);
+      const deadline = withRequestDeadline(userSignal, timeoutMs);
       try {
         return await fetch(`${this.baseUrl}${path}`, {
           ...requestInit,
           headers: buildHeaders(),
           credentials: "include",
+          ...(deadline.signal ? { signal: deadline.signal } : {}),
           ...(keepaliveBytes > 0 ? { keepalive: true } : {}),
         });
       } catch (err) {
         observer?.onEnd({
           requestId: rid,
           status: null,
-          error: err instanceof Error && err.name === "AbortError" ? "aborted" : String(err),
+          error: err instanceof Error && (err.name === "AbortError" || err.name === "TimeoutError")
+            ? err.name
+            : String(err),
         });
         throw err;
       } finally {
+        deadline.dispose();
         keepaliveBytesInFlight -= keepaliveBytes;
       }
     };
@@ -1601,15 +1660,25 @@ export class ApiClient {
   }
 
   private async fetch<T>(path: string, init?: ApiRequestInit): Promise<T> {
-    const res = await this.fetchRaw(path, {
-      ...init,
-      extraHeaders: { "Content-Type": "application/json" },
-    });
-    // Handle 204 No Content
-    if (res.status === 204) {
-      return undefined as T;
+    // Keep the deadline through JSON body parsing too: fetch resolves once
+    // response headers arrive, but a stalled body can still hang the caller.
+    const timeoutMs = init?.timeoutMs ?? this.options.requestTimeoutMs ?? DEFAULT_API_REQUEST_TIMEOUT_MS;
+    const deadline = withRequestDeadline(init?.signal, timeoutMs);
+    try {
+      const res = await this.fetchRaw(path, {
+        ...init,
+        signal: deadline.signal,
+        timeoutMs: 0,
+        extraHeaders: { "Content-Type": "application/json" },
+      });
+      // Handle 204 No Content
+      if (res.status === 204) {
+        return undefined as T;
+      }
+      return await res.json() as T;
+    } finally {
+      deadline.dispose();
     }
-    return res.json() as Promise<T>;
   }
 
   /**
@@ -5204,6 +5273,9 @@ export class ApiClient {
       res = await this.fetchRaw("/api/skills/import", {
         method: "POST",
         body: formData,
+        // Multipart archive uploads can legitimately outlast the JSON request
+        // deadline on slow links; keep their existing lifecycle.
+        timeoutMs: 0,
         // Pin retries to the workspace that owns this import queue.
         headers: options ? { "X-Workspace-Slug": options.workspaceSlug } : undefined,
       });
