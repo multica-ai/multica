@@ -110,7 +110,7 @@ func TestUpdateIssueReportsRunOutcome(t *testing.T) {
 		issueID := dbfx.Issue(t, "outcome suppressed self loop", testutil.Cols{
 			"status": "backlog", "assignee_type": "agent", "assignee_id": agentID,
 		})
-		dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID)
+		dbfx.Cleanup(t, testutil.DeleteTasksWhere(`issue_id = $1`), issueID)
 		task := dbfx.Task(t, agentID, testutil.Cols{"issue_id": issueID, "runtime_id": runtimeID, "status": "running"})
 		var resp IssueResponse
 		testutil.Call(t, testHandler.UpdateIssue, asRun(withURLParam(
@@ -138,7 +138,7 @@ func TestUpdateIssueReportsRunOutcome(t *testing.T) {
 		privateAgent := dbfx.Agent(t, "Outcome Private Agent", runtimeID, testutil.Cols{"owner_id": otherUser})
 		issue := createIssueForTest(t, map[string]any{"title": "outcome private", "status": "backlog"})
 		dbfx.Exec(t, `UPDATE issue SET assignee_type = 'agent', assignee_id = $2 WHERE id = $1`, issue.ID, privateAgent)
-		dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, issue.ID)
+		dbfx.Cleanup(t, testutil.DeleteTasksWhere(`issue_id = $1`), issue.ID)
 
 		resp := updateIssueForOutcome(t, issue.ID, map[string]any{"status": "todo"})
 		wantRunOutcome(t, resp.RunOutcome, "agent", privateAgent, DispatchBlocked, ReasonInvocationNotAllowed)
@@ -277,7 +277,7 @@ func TestUpdateIssueOutcomeVisibilityDoesNotLogInvocationDenial(t *testing.T) {
 			issueID := dbfx.Issue(t, "outcome promotion "+targetType, testutil.Cols{
 				"status": "backlog", "assignee_type": targetType, "assignee_id": targetID,
 			})
-			dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID)
+			dbfx.Cleanup(t, testutil.DeleteTasksWhere(`issue_id = $1`), issueID)
 			var logs bytes.Buffer
 			prev := slog.Default()
 			slog.SetDefault(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn})))

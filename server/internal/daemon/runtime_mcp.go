@@ -25,6 +25,12 @@ type runtimeLocalMcpServerSummary struct {
 	Enabled   bool   `json:"enabled"`
 }
 
+// Only an absent or null config inherits. An empty object is still managed.
+func inheritsRuntimeMcpConfig(raw json.RawMessage) bool {
+	trimmed := bytes.TrimSpace(raw)
+	return len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null"))
+}
+
 // mergeRuntimeAndAgentMcpConfig builds the task-local MCP configuration used
 // when an agent has MCP servers managed by Multica. customEnv is the agent's
 // sanitized custom_env, so provider config locations follow the same
@@ -38,8 +44,7 @@ type runtimeLocalMcpServerSummary struct {
 // task-local config so adding one managed server no longer disables unrelated
 // runtime servers.
 func mergeRuntimeAndAgentMcpConfig(provider, cliVersion string, agentConfig json.RawMessage, customEnv map[string]string) (json.RawMessage, error) {
-	trimmed := bytes.TrimSpace(agentConfig)
-	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+	if inheritsRuntimeMcpConfig(agentConfig) {
 		return agentConfig, nil
 	}
 
@@ -52,7 +57,7 @@ func mergeRuntimeAndAgentMcpConfig(provider, cliVersion string, agentConfig json
 	}
 
 	var agentDocument map[string]any
-	if err := json.Unmarshal(trimmed, &agentDocument); err != nil {
+	if err := json.Unmarshal(agentConfig, &agentDocument); err != nil {
 		return nil, fmt.Errorf("parse agent MCP config: %w", err)
 	}
 	agentServers := map[string]any{}
@@ -427,9 +432,18 @@ func readClaudePluginMcpServers(installPath string) map[string]any {
 			if json.Unmarshal(raw, &cfg) != nil {
 				continue
 			}
-			if servers, ok := nestedRuntimeMcpMap(cfg, "mcpServers"); ok {
-				add(servers)
+			servers, ok := nestedRuntimeMcpMap(cfg, "mcpServers")
+			if !ok {
+				// Claude Code also accepts a file that maps server names
+				// directly, without the mcpServers wrapper.
+				servers = map[string]any{}
+				for name, entry := range cfg {
+					if _, isServer := entry.(map[string]any); isServer {
+						servers[name] = entry
+					}
+				}
 			}
+			add(servers)
 		}
 	}
 

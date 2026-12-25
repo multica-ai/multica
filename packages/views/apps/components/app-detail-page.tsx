@@ -77,7 +77,7 @@ export function AppDetailPage({ toolkitSlug }: { toolkitSlug: string }) {
         data ? <AppCapabilitiesCard slug={toolkitSlug} /> : undefined
       }
     >
-      <div className={`${OBJECT_PAGE_BODY} space-y-8`}>
+      <div className={OBJECT_PAGE_BODY}>
         <ObjectIdentity
           media={
             <ComposioToolkitLogo

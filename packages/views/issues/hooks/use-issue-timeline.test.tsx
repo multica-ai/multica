@@ -120,7 +120,6 @@ vi.mock("@multica/core/realtime", () => ({
   useWSEvent: (event: string, handler: (payload: unknown) => void) => {
     wsHandlers.set(event, handler);
   },
-  useWSReconnect: vi.fn(),
 }));
 
 vi.mock("sonner", () => ({

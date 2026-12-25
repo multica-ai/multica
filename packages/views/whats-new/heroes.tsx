@@ -2,19 +2,22 @@
 
 import { useState, type CSSProperties, type ReactNode } from "react";
 import { QRCode } from "react-qr-code";
-import { inboxSnoozeOptions, type InboxSnoozePreset } from "@multica/core/inbox/snooze";
+import { inboxSnoozeOptions } from "@multica/core/inbox/snooze";
 import { createShortcutChord } from "@multica/core/shortcuts";
 import {
   AlarmClock,
   AppWindow,
   Archive,
+  ArrowLeft,
   ArrowUp,
   Bot,
+  CalendarDays,
   Check,
   ChevronDown,
   ChevronRight,
   CircleCheck,
   CircleDot,
+  Clock,
   Copy,
   Ellipsis,
   FileText,
@@ -46,6 +49,7 @@ import { cn } from "@multica/ui/lib/utils";
 import { ShortcutKeycaps } from "../common/shortcut-keycaps";
 import { useLocale, useT } from "../i18n";
 import { formatSnoozeTime } from "../inbox/components/inbox-snooze-time";
+import { useSnoozeChoices } from "../inbox/components/use-snooze-choices";
 import { StatusIcon } from "../issues/components/status-icon";
 
 /**
@@ -196,7 +200,7 @@ function ThemesArt() {
           <span className="truncate">{t(($) => $.appearance.store.search)}</span>
         </div>
       </div>
-      <div className="grid grid-cols-3 gap-2.5 p-4 pt-3">
+      <div className="grid grid-cols-3 gap-2 p-4 pt-3">
         {THEME_SAMPLES.map((theme) => (
           <div key={theme.name} className="overflow-hidden rounded-lg ring-1 ring-border">
             <ThemeThumb theme={theme} />
@@ -319,7 +323,7 @@ function AnnotationsArt() {
   return (
     <>
       <Surface className="top-5 left-6 w-[22rem]">
-        <div className="px-4 pt-3.5">
+        <div className="px-4 pt-3">
           <div className="flex items-center gap-2">
             <span className="grid size-5 place-items-center rounded-full bg-brand/10 text-brand">
               <Bot className="size-3" />
@@ -389,16 +393,10 @@ function SnoozeArt() {
   const { t: tLayout } = useT("layout");
   const locale = useLocale();
   const [now] = useState(() => new Date());
-  const presetLabel: Record<InboxSnoozePreset, string> = {
-    hours_1: t(($) => $.snooze.hours_1),
-    hours_3: t(($) => $.snooze.hours_3),
-    today: t(($) => $.snooze.today),
-    tomorrow: t(($) => $.snooze.tomorrow),
-    next_week: t(($) => $.snooze.next_week),
-  };
-  const options = inboxSnoozeOptions(now);
-  const relativeOptions = options.filter((o) => o.group === "relative");
-  const calendarOptions = options.filter((o) => o.group === "calendar");
+  // Keep this small illustration to four representative choices.
+  const options = inboxSnoozeOptions(now).filter(({ preset }) =>
+    preset === "hours_1" || preset === "hours_3" || preset === "tomorrow" || preset === "next_week",
+  );
   const renderRow = (option: (typeof options)[number], active: boolean) => (
     <div
       key={option.preset}
@@ -407,7 +405,7 @@ function SnoozeArt() {
         active && "bg-accent",
       )}
     >
-      <span className="min-w-0 truncate">{presetLabel[option.preset]}</span>
+      <span className="min-w-0 truncate">{t(($) => $.snooze[option.preset])}</span>
       <span className="ml-auto shrink-0 pl-2 text-caption whitespace-nowrap text-muted-foreground tabular-nums">
         {formatSnoozeTime(option.until, now, locale, { preferWeekday: true })}
       </span>
@@ -429,9 +427,9 @@ function SnoozeArt() {
       </Surface>
       <Menu className="top-[2.75rem] left-[8.75rem] w-56">
         <div className="px-2 py-1 text-caption font-medium text-muted-foreground">{t(($) => $.snooze.menu_title)}</div>
-        {relativeOptions.map((option, i) => renderRow(option, i === 0))}
+        {options.slice(0, 2).map((option, i) => renderRow(option, i === 0))}
         <div className="-mx-1 my-1 h-px bg-border" />
-        {calendarOptions.map((option) => renderRow(option, false))}
+        {options.slice(2).map((option) => renderRow(option, false))}
       </Menu>
     </>
   );
@@ -447,7 +445,7 @@ function VoiceArt() {
   const { t: tIssues } = useT("issues");
   return (
     <div className="absolute top-[5.75rem] left-6 w-[20.5rem]">
-      <div className="absolute bottom-full left-1/2 z-10 mb-3 flex h-10 -translate-x-1/2 items-center gap-2.5 whitespace-nowrap rounded-full bg-multica-ink pr-4 pl-3.5 text-multica-paper shadow-floating">
+      <div className="absolute bottom-full left-1/2 z-10 mb-3 flex h-10 -translate-x-1/2 items-center gap-2 whitespace-nowrap rounded-full bg-multica-ink px-4 text-multica-paper shadow-floating">
         <span className="size-2 shrink-0 rounded-full bg-[#ff5a52]" />
         <span className="flex h-5 items-center gap-[2px]">
           {VOICE_LEVELS.map((level, i) => (
@@ -498,7 +496,7 @@ function ChatWakeupArt() {
   });
   return (
     <Surface className="top-4 left-6 w-[22rem]">
-      <div className="px-4 pt-3.5">
+      <div className="px-4 pt-3">
         <div className="flex items-center gap-2">
           <span className="grid size-5 place-items-center rounded-full bg-brand/10 text-brand">
             <Bot className="size-3" />
@@ -533,7 +531,7 @@ function ChatSteeringArt() {
   return (
     <>
       <Surface className="top-4 left-6 w-[21rem]">
-        <div className="px-4 pt-3.5 pb-8">
+        <div className="px-4 pt-3 pb-8">
           <div className="flex items-center gap-2">
             <span className="grid size-5 place-items-center rounded-full bg-brand/10 text-brand">
               <Bot className="size-3" />
@@ -583,7 +581,7 @@ function WeixinArt() {
       <Surface className="top-4 left-6 w-[14rem]">
         <div className="flex flex-col items-center px-4 pt-3 pb-6 text-center">
           <span className="text-label font-semibold">{t(($) => $.channels.connect_title)}</span>
-          <div className="mt-2.5 grid size-20 place-items-center rounded-md border bg-white">
+          <div className="mt-3 grid size-20 place-items-center rounded-md border bg-white">
             <QRCode value="https://multica.ai" size={64} />
           </div>
           <span className="mt-2 text-caption text-muted-foreground">{t(($) => $.weixin.scan_hint)}</span>
@@ -618,7 +616,7 @@ const FOLDER_SAMPLE = { open: "Atlas", target: "Orbit", dragged: "API" };
 
 function FolderTreeRow({ icon, label, className }: { icon: ReactNode; label: string; className?: string }) {
   return (
-    <div className={cn("flex h-7 items-center gap-2.5 rounded-md px-3 text-label [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-muted-foreground", className)}>
+    <div className={cn("flex h-7 items-center gap-2 rounded-md px-3 text-label [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-muted-foreground", className)}>
       {icon}
       <span className="min-w-0 flex-1 truncate">{label}</span>
     </div>
@@ -712,7 +710,7 @@ function ProjectOverviewArt() {
           <TextLine words={[40, 28, 30]} />
           <TextLine words={[30, 44]} />
         </div>
-        <div className="w-[9.5rem] shrink-0 border-l border-surface-border px-3 pt-2.5 pb-4">
+        <div className="w-[9.5rem] shrink-0 border-l border-surface-border px-3 pt-3 pb-4">
           <div className="text-caption font-medium text-muted-foreground">{t(($) => $.detail.section_progress)}</div>
           <div className="mt-0.5 truncate text-label font-medium tabular-nums">
             {t(($) => $.detail.progress_panel.summary, { count: PROJECT_SCOPE, completed: done })}
@@ -721,7 +719,7 @@ function ProjectOverviewArt() {
             <span className="bg-info" style={{ width: `${(done / PROJECT_SCOPE) * 100}%` }} />
             <span className="bg-warning" style={{ width: `${(2 / PROJECT_SCOPE) * 100}%` }} />
           </div>
-          <svg viewBox="0 0 100 32" preserveAspectRatio="none" className="mt-2.5 h-8 w-full overflow-visible text-info">
+          <svg viewBox="0 0 100 32" preserveAspectRatio="none" className="mt-3 h-8 w-full overflow-visible text-info">
             <polyline points={points} fill="none" stroke="currentColor" strokeWidth="2" vectorEffect="non-scaling-stroke" />
           </svg>
         </div>
@@ -770,7 +768,7 @@ function InboxTriageArt() {
   );
 }
 
-/* ── Create with agent: frequent agent and squad chips, ⌥1–⌥3 ──────── */
+/* ── Quick switch: frequent assignee chips in the New issue dialog, ⌥1–⌥3 ── */
 
 const QUICK_SWITCH_ACTORS = [
   { name: SAMPLE.agent, squad: false },
@@ -798,14 +796,10 @@ function QuickSwitchArt() {
   const { t } = useT("modals");
   return (
     <>
-      <Surface className="top-6 left-6 w-[24rem]">
-        <div className="px-4 pt-3 text-caption text-muted-foreground">{t(($) => $.create_issue.agent_breadcrumb)}</div>
-        <div className="px-3 pt-2 pb-3">
-          <TextLine words={[44, 30, 58, 36, 48]} />
-          <TextLine words={[52, 34]} />
-        </div>
-        <div className="flex items-center gap-2 px-4 pb-12 text-caption whitespace-nowrap">
-          <span className="text-muted-foreground">{t(($) => $.create_issue.agent.created_by)}</span>
+      <Surface className="top-8 left-6 w-[24rem]">
+        <div className="px-4 pt-3 text-caption font-medium">{t(($) => $.create_issue.dialog_breadcrumb)}</div>
+        <div className="flex items-center gap-2 px-4 pt-2 text-caption whitespace-nowrap">
+          <span className="text-muted-foreground">{t(($) => $.create_issue.assign_to)}</span>
           <span className="flex items-center gap-0.5">
             {QUICK_SWITCH_ACTORS.map((actor, i) => (
               <ActorChipArt key={actor.name} name={actor.name} squad={actor.squad} selected={i === 1} />
@@ -815,8 +809,12 @@ function QuickSwitchArt() {
             <ChevronDown className="size-3.5" />
           </span>
         </div>
+        <div className="px-3 pt-2 pb-12">
+          <TextLine words={[44, 30, 58, 36, 48]} />
+          <TextLine words={[52, 34]} />
+        </div>
       </Surface>
-      <div className="dark absolute top-[5.1rem] left-[10.5rem] z-10 inline-flex items-center gap-1.5 rounded-tooltip bg-(--tooltip) py-1 pr-1.5 pl-2.5 text-caption whitespace-nowrap text-tooltip-foreground shadow-(--tooltip-shadow)">
+      <div className="dark absolute top-[2.25rem] left-[10.5rem] z-10 inline-flex items-center gap-1.5 rounded-tooltip bg-(--tooltip) py-1 pr-1.5 pl-2.5 text-caption whitespace-nowrap text-tooltip-foreground shadow-(--tooltip-shadow)">
         {QUICK_SWITCH_ACTORS[1]!.name}
         <ShortcutKeycaps shortcut={createShortcutChord("2", { alt: true })} decorative />
       </div>
@@ -886,7 +884,7 @@ function DocsArt() {
           <FolderTreeRow icon={<FileText />} label={DOCS_SAMPLE.doc} className="bg-accent pl-5" />
           <FolderTreeRow icon={<FileText />} label={DOCS_SAMPLE.other} className="px-2" />
         </div>
-        <div className="min-w-0 flex-1 px-3 pt-2.5">
+        <div className="min-w-0 flex-1 px-3 pt-3">
           <div className="flex items-center gap-1.5">
             <span className="truncate text-label font-medium">{DOCS_SAMPLE.doc}</span>
             <span className="ml-auto inline-flex h-5 shrink-0 items-center gap-1 rounded-md bg-success/10 px-1.5 text-micro font-medium text-success">
@@ -894,7 +892,7 @@ function DocsArt() {
               {t(($) => $.editor.live)}
             </span>
           </div>
-          <div className="mt-2.5">
+          <div className="mt-3">
             <TextLine words={[30, 42, 24]} />
             <TextLine words={[40, 26, 32]} />
             <TextLine words={[22, 36, 28, 18]} selected={[1, 2]} />
@@ -941,7 +939,7 @@ function PinnedCommentsArt() {
   return (
     <>
       <Surface className="top-4 left-6 w-[24rem]">
-        <div className="flex h-7 items-center px-3.5 pt-1 text-label font-medium">
+        <div className="flex h-7 items-center px-3 pt-1 text-label font-medium">
           {t(($) => $.detail.activity_section)}
         </div>
         <div className="mx-3 mt-1 overflow-hidden rounded-lg ring-1 ring-border">
@@ -950,7 +948,7 @@ function PinnedCommentsArt() {
             <PinnedRowArt name={SAMPLE.author} preview={[44, 60, 30, 48]} />
           </div>
         </div>
-        <div className="px-3.5 pt-3 pb-8">
+        <div className="px-3 pt-3 pb-8">
           <div className="flex items-center gap-2">
             <CommentAvatarArt agent name={SAMPLE.agent} />
             <span className="text-label font-medium">{SAMPLE.agent}</span>
@@ -977,7 +975,7 @@ function BlockEditingArt() {
   return (
     <>
       <Surface className="top-4 left-6 w-[24rem]">
-        <div className="space-y-1.5 pt-2 pr-3.5 pb-8 pl-6">
+        <div className="space-y-1.5 pt-2 pr-3 pb-8 pl-6">
           <div className="relative">
             <GripVertical className="absolute top-[3px] -left-5 size-3.5 text-muted-foreground" />
             <TextLine words={[44, 58, 32, 50]} />
@@ -1014,7 +1012,7 @@ function MulticaMcpArt() {
   return (
     <>
       <Surface className="top-4 left-6 w-[21.5rem]">
-        <div className="px-4 pt-3.5 pb-10">
+        <div className="px-4 pt-3 pb-10">
           <div className="flex items-center gap-2">
             <span className="text-label font-medium">{t(($) => $.multica_mcp.endpoint_label)}</span>
             <span className="ml-auto inline-flex shrink-0 items-center gap-1.5 text-caption text-muted-foreground">
@@ -1022,7 +1020,7 @@ function MulticaMcpArt() {
               {t(($) => $.multica_mcp.oauth_badge)}
             </span>
           </div>
-          <div className="mt-2.5 flex items-center gap-2">
+          <div className="mt-3 flex items-center gap-2">
             <span className="min-w-0 flex-1 truncate rounded-md border border-surface-border bg-muted/50 px-2.5 py-1.5 font-mono text-caption">
               {SAMPLE.mcpUrl}
             </span>
@@ -1033,7 +1031,7 @@ function MulticaMcpArt() {
           </div>
         </div>
       </Surface>
-      <Menu className="top-[5.9rem] left-[5.5rem] w-[16rem] p-2.5">
+      <Menu className="top-[5.9rem] left-[5.5rem] w-[16rem] p-3">
         <div className="flex items-center gap-2">
           <CommentAvatarArt name={SAMPLE.author} />
           <span className="shrink-0 text-label font-medium">{SAMPLE.author}</span>
@@ -1130,6 +1128,231 @@ function BillingPlansArt() {
   );
 }
 
+/* ── Agent questions: a question card an agent posted on an issue ──── */
+
+function QuestionOptionArt({ selected, children }: { selected?: boolean; children: ReactNode }) {
+  return (
+    <div className={cn("flex h-6 items-center gap-2 rounded-md px-2", selected && "bg-brand/7 dark:bg-brand/12")}>
+      <span
+        className={cn(
+          "grid size-4 shrink-0 place-items-center rounded-full border",
+          selected ? "border-brand bg-brand" : "border-input bg-background",
+        )}
+      >
+        {selected && <span className="size-1.5 rounded-full bg-brand-foreground" />}
+      </span>
+      {children}
+    </div>
+  );
+}
+
+function AgentQuestionArt() {
+  const { t } = useT("issues");
+  return (
+    <Surface className="top-5 left-6 w-[21.5rem]">
+      <div className="px-2 pt-3 pb-1.5">
+        <div className="px-1">
+          <TextLine words={[52, 36, 44]} />
+        </div>
+        <div className="mt-1 space-y-0.5">
+          <QuestionOptionArt selected>
+            <span className="h-1.5 w-20 shrink-0 rounded-full bg-foreground/55" />
+            <span className="truncate rounded-xs bg-muted px-1 text-micro font-medium text-muted-foreground">
+              {t(($) => $.comment.question.recommended)}
+            </span>
+          </QuestionOptionArt>
+          <QuestionOptionArt>
+            <span className="truncate text-label">{t(($) => $.comment.question.other)}</span>
+          </QuestionOptionArt>
+        </div>
+      </div>
+      <div className="flex items-center gap-2 border-t border-surface-border px-3 py-1.5">
+        <CommentAvatarArt agent name={SAMPLE.agent} />
+        <span className="line-clamp-2 min-w-0 text-caption text-muted-foreground">
+          {t(($) => $.comment.question.continues, { name: SAMPLE.agent })}
+        </span>
+        <span className="ml-auto inline-flex h-6 shrink-0 items-center rounded-md bg-primary px-2 text-caption font-medium whitespace-nowrap text-primary-foreground">
+          {t(($) => $.comment.question.submit)}
+        </span>
+      </div>
+    </Surface>
+  );
+}
+
+/* ── $ skills: the skill picker over a comment being typed ─────────── */
+
+const SKILL_SAMPLE = { query: "co", enabled: "code-review", workspace: "copywriting" };
+
+function SkillPickerRowArt({ name, active }: { name: string; active?: boolean }) {
+  return (
+    <div className={cn("flex h-7 items-center gap-2 rounded-md px-2 text-caption", active && "bg-accent")}>
+      <Sparkles className="size-3.5 shrink-0 text-info" />
+      <span className="truncate font-mono font-medium">${name}</span>
+    </div>
+  );
+}
+
+function SkillTriggerArt() {
+  const { t } = useT("editor");
+  return (
+    <>
+      <Surface className="top-3 left-6 w-[22rem]">
+        <div className="flex items-center px-3 pt-3 pb-24">
+          <TextLine words={[36, 24]} />
+          <span className="flex h-5 items-center px-[3px] font-mono text-label text-info">
+            ${SKILL_SAMPLE.query}
+            <span className="ml-px h-3.5 w-px bg-foreground" />
+          </span>
+        </div>
+      </Surface>
+      <Menu className="top-12 left-[5rem] w-[18rem]">
+        <div className="px-2 py-0.5 text-micro font-medium text-muted-foreground">
+          {t(($) => $.skill_picker.group_enabled)}
+        </div>
+        <SkillPickerRowArt name={SKILL_SAMPLE.enabled} active />
+        <div className="px-2 py-0.5 text-micro font-medium text-muted-foreground">
+          {t(($) => $.skill_picker.group_workspace)}
+        </div>
+        <SkillPickerRowArt name={SKILL_SAMPLE.workspace} />
+      </Menu>
+    </>
+  );
+}
+
+/* ── Files beside the conversation: an issue thread and a docked file ── */
+
+const FILE_SPLIT_SAMPLE = { file: "report.md" };
+
+function FileSplitArt() {
+  const { t } = useT("editor");
+  return (
+    <Surface className="top-4 left-6 flex w-[22rem]">
+      <div className="w-[9rem] shrink-0 px-3 pt-3 pb-10">
+        <div className="flex items-center gap-2">
+          <CommentAvatarArt agent name={SAMPLE.agent} />
+          <span className="truncate text-label font-medium">{SAMPLE.agent}</span>
+        </div>
+        <div className="mt-1.5 pl-7">
+          <TextLine words={[34, 46]} />
+          <div className="mt-1 flex h-6 items-center gap-1.5 rounded-md bg-accent px-1.5 text-caption ring-1 ring-border">
+            <FileText className="size-3.5 shrink-0 text-muted-foreground" />
+            <span className="truncate font-medium">{FILE_SPLIT_SAMPLE.file}</span>
+          </div>
+        </div>
+        <div className="mt-4 flex h-9 items-start rounded-lg px-2 pt-2 ring-1 ring-border">
+          <span className="flex h-3.5 items-center">
+            <span className="h-1.5 w-14 rounded-full bg-foreground/55" />
+            <span className="ml-px h-3.5 w-px bg-foreground" />
+          </span>
+        </div>
+      </div>
+      <div className="relative w-px shrink-0 bg-surface-border">
+        <span className="absolute top-16 -left-0.5 h-6 w-[5px] rounded-full bg-muted-foreground/40" />
+      </div>
+      <div className="min-w-0 flex-1">
+        <div className="flex h-9 items-center gap-1 border-b border-surface-border px-2 text-caption">
+          <span className="flex min-w-0 items-center gap-1 text-muted-foreground">
+            <ArrowLeft className="size-3.5 shrink-0" />
+            <span className="truncate">{t(($) => $.attachment.properties_and_files)}</span>
+          </span>
+          <span className="mx-1 h-3.5 w-px shrink-0 bg-border" />
+          <FileText className="size-3.5 shrink-0 text-muted-foreground" />
+          <span className="shrink-0 font-medium">{FILE_SPLIT_SAMPLE.file}</span>
+        </div>
+        <div className="px-3 pt-3">
+          <span className="block h-2 w-24 rounded-full bg-foreground/70" />
+          <div className="mt-2">
+            <TextLine words={[30, 44, 26]} />
+            <TextLine words={[42, 24, 34]} />
+            <TextLine words={[26, 38, 30]} />
+            <TextLine words={[36, 28]} />
+          </div>
+        </div>
+      </div>
+    </Surface>
+  );
+}
+
+/* ── Natural dates: a time typed into Snooze and the moment it means ── */
+
+/** What someone would type; Chinese locales get the product's own example. */
+function naturalDateSample(locale: string) {
+  if (locale === "zh-Hant") return "週五下午3點";
+  if (locale === "zh-Hans") return "周五下午3点";
+  return "fri 3pm";
+}
+
+function NaturalDatesArt() {
+  const { t } = useT("inbox");
+  const { t: tLayout } = useT("layout");
+  const sample = naturalDateSample(useLocale());
+  const { typed } = useSnoozeChoices(sample);
+  return (
+    <>
+      <Surface className="top-4 left-6 w-[15rem]">
+        <div className="flex h-8 items-center gap-1 px-3">
+          <span className="text-label font-medium">{tLayout(($) => $.nav.inbox)}</span>
+          <ChevronDown className="size-3 text-muted-foreground" />
+          <span className="ml-auto text-caption text-muted-foreground tabular-nums">2</span>
+        </div>
+        <div className="px-1 pb-2">
+          <InboxRowArt title={120} detail={88} agent active />
+          <InboxRowArt title={96} detail={128} />
+          <InboxRowArt title={136} detail={72} agent />
+        </div>
+      </Surface>
+      <Menu className="top-[2.75rem] left-[5.25rem] w-[18rem]">
+        <div className="flex h-7 items-center px-2 text-body">
+          {sample}
+          <span className="ml-px h-3.5 w-px bg-foreground" />
+        </div>
+        <div className="-mx-1 my-1 h-px bg-border" />
+        {typed && (
+          <div className="flex h-7 items-center gap-2 rounded-md bg-accent px-2 text-label">
+            <Clock className="size-3.5 shrink-0 text-brand" />
+            <span className="min-w-0 flex-1 truncate">{typed.label}</span>
+          </div>
+        )}
+        <div className="flex h-7 items-center gap-2 rounded-md px-2 text-label">
+          <CalendarDays className="size-3.5 shrink-0 text-muted-foreground" />
+          <span className="truncate">{t(($) => $.snooze.pick_time)}</span>
+        </div>
+      </Menu>
+    </>
+  );
+}
+
+/* ── New issue: a blank title over a description, and the issue it becomes ── */
+
+const NEW_ISSUE_SAMPLE = { identifier: "MUL-128" };
+
+function CreateIssueArt() {
+  const { t } = useT("modals");
+  return (
+    <>
+      <Surface className="top-5 left-6 w-[24rem]">
+        <div className="px-4 pt-3 text-caption font-medium">{t(($) => $.create_issue.dialog_breadcrumb)}</div>
+        <div className="max-w-[21.5rem] truncate px-4 pt-2 text-label font-medium text-muted-foreground">
+          {t(($) => $.create_issue.title_placeholder_auto)}
+        </div>
+        <div className="px-[13px] pt-1 pb-16">
+          <TextLine words={[44, 62, 30, 54, 38]} />
+          <div className="flex items-center">
+            <TextLine words={[58, 36, 48]} />
+            <span className="h-3.5 w-px bg-foreground" />
+          </div>
+        </div>
+      </Surface>
+      <Menu className="top-[7.75rem] left-[5.5rem] flex h-9 w-[16rem] items-center gap-2 px-2.5">
+        <StatusIcon status="todo" className="size-3.5 shrink-0" />
+        <span className="shrink-0 text-label text-muted-foreground">{NEW_ISSUE_SAMPLE.identifier}</span>
+        <span className="h-1.5 w-28 rounded-full bg-foreground/55" />
+        <Sparkles className="ml-auto size-3.5 shrink-0 text-brand" />
+      </Menu>
+    </>
+  );
+}
+
 export const THEMES_HERO: WhatsNewHero = { ground: "orange", Art: ThemesArt };
 export const ENVIRONMENTS_HERO: WhatsNewHero = { ground: "ice", Art: EnvironmentsArt };
 export const ANNOTATIONS_HERO: WhatsNewHero = { ground: "lime", Art: AnnotationsArt };
@@ -1150,3 +1373,8 @@ export const BLOCK_EDITING_HERO: WhatsNewHero = { ground: "lime", Art: BlockEdit
 export const MULTICA_MCP_HERO: WhatsNewHero = { ground: "ice", Art: MulticaMcpArt };
 export const WORKFLOW_ROUTING_HERO: WhatsNewHero = { ground: "brand", Art: WorkflowRoutingArt };
 export const BILLING_HERO: WhatsNewHero = { ground: "lime", Art: BillingPlansArt };
+export const AGENT_QUESTIONS_HERO: WhatsNewHero = { ground: "orange", Art: AgentQuestionArt };
+export const SKILL_TRIGGER_HERO: WhatsNewHero = { ground: "ice", Art: SkillTriggerArt };
+export const FILE_SPLIT_HERO: WhatsNewHero = { ground: "brand", Art: FileSplitArt };
+export const NATURAL_DATES_HERO: WhatsNewHero = { ground: "lime", Art: NaturalDatesArt };
+export const CREATE_ISSUE_HERO: WhatsNewHero = { ground: "ice", Art: CreateIssueArt };

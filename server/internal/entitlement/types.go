@@ -148,6 +148,15 @@ type FreshRefresher interface {
 	RefreshGateNow(ctx context.Context, workspaceID uuid.UUID, name GateName) Decision
 }
 
+// PolicyRefresher re-reads a workspace's whole policy from Cloud now. A
+// handler that has just changed the workspace's plan through Cloud (starting
+// a trial, switching plans) calls it, so the gates this instance resolves next answer from the
+// new plan instead of the policy cached before the change. A failed fetch
+// leaves the cache as it was.
+type PolicyRefresher interface {
+	RefreshPolicy(ctx context.Context, workspaceID uuid.UUID)
+}
+
 // FeatureName is a stable paid-feature key. Unlike a GateName it meters
 // nothing: it says whether a workspace may add to the feature's configuration.
 type FeatureName string
@@ -172,6 +181,10 @@ const (
 	// specific members: creating a skill that way, switching a skill to it,
 	// and adding someone to the list.
 	FeatureSkillAccessMembers FeatureName = "skill_access_members"
+	// FeatureSecretScanning covers comment secret scanning (MUL-10283):
+	// scanning new/edited comments and enabling auto-redact mode. Existing
+	// findings stay readable and can always be redacted or dismissed.
+	FeatureSecretScanning FeatureName = "secret_scanning"
 )
 
 // Features lists every paid feature this consumer understands.
@@ -183,13 +196,14 @@ func Features() []FeatureName {
 		FeatureRuntimeMemberSharing,
 		FeatureTeamAppAccounts,
 		FeatureSkillAccessMembers,
+		FeatureSecretScanning,
 	}
 }
 
 func (n FeatureName) Valid() bool {
 	switch n {
 	case FeaturePrivateProjects, FeatureGuests, FeatureAgentInvocationMembers, FeatureRuntimeMemberSharing, FeatureTeamAppAccounts,
-		FeatureSkillAccessMembers:
+		FeatureSkillAccessMembers, FeatureSecretScanning:
 		return true
 	default:
 		return false

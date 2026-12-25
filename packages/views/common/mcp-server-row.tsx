@@ -63,7 +63,7 @@ export function McpTransportIcon({ transport }: { transport: string }) {
             tabIndex={0}
             role="img"
             aria-label={transportLabel}
-            className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-surface-border bg-muted/40 text-muted-foreground outline-none transition-colors hover:bg-muted focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
+            className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-surface-border bg-muted/40 text-muted-foreground outline-none transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring"
           >
             <TransportIcon className="size-4" aria-hidden="true" />
           </span>

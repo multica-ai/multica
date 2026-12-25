@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
 // TestPgCronConcurrentNoDoubleWrite covers张大彪's blocker #4:
@@ -245,7 +247,7 @@ func seedRollupFixture(t *testing.T, pool *pgxpool.Pool) (string, string, string
 func cleanupRollupFixture(t *testing.T, pool *pgxpool.Pool, wsID string) {
 	t.Helper()
 	if _, err := pool.Exec(context.Background(),
-		`DELETE FROM workspace WHERE id = $1`, wsID); err != nil {
+		testutil.DeleteWorkspaceByID, wsID); err != nil {
 		t.Logf("cleanup rollup fixture: %v", err)
 	}
 }

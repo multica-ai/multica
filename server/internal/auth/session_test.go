@@ -417,3 +417,68 @@ func TestParseSessionToken_StillEnforcesExpiryAfterTheSplit(t *testing.T) {
 		t.Error("SessionIDFromToken must still read the same token")
 	}
 }
+
+// The issuance channel is what audit records use to tell a session handed to
+// the CLI or Desktop from a browser login; renewal must not erase it.
+func TestRenewSessionToken_CarriesClientChannelForward(t *testing.T) {
+	t.Setenv("AUTH_TOKEN_TTL", "720h")
+	resetAuthTokenTTLForTest(t)
+
+	old := sessionClaims(t, time.Now().Add(24*time.Hour), "session-abc")
+	old[SessionClientClaim] = SessionClientHandoff
+	token, _, err := RenewSessionToken(old)
+	if err != nil {
+		t.Fatalf("RenewSessionToken: %v", err)
+	}
+	next, err := ParseSessionToken(token)
+	if err != nil {
+		t.Fatalf("renewed token does not parse: %v", err)
+	}
+	if next[SessionClientClaim] != SessionClientHandoff {
+		t.Fatalf("client claim = %v, want %q", next[SessionClientClaim], SessionClientHandoff)
+	}
+
+	// A session issued before the claim existed renews without inventing one.
+	legacy := sessionClaims(t, time.Now().Add(24*time.Hour), "session-def")
+	token, _, err = RenewSessionToken(legacy)
+	if err != nil {
+		t.Fatalf("RenewSessionToken(legacy): %v", err)
+	}
+	next, err = ParseSessionToken(token)
+	if err != nil {
+		t.Fatalf("renewed legacy token does not parse: %v", err)
+	}
+	if _, ok := next[SessionClientClaim]; ok {
+		t.Fatalf("legacy session gained a client claim: %v", next[SessionClientClaim])
+	}
+}
+
+// The browser-login marker belongs to a cookie. Renewed into a response body
+// it has to give that marker up; every other channel keeps its own.
+func TestRenewBearerSessionToken_DropsTheBrowserLoginMarker(t *testing.T) {
+	t.Setenv("AUTH_TOKEN_TTL", "720h")
+	resetAuthTokenTTLForTest(t)
+
+	for from, want := range map[string]string{
+		SessionClientLogin:      SessionClientLoginToken,
+		SessionClientLoginToken: SessionClientLoginToken,
+		SessionClientHandoff:    SessionClientHandoff,
+	} {
+		old := sessionClaims(t, time.Now().Add(24*time.Hour), "session-abc")
+		old[SessionClientClaim] = from
+		token, _, err := RenewBearerSessionToken(old)
+		if err != nil {
+			t.Fatalf("RenewBearerSessionToken(%s): %v", from, err)
+		}
+		next, err := ParseSessionToken(token)
+		if err != nil {
+			t.Fatalf("renewed %s token does not parse: %v", from, err)
+		}
+		if next[SessionClientClaim] != want {
+			t.Errorf("%s renewed as %v, want %q", from, next[SessionClientClaim], want)
+		}
+		if old[SessionClientClaim] != from {
+			t.Errorf("renewal changed the caller's claims to %v", old[SessionClientClaim])
+		}
+	}
+}

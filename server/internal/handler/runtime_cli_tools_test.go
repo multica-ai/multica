@@ -12,6 +12,7 @@ import (
 
 	"github.com/multica-ai/multica/server/internal/connectedapps"
 	"github.com/multica-ai/multica/server/internal/events"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
@@ -348,7 +349,7 @@ func TestNudgeLarkCLIWarmupRequiresRuntimeManager(t *testing.T) {
 						}
 						t.Cleanup(func() {
 							_, _ = testPool.Exec(context.Background(), `DELETE FROM agent_app WHERE agent_id = $1`, agentID)
-							_, _ = testPool.Exec(context.Background(), `DELETE FROM agent WHERE id = $1`, agentID)
+							_, _ = testPool.Exec(context.Background(), testutil.DeleteAgentByID, agentID)
 						})
 						if _, err := testHandler.Queries.UpsertAgentApp(ctx, db.UpsertAgentAppParams{
 							WorkspaceID:  wsUUID,

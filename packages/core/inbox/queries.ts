@@ -1,10 +1,12 @@
 import type { InfiniteData, QueryClient } from "@tanstack/react-query";
 import type { ArchivedInboxPage } from "../types/inbox";
 import { EMPTY_INBOX_FILTERS, archivedInboxQuery, type ArchivedInboxFilters } from "./filters";
+import { isAnyInboxReadFresh, isInboxReadFresh } from "./freshness";
 import { groupInboxItemsByIssue } from "./group";
 import { isInboxItemSnoozed } from "./snooze";
 import { infiniteQueryOptions, keepPreviousData, queryOptions, useQuery } from "@tanstack/react-query";
 import { api } from "../api";
+import { isAwaitingCoalescedRefresh } from "../realtime/coalesced-refresh";
 import type { InboxItem, InboxWorkspaceUnread, SnoozedInboxIssue } from "../types";
 import { focusManager } from "@tanstack/react-query";
 
@@ -24,13 +26,41 @@ export const inboxKeys = {
 export function inboxListOptions(wsId: string) {
   return queryOptions({
     queryKey: inboxKeys.list(wsId),
-    queryFn: ({ signal }) => api.listInbox(signal),
+    queryFn: ({ signal, client }) =>
+      isInboxReadFresh(client, wsId)
+        ? api.listInbox(signal, { fresh: true })
+        : api.listInbox(signal),
   });
 }
 
+// Mirrors `inbox.ActiveLimit` (server/internal/inbox/trim.go): the most rows
+// the active list returns. A list this long may leave older ones out.
+const ACTIVE_INBOX_LIMIT = 2000;
+
 /**
- * The viewer's snoozed issues, soonest back first. Under `inboxKeys.all`, so
- * every inbox event refreshes it with the lists.
+ * Whether the cached active list proves that reading this row would change
+ * nothing: the row and every other active row on its issue are already read
+ * (the set `useMarkInboxRead` reads). False whenever the list cannot tell: not
+ * loaded, refetching, invalidated, waiting to be refreshed for a new
+ * notification, possibly cut off, or not listing the row, as with an archived
+ * or snoozed one.
+ */
+export function isInboxRowKnownRead(qc: QueryClient, wsId: string, itemId: string): boolean {
+  const state = qc.getQueryState<InboxItem[]>(inboxKeys.list(wsId));
+  if (!state?.data || state.isInvalidated || state.fetchStatus !== "idle") return false;
+  if (isAwaitingCoalescedRefresh(qc, wsId, inboxKeys.list(wsId))) return false;
+  if (state.data.length >= ACTIVE_INBOX_LIMIT) return false;
+  const active = state.data.filter((row) => !row.archived);
+  const target = active.find((row) => row.id === itemId);
+  if (!target) return false;
+  const group = target.issue_id ? active.filter((row) => row.issue_id === target.issue_id) : [target];
+  return group.every((row) => row.read);
+}
+
+/**
+ * The viewer's snoozed issues, soonest back first. Under `inboxKeys.all`, but
+ * reads and most new notifications leave it alone; see
+ * `inboxQueriesExceptSnoozed` in ws-updaters.
  */
 export function snoozedInboxOptions(wsId: string) {
   return queryOptions({
@@ -68,7 +98,13 @@ export function archivedInboxPagesOptions(wsId: string, filters: ArchivedInboxFi
   return infiniteQueryOptions({
     queryKey: [...inboxKeys.pages(wsId), normalizedInboxFilters(filters)],
     initialPageParam: null as string | null,
-    queryFn: ({ pageParam, signal }) => api.listArchivedInboxPage(filters, { cursor: pageParam, signal }),
+    queryFn: ({ pageParam, signal, client }) =>
+      api.listArchivedInboxPage(
+        filters,
+        isInboxReadFresh(client, wsId)
+          ? { cursor: pageParam, signal, fresh: true }
+          : { cursor: pageParam, signal },
+      ),
     getNextPageParam: (page) => page.nextCursor ?? undefined,
     placeholderData: (previousData, previousQuery) =>
       isSameWorkspace(previousQuery?.queryKey, wsId) ? keepPreviousData(previousData) : undefined,
@@ -80,7 +116,13 @@ export function archivedInboxLookupOptions(wsId: string, groupId: string, filter
   const prefix = inboxKeys.lookup(wsId);
   return queryOptions({
     queryKey: [...prefix, groupId, normalizedInboxFilters(filters)],
-    queryFn: ({ signal }) => api.listArchivedInboxPage(filters, { groupId, signal }),
+    queryFn: ({ signal, client }) =>
+      api.listArchivedInboxPage(
+        filters,
+        isInboxReadFresh(client, wsId)
+          ? { groupId, signal, fresh: true }
+          : { groupId, signal },
+      ),
     enabled: !!groupId,
     retry: false,
     // A filter change re-asks for the same group. Its last answer stays up
@@ -133,7 +175,10 @@ export function patchArchivedInboxCaches(qc: QueryClient, wsId: string, patch: (
 export function inboxUnreadSummaryOptions() {
   return queryOptions({
     queryKey: inboxKeys.unreadSummary(),
-    queryFn: ({ signal }) => api.getInboxUnreadSummary(signal),
+    queryFn: ({ signal, client }) =>
+      isAnyInboxReadFresh(client)
+        ? api.getInboxUnreadSummary(signal, { fresh: true })
+        : api.getInboxUnreadSummary(signal),
     enabled: () => focusManager.isFocused(),
     refetchOnWindowFocus: true,
   });

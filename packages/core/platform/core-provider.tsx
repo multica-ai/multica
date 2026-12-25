@@ -193,8 +193,8 @@ export function CoreProvider({
   }, []);
 
   // I18nProvider wraps everything else: server and client must use the same
-  // (locale, resources) to avoid hydration mismatch. Language switching goes
-  // through window.location.reload(), never client-side changeLanguage.
+  // (locale, resources) to avoid hydration mismatch. Explicit changes can load additional bundles
+  // after hydration without remounting the provider.
   const tree = (
     <QueryProvider>
       <AuthInitializer

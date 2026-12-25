@@ -14,12 +14,15 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
 
 	"github.com/multica-ai/multica/server/internal/auth"
 	"github.com/multica-ai/multica/server/internal/entitlement"
 	"github.com/multica-ai/multica/server/internal/entitlement/entitlementtest"
+	"github.com/multica-ai/multica/server/internal/testutil"
+	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -55,7 +58,7 @@ func insertRateLimitUser(t *testing.T, pool *pgxpool.Pool) string {
 	if err := pool.QueryRow(ctx, `INSERT INTO "user" (name, email) VALUES ('Rate Limit', $1) RETURNING id`, email).Scan(&id); err != nil {
 		t.Fatalf("insert user: %v", err)
 	}
-	t.Cleanup(func() { _, _ = pool.Exec(context.Background(), `DELETE FROM "user" WHERE id = $1`, id) })
+	t.Cleanup(func() { _, _ = pool.Exec(context.Background(), testutil.DeleteUserByID, id) })
 	return id
 }
 
@@ -71,7 +74,7 @@ func insertRateLimitWorkspace(t *testing.T, pool *pgxpool.Pool, members ...strin
 	}
 	t.Cleanup(func() {
 		_, _ = pool.Exec(context.Background(), `DELETE FROM member WHERE workspace_id = $1`, id)
-		_, _ = pool.Exec(context.Background(), `DELETE FROM workspace WHERE id = $1`, id)
+		_, _ = pool.Exec(context.Background(), testutil.DeleteWorkspaceByID, id)
 	})
 	for _, userID := range members {
 		if _, err := pool.Exec(ctx, `INSERT INTO member (workspace_id, user_id, role) VALUES ($1, $2, 'member')`, id, userID); err != nil {
@@ -129,11 +132,16 @@ func sessionRequest(userID, workspaceHeader string) *http.Request {
 	return r
 }
 
-func taskRequest(userID, workspaceID, taskID string) *http.Request {
-	r := sessionRequest(userID, workspaceID)
+// taskRequest is a request Auth has already verified as a task token: a run
+// of an agent agentOwnerID owns, on a runtime runtimeOwnerID owns. An empty
+// agentOwnerID is an agent nobody owns.
+func taskRequest(runtimeOwnerID, agentOwnerID, workspaceID, taskID string) *http.Request {
+	r := sessionRequest(runtimeOwnerID, workspaceID)
 	r.Header.Set("X-Actor-Source", "task_token")
 	r.Header.Set("X-Task-ID", taskID)
-	return r
+	runtimeOwner, _ := util.ParseUUID(runtimeOwnerID)
+	agentOwner, _ := util.ParseUUID(agentOwnerID)
+	return r.WithContext(WithTaskRun(r.Context(), NewTaskRun(runtimeOwner, agentOwner, pgtype.UUID{}, pgtype.UUID{})))
 }
 
 func serveLimited(l *APIRateLimiter, r *http.Request) *httptest.ResponseRecorder {
@@ -406,7 +414,7 @@ func TestAPIRateLimitSessionsAndRunsAreSeparate(t *testing.T) {
 	wantStatus(t, serveLimited(patOnly, patRequest(f.alice, "t", "", f.ws1)), http.StatusOK, "pat")
 	wantStatus(t, serveLimited(patOnly, patRequest(f.alice, "t", "", f.ws1)), http.StatusTooManyRequests, "pat past its limit")
 	for i := 0; i < 5; i++ {
-		for _, r := range []*http.Request{sessionRequest(f.alice, f.ws1), taskRequest(f.alice, f.ws1, "task-1")} {
+		for _, r := range []*http.Request{sessionRequest(f.alice, f.ws1), taskRequest(f.alice, f.alice, f.ws1, "task-1")} {
 			rec := serveLimited(patOnly, r)
 			wantStatus(t, rec, http.StatusOK, "session or run without a limit")
 			if rec.Header().Get("X-RateLimit-Requests-Limit") != "" {
@@ -423,10 +431,92 @@ func TestAPIRateLimitSessionsAndRunsAreSeparate(t *testing.T) {
 		t.Fatalf("session refusal = %s", refused.Body.String())
 	}
 	wantStatus(t, serveLimited(all, patRequest(f.bob, "t", "", f.ws1)), http.StatusOK, "bob's pat after his session ran out")
-	// Each run counts on its own.
-	wantStatus(t, serveLimited(all, taskRequest(f.bob, f.ws1, "task-2")), http.StatusOK, "run 2")
-	wantStatus(t, serveLimited(all, taskRequest(f.bob, f.ws1, "task-2")), http.StatusTooManyRequests, "run 2 past its limit")
-	wantStatus(t, serveLimited(all, taskRequest(f.bob, f.ws1, "task-3")), http.StatusOK, "run 3")
+	wantStatus(t, serveLimited(all, taskRequest(f.bob, f.bob, f.ws1, "task-2")), http.StatusOK, "bob's agent after his session and pat ran out")
+}
+
+// Every run of a person's agents in a workspace draws from one bucket, so
+// starting more runs adds no allowance. The person is the agent's owner,
+// whoever's runtime the run is on; an agent nobody owns counts against the
+// runtime's owner.
+func TestAPIRateLimitAgentRunsCountPerAgentOwner(t *testing.T) {
+	f := newAPIRateLimitFixture(t)
+	l := f.limiter(t, APIRateLimitConfig{Action: entitlement.ActionEnforce, PATPerHour: 2, TaskPerHour: 2}, nil)
+
+	wantStatus(t, serveLimited(l, taskRequest(f.alice, f.alice, f.ws1, "run-1")), http.StatusOK, "alice's agents, run 1")
+	wantStatus(t, serveLimited(l, taskRequest(f.alice, f.alice, f.ws1, "run-2")), http.StatusOK, "alice's agents, run 2")
+	refused := serveLimited(l, taskRequest(f.alice, f.alice, f.ws1, "run-3"))
+	wantStatus(t, refused, http.StatusTooManyRequests, "alice's agents, a new run past the limit")
+	if !strings.Contains(refused.Body.String(), "each agent owner") {
+		t.Fatalf("agent run refusal = %s", refused.Body.String())
+	}
+
+	// A runtime lent to someone else does not move the count to its owner.
+	wantStatus(t, serveLimited(l, taskRequest(f.bob, f.alice, f.ws1, "run-4")), http.StatusTooManyRequests, "alice's agent on bob's runtime")
+	wantStatus(t, serveLimited(l, taskRequest(f.bob, f.bob, f.ws1, "run-5")), http.StatusOK, "bob's agent on his own runtime")
+	wantStatus(t, serveLimited(l, taskRequest(f.alice, f.bob, f.ws1, "run-6")), http.StatusOK, "bob's agent on alice's runtime")
+	wantStatus(t, serveLimited(l, taskRequest(f.alice, f.bob, f.ws1, "run-7")), http.StatusTooManyRequests, "bob's agents past the limit")
+
+	// Another workspace, and alice's own tokens, have buckets of their own.
+	wantStatus(t, serveLimited(l, taskRequest(f.alice, f.alice, f.ws2, "run-8")), http.StatusOK, "alice's agent in ws2")
+	wantStatus(t, serveLimited(l, patRequest(f.alice, "t", "", f.ws1)), http.StatusOK, "alice's pat in ws1")
+
+	// An agent nobody owns shares the bucket of the runtime owner's agents.
+	wantStatus(t, serveLimited(l, taskRequest(f.bob, "", f.ws2, "run-9")), http.StatusOK, "unowned agent on bob's runtime")
+	wantStatus(t, serveLimited(l, taskRequest(f.alice, f.bob, f.ws2, "run-10")), http.StatusOK, "bob's agent in ws2")
+	wantStatus(t, serveLimited(l, taskRequest(f.bob, "", f.ws2, "run-11")), http.StatusTooManyRequests, "unowned agent past bob's limit")
+}
+
+// A real task token counts against its agent's owner: Auth reads the owner
+// along with the token, and the limiter runs after it. Two runs of alice's
+// agent draw from her bucket, though one of them is on bob's runtime.
+func TestAPIRateLimitReadsTheAgentOwnerFromTheTaskToken(t *testing.T) {
+	f := newAPIRateLimitFixture(t)
+	l := f.limiter(t, APIRateLimitConfig{Action: entitlement.ActionEnforce, TaskPerHour: 1}, nil)
+	handler := Auth(f.queries, nil, nil)(l.Middleware(okHandler))
+	ctx := context.Background()
+
+	// The workspace's cleanup deletes these rows with it.
+	var runtimeID, agentID string
+	if err := f.pool.QueryRow(ctx, `
+		INSERT INTO agent_runtime (workspace_id, daemon_id, name, runtime_mode, provider, status, device_info, metadata, last_seen_at)
+		VALUES ($1, NULL, 'Rate limit runtime', 'local', 'ratelimit_runtime', 'online', '', '{}'::jsonb, now())
+		RETURNING id::text`, f.ws1).Scan(&runtimeID); err != nil {
+		t.Fatalf("insert runtime: %v", err)
+	}
+	if err := f.pool.QueryRow(ctx, `
+		INSERT INTO agent (workspace_id, name, description, runtime_mode, runtime_config, runtime_id, visibility, max_concurrent_tasks, owner_id)
+		VALUES ($1, 'ratelimit-agent', '', 'local', '{}'::jsonb, $2, 'workspace', 2, $3)
+		RETURNING id::text`, f.ws1, runtimeID, f.alice).Scan(&agentID); err != nil {
+		t.Fatalf("insert agent: %v", err)
+	}
+	runToken := func(runtimeOwnerID string) string {
+		t.Helper()
+		var taskID string
+		if err := f.pool.QueryRow(ctx, `
+			INSERT INTO agent_task_queue (agent_id, runtime_id, status, priority)
+			VALUES ($1, $2, 'running', 0)
+			RETURNING id::text`, agentID, runtimeID).Scan(&taskID); err != nil {
+			t.Fatalf("insert task: %v", err)
+		}
+		token := "mat_ratelimit_" + uuid.NewString()
+		if _, err := f.pool.Exec(ctx, `
+			INSERT INTO task_token (token_hash, task_id, agent_id, workspace_id, user_id, expires_at)
+			VALUES ($1, $2, $3, $4, $5, now() + interval '1 hour')`,
+			auth.HashToken(token), taskID, agentID, f.ws1, runtimeOwnerID); err != nil {
+			t.Fatalf("insert task token: %v", err)
+		}
+		return token
+	}
+	serve := func(token string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodGet, "/api/issues", nil)
+		r.Header.Set("Authorization", "Bearer "+token)
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, r)
+		return rec
+	}
+
+	wantStatus(t, serve(runToken(f.alice)), http.StatusOK, "alice's agent on her own runtime")
+	wantStatus(t, serve(runToken(f.bob)), http.StatusTooManyRequests, "another run of alice's agent, on bob's runtime")
 }
 
 // A Redis that is down, or a Cloud policy that does not arrive in time,
@@ -603,4 +693,8 @@ func TestAPIRateLimitEndpoint(t *testing.T) {
 		t.Fatalf("body = %s", refused.Body.String())
 	}
 	wantStatus(t, serve(patRequest(f.bob, "t", "", f.ws1)), http.StatusOK, "another person")
+	// Agent runs count per agent owner here too, and apart from the owner's
+	// tokens.
+	wantStatus(t, serve(taskRequest(f.alice, f.alice, f.ws1, "run-1")), http.StatusOK, "alice's agents, run 1")
+	wantStatus(t, serve(taskRequest(f.alice, f.alice, f.ws1, "run-2")), http.StatusTooManyRequests, "alice's agents, run 2")
 }

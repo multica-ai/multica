@@ -173,7 +173,8 @@
       "empty": "Nenhum fuso horário correspondente"
     },
     "sticky_comment_bar": {
-      "title": "Fixar barra de comentários na parte inferior"
+      "title": "Fixar barra de comentários na parte inferior",
+      "short_hint": "Fixar barra de comentários"
     },
     "running_agent_reply": {
       "title": "Ao responder a um agente em execução",
@@ -189,17 +190,30 @@
     },
     "auto_fold_comments": {
       "title": "Recolher comentários longos automaticamente",
-      "hint": "Recolhe comentários longos mais antigos para manter a linha do tempo fácil de percorrer. O comentário mais recente, os fixados e o comentário acessado por link permanecem expandidos."
+      "hint": "Recolhe comentários longos mais antigos para manter a linha do tempo fácil de percorrer. O comentário mais recente, os fixados e o comentário acessado por link permanecem expandidos.",
+      "short_hint": "Manter discussões longas compactas"
     },
-    "comments_title": "Comentários e chat",
-    "region_title": "Idioma e região",
+    "comments_title": "Comentários e discussões",
+    "layout_title": "Layout",
+    "classic_layout": "Usar o layout clássico",
+    "classic_layout_description": "Somente neste dispositivo. Os projetos mantêm o novo layout. O layout clássico será removido no futuro.",
+    "region_title": "Idioma e fuso",
     "issue_fields_title": "Campos exibidos ao criar tarefas",
     "issue_fields": {
       "field": "Campo",
       "quick": "Criar com agente",
       "manual": "Criação manual",
       "unsupported": "Indisponível ao criar com um agente"
-    }
+    },
+    "auto_fold_agent_handoffs": {
+      "title": "Recolher repasses internos da equipe",
+      "hint": "Recolhe os repasses intermediários entre agentes na linha do tempo. O primeiro comentário, menções a pessoas, perguntas, execuções ativas ou com falha e a resposta final permanecem expandidos.",
+      "short_hint": "Ocultar repasses intermediários"
+    },
+    "chat_agents_title": "Chat e agentes",
+    "issues_section_title": "Tarefas",
+    "reset_fields": "Restaurar padrão",
+    "issue_fields_short_hint": "Os demais ficam no menu ⋯"
   },
   "appearance": {
     "reset": "Restaurar padrões",
@@ -216,7 +230,6 @@
       "title": "Tema",
       "description": "Cores, bordas, sombras e cantos em todo o aplicativo.",
       "default": "Padrão",
-      "pop": "Pop",
       "built_in": "Integrado",
       "installed": "Instalado",
       "remove": "Remover {{name}}",
@@ -250,8 +263,10 @@
     },
     "store": {
       "manage": "Gerenciar",
+      "open": "Loja de temas",
+      "browse": "Explorar loja de temas...",
       "title": "Temas",
-      "description": "Os temas que você instalou e os temas criados pela comunidade.",
+      "description": "Os temas que você instalou, além de temas oficiais e da comunidade.",
       "description_local": "Os temas que você instalou.",
       "search": "Buscar temas",
       "installed_only": "Mostrar apenas instalados",
@@ -279,7 +294,7 @@
       "installed_toast": "“{{name}}” instalado.",
       "updated": "“{{name}}” atualizado para {{version}}.",
       "install_failed": "Não foi possível instalar “{{name}}”",
-      "warning": "Temas podem alterar o estilo de todas as páginas, incluindo caixas de diálogo e avisos. Os temas da loja são verificados automaticamente, mas são criados pela comunidade."
+      "warning": "Temas podem alterar o estilo de qualquer página, incluindo caixas de diálogo e avisos. Os temas da loja são verificados automaticamente antes de serem listados."
     },
     "updates": {
       "title": "Temas da loja",
@@ -292,7 +307,7 @@
     },
     "own": {
       "title": "Crie o seu",
-      "description": "Peça a qualquer agente para criar um em um chat ou tarefa, importe um tema em .zip ou pasta, ou comece a partir de uma cópia do tema atual."
+      "description": "Gere com um agente, importe um .zip ou pasta, ou duplique o tema atual."
     },
     "tools": {
       "duplicate": "Duplicar “{{name}}” como novo tema",
@@ -368,16 +383,24 @@
     "layout": {
       "title": "Layout e acessibilidade"
     },
+    "content_width": {
+      "title": "Largura da página",
+      "description": "Largura de leitura em páginas de detalhes; ajusta automaticamente em painéis estreitos.",
+      "standard": "Padrão",
+      "wide": "Larga",
+      "full": "Total",
+      "switched_toast": "Largura da página: {{width}}"
+    },
     "density": {
       "title": "Densidade",
-      "description": "Altura das linhas em listas de tarefas, busca e barra lateral, e espaçamento no quadro.",
+      "description": "Altura das linhas e espaçamento em listas, quadros e páginas de detalhes.",
       "compact": "Compacta",
       "default": "Padrão",
       "comfortable": "Confortável"
     },
     "reduce_motion": {
       "title": "Reduzir movimento",
-      "description": "Desativa animações e transições. Quando desativado, a configuração do seu sistema continua valendo."
+      "description": "Desativa animações. Segue a preferência do sistema quando desativado."
     },
     "high_contrast": {
       "title": "Aumentar contraste",
@@ -386,7 +409,7 @@
   },
   "shortcuts": {
     "title": "Atalhos de teclado",
-    "description": "Clique em um atalho e pressione uma nova combinação. Salvo neste dispositivo.",
+    "description": "Clique em um atalho para gravar uma nova combinação.",
     "search_placeholder": "Buscar ações...",
     "reset_all": "Restaurar padrões",
     "reset_confirm": {
@@ -435,6 +458,10 @@
       "toggleRightSidebar": {
         "label": "Alternar barra lateral direita",
         "description": "Disponível em páginas com barra lateral direita."
+      },
+      "cyclePageWidth": {
+        "label": "Alternar largura da página",
+        "description": "Alterna a largura de leitura entre Padrão, Larga e Total."
       },
       "toggleChat": {
         "label": "Alternar janela de chat",
@@ -650,7 +677,7 @@
       "peek": "Pré-visualização lateral",
       "hint": "Shift+Clique abre a outra opção."
     },
-    "description": "Escolha quais campos cada caixa de diálogo de criação mantém na barra de ferramentas. Os campos ocultos continuam disponíveis no menu ⋯ e reaparecem enquanto tiverem um valor.",
+    "description": "Escolha quais campos a caixa de diálogo de criação mantém na barra de ferramentas. Os campos ocultos continuam disponíveis no menu ⋯ e reaparecem enquanto tiverem um valor.",
     "fields": {
       "status": "Status",
       "priority": "Prioridade",
@@ -710,19 +737,21 @@
       "properties": "Propriedades",
       "quick_actions": "Ações rápidas",
       "plugins": "Plugins",
-      "mcp": "Servidores MCP",
+      "mcp": "Ferramentas MCP compartilhadas",
       "billing": "Faturamento",
       "code": "Código",
       "channels": "Mensageria",
-      "workflows": "Fluxos de trabalho",
+      "workflows": "Fluxos e status",
       "voice_input": "Entrada de voz",
-      "multica_mcp": "Multica MCP"
+      "multica_mcp": "Multica MCP",
+      "access": "Acesso de desenvolvedor",
+      "taxonomy": "Etiquetas e propriedades"
     },
     "groups": {
       "personal": "Pessoal",
       "workspace": "Espaço de trabalho",
-      "issues": "Tarefas e fluxos",
-      "connections": "Conexões e extensões",
+      "issues": "Tarefas",
+      "connections": "Integrações",
       "device": "Este dispositivo"
     },
     "navigate": "Ir para a página de configurações",
@@ -912,7 +941,7 @@
     },
     "usage_count": "{{count}} usos",
     "loading": "Carregando etiquetas...",
-    "empty": "Nenhuma etiqueta de {{scope}} ainda",
+    "empty": "Nenhuma etiqueta ainda",
     "no_results": "Nenhuma etiqueta correspondente",
     "save_failed": "Não foi possível salvar a etiqueta",
     "actions": {
@@ -957,7 +986,7 @@
     "toast_profile_failed": "Falha ao atualizar o perfil",
     "delete": {
       "title": "Excluir conta",
-      "description": "Exclua permanentemente sua conta e seus dados pessoais.",
+      "description": "Exclui permanentemente sua conta e dados. Não pode ser desfeito.",
       "button": "Excluir conta",
       "toast_deleted": "Sua conta foi excluída",
       "dialog": {
@@ -1008,9 +1037,107 @@
         "deleting": "Excluindo..."
       }
     },
+    "two_factor": {
+      "title": "Verificação em duas etapas",
+      "authenticator_label": "Aplicativo autenticador",
+      "off_description": "Pede um código do aplicativo autenticador sempre que você entra.",
+      "on": "Ativada",
+      "on_since": "Ativada desde {{date}}",
+      "turn_on": "Ativar",
+      "recovery_label": "Códigos de recuperação",
+      "recovery_remaining": "Não usados: {{count}}",
+      "recovery_low": "Restam poucos. Gere-os novamente para obter um novo conjunto.",
+      "regenerate": "Regerar",
+      "toast_disabled": "Verificação em duas etapas desativada",
+      "copy_failed": "Não foi possível copiar. Selecione o texto e copie manualmente.",
+      "passkey_label": "Chave de acesso",
+      "passkeys_label": "Chaves de acesso",
+      "passkey_description": "Entre com sua impressão digital, seu rosto ou o bloqueio de tela.",
+      "passkey_browser_only": "Para adicionar uma chave de acesso, abra as configurações em um navegador compatível com chaves de acesso.",
+      "add_passkey": "Adicionar chave de acesso",
+      "passkey_added_on": "Adicionada em {{date}}",
+      "passkey_last_used": "Último uso: {{date}}",
+      "passkey_never_used": "Ainda não usada",
+      "rename": "Renomear",
+      "actions_for": "Ações para {{name}}",
+      "remove": "Remover",
+      "set_up": "Configurar",
+      "not_set_up": "Não configurado",
+      "authenticator_unavailable": "Configurado, mas este servidor não consegue verificar os códigos.",
+      "toast_totp_added": "Aplicativo autenticador adicionado",
+      "toast_totp_removed": "Aplicativo autenticador removido",
+      "toast_passkey_removed": "Chave de acesso removida",
+      "failed": "Algo deu errado. Tente novamente.",
+      "setup": {
+        "title": "Ativar a verificação em duas etapas",
+        "email_sending": "Enviando um código de verificação para {{email}}...",
+        "email_description": "Enviamos um código de verificação para {{email}}. Digite-o para continuar.",
+        "email_code_label": "Código de verificação",
+        "resend_code": "Reenviar código",
+        "resend_in": "Reenviar em {{seconds}}s",
+        "send_failed": "Não foi possível enviar o código.",
+        "email_code_invalid": "Código inválido ou expirado.",
+        "scan_description": "Escaneie o código QR com o aplicativo autenticador e digite o código de 6 dígitos que ele mostrar.",
+        "secret_label": "Não consegue escanear? Digite esta chave no aplicativo.",
+        "copy_secret": "Copiar chave",
+        "expired": "A configuração expirou. Comece de novo.",
+        "already_enabled": "A verificação em duas etapas já está ativada.",
+        "failed": "Não foi possível ativar a verificação em duas etapas. Tente novamente.",
+        "cancel": "Cancelar",
+        "continue": "Continuar",
+        "submit": "Ativar",
+        "submitting": "Ativando...",
+        "add_title": "Configurar o aplicativo autenticador",
+        "already_added": "Já existe um aplicativo autenticador configurado."
+      },
+      "passkey": {
+        "add_title": "Adicionar uma chave de acesso",
+        "prompt": "Siga as etapas do navegador para criar a chave de acesso.",
+        "saving": "Salvando sua chave de acesso...",
+        "dismissed": "A chave de acesso não foi criada. Tente novamente quando quiser.",
+        "create_failed": "Não foi possível criar uma chave de acesso neste dispositivo.",
+        "try_again": "Tentar novamente",
+        "exists": "Esta chave de acesso já está na sua conta.",
+        "limit": "Você atingiu o limite de chaves de acesso. Remova uma para adicionar outra.",
+        "unavailable": "Chaves de acesso não estão disponíveis neste servidor.",
+        "not_found": "Essa chave de acesso não está mais na sua conta.",
+        "failed": "Não foi possível adicionar a chave de acesso. Tente novamente.",
+        "added_title": "Chave de acesso adicionada",
+        "added_description": "Dê um nome a ela para distinguir suas chaves de acesso.",
+        "name_label": "Nome da chave de acesso",
+        "done": "Concluir",
+        "close": "Fechar",
+        "rename_title": "Renomear chave de acesso",
+        "rename_save": "Salvar",
+        "rename_failed": "Não foi possível renomear a chave de acesso. Tente novamente."
+      },
+      "codes": {
+        "title": "Salve seus códigos de recuperação",
+        "description": "Se você não puder usar sua chave de acesso ou o aplicativo autenticador, cada código permite entrar uma vez. Eles não serão mostrados novamente.",
+        "copy": "Copiar",
+        "download": "Baixar",
+        "saved": "Salvei estes códigos"
+      },
+      "confirm": {
+        "regenerate_title": "Regerar códigos de recuperação",
+        "regenerate_description": "Seus códigos de recuperação atuais deixarão de funcionar.",
+        "disable_title": "Desativar a verificação em duas etapas",
+        "disable_description": "Entrar não pedirá mais uma segunda etapa.",
+        "not_enabled": "A verificação em duas etapas não está mais ativada.",
+        "cancel": "Cancelar",
+        "regenerate_submit": "Regerar",
+        "disable_submit": "Desativar",
+        "remove_totp_title": "Remover o aplicativo autenticador",
+        "remove_totp_description": "Os códigos do aplicativo autenticador deixarão de funcionar para entrar.",
+        "remove_passkey_title": "Remover chave de acesso",
+        "remove_passkey_description": "{{name}} deixará de funcionar para entrar.",
+        "last_method": "Este é seu único método de verificação. Para deixar de usá-lo, desative a verificação em duas etapas.",
+        "passkey_description": "Confirme com sua chave de acesso para continuar."
+      }
+    },
     "git_identity": {
       "section_title": "Identidade Git",
-      "section_description": "Usada para atribuir você como coautor e vincular seu usuário do GitHub quando agentes fazem commits ou abrem PRs em seu nome.",
+      "section_description": "Atribui seus commits e pull requests quando agentes fazem push em seu nome.",
       "github_label": "GitHub",
       "status_connected": "Conectado",
       "status_not_connected": "Não conectado",
@@ -1024,7 +1151,7 @@
       "customize": "Personalizar",
       "done_customizing": "Concluir",
       "manual_label": "Configuração manual",
-      "manual_hint": "Usa GitLab, Git auto-hospedado ou prefere não vincular o GitHub? Informe um nome e e-mail de commit.",
+      "manual_hint": "Para GitLab, Git auto-hospedado ou commits sem vincular o GitHub.",
       "manual_action": "Configurar",
       "git_name_label": "Nome de commit Git",
       "git_name_hint": "Nome exibido na linha Co-authored-by.",
@@ -1039,7 +1166,8 @@
       "toast_disconnect_failed": "Falha ao desconectar identidade do GitHub",
       "toast_not_configured": "A integração com o GitHub não está configurada nesta implantação",
       "toast_save_failed": "Falha ao salvar identidade Git"
-    }
+    },
+    "email_label": "E-mail"
   },
   "notifications": {
     "title": "Caixa de entrada",
@@ -1052,7 +1180,7 @@
     },
     "others_issues": {
       "label": "Tarefas de outras pessoas",
-      "description": "Tarefas atribuídas a outra pessoa ou ao agente dela que você acompanha porque criou, comentou ou foi mencionado nelas. Atualizações importantes incluem @menções, respostas em tópicos dos quais você participou e — quando Mudanças de status está ativado — status que exigem atenção (Em revisão, Bloqueada, Concluída).",
+      "description": "@menções, respostas em tópicos dos quais você participa e status que exigem atenção",
       "key_updates": "Apenas atualizações importantes",
       "all": "Toda a atividade"
     },
@@ -1088,7 +1216,7 @@
         "labels": "Alterar etiquetas"
       },
       "archived_label": "Notificações arquivadas",
-      "archived_description": "Encontre-as novamente e desarquive quando quiser",
+      "archived_description": "Encontre-as novamente e desarquive quando quiser.",
       "archived_action": "Ver arquivadas"
     },
     "toast_failed": "Falha ao atualizar as configurações de notificação",
@@ -1219,7 +1347,7 @@
     "leave_confirm_description": "Sair de {{name}}? Você perderá o acesso até ser convidado novamente.",
     "toast_leave_failed": "Falha ao sair do espaço de trabalho",
     "delete_title": "Excluir espaço de trabalho",
-    "delete_description": "Exclua permanentemente este espaço de trabalho e seus dados.",
+    "delete_description": "Exclui permanentemente este espaço de trabalho e seus dados. Não pode ser desfeito.",
     "delete_button": "Excluir espaço de trabalho",
     "deleting": "Excluindo...",
     "toast_delete_failed": "Falha ao excluir o espaço de trabalho",
@@ -1276,7 +1404,7 @@
     "feature_co_author_description_suffix": "aos commits de autoria de agentes.",
     "feature_auto_link_label": "Vincular tarefas e PRs automaticamente",
     "toast_failed": "Falha ao atualizar as configurações do GitHub",
-    "feature_auto_link_description": "Vincular automaticamente um pull request quando um ID de tarefa aparecer no nome da branch ou no título, ou seguir “Closes {{example}}” na descrição.",
+    "feature_auto_link_description": "Vincula PRs com um ID de tarefa na branch ou no título, ou \"Closes {{example}}\" na descrição.",
     "status_paused": "Pausado",
     "pause": "Pausar recursos do GitHub",
     "resume": "Retomar recursos do GitHub",
@@ -1291,7 +1419,22 @@
       "verification_failed": "Não foi possível verificar o acesso à sua instalação do GitHub. Tente conectar novamente; se o erro se repetir, peça ao operador do Multica para verificar a configuração do GitHub App.",
       "persist_failed": "Não foi possível salvar a conexão do GitHub. Tente novamente em Configurações → Código; se o erro se repetir, entre em contato com o operador do Multica."
     },
-    "feature_co_author_bot_description": "No modo Bot gerenciado, o agente é o autor principal do commit e adiciona quem acionou em Co-authored-by (omitido sem vínculo ou em execuções autônomas)."
+    "feature_co_author_bot_description": "No modo Bot gerenciado, isso se aplica apenas a repositórios não gerenciados (não conectados ou Git auto-hospedado). Repositórios GitHub conectados atribuem o solicitante a partir de Configurações → Perfil de forma independente.",
+    "permissions_update_needed": "Atualização de permissões necessária",
+    "permissions_update_action": "Atualizar permissões",
+    "permissions_missing_workflows": "Falta permissão de Workflows; aprove no GitHub para atualizar a configuração de CI",
+    "permissions_missing_list": "Permissões ausentes: {{permissions}}",
+    "permission_labels": {
+      "contents": "Contents",
+      "pull_requests": "Pull requests",
+      "workflows": "Workflows",
+      "actions": "Actions",
+      "issues": "Issues",
+      "checks": "Checks",
+      "statuses": "Commit statuses"
+    },
+    "connect_existing": "Conectar instalação existente",
+    "install_new": "Instalar em outra conta ou organização"
   },
   "vcs": {
     "section_title": "Git auto-hospedado",
@@ -1573,6 +1716,7 @@
       "unpin": "Desafixar aba",
       "close": "Fechar aba",
       "close_others": "Fechar outras abas",
+      "open_tab": "Abrir em nova aba",
       "open_window": "Abrir em nova janela",
       "new": "Nova aba",
       "pinned_name": "{{title}} (fixada)",
@@ -1584,7 +1728,7 @@
       "title": "Atualizações",
       "current_version": "Versão atual",
       "automatic_updates_title": "Atualizações automáticas em segundo plano",
-      "automatic_updates_description": "Verifica logo após a abertura e a cada hora, depois baixa as atualizações disponíveis em segundo plano.",
+      "automatic_updates_description": "Verifica a cada hora e baixa atualizações em segundo plano.",
       "automatic_updates_save_failed": "Falha ao salvar as configurações de atualização automática",
       "check_section_title": "Verificar atualizações",
       "check_section_description": "Você receberá um aviso para reiniciar quando o download estiver pronto.",
@@ -1615,7 +1759,7 @@
       "external_description_before": "O daemon deste dispositivo é executado fora do aplicativo — por exemplo, dentro do WSL2 —, portanto o aplicativo não pode iniciá-lo nem pará-lo. Inicie ou pare-o nesse ambiente com",
       "external_description_after": ".",
       "codex_hooks": "Herdar hooks do usuário do Codex",
-      "codex_hooks_description": "Todas as tarefas do Codex neste daemon, inclusive as de outros membros, podem executar comandos locais autorizados. Os scripts devem estar disponíveis nesta máquina.",
+      "codex_hooks_description": "Permite que execuções do Codex nesta máquina — inclusive de outros membros — rodem scripts locais confiáveis.",
       "codex_hooks_pending": "Salvo. Reinicie o daemon quando estiver ocioso para aplicar.",
       "codex_hooks_override": "Gerenciado pela variável de ambiente",
       "codex_hooks_external": "Configure e reinicie o daemon na máquina em que ele é executado.",
@@ -1625,12 +1769,10 @@
       "auto_stop_title": "Parar automaticamente ao sair",
       "auto_stop_description": "Parar o daemon quando o Desktop for fechado.",
       "show_tray_task_count_title": "Mostrar tarefas ativas na barra de menus",
-      "show_tray_task_count_description": "Exibe a contagem em tempo real de tarefas locais em execução ao lado do ícone na barra de menus.",
       "cli_status": "Status da CLI",
-      "cli_checking": "Verificando...",
-      "cli_installed": "multica CLI está instalada e disponível no PATH.",
       "cli_missing": "multica CLI não encontrada. Instale-a para ativar o gerenciamento do daemon.",
       "installation_guide": "Guia de instalação",
+      "advanced_title": "Avançado",
       "diagnostics_title": "Diagnóstico",
       "state": "Estado",
       "uptime": "Tempo ativo",
@@ -1686,7 +1828,9 @@
       "waiting_logs": "Aguardando logs...",
       "reconnect_failed": "Não foi possível reconectar o daemon",
       "try_again_moment": "Tente novamente em instantes.",
-      "try_again": "Tente novamente."
+      "try_again": "Tente novamente.",
+      "start_local": "Iniciar daemon local",
+      "copy_diagnostics": "Copiar"
     },
     "errors": {
       "not_found_title": "Esta página não existe",
@@ -1699,6 +1843,8 @@
       "report_error": "Relatar erro",
       "issue_unavailable_title": "Tarefa indisponível",
       "issue_unavailable_description": "Este espaço de trabalho não está mais disponível na sua conta.",
+      "doc_unavailable_title": "Documento indisponível",
+      "doc_unavailable_description": "Este espaço de trabalho ou documento não está disponível na sua conta.",
       "something_went_wrong": "Algo deu errado",
       "reload": "Recarregar",
       "close_window": "Fechar janela",
@@ -1840,6 +1986,10 @@
     "member_limit_full_description_pending": "Convites pendentes também ocupam uma vaga ({{pending}} agora). Faça upgrade para o Pro para ter membros ilimitados (cada membro é um assento pago, e o upgrade inclui um para este convite), ou revogue um convite ou remova um membro primeiro.",
     "member_limit_usage": "{{used}} / {{limit}} membros",
     "upgrade_and_invite": "Fazer upgrade e convidar",
+    "member_limit_trial_description_one": "Teste o Business grátis por {{count}} dia e continue convidando, sem cartão. Quando o teste terminar, o espaço de trabalho volta para o Free e os membros que entraram continuam.",
+    "member_limit_trial_description_other": "Teste o Business grátis por {{count}} dias e continue convidando, sem cartão. Quando o teste terminar, o espaço de trabalho volta para o Free e os membros que entraram continuam.",
+    "trial_and_invite": "Testar e convidar",
+    "upgrade_instead": "Fazer upgrade para o Pro",
     "toast_member_limit_reached": "O espaço de trabalho está cheio. Faça upgrade para convidar mais membros.",
     "member_limit_full_description_no_upgrade": "Revogue um convite pendente ou remova um membro para liberar uma vaga.",
     "toast_invalid_email": "Informe um endereço de e-mail válido.",
@@ -1917,10 +2067,10 @@
     "github_actions": "Ações do GitHub",
     "agent_git_identity": {
       "section_title": "Identidade Git dos agentes",
-      "section_description": "Escolha qual identidade os agentes usam ao fazer push e abrir PRs. Workspaces existentes mantêm o modo de compatibilidade até a troca.",
+      "section_description": "Escolha qual identidade os agentes usam ao fazer push e abrir pull requests.",
       "bot_label": "Identidade Bot gerenciada (multica[bot])",
       "bot_badge": "Recomendado",
-      "bot_description": "Repositórios conectados usam multica[bot] no ambiente local e na nuvem. O agente assina como autor do commit e adiciona quem acionou via Co-authored-by.",
+      "bot_description": "Repositórios conectados usam multica[bot] para código, PRs e CI no local e na nuvem; na sua máquina local, criação de repositórios, configurações e repositórios externos usam automaticamente o gh local.",
       "host_label": "Identidade Git da máquina local",
       "host_badge": "Compatibilidade",
       "host_description": "Mantém o comportamento anterior usando a configuração e credenciais Git locais. Útil enquanto ajusta regras de CLA ou revisão.",
@@ -1929,7 +2079,9 @@
       "upgrade_action": "Mudar agora",
       "toast_updated": "Modo de identidade Git atualizado",
       "toast_failed": "Falha ao atualizar o modo de identidade Git"
-    }
+    },
+    "apps_pointer_text": "Procurando Gmail, Linear ou Notion? Apps externos ficam em Apps conectados.",
+    "apps_pointer_action": "Abrir apps"
   },
   "channels": {
     "breadcrumb": "Trilha de navegação",
@@ -2510,7 +2662,7 @@
   },
   "private_projects": {
     "title": "Projetos privados",
-    "description": "Somente os membros de um projeto privado podem abri-lo. Como proprietário do espaço de trabalho, você pode ver quem está em cada um e adicionar a si mesmo quando precisar intervir.",
+    "description": "Visível apenas para membros do projeto. Proprietários podem ver membros e entrar quando precisarem.",
     "empty": "Este espaço de trabalho não tem projetos privados.",
     "load_failed": "Não foi possível carregar os projetos privados.",
     "retry": "Tentar novamente",
@@ -2570,7 +2722,7 @@
     "toast_connect_failed": "Falha ao conectar cliente",
     "toast_disconnected": "Cliente desconectado",
     "toast_disconnect_failed": "Falha ao desconectar cliente",
-    "connect_description": "Conecte via MCP OAuth 2.1 padrão — autorize no navegador no primeiro uso, sem copiar chaves estáticas.",
+    "connect_description": "Autorize no navegador via OAuth 2.1 — sem chave estática.",
     "oauth_badge": "OAuth 2.1 · Sem chave",
     "oauth_hint": {
       "claude": "Execute /mcp após adicionar — seu navegador abrirá o Multica para autorizar.",
@@ -2656,5 +2808,18 @@
     "endpoint_badge": "Streamable HTTP · OAuth 2.1 · Sem chave",
     "endpoint_hint": "Cole esta URL em qualquer cliente MCP padrão (OpenCode, Claude Code, Codex, Cursor, Claude.ai, Windsurf, Cline ou harnesses próprios) para autorizar no navegador.",
     "quick_setup_title": "Configuração rápida por cliente"
+  },
+  "access": {
+    "tabs": {
+      "mcp": "Clientes externos (MCP)",
+      "tokens": "Tokens de API"
+    }
+  },
+  "taxonomy": {
+    "tabs": {
+      "issue_labels": "Etiquetas de tarefas",
+      "skill_labels": "Etiquetas de skills",
+      "properties": "Propriedades"
+    }
   }
 }

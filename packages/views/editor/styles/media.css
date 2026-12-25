@@ -11,6 +11,7 @@
   max-width: 100%;
   height: auto;
   border-radius: var(--radius);
+  corner-shape: var(--surface-corner-shape, round);
   margin: 0.5rem 0;
 }
 

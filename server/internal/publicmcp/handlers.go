@@ -302,9 +302,10 @@ func (s *Service) handleSearch(ctx context.Context, cc *callContext, ws workspac
 	}
 
 	var (
-		issueItems   []map[string]any
-		docItems     []map[string]any
-		projectItems []map[string]any
+		issueItems         []map[string]any
+		commentsIncomplete bool
+		docItems           []map[string]any
+		projectItems       []map[string]any
 	)
 
 	g, gctx := errgroup.WithContext(ctx)
@@ -313,16 +314,19 @@ func (s *Service) handleSearch(ctx context.Context, cc *callContext, ws workspac
 			params := url.Values{}
 			params.Set("q", query)
 			params.Set("limit", strconv.Itoa(limit))
+			params.Set("allow_partial", "true")
 			if includeClosed {
 				params.Set("include_closed", "true")
 			}
 			var resp struct {
-				Issues []map[string]any `json:"issues"`
+				Issues             []map[string]any `json:"issues"`
+				CommentsIncomplete bool             `json:"comments_incomplete"`
 			}
 			if err := s.invokeJSON(gctx, cc, http.MethodGet, "/api/issues/search?"+params.Encode(), ws.ID, nil, nil, &resp); err != nil {
 				return err
 			}
 			issueItems = compactIssueList(resp.Issues, func(id string) string { return s.issueURL(ws.Slug, id) })
+			commentsIncomplete = resp.CommentsIncomplete
 			return nil
 		})
 	}
@@ -381,6 +385,9 @@ func (s *Service) handleSearch(ctx context.Context, cc *callContext, ws workspac
 	}
 	if wantIssues {
 		out["issues"] = nonNilSlice(issueItems)
+	}
+	if commentsIncomplete {
+		out["comments_incomplete"] = true
 	}
 	if wantDocs {
 		out["docs"] = nonNilSlice(docItems)
@@ -467,8 +474,6 @@ func (s *Service) handleGetProjectContext(ctx context.Context, cc *callContext, 
 		params.Set("project_id", projectID)
 		params.Set("limit", strconv.Itoa(maxIssues))
 		if !includeClosed {
-			// Use status_categories rather than open_only=true so the backend
-			// applies limit/offset pagination and avoids unbounded full scans.
 			params.Set("status_categories", "unstarted,started")
 		}
 		var resp struct {
@@ -551,8 +556,6 @@ func (s *Service) handleListIssues(ctx context.Context, cc *callContext, ws work
 		params.Set("assignee_id", v)
 	}
 	if boolArg(args, "open_only", false) {
-		// Use status_categories so limit, offset, status, and priority filters
-		// are all honored together (the backend's open_only shortcut ignores them).
 		params.Set("status_categories", "unstarted,started")
 	}
 	limit := clampInt(intArg(args, "limit", 25), 1, 50)
@@ -628,8 +631,8 @@ func (s *Service) handleListDocs(ctx context.Context, cc *callContext, ws worksp
 	}
 	out["docs"] = nonNilSlice(docs[:kept])
 	// countFitting only measures docs against the budget; an empty page
-	// (no docs left) whose folders alone pass it must not reach the cut in
-	// toolJSONResult.
+	// (no docs left) whose folders alone pass it must fail here with noRoom
+	// instead of reaching the generic result budget in encodeToolResult.
 	if kept == 0 {
 		encoded, err := marshalToolJSON(out)
 		if err != nil {
@@ -784,7 +787,7 @@ func marshalToolJSON(v any) ([]byte, error) {
 
 // countFitting returns how many leading items fit in the still empty list of
 // out without the encoded result exceeding maxToolResultBytes, so
-// toolJSONResult never cuts JSON mid-payload.
+// encodeToolResult never has to shorten the list.
 func countFitting(out map[string]any, items []map[string]any) (int, error) {
 	baseBytes, err := marshalToolJSON(out)
 	if err != nil {
@@ -837,8 +840,7 @@ func (s *Service) handleListMembers(ctx context.Context, cc *callContext, ws wor
 	}
 
 	// Reserve the worst-case envelope size ("truncated": false is 1 byte longer
-	// than true) and only include complete member objects that fit inside
-	// maxToolResultBytes so toolJSONResult never cuts JSON mid-payload.
+	// than true) and only include complete member objects that fit.
 	out := map[string]any{
 		"workspace": ws.Slug,
 		"total":     total,

@@ -3,12 +3,15 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -80,7 +83,7 @@ func seedSquadForBriefing(t *testing.T, leaderID string, name, instructions stri
 		t.Fatalf("create squad: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(ctx, `DELETE FROM squad WHERE id = $1`, squadID)
+		testPool.Exec(ctx, testutil.DeleteSquadByID, squadID)
 	})
 
 	uuid := util.MustParseUUID(squadID)
@@ -92,6 +95,16 @@ func seedSquadForBriefing(t *testing.T, leaderID string, name, instructions stri
 		t.Fatalf("load squad: %v", err)
 	}
 	return squad
+}
+
+// leaderBriefingForTest builds the leader briefing outside a project workflow.
+func leaderBriefingForTest(t *testing.T, squad db.Squad, ownsIssueStatus, steer bool) string {
+	t.Helper()
+	out, err := buildSquadLeaderBriefing(t.Context(), testHandler.Queries, squad, ownsIssueStatus, leaderNoWorkflow, steer)
+	if err != nil {
+		t.Fatalf("build squad leader briefing: %v", err)
+	}
+	return out
 }
 
 func addAgentMember(t *testing.T, squadID pgtype.UUID, agentID, role string) {
@@ -172,6 +185,12 @@ func TestSquadOperatingProtocolOwnsNoActionRule(t *testing.T) {
 			// one comment, not two — the fallback must not collide with the
 			// one-comment-per-turn rule
 			"never post a second comment",
+			// GH #12221: an empty final reply fails the turn on some
+			// runtimes (Qoder: "Empty assistant completion"), and the failure
+			// re-wakes the leader. The server already drops the final text
+			// once no_action is recorded, so silence is about comments only.
+			"Silent does not mean an empty final reply",
+			"the server never posts that line",
 		} {
 			if !strings.Contains(compact, want) {
 				t.Errorf("ownsParentStatus=%v: protocol missing %q\n--- protocol ---\n%s", ownsParentStatus, want, protocol)
@@ -181,7 +200,6 @@ func TestSquadOperatingProtocolOwnsNoActionRule(t *testing.T) {
 }
 
 func TestBuildSquadLeaderBriefing_FullSquad(t *testing.T) {
-	ctx := context.Background()
 	leaderID, leaderName := seededLeaderAgent(t)
 
 	squad := seedSquadForBriefing(t, leaderID, "Full Squad", "Always write tests.")
@@ -195,7 +213,7 @@ func TestBuildSquadLeaderBriefing_FullSquad(t *testing.T) {
 	_ = memberRowID
 	addHumanMember(t, squad.ID, userID, "reviewer")
 
-	out := buildSquadLeaderBriefing(ctx, testHandler.Queries, squad, true, leaderNoWorkflow, false)
+	out := leaderBriefingForTest(t, squad, true, false)
 
 	for _, want := range []string{
 		"## Squad Operating Protocol",
@@ -237,7 +255,7 @@ func assignSkillToAgent(t *testing.T, agentID, skillName string) {
 		if _, err := testPool.Exec(ctx, `DELETE FROM agent_skill WHERE agent_id = $1 AND skill_id = $2`, agentID, skillID); err != nil {
 			t.Errorf("cleanup agent skill %s/%s: %v", agentID, skillName, err)
 		}
-		if _, err := testPool.Exec(ctx, `DELETE FROM skill WHERE id = $1`, skillID); err != nil {
+		if _, err := testPool.Exec(ctx, testutil.DeleteSkillByID, skillID); err != nil {
 			t.Errorf("cleanup skill %s: %v", skillName, err)
 		}
 	})
@@ -254,7 +272,6 @@ func assignSkillToAgent(t *testing.T, agentID, skillName string) {
 // leader can route by capability. Agents with no skills get an explicit
 // marker; human members never carry a skills segment.
 func TestBuildSquadLeaderBriefing_MemberSkillsInRoster(t *testing.T) {
-	ctx := context.Background()
 	leaderID, _ := seededLeaderAgent(t)
 	squad := seedSquadForBriefing(t, leaderID, "Skilled Squad", "")
 
@@ -271,7 +288,7 @@ func TestBuildSquadLeaderBriefing_MemberSkillsInRoster(t *testing.T) {
 	_ = memberRowID
 	addHumanMember(t, squad.ID, userID, "reviewer")
 
-	out := buildSquadLeaderBriefing(ctx, testHandler.Queries, squad, true, leaderNoWorkflow, false)
+	out := leaderBriefingForTest(t, squad, true, false)
 
 	if !strings.Contains(out, "skills: polars, statistical-analysis") {
 		t.Errorf("expected skilled member skills in roster, got:\n%s", out)
@@ -286,12 +303,11 @@ func TestBuildSquadLeaderBriefing_MemberSkillsInRoster(t *testing.T) {
 }
 
 func TestBuildSquadLeaderBriefing_OnlyLeader(t *testing.T) {
-	ctx := context.Background()
 	leaderID, _ := seededLeaderAgent(t)
 	squad := seedSquadForBriefing(t, leaderID, "Solo Squad", "")
 
-	out := buildSquadLeaderBriefing(ctx, testHandler.Queries, squad, true, leaderNoWorkflow, false)
-	if !strings.Contains(out, "Members: (none — you are the only member of this squad)") {
+	out := leaderBriefingForTest(t, squad, true, false)
+	if !strings.Contains(out, "Members: (none — this squad has no other member you can delegate to)") {
 		t.Errorf("expected lone-leader fallback line, got:\n%s", out)
 	}
 	// No user instructions → no Squad Instructions section.
@@ -300,7 +316,9 @@ func TestBuildSquadLeaderBriefing_OnlyLeader(t *testing.T) {
 	}
 }
 
-func TestBuildSquadLeaderBriefing_SkipsArchivedAgent(t *testing.T) {
+// Only an archived agent is left besides the reader: both seats say nobody can
+// take work, without naming the agent or claiming the squad has no other member.
+func TestBuildSquadBriefing_SkipsArchivedAgent(t *testing.T) {
 	ctx := context.Background()
 	leaderID, _ := seededLeaderAgent(t)
 	squad := seedSquadForBriefing(t, leaderID, "Archive Squad", "")
@@ -314,12 +332,76 @@ func TestBuildSquadLeaderBriefing_SkipsArchivedAgent(t *testing.T) {
 		t.Fatalf("archive agent: %v", err)
 	}
 
-	out := buildSquadLeaderBriefing(ctx, testHandler.Queries, squad, true, leaderNoWorkflow, false)
-	if strings.Contains(out, "Retired Bot") {
-		t.Errorf("archived agent should not appear in roster:\n%s", out)
+	out := leaderBriefingForTest(t, squad, true, false)
+	self := createHandlerTestAgent(t, "Lone Member", []byte("[]"))
+	addAgentMember(t, squad.ID, self, "")
+	selfAgent, err := testHandler.Queries.GetAgent(ctx, util.MustParseUUID(self))
+	if err != nil {
+		t.Fatalf("load member agent: %v", err)
 	}
-	if strings.Contains(out, archived) {
-		t.Errorf("archived agent UUID should not appear in roster:\n%s", out)
+	memberOut, err := buildSquadMemberBriefing(ctx, testHandler.Queries, squad, selfAgent)
+	if err != nil {
+		t.Fatalf("build squad member briefing: %v", err)
+	}
+
+	for seat, tc := range map[string]struct{ brief, empty string }{
+		"leader": {out, "Members: (none — this squad has no other member you can delegate to)"},
+		"member": {memberOut, "Other members: (none you can hand off to)"},
+	} {
+		if !strings.Contains(tc.brief, tc.empty) {
+			t.Errorf("%s briefing misses %q:\n%s", seat, tc.empty, tc.brief)
+		}
+		if strings.Contains(tc.brief, "Retired Bot") || strings.Contains(tc.brief, archived) {
+			t.Errorf("%s briefing must not show the archived agent:\n%s", seat, tc.brief)
+		}
+	}
+}
+
+// A failed roster read is an error for both seats. It used to render as an
+// empty or shortened roster, so the leader believed it had nobody to delegate
+// to (GH #12787).
+func TestBuildSquadBriefing_RosterReadFailureIsAnError(t *testing.T) {
+	ctx := context.Background()
+	leaderID, _ := seededLeaderAgent(t)
+	squad := seedSquadForBriefing(t, leaderID, "Unreadable Squad", "")
+	self := createHandlerTestAgent(t, "Reading Member", []byte("[]"))
+	addAgentMember(t, squad.ID, self, "")
+	addAgentMember(t, squad.ID, createHandlerTestAgent(t, "Unread Helper", []byte("[]")), "")
+	_, userID, _ := seededHumanMember(t)
+	addHumanMember(t, squad.ID, userID, "")
+	selfAgent, err := testHandler.Queries.GetAgent(ctx, util.MustParseUUID(self))
+	if err != nil {
+		t.Fatalf("load member agent: %v", err)
+	}
+
+	for _, query := range []string{"ListSquadMembers", "GetAgent", "GetUser"} {
+		t.Run(query, func(t *testing.T) {
+			readErr := errors.New("simulated read failure")
+			q := db.New(failQueryDBTX{DBTX: testPool, failOn: "-- name: " + query + " :", err: readErr})
+			if out, err := buildSquadLeaderBriefing(ctx, q, squad, true, leaderNoWorkflow, false); !errors.Is(err, readErr) || out != "" {
+				t.Errorf("leader: err = %v, briefing = %q", err, out)
+			}
+			if out, err := buildSquadMemberBriefing(ctx, q, squad, selfAgent); !errors.Is(err, readErr) || out != "" {
+				t.Errorf("member: err = %v, briefing = %q", err, out)
+			}
+		})
+	}
+}
+
+// A member whose record is gone can never be read, so it is left out instead
+// of failing every claim of the squad.
+func TestBuildSquadLeaderBriefing_SkipsDeletedMember(t *testing.T) {
+	leaderID, _ := seededLeaderAgent(t)
+	squad := seedSquadForBriefing(t, leaderID, "Dangling Member Squad", "")
+	helper := createHandlerTestAgent(t, "Remaining Helper", []byte("[]"))
+	addAgentMember(t, squad.ID, helper, "")
+	for _, memberType := range []string{"agent", "member"} {
+		dbfx.SquadMember(t, util.UUIDToString(squad.ID), memberType, uuid.NewString())
+	}
+
+	_, roster, _ := strings.Cut(leaderBriefingForTest(t, squad, true, false), "\nMembers:\n")
+	if strings.Count(roster, "mention://") != 1 || !strings.Contains(roster, "mention://agent/"+helper) {
+		t.Errorf("roster must list only the remaining helper, got:\n%s", roster)
 	}
 }
 
@@ -329,7 +411,6 @@ func TestBuildSquadLeaderBriefing_SkipsArchivedAgent(t *testing.T) {
 // must round-trip to its (type, id). If this ever breaks, the leader's
 // dispatch comments will silently fail to trigger anyone.
 func TestBuildSquadLeaderBriefing_MentionsRoundTrip(t *testing.T) {
-	ctx := context.Background()
 	leaderID, leaderName := seededLeaderAgent(t)
 	squad := seedSquadForBriefing(t, leaderID, "Mention Round Trip", "")
 
@@ -340,7 +421,7 @@ func TestBuildSquadLeaderBriefing_MentionsRoundTrip(t *testing.T) {
 	_ = memberRowID
 	addHumanMember(t, squad.ID, userID, "")
 
-	out := buildSquadLeaderBriefing(ctx, testHandler.Queries, squad, true, leaderNoWorkflow, false)
+	out := leaderBriefingForTest(t, squad, true, false)
 	if triggered := util.ParseMentions(out); len(triggered) != 0 {
 		t.Errorf("briefing code examples must not trigger ParseMentions, got %#v", triggered)
 	}
@@ -412,7 +493,7 @@ RETURNING id
 `, testWorkspaceID, testUserID, squadID, issueNumber).Scan(&issueID); err != nil {
 		t.Fatalf("create squad-assigned issue: %v", err)
 	}
-	t.Cleanup(func() { testPool.Exec(ctx, `DELETE FROM issue WHERE id = $1`, issueID) })
+	t.Cleanup(func() { testPool.Exec(ctx, testutil.DeleteIssueByID, issueID) })
 
 	if err := testPool.QueryRow(ctx, `
 INSERT INTO agent_task_queue (agent_id, runtime_id, issue_id, status, priority, is_leader_task, squad_id)
@@ -423,7 +504,7 @@ RETURNING id
 `, agentID, runtimeID, issueID, squadID).Scan(&taskID); err != nil {
 		t.Fatalf("queue task: %v", err)
 	}
-	t.Cleanup(func() { testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE id = $1`, taskID) })
+	t.Cleanup(func() { testPool.Exec(ctx, testutil.DeleteTaskByID, taskID) })
 	return
 }
 

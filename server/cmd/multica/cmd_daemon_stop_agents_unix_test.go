@@ -106,7 +106,10 @@ func TestDaemonStopForceStopsAgentsTheDaemonLeft(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("MULTICA_WORKSPACES_ROOT", "")
-	dir := t.TempDir()
+	dir := filepath.Join(t.TempDir(), "agent files")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
@@ -126,7 +129,7 @@ if [ "$1" = --version ]; then echo "2.1.100 (Claude Code)"; exit 0; fi
 sleep 600 &
 echo $$ > %[1]s.tmp && mv %[1]s.tmp %[1]s
 wait
-`, filepath.Join(dir, stopAgentsAgentReady))
+`, shellQuoteArg(filepath.Join(dir, stopAgentsAgentReady)))
 	if err := os.WriteFile(filepath.Join(dir, "claude"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}

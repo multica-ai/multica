@@ -60,6 +60,15 @@ health_ok() {
   curl -sf "${backend_url}/health" >/dev/null 2>&1
 }
 
+# Backend container state as Compose reports it, or empty when that cannot be
+# read. `--all` is required: without it Compose lists only running containers,
+# so an exited backend would be indistinguishable from a missing one.
+backend_state() {
+  local state
+  state=$("${compose_cmd[@]}" "${compose_files[@]}" ps --all --format '{{.State}}' backend 2>/dev/null | head -n 1) || state=""
+  printf '%s\n' "${state%$'\r'}"
+}
+
 echo "==> Waiting for backend to be ready..."
 for _ in $(seq 1 30); do
   if health_ok; then
@@ -69,6 +78,21 @@ for _ in $(seq 1 30); do
 done
 
 if ! health_ok; then
+  # A backend that has stopped will not come up on its own, so fail instead of
+  # letting `make selfhost` (and anything scripted on top of it) succeed. With
+  # `restart: unless-stopped` a crashing backend shows up as `restarting`
+  # rather than `exited`. Any other state — or no answer at all — keeps the
+  # grace message for a backend that is simply slow to start.
+  state=$(backend_state)
+  case "$state" in
+  exited | dead | restarting)
+    echo "" >&2
+    echo "✗ The backend container stopped before it became healthy (state: ${state})." >&2
+    echo "Check its logs:" >&2
+    echo "  ${compose_cmd[*]} ${compose_files[*]} logs backend" >&2
+    exit 1
+    ;;
+  esac
   echo ""
   echo "Services are still starting. Check logs:"
   echo "  ${compose_cmd[*]} ${compose_files[*]} logs"

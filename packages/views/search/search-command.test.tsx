@@ -3,7 +3,13 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import { DEFAULT_APPEARANCE, useAppearanceStore, useInstalledThemesStore } from "@multica/core/appearance";
+import { configStore } from "@multica/core/config";
+import {
+  BILLING_WORKSPACE_SUBSCRIPTIONS_FLAG,
+  PLUGINS_V1_FLAG,
+} from "@multica/core/feature-flags";
 import { buildIssueStatusCatalog } from "@multica/core/issue-statuses/queries";
+import { notificationPreferenceOptions } from "@multica/core/notification-preferences/queries";
 import {
   useCommandBarContextStore,
   useCommandFrecencyStore,
@@ -12,19 +18,22 @@ import {
   type CommandBarContext,
 } from "@multica/core/command-bar";
 import { takeInboxBarAction } from "@multica/core/inbox/auto-archive";
-import { inboxUnreadSummaryOptions } from "@multica/core/inbox/queries";
+import { inboxUnreadSummaryOptions, snoozedInboxOptions } from "@multica/core/inbox/queries";
 import { useActiveIssueViewStore } from "@multica/core/issue-views/active-view-store";
 import { issueViewEverywhereOptions } from "@multica/core/issue-views/queries";
 import { projectListOptions } from "@multica/core/projects/queries";
 import { docDetailOptions, docTreeOptions } from "@multica/core/docs";
 import { I18nProvider } from "@multica/core/i18n/react";
-import { issueDetailOptions, issueTasksOptions, issueTimelineOptions } from "@multica/core/issues/queries";
+import { issueDetailOptions, issueSubscribersOptions, issueTasksOptions, issueTimelineOptions } from "@multica/core/issues/queries";
+import { pinListOptions } from "@multica/core/pins";
 import { autopilotListOptions } from "@multica/core/autopilots/queries";
+import { createChatStore, registerChatStore, useChatStore } from "@multica/core/chat";
 import { chatSessionsOptions } from "@multica/core/chat/queries";
 import { quickActionListOptions } from "@multica/core/quick-actions";
 import { configureShortcutPlatform } from "@multica/core/shortcuts";
 import { WORKSPACE_PAGES } from "@multica/core/paths";
 import type { Issue } from "@multica/core/types";
+import { DEFAULT_VOICE_SETTINGS, useVoiceSettingsStore } from "@multica/core/voice";
 import {
   agentListOptions,
   memberListOptions,
@@ -32,9 +41,10 @@ import {
   squadListOptions,
   workspaceListOptions,
 } from "@multica/core/workspace/queries";
-import { RESOURCES } from "../locales";
+import { getTestResources, renderWithI18n } from "../test/i18n";
 import enLayout from "../locales/en/layout.json";
 import zhHansProjects from "../locales/zh-Hans/projects.json";
+import zhHansSearch from "../locales/zh-Hans/search.json";
 import { registerComposerFocus } from "../issues/components/composer-focus";
 import { SearchCommand } from "./search-command";
 import { DOC_SEARCH_DEBOUNCE_MS } from "./use-doc-search";
@@ -187,6 +197,7 @@ vi.mock("@multica/core/auth", async (importOriginal) => {
   };
 });
 
+const workbench = vi.hoisted(() => ({ enabled: false }));
 const composio = vi.hoisted(() => ({ available: true }));
 vi.mock("../common/use-composio-available", () => ({ useComposioAvailable: () => composio.available }));
 
@@ -205,6 +216,7 @@ vi.mock("@multica/core/paths", async (importOriginal) => {
   return {
     ...actual,
     useWorkspacePaths: () => actual.paths.workspace("ws-test"),
+    useWorkspaceFeatureEnabled: (flag: string) => flag === "multica_v1" && workbench.enabled,
     useCurrentWorkspace: () => ({ id: "ws-test", slug: "ws-test", name: "Test Workspace" }),
   };
 });
@@ -231,7 +243,7 @@ vi.mock("@multica/core/issues/stores", async (importOriginal) => {
       (state: { byWorkspace: Record<string, typeof mockRecentItems.current> }) =>
         wsId ? (state.byWorkspace[wsId] ?? EMPTY) : EMPTY,
     openCreateIssueWithPreference: (data?: Record<string, unknown> | null) =>
-      mockOpenModal("quick-create-issue", data ?? null),
+      mockOpenModal("create-issue", data ?? null),
     useCommentCollapseStore: Object.assign(vi.fn(), {
       getState: () => ({ collapseAll: mockCommentCollapseAll, expandAll: mockCommentExpandAll }),
     }),
@@ -274,7 +286,7 @@ const ME = "user-me";
 
 function I18nWrapper({ children }: { children: ReactNode }) {
   return (
-    <I18nProvider locale="en" resources={{ en: RESOURCES.en }}>
+    <I18nProvider locale="en" resources={getTestResources("en")}>
       {children}
     </I18nProvider>
   );
@@ -287,7 +299,7 @@ function ChineseI18nWrapper({ children }: { children: ReactNode }) {
   return (
     <I18nProvider
       locale="zh-Hans"
-      resources={{ "zh-Hans": { ...RESOURCES.en, projects: zhHansProjects } }}
+      resources={{ "zh-Hans": { ...getTestResources("en").en, projects: zhHansProjects } }}
     >
       {children}
     </I18nProvider>
@@ -394,6 +406,7 @@ describe("SearchCommand", () => {
     apiFns.set("searchIssues", vi.fn(() => Promise.resolve({ issues: [], total: 0 })));
     apiFns.set("searchProjects", vi.fn(() => Promise.resolve({ projects: [], total: 0 })));
     apiFns.set("searchDocs", vi.fn(() => Promise.resolve({ docs: [] })));
+    workbench.enabled = false;
     mockPush.mockReset();
     mockPathname.current = "/ws-test/issues";
     mockGetShareableUrl.mockReset().mockImplementation((p: string) => `https://app.multica/${p}`);
@@ -407,6 +420,11 @@ describe("SearchCommand", () => {
     mockTheme.current = "system";
     useAppearanceStore.setState(DEFAULT_APPEARANCE);
     useInstalledThemesStore.setState({ themes: [], folders: {}, fromStore: {} });
+    configStore.getState().setThemeStoreEnabled(false);
+    configStore.getState().setFeatureFlags({});
+    configStore.getState().setAuthConfig({ allowSignup: true, vcsIntegrationAvailable: false });
+    useVoiceSettingsStore.getState().update(DEFAULT_VOICE_SETTINGS);
+    delete (window as unknown as { desktopAPI?: unknown }).desktopAPI;
     mockCommentCollapseAll.mockReset();
     mockCommentExpandAll.mockReset();
     mockResolvedCollapseAll.mockReset();
@@ -446,6 +464,46 @@ describe("SearchCommand", () => {
     expect(renderedValues()).toEqual(["command:new-issue", "command:chat-with-agent"]);
   });
 
+  it("navigates to /chat and hides the inactive shortcut keycap from Chat with an agent on wide touch web", async () => {
+    const chatStore = createChatStore({
+      storage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
+    });
+    chatStore.setState({ floatingChatEnabled: true, isOpen: false });
+    registerChatStore(chatStore);
+
+    const originalWidth = window.innerWidth;
+    Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: 951 });
+    const matchMediaSpy = vi.spyOn(window, "matchMedia").mockImplementation((query: string) => ({
+      matches: query === "(pointer: coarse)",
+      media: query,
+      onchange: null,
+      addListener: () => {},
+      removeListener: () => {},
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent: () => false,
+    }) as MediaQueryList);
+
+    try {
+      renderSearch();
+      const chatItem = document.querySelector('[data-value="command:chat-with-agent"]');
+      expect(chatItem).not.toBeNull();
+      // ⌘J is inactive on wide touch web, so its keycap must not be advertised.
+      expect(chatItem!.querySelector("kbd")).toBeNull();
+      fireEvent.click(chatItem!);
+
+      expect(useChatStore.getState().isOpen).toBe(false);
+      expect(mockPush).toHaveBeenCalledWith("/ws-test/chat");
+    } finally {
+      matchMediaSpy.mockRestore();
+      Object.defineProperty(window, "innerWidth", {
+        configurable: true,
+        writable: true,
+        value: originalWidth,
+      });
+    }
+  });
+
   describe("guest (MUL-9420)", () => {
     beforeEach(() => {
       seed(memberListOptions("ws-test"), [{ ...makeMember(ME, "Me Myself", "me@example.com"), role: "guest" }]);
@@ -477,23 +535,30 @@ describe("SearchCommand", () => {
         "command:inbox-mark-all-read",
         "command:inbox-archive-all-read",
         "command:theme",
+        "command:cycle-page-width",
         "command:feedback",
       ]);
     });
 
     it("does not ask for the autopilot, skill or doc lists the server refuses it (MUL-9883)", async () => {
-      const user = userEvent.setup();
-      renderSearch();
-      await user.type(input(), "a");
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      try {
+        renderSearch();
+        fireEvent.change(input(), { target: { value: "a" } });
 
-      // Past the doc search debounce, so a request would have gone out.
-      await act(() => new Promise((resolve) => setTimeout(resolve, DOC_SEARCH_DEBOUNCE_MS + 100)));
-      expect(api("searchDocs")).not.toHaveBeenCalled();
+        // Past the doc search debounce, so a request would have gone out.
+        await act(async () => {
+          vi.advanceTimersByTime(DOC_SEARCH_DEBOUNCE_MS + 100);
+        });
+        expect(api("searchDocs")).not.toHaveBeenCalled();
 
-      expect(requestedKeys).toContain(JSON.stringify(agentListOptions("ws-test").queryKey));
-      expect(requestedKeys).not.toContain(JSON.stringify(autopilotListOptions("ws-test").queryKey));
-      expect(requestedKeys).not.toContain(JSON.stringify(skillListOptions("ws-test").queryKey));
-      expect(requestedKeys).not.toContain(JSON.stringify(docTreeOptions("ws-test").queryKey));
+        expect(requestedKeys).toContain(JSON.stringify(agentListOptions("ws-test").queryKey));
+        expect(requestedKeys).not.toContain(JSON.stringify(autopilotListOptions("ws-test").queryKey));
+        expect(requestedKeys).not.toContain(JSON.stringify(skillListOptions("ws-test").queryKey));
+        expect(requestedKeys).not.toContain(JSON.stringify(docTreeOptions("ws-test").queryKey));
+      } finally {
+        vi.useRealTimers();
+      }
     });
 
     it("drops Change status and New issue from a project's context commands", () => {
@@ -616,13 +681,14 @@ describe("SearchCommand", () => {
       expect(await rowText("New project")).toBeInTheDocument();
       await user.click(await rowText("New issue"));
 
-      expect(mockOpenModal).toHaveBeenCalledWith("quick-create-issue", null);
+      expect(mockOpenModal).toHaveBeenCalledWith("create-issue", null);
       expect(useSearchStore.getState().open).toBe(false);
     });
 
     it("changes the mode through a submenu that marks the current mode and theme", async () => {
       const user = userEvent.setup();
       mockTheme.current = "dark";
+      configStore.getState().setThemeStoreEnabled(true);
       renderSearch();
       await user.type(input(), "theme");
       await user.click(await rowText("Change theme..."));
@@ -634,10 +700,7 @@ describe("SearchCommand", () => {
         "theme:dark",
         "theme:system",
         "color-theme:default",
-        "color-theme:pop",
-        "color-theme:github",
-        "color-theme:blueprint",
-        "color-theme:notion",
+        "theme-store:browse",
       ]);
       expect(screen.getByLabelText("Current mode").closest("[cmdk-item]")).toHaveAttribute("data-value", "theme:dark");
       expect(screen.getByLabelText("Current theme").closest("[cmdk-item]")).toHaveAttribute(
@@ -650,8 +713,28 @@ describe("SearchCommand", () => {
       expect(useSearchStore.getState().open).toBe(false);
     });
 
+    it("opens the theme store from the theme submenu when enabled", async () => {
+      const user = userEvent.setup();
+      configStore.getState().setThemeStoreEnabled(true);
+      renderSearch();
+      await user.type(input(), "theme");
+      await user.click(await rowText("Change theme..."));
+      await user.click(screen.getByText("Browse theme store..."));
+
+      expect(mockOpenModal).toHaveBeenCalledWith("theme-store");
+      expect(useSearchStore.getState().open).toBe(false);
+    });
+
     it("switches the colour theme from the theme submenu", async () => {
       const user = userEvent.setup();
+      useInstalledThemesStore.setState({
+        themes: [
+          { apiVersion: 1, id: "pop", name: "Pop", css: "" },
+          { apiVersion: 1, id: "github", name: "GitHub", css: "" },
+        ],
+        folders: {},
+        fromStore: { pop: "1.0.0", github: "1.0.0" },
+      });
       useAppearanceStore.setState({ theme: "github" });
       renderSearch();
       await user.type(input(), "主题");
@@ -991,14 +1074,17 @@ describe("SearchCommand", () => {
       expect(useSearchStore.getState().open).toBe(false);
     });
 
-    it("names the project a project view opens in", async () => {
+    it.each([false, true])("opens a project view with workbench enabled = %s", async (enabled) => {
+      workbench.enabled = enabled;
       const user = userEvent.setup();
       renderSearch();
       await user.type(input(), "launch");
 
       await waitFor(() => expect(viewRows()[0]).toHaveTextContent("Launch blockersWebsite"));
       fireEvent.click(viewRows()[0]!);
-      expect(mockPush).toHaveBeenCalledWith("/ws-test/projects/proj-1?view=view-launch");
+      expect(mockPush).toHaveBeenCalledWith(
+        enabled ? "/ws-test/projects/proj-1?view=view-launch&tab=issues" : "/ws-test/projects/proj-1?view=view-launch",
+      );
     });
 
     it("opens a built-in view", async () => {
@@ -1052,6 +1138,64 @@ describe("SearchCommand", () => {
       );
       await user.click(await rowText("Open agent settings"));
       expect(mockPush).toHaveBeenCalledWith("/ws-test/agents/agent-lambda?view=general");
+    });
+  });
+
+  describe("chat project picker", () => {
+    async function openPicker() {
+      const user = userEvent.setup();
+      const changeProject = vi.fn();
+      registerContext({
+        kind: "chat",
+        session: {
+          id: "chat-1",
+          workspace_id: "ws-test",
+          agent_id: "agent-1",
+          creator_id: ME,
+          project_id: "orchard",
+          title: "Release plan",
+          status: "active",
+          has_unread: false,
+          created_at: "2026-01-01T00:00:00Z",
+          updated_at: "2026-01-01T00:00:00Z",
+        },
+        archive: vi.fn(),
+        changeProject,
+      });
+      seed(projectListOptions("ws-test"), {
+        projects: [
+          { id: "orchard", title: "Orchard" },
+          { id: "north", title: "North Star" },
+        ],
+      });
+      renderSearch();
+      await user.click(await rowText("Link to project..."));
+      return { user, changeProject };
+    }
+
+    it("selects the matching project even when No project appears first", async () => {
+      const { user, changeProject } = await openPicker();
+      await user.type(screen.getByRole("combobox"), "no");
+      expect(renderedValues()).toEqual(["chat-project:none", "chat-project:north"]);
+      await user.keyboard("{Enter}");
+      expect(changeProject).toHaveBeenCalledExactlyOnceWith("north");
+    });
+
+    it("requires an explicit choice to unlink when only No project matches", async () => {
+      const { user, changeProject } = await openPicker();
+      const field = screen.getByRole("combobox");
+      expect(selectedValue()).toBe("chat-project:none");
+      await user.type(field, "  ");
+      expect(selectedValue()).toBe("chat-project:none");
+      await user.type(field, "no project");
+      expect(renderedValues()).toEqual(["chat-project:none"]);
+      await user.keyboard("{Enter}");
+      expect(changeProject).not.toHaveBeenCalled();
+      expect(useSearchStore.getState().open).toBe(true);
+      expect(selectedValue()).toBeNull();
+
+      await user.keyboard("{ArrowDown}{Enter}");
+      expect(changeProject).toHaveBeenCalledExactlyOnceWith(null);
     });
   });
 
@@ -1267,6 +1411,42 @@ describe("SearchCommand", () => {
       expect(requestedKeys).not.toContain(JSON.stringify(issueTasksOptions("issue-1").queryKey));
     });
 
+    it("renders unified PinToggleIcon and BellToggleIcon for issue and project pin/subscribe commands while keeping action labels", async () => {
+      seed(pinListOptions("ws-test", ME), [
+        { id: "pin-1", workspace_id: "ws-test", user_id: ME, item_type: "issue", item_id: "issue-1", position: 0, created_at: "2026-01-01T00:00:00Z" },
+      ]);
+      seed(issueSubscribersOptions("issue-1"), [
+        { issue_id: "issue-1", user_type: "member", user_id: ME, created_at: "2026-01-01T00:00:00Z" },
+      ]);
+      const user = userEvent.setup();
+      const { unmount } = renderSearch();
+      await user.type(input(), ">");
+
+      const unpinItem = document.querySelector('[data-value="command:context-issue:issue-pin"]');
+      const unsubItem = document.querySelector('[data-value="command:context-issue:issue-subscribe"]');
+      expect(unpinItem).toHaveTextContent("Unpin from sidebar");
+      expect(unpinItem?.querySelector('[data-slot="pin-toggle-icon"]')).toHaveAttribute("data-pinned", "true");
+      expect(unpinItem?.querySelector(".icon-pin-off")).toBeNull();
+      expect(unsubItem).toHaveTextContent("Unsubscribe");
+      expect(unsubItem?.querySelector('[data-slot="bell-toggle-icon"]')).toHaveAttribute("data-active", "true");
+      expect(unsubItem?.querySelector(".icon-bell-off")).toBeNull();
+      unmount();
+
+      // Switch to an unpinned project context to verify context-commands pin icon too.
+      act(() => {
+        for (const token of registered.splice(0)) useCommandBarContextStore.getState().unregister(token);
+      });
+      registerContext({
+        kind: "project",
+        project: { id: "proj-1", title: "Shared project", archived_at: null },
+      } as CommandBarContext);
+      renderSearch();
+      await user.type(input(), ">");
+      const projectPinItem = document.querySelector('[data-value="command:context-project:project-pin"]');
+      expect(projectPinItem).toHaveTextContent("Pin to sidebar");
+      expect(projectPinItem?.querySelector('[data-slot="pin-toggle-icon"]')).toHaveAttribute("data-pinned", "false");
+    });
+
     it("offers a guest no Assign action on a person's best match (MUL-9883)", async () => {
       seed(memberListOptions("ws-test"), [
         { ...makeMember(ME, "Me Myself", "me@example.com"), role: "guest" },
@@ -1294,9 +1474,84 @@ describe("SearchCommand", () => {
           "snooze:hours_3",
           "snooze:tomorrow",
           "snooze:next_week",
+          "snooze:next_month",
+          "snooze:custom",
         ]);
         await user.type(screen.getByRole("combobox"), "1 day");
-        expect(renderedValues()).toEqual(["snooze:tomorrow"]);
+        expect(renderedValues()).toEqual(["snooze:typed", "snooze:tomorrow", "snooze:custom"]);
+        await user.clear(screen.getByRole("combobox"));
+        await user.type(screen.getByRole("combobox"), "in 5 weeks");
+        expect(renderedValues()).toEqual(["snooze:typed", "snooze:custom"]);
+        expect(screen.getByText("Snooze until Mon, Dec 21, 7:15 PM")).toBeInTheDocument();
+        await user.clear(screen.getByRole("combobox"));
+        await user.type(screen.getByRole("combobox"), "monday");
+        expect(renderedValues()).toEqual(["snooze:typed", "snooze:custom"]);
+        expect(screen.getByText("Snooze until Mon, Nov 23, 9:00 AM")).toBeInTheDocument();
+        await user.clear(screen.getByRole("combobox"));
+        await user.type(screen.getByRole("combobox"), "mond");
+        expect(renderedValues()).toEqual(["snooze:custom"]);
+        expect(screen.queryByRole("status")).not.toBeInTheDocument();
+        await user.clear(screen.getByRole("combobox"));
+        await user.type(screen.getByRole("combobox"), "60 周后");
+        expect(renderedValues()).toEqual(["snooze:custom"]);
+        expect(screen.getByRole("status")).toBeInTheDocument();
+        // Enter on an invalid query must stay in the input (not auto-open Custom),
+        // while ArrowDown + Enter still lets the user actively choose Custom.
+        await user.keyboard("{Enter}");
+        expect(mockOpenModal).not.toHaveBeenCalled();
+        await user.keyboard("{ArrowDown}{Enter}");
+        expect(mockOpenModal).toHaveBeenCalledWith("inbox-snooze", { onSnooze: expect.any(Function) });
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("hides the parse error when a snooze control action like 'cancel' matches", async () => {
+      queryData.set(JSON.stringify(snoozedInboxOptions("ws-test").queryKey), [
+        {
+          issue_id: issue.id,
+          item_id: "inbox-1",
+          snoozed_until: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
+          standalone: true,
+        },
+      ]);
+      const user = userEvent.setup();
+      renderSearch();
+      await user.type(input(), "snooze");
+      await user.click(await rowText("Snooze"));
+
+      await user.type(screen.getByRole("combobox"), "cancel");
+      expect(renderedValues()).toEqual(["snooze:cancel", "snooze:custom"]);
+      expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    });
+
+    it("parses natural language dates on the Due Date subpage and separates 'next week' from '7 days'", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      try {
+        vi.setSystemTime(new Date(2026, 11, 23, 10, 0)); // Wednesday Dec 23
+        const user = userEvent.setup();
+        renderSearch();
+        await user.type(input(), "due date");
+        await user.click(await rowText("Set due date..."));
+        await user.type(screen.getByRole("combobox"), "friday");
+        expect(renderedValues()).toEqual(["due:typed"]);
+        expect(screen.getByText("2026-12-25")).toBeInTheDocument();
+
+        await user.clear(screen.getByRole("combobox"));
+        await user.type(screen.getByRole("combobox"), "next week");
+        expect(renderedValues()).toEqual(["due:typed"]);
+        expect(screen.getByText("2026-12-28")).toBeInTheDocument();
+
+        await user.clear(screen.getByRole("combobox"));
+        await user.type(screen.getByRole("combobox"), "7 days");
+        expect(renderedValues()).toEqual(["due:typed"]);
+        expect(screen.getByText("2026-12-30")).toBeInTheDocument();
+
+        // Bare "12月" is an incomplete Chinese date prefix, NOT "+12 months" (2027-12-23).
+        await user.clear(screen.getByRole("combobox"));
+        await user.type(screen.getByRole("combobox"), "12月");
+        expect(renderedValues()).toEqual([]);
+        expect(screen.queryByText("2027-12-23")).not.toBeInTheDocument();
       } finally {
         vi.useRealTimers();
       }
@@ -1339,6 +1594,28 @@ describe("SearchCommand", () => {
         expect(api("batchUpdateIssues")).toHaveBeenCalledWith(["issue-a", "issue-b", "issue-c"], { priority: "urgent" }),
       );
       expect(api("updateIssue")).not.toHaveBeenCalled();
+    });
+
+    it("assigns the selection to Wei when pinyin also matches the unassigned option", async () => {
+      const user = userEvent.setup();
+      seed(memberListOptions("ws-test"), [
+        makeMember(ME, "Me Myself", "me@example.com"),
+        makeMember("user-wei", "Wei", "wei@example.com"),
+      ]);
+      api("batchUpdateIssues").mockResolvedValue({ updated: issues.length });
+      renderWithI18n(<SearchCommand />, { locale: "zh-Hans" });
+
+      await user.click(await rowText(zhHansSearch.issue.assign_to));
+      await user.type(screen.getByRole("combobox"), "wei");
+      expect(renderedValues()).toEqual(["assignee:none", "assignee:member:user-wei"]);
+      await user.keyboard("{Enter}");
+
+      await waitFor(() =>
+        expect(api("batchUpdateIssues")).toHaveBeenCalledWith(["issue-a", "issue-b", "issue-c"], {
+          assignee_type: "member",
+          assignee_id: "user-wei",
+        }),
+      );
     });
 
     it("previews the run fan-out before assigning the selection to an agent", async () => {
@@ -1394,6 +1671,42 @@ describe("SearchCommand", () => {
       expect(press(key, { shiftKey }).defaultPrevented).toBe(true);
       expect(useSearchStore.getState().open).toBe(true);
       expect(await screen.findByRole("navigation", { name: "Current menu" })).toHaveTextContent(`MUL-42${page}`);
+    });
+
+    it("moves the issue to the matching project when pinyin also matches the no-project option", async () => {
+      const user = userEvent.setup();
+      registerContext({ kind: "issue", issue });
+      seed(projectListOptions("ws-test"), { projects: [{ id: "proj-1", title: "物流" }] });
+      renderWithI18n(<SearchCommand />, { locale: "zh-Hans" });
+      press("P", { shiftKey: true });
+
+      await user.type(await screen.findByRole("combobox"), "wu");
+      expect(renderedValues()).toEqual(["project:none", "project:proj-1"]);
+      await user.keyboard("{Enter}");
+
+      await waitFor(() => expect(api("updateIssue")).toHaveBeenCalledWith("issue-1", { project_id: "proj-1" }));
+    });
+
+    it.each([
+      ["a", "unassigned", "assignee:none", { assignee_type: null, assignee_id: null }],
+      ["P", "no project", "project:none", { project_id: null }],
+    ] as const)("requires an explicit choice to clear after searching via %s", async (key, query, value, patch) => {
+      const user = userEvent.setup();
+      registerContext({ kind: "issue", issue });
+      renderSearch();
+      press(key, { shiftKey: key === "P" });
+
+      const field = await screen.findByRole("combobox");
+      expect(selectedValue()).toBe(value);
+      await user.type(field, query);
+      expect(renderedValues()).toEqual([value]);
+      expect(selectedValue()).toBeNull();
+      await user.keyboard("{Enter}");
+      expect(useSearchStore.getState().open).toBe(true);
+      expect(api("updateIssue")).not.toHaveBeenCalled();
+
+      await user.keyboard("{ArrowDown}{Enter}");
+      await waitFor(() => expect(api("updateIssue")).toHaveBeenCalledWith("issue-1", patch));
     });
 
     it("goes back to the palette root on Backspace", async () => {
@@ -1621,11 +1934,12 @@ describe("SearchCommand", () => {
       await waitFor(() => expect(handRow()).not.toHaveAttribute("data-disabled", "true"), { timeout: 2000 });
       fireEvent.click(handRow()!);
 
-      expect(mockOpenModal).toHaveBeenCalledWith("quick-create-issue", {
+      expect(mockOpenModal).toHaveBeenCalledWith("create-issue", {
         prompt: "让 Lambda 写一下发布说明",
         project_id: "proj-1",
         parent_issue_id: "issue-9",
         parent_issue_identifier: "MUL-9",
+        isolated_draft: true,
       });
       expect(useSearchStore.getState().open).toBe(false);
       expect(api("quickCreateIssue")).not.toHaveBeenCalled();
@@ -1640,7 +1954,7 @@ describe("SearchCommand", () => {
       expect(screen.getByText("No results found.")).toBeInTheDocument();
       fireEvent.keyDown(input(), { key: "Enter" });
 
-      expect(mockOpenModal).toHaveBeenCalledWith("quick-create-issue", { prompt });
+      expect(mockOpenModal).toHaveBeenCalledWith("create-issue", { prompt, isolated_draft: true });
       expect(api("quickCreateIssue")).not.toHaveBeenCalled();
     });
 
@@ -1651,6 +1965,61 @@ describe("SearchCommand", () => {
 
       await waitFor(() => expect(renderedValues()).toContain("command:theme"));
       expect(handRow()).toBeNull();
+    });
+  });
+
+  describe("a search that could not cover everything", () => {
+    const issue = () => ({
+      ...makeIssue({ id: "issue-812", identifier: "MUL-812", title: "Login callback fails" }),
+      match_source: "title",
+    });
+    const incomplete = "Comments weren't fully searched, so some issues may be missing.";
+    const retryRow = () => document.querySelector<HTMLElement>('[cmdk-item=""][data-value="retry-search"]');
+
+    it("says comments were not fully searched above the matches it found", async () => {
+      const user = userEvent.setup();
+      api("searchIssues").mockResolvedValue({ issues: [issue()], comments_incomplete: true });
+      renderSearch();
+      await user.type(input(), "login");
+
+      await waitFor(() => expect(screen.getByText(incomplete)).toBeInTheDocument(), { timeout: 2000 });
+      expect(renderedValues()).toContain("issue-812");
+      await waitFor(() => expect(selectedValue()).toBe("issue-812"));
+    });
+
+    it("does not claim there are no results when only comments are left", async () => {
+      const user = userEvent.setup();
+      api("searchIssues").mockResolvedValue({ issues: [], comments_incomplete: true });
+      renderSearch();
+      await user.type(input(), "login");
+
+      await waitFor(
+        () =>
+          expect(
+            screen.getByText("No matches in titles or descriptions. Comments weren't fully searched."),
+          ).toBeInTheDocument(),
+        { timeout: 2000 },
+      );
+      expect(screen.queryByText("No results found.")).toBeNull();
+    });
+
+    it("reports a failure instead of no results, and retries it", async () => {
+      const user = userEvent.setup();
+      api("searchIssues").mockRejectedValueOnce(new Error("503"));
+      renderSearch();
+      await user.type(input(), "login");
+
+      await waitFor(() => expect(screen.getByText("The search didn't finish.")).toBeInTheDocument(), {
+        timeout: 2000,
+      });
+      expect(screen.queryByText("No results found.")).toBeNull();
+      expect(selectedValue()).not.toBe("retry-search");
+
+      api("searchIssues").mockResolvedValue({ issues: [issue()] });
+      fireEvent.click(retryRow()!);
+      await waitFor(() => expect(renderedValues()).toContain("issue-812"), { timeout: 2000 });
+      expect(screen.queryByText("The search didn't finish.")).toBeNull();
+      expect(retryRow()).toBeNull();
     });
   });
 
@@ -2280,6 +2649,447 @@ describe("SearchCommand", () => {
       expect(values.indexOf("doc:doc-visited")).toBeLessThan(values.indexOf("doc:doc-unvisited"));
       // ...but does not leak +8 across groups to outrank the exact/prefix-matched Pages group.
       expect(values.indexOf("page:issues")).toBeLessThan(values.indexOf("doc:doc-visited"));
+    });
+  });
+
+  describe("settings search", () => {
+    it("finds settings anchors and navigates with ?tab=&section= instead of handing to agent", async () => {
+      const user = userEvent.setup();
+      renderSearch();
+      await user.type(input(), "Git");
+
+      const group = await screen.findByRole("group", { name: "Settings" });
+      expect(within(group).getAllByText("Settings › Code").length).toBeGreaterThanOrEqual(2);
+      expect(within(group).getByText("Settings › Profile")).toBeInTheDocument();
+      expect(renderedValues()).toContain("setting:profile#git-identity");
+      expect(renderedValues()).toContain("setting:code#github");
+      expect(renderedValues()).toContain("setting:code#agent-git-identity");
+      expect(selectedValue()).toBe("setting:profile#git-identity");
+
+      // Zero extra requests: notification preferences stays enabled:false.
+      expect(requestedKeys).not.toContain(
+        JSON.stringify(notificationPreferenceOptions("ws-test").queryKey),
+      );
+
+      fireEvent.keyDown(input(), { key: "Enter" });
+      expect(mockPush).toHaveBeenCalledWith("/ws-test/settings?tab=profile&section=git-identity");
+      expect(mockOpenModal).not.toHaveBeenCalled();
+    });
+
+    it("finds settings tabs and description-only matches (API tokens, shortcuts, MCP, side preview)", async () => {
+      const user = userEvent.setup();
+      renderSearch();
+
+      await user.type(input(), "API token");
+      expect(renderedValues()).toContain("setting:access#tokens");
+      fireEvent.keyDown(input(), { key: "Enter" });
+      expect(mockPush).toHaveBeenCalledWith("/ws-test/settings?tab=access&section=tokens");
+
+      act(() => useSearchStore.getState().setOpen(true));
+      mockPush.mockClear();
+      await user.clear(input());
+      await user.type(input(), "side preview");
+      const group = await screen.findByRole("group", { name: "Settings" });
+      expect(within(group).getByText(/Side preview/i)).toBeInTheDocument();
+      fireEvent.keyDown(input(), { key: "Enter" });
+      expect(mockPush).toHaveBeenCalledWith("/ws-test/settings?tab=preferences&section=issue-opening");
+    });
+
+    it("caps settings hits to 5 rows and hides them on empty or scoped queries", async () => {
+      const user = userEvent.setup();
+      renderSearch();
+
+      expect(renderedValues().some((v) => v.startsWith("setting:"))).toBe(false);
+
+      await user.type(input(), "e");
+      const settingValues = renderedValues().filter((v) => v.startsWith("setting:"));
+      expect(settingValues.length).toBeGreaterThan(0);
+      expect(settingValues.length).toBeLessThanOrEqual(5);
+
+      await user.clear(input());
+      await user.type(input(), ">git");
+      expect(renderedValues().some((v) => v.startsWith("setting:"))).toBe(false);
+
+      await user.clear(input());
+      await user.type(input(), "#git");
+      expect(renderedValues().some((v) => v.startsWith("setting:"))).toBe(false);
+
+      await user.clear(input());
+      await user.type(input(), "@git");
+      expect(renderedValues().some((v) => v.startsWith("setting:"))).toBe(false);
+    });
+
+    it("keeps matching pages, commands, and title-matched issues ahead of Settings", async () => {
+      const user = userEvent.setup();
+      api("searchIssues").mockResolvedValue({
+        issues: [
+          {
+            ...makeIssue({ id: "issue-git", identifier: "MUL-42", title: "Fix git push hook" }),
+            match_source: "title",
+          },
+        ],
+        total: 1,
+      });
+      renderSearch();
+
+      // Title-matched issue (word-prefix 60) stays ahead of Settings (19).
+      await user.type(input(), "git");
+      await waitFor(() => expect(renderedValues()).toContain("issue-git"), { timeout: 2000 });
+      const gitValues = renderedValues();
+      expect(gitValues.indexOf("issue-git")).toBeLessThan(gitValues.indexOf("setting:code#github"));
+      expect(selectedValue()).toBe("issue-git");
+
+      // Command "Change theme..." (60) stays ahead of Settings "Theme" (19).
+      await user.clear(input());
+      await user.type(input(), "theme");
+      const themeValues = renderedValues();
+      expect(themeValues.indexOf("command:theme")).toBeLessThan(
+        themeValues.indexOf("setting:appearance#theme"),
+      );
+      expect(selectedValue()).toBe("command:theme");
+    });
+
+    it("does not mis-navigate on immediate Enter for bare numbers or full identifiers before server results arrive, then lands on the issue once loaded", async () => {
+      const user = userEvent.setup();
+      let resolveSearch!: (value: { issues: unknown[]; total: number }) => void;
+      api("searchIssues").mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            resolveSearch = resolve;
+          }),
+      );
+      renderSearch();
+
+      // Typing "12" or "123" and pressing Enter before the debounced server
+      // search settles keeps the palette open instead of jumping to Auto-link PRs.
+      await user.type(input(), "12");
+      expect(renderedValues().some((v) => v.startsWith("setting:"))).toBe(false);
+      fireEvent.keyDown(input(), { key: "Enter" });
+      expect(mockPush).not.toHaveBeenCalled();
+      expect(mockOpenModal).not.toHaveBeenCalled();
+      expect(useSearchStore.getState().open).toBe(true);
+
+      await user.type(input(), "3");
+      expect(renderedValues().some((v) => v.startsWith("setting:"))).toBe(false);
+      fireEvent.keyDown(input(), { key: "Enter" });
+      expect(mockPush).not.toHaveBeenCalled();
+      expect(useSearchStore.getState().open).toBe(true);
+
+      await user.clear(input());
+      await user.type(input(), "MUL-123");
+      expect(renderedValues().some((v) => v.startsWith("setting:"))).toBe(false);
+      fireEvent.keyDown(input(), { key: "Enter" });
+      expect(mockPush).not.toHaveBeenCalled();
+      expect(useSearchStore.getState().open).toBe(true);
+
+      // Once the server returns MUL-123, Enter lands directly on the issue.
+      await waitFor(() => expect(resolveSearch).toBeDefined(), { timeout: 2000 });
+      act(() => {
+        resolveSearch({
+          issues: [
+            {
+              ...makeIssue({
+                id: "issue-123",
+                number: 123,
+                identifier: "MUL-123",
+                title: "Fix login redirect",
+              }),
+              match_source: "title",
+            },
+          ],
+          total: 1,
+        });
+      });
+      await waitFor(() => expect(selectedValue()).toBe("issue-123"));
+      fireEvent.keyDown(input(), { key: "Enter" });
+      expect(mockPush).toHaveBeenCalledWith("/ws-test/issues/MUL-123");
+
+      // Normal settings queries still respond immediately before server results land.
+      act(() => useSearchStore.getState().setOpen(true));
+      mockPush.mockClear();
+      api("searchIssues").mockImplementation(() => new Promise(() => {}));
+      await user.clear(input());
+      await user.type(input(), "side preview");
+      expect(selectedValue()).toBe("setting:preferences#issue-opening");
+      fireEvent.keyDown(input(), { key: "Enter" });
+      expect(mockPush).toHaveBeenCalledWith("/ws-test/settings?tab=preferences&section=issue-opening");
+    });
+
+    it("preserves Enter targets for page keywords and command keywords", async () => {
+      const user = userEvent.setup();
+      renderSearch();
+
+      // Page keyword "notifications" still opens Inbox on Enter ahead of Notifications settings.
+      await user.type(input(), "notifications");
+      expect(renderedValues()).toContain("setting:notifications");
+      expect(selectedValue()).toBe("page:inbox");
+      fireEvent.keyDown(input(), { key: "Enter" });
+      expect(mockPush).toHaveBeenCalledWith("/ws-test/inbox");
+
+      // Command keyword "mode" still opens Change theme submenu on Enter ahead of Appearance › Mode.
+      act(() => useSearchStore.getState().setOpen(true));
+      mockPush.mockClear();
+      await user.clear(input());
+      await user.type(input(), "mode");
+      expect(renderedValues()).toContain("setting:appearance#mode");
+      expect(selectedValue()).toBe("command:theme");
+      fireEvent.keyDown(input(), { key: "Enter" });
+      expect(screen.getByRole("navigation", { name: "Current menu" })).toHaveTextContent("Change theme");
+      expect(mockPush).not.toHaveBeenCalled();
+    });
+
+    it("keeps server snippet-only issues ahead of description-only settings", async () => {
+      const user = userEvent.setup();
+      api("searchIssues").mockResolvedValue({
+        issues: [
+          {
+            ...makeIssue({ id: "issue-desc-peek", number: 77, identifier: "MUL-77", title: "Layout polish" }),
+            match_source: "description",
+          },
+        ],
+        total: 1,
+      });
+      renderSearch();
+
+      await user.type(input(), "side preview");
+      await waitFor(() => expect(renderedValues()).toContain("issue-desc-peek"), { timeout: 2000 });
+      expect(renderedValues()).toContain("setting:preferences#issue-opening");
+      expect(selectedValue()).toBe("issue-desc-peek");
+    });
+
+    it("ranks title-matched Settings ahead of description-only server issue hits", async () => {
+      const user = userEvent.setup();
+      api("searchIssues").mockResolvedValue({
+        issues: [
+          {
+            ...makeIssue({ id: "issue-desc", identifier: "MUL-99", title: "Unrelated ticket" }),
+            match_source: "description",
+          },
+        ],
+        total: 1,
+      });
+      renderSearch();
+
+      await user.type(input(), "MCP");
+      await waitFor(() => expect(renderedValues()).toContain("issue-desc"), { timeout: 2000 });
+      const values = renderedValues();
+      expect(values.indexOf("setting:mcp")).toBeLessThan(values.indexOf("issue-desc"));
+      expect(selectedValue()).toBe("setting:mcp");
+    });
+
+    it("filters unreachable deployment and role-gated settings while keeping visible read-only items", async () => {
+      const user = userEvent.setup();
+      // Default test role is "member" and vcsIntegrationAvailable is false.
+      const memberView = renderSearch();
+      await user.type(input(), "Git");
+      expect(renderedValues()).not.toContain("setting:code#vcs");
+      expect(renderedValues()).toContain("setting:code#github");
+
+      await user.clear(input());
+      await user.type(input(), "Delete workspace");
+      expect(renderedValues()).not.toContain("setting:workspace#delete");
+
+      await user.clear(input());
+      await user.type(input(), "Private projects");
+      expect(renderedValues()).not.toContain("setting:workspace#private-projects");
+
+      await user.clear(input());
+      await user.type(input(), "Share links");
+      expect(renderedValues()).not.toContain("setting:members#links");
+
+      // Visible read-only workspace items stay searchable for plain members.
+      await user.clear(input());
+      await user.type(input(), "Pending invitations");
+      expect(renderedValues()).toContain("setting:members#invitations");
+
+      await user.clear(input());
+      await user.type(input(), "Leave workspace");
+      expect(renderedValues()).toContain("setting:workspace#leave");
+
+      // Enabling self-hosted Git surfaces the vcs entry and deep-links to ?section=vcs.
+      act(() => {
+        configStore.getState().setAuthConfig({ allowSignup: true, vcsIntegrationAvailable: true });
+      });
+      await user.clear(input());
+      await user.type(input(), "Self-hosted Git");
+      expect(selectedValue()).toBe("setting:code#vcs");
+      fireEvent.keyDown(input(), { key: "Enter" });
+      expect(mockPush).toHaveBeenCalledWith("/ws-test/settings?tab=code&section=vcs");
+      memberView.unmount();
+
+      // Admins see Share links but not owner-only Delete workspace / Private projects.
+      seed(memberListOptions("ws-test"), [
+        { ...makeMember(ME, "Me Myself", "me@example.com"), role: "admin" },
+      ]);
+      act(() => useSearchStore.getState().setOpen(true));
+      const adminView = renderSearch();
+      await user.type(input(), "Share links");
+      expect(renderedValues()).toContain("setting:members#links");
+      await user.clear(input());
+      await user.type(input(), "Delete workspace");
+      expect(renderedValues()).not.toContain("setting:workspace#delete");
+      adminView.unmount();
+
+      // Owners see Delete workspace and Private projects too.
+      seed(memberListOptions("ws-test"), [
+        { ...makeMember(ME, "Me Myself", "me@example.com"), role: "owner" },
+      ]);
+      act(() => useSearchStore.getState().setOpen(true));
+      renderSearch();
+      await user.type(input(), "Delete workspace");
+      expect(renderedValues()).toContain("setting:workspace#delete");
+      await user.clear(input());
+      await user.type(input(), "Private projects");
+      expect(renderedValues()).toContain("setting:workspace#private-projects");
+    });
+
+    it("deep-links channel results via ?tab=channels&section=<channel>", async () => {
+      const user = userEvent.setup();
+      renderSearch();
+      await user.type(input(), "Slack");
+      expect(selectedValue()).toBe("setting:channels#slack");
+      fireEvent.keyDown(input(), { key: "Enter" });
+      expect(mockPush).toHaveBeenCalledWith("/ws-test/settings?tab=channels&section=slack");
+    });
+
+    it("gates voice-input sub-items on the voice-input toggle while keeping tab, toggle, and available history", async () => {
+      const user = userEvent.setup();
+      (window as unknown as { desktopAPI: Record<string, unknown> }).desktopAPI = {
+        pickDirectory: vi.fn(),
+        voice: {
+          listModels: vi.fn(),
+          onModelsChanged: vi.fn(),
+          transcribe: vi.fn(),
+          history: { list: vi.fn() },
+        },
+      };
+      renderSearch();
+
+      // Voice input defaults to off: sub-items stay hidden, while the tab, toggle, and history remain searchable.
+      for (const hiddenQuery of ["Speech model", "Test microphone", "Vocabulary"]) {
+        await user.clear(input());
+        await user.type(input(), hiddenQuery);
+        expect(renderedValues().some((v) => v.startsWith("setting:voice-input#"))).toBe(false);
+      }
+
+      await user.clear(input());
+      await user.type(input(), "Voice input");
+      expect(renderedValues()).toContain("setting:voice-input");
+      expect(renderedValues()).toContain("setting:voice-input#voice-enabled");
+
+      await user.clear(input());
+      await user.type(input(), "History");
+      expect(renderedValues()).toContain("setting:voice-input#voice-history");
+
+      // Turning voice input on exposes the 8 sub-items and deep-links to their anchors.
+      act(() => useVoiceSettingsStore.getState().update({ enabled: true }));
+      await user.clear(input());
+      await user.type(input(), "Speech model");
+      expect(selectedValue()).toBe("setting:voice-input#voice-model");
+      fireEvent.keyDown(input(), { key: "Enter" });
+      expect(mockPush).toHaveBeenCalledWith("/ws-test/settings?tab=voice-input&section=voice-model");
+    });
+
+    it("respects guest permissions and feature flags", async () => {
+      const user = userEvent.setup();
+      // Feature-flagged tabs stay hidden until enabled.
+      const memberView = renderSearch();
+      await user.type(input(), "Plugins");
+      expect(renderedValues()).not.toContain("setting:plugins");
+
+      act(() => {
+        configStore.getState().setFeatureFlags({
+          [PLUGINS_V1_FLAG]: true,
+          [BILLING_WORKSPACE_SUBSCRIPTIONS_FLAG]: true,
+        });
+      });
+      await waitFor(() => expect(renderedValues()).toContain("setting:plugins"));
+
+      await user.clear(input());
+      await user.type(input(), "Billing");
+      expect(renderedValues()).toContain("setting:billing");
+      memberView.unmount();
+
+      // Guests see personal settings (including API tokens) but never workspace
+      // settings or workspace-scoped MCP/logs entries.
+      seed(memberListOptions("ws-test"), [
+        { ...makeMember(ME, "Me Myself", "me@example.com"), role: "guest" },
+      ]);
+      renderSearch();
+      await user.type(input(), "Git");
+      expect(renderedValues()).toContain("setting:profile#git-identity");
+      expect(renderedValues()).not.toContain("setting:code#github");
+      await user.clear(input());
+      await user.type(input(), "External clients");
+      expect(renderedValues()).not.toContain("setting:access#mcp");
+      await user.clear(input());
+      await user.type(input(), "Logs");
+      expect(renderedValues()).not.toContain("setting:access#logs");
+      await user.clear(input());
+      await user.type(input(), "API token");
+      expect(renderedValues()).toContain("setting:access#tokens");
+    });
+
+    it("includes desktop device tabs only inside the desktop shell", async () => {
+      const user = userEvent.setup();
+      const webView = renderSearch();
+      await user.type(input(), "Daemon");
+      expect(renderedValues()).not.toContain("setting:daemon");
+      webView.unmount();
+
+      (window as unknown as { desktopAPI: { pickDirectory: () => void } }).desktopAPI = {
+        pickDirectory: vi.fn(),
+      };
+      renderSearch();
+      await user.type(input(), "Daemon");
+      expect(renderedValues()).toContain("setting:daemon");
+      const group = await screen.findByRole("group", { name: "Settings" });
+      expect(within(group).getByText("Settings › This device")).toBeInTheDocument();
+      fireEvent.keyDown(input(), { key: "Enter" });
+      expect(mockPush).toHaveBeenCalledWith("/ws-test/settings?tab=daemon");
+    });
+
+    it("supports Chinese labels, breadcrumbs, and pinyin queries", async () => {
+      const user = userEvent.setup();
+      const zhWrapper = ({ children }: { children: ReactNode }) => (
+        <I18nProvider locale="zh-Hans" resources={getTestResources("zh-Hans")}>
+          {children}
+        </I18nProvider>
+      );
+      render(<SearchCommand />, { wrapper: zhWrapper });
+      const zhInput = screen.getByPlaceholderText(zhHansSearch.placeholder);
+
+      await user.type(zhInput, "Git");
+      const group = await screen.findByRole("group", { name: "设置" });
+      expect(within(group).getByText("设置 › 个人资料")).toBeInTheDocument();
+      expect(within(group).getAllByText("设置 › 代码托管").length).toBeGreaterThanOrEqual(2);
+
+      // Searching "通知" keeps Inbox page as Enter target ahead of Notifications settings.
+      await user.clear(zhInput);
+      await user.type(zhInput, "通知");
+      expect(renderedValues()).toContain("setting:notifications");
+      expect(selectedValue()).toBe("page:inbox");
+
+      await user.clear(zhInput);
+      await user.type(zhInput, "kuaijiejian");
+      expect(renderedValues()).toContain("setting:shortcuts");
+
+      // English keywords also find localized settings entries and direct sub-views in non-English locales.
+      await user.clear(zhInput);
+      await user.type(zhInput, "shortcut");
+      expect(renderedValues()).toContain("setting:shortcuts");
+
+      for (const [queryText, expectedValue] of [
+        ["Issue labels", "setting:taxonomy#issue"],
+        ["Skill labels", "setting:taxonomy#skill"],
+        ["properties", "setting:taxonomy#properties"],
+        ["External clients", "setting:access#mcp"],
+        ["Logs", "setting:access#logs"],
+      ] as const) {
+        await user.clear(zhInput);
+        await user.type(zhInput, queryText);
+        expect(selectedValue(), `query="${queryText}"`).toBe(expectedValue);
+      }
     });
   });
 });

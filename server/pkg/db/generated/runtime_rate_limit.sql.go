@@ -30,6 +30,38 @@ func (q *Queries) GetRuntimeRateLimit(ctx context.Context, runtimeID pgtype.UUID
 	return i, err
 }
 
+const listWorkspaceRuntimeRateLimits = `-- name: ListWorkspaceRuntimeRateLimits :many
+SELECT runtime_id, workspace_id, snapshot, observed_at, updated_at
+FROM runtime_rate_limit
+WHERE workspace_id = $1
+`
+
+func (q *Queries) ListWorkspaceRuntimeRateLimits(ctx context.Context, workspaceID pgtype.UUID) ([]RuntimeRateLimit, error) {
+	rows, err := q.db.Query(ctx, listWorkspaceRuntimeRateLimits, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []RuntimeRateLimit{}
+	for rows.Next() {
+		var i RuntimeRateLimit
+		if err := rows.Scan(
+			&i.RuntimeID,
+			&i.WorkspaceID,
+			&i.Snapshot,
+			&i.ObservedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const upsertRuntimeRateLimit = `-- name: UpsertRuntimeRateLimit :exec
 INSERT INTO runtime_rate_limit (runtime_id, workspace_id, snapshot, observed_at)
 VALUES ($1, $2, $3, $4)

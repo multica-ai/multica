@@ -201,11 +201,25 @@ func (m *Manager) Load() error {
 		}
 	}
 	for _, e := range m.envs {
-		if e.live() && e.rec.State == StateStarting {
+		if !e.live() {
+			continue
+		}
+		go reapInherited(e.rec.PID)
+		if e.rec.State == StateStarting {
 			go m.probe(e)
 		}
 	}
 	return nil
+}
+
+// reapInherited collects the exit of an adopted start command. A daemon that
+// replaced itself in place is still its parent, and an unreaped process keeps
+// its group alive for groupAlive. Any other daemon is not the parent, and Wait
+// returns at once.
+func reapInherited(pid int) {
+	if p, err := os.FindProcess(pid); err == nil {
+		_, _ = p.Wait()
+	}
 }
 
 // Start starts the named environment from the repository config found at or
@@ -354,6 +368,21 @@ func (m *Manager) Snapshot() []Environment {
 	}
 	sortEnvironments(out)
 	return out
+}
+
+// HasActive never holds up a health probe behind a start or stop. While
+// the manager is changing, callers cannot safely assume it is idle.
+func (m *Manager) HasActive() bool {
+	if !m.mu.TryLock() {
+		return true
+	}
+	defer m.mu.Unlock()
+	for _, e := range m.envs {
+		if e.live() {
+			return true
+		}
+	}
+	return false
 }
 
 // Tick expires environments past their TTL, notices adopted ones that died,

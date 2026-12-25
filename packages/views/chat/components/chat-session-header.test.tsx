@@ -79,6 +79,39 @@ describe("ChatSessionHeader breadcrumb", () => {
     ).toBeTruthy();
   });
 
+  it("opens the session menu on single-click and enters rename from it", () => {
+    const agent = { id: "agent-1", name: "Lambda" } as Agent;
+    render(
+      <I18nProvider locale="en" resources={TEST_RESOURCES}>
+        <ChatSessionHeader session={session} agent={agent} />
+      </I18nProvider>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Original title" }));
+    // Single-click opens menu rather than immediately turning into an input.
+    expect(screen.queryByRole("textbox", { name: RENAME_LABEL })).not.toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: "Agent settings" })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: "Archive chat" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("menuitem", { name: "Rename chat" }));
+    expect(screen.getByRole("textbox", { name: RENAME_LABEL })).toHaveValue("Original title");
+  });
+
+  it("enters inline rename directly on double-click without leaving the menu open", () => {
+    render(
+      <I18nProvider locale="en" resources={TEST_RESOURCES}>
+        <ChatSessionHeader session={session} agent={null} />
+      </I18nProvider>,
+    );
+
+    const titleBtn = screen.getByRole("button", { name: "Original title" });
+    fireEvent.click(titleBtn);
+    fireEvent.dblClick(titleBtn);
+
+    expect(screen.getByRole("textbox", { name: RENAME_LABEL })).toHaveValue("Original title");
+    expect(screen.queryByRole("menuitem", { name: "Archive chat" })).not.toBeInTheDocument();
+  });
+
   it("opens the agent's settings from the ⋯ menu", () => {
     const agent = { id: "agent-1", name: "Lambda" } as Agent;
     render(
@@ -128,7 +161,7 @@ function startRename(): HTMLInputElement {
       <button type="button">{OUTSIDE_LABEL}</button>
     </>,
   );
-  fireEvent.click(screen.getByRole("button", { name: "Original title" }));
+  fireEvent.dblClick(screen.getByRole("button", { name: "Original title" }));
   return screen.getByRole("textbox", { name: RENAME_LABEL });
 }
 
@@ -149,6 +182,18 @@ describe("ChatSessionHeader rename keyboard behavior", () => {
     expect(updateMutate).not.toHaveBeenCalled();
     expect(input).toBeInTheDocument();
     expect(input).toHaveValue("yanjiu");
+  });
+
+  it("submits when the page goes away", () => {
+    const input = startRename();
+    fireEvent.change(input, { target: { value: "Renamed chat" } });
+
+    fireEvent(window, new Event("pagehide"));
+
+    expect(updateMutate).toHaveBeenCalledExactlyOnceWith({
+      sessionId: "session-1",
+      title: "Renamed chat",
+    });
   });
 
   it("submits once on a normal Enter", () => {
@@ -260,7 +305,7 @@ describe("ChatSessionHeader rename keyboard behavior", () => {
         <ChatSessionHeader session={session} agent={null} />
       </I18nProvider>,
     );
-    fireEvent.click(screen.getByRole("button", { name: "Original title" }));
+    fireEvent.dblClick(screen.getByRole("button", { name: "Original title" }));
     expect(screen.getByRole("textbox", { name: RENAME_LABEL })).toBeInTheDocument();
 
     rerender(

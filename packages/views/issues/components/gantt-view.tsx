@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
@@ -10,7 +10,7 @@ import type { GanttZoom } from "@multica/core/issues/stores/view-store";
 import { projectListOptions } from "@multica/core/projects/queries";
 import type { Issue, IssueStatusCategory } from "@multica/core/types";
 import { issueStatusCategory, statusColumnKeys } from "@multica/core/issues";
-import { dateOnlyToUTCDate } from "@multica/core/issues/date";
+import { dateOnlyToUTCDate, todayDateOnly } from "@multica/core/issues/date";
 import { cn } from "@multica/ui/lib/utils";
 import {
   Tooltip,
@@ -363,18 +363,22 @@ function ScheduledRow({
     <IssueActionsContextMenu issue={issue}>
       <div
         {...{ [PEEK_TARGET_ATTR]: issue.id }}
-        className="flex border-b border-foreground/5 hover:bg-accent/30 transition-colors"
+        data-peeked={peeked ? "" : undefined}
+        className={cn(
+          "group/gantt-row flex border-b border-foreground/5 transition-colors hover:bg-accent/30",
+          peeked && "bg-brand/8 hover:bg-brand/11",
+        )}
         style={{ height: ROW_HEIGHT }}
       >
-        {/* Sticky label cell — it also carries the peeked mark, since its
-            opaque background covers the row's own. */}
+        {/* Sticky label cell — carries the opaque peeked brand tint so scrolled
+            timeline bars never show through, without a leading inset bar. */}
         <AppLink
           href={p.issueDetail(issueRouteRef(issue))}
           newTabTitle={issue.identifier}
           className={cn(
             "sticky left-0 z-1 flex shrink-0 items-center gap-2 border-r bg-background px-3 text-body min-w-0",
             peeked &&
-              "bg-[color-mix(in_oklab,var(--brand)_6%,var(--background))] shadow-[inset_2px_0_0_var(--brand)]",
+              "bg-[color-mix(in_oklab,var(--brand)_8%,var(--background))] group-hover/gantt-row:bg-[color-mix(in_oklab,var(--brand)_11%,var(--background))]",
           )}
           style={{ width: LEFT_COL_WIDTH }}
           {...peekLinkProps}
@@ -455,6 +459,29 @@ function ScheduledRow({
 
 // GanttView — public component
 
+// Issue dates live on a UTC-aligned axis, but the viewer's calendar
+// determines which column means today. Recheck on return from sleep.
+function useGanttToday() {
+  const [day, setDay] = useState(todayDateOnly);
+  useEffect(() => {
+    let timer: number;
+    function refresh() {
+      window.clearTimeout(timer);
+      const now = new Date();
+      setDay(todayDateOnly());
+      const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+      timer = window.setTimeout(refresh, midnight.getTime() - now.getTime());
+    }
+    refresh();
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, []);
+  return useMemo(() => dateOnlyToUTCDate(day)!, [day]);
+}
+
 const GANTT_SCROLL_KEY = "gantt";
 
 export function GanttView({ issues }: { issues: Issue[] }) {
@@ -469,7 +496,7 @@ export function GanttView({ issues }: { issues: Issue[] }) {
   const statusCatalog = useIssueStatuses(useWorkspaceId());
   const statusOrder = useMemo(() => statusColumnKeys(statusCatalog, true), [statusCatalog]);
 
-  const today = useMemo(() => startOfDayUTC(new Date()), []);
+  const today = useGanttToday();
   const dayPx = DAY_PX_BY_ZOOM[zoom];
 
   // `issues` is already the canvas set: the surface applies the shared
@@ -505,24 +532,45 @@ export function GanttView({ issues }: { issues: Issue[] }) {
   // restored horizontal offset replaces the jump to today on mount.
   const restoreScrollRef = useRestoredScrollRef(GANTT_SCROLL_KEY);
   const restoredLeft = useRestoredScrollEntry(GANTT_SCROLL_KEY)?.left ?? 0;
-  const keepRestoredLeftRef = useRef(restoredLeft > 0);
+  const previousAxis = useRef<{ el: HTMLDivElement; start: Date; dayPx: number } | null>(null);
+  // The offset the scroller was last left at. A shorter axis commits before
+  // any effect runs and the browser clamps scrollLeft right away, so reading
+  // it back would lose the dates that were in view.
+  const lastLeft = useRef(0);
+  const keepRestoredLeft = useRef(restoredLeft > 0);
   const attachScroller = useCallback(
     (el: HTMLDivElement | null) => {
       scrollRef.current = el;
       restoreScrollRef(el);
+      if (el && el !== previousAxis.current?.el) lastLeft.current = el.scrollLeft;
     },
     [restoreScrollRef],
   );
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
-    if (keepRestoredLeftRef.current) {
-      keepRestoredLeftRef.current = false;
+    // The empty state unmounts the scroller; a new one starts fresh.
+    const prev = previousAxis.current?.el === el ? previousAxis.current : null;
+    previousAxis.current = { el, start: range.start, dayPx };
+    if (!prev && keepRestoredLeft.current) {
+      keepRestoredLeft.current = false;
+      lastLeft.current = el.scrollLeft;
       return;
     }
-    const target = Math.max(0, LEFT_COL_WIDTH + todayOffsetDays * dayPx - 240);
-    el.scrollLeft = target;
-  }, [todayOffsetDays, dayPx]);
+    keepRestoredLeft.current = false;
+    if (prev && prev.dayPx === dayPx) {
+      const shift = daysBetween(range.start, prev.start) * dayPx;
+      if (shift === 0) return;
+      // Keep the same dates in view when midnight or the issue set shifts
+      // the range.
+      el.scrollLeft = Math.max(0, lastLeft.current + shift);
+    } else {
+      // The sticky issue column covers the first LEFT_COL_WIDTH pixels.
+      const visibleWidth = Math.max(0, el.clientWidth - LEFT_COL_WIDTH);
+      el.scrollLeft = Math.max(0, todayOffsetDays * dayPx - Math.min(240, visibleWidth / 2));
+    }
+    lastLeft.current = el.scrollLeft;
+  }, [range.start, dayPx, todayOffsetDays]);
 
   if (scheduled.length === 0) {
     return (
@@ -573,6 +621,9 @@ export function GanttView({ issues }: { issues: Issue[] }) {
       {/* Body — single scroll container drives both vertical + horizontal */}
       <div
         ref={attachScroller}
+        onScroll={(e) => {
+          lastLeft.current = e.currentTarget.scrollLeft;
+        }}
         data-tab-scroll-root={GANTT_SCROLL_KEY}
         className="flex-1 min-h-0 overflow-auto"
       >

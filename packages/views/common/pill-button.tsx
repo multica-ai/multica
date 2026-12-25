@@ -44,6 +44,7 @@ export function PillButton({
         className,
       )}
       {...props}
+      data-mc="pill-button"
     >
       {children}
     </button>
@@ -90,6 +91,7 @@ export function ClearablePillButton({
   const clearable = !!onClear && !disabled;
   return (
     <span
+      data-mc="pill-button"
       className={cn(
         PILL_CHROME,
         !disabled && "hover:bg-accent/60",

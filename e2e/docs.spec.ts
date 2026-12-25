@@ -498,6 +498,94 @@ test("comment on selected text, reply, find it again after reload, resolve and r
   await expect(panel.getByRole("group", { name: selected! })).toContainText("1 reply");
 });
 
+test("comment on the whole doc without selecting text, detach a selection quote without losing draft, resolve and reopen", async ({ page }) => {
+  const doc = await api.createDoc(
+    "Quarterly roadmap",
+    "We have three priorities this quarter: Product, GTM, and monetization.\n\nKeep the milestones focused.",
+  );
+  await page.goto(`/${slug}/docs/${doc.id}`);
+  const editor = page.locator('.ProseMirror[contenteditable="true"]').first();
+  await expect(editor).toBeVisible();
+
+  // Opening an empty Comments panel focuses the docked bottom composer immediately.
+  await page.getByRole("button", { name: "Comments", exact: true }).click();
+  const panel = page.getByRole("complementary", { name: "Comments" });
+  await expect(panel).toBeVisible();
+  const bottomComposer = panel.locator('[data-doc-comment-composer] .ProseMirror[contenteditable="true"]');
+  await expect(bottomComposer).toBeFocused();
+
+  await page.keyboard.type("Overall direction looks clear — add ARR targets for monetization.");
+  await panel.locator("[data-doc-comment-composer]").getByRole("button", { name: "Comment", exact: true }).click();
+
+  const docThread = panel.getByRole("group", { name: "Document comment" });
+  await expect(docThread).toContainText("Overall direction looks clear — add ARR targets for monetization.");
+  await expect(docThread.getByText("Text changed")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /^Comments\s*1$/ })).toBeVisible();
+  // Document-level comments never paint highlights or claim the text changed.
+  expect(await page.evaluate(() => (CSS.highlights.get("doc-comment")?.size ?? 0) + (CSS.highlights.get("doc-comment-active")?.size ?? 0))).toBe(0);
+
+  const commentShortcut = process.platform === "darwin" ? "Meta+Shift+KeyM" : "Control+Shift+KeyM";
+
+  // Selecting text attaches a removable quote to the same bottom composer;
+  // removing it keeps the typed text and posts as a document-level comment.
+  await editor.getByText("monetization", { exact: false }).dblclick();
+  await expect(page.getByRole("button", { name: "Create issue", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Comment", exact: true }).first().click();
+  await expect(panel.locator("[data-composer-quote]")).toBeVisible();
+  await expect(bottomComposer).toBeFocused();
+  await page.keyboard.type("Actually this applies to the entire roadmap.");
+  await panel.getByRole("button", { name: "Remove quote", exact: true }).click();
+  await expect(panel.locator("[data-composer-quote]")).toHaveCount(0);
+  await expect(bottomComposer).toContainText("Actually this applies to the entire roadmap.");
+
+  // Re-attaching a quote via the comment shortcut, clearing the selection, and
+  // pressing the shortcut again clears the stale quote while preserving draft text.
+  await editor.getByText("Keep the milestones focused.").dblclick({ position: { x: 20, y: 10 } });
+  await page.keyboard.press(commentShortcut);
+  await expect(panel.locator("[data-composer-quote]")).toBeVisible();
+  await editor.getByText("We have three priorities", { exact: false }).click({ position: { x: 20, y: 10 } });
+  await page.keyboard.press(commentShortcut);
+  await expect(panel.locator("[data-composer-quote]")).toHaveCount(0);
+  await expect(bottomComposer).toBeFocused();
+  await expect(bottomComposer).toContainText("Actually this applies to the entire roadmap.");
+  await panel.locator("[data-doc-comment-composer]").getByRole("button", { name: "Comment", exact: true }).click();
+  await expect(page.getByRole("button", { name: /^Comments\s*2$/ })).toBeVisible();
+
+  // After reload, both document-level discussions remain open without Text changed badges.
+  await page.reload();
+  await page.getByRole("button", { name: /^Comments\s*2$/ }).click();
+  await expect(panel.getByRole("group", { name: "Document comment" })).toHaveCount(2);
+  await expect(panel.getByText("Text changed")).toHaveCount(0);
+
+  // Resolve and reopen a document-level discussion from its author row; also
+  // verify unsent reply drafts survive pressing the comment shortcut and
+  // clicking the expanded author row collapses the card.
+  const firstThread = panel.getByRole("group", { name: "Document comment" }).first();
+  await firstThread.click();
+  const replyComposer = firstThread.locator('.ProseMirror[contenteditable="true"]');
+  await expect(replyComposer).toBeVisible();
+  await replyComposer.click();
+  await page.keyboard.type("Unsent reply draft survives shortcut.");
+  await page.keyboard.press(commentShortcut);
+  await expect(replyComposer).toHaveCount(0);
+  await expect(bottomComposer).toBeFocused();
+  await firstThread.click();
+  await expect(replyComposer).toContainText("Unsent reply draft survives shortcut.");
+  await firstThread.locator("[data-thread-header]").click();
+  await expect(replyComposer).toHaveCount(0);
+  await firstThread.click();
+  await firstThread.getByRole("button", { name: "Resolve", exact: true }).click();
+  await expect(panel.getByRole("tab", { name: "Open 1" })).toBeVisible();
+  await expect(panel.getByRole("tab", { name: "Resolved 1" })).toBeVisible();
+
+  // Resolved tab hides the docked composer.
+  await panel.getByRole("tab", { name: "Resolved 1" }).click();
+  await expect(panel.locator("[data-doc-comment-composer]")).toBeHidden();
+  await panel.getByRole("button", { name: "Reopen", exact: true }).click();
+  await expect(panel.getByRole("tab", { name: "Open 2" })).toHaveAttribute("aria-selected", "true");
+  await expect(panel.locator("[data-doc-comment-composer]")).toBeVisible();
+});
+
 test("create a personal doc, publish it to a workspace folder, and reclaim it", async ({
   page,
 }) => {
@@ -536,4 +624,51 @@ test("create a personal doc, publish it to a workspace folder, and reclaim it", 
   await expect.poll(async () => (await api.getDoc(docId)).visibility).toBe("private");
   expect((await api.getDoc(docId)).folder_id).toBeNull();
   await expect(privateBadge).toBeVisible();
+});
+
+test("mention a personal doc in an issue without showing its title to teammates", async ({
+  page,
+  browser,
+  baseURL,
+}, info) => {
+  const shot = { animations: "disabled", style: "nextjs-portal { display: none; }" } as const;
+  const doc = await api.createDoc("Launch plan draft", "Only for me.", undefined, "private");
+  const issue = await api.createIssue("Prepare the launch");
+  await page.goto(`/${slug}/issues/${issue.identifier}`);
+
+  // The composer is a static shell until it is clicked.
+  await page.getByTestId("comment-composer-shell").click();
+  const composer = page.locator('[data-mc=comment-composer] .ProseMirror[contenteditable="true"]').first();
+  await composer.click();
+  await page.keyboard.type("See @Launch plan");
+  const option = page.getByRole("button", { name: /Launch plan draft/ });
+  await expect(option.getByRole("img", { name: "Private doc" })).toBeVisible();
+  await page.screenshot({ path: info.outputPath("mention-private-doc.png"), ...shot });
+  await option.click();
+  // The author keeps seeing the real title.
+  await expect(composer.locator(".doc-chip")).toHaveText("Launch plan draft");
+  await page.keyboard.press("ControlOrMeta+Enter");
+  const link = page.locator(`a[href$="/docs/${doc.id}"]`);
+  await expect(link).toHaveText("Launch plan draft");
+  await page.screenshot({ path: info.outputPath("mention-author.png"), ...shot });
+
+  const teammate = new TestApiClient();
+  const email = `docs-teammate-${Date.now()}-${info.workerIndex}@multica.ai`;
+  await teammate.login(email, "Sam Rivera");
+  await api.addMemberByEmail(email);
+  await teammate.markUserOnboarded();
+  const context = await browser.newContext({ baseURL, viewport: { width: 1440, height: 1000 } });
+  await context.addInitScript((token) => {
+    localStorage.setItem("multica_token", token!);
+    localStorage.setItem("multica:chat:isOpen", "false");
+  }, teammate.getToken());
+  const other = await context.newPage();
+  await other.goto(`/${slug}/issues/${issue.identifier}`);
+  const hidden = other.locator(`a[href$="/docs/${doc.id}"]`);
+  await expect(hidden).toHaveText("Private doc");
+  await expect(other.getByText("Launch plan draft")).toHaveCount(0);
+  await other.screenshot({ path: info.outputPath("mention-teammate.png"), ...shot });
+  await hidden.click();
+  await expect(other.getByText("Doc not found", { exact: true })).toBeVisible();
+  await context.close();
 });

@@ -17,6 +17,7 @@
     "chats": "Chats",
     "skills": "Skills",
     "docs": "Documentos",
+    "settings": "Configurações",
     "cancelled": "Cancelada",
     "recent": "Recentes",
     "workspaces": "Espaços de trabalho",
@@ -42,11 +43,14 @@
     "new_autopilot": "Nova automação",
     "chat_with_agent": "Conversar com um agente",
     "change_theme": "Alterar tema...",
+    "cycle_page_width": "Alternar largura da página",
     "send_feedback": "Enviar feedback",
     "copy_issue_link": "Copiar link da tarefa",
     "copy_identifier": "Copiar identificador ({{identifier}})",
     "fold_all_comments": "Recolher todos os comentários",
-    "unfold_all_comments": "Expandir todos os comentários"
+    "unfold_all_comments": "Expandir todos os comentários",
+    "switch_to_classic_layout": "Alternar para o layout clássico",
+    "switch_to_new_layout": "Alternar para o novo layout"
   },
   "issue": {
     "change_status": "Alterar status...",
@@ -76,7 +80,7 @@
     "copy_link": "Copiar link do projeto"
   },
   "agent": {
-    "chat": "Conversar com {{name}}",
+    "chat": "Novo chat com {{name}}",
     "assign_issue": "Atribuir uma tarefa a {{name}}...",
     "new_issue": "Nova tarefa para {{name}}",
     "pin_in_chat": "Fixar no chat",
@@ -117,7 +121,8 @@
   "theme": {
     "light": "Claro",
     "dark": "Escuro",
-    "system": "Sistema"
+    "system": "Sistema",
+    "browse_store": "Explorar loja de temas..."
   },
   "toast": {
     "link_copied": "Link copiado",
@@ -131,6 +136,12 @@
     "update_failed": "Falha ao atualizar",
     "assigned": "{{identifier}} atribuída a {{name}}"
   },
+  "search_status": {
+    "comments_incomplete": "Nem todos os comentários foram pesquisados, então podem faltar tarefas.",
+    "no_title_matches": "Nenhuma correspondência em títulos ou descrições. Nem todos os comentários foram pesquisados.",
+    "failed": "A pesquisa não foi concluída.",
+    "retry": "Tentar novamente"
+  },
   "empty": {
     "no_results": "Nenhum resultado encontrado.",
     "no_labels": "Nenhuma etiqueta",
@@ -143,7 +154,7 @@
   },
   "best": {
     "assign": "Atribuir {{subject}} a {{name}}",
-    "chat": "Conversar com {{name}}",
+    "chat": "Novo chat com {{name}}",
     "new_issue_in": "Nova tarefa em {{name}}"
   },
   "types": {

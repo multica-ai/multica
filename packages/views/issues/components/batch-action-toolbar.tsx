@@ -62,6 +62,7 @@ export function BatchActionToolbar({
   issues,
   placement = "absolute",
   clearSelectionOnApply = false,
+  compact = false,
 }: {
   /**
    * The universe of selectable issues at this call site (the same list the
@@ -87,6 +88,12 @@ export function BatchActionToolbar({
    * failed write keeps the selection so the user can retry.
    */
   clearSelectionOnApply?: boolean;
+  /**
+   * Compact mode for narrow split panes (such as ProjectWorkbench): shows
+   * Status, Assignee, Priority, and More directly on the bar and moves
+   * Labels, Project, and Due date into the More menu so nothing clips.
+   */
+  compact?: boolean;
 }) {
   const { t } = useT("issues");
   const selection = useIssueSurfaceSelection();
@@ -354,7 +361,11 @@ export function BatchActionToolbar({
     },
   };
 
-  const barButton = <Button variant="ghost" size="sm" disabled={loading} />;
+  const barButton = compact ? (
+    <Button variant="ghost" size="xs" className="px-2" disabled={loading} />
+  ) : (
+    <Button variant="ghost" size="sm" disabled={loading} />
+  );
   // Editors opened from a menu anchor on the "More" button.
   const editorAnchor = (
     <button
@@ -443,37 +454,43 @@ export function BatchActionToolbar({
           align="center"
         />
 
-        {/* Labels */}
-        <BatchLabelPicker
-          issues={selectedIssues}
-          onApply={handleLabels}
-          open={labelsOpen}
-          onOpenChange={setLabelsOpen}
-          triggerRender={barButton}
-          trigger={t(($) => $.batch.labels)}
-        />
+        {/* Labels, Project, Due date stay inline on full-width bars and move
+            into the More overflow menu on compact split panes so the bar never clips. */}
+        {!compact && (
+          <>
+            {/* Labels */}
+            <BatchLabelPicker
+              issues={selectedIssues}
+              onApply={handleLabels}
+              open={labelsOpen}
+              onOpenChange={setLabelsOpen}
+              triggerRender={barButton}
+              trigger={t(($) => $.batch.labels)}
+            />
 
-        {/* Project */}
-        <ProjectPicker
-          projectId={sharedProject}
-          onUpdate={handleBatchUpdate}
-          open={projectOpen}
-          onOpenChange={setProjectOpen}
-          triggerRender={barButton}
-          trigger={t(($) => $.batch.project)}
-          align="center"
-        />
+            {/* Project */}
+            <ProjectPicker
+              projectId={sharedProject}
+              onUpdate={handleBatchUpdate}
+              open={projectOpen}
+              onOpenChange={setProjectOpen}
+              triggerRender={barButton}
+              trigger={t(($) => $.batch.project)}
+              align="center"
+            />
 
-        {/* Due date */}
-        <DueDatePicker
-          dueDate={sharedDueDate ?? null}
-          onUpdate={handleBatchUpdate}
-          open={dueOpen}
-          onOpenChange={setDueOpen}
-          triggerRender={barButton}
-          trigger={t(($) => $.batch.due_date)}
-          align="center"
-        />
+            {/* Due date */}
+            <DueDatePicker
+              dueDate={sharedDueDate ?? null}
+              onUpdate={handleBatchUpdate}
+              open={dueOpen}
+              onOpenChange={setDueOpen}
+              triggerRender={barButton}
+              trigger={t(($) => $.batch.due_date)}
+              align="center"
+            />
+          </>
+        )}
 
         {/* More: the remaining fields, copy links and delete */}
         <span className="relative inline-flex">
@@ -482,7 +499,8 @@ export function BatchActionToolbar({
               render={
                 <Button
                   variant="ghost"
-                  size="sm"
+                  size={compact ? "xs" : "sm"}
+                  className={compact ? "px-1.5" : undefined}
                   disabled={loading}
                   aria-label={t(($) => $.batch.more)}
                   title={t(($) => $.batch.more)}
@@ -495,6 +513,7 @@ export function BatchActionToolbar({
               <BatchMenuItems
                 primitives={dropdownPrimitives}
                 variant="more"
+                includeCompactOverflow={compact}
                 {...menuProps}
                 onClose={() => setMoreOpen(false)}
               />

@@ -168,7 +168,7 @@ multica view delete "Urgent bugs"
 - Filter flags take names (status, label, project, member, agent) and resolve
   them before writing; `--property` takes the `issue list --property` forms,
   `--negate <filter>` makes a filter "is not". Layout flags (`--view-mode`,
-  `--grouping`, `--sort`, ...) are in `multica view create --help`.
+  `--grouping`, `--list-grouping`, `--sort`, ...) live in `view create --help`.
 - `--scope` (`workspace` default, `my`, or a project via `--project <name>`)
   is fixed at creation. Views start private and owned by the runtime owner.
 - `update` changes only what its flags name; a list flag replaces that
@@ -464,7 +464,7 @@ multica issue wakeup create <issue> --until-issue <other-issue-id> --until-issue
 - `wakeup create <issue> --kind at --after 10m --instruction-file ./instruction.md` schedules one run. Alternatively use `--at <RFC3339>`.
 - `wakeup create <issue> --kind every --every 1h --instruction-file ./instruction.md` schedules a repeating check. Or use `--kind cron --cron '0 * * * *' --timezone Asia/Shanghai`.
 - `--max-fires N` (1–1000) caps how many runs a repeating rule starts: every, cron, or `--mode continuous`. A once rule rejects it. Continuous event rules, conditions included, default to 20. The run that reaches the cap is still created, then the rule pauses with `paused_reason=max_fires`. Turning the rule back on clears the pause and restarts the count.
-- `wakeup checkin <issue> <wakeup-id> --note "..."` ends a scheduled check (every or cron) that found nothing worth a reply. Only the running run that rule started may call it, and that run's `[WAKEUP]` block gives the exact command. The note (1–500 characters) is kept on the run and shows in the rule's run history and the issue timeline. The run then ends without a comment. When something changed, needs attention, or the check is done, post a comment instead.
+- `wakeup checkin <issue> <wakeup-id> --note "..."` ends a scheduled check (every or cron) or a user-created continuous raw-event wakeup that found nothing worth a reply. Only the running run that rule started may call it, and that run's `[WAKEUP]` block gives the exact command. Once rules, `--until-*` conditions, system rules, `--on-timeout wake` runs, and runs joined by another wakeup must still post a comment. The note (1–500 characters) is kept on the run and shows in the rule's run history and the issue timeline. The run then ends without a comment. When something needs attention, requires a reply, or the rule's work is done, post a comment instead.
 - `wakeup list <issue>` / `wakeup get <issue> <id>` show the saved configuration, next time and latest run. `wakeup runs <issue> <id>` lists the rule's latest ten runs with their triggers, check-in notes and whether each commented. Only promise that a reminder is arranged after creation succeeds.
 - `wakeup trigger <issue> <id>` queues one run now, as if the rule fired. It is refused on a closed issue, or while the rule is turned off or paused for a loop or burst. `wakeup delete <issue> <id>` removes the rule and its pending inputs and withdraws its runs that have not started.
 - `wakeup update <issue> <id>` uses the same flags as create and replaces the whole configuration, explicitly re-enabling it. Supply all intended fields. Old unclaimed work is withdrawn.
@@ -481,7 +481,7 @@ GitHub tools. A failed run does not imply its business goal is complete.
 Automatic retry chains are not followed by event filters; subscribe to a new run
 if needed. Once the goal is met, disable any continuous configuration. Every
 wakeup runs under ordinary execution and comment delivery rules; the one
-exception is a scheduled check that ends with `wakeup checkin`.
+exception is a wakeup run whose `[WAKEUP]` block offers `wakeup checkin`.
 
 Self-trigger protection excludes the registering run and runs started by the
 same rule when their source identity is available. Your own comments and issue

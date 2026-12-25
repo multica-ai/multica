@@ -9,7 +9,7 @@ Au quotidien, dans Multica, vous manipulez principalement deux types d'identifia
 
 ## Sessions de connexion du navigateur
 
-Après une connexion par code de vérification envoyé par e-mail ou via Google, Multica stocke un JWT dans un cookie HttpOnly nommé `multica_auth`. Le navigateur l'envoie automatiquement ; JavaScript ne peut pas le lire directement.
+Après une connexion par code de vérification envoyé par e-mail, via Google ou avec une [clé d'accès](/two-step-verification), Multica stocke un JWT dans un cookie HttpOnly nommé `multica_auth`. Le navigateur l'envoie automatiquement ; JavaScript ne peut pas le lire directement.
 
 Par défaut, une session dure 30 jours, mais il ne s'agit pas d'un compte à rebours depuis la connexion : une session utilisée en continu est réémise avant son expiration, si bien que rester connecté n'oblige pas à se reconnecter à intervalles réguliers. Elle n'est réémise qu'une fois passée la moitié de sa durée de vie ; une session inutilisée peut donc prendre fin moins de 30 jours après sa dernière utilisation. Les administrateurs d'instances auto-hébergées peuvent ajuster cette durée de vie avec `AUTH_TOKEN_TTL` ; voir [Configuration de la connexion et de l'inscription](/auth-setup#durée-de-vie-des-sessions). La déconnexion efface les cookies d'authentification et CSRF du navigateur courant.
 
@@ -19,7 +19,7 @@ Les cookies du navigateur ne sont pas faits pour être copiés dans des scripts 
 
 Un jeton d'accès personnel (PAT) commence par `mul_` et représente votre compte. Il peut accéder à tous les espaces de travail et à toutes les API auxquels vous avez accès : protégez-le comme un mot de passe.
 
-Lorsque vous créez un jeton dans **Paramètres → Jetons d'API**, vous indiquez un nom et choisissez une expiration de 30 jours, 90 jours ou 1 an, ou « Sans expiration » ; 90 jours est présélectionné. Le jeton complet n'est affiché qu'une seule fois ; une fois fermé, Multica ne conserve que :
+Lorsque vous créez un jeton dans **Paramètres → Accès développeur → Jetons API**, vous indiquez un nom et choisissez une expiration de 30 jours, 90 jours ou 1 an, ou « Sans expiration » ; 90 jours est présélectionné. Le jeton complet n'est affiché qu'une seule fois ; une fois fermé, Multica ne conserve que :
 
 - le hachage du jeton ;
 - les premiers caractères, pour l'identifier ;
@@ -27,7 +27,7 @@ Lorsque vous créez un jeton dans **Paramètres → Jetons d'API**, vous indique
 
 La valeur complète ne peut pas être récupérée. Si vous la perdez, révoquez l'ancien jeton et créez-en un nouveau.
 
-Les jetons statiques `mul_` limités à [Multica MCP](/multica-mcp) (`mcp:read` ou `mcp:read` + `mcp:write`, liés à un seul espace de travail) sont créés et révoqués dans **Paramètres → Multica MCP** plutôt que dans **Paramètres → Jetons d'API**, et ne peuvent pas accéder aux endpoints REST, daemon ou WebSocket généraux.
+Les jetons statiques `mul_` limités à [Multica MCP](/multica-mcp) (`mcp:read` ou `mcp:read` + `mcp:write`, liés à un seul espace de travail) sont créés et révoqués dans **Paramètres → Accès développeur → Clients externes (MCP)** plutôt que dans **Paramètres → Accès développeur → Jetons API**, et ne peuvent pas accéder aux endpoints REST, daemon ou WebSocket généraux.
 
 <Callout type="warning">
 Ne mettez pas de PAT dans des dépôts, des tâches, des commentaires, des captures d'écran ou des journaux, et ne le passez pas directement dans des commandes shell qui sont conservées.
@@ -79,7 +79,7 @@ Les requêtes API sont limitées par appelant selon un seau percé : un seau con
 
 - **Jetons d'accès personnels** : un seau par personne et par espace de travail, partagé par tous les jetons de cette personne. L'espace de travail est celui auquel le jeton est lié, ou celui que nomme l'en-tête `X-Workspace-ID` ou le paramètre de requête `workspace_id`. Les requêtes sans espace de travail partagent un seau de plus par personne, tout comme celles qui nomment leur espace de travail par son slug ou nomment deux ID différents.
 - **Sessions de connexion** sur le web, Desktop et mobile, comptées à part des jetons : un script qui épuise sa limite ne vous empêche pas d'utiliser l'application.
-- **Exécutions d'agents** : le jeton temporaire de chaque exécution a son propre seau.
+- **Exécutions d'agents** : un seau par propriétaire d'agent et par espace de travail, partagé par toutes les exécutions des agents de cette personne et compté à part de ses jetons. Un agent sans propriétaire est compté pour le propriétaire du runtime sur lequel il s'exécute.
 - **Échecs d'authentification**, par adresse IP.
 
 Sur Multica Cloud, la limite des jetons d'accès personnels dépend de l'offre de l'espace de travail. Les instances auto-hébergées ne sont pas limitées tant qu'un administrateur ne fixe pas de limites ; voir [Variables d'environnement](/environment-variables).
@@ -104,11 +104,11 @@ Attendez la durée de `Retry-After` avant la requête suivante ; le CLI affiche 
 
 `multica auth logout` supprime uniquement le PAT enregistré dans le profil CLI courant ; la déconnexion sur le web supprime uniquement les cookies du navigateur courant. Aucune des deux ne révoque le jeton d'accès personnel côté serveur.
 
-Si un jeton a pu fuiter, révoquez-le immédiatement dans **Paramètres → Jetons d'API**. Une fois révoqué, le PAT ne peut plus jamais être utilisé, et les autres machines et scripts qui l'avaient enregistré perdent également l'accès.
+Si un jeton a pu fuiter, révoquez-le immédiatement dans **Paramètres → Accès développeur → Jetons API**. Une fois révoqué, le PAT ne peut plus jamais être utilisé, et les autres machines et scripts qui l'avaient enregistré perdent également l'accès.
 
 ## Jetons OAuth 2.1 de Multica MCP
 
-Les clients MCP externes connectés via [Multica MCP](/multica-mcp) OAuth 2.1 reçoivent un jeton d'accès `moa_` valable 1 heure et un jeton de rafraîchissement rotatif `mor_` valable 30 jours (la réutilisation d'un jeton de rafraîchissement déjà renouvelé ou révoqué révoque immédiatement toute la famille d'autorisations). Les jetons `moa_` fonctionnent uniquement sur les endpoints MCP et sont refusés sur les routes REST et daemon. Déconnectez un client à tout moment dans **Paramètres → Multica MCP → Connexions** pour révoquer immédiatement son autorisation et ses jetons.
+Les clients MCP externes connectés via [Multica MCP](/multica-mcp) OAuth 2.1 reçoivent un jeton d'accès `moa_` valable 1 heure et un jeton de rafraîchissement rotatif `mor_` valable 30 jours (la réutilisation d'un jeton de rafraîchissement déjà renouvelé ou révoqué révoque immédiatement toute la famille d'autorisations). Les jetons `moa_` fonctionnent uniquement sur les endpoints MCP et sont refusés sur les routes REST et daemon. Déconnectez un client à tout moment dans **Paramètres → Accès développeur → Clients externes (MCP)** pour révoquer immédiatement son autorisation et ses jetons.
 
 ## Jetons temporaires pour les exécutions d'agents
 

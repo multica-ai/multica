@@ -26,3 +26,31 @@ describe("image optimization paths", () => {
     },
   );
 });
+
+describe("NEXT_SKIP_TYPECHECK", () => {
+  it("keeps Next.js build typechecking enabled by default", () => {
+    expect(nextConfig.typescript?.ignoreBuildErrors).toBeUndefined();
+  });
+
+  it("enables typescript.ignoreBuildErrors only when NEXT_SKIP_TYPECHECK=1", async () => {
+    const prev = process.env.NEXT_SKIP_TYPECHECK;
+    try {
+      process.env.NEXT_SKIP_TYPECHECK = "1";
+      vi.resetModules();
+      const { default: skippedConfig } = await import("./next.config");
+      expect(skippedConfig.typescript?.ignoreBuildErrors).toBe(true);
+
+      process.env.NEXT_SKIP_TYPECHECK = "0";
+      vi.resetModules();
+      const { default: strictConfig } = await import("./next.config");
+      expect(strictConfig.typescript?.ignoreBuildErrors).toBeUndefined();
+    } finally {
+      if (prev === undefined) {
+        delete process.env.NEXT_SKIP_TYPECHECK;
+      } else {
+        process.env.NEXT_SKIP_TYPECHECK = prev;
+      }
+      vi.resetModules();
+    }
+  });
+});

@@ -148,3 +148,39 @@ func TestAutopilotPlansForScopeKeepsLatenessGuard(t *testing.T) {
 		t.Fatalf("past the lateness bound: plans = %v, want none", plans)
 	}
 }
+
+// During the New York fall-back, 01:30 occurs at both 05:30 and 06:30 UTC.
+// Fixed daily slots fire once. An edit at the first instant cannot replay
+// it during the repeated hour, but the next day's 01:30 is eligible.
+func TestAutopilotScheduleEditPreservesRetriesAndNextSlot(t *testing.T) {
+	first := time.Date(2025, 11, 2, 5, 30, 0, 0, time.UTC)
+	second := first.Add(time.Hour)
+	tomorrow := second.Add(24 * time.Hour)
+	cache := newAutopilotScheduleCache()
+	cache.replace(map[string]autopilotTriggerConfig{"t": {CronExpression: "30 1 * * *", Timezone: "America/New_York", ScheduleChangedAt: first, LastFiredAt: first.Add(-24 * time.Hour)}})
+	plan := autopilotPlansForScope(cache, 0)
+	for _, tc := range []struct {
+		name   string
+		now    time.Time
+		latest LatestPlanInfo
+		want   time.Time
+	}{
+		{"exclusive boundary", first.Add(time.Minute), LatestPlanInfo{}, time.Time{}},
+		{"repeated hour", second.Add(time.Minute), LatestPlanInfo{}, time.Time{}},
+		{"next occurrence", tomorrow.Add(time.Minute), LatestPlanInfo{}, tomorrow},
+		{"retry", first.Add(time.Minute), LatestPlanInfo{Found: true, PlanTime: first.Add(-24 * time.Hour), Status: "FAILED", Attempt: 1, MaxAttempts: 3}, first.Add(-24 * time.Hour)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := plan(t.Context(), Scope{ID: "t"}, tc.now, tc.latest)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.want.IsZero() && len(got) == 0 {
+				return
+			}
+			if len(got) != 1 || !got[0].Equal(tc.want) {
+				t.Fatalf("plans %v, want %v", got, tc.want)
+			}
+		})
+	}
+}

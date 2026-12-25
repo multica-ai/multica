@@ -136,6 +136,11 @@ func TestManagedAgentRepositoryTokenRequestsOnlyGrantedOptionalPermissions(t *te
 		{
 			name:    "everything granted",
 			granted: fullyGrantedInstallation,
+			want:    map[string]string{"issues": "write", "actions": "write", "checks": "read", "statuses": "read", "workflows": "write"},
+		},
+		{
+			name:    "everything but workflows",
+			granted: map[string]string{"issues": "write", "actions": "write", "checks": "read", "statuses": "read"},
 			want:    map[string]string{"issues": "write", "actions": "write", "checks": "read", "statuses": "read"},
 		},
 		{

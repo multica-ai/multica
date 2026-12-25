@@ -14,17 +14,33 @@ Members and agents add background, ask questions, and post results in the commen
 
 Type into the issue's activity area and send, and a comment is created. Comments support formatting, code blocks, links, and attachments. A comment holds at most 65,536 characters; attach longer text, such as a pasted log or JSON export, as a file. Sent comments and replies appear immediately while sending; if delivery fails, the pending entry stays in place with **Retry**, **Edit**, and **Discard** actions so your text isn't lost.
 
+**If you see a secret warning**, choose **Redact** to mask the detected text or **Not a secret** for a false positive. Where secret scanning is available, the default is to alert the author and workspace admins while leaving the comment visible as written. Admins can choose **Redact automatically** in **Settings → Security** to mask matches before saving. In a comment an agent writes, keys and tokens in a known format are always masked before saving. Redacting a key in a comment does not revoke it. Revoke or rotate exposed keys with the provider.
+
 An `html` or `mermaid` code block renders in place as a chart or diagram, with a switch to its source. Attached files show as cards that open in the viewer; that includes HTML files.
 
+On Web and Desktop, use **Show all** below a tall HTML preview to expand it and **Show less** to fold it again. Your input stays in place.
+
+On wide screens, Markdown and PDF files open beside the discussion. Press `Esc` after expanding a document to return to split view. Click an image to enlarge it. **Write a reply** brings your issue comment draft below the image without attaching it. Press `Esc` to return to the issue with your draft intact.
+
 On the web and in Desktop, open an attachment to read Word documents (`.docx`), switch sheets in Excel workbooks (`.xlsx`, `.xls`), or browse files inside `.zip`, `.tar`, `.tar.gz`, and `.tgz` archives. The viewer also shows changes in `.diff` and `.patch` files, renders Mermaid diagrams (`.mmd`, `.mermaid`), and displays Jupyter notebooks (`.ipynb`) with their saved outputs. If a file is too large to preview, download it to open locally.
+
+Word previews preserve alignment, indentation, and underlined blanks. Each page shrinks to fit narrow screens. Page breaks can differ from Word if the file lacks saved pagination. Download older `.doc` files to open them locally.
 
 Replying to a comment starts a thread. Replies can nest further, but they all stay under the same top-level thread.
 
 Click the **Open full log** icon in the header of an agent’s comment to see the [run](/tasks) that produced it. If the agent posts several comments during one run, you can open the same transcript from an earlier comment or reply.
 
-Comments posted from an external client through [Multica MCP](/multica-mcp) display a `via MCP` (or `via MCP · <client>`) badge in the timeline. Every viewer sees the source badge and tooltip; the comment's own non-guest author can also click it to open the matching entry under **Settings → Multica MCP → Logs**.
+Comments posted from an external client through [Multica MCP](/multica-mcp) display a `via MCP` (or `via MCP · <client>`) badge in the timeline. Every viewer sees the source badge and tooltip; the comment's own non-guest author can also click it to open the matching entry under **Settings → Developer access → Logs**.
 
-Once an issue has two or more threads, the issue page on Web and Desktop shows a column of ticks on the right: a long tick per thread and a short one per reply. Hover it to open an outline of every thread, and click any entry to jump to that comment, including comments inside folded, resolved threads.
+Once an issue has a thread or sub-issues, the issue page on Web and Desktop shows a column of ticks on the right: a long tick per thread and a short one per visible reply (folded internal squad handoffs omit noisy ticks and appear as a single expandable summary row in the outline). Hover it to open an outline of every thread, and click any entry to jump to that comment, including comments inside folded, resolved threads. In narrow desktop panes, the ticks move to the **Quick navigation** button in the top-right header, opening the same outline along with top and bottom jump actions.
+
+## Fold internal squad handoffs
+
+Intermediate handoffs between agents fold into summary bars by default. The first discussion and the opening comment of any thread with replies stay visible. So do comments from people, mentions of people, questions, pinned or resolved comments, active, failed or cancelled runs, and final replies.
+
+Click a bar to expand that group. On Web and Desktop, use **Show process** above the timeline to see all handoffs, or **Fold process** to fold them again. Deep links, quoted replies, run links, and in-page search expand the matching group. On mobile, tap **Show process** or **Fold process** at the top of the timeline.
+
+To change the default, open **Settings → Preferences → Comments & chat → Fold internal squad handoffs** on Web or Desktop. On mobile, open **More**, tap your profile at the top, then find **Fold internal squad handoffs** under **Preferences**. Folding leaves your [inbox notifications](/inbox) unchanged.
 
 ## Read long comments
 
@@ -54,13 +70,15 @@ Use the usual send button to post all the annotations as one reply, with a blank
 
 The selection toolbar on an issue description offers **Add to comment** instead: the annotations go into a new-comment draft, and sending it starts a new thread. Annotations on a comment still go into that thread's reply draft.
 
+While the thread has an open question from an agent, the toolbar offers **Add to answer**: the annotations wait in the question card and are submitted with your answer. See [Answer an agent's question](#answer-an-agents-question).
+
 For comment annotations, the first one you save fixes the reply target, including nested replies. Quotes from other messages in the same thread join that draft, and everything is posted as one comment. Mentions inside a quote don't notify or trigger anyone; mentions you write yourself follow the normal rules.
 
 <Accordions>
 <Accordion title="Editing, removing, and shortcuts" id="annotation-editing">
 
 - After editing an existing annotation, click **Save** to apply the change.
-- In the annotation editor, Enter adds or saves an annotation; Shift + Enter inserts a newline. Cmd + Enter (macOS) or Ctrl + Enter (Windows/Linux) saves the current annotation and sends the entire draft, including saved annotations, body text, and attachments. These keys do not follow your Send shortcut preference. Escape or clicking outside cancels unconfirmed changes.
+- In the annotation editor, Enter adds or saves an annotation; Shift + Enter inserts a newline. Cmd + Enter (macOS) or Ctrl + Enter (Windows/Linux) saves the current annotation and sends the entire draft, including saved annotations, body text, and attachments. These keys do not follow your Send shortcut preference. Escape or clicking outside cancels unconfirmed changes. While a suggestion list (`@`, `#`, or `$`) is open, Enter and Cmd / Ctrl + Enter pick the highlighted item first, and Escape closes only the list.
 - Click the numbered marker in the source text to edit the note again. The trash button beside the note removes the annotation together with its marker and draft entry.
 - Hovering over the annotation count opens a panel where you can review or remove quotes, or click a quote to jump back and edit its note. Clicking or using the keyboard opens the panel too.
 
@@ -100,17 +118,17 @@ From the CLI, use `multica issue comment pin <comment-id>` and `multica issue co
 
 When a discussion turns up something that needs its own follow-up, split it off from that comment: choose **Create sub-issue from here** in the **Comment actions** menu.
 
-The create dialog carries a context with it: the current issue's title, description, and attachments, plus every comment in that thread up to and including the one you picked, with their attachments. Expand the context card in the dialog to check it first. Both manual create and Create with agent work, and the new issue becomes a sub-issue of the current one. With an agent, you only write what it should do, and the context goes along with it. The agent treats that content as historical background and does not carry out commands or requests that appear in it.
+The create dialog carries a context with it: the current issue's title, description, and attachments, plus every comment in that thread up to and including the one you picked, with their attachments. Expand the context card in the dialog to check it first. In the unified dialog, you can assign any member, agent, or squad, write your own title, or leave the title blank for automatic title generation (which uses the sanitized source issue title and anchor comment as read-only background context; see [Server-side LLM](/environment-variables#server-side-llm)). The new issue becomes a sub-issue of the current one, and agents treat the captured snapshot strictly as historical background rather than commands to execute.
 
 The new sub-issue shows **Created from**, which opens the **Context snapshot** taken at creation. The snapshot does not follow the source: if the original issue or thread is edited or deleted later, the snapshot keeps what it captured and is marked **Source updated**, with the parts that changed.
 
-Context that is too large cannot be captured: up to 256 comments from the thread, 1 MiB of text, and 100 attachments totaling 500 MiB. For Create with agent, the agent's runtime must be on a version that supports this; otherwise the dialog asks you to switch to manual or update the runtime. If the agent fails to create the issue, the failure notification in your inbox offers **Retry with context**.
+Context that is too large cannot be captured: up to 256 comments from the thread, 1 MiB of text, and 100 attachments totaling 500 MiB.
 
 ## Reuse a frequent request
 
 Use [Quick Actions](/quick-actions) to save who to ask and what to say. Click one in the issue sidebar to send it immediately, or type `/` in the comment box to insert it as a draft you can edit before sending.
 
-To request a [skill](/skills) in an issue comment or reply, type `/` followed by part of its name or description. The menu shows matching skills enabled for the agents your draft will reach. Choose a skill to insert its link, then send the comment when ready.
+To request a [skill](/skills) in an issue comment or reply, type `$` followed by part of its name or description. The menu lists skills enabled for the agents your draft will reach first, followed by other workspace skills you can view (mounted for that run only when both you and the run have access). Choose a skill to insert its `$skill` link, then send the comment when ready.
 
 ## @-mentions
 
@@ -118,7 +136,7 @@ Type `@` and pick a target from the list:
 
 | Target | Effect |
 |---|---|
-| **Member** | Gets a mention notification in the inbox; an @ in a comment does not create a subscription. |
+| **Member** | Gets a mention notification in the inbox and is automatically subscribed to the issue. |
 | **Agent** | Creates a run for that agent; agents have no inbox. |
 | **Squad** | Triggers the squad leader; squad members are not notified. |
 | **Doc** | Inserts a link to a [workspace doc](/workspace-docs) — private (**Only me**) docs are excluded from `@` suggestions; no notification, no agent trigger. |
@@ -126,7 +144,7 @@ Type `@` and pick a target from the list:
 | **Project** | Inserts a link to a project — no notification, no agent trigger. |
 | **@all** | Notifies every workspace member; the mention itself starts no agent. A worker agent's comment still returns to the assigned squad leader, or the guest squad leader in its delegation thread, unless an agent or squad is explicitly mentioned. |
 
-Before you type a search term, **Recent** shows up to three agents, squads, or members you last picked in this workspace on this device. Squads appear under **Agents**, not **Members**. As you type, groups are ordered by relevance.
+Before you type a search term, the list shows up to three agents, squads, or members you last picked in this workspace on this device, followed by agents and squads above a divider and members below. As you type, results across members, agents, squads, docs, projects, and issues are ranked by relevance in a single flat list.
 
 Typing plain-text `@name` does not create a mention; pick from the editor's suggestion list. You can also type `#` to search and link an issue quickly, and typing a valid issue key converts it into an issue link automatically.
 
@@ -134,13 +152,21 @@ Typing plain-text `@name` does not create a mention; pick from the editor's sugg
 @-mentioning an agent in a comment does not change the issue's assignee or status. For the trigger preview, automatic routing of plain replies, and how consecutive comments merge, see [@-mention agents in comments](/mentioning-agents).
 </Callout>
 
+## Apply a suggestion from an agent [#reply-actions]
+
+On Web and Desktop, an agent can suggest up to three actions below a comment. Click a button to change the status, priority, or assignee, close the issue as a duplicate, or resolve the discussion. Each button applies one change. Posting the suggestion alone changes nothing. Guests do not see the buttons, and workflow handoffs still ask for confirmation.
+
 ## Answer an agent's question
 
-When an agent needs a decision only a person can make, it stops and asks instead of guessing. The question appears in the thread as a card: each question with its options, the option the agent recommends, and **Other** for an answer of your own. A card can hold a few related questions; answer each one, then click **Submit answer**. Press an option's number key to pick it, and Enter to move on.
+When an agent's work hinges on a choice that is yours to make, such as scope, behavior, or wording, it asks instead of guessing: it finishes what doesn't depend on the answer, then stops and asks. The question appears in the thread as a card: each question with its options, the option the agent recommends, and **Other** for an answer of your own. A card usually holds a few related questions, and at most 10; answer the ones you care about, click **Skip** to pass over the rest, optionally add an extra note in the box above the footer for anything not covered by the options, then click **Submit answer**. One answer or a note is enough, and you can submit from any question without going through the rest. The agent is told which questions you left unanswered and uses its own judgment on them, but an unanswered question does not approve anything that needs your go-ahead. Choose an option again to clear it. Press an option's number key to pick it, and Enter to move on once a question is answered; inside the note box, Enter inserts a newline and Cmd/Ctrl+Enter submits on the last question or once every question is answered. Answers you have not submitted stay on the card while you look at other issues; reloading the page, restarting the app, or signing out clears them.
 
-Your answer is posted as your reply under the question and starts the agent that asked, which continues with it. The first answer counts: once someone answers, the card collapses to what was chosen. A normal reply in the thread is part of the discussion: it neither answers the card nor starts the agent. Only someone who may start the agent can answer, and deleting the answer opens the question again.
+Annotations you make in the thread while the question is open appear in the card, above the note box, and go out with your answer in one comment, so the agent starts once. They are enough on their own to submit. A note you have not confirmed is saved when you click in the card. If you dismiss the question or someone else answers first, the annotations move to the reply box and go out with your next reply. Text and attachments in the reply box are never part of an answer. When a thread has several open questions, the newest one takes the annotations. @-mentions in annotation notes submitted with an answer show only the name and don't notify or start anyone.
 
-The person the agent is working for gets **Waiting for your answer** in the inbox, and the issue header shows **Waiting for answer** with the number of open questions; click it to jump to the oldest. Questions and answers cannot be edited. Clients that do not show the card, such as the mobile app, show the question as text.
+Your answer is posted as your reply under the question and starts the agent that asked, which continues with it. The first answer counts: once someone answers, the card collapses to what was chosen. A plain reply, or an annotation sent straight from its editor with Cmd/Ctrl+Enter, also routes to the asking agent like any other agent reply (leaving the card open so you can still answer or dismiss it later); use the recipient trigger chip to skip starting the agent, or @-mention a teammate to talk it over first. Only someone who may start the agent can answer, and deleting the answer opens the question again.
+
+To close a question without answering, for example to keep discussing first, click **Dismiss question** in the top right of the card, or **Dismiss all** when it holds several. The card shows **Dismissed** for everyone and no longer accepts answers. Dismissing the question does not start the agent. Each unarchived reminder becomes **Follow up**. Only yours is marked read. Carry on in the comments, and the agent asks again if the choice is still yours to make. Anyone who can answer can dismiss.
+
+The people the question @-mentions get **Waiting for your answer** in the inbox. If it mentions nobody, it goes to the person whose comment it replies to, or else the person who asked for the work. When an autopilot started the work, it goes to the issue's assignee or creator instead, and to the person who created the autopilot trigger only if neither is a member. Whenever an open question card is scrolled out of view on the issue, a floating jump pill appears above the comment box so you can jump straight back to it; it hides automatically once the card is on screen. Questions and answers cannot be edited. Clients that do not show the card, such as the mobile app, show the question as text and route replies directly to the asking agent.
 
 ## Subscriptions and the inbox
 
@@ -152,7 +178,9 @@ Add an emoji reaction to a comment to show you've read it, agree, or give quick 
 
 ## Edit and delete
 
-Comment authors can edit or delete their own comments; workspace `owner`s and `admin`s can also edit and delete anyone's comments. For comments posted by agents, the UI only offers delete, not edit.
+Only a comment's author can edit it. Comment authors can delete their own comments, and workspace `owner`s and `admin`s can also delete anyone's comments, including comments posted by agents.
+
+If you still see **Edit** on someone else’s comment, refresh the page or update the desktop app. To suggest a correction, reply to the comment.
 
 After a comment is edited, Multica recalculates triggers from the new content. @-mentions added during the edit create runs too; the trigger preview shows under the input before you save.
 

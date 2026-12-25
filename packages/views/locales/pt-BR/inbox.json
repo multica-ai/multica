@@ -56,13 +56,31 @@
       "days": "{{count}} d"
     },
     "archived_title": "Arquivadas",
+    "waiting_title": "Aguardando",
     "snoozed_title": "Adiados",
     "archived_empty": "Nenhuma notificação arquivada",
     "unarchive_tooltip": "Desarquivar",
     "actions_aria": "Ações da notificação",
     "load_more": "Carregar mais",
     "loading_more": "Carregando...",
-    "retry": "Tentar novamente"
+    "retry": "Tentar novamente",
+    "needs_me_title": "Precisa de mim",
+    "updates_title": "Atualizações",
+    "working_title": "Em andamento",
+    "needs_me_caught_up": "Nada aguardando você",
+    "needs_me_caught_up_hint": "Perguntas, menções e falhas aparecem aqui",
+    "working_display_settings": "Configurações de exibição",
+    "working_settings_title": "Visualização em andamento",
+    "working_compact_label": "Visualização compacta",
+    "working_compact_hint": "Linhas únicas para mostrar mais tarefas",
+    "working_workspace_label": "Mostrar todo o espaço",
+    "working_workspace_hint": "Incluir tarefas ativas da equipe não seguidas",
+    "working_sidebar_label": "Mostrar contador na barra lateral",
+    "working_sidebar_hint": "Exibir tarefas em andamento ao lado da caixa de entrada",
+    "working_scope_all_badge": "Todos",
+    "working_workspace_others": "Outros do espaço",
+    "working_collapse_aria": "Recolher seção",
+    "working_expand_aria": "Expandir seção"
   },
   "detail": {
     "select_prompt": "Selecione uma notificação para ver os detalhes",
@@ -75,23 +93,14 @@
     "quick_create_failed_body": "O agente não criou a tarefa desta vez. Seu texto está salvo abaixo, então você pode enviá-lo de novo.",
     "technical_details": "Detalhes técnicos",
     "resubmit": "Enviar novamente",
-    "autopilot_quota_exceeded_body": "Este espaço de trabalho atingiu o limite de {{limit}} execuções de automação no período atual. Novas execuções de automação não serão iniciadas até que a cota seja redefinida {{resetAt}}, ou até que o espaço de trabalho atualize o plano ou compre mais execuções.",
-    "app_tool_calls_quota_exceeded_body": "Este espaço de trabalho usou todas as {{limit}} chamadas de apps deste mês. Os agentes não podem executar ferramentas de apps até que a cota seja redefinida {{resetAt}}, ou até que o espaço de trabalho atualize o plano ou adicione licenças.",
+    "app_tool_calls_quota_exceeded_body": "Este espaço de trabalho usou todas as suas {{limit}} chamadas de apps. Os agentes não podem executar ferramentas de apps até que a cota seja redefinida {{resetAt}}, ou até que o espaço de trabalho atualize o plano ou adicione licenças.",
     "app_tool_calls_quota_action": "Gerenciar faturamento",
     "project_owner_joined_body": "{{name}} é proprietário do espaço de trabalho e adicionou a si mesmo a este projeto privado. Agora pode ver suas tarefas, comentários e anexos.",
     "open_project": "Abrir projeto",
     "open_app": "Abrir app",
-    "autopilot_quota_upgrade": "Ver opções",
     "archive": "Arquivar",
     "unarchive": "Desarquivar",
-    "open_doc": "Abrir documento",
-    "autopilot_quota_upgrade_action": "Atualizar plano",
-    "autopilot_quota_addon_action": "Comprar mais execuções",
-    "autopilot_quota_portal_action": "Gerenciar faturamento",
-    "autopilot_quota_contact_upgrade": "Peça a um proprietário ou administrador do espaço de trabalho para atualizar o plano.",
-    "autopilot_quota_contact_addon": "Peça a um proprietário ou administrador do espaço de trabalho para comprar mais execuções.",
-    "autopilot_quota_contact_addon_or_upgrade": "Peça a um proprietário ou administrador do espaço de trabalho para comprar mais execuções ou atualizar o plano.",
-    "mark_done": "Concluir"
+    "open_doc": "Abrir documento"
   },
   "types": {
     "issue_assigned": "Atribuída",
@@ -121,6 +130,7 @@
     "app_tool_calls_quota_exceeded": "Limite de chamadas de apps atingido",
     "app_action_requested": "Precisa da sua confirmação",
     "agent_question": "Aguarda sua resposta",
+    "question_follow_up": "Acompanhar",
     "app_action_reminder": "Confirmação expirando em breve",
     "app_connect_requested": "Conectar um app",
     "app_action_result": "Resultado da ação do app",
@@ -142,8 +152,9 @@
     "commented": "Comentou",
     "created_with_agent": "Criada com agente: {{identifier}}",
     "autopilot_quota_blocked": "Execução bloqueada porque o limite foi atingido",
-    "app_tool_calls_quota_blocked": "Os agentes não podem mais executar ferramentas de apps neste mês",
-    "children_done_stage": "Subtarefas da etapa {{stage}} concluídas"
+    "app_tool_calls_quota_blocked": "Os agentes não podem executar ferramentas de apps até a cota ser redefinida",
+    "children_done_stage": "Subtarefas da etapa {{stage}} concluídas",
+    "autopilot_quota_not_run": "{{title}} não foi executada"
   },
   "toasts": {
     "source_context_retry_started": "Nova tentativa iniciada com o contexto original",
@@ -153,12 +164,9 @@
     "unarchived": "Notificação restaurada",
     "deleted": "Notificação excluída",
     "unsubscribed_archived": "Inscrição cancelada e arquivada",
-    "unsubscribed_archived_subtree": "Inscrição cancelada nesta tarefa e em suas subtarefas",
-    "unsubscribed_hint": "As atualizações dela não chegarão à sua caixa de entrada. @menções continuarão chegando.",
+    "unsubscribed_archived_subtree": "Inscrição cancelada com subtarefas",
     "undo": "Desfazer",
-    "done_archived": "{{label}} marcado como concluído e arquivado",
-    "done_archived_undo_hint": "Desfazer restaura o status para {{status}} e devolve à caixa de entrada",
-    "done_archived_partial_undo_hint": "Desfazer restaura o status para {{status}}"
+    "done_archived": "Concluído e arquivado"
   },
   "kept": {
     "archived": "Arquivada",
@@ -189,6 +197,7 @@
     "unarchive_failed": "Falha ao desarquivar",
     "archived_load_failed": "Falha ao carregar notificações arquivadas",
     "load_failed": "Falha ao carregar notificações",
+    "waiting_load_failed": "Falha ao carregar as tarefas em espera",
     "filters_load_failed": "Não foi possível carregar os filtros",
     "delete_failed": "Falha ao excluir a notificação. Tente novamente.",
     "unsubscribe_archive_failed": "Falha ao cancelar inscrição",
@@ -197,7 +206,7 @@
     "done_archive_failed": "Falha ao marcar como concluído",
     "undo_done_archive_failed": "Falha ao desfazer",
     "undo_done_conflict": "Este item foi alterado em outro lugar — atualizado para o estado mais recente",
-    "done_archived_partial": "{{label}} marcado como concluído, mas o arquivamento falhou"
+    "done_archived_partial": "Concluído, falha ao arquivar"
   },
   "delete_dialog": {
     "title": "Excluir notificação?",
@@ -221,6 +230,11 @@
     "subtree_other": "Esta tarefa e suas {{count}} subtarefas",
     "subtree_unknown": "Esta tarefa e suas subtarefas"
   },
+  "waiting": {
+    "resumes_at": "Retoma {{time}}",
+    "view_empty": "Nada aguardando",
+    "view_empty_description": "Quando um agente aguarda o merge de um PR, o fim da CI ou um horário definido, a tarefa espera aqui."
+  },
   "snooze": {
     "action": "Adiar",
     "menu_title": "Adiar até...",
@@ -228,12 +242,18 @@
     "change_time": "Alterar horário",
     "hours_1": "Em 1 hora",
     "hours_3": "Em 3 horas",
-    "today": "Hoje",
+    "today": "Hoje de manhã",
+    "evening": "Hoje à noite",
     "tomorrow": "Amanhã",
     "next_week": "Próxima semana",
-    "pick_time": "Escolher data e hora...",
-    "picker_title": "Escolher data e hora",
-    "picker_back": "Voltar",
+    "next_month": "Em um mês",
+    "input_placeholder": "Experimente monday, fri 3pm, 2d, dec 25...",
+    "input_invalid": "Horário não reconhecido. Tente monday, fri 3pm, 2d ou dec 25.",
+    "pick_time": "Personalizar...",
+    "picker_title": "Adiar notificação até",
+    "previous_month_button": "Mês anterior",
+    "next_month_button": "Próximo mês",
+    "apply": "Aplicar",
     "picker_time": "Horário",
     "picker_hour": "Hora",
     "picker_minute": "Minuto",
@@ -252,7 +272,11 @@
     "view_empty": "Nada adiado",
     "view_empty_description": "Adie uma tarefa na caixa de entrada e ela aguardará aqui até chegar a hora de voltar.",
     "cancel": "Cancelar adiamento",
-    "toast_cancelled": "Adiamento cancelado"
+    "toast_cancelled": "Adiamento cancelado",
+    "input_past": "Este horário já passou. Informe um horário futuro.",
+    "input_too_far": "Excede o limite de 1 ano. Informe uma data dentro de um ano.",
+    "disambiguate_tomorrow_monday": "Amanhã (início da próxima semana)",
+    "disambiguate_following_monday": "Segunda-feira seguinte"
   },
   "auto_archive_prompt": {
     "title": "Arquive notificações assim que cuidar delas",
@@ -279,6 +303,6 @@
     "filtered_remaining_other": "Mais {{count}} notificações na sua caixa de entrada",
     "clear_and_continue": "Limpar filtros e continuar",
     "undo_item": "Desfazer {{label}}",
-    "just_done_archived": "{{label}} marcado como concluído e arquivado"
+    "just_done_archived": "Concluído e arquivado: {{label}}"
   }
 }

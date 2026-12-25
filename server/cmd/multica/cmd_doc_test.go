@@ -541,7 +541,7 @@ func TestRunDocHistoryListsVersionsAndShowsOne(t *testing.T) {
 				map[string]any{"number": 3, "action": "restore", "action_ref": 1, "author_type": "agent",
 					"author_id": "aaaaaaaa-0000-0000-0000-000000000000", "message": "roll back", "updated_at": "2026-11-23T04:53:02Z"},
 				map[string]any{"number": 2, "action": "edit", "author_type": "member",
-					"author_id": "bbbbbbbb-0000-0000-0000-000000000000", "message": "", "updated_at": "2026-11-22T10:00:00Z"},
+					"author_id": "bbbbbbbb-0000-0000-0000-000000000000", "message": "", "updated_at": "2026-11-23T04:53:00+08:00"},
 			}})
 		case "/api/docs/" + docID + "/versions/2":
 			_ = json.NewEncoder(w).Encode(map[string]any{"number": 2, "title": "Runbook", "content": "# Old body\n"})
@@ -554,7 +554,7 @@ func TestRunDocHistoryListsVersionsAndShowsOne(t *testing.T) {
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
-	for _, want := range []string{"restore of v1", "agent:aaaaaaaa", "roll back", "2026-11-23 04:53", "member:bbbbbbbb"} {
+	for _, want := range []string{"restore of v1", "agent:aaaaaaaa", "roll back", "2026-11-23T04:53Z", "2026-11-23T04:53+08:00", "member:bbbbbbbb"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("history table missing %q:\n%s", want, out)
 		}
@@ -643,6 +643,8 @@ func TestRunDocCommentListGroupsThreadsAndHidesResolved(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"comments": []any{
 			map[string]any{"id": "c-open", "author_type": "member", "author_id": "m1", "content": "Cite the source\nhere",
 				"anchor_quote": "growth doubled"},
+			map[string]any{"id": "c-doc", "author_type": "member", "author_id": "m1", "content": "Expand section 3",
+				"anchor_quote": ""},
 			map[string]any{"id": "c-done", "author_type": "member", "author_id": "m1", "content": "typo",
 				"anchor_quote": "teh", "resolved_at": "2026-11-22T00:00:00Z"},
 			map[string]any{"id": "c-reply", "parent_id": "c-open", "author_type": "member", "author_id": "m2", "content": "agreed"},
@@ -662,8 +664,8 @@ func TestRunDocCommentListGroupsThreadsAndHidesResolved(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &threads); err != nil {
 		t.Fatalf("json output: %v\n%s", err, out)
 	}
-	if ids := commentIDs(threads); strings.Join(ids, ",") != "c-open,c-reply" {
-		t.Fatalf("default list = %v, want the open thread with its reply", ids)
+	if ids := commentIDs(threads); strings.Join(ids, ",") != "c-open,c-reply,c-doc" {
+		t.Fatalf("default list = %v, want open threads with their replies", ids)
 	}
 
 	setDocFlag(t, docCommentListCmd, "include-resolved", "true")
@@ -673,7 +675,7 @@ func TestRunDocCommentListGroupsThreadsAndHidesResolved(t *testing.T) {
 	}
 	threads = nil
 	_ = json.Unmarshal([]byte(out), &threads)
-	if ids := commentIDs(threads); strings.Join(ids, ",") != "c-open,c-reply,c-done,c-done-reply" {
+	if ids := commentIDs(threads); strings.Join(ids, ",") != "c-open,c-reply,c-doc,c-done,c-done-reply" {
 		t.Fatalf("--include-resolved list = %v", ids)
 	}
 
@@ -698,10 +700,21 @@ func TestRunDocCommentListGroupsThreadsAndHidesResolved(t *testing.T) {
 	if err != nil {
 		t.Fatalf("table: %v", err)
 	}
-	for _, want := range []string{"growth doubled", "Cite the source here", "resolved", "open"} {
+	for _, want := range []string{"growth doubled", "Cite the source here", "Expand section 3", "resolved", "open"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("table missing %q:\n%s", want, out)
 		}
+	}
+	// Document-level comments render "-" in the QUOTE column instead of blank.
+	var docRow string
+	for _, line := range strings.Split(out, "\n") {
+		if strings.Contains(line, "c-doc") {
+			docRow = line
+			break
+		}
+	}
+	if fields := strings.Fields(docRow); len(fields) < 6 || fields[4] != "-" {
+		t.Fatalf("doc-level row should display '-' in QUOTE column, got %q", docRow)
 	}
 }
 

@@ -30,7 +30,7 @@ export function ChatPeek() {
   return (
     <>
       <PanelHeader title={t(($) => $.page.title)} />
-      <div className="min-h-0 flex-1 overflow-y-auto px-2 py-1">
+      <div className="min-h-0 flex-1 overflow-hidden px-2 py-1">
         <ChatThreadList
           sessions={sessions}
           agents={agents}

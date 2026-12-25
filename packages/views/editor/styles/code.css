@@ -15,11 +15,23 @@
   background: var(--code-background, color-mix(in srgb, var(--foreground) 3%, transparent));
   border: 1px solid var(--code-border-color, color-mix(in srgb, var(--foreground) 5%, transparent));
   color: var(--code-color, color-mix(in srgb, var(--foreground) 75%, transparent));
-  padding: var(--code-padding, 0.125rem 0.375rem);
+  padding: var(--code-padding, 0 0.375rem);
   border-radius: var(--code-radius, var(--radius-sm));
+  corner-shape: var(--surface-corner-shape, round);
   box-decoration-break: clone;
   -webkit-box-decoration-break: clone;
-  line-height: 2;
+  /* Let prose set the rhythm. At the smallest text size (12px), the
+     16px font box and both borders need 19px to leave a pixel between
+     wrapped fragments. Vertical padding paints outside the line box. */
+  line-height: max(1.5em, 19px);
+}
+
+/* A theme can add vertical padding through the shorthand. Keep the
+   original clearance in that case so adjacent backgrounds don't overlap. */
+@container style(--code-padding) {
+  .rich-text-editor code {
+    line-height: 2;
+  }
 }
 
 /* Code blocks */
@@ -31,6 +43,7 @@ pre.rich-text-editor {
   background: var(--code-block-background, var(--muted));
   border: var(--code-block-border, none);
   border-radius: var(--code-block-radius, var(--radius));
+  corner-shape: var(--surface-corner-shape, round);
   padding: var(--code-block-padding, 0.75rem 1rem);
   margin: 0.75rem 0;
   /* Long lines wrap, matching the editable code block (its NodeViewContent

@@ -1,3 +1,4 @@
+import { QueryClient } from "@tanstack/react-query";
 import { describe, expect, it } from "vitest";
 import type { InboxItem, InboxWorkspaceUnread } from "../types";
 import { EMPTY_INBOX_FILTERS, type InboxFilters } from "./filter-store";
@@ -8,6 +9,7 @@ import {
   deduplicateInboxItems,
   hasOtherWorkspaceUnread,
   inboxKeys,
+  isInboxRowKnownRead,
   unreadCountForWorkspace,
   unreadWorkspaceIds,
 } from "./queries";
@@ -343,5 +345,70 @@ describe("unreadCountForWorkspace", () => {
 
   it("returns zero for an empty summary", () => {
     expect(unreadCountForWorkspace([], "ws-1")).toBe(0);
+  });
+});
+
+describe("isInboxRowKnownRead", () => {
+  const key = inboxKeys.list("workspace-1");
+  const read = item({ id: "newest", read: true });
+
+  function knownRead(rows: InboxItem[] | undefined, itemId = "newest") {
+    const qc = new QueryClient();
+    if (rows) qc.setQueryData(key, rows);
+    return isInboxRowKnownRead(qc, "workspace-1", itemId);
+  }
+
+  it("is true once every active row on the issue is read", () => {
+    expect(
+      knownRead([
+        read,
+        item({ id: "older", read: true }),
+        item({ id: "archived", archived: true }),
+        item({ id: "other-issue", issue_id: "issue-2" }),
+      ]),
+    ).toBe(true);
+  });
+
+  it("is false while the row or an older one on its issue is unread", () => {
+    expect(knownRead([item({ id: "newest" })])).toBe(false);
+    expect(knownRead([read, item({ id: "older" })])).toBe(false);
+  });
+
+  it("treats a row without an issue as its own group", () => {
+    expect(
+      knownRead([item({ id: "newest", issue_id: null, read: true }), item({ id: "other", issue_id: null })]),
+    ).toBe(true);
+  });
+
+  it("is false when the list does not hold the row as active", () => {
+    expect(knownRead(undefined)).toBe(false);
+    expect(knownRead([read], "snoozed")).toBe(false);
+    expect(knownRead([{ ...read, archived: true }])).toBe(false);
+  });
+
+  it("is false when the list may be cut off at the server's limit", () => {
+    const others = (count: number) =>
+      Array.from({ length: count }, (_, i) => item({ id: `other-${i}`, issue_id: `other-${i}`, read: true }));
+    expect(knownRead([read, ...others(1998)])).toBe(true);
+    expect(knownRead([read, ...others(1999)])).toBe(false);
+  });
+
+  it("is false while the list is invalidated or refetching", async () => {
+    const qc = new QueryClient();
+    qc.setQueryData(key, [read]);
+    await qc.invalidateQueries({ queryKey: key });
+    expect(isInboxRowKnownRead(qc, "workspace-1", "newest")).toBe(false);
+
+    qc.setQueryData(key, [read]);
+    expect(isInboxRowKnownRead(qc, "workspace-1", "newest")).toBe(true);
+    let finish!: (rows: InboxItem[]) => void;
+    const refetch = qc.fetchQuery({
+      queryKey: key,
+      queryFn: () => new Promise<InboxItem[]>((resolve) => { finish = resolve; }),
+    });
+    expect(isInboxRowKnownRead(qc, "workspace-1", "newest")).toBe(false);
+    finish([read]);
+    await refetch;
+    expect(isInboxRowKnownRead(qc, "workspace-1", "newest")).toBe(true);
   });
 });

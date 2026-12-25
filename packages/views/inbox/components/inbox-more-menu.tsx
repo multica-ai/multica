@@ -115,7 +115,10 @@ export function InboxNotificationMenuItems({
     <>
       <DropdownMenuSeparator />
       <DropdownMenuGroup>
-        <DropdownMenuLabel>{t(($) => $.unsubscribe.title)}</DropdownMenuLabel>
+        {/* w-0 min-w-full keeps the explanatory sentence from stretching a w-auto menu; it wraps to the menu's own item width. */}
+        <DropdownMenuLabel className="w-0 min-w-full whitespace-normal font-normal leading-snug">
+          {t(($) => $.unsubscribe.title)}
+        </DropdownMenuLabel>
         <DropdownMenuItem onClick={() => onUnsubscribe("issue")}>
           <BellOff />
           {t(($) => $.unsubscribe.this_issue)}
@@ -175,12 +178,12 @@ export function InboxSettledMenuItems({
   // menu before the request settles, and React Query skips per-call callbacks then.
   const unsubscribe = () =>
     void leave.mutateAsync({ userId, userType: "member", subscribed: true }).then(
-      () => toast.success(t(($) => $.kept.unsubscribed), { description: t(($) => $.toasts.unsubscribed_hint) }),
+      () => toast.success(t(($) => $.kept.unsubscribed)),
       () => toast.error(tIssues(($) => $.detail.subscription_update_failed)),
     );
   const unsubscribeSubtree = () =>
     void leaveSubtree.mutateAsync({ userId, userType: "member" }).then(
-      () => toast.success(tIssues(($) => $.detail.unsubscribe_subtree_succeeded)),
+      () => toast.success(t(($) => $.toasts.unsubscribed_archived_subtree)),
       () => toast.error(tIssues(($) => $.detail.unsubscribe_subtree_failed)),
     );
 

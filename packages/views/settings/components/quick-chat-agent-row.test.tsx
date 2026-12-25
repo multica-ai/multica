@@ -46,7 +46,6 @@ function agent(id: string, name: string, overrides: Partial<Agent> = {}): Agent 
     workspace_id: WS,
     runtime_id: "runtime-1",
     description: "",
-    instructions: "",
     avatar_url: null,
     runtime_mode: "local",
     runtime_config: {},

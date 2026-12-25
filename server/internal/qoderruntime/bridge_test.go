@@ -376,6 +376,9 @@ func TestIssueRun(t *testing.T) {
 	if h.sessionMetadata["source"] != "multica" {
 		t.Fatalf("session metadata source = %q, want multica", h.sessionMetadata["source"])
 	}
+	if h.sessionMetadata["multica_issue_id"] != "issue-1" || h.sessionMetadata["multica_workspace_id"] == "" {
+		t.Fatalf("session metadata ownership = %#v", h.sessionMetadata)
+	}
 	data, err := os.ReadFile(h.b.path)
 	if err != nil {
 		t.Fatal(err)

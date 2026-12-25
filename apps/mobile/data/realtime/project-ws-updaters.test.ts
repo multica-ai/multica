@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { api } from "@/data/api";
 import { projectKeys, projectListOptions } from "@/data/queries/projects";
-import { upsertIntoProjectsList } from "./project-ws-updaters";
+import { patchProjectDetail, patchProjectsList, upsertIntoProjectsList } from "./project-ws-updaters";
 
 vi.mock("@/data/api", () => ({ api: { listProjects: vi.fn() } }));
 
@@ -85,5 +85,36 @@ describe("upsertIntoProjectsList", () => {
 
     expect(qc.getQueryData(projectKeys.list(wsId))).toEqual([existing, updated]);
     expect(qc.getQueryData(projectKeys.list("workspace-2"))).toEqual([existing]);
+  });
+});
+
+describe("a member's own project chat", () => {
+  const mine = {
+    id: "p", title: "Old", description: "gone", lead_agent_id: "my-lead", chat_session_id: "my-chat",
+    chat_session_owner_id: "me", checkin_enabled: true,
+  } as Project;
+  const event = {
+    id: "p", title: "New", lead_agent_id: "their-lead", chat_session_id: "their-chat",
+    chat_session_owner_id: "them", checkin_enabled: false,
+  } as Project;
+
+  it("survives an event that carries another member's", () => {
+    const qc = new QueryClient();
+    qc.setQueryData(projectKeys.detail(wsId, "p"), mine);
+    qc.setQueryData(projectKeys.list(wsId), [mine]);
+    patchProjectDetail(qc, wsId, event);
+    patchProjectsList(qc, wsId, event);
+    const { description: _, ...kept } = mine;
+    expect(qc.getQueryData(projectKeys.detail(wsId, "p"))).toEqual({ ...kept, title: "New" });
+    expect(qc.getQueryData<Project[]>(projectKeys.list(wsId))).toEqual([{ ...mine, title: "New" }]);
+  });
+
+  it("is never taken from an event the cache knows nothing about", () => {
+    const qc = new QueryClient();
+    qc.setQueryData(projectKeys.list(wsId), []);
+    patchProjectDetail(qc, wsId, event);
+    upsertIntoProjectsList(qc, wsId, event);
+    expect(qc.getQueryData(projectKeys.detail(wsId, "p"))).toBeUndefined();
+    expect(qc.getQueryData(projectKeys.list(wsId))).toEqual([{ id: "p", title: "New" }]);
   });
 });
