@@ -212,7 +212,12 @@
     "chat_agents_title": "對話與智能體",
     "issues_section_title": "任務",
     "reset_fields": "恢復預設",
-    "issue_fields_short_hint": "其餘收納於 ⋯ 選單"
+    "issue_fields_short_hint": "其餘收納於 ⋯ 選單",
+    "desktop_app_title": "桌面版",
+    "auto_open_in_desktop": {
+      "title": "自動在桌面版開啟連結",
+      "hint": "從瀏覽器外部開啟任務、聊天、專案與文件連結時，自動轉到桌面版。僅對目前瀏覽器生效。"
+    }
   },
   "appearance": {
     "reset": "恢復預設",
@@ -664,6 +669,12 @@
     "ask_agent_last_used": "上次使用的"
   },
   "issue": {
+    "new_tab": {
+      "label": "新分頁開啟",
+      "hint": "僅影響本機，適用於所有工作區。",
+      "create": "新建任務",
+      "issues": "全部任務"
+    },
     "opening": {
       "title": "開啟任務",
       "click": "點選卡片或行時開啟",
@@ -1884,7 +1895,19 @@
     "invite_email_placeholder": "user@company.com",
     "invite_button": "邀請",
     "inviting": "邀請中...",
-    "toast_invitation_sent": "已傳送邀請",
+    "invitation_created": "已建立邀請",
+    "invitation_pending": "邀請待接受",
+    "invite_link_hint": "寄出邀請郵件後，還可以複製專屬連結傳給對方。",
+    "personal_link_hint": "可透過私訊分享此連結。僅限受邀帳號登入後接受。",
+    "copy_personal_link": "複製專屬連結",
+    "copied": "已複製",
+    "copy_manually": "請選取下方連結並手動複製。",
+    "invite_another": "繼續邀請",
+    "invite_done": "完成",
+    "view_invitation": "查看原邀請",
+    "replace_link": "替換通用連結",
+    "replace_link_hint": "替換後，舊通用連結立即失效。個人邀請不受影響。",
+    "confirm_replace": "確認替換",
     "toast_invitation_failed": "傳送邀請失敗",
     "toast_seat_capacity_unavailable": "暫時無法核驗成員席位，請稍後重試。",
     "toast_seat_capacity_rate_limited": "同時進行的席位變更過多，請稍後再試。",
@@ -1930,18 +1953,17 @@
         "description": "只能查看和評論分享給他的專案，不能執行智慧體。"
       }
     },
-    "share_links_create_title": "建立分享連結",
+    "share_links_create_title": "建立通用連結",
     "share_links_create_button": "生成",
     "share_links_creating": "生成中...",
     "share_link_uses": "已用 {{used}} / {{max}} 次",
     "share_link_expires": "過期：{{date}}",
     "share_link_copy_tooltip": "複製連結",
     "share_link_revoke_tooltip": "撤銷連結",
-    "toast_share_link_created": "分享連結已建立",
-    "toast_share_link_failed": "建立分享連結失敗",
-    "toast_share_link_revoked": "分享連結已撤銷",
-    "toast_share_link_revoke_failed": "撤銷分享連結失敗",
-    "toast_share_link_copied": "連結已複製",
+    "toast_share_link_created": "通用連結已建立",
+    "toast_share_link_failed": "建立通用連結失敗",
+    "toast_share_link_revoked": "通用連結已撤銷",
+    "toast_share_link_revoke_failed": "撤銷通用連結失敗",
     "toast_share_link_copy_failed": "複製連結失敗",
     "expiry_24h": "24 小時",
     "expiry_7d": "7 天",
@@ -1949,12 +1971,12 @@
     "expiry_never": "永久有效",
     "members_label": "成員",
     "pending_label": "待接受邀請",
-    "share_links_label": "分享連結",
+    "share_links_label": "通用連結",
     "share_links_description": "拿到連結的人都可以以所選角色加入，直到連結過期或被撤銷。",
     "search_placeholder": "搜尋姓名或信箱",
     "no_results": "沒有匹配的成員。",
     "no_invitations": "沒有待接受的邀請。",
-    "no_share_links": "還沒有分享連結。",
+    "no_share_links": "還沒有通用連結。",
     "email_label": "信箱",
     "role_label": "角色",
     "expiry_label": "有效期",

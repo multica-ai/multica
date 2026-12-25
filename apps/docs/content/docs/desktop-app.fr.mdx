@@ -52,9 +52,22 @@ Desktop enregistre les onglets par espace de travail. Par exemple, si vous ouvre
 
 Par défaut, la navigation habituelle n'ouvre une même ressource qu'une seule fois dans l'espace de travail courant ; toutefois, choisir explicitement **Ouvrir dans un nouvel onglet** depuis le menu d'un document ou le menu contextuel de son onglet crée et active un nouvel onglet pour ce document (tandis que **Ouvrir dans une nouvelle fenêtre** réactive la fenêtre dédiée déjà ouverte pour ce document). Les onglets peuvent être réordonnés, épinglés et fermés, et chacun conserve son propre historique de navigation avant/arrière et sa position de défilement. Les onglets épinglés se placent à gauche et n'ont pas de bouton de fermeture ; désépinglez un onglet pour le fermer. Ouvrir une autre page depuis un onglet épinglé crée un nouvel onglet, et l'onglet épinglé reste sur sa page. Cliquer sur un lien de l'application pour ce déploiement, ou le coller, l'ouvre directement dans un onglet au lieu de basculer vers le navigateur. Utilisez `⌘T` (`Ctrl+T`) pour ouvrir un nouvel onglet, `⇧⌘T` (`Ctrl+Shift+T`) pour rouvrir le dernier onglet fermé dans l'espace de travail courant et `⇧⌘N` (`Ctrl+Shift+N`) pour ouvrir une nouvelle fenêtre d'espace ; le menu natif de l'application donne aussi accès à ces actions, à la navigation, aux paramètres, aux mises à jour et au moniteur du daemon local.
 
+Par défaut, cliquez sur **+** ou ouvrez un nouvel onglet depuis le menu pour rédiger une tâche. Chaque onglet conserve son brouillon et ses pièces jointes. Choisissez **Ajouter un titre** pour la nommer. La tâche créée s’ouvre dans le même onglet. Pour conserver le projet, le statut et le responsable pour la tâche suivante, activez la création en série dans **…**.
+
+Pour ouvrir **Toutes les tâches**, allez dans **Paramètres → Préférences → Tickets → À l’ouverture d’un onglet**. Ce choix vaut pour les prochains onglets de tous les espaces de travail sur cet appareil. Les brouillons ouverts sont conservés.
+
 Quand vous passez d’une disposition à l’autre dans un onglet (Tableau, Liste, Grille, Couloirs ou Gantt), chacune conserve sa position de défilement. Dans le tableau, vous retrouvez aussi la même colonne à l’écran et la même position dans chaque colonne.
 
 La déconnexion efface tous les onglets enregistrés sur la machine : la personne suivante qui se connecte ne voit jamais les pages laissées par le compte précédent.
+
+## Ouvrir les liens dans Desktop
+
+Lorsque vous ouvrez un lien Multica partagé (ticket, discussion, projet ou document) depuis l'extérieur du navigateur (par exemple depuis une messagerie), la page web le transmet automatiquement à Multica Desktop en conservant l'ancre de commentaire, si vous avez utilisé une version compatible de Desktop sur le même système au cours des 30 derniers jours. La page web continue de se charger normalement et affiche en bas à droite la carte **Ouverture dans l’application de bureau** avec les actions **Réessayer** et **Ne plus ouvrir automatiquement**.
+
+- **Activer ou désactiver l'ouverture automatique** : ouvrez **Paramètres → Préférences** dans l'application web et basculez **Ouvrir automatiquement les liens dans l’application** (enregistré par navigateur et conservé après déconnexion).
+- **Ouvrir manuellement à tout moment** : le menu **⋯** de chaque ticket, discussion, projet et document propose **Ouvrir dans l’application de bureau**.
+- **Sans session web active** : sur un navigateur de bureau, la page de connexion affiche un lien pour ouvrir directement l'élément dans Desktop sans vous connecter d'abord sur le web ; une fois l'application confirmée sur ce navigateur, les liens suivants s'ouvrent automatiquement pendant 30 jours. Si vous vous connectez sur le web, vous revenez directement à la page demandée sans redirection vers Desktop.
+- **Safari, Firefox et navigateurs intégrés** : pour éviter une page d'erreur ou une alerte système si Desktop n'est pas installé, Safari, Firefox et les navigateurs intégrés comme Feishu/Lark n'activent l'ouverture automatique qu'après confirmation de la présence de Desktop sur ce navigateur.
 
 ## Saisie vocale
 

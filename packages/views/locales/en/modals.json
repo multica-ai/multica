@@ -199,6 +199,8 @@
     "lead_agent_offline_hint": "{{name}} is offline and won’t open the chat. You can leave a message."
   },
   "create_issue": {
+    "add_title": "Add title",
+    "tab_placeholder": "Describe what you want to get done...",
     "sr_dialog": "New issue",
     "dialog_breadcrumb": "New issue",
     "title_placeholder_auto": "Title (auto-generated if empty)",

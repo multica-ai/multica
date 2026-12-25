@@ -149,9 +149,9 @@ export const AppLink = forwardRef<HTMLAnchorElement, AppLinkProps>(
         ref={ref}
         href={anchorHref}
         target={target}
-        // Referrer is same-origin noise here and noopener hygiene applies
-        // even though the destination is our own app.
-        rel={target === "_blank" ? "noopener noreferrer" : undefined}
+        // Keep same-origin referrer so in-app new tabs are not mistaken for
+        // external links by Desktop auto-handoff; keep noopener hygiene.
+        rel={target === "_blank" ? "noopener" : undefined}
         // Spread props first so that the navigation handlers below cannot be
         // silently overridden by a caller passing
         // onClick/onAuxClick/onMouseEnter/onMouseLeave/onFocus through

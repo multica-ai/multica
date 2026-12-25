@@ -143,7 +143,8 @@
     "back_to_multica": "Multicaに戻る"
   },
   "navigation": {
-    "open_in_new_tab": "新しいタブで開く"
+    "open_in_new_tab": "新しいタブで開く",
+    "open_in_desktop": "デスクトップで開く"
   },
   "date_input": {
     "placeholder": "例: fri、in 2 weeks、dec 25...",
@@ -160,5 +161,12 @@
     "save_failed": "メタデータを保存できませんでした",
     "no_value": "値なし",
     "no_grouping": "なし"
+  },
+  "desktop_handoff": {
+    "opening_title": "デスクトップアプリで開いています",
+    "opening_body": "開かない場合は、もう一度試すか、このままブラウザでご覧ください。",
+    "disable_auto_open": "次回から自動で開かない",
+    "try_again": "もう一度試す",
+    "close": "閉じる"
   }
 }

@@ -54,7 +54,7 @@ export type TabSubject =
   /** The Chat container; `sessionId` is the `?session=` selection or null. */
   | { kind: "chat"; sessionId: string | null }
   /** A creation flow that has not produced a resource yet. */
-  | { kind: "flow"; flow: "create-agent" }
+  | { kind: "flow"; flow: "create-agent" | "create-issue" }
   /** An unrecognized URL. Never impersonate a real page. */
   | { kind: "unknown" };
 
@@ -86,6 +86,8 @@ export function parseTabSubject(url: string): TabSubject {
   const id = segments[2] ?? "";
 
   switch (segment) {
+    case "compose":
+      return { kind: "flow", flow: "create-issue" };
     case "issues":
       return id ? { kind: "issue", id } : { kind: "page", page: "issues" };
     case "my-issues":

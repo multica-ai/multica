@@ -153,6 +153,10 @@ describe("formatActivity duplicate marks (MUL-7349)", () => {
       .toBe("子任务已结束");
     expect(formatActivity(entry("wakeup_triggered", { rule: "child_done", total: 1, target_type: "agent", target_id: "a1", outcome: "none", reason: "project_access_blocked" }), actor))
       .toBe("子任务已结束，因无项目访问权限未唤醒 Lambda");
+    expect(formatActivity(entry("wakeup_triggered", { rule: "child_done", timing: "delivered", total: 3, undelivered: 0, target_type: "agent", target_id: "a1", outcome: "woke" }), actor))
+      .toBe("3 个子任务已全部交付，唤醒了 Lambda");
+    expect(formatActivity(entry("wakeup_triggered", { rule: "child_done", timing: "delivered", total: 3, undelivered: 2, target_type: "agent", target_id: "a1", outcome: "woke" }), actor))
+      .toBe("3 个子任务已停下，其中 2 个没有交付，唤醒了 Lambda");
     expect(formatWakeupActivityChip(entry("wakeup_checkin", { wakeup: { id: "w-blk", kind: "event", condition: { type: "blockers_done" } }, note: "ok" }), actor))
       .toBe("当等待的任务结束时");
 

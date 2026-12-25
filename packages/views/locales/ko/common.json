@@ -143,7 +143,8 @@
     "back_to_multica": "Multica로 돌아가기"
   },
   "navigation": {
-    "open_in_new_tab": "새 탭에서 열기"
+    "open_in_new_tab": "새 탭에서 열기",
+    "open_in_desktop": "데스크톱에서 열기"
   },
   "date_input": {
     "placeholder": "예: fri, in 2 weeks, dec 25...",
@@ -160,5 +161,12 @@
     "save_failed": "메타데이터를 저장하지 못했습니다",
     "no_value": "값 없음",
     "no_grouping": "없음"
+  },
+  "desktop_handoff": {
+    "opening_title": "데스크톱 앱에서 여는 중",
+    "opening_body": "반응이 없나요? 다시 시도하거나 웹에서 계속 보세요.",
+    "disable_auto_open": "자동으로 열지 않기",
+    "try_again": "다시 시도",
+    "close": "닫기"
   }
 }

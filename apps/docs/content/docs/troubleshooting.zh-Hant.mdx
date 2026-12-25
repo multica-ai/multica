@@ -265,7 +265,7 @@ docker compose -f docker-compose.selfhost.yml logs backend \
   | grep "EmailService:"
 ```
 
-- **DEV mode**：郵件不會發出，驗證碼和邀請連結只寫入 backend 日誌；
+- **DEV mode**：郵件不會發出，驗證碼和邀請連結寫入 backend 日誌。擁有者和管理員也可以在設定 → 成員複製待接受的[邀請連結](/members-roles)。
 - **Resend**：確認 API key 有效，且發件地址的網域已經驗證；
 - **SMTP**：確認主機、埠、憑據和發件地址，並從錯誤日誌判斷失敗發生在連線、TLS、認證還是投遞階段。
 

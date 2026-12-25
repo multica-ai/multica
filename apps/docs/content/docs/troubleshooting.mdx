@@ -265,7 +265,7 @@ docker compose -f docker-compose.selfhost.yml logs backend \
   | grep "EmailService:"
 ```
 
-- **DEV mode**: no email is sent; verification codes and invitation links are only written to the backend log.
+- **DEV mode**: no email is sent; verification codes and invitation links are written to the backend log. Owners and admins can also copy a pending [invitation link](/members-roles) in Settings → Members.
 - **Resend**: confirm the API key is valid and the sender address's domain is verified.
 - **SMTP**: confirm the host, port, credentials, and sender address, and use the error log to tell whether the failure happened at the connection, TLS, authentication, or delivery stage.
 

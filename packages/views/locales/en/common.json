@@ -143,7 +143,8 @@
     "back_to_multica": "Back to Multica"
   },
   "navigation": {
-    "open_in_new_tab": "Open in new tab"
+    "open_in_new_tab": "Open in new tab",
+    "open_in_desktop": "Open in Desktop"
   },
   "date_input": {
     "placeholder": "Try fri, in 2 weeks, dec 25...",
@@ -160,5 +161,12 @@
     "save_failed": "Couldn't save metadata",
     "no_value": "No value",
     "no_grouping": "None"
+  },
+  "desktop_handoff": {
+    "opening_title": "Opening in Desktop",
+    "opening_body": "Nothing happened? Try again, or keep viewing on the web.",
+    "disable_auto_open": "Don't open automatically",
+    "try_again": "Try again",
+    "close": "Close"
   }
 }

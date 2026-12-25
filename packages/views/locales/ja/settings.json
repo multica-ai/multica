@@ -212,7 +212,12 @@
     "chat_agents_title": "チャットとエージェント",
     "issues_section_title": "イシュー",
     "reset_fields": "デフォルトに戻す",
-    "issue_fields_short_hint": "その他は ⋯ メニューに収納"
+    "issue_fields_short_hint": "その他は ⋯ メニューに収納",
+    "desktop_app_title": "デスクトップアプリ",
+    "auto_open_in_desktop": {
+      "title": "リンクを自動でデスクトップアプリで開く",
+      "hint": "ブラウザ外から開いたタスク・チャット・プロジェクト・ドキュメントのリンクを自動でデスクトップアプリに渡します。このブラウザに保存されます。"
+    }
   },
   "appearance": {
     "reset": "デフォルトに戻す",
@@ -664,6 +669,12 @@
     "ask_agent_last_used": "最後に使用したエージェント"
   },
   "issue": {
+    "new_tab": {
+      "label": "新しいタブで開く内容",
+      "hint": "このデバイスのすべてのワークスペースに適用されます。",
+      "create": "新規タスク",
+      "issues": "すべてのタスク"
+    },
     "opening": {
       "title": "タスクを開く",
       "click": "カードや行をクリックしたときに開く画面",
@@ -1884,7 +1895,19 @@
     "invite_email_placeholder": "user@company.com",
     "invite_button": "招待",
     "inviting": "招待中...",
-    "toast_invitation_sent": "招待を送信しました",
+    "invitation_created": "招待を作成しました",
+    "invitation_pending": "招待への返答待ち",
+    "invite_link_hint": "招待メールの送信後、専用リンクをコピーできます。",
+    "personal_link_hint": "個別のメッセージで共有できます。招待されたアカウントのみ承諾できます。",
+    "copy_personal_link": "専用リンクをコピー",
+    "copied": "コピーしました",
+    "copy_manually": "下のリンクを選択し、手動でコピーしてください。",
+    "invite_another": "続けて招待",
+    "invite_done": "完了",
+    "view_invitation": "招待を確認",
+    "replace_link": "共通リンクを置き換え",
+    "replace_link_hint": "古いリンクはすぐに無効になります。個別の招待には影響しません。",
+    "confirm_replace": "置き換える",
     "toast_invitation_failed": "招待を送信できませんでした",
     "toast_seat_capacity_unavailable": "メンバー席を確認できませんでした。もう一度お試しください。",
     "toast_seat_capacity_rate_limited": "シートの変更が短時間に集中しています。しばらくしてからもう一度お試しください。",
@@ -1930,18 +1953,17 @@
         "description": "共有されたプロジェクトの閲覧とコメントのみ。エージェントは実行できません。"
       }
     },
-    "share_links_create_title": "共有リンクを作成",
+    "share_links_create_title": "共通リンクを作成",
     "share_links_create_button": "生成",
     "share_links_creating": "生成中...",
     "share_link_uses": "{{used}} / {{max}} 回使用",
     "share_link_expires": "有効期限 {{date}}",
     "share_link_copy_tooltip": "リンクをコピー",
     "share_link_revoke_tooltip": "リンクを取り消す",
-    "toast_share_link_created": "共有リンクを作成しました",
-    "toast_share_link_failed": "共有リンクの作成に失敗しました",
-    "toast_share_link_revoked": "共有リンクを取り消しました",
-    "toast_share_link_revoke_failed": "共有リンクの取り消しに失敗しました",
-    "toast_share_link_copied": "リンクをコピーしました",
+    "toast_share_link_created": "共通リンクを作成しました",
+    "toast_share_link_failed": "共通リンクの作成に失敗しました",
+    "toast_share_link_revoked": "共通リンクを取り消しました",
+    "toast_share_link_revoke_failed": "共通リンクの取り消しに失敗しました",
     "toast_share_link_copy_failed": "リンクのコピーに失敗しました",
     "expiry_24h": "24時間",
     "expiry_7d": "7日",
@@ -1949,12 +1971,12 @@
     "expiry_never": "無期限",
     "members_label": "メンバー",
     "pending_label": "承認待ちの招待",
-    "share_links_label": "共有リンク",
+    "share_links_label": "共通リンク",
     "share_links_description": "リンクを知っている人は、期限切れまたは取り消しまで、選択したロールで参加できます。",
     "search_placeholder": "名前またはメールで検索",
     "no_results": "一致するメンバーはいません。",
     "no_invitations": "承認待ちの招待はありません。",
-    "no_share_links": "共有リンクはまだありません。",
+    "no_share_links": "共通リンクはまだありません。",
     "email_label": "メールアドレス",
     "role_label": "ロール",
     "expiry_label": "有効期限",

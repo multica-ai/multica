@@ -10,6 +10,7 @@ import {
   ChevronRight,
   Clock,
   Link2,
+  Monitor,
   Pencil,
   Square,
   Trash2,
@@ -118,6 +119,7 @@ export function ChatThreadList({
   onPrefetchSession?: (sessionId: string) => void;
 }) {
   const { t } = useT("chat");
+  const { t: tCommon } = useT("common");
   const { t: tLayout } = useT("layout");
   const v1Enabled = useAppShell()?.v1Enabled ?? false;
   const locale = useLocale();
@@ -132,6 +134,7 @@ export function ChatThreadList({
   // modifier-click affordance stays off (desktop keeps selection anyway).
   const navigation = useOptionalNavigation();
   const openInNewTab = navigation?.openInNewTab;
+  const openInDesktop = navigation?.openInDesktop;
   const getShareableUrl = navigation?.getShareableUrl;
   const agentById = useMemo(() => new Map(agents.map((a) => [a.id, a])), [agents]);
 
@@ -315,6 +318,16 @@ export function ChatThreadList({
             },
           ]
         : []),
+      ...(href && openInDesktop
+        ? [
+            {
+              key: "open-in-desktop",
+              icon: <Monitor className="size-3.5" />,
+              label: tCommon(($) => $.navigation.open_in_desktop),
+              onSelect: () => openInDesktop(href),
+            },
+          ]
+        : []),
     ];
   };
 
@@ -451,7 +464,7 @@ export function ChatThreadList({
             window.open(
               getShareableUrl(href),
               "_blank",
-              "noopener,noreferrer",
+              "noopener",
             );
             return;
           }
@@ -463,7 +476,7 @@ export function ChatThreadList({
           const href = sessionHref(session.id);
           if (!href || !getShareableUrl) return;
           e.preventDefault();
-          window.open(getShareableUrl(href), "_blank", "noopener,noreferrer");
+          window.open(getShareableUrl(href), "_blank", "noopener");
         }}
         onKeyDown={(e) => {
           if (isConfirmingAction || isRenaming) return;

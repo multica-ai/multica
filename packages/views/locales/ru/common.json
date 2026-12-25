@@ -143,7 +143,8 @@
     "back_to_multica": "Вернуться в Multica"
   },
   "navigation": {
-    "open_in_new_tab": "Открыть в новой вкладке"
+    "open_in_new_tab": "Открыть в новой вкладке",
+    "open_in_desktop": "Открыть в приложении"
   },
   "date_input": {
     "placeholder": "Например, fri, in 2 weeks, dec 25...",
@@ -160,5 +161,12 @@
     "save_failed": "Не удалось сохранить метаданные",
     "no_value": "Без значения",
     "no_grouping": "Нет"
+  },
+  "desktop_handoff": {
+    "opening_title": "Открытие в приложении",
+    "opening_body": "Ничего не произошло? Попробуйте ещё раз или останьтесь в браузере.",
+    "disable_auto_open": "Не открывать автоматически",
+    "try_again": "Попробовать снова",
+    "close": "Закрыть"
   }
 }

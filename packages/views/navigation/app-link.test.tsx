@@ -270,7 +270,7 @@ describe("AppLink", () => {
       renderLink(makeAdapter(), { href: "/issues", target: "_blank" });
       const anchor = screen.getByText("go");
       expect(anchor).toHaveAttribute("target", "_blank");
-      expect(anchor).toHaveAttribute("rel", "noopener noreferrer");
+      expect(anchor).toHaveAttribute("rel", "noopener");
     });
 
     it("renders no target or rel when target is not set", () => {

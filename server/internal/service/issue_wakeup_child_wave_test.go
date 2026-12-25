@@ -186,7 +186,7 @@ func TestChildDoneTurnedOnSkipsEarlierCloses(t *testing.T) {
 				if scope == "issue" {
 					_, err = c.s.UpdateChildDoneRule(ctx, c.issue, parseTestUUID(t, c.UserID), SystemWakeupInput{Enabled: &on})
 				} else {
-					_, err = c.s.SetChildDoneDefault(ctx, parseTestUUID(t, c.WorkspaceID), &on, nil)
+					_, err = c.s.SetChildDoneDefault(ctx, parseTestUUID(t, c.WorkspaceID), SystemWakeupInput{Enabled: &on})
 				}
 				if err != nil {
 					t.Fatal(err)

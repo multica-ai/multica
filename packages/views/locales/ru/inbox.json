@@ -75,6 +75,10 @@
     "needs_me_caught_up_hint": "Здесь появятся вопросы, упоминания и сбои",
     "working_display_settings": "Настройки отображения",
     "working_settings_title": "Вид в работе",
+    "compact_question": "Вопрос",
+    "compact_mention": "Упоминание",
+    "compact_failure": "Сбой",
+    "notifications_title": "Уведомления",
     "working_compact_label": "Компактный вид",
     "working_compact_hint": "Одна строка на задачу для большего обзора",
     "working_workspace_label": "Показать всё пространство",
@@ -158,6 +162,8 @@
     "autopilot_quota_blocked": "Запуск заблокирован, так как достигнут лимит",
     "app_tool_calls_quota_blocked": "Агенты не могут использовать инструменты приложений, пока лимит не обновится",
     "children_done_stage": "Подзадачи этапа {{stage}} завершены",
+    "children_delivered": "Подзадачи сданы",
+    "children_stopped": "Подзадачи остановились, без результата: {{undelivered}}",
     "autopilot_quota_not_run": "{{title}}: запуск не состоялся"
   },
   "toasts": {
