@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiClient } from "./client";
 
 function stubFetch() {
@@ -30,6 +30,70 @@ describe("ApiClient saves sent while the page closes", () => {
       true,
       false,
     ]);
+  });
+
+  // Safari closes a tab after this event, without a `pagehide`. The page can
+  // also stay: a link to a download fires it too.
+  it("keeps a save alive from beforeunload on, unless the page stays", async () => {
+    vi.useFakeTimers();
+    const fetchMock = stubFetch();
+    const client = new ApiClient("https://api.example.test");
+
+    window.dispatchEvent(new Event("beforeunload"));
+    await client.updateIssue("issue-1", { description: "closing" });
+    vi.runAllTimers();
+    vi.useRealTimers();
+    await client.updateIssue("issue-1", { description: "still open" });
+
+    expect(fetchMock.mock.calls.map(([, init]) => init?.keepalive ?? false)).toEqual([true, false]);
+  });
+
+  describe("without an answer", () => {
+    const docText = (content: string) => ({ baseRevision: 1, title: "Runbook", content });
+    let answerAll = () => {};
+    function stubSilentFetch() {
+      const fetchMock = stubFetch();
+      const silence = new Promise<Response>((resolve) => { answerAll = () => resolve(Response.json({})); });
+      fetchMock.mockReturnValue(silence);
+      return fetchMock;
+    }
+    beforeEach(() => { vi.useFakeTimers(); });
+    afterEach(async () => {
+      // Hands back the keepalive allowance, which every test shares.
+      answerAll();
+      await vi.runAllTimersAsync();
+      vi.useRealTimers();
+    });
+
+    // Safari delivers the save, but never answers a page that then stays.
+    it("fails a save of a doc's text after the page stayed", async () => {
+      const fetchMock = stubSilentFetch();
+      const client = new ApiClient("https://api.example.test");
+
+      window.dispatchEvent(new Event("beforeunload"));
+      const failed = expect(client.updateDoc("doc-1", docText("a".repeat(65_000)))).rejects.toBeInstanceOf(TypeError);
+      await vi.advanceTimersByTimeAsync(10_000);
+      await failed;
+      // The next one has the whole keepalive allowance again.
+      window.dispatchEvent(new Event("beforeunload"));
+      void client.updateDoc("doc-1", docText("b".repeat(65_000))).catch(() => {});
+
+      expect(fetchMock.mock.calls.map(([, init]) => init?.keepalive ?? false)).toEqual([true, true]);
+    });
+
+    it.each([
+      ["a doc's text while the page is open", false, (c: ApiClient) => c.updateDoc("doc-1", docText("slow"))],
+      ["a doc's title on its own", true, (c: ApiClient) => c.updateDoc("doc-1", { baseRevision: 1, title: "Slow" })],
+      ["another field", true, (c: ApiClient) => c.updateIssue("issue-1", { description: "slow" })],
+    ])("keeps waiting for a save of %s", async (_what, closing, save) => {
+      stubSilentFetch();
+      const settled = vi.fn();
+
+      if (closing) window.dispatchEvent(new Event("beforeunload"));
+      void save(new ApiClient("https://api.example.test")).then(settled, settled);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(settled).not.toHaveBeenCalled();
+    });
   });
 
   it("sends a body over the keepalive limit as an ordinary request", async () => {

@@ -255,11 +255,10 @@ func (s *IssueWakeupService) evaluateCondition(ctx context.Context, tx pgx.Tx, q
 			return bytes.Equal(value, canonicalWakeupPayload(c.Value)), "property:" + string(value), map[string]any{"property_id": c.PropertyID, "value": json.RawMessage(value)}, nil
 		}
 	case "children_done":
-		children, err := loadSubIssues(ctx, tx, q, w.IssueID, w.WorkspaceID)
+		met, _, fingerprint, observed, err := evaluateChildren(ctx, tx, q, w, c, nil)
 		if err != nil {
 			return false, "", nil, err
 		}
-		met, fingerprint, observed := childrenDone(c, children)
 		return met, fingerprint, observed, nil
 	case "pull_request":
 		// Without the snapshot client GitHub rows are never refreshed, so their
@@ -471,11 +470,18 @@ type conditionHints struct {
 	// satisfied condition can tell whether the target agent brought it about
 	// itself.
 	causes []string
-	// onlyAdded reports that every hint was sub-issues being added or
-	// reopened, changes that close nothing (false when there was no hint).
-	onlyAdded bool
+	// added reports sub-issues being added or reopened, which closes nothing.
+	added bool
 	// closing reports a sub-issue change that can close a stage.
 	closing bool
+	// closed are the sub-issues whose closing these hints hand over.
+	closed map[pgtype.UUID]bool
+	// other reports a sub-issue change that closed cannot account for: one
+	// leaving or changing stage, or a close recorded by a server that does not
+	// name the sub-issue yet.
+	other bool
+	// own reports a change of the rule's own issue.
+	own bool
 	// people are the members and agent runs that changed the rule's own issue.
 	people []wakeCause
 }
@@ -488,7 +494,7 @@ func consumeConditionHints(ctx context.Context, tx pgx.Tx, id pgtype.UUID) (cond
 	}
 	defer rows.Close()
 	complete := true
-	hints := conditionHints{onlyAdded: true}
+	hints := conditionHints{closed: map[pgtype.UUID]bool{}}
 	for rows.Next() {
 		var eventType string
 		var raw []byte
@@ -498,9 +504,10 @@ func consumeConditionHints(ctx context.Context, tx pgx.Tx, id pgtype.UUID) (cond
 		hints.any = true
 		var p struct {
 			wakeCause
-			SourceTaskIDs []string `json:"source_task_ids"`
-			Count         int64    `json:"coalesced_count"`
-			Changes       []string `json:"changes"`
+			SourceTaskIDs  []string      `json:"source_task_ids"`
+			Count          int64         `json:"coalesced_count"`
+			Changes        []string      `json:"changes"`
+			ClosedChildIDs []pgtype.UUID `json:"closed_child_ids"`
 		}
 		_ = json.Unmarshal(raw, &p)
 		switch {
@@ -512,19 +519,28 @@ func consumeConditionHints(ctx context.Context, tx pgx.Tx, id pgtype.UUID) (cond
 			complete = false
 		}
 		if eventType != childChangeHint {
-			hints.onlyAdded = false
+			hints.own = true
 			if p.person() {
 				hints.people = append(hints.people, p.wakeCause)
 			}
 			continue
 		}
 		if len(p.Changes) == 0 {
-			hints.onlyAdded, hints.closing = false, true
+			hints.closing, hints.other = true, true
 		}
 		for _, change := range p.Changes {
-			if change != "attached" && change != "reopened" {
-				hints.onlyAdded, hints.closing = false, true
+			switch change {
+			case "attached", "reopened":
+				hints.added = true
+			case "closed":
+				hints.closing = true
+				hints.other = hints.other || len(p.ClosedChildIDs) == 0
+			default:
+				hints.closing, hints.other = true, true
 			}
+		}
+		for _, id := range p.ClosedChildIDs {
+			hints.closed[id] = true
 		}
 	}
 	if err = rows.Err(); err != nil {
@@ -533,8 +549,53 @@ func consumeConditionHints(ctx context.Context, tx pgx.Tx, id pgtype.UUID) (cond
 	if !complete {
 		hints.causes = nil
 	}
-	hints.onlyAdded = hints.onlyAdded && hints.any
 	return hints, nil
+}
+
+// evaluatePass evaluates the predicate for a pass that consumed hints. Sub-issue
+// conditions also report whether the closes this pass was handed are what made
+// the predicate hold (crossed): a fingerprint names the stage, not the wave, so
+// it reads the same when a sub-issue was added or reopened and closed again
+// between two passes.
+func (s *IssueWakeupService) evaluatePass(ctx context.Context, tx pgx.Tx, q *db.Queries, w db.IssueWakeup, hints conditionHints) (met, crossed bool, fingerprint string, observed map[string]any, err error) {
+	var c WakeupCondition
+	if err = json.Unmarshal(w.Condition, &c); err != nil {
+		return false, false, "", nil, err
+	}
+	if c.Type == "children_done" {
+		return evaluateChildren(ctx, tx, q, w, c, hints.closed)
+	}
+	met, fingerprint, observed, err = s.evaluateCondition(ctx, tx, q, w)
+	return met, false, fingerprint, observed, err
+}
+
+// evaluateChildren reads a children_done condition from one snapshot of the
+// sub-issues and the closes still on their way to this rule. Those closes count
+// as open until their own pass, so every close is judged exactly once: crossed
+// compares the reading with and without the closes this pass was handed.
+func evaluateChildren(ctx context.Context, tx pgx.Tx, q *db.Queries, w db.IssueWakeup, c WakeupCondition, handed map[pgtype.UUID]bool) (met, crossed bool, fingerprint string, observed map[string]any, err error) {
+	children, err := loadSubIssues(ctx, tx, q, w.IssueID, w.WorkspaceID, w.ID)
+	if err != nil {
+		return false, false, "", nil, err
+	}
+	children = readAsOpen(children, func(ch subIssue) bool { return ch.ClosePending })
+	met, fingerprint, observed = childrenDone(c, children)
+	if met && len(handed) > 0 {
+		wasMet, was, _ := childrenDone(c, readAsOpen(children, func(ch subIssue) bool { return handed[ch.ID] }))
+		crossed = !wasMet || was != fingerprint
+	}
+	return met, crossed, fingerprint, observed, nil
+}
+
+// readAsOpen returns the sub-issues with the selected ones not closed yet.
+func readAsOpen(children []subIssue, selected func(subIssue) bool) []subIssue {
+	out := slices.Clone(children)
+	for i, ch := range out {
+		if selected(ch) {
+			out[i].Closed, out[i].Cancelled = false, false
+		}
+	}
+	return out
 }
 
 // pollCondition evaluates a condition rule when it is due or a related event
@@ -548,7 +609,7 @@ func (s *IssueWakeupService) pollCondition(ctx context.Context, tx pgx.Tx, q *db
 	if !hints.any && w.NextFireAt.Valid && w.NextFireAt.Time.After(now) {
 		return w.NextFireAt, nil
 	}
-	met, fingerprint, observed, err := s.evaluateCondition(ctx, tx, q, w)
+	met, crossed, fingerprint, observed, err := s.evaluatePass(ctx, tx, q, w, hints)
 	if err != nil && !conditionDiagnostic(err) {
 		return w.NextFireAt, err
 	}
@@ -559,7 +620,7 @@ func (s *IssueWakeupService) pollCondition(ctx context.Context, tx pgx.Tx, q *db
 	// gets its own receipt key.
 	state := w.ConditionState
 	if met {
-		if conditionNewlyMet(state, fingerprint) {
+		if crossed || conditionNewlyMet(state, fingerprint) {
 			if err = recordConditionMet(ctx, q, w, observed, hints.causes, now); err != nil {
 				return w.NextFireAt, err
 			}
@@ -653,18 +714,27 @@ func saveConditionDiagnostic(ctx context.Context, q *db.Queries, w db.IssueWakeu
 
 // subIssue is one sub-issue as the children_done condition reads it. Closed
 // covers the done and closed status categories; Cancelled is closed without
-// finishing.
+// finishing. ClosePending is a recorded close the reading rule was not handed.
 type subIssue struct {
-	ID          pgtype.UUID
-	Stage       pgtype.Int4
-	Closed      bool
-	Cancelled   bool
-	Parked      bool
-	HasAssignee bool
+	ID           pgtype.UUID
+	Stage        pgtype.Int4
+	Closed       bool
+	Cancelled    bool
+	Parked       bool
+	HasAssignee  bool
+	ClosePending bool
 }
 
-func loadSubIssues(ctx context.Context, tx pgx.Tx, q *db.Queries, parent, workspace pgtype.UUID) ([]subIssue, error) {
-	rows, err := tx.Query(ctx, "SELECT id,status,stage,assignee_id FROM issue WHERE parent_issue_id=$1 AND workspace_id=$2 ORDER BY id", parent, workspace)
+// loadSubIssues reads a parent's sub-issues together with the closes that have
+// not reached the rule: changes not processed yet, and hints the rule has not
+// consumed. A change becomes a hint atomically, so one statement sees each close
+// in exactly one place. A reader without a rule passes no rule ID.
+func loadSubIssues(ctx context.Context, tx pgx.Tx, q *db.Queries, parent, workspace, rule pgtype.UUID) ([]subIssue, error) {
+	rows, err := tx.Query(ctx, `SELECT id,status,stage,assignee_id,
+		id IN (SELECT child_id FROM issue_child_event WHERE parent_id=$1 AND kind='closed' AND processed_at IS NULL)
+		OR id::text IN (SELECT jsonb_array_elements_text(payload->'closed_child_ids') FROM issue_wakeup_receipt
+			WHERE wakeup_id=$3 AND event_type=$4 AND processed_at IS NULL)
+		FROM issue WHERE parent_issue_id=$1 AND workspace_id=$2 ORDER BY id`, parent, workspace, rule, childChangeHint)
 	if err != nil {
 		return nil, err
 	}
@@ -674,7 +744,7 @@ func loadSubIssues(ctx context.Context, tx pgx.Tx, q *db.Queries, parent, worksp
 		var ch subIssue
 		var status string
 		var assigneeID pgtype.UUID
-		if err = rows.Scan(&ch.ID, &status, &ch.Stage, &assigneeID); err != nil {
+		if err = rows.Scan(&ch.ID, &status, &ch.Stage, &assigneeID, &ch.ClosePending); err != nil {
 			rows.Close()
 			return nil, err
 		}

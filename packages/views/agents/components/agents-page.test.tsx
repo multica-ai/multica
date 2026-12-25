@@ -18,6 +18,7 @@ import { AgentsPage } from "./agents-page";
 // state on those queries.
 
 const mocks = vi.hoisted(() => ({
+  v1Enabled: false,
   agents: [] as Agent[],
   agentsLoading: false,
   runCounts: [] as Array<{ agent_id: string; run_count: number }>,
@@ -31,7 +32,7 @@ const mocks = vi.hoisted(() => ({
     loading: false,
   },
   viewState: {
-    scope: "all",
+    scope: "all" as string | null,
     sortField: "lastActive" as string,
     sortDirection: "desc" as string,
     hiddenColumns: ["created"] as string[],
@@ -88,6 +89,12 @@ vi.mock("@tanstack/react-virtual", () => ({
     getTotalSize: () => count * 64,
   }),
 }));
+
+vi.mock("../../layout/app-shell-context", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../layout/app-shell-context")>()),
+  useAppShell: () => (mocks.v1Enabled ? { v1Enabled: true } : null),
+}));
+vi.mock("../../layout/v1-section-tabs", () => ({ V1AgentsDirectoryTabs: () => null }));
 
 vi.mock("sonner", () => ({
   toast: { success: vi.fn(), error: vi.fn() },
@@ -253,6 +260,7 @@ beforeEach(() => {
   mocks.runCountsPending = false;
   mocks.activity = { byAgent: new Map(), loading: false };
   mocks.presence = { byAgent: new Map(), loading: false };
+  mocks.v1Enabled = false;
   mocks.viewState.scope = "all";
   mocks.viewState.sortField = "lastActive";
   mocks.viewState.sortDirection = "desc";
@@ -265,6 +273,18 @@ beforeEach(() => {
     models: [],
     access: [],
   };
+});
+
+describe("AgentsPage default scope", () => {
+  it.each([
+    [true, "All agents"],
+    [false, "My agents"],
+  ])("opens on the layout's default until a scope is picked (1.0: %s)", (v1Enabled, title) => {
+    mocks.viewState.scope = null;
+    mocks.v1Enabled = v1Enabled;
+    renderPage();
+    expect(screen.getByRole("heading", { level: 1, name: title })).toBeInTheDocument();
+  });
 });
 
 describe("AgentsPage listReady gate", () => {

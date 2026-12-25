@@ -109,6 +109,7 @@ export {
   pruneIssueSurfaceViewStates,
   getIssueSurfaceViewStateRegistrySnapshot,
 } from "./surface-view-store";
+export { useExecutionLogStore } from "./execution-log-store";
 export { useSubIssuesCollapseStore } from "./sub-issues-collapse-store";
 export {
   useSubIssueDisplayStore,

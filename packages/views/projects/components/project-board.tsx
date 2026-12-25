@@ -1,5 +1,6 @@
 "use client";
 
+import { ProjectReplyMark } from "./project-chat-activity";
 import { useMemo, useRef, useState, type ReactNode } from "react";
 import {
   DndContext,
@@ -253,6 +254,7 @@ function ProjectBoardCardContent({
       <div className="flex min-w-0 items-center gap-2 pr-6">
         <ProjectIcon project={project} size="sm" />
         <span className="min-w-0 flex-1 truncate text-body font-medium">{project.title}</span>
+        <ProjectReplyMark projectId={project.id} />
       </div>
       {progress.scope > 0 ? (
         <div className="h-1 overflow-hidden rounded-full bg-muted">

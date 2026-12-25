@@ -24,6 +24,7 @@ import { resolvePublicFileUrl } from "@multica/core/workspace/avatar-url";
 import { useAuthStore } from "@multica/core/auth";
 import { api } from "@multica/core/api";
 import { useModalStore } from "@multica/core/modals";
+import { V1_SIDEBAR_AGENTS_ENABLED } from "@multica/core/navigation";
 import {
   useSquadImportHandoffStore,
   useSquadsViewStore,
@@ -430,6 +431,7 @@ export function SquadsPage() {
   const guest = useIsGuest(wsId || undefined);
   const shell = useAppShell();
   const v1Enabled = Boolean(shell?.v1Enabled);
+  const starsEnabled = V1_SIDEBAR_AGENTS_ENABLED && v1Enabled && !guest;
 
   const { data: squads = [], isLoading } = useQuery({
     ...squadListOptions(wsId),
@@ -456,7 +458,7 @@ export function SquadsPage() {
     return me?.role === "owner" || me?.role === "admin";
   }, [members, currentUser]);
 
-  const scope = useSquadsViewStore((s) => s.scope);
+  const scope = useSquadsViewStore((s) => s.scope) ?? (v1Enabled ? "all" : "mine");
   const setScope = useSquadsViewStore((s) => s.setScope);
   const sortField = useSquadsViewStore((s) => s.sortField);
   const sortDirection = useSquadsViewStore((s) => s.sortDirection);
@@ -632,7 +634,7 @@ export function SquadsPage() {
           </span>
         ),
       },
-      ...(v1Enabled && !guest
+      ...(starsEnabled
         ? [
             {
               key: "sidebar",
@@ -649,7 +651,7 @@ export function SquadsPage() {
           ]
         : []),
     ],
-    [t, locale, agentsById, membersById, v1Enabled, guest, wsId],
+    [t, locale, agentsById, membersById, starsEnabled, wsId],
   );
 
   const sort: CollectionSort = {

@@ -28,6 +28,15 @@ describe("composeSelectionReply", () => {
 });
 
 describe("annotated reply serialization", () => {
+  it("drops selection boundary lines without changing indentation, internal breaks or the source anchor", () => {
+    const quote = "\r\n \r\n  first\r\n\r\n    second\r\n \t\r\n";
+    const draft = { ...annotation, quote };
+    expect(composeAnnotatedReply("", [draft])).toBe(
+      "> &nbsp;&nbsp;first\n> \n> &nbsp;&nbsp;&nbsp;&nbsp;second\n\nPlease revise.",
+    );
+    expect(draft.quote).toBe(quote);
+  });
+
   it("puts annotations before the overall reply with a section divider", () => {
     expect(composeAnnotatedReply("Overall reply", [annotation, { ...annotation, id: "b", quote: "other", note: "" }]))
       .toBe("> first\n> second\n\nPlease revise.\n\n---\n\nOverall reply");

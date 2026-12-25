@@ -94,6 +94,44 @@ FROM lineage l
 JOIN run ON run.id = l.run_id
 ORDER BY l.run_id, l.depth DESC;
 
+-- name: ListTaskRequestTimes :many
+-- When a member last asked for the work each of @task_ids does. Walks back like
+-- GetTaskRequest, but stops at the nearest run a member started or reran. An
+-- automatic retry copies its source's attribution and continues that source,
+-- until a newer comment is folded into it while it is queued: from then on it
+-- works on what that comment asks, and its attribution says who asked. No row
+-- when no member asked on this issue, or when it was someone other than the
+-- task's own originator.
+WITH RECURSIVE lineage AS (
+    SELECT t.id AS task_id, t.originator_user_id, t.id AS node_id, 0 AS depth
+    FROM agent_task_queue t
+    WHERE t.id = ANY(@task_ids::uuid[])
+    UNION ALL
+    SELECT l.task_id, l.originator_user_id, parent.id, l.depth + 1
+    FROM lineage l
+    JOIN agent_task_queue t ON t.id = l.node_id
+    LEFT JOIN comment c ON c.id = t.trigger_comment_id
+    CROSS JOIN LATERAL (
+        SELECT CASE WHEN c.created_at > t.created_at THEN NULL ELSE t.retry_of_task_id END AS task_id
+    ) retried
+    JOIN agent_task_queue parent
+      ON parent.id = COALESCE(retried.task_id, t.delegated_from_task_id, c.source_task_id)
+     AND parent.issue_id = t.issue_id
+    WHERE l.depth < 256
+      AND (t.originator_source IS DISTINCT FROM 'direct_human' OR retried.task_id IS NOT NULL)
+), last_node AS (
+    SELECT DISTINCT ON (task_id) task_id, originator_user_id, node_id
+    FROM lineage
+    ORDER BY task_id, depth DESC
+)
+SELECT last_node.task_id, GREATEST(request.created_at, c.created_at)::timestamptz AS requested_at
+FROM last_node
+JOIN agent_task_queue request ON request.id = last_node.node_id
+LEFT JOIN comment c ON c.id = request.trigger_comment_id
+WHERE request.originator_source = 'direct_human'
+  AND request.originator_user_id = last_node.originator_user_id
+  AND (request.retry_of_task_id IS NULL OR c.created_at > request.created_at);
+
 -- name: ListOnlineRuntimeIDs :many
 -- Second step of ListRequestRuns: a primary-key lookup, cheap to plan again
 -- after each autovacuum pass on agent_runtime.
@@ -210,6 +248,12 @@ ORDER BY created_at, comment_id;
 DELETE FROM issue_pending_report
 WHERE issue_id = @issue_id AND comment_id = @comment_id;
 
+-- name: DeletePendingReportsOfIssue :exec
+-- For an issue that is gone. Deleting one clears its reports, but a server from
+-- before issue_pending_report does not know them.
+DELETE FROM issue_pending_report
+WHERE issue_id = @issue_id;
+
 -- name: ListCommentRecipients :many
 -- The members who already have a notification for the comment, whether they read
 -- or archived it. is_handoff marks one shown live as work in progress, is_result
@@ -225,9 +269,12 @@ WHERE issue_id = @issue_id
 
 -- name: MarkHandoffAsResult :exec
 -- Turns the live handoff rows of a comment into its request's result, with the
--- details that result carries.
+-- details that result carries. The result is news even if the recipient put an
+-- agent to work since the handoff, so it does not stay settled, and result_at
+-- keeps an action from before it that is still being carried out from settling it.
 UPDATE inbox_item
-SET details = (details - 'squad_handoff') || @result_details::jsonb
+SET details = (details - 'squad_handoff') || @result_details::jsonb, settled_at = NULL,
+    result_at = clock_timestamp()
 WHERE issue_id = @issue_id
   AND recipient_type = 'member'
   AND type = 'new_comment'
@@ -323,6 +370,67 @@ SELECT EXISTS (
       AND c.recovery_settled_at IS NULL
       AND c.deleted_at IS NULL
 )::boolean AS has_recovery;
+
+-- name: IsDelegatedRecoveryStranded :one
+-- Whether the recovery signal of @task_id's failure is unsettled and no
+-- unfinished run carries it. The coordinator may take it along on a run it
+-- already had queued, which can belong to another request. That run settles the
+-- signal in the transaction that ends it, so one statement has to read both.
+SELECT EXISTS (
+    SELECT 1
+    FROM comment c
+    WHERE c.source_task_id = @task_id::uuid
+      AND c.author_type = 'system'
+      AND c.type = 'progress_update'
+      AND c.recovery_settled_at IS NULL
+      AND c.deleted_at IS NULL
+      AND NOT EXISTS (
+          SELECT 1 FROM agent_task_queue t
+          WHERE t.issue_id = c.issue_id
+            AND t.status IN ('queued', 'deferred', 'dispatched', 'running', 'waiting_local_directory')
+            AND (t.trigger_comment_id = c.id OR c.id = ANY(t.coalesced_comment_ids))
+      )
+)::boolean AS stranded;
+
+-- name: ListFailedRunsBeingRecovered :many
+-- The failed runs of the issue whose unsettled recovery signal an unfinished run
+-- carries. The signal is on the coordinator's issue, which can be another one.
+-- OFFSET 0 changes no result. It keeps the planner from turning EXISTS into a
+-- join that starts from every unsettled signal on the server, so signals are
+-- looked up by the issue's failed runs.
+SELECT failed.id
+FROM agent_task_queue failed
+WHERE failed.issue_id = @issue_id::uuid
+  AND failed.status = 'failed'
+  AND EXISTS (
+      SELECT 1
+      FROM comment c
+      JOIN agent_task_queue t ON t.issue_id = c.issue_id
+      WHERE c.source_task_id = failed.id
+        AND c.author_type = 'system'
+        AND c.type = 'progress_update'
+        AND c.recovery_settled_at IS NULL
+        AND c.deleted_at IS NULL
+        AND t.status IN ('queued', 'deferred', 'dispatched', 'running', 'waiting_local_directory')
+        AND (t.trigger_comment_id = c.id OR c.id = ANY(t.coalesced_comment_ids))
+      OFFSET 0
+  );
+
+-- name: GetReportRun :one
+-- The run that wrote a report, or its last automatic retry, which answers for
+-- the attempts before it.
+WITH RECURSIVE attempt AS (
+    SELECT t.id, t.issue_id, t.status, 0 AS depth
+    FROM comment report
+    JOIN agent_task_queue t ON t.id = report.source_task_id
+    WHERE report.id = @comment_id::uuid
+    UNION ALL
+    SELECT retry.id, retry.issue_id, retry.status, a.depth + 1
+    FROM attempt a
+    JOIN agent_task_queue retry ON retry.issue_id = a.issue_id AND retry.retry_of_task_id = a.id
+    WHERE a.depth < 256
+)
+SELECT id, status FROM attempt ORDER BY depth DESC LIMIT 1;
 
 -- name: LatestLiveAgentCommentForTask :one
 -- Finds the newest live, non-system comment posted by @task_id on @issue_id.

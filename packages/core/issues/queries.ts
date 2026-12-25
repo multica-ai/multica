@@ -92,6 +92,9 @@ export function useIssueRealtimeFallbackPolling(
         qc.invalidateQueries({ queryKey: issueKeys.timeline(issueId), ...nonErrored }),
         qc.invalidateQueries({ queryKey: issueKeys.detail(wsId, issueId), ...nonErrored }),
         qc.invalidateQueries({ queryKey: issueKeys.children(wsId, issueId), ...nonErrored }),
+        // Keyed in ./wakeups, which imports this file.
+        qc.invalidateQueries({ queryKey: ["issue-wakeups", wsId, issueId], ...nonErrored }),
+        qc.invalidateQueries({ queryKey: ["issue-system-wakeups", wsId, issueId], ...nonErrored }),
       ]);
       if (!stopped) {
         timer = setTimeout(() => void poll(), ISSUE_REALTIME_FALLBACK_POLL_MS);
@@ -577,6 +580,13 @@ export function sidebarIssuesOptions(
   });
 }
 
+function seedIssueDetail(qc: QueryClient, wsId: string, issue: Issue) {
+  // Returning the existing object would clear its invalidation flag.
+  qc.setQueryData<Issue>(issueKeys.detail(wsId, issue.id), (old) =>
+    old === undefined ? issue : undefined,
+  );
+}
+
 export function issueDetailOptions(wsId: string, id: string) {
   return queryOptions({
     queryKey: issueKeys.detail(wsId, id),
@@ -614,9 +624,12 @@ export function issueIdentifierOptions(wsId: string, identifier: string) {
     queryKey: issueKeys.identifier(wsId, identifier),
     // Keep this small, cacheable lookup alive when the last mention unmounts.
     // A remount can then share its request instead of aborting and restarting it.
-    queryFn: async () => {
+    queryFn: async ({ client }) => {
       try {
-        return await api.getIssue(identifier);
+        const issue = await api.getIssue(identifier);
+        // The chip reads the issue by its UUID. Save it that second request.
+        seedIssueDetail(client, wsId, issue);
+        return issue;
       } catch (err) {
         // Unknown identifier / wrong workspace prefix → render as plain text.
         // Any other failure (401/5xx) must keep propagating so the query
@@ -793,8 +806,7 @@ export async function fetchIssueByRef(qc: QueryClient, wsId: string, ref: string
       state.data && !qc.getQueryData(issueKeys.detail(wsId, state.data.id)) ? 0 : Infinity,
   });
   if (key !== issue.id) {
-    // Not `old ?? issue`: writing an invalidated entry back would mark it fresh.
-    qc.setQueryData<Issue>(issueKeys.detail(wsId, issue.id), (old) => (old ? undefined : issue));
+    seedIssueDetail(qc, wsId, issue);
   } else if (key !== ref) {
     qc.setQueryData<Issue>(issueKeys.detail(wsId, ref), issue);
   }

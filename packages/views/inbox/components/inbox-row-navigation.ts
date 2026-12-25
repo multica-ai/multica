@@ -95,14 +95,18 @@ export function handleListArrowKey(
 }
 
 /** Scrolls `scroller` just enough to show `row`, and none of its ancestors. */
-export function scrollRowIntoView(scroller: HTMLElement | null, row: HTMLElement | null | undefined) {
+export function scrollRowIntoView(
+  scroller: HTMLElement | null,
+  row: HTMLElement | null | undefined,
+  bottomInset = 0,
+) {
   if (!scroller || !row) return;
   const scrollerRect = scroller.getBoundingClientRect();
   const rowRect = row.getBoundingClientRect();
   if (scrollerRect.height <= 0 || rowRect.height <= 0) return;
   if (rowRect.top < scrollerRect.top) {
     scroller.scrollTop += rowRect.top - scrollerRect.top;
-  } else if (rowRect.bottom > scrollerRect.bottom) {
-    scroller.scrollTop += rowRect.bottom - scrollerRect.bottom;
+  } else if (rowRect.bottom > scrollerRect.bottom - bottomInset) {
+    scroller.scrollTop += rowRect.bottom - scrollerRect.bottom + bottomInset;
   }
 }

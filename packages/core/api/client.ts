@@ -494,6 +494,8 @@ import {
   ProjectCheckinStatusSchema,
   CompactProjectChatResponseSchema,
   ProjectActivityPageSchema,
+  ProjectChatActivitySchema,
+  type ProjectChatActivity,
   EMPTY_PROJECT_ACTIVITY_PAGE,
   ListProjectMembersResponseSchema,
   ListPrivateProjectsResponseSchema,
@@ -1039,8 +1041,11 @@ function subscriberTarget(
  */
 type WorkspaceScope = string | { workspaceId: string };
 
-/** `readOnly` marks a POST that changes nothing on the server. */
-type ApiRequestInit = RequestInit & { readOnly?: boolean };
+/**
+ * `readOnly` marks a POST that changes nothing on the server. `failUnanswered`
+ * is for a save that others wait behind; see `answerOrTimeout`.
+ */
+type ApiRequestInit = RequestInit & { readOnly?: boolean; failUnanswered?: boolean };
 
 function workspaceHeader(
   scope?: WorkspaceScope,
@@ -1097,6 +1102,12 @@ function isReplayableBody(body: BodyInit | null | undefined): boolean {
 // save sent from a `pagehide` handler has to be `keepalive` to arrive.
 let pageClosing = false;
 if (typeof window !== "undefined") {
+  // All that Safari fires when it closes one of several tabs. The page may also
+  // stay, as it does for a link to a download, and only then does the timer run.
+  window.addEventListener("beforeunload", () => {
+    pageClosing = true;
+    setTimeout(() => { pageClosing = false; }, 0);
+  }, { capture: true });
   window.addEventListener("pagehide", () => { pageClosing = true; }, { capture: true });
   window.addEventListener("pageshow", () => { pageClosing = false; }, { capture: true });
 }
@@ -1114,6 +1125,25 @@ function takeKeepaliveBytes(body: BodyInit | null | undefined): number {
   if (keepaliveBytesInFlight + bytes > KEEPALIVE_BODY_LIMIT) return 0;
   keepaliveBytesInFlight += bytes;
   return bytes;
+}
+
+const KEEPALIVE_ANSWER_TIMEOUT_MS = 10_000;
+
+/**
+ * Safari delivers a save sent on `beforeunload`, but when the page then stays it
+ * never tells it how that went. Fails it as a lost connection does, so that
+ * whatever waits for this save can go on. The request itself is not cancelled.
+ */
+async function answerOrTimeout(request: Promise<Response>): Promise<Response> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new TypeError("No answer")), KEEPALIVE_ANSWER_TIMEOUT_MS);
+  });
+  try {
+    return await Promise.race([request, timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export class ApiClient {
@@ -1171,6 +1201,8 @@ export class ApiClient {
           base_revision: baseRevision,
           action_ref: actionRef,
         }),
+        // The text is saved one save at a time. A title on its own is not.
+        failUnanswered: data.content !== undefined,
       }),
       "PATCH /api/docs/{id}",
     );
@@ -1529,16 +1561,17 @@ export class ApiClient {
       body: typeof init?.body === "string" ? init.body : null,
     });
 
-    const { readOnly: _readOnly, ...requestInit } = init ?? {};
+    const { readOnly: _readOnly, failUnanswered, ...requestInit } = init ?? {};
     const send = async () => {
       const keepaliveBytes = takeKeepaliveBytes(init?.body);
       try {
-        return await fetch(`${this.baseUrl}${path}`, {
+        const request = fetch(`${this.baseUrl}${path}`, {
           ...requestInit,
           headers: buildHeaders(),
           credentials: "include",
           ...(keepaliveBytes > 0 ? { keepalive: true } : {}),
         });
+        return await (failUnanswered && keepaliveBytes > 0 ? answerOrTimeout(request) : request);
       } catch (err) {
         observer?.onEnd({
           requestId: rid,
@@ -1834,6 +1867,13 @@ export class ApiClient {
     });
     return parseWithFallback(raw, UserSchema, EMPTY_USER, {
       endpoint: "POST /api/me/whats-new/seen",
+    });
+  }
+
+  async markLayoutTourSeen(): Promise<User> {
+    const raw = await this.fetch<unknown>("/api/me/layout-tour/seen", { method: "POST" });
+    return parseWithFallback(raw, UserSchema, EMPTY_USER, {
+      endpoint: "POST /api/me/layout-tour/seen",
     });
   }
 
@@ -2278,11 +2318,18 @@ export class ApiClient {
     );
   }
 
-  async searchIssues(params: { q: string; limit?: number; offset?: number; include_closed?: boolean; signal?: AbortSignal }): Promise<SearchIssuesResponse> {
+  /**
+   * `allow_partial` accepts title and description matches when the comments
+   * cannot be searched in time; without it that search fails with a 503. Only
+   * set it where `comments_incomplete` is shown, or where comment matches do
+   * not matter.
+   */
+  async searchIssues(params: { q: string; limit?: number; offset?: number; include_closed?: boolean; allow_partial?: boolean; signal?: AbortSignal }): Promise<SearchIssuesResponse> {
     const search = new URLSearchParams({ q: params.q });
     if (params.limit !== undefined) search.set("limit", String(params.limit));
     if (params.offset !== undefined) search.set("offset", String(params.offset));
     if (params.include_closed) search.set("include_closed", "true");
+    if (params.allow_partial) search.set("allow_partial", "true");
     const raw = await this.fetch<unknown>(
       `/api/issues/search?${search}`,
       params.signal ? { signal: params.signal } : undefined,
@@ -2471,7 +2518,7 @@ export class ApiClient {
     id: string,
     options?: { signal?: AbortSignal; workspace?: WorkspaceScope },
   ): Promise<Issue> {
-    const raw = await this.fetch<unknown>(`/api/issues/${encodeURIComponent(id)}`, {
+    const raw = await this.fetch<unknown>(`/api/issues/${encodeURIComponent(id)}?include=sub_issue_layout`, {
       signal: options?.signal,
       headers: workspaceHeader(options?.workspace),
     });
@@ -3658,10 +3705,11 @@ export class ApiClient {
 
   // Starts the Business trial of a workspace that predates automatic trials.
   // Cloud answers with the summary, trial included; a workspace that cannot
-  // start one (already had one, has paid) throws ApiError 409
-  // `trial_unavailable`. `triggerSource` names the surface the trial was
-  // started from, for the server's trial_started event. It travels as a query
-  // parameter: a custom header would need a CORS preflight allowance.
+  // start one (already had one, has paid), or a caller who has used their own
+  // trial, throws ApiError 409 `trial_unavailable`. `triggerSource` names the
+  // surface the trial was started from, for the server's trial_started event.
+  // It travels as a query parameter: a custom header would need a CORS
+  // preflight allowance.
   async startWorkspaceTrial(triggerSource?: string): Promise<WorkspaceSubscriptionSummary | null> {
     const query = triggerSource ? `?${new URLSearchParams({ trigger_source: triggerSource })}` : "";
     const res = await this.fetchRaw(`/api/cloud-subscriptions/trial${query}`, { method: "POST" });
@@ -4205,7 +4253,10 @@ export class ApiClient {
   // derivation; one fetch backs every per-agent presence read in the app.
   // Workspace is resolved server-side from the X-Workspace-Slug header.
   async getAgentTaskSnapshot(): Promise<AgentTask[]> {
-    return this.fetch(`/api/agent-task-snapshot`);
+    const raw = await this.fetch<unknown>(`/api/agent-task-snapshot`);
+    return parseWithFallback<AgentTask[]>(raw, AgentTaskListSchema, [], {
+      endpoint: "GET /api/agent-task-snapshot",
+    });
   }
 
   // Independent workspace-level projection. Unlike the task snapshot, this
@@ -5766,6 +5817,19 @@ export class ApiClient {
     return this.fetch(`/api/chat/pending-tasks/has-any`, { headers: workspaceHeader(workspace) });
   }
 
+  async projectChatActivity(workspace: WorkspaceScope, session?: string): Promise<ProjectChatActivity[]> {
+    const query = session ? `?session=${encodeURIComponent(session)}` : "";
+    const raw = await this.fetch<unknown>("/api/chat/project-activity" + query, { headers: workspaceHeader(workspace) });
+    return parseWithFallback(raw, ProjectChatActivitySchema, [], { endpoint: "GET /api/chat/project-activity" });
+  }
+
+  async readProjectReply(workspaceId: string, session: string, message: string): Promise<void> {
+    await this.fetch(`/api/chat/sessions/${encodeURIComponent(session)}/read?through=${encodeURIComponent(message)}`, {
+      method: "POST",
+      headers: workspaceHeader({ workspaceId }),
+    });
+  }
+
   async markChatSessionRead(sessionId: string): Promise<void> {
     await this.fetch(`/api/chat/sessions/${sessionId}/read`, { method: "POST" });
   }
@@ -6612,6 +6676,7 @@ export class ApiClient {
       scope_type: string;
       scope_id?: string | null;
       prefs: Record<string, unknown>;
+      changed_keys?: string[];
     },
     workspaceSlug?: string,
   ): Promise<IssueViewPreference> {

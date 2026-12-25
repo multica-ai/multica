@@ -307,7 +307,9 @@ export function RailWorkspaces({
                   <span className="text-caption text-muted-foreground tabular-nums">
                     {invitations.length}
                   </span>
-                  <UnreadDot />
+                  <span className="flex size-5 shrink-0 items-center justify-center">
+                    <UnreadDot />
+                  </span>
                 </DropdownMenuItem>
               </DropdownMenuGroup>
             </>

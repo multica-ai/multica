@@ -212,6 +212,21 @@ describe("UI primitive token consistency and scrim hierarchy", () => {
     expect(hoverCard).not.toContain("bg-popover");
   });
 
+  // Windows desktop draws its native caption buttons over the top-right corner
+  // of the window; the host publishes their height (unset, so 0, elsewhere).
+  it.each(["right", "top"] as const)("starts a %s sheet below the host's window controls", (side) => {
+    render(
+      <Sheet open>
+        <SheetContent side={side}>
+          <SheetTitle>Details</SheetTitle>
+        </SheetContent>
+      </Sheet>,
+    );
+    expect(slotClasses("sheet-content")).toContain(
+      `data-[side=${side}]:top-[max(env(safe-area-inset-top),var(--window-controls-inset-top,0px))]`,
+    );
+  });
+
   it("uses semantic backdrop scrim and rounded-b-dialog footers on modal primitives", () => {
     render(
       <>

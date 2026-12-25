@@ -452,7 +452,7 @@ export function useSettingsSearchIndex(
         : []),
       { tab: "members", anchor: "invitations", title: tr(($) => $.members.pending_label) },
       ...(canManageWorkspace
-        ? [{ tab: "members", anchor: "links", title: tr(($) => $.members.share_links_label) }]
+        ? [{ tab: "members", anchor: "links", title: tr(($) => $.members.share_links_label), keywords: ["Share links"] }]
         : []),
       {
         tab: "taxonomy",

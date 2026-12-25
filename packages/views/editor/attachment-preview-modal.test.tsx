@@ -928,14 +928,21 @@ describe("AttachmentPreviewModal — controls", () => {
     }
   });
 
-  it("keeps the viewer toolbar clear of the host's window controls", () => {
-    // Windows desktop draws its native caption buttons over the top-right
-    // corner of the window; the host publishes their width as
-    // --window-controls-inset-end (unset, so 0, everywhere else).
+  it("starts below the host's window controls, and a click up there closes", () => {
+    // Windows desktop draws its native caption buttons over the top of the
+    // window; the host publishes their height as --window-controls-inset-top
+    // (unset, so 0, everywhere else).
+    const onClose = vi.fn();
     const att = makeAttachment({ filename: "manual.pdf", content_type: "application/pdf" });
-    render(<AttachmentPreviewModal source={{ kind: "full", attachment: att }} open onClose={() => {}} />);
-    const header = screen.getByRole("dialog").querySelector("header");
-    expect(header?.className).toContain("var(--window-controls-inset-end,0px)");
+    render(<AttachmentPreviewModal source={{ kind: "full", attachment: att }} open onClose={onClose} />);
+    const dialog = screen.getByRole("dialog");
+    expect(dialog).toHaveClass("inset-0", "top-[var(--window-controls-inset-top,0px)]");
+    const scrim = dialog.querySelector('[data-slot="preview-title-bar-scrim"]')!;
+    expect(scrim).toHaveClass("bottom-full", "h-[var(--window-controls-inset-top,0px)]");
+    fireEvent.mouseDown(scrim);
+    fireEvent.mouseUp(scrim);
+    fireEvent.click(scrim, { detail: 1 });
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 
   it("clicking the backdrop closes the modal", () => {

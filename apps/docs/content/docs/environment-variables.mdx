@@ -60,6 +60,8 @@ The primary and replica connection limits are independent. Budget their sum acro
 | Variable | Default | Description |
 |---|---|---|
 | `MULTICA_VERIFICATION_CODE_SECRET` | empty (derived from `JWT_SECRET`) | Optional dedicated secret for HMAC-SHA256 email verification code digests; when unset, a domain-separated 32-byte key is derived from `JWT_SECRET` via HKDF-SHA256 |
+| `MULTICA_TWO_FACTOR_SECRET_KEY` | empty (authenticator apps not offered) | Base64-encoded 32-byte key (`openssl rand -base64 32`) that encrypts authenticator app secrets for [two-step verification](/two-step-verification#self-hosting). Use the same key on every replica; without it, nobody can sign in with their authenticator app |
+| `MULTICA_PASSKEY_RP_ID` | host of `MULTICA_APP_URL` | Domain that passkeys are bound to. Set it to a parent domain to share passkeys across subdomains. Changing it makes every existing passkey unusable |
 | `MULTICA_DATA_KEY_KMS_KEY_ID` | empty (plaintext) | Enables AES-256-GCM encryption at rest for agent `custom_env`, `custom_args`, `mcp_config`, workspace MCP server configs, and per-run MCP overlays, pinning the AWS KMS key ARN used to unwrap rows in `data_encryption_key`. Unset keeps plaintext storage with a startup warning (refuses to start if keys or sealed values already exist) |
 | `MULTICA_DATA_KEY_RELOAD_INTERVAL` | `1h` | Go duration (minimum `1m`) for polling `data_encryption_key` for newly added keys |
 | `MULTICA_AGENT_SECRET_WRITE_MODE` | `sealed` | `sealed` or `plaintext`; `plaintext` still reads sealed values and serves as the rollback write mode |
@@ -197,8 +199,8 @@ Use `ATTACHMENT_DOWNLOAD_MODE=proxy` when the endpoint — an internal MinIO, fo
 | `RATE_LIMIT_API_TASK_PER_HOUR` | `0` | API requests per hour for agent runs, counted per agent owner per workspace; `0` is unlimited |
 | `RATE_LIMIT_API_UNAUTHENTICATED_PER_HOUR` | `0` | Failed authentications per hour from one client IP before the API answers `429` instead of `401`; `0` is unlimited |
 | `RATE_LIMIT_API_ACTION` | `enforce` | `enforce` refuses requests past the `RATE_LIMIT_API_*` limits with `429`; `observe` only reports them in metrics and the `X-RateLimit-*` headers; `off` turns them off |
-| `RATE_LIMIT_TRUSTED_PROXIES` | empty | Comma-separated proxy CIDRs allowed to provide `X-Forwarded-For` |
-| `MULTICA_TRUSTED_PROXIES` | empty | Trusted proxy CIDRs for automation webhooks and realtime connections |
+| `MULTICA_TRUSTED_PROXIES` | empty | Comma-separated proxy CIDRs allowed to report the client address through `X-Forwarded-For`. Used by rate limits, webhooks, realtime connections, request logs and audit records. Required behind a reverse proxy |
+| `RATE_LIMIT_TRUSTED_PROXIES` | empty | Deprecated alias of `MULTICA_TRUSTED_PROXIES`; both lists are trusted when both are set |
 
 Deployments behind a reverse proxy must list their real proxy ranges. Do not blanket-trust all sources, or clients can forge forwarded IPs.
 
@@ -216,7 +218,7 @@ The hourly `RATE_LIMIT_API_*` limits require `REDIS_URL`. If Redis is unset, the
 | `COMPOSE_PROFILES` | Compose | empty | Add `collab` (`COMPOSE_PROFILES=collab`) to start the collab service |
 | `COLLAB_INTERNAL_URL` | backend | empty (Compose derives `http://collab:8095` from `COLLAB_SECRET`) | Where the backend reaches collab; live co-editing is off whenever this or `COLLAB_SECRET` is empty |
 | `COLLAB_CALLBACK_ADDR` | backend | `:8096` | Listen address for the backend's collab load/store callbacks. Keep it off published ports and reverse proxies; the public listener answers those paths with `403` |
-| `COLLAB_MAX_SOCKETS_PER_CLIENT` | backend | `100` | Live-editing WebSockets one client IP may hold open through `/collab`; uses `RATE_LIMIT_TRUSTED_PROXIES` behind a proxy |
+| `COLLAB_MAX_SOCKETS_PER_CLIENT` | backend | `100` | Live-editing WebSockets one client IP may hold open through `/collab`; uses `MULTICA_TRUSTED_PROXIES` behind a proxy |
 | `MULTICA_API_URL` | collab | required (Compose sets `http://backend:8096`) | Where collab reaches the backend's callback listener |
 | `COLLAB_PORT` | collab | `8095` | Listen port for the collab service |
 | `MULTICA_CDN_DOMAIN` | collab | empty | Must match the CDN domain the backend reports (`CLOUDFRONT_DOMAIN` with S3, or the host of `LOCAL_UPLOAD_BASE_URL` with local uploads; empty when unset) |
@@ -251,7 +253,7 @@ Run exactly one collab instance: each open doc lives in that process's memory. K
 | Telegram | `MULTICA_TELEGRAM_TOOL_PROGRESS` | Tool steps shown in the streamed reply: `auto` (default: details in private chats, kind of work in groups), `off`, `summary` or `detail` (agents with **Restrict tool details** enabled still omit tool arguments) |
 | Self-hosted Git | `MULTICA_VCS_INTEGRATION_ENABLED` | Forgejo/Gitea/GitLab integration switch; enabled by default in compose |
 | Self-hosted Git | `MULTICA_VCS_SECRET_KEY` | Base64-encoded 32-byte key (`openssl rand -base64 32`) for [Git connections](/vcs-integration) and webhooks. Without a valid key, the integration can appear with **Connect** disabled. |
-| Key rotation | `MULTICA_<NAME>_SECRET_KEY_PREVIOUS` | Optional previous base64-encoded 32-byte key for zero-downtime rotation of `MULTICA_<NAME>_SECRET_KEY` (`LARK`, `SLACK`, `DINGTALK`, `WECOM`, `WEIXIN`, `TELEGRAM`, `VCS`). Servers seal with the current key and open values sealed under either key |
+| Key rotation | `MULTICA_<NAME>_SECRET_KEY_PREVIOUS` | Optional previous base64-encoded 32-byte key for zero-downtime rotation of `MULTICA_<NAME>_SECRET_KEY` (`LARK`, `SLACK`, `DINGTALK`, `WECOM`, `WEIXIN`, `TELEGRAM`, `VCS`, `TWO_FACTOR`). Servers seal with the current key and open values sealed under either key |
 | Theme store | `MULTICA_THEME_REGISTRY_URL` | Absolute HTTP or HTTPS URL of the registry’s `index.json`. Leave empty for the official registry. An invalid URL disables the store. See [Themes and appearance](/themes#self-hosting) |
 
 To rotate an integration key without breaking stored connections, deploy the new key in `MULTICA_<NAME>_SECRET_KEY` with the retiring key in `MULTICA_<NAME>_SECRET_KEY_PREVIOUS`, re-seal stored rows using `server/cmd/rekey_secrets` (see `server/cmd/rekey_secrets/README.md`), and remove `*_PREVIOUS` after the verification run exits 0.
@@ -348,6 +350,9 @@ The daemon periodically cleans up run directories, repository caches, session re
 | `MULTICA_GC_ARTIFACT_TTL` | `12h` | How long after a run ends before the daemon cleans regenerable content. The patterns in the next row apply beneath `workdir/` for open issues and unarchived chats with managed work directories. The same duration applies to the daemon-managed Codex cache. `0` keeps these caches |
 | `MULTICA_GC_ARTIFACT_PATTERNS` | `node_modules,.next,.turbo,dist,build,out,.vite,.cache,.nuxt,.svelte-kit,coverage,.parcel-cache,.pnpm-store,target,.venv,venv,__pycache__,.pytest_cache,.mypy_cache,.ruff_cache,.tox,DerivedData,Pods,.gradle,.dart_tool,.build` | Directory names under `workdir/` treated as regenerable, comma-separated. Tracked files, nested Git repositories, and links are preserved; generic names (`dist`, `build`, `out`, `target`, `venv`, `coverage`) also require `.gitignore` confirmation inside a Git checkout. Setting it **replaces** the default list; entries containing `/` or `\` are ignored |
 | `MULTICA_GC_MAX_BYTES` | `50GiB` | Soft disk ceiling for the workspaces root (accepts plain bytes or `KB`/`KiB`/`MB`/`MiB`/`GB`/`GiB`/`TB`/`TiB`). When exceeded, inactive entries are evicted oldest-first by safety tier (terminal runs → artifacts → clean unchanged/merged checkouts → clean pushed checkouts); `0` disables quota eviction |
+| `MULTICA_GC_GO_CACHE_MAX_BYTES` | `20GiB` | Size cap for the Go build cache that runs share (`cache/go-build` in `~/.multica`, given to runs as `GOCACHE`). Past the cap, the least recently used entries are removed; entries used in the last 2 hours and executables a process is running are kept. `0` leaves runs on your own Go cache, which the daemon never cleans. A `GOCACHE` you set yourself (in the daemon's environment, with `go env -w`, or in an agent's custom environment) is used as is |
+| `MULTICA_GC_DISK_LOW_WATERMARK` | `30GiB` | Free space on the volume holding the workspaces root below which cleanup runs right away instead of waiting for the next pass: the shared Go build cache first, then the quota tiers of `MULTICA_GC_MAX_BYTES` for what is still missing (skipped when that quota is `0`). Capped at 15% of the volume, but never below `MULTICA_GC_DISK_CRITICAL_WATERMARK`; `0` disables |
+| `MULTICA_GC_DISK_CRITICAL_WATERMARK` | `5GiB` | Free space below which the daemon stops claiming new tasks until space is back. Running tasks continue, and `multica daemon status` shows the reason. The default is capped at 10% of the volume; a value you set applies as is. `0` disables |
 | `MULTICA_GC_REPO_TTL` | `30d` | How long a bare repository cache that is no longer referenced and has no worktrees must go without a checkout before it is removed; `0` keeps it |
 | `MULTICA_GC_REPO_MAINTENANCE_ENABLED` | `true` | Whether to run `git reflog expire` and `git gc` on an idle repository cache after stale agent branches are removed; `false` turns off only this step |
 | `MULTICA_GC_REPO_PRUNE_AGE` | `7d` | Expiry horizon passed to `git reflog expire` and `git gc --prune` during bare repository maintenance |

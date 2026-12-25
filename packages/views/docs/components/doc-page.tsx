@@ -344,11 +344,12 @@ function DocEditor({
   onDelete?: () => void;
 }) {
   const { t } = useT("docs");
+  const { t: tEditor } = useT("editor");
   const p = useWorkspacePaths();
   const wsId = useWorkspaceId();
   const docsTreeVisible = useV1DocsTreeVisible();
   const { data: tree } = useQuery(docTreeOptions(wsId));
-  const { getActorName } = useActorName();
+  const { getActorName, isActorLoading } = useActorName();
   const timeAgo = useTimeAgo();
   // With live editing on, the shared document holds the body and saves
   // itself; only the title goes through the API. Until the page knows which
@@ -357,7 +358,8 @@ function DocEditor({
   const collab = useDocCollab(doc.id, doc.content);
   const live = collab.mode === "live" ? collab : null;
   const solo = collab.mode === "solo";
-  const { draft, status, tooLong, dirty, change, retry, reload, setAside } = useDocDraft(doc, solo);
+  const { draft, status, tooLong, dirty, change, retry, saveOnLeave, reload, setAside } =
+    useDocDraft(doc, solo);
   const liveTitle = useLiveDocTitle(doc, !!live);
   const queryClient = useQueryClient();
   const lastSynced = useRef<Doc | null>(null);
@@ -404,9 +406,18 @@ function DocEditor({
   }, []);
   useEffect(() => {
     if (!solo) return;
-    window.addEventListener("pagehide", flushSoloEditor);
-    return () => window.removeEventListener("pagehide", flushSoloEditor);
-  }, [solo, flushSoloEditor]);
+    const onClose = () => {
+      flushSoloEditor();
+      saveOnLeave();
+    };
+    // Safari closes one of several tabs without a `pagehide`.
+    window.addEventListener("beforeunload", onClose);
+    window.addEventListener("pagehide", onClose);
+    return () => {
+      window.removeEventListener("beforeunload", onClose);
+      window.removeEventListener("pagehide", onClose);
+    };
+  }, [solo, flushSoloEditor, saveOnLeave]);
   const liveSynced = !!live?.synced;
   useEffect(() => (liveSynced ? holdLiveDoc(doc.id) : undefined), [liveSynced, doc.id]);
   const [moving, setMoving] = useState(false);
@@ -593,8 +604,12 @@ function DocEditor({
     ? () => navigation.openDocInNewWindow?.(p.docDetail(doc.id), headerTitle)
     : undefined;
   const docIssueCreate = useMemo(
-    () => ({ docId: doc.id, docTitle: headerTitle }),
-    [doc.id, headerTitle],
+    () => ({
+      docId: doc.id,
+      // The issue is shared: its backlink must not carry a private doc's title.
+      docTitle: isPrivate ? tEditor(($) => $.mention.private_doc) : headerTitle,
+    }),
+    [doc.id, headerTitle, isPrivate, tEditor],
   );
   const settledMode = live
     ? live.connected && live.synced
@@ -848,26 +863,32 @@ function DocEditor({
                   actorId={doc.updatedById}
                   size="xs"
                 />
-                <span className="truncate">{author}</span>
-                <span aria-hidden>·</span>
-                <Tooltip>
-                  <TooltipTrigger
-                    render={
-                      <AppLink
-                        href={p.docHistory(doc.id)}
-                        className="shrink-0 underline-offset-3 decoration-faint-foreground hover:text-foreground hover:underline"
-                      />
-                    }
-                  >
-                    <time dateTime={doc.updatedAt}>
-                      {t(($) => $.edited, { time: timeAgo(doc.updatedAt) })}
-                    </time>
-                  </TooltipTrigger>
-                  <TooltipContent side="bottom">
-                    {new Date(doc.updatedAt).toLocaleString()}
-                    <span className="text-muted-foreground">{t(($) => $.view_history)}</span>
-                  </TooltipContent>
-                </Tooltip>
+                {isActorLoading(doc.updatedByType) ? (
+                  <Skeleton className="h-4 w-36" />
+                ) : (
+                  <>
+                    <span className="truncate">{author}</span>
+                    <span aria-hidden>·</span>
+                    <Tooltip>
+                      <TooltipTrigger
+                        render={
+                          <AppLink
+                            href={p.docHistory(doc.id)}
+                            className="shrink-0 underline-offset-3 decoration-faint-foreground hover:text-foreground hover:underline"
+                          />
+                        }
+                      >
+                        <time dateTime={doc.updatedAt}>
+                          {t(($) => $.edited, { time: timeAgo(doc.updatedAt) })}
+                        </time>
+                      </TooltipTrigger>
+                      <TooltipContent side="bottom">
+                        {new Date(doc.updatedAt).toLocaleString()}
+                        <span className="text-muted-foreground">{t(($) => $.view_history)}</span>
+                      </TooltipContent>
+                    </Tooltip>
+                  </>
+                )}
               </div>
               <motion.div
                 key={doc.id}

@@ -35,6 +35,8 @@ import {
   CommandList,
 } from "@multica/ui/components/ui/command";
 import type { SupportedLocale } from "@multica/core/i18n";
+import { useV1LayoutOverride } from "@multica/core/navigation";
+import { useCurrentWorkspace } from "@multica/core/paths";
 import { useAuthStore } from "@multica/core/auth";
 import { useChatStore } from "@multica/core/chat";
 import {
@@ -76,14 +78,9 @@ const ISSUE_FIELD_ICON: Record<IssueCreateField, React.ComponentType<{ className
   start_date: Clock,
 };
 
-/**
- * Personal preferences organized into four clear mental-model groups:
- * Language & time, Chat & agents, Comments & discussion, and Issues.
- * Appearance stays exclusively on the Appearance page and personal bio stays
- * exclusively on Profile — zero cross-page duplication.
- */
 export function PreferencesTab() {
   const { t } = useT("settings");
+  const { canToggleLayout, preferClassic, setPreferClassic } = useV1LayoutOverride(useCurrentWorkspace());
   const fields = useIssueCreateSettingsStore((s) => s.issueCreateFields);
   const setFieldVisible = useIssueCreateSettingsStore((s) => s.setIssueCreateFieldVisible);
   const fieldsAreDefault =
@@ -104,6 +101,23 @@ export function PreferencesTab() {
           <TimezoneRow />
         </SettingsCard>
       </SettingsSection>
+
+      {canToggleLayout && (
+        <SettingsSection title={t(($) => $.preferences.layout_title)} anchor="layout">
+          <SettingsCard>
+            <SettingsRow
+              label={t(($) => $.preferences.classic_layout)}
+              description={t(($) => $.preferences.classic_layout_description)}
+            >
+              <Switch
+                checked={preferClassic}
+                onCheckedChange={setPreferClassic}
+                aria-label={t(($) => $.preferences.classic_layout)}
+              />
+            </SettingsRow>
+          </SettingsCard>
+        </SettingsSection>
+      )}
 
       <SettingsSection title={t(($) => $.preferences.chat_agents_title)} anchor="chat-agents">
         <SettingsCard>

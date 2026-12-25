@@ -6,6 +6,7 @@ import { isProjectRefused } from "./retry";
 
 export const projectKeys = {
   all: (wsId: string) => ["projects", wsId] as const,
+  replies: (wsId: string) => [...projectKeys.all(wsId), "replies"] as const,
   list: (wsId: string) => [...projectKeys.all(wsId), "list"] as const,
   detail: (wsId: string, id: string) =>
     [...projectKeys.all(wsId), "detail", id] as const,

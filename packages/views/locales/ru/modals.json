@@ -174,11 +174,12 @@
     "repos_pill_count_few": "{{count}} репозитория",
     "repos_pill_count_many": "{{count}} репозиториев",
     "goal_placeholder": "Добавьте цель или начальный контекст (необязательно)...",
-    "lead_agent_label": "Lead Agent",
+    "lead_agent_label": "Ваш Lead Agent",
     "lead_agent_hint": "· чат 1:1 по проекту и координация задач",
     "skip": "Пропустить",
     "filter_agents_placeholder": "Фильтр агентов...",
-    "no_agents_available": "Доступных агентов пока нет. Вы сможете назначить Lead Agent позже в шапке проекта.",
+    "no_agents_available": "У вас пока нет доступных агентов. Создайте проект сейчас, а агента выберите позже.",
+    "no_agents_in_project": "Владельцы доступных вам агентов не участвуют в этом проекте. Создайте проект сейчас, а агента выберите позже.",
     "opens_with_agent": "Откроется с",
     "classic_project_note": "Классический проект (без Lead Agent)",
     "agent_online": "В сети",
@@ -187,8 +188,11 @@
     "lead_agent_required": "Обязательно",
     "lead_chat_private_note": "Чат виден только вам",
     "create_agent_cta": "Создать агента",
+    "lead_agent_online_hint": "{{name}} начнёт с предложений и поставит задачи только после вашего подтверждения.",
+    "lead_agent_outside": "Владелец агента {{name}}, {{owner}}, не участвует в проекте. Выберите другого агента или добавьте {{owner}} в проект.",
+    "lead_agent_outside_none": "Владелец агента {{name}}, {{owner}}, не участвует в проекте. Добавьте {{owner}} или создайте проект сейчас, а агента выберите позже.",
     "choose_lead_agent_placeholder": "Выберите Lead Agent...",
-    "lead_agent_offline_hint": "Нет подключения. Можно оставить сообщение."
+    "lead_agent_offline_hint": "{{name}} не в сети и не начнёт чат первым. Можно оставить сообщение."
   },
   "create_issue": {
     "sr_dialog": "Новая задача",

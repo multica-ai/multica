@@ -10,6 +10,7 @@ import {
 import { renderWithI18n } from "../../test/i18n";
 
 const mockCreateMember = vi.hoisted(() => vi.fn());
+const refetchInvitations = vi.hoisted(() => vi.fn());
 const mockRevokeInvitation = vi.hoisted(() => vi.fn());
 const mockUpdateMember = vi.hoisted(() => vi.fn());
 // The URL the settings router holds; `setSearch` stands in for navigation.
@@ -51,10 +52,10 @@ vi.mock("@tanstack/react-query", () => ({
     if (key.includes('"limit"')) return { data: data.memberLimit };
     if (key.includes("invitations")) {
       return data.invitationsLoaded
-        ? { data: data.invitations, isSuccess: true }
+        ? { data: data.invitations, isSuccess: true, refetch: refetchInvitations }
         : { data: undefined, isSuccess: false };
     }
-    if (key.includes("share-links")) return { data: data.shareLinks };
+    if (key.includes("share-links")) return { data: data.shareLinks, isSuccess: true };
     if (key.includes("members")) return { data: data.members, isSuccess: true };
     if (key.includes("projects")) return { data: data.projects };
     return { data: data.summary };
@@ -74,7 +75,10 @@ vi.mock("@multica/core/billing", async (importOriginal) => ({
   }),
 }));
 vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws-1" }));
-vi.mock("@multica/core/paths", () => ({
+const copy = vi.hoisted(() => vi.fn());
+vi.mock("@multica/ui/lib/clipboard", () => ({ copyText: copy }));
+vi.mock("@multica/core/paths", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@multica/core/paths")>()),
   useCurrentWorkspace: () => ({ id: "ws-1", name: "Acme", slug: "acme" }),
 }));
 vi.mock("@multica/core/api", async (importOriginal) => ({
@@ -104,6 +108,7 @@ vi.mock("../../navigation", () => ({
     const search = useSyncExternalStore(url.subscribe, url.get);
     const go = (href: string) => url.set(href.split("?")[1] ?? "");
     return {
+      getShareableUrl: (path: string) => "https://app.example" + path,
       pathname: "/acme/settings",
       searchParams: new URLSearchParams(search),
       push: go,
@@ -154,9 +159,16 @@ beforeEach(() => {
       status: "pending",
       created_at: "2025-03-01T00:00:00Z",
       updated_at: "2025-03-01T00:00:00Z",
-      expires_at: "2025-03-08T00:00:00Z",
+      expires_at: new Date(Date.now() + 7 * 86_400_000).toISOString(),
     },
   ];
+  copy.mockResolvedValue(true);
+  mockCreateMember.mockImplementation(async (_, request) => ({
+    ...data.invitations[0],
+    id: "inv-2",
+    invitee_email: request.email,
+    role: request.role,
+  }));
   data.shareLinks = [];
   data.summary = null;
   data.memberLimit = null;
@@ -216,7 +228,7 @@ describe("MembersTab", () => {
 
     // A search result or back/forward changes the URL without remounting.
     act(() => url.set("tab=members&section=links"));
-    expect(screen.getByRole("tab", { name: /Share links\s*0/ })).toHaveAttribute(
+    expect(screen.getByRole("tab", { name: /General links\s*0/ })).toHaveAttribute(
       "aria-selected",
       "true",
     );
@@ -230,15 +242,14 @@ describe("MembersTab", () => {
   it("opens the tab a deep link names", () => {
     url.set("tab=members&section=links");
     renderWithI18n(<MembersTab />);
-    expect(screen.getByRole("tab", { name: /Share links\s*0/ })).toHaveAttribute(
+    expect(screen.getByRole("tab", { name: /General links\s*0/ })).toHaveAttribute(
       "aria-selected",
       "true",
     );
-    expect(screen.getByText("No share links yet.")).toBeInTheDocument();
+    expect(screen.getByText("No general links yet.")).toBeInTheDocument();
   });
 
-  it("invites from a dialog and closes it once the invitation is sent", async () => {
-    mockCreateMember.mockResolvedValue({});
+  it("copies the created invitation in place and starts another with a clean form", async () => {
     const user = userEvent.setup();
     renderWithI18n(<MembersTab />);
 
@@ -253,7 +264,82 @@ describe("MembersTab", () => {
         role: "member",
       }),
     );
+    expect(await screen.findByRole("dialog", { name: "Invitation created" })).toBe(dialog);
+    expect(within(dialog).getByText("new@acme.dev")).toBeInTheDocument();
+    expect(copy).not.toHaveBeenCalled();
+    await user.click(within(dialog).getByRole("button", { name: "Copy personal link" }));
+    expect(copy).toHaveBeenCalledWith("https://app.example/invite/inv-2");
+    expect(await within(dialog).findByRole("button", { name: "Copied" })).toBeEnabled();
+    await user.click(within(dialog).getByRole("button", { name: "Invite another" }));
+    expect(within(dialog).getByRole("textbox", { name: "Email" })).toHaveValue("");
+    expect(mockCreateMember).toHaveBeenCalledTimes(1);
+  });
+
+  it("recovers a pending link even when the workspace is full without upgrading or sending", async () => {
+    data.memberLimit = { action: "enforce", limit: 4, members: 3, pendingInvitations: 1 };
+    const user = userEvent.setup();
+    renderWithI18n(<MembersTab />);
+    await user.click(screen.getByRole("button", { name: "Invite member" }));
+    await user.type(await screen.findByRole("textbox", { name: "Email" }), "LINUS@acme.dev");
+    await user.click(screen.getByRole("button", { name: "View invitation" }));
+    await user.click(screen.getByRole("button", { name: "Copy personal link" }));
+    expect(copy).toHaveBeenCalledWith("https://app.example/invite/inv-1");
+    expect(mockCreateMember).not.toHaveBeenCalled();
+    expect(mockStartTrial).not.toHaveBeenCalled();
+    expect(localStorage.getItem("multica:upgrade_invite:acme")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Done" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("allows a fresh invitation when a cached pending row has expired", async () => {
+    data.invitations[0]!.expires_at = "2025-03-08T00:00:00Z";
+    const user = userEvent.setup();
+    renderWithI18n(<MembersTab />);
+    await user.click(screen.getByRole("button", { name: "Invite member" }));
+    await user.type(await screen.findByRole("textbox", { name: "Email" }), "linus@acme.dev");
+    expect(screen.getByRole("button", { name: "Invite" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "View invitation" })).toBeNull();
+  });
+
+  it("recovers the original link after a concurrent invitation without changing its role", async () => {
+    mockCreateMember.mockRejectedValueOnce(new ApiError("Conflict", 409, "Conflict"));
+    refetchInvitations.mockResolvedValueOnce({
+      data: [{ ...data.invitations[0], invitee_email: "new@acme.dev", role: "admin" }],
+    });
+    const user = userEvent.setup();
+    renderWithI18n(<MembersTab />);
+    await user.click(screen.getByRole("button", { name: "Invite member" }));
+    await user.type(await screen.findByRole("textbox", { name: "Email" }), "new@acme.dev");
+    await user.click(screen.getByRole("button", { name: "Invite" }));
+    const dialog = await screen.findByRole("dialog", { name: "Invitation pending" });
+    expect(dialog).toHaveTextContent("Admin");
+    await user.click(within(dialog).getByRole("button", { name: "Copy personal link" }));
+    expect(copy).toHaveBeenCalledWith("https://app.example/invite/inv-1");
+    expect(mockCreateMember).toHaveBeenCalledTimes(1);
+  });
+
+  it("offers manual copy of the same personal URL when the clipboard is unavailable", async () => {
+    copy.mockResolvedValueOnce(false);
+    url.set("tab=members&section=invitations");
+    const user = userEvent.setup();
+    renderWithI18n(<MembersTab />);
+    await user.click(screen.getByRole("button", { name: "Copy link" }));
+    const input = await screen.findByRole("textbox", { name: "Copy link" });
+    expect(input).toHaveValue("https://app.example/invite/inv-1");
+    expect(input).toHaveAttribute("readonly");
+    expect(mockCreateMember).not.toHaveBeenCalled();
+  });
+
+  it("distinguishes replacing a general link from copying a personal one", async () => {
+    data.shareLinks = [{ id: "link", code: "group", role: "member", use_count: 0 }];
+    url.set("tab=members&section=links");
+    const user = userEvent.setup();
+    renderWithI18n(<MembersTab />);
+    await user.click(screen.getByRole("button", { name: "Copy link" }));
+    expect(copy).toHaveBeenCalledWith("https://app.example/join?code=group");
+    await user.click(screen.getByRole("button", { name: "Replace general link" }));
+    expect(await screen.findByText(/old general link will stop working/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Confirm replacement" })).toBeEnabled();
   });
 
   it("keeps the invite dialog open when sending fails", async () => {
@@ -342,7 +428,6 @@ describe("MembersTab", () => {
     it.each([
       ["not-an-email", "Enter a valid email address."],
       ["ada@acme.dev", "ada@acme.dev is already a member of this workspace."],
-      ["LINUS@acme.dev", "An invitation to LINUS@acme.dev is already pending."],
     ])("does not start an upgrade for %s, which could not be invited after paying", async (email, message) => {
       enableBilling();
       data.memberLimit = { action: "enforce", limit: 5, members: 4, pendingInvitations: 1 };
@@ -455,7 +540,6 @@ describe("MembersTab", () => {
       it("starts the trial, then sends the invitation", async () => {
         offerTrial();
         mockStartTrial.mockResolvedValue({});
-        mockCreateMember.mockResolvedValue({});
         const user = userEvent.setup();
         renderWithI18n(<MembersTab />);
 
@@ -465,6 +549,7 @@ describe("MembersTab", () => {
         await waitFor(() =>
           expect(mockCreateMember).toHaveBeenCalledWith("ws-1", { email: "sarah@acme.dev", role: "member" }),
         );
+        expect(await screen.findByRole("button", { name: "Copy personal link" })).toBeEnabled();
         expect(mockStartTrial).toHaveBeenCalledWith("member_limit");
         expect(mockStartTrial.mock.invocationCallOrder[0]).toBeLessThan(
           mockCreateMember.mock.invocationCallOrder[0]!,
@@ -529,6 +614,7 @@ describe("MembersTab", () => {
       );
       await waitFor(() => expect(readUpgradeInvite("acme", token)).toBeNull());
       expect(mockCreateMember).toHaveBeenCalledTimes(1);
+      expect(await screen.findByRole("button", { name: "Copy personal link" })).toBeEnabled();
       // Another tab's held invitation is still waiting on its own checkout.
       expect(readUpgradeInvite("acme", other)).not.toBeNull();
       const params = new URLSearchParams(url.get());
@@ -541,9 +627,7 @@ describe("MembersTab", () => {
     it("retries a held invitation the stale Free policy refused, then consumes it", async () => {
       vi.useFakeTimers({ shouldAdvanceTime: true });
       try {
-        mockCreateMember
-          .mockRejectedValueOnce(new ApiError("full", 403, "Forbidden", { code: "member_limit_reached" }))
-          .mockResolvedValueOnce(undefined);
+        mockCreateMember.mockRejectedValueOnce(new ApiError("full", 403, "Forbidden", { code: "member_limit_reached" }));
         const token = saveUpgradeInvite("acme", { email: "sarah@acme.dev", role: "member" });
         url.set(`tab=members&invite=resume&held_invite=${token}`);
         renderWithI18n(<MembersTab />);
@@ -681,7 +765,6 @@ describe("MembersTab", () => {
     it("leaves member invitations alone when only the guest limit is full", async () => {
       enableGuests();
       data.guestLimit = { action: "enforce", limit: 10, guests: 10, pendingInvitations: 0 };
-      mockCreateMember.mockResolvedValue({});
       const user = userEvent.setup();
       renderWithI18n(<MembersTab />);
 
@@ -697,7 +780,6 @@ describe("MembersTab", () => {
     it("shows the usage and lets a guest in while the limit has room", async () => {
       enableGuests();
       data.guestLimit = { action: "enforce", limit: 10, guests: 7, pendingInvitations: 1 };
-      mockCreateMember.mockResolvedValue({});
       const user = userEvent.setup();
       renderWithI18n(<MembersTab />);
 
@@ -734,7 +816,6 @@ describe("MembersTab", () => {
     it("stays out of the way while the limit is only observed", async () => {
       enableGuests();
       data.guestLimit = { action: "observe", limit: 10, guests: 12, pendingInvitations: 0 };
-      mockCreateMember.mockResolvedValue({});
       const user = userEvent.setup();
       renderWithI18n(<MembersTab />);
 
@@ -803,8 +884,10 @@ describe("MembersTab", () => {
     renderWithI18n(<MembersTab />);
 
     expect(screen.getByRole("note")).toHaveTextContent("Ask Grace Hopper");
+    fireEvent.click(screen.getByRole("tab", { name: /Pending invitations/ }));
+    expect(screen.queryByRole("button", { name: "Copy link" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Invite member" })).toBeNull();
-    expect(screen.queryByRole("tab", { name: /Share links/ })).toBeNull();
+    expect(screen.queryByRole("tab", { name: /General links/ })).toBeNull();
     expect(screen.queryByRole("button", { name: /^Actions for/ })).toBeNull();
   });
 });

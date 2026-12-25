@@ -20,6 +20,25 @@ type chatReplyMembership interface {
 // reaches the owner's connections in other workspaces, after checking current
 // membership of the source workspace. It never creates an Inbox item.
 func registerChatReplyNotifications(bus *events.Bus, b realtime.Broadcaster, membership chatReplyMembership) {
+	// A project signal carries identifiers only. Both notification display and
+	// navigation resolve the session again with the recipient's current access.
+	bus.Subscribe(protocol.EventProjectChatActivity, func(e events.Event) {
+		p, ok := e.Payload.(protocol.ProjectChatActivityPayload)
+		if !ok || p.MessageID == "" || p.ChatSessionID == "" || p.ChatSessionID != e.ChatSessionID || p.WorkspaceID != e.WorkspaceID ||
+			e.ChatSessionOwnerID == "" || e.WorkspaceID == "" || membership == nil {
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		if ok, err := membership.IsMember(ctx, e.ChatSessionOwnerID, e.WorkspaceID); err != nil || !ok {
+			return
+		}
+		data, err := json.Marshal(map[string]any{"type": e.Type, "payload": e.Payload})
+		if err == nil {
+			realtime.M.RecordEvent(e.Type)
+			b.SendToUser(e.ChatSessionOwnerID, data)
+		}
+	})
 	bus.Subscribe(protocol.EventChatDone, func(e events.Event) {
 		p, ok := e.Payload.(protocol.ChatDonePayload)
 		if !ok || p.Notification == nil || p.MessageID == "" || p.ChatSessionID == "" ||

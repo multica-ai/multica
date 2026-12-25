@@ -833,7 +833,8 @@ describe("v1-inbox-sections", () => {
     const rawItems = [idleItem, appReqNotif1, appReqNotif2];
     const deduped = deduplicateInboxItems(rawItems);
 
-    const makePending = (overrides: Partial<AppRequest>): Pick<AppRequest, "issue_id" | "status" | "can_decide"> => ({
+    const makePending = (overrides: Partial<AppRequest>): Pick<AppRequest, "id" | "issue_id" | "status" | "can_decide"> => ({
+      id: "request-1",
       issue_id: "issue-app",
       status: "pending",
       can_decide: true,

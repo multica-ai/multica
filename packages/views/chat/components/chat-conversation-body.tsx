@@ -114,6 +114,8 @@ export interface ChatConversationBodyProps {
   onRetryProjectCheckin?: () => void | Promise<unknown>;
   /** Optional surface-specific ChatInput affordances. */
   inputLeftAdornment?: ReactNode;
+  /** Why the composer is locked while no agent is chosen (defaults to "create an agent"). */
+  inputNoAgentPlaceholder?: string;
   inputContextItems?: MentionItem[];
   inputPageContext?: MentionItem | null;
   inputProjects?: Project[];
@@ -154,6 +156,7 @@ export function ChatConversationBody({
   freshContextMode,
   onRetryProjectCheckin,
   inputLeftAdornment,
+  inputNoAgentPlaceholder,
   inputContextItems,
   inputPageContext,
   inputProjects,
@@ -478,9 +481,16 @@ export function ChatConversationBody({
             optimisticClear
             promptHistory={promptHistory}
             onPageScroll={handlePageScroll}
-            onSend={async (...args) => {
+            onSend={async (content, attachmentIds, commitInput, attachments, options) => {
               const close = imageReply.dismiss.current;
-              const accepted = await handleSend(...args);
+              // Quoting while reading history stays put; at the live end it
+              // follows the reply like any other send.
+              const keepReadingPosition =
+                options?.keepReadingPosition && scrollHandleRef.current?.isAtLiveEnd() === false;
+              const accepted = await handleSend(content, attachmentIds, commitInput, attachments, {
+                ...options,
+                keepReadingPosition,
+              });
               if (accepted) close?.();
               return accepted;
             }}
@@ -500,6 +510,7 @@ export function ChatConversationBody({
             hasOrderedFollowUps={conversation.hasOrderedFollowUps}
             disabled={conversation.inputDisabled}
             noAgent={conversation.inputNoAgent}
+            noAgentPlaceholder={inputNoAgentPlaceholder}
             agentArchived={conversation.isAgentArchived}
             agentAccessRevoked={conversation.isAgentAccessRevoked}
             agentRuntimeRequired={conversation.isAgentRuntimeRequired}

@@ -443,6 +443,21 @@ describe("Follow-ups", () => {
     expect(await row("DEV-7 Issue 7")).toHaveTextContent("Issue follow-up");
   });
 
+  it("names the condition, not the platform's next check of it, and sorts it after timed ones", async () => {
+    issues = [
+      issue("cond", { kind: "event", next_fire_at: "2098-01-01T09:00:00Z" }),
+      issue("timed"),
+    ];
+    mount(FOLLOWUPS);
+
+    expect(await row("DEV-cond Issue cond")).toHaveTextContent("When condition is met");
+    expect(await row("DEV-cond Issue cond")).not.toHaveTextContent("Jan 1");
+    expect(await row("DEV-timed Issue timed")).toHaveTextContent("Jan 1");
+    expect(
+      within(section("Waiting 2")).getAllByRole("link").map((link) => link.getAttribute("href")),
+    ).toEqual(["/ws/issues/DEV-timed", "/ws/issues/DEV-cond"]);
+  });
+
   it("cancels a chat follow-up at once and restores it with Undo", async () => {
     let status: ChatWakeup["status"] = "active";
     vi.mocked(api.listMyChatWakeups).mockImplementation(async () => [chat("Check CI", { status })]);

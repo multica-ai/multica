@@ -133,7 +133,7 @@ export function renderCoreReport(rawInputs) {
     const build = report.build ? ` (${report.build} build)` : "";
     lines.push(`${label} — ${report.kind}, ${report.platform}${build}: ref ${report.ref ?? "?"}, Chromium ${e.browser}, ${e.viewport}, ${e.cpu} × ${e.cores}` +
       (report.kind === "core-paths" ? `, CPU ${e.cpu_throttle}×, ${e.repeats} samples` : "") +
-      (report.summary?.inbox?.["first-visit"] ? `, ${e.inbox_rows} Inbox rows, switch ends when the ${until}` : "") +
+      (report.summary?.inbox?.["first-visit"] ? `, ${e.inbox_layout === "v1" ? "1.0 Inbox" : `${e.inbox_rows} Inbox rows`}, switch ends when the ${until}` : "") +
       (typeof e.load_1m_end === "number" ? `, load ${fmt(Math.round(e.load_1m_end * 10) / 10)} at the end` : "") + ".");
   }
   return lines.join("\n");

@@ -67,12 +67,14 @@ vi.mock("./project-workbench", () => ({
   ProjectWorkbench: ({
     project,
     isMobile,
+    openConversation,
     initialRightTab,
     initialCompactRightOpen,
     menu,
   }: {
     project: Project;
     isMobile?: boolean;
+    openConversation?: boolean;
     initialRightTab?: string;
     initialCompactRightOpen?: boolean;
     menu?: React.ReactNode;
@@ -81,6 +83,7 @@ vi.mock("./project-workbench", () => ({
       data-testid="project-workbench"
       data-project-id={project.id}
       data-is-mobile={isMobile ? "true" : "false"}
+      data-open-conversation={!!openConversation}
       data-initial-right-tab={initialRightTab ?? ""}
       data-initial-compact-right-open={initialCompactRightOpen ? "true" : "false"}
     >
@@ -310,9 +313,10 @@ vi.mock("../../layout/animated-right-sidebar", () => ({
   useRightSidebarShortcut: vi.fn(),
   useAnimatedRightSidebarState: (initialOpen: boolean) => ({
     open: initialOpen,
-    visualOpen: initialOpen,
-    motionEnabled: false,
-    beginToggle: vi.fn(),
+    defaultOpen: initialOpen,
+    toggle: vi.fn(),
+    panelRef: { current: null },
+    contentRef: { current: null },
     handleResize: vi.fn(),
   }),
 }));
@@ -952,7 +956,48 @@ describe("ProjectDetail mobile layout", () => {
 });
 
 describe("ProjectDetail shared project with private Lead chat", () => {
-  it("renders standard shared project view and hides owner-only chat actions for a second member", () => {
+  it("opens incoming view links without treating a restored view as a task entry", async () => {
+    qc.setQueryData(["workspaces"], [{ id: "workspace-1", feature_flags: { multica_v1: true } }]);
+    const bare = renderProjectDetail();
+    const workbench = await screen.findByTestId("project-workbench");
+    bare.rerender(projectDetailTree("?view=saved"));
+    expect(workbench).toHaveAttribute("data-initial-right-tab", "");
+    bare.rerender(projectDetailTree("?view=saved&tab=issues"));
+    expect(screen.getByTestId("project-workbench")).toHaveAttribute("data-initial-right-tab", "issues");
+    bare.unmount();
+
+    const linked = renderProjectDetail("?view=saved");
+    expect(await screen.findByTestId("project-workbench")).toHaveAttribute("data-initial-right-tab", "issues");
+    linked.rerender(projectDetailTree("?view=saved&tab=chat"));
+    expect(screen.getByTestId("project-workbench")).toHaveAttribute("data-open-conversation", "true");
+  });
+
+  it.each(["tab=chat", "tab=overview", "tab=issues&layout=list"])(
+    "keeps the same workbench when consuming %s",
+    async (query) => {
+      qc.setQueryData(["workspaces"], [{ id: "workspace-1", feature_flags: { multica_v1: true } }]);
+      const view = renderProjectDetail(query);
+      const original = await screen.findByTestId("project-workbench");
+      view.rerender(projectDetailTree());
+      expect(screen.getByTestId("project-workbench")).toBe(original);
+    },
+  );
+
+  it("routes a verified notification to the conversation instead of remembered tasks", async () => {
+    qc.setQueryData(["workspaces"], [
+      { id: "workspace-1", feature_flags: { multica_v1: true } },
+    ]);
+    qc.setQueryData(projectKeys.detail("workspace-1", PROJECT.id), {
+      ...PROJECT, lead_agent_id: "agent-lead", chat_session_id: "mine", chat_session_owner_id: "user-1",
+    });
+    qc.setQueryData(["project-chat-target", "workspace-1", "user-1", PROJECT.id, "mine", "reply"], [
+      { session_id: "mine", project_id: PROJECT.id },
+    ]);
+    renderProjectDetail("?chat=mine&alert=reply");
+    expect(await screen.findByTestId("project-workbench")).toHaveAttribute("data-open-conversation", "true");
+  });
+
+  it("stays on the shared view when an older server names another member's chat", () => {
     qc.setQueryData(["agents"], [{ id: "agent-lead", name: "Lead" }]);
     qc.setQueryData(["workspaces"], [
       { id: "workspace-1", feature_flags: { multica_v1: true } },
@@ -967,7 +1012,6 @@ describe("ProjectDetail shared project with private Lead chat", () => {
     renderProjectDetail();
 
     expect(screen.queryByTestId("project-workbench")).not.toBeInTheDocument();
-    expect(screen.queryByTestId("activate-project-workbench-btn")).not.toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "Overview" })).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: /Issues\s*3/ })).toBeInTheDocument();
   });
@@ -1022,13 +1066,13 @@ describe("ProjectDetail shared project with private Lead chat", () => {
     expect(overviewWb).toHaveAttribute("data-initial-right-tab", "overview");
     expect(overviewWb).toHaveAttribute("data-initial-compact-right-open", "true");
 
-    // Clicking Back to Chat clears ?tab so normal entry defaults to Chat.
+    // Back to Chat overrides remembered tasks without changing the preference.
     view.rerender(projectDetailTree("?tab=activity"));
     const backToChat = screen.getByTestId("project-activity-back-to-chat");
     await userEvent.click(backToChat);
-    expect(mocks.replace).toHaveBeenCalledWith("/test-workspace/projects/project-1");
+    expect(mocks.replace).toHaveBeenCalledWith("/test-workspace/projects/project-1?tab=chat");
 
-    view.rerender(projectDetailTree(""));
+    view.rerender(projectDetailTree("?tab=chat"));
     const chatWb = await screen.findByTestId("project-workbench");
     expect(chatWb).toHaveAttribute("data-initial-compact-right-open", "false");
   });
@@ -1067,52 +1111,18 @@ describe("ProjectDetail shared project with private Lead chat", () => {
     expect(await screen.findByTestId("project-workbench")).toBeInTheDocument();
   });
 
-  it("lets only the private owner confirm the current lead and reopen the existing chat", async () => {
+  it.each([
+    { name: "opens the workbench to choose a Lead Agent", project: {}, role: "member", workbench: true },
+    { name: "keeps an archived project read-only", project: { archived_at: "2026-01-01T00:00:00Z" }, role: "member", workbench: false },
+    { name: "tells a guest why there is no chat", project: {}, role: "guest", workbench: false },
+  ])("without a chat of their own: $name", async ({ project, role, workbench }) => {
     qc.setQueryData(["workspaces"], [
       { id: "workspace-1", feature_flags: { multica_v1: true } },
     ]);
-    const key = projectKeys.detail("workspace-1", PROJECT.id);
-    const inactive = {
-      ...PROJECT,
-      lead_agent_id: "current-lead",
-      chat_session_id: null,
-      chat_session_owner_id: "another-user",
-    };
-    qc.setQueryData(["agents"], [
-      { id: "previous-lead", name: "Previous" },
-      { id: "current-lead", name: "Current" },
-    ]);
-    qc.setQueryData(key, inactive);
-    renderProjectDetail();
-    const activate = "activate-project-workbench-btn";
-    expect(screen.queryByTestId(activate)).not.toBeInTheDocument();
-    const owned = { ...inactive, chat_session_owner_id: "user-1" };
-    const restored = { ...owned, chat_session_id: "original-chat" };
-    mocks.updateProject.mockResolvedValue(restored);
-    mocks.getProject.mockResolvedValue(restored);
-    act(() => {
-      qc.setQueryData(key, owned);
-    });
-    const button = await screen.findByTestId(activate);
-    const user = userEvent.setup();
-    await user.click(button);
-    expect(screen.getByTestId("adopt-select-agent-row")).toHaveTextContent("Current");
-    expect(mocks.updateProject).not.toHaveBeenCalled();
-    await user.click(screen.getByTestId("adopt-confirm-btn"));
-    expect(await screen.findByTestId("project-workbench")).toBeInTheDocument();
-    expect(mocks.updateProject).toHaveBeenCalledExactlyOnceWith(PROJECT.id, {
-      lead_agent_id: "current-lead",
-      trigger_lead_kickoff: true,
-    });
-  });
-
-  it("shows Activate Lead Agent on a legacy project without a bound chat session", () => {
-    qc.setQueryData(["agents"], [{ id: "agent-lead", name: "Lead" }]);
-    qc.setQueryData(["workspaces"], [
-      { id: "workspace-1", feature_flags: { multica_v1: true } },
-    ]);
+    mocks.role = role;
     qc.setQueryData(projectKeys.detail("workspace-1", PROJECT.id), {
       ...PROJECT,
+      ...project,
       lead_agent_id: null,
       chat_session_id: null,
       chat_session_owner_id: null,
@@ -1120,7 +1130,12 @@ describe("ProjectDetail shared project with private Lead chat", () => {
 
     renderProjectDetail();
 
-    expect(screen.queryByTestId("project-workbench")).not.toBeInTheDocument();
-    expect(screen.getByTestId("activate-project-workbench-btn")).toBeInTheDocument();
+    if (workbench) {
+      expect(await screen.findByTestId("project-workbench")).toBeInTheDocument();
+    } else {
+      expect(screen.getByRole("tab", { name: "Overview" })).toBeInTheDocument();
+      expect(screen.queryByTestId("project-workbench")).not.toBeInTheDocument();
+    }
+    expect(Boolean(screen.queryByTestId("project-guest-chat-note"))).toBe(role === "guest");
   });
 });

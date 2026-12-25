@@ -45,6 +45,7 @@
     "copy_image_failed": "No se ha podido copiar la imagen",
     "canvas_label": "Lienzo de imagen. Arrastra para desplazar, rueda para hacer zoom, doble clic para alternar el tamaño real.",
     "unavailable": "Esta imagen ya no está disponible y se ha omitido.",
+    "load_failed": "No se ha podido cargar la imagen",
     "resize_left": "Redimensionar imagen desde el borde izquierdo",
     "resize_right": "Redimensionar imagen desde el borde derecho",
     "caption_placeholder": "Añadir pie de foto...",
@@ -156,6 +157,7 @@
     "tab_people": "Personas",
     "tab_objects": "Tareas y docs",
     "doc_badge": "Doc",
+    "private_doc": "Documento privado",
     "project_badge": "Proyecto",
     "search_objects_hint": "Escribe para buscar tareas, proyectos o documentos"
   },

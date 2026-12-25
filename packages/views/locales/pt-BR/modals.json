@@ -178,11 +178,12 @@
     "repos_ref_default": "Branch padrão",
     "repos_remove_aria": "Remover {{repo}}",
     "goal_placeholder": "Adicione objetivo ou contexto inicial (opcional)...",
-    "lead_agent_label": "Lead Agent",
+    "lead_agent_label": "Seu Lead Agent",
     "lead_agent_hint": "· chat 1:1 do projeto e coordenação de tarefas",
     "skip": "Pular",
     "filter_agents_placeholder": "Filtrar agentes...",
-    "no_agents_available": "Nenhum agente disponível ainda. Você pode atribuir um Lead Agent depois no cabeçalho do projeto.",
+    "no_agents_available": "Você ainda não tem um agente que possa usar. Crie o projeto agora e escolha um depois.",
+    "no_agents_in_project": "Os agentes que você pode usar pertencem a pessoas que não são membros deste projeto. Crie o projeto agora e escolha um depois.",
     "opens_with_agent": "Abre com",
     "classic_project_note": "Projeto clássico (sem Lead Agent)",
     "agent_online": "Online",
@@ -191,8 +192,11 @@
     "lead_agent_required": "Obrigatório",
     "lead_chat_private_note": "O chat é privado para você",
     "create_agent_cta": "Criar agente",
+    "lead_agent_online_hint": "{{name}} começa com sugestões e só atribui trabalho depois que você confirma.",
+    "lead_agent_outside": "{{name}} pertence a {{owner}}, que não é membro do projeto. Escolha outro agente ou adicione {{owner}}.",
+    "lead_agent_outside_none": "{{name}} pertence a {{owner}}, que não é membro do projeto. Adicione {{owner}}, ou crie o projeto agora e escolha um agente depois.",
     "choose_lead_agent_placeholder": "Escolher um Lead Agent...",
-    "lead_agent_offline_hint": "Offline. Você pode deixar uma mensagem."
+    "lead_agent_offline_hint": "{{name}} está offline e não vai iniciar o chat. Você pode deixar uma mensagem."
   },
   "create_issue": {
     "sr_dialog": "Nova tarefa",

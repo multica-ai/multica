@@ -12,7 +12,6 @@ import {
   CHAT_LIST_WIDTH_CLASS,
   DOCS_TREE_WIDTH_CLASS,
   LIST_COLUMN_WIDTH_CLASS,
-  NAV_COLUMN_MOTION_CLASS,
   NAV_PEEK_CLASS,
   PANEL_SURFACE_CLASS,
 } from "./rail-styles";
@@ -79,19 +78,23 @@ export function ListColumn({
   }
 
   const floating = peeking || peekExiting;
-  // Outside a peek the inner box rests visible: a collapsing column is
-  // clipped by its own shrinking width, not faded.
+  // The fixed-width list slides inside the card. A hover preview uses the
+  // same surface and must stay hidden when its exit hands back to the list.
   const animateStyle =
     peeking && !reduceMotion
       ? { opacity: [0, 1], x: [-8, 0] }
       : peekExiting
         ? { opacity: 0, x: -8 }
-        : { opacity: 1, x: 0 };
+        : collapsed && !peeking
+          ? { opacity: 0, x: "-100%" }
+          : { opacity: 1, x: "0%" };
   const transition = peeking && !reduceMotion
     ? { duration: UI_MOTION_DURATION.fast, ease: UI_EASE_OUT }
     : peekExiting
       ? { duration: PEEK_EXIT_DURATION, ease: UI_EASE_IN }
-      : { duration: 0 };
+      : reduceMotion
+        ? { duration: 0 }
+        : { duration: UI_MOTION_DURATION.standard, ease: UI_EASE_OUT };
 
   return (
     <>
@@ -102,11 +105,10 @@ export function ListColumn({
         data-state={collapsed ? "collapsed" : "expanded"}
         inert={collapsed && !peeking}
         className={cn(
-          "relative flex h-full shrink-0 justify-end",
+          "relative flex h-full shrink-0",
           !floating && PANEL_SURFACE_CLASS,
-          NAV_COLUMN_MOTION_CLASS,
-          collapsed ? "w-0" : WIDTH_CLASS[width],
-          !floating && "overflow-hidden",
+          collapsed ? "w-0" : cn(WIDTH_CLASS[width], "overflow-hidden"),
+          collapsed && !floating && "z-10",
           className,
         )}
       >
@@ -122,7 +124,7 @@ export function ListColumn({
           }}
           className={cn(
             "flex h-full shrink-0 flex-col overflow-hidden",
-            floating ? NAV_PEEK_CLASS : cn("border-r", innerClassName),
+            floating ? NAV_PEEK_CLASS : cn("border-r bg-inherit", innerClassName),
             peekExiting && "pointer-events-none",
             WIDTH_CLASS[width],
           )}

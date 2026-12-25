@@ -27,7 +27,7 @@ export function SegmentedToggle<T extends string>({
   const transition = prefersReducedMotion ? { duration: 0 } : UI_INDICATOR_SPRING;
 
   return (
-    <div className="grid auto-cols-fr grid-flow-col gap-0.5 rounded-lg bg-muted p-0.5">
+    <div data-mc="segmented-toggle" className="grid auto-cols-fr grid-flow-col gap-0.5 rounded-lg bg-muted p-0.5">
       {options.map(([key, label]) => {
         const active = value === key;
         return (
@@ -52,6 +52,7 @@ export function SegmentedToggle<T extends string>({
                 transition={transition}
                 aria-hidden="true"
                 data-slot="segmented-toggle-indicator"
+                data-mc="segmented-toggle-indicator"
                 className="pointer-events-none absolute inset-0 rounded-md bg-background shadow-surface"
               />
             )}

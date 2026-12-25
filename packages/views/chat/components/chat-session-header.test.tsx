@@ -184,6 +184,18 @@ describe("ChatSessionHeader rename keyboard behavior", () => {
     expect(input).toHaveValue("yanjiu");
   });
 
+  it("submits when the page goes away", () => {
+    const input = startRename();
+    fireEvent.change(input, { target: { value: "Renamed chat" } });
+
+    fireEvent(window, new Event("pagehide"));
+
+    expect(updateMutate).toHaveBeenCalledExactlyOnceWith({
+      sessionId: "session-1",
+      title: "Renamed chat",
+    });
+  });
+
   it("submits once on a normal Enter", () => {
     const input = startRename();
     fireEvent.change(input, { target: { value: "Renamed chat" } });

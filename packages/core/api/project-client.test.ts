@@ -12,6 +12,15 @@ const endpoints = ["list", "get", "create", "update"] as const;
 afterEach(() => vi.unstubAllGlobals());
 
 describe("project API response boundaries", () => {
+  it("scopes project activity to the source and rejects malformed targets", async () => {
+    const fetcher = vi.fn().mockResolvedValueOnce(Response.json([{ session_id: 123 }]));
+    vi.stubGlobal("fetch", fetcher);
+    const client = new ApiClient("https://api.example.test");
+    expect(await client.projectChatActivity({ workspaceId: "source" }, "session")).toEqual([]);
+    expect(fetcher.mock.calls[0]?.[0]).toBe("https://api.example.test/api/chat/project-activity?session=session");
+    expect(fetcher.mock.calls[0]?.[1]?.headers).toMatchObject({ "X-Workspace-ID": "source" });
+  });
+
   it.each(["getProjectCheckin", "runProjectCheckin"] as const)("parses %s without inventing a successful result", async (name) => {
     const fetcher = vi.fn()
       .mockResolvedValueOnce(Response.json({ status: "running", manual: true, overdue: true, instructions: "", default_instructions: "Default" }))

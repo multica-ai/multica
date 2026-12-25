@@ -2,33 +2,6 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { motion, useIsPresent } from "motion/react";
 import { useReducedMotion } from "@multica/core/appearance";
 import { UI_EASE_IN, UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
-import { cn } from "@multica/ui/lib/utils";
-
-// Both layouts render at their final width. Reveal the full list from the
-// divider instead of reflowing the editor and virtualized rows at every frame.
-export function WorkbenchLayer({
-  expanded, split, children,
-}: { expanded: boolean; split: number; children: ReactNode }) {
-  const present = useIsPresent();
-  const reduced = useReducedMotion();
-  const edge = `inset(0% 0% 0% ${split}%)`;
-  const open = "inset(0% 0% 0% 0%)";
-  return (
-    <motion.div
-      data-mc="object-page"
-      data-type="project"
-      data-testid={expanded ? "project-workbench-expanded" : "project-workbench"}
-      inert={!present}
-      className={cn("absolute inset-0 flex min-h-0 min-w-0 bg-page-canvas", expanded && "z-10 flex-col")}
-      initial={reduced ? false : expanded ? { clipPath: edge } : { opacity: 0 }}
-      animate={expanded ? { clipPath: open } : { opacity: 1 }}
-      exit={expanded ? { clipPath: edge } : { opacity: 0 }}
-      transition={{ duration: reduced ? 0 : UI_MOTION_DURATION.standard, ease: UI_EASE_OUT }}
-    >
-      {children}
-    </motion.div>
-  );
-}
 
 export function WorkbenchDetail({ children }: { children: ReactNode }) {
   const present = useIsPresent();

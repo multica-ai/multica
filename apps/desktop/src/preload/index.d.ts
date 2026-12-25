@@ -116,6 +116,7 @@ interface DesktopAPI {
     itemId: string;
     issueKey?: string;
     chatSessionId?: string;
+    projectId?: string;
     title: string;
     body: string;
   }) => void;
@@ -136,6 +137,7 @@ interface DesktopAPI {
       itemId: string;
       issueKey?: string;
       chatSessionId?: string;
+      projectId?: string;
     }) => void,
   ) => () => void;
   /** Listen for native macOS back/forward swipe gestures. Returns an unsubscribe function. */

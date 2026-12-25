@@ -39,6 +39,7 @@ import {
   usePanelDisclosureSettled,
   usePanelScrollRef,
 } from "../panel-nav";
+import { V1_UNREAD_DOT_SLOT_CLASS } from "../rail-styles";
 
 /** A working agent's issue title: dimmer at rest and a wider highlight than
  *  the default shimmer, so the sweep reads at sidebar size. */
@@ -631,7 +632,7 @@ export function unreadIssueHref(href: string, unread: IssueUnread | null): strin
 }
 
 /** An agent result the viewer has not seen yet. */
-function IssueUnreadDot({ unread }: { unread: IssueUnread }) {
+function IssueUnreadDot({ unread, v1 }: { unread: IssueUnread; v1: boolean }) {
   const { t } = useT("issues");
   const timeAgo = useTimeAgo();
   const { getActorName } = useActorName();
@@ -645,8 +646,12 @@ function IssueUnreadDot({ unread }: { unread: IssueUnread }) {
     <Tooltip>
       <TooltipTrigger
         render={
-          <span role="img" aria-label={label} className="flex size-4 shrink-0 items-center justify-center">
-            <span className="size-2 rounded-full bg-brand" />
+          <span
+            role="img"
+            aria-label={label}
+            className={v1 ? cn(V1_UNREAD_DOT_SLOT_CLASS, "h-4") : "flex size-4 shrink-0 items-center justify-center"}
+          >
+            <span className={cn("rounded-full bg-brand", v1 ? "size-1.5" : "size-2")} />
           </span>
         }
       />
@@ -663,12 +668,15 @@ export function IssueRowSignals({
   agents,
   waitingWakeup,
   unread,
+  v1 = false,
   className,
 }: {
   wsId: string;
   agents: IssueAgentState;
   waitingWakeup: IssueWaitingWakeup | null;
   unread: IssueUnread | null;
+  /** Sizes the dot to match the other rows of the Multica 1.0 sidebar. */
+  v1?: boolean;
   className?: string;
 }) {
   if (!agents && !waitingWakeup && !unread) return null;
@@ -679,7 +687,7 @@ export function IssueRowSignals({
       ) : (
         waitingWakeup && <IssueWaitingBadge wsId={wsId} wakeup={waitingWakeup} />
       )}
-      {unread && <IssueUnreadDot unread={unread} />}
+      {unread && <IssueUnreadDot unread={unread} v1={v1} />}
     </span>
   );
 }

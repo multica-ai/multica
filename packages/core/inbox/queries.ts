@@ -6,6 +6,7 @@ import { groupInboxItemsByIssue } from "./group";
 import { isInboxItemSnoozed } from "./snooze";
 import { infiniteQueryOptions, keepPreviousData, queryOptions, useQuery } from "@tanstack/react-query";
 import { api } from "../api";
+import { isAwaitingCoalescedRefresh } from "../realtime/coalesced-refresh";
 import type { InboxItem, InboxWorkspaceUnread, SnoozedInboxIssue } from "../types";
 import { focusManager } from "@tanstack/react-query";
 
@@ -40,12 +41,14 @@ const ACTIVE_INBOX_LIMIT = 2000;
  * Whether the cached active list proves that reading this row would change
  * nothing: the row and every other active row on its issue are already read
  * (the set `useMarkInboxRead` reads). False whenever the list cannot tell: not
- * loaded, refetching, invalidated, possibly cut off, or not listing the row,
- * as with an archived or snoozed one.
+ * loaded, refetching, invalidated, waiting to be refreshed for a new
+ * notification, possibly cut off, or not listing the row, as with an archived
+ * or snoozed one.
  */
 export function isInboxRowKnownRead(qc: QueryClient, wsId: string, itemId: string): boolean {
   const state = qc.getQueryState<InboxItem[]>(inboxKeys.list(wsId));
   if (!state?.data || state.isInvalidated || state.fetchStatus !== "idle") return false;
+  if (isAwaitingCoalescedRefresh(qc, wsId, inboxKeys.list(wsId))) return false;
   if (state.data.length >= ACTIVE_INBOX_LIMIT) return false;
   const active = state.data.filter((row) => !row.archived);
   const target = active.find((row) => row.id === itemId);

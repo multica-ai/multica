@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/multica-ai/multica/server/internal/service"
+	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
 // TestQuietHoursConfigChangesRefreshNextRunWithoutFakingLastFiredAt verifies
@@ -254,4 +255,107 @@ func TestQuietHoursConfigChangesRefreshNextRunWithoutFakingLastFiredAt(t *testin
 	assertClock("after reset to inherit detail", readDetailTrigger(ap.ID).NextRunAt, 8, 0)
 	assertClock("after reset to inherit list", readListNextRun(ap.ID), 8, 0)
 	assertLastFiredUnchanged("after reset to inherit")
+}
+
+// Settings are saved as a whole, so most saves carry quiet hours that did not
+// change; those must not touch any trigger. A real change reaches every schedule
+// that inherits the workspace default and nothing else.
+func TestWorkspaceSettingsRefreshNextRunOnlyWhenQuietHoursChange(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+	var prevSettings []byte
+	dbfx.QueryRow(t, `SELECT settings FROM workspace WHERE id = $1`, testWorkspaceID).Scan(&prevSettings)
+	dbfx.Cleanup(t, `UPDATE workspace SET settings = $2 WHERE id = $1`, testWorkspaceID, prevSettings)
+	dbfx.Exec(t, `UPDATE workspace SET settings = '{}'::jsonb WHERE id = $1`, testWorkspaceID)
+
+	agentID := createHandlerTestAgent(t, "QuietHoursChangeAgent", []byte("[]"))
+	otherWorkspaceID := dbfx.Insert(t, "workspace", testutil.Cols{
+		"name": "Quiet hours neighbour", "slug": "quiet-hours-neighbour", "description": "", "issue_prefix": "QHN",
+	})
+
+	// No schedule below can produce this time, so a trigger that still holds it
+	// was not refreshed.
+	untouched := time.Date(2001, 2, 3, 4, 5, 6, 0, time.UTC)
+	firedAt := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	autopilot := func(workspaceID, status string, quietHours any) string {
+		return dbfx.Insert(t, "autopilot", testutil.Cols{
+			"workspace_id": workspaceID, "title": "Quiet hours change", "assignee_type": "agent", "assignee_id": agentID,
+			"status": status, "execution_mode": "run_only", "created_by_type": "member", "created_by_id": testUserID,
+			"quiet_hours": quietHours,
+		})
+	}
+	trigger := func(autopilotID, kind string, cron, timezone any) string {
+		return dbfx.Insert(t, "autopilot_trigger", testutil.Cols{
+			"autopilot_id": autopilotID, "kind": kind, "cron_expression": cron, "timezone": timezone,
+			"next_run_at": untouched, "last_fired_at": firedAt,
+		})
+	}
+
+	const nightly = "0 2 * * *"
+	first := autopilot(testWorkspaceID, "active", nil)
+	second := autopilot(testWorkspaceID, "paused", nil)
+	inheriting := map[string]string{
+		"shanghai schedule":              trigger(first, "schedule", nightly, "Asia/Shanghai"),
+		"second schedule, same routine":  trigger(first, "schedule", "30 3 * * *", "Asia/Shanghai"),
+		"schedule of a second autopilot": trigger(second, "schedule", nightly, "Asia/Shanghai"),
+		"schedule without a timezone":    trigger(second, "schedule", "0 18 * * *", nil),
+	}
+	unrelated := map[string]string{
+		"override":          trigger(autopilot(testWorkspaceID, "active", []byte(`{"enabled":false}`)), "schedule", nightly, "Asia/Shanghai"),
+		"archived":          trigger(autopilot(testWorkspaceID, "archived", nil), "schedule", nightly, "Asia/Shanghai"),
+		"another workspace": trigger(autopilot(otherWorkspaceID, "active", nil), "schedule", nightly, "Asia/Shanghai"),
+		"webhook":           trigger(first, "webhook", nil, nil),
+		"broken schedule":   trigger(first, "schedule", "not a cron", "Asia/Shanghai"),
+	}
+
+	save := func(settings map[string]any) {
+		t.Helper()
+		req := withURLParam(newRequest(http.MethodPatch, "/api/workspaces/"+testWorkspaceID, map[string]any{"settings": settings}), "id", testWorkspaceID)
+		testutil.Call(t, testHandler.UpdateWorkspace, withChatTestWorkspaceCtx(t, req)).Want(http.StatusOK)
+	}
+	quiet := func(enabled bool, end string) map[string]any {
+		return map[string]any{"enabled": enabled, "start": "23:00", "end": end, "timezone": "Asia/Shanghai"}
+	}
+	assertNextRuns := func(step string, triggers map[string]string, want func(time.Time) bool) {
+		t.Helper()
+		for name, id := range triggers {
+			var next, fired time.Time
+			dbfx.QueryRow(t, `SELECT next_run_at, last_fired_at FROM autopilot_trigger WHERE id = $1`, id).Scan(&next, &fired)
+			if !want(next) {
+				t.Errorf("%s: %s next_run_at = %s", step, name, next.UTC().Format(time.RFC3339))
+			}
+			if !fired.Equal(firedAt) {
+				t.Errorf("%s: %s last_fired_at = %s, want it unchanged", step, name, fired)
+			}
+		}
+	}
+	isUntouched := func(next time.Time) bool { return next.Equal(untouched) }
+	// Every inheriting schedule falls inside the quiet hours, which end at 08:00
+	// or 09:00 in Shanghai: 00:00 or 01:00 UTC.
+	endsAtUTC := func(hour int) func(time.Time) bool {
+		return func(next time.Time) bool {
+			next = next.UTC()
+			return next.After(time.Now()) && next.Hour() == hour && next.Minute() == 0
+		}
+	}
+
+	save(map[string]any{"unrelated_setting": true})
+	assertNextRuns("other setting saved", inheriting, isUntouched)
+	save(map[string]any{service.WorkspaceSettingAutomationQuietHours: quiet(false, "08:00")})
+	assertNextRuns("quiet hours still off", inheriting, isUntouched)
+
+	save(map[string]any{service.WorkspaceSettingAutomationQuietHours: quiet(true, "08:00")})
+	assertNextRuns("quiet hours turned on", inheriting, endsAtUTC(0))
+
+	dbfx.Exec(t, `UPDATE autopilot_trigger SET next_run_at = $2 WHERE autopilot_id = ANY($1::uuid[])`, []string{first, second}, untouched)
+	save(map[string]any{service.WorkspaceSettingAutomationQuietHours: quiet(true, "08:00"), "unrelated_setting": false})
+	assertNextRuns("same quiet hours saved again", inheriting, isUntouched)
+
+	save(map[string]any{service.WorkspaceSettingAutomationQuietHours: quiet(true, "09:00")})
+	assertNextRuns("quiet hours end moved", inheriting, endsAtUTC(1))
+
+	save(map[string]any{})
+	assertNextRuns("quiet hours removed", map[string]string{"shanghai schedule": inheriting["shanghai schedule"]}, endsAtUTC(18))
+	assertNextRuns("after every change", unrelated, isUntouched)
 }
