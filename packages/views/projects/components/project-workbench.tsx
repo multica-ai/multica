@@ -607,13 +607,19 @@ export function ProjectWorkbench({
         {t(($) => $.workbench.conversation)}
         {expanded && <ProjectReplyMark projectId={project.id} className="absolute top-0.5 right-0.5" />}
       </button>
-      <div className="relative flex h-7 items-center rounded-md">
+      <div
+        className={cn(
+          "relative flex h-7 items-center rounded-md",
+          expanded && "pr-4",
+          showingTasks && "bg-surface text-foreground shadow-surface",
+        )}
+      >
         <button
           type="button"
           data-testid={expanded ? undefined : "project-workbench-expand-btn"}
           aria-pressed={showingTasks}
           onClick={expanded ? () => layoutTrigger.current?.click() : handleExpandIssues}
-          className="h-7 rounded-md pl-2 pr-6 hover:text-foreground aria-pressed:bg-surface aria-pressed:text-foreground aria-pressed:shadow-surface"
+          className="h-7 rounded-md px-2 hover:text-foreground"
         >
           {label}
         </button>
