@@ -608,7 +608,7 @@ func TestSyncDaemonGitHubPRs_ReopenClosedPRAndNoAppAutoLinkStatus(t *testing.T) 
 	// can be verified cleanly.
 	wsID := createTestWorkspaceForBindExisting(t)
 	t.Cleanup(func() {
-		dbfx.Exec(t, `DELETE FROM workspace WHERE id = $1`, wsID)
+		dbfx.Exec(t, testutil.DeleteWorkspaceByID, wsID)
 	})
 	createIssueReq := newRequest(http.MethodPost, "/api/workspaces/"+wsID+"/issues", map[string]any{
 		"title":  "no-app local gh status & reopen",

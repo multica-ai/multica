@@ -194,7 +194,7 @@ Word（`.docx`）、Excel（`.xlsx`、`.xls`）、アーカイブ（`.zip`、`.t
 | `RATE_LIMIT_INVITATION_RECIPIENT_24H` | `6` | 正規化された同一受信メールアドレスがワークスペースをまたいで 24 時間スライディングウィンドウ内に受け取れる招待数。`0` でこの制限を無効化 |
 | `RATE_LIMIT_API_PAT_PER_HOUR` | `0` | 1 人の個人アクセストークンがワークスペースごとに 1 時間に送れる API リクエスト数。ワークスペースを伴わないリクエストは別枠。`0` で無制限。`REDIS_URL` が必要。[レート制限](/auth-tokens#rate-limits)を参照 |
 | `RATE_LIMIT_API_SESSION_PER_HOUR` | `0` | Web、Desktop、モバイルのサインインセッションの同じ上限。トークンとは別に数える。`0` で無制限 |
-| `RATE_LIMIT_API_TASK_PER_HOUR` | `0` | エージェント実行ごとの一時トークンが 1 時間に送れる API リクエスト数。`0` で無制限 |
+| `RATE_LIMIT_API_TASK_PER_HOUR` | `0` | エージェント実行が 1 時間に送れる API リクエスト数。エージェント所有者 1 人につきワークスペースごとに数えます。`0` で無制限 |
 | `RATE_LIMIT_API_UNAUTHENTICATED_PER_HOUR` | `0` | 1 つのクライアント IP に 1 時間あたり許す認証失敗の回数。超えると API は `401` ではなく `429` を返す。`0` で無制限 |
 | `RATE_LIMIT_API_ACTION` | `enforce` | `enforce` は `RATE_LIMIT_API_*` の上限を超えたリクエストを `429` で拒否、`observe` はメトリクスと `X-RateLimit-*` ヘッダーで報告するだけ、`off` は無効化 |
 | `RATE_LIMIT_TRUSTED_PROXIES` | 空 | `X-Forwarded-For` の提供を許可するプロキシ CIDR。カンマ区切り |
@@ -269,10 +269,10 @@ collab インスタンスは必ず 1 つだけ動かしてください（開い�
 | `MULTICA_LLM_API_KEY` | 空 | OpenAI 互換の API key |
 | `MULTICA_LLM_BASE_URL` | 空 | OpenAI 互換の endpoint |
 | `MULTICA_LLM_DEFAULT_MODEL` | `gpt-6-luna` | リクエストがモデルを指定しない場合に使用 |
-| `MULTICA_LLM_MAX_RETRIES` | `2` | 1 回の呼び出しあたりのリトライ上限。`0` はリトライ無効、`1`〜`5` は最大 N 回 |
+| `MULTICA_LLM_MAX_RETRIES` | `2` | リクエストごとの転送リトライ回数（`0`〜`5`）。`0` でもパラメータ調整後に再送する場合があります |
 | `MULTICA_LLM_DISABLE_THINKING` | `false` | すべてのリクエストに `chat_template_kwargs: {"enable_thinking": false}` を付加。このフィールドを解釈する gateway 用 |
 
-`MULTICA_LLM_MAX_RETRIES` はリトライポリシーの唯一の設定元です。未設定ならデフォルトの 2 回、`0` なら転送リトライを無効化、1〜5 ならリトライは最大その回数までになります。これは割り当てではなく上限です。消費するのはリトライ対象の失敗だけで、成功や呼び出し側自身のデッドラインによって早く終わることもあります。それ以外の値（負数、非数値、5 超過）は静かに補正されるのではなく起動に失敗します。上限はレイテンシ予算です。バックオフは 0.5 秒から始まり 8 秒を上限に倍増するため、これより大きい予算は呼び出し側自身のタイムアウトを超え、リトライ可能な失敗をタイムアウトに変えてしまいます。リトライの対象は接続失敗と HTTP 408、409、429、5xx で、それ以外の 4xx はそのまま返されます。ただし、この予算とは別の例外が 1 つあります。フォローアップ質問のリクエストが、上流の未対応パラメータ（`max_completion_tokens`、`reasoning_effort`、またはモデルがデフォルト値しか受け付けない `temperature`）を示す HTTP 400 を受け取った場合、サーバーはそのパラメータを調整してリクエストを再送します。回数は 1 回の呼び出しにつき最大 2 回で、予算が `0` でも同様です。サーバーは起動時に有効なポリシーを `llm retry policy` として記録しますが、その行に資格情報は含まれません。
+`MULTICA_LLM_MAX_RETRIES` はリトライポリシーの唯一の設定元です。未設定ならデフォルトの 2 回、`0` なら転送リトライを無効化、1〜5 ならリトライは最大その回数までになります。これは割り当てではなく上限です。消費するのはリトライ対象の失敗だけで、成功や呼び出し側自身のデッドラインによって早く終わることもあります。それ以外の値（負数、非数値、5 超過）は静かに補正されるのではなく起動に失敗します。上限はレイテンシ予算です。バックオフは 0.5 秒から始まり 8 秒を上限に倍増するため、これより大きい予算は呼び出し側自身のタイムアウトを超え、リトライ可能な失敗をタイムアウトに変えてしまいます。リトライの対象は接続失敗と HTTP 408、409、429、5xx で、それ以外の 4xx はそのまま返されます。ただし、この予算とは別の例外が 1 つあります。フォローアップ質問またはタスクの自動タイトル生成のリクエストが、上流の未対応パラメータ（`max_completion_tokens`、`reasoning_effort`、またはモデルがデフォルト値しか受け付けない `temperature`）を示す HTTP 400 を受け取った場合、サーバーはそのパラメータを調整してリクエストを再送します。回数は 1 回の呼び出しにつき最大 2 回で、予算が `0` でも同様です。サーバーは起動時に有効なポリシーを `llm retry policy` として記録しますが、その行に資格情報は含まれません。
 
 `MULTICA_LLM_DISABLE_THINKING` は、モデルが推論（thinking）パスを実行してアシスト呼び出しのレイテンシ予算を食いつぶす gateway 向けの設定です。`true`（または `1`）にすると、サーバーはすべてのリクエストボディに `chat_template_kwargs: {"enable_thinking": false}` を付加します。このフィールドを転送する gateway（vLLM/sglang 系のデプロイや、GLM/Qwen 系の一部 LiteLLM ルート）は、thinking パスを省略します。標準の OpenAI endpoint は未知のボディフィールドを拒否するため、上流が受け付ける場合のみ有効にしてください。GPT-5.6 系モデルと GPT-6 Luna は JSON アシスト要求（フォローアップ質問とタスクの自動タイトル生成）ではサーバーが既に `reasoning_effort: none` を付けます。チャットの自動タイトル生成は推論フィールドを送信しません。本設定がそれに影響するのは、構成された上流が `chat_template_kwargs` を受け付ける場合だけです。指定できる値は `true`/`false` と `1`/`0`（大文字小文字を区別しない）で、それ以外は起動に失敗します。起動ログにはリトライポリシーと併せて有効な状態が記録されます。
 
@@ -342,6 +342,9 @@ API key と base URL の両方が空の場合、このレイヤーは無効に�
 | `MULTICA_GC_ARTIFACT_TTL` | `12h` | 実行終了からデーモンが再生成できる内容を削除するまでの時間。次の行のパターンは、未完了タスクおよび管理対象の作業ディレクトリを使う未アーカイブチャットの `workdir/` 配下に適用される。デーモンが管理する Codex キャッシュにも同じ時間が適用される。`0` でこれらのキャッシュを保持する |
 | `MULTICA_GC_ARTIFACT_PATTERNS` | `node_modules,.next,.turbo,dist,build,out,.vite,.cache,.nuxt,.svelte-kit,coverage,.parcel-cache,.pnpm-store,target,.venv,venv,__pycache__,.pytest_cache,.mypy_cache,.ruff_cache,.tox,DerivedData,Pods,.gradle,.dart_tool,.build` | `workdir/` 配下で再生成できるとみなすディレクトリ名（カンマ区切り）。Git 追跡ファイル・ネストした Git リポジトリ・リンクは保護され、`dist`/`build`/`out`/`target`/`venv`/`coverage` は Git チェックアウト内で `.gitignore` の一致も必須。設定するとデフォルト一覧を**置き換える**。`/` や `\` を含む項目は無視される |
 | `MULTICA_GC_MAX_BYTES` | `50GiB` | ワークスペースルートのソフトディスク上限（バイト数または `KB`/`KiB`/`MB`/`MiB`/`GB`/`GiB`/`TB`/`TiB`）。超過時は安全な優先順（終了済みディレクトリ → ビルド成果物 → クリーンな未変更/マージ済みチェックアウト → クリーンなプッシュ済みチェックアウト）で古い順に削除。`0` で無効 |
+| `MULTICA_GC_GO_CACHE_MAX_BYTES` | `20GiB` | 実行間で共有する Go ビルドキャッシュ（`~/.multica` の `cache/go-build`。実行には `GOCACHE` として渡されます）の容量上限。超過時は最も長く使われていないエントリから削除します。直近 2 時間以内に使われたエントリと、プロセスが実行中の実行ファイルは残します。`0` にすると実行はユーザー自身の Go キャッシュを使い、デーモンはそれを整理しません。自分で設定した `GOCACHE`（デーモンの環境変数、`go env -w`、エージェントのカスタム環境変数）はそのまま使われます |
+| `MULTICA_GC_DISK_LOW_WATERMARK` | `30GiB` | ワークスペースルートがあるボリュームの空き容量がこの値を下回ると、次回を待たずにすぐクリーンアップします。まず共有の Go ビルドキャッシュを整理し、不足分は `MULTICA_GC_MAX_BYTES` の優先順で回収します（その上限が `0` の場合は省略）。ボリューム容量の 15% が上限ですが、`MULTICA_GC_DISK_CRITICAL_WATERMARK` を下回ることはありません。`0` で無効 |
+| `MULTICA_GC_DISK_CRITICAL_WATERMARK` | `5GiB` | 空き容量がこの値を下回ると、回復するまでデーモンは新しいタスクを受け取りません。実行中のタスクは継続し、`multica daemon status` に理由が表示されます。`0` で無効 |
 | `MULTICA_GC_REPO_TTL` | `30d` | どこからも参照されず worktree も残っていないベアリポジトリキャッシュを、チェックアウトがないまま何日経ったら削除するか。`0` で削除しない |
 | `MULTICA_GC_REPO_MAINTENANCE_ENABLED` | `true` | 古いエージェントブランチを消したあと、アイドル状態のリポジトリキャッシュに `git reflog expire` と `git gc` を実行するか。`false` でこの手順だけを止める |
 | `MULTICA_GC_REPO_PRUNE_AGE` | `7d` | ベアリポジトリ保守で `git reflog expire` と `git gc --prune` に渡す期限ウィンドウ |

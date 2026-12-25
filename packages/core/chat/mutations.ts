@@ -75,20 +75,44 @@ export function useCancelChatWakeup() {
     mutationFn: ({ sessionId, wakeupId }: { sessionId: string; wakeupId: string }) =>
       api.cancelChatWakeup(sessionId, wakeupId),
     onMutate: async ({ sessionId, wakeupId }) => {
-      await qc.cancelQueries({ queryKey: chatKeys.wakeups(sessionId) });
-      const prev = qc.getQueryData<ChatWakeup[]>(chatKeys.wakeups(sessionId));
-      qc.setQueryData<ChatWakeup[]>(chatKeys.wakeups(sessionId), (old) =>
-        old?.map((w) =>
-          w.id === wakeupId
-            ? { ...w, status: "cancelled", end_reason: "cancelled_by_user", ended_at: new Date().toISOString() }
-            : w,
-        ),
-      );
+      // The conversation's own list and the list across conversations both
+      // show the wakeup.
+      const keys = [chatKeys.wakeups(sessionId), chatKeys.myWakeups(wsId)];
+      await Promise.all(keys.map((queryKey) => qc.cancelQueries({ queryKey })));
+      const prev = keys.map((key) => [key, qc.getQueryData<ChatWakeup[]>(key)] as const);
+      const ended_at = new Date().toISOString();
+      for (const key of keys) {
+        qc.setQueryData<ChatWakeup[]>(key, (old) =>
+          old?.map((w) =>
+            w.id === wakeupId ? { ...w, status: "cancelled", end_reason: "cancelled_by_user", ended_at } : w,
+          ),
+        );
+      }
       return { prev };
     },
     onError: (err, { sessionId }, ctx) => {
       logger.warn("cancelChatWakeup.error", { sessionId, err });
-      if (ctx?.prev) qc.setQueryData(chatKeys.wakeups(sessionId), ctx.prev);
+      for (const [key, rows] of ctx?.prev ?? []) {
+        if (rows) qc.setQueryData(key, rows);
+      }
+    },
+    onSettled: (_data, _err, { sessionId }) => {
+      qc.invalidateQueries({ queryKey: chatKeys.wakeups(sessionId) });
+      qc.invalidateQueries({ queryKey: chatKeys.myWakeups(wsId) });
+    },
+  });
+}
+
+/** Undo `useCancelChatWakeup`. The server decides whether it still can. */
+export function useRestoreChatWakeup() {
+  const qc = useQueryClient();
+  const wsId = useWorkspaceId();
+
+  return useMutation({
+    mutationFn: ({ sessionId, wakeupId }: { sessionId: string; wakeupId: string }) =>
+      api.restoreChatWakeup(sessionId, wakeupId),
+    onError: (err, { sessionId }) => {
+      logger.warn("restoreChatWakeup.error", { sessionId, err });
     },
     onSettled: (_data, _err, { sessionId }) => {
       qc.invalidateQueries({ queryKey: chatKeys.wakeups(sessionId) });

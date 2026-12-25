@@ -134,7 +134,7 @@ func newReplayFixture(t *testing.T, originatorID string) replayFixture {
 	leaderID := dbfx.Agent(t, "replay-leader-"+uuid.NewString()[:8], runtimeID)
 	issueID := dbfx.Issue(t, "replay departed originator issue")
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID)
+		testPool.Exec(context.Background(), testutil.DeleteTasksWhere(`issue_id = $1`), issueID)
 	})
 	leaderTaskID := seedTaskOnIssue(t, leaderID, issueID, runtimeID, originatorID)
 	commentID := dbfx.Comment(t, issueID, "[@Worker](mention://agent/"+workerID+") please take this", testutil.Cols{

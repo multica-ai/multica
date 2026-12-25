@@ -54,6 +54,7 @@
       "days": "{{count}}日"
     },
     "archived_title": "アーカイブ済み",
+    "waiting_title": "待機中",
     "snoozed_title": "スヌーズ中",
     "archived_empty": "アーカイブされた通知はありません",
     "unarchive_tooltip": "アーカイブ解除",
@@ -62,15 +63,18 @@
     "loading_more": "読み込み中…",
     "retry": "再試行",
     "needs_me_title": "要対応",
+    "updates_title": "更新",
     "working_title": "実行中",
     "needs_me_caught_up": "対応待ちの項目はありません",
-    "needs_me_caught_up_hint": "エージェントが完了するとここに戻ります",
+    "needs_me_caught_up_hint": "質問、メンション、失敗があるとここに表示されます",
     "working_display_settings": "表示設定",
     "working_settings_title": "実行中ビュー",
     "working_compact_label": "コンパクト表示",
     "working_compact_hint": "1行表示でより多くのタスクを一覧",
     "working_workspace_label": "ワークスペース全体を表示",
     "working_workspace_hint": "未購読のチーム実行中タスクも含める",
+    "working_sidebar_label": "サイドバーに件数を表示",
+    "working_sidebar_hint": "サイドバーの受信トレイ横に実行中件数を表示",
     "working_scope_all_badge": "すべて",
     "working_workspace_others": "ワークスペースのその他",
     "working_collapse_aria": "セクションを折りたたむ",
@@ -87,22 +91,14 @@
     "quick_create_failed_body": "今回はエージェントがタスクを作成できませんでした。入力内容は下に残っているので、もう一度送信できます。",
     "technical_details": "技術的な詳細",
     "resubmit": "もう一度送信",
-    "autopilot_quota_exceeded_body": "このワークスペースは現在の期間の自動化実行上限 {{limit}} 回に達しました。実行枠が {{resetAt}} にリセットされるか、アップグレードまたは実行回数の追加購入を行うまで、以降の自動化は開始されません。",
     "app_tool_calls_quota_exceeded_body": "このワークスペースは今月のアプリ呼び出し {{limit}} 回を使い切りました。{{resetAt}} にリセットされるか、アップグレードまたはシートを追加するまで、エージェントはアプリのツールを実行できません。",
     "app_tool_calls_quota_action": "請求を管理",
     "project_owner_joined_body": "{{name}} はワークスペースのオーナーで、このプライベートプロジェクトに自分を追加しました。タスク、コメント、添付ファイルを閲覧できるようになりました。",
     "open_project": "プロジェクトを開く",
     "open_app": "アプリを開く",
-    "autopilot_quota_upgrade": "オプションを見る",
     "archive": "アーカイブ",
     "unarchive": "アーカイブ解除",
-    "open_doc": "ドキュメントを開く",
-    "autopilot_quota_upgrade_action": "アップグレード",
-    "autopilot_quota_addon_action": "実行回数を追加購入",
-    "autopilot_quota_portal_action": "請求を管理",
-    "autopilot_quota_contact_upgrade": "ワークスペースの所有者または管理者にプランのアップグレードを依頼してください。",
-    "autopilot_quota_contact_addon": "ワークスペースの所有者または管理者に実行回数の追加購入を依頼してください。",
-    "autopilot_quota_contact_addon_or_upgrade": "ワークスペースの所有者または管理者に実行回数の追加購入かプランのアップグレードを依頼してください。"
+    "open_doc": "ドキュメントを開く"
   },
   "types": {
     "issue_assigned": "割り当て済み",
@@ -132,6 +128,7 @@
     "app_tool_calls_quota_exceeded": "アプリ呼び出しの上限に達しました",
     "app_action_requested": "確認が必要",
     "agent_question": "回答待ち",
+    "question_follow_up": "要フォロー",
     "app_action_reminder": "確認の期限が近い",
     "app_connect_requested": "アプリの接続依頼",
     "app_action_result": "アプリ操作の結果",
@@ -154,7 +151,8 @@
     "created_with_agent": "エージェントで作成: {{identifier}}",
     "autopilot_quota_blocked": "上限に達したため実行をブロックしました",
     "app_tool_calls_quota_blocked": "今月はエージェントがアプリのツールを実行できません",
-    "children_done_stage": "ステージ {{stage}} のサブタスクがすべて終わりました"
+    "children_done_stage": "ステージ {{stage}} のサブタスクがすべて終わりました",
+    "autopilot_quota_not_run": "{{title}} は実行されませんでした"
   },
   "toasts": {
     "source_context_retry_started": "元のコンテキストで再試行を開始しました",
@@ -196,6 +194,7 @@
     "unarchive_failed": "アーカイブ解除に失敗しました",
     "archived_load_failed": "アーカイブ済み通知を読み込めませんでした",
     "load_failed": "通知を読み込めませんでした",
+    "waiting_load_failed": "待機中のタスクを読み込めませんでした",
     "filters_load_failed": "フィルターを読み込めませんでした",
     "delete_failed": "通知を削除できませんでした。もう一度お試しください。",
     "unsubscribe_archive_failed": "購読解除に失敗しました",
@@ -225,6 +224,11 @@
     "this_issue": "このタスクのみ",
     "subtree_other": "このタスクと {{count}} 件のサブタスク",
     "subtree_unknown": "このタスクとサブタスク"
+  },
+  "waiting": {
+    "resumes_at": "{{time}} に再開",
+    "view_empty": "待機中のタスクはありません",
+    "view_empty_description": "エージェントが PR のマージ、CI の完了、または指定時刻を待っている間、タスクはここで待機します。"
   },
   "snooze": {
     "action": "スヌーズ",

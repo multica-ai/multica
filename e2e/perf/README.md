@@ -252,7 +252,8 @@ UI against a real local API, with a seeded "large workspace":
   two issues: `large` (300 comments, 80 images, 70 runs, 40 sub-issues) and
   `p99` (54 / 54 / 36 / 38, the non-zero p99 of a production sample).
 - **inbox**: click through twenty rows of the Work panel's Inbox, then go back
-  and forth between the first five. `PERF_INBOX_ROWS=20` (default) uses the
+  and forth between the first five. `PERF_LAYOUT=v1` does the same on the
+  Multica 1.0 Inbox page (below). `PERF_INBOX_ROWS=20` (default) uses the
   largest section limit; `PERF_INBOX_ROWS=all` first presses "Show N more".
   A switch ends when the notified comment is in view; `PERF_INBOX_UNTIL=title`
   ends it at the issue title instead, for refs older than #10872 that do not
@@ -305,6 +306,27 @@ settings above pass through. It writes `base.json`, `head.json` and
 it to the PR. The **UI performance report** workflow does not offer these
 scenarios, because a GitHub runner has no local API to run them against.
 
+### Inbox in the Multica 1.0 layout
+
+The Inbox scenarios (`core-inbox`, `desktop-inbox`, `desktop-memory` and
+`inbox-heap`) run in the classic layout unless `PERF_LAYOUT=v1` is set. The
+1.0 layout needs its flag on in the API, which reads it only at startup:
+
+```bash
+make up C=api ARGS="--ephemeral"      # creates the env file
+echo FF_MULTICA_V1=true >> .env.worktree   # .env in a primary checkout
+make down C=api && make up C=api ARGS="--ephemeral"
+```
+
+Leave the flag on for both layouts: classic samples pick the classic layout
+through the app's own per-user switch, so they measure the same thing either
+way. With the flag off, `PERF_LAYOUT=v1` fails instead of measuring the
+classic layout. The 1.0 list is virtualized and always holds the whole Inbox,
+so `PERF_INBOX_ROWS=all` does not apply, and a row is scrolled into view before
+its click is timed. `desktop-idle` follows `PERF_LAYOUT` too; `core-issue` and
+`desktop-tabs` always use the classic layout. Refs from before the 1.0 layout
+can only be measured in classic.
+
 ## Desktop: tab switches and Inbox clicks
 
 `desktop-tabs.spec.ts` measures what only Desktop has, in the real Electron
@@ -315,15 +337,18 @@ unmounts the outgoing page and mounts the incoming one from the Query cache.
 - **tabs**: open six tabs (issue list, Inbox, the `large` issue read down to
   its notified comment, `p99`, a 120-comment and a small issue), then click
   through the tab strip twice.
-- **inbox**: the core-path Inbox scenario inside Desktop: click twenty Work
-  panel Inbox rows, then go back and forth between the first five.
+- **inbox**: the core-path Inbox scenario inside Desktop: click twenty Inbox
+  rows, then go back and forth between the first five. `@v1` after a build's
+  path in `PERF_DESKTOP_TARGETS` measures it in the Multica 1.0 layout, so one
+  run can alternate both: `classic=<dir>,v1=<dir>@v1`.
 
 Each step reports the time from the click until the content is in view, the
 next paint (Event Timing), main-thread task time and Long Animation Frames,
 plus mounted DOM nodes. Every launch gets a fresh app-data directory and a
 temporary HOME with daemon auto-start off, so it never touches an installed
 Multica, its CLI profiles or its daemon, and hands the `multica://` handler
-back on exit.
+back on exit. It exits the app directly, because Desktop's own quit asks for
+confirmation in a native dialog.
 
 ```bash
 make up C=api ARGS="--ephemeral"
@@ -401,15 +426,16 @@ app's output) and `report.md`. `--scenarios` picks a subset (`core-issue`,
 
 CPU and memory come from `ps` (`lib/process-tree.ts`): cumulative CPU time
 and RSS of the Electron main process and its descendants, read from outside
-the app. Processes without an Electron `--type` under it (the local daemon
-Desktop starts, and its agents) are reported as `other` and left out of the
+the app. Processes without an Electron `--type` under it (with `--attach`, the
+local daemon Desktop starts, and its agents) are reported as `other` and left out of the
 app total. Memory is RSS, not macOS's "memory footprint" in Activity Monitor;
 compare it run to run, not with that number.
 
 The app runs unpackaged from `apps/desktop/out` with a production renderer
 bundle; packaging, signing and auto-update are not part of it. It gets its own
-userData directory (`Multica Canary Perf <env>`) and starts signed out; the
-specs sign in as the dataset's user. Keep its window visible: Chromium
+userData directory (`Multica Canary Perf <env>`) and a temporary HOME with
+daemon auto-start off, so no daemon outlives the run. It starts signed out;
+the specs sign in as the dataset's user. Keep its window visible: Chromium
 throttles a hidden window, so `desktop-idle` fails rather than report one.
 
 `--attach` measures the development Desktop of `make up C=desktop

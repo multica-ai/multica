@@ -1,3 +1,4 @@
+import { inboxItemTarget } from "@multica/core/inbox/group";
 import { inboxRowKey } from "@multica/core/inbox/open-row";
 import { issueRouteRef, type IssueRouteRef, type WorkspacePaths } from "@multica/core/paths";
 import type { InboxItem } from "@multica/core/types";
@@ -154,6 +155,13 @@ export function resolveDetailItem(
  */
 export function inboxIssueRef(item: Pick<InboxItem, "issue_identifier">, issueId: string): IssueRouteRef {
   return issueRouteRef({ id: issueId, identifier: item.issue_identifier });
+}
+
+/** A notification's issue on its own page, at the comment, run or app request it is about. */
+export function inboxItemIssueHref(p: Pick<WorkspacePaths, "issueDetail">, item: InboxItem, issueId: string): string {
+  const { commentId, appRequestId } = inboxItemTarget(item);
+  const hash = appRequestId ? `#app-request-${appRequestId}` : commentId ? `#comment-${commentId}` : "";
+  return `${p.issueDetail(inboxIssueRef(item, issueId))}${hash}`;
 }
 
 /**

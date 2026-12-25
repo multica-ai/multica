@@ -139,6 +139,26 @@ func TestViewIssuesRequestsThePageAndWrapsJSON(t *testing.T) {
 	}
 }
 
+// A view's rows carry descriptions, unlike `issue list`, so --fields takes
+// description here.
+func TestViewIssuesFieldsAcceptDescription(t *testing.T) {
+	viewTestServer(t)
+	cmd := newViewIssuesTestCmd(t, map[string]string{"output": "json", "fields": "identifier,description"})
+	out, err := captureStdout(t, func() error { return runViewIssues(cmd, []string{"Mine"}) })
+	if err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	var got map[string]any
+	if err := json.Unmarshal([]byte(out), &got); err != nil {
+		t.Fatalf("decode output: %v\n%s", err, out)
+	}
+	issues, _ := got["issues"].([]any)
+	issue, _ := issues[0].(map[string]any)
+	if len(issue) != 2 || issue["identifier"] != "MUL-1" || issue["description"] != "long" {
+		t.Fatalf("issue after --fields = %v", issue)
+	}
+}
+
 func TestViewIssuesPassesTheCursorAndOmitsTotalAfterTheFirstPage(t *testing.T) {
 	queries := viewTestServer(t)
 	cmd := newViewIssuesTestCmd(t, map[string]string{"output": "json", "cursor": "c2"})

@@ -393,16 +393,10 @@ describe("new chat shortcut", () => {
       </AppShellProvider>,
     );
 
-    // With no active session, Mod+J opens Chat straight into a ready composer (?new=1).
+    // Mod+J opens Chat, which resumes the last chat itself.
     expect(pressToggleChat()).toBe(true);
-    expect(h.navigation.push).toHaveBeenCalledWith("/acme/chat?new=1");
+    expect(h.navigation.push).toHaveBeenCalledWith("/acme/chat");
     expect(h.chat.toggle).not.toHaveBeenCalled();
-
-    // With an active session, Mod+J resumes that session.
-    h.chat.activeSessionId = "sess-42";
-    h.navigation.push.mockClear();
-    expect(pressToggleChat()).toBe(true);
-    expect(h.navigation.push).toHaveBeenCalledWith("/acme/chat?session=sess-42");
 
     // Shift+Mod+J always clears active session and lands straight in a new composer.
     h.navigation.push.mockClear();

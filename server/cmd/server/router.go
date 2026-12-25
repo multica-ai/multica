@@ -1582,6 +1582,31 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		logSecretboxGateDisabled("vcs integration", "MULTICA_VCS_SECRET_KEY", err)
 	}
 
+	// Two-step verification seals each account's authenticator secret with a
+	// dedicated deployment key. Without it nobody can set two-step
+	// verification up, so a secret is never stored in the clear.
+	if twoFactorKey, err := secretbox.LoadKey(auth.TwoFactorSecretKeyEnv); err == nil {
+		box, err := newSecretBox(auth.TwoFactorSecretKeyEnv, twoFactorKey)
+		if err != nil {
+			slog.Error("two-step verification: secretbox.New failed; setup disabled", "error", err)
+		} else {
+			h.TwoFactorSecretBox = box
+			slog.Info("two-step verification key configured")
+		}
+	} else {
+		logSecretboxGateDisabled("two-step verification setup", auth.TwoFactorSecretKeyEnv, err)
+	}
+
+	// Passkeys are bound to the domain the app is served from, over HTTPS
+	// (or localhost). Where the app URL is not that, nobody can add or use
+	// one and two-step verification keeps its other methods.
+	if passkeys, err := auth.NewPasskeyRelyingParty(appURLFromEnv(), os.Getenv(auth.PasskeyRPIDEnv), allowedOrigins()); err == nil {
+		h.Passkeys = passkeys
+		slog.Info("two-step verification passkeys configured", "rp_id", passkeys.Config.RPID, "origins", passkeys.Config.RPOrigins)
+	} else {
+		slog.Info("two-step verification passkeys unavailable", "reason", err.Error())
+	}
+
 	// Plugin secrets use a dedicated deployment key. Keeping this separate from
 	// VCS and channel secrets gives operators an isolated rotation and blast
 	// radius; without it, saving a `secret` config field fails closed rather
@@ -1802,6 +1827,13 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 	r.With(authRL).Post("/auth/send-code", h.SendCode)
 	r.With(authVerifyRL).Post("/auth/verify-code", h.VerifyCode)
 	r.With(authRL).Post("/auth/google", h.GoogleLogin)
+	// Second step of a sign-in for an account with two-step verification.
+	r.With(authVerifyRL).Post("/auth/two-factor", h.CompleteTwoFactorLogin)
+	// Starts the passkey ceremony that step can be answered with.
+	r.With(authVerifyRL).Post("/auth/two-factor/passkey", h.BeginPasskeySignIn)
+	// Signing in with a passkey alone: it carries both factors.
+	r.With(authVerifyRL).Post("/auth/passkey/begin", h.BeginDirectPasskeySignIn)
+	r.With(authVerifyRL).Post("/auth/passkey/finish", h.CompleteDirectPasskeySignIn)
 	// `multica login --remote` redeems its one-time code here (MUL-11130).
 	// Public because the CLI has no credential yet; redeeming also needs the
 	// PKCE verifier only that CLI holds.
@@ -2055,6 +2087,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		r.With(h.RequireTrigger).Post("/api/me/onboarding/complete", h.CompleteOnboarding)
 		r.With(h.RequireTrigger).Post("/api/me/onboarding/cloud-waitlist", h.JoinCloudWaitlist)
 		r.With(h.RequireTrigger).Post("/api/me/whats-new/seen", h.MarkWhatsNewSeen)
+		r.With(handler.RequireHumanActor).Post("/api/me/layout-tour/seen", h.MarkLayoutTourSeen)
 		r.With(handler.RequireHumanActor).Post("/api/me/star-prompt/claim", h.ClaimStarPromptShowing)
 		r.With(handler.RequireHumanActor).Post("/api/me/star-prompt/starred", h.MarkStarPromptStarred)
 		r.With(handler.RequireHumanActor).Post("/api/me/star-prompt/dismiss", h.DismissStarPrompt)
@@ -2065,6 +2098,23 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		r.With(handler.RequireHumanActor).Get("/api/me/deletion/preflight", h.GetAccountDeletionPreflight)
 		r.With(handler.RequireHumanActor).Post("/api/me/deletion/code", h.SendAccountDeletionCode)
 		r.With(handler.RequireHumanActor).Post("/api/me/deletion", h.DeleteAccount)
+		// Two-step verification settings. The handlers also refuse personal
+		// access tokens: only a signed-in session may change them.
+		r.Route("/api/me/two-factor", func(r chi.Router) {
+			r.Use(handler.RequireHumanActor)
+			r.Get("/", h.GetTwoFactorStatus)
+			r.With(authRL).Post("/email-code", h.SendTwoFactorEmailCode)
+			r.With(authVerifyRL).Post("/totp/setup", h.StartTOTPSetup)
+			r.With(authVerifyRL).Post("/totp/confirm", h.ConfirmTOTPSetup)
+			r.With(authVerifyRL).Post("/totp/remove", h.RemoveTOTP)
+			r.With(authVerifyRL).Post("/passkeys/register/begin", h.BeginPasskeyRegistration)
+			r.With(authVerifyRL).Post("/passkeys/register/finish", h.FinishPasskeyRegistration)
+			r.With(authVerifyRL).Post("/passkeys/verify/begin", h.BeginPasskeyVerification)
+			r.Patch("/passkeys/{id}", h.RenamePasskey)
+			r.With(authVerifyRL).Post("/passkeys/{id}/remove", h.RemovePasskey)
+			r.With(authVerifyRL).Post("/recovery-codes", h.RegenerateRecoveryCodes)
+			r.With(authVerifyRL).Post("/disable", h.DisableTwoFactor)
+		})
 		// Credential minting is human-only (MUL-8154): an agent task token
 		// (mat_) authenticates as its owner, so
 		// without this guard a prompt-injected agent could trade its scoped,
@@ -2481,6 +2531,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 				r.Post("/seats/reconcile", h.ReconcileCloudWorkspaceSubscriptionSeats)
 				r.Post("/plan-changes/preview", h.PreviewCloudWorkspaceSubscriptionPlanChange)
 				r.Post("/plan-changes", h.ChangeCloudWorkspaceSubscriptionPlan)
+				r.Delete("/plan-changes/scheduled", h.CancelCloudWorkspaceScheduledPlanChange)
 				r.Post("/portal-sessions", h.CreateCloudWorkspaceSubscriptionPortal)
 				r.Post("/trial", h.StartCloudWorkspaceSubscriptionTrial)
 				r.Post("/autopilot-addon/checkout-sessions", h.CreateCloudWorkspaceAutopilotAddonCheckout)
@@ -2559,6 +2610,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.Put("/wakeups/{wakeupID}", h.CreateIssueWakeup)
 					r.Post("/wakeups/{wakeupID}/disable", h.DisableIssueWakeup)
 					r.Post("/wakeups/{wakeupID}/enable", h.EnableIssueWakeup)
+					r.Post("/wakeups/{wakeupID}/restore", h.RestoreIssueWakeup)
 					r.Patch("/wakeups/{wakeupID}/instruction", h.EditIssueWakeupInstruction)
 					r.Delete("/wakeups/{wakeupID}", h.DeleteIssueWakeup)
 					r.Post("/wakeups/{wakeupID}/trigger", h.TriggerIssueWakeup)
@@ -2732,6 +2784,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.With(handler.RequireHumanActor).Get("/checkin", h.ProjectCheckin)
 					r.With(handler.RequireHumanActor).Post("/checkin/run", h.ProjectCheckin)
 					r.Post("/checkin/silent", h.RecordProjectCheckinSilent)
+					r.With(handler.RequireHumanActor).Post("/chat/compact", h.CompactProjectChat)
 					r.Delete("/", h.DeleteProject)
 					r.With(handler.RequireHumanActor).Post("/join", h.JoinPrivateProject)
 					r.Post("/archive", h.ArchiveProject)
@@ -3039,6 +3092,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 			// Workspace-wide 30-day run counts per agent for the Agents-list RUNS column.
 			r.Get("/api/agent-run-counts", h.GetWorkspaceAgentRunCounts)
 
+			r.Get("/api/chat/project-activity", h.ProjectChatActivity)
 			r.Route("/api/chat/sessions", func(r chi.Router) {
 				r.Post("/", h.CreateChatSession)
 				r.Get("/", h.ListChatSessions)
@@ -3068,6 +3122,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.Get("/wakeups", h.ListChatSessionWakeups)
 					r.Patch("/wakeups/{wakeupId}", h.RescheduleChatSessionWakeup)
 					r.Post("/wakeups/{wakeupId}/cancel", h.CancelChatSessionWakeup)
+					r.Post("/wakeups/{wakeupId}/restore", h.RestoreChatSessionWakeup)
 					r.Post("/wakeups/{wakeupId}/retry", h.RetryChatSessionWakeup)
 					r.Post("/wakeups/{wakeupId}/fire", h.FireChatSessionWakeup)
 				})
@@ -3087,6 +3142,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 			// overview (top-level messages + thread metadata); `thread` reads one
 			// thread (?id for a specific one, else the thread the session is in).
 			r.Get("/api/chat/history", h.GetChatChannelHistory)
+			r.Get("/api/chat/history/search", h.SearchChatHistory)
 			r.Get("/api/chat/thread", h.GetChatThread)
 			// Agent-facing chat wakeups: like history, scoped to the calling
 			// turn's own conversation through its task token.

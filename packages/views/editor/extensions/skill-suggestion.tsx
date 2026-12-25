@@ -20,7 +20,7 @@ import { skillListOptions, workspaceKeys } from "@multica/core/workspace/queries
 import { isSlashPickableSkill } from "@multica/core/agents";
 import { isDollarSkillQueryValid, isMentionBoundaryAfter } from "@multica/core/markdown";
 import { isImeComposing } from "@multica/core/utils";
-import type { AgentSkillSummary, MemberWithUser, SkillSummary } from "@multica/core/types";
+import type { AgentSkillRef, MemberWithUser, SkillSummary } from "@multica/core/types";
 import { Sparkles } from "@multica/ui/icons";
 import { cn } from "@multica/ui/lib/utils";
 import {
@@ -110,13 +110,21 @@ function skillMatchRank(item: { label: string; description: string }, q: string)
   return NO_MATCH;
 }
 
+/**
+ * An agent's skills arrive from the agent list as id and name only, so their
+ * descriptions are looked up in the workspace skills. Until those are loaded
+ * an agent's skill is offered by name alone.
+ */
 export function buildSkillPickerItems(
-  targetSkills: readonly AgentSkillSummary[],
+  targetSkills: readonly AgentSkillRef[],
   workspaceSkills: readonly Pick<SkillSummary, "id" | "name" | "description">[],
   query: string,
 ): SkillPickerItem[] {
   const q = query.trim().toLowerCase();
 
+  const descriptions = new Map(
+    workspaceSkills.map((s) => [s.id, s.description ?? ""]),
+  );
   const seen = new Set<string>();
   const agentItems: SkillPickerItem[] = [];
   for (const s of targetSkills) {
@@ -125,7 +133,7 @@ export function buildSkillPickerItems(
     agentItems.push({
       id: s.id,
       label: s.name,
-      description: s.description ?? "",
+      description: descriptions.get(s.id) ?? "",
       group: "agent",
     });
   }
@@ -219,7 +227,7 @@ export const SkillPickerList = forwardRef<SkillPickerListRef, SkillPickerListPro
 
     if (items.length === 0) {
       return (
-        <div className="rounded-md border bg-popover p-2 text-caption text-muted-foreground shadow-menu">
+        <div className="rounded-menu border border-floating-border bg-popover px-3 py-2 text-caption text-muted-foreground shadow-menu">
           {t(($) =>
             query.trim()
               ? $.slash_command.no_results
@@ -235,11 +243,11 @@ export const SkillPickerList = forwardRef<SkillPickerListRef, SkillPickerListPro
       <div
         data-mc="editor-menu"
         data-kind="skill"
-        className="w-80 max-h-[min(320px,var(--suggestion-available-height,320px))] overflow-y-auto rounded-md border bg-popover py-1 shadow-menu"
+        className="w-80 max-h-[min(320px,var(--suggestion-available-height,320px))] overflow-y-auto rounded-menu border border-floating-border bg-popover p-1 shadow-menu"
       >
         {sections.map((section) => (
           <div key={section.group} className="mb-1 last:mb-0">
-            <div className="px-3 py-1 text-micro font-medium text-muted-foreground">
+            <div className="px-2 py-1 text-micro font-medium text-muted-foreground">
               {section.group === "agent"
                 ? t(($) => $.skill_picker.group_enabled)
                 : mode === "execute"
@@ -258,7 +266,7 @@ export const SkillPickerList = forwardRef<SkillPickerListRef, SkillPickerListPro
                   type="button"
                   data-selected={isSelected || undefined}
                   className={cn(
-                    "flex w-full items-start gap-2 px-3 py-1.5 text-left text-caption transition-colors",
+                    "flex w-full items-start gap-2 rounded-menu-item px-2 py-1.5 text-left text-caption transition-colors",
                     isSelected ? "bg-accent" : "hover:bg-accent/50",
                   )}
                   onMouseDown={(e) => e.preventDefault()}
@@ -322,7 +330,7 @@ export interface SkillSuggestionExtensionOptions {
   /** "execute" for Chat & Issue comments (ephemeral mounting); "reference" elsewhere. */
   mode?: SkillPickerMode;
   /** Enabled skills of the target agent(s), read lazily on every keystroke. */
-  getTargetSkills?: (editor: Editor) => AgentSkillSummary[];
+  getTargetSkills?: (editor: Editor) => AgentSkillRef[];
   /** Live invalidation hook when target agent skills change while the menu is open. */
   subscribeTargetSkills?: (refresh: () => void) => () => void;
 }

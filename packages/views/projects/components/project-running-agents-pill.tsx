@@ -179,7 +179,7 @@ function RunningAgentIssueRow({
           onNavigate();
         }
       }}
-      className="group flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-left outline-none transition-colors duration-100 ease-ui-out motion-reduce:transition-none hover:bg-surface-hover focus-visible:bg-surface-hover focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
+      className="group flex items-center gap-2 rounded-lg px-2.5 py-2 text-left outline-none transition-colors duration-100 ease-ui-out motion-reduce:transition-none hover:bg-surface-hover focus-visible:bg-surface-hover focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
     >
       <ActorAvatar
         actorType="agent"
@@ -382,7 +382,7 @@ export function ProjectRunningAgentsPill({
               align="start"
               sideOffset={8}
               data-testid="project-running-agents-popover"
-              className="w-[min(364px,calc(var(--available-width,364px)-16px))] gap-0 overflow-hidden rounded-xl p-1.5"
+              className="w-[min(364px,calc(var(--available-width,364px)-16px))] gap-0 overflow-hidden rounded-menu p-1"
             >
               <RunningAgentsPopoverBody
                 wsId={wsId}

@@ -1,5 +1,6 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterAll } from "vitest";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import type { SupportedLocale } from "@multica/core/i18n";
 import { I18nProvider } from "@multica/core/i18n/react";
 import { configStore } from "@multica/core/config";
@@ -16,10 +17,13 @@ const {
   mockRouter,
   mockSearchParams,
   mockLoginWithGoogle,
+  mockCompleteTwoFactor,
   mockListWorkspaces,
   mockListMyInvitations,
   mockSetQueryData,
   mockQueryClient,
+  mockPasskeysUsable,
+  mockGetPasskey,
 } = vi.hoisted(() => {
   const mockPush = vi.fn();
   const mockSetQueryData = vi.fn();
@@ -28,12 +32,25 @@ const {
     mockRouter: { push: mockPush },
     mockSearchParams: new URLSearchParams(),
     mockLoginWithGoogle: vi.fn(),
+    mockCompleteTwoFactor: vi.fn(),
     mockListWorkspaces: vi.fn(),
     mockListMyInvitations: vi.fn(),
     mockSetQueryData,
     mockQueryClient: { setQueryData: mockSetQueryData },
+    mockPasskeysUsable: vi.fn(() => false),
+    mockGetPasskey: vi.fn(),
   };
 });
+
+// The browser's side of a passkey never runs here: the module that talks to
+// WebAuthn is replaced whole.
+vi.mock("@multica/views/auth/passkey", () => ({
+  passkeysUsable: mockPasskeysUsable,
+  getPasskey: mockGetPasskey,
+  createPasskey: vi.fn(),
+  isPasskeyPromptDismissed: (err: unknown) => err instanceof Error && err.name === "NotAllowedError",
+  isPasskeyAlreadyOnDevice: (err: unknown) => err instanceof Error && err.name === "InvalidStateError",
+}));
 
 vi.mock("@multica/core/logger", async () => {
   const actual =
@@ -88,7 +105,10 @@ vi.mock("@multica/core/auth", async () => {
   return {
     ...actual,
     useAuthStore: (selector: (s: unknown) => unknown) =>
-      selector({ loginWithGoogle: mockLoginWithGoogle }),
+      selector({
+        loginWithGoogle: mockLoginWithGoogle,
+        completeTwoFactor: mockCompleteTwoFactor,
+      }),
   };
 });
 
@@ -109,6 +129,8 @@ vi.mock("@multica/core/api", async () => {
       listWorkspaces: mockListWorkspaces,
       listMyInvitations: mockListMyInvitations,
       googleLogin: vi.fn(),
+      verifyTwoFactorLogin: vi.fn(),
+      beginTwoFactorLoginPasskey: vi.fn(),
     },
   };
 });
@@ -720,6 +742,348 @@ describe("CallbackPage", () => {
     renderCallback();
     await waitFor(() => {
       expect(mockPush).toHaveBeenCalledWith(paths.workspace("acme").issues());
+    });
+  });
+
+  describe("two-step verification", () => {
+    // input-otp leaves short selection-sync timers behind; let the last
+    // test's fire before the jsdom environment is torn down.
+    afterAll(() => new Promise<void>((resolve) => setTimeout(resolve, 100)));
+
+    const twoFactorRequired = (methods: string[] = ["totp", "recovery_code"]) =>
+      new ApiError("two-step verification required", 403, "Forbidden", {
+        error: "two-step verification required",
+        code: "two_factor_required",
+        challenge: "challenge-1",
+        methods,
+        expires_in: 600,
+      });
+
+    beforeEach(() => {
+      mockPasskeysUsable.mockReturnValue(false);
+      mockGetPasskey.mockReset();
+    });
+
+    // The Google exchange passed, and the account asks for its second step.
+    async function enterAuthenticatorCode(code: string) {
+      expect(await screen.findByText("Two-step verification")).toBeInTheDocument();
+      await userEvent.setup().type(screen.getByLabelText("Authenticator code"), code);
+    }
+
+    async function withLocationSpy(run: (hrefSetter: ReturnType<typeof vi.fn>) => Promise<void>) {
+      const hrefSetter = vi.fn();
+      const originalLocation = window.location;
+      Object.defineProperty(window, "location", {
+        configurable: true,
+        writable: true,
+        value: {
+          ...originalLocation,
+          set href(value: string) {
+            hrefSetter(value);
+          },
+        },
+      });
+      try {
+        await run(hrefSetter);
+      } finally {
+        Object.defineProperty(window, "location", {
+          configurable: true,
+          value: originalLocation,
+        });
+      }
+    }
+
+    it("web sign-in answers the second step, then goes where it was headed", async () => {
+      seedOAuthState({ next: "/invite/abc123" });
+      mockLoginWithGoogle.mockRejectedValue(twoFactorRequired());
+      mockCompleteTwoFactor.mockResolvedValue(makeUser({ onboarded_at: "2026-01-01T00:00:00Z" }));
+
+      renderCallback();
+
+      expect(await screen.findByText("Two-step verification")).toBeInTheDocument();
+      // No session yet: nothing is fetched and nothing navigates.
+      expect(mockListWorkspaces).not.toHaveBeenCalled();
+      expect(mockPush).not.toHaveBeenCalled();
+      expect(screen.queryByText("Sign-in failed")).not.toBeInTheDocument();
+
+      await enterAuthenticatorCode("654321");
+
+      await waitFor(() => {
+        expect(mockCompleteTwoFactor).toHaveBeenCalledWith("challenge-1", {
+          method: "totp",
+          code: "654321",
+        });
+        expect(mockPush).toHaveBeenCalledWith("/invite/abc123");
+      });
+      expect(mockSetQueryData).toHaveBeenCalledWith(["workspaces"], []);
+      // The single-use Google code is not exchanged a second time.
+      expect(mockLoginWithGoogle).toHaveBeenCalledTimes(1);
+    });
+
+    it("web sign-in takes a recovery code and lands on the default destination", async () => {
+      mockLoginWithGoogle.mockRejectedValue(twoFactorRequired());
+      mockCompleteTwoFactor.mockResolvedValue(makeUser());
+
+      renderCallback();
+
+      expect(await screen.findByText("Two-step verification")).toBeInTheDocument();
+      const user = userEvent.setup();
+      await user.click(screen.getByRole("button", { name: "Use a recovery code" }));
+      await user.type(screen.getByLabelText("Recovery code"), "abcd-efgh-jkmn-pqrs");
+      await user.click(screen.getByRole("button", { name: "Verify" }));
+
+      await waitFor(() => {
+        expect(mockCompleteTwoFactor).toHaveBeenCalledWith("challenge-1", {
+          method: "recovery_code",
+          code: "abcd-efgh-jkmn-pqrs",
+        });
+        expect(mockPush).toHaveBeenCalledWith(paths.onboarding());
+      });
+    });
+
+    it("web sign-in answers the second step with a passkey", async () => {
+      const { api: mockedApi } = await import("@multica/core/api");
+      const mockBeginPasskey = mockedApi.beginTwoFactorLoginPasskey as ReturnType<typeof vi.fn>;
+      const ceremony = { ceremony: "ceremony-1", options: { challenge: "abc" }, expires_in: 300 };
+      const credential = { id: "credential-1", type: "public-key" };
+      mockPasskeysUsable.mockReturnValue(true);
+      mockBeginPasskey.mockResolvedValue(ceremony);
+      mockGetPasskey.mockResolvedValue(credential);
+      mockLoginWithGoogle.mockRejectedValue(twoFactorRequired(["passkey", "totp", "recovery_code"]));
+      mockCompleteTwoFactor.mockResolvedValue(makeUser());
+
+      renderCallback();
+
+      const button = await screen.findByRole("button", { name: "Continue with passkey" });
+      // Arriving on the step does not open the browser's prompt.
+      expect(mockBeginPasskey).not.toHaveBeenCalled();
+      expect(mockGetPasskey).not.toHaveBeenCalled();
+
+      await userEvent.setup().click(button);
+
+      await waitFor(() => {
+        expect(mockCompleteTwoFactor).toHaveBeenCalledWith("challenge-1", {
+          method: "passkey",
+          ceremony: "ceremony-1",
+          credential,
+        });
+        expect(mockPush).toHaveBeenCalledWith(paths.onboarding());
+      });
+      expect(mockBeginPasskey).toHaveBeenCalledWith("challenge-1");
+      expect(mockGetPasskey).toHaveBeenCalledWith(ceremony.options);
+    });
+
+    it("Desktop sign-in hands the passkey's answer on and opens the app with the token", async () => {
+      const { api: mockedApi } = await import("@multica/core/api");
+      const mockGoogleLogin = mockedApi.googleLogin as ReturnType<typeof vi.fn>;
+      const mockBeginPasskey = mockedApi.beginTwoFactorLoginPasskey as ReturnType<typeof vi.fn>;
+      const mockVerifyTwoFactorLogin = mockedApi.verifyTwoFactorLogin as ReturnType<typeof vi.fn>;
+      const ceremony = { ceremony: "ceremony-1", options: { challenge: "abc" }, expires_in: 300 };
+      const credential = { id: "credential-1", type: "public-key" };
+
+      await withLocationSpy(async (hrefSetter) => {
+        seedOAuthState({ platform: "desktop", desktopNonce: "desktop-nonce-999" });
+        mockPasskeysUsable.mockReturnValue(true);
+        mockBeginPasskey.mockResolvedValue(ceremony);
+        mockGetPasskey.mockResolvedValue(credential);
+        mockGoogleLogin.mockRejectedValue(twoFactorRequired(["passkey", "recovery_code"]));
+        mockVerifyTwoFactorLogin.mockResolvedValue({
+          token: "two-factor-desktop-jwt",
+          user: makeUser(),
+        });
+
+        renderCallback();
+        await userEvent
+          .setup()
+          .click(await screen.findByRole("button", { name: "Continue with passkey" }));
+
+        await waitFor(() => {
+          expect(hrefSetter).toHaveBeenCalledWith(
+            "multica://auth/callback?token=two-factor-desktop-jwt&nonce=desktop-nonce-999",
+          );
+        });
+        expect(mockVerifyTwoFactorLogin).toHaveBeenCalledWith({
+          challenge: "challenge-1",
+          method: "passkey",
+          ceremony: "ceremony-1",
+          credential,
+        });
+        expect(mockCompleteTwoFactor).not.toHaveBeenCalled();
+      });
+    });
+
+    it("CLI sign-in answers the second step before the callback host is confirmed", async () => {
+      const { api: mockedApi } = await import("@multica/core/api");
+      const mockGoogleLogin = mockedApi.googleLogin as ReturnType<typeof vi.fn>;
+      const mockVerifyTwoFactorLogin = mockedApi.verifyTwoFactorLogin as ReturnType<typeof vi.fn>;
+
+      await withLocationSpy(async (hrefSetter) => {
+        seedOAuthState({
+          cliCallback: "http://127.0.0.1:46233/callback",
+          cliState: "abc123",
+        });
+        mockGoogleLogin.mockRejectedValue(twoFactorRequired());
+        mockVerifyTwoFactorLogin.mockResolvedValue({
+          token: "two-factor-cli-jwt",
+          user: makeUser({ email: "cli-user@multica.ai" }),
+        });
+
+        renderCallback();
+        await enterAuthenticatorCode("654321");
+
+        expect(await screen.findByText("Authorize CLI")).toBeInTheDocument();
+        expect(mockVerifyTwoFactorLogin).toHaveBeenCalledWith({
+          challenge: "challenge-1",
+          method: "totp",
+          code: "654321",
+        });
+        expect(screen.getByText(/cli-user@multica\.ai/)).toBeInTheDocument();
+        expect(screen.getByTestId("cli-callback-host")).toHaveTextContent("127.0.0.1:46233");
+        expect(hrefSetter).not.toHaveBeenCalled();
+
+        fireEvent.click(screen.getByRole("button", { name: "Authorize" }));
+
+        expect(hrefSetter).toHaveBeenCalledWith(
+          "http://127.0.0.1:46233/callback?token=two-factor-cli-jwt&state=abc123",
+        );
+        // The CLI flow hands a token on; it does not start a web session.
+        expect(mockCompleteTwoFactor).not.toHaveBeenCalled();
+        expect(mockPush).not.toHaveBeenCalled();
+      });
+    });
+
+    it("Desktop sign-in answers the second step, then opens the app with the token", async () => {
+      const { api: mockedApi } = await import("@multica/core/api");
+      const mockGoogleLogin = mockedApi.googleLogin as ReturnType<typeof vi.fn>;
+      const mockVerifyTwoFactorLogin = mockedApi.verifyTwoFactorLogin as ReturnType<typeof vi.fn>;
+
+      await withLocationSpy(async (hrefSetter) => {
+        seedOAuthState({ platform: "desktop", desktopNonce: "desktop-nonce-999" });
+        mockGoogleLogin.mockRejectedValue(twoFactorRequired());
+        mockVerifyTwoFactorLogin.mockResolvedValue({
+          token: "two-factor-desktop-jwt",
+          user: makeUser(),
+        });
+
+        renderCallback();
+
+        expect(await screen.findByText("Two-step verification")).toBeInTheDocument();
+        expect(hrefSetter).not.toHaveBeenCalled();
+
+        await enterAuthenticatorCode("654321");
+
+        await waitFor(() => {
+          expect(hrefSetter).toHaveBeenCalledWith(
+            "multica://auth/callback?token=two-factor-desktop-jwt&nonce=desktop-nonce-999",
+          );
+        });
+        expect(await screen.findByRole("button", { name: "Open Multica Desktop" })).toBeInTheDocument();
+        expect(mockCompleteTwoFactor).not.toHaveBeenCalled();
+      });
+    });
+
+    it("keeps the step after a wrong code", async () => {
+      mockLoginWithGoogle.mockRejectedValue(twoFactorRequired());
+      mockCompleteTwoFactor.mockRejectedValue(
+        new ApiError("invalid code", 400, "Bad Request", { code: "invalid_code" }),
+      );
+
+      renderCallback();
+      await enterAuthenticatorCode("000000");
+
+      expect(await screen.findByRole("alert")).toHaveTextContent("That code didn't work. Try again.");
+      expect(screen.getByText("Two-step verification")).toBeInTheDocument();
+      expect(mockPush).not.toHaveBeenCalled();
+    });
+
+    it("sends the person back to sign in when the challenge has expired", async () => {
+      mockLoginWithGoogle.mockRejectedValue(twoFactorRequired());
+      mockCompleteTwoFactor.mockRejectedValue(
+        new ApiError("challenge expired", 400, "Bad Request", {
+          code: "two_factor_challenge_expired",
+        }),
+      );
+
+      renderCallback();
+      await enterAuthenticatorCode("654321");
+
+      expect(await screen.findByText("Verification timed out. Sign in again.")).toBeInTheDocument();
+      expect(screen.getByText("Sign-in failed")).toBeInTheDocument();
+      expect(screen.getByRole("link", { name: "Back to sign in" })).toHaveAttribute("href", paths.login());
+      expect(screen.queryByText("Two-step verification")).not.toBeInTheDocument();
+      expect(mockPush).not.toHaveBeenCalled();
+    });
+
+    it("Back leaves for the sign-in page without answering", async () => {
+      mockLoginWithGoogle.mockRejectedValue(twoFactorRequired());
+
+      renderCallback();
+      expect(await screen.findByText("Two-step verification")).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Back" }));
+
+      expect(mockPush).toHaveBeenCalledWith(paths.login());
+      expect(mockCompleteTwoFactor).not.toHaveBeenCalled();
+    });
+
+    // Signing in again has to end where this sign-in was headed, so the way
+    // back to the sign-in page carries what the flow started with.
+    describe.each([
+      {
+        flow: "an invitation link",
+        state: { next: "/invite/abc123" },
+        login: "/login?next=%2Finvite%2Fabc123",
+      },
+      {
+        flow: "a CLI authorization",
+        state: { cliCallback: "http://127.0.0.1:46233/callback", cliState: "abc123" },
+        login: "/login?cli_callback=http%3A%2F%2F127.0.0.1%3A46233%2Fcallback&cli_state=abc123",
+      },
+      {
+        flow: "a Desktop sign-in",
+        state: { platform: "desktop" as const, desktopNonce: "desktop-nonce-999" },
+        login: "/login?platform=desktop&desktop_nonce=desktop-nonce-999",
+      },
+      {
+        // Dropping the method would let the sign-in page hand Desktop a
+        // session the person had already turned down.
+        flow: "a Desktop sign-in that asked for a passkey",
+        state: {
+          platform: "desktop" as const,
+          desktopNonce: "desktop-nonce-999",
+          desktopMethod: "passkey" as const,
+        },
+        login: "/login?platform=desktop&desktop_nonce=desktop-nonce-999&method=passkey",
+      },
+    ])("for $flow", ({ state, login }) => {
+      const challengeExpired = () =>
+        new ApiError("challenge expired", 400, "Bad Request", { code: "two_factor_challenge_expired" });
+
+      beforeEach(async () => {
+        seedOAuthState(state);
+        const { api: mockedApi } = await import("@multica/core/api");
+        // The web flow signs in through the store, the other two hand a token on.
+        mockLoginWithGoogle.mockRejectedValue(twoFactorRequired());
+        (mockedApi.googleLogin as ReturnType<typeof vi.fn>).mockRejectedValue(twoFactorRequired());
+        mockCompleteTwoFactor.mockRejectedValue(challengeExpired());
+        (mockedApi.verifyTwoFactorLogin as ReturnType<typeof vi.fn>).mockRejectedValue(challengeExpired());
+      });
+
+      it("Back returns to the sign-in page of the same flow", async () => {
+        renderCallback();
+        expect(await screen.findByText("Two-step verification")).toBeInTheDocument();
+        fireEvent.click(screen.getByRole("button", { name: "Back" }));
+
+        expect(mockPush).toHaveBeenCalledWith(login);
+      });
+
+      it("a second step that timed out links back to the sign-in page of the same flow", async () => {
+        renderCallback();
+        await enterAuthenticatorCode("654321");
+
+        expect(await screen.findByText("Verification timed out. Sign in again.")).toBeInTheDocument();
+        expect(screen.getByRole("link", { name: "Back to sign in" })).toHaveAttribute("href", login);
+        expect(mockPush).not.toHaveBeenCalled();
+      });
     });
   });
 });

@@ -17,6 +17,8 @@ export interface QuestionItemDraft {
 export interface QuestionCardDraft {
   step: number;
   drafts: Record<string, QuestionItemDraft>;
+  /** Optional card-level supplemental note persisted across steps and remounts. */
+  note?: string;
 }
 
 interface QuestionDraftStore {
@@ -28,6 +30,7 @@ interface QuestionDraftStore {
 
 function hasMeaningfulDraft(card: QuestionCardDraft): boolean {
   if (card.step > 0) return true;
+  if ((card.note ?? "").trim().length > 0) return true;
   return Object.values(card.drafts).some((d) => d.selected.length > 0 || d.other.trim().length > 0);
 }
 
@@ -82,5 +85,6 @@ export function sanitizeQuestionDraft(
     const other = q.allow_other ? raw.other : "";
     if (selected.length > 0 || other.trim().length > 0) drafts[q.id] = { selected, other };
   }
-  return { step, drafts };
+  const note = typeof stored.note === "string" && stored.note.length > 0 ? stored.note : undefined;
+  return { step, drafts, ...(note !== undefined ? { note } : {}) };
 }

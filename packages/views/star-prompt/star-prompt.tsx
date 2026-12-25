@@ -648,7 +648,7 @@ export function StarPrompt() {
           closeDisabled={busy}
           onClose={close}
         >
-          <div className="mt-2.5 inline-flex items-center gap-1.5 rounded-md bg-muted/70 px-2 py-0.5 text-caption font-medium text-foreground tabular-nums">
+          <div className="mt-3 inline-flex items-center gap-1.5 rounded-md bg-muted/70 px-2 py-0.5 text-caption font-medium text-foreground tabular-nums">
             <Star aria-hidden="true" className="size-3 fill-brand text-brand" />
             <span>{MULTICA_GITHUB_REPO}</span>
             {displayedStars !== null && (

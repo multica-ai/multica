@@ -555,7 +555,8 @@ func probeAntigravityRateLimits(ctx context.Context, cmd Command) (*RateLimitSna
 	}
 	defer cleanup()
 
-	env := append([]string{antigravityDisableAutoUpdateEnv}, miseEnv...)
+	baseEnv := append(os.Environ(), miseEnv...)
+	env := append(antigravityMissingDefaults(baseEnv), miseEnv...)
 	verOut, _, err := runProbeCommand(probeCtx, antigravityVersionTimeout, env, probeCmd, "--version")
 	if err != nil {
 		return nil, err

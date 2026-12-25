@@ -11,6 +11,7 @@ import {
   Globe,
   LayoutTemplate,
   LogOut,
+  Megaphone,
   Monitor,
   Moon,
   Palette,
@@ -46,6 +47,8 @@ import {
 import { useSidebarSafe } from "@multica/ui/components/ui/sidebar";
 import { cn } from "@multica/ui/lib/utils";
 import { useLogout } from "../auth";
+import { useLayoutTourStore } from "@multica/core/layout-tour";
+import { useWhatsNewMenuPanel, WhatsNewMenuPanel } from "../whats-new/whats-new-menu-panel";
 import { docsLocalePrefix } from "../common/docs-locale";
 import { useLanguageSwitch } from "../common/use-language-switch";
 import { useT } from "../i18n";
@@ -115,6 +118,9 @@ export function AccountMenu({
   const userId = user?.id ?? null;
   const canToggleLayout = Boolean(shell?.workspaceV1 && userId);
   const v1Enabled = shell?.v1Enabled ?? false;
+  const tourAvailable = useLayoutTourStore((s) => s.available);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const whatsNew = useWhatsNewMenuPanel();
   const [languageOpen, setLanguageOpen] = useState(false);
   const [destination, setDestination] = useState<SupportedLocale | null>(null);
   const languageTrigger = useRef<HTMLDivElement>(null);
@@ -139,209 +145,238 @@ export function AccountMenu({
   );
 
   return (
-    <DropdownMenu
-      onOpenChange={(open) => {
-        if (!open) {
-          setLanguageOpen(false);
-          setDestination(null);
-        }
-      }}
-    >
-      {variant === "row" ? (
-        <DropdownMenuTrigger
-          aria-label={t(($) => $.account.trigger)}
-          className={cn(
-            "flex h-8 w-full min-w-0 cursor-pointer items-center gap-2 rounded-nav-item px-2 text-left outline-none transition-colors hover:bg-sidebar-accent/70 focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring data-popup-open:bg-sidebar-accent",
-            className,
-          )}
-        >
-          <ActorAvatar
-            name={name}
-            initials={(name || "U").charAt(0).toUpperCase()}
-            avatarUrl={resolvePublicFileUrl(user?.avatar_url)}
-            size="sm"
-          />
-          <span className="min-w-0 flex-1 truncate text-label font-medium text-foreground">
-            {name}
-          </span>
-          <ChevronsUpDown aria-hidden="true" className="size-3.5 shrink-0 text-faint-foreground" />
-        </DropdownMenuTrigger>
-      ) : variant === "dock" ? (
-        <TooltipHint label={name || t(($) => $.account.trigger)} side="top">
+    <>
+      <DropdownMenu
+        onOpenChange={(open) => {
+          if (!open) {
+            setLanguageOpen(false);
+            setDestination(null);
+          }
+        }}
+      >
+        {variant === "row" ? (
           <DropdownMenuTrigger
+            ref={triggerRef}
             aria-label={t(($) => $.account.trigger)}
             className={cn(
-              "inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-full text-foreground transition-colors outline-none hover:bg-sidebar-accent/70 focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring data-popup-open:bg-sidebar-accent",
+              "flex h-8 w-full min-w-0 cursor-pointer items-center gap-2 rounded-nav-item px-2 text-left outline-none transition-colors hover:bg-sidebar-accent/70 focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring data-popup-open:bg-sidebar-accent",
               className,
             )}
           >
-            {avatar("md")}
+            <ActorAvatar
+              name={name}
+              initials={(name || "U").charAt(0).toUpperCase()}
+              avatarUrl={resolvePublicFileUrl(user?.avatar_url)}
+              size="sm"
+            />
+            <span className="min-w-0 flex-1 truncate text-label font-medium text-foreground">
+              {name}
+            </span>
+            <ChevronsUpDown aria-hidden="true" className="size-3.5 shrink-0 text-faint-foreground" />
           </DropdownMenuTrigger>
-        </TooltipHint>
-      ) : (
-        <TooltipHint label={t(($) => $.account.trigger)} side="right">
-          <DropdownMenuTrigger
-            aria-label={t(($) => $.account.trigger)}
-            className={cn(RAIL_ICON_BUTTON_CLASS, "rounded-full", className)}
-          >
-            {avatar("md")}
-          </DropdownMenuTrigger>
-        </TooltipHint>
-      )}
-      <DropdownMenuContent
-        side={variant === "icon" ? "right" : "top"}
-        align={variant === "icon" ? "end" : "start"}
-        sideOffset={8}
-        className={cn("w-64", arriving && "account-language-arrival")}
-      >
-        <div className="flex items-center gap-2.5 px-2 py-1.5">
-          {avatar("lg")}
-          <div className="min-w-0 flex-1">
-            <p className="truncate text-body font-medium leading-tight">{user?.name}</p>
-            <p className="truncate text-caption leading-tight text-muted-foreground">
-              {user?.email}
-            </p>
+        ) : variant === "dock" ? (
+          <TooltipHint label={name || t(($) => $.account.trigger)} side="top">
+            <DropdownMenuTrigger
+              ref={triggerRef}
+              aria-label={t(($) => $.account.trigger)}
+              className={cn(
+                "inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-full text-foreground transition-colors outline-none hover:bg-sidebar-accent/70 focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring data-popup-open:bg-sidebar-accent",
+                className,
+              )}
+            >
+              {avatar("md")}
+            </DropdownMenuTrigger>
+          </TooltipHint>
+        ) : (
+          <TooltipHint label={t(($) => $.account.trigger)} side="right">
+            <DropdownMenuTrigger
+              ref={triggerRef}
+              aria-label={t(($) => $.account.trigger)}
+              className={cn(RAIL_ICON_BUTTON_CLASS, "rounded-full", className)}
+            >
+              {avatar("md")}
+            </DropdownMenuTrigger>
+          </TooltipHint>
+        )}
+        <DropdownMenuContent
+          side={variant === "icon" ? "right" : "top"}
+          align={variant === "icon" ? "end" : "start"}
+          sideOffset={8}
+          className={cn("w-64", arriving && "account-language-arrival")}
+        >
+          <div className="flex items-center gap-2 px-2 py-1.5">
+            {avatar("lg")}
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-body font-medium leading-tight">{user?.name}</p>
+              <p className="truncate text-caption leading-tight text-muted-foreground">
+                {user?.email}
+              </p>
+            </div>
           </div>
-        </div>
-        <DropdownMenuSeparator />
-        <DropdownMenuGroup>
-          <DropdownMenuItem render={<AppLink href={`${p.settings()}?tab=profile`} />}>
-            <User />
-            <span>{t(($) => $.account.profile)}</span>
-          </DropdownMenuItem>
-          <DropdownMenuSub>
-            <DropdownMenuSubTrigger>
-              <Palette />
-              <SubmenuLabel
-                label={t(($) => $.account.theme)}
-                value={
+          <DropdownMenuSeparator />
+          <DropdownMenuGroup>
+            <DropdownMenuItem render={<AppLink href={`${p.settings()}?tab=profile`} />}>
+              <User />
+              <span>{t(($) => $.account.profile)}</span>
+            </DropdownMenuItem>
+            <DropdownMenuSub>
+              <DropdownMenuSubTrigger>
+                <Palette />
+                <SubmenuLabel
+                  label={t(($) => $.account.theme)}
+                  value={
+                    <>
+                      <span className="shrink-0">{t(($) => $.account.themes[modeValue])}</span>
+                      <span aria-hidden="true" className="shrink-0 px-1">·</span>
+                      <span className="truncate">{themeLabel(selectedTheme)}</span>
+                    </>
+                  }
+                />
+              </DropdownMenuSubTrigger>
+              <DropdownMenuSubContent className="w-56">
+                <DropdownMenuGroup>
+                  <DropdownMenuLabel>{t(($) => $.account.mode)}</DropdownMenuLabel>
+                  <DropdownMenuRadioGroup value={modeValue} onValueChange={(next) => setMode(next as string)}>
+                    {THEMES.map(({ value, icon: Icon }) => (
+                      <DropdownMenuRadioItem key={value} value={value}>
+                        <Icon />
+                        {t(($) => $.account.themes[value])}
+                      </DropdownMenuRadioItem>
+                    ))}
+                  </DropdownMenuRadioGroup>
+                </DropdownMenuGroup>
+                {hasExtraThemes ? (
                   <>
-                    <span className="shrink-0">{t(($) => $.account.themes[modeValue])}</span>
-                    <span aria-hidden="true" className="shrink-0 px-1">·</span>
-                    <span className="truncate">{themeLabel(selectedTheme)}</span>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuGroup>
+                      <DropdownMenuLabel>{t(($) => $.account.theme)}</DropdownMenuLabel>
+                      <DropdownMenuRadioGroup
+                        value={selectedTheme.id}
+                        onValueChange={(next) => setAppearance({ theme: next as string })}
+                      >
+                        {colorThemes.map((manifest) => (
+                          <DropdownMenuRadioItem key={manifest.id} value={manifest.id} closeOnClick={false}>
+                            <ThemeSwatch theme={manifest} mode={appliedMode} />
+                            <span className="min-w-0 flex-1 truncate">{themeLabel(manifest)}</span>
+                          </DropdownMenuRadioItem>
+                        ))}
+                      </DropdownMenuRadioGroup>
+                    </DropdownMenuGroup>
                   </>
-                }
-              />
-            </DropdownMenuSubTrigger>
-            <DropdownMenuSubContent className="w-56">
-              <DropdownMenuGroup>
-                <DropdownMenuLabel>{t(($) => $.account.mode)}</DropdownMenuLabel>
-                <DropdownMenuRadioGroup value={modeValue} onValueChange={(next) => setMode(next as string)}>
-                  {THEMES.map(({ value, icon: Icon }) => (
-                    <DropdownMenuRadioItem key={value} value={value}>
-                      <Icon />
-                      {t(($) => $.account.themes[value])}
+                ) : null}
+                <DropdownMenuSeparator />
+                {!hasExtraThemes && storeEnabled ? (
+                  <DropdownMenuItem onClick={() => openModal("theme-store")}>
+                    <Palette />
+                    {t(($) => $.account.get_more_themes)}
+                  </DropdownMenuItem>
+                ) : null}
+                <DropdownMenuItem render={<AppLink href={`${p.settings()}?tab=appearance`} />}>
+                  <Settings2 />
+                  {t(($) => $.account.appearance_settings)}
+                </DropdownMenuItem>
+              </DropdownMenuSubContent>
+            </DropdownMenuSub>
+            <DropdownMenuSub open={languageOpen} onOpenChange={setLanguageOpen}>
+              <DropdownMenuSubTrigger ref={languageTrigger}>
+                <Globe />
+                <SubmenuLabel
+                  label={t(($) => $.account.language)}
+                  value={language.options.find((o) => o.value === language.currentLocale)?.label}
+                />
+              </DropdownMenuSubTrigger>
+              <DropdownMenuSubContent>
+                <DropdownMenuRadioGroup value={language.currentLocale}>
+                  {language.options.map((option) => (
+                    <DropdownMenuRadioItem
+                      key={option.value}
+                      value={option.value}
+                      closeOnClick={false}
+                      onClick={() => selectLanguage(option.value)}
+                    >
+                      {option.label}
                     </DropdownMenuRadioItem>
                   ))}
                 </DropdownMenuRadioGroup>
-              </DropdownMenuGroup>
-              {hasExtraThemes ? (
-                <>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuGroup>
-                    <DropdownMenuLabel>{t(($) => $.account.theme)}</DropdownMenuLabel>
-                    <DropdownMenuRadioGroup
-                      value={selectedTheme.id}
-                      onValueChange={(next) => setAppearance({ theme: next as string })}
-                    >
-                      {colorThemes.map((manifest) => (
-                        <DropdownMenuRadioItem key={manifest.id} value={manifest.id} closeOnClick={false}>
-                          <ThemeSwatch theme={manifest} mode={appliedMode} />
-                          <span className="min-w-0 flex-1 truncate">{themeLabel(manifest)}</span>
-                        </DropdownMenuRadioItem>
-                      ))}
-                    </DropdownMenuRadioGroup>
-                  </DropdownMenuGroup>
-                </>
-              ) : null}
-              <DropdownMenuSeparator />
-              {!hasExtraThemes && storeEnabled ? (
-                <DropdownMenuItem onClick={() => openModal("theme-store")}>
-                  <Palette />
-                  {t(($) => $.account.get_more_themes)}
-                </DropdownMenuItem>
-              ) : null}
-              <DropdownMenuItem render={<AppLink href={`${p.settings()}?tab=appearance`} />}>
-                <Settings2 />
-                {t(($) => $.account.appearance_settings)}
-              </DropdownMenuItem>
-            </DropdownMenuSubContent>
-          </DropdownMenuSub>
-          <DropdownMenuSub open={languageOpen} onOpenChange={setLanguageOpen}>
-            <DropdownMenuSubTrigger ref={languageTrigger}>
-              <Globe />
-              <SubmenuLabel
-                label={t(($) => $.account.language)}
-                value={language.options.find((o) => o.value === language.currentLocale)?.label}
-              />
-            </DropdownMenuSubTrigger>
-            <DropdownMenuSubContent>
-              <DropdownMenuRadioGroup value={language.currentLocale}>
-                {language.options.map((option) => (
-                  <DropdownMenuRadioItem
-                    key={option.value}
-                    value={option.value}
-                    closeOnClick={false}
-                    onClick={() => selectLanguage(option.value)}
-                  >
-                    {option.label}
-                  </DropdownMenuRadioItem>
-                ))}
-              </DropdownMenuRadioGroup>
-            </DropdownMenuSubContent>
-          </DropdownMenuSub>
-          <DropdownMenuItem render={<AppLink href={`${p.settings()}?tab=shortcuts`} />}>
-            <Keyboard />
-            <span>{t(($) => $.account.shortcuts)}</span>
-          </DropdownMenuItem>
-          {canToggleLayout && userId ? (
-            <DropdownMenuItem
-              onClick={() => {
-                sidebar?.setOpenMobile(false);
-                togglePreferClassic(userId);
-              }}
-            >
-              <LayoutTemplate />
-              <span>
-                {v1Enabled
-                  ? t(($) => $.account.switch_to_classic_layout)
-                  : t(($) => $.account.switch_to_new_layout)}
-              </span>
+              </DropdownMenuSubContent>
+            </DropdownMenuSub>
+            <DropdownMenuItem render={<AppLink href={`${p.settings()}?tab=shortcuts`} />}>
+              <Keyboard />
+              <span>{t(($) => $.account.shortcuts)}</span>
             </DropdownMenuItem>
-          ) : null}
-        </DropdownMenuGroup>
-        <DropdownMenuSeparator />
-        <DropdownMenuGroup className="relative">
-          {arriving && (
-            <LanguageScene
-              key={destination}
-              locale={language.currentLocale}
-              onFinish={() => setDestination(null)}
-            />
-          )}
-          <ExternalItem
-            href={`${DOCS_URL}${docsLocalePrefix(i18n.language)}`}
-            icon={<BookOpen />}
-            label={t(($) => $.help.docs)}
-          />
-          <ExternalItem href={CHANGELOG_URL} icon={<History />} label={t(($) => $.help.changelog)} />
-          <ExternalItem href={DISCORD_URL} icon={<DiscordIcon />} label={t(($) => $.help.discord)} />
-          {!isDesktopShell() && (
+            {canToggleLayout && userId ? (
+              <DropdownMenuItem
+                onClick={() => {
+                  sidebar?.setOpenMobile(false);
+                  togglePreferClassic(userId);
+                }}
+              >
+                <LayoutTemplate />
+                <span>
+                  {v1Enabled
+                    ? t(($) => $.account.switch_to_classic_layout)
+                    : t(($) => $.account.switch_to_new_layout)}
+                </span>
+              </DropdownMenuItem>
+            ) : null}
+          </DropdownMenuGroup>
+          <DropdownMenuSeparator />
+          <DropdownMenuGroup className="relative">
+            {arriving && (
+              <LanguageScene
+                key={destination}
+                locale={language.currentLocale}
+                onFinish={() => setDestination(null)}
+              />
+            )}
             <ExternalItem
-              href={DOWNLOAD_URL}
-              icon={<Download />}
-              label={t(($) => $.help.download_desktop)}
+              href={`${DOCS_URL}${docsLocalePrefix(i18n.language)}`}
+              icon={<BookOpen />}
+              label={t(($) => $.help.docs)}
             />
-          )}
-        </DropdownMenuGroup>
-        <DropdownMenuSeparator />
-        <DropdownMenuGroup>
-          <DropdownMenuItem variant="destructive" onClick={logout}>
-            <LogOut />
-            <span>{t(($) => $.sidebar.log_out)}</span>
-          </DropdownMenuItem>
-        </DropdownMenuGroup>
-      </DropdownMenuContent>
-    </DropdownMenu>
+            {/* The classic rail keeps What's new in its Help menu. */}
+            {v1Enabled && whatsNew.available && (
+              <DropdownMenuItem onClick={whatsNew.show}>
+                <Megaphone />
+                <span>{t(($) => $.whats_new.trigger)}</span>
+                {whatsNew.newestUnread && (
+                  <span className="ml-auto text-caption font-medium text-brand tabular-nums">
+                    {`v${whatsNew.newestUnread}`}
+                  </span>
+                )}
+              </DropdownMenuItem>
+            )}
+            <ExternalItem href={CHANGELOG_URL} icon={<History />} label={t(($) => $.help.changelog)} />
+            <ExternalItem href={DISCORD_URL} icon={<DiscordIcon />} label={t(($) => $.help.discord)} />
+            {!isDesktopShell() && (
+              <ExternalItem
+                href={DOWNLOAD_URL}
+                icon={<Download />}
+                label={t(($) => $.help.download_desktop)}
+              />
+            )}
+          </DropdownMenuGroup>
+          <DropdownMenuSeparator />
+          <DropdownMenuGroup>
+            <DropdownMenuItem variant="destructive" onClick={logout}>
+              <LogOut />
+              <span>{t(($) => $.sidebar.log_out)}</span>
+            </DropdownMenuItem>
+          </DropdownMenuGroup>
+        </DropdownMenuContent>
+      </DropdownMenu>
+      <WhatsNewMenuPanel
+        panel={whatsNew}
+        anchor={triggerRef}
+        onReplayTour={
+          tourAvailable
+            ? () => {
+                sidebar?.setOpenMobile(false);
+                useLayoutTourStore.getState().replay();
+              }
+            : undefined
+        }
+      />
+    </>
   );
 }

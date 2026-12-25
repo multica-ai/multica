@@ -47,6 +47,9 @@ vi.mock("./dashboard-guard", () => ({
 }));
 vi.mock("../common/appearance-sync", () => ({ AppearanceSync: () => null }));
 vi.mock("../billing/trial-notices", () => ({ WorkspaceTrialNotices: () => null }));
+vi.mock("../projects/components/project-chat-activity", () => ({
+  ProjectActivityProvider: ({ children }: { children: ReactNode }) => <>{children}</>,
+}));
 vi.mock("../modals/registry", () => ({ ModalRegistry: () => null }));
 vi.mock("../onboarding", () => ({ SourceBackfillModal: () => null }));
 vi.mock("./global-shortcuts", () => ({ GlobalShortcuts: () => null }));

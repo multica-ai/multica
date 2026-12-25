@@ -31,7 +31,7 @@ describe("What's new hero art", () => {
     ["inbox-tabs", ["Inbox", "3", "Snoozed", "Archived"]],
     ["project-overview", ["Overview", "Issues", "Activity", "Progress", "8 of 12 issues done"]],
     ["inbox-triage", ["Inbox", "Mark as unread", "Archive", "Delete", "J", "K", "U"]],
-    ["quick-switch-agents", ["Create with agent", "Created by", "Builder", "Scout", "Atlas", "2"]],
+    ["quick-switch-agents", ["New issue", "Assign to", "Builder", "Scout", "Atlas", "2"]],
     ["issue-relations", ["Relations", "Blocked by", "1/2 ended", "MUL-12", "MUL-15", "Builder starts automatically once these end."]],
     ["workspace-docs", ["Docs", "Runbooks", "Deploy", "Live", "Comment"]],
     ["pinned-comments", ["Activity", "Builder", "Multica", "Pin to top"]],
@@ -43,6 +43,7 @@ describe("What's new hero art", () => {
     ["skill-trigger", ["$co", "Enabled on agent", "$code-review", "Workspace skills (for this run, if both sides have access)", "$copywriting"]],
     ["files-beside-conversation", ["Builder", "report.md", "Details & files"]],
     ["natural-dates", ["Inbox", "fri 3pm", "Snooze until", "Custom..."]],
+    ["create-issue-dialog", ["New issue", "Title (auto-generated if empty)", "MUL-128"]],
   ])("draws %s from the product's own strings", (id, texts) => {
     const { container } = renderHero(id, "en");
     for (const text of texts) expect(container).toHaveTextContent(text);

@@ -237,7 +237,7 @@ func TestWriteAntigravityMcpDirIsPrivate(t *testing.T) {
 		t.Skip("POSIX permission bits")
 	}
 
-	dir, err := writeAntigravityMcpDir(map[string]any{"probe": map[string]any{"command": "probe"}})
+	dir, err := writeAntigravityMcpDir(map[string]any{"probe": map[string]any{"command": "probe"}}, "agent/issue")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -266,6 +266,49 @@ func TestWriteAntigravityMcpDirIsPrivate(t *testing.T) {
 	removeAntigravityMcpDir(dir)
 	if _, err := os.Stat(dir); !os.IsNotExist(err) {
 		t.Fatalf("run directory survived removal: %v", err)
+	}
+}
+
+// Resuming a conversation has to pass the same --add-dir path again, or the
+// provider's prompt cache misses (MUL-11997). agy also reloads the paths a
+// conversation used before, so no other conversation may ever get that path.
+func TestAntigravityMcpDirNameIsPerConversation(t *testing.T) {
+	setTestTempDir(t, t.TempDir())
+	write := func(conversationKey, token string) string {
+		t.Helper()
+		dir, err := writeAntigravityMcpDir(map[string]any{"probe": map[string]any{"url": token}}, conversationKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+
+	first := write("agent/chat_a", "first-run")
+	taken := write("agent/chat_a", "name-taken")
+	if taken == first {
+		t.Fatalf("two live runs share %q", first)
+	}
+	removeAntigravityMcpDir(taken)
+	if raw, err := os.ReadFile(antigravityMcpConfigFile(first)); err != nil || !strings.Contains(string(raw), "first-run") {
+		t.Fatalf("second run disturbed the first one's config: %s, %v", raw, err)
+	}
+
+	removeAntigravityMcpDir(first)
+	if other := write("agent/chat_b", "other-conversation"); other == first {
+		t.Fatalf("another conversation got the first one's path %q", first)
+	}
+	resumed := write("agent/chat_a", "second-run")
+	if resumed != first {
+		t.Fatalf("resumed run got %q, want the first run's %q", resumed, first)
+	}
+	if raw, err := os.ReadFile(antigravityMcpConfigFile(resumed)); err != nil || !strings.Contains(string(raw), "second-run") {
+		t.Fatalf("resumed run's config = %s, %v", raw, err)
+	}
+
+	unscoped := write("", "unscoped")
+	removeAntigravityMcpDir(unscoped)
+	if again := write("", "unscoped"); again == unscoped {
+		t.Fatalf("runs without a conversation reuse %q", unscoped)
 	}
 }
 

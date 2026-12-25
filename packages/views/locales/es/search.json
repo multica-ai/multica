@@ -101,7 +101,7 @@
     "copy_link": "Copiar enlace del proyecto"
   },
   "agent": {
-    "chat": "Chatear con {{name}}",
+    "chat": "Nuevo chat con {{name}}",
     "assign_issue": "Asignar una tarea a {{name}}...",
     "new_issue": "Nueva tarea para {{name}}",
     "pin_in_chat": "Fijar en el chat",
@@ -151,7 +151,7 @@
   },
   "best": {
     "assign": "Asignar {{subject}} a {{name}}",
-    "chat": "Chatear con {{name}}",
+    "chat": "Nuevo chat con {{name}}",
     "new_issue_in": "Nueva tarea en {{name}}"
   },
   "types": {

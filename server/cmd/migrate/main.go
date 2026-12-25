@@ -170,6 +170,17 @@ var pgBigmOperatorClass = extensionOperatorClass{
 // they are still pending: a fresh self-hosted install, which is exactly where an
 // interrupted build would otherwise leave a permanently unusable index.
 var concurrentIndexCleanups = map[string]string{
+	"1048_project_member_chat_checkin_due_idx":                  "idx_project_member_chat_checkin_due",
+	"1046_agent_task_queue_issue_unfinished_idx":                "idx_agent_task_queue_issue_unfinished",
+	"1043_user_passkey_ceremony_user_idx":                       "idx_user_passkey_ceremony_user",
+	"1042_user_passkey_user_idx":                                "idx_user_passkey_user",
+	"1038_auth_login_challenge_expires_idx":                     "idx_auth_login_challenge_expires",
+	"1037_auth_login_challenge_user_idx":                        "idx_auth_login_challenge_user",
+	"1027_agent_task_queue_runtime_unfinished_idx":              "idx_agent_task_queue_runtime_unfinished",
+	"992_storage_cleanup_preview_created_at_idx":                "idx_storage_cleanup_preview_created_at",
+	"1032_project_channel_session":                              "project_channel_session_idx",
+	"990_agent_task_queue_active_session_idx":                   "idx_agent_task_queue_active_session",
+	"989_qoder_session_cleanup_workspace_idx":                   "idx_qoder_session_cleanup_workspace",
 	"986_qoder_session_cleanup_due_idx":                         "idx_qoder_session_cleanup_due",
 	"985_qoder_session_cleanup_dedupe_idx":                      "uq_qoder_session_cleanup_session",
 	"983_activity_log_project_feed_idx":                         "idx_activity_log_project_feed",

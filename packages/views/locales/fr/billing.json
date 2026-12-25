@@ -40,7 +40,8 @@
       "check_status": "Vérifier l'état",
       "billing_and_invoices": "Facturation et factures",
       "compare_plans": "Comparer les forfaits",
-      "compare_all_plans": "Comparer tous les forfaits"
+      "compare_all_plans": "Comparer tous les forfaits",
+      "keep_plan": "Garder {{plan}}"
     },
     "errors": {
       "action_title": "Échec de l'action de facturation",
@@ -102,6 +103,9 @@
       "title_with_seats": "Abonnement et sièges",
       "renews_on": "Renouvellement le {{date}}",
       "ends_on": "Fin le {{date}}",
+      "scheduled_change": "Passage à {{plan}} le {{date}}",
+      "scheduled_change_description": "{{current}} reste actif jusque-là. Le prochain renouvellement est facturé au tarif {{plan}}.",
+      "scheduled_change_renewal": "Le renouvellement compte les membres et les invitations en attente ce jour-là. À l'heure actuelle : {{renewal}}.",
       "dashboard_history_meta": "Historique d'analyses : {{days}} jours",
       "unlimited_members": "Membres illimités, tarif fixe",
       "scale_savings_title": "Économisez avec Scale",
@@ -136,6 +140,7 @@
         "business_storage": "100 Go de stockage de pièces jointes par membre",
         "business_dashboard": "365 jours d'historique d'analyses",
         "business_secret_scanning": "Détection de secrets dans les commentaires",
+        "business_support": "Assistance prioritaire par e-mail",
         "scale_everything": "Tout ce qui est inclus dans Business",
         "scale_members": "Membres illimités, tarif fixe",
         "scale_autopilots": "{{limit}} exécutions d'autopilot / mois (partagées)",
@@ -283,6 +288,11 @@
       "error_title": "Impossible de changer de forfait",
       "success_title": "Forfait changé",
       "success_description": "Cet espace de travail utilise désormais {{plan}}.",
+      "scheduled_title": "Changement de forfait programmé",
+      "scheduled_description": "Cet espace de travail passe à {{plan}} le {{date}}.",
+      "kept_title": "Changement programmé annulé",
+      "kept_description": "Cet espace de travail reste sur {{plan}}.",
+      "keep_failed": "Le changement programmé n'a pas pu être annulé. Réessayez.",
       "unresolved": "Le changement de forfait précédent n'a pas pu être confirmé. Contactez l'assistance avant de changer de forfait.",
       "check_failed": "Impossible de vérifier le changement de forfait. Réessayez.",
       "addon_downgrade_notice": "Après le changement, la limite de ce mois sera de {{limit}} exécutions, achats compris. {{used}} exécutions ont été utilisées ce mois-ci.",
@@ -290,10 +300,13 @@
       "unlimited_members": "Membres illimités",
       "immediate_description": "Prend effet immédiatement.",
       "credit_description": "Prend effet immédiatement. La différence inutilisée est créditée sur votre prochaine facture.",
+      "period_end_description": "{{current}} reste actif jusqu'au {{date}}, puis le prochain renouvellement est facturé au tarif {{plan}}. La période en cours n'est ni remboursée ni créditée.",
       "next_invoice_charge_description": "Prend effet immédiatement. La différence pour le reste de cette période sera ajoutée à votre prochaine facture.",
       "business_features_retained": "Les paramètres Business déjà configurés restent actifs ; vous pouvez toujours en retirer, mais tout ajout nécessite Business.",
       "per_seat_resumes": "La facturation repasse par siège selon les membres actuels et les invitations en attente.",
       "scale_to_business_note": "Toutes les fonctionnalités Business restent actives et la facturation repasse par siège selon les membres actuels et les invitations en attente.",
+      "business_features_stay": "Toutes les fonctionnalités Business restent actives.",
+      "per_seat_at_renewal": "La facturation se fait ensuite par siège. Le renouvellement compte les membres et les invitations en attente ce jour-là : ajouter des personnes d'ici là augmente le montant.",
       "scale_flat_note": "Inclut toutes les fonctionnalités Business avec membres illimités et tarif fixe.",
       "next_invoice_adjustment": "Ajouté à la prochaine facture"
     },
@@ -320,7 +333,8 @@
       "title": "Comparer les forfaits",
       "description": "Les agents et environnements d'exécution sont illimités sur tous les forfaits et n'occupent aucun siège.",
       "current_badge": "Forfait actuel",
-      "active_plan": "Forfait actuel"
+      "active_plan": "Forfait actuel",
+      "scheduled": "Commence le {{date}}"
     }
   },
   "return_page": {
@@ -535,5 +549,26 @@
     "success": "{{size}} libérés",
     "partial": "{{size}} libérés. Il reste des pièces jointes ; relancez le nettoyage pour libérer le reste.",
     "error": "Impossible de libérer de l'espace. Réessayez."
+  },
+  "autopilot_limit": {
+    "stopped": "Les {{limit}} exécutions d'automatisation de ce mois sont épuisées : les exécutions planifiées et par webhook sont arrêtées.",
+    "stopped_no_figures": "Les exécutions d'automatisation de ce mois sont épuisées : les exécutions planifiées et par webhook sont arrêtées.",
+    "resumes": "Elles reprennent le {{date}}. Vous pouvez toujours lancer des automatisations manuellement.",
+    "stopped_until": "Les {{limit}} exécutions d'automatisation de ce mois sont épuisées : les exécutions planifiées et par webhook sont arrêtées jusqu'au {{date}}.",
+    "manual_runs": "Vous pouvez toujours lancer des automatisations manuellement.",
+    "subscribe_business": "S'abonner à Business",
+    "buy_runs": "Acheter des exécutions",
+    "trial_note": "Aucune carte requise. Les exécutions reprennent dès le début de l'essai.",
+    "subscribe_note": "S'abonner remet à zéro l'allocation de ce mois, et les exécutions reprennent aussitôt.",
+    "admins_notified": "Les administrateurs de l'espace de travail ont été prévenus.",
+    "ask_admin": "Demandez plus d'exécutions à un administrateur de l'espace de travail.",
+    "check_failed": "Impossible de charger les options de changement de forfait.",
+    "recovered_title": "Les automatisations s'exécutent à nouveau",
+    "recovered_trial": "Votre essai Business a commencé et se termine le {{date}}. Les exécutions planifiées et par webhook démarrent désormais normalement.",
+    "recovered_body": "Les exécutions planifiées et par webhook démarrent désormais normalement.",
+    "missed": "Non exécutée car la limite a été atteinte",
+    "ran_since": "Exécutée à nouveau depuis",
+    "run_missed": "Exécuter maintenant",
+    "view_autopilot": "Voir l'automatisation"
   }
 }

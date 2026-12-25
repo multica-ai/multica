@@ -111,19 +111,21 @@ describe("issue draft store — last assignee & reset", () => {
     await flush();
     await flush();
 
-    const storedStatus = () =>
-      JSON.parse(localStorage.getItem("multica_issue_draft:batch") ?? "{}").state.draft.status;
+    const storedDraft = () =>
+      JSON.parse(localStorage.getItem("multica_issue_draft:batch") ?? "{}").state.draft;
 
     const store = useIssueDraftStore.getState();
-    store.setDraft({ status: "in_progress", assigneeType: "member", assigneeId: "alice" });
+    store.setDraft({ status: "in_progress", assigneeType: "member", assigneeId: "alice", projectId: "batch-project" });
     store.beginBatchContinuation();
-    expect(storedStatus()).toBe("todo");
+    expect(storedDraft().status).toBe("todo");
+    expect(storedDraft().projectId).toBeUndefined();
 
     useIssueDraftStore.getState().setDraft({ status: "done" });
-    expect(storedStatus()).toBe("done");
+    expect(storedDraft().status).toBe("done");
 
     useIssueDraftStore.getState().setDraft({ title: "Unfinished next issue" });
-    expect(storedStatus()).toBe("done");
+    expect(storedDraft().status).toBe("done");
+    expect(storedDraft().projectId).toBe("batch-project");
     setCurrentWorkspace(null, null);
   });
 
@@ -184,7 +186,7 @@ describe("issue draft store — keep-open batch continuation", () => {
 
   function beginContinuation() {
     const store = useIssueDraftStore.getState();
-    store.setDraft({ status: "in_progress", assigneeType: "member", assigneeId: "alice" });
+    store.setDraft({ status: "in_progress", assigneeType: "member", assigneeId: "alice", projectId: "batch-project" });
     store.beginBatchContinuation();
   }
 
@@ -213,7 +215,7 @@ describe("issue draft store — keep-open batch continuation", () => {
     expect(useIssueDraftStore.getState().hasDraft()).toBe(true);
   });
 
-  it("ends an untouched continuation by normalizing only its inherited status", () => {
+  it("ends an untouched continuation by dropping inherited status and project", () => {
     beginContinuation();
     useIssueDraftStore.getState().endBatchContinuation();
 
@@ -221,6 +223,7 @@ describe("issue draft store — keep-open batch continuation", () => {
     expect(state.draft.status).toBe("todo");
     expect(state.draft.assigneeId).toBe("alice");
     expect(state.draft.priority).toBe("none");
+    expect(state.draft.projectId).toBeUndefined();
     expect(state.batchContinuationBaseline).toBeUndefined();
   });
 
@@ -233,6 +236,7 @@ describe("issue draft store — keep-open batch continuation", () => {
     const state = useIssueDraftStore.getState();
     expect(state.draft.priority).toBe("high");
     expect(state.draft.description).toBe("audit the flaky test");
+    expect(state.draft.projectId).toBe("batch-project");
     expect(state.draft.status).toBe("in_progress");
     expect(state.batchContinuationBaseline).toBeUndefined();
   });

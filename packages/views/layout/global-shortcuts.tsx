@@ -169,12 +169,7 @@ export function GlobalShortcuts() {
       }
       if (actionId === "toggleChat") {
         if (isV1) {
-          const activeId = useChatStore.getState().activeSessionId;
-          nav.push(
-            activeId
-              ? `${p.chat()}?session=${encodeURIComponent(activeId)}`
-              : `${p.chat()}?new=1`,
-          );
+          nav.push(p.chat());
           return;
         }
         useChatStore.getState().toggle();

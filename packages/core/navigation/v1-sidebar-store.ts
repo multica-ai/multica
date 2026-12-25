@@ -22,6 +22,22 @@ export const DEFAULT_V1_SECTION_ORDER: readonly V1SidebarSectionKey[] = [
   "issues",
 ];
 
+/**
+ * Whether agents and squads get their own sidebar section, together with
+ * everything that curates it: stars, "Add to sidebar", and adding an agent when
+ * a chat starts. Off while chats are found by title under Chat and people browse
+ * agents and squads in their directory (MUL-12133). Saved preferences are left
+ * as they are, so turning this back on restores each person's list.
+ */
+export const V1_SIDEBAR_AGENTS_ENABLED: boolean = false;
+
+/** The sections the sidebar offers, in the person's saved order. */
+export function availableV1Sections(
+  sectionOrder: readonly V1SidebarSectionKey[],
+): V1SidebarSectionKey[] {
+  return sectionOrder.filter((key) => key !== "agents" || V1_SIDEBAR_AGENTS_ENABLED);
+}
+
 export function isV1SidebarSectionKey(value: string): value is V1SidebarSectionKey {
   return value === "pinned" || value === "agents" || value === "projects" || value === "issues";
 }
@@ -81,15 +97,20 @@ export interface V1WorkspaceSidebarPrefs {
   removedProjectIds: string[];
   /** Manual drag order locking the static Projects list. */
   projectOrder: string[];
+  projectsInitialized?: boolean;
   agentsCollapsed: boolean;
   projectsCollapsed: boolean;
   issuesCollapsed: boolean;
   /** Whether the Multica 1.0 Inbox Working shelf is manually collapsed. */
   inboxWorkingCollapsed: boolean;
+  /** Whether the "Workspace others" subgroup inside the Working shelf is manually collapsed. */
+  inboxWorkingOthersCollapsed: boolean;
   /** Whether the Multica 1.0 Inbox Working shelf renders single-line compact rows (default true). */
   inboxWorkingCompact: boolean;
   /** Scope of active issues shown in the Multica 1.0 Inbox Working shelf ("mine" | "workspace"). */
   inboxWorkingScope: V1InboxWorkingScope;
+  /** Whether the sidebar Inbox row displays the secondary Working count badge (default true). */
+  inboxWorkingShowInSidebar: boolean;
   /** Whether the top-level Docs utility link is shown beneath Inbox. */
   showDocs: boolean;
   /** Whether the top-level Automation utility link is shown beneath Inbox. */
@@ -111,8 +132,10 @@ export const DEFAULT_V1_SIDEBAR_PREFS: V1WorkspaceSidebarPrefs = {
   projectsCollapsed: false,
   issuesCollapsed: false,
   inboxWorkingCollapsed: false,
+  inboxWorkingOthersCollapsed: false,
   inboxWorkingCompact: true,
   inboxWorkingScope: "mine",
+  inboxWorkingShowInSidebar: true,
   showDocs: true,
   showAutomation: true,
   hiddenSections: [],
@@ -212,8 +235,10 @@ export function normalizeV1SidebarPrefs(
     projectsCollapsed: raw.projectsCollapsed ?? false,
     issuesCollapsed: raw.issuesCollapsed ?? false,
     inboxWorkingCollapsed: raw.inboxWorkingCollapsed ?? false,
+    inboxWorkingOthersCollapsed: raw.inboxWorkingOthersCollapsed ?? false,
     inboxWorkingCompact: raw.inboxWorkingCompact ?? true,
     inboxWorkingScope: isV1InboxWorkingScope(raw.inboxWorkingScope) ? raw.inboxWorkingScope : "mine",
+    inboxWorkingShowInSidebar: raw.inboxWorkingShowInSidebar ?? true,
     showDocs: raw.showDocs ?? true,
     showAutomation: raw.showAutomation ?? true,
     hiddenSections: dedupeStrings((raw.hiddenSections ?? []).filter(isV1SidebarSectionKey)),
@@ -237,8 +262,10 @@ export function v1SidebarPrefsFromDoc(doc: Record<string, unknown>): V1Workspace
     projectsCollapsed: parsed.projectsCollapsed,
     issuesCollapsed: parsed.issuesCollapsed,
     inboxWorkingCollapsed: parsed.inboxWorkingCollapsed,
+    inboxWorkingOthersCollapsed: parsed.inboxWorkingOthersCollapsed,
     inboxWorkingCompact: parsed.inboxWorkingCompact,
     inboxWorkingScope: parsed.inboxWorkingScope,
+    inboxWorkingShowInSidebar: parsed.inboxWorkingShowInSidebar,
     showDocs: parsed.showDocs,
     showAutomation: parsed.showAutomation,
     hiddenSections: parsed.hiddenSections?.filter(isV1SidebarSectionKey),
@@ -263,8 +290,10 @@ export function v1SidebarPrefsToDoc(prefs: V1WorkspaceSidebarPrefs): IssueViewPr
     projectsCollapsed: prefs.projectsCollapsed,
     issuesCollapsed: prefs.issuesCollapsed,
     inboxWorkingCollapsed: prefs.inboxWorkingCollapsed,
+    inboxWorkingOthersCollapsed: prefs.inboxWorkingOthersCollapsed,
     inboxWorkingCompact: prefs.inboxWorkingCompact,
     inboxWorkingScope: prefs.inboxWorkingScope,
+    inboxWorkingShowInSidebar: prefs.inboxWorkingShowInSidebar,
     showDocs: prefs.showDocs,
     showAutomation: prefs.showAutomation,
     hiddenSections: prefs.hiddenSections,
@@ -397,6 +426,13 @@ export function computeSetInboxWorkingCollapsed(
   return { ...prev, inboxWorkingCollapsed: collapsed };
 }
 
+export function computeSetInboxWorkingOthersCollapsed(
+  prev: V1WorkspaceSidebarPrefs,
+  collapsed: boolean,
+): V1WorkspaceSidebarPrefs {
+  return { ...prev, inboxWorkingOthersCollapsed: collapsed };
+}
+
 export function computeSetInboxWorkingCompact(
   prev: V1WorkspaceSidebarPrefs,
   compact: boolean,
@@ -409,6 +445,13 @@ export function computeSetInboxWorkingScope(
   scope: V1InboxWorkingScope,
 ): V1WorkspaceSidebarPrefs {
   return { ...prev, inboxWorkingScope: scope };
+}
+
+export function computeSetInboxWorkingShowInSidebar(
+  prev: V1WorkspaceSidebarPrefs,
+  showInSidebar: boolean,
+): V1WorkspaceSidebarPrefs {
+  return { ...prev, inboxWorkingShowInSidebar: showInSidebar };
 }
 
 export function computeSetTopItemVisible(
@@ -443,9 +486,15 @@ export function computeReorderSections(
   prev: V1WorkspaceSidebarPrefs,
   orderedSections: readonly V1SidebarSectionKey[],
 ): V1WorkspaceSidebarPrefs {
+  // A section the caller does not list (one the sidebar is not offering) keeps
+  // its slot; the listed ones fill the others in their new order.
+  const listed = new Set(orderedSections);
+  const next = [...listed];
   return {
     ...prev,
-    sectionOrder: normalizeSectionOrder(orderedSections),
+    sectionOrder: normalizeSectionOrder(
+      prev.sectionOrder.map((key) => (listed.has(key) ? next.shift()! : key)),
+    ),
   };
 }
 
@@ -764,7 +813,7 @@ const V1_CLOSED_PROJECT_STATUSES: ReadonlySet<string> = new Set(["completed", "c
  * surfaces always agree on membership.
  */
 export function isV1ProjectInSidebar(
-  project: Pick<Project, "id" | "creator_id" | "lead_type" | "lead_id" | "archived_at"> & {
+  project: Pick<Project, "id" | "creator_id" | "lead_type" | "lead_id" | "archived_at" | "chat_session_owner_id"> & {
     status?: Project["status"] | null;
   },
   prefs: V1WorkspaceSidebarPrefs,
@@ -775,26 +824,29 @@ export function isV1ProjectInSidebar(
   // Guests have no All Projects directory to re-add removed projects, so every
   // live shared project stays listed in their sidebar regardless of prefs.
   if (guest) return true;
-  const normalized = normalizeV1SidebarPrefs(prefs);
-  if (normalized.addedProjectIds.includes(project.id)) return true;
-  if (normalized.removedProjectIds.includes(project.id)) return false;
+  if (prefs.addedProjectIds.includes(project.id)) return true;
+  if (prefs.removedProjectIds.includes(project.id)) return false;
   if (project.status && V1_CLOSED_PROJECT_STATUSES.has(project.status)) return false;
+  if (prefs.projectsInitialized) return prefs.projectOrder.includes(project.id);
   if (!userId) return false;
   return (
     project.creator_id === userId ||
+    // The server only names the viewer's own project chat.
+    project.chat_session_owner_id === userId ||
     (project.lead_type === "member" && project.lead_id === userId)
   );
 }
 
 /**
  * Resolves the static, manually maintained Projects list:
- * - Includes projects the user explicitly added, plus projects they created or
- *   lead (unless explicitly removed).
+ * - The initialized order defines membership. Pins only mask rows while
+ *   their section is available, so unpinning preserves the original order.
  * - Order is locked by `projectOrder` (drag-and-drop); newly eligible projects
  *   append in stable creation/title order and NEVER jump around on updates.
  */
 export function resolveV1SidebarProjects(input: {
   projects: readonly Project[];
+  pinnedIds?: ReadonlySet<string>;
   activeProjectId: string | null;
   userId?: string | null;
   guest?: boolean;
@@ -812,7 +864,7 @@ export function resolveV1SidebarProjects(input: {
   const totalCount = live.length;
 
   const eligible = live.filter((project) =>
-    isV1ProjectInSidebar(project, normalized, userId, guest),
+    !input.pinnedIds?.has(project.id) && isV1ProjectInSidebar(project, prefs, userId, guest),
   );
 
   const ordered = eligible

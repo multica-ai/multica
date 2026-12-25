@@ -48,6 +48,9 @@
   "rule_stripe_key": "ключ Stripe",
   "rule_npm_token": "токен npm",
   "rule_huggingface_token": "токен Hugging Face",
+  "rule_xai_api_key": "API-ключ xAI",
+  "rule_digitalocean_token": "токен DigitalOcean",
+  "rule_shopify_token": "токен Shopify",
   "rule_connection_string_password": "пароль базы данных",
   "rule_unknown": "секрет"
 }

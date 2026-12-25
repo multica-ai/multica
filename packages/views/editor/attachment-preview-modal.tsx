@@ -744,13 +744,17 @@ export function AttachmentPreviewModal({
           // Blurred as well as dimmed: at any opacity that still reads as a
           // backdrop, the page's text shows through behind the top bar. The
           // backdrop runs to the screen edge; the controls stay in the safe area.
+          // Where a host draws native window controls over the page (Windows
+          // caption buttons), the viewer starts below them, so the window's
+          // close button never reads as the viewer's own. The host publishes
+          // their height; it is unset, so 0, everywhere else.
           ref={panelRef}
           data-preview-fullscreen={inline ? undefined : ""}
           className={cn(
             "flex flex-col",
             inline
               ? "absolute inset-y-0 right-0 z-30 border-l border-border"
-              : "fixed inset-0 z-50 bg-black/95 pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] backdrop-blur-xl",
+              : "fixed inset-0 top-[var(--window-controls-inset-top,0px)] z-50 bg-black/95 pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] backdrop-blur-xl",
             dock?.fullscreen && "z-60",
             inline && "bg-background",
             dock?.details && "invisible",
@@ -782,6 +786,16 @@ export function AttachmentPreviewModal({
             },
           }}
         >
+          {/* The title bar left visible above the viewer is behind a modal
+              like the rest of the page: dimmed, and a click closes. */}
+          {!inline && (
+            <div
+              aria-hidden
+              data-slot="preview-title-bar-scrim"
+              className="absolute inset-x-0 bottom-full h-[var(--window-controls-inset-top,0px)] bg-backdrop-scrim"
+              {...backdrop}
+            />
+          )}
           {/* Below the `open &&` gate on purpose: the panel's zoom state is
               destroyed on close, so every open re-fits instead of restoring
               a stale zoom from the last time this image was viewed.
@@ -1207,10 +1221,6 @@ function PreviewPanel({
         className={cn(
           "@container grid shrink-0 grid-cols-[minmax(0,1fr)_auto] items-center pr-2 text-foreground",
           inline ? "pointer-events-auto h-12 gap-1 border-b bg-background pl-2" : "dark h-14 gap-4 pl-3",
-          // The viewer covers the whole window, including the corner where a
-          // host draws native window controls (Windows caption buttons). The
-          // host publishes their width; it is unset, so 0, everywhere else.
-          !inline && surface === "viewer" && "pr-[calc(0.5rem+var(--window-controls-inset-end,0px))]",
         )}
         style={!inline && surface === "viewer" ? DRAG : undefined}
       >
@@ -1224,7 +1234,7 @@ function PreviewPanel({
             files={files}
           />
         ) : (
-          <div className="flex min-w-0 items-center gap-2.5">
+          <div className="flex min-w-0 items-center gap-2">
             {onBack && (
               <ChromeButton label={t(($) => $.attachment.back)} onClick={onBack}>
                 <ArrowLeft className="size-4" />

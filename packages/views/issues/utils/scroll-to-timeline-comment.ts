@@ -15,7 +15,7 @@ const SCROLL_KEYS = new Set(["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home
 const MODIFIER_KEYS = new Set(["Meta", "Control", "Alt", "Shift"]);
 
 /** Attach user-takeover listeners so programmatic scrolling yields to the reader. */
-function listenForUserScroll(container: HTMLElement, onUserInput: () => void): () => void {
+export function listenForUserScroll(container: HTMLElement, onUserInput: () => void): () => void {
   const doc = container.ownerDocument;
   const onKeyDown = (event: KeyboardEvent) => {
     if (MODIFIER_KEYS.has(event.key)) return;
@@ -152,13 +152,21 @@ export function scrollToTimelineComment({
     container.scrollTop = target;
     return target;
   };
-  const findAnchor = () =>
-    container.querySelector<HTMLElement>(selector ?? `[id="comment-${commentId}"]`);
+  const findComment = () => container.querySelector<HTMLElement>(`[id="comment-${commentId}"]`);
+  const findAnchor = () => (selector ? container.querySelector<HTMLElement>(selector) : findComment());
+  // The first range request is visible on a slow deep link. Ask for the
+  // final alignment immediately, then refine it against the measured reply.
+  // A restored reading offset is relative to the top of its row.
+  const rowAlign = offset === undefined ? align : "start";
   const land = () => {
     if (cancelled) return;
     const el = findAnchor();
     if (!el || el.dataset.virtualThreadMounted === "false") {
-      if (el) alignTarget(el, true);
+      // A long thread keeps offscreen replies as empty placeholders, so a
+      // `selector` target inside one exists only once its comment is near the
+      // viewport (MUL-12051).
+      const comment = el ?? findComment();
+      if (comment) alignTarget(comment, true);
       if (++mountFrames < 60) rafId = requestAnimationFrame(land);
       else finish();
       return;
@@ -173,7 +181,7 @@ export function scrollToTimelineComment({
       const current = findAnchor();
       if (!current || current.dataset.virtualThreadMounted === "false") {
         if (++frames >= 30) { finish(); return; }
-        if (!current) virtualizer?.scrollIntoView({ index, align: "start", done: queueLanding });
+        if (!current && !findComment()) virtualizer?.scrollIntoView({ index, align: rowAlign, done: queueLanding });
         queueLanding();
         return;
       }
@@ -196,11 +204,16 @@ export function scrollToTimelineComment({
     cancelAnimationFrame(rafId);
     rafId = requestAnimationFrame(land);
   };
-  const existingAnchor = selector ? findAnchor() : null;
-  if (!existingAnchor || existingAnchor.dataset.virtualThreadMounted === "false") {
-    virtualizer?.scrollIntoView({ index, align: "start", done: queueLanding });
-  }
-  // Reply bodies can resize the thread before Virtuoso calls done.
-  queueLanding();
+  // A newly mounted virtualizer still has no spacers during the commit.
+  // Request the range in the first landing frame, once it has a viewport.
+  rafId = requestAnimationFrame(() => {
+    if (cancelled) return;
+    if (!selector || !(findAnchor() ?? findComment())) {
+      virtualizer?.scrollIntoView({ index, align: rowAlign, done: queueLanding });
+    }
+    // An already visible range can call done synchronously. Keep one loop.
+    cancelAnimationFrame(rafId);
+    land();
+  });
   return stop;
 }

@@ -5,6 +5,7 @@ import {
   createShortcutSequence,
   formatShortcut,
   isShortcutAllowedForAction,
+  isShortcutSafeInEditable,
   isReservedShortcut,
   parseLegacyShortcut,
   SHORTCUT_ACTIONS,
@@ -139,6 +140,21 @@ describe("keyboard shortcut definitions", () => {
 
   it("keeps the plain inbox archive key out of editable controls", () => {
     expect(SHORTCUT_ACTION_BY_ID.archiveInboxItem.allowInEditable).toBe(false);
+  });
+
+  it("lets only Command/Control chords run inside editable controls", () => {
+    expect(isShortcutSafeInEditable(createShortcutChord("/", { primary: true }))).toBe(true);
+    expect(isShortcutSafeInEditable(createShortcutChord("/", { control: true, alt: true }))).toBe(true);
+    for (const typed of [
+      createShortcutChord("]"),
+      createShortcutChord("B", { shift: true }),
+      createShortcutChord("B", { alt: true }),
+      null,
+    ]) {
+      expect(isShortcutSafeInEditable(typed)).toBe(false);
+    }
+    // Existing plain-key bindings for the sidebar stay valid outside editors.
+    expect(isShortcutAllowedForAction("toggleRightSidebar", createShortcutChord("]"))).toBe(true);
   });
 
   it("strictly distinguishes Command and Control on macOS", () => {

@@ -29,8 +29,22 @@ describe("question draft store", () => {
 
     setCard("kept", { step: 1, drafts: {} });
     expect(keys()).toEqual(["kept"]);
+    setCard("note-only", { step: 0, drafts: {}, note: "extra context" });
+    expect(keys()).toContain("note-only");
+    setCard("note-only", { step: 0, drafts: {}, note: "   " });
+    expect(keys()).not.toContain("note-only");
     resetAllRegisteredDrafts();
     expect(keys()).toEqual([]);
+  });
+
+  it("preserves a card-level supplemental note when sanitizing drafts", () => {
+    const option = (id: string) => ({ id, label: id });
+    const questions: AgentQuestionItem[] = [
+      { id: "one", type: "single", title: "One", options: [option("a"), option("b")], allow_other: false },
+    ];
+    expect(
+      sanitizeQuestionDraft({ step: 0, drafts: {}, note: "keep this note" }, questions),
+    ).toEqual({ step: 0, drafts: {}, note: "keep this note" });
   });
 
   it("fits a stored draft to the current questions", () => {

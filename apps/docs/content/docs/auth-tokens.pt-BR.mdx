@@ -79,7 +79,7 @@ As requisições à API são limitadas por chamador com um balde furado (leaky b
 
 - **Tokens de acesso pessoal**: um balde por pessoa por espaço de trabalho, compartilhado por todos os tokens dessa pessoa. O espaço de trabalho é aquele ao qual o token está vinculado, ou o indicado pelo header `X-Workspace-ID` ou pelo parâmetro de consulta `workspace_id`. Requisições sem espaço de trabalho compartilham mais um balde por pessoa, assim como as que indicam o espaço de trabalho pelo slug ou indicam dois IDs diferentes.
 - **Sessões de login** na web, no Desktop e no celular, contadas à parte dos tokens, para que um script que esgote seu limite não bloqueie você no aplicativo.
-- **Execuções de agentes**: o token temporário de cada execução tem seu próprio balde.
+- **Execuções de agentes**: um balde por proprietário de agente por espaço de trabalho, compartilhado por todas as execuções dos agentes dessa pessoa e contado à parte dos tokens dela. Um agente sem proprietário conta para o proprietário do runtime em que ele executa.
 - **Falhas de autenticação**, por endereço IP.
 
 No Multica Cloud, o limite dos tokens de acesso pessoal depende do plano do espaço de trabalho. Instâncias auto-hospedadas não têm limite, a menos que um administrador defina limites; veja [Redis e limitação de taxa](/environment-variables#redis-and-rate-limiting).

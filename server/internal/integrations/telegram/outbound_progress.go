@@ -136,7 +136,7 @@ func (f *stepFeed) render(elapsed time.Duration) string {
 	b.WriteString("<blockquote>")
 	for i, line := range f.lines {
 		if i > 0 {
-			b.WriteString("\n")
+			b.WriteString("<br>")
 		}
 		b.WriteString(line.icon)
 		b.WriteString(" ")
@@ -147,7 +147,7 @@ func (f *stepFeed) render(elapsed time.Duration) string {
 		}
 	}
 	if elapsed >= time.Second {
-		b.WriteString("\n⏱ ")
+		b.WriteString("<br>⏱ ")
 		b.WriteString(wecom.FormatElapsed(elapsed))
 		switch {
 		case f.total == 1:
@@ -198,10 +198,7 @@ func (st *streamState) absorb(frame streamFrame, now time.Time) {
 // steps. Empty when there is neither. Caller holds Outbound.mu.
 func (st *streamState) render(now time.Time) string {
 	block := st.steps.render(now.Sub(st.startedAt))
-	budget := maxMessageUnits
-	if block != "" {
-		budget -= utf16Units(block) + 2
-	}
+	budget := maxMessageUnits - utf16Units(block)
 	text := st.accumulated
 	if utf16Units(text) > budget {
 		// Mid-stream overflow: freeze the streamed message at the cap; the full
@@ -209,13 +206,12 @@ func (st *streamState) render(now time.Time) string {
 		text = chunkMessage(text, budget)[0]
 	}
 	body := formatHTML(text)
-	switch {
-	case block == "":
-		return body
-	case body == "":
-		return block
+	if len(body)+len(block) > maxRichBytes {
+		// Telegram would drop the end without an error, and a cancelled turn
+		// has no final reply to bring it back.
+		body = "<p>" + strings.ReplaceAll(html.EscapeString(strings.TrimSpace(text)), "\n", "<br>") + "</p>"
 	}
-	return body + "\n\n" + block
+	return body + block
 }
 
 // stepFor words a tool call or an error as a line of the list, for the chat it
@@ -355,8 +351,8 @@ func heartbeatInterval(chatID int64, quiet time.Duration) time.Duration {
 func (o *Outbound) handleTaskProgress(e events.Event) {
 	payload, ok := e.Payload.(protocol.TaskProgressPayload)
 	if !ok || payload.Step != 1 {
-		// The daemon's other milestone is the run finishing, and the answer is
-		// already on its way then.
+		// Only the launch is worth a line. Any later milestone has the run's
+		// own steps to show.
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -469,7 +465,7 @@ func (o *Outbound) tidyRemnant(ctx context.Context, remnant *streamRemnant) {
 			return api.DeleteMessage(ctx, remnant.chatID, remnant.messageID)
 		}
 		return api.EditMessageText(ctx, editMessageTextParams{
-			ChatID: remnant.chatID, MessageID: remnant.messageID, Text: remnant.body, ParseMode: "HTML",
+			ChatID: remnant.chatID, MessageID: remnant.messageID, RichMessage: &inputRichMessage{HTML: remnant.body},
 		})
 	}
 	err := call()

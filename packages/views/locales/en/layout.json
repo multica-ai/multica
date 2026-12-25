@@ -8,6 +8,7 @@
     "autopilots": "Autopilots",
     "agents": "Agents",
     "squads": "Squads",
+    "agents_and_squads": "Agents & squads",
     "usage": "Analytics",
     "runtimes": "Runtimes",
     "skills": "Skills",
@@ -64,6 +65,61 @@
       "next": "Next",
       "done": "Got it",
       "page": "Update {{current}} of {{total}}"
+    }
+  },
+  "layout_tour": {
+    "skip": "Skip",
+    "next": "Next",
+    "go_to_project": "Show me in a project",
+    "done": "Got it",
+    "progress": "Step {{current}} of {{total}}",
+    "chat": {
+      "title": "Chat and agents have moved",
+      "body": "Chat is at the top of the sidebar. Agents and squads are behind the icon at the bottom left."
+    },
+    "inbox": {
+      "title": "Start with Needs me in your inbox",
+      "body": "Questions, @mentions, failed runs, and issues assigned to you are here. Results are under Updates, and anything still running is under Working."
+    },
+    "lead": {
+      "title": "Talk to a Lead Agent in your project",
+      "body": "Pick an agent and tell it what you want to get done. Everyone picks their own, and only you can see your chat.",
+      "body_chosen": "This is your chat with {{agent}}. Only you can see it. To switch, select its name.",
+      "body_on_board": "Select {{chat}} and tell your Lead Agent what you want to get done. Everyone picks their own, and only you can see your chat."
+    },
+    "create": {
+      "title": "Start with a project",
+      "body": "Create a project, pick a Lead Agent, and tell it your goal. Your chat and issue board both live in the project."
+    },
+    "board": {
+      "title": "Your board is here",
+      "body": "Select {{view}} to see the whole project, and {{chat}} to come back."
+    },
+    "classic_note": "Prefer the classic layout? Switch back from your avatar menu at the bottom of the sidebar. This only affects this device. Projects keep the new layout, and the classic one will be removed later.",
+    "card": {
+      "title": "A new look",
+      "close": "Close",
+      "chat": {
+        "title": "Chat and agents",
+        "body": "Chat is at the top of the sidebar, agents and squads at the bottom"
+      },
+      "inbox": {
+        "title": "Inbox",
+        "body": "Start with Needs me. Results are under Updates"
+      },
+      "project": {
+        "title": "Projects",
+        "body": "Pick a Lead Agent and work through chat"
+      },
+      "board": {
+        "title": "Issue board",
+        "body": "At the top of each project, next to Chat"
+      }
+    },
+    "replay": {
+      "title": "Tour of the new layout",
+      "body": "Where chat, agents, your inbox, and the board are now.",
+      "action": "Show me again"
     }
   },
   "star_prompt": {
@@ -217,11 +273,14 @@
       "needs_attention": "Needs attention",
       "stuck_one": "{{count}} run waiting on an offline runtime",
       "stuck_other": "{{count}} runs waiting on an offline runtime",
+      "machine_offline_one": "{{machine}} offline · {{count}} run waiting",
+      "machine_offline_other": "{{machine}} offline · {{count}} runs waiting",
       "working_now": "Working now",
       "show_more_agents": "Show {{count}} more...",
       "show_fewer_agents": "Show fewer",
       "running_tasks_one": "{{count}} run in progress",
       "running_tasks_other": "{{count}} runs in progress",
+      "running_and_waiting_tasks": "{{running}} running · {{waiting}} waiting",
       "all_agents": "All agents",
       "my_agents": "My agents",
       "squads_and_members": "Squads & members",
@@ -335,6 +394,7 @@
     "quota_attention": "Runtime quota low",
     "add_to_sidebar": "Add to sidebar",
     "remove_from_sidebar": "Remove from sidebar",
+    "sidebar_not_loaded": "The sidebar hadn't loaded, so your change wasn't saved. Try again.",
     "open_project": "Open project",
     "create_first_agent": "Create first agent",
     "create_first_project": "Create first project",
@@ -342,7 +402,6 @@
     "browse_agents": "Browse all agents ({{count}})",
     "no_sidebar_projects": "No projects in sidebar yet",
     "browse_projects": "Browse all projects ({{count}})",
-    "issues_working_summary": "Issues · {{count}} working",
     "customize_sidebar": "Customize sidebar...",
     "customize_sidebar_title": "Customize sidebar",
     "reset_sidebar_layout": "Reset",

@@ -194,12 +194,11 @@ func (m *TypingIndicatorManager) handleTaskMessage(e events.Event) {
 	m.progress.offer(progressNudge{taskID: taskIDFromEvent(e), seq: seq, local: true})
 }
 
-// handleTaskProgress queues the daemon's first milestone: the agent is being
+// handleTaskProgress queues the run's start milestone: the agent is being
 // launched, which is the only thing to say before its first tool call. Only the
-// step number is read. The summary is the daemon's English for operators
-// ("Launching claude"), so the bubble says it in its own language, and the
-// closing milestone lands a moment before the answer that replaces it, so it
-// is not shown at all.
+// step number is read. The summary is English for operators ("Launching
+// agent"), so the bubble says it in its own language, and any other step is not
+// shown at all.
 func (m *TypingIndicatorManager) handleTaskProgress(e events.Event) {
 	if !m.progressListening() {
 		return

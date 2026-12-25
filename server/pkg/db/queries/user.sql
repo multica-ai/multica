@@ -77,8 +77,21 @@ WHERE id = $1
 RETURNING *;
 
 -- name: MarkUserOnboarded :one
+-- learned_new_layout: onboarding just introduced the new layout, so the tour
+-- made for people who knew the old one is not due any more.
 UPDATE "user" SET
+    layout_tour_seen_at = CASE
+        WHEN sqlc.arg('learned_new_layout')::boolean THEN COALESCE(layout_tour_seen_at, now())
+        ELSE layout_tour_seen_at
+    END,
     onboarded_at = COALESCE(onboarded_at, now()),
+    updated_at = now()
+WHERE id = sqlc.arg('id')
+RETURNING *;
+
+-- name: MarkLayoutTourSeen :one
+UPDATE "user" SET
+    layout_tour_seen_at = COALESCE(layout_tour_seen_at, now()),
     updated_at = now()
 WHERE id = $1
 RETURNING *;
@@ -183,6 +196,7 @@ UPDATE "user" SET
     timezone = NULL,
     starter_content_state = NULL,
     whats_new_seen_version = NULL,
+    layout_tour_seen_at = NULL,
     github_user_id = NULL,
     github_login = NULL,
     git_name = NULL,

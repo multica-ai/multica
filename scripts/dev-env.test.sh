@@ -14,6 +14,7 @@ export MULTICA_DEV_HOME="$tmp_dir/dev"
 export MULTICA_DEV_WORKSPACES_PARENT="$tmp_dir/workspaces-parent"
 export MULTICA_DEV_DESKTOP_APP_DATA="$tmp_dir/app-data"
 export MULTICA_DEV_PROFILES_HOME="$tmp_dir/profiles"
+export MULTICA_DEV_TMPDIR="$tmp_dir/dev-tmp"
 
 fake_bin="$tmp_dir/bin"
 mkdir -p "$fake_bin"
@@ -1036,11 +1037,18 @@ oneline_up "$oneline_checkout" GO_ENV_LOG="$oneline_env_log" > "$out" 2>&1 || st
     "GOOGLE_REDIRECT_URI=http://localhost:$FRONTEND_PORT/auth/callback"; do
     grep -Fqx "$line" "$oneline_env_log" || fail "the first up launched with $(grep "^${line%%=*}=" "$oneline_env_log"), want $line"
   done
+  # Builds run with the environment's own temp directory, which goes with it.
+  slot_tmp="$tmp_dir/dev-tmp/slot-$OFFSET"
+  grep -Fqx "TMPDIR=$slot_tmp" "$oneline_env_log" \
+    || fail "the first up built with $(grep '^TMPDIR=' "$oneline_env_log"), want TMPDIR=$slot_tmp"
+  [ -d "$slot_tmp" ] || fail "up did not create the environment's temp directory"
+  mkdir -p "$slot_tmp/go-build123/b001"
   psql_log="$tmp_dir/psql-oneline.log"
   MULTICA_DEV_HOME="$tmp_dir/dev-oneline-checkout" PSQL_LOG="$psql_log" \
     bash "$oneline_checkout/scripts/dev-env.sh" destroy "$NAME" --yes > "$out" 2>&1 \
     || { sed 's/^/  /' "$out" >&2; fail "destroying the one-line .env environment failed"; }
   grep -Fq "DROP DATABASE IF EXISTS \"$DB_NAME\"" "$psql_log" || fail "destroy did not drop the slot database"
+  [ ! -e "$slot_tmp" ] || fail "destroy left the environment's temp directory behind"
 )
 
 # An explicit TTL renewal must reuse this checkout even after its previous
@@ -1332,6 +1340,56 @@ require_contains "$out" "Cancelled."
   unset -f rm
   [ "$(cat "$LOCK_DIR/pid" 2>/dev/null)" = "$PPID" ] || fail "release_lock removed the next holder's lock"
   command rm -rf "$LOCK_DIR"
+)
+
+# A killed Go command leaves its work directory behind. `gc` collects one only
+# when it has sat untouched for a day and no process mentions it.
+(
+  # A trailing slash must not hide a running process from the sweep.
+  export MULTICA_DEV_TMPDIR="$tmp_dir/sweep-tmp/"
+  # shellcheck disable=SC1090
+  source "$root_dir/scripts/dev-env.sh"
+  stale() {
+    command mkdir -p "$1/b001/exe"
+    : > "$1/b001/exe/server"
+    find "$1" -exec touch -t 202001010000 {} +
+  }
+  seed() {
+    command rm -rf "$DEV_TMPDIR"
+    stale "$DEV_TMPDIR/go-build-stale"
+    stale "$DEV_TMPDIR/slot-7/go-build-stale"
+    stale "$DEV_TMPDIR/go-build-running"
+    stale "$DEV_TMPDIR/slot-7/playwright-artifacts"
+    stale "$DEV_TMPDIR/tsx-501"
+    command mkdir -p "$DEV_TMPDIR/go-build-fresh/b001"
+    stale "$DEV_TMPDIR/elsewhere"
+    ln -s "$DEV_TMPDIR/elsewhere" "$DEV_TMPDIR/go-build-link"
+  }
+  ps() { printf '%s\n' "/usr/bin/true" "$tmp_dir/sweep-tmp/go-build-running/b001/exe/server --port 1"; }
+
+  seed
+  sweep_dev_tmp 1 > "$out"
+  require_contains "$out" "2 unused Go work directories under $DEV_TMPDIR would be removed"
+  [ -d "$DEV_TMPDIR/go-build-stale" ] || fail "a dry run removed a Go work directory"
+
+  sweep_dev_tmp 0 > "$out"
+  require_contains "$out" "removed 2 unused Go work directories under $DEV_TMPDIR"
+  for gone in go-build-stale slot-7/go-build-stale; do
+    [ ! -e "$DEV_TMPDIR/$gone" ] || fail "gc kept the unused Go work directory $gone"
+  done
+  [ -e "$DEV_TMPDIR/go-build-running/b001/exe/server" ] || fail "gc removed a Go work directory a process is running from"
+  [ -d "$DEV_TMPDIR/go-build-fresh" ] || fail "gc removed a Go work directory still within its idle period"
+  [ -e "$DEV_TMPDIR/elsewhere/b001/exe/server" ] || fail "gc followed a symlink out of a Go work directory name"
+  for kept in slot-7/playwright-artifacts tsx-501; do
+    [ -d "$DEV_TMPDIR/$kept" ] || fail "gc removed $kept, which is not a Go work directory"
+  done
+
+  # With no process table, nothing can be called unused.
+  seed
+  ps() { return 1; }
+  sweep_dev_tmp 0 > "$out"
+  [ ! -s "$out" ] && [ -d "$DEV_TMPDIR/go-build-stale" ] \
+    || fail "gc removed Go work directories without being able to list processes"
 )
 
 echo "✓ dev-env.sh registry behaviour verified"

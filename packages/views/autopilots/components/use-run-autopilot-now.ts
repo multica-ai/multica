@@ -16,9 +16,9 @@ export function useRunAutopilotNow() {
   const triggerAutopilot = useTriggerAutopilot();
 
   const runNow = useCallback(
-    async (autopilotId: string) => {
+    async (autopilotId: string, idempotencyKey?: string) => {
       try {
-        const run = await triggerAutopilot.mutateAsync(autopilotId);
+        const run = await triggerAutopilot.mutateAsync({ id: autopilotId, idempotencyKey });
         // Manual "run now" returns 200 even when admission blocks the run, so the
         // toast is driven by the run's domain status, not the HTTP 2xx (MUL-4525).
         // Success is a whitelist (issue_created/running) — a skipped run warns, a

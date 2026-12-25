@@ -3,7 +3,8 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef, type ReactElement, type ReactNode } from "react";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ApiError } from "@multica/core/api";
 import { I18nProvider } from "@multica/core/i18n/react";
 import { createChatStore, registerChatStore, useChatStore } from "@multica/core/chat";
 import { chatKeys, chatSessionsOptions } from "@multica/core/chat/queries";
@@ -27,9 +28,11 @@ import projects from "../../locales/en/projects.json";
 import { NavigationProvider, type NavigationAdapter } from "../../navigation";
 import { ChatPage } from "../chat-page";
 import { ChatWindow } from "./chat-window";
+import { resetChatViewMemory } from "./chat-view-memory";
 import { ProjectWorkbenchChat } from "../../projects/components/project-workbench-chat";
 
 const mocks = vi.hoisted(() => ({
+  listCommits: [] as { rows: number; follows: boolean }[],
   sendChatMessage: vi.fn(),
   cancelTaskById: vi.fn(),
   listChatDraftRestores: vi.fn(),
@@ -112,20 +115,23 @@ vi.mock("@multica/ui/hooks/use-mobile", () => ({
   useIsMobile: () => false,
   useIsCompact: () => false,
 }));
-vi.mock("react-virtuoso", () => ({
-  Virtuoso: ({
+vi.mock("./chat-virtual-list", () => ({
+  ChatVirtualList: ({
     data,
     itemContent,
-    computeItemKey,
+    footer,
+    following,
   }: {
-    data: unknown[];
+    data: { key: string }[];
     itemContent: (i: number, item: unknown) => ReactElement;
-    computeItemKey: (i: number, item: unknown) => string;
+    footer: ReactElement;
+    following: boolean;
   }) => (
-    <div data-testid="virtuoso-list">
+    <div ref={() => void mocks.listCommits.push({ rows: data.length, follows: following })}>
       {data.map((item, i) => (
-        <div key={computeItemKey(i, item)}>{itemContent(i, item)}</div>
+        <div key={item.key}>{itemContent(i, item)}</div>
       ))}
+      {footer}
     </div>
   ),
 }));
@@ -216,9 +222,11 @@ vi.mock("../../common/actor-avatar", () => ({
 vi.mock("../../common/use-app-foreground", () => ({
   useAppForeground: () => true,
 }));
+const shell = vi.hoisted(() => ({ workspaceV1: false }));
 vi.mock("../../layout/app-shell-context", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../layout/app-shell-context")>()),
   useListColumnCollapsed: () => false,
+  useAppShell: () => (shell.workspaceV1 ? { workspaceV1: true } : null),
 }));
 vi.mock("../../layout/page-header", () => ({
   CollapsedNavTrigger: () => null,
@@ -266,7 +274,6 @@ const agent: Agent = {
   runtime_id: "rt-1",
   name: "Lambda",
   description: "",
-  instructions: "",
   avatar_url: null,
   runtime_mode: "local",
   runtime_config: {},
@@ -398,6 +405,7 @@ function renderWithProviders(qc: QueryClient, ui: ReactNode, search = `session=$
 describe("Shared conversation integration (in-flight Stop & messagesPage observer consolidation)", () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    mocks.listCommits.length = 0;
     const memory = new Map<string, string>();
     registerChatStore(
       createChatStore({
@@ -754,6 +762,315 @@ describe("Shared conversation integration (in-flight Stop & messagesPage observe
         });
       });
       expect(mocks.cancelTaskById).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("A sent message keeps the row it was first drawn in", () => {
+    const text = "check the last run";
+    const surfaces: [string, string, () => ReactNode][] = [
+      ["chat page", SESSION_A, () => <ChatPage />],
+      ["chat window", SESSION_A, () => { useChatStore.setState({ isOpen: true }); return <ChatWindow />; }],
+      ["project chat", SESSION_SPACE, () => (
+        <ProjectWorkbenchChat project={spaceProject} sessionId={SESSION_SPACE} onSwapLeadAgent={vi.fn()} />
+      )],
+    ];
+    const bubbles = () => [...document.querySelectorAll('[data-role="user"], [data-slot="chat-queue-bubble"]')];
+
+    function deferSend(sessionId: string) {
+      let resolve!: (value: unknown) => void;
+      mocks.sendChatMessage.mockReturnValueOnce(new Promise((r) => { resolve = r; }));
+      mocks.listChatMessagesPage.mockImplementation(async () => stored(sessionId));
+      return () => act(async () => {
+        resolve({ message_id: "msg-sent", task_id: TASK_1, created_at: "2026-12-20T00:02:00Z", supports_queue: true });
+      });
+    }
+    function stored(sessionId: string): ChatMessagesPage {
+      const messages = [assistantMessage(`msg-${sessionId}`, sessionId, "Earlier reply", "2026-12-20T00:01:00Z")];
+      if (mocks.sendChatMessage.mock.calls.length > 0) {
+        messages.push({ ...assistantMessage("msg-sent", sessionId, text, "2026-12-20T00:02:00Z"), role: "user", task_id: TASK_1 });
+      }
+      return {
+        messages,
+        limit: 50,
+        has_more: false,
+      };
+    }
+    function send() {
+      fireEvent.change(screen.getByTestId("chat-composer"), { target: { value: text } });
+      fireEvent.click(document.querySelector('[data-slot="chat-send-button"] button')!);
+    }
+    /** The realtime event, which can be ahead of the send response. */
+    const receive = (qc: QueryClient, sessionId: string) => act(() => {
+      qc.setQueryData(chatKeys.messagesPage(sessionId), { pages: [stored(sessionId)], pageParams: [null] });
+    });
+
+    beforeEach(() => {
+      resetChatViewMemory();
+      useChatStore.setState({ activeSessionId: SESSION_A });
+    });
+
+    it.each(surfaces)("%s: when the realtime message arrives before the send response", async (_label, sessionId, ui) => {
+      const qc = makeQueryClient();
+      const respond = deferSend(sessionId);
+      renderWithProviders(qc, ui());
+      send();
+      await waitFor(() => expect(bubbles()).toHaveLength(1));
+      const bubble = bubbles()[0];
+
+      receive(qc, sessionId);
+      expect(bubbles()).toEqual([bubble]);
+
+      await respond();
+      expect(bubbles()).toEqual([bubble]);
+    });
+
+    it.each(surfaces)("%s: when the send response arrives first", async (_label, sessionId, ui) => {
+      const qc = makeQueryClient();
+      const respond = deferSend(sessionId);
+      renderWithProviders(qc, ui());
+      send();
+      await waitFor(() => expect(bubbles()).toHaveLength(1));
+      const bubble = bubbles()[0];
+
+      await respond();
+      expect(bubbles()).toEqual([bubble]);
+    });
+
+    it.each(surfaces)("%s: when the message waits behind a running reply", async (_label, sessionId, ui) => {
+      const qc = makeQueryClient();
+      const running = { task_id: TASK_B, status: "running", supports_queue: true, queued_tasks: [] };
+      qc.setQueryData(chatKeys.pendingTask(sessionId), running);
+      mocks.getPendingChatTask.mockImplementation(async () => mocks.sendChatMessage.mock.calls.length === 0 ? running : {
+        ...running,
+        queued_tasks: [{ task_id: TASK_1, message_id: "msg-sent", status: "queued", created_at: "2026-12-20T00:02:00Z", content: text }],
+      });
+      const respond = deferSend(sessionId);
+      renderWithProviders(qc, ui());
+      send();
+      await waitFor(() => expect(bubbles()).toHaveLength(1));
+      const bubble = bubbles()[0];
+
+      receive(qc, sessionId);
+      expect(bubbles()).toEqual([bubble]);
+
+      await respond();
+      expect(bubbles()).toEqual([bubble]);
+    });
+  });
+
+  describe("Quote reply", () => {
+    const older = assistantMessage("msg-old", SESSION_A, "Plan A: **move** the toggle", "2026-12-20T00:00:30Z");
+    const mine: ChatMessage = {
+      ...assistantMessage("msg-mine", SESSION_A, "", "2026-12-20T00:02:00Z"),
+      role: "user",
+      attachments: [{ id: "att-1", filename: "mock.png", content_type: "image/png", url: "/mock.png" }],
+    } as unknown as ChatMessage;
+
+    function page(messages: ChatMessage[], hasMore = false) {
+      return {
+        pages: [{
+          messages,
+          limit: 50,
+          has_more: hasMore,
+          next_cursor: hasMore ? { created_at: messages[0]!.created_at, id: messages[0]!.id } : null,
+        } satisfies ChatMessagesPage],
+        pageParams: [null],
+      };
+    }
+    const bar = () => document.querySelector('[data-slot="chat-quote-bar"]');
+    const line = () => document.querySelector('[data-slot="quoted-message"]');
+    const composer = () => screen.getByTestId("chat-composer") as HTMLTextAreaElement;
+    const quoteButtons = () => screen.queryAllByRole("button", { name: "Reply" });
+
+    beforeEach(() => {
+      shell.workspaceV1 = true;
+      useChatStore.setState({ activeSessionId: SESSION_A });
+    });
+    afterEach(() => {
+      shell.workspaceV1 = false;
+    });
+
+    const surfaces: [string, string, () => ReactNode][] = [
+      ["chat page", SESSION_A, () => <ChatPage />],
+      ["chat window", SESSION_A, () => { useChatStore.setState({ isOpen: true }); return <ChatWindow />; }],
+      ["project chat", SESSION_SPACE, () => (
+        <ProjectWorkbenchChat project={spaceProject} sessionId={SESSION_SPACE} onSwapLeadAgent={vi.fn()} />
+      )],
+    ];
+    it.each(surfaces)("sends the quoted message with the text on the %s", async (_name, sessionId, surface) => {
+      const qc = makeQueryClient();
+      mocks.sendChatMessage.mockResolvedValue({
+        message_id: "msg-sent", task_id: TASK_1, created_at: "2026-12-20T00:03:00Z", supports_queue: true,
+      });
+      // Hold the refetch after the send: this checks the row the send itself writes.
+      mocks.listChatMessagesPage.mockReturnValue(new Promise(() => {}));
+      renderWithProviders(qc, surface());
+
+      fireEvent.click((await screen.findAllByRole("button", { name: "Reply" }))[0]!);
+      expect(bar()).toHaveTextContent(`Lambda · Reply in ${sessionId}`);
+      fireEvent.change(composer(), { target: { value: "change this" } });
+      const send = screen.getByRole("button", { name: /^Send/ });
+      await waitFor(() => expect(send).not.toBeDisabled());
+      fireEvent.click(send);
+
+      await waitFor(() => expect(mocks.sendChatMessage).toHaveBeenCalledTimes(1));
+      const [sentTo, text, , options] = mocks.sendChatMessage.mock.calls[0]!;
+      expect([sentTo, text, options.quotedMessage.id]).toEqual([sessionId, "change this", `msg-${sessionId}`]);
+      // The bar leaves with the draft; the sent bubble carries the quote.
+      expect(bar()).toBeNull();
+      expect(line()).toHaveTextContent(`Lambda · Reply in ${sessionId}`);
+      await waitFor(() => expect(qc.getQueryData<{ pages: ChatMessagesPage[] }>(chatKeys.messagesPage(sessionId))
+        ?.pages[0]?.messages.find((m) => m.id === "msg-sent")?.quoted_message?.id).toBe(`msg-${sessionId}`));
+    });
+
+    it.each([
+      [chat.message_list.retry_action, true],
+      [chat.message_list.resend_action, true],
+      [chat.message_list.retry_action, false],
+      [chat.message_list.resend_action, false],
+    ] as const)("%s uses the original quote only when enabled (multica_v1=%s)", async (name, enabled) => {
+      shell.workspaceV1 = enabled;
+      const qc = makeQueryClient();
+      const quote = { id: older.id, role: older.role, content: older.content };
+      const draftQuote = { id: "msg-other", role: "assistant", content: "Plan B" } as const;
+      useChatStore.getState().setInputDraftQuote(SESSION_A, draftQuote);
+      qc.setQueryData(chatKeys.messagesPage(SESSION_A), page([
+        {
+          ...assistantMessage("msg-reply", SESSION_A, "change this", "2026-12-20T00:01:00Z"),
+          role: "user", task_id: TASK_1, quoted_message: quote,
+        },
+        {
+          ...assistantMessage("msg-failed", SESSION_A, "disconnected", "2026-12-20T00:02:00Z"),
+          task_id: TASK_2, input_task_id: TASK_1, failure_reason: "agent_error.provider_network",
+        },
+      ]));
+      mocks.sendChatMessage.mockResolvedValue({
+        message_id: "msg-resent", task_id: "task-new", created_at: "2026-12-20T00:03:00Z",
+      });
+      renderWithProviders(qc, <ChatPage />);
+
+      fireEvent.click(screen.getByRole("button", { name }));
+
+      await waitFor(() => expect(mocks.sendChatMessage).toHaveBeenCalledTimes(1));
+      const [sentTo, text, , options] = mocks.sendChatMessage.mock.calls[0]!;
+      expect([sentTo, text]).toEqual([SESSION_A, "change this"]);
+      expect(options.quotedMessage).toEqual(enabled ? quote : undefined);
+      expect(useChatStore.getState().inputDraftQuotes[SESSION_A]).toEqual(draftQuote);
+    });
+
+    it("keeps one quote per chat and clears it without touching the text", () => {
+      const qc = makeQueryClient();
+      qc.setQueryData(chatKeys.messagesPage(SESSION_A), page([older, mine]));
+      renderWithProviders(qc, <ChatPage />);
+      fireEvent.change(composer(), { target: { value: "half written" } });
+
+      // An attachment-only message is named by its file.
+      fireEvent.click(quoteButtons()[1]!);
+      expect(bar()).toHaveTextContent("You · mock.png");
+      fireEvent.click(quoteButtons()[0]!);
+      expect(bar()).toHaveTextContent("Lambda · Plan A: move the toggle");
+      expect(document.querySelectorAll('[data-slot="chat-quote-bar"]')).toHaveLength(1);
+
+      act(() => useChatStore.setState({ activeSessionId: SESSION_B }));
+      expect(bar()).toBeNull();
+      act(() => useChatStore.setState({ activeSessionId: SESSION_A }));
+      expect(bar()).toHaveTextContent("Plan A");
+
+      fireEvent.click(screen.getByRole("button", { name: "Remove quote" }));
+      expect(bar()).toBeNull();
+      expect(composer().value).toBe("half written");
+    });
+
+    it("gives text and quote back when the server refuses the quote", async () => {
+      const qc = makeQueryClient();
+      qc.setQueryData(chatKeys.messagesPage(SESSION_A), page([older]));
+      mocks.sendChatMessage.mockRejectedValue(
+        new ApiError("gone", 409, "Conflict", { code: "quoted_message_unavailable" }),
+      );
+      renderWithProviders(qc, <ChatPage />);
+      fireEvent.click(quoteButtons()[0]!);
+      fireEvent.change(composer(), { target: { value: "change this" } });
+      const send = screen.getByRole("button", { name: /^Send/ });
+      await waitFor(() => expect(send).not.toBeDisabled());
+      fireEvent.click(send);
+
+      await waitFor(() => expect(composer().value).toBe("change this"));
+      expect(bar()).toHaveTextContent("Plan A");
+      expect(line()).toBeNull();
+    });
+
+    it("restores the quote of a cancelled message, but never over a quote being written", async () => {
+      const qc = makeQueryClient();
+      qc.setQueryData(chatKeys.messagesPage(SESSION_A), page([older]));
+      qc.setQueryData(chatKeys.draftRestores(SESSION_A), {
+        restores: [{
+          id: "msg-cancelled", chat_session_id: SESSION_A, content: "bring this back",
+          quoted_message: { id: "msg-other", role: "assistant", content: "Plan B" },
+        }],
+      });
+      useChatStore.getState().setInputDraftQuote(SESSION_A, { id: "msg-old", role: "assistant", content: "Plan A" });
+      renderWithProviders(qc, <ChatPage />);
+      expect(bar()).toHaveTextContent("Plan A");
+      expect(composer().value).toBe("");
+
+      fireEvent.click(screen.getByRole("button", { name: "Remove quote" }));
+      await waitFor(() => expect(composer().value).toBe("bring this back"));
+      expect(bar()).toHaveTextContent("Plan B");
+    });
+
+    it("jumps from a sent quote to an original that is not loaded yet", async () => {
+      const qc = makeQueryClient();
+      const reply: ChatMessage = {
+        ...assistantMessage("msg-reply", SESSION_A, "change this", "2026-12-20T00:05:00Z"),
+        role: "user",
+        quoted_message: { id: "msg-old", role: "assistant", content: older.content },
+      };
+      qc.setQueryData(chatKeys.messagesPage(SESSION_A), page([reply], true));
+      mocks.listChatMessagesPage.mockResolvedValue({ messages: [older], limit: 50, has_more: false });
+      renderWithProviders(qc, <ChatPage />);
+
+      expect(mocks.listCommits.at(-1)).toEqual({ rows: 1, follows: true });
+      fireEvent.click(line()!);
+      await waitFor(() => expect(document.querySelector('[data-comment-highlighted="true"]'))
+        .toHaveTextContent("Plan A: move the toggle"));
+      expect(mocks.listChatMessagesPage).toHaveBeenCalledTimes(1);
+      // A list still following the live end scrolls back down when the page lands.
+      expect(mocks.listCommits.find((commit) => commit.rows === 2)).toEqual({ rows: 2, follows: false });
+    });
+
+    it("offers no quote on notices, failures and unsent messages, and no link to a deleted original", () => {
+      const qc = makeQueryClient();
+      qc.setQueryData(chatKeys.messagesPage(SESSION_A), page([
+        { ...older, id: "notice", message_kind: "project_notice" },
+        { ...older, id: "failed", failure_reason: "agent_error" },
+        { ...older, id: "silent", content: "", message_kind: "no_response" },
+        { ...older, id: "optimistic:1", role: "user", quoted_message: { id: "gone", unavailable: true } },
+      ]));
+      renderWithProviders(qc, <ChatPage />);
+      expect(quoteButtons()).toHaveLength(0);
+      expect(line()).toHaveTextContent("Original message unavailable");
+      expect(line()!.tagName).toBe("SPAN");
+    });
+
+    it("shows nothing and sends no quote while multica_v1 is off", async () => {
+      shell.workspaceV1 = false;
+      const qc = makeQueryClient();
+      qc.setQueryData(chatKeys.messagesPage(SESSION_A), page([
+        older,
+        { ...mine, content: "hi", quoted_message: { id: "msg-old", role: "assistant", content: "Plan A" } },
+      ]));
+      useChatStore.getState().setInputDraftQuote(SESSION_A, { id: "msg-old" });
+      renderWithProviders(qc, <ChatPage />);
+      expect(quoteButtons()).toHaveLength(0);
+      expect(bar()).toBeNull();
+      expect(line()).toBeNull();
+
+      fireEvent.change(composer(), { target: { value: "plain" } });
+      const send = screen.getByRole("button", { name: /^Send/ });
+      await waitFor(() => expect(send).not.toBeDisabled());
+      fireEvent.click(send);
+      await waitFor(() => expect(mocks.sendChatMessage).toHaveBeenCalledTimes(1));
+      expect(mocks.sendChatMessage.mock.calls[0]![3].quotedMessage).toBeUndefined();
     });
   });
 });

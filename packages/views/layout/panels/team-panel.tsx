@@ -337,7 +337,7 @@ export function TeamPanel() {
   const { pathname, push } = useNavigation();
   const wsId = useCurrentWorkspace()?.id ?? "";
   const userId = useAuthStore((s) => s.user?.id);
-  const agentsScope = useAgentsViewStore((s) => s.scope);
+  const agentsScope = useAgentsViewStore((s) => s.scope) ?? "mine";
   const setAgentsScope = useAgentsViewStore((s) => s.setScope);
   const { agents, stuck, working, byAgent } = useTeamAgentStatus(wsId || undefined);
   const workingCollapsed = useSidebarTreeStore((s) => s.workingCollapsed);

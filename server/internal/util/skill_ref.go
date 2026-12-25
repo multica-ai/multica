@@ -98,6 +98,24 @@ func ExtractActiveSkillRefs(md string) []SkillRef {
 	return refs
 }
 
+// PlainSkillRefs replaces every skill link with its bare label. Use it for text
+// shown to an agent as reference, where a skill named in it must not be invoked.
+func PlainSkillRefs(md string) string {
+	matches := findSkillRefMatches(md)
+	if len(matches) == 0 {
+		return md
+	}
+	var b strings.Builder
+	last := 0
+	for _, m := range matches {
+		b.WriteString(md[last:m.start])
+		b.WriteString(m.ref.Label)
+		last = m.end
+	}
+	b.WriteString(md[last:])
+	return b.String()
+}
+
 // HasActiveSkillRef reports whether md contains at least one active explicit
 // skill selection outside code spans, code blocks, and blockquotes.
 func HasActiveSkillRef(md string) bool {

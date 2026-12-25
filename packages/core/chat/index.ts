@@ -5,6 +5,7 @@ export type {
   ChatTimelineItem,
   ComposerFocusRequest,
   ComposerFocusSurface,
+  PendingSendRestore,
 } from "./store";
 export { useRecentContextStore, selectRecentContexts } from "./recent-context-store";
 export type { RecentContextEntry, RecentContextType } from "./recent-context-store";
