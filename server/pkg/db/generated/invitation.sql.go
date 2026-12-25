@@ -39,7 +39,8 @@ func (q *Queries) AcceptInvitation(ctx context.Context, id pgtype.UUID) (Workspa
 
 const createInvitation = `-- name: CreateInvitation :one
 INSERT INTO workspace_invitation (id, workspace_id, inviter_id, invitee_email, invitee_user_id, role, expires_at, project_ids)
-VALUES ($1, $2, $3, $4, $5, $6, $7, COALESCE($8::uuid[], '{}'))
+SELECT $1, $2, $3, $4, $5, $6, $7, COALESCE($8::uuid[], '{}')
+WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $2 FOR KEY SHARE)
 RETURNING id, workspace_id, inviter_id, invitee_email, invitee_user_id, role, status, created_at, updated_at, expires_at, project_ids
 `
 
@@ -54,6 +55,7 @@ type CreateInvitationParams struct {
 	ProjectIds    []pgtype.UUID      `json:"project_ids"`
 }
 
+// Takes the workspace write fence (see LockWorkspaceForDelete).
 func (q *Queries) CreateInvitation(ctx context.Context, arg CreateInvitationParams) (WorkspaceInvitation, error) {
 	row := q.db.QueryRow(ctx, createInvitation,
 		arg.ID,

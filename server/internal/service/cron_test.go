@@ -6,6 +6,59 @@ import (
 	"time"
 )
 
+func TestWildcardCronAcrossOffsetChanges(t *testing.T) {
+	for _, tc := range []struct {
+		name, expr, zone, after string
+		want                    []string
+	}{
+		{"leap year beyond the transition table", "*/15 0 1 1 *", "Europe/London", "2040-12-31T11:00Z",
+			[]string{"2041-01-01T00:00Z"}},
+		{"five-minute dispatch window", "*/15 3 * * *", "Australia/Lord_Howe", "2026-10-03T15:55Z",
+			[]string{"2026-10-03T16:00Z"}},
+		{"second 03:00 stays after the cursor", "*/15 3 * * *", "Pacific/Chatham", "2026-04-04T14:10Z",
+			[]string{"2026-04-04T14:15Z", "2026-04-04T14:30Z"}},
+		{"half-hour advance", "*/15 8 * * *", "Australia/Lord_Howe", "2026-10-03T13:30Z",
+			[]string{"2026-10-03T21:00Z", "2026-10-03T21:15Z", "2026-10-03T21:30Z", "2026-10-03T21:45Z"}},
+		{"half-hour rollback", "0 */2 * * *", "Australia/Lord_Howe", "2026-04-04T13:00Z",
+			[]string{"2026-04-04T15:30Z", "2026-04-04T17:30Z"}},
+		{"first real minute", "CRON_TZ=Pacific/Chatham */15 3 * * *", "UTC", "2026-09-26T11:15Z",
+			[]string{"2026-09-26T14:00Z"}},
+		{"both copies of repeated minutes", "*/15 1 * * *", "Australia/Lord_Howe", "2026-04-04T14:29Z",
+			[]string{"2026-04-04T14:30Z", "2026-04-04T14:45Z", "2026-04-04T15:00Z", "2026-04-04T15:15Z"}},
+		{"no catch-up in a gap", "*/15 2 * * *", "America/New_York", "2026-03-08T05:00Z",
+			[]string{"2026-03-09T06:00Z"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			parse := func(v string) time.Time {
+				ts, err := time.Parse("2006-01-02T15:04Z", v)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return ts
+			}
+			after := parse(tc.after)
+			preview, err := NextOccurrencesAfterUTC(tc.expr, tc.zone, after, len(tc.want))
+			if err != nil {
+				t.Fatal(err)
+			}
+			due, err := NextOccurrencesUTC(tc.expr, tc.zone, after, parse(tc.want[len(tc.want)-1]))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(preview) != len(tc.want) || len(due) != len(tc.want) {
+				t.Fatalf("preview %v, due count %d, want %v", preview, len(due), tc.want)
+			}
+			for i, v := range tc.want {
+				want := parse(v)
+				recheck, err := NextOccurrenceAfterUTC(tc.expr, tc.zone, want.Add(-time.Nanosecond))
+				if err != nil || !preview[i].Equal(want) || !due[i].Equal(want) || !recheck.Equal(want) {
+					t.Errorf("slot %d: preview %v, due %v, recheck %v (%v), want %v", i, preview[i], due[i], recheck, err, want)
+				}
+			}
+		})
+	}
+}
+
 // TestNextOccurrencesUTCEnumeratesInTimezone verifies the cron evaluator
 // is timezone-aware on input but always returns UTC on output, and that
 // the half-open (after, until] window is respected.
@@ -352,6 +405,93 @@ func TestNextOccurrencesUTCAcrossDaylightSaving(t *testing.T) {
 			}
 			if strings.Join(gotS, " ") != strings.Join(tc.want, " ") {
 				t.Fatalf("got %v, want %v", gotS, tc.want)
+			}
+		})
+	}
+}
+
+func TestFixedCronKeepsValidSlotOnTransitionDate(t *testing.T) {
+	for _, tc := range []struct {
+		name, expr, tz, after, want string
+	}{
+		{"Lord Howe spring", "0 8 * * *", "Australia/Lord_Howe", "2027-10-02T13:30:00Z", "2027-10-02T21:00:00Z"},
+		{"Lord Howe autumn", "0 8 * * *", "Australia/Lord_Howe", "2027-04-03T13:00:00Z", "2027-04-03T21:30:00Z"},
+		{"Chatham first valid time", "45 3 * * *", "Pacific/Chatham", "2027-09-25T11:15:00Z", "2027-09-25T14:00:00Z"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			after, err := time.Parse(time.RFC3339, tc.after)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want, err := time.Parse(time.RFC3339, tc.want)
+			if err != nil {
+				t.Fatal(err)
+			}
+			next, err := NextOccurrenceAfterUTC(tc.expr, tc.tz, after)
+			if err != nil || !next.Equal(want) {
+				t.Errorf("next = %v, err = %v, want %v", next, err, want)
+			}
+			preview, err := NextOccurrencesAfterUTC(tc.expr, tc.tz, after, 1)
+			if err != nil || len(preview) != 1 || !preview[0].Equal(want) {
+				t.Errorf("preview = %v, err = %v, want [%v]", preview, err, want)
+			}
+			due, err := NextOccurrencesUTC(tc.expr, tc.tz, after, want)
+			if err != nil || len(due) != 1 || !due[0].Equal(want) {
+				t.Errorf("due = %v, err = %v, want [%v]", due, err, want)
+			}
+		})
+	}
+}
+
+func TestFixedCronSearchHorizonStartsAtNextSecond(t *testing.T) {
+	// 2100 is excluded by the leap year rule. The search starts in 2099,
+	// so robfig can still find February 29 in 2104.
+	after := time.Date(2098, 12, 31, 23, 59, 59, 0, time.UTC)
+	want := time.Date(2104, 2, 29, 0, 0, 0, 0, time.UTC)
+	got, err := NextOccurrenceAfterUTC("0 0 29 2 *", "UTC", after)
+	if err != nil || !got.Equal(want) {
+		t.Fatalf("next = %v, err = %v, want %v", got, err, want)
+	}
+}
+
+func TestFixedCronCrossesLeapYearZoneBoundsEnd(t *testing.T) {
+	// For years covered only by a zone's TZ rule string (always the case past
+	// 2037), Go's ZoneBounds reports December 31 00:00 UTC as the end of a
+	// leap year's last span, even for instants later that day. The search must
+	// still advance and keep a match on December 31.
+	for _, tc := range []struct {
+		name, expr, tz, after, want string
+	}{
+		{"December 31 match", "0 12 31 12 *", "Europe/London", "2040-12-01T00:00:00Z", "2040-12-31T12:00:00Z"},
+		{"next year match", "0 0 1 1 *", "Europe/London", "2040-12-01T00:00:00Z", "2041-01-01T00:00:00Z"},
+		{"offset zone", "0 8 1 1 *", "Australia/Lord_Howe", "2040-12-01T00:00:00Z", "2040-12-31T21:00:00Z"},
+		{"inside the day", "0 0 1 1 *", "America/New_York", "2040-12-31T06:00:00Z", "2041-01-01T05:00:00Z"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			after, err := time.Parse(time.RFC3339, tc.after)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want, err := time.Parse(time.RFC3339, tc.want)
+			if err != nil {
+				t.Fatal(err)
+			}
+			type result struct {
+				next time.Time
+				err  error
+			}
+			done := make(chan result, 1)
+			go func() {
+				next, err := NextOccurrenceAfterUTC(tc.expr, tc.tz, after)
+				done <- result{next, err}
+			}()
+			select {
+			case r := <-done:
+				if r.err != nil || !r.next.Equal(want) {
+					t.Errorf("next = %v, err = %v, want %v", r.next, r.err, want)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("NextOccurrenceAfterUTC did not return")
 			}
 		})
 	}

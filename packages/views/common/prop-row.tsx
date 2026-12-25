@@ -22,7 +22,7 @@ import { cn } from "@multica/ui/lib/utils";
  * and the row aligns them to the top. A single-line value therefore sits on
  * the label's line exactly as before, while a value that wraps (several label
  * chips) keeps the label beside its first line instead of drifting to the
- * middle of the block.
+ * middle of the block. A label that wraps onto two lines still fits one row.
  *
  * `interactive` (default `true`) controls whether the row gets a hover
  * highlight. Most rows wrap a Picker/Popover trigger and are clickable
@@ -54,7 +54,7 @@ export function PropRow({
         className,
       )}
     >
-      <span className="flex min-h-8 min-w-0 items-center gap-1.5 text-label text-muted-foreground">
+      <span className="flex min-h-8 min-w-0 items-center gap-1.5 text-label leading-4 text-muted-foreground">
         {label}
       </span>
       <div className="flex min-h-8 min-w-0 items-center gap-1.5 truncate text-label">

@@ -140,7 +140,14 @@ function useSetStatus() {
 
 // Row menu — the ⋯ button and right-click share these items.
 
-export function AutopilotRowActions({ row }: { row: Autopilot }) {
+export function AutopilotRowActions({
+  row,
+  onRunNow,
+}: {
+  row: Autopilot;
+  /** Adds "Run now" for rows that offer it. */
+  onRunNow?: () => void;
+}) {
   const { t } = useT("autopilots");
   const { t: tCommon } = useT("common");
   const wsPaths = useWorkspacePaths();
@@ -171,6 +178,12 @@ export function AutopilotRowActions({ row }: { row: Autopilot }) {
           {tCommon(($) => $.navigation.open_in_new_tab)}
         </DropdownMenuItem>
         <DropdownMenuSeparator />
+        {onRunNow && (
+          <DropdownMenuItem onClick={onRunNow}>
+            <Play className="size-3.5" />
+            {t(($) => $.detail.run_now)}
+          </DropdownMenuItem>
+        )}
         {row.status === "active" && (
           <DropdownMenuItem onClick={() => setStatus([row], "paused")}>
             <Pause className="size-3.5" />

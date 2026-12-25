@@ -13,6 +13,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/datakey"
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/runtimeapps"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -42,7 +43,7 @@ func TestDispatchRunOnlyPersistsRuntimeOverlayAcrossAttributionModes(t *testing.
 		fmt.Sprintf("overlay-trig-%d@multica.test", time.Now().UnixNano())).Scan(&triggerCreatorID); err != nil {
 		t.Fatalf("seed trigger creator: %v", err)
 	}
-	t.Cleanup(func() { pool.Exec(context.Background(), `DELETE FROM "user" WHERE id = $1`, triggerCreatorID) })
+	t.Cleanup(func() { pool.Exec(context.Background(), testutil.DeleteUserByID, triggerCreatorID) })
 	if _, err := pool.Exec(ctx, `INSERT INTO member (workspace_id, user_id, role) VALUES ($1, $2, 'member')`,
 		workspaceID, triggerCreatorID); err != nil {
 		t.Fatalf("seed trigger creator member: %v", err)
@@ -53,7 +54,7 @@ func TestDispatchRunOnlyPersistsRuntimeOverlayAcrossAttributionModes(t *testing.
 		fmt.Sprintf("overlay-actor-%d@multica.test", time.Now().UnixNano())).Scan(&manualActorID); err != nil {
 		t.Fatalf("seed manual actor: %v", err)
 	}
-	t.Cleanup(func() { pool.Exec(context.Background(), `DELETE FROM "user" WHERE id = $1`, manualActorID) })
+	t.Cleanup(func() { pool.Exec(context.Background(), testutil.DeleteUserByID, manualActorID) })
 	if _, err := pool.Exec(ctx, `INSERT INTO member (workspace_id, user_id, role) VALUES ($1, $2, 'member')`,
 		workspaceID, manualActorID); err != nil {
 		t.Fatalf("seed manual actor member: %v", err)

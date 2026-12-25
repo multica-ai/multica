@@ -999,3 +999,54 @@ func TestCodexWarmFingerprintTracksHookDefinitions(t *testing.T) {
 		t.Fatal("fingerprint did not reset after hooks removal")
 	}
 }
+
+func TestWarmSessionFingerprint_ConstantIsolatedGHConfigDir(t *testing.T) {
+	isolated := "/ws/.multica-shims/empty-gh-config"
+	shim := "/ws/.multica-shims/gh"
+
+	// Two Managed Bot turns (e.g. different initiators / different TMPDIR and
+	// MULTICA_TOKEN) sharing the constant read-only empty GH_CONFIG_DIR keep
+	// the exact same warm-pool fingerprint so pooled sessions remain reusable.
+	fp1 := computeWarmSessionFingerprint(WarmSessionFingerprintInput{
+		Executable: "codex",
+		Model:      "gpt-5",
+		Env: map[string]string{
+			"TMPDIR":                         "/tmp/task-1",
+			"MULTICA_TOKEN":                  "mat_turn_1",
+			"GH_CONFIG_DIR":                  isolated,
+			"MULTICA_ISOLATED_GH_CONFIG_DIR": isolated,
+			"MULTICA_GH_PATH":                shim,
+		},
+	})
+	fp2 := computeWarmSessionFingerprint(WarmSessionFingerprintInput{
+		Executable: "codex",
+		Model:      "gpt-5",
+		Env: map[string]string{
+			"TMPDIR":                         "/tmp/task-2",
+			"MULTICA_TOKEN":                  "mat_turn_2",
+			"GH_CONFIG_DIR":                  isolated,
+			"MULTICA_ISOLATED_GH_CONFIG_DIR": isolated,
+			"MULTICA_GH_PATH":                shim,
+		},
+	})
+	if fp1 != fp2 {
+		t.Fatalf("expected identical fingerprint for constant GH_CONFIG_DIR across turns, got %q vs %q", fp1, fp2)
+	}
+
+	// Switching between isolated Managed Bot GH_CONFIG_DIR and a host-mode
+	// GH_CONFIG_DIR produces a distinct fingerprint so security boundaries
+	// never share a pooled process.
+	fpHost := computeWarmSessionFingerprint(WarmSessionFingerprintInput{
+		Executable: "codex",
+		Model:      "gpt-5",
+		Env: map[string]string{
+			"TMPDIR":          "/tmp/task-3",
+			"MULTICA_TOKEN":   "mat_turn_3",
+			"GH_CONFIG_DIR":   "/Users/owner/.config/gh",
+			"MULTICA_GH_PATH": shim,
+		},
+	})
+	if fpHost == fp1 {
+		t.Fatal("expected distinct fingerprint when GH_CONFIG_DIR security boundary changes")
+	}
+}

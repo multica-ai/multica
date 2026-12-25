@@ -13,6 +13,7 @@ import { agentListOptions, memberListOptions } from "@multica/core/workspace/que
 import { resolvePublicFileUrl } from "@multica/core/workspace/avatar-url";
 import { runtimeListOptions } from "@multica/core/runtimes/queries";
 import { useWorkspacePaths } from "@multica/core/paths";
+import { useCurrentMember } from "@multica/core/permissions";
 import { ActorAvatar as ActorAvatarBase } from "@multica/ui/components/common/actor-avatar";
 import { Settings2 } from "@multica/ui/icons";
 import { Button } from "@multica/ui/components/ui/button";
@@ -31,10 +32,15 @@ interface AgentProfileCardProps {
 export function AgentProfileCard({ agentId }: AgentProfileCardProps) {
   const { t } = useT("agents");
   const wsId = useWorkspaceId();
+  const { role } = useCurrentMember(wsId);
+  const canOpenProfile = role !== null && role !== "guest";
   const p = useWorkspacePaths();
   const { data: agents = [], isLoading: agentsLoading } = useQuery(agentListOptions(wsId));
   const { data: members = [] } = useQuery(memberListOptions(wsId));
-  const { data: runtimes = [] } = useQuery(runtimeListOptions(wsId));
+  const { data: runtimes = [] } = useQuery({
+    ...runtimeListOptions(wsId),
+    enabled: canOpenProfile,
+  });
 
   const agent = agents.find((a) => a.id === agentId);
 
@@ -59,7 +65,9 @@ export function AgentProfileCard({ agentId }: AgentProfileCardProps) {
   const owner = agent.owner_id
     ? members.find((m) => m.user_id === agent.owner_id) ?? null
     : null;
-  const runtime = runtimes.find((r) => r.id === agent.runtime_id) ?? null;
+  const runtime = canOpenProfile
+    ? (runtimes.find((r) => r.id === agent.runtime_id) ?? null)
+    : null;
   const isArchived = !!agent.archived_at;
   const initials = agent.name
     .split(" ")
@@ -102,7 +110,7 @@ export function AgentProfileCard({ agentId }: AgentProfileCardProps) {
             <AgentAvailabilityLine wsId={wsId} agentId={agent.id} />
           )}
         </div>
-        {!isArchived && (
+        {!isArchived && canOpenProfile && (
           <AppLink
             href={p.agentDetail(agent.id)}
             className="mr-1 mt-0.5 shrink-0 text-caption font-normal text-brand opacity-0 transition-opacity group-hover:opacity-100"
@@ -132,7 +140,7 @@ export function AgentProfileCard({ agentId }: AgentProfileCardProps) {
         {owner && <MetaRow label={t(($) => $.profile_card.owner_label)} value={owner.name} />}
       </div>
 
-      {!isArchived && (
+      {!isArchived && canOpenProfile && (
         <div className="border-t pt-3">
           <Button
             variant="outline"

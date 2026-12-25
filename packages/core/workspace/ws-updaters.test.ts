@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { QueryClient } from "@tanstack/react-query";
 import { afterEach, describe, expect, it } from "vitest";
-import type { Agent } from "../types";
+import type { Agent, AgentDetail } from "../types";
 import { workspaceKeys } from "./queries";
 import { patchAgentStatusFromEvent } from "./ws-updaters";
 
@@ -12,7 +12,6 @@ function makeAgent(overrides: Partial<Agent> = {}): Agent {
     runtime_id: "rt-1",
     name: "Builder",
     description: "Builds things",
-    instructions: "Keep instructions intact",
     avatar_url: null,
     runtime_mode: "cloud",
     runtime_config: { model: "claude" },
@@ -24,12 +23,21 @@ function makeAgent(overrides: Partial<Agent> = {}): Agent {
     status: "idle",
     max_concurrent_tasks: 2,
     owner_id: "user-1",
-    skills: [{ id: "skill-1", name: "review", description: "Reviews code" }],
+    skills: [{ id: "skill-1", name: "review" }],
     runtime_availability: "online",
     created_at: "2026-12-01T00:00:00Z",
     updated_at: "2026-12-18T10:00:00Z",
     archived_at: null,
     archived_by: null,
+    ...overrides,
+  };
+}
+
+function makeAgentDetail(overrides: Partial<AgentDetail> = {}): AgentDetail {
+  return {
+    ...makeAgent(),
+    instructions: "Keep instructions intact",
+    skills: [{ id: "skill-1", name: "review", description: "Reviews code" }],
     ...overrides,
   };
 }
@@ -55,7 +63,7 @@ describe("patchAgentStatusFromEvent", () => {
     client.setQueryData(workspaceKeys.agents("ws-1"), [agent1, agent2], {
       updatedAt: serverFetchedAt,
     });
-    client.setQueryData(workspaceKeys.agent("ws-1", "agent-1"), agent1, {
+    client.setQueryData(workspaceKeys.agent("ws-1", "agent-1"), makeAgentDetail(), {
       updatedAt: serverFetchedAt,
     });
 
@@ -78,22 +86,23 @@ describe("patchAgentStatusFromEvent", () => {
       id: "agent-1",
       status: "working",
       updated_at: "2026-12-18T10:05:00Z",
-      instructions: "Keep instructions intact",
       runtime_availability: "online",
-      skills: [{ id: "skill-1", name: "review", description: "Reviews code" }],
+      skills: [{ id: "skill-1", name: "review" }],
     });
+    expect(list![0]).not.toHaveProperty("instructions");
     expect(list![1]).toBe(agent2);
     expect(client.getQueryState(workspaceKeys.agents("ws-1"))?.dataUpdatedAt).toBe(
       serverFetchedAt,
     );
 
-    const detail = client.getQueryData<Agent>(workspaceKeys.agent("ws-1", "agent-1"));
+    const detail = client.getQueryData<AgentDetail>(workspaceKeys.agent("ws-1", "agent-1"));
     expect(detail).toMatchObject({
       id: "agent-1",
       status: "working",
       updated_at: "2026-12-18T10:05:00Z",
       instructions: "Keep instructions intact",
       runtime_availability: "online",
+      skills: [{ id: "skill-1", name: "review", description: "Reviews code" }],
     });
     expect(
       client.getQueryState(workspaceKeys.agent("ws-1", "agent-1"))?.dataUpdatedAt,

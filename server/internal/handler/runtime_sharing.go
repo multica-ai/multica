@@ -151,6 +151,14 @@ func lockRuntimeRevocationPlan(ctx context.Context, qtx *db.Queries, next db.Age
 }
 
 func applyRuntimeAccessRevocation(ctx context.Context, qtx *db.Queries, next db.AgentRuntime) (db.AgentRuntime, service.RuntimeTeardownResult, []pgtype.UUID, error) {
+	return applyRuntimeAccessRevocationWithOpts(ctx, qtx, next, false)
+}
+
+func applyRuntimeAccessRevocationDeferredAutopilot(ctx context.Context, qtx *db.Queries, next db.AgentRuntime) (db.AgentRuntime, service.RuntimeTeardownResult, []pgtype.UUID, error) {
+	return applyRuntimeAccessRevocationWithOpts(ctx, qtx, next, true)
+}
+
+func applyRuntimeAccessRevocationWithOpts(ctx context.Context, qtx *db.Queries, next db.AgentRuntime, deferAutopilot bool) (db.AgentRuntime, service.RuntimeTeardownResult, []pgtype.UUID, error) {
 	var result service.RuntimeTeardownResult
 	updated, err := qtx.UpdateAgentRuntimeVisibility(ctx, db.UpdateAgentRuntimeVisibilityParams{
 		ID: next.ID, Visibility: next.Visibility, SharedWith: next.SharedWith,
@@ -165,7 +173,11 @@ func applyRuntimeAccessRevocation(ctx context.Context, qtx *db.Queries, next db.
 	if err != nil {
 		return updated, result, nil, err
 	}
-	readyChats, err := service.PrepareRuntimeAccessCancellation(ctx, qtx, result.CancelledTasks)
+	// Always defer autopilot quota settlement until after
+	// PauseAutopilotsByUnboundAgents so standalone revocation acquires
+	// autopilot locks before autopilot_quota_period — matching member removal
+	// and avoiding autopilot <-> autopilot_quota_period deadlocks (40P01).
+	readyChats, err := service.PrepareRuntimeAccessCancellationDeferredAutopilot(ctx, qtx, result.CancelledTasks)
 	if err != nil {
 		return updated, result, nil, err
 	}
@@ -180,5 +192,13 @@ func applyRuntimeAccessRevocation(ctx context.Context, qtx *db.Queries, next db.
 		ids[i] = a.ID
 	}
 	result.PausedAutopilots, err = qtx.PauseAutopilotsByUnboundAgents(ctx, ids)
-	return updated, result, readyChats, err
+	if err != nil {
+		return updated, result, readyChats, err
+	}
+	if !deferAutopilot && len(result.CancelledTasks) > 0 {
+		if err := service.SettleAutopilotRunsForTerminalTasks(ctx, qtx, result.CancelledTasks...); err != nil {
+			return updated, result, readyChats, err
+		}
+	}
+	return updated, result, readyChats, nil
 }

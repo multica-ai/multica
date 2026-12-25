@@ -2,12 +2,14 @@
 // into comments (MUL-10283), a Business plan EE feature.
 //
 // Every comment written through the comment endpoints, question answers,
-// quick actions, or plugin public API is checked as it is saved, against the
-// high-confidence rules in pkg/redact. By default a hit is recorded and shown
-// to the comment's author and the workspace admins, who can redact it or mark
-// it as not a secret; a workspace can instead have hits replaced with a
-// placeholder before the comment is stored. A finding keeps the kind of
-// secret, a masked preview and a salted fingerprint, never the secret itself.
+// quick actions, steering messages added to a running turn, or plugin public
+// API is checked as it is saved, against the high-confidence rules in
+// pkg/redact. By default a hit is recorded and shown to the comment's author
+// and the workspace admins, who can redact it or mark it as not a secret; a
+// workspace can instead have hits replaced with a placeholder before the
+// comment is stored, which always happens to a comment an agent writes. A
+// finding keeps the kind of secret, a masked preview and a salted fingerprint,
+// never the secret itself.
 package secretscan
 
 import (
@@ -76,15 +78,19 @@ func Mount(r chi.Router, h *handler.Handler) {
 type inboxStripper func(ctx context.Context, issueID, commentID pgtype.UUID, rewrite func(text string, maxRunes int) string) (bool, error)
 
 type Service struct {
-	h            *handler.Handler
-	q            *scandb.Queries
-	cleanInbox   inboxStripper
+	h          *handler.Handler
+	q          *scandb.Queries
+	cleanInbox inboxStripper
+	// scanSetting reads the setting a comment is scanned under as it is
+	// saved; tests replace it to make the read fail.
+	scanSetting  func(ctx context.Context, workspaceID pgtype.UUID) (scandb.SecretScanSetting, error)
 	beforeSettle func(commentID pgtype.UUID) // test hook invoked between inbox cleanup and settlement
 }
 
 func New(h *handler.Handler) *Service {
 	s := &Service{h: h, q: scandb.New(h.DB)}
 	s.cleanInbox = s.stripInbox
+	s.scanSetting = s.q.EnsureSetting
 	return s
 }
 
@@ -137,7 +143,10 @@ func findInWrite(write handler.CommentWrite) []redact.Match {
 			ms = append(ms, redact.FindBoundedMarkdownEscaped(write.Content, maxScanBytes)...)
 		}
 	default:
-		ms = redact.FindBounded(write.Content, maxScanBytes)
+		// The web editor stores a plain-text underscore as \_, so a token such
+		// as ghp_... typed into a comment is saved as ghp\_.... Match the
+		// Markdown-unescaped view too, as the redact rewrite below does.
+		ms = redact.FindBoundedMarkdownEscaped(write.Content, maxScanBytes)
 	}
 	return ms
 }
@@ -154,10 +163,47 @@ func stripByFingerprints(salt []byte, fps map[string]bool) func(text string, max
 	}
 }
 
+// redactWrite replaces every hit in write with its placeholder, keeping a
+// question card's or answer's structured JSON in step with its text.
+func redactWrite(write handler.CommentWrite) handler.CommentWrite {
+	maxRunes := write.MaxRunes
+	if maxRunes <= 0 {
+		maxRunes = fieldlimit.CommentContentMaxChars
+	}
+	rewrite := func(text string, limit int) string {
+		return redact.ReplaceFitting(text, redact.FindBoundedMarkdownEscaped(text, maxScanBytes), limit)
+	}
+	switch {
+	case len(write.Question) > 0:
+		content, nextQ, _, ok := agentquestion.RewriteQuestionComment(write.Content, write.Question, rewrite, maxRunes)
+		if ok {
+			write.Content = content
+			write.Question = nextQ
+		} else {
+			write.Content = rewrite(write.Content, maxRunes)
+		}
+	case len(write.QuestionAnswer) > 0:
+		content, nextA, _, renderedOK := agentquestion.RewriteAnswerComment(write.Content, write.QuestionContext, write.QuestionAnswer, rewrite, maxRunes)
+		write.QuestionAnswer = nextA
+		if renderedOK {
+			write.Content = content
+		} else {
+			write.Content = rewrite(write.Content, maxRunes)
+		}
+	default:
+		write.Content = rewrite(write.Content, maxRunes)
+	}
+	return write
+}
+
 // ScanComment implements handler.CommentScanner. Workspaces whose plan
 // enforces a restriction on secret_scanning skip scanning entirely without
-// refusing the comment. A scan that cannot read the workspace's setting lets
-// the comment through unscanned: a comment is never refused by the scanner.
+// refusing the comment. A comment is never refused by the scanner: when it
+// holds a secret but the workspace's setting cannot be read, the secret is
+// replaced with a placeholder instead of being stored as written, because
+// the workspace may have asked for exactly that. Nothing is recorded for
+// that secret, since a finding's fingerprint needs the setting's salt and
+// the stored text no longer holds it.
 func (s *Service) ScanComment(ctx context.Context, workspaceID pgtype.UUID, write handler.CommentWrite, edit bool) (handler.CommentWrite, func(context.Context, db.Comment)) {
 	if s.h.FeatureRestricted(ctx, workspaceID, entitlement.FeatureSecretScanning) {
 		return write, nil
@@ -169,42 +215,23 @@ func (s *Service) ScanComment(ctx context.Context, workspaceID pgtype.UUID, writ
 		}
 		return write, func(ctx context.Context, c db.Comment) { s.record(ctx, c, nil, "", true, nil) }
 	}
-	setting, err := s.q.EnsureSetting(ctx, workspaceID)
+	setting, err := s.scanSetting(ctx, workspaceID)
 	if err != nil {
-		slog.Warn("secret scan: load setting", "workspace_id", util.UUIDToString(workspaceID), "error", err)
-		return write, nil
+		slog.Warn("secret scan: load setting; redacting the comment's secrets", "workspace_id", util.UUIDToString(workspaceID), "error", err)
+		write = redactWrite(write)
+		if !edit {
+			return write, nil
+		}
+		// The edited text now holds no secret, so it settles like any such
+		// edit: findings of the previous revision are resolved once their
+		// notification copies are clean.
+		return write, func(ctx context.Context, c db.Comment) { s.record(ctx, c, nil, "", true, nil) }
 	}
 	found := findingsOf(setting.Salt, ms)
 	status := StatusOpen
 	var inboxRewrite func(text string, maxRunes int) string
-	if setting.Mode == ModeRedact {
-		maxRunes := write.MaxRunes
-		if maxRunes <= 0 {
-			maxRunes = fieldlimit.CommentContentMaxChars
-		}
-		rewrite := func(text string, limit int) string {
-			return redact.ReplaceFitting(text, redact.FindBoundedMarkdownEscaped(text, maxScanBytes), limit)
-		}
-		switch {
-		case len(write.Question) > 0:
-			content, nextQ, _, ok := agentquestion.RewriteQuestionComment(write.Content, write.Question, rewrite, maxRunes)
-			if ok {
-				write.Content = content
-				write.Question = nextQ
-			} else {
-				write.Content = rewrite(write.Content, maxRunes)
-			}
-		case len(write.QuestionAnswer) > 0:
-			content, nextA, _, renderedOK := agentquestion.RewriteAnswerComment(write.Content, write.QuestionContext, write.QuestionAnswer, rewrite, maxRunes)
-			write.QuestionAnswer = nextA
-			if renderedOK {
-				write.Content = content
-			} else {
-				write.Content = rewrite(write.Content, maxRunes)
-			}
-		default:
-			write.Content = rewrite(write.Content, maxRunes)
-		}
+	if setting.Mode == ModeRedact || write.AgentWritten {
+		write = redactWrite(write)
 		status = StatusRedacted
 		if edit {
 			fps := make(map[string]bool, len(found))

@@ -32,6 +32,7 @@ export interface IssueWakeup {
   timed_out_at?: string | null;
   /** True when an agent run created the rule on behalf of created_by_name. */
   created_by_agent?: boolean;
+  created_at?: string | null;
   created_by_name?: string | null;
   source_agent_id?: string | null;
   source_agent_name?: string | null;
@@ -161,8 +162,29 @@ export type WakeupPreview = Pick<
   | "condition"
 >;
 export interface IssueWakeupSummaryRow extends WakeupPreview {
+  created_by_agent?: boolean;
+  created_at?: string | null;
   active_count: number;
   event_count: number;
+}
+
+export type IssueWaitingSource = "self" | "child_done" | "blockers_done";
+
+export interface IssueWaitingSummaryRow extends WakeupPreview {
+  waiting_source: IssueWaitingSource;
+  created_by_agent?: boolean;
+  created_at?: string | null;
+  /**
+   * Latest known end time across ALL active continuations on this issue.
+   * `null` means at least one active wait is unbounded (deadline-less agent
+   * condition wakeup, child_done, or blockers_done); `undefined` means omitted
+   * by an older server or partial mock.
+   */
+  waiting_until?: string | null;
+  /** Hydrated issue metadata so Inbox Working rows render without N+1 fetches; optional for older servers. */
+  issue_title?: string | null;
+  issue_identifier?: string | null;
+  issue_status?: import("./issue").IssueStatus | null;
 }
 
 export type WakeupScope = "active" | "all" | "paused" | "disabled" | "ended";

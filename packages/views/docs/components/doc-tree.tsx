@@ -26,6 +26,7 @@ import {
 } from "@dnd-kit/core";
 import { toast } from "sonner";
 import {
+  AppWindow,
   ArrowUpDown,
   Check,
   ChevronRight,
@@ -124,6 +125,7 @@ import {
   ISSUE_DRAG_OVERLAY_CLASS,
 } from "../../issues/components/drag-drop-animation";
 import { shouldOpenRowMenu, useRowMenu } from "../../common/point-menu";
+import { useSaveOnLeave } from "../../common/use-save-on-leave";
 import { MoveDialog, type MoveTarget } from "./move-dialog";
 import {
   ConfirmVisibilityChangeDialog,
@@ -180,10 +182,10 @@ const ROW_MENU_OPEN_CLASS =
 
 /** Matches Work panel's `TREE_ROW_LOCATED_CLASS`: marks a collapsed ancestor of the open doc. */
 const FOLDER_LOCATED_CLASS =
-  "data-located:font-medium data-located:text-foreground data-located:[&_svg_.icon-body]:fill-current data-located:[&_svg_.icon-body]:[fill-opacity:0.2]";
+  "data-located:font-medium data-located:text-foreground";
 
 const DRAG_OVERLAY_CLASS =
-  "flex min-h-8 max-w-64 items-center gap-2.5 rounded-lg bg-surface-raised px-3 py-1.5 text-body text-foreground ring-1 ring-surface-border";
+  "flex min-h-8 max-w-64 items-center gap-2 rounded-lg bg-surface-raised px-3 py-1.5 text-body text-foreground ring-1 ring-surface-border";
 
 const DOC_SORTS: {
   value: DocTreeSort;
@@ -210,9 +212,11 @@ const docTreeCollisionDetection: CollisionDetection = (args) => {
 export function DeleteDocDialog({
   target,
   onOpenChange,
+  onDeleted,
 }: {
   target: Item | null;
   onOpenChange: (open: boolean) => void;
+  onDeleted?: () => void;
 }) {
   const { t } = useT("docs");
   const p = useWorkspacePaths();
@@ -232,8 +236,10 @@ export function DeleteDocDialog({
       if (
         pathname === p.docFolder(target.item.id) ||
         pathname.startsWith(p.docDetail(target.item.id))
-      )
-        push(p.docs());
+      ) {
+        if (onDeleted) onDeleted();
+        else push(p.docs());
+      }
     } catch (error) {
       toast.error(
         error instanceof Error ? error.message : t(($) => $.errors.delete),
@@ -420,6 +426,7 @@ function InlineNameInput({
   placeholder,
   maxLength,
   ariaLabel,
+  creating = false,
   onCommit,
   onCancel,
 }: {
@@ -427,6 +434,8 @@ function InlineNameInput({
   placeholder?: string;
   maxLength: number;
   ariaLabel: string;
+  /** Names something that does not exist yet, so leaving the page drops it. */
+  creating?: boolean;
   onCommit: (value: string) => void | Promise<void>;
   onCancel: () => void;
 }) {
@@ -434,6 +443,9 @@ function InlineNameInput({
   const inputRef = useRef<HTMLInputElement>(null);
   const finishedRef = useRef(false);
   const readyForBlurRef = useRef(false);
+  useSaveOnLeave(() => {
+    if (!creating) inputRef.current?.blur();
+  });
 
   useEffect(() => {
     const focusInput = () => {
@@ -519,7 +531,7 @@ function DocTreeSettingsPopover({
             tooltipSide="bottom"
             className="text-muted-foreground data-popup-open:bg-surface-selected data-popup-open:text-foreground"
           >
-            <SlidersHorizontal />
+            <SlidersHorizontal className="size-4" />
           </IconButton>
         }
       />
@@ -584,7 +596,7 @@ function DocTreeSettingsPopover({
   );
 }
 
-export function DocTree() {
+export function DocTree({ leading }: { leading?: ReactNode } = {}) {
   const { t } = useT("docs");
   const p = useWorkspacePaths();
   const wsId = useWorkspaceId();
@@ -988,6 +1000,32 @@ export function DocTree() {
     }
   };
 
+  const openDocInNewTab = (doc: DocSummary) => {
+    const path = p.docDetail(doc.id);
+    const title = doc.title || t(($) => $.untitled);
+    if (navigation.openInNewTab) {
+      navigation.openInNewTab(path, title, {
+        activate: true,
+        allowDuplicate: true,
+      });
+      return;
+    }
+    const url =
+      typeof navigation.getShareableUrl === "function"
+        ? navigation.getShareableUrl(path)
+        : path;
+    window.open(url, "_blank", "noopener,noreferrer");
+  };
+
+  const openDocInNewWindow = navigation.openDocInNewWindow
+    ? (doc: DocSummary) => {
+        navigation.openDocInNewWindow?.(
+          p.docDetail(doc.id),
+          doc.title || t(($) => $.untitled),
+        );
+      }
+    : undefined;
+
   const copyItemLink = (href: string) => {
     const shareable =
       typeof navigation.getShareableUrl === "function"
@@ -1019,6 +1057,21 @@ export function DocTree() {
           align={rowMenu.menu.point ? "start" : "end"}
           anchor={rowMenu.anchor}
         >
+          {target.kind === "doc" && (
+            <>
+              <DropdownMenuItem onClick={() => openDocInNewTab(target.item)}>
+                <ExternalLink />
+                {t(($) => $.actions.open_in_new_tab)}
+              </DropdownMenuItem>
+              {openDocInNewWindow && (
+                <DropdownMenuItem onClick={() => openDocInNewWindow(target.item)}>
+                  <AppWindow />
+                  {t(($) => $.actions.open_in_new_window)}
+                </DropdownMenuItem>
+              )}
+              <DropdownMenuSeparator />
+            </>
+          )}
           {target.kind === "folder" && (
             <>
               <DropdownMenuItem
@@ -1146,6 +1199,7 @@ export function DocTree() {
               placeholder={t(($) => $.tree.folder_name_placeholder)}
               maxLength={200}
               ariaLabel={t(($) => $.actions.new_folder)}
+              creating
               onCommit={(title) =>
                 void commitInlineCreateFolder(parent, scope, title)
               }
@@ -1285,6 +1339,7 @@ export function DocTree() {
   return (
     <>
       <PanelHeader
+        leading={leading}
         title={
           <AppLink
             href={p.docs()}
@@ -1517,7 +1572,7 @@ function DocItem({
         panelRowStateClass(active),
         !active && ROW_MENU_OPEN_CLASS,
         "group/row relative",
-        active && "font-medium [&_svg_.icon-body]:fill-current [&_svg_.icon-body]:[fill-opacity:0.2]",
+        active && "font-medium",
         isDragging && "opacity-40",
       )}
     >
@@ -1653,7 +1708,7 @@ function DocFolderItem({
             <ChevronRight
               aria-hidden="true"
               className={cn(
-                "absolute size-3.5 text-muted-foreground opacity-0 transition-transform duration-150 ease-out group-hover/row:opacity-100 group-has-[:focus-visible]/row:opacity-100 motion-reduce:transition-none [@media(pointer:coarse)]:opacity-100",
+                "absolute size-3.5 text-muted-foreground opacity-0 transition-transform duration-200 ease-ui-out group-hover/row:opacity-100 group-has-[:focus-visible]/row:opacity-100 motion-reduce:transition-none [@media(pointer:coarse)]:opacity-100",
                 open && "rotate-90",
               )}
             />

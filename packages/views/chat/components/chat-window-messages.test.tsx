@@ -7,13 +7,24 @@ import type { ChatMessage } from "@multica/core/types";
 import { ChatWindowMessages } from "./chat-window-messages";
 
 const fetchMessages = vi.hoisted(() => vi.fn());
-vi.mock("@multica/core/api", () => ({ api: { listChatMessagesPage: fetchMessages } }));
+const fetchTaskMessages = vi.hoisted(() => vi.fn());
+vi.mock("@multica/core/api", () => ({
+  api: {
+    listChatMessagesPage: fetchMessages,
+    listTaskMessages: fetchTaskMessages,
+  },
+}));
 vi.mock("@multica/core/chat/mutations", () => ({
   useRegenerateChatQuickActions: () => ({ mutateAsync: vi.fn() }),
 }));
 const listProps = vi.hoisted(() => ({
-  current: null as null | { revealKey?: string | null; onRevealed?: () => void;
-    enterTransition?: string | null },
+  current: null as null | {
+    revealKey?: string | null;
+    onRevealed?: () => void;
+    enterTransition?: string | null;
+    listHeader?: unknown;
+    statusPillLabelOverrides?: { waiting?: string; thinking?: string };
+  },
 }));
 vi.mock("./chat-message-list", () => ({
   ChatMessageList: ({
@@ -22,14 +33,24 @@ vi.mock("./chat-message-list", () => ({
     revealKey,
     onRevealed,
     enterTransition,
+    listHeader,
+    statusPillLabelOverrides,
   }: {
     active: boolean;
     messages: ChatMessage[];
     revealKey?: string | null;
     onRevealed?: () => void;
     enterTransition?: string | null;
+    listHeader?: unknown;
+    statusPillLabelOverrides?: { waiting?: string; thinking?: string };
   }) => {
-    listProps.current = { revealKey, onRevealed, enterTransition };
+    listProps.current = {
+      revealKey,
+      onRevealed,
+      enterTransition,
+      listHeader,
+      statusPillLabelOverrides,
+    };
     return (
       <div data-testid="messages" data-active={active}>
         {messages.map((message) => <p key={message.id}>{message.content}</p>)}
@@ -96,6 +117,8 @@ function renderWindow(
 
 beforeEach(() => {
   fetchMessages.mockReset();
+  fetchTaskMessages.mockReset();
+  fetchTaskMessages.mockResolvedValue([]);
   listProps.current = null;
 });
 
@@ -220,5 +243,123 @@ describe("floating chat session reveal", () => {
     });
     await waitFor(() => expect(listProps.current?.revealKey).toBe("session-2"));
     expect(listProps.current?.enterTransition).toBe("fade");
+  });
+});
+
+describe("Project kickoff Option 1 (MUL-11612)", () => {
+  const TASK_ID = "019c0000-0000-7000-8000-000000000099";
+  const LATER_TASK_ID = "019c0000-0000-7000-8000-000000000100";
+  const kickoffLabels = {
+    waiting: "Waiting for Fixture Agent",
+    thinking: "Preparing an introduction",
+  };
+
+  function renderColdStart({
+    messages = [],
+    pendingTask = null,
+  }: {
+    messages?: ChatMessage[];
+    pendingTask?: { task_id: string; status: string; created_at: string } | null;
+  }) {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    qc.setQueryData(chatKeys.messagesPage("session-cold"), pages(messages));
+    const header = <div data-testid="origin-header">origin</div>;
+    const view = render(
+      <QueryClientProvider client={qc}>
+        <ChatWindowMessages
+          sessionId="session-cold"
+          pendingTask={pendingTask}
+          pendingTaskLoading={false}
+          availability={undefined}
+          listHeader={header}
+          kickoffStatusLabels={kickoffLabels}
+          onQuickAction={vi.fn()}
+          quickActionsDisabled={false}
+          quickActionsPendingMessageId={null}
+        >
+          <div data-testid="cold-empty">welcome</div>
+        </ChatWindowMessages>
+      </QueryClientProvider>,
+    );
+    return { qc, view, header };
+  }
+
+  it("mounts ChatMessageList immediately with listHeader and kickoff status overrides while kickoff is queued/running", () => {
+    renderColdStart({
+      messages: [
+        {
+          ...message("kickoff-1", "session-cold"),
+          message_kind: "project_kickoff",
+          task_id: TASK_ID,
+        },
+      ],
+      pendingTask: {
+        task_id: TASK_ID,
+        status: "running",
+        created_at: "2026-12-20T00:00:00Z",
+      },
+    });
+
+    expect(screen.getByTestId("messages")).toBeInTheDocument();
+    expect(screen.queryByTestId("cold-empty")).not.toBeInTheDocument();
+    expect(listProps.current?.listHeader).toBeTruthy();
+    expect(listProps.current?.statusPillLabelOverrides).toEqual(kickoffLabels);
+  });
+
+  it("keeps kickoff status overrides when user speaks first into the in-flight kickoff turn", () => {
+    renderColdStart({
+      messages: [
+        {
+          ...message("kickoff-1", "session-cold"),
+          message_kind: "project_kickoff",
+          task_id: TASK_ID,
+        },
+        message("user-msg-1", "session-cold"),
+      ],
+      pendingTask: {
+        task_id: TASK_ID,
+        status: "running",
+        created_at: "2026-12-20T00:00:00Z",
+      },
+    });
+
+    expect(screen.getByTestId("messages")).toBeInTheDocument();
+    expect(listProps.current?.statusPillLabelOverrides).toEqual(kickoffLabels);
+  });
+
+  it("uses standard status pill labels on regular turns after kickoff has finished", () => {
+    renderColdStart({
+      messages: [
+        {
+          ...message("kickoff-1", "session-cold"),
+          message_kind: "project_kickoff",
+          task_id: TASK_ID,
+        },
+        message("user-msg-1", "session-cold"),
+      ],
+      pendingTask: {
+        task_id: LATER_TASK_ID,
+        status: "running",
+        created_at: "2026-12-20T00:01:00Z",
+      },
+    });
+
+    expect(screen.getByTestId("messages")).toBeInTheDocument();
+    expect(listProps.current?.statusPillLabelOverrides).toBeUndefined();
+  });
+
+  it("falls back to static empty state when Lead is offline or kickoff was skipped/cancelled with no visible messages", () => {
+    renderColdStart({
+      messages: [
+        {
+          ...message("kickoff-1", "session-cold"),
+          message_kind: "project_kickoff",
+        },
+      ],
+      pendingTask: null,
+    });
+
+    expect(screen.getByTestId("cold-empty")).toBeInTheDocument();
+    expect(screen.queryByTestId("messages")).not.toBeInTheDocument();
   });
 });

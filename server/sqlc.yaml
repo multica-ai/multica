@@ -2,7 +2,13 @@ version: "2"
 sql:
   - engine: "postgresql"
     queries: "pkg/db/queries/"
-    schema: "migrations/"
+    # sqlc applies schema files in list order, and each glob expands in
+    # lexical order. Listing the three-digit migrations before the four-digit
+    # ones keeps numeric order, so 1000_* is applied after 999_* (and not
+    # between 100_* and 101_*), as the migrate command does.
+    schema: &migrations
+      - "migrations/[0-9][0-9][0-9]_*.up.sql"
+      - "migrations/[0-9][0-9][0-9][0-9]_*.up.sql"
     gen:
       go:
         package: "db"
@@ -21,7 +27,7 @@ sql:
   # packages never compile against it.
   - engine: "postgresql"
     queries: "ee/projectfolder/queries.sql"
-    schema: "migrations/"
+    schema: *migrations
     gen:
       go:
         package: "folderdb"
@@ -32,7 +38,7 @@ sql:
         omit_unused_structs: true
   - engine: "postgresql"
     queries: "ee/secretscan/queries.sql"
-    schema: "migrations/"
+    schema: *migrations
     gen:
       go:
         package: "scandb"

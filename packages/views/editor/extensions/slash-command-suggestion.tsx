@@ -5,8 +5,8 @@ import {
   useCallback,
   useEffect,
   useImperativeHandle,
+  useMemo,
   useRef,
-  useState,
 } from "react";
 import type { Editor } from "@tiptap/core";
 import type { SuggestionOptions } from "@tiptap/suggestion";
@@ -15,11 +15,13 @@ import { PluginKey } from "@tiptap/pm/state";
 import { closeHistory } from "@tiptap/pm/history";
 import { isImeComposing } from "@multica/core/utils";
 import { isSlashTriggerBoundaryAfter } from "@multica/core/markdown";
-import type { AgentSkillSummary } from "@multica/core/types";
+import type { AgentSkillRef } from "@multica/core/types";
 import { useT } from "../../i18n";
 import { matchesPinyin } from "./pinyin-match";
 import {
   createSuggestionPopupRender,
+  usePointerHoverGuard,
+  useScopedSelectionKey,
 } from "./suggestion-popup";
 import {
   isPickerAcceptKey,
@@ -35,7 +37,7 @@ export type BuiltinCommandKey = "note";
 export interface SlashCommandItem {
   id: string;
   label: string;
-  /** Raw description (skill picker). Built-in commands use descriptionKey. */
+  /** Raw description (quick actions). Built-in commands use descriptionKey. */
   description?: string;
   /**
    * For built-in commands: the i18n key under editor `slash_command.commands`.
@@ -49,14 +51,6 @@ interface SlashCommandListProps {
   items: SlashCommandItem[];
   query: string;
   command: (item: SlashCommandItem) => void;
-  /**
-   * When true, render nothing instead of an empty-state box when there are no
-   * matching items. Used by the built-in command menu in issue comments, where
-   * `/` is common in prose (paths, dates) and a popup on every slash would be
-   * noise. The chat skill picker leaves this false so it can still explain
-   * "no skills configured".
-   */
-  hideOnEmpty?: boolean;
 }
 
 export interface SlashCommandListRef {
@@ -66,17 +60,23 @@ export interface SlashCommandListRef {
 export const SlashCommandList = forwardRef<
   SlashCommandListRef,
   SlashCommandListProps
->(function SlashCommandList({ items, query, command, hideOnEmpty = false }, ref) {
+>(function SlashCommandList({ items, query, command }, ref) {
   const { t } = useT("editor");
-  const [selectedIndex, setSelectedIndex] = useState(0);
+  const [selectedKey, setSelectedKey] = useScopedSelectionKey(query);
+  const handleRowMouseMove = usePointerHoverGuard();
   const itemRefs = useRef<(HTMLButtonElement | null)[]>([]);
 
-  useEffect(() => {
-    setSelectedIndex(0);
-  }, [items]);
+  const selectedIndex = useMemo(() => {
+    if (items.length === 0) return -1;
+    if (selectedKey === null) return 0;
+    const idx = items.findIndex((item) => item.id === selectedKey);
+    return idx === -1 ? 0 : idx;
+  }, [items, selectedKey]);
 
   useEffect(() => {
-    itemRefs.current[selectedIndex]?.scrollIntoView({ block: "nearest" });
+    if (selectedIndex >= 0) {
+      itemRefs.current[selectedIndex]?.scrollIntoView({ block: "nearest" });
+    }
   }, [selectedIndex]);
 
   const selectItem = useCallback(
@@ -97,7 +97,8 @@ export const SlashCommandList = forwardRef<
       if (direction !== null) {
         if (items.length === 0) return false;
         const delta = direction === "next" ? 1 : items.length - 1;
-        setSelectedIndex((i) => (i + delta) % items.length);
+        const next = ((selectedIndex < 0 ? 0 : selectedIndex) + delta) % items.length;
+        setSelectedKey(items[next]!.id);
         return true;
       }
       // Enter is the canonical accept; plain Tab is an additive alias (see
@@ -111,21 +112,12 @@ export const SlashCommandList = forwardRef<
     },
   }));
 
-  if (items.length === 0) {
-    if (hideOnEmpty) return null;
-    return (
-      <div className="rounded-md border bg-popover p-2 text-caption text-muted-foreground shadow-menu">
-        {t(($) =>
-          query.trim()
-            ? $.slash_command.no_results
-            : $.slash_command.no_skills_configured,
-        )}
-      </div>
-    );
-  }
+  // Stay out of the way when nothing matches so `/` in prose (paths, dates)
+  // reads as text rather than showing an empty popup.
+  if (items.length === 0) return null;
 
   // Built-in commands carry an i18n key so the visible description stays
-  // localized; skills carry a raw description string from their config.
+  // localized; quick actions carry their configured description string.
   const describe = (item: SlashCommandItem): string | undefined =>
     item.descriptionKey === "note"
       ? t(($) => $.slash_command.commands.note)
@@ -147,9 +139,7 @@ export const SlashCommandList = forwardRef<
           const prevItem = index > 0 ? items[index - 1] : undefined;
           const itemIsQuickAction = isQuickActionItem(item);
           const prevIsQuickAction = prevItem ? isQuickActionItem(prevItem) : undefined;
-          const showGroupHeader =
-            hideOnEmpty &&
-            (index === 0 || itemIsQuickAction !== prevIsQuickAction);
+          const showGroupHeader = index === 0 || itemIsQuickAction !== prevIsQuickAction;
           return (
             <div key={item.id}>
               {showGroupHeader && (
@@ -169,7 +159,7 @@ export const SlashCommandList = forwardRef<
                   isSelected ? "bg-accent" : "hover:bg-accent/50"
                 }`}
                 onMouseDown={(e) => e.preventDefault()}
-                onMouseEnter={() => setSelectedIndex(index)}
+                onMouseMove={(event) => handleRowMouseMove(event, () => setSelectedKey(item.id))}
                 onClick={() => selectItem(index)}
               >
                 <span className="font-medium">/{item.label}</span>
@@ -186,119 +176,17 @@ export const SlashCommandList = forwardRef<
     );
 });
 
-const NO_MATCH = 4;
-
-/** Returns the match tier: exact name, prefix, substring, then description. */
-function skillMatchRank(
-  skill: { name: string; description?: string },
-  q: string,
-): number {
-  const name = skill.name.toLowerCase();
-  if (name === q) return 0;
-  if (name.startsWith(q)) return 1;
-  if (name.includes(q)) return 2;
-  if ((skill.description ?? "").toLowerCase().includes(q)) return 3;
-  return NO_MATCH;
-}
-
-/** Ranks matches by relevance while preserving configured order within each tier. */
-function rankSkillMatches<T extends { name: string; description?: string }>(
-  skills: T[],
-  q: string,
-): T[] {
-  if (!q) return skills;
-  return skills
-    .map((skill) => ({ skill, rank: skillMatchRank(skill, q) }))
-    .filter((entry) => entry.rank !== NO_MATCH)
-    .sort((a, b) => a.rank - b.rank)
-    .map((entry) => entry.skill);
-}
-
-function buildItems(skills: AgentSkillSummary[], query: string): SlashCommandItem[] {
-  return rankSkillMatches(skills, query.toLowerCase())
-    .slice(0, MAX_ITEMS)
-    .map((s) => ({ id: s.id, label: s.name, description: s.description ?? "" }));
-}
-
-function insertSlashSkill(
-  editor: Editor,
-  range: { from: number; to: number },
-  id: string,
-  label: string,
-) {
-  const nodeAfter = editor.view.state.selection.$to.nodeAfter;
-  const overrideSpace = nodeAfter?.text?.startsWith(" ");
-  if (overrideSpace) {
-    range.to += 1;
-  }
-
-  editor
-    .chain()
-    .focus()
-    .insertContentAt(range, [
-      {
-        type: "slashCommand",
-        attrs: {
-          id,
-          label,
-          mentionSuggestionChar: "/",
-        },
-      },
-      { type: "text", text: " " },
-    ])
-    .run();
-
-  window.getSelection()?.collapseToEnd();
-}
-
-/**
- * The chat `/` picker. `getSkills` returns the enabled skills of the agent the
- * composer talks to; the chat controller resolves that agent, so this menu
- * never guesses it from the workspace's last selection.
- */
-export function createSlashCommandSuggestion(getSkills: () => AgentSkillSummary[]): Omit<
-  SuggestionOptions<SlashCommandItem>,
-  "editor"
-> {
-  const pluginKey = new PluginKey("slashCommandSuggestion");
-
-  return {
-    char: "/",
-    pluginKey,
-    // Only open over a `/` the user actually typed, so a pasted path
-    // (`/usr/local/bin`) never opens the skill picker (MUL-5429).
-    shouldShow: ({ editor, range }) => isTriggerArmedAt(editor, range.from),
-    items: ({ query }) => buildItems(getSkills(), query),
-    command: ({ editor, range, props }) => {
-      insertSlashSkill(editor, range, props.id, props.label);
-    },
-    render: createSuggestionPopupRender<SlashCommandItem, SlashCommandItem, SlashCommandListRef, SlashCommandListProps>({
-      pluginKey,
-      component: SlashCommandList,
-      getProps: (props) => ({
-        items: props.items,
-        query: props.query,
-        command: props.command,
-      }),
-      onKeyDown: (ref, props) => ref?.onKeyDown(props) ?? false,
-    }),
-  };
-}
-
 // Built-in command menu (issue comments)
 
 /**
- * Built-in slash commands offered in the issue comment composer. Unlike the
- * chat `/` picker (which lists the active agent's skills), these are a fixed,
- * hand-curated set. Currently only `/note`, which marks a comment as a
- * human-only note that won't trigger the assigned agent — mirrors the backend
- * `noteCommentPrefix` in server/internal/handler/comment.go.
+ * Built-in slash commands offered in the issue comment composer. Currently
+ * only `/note`, which marks a comment as a human-only note that won't trigger
+ * the assigned agent — mirrors the backend `noteCommentPrefix` in
+ * server/internal/handler/comment.go.
  */
 export const BUILTIN_COMMANDS: SlashCommandItem[] = [
   { id: "note", label: "note", descriptionKey: "note" },
 ];
-
-const SKILL_ITEM_PREFIX = "skill:";
 
 /** Marks a menu entry as a configured quick action rather than a built-in. */
 export const QUICK_ACTION_ITEM_PREFIX = "quick-action:";
@@ -328,13 +216,11 @@ function isSlashBoundary(doc: ProseMirrorNode, from: number): boolean {
   return isSlashTriggerBoundaryAfter(textBefore);
 }
 
-// Option A: `/` in comments is strictly for verbs — workspace Quick Actions
-// and built-in commands (`/note`). Skills moved cleanly to `$` so `/` never
-// collides with skills or hides them behind non-empty queries.
+// `/` in issue comments is strictly for verbs — workspace Quick Actions
+// and built-in commands (`/note`). Skills live exclusively on `$`.
 export function buildBuiltinCommandItems(
   query: string,
   quickActions: { id: string; name: string; description?: string }[] = [],
-  _skills: AgentSkillSummary[] = [],
 ): SlashCommandItem[] {
   const q = query.trim().toLowerCase();
   const actionItems: SlashCommandItem[] = quickActions
@@ -363,8 +249,8 @@ export interface BuiltinCommandSuggestionOptions {
    * every keystroke and catalog notification without remounting the editor.
    */
   getQuickActions?: () => { id: string; name: string; description?: string }[];
-  /** Reads enabled skills for the draft's current target agents when the query is nonempty. */
-  getSkills?: (editor: Editor) => AgentSkillSummary[];
+  /** Reads enabled skills for the draft's current target agents (consumed by the `$` skill picker). */
+  getSkills?: (editor: Editor) => AgentSkillRef[];
   subscribeQuickActions?: (refresh: () => void) => () => void;
   /**
    * Builds draft text synchronously from the cached catalog. Returning ""
@@ -410,16 +296,6 @@ export function createBuiltinCommandSuggestion(
         return;
       }
 
-      if (props.id.startsWith(SKILL_ITEM_PREFIX)) {
-        insertSlashSkill(
-          editor,
-          range,
-          props.id.slice(SKILL_ITEM_PREFIX.length),
-          props.label,
-        );
-        return;
-      }
-
       // Insert the plain-text prefix (e.g. "/note ") rather than a rich node,
       // so a menu selection and a hand-typed command are byte-identical and the
       // backend can detect the marker with a simple prefix match. The trailing
@@ -445,7 +321,6 @@ export function createBuiltinCommandSuggestion(
         ),
         query: props.query,
         command: props.command,
-        hideOnEmpty: true,
       }),
       onKeyDown: (ref, props) => ref?.onKeyDown(props) ?? false,
     }),

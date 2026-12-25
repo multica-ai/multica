@@ -8,18 +8,17 @@ import { FAILURE_REASON_I18N_KEYS } from "./components/tabs/task-failure";
 import { taskStatusConfig } from "./config";
 import { availabilityConfig, workloadConfig } from "./presence";
 
+// Global key-set parity across all 9 locales lives in `locales/parity.test.ts`.
+// This suite preserves the domain-specific invariants that schema parity does
+// not enforce: code-to-locale mappings, non-empty translated values, absence
+// of hardcoded labels in visual tables, and placeholder/semantic constraints.
 const LOCALES = { en, "zh-Hans": zhHans, ja, ko } as const;
 
-describe("task failure reason i18n parity across all 4 locales", () => {
+describe("task failure reason i18n contracts", () => {
   const expectedKeys = Object.values(FAILURE_REASON_I18N_KEYS).toSorted();
 
-  it("covers every mapped reason with the exact same key set", () => {
-    for (const [name, locale] of Object.entries(LOCALES)) {
-      expect(
-        Object.keys(locale.task_failure.reasons).toSorted(),
-        `${name}: task_failure.reasons keys drifted`,
-      ).toEqual(expectedKeys);
-    }
+  it("maps every task failure reason to an agents locale key", () => {
+    expect(Object.keys(en.task_failure.reasons).toSorted()).toEqual(expectedKeys);
   });
 
   it("keeps every failure label and the system-cancel fallback non-empty", () => {
@@ -36,21 +35,13 @@ describe("task failure reason i18n parity across all 4 locales", () => {
   });
 });
 
-/**
- * #7411: hardcoded English label tables living inside the translated package.
- * The visual configs must stay visual — the moment one of them carries a
- * human-readable string again, that string is untranslatable by construction
- * and no parity test over the JSON bundles can see it. So assert the absence
- * of the field itself, at the only place that can still notice.
- */
 describe("visual config tables carry no human-readable labels", () => {
-  const tables: Record<string, Record<string, object>> = {
-    taskStatusConfig,
-    availabilityConfig,
-    workloadConfig,
-  };
-
   it("exposes no `label` field on any visual entry", () => {
+    const tables: Record<string, Record<string, object>> = {
+      taskStatusConfig,
+      availabilityConfig,
+      workloadConfig,
+    };
     for (const [tableName, table] of Object.entries(tables)) {
       for (const [key, visual] of Object.entries(table)) {
         expect(
@@ -61,7 +52,7 @@ describe("visual config tables carry no human-readable labels", () => {
     }
   });
 
-  it("keeps every availability and workload value translated in all 4 locales", () => {
+  it("keeps every availability and workload value translated and non-empty", () => {
     for (const [name, locale] of Object.entries(LOCALES)) {
       for (const key of Object.keys(availabilityConfig)) {
         const value = (locale.availability as Record<string, string>)[key];
@@ -76,17 +67,11 @@ describe("visual config tables carry no human-readable labels", () => {
     }
   });
 
-  it("interpolates the presence status aria-label in all 4 locales", () => {
+  it("interpolates {{status}} without an untranslated English prefix in presence_status_aria", () => {
     for (const [name, locale] of Object.entries(LOCALES)) {
       const phrase = locale.presence_status_aria;
       expect(typeof phrase, `${name}: presence_status_aria missing`).toBe("string");
-      expect(
-        phrase.includes("{{status}}"),
-        `${name}: presence_status_aria lost {{status}}`,
-      ).toBe(true);
-      // The prefix is part of the accessible name, so it must be translated
-      // too — an English "Status:" in front of a localized word is the same
-      // bug in a smaller box.
+      expect(phrase.includes("{{status}}"), `${name}: presence_status_aria lost {{status}}`).toBe(true);
       if (name !== "en") {
         expect(
           phrase.toLowerCase().includes("status:"),
@@ -97,132 +82,58 @@ describe("visual config tables carry no human-readable labels", () => {
   });
 });
 
-/**
- * The transcript's Run details separates two audiences: `details_reason` heads
- * the localized `failure_reason` label, `details_diagnostics` heads the raw
- * English text the server persisted. Both headings must exist everywhere, and
- * they must not collapse into the same word — that would undo the distinction
- * the UI is making (#7411).
- */
-describe("failure reason vs raw diagnostics headings", () => {
-  it("ships both headings, distinct, in all 4 locales", () => {
+describe("agent locale semantic & placeholder invariants", () => {
+  it("keeps failure reason and raw diagnostics headings non-empty and distinct", () => {
     for (const [name, locale] of Object.entries(LOCALES)) {
       const reason = locale.transcript.details_reason;
       const diagnostics = locale.transcript.details_diagnostics;
       expect(typeof reason, `${name}: details_reason missing`).toBe("string");
       expect(typeof diagnostics, `${name}: details_diagnostics missing`).toBe("string");
+      expect(reason.length, `${name}: details_reason empty`).toBeGreaterThan(0);
       expect(diagnostics.length, `${name}: details_diagnostics empty`).toBeGreaterThan(0);
-      expect(diagnostics, `${name}: diagnostics heading duplicates the reason heading`).not.toBe(
-        reason,
-      );
+      expect(
+        diagnostics,
+        `${name}: diagnostics heading duplicates the reason heading`,
+      ).not.toBe(reason);
     }
   });
-});
 
-/**
- * Verify new access-scope / bulk-access keys are present in every locale
- * with the same key set. This prevents silent regressions where one locale
- * gets a key added while the others lag (the i18next parity bug the
- * learnings researcher flagged).
- */
-describe("access-scope i18n parity across all 4 locales", () => {
-  const accessScopeKeys = [
-    "access.scope_labels.workspace",
-    "access.scope_labels.specific_people",
-    "access.scope_labels.owner_only",
-  ];
-
-  const bulkKeys = [
-    "row_actions.set_access",
-    "row_actions.set_access_dialog_title",
-    "row_actions.set_access_applies_to_other",
-    "row_actions.set_access_skipped",
-    "row_actions.set_access_dialog_confirm",
-    "row_actions.set_access_bulk_partial",
-  ];
-
-  const toolbarKeys = ["toolbar.section_access"];
-
-  const ALL_NEW_KEYS = [...accessScopeKeys, ...bulkKeys, ...toolbarKeys];
-
-  it("all new keys are present in all 4 locales", () => {
+  it("keeps access-scope and bulk-access strings non-empty with valid {{count}} tokens", () => {
+    const keys = [
+      "access.scope_labels.workspace",
+      "access.scope_labels.specific_people",
+      "access.scope_labels.owner_only",
+      "row_actions.set_access",
+      "row_actions.set_access_dialog_title",
+      "row_actions.set_access_applies_to_other",
+      "row_actions.set_access_skipped",
+      "row_actions.set_access_dialog_confirm",
+      "row_actions.set_access_bulk_partial",
+      "toolbar.section_access",
+    ];
     for (const [name, loc] of Object.entries(LOCALES)) {
-      for (const key of ALL_NEW_KEYS) {
-        const parts = key.split(".");
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        let node: any = loc as any;
-        for (const p of parts) {
-          node = node?.[p];
-        }
-        expect(node, `${name}: ${key} missing`).toBeDefined();
+      for (const key of keys) {
+        const node = key.split(".").reduce<unknown>(
+          (cur, part) => (cur && typeof cur === "object" ? (cur as Record<string, unknown>)[part] : undefined),
+          loc,
+        );
         expect(typeof node, `${name}: ${key} not a string`).toBe("string");
-        expect(String(node).length > 0, `${name}: ${key} is empty`).toBe(true);
-      }
-    }
-  });
-
-  it("interpolation tokens use double-brace {{count}} everywhere", () => {
-    for (const [name, loc] of Object.entries(LOCALES)) {
-      for (const key of ["row_actions.set_access_applies_to_other", "row_actions.set_access_skipped", "row_actions.set_access_bulk_partial"]) {
-        const parts = key.split(".");
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        let node: any = loc as any;
-        for (const p of parts) {
-          node = node?.[p];
-        }
+        expect(String(node).length, `${name}: ${key} is empty`).toBeGreaterThan(0);
         if (typeof node === "string" && /\{count\}/.test(node) && !/\{\{count\}\}/.test(node)) {
           throw new Error(`${name}: ${key} uses {count} instead of {{count}}`);
         }
       }
     }
   });
-});
 
-/**
- * The transcript's multi-file patch summary is handed the number of files
- * *beyond* the named one. A translation that phrases this as a total silently
- * under-reports by one — "a.go 等 2 个文件" reads as two files including a.go
- * when three changed. English hides the distinction ("+2 more"), so it has to
- * be pinned per locale.
- */
-describe("transcript patch summary i18n", () => {
-  const KEY = "transcript.patch_summary_more";
-
-  const read = (loc: object): unknown =>
-    KEY.split(".").reduce<unknown>(
-      (node, part) =>
-        node !== null && typeof node === "object"
-          ? (node as Record<string, unknown>)[part]
-          : undefined,
-      loc,
-    );
-
-  const phraseOf = (loc: object): string => {
-    const node = read(loc);
-    return typeof node === "string" ? node : "";
-  };
-
-  it("is present in all 4 locales", () => {
-    for (const [name, loc] of Object.entries(LOCALES)) {
-      expect(typeof read(loc), `${name}: ${KEY} missing`).toBe("string");
-      expect(phraseOf(loc).length > 0, `${name}: ${KEY} is empty`).toBe(true);
-    }
-  });
-
-  it("interpolates {{path}} and {{extra}} in every locale", () => {
-    for (const [name, loc] of Object.entries(LOCALES)) {
-      const phrase = phraseOf(loc);
-      expect(phrase.includes("{{path}}"), `${name}: ${KEY} lost {{path}}`).toBe(true);
-      expect(phrase.includes("{{extra}}"), `${name}: ${KEY} lost {{extra}}`).toBe(true);
-    }
-  });
-
-  // `count` is i18next's plural selector — this namespace already uses it that
-  // way for events_one/events_other. Reusing it here for a plain number ties
-  // the string to plural resolution it does not want.
-  it("does not use the reserved {{count}} token", () => {
-    for (const [name, loc] of Object.entries(LOCALES)) {
-      expect(phraseOf(loc).includes("{{count}}"), `${name}: ${KEY} must use {{extra}}`).toBe(false);
+  it("keeps transcript.patch_summary_more non-empty with {{path}} and {{extra}} (no {{count}})", () => {
+    for (const [name, locale] of Object.entries(LOCALES)) {
+      const phrase = locale.transcript.patch_summary_more;
+      expect(typeof phrase, `${name}: patch_summary_more missing`).toBe("string");
+      expect(phrase.length, `${name}: patch_summary_more empty`).toBeGreaterThan(0);
+      expect(phrase.includes("{{path}}"), `${name}: lost {{path}}`).toBe(true);
+      expect(phrase.includes("{{extra}}"), `${name}: lost {{extra}}`).toBe(true);
+      expect(phrase.includes("{{count}}"), `${name}: must use {{extra}}`).toBe(false);
     }
   });
 });

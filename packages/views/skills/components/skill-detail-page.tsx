@@ -103,6 +103,7 @@ import {
 } from "./skill-list-actions";
 import { RefreshSkillDialog } from "./refresh-skill-dialog";
 import { SkillVersionsTab } from "./skill-versions-tab";
+import { SkillMarkdownLinkProvider } from "../markdown-links";
 import { useT } from "../../i18n";
 
 type DraftFile = { id?: string; path: string; content: string };
@@ -243,17 +244,27 @@ function Notice({
   );
 }
 
+/** Height of the clamped overview, in rem. Matches its `max-h-80`. */
+const COLLAPSED_CONTENT_REM = 20;
+
 /**
  * SKILL.md as it reads, frontmatter stripped since name and description are
  * properties of their own. Clamped, with a toggle only when something is
  * clamped: a long skill would otherwise push every section below it out of
  * sight.
  */
-function SkillContentPreview({ content }: { content: string }) {
+function SkillContentPreview({
+  content,
+  expanded,
+  onToggle,
+}: {
+  content: string;
+  expanded: boolean;
+  onToggle: () => void;
+}) {
   const { t } = useT("skills");
   const { t: tCommon } = useT("common");
   const body = useMemo(() => parseFrontmatter(content).body, [content]);
-  const [expanded, setExpanded] = useState(false);
   const [clamped, setClamped] = useState(false);
   const frameRef = useRef<HTMLDivElement | null>(null);
   const innerRef = useRef<HTMLDivElement | null>(null);
@@ -261,8 +272,13 @@ function SkillContentPreview({ content }: { content: string }) {
   const measure = useCallback(() => {
     const frame = frameRef.current;
     const inner = innerRef.current;
-    if (!frame || !inner || expanded) return;
-    setClamped(inner.scrollHeight > frame.clientHeight + 1);
+    if (!frame || !inner) return;
+    // Expanded, the frame is as tall as its content, so compare against the
+    // height it would collapse to.
+    const limit = expanded
+      ? COLLAPSED_CONTENT_REM * parseFloat(getComputedStyle(document.documentElement).fontSize)
+      : frame.clientHeight;
+    setClamped(inner.scrollHeight > limit + 1);
   }, [expanded]);
 
   useLayoutEffect(() => {
@@ -294,10 +310,10 @@ function SkillContentPreview({ content }: { content: string }) {
           />
         )}
       </div>
-      {(clamped || expanded) && (
+      {clamped && (
         <button
           type="button"
-          onClick={() => setExpanded((value) => !value)}
+          onClick={onToggle}
           className="flex h-9 w-full items-center px-4 text-caption text-muted-foreground transition-colors hover:text-foreground focus-visible:text-foreground focus-visible:outline-none"
         >
           {expanded
@@ -331,7 +347,7 @@ function SupportingFileList({
             key={path}
             type="button"
             onClick={() => onOpen(path)}
-            className="group/file flex h-10 w-full items-center gap-2.5 px-3 text-left text-body transition-colors hover:bg-accent/50 focus-visible:bg-accent/50 focus-visible:outline-none"
+            className="group/file flex h-10 w-full items-center gap-2 px-3 text-left text-body transition-colors hover:bg-accent/50 focus-visible:bg-accent/50 focus-visible:outline-none"
           >
             <Icon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
             <span className="min-w-0 flex-1 truncate font-mono text-caption">
@@ -358,7 +374,7 @@ function UsedByList({ agents }: { agents: Agent[] }) {
   return (
     <ObjectSectionCard>
       {agents.map((a) => (
-        <div key={a.id} className="flex min-h-11 items-center gap-2.5 px-3 py-2">
+        <div key={a.id} className="flex min-h-11 items-center gap-2 px-3 py-2">
           <ActorAvatar
             name={a.name}
             initials={a.name.slice(0, 2).toUpperCase()}
@@ -455,6 +471,7 @@ export function SkillDetailPage({ skillId }: { skillId: string }) {
   // and survives switching files. It used to live inside FileViewer, which the
   // per-file `key` remounted — every file switch silently snapped back.
   const [fileMode, setFileMode] = useState<FileMode>("preview");
+  const [contentExpanded, setContentExpanded] = useState(false);
   // Which file's editor is waiting for the caret. A path rather than a boolean
   // so a request raised for one row cannot land in another row's editor if the
   // selection moves before the effect runs.
@@ -648,6 +665,11 @@ export function SkillDetailPage({ skillId }: { skillId: string }) {
     if (add && canEdit) setAddingFile(true);
     setActiveView("files");
     navigation.push(viewHref("files"));
+  };
+
+  const openMarkdownFile = (path: string) => {
+    setFileMode("preview");
+    openFiles(path);
   };
 
   const openVersions = () => {
@@ -1049,7 +1071,11 @@ export function SkillDetailPage({ skillId }: { skillId: string }) {
           </>
         }
       >
-        <SkillContentPreview content={content} />
+        <SkillContentPreview
+          content={content}
+          expanded={contentExpanded}
+          onToggle={() => setContentExpanded((value) => !value)}
+        />
       </ObjectSection>
 
       <ObjectSection
@@ -1175,11 +1201,20 @@ export function SkillDetailPage({ skillId }: { skillId: string }) {
         actions={headerActions}
         panel={panel}
       >
-        {activeView === "files"
-          ? filesView
-          : activeView === "versions"
-            ? versionsView
-            : overview}
+        <SkillMarkdownLinkProvider
+          currentPath={activeView === "files" ? selectedPath : SKILL_MD}
+          fileMap={fileMap}
+          onOpen={openMarkdownFile}
+          onSameFileAnchor={
+            activeView === "overview" ? () => setContentExpanded(true) : undefined
+          }
+        >
+          {activeView === "files"
+            ? filesView
+            : activeView === "versions"
+              ? versionsView
+              : overview}
+        </SkillMarkdownLinkProvider>
       </ObjectPage>
 
       {/* Dirty-only and floating, matching the skills list batch toolbar;

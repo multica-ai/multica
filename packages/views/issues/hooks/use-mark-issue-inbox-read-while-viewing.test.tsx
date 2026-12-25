@@ -54,6 +54,7 @@ function setUnreadSummary(count: number) {
 
 beforeEach(() => {
   client = createQueryClient();
+  client.setDefaultOptions({ queries: { ...client.getDefaultOptions().queries, retryDelay: 0 } });
   foreground.value = true;
   wsHandlers.clear();
   reconnectHandlers.current = null;

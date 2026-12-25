@@ -197,11 +197,11 @@ existed are fixed without a backfill.
 
 | Variable | Description |
 |----------|-------------|
-| `COOKIE_DOMAIN` | Optional `Domain` attribute for session + CloudFront cookies. **Leave empty** for single-host deployments (localhost, LAN IP, or a single hostname). Only set it when the frontend and backend sit on different subdomains of one registered domain (e.g. `.example.com`). **Do not use an IP literal** — RFC 6265 forbids IP addresses in the cookie `Domain` attribute and browsers will drop such `Set-Cookie` headers. |
+| `COOKIE_DOMAIN` | Optional `Domain` attribute for session + CloudFront cookies. **Leave empty** for single-host deployments (localhost, LAN IP, or a single hostname). For browser requests to a separate API subdomain, use the narrowest shared parent (e.g. `.example.com`). **Do not use an IP literal** — RFC 6265 forbids IP addresses in the cookie `Domain` attribute and browsers will drop such `Set-Cookie` headers. |
 
 The `Secure` flag on session cookies is derived automatically from the scheme of `FRONTEND_ORIGIN`: HTTPS origins get `Secure` cookies; plain-HTTP origins (LAN / private-network self-host) get non-secure cookies so the browser can actually store them.
 
-If the frontend and backend are served from different hostnames, `COOKIE_DOMAIN` is **required**, not optional: the browser must be able to read the `multica_csrf` cookie from the page's own origin to send the `X-CSRF-Token` header, and without it every write request fails with `403 {"error":"CSRF validation failed"}`. Scope it to the narrowest parent domain that covers both hosts — it also shares the `multica_auth` session cookie with every host under that domain. See [Reverse Proxy](#reverse-proxy) for the full split-domain configuration and its trust requirements.
+Leave `COOKIE_DOMAIN` empty when the browser uses the app host for both the UI and API, even if daemons use a separate API host. When the browser calls a different API host directly, it needs a shared cookie domain to read the CSRF value and send the `X-CSRF-Token` header on writes. That domain also shares the `multica_auth` session cookie with every host under it. See [Reverse Proxy](#reverse-proxy) for the split-domain configuration and its trust requirements.
 
 ### Server
 
@@ -263,7 +263,7 @@ Docs work without it: every edit saves through the API. The `collab` service add
 | `COLLAB_INTERNAL_URL` | backend | Where the backend reaches collab. Compose derives `http://collab:8095` from `COLLAB_SECRET`; set it only when collab runs elsewhere. Live editing is off whenever this or `COLLAB_SECRET` is empty. |
 | `COLLAB_CALLBACK_ADDR` | backend | Listen address of the backend's collab callbacks, where collab loads and stores docs (default `:8096`). It is separate from the public port so that no reverse proxy or published port reaches it: anyone who can call it with the secret reads and writes every workspace's docs. The public port answers these paths with 403. |
 | `MULTICA_API_URL` | collab | Where collab reaches those callbacks. Compose sets `http://backend:8096`. |
-| `COLLAB_MAX_SOCKETS_PER_CLIENT` | backend | Live editing WebSockets one client IP may hold open through `/collab` (default 100; one per tab). Uses the same `RATE_LIMIT_TRUSTED_PROXIES` as the rate limiters to find the client IP behind a proxy. |
+| `COLLAB_MAX_SOCKETS_PER_CLIENT` | backend | Live editing WebSockets one client IP may hold open through `/collab` (default 100; one per tab). Uses `MULTICA_TRUSTED_PROXIES` to find the client IP behind a proxy. |
 | `COLLAB_MAX_CONNECTIONS_PER_ACTOR`, `COLLAB_MAX_DOCUMENTS_PER_WORKSPACE` | collab | Live connections one person or agent may hold (default 100), and docs one workspace may keep open at once (default 500). Past either, new joins fall back to saving through the API. |
 | `COLLAB_MAX_HEAP_RATIO` | collab | Share of the Node heap limit past which collab loads no further docs (default 0.8). Set the heap limit below the container's memory limit with `NODE_OPTIONS=--max-old-space-size=<MB>`. |
 | `COLLAB_MAX_MESSAGE_BYTES` | collab | Largest WebSocket message accepted, before authentication too (default 8 MiB). |
@@ -491,12 +491,12 @@ Migrations reference four extensions:
 and in the official `postgres:17` image), so neither hard requirement needs a
 custom image.
 
-`pg_bigm` is optional and only affects **CJK search quality** — bigram indexes
-are far more selective than trigram ones for Chinese, Japanese, and Korean text.
-Search works without it: migrations 138–142 install portable `pg_trgm` fallback
-indexes covering every column the search handlers touch. Installing `pg_bigm`
-does require a custom image or a source build — the bundled
-`pgvector/pgvector:pg17` image does not ship it either.
+Search works without `pg_bigm`. Its bigram indexes help with short search terms,
+including Chinese, Japanese, and Korean text. The bundled `pgvector/pgvector:pg17`
+image uses `pg_trgm` fallbacks. For issue titles, project titles, and project
+descriptions, the migration runner drops a fallback only when the corresponding
+bigram index is usable. If you later remove that index, follow the
+[rebuild instructions](server/cmd/migrate/README.md#title-search-trigram-fallback-retirement).
 
 > Because `pg_bigm` and `pg_cron` are installed conditionally, a row in
 > `schema_migrations` proves the migration ran, not that its objects exist. Run
@@ -538,15 +538,27 @@ The Usage and Runtime dashboards read from `task_usage_hourly`, a derived table 
 
 ### How the in-process scheduler works
 
-Every backend replica ticks every 30 seconds and tries to claim the current 5-minute UTC plan in `sys_cron_executions`. The unique key `(job_name, scope_kind, scope_id, plan_time)` makes the claim a single-winner contest across all replicas, so multi-instance deployments do not double-write. The handler then calls `SELECT rollup_task_usage_hourly()`; the SQL function holds advisory lock `4246` internally, so a stray `pg_cron` job or manual call can run alongside the scheduler without ever colliding on the rollup itself. Inspect the audit table for steady-state operation:
+Every backend replica checks for work every 30 seconds. One replica claims each five-minute UTC plan in `sys_cron_executions`. The first call, `rollup_task_usage_hourly()`, advances the watermark by up to one day, stopping five minutes short of the present. It recomputes at most six distinct hourly buckets and queues the rest in `task_usage_hourly_dirty`.
+
+For up to two minutes from the start of that call, the scheduler can start additional batches with `rollup_task_usage_hourly_drain()`. Each batch recomputes up to six hours in a separate transaction. Both functions take advisory lock `4246`. If another writer holds the lock, the first call returns zero and the drain returns `NULL`.
+
+A `SUCCESS` row can still leave work for the next run. Compare the watermark across runs and check for queued rows older than it. The `drain_batches` count excludes the first call.
 
 ```sql
 SELECT plan_time, status, attempt, runner_id,
+       result->>'watermark_after' AS watermark_after,
+       result->>'drain_batches' AS drain_batches,
        error_code, error_msg, started_at, finished_at
   FROM sys_cron_executions
  WHERE job_name = 'rollup_task_usage_hourly'
  ORDER BY plan_time DESC
  LIMIT 20;
+
+SELECT s.watermark_at,
+       EXISTS (SELECT 1 FROM task_usage_hourly_dirty d
+               WHERE d.enqueued_at < s.watermark_at) AS pending_before_watermark
+FROM task_usage_hourly_rollup_state s
+WHERE s.id = 1;
 ```
 
 ### Compatibility — existing `pg_cron` registrations
@@ -558,11 +570,11 @@ SELECT cron.unschedule('rollup_task_usage_hourly')
   FROM cron.job WHERE jobname = 'rollup_task_usage_hourly';
 ```
 
-External cron / systemd / Kubernetes `CronJob` setups that call `SELECT rollup_task_usage_hourly()` directly are also still valid — they were the only option before MUL-2957 and remain a supported compatibility path. They are no longer the recommended setup; new deployments should rely on the in-process scheduler.
+An external cron job, systemd timer, or Kubernetes `CronJob` that calls `SELECT rollup_task_usage_hourly()` runs just the first batch. Keep the built-in scheduler running to process the remaining queue.
 
 ### Standalone backfill command
 
-`rollup_task_usage_hourly()` only processes new buckets after it starts running. If you already have `task_usage` rows from before the rollup was claimed for the first time — most commonly when upgrading from `v0.3.4` to `v0.3.5+` on a database that already has months of usage — you can run `backfill_task_usage_hourly` to seed historical buckets:
+The scheduler revisits queued hours, including historical hours affected by a project move. If older usage predates the watermark and is missing from both the rollup and the queue, use `backfill_task_usage_hourly` to rebuild historical buckets.
 
 ```bash
 # Docker Compose
@@ -624,6 +636,34 @@ REMOTE_API_URL=http://localhost:8080 pnpm start
 
 In production, put a reverse proxy in front of both the backend and frontend to handle TLS and routing.
 
+### Auth rate limiting behind a proxy
+
+The backend limits sign-in requests by IP even when `REDIS_URL` is unset,
+using an in-memory limiter. By default it uses the connecting peer's address,
+so clients behind the same proxy share a limit.
+
+If the browser signs in on the app domain, route `POST /auth/*` directly
+from Caddy to the backend, even if daemons use a separate API domain.
+Use the auth block in the single-domain example on the app host. This keeps
+`GET /auth/callback` on the frontend. If the browser calls the API domain
+directly, the API proxy already forwards those requests to the backend.
+
+Set `MULTICA_TRUSTED_PROXIES` on the backend to a comma-separated list
+of trusted proxy CIDRs so it can use `X-Forwarded-For`. At the public edge,
+replace client-supplied forwarding headers with the verified client address.
+If there are multiple proxies, verify each trusted hop in the chain.
+
+Every trusted proxy must write plain IP addresses to `X-Forwarded-For`, without
+a port. The backend reads the chain from right to left and stops at the first
+entry that is blank or not an IP address, such as `203.0.113.50:4711` or
+`unknown`. It then limits by the connecting proxy's address, so clients behind
+that proxy share a limit.
+
+For a container deployment, check the proxy's peer IP as seen by the backend.
+Use a single `/32` for that IPv4 address (`/128` for IPv6). Avoid trusting
+the entire Docker subnet, which could also include the frontend and other
+containers. Recheck the address after recreating the proxy.
+
 ### Caddy (Recommended)
 
 **Single-domain layout** — frontend and backend served on the same hostname (this is what `docker-compose.selfhost.yml` defaults to):
@@ -631,11 +671,20 @@ In production, put a reverse proxy in front of both the backend and frontend to 
 ```
 multica.example.com {
     # WebSocket route — must come before the catch-all
-    @multica_ws path /ws /ws/* /collab
+    @multica_ws path /ws /ws/* /collab /api/daemon/ws
     handle @multica_ws {
         reverse_proxy localhost:8080 {
             flush_interval -1
         }
+    }
+
+    # Send auth API requests directly to the backend for per-IP limits.
+    @multica_auth {
+        method POST
+        path /auth/*
+    }
+    handle @multica_auth {
+        reverse_proxy localhost:8080
     }
 
     # Everything else → frontend
@@ -653,7 +702,7 @@ app.example.com {
 }
 
 api.example.com {
-    @multica_ws path /ws /ws/* /collab
+    @multica_ws path /ws /ws/* /collab /api/daemon/ws
     handle @multica_ws {
         reverse_proxy localhost:8080 {
             flush_interval -1
@@ -705,7 +754,17 @@ server {
         proxy_set_header X-Forwarded-Proto $scheme;
     }
 
-    # WebSocket support
+    # Daemon WebSocket
+    location = /api/daemon/ws {
+        proxy_pass http://localhost:8080;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_set_header Host $host;
+        proxy_read_timeout 86400;
+    }
+
+    # Browser WebSocket
     location /ws {
         proxy_pass http://localhost:8080;
         proxy_http_version 1.1;
@@ -732,6 +791,8 @@ When using separate domains for frontend and backend, set these environment vari
 ```bash
 # Backend
 FRONTEND_ORIGIN=https://app.example.com
+MULTICA_APP_URL=https://app.example.com
+MULTICA_PUBLIC_URL=https://api.example.com
 CORS_ALLOWED_ORIGINS=https://app.example.com
 COOKIE_DOMAIN=.example.com           # narrowest parent covering both hosts — read the scope warning below
 
@@ -745,9 +806,9 @@ NEXT_PUBLIC_WS_URL=wss://api.example.com/ws
 >
 > This bites on upgrade: before v0.4.10 `NEXT_PUBLIC_API_URL` was inert in the published images, so a wrong value sat in `.env` doing nothing. v0.4.10 wired it through, and the stale value took effect. If you upgraded and the UI loads but nothing else does, check this variable first, then recreate the frontend container (`docker compose ... up -d --force-recreate frontend`) so the new value is picked up.
 
-> **`COOKIE_DOMAIN` is required in this setup — omitting it breaks every write.** The web app authenticates with an HttpOnly `multica_auth` cookie plus a JS-readable `multica_csrf` cookie, and sends the CSRF value as an `X-CSRF-Token` header on every non-GET request. Both cookies are host-only unless `COOKIE_DOMAIN` is set, so a frontend on `app.example.com` cannot read a cookie issued by `api.example.com`. The header is then never sent and the backend rejects the request with `403 {"error":"CSRF validation failed"}` — while GET requests keep working, so the app renders but nothing can be created or edited.
+> **Set `COOKIE_DOMAIN` when the browser calls the API subdomain directly.** The web app uses an HttpOnly `multica_auth` cookie and reads `multica_csrf_session` (falling back to `multica_csrf`) to set the `X-CSRF-Token` header. Without a shared cookie domain, the page on `app.example.com` cannot read CSRF cookies issued by `api.example.com`. Reads can work while writes fail with `403 {"error":"CSRF validation failed"}`.
 >
-> After changing `COOKIE_DOMAIN`, delete the existing `multica_auth` / `multica_csrf` cookies on **both** hosts and log in again. Stale host-only cookies otherwise sit alongside the new domain-scoped ones and the browser sends both.
+> After changing `COOKIE_DOMAIN`, delete the existing `multica_auth`, `multica_csrf_session`, and `multica_csrf` cookies on **both** hosts and log in again. Stale host-only cookies otherwise sit alongside the new domain-scoped ones and the browser sends both.
 
 > **Scope `COOKIE_DOMAIN` as narrowly as possible.** The same value also scopes `multica_auth`, the session JWT, and the browser then sends it to **every** host under that domain. `HttpOnly` only stops page scripts from reading the cookie — it does not stop the server behind a sibling subdomain from receiving it on every request. Use the narrowest parent that still covers both hosts: for `agent.example.com` + `api.agent.example.com` that is `.agent.example.com`, **not** `.example.com`, which would also hand your users' session cookie to unrelated hosts such as a separately deployed `docs.example.com`.
 
@@ -765,6 +826,8 @@ A separate API domain is not required. Leave `NEXT_PUBLIC_API_URL` and `NEXT_PUB
 ```bash
 # Backend
 FRONTEND_ORIGIN=https://app.example.com
+MULTICA_APP_URL=https://app.example.com
+MULTICA_PUBLIC_URL=https://app.example.com
 CORS_ALLOWED_ORIGINS=https://app.example.com
 COOKIE_DOMAIN=                       # empty: cookies are host-only on app.example.com, which is correct here
 
@@ -774,10 +837,21 @@ NEXT_PUBLIC_WS_URL=                  # empty
 REMOTE_API_URL=http://backend:8080   # upstream for /v1, /api, /auth, /health, and the MCP/OAuth paths listed below
 ```
 
-Serve everything from the single `app.example.com` vhost. HTTP works out of the box, because the frontend forwards `/v1`, `/api`, `/auth`, `/health`, `/mcp`, `/w/:slug/mcp`, `/.well-known/oauth-*`, `/.well-known/openid-configuration`, and `/oauth/{register,token,revoke}` to `REMOTE_API_URL` (while rendering `/oauth/authorize` in the web app). WebSockets do **not** go through those rewrites, so add a block for `/ws` and `/collab` to the frontend vhost that reaches the backend directly:
+Serve everything from the single `app.example.com` vhost. The frontend forwards `/v1`, `/api`, `/auth`, `/health`, `/mcp`, `/w/:slug/mcp`, `/.well-known/oauth-*`, `/.well-known/openid-configuration`, and `/oauth/{register,token,revoke}` to `REMOTE_API_URL` (while rendering `/oauth/authorize` in the web app).
+
+Route WebSockets directly to the backend for browsers (`/ws`), live document editing (`/collab`) and daemons (`/api/daemon/ws`). If the daemon cannot establish its WebSocket connection, it falls back to polling. If you set `MULTICA_DAEMON_SERVER_URL`, it overrides `MULTICA_PUBLIC_URL` for daemon setup. Make sure the host it names also forwards `/api/daemon/ws`.
 
 ```nginx
 # Add to the app.example.com server block above
+location = /api/daemon/ws {
+    proxy_pass http://localhost:8080;
+    proxy_http_version 1.1;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection "upgrade";
+    proxy_set_header Host $host;
+    proxy_read_timeout 86400;
+}
+
 location /ws {
     proxy_pass http://localhost:8080;
     proxy_http_version 1.1;
@@ -846,7 +920,7 @@ The backend exposes public health endpoints:
 
 ```text
 GET /health
-→ {"status":"ok"}
+→ {"status":"ok","pid":1234,"commit":"unknown","started_at":"2026-01-01T00:00:00Z"}
 
 GET /readyz
 → {"status":"ok","checks":{"db":"ok","migrations":"ok"}}
@@ -855,10 +929,11 @@ GET /healthz
 → same response as /readyz
 ```
 
-Use `/health` for basic liveness / reachability checks. Use `/readyz` for
-dependency-aware readiness probes and external monitoring that should fail when
-the database is unavailable or migrations are not fully applied. `/healthz` is
-kept as an alias for operator familiarity.
+Use `/health` for liveness. The process ID, build commit and start time in the
+example identify the responding process. Use `/readyz` (or its alias `/healthz`)
+for readiness. On HTTP 503, a failed database check reports `db` as `error`
+and `migrations` as `unknown`. A missing migration reports `migrations` as
+`out_of_date`. The server caches readiness results for three seconds.
 
 ## Prometheus Metrics
 

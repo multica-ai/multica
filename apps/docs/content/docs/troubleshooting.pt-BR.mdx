@@ -139,6 +139,8 @@ Abra o **log de execução** da tarefa e confira o status atual da execução e 
 3. O agente ainda tem margem de concorrência disponível?
 4. O daemon ainda tem capacidade global de execução?
 
+A barra inferior só avisa sobre execuções que aguardam suas próprias máquinas offline. Se o runtime pertencer a um colega, peça a ele que coloque a máquina online novamente.
+
 Um agente executa no máximo 6 execuções simultâneas por padrão; um único daemon executa no máximo 20. Ao atingir o limite, novas execuções ficam na fila até que uma ativa termine. As execuções também continuam na fila enquanto o runtime está offline; elas só falham quando o runtime deixa de enviar heartbeats por mais tempo do que a janela de reconexão e a própria execução aguardou por esse mesmo tempo, então uma fila longa atrás de um runtime ocupado nunca expira por espera, e atribuir trabalho a uma máquina já offline ainda oferece a janela completa para trazê-la de volta.
 
 ```bash
@@ -197,6 +199,21 @@ Para restaurar o acesso:
 3. Reinicie o daemon da mesma forma que o iniciou: `multica daemon restart`, ou `launchctl kickstart -k gui/$(id -u)/<label>` para um LaunchAgent.
 
 Repita isso após cada atualização da CLI. A atualização automática vem ativada por padrão apenas para daemons conectados ao Multica Cloud; inicie o daemon com `--no-auto-update` para que atualizações aconteçam apenas quando você as executar. A CLI empacotada no [Multica Desktop](/desktop-app) é assinada com um Developer ID, portanto suas permissões sobrevivem às atualizações.
+
+</Accordion>
+<Accordion title="O Hermes não encontra um login para um perfil nomeado" id="hermes-cannot-find-a-login-for-a-named-profile" value="hermes-cannot-find-a-login-for-a-named-profile">
+
+Se um agente usa um perfil nomeado do Hermes, as execuções dele podem falhar com `No Codex credentials stored`, mesmo que `hermes -p <name>` funcione no seu terminal. Se o agente define o próprio modelo, o erro também pode ser `model_resolution_failed`.
+
+Quando você executa o Hermes diretamente, um perfil nomeado pode usar logins salvos no perfil padrão. O Multica dá a cada execução seu próprio home do Hermes, que usa os logins do próprio perfil nomeado, mas não os que estão salvos apenas no perfil padrão. Isso não vale só para o Codex: outros provedores em que você entrou apenas no perfil padrão também são afetados. As chaves de API no `.env` do próprio perfil nomeado continuam funcionando.
+
+Faça login no perfil nomeado uma vez e inicie uma nova execução:
+
+```bash
+hermes -p <name> auth add openai-codex --type oauth
+```
+
+Substitua `<name>` e `openai-codex` pelo seu perfil e provedor. Mantenha o `-p <name>`: o comando na mensagem do Hermes não o inclui e, executado como está, não faz login no perfil nomeado.
 
 </Accordion>
 <Accordion title="Execuções do Hermes reinstalam dependências após você usar a CLI do Hermes" id="hermes-runs-reinstall-dependencies-after-you-use-the-hermes-cli" value="hermes-runs-reinstall-dependencies-after-you-use-the-hermes-cli">
@@ -273,26 +290,36 @@ Com Docker Compose, o volume padrão `backend_uploads` armazena os anexos locais
 </Accordion>
 <Accordion title="Análises mostram zero" id="usage-shows-zero" value="usage-shows-zero">
 
-A página Análises lê consolidações por hora, não o uso bruto de cada execução. Verifique primeiro os dados brutos e a tabela consolidada:
+O painel lê os totais por hora. Confirme se há dados brutos e agregados e verifique o histórico do agendador e a fila.
 
 ```sql
-SELECT count(*) FROM task_usage;
-SELECT count(*) FROM task_usage_hourly;
+SELECT EXISTS (SELECT 1 FROM task_usage) AS has_usage,
+       EXISTS (SELECT 1 FROM task_usage_hourly) AS has_rollups;
 
-SELECT plan_time, status, error_code, error_msg
+SELECT plan_time, status, error_code, error_msg,
+       result->>'watermark_after' AS watermark_after,
+       result->>'drain_batches' AS drain_batches
 FROM sys_cron_executions
 WHERE job_name = 'rollup_task_usage_hourly'
 ORDER BY plan_time DESC
 LIMIT 20;
+
+SELECT s.watermark_at,
+       EXISTS (SELECT 1 FROM task_usage_hourly_dirty d
+               WHERE d.enqueued_at < s.watermark_at) AS pending_before_watermark
+FROM task_usage_hourly_rollup_state s
+WHERE s.id = 1;
 ```
 
-Se `task_usage` tiver linhas, a tabela consolidada estiver vazia e os registros do agendador mostrarem falhas, confirme primeiro que todas as migrações foram aplicadas; se a migração 103 rejeitou a atualização, veja [A migração 103 bloqueia uma atualização](#migration-103-blocks-an-upgrade). Você também pode executar uma consolidação manualmente para separar problemas de SQL de problemas de agendamento:
+Cada transação recalcula até seis períodos distintos de uma hora. Mesmo com `SUCCESS`, pode haver períodos pendentes. Se `pending_before_watermark` for verdadeiro, compare as próximas execuções. A marca temporal indica até onde o agendador leu os dados e `drain_batches` conta os lotes processados depois do primeiro.
+
+Em caso de falha, verifique os erros registrados e confirme que as migrações terminaram. Consulte [A migração 103 bloqueia uma atualização](#migration-103-blocks-an-upgrade). Para testar o SQL diretamente, esta chamada opcional **grava** no máximo um lote.
 
 ```sql
 SELECT rollup_task_usage_hourly();
 ```
 
-Se os números ficarem corretos após uma execução manual, a função de consolidação funciona e o problema está no agendador interno do backend; o SQL manual preenche apenas uma consolidação e não restaura o agendamento. As consolidações por hora são executadas pelo agendador interno do backend — você não precisa configurar o pg_cron por conta própria.
+O resultado também pode ser 0 quando outro processo detém o bloqueio. Uma chamada não basta para diagnosticar o agendador nem para esvaziar uma fila grande. O backend executa o processo a cada cinco minutos sem precisar de `pg_cron`.
 
 </Accordion>
 <Accordion title="A migração 103 bloqueia uma atualização" id="migration-103-blocks-an-upgrade" value="migration-103-blocks-an-upgrade">

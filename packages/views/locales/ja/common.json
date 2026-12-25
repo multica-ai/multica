@@ -144,5 +144,9 @@
   },
   "navigation": {
     "open_in_new_tab": "新しいタブで開く"
+  },
+  "date_input": {
+    "placeholder": "例: fri、in 2 weeks、dec 25...",
+    "invalid": "fri、in 2 weeks、dec 25 などの日付を入力してください。"
   }
 }

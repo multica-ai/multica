@@ -7,9 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
-	"net/netip"
 	"net/url"
 	"strings"
 	"sync"
@@ -25,7 +25,7 @@ import (
 )
 
 var (
-	pngBytes  = append([]byte{0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A}, make([]byte, 64)...)
+	pngBytes  = []byte("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x50\x00\x00\x00\x28\x08\x02\x00\x00\x00\xe6\x02\xea\x56") // 80x40
 	jpegBytes = append([]byte{0xFF, 0xD8, 0xFF, 0xE0}, make([]byte, 64)...)
 	svgBytes  = []byte(`<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>`)
 )
@@ -276,6 +276,9 @@ func TestMediaResolver_HappyPathAndIntentLedger(t *testing.T) {
 	if got.MediaRefs[0].MimeType != "image/png" || got.MediaRefs[1].MimeType != "image/jpeg" {
 		t.Fatalf("mime types = %q/%q", got.MediaRefs[0].MimeType, got.MediaRefs[1].MimeType)
 	}
+	if size := got.MediaRefs[0].ImageSize; size.Width != 80 || size.Height != 40 {
+		t.Fatalf("image size = %+v, want 80x40", size)
+	}
 	if got.MediaRefs[0].InlinePlaceholder != "[Image]" || got.MediaRefs[0].InlineIndex != 0 ||
 		got.MediaRefs[1].InlinePlaceholder != "[Image]" || got.MediaRefs[1].InlineIndex != 1 {
 		t.Fatalf("inline positions = %+v", got.MediaRefs)
@@ -467,35 +470,6 @@ func TestMediaResolver_ProductionDialerBlocksLoopback(t *testing.T) {
 	}
 }
 
-func TestIsPublicDownloadAddress(t *testing.T) {
-	tests := []struct {
-		address string
-		want    bool
-	}{
-		{address: "8.8.8.8", want: true},
-		{address: "2606:4700:4700::1111", want: true},
-		{address: "64:ff9b::808:808", want: true},
-		{address: "127.0.0.1"},
-		{address: "10.0.0.1"},
-		{address: "169.254.169.254"},
-		{address: "100.64.0.1"},
-		{address: "192.0.2.1"},
-		{address: "::1"},
-		{address: "fd00::1"},
-		{address: "fe80::1"},
-		{address: "64:ff9b::7f00:1"},
-		{address: "64:ff9b:1::7f00:1"},
-		{address: "2001::ffff:7f00:1"},
-		{address: "2001:db8::1"},
-		{address: "2002:7f00:1::"},
-	}
-	for _, tc := range tests {
-		if got := isPublicDownloadAddress(netip.MustParseAddr(tc.address)); got != tc.want {
-			t.Errorf("isPublicDownloadAddress(%s) = %v, want %v", tc.address, got, tc.want)
-		}
-	}
-}
-
 func TestMediaResolver_RejectsHTTPSDowngradeRedirect(t *testing.T) {
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "http://files.example/image?token=supersecret", http.StatusFound)
@@ -524,5 +498,16 @@ func TestMediaResolver_SkipsObservedQuotedCardImage(t *testing.T) {
 	got := env.resolver.ResolveMedia(context.Background(), inst, engine.ResolvedIdentity{}, pgtype.UUID{}, id, msg)
 	if len(got.MediaRefs) != 0 || env.resolves.Load() != 0 || len(env.store.uploads) != 0 || !strings.Contains(got.Text, "> before\n> [Image]\n> after") {
 		t.Fatalf("card image must remain a placeholder without downloading: %+v", got.MediaRefs)
+	}
+}
+
+func TestPublicDownloadDialerRejectsZonedLiterals(t *testing.T) {
+	d := publicDownloadDialer{resolver: net.DefaultResolver, dialer: &net.Dialer{}}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	for _, addr := range []string{"[2606:4700:4700::1111%eth0]:443", "[::ffff:8.8.8.8%eth0]:443"} {
+		if _, err := d.DialContext(ctx, "tcp", addr); err == nil || !strings.Contains(err.Error(), "blocked non-public") {
+			t.Errorf("dial %s: got %v, want non-public error", addr, err)
+		}
 	}
 }

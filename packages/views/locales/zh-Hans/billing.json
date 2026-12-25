@@ -7,7 +7,8 @@
       "free": "Free",
       "pro": "Pro",
       "business": "Business",
-      "unknown": "未知套餐"
+      "unknown": "未知套餐",
+      "scale": "Scale"
     },
     "status": {
       "inactive": "未启用",
@@ -39,7 +40,8 @@
       "check_status": "检查状态",
       "billing_and_invoices": "账单与发票",
       "compare_plans": "对比套餐",
-      "compare_all_plans": "对比全部套餐"
+      "compare_all_plans": "对比全部套餐",
+      "keep_plan": "保留 {{plan}}"
     },
     "errors": {
       "action_title": "账单操作失败",
@@ -100,7 +102,13 @@
       "title_with_seats": "订阅与席位",
       "renews_on": "{{date}} 续费",
       "ends_on": "{{date}} 结束",
-      "dashboard_history_meta": "统计查看范围 {{days}} 天"
+      "scheduled_change": "{{date}} 变为 {{plan}}",
+      "scheduled_change_description": "在那之前 {{current}} 继续有效，下次续费按 {{plan}} 收费。",
+      "scheduled_change_renewal": "续费按当天的成员和待接受邀请计算，目前是 {{renewal}}。",
+      "dashboard_history_meta": "统计查看范围 {{days}} 天",
+      "unlimited_members": "不数人头，全公司一口价",
+      "scale_savings_title": "换成 Scale 更省钱",
+      "scale_savings_description": "按 {{members}} 计算，Scale 一口价 {{scalePrice}}，低于 {{plan}} 的 {{currentPrice}}，且不限人数。"
     },
     "upgrade": {
       "title": "升级",
@@ -130,8 +138,25 @@
         "business_app_calls": "应用调用每人每月 1,500 次",
         "business_storage": "每人 100 GB 附件存储",
         "business_dashboard": "统计查看最近 365 天",
-        "business_secret_scanning": "评论敏感信息扫描"
-      }
+        "business_secret_scanning": "评论敏感信息扫描",
+        "business_support": "优先邮件支持",
+        "scale_everything": "Business 的全部功能",
+        "scale_members": "成员不限，不数人头",
+        "scale_autopilots": "每月 {{limit}} 次自动化运行（全员共享）",
+        "scale_app_calls": "每月 {{limit}} 次应用调用（全员共享）",
+        "scale_storage": "{{size}} 附件存储（全员共享）",
+        "scale_dashboard": "统计查看最近 {{days}} 天",
+        "scale_autopilots_fallback": "全员共享每月自动化运行额度",
+        "scale_app_calls_fallback": "全员共享每月应用调用额度",
+        "scale_storage_fallback": "全员共享固定附件存储空间"
+      },
+      "flat_price_month": "每月 {{price}}",
+      "flat_price_year_monthly": "每月 {{price}}，按年付费",
+      "flat_price_year": "每年 {{price}}",
+      "total_for_members": "{{members}}共 {{price}} / 月",
+      "total_for_members_year": "{{members}}共 {{price}} / 年",
+      "members_with_pending": "{{members}} + {{pending}}，",
+      "flat_members_note": "不数人头，全公司不限人数"
     },
     "management": {
       "title": "订阅管理",
@@ -257,17 +282,38 @@
       "error_title": "无法更换套餐",
       "success_title": "套餐已更换",
       "success_description": "这个工作区现在使用 {{plan}}。",
+      "scheduled_title": "已安排套餐变更",
+      "scheduled_description": "这个工作区将于 {{date}} 变为 {{plan}}。",
+      "kept_title": "已取消套餐变更",
+      "kept_description": "这个工作区继续使用 {{plan}}。",
+      "keep_failed": "无法取消已安排的套餐变更，请重试。",
       "unresolved": "上一次套餐变更的结果没有确认。请先联系支持，再更换套餐。",
       "check_failed": "无法检查套餐变更，请重试。",
       "addon_downgrade_notice": "切换后本月上限变为 {{limit}} 次（含已加购的次数），本月已用 {{used}} 次。",
-      "addon_downgrade_notice_limit_only": "切换后本月上限变为 {{limit}} 次（含已加购的次数）。"
+      "addon_downgrade_notice_limit_only": "切换后本月上限变为 {{limit}} 次（含已加购的次数）。",
+      "unlimited_members": "不限成员",
+      "immediate_description": "立即生效。",
+      "credit_description": "立即生效。未用完的差价会抵扣下一期账单。",
+      "period_end_description": "{{current}} 用到 {{date}}，之后按 {{plan}} 续费。本期不退款，也不抵扣。",
+      "next_invoice_charge_description": "立即生效。本计费周期剩余时间的差价会计入下一期账单。",
+      "business_features_retained": "已经配置好的 Business 设置继续生效，仍可移除，但新增需要 Business。",
+      "per_seat_resumes": "之后将按当前成员和待接受邀请恢复按席位计费。",
+      "scale_to_business_note": "所有 Business 功能继续保留，之后将按当前成员和待接受邀请恢复按席位计费。",
+      "business_features_stay": "所有 Business 功能继续保留。",
+      "per_seat_at_renewal": "之后恢复按席位计费。续费按当天的成员和待接受邀请计算，在那之前加人，金额会增加。",
+      "scale_flat_note": "包含全部 Business 功能，不数人头、按一口价计费。",
+      "next_invoice_adjustment": "计入下期账单"
     },
     "confirm": {
       "title": "前往 Stripe 结账？",
       "description": "套餐：{{plan}}。付款周期：{{interval}}。席位：{{count}}。Stripe 会重新统计席位，并在付款前显示最终金额。",
       "description_members": "套餐：{{plan}}。付款周期：{{interval}}。当前成员：{{count}}。Stripe 会重新统计席位，并在付款前显示最终金额。",
       "pending": "待接受的邀请也占付费席位（目前 {{pending}} 个）。",
-      "held_invite": "另含 1 个付费席位，用于邀请 {{email}}。付款完成后，可在\"账单与套餐\"中发送该邀请。"
+      "held_invite": "另含 1 个付费席位，用于邀请 {{email}}。付款完成后，可在\"账单与套餐\"中发送该邀请。",
+      "description_scale": "套餐：{{plan}}。付款周期：{{interval}}。全工作区固定价格，不数人头，不限成员。",
+      "estimated_total": "按 {{members}} 估算：{{price}}。",
+      "scale_cheaper_hint": "按 {{members}} 计算，Scale 更便宜（一口价 {{scalePrice}}，低于 {{planPrice}}）。",
+      "held_invite_scale": "付款完成后，可在\"账单与套餐\"中发送给 {{email}} 的邀请。"
     },
     "held_invite": {
       "title": "工作区已升级到 {{plan}}",
@@ -281,7 +327,8 @@
       "title": "对比套餐",
       "description": "智能体与运行时在所有套餐中均不限量、不占席位。",
       "current_badge": "当前套餐",
-      "active_plan": "使用中"
+      "active_plan": "使用中",
+      "scheduled": "{{date}} 开始"
     }
   },
   "return_page": {
@@ -355,7 +402,12 @@
       "keep_free": "继续使用 Free",
       "upgrade": "升级到 Business",
       "member_title": "工作区已切换到 Free",
-      "member_description": "已有的设置照常生效。如需更多功能，请联系工作区管理员。"
+      "member_description": "已有的设置照常生效。如需更多功能，请联系工作区管理员。",
+      "upgrade_to": "升级到 {{plan}}",
+      "scale_recommended_title": "适合 {{members}} 的推荐方案：Scale · {{scalePrice}}",
+      "scale_recommended_body": "{{members}}全部保留，完整 Business 功能一口价，比 Business（{{businessPrice}}）更划算。",
+      "team_prices_summary": "按 {{members}} 计算：Business {{businessPrice}} · Pro {{proPrice}}",
+      "team_prices_summary_with_scale": "按 {{members}} 计算：Business {{businessPrice}} · Pro {{proPrice}} · Scale {{scalePrice}}"
     },
     "card": {
       "title": "Business 试用",
@@ -401,7 +453,7 @@
     "start": "开始试用 Business",
     "started_other": "{{count}} 天 Business 试用已开始",
     "unavailable_title": "这个工作区不能开始试用",
-    "unavailable_body": "它已经试用过，或者已经是付费套餐。",
+    "unavailable_body": "它已经试用过或已经是付费套餐，或者你已经用过自己的试用。",
     "failed": "试用没有开始，请重试。",
     "card_title": "免费试用 Business",
     "card_description_other": "{{count}} 天 Business，不需要绑卡。试用结束后工作区回到 Free。"
@@ -412,9 +464,30 @@
     "admin_body": "附件存储已满（{{used}} / {{limit}}），已有附件不受影响。",
     "admin_body_no_figures": "附件存储已满，已有附件不受影响。",
     "business_seats": "每增加一个付费席位可扩容 {{storage}}。没人使用的席位不会续费，续费时这部分容量会随之减少。",
-    "pro_seats": "也可以改为增加席位：每个付费席位扩容 {{storage}}，没人使用的席位不会续费。",
     "member_body": "附件存储已满。请联系管理员扩容。",
-    "dismiss": "关闭"
+    "trial_body_other": "免费试用 Business {{count}} 天可获得更大的存储容量，不需要绑卡。",
+    "start_trial_other": "免费试用 {{count}} 天",
+    "trial_started_title": "Business 试用已开始",
+    "compare": "已用 {{used}}，本次还需 {{size}}。已有附件不受影响。",
+    "fits": "空间足够",
+    "short": "还差 {{size}}",
+    "cleaned": "已清理 {{freed}}，当前可用 {{available}}。{{filename}}（{{size}}）尚未上传。",
+    "unverified": "无法确认存储容量，请关闭弹窗后重新查看套餐。",
+    "after_upgrade": "升级后的存储空间",
+    "used": "已用 {{size}}",
+    "available": "可用 {{size}}",
+    "confirm_fit": "升级后可上传 {{filename}}（{{size}}）",
+    "insufficient": "升级后仍差 {{size}}，请关闭弹窗后选择其他方案。",
+    "checkout_note": "付款前可在 Stripe 确认席位和最终金额。升级生效后，请返回原处重试。",
+    "space_available": "存储空间已足够上传此文件",
+    "trial_started_retry_body": "{{filename}} 还没有上传，现在可以重新上传。",
+    "trial_started_body": "重新添加文件即可上传。",
+    "trial_started_copy_body": "重新创建子任务即可复制附件。",
+    "retry": "重新上传",
+    "dismiss": "关闭",
+    "flat_plan": "不限成员",
+    "business_seats_or_scale": "每增加一个付费席位可扩容 {{storage}}（未用席位不会续费），或升级到 Scale 获得 {{scaleStorage}} 共享空间。",
+    "business_seats_or_scale_priced": "每增加一个付费席位可扩容 {{storage}}（{{seatPrice}}），或升级到 Scale 获得 {{scaleStorage}} 共享空间（{{scalePrice}}）。"
   },
   "autopilot_addon": {
     "title": "加购自动化运行次数",
@@ -437,5 +510,46 @@
     "not_paid_description": "没有扣款，也没有加上次数。",
     "cancel_title": "已取消付款",
     "cancel_description": "没有扣款。"
+  },
+  "storage_cleanup": {
+    "action": "清理",
+    "title": "清理附件存储",
+    "description": "按时间一键释放历史附件空间。",
+    "description_usage": "当前已用 {{used}} / {{limit}}，按时间一键释放历史附件空间。",
+    "options_label": "清理以下时间之前的附件",
+    "option_days": "{{days}} 天前",
+    "estimate_label": "预计释放空间",
+    "attachments_count_other": "共 {{count}} 个附件",
+    "issues_count_other": "来自 {{count}} 个已完成或已关闭的任务",
+    "empty": "这个时间范围内没有可清理的附件。",
+    "unavailable": "暂时无法计算可释放空间。",
+    "kept": "未关闭的任务、文档、头像和聊天文件会保留；删除后无法恢复。",
+    "cancel": "取消",
+    "confirm": "释放 {{size}}",
+    "confirm_fallback": "释放空间",
+    "success": "已释放 {{size}}",
+    "partial": "已释放 {{size}}，仍有部分附件未清理，再清理一次即可释放剩余空间。",
+    "error": "清理失败，请重试。"
+  },
+  "autopilot_limit": {
+    "stopped": "本月 {{limit}} 次执行已用完，定时和 Webhook 触发已停止。",
+    "stopped_no_figures": "本月的执行次数已用完，定时和 Webhook 触发已停止。",
+    "resumes": "{{date}}恢复，手动运行不受影响。",
+    "stopped_until": "本月 {{limit}} 次执行已用完，定时和 Webhook 触发已停止，{{date}}恢复。",
+    "manual_runs": "手动运行不受影响。",
+    "subscribe_business": "订阅 Business",
+    "buy_runs": "加购执行次数",
+    "trial_note": "试用不需要绑卡，开始后立即恢复。",
+    "subscribe_note": "订阅后本月额度会重新计算，立即恢复。",
+    "admins_notified": "已通知管理员。",
+    "ask_admin": "请联系工作区管理员。",
+    "check_failed": "暂时无法加载升级选项。",
+    "recovered_title": "自动化已恢复",
+    "recovered_trial": "Business 试用已开始，{{date}}结束。之后的定时和 Webhook 触发会照常运行。",
+    "recovered_body": "之后的定时和 Webhook 触发会照常运行。",
+    "missed": "因额度用完没有运行",
+    "ran_since": "之后已经运行过",
+    "run_missed": "立即补跑",
+    "view_autopilot": "查看自动化"
   }
 }

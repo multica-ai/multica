@@ -23,28 +23,31 @@ Uma tarefa é a unidade básica do Multica para organizar trabalho: um recurso, 
 | **Atividade e log de execução** | Comentários, mudanças de status, execuções e resultados retornados por agentes. |
 | **Entregáveis** | Arquivos enviados em comentários, mantendo novos envios do mesmo arquivo como versões. |
 
-As descrições de tarefa usam o mesmo editor por blocos dos [documentos do espaço de trabalho](/workspace-docs): digite `/` para inserir títulos, listas, destaques, blocos recolhíveis, blocos de código (com seletor de linguagem pesquisável), diagramas Mermaid, tabelas ou arquivos; use as alças de bloco na página da tarefa ou `⌥↑` / `⌥↓` (`Alt+↑` / `Alt+↓`) para reordenar blocos; arraste as bordas das imagens para redimensionar e adicionar legendas; e digite `#` para vincular outra tarefa rapidamente. O menu de blocos `/` também funciona no diálogo de criação manual.
+As descrições de tarefa usam o mesmo editor por blocos dos [documentos do espaço de trabalho](/workspace-docs): digite `/` para inserir títulos, listas, destaques, blocos recolhíveis, blocos de código (com seletor de linguagem pesquisável), diagramas Mermaid, tabelas ou arquivos; use as alças de bloco na página da tarefa ou `⌥↑` / `⌥↓` (`Alt+↑` / `Alt+↓`) para reordenar blocos; arraste as bordas das imagens para redimensionar e adicionar legendas; e digite `#` para vincular outra tarefa rapidamente. O menu de blocos `/` também funciona no diálogo de criação.
+
+O título e a descrição são salvos automaticamente. Ao editar o título, `Esc` cancela a edição, e um título deixado vazio volta ao que era. Se não for possível salvar, o texto continua no lugar, com **Tentar novamente** e uma forma de voltar à versão salva. Ele fica neste dispositivo, mesmo após atualizar a página, até você escolher. Edições feitas offline são salvas quando a conexão volta.
+
+Na web e no Desktop, abra a data de início, o prazo ou uma propriedade personalizada de data. Digite `fri` acima do calendário, confira a prévia e pressione `Enter`. O comando **Definir prazo** na paleta aceita a mesma entrada. Esses campos guardam apenas o dia. Para acordar um agente em um horário específico, use um [despertar de tarefa](/issue-wakeups#create).
 
 ![Detalhes da tarefa: descrição, discussão, propriedades à direita e log de execução](/images/docs/quickstart-run-result.webp)
 
 ## Criar uma tarefa
 
-Crie uma tarefa na página **Tarefas** ou dentro de um projeto. **Nova tarefa** na barra lateral, ou a tecla `C`, abre a caixa de criação no modo usado por último: em **Criar manualmente**, você preenche o título e as propriedades por conta própria (um título basta; o restante pode vir depois), enquanto **Criar com agente** precisa apenas de uma descrição do pedido. Alterne entre os modos na parte inferior da caixa; o que você já preencheu é mantido.
+Crie uma tarefa na página **Tarefas** ou dentro de um projeto clicando em **Nova tarefa** na barra lateral ou pressionando `C`. Um único diálogo unificado atende tanto anotações rápidas quanto tarefas completas, sem alternar entre modos.
 
 Cada tarefa tem um número, como `MUL-123`. Os dígitos aumentam em sequência dentro do espaço de trabalho; depois que um administrador altera o prefixo de tarefas do espaço de trabalho, os números passam a exibir o novo prefixo. Consulte [Espaços de trabalho](/workspaces#create-a-workspace).
 
-### Criar com agente [#create-with-agent]
+### Atribuição rápida e título automático [#create-with-agent]
 
-Descreva o trabalho, escolha um agente ou squad em **Criado por** e clique em **Criar**. A caixa fecha imediatamente. O agente trabalha em segundo plano, transforma o pedido em título e descrição e cria a tarefa; o sucesso ou a falha aparece na sua caixa de entrada. Uma notificação de falha traz o botão **Editar no formulário avançado**, que leva seu pedido original para o formulário manual. Ela também traz **Enviar novamente**, que reabre esta caixa com seu pedido e o agente já preenchidos; nada é enviado até você clicar em **Criar**. Se um erro temporário impedir o carregamento dos anexos originais, nenhum dos dois formulários será aberto. Tente novamente em instantes. Anexos excluídos ou que você não pode mais acessar ficam de fora. Um motivo curto, de uma linha, aparece na própria notificação; a saída mais longa do agente fica em **Detalhes técnicos**, recolhido por padrão.
+Escolha um responsável em **Atribuir a** no topo — um **membro**, um **agente** ou um **squad** (ou limpe para deixar sem responsável) — e comece a digitar diretamente na descrição. Preencha o título opcional acima quando quiser um título exato, ou deixe em branco para que o Multica gere um título de forma síncrona ao enviar:
 
 <IssueDraftDemo />
 
-- Por padrão, o agente preserva o texto original do seu pedido, sem buscar links externos nem adicionar requisitos ou critérios de aceitação que você não informou.
-- Se o pedido citar um responsável ("passe isso para Lei Li"), o agente atribui a tarefa a essa pessoa. Caso contrário, o responsável será quem você escolheu em **Criado por**: o próprio agente, ou o squad caso tenha escolhido um. Novas tarefas começam em `todo` (A fazer), então, quando o responsável é um agente, ele começa a trabalhar na tarefa assim que ela existe.
-- O projeto, a prioridade e a data de vencimento definidos na caixa são usados exatamente como informados; o agente não infere valores diferentes a partir do texto. Projeto aparece por padrão, e prioridade e data de vencimento ficam no menu **⋯**. Escolha quais campos sempre aparecem em **Configurações → Preferências → Campos exibidos ao criar tarefas**.
-- Com **Criar outra** ativado, a caixa permanece aberta após cada envio para que você escreva a próxima tarefa.
-- Até três agentes ou squads aparecem como chips de troca rápida ao lado de **Criado por**, ordenados pela frequência com que você cria tarefas com eles; clique em um ou pressione `⌥1`–`⌥3` (`Alt+1`–`Alt+3` no Windows e no Linux) para alternar.
-- **Criado por** lista apenas os agentes e squads que você tem permissão para atribuir. Se o runtime do agente estiver com uma CLI do Multica antiga demais, a caixa pede para atualizar o daemon ou alternar para a criação manual.
+- **Título automático**: quando o título fica em branco, textos curtos de uma única linha (até 60 caracteres, sem links, menções, anexos ou contexto de comentário) viram diretamente o título. Descrições mais longas ou estruturadas são mantidas na íntegra enquanto o [LLM no servidor](/environment-variables#llm-no-servidor) resume um título conciso, recorrendo silenciosamente à primeira frase quando o LLM não está configurado ou expira.
+- **Barra de troca rápida mista**: até três membros, agentes e squads mais atribuídos aparecem como chips ao lado de **Atribuir a**; clique em um ou pressione `⌥1`–`⌥3` (`Alt+1`–`Alt+3` no Windows e no Linux) para trocar, clique em **×** para deixar sem responsável ou abra a seta para buscar qualquer destino permitido.
+- **Todas as propriedades no mesmo lugar**: status, projeto, prioridade, etiquetas, datas de início e vencimento, tarefas pai/subtarefas, propriedades personalizadas, anexos, entrada por voz e **Criar outra** funcionam no mesmo diálogo sem trocar de modo. Escolha quais campos ficam visíveis na barra em **Configurações → Preferências → Campos exibidos ao criar tarefas**.
+- Com **Criar outra**, a próxima tarefa mantém o projeto, o status e o responsável atuais. Você pode trocar ou remover o projeto na barra de ferramentas.
+- **Recuperação de notificações antigas**: notificações de falha de criação rápida em segundo plano geradas por clientes antigos continuam oferecendo **Editar no formulário** e **Enviar novamente**, reabrindo este diálogo em um rascunho isolado com o texto original, o responsável e os anexos disponíveis.
 
 ## Escolher um responsável
 
@@ -119,7 +122,7 @@ A biblioteca de status guarda os status disponíveis. O fluxo de trabalho de um 
 
 ## Propriedades personalizadas [#custom-properties]
 
-Campos específicos da sua equipe, como severidade, cliente ou orçamento, são propriedades personalizadas. Um `owner` (Proprietário) ou `admin` (Administrador) do espaço de trabalho as gerencia em **Configurações → Propriedades**; cada espaço de trabalho pode ter até 20 propriedades ativas.
+Campos específicos da sua equipe, como severidade, cliente ou orçamento, são propriedades personalizadas. Um `owner` (Proprietário) ou `admin` (Administrador) do espaço de trabalho as gerencia em **Configurações → Etiquetas e propriedades → Propriedades**; cada espaço de trabalho pode ter até 20 propriedades ativas.
 
 Os tipos disponíveis são texto, número, seleção, seleção múltipla, data, caixa de seleção, URL, membro, membros, lista de texto e lista de URLs. O tipo não pode ser alterado após a criação. Propriedades podem ser usadas em filtros; quadros também podem ser agrupados por uma propriedade de seleção, e propriedades de número e data podem ser usadas na ordenação.
 
@@ -137,7 +140,7 @@ Arquivos enviados por membros e agentes em comentários são reunidos na seção
 
 Enviar novamente um arquivo com o mesmo nome e tipo adiciona uma nova versão do mesmo entregável. A seção o lista uma única vez com sua versão (por exemplo, `v2`), e cada cartão de arquivo nos comentários indica qual versão ele representa. No visualizador, clique no número da versão para alternar para uma anterior e em **Mostrar nos comentários** para ir direto ao comentário que fez o envio.
 
-Abra um arquivo Markdown ou PDF na descrição, em um comentário ou nas **Entregas** para ler na barra lateral direita. O status e o responsável continuam disponíveis no cabeçalho. Arraste a divisória para ajustar a largura. Use o botão da barra lateral ou `Cmd/Ctrl + /` para ocultar e restaurar a barra inteira. A seta de voltar restaura o layout anterior. Se a barra estava fechada, use **×**. Em janelas estreitas, o documento abre em tela cheia.
+Abra um arquivo Markdown ou PDF na descrição, em um comentário ou nas **Entregas** para ler na barra lateral direita. O status e o responsável continuam disponíveis abaixo do título da tarefa. Arraste a divisória para ajustar a largura. Use o botão da barra lateral ou `Cmd/Ctrl + /` para ocultar e restaurar a barra inteira. A seta de voltar restaura o layout anterior. Se a barra estava fechada, use **×**. Em janelas estreitas, o documento abre em tela cheia.
 
 <DeliverablesDemo />
 
@@ -149,7 +152,9 @@ Trabalhos maiores podem ser divididos em subtarefas: a tarefa pai mantém o obje
 
 As filhas diretas de uma tarefa ficam listadas em **Subtarefas** abaixo da descrição, com o progresso contabilizando todas as filhas. Abra uma filha diretamente dali.
 
-Criar uma subtarefa a partir da tarefa pai já preenche o projeto e, quando definido, o responsável. Na criação manual, **Copiar campos da tarefa pai** permite escolher prioridade, etiquetas, datas ou propriedades personalizadas específicas para copiar. Apenas os valores selecionados substituem os valores do formulário, uma única vez; mudanças posteriores na tarefa pai não são sincronizadas. A filha mantém sua própria descrição e status. Etiquetas, data de início e propriedades personalizadas continuam no rascunho manual ao alternar para Criar com agente.
+Quando uma tarefa possui tarefa pai ou subtarefas, a linha da tarefa pai abaixo do título e o cabeçalho da lista **Subtarefas** abaixo da descrição oferecem o botão **Ver árvore de tarefas** para abrir a hierarquia completa da raiz às folhas, destacar a tarefa atual, recolher ramificações e navegar para qualquer tarefa.
+
+Criar uma subtarefa a partir da tarefa pai já preenche o projeto e, quando definido, o responsável. **Copiar campos da tarefa pai** no diálogo de criação permite escolher prioridade, etiquetas, datas ou propriedades personalizadas específicas para copiar. Apenas os valores selecionados substituem os valores do formulário, uma única vez; mudanças posteriores na tarefa pai não são sincronizadas. A filha mantém sua própria descrição e status.
 
 Subtarefas podem receber uma **etapa** para avançar em lotes — 1, 2, 3. Uma etapa posterior aguarda automaticamente até que todas as subtarefas de todas as etapas anteriores cheguem a `done` (Concluído) ou `cancelled` (Cancelado): subtarefas atribuídas em status de início automático (como `todo`) começam automaticamente assim que as etapas anteriores terminam, enquanto subtarefas deixadas em um status estacionado ou sem responsável (em um status sem transferência de fluxo) aguardam e despertam o responsável da tarefa pai para revisá-las e promovê-las ou atribuí-las. A tarefa pai também é despertada quando todas as subtarefas são encerradas (subtarefas sem etapa contam como um único lote e notificam uma vez quando todas terminam). Consulte [Relações](#relations) e [Despertar de tarefas](/issue-wakeups) para ver as regras completas.
 
@@ -178,13 +183,15 @@ Outros membros podem encontrar visualizações compartilhadas em **Todas as visu
 
 A seção Visualizações também oferece quatro visualizações integradas: **Todas as tarefas**; **Meu trabalho**, tarefas atribuídas a você ou aos seus agentes; **Trabalhando**, tarefas em que um agente está em execução; e **Acompanhando**, todas as tarefas que você acompanha. Tarefas que você [adiou na caixa de entrada](/inbox#snooze-an-issue) ficam na aba **Adiadas** dela. Meu trabalho, Trabalhando e Acompanhando são a visualização Todas as tarefas sob uma condição fixa: outros filtros podem restringi-las, mas essa condição não pode ser removida nem ampliada. O botão de controles deslizantes no cabeçalho da seção Visualizações ativa ou desativa cada visualização integrada.
 
+Ao expandir **Trabalhando** na barra lateral, você também vê subtarefas e tarefas com status ocultos, inclusive as concluídas ou canceladas em que um agente ainda está trabalhando. A ordenação da barra lateral continua valendo.
+
 ### Pré-visualização lateral
 
-Clicar em um cartão ou linha de tarefa abre a página completa por padrão. Mude para **Pré-visualização lateral** em **Configurações → Preferências → Ao abrir tarefas** e as tarefas passam a abrir em um painel à direita da página, mantendo o cabeçalho e a barra de ferramentas utilizáveis. De qualquer forma, Shift+Clique abre no outro modo. Essa configuração vale apenas para o dispositivo atual.
+Clicar em um cartão ou linha de tarefa abre a página completa por padrão. Mude para **Pré-visualização lateral** em **Configurações → Preferências → Ao abrir tarefas** e as tarefas passam a abrir em um painel dividido de altura total à direita: o conteúdo principal se estreita para dar espaço, o divisor redimensiona e memoriza a largura, e janelas estreitas ou compactas passam a usar uma gaveta sobreposta que fecha ao clicar fora ou pressionar `Esc`. De qualquer forma, Shift+Clique abre no outro modo. Essa configuração vale apenas para o dispositivo atual.
 
-Uma menção de tarefa funciona do mesmo jeito: use Shift+Clique nela, ou passe o mouse sobre ela e escolha **Pré-visualizar** no cartão, na página da tarefa, na Caixa de entrada e na página **Chat**. Na página Chat, a tarefa abre ao lado da conversa, que se estreita para dar espaço; arraste o divisor entre as duas para redimensionar a pré-visualização, e `J` / `K` percorrem as tarefas mencionadas na conversa.
+Uma menção de tarefa funciona do mesmo jeito: use Shift+Clique nela, ou passe o mouse sobre ela e escolha **Pré-visualizar** no cartão, na página da tarefa, na Caixa de entrada e na página **Chat**. Na página da tarefa e na Caixa de entrada, a pré-visualização compartilha o espaço à direita com a barra de propriedades e pré-visualizações de arquivos sem sobreposição, e `J` / `K` (ou as setas do cabeçalho) percorrem as tarefas mencionadas na tarefa ou na conversa atual.
 
-Com a pré-visualização aberta, `J` / `K` navegam para a próxima tarefa ou para a anterior, `H` / `L` movem entre colunas adjacentes do quadro e `Esc` fecha o painel. **Abrir página completa** leva você à página da tarefa.
+Com a pré-visualização aberta e mais de uma tarefa no contexto, `J` / `K` navegam para a próxima tarefa ou para a anterior (as setas ficam ocultas quando há apenas uma tarefa), `H` / `L` movem entre colunas adjacentes do quadro e `Esc` fecha o painel. Clique no número da tarefa no cabeçalho da pré-visualização para abrir a página completa.
 
 ## Edições em lote
 
@@ -202,7 +209,7 @@ Alterações reversíveis em uma tarefa (status, responsável, prioridade, proje
 
 ## Relações [#relations]
 
-A seção **Relações** na barra lateral da tarefa agrupa bloqueios não concluídos (**Bloqueada por**), tarefas não concluídas aguardando esta (**Bloqueando**) e **Duplicadas**. A seção fica oculta quando vazia; adicione uma relação pelo botão **+** dela, pela linha de adição da barra lateral ou em **Relações** no menu de ações da tarefa.
+A seção **Relações** na barra lateral da tarefa agrupa bloqueios não concluídos (**Bloqueada por**), tarefas não concluídas aguardando esta (**Bloqueando**) e **Duplicadas**. A seção fica oculta quando vazia; adicione uma relação pelo botão **+** dela, por **Adicionar** na barra lateral ou em **Relações** no menu de ações da tarefa.
 
 ### Bloqueios e trabalho em espera
 
@@ -211,7 +218,8 @@ Escolha **Aguardar outra tarefa** para adicionar um bloqueio que precisa termina
 - Adicionar bloqueios não altera o status da tarefa — use o status manual `blocked` (Bloqueado) quando o trabalho estiver travado por falta de informações ou por uma condição externa.
 - Enquanto houver bloqueios não concluídos, atribuir um agente ou squad (ou tirar a tarefa de um status estacionado) não inicia uma execução. @-menções diretas e respostas em comentários continuam executando normalmente.
 - Assim que todos os bloqueios chegarem a um status `done` ou `closed` (incluindo `cancelled`) ou forem removidos, o agente ou squad responsável começa automaticamente, e um membro responsável recebe na caixa de entrada a notificação **Tarefas aguardadas concluídas**. Se a tarefa estiver em um status estacionado, nada começa até que ela saia desse status.
-- Tarefas não concluídas com bloqueios abertos mostram uma bandeira vermelha e a contagem em listas, quadros e tabelas; passe o mouse sobre a bandeira para ver os bloqueios e se o responsável começará automaticamente ou será notificado. Use o filtro **Relações → Bloqueada** (ou `multica issue list --blocked`) para encontrar tarefas em espera; tarefas já concluídas ficam de fora. Bloqueios em projetos privados ou projetos que um convidado não pode ver são contados como pré-requisitos restritos, sem revelar seus títulos.
+- Nas listas completas, tabelas, quadros e raias, uma tarefa em aberto com pré-requisitos pendentes exibe **Aguarda outras tarefas** se o status permitir o início automático. Passe o mouse sobre o texto para ver os pré-requisitos e o que acontece quando terminam.
+- Use o filtro **Relações → Bloqueada** (ou `multica issue list --blocked`) para encontrar tarefas em espera; tarefas já concluídas ficam de fora. Bloqueios em projetos privados ou projetos que um convidado não pode ver são contados como pré-requisitos restritos, sem revelar seus títulos.
 
 ### Marcar como duplicada
 

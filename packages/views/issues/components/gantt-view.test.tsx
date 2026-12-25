@@ -19,6 +19,7 @@ import {
   type ScrollRestorationAdapter,
 } from "../../platform";
 import { IssueContextMenuProvider } from "../actions";
+import { IssuePeekIdContext } from "../surface/peek-context";
 
 vi.mock("@tanstack/react-query", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@tanstack/react-query")>()),
@@ -42,11 +43,13 @@ vi.mock("../../navigation", () => ({
     children,
     href,
     style,
+    className,
   }: {
     children: React.ReactNode;
     href: string;
     style?: React.CSSProperties;
-  }) => <a href={href} style={style}>{children}</a>,
+    className?: string;
+  }) => <a href={href} style={style} className={className}>{children}</a>,
   useNavigation: () => ({ push: vi.fn(), pathname: "/issues" }),
   resolveClickIntent: () => "push",
   useIntentNavigate: () => () => {},
@@ -332,6 +335,27 @@ describe("GanttView keeps the dates in view", () => {
     } finally {
       unmount();
       vi.useRealTimers();
+    }
+  });
+});
+
+describe("GanttView side peek", () => {
+  it("highlights the peeked row with a clean brand tint and no colored left border bar", () => {
+    const { container, unmount } = renderWithI18n(
+      <IssuePeekIdContext.Provider value={ISSUE.id}>
+        {ganttTree([ISSUE])}
+      </IssuePeekIdContext.Provider>,
+      { locale: "en" },
+    );
+    try {
+      const row = container.querySelector(`[data-peek-target="${ISSUE.id}"]`);
+      expect(row).toHaveAttribute("data-peeked");
+      expect(row?.className).toContain("bg-brand/8");
+      const stickyLabel = row?.querySelector("a");
+      expect(stickyLabel?.className).toContain("bg-[color-mix(in_oklab,var(--brand)_8%,var(--background))]");
+      expect(stickyLabel?.className).not.toContain("inset_2px_0_0");
+    } finally {
+      unmount();
     }
   });
 });

@@ -11,6 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/events"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/llm"
 	"github.com/multica-ai/multica/server/pkg/protocol"
@@ -107,7 +108,7 @@ func newChatTitleTestSession(t *testing.T, title string) db.ChatSession {
 		t.Fatalf("create chat session: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM chat_session WHERE id = $1`, uuidToString(session.ID))
+		testPool.Exec(context.Background(), testutil.DeleteChatSessionByID, uuidToString(session.ID))
 	})
 	return session
 }

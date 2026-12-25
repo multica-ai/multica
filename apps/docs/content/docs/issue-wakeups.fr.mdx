@@ -15,12 +15,14 @@ La règle est enregistrée sur la tâche : rien ne tourne pendant l'attente. Les
 <Steps>
 <Step>
 
-Ouvrez la tâche et cliquez sur **+** à côté de **Réveils** dans la barre latérale. Tant que la tâche n'a aucun réveil, la section est masquée : utilisez plutôt la ligne **Ajouter …** en bas de la barre latérale, par exemple **Ajouter un réveil** ou **Ajouter un réveil ou une pull request**.
+Ouvrez la tâche et cliquez sur **+** à côté de **Réveils** dans la barre latérale. Tant que la tâche n'a aucun réveil, la section est masquée : choisissez plutôt **Ajouter → Réveil** à la fin de **Propriétés**.
 
 </Step>
 <Step>
 
 Après **Quand**, choisissez une condition et complétez ce qu'elle demande : une heure, la personne attendue, le statut attendu…
+
+Sur le Web et dans Desktop, choisissez **À une heure donnée → Choisir une heure** et saisissez `demain à 15h` ou utilisez le calendrier et l'horloge. Vérifiez l'heure locale affichée avant d'enregistrer. Le même sélecteur permet de reprogrammer un réveil ponctuel.
 
 </Step>
 <Step>
@@ -72,8 +74,10 @@ Quand l'assigné de la tâche est un agent, les commentaires des membres le déc
 
 ## Après le réveil [#after-wake]
 
-- L'agent démarre une exécution ordinaire sur la tâche, lit la tâche, les commentaires et l'instruction du réveil, puis publie un commentaire. Ce commentaire porte l'étiquette « Réveil » avec la condition, et le [journal d'exécution](/tasks) affiche le même déclencheur.
-- Quand une vérification régulière ne trouve rien qui demande une réponse, l'agent peut terminer par une **vérification silencieuse** : pas de commentaire, seulement une note dans l'historique de la tâche et dans l'historique de la règle. Les vérifications silencieuses successives sont regroupées en une seule entrée.
+- L'agent démarre une exécution ordinaire sur la tâche, lit la tâche, les commentaires et l'instruction du réveil, puis publie en général un commentaire. Ce commentaire porte l'étiquette « Réveil » avec la condition, et le [journal d'exécution](/tasks) affiche le même déclencheur.
+- Si un contrôle périodique ou une règle d'événement répétée ne nécessite pas de réponse, l'agent peut effectuer une **vérification silencieuse**. La note figure dans l'historique de la règle. Une fois l'exécution terminée sans commentaire, la note remplace les lignes du déclenchement et de l'exécution dans la chronologie.
+- Les vérifications silencieuses automatiques consécutives du même agent pour la même règle sont regroupées sur une ligne avec la dernière note. **Réveiller maintenant** conserve une ligne distincte avec le nom de la personne qui a lancé la vérification.
+- Un commentaire reste obligatoire pour les règles ponctuelles, les conditions de la plateforme, les règles système et les réveils à l'échéance. Il l'est aussi si un autre réveil rejoint l'exécution ou si elle reçoit un commentaire via **Ajouter à l'exécution en cours**.
 - Les commentaires et les modifications d'un agent ne le réveillent jamais lui-même.
 - Si le même agent a déjà une exécution en attente de démarrage sur la tâche, le réveil rejoint cette exécution au lieu d'en lancer une autre.
 
@@ -120,15 +124,16 @@ Pour voir tous les réveils de l'espace de travail, ouvrez **Auto** dans la barr
 
 Quand une tâche a des sous-tâches, une puce à côté de l'en-tête **Sous-tâches** affiche une règle marquée **Système**, par exemple « Réveille Lambda à la fin ». Cliquez dessus pour voir sa progression, son instruction et l'interrupteur qui la désactive pour cette tâche. Personne n'a besoin de la créer :
 
-- Quand toutes les sous-tâches d'une étape sont closes alors que l'étape suivante a des sous-tâches en attente ou non assignées à lancer, elle réveille l'assigné du parent, puis une fois encore quand toutes les sous-tâches sont closes. Les sous-tâches de l'étape suivante déjà assignées dans un statut à démarrage automatique (comme `todo`) démarrent automatiquement à la fin des étapes précédentes sans réveiller le parent entre-temps. Des sous-tâches sans étape réveillent le parent une fois, à la clôture de la dernière.
+- Quand toutes les sous-tâches d'une étape sont closes alors que l'étape suivante a des sous-tâches en attente ou non assignées à lancer, elle réveille l'assigné du parent, puis une fois encore quand toutes les sous-tâches sont closes. Les sous-tâches de l'étape suivante déjà assignées dans un statut à démarrage automatique (comme `todo`) démarrent automatiquement à la fin des étapes précédentes sans réveiller le parent entre-temps. Sans étapes, la tâche parente se réveille chaque fois que la dernière sous-tâche ouverte se ferme. Par exemple, si vous rouvrez ensuite une sous-tâche et la refermez, la tâche parente se réveille à nouveau.
 - Ajouter ou rouvrir une sous-tâche ne réveille personne, y compris une étape ajoutée après la clôture de toutes les autres : sortez-la de son statut en attente (ou assignez-la) pour la lancer, ou mentionnez l'assigné pour qu'il l'organise.
-- Un agent assigné est réveillé ; pour un squad, c'est son chef ; un membre assigné reçoit plutôt une notification dans sa boîte de réception. Sans assigné, personne n'est réveillé.
+- Un agent assigné est réveillé ; pour un squad, c'est son chef ; un membre assigné reçoit plutôt une notification dans sa boîte de réception. Sans assigné, personne n'est réveillé. Un agent n'est pas réveillé non plus quand le créateur du parent ou le propriétaire de l'agent ne voit pas le projet du parent ; l'activité de la tâche l'indique.
+- L'agent n'est réveillé que si la personne dont la modification a terminé les sous-tâches a le droit de l'exécuter ; voir [Permissions et accès](/agents#permissions-et-accès). Quand c'est un agent qui les termine, on regarde pour qui il travaille. Sinon, l'agent n'est pas réveillé : la personne qui a créé la tâche, ou le propriétaire de l'agent si elle n'a pas ce droit non plus, reçoit une notification dans sa boîte de réception et peut le lancer elle-même.
 - Tant que le parent est dans un statut en attente, rien n'est réveillé ; le réveil a lieu une fois le parent sorti de ce statut.
 - L'instruction par défaut indique à l'agent quelle étape s'est close et laquelle suit : vérifier ses dépendances, puis promouvoir ou assigner les sous-tâches de l'étape suivante. Quand tout est clos, il rassemble les résultats sur le parent.
 
-L'assigné du parent est déjà réveillé par cette règle : inutile d'ajouter un réveil « Les sous-tâches se terminent » pour la même chose. Pour définir des étapes, voir [Tâches](/issues#projets-et-sous-tâches). Les tâches qui attendent des [bloqueurs](/issues#relations) manuels ou d'étape disposent aussi d'un réveil système de dépendance qui démarre automatiquement leur assigné (ou notifie un membre) dès que tous les bloqueurs sont terminés, sauf si la tâche est dans un statut en attente.
+L'assigné du parent est déjà réveillé par cette règle : inutile d'ajouter un réveil « Les sous-tâches se terminent » pour la même chose. Pour définir des étapes, voir [Tâches](/issues#projets-et-sous-tâches). Les tâches qui attendent des [bloqueurs](/issues#relations) manuels ou d'étape disposent aussi d'un réveil système de dépendance qui démarre automatiquement leur assigné (ou notifie un membre) dès que tous les bloqueurs sont terminés, sauf si la tâche est dans un statut en attente. La même vérification s'applique à la personne qui termine le dernier bloqueur.
 
-Sur une tâche donnée, tout membre de l'espace de travail peut désactiver cette règle ou réécrire son instruction (jusqu'à 4 000 octets) ; les agents ne peuvent pas la modifier. Une fois modifiée, la tâche ne suit plus la valeur par défaut de l'espace de travail.
+Sur une tâche donnée, tout membre de l'espace de travail peut activer ou désactiver cette règle. Réécrire son instruction (jusqu'à 4 000 octets) demande aussi le droit d'exécuter l'agent assigné, et l'activité de la tâche indique qui l'a modifiée. Les agents ne peuvent pas modifier cette règle. Une fois modifiée, la tâche ne suit plus la valeur par défaut de l'espace de travail.
 
 Les owners et admins règlent les valeurs par défaut dans la carte en haut de l'onglet **Réveils de tâches** : activée ou non par défaut (elle l'est) et l'instruction par défaut. Sans instruction par défaut, l'instruction intégrée s'applique. La carte indique aussi combien de tâches en cours utilisent leur propre réglage ; cliquez dessus pour lister ces règles système.
 
@@ -137,8 +142,8 @@ Les owners et admins règlent les valeurs par défaut dans la carte en haut de l
 Pendant une exécution, un agent utilise `multica issue wakeup` pour programmer la prochaine exécution sur la tâche, puis termine l'exécution en cours. Sans `--agent-id`, le réveil vise l'agent qui lance la commande. Vous pouvez utiliser les mêmes commandes depuis votre terminal ; indiquez alors l'agent avec `--agent-id`.
 
 ```bash
-# Revoir demain à 09:00 (heure de Shanghai)
-multica issue wakeup create OPS-56 --kind at --at 2026-10-21T09:00:00+08:00 \
+# Vérifier à nouveau dans une heure
+multica issue wakeup create OPS-56 --kind at --after 1h \
   --instruction "Vérifier si tous les fournisseurs ont envoyé leur devis ; si oui, faire un tableau comparatif"
 
 # Vérifier chaque jour ouvré à 09:00 pendant une semaine
@@ -171,7 +176,7 @@ Pour gérer les règles existantes :
 | `multica issue wakeup disable <tâche> <id-réveil>` | Désactiver et retirer les exécutions pas encore démarrées |
 | `multica issue wakeup trigger <tâche> <id-réveil>` | Réveiller l'agent une fois tout de suite |
 | `multica issue wakeup delete <tâche> <id-réveil>` | Supprimer la règle et retirer les exécutions pas encore démarrées |
-| `multica issue wakeup checkin <tâche> <id-réveil> --note "..."` | Terminer en silence une vérification régulière qui n'a rien trouvé ; seule une exécution lancée par cette règle peut l'appeler |
+| `multica issue wakeup checkin <tâche> <id-réveil> --note "..."` | Enregistrer une vérification silencieuse avec une note de 1 à 500 caractères. Seule une exécution lancée par cette règle et remplissant les conditions ci-dessus peut le faire. Après remplacement de la règle par `update`, l'exécution initiale doit publier un commentaire. |
 
 `list`, `get` et `runs` affichent un tableau avec `--output table`. Pour les autres commandes, voir [Utiliser le CLI](/cli).
 

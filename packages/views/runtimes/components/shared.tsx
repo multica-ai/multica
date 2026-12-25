@@ -7,7 +7,7 @@ import {
   WifiOff,
   type IconComponent,
 } from "@multica/ui/icons";
-import { Badge } from "@multica/ui/components/ui/badge";
+import { Badge, type BadgeProps } from "@multica/ui/components/ui/badge";
 import type { RuntimeHealth } from "@multica/core/runtimes";
 import { ProviderLogo } from "./provider-logo";
 import type { RuntimeMachine } from "./runtime-machines";
@@ -54,11 +54,14 @@ export function ProviderIconStack({ providers }: { providers: string[] }) {
 // muted-foreground/destructive) instead of introducing runtime-specific
 // colours — keeps the palette small and consistent with Skills.
 // Labels flow through useT — see useHealthLabel below.
-const HEALTH_VISUAL: Record<RuntimeHealth, { dot: string; tone: string }> = {
-  online: { dot: "bg-success", tone: "bg-success/10 text-success" },
-  recently_lost: { dot: "bg-warning", tone: "bg-warning/10 text-warning" },
-  offline: { dot: "bg-muted-foreground/40", tone: "bg-muted text-muted-foreground" },
-  long_offline: { dot: "bg-destructive", tone: "bg-destructive/10 text-destructive" },
+const HEALTH_VISUAL: Record<
+  RuntimeHealth,
+  { dot: string; badgeVariant: BadgeProps["variant"] }
+> = {
+  online: { dot: "bg-success", badgeVariant: "success" },
+  recently_lost: { dot: "bg-warning", badgeVariant: "warning" },
+  offline: { dot: "bg-muted-foreground/40", badgeVariant: "neutral" },
+  long_offline: { dot: "bg-destructive", badgeVariant: "destructive" },
 };
 
 export function HealthDot({
@@ -147,16 +150,10 @@ export function HealthBadge({
 }) {
   const labelOf = useHealthLabel();
   if (health === "loading") {
-    return (
-      <Badge variant="secondary" className="bg-muted text-muted-foreground">
-        —
-      </Badge>
-    );
+    return <Badge variant="neutral">—</Badge>;
   }
-  const v = HEALTH_VISUAL[health];
   return (
-    <Badge variant="secondary" className={v.tone}>
-      <span className={`h-1.5 w-1.5 rounded-full ${v.dot}`} />
+    <Badge variant={HEALTH_VISUAL[health].badgeVariant} dot>
       {labelOf(health)}
     </Badge>
   );

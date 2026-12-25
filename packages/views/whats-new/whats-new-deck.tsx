@@ -12,6 +12,10 @@ import {
 } from "react";
 import { ArrowRight, X } from "@multica/ui/icons";
 import { Button } from "@multica/ui/components/ui/button";
+import {
+  CORNER_NOTICE_WIDTH_CLASS,
+  useCornerCardClearance,
+} from "@multica/ui/components/ui/corner-notice";
 import { cn } from "@multica/ui/lib/utils";
 import { useChatStore } from "@multica/core/chat";
 import { useCurrentWorkspace, useWorkspacePaths } from "@multica/core/paths";
@@ -221,6 +225,10 @@ function Deck({
   const count = cards.length;
   const last = index === count - 1;
   const frontHeight = heights[index] || undefined;
+  // Back cards peek 10px upward each (max 2 peeking = 20px above front card's top).
+  const backPeekTopPx = Math.min(Math.max(count - 1 - index, 0), 2) * 10;
+
+  useCornerCardClearance(deckRef, !hidden && !leaving, backPeekTopPx);
 
   // The pressed button goes inert with its card; hand focus to the new front card.
   useEffect(() => {
@@ -253,8 +261,9 @@ function Deck({
       hidden={hidden}
       onKeyDown={onKeyDown}
       className={cn(
-        "absolute right-[var(--chat-launcher-inset)] z-50 w-[min(23.75rem,calc(100%-2*var(--chat-launcher-inset)))]",
-        "animate-in fade-in-0 slide-in-from-bottom-3 duration-300 motion-reduce:animate-none motion-reduce:!transition-none",
+        "absolute right-[var(--chat-launcher-inset)] z-50",
+        CORNER_NOTICE_WIDTH_CLASS,
+        "animate-in fade-in-0 slide-in-from-bottom-3 duration-200 ease-ui-out motion-reduce:animate-none motion-reduce:!transition-none",
         className,
       )}
       style={{
@@ -269,7 +278,7 @@ function Deck({
         return (
           <div
             key={`${card.release.version}:${card.highlight.id}`}
-            className="absolute right-0 bottom-0 w-full origin-top overflow-hidden rounded-xl bg-surface-raised text-popover-foreground shadow-floating ring-1 ring-floating-border motion-reduce:!transition-none"
+            className="mc-notice-card absolute right-0 bottom-0 w-full origin-top motion-reduce:!transition-none"
             style={{
               ...deckStyle(offset, offset === 0 ? heights[i] || undefined : frontHeight),
               transition: MOVE,
@@ -293,7 +302,7 @@ function Deck({
                 aria-hidden="true"
                 onClick={offset === 1 ? () => go(i) : undefined}
                 className={cn(
-                  "absolute inset-0 bg-surface-raised transition-opacity duration-300 motion-reduce:transition-none",
+                  "absolute inset-0 bg-surface-raised transition-opacity duration-200 ease-ui-out motion-reduce:transition-none",
                   offset === 1 && "cursor-pointer",
                 )}
                 style={{ opacity: Math.min(offset, 2) * 0.28 }}
@@ -388,7 +397,7 @@ function Dots({ count, index, onSelect }: { count: number; index: number; onSele
           onClick={() => onSelect(i)}
           className={cn(
             // eslint-disable-next-line no-restricted-syntax -- page dots
-            "h-1.5 cursor-pointer rounded-full outline-none transition-[width,background-color] duration-200 motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-ring/50",
+            "h-1.5 cursor-pointer rounded-full outline-none transition-[width,background-color] duration-200 motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring",
             i === index ? "w-4 bg-foreground" : "w-1.5 bg-muted-foreground/30 hover:bg-muted-foreground/60",
           )}
         />

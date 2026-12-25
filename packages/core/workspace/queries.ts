@@ -5,7 +5,7 @@ import {
   type QueryClient,
 } from "@tanstack/react-query";
 import { api } from "../api";
-import type { Agent, Squad, Workspace } from "../types";
+import type { Agent, AgentDetail, Squad, Workspace } from "../types";
 
 export const workspaceKeys = {
   all: (wsId: string) => ["workspaces", wsId] as const,
@@ -60,16 +60,14 @@ export function agentListOptions(wsId: string) {
     queryKey: workspaceKeys.agents(wsId),
     queryFn: () =>
       api.listAgents({ workspace_id: wsId, include_archived: true }),
-    // Projected unstable can age offline without an event; polling online also
-    // covers a missed demotion. Offline recovery is event/reconnect-driven.
+    // Projected unstable ages offline without an event, so poll only then.
+    // Every other transition is covered by daemon:register and reconnect.
     // Compute the remaining delay from the last server attempt so in-place
     // status patches (which preserve dataUpdatedAt) do not postpone the poll.
     refetchInterval: (query) => {
       const shouldPoll = query.state.data?.some(
         (agent) =>
-          !agent.archived_at &&
-          (agent.runtime_availability === "online" ||
-            agent.runtime_availability === "unstable"),
+          !agent.archived_at && agent.runtime_availability === "unstable",
       );
       if (!shouldPoll) return false;
 
@@ -144,7 +142,7 @@ export function agentDetailOptions(wsId: string, agentId: string) {
 export function cacheAgentResponse(
   queryClient: QueryClient,
   wsId: string,
-  agent: Agent,
+  agent: AgentDetail,
   options: { insertIntoList?: boolean } = {},
 ) {
   queryClient.setQueryData(workspaceKeys.agent(wsId, agent.id), agent);

@@ -59,7 +59,7 @@ func TestCompleteTask_CancelledCommentDoesNotReplayQueuedInput(t *testing.T) {
 		INSERT INTO agent_task_queue (agent_id, runtime_id, issue_id, trigger_comment_id, delivered_comment_ids, status, priority, created_at)
 		VALUES ($1, $2, $3, $4, '{}', 'queued', 0, now() - interval '1 minute')
 		RETURNING id`, agentID, runtimeID, issueID, queuedCommentID).Scan(&queuedTaskID)
-			t.Cleanup(func() { testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID) })
+			t.Cleanup(func() { testPool.Exec(ctx, testutil.DeleteTasksWhere(`issue_id = $1`), issueID) })
 
 			w := httptest.NewRecorder()
 			testHandler.CancelTaskByUser(w, cancelTaskByUserRequest(t, testUserID, queuedTaskID))
@@ -136,7 +136,7 @@ func TestCompleteTask_CancelledCommentFromAutomaticCancellationReconciles(t *tes
 		INSERT INTO agent_task_queue (agent_id, runtime_id, issue_id, trigger_comment_id, delivered_comment_ids, status, priority, created_at)
 		VALUES ($1, $2, $3, $4, '{}', 'queued', 0, now() - interval '30 seconds')
 		RETURNING id`, agentID, runtimeID, issueID, queuedCommentID).Scan(&cancelledTaskID)
-	t.Cleanup(func() { testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID) })
+	t.Cleanup(func() { testPool.Exec(ctx, testutil.DeleteTasksWhere(`issue_id = $1`), issueID) })
 	if _, err := testHandler.TaskService.CancelTask(ctx, parseUUID(cancelledTaskID)); err != nil {
 		t.Fatalf("automatic CancelTask: %v", err)
 	}
@@ -182,7 +182,7 @@ func TestCompleteTask_CancelledCommentEditStillReconciles(t *testing.T) {
 		INSERT INTO agent_task_queue (agent_id, runtime_id, issue_id, trigger_comment_id, delivered_comment_ids, status, priority, created_at)
 		VALUES ($1, $2, $3, $4, '{}', 'queued', 0, now() - interval '30 seconds')
 		RETURNING id`, agentID, runtimeID, issueID, commentID).Scan(&queuedTaskID)
-	t.Cleanup(func() { testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID) })
+	t.Cleanup(func() { testPool.Exec(ctx, testutil.DeleteTasksWhere(`issue_id = $1`), issueID) })
 	w := httptest.NewRecorder()
 	testHandler.CancelTaskByUser(w, cancelTaskByUserRequest(t, testUserID, queuedTaskID))
 	if w.Code != http.StatusOK {
@@ -232,7 +232,7 @@ func TestListReconcilableComments_HistoricalExplicitCancelDoesNotSuppressLaterRu
 		) VALUES ($1, $2, $3, $4, '{}', 'cancelled', 0,
 			now() - interval '2 hours', now() - interval '90 minutes', 'member', $5)`,
 		agentID, runtimeID, issueID, commentID, testUserID)
-	t.Cleanup(func() { testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID) })
+	t.Cleanup(func() { testPool.Exec(ctx, testutil.DeleteTasksWhere(`issue_id = $1`), issueID) })
 
 	comments, err := testHandler.Queries.ListReconcilableCommentsForIssueSince(ctx, db.ListReconcilableCommentsForIssueSinceParams{
 		IssueID:           parseUUID(issueID),

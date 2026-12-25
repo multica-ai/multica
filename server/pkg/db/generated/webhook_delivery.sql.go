@@ -267,33 +267,44 @@ INSERT INTO webhook_delivery (
     workspace_id, autopilot_id, trigger_id, provider, event,
     dedupe_key, dedupe_source, signature_status, status,
     selected_headers, content_type, raw_body,
-    replayed_from_delivery_id, replay_idempotency_key, reason_code, id
-) VALUES (
+    replayed_from_delivery_id, replay_idempotency_key, reason_code, id,
+    available_at
+)
+SELECT
     $1, $2, $3, $4, $5,
     $9, $10, $6, $7,
     $8, $11, $12,
     $13, $14,
-    $15, COALESCE($16::uuid, gen_random_uuid())
-) RETURNING id, workspace_id, autopilot_id, trigger_id, provider, event, dedupe_key, dedupe_source, signature_status, status, attempt_count, selected_headers, content_type, raw_body, response_status, response_body, autopilot_run_id, replayed_from_delivery_id, error, received_at, last_attempt_at, created_at, available_at, lease_token, lease_expires_at, dispatch_attempts, reason_code, replay_idempotency_key
+    $15, COALESCE($16::uuid, gen_random_uuid()),
+    COALESCE($17::timestamptz, now())
+WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
+  AND EXISTS (
+    SELECT 1 FROM autopilot_trigger
+    WHERE autopilot_trigger.id = $3
+      AND autopilot_trigger.autopilot_id = $2
+    FOR KEY SHARE
+)
+RETURNING id, workspace_id, autopilot_id, trigger_id, provider, event, dedupe_key, dedupe_source, signature_status, status, attempt_count, selected_headers, content_type, raw_body, response_status, response_body, autopilot_run_id, replayed_from_delivery_id, error, received_at, last_attempt_at, created_at, available_at, lease_token, lease_expires_at, dispatch_attempts, reason_code, replay_idempotency_key
 `
 
 type CreateWebhookDeliveryParams struct {
-	WorkspaceID            pgtype.UUID `json:"workspace_id"`
-	AutopilotID            pgtype.UUID `json:"autopilot_id"`
-	TriggerID              pgtype.UUID `json:"trigger_id"`
-	Provider               string      `json:"provider"`
-	Event                  string      `json:"event"`
-	SignatureStatus        string      `json:"signature_status"`
-	Status                 string      `json:"status"`
-	SelectedHeaders        []byte      `json:"selected_headers"`
-	DedupeKey              pgtype.Text `json:"dedupe_key"`
-	DedupeSource           pgtype.Text `json:"dedupe_source"`
-	ContentType            pgtype.Text `json:"content_type"`
-	RawBody                []byte      `json:"raw_body"`
-	ReplayedFromDeliveryID pgtype.UUID `json:"replayed_from_delivery_id"`
-	ReplayIdempotencyKey   pgtype.Text `json:"replay_idempotency_key"`
-	ReasonCode             pgtype.Text `json:"reason_code"`
-	ID                     pgtype.UUID `json:"id"`
+	WorkspaceID            pgtype.UUID        `json:"workspace_id"`
+	AutopilotID            pgtype.UUID        `json:"autopilot_id"`
+	TriggerID              pgtype.UUID        `json:"trigger_id"`
+	Provider               string             `json:"provider"`
+	Event                  string             `json:"event"`
+	SignatureStatus        string             `json:"signature_status"`
+	Status                 string             `json:"status"`
+	SelectedHeaders        []byte             `json:"selected_headers"`
+	DedupeKey              pgtype.Text        `json:"dedupe_key"`
+	DedupeSource           pgtype.Text        `json:"dedupe_source"`
+	ContentType            pgtype.Text        `json:"content_type"`
+	RawBody                []byte             `json:"raw_body"`
+	ReplayedFromDeliveryID pgtype.UUID        `json:"replayed_from_delivery_id"`
+	ReplayIdempotencyKey   pgtype.Text        `json:"replay_idempotency_key"`
+	ReasonCode             pgtype.Text        `json:"reason_code"`
+	ID                     pgtype.UUID        `json:"id"`
+	AvailableAt            pgtype.Timestamptz `json:"available_at"`
 }
 
 // =====================
@@ -302,6 +313,21 @@ type CreateWebhookDeliveryParams struct {
 // Inserts a delivery row. On dedupe-key collision the unique partial index
 // (trigger_id, dedupe_key) raises 23505 and the handler treats it as
 // "duplicate" rather than an error.
+//
+// Takes the workspace write fence (see LockWorkspaceForDelete), then the
+// same FOR KEY SHARE lock on the trigger row: trigger_id has no foreign key
+// (migration 906). The workspace comes first because teardown locks the
+// workspace and then deletes its triggers; the other order could deadlock.
+// DeleteAutopilotTrigger deletes the trigger before its deliveries: a delivery
+// that took the lock first is committed before that cleanup reads, and one
+// that waits finds the trigger gone and writes no row (pgx.ErrNoRows). The
+// trigger must also belong to the delivery's autopilot, which that cleanup's
+// autopilot_id filter relies on.
+// A replay copies its original's trigger_id, and deliveries are only ever
+// deleted together with their trigger or their workspace, so the same lock
+// keeps replayed_from_delivery_id from outliving the original.
+// available_at is the dispatch slot ingress reserved; NULL means now. It is
+// written here, never afterwards, so a worker can't claim the row early.
 func (q *Queries) CreateWebhookDelivery(ctx context.Context, arg CreateWebhookDeliveryParams) (WebhookDelivery, error) {
 	row := q.db.QueryRow(ctx, createWebhookDelivery,
 		arg.WorkspaceID,
@@ -320,6 +346,7 @@ func (q *Queries) CreateWebhookDelivery(ctx context.Context, arg CreateWebhookDe
 		arg.ReplayIdempotencyKey,
 		arg.ReasonCode,
 		arg.ID,
+		arg.AvailableAt,
 	)
 	var i WebhookDelivery
 	err := row.Scan(
@@ -355,59 +382,26 @@ func (q *Queries) CreateWebhookDelivery(ctx context.Context, arg CreateWebhookDe
 	return i, err
 }
 
-const deferClaimedWebhookDelivery = `-- name: DeferClaimedWebhookDelivery :one
-UPDATE webhook_delivery
-SET available_at = $3,
-    lease_token = NULL,
-    lease_expires_at = NULL
-WHERE id = $1
-  AND lease_token = $2
-  AND status = 'queued'
-RETURNING id, workspace_id, autopilot_id, trigger_id, provider, event, dedupe_key, dedupe_source, signature_status, status, attempt_count, selected_headers, content_type, raw_body, response_status, response_body, autopilot_run_id, replayed_from_delivery_id, error, received_at, last_attempt_at, created_at, available_at, lease_token, lease_expires_at, dispatch_attempts, reason_code, replay_idempotency_key
+const deleteWebhookDeliveriesForTrigger = `-- name: DeleteWebhookDeliveriesForTrigger :exec
+DELETE FROM webhook_delivery
+WHERE autopilot_id = $1
+  AND trigger_id = $2
 `
 
-type DeferClaimedWebhookDeliveryParams struct {
-	ID          pgtype.UUID        `json:"id"`
-	LeaseToken  pgtype.UUID        `json:"lease_token"`
-	AvailableAt pgtype.Timestamptz `json:"available_at"`
+type DeleteWebhookDeliveriesForTriggerParams struct {
+	AutopilotID pgtype.UUID `json:"autopilot_id"`
+	TriggerID   pgtype.UUID `json:"trigger_id"`
 }
 
-// Releases a claim without counting a dispatch attempt. Used when the
-// per-trigger worker budget is exhausted before downstream dispatch begins.
-func (q *Queries) DeferClaimedWebhookDelivery(ctx context.Context, arg DeferClaimedWebhookDeliveryParams) (WebhookDelivery, error) {
-	row := q.db.QueryRow(ctx, deferClaimedWebhookDelivery, arg.ID, arg.LeaseToken, arg.AvailableAt)
-	var i WebhookDelivery
-	err := row.Scan(
-		&i.ID,
-		&i.WorkspaceID,
-		&i.AutopilotID,
-		&i.TriggerID,
-		&i.Provider,
-		&i.Event,
-		&i.DedupeKey,
-		&i.DedupeSource,
-		&i.SignatureStatus,
-		&i.Status,
-		&i.AttemptCount,
-		&i.SelectedHeaders,
-		&i.ContentType,
-		&i.RawBody,
-		&i.ResponseStatus,
-		&i.ResponseBody,
-		&i.AutopilotRunID,
-		&i.ReplayedFromDeliveryID,
-		&i.Error,
-		&i.ReceivedAt,
-		&i.LastAttemptAt,
-		&i.CreatedAt,
-		&i.AvailableAt,
-		&i.LeaseToken,
-		&i.LeaseExpiresAt,
-		&i.DispatchAttempts,
-		&i.ReasonCode,
-		&i.ReplayIdempotencyKey,
-	)
-	return i, err
+// Replaces the ON DELETE CASCADE of the dropped webhook_delivery.trigger_id
+// foreign key; DeleteAutopilotTrigger runs it after deleting the trigger.
+// autopilot_id adds nothing to the filter (a trigger belongs to one autopilot)
+// but lets the statement use idx_webhook_delivery_autopilot: no index covers
+// trigger_id alone. Replays share their original's trigger and go in the same
+// statement.
+func (q *Queries) DeleteWebhookDeliveriesForTrigger(ctx context.Context, arg DeleteWebhookDeliveriesForTriggerParams) error {
+	_, err := q.db.Exec(ctx, deleteWebhookDeliveriesForTrigger, arg.AutopilotID, arg.TriggerID)
+	return err
 }
 
 const getWebhookDelivery = `-- name: GetWebhookDelivery :one

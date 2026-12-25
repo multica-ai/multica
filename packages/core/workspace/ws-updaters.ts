@@ -1,5 +1,5 @@
 import type { QueryClient } from "@tanstack/react-query";
-import type { Agent, AgentStatus } from "../types";
+import type { Agent, AgentDetail, AgentStatus } from "../types";
 import { workspaceKeys } from "./queries";
 
 const VALID_AGENT_STATUSES: ReadonlySet<string> = new Set<AgentStatus>([
@@ -41,15 +41,15 @@ function parseStatusOnlyAgentPatch(payload: unknown): StatusOnlyAgentPatch | nul
   };
 }
 
-type AgentPatchOutcome =
+type AgentPatchOutcome<T extends Agent> =
   | { kind: "noop" }
   | { kind: "ambiguous" }
-  | { kind: "update"; next: Agent };
+  | { kind: "update"; next: T };
 
-function evaluateAgentStatusPatch(
-  agent: Agent,
+function evaluateAgentStatusPatch<T extends Agent>(
+  agent: T,
   patch: StatusOnlyAgentPatch,
-): AgentPatchOutcome {
+): AgentPatchOutcome<T> {
   const existingMs = Date.parse(agent.updated_at);
   if (!Number.isNaN(existingMs)) {
     if (existingMs > patch.updatedAtMs) {
@@ -99,7 +99,7 @@ export function patchAgentStatusFromEvent(
   const listKey = workspaceKeys.agents(wsId);
   const detailKey = workspaceKeys.agent(wsId, patch.id);
   const listQuery = cache.find<Agent[]>({ queryKey: listKey, exact: true });
-  const detailQuery = cache.find<Agent>({ queryKey: detailKey, exact: true });
+  const detailQuery = cache.find<AgentDetail>({ queryKey: detailKey, exact: true });
 
   // Fall back when a query is already fetching (a pre-event response could
   // overwrite this patch) or already invalidated (setQueryData would clear
@@ -113,7 +113,7 @@ export function patchAgentStatusFromEvent(
 
   const listData = listQuery?.state.data;
   let listIdx = -1;
-  let listOutcome: AgentPatchOutcome | undefined;
+  let listOutcome: AgentPatchOutcome<Agent> | undefined;
   if (Array.isArray(listData)) {
     listIdx = listData.findIndex((item) => item.id === patch.id);
     if (listIdx === -1) {
@@ -126,7 +126,7 @@ export function patchAgentStatusFromEvent(
   }
 
   const detailData = detailQuery?.state.data;
-  let detailOutcome: AgentPatchOutcome | undefined;
+  let detailOutcome: AgentPatchOutcome<AgentDetail> | undefined;
   if (detailData) {
     detailOutcome = evaluateAgentStatusPatch(detailData, patch);
     if (detailOutcome.kind === "ambiguous") {
@@ -150,7 +150,7 @@ export function patchAgentStatusFromEvent(
 
   if (detailQuery && detailOutcome?.kind === "update") {
     const prevUpdatedAt = detailQuery.state.dataUpdatedAt;
-    qc.setQueryData<Agent>(
+    qc.setQueryData<AgentDetail>(
       detailKey,
       detailOutcome.next,
       prevUpdatedAt > 0 ? { updatedAt: prevUpdatedAt } : undefined,

@@ -282,10 +282,10 @@ describe("builder draft recovery wiring", () => {
     h.loading = true;
     h.settled = false;
     const view = mount();
-    expect(screen.getByLabelText("Agent name")).toHaveValue("");
+    expect(screen.queryByLabelText("Agent name")).toBeNull();
     h.loading = false;
     view.refresh();
-    expect(screen.getByLabelText("Agent name")).toHaveValue("");
+    expect(screen.queryByLabelText("Agent name")).toBeNull();
     h.settled = true;
     view.refresh();
     await waitFor(() => expect(screen.getByLabelText("Agent name")).toHaveValue("Poet"));

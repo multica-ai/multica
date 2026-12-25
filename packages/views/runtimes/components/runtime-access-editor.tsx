@@ -172,7 +172,7 @@ export function RuntimeAccessEditor({ runtime }: { runtime: AgentRuntime }) {
       <div
         role="group"
         aria-label={t(($) => $.detail.diagnostics_visibility)}
-        className="flex w-full items-center gap-0.5 rounded-md bg-muted p-0.5"
+        className="flex w-full items-center gap-0.5 rounded-lg bg-muted p-0.5"
       >
         {(["private", "public"] as const).map((scope) => (
           <ScopeButton
@@ -272,7 +272,7 @@ function ScopeButton({
             {...props}
             aria-pressed={active}
             disabled={disabled}
-            className={`relative inline-flex min-w-0 flex-1 items-center justify-center gap-1.5 rounded-xs px-2 py-1 text-caption font-medium transition-colors ${
+            className={`relative inline-flex min-w-0 flex-1 items-center justify-center gap-1.5 rounded-md px-2 py-1 text-caption font-medium transition-colors ${
               active
                 ? "text-foreground"
                 : "text-muted-foreground hover:text-foreground"
@@ -284,7 +284,7 @@ function ScopeButton({
                 transition={reduceMotion ? { duration: 0 } : UI_INDICATOR_SPRING}
                 aria-hidden="true"
                 data-slot="scope-indicator"
-                className="pointer-events-none absolute inset-0 rounded-xs bg-background shadow-surface"
+                className="pointer-events-none absolute inset-0 rounded-md bg-background shadow-surface"
               />
             )}
             <Icon className="relative z-10 size-3 shrink-0" aria-hidden="true" />
@@ -332,7 +332,7 @@ export function MemberPicker({
 
   return (
     <div className="flex flex-col">
-      <div className="space-y-2 border-b px-3 py-2.5">
+      <div className="space-y-2 border-b p-3">
         <p className="text-caption font-medium">{title ?? t(($) => $.detail.visibility_members_title)}</p>
         {members.length >= MEMBER_SEARCH_THRESHOLD ? (
           <Input

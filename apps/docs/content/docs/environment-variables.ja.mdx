@@ -60,6 +60,8 @@ primary とレプリカの接続上限は独立しています。全 API プロ�
 | 変数 | デフォルト | 説明 |
 |---|---|---|
 | `MULTICA_VERIFICATION_CODE_SECRET` | 空（`JWT_SECRET` から導出） | メール認証コードの HMAC-SHA256 ダイジェスト用の専用シークレット（任意）。未設定の場合は HKDF-SHA256 で `JWT_SECRET` からドメイン分離された 32 バイト鍵を導出します |
+| `MULTICA_TWO_FACTOR_SECRET_KEY` | 空（認証アプリは利用不可） | [2 段階認証](/two-step-verification#self-hosting)の認証アプリのシークレットを暗号化する、base64 エンコードの 32 バイトキー（`openssl rand -base64 32`）。すべてのレプリカで同じキーを使います。このキーがないと、認証アプリでは誰もログインできません |
+| `MULTICA_PASSKEY_RP_ID` | `MULTICA_APP_URL` のホスト | パスキーを紐付けるドメイン。親ドメインを設定すると、サブドメイン間でパスキーを共有できます。変更すると、既存のパスキーはすべて使えなくなります |
 | `MULTICA_DATA_KEY_KMS_KEY_ID` | 空（平文保存） | エージェントの `custom_env`、`custom_args`、`mcp_config`、ワークスペース MCP サーバー設定、実行ごとの MCP オーバーレイの AES-256-GCM 保管時暗号化を有効にし、`data_encryption_key` テーブルの行を復号する AWS KMS キー ARN を固定します。未設定時は警告を出して平文保存します（既存の鍵または暗号化データがある場合は起動を拒否します） |
 | `MULTICA_DATA_KEY_RELOAD_INTERVAL` | `1h` | `data_encryption_key` テーブルから新しい鍵をポーリングする間隔（Go duration、最小 `1m`） |
 | `MULTICA_AGENT_SECRET_WRITE_MODE` | `sealed` | `sealed` または `plaintext`。`plaintext` でも暗号化済みの値は読み取れ、ロールバック時の書き込みモードとして使用します |
@@ -185,6 +187,7 @@ Word（`.docx`）、Excel（`.xlsx`、`.xls`）、アーカイブ（`.zip`、`.t
 | `REDIS_URL` | 空 | 共有レート制限、リアルタイムイベント、チャンネル WebSocket リース、token cache など、すべての Redis 機能が使用する唯一の接続 URL |
 | `REDIS_CLUSTER_MODE` | `false` | `true` にすると、`REDIS_URL` が単一の設定エンドポイントでも Redis Cluster クライアントを使用します。クラスターモードではデータベース 0 と `REALTIME_RELAY_MODE=sharded` が必要です |
 | `REDIS_DISABLE_CLIENT_NAME` | `false` | マネージド Redis が `CLIENT SETNAME` を禁止している場合に `true` を設定 |
+| `MULTICA_BACKEND_REPLICAS` | `1` | このデプロイで稼働するバックエンドプロセスの数。`1` を超える場合、有効な `REDIS_URL` がないとバックエンドは起動を拒否します。そうしないと各プロセスはリアルタイムイベントを自分に接続したクライアントにしか届けられないためです。Helm chart は `backend.replicas` から自動で設定します。それ以外の方法で複数のバックエンドを動かす場合は自分で設定してください |
 | `MULTICA_TASK_MESSAGE_SLOW_FLUSH_INTERVAL` | `2s` | 誰も開いていない実行について、daemon がライブ transcript を報告する間隔。誰かが開いている実行と chat の返信は `150ms` のまま。`REDIS_URL` が必要で、`150ms` にするとすべての実行がライブのままになります |
 | `RATE_LIMIT_AUTH` | `5` | 認証コード送信または Google ログイン開始の、IP あたり毎分の回数 |
 | `RATE_LIMIT_AUTH_VERIFY` | `20` | 認証コード検証の、IP あたり毎分の回数 |
@@ -193,11 +196,11 @@ Word（`.docx`）、Excel（`.xlsx`、`.xls`）、アーカイブ（`.zip`、`.t
 | `RATE_LIMIT_INVITATION_RECIPIENT_24H` | `6` | 正規化された同一受信メールアドレスがワークスペースをまたいで 24 時間スライディングウィンドウ内に受け取れる招待数。`0` でこの制限を無効化 |
 | `RATE_LIMIT_API_PAT_PER_HOUR` | `0` | 1 人の個人アクセストークンがワークスペースごとに 1 時間に送れる API リクエスト数。ワークスペースを伴わないリクエストは別枠。`0` で無制限。`REDIS_URL` が必要。[レート制限](/auth-tokens#rate-limits)を参照 |
 | `RATE_LIMIT_API_SESSION_PER_HOUR` | `0` | Web、Desktop、モバイルのサインインセッションの同じ上限。トークンとは別に数える。`0` で無制限 |
-| `RATE_LIMIT_API_TASK_PER_HOUR` | `0` | エージェント実行ごとの一時トークンが 1 時間に送れる API リクエスト数。`0` で無制限 |
+| `RATE_LIMIT_API_TASK_PER_HOUR` | `0` | エージェント実行が 1 時間に送れる API リクエスト数。エージェント所有者 1 人につきワークスペースごとに数えます。`0` で無制限 |
 | `RATE_LIMIT_API_UNAUTHENTICATED_PER_HOUR` | `0` | 1 つのクライアント IP に 1 時間あたり許す認証失敗の回数。超えると API は `401` ではなく `429` を返す。`0` で無制限 |
 | `RATE_LIMIT_API_ACTION` | `enforce` | `enforce` は `RATE_LIMIT_API_*` の上限を超えたリクエストを `429` で拒否、`observe` はメトリクスと `X-RateLimit-*` ヘッダーで報告するだけ、`off` は無効化 |
-| `RATE_LIMIT_TRUSTED_PROXIES` | 空 | `X-Forwarded-For` の提供を許可するプロキシ CIDR。カンマ区切り |
-| `MULTICA_TRUSTED_PROXIES` | 空 | オートパイロット webhook とリアルタイム接続が使う信頼済みプロキシ CIDR |
+| `MULTICA_TRUSTED_PROXIES` | 空 | `X-Forwarded-For` でクライアントのアドレスを伝えることを許可するプロキシ CIDR。カンマ区切り。レート制限、webhook、リアルタイム接続、リクエストログ、監査記録で使われます。リバースプロキシの背後では必須です |
+| `RATE_LIMIT_TRUSTED_PROXIES` | 空 | `MULTICA_TRUSTED_PROXIES` の旧名（非推奨）。両方を設定すると両方のリストを信頼します |
 
 リバースプロキシ配下のデプロイでは、実際のプロキシのネットワーク範囲を設定してください。すべての送信元を無条件に信頼してはいけません。クライアントが転送元 IP を偽装できてしまいます。
 
@@ -215,7 +218,7 @@ Word（`.docx`）、Excel（`.xlsx`、`.xls`）、アーカイブ（`.zip`、`.t
 | `COMPOSE_PROFILES` | Compose | 空 | `collab` を追加（`COMPOSE_PROFILES=collab`）すると collab サービスが起動します |
 | `COLLAB_INTERNAL_URL` | backend | 空（Compose では `COLLAB_SECRET` から `http://collab:8095` を自動設定） | backend が collab に接続する URL。これか `COLLAB_SECRET` のいずれかが空だとリアルタイム共同編集は無効です |
 | `COLLAB_CALLBACK_ADDR` | backend | `:8096` | collab がドキュメントを読み書きするための backend コールバック待受アドレス。公開ポートやリバースプロキシからは到達させないでください。公開リスナーは該当パスに `403` を返します |
-| `COLLAB_MAX_SOCKETS_PER_CLIENT` | backend | `100` | 1 つのクライアント IP が `/collab` 経由で同時に開ける WebSocket 数の上限。プロキシ背後では `RATE_LIMIT_TRUSTED_PROXIES` を参照します |
+| `COLLAB_MAX_SOCKETS_PER_CLIENT` | backend | `100` | 1 つのクライアント IP が `/collab` 経由で同時に開ける WebSocket 数の上限。プロキシ背後では `MULTICA_TRUSTED_PROXIES` を参照します |
 | `MULTICA_API_URL` | collab | 必須（Compose では `http://backend:8096`） | collab が backend のコールバックリスナーに接続する URL |
 | `COLLAB_PORT` | collab | `8095` | collab サービスの待受ポート |
 | `MULTICA_CDN_DOMAIN` | collab | 空 | backend が返す CDN ドメインと一致させる必要があります（S3 なら `CLOUDFRONT_DOMAIN`、ローカルアップロードなら `LOCAL_UPLOAD_BASE_URL` のホスト名、未設定なら空） |
@@ -238,6 +241,7 @@ collab インスタンスは必ず 1 つだけ動かしてください（開い�
 | GitHub | `GITHUB_APP_CLIENT_ID` | App の Client ID。接続するユーザーが installation にアクセスできるか確認するために必須 |
 | GitHub | `GITHUB_APP_CLIENT_SECRET` | Client ID と対になる client secret。新規接続に必須 |
 | GitHub | `GITHUB_APP_ID` | 新規接続で installation の管理権限確認に必須。PR カードとリポジトリ一覧にも使用 |
+| GitHub | `GITHUB_APP_BOT_USER_ID` | コミットの署名に使う GitHub App の Bot アカウントの数値ユーザー ID（任意）。Multica は GitHub で確認した Bot ID を優先します。予備の値が必要な場合だけ設定し、App ID は指定しないでください。 |
 | GitHub | `GITHUB_APP_PRIVATE_KEY` | 新規接続で installation の管理権限確認に必須。PR カードとリポジトリ一覧にも使用 |
 | Lark | `MULTICA_LARK_SECRET_KEY` | base64 エンコードされた 32 バイトの資格情報暗号化キー |
 | Lark | `MULTICA_LARK_WS_PROXY_URL` | 任意。Bot の WebSocket ハンドシェイクにのみ使う固定の HTTP CONNECT プロキシ URL。未設定の場合、ハンドシェイクは標準の `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY` 変数に従います。その他の Lark HTTP リクエストは常にこれらの標準変数を使います |
@@ -248,9 +252,9 @@ collab インスタンスは必ず 1 つだけ動かしてください（開い�
 | WeChat | `MULTICA_WEIXIN_SECRET_KEY` | WeChat の認証情報と QR 状態を暗号化する Base64 エンコードの 32 バイトキー |
 | Telegram | `MULTICA_TELEGRAM_TOOL_PROGRESS` | ストリーミング返信に表示するツールのステップ。`auto`（既定。DM では詳細、グループでは作業の種類のみ）、`off`、`summary`、`detail`（**ツールの詳細を制限** がオンのエージェントではツールの引数を表示しません） |
 | セルフホスト Git | `MULTICA_VCS_INTEGRATION_ENABLED` | Forgejo/Gitea/GitLab 連携のスイッチ。compose ではデフォルトで有効 |
-| セルフホスト Git | `MULTICA_VCS_SECRET_KEY` | base64 エンコードされた 32 バイトの暗号化キー（`openssl rand -base64 32`）。未設定の場合、この機能全体が利用できません |
-| キーローテーション | `MULTICA_<NAME>_SECRET_KEY_PREVIOUS` | `MULTICA_<NAME>_SECRET_KEY`（`LARK`、`SLACK`、`DINGTALK`、`WECOM`、`WEIXIN`、`TELEGRAM`、`VCS`）を無停止でローテーションするための旧 32 バイト base64 キー（任意）。サーバーは現在のキーで暗号化し、新旧どちらのキーの暗号文も復号できます |
-| テーマストア | `MULTICA_THEME_REGISTRY_URL` | 公式レジストリの fork など、別のレジストリの `index.json`。[テーマと外観](/themes#セルフホスト)を参照 |
+| セルフホスト Git | `MULTICA_VCS_SECRET_KEY` | [Git 連携](/vcs-integration)と Webhook 用の Base64 エンコードされた 32 バイトの鍵（`openssl rand -base64 32`）。有効な鍵がないと、連携が表示されても **Connect** は無効です。 |
+| キーローテーション | `MULTICA_<NAME>_SECRET_KEY_PREVIOUS` | `MULTICA_<NAME>_SECRET_KEY`（`LARK`、`SLACK`、`DINGTALK`、`WECOM`、`WEIXIN`、`TELEGRAM`、`VCS`、`TWO_FACTOR`）を無停止でローテーションするための旧 32 バイト base64 キー（任意）。サーバーは現在のキーで暗号化し、新旧どちらのキーの暗号文も復号できます |
+| テーマストア | `MULTICA_THEME_REGISTRY_URL` | レジストリの `index.json` の絶対 URL（HTTP または HTTPS）。空欄なら公式レジストリを使い、形式が不正な場合はストアが無効になります。[テーマと外観](/themes#セルフホスト)を参照 |
 
 既存の接続を壊さずに連携キーをローテーションするには、新しいキーを `MULTICA_<NAME>_SECRET_KEY`、古いキーを `MULTICA_<NAME>_SECRET_KEY_PREVIOUS` に設定してデプロイし、`server/cmd/rekey_secrets` で既存データを再暗号化（手順は `server/cmd/rekey_secrets/README.md`）した後、検証実行が終了コード 0 になってから `*_PREVIOUS` を削除してください。
 
@@ -260,28 +264,29 @@ collab インスタンスは必ず 1 つだけ動かしてください（開い�
 
 ## サーバーサイド LLM
 
-このグループは、会話タイトルなどサーバー側の補助生成機能の設定です。エージェントの実行時に使う AI コーディングツールの資格情報ではありません。
+このグループは、会話タイトル、フォローアップ質問、タスクの自動タイトル生成などサーバー側の補助生成機能の設定です。エージェントの実行時に使う AI コーディングツールの資格情報ではありません。
 
 | 変数 | デフォルト | 説明 |
 |---|---|---|
 | `MULTICA_LLM_API_KEY` | 空 | OpenAI 互換の API key |
 | `MULTICA_LLM_BASE_URL` | 空 | OpenAI 互換の endpoint |
 | `MULTICA_LLM_DEFAULT_MODEL` | `gpt-6-luna` | リクエストがモデルを指定しない場合に使用 |
-| `MULTICA_LLM_MAX_RETRIES` | `2` | 1 回の呼び出しあたりのリトライ上限。`0` はリトライ無効、`1`〜`5` は最大 N 回 |
+| `MULTICA_LLM_MAX_RETRIES` | `2` | リクエストごとの転送リトライ回数（`0`〜`5`）。`0` でもパラメータ調整後に再送する場合があります |
 | `MULTICA_LLM_DISABLE_THINKING` | `false` | すべてのリクエストに `chat_template_kwargs: {"enable_thinking": false}` を付加。このフィールドを解釈する gateway 用 |
 
-`MULTICA_LLM_MAX_RETRIES` はリトライポリシーの唯一の設定元です。未設定ならデフォルトの 2 回、`0` なら 1 回の呼び出しにつきリクエストは 1 回だけ、1〜5 ならリトライは最大その回数までになります。これは割り当てではなく上限です。消費するのはリトライ対象の失敗だけで、成功や呼び出し側自身のデッドラインによって早く終わることもあります。それ以外の値（負数、非数値、5 超過）は静かに補正されるのではなく起動に失敗します。上限はレイテンシ予算です。バックオフは 0.5 秒から始まり 8 秒を上限に倍増するため、これより大きい予算は呼び出し側自身のタイムアウトを超え、リトライ可能な失敗をタイムアウトに変えてしまいます。リトライの対象は接続失敗と HTTP 408、409、429、5xx で、それ以外の 4xx はそのまま返されます。サーバーは起動時に有効なポリシーを `llm retry policy` として記録しますが、その行に資格情報は含まれません。
+`MULTICA_LLM_MAX_RETRIES` はリトライポリシーの唯一の設定元です。未設定ならデフォルトの 2 回、`0` なら転送リトライを無効化、1〜5 ならリトライは最大その回数までになります。これは割り当てではなく上限です。消費するのはリトライ対象の失敗だけで、成功や呼び出し側自身のデッドラインによって早く終わることもあります。それ以外の値（負数、非数値、5 超過）は静かに補正されるのではなく起動に失敗します。上限はレイテンシ予算です。バックオフは 0.5 秒から始まり 8 秒を上限に倍増するため、これより大きい予算は呼び出し側自身のタイムアウトを超え、リトライ可能な失敗をタイムアウトに変えてしまいます。リトライの対象は接続失敗と HTTP 408、409、429、5xx で、それ以外の 4xx はそのまま返されます。ただし、この予算とは別の例外が 1 つあります。フォローアップ質問またはタスクの自動タイトル生成のリクエストが、上流の未対応パラメータ（`max_completion_tokens`、`reasoning_effort`、またはモデルがデフォルト値しか受け付けない `temperature`）を示す HTTP 400 を受け取った場合、サーバーはそのパラメータを調整してリクエストを再送します。回数は 1 回の呼び出しにつき最大 2 回で、予算が `0` でも同様です。サーバーは起動時に有効なポリシーを `llm retry policy` として記録しますが、その行に資格情報は含まれません。
 
-`MULTICA_LLM_DISABLE_THINKING` は、モデルが推論（thinking）パスを実行してアシスト呼び出しのレイテンシ予算を食いつぶす gateway 向けの設定です。`true`（または `1`）にすると、サーバーはすべてのリクエストボディに `chat_template_kwargs: {"enable_thinking": false}` を付加します。このフィールドを転送する gateway（vLLM/sglang 系のデプロイや、GLM/Qwen 系の一部 LiteLLM ルート）は、thinking パスを省略します。標準の OpenAI endpoint は未知のボディフィールドを拒否するため、上流が受け付ける場合のみ有効にしてください。GPT-5.6 系モデルと GPT-6 Luna はフォローアップ質問のリクエストではサーバーが既に `reasoning_effort: none` を付けます。チャットの自動タイトル生成は推論フィールドを送信しません。本設定がそれに影響するのは、構成された上流が `chat_template_kwargs` を受け付ける場合だけです。指定できる値は `true`/`false` と `1`/`0`（大文字小文字を区別しない）で、それ以外は起動に失敗します。起動ログにはリトライポリシーと併せて有効な状態が記録されます。
+`MULTICA_LLM_DISABLE_THINKING` は、モデルが推論（thinking）パスを実行してアシスト呼び出しのレイテンシ予算を食いつぶす gateway 向けの設定です。`true`（または `1`）にすると、サーバーはすべてのリクエストボディに `chat_template_kwargs: {"enable_thinking": false}` を付加します。このフィールドを転送する gateway（vLLM/sglang 系のデプロイや、GLM/Qwen 系の一部 LiteLLM ルート）は、thinking パスを省略します。標準の OpenAI endpoint は未知のボディフィールドを拒否するため、上流が受け付ける場合のみ有効にしてください。GPT-5.6 系モデルと GPT-6 Luna は JSON アシスト要求（フォローアップ質問とタスクの自動タイトル生成）ではサーバーが既に `reasoning_effort: none` を付けます。チャットの自動タイトル生成は推論フィールドを送信しません。本設定がそれに影響するのは、構成された上流が `chat_template_kwargs` を受け付ける場合だけです。指定できる値は `true`/`false` と `1`/`0`（大文字小文字を区別しない）で、それ以外は起動に失敗します。起動ログにはリトライポリシーと併せて有効な状態が記録されます。
 
 DeepSeek 公式 API には追加の設定は不要です。DeepSeek のモデルはデフォルトで thinking モードが有効なため、`MULTICA_LLM_BASE_URL` が `api.deepseek.com`（例: `https://api.deepseek.com`）を指す場合、サーバーはすべてのリクエストボディに自動で `thinking: {"type": "disabled"}` を付加します。OpenAI を含むほかの上流にはこのフィールドは送信されません。DeepSeek の前段に置かれた gateway や中継サービスは検出されず、リクエストの形は変わりません。
 
-このレイヤーを使う機能は 2 つあり、どちらも設定した endpoint にチャットの内容を送信します。
+このレイヤーを使う機能は 3 つあり、設定した endpoint に該当する内容を送信します。
 
-- **会話タイトルの自動生成** — 新しいチャットセッションでユーザーが最初に送ったメッセージを、そのまま送信します。添付ファイルは含まれません。
+- **会話タイトルの自動生成** — 新しいチャットセッションでユーザーが最初に送ったメッセージを送信します（2000 文字を超える場合は先頭 1000 文字と末尾 1000 文字のみ）。添付ファイルは含まれません。
 - **フォローアップ質問**（エージェントの返信の下に表示されるボタン） — 会話の末尾を送信します。最大 6 メッセージで、対象の返信は 3000 文字、それより古いメッセージは各 800 文字が上限です。
+- **タスクタイトルの自動生成** — タイトルを空にして本文を入力したタスク作成時のみ動作します（60 文字以内の 1 行プレーンテキストはモデルを呼ばずにそのままタイトルになります）。サニタイズ済みのタスク説明（2000 文字を超える場合は先頭 1000 文字と末尾 1000 文字）を送信し、コメントからサブタスクを作成する場合はサニタイズ済みの親タスクタイトルと対象コメントから最大 800 文字の読み取り専用背景コンテキストも併せて送信します。添付 URL、署名付きダウンロード URL、内部メンション UUID は送信前に除去され、添付ファイル自体は一切含まれません。
 
-API key と base URL の両方が空の場合、このレイヤーは無効になり、上流へのリクエストを一切行いません。上記 2 つの機能はどちらも何も送信しなくなります。このレイヤーからチャットの内容をデプロイ外へ出せないポリシーでは、これがサポートされた構成です。セッションはクライアントが最初のメッセージから生成したタイトルをそのまま使い、フォローアップ質問のボタンは表示されず、他の機能への影響はありません。
+API key と base URL の両方が空の場合、このレイヤーは無効になり、上流へのリクエストを一切行いません。上記 3 つの機能はいずれも何も送信しなくなります。このレイヤーからチャット・タスク・コメントの内容をデプロイ外へ出せないポリシーでは、これがサポートされた構成です。チャットはクライアントが最初のメッセージから生成したタイトルを使い、フォローアップ質問ボタンは表示されず、タイトル空欄のタスクは説明の最初の文からローカルでタイトルを切り出し、他の機能への影響はありません。
 
 <Callout type="info">
 これは補助生成レイヤーのみに関する説明です。エージェントの実行は別のデータ経路です。エージェントがチャットに応答するとき、デーモンはそのエージェントの AI コーディングツールをツール自身の資格情報で実行し、上記の `MULTICA_LLM_*` 設定をツールへ渡すことはありません。（エージェント自身が必要とする実行単位の Multica 接続用変数は、デーモンが別途注入します。）上記の変数を空にしてもこの経路には影響しないため、エージェントのランタイム設定側で制御してください。
@@ -303,6 +308,7 @@ API key と base URL の両方が空の場合、このレイヤーは無効に�
 | `MULTICA_AGENT_TIMEOUT` | `0` | 1 回の実行の絶対時間上限。`0` は上限なし |
 | `MULTICA_AGENT_IDLE_WATCHDOG` | `2h` | 出力もツール実行もない状態の静穏上限。`0` で watchdog 全体を無効化。Codex の `clock.sleep`（最大 `12h`）中の静穏は数えず、sleep の終了か宣言された終了時刻を過ぎてから計測を始めます。Claude Code がセッション状態を報告する場合、実行は、自身が起動した ambient でないバックグラウンドタスク（`run_in_background`、バックグラウンドエージェント、Monitor）が動いている間、またはその結果がまだ処理されていない間は出力なしで続き、この待ち時間は静穏として数えます。セッション状態を報告しない場合、実行は最初の結果で終わり、そのようなタスクがまだ動いていれば失敗します |
 | `MULTICA_AGENT_TOOL_WATCHDOG` | `MULTICA_AGENT_IDLE_WATCHDOG` と同じ | 単一のツール呼び出しが静穏なままでいられる上限。モデルより長い余裕をツールに与えたい場合のみ設定し、`0` はツール実行中に強制停止しません。Cursor のバックグラウンドシェルは、起動したプロセスが終了するまで実行中として扱われます。この上限に達すると、デーモンはそれらのプロセスを停止し、Cursor が最終結果を出すための新しい watchdog 予算を与えます。プロセスの所有権やクリーンアップを検証できない場合は、通常の実行キャンセル方針に従います |
+| `MULTICA_AGENT_PROCESS_CLEANUP` | `run` | Linux と macOS のみ。`run` は実行の終了時にその実行が起動したすべてのプロセスを停止し、`group` は以前のバージョンと同じくランタイムのプロセスグループだけを停止します。[実行が起動したプロセス](/daemon-runtimes#run-processes)を参照 |
 | `MULTICA_OPENCODE_IDLE_WATCHDOG` | `10m` | OpenCode 専用の静穏しきい値 |
 | `MULTICA_CODEX_SEMANTIC_INACTIVITY_TIMEOUT` | idle と tool の予算のうち大きい方。デーモンの watchdog が無効なら `10m` | Codex のセマンティック静穏しきい値。Codex のタイマーはツールの実行中かどうかを判別できません。`MULTICA_AGENT_IDLE_WATCHDOG` が `0` でこの変数が未設定の場合、Codex は既定値の `10m` を使います。Codex の `clock.sleep`（最大 `12h`）中は、宣言された終了時刻に最大 `1m` を足した時点まで待ち、sleep 開始から少なくともこのしきい値は待ちます。 |
 | `MULTICA_CODEX_FIRST_TURN_TIMEOUT` | `0` | Codex 初回ターンの無進捗上限を明示的に上書き；`0` はデフォルトを維持。実効の初回ターン待機は依然として `MULTICA_CODEX_SEMANTIC_INACTIVITY_TIMEOUT` と全体の実行タイムアウトに制限される——`MULTICA_CODEX_SEMANTIC_INACTIVITY_TIMEOUT` をこの値より厳密に大きく（余裕を持たせて）設定すること。さもないと待機はその値で打ち切られ、モデルカタログの起動リトライがスキップされる。同値では不十分：セマンティックタイマーが先に起動するため、同値の場合でもリトライが失われることがある |
@@ -338,6 +344,9 @@ API key と base URL の両方が空の場合、このレイヤーは無効に�
 | `MULTICA_GC_ARTIFACT_TTL` | `12h` | 実行終了からデーモンが再生成できる内容を削除するまでの時間。次の行のパターンは、未完了タスクおよび管理対象の作業ディレクトリを使う未アーカイブチャットの `workdir/` 配下に適用される。デーモンが管理する Codex キャッシュにも同じ時間が適用される。`0` でこれらのキャッシュを保持する |
 | `MULTICA_GC_ARTIFACT_PATTERNS` | `node_modules,.next,.turbo,dist,build,out,.vite,.cache,.nuxt,.svelte-kit,coverage,.parcel-cache,.pnpm-store,target,.venv,venv,__pycache__,.pytest_cache,.mypy_cache,.ruff_cache,.tox,DerivedData,Pods,.gradle,.dart_tool,.build` | `workdir/` 配下で再生成できるとみなすディレクトリ名（カンマ区切り）。Git 追跡ファイル・ネストした Git リポジトリ・リンクは保護され、`dist`/`build`/`out`/`target`/`venv`/`coverage` は Git チェックアウト内で `.gitignore` の一致も必須。設定するとデフォルト一覧を**置き換える**。`/` や `\` を含む項目は無視される |
 | `MULTICA_GC_MAX_BYTES` | `50GiB` | ワークスペースルートのソフトディスク上限（バイト数または `KB`/`KiB`/`MB`/`MiB`/`GB`/`GiB`/`TB`/`TiB`）。超過時は安全な優先順（終了済みディレクトリ → ビルド成果物 → クリーンな未変更/マージ済みチェックアウト → クリーンなプッシュ済みチェックアウト）で古い順に削除。`0` で無効 |
+| `MULTICA_GC_GO_CACHE_MAX_BYTES` | `20GiB` | 実行間で共有する Go ビルドキャッシュ（`~/.multica` の `cache/go-build`。実行には `GOCACHE` として渡されます）の容量上限。超過時は最も長く使われていないエントリから削除します。直近 2 時間以内に使われたエントリと、プロセスが実行中の実行ファイルは残します。`0` にすると実行はユーザー自身の Go キャッシュを使い、デーモンはそれを整理しません。自分で設定した `GOCACHE`（デーモンの環境変数、`go env -w`、エージェントのカスタム環境変数）はそのまま使われます |
+| `MULTICA_GC_DISK_LOW_WATERMARK` | `30GiB` | ワークスペースルートがあるボリュームの空き容量がこの値を下回ると、次回を待たずにすぐクリーンアップします。まず共有の Go ビルドキャッシュを整理し、不足分は `MULTICA_GC_MAX_BYTES` の優先順で回収します（その上限が `0` の場合は省略）。ボリューム容量の 15% が上限ですが、`MULTICA_GC_DISK_CRITICAL_WATERMARK` を下回ることはありません。`0` で無効 |
+| `MULTICA_GC_DISK_CRITICAL_WATERMARK` | `5GiB` | 空き容量がこの値を下回ると、回復するまでデーモンは新しいタスクを受け取りません。実行中のタスクは継続し、`multica daemon status` に理由が表示されます。既定値はボリューム容量の 10% が上限です。自分で設定した値はそのまま適用されます。`0` で無効 |
 | `MULTICA_GC_REPO_TTL` | `30d` | どこからも参照されず worktree も残っていないベアリポジトリキャッシュを、チェックアウトがないまま何日経ったら削除するか。`0` で削除しない |
 | `MULTICA_GC_REPO_MAINTENANCE_ENABLED` | `true` | 古いエージェントブランチを消したあと、アイドル状態のリポジトリキャッシュに `git reflog expire` と `git gc` を実行するか。`false` でこの手順だけを止める |
 | `MULTICA_GC_REPO_PRUNE_AGE` | `7d` | ベアリポジトリ保守で `git reflog expire` と `git gc --prune` に渡す期限ウィンドウ |

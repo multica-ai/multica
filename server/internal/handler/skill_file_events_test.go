@@ -148,7 +148,7 @@ func TestSkillRealtimeEventsOmitContentAndFiles(t *testing.T) {
 		t.Fatalf("decode CreateSkill: %v", err)
 	}
 	t.Cleanup(func() {
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM skill WHERE id = $1`, created.ID)
+		_, _ = testPool.Exec(context.Background(), testutil.DeleteSkillByID, created.ID)
 	})
 
 	w = httptest.NewRecorder()
@@ -256,7 +256,7 @@ func TestSkillFileWritesReturnNotFoundAfterSkillDeleted(t *testing.T) {
 			deleted := false
 			h.TxStarter = hookedTxStarter{base: testHandler.TxStarter, hook: func() error {
 				dbfx.Exec(t, `DELETE FROM skill_file WHERE skill_id = $1`, skillID)
-				dbfx.Exec(t, `DELETE FROM skill WHERE id = $1 AND workspace_id = $2`, skillID, testWorkspaceID)
+				dbfx.Exec(t, testutil.DeleteSkillsWhere("id = $1 AND workspace_id = $2"), skillID, testWorkspaceID)
 				deleted = true
 				return nil
 			}}

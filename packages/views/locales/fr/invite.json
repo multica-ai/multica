@@ -10,6 +10,7 @@
     "inviter_fallback": "Quelqu'un",
     "invited_admin": "{{inviter}} vous a invité en tant qu'administrateur",
     "invited_member": "{{inviter}} vous a invité en tant que membre",
+    "invited_guest": "{{inviter}} vous a invité en tant qu’invité",
     "accept": "Rejoindre",
     "joining": "Adhésion...",
     "decline": "Refuser",
@@ -32,6 +33,7 @@
     "accept_failed": "Échec de l'acceptation de l'invitation",
     "decline_failed": "Échec du refus de l'invitation",
     "member_limit_reached": "{{workspace}} est complet. Contactez la personne qui vous a invité ; vous pourrez le rejoindre une fois son forfait mis à niveau.",
+    "guest_plan_required": "{{workspace}} doit passer au forfait Business pour ajouter des invités. Contactez la personne qui vous a invité.",
     "guest_limit_reached": "{{workspace}} a atteint sa limite d'invités. Demandez à un administrateur de retirer un invité ou de révoquer une invitation d'invité en attente."
   },
   "join": {

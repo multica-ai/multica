@@ -172,13 +172,14 @@
       "empty": "沒有匹配的時區"
     },
     "sticky_comment_bar": {
-      "title": "固定底部評論欄"
+      "title": "固定底部評論欄",
+      "short_hint": "評論輸入框固定於底部"
     },
     "running_agent_reply": {
       "title": "回覆正在執行的 AI 代理時",
       "steer": "插話到當前執行",
       "after_run": "本輪結束後開始",
-      "hint": "只決定預設選項，每條訊息傳送前仍可單獨修改。"
+      "hint": "傳送前仍可逐則切換。"
     },
     "comment_images": {
       "title": "留言中的圖片",
@@ -188,17 +189,30 @@
     },
     "auto_fold_comments": {
       "title": "自動折疊長留言",
-      "hint": "折疊較早的超長留言以維持時間軸精簡；最新、置頂和連結直達的留言會保持展開。"
+      "hint": "折疊較早的超長留言以維持時間軸精簡；最新、置頂和連結直達的留言會保持展開。",
+      "short_hint": "保持長討論時間軸緊湊"
     },
-    "comments_title": "評論與聊天",
-    "region_title": "語言與地區",
+    "comments_title": "評論與討論",
+    "layout_title": "版面配置",
+    "classic_layout": "使用舊版配置",
+    "classic_layout_description": "僅影響目前裝置，專案仍使用新版。舊版配置將在日後移除。",
+    "region_title": "語言與時間",
     "issue_fields_title": "建立任務時顯示的欄位",
     "issue_fields": {
       "field": "欄位",
       "quick": "AI 代理建立",
       "manual": "手動建立",
       "unsupported": "AI 代理建立時不支援此欄位"
-    }
+    },
+    "auto_fold_agent_handoffs": {
+      "title": "預設折疊小隊內部過程評論",
+      "hint": "預設折疊任務評論區中智能體之間的內部交接評論；討論首則、提及成員、決策提問、執行中或失敗紀錄以及最終結論保持展開。",
+      "short_hint": "隱藏智能體中間過程"
+    },
+    "chat_agents_title": "對話與智能體",
+    "issues_section_title": "任務",
+    "reset_fields": "恢復預設",
+    "issue_fields_short_hint": "其餘收納於 ⋯ 選單"
   },
   "appearance": {
     "reset": "恢復預設",
@@ -215,7 +229,6 @@
       "title": "主題",
       "description": "全域的顏色、邊框、陰影和圓角。",
       "default": "預設",
-      "pop": "普普",
       "built_in": "內建",
       "installed": "已安裝",
       "remove": "移除 {{name}}",
@@ -247,8 +260,10 @@
     },
     "store": {
       "manage": "管理",
+      "open": "主題商店",
+      "browse": "瀏覽主題商店...",
       "title": "主題",
-      "description": "你安裝的主題，以及社群製作的主題。",
+      "description": "你安裝的主題，以及官方與社群製作的主題。",
       "description_local": "你安裝的主題。",
       "search": "搜尋主題",
       "installed_only": "只看已安裝",
@@ -274,7 +289,7 @@
       "installed_toast": "已安裝「{{name}}」。",
       "updated": "已將「{{name}}」更新至 {{version}}。",
       "install_failed": "無法安裝「{{name}}」",
-      "warning": "主題可以改變每個頁面的樣式，包括對話框與警告。商店主題會經過自動檢查，但皆由社群製作。"
+      "warning": "主題可以改變每個頁面的樣式，包括對話框和警告。商店主題上架前都會經過自動檢查。"
     },
     "updates": {
       "title": "商店主題",
@@ -286,7 +301,7 @@
     },
     "own": {
       "title": "製作自己的主題",
-      "description": "在對話或任務裡請任意 AI 代理幫你做一個，從 .zip 或資料夾匯入主題，或從目前主題的副本開始。"
+      "description": "讓智能體產生、匯入 .zip/資料夾，或複製目前主題修改。"
     },
     "tools": {
       "duplicate": "複製「{{name}}」為新主題",
@@ -364,7 +379,7 @@
     },
     "content_width": {
       "title": "頁面寬度",
-      "description": "任務、文件、對話與詳細頁面的內容寬度；窄分欄下會自動收緊留白。",
+      "description": "詳細頁面的閱讀寬度；窄分欄下自動收緊。",
       "standard": "標準",
       "wide": "寬螢幕",
       "full": "鋪滿",
@@ -372,14 +387,14 @@
     },
     "density": {
       "title": "資訊密度",
-      "description": "清單、搜尋結果與側邊欄的行高，以及看板與詳細頁面的間距。",
+      "description": "清單、看板與詳細頁面的行高和間距。",
       "compact": "緊湊",
       "default": "標準",
       "comfortable": "寬鬆"
     },
     "reduce_motion": {
       "title": "減少動態效果",
-      "description": "關閉動畫和轉場。關閉時仍遵循系統設定。"
+      "description": "關閉介面動畫；關閉此項時遵循系統設定。"
     },
     "high_contrast": {
       "title": "提高對比",
@@ -388,7 +403,7 @@
   },
   "shortcuts": {
     "title": "快捷鍵",
-    "description": "點選快捷鍵後按下新組合鍵；僅儲存在本裝置。",
+    "description": "點選快捷鍵後按下新組合鍵。",
     "search_placeholder": "搜尋操作...",
     "reset_all": "恢復預設設定",
     "reset_confirm": {
@@ -653,10 +668,10 @@
       "title": "開啟任務",
       "click": "點選卡片或行時開啟",
       "page": "詳情頁",
-      "peek": "懸浮預覽",
+      "peek": "側邊欄預覽",
       "hint": "按住 Shift 點選會開啟另一種。"
     },
-    "description": "選擇各建立方式的工具欄中常駐顯示的欄位。隱藏的欄位仍可從 ⋯ 選單使用，有值時會自動顯示。",
+    "description": "選擇建立任務工具欄中常駐顯示的欄位。隱藏的欄位仍可從 ⋯ 選單使用，有值時會自動顯示。",
     "fields": {
       "status": "狀態",
       "priority": "優先順序",
@@ -716,19 +731,21 @@
       "properties": "屬性",
       "quick_actions": "快捷操作",
       "plugins": "外掛",
-      "mcp": "MCP 伺服器",
+      "mcp": "共享 MCP 工具",
       "billing": "帳單與套餐",
-      "code": "程式碼",
+      "code": "程式碼託管",
       "channels": "訊息渠道",
-      "workflows": "工作流",
+      "workflows": "工作流程與狀態",
       "voice_input": "語音輸入",
-      "multica_mcp": "Multica MCP"
+      "multica_mcp": "Multica MCP",
+      "access": "開發者存取",
+      "taxonomy": "標籤與屬性"
     },
     "groups": {
       "personal": "個人",
       "workspace": "工作區",
-      "issues": "任務與工作流",
-      "connections": "連線與擴充套件",
+      "issues": "任務自訂",
+      "connections": "整合",
       "device": "本裝置"
     },
     "navigate": "前往設定頁面",
@@ -915,7 +932,7 @@
     },
     "usage_count": "已使用 {{count}} 次",
     "loading": "正在載入標籤...",
-    "empty": "暫無 {{scope}} 標籤",
+    "empty": "尚無標籤",
     "no_results": "沒有匹配的標籤",
     "save_failed": "無法儲存標籤",
     "actions": {
@@ -959,7 +976,7 @@
     "toast_profile_failed": "更新資料失敗",
     "delete": {
       "title": "刪除帳號",
-      "description": "永久刪除你的帳號和個人資料。",
+      "description": "永久刪除帳號與個人資料，無法復原。",
       "button": "刪除帳號",
       "toast_deleted": "帳號已刪除",
       "dialog": {
@@ -1010,9 +1027,107 @@
         "deleting": "正在刪除..."
       }
     },
+    "two_factor": {
+      "title": "兩步驟驗證",
+      "authenticator_label": "驗證器應用",
+      "off_description": "每次登入時，額外要求輸入驗證器應用中的驗證碼。",
+      "on": "已開啟",
+      "on_since": "已於 {{date}} 開啟",
+      "turn_on": "開啟",
+      "recovery_label": "復原碼",
+      "recovery_remaining": "剩餘 {{count}} 組",
+      "recovery_low": "復原碼即將用完，請重新生成一批。",
+      "regenerate": "重新生成",
+      "toast_disabled": "兩步驟驗證已關閉",
+      "copy_failed": "複製失敗，請選取內容手動複製。",
+      "passkey_label": "通行密鑰",
+      "passkeys_label": "通行密鑰",
+      "passkey_description": "使用指紋、臉部辨識或螢幕鎖定登入。",
+      "passkey_browser_only": "若要新增通行密鑰，請在支援通行密鑰的瀏覽器中開啟設定。",
+      "add_passkey": "新增通行密鑰",
+      "passkey_added_on": "新增於 {{date}}",
+      "passkey_last_used": "上次使用於 {{date}}",
+      "passkey_never_used": "尚未使用",
+      "rename": "重新命名",
+      "actions_for": "{{name}} 的操作",
+      "remove": "移除",
+      "set_up": "設定",
+      "not_set_up": "未設定",
+      "authenticator_unavailable": "已設定，但此伺服器無法驗證它的驗證碼。",
+      "toast_totp_added": "已新增驗證器應用",
+      "toast_totp_removed": "已移除驗證器應用",
+      "toast_passkey_removed": "已移除通行密鑰",
+      "failed": "發生問題，請重試。",
+      "setup": {
+        "title": "開啟兩步驟驗證",
+        "email_sending": "正在向 {{email}} 傳送驗證碼...",
+        "email_description": "已傳送驗證碼至 {{email}}，輸入後繼續。",
+        "email_code_label": "驗證碼",
+        "resend_code": "重新傳送",
+        "resend_in": "{{seconds}} 秒後可重新傳送",
+        "send_failed": "無法傳送驗證碼。",
+        "email_code_invalid": "驗證碼錯誤或已過期。",
+        "scan_description": "用驗證器應用掃描 QR 碼，然後輸入應用中顯示的 6 位數驗證碼。",
+        "secret_label": "無法掃描？在應用中手動輸入此金鑰。",
+        "copy_secret": "複製金鑰",
+        "expired": "設定已逾時，請重新開始。",
+        "already_enabled": "兩步驟驗證已經開啟。",
+        "failed": "無法開啟兩步驟驗證，請重試。",
+        "cancel": "取消",
+        "continue": "繼續",
+        "submit": "開啟",
+        "submitting": "開啟中...",
+        "add_title": "設定驗證器應用",
+        "already_added": "已設定過驗證器應用。"
+      },
+      "passkey": {
+        "add_title": "新增通行密鑰",
+        "prompt": "依照瀏覽器的提示建立通行密鑰。",
+        "saving": "正在儲存通行密鑰...",
+        "dismissed": "通行密鑰尚未建立。準備好後請重試。",
+        "create_failed": "無法在此裝置上建立通行密鑰。",
+        "try_again": "重試",
+        "exists": "帳號中已有此通行密鑰。",
+        "limit": "通行密鑰數量已達上限。移除一個後才能再新增。",
+        "unavailable": "此伺服器不支援通行密鑰。",
+        "not_found": "帳號中已沒有該通行密鑰。",
+        "failed": "無法新增通行密鑰，請重試。",
+        "added_title": "通行密鑰已新增",
+        "added_description": "為它取個名稱，方便區分多個通行密鑰。",
+        "name_label": "通行密鑰名稱",
+        "done": "完成",
+        "close": "關閉",
+        "rename_title": "重新命名通行密鑰",
+        "rename_save": "儲存",
+        "rename_failed": "無法重新命名通行密鑰，請重試。"
+      },
+      "codes": {
+        "title": "儲存復原碼",
+        "description": "無法使用通行密鑰或驗證器應用時，每組復原碼可用於登入一次。復原碼不會再次顯示。",
+        "copy": "複製",
+        "download": "下載",
+        "saved": "我已儲存這些復原碼"
+      },
+      "confirm": {
+        "regenerate_title": "重新生成復原碼",
+        "regenerate_description": "現有復原碼將失效。",
+        "disable_title": "關閉兩步驟驗證",
+        "disable_description": "登入時將不再要求第二步驗證。",
+        "not_enabled": "兩步驟驗證已不再開啟。",
+        "cancel": "取消",
+        "regenerate_submit": "重新生成",
+        "disable_submit": "關閉",
+        "remove_totp_title": "移除驗證器應用",
+        "remove_totp_description": "驗證器應用中的驗證碼將無法再用於登入。",
+        "remove_passkey_title": "移除通行密鑰",
+        "remove_passkey_description": "{{name}} 將無法再用於登入。",
+        "last_method": "這是唯一的驗證方式。如需停用，請關閉兩步驟驗證。",
+        "passkey_description": "使用通行密鑰確認後繼續。"
+      }
+    },
     "git_identity": {
       "section_title": "Git 身分",
-      "section_description": "當智能體代你提交程式碼和建立 PR 時，用於將你標註為協作者並關聯 GitHub 帳號。",
+      "section_description": "用於智能體代你提交程式碼和 PR 時的作者歸屬。",
       "github_label": "GitHub",
       "status_connected": "已關聯",
       "status_not_connected": "未關聯",
@@ -1026,7 +1141,7 @@
       "customize": "自訂",
       "done_customizing": "完成",
       "manual_label": "手動設定提交署名",
-      "manual_hint": "使用 GitLab、自建 Git 或暫不授權 GitHub 時，可手動填寫提交名稱與信箱。",
+      "manual_hint": "未連結 GitHub 或使用其他 Git 平台時手動填寫。",
       "manual_action": "填寫",
       "git_name_label": "Git 提交名稱",
       "git_name_hint": "寫入 Co-authored-by 的顯示名稱。",
@@ -1041,7 +1156,8 @@
       "toast_disconnect_failed": "中斷 GitHub 身分失敗",
       "toast_not_configured": "目前部署未設定 GitHub 整合",
       "toast_save_failed": "儲存 Git 身分失敗"
-    }
+    },
+    "email_label": "電子郵件"
   },
   "notifications": {
     "title": "收件箱",
@@ -1054,7 +1170,7 @@
     },
     "others_issues": {
       "label": "別人的任務",
-      "description": "指派給他人或其 AI 代理、而你因建立、留言或被 @ 提及而追蹤的任務。關鍵更新包括 @ 提及、你參與討論串的回覆，以及（開啟「狀態變更」時）需要關注的狀態（審核中、已阻塞、已完成）。",
+      "description": "@你、參與討論的新回覆，以及審核中、已阻塞、已完成等關鍵狀態",
       "key_updates": "僅關鍵更新",
       "all": "全部動態"
     },
@@ -1090,7 +1206,7 @@
         "labels": "改標籤"
       },
       "archived_label": "已歸檔的通知",
-      "archived_description": "可以在這裡找回並取消歸檔",
+      "archived_description": "可以在這裡找回並取消歸檔。",
       "archived_action": "查看已歸檔"
     },
     "toast_failed": "更新通知設定失敗",
@@ -1221,7 +1337,7 @@
     "leave_confirm_description": "確認離開 {{name}}？再次加入需要重新被邀請。",
     "toast_leave_failed": "離開工作區失敗",
     "delete_title": "刪除工作區",
-    "delete_description": "永久刪除該工作區及其所有資料。",
+    "delete_description": "永久刪除此工作區及其所有資料，無法復原。",
     "delete_button": "刪除工作區",
     "deleting": "刪除中...",
     "toast_delete_failed": "刪除工作區失敗",
@@ -1278,7 +1394,7 @@
     "feature_co_author_description_suffix": "。",
     "feature_auto_link_label": "任務 ↔ PR 自動關聯",
     "toast_failed": "更新 GitHub 設定失敗",
-    "feature_auto_link_description": "當 Pull Request 的分支名稱或標題中出現任務編號，或描述中寫有「Closes {{example}}」時，自動關聯對應任務。",
+    "feature_auto_link_description": "PR 分支名或標題含任務編號，或描述含「Closes {{example}}」時自動關聯。",
     "status_paused": "已暫停",
     "pause": "暫停 GitHub 功能",
     "resume": "恢復 GitHub 功能",
@@ -1293,7 +1409,22 @@
       "verification_failed": "無法驗證你對 GitHub 安裝的管理權限。請重新連線；若仍失敗，請聯絡 Multica 維運人員檢查 GitHub App 設定。",
       "persist_failed": "無法儲存 GitHub 連線。請從設定 → 程式碼重試；若仍失敗，請聯絡 Multica 維運人員。"
     },
-    "feature_co_author_bot_description": "託管 Bot 模式下智能體擔任 commit 主作者，自動附加觸發者的 Co-authored-by 署名（未綁定身分或無人值守任務時省略）。"
+    "feature_co_author_bot_description": "託管 Bot 模式下，此開關僅套用於非託管儲存庫（未連接 GitHub App 或自託管 Git）；已連接 GitHub 儲存庫獨立使用成員在設定 → 個人資料中設定的觸發者身分。",
+    "permissions_update_needed": "待更新權限",
+    "permissions_update_action": "前往授權",
+    "permissions_missing_workflows": "暫缺 CI 工作流修改權限，授權後可直接更新 CI 設定",
+    "permissions_missing_list": "暫缺權限：{{permissions}}",
+    "permission_labels": {
+      "contents": "程式碼讀寫",
+      "pull_requests": "Pull Request 讀寫",
+      "workflows": "CI 工作流讀寫",
+      "actions": "Actions 讀寫",
+      "issues": "Issues 讀寫",
+      "checks": "Checks 唯讀",
+      "statuses": "Commit statuses 唯讀"
+    },
+    "connect_existing": "綁定已有安裝",
+    "install_new": "安裝到其他帳號或組織"
   },
   "vcs": {
     "section_title": "自託管 Git",
@@ -1573,6 +1704,7 @@
       "unpin": "取消固定標籤頁",
       "close": "關閉標籤頁",
       "close_others": "關閉其他標籤頁",
+      "open_tab": "在新標籤頁開啟",
       "open_window": "在新視窗開啟",
       "new": "新建標籤頁",
       "pinned_name": "{{title}}（已固定）",
@@ -1584,7 +1716,7 @@
       "title": "更新",
       "current_version": "當前版本",
       "automatic_updates_title": "後臺自動更新",
-      "automatic_updates_description": "開啟後，桌面端會在啟動後和每小時檢查更新，並在後臺下載可用版本。",
+      "automatic_updates_description": "定期在背景檢查並下載更新。",
       "automatic_updates_save_failed": "儲存自動更新設定失敗",
       "check_section_title": "檢查更新",
       "check_section_description": "下載完成後會提示重啟。",
@@ -1615,7 +1747,7 @@
       "external_description_before": "此裝置的守護程序在應用之外執行（例如 WSL2 中），因此應用無法啟動或停止它。請在相應環境中執行",
       "external_description_after": "。",
       "codex_hooks": "繼承 Codex 使用者層級 Hooks",
-      "codex_hooks_description": "此常駐程式上的所有 Codex 工作都可能觸發已授權的本機命令，包括其他成員發起的工作。指令碼必須在本機可用。",
+      "codex_hooks_description": "允許本機 Codex 任務執行已授權的本機指令碼（含他人發起的任務）。",
       "codex_hooks_pending": "已儲存，待常駐程式閒置後重新啟動即可套用。",
       "codex_hooks_override": "由環境變數管理",
       "codex_hooks_external": "請在常駐程式所在的主機上設定並重新啟動。",
@@ -1625,12 +1757,10 @@
       "auto_stop_title": "退出應用時自動停止",
       "auto_stop_description": "關閉桌面端時停止守護程序。",
       "show_tray_task_count_title": "在選單列顯示進行中任務數",
-      "show_tray_task_count_description": "開啟後，當本機有任務執行時，在選單列圖示旁顯示即時數量。",
       "cli_status": "CLI 狀態",
-      "cli_checking": "檢查中...",
-      "cli_installed": "multica CLI 已安裝，並可透過 PATH 呼叫。",
       "cli_missing": "未找到 multica CLI。安裝後才能管理守護程序。",
       "installation_guide": "安裝指南",
+      "advanced_title": "進階",
       "diagnostics_title": "診斷資訊",
       "state": "狀態",
       "uptime": "執行時長",
@@ -1683,7 +1813,8 @@
       "waiting_logs": "正在等待日誌...",
       "reconnect_failed": "無法重新連線守護程序",
       "try_again_moment": "請稍後重試。",
-      "try_again": "請重試。"
+      "try_again": "請重試。",
+      "copy_diagnostics": "複製診斷資訊"
     },
     "errors": {
       "not_found_title": "此頁面不存在",
@@ -1696,6 +1827,8 @@
       "report_error": "回報錯誤",
       "issue_unavailable_title": "無法存取此任務",
       "issue_unavailable_description": "此工作區在你的帳號中已無法使用。",
+      "doc_unavailable_title": "無法存取此文件",
+      "doc_unavailable_description": "此工作區或文件在你的帳號中無法使用。",
       "something_went_wrong": "發生了問題",
       "reload": "重新載入",
       "close_window": "關閉視窗",
@@ -1837,6 +1970,9 @@
     "member_limit_full_description_pending": "待接受的邀請也佔名額（目前 {{pending}} 個）。升級到 Pro 後成員不限（每位成員佔一個付費席位，這次升級會為這份邀請多買一個），也可以先撤回邀請或移除成員。",
     "member_limit_usage": "{{used}} / {{limit}} 位成員",
     "upgrade_and_invite": "升級並邀請",
+    "member_limit_trial_description_other": "免費試用 Business {{count}} 天，期間可以繼續邀請成員，不需要綁卡。試用結束後回到 Free，已加入的成員不受影響。",
+    "trial_and_invite": "免費試用並邀請",
+    "upgrade_instead": "改為升級到 Pro",
     "toast_member_limit_reached": "工作區成員已滿，升級後才能邀請更多成員。",
     "member_limit_full_description_no_upgrade": "撤回待接受的邀請或移除成員後，才能邀請新成員。",
     "toast_invalid_email": "請輸入有效的電子郵件地址。",
@@ -1914,10 +2050,10 @@
     "github_actions": "GitHub 操作",
     "agent_git_identity": {
       "section_title": "智能體 Git 身分",
-      "section_description": "控制智能體推送程式碼與建立 PR 時使用的身分。既有工作區升級後預設保留相容模式，可隨時一鍵切換。",
+      "section_description": "控制智能體推送程式碼和建立 PR 時的提交身分。",
       "bot_label": "託管 Bot 身分（multica[bot]）",
       "bot_badge": "推薦",
-      "bot_description": "已連接 GitHub App 的儲存庫在本機與雲端統一由 multica[bot] 推送與建立 PR；Commit 由智能體擔任主作者，觸發者寫入 Co-authored-by。",
+      "bot_description": "已連接儲存庫的日常程式碼、PR 與 CI 統一由 multica[bot] 執行並自動寫入 Co-authored-by；本人本機上的建倉、儲存庫設定與外部儲存庫操作自動回退本機 gh。",
       "host_label": "沿用執行節點本機身分",
       "host_badge": "相容模式",
       "host_description": "維持既有行為，使用執行任務的本機 Git 設定與憑證。適合尚未調整儲存庫 CLA 或審查規則的團隊平滑過渡。",
@@ -1926,7 +2062,9 @@
       "upgrade_action": "一鍵切換",
       "toast_updated": "已更新智能體 Git 身分模式",
       "toast_failed": "更新智能體 Git 身分模式失敗"
-    }
+    },
+    "apps_pointer_text": "需要連接 Gmail、Linear、Notion 等外部應用？請前往應用連接頁面管理。",
+    "apps_pointer_action": "前往應用連接"
   },
   "channels": {
     "breadcrumb": "路徑",
@@ -2501,7 +2639,7 @@
   },
   "private_projects": {
     "title": "私有專案",
-    "description": "私有專案只有專案成員能開啟。身為工作區所有者，你可以看到每個私有專案裡有哪些成員，並在需要介入時把自己加進去。",
+    "description": "僅專案成員可見；工作區所有者可檢視成員並在需要時加入。",
     "empty": "這個工作區還沒有私有專案。",
     "load_failed": "無法載入私有專案。",
     "retry": "重試",
@@ -2561,7 +2699,7 @@
     "toast_connect_failed": "產生連線設定失敗",
     "toast_disconnected": "已中斷連線",
     "toast_disconnect_failed": "中斷連線失敗",
-    "connect_description": "支援標準 MCP OAuth 2.1，複製端點後在用戶端登入即可自動授權，無需管理靜態金鑰。",
+    "connect_description": "透過瀏覽器 OAuth 2.1 授權，無需靜態金鑰。",
     "oauth_badge": "OAuth 2.1 免金鑰",
     "oauth_hint": {
       "claude": "在終端機執行後輸入 /mcp，瀏覽器將自動開啟 Multica 授權確認頁。",
@@ -2647,5 +2785,18 @@
     "endpoint_badge": "Streamable HTTP · OAuth 2.1 免金鑰",
     "endpoint_hint": "支援任意標準 MCP 用戶端（OpenCode、Claude Code、Codex、Cursor、Claude.ai、Windsurf、Cline 或自建 harness），填入此 URL 即可在瀏覽器完成免金鑰授權。",
     "quick_setup_title": "用戶端快速設定"
+  },
+  "access": {
+    "tabs": {
+      "mcp": "外部用戶端 (MCP)",
+      "tokens": "API Token"
+    }
+  },
+  "taxonomy": {
+    "tabs": {
+      "issue_labels": "任務標籤",
+      "skill_labels": "技能標籤",
+      "properties": "自訂屬性"
+    }
   }
 }

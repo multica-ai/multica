@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
 // TestCreateIssueAssignedToSquadEnqueuesLeader verifies that creating an
@@ -31,7 +33,7 @@ func TestCreateIssueAssignedToSquadEnqueuesLeader(t *testing.T) {
 	`, testWorkspaceID, "Trigger Test Squad", leaderID, testUserID).Scan(&squadID); err != nil {
 		t.Fatalf("create squad: %v", err)
 	}
-	defer testPool.Exec(ctx, `DELETE FROM squad WHERE id = $1`, squadID)
+	defer testPool.Exec(ctx, testutil.DeleteSquadByID, squadID)
 
 	// Create an issue assigned to the squad.
 	w := httptest.NewRecorder()

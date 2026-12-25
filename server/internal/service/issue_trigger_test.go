@@ -113,7 +113,7 @@ func TestWillEnqueueRunNamesWhyAWriteStartsNoRun(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			issueID := f.Issue(t, tc.name, tc.issue)
-			f.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID)
+			f.Cleanup(t, testutil.DeleteTasksWhere(`issue_id = $1`), issueID)
 			if tc.pendingTask {
 				f.Task(t, agentID, testutil.Cols{"issue_id": issueID, "runtime_id": runtimeID, "status": "queued"})
 			}
@@ -173,7 +173,7 @@ func TestWillEnqueueRunReusesUnstartedRunOnPromotion(t *testing.T) {
 			issueID := f.Issue(t, "promoted while a run holds the issue", testutil.Cols{
 				"assignee_type": tc.assigneeType, "assignee_id": tc.assigneeID, "status": "backlog",
 			})
-			f.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID)
+			f.Cleanup(t, testutil.DeleteTasksWhere(`issue_id = $1`), issueID)
 			f.Task(t, agentID, testutil.Cols{
 				"issue_id": issueID, "runtime_id": runtimeID, "status": tc.taskStatus,
 			})

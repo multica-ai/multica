@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/multica-ai/multica/server/internal/auth"
+	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
 func cleanupVerificationTestEmail(t *testing.T, email string) {
@@ -20,7 +21,7 @@ func cleanupVerificationTestEmail(t *testing.T, email string) {
 		ctx := context.Background()
 		_, _ = testPool.Exec(ctx, `DELETE FROM verification_code WHERE email = $1`, email)
 		_, _ = testPool.Exec(ctx, `DELETE FROM verification_code_lockout WHERE email = $1`, email)
-		_, _ = testPool.Exec(ctx, `DELETE FROM "user" WHERE email = $1`, email)
+		_, _ = testPool.Exec(ctx, testutil.DeleteUserByEmail, email)
 	})
 }
 

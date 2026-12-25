@@ -69,13 +69,13 @@ export function InboxBarStatus({ icon, label, hint }: { icon: ReactNode; label: 
 
 /**
  * A notification action in the header, with its shortcut in the tooltip.
- * Secondary actions drop their label as the header narrows; the primary filled
- * action keeps its label down to compact phone widths.
+ * Open triage actions render icon-only to match every other page header in
+ * Multica; settled and archived text buttons keep their label down to compact
+ * widths (`secondary` until phone widths, `ghost` until narrow panes).
  */
 export function InboxBarButton({
   icon,
   label,
-  tooltipLabel,
   shortcut,
   iconOnly = false,
   variant = "ghost",
@@ -84,20 +84,18 @@ export function InboxBarButton({
 }: Omit<ComponentProps<typeof Button>, "children"> & {
   icon: ReactNode;
   label: string;
-  /** Optional longer tooltip text when the button face uses a compact label. */
-  tooltipLabel?: string;
   shortcut?: ShortcutActionId;
   /** Render as a compact icon button (label moves exclusively to tooltip + aria-label). */
   iconOnly?: boolean;
 }) {
   const collapseLabelClass =
-    variant === "default" ? "@max-[28rem]/issue-header:hidden" : "@max-[36rem]/issue-header:hidden";
+    variant === "secondary" ? "@max-[28rem]/issue-header:hidden" : "@max-[36rem]/issue-header:hidden";
   return (
-    <TooltipHint label={tooltipLabel ?? label} shortcut={shortcut && <ActionShortcutKeycaps action={shortcut} />} side="bottom">
+    <TooltipHint label={label} shortcut={shortcut && <ActionShortcutKeycaps action={shortcut} />} side="bottom">
       <Button
         variant={variant}
         size={iconOnly ? "icon-sm" : "sm"}
-        aria-label={tooltipLabel ?? label}
+        aria-label={label}
         className={cn("shrink-0", variant === "ghost" && "text-muted-foreground", className)}
         {...props}
       >
@@ -113,17 +111,16 @@ export function InboxMarkDoneButton({ onClick }: { onClick: () => void }) {
   const { t } = useT("inbox");
   return (
     <InboxBarButton
-      icon={<CheckCircle2 className="text-success" />}
-      label={t(($) => $.detail.mark_done)}
-      tooltipLabel={t(($) => $.context_menu.mark_done_archive)}
+      icon={<CheckCircle2 />}
+      label={t(($) => $.context_menu.mark_done_archive)}
       shortcut="markDoneArchiveInboxItem"
-      variant="outline"
+      iconOnly
       onClick={onClick}
     />
   );
 }
 
-/** Archiving is how an open notification is done with, so it leads. */
+/** Archiving is how an open notification is cleared from the Inbox. */
 export function InboxArchiveButton({ onClick }: { onClick: () => void }) {
   const { t } = useT("inbox");
   return (
@@ -131,7 +128,7 @@ export function InboxArchiveButton({ onClick }: { onClick: () => void }) {
       icon={<Archive />}
       label={t(($) => $.context_menu.archive)}
       shortcut="archiveInboxItem"
-      variant="default"
+      iconOnly
       onClick={onClick}
     />
   );
@@ -147,7 +144,7 @@ export function InboxArchivedBar({ onRestore }: { onRestore: () => void }) {
         icon={<ArchiveRestore />}
         label={t(($) => $.detail.restore)}
         shortcut="archiveInboxItem"
-        variant="default"
+        variant="secondary"
         onClick={onRestore}
       />
     </InboxBar>

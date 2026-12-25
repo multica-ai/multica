@@ -32,9 +32,11 @@ function DraftDot() {
 export function NewIssueButton({
   className,
   tooltipSide,
+  tooltipDelay,
 }: {
   className: string;
   tooltipSide: TooltipSide;
+  tooltipDelay?: ComponentProps<typeof TooltipHint>["delay"];
 }) {
   const { t } = useT("layout");
   const { pathname } = useNavigation();
@@ -45,6 +47,7 @@ export function NewIssueButton({
       label={label}
       shortcut={shortcut ? <ShortcutKeycaps shortcut={shortcut} decorative className="ml-1.5" /> : null}
       side={tooltipSide}
+      delay={tooltipDelay}
     >
       <button
         type="button"
@@ -65,9 +68,11 @@ export function NewIssueButton({
 export function SearchButton({
   className,
   tooltipSide,
+  tooltipDelay,
 }: {
   className: string;
   tooltipSide: TooltipSide;
+  tooltipDelay?: ComponentProps<typeof TooltipHint>["delay"];
 }) {
   const { t } = useT("search");
   const shortcut = useShortcut("openSearch");
@@ -77,6 +82,7 @@ export function SearchButton({
       label={label}
       shortcut={shortcut ? <ShortcutKeycaps shortcut={shortcut} decorative className="ml-1.5" /> : null}
       side={tooltipSide}
+      delay={tooltipDelay}
     >
       <button
         type="button"

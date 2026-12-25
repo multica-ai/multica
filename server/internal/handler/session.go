@@ -90,7 +90,11 @@ func (h *Handler) RefreshSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	newToken, newExpiresAt, err := auth.RenewSessionToken(claims)
+	renew := auth.RenewSessionToken
+	if !fromCookie {
+		renew = auth.RenewBearerSessionToken
+	}
+	newToken, newExpiresAt, err := renew(claims)
 	if err != nil {
 		if errors.Is(err, auth.ErrTemporarilyDisabledUser) {
 			writeError(w, http.StatusForbidden, auth.TemporarilyDisabledUserError)

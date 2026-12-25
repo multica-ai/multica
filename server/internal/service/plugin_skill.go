@@ -40,10 +40,15 @@ func (s *PluginService) InstallSkillResources(ctx context.Context, queries *db.Q
 	for _, resource := range resources {
 		keep = append(keep, resource.Key)
 	}
-	if err := queries.DeletePluginSkillsNotIn(ctx, db.DeletePluginSkillsNotInParams{
+	pruned, err := queries.DeletePluginSkillsNotIn(ctx, db.DeletePluginSkillsNotInParams{
+		WorkspaceID:          installation.WorkspaceID,
 		PluginInstallationID: installation.ID,
 		KeepNames:            keep,
-	}); err != nil {
+	})
+	if err != nil {
+		return &PluginError{Kind: PluginErrorUnavailable, Message: "prune plugin skills", Err: err}
+	}
+	if err := queries.DeleteSkillDependents(ctx, pruned); err != nil {
 		return &PluginError{Kind: PluginErrorUnavailable, Message: "prune plugin skills", Err: err}
 	}
 	if len(resources) == 0 {

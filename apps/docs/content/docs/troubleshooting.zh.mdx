@@ -139,6 +139,8 @@ multica --debug login
 3. 智能体是否还有可用并发额度；
 4. 守护进程是否还有全局执行容量。
 
+底栏只提醒你有哪些运行在等待你自己的离线机器。如果运行时属于队友，请联系对方让机器重新上线。
+
 智能体默认最多同时执行 6 次运行，单个守护进程默认最多同时执行 20 次。达到上限时，新运行会留在队列中，等已有执行结束后再开始。运行时离线时，运行也会继续排队。只有该运行时心跳缺席超过重连宽限期、且该运行自己也已等满这么久，运行才会失败。所以排在忙碌运行时后面的长队列不会因为等得久而被判失败，指派给已经离线的机器时，也还有完整的一个宽限期可以把它唤醒。
 
 ```bash
@@ -197,6 +199,21 @@ multica issue runs <issue-id>
 3. 按启动守护进程时的方式重启它：`multica daemon restart`；LaunchAgent 则用 `launchctl kickstart -k gui/$(id -u)/<label>`。
 
 每次升级 CLI 后都需要重复这些步骤。只有连接 Multica Cloud 的守护进程默认开启自动更新；用 `--no-auto-update` 启动守护进程后，只在你手动升级时更新。[桌面应用](/desktop-app)内置的 CLI 使用 Developer ID 签名，授权在升级后依然有效。
+
+</Accordion>
+<Accordion title="Hermes 找不到命名 profile 的登录" id="hermes-cannot-find-a-login-for-a-named-profile" value="hermes-cannot-find-a-login-for-a-named-profile">
+
+如果智能体使用命名的 Hermes profile，运行可能会报 `No Codex credentials stored`，而在终端里执行 `hermes -p <name>` 却正常。如果智能体单独设置了模型，错误也可能是 `model_resolution_failed`。
+
+直接运行 Hermes 时，命名 profile 可以使用默认 profile 里的登录。Multica 为每次运行准备独立的 Hermes 主目录，只使用命名 profile 自己的登录，不使用仅保存在默认 profile 里的登录。不只是 Codex，其他只在默认 profile 里登录过的提供方也会受影响。写在命名 profile 自己 `.env` 里的 API key 不受影响。
+
+给这个命名 profile 单独登录一次，然后重新运行：
+
+```bash
+hermes -p <name> auth add openai-codex --type oauth
+```
+
+把 `<name>` 和 `openai-codex` 换成你的 profile 和提供方。不要省略 `-p <name>`：Hermes 报错里的命令没有带它，照原样执行不会登录到这个命名 profile。
 
 </Accordion>
 <Accordion title="使用 Hermes CLI 后，Hermes 运行会重新安装依赖" id="hermes-runs-reinstall-dependencies-after-you-use-the-hermes-cli" value="hermes-runs-reinstall-dependencies-after-you-use-the-hermes-cli">
@@ -273,26 +290,36 @@ docker compose -f docker-compose.selfhost.yml logs backend \
 </Accordion>
 <Accordion title="用量（Usage）为 0" id="usage-shows-zero" value="usage-shows-zero">
 
-Usage 页面读取按小时汇总的数据，不直接读取每次运行的原始用量。先确认原始数据和汇总表：
+用量看板读取按小时汇总的数据。先检查原始表和汇总表有没有数据，再看调度记录和待处理队列。
 
 ```sql
-SELECT count(*) FROM task_usage;
-SELECT count(*) FROM task_usage_hourly;
+SELECT EXISTS (SELECT 1 FROM task_usage) AS has_usage,
+       EXISTS (SELECT 1 FROM task_usage_hourly) AS has_rollups;
 
-SELECT plan_time, status, error_code, error_msg
+SELECT plan_time, status, error_code, error_msg,
+       result->>'watermark_after' AS watermark_after,
+       result->>'drain_batches' AS drain_batches
 FROM sys_cron_executions
 WHERE job_name = 'rollup_task_usage_hourly'
 ORDER BY plan_time DESC
 LIMIT 20;
+
+SELECT s.watermark_at,
+       EXISTS (SELECT 1 FROM task_usage_hourly_dirty d
+               WHERE d.enqueued_at < s.watermark_at) AS pending_before_watermark
+FROM task_usage_hourly_rollup_state s
+WHERE s.id = 1;
 ```
 
-如果 `task_usage` 有数据、汇总表为空，并且调度记录显示失败，先确认 migration 已经全部应用；升级被 migration 103 拒绝执行的情况见[升级时 migration 103 拒绝执行](#migration-103-blocks-an-upgrade)。也可以手动执行一次汇总，区分是 SQL 问题还是调度问题：
+每个事务最多重算 6 个不同小时的数据。调度记录为 `SUCCESS` 时仍可能有积压。如果 `pending_before_watermark` 为真，可以对比接下来几次的记录。水位表示调度器已读取到的时间，`drain_batches` 表示首批之后追加处理的批次数。
+
+如果调度失败，先看错误信息，确认数据库迁移已完成，参见 [升级时 migration 103 拒绝执行](#migration-103-blocks-an-upgrade)。要单独测试 SQL，可以手动执行下面的函数。它最多会**写入**一批汇总数据。
 
 ```sql
 SELECT rollup_task_usage_hourly();
 ```
 
-手动执行后数字正常，说明汇总函数可用，问题在 backend 的定时调度。手动 SQL 只补一次汇总，不会恢复调度。按小时汇总由 backend 内置调度执行，不需要自行配置 pg_cron。
+返回 0 也可能是因为其他进程持有锁。单次调用无法判断调度器是否正常，也无法清空大量积压。后端每 5 分钟自动调度一次，无需配置 `pg_cron`。
 
 </Accordion>
 <Accordion title="升级时 migration 103 拒绝执行" id="migration-103-blocks-an-upgrade" value="migration-103-blocks-an-upgrade">

@@ -104,7 +104,7 @@ O **Acesso** decide quais membros podem executar este agente (atribuir, menciona
 |---|---|
 | **Somente eu** | Apenas você pode executar. É o padrão. |
 | **Todo o espaço de trabalho** | Membros com a função `owner`, `admin` ou `member`. |
-| **Pessoas específicas** | Apenas você e os membros selecionados podem executar. No Multica Cloud, isso exige o plano Business; veja [Planos e faturamento](/billing#business-features). |
+| **Pessoas específicas** | Apenas você e os membros selecionados podem executar. No Multica Cloud, isso exige o plano Business ou Scale; veja [Planos e faturamento](/billing#business-features). |
 
 ![Configurações de acesso: Somente eu, Todo o espaço de trabalho, Pessoas específicas](/images/docs/agent-access-settings.webp)
 
@@ -166,12 +166,12 @@ Quando há conflito de nomes, a entrada própria do agente prevalece sobre um se
 
 ### Servidores MCP compartilhados do espaço de trabalho [#shared-workspace-mcp-servers]
 
-Quando vários agentes precisam do mesmo servidor MCP, você não precisa informar URL e token em cada um deles. Um `owner` ou `admin` do espaço de trabalho adiciona o servidor uma única vez em **Configurações → Servidores MCP** e depois o atribui aos agentes que precisam dele.
+Quando vários agentes precisam do mesmo servidor MCP, você não precisa informar URL e token em cada um deles. Um `owner` ou `admin` do espaço de trabalho adiciona o servidor uma única vez em **Configurações → Ferramentas MCP compartilhadas** e depois o atribui aos agentes que precisam dele.
 
 <Steps>
 <Step>
 
-Um administrador abre **Configurações → Servidores MCP**, clica em **Adicionar servidor** e preenche o nome e a configuração.
+Um administrador abre **Configurações → Ferramentas MCP compartilhadas**, clica em **Adicionar servidor** e preenche o nome e a configuração.
 
 </Step>
 <Step>
@@ -186,7 +186,7 @@ Cada atribuição tem sua própria chave de ativação, permitindo desativar um 
 </Step>
 </Steps>
 
-Na lista **Configurações → Servidores MCP**, cada servidor mostra "Usado por N agentes" ou "Não atribuído a nenhum agente". Tenha em mente:
+Na lista **Configurações → Ferramentas MCP compartilhadas**, cada servidor mostra "Usado por N agentes" ou "Não atribuído a nenhum agente". Tenha em mente:
 
 - **A configuração é somente escrita.** Depois de salva, URLs, comandos, cabeçalhos e valores de ambiente nunca mais são exibidos para ninguém, nem mesmo para proprietários. Para alterá-los, clique em **Substituir configuração** e informe uma nova configuração completa. Renomear mantém a configuração e todas as atribuições.
 - **Excluir afeta todos os agentes.** Remover um servidor em Configurações também o remove de todos os agentes aos quais estava atribuído, a partir da próxima execução de cada um. Para impedir que apenas um agente o utilize, desative ou remova o servidor na aba **MCP** daquele agente.

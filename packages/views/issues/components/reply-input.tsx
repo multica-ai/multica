@@ -80,6 +80,9 @@ interface ReplyInputProps {
   targetMissing?: boolean;
   onEditAnnotation?: (id: string) => boolean;
   annotationComposer?: AnnotationComposerSlot;
+  /** An open question card holds the draft's annotations. This box then sends
+   *  only its own text; the quote popup can still send them as a reply. */
+  annotationsHeld?: boolean;
   /** Whether a running turn takes this reply by default: true for the turn
    *  that belongs to this thread. Other recipients' turns can still be chosen. */
   steerByDefault?: (task: AgentTask) => boolean;
@@ -104,6 +107,7 @@ function ReplyInput({
   draftKey,
   onEditAnnotation,
   annotationComposer,
+  annotationsHeld = false,
   targetMissing = false,
   steerByDefault = NEVER_STEER_BY_DEFAULT,
 }: ReplyInputProps) {
@@ -127,10 +131,12 @@ function ReplyInput({
   const [content, setContent] = useState(initialDraft ?? "");
   const setDraft = useCommentDraftStore((s) => s.setDraft);
   const [isEmpty, setIsEmpty] = useState(!initialDraft?.trim());
-  const annotations = useCommentDraftStore((s) => draftKey ? s.getAnnotations(draftKey) : EMPTY_REPLY_ANNOTATIONS);
+  // The popup sends through this composer, so held annotations count while it is open.
+  const withoutAnnotations = !draftKey || (annotationsHeld && !annotationComposer);
+  const annotations = useCommentDraftStore((s) => withoutAnnotations ? EMPTY_REPLY_ANNOTATIONS : s.getAnnotations(draftKey));
   const previewAnnotations = useMemo(() => annotationsWithPending(annotations, annotationComposer?.pending), [annotations, annotationComposer?.pending]);
   const composedContent = useMemo(() => composeAnnotatedReply(content, previewAnnotations), [content, previewAnnotations]);
-  const canSend = !targetMissing && (annotations.length ? hasReplyIntent(content, annotations) : !isEmpty);
+  const canSend = !targetMissing && (annotations.length && !annotationsHeld ? hasReplyIntent(content, annotations) : !isEmpty);
   // Saving the first pending annotation will fix the target before submission.
   const previewParentId = annotations.length === 0 ? annotationComposer?.pending.sourceCommentId ?? parentId : parentId;
   const previewContent = !targetMissing && (canSend || annotationComposer?.pending.note.trim()) ? composedContent : "";
@@ -153,7 +159,9 @@ function ReplyInput({
   const stopRunsBeforeSend = useStopRunsBeforeSend(issueId);
   // A pending annotation note previews recipients while the reply itself is
   // still empty, so the chip row can render under the one-line placeholder.
-  const showsTriggerChips = recipients.length > 0 || triggerPreview.blocked.length > 0 || triggerPreview.hasAllMembersMention;
+  // With the annotations held by a card, the popup alone shows who its send reaches.
+  const showsTriggerChips = !(annotationsHeld && isEmpty) &&
+    (recipients.length > 0 || triggerPreview.blocked.length > 0 || triggerPreview.hasAllMembersMention);
 
   // Readonly-first: static shell until intent; an unsent draft mounts the
   // real editor immediately (see CommentInput). This is also what keeps the
@@ -216,7 +224,7 @@ function ReplyInput({
     editorRef,
     uploadGate: gate,
     normalize: (raw) => {
-      const current = draftKey ? useCommentDraftStore.getState().getAnnotations(draftKey) : EMPTY_REPLY_ANNOTATIONS;
+      const current = withoutAnnotations ? EMPTY_REPLY_ANNOTATIONS : useCommentDraftStore.getState().getAnnotations(draftKey);
       return !targetMissing && hasReplyIntent(raw, current) ? composeAnnotatedReply(raw, current) : "";
     },
     // Drop the caret once the reply is posted, same as a top-level comment: a
@@ -226,7 +234,7 @@ function ReplyInput({
     afterAccepted: () => (editorScrubbedRef.current ? "blur" : "none"),
     onSubmit: async (content) => {
       editorScrubbedRef.current = false;
-      const currentParentId = (draftKey ? useCommentDraftStore.getState().drafts[draftKey]?.replyTarget?.commentId : undefined) ?? parentId;
+      const currentParentId = (!withoutAnnotations ? useCommentDraftStore.getState().drafts[draftKey]?.replyTarget?.commentId : undefined) ?? parentId;
       if (currentParentId !== previewParentId) {
         toast.error(t(($) => $.reply.recipients_changed));
         return false;
@@ -304,7 +312,13 @@ function ReplyInput({
         const store = useCommentDraftStore.getState();
         const live = store.drafts[draftKey];
         const untouched = live === undefined || live === submittedEntryRef.current;
-        if (untouched) store.clearDraft(draftKey);
+        if (untouched) {
+          if (withoutAnnotations) {
+            // The question card still holds the annotations.
+            store.setDraft(draftKey, "");
+            store.setAttachments(draftKey, []);
+          } else store.clearDraft(draftKey);
+        }
         if (!mountedRef.current || !untouched) return;
       } else {
         if (!mountedRef.current) return;
@@ -334,7 +348,7 @@ function ReplyInput({
   const { focused, focusProps } = useComposerFocus();
   // One line at rest, like the comment box — see CommentInput.
   const expanded = useComposerExpanded(
-    focused || !isEmpty || annotations.length > 0 || showsTriggerChips || voice.showStrip || submitting || gate.uploading,
+    focused || !isEmpty || (!annotationsHeld && annotations.length > 0) || showsTriggerChips || voice.showStrip || submitting || gate.uploading,
     voice,
   );
   const voiceRootRef = voice.rootRef;
@@ -350,7 +364,7 @@ function ReplyInput({
       recipients: <CommentTriggerChips recipients={recipients} blocked={triggerPreview.blocked}
         hasAllMembersMention={triggerPreview.hasAllMembersMention} draftContent={composedContent} onActionChange={setAction} />,
     })}
-    <div className="group/editor flex items-start gap-2.5">
+    <div className="group/editor flex items-start gap-2">
       <ActorAvatar
         actorType={avatarType}
         actorId={avatarId}
@@ -364,7 +378,7 @@ function ReplyInput({
         className="relative flex min-w-0 flex-1 flex-col"
         onFocusCapture={voice.onFocusCapture}
       >
-        {draftKey && annotations.length > 0 && <>
+        {draftKey && !annotationsHeld && annotations.length > 0 && <>
           {targetMissing && <p role="alert" className="mb-2 text-caption text-destructive">{t(($) => $.reply.annotations.target_deleted)}</p>}
           <ReplyAnnotations draftKey={draftKey} annotations={annotations}
             disabled={submitting} onEditAnnotation={onEditAnnotation} />
@@ -433,7 +447,12 @@ function ReplyInput({
         <VoiceSetupDialog voice={voice} />
         <VoiceErrorRow voice={voice} className="mt-1" />
         {storageRefusal && (
-          <StorageLimitNotice refusal={storageRefusal} onDismiss={dismissStorageRefusal} className="mt-1" />
+          <StorageLimitNotice
+            refusal={storageRefusal}
+            onDismiss={dismissStorageRefusal}
+            onRetry={(file) => lazy.uploadOrQueue([file])}
+            className="mt-1"
+          />
         )}
         {expanded && <ComposerToolbar
           className="mt-1 animate-in fade-in slide-in-from-top-1 duration-150"

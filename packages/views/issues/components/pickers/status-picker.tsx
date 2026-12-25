@@ -165,6 +165,7 @@ export function StatusPicker({
               color={colorOf(status)}
               icon={iconOf(status)}
               className="h-3.5 w-3.5 shrink-0"
+              animateChange
             />
             <span className="truncate">{labelOf(status)}</span>
           </>

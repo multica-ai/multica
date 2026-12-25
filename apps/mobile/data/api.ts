@@ -672,9 +672,19 @@ class ApiClient {
    *  workspace resolved by the `X-Workspace-Slug` middleware (same as
    *  `listIssues`). Caller passes its own `AbortController.signal` so the
    *  search modal can cancel an in-flight request when the user types
-   *  again — see app/(app)/[workspace]/search.tsx. */
+   *  again — see app/(app)/[workspace]/search.tsx.
+   *  `allow_partial` accepts title and description matches when the comments
+   *  cannot be searched in time; without it that search fails with a 503.
+   *  Only set it where `comments_incomplete` is shown, or where comment
+   *  matches do not matter. */
   async searchIssues(
-    params: { q: string; limit?: number; include_closed?: boolean; offset?: number },
+    params: {
+      q: string;
+      limit?: number;
+      include_closed?: boolean;
+      offset?: number;
+      allow_partial?: boolean;
+    },
     opts?: { signal?: AbortSignal },
   ): Promise<SearchIssuesResponse> {
     const search = new URLSearchParams();

@@ -599,3 +599,17 @@ func TestRedactMultipleSecrets(t *testing.T) {
 		t.Fatal("GitHub token not redacted in multi-secret text")
 	}
 }
+
+func TestIsMarkerMatchesOnlyWholeMarkers(t *testing.T) {
+	t.Parallel()
+	for _, v := range []string{"[REDACTED]", "[REDACTED CREDENTIAL]", "[REDACTED GITHUB TOKEN]", "[REDACTED_MULTICA_TOKEN]", "[REDACTED_NPM_TOKEN]"} {
+		if !IsMarker(v) {
+			t.Errorf("IsMarker(%q) = false, want true", v)
+		}
+	}
+	for _, v := range []string{"", "[REDACTED_DEMO123]", "[REDACTED hunter2]", "[REDACTED]demo", "x[REDACTED]", "[redacted]", "[REDACTED CREDENTIAL] hunter2"} {
+		if IsMarker(v) {
+			t.Errorf("IsMarker(%q) = true, want false", v)
+		}
+	}
+}

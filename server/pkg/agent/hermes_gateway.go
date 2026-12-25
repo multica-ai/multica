@@ -89,9 +89,9 @@ func runHermesTaskGateway(ctx context.Context, cfg Config, home string, reserved
 	done := make(chan struct{})
 	var waitErr error
 	go func() {
-		waitErr = cmd.Wait()
-		signalProcessGroup(cmd, syscall.SIGKILL)
-		releaseProcessGroup(cmd)
+		// Stops the gateway's whole tree before reaping it, whether it exited
+		// on its own or was cancelled.
+		waitErr = waitOwnedProcessTree(cmd)
 		close(done)
 	}()
 	var once sync.Once

@@ -8,6 +8,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/multica-ai/multica/server/internal/events"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -230,7 +231,7 @@ func seedChannelChatSession(t *testing.T, ctx context.Context, pool *pgxpool.Poo
 		t.Fatalf("seed chat session: %v", err)
 	}
 	t.Cleanup(func() {
-		_, _ = pool.Exec(context.Background(), `DELETE FROM chat_session WHERE id = $1`, id)
+		_, _ = pool.Exec(context.Background(), testutil.DeleteChatSessionByID, id)
 	})
 	seedChannelTaskBinding(t, pool, id)
 	return id

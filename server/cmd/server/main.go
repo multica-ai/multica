@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -165,6 +166,36 @@ func validateRealtimeRelayMode(mode string, clusterMode bool) error {
 		return fmt.Errorf("REALTIME_RELAY_MODE=%s is incompatible with REDIS_CLUSTER_MODE=true; use sharded mode", mode)
 	}
 	return nil
+}
+
+// requireSharedRealtimeRelay refuses to run more than one backend replica
+// without a usable shared Redis relay. Without one, every replica publishes
+// into its own in-memory hub, and a client connected to one replica misses
+// events produced by the others. A single replica keeps the in-memory
+// fallback. The check only parses REDIS_URL and never dials, so a valid URL
+// whose Redis is briefly unreachable still goes through the relay's own
+// readiness and retry path.
+func requireSharedRealtimeRelay(replicas int, redisURL string, clusterMode bool) error {
+	if replicas <= 1 {
+		return nil
+	}
+	if strings.TrimSpace(redisURL) == "" {
+		return fmt.Errorf("MULTICA_BACKEND_REPLICAS=%d requires REDIS_URL so every replica shares one realtime relay", replicas)
+	}
+	if _, err := database.NewRedisOptions(database.RedisConfig{URL: redisURL, ClusterMode: clusterMode}); err != nil {
+		return fmt.Errorf("MULTICA_BACKEND_REPLICAS=%d requires a usable REDIS_URL: %w", replicas, redisConfigError(err))
+	}
+	return nil
+}
+
+// redisConfigError keeps a REDIS_URL parse failure out of logs. Parse errors
+// quote the URL, or fragments of it, and the URL can carry a password. The
+// other NewRedisOptions errors are fixed strings and pass through unchanged.
+func redisConfigError(err error) error {
+	if strings.HasPrefix(err.Error(), "parse redis URL: ") {
+		return errors.New("REDIS_URL is not a valid redis://, rediss:// or unix:// URL")
+	}
+	return err
 }
 
 func envPositiveInt(name string, def int) int {
@@ -539,6 +570,14 @@ func main() {
 	}()
 	sharedRedisURL := strings.TrimSpace(os.Getenv("REDIS_URL"))
 	redisClusterMode := envBool("REDIS_CLUSTER_MODE", false)
+	// The Helm chart sets MULTICA_BACKEND_REPLICAS from backend.replicas when
+	// it is above 1. Unset keeps today's single-node behavior; an unparsable
+	// or non-positive hand-set value falls back to 1 with a warning, like
+	// every other envPositiveInt setting.
+	if err := requireSharedRealtimeRelay(envPositiveInt("MULTICA_BACKEND_REPLICAS", 1), sharedRedisURL, redisClusterMode); err != nil {
+		slog.Error("realtime: refusing to start several backend replicas without a shared relay", "error", err)
+		os.Exit(1)
+	}
 	// Main parses shared options instead of using database.NewRedisClient so it
 	// can create separate role-specific pools. Request-path clients must also
 	// survive a transient startup outage; relay and lease components own their
@@ -548,7 +587,7 @@ func main() {
 	}
 	if sharedRedisURL != "" {
 		if opts, err := database.NewRedisOptions(database.RedisConfig{URL: sharedRedisURL, ClusterMode: redisClusterMode}); err != nil {
-			slog.Error("invalid REDIS_URL — request-path Redis features disabled", "error", err)
+			slog.Error("invalid REDIS_URL — request-path Redis features disabled", "error", redisConfigError(err))
 		} else {
 			storeRedis = newNamedRedisClient(opts, "store")
 			storeRedisPoolSize = opts.PoolSize
@@ -562,7 +601,7 @@ func main() {
 	if sharedRedisURL != "" {
 		opts, err := database.NewRedisOptions(database.RedisConfig{URL: sharedRedisURL, ClusterMode: redisClusterMode})
 		if err != nil {
-			slog.Error("invalid REDIS_URL — realtime relay falling back to in-memory hub", "error", err)
+			slog.Error("invalid REDIS_URL — realtime relay falling back to in-memory hub", "error", redisConfigError(err))
 		} else {
 			relayMode := realtimeRelayModeFromEnv()
 			if err := validateRealtimeRelayMode(relayMode, redisClusterMode); err != nil {
@@ -644,7 +683,7 @@ func main() {
 		if sharedRedisURL == "" {
 			slog.Error("channel leases: REDIS_URL is unset")
 		} else if opts, err := database.NewRedisOptions(database.RedisConfig{URL: sharedRedisURL, ClusterMode: redisClusterMode}); err != nil {
-			slog.Error("channel leases: invalid Redis URL; supervisor will fail closed", "error", err)
+			slog.Error("channel leases: invalid Redis URL; supervisor will fail closed", "error", redisConfigError(err))
 		} else {
 			channelLeaseRedis = newNamedRedisClient(opts, "channel-lease")
 		}
@@ -664,6 +703,7 @@ func main() {
 	registerNotificationListeners(bus, pool)
 	registerChatReplyNotifications(bus, broadcaster, &membershipChecker{queries: queries})
 	registerIssueUnreadListeners(bus, queries)
+	registerCommentDeliveryWakeups(bus, queries)
 	inboxTrimmer := inbox.NewTrimmer(queries, bus)
 	inboxTrimmer.Subscribe(bus)
 
@@ -954,6 +994,9 @@ func main() {
 	if err := schedulerMgr.Register(scheduler.ChatWakeupJob(&service.ChatWakeupService{Tasks: taskSvc})); err != nil {
 		slog.Error("scheduler: register chat wakeups", "error", err)
 	}
+	if err := schedulerMgr.Register(scheduler.ProjectCheckinJob(&service.ProjectCheckinService{Tasks: taskSvc, FeatureFlags: flags})); err != nil {
+		slog.Error("scheduler: register project checkins", "error", err)
+	}
 	// MUL-11402: optionally spread schedules that fire at minute 0 or 30 so
 	// they do not all start in the same tick. Off (0) by default.
 	autopilotScheduleJitter := envNonNegativeDuration("MULTICA_AUTOPILOT_SCHEDULE_JITTER", 0)
@@ -976,10 +1019,13 @@ func main() {
 	})); err != nil {
 		slog.Error("scheduler: register account deletion cleanup", "error", err)
 	}
-	// MUL-10967: settles agent turns that ended without a completion event or
-	// passed the max-silence window; one replica per bucket.
+	// MUL-10967, MUL-11687: delivers results whose request finished without a
+	// completion event being handled; one replica per bucket.
 	if err := schedulerMgr.Register(scheduler.IssueNotifySweepJob(func(ctx context.Context) (int, error) {
-		return sweepPendingIssueNotifications(ctx, pool, queries, h.ReadSelector, bus, time.Now())
+		if err := postOverdueReplies(ctx, pool, queries, taskSvc); err != nil {
+			slog.Warn("issue notify sweep: list overdue replies failed", "error", err)
+		}
+		return sweepPendingIssueNotifications(ctx, pool, queries, h.ReadSelector, bus)
 	})); err != nil {
 		slog.Error("scheduler: register issue notify sweep", "error", err)
 	}
