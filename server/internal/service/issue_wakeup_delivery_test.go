@@ -543,6 +543,65 @@ func TestDeliveryStageWakeWaitsForTheParentRun(t *testing.T) {
 		c.woken(t, "it knows the stage is closed", 1)
 	})
 
+	// The first stage is somebody else's doing, but the agent moved on from it.
+	for name, sql := range map[string]string{
+		"closing its last sub-issue":   "UPDATE issue SET status='cancelled' WHERE id=$1",
+		"moving its last sub-issue on": "UPDATE issue SET stage=3 WHERE id=$1",
+	} {
+		t.Run("not once the agent finished the next stage by "+name, func(t *testing.T) {
+			c := newDeliveryWave(t)
+			first, run := c.worker(t, 1)
+			c.child(t, "done", 2)
+			second := c.child(t, "backlog", 2)
+			c.child(t, "backlog", 3)
+			c.pass(t)
+			c.set(t, first, "in_review")
+			c.end(t, run, "completed")
+			c.finishParent(t)
+
+			parentRun := c.run(t, util.UUIDToString(c.issue))
+			c.set(t, first, "done")
+			c.pass(t)
+			c.byRun(t, parentRun, sql, second)
+			c.pass(t)
+			c.end(t, parentRun, "completed")
+			c.tick(t)
+			c.woken(t, "it knows stage 3 is next", 1)
+		})
+	}
+
+	t.Run("a sub-issue still at work is left for the next wake", func(t *testing.T) {
+		c := newDeliveryWave(t)
+		first, run := c.worker(t, 1)
+		second := c.child(t, "backlog", 2)
+		other, otherRun := c.worker(t, 0)
+		c.pass(t)
+		c.set(t, first, "in_review")
+		c.end(t, run, "completed")
+		c.set(t, other, "in_review")
+		c.end(t, otherRun, "completed")
+		c.woken(t, "first round", 1)
+		c.finishParent(t)
+
+		// Its rework failed, but the comment that asked for it is not settled.
+		comment := c.Comment(t, other, "Please rework this")
+		c.Cleanup(t, "DELETE FROM comment_delivery_obligation WHERE issue_id=$1", other)
+		c.Exec(t, `INSERT INTO comment_delivery_obligation(workspace_id,issue_id,comment_id,agent_id,comment_revision,comment_content,input_updated_at,actor_type)
+			VALUES($1,$2,$3,$4,1,'Please rework this',now(),'member')`, c.WorkspaceID, other, comment, c.agent)
+		c.end(t, c.run(t, other), "failed")
+		c.woken(t, "it may still run again", 1)
+		c.set(t, first, "done")
+		c.pass(t)
+		c.woken(t, "stage 1 closed", 2)
+		wantOutcomes(t, "stage wake", c.outcomes(t), map[string]string{first: "delivered", second: "not_started", other: "waiting"})
+		c.finishParent(t)
+
+		c.Exec(t, "DELETE FROM comment_delivery_obligation WHERE issue_id=$1", other)
+		c.s.Tasks.NotifySubIssueInputSettled(t.Context(), parseTestUUID(t, other))
+		c.woken(t, "nothing is left to run", 3)
+		wantOutcomes(t, "round wake", c.outcomes(t), map[string]string{first: "delivered", second: "not_started", other: "run_failed*"})
+	})
+
 	t.Run("a stage wake reports a delivery only once", func(t *testing.T) {
 		c := newDeliveryWave(t)
 		first, run := c.worker(t, 1)
@@ -804,7 +863,7 @@ func TestSubIssueDeliveryNews(t *testing.T) {
 
 func TestChildDoneStateRoundTrip(t *testing.T) {
 	id := pgtype.UUID{Bytes: [16]byte{1}, Valid: true}
-	for _, state := range []childDoneState{{}, {Stage: "stage:2"}, {Changed: []pgtype.UUID{id}}, {Stage: "stage:1", Changed: []pgtype.UUID{id, id}}, {Owed: true}, {Owed: true, Changed: []pgtype.UUID{id}}} {
+	for _, state := range []childDoneState{{}, {Stage: "stage:2"}, {Changed: []pgtype.UUID{id}}, {Stage: "stage:1", Changed: []pgtype.UUID{id, id}}, {Stage: "stage:1", Owed: true}, {Owed: true, Changed: []pgtype.UUID{id}}} {
 		if got := parseChildDoneState(state.String()); got.Stage != state.Stage || got.Owed != state.Owed || len(got.Changed) != len(state.Changed) {
 			t.Errorf("%q reads back as %+v", state.String(), got)
 		}

@@ -108,17 +108,16 @@ func childDoneConditionFor(timing string) json.RawMessage {
 // last wake.
 type childDoneState struct {
 	Stage string
-	// Owed: a stage closed and its wake waits for a run to end. It is stored in
-	// place of the stage, which is read again then.
+	// Owed: that stage closed and its wake still waits for a run to end.
 	Owed    bool
 	Changed []pgtype.UUID
 }
 
-const childStageOwed = "owed"
+const childStageOwed = "owed:"
 
 func (s childDoneState) String() string {
 	if s.Owed {
-		s.Stage = childStageOwed
+		s.Stage = childStageOwed + s.Stage
 	}
 	if len(s.Changed) == 0 {
 		return s.Stage
@@ -132,10 +131,8 @@ func (s childDoneState) String() string {
 
 func parseChildDoneState(raw string) childDoneState {
 	stage, list, _ := strings.Cut(raw, "|")
-	state := childDoneState{Stage: stage}
-	if stage == childStageOwed {
-		state = childDoneState{Owed: true}
-	}
+	var state childDoneState
+	state.Stage, state.Owed = strings.CutPrefix(stage, childStageOwed)
 	for _, part := range strings.Split(list, ",") {
 		if id, err := util.ParseUUID(part); err == nil {
 			state.Changed = append(state.Changed, id)
@@ -395,6 +392,18 @@ func (r deliveryReading) complete() bool {
 	return len(r.changed) > 0 && !r.waitsFor(func(SubIssueDelivery) bool { return true })
 }
 
+// unreported are the changed sub-issues a wake sent now cannot settle: somebody
+// is on them again, so how they end is left for the next one.
+func (r deliveryReading) unreported() []pgtype.UUID {
+	var ids []pgtype.UUID
+	for _, d := range r.children {
+		if d.State == SubIssueWaiting && slices.Contains(r.changed, d.ID) {
+			ids = append(ids, d.ID)
+		}
+	}
+	return ids
+}
+
 // recheck is when to look again although no sub-issue change was recorded. A
 // rule that owes nothing does not. owed is a closed stage it did not report yet.
 func (r deliveryReading) recheck(now time.Time, owed bool) pgtype.Timestamptz {
@@ -503,9 +512,12 @@ type subIssueFact struct {
 // wake, not a stage closing meanwhile.
 func (r deliveryReading) observe(observed map[string]any, prefix string, finished bool) {
 	order := slices.Clone(r.children)
+	changed := func(d SubIssueDelivery) bool {
+		return d.State != SubIssueWaiting && slices.Contains(r.changed, d.ID)
+	}
 	rank := func(d SubIssueDelivery) int {
 		switch {
-		case slices.Contains(r.changed, d.ID):
+		case changed(d):
 			return 0
 		case d.Undelivered():
 			return 1
@@ -525,7 +537,7 @@ func (r deliveryReading) observe(observed map[string]any, prefix string, finishe
 				delivered++
 			}
 		}
-		fact := subIssueFact{Outcome: d.Reason, Changed: slices.Contains(r.changed, d.ID)}
+		fact := subIssueFact{Outcome: d.Reason, Changed: changed(d)}
 		if d.State != SubIssueSettled {
 			fact.Outcome = d.State
 		}
