@@ -433,6 +433,9 @@ var (
 	// tests can assert which executable path the daemon enumerates without
 	// shelling out to a real CLI. Mirrors the detectAgentVersion hook above.
 	listModels = agent.ListModels
+	// listModelsLive is the same indirection over agent.ListModelsLive, which
+	// reads the catalog from the runtime instead of the discovery memo.
+	listModelsLive = agent.ListModelsLive
 
 	// probeRateLimits is an indirection over agent.ProbeRateLimits so tests
 	// can exercise periodic runtime quota probing without spawning CLIs.
@@ -5601,7 +5604,9 @@ func (d *Daemon) handleModelList(ctx context.Context, rt Runtime, requestID stri
 	}
 
 	discoveryCtx := agent.WithModelDiscoveryLifecycle(ctx, d.daemonLifecycleCtx())
-	catalog, err := listModels(discoveryCtx, rt.Provider, agent.NewCommand(execPath, fixedArgs))
+	// A list request is the picker asking what this runtime offers now, so it
+	// is read live. Task startup keeps the memo through listModels.
+	catalog, err := listModelsLive(discoveryCtx, rt.Provider, agent.NewCommand(execPath, fixedArgs))
 	if err != nil {
 		d.reportModelListResult(ctx, rt, requestID, map[string]any{
 			"status": "failed",

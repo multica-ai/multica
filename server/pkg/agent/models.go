@@ -223,7 +223,7 @@ func ListModels(ctx context.Context, providerType string, runtimeCmd Command) (C
 	// degrading to manual entry.
 	if desc, ok := BuiltinRuntimeByID(providerType); ok {
 		if desc.ModelDiscovery != nil {
-			return cachedDiscoveryWithContext(ctx, discoveryCacheKey(providerType, runtimeCmd), func(callCtx context.Context) (Catalog, error) {
+			return readModelCatalog(ctx, discoveryCacheKey(providerType, runtimeCmd), func(callCtx context.Context) (Catalog, error) {
 				return discovered(desc.ModelDiscovery(callCtx, runtimeCmd))
 			})
 		}
@@ -231,84 +231,84 @@ func ListModels(ctx context.Context, providerType string, runtimeCmd Command) (C
 	}
 	switch providerType {
 	case "claude":
-		return cachedDiscoveryWithContext(ctx, discoveryCacheKey(providerType, runtimeCmd), func(callCtx context.Context) (Catalog, error) {
+		return readModelCatalog(ctx, discoveryCacheKey(providerType, runtimeCmd), func(callCtx context.Context) (Catalog, error) {
 			return discoverClaudeCatalog(callCtx, runtimeCmd), nil
 		})
 	case "codex":
-		return cachedDiscoveryWithContext(ctx, discoveryCacheKey(providerType, runtimeCmd), func(callCtx context.Context) (Catalog, error) {
+		return readModelCatalog(ctx, discoveryCacheKey(providerType, runtimeCmd), func(callCtx context.Context) (Catalog, error) {
 			return discoverCodexCatalog(callCtx, runtimeCmd), nil
 		})
 	case "antigravity":
 		// agy 1.0.6 added a `--model` flag plus an `agy models` catalog
 		// command (MUL-3125). Enumerate it on demand like the other
 		// dynamic-discovery backends.
-		return cachedDiscoveryWithContext(ctx, discoveryCacheKey(providerType, runtimeCmd), func(callCtx context.Context) (Catalog, error) {
+		return readModelCatalog(ctx, discoveryCacheKey(providerType, runtimeCmd), func(callCtx context.Context) (Catalog, error) {
 			return discovered(discoverAntigravityModels(callCtx, runtimeCmd))
 		})
 	case "traecli":
 		// Official TRAE CLI is ACP-native: it returns its model catalog from
 		// session/new. Enumerate it on demand like the other ACP backends
 		// (requires a logged-in traecli; falls back to manual entry on error).
-		return cachedDiscoveryWithContext(ctx, discoveryCacheKey(providerType, runtimeCmd), func(callCtx context.Context) (Catalog, error) {
+		return readModelCatalog(ctx, discoveryCacheKey(providerType, runtimeCmd), func(callCtx context.Context) (Catalog, error) {
 			return discovered(discoverTraecliModels(callCtx, runtimeCmd))
 		})
 	case "cursor":
-		return cachedDiscoveryWithContext(ctx, discoveryCacheKey(providerType, runtimeCmd), func(callCtx context.Context) (Catalog, error) {
+		return readModelCatalog(ctx, discoveryCacheKey(providerType, runtimeCmd), func(callCtx context.Context) (Catalog, error) {
 			return discoverCursorModels(callCtx, runtimeCmd)
 		})
 	case "copilot":
-		return cachedDiscoveryWithContext(ctx, discoveryCacheKey(providerType, runtimeCmd), func(callCtx context.Context) (Catalog, error) {
+		return readModelCatalog(ctx, discoveryCacheKey(providerType, runtimeCmd), func(callCtx context.Context) (Catalog, error) {
 			return discoverCopilotModels(callCtx, runtimeCmd)
 		})
 	case "hermes":
-		return cachedDiscoveryWithContext(ctx, discoveryCacheKey(providerType, runtimeCmd), func(callCtx context.Context) (Catalog, error) {
+		return readModelCatalog(ctx, discoveryCacheKey(providerType, runtimeCmd), func(callCtx context.Context) (Catalog, error) {
 			return discovered(discoverHermesModels(callCtx, runtimeCmd))
 		})
 	case "kimi":
-		return cachedDiscoveryWithContext(ctx, discoveryCacheKey(providerType, runtimeCmd), func(callCtx context.Context) (Catalog, error) {
+		return readModelCatalog(ctx, discoveryCacheKey(providerType, runtimeCmd), func(callCtx context.Context) (Catalog, error) {
 			return discovered(discoverKimiModels(callCtx, runtimeCmd))
 		})
 	case "reasonix":
-		return cachedDiscoveryWithContext(ctx, discoveryCacheKey(providerType, runtimeCmd), func(callCtx context.Context) (Catalog, error) {
+		return readModelCatalog(ctx, discoveryCacheKey(providerType, runtimeCmd), func(callCtx context.Context) (Catalog, error) {
 			return discovered(discoverReasonixModels(callCtx, runtimeCmd))
 		})
 	case "dsh":
-		return cachedDiscoveryWithContext(ctx, discoveryCacheKey(providerType, runtimeCmd), func(callCtx context.Context) (Catalog, error) {
+		return readModelCatalog(ctx, discoveryCacheKey(providerType, runtimeCmd), func(callCtx context.Context) (Catalog, error) {
 			return discovered(discoverDshModels(callCtx, runtimeCmd))
 		})
 	case "kiro":
-		return cachedDiscoveryWithContext(ctx, discoveryCacheKey(providerType, runtimeCmd), func(callCtx context.Context) (Catalog, error) {
+		return readModelCatalog(ctx, discoveryCacheKey(providerType, runtimeCmd), func(callCtx context.Context) (Catalog, error) {
 			return discovered(discoverKiroModels(callCtx, runtimeCmd))
 		})
 	case "qoder", "qoderclicn":
-		return cachedDiscoveryWithContext(ctx, discoveryCacheKey(providerType, runtimeCmd), func(callCtx context.Context) (Catalog, error) {
+		return readModelCatalog(ctx, discoveryCacheKey(providerType, runtimeCmd), func(callCtx context.Context) (Catalog, error) {
 			return discovered(discoverQoderModels(callCtx, runtimeCmd, qoderDefaultBinary(providerType)))
 		})
 	case "opencode":
-		return cachedDiscoveryWithContext(ctx, discoveryCacheKey(providerType, runtimeCmd), func(callCtx context.Context) (Catalog, error) {
+		return readModelCatalog(ctx, discoveryCacheKey(providerType, runtimeCmd), func(callCtx context.Context) (Catalog, error) {
 			return discoverOpenCodeModels(callCtx, runtimeCmd)
 		})
 	case "codearts":
-		return cachedDiscoveryWithContext(ctx, discoveryCacheKey(providerType, runtimeCmd), func(callCtx context.Context) (Catalog, error) {
+		return readModelCatalog(ctx, discoveryCacheKey(providerType, runtimeCmd), func(callCtx context.Context) (Catalog, error) {
 			return discovered(discoverCodeArtsModels(callCtx, runtimeCmd))
 		})
 	case "deveco":
-		return cachedDiscoveryWithContext(ctx, discoveryCacheKey(providerType, runtimeCmd), func(callCtx context.Context) (Catalog, error) {
+		return readModelCatalog(ctx, discoveryCacheKey(providerType, runtimeCmd), func(callCtx context.Context) (Catalog, error) {
 			return discovered(discoverDevecoModels(callCtx, runtimeCmd))
 		})
 	case "pi":
-		return cachedDiscoveryWithContext(ctx, discoveryCacheKey(providerType, runtimeCmd), func(callCtx context.Context) (Catalog, error) {
+		return readModelCatalog(ctx, discoveryCacheKey(providerType, runtimeCmd), func(callCtx context.Context) (Catalog, error) {
 			return discovered(discoverPiModels(callCtx, runtimeCmd))
 		})
 	case "openclaw":
-		return cachedDiscoveryWithContext(ctx, discoveryCacheKey(providerType, runtimeCmd), func(callCtx context.Context) (Catalog, error) {
+		return readModelCatalog(ctx, discoveryCacheKey(providerType, runtimeCmd), func(callCtx context.Context) (Catalog, error) {
 			return discovered(discoverOpenclawAgents(callCtx, runtimeCmd))
 		})
 	case "codebuddy":
 		// discoverCodebuddyModels owns the thinking annotation too, so the one
 		// `--help` capture feeds both catalogs. Annotating out here would run
 		// the command a second time (MUL-5549).
-		return cachedDiscoveryWithContext(ctx, discoveryCacheKey(providerType, runtimeCmd), func(callCtx context.Context) (Catalog, error) {
+		return readModelCatalog(ctx, discoveryCacheKey(providerType, runtimeCmd), func(callCtx context.Context) (Catalog, error) {
 			return discoverCodebuddyModels(callCtx, runtimeCmd)
 		})
 	case "amp":
@@ -328,28 +328,28 @@ func ListModels(ctx context.Context, providerType string, runtimeCmd Command) (C
 		// here modelled on discoverTraecliModels.
 		return Catalog{Models: []Model{}}, nil
 	case "devin":
-		return cachedDiscoveryWithContext(ctx, discoveryCacheKey(providerType, runtimeCmd), func(callCtx context.Context) (Catalog, error) {
+		return readModelCatalog(ctx, discoveryCacheKey(providerType, runtimeCmd), func(callCtx context.Context) (Catalog, error) {
 			return discovered(discoverDevinModels(callCtx, runtimeCmd))
 		})
 	case "mcode":
 		// MCode advertises its catalog as the `model` config option in
 		// session/new, which the shared ACP parser reads. A runtime that
 		// advertises none degrades to the empty catalog and manual entry.
-		return cachedDiscoveryWithContext(ctx, discoveryCacheKey(providerType, runtimeCmd), func(callCtx context.Context) (Catalog, error) {
+		return readModelCatalog(ctx, discoveryCacheKey(providerType, runtimeCmd), func(callCtx context.Context) (Catalog, error) {
 			return discovered(discoverMcodeModels(callCtx, runtimeCmd))
 		})
 	case "muse":
 		// Meta Muse Code advertises its catalog over MSP model/list, a
 		// session-free query, and applies the pick through session/start
 		// modelId (or session/setModel on a resumed session).
-		return cachedDiscoveryWithContext(ctx, discoveryCacheKey(providerType, runtimeCmd), func(callCtx context.Context) (Catalog, error) {
+		return readModelCatalog(ctx, discoveryCacheKey(providerType, runtimeCmd), func(callCtx context.Context) (Catalog, error) {
 			return discoverMuseModels(callCtx, runtimeCmd)
 		})
 	case "grok":
 		// xAI Grok Build is ACP-native (`grok agent stdio`); model catalog
 		// comes from session/new. Falls back to a small static list so the
 		// UI picker stays usable offline / unauthenticated.
-		return cachedDiscoveryWithContext(ctx, discoveryCacheKey(providerType, runtimeCmd), func(callCtx context.Context) (Catalog, error) {
+		return readModelCatalog(ctx, discoveryCacheKey(providerType, runtimeCmd), func(callCtx context.Context) (Catalog, error) {
 			return discoverGrokModels(callCtx, runtimeCmd)
 		})
 	case "dim":
@@ -357,7 +357,7 @@ func ListModels(ctx context.Context, providerType string, runtimeCmd Command) (C
 		// advertised by session/new under models.availableModels. Enumeration
 		// requires a logged-in dim (OAuth); on any failure fall back to an
 		// empty catalog so the UI keeps manual entry available.
-		return cachedDiscoveryWithContext(ctx, discoveryCacheKey(providerType, runtimeCmd), func(callCtx context.Context) (Catalog, error) {
+		return readModelCatalog(ctx, discoveryCacheKey(providerType, runtimeCmd), func(callCtx context.Context) (Catalog, error) {
 			return discoverDimModels(callCtx, runtimeCmd)
 		})
 	case "zeroclaw":
@@ -382,7 +382,7 @@ func ListModels(ctx context.Context, providerType string, runtimeCmd Command) (C
 		// discoverTraecliModels); any failure degrades to the empty catalog so
 		// the UI keeps manual entry in the composite `providerId/modelId`
 		// format (see splitZcodeModelSelection).
-		return cachedDiscoveryWithContext(ctx, discoveryCacheKey(providerType, runtimeCmd), func(callCtx context.Context) (Catalog, error) {
+		return readModelCatalog(ctx, discoveryCacheKey(providerType, runtimeCmd), func(callCtx context.Context) (Catalog, error) {
 			return discoverZcodeModels(callCtx, runtimeCmd)
 		})
 	default:
@@ -573,6 +573,56 @@ func modelHasKnownPrefix(model string) bool {
 		strings.HasPrefix(model, "gemini-") ||
 		strings.HasPrefix(model, "auto-gemini-") ||
 		isOpenAIReasoningSeriesID(model)
+}
+
+// modelDiscoveryLiveKey marks a context whose catalog must be read from the
+// runtime rather than served from the discovery memo.
+type modelDiscoveryLiveKey struct{}
+
+// withLiveModelDiscovery makes ListModels skip the discovery memo for the
+// calls it carries. Task startup keeps the memo: pre-launch validation runs on
+// every task and must not pay for a discovery subprocess each time.
+func withLiveModelDiscovery(ctx context.Context) context.Context {
+	return context.WithValue(ctx, modelDiscoveryLiveKey{}, true)
+}
+
+func readModelCatalog(ctx context.Context, key string, fn func(context.Context) (Catalog, error)) (Catalog, error) {
+	if live, _ := ctx.Value(modelDiscoveryLiveKey{}).(bool); live {
+		return fn(ctx)
+	}
+	return cachedDiscoveryWithContext(ctx, key, fn)
+}
+
+// ListModelsLive reads a provider's catalog from the runtime, skipping the
+// discovery memo ListModels serves from. It is for an explicit request to see
+// the catalog as it is now — the model picker's refresh action — where a memo
+// written minutes ago is the stale answer the user is asking past.
+//
+// A successful read replaces the memo entry, so callers using ListModels see
+// the same catalog without another round trip. When discovery fails, the last
+// verified catalog is returned instead of the provider's static stand-in: a
+// stand-in is flagged Fallback and would tell the server to hold its older
+// snapshot, while the last verified catalog is what this runtime really
+// advertised. With no verified catalog to serve, the provider's own answer is
+// returned unchanged.
+func ListModelsLive(ctx context.Context, providerType string, runtimeCmd Command) (Catalog, error) {
+	key := discoveryCacheKey(providerType, runtimeCmd)
+	catalog, err := ListModels(withLiveModelDiscovery(ctx), providerType, runtimeCmd)
+	if err != nil {
+		return Catalog{}, err
+	}
+	if len(catalog.Models) > 0 && !catalog.Fallback {
+		storeModelCacheEntry(key, catalog)
+		return catalog, nil
+	}
+
+	modelCacheMu.Lock()
+	entry, ok := modelCache[key]
+	modelCacheMu.Unlock()
+	if !ok {
+		return catalog, nil
+	}
+	return Catalog{Models: entry.models, Unavailable: entry.unavailable}, nil
 }
 
 // cachedDiscovery preserves the context-free helper signature used by tests

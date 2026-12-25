@@ -51,8 +51,9 @@ func newModelListFixture(t *testing.T) *modelListFixture {
 	d.profileLaunchSpecs = make(map[string]profileLaunchSpec)
 	fx.daemon = d
 
-	orig := listModels
-	listModels = func(_ context.Context, provider string, runtimeCmd agent.Command) (agent.Catalog, error) {
+	origListModels := listModels
+	origListModelsLive := listModelsLive
+	stub := func(_ context.Context, provider string, runtimeCmd agent.Command) (agent.Catalog, error) {
 		fx.mu.Lock()
 		fx.listedProvider = provider
 		fx.listedPath = runtimeCmd.Path
@@ -65,7 +66,12 @@ func newModelListFixture(t *testing.T) *modelListFixture {
 			SupportsExplicitStandardServiceTier: true,
 		}}}, nil
 	}
-	t.Cleanup(func() { listModels = orig })
+	listModels = stub
+	listModelsLive = stub
+	t.Cleanup(func() {
+		listModels = origListModels
+		listModelsLive = origListModelsLive
+	})
 
 	return fx
 }
@@ -316,6 +322,7 @@ func TestHandleModelList_CustomOmpCompatibilityTarget(t *testing.T) {
 	}
 	fx := newModelListFixture(t)
 	listModels = agent.ListModels
+	listModelsLive = agent.ListModelsLive
 	path := fakeExecutable(t, "omp-wrapper")
 	script := `#!/bin/sh
 [ "$1" = "launch" ] || exit 3
