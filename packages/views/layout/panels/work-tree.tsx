@@ -496,7 +496,11 @@ const projectCollisionDetection = (
       args.pointerCoordinates?.y ?? args.collisionRect.top + args.collisionRect.height / 2;
     const zones = candidates.flatMap((container) => {
       const rect = args.droppableRects.get(container.id);
-      return rect ? [{ id: String(container.id), top: rect.top, bottom: rect.bottom }] : [];
+      // Unrendered targets (e.g. projects behind a "show all" fold) measure
+      // as empty rects; dropping them into the sort would scramble zones.
+      return rect && rect.height > 0
+        ? [{ id: String(container.id), top: rect.top, bottom: rect.bottom }]
+        : [];
     });
     const hitId = sidebarIssueTargetZoneAt(y, zones);
     if (!hitId) return [];
@@ -699,21 +703,29 @@ function NoProjectTreeItem({
   const { listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({
     id: NO_PROJECT_ORDER_ID,
   });
-  // An issue dropped on this row leaves every project.
+  // An issue dropped anywhere in this block leaves every project. The drop
+  // ref sits on the block's li — its rect covers the row and the disclosed
+  // issue list — so the zone spans the whole block, not just the row.
   const { setNodeRef: setIssueDropRef, isOver: issueDropOver } = useDroppable({
     id: sidebarIssueTargetId(null),
   });
+  const setBlockRef = useCallback(
+    (node: HTMLLIElement | null) => {
+      setNodeRef(node);
+      setIssueDropRef(node);
+    },
+    [setNodeRef, setIssueDropRef],
+  );
   const setRowRef = useCallback(
     (node: HTMLDivElement | null) => {
       setActivatorNodeRef(node);
-      setIssueDropRef(node);
     },
-    [setActivatorNodeRef, setIssueDropRef],
+    [setActivatorNodeRef],
   );
 
   return (
     <li
-      ref={setNodeRef}
+      ref={setBlockRef}
       style={{ transform: CSS.Translate.toString(transform), transition }}
       className={cn(
         isDragging && SORTABLE_ROW_DRAGGING_CLASS,
@@ -816,22 +828,31 @@ function ProjectTreeItem({
   const prefetch = usePrefetch(wsId, source, params);
 
   const { listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({ id: project.id });
-  // An issue dropped on this row files into the project.
+  // An issue dropped anywhere in this project's block files into it. The
+  // drop ref sits on the block's li — its rect covers the row and the
+  // disclosed issue list — so the zone spans the whole block, not just
+  // the row.
   const { setNodeRef: setIssueDropRef, isOver: issueDropOver } = useDroppable({
     id: sidebarIssueTargetId(project.id),
   });
+  const setBlockRef = useCallback(
+    (node: HTMLLIElement | null) => {
+      setNodeRef(node);
+      setIssueDropRef(node);
+    },
+    [setNodeRef, setIssueDropRef],
+  );
   const setRowRef = useCallback(
     (node: HTMLDivElement | null) => {
       setActivatorNodeRef(node);
-      setIssueDropRef(node);
     },
-    [setActivatorNodeRef, setIssueDropRef],
+    [setActivatorNodeRef],
   );
   const rowMenu = useRowMenu();
 
   return (
     <li
-      ref={setNodeRef}
+      ref={setBlockRef}
       style={{ transform: CSS.Translate.toString(transform), transition }}
       className={cn(
         isDragging && SORTABLE_ROW_DRAGGING_CLASS,
