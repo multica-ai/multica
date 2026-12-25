@@ -315,13 +315,19 @@ func selectedHeadersJSON(headers http.Header) []byte {
 //
 //  1. High absolute per-IP ceiling plus a non-consuming check for prior
 //     bad-credential debt (both before DB I/O).
-//  2. Token lookup. ErrNoRows → 404; other DB errors → 500.
+//  2. Token lookup. ErrNoRows → 404; other DB errors → 500. A trigger whose
+//     dispatch queue is full → 429 before the body is read or any row is
+//     written.
 //  3. Read raw body (capped). Oversized → 413.
 //  4. Normalize JSON envelope. Invalid → 400 (no persistence — there is no
 //     dedupe identifier we can trust from an unparsable body).
 //  5. Extract dedupe key from headers per provider.
 //  6. Verify signature (or `not_required` when no secret is configured).
-//  7. INSERT webhook_delivery row (status=queued). On dedupe collision (23505
+//     A request that passes the signature, state and event-filter checks
+//     books the trigger's next dispatch slot here; a full queue → 429 with
+//     nothing written.
+//  7. INSERT webhook_delivery row (status=queued, available_at = the booked
+//     slot). On dedupe collision (23505
 //     against `(trigger_id, dedupe_key)`) treat as duplicate: bump
 //     attempt_count on the existing row and return its delivery_id +
 //     autopilot_run_id with 200.
@@ -329,7 +335,8 @@ func selectedHeadersJSON(headers http.Header) []byte {
 //     delivery → rejected, return 401.
 //  9. If trigger disabled / autopilot paused / archived: UPDATE delivery →
 //     ignored, return 200.
-//  10. Create or reuse the delivery's idempotent run, persist the compatible
+//  10. Event filter scope → ignored.
+//  11. Create or reuse the delivery's idempotent run, persist the compatible
 //     200 accepted/skipped acknowledgement, and wake the database-leased
 //     worker. The worker re-checks state/filter scope, dispatches idempotently,
 //     and bumps last_fired_at.
@@ -343,7 +350,7 @@ func selectedHeadersJSON(headers http.Header) []byte {
 //   - 401 {"status":"rejected",  "delivery_id", "reason":"..."}    — signature failure
 //   - 404 {"error":"webhook not found"}                            — unknown token
 //   - 413 {"error":"payload too large"}                            — body exceeded cap
-//   - 429 {"error":"rate limit exceeded"}                          — IP safety/debt gate
+//   - 429 {"error":"rate limit exceeded"}                          — IP safety/debt gate, or trigger queue full
 //   - 500 {"error":"..."}                                          — internal failure
 func (h *Handler) HandleAutopilotWebhook(w http.ResponseWriter, r *http.Request) {
 	token := chi.URLParam(r, "token")
@@ -384,6 +391,13 @@ func (h *Handler) HandleAutopilotWebhook(w http.ResponseWriter, r *http.Request)
 	}
 
 	middleware.SetWebhookTriggerID(r, uuidToString(trigRow.ID))
+
+	// A trigger that already has MaxDelay of deliveries queued is refused
+	// here, so a sender flooding one trigger costs no Postgres writes.
+	if slot := h.webhookDispatchSlot(r.Context(), trigRow.ID, false); slot.Full {
+		writeWebhookQueueFull(w, slot.RetryAfter, h.Metrics)
+		return
+	}
 
 	// 3. Body size cap + JSON validation. http.MaxBytesReader stops the read
 	//    mid-stream once the cap is exceeded so an oversized payload is
@@ -447,6 +461,22 @@ func (h *Handler) HandleAutopilotWebhook(w http.ResponseWriter, r *http.Request)
 	dedupeKey, dedupeSource := extractDedupeKey(provider, r.Header)
 	sigStatus := verifyWebhookSignatureForProvider(provider, trigRow.SigningSecret.String, r.Header, body)
 
+	// Book the dispatch slot before the INSERT, so the row is written with
+	// its final available_at and no worker can claim it early. Only requests
+	// that steps 8-10 would admit consume the trigger's budget (MUL-4502:
+	// valid deliveries queue, they are not refused while the queue has room).
+	inactiveReason := webhookInactiveReason(trigRow.Enabled, autopilot.Status)
+	scope := evaluateWebhookTriggerScope(trigRow.EventFilters, envelope)
+	var slot WebhookDispatchSlot
+	if sigStatus != sigStatusInvalid && sigStatus != sigStatusMissing &&
+		inactiveReason == "" && scope.Allowed {
+		slot = h.webhookDispatchSlot(r.Context(), trigRow.ID, true)
+		if slot.Full {
+			writeWebhookQueueFull(w, slot.RetryAfter, h.Metrics)
+			return
+		}
+	}
+
 	// 7. Persist (INSERT delivery). Dedupe collision → bump existing row.
 	delivery, dup, err := h.persistInboundDelivery(r, persistDeliveryInput{
 		WorkspaceID:     autopilot.WorkspaceID,
@@ -460,6 +490,7 @@ func (h *Handler) HandleAutopilotWebhook(w http.ResponseWriter, r *http.Request)
 		ContentType:     envelope.Request.ContentType,
 		RawBody:         body,
 		SelectedHeaders: selectedHeadersJSON(r.Header),
+		Delay:           slot.Delay,
 	})
 	if err != nil {
 		slog.Error("webhook: persist delivery failed",
@@ -528,21 +559,9 @@ func (h *Handler) HandleAutopilotWebhook(w http.ResponseWriter, r *http.Request)
 	//     200 so the sender's webhook-retry machinery doesn't keep hammering
 	//     us; the "ignored" status + delivery row makes the no-op visible if
 	//     the operator inspects the delivery log.
-	if !trigRow.Enabled {
-		respBody := map[string]any{"status": "ignored", "delivery_id": uuidToString(delivery.ID), "reason": "trigger_disabled"}
-		h.finaliseDeliveryTerminal(r, delivery.ID, deliveryStatusIgnored, http.StatusOK, respBody, "trigger_disabled")
-		writeJSON(w, http.StatusOK, respBody)
-		return
-	}
-	if autopilot.Status == "archived" {
-		respBody := map[string]any{"status": "ignored", "delivery_id": uuidToString(delivery.ID), "reason": "autopilot_archived"}
-		h.finaliseDeliveryTerminal(r, delivery.ID, deliveryStatusIgnored, http.StatusOK, respBody, "autopilot_archived")
-		writeJSON(w, http.StatusOK, respBody)
-		return
-	}
-	if autopilot.Status != "active" {
-		respBody := map[string]any{"status": "ignored", "delivery_id": uuidToString(delivery.ID), "reason": "autopilot_paused"}
-		h.finaliseDeliveryTerminal(r, delivery.ID, deliveryStatusIgnored, http.StatusOK, respBody, "autopilot_paused")
+	if inactiveReason != "" {
+		respBody := map[string]any{"status": "ignored", "delivery_id": uuidToString(delivery.ID), "reason": inactiveReason}
+		h.finaliseDeliveryTerminal(r, delivery.ID, deliveryStatusIgnored, http.StatusOK, respBody, inactiveReason)
 		writeJSON(w, http.StatusOK, respBody)
 		return
 	}
@@ -550,14 +569,14 @@ func (h *Handler) HandleAutopilotWebhook(w http.ResponseWriter, r *http.Request)
 	// 10. Event filter scope → ignored. If the trigger declares a concrete
 	//     event_filters list and the incoming event is outside that scope,
 	//     record an ignored delivery without creating an expensive run/task.
-	if decision := evaluateWebhookTriggerScope(trigRow.EventFilters, envelope); !decision.Allowed {
+	if !scope.Allowed {
 		respBody := map[string]any{
 			"status":      "ignored",
 			"delivery_id": uuidToString(delivery.ID),
-			"reason":      decision.ReasonCode,
+			"reason":      scope.ReasonCode,
 			"event":       envelope.Event,
 		}
-		h.finaliseDeliveryTerminal(r, delivery.ID, deliveryStatusIgnored, http.StatusOK, respBody, decision.storedError(), decision.ReasonCode)
+		h.finaliseDeliveryTerminal(r, delivery.ID, deliveryStatusIgnored, http.StatusOK, respBody, scope.storedError(), scope.ReasonCode)
 		writeJSON(w, http.StatusOK, respBody)
 		return
 	}
@@ -590,7 +609,7 @@ func (h *Handler) HandleAutopilotWebhook(w http.ResponseWriter, r *http.Request)
 			"delivery_id", uuidToString(delivery.ID),
 			"error", err,
 		)
-		if h.WebhookDeliveryWorker != nil {
+		if slot.Delay <= 0 && h.WebhookDeliveryWorker != nil {
 			h.WebhookDeliveryWorker.Notify()
 		}
 		writeError(w, http.StatusInternalServerError, "failed to admit autopilot")
@@ -625,10 +644,26 @@ func (h *Handler) HandleAutopilotWebhook(w http.ResponseWriter, r *http.Request)
 			"error", err,
 		)
 	}
-	if h.WebhookDeliveryWorker != nil {
+	// A delayed delivery waits for the worker's poll once its slot is due.
+	if slot.Delay <= 0 && h.WebhookDeliveryWorker != nil {
 		h.WebhookDeliveryWorker.Notify()
 	}
 	writeJSON(w, http.StatusOK, respBody)
+}
+
+// webhookInactiveReason says why a trigger or its autopilot accepts no webhook
+// work, or "" when it does. Ingress applies it to new requests and the worker
+// to queued deliveries, so both stop on the same states.
+func webhookInactiveReason(triggerEnabled bool, autopilotStatus string) string {
+	switch {
+	case !triggerEnabled:
+		return "trigger_disabled"
+	case autopilotStatus == "archived":
+		return "autopilot_archived"
+	case autopilotStatus != "active":
+		return "autopilot_paused"
+	}
+	return ""
 }
 
 // ── Event filter helpers ────────────────────────────────────────────────────
@@ -1050,6 +1085,7 @@ type persistDeliveryInput struct {
 	ContentType     string
 	RawBody         []byte
 	SelectedHeaders []byte
+	Delay           time.Duration // reserved dispatch delay; zero dispatches now
 }
 
 // persistInboundDelivery INSERTs a fresh `queued` delivery, returning (row,
@@ -1068,6 +1104,7 @@ func (h *Handler) persistInboundDelivery(r *http.Request, in persistDeliveryInpu
 		Status:          deliveryStatusQueued,
 		SelectedHeaders: in.SelectedHeaders,
 		RawBody:         in.RawBody,
+		AvailableAt:     webhookDispatchAt(in.Delay),
 	}
 	if in.DedupeKey != "" {
 		params.DedupeKey = pgtype.Text{String: in.DedupeKey, Valid: true}
@@ -1165,13 +1202,43 @@ func writeWebhookRateLimit(w http.ResponseWriter, r *http.Request, limiter Webho
 			retryAfter = retry
 		}
 	}
-	seconds := int64((retryAfter + time.Second - 1) / time.Second)
-	if seconds < 1 {
-		seconds = 1
-	}
-	w.Header().Set("Retry-After", strconv.FormatInt(seconds, 10))
+	setRetryAfterHeader(w, retryAfter)
 	metrics.RecordWebhookRateLimited(gate)
 	writeError(w, http.StatusTooManyRequests, "rate limit exceeded")
+}
+
+func writeWebhookQueueFull(w http.ResponseWriter, retryAfter time.Duration, metrics *obsmetrics.BusinessMetrics) {
+	setRetryAfterHeader(w, retryAfter)
+	metrics.RecordWebhookRateLimited("trigger_queue")
+	writeError(w, http.StatusTooManyRequests, "rate limit exceeded")
+}
+
+// setRetryAfterHeader rounds up to whole seconds, at least one.
+func setRetryAfterHeader(w http.ResponseWriter, retryAfter time.Duration) {
+	seconds := max(int64((retryAfter+time.Second-1)/time.Second), 1)
+	w.Header().Set("Retry-After", strconv.FormatInt(seconds, 10))
+}
+
+// webhookDispatchSlot checks (or, with reserve, books) the trigger's next
+// dispatch slot. A nil scheduler means no pacing.
+func (h *Handler) webhookDispatchSlot(ctx context.Context, triggerID pgtype.UUID, reserve bool) WebhookDispatchSlot {
+	if h.WebhookDispatchScheduler == nil {
+		return WebhookDispatchSlot{}
+	}
+	key := uuidToString(triggerID)
+	if reserve {
+		return h.WebhookDispatchScheduler.Reserve(ctx, key)
+	}
+	return h.WebhookDispatchScheduler.Check(ctx, key)
+}
+
+// webhookDispatchAt is the available_at for a reserved delay; NULL (now)
+// when the delivery may dispatch immediately.
+func webhookDispatchAt(delay time.Duration) pgtype.Timestamptz {
+	if delay <= 0 {
+		return pgtype.Timestamptz{}
+	}
+	return pgtype.Timestamptz{Time: time.Now().Add(delay), Valid: true}
 }
 
 // clientIPForRateLimit returns the IP used as a rate-limit bucket key.
@@ -1180,6 +1247,12 @@ func writeWebhookRateLimit(w http.ResponseWriter, r *http.Request, limiter Webho
 // headers (X-Forwarded-For, X-Real-IP) are IGNORED unless the operator
 // has explicitly opted in via MULTICA_TRUSTED_PROXIES — and even then
 // only when r.RemoteAddr is itself inside one of the listed CIDRs.
+//
+// When X-Forwarded-For is honored, entries are walked right-to-left
+// across all header lines and the rightmost valid non-trusted IP wins
+// (matching middleware.extractIP). A malformed entry ends the walk and
+// RemoteAddr is used; X-Real-IP is consulted only when no non-empty
+// X-Forwarded-For value is present.
 func (h *Handler) clientIPForRateLimit(r *http.Request) string {
 	remoteIP := remoteAddrHost(r.RemoteAddr)
 	if len(h.cfg.TrustedProxies) == 0 {
@@ -1190,16 +1263,55 @@ func (h *Handler) clientIPForRateLimit(r *http.Request) string {
 		// Source isn't a trusted proxy — headers can't be believed.
 		return remoteIP
 	}
-	if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-		if i := strings.IndexByte(xff, ','); i >= 0 {
-			return strings.TrimSpace(xff[:i])
+	if xffValues := r.Header.Values("X-Forwarded-For"); len(xffValues) > 0 {
+		if ip, ok := extractRightmostUntrustedXFF(xffValues, h.cfg.TrustedProxies); ok {
+			return ip
 		}
-		return strings.TrimSpace(xff)
+		for _, v := range xffValues {
+			if strings.TrimSpace(v) != "" {
+				return remoteIP
+			}
+		}
 	}
-	if xri := r.Header.Get("X-Real-IP"); xri != "" {
-		return strings.TrimSpace(xri)
+	if xri := strings.TrimSpace(r.Header.Get("X-Real-IP")); xri != "" {
+		if addr, ok := parseHeaderIP(xri); ok {
+			return addr.String()
+		}
 	}
 	return remoteIP
+}
+
+func extractRightmostUntrustedXFF(headerValues []string, trusted []netip.Prefix) (string, bool) {
+	for hIdx := len(headerValues) - 1; hIdx >= 0; hIdx-- {
+		parts := strings.Split(headerValues[hIdx], ",")
+		for i := len(parts) - 1; i >= 0; i-- {
+			raw := strings.TrimSpace(parts[i])
+			if raw == "" {
+				continue
+			}
+			addr, ok := parseHeaderIP(raw)
+			if !ok {
+				// Stop at the first malformed entry rather than walking
+				// further left into potentially attacker-controlled values.
+				return "", false
+			}
+			if !addrInPrefixes(addr, trusted) {
+				return addr.String(), true
+			}
+		}
+	}
+	return "", false
+}
+
+// parseHeaderIP parses a forwarded-header value as a bare IP address.
+// Zoned addresses are rejected before Unmap, because Unmap drops the
+// zone from IPv4-mapped IPv6 addresses.
+func parseHeaderIP(s string) (netip.Addr, bool) {
+	addr, err := netip.ParseAddr(s)
+	if err != nil || addr.Zone() != "" {
+		return netip.Addr{}, false
+	}
+	return addr.Unmap(), true
 }
 
 func remoteAddrHost(remote string) string {

@@ -71,7 +71,7 @@ func gitLabCIWebhookFixture(t *testing.T, event string, actions []string) (strin
 	dbfx.Cleanup(t, `DELETE FROM autopilot_trigger WHERE autopilot_id = $1`, apID)
 	dbfx.Cleanup(t, `DELETE FROM webhook_delivery WHERE autopilot_id = $1`, apID)
 	dbfx.Cleanup(t, `DELETE FROM autopilot_run WHERE autopilot_id = $1`, apID)
-	dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE agent_id = $1`, agentID)
+	dbfx.Cleanup(t, testutil.DeleteTasksWhere(`agent_id = $1`), agentID)
 	setSigningSecretViaHandler(t, apID, trig.ID, testSigningSecret)
 	return apID, trig
 }

@@ -1,5 +1,14 @@
 import type { SearchIndexChanges, SearchIndexManifest, SearchIndexSnapshotPage } from "../types";
-import { indexTargetKey, type FetchOp, type IndexTarget, type TabMessage, type WorkerMessage } from "./protocol";
+import {
+  indexTargetKey,
+  type FetchOp,
+  type IndexTarget,
+  type PageState,
+  type SearchKind,
+  type SearchResultPayload,
+  type TabMessage,
+  type WorkerMessage,
+} from "./protocol";
 import type { IndexStore, SearchIndexDatabaseOwner } from "./store";
 import { IndexFetchError, WorkspaceIndex, type IndexFetcher, type WorkspaceIndexOptions } from "./sync";
 
@@ -35,6 +44,7 @@ export interface SearchIndexHostDeps {
 interface PortEntry {
   port: PortLike;
   target: IndexTarget | null;
+  page: PageState;
   lastSeen: number;
   /**
    * What the port was attached to when a sweep dropped it. A tab the browser
@@ -81,7 +91,14 @@ export class SearchIndexHost {
 
   /** Registers a tab's port and returns the handler for its messages. */
   connect(port: PortLike): (message: TabMessage) => void {
-    const entry: PortEntry = { port, target: null, lastSeen: this.now(), suspended: null };
+    const entry: PortEntry = {
+      port,
+      target: null,
+      // Until the tab reports, sync as if someone is looking and no event arrives.
+      page: { visible: true, live: false },
+      lastSeen: this.now(),
+      suspended: null,
+    };
     this.ports.set(port, entry);
     this.sweepTimer ??= setInterval(() => this.sweep(), Math.min(this.portTimeoutMs, 60_000));
     port.postMessage({ type: "hello" });
@@ -121,13 +138,25 @@ export class SearchIndexHost {
       case "close":
         this.disconnect(entry.port);
         return;
-      case "poke":
-        if (entry.target) this.indexes.get(indexTargetKey(entry.target))?.index.requestSync();
+      case "page-state":
+        entry.page = message.state;
         return;
+      case "poke": {
+        const indexEntry = entry.target ? this.indexes.get(indexTargetKey(entry.target)) : undefined;
+        if (!indexEntry) return;
+        if (message.now) indexEntry.index.syncNow();
+        // Nobody searches a hidden tab, and showing one pokes with `now`, so
+        // a change noticed meanwhile needs no record of its own.
+        else if ([...indexEntry.ports].some((port) => port.page.visible)) indexEntry.index.requestSync();
+        return;
+      }
       case "ping":
         return;
       case "search":
         void this.search(entry, message.id, message.kind, message.params);
+        return;
+      case "get-issue":
+        void this.getIssue(entry, message.id, message.issueId);
         return;
       case "fetch-result": {
         const pending = this.pending.get(message.id);
@@ -165,6 +194,7 @@ export class SearchIndexHost {
       };
       created.index = new WorkspaceIndex(key, this.deps.createStore(target), this.fetcherFor(key), {
         ...this.deps.indexOptions,
+        isRealtimeLive: () => [...created.ports].every((port) => port.page.live),
         onChange: () => this.broadcastServing(key),
       });
       indexEntry = created;
@@ -201,21 +231,47 @@ export class SearchIndexHost {
   private async search(
     entry: PortEntry,
     id: number,
-    kind: "issues" | "projects",
+    kind: SearchKind,
     params: Parameters<WorkspaceIndex["searchIssues"]>[0],
   ): Promise<void> {
     const indexEntry = entry.target ? this.indexes.get(indexTargetKey(entry.target)) : undefined;
-    let result = null;
+    const issueParams = { ...params, issue_prefix: entry.target?.issuePrefix };
+    let result: SearchResultPayload = null;
     try {
       if (indexEntry) {
-        result =
-          kind === "issues" ? await indexEntry.index.searchIssues(params) : await indexEntry.index.searchProjects(params);
+        switch (kind) {
+          case "issues":
+            result = await indexEntry.index.searchIssues(issueParams);
+            break;
+          case "projects":
+            result = await indexEntry.index.searchProjects(params);
+            break;
+          case "issues-lite":
+            result = indexEntry.index.searchIssuesLite(issueParams);
+            break;
+          case "projects-lite":
+            result = indexEntry.index.searchProjectsLite(params);
+            break;
+        }
       }
     } catch {
       // The tab falls back to server search.
       result = null;
     }
     entry.port.postMessage({ type: "search-result", id, result });
+  }
+
+  private async getIssue(entry: PortEntry, id: number, issueId: string): Promise<void> {
+    const indexEntry = entry.target ? this.indexes.get(indexTargetKey(entry.target)) : undefined;
+    let issue = null;
+    try {
+      if (indexEntry) {
+        issue = await indexEntry.index.getIssue(issueId, entry.target?.issuePrefix);
+      }
+    } catch {
+      issue = null;
+    }
+    entry.port.postMessage({ type: "issue-result", id, issue });
   }
 
   private async wipe(entry: PortEntry, id: number): Promise<void> {

@@ -11,11 +11,10 @@ import {
   Clock,
   Link2,
   Pencil,
-  Pin,
-  PinOff,
   Square,
   Trash2,
 } from "@multica/ui/icons";
+import { PinToggleIcon } from "@multica/ui/components/common/toggle-icons";
 import { cn } from "@multica/ui/lib/utils";
 import { Spinner } from "@multica/ui/components/ui/spinner";
 import { copyText } from "@multica/ui/lib/clipboard";
@@ -51,6 +50,9 @@ import { resolveClickIntent, useOptionalNavigation } from "../../navigation";
 import { createLogger } from "@multica/core/logger";
 import { removeChatMessageFromCaches } from "@multica/core/realtime";
 import { useLocale, useT } from "../../i18n";
+import { useAppShell } from "../../layout/app-shell-context";
+import { V1_UNREAD_BADGE_CLASS } from "../../layout/rail-styles";
+import { resolveChatFailureMeta } from "../lib/chat-failure";
 import { SessionHistoryList } from "./session-history-list";
 import { SessionRenameInput } from "./session-rename-input";
 
@@ -80,7 +82,7 @@ function toPreview(content: string): string {
 
 /**
  * IM-style conversation list: each row is agent avatar + session title + agent
- * name + last-message preview + time, with a red unread *count* badge. An
+ * name + last-message preview + time, with an unread *count* badge. An
  * in-flight agent shows a "typing…" indicator; a failed last reply shows a
  * destructive hint. Rows are rendered in the server's order (most-recent
  * activity first). A row can be renamed from its ⋯/right-click menu or by
@@ -97,6 +99,7 @@ function toPreview(content: string): string {
 export function ChatThreadList({
   sessions,
   agents,
+  agentsLoading,
   activeSessionId,
   onSelectSession,
   onArchive,
@@ -104,6 +107,7 @@ export function ChatThreadList({
 }: {
   sessions: ChatSession[];
   agents: Agent[];
+  agentsLoading?: boolean;
   activeSessionId: string | null;
   onSelectSession: (session: ChatSession) => void;
   // Archiving is owned by the parent so the selection advance stays layout-
@@ -115,6 +119,7 @@ export function ChatThreadList({
 }) {
   const { t } = useT("chat");
   const { t: tLayout } = useT("layout");
+  const v1Enabled = useAppShell()?.v1Enabled ?? false;
   const locale = useLocale();
   const wsId = useWorkspaceId();
   // Null-safe slug (not useWorkspacePaths, which throws): the list renders in
@@ -261,11 +266,7 @@ export function ChatThreadList({
       : [
           {
             key: "pin",
-            icon: session.pinned ? (
-              <PinOff className="size-3.5" />
-            ) : (
-              <Pin className="size-3.5 -rotate-45" />
-            ),
+            icon: <PinToggleIcon pinned={Boolean(session.pinned)} className="size-3.5" />,
             label: session.pinned
               ? t(($) => $.list.unpin)
               : t(($) => $.list.pin),
@@ -366,8 +367,33 @@ export function ChatThreadList({
         </span>
       );
     } else if (last?.failure_reason) {
-      previewNode = <span className="block truncate text-destructive">{t(($) => $.list.failed)}</span>;
-    } else if (last?.message_kind === "wakeup") {
+      const failureMeta = resolveChatFailureMeta(last.failure_reason);
+      if (failureMeta.category === "stopped") {
+        previewNode = (
+          <span className="block truncate italic text-muted-foreground">
+            {t(($) => $.list.stopped)}
+          </span>
+        );
+      } else {
+        const isGeneric =
+          failureMeta.copyKey === "fallback" || failureMeta.copyKey === "agent_error";
+        const previewText = isGeneric
+          ? t(($) => $.list.failed)
+          : t(($) => $.list.failed_reason, {
+              reason: t(($) => $.message_list.failure_title[failureMeta.copyKey]),
+            });
+        previewNode = (
+          <span
+            className={cn(
+              "block truncate",
+              failureMeta.category === "action" ? "text-warning" : "text-destructive",
+            )}
+          >
+            {previewText}
+          </span>
+        );
+      }
+    } else if (last?.message_kind === "wakeup" || last?.message_kind === "project_checkin") {
       previewNode = (
         <span className="block truncate italic text-muted-foreground">
           {t(($) => $.list.wakeup_preview)}
@@ -468,9 +494,10 @@ export function ChatThreadList({
           {/* Line 1: name + time (time stays put; hover actions overlay below) */}
           <div className="flex items-center gap-1.5">
             {session.pinned && (
-              <Pin
+              <PinToggleIcon
+                pinned
                 aria-label={t(($) => $.list.pinned)}
-                className="size-3 shrink-0 -rotate-45 fill-current text-muted-foreground"
+                className="size-3 shrink-0 text-muted-foreground"
               />
             )}
             {waitingSessionIds.has(session.id) && (
@@ -511,7 +538,7 @@ export function ChatThreadList({
           </div>
 
           {/* Line 2: preview + unread badge, or an inline confirm prompt */}
-          <div className="mt-0.5 flex items-center gap-2">
+          <div className="mt-0.5 flex min-h-4 items-center gap-2">
             {isConfirmingDelete ? (
                 <ConfirmRow
                   label={t(($) => $.session_history.delete_dialog.title)}
@@ -551,14 +578,18 @@ export function ChatThreadList({
                         </span>
                       </>
                     )}
-                    <div className="min-w-0 flex-1 overflow-hidden">{previewNode}</div>
+                    <div className="min-w-0 flex-1 overflow-hidden">{agentsLoading && !agent ? null : previewNode}</div>
                   </div>
                   {unread > 0 && (
                     <span
                       aria-label={t(($) => $.session_history.row_subtitle.new_reply)}
-                      // Softer, warmer red than the vivid `destructive` token —
-                      // an IM unread badge, not an error.
-                      className="inline-flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full bg-[oklch(0.62_0.14_18)] px-1 text-micro font-semibold text-white"
+                      className={
+                        v1Enabled
+                          ? V1_UNREAD_BADGE_CLASS
+                          : // Softer, warmer red than the vivid `destructive` token —
+                            // an IM unread badge, not an error.
+                            "inline-flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full bg-[oklch(0.62_0.14_18)] px-1 text-micro font-semibold text-white"
+                      }
                     >
                       {unread > 99 ? "99+" : unread}
                     </span>

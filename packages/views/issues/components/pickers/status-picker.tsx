@@ -43,7 +43,10 @@ export function StatusPicker({
    * status.
    */
   status: IssueStatus | null;
-  onUpdate: (updates: Partial<UpdateIssueRequest>) => void;
+  onUpdate: (
+    updates: Partial<UpdateIssueRequest>,
+    options?: { skipRunConfirm?: boolean },
+  ) => void;
   trigger?: React.ReactNode;
   triggerRender?: React.ReactElement;
   /** Hover tooltip naming the property; hidden while the picker is open. */
@@ -162,6 +165,7 @@ export function StatusPicker({
               color={colorOf(status)}
               icon={iconOf(status)}
               className="h-3.5 w-3.5 shrink-0"
+              animateChange
             />
             <span className="truncate">{labelOf(status)}</span>
           </>
@@ -211,11 +215,26 @@ export function StatusPicker({
       <WorkflowHandoffConfirmDialog
         issue={pendingStatus ? issue : null}
         toStatus={pendingStatus ?? ""}
+        allowSuppressRun
         onCancel={() => setPendingStatus(null)}
-        onConfirm={({ stopPreviousRuns }) => {
+        onNoHandoff={() => {
           const next = pendingStatus;
           setPendingStatus(null);
-          if (next) onUpdate({ status: next, ...(stopPreviousRuns ? { stop_previous_assignee_runs: true } : {}) });
+          if (next) onUpdate({ status: next });
+        }}
+        onConfirm={({ stopPreviousRuns, suppressRun }) => {
+          const next = pendingStatus;
+          setPendingStatus(null);
+          if (next) {
+            onUpdate(
+              {
+                status: next,
+                ...(stopPreviousRuns ? { stop_previous_assignee_runs: true } : {}),
+                ...(suppressRun ? { suppress_run: true } : {}),
+              },
+              { skipRunConfirm: true },
+            );
+          }
         }}
       />
     )}

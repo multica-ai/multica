@@ -21,6 +21,8 @@ func buildDocCommentPrompt(task Task) string {
 	if quote := strings.TrimSpace(task.DocThreadQuote); quote != "" {
 		b.WriteString("The discussion is about this text in the doc (it may have changed since):\n\n")
 		writeQuoted(&b, quote)
+	} else {
+		b.WriteString("This is a document-level discussion (not anchored to a specific passage).\n\n")
 	}
 	if content := strings.TrimSpace(task.DocCommentContent); content != "" {
 		author := task.DocCommentAuthorName

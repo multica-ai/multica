@@ -9,6 +9,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/scheduler"
 	"github.com/multica-ai/multica/server/internal/service"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -85,7 +86,7 @@ func setupAutopilotScheduleJob(t *testing.T, cron string) (db.AutopilotTrigger, 
 			`DELETE FROM sys_cron_executions WHERE scope_kind = $1 AND scope_id = $2`,
 			scheduler.ScopeKindAutopilotTrigger, util.UUIDToString(trigger.ID),
 		)
-		_, _ = testPool.Exec(bg, `DELETE FROM autopilot WHERE id = $1`, ap.ID)
+		_, _ = testPool.Exec(bg, testutil.DeleteAutopilotByID, ap.ID)
 	})
 
 	mgr := scheduler.NewManager(testPool, scheduler.Options{
@@ -633,7 +634,7 @@ func seedColdStartTrigger(t *testing.T, cron string) (db.AutopilotTrigger, *db.Q
 	}
 	t.Cleanup(func() {
 		if _, err := testPool.Exec(context.Background(),
-			`DELETE FROM autopilot WHERE id = $1`, ap.ID); err != nil {
+			testutil.DeleteAutopilotByID, ap.ID); err != nil {
 			t.Logf("cleanup autopilot: %v", err)
 		}
 	})

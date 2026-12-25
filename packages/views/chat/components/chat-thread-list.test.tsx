@@ -20,6 +20,11 @@ import enIssues from "../../locales/en/issues.json";
 const setActiveSession = vi.fn();
 const archiveMutate = vi.fn();
 
+const shell = vi.hoisted(() => ({ v1Enabled: false }));
+vi.mock("../../layout/app-shell-context", () => ({
+  useAppShell: () => (shell.v1Enabled ? { v1Enabled: true } : null),
+}));
+
 vi.mock("../../common/actor-avatar", () => ({
   ActorAvatar: ({ actorId }: { actorId: string }) => (
     <span data-testid={`avatar-${actorId}`} />
@@ -30,9 +35,13 @@ vi.mock("@multica/core/hooks", () => ({
   useWorkspaceId: () => "ws-1",
 }));
 
-vi.mock("@multica/core/agents", () => ({
-  useWorkspacePresenceMap: () => ({ byAgent: new Map() }),
-}));
+vi.mock("@multica/core/agents", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@multica/core/agents")>();
+  return {
+    ...actual,
+    useWorkspacePresenceMap: () => ({ byAgent: new Map() }),
+  };
+});
 
 vi.mock("@multica/core/api", () => ({
   api: { cancelTaskById: vi.fn() },
@@ -128,6 +137,20 @@ function renderList(
 
 const ARCHIVE_LABEL = enChat.list.archive;
 
+describe("ChatThreadList unread count", () => {
+  it.each([
+    [true, "text-brand"],
+    [false, "text-white"],
+  ])("follows the layout's badge style (1.0: %s)", (v1Enabled, className) => {
+    shell.v1Enabled = v1Enabled;
+    renderList(null, {
+      renderedSessions: [makeSession({ id: "s1", has_unread: true, unread_count: 2 })],
+    });
+    shell.v1Enabled = false;
+    expect(screen.getByText("2")).toHaveClass(className);
+  });
+});
+
 describe("ChatThreadList windowing", () => {
   it("mounts only a window of a long history without an archive footer", () => {
     renderList(null, {
@@ -206,6 +229,57 @@ describe("ChatThreadList no_response preview (MUL-4351)", () => {
     expect(
       screen.queryByText("The agent finished this turn without a text reply."),
     ).not.toBeInTheDocument();
+  });
+
+  it("renders neutral stopped preview and severity-tiered failure reason previews (MUL-11898)", () => {
+    const stoppedSession = makeSession({
+      id: "stopped-row",
+      title: "Stopped chat",
+      last_message: {
+        content: "",
+        role: "assistant",
+        created_at: "2026-07-08T03:00:00Z",
+        failure_reason: "manual",
+      },
+    });
+    const configFailedSession = makeSession({
+      id: "config-failed-row",
+      title: "Model error chat",
+      last_message: {
+        content: "invalid model",
+        role: "assistant",
+        created_at: "2026-07-08T02:59:00Z",
+        failure_reason: "agent_error.model_not_found_or_unavailable",
+      },
+    });
+    const networkFailedSession = makeSession({
+      id: "network-failed-row",
+      title: "Network error chat",
+      last_message: {
+        content: "stream disconnected",
+        role: "assistant",
+        created_at: "2026-07-08T02:58:00Z",
+        failure_reason: "agent_error.provider_network",
+      },
+    });
+
+    renderList(null, {
+      renderedSessions: [stoppedSession, configFailedSession, networkFailedSession],
+    });
+
+    const stoppedEl = screen.getByText(enChat.list.stopped);
+    expect(stoppedEl.className).toContain("text-muted-foreground");
+    expect(stoppedEl.className).not.toContain("text-destructive");
+
+    const modelEl = screen.getByText(
+      `Reply failed · ${enChat.message_list.failure_title.model_not_found_or_unavailable}`,
+    );
+    expect(modelEl.className).toContain("text-warning");
+
+    const networkEl = screen.getByText(
+      `Reply failed · ${enChat.message_list.failure_title.provider_network}`,
+    );
+    expect(networkEl.className).toContain("text-destructive");
   });
 });
 

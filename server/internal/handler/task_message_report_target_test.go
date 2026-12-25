@@ -245,7 +245,7 @@ func TestReportTaskMessagesResolvesOtherRunKinds(t *testing.T) {
 	t.Run("chat session deleted", func(t *testing.T) {
 		chatID := dbfx.ChatSession(t, agentID)
 		taskID := dbfx.Task(t, agentID, with(testutil.Cols{"chat_session_id": chatID}))
-		dbfx.Exec(t, "DELETE FROM chat_session WHERE id = $1", chatID)
+		dbfx.Exec(t, testutil.DeleteChatSessionByID, chatID)
 		reportOne(t, testHandler, taskID).Want(http.StatusNotFound)
 	})
 	t.Run("autopilot lookup failure is not a deletion", func(t *testing.T) {

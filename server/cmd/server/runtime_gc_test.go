@@ -327,7 +327,7 @@ func TestRuntimeGC_KeepsBuilderConversationsUnbound(t *testing.T) {
 		}
 		t.Cleanup(func() {
 			_, _ = testPool.Exec(context.Background(), `DELETE FROM agent_builder_draft WHERE chat_session_id = $1`, sessionID)
-			_, _ = testPool.Exec(context.Background(), `DELETE FROM chat_session WHERE id = $1`, sessionID)
+			_, _ = testPool.Exec(context.Background(), testutil.DeleteChatSessionByID, sessionID)
 		})
 		return agentID, sessionID
 	}
@@ -437,7 +437,7 @@ func TestRuntimeGC_YieldsToBusyDependency(t *testing.T) {
 		t.Fatalf("insert builder session: %v", err)
 	}
 	t.Cleanup(func() {
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM chat_session WHERE id = $1`, sessionID)
+		_, _ = testPool.Exec(context.Background(), testutil.DeleteChatSessionByID, sessionID)
 	})
 
 	holder, err := testPool.Begin(ctx)
@@ -921,8 +921,8 @@ func createRuntimeGCFixtureRuntimeForWorkspace(t *testing.T, ctx context.Context
 		t.Fatalf("create runtime fixture: %v", err)
 	}
 	t.Cleanup(func() {
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE runtime_id = $1`, runtimeID)
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM agent_runtime WHERE id = $1`, runtimeID)
+		_, _ = testPool.Exec(context.Background(), testutil.DeleteTasksWhere(`runtime_id = $1`), runtimeID)
+		_, _ = testPool.Exec(context.Background(), testutil.DeleteRuntimeByID, runtimeID)
 	})
 	return runtimeID
 }
@@ -945,8 +945,8 @@ func createRuntimeGCFixtureAgentForWorkspace(t *testing.T, ctx context.Context, 
 		t.Fatalf("create agent fixture: %v", err)
 	}
 	t.Cleanup(func() {
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE agent_id = $1`, agentID)
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM agent WHERE id = $1`, agentID)
+		_, _ = testPool.Exec(context.Background(), testutil.DeleteTasksWhere(`agent_id = $1`), agentID)
+		_, _ = testPool.Exec(context.Background(), testutil.DeleteAgentByID, agentID)
 	})
 	return agentID
 }
@@ -980,7 +980,7 @@ func createRuntimeGCFixtureWorkspace(t *testing.T, ctx context.Context, suffix s
 		t.Fatalf("create workspace fixture: %v", err)
 	}
 	t.Cleanup(func() {
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM workspace WHERE id = $1`, workspaceID)
+		_, _ = testPool.Exec(context.Background(), testutil.DeleteWorkspaceByID, workspaceID)
 	})
 	return workspaceID
 }
@@ -1013,7 +1013,7 @@ func createRuntimeGCFixtureTask(t *testing.T, ctx context.Context, runtimeID, ag
 		t.Fatalf("create %s task fixture: %v", status, err)
 	}
 	t.Cleanup(func() {
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE id = $1`, taskID)
+		_, _ = testPool.Exec(context.Background(), testutil.DeleteTaskByID, taskID)
 	})
 	return taskID
 }

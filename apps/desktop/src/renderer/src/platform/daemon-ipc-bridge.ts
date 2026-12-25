@@ -24,13 +24,13 @@ interface DaemonStatusLike {
 }
 
 /**
- * Merges a local DaemonStatus into an AgentRuntime row. Only the `status`
- * field is overridden; other fields (name, provider, last_seen_at, etc)
- * remain server-authoritative. We deliberately ignore intermediate states
- * (starting / stopping / installing_cli / cli_not_found) so the cache
- * doesn't flap during boot — if the daemon is in such a state, the runtime
- * is effectively offline anyway, and the server-side sweeper will mark it
- * within 75s.
+ * Merges a local DaemonStatus into an AgentRuntime row. A daemon that is not
+ * running takes every runtime it backs offline. A running daemon changes
+ * nothing: it may run without a runtime the server still lists for it (the
+ * CLI was uninstalled, MUL-9506), so only the server knows which of its
+ * runtimes are online. Registration notifies the workspace, which refreshes
+ * the list. Intermediate states (starting / installing_cli / cli_not_found)
+ * are ignored so the cache doesn't flap during boot.
  */
 function mergeDaemonStatus(rt: AgentRuntime, status: DaemonStatusLike): AgentRuntime {
   if (
@@ -41,13 +41,6 @@ function mergeDaemonStatus(rt: AgentRuntime, status: DaemonStatusLike): AgentRun
   ) {
     return { ...rt, status: "offline" };
   }
-  if (status.state === "running") {
-    return {
-      ...rt,
-      status: "online",
-      last_seen_at: new Date().toISOString(),
-    };
-  }
   return rt;
 }
 
@@ -57,13 +50,13 @@ function mergeDaemonStatus(rt: AgentRuntime, status: DaemonStatusLike): AgentRun
  *
  * Why: the server-side runtime sweeper takes up to 75s to flip a runtime to
  * offline (heartbeat timeout 45s + sweep interval 30s). On the desktop app
- * we know about local daemon state instantly via IPC, so we use it to
- * pre-populate the cache and give users a sub-second feedback loop. Web and
- * "looking at someone else's daemon" still go through the server path.
+ * we know instantly via IPC when the local daemon stops, so we take its
+ * runtimes offline without waiting. Web and "looking at someone else's
+ * daemon" still go through the server path.
  *
  * Same-daemon-multiple-runtimes: a single daemon can back several runtimes
- * in the same workspace (one per provider). We map across all matches so
- * every related runtime row sees the same status flip.
+ * in the same workspace (one per provider). A stopped daemon takes all of
+ * them offline.
  */
 export function useDaemonIPCBridge(wsId: string | undefined): void {
   const qc = useQueryClient();

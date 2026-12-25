@@ -50,6 +50,7 @@ export type IssueGrouping =
   | "assignee"
   | "project"
   | `property:${string}`;
+export type ListGrouping = "status" | "none";
 export type SwimlaneGrouping = "parent" | "project" | "assignee";
 /**
  * Sort key. `property:<definitionId>` is resolved server-side against the
@@ -282,10 +283,11 @@ export function cardPropertyOptionsForView(viewMode: ViewMode) {
 }
 
 export function sortOptionsForView(
-  _viewMode: ViewMode,
+  viewMode: ViewMode,
   grouping: IssueGrouping,
+  listGrouping: ListGrouping = "status",
 ) {
-  if (grouping !== "status") {
+  if (grouping !== "status" || (viewMode === "list" && listGrouping !== "status")) {
     return SORT_OPTIONS.filter((option) => option.value !== "position");
   }
   return SORT_OPTIONS;
@@ -293,17 +295,22 @@ export function sortOptionsForView(
 
 /**
  * Manual order is one shared `issue.position` sequence per status column. It
- * has no honest meaning while another grouping is active: reordering an
- * assignee/project column would otherwise rewrite the status board behind the
- * user's back. Keep this invariant at every store boundary (actions and
- * persisted-state hydration), not only in the display menu.
+ * has no honest meaning while another grouping is active — or in an ungrouped
+ * list where rows from different statuses interleave: reordering there would
+ * otherwise rewrite the status board behind the user's back. Keep this
+ * invariant at every store boundary (actions and persisted-state hydration),
+ * not only in the display menu.
  */
 export function normalizeSortForGrouping(
   grouping: IssueGrouping,
   sortBy: SortField,
   sortDirection: SortDirection,
+  viewMode: ViewMode = "board",
+  listGrouping: ListGrouping = "status",
 ): Pick<IssueViewState, "sortBy" | "sortDirection"> {
-  return grouping !== "status" && sortBy === "position"
+  const disallowed =
+    grouping !== "status" || (viewMode === "list" && listGrouping !== "status");
+  return disallowed && sortBy === "position"
     ? { sortBy: "updated_at", sortDirection: "desc" }
     : { sortBy, sortDirection };
 }
@@ -311,6 +318,7 @@ export function normalizeSortForGrouping(
 export interface IssueViewState {
   viewMode: ViewMode;
   grouping: IssueGrouping;
+  listGrouping: ListGrouping;
   /** Coarse assignee-type filter ("all" | "members" | "agents") on workspace
    *  and project surfaces. Saved views persist this in `scope_variant`. */
   assigneeTypeFilter: WorkspaceIssueActorKind;
@@ -407,6 +415,7 @@ export interface IssueViewState {
   setGanttZoom: (zoom: GanttZoom) => void;
   toggleGanttShowCompleted: () => void;
   setGrouping: (grouping: IssueGrouping) => void;
+  setListGrouping: (listGrouping: ListGrouping) => void;
   setAssigneeTypeFilter: (value: WorkspaceIssueActorKind) => void;
   toggleStatusFilter: (status: IssueStatus) => void;
   togglePriorityFilter: (priority: IssuePriority) => void;
@@ -470,6 +479,7 @@ export interface IssueViewState {
 export const viewStoreSlice = (set: StoreApi<IssueViewState>["setState"]): IssueViewState => ({
   viewMode: "board",
   grouping: "status",
+  listGrouping: "status",
   assigneeTypeFilter: "all",
   statusFilters: [],
   priorityFilters: [],
@@ -516,6 +526,8 @@ export const viewStoreSlice = (set: StoreApi<IssueViewState>["setState"]): Issue
         state.grouping,
         state.sortBy,
         state.sortDirection,
+        mode,
+        state.listGrouping,
       ),
     })),
   setGanttZoom: (zoom) => set({ ganttZoom: zoom }),
@@ -528,6 +540,19 @@ export const viewStoreSlice = (set: StoreApi<IssueViewState>["setState"]): Issue
         grouping,
         state.sortBy,
         state.sortDirection,
+        state.viewMode,
+        state.listGrouping,
+      ),
+    })),
+  setListGrouping: (listGrouping) =>
+    set((state) => ({
+      listGrouping,
+      ...normalizeSortForGrouping(
+        state.grouping,
+        state.sortBy,
+        state.sortDirection,
+        state.viewMode,
+        listGrouping,
       ),
     })),
   setAssigneeTypeFilter: (assigneeTypeFilter) => set({ assigneeTypeFilter }),
@@ -723,6 +748,8 @@ export const viewStoreSlice = (set: StoreApi<IssueViewState>["setState"]): Issue
         state.grouping,
         field,
         state.sortDirections[field] ?? defaultSortDirection(field),
+        state.viewMode,
+        state.listGrouping,
       );
       return {
         ...next,
@@ -828,6 +855,7 @@ export const viewStorePersistOptions = (name: string) => ({
   partialize: (state: IssueViewState) => ({
     viewMode: state.viewMode,
     grouping: state.grouping,
+    listGrouping: state.listGrouping,
     assigneeTypeFilter: state.assigneeTypeFilter,
     statusFilters: state.statusFilters,
     priorityFilters: state.priorityFilters,
@@ -932,6 +960,10 @@ export function mergeViewStatePersisted<T extends IssueViewState>(
   const merged = {
     ...current,
     ...p,
+    listGrouping:
+      p.listGrouping === "none" || p.listGrouping === "status"
+        ? p.listGrouping
+        : current.listGrouping,
     hiddenStatuses: statusesFromStorage(p.hiddenStatuses ?? legacy?.hiddenStatusCategories, current.hiddenStatuses, p.hiddenStatuses === undefined),
     assigneeTypeFilter:
       p.assigneeTypeFilter === "members" ||
@@ -1016,6 +1048,8 @@ export function mergeViewStatePersisted<T extends IssueViewState>(
       merged.grouping,
       merged.sortBy,
       merged.sortDirection,
+      merged.viewMode,
+      merged.listGrouping,
     ),
   };
 }
@@ -1027,6 +1061,16 @@ export function createIssueViewStore(persistKey: string): StoreApi<IssueViewStat
   );
   registerForWorkspaceRehydration(() => store.persist.rehydrate());
   return store;
+}
+
+/** Factory: creates an ephemeral (non-persisted) vanilla StoreApi with initial overrides. */
+export function createScopedIssueViewStore(
+  overrides?: Partial<IssueViewState>,
+): StoreApi<IssueViewState> {
+  return createStore<IssueViewState>()((set) => ({
+    ...viewStoreSlice(set),
+    ...overrides,
+  }));
 }
 
 /** Global singleton for the /issues page. */

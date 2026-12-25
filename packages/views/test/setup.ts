@@ -36,6 +36,19 @@ if (typeof window !== "undefined") {
     } as unknown as typeof ResizeObserver;
   }
 
+  // vmThreads runs jsdom inside its own VM context without Node's global
+  // PerformanceObserver; stub it so diagnostics listeners can probe supportedEntryTypes.
+  if (typeof globalThis.PerformanceObserver === "undefined") {
+    globalThis.PerformanceObserver = class PerformanceObserver {
+      static supportedEntryTypes: readonly string[] = [];
+      observe() {}
+      disconnect() {}
+      takeRecords() {
+        return [];
+      }
+    } as unknown as typeof PerformanceObserver;
+  }
+
   // jsdom doesn't implement elementFromPoint; input-otp uses it internally.
   if (typeof document.elementFromPoint !== "function") {
     document.elementFromPoint = () => null;

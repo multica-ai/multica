@@ -116,33 +116,21 @@ function recover(
   });
 }
 
-/** "Submit again": reopen the agent create dialog with the original request. */
+/** "Submit again": reopen the unified create dialog with the original request. */
 export function resubmitQuickCreate(item: InboxItem, onError: () => void): void {
-  recover(item, openResubmit, onError);
-}
-
-function openResubmit(details: InboxDetails, extras: RecoveryExtras): void {
-  const attachments = extras.attachments;
-  const actor = quickCreateRecoveryActor(details);
-  useModalStore.getState().open("quick-create-issue", {
-    isolated_draft: true,
-    prompt: promptOf(details),
-    ...recoveredFields(details, extras),
-    ...(actor ? { [`${actor.kind}_id`]: actor.id } : {}),
-    ...(attachments.length > 0 ? { initial_attachments: attachments } : {}),
-  });
+  recover(item, openRecoveredIssue, onError);
 }
 
 /**
- * "Open full form": open the manual create dialog in an isolated draft seeded
+ * "Open full form": open the unified create dialog in an isolated draft seeded
  * with the original request, so it neither overwrites an unsent draft nor
  * inherits fields from one (#12639).
  */
 export function openQuickCreateFullForm(item: InboxItem, onError: () => void): void {
-  recover(item, openFullForm, onError);
+  recover(item, openRecoveredIssue, onError);
 }
 
-function openFullForm(details: InboxDetails, extras: RecoveryExtras): void {
+function openRecoveredIssue(details: InboxDetails, extras: RecoveryExtras): void {
   const attachments = extras.attachments;
   const actor = quickCreateRecoveryActor(details);
   useModalStore.getState().open("create-issue", {

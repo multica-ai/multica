@@ -20,8 +20,8 @@ vi.mock("@multica/ui/components/ui/sidebar", () => ({
   }),
 }));
 vi.mock("./app-rail", () => ({
-  AppRail: ({ footerSlot }: { footerSlot?: React.ReactNode }) => (
-    <nav data-testid="rail">{footerSlot}</nav>
+  AppRail: ({ footerSlot, showLabels }: { footerSlot?: React.ReactNode; showLabels?: boolean }) => (
+    <nav data-testid="rail" data-show-labels={String(!!showLabels)}>{footerSlot}</nav>
   ),
 }));
 vi.mock("./space-panel", async () => {
@@ -70,10 +70,10 @@ describe("CompactNavSheet dismissal", () => {
 });
 
 describe("CompactNavSheet content", () => {
-  it("holds the rail and the current space's panel", () => {
+  it("holds the rail with visible labels and the current space's panel", () => {
     state.openMobile = true;
     const { getByTestId } = renderWithI18n(<CompactNavSheet />);
-    expect(getByTestId("rail")).toBeInTheDocument();
+    expect(getByTestId("rail")).toHaveAttribute("data-show-labels", "true");
     expect(getByTestId("panel-work")).toBeInTheDocument();
   });
 

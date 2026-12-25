@@ -86,6 +86,7 @@
     "app_tool_calls_limit_blocked": "本月智能体无法再调用应用工具",
     "app_action_requested": "等待你确认",
     "agent_question": "等你回答",
+    "question_follow_up": "待跟进",
     "app_action_reminder": "确认即将过期",
     "app_connect_requested": "请连接应用",
     "app_action_result": "应用操作结果",

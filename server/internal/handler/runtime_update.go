@@ -397,6 +397,20 @@ func (h *Handler) InitiateUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Reject an overlapping request up front. The daemon also arbitrates
+	// concurrent requests and requests from different workspaces.
+	if key := restartKey(rt); h.Restarts != nil && key != "" {
+		snapshot, _, err := h.Restarts.access(r.Context(), key, nil)
+		if err != nil {
+			writeRestartError(w, err)
+			return
+		}
+		if op := snapshot.Operation; op != nil && (op.Status == "queued" || op.Status == "restarting") {
+			writeError(w, http.StatusConflict, "a CLI restart is active")
+			return
+		}
+	}
+
 	update, err := h.UpdateStore.Create(
 		r.Context(),
 		uuidToString(rt.ID),

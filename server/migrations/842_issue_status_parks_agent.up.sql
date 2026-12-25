@@ -10,21 +10,32 @@
 -- sweeps never retroactively trigger issues solely because an admin enabled
 -- auto-start.
 --
--- Existing workspaces keep their legacy backlog parking semantics via backfill.
--- New workspaces seed backlog with parks_agent = FALSE in application code.
-ALTER TABLE issue_status
-    ADD COLUMN IF NOT EXISTS parks_agent BOOLEAN NOT NULL DEFAULT FALSE,
-    ADD COLUMN IF NOT EXISTS parks_agent_disabled_at TIMESTAMPTZ;
+-- parks_agent is nullable on purpose, so adding it rewrites no rows. NULL means
+-- the status was never configured and keeps the legacy behavior: only backlog
+-- parks. Readers resolve it as COALESCE(parks_agent, key = 'backlog'), so
+-- existing workspaces keep backlog parked without a backfill. New workspaces
+-- and new statuses store an explicit value in application code. Migration 853
+-- normalizes databases that applied this migration before it was changed.
+--
+-- Every statement here is catalog-only, but ALTER TABLE needs ACCESS EXCLUSIVE
+-- on issue_status, which most issue reads and writes touch. Fail fast and
+-- retry on the next run rather than queueing traffic behind a pending lock,
+-- the same as 825.
+SET LOCAL lock_timeout = '2s';
+SET LOCAL statement_timeout = '10s';
 
-UPDATE issue_status
-SET parks_agent = TRUE
-WHERE key = 'backlog'
-  AND NOT parks_agent;
+ALTER TABLE issue_status
+    ADD COLUMN IF NOT EXISTS parks_agent BOOLEAN,
+    ADD COLUMN IF NOT EXISTS parks_agent_disabled_at TIMESTAMPTZ;
 
 CREATE OR REPLACE FUNCTION stamp_issue_status_parks_agent_disabled_at()
 RETURNS TRIGGER AS $$
 BEGIN
-    IF OLD.parks_agent AND NOT NEW.parks_agent THEN
+    -- Compare effective values: NULL is the legacy default, parked only for
+    -- backlog, so turning auto-start on for a never-configured backlog still
+    -- counts as switching parking off.
+    IF COALESCE(OLD.parks_agent, OLD.key = 'backlog')
+       AND NOT COALESCE(NEW.parks_agent, NEW.key = 'backlog') THEN
         NEW.parks_agent_disabled_at := GREATEST(
             clock_timestamp(),
             COALESCE(
@@ -80,7 +91,7 @@ BEGIN
           AND w.system_rule = 'blockers_done'
           AND w.next_fire_at IS NOT NULL
           AND NOT issue_has_open_blockers(i.workspace_id, i.id);
-    ELSIF NEW.parks_agent THEN
+    ELSIF COALESCE(NEW.parks_agent, NEW.key = 'backlog') THEN
         NEW.parks_agent_disabled_at := NULL;
     END IF;
     RETURN NEW;

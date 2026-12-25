@@ -3,15 +3,19 @@ SELECT * FROM notification_preference
 WHERE workspace_id = $1 AND user_id = $2;
 
 -- name: UpsertNotificationPreference :one
+-- Takes the workspace write fence (see LockWorkspaceForDelete).
 INSERT INTO notification_preference (workspace_id, user_id, preferences)
-VALUES ($1, $2, $3)
+SELECT $1, $2, $3
+WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
 ON CONFLICT (workspace_id, user_id)
 DO UPDATE SET preferences = $3, updated_at = now()
 RETURNING *;
 
 -- name: PatchNotificationPreference :one
+-- Takes the workspace write fence (see LockWorkspaceForDelete).
 INSERT INTO notification_preference (workspace_id, user_id, preferences)
-VALUES ($1, $2, $3)
+SELECT $1, $2, $3
+WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
 ON CONFLICT (workspace_id, user_id)
 DO UPDATE SET
     preferences = notification_preference.preferences || EXCLUDED.preferences,

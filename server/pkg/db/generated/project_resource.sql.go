@@ -25,9 +25,13 @@ func (q *Queries) CountProjectResources(ctx context.Context, projectID pgtype.UU
 const createProjectResource = `-- name: CreateProjectResource :one
 INSERT INTO project_resource (
     project_id, workspace_id, resource_type, resource_ref, label, position, created_by
-) VALUES (
-    $1, $2, $3, $4, $5, $6, $7
-) RETURNING id, project_id, workspace_id, resource_type, resource_ref, label, position, created_at, created_by
+)
+SELECT $1, $2, $3, $4, $5, $6, $7
+WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $2 FOR KEY SHARE)
+  AND EXISTS (
+    SELECT 1 FROM project WHERE project.id = $1 AND project.workspace_id = $2 FOR KEY SHARE
+  )
+RETURNING id, project_id, workspace_id, resource_type, resource_ref, label, position, created_at, created_by
 `
 
 type CreateProjectResourceParams struct {
@@ -40,6 +44,10 @@ type CreateProjectResourceParams struct {
 	CreatedBy    pgtype.UUID `json:"created_by"`
 }
 
+// Takes the workspace write fence (see LockWorkspaceForDelete). project_id
+// has no foreign key to lean on either (MUL-11572): the statement also takes
+// the FOR KEY SHARE lock on the project that the key used to take, after the
+// workspace's, and writes no row (pgx.ErrNoRows) once the project is gone.
 func (q *Queries) CreateProjectResource(ctx context.Context, arg CreateProjectResourceParams) (ProjectResource, error) {
 	row := q.db.QueryRow(ctx, createProjectResource,
 		arg.ProjectID,

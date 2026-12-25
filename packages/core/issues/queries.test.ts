@@ -4,6 +4,7 @@ import { QueryClient, QueryObserver } from "@tanstack/react-query";
 
 import { setApiInstance } from "../api";
 import { ApiError, type ApiClient } from "../api/client";
+import { createQueryClient } from "../query-client";
 import type {
   Issue,
   IssueEnvironment,
@@ -110,31 +111,38 @@ function installFakeIssueApi(
 }
 
 describe("childIssuesOptions", () => {
-  it("refetches a cached snapshot when the parent issue is opened again", async () => {
+  it("reuses the list when the parent is opened again and refetches it once invalidated", async () => {
     const qc = new QueryClient({
       defaultOptions: { queries: { retry: false, staleTime: Infinity } },
     });
     const parentId = "parent-1";
     const oldChild = makeIssue(1, { parent_issue_id: parentId });
     const newChild = makeIssue(2, { parent_issue_id: parentId });
-    const listChildIssues = vi.fn().mockResolvedValue({
-      issues: [oldChild, newChild],
-    });
+    const listChildIssues = vi.fn().mockResolvedValue({ issues: [oldChild] });
     installFakeChildApi(listChildIssues);
-    qc.setQueryData(issueKeys.children(WS_ID, parentId), [oldChild]);
+    const open = () => {
+      const observer = new QueryObserver(qc, childIssuesOptions(WS_ID, parentId));
+      return { observer, close: observer.subscribe(() => {}) };
+    };
 
-    const observer = new QueryObserver(
-      qc,
-      childIssuesOptions(WS_ID, parentId),
-    );
-    const unsubscribe = observer.subscribe(() => {});
+    const first = open();
+    await vi.waitFor(() => expect(first.observer.getCurrentResult().data).toEqual([oldChild]));
+    first.close();
 
-    await vi.waitFor(() => {
-      expect(listChildIssues).toHaveBeenCalledWith(parentId);
-      expect(observer.getCurrentResult().data).toEqual([oldChild, newChild]);
-    });
+    const second = open();
+    expect(second.observer.getCurrentResult()).toMatchObject({ data: [oldChild], isFetching: false, isStale: false });
+    expect(listChildIssues).toHaveBeenCalledTimes(1);
+    second.close();
 
-    unsubscribe();
+    listChildIssues.mockResolvedValue({ issues: [oldChild, newChild] });
+    await qc.invalidateQueries({ queryKey: issueKeys.all(WS_ID) });
+    expect(listChildIssues).toHaveBeenCalledTimes(1);
+
+    const third = open();
+    await vi.waitFor(() => expect(third.observer.getCurrentResult().data).toEqual([oldChild, newChild]));
+    expect(listChildIssues).toHaveBeenCalledTimes(2);
+
+    third.close();
     qc.clear();
   });
 
@@ -164,41 +172,6 @@ describe("childIssuesOptions", () => {
 
     unsubSecondary();
     unsubPrimary();
-
-    // After every observer unmounts, revisiting the issue refetches again.
-    const revisit = new QueryObserver(qc, childIssuesOptions(WS_ID, parentId));
-    const unsubRevisit = revisit.subscribe(() => {});
-    await vi.waitFor(() => {
-      expect(listChildIssues).toHaveBeenCalledTimes(2);
-    });
-
-    unsubRevisit();
-    qc.clear();
-  });
-
-  it("still refetches when a disabled observer is mounted before the first active observer", async () => {
-    const qc = new QueryClient({
-      defaultOptions: { queries: { retry: false, staleTime: Infinity } },
-    });
-    const parentId = "parent-1";
-    const child = makeIssue(1, { parent_issue_id: parentId });
-    const listChildIssues = vi.fn().mockResolvedValue({ issues: [child] });
-    installFakeChildApi(listChildIssues);
-    qc.setQueryData(issueKeys.children(WS_ID, parentId), []);
-
-    const disabled = new QueryObserver(qc, { ...childIssuesOptions(WS_ID, parentId), enabled: false });
-    const unsubDisabled = disabled.subscribe(() => {});
-    expect(listChildIssues).not.toHaveBeenCalled();
-
-    const active = new QueryObserver(qc, childIssuesOptions(WS_ID, parentId));
-    const unsubActive = active.subscribe(() => {});
-    await vi.waitFor(() => {
-      expect(listChildIssues).toHaveBeenCalledTimes(1);
-      expect(active.getCurrentResult().data).toEqual([child]);
-    });
-
-    unsubActive();
-    unsubDisabled();
     qc.clear();
   });
 
@@ -247,32 +220,32 @@ describe("childIssuesOptions", () => {
 });
 
 describe("issueDuplicatesOptions", () => {
-  it("keeps refetchOnMount: always so expanding the sidebar refreshes renamed duplicate titles", async () => {
-    const qc = new QueryClient({
-      defaultOptions: { queries: { retry: false, staleTime: Infinity } },
-    });
-    const issueId = "issue-1";
-    const listIssueDuplicates = vi
-      .fn()
-      .mockResolvedValueOnce({ duplicate_of: null, duplicates: [] })
-      .mockResolvedValueOnce({ duplicate_of: null, duplicates: [] });
+  it("reuses the cached relation on remount and refetches only once invalidated", async () => {
+    const qc = createQueryClient();
+    const listIssueDuplicates = vi.fn().mockResolvedValue({ duplicate_of: null, duplicates: [] });
     setApiInstance({ listIssueDuplicates } as unknown as ApiClient);
+    const open = () => new QueryObserver(qc, issueDuplicatesOptions(WS_ID, "issue-1")).subscribe(() => {});
+    const settled = () =>
+      vi.waitFor(() => expect(qc.isFetching({ queryKey: issueKeys.duplicates(WS_ID, "issue-1") })).toBe(0));
 
-    const primary = new QueryObserver(qc, issueDuplicatesOptions(WS_ID, issueId));
-    const unsubPrimary = primary.subscribe(() => {});
-    await vi.waitFor(() => {
-      expect(listIssueDuplicates).toHaveBeenCalledTimes(1);
-      expect(primary.getCurrentResult().isFetching).toBe(false);
-    });
+    const closeFirstVisit = open();
+    await settled();
+    closeFirstVisit();
+    // Switching back to an issue, and the sidebar mounting beside the page.
+    const closePage = open();
+    const closeSidebar = open();
+    await settled();
+    expect(listIssueDuplicates).toHaveBeenCalledTimes(1);
+    closeSidebar();
+    closePage();
 
-    const secondary = new QueryObserver(qc, issueDuplicatesOptions(WS_ID, issueId));
-    const unsubSecondary = secondary.subscribe(() => {});
-    await vi.waitFor(() => {
-      expect(listIssueDuplicates).toHaveBeenCalledTimes(2);
-    });
+    // A workspace switch or reconnect invalidates while nothing is mounted.
+    await qc.invalidateQueries({ queryKey: issueKeys.all(WS_ID) });
+    expect(listIssueDuplicates).toHaveBeenCalledTimes(1);
+    const close = open();
+    await vi.waitFor(() => expect(listIssueDuplicates).toHaveBeenCalledTimes(2));
 
-    unsubSecondary();
-    unsubPrimary();
+    close();
     qc.clear();
   });
 });
@@ -896,6 +869,23 @@ describe("sidebarIssuesOptions", () => {
       { limit: 100, cursor: null },
       { limit: 20, cursor: "100" },
     ]);
+  });
+});
+
+describe("fetchIssueByRef", () => {
+  it("does not copy an identifier entry that outlived the UUID entry back under the UUID", async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+    const issue = makeIssue(7);
+    const getIssue = vi.fn().mockResolvedValue(issue);
+    setApiInstance({ getIssue } as unknown as ApiClient);
+    qc.setQueryData(issueKeys.detail(WS_ID, issue.identifier), { ...issue, title: "Outdated" });
+
+    expect(await fetchIssueByRef(qc, WS_ID, issue.identifier)).toEqual(issue);
+    expect(qc.getQueryData(issueKeys.detail(WS_ID, issue.id))).toEqual(issue);
+
+    // Both entries are there now, so another call is answered from the cache.
+    await fetchIssueByRef(qc, WS_ID, issue.identifier);
+    expect(getIssue).toHaveBeenCalledTimes(1);
   });
 });
 

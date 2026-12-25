@@ -195,9 +195,9 @@ func (h *Handler) ListIssueSystemWakeups(w http.ResponseWriter, r *http.Request)
 }
 
 // systemWakeupHuman requires a person: agents cannot change platform rules.
-// Any workspace member who can see the issue may change it on that issue:
-// the rule wakes the issue's own assignee, whose invocation was already
-// authorized when the issue was assigned.
+// Any workspace member who can see the issue may turn a rule on or off there.
+// Its instruction reaches the assigned agent, so UpdateChildDoneRule also asks
+// whether the member may run that agent before it changes.
 func (h *Handler) systemWakeupHuman(w http.ResponseWriter, r *http.Request, workspaceID string) (db.Member, bool) {
 	actorType, actorID := h.resolveActor(r, requestUserID(r), workspaceID)
 	if actorType != "member" {
@@ -231,12 +231,13 @@ func (h *Handler) UpdateIssueSystemWakeup(w http.ResponseWriter, r *http.Request
 		writeError(w, 400, "invalid system wakeup body")
 		return
 	}
-	if _, ok := h.systemWakeupHuman(w, r, uuidToString(issue.WorkspaceID)); !ok {
+	member, ok := h.systemWakeupHuman(w, r, uuidToString(issue.WorkspaceID))
+	if !ok {
 		return
 	}
-	if _, err := (&service.IssueWakeupService{Tasks: h.TaskService}).UpdateChildDoneRule(r.Context(), issue.ID, in); err != nil {
-		if errors.Is(err, service.ErrWakeupInput) {
-			writeError(w, 400, err.Error())
+	if _, err := (&service.IssueWakeupService{Tasks: h.TaskService}).UpdateChildDoneRule(r.Context(), issue.ID, member.UserID, in); err != nil {
+		if errors.Is(err, service.ErrWakeupInput) || errors.Is(err, service.ErrWakeupAgentNotInvocable) {
+			wakeupError(w, err)
 			return
 		}
 		slog.Warn("update system wakeup failed", "error", err, "issue_id", uuidToString(issue.ID))

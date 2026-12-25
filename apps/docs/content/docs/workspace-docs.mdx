@@ -13,13 +13,14 @@ Docs are organized into two sections in every workspace: **Workspace** (shared w
 
 - Click the **+** button next to the **Workspace** or **Only me** section heading to create a doc or folder in that section, or use the **+** button on a folder's row to create a doc inside it. A new doc opens right away with the cursor in its title.
 - Type `/` in the body to insert a heading, list, checklist, quote, callout (Note, Tip, Important, Warning, or Caution), toggle (collapsible section), code block, Mermaid diagram, table, divider, image, or file. Use the handle beside a block to drag and reorder it, turn it into another block, duplicate it, or delete it, or press `⌥↑` / `⌥↓` (`Alt+↑` / `Alt+↓`) to move a block or list item from the keyboard. Code blocks include a searchable language picker (including `mermaid` and `html` previews), pasted or dropped images can be resized from either edge with an inline caption, and typing `#` searches and links an issue. Pasted or dropped images and files are uploaded as attachments.
+- On Web and Desktop, use **Show all** below a tall HTML preview to expand it and **Show less** to fold it again. Your input stays in place.
 - To reorganize, drag a doc or folder between siblings to set a shared **Team order (manual)**, drop it onto a folder to nest it (hovering a collapsed folder opens it automatically), or drop it into the **Workspace** or **Only me** section root (crossing between sections asks for confirmation before changing visibility). On a private doc, click **Only me** in the top bar to pick a workspace destination and publish in one step. You can also use the **...** menu (or right-click) for **Move to...**, **Publish to workspace**, **Make private**, **Rename** (inline), **Copy link**, **Open folder** (for folders), and **Delete**.
 - Use the **Display settings** button in the Docs sidebar header to switch between **Team order (manual)** and local view sorts (**Name (A–Z)**, **Recently updated**, **Created date**), toggle **Show doc count**, or **Collapse all** / **Expand all**. Folder collapse state is remembered per workspace on your device, and `←` / `→` collapse or expand the focused folder.
 
 ## Share and find docs
 
 - Choose **Copy link** from the **...** menu at the top right of a doc. Pasting the link into an issue, comment, or chat shows it as a doc chip.
-- To link a workspace doc without leaving what you are writing, type `@` and part of its title in an issue, comment, or chat message. The chip always shows the doc's current title. Private (**Only me**) docs are excluded from `@` suggestions to avoid accidental links. Linking a doc notifies no one and starts no agent.
+- To link a doc without leaving what you are writing, type `@` and part of its title in an issue, comment, or chat message. The chip always shows the doc's current title. Your own private (**Only me**) docs are listed too, marked with a lock. Linking one does not share it: the link is saved as “Private doc”, so you see its title while people without access see neither its title nor its content. Linking a doc notifies no one and starts no agent.
 - Press `⌘K` to search: the **Docs** group matches titles and content across workspace docs and your own private docs.
 
 ## Edit together
@@ -36,7 +37,7 @@ On a wide window, a doc with three or more headings shows its outline on the rig
 
 ## Comment on a doc
 
-Select text and choose **Comment** in the selection toolbar to start a discussion on that passage. A selection can be up to 4,000 characters. The comments button at the top right opens the panel and shows how many discussions are open; the panel splits them into **Open** and **Resolved**. Commented text is highlighted, and clicking it opens its discussion. If the passage is later edited away, the discussion stays and is marked **Text changed**.
+Open the **Comments** panel from the top right (or press `⌘⇧M` / `Ctrl+Shift+M`) to comment on the whole doc from the composer at the bottom. To discuss a specific passage, select text (up to 4,000 characters) and choose **Comment** in the selection toolbar — the quote attaches to the same composer, and you can remove it at any time to switch back to a document-level comment. The comments button shows how many discussions are open, and the panel splits them into **Open** and **Resolved**. Commented passages are highlighted, and clicking one opens its discussion. If a passage is later edited away, the discussion stays and is marked **Text changed**.
 
 - @-mention a member to notify them in their inbox. People who took part in a discussion are notified of new replies.
 - @-mention an agent to hand it work on the doc. It starts a run, replies in the discussion, and may edit the doc. As on issues, a reply with no mention goes to the agent you are answering, or to the agent that last took part. Squads cannot be mentioned in doc discussions.
@@ -55,7 +56,7 @@ Both entry points open an inline popover prefilled with the title where you can 
 
 ## History and recovery
 
-Choose **History** from the doc's **...** menu, or click the edit time under the title. Each version shows who saved it and when. A version an agent saved while working on a doc comment also shows **From comment:** and the commented text, which links back to that discussion.
+Choose **History** from the doc's **...** menu, or click the edit time under the title. Each version shows who saved it and when. A version an agent saved while working on a doc comment also links back to that discussion (showing **From comment:** with the quoted text, or **From doc comment** for a document-level discussion).
 
 Select a version to preview it, then click **Restore this version** to make it current. Restoring saves a new version, so the content it replaces stays in the history.
 

@@ -25,8 +25,8 @@ Connectez-vous sur le web ([multica.ai](https://multica.ai)) ou avec [Multica De
 
 Les agents exécutent le travail sur les ordinateurs que vous connectez. Ouvrez **Runtimes** sous **Équipe** dans la barre latérale :
 
-- **Avec Desktop** : Desktop enregistre automatiquement cet ordinateur comme runtime et détecte les outils de codage IA installés. Pour un outil que vous venez d'installer, cliquez sur **Actualiser** pour relancer la détection.
-- **Avec le Web, ou pour ajouter un autre ordinateur** : cliquez sur **Ajouter** en haut à droite, choisissez **Autre machine ou serveur**, puis exécutez les deux commandes de la boîte de dialogue dans un terminal de l'ordinateur cible :
+- **Avec Desktop** : Après la connexion, Desktop relie cet ordinateur à Multica et enregistre un runtime distinct pour chaque outil compatible détecté.
+- **Avec le Web, ou pour ajouter un autre ordinateur** : cliquez sur **Ajouter un runtime** en haut à droite, choisissez **Autre machine ou serveur**, puis exécutez les deux commandes de la boîte de dialogue dans un terminal de l'ordinateur cible :
 
 <Tabs groupId="os" persist items={["macOS / Linux", "Windows"]}>
 <Tab value="macOS / Linux">
@@ -51,7 +51,7 @@ multica setup
 
 Si l'ordinateur n'a pas de navigateur, remplacez la deuxième commande par `multica setup --remote`. Ouvrez l'URL affichée sur un autre appareil, approuvez la connexion et collez le code à usage unique dans le terminal d'origine.
 
-**Vérification** : un ordinateur en ligne apparaît dans la liste des runtimes.
+**Vérification** : l'outil apparaît en ligne sous l'ordinateur connecté.
 
 ![Boîte de dialogue Ajouter un ordinateur : les deux commandes et l'avis d'attente de détection](/images/docs/quickstart-add-computer.webp)
 
@@ -101,7 +101,7 @@ Après validation, ouvrez la tâche : le journal d'exécution affiche le statut 
 
 | Symptôme | À vérifier en premier |
 |---|---|
-| Aucun runtime trouvé | Vérifiez que l'outil de codage IA est installé et fonctionne dans un terminal. Sur Desktop, cliquez sur **Actualiser** ; avec le CLI, relancez `multica setup`. |
+| Aucun runtime trouvé | Vérifiez que l'outil fonctionne dans un terminal et que vous y êtes connecté. [Vérifiez le daemon et le chemin de l'outil](/install-agent-runtime#4-relancer-la-détection-et-vérifier-que-le-runtime-est-en-ligne). |
 | Le runtime apparaît hors ligne | Gardez Desktop ouvert ; avec le CLI, exécutez `multica daemon status`, puis `multica daemon start` s'il n'est pas lancé. |
 | La tâche reste en file d'attente | Vérifiez que le runtime utilisé par l'agent est en ligne. Lorsqu'un runtime atteint sa limite de parallélisme, les nouvelles exécutions restent en file d'attente. |
 

@@ -71,6 +71,9 @@ func observeProcessGroupStart(cmd *exec.Cmd, logger *slog.Logger) {
 		return
 	}
 	group := ProcessGroup{Owner: observer.owner, Boot: observer.boot, Leader: ProcessIdentity{PID: info.pid, Start: info.start}}
+	if scope := lookupRunScope(cmd); scope != nil {
+		group.Scope = scope.token
+	}
 	observedProcessGroups.Store(cmd, observedProcessGroup{observer, group})
 	observer.started(group, logger)
 }
@@ -80,6 +83,20 @@ func observeProcessGroupEnd(cmd *exec.Cmd) {
 		o := observed.(observedProcessGroup)
 		o.observer.ended(o.group)
 	}
+}
+
+// keepProcessGroupRecord ends the observation of a group whose members
+// outlived the stop without forgetting it: the record is rewritten with those
+// members, which let StopProcessGroup prove the group is still this one after
+// its leader is gone, and stays for the next daemon start.
+func keepProcessGroupRecord(cmd *exec.Cmd, members []ProcessIdentity) {
+	observed, ok := observedProcessGroups.LoadAndDelete(cmd)
+	if !ok {
+		return
+	}
+	o := observed.(observedProcessGroup)
+	o.group.Members = members
+	o.observer.started(o.group, slog.Default())
 }
 
 // bootID tells Linux boots apart: its process start times count from boot, so
@@ -94,9 +111,9 @@ func bootID() string {
 // then SIGKILL, and gives up with an error when the group outlives both.
 //
 // It signals only a group it can prove is the recorded one, and otherwise
-// returns an error. save receives the group's members before each signal; a
-// caller that stores them can finish an interrupted stop after the leader is
-// gone.
+// returns an error. It must not be given a group the caller started itself.
+// save receives the group's members before each signal; a caller that stores
+// them can finish an interrupted stop after the leader is gone.
 func StopProcessGroup(ctx context.Context, g ProcessGroup, save func(ProcessGroup)) (stopped bool, err error) {
 	// kill(-1) and kill(0) address far more than one group.
 	if g.Leader.PID <= 1 || g.Leader.Start == 0 {
@@ -105,19 +122,50 @@ func StopProcessGroup(ctx context.Context, g ProcessGroup, save func(ProcessGrou
 	if g.Boot != bootID() {
 		return false, nil // Nothing survives a reboot.
 	}
-	ownerExited, err := ProcessesExited([]ProcessIdentity{g.Owner})
-	if err != nil {
-		return false, fmt.Errorf("check the process that started the group: %w", err)
+	// A daemon that replaced itself in place kept its PID and start time, so a
+	// group owned by this very process was started by the image before it.
+	if g.Owner.PID != os.Getpid() {
+		ownerExited, err := ProcessesExited([]ProcessIdentity{g.Owner})
+		if err != nil {
+			return false, fmt.Errorf("check the process that started the group: %w", err)
+		}
+		if !ownerExited {
+			return false, fmt.Errorf("process %d, which started the group, is still running", g.Owner.PID)
+		}
 	}
-	if !ownerExited {
-		return false, fmt.Errorf("process %d, which started the group, is still running", g.Owner.PID)
+	stopped, err = stopRecordedGroup(ctx, &g, save)
+	if ctx.Err() != nil {
+		return stopped, ctx.Err()
 	}
+	if g.Scope == "" || runScopeGroupOnly() {
+		return stopped, err
+	}
+	// Then what carries the run's scope token: what left the group, and what
+	// is still in it when nothing on record proves the group is the run's.
+	// After the group, because a leader still running could start more of it
+	// until then.
+	found, leftoverErr := stopRunScopeLeftovers(ctx, g.Scope, g.Leader)
+	stopped = stopped || found
+	if ctx.Err() != nil {
+		return stopped, ctx.Err()
+	}
+	if err != nil && leftoverErr == nil {
+		if members, recheck := g.liveMembers(); recheck == nil && len(members) == 0 {
+			err = nil
+		}
+	}
+	return stopped, errors.Join(err, leftoverErr)
+}
+
+// stopRecordedGroup stops the members of the recorded group: SIGTERM, then
+// SIGKILL.
+func stopRecordedGroup(ctx context.Context, g *ProcessGroup, save func(ProcessGroup)) (stopped bool, err error) {
 	var signalErr error
 	for _, sig := range []syscall.Signal{syscall.SIGTERM, syscall.SIGKILL} {
 		if g.Members, err = g.liveMembers(); err != nil || len(g.Members) == 0 {
 			return stopped, err
 		}
-		save(g)
+		save(*g)
 		// Darwin answers EPERM for a group whose last members just became
 		// zombies, so only the check below decides whether it is gone.
 		signalErr = syscall.Kill(-g.Leader.PID, sig)

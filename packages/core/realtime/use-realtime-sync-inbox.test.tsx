@@ -10,10 +10,11 @@ import {
   deduplicateInboxItems,
   inboxKeys,
   inboxListOptions,
+  snoozedInboxOptions,
   useInboxUnreadCount,
 } from "../inbox/queries";
 import { createQueryClient } from "../query-client";
-import type { InboxItem } from "../types";
+import type { InboxItem, SnoozedInboxIssue } from "../types";
 import { useRealtimeSync, type RealtimeSyncStores } from "./use-realtime-sync";
 
 vi.mock("../platform/workspace-storage", () => ({
@@ -128,6 +129,123 @@ it("refreshes an inactive Inbox after inbox:new then issue:updated (MUL-7286)", 
     expect(shell.result.current).toBe(1);
   } finally {
     page.unmount();
+    shell.unmount();
+    qc.clear();
+  }
+});
+
+it("re-reads the snoozed list only for the inbox events that can change it (MUL-11559)", async () => {
+  const qc = createQueryClient();
+  const snoozed: SnoozedInboxIssue[] = [{
+    issue_id: "issue-snoozed",
+    item_id: "n-snoozed",
+    snoozed_until: "2099-01-01T00:00:00Z",
+    snoozed_at: "2026-09-11T00:00:00Z",
+    updates: 0,
+  }];
+  const listSnoozedInbox = vi.fn(async () => snoozed);
+  const listInbox = vi.fn(async () => [] as InboxItem[]);
+  setApiInstance({
+    listInbox,
+    listSnoozedInbox,
+    getInboxUnreadSummary: async () => [],
+  } as unknown as ApiClient);
+
+  const handlers: Record<string, (payload: unknown) => void> = {};
+  let onAny: (msg: { type: string; payload: unknown }) => void = () => {};
+  let reconnect: () => void = () => {};
+  const ws = {
+    on: (event: string, handler: (payload: unknown) => void) => {
+      handlers[event] = handler;
+      return () => {
+        delete handlers[event];
+      };
+    },
+    onAny: (handler: typeof onAny) => {
+      onAny = handler;
+      return () => {};
+    },
+    onReconnect: (handler: () => void) => {
+      reconnect = handler;
+      return () => {};
+    },
+  } as unknown as WSClient;
+  const stores = {
+    authStore: { getState: () => ({ user: { id: "u1" } }) },
+  } as unknown as RealtimeSyncStores;
+  function Wrapper({ children }: { children: ReactNode }) {
+    return <QueryClientProvider client={qc}>{children}</QueryClientProvider>;
+  }
+  vi.spyOn(document, "hasFocus").mockReturnValue(true);
+
+  const shell = renderHook(
+    () => {
+      useRealtimeSync(ws, stores);
+      return [useQuery(snoozedInboxOptions("ws-1")), useQuery(inboxListOptions("ws-1"))] as const;
+    },
+    { wrapper: Wrapper },
+  );
+  // Past the 100ms debounce on the generic inbox refresh.
+  const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 150)));
+  const newItem = (issueId: string): InboxItem => ({
+    id: `n-${issueId}`,
+    workspace_id: "ws-1",
+    recipient_type: "member",
+    recipient_id: "u1",
+    actor_type: "agent",
+    actor_id: "agent-1",
+    type: "new_comment",
+    severity: "info",
+    issue_id: issueId,
+    title: "Issue",
+    body: null,
+    issue_status: "todo",
+    read: false,
+    archived: false,
+    created_at: "2026-09-11T00:01:00Z",
+    details: null,
+  });
+  try {
+    await waitFor(() => expect(shell.result.current[0].data).toEqual(snoozed));
+    await waitFor(() => expect(listInbox).toHaveBeenCalledTimes(1));
+    expect(listSnoozedInbox).toHaveBeenCalledTimes(1);
+
+    // Reads, and an archive of an issue that is not snoozed: the lists only.
+    act(() => {
+      onAny({ type: "inbox:read", payload: { item_id: "n1", recipient_id: "u1" } });
+      onAny({ type: "inbox:batch-read", payload: { recipient_id: "u1", count: 3 } });
+      onAny({ type: "inbox:archived", payload: { item_id: "n2", issue_id: "issue-other", recipient_id: "u1" } });
+    });
+    await settle();
+    await waitFor(() => expect(listInbox).toHaveBeenCalledTimes(2));
+    expect(listSnoozedInbox).toHaveBeenCalledTimes(1);
+
+    // A new notification on an issue that is not snoozed: the lists only.
+    await act(async () => {
+      handlers["inbox:new"]!({ item: newItem("issue-other") });
+    });
+    await waitFor(() => expect(listInbox).toHaveBeenCalledTimes(3));
+    expect(listSnoozedInbox).toHaveBeenCalledTimes(1);
+
+    // One on a snoozed issue woke it: the snoozed list too.
+    await act(async () => {
+      handlers["inbox:new"]!({ item: newItem("issue-snoozed") });
+    });
+    await waitFor(() => expect(listSnoozedInbox).toHaveBeenCalledTimes(2));
+
+    // A snooze from another tab or device.
+    act(() => {
+      onAny({ type: "inbox:snoozed", payload: { item_id: "n3", issue_id: "issue-3", recipient_id: "u1" } });
+    });
+    await settle();
+    await waitFor(() => expect(listSnoozedInbox).toHaveBeenCalledTimes(3));
+
+    // A reconnect may have missed any of them.
+    await act(async () => {
+      reconnect();
+    });
+    await waitFor(() => expect(listSnoozedInbox).toHaveBeenCalledTimes(4));
+  } finally {
     shell.unmount();
     qc.clear();
   }

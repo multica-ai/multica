@@ -13,29 +13,40 @@
 export const READING_COLUMN = "mx-auto w-full max-w-[var(--content-max-width,clamp(56rem,70cqi,70rem))]";
 
 /**
- * Container-responsive side gutters for the issue detail reading column.
+ * Container-responsive symmetric side gutters for the issue detail reading column.
  *
  * Scales with the reading pane's own `@container` width rather than the outer
- * browser viewport, so narrow split panes (e.g. Inbox detail at ~730px inside
- * a wide desktop window) tighten instead of locking in 3.5rem (56px) per side,
- * and still respond distinctly to Standard (36px), Wide (24px), and Full (12px)
- * via `--reading-gutter-compact`.
+ * browser viewport, keeping left and right visual margins identical at every
+ * width tier and page-width setting (`Standard`, `Wide`, `Full`).
  *
- * On desktop viewports (`md:`, where `ThreadMinimap` is mounted at `right-3`
- * with a 20px interactive rail that scales to ~32.4px from the edge on hover),
- * `--issue-minimap-clearance` enforces a 2.25rem (36px) right-edge floor at
- * EVERY container width (including narrow 520px desktop split panes) in both
- * overlay and classic scrollbar modes so the minimap never overlaps body text
- * or steals link clicks.
+ * On desktop viewports (`md:`) at `@xl` (`>= 36rem` / `576px`), `ThreadMinimap`
+ * rides the right edge at `right-3` (`12px`) with `12px` resting ticks
+ * (`12–24px`) and an `18px` hit strip / peak hover wave (`12–30px`). Setting:
+ *   - `--issue-minimap-clearance: max(0px, calc(2.125rem - var(--sb-gutter, 0px)))`
+ *   - `--issue-sb-comp: max(0px, calc(0.625rem - var(--sb-gutter, 0px)))`
+ *   - `--issue-compact-wide-bump: 0.375rem`
+ * enforces a symmetric `34px` (`2.125rem`) visual margin floor from BOTH pane
+ * edges (`10px` clear of resting ticks, `4px` clear of the hit strip and peak
+ * hover wave) AND preserves the exact 3-tier progression (`Standard > Wide >
+ * Full`) in BOTH classic (`--sb-gutter: 10px`) and overlay (`--sb-gutter: 0px`)
+ * scrollbar modes while still honoring larger custom theme overrides:
+ *   - `@xl` (`576–895px`): `46px` (`Standard`) → `40px` (`Wide`) → `34px` (`Full`)
+ *     visual per side in both `10px` and `0px` gutter modes.
+ *   - `@4xl` (`>= 896px`): `56px` inner (`Standard`, `784px` at `960px`) →
+ *     `42px` visual (`Wide`, `876px` at `960px`) → `34px` visual (`Full`, `892px`
+ *     at `960px`) in both `10px` and `0px` gutter modes.
+ *
+ * Below `@xl` (`< 576px`, phones and ultra-narrow desktop split panes), the
+ * right-edge rail hides and yields to the header outline trigger so the column
+ * stays symmetrically compact (`12px` inner / `22px` visual with classic gutter).
  */
 export const ISSUE_READING_GUTTER =
-  "md:[--issue-minimap-clearance:2.25rem] " +
+  "md:[--issue-minimap-clearance:max(0px,calc(2.125rem-var(--sb-gutter,0px)))] " +
+  "md:[--issue-sb-comp:max(0px,calc(0.625rem-var(--sb-gutter,0px)))] " +
+  "md:[--issue-compact-wide-bump:0.375rem] " +
   "px-[var(--space-sm,0.75rem)] " +
-  "pr-[max(var(--issue-minimap-clearance,0px),var(--space-sm,0.75rem))] " +
-  "@xl:pl-[var(--reading-gutter-compact,2.25rem)] " +
-  "@xl:pr-[max(var(--issue-minimap-clearance,0px),var(--reading-gutter-compact,2.25rem))] " +
-  "@4xl:pl-[var(--reading-gutter-desktop,max(3.5rem,var(--space-xl,2rem)))] " +
-  "@4xl:pr-[max(var(--issue-minimap-clearance,0px),var(--reading-gutter-desktop,max(3.5rem,var(--space-xl,2rem))))]";
+  "@xl:px-[max(var(--issue-minimap-clearance,0px),var(--reading-gutter-compact,2.25rem),min(calc(2.25rem+var(--issue-sb-comp,0px)),calc(var(--reading-gutter-compact,2.25rem)+var(--issue-compact-wide-bump,0px)+var(--issue-sb-comp,0px))))] " +
+  "@4xl:px-[max(var(--issue-minimap-clearance,0px),var(--reading-gutter-desktop,max(3.5rem,var(--space-xl,2rem))),min(3.5rem,calc(var(--reading-gutter-desktop,max(3.5rem,var(--space-xl,2rem)))+var(--issue-sb-comp,0px))))]";
 
 /**
  * Container-responsive side gutters for document pages. Narrow panes tighten

@@ -46,6 +46,10 @@ images:
 #     --from-literal=CLOUDFRONT_PRIVATE_KEY="" \
 #     --from-literal=MULTICA_DEV_VERIFICATION_CODE=""
 #
+# Required when backend.replicas > 1, with either example: add
+#     --from-literal=REDIS_URL="redis://:<password>@<redis-host>:6379/0"
+# The backend refuses to start several replicas without it.
+#
 # The chart references this Secret by name; it does not template it, so real
 # values never need to land in git.
 # -----------------------------------------------------------------------------
@@ -89,6 +93,13 @@ backend:
   # because the chart Deployment uses strategy: Recreate and there is no
   # leader-elected workload split — increase this only if you actually
   # need horizontal scale of the API/WS server.
+  #
+  # Above 1, existingSecret must hold a valid REDIS_URL that every replica
+  # shares; it carries realtime events between pods. Without it, each backend
+  # pod logs "refusing to start several backend replicas without a shared
+  # relay" and exits. Because of strategy: Recreate, running `helm upgrade`
+  # with replicas > 1 and no REDIS_URL stops every backend pod until you add
+  # REDIS_URL or set this back to 1.
   replicas: 1
   uploads:
     persistence:

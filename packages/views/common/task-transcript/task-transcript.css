@@ -70,3 +70,59 @@
   margin: 0.35rem 0;
   font-size: var(--text-caption);
 }
+
+/*
+ * Transcript waterfall grid: shared geometry across the column header, the
+ * background axis gridlines, and every step / group / child row so bars align
+ * to the ticks without drift.
+ */
+.transcript-wf {
+  --twf-pad: 16px;
+  --twf-gap: 12px;
+  --twf-name: 320px;
+  --twf-offset: 6ch;
+  --twf-dur: 56px;
+  container-type: inline-size;
+}
+
+.transcript-wf-grid {
+  display: grid;
+  grid-template-columns:
+    var(--twf-name)
+    minmax(0, 1fr)
+    max(2.75rem, var(--twf-offset))
+    var(--twf-dur);
+  column-gap: var(--twf-gap);
+  padding-inline: var(--twf-pad);
+}
+
+.transcript-wf-grid[data-no-track] {
+  grid-template-columns:
+    minmax(0, 1fr)
+    max(2.75rem, var(--twf-offset))
+    var(--twf-dur);
+}
+
+@container (max-width: 780px) {
+  .transcript-wf {
+    --twf-name: 228px;
+  }
+}
+
+@container (max-width: 560px) {
+  .transcript-wf {
+    --twf-pad: 12px;
+    --twf-gap: 8px;
+  }
+
+  .transcript-wf-grid {
+    grid-template-columns:
+      minmax(0, 1fr)
+      max(2.75rem, var(--twf-offset))
+      var(--twf-dur);
+  }
+
+  .transcript-wf-track-col {
+    display: none;
+  }
+}

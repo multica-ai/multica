@@ -38,7 +38,7 @@ func TestDashboardSquadAttributionAndEndpoints(t *testing.T) {
 	`, testWorkspaceID, leaderID, testUserID).Scan(&squadID); err != nil {
 		t.Fatalf("create squad: %v", err)
 	}
-	t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM squad WHERE id = $1`, squadID) })
+	t.Cleanup(func() { testPool.Exec(context.Background(), testutil.DeleteSquadByID, squadID) })
 
 	const provider = "squad-e2e-prov"
 	const model = "claude-sonnet-4-6"
@@ -304,7 +304,7 @@ func TestSquadInheritanceAndDaemonClaimSafety(t *testing.T) {
 	`, testWorkspaceID, leaderID, testUserID).Scan(&squadID); err != nil {
 		t.Fatalf("create squad: %v", err)
 	}
-	t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM squad WHERE id = $1`, squadID) })
+	t.Cleanup(func() { testPool.Exec(context.Background(), testutil.DeleteSquadByID, squadID) })
 
 	// Seed the leader's running task on the parent issue with squad_id = squadID.
 	leaderTaskID := dbfx.Task(t, leaderID, testutil.Cols{
@@ -336,7 +336,7 @@ func TestSquadInheritanceAndDaemonClaimSafety(t *testing.T) {
 	if err != nil {
 		t.Fatalf("EnqueueTaskForMention: %v", err)
 	}
-	t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE id = $1`, uuidToString(delegatedTask.ID)) })
+	t.Cleanup(func() { testPool.Exec(context.Background(), testutil.DeleteTaskByID, uuidToString(delegatedTask.ID)) })
 
 	if uuidToString(delegatedTask.UsageSquadID) != squadID {
 		t.Fatalf("delegated task usage_squad_id = %q, want %q", uuidToString(delegatedTask.UsageSquadID), squadID)
@@ -425,7 +425,7 @@ func TestSquadInheritanceAndDaemonClaimSafety(t *testing.T) {
 	`, testWorkspaceID, memberID, leaderID, parentIssueID, leaderTaskID).Scan(&childIssueID); err != nil {
 		t.Fatalf("create squad child issue: %v", err)
 	}
-	t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1`, childIssueID) })
+	t.Cleanup(func() { testPool.Exec(context.Background(), testutil.DeleteIssueByID, childIssueID) })
 
 	childIssue, err := testHandler.Queries.GetIssue(ctx, parseUUID(childIssueID))
 	if err != nil {
@@ -435,7 +435,7 @@ func TestSquadInheritanceAndDaemonClaimSafety(t *testing.T) {
 	if err != nil {
 		t.Fatalf("EnqueueTaskForIssue(child): %v", err)
 	}
-	t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE id = $1`, uuidToString(childTask.ID)) })
+	t.Cleanup(func() { testPool.Exec(context.Background(), testutil.DeleteTaskByID, uuidToString(childTask.ID)) })
 	if uuidToString(childTask.UsageSquadID) != squadID {
 		t.Fatalf("sub-issue task usage_squad_id = %q, want %q", uuidToString(childTask.UsageSquadID), squadID)
 	}
@@ -450,7 +450,7 @@ func TestSquadInheritanceAndDaemonClaimSafety(t *testing.T) {
 	// (assignee_type='agent'), direct human triggers — whether targeting an
 	// outside agent or a squad member — stay standalone rather than inheriting
 	// the creation squad from origin_id (MUL-10072, MUL-10743).
-	dbfx.Exec(t, `DELETE FROM agent_task_queue WHERE id = $1`, uuidToString(childTask.ID))
+	dbfx.Exec(t, testutil.DeleteTaskByID, uuidToString(childTask.ID))
 	outsiderRuntimeID := createClaimReclaimRuntime(t, ctx, "inherit-outsider-rt")
 	outsiderID, _ := createClaimReclaimAgentAndIssue(t, ctx, outsiderRuntimeID, "inherit-outsider")
 	createMemberComment := func(issueID string) string {
@@ -473,7 +473,7 @@ func TestSquadInheritanceAndDaemonClaimSafety(t *testing.T) {
 		if err != nil {
 			t.Fatalf("EnqueueTaskForMention(%s): %v", agentID, err)
 		}
-		t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE id = $1`, uuidToString(task.ID)) })
+		t.Cleanup(func() { testPool.Exec(context.Background(), testutil.DeleteTaskByID, uuidToString(task.ID)) })
 		return task
 	}
 	outsiderTask := mentionByMemberOn(childIssue, outsiderID)
@@ -498,7 +498,7 @@ func TestSquadInheritanceAndDaemonClaimSafety(t *testing.T) {
 	if err != nil {
 		t.Fatalf("EnqueueTaskForMention(second outsider): %v", err)
 	}
-	t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE id = $1`, uuidToString(handoffTask.ID)) })
+	t.Cleanup(func() { testPool.Exec(context.Background(), testutil.DeleteTaskByID, uuidToString(handoffTask.ID)) })
 	if handoffTask.UsageSquadID.Valid {
 		t.Fatalf("outside agent handing on to another outside agent usage_squad_id = %q, want NULL (source %q)",
 			uuidToString(handoffTask.UsageSquadID), handoffTask.OriginatorSource.String)
@@ -513,7 +513,7 @@ func TestSquadInheritanceAndDaemonClaimSafety(t *testing.T) {
 	if err != nil {
 		t.Fatalf("EnqueueTaskForIssue(direct human reply): %v", err)
 	}
-	t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE id = $1`, uuidToString(directReplyTask.ID)) })
+	t.Cleanup(func() { testPool.Exec(context.Background(), testutil.DeleteTaskByID, uuidToString(directReplyTask.ID)) })
 	if directReplyTask.UsageSquadID.Valid || directReplyTask.SquadID.Valid {
 		t.Fatalf("human reply on agent-assigned squad sub-issue must be standalone, got usage_squad=%q squad=%q",
 			uuidToString(directReplyTask.UsageSquadID), uuidToString(directReplyTask.SquadID))
@@ -558,7 +558,7 @@ func TestSquadInheritanceAndDaemonClaimSafety(t *testing.T) {
 	if err != nil {
 		t.Fatalf("EnqueueTaskForMention(standalone->leader): %v", err)
 	}
-	t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE id = $1`, uuidToString(standaloneToLeaderTask.ID)) })
+	t.Cleanup(func() { testPool.Exec(context.Background(), testutil.DeleteTaskByID, uuidToString(standaloneToLeaderTask.ID)) })
 	if standaloneToLeaderTask.UsageSquadID.Valid || standaloneToLeaderTask.SquadID.Valid {
 		t.Fatalf("handoff from standalone run on agent-assigned sub-issue must stay standalone, got usage_squad=%q squad=%q",
 			uuidToString(standaloneToLeaderTask.UsageSquadID), uuidToString(standaloneToLeaderTask.SquadID))
@@ -566,7 +566,7 @@ func TestSquadInheritanceAndDaemonClaimSafety(t *testing.T) {
 
 	// Clear pending tasks on childIssue before testing manual assign and
 	// explicit @mention / @squad triggers.
-	dbfx.Exec(t, `DELETE FROM agent_task_queue WHERE id IN ($1, $2)`, uuidToString(directReplyTask.ID), uuidToString(standaloneToLeaderTask.ID))
+	dbfx.Exec(t, testutil.DeleteTasksWhere(`id IN ($1, $2)`), uuidToString(directReplyTask.ID), uuidToString(standaloneToLeaderTask.ID))
 
 	// Direct human @mention of a squad member on an agent-assigned sub-issue
 	// stays standalone.
@@ -574,7 +574,7 @@ func TestSquadInheritanceAndDaemonClaimSafety(t *testing.T) {
 		t.Fatalf("member mention of a squad member on an agent-assigned sub-issue must be standalone, got usage_squad=%q squad=%q",
 			uuidToString(task.UsageSquadID), uuidToString(task.SquadID))
 	} else {
-		dbfx.Exec(t, `DELETE FROM agent_task_queue WHERE id = $1`, uuidToString(task.ID))
+		dbfx.Exec(t, testutil.DeleteTaskByID, uuidToString(task.ID))
 	}
 
 	// Human manually assigning/triggering an agent-assigned sub-issue stays standalone.
@@ -582,12 +582,12 @@ func TestSquadInheritanceAndDaemonClaimSafety(t *testing.T) {
 	if err != nil {
 		t.Fatalf("EnqueueTaskForIssueByActor(child): %v", err)
 	}
-	t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE id = $1`, uuidToString(manualAssignTask.ID)) })
+	t.Cleanup(func() { testPool.Exec(context.Background(), testutil.DeleteTaskByID, uuidToString(manualAssignTask.ID)) })
 	if manualAssignTask.UsageSquadID.Valid || manualAssignTask.SquadID.Valid {
 		t.Fatalf("manual human assign on agent-assigned squad sub-issue must be standalone, got usage_squad=%q squad=%q",
 			uuidToString(manualAssignTask.UsageSquadID), uuidToString(manualAssignTask.SquadID))
 	}
-	dbfx.Exec(t, `DELETE FROM agent_task_queue WHERE id = $1`, uuidToString(manualAssignTask.ID))
+	dbfx.Exec(t, testutil.DeleteTaskByID, uuidToString(manualAssignTask.ID))
 
 	// Explicit @squad mention on an agent-assigned sub-issue still runs under
 	// the squad and propagates squad attribution to delegated member runs.
@@ -596,7 +596,7 @@ func TestSquadInheritanceAndDaemonClaimSafety(t *testing.T) {
 	if err != nil {
 		t.Fatalf("EnqueueTaskForSquadLeader(child): %v", err)
 	}
-	t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE id = $1`, uuidToString(explicitLeaderTask.ID)) })
+	t.Cleanup(func() { testPool.Exec(context.Background(), testutil.DeleteTaskByID, uuidToString(explicitLeaderTask.ID)) })
 	if uuidToString(explicitLeaderTask.UsageSquadID) != squadID || uuidToString(explicitLeaderTask.SquadID) != squadID {
 		t.Fatalf("explicit @squad on agent-assigned sub-issue got usage_squad=%q squad=%q, want %q",
 			uuidToString(explicitLeaderTask.UsageSquadID), uuidToString(explicitLeaderTask.SquadID), squadID)
@@ -614,7 +614,7 @@ func TestSquadInheritanceAndDaemonClaimSafety(t *testing.T) {
 	if err != nil {
 		t.Fatalf("EnqueueTaskForMention(leader->member on child): %v", err)
 	}
-	t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE id = $1`, uuidToString(leaderDelegatedOnChild.ID)) })
+	t.Cleanup(func() { testPool.Exec(context.Background(), testutil.DeleteTaskByID, uuidToString(leaderDelegatedOnChild.ID)) })
 	if uuidToString(leaderDelegatedOnChild.UsageSquadID) != squadID {
 		t.Fatalf("leader delegation on agent-assigned sub-issue usage_squad_id = %q, want %q",
 			uuidToString(leaderDelegatedOnChild.UsageSquadID), squadID)
@@ -640,7 +640,7 @@ func TestSquadInheritanceAndDaemonClaimSafety(t *testing.T) {
 	`, testWorkspaceID, squadID, leaderID, parentIssueID, leaderTaskID).Scan(&squadChildIssueID); err != nil {
 		t.Fatalf("create squad-assigned child issue: %v", err)
 	}
-	t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1`, squadChildIssueID) })
+	t.Cleanup(func() { testPool.Exec(context.Background(), testutil.DeleteIssueByID, squadChildIssueID) })
 	squadChildIssue, err := testHandler.Queries.GetIssue(ctx, parseUUID(squadChildIssueID))
 	if err != nil {
 		t.Fatalf("GetIssue(squadChild): %v", err)
@@ -649,7 +649,7 @@ func TestSquadInheritanceAndDaemonClaimSafety(t *testing.T) {
 		t.Fatalf("member mention of a squad member on a squad-assigned sub-issue usage_squad_id = %q, want %q",
 			uuidToString(task.UsageSquadID), squadID)
 	} else {
-		dbfx.Exec(t, `DELETE FROM agent_task_queue WHERE id = $1`, uuidToString(task.ID))
+		dbfx.Exec(t, testutil.DeleteTaskByID, uuidToString(task.ID))
 	}
 
 	// Reassigning that sub-issue to a different squad stops the original creator
@@ -662,7 +662,7 @@ func TestSquadInheritanceAndDaemonClaimSafety(t *testing.T) {
 	`, testWorkspaceID, outsiderID, testUserID).Scan(&otherSquadID); err != nil {
 		t.Fatalf("create other squad: %v", err)
 	}
-	t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM squad WHERE id = $1`, otherSquadID) })
+	t.Cleanup(func() { testPool.Exec(context.Background(), testutil.DeleteSquadByID, otherSquadID) })
 	dbfx.Exec(t, `UPDATE issue SET assignee_type = 'squad', assignee_id = $2 WHERE id = $1`, squadChildIssueID, otherSquadID)
 	reassignedSquadIssue, err := testHandler.Queries.GetIssue(ctx, parseUUID(squadChildIssueID))
 	if err != nil {
@@ -683,7 +683,7 @@ func TestSquadInheritanceAndDaemonClaimSafety(t *testing.T) {
 	if err != nil {
 		t.Fatalf("EnqueueTaskForIssue(standalone): %v", err)
 	}
-	t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE id = $1`, uuidToString(standaloneTask.ID)) })
+	t.Cleanup(func() { testPool.Exec(context.Background(), testutil.DeleteTaskByID, uuidToString(standaloneTask.ID)) })
 	if standaloneTask.SquadID.Valid || standaloneTask.UsageSquadID.Valid {
 		t.Fatalf("standalone task must have NULL squad_id and usage_squad_id, got squad=%q usage_squad=%q",
 			uuidToString(standaloneTask.SquadID), uuidToString(standaloneTask.UsageSquadID))
@@ -713,7 +713,7 @@ func TestDashboardRollupHealsLegacyNullBucketOnProjectMove(t *testing.T) {
 	`, testWorkspaceID, agentID, testUserID).Scan(&squadID); err != nil {
 		t.Fatalf("create squad: %v", err)
 	}
-	t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM squad WHERE id = $1`, squadID) })
+	t.Cleanup(func() { testPool.Exec(context.Background(), testutil.DeleteSquadByID, squadID) })
 
 	projA := dbfx.Project(t, "Move Proj A")
 	projB := dbfx.Project(t, "Move Proj B")

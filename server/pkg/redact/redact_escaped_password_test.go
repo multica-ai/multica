@@ -47,10 +47,20 @@ func TestRedactNamedPasswords(t *testing.T) {
 		{"full-width colon", "password：" + pw, "password：[REDACTED]"},
 		{"chinese", "数据库密码：" + pw + "。", "数据库密码：[REDACTED]。"},
 		{"chinese passphrase", "口令 = " + pw, "口令 = [REDACTED]"},
+		{"quoted with spaces and commas", `{"password": "a b,c}\"d", "user": "bob"}`, `{"password": "[REDACTED]", "user": "bob"}`},
+		{"bare json value", `{"db":{"password": null}}`, `{"db":{"password": [REDACTED]}}`},
+		{"bare with a comma", "passwd=ab,cd next", "passwd=[REDACTED] next"},
+		{"known format", `{"password": "ghp_abcdefghijklmnopqrstuvwxyz0123456789AB"}`, `{"password": "[REDACTED]"}`},
+		{"generic label keeps its marker", "password: " + pw, "password: [REDACTED CREDENTIAL]"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := Text(tc.in); got != tc.want {
+			got := Text(tc.in)
+			if got != tc.want {
 				t.Fatalf("Text(%q) = %q, want %q", tc.in, got, tc.want)
+			}
+			// Transcripts are filtered by the daemon and again by the server.
+			if again := Text(got); again != got {
+				t.Fatalf("second pass changed %q to %q", got, again)
 			}
 		})
 	}

@@ -148,7 +148,6 @@ export function anchorCommentTopOnCollapse(commentId: string, originEl: HTMLElem
 export interface CollapsibleCommentBodyProps {
   commentId: string;
   content: string;
-  highlighted?: boolean;
   hasDraftAnnotations?: boolean;
   /** Exempt from automatic folding (latest comment, deep-link target, pinned). */
   exemptFromAutoFold?: boolean;
@@ -160,7 +159,6 @@ export interface CollapsibleCommentBodyProps {
 export function CollapsibleCommentBody({
   commentId,
   content,
-  highlighted = false,
   hasDraftAnnotations = false,
   exemptFromAutoFold = false,
   onOverflowChange,
@@ -242,12 +240,7 @@ export function CollapsibleCommentBody({
           <>
             <div
               aria-hidden
-              className={cn(
-                "pointer-events-none absolute inset-x-0 bottom-0 h-28 bg-gradient-to-b from-transparent",
-                highlighted
-                  ? "via-[color-mix(in_srgb,var(--card)_95%,var(--brand)_5%)]/80 to-[color-mix(in_srgb,var(--card)_95%,var(--brand)_5%)]"
-                  : "via-card/80 to-card",
-              )}
+              className="pointer-events-none absolute inset-x-0 bottom-0 h-28 bg-gradient-to-b from-transparent via-card/80 to-card"
             />
             <div
               data-find-ignore

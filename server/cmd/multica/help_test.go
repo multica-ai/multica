@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 )
 
 // A group command's Long once went unrendered because subHelpTemplate printed
@@ -71,6 +72,28 @@ func TestHelpListsHelpFlagOnce(t *testing.T) {
 			if c.IsAvailableCommand() {
 				walk(c)
 			}
+		}
+	}
+	walk(rootCmd)
+}
+
+// pflag takes the first backquoted text in a flag's usage as its value
+// placeholder, so quoting a command there renders help like
+// "--fields issue get". Backquotes in a usage string must name a one-word
+// placeholder, as in "The revision `N` from ...".
+func TestFlagUsageBackquotesNamePlaceholder(t *testing.T) {
+	var walk func(cmd *cobra.Command)
+	walk = func(cmd *cobra.Command) {
+		cmd.LocalFlags().VisitAll(func(f *pflag.Flag) {
+			if !strings.Contains(f.Usage, "`") {
+				return
+			}
+			if name, _ := pflag.UnquoteUsage(f); name == "" || strings.ContainsAny(name, " \t\n") {
+				t.Errorf("%s --%s: help shows %q as the value placeholder; remove the backquotes from its usage", cmd.CommandPath(), f.Name, name)
+			}
+		})
+		for _, c := range cmd.Commands() {
+			walk(c)
 		}
 	}
 	walk(rootCmd)

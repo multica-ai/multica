@@ -139,6 +139,8 @@ multica --debug login
 3. AI 代理是否還有可用併發額度；
 4. 守護程序是否還有全域性執行容量。
 
+底部列只會提醒你有哪些執行正在等待你自己的離線機器。如果執行時屬於隊友，請聯絡對方讓機器重新上線。
+
 AI 代理預設最多同時執行 6 次執行，單個守護程序預設最多同時執行 20 次。達到上限時，新執行會留在佇列中，等已有執行結束後再開始。執行時離線時，執行也會繼續排隊。只有該執行時心跳缺席超過重連寬限期、且該執行自己也已等滿這麼久，執行才會失敗。所以排在忙碌執行時後面的長佇列不會因為等得久而被判失敗，指派給已經離線的機器時，也還有完整的一個寬限期可以把它喚醒。
 
 ```bash
@@ -197,6 +199,21 @@ multica issue runs <issue-id>
 3. 按啟動守護程序時的方式重啟它：`multica daemon restart`；LaunchAgent 則用 `launchctl kickstart -k gui/$(id -u)/<label>`。
 
 每次升級 CLI 後都需要重複這些步驟。只有連線 Multica Cloud 的守護程序預設開啟自動更新；用 `--no-auto-update` 啟動守護程序後，只在你手動升級時更新。[桌面應用](/desktop-app)內建的 CLI 使用 Developer ID 簽名，授權在升級後依然有效。
+
+</Accordion>
+<Accordion title="Hermes 找不到命名 profile 的登入" id="hermes-cannot-find-a-login-for-a-named-profile" value="hermes-cannot-find-a-login-for-a-named-profile">
+
+如果 AI 代理使用命名的 Hermes profile，執行可能會報 `No Codex credentials stored`，但在終端機裡執行 `hermes -p <name>` 卻正常。如果 AI 代理單獨設定了模型，錯誤也可能是 `model_resolution_failed`。
+
+直接執行 Hermes 時，命名 profile 可以使用預設 profile 裡的登入。Multica 為每次執行準備獨立的 Hermes home，只使用命名 profile 自己的登入，不使用僅儲存在預設 profile 裡的登入。不只是 Codex，其他只在預設 profile 裡登入過的提供方也會受影響。寫在命名 profile 自己 `.env` 裡的 API key 不受影響。
+
+為這個命名 profile 單獨登入一次，然後重新執行：
+
+```bash
+hermes -p <name> auth add openai-codex --type oauth
+```
+
+把 `<name>` 和 `openai-codex` 換成你的 profile 和提供方。不要省略 `-p <name>`：Hermes 錯誤訊息裡的命令沒有帶上它，照原樣執行不會登入到這個命名 profile。
 
 </Accordion>
 <Accordion title="使用 Hermes CLI 之後，Hermes 執行會重新安裝依賴" id="hermes-runs-reinstall-dependencies-after-you-use-the-hermes-cli" value="hermes-runs-reinstall-dependencies-after-you-use-the-hermes-cli">
@@ -273,26 +290,36 @@ docker compose -f docker-compose.selfhost.yml logs backend \
 </Accordion>
 <Accordion title="用量（Usage）為 0" id="usage-shows-zero" value="usage-shows-zero">
 
-Usage 頁面讀取按小時彙總的資料，不直接讀取每次執行的原始用量。先確認原始資料和彙總表：
+用量儀表板讀取按小時彙總的資料。先檢查原始表和彙總表有沒有資料，再看排程記錄和待處理佇列。
 
 ```sql
-SELECT count(*) FROM task_usage;
-SELECT count(*) FROM task_usage_hourly;
+SELECT EXISTS (SELECT 1 FROM task_usage) AS has_usage,
+       EXISTS (SELECT 1 FROM task_usage_hourly) AS has_rollups;
 
-SELECT plan_time, status, error_code, error_msg
+SELECT plan_time, status, error_code, error_msg,
+       result->>'watermark_after' AS watermark_after,
+       result->>'drain_batches' AS drain_batches
 FROM sys_cron_executions
 WHERE job_name = 'rollup_task_usage_hourly'
 ORDER BY plan_time DESC
 LIMIT 20;
+
+SELECT s.watermark_at,
+       EXISTS (SELECT 1 FROM task_usage_hourly_dirty d
+               WHERE d.enqueued_at < s.watermark_at) AS pending_before_watermark
+FROM task_usage_hourly_rollup_state s
+WHERE s.id = 1;
 ```
 
-如果 `task_usage` 有資料、彙總表為空，並且排程記錄顯示失敗，先確認 migration 已經全部應用；升級被 migration 103 拒絕執行的情況見[升級時 migration 103 拒絕執行](#migration-103-blocks-an-upgrade)。也可以手動執行一次彙總，區分是 SQL 問題還是排程問題：
+每筆交易最多重新計算 6 個不同小時的資料。排程記錄為 `SUCCESS` 時仍可能有積壓。如果 `pending_before_watermark` 為真，請比較接下來幾次的記錄。水位表示排程器已讀取到的時間，`drain_batches` 表示首批之後額外處理的批次數。
+
+如果排程失敗，先看錯誤訊息，確認資料庫遷移已完成，參見 [升級時 migration 103 拒絕執行](#migration-103-blocks-an-upgrade)。要單獨測試 SQL，可以手動執行以下函式。它最多會**寫入**一批彙總資料。
 
 ```sql
 SELECT rollup_task_usage_hourly();
 ```
 
-手動執行後數字正常，說明彙總函式可用，問題在 backend 的定時排程。手動 SQL 只補一次彙總，不會恢復排程。按小時彙總由 backend 內建排程執行，不需要自行配置 pg_cron。
+傳回 0 也可能是因為其他程序持有鎖。單次呼叫無法判斷排程器是否正常，也無法清空大量積壓。後端每 5 分鐘自動排程一次，無需設定 `pg_cron`。
 
 </Accordion>
 <Accordion title="升級時 migration 103 拒絕執行" id="migration-103-blocks-an-upgrade" value="migration-103-blocks-an-upgrade">

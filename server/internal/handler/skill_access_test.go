@@ -39,7 +39,7 @@ func createSkillAs(t *testing.T, userID string, body map[string]any) *testutil.R
 	}
 	name := body["name"].(string)
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM skill WHERE workspace_id = $1 AND name = $2`, testWorkspaceID, name)
+		testPool.Exec(context.Background(), testutil.DeleteSkillsWhere("workspace_id = $1 AND name = $2"), testWorkspaceID, name)
 	})
 	return testutil.Call(t, testHandler.CreateSkill, newRequestAs(userID, http.MethodPost, "/api/skills", body))
 }
@@ -595,7 +595,7 @@ func TestImportSkillWithAccess(t *testing.T) {
 	member := skillAccessMember(t, "import")
 	name := "skill-access-import-" + uuid.NewString()[:8]
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM skill WHERE workspace_id = $1 AND name = $2`, testWorkspaceID, name)
+		testPool.Exec(context.Background(), testutil.DeleteSkillsWhere("workspace_id = $1 AND name = $2"), testWorkspaceID, name)
 	})
 	fields := map[string][]string{"visibility": {"members"}, "visible_to": {member}}
 

@@ -13,11 +13,13 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/dbreader"
+	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/fieldlimit"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/featureflag"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
@@ -370,9 +372,15 @@ func (h *Handler) CreateTaskSupplement(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// The steering message is an ordinary comment: it is scanned like one
+	// before it is stored, broadcast, or handed to the running turn.
+	scanned, commentSaved := h.scanCommentWrite(r.Context(), issue.WorkspaceID, CommentWrite{
+		Content:  req.Content,
+		MaxRunes: fieldlimit.CommentContentMaxChars,
+	}, false)
 	created, err := h.Queries.CreateTaskSupplement(r.Context(), db.CreateTaskSupplementParams{
 		TaskID: task.ID, IssueID: issue.ID, WorkspaceID: issue.WorkspaceID,
-		AuthorID: authorID, Content: req.Content, ClientRequestID: requestID,
+		AuthorID: authorID, Content: scanned.Content, ClientRequestID: requestID,
 	})
 	if isUniqueViolation(err) {
 		if existing, loadErr := h.Queries.GetTaskSupplementByRequest(r.Context(), lookup); loadErr == nil {
@@ -406,6 +414,9 @@ func (h *Handler) CreateTaskSupplement(w http.ResponseWriter, r *http.Request) {
 		ActorSourceLabel: created.ActorSourceLabel, Revision: created.Revision,
 		RecoverySettledAt: created.RecoverySettledAt, DeletedAt: created.DeletedAt,
 	}
+	if commentSaved != nil {
+		commentSaved(r.Context(), comment)
+	}
 	resp := commentToResponse(comment, nil, nil)
 	resp.IssueRevision = created.IssueRevision
 	applyCommentSupplements(&resp, []CommentSupplementResponse{{
@@ -421,7 +432,7 @@ func (h *Handler) CreateTaskSupplement(w http.ResponseWriter, r *http.Request) {
 	service.AddCommentIssueTouch(payload, created.IssueUpdatedAt, created.IssueLastActivityAt)
 	h.publish(protocol.EventCommentCreated, uuidToString(issue.WorkspaceID), "member", uuidToString(authorID), payload)
 	h.notifyTaskSupplementAvailable(r.Context(), task)
-	h.archiveActorInboxOnAgentTrigger(r.Context(), uuidToString(issue.WorkspaceID), uuidToString(issue.ID), "member", uuidToString(authorID))
+	h.archiveActorInboxOnAgentTrigger(r.Context(), uuidToString(issue.WorkspaceID), uuidToString(issue.ID), "member", uuidToString(authorID), comment.CreatedAt)
 	writeJSON(w, http.StatusCreated, resp)
 }
 
@@ -639,6 +650,16 @@ func (h *Handler) ClaimTaskSupplement(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "task not found")
 		return
 	}
+	if state.ChatSessionIsProjectMain {
+		wsCtx := featureflag.WithEvalContext(r.Context(), featureflag.EvalContext{
+			WorkspaceID: workspaceID,
+		})
+		if !featureflags.MulticaV1Enabled(wsCtx, h.FeatureFlags) {
+			h.Metrics.RecordTaskSupplementClaim(obsmetrics.TaskSupplementClaimEmpty)
+			writeJSON(w, http.StatusOK, map[string]any{})
+			return
+		}
+	}
 	if !state.HasClaimable {
 		// Only a running task's empty queue is worth remembering. Before the
 		// run starts nothing can be claimed yet, and after it ends the daemon
@@ -662,7 +683,7 @@ func (h *Handler) ClaimTaskSupplement(w http.ResponseWriter, r *http.Request) {
 // claimTaskSupplement runs the claiming write for an authorized caller.
 func (h *Handler) claimTaskSupplement(w http.ResponseWriter, r *http.Request, taskID pgtype.UUID, chatOnly bool, wsUUID pgtype.UUID, rendersAuthorType bool) {
 	if chatOnly {
-		row, err := h.Queries.ClaimNextChatTaskSupplement(r.Context(), taskID)
+		row, err := h.claimNextChatSupplement(r.Context(), taskID, wsUUID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			h.Metrics.RecordTaskSupplementClaim(obsmetrics.TaskSupplementClaimEmpty)
 			writeJSON(w, http.StatusOK, map[string]any{})
@@ -710,6 +731,38 @@ func (h *Handler) claimTaskSupplement(w http.ResponseWriter, r *http.Request, ta
 		body["attachments"] = supplementAttachmentMetas(atts)
 	}
 	writeJSON(w, http.StatusOK, body)
+}
+
+// claimNextChatSupplement claims the next guidance message with its quote. One
+// transaction covers both: if the quoted message cannot be read, the claim
+// rolls back and the next poll delivers the message whole.
+func (h *Handler) claimNextChatSupplement(ctx context.Context, taskID, workspaceID pgtype.UUID) (db.ClaimNextChatTaskSupplementRow, error) {
+	if h.TxStarter == nil {
+		return claimQuotedChatSupplement(ctx, h.Queries, taskID, workspaceID)
+	}
+	tx, err := h.TxStarter.Begin(ctx)
+	if err != nil {
+		return db.ClaimNextChatTaskSupplementRow{}, err
+	}
+	defer tx.Rollback(ctx)
+	row, err := claimQuotedChatSupplement(ctx, h.Queries.WithTx(tx), taskID, workspaceID)
+	if err != nil {
+		return db.ClaimNextChatTaskSupplementRow{}, err
+	}
+	return row, tx.Commit(ctx)
+}
+
+func claimQuotedChatSupplement(ctx context.Context, q *db.Queries, taskID, workspaceID pgtype.UUID) (db.ClaimNextChatTaskSupplementRow, error) {
+	row, err := q.ClaimNextChatTaskSupplement(ctx, taskID)
+	if err != nil {
+		return row, err
+	}
+	message := []db.ChatMessage{{ID: row.MessageID, Content: row.Content, QuotedMessageID: row.QuotedMessageID}}
+	if err := prependChatQuotes(ctx, q, row.ChatSessionID, workspaceID, message); err != nil {
+		return row, err
+	}
+	row.Content = message[0].Content
+	return row, nil
 }
 
 func (h *Handler) AckTaskSupplement(w http.ResponseWriter, r *http.Request) {
@@ -772,11 +825,18 @@ func (h *Handler) ackChatTaskSupplement(w http.ResponseWriter, r *http.Request, 
 		writeError(w, http.StatusConflict, "chat turn has ended")
 		return
 	}
-	var queued []db.AgentTaskQueue
+	// Reload the task under its row lock so sticky flags written concurrently
+	// (such as project_lead_cleared from clearing Lead Agent) are always seen.
+	freshTask, err := q.GetAgentTask(r.Context(), task.ID)
+	if err != nil {
+		writeError(w, http.StatusConflict, "chat turn has ended")
+		return
+	}
+	var settlement service.ChatSupplementSettlement
 	if delivered {
-		_, err = q.AckChatTaskSupplement(r.Context(), db.AckChatTaskSupplementParams{TaskID: task.ID, MessageID: messageID})
+		_, err = q.AckChatTaskSupplement(r.Context(), db.AckChatTaskSupplementParams{TaskID: freshTask.ID, MessageID: messageID})
 	} else {
-		queued, err = service.RequeueChatTaskSupplements(r.Context(), q, task, messageID)
+		settlement, err = h.TaskService.RequeueChatTaskSupplementsTx(r.Context(), q, freshTask, messageID)
 	}
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -790,10 +850,7 @@ func (h *Handler) ackChatTaskSupplement(w http.ResponseWriter, r *http.Request, 
 		writeError(w, http.StatusInternalServerError, "failed to acknowledge chat guidance")
 		return
 	}
-	for _, next := range queued {
-		h.TaskService.BroadcastTaskQueued(r.Context(), next)
-		h.TaskService.NotifyTaskEnqueued(r.Context(), next)
-	}
+	h.TaskService.PublishChatSupplementSettlement(r.Context(), settlement)
 	writeJSON(w, http.StatusOK, map[string]any{})
 }
 
