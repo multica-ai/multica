@@ -181,6 +181,20 @@ it("offers a retry after a failed save", async () => {
   expect(view.result.current.failed).toBe(false);
 });
 
+it("retries an undo of a title whose save got no answer", async () => {
+  const view = mount({ doc, enabled: true });
+  act(() => view.result.current.change("Renamed"));
+  vi.mocked(api.updateDoc).mockRejectedValueOnce(new TypeError("No answer"));
+  await act(async () => { window.dispatchEvent(new Event("beforeunload")); });
+  act(() => view.result.current.change(doc.title));
+  act(() => view.result.current.blur());
+  expect(view.result.current.failed).toBe(true);
+  await act(async () => view.result.current.retry());
+  expect(api.updateDoc).toHaveBeenLastCalledWith(doc.id, { baseRevision: 1, title: doc.title });
+  expect(api.updateDoc).toHaveBeenCalledTimes(2);
+  expect(view.result.current.failed).toBe(false);
+});
+
 it("holds a title typed while connecting and saves it once live", async () => {
   const view = mount({ doc, enabled: false });
   act(() => view.result.current.change("Typed early"));

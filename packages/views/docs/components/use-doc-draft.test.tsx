@@ -57,6 +57,7 @@ beforeEach(async () => {
   setCurrentWorkspace("review", "ws-review");
   await Promise.resolve();
   useDocDraftStore.getState().clearDraft();
+  vi.mocked(api.getDoc).mockResolvedValue(doc);
   vi.mocked(api.updateDoc).mockImplementation(async (_id, data) => ({
     ...doc,
     ...data,
@@ -644,6 +645,101 @@ describe("a save sent as the page closed", () => {
       await act(async () => { await vi.advanceTimersByTimeAsync(1600); });
       expect(api.updateDoc).toHaveBeenCalledExactlyOnceWith(doc.id, expect.objectContaining({ baseRevision: 1 }));
       expect(view.result.current.status).toBe("conflict");
+    });
+  });
+
+  // Safari delivers a save sent as the page asks to close, but never answers a
+  // page that then stays. The request fails after a while.
+  describe("when the page stays and the save gets no answer", () => {
+    const refreshed = { ...doc, content: "First edit", revision: 2 };
+    /** Sends "First edit", types `next` behind it, then fails that save. The server has `latest`. */
+    async function unanswered(next: string, latest: Doc | Error) {
+      if (latest instanceof Error) vi.mocked(api.getDoc).mockRejectedValue(latest);
+      else vi.mocked(api.getDoc).mockResolvedValue(latest);
+      let fail = (_: unknown) => {};
+      vi.mocked(api.updateDoc).mockReturnValueOnce(new Promise((_, reject) => { fail = reject; }));
+      const view = open(doc);
+      act(() => view.result.current.change({ content: "First edit" }));
+      act(() => view.result.current.saveOnLeave());
+      act(() => view.result.current.change({ content: next }));
+      await act(async () => fail(new TypeError("No answer")));
+      return view;
+    }
+    const wait = () => act(async () => { await vi.advanceTimersByTimeAsync(1600); });
+
+    it.each(["Second edit", doc.content])("goes on saving (%s) when the server has it", async (next) => {
+      const view = await unanswered(next, refreshed);
+      await wait();
+      expect(api.updateDoc).toHaveBeenCalledTimes(2);
+      expect(api.updateDoc).toHaveBeenLastCalledWith(doc.id, {
+        title: doc.title, content: next, baseRevision: 2,
+      });
+      expect(view.result.current).toMatchObject({ status: "saved", draft: { content: next } });
+    });
+
+    it("is saved when nothing was typed since", async () => {
+      const view = await unanswered("First edit", refreshed);
+      await wait();
+      expect(api.updateDoc).toHaveBeenCalledTimes(1);
+      expect(view.result.current).toMatchObject({
+        status: "saved", dirty: false, draft: { content: "First edit" },
+      });
+    });
+
+    it("offers a retry when the server does not have it, and sends nothing by itself", async () => {
+      const view = await unanswered("Second edit", doc);
+      await wait();
+      expect(api.updateDoc).toHaveBeenCalledTimes(1);
+      expect(view.result.current.status).toBe("error");
+
+      await act(() => view.result.current.retry());
+      expect(api.updateDoc).toHaveBeenLastCalledWith(doc.id, {
+        title: doc.title, content: "Second edit", baseRevision: 1,
+      });
+      expect(view.result.current.status).toBe("saved");
+    });
+
+    it("saves the next edit after an undo of a save that never landed", async () => {
+      const view = await unanswered(doc.content, doc);
+      expect(view.result.current.status).toBe("saved");
+      act(() => view.result.current.change({ content: "Third edit" }));
+      await wait();
+      expect(api.updateDoc).toHaveBeenLastCalledWith(doc.id, {
+        title: doc.title, content: "Third edit", baseRevision: 1,
+      });
+    });
+
+    it("undoes the save again when it lands late", async () => {
+      const view = await unanswered(doc.content, doc);
+      view.rerender({ doc: refreshed });
+      await wait();
+      expect(api.updateDoc).toHaveBeenLastCalledWith(doc.id, {
+        title: doc.title, content: doc.content, baseRevision: 2,
+      });
+      expect(view.result.current).toMatchObject({ status: "saved", draft: { content: doc.content } });
+    });
+
+    it("keeps the draft, as a conflict, when someone else changed the doc", async () => {
+      const view = await unanswered("Second edit", { ...doc, content: "Someone else's edit", revision: 3 });
+      await wait();
+      expect(api.updateDoc).toHaveBeenCalledTimes(1);
+      vi.mocked(api.updateDoc).mockRejectedValueOnce(
+        new ApiError("Changed", 409, "Conflict", { code: "revision_conflict" }),
+      );
+      await act(() => view.result.current.retry());
+      expect(api.updateDoc).toHaveBeenLastCalledWith(doc.id, expect.objectContaining({ baseRevision: 1 }));
+      expect(view.result.current).toMatchObject({ status: "conflict", draft: { content: "Second edit" } });
+    });
+
+    it.each(["Second edit", doc.content])("goes on from a retry once the server can be asked (%s)", async (next) => {
+      const view = await unanswered(next, new TypeError("Load failed"));
+      expect(view.result.current.status).toBe("error");
+      vi.mocked(api.getDoc).mockResolvedValue(refreshed);
+      await act(() => view.result.current.retry());
+      expect(api.updateDoc).toHaveBeenLastCalledWith(doc.id, {
+        title: doc.title, content: next, baseRevision: 2,
+      });
+      expect(view.result.current.status).toBe("saved");
     });
   });
 

@@ -48,6 +48,42 @@ describe("ApiClient saves sent while the page closes", () => {
     expect(fetchMock.mock.calls.map(([, init]) => init?.keepalive ?? false)).toEqual([true, false]);
   });
 
+  // Safari delivers the save, but never answers a page that then stays.
+  it("fails a save that gets no answer after the page stayed", async () => {
+    vi.useFakeTimers();
+    const fetchMock = stubFetch();
+    fetchMock.mockReturnValueOnce(new Promise(() => {}));
+    const client = new ApiClient("https://api.example.test");
+
+    window.dispatchEvent(new Event("beforeunload"));
+    const save = client.updateIssue("issue-1", { description: "a".repeat(65_000) });
+    const failed = expect(save).rejects.toBeInstanceOf(TypeError);
+    await vi.advanceTimersByTimeAsync(10_000);
+    await failed;
+    // The next one has the whole keepalive allowance again.
+    window.dispatchEvent(new Event("beforeunload"));
+    await client.updateIssue("issue-1", { description: "b".repeat(65_000) });
+    vi.useRealTimers();
+
+    expect(fetchMock.mock.calls.map(([, init]) => init?.keepalive ?? false)).toEqual([true, true]);
+  });
+
+  it("waits as long as it takes for an ordinary save", async () => {
+    vi.useFakeTimers();
+    const fetchMock = stubFetch();
+    let answer = (_: Response) => {};
+    fetchMock.mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
+    const client = new ApiClient("https://api.example.test");
+
+    const settled = vi.fn();
+    const save = client.updateIssue("issue-1", { description: "slow" }).then(settled, settled);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(settled).not.toHaveBeenCalled();
+    answer(Response.json({}));
+    await save;
+    vi.useRealTimers();
+  });
+
   it("sends a body over the keepalive limit as an ordinary request", async () => {
     const fetchMock = stubFetch();
     const client = new ApiClient("https://api.example.test");
