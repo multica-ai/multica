@@ -85,6 +85,7 @@ import {
   githubRefHasError,
 } from "../projects/components/github-ref-field";
 import {
+  LeadAgentLoadError,
   LeadAgentSelectorList,
   recordRecentLeadAgentId,
   useWorkbenchLeadAgents,
@@ -267,6 +268,7 @@ export function CreateProjectModal({
     onlyOutsideProject,
     outsideProject,
     isPending: leadAgentsPending,
+    retryLoad: retryLeadAgents,
   } = useWorkbenchLeadAgents(wsId, privateTo);
   // Optional properties stay in the ⋯ menu until selected or opened.
   const [startDatePickerOpen, setStartDatePickerOpen] = useState(false);
@@ -466,7 +468,7 @@ export function CreateProjectModal({
   // Required as long as there is one to pick. With none, the project can be
   // created first and get its Lead Agent on its own page.
   const leadAgentMissing =
-    !selectedLeadOption && (leadAgentsPending || workbenchAgents.length > 0);
+    !selectedLeadOption && (leadAgentsPending || retryLeadAgents !== null || workbenchAgents.length > 0);
 
   // The workbench dialog's optional settings. One joins the row once it has a
   // value or was opened from ⋯, and then stays, so the row never closes up
@@ -1325,7 +1327,7 @@ export function CreateProjectModal({
             </AnimatedHeight>
 
             {/* The creator's own Lead Agent, apart from what the project shares */}
-            <div className="space-y-2" data-testid="create-project-lead-agent-section">
+            <div className="min-h-24 space-y-2" data-testid="create-project-lead-agent-section">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5">
                   <span className="text-caption font-medium text-foreground">
@@ -1343,7 +1345,9 @@ export function CreateProjectModal({
                 </span>
               </div>
 
-              {workbenchAgents.length === 0 && !leadAgentsPending && !outsideLeadAgent ? (
+              {retryLeadAgents ? (
+                <LeadAgentLoadError onRetry={retryLeadAgents} />
+              ) : workbenchAgents.length === 0 && !leadAgentsPending && !outsideLeadAgent ? (
                 <div className="flex items-center justify-between gap-3 rounded-lg border border-dashed border-border p-3 text-caption text-muted-foreground">
                   <span>
                     {onlyOutsideProject

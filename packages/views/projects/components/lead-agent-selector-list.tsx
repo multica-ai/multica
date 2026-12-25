@@ -4,6 +4,7 @@ import { useId, useMemo, useRef, useState } from "react";
 import { isImeComposing } from "@multica/core/utils";
 import { useQuery } from "@tanstack/react-query";
 import { Check, Plus, Search } from "@multica/ui/icons";
+import { Button } from "@multica/ui/components/ui/button";
 import { cn } from "@multica/ui/lib/utils";
 import { matchesPinyin } from "../../editor/extensions/pinyin-match";
 import { deriveAgentPresenceDetail } from "@multica/core/agents";
@@ -56,7 +57,8 @@ export interface WorkbenchLeadAgents {
   onlyOutsideProject: boolean;
   /** Agents this person could pick if their owner were in this private project. */
   outsideProject: Agent[];
-  /** Until this is false, no options does not mean there are none. */
+  /** Only an initial read failure blocks selection. Keep cached options on refresh errors. */
+  retryLoad: (() => void) | null;
   isPending: boolean;
 }
 
@@ -69,7 +71,7 @@ export function useWorkbenchLeadAgents(
   wsId: string,
   privateTo: readonly string[] | null,
 ): WorkbenchLeadAgents {
-  const { data: agents = [], isPending: agentsPending } = useQuery(agentListOptions(wsId));
+  const { data: agents = [], isPending: agentsPending, isLoadingError, refetch } = useQuery(agentListOptions(wsId));
   const { data: runtimes = [], isPending: runtimesPending } = useQuery(runtimeListOptions(wsId));
   const { userId, role, isLoading: memberLoading } = useCurrentMember(wsId);
   const isPending = agentsPending || runtimesPending || memberLoading;
@@ -104,8 +106,9 @@ export function useWorkbenchLeadAgents(
       onlyOutsideProject: active.length === 0 && usable.length > 0,
       outsideProject: usable.filter((a) => !inProject(a)),
       isPending,
+      retryLoad: isLoadingError ? () => { void refetch(); } : null,
     };
-  }, [agents, runtimes, userId, role, privateTo, isPending]);
+  }, [agents, runtimes, userId, role, privateTo, isPending, isLoadingError, refetch]);
 }
 
 /** `useWorkbenchLeadAgents` for a project that exists. */
@@ -125,6 +128,19 @@ export function useProjectLeadAgents(
     [isPrivate, data],
   );
   return { ...useWorkbenchLeadAgents(wsId, privateTo), isLoading };
+}
+
+export function LeadAgentLoadError({ onRetry }: { onRetry: () => void }) {
+  const { t } = useT("agents");
+  const { t: tProjects } = useT("projects");
+  return (
+    <div className="flex h-12 items-center justify-between gap-3 rounded-lg border border-border px-3 text-caption text-muted-foreground">
+      <span role="alert">{t(($) => $.page.list_load_failed)}</span>
+      <Button type="button" variant="outline" size="sm" onClick={onRetry}>
+        {tProjects(($) => $.access.retry)}
+      </Button>
+    </div>
+  );
 }
 
 interface LeadAgentSelectorListProps {
