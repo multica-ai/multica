@@ -24,6 +24,7 @@ import {
   CommandGroup,
   CommandItem,
 } from "@multica/ui/components/ui/command";
+import { Button } from "@multica/ui/components/ui/button";
 import { Spinner } from "@multica/ui/components/ui/spinner";
 import { cn } from "@multica/ui/lib/utils";
 import { StatusIcon } from "../issues/components/status-icon";
@@ -88,11 +89,30 @@ function matchesPickerQuery(issue: IssuePickerCandidate, trimmedQuery: string): 
 }
 
 export function IssuePickerModal({
-  open,
-  onOpenChange,
-  onOpenChangeComplete,
   title,
   description,
+  onOpenChangeComplete,
+  ...props
+}: IssuePickerModalProps) {
+  return (
+    <CommandDialog
+      open={props.open}
+      onOpenChange={props.onOpenChange}
+      onOpenChangeComplete={onOpenChangeComplete}
+      title={title}
+      description={description}
+    >
+      <IssuePickerCommand {...props} />
+    </CommandDialog>
+  );
+}
+
+// Both shells unmount the command after their exit transition, resetting the
+// search without emptying the list while the surface is still visible.
+export function IssuePickerCommand({
+  open,
+  onOpenChange,
+  inlineLabel,
   excludeIds,
   onSelect,
   suggestions,
@@ -100,14 +120,20 @@ export function IssuePickerModal({
   error,
   pending = false,
   isSelectable,
-}: IssuePickerModalProps) {
+}: Omit<IssuePickerModalProps, "title" | "description" | "onOpenChangeComplete"> & {
+  inlineLabel?: string;
+}) {
+  const { t: searchText } = useT("search");
+  const { t: layoutText } = useT("layout");
+  const inputRef = useRef<HTMLInputElement>(null);
   const { t } = useT("modals");
   const { colorOf, iconOf } = useIssueStatuses(useWorkspaceId());
   const [query, setQuery] = useState("");
-  const [resultsState, setResultsState] = useState<{ query: string; issues: SearchIssueLite[] }>({
-    query: "",
-    issues: [],
-  });
+  const [resultsState, setResultsState] = useState<{
+    query: string;
+    issues: SearchIssueLite[];
+    failed?: boolean;
+  }>({ query: "", issues: [] });
   const [isLoading, setIsLoading] = useState(false);
   // The row whose write or on-demand hydration is in flight, so a picker that
   // stays open on select shows where the click landed until the caller closes it.
@@ -195,7 +221,7 @@ export function IssuePickerModal({
           }
         } catch {
           if (!controller.signal.aborted) {
-            setResultsState({ query: trimmed, issues: [] });
+            setResultsState({ query: trimmed, issues: [], failed: true });
             setIsLoading(false);
           }
         }
@@ -342,7 +368,9 @@ export function IssuePickerModal({
         className="h-3.5 w-3.5 shrink-0"
       />
       <span className="text-muted-foreground shrink-0">{issue.identifier}</span>
-      <span className="truncate">{issue.title}</span>
+      <span className={inlineLabel ? "line-clamp-2 min-w-0 wrap-anywhere" : "truncate"}>
+        {issue.title}
+      </span>
       {busy && selectedId === issue.id && (
         <Spinner className="ml-auto size-3.5 shrink-0 text-muted-foreground" />
       )}
@@ -355,74 +383,83 @@ export function IssuePickerModal({
       : undefined;
 
   return (
-    <CommandDialog
-      open={open}
-      onOpenChange={onOpenChange}
-      onOpenChangeComplete={(nextOpen) => {
-        if (!nextOpen) {
-          selectSeqRef.current += 1;
-          setQuery("");
-          setResultsState({ query: "", issues: [] });
-          setIsLoading(false);
-          setSelectedId(null);
-          setResolvingId(null);
-          setActiveSelection({ query: "", value: "" });
-          lastListHeightRef.current = 0;
-        }
-        onOpenChangeComplete?.(nextOpen);
-      }}
-      title={title}
-      description={description}
+    <Command
+      label={inlineLabel}
+      shouldFilter={false}
+      value={activeValue}
+      onValueChange={(v) => setActiveSelection({ query: trimmedQuery, value: v })}
     >
-      <Command
-        shouldFilter={false}
-        value={activeValue}
-        onValueChange={(v) => setActiveSelection({ query: trimmedQuery, value: v })}
+      <CommandInput
+        ref={inputRef}
+        placeholder={inlineLabel ?? t(($) => $.issue_picker.search_placeholder)}
+        value={query}
+        onValueChange={(v) => {
+          setQuery(v);
+          search(v);
+        }}
+      />
+      {error && <p role="alert" className="px-3 py-2 text-caption text-destructive">{error}</p>}
+      <CommandList
+        ref={listRef}
+        aria-busy={busy || isRefreshing || undefined}
+        style={preserveMinHeight ? { minHeight: preserveMinHeight } : undefined}
       >
-        <CommandInput
-          placeholder={t(($) => $.issue_picker.search_placeholder)}
-          value={query}
-          onValueChange={(v) => {
-            setQuery(v);
-            search(v);
-          }}
-        />
-        {error && <p role="alert" className="px-3 py-2 text-caption text-destructive">{error}</p>}
-        <CommandList
-          ref={listRef}
-          aria-busy={busy || isRefreshing || undefined}
-          style={preserveMinHeight ? { minHeight: preserveMinHeight } : undefined}
-        >
-          {isRefreshing && renderedResults.length === 0 && (
-            <div className="py-6 text-center text-body text-muted-foreground">
-              {t(($) => $.issue_picker.searching)}
-            </div>
-          )}
-          {!isRefreshing && trimmedQuery && renderedResults.length === 0 && (
-            <CommandEmpty>{t(($) => $.issue_picker.no_results)}</CommandEmpty>
-          )}
-          {!isRefreshing && !trimmedQuery && suggestionGroups.length === 0 && (
-            <div className="py-6 text-center text-body text-muted-foreground">
-              {t(($) => $.issue_picker.prompt_to_search)}
-            </div>
-          )}
-          {!isRefreshing && !trimmedQuery &&
-            suggestionGroups.map((group) => (
-              <CommandGroup key={group.key} heading={group.heading}>
-                {group.issues.map((issue) =>
-                  renderRow(issue, () => handleSelectSuggestion(issue)),
-                )}
-              </CommandGroup>
-            ))}
-          {renderedResults.length > 0 && (
-            <CommandGroup>
-              {renderedResults.map(({ issue, staleDisabled }) =>
-                renderRow(issue, () => handleSelectLite(issue, staleDisabled), staleDisabled),
+        {isRefreshing && renderedResults.length === 0 && (
+          <div className="py-6 text-center text-body text-muted-foreground">
+            {t(($) => $.issue_picker.searching)}
+          </div>
+        )}
+        {!isRefreshing && trimmedQuery && renderedResults.length === 0 && (
+          <CommandEmpty>
+            {inlineLabel ? (
+              <div role="status" className="flex items-center justify-center gap-2">
+                {resultsState.failed
+                  ? searchText(($) => $.search_status.failed)
+                  : t(($) => $.issue_picker.no_results)}
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="outline"
+                  onKeyDown={(event) => {
+                    // Let the button handle Enter before cmdk consumes it.
+                    if (event.key === "Enter") event.stopPropagation();
+                  }}
+                  onClick={() => {
+                    inputRef.current?.focus();
+                    const next = resultsState.failed ? query : "";
+                    setQuery(next);
+                    search(next);
+                  }}
+                >
+                  {resultsState.failed
+                    ? searchText(($) => $.search_status.retry)
+                    : layoutText(($) => $.collection.clear_search)}
+                </Button>
+              </div>
+            ) : t(($) => $.issue_picker.no_results)}
+          </CommandEmpty>
+        )}
+        {!isRefreshing && !trimmedQuery && suggestionGroups.length === 0 && (
+          <div className="py-6 text-center text-body text-muted-foreground">
+            {t(($) => $.issue_picker.prompt_to_search)}
+          </div>
+        )}
+        {!isRefreshing && !trimmedQuery &&
+          suggestionGroups.map((group) => (
+            <CommandGroup key={group.key} heading={group.heading}>
+              {group.issues.map((issue) =>
+                renderRow(issue, () => handleSelectSuggestion(issue)),
               )}
             </CommandGroup>
-          )}
-        </CommandList>
-      </Command>
-    </CommandDialog>
+          ))}
+        {renderedResults.length > 0 && (
+          <CommandGroup>
+            {renderedResults.map(({ issue, staleDisabled }) =>
+              renderRow(issue, () => handleSelectLite(issue, staleDisabled), staleDisabled),
+            )}
+          </CommandGroup>
+        )}
+      </CommandList>
+    </Command>
   );
 }
