@@ -396,13 +396,33 @@ export function useCreateCommentSubIssue() {
   }) => api.createCommentSubIssue(anchorCommentId, data));
 }
 
+/**
+ * Saves an issue. A title or description sent as the page asked to close gets
+ * no answer in Safari when the page then stays, and fails like a lost
+ * connection. The issue itself tells whether it arrived. If it did not, it is
+ * not sent again: the caller keeps the text and offers a retry.
+ */
+async function saveIssue(wsId: string, id: string, data: UpdateIssueRequest): Promise<Issue> {
+  try {
+    return await api.updateIssue(id, data);
+  } catch (error) {
+    const { title, description } = data;
+    if (!(error instanceof TypeError) || (title === undefined && description === undefined)) throw error;
+    const issue = await api.getIssue(id, { workspace: { workspaceId: wsId } }).catch(() => { throw error; });
+    const same = (a: string | null, b: string | null) => (a ?? "").trim() === (b ?? "").trim();
+    if (title !== undefined && !same(title, issue.title)) throw error;
+    if (description !== undefined && !same(description, issue.description)) throw error;
+    return issue;
+  }
+}
+
 export function useUpdateIssue() {
   const qc = useQueryClient();
   const wsId = useWorkspaceId();
   return useMutation({
     mutationKey: issueWriteMutationKey(wsId),
     mutationFn: ({ id, move_intent: moveIntent, ...data }: UpdateIssueMutationInput) => {
-      if (!moveIntent) return api.updateIssue(id, data);
+      if (!moveIntent) return saveIssue(wsId, id, data);
       const { position: _optimisticPosition, ...target } = data;
       return api.moveIssue(id, { ...target, ...moveIntent });
     },

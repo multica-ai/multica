@@ -2680,6 +2680,8 @@ export class ApiClient {
     return this.fetch(`/api/issues/${id}`, {
       method: "PUT",
       body: JSON.stringify(data),
+      // A title or a description is saved one save at a time.
+      failUnanswered: data.title !== undefined || data.description !== undefined,
     });
   }
 
@@ -6058,6 +6060,8 @@ export class ApiClient {
     const raw = await this.fetch<unknown>(`/api/projects/${id}`, {
       method: "PUT",
       body: JSON.stringify(data),
+      // Only the overview that saves one save at a time names a revision.
+      failUnanswered: data.expected_description_revision !== undefined,
     });
     return parseWithFallback(raw, ProjectSchema, EMPTY_PROJECT, { endpoint: "PUT /api/projects/:id" });
   }

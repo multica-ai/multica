@@ -113,6 +113,42 @@ describe("Project overview writer", () => {
     expect(update).toHaveBeenLastCalledWith("p", { description: "revised", expected_description_revision: 1 });
   });
 
+  describe("when a save gets no answer", () => {
+    const lost = () => Promise.reject(new TypeError("No answer"));
+
+    it("goes on from it once the server turns out to have it", async () => {
+      const { draft, initial, edit, update, current } = setup();
+      update.mockImplementationOnce(lost).mockResolvedValueOnce(project(3, "mine, longer"));
+      vi.mocked(api.getProject).mockImplementationOnce(async () => {
+        edit("mine, longer", "base", initial);
+        return project(2, "mine");
+      });
+      edit("mine", "base", initial);
+      await vi.waitFor(() => expect(draft.getState().status).toBe("idle"));
+      expect(update).toHaveBeenLastCalledWith("p", { description: "mine, longer", expected_description_revision: 2 });
+      expect(current()).toEqual(project(3, "mine, longer"));
+    });
+
+    it("has nothing left to send when that was the latest text", async () => {
+      const { draft, initial, edit, update, current } = setup();
+      update.mockImplementationOnce(lost);
+      vi.mocked(api.getProject).mockResolvedValueOnce(project(2, "mine"));
+      edit("mine", "base", initial);
+      await vi.waitFor(() => expect(draft.getState()).toMatchObject({ status: "idle", acknowledged: 2 }));
+      expect(update).toHaveBeenCalledTimes(1);
+      expect(current()?.description).toBe("mine");
+    });
+
+    it("fails, to be retried, when the server does not have it", async () => {
+      const { draft, initial, edit, update } = setup();
+      update.mockImplementationOnce(lost);
+      vi.mocked(api.getProject).mockResolvedValueOnce(project(1, "base"));
+      edit("mine", "base", initial);
+      await vi.waitFor(() => expect(draft.getState()).toMatchObject({ status: "error", text: "mine" }));
+      expect(update).toHaveBeenCalledTimes(1);
+    });
+  });
+
   it("does not roll back a realtime update that overtook a successful response", async () => {
     const { draft, initial, edit, update, push, current } = setup();
     update.mockResolvedValueOnce(project(2, "mine"));

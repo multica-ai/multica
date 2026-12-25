@@ -66,25 +66,35 @@ describe("ApiClient saves sent while the page closes", () => {
     });
 
     // Safari delivers the save, but never answers a page that then stays.
-    it("fails a save of a doc's text after the page stayed", async () => {
+    it.each([
+      ["a doc's text", (c: ApiClient, text: string) => c.updateDoc("doc-1", docText(text))],
+      ["an issue's description", (c: ApiClient, text: string) => c.updateIssue("issue-1", { description: text })],
+      ["an issue's title", (c: ApiClient, text: string) => c.updateIssue("issue-1", { title: text })],
+      [
+        "a project's description that names its revision",
+        (c: ApiClient, text: string) => c.updateProject("project-1", { description: text, expected_description_revision: 1 }),
+      ],
+    ])("fails a save of %s after the page stayed", async (_what, save) => {
       const fetchMock = stubSilentFetch();
       const client = new ApiClient("https://api.example.test");
 
       window.dispatchEvent(new Event("beforeunload"));
-      const failed = expect(client.updateDoc("doc-1", docText("a".repeat(65_000)))).rejects.toBeInstanceOf(TypeError);
+      const failed = expect(save(client, "a".repeat(65_000))).rejects.toBeInstanceOf(TypeError);
       await vi.advanceTimersByTimeAsync(10_000);
       await failed;
       // The next one has the whole keepalive allowance again.
       window.dispatchEvent(new Event("beforeunload"));
-      void client.updateDoc("doc-1", docText("b".repeat(65_000))).catch(() => {});
+      void save(client, "b".repeat(65_000)).catch(() => {});
 
       expect(fetchMock.mock.calls.map(([, init]) => init?.keepalive ?? false)).toEqual([true, true]);
     });
 
     it.each([
       ["a doc's text while the page is open", false, (c: ApiClient) => c.updateDoc("doc-1", docText("slow"))],
+      ["an issue's description while the page is open", false, (c: ApiClient) => c.updateIssue("issue-1", { description: "slow" })],
       ["a doc's title on its own", true, (c: ApiClient) => c.updateDoc("doc-1", { baseRevision: 1, title: "Slow" })],
-      ["another field", true, (c: ApiClient) => c.updateIssue("issue-1", { description: "slow" })],
+      ["another field of an issue", true, (c: ApiClient) => c.updateIssue("issue-1", { status: "done" })],
+      ["a project's description that names no revision", true, (c: ApiClient) => c.updateProject("project-1", { description: "slow" })],
     ])("keeps waiting for a save of %s", async (_what, closing, save) => {
       stubSilentFetch();
       const settled = vi.fn();

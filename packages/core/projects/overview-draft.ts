@@ -44,10 +44,20 @@ export function createOverviewDraft(qc: QueryClient, wsId: string, id: string) {
       while (true) {
         const { text } = draft.getState();
         if (text === null) break;
-        const updated = await api.updateProject(id, {
-          description: text || null,
-          expected_description_revision: revision,
-        });
+        let updated: Project;
+        try {
+          updated = await api.updateProject(id, {
+            description: text || null,
+            expected_description_revision: revision,
+          });
+        } catch (err) {
+          // No answer, as Safari gives a save sent while the page asked to
+          // close. The server may have it, and would then refuse it sent again.
+          if (!(err instanceof TypeError)) throw err;
+          const latest = await api.getProject(id).catch(() => null);
+          if (!latest || (latest.description ?? "").trim() !== text.trim()) throw err;
+          updated = latest;
+        }
         revision = updated.description_revision ?? revision;
         accept(updated);
         if (draft.getState().text === text) {

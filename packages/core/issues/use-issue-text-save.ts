@@ -37,16 +37,19 @@ registerDraftCleanup({
 // A closing page may not live to see its saves settle, so it keeps them all.
 let pageClosing = false;
 if (typeof window !== "undefined") {
-  window.addEventListener(
-    "pagehide",
-    () => {
-      pageClosing = true;
-      for (const [key, queue] of queues) {
-        setUnsavedIssueText(key, queue.next ?? queue.sending);
-      }
-    },
-    { capture: true },
-  );
+  const keepAll = () => {
+    pageClosing = true;
+    for (const [key, queue] of queues) {
+      setUnsavedIssueText(key, queue.next ?? queue.sending);
+    }
+  };
+  // All that Safari fires when it closes one of several tabs. The page may also
+  // stay, as it does for a link to a download, and only then does the timer run.
+  window.addEventListener("beforeunload", () => {
+    keepAll();
+    setTimeout(() => { pageClosing = false; }, 0);
+  }, { capture: true });
+  window.addEventListener("pagehide", keepAll, { capture: true });
   window.addEventListener("pageshow", () => { pageClosing = false; }, { capture: true });
 }
 
@@ -85,9 +88,10 @@ export interface IssueTextSave {
  * keeps the text on this device until it is retried or discarded.
  *
  * The first save of an edit is last-write-wins, as autosave has always been
- * (MUL-6971). One that may arrive late (offline, or after a failure) names the
- * description revision it started from, so the server merges it with what
- * others wrote meanwhile, or refuses it, and never overwrites them.
+ * (MUL-6971). One that may arrive late (offline, after a failure, or from a
+ * closing page) names the description revision it started from, so the server
+ * merges it with what others wrote meanwhile, or refuses it, and never
+ * overwrites them.
  */
 export function useIssueTextSave(issueId: string, field: IssueTextField, issue: Issue | null | undefined): IssueTextSave {
   const wsId = useWorkspaceId();
@@ -138,11 +142,11 @@ export function useIssueTextSave(issueId: string, field: IssueTextField, issue: 
       if (late || pageClosing) setUnsavedIssueText(key, { ...edit, failed: asked || edit.failed });
 
       let revision: number | undefined;
-      if (late && field === "description") {
+      if ((late || pageClosing) && field === "description") {
         const current = serverIssue();
         const untouched = sameText(current?.description, edit.base);
         revision = edit.baseRevision ?? (untouched ? current?.description_revision : undefined);
-        if (revision === undefined && !untouched) {
+        if (late && revision === undefined && !untouched) {
           // Someone else changed it and nothing tells the server from where.
           if (asked) setUnsavedIssueText(key, { ...edit, conflict: true });
           return;
