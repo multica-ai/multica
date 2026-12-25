@@ -19,6 +19,7 @@ running it.
 ```bash
 multica env start <name>          # waits until ready, prints the URL
 multica env start <name> --wait=false
+multica env preview <name>        # HTTPS relay link for remote viewers
 multica env list --output json
 multica env stop <name>
 ```
@@ -35,6 +36,13 @@ starts a second instance on its own ports, not the service an earlier run
 started; run `multica env list --output json` first and use the running one's
 URL when that is what you need. With several instances under one name,
 `multica env stop <name>` stops one of them, whichever it finds first.
+
+For a remote handoff, share the output of `multica env preview <name>`.
+It requires one running declared server with that name and an HTTPS relay.
+If the snapshot has not arrived yet, retry after the issue shows the server.
+If no relay is available, label the URL from `start` as local to the daemon.
+Use same-origin API routes such as `/api` so the viewer's browser reaches
+the remote backend. Each viewer needs access to the issue.
 
 Each environment's processes stop with it, even when another environment
 talks to them. Put servers that must keep running together, such as a web app

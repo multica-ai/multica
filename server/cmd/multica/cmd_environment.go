@@ -68,6 +68,7 @@ func init() {
 	environmentCmd.AddCommand(environmentStartCmd)
 	environmentCmd.AddCommand(environmentStopCmd)
 	environmentCmd.AddCommand(environmentListCmd)
+	environmentCmd.AddCommand(environmentPreviewCmd)
 }
 
 // daemonEnvironment mirrors localenv.Environment as the daemon serves it.

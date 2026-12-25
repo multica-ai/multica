@@ -180,6 +180,7 @@ Pour déclarer plusieurs environnements, ajoutez d'autres tables dans le même f
 |---|---|
 | `multica env start <name>` | Démarre l'environnement à partir du `.multica/environments.toml` trouvé dans le répertoire courant ou un parent. Attend qu'il soit prêt, puis affiche son URL. Si cette tâche a déjà un environnement de ce nom en cours depuis le même checkout, le renvoie tel quel. |
 | `multica env start <name> --wait=false` | Rend la main dès qu'il a démarré. |
+| `multica env preview <name>` | Affiche un lien à partager dans le chat pour un seul serveur déclaré en cours d’exécution. Nécessite un relais HTTPS et un accès à la tâche pour chaque lecteur. Utilisez des chemins de même origine comme `/api` pour joindre l’application distante. |
 | `multica env list` | Liste les environnements de cette tâche sur cet appareil, avec leur état, leur URL et le chemin de leur journal. |
 | `multica env stop <name>` | Arrête l'environnement en cours de ce nom pour cette tâche sur cet appareil : exécute la commande `stop` s'il y en a une, puis envoie `SIGTERM` aux processus restants, et `SIGKILL` 10 secondes plus tard. Si plusieurs tournent sous ce nom, il en arrête un ; pour en arrêter un en particulier, utilisez la barre latérale. |
 
