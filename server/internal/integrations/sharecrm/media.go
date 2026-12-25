@@ -18,6 +18,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/multica-ai/multica/server/internal/imagemetadata"
 	"github.com/multica-ai/multica/server/internal/integrations/channel"
 	"github.com/multica-ai/multica/server/internal/integrations/channel/engine"
 	"github.com/multica-ai/multica/server/internal/util"
@@ -131,6 +132,7 @@ func (r *sharecrmMediaResolver) ingestOne(ctx context.Context, inst engine.Resol
 		placeholder = sharecrmImagePlaceholder
 		inlineIndex = index
 	}
+	imageSize, _ := imagemetadata.Dimensions(body)
 	return channel.MediaRef{
 		Type:              channel.MsgTypeImage,
 		StorageKey:        key,
@@ -138,6 +140,7 @@ func (r *sharecrmMediaResolver) ingestOne(ctx context.Context, inst engine.Resol
 		Filename:          filename,
 		MimeType:          contentType,
 		SizeBytes:         int64(len(body)),
+		ImageSize:         imageSize,
 		InlinePlaceholder: placeholder,
 		InlineIndex:       inlineIndex,
 		InlineIDOnly:      image.InlineIDOnly,
