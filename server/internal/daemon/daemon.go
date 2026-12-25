@@ -63,6 +63,11 @@ var ErrRepoNotConfigured = errors.New("repo is not configured for this workspace
 // stale-heartbeat sweep.
 var ErrNoRuntimesToRegister = errors.New("no agent runtimes could be registered")
 
+// errCustomRuntimesUnknown accompanies ErrNoRuntimesToRegister when the
+// workspace's custom runtimes could not be fetched, so this host may have a
+// runtime to register after all.
+var errCustomRuntimesUnknown = errors.New("custom runtimes could not be fetched")
+
 // errNoWorkspaceRuntimesRegistered is returned by syncWorkspacesFromAPI when a
 // round left every workspace without a runtime. At startup that is normally
 // fatal — a daemon hosting nothing has nothing to do, and failing loudly beats
@@ -3303,10 +3308,10 @@ func (d *Daemon) registerRuntimesForWorkspaceBatchLocked(ctx context.Context, wo
 		// disabled-everywhere state" so duplicate change notifications are a
 		// no-op instead of a re-empty-register loop. Initial-registration
 		// callers that don't care about the sig discard it via _.
-		if isStartupWorkspaceRetryable(profileErr) {
-			// This host may only have custom runtimes, which an unavailable
-			// server just kept it from learning about.
-			return nil, profileSig, fmt.Errorf("%w: %w", ErrNoRuntimesToRegister, profileErr)
+		var response *requestError
+		if profileErr != nil && !(errors.As(profileErr, &response) && response.StatusCode == http.StatusNotFound) {
+			// A 404 is an older server without custom runtimes.
+			return nil, profileSig, fmt.Errorf("%w: %w: %w", ErrNoRuntimesToRegister, errCustomRuntimesUnknown, profileErr)
 		}
 		return nil, profileSig, ErrNoRuntimesToRegister
 	}
@@ -4785,7 +4790,7 @@ func (d *Daemon) preflightAuth(ctx context.Context) error {
 				"the runtime registers when it finishes")
 			return nil
 		}
-		if err == nil || ctx.Err() != nil || !d.cfg.HandoffSuccessor || !isStartupWorkspaceRetryable(err) {
+		if err == nil || ctx.Err() != nil || !d.cfg.HandoffSuccessor || isStartupRefusal(err) {
 			return err
 		}
 		// Wait up to a fifth less than the backoff, so machines that restarted
@@ -4796,6 +4801,19 @@ func (d *Daemon) preflightAuth(ctx context.Context) error {
 			return sleepErr
 		}
 	}
+}
+
+// isStartupRefusal reports whether a failed startup got a definite answer: a
+// rejected token, a 403 that says why, or no agent tools on this machine.
+// Anything else may be an outage. A proxy in front of a stopped server can
+// answer with a 404, a 429 or an HTML page just as well as with a 502.
+func isStartupRefusal(err error) bool {
+	var response *requestError
+	if errors.As(err, &response) {
+		return response.StatusCode == http.StatusUnauthorized ||
+			(response.StatusCode == http.StatusForbidden && response.Body != "")
+	}
+	return errors.Is(err, ErrNoRuntimesToRegister) && !errors.Is(err, errCustomRuntimesUnknown)
 }
 
 // Backoff between startup attempts of a handoff successor. Its predecessor has
@@ -4820,7 +4838,7 @@ const (
 // Nothing else is forgiven. An unreachable server, a rejected token, and a
 // genuinely empty machine all still fail startup, because for those the daemon
 // has no reason to believe the answer is coming. A handoff successor instead
-// waits out an unreachable server; see preflightAuth.
+// waits unless it was refused; see isStartupRefusal.
 func (d *Daemon) startupMayProceedWithoutRuntimes(err error) bool {
 	return errors.Is(err, errNoWorkspaceRuntimesRegistered) && d.dshInstallInFlight.Load()
 }
@@ -5077,8 +5095,9 @@ func (d *Daemon) syncWorkspaces(ctx context.Context, reconcile bool, listWorkspa
 
 	var registered int
 	var removed int
-	// registerErr is a transient failure from this round's registrations, kept
-	// so a round that registered nothing can tell an outage from a refusal.
+	// registerErr is a failure from this round's registrations, preferring one
+	// that is not a refusal, so a round that registered nothing can tell an
+	// outage from a refusal.
 	var registerErr error
 	for id, info := range apiIDs {
 		name := info.Name
@@ -5168,7 +5187,7 @@ func (d *Daemon) syncWorkspaces(ctx context.Context, reconcile bool, listWorkspa
 		})
 		if err != nil {
 			d.logger.Error("failed to register runtimes", "workspace_id", id, "name", name, "error", err)
-			if isStartupWorkspaceRetryable(err) {
+			if registerErr == nil || !isStartupRefusal(err) {
 				registerErr = err
 			}
 			continue
