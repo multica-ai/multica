@@ -1,5 +1,6 @@
 "use client";
 
+import { AnimatedHeight } from "@multica/ui/components/ui/animated-height";
 import { ProjectReplyMark, useHasUnlistedReplies } from "../projects/components/project-chat-activity";
 import {
   useCallback,
@@ -930,6 +931,40 @@ function readySections(
   return end < 0 ? order : order.slice(0, end);
 }
 
+// Reserve space for up to five unpinned rows without guessing membership.
+// A custom list may have a different height, so ease the difference locally.
+function ProjectRows({
+  loading,
+  projects,
+  pinnedIds,
+  rail = false,
+  children,
+}: {
+  loading?: boolean;
+  projects: readonly Project[];
+  pinnedIds: ReadonlySet<string>;
+  rail?: boolean;
+  children: ReactNode;
+}) {
+  const slots = loading
+    ? projects.filter((project) => !project.archived_at && !pinnedIds.has(project.id)).slice(0, 5)
+    : [];
+  return (
+    <AnimatedHeight reserveHeight contentClassName={rail ? "flex flex-col items-center gap-0.5" : undefined}>
+      {loading && slots.length > 0 ? (
+        <div aria-busy="true" className={rail ? "space-y-0.5" : "space-y-px"}>
+          {slots.map(({ id }) => (
+            <div key={id} className={rail ? "size-8 p-2" : "flex h-7 items-center px-2"}>
+              <div className={cn("rounded-sm bg-muted", rail ? "size-4" : "h-3 w-2/3")} />
+            </div>
+          ))}
+          {!rail && <div className="h-[26px]" />}
+        </div>
+      ) : children}
+    </AnimatedHeight>
+  );
+}
+
 function projectPinIds(pins: readonly PinnedItem[]) {
   return pins.filter(pin => pin.item_type === "project").map(pin => pin.item_id);
 }
@@ -1430,109 +1465,111 @@ function V1WorkspaceSidebarContent({
             ) : null}
           </div>
           <PanelDisclosure open={!prefs.projectsCollapsed}>
-            {totalProjectCount === 0 ? (
-              <div className="space-y-0.5 pt-0.5">
-                <p className="px-2 py-1 text-caption text-faint-foreground">
-                  {t(($) => $.v1.no_projects)}
-                </p>
-                {!guest ? (
-                  <button
-                    type="button"
-                    onClick={() => openModal("create-project")}
-                    className="flex h-7 w-full cursor-pointer items-center gap-2 rounded-nav-item px-2 text-label text-muted-foreground transition-colors outline-none hover:bg-sidebar-accent/60 hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
-                  >
-                    <span className="flex size-4 shrink-0 items-center justify-center">
-                      <Plus className="size-3.5" aria-hidden="true" />
-                    </span>
-                    <span className="min-w-0 truncate">{t(($) => $.v1.create_first_project)}</span>
-                  </button>
-                ) : null}
-              </div>
-            ) : visibleProjects.length === 0 ? (
-              <div className="space-y-0.5 pt-0.5">
-                <p className="px-2 py-1 text-caption text-muted-foreground">
-                  {t(($) => $.v1.no_sidebar_projects)}
-                </p>
-                {!guest ? (
-                  <>
-                    <AppLink
-                      href={p.projects()}
-                      data-mc="nav-item"
-                      aria-current={onAllProjects ? "page" : undefined}
-                      className={cn(
-                        "flex h-7 items-center gap-2 rounded-nav-item px-2 text-label transition-colors outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring",
-                        onAllProjects
-                          ? "bg-sidebar-accent font-medium text-sidebar-accent-foreground"
-                          : "bg-sidebar-accent/45 font-medium text-sidebar-foreground hover:bg-sidebar-accent/70 hover:text-foreground",
-                      )}
-                    >
-                      <span className="flex size-4 shrink-0 items-center justify-center">
-                        <ArrowRight className="size-3.5 text-muted-foreground" aria-hidden="true" />
-                      </span>
-                      <span className="min-w-0 flex-1 truncate">
-                        {t(($) => $.v1.browse_projects, { count: totalProjectCount })}
-                      </span>
-                      <ProjectReplyMark exclude={markedPins} className={V1_UNREAD_DOT_SLOT_CLASS} />
-                    </AppLink>
+            <ProjectRows loading={prefs.projectsLoading} projects={projects} pinnedIds={pinnedIds}>
+              {totalProjectCount === 0 ? (
+                <div className="space-y-0.5 pt-0.5">
+                  <p className="px-2 py-1 text-caption text-faint-foreground">
+                    {t(($) => $.v1.no_projects)}
+                  </p>
+                  {!guest ? (
                     <button
                       type="button"
                       onClick={() => openModal("create-project")}
-                      className="flex h-[26px] w-full cursor-pointer items-center gap-2 rounded-nav-item px-2 text-caption text-faint-foreground transition-colors outline-none hover:bg-sidebar-accent/60 hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
+                      className="flex h-7 w-full cursor-pointer items-center gap-2 rounded-nav-item px-2 text-label text-muted-foreground transition-colors outline-none hover:bg-sidebar-accent/60 hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
                     >
                       <span className="flex size-4 shrink-0 items-center justify-center">
-                        <Plus className="size-3" aria-hidden="true" />
+                        <Plus className="size-3.5" aria-hidden="true" />
                       </span>
-                      <span className="min-w-0 truncate">{t(($) => $.panels.work.new_project)}</span>
+                      <span className="min-w-0 truncate">{t(($) => $.v1.create_first_project)}</span>
                     </button>
-                  </>
-                ) : null}
-              </div>
-            ) : (
-              <DndContext
-                sensors={dndSensors}
-                collisionDetection={closestCenter}
-                onDragStart={handleSortDragStart}
-                onDragEnd={handleProjectDragEnd}
-                onDragCancel={handleSortDragCancel}
-              >
-                <SortableContext
-                  items={visibleProjectIds}
-                  strategy={verticalListSortingStrategy}
+                  ) : null}
+                </div>
+              ) : visibleProjects.length === 0 ? (
+                <div className="space-y-0.5 pt-0.5">
+                  <p className="px-2 py-1 text-caption text-muted-foreground">
+                    {t(($) => $.v1.no_sidebar_projects)}
+                  </p>
+                  {!guest ? (
+                    <>
+                      <AppLink
+                        href={p.projects()}
+                        data-mc="nav-item"
+                        aria-current={onAllProjects ? "page" : undefined}
+                        className={cn(
+                          "flex h-7 items-center gap-2 rounded-nav-item px-2 text-label transition-colors outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring",
+                          onAllProjects
+                            ? "bg-sidebar-accent font-medium text-sidebar-accent-foreground"
+                            : "bg-sidebar-accent/45 font-medium text-sidebar-foreground hover:bg-sidebar-accent/70 hover:text-foreground",
+                        )}
+                      >
+                        <span className="flex size-4 shrink-0 items-center justify-center">
+                          <ArrowRight className="size-3.5 text-muted-foreground" aria-hidden="true" />
+                        </span>
+                        <span className="min-w-0 flex-1 truncate">
+                          {t(($) => $.v1.browse_projects, { count: totalProjectCount })}
+                        </span>
+                        <ProjectReplyMark exclude={markedPins} className={V1_UNREAD_DOT_SLOT_CLASS} />
+                      </AppLink>
+                      <button
+                        type="button"
+                        onClick={() => openModal("create-project")}
+                        className="flex h-[26px] w-full cursor-pointer items-center gap-2 rounded-nav-item px-2 text-caption text-faint-foreground transition-colors outline-none hover:bg-sidebar-accent/60 hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
+                      >
+                        <span className="flex size-4 shrink-0 items-center justify-center">
+                          <Plus className="size-3" aria-hidden="true" />
+                        </span>
+                        <span className="min-w-0 truncate">{t(($) => $.panels.work.new_project)}</span>
+                      </button>
+                    </>
+                  ) : null}
+                </div>
+              ) : (
+                <DndContext
+                  sensors={dndSensors}
+                  collisionDetection={closestCenter}
+                  onDragStart={handleSortDragStart}
+                  onDragEnd={handleProjectDragEnd}
+                  onDragCancel={handleSortDragCancel}
                 >
-                  <ul className="space-y-px">
-                    {visibleProjects.map((entry) => (
-                      <ProjectSidebarRow
-                        key={entry.project.id}
-                        entry={entry}
-                        href={p.projectDetail(entry.project.id)}
-                        onRemove={guest ? undefined : () => v1Actions.removeProject(entry.project.id)}
-                      />
-                    ))}
-                    {!guest ? (
-                      <li>
-                        <AppLink
-                          href={p.projects()}
-                          data-mc="nav-item"
-                          aria-current={onAllProjects ? "page" : undefined}
-                          className={cn(
-                            "flex h-[26px] items-center gap-2 rounded-nav-item px-2 text-caption transition-colors outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring",
-                            onAllProjects
-                              ? "bg-sidebar-accent font-medium text-sidebar-accent-foreground"
-                              : "text-faint-foreground hover:bg-sidebar-accent/60 hover:text-foreground",
-                          )}
-                        >
-                          <span className="flex size-4 shrink-0 items-center justify-center">
-                            <MoreHorizontal className="size-3.5 shrink-0" aria-hidden="true" />
-                          </span>
-                          <span className="min-w-0 flex-1 truncate">{t(($) => $.v1.all_projects)}</span>
-                          <ProjectReplyMark exclude={[...markedPins, ...visibleProjectIds]} className={V1_UNREAD_DOT_SLOT_CLASS} />
-                        </AppLink>
-                      </li>
-                    ) : null}
-                  </ul>
-                </SortableContext>
-              </DndContext>
-            )}
+                  <SortableContext
+                    items={visibleProjectIds}
+                    strategy={verticalListSortingStrategy}
+                  >
+                    <ul className="space-y-px">
+                      {visibleProjects.map((entry) => (
+                        <ProjectSidebarRow
+                          key={entry.project.id}
+                          entry={entry}
+                          href={p.projectDetail(entry.project.id)}
+                          onRemove={guest ? undefined : () => v1Actions.removeProject(entry.project.id)}
+                        />
+                      ))}
+                      {!guest ? (
+                        <li>
+                          <AppLink
+                            href={p.projects()}
+                            data-mc="nav-item"
+                            aria-current={onAllProjects ? "page" : undefined}
+                            className={cn(
+                              "flex h-[26px] items-center gap-2 rounded-nav-item px-2 text-caption transition-colors outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring",
+                              onAllProjects
+                                ? "bg-sidebar-accent font-medium text-sidebar-accent-foreground"
+                                : "text-faint-foreground hover:bg-sidebar-accent/60 hover:text-foreground",
+                            )}
+                          >
+                            <span className="flex size-4 shrink-0 items-center justify-center">
+                              <MoreHorizontal className="size-3.5 shrink-0" aria-hidden="true" />
+                            </span>
+                            <span className="min-w-0 flex-1 truncate">{t(($) => $.v1.all_projects)}</span>
+                            <ProjectReplyMark exclude={[...markedPins, ...visibleProjectIds]} className={V1_UNREAD_DOT_SLOT_CLASS} />
+                          </AppLink>
+                        </li>
+                      ) : null}
+                    </ul>
+                  </SortableContext>
+                </DndContext>
+              )}
+            </ProjectRows>
           </PanelDisclosure>
         </section>
       );
@@ -1822,7 +1859,7 @@ function V1WorkspaceSidebarContent({
               ) : null}
             </AppLink>
           </li>
-          {wsId && !layoutLoading && !guest ? (
+          {wsId && !roleLoading && !guest ? (
             <TopNavRow
               href={p.chat()}
               icon={MessageSquare}
@@ -1860,7 +1897,7 @@ function V1WorkspaceSidebarContent({
         {!layoutLoading && readySections(orderedSections, hiddenSectionSet, {
           pinned: pins.isLoading,
           agents: agentsLoading || squadsLoading || sessionsLoading,
-          projects: projectsLoading || !!prefs.projectsLoading,
+          projects: projectsLoading,
           issues: !guest && sidebarViews.orderLoading,
         }).map(renderSection)}
       </nav>
@@ -2301,38 +2338,40 @@ function V1CollapsedRailContent({
           className="flex flex-col items-center gap-0.5"
         >
           <span aria-hidden="true" className="my-1.5 h-px w-6 shrink-0 bg-sidebar-border" />
-          {visibleProjects.length > 0 && (
-            visibleProjects.map((entry) => (
-              <TooltipHint key={entry.project.id} label={entry.project.title} side="right">
+          <ProjectRows loading={prefs.projectsLoading} projects={projects} pinnedIds={pinnedIds} rail>
+            {visibleProjects.length > 0 && (
+              visibleProjects.map((entry) => (
+                <TooltipHint key={entry.project.id} label={entry.project.title} side="right">
+                  <AppLink
+                    href={p.projectDetail(entry.project.id)}
+                    aria-label={entry.project.title}
+                    aria-current={entry.active ? "page" : undefined}
+                    className={railItemClass(entry.active)}
+                  >
+                    <ProjectReplyMark projectId={entry.project.id} className={cn(V1_RAIL_DOT_CLASS, "bg-app-shell")} />
+                    <ProjectIcon
+                      project={entry.project}
+                      size="sm"
+                      className={cn(entry.active ? "text-foreground" : "text-muted-foreground")}
+                    />
+                  </AppLink>
+                </TooltipHint>
+              ))
+            )}
+            {(!visibleProjects.length || (!guest && unlistedReplies)) && (
+              <TooltipHint label={t(($) => $.v1.all_projects)} side="right">
                 <AppLink
-                  href={p.projectDetail(entry.project.id)}
-                  aria-label={entry.project.title}
-                  aria-current={entry.active ? "page" : undefined}
-                  className={railItemClass(entry.active)}
+                  href={p.projects()}
+                  aria-label={t(($) => $.v1.all_projects)}
+                  aria-current={onAllProjects ? "page" : undefined}
+                  className={railItemClass(onAllProjects)}
                 >
-                  <ProjectReplyMark projectId={entry.project.id} className={cn(V1_RAIL_DOT_CLASS, "bg-app-shell")} />
-                  <ProjectIcon
-                    project={entry.project}
-                    size="sm"
-                    className={cn(entry.active ? "text-foreground" : "text-muted-foreground")}
-                  />
+                  <ProjectReplyMark exclude={visibleIds} className={cn(V1_RAIL_DOT_CLASS, "bg-app-shell")} />
+                  <Folder aria-hidden="true" className="size-[16px]" />
                 </AppLink>
               </TooltipHint>
-            ))
-          )}
-          {(!visibleProjects.length || (!guest && unlistedReplies)) && (
-            <TooltipHint label={t(($) => $.v1.all_projects)} side="right">
-              <AppLink
-                href={p.projects()}
-                aria-label={t(($) => $.v1.all_projects)}
-                aria-current={onAllProjects ? "page" : undefined}
-                className={railItemClass(onAllProjects)}
-              >
-                <ProjectReplyMark exclude={visibleIds} className={cn(V1_RAIL_DOT_CLASS, "bg-app-shell")} />
-                <Folder aria-hidden="true" className="size-[16px]" />
-              </AppLink>
-            </TooltipHint>
-          )}
+            )}
+          </ProjectRows>
         </div>
       );
     }
@@ -2455,7 +2494,7 @@ function V1CollapsedRailContent({
             ) : null}
           </AppLink>
         </TooltipHint>
-        {wsId && !layoutLoading && !guest ? (
+        {wsId && !roleLoading && !guest ? (
           <TooltipHint label={t(($) => $.nav.chat)} side="right">
             <AppLink
               href={p.chat()}
@@ -2512,7 +2551,7 @@ function V1CollapsedRailContent({
         {!layoutLoading && readySections(orderedRailSections, hiddenSectionSet, {
           pinned: pins.isLoading,
           agents: agentsLoading || squadsLoading || sessionsLoading,
-          projects: projectsLoading || !!prefs.projectsLoading,
+          projects: projectsLoading,
         }).map(renderRailSection)}
       </nav>
 
