@@ -9,6 +9,7 @@ import userEvent from "@testing-library/user-event";
 type VoiceOptions = { insert: (text: string) => boolean; submit?: () => void };
 const voiceOptions = vi.hoisted(() => ({ last: null as VoiceOptions | null }));
 const editorDebounce = vi.hoisted(() => ({ hold: false }));
+const focusDescription = vi.hoisted(() => vi.fn());
 
 vi.mock("../voice", () => ({
   useComposerVoice: (options: VoiceOptions) => {
@@ -221,7 +222,7 @@ vi.mock("../editor", async () => {
         setValue("");
       },
       hasActiveUploads: () => false,
-      focus: vi.fn(),
+      focus: focusDescription,
       insertUploadPlaceholder: () => true,
       settleUploadPlaceholder: () => false,
     }));
@@ -722,6 +723,14 @@ describe("command palette prompt seed preserves existing ordinary draft", () => 
 });
 
 describe("issue tab composer", () => {
+  it("places the caret at the end of the description when returning to a draft", async () => {
+    configStore.getState().setIssueAutoTitleConfig({ supported: true, llmEnabled: true });
+    const useDraft = createIssueDraftStore("tab-resume");
+    useDraft.getState().setDraft({ description: "First sentence." });
+    renderUi(<CreateIssuePanel tab={{ useDraft, registryKey: "resume", onCreated: vi.fn() }} />);
+    await waitFor(() => expect(focusDescription).toHaveBeenCalledWith("end"));
+  });
+
   it("exposes a required title immediately on servers without auto-title", () => {
     const useDraft = createIssueDraftStore("tab-required");
     const tab = { useDraft, registryKey: "required", onCreated: vi.fn() };

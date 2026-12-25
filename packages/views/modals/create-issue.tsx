@@ -309,7 +309,7 @@ export function CreateIssuePanel({
       ) {
         return;
       }
-      descEditorRef.current?.focus();
+      descEditorRef.current?.focus("end");
     });
     return () => cancelAnimationFrame(id);
   }, [shouldFocusTitle]);
@@ -1139,7 +1139,7 @@ export function CreateIssuePanel({
         style={descriptionFade}
         onFocusCapture={voice.onFocusCapture}
         className={tab
-          ? "relative flex min-h-24 max-h-[38vh] overflow-y-auto px-4 py-3.5"
+          ? "relative flex min-h-24 max-h-[38vh] overflow-y-auto px-4 py-4"
           : "relative flex flex-1 min-h-0 overflow-y-auto px-4 max-sm:mb-2 max-sm:pb-3 max-sm:min-h-16"}
       >
         <ContentEditor
@@ -1668,8 +1668,8 @@ export function CreateIssuePanel({
       inert={tabSubmitting && !composer.submitting}
       className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto px-[clamp(18px,3.2vw,52px)] pt-6 pb-[10vh]"
     >
-      <div className="relative mx-auto my-auto flex w-full max-w-[46rem] flex-col gap-2.5">
-        <div className="flex items-center gap-2 pr-1.5 pl-3.5">
+      <div className="relative mx-auto my-auto flex w-full max-w-[46rem] flex-col gap-2">
+        <div className="flex items-center gap-2 pr-1.5 pl-4">
           {assignees}
           {copyParent}
           {!showTitle && (
