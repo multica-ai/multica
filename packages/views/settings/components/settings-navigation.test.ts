@@ -135,20 +135,4 @@ describe("settings location", () => {
       ),
     ).toBe("/acme/settings?tab=channels&keep=1&integration=slack");
   });
-
-  // The Workflows page opens its editor through these, so a nav link that kept
-  // them would lead back into the editor instead of the list.
-  it.each(["workflows", "members"])("closes the open workflow when linking to %s", (tab) => {
-    for (const open of ["workflow=wf-1", "workflow=new&from=wf-1", "workflow=new&template=content"]) {
-      expect(settingsHref("/acme/settings", new URLSearchParams(`tab=workflows&${open}&keep=1`), tab)).toBe(
-        `/acme/settings?tab=${tab}&keep=1`,
-      );
-    }
-  });
-
-  it("keeps where a billing visit came from", () => {
-    expect(settingsHref("/acme/settings", new URLSearchParams("tab=billing&from=launch_offer"), "billing")).toBe(
-      "/acme/settings?tab=billing&from=launch_offer",
-    );
-  });
 });

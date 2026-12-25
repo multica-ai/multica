@@ -144,13 +144,6 @@ export function settingsHref(
   params.delete("scope");
   params.delete("view");
   params.delete("comment");
-  // The workflow editor's address. `from` and `template` belong to it only
-  // beside `workflow`: a billing link has a `from` of its own.
-  if (params.has("workflow")) {
-    params.delete("workflow");
-    params.delete("from");
-    params.delete("template");
-  }
   if (detail.section) params.set("section", detail.section);
   if (detail.integration) params.set("integration", detail.integration);
   if (detail.view) params.set("view", detail.view);

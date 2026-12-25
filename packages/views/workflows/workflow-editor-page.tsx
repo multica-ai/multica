@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   DndContext,
@@ -43,6 +43,7 @@ import {
   statusAcceptsHandoff,
   useCreateIssueWorkflow,
   useDeleteIssueWorkflow,
+  useIssueWorkflowPresence,
   useIssueWorkflows,
   useUpdateIssueWorkflow,
   workflowMiddleKeys,
@@ -228,7 +229,8 @@ export function WorkflowEditorPage({
   const wsId = useWorkspaceId();
   const catalog = useIssueStatuses(wsId);
   const labelOf = useStatusLabel(wsId);
-  const { workflows, isLoaded } = useIssueWorkflows(wsId);
+  const { workflows } = useIssueWorkflows(wsId);
+  const presence = useIssueWorkflowPresence(wsId, workflowId);
   const { data: projects = [] } = useQuery(projectListOptions(wsId));
   const createWorkflow = useCreateIssueWorkflow();
   const updateWorkflow = useUpdateIssueWorkflow();
@@ -415,22 +417,54 @@ export function WorkflowEditorPage({
     }
   };
 
+  const notFound = t(($) => $.workflows.editor.not_found);
+  const onGoneRef = useRef(onGone);
+  const mountedRef = useRef(true);
+  const deletingRef = useRef(false);
+  useEffect(() => {
+    onGoneRef.current = onGone;
+  });
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+  // Deleted elsewhere, or a saved tab reopened a workflow deleted since.
+  useEffect(() => {
+    if (presence !== "gone" || deletingRef.current) return;
+    toast.info(notFound, { id: `workflow-gone:${workflowId}` });
+    onGoneRef.current();
+  }, [presence, workflowId, notFound]);
+
   const remove = async () => {
     if (!workflowId) return;
+    deletingRef.current = true;
     try {
       await deleteWorkflow.mutateAsync(workflowId);
       toast.success(t(($) => $.workflows.settings.deleted));
-      onGone();
+      // On desktop the user may have switched tabs meanwhile, and leaving
+      // would navigate the tab they are on now.
+      if (mountedRef.current) onGoneRef.current();
     } catch (err) {
+      deletingRef.current = false;
       toast.error(clientErrorMessage(err) ?? t(($) => $.workflows.settings.delete_error));
     }
   };
 
-  if (workflowId && isLoaded && !saved) {
+  if (presence === "checking" || presence === "gone") {
     return (
       <div className="space-y-4">
         <Breadcrumb onBack={onGone} current="" />
-        <p className="text-body text-muted-foreground">{t(($) => $.workflows.editor.not_found)}</p>
+        <Spinner className="size-4" />
+      </div>
+    );
+  }
+  if (presence === "unverified") {
+    return (
+      <div className="space-y-4">
+        <Breadcrumb onBack={onGone} current="" />
+        <p className="text-body text-muted-foreground">{notFound}</p>
         <Button variant="outline" size="sm" onClick={onGone}>
           {t(($) => $.workflows.editor.back_to_list)}
         </Button>

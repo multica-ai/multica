@@ -11,15 +11,18 @@ import { renderWithI18n } from "../test/i18n";
 import type { IssueWorkflow } from "@multica/core/types";
 import { WorkflowEditorPage } from "./workflow-editor-page";
 
-const { createWorkflow, deleteWorkflow, statusEntries, savedWorkflows, previewWorkflowBrief } = vi.hoisted(() => ({
+const { createWorkflow, deleteWorkflow, presence, toast, statusEntries, savedWorkflows, previewWorkflowBrief } = vi.hoisted(() => ({
   createWorkflow: vi.fn(),
   deleteWorkflow: vi.fn(),
+  presence: { current: "present" as "present" | "checking" | "gone" | "unverified" },
+  toast: { success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() },
   statusEntries: { current: [] as unknown[] },
   savedWorkflows: { current: [] as unknown[] },
   previewWorkflowBrief: vi.fn(),
 }));
 
 vi.mock("@multica/core/api", () => ({ api: { previewWorkflowBrief }, ApiError: class extends Error {}, clientErrorMessage: () => null }));
+vi.mock("sonner", () => ({ toast }));
 vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws-1" }));
 vi.mock("@multica/core/paths", () => ({ useCurrentWorkspace: () => ({ id: "ws-1", name: "Acme" }) }));
 vi.mock("@multica/core/issue-statuses/hooks", () => ({
@@ -29,6 +32,7 @@ vi.mock("@multica/core/workspace/hooks", () => ({ useActorName: () => ({ getActo
 vi.mock("@multica/core/issue-workflows", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@multica/core/issue-workflows")>()),
   useIssueWorkflows: () => ({ workflows: savedWorkflows.current, isLoaded: true }),
+  useIssueWorkflowPresence: () => presence.current,
   useCreateIssueWorkflow: () => ({ mutateAsync: createWorkflow, isPending: false }),
   useUpdateIssueWorkflow: () => ({ mutateAsync: vi.fn(), isPending: false }),
   useDeleteIssueWorkflow: () => ({ mutateAsync: deleteWorkflow, isPending: false }),
@@ -42,7 +46,7 @@ function renderEditor(props: { template?: "content"; canCreateStatus?: boolean; 
   qc.setQueryData(projectListOptions("ws-1").queryKey, [] as never);
   qc.setQueryData(agentListOptions("ws-1").queryKey, [{ id: "agent-1", name: "Builder", archived_at: null }] as never);
   qc.setQueryData(memberListOptions("ws-1").queryKey, [] as never);
-  renderWithI18n(
+  return renderWithI18n(
     <QueryClientProvider client={qc}>
       <WorkflowEditorPage workflowId={props.workflowId ?? null} seed={props.seed ?? null} canEdit onBack={props.onBack ?? vi.fn()} onGone={props.onGone ?? vi.fn()} onOpen={vi.fn()} template={props.template} canCreateStatus={props.canCreateStatus} />
     </QueryClientProvider>,
@@ -53,6 +57,8 @@ afterEach(() => {
   cleanup();
   createWorkflow.mockReset();
   deleteWorkflow.mockReset();
+  for (const show of Object.values(toast)) show.mockReset();
+  presence.current = "present";
   previewWorkflowBrief.mockReset();
   statusEntries.current = [];
   savedWorkflows.current = [];
@@ -314,11 +320,31 @@ describe("WorkflowEditorPage when the status catalog changes", () => {
 });
 
 describe("WorkflowEditorPage for a workflow that is gone (MUL-12296)", () => {
-  it("offers a button back to the list", () => {
+  it("returns to the list and says why once the server confirms it", () => {
+    presence.current = "gone";
+    const onGone = vi.fn();
+    renderEditor({ workflowId: "wf-gone", onGone });
+
+    expect(onGone).toHaveBeenCalledTimes(1);
+    expect(toast.info).toHaveBeenCalledWith("This workflow no longer exists.", expect.anything());
+  });
+
+  it("stays put while it is still checking", () => {
+    presence.current = "checking";
+    const onGone = vi.fn();
+    renderEditor({ workflowId: "wf-new", onGone });
+
+    expect(onGone).not.toHaveBeenCalled();
+    expect(screen.queryByText("This workflow no longer exists.")).toBeNull();
+  });
+
+  it("offers a button back to the list when the server cannot be asked", () => {
+    presence.current = "unverified";
     const onGone = vi.fn();
     renderEditor({ workflowId: "wf-gone", onGone });
 
     expect(screen.getByText("This workflow no longer exists.")).toBeTruthy();
+    expect(onGone).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "All workflows" }));
     expect(onGone).toHaveBeenCalledTimes(1);
   });
@@ -337,6 +363,25 @@ describe("WorkflowEditorPage for a workflow that is gone (MUL-12296)", () => {
     await waitFor(() => expect(onGone).toHaveBeenCalledTimes(1));
     expect(deleteWorkflow).toHaveBeenCalledWith("wf-1");
     expect(onBack).not.toHaveBeenCalled();
+  });
+
+  // Desktop mounts only the active tab: by the time the delete lands, leaving
+  // would replace the address of whichever tab the user switched to.
+  it("does not navigate when the user left before the delete finished", async () => {
+    let finish!: () => void;
+    deleteWorkflow.mockReturnValue(new Promise<void>((resolve) => (finish = resolve)));
+    savedWorkflows.current = [
+      { id: "wf-1", workspace_id: "ws-1", name: "Release", description: "", is_default: false, owner_id: null, project_ids: [], created_at: "", updated_at: "", steps: [] },
+    ];
+    const onGone = vi.fn();
+    const { unmount } = renderEditor({ workflowId: "wf-1", onGone });
+
+    await userEvent.click(screen.getByRole("button", { name: "More actions" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Delete" }));
+    unmount();
+    finish();
+    await waitFor(() => expect(toast.success).toHaveBeenCalled());
+    expect(onGone).not.toHaveBeenCalled();
   });
 });
 

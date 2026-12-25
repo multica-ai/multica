@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { projectListOptions } from "../projects/queries";
 import type { IssueWorkflow, Project } from "../types";
 import { defaultWorkflow, issueWorkflowListOptions, resolveProjectWorkflow } from "./queries";
@@ -10,6 +10,40 @@ const EMPTY: IssueWorkflow[] = [];
 export function useIssueWorkflows(wsId: string): { workflows: IssueWorkflow[]; isLoaded: boolean } {
   const { data } = useQuery({ ...issueWorkflowListOptions(wsId), enabled: Boolean(wsId) });
   return useMemo(() => ({ workflows: data ?? EMPTY, isLoaded: data !== undefined }), [data]);
+}
+
+/**
+ * - `present`: in the list, not yet loaded, or no workflow asked for
+ * - `checking`: not in the cached list; asking the server for a fresh one
+ * - `gone`: not in a list fetched since, so it was deleted
+ * - `unverified`: not in the cached list, and the server could not be asked
+ */
+export type IssueWorkflowPresence = "present" | "checking" | "gone" | "unverified";
+
+/**
+ * Whether a workflow still exists. The cached list alone cannot tell: it lacks
+ * a workflow created moments ago until its realtime event refreshes the list.
+ */
+export function useIssueWorkflowPresence(wsId: string, workflowId: string | null): IssueWorkflowPresence {
+  const { data, dataUpdatedAt, isError, isFetching, isPaused, refetch } = useQuery({
+    ...issueWorkflowListOptions(wsId),
+    enabled: Boolean(wsId),
+  });
+  const absent = Boolean(workflowId) && data !== undefined && !data.some((w) => w.id === workflowId);
+  const [asked, setAsked] = useState<{ workflowId: string | null; dataUpdatedAt: number } | null>(null);
+  useEffect(() => {
+    if (!absent) return;
+    setAsked({ workflowId, dataUpdatedAt });
+    void refetch();
+    return () => setAsked(null);
+    // Asks once per absence; the list this fetches changes `dataUpdatedAt`.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [absent, workflowId, refetch]);
+
+  if (!absent) return "present";
+  if (asked?.workflowId !== workflowId) return "checking";
+  if (dataUpdatedAt !== asked.dataUpdatedAt) return "gone";
+  return !isFetching && (isError || isPaused) ? "unverified" : "checking";
 }
 
 /**
