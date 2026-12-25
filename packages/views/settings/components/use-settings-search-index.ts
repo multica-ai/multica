@@ -22,6 +22,7 @@ import type { SettingsSearchEntry } from "./settings-search";
 import {
   CHANNEL_INTEGRATIONS,
   canAccessWorkspaceMcp,
+  showWecomInSettings,
   type ChannelIntegration,
 } from "./settings-navigation";
 import { browserNotificationSettingAvailable } from "./browser-notification-setting";
@@ -156,17 +157,17 @@ export function useSettingsSearchIndex(
   const wecomCached = useQuery({ ...wecomInstallationsOptions(wsId), enabled: false }).data;
   const telegramCached = useQuery({ ...telegramInstallationsOptions(wsId), enabled: false }).data;
   const weixinCached = useQuery({ ...weixinInstallationsOptions(wsId), enabled: false }).data;
-  const channelConfigured: Record<ChannelIntegration, boolean | undefined> = {
+  const channelConfigured = {
     lark: larkCached?.configured,
     slack: slackCached?.configured,
     dingtalk: dingtalkCached?.configured,
-    wecom: wecomCached?.configured,
     telegram: telegramCached?.configured,
     weixin: weixinCached?.configured,
   };
-  const visibleChannelsKey = CHANNEL_INTEGRATIONS.filter(
-    (channel) => canManageWorkspace || channelConfigured[channel] !== false,
-  ).join(",");
+  const visibleChannelsKey = CHANNEL_INTEGRATIONS.filter((channel) => {
+    if (channel === "wecom") return showWecomInSettings(wecomCached);
+    return canManageWorkspace || channelConfigured[channel] !== false;
+  }).join(",");
 
   const commentsOn =
     notificationPreferenceValue(notificationPreferences?.preferences ?? {}, "comments") !== "muted";
