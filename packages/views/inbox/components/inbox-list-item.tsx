@@ -156,7 +156,9 @@ export function InboxListItem({
       />
       <div className={compact ? "relative flex min-w-0 flex-1 items-center gap-1.5" : "min-w-0 flex-1"}>
         <div className={compact ? "contents" : "flex items-center justify-between gap-2"}>
-          <div className={`flex min-w-0 items-center gap-1.5 ${compact ? "flex-1" : ""}`}>
+          {/* Keep `basis-24` in compact mode so a long waiting/wakeup indicator
+              or kept label yields width before squeezing the title. */}
+          <div className={`flex min-w-0 items-center gap-1.5 ${compact ? "flex-1 basis-24" : ""}`}>
             <AnimatePresence initial={false}>
               {showUnread && (
                 <motion.span

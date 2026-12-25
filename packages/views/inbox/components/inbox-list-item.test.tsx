@@ -160,6 +160,7 @@ describe("InboxListItem unread affordance", () => {
     expect(screen.queryByText("New comment")).toBeNull();
     expect(screen.queryByTestId("inbox-detail-label")).toBeNull();
     expect(unreadDot(container)).not.toBeNull();
+    expect(title(container)?.parentElement?.className).toContain("basis-24");
     fireEvent.keyDown(screen.getByRole("button", { name: /Issue title/ }), { key: "Enter" });
     expect(onClick).toHaveBeenCalledOnce();
     unmount();
