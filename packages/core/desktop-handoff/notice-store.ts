@@ -3,11 +3,21 @@
 import { create } from "zustand";
 import type { DesktopDeepLinkKind } from "./deep-link";
 
+export type DesktopHandoffNoticeMode = "opening" | "prompt";
+
 export interface DesktopHandoffNotice {
   deepLinkUrl: string;
   kind: DesktopDeepLinkKind;
   /** The initial path that triggered the handoff (query + hash included). */
   sourcePath: string;
+  /**
+   * - `"opening"` (default): Desktop was already launched; shows retry + opt-out.
+   * - `"prompt"`: Browser requires user confirmation before auto-opening; asks
+   *   before launching and confirms only when the user clicks "Open in Desktop".
+   */
+  mode?: DesktopHandoffNoticeMode;
+  /** Latest server-reported Desktop version for the current OS, recorded upon confirmation. */
+  desktopVersion?: string;
 }
 
 interface DesktopHandoffNoticeStore {

@@ -429,6 +429,20 @@ describe("Routines", () => {
     );
   });
 
+  it("surfaces skipped last run status on active routines without hover", async () => {
+    vi.mocked(api.listAutopilots).mockResolvedValue({
+      autopilots: [
+        routine("Skipped job", { last_run_status: "skipped" }),
+        routine("Failed job", { last_run_status: "failed" }),
+      ],
+      total: 2,
+    });
+    mount();
+
+    expect(await row("Skipped job")).toHaveTextContent("Skipped");
+    expect(await row("Failed job")).toHaveTextContent("Last run failed");
+  });
+
   it("offers a way out when the filters match nothing", async () => {
     vi.mocked(api.listAutopilots).mockResolvedValue({ autopilots: [routine("Digest")], total: 1 });
     useAutopilotsViewStore.setState({ filters: { ...EMPTY_AUTOPILOT_FILTERS, triggerKinds: ["webhook"] } });

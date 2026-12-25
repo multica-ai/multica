@@ -310,6 +310,7 @@ function AutopilotRoutine({
   const formatLimitDate = useFormatLimitDate();
   const skipped = !!autopilot.next_run_at && isRunSkippedByLimit(autopilot.next_run_at, resumeAt);
   const failed = active && autopilot.last_run_status === "failed";
+  const lastSkipped = active && autopilot.last_run_status === "skipped";
   const runningNow = active && autopilot.last_run_status === "running";
   const pausedReason =
     autopilot.pause_reason === "agent_runtime_required"
@@ -328,7 +329,15 @@ function AutopilotRoutine({
             aria-hidden="true"
             className={cn(
               "size-2 rounded-full",
-              !active ? "bg-muted-foreground/40" : failed ? "bg-destructive" : runningNow ? "bg-info" : "bg-success",
+              !active
+                ? "bg-muted-foreground/40"
+                : failed
+                  ? "bg-destructive"
+                  : lastSkipped
+                    ? "bg-warning"
+                    : runningNow
+                      ? "bg-info"
+                      : "bg-success",
             )}
           />
         )
@@ -344,6 +353,7 @@ function AutopilotRoutine({
         !skipped && deferral,
         runningNow && <span className="text-info">{t(($) => $.run_status.running)}</span>,
         failed && <span className="text-destructive">{t(($) => $.automation.routines.last_failed)}</span>,
+        lastSkipped && <span className="text-warning">{t(($) => $.run_status.skipped)}</span>,
         !active && pausedReason && <span className="text-warning">{pausedReason}</span>,
       ]}
       actor={{ type: autopilot.assignee_type, id: autopilot.assignee_id }}

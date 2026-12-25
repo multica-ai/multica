@@ -8,6 +8,7 @@ import {
   type ArchivedInboxCache,
 } from "./queries";
 import { useInboxSelectionStore } from "./selection-store";
+import { holdSyncCauses, runWithSyncCauses, type SyncCauses } from "../api/realtime-observer";
 import { markForCoalescedRefresh } from "../realtime/coalesced-refresh";
 import type {
   InboxItem,
@@ -45,8 +46,10 @@ async function refreshInboxQuery(qc: QueryClient, queryKey: QueryKey) {
 }
 
 async function refreshInboxQueries(qc: QueryClient, filters: QueryFilters) {
+  // Causes are not followed across an `await`; carry them to the refetch.
+  const causes = holdSyncCauses();
   await qc.cancelQueries(filters);
-  await qc.invalidateQueries(filters);
+  await runWithSyncCauses(causes, () => qc.invalidateQueries(filters));
 }
 
 export async function onInboxNew(
@@ -280,7 +283,8 @@ export function cancelInboxLists(qc: QueryClient, wsId: string): boolean {
 // archived — at once. Every inbox event can move an item across that boundary
 // (archive, unarchive, or a new notification reviving an archived issue), and
 // the split is decided server-side, so the two are always refreshed together.
-// Only `inbox:new` coalesces its refresh instead (`onInboxNew`).
+// `inbox:new` coalesces its refresh instead (`onInboxNew`); this client's writes
+// and the other inbox events debounce theirs (`scheduleInboxRefresh`).
 //
 // Cancels first, like the summary refresh below, and for the same reason: the
 // Inbox page is the only observer that fetches the list, so its first visit
@@ -319,6 +323,58 @@ export async function onInboxListsInvalidate(qc: QueryClient, wsId: string) {
 
 export async function onInboxSnoozedInvalidate(qc: QueryClient, wsId: string) {
   await refreshInboxQuery(qc, inboxKeys.snoozed(wsId));
+}
+
+export const INBOX_REFRESH_DEBOUNCE_MS = 100;
+
+interface PendingInboxRefresh {
+  timer?: ReturnType<typeof setTimeout>;
+  /** Workspace -> whether its snoozed list is due as well. */
+  workspaces: Map<string, boolean>;
+  causes: SyncCauses;
+}
+
+const pendingInboxRefreshes = new WeakMap<QueryClient, PendingInboxRefresh>();
+
+/**
+ * Debounced refresh of a workspace's inbox lists and the unread summary, shared
+ * by this client's inbox writes and the inbox events. A write's own event
+ * arrives within a few ms of its response, so the two cost one round of
+ * requests instead of two (MUL-12320). The write still asks for itself: its
+ * event never comes when the socket is down, and guests have no socket.
+ *
+ * Requests add up until the timer fires: one without the snoozed list never
+ * takes it away from an earlier one, and each keeps the workspace it was made
+ * for. Everything due is marked stale at once, so a list opened meanwhile loads
+ * fresh. Without a workspace, only the account-level summary is refreshed.
+ *
+ * Not `markForCoalescedRefresh`: that waits a second and holds back while the
+ * page is hidden, where the desktop dock badge still has to follow.
+ */
+export function scheduleInboxRefresh(
+  qc: QueryClient,
+  wsId: string | null,
+  { snoozed = false }: { snoozed?: boolean } = {},
+) {
+  const pending: PendingInboxRefresh = pendingInboxRefreshes.get(qc) ?? { workspaces: new Map(), causes: [] };
+  pendingInboxRefreshes.set(qc, pending);
+  if (wsId) {
+    pending.workspaces.set(wsId, snoozed || pending.workspaces.get(wsId) === true);
+    const lists = snoozed ? { queryKey: inboxKeys.all(wsId) } : inboxQueriesExceptSnoozed(wsId);
+    void qc.invalidateQueries({ ...lists, refetchType: "none" });
+  }
+  void qc.invalidateQueries({ queryKey: inboxKeys.unreadSummary(), refetchType: "none" });
+  pending.causes = holdSyncCauses(pending.causes);
+  clearTimeout(pending.timer);
+  pending.timer = setTimeout(() => {
+    pendingInboxRefreshes.delete(qc);
+    runWithSyncCauses(pending.causes, () => {
+      for (const [id, withSnoozed] of pending.workspaces) {
+        void (withSnoozed ? onInboxInvalidate(qc, id) : onInboxListsInvalidate(qc, id));
+      }
+      void onInboxSummaryInvalidate(qc);
+    });
+  }, INBOX_REFRESH_DEBOUNCE_MS);
 }
 
 /**

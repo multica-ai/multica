@@ -195,6 +195,7 @@
     "section_activity": "Recent activity",
     "activity": {
       "empty": "No activity on this project's issues yet.",
+      "load_failed": "Couldn’t load activity.",
       "load_more": "Load more",
       "view_all": "View all",
       "hint": "Status, assignee, priority and date changes across this project's issues."
@@ -449,6 +450,7 @@
     "compact_context_done": "Earlier context organized. Future replies will continue in a fresh session.",
     "compact_context_already": "Context is already up to date.",
     "compact_context_busy": "Wait for the current reply to finish before organizing context.",
-    "compact_context_failed": "Couldn’t organize context. Try again."
+    "compact_context_failed": "Couldn’t organize context. Try again.",
+    "close_panel": "Close"
   }
 }

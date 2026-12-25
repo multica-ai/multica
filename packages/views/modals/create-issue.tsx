@@ -50,6 +50,7 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@multica/ui/components/ui/dropdown-menu";
+import { Popover, PopoverContent } from "@multica/ui/components/ui/popover";
 import { Tooltip, TooltipTrigger, TooltipContent } from "@multica/ui/components/ui/tooltip";
 import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
 import { Button } from "@multica/ui/components/ui/button";
@@ -127,7 +128,7 @@ import {
   CustomPropertyValueDisplay,
   CustomPropertyValueInput,
 } from "../issues/components/pickers/custom-property-picker";
-import { IssuePickerModal } from "./issue-picker-modal";
+import { IssuePickerCommand } from "./issue-picker-modal";
 import { QuickAssigneeBar } from "./quick-assignee-bar";
 import { useT } from "../i18n";
 import {
@@ -388,9 +389,10 @@ export function CreateIssuePanel({
     }
     return draft.projectId;
   });
-  const [parentIssueId, setParentIssueId] = useState<string | undefined>(
+  const [parentChoice, setParentChoice] = useState<string | Issue | undefined>(
     (data?.parent_issue_id as string) || draft.parentIssueId,
   );
+  const parentIssueId = typeof parentChoice === "string" ? parentChoice : parentChoice?.id;
   const parentIssueLocked =
     anchorCommentId !== null &&
     typeof data?.parent_issue_id === "string" &&
@@ -398,7 +400,27 @@ export function CreateIssuePanel({
   const [stage, setStage] = useState<number | null>(
     typeof data?.stage === "number" ? data.stage : draft.stage ?? null,
   );
-  const [parentPickerOpen, setParentPickerOpen] = useState(false);
+  const moreRef = useRef<HTMLButtonElement>(null);
+  const parentChipRef = useRef<HTMLButtonElement>(null);
+  const [relation, setRelation] = useState<{
+    open: boolean;
+    source: "parent" | "child" | "chip";
+    exitAnchor?: { getBoundingClientRect: () => DOMRect };
+  }>({ open: false, source: "parent" });
+  const relationAnchor = relation.source === "chip" ? parentChipRef : moreRef;
+  const relationLabel = relation.source === "child"
+    ? t(($) => $.create_issue.add_subissue_picker.title)
+    : t(($) => $.create_issue.set_parent_picker.title);
+  const closeRelation = () => {
+    // The next render can wrap the toolbar. Pin only the exit, so the open
+    // picker still tracks its button on scroll and resize.
+    const rect = relationAnchor.current?.getBoundingClientRect();
+    setRelation({
+      open: false,
+      source: relation.source,
+      exitAnchor: rect && { getBoundingClientRect: () => rect },
+    });
+  };
   const [fieldPickerOpen, setFieldPickerOpen] = useState<Exclude<
     IssueCreateField,
     "due_date" | "start_date"
@@ -410,12 +432,13 @@ export function CreateIssuePanel({
     setChildIssues(next);
     if (tab) setDraft({ childIssues: next });
   };
-  const [childPickerOpen, setChildPickerOpen] = useState(false);
 
   const { data: workspaceProperties = [] } = useQuery(propertyListOptions(wsId));
-  const { data: parentIssue } = useQuery({
+  const { data: parentIssue, isPlaceholderData: loadingParentDetail } = useQuery({
     ...issueDetailOptions(wsId, parentIssueId ?? ""),
     enabled: !!parentIssueId,
+    // Keep the same focus target while the chosen parent's detail loads.
+    placeholderData: typeof parentChoice === "object" ? parentChoice : undefined,
   });
   const { data: parentChildren = [] } = useQuery({
     ...childIssuesOptions(wsId, parentIssueId ?? ""),
@@ -485,9 +508,9 @@ export function CreateIssuePanel({
     }
   }, [projectsLoaded, projects, projectId, setDraft, useDraft]);
 
-  const updateParent = (id?: string) => {
-    if (tab) setDraft({ parentIssueId: id, stage: null });
-    setParentIssueId(id);
+  const updateParent = (parent?: Issue) => {
+    if (tab) setDraft({ parentIssueId: parent?.id, stage: null });
+    setParentChoice(parent);
     setStage(null);
   };
 
@@ -1004,7 +1027,7 @@ export function CreateIssuePanel({
       key={parentIssue.id}
       parent={parentIssue}
       properties={workspaceProperties}
-      disabled={submitBusy}
+      disabled={submitBusy || loadingParentDetail}
       onCopy={(copy) => {
         if (copy.priority !== undefined) updatePriority(copy.priority);
         if (copy.label_ids !== undefined) updateLabelIds(copy.label_ids);
@@ -1386,7 +1409,10 @@ export function CreateIssuePanel({
             <div className="inline-flex items-center rounded-md border text-caption transition-colors hover:bg-accent/60">
               <button
                 type="button"
-                onClick={() => setParentPickerOpen(true)}
+                ref={parentChipRef}
+                aria-haspopup="dialog"
+                aria-expanded={relation.open && relation.source === "chip"}
+                onClick={() => setRelation({ open: true, source: "chip" })}
                 className="flex items-center gap-1.5 py-1 pl-2 cursor-pointer"
               >
                 <ArrowUp className="size-3 text-muted-foreground" />
@@ -1438,13 +1464,21 @@ export function CreateIssuePanel({
           <TooltipHint label={t(($) => $.create_issue.more_options_aria)}>
             <DropdownMenuTrigger
               render={
-                <PillButton className="shrink-0" aria-label={t(($) => $.create_issue.more_options_aria)}>
+                <PillButton
+                  ref={moreRef}
+                  className="shrink-0"
+                  aria-label={t(($) => $.create_issue.more_options_aria)}
+                >
                   <MoreHorizontal className="size-3.5" />
                 </PillButton>
               }
             />
           </TooltipHint>
-          <DropdownMenuContent align="start" className="w-auto">
+          <DropdownMenuContent
+            align="start"
+            className="w-auto"
+            finalFocus={relation.open ? false : undefined}
+          >
             {!showField.status && (
               <DropdownMenuItem onClick={() => setFieldPickerOpen("status")}>
                 <StatusIcon
@@ -1487,21 +1521,15 @@ export function CreateIssuePanel({
                 {t(($) => $.create_issue.set_start_date)}
               </DropdownMenuItem>
             )}
-            {!parentIssueLocked &&
-              (parentIssueId && parentIssue ? (
-                <DropdownMenuItem onClick={() => setParentPickerOpen(true)}>
-                  <ArrowUp className="h-3.5 w-3.5" />
-                  {t(($) => $.create_issue.parent_with_id, {
-                    identifier: parentIssue.identifier,
-                  })}
-                </DropdownMenuItem>
-              ) : (
-                <DropdownMenuItem onClick={() => setParentPickerOpen(true)}>
-                  <ArrowUp className="h-3.5 w-3.5" />
-                  {t(($) => $.create_issue.set_parent)}
-                </DropdownMenuItem>
-              ))}
-            <DropdownMenuItem onClick={() => setChildPickerOpen(true)}>
+            {!parentIssueLocked && (
+              <DropdownMenuItem onClick={() => setRelation({ open: true, source: "parent" })}>
+                <ArrowUp className="h-3.5 w-3.5" />
+                {parentIssueId && parentIssue
+                  ? t(($) => $.create_issue.parent_with_id, { identifier: parentIssue.identifier })
+                  : t(($) => $.create_issue.set_parent)}
+              </DropdownMenuItem>
+            )}
+            <DropdownMenuItem onClick={() => setRelation({ open: true, source: "child" })}>
               <ArrowDown className="h-3.5 w-3.5" />
               {t(($) => $.create_issue.add_subissue)}
             </DropdownMenuItem>
@@ -1577,34 +1605,35 @@ export function CreateIssuePanel({
         </p>
       )}
 
-      <IssuePickerModal
-        open={parentPickerOpen}
-        onOpenChange={setParentPickerOpen}
-        title={t(($) => $.create_issue.set_parent_picker.title)}
-        description={t(($) => $.create_issue.set_parent_picker.description)}
-        excludeIds={[
-          ...childIssues.map((c) => c.id),
-          ...(parentIssueId ? [parentIssueId] : []),
-        ]}
-        onSelect={(selected) => {
-          updateParent(selected.id);
-        }}
-      />
-      <IssuePickerModal
-        open={childPickerOpen}
-        onOpenChange={setChildPickerOpen}
-        title={t(($) => $.create_issue.add_subissue_picker.title)}
-        description={t(($) => $.create_issue.add_subissue_picker.description)}
-        excludeIds={[
-          ...childIssues.map((c) => c.id),
-          ...(parentIssueId ? [parentIssueId] : []),
-        ]}
-        onSelect={(selected) => {
-          if (!childIssues.some((x) => x.id === selected.id)) {
-            updateChildren([...childIssues, { id: selected.id, identifier: selected.identifier }]);
-          }
-        }}
-      />
+      <Popover open={relation.open} onOpenChange={closeRelation}>
+        <PopoverContent
+          anchor={relation.exitAnchor ?? relationAnchor}
+          finalFocus={relationAnchor}
+          initialFocus
+          aria-label={relationLabel}
+          align="end"
+          collisionPadding={8}
+          // When opening upwards, keep the input still as results arrive.
+          className="max-h-[min(14rem,var(--available-height))] w-96 max-w-[calc(100vw-1rem)] p-0 data-[side=top]:h-56"
+        >
+          <IssuePickerCommand
+            open={relation.open}
+            onOpenChange={closeRelation}
+            inlineLabel={relationLabel}
+            excludeIds={[
+              ...childIssues.map((c) => c.id),
+              ...(parentIssueId ? [parentIssueId] : []),
+            ]}
+            onSelect={(selected) => {
+              if (relation.source !== "child") {
+                updateParent(selected);
+              } else if (!childIssues.some((x) => x.id === selected.id)) {
+                updateChildren([...childIssues, { id: selected.id, identifier: selected.identifier }]);
+              }
+            }}
+          />
+        </PopoverContent>
+      </Popover>
     </>
   );
 

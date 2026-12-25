@@ -163,6 +163,10 @@
     "no_grouping": "Ninguna"
   },
   "desktop_handoff": {
+    "prompt_title": "¿Abrir en la aplicación de escritorio?",
+    "prompt_body": "Ábrelo una vez y los próximos enlaces se abrirán automáticamente.",
+    "open_in_desktop": "Abrir en la aplicación de escritorio",
+    "dont_ask_again": "No volver a preguntar",
     "opening_title": "Abriendo en la aplicación de escritorio",
     "opening_body": "¿No pasa nada? Inténtalo de nuevo o sigue viéndolo en la web.",
     "disable_auto_open": "No abrir automáticamente",
