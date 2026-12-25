@@ -97,6 +97,9 @@ func TestGroupSendReachesTheEngineWhole(t *testing.T) {
 		{"long text in one batch", [][]Update{{part(1, ask), part(2, longText("b")), part(3, "c")}}, "1,2,3"},
 		{"long text across polls", [][]Update{{part(1, ask)}, {part(2, longText("b"), at(102))}, {part(3, "c", at(104))}}, "1,2,3"},
 		{"someone else writes in between", [][]Update{{part(1, ask), part(2, "lunch?", from(4)), part(3, "c")}}, "1,3"},
+		{"two people send long texts at once", [][]Update{{
+			part(1, ask), part(2, ask, from(4)), part(3, longText("b")), part(4, longText("d"), from(4)), part(5, "c"), part(6, "e", from(4)),
+		}}, "1,2,3,4,5,6"},
 		{"forwards sent with a comment", [][]Update{{part(1, "@my_bot summarise"), part(2, "a", forwarded), part(3, "b", forwarded)}}, "1,2,3"},
 		{"a later message stays out", [][]Update{{part(1, ask), part(2, "thanks", at(103))}}, "1"},
 		{"a short message is complete", [][]Update{{part(1, "@my_bot hi"), part(2, "lunch?")}}, "1"},

@@ -23,36 +23,42 @@ const (
 	minSplitPartUnits = 2048
 )
 
+// groupSender is one person in one group chat.
+type groupSender struct {
+	chatID   int64
+	senderID int64
+}
+
 // groupSend is the latest message of a send that addressed the bot.
 type groupSend struct {
 	threadID int64
-	senderID int64
 	date     int64
 	// cut says the text is long enough to continue in the next message.
 	cut bool
 }
 
 // addressRestOfSend marks a group message that belongs to a send which already
-// addressed the bot as addressed too. Remembering one send per chat is enough:
-// its messages arrive together.
+// addressed the bot as addressed too. One send is remembered per sender: the
+// parts of two people's sends can arrive in turns.
 func (c *telegramChannel) addressRestOfSend(m *Message, msg *channel.InboundMessage) {
 	if msg.Source.ChatType != channel.ChatTypeGroup {
 		return
 	}
 	forwarded := m.ForwardOrigin != nil
-	send := groupSend{senderID: m.From.ID, date: m.Date, cut: !forwarded && utf16Units(m.Text) > minSplitPartUnits}
+	sender := groupSender{chatID: m.Chat.ID, senderID: m.From.ID}
+	send := groupSend{date: m.Date, cut: !forwarded && utf16Units(m.Text) > minSplitPartUnits}
 	if m.IsTopicMessage {
 		send.threadID = m.MessageThreadID
 	}
 	if msg.AddressedToBot {
 		// /issue and /help end without an agent run. The rest must not start one.
 		if _, isIssue := engine.ParseIssueCommand(msg.CommandText); isIssue || engine.IsHelpCommand(msg.CommandText) {
-			delete(c.groupSends, m.Chat.ID)
+			delete(c.groupSends, sender)
 			return
 		}
 	} else {
-		last, ok := c.groupSends[m.Chat.ID]
-		if !ok || last.senderID != send.senderID || last.threadID != send.threadID || send.date-last.date > maxSendGapSeconds {
+		last, ok := c.groupSends[sender]
+		if !ok || last.threadID != send.threadID || send.date-last.date > maxSendGapSeconds {
 			return
 		}
 		if !forwarded && (!last.cut || m.Text == "") {
@@ -77,9 +83,15 @@ func (c *telegramChannel) addressRestOfSend(m *Message, msg *channel.InboundMess
 		}
 	}
 	if c.groupSends == nil {
-		c.groupSends = map[int64]groupSend{}
+		c.groupSends = map[groupSender]groupSend{}
 	}
-	c.groupSends[m.Chat.ID] = send
+	// A send is over within seconds, so the finished ones do not pile up.
+	for other, last := range c.groupSends {
+		if send.date-last.date > maxSendGapSeconds {
+			delete(c.groupSends, other)
+		}
+	}
+	c.groupSends[sender] = send
 }
 
 // restoreSplitText puts the whole text back on the buffered messages that are

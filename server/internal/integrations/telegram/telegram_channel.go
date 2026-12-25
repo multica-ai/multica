@@ -41,9 +41,9 @@ type telegramChannel struct {
 	// (see album.go). A nil ledger keeps the record in memory for one loop.
 	installationID pgtype.UUID
 	albums         AlbumLedger
-	// groupSends holds, per group chat, the last send that addressed the bot
-	// (see split_send.go). Only the polling loop touches it.
-	groupSends map[int64]groupSend
+	// groupSends holds, per sender in a group chat, the last send that addressed
+	// the bot (see split_send.go). Only the polling loop touches it.
+	groupSends map[groupSender]groupSend
 }
 
 // pollRetryDelay spaces retries after a transient getUpdates failure inside
