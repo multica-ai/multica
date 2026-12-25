@@ -14,11 +14,11 @@ import { loginAsDefault } from "./helpers";
 const OWNER_ID = "44444444-4444-4444-8444-444444444444";
 
 const AGENTS = [
-  { id: "a1a1a1a1-1111-4111-8111-111111111111", name: "MulticaMobileInternationalReleaseDocumentationReviewer", description: "Reviews pull requests" },
+  { id: "a1a1a1a1-1111-4111-8111-111111111111", name: "PR Reviewer", description: "Reviews pull requests" },
   { id: "b2b2b2b2-2222-4222-8222-222222222222", name: "Docs Bot", description: "Keeps docs in sync" },
 ];
 
-async function mockAgents(page: Page) {
+async function mockAgents(page: Page, agents = AGENTS) {
   await page.route("**/api/agents**", (route) => {
     const req = route.request();
     const url = new URL(req.url());
@@ -29,7 +29,7 @@ async function mockAgents(page: Page) {
       status: 200,
       contentType: "application/json",
       body: JSON.stringify(
-        AGENTS.map((agent) => ({
+        agents.map((agent) => ({
           ...agent,
           workspace_id: url.searchParams.get("workspace_id") ?? "ws-mock",
           runtime_id: "33333333-3333-4333-8333-333333333333",
@@ -57,10 +57,10 @@ async function mockAgents(page: Page) {
 }
 
 /** Open the list with one filter already on, the case that widens the header most. */
-async function openFilteredList(page: Page, width: number) {
+async function openFilteredList(page: Page, width: number, agents = AGENTS) {
   await page.setViewportSize({ width, height: 760 });
   const slug = await loginAsDefault(page);
-  await mockAgents(page);
+  await mockAgents(page, agents);
   await page.evaluate((key) => {
     localStorage.setItem(
       key,
@@ -138,8 +138,8 @@ test("keeps the title beside an open search on a wide window", async ({ page }) 
 
 test("batch archive keeps a long agent name clear of the close button", async ({ page }) => {
   // The row checkbox is available on wide layouts only.
-  await openFilteredList(page, 1280);
-  const name = AGENTS[0]!.name;
+  const name = "MulticaMobileInternationalReleaseDocumentationReviewer";
+  await openFilteredList(page, 1280, [{ ...AGENTS[0]!, name }]);
   const row = page.getByRole("row").filter({ hasText: name });
   await row.hover();
   await row.getByRole("checkbox").click();
