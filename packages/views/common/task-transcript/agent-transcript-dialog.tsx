@@ -163,6 +163,7 @@ import {
 import { formatBytes } from "../format-bytes";
 import {
   resolveToolCallEvent,
+  toolCallBadge,
   toolCallEventSummary,
   toolCallLabel,
   toolCallText,
@@ -2071,10 +2072,14 @@ function ProseRow({
 function StepName({
   label,
   resolved,
+  labels,
+  hasSummary,
   destructive = false,
 }: {
   label: string;
   resolved: ToolCallSemantics | null;
+  labels: ToolCallLabels;
+  hasSummary: boolean;
   destructive?: boolean;
 }) {
   if (!resolved) {
@@ -2091,21 +2096,24 @@ function StepName({
   }
 
   return (
-    <>
+    <span
+      className={cn(
+        "flex min-w-0 items-center gap-1.5 overflow-hidden",
+        hasSummary ? "max-w-[75%] flex-[0_1_auto]" : "flex-1",
+      )}
+    >
       <span
         className={cn(
           "inline-flex h-5 max-w-[55%] items-center whitespace-nowrap rounded-xs bg-muted/70 px-1.5 text-micro leading-none text-muted-foreground ring-[0.5px] ring-border",
-          resolved.kind === "skill" ? "shrink-0" : "min-w-0 flex-[0_2_auto]",
+          resolved.kind === "skill" ? "shrink-0" : "min-w-12 flex-[0_2_auto]",
         )}
       >
-        <span className="min-w-0 truncate">
-          {resolved.kind === "skill" ? "Skill" : `MCP · ${resolved.server}`}
-        </span>
+        <span className="min-w-0 truncate">{toolCallBadge(resolved, labels)}</span>
       </span>
-      <span className="min-w-0 max-w-[60%] shrink-0 truncate text-caption font-medium text-foreground">
+      <span className="min-w-0 max-w-full shrink-0 truncate text-caption font-medium text-foreground">
         {resolved.kind === "skill" ? resolved.name : resolved.tool}
       </span>
-    </>
+    </span>
   );
 }
 
@@ -2140,6 +2148,7 @@ function StepRow({
   const summary = call
     ? callSummary(call, summaryLabels, toolCallLabels, resolved)
     : firstLineOf((row as TraceMessageStep).item.content);
+  const hasSummary = Boolean(summary) || Boolean(call && callDetailsHidden(call));
   const pending = call !== null && isLive && !call.result;
   const selected = selectedSeq === row.seq;
   const isSlowest = slowestSeq !== null && slowestSeq === row.seq;
@@ -2190,15 +2199,23 @@ function StepRow({
           />
           <StepKindChip step={row} />
           <span className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
-            <StepName label={label} resolved={resolved} destructive={row.kind === "error"} />
-            <span
-              className={cn(
-                "min-w-0 flex-1 truncate text-micro text-muted-foreground",
-                call && "font-mono",
-              )}
-            >
-              {call && callDetailsHidden(call) ? <HiddenDetails /> : summary}
-            </span>
+            <StepName
+              label={label}
+              resolved={resolved}
+              labels={toolCallLabels}
+              hasSummary={hasSummary}
+              destructive={row.kind === "error"}
+            />
+            {hasSummary && (
+              <span
+                className={cn(
+                  "min-w-0 flex-1 truncate text-micro text-muted-foreground",
+                  call && "font-mono",
+                )}
+              >
+                {call && callDetailsHidden(call) ? <HiddenDetails /> : summary}
+              </span>
+            )}
           </span>
           {isSlowest && (
             <span className="ml-1.5 inline-flex h-4 shrink-0 items-center rounded-xs bg-warning/18 px-1.5 text-[10px] font-medium text-foreground ring-1 ring-inset ring-warning/35 dark:bg-warning/20 dark:text-warning">
@@ -2262,6 +2279,7 @@ function GroupRow(props: TranscriptRowProps & { row: TraceGroupRow }) {
   const firstStep = row.steps[0]!;
   const resolved = resolveStepToolCall(firstStep);
   const summary = callSummary(firstStep, summaryLabels, toolCallLabels, resolved);
+  const hasSummary = Boolean(summary) || callDetailsHidden(firstStep);
   const semanticText = resolved ? toolCallText(resolved, summary, toolCallLabels) : "";
   const title = [row.tool, semanticText].filter(Boolean).join(" · ");
 
@@ -2296,10 +2314,14 @@ function GroupRow(props: TranscriptRowProps & { row: TraceGroupRow }) {
             <StepName
               label={resolved ? toolCallLabel(resolved, toolCallLabels) : row.tool}
               resolved={resolved}
+              labels={toolCallLabels}
+              hasSummary={hasSummary}
             />
-            <span className="min-w-0 flex-1 truncate font-mono text-micro text-muted-foreground">
-              {callDetailsHidden(firstStep) ? <HiddenDetails /> : summary}
-            </span>
+            {hasSummary && (
+              <span className="min-w-0 flex-1 truncate font-mono text-micro text-muted-foreground">
+                {callDetailsHidden(firstStep) ? <HiddenDetails /> : summary}
+              </span>
+            )}
           </span>
           <span className="ml-1.5 inline-flex h-[18px] shrink-0 items-center rounded-xs bg-muted px-1.5 text-[10px] font-medium tabular-nums text-muted-foreground">
             +{row.steps.length}

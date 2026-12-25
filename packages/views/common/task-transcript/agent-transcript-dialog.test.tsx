@@ -563,10 +563,12 @@ describe("AgentTranscriptDialog", () => {
       { seq: 3, type: "tool_use", tool: "call_mcp_tool", input: { ServerName: "docs", ToolName: "fetch", Arguments: { url: "https://example.com" } } },
     ]);
 
-    const skillRow = screen.getByRole("button", { name: /Skill/ });
+    const skillRow = screen.getByRole("button", { name: "Skill · Skill · ponytail" });
     expect(within(skillRow).getByText("Skill").parentElement).toHaveClass("text-muted-foreground");
     expect(within(skillRow).getByText("ponytail")).toHaveClass("font-medium", "text-foreground");
-    const searchRow = screen.getByRole("button", { name: /^call_mcp_tool · MCP · docs \/ search/ });
+    const searchRow = screen.getByRole("button", {
+      name: "call_mcp_tool · MCP · docs / search · release",
+    });
     expect(within(searchRow).getByText("MCP · docs").parentElement).toHaveClass("text-muted-foreground");
     expect(within(searchRow).getByText("search")).toHaveClass("font-medium", "text-foreground");
     const searchFacet = screen.getByRole("menuitemcheckbox", { name: "MCP · docs / search" });
@@ -592,15 +594,28 @@ describe("AgentTranscriptDialog", () => {
       { seq: 6, type: "tool_result", tool: "call_mcp_tool", output: "filters" },
     ]);
 
-    const group = screen.getByRole("button", { name: new RegExp(`${tool}.*3 calls`) });
+    const group = screen.getByRole("button", {
+      name: `call_mcp_tool · MCP · ${server} / ${tool} · release · 3 calls`,
+    });
     expect(within(group).getByText(tool)).toHaveClass("font-medium", "text-foreground");
+    expect(within(group).getByText(tool).parentElement).toHaveClass("max-w-[75%]");
+    expect(within(group).getByText("release")).toHaveClass("truncate");
     expect(within(group).getByText(`MCP · ${server}`).parentElement).toHaveClass(
-      "min-w-0",
+      "min-w-12",
       "flex-[0_2_auto]",
       "text-muted-foreground",
     );
     expect(group.getAttribute("title")).toContain("call_mcp_tool");
     expect(group.getAttribute("title")).toContain(`MCP · ${server} / ${tool}`);
+  });
+
+  it("uses the localized Skill prefix in the compact badge", () => {
+    renderDialog([
+      { seq: 1, type: "tool_use", tool: "Skill", input: { skill: "ponytail" } },
+    ], { locale: "ja" });
+
+    const row = screen.getByRole("button", { name: "Skill · スキル · ponytail" });
+    expect(within(row).getByText("スキル").parentElement).toHaveClass("text-muted-foreground");
   });
 
   it("folds a call and its result into one step instead of two rows", () => {

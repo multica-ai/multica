@@ -55,6 +55,7 @@ import {
 import { getSavedWorkLogOpen, saveWorkLogOpen } from "./chat-view-memory";
 import { useT } from "../../i18n";
 import { ToolCallIcon } from "../../common/task-transcript/tool-call-icon";
+import { toolCallBadge } from "../../common/task-transcript/tool-call-semantics";
 import { useToolCallLabels } from "../../common/task-transcript/use-tool-call-labels";
 import "./chat-thinking-stream.css";
 
@@ -631,6 +632,7 @@ function ThinkingStepRow({
   phase: "streaming" | "settled";
 }) {
   const { t } = useT("chat");
+  const toolCallLabels = useToolCallLabels();
   const [detailOpen, setDetailOpen] = useState(false);
   const [selectedCallSeq, setSelectedCallSeq] = useState<number | null>(null);
   const [sourcesExpanded, setSourcesExpanded] = useState(false);
@@ -769,7 +771,7 @@ function ThinkingStepRow({
         )}
       >
         <span className="min-w-0 truncate">
-          {semanticCall.kind === "skill" ? "Skill" : `MCP · ${semanticCall.server}`}
+          {toolCallBadge(semanticCall, toolCallLabels)}
         </span>
       </span>
       <span

@@ -39,6 +39,22 @@ export function toolCallLabel(
   return call.kind === "skill" ? labels.skill(call.name) : labels.mcp(call.server, call.tool);
 }
 
+const LABEL_TARGET_SENTINEL = "\u0000";
+
+/** Derive the compact badge from the localized label without duplicating locale keys. */
+export function toolCallBadge(
+  call: ToolCallSemantics,
+  labels: ToolCallLabels = DEFAULT_LABELS,
+): string {
+  const template = call.kind === "skill"
+    ? labels.skill(LABEL_TARGET_SENTINEL)
+    : labels.mcp(call.server, LABEL_TARGET_SENTINEL);
+  const [rawPrefix = ""] = template.split(LABEL_TARGET_SENTINEL);
+  const prefix = rawPrefix.trim();
+  const tokens = prefix.split(" ");
+  return tokens.length > 1 ? tokens.slice(0, -1).join(" ") : prefix;
+}
+
 /** Withheld events may contribute their protocol tool name, never their payload. */
 export function toolCallDetailsHidden(
   ...items: (ToolCallEvent | undefined)[]
