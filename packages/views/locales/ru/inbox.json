@@ -158,6 +158,8 @@
     "autopilot_quota_blocked": "Запуск заблокирован, так как достигнут лимит",
     "app_tool_calls_quota_blocked": "В этом месяце агенты больше не могут использовать инструменты приложений",
     "children_done_stage": "Подзадачи этапа {{stage}} завершены",
+    "children_delivered": "Подзадачи сданы",
+    "children_stopped": "Подзадачи остановились, без результата: {{undelivered}}",
     "autopilot_quota_not_run": "{{title}}: запуск не состоялся"
   },
   "toasts": {

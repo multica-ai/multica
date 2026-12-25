@@ -152,6 +152,8 @@
     "autopilot_quota_blocked": "执行已被阻止：额度已用完",
     "app_tool_calls_quota_blocked": "本月智能体无法再调用应用工具",
     "children_done_stage": "第 {{stage}} 阶段的子任务已全部结束",
+    "children_delivered": "子任务已全部交付",
+    "children_stopped": "子任务已停下，其中 {{undelivered}} 个没有交付",
     "autopilot_quota_not_run": "{{title}}没有运行"
   },
   "toasts": {

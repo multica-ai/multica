@@ -598,14 +598,14 @@
       }
     },
     "defaults": {
-      "title": "Al terminar las subtareas",
+      "title": "Activar al responsable de la tarea principal",
       "description": "Despierta al responsable del padre cuando una etapa termina y otra posterior está en espera, y una vez más cuando todas las subtareas se cierran. Si el responsable es un miembro, recibe una notificación en la bandeja de entrada.",
+      "description_delivered": "Activa al responsable de la tarea principal cuando ya nadie trabaja en una subtarea, incluidas las bloqueadas o fallidas. Si se rehace una subtarea, lo activa de nuevo. Si el responsable es un miembro, recibe una notificación en la bandeja de entrada.",
       "badge": "Valor predeterminado del espacio de trabajo",
       "admin_only": "Solo los propietarios y administradores pueden cambiar estos valores predeterminados.",
       "builtin": "Instrucción integrada",
       "customized_one": "{{count}} tarea abierta tiene su propio ajuste e ignora este valor predeterminado.",
       "customized_other": "{{count}} tareas abiertas tienen su propio ajuste e ignoran este valor predeterminado.",
-      "enabled": "Activado por defecto",
       "instruction": "Instrucción predeterminada",
       "instruction_hint": "Se envía al agente despertado. Déjala vacía para usar la instrucción integrada de abajo.",
       "instruction_invalid": "Mantén la instrucción dentro de 4.000 bytes.",
@@ -690,6 +690,7 @@
     "rules": {
       "title": "Reglas predeterminadas",
       "child_done_on": "Activar al responsable de la tarea principal al terminar las subtareas: sí",
+      "child_done_delivered": "Activar al responsable de la tarea principal al entregarse las subtareas",
       "child_done_off": "Activar al responsable de la tarea principal al terminar las subtareas: no",
       "adjust": "Ajustar reglas",
       "view": "Ver reglas",

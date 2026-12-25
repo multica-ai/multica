@@ -154,6 +154,8 @@
     "autopilot_quota_blocked": "Ejecución bloqueada porque se alcanzó el límite",
     "app_tool_calls_quota_blocked": "Los agentes ya no pueden usar herramientas de aplicaciones este mes",
     "children_done_stage": "Sub-tareas de la etapa {{stage}} finalizadas",
+    "children_delivered": "Subtareas entregadas",
+    "children_stopped": "Subtareas detenidas; sin entregar: {{undelivered}}",
     "autopilot_quota_not_run": "{{title}} no se ejecutó"
   },
   "toasts": {

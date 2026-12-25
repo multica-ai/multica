@@ -47,13 +47,20 @@ export interface IssueWakeup {
 
 export type WakeupPausedReason = "max_fires" | "loop" | "rate";
 
+/** What a client can change on `child_done`, on one issue or for the workspace. */
+export interface SystemWakeupInput {
+  enabled?: boolean;
+  instruction?: string;
+  timing?: SubIssueWakeTiming;
+}
+
 /** Structured predicates the platform evaluates (see WakeupCondition in Go). */
 export type WakeupCondition =
   | { type: "issue_field"; field: "status"; value: string }
   | { type: "issue_field"; field: "assignee"; assignee_type: "member" | "agent" | "squad"; assignee_id: string }
   | { type: "issue_field"; field: "label"; label_id: string }
   | { type: "issue_field"; field: "property"; property_id: string; value: unknown }
-  | { type: "children_done"; stage?: number | null }
+  | { type: "children_done"; stage?: number | null; timing?: SubIssueWakeTiming }
   | { type: "pull_request"; event: "checks_finished" | "merged" | "conflicts" }
   | { type: "other_issue"; issue_id: string; state: "done" | "ended" | "in_review" | "blocked"; identifier?: string };
 
@@ -100,10 +107,20 @@ export interface IssueWakeupInput {
 }
 
 /**
- * A platform-defined wakeup on one issue. `child_done` wakes the parent's
- * assignee when a stage of its sub-issues closes while a later one waits, and
- * once more when every sub-issue is closed.
+ * When `child_done` wakes the parent's assignee. `closed`: a stage of its
+ * sub-issues closes while a later one waits, and once more when every sub-issue
+ * is closed. `delivered`: nobody is working on a sub-issue any more and at
+ * least one handed something back since the last wake.
  */
+export type SubIssueWakeTiming = "closed" | "delivered";
+
+/** A sub-issue that `delivered` still waits for, and why. */
+export interface SubIssueWait {
+  identifier: string;
+  reason: "running" | "queued" | "member" | "wakeup" | "sub_issues" | "";
+}
+
+/** A platform-defined wakeup on one issue. */
 export interface SystemWakeup {
   /** Empty until the rule exists on the issue (first sub-issue change or edit). */
   id: string;
@@ -116,23 +133,33 @@ export interface SystemWakeup {
   /** A person changed the rule on this issue; it no longer follows the default. */
   customized: boolean;
   paused_reason: WakeupPausedReason | null;
+  /** Omitted by a server that only knows `closed` and rejects a timing. */
+  timing?: SubIssueWakeTiming;
   /** True while a stage is open; otherwise the rule waits for every sub-issue. */
   staged: boolean;
   stage: number | null;
   total: number;
+  /** Sub-issues in scope that are open or, with `delivered`, still worked on. */
   remaining: number;
   waiting: string[];
+  /** With `delivered`: what each of `waiting` is doing. */
+  waiting_on?: SubIssueWait[];
+  /** With `delivered`: sub-issues nobody was asked to work on; not in `total`. */
+  not_started?: number;
   target: { type: "agent" | "squad" | "member"; id: string; name: string } | null;
   /** Why no run would start now; a member assignee gets an inbox notification. */
   blocked: "" | "backlog" | "member_assignee" | "no_assignee";
   /** The workspace-wide setting, which applies until the issue sets its own. */
   workspace_default: boolean;
+  workspace_timing?: SubIssueWakeTiming;
 }
 
 /** A platform rule's workspace default, edited in Settings. */
 export interface WorkspaceSystemWakeup {
   rule: "child_done";
   enabled: boolean;
+  /** Omitted by a server that only knows `closed` and rejects a timing. */
+  timing?: SubIssueWakeTiming;
   /** The workspace's instruction; empty means runs get `builtin_instruction`. */
   instruction: string;
   builtin_instruction: string;

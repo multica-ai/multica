@@ -44,6 +44,9 @@ interface StoredPreview {
 interface WakeupDetails {
   wakeup?: StoredPreview;
   rule?: "child_done" | "blockers_done";
+  /** Set when a finished round of deliveries caused the wake. */
+  timing?: string;
+  undelivered?: number;
   stage?: number;
   total?: number;
   target_type?: string;
@@ -94,6 +97,30 @@ function previewOf(stored: StoredPreview, getActorName: ActorName): WakeupPrevie
   };
 }
 
+/** What the sub-issues did that made the platform's rule fire. */
+function subIssuesText(details: WakeupDetails, t: IssuesT): string {
+  const { stage, undelivered } = details;
+  const count = details.total ?? 1;
+  if (details.timing === "delivered") {
+    if (undelivered) {
+      return count === 1
+        ? t(($) => $.activity.wakeup_child_done_stopped_single)
+        : t(($) => $.activity.wakeup_child_done_stopped, { count, undelivered });
+    }
+    return count === 1
+      ? t(($) => $.activity.wakeup_child_done_delivered_single)
+      : t(($) => $.activity.wakeup_child_done_delivered, { count });
+  }
+  if (stage) {
+    return count === 1
+      ? t(($) => $.activity.wakeup_child_done_stage_single, { stage })
+      : t(($) => $.activity.wakeup_child_done_stage, { stage, count });
+  }
+  return count === 1
+    ? t(($) => $.activity.wakeup_child_done_all_single)
+    : t(($) => $.activity.wakeup_child_done_all, { count });
+}
+
 export function formatWakeupActivity(
   entry: TimelineEntry,
   t: IssuesT,
@@ -125,17 +152,7 @@ export function formatWakeupActivity(
         : t(($) => $.activity.wakeup_deleted, { condition, agent });
     case "wakeup_triggered": {
       if (details.rule === "child_done" || details.rule === "blockers_done") {
-        const count = details.total ?? 1;
-        const closed =
-          details.rule === "blockers_done"
-            ? t(($) => $.waiting.ended)
-            : details.stage
-              ? count === 1
-                ? t(($) => $.activity.wakeup_child_done_stage_single, { stage: details.stage })
-                : t(($) => $.activity.wakeup_child_done_stage, { stage: details.stage, count })
-              : count === 1
-                ? t(($) => $.activity.wakeup_child_done_all_single)
-                : t(($) => $.activity.wakeup_child_done_all, { count });
+        const happened = details.rule === "blockers_done" ? t(($) => $.waiting.ended) : subIssuesText(details, t);
         // The squad's leader ran, but the entry names the assignee people see.
         const name =
           details.target_type && details.target_id
@@ -144,20 +161,20 @@ export function formatWakeupActivity(
         const outcome = details.outcome ?? (details.target_type ? "woke" : "none");
         switch (outcome) {
           case "woke":
-            return closed + t(($) => $.activity.wakeup_child_done_woke, { name });
+            return happened + t(($) => $.activity.wakeup_child_done_woke, { name });
           case "notified":
             // The assignee is an agent that whoever satisfied the rule may not run.
             return entry.details?.reason === "invocation_not_allowed"
-              ? closed + t(($) => $.activity.wakeup_child_done_notified_instead, { name })
-              : closed + t(($) => $.activity.wakeup_child_done_notified, { name });
+              ? happened + t(($) => $.activity.wakeup_child_done_notified_instead, { name })
+              : happened + t(($) => $.activity.wakeup_child_done_notified, { name });
           case "merged":
-            return closed + t(($) => $.activity.wakeup_child_done_merged, { name });
+            return happened + t(($) => $.activity.wakeup_child_done_merged, { name });
           case "acknowledged":
-            return closed + t(($) => $.activity.wakeup_child_done_acknowledged, { name });
+            return happened + t(($) => $.activity.wakeup_child_done_acknowledged, { name });
           default:
             return entry.details?.reason === "project_access_blocked"
-              ? closed + t(($) => $.activity.wakeup_child_done_blocked, { name })
-              : closed;
+              ? happened + t(($) => $.activity.wakeup_child_done_blocked, { name })
+              : happened;
         }
       }
       if (details.events?.length === 1 && details.events[0] === "wakeup.manual" && details.actor_id) {

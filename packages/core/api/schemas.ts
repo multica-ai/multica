@@ -5931,12 +5931,15 @@ export const EMPTY_JOIN_SHARE_LINK_RESPONSE: {
   workspace_slug: "",
 };
 
+// A server from before this setting omits it; an unknown value reads the same.
+const SubIssueWakeTimingSchema = z.enum(["closed", "delivered"]).optional().catch(undefined);
+
 export const WakeupConditionSchema = z.union([
   z.object({ type: z.literal("issue_field"), field: z.literal("status"), value: z.string() }),
   z.object({ type: z.literal("issue_field"), field: z.literal("assignee"), assignee_type: z.enum(["member", "agent", "squad"]), assignee_id: z.string() }),
   z.object({ type: z.literal("issue_field"), field: z.literal("label"), label_id: z.string() }),
   z.object({ type: z.literal("issue_field"), field: z.literal("property"), property_id: z.string(), value: z.unknown() }),
-  z.object({ type: z.literal("children_done"), stage: z.number().int().nullish() }),
+  z.object({ type: z.literal("children_done"), stage: z.number().int().nullish(), timing: SubIssueWakeTimingSchema }),
   z.object({ type: z.literal("pull_request"), event: z.enum(["checks_finished", "merged", "conflicts"]) }),
   z.object({ type: z.literal("other_issue"), issue_id: z.string(), state: z.enum(["done", "ended", "in_review", "blocked"]), identifier: z.string().optional() }),
 ]);
@@ -5980,15 +5983,20 @@ export const SystemWakeupSchema = z.object({
   rule: z.literal("child_done"), enabled: z.boolean(), instruction: z.string().default(""),
   default_instruction: z.string().default(""), customized: z.boolean().default(false),
   paused_reason: z.enum(["max_fires", "loop", "rate"]).nullish().catch(null).transform((v) => v ?? null),
+  timing: SubIssueWakeTimingSchema,
   staged: z.boolean(), stage: z.number().int().nullable(), total: z.number().int().nonnegative(),
   remaining: z.number().int().nonnegative(), waiting: z.array(z.string()).default([]),
+  waiting_on: z.array(z.object({
+    identifier: z.string(), reason: z.enum(["running", "queued", "member", "wakeup", "sub_issues"]).or(z.literal("")).catch(""),
+  })).optional().catch(undefined),
+  not_started: z.number().int().nonnegative().optional().catch(undefined),
   target: z.object({ type: z.enum(["agent", "squad", "member"]), id: z.string(), name: z.string() }).nullable().catch(null),
   blocked: z.enum(["", "backlog", "member_assignee", "no_assignee"]).catch(""),
-  workspace_default: z.boolean().default(true),
+  workspace_default: z.boolean().default(true), workspace_timing: SubIssueWakeTimingSchema,
 });
 
 export const WorkspaceSystemWakeupSchema = z.object({
-  rule: z.literal("child_done"), enabled: z.boolean().default(true), instruction: z.string().default(""),
+  rule: z.literal("child_done"), enabled: z.boolean().default(true), timing: SubIssueWakeTimingSchema, instruction: z.string().default(""),
   builtin_instruction: z.string().default(""), customized: z.number().int().nonnegative().default(0),
 });
 

@@ -152,6 +152,8 @@
     "autopilot_quota_blocked": "執行已被阻止：額度已用完",
     "app_tool_calls_quota_blocked": "本月 AI 代理無法再呼叫應用工具",
     "children_done_stage": "第 {{stage}} 階段的子任務已全部結束",
+    "children_delivered": "子任務已全部交付",
+    "children_stopped": "子任務已停下，其中 {{undelivered}} 個沒有交付",
     "autopilot_quota_not_run": "{{title}}沒有執行"
   },
   "toasts": {
