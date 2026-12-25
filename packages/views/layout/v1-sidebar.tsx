@@ -950,7 +950,7 @@ function ProjectRows({
     ? projects.filter((project) => !project.archived_at && !pinnedIds.has(project.id)).slice(0, 5)
     : [];
   return (
-    <AnimatedHeight contentClassName={rail ? "flex flex-col items-center gap-0.5" : undefined}>
+    <AnimatedHeight reserveHeight contentClassName={rail ? "flex flex-col items-center gap-0.5" : undefined}>
       {loading && slots.length > 0 ? (
         <div aria-busy="true" className={rail ? "space-y-0.5" : "space-y-px"}>
           {slots.map(({ id }) => (
