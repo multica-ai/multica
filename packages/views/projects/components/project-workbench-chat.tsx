@@ -46,6 +46,7 @@ interface ProjectWorkbenchChatProps {
   projectIssueStatusKey?: string;
   swappingLead?: boolean;
   menu?: ReactNode;
+  compact?: boolean;
   actionsHost?: HTMLElement | null;
   visible?: boolean;
   rightPanelOpen?: boolean;
@@ -158,6 +159,7 @@ export function ProjectWorkbenchChat({
   projectIssueStatusKey,
   swappingLead = false,
   menu,
+  compact = false,
   actionsHost,
   visible = true,
   rightPanelOpen = true,
@@ -168,8 +170,6 @@ export function ProjectWorkbenchChat({
   const qc = useQueryClient();
   const { t } = useT("projects");
   const { t: chat } = useT("chat");
-
-  const headerRef = useRef<HTMLDivElement>(null);
 
   const draftKey = `project-workbench:${project.id}`;
   const present = useIsPresent();
@@ -292,22 +292,23 @@ export function ProjectWorkbenchChat({
     : undefined;
 
   const actions = (
-    <div ref={headerRef} className="flex flex-1 items-center justify-end gap-1 @max-[410px]/project-header:gap-0">
+    <div className={cn("flex flex-1 items-center justify-end", compact && "gap-1")}>
       {!choosing && (
-        <ProjectWakeupControl
-          key={sessionId}
-          anchor={headerRef}
-          project={project}
-          wakeups={conversation.wakeups}
-        />
-      )}
-
-      {!choosing && (
-        <ProjectWorkbenchLeadPicker
-          project={project}
-          onSelect={onSwapLeadAgent}
-          disabled={swappingLead || isArchived}
-        />
+        // Both labels share a fixed minimum of two icon buttons. Neither
+        // label can change the space reserved for the project or switcher.
+        <div className={compact ? "contents" : "@container/tools flex min-w-12 flex-1 items-center"}>
+          <ProjectWakeupControl
+            key={sessionId}
+            project={project}
+            wakeups={conversation.wakeups}
+          />
+          <ProjectWorkbenchLeadPicker
+            project={project}
+            compact={compact}
+            onSelect={onSwapLeadAgent}
+            disabled={swappingLead || isArchived}
+          />
+        </div>
       )}
       {(menu || canCompact) && (
         <DropdownMenu>
