@@ -41,6 +41,18 @@ func (q *Queries) DeletePendingReport(ctx context.Context, arg DeletePendingRepo
 	return err
 }
 
+const deletePendingReportsOfIssue = `-- name: DeletePendingReportsOfIssue :exec
+DELETE FROM issue_pending_report
+WHERE issue_id = $1
+`
+
+// For an issue that is gone. Deleting one clears its reports, but a server from
+// before issue_pending_report does not know them.
+func (q *Queries) DeletePendingReportsOfIssue(ctx context.Context, issueID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, deletePendingReportsOfIssue, issueID)
+	return err
+}
+
 const dropUnpostedReply = `-- name: DropUnpostedReply :execrows
 DELETE FROM issue_pending_report
 WHERE issue_id = $1 AND comment_id = $2
@@ -99,6 +111,35 @@ func (q *Queries) GetIssueNotifySweepState(ctx context.Context) (GetIssueNotifyS
 	row := q.db.QueryRow(ctx, getIssueNotifySweepState)
 	var i GetIssueNotifySweepStateRow
 	err := row.Scan(&i.AfterPendingSince, &i.AfterIssueID)
+	return i, err
+}
+
+const getReportRun = `-- name: GetReportRun :one
+WITH RECURSIVE attempt AS (
+    SELECT t.id, t.issue_id, t.status, 0 AS depth
+    FROM comment report
+    JOIN agent_task_queue t ON t.id = report.source_task_id
+    WHERE report.id = $1::uuid
+    UNION ALL
+    SELECT retry.id, retry.issue_id, retry.status, a.depth + 1
+    FROM attempt a
+    JOIN agent_task_queue retry ON retry.issue_id = a.issue_id AND retry.retry_of_task_id = a.id
+    WHERE a.depth < 256
+)
+SELECT id, status FROM attempt ORDER BY depth DESC LIMIT 1
+`
+
+type GetReportRunRow struct {
+	ID     pgtype.UUID `json:"id"`
+	Status string      `json:"status"`
+}
+
+// The run that wrote a report, or its last automatic retry, which answers for
+// the attempts before it.
+func (q *Queries) GetReportRun(ctx context.Context, commentID pgtype.UUID) (GetReportRunRow, error) {
+	row := q.db.QueryRow(ctx, getReportRun, commentID)
+	var i GetReportRunRow
+	err := row.Scan(&i.ID, &i.Status)
 	return i, err
 }
 
@@ -218,6 +259,35 @@ func (q *Queries) IsCommentTakenUp(ctx context.Context, arg IsCommentTakenUpPara
 	return taken_up, err
 }
 
+const isDelegatedRecoveryStranded = `-- name: IsDelegatedRecoveryStranded :one
+SELECT EXISTS (
+    SELECT 1
+    FROM comment c
+    WHERE c.source_task_id = $1::uuid
+      AND c.author_type = 'system'
+      AND c.type = 'progress_update'
+      AND c.recovery_settled_at IS NULL
+      AND c.deleted_at IS NULL
+      AND NOT EXISTS (
+          SELECT 1 FROM agent_task_queue t
+          WHERE t.issue_id = c.issue_id
+            AND t.status IN ('queued', 'deferred', 'dispatched', 'running', 'waiting_local_directory')
+            AND (t.trigger_comment_id = c.id OR c.id = ANY(t.coalesced_comment_ids))
+      )
+)::boolean AS stranded
+`
+
+// Whether the recovery signal of @task_id's failure is unsettled and no
+// unfinished run carries it. The coordinator may take it along on a run it
+// already had queued, which can belong to another request. That run settles the
+// signal in the transaction that ends it, so one statement has to read both.
+func (q *Queries) IsDelegatedRecoveryStranded(ctx context.Context, taskID pgtype.UUID) (bool, error) {
+	row := q.db.QueryRow(ctx, isDelegatedRecoveryStranded, taskID)
+	var stranded bool
+	err := row.Scan(&stranded)
+	return stranded, err
+}
+
 const isReplyOwed = `-- name: IsReplyOwed :one
 SELECT EXISTS (
     SELECT 1 FROM issue_pending_report
@@ -334,6 +404,47 @@ func (q *Queries) ListCommentRecipients(ctx context.Context, arg ListCommentReci
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listFailedRunsBeingRecovered = `-- name: ListFailedRunsBeingRecovered :many
+SELECT failed.id
+FROM agent_task_queue failed
+WHERE failed.issue_id = $1::uuid
+  AND failed.status = 'failed'
+  AND EXISTS (
+      SELECT 1
+      FROM comment c
+      JOIN agent_task_queue t ON t.issue_id = c.issue_id
+      WHERE c.source_task_id = failed.id
+        AND c.author_type = 'system'
+        AND c.type = 'progress_update'
+        AND c.recovery_settled_at IS NULL
+        AND c.deleted_at IS NULL
+        AND t.status IN ('queued', 'deferred', 'dispatched', 'running', 'waiting_local_directory')
+        AND (t.trigger_comment_id = c.id OR c.id = ANY(t.coalesced_comment_ids))
+  )
+`
+
+// The failed runs of the issue whose unsettled recovery signal an unfinished run
+// carries. The signal is on the coordinator's issue, which can be another one.
+func (q *Queries) ListFailedRunsBeingRecovered(ctx context.Context, issueID pgtype.UUID) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, listFailedRunsBeingRecovered, issueID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []pgtype.UUID{}
+	for rows.Next() {
+		var id pgtype.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
