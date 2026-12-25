@@ -502,23 +502,23 @@ func (q *Queries) ListTaskReplyFragments(ctx context.Context, taskID pgtype.UUID
 const listTaskReplyPartsSince = `-- name: ListTaskReplyPartsSince :many
 SELECT m.seq, m.type, m.tool, m.content, m.input,
     (COALESCE(a.tool_details_visibility, 'restricted') = 'restricted')::boolean AS tool_details_restricted
-FROM task_message AS m
-LEFT JOIN agent_task_queue AS t ON t.id = m.task_id
+FROM agent_task_queue AS t
 LEFT JOIN agent AS a ON a.id = t.agent_id
-WHERE m.task_id = $1
-  AND m.seq > $2
-  AND m.type IN ('text', 'tool_use', 'error')
+LEFT JOIN task_message AS m ON m.task_id = t.id
+    AND m.seq > $1
+    AND m.type IN ('text', 'tool_use', 'error')
+WHERE t.id = $2
 ORDER BY m.seq ASC
 `
 
 type ListTaskReplyPartsSinceParams struct {
-	TaskID   pgtype.UUID `json:"task_id"`
 	AfterSeq int32       `json:"after_seq"`
+	TaskID   pgtype.UUID `json:"task_id"`
 }
 
 type ListTaskReplyPartsSinceRow struct {
-	Seq                   int32       `json:"seq"`
-	Type                  string      `json:"type"`
+	Seq                   pgtype.Int4 `json:"seq"`
+	Type                  pgtype.Text `json:"type"`
 	Tool                  pgtype.Text `json:"tool"`
 	Content               pgtype.Text `json:"content"`
 	Input                 []byte      `json:"input"`
@@ -529,10 +529,11 @@ type ListTaskReplyPartsSinceRow struct {
 // prose, tool calls and errors. Each replica of a deployment is told about the
 // part of a run that was reported to it, and reads the rest here. Not output:
 // a tool's result is never shown and is routinely the largest column.
-// Whether the agent hides its tool details is read with the rows, because a
-// report says it only for itself; a missing agent hides them.
+// Whether the agent hides its tool details now is read along, because a report
+// says it only for itself and the replica may hold steps from before. So a run
+// with nothing new is one row without a seq. A missing agent hides them.
 func (q *Queries) ListTaskReplyPartsSince(ctx context.Context, arg ListTaskReplyPartsSinceParams) ([]ListTaskReplyPartsSinceRow, error) {
-	rows, err := q.db.Query(ctx, listTaskReplyPartsSince, arg.TaskID, arg.AfterSeq)
+	rows, err := q.db.Query(ctx, listTaskReplyPartsSince, arg.AfterSeq, arg.TaskID)
 	if err != nil {
 		return nil, err
 	}

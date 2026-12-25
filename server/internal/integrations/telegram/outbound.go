@@ -140,6 +140,9 @@ type streamState struct {
 	// stream reads what it is missing from the transcript before every edit
 	// (catchUp).
 	seq, shown, heard int32
+	// restricted is whether the agent hides its tool details from this chat,
+	// as the last of those reads said.
+	restricted bool
 	// readFailures is how many of those reads failed in a row.
 	readFailures int
 	schedule     *chatSchedule

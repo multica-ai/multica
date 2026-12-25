@@ -308,7 +308,11 @@ func (q *partReads) ListTaskReplyPartsSince(ctx context.Context, arg db.ListTask
 		return nil, errors.New("database unavailable")
 	}
 	rows, err := q.outboundQueries.ListTaskReplyPartsSince(ctx, arg)
-	q.rows += len(rows)
+	for _, row := range rows {
+		if row.Seq.Valid {
+			q.rows++
+		}
+	}
 	return rows, err
 }
 
@@ -427,4 +431,55 @@ func TestOutboundStaleReportDoesNotRevealToolDetails(t *testing.T) {
 	if got := h.last(2); clockless(got.text) != want {
 		t.Fatalf("steps = %q\nwant %q", got.text, want)
 	}
+}
+
+// A step can wait in a replica for a while before it is first sent: until the
+// chat's next edit slot, or until that replica is told about a newer row. What
+// counts is whether the agent hides its tool details when the step is sent.
+func TestOutboundHidesDetailsOfStepsKeptBeforeTheRestriction(t *testing.T) {
+	check := func(t *testing.T, h *replicaHarness, want string) {
+		t.Helper()
+		if got := h.last(2); clockless(got.text) != want {
+			t.Fatalf("steps = %q\nwant %q", got.text, want)
+		}
+		for _, got := range h.sent() {
+			if strings.Contains(got.text, ".ssh") {
+				t.Fatalf("the chat was sent %q", got.text)
+			}
+		}
+	}
+	t.Run("read back by a replica that did not show it", func(t *testing.T) {
+		h := newReplicaHarness(t)
+		prose, command := h.store(says("Checking.")), h.store(runs("cat ~/.ssh/config"))
+		h.tell(0, prose)
+		h.restrict()
+		h.restricted = true
+		h.tell(1, command)
+		h.report(0, toolCall("Read", map[string]any{"file_path": "/home/ada/.ssh/id_ed25519"}))
+		check(t, h, "<p>Checking.</p><blockquote>💻 Running a command<br>📖 Reading a file</blockquote>")
+	})
+	t.Run("held back for the next edit slot", func(t *testing.T) {
+		h := newReplicaHarness(t)
+		h.report(0, says("Checking."))
+		h.reportNow(0, runs("cat ~/.ssh/config"))
+		h.reportNow(0, runs("cat ~/.ssh/known_hosts"))
+		h.restrict()
+		check(t, h, "<p>Checking.</p><blockquote>💻 Running a command ×2</blockquote>")
+	})
+}
+
+// With the run gone there is nobody to ask, and the details stay hidden.
+func TestOutboundHidesToolDetailsOfAMissingRun(t *testing.T) {
+	h := newReplicaHarness(t)
+	h.o.q = missingRun{h.o.q}
+	h.report(0, runs("cat ~/.ssh/config"))
+	if got := h.last(1); clockless(got.text) != "<blockquote>💻 Running a command</blockquote>" {
+		t.Fatalf("steps = %q", got.text)
+	}
+}
+
+type missingRun struct{ outboundQueries }
+
+func (missingRun) ListTaskReplyPartsSince(context.Context, db.ListTaskReplyPartsSinceParams) ([]db.ListTaskReplyPartsSinceRow, error) {
+	return nil, nil
 }

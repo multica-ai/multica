@@ -94,6 +94,8 @@ var stepIcons = map[wecom.StepKind]string{
 type stepLine struct {
 	icon string
 	text string
+	// plain is the text without anything the tool was given.
+	plain string
 	// count is how many times in a row the step was taken.
 	count int
 	// transient marks a line that stands in until the first real step.
@@ -125,6 +127,21 @@ func (f *stepFeed) add(line stepLine) {
 	if len(f.lines) > maxStepLines {
 		f.lines = append(f.lines[:0], f.lines[len(f.lines)-maxStepLines:]...)
 	}
+}
+
+// hideDetails leaves out what the tools of the kept steps were given. Steps
+// that then read the same become one line, as they do in add.
+func (f *stepFeed) hideDetails() {
+	lines := f.lines[:0]
+	for _, line := range f.lines {
+		line.text = line.plain
+		if n := len(lines); n > 0 && lines[n-1].icon == line.icon && lines[n-1].text == line.text {
+			lines[n-1].count += line.count
+			continue
+		}
+		lines = append(lines, line)
+	}
+	f.lines = lines
 }
 
 // render is the quote block, or nothing when no step is showing. elapsed is
@@ -223,6 +240,10 @@ func (st *streamState) add(frame streamFrame) {
 // render is the message body for what the stream holds now: the text, then the
 // steps. Empty when there is neither. Caller holds Outbound.mu.
 func (st *streamState) render(now time.Time) string {
+	if st.restricted {
+		// A step may have been kept before the agent began to hide them.
+		st.steps.hideDetails()
+	}
 	block := st.steps.render(now.Sub(st.startedAt))
 	budget := maxMessageUnits - utf16Units(block)
 	text := st.accumulated
@@ -278,19 +299,24 @@ func (o *Outbound) catchUp(ctx context.Context, target *replyTarget, st *streamS
 	if err != nil {
 		return false, err
 	}
+	// No row at all is a run that is gone, and nobody to ask.
+	restricted := len(rows) == 0 || rows[0].ToolDetailsRestricted
 	frames := make([]streamFrame, 0, len(rows))
 	for _, row := range rows {
+		if !row.Seq.Valid {
+			continue
+		}
 		payload := protocol.TaskMessagePayload{
-			Seq: int(row.Seq), Type: row.Type, Tool: row.Tool.String, Content: row.Content.String,
+			Seq: int(row.Seq.Int32), Type: row.Type.String, Tool: row.Tool.String, Content: row.Content.String,
 		}
 		if len(row.Input) > 0 {
 			_ = json.Unmarshal(row.Input, &payload.Input)
 		}
-		frames = append(frames, o.frameFor(target, payload, row.ToolDetailsRestricted))
+		frames = append(frames, o.frameFor(target, payload, restricted))
 	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	st.readFailures = 0
+	st.readFailures, st.restricted = 0, restricted
 	for _, frame := range frames {
 		// A batch the daemon sent again is in the transcript twice.
 		if frame.seq > st.seq {
@@ -332,7 +358,11 @@ func (o *Outbound) stepFor(target *replyTarget, payload protocol.TaskMessagePayl
 	if !ok {
 		return stepLine{}, false
 	}
-	return stepLine{icon: stepIcons[step.Kind], text: clipMiddle(step.Text, maxStepRunes)}, true
+	// Without its details a step is still the same kind of step.
+	plain, _ := wecom.DescribeStep(payload.WithoutToolDetails(), wecom.LocaleEn, detail)
+	return stepLine{
+		icon: stepIcons[step.Kind], text: clipMiddle(step.Text, maxStepRunes), plain: clipMiddle(plain.Text, maxStepRunes),
+	}, true
 }
 
 // shellWrapper matches a command handed to a shell to run: `bash -lc "…"`,
@@ -470,7 +500,7 @@ func (o *Outbound) handleTaskProgress(e events.Event) {
 	}
 	starting := wecom.StartingStep(wecom.LocaleEn)
 	o.advanceStream(ctx, target, turn, streamFrame{step: &stepLine{
-		icon: stepIcons[starting.Kind], text: starting.Text, transient: true,
+		icon: stepIcons[starting.Kind], text: starting.Text, plain: starting.Text, transient: true,
 	}})
 }
 
