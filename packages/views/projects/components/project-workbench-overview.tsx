@@ -7,7 +7,6 @@ import { PanelDisclosure } from "../../layout/panel-nav";
 import {
   Check,
   ChevronRight,
-  User,
 } from "@multica/ui/icons";
 import { cn } from "@multica/ui/lib/utils";
 import { Button } from "@multica/ui/components/ui/button";
@@ -39,9 +38,12 @@ import {
   useProjectPriorityLabels,
   useProjectStatusLabels,
 } from "./labels";
+import { ArchivedProjectTag } from "./project-archive";
+import { ProjectIdentity } from "./project-identity";
 import { ProjectAccessControl } from "./project-access";
 import { ProjectDueDatePicker } from "./project-due-date-picker";
 import { ProjectLeadPicker } from "./project-lead-picker";
+import { ProjectLeadValue } from "./project-lead-value";
 import { ProjectResourcesSection } from "./project-resources-section";
 import { ProjectStartDatePicker } from "./project-start-date-picker";
 
@@ -101,9 +103,12 @@ export function ProjectWorkbenchOverview({
       <div className="mx-auto max-w-2xl space-y-6">
         {/* Title + Flush-Left Core Properties Strip */}
         <div className="border-b border-border/60 pb-4">
-          <h2 className="text-title font-semibold tracking-tight text-foreground">
-            {project.title}
-          </h2>
+          <div className="flex items-center justify-between gap-3">
+            <h2 className="flex min-w-0 flex-1">
+              <ProjectIdentity project={project} onUpdate={onUpdate} />
+            </h2>
+            {isArchived && <ArchivedProjectTag />}
+          </div>
 
           {/* -mx-1.5 aligns the inner text/glyph of both the first item and any
               wrapped More properties toggle flush with the project title above. */}
@@ -158,22 +163,10 @@ export function ProjectWorkbenchOverview({
                   data-testid="project-overview-lead-trigger"
                   className={INLINE_PROPERTY_TRIGGER}
                 >
-                  {project.lead_type && project.lead_id ? (
-                    <>
-                      <ActorAvatar
-                        actorType={project.lead_type}
-                        actorId={project.lead_id}
-                        size="xs"
-                        showStatusDot
-                      />
-                      <span className="max-w-[140px] truncate">{leadName}</span>
-                    </>
-                  ) : (
-                    <>
-                      <User className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-                      <span className="text-muted-foreground">{t(($) => $.lead.no_lead)}</span>
-                    </>
-                  )}
+                  <ProjectLeadValue
+                    lead={project.lead_type && project.lead_id ? { type: project.lead_type, id: project.lead_id } : null}
+                    name={leadName}
+                  />
                 </button>
               )}
             />

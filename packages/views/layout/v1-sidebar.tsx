@@ -1,5 +1,6 @@
 "use client";
 
+import { AnimatedHeight } from "@multica/ui/components/ui/animated-height";
 import { ProjectReplyMark, useHasUnlistedReplies } from "../projects/components/project-chat-activity";
 import {
   useCallback,
@@ -81,6 +82,7 @@ import {
   type BuiltinViewKey,
   type SidebarViewItem,
 } from "@multica/core/issue-views/sidebar-views";
+import { MULTICA_V1_FLAG } from "@multica/core/feature-flags";
 import { issueViewTarget } from "@multica/core/issue-views/view-target";
 import { isIssueUuid } from "@multica/core/issues/canonical-id";
 import { issueDetailOptions } from "@multica/core/issues/queries";
@@ -112,6 +114,7 @@ import { SidebarTrigger, useSidebar } from "@multica/ui/components/ui/sidebar";
 import { Switch } from "@multica/ui/components/ui/switch";
 import { cn } from "@multica/ui/lib/utils";
 import { useRowMenu } from "../common/point-menu";
+import { SidebarProjectMenu } from "./sidebar-project-menu";
 import { ActionShortcutKeycaps } from "../common/shortcut-keycaps";
 import { DocTree } from "../docs/components/doc-tree";
 import {
@@ -127,6 +130,7 @@ import { AppLink, useNavigation } from "../navigation";
 import { ProjectIcon } from "../projects/components/project-icon";
 import { WorkspaceAvatar } from "../workspace/workspace-avatar";
 import { AccountMenu } from "./account-menu";
+import type { TourAnchor } from "@multica/core/layout-tour";
 import { useAppShell } from "./app-shell-context";
 import { NewIssueButton, SearchButton } from "./global-actions";
 import { TrialStatus } from "../billing/trial-status";
@@ -163,7 +167,6 @@ import {
   resolveV1SidebarAgents,
   resolveV1SidebarProjects,
   squadEntryKey,
-  useV1SidebarActions,
   useV1SidebarPrefs,
   useV1SidebarStore,
   type V1AgentEntryKey,
@@ -173,6 +176,7 @@ import {
   type V1TopGlobalItemKey,
   type V1WorkspaceSidebarPrefs,
 } from "@multica/core/navigation";
+import { useV1SidebarEdits } from "./use-v1-sidebar-edits";
 
 const EMPTY_PROJECTS: Project[] = [];
 const EMPTY_SQUADS: Squad[] = [];
@@ -206,11 +210,13 @@ function TopNavRow({
   label,
   active,
   badge,
+  tourAnchor,
   onContextMenu,
 }: {
   href: string;
   icon: IconComponent;
   label: string;
+  tourAnchor?: TourAnchor;
   active: boolean;
   badge?: ReactNode;
   onContextMenu?: (event: ReactMouseEvent<HTMLElement>) => void;
@@ -220,6 +226,7 @@ function TopNavRow({
       <AppLink
         href={href}
         data-mc="nav-item"
+        data-tour-anchor={tourAnchor}
         aria-current={active ? "page" : undefined}
         onContextMenu={onContextMenu}
         className={cn(
@@ -345,11 +352,11 @@ function AgentSidebarRow({
 function ProjectSidebarRow({
   entry,
   href,
-  onRemove,
+  guest,
 }: {
   entry: V1SidebarProjectEntry;
   href: string;
-  onRemove?: () => void;
+  guest: boolean;
 }) {
   const { t } = useT("layout");
   const { push } = useNavigation();
@@ -396,22 +403,15 @@ function ProjectSidebarRow({
         <span className="min-w-0 flex-1 truncate">{entry.project.title}</span>
         <ProjectReplyMark projectId={entry.project.id} className={V1_UNREAD_DOT_SLOT_CLASS} />
       </AppLink>
-      {rowMenu.menu.point ? (
+      {!guest ? (
+        <SidebarProjectMenu project={entry.project} rowMenu={rowMenu} />
+      ) : rowMenu.menu.point ? (
         <DropdownMenu open={rowMenu.menu.open} onOpenChange={rowMenu.onOpenChange}>
           <DropdownMenuContent align="start" anchor={rowMenu.anchor} className="w-auto min-w-48">
             <DropdownMenuItem onClick={() => push(href)}>
               <Folder />
               {t(($) => $.v1.open_project)}
             </DropdownMenuItem>
-            {onRemove ? (
-              <>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem onClick={onRemove}>
-                  <EyeOff />
-                  {t(($) => $.v1.remove_from_sidebar)}
-                </DropdownMenuItem>
-              </>
-            ) : null}
           </DropdownMenuContent>
         </DropdownMenu>
       ) : null}
@@ -930,6 +930,44 @@ function readySections(
   return end < 0 ? order : order.slice(0, end);
 }
 
+// Reserve space for up to five unpinned rows without guessing membership.
+// A custom list may have a different height, so ease the difference locally.
+function ProjectRows({
+  loading,
+  projects,
+  pinnedIds,
+  rail = false,
+  children,
+}: {
+  loading?: boolean;
+  projects: readonly Project[];
+  pinnedIds: ReadonlySet<string>;
+  rail?: boolean;
+  children: ReactNode;
+}) {
+  const slots = loading
+    ? projects.filter((project) => !project.archived_at && !pinnedIds.has(project.id)).slice(0, 5)
+    : [];
+  return (
+    <AnimatedHeight reserveHeight contentClassName={rail ? "flex flex-col items-center gap-0.5" : undefined}>
+      {loading && slots.length > 0 ? (
+        <div aria-busy="true" className={rail ? "space-y-0.5" : "space-y-px"}>
+          {slots.map(({ id }) => (
+            <div key={id} className={rail ? "size-8 p-2" : "flex h-7 items-center px-2"}>
+              <div className={cn("rounded-sm bg-muted", rail ? "size-4" : "h-3 w-2/3")} />
+            </div>
+          ))}
+          {!rail && <div className="h-[26px]" />}
+        </div>
+      ) : children}
+    </AnimatedHeight>
+  );
+}
+
+function projectPinIds(pins: readonly PinnedItem[]) {
+  return pins.filter(pin => pin.item_type === "project").map(pin => pin.item_id);
+}
+
 function V1WorkspaceSidebarContent({
   showCollapseButton,
   footerSlot,
@@ -942,16 +980,18 @@ function V1WorkspaceSidebarContent({
   const p = useWorkspacePaths();
   const { pathname, searchParams, push, getShareableUrl } = useNavigation();
   const shell = useAppShell();
-  const wsId = useCurrentWorkspace()?.id ?? "";
+  const workspace = useCurrentWorkspace();
+  const wsId = workspace?.id ?? "";
+  const workbenchEnabled = workspace?.feature_flags?.[MULTICA_V1_FLAG] === true;
   const userId = useAuthStore((s) => s.user?.id);
   const { role, isLoading: roleLoading } = useCurrentMember(wsId);
   const guest = role === "guest";
   const memberWsId = !guest && wsId ? wsId : undefined;
   const openModal = useModalStore((s) => s.open);
 
-  const prefs = useV1SidebarPrefs(wsId);
+  const prefs = useV1SidebarPrefs(wsId, { projects: !guest && !roleLoading });
   const layoutLoading = isLayoutLoading(roleLoading, guest, prefs.loading);
-  const v1Actions = useV1SidebarActions(wsId);
+  const v1Actions = useV1SidebarEdits(wsId, { projects: !guest && !roleLoading });
   const { inboxUnread, inboxUpdates, inboxWorkingCount, inboxWorkingTooltip } = useV1InboxSidebarCounts({
     wsId,
     guest,
@@ -1054,18 +1094,22 @@ function V1WorkspaceSidebarContent({
     [agents, squads, sessions, byAgent, activeAgentKey, userId, prefs],
   );
 
+  const pinsHidden = guest || hiddenSectionSet.has("pinned");
+  const pinnedIds = useMemo(() => new Set(pinsHidden ? [] : projectPinIds(pins.visible)), [pinsHidden, pins.visible]);
   const effectiveActivePinnedRoute = !hiddenSectionSet.has("pinned") && pins.isActivePinnedRoute;
 
+  const markedPins = pinsHidden || pins.pinnedCollapsed ? [] : projectPinIds(pins.displayed);
   const { visible: savedProjects, totalCount: totalProjectCount } = useMemo(
     () =>
       resolveV1SidebarProjects({
         projects,
+        pinnedIds,
         activeProjectId: effectiveActivePinnedRoute ? null : activeProjectId,
         userId,
         guest,
         prefs,
       }),
-    [projects, activeProjectId, effectiveActivePinnedRoute, userId, guest, prefs],
+    [projects, activeProjectId, effectiveActivePinnedRoute, userId, guest, prefs, pinnedIds],
   );
 
   const savedAgentKeys = useMemo(() => savedAgents.map((entry) => entry.key), [savedAgents]);
@@ -1397,7 +1441,7 @@ function V1WorkspaceSidebarContent({
               <span>
                 {guest ? t(($) => $.panels.work.shared_projects) : t(($) => $.nav.projects)}
               </span>
-              {prefs.projectsCollapsed && <ProjectReplyMark />}
+              {prefs.projectsCollapsed && <ProjectReplyMark exclude={markedPins} />}
               <ChevronRight
                 className={cn(
                   "size-3 transition-transform duration-150 ease-ui-out motion-reduce:transition-none",
@@ -1422,109 +1466,112 @@ function V1WorkspaceSidebarContent({
             ) : null}
           </div>
           <PanelDisclosure open={!prefs.projectsCollapsed}>
-            {totalProjectCount === 0 ? (
-              <div className="space-y-0.5 pt-0.5">
-                <p className="px-2 py-1 text-caption text-faint-foreground">
-                  {t(($) => $.v1.no_projects)}
-                </p>
-                {!guest ? (
-                  <button
-                    type="button"
-                    onClick={() => openModal("create-project")}
-                    className="flex h-7 w-full cursor-pointer items-center gap-2 rounded-nav-item px-2 text-label text-muted-foreground transition-colors outline-none hover:bg-sidebar-accent/60 hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
-                  >
-                    <span className="flex size-4 shrink-0 items-center justify-center">
-                      <Plus className="size-3.5" aria-hidden="true" />
-                    </span>
-                    <span className="min-w-0 truncate">{t(($) => $.v1.create_first_project)}</span>
-                  </button>
-                ) : null}
-              </div>
-            ) : visibleProjects.length === 0 ? (
-              <div className="space-y-0.5 pt-0.5">
-                <p className="px-2 py-1 text-caption text-muted-foreground">
-                  {t(($) => $.v1.no_sidebar_projects)}
-                </p>
-                {!guest ? (
-                  <>
-                    <AppLink
-                      href={p.projects()}
-                      data-mc="nav-item"
-                      aria-current={onAllProjects ? "page" : undefined}
-                      className={cn(
-                        "flex h-7 items-center gap-2 rounded-nav-item px-2 text-label transition-colors outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring",
-                        onAllProjects
-                          ? "bg-sidebar-accent font-medium text-sidebar-accent-foreground"
-                          : "bg-sidebar-accent/45 font-medium text-sidebar-foreground hover:bg-sidebar-accent/70 hover:text-foreground",
-                      )}
-                    >
-                      <span className="flex size-4 shrink-0 items-center justify-center">
-                        <ArrowRight className="size-3.5 text-muted-foreground" aria-hidden="true" />
-                      </span>
-                      <span className="min-w-0 flex-1 truncate">
-                        {t(($) => $.v1.browse_projects, { count: totalProjectCount })}
-                      </span>
-                      <ProjectReplyMark className={V1_UNREAD_DOT_SLOT_CLASS} />
-                    </AppLink>
+            <ProjectRows loading={prefs.projectsLoading} projects={projects} pinnedIds={pinnedIds}>
+              {totalProjectCount === 0 ? (
+                <div className="space-y-0.5 pt-0.5">
+                  <p className="px-2 py-1 text-caption text-faint-foreground">
+                    {t(($) => $.v1.no_projects)}
+                  </p>
+                  {!guest ? (
                     <button
                       type="button"
+                      data-tour-anchor={"create-project" satisfies TourAnchor}
                       onClick={() => openModal("create-project")}
-                      className="flex h-[26px] w-full cursor-pointer items-center gap-2 rounded-nav-item px-2 text-caption text-faint-foreground transition-colors outline-none hover:bg-sidebar-accent/60 hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
+                      className="flex h-7 w-full cursor-pointer items-center gap-2 rounded-nav-item px-2 text-label text-muted-foreground transition-colors outline-none hover:bg-sidebar-accent/60 hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
                     >
                       <span className="flex size-4 shrink-0 items-center justify-center">
-                        <Plus className="size-3" aria-hidden="true" />
+                        <Plus className="size-3.5" aria-hidden="true" />
                       </span>
-                      <span className="min-w-0 truncate">{t(($) => $.panels.work.new_project)}</span>
+                      <span className="min-w-0 truncate">{t(($) => $.v1.create_first_project)}</span>
                     </button>
-                  </>
-                ) : null}
-              </div>
-            ) : (
-              <DndContext
-                sensors={dndSensors}
-                collisionDetection={closestCenter}
-                onDragStart={handleSortDragStart}
-                onDragEnd={handleProjectDragEnd}
-                onDragCancel={handleSortDragCancel}
-              >
-                <SortableContext
-                  items={visibleProjectIds}
-                  strategy={verticalListSortingStrategy}
+                  ) : null}
+                </div>
+              ) : visibleProjects.length === 0 ? (
+                <div className="space-y-0.5 pt-0.5">
+                  <p className="px-2 py-1 text-caption text-muted-foreground">
+                    {t(($) => $.v1.no_sidebar_projects)}
+                  </p>
+                  {!guest ? (
+                    <>
+                      <AppLink
+                        href={p.projects()}
+                        data-mc="nav-item"
+                        aria-current={onAllProjects ? "page" : undefined}
+                        className={cn(
+                          "flex h-7 items-center gap-2 rounded-nav-item px-2 text-label transition-colors outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring",
+                          onAllProjects
+                            ? "bg-sidebar-accent font-medium text-sidebar-accent-foreground"
+                            : "bg-sidebar-accent/45 font-medium text-sidebar-foreground hover:bg-sidebar-accent/70 hover:text-foreground",
+                        )}
+                      >
+                        <span className="flex size-4 shrink-0 items-center justify-center">
+                          <ArrowRight className="size-3.5 text-muted-foreground" aria-hidden="true" />
+                        </span>
+                        <span className="min-w-0 flex-1 truncate">
+                          {t(($) => $.v1.browse_projects, { count: totalProjectCount })}
+                        </span>
+                        <ProjectReplyMark exclude={markedPins} className={V1_UNREAD_DOT_SLOT_CLASS} />
+                      </AppLink>
+                      <button
+                        type="button"
+                        onClick={() => openModal("create-project")}
+                        className="flex h-[26px] w-full cursor-pointer items-center gap-2 rounded-nav-item px-2 text-caption text-faint-foreground transition-colors outline-none hover:bg-sidebar-accent/60 hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
+                      >
+                        <span className="flex size-4 shrink-0 items-center justify-center">
+                          <Plus className="size-3" aria-hidden="true" />
+                        </span>
+                        <span className="min-w-0 truncate">{t(($) => $.panels.work.new_project)}</span>
+                      </button>
+                    </>
+                  ) : null}
+                </div>
+              ) : (
+                <DndContext
+                  sensors={dndSensors}
+                  collisionDetection={closestCenter}
+                  onDragStart={handleSortDragStart}
+                  onDragEnd={handleProjectDragEnd}
+                  onDragCancel={handleSortDragCancel}
                 >
-                  <ul className="space-y-px">
-                    {visibleProjects.map((entry) => (
-                      <ProjectSidebarRow
-                        key={entry.project.id}
-                        entry={entry}
-                        href={p.projectDetail(entry.project.id)}
-                        onRemove={guest ? undefined : () => v1Actions.removeProject(entry.project.id)}
-                      />
-                    ))}
-                    {!guest ? (
-                      <li>
-                        <AppLink
-                          href={p.projects()}
-                          data-mc="nav-item"
-                          aria-current={onAllProjects ? "page" : undefined}
-                          className={cn(
-                            "flex h-[26px] items-center gap-2 rounded-nav-item px-2 text-caption transition-colors outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring",
-                            onAllProjects
-                              ? "bg-sidebar-accent font-medium text-sidebar-accent-foreground"
-                              : "text-faint-foreground hover:bg-sidebar-accent/60 hover:text-foreground",
-                          )}
-                        >
-                          <span className="flex size-4 shrink-0 items-center justify-center">
-                            <MoreHorizontal className="size-3.5 shrink-0" aria-hidden="true" />
-                          </span>
-                          <span className="min-w-0 flex-1 truncate">{t(($) => $.v1.all_projects)}</span>
-                          <ProjectReplyMark exclude={visibleProjectIds} className={V1_UNREAD_DOT_SLOT_CLASS} />
-                        </AppLink>
-                      </li>
-                    ) : null}
-                  </ul>
-                </SortableContext>
-              </DndContext>
-            )}
+                  <SortableContext
+                    items={visibleProjectIds}
+                    strategy={verticalListSortingStrategy}
+                  >
+                    <ul className="space-y-px">
+                      {visibleProjects.map((entry) => (
+                        <ProjectSidebarRow
+                          key={entry.project.id}
+                          entry={entry}
+                          href={p.projectDetail(entry.project.id)}
+                          guest={guest}
+                        />
+                      ))}
+                      {!guest ? (
+                        <li>
+                          <AppLink
+                            href={p.projects()}
+                            data-mc="nav-item"
+                            aria-current={onAllProjects ? "page" : undefined}
+                            className={cn(
+                              "flex h-[26px] items-center gap-2 rounded-nav-item px-2 text-caption transition-colors outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring",
+                              onAllProjects
+                                ? "bg-sidebar-accent font-medium text-sidebar-accent-foreground"
+                                : "text-faint-foreground hover:bg-sidebar-accent/60 hover:text-foreground",
+                            )}
+                          >
+                            <span className="flex size-4 shrink-0 items-center justify-center">
+                              <MoreHorizontal className="size-3.5 shrink-0" aria-hidden="true" />
+                            </span>
+                            <span className="min-w-0 flex-1 truncate">{t(($) => $.v1.all_projects)}</span>
+                            <ProjectReplyMark exclude={[...markedPins, ...visibleProjectIds]} className={V1_UNREAD_DOT_SLOT_CLASS} />
+                          </AppLink>
+                        </li>
+                      ) : null}
+                    </ul>
+                  </SortableContext>
+                </DndContext>
+              )}
+            </ProjectRows>
           </PanelDisclosure>
         </section>
       );
@@ -1610,7 +1657,7 @@ function V1WorkspaceSidebarContent({
                   strategy={verticalListSortingStrategy}
                 >
                   {customIssueViews.map((item) => {
-                    const target = issueViewTarget(wsId, item.view, p);
+                    const target = issueViewTarget(wsId, item.view, p, workbenchEnabled);
                     const active =
                       !effectiveActivePinnedRoute &&
                       pathname === target.path &&
@@ -1757,6 +1804,7 @@ function V1WorkspaceSidebarContent({
             <AppLink
               href={p.inbox()}
               data-mc="nav-item"
+              data-tour-anchor={"inbox" satisfies TourAnchor}
               aria-current={onInbox ? "page" : undefined}
               onContextMenu={(event) =>
                 openSidebarMenu(event, { kind: "top", item: "inbox" })
@@ -1814,10 +1862,11 @@ function V1WorkspaceSidebarContent({
               ) : null}
             </AppLink>
           </li>
-          {wsId && !layoutLoading && !guest ? (
+          {wsId && !roleLoading && !guest ? (
             <TopNavRow
               href={p.chat()}
               icon={MessageSquare}
+              tourAnchor="chat"
               label={t(($) => $.nav.chat)}
               active={onChat}
               badge={
@@ -1893,6 +1942,7 @@ function V1WorkspaceSidebarContent({
                       aria-label={t(($) => $.nav.agents_and_squads)}
                       aria-current={onDirectory ? "page" : undefined}
                       data-slot="v1-directory-entry"
+                      data-tour-anchor={"agents" satisfies TourAnchor}
                       className={dockIconClass(onDirectory)}
                     >
                       <Users aria-hidden="true" className="size-[15px]" />
@@ -2044,7 +2094,7 @@ function V1CollapsedRailContent({
   const memberWsId = !guest && wsId ? wsId : undefined;
   const inSettingsMode = isV1SettingsPath(pathname, p);
 
-  const prefs = useV1SidebarPrefs(wsId);
+  const prefs = useV1SidebarPrefs(wsId, { projects: !guest && !roleLoading });
   const layoutLoading = isLayoutLoading(roleLoading, guest, prefs.loading);
   const builtinNav = useBuiltinViewNavigation();
   const builtinLabel = useBuiltinViewLabel();
@@ -2129,6 +2179,8 @@ function V1CollapsedRailContent({
     () => (guest ? ["projects", "issues"] : availableV1Sections(prefs.sectionOrder)),
     [guest, prefs.sectionOrder],
   );
+  const pinsHidden = guest || hiddenSectionSet.has("pinned");
+  const pinnedIds = useMemo(() => new Set(pinsHidden ? [] : projectPinIds(pins.visible)), [pinsHidden, pins.visible]);
   const effectiveActivePinnedRoute = !hiddenSectionSet.has("pinned") && pins.isActivePinnedRoute;
 
   const { visible: visibleAgents, totalCount: totalAgentCount } = useMemo(
@@ -2148,15 +2200,19 @@ function V1CollapsedRailContent({
     () =>
       resolveV1SidebarProjects({
         projects,
+        pinnedIds,
         activeProjectId: effectiveActivePinnedRoute ? null : activeProjectId,
         userId,
         guest,
         prefs,
       }),
-    [projects, activeProjectId, effectiveActivePinnedRoute, userId, guest, prefs],
+    [projects, activeProjectId, effectiveActivePinnedRoute, userId, guest, prefs, pinnedIds],
   );
 
   const visibleIds = visibleProjects.map(entry => entry.project.id);
+  if (!pinsHidden) {
+    visibleIds.push(...projectPinIds(pins.displayed));
+  }
   const unlistedReplies = useHasUnlistedReplies(visibleIds);
   const onInbox = isPathWithin(pathname, p.inbox());
   const onAllAgents = pathname === p.agents() || pathname === p.squads();
@@ -2287,38 +2343,41 @@ function V1CollapsedRailContent({
           className="flex flex-col items-center gap-0.5"
         >
           <span aria-hidden="true" className="my-1.5 h-px w-6 shrink-0 bg-sidebar-border" />
-          {visibleProjects.length > 0 && (
-            visibleProjects.map((entry) => (
-              <TooltipHint key={entry.project.id} label={entry.project.title} side="right">
+          <ProjectRows loading={prefs.projectsLoading} projects={projects} pinnedIds={pinnedIds} rail>
+            {visibleProjects.length > 0 && (
+              visibleProjects.map((entry) => (
+                <TooltipHint key={entry.project.id} label={entry.project.title} side="right">
+                  <AppLink
+                    href={p.projectDetail(entry.project.id)}
+                    aria-label={entry.project.title}
+                    aria-current={entry.active ? "page" : undefined}
+                    className={railItemClass(entry.active)}
+                  >
+                    <ProjectReplyMark projectId={entry.project.id} className={cn(V1_RAIL_DOT_CLASS, "bg-app-shell")} />
+                    <ProjectIcon
+                      project={entry.project}
+                      size="sm"
+                      className={cn(entry.active ? "text-foreground" : "text-muted-foreground")}
+                    />
+                  </AppLink>
+                </TooltipHint>
+              ))
+            )}
+            {(!visibleProjects.length || (!guest && unlistedReplies)) && (
+              <TooltipHint label={t(($) => $.v1.all_projects)} side="right">
                 <AppLink
-                  href={p.projectDetail(entry.project.id)}
-                  aria-label={entry.project.title}
-                  aria-current={entry.active ? "page" : undefined}
-                  className={railItemClass(entry.active)}
+                  href={p.projects()}
+                  data-tour-anchor={"create-project" satisfies TourAnchor}
+                  aria-label={t(($) => $.v1.all_projects)}
+                  aria-current={onAllProjects ? "page" : undefined}
+                  className={railItemClass(onAllProjects)}
                 >
-                  <ProjectReplyMark projectId={entry.project.id} className={cn(V1_RAIL_DOT_CLASS, "bg-app-shell")} />
-                  <ProjectIcon
-                    project={entry.project}
-                    size="sm"
-                    className={cn(entry.active ? "text-foreground" : "text-muted-foreground")}
-                  />
+                  <ProjectReplyMark exclude={visibleIds} className={cn(V1_RAIL_DOT_CLASS, "bg-app-shell")} />
+                  <Folder aria-hidden="true" className="size-[16px]" />
                 </AppLink>
               </TooltipHint>
-            ))
-          )}
-          {(!visibleProjects.length || (!guest && unlistedReplies)) && (
-            <TooltipHint label={t(($) => $.v1.all_projects)} side="right">
-              <AppLink
-                href={p.projects()}
-                aria-label={t(($) => $.v1.all_projects)}
-                aria-current={onAllProjects ? "page" : undefined}
-                className={railItemClass(onAllProjects)}
-              >
-                <ProjectReplyMark exclude={visibleIds} className={cn(V1_RAIL_DOT_CLASS, "bg-app-shell")} />
-                <Folder aria-hidden="true" className="size-[16px]" />
-              </AppLink>
-            </TooltipHint>
-          )}
+            )}
+          </ProjectRows>
         </div>
       );
     }
@@ -2427,6 +2486,7 @@ function V1CollapsedRailContent({
         <TooltipHint label={inboxRailLabel} side="right">
           <AppLink
             href={p.inbox()}
+            data-tour-anchor={"inbox" satisfies TourAnchor}
             aria-label={inboxRailLabel}
             aria-current={onInbox ? "page" : undefined}
             className={railItemClass(onInbox)}
@@ -2441,10 +2501,11 @@ function V1CollapsedRailContent({
             ) : null}
           </AppLink>
         </TooltipHint>
-        {wsId && !layoutLoading && !guest ? (
+        {wsId && !roleLoading && !guest ? (
           <TooltipHint label={t(($) => $.nav.chat)} side="right">
             <AppLink
               href={p.chat()}
+              data-tour-anchor={"chat" satisfies TourAnchor}
               aria-label={
                 chatUnread > 0
                   ? `${t(($) => $.nav.chat)} · ${chatUnread > 99 ? "99+" : chatUnread}`
@@ -2518,6 +2579,7 @@ function V1CollapsedRailContent({
                   <TooltipHint label={t(($) => $.nav.agents_and_squads)} side="right">
                     <AppLink
                       href={p.agents()}
+                      data-tour-anchor={"agents" satisfies TourAnchor}
                       aria-label={t(($) => $.nav.agents_and_squads)}
                       aria-current={onDirectory ? "page" : undefined}
                       className={railItemClass(onDirectory)}

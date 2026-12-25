@@ -480,12 +480,13 @@ func (h *Handler) TriggerIssueWakeup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	svc := service.IssueWakeupService{Tasks: h.TaskService}
+	actedAt := h.agentTriggerTime(r.Context())
 	if err := svc.Trigger(r.Context(), issue.ID, id, member); err != nil {
 		wakeupError(w, err)
 		return
 	}
 	actorType, actorID := h.resolveActor(r, requestUserID(r), uuidToString(issue.WorkspaceID))
-	h.archiveActorInboxOnAgentTrigger(r.Context(), uuidToString(issue.WorkspaceID), uuidToString(issue.ID), actorType, actorID)
+	h.archiveActorInboxOnAgentTrigger(r.Context(), uuidToString(issue.WorkspaceID), uuidToString(issue.ID), actorType, actorID, actedAt)
 	w.WriteHeader(http.StatusNoContent)
 }
 

@@ -287,9 +287,10 @@ func TestTwoFactorEnrollAndSignIn(t *testing.T) {
 			authCookie = cookie
 		}
 	}
-	if authCookie == nil || authCookie.Value != login.Token {
+	if authCookie == nil {
 		t.Fatal("the second step must set the auth cookie")
 	}
+	requireSplitLoginSessions(t, authCookie.Value, login.Token)
 	meReq = httptest.NewRequest(http.MethodGet, "/api/me", nil)
 	meReq.AddCookie(authCookie)
 	var me UserResponse

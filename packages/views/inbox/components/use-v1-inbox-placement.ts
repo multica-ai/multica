@@ -6,6 +6,7 @@ import { useFeatureEnabled } from "@multica/core/config";
 import { myPendingAppRequestsOptions } from "@multica/core/connected-apps";
 import { COMPOSIO_MCP_APPS_FLAG } from "@multica/core/feature-flags";
 import { useInboxSelectionStore } from "@multica/core/inbox/selection-store";
+import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
 import { useIsGuest } from "@multica/core/permissions";
 import type { AppRequest, InboxItem } from "@multica/core/types";
 import type { IssueActivityState } from "../../issues/surface/activity";
@@ -31,6 +32,7 @@ export function useV1InboxPlacement(
   appRequestsLoading: boolean;
 } {
   const safeWsId = wsId ?? "";
+  const { categoryOf } = useIssueStatuses(enabled ? safeWsId : "");
   const isGuest = useIsGuest(safeWsId);
   const appsEnabled = useFeatureEnabled(COMPOSIO_MCP_APPS_FLAG, false);
   const canQueryPendingApps = enabled && !isGuest && appsEnabled && !!safeWsId;
@@ -47,12 +49,13 @@ export function useV1InboxPlacement(
     () =>
       buildV1InboxPlacement({
         items: (enabled && rawInboxItems) || EMPTY_ITEMS,
+        categoryOf,
         activityByIssueId,
         waitingIssueIds,
         pendingAppRequests,
         openRow,
       }),
-    [enabled, rawInboxItems, activityByIssueId, waitingIssueIds, pendingAppRequests, openRow],
+    [enabled, rawInboxItems, categoryOf, activityByIssueId, waitingIssueIds, pendingAppRequests, openRow],
   );
   return { placement, waiting, appRequestsLoading };
 }

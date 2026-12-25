@@ -311,6 +311,19 @@ describe("built-in and legacy themes", () => {
     expect(findBuiltInTheme("notion")).toBeUndefined();
   });
 
+  it("gives only Default's light mode its own in progress mark", () => {
+    const names = ["status-started", "status-started-foreground"];
+    const mark = "oklch(0.79 0.165 80)";
+    expect(defaults.tokens.light).toMatchObject({ "status-in-progress": mark, "status-started": mark });
+    expect(defaults.tokens.dark).toEqual({});
+    // Other themes keep the colour their projects and custom statuses derive from --warning.
+    for (const theme of LEGACY_BUILT_IN_THEMES) {
+      for (const tokens of [theme.tokens.light, theme.tokens.dark]) {
+        expect(names.filter((name) => name in tokens), theme.id).toEqual([]);
+      }
+    }
+  });
+
   it("set only public variables, and their CSS passes the same check as installed themes", () => {
     expect(new Set(allThemes.map((t) => t.id)).size).toBe(allThemes.length);
     for (const theme of allThemes) {

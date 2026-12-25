@@ -11,12 +11,14 @@ import (
 	"testing"
 )
 
-// workspaceTeardownIndexedTables have no index on workspace_id, so teardown
-// must reach their rows through an owner key or a dedicated partial index
-// (MUL-11574). A DELETE by workspace_id alone reads the whole table.
+// workspaceTeardownIndexedTables must be reached through an index. All but
+// project_member_chat have none on workspace_id, so teardown needs an owner key
+// or a dedicated partial index for them (MUL-11574): a DELETE by workspace_id
+// alone reads the whole table.
 var workspaceTeardownIndexedTables = []string{
 	"activity_log", "comment_reaction", "feedback", "issue_reaction",
-	"lark_binding_token", "webhook_delivery", "workspace_invitation",
+	"lark_binding_token", "project_member_chat", "webhook_delivery",
+	"workspace_invitation",
 }
 
 // TestWorkspaceTeardownReachesLeafTablesThroughIndexes explains every

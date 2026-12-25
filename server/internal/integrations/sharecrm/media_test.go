@@ -119,6 +119,30 @@ func TestMediaResolver_HappyPathAndIntentLedger(t *testing.T) {
 	}
 }
 
+func TestMediaResolver_RecordsImageSize(t *testing.T) {
+	png := []byte("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x50\x00\x00\x00\x28\x08\x02\x00\x00\x00\xe6\x02\xea\x56")
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write(png)
+	}))
+	t.Cleanup(server.Close)
+
+	store := newFakeStorage()
+	ledger := &fakeLedger{owned: true}
+	resolver := NewMediaResolver(store, ledger, nil).(*sharecrmMediaResolver)
+	resolver.http.Transport = server.Client().Transport
+
+	inst, messageID, msg := mediaFixture(server.URL+"/a.png?token=supersecret", server.URL+"/a.png")
+	got := resolver.ResolveMedia(context.Background(), inst, engine.ResolvedIdentity{}, pgtype.UUID{}, messageID, msg)
+	if len(got.MediaRefs) != 2 {
+		t.Fatalf("media refs = %+v", got.MediaRefs)
+	}
+	for _, ref := range got.MediaRefs {
+		if ref.ImageSize.Width != 80 || ref.ImageSize.Height != 40 {
+			t.Fatalf("image size = %+v, want 80x40", ref.ImageSize)
+		}
+	}
+}
+
 func TestMediaResolver_RejectsSVG(t *testing.T) {
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write(svgBytes)

@@ -26,7 +26,9 @@ import { useSidebarTreeStore } from "@multica/core/issues/stores/sidebar-tree-st
 import { useDeletePin, useReorderPins } from "@multica/core/pins/mutations";
 import { useIssueUnread } from "@multica/core/issues/unread";
 import { useWorkspacePaths, issueRouteRef } from "@multica/core/paths";
-import type { Issue, PinnedItem } from "@multica/core/types";
+import type { Issue, PinnedItem, Project } from "@multica/core/types";
+import { useRowMenu } from "../../common/point-menu";
+import { SidebarProjectMenu } from "../sidebar-project-menu";
 import { AppLink } from "../../navigation";
 import { IssueActionsContextMenu } from "../../issues/actions";
 import { useStatusLabel } from "../../issues/utils/status-label";
@@ -122,6 +124,7 @@ export function usePanelPins(
     expanded,
     limit,
     isActivePinnedRoute,
+    pinnedCollapsed,
     isPinActive,
     setExpanded: (next: boolean) => setExpandedWsId(next ? wsId ?? null : null),
     setLocalPinned,
@@ -286,6 +289,7 @@ function SortablePinItem({
   labelSuffix,
   trailing,
   issue,
+  project,
   v1 = false,
 }: {
   pin: PinnedItem;
@@ -303,14 +307,20 @@ function SortablePinItem({
   trailing?: React.ReactNode;
   /** A pinned issue's row opens the issue context menu on right-click. */
   issue?: Issue;
+  project?: Project;
   v1?: boolean;
 }) {
   const { t } = useT("layout");
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortableRow(pin.id);
 
+  const rowMenu = useRowMenu();
   const row = (
     <div
       {...panelRowAnchor(active)}
+      onContextMenu={project ? (event) => {
+        event.stopPropagation();
+        rowMenu.openAtPointer(event);
+      } : undefined}
       className={cn(
         PANEL_ROW_CLASS,
         panelRowStateClass(active),
@@ -359,6 +369,7 @@ function SortablePinItem({
       {...listeners}
     >
       {issue ? <IssueActionsContextMenu issue={issue}>{row}</IssueActionsContextMenu> : row}
+      {project && <SidebarProjectMenu project={project} rowMenu={rowMenu} />}
       <TooltipHint label={t(($) => $.sidebar.unpin_tooltip)}>
         <button
           type="button"
@@ -476,6 +487,7 @@ function PinRow({
       href={p.projectDetail(pin.item_id)}
       onUnpin={onUnpin}
       label={project.title}
+      project={v1 ? project : undefined}
       active={active}
       v1={v1}
       labelSuffix={project.visibility === "private" && <PrivateProjectLock />}

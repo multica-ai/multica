@@ -244,7 +244,7 @@ func newTestResolver(storage mediaStorage, ledger engine.MediaIntentLedger, send
 // through decryptToFile.
 func TestResolveMediaStoresTheDecryptedFile(t *testing.T) {
 	t.Parallel()
-	plaintext := []byte("\x89PNG\r\n\x1a\n" + strings.Repeat("pixels", 500))
+	plaintext := []byte("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x50\x00\x00\x00\x28\x08\x02\x00\x00\x00\xe6\x02\xea\x56" + strings.Repeat("pixels", 500))
 	srv := cosServer(t, plaintext, `attachment; filename*=UTF-8''%E5%AD%A3%E6%8A%A5.png`)
 	defer srv.Close()
 
@@ -288,6 +288,9 @@ func TestResolveMediaStoresTheDecryptedFile(t *testing.T) {
 			}
 			if ref.MimeType != "image/png" {
 				t.Errorf("mime = %q, want image/png from the .png extension", ref.MimeType)
+			}
+			if ref.ImageSize.Width != 80 || ref.ImageSize.Height != 40 {
+				t.Errorf("image size = %+v, want 80x40", ref.ImageSize)
 			}
 			if ref.SizeBytes != int64(len(plaintext)) {
 				t.Errorf("size = %d, want the decrypted length %d", ref.SizeBytes, len(plaintext))

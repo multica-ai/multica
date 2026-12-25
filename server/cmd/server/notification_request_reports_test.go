@@ -846,9 +846,13 @@ func TestRequestReports_FollowingHandoffsLive(t *testing.T) {
 		_, other := fx.ask(t, me, "", fx.workerB)
 		step := fx.say(t, fx.workerA, runs[0], ask, "looking")
 		report := fx.say(t, fx.workerA, runs[0], ask, "done")
-		fx.f.Exec(t, `UPDATE inbox_item SET read = true WHERE recipient_id = $1 AND issue_id = $2`, me, fx.issueID)
+		fx.f.Exec(t, `UPDATE inbox_item SET read = true, settled_at = now() WHERE recipient_id = $1 AND issue_id = $2`, me, fx.issueID)
 		fx.complete(t, fx.workerA, runs[0])
 		fx.wantResults(t, "while the other request runs", me, step, report)
+		if n := fx.f.Count(t, `SELECT count(*) FROM inbox_item WHERE recipient_id = $1 AND issue_id = $2
+			AND settled_at IS NOT NULL AND details->>'comment_id' = $3`, me, fx.issueID, report); n != 0 {
+			t.Error("the result is still settled by what was asked before it arrived")
+		}
 
 		handoff := map[string]bool{}
 		rows, err := testPool.Query(t.Context(), `
@@ -1596,4 +1600,307 @@ func TestRequestReports_FailedTogether(t *testing.T) {
 	fx.wantResults(t, "while the retry waits", me)
 	fx.complete(t, fx.workerB, retry)
 	fx.wantResults(t, "after a retry with nothing to add", me, report)
+}
+
+// While a coordinator takes a failed run over, the request stays open and the
+// failure is not announced. When nobody takes it over, for example because the
+// issue is closed, the report that was waiting is all there is to deliver.
+func TestRequestReports_FailedRunNobodyTakesOver(t *testing.T) {
+	// failHelper has the leader hand the work to workerA, whose run reports and
+	// then fails for good.
+	failHelper := func(t *testing.T, status string) (fx *requestFixture, me, report, signal string) {
+		t.Helper()
+		fx = newRequestFixture(t, testutil.Cols{"status": status})
+		me = fx.member(t, "me", "manual")
+		_, runs := fx.ask(t, me, "", fx.leaderID)
+		helper := fx.run(t, fx.workerA, testutil.Cols{"delegated_from_task_id": runs[0]})
+		fx.complete(t, fx.leaderID, runs[0])
+		report = fx.say(t, fx.workerA, helper, "", "fixed and merged")
+		fx.end(t, helper, "failed")
+		q := db.New(testPool)
+		task, err := q.GetAgentTask(t.Context(), parseUUID(helper))
+		if err != nil {
+			t.Fatal(err)
+		}
+		service.NewTaskService(q, testPool, nil, fx.bus).HandleFailedTasks(t.Context(), []db.AgentTaskQueue{task})
+		if err := testPool.QueryRow(t.Context(), `
+			SELECT id FROM comment WHERE source_task_id = $1 AND type = 'progress_update' AND recovery_settled_at IS NULL
+		`, helper).Scan(&signal); err != nil {
+			t.Fatalf("find the recovery signal: %v", err)
+		}
+		if got := countInboxRowsByType(t, me, fx.issueID, "task_failed"); got != 0 {
+			t.Fatalf("task_failed = %d, want 0 while a recovery is expected", got)
+		}
+		return fx, me, report, signal
+	}
+	recoveryRun := func(t *testing.T, fx *requestFixture) (id string) {
+		t.Helper()
+		if err := testPool.QueryRow(t.Context(), `
+			SELECT id FROM agent_task_queue WHERE issue_id = $1 AND trigger_evidence_kind = 'delegated_failure'
+		`, fx.issueID).Scan(&id); err != nil {
+			t.Fatalf("find the recovery run: %v", err)
+		}
+		return id
+	}
+
+	for _, status := range []string{"done", "cancelled", "backlog"} {
+		t.Run(status, func(t *testing.T) {
+			fx, me, report, _ := failHelper(t, status)
+			sweepReports(t, fx.bus)
+			fx.wantResults(t, "right after the failure", me)
+
+			fx.age(t, "20 minutes")
+			sweepReports(t, fx.bus)
+			fx.wantResults(t, "when nobody took over", me, report)
+			fx.wantUnread(t, "when nobody took over", me)
+			if got := pendingReports(t, fx.issueID); len(got) != 0 {
+				t.Fatalf("pending = %v, want none", got)
+			}
+			sweepReports(t, fx.bus)
+			fx.wantResults(t, "after another sweep", me, report)
+		})
+	}
+
+	t.Run("the coordinator is on it", func(t *testing.T) {
+		fx, me, _, _ := failHelper(t, "in_progress")
+		recovery := recoveryRun(t, fx)
+		// Its runtime goes away for a while. The run still has the signal.
+		fx.f.Exec(t, `UPDATE agent_task_queue SET runtime_id = $2 WHERE id = $1`, recovery, fx.offlineRuntime)
+		fx.age(t, "20 minutes")
+		sweepReports(t, fx.bus)
+		fx.wantResults(t, "while the recovery is queued", me)
+
+		fx.f.Exec(t, `UPDATE agent_task_queue SET runtime_id = $2, status = 'running', started_at = now() WHERE id = $1`, recovery, fx.onlineRuntime)
+		result := fx.say(t, fx.leaderID, recovery, "", "took it over, all done")
+		fx.complete(t, fx.leaderID, recovery)
+		fx.wantResults(t, "after the recovery", me, result)
+	})
+
+	// A coordinator that was already due to run on another request picks the
+	// signal up there, so the failed run's own request has nothing running.
+	t.Run("the coordinator is on it in another request", func(t *testing.T) {
+		fx, me, _, signal := failHelper(t, "done")
+		_, other := fx.ask(t, me, "", fx.leaderID)
+		fx.f.Exec(t, `UPDATE agent_task_queue SET coalesced_comment_ids = ARRAY[$2::uuid] WHERE id = $1`, other[0], signal)
+		fx.age(t, "20 minutes")
+		sweepReports(t, fx.bus)
+		fx.wantResults(t, "while the coordinator runs", me)
+
+		fx.f.Exec(t, `UPDATE comment SET recovery_settled_at = now() WHERE id = $1`, signal)
+		result := fx.say(t, fx.leaderID, other[0], "", "handled the failure too")
+		fx.complete(t, fx.leaderID, other[0])
+		sweepReports(t, fx.bus)
+		fx.wantResults(t, "after the coordinator", me, result)
+	})
+}
+
+// A report can outlive its issue: a server from before issue_pending_report
+// deletes the issue without it.
+func TestRequestReports_IssueGone(t *testing.T) {
+	fx := newRequestFixture(t, nil)
+	me := fx.member(t, "me", "manual")
+	ask, runs := fx.ask(t, me, "", fx.workerA)
+	kept := fx.say(t, fx.workerA, runs[0], ask, "still working")
+	gone := util.UUIDToString(dbid.NewV7())
+	for range 2 {
+		fx.f.Exec(t, `
+			INSERT INTO issue_pending_report (issue_id, comment_id, workspace_id, request_task_id)
+			VALUES ($1, $2, $3, $4)`,
+			gone, util.UUIDToString(dbid.NewV7()), testWorkspaceID, util.UUIDToString(dbid.NewV7()))
+	}
+
+	sweepReports(t, fx.bus)
+	if got := pendingReports(t, gone); len(got) != 0 {
+		t.Fatalf("pending on the deleted issue = %v, want none", got)
+	}
+	if got := pendingReports(t, fx.issueID); !slices.Equal(got, []string{kept}) {
+		t.Fatalf("pending on the live issue = %v, want [%s]", got, kept)
+	}
+}
+
+// Two agents work on one request, and nobody takes over the one that failed last.
+// The request stays open while the coordinator still works on the other. After
+// that, a report is delivered unless the run that wrote it has been dealt with.
+func TestRequestReports_LastFailureNobodyTakesOver(t *testing.T) {
+	type failures struct {
+		*requestFixture
+		me, root, leader, a, b string
+	}
+	setup := func(t *testing.T) *failures {
+		t.Helper()
+		fx := &failures{requestFixture: newRequestFixture(t, testutil.Cols{"status": "in_progress"})}
+		fx.me = fx.member(t, "me", "manual")
+		root, runs := fx.ask(t, fx.me, "", fx.leaderID)
+		fx.root, fx.leader = root, runs[0]
+		fx.a = fx.run(t, fx.workerA, testutil.Cols{"delegated_from_task_id": fx.leader})
+		fx.b = fx.run(t, fx.workerB, testutil.Cols{"delegated_from_task_id": fx.leader})
+		fx.complete(t, fx.leaderID, fx.leader)
+		return fx
+	}
+	fail := func(t *testing.T, fx *failures, run string) {
+		t.Helper()
+		fx.end(t, run, "failed")
+		q := db.New(testPool)
+		task, err := q.GetAgentTask(t.Context(), parseUUID(run))
+		if err != nil {
+			t.Fatal(err)
+		}
+		service.NewTaskService(q, testPool, nil, fx.bus).HandleFailedTasks(t.Context(), []db.AgentTaskQueue{task})
+	}
+	// carrier is the unfinished run that has the recovery signal of A.
+	carrier := func(t *testing.T, fx *failures) (id string) {
+		t.Helper()
+		if err := testPool.QueryRow(t.Context(), `
+			SELECT t.id FROM agent_task_queue t JOIN comment c ON c.id = t.trigger_comment_id
+			WHERE c.source_task_id = $1 AND c.type = 'progress_update' AND t.status = 'queued'
+		`, fx.a).Scan(&id); err != nil {
+			t.Fatalf("find the run that takes over: %v", err)
+		}
+		return id
+	}
+	// otherRequest has another agent hand the leader a second request, whose
+	// queued run then also takes the recovery signals.
+	otherRequest := func(t *testing.T, fx *failures) string {
+		t.Helper()
+		question, asked := fx.ask(t, fx.me, fx.root, fx.outsideID)
+		handoff := fx.say(t, fx.outsideID, asked[0], question, agentMention(fx.leaderID))
+		run := fx.run(t, fx.leaderID, testutil.Cols{
+			"status": "queued", "trigger_comment_id": handoff, "delegated_from_task_id": asked[0],
+		})
+		fx.complete(t, fx.outsideID, asked[0])
+		return run
+	}
+	closeIssue := func(t *testing.T, fx *failures) {
+		t.Helper()
+		fx.f.Exec(t, `UPDATE issue SET status = 'done' WHERE id = $1`, fx.issueID)
+	}
+
+	for _, tc := range []struct {
+		name string
+		// Who left a comment. A run that failed before the oldest waiting report
+		// is not among the runs that settlement loads.
+		aReports, bReports bool
+		// A's first attempt left the comment, and its automatic retry failed.
+		retried bool
+	}{
+		{name: "A reported", aReports: true},
+		{name: "A reported and was retried", aReports: true, retried: true},
+		{name: "B reported", bReports: true},
+	} {
+		t.Run("in another request/"+tc.name, func(t *testing.T) {
+			fx := setup(t)
+			other := otherRequest(t, fx)
+			if tc.aReports {
+				fx.say(t, fx.workerA, fx.a, fx.root, "A is still checking")
+			}
+			if tc.retried {
+				fx.end(t, fx.a, "failed")
+				fx.a = fx.run(t, fx.workerA, testutil.Cols{
+					"retry_of_task_id": fx.a, "parent_task_id": fx.a, "delegated_from_task_id": fx.leader,
+				})
+			}
+			fail(t, fx, fx.a)
+			run := carrier(t, fx)
+			if run != other {
+				t.Fatalf("taken over by %s, want the run of the other request %s", run, other)
+			}
+			fx.f.Exec(t, `
+				UPDATE agent_task_queue SET status = 'running', started_at = now(), delivered_comment_ids = ARRAY[trigger_comment_id]
+				WHERE id = $1`, run)
+			var want []string
+			if tc.bReports {
+				want = append(want, fx.say(t, fx.workerB, fx.b, fx.root, "B is still checking"))
+			}
+			closeIssue(t, fx)
+			fail(t, fx, fx.b)
+			fx.age(t, "20 minutes")
+			sweepReports(t, fx.bus)
+			fx.wantResults(t, "while the leader works on A", fx.me)
+
+			// What A had written is the leader's to report on now. What B had
+			// written is not: nobody takes B over.
+			want = append(want, fx.say(t, fx.leaderID, run, fx.root, "A is taken care of"))
+			fx.end(t, run, "completed")
+			settleRecoveries(t, run)
+			publishTaskCompletedEvent(fx.bus, fx.issueID, fx.leaderID, run)
+			sweepReports(t, fx.bus)
+			fx.wantResults(t, "after the leader", fx.me, want...)
+			if got := pendingReports(t, fx.issueID); len(got) != 0 {
+				t.Fatalf("pending = %v, want none", got)
+			}
+		})
+	}
+
+	// Nobody takes B over, which left nothing. The report that A left stands or
+	// falls with A's own run.
+	for _, tc := range []struct {
+		name  string
+		end   func(t *testing.T, fx *failures)
+		stays bool
+	}{
+		{name: "completed", stays: true, end: func(t *testing.T, fx *failures) {
+			fx.complete(t, fx.workerA, fx.a)
+		}},
+		{name: "completed by a retry", stays: true, end: func(t *testing.T, fx *failures) {
+			fx.end(t, fx.a, "failed")
+			fx.complete(t, fx.workerA, fx.run(t, fx.workerA, testutil.Cols{
+				"retry_of_task_id": fx.a, "parent_task_id": fx.a, "delegated_from_task_id": fx.leader,
+			}))
+		}},
+		{name: "cancelled", end: func(t *testing.T, fx *failures) {
+			fx.end(t, fx.a, "cancelled")
+			publishTaskCancelledEvent(fx.bus, fx.issueID, fx.workerA, fx.a)
+		}},
+	} {
+		t.Run("A was "+tc.name, func(t *testing.T) {
+			fx := setup(t)
+			var want []string
+			report := fx.say(t, fx.workerA, fx.a, fx.root, "A has something to say")
+			if tc.stays {
+				want = append(want, report)
+			}
+			tc.end(t, fx)
+			closeIssue(t, fx)
+			fail(t, fx, fx.b)
+			sweepReports(t, fx.bus)
+			fx.wantResults(t, "right after the failure", fx.me)
+			fx.age(t, "20 minutes")
+			sweepReports(t, fx.bus)
+			fx.wantResults(t, "when nobody took over", fx.me, want...)
+			if got := pendingReports(t, fx.issueID); len(got) != 0 {
+				t.Fatalf("pending = %v, want none", got)
+			}
+		})
+	}
+
+	t.Run("by a run whose runtime is offline", func(t *testing.T) {
+		fx := setup(t)
+		fx.say(t, fx.workerA, fx.a, fx.root, "A is still checking")
+		fail(t, fx, fx.a)
+		run := carrier(t, fx)
+		fx.f.Exec(t, `UPDATE agent_task_queue SET runtime_id = $2 WHERE id = $1`, run, fx.offlineRuntime)
+		closeIssue(t, fx)
+		fail(t, fx, fx.b)
+		fx.age(t, "20 minutes")
+		sweepReports(t, fx.bus)
+		fx.wantResults(t, "while the recovery is queued", fx.me)
+
+		fx.f.Exec(t, `
+			UPDATE agent_task_queue SET runtime_id = $2, status = 'running', started_at = now(), delivered_comment_ids = ARRAY[trigger_comment_id]
+			WHERE id = $1`, run, fx.onlineRuntime)
+		result := fx.say(t, fx.leaderID, run, fx.root, "all taken care of")
+		fx.end(t, run, "completed")
+		settleRecoveries(t, run)
+		publishTaskCompletedEvent(fx.bus, fx.issueID, fx.leaderID, run)
+		sweepReports(t, fx.bus)
+		fx.wantResults(t, "after the recovery", fx.me, result)
+	})
+}
+
+// settleRecoveries does what ending a run does to the recovery signals it got.
+func settleRecoveries(t *testing.T, run string) {
+	t.Helper()
+	if _, err := db.New(testPool).SettleDelegatedFailureRecoveriesForTask(t.Context(), parseUUID(run)); err != nil {
+		t.Fatalf("settle recovery signals: %v", err)
+	}
 }
