@@ -594,10 +594,16 @@ export function ProjectWorkbench({
     [issueSearch, t],
   );
 
+  const single = !showRight || compact;
   const showingTasks = expanded && !opening;
   const label = taskLabel(expanded || hasChoice || linkedStore || activeView ? layout : "board");
   const switcher = (
-    <div data-testid="project-switcher" className="inline-flex h-8 shrink-0 items-center rounded-lg bg-muted p-0.5 text-label font-medium text-muted-foreground @max-[700px]/workbench:absolute @max-[700px]/workbench:bottom-2 @max-[700px]/workbench:left-4">
+    <div data-testid="project-switcher" className={cn(
+      "inline-flex h-8 shrink-0 items-center rounded-lg bg-muted p-0.5 text-label font-medium text-muted-foreground",
+      single
+        ? "@max-[700px]/workbench:absolute @max-[700px]/workbench:bottom-2 @max-[700px]/workbench:left-4"
+        : "max-[901px]:[&_button[aria-pressed]]:px-1",
+    )}>
       <button
         type="button"
         aria-pressed={!showingTasks}
@@ -860,12 +866,11 @@ export function ProjectWorkbench({
   // Keep both panes mounted across toggles — including Expand Issues — so the
   // left Lead Agent chat retains its Virtuoso scroll position, open WorkLogs,
   // and live composer state with zero remount cost.
-  const single = !showRight || compact;
   const visiblePeekId = !expanded && showRight ? selectedIssueId : null;
   const visibleAnchorId = !expanded && showRight ? (peek?.anchorId ?? null) : null;
 
   const chatLayer = (
-    <div inert={expanded || (compact && showRight)} className={cn("h-full", single && "absolute inset-0")}>
+    <div inert={expanded || (compact && showRight)} className={cn("h-full", single ? "absolute inset-0" : "pt-12")}>
       <ProjectWorkbenchChat
         project={project}
         sessionId={sessionId}
@@ -897,8 +902,20 @@ export function ProjectWorkbench({
 
   return (
     <div ref={frame} data-testid="project-workbench" className="@container/workbench relative isolate flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-page-canvas">
-      <PageHeader className="relative @max-[700px]/workbench:h-22 @max-[700px]/workbench:pb-10">
-        <div className="flex min-w-0 max-w-[35cqw] shrink-0 items-center @max-[700px]/workbench:max-w-[38cqw]">
+      {/* Both modes size the identity from the chat pane. Only the action
+          area grows across the workspace when the board opens. Below 901px
+          the sidebar trigger also needs room in the split header. */}
+      <PageHeader className={cn(
+        "z-10",
+        single
+          ? "relative @max-[700px]/workbench:h-22 @max-[700px]/workbench:pb-10"
+          : "absolute inset-x-0 top-0 @container/project-header bg-page-canvas max-[901px]:gap-1",
+        !single && !showingTasks && "w-[var(--chat-width,48%)]",
+      )}>
+        <div className={cn(
+          "flex min-w-0 shrink-0 items-center",
+          single ? "max-w-[35cqw] @max-[700px]/workbench:max-w-[38cqw]" : "max-w-[clamp(48px,calc(var(--chat-width,360px)/2-144px),240px)]",
+        )}>
           <ProjectTitleButton project={project} compact />
         </div>
         {switcher}
@@ -938,7 +955,13 @@ export function ProjectWorkbench({
                         disabled={single}
                         onLayoutChanged={single ? undefined : onLayoutChanged}
                       >
-                        <ResizablePanel id="chat" defaultSize="48%" minSize={compact ? 0 : CHAT_MIN} style={{ overflow: "visible" }}>
+                        <ResizablePanel
+                          id="chat"
+                          defaultSize="48%"
+                          minSize={compact ? 0 : CHAT_MIN}
+                          onResize={({ inPixels }) => frame.current?.style.setProperty("--chat-width", `${inPixels}px`)}
+                          style={{ overflow: "visible" }}
+                        >
                           {chatLayer}
                         </ResizablePanel>
                         <ResizableHandle disabled={single} className={single ? "invisible" : "z-20"} />
@@ -960,7 +983,7 @@ export function ProjectWorkbench({
               data-mc="object-page"
               data-type="project"
               data-testid="project-workbench-expanded"
-              className={cn("absolute inset-0 z-10 flex min-h-0 min-w-0 flex-col bg-page-canvas", opening && "invisible")}
+              className={cn("absolute inset-0 z-10 flex min-h-0 min-w-0 flex-col bg-page-canvas", !single && "top-12", opening && "invisible")}
             >
               <ListAnchorContext.Provider value={anchor}>
                 {renderTasks()}
