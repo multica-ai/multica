@@ -471,8 +471,8 @@
         "description": "フローティングチャットで新しいチャットを始めます。"
       },
       "findInIssue": {
-        "label": "タスク内を検索",
-        "description": "開いているタスクの詳細を検索します。"
+        "label": "タスクまたはドキュメント内を検索",
+        "description": "開いているタスクまたはドキュメントを検索します。"
       },
       "archiveInboxItem": {
         "label": "通知をアーカイブ",

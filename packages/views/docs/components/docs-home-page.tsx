@@ -22,6 +22,7 @@ import { useT } from "../../i18n";
 import { usePrefetchDoc, useWarmDocPage } from "./use-prefetch-doc";
 import { DocNameDialog, useNewDoc, type DocNameForm } from "./doc-tree";
 import { DocsIntro } from "./docs-intro";
+import { DocsOverview, MIN_OVERVIEW_DOCS } from "./docs-overview";
 
 export function DocsHomePage({
   folderId = null,
@@ -211,6 +212,9 @@ export function DocsHomePage({
               renderList(folders, docs)
             ) : (
               <>
+                {(tree.data?.docs.length ?? 0) >= MIN_OVERVIEW_DOCS && tree.data && (
+                  <DocsOverview tree={tree.data} />
+                )}
                 {(workspaceFolders.length > 0 || workspaceDocs.length > 0) && (
                   <section>
                     {privateFolders.length + privateDocs.length > 0 && (

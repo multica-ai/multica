@@ -1185,9 +1185,10 @@ export class ApiClient {
       { endpoint: "GET /api/docs/search" },
     );
   }
-  async getDoc(id: string): Promise<Doc> {
+  /** `flush` has the server save what people are typing live before it answers. */
+  async getDoc(id: string, { flush = false }: { flush?: boolean } = {}): Promise<Doc> {
     return this.parseDoc(
-      await this.fetch<unknown>(`/api/docs/${id}`),
+      await this.fetch<unknown>(`/api/docs/${id}${flush ? "?flush=true" : ""}`),
       "GET /api/docs/{id}",
     );
   }

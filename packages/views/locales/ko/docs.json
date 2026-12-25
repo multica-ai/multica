@@ -15,12 +15,19 @@
     "copy_link": "링크 복사",
     "open_folder": "폴더 열기",
     "open_in_new_tab": "새 탭에서 열기",
-    "open_in_new_window": "새 창에서 열기"
+    "open_in_new_window": "새 창에서 열기",
+    "duplicate": "복제",
+    "copy_title": "{{title}} (사본)"
+  },
+  "home": {
+    "recently_viewed": "최근 본 문서",
+    "recently_updated": "최근 업데이트된 문서"
   },
   "errors": {
     "move": "항목을 이동할 수 없습니다",
     "delete": "항목을 삭제할 수 없습니다",
-    "save": "변경 사항을 저장할 수 없습니다"
+    "save": "변경 사항을 저장할 수 없습니다",
+    "duplicate": "문서를 복제하지 못했습니다"
   },
   "move": {
     "title": "‘{{title}}’ 이동",
@@ -88,7 +95,14 @@
     "restore": "이 버전 복원",
     "loading": "불러오는 중...",
     "from_discussion": "댓글에서: {{quote}}",
-    "from_doc_discussion": "문서 댓글에서"
+    "from_doc_discussion": "문서 댓글에서",
+    "show_changes": "변경 사항 보기",
+    "compare_with": "비교 대상",
+    "no_changes": "두 버전 사이에 변경 사항이 없습니다.",
+    "first_version": "첫 번째 버전이므로 비교할 이전 버전이 없습니다.",
+    "removed": "삭제됨",
+    "added": "추가됨",
+    "show_unchanged_other": "변경되지 않은 블록 {{count}}개 보기"
   },
   "not_found": {
     "title": "문서를 찾을 수 없습니다",
@@ -97,6 +111,7 @@
   "edited": "{{time}} 편집",
   "view_history": "기록 보기",
   "outline": "개요",
+  "find_placeholder": "문서에서 찾기...",
   "link_copied": "링크를 복사했습니다",
   "comments": {
     "title": "댓글",

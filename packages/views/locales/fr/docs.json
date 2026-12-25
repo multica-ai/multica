@@ -15,12 +15,19 @@
     "copy_link": "Copier le lien",
     "open_folder": "Ouvrir le dossier",
     "open_in_new_tab": "Ouvrir dans un nouvel onglet",
-    "open_in_new_window": "Ouvrir dans une nouvelle fenêtre"
+    "open_in_new_window": "Ouvrir dans une nouvelle fenêtre",
+    "duplicate": "Dupliquer",
+    "copy_title": "{{title}} (copie)"
+  },
+  "home": {
+    "recently_viewed": "Consultés récemment",
+    "recently_updated": "Modifiés récemment"
   },
   "errors": {
     "move": "Impossible de déplacer l'élément",
     "delete": "Impossible de supprimer l'élément",
-    "save": "Impossible d'enregistrer les modifications"
+    "save": "Impossible d'enregistrer les modifications",
+    "duplicate": "Impossible de dupliquer le document"
   },
   "move": {
     "title": "Déplacer « {{title}} »",
@@ -88,7 +95,15 @@
     "restore": "Restaurer cette version",
     "loading": "Chargement...",
     "from_discussion": "Depuis le commentaire : {{quote}}",
-    "from_doc_discussion": "Depuis un commentaire du document"
+    "from_doc_discussion": "Depuis un commentaire du document",
+    "show_changes": "Afficher les modifications",
+    "compare_with": "Comparer avec",
+    "no_changes": "Aucune modification entre ces versions.",
+    "first_version": "C'est la première version : il n'y en a pas d'antérieure à comparer.",
+    "removed": "Supprimé",
+    "added": "Ajouté",
+    "show_unchanged_one": "Afficher {{count}} bloc inchangé",
+    "show_unchanged_other": "Afficher {{count}} blocs inchangés"
   },
   "not_found": {
     "title": "Document introuvable",
@@ -97,6 +112,7 @@
   "edited": "Modifié {{time}}",
   "view_history": "Voir l'historique",
   "outline": "Plan",
+  "find_placeholder": "Rechercher dans le document...",
   "link_copied": "Lien copié",
   "comments": {
     "title": "Commentaires",

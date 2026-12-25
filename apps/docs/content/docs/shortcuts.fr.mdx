@@ -1,6 +1,6 @@
 ---
 title: Recherche, raccourcis et préférences
-description: Rechercher et exécuter des commandes avec ⌘K, piloter les tâches et les listes au clavier, consulter et modifier les raccourcis clavier, chercher du texte dans une tâche et régler vos préférences personnelles comme le thème, la langue et le fuseau horaire.
+description: Rechercher et exécuter des commandes avec ⌘K, piloter les tâches et les listes au clavier, consulter et modifier les raccourcis clavier, chercher du texte dans une tâche ou un document et régler vos préférences personnelles comme le thème, la langue et le fuseau horaire.
 ---
 
 import { Callout } from "fumadocs-ui/components/callout";
@@ -43,7 +43,7 @@ Appuyez sur `?` n'importe où hors d'un champ de saisie pour voir tous les racco
 | Changer la largeur de page | `⇧W` | `Shift+W` | Fait défiler la largeur de lecture entre Standard, Large et Pleine sur les tâches, documents, discussions et pages de détail. |
 | Afficher ou masquer la fenêtre de discussion | `⌘J` | `Ctrl+J` | À l'ouverture, le curseur se place dans la zone de saisie. Inactif sur la page Discussion et sur les écrans Web tactiles larges (utilisez l'onglet Discussion ou `G` `C`). Voir [Discuter depuis n'importe quelle page](/chat#discuter-depuis-nimporte-quelle-page). |
 | Demander à Multica | `⇧⌘J` | `Ctrl+Maj+J` | Démarre une nouvelle discussion dans la fenêtre flottante (inactif lorsque la fenêtre flottante n'est pas disponible). |
-| Rechercher dans la tâche | `⌘F` | `Ctrl+F` | Voir plus bas. |
+| Rechercher dans la tâche ou le document | `⌘F` | `Ctrl+F` | Voir plus bas. |
 | Archiver la notification | `E` | `E` | Sur la page Boîte de réception, archive la notification ouverte et ouvre la suivante. Dans l'onglet Archivées, remet celle qui est ouverte dans la boîte de réception. Voir [Boîte de réception](/inbox#traiter-les-notifications). |
 | Marquer comme terminé et archiver | `D` | `D` | Sur la page Boîte de réception, passe la tâche ouverte non terminée à Terminé, archive sa notification et ouvre la suivante. Annuler (`Z`) rétablit le statut précédent et la notification. Voir [Boîte de réception](/inbox#traiter-les-notifications). |
 | Se désabonner et archiver | `⇧E` | `Maj+E` | Sur la page Boîte de réception, vous désabonne de la tâche de la notification ouverte, l'archive et ouvre la suivante (disponible sur les tâches qui ne sont ni à vous ni à vos agents). Voir [Boîte de réception](/inbox#traiter-les-notifications). |
@@ -178,16 +178,16 @@ L'enregistrement refuse certaines combinaisons et en indique la raison sous les 
 - une combinaison déjà attribuée à une autre action, ou réservée aux touches fixes de liste et de filtre (`J`, `K`, `X`, `Space`, `/`). Une touche seule entre aussi en conflit avec toute séquence qui commence par elle : tant qu'Aller à la boîte de réception vaut `G` puis `I`, aucune autre action ne peut être `G` seul ;
 - une séquence sur une action hors **Navigation**, ou dont la première touche n'est pas une simple lettre, un chiffre ou un symbole ;
 - les combinaisons réservées au navigateur, à la fenêtre de bureau ou au système, comme `⌘T`, `⌘W`, `⌘R`, `⌘Q`, `⌘,`, les touches d'édition (copier, coller…), `⌘0`–`⌘9` et les touches de zoom. Dans un navigateur, `⌘P`, `⌘L`, `⌘N`, `⌘D` et `⌘U` sont aussi exclus ; l'application de bureau les accepte. Sous Windows et Linux, toute combinaison avec la touche Windows / Super est refusée ;
-- les actions qui fonctionnent aussi dans un champ de saisie, comme Ouvrir la recherche, la fenêtre de discussion ou Rechercher dans la tâche, exigent `⌘`, `Ctrl` ou `Control`, pour ne jamais se déclencher pendant la frappe ; La saisie vocale accepte aussi `Option` / `Alt` avec une touche non imprimable, comme `Space`, sauf si la combinaison est réservée.
+- les actions qui fonctionnent aussi dans un champ de saisie, comme Ouvrir la recherche, la fenêtre de discussion ou Rechercher dans la tâche ou le document, exigent `⌘`, `Ctrl` ou `Control`, pour ne jamais se déclencher pendant la frappe ; La saisie vocale accepte aussi `Option` / `Alt` avec une touche non imprimable, comme `Space`, sauf si la combinaison est réservée.
 - **Envoyer** ne peut être que `↵` ou `⌘↵`.
 
 <Callout>
 Si **Envoyer** est réglé sur `↵`, utilisez `Maj+Entrée` pour aller à la ligne : cela insère un paragraphe, poursuit une liste ou ajoute un saut de ligne dans un bloc de code. Quand une liste de suggestions est ouverte, `Maj+Entrée` choisit l'élément en surbrillance.
 </Callout>
 
-## Rechercher dans une tâche
+## Rechercher dans une tâche ou un document
 
-Sur la page d'une tâche, `⌘F` ouvre la barre de recherche de Multica plutôt que celle du navigateur. La recherche du navigateur ne voit que les commentaires affichés à l'écran ; celle-ci parcourt toute la chronologie, titre, description et commentaires compris.
+Sur la page d'une tâche, `⌘F` ouvre la barre de recherche de Multica plutôt que celle du navigateur. La recherche du navigateur ne voit que les commentaires affichés à l'écran ; celle-ci parcourt toute la chronologie, titre, description et commentaires compris. Sur la page d'un document, elle parcourt son contenu.
 
 La casse est ignorée. La barre indique « position/total », ou « Aucune correspondance ». `↵` passe à la correspondance suivante, `Maj+Entrée` à la précédente, `Échap` ferme la barre. Un texte coupé par un changement de mise en forme (à moitié en gras, par exemple) n'est pas trouvé.
 

@@ -143,3 +143,50 @@ it("labels document-level discussion edits without a trailing empty quote and ke
   const quotedLink = await screen.findByRole("link", { name: "From comment: ship on Friday" });
   expect(quotedLink.getAttribute("href")).toBe("/ws/docs/doc-1?thread=thread-quoted");
 });
+
+function mount() {
+  render(
+    <QueryClientProvider client={qc}>
+      <I18nProvider locale="en" resources={{ en: { docs: enDocs } }}>
+        <DocHistoryPage docId="doc-1" />
+      </I18nProvider>
+    </QueryClientProvider>,
+  );
+}
+
+it("shows what a version changed, and says when there is nothing earlier", async () => {
+  mount();
+  fireEvent.click(await screen.findByRole("button", { name: "Show changes" }));
+
+  expect((await screen.findByRole("group", { name: "Removed" })).textContent).toContain("Tightened body");
+  expect(screen.getByRole("group", { name: "Added" }).textContent).toContain("Expanded body");
+  expect(screen.getByRole("combobox", { name: "Compare with" }).textContent).toContain("v1");
+
+  // The view stays on while stepping through versions.
+  fireEvent.click(screen.getByRole("button", { name: /v1/ }));
+  expect(await screen.findByText(/This is the first version/)).toBeTruthy();
+});
+
+it("reads from the older version to the newer one whichever is selected", async () => {
+  mount();
+  fireEvent.click(await screen.findByRole("button", { name: /v1/ }));
+  fireEvent.click(await screen.findByRole("button", { name: "Show changes" }));
+  fireEvent.click(screen.getByRole("combobox", { name: "Compare with" }));
+  fireEvent.click(await screen.findByRole("option", { name: "v2" }));
+
+  expect((await screen.findByRole("group", { name: "Removed" })).textContent).toContain("Tightened body");
+  expect(screen.getByRole("group", { name: "Added" }).textContent).toContain("Expanded body");
+});
+
+it("folds long unchanged stretches", async () => {
+  const body = (last: string) => ["one", "two", "three", "four", last].join("\n\n");
+  apiMock.getDocVersion.mockImplementation((_id: string, num: number) =>
+    Promise.resolve({ ...versions.find((v) => v.number === num)!, content: body(num === 1 ? "old" : "new") }),
+  );
+  mount();
+  fireEvent.click(await screen.findByRole("button", { name: "Show changes" }));
+  const unfold = await screen.findByRole("button", { name: "Show 3 unchanged blocks" });
+  expect(screen.queryByText(/two/)).toBeNull();
+  fireEvent.click(unfold);
+  expect(screen.getByText(/two/)).toBeTruthy();
+});

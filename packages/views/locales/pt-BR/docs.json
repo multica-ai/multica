@@ -15,12 +15,19 @@
     "copy_link": "Copiar link",
     "open_folder": "Abrir pasta",
     "open_in_new_tab": "Abrir em nova aba",
-    "open_in_new_window": "Abrir em nova janela"
+    "open_in_new_window": "Abrir em nova janela",
+    "duplicate": "Duplicar",
+    "copy_title": "{{title}} (cópia)"
+  },
+  "home": {
+    "recently_viewed": "Vistos recentemente",
+    "recently_updated": "Atualizados recentemente"
   },
   "errors": {
     "move": "Não foi possível mover o item",
     "delete": "Não foi possível excluir o item",
-    "save": "Não foi possível salvar as alterações"
+    "save": "Não foi possível salvar as alterações",
+    "duplicate": "Não foi possível duplicar o documento"
   },
   "move": {
     "title": "Mover \"{{title}}\"",
@@ -88,7 +95,15 @@
     "restore": "Restaurar esta versão",
     "loading": "Carregando...",
     "from_discussion": "Do comentário: {{quote}}",
-    "from_doc_discussion": "De um comentário do documento"
+    "from_doc_discussion": "De um comentário do documento",
+    "show_changes": "Mostrar alterações",
+    "compare_with": "Comparar com",
+    "no_changes": "Não há alterações entre estas versões.",
+    "first_version": "Esta é a primeira versão, então não há uma anterior para comparar.",
+    "removed": "Removido",
+    "added": "Adicionado",
+    "show_unchanged_one": "Mostrar {{count}} bloco sem alterações",
+    "show_unchanged_other": "Mostrar {{count}} blocos sem alterações"
   },
   "not_found": {
     "title": "Documento não encontrado",
@@ -97,6 +112,7 @@
   "edited": "Editado {{time}}",
   "view_history": "Ver histórico",
   "outline": "Sumário",
+  "find_placeholder": "Buscar no documento...",
   "link_copied": "Link copiado",
   "comments": {
     "title": "Comentários",

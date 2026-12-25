@@ -6,6 +6,7 @@ import { useReducedMotion } from "@multica/core/appearance";
 import { UI_EASE_IN, UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import {
   AppWindow,
+  Copy,
   ExternalLink,
   Globe,
   History,
@@ -87,6 +88,9 @@ import {
   type DocAnchor,
 } from "./doc-comment-anchors";
 import { useDocCommentHighlights } from "./use-doc-comment-highlights";
+import { FindBar } from "../../issues/components/find-bar";
+import { useInPageFind } from "../../issues/hooks/use-in-page-find";
+import { useDuplicateDoc } from "./use-duplicate-doc";
 import { MoveDialog } from "./move-dialog";
 import {
   ConfirmVisibilityChangeDialog,
@@ -438,13 +442,22 @@ function DocEditor({
       if (ok) toast.success(t(($) => $.link_copied));
     });
   };
+  const duplicateDoc = useDuplicateDoc();
+  const duplicate = () =>
+    void duplicateDoc(doc, {
+      title: solo ? draft.title : liveTitle.value,
+      // A solo draft may not be saved yet; live edits are saved on request.
+      ...(solo ? { content: soloEditor.current?.flushPendingUpdate() ?? draft.content } : {}),
+    });
   const { uploadWithToast } = useEditorUpload();
   const uploadFile = useCallback((file: File) => uploadWithToast(file), [uploadWithToast]);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const [scrollElement, setScrollElement] = useState<HTMLDivElement | null>(null);
   const restoreScrollRef = useRestoredScrollRef("doc-body");
   const attachScrollRef = useCallback(
     (element: HTMLDivElement | null) => {
       scrollRef.current = element;
+      setScrollElement(element);
       if (restoreScroll) restoreScrollRef(element);
     },
     [restoreScroll, restoreScrollRef],
@@ -454,6 +467,9 @@ function DocEditor({
   const bodyKey = solo ? "solo" : showLiveEditor ? live!.generation : "static";
   const outline = useDocOutline(bodyRef, scrollRef, bodyKey);
   const showOutline = outline.headings.length >= MIN_OUTLINE_HEADINGS;
+  // Searches the body only: everything else in the scroll container opts out
+  // with data-find-ignore.
+  const find = useInPageFind({ container: scrollElement, contentKey: bodyKey });
 
   const reduceMotion = useReducedMotion();
   // Discussions. A link from the inbox names one with ?thread=.
@@ -755,6 +771,10 @@ function DocEditor({
                   <LinkIcon />
                   {t(($) => $.actions.copy_link)}
                 </DropdownMenuItem>
+                <DropdownMenuItem onClick={duplicate}>
+                  <Copy />
+                  {t(($) => $.actions.duplicate)}
+                </DropdownMenuItem>
                 <DropdownMenuItem render={<AppLink href={p.docHistory(doc.id)} />}>
                   <History />
                   {t(($) => $.actions.history)}
@@ -844,6 +864,17 @@ function DocEditor({
         </div>
       )}
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
+      <div className="relative flex min-h-0 min-w-0 flex-1">
+      <AnimatePresence initial={false}>
+        {find.open && (
+          <FindBar
+            key="find-bar"
+            find={find}
+            placeholder={t(($) => $.find_placeholder)}
+            className="absolute top-2 right-4 z-30"
+          />
+        )}
+      </AnimatePresence>
       <div
         ref={attachScrollRef}
         data-tab-scroll-root={restoreScroll ? "doc-body" : undefined}
@@ -853,7 +884,7 @@ function DocEditor({
           <div className="min-w-0 flex-1">
             <div className={cn(READING_COLUMN, DOC_READING_GUTTER, "py-[var(--detail-page-padding-y,2rem)]")}>
               {draft.backup && (
-                <details className="mb-5 rounded-md border p-3 text-body">
+                <details data-find-ignore className="mb-5 rounded-md border p-3 text-body">
                   <summary className="cursor-pointer">
                     {t(($) => $.editor.draft)}
                   </summary>
@@ -876,7 +907,7 @@ function DocEditor({
                 }
                 onBlur={solo ? undefined : liveTitle.blur}
               />
-              <div className="mt-3 mb-[var(--detail-section-gap,2rem)] flex items-center gap-2 text-caption text-muted-foreground">
+              <div data-find-ignore className="mt-3 mb-[var(--detail-section-gap,2rem)] flex items-center gap-2 text-caption text-muted-foreground">
                 <ActorAvatar
                   actorType={doc.updatedByType}
                   actorId={doc.updatedById}
@@ -929,7 +960,7 @@ function DocEditor({
                         <ReadonlyContent content={doc.content} className="min-h-80" />
                       ))}
                     {live?.ready && (
-                      <div hidden={!showLiveEditor}>
+                      <div hidden={!showLiveEditor} data-find-ignore={showLiveEditor ? undefined : true}>
                         <ContentEditor
                           ref={liveEditor}
                           key={live.generation}
@@ -970,7 +1001,7 @@ function DocEditor({
           </div>
           {/* The discussions panel takes the right side; the outline yields. */}
           {showOutline && !commentsOpen && (
-            <aside className="hidden w-56 shrink-0 py-8 pr-6 @5xl:block">
+            <aside data-find-ignore className="hidden w-56 shrink-0 py-8 pr-6 @5xl:block">
               <DocOutline
                 headings={outline.headings}
                 scrollRef={scrollRef}
@@ -979,6 +1010,7 @@ function DocEditor({
             </aside>
           )}
         </div>
+      </div>
       </div>
       <AnimatePresence initial={false}>
         {commentsOpen && (

@@ -471,8 +471,8 @@
         "description": "在悬浮聊天窗里开始新对话。"
       },
       "findInIssue": {
-        "label": "在任务中查找",
-        "description": "搜索当前打开的任务详情。"
+        "label": "在任务或文档中查找",
+        "description": "搜索当前打开的任务或文档。"
       },
       "archiveInboxItem": {
         "label": "归档通知",

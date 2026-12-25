@@ -15,12 +15,19 @@
     "copy_link": "Copy link",
     "open_folder": "Open folder",
     "open_in_new_tab": "Open in new tab",
-    "open_in_new_window": "Open in new window"
+    "open_in_new_window": "Open in new window",
+    "duplicate": "Duplicate",
+    "copy_title": "{{title}} (copy)"
+  },
+  "home": {
+    "recently_viewed": "Recently viewed",
+    "recently_updated": "Recently updated"
   },
   "errors": {
     "move": "Couldn't move item",
     "delete": "Couldn't delete item",
-    "save": "Couldn't save changes"
+    "save": "Couldn't save changes",
+    "duplicate": "Couldn't duplicate doc"
   },
   "move": {
     "title": "Move \"{{title}}\"",
@@ -88,7 +95,15 @@
     "restore": "Restore this version",
     "loading": "Loading...",
     "from_discussion": "From comment: {{quote}}",
-    "from_doc_discussion": "From doc comment"
+    "from_doc_discussion": "From doc comment",
+    "show_changes": "Show changes",
+    "compare_with": "Compare with",
+    "no_changes": "No changes between these versions.",
+    "first_version": "This is the first version, so there is nothing before it to compare with.",
+    "removed": "Removed",
+    "added": "Added",
+    "show_unchanged_one": "Show {{count}} unchanged block",
+    "show_unchanged_other": "Show {{count}} unchanged blocks"
   },
   "not_found": {
     "title": "Doc not found",
@@ -97,6 +112,7 @@
   "edited": "Edited {{time}}",
   "view_history": "View history",
   "outline": "Outline",
+  "find_placeholder": "Find in doc...",
   "link_copied": "Link copied",
   "comments": {
     "title": "Comments",
