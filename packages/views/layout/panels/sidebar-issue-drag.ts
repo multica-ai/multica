@@ -51,6 +51,33 @@ export function parseSidebarIssueTargetId(id: string): string | null | undefined
   return key === NO_PROJECT_ORDER_ID ? null : key;
 }
 
+/** A candidate drop target's measured sidebar rectangle. */
+export interface SidebarIssueTargetZone {
+  id: string;
+  top: number;
+  bottom: number;
+}
+
+/**
+ * Which target owns the sidebar's vertical space at `y`. A target's zone
+ * runs from its row's top edge to the next target's top edge, so hovering
+ * over a project's own issue rows or the gaps below its row still files
+ * into that project — not only the row itself. The last target owns just
+ * its row. `null` above the first or below the last target, where nothing
+ * is under the pointer.
+ */
+export function sidebarIssueTargetZoneAt(y: number, zones: SidebarIssueTargetZone[]): string | null {
+  const sorted = [...zones].sort((a, b) => a.top - b.top);
+  for (let i = 0; i < sorted.length; i++) {
+    const zone = sorted[i];
+    if (!zone) continue;
+    const next = sorted[i + 1];
+    const zoneEnd = next ? next.top : zone.bottom;
+    if (y >= zone.top && y < zoneEnd) return zone.id;
+  }
+  return null;
+}
+
 /**
  * The issue and target project a drop within the projects section resolves
  * to. `null` when the drop is not a sidebar issue landing on another

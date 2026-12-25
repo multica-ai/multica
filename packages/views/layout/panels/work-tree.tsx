@@ -79,6 +79,7 @@ import {
   SIDEBAR_ISSUE_TARGET_PREFIX,
   resolveSidebarIssueDrop,
   sidebarIssueTargetId,
+  sidebarIssueTargetZoneAt,
   useMoveIssueToProject,
   type SidebarIssueDragData,
 } from "./sidebar-issue-drag";
@@ -481,18 +482,27 @@ const projectCollisionDetection = (
   canFile: boolean,
 ): CollisionDetection => (args) => {
   if (isSidebarIssueDrag(String(args.active.id))) {
-    // An issue only lands on another project's row (or "No project"); its
-    // own project's target is no-op, so it is not a collision candidate.
+    // A project's whole block is its drop zone: hovering over its rows or
+    // the space below its row files the issue into it, not only the row
+    // itself. The issue's own project is a no-op, so it is not a candidate.
     const dragData = args.active.data.current as SidebarIssueDragData | undefined;
     const ownTarget = sidebarIssueTargetId(dragData?.issue.project_id ?? null);
-    return pointerWithin({
-      ...args,
-      droppableContainers: args.droppableContainers.filter(
-        (container) =>
-          String(container.id).startsWith(SIDEBAR_ISSUE_TARGET_PREFIX) &&
-          String(container.id) !== ownTarget,
-      ),
+    const candidates = args.droppableContainers.filter(
+      (container) =>
+        String(container.id).startsWith(SIDEBAR_ISSUE_TARGET_PREFIX) &&
+        String(container.id) !== ownTarget,
+    );
+    const y =
+      args.pointerCoordinates?.y ?? args.collisionRect.top + args.collisionRect.height / 2;
+    const zones = candidates.flatMap((container) => {
+      const rect = args.droppableRects.get(container.id);
+      return rect ? [{ id: String(container.id), top: rect.top, bottom: rect.bottom }] : [];
     });
+    const hitId = sidebarIssueTargetZoneAt(y, zones);
+    if (!hitId) return [];
+    const container = candidates.find((c) => String(c.id) === hitId);
+    if (!container) return [];
+    return [{ id: container.id, data: { droppableContainer: container, value: 0 } }];
   }
   const from = placement.get(String(args.active.id));
   const isProject = from?.kind === "project";

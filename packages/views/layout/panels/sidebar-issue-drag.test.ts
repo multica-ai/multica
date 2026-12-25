@@ -14,6 +14,8 @@ import {
   resolveSidebarIssueDrop,
   sidebarIssueDragId,
   sidebarIssueTargetId,
+  sidebarIssueTargetZoneAt,
+  type SidebarIssueTargetZone,
 } from "./sidebar-issue-drag";
 
 function mk(id: string, projectId: string | null, position = 1): Issue {
@@ -121,5 +123,42 @@ describe("lastVisibleSidebarIssueId", () => {
     qc.setQueryData(request("project:p3", 10), { issues: [mk("z", "p3", 100)], total: 1 });
     expect(lastVisibleSidebarIssueId(qc, wsId, "project:p2", "c")).toBe("b");
     expect(lastVisibleSidebarIssueId(qc, wsId, "project:p9", "c")).toBeNull();
+  });
+});
+
+describe("sidebarIssueTargetZoneAt", () => {
+  // Two project rows with the sidebar's usual gap between them: the space
+  // between the rows belongs to the row above, not to nothing.
+  const p2: SidebarIssueTargetZone = { id: "issue-target:p2", top: 100, bottom: 130 };
+  const p3: SidebarIssueTargetZone = { id: "issue-target:p3", top: 160, bottom: 190 };
+  const zones: SidebarIssueTargetZone[] = [p2, p3];
+
+  it("keeps a project's zone open past its row: rows and gaps below it file into it", () => {
+    expect(sidebarIssueTargetZoneAt(110, zones)).toBe("issue-target:p2"); // on the row
+    expect(sidebarIssueTargetZoneAt(129, zones)).toBe("issue-target:p2"); // row's last pixel
+    expect(sidebarIssueTargetZoneAt(145, zones)).toBe("issue-target:p2"); // below the row
+  });
+
+  it("hands the next target's top edge to the next target", () => {
+    expect(sidebarIssueTargetZoneAt(160, zones)).toBe("issue-target:p3");
+    expect(sidebarIssueTargetZoneAt(175, zones)).toBe("issue-target:p3");
+  });
+
+  it("answers null above the first and below the last target", () => {
+    expect(sidebarIssueTargetZoneAt(99, zones)).toBeNull();
+    expect(sidebarIssueTargetZoneAt(200, zones)).toBeNull();
+  });
+
+  it("sorts unordered zones by their top edge", () => {
+    expect(sidebarIssueTargetZoneAt(145, [p3, p2])).toBe("issue-target:p2");
+  });
+
+  it("owns only its own row when it is the last target", () => {
+    expect(sidebarIssueTargetZoneAt(110, [p2])).toBe("issue-target:p2");
+    expect(sidebarIssueTargetZoneAt(135, [p2])).toBeNull();
+  });
+
+  it("answers null for no zones", () => {
+    expect(sidebarIssueTargetZoneAt(110, [])).toBeNull();
   });
 });
