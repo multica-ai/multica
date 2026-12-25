@@ -1495,6 +1495,85 @@ func (q *Queries) ListCommentsForIssue(ctx context.Context, arg ListCommentsForI
 	return items, nil
 }
 
+const listCommentsForIssueBefore = `-- name: ListCommentsForIssueBefore :many
+SELECT id, issue_id, author_type, author_id, content, type, created_at, updated_at, parent_id, workspace_id, resolved_at, resolved_by_type, resolved_by_id, source_task_id, quick_action_id, via_plugin_id, revision, recovery_settled_at, deleted_at, suppressed_agent_ids, pinned_at, pinned_by_type, pinned_by_id, actor_source, actor_source_label, question, question_answer, question_answered_at, question_answer_comment_id, reply_actions FROM (
+    SELECT id, issue_id, author_type, author_id, content, type, created_at, updated_at, parent_id, workspace_id, resolved_at, resolved_by_type, resolved_by_id, source_task_id, quick_action_id, via_plugin_id, revision, recovery_settled_at, deleted_at, suppressed_agent_ids, pinned_at, pinned_by_type, pinned_by_id, actor_source, actor_source_label, question, question_answer, question_answered_at, question_answer_comment_id, reply_actions FROM comment
+    WHERE issue_id = $1
+      AND workspace_id = $2
+      AND (created_at, id) < ($3::timestamptz, $4::uuid)
+    ORDER BY created_at DESC, id DESC
+    LIMIT $5
+) AS older
+ORDER BY created_at ASC, id ASC
+`
+
+type ListCommentsForIssueBeforeParams struct {
+	IssueID     pgtype.UUID        `json:"issue_id"`
+	WorkspaceID pgtype.UUID        `json:"workspace_id"`
+	BeforeAt    pgtype.Timestamptz `json:"before_at"`
+	BeforeID    pgtype.UUID        `json:"before_id"`
+	RowLimit    int32              `json:"row_limit"`
+}
+
+// The newest @row_limit comments strictly older than (@before_at, @before_id),
+// returned in chronological order. Uses idx_comment_issue_keyset.
+func (q *Queries) ListCommentsForIssueBefore(ctx context.Context, arg ListCommentsForIssueBeforeParams) ([]Comment, error) {
+	rows, err := q.db.Query(ctx, listCommentsForIssueBefore,
+		arg.IssueID,
+		arg.WorkspaceID,
+		arg.BeforeAt,
+		arg.BeforeID,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Comment{}
+	for rows.Next() {
+		var i Comment
+		if err := rows.Scan(
+			&i.ID,
+			&i.IssueID,
+			&i.AuthorType,
+			&i.AuthorID,
+			&i.Content,
+			&i.Type,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.ParentID,
+			&i.WorkspaceID,
+			&i.ResolvedAt,
+			&i.ResolvedByType,
+			&i.ResolvedByID,
+			&i.SourceTaskID,
+			&i.QuickActionID,
+			&i.ViaPluginID,
+			&i.Revision,
+			&i.RecoverySettledAt,
+			&i.DeletedAt,
+			&i.SuppressedAgentIds,
+			&i.PinnedAt,
+			&i.PinnedByType,
+			&i.PinnedByID,
+			&i.ActorSource,
+			&i.ActorSourceLabel,
+			&i.Question,
+			&i.QuestionAnswer,
+			&i.QuestionAnsweredAt,
+			&i.QuestionAnswerCommentID,
+			&i.ReplyActions,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listCommentsSinceForIssue = `-- name: ListCommentsSinceForIssue :many
 SELECT id, issue_id, author_type, author_id, content, type, created_at, updated_at, parent_id, workspace_id, resolved_at, resolved_by_type, resolved_by_id, source_task_id, quick_action_id, via_plugin_id, revision, recovery_settled_at, deleted_at, suppressed_agent_ids, pinned_at, pinned_by_type, pinned_by_id, actor_source, actor_source_label, question, question_answer, question_answered_at, question_answer_comment_id, reply_actions FROM comment
 WHERE issue_id = $1 AND workspace_id = $2 AND created_at > $3

@@ -605,3 +605,158 @@ func TestListComments_CrossWorkspaceDescendantNeverCrossesBoundary(t *testing.T)
 	}
 	assertNoOrphanCommentRows(t, rows)
 }
+
+func TestListComments_DefaultLimitBoundsUnscopedReadsAndHonorsExplicitLimit(t *testing.T) {
+	if commentDefaultListLimit != 200 || commentHardCap != 2000 {
+		t.Fatalf("production caps = (%d, %d), want (200, 2000)", commentDefaultListLimit, commentHardCap)
+	}
+	shrinkListCapsForTest(t)
+	commentDefaultListLimit = 10
+	commentHardCap = 30
+
+	issueID := createIssueForTimeline(t, "default limit vs explicit limit")
+	base := time.Now().UTC().Add(-2 * time.Hour).Truncate(time.Second)
+	var allIDs []string
+	for i := 0; i < 25; i++ {
+		allIDs = append(allIDs, seedCommentRow(t, issueID, base.Add(time.Duration(i)*time.Second), "entry", nil, nil))
+	}
+
+	w, rows := listComments(t, issueID, "fold=true")
+	if len(rows) != 10 {
+		t.Fatalf("default list len = %d, want 10", len(rows))
+	}
+	if got := w.Header().Get(HeaderCommentsTruncated); got != "true" {
+		t.Errorf("%s = %q, want true", HeaderCommentsTruncated, got)
+	}
+	nb, nbid := nextThreadCursor(w)
+	if nb == "" || nbid != allIDs[15] {
+		t.Fatalf("cursor = (%q, %q), want oldest retained row %s", nb, nbid, allIDs[15])
+	}
+	eqIDs(t, ids(rows), allIDs[15:], "newest 10 comments")
+
+	// Explicit ?limit= expands up to commentHardCap.
+	wFull, rowsFull := listComments(t, issueID, "limit=25&fold=true")
+	if len(rowsFull) != 25 {
+		t.Fatalf("explicit limit=25 len = %d, want 25", len(rowsFull))
+	}
+	if got := wFull.Header().Get(HeaderCommentsTruncated); got != "" {
+		t.Errorf("limit=25 %s = %q, want unset", HeaderCommentsTruncated, got)
+	}
+}
+
+// TestListComments_OversizedCutThreadPreservesRootAndNewestReplies guards
+// against the drop-whole-thread failure mode when a single long discussion
+// exceeds window + sibling budget: the response must keep the thread root and
+// newest replies (never returning []), leave the partial mega-thread unfolded,
+// and still fold unrelated complete resolved threads inside the window.
+func TestListComments_OversizedCutThreadPreservesRootAndNewestReplies(t *testing.T) {
+	shrinkListCapsForTest(t)
+	commentDefaultListLimit = 10
+	commentDefaultThreadSiblingBudget = 5
+
+	issueID := createIssueForTimeline(t, "oversized single thread")
+	base := time.Now().UTC().Add(-4 * time.Hour).Truncate(time.Second)
+
+	megaRootID := seedCommentRow(t, issueID, base, "mega thread root", nil, nil)
+	oldestReplyID := seedCommentRow(t, issueID, base.Add(time.Second), "oldest mega reply", &megaRootID, nil)
+	// 20 older replies exceed commentDefaultThreadSiblingBudget (5), so full
+	// sibling backfill cannot complete the thread.
+	for i := 0; i < 20; i++ {
+		resolvedAt := base.Add(time.Duration(i+2) * time.Second)
+		var resPtr *time.Time
+		if i == 10 {
+			resPtr = &resolvedAt
+		}
+		seedCommentRow(t, issueID, resolvedAt, "older mega reply", &megaRootID, resPtr)
+	}
+
+	// Inside the newest-10 window: one complete resolved 3-comment thread, plus
+	// 7 fresh replies on the mega-thread.
+	winStart := base.Add(time.Hour)
+	smallRootID := seedCommentRow(t, issueID, winStart, "small thread root", nil, nil)
+	smallChatterID := seedCommentRow(t, issueID, winStart.Add(time.Second), "small chatter", &smallRootID, nil)
+	smallConclusionAt := winStart.Add(2 * time.Second)
+	smallConclusionID := seedCommentRow(t, issueID, smallConclusionAt, "small conclusion", &smallRootID, &smallConclusionAt)
+
+	var freshMegaReplies []string
+	for i := 0; i < 7; i++ {
+		freshMegaReplies = append(freshMegaReplies, seedCommentRow(
+			t, issueID, winStart.Add(time.Duration(10+i)*time.Second), "fresh mega reply", &megaRootID, nil,
+		))
+	}
+
+	w, rows := listComments(t, issueID, "fold=true")
+	if len(rows) == 0 {
+		t.Fatal("oversized cut thread returned an empty comment list")
+	}
+	if got := w.Header().Get(HeaderCommentsTruncated); got != "true" {
+		t.Errorf("%s = %q, want true", HeaderCommentsTruncated, got)
+	}
+	assertNoOrphanCommentRows(t, rows)
+
+	// Expected: megaRoot (1) + smallRoot + smallConclusion (2, smallChatter folded) + 7 fresh mega replies = 10 rows.
+	if len(rows) != 10 {
+		t.Fatalf("returned %d rows, want 10 (bounded by window + restored root, minus folded chatter)", len(rows))
+	}
+	present := byID(rows)
+	if _, ok := present[megaRootID]; !ok {
+		t.Fatal("mega thread root was not preserved")
+	}
+	if _, ok := present[oldestReplyID]; ok {
+		t.Error("oldest mega reply outside window should not have been backfilled")
+	}
+	for _, id := range freshMegaReplies {
+		if _, ok := present[id]; !ok {
+			t.Errorf("fresh mega reply %s missing", id)
+		}
+	}
+	// Partial mega-thread must not invent fold metadata.
+	assertNotFolded(t, present[megaRootID], "partial mega-thread root")
+	// Complete resolved thread inside the window still folds normally.
+	if _, ok := present[smallChatterID]; ok {
+		t.Error("complete resolved thread inside window did not fold its chatter reply")
+	}
+	if _, ok := present[smallConclusionID]; !ok {
+		t.Error("complete resolved thread lost its conclusion")
+	}
+	assertFolded(t, present[smallRootID], 1, "complete resolved thread inside window")
+}
+
+func TestListComments_DefaultWindowCursorPaginatesOlderComments(t *testing.T) {
+	shrinkListCapsForTest(t)
+	commentDefaultListLimit = 4
+
+	issueID := createIssueForTimeline(t, "default cursor paging")
+	base := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
+	var want []string
+	for i := 0; i < 10; i++ {
+		want = append(want, seedCommentRow(t, issueID, base.Add(time.Duration(i)*time.Millisecond), "row", nil, nil))
+	}
+
+	var pages [][]string
+	query := "fold=true"
+	for len(pages) < 10 {
+		w, rows := listComments(t, issueID, query)
+		if rows == nil {
+			t.Fatalf("query %q failed: %d %s", query, w.Code, w.Body.String())
+		}
+		assertNoOrphanCommentRows(t, rows)
+		pages = append(pages, ids(rows))
+		before, beforeID := nextThreadCursor(w)
+		if before == "" {
+			if got := w.Header().Get(HeaderCommentsTruncated); got != "" {
+				t.Errorf("final page advertised %s=%q", HeaderCommentsTruncated, got)
+			}
+			break
+		}
+		query = "fold=true&" + cursorQuery(0, before, beforeID)
+	}
+	if len(pages) != 3 {
+		t.Fatalf("read %d pages, want 3 for 10 comments at window 4", len(pages))
+	}
+	var got []string
+	for i := len(pages) - 1; i >= 0; i-- {
+		got = append(got, pages[i]...)
+	}
+	eqIDs(t, got, want, "cursor-paged full set")
+}

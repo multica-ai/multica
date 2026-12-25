@@ -24,6 +24,19 @@ SELECT * FROM (
 ) AS recent
 ORDER BY created_at ASC, id ASC;
 
+-- name: ListCommentsForIssueBefore :many
+-- The newest @row_limit comments strictly older than (@before_at, @before_id),
+-- returned in chronological order. Uses idx_comment_issue_keyset.
+SELECT * FROM (
+    SELECT * FROM comment
+    WHERE issue_id = @issue_id
+      AND workspace_id = @workspace_id
+      AND (created_at, id) < (@before_at::timestamptz, @before_id::uuid)
+    ORDER BY created_at DESC, id DESC
+    LIMIT @row_limit
+) AS older
+ORDER BY created_at ASC, id ASC;
+
 -- name: ListCommentsByIDsForIssue :many
 -- The subset of @ids that exists within this issue and workspace.
 --

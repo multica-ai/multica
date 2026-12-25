@@ -9,7 +9,9 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/multica-ai/multica/server/internal/analytics"
+	"github.com/multica-ai/multica/server/internal/entitlement"
 	"github.com/multica-ai/multica/server/internal/events"
+	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/realtime"
 )
 
@@ -54,5 +56,44 @@ func TestAPIRateLimitCoversRESTRoutes(t *testing.T) {
 	}
 	if checked < 200 {
 		t.Fatalf("checked %d routes behind Auth, want the whole REST group", checked)
+	}
+}
+
+func TestAPIRateLimitConfigFromEnvDefaultsAndOverrides(t *testing.T) {
+	t.Setenv("RATE_LIMIT_API_ACTION", "")
+	t.Setenv("RATE_LIMIT_API_PAT_UNIT_BYTES", "")
+	t.Setenv("RATE_LIMIT_API_PAT_HEAVY_COMMENTS_ACTION", "")
+	t.Setenv("RATE_LIMIT_API_PAT_HEAVY_COMMENTS_PER_HOUR", "")
+	t.Setenv("RATE_LIMIT_API_PAT_HEAVY_COMMENTS_BURST", "")
+
+	cfg := apiRateLimitConfigFromEnv(nil)
+	if cfg.Action != entitlement.ActionEnforce {
+		t.Fatalf("default Action = %q, want enforce", cfg.Action)
+	}
+	if cfg.PATUnitBytes != middleware.DefaultPATUnitBytes {
+		t.Fatalf("default PATUnitBytes = %d, want %d", cfg.PATUnitBytes, middleware.DefaultPATUnitBytes)
+	}
+	if cfg.PATHeavyCommentsBurst != middleware.DefaultPATHeavyCommentsBurst {
+		t.Fatalf("default PATHeavyCommentsBurst = %d, want %d", cfg.PATHeavyCommentsBurst, middleware.DefaultPATHeavyCommentsBurst)
+	}
+	if cfg.PATHeavyCommentsAction != "" {
+		t.Fatalf("default PATHeavyCommentsAction = %q, want empty (inherits Action)", cfg.PATHeavyCommentsAction)
+	}
+
+	t.Setenv("RATE_LIMIT_API_PAT_UNIT_BYTES", "0")
+	t.Setenv("RATE_LIMIT_API_PAT_HEAVY_COMMENTS_ACTION", "observe")
+	t.Setenv("RATE_LIMIT_API_PAT_HEAVY_COMMENTS_PER_HOUR", "45")
+	t.Setenv("RATE_LIMIT_API_PAT_HEAVY_COMMENTS_BURST", "8")
+
+	overridden := apiRateLimitConfigFromEnv(nil)
+	if overridden.PATUnitBytes != 0 {
+		t.Fatalf("overridden PATUnitBytes = %d, want 0", overridden.PATUnitBytes)
+	}
+	if overridden.PATHeavyCommentsAction != entitlement.ActionObserve {
+		t.Fatalf("overridden PATHeavyCommentsAction = %q, want observe", overridden.PATHeavyCommentsAction)
+	}
+	if overridden.PATHeavyCommentsPerHour != 45 || overridden.PATHeavyCommentsBurst != 8 {
+		t.Fatalf("overridden heavy comments = (%d, %d), want (45, 8)",
+			overridden.PATHeavyCommentsPerHour, overridden.PATHeavyCommentsBurst)
 	}
 }
