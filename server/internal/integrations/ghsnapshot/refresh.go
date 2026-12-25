@@ -114,11 +114,13 @@ type Manager struct {
 
 	queue chan address
 
-	mu       sync.Mutex
-	active   map[address]bool // queued OR in-flight → coalesce (single in-flight per PR)
-	inFlight map[address]bool
-	trailing map[address]bool // one event that arrived while active; replay once after the current fetch
-	attempts map[address]int  // chase attempts for the current undecided window
+	mu          sync.Mutex
+	active      map[address]bool // queued OR in-flight → coalesce (single in-flight per PR)
+	inFlight    map[address]bool
+	trailing    map[address]bool        // one event that arrived while active; replay once after the current fetch
+	attempts    map[address]int         // chase attempts for the current undecided window
+	chaseTimers map[address]*time.Timer // pending chase timer per PR
+	chaseGen    map[address]uint64      // invalidates timers replaced or cancelled
 	// Last address returned by the bounded TTL sweep. The query starts after
 	// this cursor and wraps, preventing a fixed first page from starving later
 	// installations when early addresses repeatedly fail.
@@ -165,6 +167,8 @@ func NewManager(client *Client, queries *db.Queries, pool TxBeginner, onApplied 
 		inFlight:       map[address]bool{},
 		trailing:       map[address]bool{},
 		attempts:       map[address]int{},
+		chaseTimers:    map[address]*time.Timer{},
+		chaseGen:       map[address]uint64{},
 		rateUntil:      map[int64]time.Time{},
 	}
 }
@@ -404,6 +408,7 @@ func (m *Manager) process(ctx context.Context, addr address) {
 	} else {
 		m.mu.Lock()
 		delete(m.attempts, addr)
+		m.cancelChaseLocked(addr)
 		m.mu.Unlock()
 	}
 }
@@ -671,12 +676,15 @@ func sameCheckRuns(stored []db.ListGitHubPRCheckRunsForCompareRow, snap *PRSnaps
 
 // scheduleChase re-enqueues the address after the current backoff step. Bounded
 // by maxChaseAttempts so an endlessly-pending CI or a wedged mergeability
-// verdict can never spin forever (acceptance criterion 7).
+// verdict can never spin forever (acceptance criterion 7). Any earlier timer
+// for the same PR is cancelled first, so repeated undecided refreshes leave at
+// most one pending chase.
 func (m *Manager) scheduleChase(addr address) {
 	m.mu.Lock()
 	attempt := m.attempts[addr]
 	if attempt >= maxChaseAttempts {
 		delete(m.attempts, addr)
+		m.cancelChaseLocked(addr)
 		m.mu.Unlock()
 		return
 	}
@@ -686,8 +694,42 @@ func (m *Manager) scheduleChase(addr address) {
 		idx = len(m.chaseBackoff) - 1
 	}
 	delay := m.chaseBackoff[idx]
+	if timer := m.chaseTimers[addr]; timer != nil {
+		timer.Stop()
+	}
+	m.chaseGen[addr]++
+	gen := m.chaseGen[addr]
+	ctx := m.ctx
+	m.chaseTimers[addr] = time.AfterFunc(delay, func() {
+		m.mu.Lock()
+		if m.chaseGen[addr] != gen {
+			m.mu.Unlock()
+			return
+		}
+		delete(m.chaseTimers, addr)
+		// A newer refresh is already queued or in flight; let it decide
+		// whether another chase is needed instead of adding a trailing fetch.
+		if m.active[addr] {
+			m.mu.Unlock()
+			return
+		}
+		m.mu.Unlock()
+		if ctx != nil && ctx.Err() != nil {
+			return
+		}
+		m.Enqueue(addr.InstallationID, addr.Owner, addr.Repo, addr.Number)
+	})
 	m.mu.Unlock()
-	m.scheduleRetry(addr, delay)
+}
+
+// cancelChaseLocked stops and invalidates the pending chase timer for addr.
+// Caller must hold m.mu.
+func (m *Manager) cancelChaseLocked(addr address) {
+	m.chaseGen[addr]++
+	if timer := m.chaseTimers[addr]; timer != nil {
+		timer.Stop()
+		delete(m.chaseTimers, addr)
+	}
 }
 
 // scheduleRetry re-enqueues the address after delay, unless the manager is

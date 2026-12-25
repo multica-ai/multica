@@ -1153,3 +1153,72 @@ func TestProcessNotifiesOnlyWhenTheCardChanges(t *testing.T) {
 	now = now.Add(time.Minute)
 	refresh("head moved on one row", nil, RefreshHeadMismatch, RefreshUnchanged)
 }
+
+// An early webhook refresh that settles an undecided PR must cancel the chase
+// timer scheduled by the earlier refresh; otherwise that timer queues one more
+// fetch after the PR is already decided.
+func TestChaseTimerDoesNotFetchAfterWebhookSettlesPR(t *testing.T) {
+	pool := testDBPool(t)
+	q := db.New(pool)
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+
+	repo := "chase-settle-" + randHex(t)
+	pr := seedPRAt(t, pool, q, 7_313_000_021, repo, 7, "H")
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM github_pull_request_check_run WHERE pr_id=$1`, pr.ID)
+		_, _ = pool.Exec(context.Background(), `DELETE FROM github_pull_request WHERE id=$1`, pr.ID)
+	})
+
+	var calls atomic.Int32
+	fetched := make(chan struct{}, 4)
+	applied := make(chan struct{}, 4)
+	m := NewManager(enabledClient(t), q, pool, func(context.Context, pgtype.UUID) {
+		applied <- struct{}{}
+	})
+	m.concurrency = 1
+	m.sweepInterval = time.Hour
+	m.watchInterval = time.Hour
+	m.chaseBackoff = []time.Duration{100 * time.Millisecond}
+	m.jitter = func() time.Duration { return 0 }
+	m.fetch = func(context.Context, *Client, int64, string, string, int32) (*PRSnapshot, error) {
+		n := calls.Add(1)
+		fetched <- struct{}{}
+		if n == 1 {
+			return &PRSnapshot{HeadSHA: "H", Mergeable: "UNKNOWN", MergeStateStatus: "UNKNOWN"}, nil
+		}
+		return &PRSnapshot{HeadSHA: "H", Mergeable: "MERGEABLE", MergeStateStatus: "CLEAN"}, nil
+	}
+
+	m.Start(ctx)
+	m.Enqueue(pr.InstallationID, pr.RepoOwner, pr.RepoName, pr.PrNumber)
+	select {
+	case <-fetched:
+	case <-time.After(2 * time.Second):
+		t.Fatal("initial refresh did not start")
+	}
+	select {
+	case <-applied:
+	case <-time.After(2 * time.Second):
+		t.Fatal("initial undecided snapshot was not applied")
+	}
+
+	// A webhook refresh settles the same head before the chase timer fires.
+	m.Enqueue(pr.InstallationID, pr.RepoOwner, pr.RepoName, pr.PrNumber)
+	select {
+	case <-fetched:
+	case <-time.After(2 * time.Second):
+		t.Fatal("webhook refresh did not start")
+	}
+	select {
+	case <-applied:
+	case <-time.After(2 * time.Second):
+		t.Fatal("settled snapshot was not applied")
+	}
+
+	// Give the old chase timer more than its full delay to fire.
+	time.Sleep(350 * time.Millisecond)
+	if got := calls.Load(); got != 2 {
+		t.Fatalf("fetch calls after settled webhook refresh = %d, want 2", got)
+	}
+}
