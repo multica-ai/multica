@@ -265,7 +265,7 @@ docker compose -f docker-compose.selfhost.yml logs backend \
   | grep "EmailService:"
 ```
 
-- **DEV mode**: nenhum e-mail é enviado; códigos de verificação e links de convite são gravados apenas no log do backend.
+- **DEV mode**: nenhum e-mail é enviado; códigos de verificação e links de convite são gravados no log do backend. Proprietários e administradores também podem copiar o [link de convite](/members-roles) em Configurações → Membros.
 - **Resend**: confirme se a chave de API é válida e se o domínio do endereço remetente está verificado.
 - **SMTP**: confirme host, porta, credenciais e endereço remetente, e use o log de erro para identificar se a falha ocorreu na etapa de conexão, TLS, autenticação ou entrega.
 
