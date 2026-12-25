@@ -159,6 +159,7 @@ CLOUDFRONT_PRIVATE_KEY_SECRET        Cloud reads the key from AWS Secrets Manage
 MULTICA_FEATURE_FLAGS_FILE           a path inside the container: set it in a compose override together with the mount; FF_ variables cover single flags
 MULTICA_APPS_SECRET_KEY              remote MCP apps run inside Connected Apps, which needs Composio; self-host does not configure Composio yet
 LOCAL_UPLOAD_DIR                     uploads must stay on the backend_uploads volume mounted at /app/data/uploads
+LISTEN_HOST                          the container must listen on every interface for its published port to reach it; set it in a network_mode: host override
 MULTICA_SERVER_URL                   the server only writes this name into agent setup commands; the daemon sets it
 MULTICA_WORKSPACE_ID                 the server only writes this name into agent setup commands; the daemon sets it
 CHANNEL_WS_LEASE_BACKEND             Redis channel leases are for multi-replica deployments; compose runs one backend on the PostgreSQL lease backend

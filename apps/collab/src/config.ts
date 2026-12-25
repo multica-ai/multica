@@ -3,6 +3,8 @@
  *  needs Hocuspocus's Redis extension or routing by doc id first. */
 export interface CollabConfig {
   port: number;
+  /** Interface to listen on; undefined means every interface. */
+  host: string | undefined;
   /** Shared with the Go API: signs editor tickets and authenticates the
    *  internal calls in both directions. */
   secret: string;
@@ -46,6 +48,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): CollabConfig {
   if (maxHeapRatio > 1) throw new Error("COLLAB_MAX_HEAP_RATIO must be at most 1");
   return {
     port: Number(env.COLLAB_PORT || 8095),
+    host: env.COLLAB_HOST?.trim() || undefined,
     secret,
     apiUrl,
     cdnDomain: env.MULTICA_CDN_DOMAIN?.trim() ?? "",
