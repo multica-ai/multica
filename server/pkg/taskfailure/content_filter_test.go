@@ -79,3 +79,26 @@ func TestNormalizeLegacyContentFilterReason(t *testing.T) {
 		t.Errorf("real network failure changed to %q", got)
 	}
 }
+
+// Daemons that predate the refusal rule report this text as unknown, so the
+// server has to relabel it (GH #13909).
+func TestACPRefusalIsContentFilter(t *testing.T) {
+	t.Parallel()
+	const refusal = "opencode stopped: the provider refused the request"
+	want := ReasonAgentProviderContentFilter
+	if got := Classify(refusal); got != want {
+		t.Errorf("Classify(%q) = %q, want %q", refusal, got, want)
+	}
+	if got := NormalizeDaemonReason(ReasonAgentUnknown.String(), refusal); got != want {
+		t.Errorf("legacy unknown label normalized to %q, want %q", got, want)
+	}
+	for _, message := range []string{
+		"opencode stopped: the model hit its output length limit",
+		"the provider refused the request",
+		"tool output: kimi stopped: the provider refused the request",
+	} {
+		if got := Classify(message); got == want {
+			t.Errorf("Classify(%q) should not classify as content filtering", message)
+		}
+	}
+}
