@@ -134,7 +134,7 @@ function ActivityRow({ entry, dense }: { entry: ProjectActivityEntry; dense: boo
   const text = formatActivity(entry, t, locale, getActorName, resolveStatusLabel);
 
   return (
-    <li className="flex gap-2" data-peek-target={entry.issue_id}>
+    <li className="flex gap-2" data-peek-target={entry.issue_id} data-activity-entry={entry.id}>
       <ActorAvatar actorType={entry.actor_type} actorId={entry.actor_id} size="sm" />
       <div className="min-w-0 flex-1">
         <p className={cn("text-muted-foreground", dense ? "text-caption" : "text-body")}>
@@ -147,7 +147,9 @@ function ActivityRow({ entry, dense }: { entry: ProjectActivityEntry; dense: boo
               if (event.shiftKey) event.preventDefault();
             }}
             onClick={(event) => {
-              handlePeekClick({ id: entry.issue_id, identifier: entry.issue_identifier }, event);
+              handlePeekClick({ id: entry.issue_id, identifier: entry.issue_identifier }, event, {
+                anchorId: `activity:${entry.id}`,
+              });
             }}
             className="flex min-w-0 items-center gap-1.5 hover:text-foreground"
           >

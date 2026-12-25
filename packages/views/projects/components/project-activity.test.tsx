@@ -153,7 +153,7 @@ describe("ProjectActivityFeed", () => {
 
     const link = await screen.findByRole("link", { name: /DEV-1/ });
     fireEvent.click(link);
-    expect(peek.open).toHaveBeenCalledWith("i1");
+    expect(peek.open).toHaveBeenCalledWith("i1", { anchorId: "activity:a1" });
     expect(nav.push).not.toHaveBeenCalled();
 
     unmount();

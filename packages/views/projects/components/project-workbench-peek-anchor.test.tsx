@@ -59,12 +59,16 @@ vi.mock("./workbench-motion", () => ({
     children,
     compact,
     label,
+    panelRef,
   }: {
     children: ReactNode;
     compact: boolean;
     label: string;
+    panelRef?: Ref<HTMLElement>;
   }) => (
     <aside
+      ref={panelRef}
+      tabIndex={-1}
       aria-label={label}
       data-testid="project-workbench-drawer"
       data-compact={compact ? "true" : "false"}
@@ -79,16 +83,28 @@ vi.mock("./project-activity", () => ({
     const peek = useIssuePeekActions();
     return (
       <div data-testid="mock-activity-panel" data-project-id={projectId}>
-        <li data-peek-target="issue-26">
+        <li data-peek-target="issue-26" data-activity-entry="act-1">
           <a
             href="/dev/issues/DEV-26"
             data-testid="activity-open-issue-26"
             onClick={(e) => {
               e.preventDefault();
-              peek?.open("issue-26");
+              peek?.open("issue-26", { anchorId: "activity:act-1" });
             }}
           >
-            DEV-26 Quick Capture fix
+            DEV-26 Quick Capture fix (first)
+          </a>
+        </li>
+        <li data-peek-target="issue-26" data-activity-entry="act-2">
+          <a
+            href="/dev/issues/DEV-26"
+            data-testid="activity-open-issue-26-second"
+            onClick={(e) => {
+              e.preventDefault();
+              peek?.open("issue-26", { anchorId: "activity:act-2" });
+            }}
+          >
+            DEV-26 Quick Capture fix (second)
           </a>
         </li>
       </div>
@@ -214,8 +230,19 @@ vi.mock("../../issue-views/view-header", () => ({
 }));
 
 vi.mock("../../issues/surface/issue-surface", () => ({
-  IssueSurface: ({ renderHeader }: { renderHeader?: (args: { controller: unknown }) => ReactNode }) => (
-    <div data-testid="mock-full-surface">{renderHeader?.({ controller: { viewMode: "board", ...taskSurface } })}</div>
+  IssueSurface: ({
+    renderHeader,
+    onPeekOpen,
+  }: {
+    renderHeader?: (args: { controller: unknown }) => ReactNode;
+    onPeekOpen?: () => void;
+  }) => (
+    <div data-testid="mock-full-surface">
+      {renderHeader?.({ controller: { viewMode: "board", ...taskSurface } })}
+      <button type="button" data-testid="mock-board-peek-trigger" onClick={onPeekOpen}>
+        Peek board card
+      </button>
+    </div>
   ),
   IssueSurfaceWithStore: () => {
     const peek = useIssuePeekActions();
@@ -270,8 +297,6 @@ const ISSUES = [
 function renderWorkbench(options?: {
   project?: Project;
   isMobile?: boolean;
-  initialRightTab?: "overview" | "issues";
-  initialCompactRightOpen?: boolean;
   openConversation?: boolean;
   initialTasks?: boolean;
   openTasks?: boolean;
@@ -299,8 +324,6 @@ function renderWorkbench(options?: {
               openTasks={merged.openTasks}
               openPanel={merged.openPanel}
               isMobile={merged.isMobile}
-              initialRightTab={merged.initialRightTab}
-              initialCompactRightOpen={merged.initialCompactRightOpen}
               onUpdate={vi.fn()}
               onStatusChange={vi.fn()}
               onOpenWorkflow={vi.fn()}
@@ -464,11 +487,10 @@ describe("ProjectWorkbench single-point mention highlight", () => {
     expect(rightPane.parentElement).toHaveAttribute("inert");
   });
 
-  it("opens the requested Overview or Issues right pane directly on mobile while keeping Back-to-Chat", () => {
+  it("opens the requested Overview right pane directly on mobile while keeping Back-to-Chat", () => {
     renderWorkbench({
       isMobile: true,
-      initialRightTab: "overview",
-      initialCompactRightOpen: true,
+      openPanel: "overview",
     });
 
     const rightPane = screen.getByTestId("project-workbench-right");
@@ -667,7 +689,7 @@ describe("ProjectWorkbench right sidebar shortcut", () => {
       try {
         const first = renderWorkbench({
           openConversation: !query.includes("overview"),
-          initialRightTab: query.includes("overview") ? "overview" : undefined,
+          openPanel: query.includes("overview") ? "overview" : undefined,
         });
         fireEvent.click(screen.getByTestId("project-workbench-expand-btn"));
         expect(navigation.replace).toHaveBeenLastCalledWith("/dev/projects/proj-1?keep=1");
@@ -687,7 +709,7 @@ describe("ProjectWorkbench right sidebar shortcut", () => {
     active.setActive("ws-1:project:proj-1", "saved");
     getIssueSurfaceViewStore("view:saved").getState().setViewMode("table");
     try {
-      const first = renderWorkbench({ initialRightTab: "issues" });
+      const first = renderWorkbench({ openTasks: true });
       fireEvent.click(screen.getByTestId("project-workbench-restore-split-btn"));
       expect(navigation.replace).toHaveBeenLastCalledWith("/dev/projects/proj-1?view=saved&tab=chat");
       expect(screen.getByTestId("project-workbench-expand-btn")).toHaveTextContent("Issue table");
@@ -721,7 +743,7 @@ describe("ProjectWorkbench right sidebar shortcut", () => {
   it("opens a task link without overriding a manual choice of chat", () => {
     const key = "multica_project_workbench_expanded:proj-1";
     localStorage.setItem(key, "false");
-    const { unmount } = renderWorkbench({ initialRightTab: "issues" });
+    const { unmount } = renderWorkbench({ openTasks: true });
     expect(screen.getByTestId("mock-full-surface")).toBeVisible();
     unmount();
     renderWorkbench();
@@ -750,14 +772,17 @@ describe("ProjectWorkbench right sidebar shortcut", () => {
   it("opens Overview and Activity in a side drawer over tasks, peeks issues in place, and restores board state on close or back", () => {
     vi.mocked(navigation.push).mockClear();
     vi.mocked(navigation.replace).mockClear();
+    vi.mocked(navigation.back).mockClear();
     const store = getIssueSurfaceViewStore("project:proj-1");
     const { rerenderWorkbench } = renderWorkbench();
     fireEvent.click(screen.getByTestId("project-workbench-expand-btn"));
     act(() => store.setState({ priorityFilters: ["high"] }));
 
-    // Open Overview drawer from tasks header
+    // Open Overview drawer from tasks header -> moves focus into drawer and pushes history
     fireEvent.click(screen.getByTestId("project-workbench-overview-btn"));
-    expect(screen.getByTestId("project-workbench-drawer")).toHaveAttribute("data-compact", "false");
+    const drawer = screen.getByTestId("project-workbench-drawer");
+    expect(drawer).toHaveAttribute("data-compact", "false");
+    expect(drawer).toHaveFocus();
     expect(screen.getByTestId("mock-overview")).toBeInTheDocument();
     expect(navigation.push).toHaveBeenLastCalledWith("/dev/projects/proj-1?tab=overview");
 
@@ -766,8 +791,8 @@ describe("ProjectWorkbench right sidebar shortcut", () => {
     expect(screen.getByTestId("mock-activity-panel")).toHaveAttribute("data-project-id", "proj-1");
     expect(navigation.replace).toHaveBeenLastCalledWith("/dev/projects/proj-1?tab=activity");
 
-    // Open an issue from Activity -> peek sits above Activity; Escape closes peek first
-    fireEvent.click(screen.getByTestId("activity-open-issue-26"));
+    // Open the second activity entry for DEV-26 -> peek sits above Activity; Escape closes peek and restores focus to the second row
+    fireEvent.click(screen.getByTestId("activity-open-issue-26-second"));
     expect(screen.getByTestId("workbench-detail-body")).toHaveAttribute("data-issue-id", "issue-26");
     expect(screen.getByTestId("project-workbench-back-btn")).toHaveTextContent("Activity");
     expect(screen.getByTestId("mock-activity-panel")).toBeInTheDocument();
@@ -775,16 +800,25 @@ describe("ProjectWorkbench right sidebar shortcut", () => {
     fireEvent.keyDown(document.body, { key: "Escape" });
     expect(screen.queryByTestId("workbench-detail-body")).toBeNull();
     expect(screen.getByTestId("mock-activity-panel")).toBeInTheDocument();
+    expect(screen.getByTestId("activity-open-issue-26-second")).toHaveFocus();
 
     // Left arrow returns to Overview
     fireEvent.click(screen.getByTestId("project-workbench-activity-back-btn"));
     expect(screen.getByTestId("mock-overview")).toBeInTheDocument();
     expect(navigation.replace).toHaveBeenLastCalledWith("/dev/projects/proj-1?tab=overview");
 
-    // Close button closes drawer cleanly without touching board filters or saved preferences
+    // Close button pops the pushed history entry via router.back() (no duplicate history entry)
     fireEvent.click(screen.getByTestId("project-workbench-panel-close-btn"));
     expect(screen.queryByTestId("project-workbench-drawer")).toBeNull();
+    expect(navigation.back).toHaveBeenCalledTimes(1);
     expect(store.getState().priorityFilters).toEqual(["high"]);
+
+    // Opening a board card peek closes an open drawer so the side preview is never covered
+    fireEvent.click(screen.getByTestId("project-workbench-overview-btn"));
+    expect(screen.getByTestId("project-workbench-drawer")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("mock-board-peek-trigger"));
+    expect(screen.queryByTestId("project-workbench-drawer")).toBeNull();
+    expect(navigation.back).toHaveBeenCalledTimes(2);
 
     // Browser Back popping ?tab=activity closes the drawer without unmounting the board
     rerenderWorkbench({ openPanel: "activity" });
@@ -802,8 +836,41 @@ describe("ProjectWorkbench right sidebar shortcut", () => {
     expect(screen.queryByTestId("project-workbench-drawer")).toBeNull();
   });
 
+  it("uses router.replace (not router.back) when closing a directly opened ?tab=activity link", () => {
+    vi.mocked(navigation.back).mockClear();
+    vi.mocked(navigation.replace).mockClear();
+    navigation.searchParams = new URLSearchParams("tab=activity");
+    try {
+      renderWorkbench({ openPanel: "activity" });
+      expect(screen.getByTestId("project-workbench-activity-overlay")).toBeInTheDocument();
+      fireEvent.click(screen.getByTestId("project-workbench-panel-close-btn"));
+      expect(screen.queryByTestId("project-workbench-activity-overlay")).toBeNull();
+      expect(navigation.back).not.toHaveBeenCalled();
+      expect(navigation.replace).toHaveBeenLastCalledWith("/dev/projects/proj-1");
+    } finally {
+      navigation.searchParams = new URLSearchParams();
+    }
+  });
+
+  it("isolates the right-pane tabs stacking context and keeps Chat Overview mounted across Chat <-> Tasks switches", () => {
+    renderWorkbench();
+    // Main Tabs Surface must establish an isolated stacking context beneath WorkbenchActivityOverlay (z-10)
+    const rightPane = screen.getByTestId("project-workbench-right");
+    const tabsSurface = screen.getByTestId("project-workbench-tab-overview").closest("header")!.parentElement!;
+    expect(rightPane.contains(tabsSurface)).toBe(true);
+    expect(tabsSurface.className).toContain("isolate");
+
+    // Switch Chat right pane to Overview, then toggle to Tasks board and back -> same Overview node stays mounted
+    fireEvent.click(screen.getByTestId("project-workbench-tab-overview"));
+    const overviewNode = screen.getByTestId("mock-overview");
+    fireEvent.click(screen.getByTestId("project-workbench-expand-btn"));
+    fireEvent.click(screen.getByTestId("project-workbench-restore-split-btn"));
+    expect(screen.getByTestId("mock-overview")).toBe(overviewNode);
+  });
+
   it("opens Activity in-place in the chat right pane, keeps composer draft, and restores prior tab/collapse state on close or back", () => {
     vi.mocked(navigation.push).mockClear();
+    vi.mocked(navigation.back).mockClear();
     const { rerenderWorkbench } = renderWorkbench();
     const composer = screen.getByTestId<HTMLTextAreaElement>("mock-composer");
     fireEvent.change(composer, { target: { value: "in-progress draft" } });
@@ -818,19 +885,21 @@ describe("ProjectWorkbench right sidebar shortcut", () => {
     expect(screen.getByTestId("mock-activity-panel")).toBeInTheDocument();
     expect(composer).toHaveValue("in-progress draft");
 
-    // Open an issue from Chat Activity -> Back returns to Activity
-    fireEvent.click(screen.getByTestId("activity-open-issue-26"));
+    // Open the second activity entry for DEV-26 from Chat Activity -> Back returns focus to that exact row
+    fireEvent.click(screen.getByTestId("activity-open-issue-26-second"));
     expect(screen.getByTestId("workbench-detail-body")).toHaveAttribute("data-issue-id", "issue-26");
     expect(screen.getByTestId("project-workbench-back-btn")).toHaveTextContent("Activity");
     fireEvent.click(screen.getByTestId("project-workbench-back-btn"));
     expect(screen.queryByTestId("workbench-detail-body")).toBeNull();
     expect(screen.getByTestId("project-workbench-activity-overlay")).toBeInTheDocument();
+    expect(screen.getByTestId("activity-open-issue-26-second")).toHaveFocus();
 
-    // Closing Activity restores the previously collapsed right pane and keeps the draft
+    // Closing Activity restores the previously collapsed right pane, keeps the draft, and pops the pushed entry
     fireEvent.click(screen.getByTestId("project-workbench-panel-close-btn"));
     expect(screen.queryByTestId("project-workbench-activity-overlay")).toBeNull();
     expect(layer()).toHaveAttribute("inert");
     expect(composer).toHaveValue("in-progress draft");
+    expect(navigation.back).toHaveBeenCalledTimes(1);
 
     // Reopen via ?tab=activity and simulate Browser Back -> restores collapsed state too
     rerenderWorkbench({ openPanel: undefined });

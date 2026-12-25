@@ -66,10 +66,11 @@ export function WorkbenchDrawer({
   return (
     <motion.aside
       ref={panelRef}
+      tabIndex={-1}
       aria-label={label}
       data-testid="project-workbench-drawer"
       className={cn(
-        "absolute inset-y-0 right-0 z-30 flex min-h-0 flex-col overflow-hidden bg-page-canvas",
+        "absolute inset-y-0 right-0 z-30 flex min-h-0 flex-col overflow-hidden bg-page-canvas outline-none",
         compact
           ? "inset-x-0 w-full"
           : "w-[424px] max-w-full border-l border-border shadow-floating",
