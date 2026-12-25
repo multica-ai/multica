@@ -62,6 +62,14 @@ WHERE issue_id = @issue_id AND action = 'status_changed'
 ORDER BY created_at DESC, id DESC
 LIMIT 1;
 
+-- name: GetLastIssueStatusChangeDetails :one
+-- Latest status transition with its details and time, so an agent's status
+-- write can tell a PR auto-complete move happened after its run started.
+SELECT actor_type, actor_id, details, created_at FROM activity_log
+WHERE issue_id = @issue_id AND action = 'status_changed'
+ORDER BY created_at DESC, id DESC
+LIMIT 1;
+
 -- name: ListRecentSquadHandoffs :many
 -- The newest squad handoff records on one issue, newest first. Served by
 -- idx_activity_log_issue_keyset; the action filter is applied to that window.

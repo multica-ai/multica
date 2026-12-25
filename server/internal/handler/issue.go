@@ -311,7 +311,7 @@ func (h *Handler) runWithIssueStatusGuard(ctx context.Context, workspaceID pgtyp
 // updateIssueWithStatusGuard writes params under the status-archive guard,
 // leaving fields rawFields does not name as the locked row has them. It returns
 // the written issue and the row it replaced.
-func (h *Handler) updateIssueWithStatusGuard(ctx context.Context, workspaceID pgtype.UUID, statusKey string, params db.UpdateIssueParams, rawFields map[string]json.RawMessage, workflowAssignee bool) (db.Issue, db.Issue, error) {
+func (h *Handler) updateIssueWithStatusGuard(ctx context.Context, workspaceID pgtype.UUID, statusKey string, params db.UpdateIssueParams, rawFields map[string]json.RawMessage, workflowAssignee bool, run *db.AgentTaskQueue) (db.Issue, db.Issue, error) {
 	var issue, current db.Issue
 	var cancelledWakeups []db.AgentTaskQueue
 	err := h.runWithIssueStatusGuard(ctx, workspaceID, statusKey, func(q *db.Queries) error {
@@ -323,6 +323,9 @@ func (h *Handler) updateIssueWithStatusGuard(ctx context.Context, workspaceID pg
 		var innerErr error
 		current, innerErr = lockIssueForFieldUpdate(ctx, q, workspaceID, &params, rawFields, workflowAssignee)
 		if innerErr != nil {
+			return innerErr
+		}
+		if innerErr = h.rejectStalePRAutomationStatusWrite(ctx, q, current, params.Status, run); innerErr != nil {
 			return innerErr
 		}
 		issue, cancelledWakeups, innerErr = updateIssueStoppingWakeups(ctx, q, params)
@@ -371,6 +374,41 @@ func updateIssueStoppingWakeups(ctx context.Context, q *db.Queries, params db.Up
 		return db.Issue{}, nil, fmt.Errorf("stop closed issue wakeups: %w", err)
 	}
 	return issue, cancelled, nil
+}
+
+// rejectStalePRAutomationStatusWrite refuses a status write from an agent run
+// that started before PR auto-complete moved this issue. The run read the old
+// status and its late write would otherwise undo the system completion; a run
+// started after the move, a member, and non-status edits are unaffected.
+func (h *Handler) rejectStalePRAutomationStatusWrite(ctx context.Context, q *db.Queries, current db.Issue, target pgtype.Text, run *db.AgentTaskQueue) error {
+	if run == nil || !run.StartedAt.Valid || !target.Valid || target.String == current.Status {
+		return nil
+	}
+	change, err := q.GetLastIssueStatusChangeDetails(ctx, current.ID)
+	if err != nil {
+		if !errors.Is(err, pgx.ErrNoRows) {
+			slog.Warn("update issue: failed to read last status change", "issue_id", uuidToString(current.ID), "error", err)
+		}
+		return nil
+	}
+	var details struct {
+		Source string `json:"source"`
+	}
+	if len(change.Details) > 0 {
+		_ = json.Unmarshal(change.Details, &details)
+	}
+	if details.Source != "pr_automation" || !change.CreatedAt.Valid || !change.CreatedAt.Time.After(run.StartedAt.Time) {
+		return nil
+	}
+	return errIssueStatusSupersededByPRAutomation
+}
+
+func writeStalePRAutomationStatusError(w http.ResponseWriter, current db.Issue) {
+	writeJSON(w, http.StatusConflict, map[string]any{
+		"error":          fmt.Sprintf("PR auto-complete moved the issue to %q after this run started; the stale status change was not applied", current.Status),
+		"code":           "status_moved_by_pr_automation",
+		"current_status": current.Status,
+	})
 }
 
 func (h *Handler) broadcastCancelledWakeups(ctx context.Context, workspaceID pgtype.UUID, cancelled []db.AgentTaskQueue) {
@@ -4181,6 +4219,10 @@ func refreshUntouchedNullableIssueParams(params *db.UpdateIssueParams, current d
 
 var errIssueFieldConflict = errors.New("issue text field conflict")
 
+// errIssueStatusSupersededByPRAutomation reports an agent run trying to change
+// the issue status after PR auto-complete already moved it during that run.
+var errIssueStatusSupersededByPRAutomation = errors.New("issue status superseded by PR auto-complete")
+
 // errIssueParentGone reports an update whose new parent was deleted between
 // the handler's check and the write.
 var errIssueParentGone = errors.New("parent issue not found in this workspace")
@@ -4190,7 +4232,7 @@ var errIssueParentGone = errors.New("parent issue not found in this workspace")
 // session that could merge it.
 var errIssueDescriptionRevisionConflict = errors.New("issue description revision conflict")
 
-func (h *Handler) updateIssueAtomically(ctx context.Context, workspaceID pgtype.UUID, params db.UpdateIssueParams, rawFields map[string]json.RawMessage, blockers *issueBlockerEdit, titleBase, descriptionBase *string, descriptionBaseRevision *int64, attachmentIDs []pgtype.UUID, statusKey string, workflowAssignee bool) (db.Issue, db.Issue, bool, error) {
+func (h *Handler) updateIssueAtomically(ctx context.Context, workspaceID pgtype.UUID, params db.UpdateIssueParams, rawFields map[string]json.RawMessage, blockers *issueBlockerEdit, titleBase, descriptionBase *string, descriptionBaseRevision *int64, attachmentIDs []pgtype.UUID, statusKey string, workflowAssignee bool, run *db.AgentTaskQueue) (db.Issue, db.Issue, bool, error) {
 	if h.TxStarter == nil {
 		return db.Issue{}, db.Issue{}, false, errors.New("atomic issue update requires transaction starter")
 	}
@@ -4226,6 +4268,9 @@ func (h *Handler) updateIssueAtomically(ctx context.Context, workspaceID pgtype.
 	})
 	if err != nil {
 		return db.Issue{}, db.Issue{}, false, fmt.Errorf("lock issue for update: %w", err)
+	}
+	if err := h.rejectStalePRAutomationStatusWrite(ctx, qtx, current, params.Status, run); err != nil {
+		return db.Issue{}, current, false, err
 	}
 
 	if params.Title.Valid && titleBase != nil && current.Title != *titleBase && current.Title != params.Title.String {
@@ -4696,20 +4741,24 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 	if req.Description != nil || req.TitleBase != nil || req.DescriptionBase != nil || len(attachmentIDs) > 0 || issueBlockerGraphTouched(rawFields) {
 		var lockedPrev db.Issue
 		issue, lockedPrev, attachmentsChanged, err = h.updateIssueAtomically(
-			writeCtx, prevIssue.WorkspaceID, params, rawFields, &blockers, req.TitleBase, req.DescriptionBase, req.DescriptionBaseRevision, attachmentIDs, statusKeyForGuard, handoff != nil,
+			writeCtx, prevIssue.WorkspaceID, params, rawFields, &blockers, req.TitleBase, req.DescriptionBase, req.DescriptionBaseRevision, attachmentIDs, statusKeyForGuard, handoff != nil, callerRun,
 		)
 		if lockedPrev.ID.Valid {
 			prevIssue = lockedPrev
 		}
 	} else {
 		var lockedPrev db.Issue
-		issue, lockedPrev, err = h.updateIssueWithStatusGuard(writeCtx, prevIssue.WorkspaceID, statusKeyForGuard, params, rawFields, handoff != nil)
+		issue, lockedPrev, err = h.updateIssueWithStatusGuard(writeCtx, prevIssue.WorkspaceID, statusKeyForGuard, params, rawFields, handoff != nil, callerRun)
 		if lockedPrev.ID.Valid {
 			prevIssue = lockedPrev
 		}
 	}
 	if err != nil {
 		if writeIssueBlockerError(w, err) {
+			return
+		}
+		if errors.Is(err, errIssueStatusSupersededByPRAutomation) {
+			writeStalePRAutomationStatusError(w, prevIssue)
 			return
 		}
 		if writeIssueStatusRaceError(w, err) {
@@ -5734,14 +5783,14 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 			// legacy single-update clients that omit description_base.
 			var lockedPrev db.Issue
 			issue, lockedPrev, _, err = h.updateIssueAtomically(
-				writeCtx, prevIssue.WorkspaceID, params, rawUpdates, &itemBlockers, nil, nil, nil, nil, issueStatusGuard, handoff != nil,
+				writeCtx, prevIssue.WorkspaceID, params, rawUpdates, &itemBlockers, nil, nil, nil, nil, issueStatusGuard, handoff != nil, callerRun,
 			)
 			if err == nil {
 				prevIssue = lockedPrev
 			}
 		case labelPlan == nil && propertyPlan == nil:
 			var lockedPrev db.Issue
-			issue, lockedPrev, err = h.updateIssueWithStatusGuard(writeCtx, wsUUID, issueStatusGuard, params, rawUpdates, handoff != nil)
+			issue, lockedPrev, err = h.updateIssueWithStatusGuard(writeCtx, wsUUID, issueStatusGuard, params, rawUpdates, handoff != nil, callerRun)
 			if err == nil {
 				prevIssue = lockedPrev
 			}
@@ -5782,6 +5831,10 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 			}
 			if errors.Is(err, errIssueParentGone) {
 				skip(issueID, identifier, "parent_not_found", errIssueParentGone.Error())
+				continue
+			}
+			if errors.Is(err, errIssueStatusSupersededByPRAutomation) {
+				skip(issueID, identifier, "status_moved_by_pr_automation", errIssueStatusSupersededByPRAutomation.Error())
 				continue
 			}
 			slog.Warn("batch update issue failed", "issue_id", issueID, "error", err)

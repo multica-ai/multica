@@ -106,6 +106,34 @@ func (q *Queries) GetLastIssueStatusChange(ctx context.Context, issueID pgtype.U
 	return i, err
 }
 
+const getLastIssueStatusChangeDetails = `-- name: GetLastIssueStatusChangeDetails :one
+SELECT actor_type, actor_id, details, created_at FROM activity_log
+WHERE issue_id = $1 AND action = 'status_changed'
+ORDER BY created_at DESC, id DESC
+LIMIT 1
+`
+
+type GetLastIssueStatusChangeDetailsRow struct {
+	ActorType pgtype.Text        `json:"actor_type"`
+	ActorID   pgtype.UUID        `json:"actor_id"`
+	Details   []byte             `json:"details"`
+	CreatedAt pgtype.Timestamptz `json:"created_at"`
+}
+
+// Latest status transition with its details and time, so an agent's status
+// write can tell a PR auto-complete move happened after its run started.
+func (q *Queries) GetLastIssueStatusChangeDetails(ctx context.Context, issueID pgtype.UUID) (GetLastIssueStatusChangeDetailsRow, error) {
+	row := q.db.QueryRow(ctx, getLastIssueStatusChangeDetails, issueID)
+	var i GetLastIssueStatusChangeDetailsRow
+	err := row.Scan(
+		&i.ActorType,
+		&i.ActorID,
+		&i.Details,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const hasSquadLeaderNoActionEvaluationForTask = `-- name: HasSquadLeaderNoActionEvaluationForTask :one
 SELECT EXISTS (
   SELECT 1
