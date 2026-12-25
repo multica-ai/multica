@@ -424,10 +424,14 @@
     "agent_offline": "離線",
     "chat_private_note": "這段對話僅對你自己可見，任務和概覽由專案成員共享。",
     "more_properties": "更多屬性",
-    "expand_project": "放大",
-    "expand_project_tooltip": "放大至完整任務檢視",
-    "restore_split": "還原雙欄",
-    "restore_split_tooltip": "回到與 Lead Agent 並排的雙欄檢視",
+    "conversation": "對話",
+    "layouts": {
+      "board": "任務看板",
+      "list": "任務清單",
+      "table": "任務表格",
+      "swimlane": "任務泳道",
+      "gantt": "任務甘特圖"
+    },
     "running_agents_pill_other": "{{count}} 個任務執行中",
     "running_agents_title": "目前專案執行中",
     "running_agents_agents_other": "{{count}} 個 AI 代理",

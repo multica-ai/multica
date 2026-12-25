@@ -197,6 +197,7 @@ vi.mock("@multica/core/auth", async (importOriginal) => {
   };
 });
 
+const workbench = vi.hoisted(() => ({ enabled: false }));
 const composio = vi.hoisted(() => ({ available: true }));
 vi.mock("../common/use-composio-available", () => ({ useComposioAvailable: () => composio.available }));
 
@@ -215,6 +216,7 @@ vi.mock("@multica/core/paths", async (importOriginal) => {
   return {
     ...actual,
     useWorkspacePaths: () => actual.paths.workspace("ws-test"),
+    useWorkspaceFeatureEnabled: (flag: string) => flag === "multica_v1" && workbench.enabled,
     useCurrentWorkspace: () => ({ id: "ws-test", slug: "ws-test", name: "Test Workspace" }),
   };
 });
@@ -404,6 +406,7 @@ describe("SearchCommand", () => {
     apiFns.set("searchIssues", vi.fn(() => Promise.resolve({ issues: [], total: 0 })));
     apiFns.set("searchProjects", vi.fn(() => Promise.resolve({ projects: [], total: 0 })));
     apiFns.set("searchDocs", vi.fn(() => Promise.resolve({ docs: [] })));
+    workbench.enabled = false;
     mockPush.mockReset();
     mockPathname.current = "/ws-test/issues";
     mockGetShareableUrl.mockReset().mockImplementation((p: string) => `https://app.multica/${p}`);
@@ -1071,14 +1074,17 @@ describe("SearchCommand", () => {
       expect(useSearchStore.getState().open).toBe(false);
     });
 
-    it("names the project a project view opens in", async () => {
+    it.each([false, true])("opens a project view with workbench enabled = %s", async (enabled) => {
+      workbench.enabled = enabled;
       const user = userEvent.setup();
       renderSearch();
       await user.type(input(), "launch");
 
       await waitFor(() => expect(viewRows()[0]).toHaveTextContent("Launch blockersWebsite"));
       fireEvent.click(viewRows()[0]!);
-      expect(mockPush).toHaveBeenCalledWith("/ws-test/projects/proj-1?view=view-launch");
+      expect(mockPush).toHaveBeenCalledWith(
+        enabled ? "/ws-test/projects/proj-1?view=view-launch&tab=issues" : "/ws-test/projects/proj-1?view=view-launch",
+      );
     });
 
     it("opens a built-in view", async () => {

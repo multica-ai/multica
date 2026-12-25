@@ -424,10 +424,14 @@
     "agent_offline": "离线",
     "chat_private_note": "这段对话仅对你自己可见，任务和概览由项目成员共享。",
     "more_properties": "更多属性",
-    "expand_project": "放大",
-    "expand_project_tooltip": "放大到完整任务视图",
-    "restore_split": "还原双栏",
-    "restore_split_tooltip": "回到与 Lead Agent 并排的双栏视图",
+    "conversation": "对话",
+    "layouts": {
+      "board": "任务看板",
+      "list": "任务列表",
+      "table": "任务表格",
+      "swimlane": "任务泳道",
+      "gantt": "任务甘特图"
+    },
     "running_agents_pill_other": "{{count}} 个任务运行中",
     "running_agents_title": "当前项目运行中",
     "running_agents_agents_other": "{{count}} 个智能体",

@@ -8,8 +8,9 @@ import { useCommandFrecencyStore } from "@multica/core/command-bar";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { inboxUnreadSummaryOptions, unreadWorkspaceIds } from "@multica/core/inbox/queries";
 import { useActiveIssueViewStore } from "@multica/core/issue-views/active-view-store";
+import { MULTICA_V1_FLAG } from "@multica/core/feature-flags";
 import { issueViewTarget } from "@multica/core/issue-views/view-target";
-import { paths, useWorkspacePaths, issueRouteRef } from "@multica/core/paths";
+import { paths, useWorkspaceFeatureEnabled, useWorkspacePaths, issueRouteRef } from "@multica/core/paths";
 import { projectListOptions } from "@multica/core/projects/queries";
 import type { InboxWorkspaceUnread } from "@multica/core/types";
 import { openCreateIssueWithPreference } from "@multica/core/issues/stores";
@@ -534,6 +535,7 @@ function ViewResultRow({ view, query }: { view: PaletteView; query: string }) {
   const { t } = useT("issues");
   const palette = usePalette();
   const wsId = useWorkspaceId();
+  const workbenchEnabled = useWorkspaceFeatureEnabled(MULTICA_V1_FLAG);
   const p = useWorkspacePaths();
   const builtinNav = useBuiltinViewNavigation();
   const setActive = useActiveIssueViewStore((s) => s.setActive);
@@ -554,7 +556,7 @@ function ViewResultRow({ view, query }: { view: PaletteView; query: string }) {
   }
 
   const saved = view.view;
-  const target = issueViewTarget(wsId, saved, p);
+  const target = issueViewTarget(wsId, saved, p, workbenchEnabled);
   const location = projectId
     ? (projects?.find((project) => project.id === projectId)?.title ?? t(($) => $.views.directory.location_project))
     : saved.scope_type === "my"
@@ -798,6 +800,7 @@ function EmptyState({ model }: { model: RootModel }) {
   const { t } = useT("search");
   const palette = usePalette();
   const wsId = useWorkspaceId();
+  const workbenchEnabled = useWorkspaceFeatureEnabled(MULTICA_V1_FLAG);
   const p = useWorkspacePaths();
   const setActiveView = useActiveIssueViewStore((s) => s.setActive);
 
@@ -927,7 +930,7 @@ function EmptyState({ model }: { model: RootModel }) {
                   />
                 );
               case "view": {
-                const target = issueViewTarget(wsId, item.view, p);
+                const target = issueViewTarget(wsId, item.view, p, workbenchEnabled);
                 return (
                   <ObjectRow
                     key={`view:${item.id}`}
