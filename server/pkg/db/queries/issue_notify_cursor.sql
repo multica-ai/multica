@@ -94,6 +94,44 @@ FROM lineage l
 JOIN run ON run.id = l.run_id
 ORDER BY l.run_id, l.depth DESC;
 
+-- name: ListTaskRequestTimes :many
+-- When a member last asked for the work each of @task_ids does. Walks back like
+-- GetTaskRequest, but stops at the nearest run a member started or reran. An
+-- automatic retry copies its source's attribution and continues that source,
+-- until a newer comment is folded into it while it is queued: from then on it
+-- works on what that comment asks, and its attribution says who asked. No row
+-- when no member asked on this issue, or when it was someone other than the
+-- task's own originator.
+WITH RECURSIVE lineage AS (
+    SELECT t.id AS task_id, t.originator_user_id, t.id AS node_id, 0 AS depth
+    FROM agent_task_queue t
+    WHERE t.id = ANY(@task_ids::uuid[])
+    UNION ALL
+    SELECT l.task_id, l.originator_user_id, parent.id, l.depth + 1
+    FROM lineage l
+    JOIN agent_task_queue t ON t.id = l.node_id
+    LEFT JOIN comment c ON c.id = t.trigger_comment_id
+    CROSS JOIN LATERAL (
+        SELECT CASE WHEN c.created_at > t.created_at THEN NULL ELSE t.retry_of_task_id END AS task_id
+    ) retried
+    JOIN agent_task_queue parent
+      ON parent.id = COALESCE(retried.task_id, t.delegated_from_task_id, c.source_task_id)
+     AND parent.issue_id = t.issue_id
+    WHERE l.depth < 256
+      AND (t.originator_source IS DISTINCT FROM 'direct_human' OR retried.task_id IS NOT NULL)
+), last_node AS (
+    SELECT DISTINCT ON (task_id) task_id, originator_user_id, node_id
+    FROM lineage
+    ORDER BY task_id, depth DESC
+)
+SELECT last_node.task_id, GREATEST(request.created_at, c.created_at)::timestamptz AS requested_at
+FROM last_node
+JOIN agent_task_queue request ON request.id = last_node.node_id
+LEFT JOIN comment c ON c.id = request.trigger_comment_id
+WHERE request.originator_source = 'direct_human'
+  AND request.originator_user_id = last_node.originator_user_id
+  AND (request.retry_of_task_id IS NULL OR c.created_at > request.created_at);
+
 -- name: ListOnlineRuntimeIDs :many
 -- Second step of ListRequestRuns: a primary-key lookup, cheap to plan again
 -- after each autovacuum pass on agent_runtime.

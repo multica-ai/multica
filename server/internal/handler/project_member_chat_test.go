@@ -237,7 +237,7 @@ func TestProjectMemberChat_BriefFindsTheirIssueBeyondTheSummary(t *testing.T) {
 		t.Fatalf("brief = %s", brief)
 	}
 
-	project, err := p.h.Queries.GetProject(t.Context(), parseUUID(p.project.ID))
+	project, err := p.h.Queries.GetProjectInWorkspace(t.Context(), db.GetProjectInWorkspaceParams{ID: parseUUID(p.project.ID), WorkspaceID: parseUUID(testWorkspaceID)})
 	if err != nil {
 		t.Fatal(err)
 	}

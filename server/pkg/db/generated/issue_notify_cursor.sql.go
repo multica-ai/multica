@@ -730,6 +730,70 @@ func (q *Queries) ListRequestRuns(ctx context.Context, arg ListRequestRunsParams
 	return items, nil
 }
 
+const listTaskRequestTimes = `-- name: ListTaskRequestTimes :many
+WITH RECURSIVE lineage AS (
+    SELECT t.id AS task_id, t.originator_user_id, t.id AS node_id, 0 AS depth
+    FROM agent_task_queue t
+    WHERE t.id = ANY($1::uuid[])
+    UNION ALL
+    SELECT l.task_id, l.originator_user_id, parent.id, l.depth + 1
+    FROM lineage l
+    JOIN agent_task_queue t ON t.id = l.node_id
+    LEFT JOIN comment c ON c.id = t.trigger_comment_id
+    CROSS JOIN LATERAL (
+        SELECT CASE WHEN c.created_at > t.created_at THEN NULL ELSE t.retry_of_task_id END AS task_id
+    ) retried
+    JOIN agent_task_queue parent
+      ON parent.id = COALESCE(retried.task_id, t.delegated_from_task_id, c.source_task_id)
+     AND parent.issue_id = t.issue_id
+    WHERE l.depth < 256
+      AND (t.originator_source IS DISTINCT FROM 'direct_human' OR retried.task_id IS NOT NULL)
+), last_node AS (
+    SELECT DISTINCT ON (task_id) task_id, originator_user_id, node_id
+    FROM lineage
+    ORDER BY task_id, depth DESC
+)
+SELECT last_node.task_id, GREATEST(request.created_at, c.created_at)::timestamptz AS requested_at
+FROM last_node
+JOIN agent_task_queue request ON request.id = last_node.node_id
+LEFT JOIN comment c ON c.id = request.trigger_comment_id
+WHERE request.originator_source = 'direct_human'
+  AND request.originator_user_id = last_node.originator_user_id
+  AND (request.retry_of_task_id IS NULL OR c.created_at > request.created_at)
+`
+
+type ListTaskRequestTimesRow struct {
+	TaskID      pgtype.UUID        `json:"task_id"`
+	RequestedAt pgtype.Timestamptz `json:"requested_at"`
+}
+
+// When a member last asked for the work each of @task_ids does. Walks back like
+// GetTaskRequest, but stops at the nearest run a member started or reran. An
+// automatic retry copies its source's attribution and continues that source,
+// until a newer comment is folded into it while it is queued: from then on it
+// works on what that comment asks, and its attribution says who asked. No row
+// when no member asked on this issue, or when it was someone other than the
+// task's own originator.
+func (q *Queries) ListTaskRequestTimes(ctx context.Context, taskIds []pgtype.UUID) ([]ListTaskRequestTimesRow, error) {
+	rows, err := q.db.Query(ctx, listTaskRequestTimes, taskIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListTaskRequestTimesRow{}
+	for rows.Next() {
+		var i ListTaskRequestTimesRow
+		if err := rows.Scan(&i.TaskID, &i.RequestedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listWaitingRuns = `-- name: ListWaitingRuns :many
 SELECT DISTINCT w.source_task_id::uuid AS task_id
 FROM issue_wakeup w
