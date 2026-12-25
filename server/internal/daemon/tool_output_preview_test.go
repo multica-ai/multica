@@ -103,6 +103,7 @@ func BenchmarkToolOutputPreview(b *testing.B) {
 	for _, tt := range []struct{ name, input string }{
 		{"8KiB", strings.Repeat("ordinary log line\n", 512)[:8192]},
 		{"300KiBChinese", strings.Repeat("中", 100*1024)},
+		{"1MiBPairs", strings.Repeat("- name: LOG_LEVEL\n  value: debug\n", 32*1024)},
 	} {
 		b.Run(tt.name, func(b *testing.B) {
 			b.SetBytes(int64(len(tt.input)))
@@ -118,11 +119,24 @@ func TestToolOutputPreviewEnvPairAcrossCut(t *testing.T) {
 	for _, pair := range []string{
 		"- value: fake value\n  name: APP_SECRET",
 		`{"name":"APP_TOKEN","value":"fake value that spans the cut"}`,
+		`- name: APP_SECRET\n  value: fake value that spans the cut\n`,
+		// The value also outlasts the window scanned for pairs.
+		`{"name":"APP_TOKEN","value":"` + strings.Repeat("fake", toolOutputPreviewBudget) + `"}`,
 	} {
 		input := strings.Repeat("x", toolOutputPreviewBudget-35) + "\n" + pair + strings.Repeat(" ", 64)
 		got, truncated := toolOutputPreview(input)
 		if !truncated || strings.Contains(got, "fake") || !strings.Contains(got, "[REDA") {
 			t.Errorf("unexpected preview tail %q (truncated=%v)", got[len(got)-34:], truncated)
 		}
+	}
+}
+
+// Masking can shrink the scanned window below the budget. The rest of the
+// output is still gone, so the preview must say so.
+func TestToolOutputPreviewMaskedWindowStaysTruncated(t *testing.T) {
+	pair := `{"name":"APP_TOKEN","value":"` + strings.Repeat("fake", toolOutputPreviewBudget/3) + `"}`
+	got, truncated := toolOutputPreview(pair + strings.Repeat(" tail", toolOutputPreviewBudget))
+	if !truncated || strings.Contains(got, "fake") || len(got) > toolOutputPreviewBudget {
+		t.Errorf("unexpected preview: %d bytes, truncated=%v", len(got), truncated)
 	}
 }

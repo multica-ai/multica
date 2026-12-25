@@ -687,7 +687,6 @@ func Text(s string) string {
 }
 
 func redactText(s string, depth int, prose bool) string {
-	s = EnvPairs(s)
 	for _, p := range patterns {
 		re := p.re
 		if prose && p.proseRe != nil {
@@ -695,6 +694,7 @@ func redactText(s string, depth int, prose bool) string {
 		}
 		s = re.ReplaceAllString(s, p.replacement)
 	}
+	s = EnvPairs(s)
 	if prose {
 		s = maskProseAssignments(s)
 	} else {
