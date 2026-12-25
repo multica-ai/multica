@@ -77,6 +77,7 @@ const navState = vi.hoisted(() => ({
     },
   ] as Array<Record<string, unknown>>,
   v1Prefs: null as Partial<V1WorkspaceSidebarPrefs> | null,
+  projectGate: null as Promise<void> | null,
   v1PrefsGate: null as Promise<void> | null,
   projects: [
     {
@@ -260,6 +261,7 @@ vi.mock("@multica/core/issue-views/preferences", () => ({
     queryKey: ["issue-view-prefs", wsId, scope.scope_type],
     queryFn: async () => {
       if (scope.scope_type === "v1_projects") {
+        await navState.projectGate;
         return {
           scope_type: scope.scope_type,
           prefs: {
@@ -651,6 +653,7 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
     navState.openModal.mockReset();
     navState.isGuest = false;
     navState.role = "admin";
+    navState.projectGate = null;
     navState.v1PrefsGate = null;
     navState.stuckCount = 0;
     navState.inboxUnread = 0;
@@ -822,19 +825,32 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
       return { ...view, release, fail };
     }
 
-    it("shows only Inbox, then the saved order without the hidden entries", async () => {
+    it("shows Inbox and Chat, then the saved order without the hidden entries", async () => {
       navState.v1Prefs = {
         showDocs: false,
         showAutomation: false,
         sectionOrder: ["issues", "projects", "agents", "pinned"],
       };
       const { container, release } = await renderWithLatePrefs();
-      expect(layouts(container)).toEqual(both({ top: ["inbox"], sections: [] }));
+      expect(layouts(container)).toEqual(both({ top: ["inbox", "chat"], sections: [] }));
 
       await act(async () => release());
       await waitFor(() =>
         expect(layouts(container)).toEqual(both({ top: ["inbox", "chat"], sections: ["issues", "projects", "agents"] })),
       );
+    });
+
+    it("keeps Issues available while the project list is pending in both widths", async () => {
+      let release!: () => void;
+      navState.projectGate = new Promise<void>((resolve) => { release = resolve; });
+      const { container } = renderV1Sidebar();
+      await waitFor(() =>
+        expect(layouts(container).map(({ sections }) => sections)).toEqual(both(["agents", "projects", "issues"])),
+      );
+      expect(screen.queryByText("No projects in sidebar yet")).toBeNull();
+      expect(screen.queryByText("All projects")).toBeNull();
+      await act(async () => release());
+      expect(await screen.findByText("All projects")).toBeInTheDocument();
     });
 
     it("falls back to the default layout when the read fails", async () => {
