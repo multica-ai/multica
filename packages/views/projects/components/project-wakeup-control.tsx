@@ -45,30 +45,32 @@ export function ProjectWakeupControl({ anchor, project, wakeups }: WakeupProps &
 
   return (
     <Popover>
-      <PopoverTrigger
-        aria-label={label}
-        title={label}
-        data-testid="project-wakeup-trigger"
-        render={
-          <Button
-            variant="ghost"
-            size="sm"
-            className="mr-auto min-w-6 shrink gap-1 @min-[440px]:min-w-12 rounded-md px-1 text-caption font-normal text-muted-foreground data-[popup-open]:bg-surface-selected data-[popup-open]:text-foreground @min-[568px]:gap-1.5 @min-[568px]:px-2"
-          />
-        }
-      >
-        <AlarmClock aria-hidden className={cn("size-3.5", (count > 0 || project.checkin_enabled) && "text-brand")} />
-        <span className={cn("hidden max-w-[min(54cqw,320px)] truncate tabular-nums", zh ? "@min-[525px]:block" : "@min-[620px]:block")}>
-          {label}
-        </span>
-        <span className={cn(
-          "hidden max-w-[46cqw] truncate tabular-nums",
-          zh ? "@min-[440px]:block @min-[525px]:hidden" : "@min-[460px]:block @min-[620px]:hidden",
-        )}>
-          {compact}
-        </span>
-        <ChevronDown aria-hidden className={cn("hidden size-3 text-faint-foreground", zh ? "@min-[440px]:inline" : "@min-[460px]:inline")} />
-      </PopoverTrigger>
+      <div className="@container/checkin min-w-6 flex-1 @max-[410px]/project-header:mr-auto @max-[410px]/project-header:max-w-6">
+        <PopoverTrigger
+          aria-label={label}
+          title={label}
+          data-testid="project-wakeup-trigger"
+          render={
+            <Button
+              variant="ghost"
+              size="sm"
+              className="max-w-full gap-1 rounded-md px-1 text-caption font-normal text-muted-foreground data-[popup-open]:bg-surface-selected data-[popup-open]:text-foreground @min-[120px]/checkin:gap-1.5 @min-[120px]/checkin:px-2"
+            />
+          }
+        >
+          <AlarmClock aria-hidden className={cn("size-3.5", (count > 0 || project.checkin_enabled) && "text-brand")} />
+          <span className={cn("hidden max-w-[320px] truncate tabular-nums", zh ? "@min-[140px]/checkin:block" : "@min-[200px]/checkin:block")}>
+            {label}
+          </span>
+          <span className={cn(
+            "hidden truncate tabular-nums",
+            zh ? "@min-[68px]/checkin:block @min-[140px]/checkin:hidden" : "@min-[99px]/checkin:block @min-[200px]/checkin:hidden",
+          )}>
+            {compact}
+          </span>
+          <ChevronDown aria-hidden className={cn("hidden size-3 text-faint-foreground", zh ? "@min-[68px]/checkin:inline" : "@min-[99px]/checkin:inline")} />
+        </PopoverTrigger>
+      </div>
       <PopoverContent
         anchor={anchor}
         align="start"

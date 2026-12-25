@@ -618,6 +618,7 @@ export function ProjectWorkbench({
   const switcher = (
     <div data-testid="project-switcher" className={cn(
       "inline-flex h-8 shrink-0 items-center rounded-lg bg-muted p-0.5 text-label font-medium text-muted-foreground",
+      expanded && !compact && "-mr-4",
       single
         ? "@max-[700px]/workbench:absolute @max-[700px]/workbench:bottom-2 @max-[700px]/workbench:left-4"
         : "max-[901px]:[&_button[aria-pressed]]:px-1",
@@ -928,21 +929,35 @@ export function ProjectWorkbench({
         single
           ? "relative @max-[700px]/workbench:h-22 @max-[700px]/workbench:pb-10"
           : "absolute inset-x-0 top-0 @container/project-header bg-page-canvas max-[901px]:gap-1",
-        !single && !showingTasks && "w-[var(--chat-width,48%)] has-[input:focus]:[&>[data-sidebar=trigger]]:@max-[410px]/project-header:hidden",
+        !single && "w-[var(--chat-width,48%)] has-[input:focus]:[&>[data-sidebar=trigger]]:@max-[410px]/project-header:hidden",
       )}>
         <div className={cn(
-          "flex min-w-0 shrink-0 items-center",
-          single
-            ? "max-w-[35cqw] @max-[700px]/workbench:max-w-[38cqw]"
-            : "min-w-20 max-w-[clamp(48px,calc(var(--chat-width,360px)/2-144px),240px)] max-[901px]:min-w-12 has-[input:focus]:min-w-28",
+          "flex min-w-0 items-center",
+          compact
+            ? "shrink-0 max-w-[35cqw] @max-[700px]/workbench:max-w-[38cqw]"
+            : "min-w-28 @max-[410px]/project-header:min-w-20 @max-[410px]/project-header:max-[901px]:min-w-12",
+          // Reserve the editor width even at rest so blur cannot move a click target.
           // Keep 88px for editing by borrowing the icon, nav trigger and gutter at the split minimum.
           !single && "@max-[410px]/project-header:has-[input:focus]:-ml-2 @max-[410px]/project-header:has-[input:focus]:min-w-22 @max-[410px]/project-header:has-[input:focus]:[&_[data-project-icon]]:hidden",
         )}>
           <ProjectIdentity ref={header} project={project} onUpdate={onUpdate} compact />
         </div>
         {switcher}
-        <div ref={setChatActions} className={cn("flex min-w-0 items-center", compact ? "ml-auto" : "flex-1 @max-[410px]/project-header:-mr-2.5", showingTasks && "hidden")} />
-        <div ref={setTaskActions} className={cn("@container/issue-header flex min-w-0 flex-1 items-center gap-1", !showingTasks && "hidden")} />
+        {/* Keep chat actions in layout under the board toolbar so the title
+            has the same intrinsic space in both views, even after a resize. */}
+        <div className={compact ? "contents" : "relative flex flex-1 items-center"}>
+          <div ref={setChatActions} inert={showingTasks} className={cn(
+            "flex items-center",
+            compact ? "ml-auto min-w-0" : "flex-1 @max-[410px]/project-header:-mr-2.5",
+            showingTasks && (compact ? "hidden" : "invisible"),
+          )} />
+          <div ref={setTaskActions} className={cn(
+            "@container/issue-header flex min-w-0 flex-1 items-center gap-1",
+            !compact && "absolute left-4",
+            single ? "right-0" : "right-[calc(-1*var(--workspace-width))]",
+            !showingTasks && "hidden",
+          )} />
+        </div>
       </PageHeader>
       {/* Keep the split painted underneath. Hiding it would restart the
           sidebar visibility transition and reveal an empty first frame. */}
@@ -987,7 +1002,13 @@ export function ProjectWorkbench({
                           {chatLayer}
                         </ResizablePanel>
                         <ResizableHandle disabled={single} className={single ? "invisible" : "z-20"} />
-                        <ResizablePanel id="workspace" defaultSize="52%" minSize={compact ? 0 : PROJECT_MIN} style={{ overflow: "visible" }}>
+                        <ResizablePanel
+                          id="workspace"
+                          defaultSize="52%"
+                          minSize={compact ? 0 : PROJECT_MIN}
+                          onResize={({ inPixels }) => frame.current?.style.setProperty("--workspace-width", `${inPixels}px`)}
+                          style={{ overflow: "visible" }}
+                        >
                           {workspaceLayer}
                         </ResizablePanel>
                       </ResizablePanelGroup>
@@ -1005,7 +1026,7 @@ export function ProjectWorkbench({
               data-mc="object-page"
               data-type="project"
               data-testid="project-workbench-expanded"
-              className={cn("absolute inset-0 z-10 flex min-h-0 min-w-0 flex-col bg-page-canvas", !single && "top-12", opening && "invisible")}
+              className={cn("absolute inset-0 z-10 flex min-h-0 min-w-0 flex-col bg-page-canvas", !single && "pt-12 before:absolute before:inset-x-0 before:top-0 before:h-12 before:border-b before:border-border", opening && "invisible")}
             >
               <ListAnchorContext.Provider value={anchor}>
                 {renderTasks()}

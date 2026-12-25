@@ -292,7 +292,7 @@ export function ProjectWorkbenchChat({
     : undefined;
 
   const actions = (
-    <div ref={headerRef} className="flex min-w-0 flex-1 items-center justify-end gap-1 @max-[410px]/project-header:gap-0">
+    <div ref={headerRef} className="flex flex-1 items-center justify-end gap-1 @max-[410px]/project-header:gap-0">
       {!choosing && (
         <ProjectWakeupControl
           key={sessionId}
