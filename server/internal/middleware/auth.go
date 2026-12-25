@@ -2,6 +2,8 @@ package middleware
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -185,7 +187,14 @@ func Auth(queries *db.Queries, patCache *auth.PATCache, cfSigner *auth.CloudFron
 				// client tried to send.
 				r.Header.Set("X-Actor-Source", "task_token")
 				run := NewTaskRun(tt.UserID, tt.AgentOwnerID, tt.OriginatorUserID, tt.AccountableUserID)
-				next.ServeHTTP(w, r.WithContext(WithTaskRun(r.Context(), run)))
+				ctx := WithPrincipal(r.Context(), Principal{
+					CredentialType: CredentialTaskToken,
+					CredentialRef:  uuidToString(tt.TaskID),
+					UserID:         userID,
+					AgentID:        uuidToString(tt.AgentID),
+					TaskID:         uuidToString(tt.TaskID),
+				})
+				next.ServeHTTP(w, r.WithContext(WithTaskRun(ctx, run)))
 				return
 			}
 
@@ -201,7 +210,8 @@ func Auth(queries *db.Queries, patCache *auth.PATCache, cfSigner *auth.CloudFron
 					return
 				}
 				r.Header.Set("X-User-ID", patAuth.UserID)
-				next.ServeHTTP(w, r.WithContext(withPersonalAccessToken(r.Context(), patAuth)))
+				ctx := WithPrincipal(r.Context(), patPrincipal(patAuth))
+				next.ServeHTTP(w, r.WithContext(withPersonalAccessToken(ctx, patAuth)))
 				return
 			}
 
@@ -246,9 +256,45 @@ func Auth(queries *db.Queries, patCache *auth.PATCache, cfSigner *auth.CloudFron
 			// (MUL-7436).
 			r = renewCookieSession(w, r, claims, fromCookie, cfSigner)
 
-			next.ServeHTTP(w, r)
+			next.ServeHTTP(w, r.WithContext(WithPrincipal(r.Context(), sessionPrincipal(claims, fromCookie))))
 		})
 	}
+}
+
+// sessionPrincipal describes a request authenticated by a login session JWT.
+// The session is referenced by a digest of its `sid`, which groups one
+// login's requests without putting a value the CSRF binding uses into logs.
+func sessionPrincipal(claims jwt.MapClaims, fromCookie bool) Principal {
+	sub, _ := claims["sub"].(string)
+	client, _ := claims[auth.SessionClientClaim].(string)
+	p := Principal{
+		CredentialType: CredentialSessionBearer,
+		UserID:         sub,
+		Client:         client,
+	}
+	if fromCookie {
+		p.CredentialType = CredentialSessionCookie
+	}
+	if sid, _ := claims["sid"].(string); sid != "" {
+		sum := sha256.Sum256([]byte(sid))
+		p.CredentialRef = "sid:" + hex.EncodeToString(sum[:8])
+	}
+	return p
+}
+
+// patPrincipal describes a request authenticated by a mul_ personal access
+// token or a moa_ MCP OAuth access token. Both are referenced by their
+// public prefix, the same value the token list shows.
+func patPrincipal(pat PATAuth) Principal {
+	p := Principal{
+		CredentialType: CredentialPAT,
+		CredentialRef:  pat.TokenPrefix,
+		UserID:         pat.UserID,
+	}
+	if pat.AuthType == "oauth" {
+		p.CredentialType = CredentialMCPOAuth
+	}
+	return p
 }
 
 // extractToken returns the bearer token and whether it came from a cookie.
@@ -419,7 +465,8 @@ func MCPAuthWithPublicURL(queries *db.Queries, patCache *auth.PATCache, publicAP
 
 			r.Header.Set("X-User-ID", patAuth.UserID)
 			r.Header.Set("X-Actor-Source", "mcp")
-			next.ServeHTTP(w, r.WithContext(withPersonalAccessToken(r.Context(), patAuth)))
+			ctx := WithPrincipal(r.Context(), patPrincipal(patAuth))
+			next.ServeHTTP(w, r.WithContext(withPersonalAccessToken(ctx, patAuth)))
 		})
 	}
 }

@@ -67,6 +67,61 @@
       "page": "Nouveauté {{current}} sur {{total}}"
     }
   },
+  "layout_tour": {
+    "skip": "Passer",
+    "next": "Suivant",
+    "go_to_project": "Voir dans un projet",
+    "done": "Compris",
+    "progress": "Étape {{current}} sur {{total}}",
+    "chat": {
+      "title": "Les discussions et les agents ont changé de place",
+      "body": "Les discussions sont en haut de la barre latérale. Les agents et les squads sont derrière l’icône en bas à gauche."
+    },
+    "inbox": {
+      "title": "Commencez par « À traiter » dans la boîte de réception",
+      "body": "Questions, mentions, exécutions échouées et tâches qui vous sont assignées sont ici. Les résultats sont dans « Mises à jour » et ce qui tourne encore dans « En cours »."
+    },
+    "lead": {
+      "title": "Discutez avec un Lead Agent dans votre projet",
+      "body": "Choisissez un agent et dites-lui ce que vous voulez accomplir. Chacun choisit le sien, et vous seul voyez votre discussion.",
+      "body_chosen": "Voici votre discussion avec {{agent}}. Vous seul pouvez la voir. Pour changer d’agent, sélectionnez son nom.",
+      "body_on_board": "Sélectionnez « {{chat}} » et dites à votre Lead Agent ce que vous voulez accomplir. Chacun choisit le sien, et vous seul voyez votre discussion."
+    },
+    "create": {
+      "title": "Commencez par un projet",
+      "body": "Créez un projet, choisissez un Lead Agent et donnez-lui votre objectif. La discussion et le tableau se trouvent dans le projet."
+    },
+    "board": {
+      "title": "Votre tableau est ici",
+      "body": "Sélectionnez « {{view}} » pour voir tout le projet, puis « {{chat}} » pour revenir."
+    },
+    "classic_note": "Vous préférez la disposition classique ? Revenez-y depuis le menu de votre avatar, en bas de la barre latérale. Cela ne concerne que cet appareil. Les projets gardent la nouvelle disposition, et la classique sera supprimée plus tard.",
+    "card": {
+      "title": "Une nouvelle interface",
+      "close": "Fermer",
+      "chat": {
+        "title": "Discussions et agents",
+        "body": "Discussions en haut de la barre latérale, agents et squads en bas"
+      },
+      "inbox": {
+        "title": "Boîte de réception",
+        "body": "Commencez par « À traiter ». Les résultats sont dans « Mises à jour »"
+      },
+      "project": {
+        "title": "Projets",
+        "body": "Choisissez un Lead Agent et avancez en discutant"
+      },
+      "board": {
+        "title": "Tableau",
+        "body": "En haut de chaque projet, à côté de « Discussion »"
+      }
+    },
+    "replay": {
+      "title": "Visite de la nouvelle disposition",
+      "body": "Où se trouvent maintenant les discussions, les agents, la boîte de réception et le tableau.",
+      "action": "Revoir"
+    }
+  },
   "star_prompt": {
     "title_one": "{{agent}} a terminé {{count}} tâche",
     "title_other": "{{agent}} a terminé {{count}} tâches",
@@ -339,6 +394,7 @@
     "quota_attention": "Quota d’exécution faible",
     "add_to_sidebar": "Ajouter à la barre latérale",
     "remove_from_sidebar": "Retirer de la barre latérale",
+    "sidebar_not_loaded": "La barre latérale n'était pas chargée, votre modification n'a donc pas été enregistrée. Réessayez.",
     "open_project": "Ouvrir le projet",
     "create_first_agent": "Créer le premier agent",
     "create_first_project": "Créer le premier projet",
@@ -361,6 +417,7 @@
     "hide_section": "Masquer la section {{section}}",
     "hide_entry": "Masquer {{name}} de la barre latérale",
     "toggle_item_visibility": "Afficher ou masquer {{name}}",
-    "drag_section_handle": "Réordonner {{section}}"
+    "drag_section_handle": "Réordonner {{section}}",
+    "save_failed": "Impossible d'enregistrer la modification de la disposition"
   }
 }

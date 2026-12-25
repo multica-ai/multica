@@ -671,12 +671,12 @@ func TestDismissedQuestionKeepsPersonalInboxState(t *testing.T) {
 	dbfx.Exec(t, `INSERT INTO notification_preference (workspace_id, user_id, preferences)
 		VALUES ($1, $2, '{"auto_archive_on_agent_trigger": "muted"}')`, testWorkspaceID, reader)
 	dbfx.Cleanup(t, `DELETE FROM notification_preference WHERE workspace_id = $1 AND user_id = $2`, testWorkspaceID, reader)
-	testHandler.archiveActorInboxOnAgentTrigger(t.Context(), testWorkspaceID, f.issueID, "member", reader)
+	testHandler.archiveActorInboxOnAgentTrigger(t.Context(), testWorkspaceID, f.issueID, "member", reader, testHandler.agentTriggerTime(t.Context()))
 	check(alreadyRead, "question_follow_up", true, false, false)
 	check(mine, "question_follow_up", true, false, false)
 
 	// A subsequent agent trigger settles the follow-up but not the open card.
-	testHandler.archiveActorInboxOnAgentTrigger(t.Context(), testWorkspaceID, f.issueID, "member", testUserID)
+	testHandler.archiveActorInboxOnAgentTrigger(t.Context(), testWorkspaceID, f.issueID, "member", testUserID, testHandler.agentTriggerTime(t.Context()))
 	check(mine, "question_follow_up", true, true, false)
 	check(sibling, "agent_question", false, false, false)
 	check(snoozed, "question_follow_up", false, false, true)

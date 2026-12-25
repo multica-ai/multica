@@ -8,7 +8,7 @@ import type { Issue } from "@multica/core/types";
 
 /**
  * Resolve a bare issue identifier ("MUL-123") to a real issue in the current
- * workspace, or `null`. Backs the Linear-style autolink render path.
+ * workspace, `null` when there is none, or `undefined` while it loads. Backs the Linear-style autolink render path.
  *
  * Server state → TanStack Query (key includes wsId + identifier, so identical
  * identifiers across many comments/messages share one request).
@@ -21,7 +21,7 @@ import type { Issue } from "@multica/core/types";
  * When the prefix is unknown (workspace list still loading) we fall through to
  * the query and let the exact-match filter in `issueIdentifierOptions` decide.
  */
-export function useResolveIssueIdentifier(identifier: string): Issue | null {
+export function useResolveIssueIdentifier(identifier: string): Issue | null | undefined {
   const workspace = useCurrentWorkspace();
   const wsId = workspace?.id ?? "";
   const prefix = workspace?.issue_prefix;
@@ -29,10 +29,10 @@ export function useResolveIssueIdentifier(identifier: string): Issue | null {
     !prefix ||
     identifier.toUpperCase().startsWith(`${prefix.toUpperCase()}-`);
 
-  const { data } = useQuery({
+  const { data, isLoading } = useQuery({
     ...issueIdentifierOptions(wsId, identifier),
     enabled: Boolean(wsId) && isIssueIdentifier(identifier) && prefixMatches,
   });
 
-  return data ?? null;
+  return isLoading ? undefined : (data ?? null);
 }

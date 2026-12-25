@@ -186,17 +186,19 @@ function issueDateFilterToApiParams(filter: IssueDateFilter | null, today: strin
 }
 
 function useDebouncedTableSearch(value: string, delayMs = 250) {
-  const [debouncedValue, setDebouncedValue] = useState(value.trim());
+  const trimmed = value.trim();
+  const [debouncedValue, setDebouncedValue] = useState(trimmed);
 
   useEffect(() => {
-    const timer = window.setTimeout(
-      () => setDebouncedValue(value.trim()),
-      delayMs,
-    );
+    if (!trimmed) {
+      setDebouncedValue("");
+      return;
+    }
+    const timer = window.setTimeout(() => setDebouncedValue(trimmed), delayMs);
     return () => window.clearTimeout(timer);
-  }, [delayMs, value]);
+  }, [delayMs, trimmed]);
 
-  return debouncedValue;
+  return trimmed ? debouncedValue : "";
 }
 
 /** One shared reference for every un-settled list default in this hook.
@@ -799,6 +801,16 @@ export function useIssueSurfaceController({
         ((usesTable || usesServerGroupSurface || usesFlatList) && activeTableFacet !== null)
       ),
   });
+  // Opening a submenu changes the requested counts, not the issue set.
+  // Only trust a carried-over total from this workspace and query.
+  const totalKey = useMemo(() => hashKey([wsId, tableQuerySpec]), [wsId, tableQuerySpec]);
+  const lastTotalKey = useRef<string | null>(null);
+  useEffect(() => {
+    if (tableFacetsQuery.data && !tableFacetsQuery.isPlaceholderData) {
+      lastTotalKey.current = usesServerStatusSurface ? totalKey : null;
+    }
+  }, [tableFacetsQuery.data, tableFacetsQuery.isPlaceholderData, totalKey, usesServerStatusSurface]);
+
   // The header chip's count, kept on its own query rather than folded into the
   // submenu facet request above. Two reasons: that request is deliberately
   // lazy (an always-on facet would re-enable it for Table/grouped surfaces on
@@ -880,6 +892,7 @@ export function useIssueSurfaceController({
     facets: tableFacetsQuery.data,
     facetsUpdatedAt: tableFacetsQuery.dataUpdatedAt,
     facetsPending: tableFacetsQuery.isPending,
+    facetsPlaceholder: tableFacetsQuery.isPlaceholderData && lastTotalKey.current !== totalKey,
     facetsFetching: tableFacetsQuery.isFetching,
     relocateLiveStatusPatches: effectiveViewMode === "list",
     enabled: usesServerStatusSurface && !statusFilterUnresolved && !membershipUnresolved,
@@ -1173,7 +1186,7 @@ export function useIssueSurfaceController({
     isEmpty:
       !membershipUnresolved &&
       data.isEmpty &&
-      !data.isRefreshing &&
+      activeSearch.trim() === debouncedActiveSearch &&
       !(usesTable && (tableSearch.trim() || debouncedActiveSearch)),
     filterDependencyError: failedDependency
       ? { kind: failedDependency[0], retry: failedDependency[1].retry }

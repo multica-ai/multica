@@ -1534,7 +1534,7 @@ func (h *Handler) CompleteTwoFactorLogin(w http.ResponseWriter, r *http.Request)
 // When the session cannot be issued it answers with the error instead and
 // returns false.
 func (h *Handler) writeSession(w http.ResponseWriter, r *http.Request, user db.User) bool {
-	tokenString, err := h.issueJWT(user)
+	cookieToken, tokenString, err := h.issueLoginSessions(user)
 	if err != nil {
 		if errors.Is(err, auth.ErrTemporarilyDisabledUser) {
 			writeError(w, http.StatusForbidden, auth.TemporarilyDisabledUserError)
@@ -1544,7 +1544,7 @@ func (h *Handler) writeSession(w http.ResponseWriter, r *http.Request, user db.U
 		writeError(w, http.StatusInternalServerError, "failed to generate token")
 		return false
 	}
-	if err := auth.SetAuthCookies(w, tokenString); err != nil {
+	if err := auth.SetAuthCookies(w, cookieToken); err != nil {
 		slog.Warn("failed to set auth cookies", "error", err)
 	}
 	if h.CFSigner != nil {

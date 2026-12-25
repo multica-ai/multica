@@ -299,6 +299,18 @@ describe("CreateProjectModal", () => {
   // A project that tracks one delivery line has to be able to say so while it
   // is being created — otherwise its very first tasks start from the default
   // branch and the setting is something to discover afterwards.
+  it("names nobody as project lead by default in the classic dialog", async () => {
+    createProjectMock.mockClear();
+    const user = userEvent.setup();
+    renderWithI18n(<CreateProjectModal onClose={vi.fn()} />);
+    await user.type(screen.getByPlaceholderText(/project title/i), "Unled");
+    await user.click(screen.getByRole("button", { name: /^create project$/i }));
+
+    const payload = createProjectMock.mock.calls[0]?.[0];
+    expect(payload.lead_type).toBeUndefined();
+    expect(payload.lead_id).toBeUndefined();
+  });
+
   it("attaches a repository with the checkout ref typed beside it", async () => {
     createProjectMock.mockClear();
     const user = userEvent.setup();

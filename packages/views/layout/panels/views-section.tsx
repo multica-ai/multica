@@ -18,7 +18,7 @@ import {
 } from "@multica/ui/components/ui/dropdown-menu";
 import type { IssueView } from "@multica/core/api/schemas";
 import type { IssueTableFacetsRequest } from "@multica/core/types";
-import { useWorkspacePaths } from "@multica/core/paths";
+import { useWorkspaceFeatureEnabled, useWorkspacePaths } from "@multica/core/paths";
 import { issueTableFacetsOptions, sidebarIssuesOptions } from "@multica/core/issues/queries";
 import { workspaceWorkingAgentsOptions } from "@multica/core/agents";
 import {
@@ -50,6 +50,7 @@ import {
   type BuiltinViewKey,
   type SidebarViewItem,
 } from "@multica/core/issue-views/sidebar-views";
+import { MULTICA_V1_FLAG } from "@multica/core/feature-flags";
 import { issueViewTarget } from "@multica/core/issue-views/view-target";
 import type { IssueViewActions } from "../../issue-views/use-view-actions";
 import { DeleteViewDialog } from "../../issue-views/delete-view-dialog";
@@ -449,12 +450,13 @@ function SavedViewRow({
   drag: DragBindings;
 }) {
   const { t } = useT("layout");
+  const workbenchEnabled = useWorkspaceFeatureEnabled(MULTICA_V1_FLAG);
   const p = useWorkspacePaths();
   const { view } = item;
   const listId = useId();
   const linkRef = useRef<HTMLAnchorElement>(null);
   const rowMenu = useRowMenu();
-  const target = issueViewTarget(wsId, view, p);
+  const target = issueViewTarget(wsId, view, p, workbenchEnabled);
   const active = useActiveIssueViewStore(
     (s) => plainRowsLit && pathname === target.path && s.active[target.containerKey] === view.id,
   );

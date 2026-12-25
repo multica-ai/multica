@@ -226,6 +226,20 @@ var patterns = []secretPattern{
 		placeholder: "[REDACTED_DIGITALOCEAN_TOKEN]",
 		literals:    []string{"dop_v1_", "doo_v1_", "dor_v1_"},
 	},
+
+	// Shopify tokens: an access token (shpat_, shpca_, shppa_, shpua_), a
+	// refresh token (shprt_) or a shared secret (shpss_), each followed by
+	// exactly 32 hex characters. Shopify documents these values as opaque, so
+	// the body shape is a detection assumption, not a guarantee. Its position,
+	// the kept JSON control escape and the placeholder without spaces follow
+	// the npm token rule above.
+	{
+		re:          regexp.MustCompile(`(?:\b|(\\[bfnrt]))(?P<secret>shp(?:at|ca|pa|ua|rt|ss)_[0-9a-fA-F]{32})\b`),
+		replacement: "${1}[REDACTED_SHOPIFY_TOKEN]",
+		rule:        RuleShopifyToken,
+		placeholder: "[REDACTED_SHOPIFY_TOKEN]",
+		literals:    []string{"shpat_", "shpca_", "shppa_", "shpua_", "shprt_", "shpss_"},
+	},
 }
 
 // Rules Find reports. JWTs, Bearer headers and KEY=value pairs are masked in
@@ -247,6 +261,7 @@ const (
 	RuleHuggingFaceToken   = "huggingface_token"
 	RuleXAIKey             = "xai_api_key"
 	RuleDigitalOceanToken  = "digitalocean_token"
+	RuleShopifyToken       = "shopify_token"
 )
 
 // Match is one secret Find located. Start and End are byte offsets of the
@@ -576,7 +591,7 @@ var credentialAssignment = regexp.MustCompile(
 // Marker is a case-sensitive regular expression matching exactly the markers
 // Text writes in place of a secret. Code that renders redacted text again uses
 // it to leave those markers whole; add a new label here, not there.
-const Marker = `\[REDACTED(?: (?:API KEY|AWS KEY|AWS SECRET|BASE64 SECRET|CONNECTION STRING|CREDENTIAL|DEPTH LIMIT|GITHUB TOKEN|GITLAB TOKEN|GOOGLE API KEY|JWT|PRIVATE KEY|SLACK TOKEN|STRIPE KEY|URL CREDENTIALS)|_MULTICA_TOKEN|_HUGGING_FACE_TOKEN|_NPM_TOKEN|_XAI_API_KEY|_DIGITALOCEAN_TOKEN)?\]`
+const Marker = `\[REDACTED(?: (?:API KEY|AWS KEY|AWS SECRET|BASE64 SECRET|CONNECTION STRING|CREDENTIAL|DEPTH LIMIT|GITHUB TOKEN|GITLAB TOKEN|GOOGLE API KEY|JWT|PRIVATE KEY|SLACK TOKEN|STRIPE KEY|URL CREDENTIALS)|_MULTICA_TOKEN|_HUGGING_FACE_TOKEN|_NPM_TOKEN|_XAI_API_KEY|_DIGITALOCEAN_TOKEN|_SHOPIFY_TOKEN)?\]`
 
 var exactMarker = regexp.MustCompile(`^(?:` + Marker + `)$`)
 
@@ -616,6 +631,12 @@ func redactMap(m map[string]any, depth int) map[string]any {
 	}
 	out := make(map[string]any, len(m))
 	for k, v := range m {
+		if k == "value" {
+			if value, ok := v.(string); ok {
+				name, _ := m["name"].(string)
+				v = maskEnvValue(name, value)
+			}
+		}
 		out[k] = redactValue(v, depth+1)
 	}
 	return out
@@ -653,6 +674,9 @@ func redactValue(v any, depth int) any {
 	case map[string]string:
 		out := make(map[string]string, len(t))
 		for k, e := range t {
+			if k == "value" {
+				e = maskEnvValue(t["name"], e)
+			}
 			out[k] = Text(e)
 		}
 		return out
@@ -685,6 +709,7 @@ func redactText(s string, depth int, prose bool) string {
 		}
 		s = re.ReplaceAllString(s, p.replacement)
 	}
+	s = EnvPairs(s)
 	if prose {
 		s = maskProseAssignments(s)
 	} else {

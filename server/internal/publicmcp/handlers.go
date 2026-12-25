@@ -302,9 +302,10 @@ func (s *Service) handleSearch(ctx context.Context, cc *callContext, ws workspac
 	}
 
 	var (
-		issueItems   []map[string]any
-		docItems     []map[string]any
-		projectItems []map[string]any
+		issueItems         []map[string]any
+		commentsIncomplete bool
+		docItems           []map[string]any
+		projectItems       []map[string]any
 	)
 
 	g, gctx := errgroup.WithContext(ctx)
@@ -313,16 +314,19 @@ func (s *Service) handleSearch(ctx context.Context, cc *callContext, ws workspac
 			params := url.Values{}
 			params.Set("q", query)
 			params.Set("limit", strconv.Itoa(limit))
+			params.Set("allow_partial", "true")
 			if includeClosed {
 				params.Set("include_closed", "true")
 			}
 			var resp struct {
-				Issues []map[string]any `json:"issues"`
+				Issues             []map[string]any `json:"issues"`
+				CommentsIncomplete bool             `json:"comments_incomplete"`
 			}
 			if err := s.invokeJSON(gctx, cc, http.MethodGet, "/api/issues/search?"+params.Encode(), ws.ID, nil, nil, &resp); err != nil {
 				return err
 			}
 			issueItems = compactIssueList(resp.Issues, func(id string) string { return s.issueURL(ws.Slug, id) })
+			commentsIncomplete = resp.CommentsIncomplete
 			return nil
 		})
 	}
@@ -381,6 +385,9 @@ func (s *Service) handleSearch(ctx context.Context, cc *callContext, ws workspac
 	}
 	if wantIssues {
 		out["issues"] = nonNilSlice(issueItems)
+	}
+	if commentsIncomplete {
+		out["comments_incomplete"] = true
 	}
 	if wantDocs {
 		out["docs"] = nonNilSlice(docItems)
