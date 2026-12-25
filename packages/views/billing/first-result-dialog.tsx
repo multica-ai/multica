@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   trialNoticeKey,
@@ -64,6 +64,7 @@ export function FirstResultDialog({ wsId, userId, endsAt }: { wsId: string; user
   // Opens with its prices in place; a failed read opens it all the same.
   const ready = !prices.isPending && !summary.isPending;
   const [opened, setOpened] = useState(false);
+  const keepTrialRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (ready) setOpened(true);
   }, [ready]);
@@ -77,7 +78,8 @@ export function FirstResultDialog({ wsId, userId, endsAt }: { wsId: string; user
     <Dialog open onOpenChange={(open) => (open ? undefined : markSeen())}>
       <DialogContent
         data-slot="first-result"
-        className="flex max-h-[calc(100dvh-2rem)] flex-col gap-5 sm:max-w-[680px]"
+        initialFocus={keepTrialRef}
+        className="flex max-h-[calc(100%-2rem)] flex-col gap-5 sm:max-w-[680px]"
       >
         <DialogHeader>
           <DialogTitle>{t(($) => $.trial.first_result.title)}</DialogTitle>
@@ -108,7 +110,7 @@ export function FirstResultDialog({ wsId, userId, endsAt }: { wsId: string; user
             showCheckoutFootnote={false}
           />
         </div>
-        <Button variant="ghost" className="self-center text-muted-foreground" onClick={markSeen}>
+        <Button ref={keepTrialRef} variant="ghost" className="self-center text-muted-foreground" onClick={markSeen}>
           {t(($) => $.trial.first_result.keep_trial)}
         </Button>
       </DialogContent>

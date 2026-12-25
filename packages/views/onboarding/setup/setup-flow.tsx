@@ -104,7 +104,13 @@ export function SetupFlow({
   // then on the person moves the flow.
   const runtimes = useQuery({ ...runtimeListOptions(wsId, "me", slug), enabled: !!wsId });
   const trials = useQuery({ ...runtimeTrialsOptions(wsId, slug), enabled: !!wsId });
-  const guided = useQuery({ ...guidedProjectOptions(wsId, slug), enabled: !!wsId });
+  // This is the step people move to another device for, so coming back to the
+  // window checks whether the rest was done there.
+  const guided = useQuery({
+    ...guidedProjectOptions(wsId, slug),
+    enabled: !!wsId,
+    refetchOnWindowFocus: step === "runtime" ? "always" : false,
+  });
   const agents = useQuery({
     queryKey: workspaceKeys.agents(wsId),
     queryFn: () => api.listAgents({ workspace_id: wsId, include_archived: true }, slug),
@@ -125,12 +131,13 @@ export function SetupFlow({
   finishRef.current = finish;
   const existing = guided.data ?? null;
   useEffect(() => {
-    if (step !== null || !settled || !workspace) return;
-    if (existing) {
-      // Everything was made; only the last call was lost.
+    if (!settled || !workspace) return;
+    if (existing && (step === null || step === "runtime")) {
+      // Everything was made: on another device, or only the last call was lost.
       void finishRef.current(workspace, existing).catch(() => setStep("apps"));
       return;
     }
+    if (step !== null) return;
     const next = resumeStep({
       hasWorkspace: true,
       introduced: mode === "new_workspace" || !user || hasIntroducedThemselves(user),
