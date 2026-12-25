@@ -4,13 +4,18 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/dbid"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
@@ -153,5 +158,51 @@ func TestProjectCheckin_TwoMembersStayApart(t *testing.T) {
 	}
 	if !f.load(t).CheckinEnabled {
 		t.Fatal("one member losing access paused the other's check-in")
+	}
+}
+
+type silentCheckinQuery struct {
+	db.DBTX
+	sql string
+}
+
+func (d *silentCheckinQuery) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
+	d.sql = sql
+	return d.DBTX.QueryRow(ctx, sql, args...)
+}
+
+// Every finished check-in looks its session up on project. The index for that
+// starts with workspace_id, so the session alone reads all projects on the
+// server.
+func TestSilentCheckinReadsOnlyItsWorkspacesProjects(t *testing.T) {
+	pool := sharedTestPool(t)
+	query := &silentCheckinQuery{DBTX: pool}
+	if _, err := db.New(query).ShouldSilenceProjectCheckin(t.Context(), db.ShouldSilenceProjectCheckinParams{
+		ChatSessionID: dbid.NewV7(), TaskID: dbid.NewV7(), InputTaskID: dbid.NewV7(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(context.Background())
+	// The test database has few projects. Pricing sequential scans out shows
+	// whether an index can serve the lookup at all.
+	if _, err := tx.Exec(t.Context(), `SET LOCAL enable_seqscan = off`); err != nil {
+		t.Fatal(err)
+	}
+	// The simple protocol leaves the placeholders unbound, as GENERIC_PLAN expects.
+	results, err := tx.Conn().PgConn().Exec(t.Context(), "EXPLAIN (GENERIC_PLAN, COSTS OFF) "+query.sql).ReadAll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var plan strings.Builder
+	for _, row := range results[0].Rows {
+		plan.Write(row[0])
+		plan.WriteByte('\n')
+	}
+	if !regexp.MustCompile(`Index Cond: \(+workspace_id = `).MatchString(plan.String()) {
+		t.Fatalf("projects are read across workspaces:\n%s", plan.String())
 	}
 }

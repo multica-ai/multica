@@ -122,10 +122,6 @@ vi.mock("../../navigation", () => ({
 vi.mock("../../common/use-app-foreground", () => ({
   useAppForeground: () => true,
 }));
-vi.mock("../../layout/page-header", () => ({
-  CollapsedNavTrigger: () => <button type="button" data-testid="mock-collapsed-nav-trigger" />,
-  usePageHeaderTitleBar: () => ({ className: "", style: undefined }),
-}));
 vi.mock("../../common/actor-avatar", () => ({
   ActorAvatar: () => <span data-testid="mock-avatar" />,
 }));
@@ -591,14 +587,6 @@ describe("ProjectWorkbenchChat Round 3 regressions", () => {
     ).toEqual([
       "task-human",
     ]);
-  });
-
-  it("renders CollapsedNavTrigger in the workbench chat header so mobile and collapsed-sidebar users can reopen navigation", () => {
-    const qc = makeQueryClient();
-    renderWorkbenchChat(qc);
-
-    const header = screen.getByTestId("project-workbench-chat").querySelector("header");
-    expect(header?.querySelector('[data-testid="mock-collapsed-nav-trigger"]')).toBeTruthy();
   });
 
   it("shows the shortcut in the right sidebar button's tooltip", async () => {

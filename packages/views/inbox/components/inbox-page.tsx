@@ -13,7 +13,8 @@ import {
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { agentTaskSnapshotOptions } from "@multica/core/agents";
 import { useWorkspaceId } from "@multica/core/hooks";
-import { useV1SidebarActions, useV1SidebarPrefs } from "@multica/core/navigation";
+import { useV1SidebarPrefs } from "@multica/core/navigation";
+import { useV1SidebarEdits } from "../../layout/use-v1-sidebar-edits";
 import { useIsGuest } from "@multica/core/permissions";
 import { subscribedIssueIdsOptions } from "@multica/core/issues/subscribed";
 import { ApiError, errorCode } from "@multica/core/api";
@@ -218,7 +219,7 @@ export function InboxPage() {
   const isCompact = useIsCompact();
   const v1PrefsWsId = v1Enabled ? wsId : "";
   const v1Prefs = useV1SidebarPrefs(v1PrefsWsId);
-  const v1SidebarActions = useV1SidebarActions(v1PrefsWsId);
+  const v1SidebarActions = useV1SidebarEdits(v1PrefsWsId);
   const v1WorkingScope = isGuest ? "mine" : v1Prefs.inboxWorkingScope;
   const usesPageList = isCompact || v1Enabled;
   const outerTitleBar = useWindowTitleBar();

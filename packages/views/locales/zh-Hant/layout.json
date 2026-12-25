@@ -67,6 +67,61 @@
       "page": "第 {{current}} 則，共 {{total}} 則"
     }
   },
+  "layout_tour": {
+    "skip": "略過",
+    "next": "下一步",
+    "go_to_project": "去專案裡看",
+    "done": "知道了",
+    "progress": "第 {{current}} 步，共 {{total}} 步",
+    "chat": {
+      "title": "聊天和 AI 代理換了位置",
+      "body": "聊天在側欄上方。AI 代理和小隊收進了左下角的圖示。"
+    },
+    "inbox": {
+      "title": "收件匣先看「待我處理」",
+      "body": "提問、@ 你、執行失敗和交給你的任務在這裡。辦完的結果在「動態」，正在跑的在「執行中」。"
+    },
+    "lead": {
+      "title": "在專案裡直接和 Lead Agent 對話",
+      "body": "選一個 Agent，告訴它你想推進什麼。每個人選自己的，對話只有你能看到。",
+      "body_chosen": "這是你和 {{agent}} 的對話，只有你能看到。想換一個，點它的名字。",
+      "body_on_board": "點「{{chat}}」，告訴你的 Lead Agent 想推進什麼。每個人選自己的，對話只有你能看到。"
+    },
+    "create": {
+      "title": "從專案開始推進一件事",
+      "body": "建立專案，選一個 Lead Agent，把目標告訴它。對話和任務看板都在專案裡。"
+    },
+    "board": {
+      "title": "任務看板在這裡",
+      "body": "點「{{view}}」看整個專案，點「{{chat}}」回來。"
+    },
+    "classic_note": "想先用舊版版面，可以在側欄底部的頭像選單裡切回。只影響這台裝置，專案仍是新版，舊版以後會移除。",
+    "card": {
+      "title": "介面換新了",
+      "close": "關閉",
+      "chat": {
+        "title": "聊天和 AI 代理",
+        "body": "聊天在側欄上方，AI 代理和小隊在側欄底部"
+      },
+      "inbox": {
+        "title": "收件匣",
+        "body": "先看「待我處理」，辦完的結果在「動態」"
+      },
+      "project": {
+        "title": "專案",
+        "body": "選一個 Lead Agent，直接對話推進"
+      },
+      "board": {
+        "title": "任務看板",
+        "body": "在專案頂部，和「對話」來回切"
+      }
+    },
+    "replay": {
+      "title": "新版面介紹",
+      "body": "聊天、AI 代理、收件匣和看板現在在哪裡。",
+      "action": "重新看一遍"
+    }
+  },
   "star_prompt": {
     "title_other": "{{agent}} 已經完成了 {{count}} 個任務",
     "body": "如果 Multica 幫上了忙，在 GitHub 上按個 Star，能讓更多團隊發現它。",
@@ -327,6 +382,7 @@
     "quota_attention": "執行額度偏緊",
     "add_to_sidebar": "加入側欄",
     "remove_from_sidebar": "從側欄移出",
+    "sidebar_not_loaded": "側欄尚未載入成功，變更未儲存，請重試。",
     "open_project": "開啟專案",
     "create_first_agent": "建立第一個智能體",
     "create_first_project": "建立第一個專案",
@@ -349,6 +405,7 @@
     "hide_section": "隱藏「{{section}}」分組",
     "hide_entry": "從側欄隱藏「{{name}}」",
     "toggle_item_visibility": "切換「{{name}}」顯示狀態",
-    "drag_section_handle": "拖曳調整「{{section}}」順序"
+    "drag_section_handle": "拖曳調整「{{section}}」順序",
+    "save_failed": "儲存版面變更失敗"
   }
 }

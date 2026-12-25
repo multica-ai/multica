@@ -5790,6 +5790,8 @@ func (h *Handler) StartTask(w http.ResponseWriter, r *http.Request) {
 
 	slog.Info("task started", "task_id", taskID, "agent_id", uuidToString(task.AgentID))
 	resp := taskToResponse(*task, workspaceID)
+	// Also true for a replayed start: the first one published it.
+	resp.StartProgressPublished = true
 	var result struct {
 		ProcessCleanupCapability string `json:"process_cleanup_capability"`
 	}
@@ -5903,36 +5905,11 @@ func (h *Handler) ConfirmTaskProcessCleanup(w http.ResponseWriter, r *http.Reque
 	writeJSON(w, http.StatusOK, map[string]bool{"confirmed": confirmed > 0})
 }
 
-// ReportTaskProgress broadcasts a progress update.
-type TaskProgressRequest struct {
-	Summary string `json:"summary"`
-	Step    int    `json:"step"`
-	Total   int    `json:"total"`
-}
-
-func (h *Handler) ReportTaskProgress(w http.ResponseWriter, r *http.Request) {
-	taskID := chi.URLParam(r, "taskId")
-
-	var req TaskProgressRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid request body")
-		return
-	}
-
-	// Verify ownership and resolve workspace ID.
-	task, ok := h.requireDaemonTaskAccess(w, r, taskID)
-	if !ok {
-		return
-	}
-
-	workspaceID := ""
-	if task.IssueID.Valid {
-		if issue, err := h.Queries.GetIssue(r.Context(), task.IssueID); err == nil {
-			workspaceID = uuidToString(issue.WorkspaceID)
-		}
-	}
-
-	h.TaskService.ReportProgress(r.Context(), taskID, workspaceID, req.Summary, req.Step, req.Total)
+// ReportTaskProgress accepts a daemon's progress report and discards it. The
+// server publishes the start milestone itself (TaskService.taskStarted), and
+// nothing reads the finishing one. The route stays for released daemons, which
+// still post both.
+func (h *Handler) ReportTaskProgress(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
@@ -5969,7 +5946,10 @@ type TaskCompleteRequest struct {
 // JSONB; neither tolerates a NUL.
 func sanitizeTaskCompleteRequest(req *TaskCompleteRequest) {
 	req.PRURL = util.SanitizeTextForPostgres(req.PRURL)
-	req.Output = util.SanitizeTextForPostgres(req.Output)
+	// The result is stored and returned in run history, and becomes the
+	// fallback comment or chat reply, so it is filtered as those are: decoded
+	// first, and with the rules that leave links and code in a reply intact.
+	req.Output = redact.Prose(util.DecodeEscapedAgentOutput(util.SanitizeTextForPostgres(req.Output)))
 	req.SessionID = util.SanitizeTextForPostgres(req.SessionID)
 	req.WorkDir = util.SanitizeTextForPostgres(req.WorkDir)
 	req.DurableWorkDir = util.SanitizeTextForPostgres(req.DurableWorkDir)
@@ -6826,7 +6806,7 @@ func (h *Handler) failTask(w http.ResponseWriter, r *http.Request, taskID, works
 		slog.Warn("fail task: failed to revoke task tokens", "task_id", uuidToString(task.ID), "error", err)
 	}
 
-	slog.Info("task failed", "task_id", taskID, "agent_id", uuidToString(task.AgentID), "task_error", req.Error, "failure_reason", req.FailureReason)
+	slog.Info("task failed", "task_id", taskID, "agent_id", uuidToString(task.AgentID), "task_error", task.Error.String, "failure_reason", req.FailureReason)
 	writeJSON(w, http.StatusOK, taskToResponse(*task, workspaceID))
 }
 
@@ -7122,7 +7102,7 @@ func (h *Handler) AckTaskCancelled(w http.ResponseWriter, r *http.Request) {
 	// into TEXT columns, and this endpoint fails LOUD on write errors, so an
 	// unsanitized NUL here turns a cancelled task's only pointer to its work
 	// into an endless 500 retry loop (GH #7098).
-	req.ErrorMessage = util.SanitizeTextForPostgres(req.ErrorMessage)
+	req.ErrorMessage = redact.Text(util.SanitizeTextForPostgres(req.ErrorMessage))
 	req.FailureReason = util.SanitizeTextForPostgres(req.FailureReason)
 	req.BranchName = util.SanitizeTextForPostgres(req.BranchName)
 	req.DurableWorkDir = util.SanitizeTextForPostgres(req.DurableWorkDir)

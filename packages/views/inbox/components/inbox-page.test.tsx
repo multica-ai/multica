@@ -44,18 +44,31 @@ const listData: {
 };
 
 const NO_SNOOZED: never[] = [];
+// React Query keeps the catalog and refetch stable between renders.
+const statusQuery = { data: [], refetch: vi.fn(), isError: false, isLoading: false };
 const queryCalls: Array<{ queryKey: readonly unknown[]; enabled?: boolean }> = [];
 const lookupState = { isLoading: false, isError: false, refetch: vi.fn() };
 // The active list as a read that failed before anything loaded, and is
 // possibly being tried again.
 const activeFailure = { failed: false, retrying: false, refetch: vi.fn() };
-const queryClient = vi.hoisted(() => ({ setQueryData: vi.fn(), getQueryData: vi.fn() }));
+const queryClient = vi.hoisted(() => {
+  // The sidebar document a collapse toggle builds on: loaded, never saved.
+  const sidebarQuery = { state: { status: "success", data: undefined, dataUpdatedAt: 0 } };
+  return {
+    setQueryData: vi.fn(),
+    getQueryData: vi.fn(),
+    getQueryCache: () => ({ find: () => sidebarQuery }),
+  };
+});
 vi.mock("@tanstack/react-query", () => ({
+  // A preference save compares the old and new documents with it.
+  hashKey: (key: unknown) => JSON.stringify(key),
   queryOptions: (options: unknown) => options,
   useQueryClient: () => queryClient,
-  useMutation: () => ({ mutate: vi.fn() }),
+  useMutation: () => ({ mutate: vi.fn(), mutateAsync: vi.fn(async () => undefined) }),
   useQuery: (options: { queryKey: readonly unknown[]; enabled?: boolean }) => {
     queryCalls.push(options);
+    if (options.queryKey.includes("issue-statuses")) return statusQuery;
     return ({
     data: options.queryKey.includes("archived")
       ? { items: listData.lookup ?? listData.archived, hasMore: false, nextCursor: null }

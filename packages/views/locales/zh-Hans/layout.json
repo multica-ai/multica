@@ -67,6 +67,61 @@
       "page": "第 {{current}} 条，共 {{total}} 条"
     }
   },
+  "layout_tour": {
+    "skip": "跳过",
+    "next": "下一步",
+    "go_to_project": "去项目里看",
+    "done": "知道了",
+    "progress": "第 {{current}} 步，共 {{total}} 步",
+    "chat": {
+      "title": "聊天和智能体换了位置",
+      "body": "聊天在侧栏上方。智能体和小队收进了左下角的图标。"
+    },
+    "inbox": {
+      "title": "收件箱先看\"待我处理\"",
+      "body": "提问、@ 你、运行失败和交给你的任务在这里。办完的结果在\"动态\"，正在跑的在\"运行中\"。"
+    },
+    "lead": {
+      "title": "在项目里直接和 Lead Agent 对话",
+      "body": "选一个 Agent，告诉它你想推进什么。每个人选自己的，对话只有你能看到。",
+      "body_chosen": "这是你和 {{agent}} 的对话，只有你能看到。想换一个，点它的名字。",
+      "body_on_board": "点\"{{chat}}\"，告诉你的 Lead Agent 想推进什么。每个人选自己的，对话只有你能看到。"
+    },
+    "create": {
+      "title": "从项目开始推进一件事",
+      "body": "新建项目，选一个 Lead Agent，把目标告诉它。对话和任务看板都在项目里。"
+    },
+    "board": {
+      "title": "任务看板在这里",
+      "body": "点\"{{view}}\"看整个项目，点\"{{chat}}\"回来。"
+    },
+    "classic_note": "想先用旧版布局，可以在侧栏底部的头像菜单里切回。只影响这台设备，项目仍是新版，旧版以后会移除。",
+    "card": {
+      "title": "界面换新了",
+      "close": "关闭",
+      "chat": {
+        "title": "聊天和智能体",
+        "body": "聊天在侧栏上方，智能体和小队在侧栏底部"
+      },
+      "inbox": {
+        "title": "收件箱",
+        "body": "先看\"待我处理\"，办完的结果在\"动态\""
+      },
+      "project": {
+        "title": "项目",
+        "body": "选一个 Lead Agent，直接对话推进"
+      },
+      "board": {
+        "title": "任务看板",
+        "body": "在项目顶部，和\"对话\"来回切"
+      }
+    },
+    "replay": {
+      "title": "新布局介绍",
+      "body": "聊天、智能体、收件箱和看板现在在哪里。",
+      "action": "重新看一遍"
+    }
+  },
   "star_prompt": {
     "title_other": "{{agent}} 已经完成了 {{count}} 个任务",
     "body": "如果 Multica 帮上了忙，在 GitHub 上点个 Star，能让更多团队发现它。",
@@ -327,6 +382,7 @@
     "quota_attention": "运行额度偏紧",
     "add_to_sidebar": "加入侧栏",
     "remove_from_sidebar": "从侧栏移出",
+    "sidebar_not_loaded": "侧栏尚未加载成功，更改未保存，请重试。",
     "open_project": "打开项目",
     "create_first_agent": "新建第一个智能体",
     "create_first_project": "新建第一个项目",
@@ -349,6 +405,7 @@
     "hide_section": "隐藏\"{{section}}\"分组",
     "hide_entry": "从侧栏隐藏\"{{name}}\"",
     "toggle_item_visibility": "切换\"{{name}}\"显示状态",
-    "drag_section_handle": "拖拽调整\"{{section}}\"顺序"
+    "drag_section_handle": "拖拽调整\"{{section}}\"顺序",
+    "save_failed": "保存布局更改失败"
   }
 }

@@ -130,6 +130,8 @@ multica issue comment unpin <comment-id>
 multica issue runs MUL-123
 ```
 
+`multica issue search` 会搜索标题、描述和评论。工作区评论很多时，可能来不及搜完全部评论。这时命令只列出标题和描述匹配的任务，并在 stderr 给出提示；使用 `--output json` 时，结果里会带上 `"comments_incomplete": true`。只在评论里匹配的任务可能没有列出，可以用 `--project <project-id>` 缩小范围，或稍后再试。
+
 长描述或评论从 stdin 读取，避免处理换行和引号：
 
 ```bash
@@ -158,7 +160,7 @@ multica issue comment add MUL-123 --content-file note.md --steer-active
 
 评论正文中单独的 `@名称` 是纯文本。CLI 会在 stderr 输出警告，但不会解析名称、修改评论或让命令失败。要提及智能体、成员或小队，请使用包含目标类型和 ID 的规范链接，例如 `[@名称](mention://agent/<id>)`。代码、链接、电子邮件地址以及包名或路径不在此诊断范围内。
 
-如果这次运行由另一个智能体委派，在当前任务下执行 `issue comment add` 时可能收到 `no_agent_route: true`。CLI 也会在 stderr 提示，提及和小队规则都没有触发智能体。只有需要交接时，才要检查提及链接和已有的唤醒规则。用户直接发起的请求和智能体为自己设置的唤醒都不会触发这条提示。旧版服务器会省略此字段。
+如果评论回复的是另一个智能体，或者任务的负责人是另一个智能体或小队，而这条评论没有触发任何智能体，`issue comment add` 会返回 `no_agent_route: true`，CLI 也会在 stderr 提示。如果仍需要另一个智能体处理，且没有唤醒规则覆盖，再发一条评论提及它。备注、提问卡片，以及用户提及其他成员的评论不会触发这条提示。旧版服务器会省略此字段，或只在工作由另一个智能体委派时返回。
 
 只有运行中的智能体能给评论添加[操作按钮](/comments#reply-actions)。一条评论最多传 3 次 `--action`，操作不能重复。下面两个按钮让成员分别选择完成任务或解决讨论。
 

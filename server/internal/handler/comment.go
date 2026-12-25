@@ -18,7 +18,6 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/agentquestion"
-	"github.com/multica-ai/multica/server/internal/attribution"
 	"github.com/multica-ai/multica/server/internal/dbreader"
 	"github.com/multica-ai/multica/server/internal/fieldlimit"
 	"github.com/multica-ai/multica/server/internal/logger"
@@ -30,6 +29,7 @@ import (
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/dbid"
 	"github.com/multica-ai/multica/server/pkg/protocol"
+	"github.com/multica-ai/multica/server/pkg/redact"
 )
 
 type CommentResponse struct {
@@ -127,8 +127,9 @@ type CommentResponse struct {
 	// reports that here instead of silently dropping the trigger, so the client
 	// can show "comment posted, but N targets were not triggered".
 	TriggerOutcomes []CommentTriggerOutcome `json:"trigger_outcomes,omitempty"`
-	// NoAgentRoute is a create-time diagnostic for delegated workers. Absence
-	// says nothing about delivery (including on an idempotent replay).
+	// NoAgentRoute is a create-time diagnostic: this comment reached no agent
+	// although one had a stake in it (see commentMissedAgent). Absence says
+	// nothing about delivery (including on an idempotent replay).
 	NoAgentRoute bool `json:"no_agent_route,omitempty"`
 	// Supplements lists every running turn this comment steered, one receipt
 	// per run. The single supplement_* fields mirror the first receipt for
@@ -1927,7 +1928,7 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 	// keep that check next to their own rule instead: the reply-parent /
 	// no_action guards below, and autopilotDelegationAuthority's lineage
 	// verification (MUL-4857).
-	var sourceTaskID, delegatedFromTaskID pgtype.UUID
+	var sourceTaskID pgtype.UUID
 	if authorType == "agent" {
 		if task, ok := h.taskFromRequestHeader(r); ok {
 			// Defense against resumed-session drift: when an agent posts from
@@ -1942,13 +1943,6 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 			// Assignment-triggered tasks (no TriggerCommentID) are also
 			// unaffected.
 			if task.IssueID.Valid && uuidToString(task.IssueID) == uuidToString(issue.ID) {
-				// Only a report on the worker's own issue, from a run another
-				// agent's comment started, can be a missed handoff. Assigned
-				// issues (agent- or quick-created), recovery runs and wakeups
-				// hand back through status, recovery or the wakeup itself.
-				if task.TriggerEvidenceKind.String == string(attribution.EvidenceComment) {
-					delegatedFromTaskID = task.DelegatedFromTaskID
-				}
 				if task.TriggerCommentID.Valid {
 					if !taskCoversReplyParent(task, parentID) {
 						// Keep this error actionable for agents (MUL-4417 / GH #5266).
@@ -2022,9 +2016,10 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 	}
 
 	scanned, commentSaved := h.scanCommentWrite(r.Context(), issue.WorkspaceID, CommentWrite{
-		Content:  req.Content,
-		Question: questionJSON,
-		MaxRunes: fieldlimit.CommentContentMaxChars,
+		Content:      req.Content,
+		Question:     questionJSON,
+		MaxRunes:     fieldlimit.CommentContentMaxChars,
+		AgentWritten: authorType == "agent",
 	}, false)
 	createParams := db.CreateCommentParams{
 		ID:               dbid.NewV7(),
@@ -2174,14 +2169,7 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 	// success instead of a silent no-op (MUL-4525 §2).
 	outcomes, unrouted := h.triggerTasksForComment(r.Context(), issue, comment, parentComment, authorType, authorID, originatorUserID, suppressAgentIDs, steer)
 	resp.TriggerOutcomes = outcomes
-	if unrouted && delegatedFromTaskID.Valid {
-		// A self-scheduled wakeup also carries a source task. Only hint
-		// when we can confirm another agent delegated this work.
-		source, err := h.Queries.GetAgentTaskInWorkspace(r.Context(), db.GetAgentTaskInWorkspaceParams{
-			ID: delegatedFromTaskID, WorkspaceID: issue.WorkspaceID,
-		})
-		resp.NoAgentRoute = err == nil && source.AgentID.Valid && source.AgentID != comment.AuthorID
-	}
+	resp.NoAgentRoute = unrouted && h.commentMissedAgent(r.Context(), issue, parentComment, authorType, authorID)
 	if !steer.empty() {
 		applyCommentSupplements(&resp, h.listCommentSupplements(r.Context(), issue.WorkspaceID, []pgtype.UUID{comment.ID})[uuidToString(comment.ID)])
 	}
@@ -2226,8 +2214,8 @@ func isNoteComment(content string) bool {
 // deferred / blocked from enqueue. UI-suppressed triggers (the user unchecked
 // them) are removed before enqueue and produce no outcome.
 //
-// The second result flags an agent comment with no route. An empty outcome
-// list alone cannot establish that, since implicit squad routes have no entry.
+// The second result flags a comment with no route. An empty outcome list alone
+// cannot establish that, since implicit squad routes have no entry.
 //
 // steer names the running turns the author chose: a recipient whose chosen
 // turn is still running receives this comment there instead of a follow-up run.
@@ -2279,15 +2267,42 @@ func (h *Handler) triggerTasksForComment(ctx context.Context, issue db.Issue, co
 	}
 	h.recordSquadHandoffs(ctx, issue, comment, handoffPlan, enqueued)
 	if commentResultsTriggeredAgent(enqueued) {
-		h.archiveActorInboxOnAgentTrigger(ctx, uuidToString(issue.WorkspaceID), uuidToString(issue.ID), actorType, actorID)
+		// An edit triggers again, so it is the edit that counts.
+		h.archiveActorInboxOnAgentTrigger(ctx, uuidToString(issue.WorkspaceID), uuidToString(issue.ID), actorType, actorID, comment.UpdatedAt)
 	}
 	h.noteCommentInvocationDenied(ctx, issue, comment, outcomes)
-	// Blocked mentions have their own diagnostic. Suppression and direct
-	// handoffs to a person intentionally leave the agent queue empty.
-	noAgentRoute := actorType == "agent" && comment.Type == "comment" &&
+	// Blocked mentions have their own diagnostic. Suppression, a question card,
+	// direct handoffs to a person and a member talking to people intentionally
+	// leave the agent queue empty.
+	mentions := util.ParseMentions(comment.Content)
+	toPeople := actorType == "member" && (util.HasMentionAll(mentions) || hasMemberMention(mentions))
+	noAgentRoute := comment.Type == "comment" && len(comment.Question) == 0 && !toPeople &&
 		len(targets) == 0 && len(enqueued) == 0 && len(suppressAgentIDs) == 0 &&
 		len(handoffPlan.records) == 0 && !handoffPlan.guestToPerson
 	return outcomes, noAgentRoute
+}
+
+// commentMissedAgent reports whether an agent other than the author had a stake
+// in a comment that reached no agent: the comment replies to that agent, or the
+// issue is assigned to it (or to a squad it leads). Anything else, such as an
+// agent's note on its own issue, was never going to reach one.
+func (h *Handler) commentMissedAgent(ctx context.Context, issue db.Issue, parent *db.Comment, authorType, authorID string) bool {
+	isAuthor := func(agentID pgtype.UUID) bool {
+		return authorType == "agent" && uuidToString(agentID) == authorID
+	}
+	if parent != nil && parent.AuthorType == "agent" && !isAuthor(parent.AuthorID) {
+		return true
+	}
+	switch issue.AssigneeType.String {
+	case "agent":
+		return !isAuthor(issue.AssigneeID)
+	case "squad":
+		squad, err := h.Queries.GetSquadInWorkspace(ctx, db.GetSquadInWorkspaceParams{
+			ID: issue.AssigneeID, WorkspaceID: issue.WorkspaceID,
+		})
+		return err == nil && !isAuthor(squad.LeaderID)
+	}
+	return false
 }
 
 // noteBlockedRuntimeTargets leaves one system comment per agent refused for an
@@ -3853,8 +3868,9 @@ func (h *Handler) UpdateComment(w http.ResponseWriter, r *http.Request) {
 	// NOTE: See CreateComment — Markdown is sanitized at render/edit time, not here.
 	maxEditRunes := max(fieldlimit.CommentContentMaxChars, utf8.RuneCountInString(existing.Content))
 	scannedEdit, commentSaved := h.scanCommentWrite(r.Context(), wsUUID, CommentWrite{
-		Content:  req.Content,
-		MaxRunes: maxEditRunes,
+		Content:      req.Content,
+		MaxRunes:     maxEditRunes,
+		AgentWritten: actorType == "agent",
 	}, true)
 	req.Content = scannedEdit.Content
 
@@ -4083,10 +4099,28 @@ func (h *Handler) UpdateComment(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) scanCommentWrite(ctx context.Context, workspaceID pgtype.UUID, write CommentWrite, edit bool) (CommentWrite, func(context.Context, db.Comment)) {
-	if h.commentScanner == nil {
-		return write, nil
+	var saved func(context.Context, db.Comment)
+	if h.commentScanner != nil {
+		write, saved = h.commentScanner.ScanComment(ctx, workspaceID, write, edit)
 	}
-	return h.commentScanner.ScanComment(ctx, workspaceID, write, edit)
+	if write.AgentWritten {
+		// After the scan, which has to see a credential to record it.
+		write = redactAgentWrite(write)
+	}
+	return write, saved
+}
+
+// redactAgentWrite masks credentials in a comment an agent writes: it can paste
+// its own task token into one. A question card's fields are masked too and its
+// Markdown copy rendered from them, so an answer quoting the card is clean.
+func redactAgentWrite(write CommentWrite) CommentWrite {
+	mask := func(text string, _ int) string { return redact.Comment(text) }
+	content, question, _, isQuestion := agentquestion.RewriteQuestionComment(write.Content, write.Question, mask, write.MaxRunes)
+	if !isQuestion {
+		content = redact.Comment(write.Content)
+	}
+	write.Content, write.Question = content, question
+	return write
 }
 
 // RewriteComment replaces a comment's text and any structured question/answer

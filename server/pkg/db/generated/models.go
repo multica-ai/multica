@@ -1234,6 +1234,8 @@ type InboxItem struct {
 	SnoozedUntil  pgtype.Timestamptz `json:"snoozed_until"`
 	SnoozedAt     pgtype.Timestamptz `json:"snoozed_at"`
 	ReturnedAt    pgtype.Timestamptz `json:"returned_at"`
+	SettledAt     pgtype.Timestamptz `json:"settled_at"`
+	ResultAt      pgtype.Timestamptz `json:"result_at"`
 }
 
 type InstanceTelemetryState struct {
@@ -2561,6 +2563,7 @@ type User struct {
 	GithubLogin           pgtype.Text        `json:"github_login"`
 	GitName               pgtype.Text        `json:"git_name"`
 	GitEmail              pgtype.Text        `json:"git_email"`
+	LayoutTourSeenAt      pgtype.Timestamptz `json:"layout_tour_seen_at"`
 }
 
 type UserComposioConnection struct {

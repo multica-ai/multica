@@ -9,7 +9,7 @@ import { useV1SidebarActions, useV1SidebarPrefs } from "./v1-sidebar-prefs";
 const mockState = vi.hoisted(() => ({
   userId: "user-a" as string | null,
   remoteByUser: new Map<string, { prefs: IssueViewPreferenceDoc; updated_at: string }>(),
-  puts: [] as Array<{ userId: string | null; prefs: IssueViewPreferenceDoc }>,
+  puts: [] as Array<{ userId: string | null; prefs: IssueViewPreferenceDoc; changed_keys?: string[] }>,
 }));
 
 vi.mock("../auth", () => ({
@@ -32,8 +32,8 @@ vi.mock("../api", () => ({
         updated_at: saved?.updated_at ?? "",
       };
     },
-    putIssueViewPreference: async (input: { prefs: IssueViewPreferenceDoc }) => {
-      mockState.puts.push({ userId: mockState.userId, prefs: input.prefs });
+    putIssueViewPreference: async (input: { prefs: IssueViewPreferenceDoc; changed_keys?: string[] }) => {
+      mockState.puts.push({ userId: mockState.userId, prefs: input.prefs, changed_keys: input.changed_keys });
       const now = "2026-12-23T00:00:00Z";
       if (mockState.userId) {
         mockState.remoteByUser.set(mockState.userId, { prefs: input.prefs, updated_at: now });
@@ -128,6 +128,9 @@ describe("useV1SidebarPrefs / useV1SidebarActions account isolation", () => {
     await waitFor(() => expect(mockState.puts).toHaveLength(2));
     expect(mockState.puts[1]?.prefs.showDocs).toBe(false);
     expect(mockState.puts[1]?.prefs.showAutomation).toBe(false);
+    // Even on a sidebar never saved before, each write claims only its own
+    // setting, so it cannot undo what another tab just changed.
+    expect(mockState.puts.map((put) => put.changed_keys)).toEqual([["showDocs"], ["showAutomation"]]);
   });
 
   it("persists inboxWorkingCollapsed across refresh for User A and isolates it from User B on the same workspace", async () => {

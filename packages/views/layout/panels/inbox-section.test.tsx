@@ -94,7 +94,13 @@ vi.mock("@multica/core/notification-preferences/mutations", () => ({
 vi.mock("@multica/core/workspace/hooks", () => ({
   useActorName: () => ({ getActorName: () => "Leo Park", getActorInitials: () => "LP", getActorAvatarUrl: () => null }),
 }));
-vi.mock("../../common/actor-avatar", () => ({ ActorAvatar: () => null }));
+const avatarRenders = vi.hoisted(() => ({ count: 0 }));
+vi.mock("../../common/actor-avatar", () => ({
+  ActorAvatar: () => {
+    avatarRenders.count += 1;
+    return null;
+  },
+}));
 const contextMenuActionsSeen = vi.hoisted(() => [] as unknown[]);
 vi.mock("../../inbox/components/inbox-context-menu", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../inbox/components/inbox-context-menu")>();
@@ -152,9 +158,9 @@ function adapter(url: string): NavigationAdapter {
   };
 }
 
-function Harness({ pathname, openKey }: { pathname: string; openKey: string | null }) {
-  const rows = useInboxSectionRows("ws-1", openKey);
-  return <InboxSection wsId="ws-1" rows={rows} pathname={pathname} />;
+function Harness({ pathname, openKey, wsId = "ws-1" }: { pathname: string; openKey: string | null; wsId?: string }) {
+  const rows = useInboxSectionRows(wsId, openKey);
+  return <InboxSection wsId={wsId} rows={rows} pathname={pathname} />;
 }
 
 /** `openIssueId`: the notification the Inbox page has open, beside the section. */
@@ -268,6 +274,67 @@ describe("InboxSection", () => {
     expect(queued).toHaveTextContent("Queued");
     expect(queued!.querySelector(".shimmer-text")).toBeNull();
     expect(idle!.querySelector("[data-testid=agents]")).toBeNull();
+  });
+
+  it("re-renders only the row whose issue an agent starts on, not the whole list", async () => {
+    const list = Array.from({ length: 5 }, (_, i) => item({ id: `n${i}`, issue_id: `issue-${i}`, title: `Issue ${i}` }));
+    const { client } = renderSection(list);
+    expect(rows()).toHaveLength(5);
+
+    // Let the rows' own first reads settle, then count: a row draws one actor avatar per render.
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
+    avatarRenders.count = 0;
+    await act(async () => {
+      client.setQueryData(agentTaskSnapshotOptions("ws-1").queryKey, [
+        { id: "t1", issue_id: "issue-2", agent_id: "agent-1", status: "running" },
+      ] as AgentTask[]);
+    });
+    await waitFor(() => expect(within(rows()[2]!).getByTestId("agents")).toBeInTheDocument());
+    expect(avatarRenders.count).toBe(1);
+  });
+
+  it("does not warm a hovered row's issue once the workspace has switched", async () => {
+    vi.useFakeTimers();
+    try {
+      apiMock.getIssue.mockReturnValue(new Promise(() => {}));
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+      for (const wsId of ["ws-1", "ws-2"]) {
+        // Read, so the idle warm-up of unread rows stays out of the count.
+        client.setQueryData(
+          ["inbox", wsId, "list"],
+          [item({ id: `${wsId}-n`, workspace_id: wsId, issue_id: `${wsId}-issue`, title: `${wsId} issue`, read: true })],
+        );
+        client.setQueryData(snoozedInboxOptions(wsId).queryKey, []);
+        client.setQueryData(agentListOptions(wsId).queryKey, []);
+        client.setQueryData(agentTaskSnapshotOptions(wsId).queryKey, []);
+      }
+      let switchWorkspace!: (wsId: string) => void;
+      function Switcher() {
+        const [wsId, setWsId] = useState("ws-1");
+        switchWorkspace = setWsId;
+        return <Harness wsId={wsId} pathname="/acme/issues" openKey={null} />;
+      }
+      renderWithI18n(
+        <QueryClientProvider client={client}>
+          <NavigationProvider value={adapter("/acme/issues")}>
+            <Switcher />
+          </NavigationProvider>
+        </QueryClientProvider>,
+      );
+
+      fireEvent.pointerEnter(screen.getByRole("link", { name: /^ws-1 issue/ }).closest("[data-inbox-row]")!);
+      act(() => { vi.advanceTimersByTime(40); });
+      act(() => switchWorkspace("ws-2"));
+      await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+      expect(apiMock.getIssue).not.toHaveBeenCalled();
+
+      // The new workspace's own rows still warm.
+      fireEvent.pointerEnter(screen.getByRole("link", { name: /^ws-2 issue/ }).closest("[data-inbox-row]")!);
+      await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+      expect(apiMock.getIssue.mock.calls.map(([id]) => id)).toEqual(["ws-2-issue"]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("asks the Inbox page to land again on every click, even on the issue already open", () => {
@@ -1326,6 +1393,34 @@ describe("InboxSection with every row shown", () => {
       expect(rows().length).toBeLessThan(40);
     } finally {
       restore();
+    }
+  });
+
+  it("warms the issue the pointer rests on, not the ones a scroll carries past it", async () => {
+    vi.useFakeTimers();
+    try {
+      apiMock.getIssue.mockReturnValue(new Promise(() => {}));
+      const { container } = renderInPanel(5, "issue-0");
+      const scroller = container.firstElementChild as HTMLElement;
+      // Let the idle warm-up start and block on its first issue.
+      await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+      apiMock.getIssue.mockClear();
+
+      const crossed = rows().slice(2);
+      for (const row of crossed) {
+        fireEvent.pointerEnter(row);
+        for (let i = 0; i < 10; i++) {
+          fireEvent.scroll(scroller);
+          act(() => { vi.advanceTimersByTime(16); });
+        }
+        if (row !== crossed.at(-1)) fireEvent.pointerLeave(row);
+      }
+      expect(apiMock.getIssue).not.toHaveBeenCalled();
+
+      act(() => { vi.advanceTimersByTime(100); });
+      expect(apiMock.getIssue.mock.calls.map(([id]) => id)).toEqual(["issue-4"]);
+    } finally {
+      vi.useRealTimers();
     }
   });
 

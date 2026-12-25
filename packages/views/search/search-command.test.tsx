@@ -197,6 +197,7 @@ vi.mock("@multica/core/auth", async (importOriginal) => {
   };
 });
 
+const workbench = vi.hoisted(() => ({ enabled: false }));
 const composio = vi.hoisted(() => ({ available: true }));
 vi.mock("../common/use-composio-available", () => ({ useComposioAvailable: () => composio.available }));
 
@@ -215,6 +216,7 @@ vi.mock("@multica/core/paths", async (importOriginal) => {
   return {
     ...actual,
     useWorkspacePaths: () => actual.paths.workspace("ws-test"),
+    useWorkspaceFeatureEnabled: (flag: string) => flag === "multica_v1" && workbench.enabled,
     useCurrentWorkspace: () => ({ id: "ws-test", slug: "ws-test", name: "Test Workspace" }),
   };
 });
@@ -404,6 +406,7 @@ describe("SearchCommand", () => {
     apiFns.set("searchIssues", vi.fn(() => Promise.resolve({ issues: [], total: 0 })));
     apiFns.set("searchProjects", vi.fn(() => Promise.resolve({ projects: [], total: 0 })));
     apiFns.set("searchDocs", vi.fn(() => Promise.resolve({ docs: [] })));
+    workbench.enabled = false;
     mockPush.mockReset();
     mockPathname.current = "/ws-test/issues";
     mockGetShareableUrl.mockReset().mockImplementation((p: string) => `https://app.multica/${p}`);
@@ -1071,14 +1074,17 @@ describe("SearchCommand", () => {
       expect(useSearchStore.getState().open).toBe(false);
     });
 
-    it("names the project a project view opens in", async () => {
+    it.each([false, true])("opens a project view with workbench enabled = %s", async (enabled) => {
+      workbench.enabled = enabled;
       const user = userEvent.setup();
       renderSearch();
       await user.type(input(), "launch");
 
       await waitFor(() => expect(viewRows()[0]).toHaveTextContent("Launch blockersWebsite"));
       fireEvent.click(viewRows()[0]!);
-      expect(mockPush).toHaveBeenCalledWith("/ws-test/projects/proj-1?view=view-launch");
+      expect(mockPush).toHaveBeenCalledWith(
+        enabled ? "/ws-test/projects/proj-1?view=view-launch&tab=issues" : "/ws-test/projects/proj-1?view=view-launch",
+      );
     });
 
     it("opens a built-in view", async () => {
@@ -1505,7 +1511,7 @@ describe("SearchCommand", () => {
         {
           issue_id: issue.id,
           item_id: "inbox-1",
-          snoozed_until: "2026-12-25T09:00:00Z",
+          snoozed_until: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
           standalone: true,
         },
       ]);
@@ -1959,6 +1965,61 @@ describe("SearchCommand", () => {
 
       await waitFor(() => expect(renderedValues()).toContain("command:theme"));
       expect(handRow()).toBeNull();
+    });
+  });
+
+  describe("a search that could not cover everything", () => {
+    const issue = () => ({
+      ...makeIssue({ id: "issue-812", identifier: "MUL-812", title: "Login callback fails" }),
+      match_source: "title",
+    });
+    const incomplete = "Comments weren't fully searched, so some issues may be missing.";
+    const retryRow = () => document.querySelector<HTMLElement>('[cmdk-item=""][data-value="retry-search"]');
+
+    it("says comments were not fully searched above the matches it found", async () => {
+      const user = userEvent.setup();
+      api("searchIssues").mockResolvedValue({ issues: [issue()], comments_incomplete: true });
+      renderSearch();
+      await user.type(input(), "login");
+
+      await waitFor(() => expect(screen.getByText(incomplete)).toBeInTheDocument(), { timeout: 2000 });
+      expect(renderedValues()).toContain("issue-812");
+      await waitFor(() => expect(selectedValue()).toBe("issue-812"));
+    });
+
+    it("does not claim there are no results when only comments are left", async () => {
+      const user = userEvent.setup();
+      api("searchIssues").mockResolvedValue({ issues: [], comments_incomplete: true });
+      renderSearch();
+      await user.type(input(), "login");
+
+      await waitFor(
+        () =>
+          expect(
+            screen.getByText("No matches in titles or descriptions. Comments weren't fully searched."),
+          ).toBeInTheDocument(),
+        { timeout: 2000 },
+      );
+      expect(screen.queryByText("No results found.")).toBeNull();
+    });
+
+    it("reports a failure instead of no results, and retries it", async () => {
+      const user = userEvent.setup();
+      api("searchIssues").mockRejectedValueOnce(new Error("503"));
+      renderSearch();
+      await user.type(input(), "login");
+
+      await waitFor(() => expect(screen.getByText("The search didn't finish.")).toBeInTheDocument(), {
+        timeout: 2000,
+      });
+      expect(screen.queryByText("No results found.")).toBeNull();
+      expect(selectedValue()).not.toBe("retry-search");
+
+      api("searchIssues").mockResolvedValue({ issues: [issue()] });
+      fireEvent.click(retryRow()!);
+      await waitFor(() => expect(renderedValues()).toContain("issue-812"), { timeout: 2000 });
+      expect(screen.queryByText("The search didn't finish.")).toBeNull();
+      expect(retryRow()).toBeNull();
     });
   });
 
