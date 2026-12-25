@@ -262,6 +262,8 @@ describe("PinnedSection", () => {
     const menu = within(await screen.findByRole("menu"));
     expect(menu.getAllByRole("menuitem")[0]).toHaveTextContent("New issue in this project");
     expect(menu.queryByText(/Add to sidebar|Remove from sidebar|Delete/)).toBeNull();
+    fireEvent.contextMenu(menu.getByRole("menuitem", { name: "Unpin" }));
+    expect(sidebarMenu).not.toHaveBeenCalled();
     fireEvent.click(menu.getByRole("menuitem", { name: "Unpin" }));
     expect(state.deletePin).toHaveBeenCalledWith({ itemType: "project", itemId: "project-1" });
   });

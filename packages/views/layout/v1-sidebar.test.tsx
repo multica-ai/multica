@@ -1314,6 +1314,33 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
     await waitFor(() => expect(screen.queryByText("Multica 1.0")).toBeNull());
   });
 
+  it("keeps the project order when dragging text inside the delete dialog", async () => {
+    navState.v1Prefs = { addedProjectIds: ["p-other"] };
+    const { qc } = renderV1Sidebar();
+    const row = await screen.findByText("Other Team Project");
+    const list = row.closest("ul")!;
+    const order = () => Array.from(list.querySelectorAll("a"), (link) => link.textContent);
+    const before = order();
+    const key = ["issue-view-prefs", "ws-1", "v1_projects"];
+    const saved = qc.getQueryData(key);
+
+    fireEvent.contextMenu(row);
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Delete" }));
+    const description = await screen.findByText(/This will delete the project/);
+    const pointer = { isPrimary: true, button: 0, clientX: 420, clientY: 300 };
+    fireEvent.pointerDown(description, pointer);
+    fireEvent.pointerMove(description, { ...pointer, clientX: 435 });
+    fireEvent.pointerMove(description, { ...pointer, clientX: 500 });
+    const dragging = document.documentElement.hasAttribute("data-dnd-dragging");
+    fireEvent.pointerUp(description, { ...pointer, clientX: 500 });
+
+    expect(dragging).toBe(false);
+    expect(order()).toEqual(before);
+    expect(qc.getQueryData(key)).toBe(saved);
+    fireEvent.contextMenu(description);
+    expect(screen.queryByRole("menuitem", { name: "Customize sidebar...", hidden: true })).toBeNull();
+  });
+
   it("restricts guests to Inbox, Shared Projects (without destructive remove), core Issues views, and Personal Settings", async () => {
     navState.isGuest = true;
     navState.role = "guest";
