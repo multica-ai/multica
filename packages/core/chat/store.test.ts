@@ -355,11 +355,6 @@ describe("chat store — Ask Multica agent", () => {
   });
 });
 
-// The ledger is what makes a durable draft restore (#5219) apply at most once.
-// A consume request can be lost — retries exhausted, app closed mid-flight — and
-// the row then comes back on the next fetch. Without a record that survives the
-// reload, the prompt would be restored into the composer a second time, after
-// the user has already sent it.
 describe("chat store — composer focus request", () => {
   it("holds one request: a later one replaces it, and a stale drop can't clear the newer one", () => {
     const store = createChatStore({ storage: memStorage() });
@@ -426,6 +421,11 @@ describe("chat store — composer focus request", () => {
   });
 });
 
+// The ledger is what makes a durable draft restore (#5219) apply at most once.
+// A consume request can be lost — retries exhausted, app closed mid-flight — and
+// the row then comes back on the next fetch. Without a record that survives the
+// reload, the prompt would be restored into the composer a second time, after
+// the user has already sent it.
 describe("chat store — applied draft-restore ledger", () => {
   it("survives a reload so a lost consume cannot re-offer the restore", () => {
     const storage = memStorage();
