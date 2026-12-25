@@ -14,7 +14,7 @@ import { loginAsDefault } from "./helpers";
 const OWNER_ID = "44444444-4444-4444-8444-444444444444";
 
 const AGENTS = [
-  { id: "a1a1a1a1-1111-4111-8111-111111111111", name: "PR Reviewer", description: "Reviews pull requests" },
+  { id: "a1a1a1a1-1111-4111-8111-111111111111", name: "MulticaMobileInternationalReleaseDocumentationReviewer", description: "Reviews pull requests" },
   { id: "b2b2b2b2-2222-4222-8222-222222222222", name: "Docs Bot", description: "Keeps docs in sync" },
 ];
 
@@ -134,4 +134,30 @@ test("keeps the title beside an open search on a wide window", async ({ page }) 
     page.getByRole("group").filter({ has: page.getByRole("textbox", { name: "Search agents" }) }),
   );
   expect(fieldBox.width).toBe(240);
+});
+
+test("batch archive keeps a long agent name clear of the close button", async ({ page }) => {
+  // The row checkbox is available on wide layouts only.
+  await openFilteredList(page, 1280);
+  const name = AGENTS[0]!.name;
+  const row = page.getByRole("row").filter({ hasText: name });
+  await row.hover();
+  await row.getByRole("checkbox").click();
+  await page.getByRole("button", { name: "Archive", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  const title = dialog.getByRole("heading");
+  await expect(title).toContainText(name);
+
+  for (const width of [1280, 375]) {
+    await page.setViewportSize({ width, height: 812 });
+    const clearance = await dialog.evaluate((popup) => {
+      const heading = popup.querySelector('[data-slot="dialog-title"]')!;
+      const close = popup.querySelector(":scope > button")!.getBoundingClientRect();
+      const range = document.createRange();
+      range.selectNodeContents(heading);
+      return close.left - Math.max(...Array.from(range.getClientRects(), (line) => line.right));
+    });
+    expect(clearance).toBeGreaterThanOrEqual(0);
+  }
+  await page.keyboard.press("Escape");
 });

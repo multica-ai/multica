@@ -36,3 +36,28 @@ test("archive dialog keeps long project names clear of the close button on mobil
     await api.cleanup();
   }
 });
+
+test("project archive keeps its layout while the close button is hidden", async ({ page }) => {
+  const api = await createTestApi();
+  try {
+    const project = await api.createProject("海外移动端产品体验优化与消息通知设置整理");
+    await api.createIssue("Review release notes", { project_id: project.id });
+    const slug = await loginAsDefault(page);
+    await page.goto(`/${slug}/projects/${project.id}?tab=overview`, { waitUntil: "domcontentloaded" });
+    await page.locator("h1 button").filter({ hasText: project.title }).click();
+    await page.getByRole("menuitem", { name: "Archive project" }).click();
+
+    const dialog = page.getByRole("dialog");
+    const confirm = dialog.getByRole("button", { name: "Archive", exact: true });
+    await expect(confirm).toBeVisible();
+    const height = await dialog.evaluate((popup) => popup.clientHeight);
+    // Leave the intercepted request pending until the page closes.
+    await page.route(`**/api/projects/${project.id}/archive`, () => {});
+    await confirm.click();
+    await expect(confirm).toBeDisabled();
+    await expect(dialog.getByRole("button", { name: "Close" })).toHaveCount(0);
+    expect(await dialog.evaluate((popup) => popup.clientHeight)).toBe(height);
+  } finally {
+    await api.cleanup();
+  }
+});
