@@ -91,3 +91,37 @@ func TestPRAutoComplete_StaleGitHubEventDoesNotRecompleteReopenedIssue(t *testin
 		t.Fatalf("old deliveries re-completed reopened issue: got %s", got)
 	}
 }
+
+// GitHub can deliver an earlier edit with the same updated_at as the merge.
+// The merge must win in either delivery order, and a later metadata edit of
+// the merged PR must still be accepted without re-completing a reopened issue.
+func TestPRAutoComplete_EqualTimestampMergeWinsOverDelayedEdit(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("handler test fixture not initialized (no DB?)")
+	}
+	const inst int64 = 8758004
+	const ts = "2026-09-22T02:00:00Z"
+	issue := prAutoCompleteTestIssue(t, "equal timestamp merge", inst)
+
+	// An equal-time edit delivered first must not block the merge.
+	fireTimedPRWebhook(t, inst, issue.Identifier, "open", ts)
+	fireTimedPRWebhook(t, inst, issue.Identifier, "closed", ts)
+	if got := issueStatusForTest(t, issue.ID); got != "done" {
+		t.Fatalf("merge after equal-time edit: issue status = %s, want done", got)
+	}
+
+	if _, err := testHandler.Queries.UpdateIssueStatus(context.Background(), db.UpdateIssueStatusParams{
+		ID: parseUUID(issue.ID), WorkspaceID: parseUUID(testWorkspaceID), Status: "in_progress",
+	}); err != nil {
+		t.Fatalf("reopen issue: %v", err)
+	}
+
+	// The delayed open edit ties the merge timestamp; it must not undo the merge.
+	fireTimedPRWebhook(t, inst, issue.Identifier, "open", ts)
+	// A metadata edit of the already-merged PR is still accepted and must not
+	// look like a new merge.
+	fireTimedPRWebhook(t, inst, issue.Identifier, "closed", ts)
+	if got := issueStatusForTest(t, issue.ID); got != "in_progress" {
+		t.Fatalf("delayed equal-time edit re-completed reopened issue: got %s, want in_progress", got)
+	}
+}
