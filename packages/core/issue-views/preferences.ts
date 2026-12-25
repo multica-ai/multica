@@ -14,7 +14,7 @@ import type { IssueViewScope } from "./queries";
  */
 export type IssueViewPreferenceScope =
   | IssueViewScope
-  | { scope_type: "sidebar" | "sidebar_projects" | "projects_page" | "v1_sidebar"; scope_id?: null };
+  | { scope_type: "sidebar" | "sidebar_projects" | "projects_page" | "v1_sidebar" | "v1_projects"; scope_id?: null };
 
 export interface ViewBarPrefs {
   hidden: string[];
@@ -49,13 +49,14 @@ interface PreferenceWrite {
 /**
  * Whole-document upsert with an optimistic patch: show/hide toggles and
  * drag-reorder are the canonical optimistic case (locally predictable, same
- * screen, trivial rollback). Returns `save(prefs)`.
+ * screen, trivial rollback). Returns `save(prefs)`, whose promise resolves once
+ * that write has settled, saved or rolled back; it never rejects.
  */
 export function useUpdateIssueViewPreference(wsId: string, scope: IssueViewPreferenceScope) {
   const queryClient = useQueryClient();
   const routeSlug = useWorkspaceSlug();
   const queryKey = issueViewPrefKeys.scope(wsId, scope);
-  const { mutate } = useMutation({
+  const { mutateAsync } = useMutation({
     mutationKey: queryKey,
     // Each write replaces the whole document and builds on the one before it,
     // so writes to one document go out one at a time, in order: run side by
@@ -94,9 +95,12 @@ export function useUpdateIssueViewPreference(wsId: string, scope: IssueViewPrefe
     },
   });
   return useCallback(
-    (prefs: IssueViewPreferenceDoc) =>
-      mutate({ prefs, workspaceId: wsId, workspaceSlug: routeSlug ?? getCurrentSlug() ?? undefined }),
-    [mutate, wsId, routeSlug],
+    (prefs: IssueViewPreferenceDoc): Promise<void> =>
+      mutateAsync({ prefs, workspaceId: wsId, workspaceSlug: routeSlug ?? getCurrentSlug() ?? undefined }).then(
+        () => undefined,
+        () => undefined,
+      ),
+    [mutateAsync, wsId, routeSlug],
   );
 }
 

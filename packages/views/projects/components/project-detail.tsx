@@ -512,11 +512,15 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
           onClick={() =>
             useModalStore
               .getState()
-              .open("project-rename", { projectId: project.id, title: project.title })
+              .open("project-rename", {
+                projectId: project.id,
+                title: project.title,
+                ...(showWorkbench && { icon: project.icon }),
+              })
           }
         >
           <Pencil className="h-3.5 w-3.5" />
-          {t(($) => $.detail.rename_action)}
+          {showWorkbench ? t(($) => $.detail.edit_identity) : t(($) => $.detail.rename_action)}
         </DropdownMenuItem>
       )}
       <DropdownMenuItem onClick={() => {

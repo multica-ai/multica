@@ -39,6 +39,8 @@ import {
   useProjectPriorityLabels,
   useProjectStatusLabels,
 } from "./labels";
+import { ArchivedProjectTag } from "./project-archive";
+import { ProjectTitleButton } from "./project-title-button";
 import { ProjectAccessControl } from "./project-access";
 import { ProjectDueDatePicker } from "./project-due-date-picker";
 import { ProjectLeadPicker } from "./project-lead-picker";
@@ -101,9 +103,12 @@ export function ProjectWorkbenchOverview({
       <div className="mx-auto max-w-2xl space-y-6">
         {/* Title + Flush-Left Core Properties Strip */}
         <div className="border-b border-border/60 pb-4">
-          <h2 className="text-title font-semibold tracking-tight text-foreground">
-            {project.title}
-          </h2>
+          <div className="flex items-center justify-between gap-3">
+            <h2 className="flex min-w-0">
+              <ProjectTitleButton project={project} />
+            </h2>
+            {isArchived && <ArchivedProjectTag />}
+          </div>
 
           {/* -mx-1.5 aligns the inner text/glyph of both the first item and any
               wrapped More properties toggle flush with the project title above. */}

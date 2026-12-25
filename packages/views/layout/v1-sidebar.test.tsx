@@ -259,6 +259,17 @@ vi.mock("@multica/core/issue-views/preferences", () => ({
   issueViewPreferenceOptions: (wsId: string, scope: { scope_type: string }) => ({
     queryKey: ["issue-view-prefs", wsId, scope.scope_type],
     queryFn: async () => {
+      if (scope.scope_type === "v1_projects") {
+        return {
+          scope_type: scope.scope_type,
+          prefs: {
+            projectOrder: ["p-1", "p-active"],
+            addedProjectIds: navState.v1Prefs?.addedProjectIds,
+            removedProjectIds: navState.v1Prefs?.removedProjectIds,
+          },
+          updated_at: "2026-12-23T00:00:00Z",
+        };
+      }
       if (scope.scope_type === "v1_sidebar") await navState.v1PrefsGate;
       if (scope.scope_type === "v1_sidebar" && navState.v1Prefs) {
         return {
@@ -1202,8 +1213,8 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
     navState.globalPins = [{ id: "pin-p1", item_type: "project", item_id: "p-1" }];
     navState.isActivePinnedRoute = true;
     const { unmount } = renderV1Sidebar();
-    const projectLink = (await screen.findByText("Multica 1.0")).closest("a");
-    expect(projectLink).not.toHaveAttribute("aria-current", "page");
+    await screen.findByText("All issues");
+    expect(screen.queryByText("Multica 1.0")).toBeNull();
     unmount();
 
     navState.pathname = "/acme/issues/ACM-1";

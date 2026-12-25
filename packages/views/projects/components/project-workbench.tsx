@@ -71,6 +71,7 @@ import {
   type IssuePeekState,
 } from "../../issues/surface/peek-context";
 import { IssueViewHeader } from "../../issue-views/view-header";
+import { useRightSidebarShortcut } from "../../layout/animated-right-sidebar";
 import { PAGE_GUTTER } from "../../layout/page-header";
 import { useT } from "../../i18n";
 import { ArchivedProjectNotice, ArchivedProjectTag } from "./project-archive";
@@ -301,6 +302,7 @@ export function ProjectWorkbench({
   const { frame, narrow } = useWorkbenchWidth();
   const compact = isMobile || narrow;
   const rightRef = useRef<HTMLElement>(null);
+  const splitRef = useRef<HTMLDivElement>(null);
   const toggleRef = useRef<HTMLButtonElement>(null);
   const backChatRef = useRef<HTMLButtonElement>(null);
   const [narrowRight, setNarrowRight] = useState(initialCompactRightOpen);
@@ -358,12 +360,28 @@ export function ProjectWorkbench({
     [project.id],
   );
 
-  const toggleNarrow = (open: boolean) => {
+  const toggleNarrow = useCallback((open: boolean) => {
     setNarrowRight(open);
     requestAnimationFrame(() => {
       (open ? backChatRef : toggleRef).current?.focus({ preventScroll: true });
     });
-  };
+  }, []);
+
+  const toggleRight = useCallback(() => {
+    if (compact) {
+      toggleNarrow(!showRight);
+      return;
+    }
+    // The collapsing pane turns inert and would drop focus to the body.
+    if (showRight && rightRef.current?.contains(document.activeElement)) {
+      toggleRef.current?.focus({ preventScroll: true });
+    }
+    setRightPanelOpen(!showRight);
+  }, [compact, showRight, toggleNarrow]);
+
+  // The split is hidden while Issues are expanded, which leaves the shortcut
+  // unclaimed instead of toggling the pane behind them.
+  useRightSidebarShortcut(splitRef, toggleRight);
 
   const handleExpandIssues = useCallback(() => {
     const hasPersistedSurface = Boolean(
@@ -676,7 +694,10 @@ export function ProjectWorkbench({
               onClick={() => toggleNarrow(false)}
             >
               <ArrowLeft />
-              <ProjectReplyMark projectId={project.id} overlay />
+              <ProjectReplyMark
+                projectId={project.id}
+                className="absolute top-1 right-1 size-1.5 rounded-full bg-page-canvas ring-2 ring-page-canvas"
+              />
             </Button>
           )}
           <Tabs
@@ -813,7 +834,7 @@ export function ProjectWorkbench({
         visible={!expanded && (!compact || !showRight)}
         rightPanelOpen={showRight}
         toggleRef={toggleRef}
-        onToggleRightPanel={() => compact ? toggleNarrow(true) : setRightPanelOpen((v) => !v)}
+        onToggleRightPanel={toggleRight}
       />
     </div>
   );
@@ -834,6 +855,7 @@ export function ProjectWorkbench({
   return (
     <div ref={frame} data-testid="project-workbench" className="relative isolate min-h-0 min-w-0 flex-1 overflow-hidden bg-page-canvas">
       <div
+        ref={splitRef}
         aria-hidden={expanded || undefined}
         inert={expanded || undefined}
         className={cn("flex h-full min-h-0 flex-1 flex-col", expanded && "hidden")}

@@ -37,3 +37,11 @@ export const RAIL_ICON_BUTTON_CLASS =
 /** Unread count in the Multica 1.0 layout: Inbox, Chat and the chat list share it. */
 export const V1_UNREAD_BADGE_CLASS =
   "inline-flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full bg-brand/12 px-1.5 text-micro font-medium tabular-nums text-brand";
+
+/** Row-end slot for a Multica 1.0 unread dot. As wide as a one-digit
+ *  `V1_UNREAD_BADGE_CLASS`, so dots and counts share one center line. */
+export const V1_UNREAD_DOT_SLOT_CLASS = "flex w-[18px] shrink-0 items-center justify-center";
+
+/** Corner dot on a 32px icon in the collapsed Multica 1.0 sidebar. */
+export const V1_RAIL_DOT_CLASS =
+  "absolute top-1.5 right-1.5 size-1.5 rounded-full ring-2 ring-app-shell";
