@@ -544,6 +544,32 @@ describe("ChatMessageList auto-scroll", () => {
     expect(scroll.el.className).not.toContain("invisible");
   });
 
+  // MUL-12216: a tag shows its number first and grows once its title arrives.
+  it("waits for content on screen that is still to change size", () => {
+    const { view, scroll } = renderStreamingChat();
+    const box = (el: Element, top: number, bottom: number) => {
+      el.getBoundingClientRect = () => ({ top, bottom }) as DOMRect;
+    };
+    const frames = (count: number) => {
+      for (let i = 0; i < count; i++) act(() => renderFrame());
+    };
+    box(scroll.el, 0, VIEWPORT);
+    const liveEndRow = view.container.querySelector("[data-chat-live-end]")!;
+    box(liveEndRow, VIEWPORT - 200, VIEWPORT - 16);
+    const tag = document.createElement("span");
+    tag.setAttribute("data-awaiting-size", "true");
+    liveEndRow.appendChild(tag);
+
+    box(tag, 420, 440);
+    frames(10);
+    expect(scroll.el.className).toContain("invisible");
+
+    // The list holds the visible rows in place when one above them resizes.
+    box(tag, -80, -60);
+    frames(10);
+    expect(scroll.el.className).not.toContain("invisible");
+  });
+
   // MUL-8417: the floating window remounts its list on every open. A
   // conversation already revealed in this page session has no cold content left
   // to settle, so it shows as soon as it lands — but it still has to land.

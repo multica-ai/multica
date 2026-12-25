@@ -363,6 +363,19 @@ export function isShowingLiveEndRow(scrollEl: HTMLElement): boolean {
  */
 const LIVE_END_SETTLE_MS = 32;
 
+/**
+ * Whether content on screen will change size once a request answers: an issue
+ * tag that still lacks its title, a reply whose steps are loading. The list
+ * stays hidden meanwhile, up to the reveal deadline. Rows above the viewport
+ * do not count: when they resize, the list holds the visible ones in place.
+ */
+export function isAwaitingSize(scrollEl: HTMLElement): boolean {
+  const top = scrollEl.getBoundingClientRect().top;
+  return Array.from(scrollEl.querySelectorAll("[data-awaiting-size]")).some(
+    (el) => el.getBoundingClientRect().bottom > top,
+  );
+}
+
 // A list whose content never stops moving must not stay hidden. Past this,
 // reveal whatever the virtual list has: a shift beats a blank chat.
 const REVEAL_DEADLINE_MS = 280;
@@ -573,7 +586,10 @@ export function useStickToBottom(
     const poll = (now: number) => {
       if (!activeRef.current) return;
       const height = scrollEl.scrollHeight;
-      const steady = height === lastHeight && isShowingLiveEndRow(scrollEl);
+      const steady =
+        height === lastHeight &&
+        isShowingLiveEndRow(scrollEl) &&
+        !isAwaitingSize(scrollEl);
       lastHeight = height;
       if (!steady) steadySince = null;
       else {
