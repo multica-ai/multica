@@ -840,11 +840,19 @@ type daemonStartupLogs struct {
 func daemonStartupFailureError(logs daemonStartupLogs, waitErr error, profile, serverURL string) error {
 	lines := readLogTailSince(logs.logPath, logs.logOffset, 40)
 	crashLines := readLogTailSince(logs.errLogPath, logs.errLogOffset, 40)
-	joined := strings.Join(append(append([]string{}, lines...), crashLines...), "\n")
+	joined := strings.Join(withoutAgentCLIOutput(append(append([]string{}, lines...), crashLines...)), "\n")
 
 	loginHint := "multica login"
 	if profile != "" {
 		loginHint += " --profile " + profile
+	}
+
+	// The daemon reached the server and found no agent to run. Its reason quotes
+	// what the agent CLIs printed, so it must not go through the matching below.
+	for _, line := range strings.Split(daemonStartupExitReason(lines, crashLines), "\n") {
+		if strings.Contains(line, daemon.NoUsableAgentCLI) {
+			return fmt.Errorf("daemon failed to start: %s\nFull log: %s", line, logs.logPath)
+		}
 	}
 
 	switch {
@@ -889,6 +897,19 @@ func daemonStartupFailureError(logs daemonStartupLogs, waitErr error, profile, s
 		fmt.Fprintf(&b, "\nCrash output: %s", logs.errLogPath)
 	}
 	return errors.New(b.String())
+}
+
+// withoutAgentCLIOutput drops log lines about a failed agent version probe. They
+// quote the agent CLI's stderr, where "not authenticated" or "connection
+// refused" is about that CLI's own service, not the Multica server.
+func withoutAgentCLIOutput(lines []string) []string {
+	kept := make([]string, 0, len(lines))
+	for _, line := range lines {
+		if !strings.Contains(line, "detect version for ") {
+			kept = append(kept, line)
+		}
+	}
+	return kept
 }
 
 // daemonStartupExitReason returns the text that describes why the child
