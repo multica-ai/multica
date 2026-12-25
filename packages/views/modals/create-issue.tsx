@@ -389,9 +389,10 @@ export function CreateIssuePanel({
     }
     return draft.projectId;
   });
-  const [parentIssueId, setParentIssueId] = useState<string | undefined>(
+  const [parentChoice, setParentChoice] = useState<string | Issue | undefined>(
     (data?.parent_issue_id as string) || draft.parentIssueId,
   );
+  const parentIssueId = typeof parentChoice === "string" ? parentChoice : parentChoice?.id;
   const parentIssueLocked =
     anchorCommentId !== null &&
     typeof data?.parent_issue_id === "string" &&
@@ -401,16 +402,25 @@ export function CreateIssuePanel({
   );
   const moreRef = useRef<HTMLButtonElement>(null);
   const parentChipRef = useRef<HTMLButtonElement>(null);
-  // Keep the same anchor and label through the popover's exit animation.
   const [relation, setRelation] = useState<{
     open: boolean;
     source: "parent" | "child" | "chip";
+    exitAnchor?: { getBoundingClientRect: () => DOMRect };
   }>({ open: false, source: "parent" });
   const relationAnchor = relation.source === "chip" ? parentChipRef : moreRef;
   const relationLabel = relation.source === "child"
     ? t(($) => $.create_issue.add_subissue_picker.title)
     : t(($) => $.create_issue.set_parent_picker.title);
-  const closeRelation = () => setRelation((current) => ({ ...current, open: false }));
+  const closeRelation = () => {
+    // The next render can wrap the toolbar. Pin only the exit, so the open
+    // picker still tracks its button on scroll and resize.
+    const rect = relationAnchor.current?.getBoundingClientRect();
+    setRelation({
+      open: false,
+      source: relation.source,
+      exitAnchor: rect && { getBoundingClientRect: () => rect },
+    });
+  };
   const [fieldPickerOpen, setFieldPickerOpen] = useState<Exclude<
     IssueCreateField,
     "due_date" | "start_date"
@@ -424,9 +434,11 @@ export function CreateIssuePanel({
   };
 
   const { data: workspaceProperties = [] } = useQuery(propertyListOptions(wsId));
-  const { data: parentIssue } = useQuery({
+  const { data: parentIssue, isPlaceholderData: loadingParentDetail } = useQuery({
     ...issueDetailOptions(wsId, parentIssueId ?? ""),
     enabled: !!parentIssueId,
+    // Keep the same focus target while the chosen parent's detail loads.
+    placeholderData: typeof parentChoice === "object" ? parentChoice : undefined,
   });
   const { data: parentChildren = [] } = useQuery({
     ...childIssuesOptions(wsId, parentIssueId ?? ""),
@@ -496,9 +508,9 @@ export function CreateIssuePanel({
     }
   }, [projectsLoaded, projects, projectId, setDraft, useDraft]);
 
-  const updateParent = (id?: string) => {
-    if (tab) setDraft({ parentIssueId: id, stage: null });
-    setParentIssueId(id);
+  const updateParent = (parent?: Issue) => {
+    if (tab) setDraft({ parentIssueId: parent?.id, stage: null });
+    setParentChoice(parent);
     setStage(null);
   };
 
@@ -1015,7 +1027,7 @@ export function CreateIssuePanel({
       key={parentIssue.id}
       parent={parentIssue}
       properties={workspaceProperties}
-      disabled={submitBusy}
+      disabled={submitBusy || loadingParentDetail}
       onCopy={(copy) => {
         if (copy.priority !== undefined) updatePriority(copy.priority);
         if (copy.label_ids !== undefined) updateLabelIds(copy.label_ids);
@@ -1595,7 +1607,7 @@ export function CreateIssuePanel({
 
       <Popover open={relation.open} onOpenChange={closeRelation}>
         <PopoverContent
-          anchor={relationAnchor}
+          anchor={relation.exitAnchor ?? relationAnchor}
           finalFocus={relationAnchor}
           initialFocus
           aria-label={relationLabel}
@@ -1614,7 +1626,7 @@ export function CreateIssuePanel({
             ]}
             onSelect={(selected) => {
               if (relation.source !== "child") {
-                updateParent(selected.id);
+                updateParent(selected);
               } else if (!childIssues.some((x) => x.id === selected.id)) {
                 updateChildren([...childIssues, { id: selected.id, identifier: selected.identifier }]);
               }

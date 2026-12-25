@@ -34,7 +34,7 @@ function I18nWrapper({ children }: { children: ReactNode }) {
   );
 }
 
-const mockParentIssue = vi.hoisted(() => ({ value: null as Issue | null }));
+const mockParentIssue = vi.hoisted(() => ({ value: null as Issue | Promise<Issue> | null }));
 const mockPush = vi.hoisted(() => vi.fn());
 const mockCreateIssue = vi.hoisted(() => vi.fn());
 const mockUpdateIssue = vi.hoisted(() => vi.fn());
@@ -617,11 +617,11 @@ vi.mock("@multica/ui/components/ui/dropdown-menu", () => ({
 vi.mock("./issue-picker-modal", () => ({
   IssuePickerCommand: ({ excludeIds, onSelect, onOpenChange }: {
     excludeIds: string[];
-    onSelect: (issue: Pick<Issue, "id" | "identifier">) => void;
+    onSelect: (issue: Pick<Issue, "id" | "identifier" | "priority">) => void;
     onOpenChange: (open: boolean) => void;
   }) => ["TES-1", "TES-2", "TES-3"].filter((id) => !excludeIds.includes(id)).map((id) => (
     <button key={id} onClick={() => {
-      onSelect({ id, identifier: id });
+      onSelect({ id, identifier: id, priority: "none" });
       onOpenChange(false);
     }}>{id}</button>
   )),
@@ -860,6 +860,25 @@ describe("CreateIssueModal", () => {
     await waitFor(() => expect(mockUpdateIssue).toHaveBeenCalledWith({
       id: "TES-2", parent_issue_id: "issue-123",
     }));
+  });
+
+  it("keeps the parent chip focused while fetching the replacement parent's fields", async () => {
+    const user = userEvent.setup();
+    mockParentIssue.value = { id: "TES-1", identifier: "TES-1", priority: "none" } as Issue;
+    renderModal(<CreateIssueModal onClose={vi.fn()} data={{ parent_issue_id: "TES-1" }} />);
+    const chip = await screen.findByRole("button", { name: "Sub-issue of TES-1" });
+    let resolveDetail!: (issue: Issue) => void;
+    mockParentIssue.value = new Promise<Issue>((resolve) => { resolveDetail = resolve; });
+
+    await user.click(chip);
+    await user.click(await screen.findByText("TES-2"));
+    await waitFor(() => expect(chip).toHaveFocus());
+    expect(chip).toHaveTextContent("Sub-issue of TES-2");
+    expect(screen.getByRole("button", { name: "Copy parent fields" })).toBeDisabled();
+
+    resolveDetail({ id: "TES-2", identifier: "TES-2", priority: "high" } as Issue);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Copy parent fields" })).toBeEnabled());
+    expect(chip).toHaveFocus();
   });
 
   it("applies selected parent fields to the submitted issue without replacing its scope", async () => {
