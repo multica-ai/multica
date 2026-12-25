@@ -7,12 +7,12 @@ import { useDefaultLayout } from "react-resizable-panels";
 import { Activity, Archive, ArchiveRestore, FileQuestion, Link2, MessageSquare, Pencil, Trash2, Type } from "@multica/ui/icons";
 import { BellToggleIcon, PinToggleIcon } from "@multica/ui/components/common/toggle-icons";
 import { SidebarToggleIcon } from "@multica/ui/components/ui/sidebar";
-import { useQuery } from "@tanstack/react-query";
+import { onlineManager, useQuery } from "@tanstack/react-query";
 import { cn } from "@multica/ui/lib/utils";
 import { copyText, copyTextAndHtml } from "@multica/ui/lib/clipboard";
 import { toast } from "sonner";
 import { isFeatureLockedError } from "@multica/core/billing";
-import type { ProjectStatus } from "@multica/core/types";
+import type { ProjectStatus, UpdateProjectRequest } from "@multica/core/types";
 import { api } from "@multica/core/api";
 import { useAuthStore } from "@multica/core/auth";
 import { canDeleteProject } from "@multica/core/projects/deletion-permissions";
@@ -415,6 +415,24 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
 
   useRightSidebarShortcut(rightSidebarShortcutTargetRef, handleToggleSidebar);
 
+  // Both titles share a queue: a failed optimistic rollback must settle
+  // before the next name or icon update snapshots the project.
+  const identityWrites = useRef(Promise.resolve());
+  const saveIdentity = (change: UpdateProjectRequest) => {
+    const save = async () => {
+      try {
+        if (!onlineManager.isOnline()) throw new Error(t(($) => $.detail.identity_offline));
+        await updateProject.mutateAsync({ id: projectId, ...change });
+      } catch (error) {
+        toast.error(t(($) => $.detail.identity_failed), {
+          description: error instanceof Error ? error.message : undefined,
+          action: { label: t(($) => $.workbench.overview_retry), onClick: () => saveIdentity(change) },
+        });
+      }
+    };
+    identityWrites.current = identityWrites.current.then(save);
+  };
+
   // Lead popover
 
   const handleUpdateField = useCallback(
@@ -524,7 +542,7 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
 
   const projectMenu = (
     <>
-      {!guest && (
+      {!guest && !showWorkbench && (
         <DropdownMenuItem
           onClick={() =>
             useModalStore
@@ -532,12 +550,11 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
               .open("project-rename", {
                 projectId: project.id,
                 title: project.title,
-                ...(showWorkbench && { icon: project.icon }),
               })
           }
         >
           <Pencil className="h-3.5 w-3.5" />
-          {showWorkbench ? t(($) => $.detail.edit_identity) : t(($) => $.detail.rename_action)}
+          {t(($) => $.detail.rename_action)}
         </DropdownMenuItem>
       )}
       <DropdownMenuItem onClick={() => {
@@ -762,7 +779,10 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
         initialRightTab={tabParam === "overview" ? "overview" : linkedIssues || tabParam === "issues" ? "issues" : undefined}
         initialCompactRightOpen={!target && tabParam === "overview"}
         project={project}
-        onUpdate={handleUpdateField}
+        onUpdate={(change) => {
+          if (change.title !== undefined || change.icon !== undefined) saveIdentity(change);
+          else handleUpdateField(change);
+        }}
         onStatusChange={handleStatusChange}
         onOpenWorkflow={openWorkflowSheet}
         menu={projectMenu}

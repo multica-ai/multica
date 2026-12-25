@@ -43,6 +43,38 @@ describe("ApiClient agent avatar suggestion", () => {
   });
 });
 
+describe("ApiClient agent task snapshot", () => {
+  const snapshot = (body: unknown) => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json(body)));
+    return new ApiClient("https://api.example.test").getAgentTaskSnapshot();
+  };
+  const run = (attribution?: unknown) => ({ id: "run", issue_id: "issue-1", status: "running", attribution });
+
+  it("keeps a valid request time", async () => {
+    const [task] = await snapshot([run({ source: "delegation", requested_at: "2026-12-25T05:01:27Z" })]);
+    expect(task?.attribution?.requested_at).toBe("2026-12-25T05:01:27Z");
+  });
+
+  it.each([undefined, null, ["2026-12-25T05:01:27Z"], 1798174887, {}])(
+    "drops a missing or malformed request time, not the run: %j",
+    async (requested_at) => {
+      const [task] = await snapshot([run({ source: "delegation", requested_at })]);
+      expect(task).toMatchObject({ id: "run", status: "running", attribution: { source: "delegation" } });
+      expect(task?.attribution?.requested_at).toBeUndefined();
+    },
+  );
+
+  it.each([undefined, null, "delegation", []])("keeps a run whose attribution is %j", async (attribution) => {
+    const tasks = await snapshot([run(attribution), { ...run(), id: "other" }]);
+    expect(tasks.map((task) => task.id)).toEqual(["run", "other"]);
+    expect(tasks[0]?.attribution).toBeUndefined();
+  });
+
+  it("falls back to no tasks when the response is not a list", async () => {
+    expect(await snapshot({ tasks: [] })).toEqual([]);
+  });
+});
+
 describe("ApiClient status reorder", () => {
   it("opts into built-in ordering and tolerates malformed responses", async () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ statuses: "invalid" }), {

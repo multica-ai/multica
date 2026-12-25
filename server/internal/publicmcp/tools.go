@@ -98,7 +98,7 @@ func init() {
 			write: false,
 			definition: map[string]any{
 				"name":        toolSearch,
-				"description": "Search across Multica issues, docs, and projects in one call. Returns compact matches with web deep links.",
+				"description": "Search across Multica issues, docs, and projects in one call. Returns compact matches with web deep links. comments_incomplete=true means issue comments were not fully searched in time: issues then lists title and description matches only, so one that matches in a comment may be missing.",
 				"annotations": readAnnotations,
 				"inputSchema": map[string]any{
 					"type": "object",

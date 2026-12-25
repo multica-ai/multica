@@ -1057,8 +1057,15 @@ function subscriberTarget(
  */
 type WorkspaceScope = string | { workspaceId: string };
 
-/** `readOnly` marks a POST that changes nothing on the server. */
-type ApiRequestInit = RequestInit & { readOnly?: boolean; timeoutMs?: number };
+/**
+ * `readOnly` marks a POST that changes nothing on the server. `failUnanswered`
+ * is for a save that others wait behind; see `answerOrTimeout`.
+ */
+type ApiRequestInit = RequestInit & {
+  readOnly?: boolean;
+  failUnanswered?: boolean;
+  timeoutMs?: number;
+};
 
 // Combine an optional caller signal with a request deadline. Uses a local
 // controller instead of AbortSignal.any/timeout so older runtimes keep working
@@ -1172,6 +1179,25 @@ function takeKeepaliveBytes(body: BodyInit | null | undefined): number {
   return bytes;
 }
 
+const KEEPALIVE_ANSWER_TIMEOUT_MS = 10_000;
+
+/**
+ * Safari delivers a save sent on `beforeunload`, but when the page then stays it
+ * never tells it how that went. Fails it as a lost connection does, so that
+ * whatever waits for this save can go on. The request itself is not cancelled.
+ */
+async function answerOrTimeout(request: Promise<Response>): Promise<Response> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new TypeError("No answer")), KEEPALIVE_ANSWER_TIMEOUT_MS);
+  });
+  try {
+    return await Promise.race([request, timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export class ApiClient {
   private parseDoc(raw: unknown, endpoint: string): Doc {
     const doc = parseWithFallback<Doc | null>(raw, DocSchema, null, {
@@ -1227,6 +1253,8 @@ export class ApiClient {
           base_revision: baseRevision,
           action_ref: actionRef,
         }),
+        // The text is saved one save at a time. A title on its own is not.
+        failUnanswered: data.content !== undefined,
       }),
       "PATCH /api/docs/{id}",
     );
@@ -1587,6 +1615,7 @@ export class ApiClient {
 
     const {
       readOnly: _readOnly,
+      failUnanswered,
       timeoutMs: initTimeoutMs,
       signal: userSignal,
       ...requestInit
@@ -1596,13 +1625,14 @@ export class ApiClient {
       const keepaliveBytes = takeKeepaliveBytes(init?.body);
       const deadline = withRequestDeadline(userSignal, timeoutMs);
       try {
-        return await fetch(`${this.baseUrl}${path}`, {
+        const request = fetch(`${this.baseUrl}${path}`, {
           ...requestInit,
           headers: buildHeaders(),
           credentials: "include",
           ...(deadline.signal ? { signal: deadline.signal } : {}),
           ...(keepaliveBytes > 0 ? { keepalive: true } : {}),
         });
+        return await (failUnanswered && keepaliveBytes > 0 ? answerOrTimeout(request) : request);
       } catch (err) {
         observer?.onEnd({
           requestId: rid,
@@ -1911,6 +1941,13 @@ export class ApiClient {
     });
     return parseWithFallback(raw, UserSchema, EMPTY_USER, {
       endpoint: "POST /api/me/whats-new/seen",
+    });
+  }
+
+  async markLayoutTourSeen(): Promise<User> {
+    const raw = await this.fetch<unknown>("/api/me/layout-tour/seen", { method: "POST" });
+    return parseWithFallback(raw, UserSchema, EMPTY_USER, {
+      endpoint: "POST /api/me/layout-tour/seen",
     });
   }
 
@@ -2355,11 +2392,18 @@ export class ApiClient {
     );
   }
 
-  async searchIssues(params: { q: string; limit?: number; offset?: number; include_closed?: boolean; signal?: AbortSignal }): Promise<SearchIssuesResponse> {
+  /**
+   * `allow_partial` accepts title and description matches when the comments
+   * cannot be searched in time; without it that search fails with a 503. Only
+   * set it where `comments_incomplete` is shown, or where comment matches do
+   * not matter.
+   */
+  async searchIssues(params: { q: string; limit?: number; offset?: number; include_closed?: boolean; allow_partial?: boolean; signal?: AbortSignal }): Promise<SearchIssuesResponse> {
     const search = new URLSearchParams({ q: params.q });
     if (params.limit !== undefined) search.set("limit", String(params.limit));
     if (params.offset !== undefined) search.set("offset", String(params.offset));
     if (params.include_closed) search.set("include_closed", "true");
+    if (params.allow_partial) search.set("allow_partial", "true");
     const raw = await this.fetch<unknown>(
       `/api/issues/search?${search}`,
       params.signal ? { signal: params.signal } : undefined,
@@ -4282,7 +4326,10 @@ export class ApiClient {
   // derivation; one fetch backs every per-agent presence read in the app.
   // Workspace is resolved server-side from the X-Workspace-Slug header.
   async getAgentTaskSnapshot(): Promise<AgentTask[]> {
-    return this.fetch(`/api/agent-task-snapshot`);
+    const raw = await this.fetch<unknown>(`/api/agent-task-snapshot`);
+    return parseWithFallback<AgentTask[]>(raw, AgentTaskListSchema, [], {
+      endpoint: "GET /api/agent-task-snapshot",
+    });
   }
 
   // Independent workspace-level projection. Unlike the task snapshot, this
@@ -6705,6 +6752,7 @@ export class ApiClient {
       scope_type: string;
       scope_id?: string | null;
       prefs: Record<string, unknown>;
+      changed_keys?: string[];
     },
     workspaceSlug?: string,
   ): Promise<IssueViewPreference> {

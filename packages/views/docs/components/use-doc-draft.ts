@@ -16,6 +16,7 @@ import {
   type DocDraft,
 } from "@multica/core/docs";
 import type { Doc } from "@multica/core/types";
+import { isUnanswered } from "../../common/use-save-on-leave";
 const fromDoc = (doc: Doc): DocDraft => ({
   title: doc.title,
   content: doc.content,
@@ -77,11 +78,12 @@ export function useDocDraft(doc: Doc, enabled = true) {
       });
     };
   }, [saveOnLeave]);
-  useEffect(() => {
+  /** Brings the draft in line with what the server has now. */
+  const settle = (doc: Doc) => {
     const current = useDocDraftStore.getState().draft.entries[key];
     if (!current || saving.current) return;
-    // A save sent as the page closed reached the server, but its answer had no
-    // page to come back to: the draft is still here, against the old revision.
+    // A save sent as the page closed reached the server, but its answer never
+    // reached the page: the draft is still here, against the old revision.
     const onServer = (text: DocDraft["sent"]) =>
       !!text &&
       current.baseRevision < doc.revision &&
@@ -92,19 +94,44 @@ export function useDocDraft(doc: Doc, enabled = true) {
     const behind = !landed && onServer(current.sent);
     const unchanged =
       current.title === current.baseTitle && current.content === current.baseContent;
-    if ((landed || behind) && statusRef.current === "conflict") {
-      statusRef.current = "saved";
-      setStatus("saved");
+    // No telling yet whether the server got that save: an undo has to outlive it.
+    const unconfirmed = !!current.sent && !landed && !behind;
+    if (unchanged && unconfirmed && current.baseRevision < doc.revision) {
+      // Someone else saved since, perhaps on top of it. No save would find out,
+      // as nothing looks changed.
+      updateStatus("conflict");
+      return;
     }
+    // After a failure, an edit undone by hand leaves nothing to save either.
+    if (
+      statusRef.current === "error"
+        ? landed || behind || unchanged
+        : (landed || behind) && statusRef.current === "conflict"
+    )
+      updateStatus("saved");
     if (behind) {
       const { title, content, backup } = current;
       setDocDraft(key, { ...fromDoc(doc), title, content, backup });
-    } else if (unchanged || landed) {
+    } else if (landed || (unchanged && !unconfirmed)) {
       if (!current.backup) removeDocDraft(key);
       else if (current.baseRevision !== doc.revision)
         setDocDraft(key, { ...fromDoc(doc), backup: current.backup });
     }
-  }, [doc, key]);
+  };
+  const settleRef = useRef(settle);
+  settleRef.current = settle;
+  useEffect(() => settleRef.current(doc), [doc, key]);
+  /** Asks the server whether it has the save that got no answer. */
+  const catchUp = async () => {
+    const latest = await api.getDoc(doc.id).catch(() => null);
+    if (!latest || !inScope() || saving.current) return;
+    // A save or a refresh may have brought a newer doc first.
+    const detail = docKeys.detail(wsId, doc.id);
+    if ((qc.getQueryData<Doc>(detail)?.revision ?? 0) > latest.revision) return;
+    savedDoc.current = latest;
+    qc.setQueryData(detail, latest);
+    settle(latest);
+  };
   const stored = draft ?? fromDoc(latestDoc);
   const dirty =
     stored.title !== stored.baseTitle || stored.content !== stored.baseContent;
@@ -125,6 +152,7 @@ export function useDocDraft(doc: Doc, enabled = true) {
     sentRef.current = { title: sent.title, content: sent.content };
     updateStatus("saving");
     let saved = false;
+    let unanswered = false;
     try {
       const updated = await api.updateDoc(doc.id, {
         baseRevision: sent.baseRevision,
@@ -180,6 +208,11 @@ export function useDocDraft(doc: Doc, enabled = true) {
               ? "too_long"
               : "error",
       );
+      const latest = useDocDraftStore.getState().draft.entries[key];
+      if (isUnanswered(error) && latest) {
+        setDocDraft(key, { ...latest, sent: sentRef.current });
+        unanswered = true;
+      }
       // A doc deleted elsewhere answers 404: refetch so the page says so.
       if (isDocRevisionConflict(error) || isDocNotFound(error))
         void qc.invalidateQueries({ queryKey: docKeys.detail(wsId, doc.id) });
@@ -187,6 +220,7 @@ export function useDocDraft(doc: Doc, enabled = true) {
       saving.current = false;
       // Edits made during the request still need saving after navigation.
       if (saved && !alive.current && enabledRef.current) void save();
+      if (unanswered && alive.current) void catchUp();
     }
   };
   saveRef.current = save;
@@ -219,6 +253,10 @@ export function useDocDraft(doc: Doc, enabled = true) {
     // Saving resumes with the next edit, which may have shortened the doc.
     if (statusRef.current === "too_long") updateStatus("saved");
   };
+  const retry = async () => {
+    await catchUp();
+    await save();
+  };
   const reload = async () => {
     try {
       const latest = await api.getDoc(doc.id);
@@ -247,5 +285,5 @@ export function useDocDraft(doc: Doc, enabled = true) {
       backup: { title: current.title, content: current.content },
     });
   };
-  return { draft: value, status, tooLong, dirty, change, retry: save, saveOnLeave, reload, setAside };
+  return { draft: value, status, tooLong, dirty, change, retry, saveOnLeave, reload, setAside };
 }

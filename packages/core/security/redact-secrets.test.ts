@@ -394,4 +394,54 @@ describe("redactSecrets", () => {
       }
     });
   });
+
+  describe("Shopify tokens", () => {
+    const hex32 = "0123456789abcdef".repeat(2);
+    const tokens = ["shpat_", "shpca_", "shppa_", "shpss_", "shpua_", "shprt_"].map((prefix) => prefix + hex32);
+    tokens.push("shpat_" + hex32.toUpperCase());
+
+    it("redacts access tokens and shared secrets wherever they appear", () => {
+      for (const tok of tokens) {
+        for (const [input, want] of [
+          [`token ${tok} leaked`, "token [REDACTED_SHOPIFY_TOKEN] leaked"],
+          [`{"SHOPIFY_ACCESS_TOKEN":"${tok}"}`, '{"SHOPIFY_ACCESS_TOKEN":"[REDACTED_SHOPIFY_TOKEN]"}'],
+          [`SHOPIFY_TOKEN=${tok}`, "SHOPIFY_TOKEN=[REDACTED_SHOPIFY_TOKEN]"],
+          [`Authorization: Bearer ${tok}`, "Authorization: Bearer [REDACTED]"],
+          [String.raw`{"t":"line1\n${tok}\t${tok}"}`, String.raw`{"t":"line1\n[REDACTED_SHOPIFY_TOKEN]\t[REDACTED_SHOPIFY_TOKEN]"}`],
+        ] as const) {
+          expect(redactSecrets(input)).toBe(want);
+          expect(redactSecrets(want)).toBe(want);
+        }
+      }
+    });
+
+    it("masks the whole surrounding password or assigned value", () => {
+      const tok = tokens[0];
+      expect(redactSecrets(`redis://app:pre-${tok}-tail@cache.example.com:6379`)).toBe(
+        "[REDACTED CONNECTION STRING]@cache.example.com:6379",
+      );
+      expect(redactSecrets(`DB_PASSWORD=pre-${tok}-tail`)).toBe("DB_PASSWORD=[REDACTED CREDENTIAL]");
+    });
+
+    it("masks the refresh token next to the access token in an OAuth response", () => {
+      expect(
+        redactSecrets(`{"access_token":"shpat_${hex32}","expires_in":3600,"refresh_token":"shprt_${hex32}"}`),
+      ).toBe('{"access_token":"[REDACTED_SHOPIFY_TOKEN]","expires_in":3600,"refresh_token":"[REDACTED_SHOPIFY_TOKEN]"}');
+    });
+
+    it("leaves shp*_ strings without the token shape alone", () => {
+      const tok = "shpat_" + hex32;
+      for (const s of [
+        tok.slice(0, -1),
+        tok + "0",
+        "shpxx_" + hex32,
+        "shpat_ghijklmnopqrstuvwxyz0123456789ab",
+        "X" + tok,
+        "_" + tok,
+        "shpat_short",
+      ]) {
+        expect(redactSecrets(s)).toBe(s);
+      }
+    });
+  });
 });

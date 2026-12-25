@@ -168,9 +168,15 @@ export function useChatContextItems(wsId: string, loadRecent: boolean): MentionI
     const currentItems: MentionItem[] = [];
     if (currentIssue) currentItems.push(issueToMentionItem(currentIssue, "current"));
     if (currentProject) currentItems.push(projectToMentionItem(currentProject, "current"));
-    // Current items also appear in @ suggestions. Match the editor's doc visibility rules.
-    if (currentDoc?.title.trim() && currentDoc.visibility === "workspace") {
-      currentItems.push({ id: currentDoc.id, label: currentDoc.title, type: "doc", group: "current" });
+    // Current items also appear in @ suggestions, so private docs carry the same flag there.
+    if (currentDoc?.title.trim()) {
+      currentItems.push({
+        id: currentDoc.id,
+        label: currentDoc.title,
+        type: "doc",
+        group: "current",
+        ...(currentDoc.visibility === "private" ? { privateDoc: true } : {}),
+      });
     }
 
     const hidden = new Set(currentItems.map(mentionKey));

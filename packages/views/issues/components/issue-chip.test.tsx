@@ -88,6 +88,17 @@ describe("IssueChip", () => {
       .toHaveClass("min-w-0", "truncate");
   });
 
+  it("is marked as awaiting its size only while the issue loads", () => {
+    mockUseQuery.mockReturnValue({ data: undefined, isLoading: true } as ReturnType<typeof useQuery>);
+    const { container, rerender } = render(<IssueChip issueId="issue-1" fallbackLabel="MUL-3405" />);
+    expect(container.querySelector("[data-awaiting-size]")).not.toBeNull();
+
+    // Gone, or no access: the label is final.
+    mockUseQuery.mockReturnValue({ data: undefined, isLoading: false } as ReturnType<typeof useQuery>);
+    rerender(<IssueChip issueId="issue-1" fallbackLabel="MUL-3405" />);
+    expect(container.querySelector("[data-awaiting-size]")).toBeNull();
+  });
+
   it("paints a custom status with its catalog color instead of the category token", () => {
     render(<IssueChip issueId="issue-2" />);
 

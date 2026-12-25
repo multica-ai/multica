@@ -11,6 +11,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { issueKeys } from "@multica/core/issues/queries";
 import { setApiInstance } from "@multica/core/api";
 import type { ApiClient } from "@multica/core/api/client";
 import {
@@ -748,6 +749,7 @@ describe("IssueSurface — table pagination ownership", () => {
 // UNFILTERED case, so the shared filtered state has to win before `renderEmpty`
 // runs. The agents-working chip is the most common way into this state.
 describe("IssueSurface — filtered empty state", () => {
+  const listIssues = vi.fn<() => Promise<ListIssuesResponse>>();
   let qc: QueryClient;
 
   beforeEach(() => {
@@ -766,9 +768,7 @@ describe("IssueSurface — filtered empty state", () => {
       (args[0] as (value: unknown) => unknown)(probe);
       return path.join(".");
     }) as unknown as () => string);
-    const listIssues = vi.fn(() =>
-      Promise.resolve({ issues: [], total: 0 } satisfies ListIssuesResponse),
-    );
+    listIssues.mockResolvedValue({ issues: [], total: 0 });
     setApiInstance({
       // The board pages by category, so every surface stub answers the catalog
       // read. Empty is the real shape for a workspace with no custom statuses:
@@ -802,12 +802,27 @@ describe("IssueSurface — filtered empty state", () => {
         <IssueSurface
           scope={{ type: "project", projectId: "pf" }}
           modes={["list"]}
-          renderHeader={() => null}
+          renderHeader={({ controller }) => controller.isRefreshing ? <span data-testid="refreshing" /> : null}
           batchToolbar="never"
         />
       </QueryClientProvider>
     );
   }
+
+  it.each([false, true])("keeps the empty node during a same-query refresh (filtered=%s)", async (filtered) => {
+    if (filtered) getIssueSurfaceViewStore("project:pf").getState().toggleAgentRunningFilter();
+    render(filteredSurface());
+    const title = filtered ? "filtered_empty.title" : "detail.empty_issues_title";
+    const node = await screen.findByText(title);
+    const pending = Promise.withResolvers<ListIssuesResponse>();
+    listIssues.mockReturnValue(pending.promise);
+    void qc.invalidateQueries({ queryKey: issueKeys.tableAll("ws-1") });
+    await screen.findByTestId("refreshing");
+    expect(screen.getByText(title)).toBe(node);
+    pending.resolve({ issues: [], total: 0 });
+    await waitFor(() => expect(screen.queryByTestId("refreshing")).toBeNull());
+    expect(screen.getByText(title)).toBe(node);
+  });
 
   it("says the filters hid everything instead of offering to create the first issue", async () => {
     const store = getIssueSurfaceViewStore("project:pf");

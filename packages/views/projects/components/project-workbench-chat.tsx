@@ -292,7 +292,7 @@ export function ProjectWorkbenchChat({
     : undefined;
 
   const actions = (
-    <div ref={headerRef} className="flex shrink-0 items-center gap-1">
+    <div ref={headerRef} className="flex flex-1 items-center justify-end gap-1 @max-[410px]/project-header:gap-0">
       {!choosing && (
         <ProjectWakeupControl
           key={sessionId}
@@ -316,7 +316,7 @@ export function ProjectWorkbenchChat({
               <button
                 type="button"
                 aria-label={t(($) => $.page.row_menu)}
-                className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:outline-none"
+                className="inline-flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:outline-none"
               >
                 <MoreHorizontal className="size-4" />
               </button>
