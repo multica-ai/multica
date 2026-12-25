@@ -105,6 +105,9 @@ function DialogContent({
             // conflict group with `overflow-hidden`, so a dialog that manages
             // its own scrolling still opts out by passing that.
             "fixed top-1/2 left-1/2 z-50 grid max-h-[calc(100%-2rem)] w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-4 overflow-auto rounded-dialog bg-surface-raised p-4 text-body text-popover-foreground shadow-floating ring-1 ring-floating-border outline-none sm:max-w-sm ease-ui-out data-ending-style:duration-100 data-ending-style:ease-ui-in data-starting-style:opacity-0 data-starting-style:scale-95 data-ending-style:opacity-0 data-ending-style:scale-95 motion-reduce:transition-none",
+            // The built-in close button extends 20px into the padded content.
+            // Custom headers and titles own their spacing (including truncation).
+            showCloseButton && "[&>.dialog-default-header:first-child>.dialog-default-title:first-child]:pr-6",
             animateSize
               ? "transition-[opacity,scale,width,max-width,height] [interpolate-size:allow-keywords] duration-200"
               : "transition-[opacity,scale] duration-150",
@@ -140,7 +143,7 @@ function DialogHeader({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
       data-slot="dialog-header"
-      className={cn("flex flex-col gap-2", className)}
+      className={cn("flex flex-col gap-2", !className && "dialog-default-header", className)}
       {...props}
     />
   )
@@ -178,7 +181,8 @@ function DialogTitle({ className, ...props }: DialogPrimitive.Title.Props) {
     <DialogPrimitive.Title
       data-slot="dialog-title"
       className={cn(
-        "font-heading text-title-sm leading-none font-medium",
+        "font-heading text-title-sm font-medium",
+        className ? "leading-none" : "dialog-default-title leading-tight text-balance wrap-anywhere",
         className
       )}
       {...props}
@@ -194,7 +198,7 @@ function DialogDescription({
     <DialogPrimitive.Description
       data-slot="dialog-description"
       className={cn(
-        "text-body text-muted-foreground *:[a]:underline *:[a]:underline-offset-3 *:[a]:hover:text-foreground",
+        "text-body text-muted-foreground text-pretty wrap-anywhere *:[a]:underline *:[a]:underline-offset-3 *:[a]:hover:text-foreground",
         className
       )}
       {...props}
