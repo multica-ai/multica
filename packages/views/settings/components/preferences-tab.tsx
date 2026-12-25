@@ -47,6 +47,7 @@ import {
 import {
   useIssueOpeningStore,
   type IssueOpenMode,
+  type NewTabTarget,
 } from "@multica/core/issues/stores/issue-opening-store";
 import {
   DEFAULT_ISSUE_CREATE_FIELDS,
@@ -60,6 +61,7 @@ import { browserTimezone, timezoneOptions } from "../../common/timezone-select";
 import { useLanguageSwitch } from "../../common/use-language-switch";
 import { SegmentedToggle } from "../../common/segmented-toggle";
 import { useT } from "../../i18n";
+import { isDesktopShell } from "../../platform/local-directory";
 import { QuickChatAgentRow } from "./quick-chat-agent-row";
 import {
   SETTINGS_ANCHOR_ATTR,
@@ -154,6 +156,7 @@ export function PreferencesTab() {
       >
         <SettingsCard>
           <IssueOpeningRow />
+          {isDesktopShell() && <NewTabRow />}
           <IssueFieldsBlock />
         </SettingsCard>
       </SettingsSection>
@@ -334,6 +337,28 @@ function IssueOpeningRow() {
           options={[
             ["peek", t(($) => $.issue.opening.peek)],
             ["page", t(($) => $.issue.opening.page)],
+          ]}
+        />
+      </div>
+    </SettingsRow>
+  );
+}
+
+function NewTabRow() {
+  const { t } = useT("settings");
+  const target = useIssueOpeningStore((s) => s.newTabTarget);
+  const setTarget = useIssueOpeningStore((s) => s.setNewTabTarget);
+  const label = t(($) => $.issue.new_tab.label);
+  return (
+    <SettingsRow anchor="new-tab" label={label} description={t(($) => $.issue.new_tab.hint)}>
+      <div role="group" aria-label={label}>
+        <SegmentedToggle<NewTabTarget>
+          value={target}
+          onChange={setTarget}
+          buttonClassName="px-3 py-1 text-caption"
+          options={[
+            ["create", t(($) => $.issue.new_tab.create)],
+            ["issues", t(($) => $.issue.new_tab.issues)],
           ]}
         />
       </div>

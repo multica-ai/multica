@@ -680,6 +680,12 @@
       "due_date": "Fecha de entrega",
       "start_date": "Fecha de inicio"
     },
+    "new_tab": {
+      "label": "Al abrir una pestaña nueva",
+      "hint": "Se aplica a todos los espacios de trabajo de este dispositivo.",
+      "create": "Nueva tarea",
+      "issues": "Todas las tareas"
+    },
     "opening": {
       "click": "Al hacer clic en una tarjeta o fila se abre",
       "hint": "Mayús+Clic abre la otra opción.",

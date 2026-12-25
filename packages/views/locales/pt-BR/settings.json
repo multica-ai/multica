@@ -670,6 +670,12 @@
     "ask_agent_last_used": "Último usado"
   },
   "issue": {
+    "new_tab": {
+      "label": "Ao abrir uma nova aba",
+      "hint": "Aplica-se a todos os espaços de trabalho neste dispositivo.",
+      "create": "Nova tarefa",
+      "issues": "Todas as tarefas"
+    },
     "opening": {
       "title": "Abertura de tarefas",
       "click": "Clicar em um cartão ou linha abre",

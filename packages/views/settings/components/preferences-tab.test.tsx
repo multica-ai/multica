@@ -458,6 +458,29 @@ describe("PreferencesTab — Create-issue fields", () => {
 describe("PreferencesTab — Sections & issue opening", () => {
   afterEach(() => {
     cleanup();
+    vi.unstubAllGlobals();
+    useIssueOpeningStore.setState({ newTabTarget: "create" });
+  });
+
+  it("omits the new-tab preference on web", () => {
+    render(<PreferencesTab />, { wrapper: I18nWrapper });
+    expect(screen.queryByRole("group", { name: "New tabs open" })).toBeNull();
+  });
+
+  it("lets desktop users change the new-tab destination without changing card clicks", async () => {
+    vi.stubGlobal("desktopAPI", { pickDirectory: vi.fn() });
+    useIssueOpeningStore.setState({ newTabTarget: "create", openMode: "peek" });
+    const user = userEvent.setup();
+    render(<PreferencesTab />, { wrapper: I18nWrapper });
+    const group = within(screen.getByRole("group", { name: "New tabs open" }));
+    const create = group.getByRole("button", { name: "New issue" });
+    const issues = group.getByRole("button", { name: "All issues" });
+    expect(create).toHaveAttribute("aria-pressed", "true");
+    await user.click(issues);
+    expect(issues).toHaveAttribute("aria-pressed", "true");
+    expect(useIssueOpeningStore.getState()).toMatchObject({ newTabTarget: "issues", openMode: "peek" });
+    await user.click(create);
+    expect(useIssueOpeningStore.getState().newTabTarget).toBe("create");
   });
 
   it("organizes preferences into four clean sections without noisy per-section scope badges", () => {
