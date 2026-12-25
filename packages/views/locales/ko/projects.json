@@ -424,10 +424,14 @@
     "agent_offline": "오프라인",
     "chat_private_note": "이 대화는 본인만 볼 수 있습니다. 이슈와 개요는 프로젝트 멤버와 공유됩니다.",
     "more_properties": "추가 속성",
-    "expand_project": "확대",
-    "expand_project_tooltip": "이슈를 전체 보기로 확대",
-    "restore_split": "분할 보기 복원",
-    "restore_split_tooltip": "Lead Agent 채팅과의 분할 보기로 돌아가기",
+    "conversation": "대화",
+    "layouts": {
+      "board": "작업 보드",
+      "list": "작업 목록",
+      "table": "표",
+      "swimlane": "스윔레인",
+      "gantt": "간트"
+    },
     "running_agents_pill_other": "태스크 {{count}}개 실행 중",
     "running_agents_title": "이 프로젝트에서 실행 중",
     "running_agents_agents_other": "에이전트 {{count}}개",

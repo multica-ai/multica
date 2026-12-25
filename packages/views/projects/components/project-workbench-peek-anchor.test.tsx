@@ -16,6 +16,8 @@ import {
   IssuePeekAnchorScope,
   useIssuePeekActions,
 } from "../../issues/surface/peek-context";
+import { useActiveIssueViewStore } from "@multica/core/issue-views/active-view-store";
+import { getIssueSurfaceViewStore } from "@multica/core/issues/stores/surface-view-store";
 import { ProjectWorkbench } from "./project-workbench";
 
 const workbenchWidthState = vi.hoisted(() => ({ narrow: false }));
@@ -43,7 +45,6 @@ vi.mock("./workbench-motion", () => ({
     frame: { current: null },
     narrow: workbenchWidthState.narrow,
   }),
-  WorkbenchLayer: ({ children }: { children: ReactNode }) => <div>{children}</div>,
   WorkbenchDetail: ({ children }: { children: ReactNode }) => (
     <div data-testid="project-workbench-issue-detail">{children}</div>
   ),
@@ -122,13 +123,16 @@ vi.mock("../../issues/components/issue-detail", () => ({
 
 vi.mock("./project-workbench-chat", () => ({
   ProjectWorkbenchChat: ({
+    navigation,
     onToggleRightPanel,
     toggleRef,
   }: {
+    navigation?: ReactNode;
     onToggleRightPanel?: () => void;
     toggleRef?: Ref<HTMLButtonElement>;
   }) => (
     <div data-testid="mock-chat-pane">
+      {navigation}
       <textarea data-testid="mock-composer" />
       <button
         type="button"
@@ -152,15 +156,20 @@ vi.mock("./project-workbench-overview", () => ({
   ProjectWorkbenchOverview: () => <div data-testid="mock-overview" />,
 }));
 
+vi.mock("../../issues/components/issues-header", () => ({
+  IssueDisplayControls: ({ displayTrigger }: { displayTrigger?: ReactNode }) => displayTrigger ?? null,
+  IssueFilterMenu: () => null,
+}));
+
 vi.mock("../../issue-views/view-header", () => ({
-  IssueViewHeader: ({ trailing }: { trailing?: ReactNode }) => (
-    <div data-testid="mock-expanded-header">{trailing}</div>
+  IssueViewHeader: ({ afterTitle }: { afterTitle?: ReactNode }) => (
+    <div data-testid="mock-expanded-header">{afterTitle}</div>
   ),
 }));
 
 vi.mock("../../issues/surface/issue-surface", () => ({
   IssueSurface: ({ renderHeader }: { renderHeader?: (args: { controller: unknown }) => ReactNode }) => (
-    <div data-testid="mock-full-surface">{renderHeader?.({ controller: {} })}</div>
+    <div data-testid="mock-full-surface">{renderHeader?.({ controller: { viewMode: "board" } })}</div>
   ),
   IssueSurfaceWithStore: () => {
     const peek = useIssuePeekActions();
@@ -216,6 +225,7 @@ function renderWorkbench(options?: {
   isMobile?: boolean;
   initialRightTab?: "overview" | "issues";
   initialCompactRightOpen?: boolean;
+  openConversation?: boolean;
 }) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   qc.setQueryData(issueListOptions("ws-1").queryKey, {
@@ -229,6 +239,7 @@ function renderWorkbench(options?: {
         <NavigationProvider value={navigation}>
           <ProjectWorkbench
             project={PROJECT}
+            openConversation={options?.openConversation}
             isMobile={options?.isMobile}
             initialRightTab={options?.initialRightTab}
             initialCompactRightOpen={options?.initialCompactRightOpen}
@@ -423,6 +434,7 @@ describe("ProjectWorkbench right sidebar shortcut", () => {
   beforeEach(() => {
     window.localStorage.clear();
     workbenchWidthState.narrow = false;
+    vi.mocked(navigation.replace).mockClear();
     configureShortcutPlatform("macos");
     // jsdom has no layout: treat everything outside a `hidden` subtree as visible.
     vi.spyOn(Element.prototype, "getClientRects").mockImplementation(function (this: Element) {
@@ -455,7 +467,7 @@ describe("ProjectWorkbench right sidebar shortcut", () => {
   });
 
   it("works outside fields and moves focus out of the pane it collapses", () => {
-    renderWorkbench({ initialRightTab: "issues" });
+    renderWorkbench();
     const row = screen.getByTestId("right-list-open-issue-26");
     row.focus();
     press(row);
@@ -476,8 +488,110 @@ describe("ProjectWorkbench right sidebar shortcut", () => {
     await waitFor(() => expect(screen.getByTestId("project-workbench-toggle-right-btn")).toHaveFocus());
   });
 
+  it("ignores legacy layouts on first entry and keeps filters and draft across switches", () => {
+    const store = getIssueSurfaceViewStore("project:proj-1");
+    store.getState().setViewMode("list");
+    renderWorkbench({ isMobile: true });
+    const composer = screen.getByTestId("mock-composer");
+    fireEvent.change(composer, { target: { value: "draft" } });
+    const tasks = screen.getByTestId("project-workbench-expand-btn");
+    expect(tasks).toHaveTextContent("Issue board");
+    fireEvent.click(tasks);
+    expect(store.getState().viewMode).toBe("board");
+    act(() => store.setState({ priorityFilters: ["high"] }));
+    fireEvent.click(screen.getByTestId("project-workbench-restore-split-btn"));
+    expect(composer).toBeVisible();
+    expect(composer).toHaveValue("draft");
+    expect(layer()).toHaveAttribute("inert");
+    fireEvent.click(tasks);
+    expect(store.getState().priorityFilters).toEqual(["high"]);
+  });
+
+  it.each(["tab=chat", "tab=overview", "chat=mine&alert=reply"])(
+    "consumes %s on a manual switch and restores tasks on remount",
+    (query) => {
+      navigation.searchParams = new URLSearchParams(query + "&keep=1");
+      try {
+        const first = renderWorkbench({
+          openConversation: !query.includes("overview"),
+          initialRightTab: query.includes("overview") ? "overview" : undefined,
+        });
+        fireEvent.click(screen.getByTestId("project-workbench-expand-btn"));
+        expect(navigation.replace).toHaveBeenLastCalledWith("/dev/projects/proj-1?keep=1");
+        first.unmount();
+        navigation.searchParams = new URLSearchParams("keep=1");
+        renderWorkbench();
+        expect(screen.getByTestId("mock-full-surface")).toBeVisible();
+      } finally {
+        navigation.searchParams = new URLSearchParams();
+      }
+    },
+  );
+
+  it("keeps the saved view and explicitly opens chat on refresh", () => {
+    navigation.searchParams = new URLSearchParams("view=saved");
+    const active = useActiveIssueViewStore.getState();
+    active.setActive("ws-1:project:proj-1", "saved");
+    getIssueSurfaceViewStore("view:saved").getState().setViewMode("table");
+    try {
+      const first = renderWorkbench({ initialRightTab: "issues" });
+      fireEvent.click(screen.getByTestId("project-workbench-restore-split-btn"));
+      expect(navigation.replace).toHaveBeenLastCalledWith("/dev/projects/proj-1?view=saved&tab=chat");
+      expect(screen.getByTestId("project-workbench-expand-btn")).toHaveTextContent("Issue table");
+      first.unmount();
+    } finally {
+      navigation.searchParams = new URLSearchParams();
+      act(() => active.setActive("ws-1:project:proj-1", null));
+    }
+  });
+
+  it("keeps board filters after leaving in chat and reopening the project", () => {
+    const store = getIssueSurfaceViewStore("project:proj-1");
+    const first = renderWorkbench();
+    fireEvent.click(screen.getByTestId("project-workbench-expand-btn"));
+    act(() => store.setState({ priorityFilters: ["high"] }));
+    fireEvent.click(screen.getByTestId("project-workbench-restore-split-btn"));
+    first.unmount();
+    renderWorkbench();
+    fireEvent.click(screen.getByTestId("project-workbench-expand-btn"));
+    expect(store.getState().priorityFilters).toEqual(["high"]);
+  });
+
+  it("opens a reply notification over remembered tasks without changing the preference", () => {
+    const key = "multica_project_workbench_expanded:proj-1";
+    localStorage.setItem(key, "true");
+    renderWorkbench({ openConversation: true });
+    expect(screen.queryByTestId("mock-full-surface")).toBeNull();
+    expect(localStorage.getItem(key)).toBe("true");
+  });
+
+  it("opens a task link without overriding a manual choice of chat", () => {
+    const key = "multica_project_workbench_expanded:proj-1";
+    localStorage.setItem(key, "false");
+    const { unmount } = renderWorkbench({ initialRightTab: "issues" });
+    expect(screen.getByTestId("mock-full-surface")).toBeVisible();
+    unmount();
+    renderWorkbench();
+    expect(screen.queryByTestId("mock-full-surface")).toBeNull();
+  });
+
+  it("remembers manual switches and lets Overview temporarily override tasks", () => {
+    const first = renderWorkbench();
+    expect(screen.getByTestId("project-workbench-expand-btn")).toHaveTextContent("Issue board");
+    fireEvent.click(screen.getByTestId("project-workbench-expand-btn"));
+    first.unmount();
+    const overview = renderWorkbench({ initialRightTab: "overview" });
+    expect(screen.queryByTestId("mock-full-surface")).toBeNull();
+    overview.unmount();
+    const tasks = renderWorkbench();
+    fireEvent.click(screen.getByTestId("project-workbench-restore-split-btn"));
+    tasks.unmount();
+    renderWorkbench();
+    expect(screen.queryByTestId("mock-full-surface")).toBeNull();
+  });
+
   it("leaves the split alone while Issues are expanded", () => {
-    renderWorkbench({ initialRightTab: "issues" });
+    renderWorkbench();
     fireEvent.click(screen.getByTestId("project-workbench-expand-btn"));
     // fireEvent returns true when nothing claimed the key.
     expect(press(document.body)).toBe(true);

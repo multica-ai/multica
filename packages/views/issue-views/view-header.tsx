@@ -126,6 +126,7 @@ export function IssueViewHeader({
   baseMenu,
   baseBadge,
   hideCreate = false,
+  hideDisplay = false,
   afterTitle,
   trailing,
 }: {
@@ -137,6 +138,7 @@ export function IssueViewHeader({
   baseBadge?: ReactNode;
   /** Drops the new-issue button, e.g. on an archived project. */
   hideCreate?: boolean;
+  hideDisplay?: boolean;
   /** Page-level navigation right after the title, e.g. the project's tabs. */
   afterTitle?: ReactNode;
   /** Layout toggles at the far end, e.g. the project's properties panel. */
@@ -372,7 +374,7 @@ export function IssueViewHeader({
 
   return (
     <>
-      <PageHeader className="@container/issue-header">
+      <PageHeader className={cn("@container/issue-header", hideDisplay && "relative @max-[540px]/tasks:h-22 @max-[540px]/tasks:pb-10")}>
         <div className="flex min-w-0 flex-1 items-center gap-1 self-stretch overflow-x-clip">
           {renaming && activeView ? (
             <span className="flex min-w-0 shrink-0 items-center gap-2">
@@ -564,7 +566,7 @@ export function IssueViewHeader({
           {/* Keep space for both icon buttons while membership resolves.
               A narrow project header shares this row with its tabs. */}
           {!hideCreate && roleLoading && <span aria-hidden="true" className="h-7 w-15" />}
-          {(hideCreate || !roleLoading) && <IssueDisplayControls
+          {!hideDisplay && (hideCreate || !roleLoading) && <IssueDisplayControls
             hideFilter
             scopedIssues={controller.surfaceIssues}
             allowGantt={controller.allowGantt}
