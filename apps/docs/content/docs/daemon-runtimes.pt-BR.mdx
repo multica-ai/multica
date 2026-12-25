@@ -138,7 +138,7 @@ Um daemon executa no máximo 20 execuções ao mesmo tempo por padrão; cada age
 
 Execuções aguardando um diretório local direto (Direct) não consomem um slot de execução do daemon. Elas readquirem um slot antes de iniciar e continuam contando como trabalho sob responsabilidade do daemon para segurança de desligamento e atualização.
 
-Quando um limite é atingido, novas execuções continuam entrando na fila. Ajuste a concorrência de um único agente nas configurações do agente e o limite global da máquina com `MULTICA_DAEMON_MAX_CONCURRENT_TASKS`. Execuções paralelas competem pela capacidade da máquina, pela cota da conta da ferramenta e pelo mesmo diretório de trabalho ao mesmo tempo.
+Quando um limite é atingido, novas execuções continuam entrando na fila. As de maior prioridade começam primeiro, e cada hora de espera eleva a execução em um nível de prioridade, então um trabalho urgente mais novo não segura uma execução antiga para sempre. Ajuste a concorrência de um único agente nas configurações do agente e o limite global da máquina com `MULTICA_DAEMON_MAX_CONCURRENT_TASKS`. Execuções paralelas competem pela capacidade da máquina, pela cota da conta da ferramenta e pelo mesmo diretório de trabalho ao mesmo tempo.
 
 O uso de tokens, custos e falhas entre execuções são resumidos por espaço de trabalho na página [Análises](/analytics); `multica runtime usage <runtime-id>` mostra o uso de tokens de um único runtime.
 
