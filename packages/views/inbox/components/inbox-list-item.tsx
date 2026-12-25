@@ -32,6 +32,7 @@ import { resolveClickIntent, useIntentNavigate } from "../../navigation";
 
 export function InboxListItem({
   item,
+  compact = false,
   view,
   isSelected,
   kept,
@@ -40,6 +41,7 @@ export function InboxListItem({
   onAction,
 }: {
   item: InboxItem;
+  compact?: boolean;
   view: InboxView;
   isSelected: boolean;
   /** Why the open row is kept in place (`keepOpenInboxRow`), replacing its stale detail label. */
@@ -53,7 +55,7 @@ export function InboxListItem({
 }) {
   const { t } = useT("inbox");
   const reduceMotion = useReducedMotion();
-  const typeLabels = useTypeLabels();
+  const typeLabels = useTypeLabels(compact);
   // Inbox is a cross-workspace surface, so the catalog is read against the
   // item's OWN workspace rather than the route's. (MUL-6243)
   const { categoryOf: statusCategoryOf, colorOf: statusColorOf, iconOf: statusIconOf } =
@@ -96,6 +98,12 @@ export function InboxListItem({
   // null for a built-in, which keeps it on its semantic token.
   const statusColor = item.issue_status ? statusColorOf(item.issue_status) : null;
 
+  const title = (
+    <span className={`truncate transition-colors ${compact ? "text-label" : "text-body"} ${showUnread ? "font-medium" : "text-muted-foreground"}`}>
+      {displayTitle}
+    </span>
+  );
+
   return (
     // A div, not a <button>: the row carries its own controls (the action
     // button, the compact menu), and interactive descendants of a <button>
@@ -133,7 +141,7 @@ export function InboxListItem({
           ? (e) => openContextMenu(item, e, menuOptions)
           : undefined
       }
-      className={`group flex w-full cursor-default select-none items-center gap-2 rounded-md px-2 py-2 text-left outline-none transition-colors focus-visible:ring-1 focus-visible:ring-ring ${
+      className={`group flex w-full cursor-default select-none items-center gap-2 rounded-md px-2 ${compact ? "min-h-9 [@media(hover:none)]:min-h-11" : "py-2"} text-left outline-none transition-colors focus-visible:ring-1 focus-visible:ring-ring ${
         isSelected
           ? "bg-accent"
           : "hover:bg-accent/50 data-[popup-open]:bg-accent/50"
@@ -142,12 +150,13 @@ export function InboxListItem({
       <ActorAvatar
         actorType={actorType}
         actorId={item.actor_id ?? item.recipient_id}
-        size="lg"
+        size={compact ? "xs" : "lg"}
+        className={compact ? "size-[18px]" : undefined}
         enableHoverCard
       />
-      <div className="min-w-0 flex-1">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex min-w-0 items-center gap-1.5">
+      <div className={compact ? "relative flex min-w-0 flex-1 items-center gap-1.5" : "min-w-0 flex-1"}>
+        <div className={compact ? "contents" : "flex items-center justify-between gap-2"}>
+          <div className={`flex min-w-0 items-center gap-1.5 ${compact ? "flex-1 basis-24" : ""}`}>
             <AnimatePresence initial={false}>
               {showUnread && (
                 <motion.span
@@ -165,14 +174,21 @@ export function InboxListItem({
                 />
               )}
             </AnimatePresence>
-            <span
-              className={`truncate text-body transition-colors ${showUnread ? "font-medium" : "text-muted-foreground"}`}
-            >
-              {displayTitle}
-            </span>
+            {compact ? (
+              <DeferredTooltip
+                trigger={title}
+                contentClassName="flex-col items-start break-words"
+                content={
+                  <>
+                    <span className="block font-medium">{displayTitle}</span>
+                    {kept ?? <InboxDetailLabel item={item} />}
+                  </>
+                }
+              />
+            ) : title}
           </div>
           {(!settled || (Boolean(issueHref) && Boolean(openContextMenu))) && (
-            <div className="flex shrink-0 items-center gap-1">
+            <div className={`flex shrink-0 items-center gap-1 ${compact ? "order-last [@media(hover:hover)]:absolute [@media(hover:hover)]:right-0" : ""}`}>
               {/* Pointer-only affordance: revealed on hover, and on keyboard
                   focus anywhere in the row so it is reachable by Tab. Touch has
                   neither, so it stays hidden on a pointer that cannot hover and
@@ -188,7 +204,9 @@ export function InboxListItem({
                         e.stopPropagation();
                         onAction();
                       }}
-                      className="hidden rounded-xs p-0.5 text-muted-foreground outline-none transition-opacity duration-100 hover:bg-accent hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring motion-reduce:transition-none [@media(hover:hover)]:pointer-events-none [@media(hover:hover)]:inline-flex [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:pointer-events-auto [@media(hover:hover)]:group-hover:opacity-100 [@media(hover:hover)]:group-focus-within:pointer-events-auto [@media(hover:hover)]:group-focus-within:opacity-100"
+                      className={`hidden rounded-xs p-0.5 text-muted-foreground outline-none ${
+                        compact ? "" : "transition-opacity duration-100 motion-reduce:transition-none "
+                      }hover:bg-accent hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring [@media(hover:hover)]:pointer-events-none [@media(hover:hover)]:inline-flex [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:pointer-events-auto [@media(hover:hover)]:group-hover:opacity-100 [@media(hover:hover)]:group-focus-within:pointer-events-auto [@media(hover:hover)]:group-focus-within:opacity-100`}
                     >
                       <ActionIcon className="h-3.5 w-3.5" />
                     </button>
@@ -199,17 +217,20 @@ export function InboxListItem({
             </div>
           )}
         </div>
-        {/* One flat row, so only the texts give up width when the list is
+        {/* Compact rows flatten both lines and overlay the hover action on the time.
+            In standard rows only the texts give up width when the list is
             narrow. The detail text asks for 80px and grows into whatever is
             left. It shrinks alongside a waiting label and ahead of "Working",
             but never below 32px, so the badge can neither squeeze it to nothing
             nor push the time out (MUL-12021). */}
-        <div className="mt-0.5 flex items-center gap-1.5">
-          <p className="min-w-8 flex-1 shrink-[9999] basis-20 overflow-hidden text-ellipsis whitespace-nowrap text-caption text-muted-foreground">
+        <div className={compact ? "contents" : "mt-0.5 flex items-center gap-1.5"}>
+          <p className={`truncate text-caption text-muted-foreground ${compact ? "max-w-[32%]" : "min-w-8 flex-1 shrink-[9999] basis-20"}`}>
             {kept ? (
               <span data-slot="inbox-kept-label" title={kept}>
                 {kept}
               </span>
+            ) : compact ? (
+              typeLabels[item.type] ?? item.type
             ) : (
               <InboxDetailLabel item={item} />
             )}
@@ -245,7 +266,14 @@ export function InboxListItem({
               />
             </span>
           )}
-          <InboxRowTime createdAt={item.created_at} />
+          <InboxRowTime
+            createdAt={item.created_at}
+            className={
+              compact && !settled
+                ? "min-w-5 [@media(hover:hover)]:group-hover:invisible [@media(hover:hover)]:group-focus-within:invisible"
+                : undefined
+            }
+          />
         </div>
       </div>
     </div>
