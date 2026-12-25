@@ -1721,7 +1721,7 @@ function V1WorkspaceSidebarContent({
           </div>
           <SearchButton className={headerActionBtnClass} tooltipSide="bottom" />
           {!guest ? (
-            <NewIssueButton className={headerActionBtnClass} tooltipSide="bottom" />
+            <NewIssueButton className={headerActionBtnClass} tooltipSide="bottom" tourAnchor="new-issue" />
           ) : null}
           {showCollapseButton ? (
             <SidebarTrigger

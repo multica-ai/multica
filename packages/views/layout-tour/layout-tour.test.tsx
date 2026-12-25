@@ -77,10 +77,9 @@ const click = async (name: string) => {
 const heading = (name: string) => screen.queryByRole("heading", { name });
 const ring = () => document.documentElement.dataset.layoutTour;
 
-const STEP_1 = "Find chats and the quick-action bar";
-const STEP_2 = "Start with Needs me in your inbox";
-const LEAD = "Talk to a Lead Agent in your project";
-const BOARD = "Your board is here";
+const STEP_1 = "Start here every day";
+const STEP_2 = "Everything else is down here";
+const LEAD = "Pick a Lead Agent first";
 
 beforeEach(() => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
@@ -91,7 +90,7 @@ beforeEach(() => {
   env.markLayoutTourSeen.mockResolvedValue({ id: "u1" });
   useSessionPromptStore.setState({ deckDealt: false, surveyPending: false, corner: null, cornerStack: [], updatePending: false });
   useModalStore.getState().close();
-  place("chat", "inbox", "agents");
+  place("new-issue", "inbox", "chat", "agents");
 });
 afterEach(() => {
   place();
@@ -110,15 +109,25 @@ describe("LayoutTour", () => {
   it("walks through the four steps, opening the project itself", async () => {
     const view = await start();
     expect(heading(STEP_1)).toBeInTheDocument();
-    expect(ring()).toBe("chat agents");
-    expect(screen.getByText(/quick-action bar to the right of your avatar.*two-robot icon.*New agent.*Runtimes, Analytics, and Settings/)).toBeInTheDocument();
+    expect(ring()).toBe("new-issue inbox chat");
+    expect(screen.getByText("1 / 4")).toBeInTheDocument();
+    expect(screen.getByText("Works from any page")).toBeInTheDocument();
+    expect(screen.getByText("Clear Needs me first")).toBeInTheDocument();
+    expect(screen.getByText("Your past conversations")).toBeInTheDocument();
     // Seen as soon as it shows, and it keeps release highlights away.
     expect(env.markLayoutTourSeen).toHaveBeenCalledTimes(1);
     expect(useSessionPromptStore.getState()).toMatchObject({ corner: "tour", deckDealt: true });
 
     await click("Next");
     expect(heading(STEP_2)).toBeInTheDocument();
-    expect(screen.getByText(/select the pencil at the top of the sidebar/)).toBeInTheDocument();
+    expect(ring()).toBe("agents");
+    expect(screen.getByText("2 / 4")).toBeInTheDocument();
+    expect(screen.getByText("Create agents here")).toBeInTheDocument();
+    expect(screen.getByText("See what's online")).toBeInTheDocument();
+    expect(screen.getByText("Tokens and cost")).toBeInTheDocument();
+    expect(screen.getByText("Members, preferences, skills")).toBeInTheDocument();
+    expect(screen.queryByText("See what's left")).not.toBeInTheDocument();
+    expect(screen.getByText(/Prefer the classic layout/)).toBeInTheDocument();
     expect(env.push).not.toHaveBeenCalled();
 
     await click("Show me in a project");
@@ -128,12 +137,16 @@ describe("LayoutTour", () => {
     view.rerender(<LayoutTour />);
     await wait(150);
     expect(heading(LEAD)).toBeInTheDocument();
+    expect(ring()).toBe("lead-chooser");
+    expect(screen.getByText("3 / 4")).toBeInTheDocument();
 
     await click("Next");
-    expect(heading(BOARD)).toBeInTheDocument();
-    // Named after the layout this person last used.
-    expect(screen.getByText(/Select Issue list for project issues.*remembers your last choice/)).toBeInTheDocument();
-    expect(screen.getByText(/Prefer the classic layout/)).toBeInTheDocument();
+    // Named after the layout this person last used, with classic note moved to step 2.
+    expect(heading("Issue list is here")).toBeInTheDocument();
+    expect(ring()).toBe("board");
+    expect(screen.getByText("4 / 4")).toBeInTheDocument();
+    expect(screen.getByText(/Switch between it and Chat any time.*remembers your choice/)).toBeInTheDocument();
+    expect(screen.queryByText(/Prefer the classic layout/)).not.toBeInTheDocument();
 
     await click("Got it");
     await wait(300);
@@ -180,41 +193,45 @@ describe("LayoutTour", () => {
   it("stays in the project it started in, and points at Chat while the board covers the chat", async () => {
     env.projects = [project("p1"), project("p2")];
     env.pathname = "/acme/projects/p2";
-    place("chat", "inbox", "conversation", "board");
+    place("new-issue", "inbox", "chat", "agents", "conversation", "board");
     await start();
     await click("Next");
     await click("Next");
     expect(env.push).not.toHaveBeenCalled();
     expect(ring()).toBe("conversation");
-    expect(screen.getByText(/^Select Chat and tell your Lead Agent/)).toBeInTheDocument();
+    expect(heading("Talk to your Lead Agent")).toBeInTheDocument();
+    expect(screen.getByText(/^Select Chat and tell it your goal/)).toBeInTheDocument();
   });
 
   it("names the Lead Agent already chosen", async () => {
     env.projects = [project("p1", { lead_agent_id: "a1" })];
     env.agents = [{ id: "a1", name: "Nova" }];
     env.pathname = "/acme/projects/p1";
-    place("chat", "inbox", "lead");
+    place("new-issue", "inbox", "chat", "agents", "lead");
     await start();
     await click("Next");
     await click("Next");
-    expect(screen.getByText(/This is your chat with Nova/)).toBeInTheDocument();
+    expect(heading("Tell Nova your goal")).toBeInTheDocument();
+    expect(screen.getByText(/Select its name to switch/)).toBeInTheDocument();
   });
 
   it("points at creating a project when there is none, and ends once that dialog opens", async () => {
     env.projects = [project("old", { archived_at: "2026-01-01T00:00:00Z" })];
-    place("chat", "inbox", "create-project");
+    place("new-issue", "inbox", "chat", "agents", "create-project");
     await start();
-    expect(screen.getByRole("img", { name: "Step 1 of 3" })).toBeInTheDocument();
+    expect(screen.getByText("1 / 3")).toBeInTheDocument();
     await click("Next");
+    expect(screen.getByText("2 / 3")).toBeInTheDocument();
     await click("Next");
     expect(heading("Start with a project")).toBeInTheDocument();
+    expect(screen.getByText("3 / 3")).toBeInTheDocument();
     act(() => useModalStore.getState().open("create-project"));
     await wait(300);
     expect(ring()).toBeUndefined();
   });
 
   it("still explains the step when the page has nothing to point at", async () => {
-    place("chat");
+    place("inbox");
     await start();
     await click("Next");
     expect(ring()).toBeUndefined();
@@ -222,15 +239,31 @@ describe("LayoutTour", () => {
     expect(heading(STEP_2)).toBeInTheDocument();
   });
 
-  it("adapts step 1 and inbox wording when the sidebar is collapsed", async () => {
+  it("reorders step 1 when the sidebar is collapsed and updates when expanded", async () => {
     env.open = false;
     const view = await start();
-    expect(screen.getByText(/quick-action bar above your avatar/)).toBeInTheDocument();
-    await click("Next");
-    expect(screen.getByText(/expand the sidebar and select the pencil/)).toBeInTheDocument();
+    const collapsedTerms = screen.getAllByRole("term").map((el) => el.textContent);
+    expect(collapsedTerms).toEqual(["Inbox", "Chat", "New issue"]);
+    expect(screen.getByText("Expand the sidebar, at the top")).toBeInTheDocument();
+
     env.open = true;
     view.rerender(<LayoutTour />);
-    expect(screen.getByText(/select the pencil at the top of the sidebar/)).toBeInTheDocument();
+    const expandedTerms = screen.getAllByRole("term").map((el) => el.textContent);
+    expect(expandedTerms).toEqual(["New issue", "Inbox", "Chat"]);
+    expect(screen.getByText("Works from any page")).toBeInTheDocument();
+  });
+
+  it("includes the quota row in step 2 only when the quota icon is visible", async () => {
+    const dock = document.querySelector<HTMLElement>('[data-tour-anchor="agents"]')!;
+    const trigger = document.createElement("button");
+    trigger.dataset.slot = "runtime-quota-trigger";
+    dock.append(trigger);
+
+    await start();
+    await click("Next");
+    const terms = screen.getAllByRole("term").map((el) => el.textContent);
+    expect(terms).toEqual(["Agents & squads", "Runtimes", "Analytics", "Runtime quota", "Settings"]);
+    expect(screen.getByText("See what's left")).toBeInTheDocument();
   });
 
   it("shows one card in a narrow window, once the corner is free", async () => {
@@ -241,9 +274,14 @@ describe("LayoutTour", () => {
     useSessionPromptStore.getState().releaseCorner("star");
     await wait(LAYOUT_TOUR_RETRY_MS);
     expect(heading("A new look")).toBeInTheDocument();
-    expect(screen.getByText(/Expand the sidebar.*quick-action bar beside your avatar.*two-robot icon.*Runtimes, Analytics, and Settings/)).toBeInTheDocument();
-    expect(screen.getByText(/Use the pencil at the top to create an issue/)).toBeInTheDocument();
-    expect(screen.getByText(/remembers your choice for each project/)).toBeInTheDocument();
+    expect(screen.getByText(/at the top left to open the sidebar/)).toBeInTheDocument();
+    expect(screen.getAllByRole("term").map((el) => el.textContent)).toEqual([
+      "New issue",
+      "Inbox",
+      "Agents & squads",
+      "Issue board",
+    ]);
+    expect(screen.getByText(/Prefer the classic layout/)).toBeInTheDocument();
     await click("Got it");
     expect(heading("A new look")).not.toBeInTheDocument();
   });
@@ -257,28 +295,13 @@ describe("LayoutTour", () => {
     expect(env.markLayoutTourSeen).not.toHaveBeenCalled();
   });
 
-  it("keeps tour copy complete and properly spaced across every locale", () => {
-    const pencilWord = /pencil|lápiz|lápis|crayon|鉛筆|연필|карандаш|铅笔/i;
-    const robotWord = /robot|robô|робот|机器人|機器人|ロボット|로봇/i;
-    const settingsWord = /settings|ajustes|paramètres|設定|설정|configurações|настройки|设置/i;
-    type TourCopy = {
-      chat: { body: string; body_collapsed: string };
-      inbox: { body: string; body_collapsed: string };
-      card: { chat: { body: string }; inbox: { body: string } };
-    };
+  it("ships clean, icon-description-free tour copy across every locale", () => {
+    const forbiddenIconProse = /two-robot|two-person|两个机器人|兩個機器人|双人图标|雙人圖示|2つのロボット|2人のアイコン|두 로봇|두 사람|dos robots|dos personas|deux robots|deux personnes|dois robôs|duas pessoas|двух роботов|двух людей/i;
     for (const [locale, bundle] of Object.entries(RESOURCES)) {
-      const tour = (bundle.layout as { layout_tour: TourCopy }).layout_tour;
-      expect(tour.chat.body, `${locale} chat.body`).not.toBe(tour.chat.body_collapsed);
-      expect(tour.chat.body, `${locale} chat.body robot`).toMatch(robotWord);
-      expect(tour.chat.body, `${locale} chat.body settings`).toMatch(settingsWord);
-      expect(tour.chat.body_collapsed, `${locale} chat.body_collapsed robot`).toMatch(robotWord);
-      expect(tour.chat.body_collapsed, `${locale} chat.body_collapsed settings`).toMatch(settingsWord);
-      expect(tour.card.chat.body, `${locale} card.chat.body robot`).toMatch(robotWord);
-      expect(tour.card.chat.body, `${locale} card.chat.body settings`).toMatch(settingsWord);
-      expect(tour.inbox.body, `${locale} inbox.body`).not.toBe(tour.inbox.body_collapsed);
-      expect(tour.inbox.body, `${locale} inbox.body spacing`).not.toContain("。 ");
-      expect(tour.inbox.body_collapsed, `${locale} inbox.body_collapsed spacing`).not.toContain("。 ");
-      expect(tour.card.inbox.body, `${locale} card.inbox.body`).toMatch(pencilWord);
+      const tour = (bundle.layout as { layout_tour: Record<string, unknown> }).layout_tour;
+      const serialized = JSON.stringify(tour);
+      expect(serialized, `${locale} must not describe icons in prose`).not.toMatch(forbiddenIconProse);
+      expect(serialized, `${locale} must not have extra space after CJK period`).not.toContain("。 ");
     }
   });
 });

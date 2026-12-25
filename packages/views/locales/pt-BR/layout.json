@@ -70,58 +70,54 @@
   "layout_tour": {
     "skip": "Pular",
     "next": "Próximo",
-    "go_to_project": "Ver em um projeto",
+    "go_to_project": "Mostrar em um projeto",
     "done": "Entendi",
     "progress": "Etapa {{current}} de {{total}}",
-    "chat": {
-      "title": "Conversas e barra de ações rápidas",
-      "body": "Veja conversas anteriores em Chat, no topo da barra lateral. À direita do seu avatar, a barra de ações rápidas reúne Agentes e squads (ícone de dois robôs, onde você cria um Novo agente), Runtimes, Análises e Configurações.",
-      "body_collapsed": "Veja conversas anteriores em Chat, no topo da barra lateral. Acima do seu avatar na parte inferior, a barra de ações rápidas reúne Agentes e squads (ícone de dois robôs, onde você cria um Novo agente), Runtimes, Análises e Configurações."
+    "top": {
+      "title": "Comece por aqui todo dia",
+      "new_issue": "Crie de qualquer página",
+      "new_issue_collapsed": "Expanda a barra, lá no topo",
+      "inbox": "Veja “Precisa de mim” primeiro",
+      "chat": "Suas conversas anteriores"
     },
-    "inbox": {
-      "title": "Comece por “Precisa de mim” na caixa de entrada",
-      "body": "Aqui ficam perguntas, menções, execuções com falha e tarefas atribuídas a você. Veja resultados em Atualizações e progresso em Em andamento. Para criar uma tarefa, selecione o lápis no topo da barra lateral.",
-      "body_collapsed": "Aqui ficam perguntas, menções, execuções com falha e tarefas atribuídas a você. Veja resultados em Atualizações e progresso em Em andamento. Para criar uma tarefa, expanda a barra lateral e selecione o lápis no topo."
+    "dock": {
+      "title": "O restante fica embaixo",
+      "agents": "Crie agentes aqui",
+      "runtimes": "Veja o que está online",
+      "usage": "Uso e custo",
+      "quota": "Veja quanto resta",
+      "settings": "Membros, preferências e skills"
     },
     "lead": {
-      "title": "Converse com um Lead Agent no seu projeto",
-      "body": "Escolha um agente e diga o que você quer fazer. Cada pessoa escolhe o seu, e só você vê a sua conversa.",
-      "body_chosen": "Esta é a sua conversa com {{agent}}. Só você pode vê-la. Para trocar, selecione o nome dele.",
-      "body_on_board": "Selecione “{{chat}}” e diga ao seu Lead Agent o que você quer fazer. Cada pessoa escolhe o seu, e só você vê a sua conversa."
+      "title": "Escolha um Lead Agent",
+      "title_chosen": "Conte o objetivo a {{agent}}",
+      "title_on_board": "Fale com seu Lead Agent",
+      "body": "Conte seu objetivo. Ele divide as tarefas e acompanha o progresso.",
+      "body_chosen": "Ele divide as tarefas e acompanha o progresso. Clique no nome para trocar.",
+      "body_on_board": "Abra “{{chat}}” e conte seu objetivo. Ele divide as tarefas e acompanha o progresso."
     },
     "create": {
       "title": "Comece com um projeto",
-      "body": "Crie um projeto, escolha um Lead Agent e conte seu objetivo. A conversa e o quadro ficam no projeto."
+      "body": "Crie um projeto, escolha um Lead Agent e conte seu objetivo."
     },
     "board": {
-      "title": "Seu quadro está aqui",
-      "body": "Selecione “{{view}}” para ver as tarefas e “{{chat}}” para voltar. Este dispositivo lembra sua escolha para cada projeto."
+      "title": "{{view}} está aqui",
+      "body": "Alterne com “{{chat}}” quando quiser. Este dispositivo lembra sua escolha."
     },
-    "classic_note": "Prefere o layout clássico? Volte pelo menu do seu avatar, na parte inferior da barra lateral. Isso afeta apenas este dispositivo. Os projetos continuam no novo layout, e o clássico será removido no futuro.",
+    "classic_note": "Prefere o layout clássico? Volte pelo seu avatar. Apenas neste dispositivo; os projetos mantêm o novo layout e o clássico será removido depois.",
     "card": {
       "title": "Um novo visual",
       "close": "Fechar",
-      "chat": {
-        "title": "Chat e ações rápidas",
-        "body": "Expanda a barra lateral para ver conversas no topo e use as ações ao lado do seu avatar para Agentes e squads (ícone de dois robôs, para criar um agente), Runtimes, Análises e Configurações."
-      },
-      "inbox": {
-        "title": "Caixa de entrada",
-        "body": "Comece por “Precisa de mim”. Os resultados ficam em “Atualizações”. Use o lápis no topo para criar uma tarefa."
-      },
-      "project": {
-        "title": "Projetos",
-        "body": "Escolha um Lead Agent e avance pela conversa"
-      },
-      "board": {
-        "title": "Quadro",
-        "body": "Alterne entre conversa e quadro no topo. Este dispositivo lembra sua escolha por projeto."
-      }
+      "open_sidebar": "Selecione {{icon}} no canto superior esquerdo para abrir a barra lateral",
+      "new_issue": "Topo da barra lateral",
+      "inbox": "Veja “Precisa de mim” primeiro",
+      "agents": "Base da barra, crie agentes",
+      "board": "Alterne no topo do projeto"
     },
     "replay": {
-      "title": "Tour do novo layout",
+      "title": "Tour pelo novo layout",
       "body": "Onde ficam agora o chat, os agentes, a caixa de entrada e o quadro.",
-      "action": "Ver de novo"
+      "action": "Ver novamente"
     }
   },
   "star_prompt": {
