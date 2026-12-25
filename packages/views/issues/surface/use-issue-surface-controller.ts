@@ -880,6 +880,7 @@ export function useIssueSurfaceController({
     facets: tableFacetsQuery.data,
     facetsUpdatedAt: tableFacetsQuery.dataUpdatedAt,
     facetsPending: tableFacetsQuery.isPending,
+    facetsPlaceholder: tableFacetsQuery.isPlaceholderData,
     facetsFetching: tableFacetsQuery.isFetching,
     relocateLiveStatusPatches: effectiveViewMode === "list",
     enabled: usesServerStatusSurface && !statusFilterUnresolved && !membershipUnresolved,
@@ -1173,7 +1174,7 @@ export function useIssueSurfaceController({
     isEmpty:
       !membershipUnresolved &&
       data.isEmpty &&
-      !data.isRefreshing &&
+      activeSearch.trim() === debouncedActiveSearch &&
       !(usesTable && (tableSearch.trim() || debouncedActiveSearch)),
     filterDependencyError: failedDependency
       ? { kind: failedDependency[0], retry: failedDependency[1].retry }

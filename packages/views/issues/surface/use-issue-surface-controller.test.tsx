@@ -3,6 +3,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
+import { issueKeys } from "@multica/core/issues/queries";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { setApiInstance } from "@multica/core/api";
@@ -676,6 +677,71 @@ describe("useIssueSurfaceController", () => {
     expect(result.current.isEmpty).toBe(false);
   });
 
+  it.each([
+    ["list", "filter"],
+    ["list", "flat search"],
+    ["board", "search"],
+    ["board", "assignee"],
+    ["swimlane", "search"],
+  ] as const)("distinguishes refresh from a query change in %s (%s)", async (mode, change) => {
+    const store = getIssueSurfaceViewStore("project:p1").getState();
+    store.setViewMode(mode);
+    if (change === "flat search") store.setListGrouping("none");
+    if (change === "assignee") store.setGrouping("assignee");
+    mockListByStatus({});
+    const { result, rerender } = renderHook(
+      (search: string) => useIssueSurfaceController({
+        scope: { type: "project", projectId: "p1" },
+        modes: [mode],
+        search,
+      }),
+      { wrapper: makeWrapper(qc), initialProps: "" },
+    );
+    await waitFor(() => expect(result.current.isEmpty).toBe(true));
+
+    const pending = Promise.withResolvers<ListIssuesResponse>();
+    listIssues.mockReturnValue(pending.promise);
+    // The flat rows fixture bypasses the legacy list endpoint.
+    if (change === "flat search") {
+      listIssueTableRows.mockImplementation(async () => {
+        await pending.promise;
+        return { total: 0, rows: [], next_cursor: null };
+      });
+    }
+    void qc.invalidateQueries({ queryKey: issueKeys.tableAll("ws-1") });
+    await waitFor(() => expect(result.current.isRefreshing).toBe(true));
+    expect(result.current.isEmpty).toBe(true);
+    if (change === "filter") {
+      act(() => store.toggleStatusFilter("todo"));
+    } else {
+      rerender("launch");
+      expect(result.current.isEmpty).toBe(false);
+      await waitFor(() => expect(result.current.tableQuerySpec.search).toBe("launch"));
+    }
+    await waitFor(() => expect(result.current.isEmpty).toBe(false));
+    pending.resolve({ issues: [], total: 0 });
+    await waitFor(() => expect(result.current.isEmpty).toBe(true));
+  });
+
+  it("leaves and re-enters empty state as the only issue moves in and out", async () => {
+    mockListByStatus({});
+    const { result } = renderHook(
+      () => useIssueSurfaceController({
+        scope: { type: "project", projectId: "p1" },
+        modes: ["list"],
+      }),
+      { wrapper: makeWrapper(qc) },
+    );
+    await waitFor(() => expect(result.current.isEmpty).toBe(true));
+    const queryKey = issueKeys.tableAll("ws-1");
+    mockListByStatus({ todo: [makeIssue({ id: "only", status: "todo" })] });
+    await qc.invalidateQueries({ queryKey });
+    await waitFor(() => expect(result.current.isEmpty).toBe(false));
+    mockListByStatus({});
+    await qc.invalidateQueries({ queryKey });
+    await waitFor(() => expect(result.current.isEmpty).toBe(true));
+  });
+
   it("reports isRefreshing while a view change revalidates behind the previous snapshot", async () => {
     const store = getIssueSurfaceViewStore("project:p1");
     listIssues.mockResolvedValue({ issues: [], total: 0 });
@@ -706,11 +772,14 @@ describe("useIssueSurfaceController", () => {
     await waitFor(() => expect(result.current.isRefreshing).toBe(true));
     expect(result.current.isLoading).toBe(false);
 
+    expect(result.current.isEmpty).toBe(false);
+
     // The revalidation lands — the indicator clears.
     await act(async () => {
       for (const resolve of resolvers) resolve({ issues: [], total: 0 });
     });
     await waitFor(() => expect(result.current.isRefreshing).toBe(false));
+    expect(result.current.isEmpty).toBe(true);
   });
 
   it("debounces table search into the canonical server query without fetching the legacy flat window", async () => {
