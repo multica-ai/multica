@@ -5,7 +5,9 @@ import (
 	"net/http"
 	"testing"
 
+	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/testutil"
+	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
 // An agent assignee's runs that no daemon has claimed yet follow the issue's
@@ -257,6 +259,75 @@ func TestHandoffFromASquadToItsLeaderGetsItsOwnRun(t *testing.T) {
 		  AND status IN ('queued', 'deferred') AND workflow_step = 'in_review'`, f.issueID, leader).Scan(&own)
 	if own != 1 {
 		t.Fatalf("leader's own runs for in_review = %d, want one", own)
+	}
+}
+
+// Once the status and assignee have committed, losing the request must not
+// leave the new handler idle or report a skipped handoff on the timeline.
+func TestHandoffStartsReviewerAfterRequestCancellation(t *testing.T) {
+	reviewer := dbfx.Agent(t, "handoff reviewer", dbfx.Runtime(t, "handoff reviewer runtime"))
+	f, _ := handoffFixture(t, "handoff disconnect", "", reviewer)
+	caller := newRunOnlyAutopilotFixture(t, reviewer, testUserID)
+	h := *testHandler
+	h.Bus = events.New()
+	var handoffRun string
+	h.Bus.Subscribe(protocol.EventIssueUpdated, func(e events.Event) {
+		if e.ActorType != "agent" || e.ActorID != caller.LeaderAgentID {
+			t.Errorf("handoff actor = %s %s, want agent %s", e.ActorType, e.ActorID, caller.LeaderAgentID)
+		}
+		payload, _ := e.Payload.(map[string]any)
+		if handoff, ok := payload["workflow_handoff"].(map[string]string); ok && handoff["to_id"] == reviewer {
+			handoffRun = handoff["run"]
+		}
+	})
+
+	req := withURLParam(newRequest("PUT", "/api/issues/"+f.issueID, map[string]any{"status": "in_review"}), "id", f.issueID)
+	req.Header.Set("X-Agent-ID", caller.LeaderAgentID)
+	req.Header.Set("X-Task-ID", caller.LeaderTaskID)
+	ctx, cancel := context.WithCancel(req.Context())
+	defer cancel()
+	afterUnclaimedRunsReconciledHook = func(context.Context) { cancel() }
+	t.Cleanup(func() { afterUnclaimedRunsReconciledHook = nil })
+	testutil.Call(t, h.UpdateIssue, req.WithContext(ctx)).Want(http.StatusOK)
+
+	if ctx.Err() != context.Canceled {
+		t.Fatal("request was not cancelled before the handoff decision")
+	}
+	status, assigneeType, assigneeID := issueStatusAndAssignee(t, f.issueID)
+	if status != "in_review" || assigneeType != "agent" || assigneeID != reviewer {
+		t.Fatalf("committed issue = %s %s %s, want in_review assigned to agent %s", status, assigneeType, assigneeID, reviewer)
+	}
+	if runs := assignmentRuns(t, f.issueID, reviewer); len(runs) != 1 || runs[0][1] != "queued" || runs[0][2] != "in_review" {
+		t.Errorf("reviewer's runs = %v, want one queued run for in_review", runs)
+	}
+	if handoffRun != "true" {
+		t.Errorf("workflow_handoff.run = %q, want true", handoffRun)
+	}
+}
+
+func TestBatchHandoffFinishesOnlyCommittedIssueAfterCancellation(t *testing.T) {
+	reviewer := dbfx.Agent(t, "batch reviewer", dbfx.Runtime(t, "batch reviewer runtime"))
+	first, _ := handoffFixture(t, "batch disconnect first", "", reviewer)
+	next, owner := handoffFixture(t, "batch disconnect next", "", reviewer)
+	req := workflowRequest(http.MethodPost, "/api/issues/batch", map[string]any{
+		"issue_ids": []string{first.issueID, next.issueID},
+		"updates":   map[string]any{"status": "in_review"},
+	})
+	ctx, cancel := context.WithCancel(req.Context())
+	defer cancel()
+
+	// The update event is published synchronously between the run decision
+	// and dispatch. Only the first issue has committed at this point.
+	h := *testHandler
+	h.Bus = events.New()
+	h.Bus.Subscribe(protocol.EventIssueUpdated, func(events.Event) { cancel() })
+	testutil.Call(t, h.BatchUpdateIssues, req.WithContext(ctx)).Want(http.StatusOK)
+
+	if runs := assignmentRuns(t, first.issueID, reviewer); len(runs) != 1 || runs[0][1] != "queued" || runs[0][2] != "in_review" {
+		t.Errorf("first issue's runs = %v, want one queued run for in_review", runs)
+	}
+	if status, kind, id := issueStatusAndAssignee(t, next.issueID); status != "in_progress" || kind != "agent" || id != owner {
+		t.Errorf("next issue = %s %s %s, want unchanged", status, kind, id)
 	}
 }
 
