@@ -158,8 +158,8 @@ function V1ProjectSidebarMenuItem({
   project: Project;
 }) {
   const { t: tLayout } = useT("layout");
-  const v1SidebarPrefs = useV1SidebarPrefs(wsId);
-  const v1SidebarActions = useV1SidebarActions(wsId);
+  const v1SidebarPrefs = useV1SidebarPrefs(wsId, { projects: !guest });
+  const v1SidebarActions = useV1SidebarActions(wsId, { projects: !guest });
   const inV1Sidebar = isV1ProjectInSidebar(project, v1SidebarPrefs, userId, guest);
   return (
     <DropdownMenuItem

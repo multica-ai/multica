@@ -335,8 +335,8 @@ function V1ProjectSidebarStarCell({
   project: Project;
 }) {
   const { t: tLayout } = useT("layout");
-  const v1SidebarPrefs = useV1SidebarPrefs(wsId);
-  const v1SidebarActions = useV1SidebarActions(wsId);
+  const v1SidebarPrefs = useV1SidebarPrefs(wsId, { projects: !guest });
+  const v1SidebarActions = useV1SidebarActions(wsId, { projects: !guest });
   const inSidebar = isV1ProjectInSidebar(project, v1SidebarPrefs, userId, guest);
   return (
     <IconButton
