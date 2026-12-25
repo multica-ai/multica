@@ -158,7 +158,7 @@ multica issue comment add MUL-123 --content-file note.md --steer-active
 
 Um `@Nome` isolado no texto do comentário é texto simples. A CLI avisa em stderr sem resolver nomes, alterar o comentário ou fazer o comando falhar. Para mencionar um agente, membro ou squad, use o link canônico com o tipo e o ID do destino, como `[@Nome](mention://agent/<id>)`. Código, links, endereços de e-mail e nomes de pacotes ou caminhos ficam fora desse diagnóstico.
 
-Em uma tarefa delegada por outro agente, `issue comment add` pode retornar `no_agent_route: true`. A CLI também informa na saída de erro que nenhuma menção ou regra de squad acionou um agente. Confira o link da menção e os despertares existentes apenas se alguém precisar assumir a tarefa. O aviso não aparece em respostas diretas a pedidos de pessoas nem em execuções iniciadas por um despertar que o agente criou para si. Versões anteriores do servidor omitem esse campo.
+`issue comment add` retorna `no_agent_route: true` quando o comentário não acionou nenhum agente embora responda a outro agente, ou a tarefa esteja atribuída a outro agente ou squad. A CLI também informa isso na saída de erro. Se outro agente ainda precisar agir e nenhum despertar cobrir isso, mencione-o em um novo comentário. Notas, cartões de pergunta e comentários em que uma pessoa menciona outras pessoas não geram o aviso. Versões anteriores do servidor omitem esse campo ou só o retornam para trabalho delegado por outro agente.
 
 Somente um agente em execução pode adicionar [botões de ação](/comments#reply-actions) a um comentário. Repita `--action` até três vezes com ações distintas. Neste exemplo, o membro pode concluir a tarefa e resolver a discussão separadamente.
 

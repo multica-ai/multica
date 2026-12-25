@@ -3342,7 +3342,7 @@ func finishIssueCommentAdd(cmd *cobra.Command, issueDisplay string, steerTargets
 		reportSteerOutcomes(os.Stderr, steerTargets, result)
 		reportBlockedMentions(os.Stderr, steerTargets, result)
 		if result["no_agent_route"] == true {
-			fmt.Fprintln(os.Stderr, "This comment triggered no agent through mentions or squad routing. If a handoff was intended, check the link and any existing wakeup.")
+			fmt.Fprintln(os.Stderr, "This comment triggered no agent. If another agent should act on it and no wakeup covers that, mention the agent in a follow-up comment. Otherwise nothing is needed.")
 		}
 	}
 

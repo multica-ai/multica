@@ -17,7 +17,21 @@ const (
 	// diskLowWatermarkMaxPercent bounds the low watermark by the volume's
 	// size, so a small disk is not treated as permanently low.
 	diskLowWatermarkMaxPercent = 15
+	// diskCriticalWatermarkMaxPercent does the same for the default critical
+	// watermark. Without it a volume no larger than the default never claims
+	// anything.
+	diskCriticalWatermarkMaxPercent = 10
 )
+
+// effectiveDiskCriticalWatermark returns the free-space level below which
+// claiming stops on a volume of totalBytes. Only the default is bounded by the
+// volume's size: a level the user set is how much room they want kept free.
+func effectiveDiskCriticalWatermark(configured int64, explicit bool, totalBytes int64) int64 {
+	if explicit || configured <= 0 || totalBytes <= 0 {
+		return configured
+	}
+	return min(configured, totalBytes/100*diskCriticalWatermarkMaxPercent)
+}
 
 // effectiveDiskLowWatermark returns the free-space level that counts as low
 // on a volume of totalBytes. It is never below the critical watermark: a daemon
@@ -45,8 +59,8 @@ func (d *Daemon) diskPressureLoop(ctx context.Context) {
 	// Read once before the first tick, so a daemon started on a full disk does
 	// not spend its first minute claiming tasks. Reclaiming waits for the tick:
 	// the startup GC cycle is about to run anyway.
-	if free, _, ok := d.diskSpace(); ok {
-		d.updateDiskClaimPause(free)
+	if free, total, ok := d.diskSpace(); ok {
+		d.updateDiskClaimPause(free, total)
 	}
 	ticker := time.NewTicker(diskPressureCheckInterval)
 	defer ticker.Stop()
@@ -71,14 +85,15 @@ func (d *Daemon) checkDiskPressure(ctx context.Context, now, notBefore time.Time
 		return notBefore
 	}
 	wasPaused := d.claimsPausedForDisk() != ""
-	d.updateDiskClaimPause(free)
+	d.updateDiskClaimPause(free, total)
 	if !wasPaused && d.claimsPausedForDisk() != "" {
 		// Claiming just stopped, so a wait set while the disk was merely low no
 		// longer applies.
 		notBefore = time.Time{}
 	}
 
-	low := effectiveDiskLowWatermark(d.cfg.GCDiskLowWatermark, d.cfg.GCDiskCriticalWatermark, total)
+	critical := effectiveDiskCriticalWatermark(d.cfg.GCDiskCriticalWatermark, d.cfg.GCDiskCriticalWatermarkSet, total)
+	low := effectiveDiskLowWatermark(d.cfg.GCDiskLowWatermark, critical, total)
 	if low <= 0 || free >= low || now.Before(notBefore) {
 		return notBefore
 	}
@@ -92,8 +107,8 @@ func (d *Daemon) checkDiskPressure(ctx context.Context, now, notBefore time.Time
 	reclaimed := d.runGCWithContext(ctx, rc)
 	d.gcMu.Unlock()
 
-	if free, _, ok := d.diskSpace(); ok {
-		d.updateDiskClaimPause(free)
+	if free, total, ok := d.diskSpace(); ok {
+		d.updateDiskClaimPause(free, total)
 	}
 	if reclaimed == 0 && d.claimsPausedForDisk() == "" {
 		// Nothing the daemon owns can be given back yet, so repeating the walk
@@ -116,9 +131,10 @@ func (d *Daemon) diskSpace() (free, total int64, ok bool) {
 	return free, total, true
 }
 
-// updateDiskClaimPause pauses or resumes claiming for the given free space.
-func (d *Daemon) updateDiskClaimPause(free int64) {
-	critical := d.cfg.GCDiskCriticalWatermark
+// updateDiskClaimPause pauses or resumes claiming for the given free space on a
+// volume of total bytes.
+func (d *Daemon) updateDiskClaimPause(free, total int64) {
+	critical := effectiveDiskCriticalWatermark(d.cfg.GCDiskCriticalWatermark, d.cfg.GCDiskCriticalWatermarkSet, total)
 	paused := d.diskClaimPause.Load() != nil
 	if critical <= 0 || free >= critical {
 		if paused {
