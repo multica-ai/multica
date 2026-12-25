@@ -60,6 +60,8 @@ MULTICA_PUBLIC_URL=https://api.multica.example.com
 | 變數 | 預設值 | 說明 |
 |---|---|---|
 | `MULTICA_VERIFICATION_CODE_SECRET` | 空（從 `JWT_SECRET` 派生） | 可選的專用金鑰，用於計算信箱驗證碼的 HMAC-SHA256 摘要；未設定時透過 HKDF-SHA256 從 `JWT_SECRET` 派生域隔離的 32 位元組金鑰 |
+| `MULTICA_TWO_FACTOR_SECRET_KEY` | 空（不提供驗證器應用） | base64 編碼的 32 位元組金鑰（`openssl rand -base64 32`），用於加密[兩步驟驗證](/two-step-verification#self-hosting)中驗證器應用的金鑰。所有副本使用同一把金鑰；缺少它時，所有人都無法用驗證器應用登入 |
+| `MULTICA_PASSKEY_RP_ID` | `MULTICA_APP_URL` 的主機名稱 | 通行密鑰繫結的網域。設為上層網域後，多個子網域可以共用通行密鑰。修改後，所有已有的通行密鑰都會失效 |
 | `MULTICA_DATA_KEY_KMS_KEY_ID` | 空（明文儲存） | 開啟 AI 代理 `custom_env`、`custom_args`、`mcp_config`、工作區 MCP 服務配置及單次執行 MCP 覆蓋配置的 AES-256-GCM 靜態加密，並固定用於解包 `data_encryption_key` 表資料金鑰的 AWS KMS 金鑰 ARN。未設定時保持明文儲存並在啟動時記錄告警（若表中已有金鑰或已存在密文則拒絕啟動） |
 | `MULTICA_DATA_KEY_RELOAD_INTERVAL` | `1h` | 輪詢 `data_encryption_key` 表以載入新增金鑰的 Go 時長（最小 `1m`） |
 | `MULTICA_AGENT_SECRET_WRITE_MODE` | `sealed` | `sealed` 或 `plaintext`；`plaintext` 仍可讀取密文，用於回滾時的寫入模式 |
@@ -251,7 +253,7 @@ collab 只能執行單一執行個體：每份開啟的文件狀態都存放在�
 | Telegram | `MULTICA_TELEGRAM_TOOL_PROGRESS` | 流式回覆中展示的工具步驟：`auto`（預設，私聊顯示細節，群聊只顯示工作型別）、`off`、`summary` 或 `detail`（開啟 **限制查看工具詳情** 的 AI 代理仍不顯示工具引數） |
 | 自託管 Git | `MULTICA_VCS_INTEGRATION_ENABLED` | Forgejo/Gitea/GitLab 整合開關，compose 預設開啟 |
 | 自託管 Git | `MULTICA_VCS_SECRET_KEY` | [Git 連線](/vcs-integration)和 Webhook 使用的 32 位元組金鑰，以 Base64 編碼（`openssl rand -base64 32`）。缺少有效金鑰時，整合項目仍可顯示，但**連線**按鈕無法使用。 |
-| 金鑰輪換 | `MULTICA_<NAME>_SECRET_KEY_PREVIOUS` | 可選的舊版 base64 編碼 32 位元組金鑰，用於不停機輪換 `MULTICA_<NAME>_SECRET_KEY`（支援 `LARK`、`SLACK`、`DINGTALK`、`WECOM`、`WEIXIN`、`TELEGRAM`、`VCS`）。服務端使用新金鑰加密，並同時解密新舊兩把金鑰的密文 |
+| 金鑰輪換 | `MULTICA_<NAME>_SECRET_KEY_PREVIOUS` | 可選的舊版 base64 編碼 32 位元組金鑰，用於不停機輪換 `MULTICA_<NAME>_SECRET_KEY`（支援 `LARK`、`SLACK`、`DINGTALK`、`WECOM`、`WEIXIN`、`TELEGRAM`、`VCS`、`TWO_FACTOR`）。服務端使用新金鑰加密，並同時解密新舊兩把金鑰的密文 |
 | 主題商店 | `MULTICA_THEME_REGISTRY_URL` | 主題來源 `index.json` 的完整 HTTP 或 HTTPS 網址。留空使用官方來源，網址格式無效會關閉商店。見 [主題與外觀](/themes#自託管) |
 
 如需在不中斷已有連線的情況下輪換整合金鑰，先將新金鑰寫入 `MULTICA_<NAME>_SECRET_KEY`、舊金鑰寫入 `MULTICA_<NAME>_SECRET_KEY_PREVIOUS` 並部署，隨後執行 `server/cmd/rekey_secrets` 重新加密存量資料（步驟見 `server/cmd/rekey_secrets/README.md`），待校驗命令以退出碼 0 完成後再移除 `*_PREVIOUS`。

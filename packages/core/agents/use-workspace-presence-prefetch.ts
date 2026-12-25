@@ -1,7 +1,12 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
-import { agentListOptions, squadListOptions } from "../workspace/queries";
+import { useEffect } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  agentListOptions,
+  squadListOptions,
+  subscribeAgentListPollResync,
+} from "../workspace/queries";
 import { runtimeListOptions } from "../runtimes/queries";
 import { agentTaskSnapshotOptions } from "./queries";
 
@@ -22,6 +27,13 @@ import { agentTaskSnapshotOptions } from "./queries";
 // "workspace resolved", so callers can safely pass useWorkspaceId() — by the
 // time this hook mounts, wsId is guaranteed non-empty.
 export function useWorkspacePresencePrefetch(wsId: string | undefined): void {
+  const qc = useQueryClient();
+  // Keep the agent list's availability poll from ticking on a short catch-up
+  // interval while the tab is hidden or offline.
+  useEffect(() => {
+    if (!wsId) return;
+    return subscribeAgentListPollResync(qc, wsId);
+  }, [qc, wsId]);
   useQuery({ ...agentListOptions(wsId ?? ""), enabled: !!wsId });
   useQuery({ ...runtimeListOptions(wsId ?? ""), enabled: !!wsId });
   useQuery({ ...agentTaskSnapshotOptions(wsId ?? ""), enabled: !!wsId });

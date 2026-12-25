@@ -383,19 +383,17 @@ function parseTimestampMs(raw: string): number {
   return Number.isNaN(parsed) ? 0 : parsed;
 }
 
-function entrySortTime(entry: V1InboxWorkingEntry): number {
-  const raw =
-    entry.kind === "inbox"
-      ? (entry.taskCreatedAt ?? entry.item.created_at)
-      : entry.createdAt;
-  return parseTimestampMs(raw);
+export function workingEntryTime(entry: V1InboxWorkingEntry): string {
+  return entry.kind === "inbox"
+    ? (entry.taskCreatedAt ?? entry.item.created_at)
+    : entry.createdAt;
 }
 
 function compareWorkingEntriesNewestFirst(
   a: V1InboxWorkingEntry,
   b: V1InboxWorkingEntry,
 ): number {
-  const diff = entrySortTime(b) - entrySortTime(a);
+  const diff = parseTimestampMs(workingEntryTime(b)) - parseTimestampMs(workingEntryTime(a));
   if (diff !== 0) return diff;
   return a.issueId.localeCompare(b.issueId);
 }

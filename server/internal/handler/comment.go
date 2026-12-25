@@ -29,6 +29,7 @@ import (
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/dbid"
 	"github.com/multica-ai/multica/server/pkg/protocol"
+	"github.com/multica-ai/multica/server/pkg/redact"
 )
 
 type CommentResponse struct {
@@ -2015,9 +2016,10 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 	}
 
 	scanned, commentSaved := h.scanCommentWrite(r.Context(), issue.WorkspaceID, CommentWrite{
-		Content:  req.Content,
-		Question: questionJSON,
-		MaxRunes: fieldlimit.CommentContentMaxChars,
+		Content:      req.Content,
+		Question:     questionJSON,
+		MaxRunes:     fieldlimit.CommentContentMaxChars,
+		AgentWritten: authorType == "agent",
 	}, false)
 	createParams := db.CreateCommentParams{
 		ID:               dbid.NewV7(),
@@ -2426,9 +2428,7 @@ func (h *Handler) resolveCommentTriggerEnqueue(ctx context.Context, issue db.Iss
 		return DispatchBlocked, ReasonInternalError
 	}
 	defer h.releaseCommentDeliveryObligation(ctx, obligation)
-	coverage, err := h.Queries.CommentDeliveryObligationCoverage(ctx, db.CommentDeliveryObligationCoverageParams{
-		WorkspaceID: issue.WorkspaceID, CommentID: triggerCommentID, AgentID: trigger.Agent.ID,
-	})
+	coverage, err := h.commentDeliveryCoverage(ctx, obligation)
 	if err != nil {
 		return DispatchDeferred, ReasonDeferred
 	}
@@ -3866,8 +3866,9 @@ func (h *Handler) UpdateComment(w http.ResponseWriter, r *http.Request) {
 	// NOTE: See CreateComment — Markdown is sanitized at render/edit time, not here.
 	maxEditRunes := max(fieldlimit.CommentContentMaxChars, utf8.RuneCountInString(existing.Content))
 	scannedEdit, commentSaved := h.scanCommentWrite(r.Context(), wsUUID, CommentWrite{
-		Content:  req.Content,
-		MaxRunes: maxEditRunes,
+		Content:      req.Content,
+		MaxRunes:     maxEditRunes,
+		AgentWritten: actorType == "agent",
 	}, true)
 	req.Content = scannedEdit.Content
 
@@ -4096,10 +4097,28 @@ func (h *Handler) UpdateComment(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) scanCommentWrite(ctx context.Context, workspaceID pgtype.UUID, write CommentWrite, edit bool) (CommentWrite, func(context.Context, db.Comment)) {
-	if h.commentScanner == nil {
-		return write, nil
+	var saved func(context.Context, db.Comment)
+	if h.commentScanner != nil {
+		write, saved = h.commentScanner.ScanComment(ctx, workspaceID, write, edit)
 	}
-	return h.commentScanner.ScanComment(ctx, workspaceID, write, edit)
+	if write.AgentWritten {
+		// After the scan, which has to see a credential to record it.
+		write = redactAgentWrite(write)
+	}
+	return write, saved
+}
+
+// redactAgentWrite masks credentials in a comment an agent writes: it can paste
+// its own task token into one. A question card's fields are masked too and its
+// Markdown copy rendered from them, so an answer quoting the card is clean.
+func redactAgentWrite(write CommentWrite) CommentWrite {
+	mask := func(text string, _ int) string { return redact.Comment(text) }
+	content, question, _, isQuestion := agentquestion.RewriteQuestionComment(write.Content, write.Question, mask, write.MaxRunes)
+	if !isQuestion {
+		content = redact.Comment(write.Content)
+	}
+	write.Content, write.Question = content, question
+	return write
 }
 
 // RewriteComment replaces a comment's text and any structured question/answer
