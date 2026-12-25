@@ -1,5 +1,9 @@
 "use client";
 
+import { Spinner } from "@multica/ui/components/ui/spinner";
+import { createPortal } from "react-dom";
+import { ProjectTitleButton } from "./project-title-button";
+import { PageHeader } from "../../layout/page-header";
 import { useStore } from "zustand";
 import { ProjectReplyMark } from "./project-chat-activity";
 import { Activity, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -251,6 +255,13 @@ function WorkbenchIssuesToolbar({
   );
 }
 
+// Mounted only for a manual switch. A cached surface commits immediately;
+// a cold one leaves the measured split in place until its first real frame.
+function TaskSurfaceReady({ onReady }: { onReady: () => void }) {
+  useLayoutEffect(onReady, [onReady]);
+  return null;
+}
+
 // The split conversation stays mounted while the full task surface is visible.
 export function ProjectWorkbench({
   project,
@@ -277,6 +288,12 @@ export function ProjectWorkbench({
   const [expanded, setExpanded] = useState<boolean>(() =>
     !openConversation && (initialRightTab ? initialRightTab === "issues" : readSavedWorkbenchExpanded(project.id)),
   );
+  const [opening, setOpening] = useState(false);
+  const revealTasks = useCallback(() => setOpening(false), []);
+  const layoutTrigger = useRef<HTMLButtonElement>(null);
+  const [chatActions, setChatActions] = useState<HTMLDivElement | null>(null);
+  const [taskActions, setTaskActions] = useState<HTMLDivElement | null>(null);
+  const [layoutHost, setLayoutHost] = useState<HTMLDivElement | null>(null);
   const [visited, setVisited] = useState(expanded);
   const [peek, setPeek] = useState<IssuePeekState | null>(null);
   const selectedIssueId = peek?.issueId ?? null;
@@ -371,8 +388,7 @@ export function ProjectWorkbench({
     setRightPanelOpen(!showRight);
   }, [compact, showRight, toggleNarrow]);
 
-  // The split is hidden while Issues are expanded, which leaves the shortcut
-  // unclaimed instead of toggling the pane behind them.
+  // Detach the shortcut target while the board covers the split.
   useRightSidebarShortcut(splitRef, toggleRight);
 
   // A new deep link can arrive while this project is already mounted. Removing
@@ -382,6 +398,7 @@ export function ProjectWorkbench({
   if (previousEntry !== entry) {
     setPreviousEntry(entry);
     if (entry) {
+      setOpening(false);
       setExpanded(entry === "issues");
       if (entry === "issues") setVisited(true);
       if (entry === "overview") setRightTab("overview");
@@ -426,6 +443,7 @@ export function ProjectWorkbench({
     }
     setAnchor(fullStore.getState().viewMode === "list" ? captureListAnchor(rightRef.current) : null);
     setPeek(null);
+    setOpening(true);
     selectSurface(true);
   }, [activeView, fullStore, hasChoice, linkedStore, selectSurface, workbenchIssueStore]);
 
@@ -439,6 +457,7 @@ export function ProjectWorkbench({
         workbenchIssueStore.getState().setListGrouping(fullState.listGrouping);
       }
     }
+    setOpening(false);
     selectSurface(false);
   }, [activeView, frame, fullStore, linkedStore, selectSurface, workbenchIssueStore]);
 
@@ -575,37 +594,34 @@ export function ProjectWorkbench({
     [issueSearch, t],
   );
 
-  // Only the active task layout opens display settings.
-  const switcher = (controls?: ReactNode) => (
-    <div
-      className={cn(
-        "[-webkit-app-region:no-drag] inline-flex h-8 shrink-0 items-center rounded-lg bg-muted p-0.5 text-label font-medium text-muted-foreground",
-        controls ? "@max-[540px]/tasks:absolute @max-[540px]/tasks:bottom-2 @max-[540px]/tasks:left-4" : "@max-[550px]:absolute @max-[550px]:bottom-2 @max-[550px]:left-3",
-      )}
-    >
+  const showingTasks = expanded && !opening;
+  const label = taskLabel(expanded || hasChoice || linkedStore || activeView ? layout : "board");
+  const switcher = (
+    <div data-testid="project-switcher" className="inline-flex h-8 shrink-0 items-center rounded-lg bg-muted p-0.5 text-label font-medium text-muted-foreground @max-[700px]/workbench:absolute @max-[700px]/workbench:bottom-2 @max-[700px]/workbench:left-4">
       <button
         type="button"
-        aria-pressed={!controls}
-        data-testid={controls ? "project-workbench-restore-split-btn" : undefined}
-        data-tour-anchor={controls ? ("conversation" satisfies TourAnchor) : undefined}
-        onClick={controls ? handleRestoreSplit : undefined}
-        className="inline-flex h-7 items-center gap-1.5 rounded-md px-2 hover:text-foreground aria-pressed:bg-surface aria-pressed:text-foreground aria-pressed:shadow-surface"
+        aria-pressed={!showingTasks}
+        data-testid={expanded ? "project-workbench-restore-split-btn" : undefined}
+        data-tour-anchor={expanded ? ("conversation" satisfies TourAnchor) : undefined}
+        onClick={expanded ? handleRestoreSplit : undefined}
+        className="relative h-7 rounded-md px-2 hover:text-foreground aria-pressed:bg-surface aria-pressed:text-foreground aria-pressed:shadow-surface"
       >
         {t(($) => $.workbench.conversation)}
-        {controls && <ProjectReplyMark projectId={project.id} />}
+        {expanded && <ProjectReplyMark projectId={project.id} className="absolute top-0.5 right-0.5" />}
       </button>
-      {controls ?? (
+      <div data-tour-anchor={"board" satisfies TourAnchor} className="relative flex h-7 items-center rounded-md">
         <button
           type="button"
-          aria-pressed={false}
-          data-testid="project-workbench-expand-btn"
-          data-tour-anchor={"board" satisfies TourAnchor}
-          onClick={handleExpandIssues}
-          className="h-7 rounded-md px-2 hover:text-foreground"
+          data-testid={expanded ? undefined : "project-workbench-expand-btn"}
+          aria-pressed={showingTasks}
+          onClick={expanded ? () => layoutTrigger.current?.click() : handleExpandIssues}
+          className="h-7 rounded-md pl-2 pr-6 hover:text-foreground aria-pressed:bg-surface aria-pressed:text-foreground aria-pressed:shadow-surface"
         >
-          {taskLabel(hasChoice || linkedStore || activeView ? layout : "board")}
+          {label}
         </button>
-      )}
+        <div ref={setLayoutHost} className={cn("absolute right-0", !showingTasks && "hidden")} />
+        {opening && <Spinner className="absolute right-1 size-3.5" />}
+      </div>
     </div>
   );
 
@@ -632,16 +648,18 @@ export function ProjectWorkbench({
         modes={[...FULL_PROJECT_MODES]}
         allowCreate={!isArchived}
         search={issueSearch}
+        renderLoading={() => <div className="grid flex-1 place-items-center"><Spinner /></div>}
         renderHeader={({ controller }) => (
           <>
+            {opening && (!controller.isLoading || controller.filterDependencyError) && <TaskSurfaceReady onReady={revealTasks} />}
             <IssueViewHeader
               controller={controller}
               base={{ kind: "project", project }}
               baseBadge={isArchived ? <ArchivedProjectTag /> : undefined}
               hideCreate={isArchived}
               baseMenu={menu}
-              hideDisplay
-              afterTitle={switcher(
+              actionsHost={taskActions}
+              afterTitle={layoutHost && createPortal(
                 <IssueDisplayControls
                   hideFilter
                   scopedIssues={controller.surfaceIssues}
@@ -654,12 +672,12 @@ export function ProjectWorkbench({
                     selectSurface(true);
                   }}
                   displayTrigger={
-                    <Button variant="ghost" size="sm" data-tour-anchor={"board" satisfies TourAnchor} className="h-7 gap-1 bg-surface px-2 text-label text-foreground shadow-surface">
-                      {taskLabel(controller.viewMode)}
+                    <Button ref={layoutTrigger} variant="ghost" size="sm" aria-label={label} className="h-7 w-6 px-0">
                       <ChevronDown className="size-3.5 text-muted-foreground" />
                     </Button>
                   }
                 />,
+                layoutHost,
               )}
               trailing={searchChip}
             />
@@ -847,7 +865,7 @@ export function ProjectWorkbench({
         onSwapLeadAgent={handleSwapLeadAgent}
         projectIssueStatusKey={projectIssueStatusKey}
         swappingLead={swappingLead}
-        navigation={switcher()}
+        actionsHost={chatActions}
         menu={menu}
         visible={!expanded && (!compact || !showRight)}
         rightPanelOpen={showRight}
@@ -871,67 +889,79 @@ export function ProjectWorkbench({
   );
 
   return (
-    <div ref={frame} data-testid="project-workbench" className="relative isolate min-h-0 min-w-0 flex-1 overflow-hidden bg-page-canvas">
-      <div
-        ref={splitRef}
-        aria-hidden={expanded || undefined}
-        inert={expanded || undefined}
-        className={cn("flex h-full min-h-0 flex-1 flex-col", expanded && "hidden")}
-      >
-        <ListAnchorContext.Provider value={expanded ? null : anchor}>
-          <IssuePeekActionsContext.Provider value={peekActions}>
-            <IssuePeekIdContext.Provider value={visiblePeekId}>
-              <IssuePeekAnchorContext.Provider value={visibleAnchorId}>
-                <IssuePeekPreferPlainClickContext.Provider value={true}>
-                  {isMobile ? (
-                    // Skip ResizablePanelGroup on mobile viewports so touch
-                    // scrolling is never intercepted and desktop split storage
-                    // is never overwritten.
-                    <div
-                      data-testid="project-workbench-mobile-stack"
-                      className="relative isolate min-h-0 flex-1 overflow-hidden"
-                    >
-                      {chatLayer}
-                      {workspaceLayer}
-                    </div>
-                  ) : (
-                    <ResizablePanelGroup
-                      orientation="horizontal"
-                      className="relative isolate min-h-0 flex-1 overflow-hidden"
-                      defaultLayout={defaultLayout}
-                      disabled={single}
-                      onLayoutChanged={single ? undefined : onLayoutChanged}
-                    >
-                      <ResizablePanel id="chat" defaultSize="48%" minSize={compact ? 0 : CHAT_MIN} style={{ overflow: "visible" }}>
+    <div ref={frame} data-testid="project-workbench" className="@container/workbench relative isolate flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-page-canvas">
+      <PageHeader className="relative @max-[700px]/workbench:h-22 @max-[700px]/workbench:pb-10">
+        <div className="flex min-w-0 max-w-[35cqw] shrink-0 items-center @max-[700px]/workbench:max-w-[38cqw]">
+          <ProjectTitleButton project={project} compact />
+        </div>
+        {switcher}
+        <div ref={setChatActions} className={cn("ml-auto flex min-w-0 items-center", showingTasks && "hidden")} />
+        <div ref={setTaskActions} className={cn("@container/issue-header flex min-w-0 flex-1 items-center gap-1", !showingTasks && "hidden")} />
+      </PageHeader>
+      {/* Keep the split painted underneath. Hiding it would restart the
+          sidebar visibility transition and reveal an empty first frame. */}
+      <div className="relative isolate min-h-0 flex-1">
+        <div
+          ref={expanded ? null : splitRef}
+          aria-hidden={expanded || undefined}
+          inert={expanded || undefined}
+          className="flex h-full min-h-0 flex-1 flex-col"
+        >
+          <ListAnchorContext.Provider value={expanded ? null : anchor}>
+            <IssuePeekActionsContext.Provider value={peekActions}>
+              <IssuePeekIdContext.Provider value={visiblePeekId}>
+                <IssuePeekAnchorContext.Provider value={visibleAnchorId}>
+                  <IssuePeekPreferPlainClickContext.Provider value={true}>
+                    {isMobile ? (
+                      // Skip ResizablePanelGroup on mobile viewports so touch
+                      // scrolling is never intercepted and desktop split storage
+                      // is never overwritten.
+                      <div
+                        data-testid="project-workbench-mobile-stack"
+                        className="relative isolate min-h-0 flex-1 overflow-hidden"
+                      >
                         {chatLayer}
-                      </ResizablePanel>
-                      <ResizableHandle disabled={single} className={single ? "invisible" : "z-20"} />
-                      <ResizablePanel id="workspace" defaultSize="52%" minSize={compact ? 0 : PROJECT_MIN} style={{ overflow: "visible" }}>
                         {workspaceLayer}
-                      </ResizablePanel>
-                    </ResizablePanelGroup>
-                  )}
-                </IssuePeekPreferPlainClickContext.Provider>
-              </IssuePeekAnchorContext.Provider>
-            </IssuePeekIdContext.Provider>
-          </IssuePeekActionsContext.Provider>
-        </ListAnchorContext.Provider>
+                      </div>
+                    ) : (
+                      <ResizablePanelGroup
+                        orientation="horizontal"
+                        className="relative isolate min-h-0 flex-1 overflow-hidden"
+                        defaultLayout={defaultLayout}
+                        disabled={single}
+                        onLayoutChanged={single ? undefined : onLayoutChanged}
+                      >
+                        <ResizablePanel id="chat" defaultSize="48%" minSize={compact ? 0 : CHAT_MIN} style={{ overflow: "visible" }}>
+                          {chatLayer}
+                        </ResizablePanel>
+                        <ResizableHandle disabled={single} className={single ? "invisible" : "z-20"} />
+                        <ResizablePanel id="workspace" defaultSize="52%" minSize={compact ? 0 : PROJECT_MIN} style={{ overflow: "visible" }}>
+                          {workspaceLayer}
+                        </ResizablePanel>
+                      </ResizablePanelGroup>
+                    )}
+                  </IssuePeekPreferPlainClickContext.Provider>
+                </IssuePeekAnchorContext.Provider>
+              </IssuePeekIdContext.Provider>
+            </IssuePeekActionsContext.Provider>
+          </ListAnchorContext.Provider>
+        </div>
+        {/* Preserve board and column scroll nodes, but suspend hidden shortcuts and effects. */}
+        {visited && (
+          <Activity mode={expanded ? "visible" : "hidden"}>
+            <div
+              data-mc="object-page"
+              data-type="project"
+              data-testid="project-workbench-expanded"
+              className={cn("absolute inset-0 z-10 flex min-h-0 min-w-0 flex-col bg-page-canvas", opening && "invisible")}
+            >
+              <ListAnchorContext.Provider value={anchor}>
+                {renderTasks()}
+              </ListAnchorContext.Provider>
+            </div>
+          </Activity>
+        )}
       </div>
-      {/* Preserve board and column scroll nodes, but suspend hidden shortcuts and effects. */}
-      {visited && (
-        <Activity mode={expanded ? "visible" : "hidden"}>
-          <div
-            data-mc="object-page"
-            data-type="project"
-            data-testid="project-workbench-expanded"
-            className="@container/tasks flex h-full min-h-0 min-w-0 flex-col bg-page-canvas"
-          >
-            <ListAnchorContext.Provider value={anchor}>
-              {renderTasks()}
-            </ListAnchorContext.Provider>
-          </div>
-        </Activity>
-      )}
     </div>
   );
 }

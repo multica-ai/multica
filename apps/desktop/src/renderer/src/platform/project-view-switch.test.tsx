@@ -7,6 +7,8 @@ import { useActiveIssueViewStore } from "@multica/core/issue-views/active-view-s
 import { getIssueSurfaceViewStore } from "@multica/core/issues/stores/surface-view-store";
 import type { Project } from "@multica/core/types";
 import en from "@multica/views/locales/en";
+import { issueViewTarget } from "@multica/core/issue-views/view-target";
+import { paths } from "@multica/core/paths";
 import { useNavigation } from "@multica/views/navigation";
 import { ProjectWorkbench } from "../../../../../../packages/views/projects/components/project-workbench";
 import { getActiveTab, useTabStore } from "@/stores/tab-store";
@@ -43,6 +45,7 @@ function Workbench() {
   return (
     <ProjectWorkbench
       project={project}
+      initialRightTab={searchParams.get("tab") === "issues" ? "issues" : undefined}
       openConversation={searchParams.get("tab") === "chat"}
       onUpdate={vi.fn()}
       onStatusChange={vi.fn()}
@@ -109,5 +112,30 @@ it("keeps a saved table and the default board filter across chat and a project r
   expect(getActiveTab(useTabStore.getState())?.url).toBe(url + "?view=saved");
   expect(active()).toBe("saved");
   expect(board.getState().priorityFilters).toEqual(["high"]);
+  refreshed.unmount();
+});
+
+it("opens a sidebar view from the same project chat and returns to chat on reload", () => {
+  vi.stubGlobal("desktopAPI", { runtimeConfig: { ok: true, config: { appUrl: "https://app.example" } } });
+  useTabStore.getState().switchWorkspace("acme");
+  const first = mount(url);
+  const target = issueViewTarget("ws", { id: "saved", scope_type: "project", scope_id: "p" },
+    paths.workspace("acme"), true);
+  expect(screen.getByTestId("project-workbench-expand-btn")).toBeVisible();
+  act(() => {
+    useActiveIssueViewStore.getState().setActive(target.containerKey, "saved");
+    useTabStore.getState().navigateActiveSession(target.href);
+  });
+  const chat = screen.getByTestId("project-workbench-restore-split-btn");
+  expect(chat).toBeVisible();
+  expect(active()).toBe("saved");
+  fireEvent.click(chat);
+  const restoredUrl = getActiveTab(useTabStore.getState())!.url;
+  expect(restoredUrl).toBe(url + "?view=saved&tab=chat");
+  first.unmount();
+  useActiveIssueViewStore.setState({ active: {} });
+  const refreshed = mount(restoredUrl);
+  expect(screen.getByTestId("project-workbench-expand-btn")).toBeVisible();
+  expect(active()).toBe("saved");
   refreshed.unmount();
 });

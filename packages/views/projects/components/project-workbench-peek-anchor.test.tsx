@@ -18,6 +18,7 @@ import {
 } from "../../issues/surface/peek-context";
 import { useActiveIssueViewStore } from "@multica/core/issue-views/active-view-store";
 import { getIssueSurfaceViewStore } from "@multica/core/issues/stores/surface-view-store";
+import { SidebarProvider } from "@multica/ui/components/ui/sidebar";
 import { ProjectWorkbench } from "./project-workbench";
 
 const workbenchWidthState = vi.hoisted(() => ({ narrow: false }));
@@ -123,16 +124,13 @@ vi.mock("../../issues/components/issue-detail", () => ({
 
 vi.mock("./project-workbench-chat", () => ({
   ProjectWorkbenchChat: ({
-    navigation,
     onToggleRightPanel,
     toggleRef,
   }: {
-    navigation?: ReactNode;
     onToggleRightPanel?: () => void;
     toggleRef?: Ref<HTMLButtonElement>;
   }) => (
     <div data-testid="mock-chat-pane">
-      {navigation}
       <textarea data-testid="mock-composer" />
       <button
         type="button"
@@ -226,6 +224,7 @@ function renderWorkbench(options?: {
   initialRightTab?: "overview" | "issues";
   initialCompactRightOpen?: boolean;
   openConversation?: boolean;
+  withSidebar?: boolean;
 }) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   qc.setQueryData(issueListOptions("ws-1").queryKey, {
@@ -251,7 +250,7 @@ function renderWorkbench(options?: {
       </I18nProvider>
     </QueryClientProvider>
   );
-  const rendered = render(ui());
+  const rendered = render(ui(), { wrapper: options?.withSidebar ? SidebarProvider : undefined });
   return { ...rendered, qc, rerenderWorkbench: () => rendered.rerender(ui()) };
 }
 
@@ -486,6 +485,26 @@ describe("ProjectWorkbench right sidebar shortcut", () => {
     press(document.activeElement!);
     expect(layer()).toHaveAttribute("inert");
     await waitFor(() => expect(screen.getByTestId("project-workbench-toggle-right-btn")).toHaveFocus());
+  });
+
+  it("keeps the sidebar trigger, project identity and both switch buttons mounted across round trips", () => {
+    renderWorkbench({ withSidebar: true, isMobile: true });
+    const nodes = () => {
+      const switcher = screen.getByTestId("project-switcher");
+      const header = switcher.closest("header")!;
+      return [
+        header.querySelector('[data-sidebar="trigger"]'),
+        header.querySelector("[data-project-icon]"),
+        ...switcher.querySelectorAll("button[aria-pressed]"),
+      ];
+    };
+    const initial = nodes();
+    expect(initial).toHaveLength(4);
+    for (const node of initial) expect(node).toBeInTheDocument();
+    for (const button of [initial[3], initial[2], initial[3], initial[2]]) {
+      fireEvent.click(button!);
+      nodes().forEach((node, i) => expect(node).toBe(initial[i]));
+    }
   });
 
   it("ignores legacy layouts on first entry and keeps filters and draft across switches", () => {
