@@ -884,6 +884,7 @@ describe("Shared conversation integration (in-flight Stop & messagesPage observe
 
     beforeEach(() => {
       shell.workspaceV1 = true;
+      resetChatViewMemory();
       useChatStore.setState({ activeSessionId: SESSION_A });
     });
     afterEach(() => {
@@ -956,6 +957,79 @@ describe("Shared conversation integration (in-flight Stop & messagesPage observe
       expect([sentTo, text]).toEqual([SESSION_A, "change this"]);
       expect(options.quotedMessage).toEqual(enabled ? quote : undefined);
       expect(useChatStore.getState().inputDraftQuotes[SESSION_A]).toEqual(draftQuote);
+    });
+
+    describe("scroll position after sending", () => {
+      const EXTENT = 2000;
+      const VIEWPORT = 400;
+      const following = () => mocks.listCommits.at(-1)!.follows;
+
+      /** jsdom has no layout: give the list one, resting at the live end. */
+      function layOut() {
+        const el = document.querySelector<HTMLElement>("[data-tab-scroll-root]")!;
+        const at = { top: EXTENT - VIEWPORT, height: EXTENT };
+        Object.defineProperties(el, {
+          scrollHeight: { configurable: true, get: () => at.height },
+          clientHeight: { configurable: true, get: () => VIEWPORT },
+          scrollTop: { configurable: true, get: () => at.top, set: (v: number) => { at.top = v; } },
+        });
+        act(() => void el.dispatchEvent(new Event("scroll")));
+        return {
+          scrollUp: (px: number) => act(() => {
+            el.dispatchEvent(new WheelEvent("wheel", { deltaY: -px }));
+            at.top -= px;
+            el.dispatchEvent(new Event("scroll"));
+          }),
+        };
+      }
+      const quoteMessage = async () => {
+        fireEvent.click((await screen.findAllByRole("button", { name: "Reply" }))[0]!);
+      };
+      const annotate = async (sessionId: string) => {
+        act(() => void useCommentDraftStore.getState().addAnnotation(`chat:${sessionId}`, {
+          id: "ann-1", sourceCommentId: `msg-${sessionId}`, sourceActorName: "Lambda",
+          quote: "Reply", note: "Say more", start: 0, prefix: "", suffix: " in",
+        }));
+      };
+      async function send(sessionId: string, surface: ReactNode, { scrolledUp, quote }: {
+        scrolledUp: boolean;
+        quote?: (sessionId: string) => Promise<void>;
+      }) {
+        mocks.sendChatMessage.mockResolvedValue({
+          message_id: "msg-sent", task_id: TASK_1, created_at: "2026-12-20T00:03:00Z", supports_queue: true,
+        });
+        mocks.listChatMessagesPage.mockReturnValue(new Promise(() => {}));
+        renderWithProviders(makeQueryClient(), surface);
+        const list = layOut();
+        if (scrolledUp) {
+          list.scrollUp(600);
+          expect(following()).toBe(false);
+        }
+        await quote?.(sessionId);
+        fireEvent.change(composer(), { target: { value: "change this" } });
+        const button = screen.getByRole("button", { name: /^Send/ });
+        await waitFor(() => expect(button).not.toBeDisabled());
+        fireEvent.click(button);
+        await waitFor(() => expect(mocks.sendChatMessage).toHaveBeenCalledTimes(1));
+        await waitFor(() => expect(document.querySelectorAll('[data-role="user"]')).toHaveLength(1));
+      }
+
+      it.each(surfaces)("stays put for a message quote while reading history on the %s", async (_name, sessionId, surface) => {
+        await send(sessionId, surface(), { scrolledUp: true, quote: quoteMessage });
+        expect(following()).toBe(false);
+      });
+      it.each(surfaces)("stays put for an annotation while reading history on the %s", async (_name, sessionId, surface) => {
+        await send(sessionId, surface(), { scrolledUp: true, quote: annotate });
+        expect(following()).toBe(false);
+      });
+      it.each([["message quote", quoteMessage], ["annotation", annotate]])("keeps following at the live end after a %s", async (_name, quote) => {
+        await send(SESSION_A, <ChatPage />, { scrolledUp: false, quote });
+        expect(following()).toBe(true);
+      });
+      it("still returns to the live end for a message without a quote", async () => {
+        await send(SESSION_A, <ChatPage />, { scrolledUp: true });
+        expect(following()).toBe(true);
+      });
     });
 
     it("keeps one quote per chat and clears it without touching the text", () => {

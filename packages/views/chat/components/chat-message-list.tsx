@@ -128,6 +128,8 @@ export type ChatMessageEnterTransition = "next" | "prev" | "fade";
 
 export interface ChatMessageListScrollHandle {
   pageScroll: (direction: "up" | "down") => boolean;
+  /** Whether the reader is following the conversation and nothing has grown out of view. */
+  isAtLiveEnd: () => boolean;
 }
 
 interface ChatMessageListProps {
@@ -320,6 +322,7 @@ export function ChatMessageList({
   const {
     canJump,
     isLatched,
+    isReaderAtLiveEnd,
     following,
     onContentHeightChanged,
     disengage,
@@ -385,11 +388,12 @@ export function ChatMessageList({
         el.scrollBy?.({ top: delta, behavior: "smooth" });
         return true;
       },
+      isAtLiveEnd: isReaderAtLiveEnd,
     };
     return () => {
       scrollHandleRef.current = null;
     };
-  }, [disengage, engage, scrollContainerEl, scrollHandleRef]);
+  }, [disengage, engage, isReaderAtLiveEnd, scrollContainerEl, scrollHandleRef]);
 
   // Soft edge fade hinting more content above/below. Kept small so it barely
   // grazes full-bleed previews (image / HTML) at the edges.
@@ -447,11 +451,6 @@ export function ChatMessageList({
   // waiting_local_directory) and live steps share one stable `task:<taskId>`
   // row and one unified ThinkingStream header with zero footer-to-row jump.
   const showLiveTimeline = !!pendingTaskId && !pendingAlreadyPersisted;
-  const canFetchLiveTimeline = isTaskMessageTaskId(pendingTaskId) && !pendingAlreadyPersisted;
-  const { data: liveTaskMessages } = useQuery({
-    ...taskMessagesOptions(pendingTaskId ?? ""),
-    enabled: canFetchLiveTimeline,
-  });
 
   // Persisted messages plus, while a task is in flight, one synthetic trailing
   // row for it. When the assistant message persists, `showLiveTimeline` goes
@@ -668,14 +667,12 @@ export function ChatMessageList({
       : null;
   const tailItem = renderItems[renderItems.length - 1];
   const liveEndKey = tailItem?.key ?? null;
-  // Changes when the last row is new or a live reply streamed more output.
-  const tailKey = tailItem
-    ? `${tailItem.key}:${tailItem.kind === "live" ? (liveTaskMessages?.length ?? 0) : "persisted"}`
-    : null;
+  // A live reply and its finished message share a row key, so the kind marks completion.
+  const tailKey = tailItem ? `${tailItem.key}:${tailItem.kind}` : null;
   const jumpToLiveEnd = useJumpToLiveEnd(scrollContainerEl, pinToLiveEnd, {
     enabled: active && hasReachedLiveEnd,
     tailKey,
-    tailIsReply: tailItem?.kind === "live" || tailItem?.message.role === "assistant",
+    tailIsReply: tailItem?.kind === "message" && tailItem.message.role === "assistant",
   });
   const handleJumpToLiveEnd = useCallback(() => {
     engage();
