@@ -66,6 +66,7 @@ func TestTaskUsageCoveringIndexMigrationAndPlans(t *testing.T) {
 			t.Fatalf("fixture: %v", err)
 		}
 	}
+	waitAllVisible(t, ctx, pool, "task_usage")
 
 	source, err := os.ReadFile(filepath.Join("..", "..", "pkg", "db", "queries", "task_usage.sql"))
 	if err != nil {
@@ -137,7 +138,7 @@ func TestTaskUsageCoveringIndexMigrationAndPlans(t *testing.T) {
 		Hooks:                 hooksForDirection("up"),
 	}
 	if err := runMigrations(ctx, pool, options); err != nil {
-		t.Fatalf("apply task_usage covering index migration: %v", err)
+		t.Fatalf("apply task_usage covering index migration: %v\n%s", err, describeSnapshotHolders(pool))
 	}
 	assertIndexValidity(t, pool, schema, coveringIndex, true)
 	if _, err := pool.Exec(ctx, "ANALYZE task_usage"); err != nil {

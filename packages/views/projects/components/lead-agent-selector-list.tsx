@@ -4,6 +4,7 @@ import { useId, useMemo, useRef, useState } from "react";
 import { isImeComposing } from "@multica/core/utils";
 import { useQuery } from "@tanstack/react-query";
 import { Check, Plus, Search } from "@multica/ui/icons";
+import { Button } from "@multica/ui/components/ui/button";
 import { cn } from "@multica/ui/lib/utils";
 import { matchesPinyin } from "../../editor/extensions/pinyin-match";
 import { deriveAgentPresenceDetail } from "@multica/core/agents";
@@ -54,6 +55,11 @@ export interface WorkbenchLeadAgents {
   options: WorkbenchLeadAgentOption[];
   /** This person has agents, but none whose owner is in this private project. */
   onlyOutsideProject: boolean;
+  /** Agents this person could pick if their owner were in this private project. */
+  outsideProject: Agent[];
+  /** Only an initial read failure blocks selection. Keep cached options on refresh errors. */
+  retryLoad: (() => void) | null;
+  isPending: boolean;
 }
 
 /**
@@ -65,17 +71,19 @@ export function useWorkbenchLeadAgents(
   wsId: string,
   privateTo: readonly string[] | null,
 ): WorkbenchLeadAgents {
-  const { data: agents = [] } = useQuery(agentListOptions(wsId));
-  const { data: runtimes = [] } = useQuery(runtimeListOptions(wsId));
-  const { userId, role } = useCurrentMember(wsId);
+  const { data: agents = [], isPending: agentsPending, isLoadingError, refetch } = useQuery(agentListOptions(wsId));
+  const { data: runtimes = [], isPending: runtimesPending } = useQuery(runtimeListOptions(wsId));
+  const { userId, role, isLoading: memberLoading } = useCurrentMember(wsId);
+  const isPending = agentsPending || runtimesPending || memberLoading;
 
   return useMemo(() => {
     const runtimeById = new Map(runtimes.map((rt) => [rt.id, rt]));
     const usable = agents.filter(
       (a) => !a.archived_at && canAssignAgentToIssue(a, { userId, role }).allowed,
     );
+    const inProject = (a: Agent) => !privateTo || !a.owner_id || privateTo.includes(a.owner_id);
     const active = usable
-      .filter((a) => !privateTo || !a.owner_id || privateTo.includes(a.owner_id))
+      .filter(inProject)
       .map((agent) => {
         const runtime = agent.runtime_id ? runtimeById.get(agent.runtime_id) : undefined;
         // Also right for a teammate's agent on a runtime this person cannot see.
@@ -93,8 +101,14 @@ export function useWorkbenchLeadAgents(
       if (a.isOnline !== b.isOnline) return a.isOnline ? -1 : 1;
       return a.agent.name.localeCompare(b.agent.name);
     });
-    return { options: active, onlyOutsideProject: active.length === 0 && usable.length > 0 };
-  }, [agents, runtimes, userId, role, privateTo]);
+    return {
+      options: active,
+      onlyOutsideProject: active.length === 0 && usable.length > 0,
+      outsideProject: usable.filter((a) => !inProject(a)),
+      isPending,
+      retryLoad: isLoadingError ? () => { void refetch(); } : null,
+    };
+  }, [agents, runtimes, userId, role, privateTo, isPending, isLoadingError, refetch]);
 }
 
 /** `useWorkbenchLeadAgents` for a project that exists. */
@@ -114,6 +128,19 @@ export function useProjectLeadAgents(
     [isPrivate, data],
   );
   return { ...useWorkbenchLeadAgents(wsId, privateTo), isLoading };
+}
+
+export function LeadAgentLoadError({ onRetry }: { onRetry: () => void }) {
+  const { t } = useT("agents");
+  const { t: tProjects } = useT("projects");
+  return (
+    <div className="flex h-12 items-center justify-between gap-3 rounded-lg border border-border px-3 text-caption text-muted-foreground">
+      <span role="alert">{t(($) => $.page.list_load_failed)}</span>
+      <Button type="button" variant="outline" size="sm" onClick={onRetry}>
+        {tProjects(($) => $.access.retry)}
+      </Button>
+    </div>
+  );
 }
 
 interface LeadAgentSelectorListProps {

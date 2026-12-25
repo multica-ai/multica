@@ -105,6 +105,7 @@ export function IssueSurfaceWithStore({ store, baseline, ...props }: Omit<IssueS
 }
 
 export function IssueSurface({
+  overrideStore,
   scope,
   modes,
   surfaceKey,
@@ -120,7 +121,7 @@ export function IssueSurface({
   contentClassName,
   compact = false,
   externalPeekHost = false,
-}: IssueSurfaceComponentProps) {
+}: IssueSurfaceComponentProps & { overrideStore?: StoreApi<IssueViewState> }) {
   const wsId = useWorkspaceId();
   // Saved views exist on workspace / my / project surfaces only.
   const viewScope: IssueViewScope | null =
@@ -171,11 +172,12 @@ export function IssueSurface({
     if (seedDefinition) {
       seedIssueSurfaceViewState(resolvedSurfaceKey, seedDefinition);
     }
+    if (overrideStore && !seedDefinition) return overrideStore;
     const viewStore = getIssueSurfaceViewStore(resolvedSurfaceKey);
     if (viewBaseline) keepFixedFilters(viewStore, viewBaseline);
     return viewStore;
     // eslint-disable-next-line react-hooks/exhaustive-deps -- seed identity follows the key
-  }, [resolvedSurfaceKey]);
+  }, [resolvedSurfaceKey, overrideStore]);
   // Seeding happens once per key, but the stored state can be replaced later:
   // a workspace switch reloads it from that workspace's preferences, which may
   // never have held the condition. Re-apply it whenever it goes missing.

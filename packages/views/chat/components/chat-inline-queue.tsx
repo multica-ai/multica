@@ -11,6 +11,7 @@ import type { ChatQueuedTask, ChatWakeup } from "@multica/core/types";
 import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
 import { useT } from "../../i18n";
 import { QuotedMessageLine } from "./chat-quote";
+import { sentRowId } from "./chat-view-memory";
 
 // The composer serializes uploads as !file[name](url) or ![name](url).
 function queuePreview(content: string | undefined, attachmentLabel: string) {
@@ -216,7 +217,7 @@ export function InlineChatQueue({
 
           return (
             <motion.div
-              key={task.task_id}
+              key={sentRowId(task.task_id)}
               data-slot="chat-queue-bubble"
               data-editing={isEditing ? "true" : undefined}
               initial={reduceMotion ? false : { opacity: 0, y: 6 }}

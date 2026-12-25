@@ -5434,7 +5434,20 @@ func (s *TaskService) taskStarted(ctx context.Context, task db.AgentTaskQueue) {
 	// staleTime, so any UI that distinguishes "queued" from "running" (e.g.
 	// the issue-card agent activity indicator) lags by up to half a minute
 	// on the transition users care about most.
-	s.broadcastTaskEvent(ctx, protocol.EventTaskRunning, task)
+	scope := s.ResolveTaskScope(ctx, task)
+	s.publishTaskEvent(protocol.EventTaskRunning, scope.WorkspaceID, task)
+
+	// Only an issue run names its workspace on task:progress. The event does not
+	// say which chat a run belongs to, so a workspace here would show a private
+	// chat's run to every member.
+	progressWorkspaceID := ""
+	if task.IssueID.Valid {
+		progressWorkspaceID = scope.WorkspaceID
+	}
+	// The bus is synchronous and Telegram sends its "starting" message from the
+	// handler, while the daemon waits for the start response before it launches
+	// the agent. Publish on a separate goroutine so chat I/O cannot delay a run.
+	go s.publishStartProgress(util.UUIDToString(task.ID), progressWorkspaceID)
 }
 
 // ExtendTaskPrepareLease keeps a claimed-but-not-started task protected while
@@ -8398,19 +8411,19 @@ func (s *TaskService) runInTx(ctx context.Context, fn func(*db.Queries) error) e
 	return tx.Commit(ctx)
 }
 
-// ReportProgress broadcasts a progress update via the event bus.
-func (s *TaskService) ReportProgress(ctx context.Context, taskID string, workspaceID string, summary string, step, total int) {
+// publishStartProgress announces that a run's agent is being launched. Channel
+// integrations open their reply on it, before the run's first message.
+func (s *TaskService) publishStartProgress(taskID, workspaceID string) {
 	s.Bus.Publish(events.Event{
 		Type:        protocol.EventTaskProgress,
 		WorkspaceID: workspaceID,
 		ActorType:   "system",
-		ActorID:     "",
 		TaskID:      taskID,
 		Payload: protocol.TaskProgressPayload{
 			TaskID:  taskID,
-			Summary: summary,
-			Step:    step,
-			Total:   total,
+			Summary: "Launching agent",
+			Step:    1,
+			Total:   2,
 		},
 	})
 }

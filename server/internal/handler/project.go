@@ -726,19 +726,6 @@ func (h *Handler) CreateProject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Without resources, privacy, or workbench fields, keep the simple non-tx path.
-	if len(req.Resources) == 0 && !private && leadAgent == nil && req.CheckinQuietHours == nil && req.CheckinEnabled == nil && req.CheckinIntervalSeconds == nil {
-		project, err := h.Queries.CreateProject(r.Context(), createParams)
-		if err != nil {
-			h.writeProjectWriteError(w, r, err, "create")
-			return
-		}
-		resp := projectToResponse(project)
-		h.publish(protocol.EventProjectCreated, workspaceID, "member", userID, map[string]any{"project": h.broadcastProject(r.Context(), resp, project)})
-		writeJSON(w, http.StatusCreated, resp)
-		return
-	}
-
 	// Transactional path: project + all resources are atomic.
 	tx, err := h.TxStarter.Begin(r.Context())
 	if err != nil {
@@ -838,9 +825,17 @@ func (h *Handler) CreateProject(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to settle project chat autopilot runs")
 		return
 	}
+	appended, err := appendSidebarProject(r.Context(), tx, project)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to append sidebar project")
+		return
+	}
 	if err := tx.Commit(r.Context()); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to commit project create")
 		return
+	}
+	if appended {
+		h.publishPreference(wsUUID, uuidToString(project.CreatorID), sidebarProjects, project.CreatorID)
 	}
 	admission.admitted(r.Context())
 	guestAdmission.admitted(r.Context())

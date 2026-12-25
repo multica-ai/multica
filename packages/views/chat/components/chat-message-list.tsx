@@ -120,6 +120,7 @@ import {
   getSavedChatScroll,
   isSteeredMessageId,
   saveChatScroll,
+  sentRowId,
 } from "./chat-view-memory";
 
 // ─── Public component ────────────────────────────────────────────────────
@@ -248,12 +249,12 @@ function isContextCompactedNotice(message: ChatMessage): boolean {
 /**
  * Row key for a persisted message. Assistant turns carrying a task_id key on
  * the task so they can inherit the live row; everything else keys on its own
- * id.
+ * id. A message sent from here keeps the key of its optimistic row.
  */
 function messageRowKey(message: ChatMessage): string {
   return message.role === "assistant" && message.task_id
-    ? `task:${message.task_id}`
-    : message.id;
+    ? `task:${sentRowId(message.task_id)}`
+    : sentRowId(message.id);
 }
 
 function LoadingHistory() {
@@ -473,7 +474,7 @@ export function ChatMessageList({
         taskId: message.task_id ?? null,
       }));
     if (showLiveTimeline && pendingTaskId) {
-      items.push({ key: `task:${pendingTaskId}`, kind: "live", taskId: pendingTaskId });
+      items.push({ key: `task:${sentRowId(pendingTaskId)}`, kind: "live", taskId: pendingTaskId });
     }
     return items;
   }, [messages, showLiveTimeline, pendingTaskId]);
@@ -1222,7 +1223,7 @@ function UserMessageBubble({
     remainingContent.length > USER_FOLD_CHAR_THRESHOLD ||
     remainingContent.split("\n").length > USER_FOLD_LINE_THRESHOLD;
   const status = message.steer_status;
-  const isSteered = isSteeredMessageId(message.id);
+  const isSteered = isSteeredMessageId(message.id) || isSteeredMessageId(sentRowId(message.id));
   const timeLabel = formatMessageTime(message.created_at, locale);
 
   const handleCopy = async () => {
@@ -1654,7 +1655,9 @@ function AssistantMessage({
               onPick={onQuickAction}
               disabled={quickActionsDisabled || isPending}
             />
-          ) : (
+          ) : quickActionsDisabled ? null : (
+            // A send removes the chips in the commit that adds its rows, so the
+            // text above moves once. Collapsing them would pull it back down.
             <CollapsibleSlot
               slotKey="chat-quick-actions-slot"
               visible={followUpsContent !== null}

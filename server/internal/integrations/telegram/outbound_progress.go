@@ -351,8 +351,8 @@ func heartbeatInterval(chatID int64, quiet time.Duration) time.Duration {
 func (o *Outbound) handleTaskProgress(e events.Event) {
 	payload, ok := e.Payload.(protocol.TaskProgressPayload)
 	if !ok || payload.Step != 1 {
-		// The daemon's other milestone is the run finishing, and the answer is
-		// already on its way then.
+		// Only the launch is worth a line. Any later milestone has the run's
+		// own steps to show.
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
