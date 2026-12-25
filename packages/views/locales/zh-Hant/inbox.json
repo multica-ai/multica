@@ -72,7 +72,7 @@
     "compact_question": "提問",
     "compact_mention": "提及",
     "compact_failure": "失敗",
-    "notifications_compact_label": "緊湊顯示通知",
+    "notifications_title": "通知",
     "working_compact_label": "精簡檢視",
     "working_compact_hint": "單行顯示，一屏查看更多任務",
     "working_workspace_label": "顯示整個工作區",

@@ -74,7 +74,7 @@
     "compact_question": "Pregunta",
     "compact_mention": "Mención",
     "compact_failure": "Fallo",
-    "notifications_compact_label": "Notificaciones compactas",
+    "notifications_title": "Notificaciones",
     "working_compact_label": "Vista compacta",
     "working_compact_hint": "Filas de una línea para ver más tareas",
     "working_workspace_label": "Mostrar todo el espacio",

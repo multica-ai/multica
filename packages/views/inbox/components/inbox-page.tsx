@@ -1422,20 +1422,19 @@ export function InboxPage() {
           {v1Enabled && (
             <>
               <DropdownMenuSeparator />
-              <DropdownMenuCheckboxItem
-                data-slot="v1-inbox-menu-notifications-compact"
-                checked={v1Prefs.inboxNotificationsCompact}
-                onCheckedChange={(checked) =>
-                  v1SidebarActions.setInboxNotificationsCompact(Boolean(checked))
-                }
-              >
-                {t(($) => $.list.notifications_compact_label)}
-              </DropdownMenuCheckboxItem>
-              <DropdownMenuSeparator />
               <DropdownMenuGroup>
                 <DropdownMenuLabel>
-                  {t(($) => $.list.working_settings_title)}
+                  {t(($) => $.list.working_compact_label)}
                 </DropdownMenuLabel>
+                <DropdownMenuCheckboxItem
+                  data-slot="v1-inbox-menu-notifications-compact"
+                  checked={v1Prefs.inboxNotificationsCompact}
+                  onCheckedChange={(checked) =>
+                    v1SidebarActions.setInboxNotificationsCompact(Boolean(checked))
+                  }
+                >
+                  {t(($) => $.list.notifications_title)}
+                </DropdownMenuCheckboxItem>
                 <DropdownMenuCheckboxItem
                   data-slot="v1-inbox-menu-working-compact"
                   checked={v1Prefs.inboxWorkingCompact}
@@ -1443,10 +1442,16 @@ export function InboxPage() {
                     v1SidebarActions.setInboxWorkingCompact(Boolean(checked))
                   }
                 >
-                  {t(($) => $.list.working_compact_label)}
+                  {t(($) => $.list.working_title)}
                 </DropdownMenuCheckboxItem>
-                {!isGuest && (
-                  <>
+              </DropdownMenuGroup>
+              {!isGuest && (
+                <>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuGroup>
+                    <DropdownMenuLabel>
+                      {t(($) => $.list.working_settings_title)}
+                    </DropdownMenuLabel>
                     <DropdownMenuCheckboxItem
                       data-slot="v1-inbox-menu-working-workspace"
                       checked={v1WorkingScope === "workspace"}
@@ -1467,9 +1472,9 @@ export function InboxPage() {
                     >
                       {t(($) => $.list.working_sidebar_label)}
                     </DropdownMenuCheckboxItem>
-                  </>
-                )}
-              </DropdownMenuGroup>
+                  </DropdownMenuGroup>
+                </>
+              )}
             </>
           )}
         </DropdownMenuContent>

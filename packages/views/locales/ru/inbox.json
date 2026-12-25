@@ -78,7 +78,7 @@
     "compact_question": "Вопрос",
     "compact_mention": "Упоминание",
     "compact_failure": "Сбой",
-    "notifications_compact_label": "Компактные уведомления",
+    "notifications_title": "Уведомления",
     "working_compact_label": "Компактный вид",
     "working_compact_hint": "Одна строка на задачу для большего обзора",
     "working_workspace_label": "Показать всё пространство",

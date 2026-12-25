@@ -72,7 +72,7 @@
     "compact_question": "질문",
     "compact_mention": "멘션",
     "compact_failure": "실패",
-    "notifications_compact_label": "알림 간략히 표시",
+    "notifications_title": "알림",
     "working_compact_label": "간결하게 보기",
     "working_compact_hint": "한 줄 표시로 더 많은 작업 확인",
     "working_workspace_label": "전체 워크스페이스 표시",

@@ -72,7 +72,7 @@
     "compact_question": "質問",
     "compact_mention": "メンション",
     "compact_failure": "失敗",
-    "notifications_compact_label": "通知をコンパクトに表示",
+    "notifications_title": "通知",
     "working_compact_label": "コンパクト表示",
     "working_compact_hint": "1行表示でより多くのタスクを一覧",
     "working_workspace_label": "ワークスペース全体を表示",
