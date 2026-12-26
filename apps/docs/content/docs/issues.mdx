@@ -135,6 +135,12 @@ An issue is the persistent record of a piece of work; a [run](/tasks) is one con
 
 Activity entries and completed top-level runs that leave no comment (and no `result.comment` output) share one unified process track in the issue timeline. One or two consecutive process events stay visible directly (with a single quiet run rendered as a compact inline row rather than a full card). Three or more older process events collapse into a single summary line showing participating actors, the highest-signal change, any quiet-run count, and the time span; two or more consecutive quiet-only runs also fold at the end of the timeline, while a trailing activity block shows the 4 most recent events with a toggle to reveal earlier ones. Click a folded line to expand the rows in place, or follow a deep link or the header's run chip to open it automatically. Failed, cancelled, active, output-bearing, and in-thread runs stay visible outside the fold. When an issue has both comments and process activity, use the **All** / **Comments** / **Activity** filter in the Activity header to focus the timeline. **Activity** shows the full history in chronological order, including previews of comments and replies. Two or more consecutive quiet runs still share one expandable row.
 
+## Workflow history
+
+Open **Workflow history** next to **Activity** on the web or desktop. Each return to a status gets a separate row. Follow a run or comment back to the timeline. A reply to a file delivery links to that upload, even after a newer version arrives. A reply alone doesn't establish approval.
+
+Overlapping runs count once. Review wait is time in `in_review` without execution. Blocked time measures `blocked`, not the lifetime of a dependency. Returns count moves from `in_review` to `todo` or `in_progress`. Retries require a link to a failed run. History uses recorded handoffs and shows unknown values when evidence is missing. Guests cannot see runs.
+
 ## Deliverables
 
 Files that members and agents upload in comments are collected in the **Deliverables** section of the issue sidebar. It lists the latest 3 images and 4 other files; **View all** opens every deliverable grouped by the comment that posted it, with filters for images, documents, videos, and other files. `G` in the file viewer opens the same page. Attachments on the issue description are inputs, so they do not count.

@@ -27,7 +27,7 @@ import type { Attachment, Issue, Label } from "@multica/core/types";
 import { configStore } from "@multica/core/config";
 import { PLUGINS_V1_FLAG } from "@multica/core/feature-flags";
 import { I18nProvider } from "@multica/core/i18n/react";
-import { issueListOptions } from "@multica/core/issues/queries";
+import { issueKeys, issueListOptions } from "@multica/core/issues/queries";
 import { onIssueLabelsChanged, onIssueUpdated } from "@multica/core/issues/ws-updaters";
 import { createQueryClient } from "@multica/core/query-client";
 import { ApiError } from "@multica/core/api/client";
@@ -58,6 +58,44 @@ describe("IssueDetail (shared)", () => {
       projectId: "proj-1",
       assignedAgent: agent,
     }));
+  });
+
+  it("opens workflow history from Activity using the issue's recorded handoff", async () => {
+    mockApiObj.listTimeline.mockResolvedValue([
+      { type: "activity", action: "created", id: "start", actor_type: "member", actor_id: "user-1", created_at: mockIssue.created_at },
+      { type: "activity", action: "status_changed", id: "move", actor_type: "member", actor_id: "user-1",
+        created_at: "2026-01-16T00:00:00Z",
+        details: { from: "todo", to: "in_progress", handoff_workflow: "Original release flow" } },
+    ]);
+    renderIssueDetail();
+    fireEvent.click(await screen.findByRole("button", { name: "Workflow history" }));
+    const dialog = await screen.findByRole("dialog", { name: "Workflow history" });
+    expect(await within(dialog).findByText("Original release flow")).toBeVisible();
+    expect(within(dialog).getByText("1d")).toBeVisible();
+  });
+
+  it("keeps cached runs and handoff instructions out of guest workflow history", async () => {
+    mockApiObj.listMembers.mockResolvedValue([{ user_id: "user-1", name: "Guest", role: "guest" }]);
+    mockApiObj.listTimeline.mockResolvedValue([
+      { type: "activity", action: "status_changed", id: "move", actor_type: "member", actor_id: "user-1",
+        created_at: "2026-01-16T00:00:00Z",
+        details: { from: "todo", to: "in_progress", handoff_note: "Private instructions" } },
+      { ...mockTimeline[0], source_task_id: "hidden" },
+    ]);
+    const { queryClient } = renderIssueDetail();
+    const trigger = await screen.findByRole("button", { name: "Workflow history" });
+    act(() => {
+      queryClient.setQueryData(issueKeys.tasks(mockIssue.id), [{
+        id: "hidden", issue_id: mockIssue.id, agent_id: "agent-1", status: "completed",
+        started_at: mockIssue.created_at, created_at: mockIssue.created_at, completed_at: mockIssue.updated_at,
+      }]);
+    });
+    fireEvent.click(trigger);
+    const dialog = await screen.findByRole("dialog", { name: "Workflow history" });
+    expect(dialog).toHaveTextContent("Started working on this");
+    expect(dialog).not.toHaveTextContent("hidden");
+    expect(dialog).not.toHaveTextContent("View handoff brief");
+    expect(within(dialog).getByText("Execution").parentElement).toHaveTextContent("Unknown");
   });
 
   it("counts comment files as deliverables, a re-upload once as v2, never the description's (MUL-7649)", async () => {

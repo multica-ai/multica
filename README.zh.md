@@ -117,6 +117,7 @@ diff，全都挂在同一个任务下——没人需要重新捋一遍上下文�
 </p>
 
 - **[执行日志](https://multica.ai/docs/zh/tasks) →** 每次工具调用、命令和报错都带时间戳，可以完整回放。
+- **[工作流历史](https://multica.ai/docs/zh/issues) →** 查看单个任务的交接、审核回复、重试和阻塞耗时。
 - **[运行中插话](https://multica.ai/docs/zh/providers#插话支持) →** 在任务评论里选**插话到当前运行**，或在对话里选**插话**，就能在智能体工作时补充指令。目前支持 Claude Code、Codex、Cursor Agent、Grok、Hermes、Kiro、MiniMax Code、OpenCode、Pi 和 Antigravity。
 - **用量统计 →** 每次运行花了多少，按智能体、按任务都看得到。
 - **[人来验收](https://multica.ai/docs/zh/issues) →** 活先进入审核中，不直接进 main。上不上线你说了算。

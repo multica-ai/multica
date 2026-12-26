@@ -704,6 +704,24 @@
     "task_tree_expand_one": "Expandir {{identifier}} ({{count}} subtarefa)",
     "task_tree_expand_other": "Expandir {{identifier}} ({{count}} subtarefas)"
   },
+  "workflow_history": {
+    "title": "Histórico do fluxo de trabalho",
+    "elapsed": "Tempo total",
+    "execution": "Execução",
+    "wait": "Espera por revisão",
+    "retries": "Tentativas após falha",
+    "rework": "Devoluções",
+    "unknown": "Desconhecido",
+    "partial": "Faltam registros. Apenas eventos registrados são exibidos.",
+    "outcome": "Resultado",
+    "returned": "Devolvida",
+    "cleared": "Desbloqueada por {{name}}",
+    "reply": "Resposta a {{file}}",
+    "review_file": "Arquivo comentado na revisão",
+    "current": "Atual",
+    "retry": "Nova tentativa de {{id}}",
+    "note": "Execuções simultâneas contam uma vez. A espera por revisão exclui a execução. O fim de uma execução não determina o resultado de uma etapa."
+  },
   "timeline": {
     "loading": "Carregando...",
     "load_failed": "Não foi possível carregar a atividade.",

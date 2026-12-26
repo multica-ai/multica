@@ -160,6 +160,7 @@ import { ThreadMinimap, ThreadOutlineButton, type ThreadMinimapThread } from "./
 import { collectThreadParticipants, deriveThreadResolution } from "./thread-utils";
 import { IssueAgentHeaderChip } from "./issue-agent-header-chip";
 import { IssuePresenceHeaderChip } from "./issue-presence-header-chip";
+import { WorkflowHistoryDialog } from "./workflow-history-dialog";
 import { ExecutionLogSection } from "./execution-log-section";
 import { WakeupsSection } from "./wakeups-section";
 import { useWakeupText } from "./wakeup-presentation";
@@ -2141,7 +2142,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     [preserveVisibleContextBeforeSend, submitReply],
   );
 
-  const { data: fetchedTasks, isLoading: commentTasksLoading } = useQuery({ ...issueTasksOptions(id), enabled: !guest });
+  const { data: fetchedTasks, isLoading: commentTasksLoading, isError: tasksFailed } = useQuery({ ...issueTasksOptions(id), enabled: !guest });
   // Keep open issue views (full page, inbox detail, docked side preview)
   // advancing when the realtime socket is unavailable; zero cost while connected.
   useIssueRealtimeFallbackPolling(wsId, id, !guest && !!issue);
@@ -3365,7 +3366,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   // calling `/api/attachments/{id}`.
   // The same list is the issue's complete file inventory: it labels each
   // comment file with its comment, independent of the bounded timeline.
-  const { data: issueAttachments, isLoading: issueAttachmentsLoading } = useQuery(issueAttachmentsOptions(id));
+  const { data: issueAttachments, isLoading: issueAttachmentsLoading, isError: attachmentsFailed } = useQuery(issueAttachmentsOptions(id));
   const deliverableInventory = useMemo(
     () => deliverableInventoryFromAttachments(issueAttachments ?? []),
     [issueAttachments],
@@ -5522,6 +5523,18 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                       );
                     })}
                   </div>
+                )}
+                {timelineReady && !timelineError && (
+                  <WorkflowHistoryDialog
+                    key={id}
+                    issue={issue}
+                    timeline={timeline}
+                    inventory={attachmentsFailed || !issueAttachments ? undefined : deliverableInventory}
+                    tasks={guest || tasksFailed || !currentUserRole ? undefined : commentTasks}
+                    actorName={getActorName}
+                    onComment={(commentId) => locateOrigin({ kind: "comment", commentId })}
+                    onRun={jumpToRun}
+                  />
                 )}
               </div>
               {timelineReady && !membersLoading && subIssueSpaceKnown && <div className="flex items-center gap-2">
