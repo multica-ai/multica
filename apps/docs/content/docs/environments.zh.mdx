@@ -180,6 +180,7 @@ services:
 |---|---|
 | `multica env start <name>` | 按当前目录或上级目录里找到的 `.multica/environments.toml` 启动环境。等它就绪后打印 URL。这条任务上已有同名环境从同一份代码运行时，直接返回它。 |
 | `multica env start <name> --wait=false` | 启动后立即返回。 |
+| `multica env preview <name>` | 为唯一匹配的运行中声明式服务输出可在对话中分享的链接。需要启用 HTTPS 环境中继，访问者须有该任务的访问权限。应用应使用 `/api` 等同源路径请求远程后端。 |
 | `multica env list` | 列出这条任务在本机上的环境，包括状态、URL 和日志路径。 |
 | `multica env stop <name>` | 停止这条任务在本机上同名的运行中环境：有 `stop` 命令就先执行它，再向剩余进程发送 `SIGTERM`，10 秒后发送 `SIGKILL`。同名的有好几个在运行时，只停止其中一个；要停止特定的那个，请用侧栏。 |
 
