@@ -414,11 +414,13 @@ const antigravityUpstreamNotFoundError = "NOT_FOUND (code 404): Requested entity
 
 // antigravityUpstreamRequestFailedRe matches agy's wrapper for a provider
 // round trip that never produced a response:
-// `API error (attempt N): request failed: Post "https://<host>.googleapis.com/...": <cause>`.
-// The cause itself must still match antigravityTransportErrorRe, so an EOF
-// from a local tool or MCP server never qualifies.
+// `API error (attempt N): request failed: Post "https://<host>.googleapis.com/...": <cause>`
+// or the attempt-less forms (`API error: request failed: ...` /
+// `request failed: ...`) emitted by `agy acp` after internal retries are
+// exhausted. The cause itself must still match antigravityTransportErrorRe,
+// so an EOF from a local tool or MCP server never qualifies.
 var antigravityUpstreamRequestFailedRe = regexp.MustCompile(
-	`^API error \(attempt \d+\): request failed: (?:Post|Get) "https://[A-Za-z0-9.-]+\.googleapis\.com/[^"]*": (.+)$`,
+	`^(?:API error(?: \(attempt \d+\))?: )?request failed: (?:Post|Get) "https://[A-Za-z0-9.-]+\.googleapis\.com/[^"]*": (.+)$`,
 )
 
 // antigravityTransientMidTurnError reports whether a turn agy ended in a

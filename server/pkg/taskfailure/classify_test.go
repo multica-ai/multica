@@ -775,6 +775,7 @@ func TestClassifyAntigravityTransientFailure(t *testing.T) {
 
 	const notFound = "NOT_FOUND (code 404): Requested entity was not found.; agy stderr: error: NOT_FOUND (code 404): Requested entity was not found."
 	const warmLogNotFound = "generating and executing: transport error (NotFound, HTTP 404): Requested entity was not found.: NOT_FOUND (code 404): Requested entity was not found."
+	const warmAttemptlessEOF = `generating and executing: request failed: Post "https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse": unexpected EOF`
 	for _, tc := range []struct {
 		raw  string
 		want Reason
@@ -782,6 +783,7 @@ func TestClassifyAntigravityTransientFailure(t *testing.T) {
 		{raw: AntigravityTransientFailurePrefix + ": " + notFound, want: ReasonAgentProviderNetwork},
 		{raw: "Agy provider request failed mid-turn: " + notFound, want: ReasonAgentProviderNetwork},
 		{raw: AntigravityTransientFailurePrefix + ": " + warmLogNotFound, want: ReasonAgentProviderNetwork},
+		{raw: AntigravityTransientFailurePrefix + ": " + warmAttemptlessEOF, want: ReasonAgentProviderNetwork},
 		{raw: notFound, want: ReasonAgentUnknown},
 		{raw: "bad request: " + AntigravityTransientFailurePrefix, want: ReasonAgentUnknown},
 		{raw: AntigravityTransientFailurePrefix + ": PERMISSION_DENIED (code 403)", want: ReasonAgentProviderAuthOrAccess},

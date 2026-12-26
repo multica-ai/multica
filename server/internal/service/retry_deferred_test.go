@@ -402,6 +402,7 @@ func TestFailTaskTraeDisconnectNeedsToolHistory(t *testing.T) {
 func TestFailTaskAntigravityTransient404RetryAndSystemComment(t *testing.T) {
 	coldPrefixedErr := taskfailure.AntigravityTransientFailurePrefix + ": NOT_FOUND (code 404): Requested entity was not found."
 	warmPrefixedErr := taskfailure.AntigravityTransientFailurePrefix + ": generating and executing: transport error (NotFound, HTTP 404): Requested entity was not found.: NOT_FOUND (code 404): Requested entity was not found."
+	warmAttemptlessEOFErr := taskfailure.AntigravityTransientFailurePrefix + `: generating and executing: request failed: Post "https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse": unexpected EOF`
 	const bareNotFoundErr = "NOT_FOUND (code 404): Requested entity was not found."
 
 	pool := newResolveOriginatorPool(t)
@@ -419,6 +420,7 @@ func TestFailTaskAntigravityTransient404RetryAndSystemComment(t *testing.T) {
 	}{
 		{"cold prefixed 404 with empty reason", coldPrefixedErr, ""},
 		{"warm prefixed 404 with empty reason", warmPrefixedErr, ""},
+		{"warm prefixed attemptless unexpected EOF with empty reason", warmAttemptlessEOFErr, ""},
 		{"daemon reported provider_network with prefixed 404", warmPrefixedErr, string(taskfailure.ReasonAgentProviderNetwork)},
 	} {
 		t.Run("attempt 1 retries with session/"+tc.name, func(t *testing.T) {
