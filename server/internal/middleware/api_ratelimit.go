@@ -69,8 +69,13 @@ const (
 	// DefaultPATUnitBytes weights large PAT 2xx responses at
 	// ceil(uncompressed_bytes / 64 KiB) units against the caller's PAT bucket.
 	// Responses up to 64 KiB remain 1 unit and make no second Redis call.
+	// DefaultPATMaxExtraUnits bounds the extra units one single response can
+	// add; DefaultPATMaxDebtUnits is the minimum cumulative bucket debt ceiling
+	// across concurrent large responses so parallel in-flight downloads sum
+	// their unpaid costs while keeping Redis key TTL bounded.
 	DefaultPATUnitBytes     = 64 << 10
 	DefaultPATMaxExtraUnits = 64
+	DefaultPATMaxDebtUnits  = 4096
 
 	// DefaultPATHeavyCommentsPerHour bounds large (>= DefaultPATHeavyCommentBytes)
 	// GET /api/issues/{id}/comments responses per PAT caller and issue.
@@ -389,7 +394,15 @@ local burst = tonumber(ARGV[1])
 local rate = tonumber(ARGV[2])
 local period = tonumber(ARGV[3])
 local extra = tonumber(ARGV[4])
-local max_debt = tonumber(ARGV[5])
+local max_extra = tonumber(ARGV[5])
+local max_debt = tonumber(ARGV[6])
+
+if max_extra and extra > max_extra then
+  extra = max_extra
+end
+if extra < 0 then
+  extra = 0
+end
 
 local emission_interval = period / rate
 local burst_offset = emission_interval * burst
@@ -428,11 +441,17 @@ return {remaining, tostring(reset_after)}
 
 // drainExtra deducts extra units from b after a large 2xx PAT response,
 // recording unpaid units as GCRA debt so a near-empty bucket cannot serve a
-// stream of multi-megabyte responses at 1 refilled unit each.
+// stream of multi-megabyte responses at 1 refilled unit each. Per-response
+// extra is bounded by DefaultPATMaxExtraUnits while cumulative debt across
+// concurrent responses is bounded separately by maxDebt.
 func (l *APIRateLimiter) drainExtra(ctx context.Context, b apiBucket, extra int) (*redis_rate.Result, bool) {
 	if extra <= 0 || l.rdb == nil {
 		return nil, false
 	}
+	if extra > DefaultPATMaxExtraUnits {
+		extra = DefaultPATMaxExtraUnits
+	}
+	maxDebt := max(DefaultPATMaxDebtUnits, b.effectiveBurst()*2)
 	ctx, cancel := context.WithTimeout(ctx, apiRateLimitTimeout)
 	defer cancel()
 	v, err := chargeGCRADebtScript.Run(
@@ -444,6 +463,7 @@ func (l *APIRateLimiter) drainExtra(ctx context.Context, b apiBucket, extra int)
 		b.period.Seconds(),
 		extra,
 		DefaultPATMaxExtraUnits,
+		maxDebt,
 	).Result()
 	if err != nil {
 		l.record(b, APIRateLimitFailOpen)

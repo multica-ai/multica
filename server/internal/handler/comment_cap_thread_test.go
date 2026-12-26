@@ -2,10 +2,13 @@ package handler
 
 import (
 	"context"
+	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/multica-ai/multica/server/internal/dbreader"
 	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
@@ -791,4 +794,136 @@ func TestListComments_UnresolvedFlatThreadDoesNotInflateSmallLimitWithSiblings(t
 	_, rows := listComments(t, issueID, "limit=1&fold=true")
 	// Only the newest reply plus its restored root should be returned, not all 4 older siblings.
 	eqIDs(t, ids(rows), []string{rootID, replies[4]}, "limit=1 on flat unresolved thread")
+}
+
+// TestListComments_DeepChainUsesBoundedSQLRoundTrips reproduces the 264-comment
+// nested reply chain benchmark (window 200 + max ancestor depth 64). Previously
+// ListComments ran 130 comment SQL queries (1 window + 64 ancestor + 65
+// descendant — even when fold=false discarded the descendant walk). With
+// batched recursive CTEs and the upfront !fold check, fold=false runs 2 comment
+// queries and fold=true runs 3.
+func TestListComments_DeepChainUsesBoundedSQLRoundTrips(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+	issueID := createIssueForTimeline(t, "264-deep chain SQL budget")
+	base := time.Now().UTC().Add(-6 * time.Hour).Truncate(time.Second)
+
+	const totalChain = 264
+	if _, err := testPool.Exec(context.Background(), `
+		WITH RECURSIVE chain(idx, id, parent_id) AS (
+			SELECT 0, gen_random_uuid(), NULL::uuid
+			UNION ALL
+			SELECT idx + 1, gen_random_uuid(), id
+			FROM chain
+			WHERE idx < $5::int - 1
+		)
+		INSERT INTO comment (id, issue_id, workspace_id, author_type, author_id, content, type, created_at, updated_at, parent_id)
+		SELECT id, $1, $2, 'member', $3, 'chain-' || idx, 'comment',
+		       $4::timestamptz + (idx * interval '1 second'),
+		       $4::timestamptz + (idx * interval '1 second'),
+		       parent_id
+		FROM chain
+		ORDER BY idx ASC
+	`, issueID, testWorkspaceID, testUserID, base, totalChain); err != nil {
+		t.Fatalf("bulk seed %d-deep chain: %v", totalChain, err)
+	}
+
+	runAndRecord := func(rawQuery string) ([]CommentResponse, []string) {
+		t.Helper()
+		recReplica := &queryRecordingReplica{Pool: testPool}
+		h := *testHandler
+		h.ReadSelector = dbreader.New(h.Queries, recReplica, nil)
+
+		target := "/api/issues/" + issueID + "/comments"
+		if rawQuery != "" {
+			target += "?" + rawQuery
+		}
+		req := withURLParam(newRequest(http.MethodGet, target, nil), "id", issueID)
+		var rows []CommentResponse
+		resp := testutil.Call(t, h.ListComments, req).Want(http.StatusOK)
+		resp.JSON(&rows)
+		return rows, recReplica.ran()
+	}
+
+	unfoldedRows, unfoldedQueries := runAndRecord("")
+	if len(unfoldedRows) != totalChain {
+		t.Fatalf("fold=false returned %d rows, want all %d", len(unfoldedRows), totalChain)
+	}
+	assertNoOrphanCommentRows(t, unfoldedRows)
+	wantUnfolded := []string{"ListCommentsForIssue", "ListCommentAncestorsForIssue"}
+	if !slices.Equal(unfoldedQueries, wantUnfolded) {
+		t.Fatalf("fold=false comment SQL queries = %v (%d queries), want %v", unfoldedQueries, len(unfoldedQueries), wantUnfolded)
+	}
+
+	foldedRows, foldedQueries := runAndRecord("fold=true")
+	if len(foldedRows) != totalChain {
+		t.Fatalf("fold=true returned %d rows, want all %d", len(foldedRows), totalChain)
+	}
+	assertNoOrphanCommentRows(t, foldedRows)
+	wantFolded := []string{"ListCommentsForIssue", "ListCommentAncestorsForIssue", "ListCommentDescendantsForRoots"}
+	if !slices.Equal(foldedQueries, wantFolded) {
+		t.Fatalf("fold=true comment SQL queries = %v (%d queries), want %v", foldedQueries, len(foldedQueries), wantFolded)
+	}
+}
+
+// TestListComments_ThreadSinceOverCapContinuesViaTailCursorWithoutLosingOldestReplies
+// pins the server half of --thread <id> --since <t> continuation when matching
+// replies exceed commentHardCap: untailed thread+since keeps the newest
+// commentHardCap-1 replies and sets X-Comments-Truncated, while re-reading with
+// the original since + tail and paging --before recovers every matching reply
+// including the oldest omitted ones.
+func TestListComments_ThreadSinceOverCapContinuesViaTailCursorWithoutLosingOldestReplies(t *testing.T) {
+	shrinkListCapsForTest(t)
+	issueID := createIssueForTimeline(t, "thread since over cap continuation")
+	base := time.Now().UTC().Add(-2 * time.Hour).Truncate(time.Second)
+
+	rootID := seedCommentRow(t, issueID, base, "thread root", nil, nil)
+	since := base.Add(10 * time.Second)
+	// One pre-since reply that must never match, followed by commentHardCap+1 post-since replies.
+	preSinceID := seedCommentRow(t, issueID, base.Add(5*time.Second), "pre-since reply", &rootID, nil)
+	var wantPostSince []string
+	for i := 0; i < commentHardCap+1; i++ {
+		wantPostSince = append(wantPostSince, seedCommentRow(
+			t, issueID, since.Add(time.Duration(i+1)*time.Millisecond), "post-since reply", &rootID, nil,
+		))
+	}
+
+	sinceParam := "since=" + since.UTC().Format(time.RFC3339Nano)
+	w, untailed := listComments(t, issueID, "thread="+rootID+"&"+sinceParam)
+	if got := w.Header().Get(HeaderCommentsTruncated); got != "true" {
+		t.Fatalf("untailed thread+since %s = %q, want true", HeaderCommentsTruncated, got)
+	}
+	if len(untailed) != commentHardCap-1 {
+		t.Fatalf("untailed thread+since count = %d, want newest %d replies", len(untailed), commentHardCap-1)
+	}
+
+	// Follow the CLI guidance: keep original since, add tail=7, and walk before/before_id.
+	collected := make(map[string]struct{})
+	query := "thread=" + rootID + "&" + sinceParam + "&tail=7"
+	for page := 0; page < 10; page++ {
+		wp, rows := listComments(t, issueID, query)
+		for _, r := range rows {
+			if r.ID == rootID {
+				continue
+			}
+			collected[r.ID] = struct{}{}
+		}
+		nb, nbid := nextThreadCursor(wp)
+		if nb == "" {
+			break
+		}
+		query = "thread=" + rootID + "&" + sinceParam + "&tail=7&" + cursorQuery(0, nb, nbid)
+	}
+	if _, leaked := collected[preSinceID]; leaked {
+		t.Error("pre-since reply leaked into post-since continuation")
+	}
+	if len(collected) != len(wantPostSince) {
+		t.Fatalf("tail+before continuation recovered %d replies, want all %d (including oldest 2 omitted by untailed cap)", len(collected), len(wantPostSince))
+	}
+	for _, wantID := range wantPostSince {
+		if _, ok := collected[wantID]; !ok {
+			t.Errorf("missing post-since reply %s after tail+before continuation", wantID)
+		}
+	}
 }

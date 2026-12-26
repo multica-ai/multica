@@ -1155,6 +1155,219 @@ func (q *Queries) ListCommentAncestorPath(ctx context.Context, arg ListCommentAn
 	return items, nil
 }
 
+const listCommentAncestorsForIssue = `-- name: ListCommentAncestorsForIssue :many
+WITH RECURSIVE ancestors(id, parent_id, depth) AS (
+    SELECT c.id, c.parent_id, 1::int AS depth
+    FROM comment c
+    WHERE c.id = ANY($3::uuid[])
+      AND c.issue_id = $1
+      AND c.workspace_id = $2
+    UNION ALL
+    SELECT p.id, p.parent_id, a.depth + 1
+    FROM ancestors a
+    JOIN comment p ON p.id = a.parent_id
+    WHERE a.parent_id IS NOT NULL
+      AND a.depth < $4::int
+      AND NOT (p.id = ANY($5::uuid[]))
+      AND p.issue_id = $1
+      AND p.workspace_id = $2
+),
+deduped AS (
+    SELECT id, MIN(depth) AS min_depth
+    FROM ancestors
+    GROUP BY id
+    ORDER BY min_depth ASC, id ASC
+    LIMIT $6
+)
+SELECT c.id, c.issue_id, c.author_type, c.author_id, c.content, c.type, c.created_at, c.updated_at, c.parent_id, c.workspace_id, c.resolved_at, c.resolved_by_type, c.resolved_by_id, c.source_task_id, c.quick_action_id, c.via_plugin_id, c.revision, c.recovery_settled_at, c.deleted_at, c.suppressed_agent_ids, c.pinned_at, c.pinned_by_type, c.pinned_by_id, c.actor_source, c.actor_source_label, c.question, c.question_answer, c.question_answered_at, c.question_answer_comment_id, c.reply_actions
+FROM deduped d
+JOIN comment c ON c.id = d.id
+WHERE c.issue_id = $1
+  AND c.workspace_id = $2
+ORDER BY d.min_depth ASC, c.created_at ASC, c.id ASC
+`
+
+type ListCommentAncestorsForIssueParams struct {
+	IssueID       pgtype.UUID   `json:"issue_id"`
+	WorkspaceID   pgtype.UUID   `json:"workspace_id"`
+	SeedParentIds []pgtype.UUID `json:"seed_parent_ids"`
+	MaxDepth      int32         `json:"max_depth"`
+	KnownIds      []pgtype.UUID `json:"known_ids"`
+	RowLimit      int32         `json:"row_limit"`
+}
+
+// Batched, depth- and row-bounded upward walk for ListComments parent closure.
+// Enforces both issue_id and workspace_id at every recursion step via
+// comment_pkey and stops once reaching comments already loaded in @known_ids,
+// then materializes full comment rows once for the bounded deduplicated set.
+func (q *Queries) ListCommentAncestorsForIssue(ctx context.Context, arg ListCommentAncestorsForIssueParams) ([]Comment, error) {
+	rows, err := q.db.Query(ctx, listCommentAncestorsForIssue,
+		arg.IssueID,
+		arg.WorkspaceID,
+		arg.SeedParentIds,
+		arg.MaxDepth,
+		arg.KnownIds,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Comment{}
+	for rows.Next() {
+		var i Comment
+		if err := rows.Scan(
+			&i.ID,
+			&i.IssueID,
+			&i.AuthorType,
+			&i.AuthorID,
+			&i.Content,
+			&i.Type,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.ParentID,
+			&i.WorkspaceID,
+			&i.ResolvedAt,
+			&i.ResolvedByType,
+			&i.ResolvedByID,
+			&i.SourceTaskID,
+			&i.QuickActionID,
+			&i.ViaPluginID,
+			&i.Revision,
+			&i.RecoverySettledAt,
+			&i.DeletedAt,
+			&i.SuppressedAgentIds,
+			&i.PinnedAt,
+			&i.PinnedByType,
+			&i.PinnedByID,
+			&i.ActorSource,
+			&i.ActorSourceLabel,
+			&i.Question,
+			&i.QuestionAnswer,
+			&i.QuestionAnsweredAt,
+			&i.QuestionAnswerCommentID,
+			&i.ReplyActions,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listCommentDescendantsForRoots = `-- name: ListCommentDescendantsForRoots :many
+WITH RECURSIVE descendants(id, depth) AS (
+    SELECT c.id, 1::int AS depth
+    FROM comment c
+    WHERE c.parent_id = ANY($3::uuid[])
+      AND c.issue_id = $1
+      AND c.workspace_id = $2
+      AND (c.created_at, c.id) <= ($4::timestamptz, $5::uuid)
+    UNION ALL
+    SELECT ch.id, d.depth + 1
+    FROM descendants d
+    JOIN comment ch ON ch.parent_id = d.id
+    WHERE d.depth <= $6::int
+      AND ch.issue_id = $1
+      AND ch.workspace_id = $2
+      AND (ch.created_at, ch.id) <= ($4::timestamptz, $5::uuid)
+),
+limited AS (
+    SELECT id, depth
+    FROM descendants
+    LIMIT $7
+)
+SELECT c.id, c.issue_id, c.author_type, c.author_id, c.content, c.type, c.created_at, c.updated_at, c.parent_id, c.workspace_id, c.resolved_at, c.resolved_by_type, c.resolved_by_id, c.source_task_id, c.quick_action_id, c.via_plugin_id, c.revision, c.recovery_settled_at, c.deleted_at, c.suppressed_agent_ids, c.pinned_at, c.pinned_by_type, c.pinned_by_id, c.actor_source, c.actor_source_label, c.question, c.question_answer, c.question_answered_at, c.question_answer_comment_id, c.reply_actions, l.depth
+FROM limited l
+JOIN comment c ON c.id = l.id
+WHERE c.issue_id = $1
+  AND c.workspace_id = $2
+ORDER BY l.depth ASC, c.created_at ASC, c.id ASC
+`
+
+type ListCommentDescendantsForRootsParams struct {
+	IssueID     pgtype.UUID        `json:"issue_id"`
+	WorkspaceID pgtype.UUID        `json:"workspace_id"`
+	RootIds     []pgtype.UUID      `json:"root_ids"`
+	ThroughAt   pgtype.Timestamptz `json:"through_at"`
+	ThroughID   pgtype.UUID        `json:"through_id"`
+	MaxDepth    int32              `json:"max_depth"`
+	RowLimit    int32              `json:"row_limit"`
+}
+
+type ListCommentDescendantsForRootsRow struct {
+	Comment Comment `json:"comment"`
+	Depth   int32   `json:"depth"`
+}
+
+// Batched, depth- and row-bounded downward walk for cut thread roots up to the
+// window snapshot (@through_at, @through_id). Enforces issue_id and
+// workspace_id at every level via idx_comment_workspace_issue_parent, walks up
+// to @max_depth + 1 so over-deep threads are detected, and streams lazily into
+// LIMIT @row_limit so oversized threads stop without scanning the full subtree.
+func (q *Queries) ListCommentDescendantsForRoots(ctx context.Context, arg ListCommentDescendantsForRootsParams) ([]ListCommentDescendantsForRootsRow, error) {
+	rows, err := q.db.Query(ctx, listCommentDescendantsForRoots,
+		arg.IssueID,
+		arg.WorkspaceID,
+		arg.RootIds,
+		arg.ThroughAt,
+		arg.ThroughID,
+		arg.MaxDepth,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListCommentDescendantsForRootsRow{}
+	for rows.Next() {
+		var i ListCommentDescendantsForRootsRow
+		if err := rows.Scan(
+			&i.Comment.ID,
+			&i.Comment.IssueID,
+			&i.Comment.AuthorType,
+			&i.Comment.AuthorID,
+			&i.Comment.Content,
+			&i.Comment.Type,
+			&i.Comment.CreatedAt,
+			&i.Comment.UpdatedAt,
+			&i.Comment.ParentID,
+			&i.Comment.WorkspaceID,
+			&i.Comment.ResolvedAt,
+			&i.Comment.ResolvedByType,
+			&i.Comment.ResolvedByID,
+			&i.Comment.SourceTaskID,
+			&i.Comment.QuickActionID,
+			&i.Comment.ViaPluginID,
+			&i.Comment.Revision,
+			&i.Comment.RecoverySettledAt,
+			&i.Comment.DeletedAt,
+			&i.Comment.SuppressedAgentIds,
+			&i.Comment.PinnedAt,
+			&i.Comment.PinnedByType,
+			&i.Comment.PinnedByID,
+			&i.Comment.ActorSource,
+			&i.Comment.ActorSourceLabel,
+			&i.Comment.Question,
+			&i.Comment.QuestionAnswer,
+			&i.Comment.QuestionAnsweredAt,
+			&i.Comment.QuestionAnswerCommentID,
+			&i.Comment.ReplyActions,
+			&i.Depth,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listCommentOriginsForIssue = `-- name: ListCommentOriginsForIssue :many
 SELECT id, author_type, author_id, created_at FROM comment
 WHERE id = ANY($1::uuid[])

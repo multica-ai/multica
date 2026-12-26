@@ -411,6 +411,13 @@ const HeaderCommentsTruncated = "X-Comments-Truncated"
 // older ancestors reside on earlier cursor pages.
 const HeaderCommentsContextIncomplete = "X-Comments-Context-Incomplete"
 
+// HeaderNextBefore and HeaderNextBeforeID carry the composite keyset cursor
+// for scrolling older comments, threads, roots, or replies.
+const (
+	HeaderNextBefore   = "X-Multica-Next-Before"
+	HeaderNextBeforeID = "X-Multica-Next-Before-Id"
+)
+
 // commentProbeLimit reads one row past the cap so a truncated read can be told
 // apart from an issue holding exactly commentHardCap comments. The difference
 // matters: exact-cap reads are complete and must not advertise data loss.
@@ -793,8 +800,8 @@ func (h *Handler) ListComments(w http.ResponseWriter, r *http.Request) {
 	// body so the default flat-array response shape — which the desktop UI
 	// and existing callers depend on — is unchanged.
 	if result.NextBefore != "" && result.NextBeforeID != "" {
-		w.Header().Set("X-Multica-Next-Before", result.NextBefore)
-		w.Header().Set("X-Multica-Next-Before-Id", result.NextBeforeID)
+		w.Header().Set(HeaderNextBefore, result.NextBefore)
+		w.Header().Set(HeaderNextBeforeID, result.NextBeforeID)
 	}
 	if result.CommentsTruncated {
 		w.Header().Set(HeaderCommentsTruncated, "true")
@@ -1018,6 +1025,11 @@ func (h *Handler) fetchCommentsForList(ctx context.Context, args fetchCommentsAr
 		root, replies := splitThreadRoot(rows)
 		truncated := len(replies) >= commentHardCap
 		if truncated {
+			if args.Since.Valid && !replies[0].CreatedAt.Time.After(args.Since.Time) {
+				// Even the oldest probed reply in the newest-2000 window is
+				// already <= since, so no matching post-since reply was omitted.
+				truncated = false
+			}
 			replies = replies[1:]
 		}
 		out := make([]db.Comment, 0, len(replies)+1)
@@ -1470,11 +1482,13 @@ func completeCommentThreadsForList(
 	}
 
 	initialIDs := make(map[string]struct{}, len(window))
+	knownIDs := make([]pgtype.UUID, 0, len(window))
 	byID := make(map[string]db.Comment, len(window)+16)
 	through := window[0]
 	for _, c := range window {
 		id := uuidToString(c.ID)
 		initialIDs[id] = struct{}{}
+		knownIDs = append(knownIDs, c.ID)
 		byID[id] = c
 		if c.CreatedAt.Time.After(through.CreatedAt.Time) ||
 			(c.CreatedAt.Time.Equal(through.CreatedAt.Time) &&
@@ -1484,7 +1498,6 @@ func completeCommentThreadsForList(
 	}
 
 	ancestorBudget := max(commentThreadContextBudget, len(window))
-	added := 0
 	brokenParents := make(map[string]struct{})
 	collectMissingParents := func() ([]pgtype.UUID, map[string]struct{}) {
 		var missing []pgtype.UUID
@@ -1509,41 +1522,32 @@ func completeCommentThreadsForList(
 		return missing, seen
 	}
 
-	for depth := 0; depth < commentThreadMaxDepth; depth++ {
-		missing, seen := collectMissingParents()
-		if len(missing) == 0 || added+len(missing) > ancestorBudget {
-			break
-		}
-		rows, err := q.ListCommentsByIDsForIssue(ctx, db.ListCommentsByIDsForIssueParams{
-			Ids:         missing,
-			IssueID:     issueID,
-			WorkspaceID: workspaceID,
+	if seedMissing, _ := collectMissingParents(); len(seedMissing) > 0 && len(seedMissing) <= ancestorBudget && commentThreadMaxDepth > 0 {
+		rows, err := q.ListCommentAncestorsForIssue(ctx, db.ListCommentAncestorsForIssueParams{
+			IssueID:       issueID,
+			WorkspaceID:   workspaceID,
+			SeedParentIds: seedMissing,
+			MaxDepth:      int32(commentThreadMaxDepth),
+			KnownIds:      knownIDs,
+			RowLimit:      int32(ancestorBudget),
 		})
 		if err != nil {
 			return nil, nil, false, err
 		}
-		fetched := make(map[string]struct{}, len(rows))
 		for _, r := range rows {
 			id := uuidToString(r.ID)
-			fetched[id] = struct{}{}
 			if _, have := byID[id]; !have {
 				byID[id] = r
-				added++
-			}
-		}
-		for pid := range seen {
-			if _, ok := fetched[pid]; !ok {
-				brokenParents[pid] = struct{}{}
 			}
 		}
 	}
 
-	// If the depth or ancestor budget stopped the climb before reaching roots,
-	// verify the immediate unvisited parent IDs belong to this issue and
-	// workspace without expanding further: cross-tenant/missing references are
-	// still pruned, while genuinely deep same-tenant chains keep their window
-	// comments and report X-Comments-Context-Incomplete instead of dropping the
-	// page to [] and skipping rows across cursor pagination.
+	// If any parent reference remains unvisited — either because the chain hit
+	// commentThreadMaxDepth / ancestorBudget or because a parent row is missing
+	// or lives in another issue/workspace — verify those frontier IDs in one
+	// tenant-scoped query: cross-tenant/missing references are pruned, while
+	// genuinely deep same-tenant chains keep their window comments and report
+	// X-Comments-Context-Incomplete instead of dropping the page to [].
 	if frontierMissing, frontierSeen := collectMissingParents(); len(frontierMissing) > 0 {
 		rows, err := q.ListCommentsByIDsForIssue(ctx, db.ListCommentsByIDsForIssueParams{
 			Ids:         frontierMissing,
@@ -1571,13 +1575,25 @@ func completeCommentThreadsForList(
 		partialRoots[id] = struct{}{}
 	}
 
-	if hasCursor {
+	// Skip descendant queries altogether on cursor-paged historical slices and
+	// whenever resolved-thread folding is off: out-of-window siblings are only
+	// ever fetched to compute fold metadata for cut resolved threads.
+	if hasCursor || !fold {
 		for _, c := range connected {
-			if !c.ParentID.Valid {
-				partialRoots[uuidToString(c.ID)] = struct{}{}
+			if c.ParentID.Valid {
+				continue
+			}
+			id := uuidToString(c.ID)
+			if hasCursor {
+				partialRoots[id] = struct{}{}
+			} else if _, wasInWindow := initialIDs[id]; !wasInWindow {
+				partialRoots[id] = struct{}{}
 			}
 		}
 		sortCommentsChronologically(connected)
+		if len(partialRoots) == 0 {
+			partialRoots = nil
+		}
 		return connected, partialRoots, contextIncomplete, nil
 	}
 
@@ -1590,32 +1606,52 @@ func completeCommentThreadsForList(
 	}
 
 	affectedRoots := make(map[string]struct{})
+	var affectedRootUUIDs []pgtype.UUID
 	for id, c := range expandedByID {
 		if c.ParentID.Valid {
 			continue
 		}
 		if _, wasInWindow := initialIDs[id]; !wasInWindow {
 			affectedRoots[id] = struct{}{}
+			affectedRootUUIDs = append(affectedRootUUIDs, c.ID)
 		}
 	}
 
-	if len(affectedRoots) > 0 {
-		siblingAdded := 0
-		complete, err := addMissingCommentDescendantsWithBudget(
-			ctx,
-			q,
-			issueID,
-			workspaceID,
-			expandedByID,
-			affectedRoots,
-			through,
-			&siblingAdded,
-			commentDefaultThreadSiblingBudget,
-		)
+	if len(affectedRootUUIDs) > 0 {
+		scanBudget := len(expandedByID) + commentDefaultThreadSiblingBudget
+		descRows, err := q.ListCommentDescendantsForRoots(ctx, db.ListCommentDescendantsForRootsParams{
+			IssueID:     issueID,
+			WorkspaceID: workspaceID,
+			RootIds:     affectedRootUUIDs,
+			ThroughAt:   through.CreatedAt,
+			ThroughID:   through.ID,
+			MaxDepth:    int32(commentThreadMaxDepth),
+			RowLimit:    int32(scanBudget + 1),
+		})
 		if err != nil {
 			return nil, nil, false, err
 		}
-		if !complete || !fold {
+		complete := len(descRows) <= scanBudget
+		siblingAdded := 0
+		if complete {
+			for _, row := range descRows {
+				if int(row.Depth) > commentThreadMaxDepth {
+					complete = false
+					break
+				}
+				id := uuidToString(row.Comment.ID)
+				if _, exists := expandedByID[id]; exists {
+					continue
+				}
+				if siblingAdded >= commentDefaultThreadSiblingBudget {
+					complete = false
+					break
+				}
+				expandedByID[id] = row.Comment
+				siblingAdded++
+			}
+		}
+		if !complete {
 			for id := range affectedRoots {
 				partialRoots[id] = struct{}{}
 			}

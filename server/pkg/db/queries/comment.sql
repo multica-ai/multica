@@ -53,6 +53,75 @@ WHERE id = ANY(@ids::uuid[])
   AND workspace_id = @workspace_id
 ORDER BY created_at ASC, id ASC;
 
+-- name: ListCommentAncestorsForIssue :many
+-- Batched, depth- and row-bounded upward walk for ListComments parent closure.
+-- Enforces both issue_id and workspace_id at every recursion step via
+-- comment_pkey and stops once reaching comments already loaded in @known_ids,
+-- then materializes full comment rows once for the bounded deduplicated set.
+WITH RECURSIVE ancestors(id, parent_id, depth) AS (
+    SELECT c.id, c.parent_id, 1::int AS depth
+    FROM comment c
+    WHERE c.id = ANY(@seed_parent_ids::uuid[])
+      AND c.issue_id = @issue_id
+      AND c.workspace_id = @workspace_id
+    UNION ALL
+    SELECT p.id, p.parent_id, a.depth + 1
+    FROM ancestors a
+    JOIN comment p ON p.id = a.parent_id
+    WHERE a.parent_id IS NOT NULL
+      AND a.depth < @max_depth::int
+      AND NOT (p.id = ANY(@known_ids::uuid[]))
+      AND p.issue_id = @issue_id
+      AND p.workspace_id = @workspace_id
+),
+deduped AS (
+    SELECT id, MIN(depth) AS min_depth
+    FROM ancestors
+    GROUP BY id
+    ORDER BY min_depth ASC, id ASC
+    LIMIT @row_limit
+)
+SELECT c.*
+FROM deduped d
+JOIN comment c ON c.id = d.id
+WHERE c.issue_id = @issue_id
+  AND c.workspace_id = @workspace_id
+ORDER BY d.min_depth ASC, c.created_at ASC, c.id ASC;
+
+-- name: ListCommentDescendantsForRoots :many
+-- Batched, depth- and row-bounded downward walk for cut thread roots up to the
+-- window snapshot (@through_at, @through_id). Enforces issue_id and
+-- workspace_id at every level via idx_comment_workspace_issue_parent, walks up
+-- to @max_depth + 1 so over-deep threads are detected, and streams lazily into
+-- LIMIT @row_limit so oversized threads stop without scanning the full subtree.
+WITH RECURSIVE descendants(id, depth) AS (
+    SELECT c.id, 1::int AS depth
+    FROM comment c
+    WHERE c.parent_id = ANY(@root_ids::uuid[])
+      AND c.issue_id = @issue_id
+      AND c.workspace_id = @workspace_id
+      AND (c.created_at, c.id) <= (@through_at::timestamptz, @through_id::uuid)
+    UNION ALL
+    SELECT ch.id, d.depth + 1
+    FROM descendants d
+    JOIN comment ch ON ch.parent_id = d.id
+    WHERE d.depth <= @max_depth::int
+      AND ch.issue_id = @issue_id
+      AND ch.workspace_id = @workspace_id
+      AND (ch.created_at, ch.id) <= (@through_at::timestamptz, @through_id::uuid)
+),
+limited AS (
+    SELECT id, depth
+    FROM descendants
+    LIMIT @row_limit
+)
+SELECT sqlc.embed(c), l.depth
+FROM limited l
+JOIN comment c ON c.id = l.id
+WHERE c.issue_id = @issue_id
+  AND c.workspace_id = @workspace_id
+ORDER BY l.depth ASC, c.created_at ASC, c.id ASC;
+
 -- name: ListCommentOriginsForIssue :many
 -- Author and time of the live comments in @ids, without their bodies: the
 -- issue attachment list labels each file with the comment that delivered it.

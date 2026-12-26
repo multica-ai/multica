@@ -3964,13 +3964,14 @@ func TestRunIssueCommentListFlagGuards(t *testing.T) {
 			wantMsg: "--roots-only and --tail are mutually exclusive",
 		},
 		{
-			name: "roots-only + before rejected",
+			name: "roots-only + since + before rejected",
 			setup: func(c *cobra.Command) {
 				_ = c.Flags().Set("roots-only", "true")
-				_ = c.Flags().Set("before", "2026-01-01T00:00:00Z")
+				_ = c.Flags().Set("since", "2026-01-01T00:00:00Z")
+				_ = c.Flags().Set("before", "2026-01-02T00:00:00Z")
 				_ = c.Flags().Set("before-id", "00000000-0000-0000-0000-000000000001")
 			},
-			wantMsg: "--roots-only does not support --before / --before-id",
+			wantMsg: "--roots-only with --since does not support --before / --before-id",
 		},
 	}
 	for _, tc := range cases {
@@ -4364,6 +4365,120 @@ func TestRunIssueCommentList_TableOutputRequestsSummaryAndCompactAndPrintsTrunca
 	if !strings.Contains(errOut, "older comments were omitted") {
 		t.Errorf("stderr missing truncation notice: %q", errOut)
 	}
+}
+
+func TestRunIssueCommentList_RootsOnlyBeforeCursorPassesThrough(t *testing.T) {
+	var gotQuery url.Values
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/issues/MUL-1":
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": "issue-1", "identifier": "MUL-1"})
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/comments"):
+			gotQuery = r.URL.Query()
+			w.Header().Set("X-Comments-Truncated", "true")
+			w.Header().Set("X-Multica-Next-Before", "2026-01-01T00:00:00.000000001Z")
+			w.Header().Set("X-Multica-Next-Before-Id", "00000000-0000-0000-0000-000000000111")
+			_, _ = w.Write([]byte("[]"))
+		default:
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL.String())
+			http.Error(w, "unexpected", http.StatusInternalServerError)
+		}
+	}))
+	defer srv.Close()
+
+	t.Setenv("MULTICA_SERVER_URL", srv.URL)
+	t.Setenv("MULTICA_WORKSPACE_ID", "ws-1")
+	t.Setenv("MULTICA_TOKEN", "test-token")
+
+	stderr := captureStderr(t)
+	defer stderr.restore()
+
+	cmd := newIssueCommentListTestCmd()
+	_ = cmd.Flags().Set("roots-only", "true")
+	_ = cmd.Flags().Set("summary", "true")
+	_ = cmd.Flags().Set("output", "json")
+	_ = cmd.Flags().Set("before", "2026-01-02T00:00:00.000000001Z")
+	_ = cmd.Flags().Set("before-id", "00000000-0000-0000-0000-000000000222")
+
+	if _, err := captureStdout(t, func() error {
+		return runIssueCommentList(cmd, []string{"MUL-1"})
+	}); err != nil {
+		t.Fatalf("runIssueCommentList(--roots-only --before): %v", err)
+	}
+
+	if gotQuery.Get("roots_only") != "true" || gotQuery.Get("summary") != "true" ||
+		gotQuery.Get("before") != "2026-01-02T00:00:00.000000001Z" ||
+		gotQuery.Get("before_id") != "00000000-0000-0000-0000-000000000222" {
+		t.Fatalf("query = %v, want roots_only, summary, before, and before_id forwarded", gotQuery)
+	}
+	errOut := stderr.read()
+	if !strings.Contains(errOut, "Next comment cursor: --before 2026-01-01T00:00:00.000000001Z --before-id 00000000-0000-0000-0000-000000000111") {
+		t.Errorf("stderr missing next cursor: %q", errOut)
+	}
+	if !strings.Contains(errOut, "older root comments were omitted") {
+		t.Errorf("stderr missing root truncation guidance: %q", errOut)
+	}
+}
+
+func TestRunIssueCommentList_ThreadSinceTruncationAdvisesTailAndBefore(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/issues/MUL-1":
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": "issue-1", "identifier": "MUL-1"})
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/comments"):
+			w.Header().Set("X-Comments-Truncated", "true")
+			_, _ = w.Write([]byte("[]"))
+		default:
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL.String())
+			http.Error(w, "unexpected", http.StatusInternalServerError)
+		}
+	}))
+	defer srv.Close()
+
+	t.Setenv("MULTICA_SERVER_URL", srv.URL)
+	t.Setenv("MULTICA_WORKSPACE_ID", "ws-1")
+	t.Setenv("MULTICA_TOKEN", "test-token")
+
+	t.Run("thread + since keeps original since and adds tail + before", func(t *testing.T) {
+		stderr := captureStderr(t)
+		defer stderr.restore()
+
+		cmd := newIssueCommentListTestCmd()
+		_ = cmd.Flags().Set("output", "json")
+		_ = cmd.Flags().Set("thread", "00000000-0000-0000-0000-000000000001")
+		_ = cmd.Flags().Set("since", "2026-01-01T00:00:00Z")
+
+		if _, err := captureStdout(t, func() error {
+			return runIssueCommentList(cmd, []string{"MUL-1"})
+		}); err != nil {
+			t.Fatalf("runIssueCommentList: %v", err)
+		}
+		errOut := stderr.read()
+		if strings.Contains(errOut, "advance --since") {
+			t.Fatalf("thread + since truncation must not advise advancing --since (server retains newest 1999 replies): %q", errOut)
+		}
+		if !strings.Contains(errOut, "keeping the original --since with --tail 50") || !strings.Contains(errOut, "--before / --before-id") {
+			t.Fatalf("stderr = %q, want tail + before continuation guidance", errOut)
+		}
+	})
+
+	t.Run("non-thread since still advises advancing since", func(t *testing.T) {
+		stderr := captureStderr(t)
+		defer stderr.restore()
+
+		cmd := newIssueCommentListTestCmd()
+		_ = cmd.Flags().Set("output", "json")
+		_ = cmd.Flags().Set("since", "2026-01-01T00:00:00Z")
+
+		if _, err := captureStdout(t, func() error {
+			return runIssueCommentList(cmd, []string{"MUL-1"})
+		}); err != nil {
+			t.Fatalf("runIssueCommentList: %v", err)
+		}
+		if errOut := stderr.read(); !strings.Contains(errOut, "advance --since") {
+			t.Fatalf("stderr = %q, want advance --since guidance for chronological since stream", errOut)
+		}
+	})
 }
 
 // TestValidateIssueStatus pins the post-MUL-6243 contract: the CLI validates

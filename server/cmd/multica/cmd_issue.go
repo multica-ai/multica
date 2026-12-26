@@ -848,8 +848,8 @@ func init() {
 	issueCommentListCmd.Flags().Bool("compact", false, "JSON output only: drop response fields that carry no information for a reader — the issue_id echoed from the request path, source_task_id, updated_at when identical to created_at, null-valued fields, empty arrays, and the structured copy of a question card its content already spells out (question_open, question_answered_at, question_answer_comment_id and question_dismissed still report its state). Content and identity fields pass through untouched. Recommended for agent reads; composes with any mode.")
 	issueCommentListCmd.Flags().Bool("summary", false, "Clip each comment's content to a short preview (sets content_truncated) so you can scan a list without pulling full bodies. Composes with any mode.")
 	issueCommentListCmd.Flags().Bool("full", false, "Escape hatch: return every comment in resolved threads verbatim. By default the complete-thread reads (default list, --recent, --thread without --tail) are folded — a resolved thread collapses to its root + conclusion, with the dropped count reported on the root — so you do not pay tokens for settled discussion. Pass --full when you need the folded discussion. No effect on --since/--tail/--roots-only reads, which are never folded.")
-	issueCommentListCmd.Flags().String("before", "", "Cursor (RFC3339Nano timestamp). On the default list: comment cursor (created_at). With --recent: thread cursor (last_activity_at). With --thread + --tail: reply cursor (reply created_at). Read from the X-Multica-Next-Before response header, printed on stderr; must be paired with --before-id.")
-	issueCommentListCmd.Flags().String("before-id", "", "Cursor UUID. On the default list: oldest comment UUID. With --recent: thread root UUID. With --thread + --tail: oldest reply UUID. Read from the X-Multica-Next-Before-Id response header; must be paired with --before.")
+	issueCommentListCmd.Flags().String("before", "", "Cursor (RFC3339Nano timestamp). On the default list or --roots-only (without --since): comment cursor (created_at). With --recent: thread cursor (last_activity_at). With --thread + --tail: reply cursor (reply created_at). Read from the X-Multica-Next-Before response header, printed on stderr; must be paired with --before-id.")
+	issueCommentListCmd.Flags().String("before-id", "", "Cursor UUID. On the default list or --roots-only (without --since): oldest comment UUID. With --recent: thread root UUID. With --thread + --tail: oldest reply UUID. Read from the X-Multica-Next-Before-Id response header; must be paired with --before.")
 
 	// issue runs
 	issueRunsCmd.Flags().String("output", "table", "Output format: table or json")
@@ -3080,8 +3080,8 @@ func runIssueCommentList(cmd *cobra.Command, args []string) error {
 	if rootsOnly && tailSet {
 		return fmt.Errorf("--roots-only and --tail are mutually exclusive")
 	}
-	if rootsOnly && before != "" {
-		return fmt.Errorf("--roots-only does not support --before / --before-id")
+	if rootsOnly && since != "" && before != "" {
+		return fmt.Errorf("--roots-only with --since does not support --before / --before-id")
 	}
 	if tailSet && thread == "" {
 		return fmt.Errorf("--tail requires --thread (it is a thread-scoped limit)")
@@ -3092,7 +3092,7 @@ func runIssueCommentList(cmd *cobra.Command, args []string) error {
 	if before != "" && thread != "" && !tailSet {
 		return fmt.Errorf("--before / --before-id with --thread require --tail (reply cursor)")
 	}
-	if before != "" && since != "" && !recentSet && !(thread != "" && tailSet) {
+	if before != "" && since != "" && !rootsOnly && !recentSet && !(thread != "" && tailSet) {
 		return fmt.Errorf("--since without --recent or --thread + --tail does not support --before / --before-id")
 	}
 
@@ -3175,11 +3175,21 @@ func runIssueCommentList(cmd *cobra.Command, args []string) error {
 	}
 	if respHeaders.Get("X-Comments-Truncated") == "true" {
 		if nb != "" && nbid != "" {
-			fmt.Fprintln(os.Stderr, "Note: older comments were omitted by the response cap; use --before / --before-id to page back (deduplicate by id across pages), or --roots-only --summary to scan threads.")
+			if rootsOnly {
+				fmt.Fprintln(os.Stderr, "Note: older root comments were omitted by the 2000-comment cap; use --before / --before-id to page back.")
+			} else {
+				fmt.Fprintln(os.Stderr, "Note: older comments were omitted by the response cap; use --before / --before-id to page back (deduplicate by id across pages), or --roots-only --summary to scan threads.")
+			}
+		} else if thread != "" {
+			if since != "" {
+				fmt.Fprintln(os.Stderr, "Note: older replies in this thread matching --since were omitted by the 2000-comment cap; re-run keeping the original --since with --tail 50, then follow --before / --before-id to page older replies (deduplicate by id).")
+			} else {
+				fmt.Fprintln(os.Stderr, "Note: older replies in this thread were omitted by the 2000-comment cap; re-run with --tail 50, then follow --before / --before-id to page older replies.")
+			}
 		} else if since != "" {
 			fmt.Fprintln(os.Stderr, "Note: more than 2000 comments matched --since; advance --since to the newest returned created_at and deduplicate by id to continue.")
 		} else {
-			fmt.Fprintln(os.Stderr, "Note: older comments were omitted by the response cap; add --tail with --before / --before-id to page older replies.")
+			fmt.Fprintln(os.Stderr, "Note: older comments were omitted by the response cap; add --tail 50 with --before / --before-id to page older replies.")
 		}
 	}
 	if respHeaders.Get("X-Comments-Context-Incomplete") == "true" {

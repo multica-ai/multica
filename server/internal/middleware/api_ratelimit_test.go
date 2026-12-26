@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/go-redis/redis_rate/v10"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -754,6 +755,77 @@ func TestAPIRateLimitPATByteWeightedCost(t *testing.T) {
 	for i := 0; i < 6; i++ {
 		wantStatus(t, serveBody(sessionRequest(f.bob, f.ws1), 256<<10, true, http.StatusOK), http.StatusOK, "session large response")
 		wantStatus(t, serveBody(taskRequest(f.bob, f.bob, f.ws1, "run"), 256<<10, true, http.StatusOK), http.StatusOK, "task large response")
+	}
+}
+
+func TestAPIRateLimitPATConcurrentLargeResponsesAccumulateDebt(t *testing.T) {
+	f := newAPIRateLimitFixture(t)
+	cfg := APIRateLimitConfig{
+		Action:       entitlement.ActionEnforce,
+		PATPerHour:   6000,
+		PATUnitBytes: DefaultPATUnitBytes,
+	}
+	l := f.limiter(t, cfg, nil)
+
+	probeReq := patRequest(f.alice, "t", "", f.ws1)
+	b, ok := l.bucket(probeReq)
+	if !ok {
+		t.Fatal("expected PAT bucket")
+	}
+	// Leave exactly 4 units in the 6,000/hour bucket (0.6s per unit).
+	preRes, err := l.limiter.AllowN(context.Background(), b.key, redis_rate.Limit{
+		Rate:   6000,
+		Burst:  6000,
+		Period: time.Hour,
+	}, 5996)
+	if err != nil || preRes.Remaining != 4 {
+		t.Fatalf("pre-drain AllowN remaining=%v err=%v, want remaining=4", preRes, err)
+	}
+
+	const workers = 4
+	payload := strings.Repeat("x", 2<<20) // 2 MiB => 32 units (1 pre-charged + 31 extra)
+	var admittedWg sync.WaitGroup
+	admittedWg.Add(workers)
+	releaseWrite := make(chan struct{})
+
+	h := l.Middleware(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		admittedWg.Done()
+		<-releaseWrite
+		w.Header().Set("Content-Length", strconv.Itoa(len(payload)))
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(payload))
+	}))
+
+	recs := make([]*httptest.ResponseRecorder, workers)
+	var doneWg sync.WaitGroup
+	doneWg.Add(workers)
+	for i := 0; i < workers; i++ {
+		go func(idx int) {
+			defer doneWg.Done()
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, patRequest(f.alice, "t", "", f.ws1))
+			recs[idx] = rec
+		}(i)
+	}
+
+	admittedWg.Wait()
+	close(releaseWrite)
+	doneWg.Wait()
+
+	for i, rec := range recs {
+		wantStatus(t, rec, http.StatusOK, "concurrent 2 MiB PAT response")
+		if got := rec.Header().Get("X-RateLimit-Requests-Cost"); got != "32" {
+			t.Fatalf("worker %d X-RateLimit-Requests-Cost = %q, want 32", i, got)
+		}
+	}
+
+	// 4 * 31 = 124 unpaid extra units + 1 unit for the next request = 125 * 0.6s = 75s.
+	// Previously max_debt reused DefaultPATMaxExtraUnits (64), clamping Retry-After at ~39s.
+	nextRec := httptest.NewRecorder()
+	h.ServeHTTP(nextRec, patRequest(f.alice, "t", "", f.ws1))
+	wait := retryAfter(t, nextRec)
+	if wait < 72 || wait > 78 {
+		t.Fatalf("Retry-After after 4 concurrent 2 MiB responses = %ds, want ~75s (124 accumulated extra units, not clamped at 64/39s)", wait)
 	}
 }
 
