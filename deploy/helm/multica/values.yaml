@@ -1,27 +1,33 @@
 # -----------------------------------------------------------------------------
 # Container images
 # -----------------------------------------------------------------------------
+# Set digest to a registry SHA-256 digest to pin an image. It takes precedence
+# over tag. For multi-platform deployments use the OCI index digest.
 images:
   backend:
     repository: ghcr.io/multica-ai/multica-backend
     # Empty defaults to Chart.appVersion. Released OCI charts set appVersion to
     # the Git tag (for example v0.3.5), so installs use matching app images.
     tag: ""
+    digest: ""
     pullPolicy: IfNotPresent
   frontend:
     repository: ghcr.io/multica-ai/multica-web
     # Empty defaults to Chart.appVersion. Set explicitly to override.
     tag: ""
+    digest: ""
     pullPolicy: IfNotPresent
   # Only pulled when collab.enabled=true.
   collab:
     repository: ghcr.io/multica-ai/multica-collab
     # Empty defaults to Chart.appVersion. Set explicitly to override.
     tag: ""
+    digest: ""
     pullPolicy: IfNotPresent
   postgres:
     repository: pgvector/pgvector
     tag: pg17
+    digest: ""
     pullPolicy: IfNotPresent
 
 # -----------------------------------------------------------------------------
