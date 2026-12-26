@@ -1325,7 +1325,8 @@
       "copy_tooltip": "Copiar token",
       "cli_hint": "Entre na CLI com:",
       "copy_command_tooltip": "Copiar comando",
-      "done": "Concluído"
+      "done": "Concluído",
+      "qr_hint": "Escaneie para importar este token em outro dispositivo (conta {{account}})."
     },
     "purpose": "Autenticar a CLI e a API.",
     "usage_help": "Uso"

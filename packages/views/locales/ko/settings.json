@@ -1315,7 +1315,8 @@
       "copy_tooltip": "토큰 복사",
       "cli_hint": "다음 명령으로 CLI에 로그인하세요:",
       "copy_command_tooltip": "명령 복사",
-      "done": "완료"
+      "done": "완료",
+      "qr_hint": "다른 기기에 이 토큰을 가져오려면 QR 코드를 스캔하세요 (계정 {{account}})."
     },
     "purpose": "CLI 및 API 인증에 사용합니다.",
     "usage_help": "사용 방법"

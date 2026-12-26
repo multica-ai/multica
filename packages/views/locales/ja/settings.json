@@ -1315,7 +1315,8 @@
       "copy_tooltip": "トークンをコピー",
       "cli_hint": "次のコマンドで CLI にログインできます:",
       "copy_command_tooltip": "コマンドをコピー",
-      "done": "完了"
+      "done": "完了",
+      "qr_hint": "別のデバイスでこのトークンを取り込むにはスキャンしてください（アカウント {{account}}）。"
     },
     "purpose": "CLI と API の認証に使用します。",
     "usage_help": "使い方"

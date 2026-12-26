@@ -1325,7 +1325,8 @@
       "copy_tooltip": "Copy token",
       "cli_hint": "Sign in to the CLI with:",
       "copy_command_tooltip": "Copy command",
-      "done": "Done"
+      "done": "Done",
+      "qr_hint": "Scan to import this token on another device (account {{account}})."
     },
     "purpose": "Authenticate the CLI and API.",
     "usage_help": "Usage"

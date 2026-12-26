@@ -1325,7 +1325,8 @@
       "copy_tooltip": "Copier le jeton",
       "cli_hint": "Connectez-vous au CLI avec :",
       "copy_command_tooltip": "Copier la commande",
-      "done": "Terminé"
+      "done": "Terminé",
+      "qr_hint": "Scannez pour importer ce jeton sur un autre appareil (compte {{account}})."
     },
     "purpose": "S’authentifier auprès du CLI et de l’API.",
     "usage_help": "Utilisation"

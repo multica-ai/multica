@@ -1315,7 +1315,8 @@
       "copy_tooltip": "複製 token",
       "cli_hint": "使用以下命令登入 CLI：",
       "copy_command_tooltip": "複製命令",
-      "done": "完成"
+      "done": "完成",
+      "qr_hint": "掃描二維碼以在其他裝置上匯入此 token（帳戶 {{account}}）。"
     },
     "purpose": "用於 CLI 和 API 身份驗證。",
     "usage_help": "使用方法"
