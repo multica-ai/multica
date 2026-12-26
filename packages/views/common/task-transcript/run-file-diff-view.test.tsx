@@ -509,7 +509,7 @@ it("restores global layout switching, collapse all, sticky headers and syntax hi
   );
   expect(document.querySelector(".hljs-keyword")).toHaveTextContent("func");
   expect(
-    screen.getByRole("button", { name: /a.go/ }).parentElement,
+    screen.getByRole("button", { name: /a.go/ }).parentElement?.parentElement,
   ).toHaveClass("sticky", "top-8");
   const collapse = screen.getByRole("button", { name: "Collapse all" });
   const expand = screen.getByRole("button", { name: "Expand all" });

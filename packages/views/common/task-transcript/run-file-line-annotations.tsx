@@ -69,6 +69,7 @@ interface ComposerState {
  */
 export function useFileLineAnnotations({
   enabled: allowed,
+  visible = true,
   file,
   collectionId,
   rootLabel,
@@ -76,6 +77,7 @@ export function useFileLineAnnotations({
   mode,
 }: {
   enabled: boolean;
+  visible?: boolean;
   file: RunFileChange;
   collectionId: string | null;
   rootLabel: string;
@@ -129,22 +131,23 @@ export function useFileLineAnnotations({
 
   // The bar's list asks for a note by id: open it here when it is this file's.
   const editRequest = value?.editRequest;
-  const placedRef = useRef(placed);
-  placedRef.current = placed;
+  const handledEditSeqRef = useRef<number | null>(null);
   useEffect(() => {
-    if (!editRequest) return;
-    const entry = placedRef.current.find((candidate) => candidate.annotation.id === editRequest.id);
-    if (entry) setComposer({ annotation: entry.annotation, existing: true, lines: entry.lines });
-  }, [editRequest]);
+    if (!visible || !editRequest || handledEditSeqRef.current === editRequest.seq) return;
+    const entry = placed.find((candidate) => candidate.annotation.id === editRequest.id);
+    if (!entry) return;
+    handledEditSeqRef.current = editRequest.seq;
+    setComposer({ annotation: entry.annotation, existing: true, lines: entry.lines });
+  }, [editRequest, placed, visible]);
   const annotationFocusRequest = value?.focusRequest;
   const handledFocusSeqRef = useRef<number | null>(null);
   useEffect(() => {
-    if (!annotationFocusRequest || handledFocusSeqRef.current === annotationFocusRequest.seq) return;
+    if (!visible || !annotationFocusRequest || handledFocusSeqRef.current === annotationFocusRequest.seq) return;
     const entry = placed.find((candidate) => candidate.annotation.id === annotationFocusRequest.id);
     if (!entry) return;
     handledFocusSeqRef.current = annotationFocusRequest.seq;
     returnFocus(entry.lines);
-  }, [annotationFocusRequest, placed]);
+  }, [annotationFocusRequest, placed, visible]);
   // Let the recipient preview see the note being written, as the reply box does.
   const setPendingNote = value?.setPendingNote;
   const pendingNote = composer && !composer.existing ? composer.annotation : null;

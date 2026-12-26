@@ -244,20 +244,33 @@ function RunFiles({
       });
     });
   }, [runtimeHealth, wsId, taskId, collectionId, queryClient]);
-  // The annotation list opens a note in its file: make sure that file is open.
+  // The annotation list opens or focuses a note in its file: reveal both its
+  // directory group and the file card.
   const annotations = useRunAnnotations();
+  const revealAnnotatedFile = (annotationId: string) => {
+    const fileId = annotations?.annotations.find((a) => a.id === annotationId)?.diff?.fileId;
+    if (!fileId) return;
+    const targetFile = files.find(({ file }) => file.id === fileId)?.file;
+    if (targetFile) {
+      setCollapsedGroups((current) => {
+        if (!current.has(targetFile.rootId)) return current;
+        const next = new Set(current);
+        next.delete(targetFile.rootId);
+        return next;
+      });
+    }
+    setExpanded((current) => (current.has(fileId) ? current : new Set(current).add(fileId)));
+  };
   const editRequest = annotations?.editRequest;
   useEffect(() => {
     if (!editRequest || !annotations) return;
-    const fileId = annotations.annotations.find((a) => a.id === editRequest.id)?.diff?.fileId;
-    if (fileId) setExpanded((current) => (current.has(fileId) ? current : new Set(current).add(fileId)));
+    revealAnnotatedFile(editRequest.id);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- one request opens once
   }, [editRequest]);
   const focusRequest = annotations?.focusRequest;
   useEffect(() => {
     if (!focusRequest || !annotations) return;
-    const fileId = annotations.annotations.find((a) => a.id === focusRequest.id)?.diff?.fileId;
-    if (fileId) setExpanded((current) => (current.has(fileId) ? current : new Set(current).add(fileId)));
+    revealAnnotatedFile(focusRequest.id);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- one request opens once
   }, [focusRequest]);
   const collectionStatus = collection
@@ -517,6 +530,7 @@ function RunFiles({
                           taskId={taskId}
                           collectionId={collectionId}
                           mode={mode}
+                          groupCollapsed={groupCollapsed}
                           expanded={expanded.has(file.id)}
                           autoReloading={autoReloading.has(file.id)}
                           onToggle={() =>
@@ -658,6 +672,7 @@ function FileCard({
   taskId,
   collectionId,
   mode,
+  groupCollapsed,
   expanded,
   autoReloading,
   onToggle,
@@ -677,6 +692,7 @@ function FileCard({
   taskId: string;
   collectionId: string | null;
   mode: GitHubSplitMode;
+  groupCollapsed: boolean;
   expanded: boolean;
   autoReloading: boolean;
   onToggle: () => void;
@@ -771,7 +787,8 @@ function FileCard({
     >
       <div
         className={cn(
-          "relative sticky top-8 z-2 flex items-center gap-1.5 bg-surface px-3 py-2",
+          "relative sticky top-8 z-2 flex items-center gap-x-1.5 gap-y-1.5 bg-surface px-3 py-2",
+          noteCount > 0 && "flex-wrap @[480px]/file-diff:flex-nowrap",
           expanded ? "rounded-t-md border-b" : "rounded-md",
         )}
       >
@@ -783,49 +800,56 @@ function FileCard({
           data-testid="run-file-diff-row-rest"
           className="absolute inset-0 z-0 cursor-pointer"
         />
-        <CollapsibleTrigger className="relative z-1 flex min-w-0 cursor-pointer items-center gap-1.5 text-left">
-          <ChevronRight
-            aria-hidden
-            className={cn("h-3.5 w-3.5 shrink-0", expanded && "rotate-90")}
-          />
-          <span
-            className={cn(
-              "shrink-0 rounded-full px-1.5 py-px text-micro",
-              file.change === "added"
-                ? "bg-success/15 text-success"
-                : file.change === "deleted"
-                  ? "bg-destructive/15 text-destructive"
-                  : file.change === "modified"
-                    ? "bg-info/15 text-info"
-                    : file.change === "mode_changed"
-                      ? "bg-warning/15 text-warning"
-                      : "bg-muted text-muted-foreground",
-            )}
-          >
-            {label}
-          </span>
-          <span
-            className="min-w-0 truncate font-mono text-caption"
-            title={`${rootLabel} / ${file.path}`}
-          >
-            {shortenTracePath(file.path.replaceAll("\\", "/"))}
-          </span>
-        </CollapsibleTrigger>
-        <div className="relative z-1 flex shrink-0 items-center gap-1.5">
-          <CopyPathButton path={copyPath} />
-          {openTarget && opener ? (
-            <OpenPathButton
-              path={openTarget}
-              opener={opener}
-              openerLabel={openerLabel}
-              onOpen={onOpen}
+        <div
+          className={cn(
+            "relative z-1 flex min-w-0 items-center gap-1.5",
+            noteCount > 0 && "basis-full @[480px]/file-diff:basis-auto",
+          )}
+        >
+          <CollapsibleTrigger className="flex min-w-0 cursor-pointer items-center gap-1.5 overflow-hidden text-left">
+            <ChevronRight
+              aria-hidden
+              className={cn("h-3.5 w-3.5 shrink-0", expanded && "rotate-90")}
             />
-          ) : null}
+            <span
+              className={cn(
+                "shrink-0 rounded-full px-1.5 py-px text-micro",
+                file.change === "added"
+                  ? "bg-success/15 text-success"
+                  : file.change === "deleted"
+                    ? "bg-destructive/15 text-destructive"
+                    : file.change === "modified"
+                      ? "bg-info/15 text-info"
+                      : file.change === "mode_changed"
+                        ? "bg-warning/15 text-warning"
+                        : "bg-muted text-muted-foreground",
+              )}
+            >
+              {label}
+            </span>
+            <span
+              className="min-w-0 truncate font-mono text-caption"
+              title={`${rootLabel} / ${file.path}`}
+            >
+              {shortenTracePath(file.path.replaceAll("\\", "/"))}
+            </span>
+          </CollapsibleTrigger>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <CopyPathButton path={copyPath} />
+            {openTarget && opener ? (
+              <OpenPathButton
+                path={openTarget}
+                opener={opener}
+                openerLabel={openerLabel}
+                onOpen={onOpen}
+              />
+            ) : null}
+          </div>
         </div>
         {noteCount > 0 ? (
           <span
             data-testid="run-file-diff-note-count"
-            className="pointer-events-none relative z-1 flex shrink-0 items-center gap-1 rounded-full bg-brand/10 px-1.5 py-px text-micro text-brand"
+            className="pointer-events-none relative z-1 ml-5 flex shrink-0 items-center gap-1 rounded-full bg-brand/10 px-1.5 py-px text-micro text-brand @[480px]/file-diff:ml-0"
           >
             <MessageSquare aria-hidden className="size-3" />
             {tIssues(($) => $.reply.annotations.count, { count: noteCount })}
@@ -970,6 +994,7 @@ function FileCard({
                   file={data}
                   manifest={file}
                   annotatable
+                  visible={!groupCollapsed}
                   collectionId={collectionId}
                   rootLabel={rootLabel}
                   mode={mode}
@@ -987,6 +1012,7 @@ function MountedDiff({
   file,
   manifest,
   annotatable,
+  visible,
   collectionId,
   rootLabel,
   mode,
@@ -999,6 +1025,8 @@ function MountedDiff({
   mode: GitHubSplitMode;
   /** Only mounted, readable bodies can offer annotations. */
   annotatable: boolean;
+  /** False while the enclosing directory group is hidden/collapsed. */
+  visible: boolean;
 }) {
   const { t } = useT("agents");
   const collapsed = useMemo(
@@ -1012,6 +1040,7 @@ function MountedDiff({
   const items = useRenderedDiffItems(collapsed, expanded);
   const lineSelection = useFileLineAnnotations({
     enabled: annotatable,
+    visible,
     file: manifest,
     collectionId,
     rootLabel,
