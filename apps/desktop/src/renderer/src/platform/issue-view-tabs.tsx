@@ -1,4 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { restoreWorkspaceView } from "@multica/core/issue-views/use-active-view";
 import { useWorkspaceId } from "@multica/core/hooks";
 import {
   issueViewContainerKey,
@@ -50,6 +52,7 @@ export function __resetIssueViewTabsForTests(): void {
 export function IssueViewUrlSync({ scope, children }: { scope: IssueViewScope; children: React.ReactNode }) {
   const wsId = useWorkspaceId();
   const navigation = useNavigation();
+  const client = useQueryClient();
   const containerKey = issueViewContainerKey(wsId, scope);
   const urlView = navigation.searchParams.get("view");
   const activeViewId = useActiveIssueViewStore((s) => s.active[containerKey] ?? null);
@@ -70,9 +73,28 @@ export function IssueViewUrlSync({ scope, children }: { scope: IssueViewScope; c
     const mounting = seenUrlView.current === undefined;
     if (urlView === seenUrlView.current) return;
     seenUrlView.current = urlView;
-    if (!mounting || urlView) setActive(containerKey, urlView);
+    if (!mounting || urlView !== null) setActive(containerKey, urlView || null, "sync");
     setAdopting(false);
   }, [containerKey, urlView, navigation.pathname, setActive]);
+
+  // Only the initial workspace tab can use a fallback. Keep new tabs,
+  // parked tabs, history entries and explicit links independent.
+  useLayoutEffect(() => {
+    if (scope.scope_type !== "workspace") return;
+    const state = useTabStore.getState();
+    const slug = state.activeWorkspaceSlug;
+    const tab = getActiveTab(state);
+    if (
+      !slug || !tab || tabViews.has(tab.id) ||
+      state.byWorkspace[slug]?.tabs.length !== 1 ||
+      tab.history.stack.length !== 1 ||
+      tab.url !== `/${slug}/issues`
+    ) return;
+    return restoreWorkspaceView(wsId, client, () => {
+      const current = getActiveTab(useTabStore.getState());
+      return current?.id === tab.id && current.url === tab.url;
+    });
+  }, [client, scope.scope_type, wsId]);
 
   useEffect(() => {
     if (navigation.pathname !== page.current?.pathname) return;

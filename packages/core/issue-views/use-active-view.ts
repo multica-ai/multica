@@ -1,13 +1,15 @@
 "use client";
 
 import { useCallback } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, type QueryClient } from "@tanstack/react-query";
+import { useAuthStore } from "../auth";
 import type { IssueView } from "../api/schemas";
 import { issueViewListOptions, type IssueViewScope } from "./queries";
 import {
   issueViewContainerKey,
   useActiveIssueViewStore,
 } from "./active-view-store";
+import { lastViewKey, readLastView, rememberView } from "./last-view";
 import { filteredBuiltinView } from "./builtin-issue-views";
 
 const EMPTY_VIEWS: IssueView[] = [];
@@ -46,8 +48,8 @@ export function useActiveIssueView(
     !activeView;
 
   const setActive = useCallback(
-    (viewId: string | null) => {
-      if (containerKey) setActiveInStore(containerKey, viewId);
+    (viewId: string | null, source?: "missing") => {
+      if (containerKey) setActiveInStore(containerKey, viewId, source);
     },
     [containerKey, setActiveInStore],
   );
@@ -64,4 +66,52 @@ export function useActiveIssueView(
     setActive,
     missing,
   };
+}
+
+/** Called only for a fresh, unqualified workspace entry. The caller owns
+ * navigation and cancels the pending lookup on leaving that entry. */
+export function restoreWorkspaceView(
+  wsId: string,
+  client: QueryClient,
+  isCurrentEntry: () => boolean,
+) {
+  const scope = { scope_type: "workspace" } as const;
+  const container = issueViewContainerKey(wsId, scope);
+  const { active, setActive } = useActiveIssueViewStore.getState();
+  if (active[container]) return;
+  const key = lastViewKey(container);
+  const id = key && readLastView(key);
+  if (!key || !id) return;
+  if (filteredBuiltinView(id)) {
+    setActive(container, id, "sync");
+    return;
+  }
+
+  // A cached list can predate a permission change. Join any in-flight
+  // request for this surface and never put an unverified id into the URL.
+  let cancelled = false;
+  void client.fetchQuery({ ...issueViewListOptions(wsId, scope), staleTime: 0 }).then(
+    (views) => {
+      // Even selecting All issues while already on All issues replaces the
+      // map. So does switching desktop tabs or clearing a session.
+      if (
+        cancelled || !isCurrentEntry() ||
+        active !== useActiveIssueViewStore.getState().active ||
+        lastViewKey(container) !== key ||
+        readLastView(key) !== id
+      ) return;
+      const userId = useAuthStore.getState().user?.id;
+      const available = views.some((view) =>
+        view.id === id && view.workspace_id === wsId && view.scope_type === "workspace" &&
+        (view.visibility === "workspace" || view.owner_id === userId),
+      );
+      if (available) {
+        setActive(container, id, "sync");
+      } else {
+        rememberView(key, null);
+      }
+    },
+    () => { /* An offline request says nothing about access. Retry on the next entry. */ },
+  );
+  return () => { cancelled = true; };
 }

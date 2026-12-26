@@ -176,7 +176,7 @@ export function useIssueViewActions() {
         deleteView.mutateAsync(view.id).then(() => {
           const target = issueViewTarget(wsId, view, paths);
           const active = useActiveIssueViewStore.getState().active[target.containerKey];
-          if (active === view.id) setActive(target.containerKey, null);
+          if (active === view.id) setActive(target.containerKey, null, "missing");
         }),
       [deleteView, paths, setActive, wsId],
     ),
