@@ -985,6 +985,47 @@ func TestRouter_Ingested_InTxMark_FinalizeNone(t *testing.T) {
 	}
 }
 
+// A turn with no text is cancelled when the agent claims it, so a mention with
+// nothing else must reach the agent as something it can answer.
+func TestRouter_BareGroupMentionGivesTheAgentInput(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		edit     func(*channel.InboundMessage)
+		hasMedia bool
+		want     string
+	}{
+		{name: "mention only", want: bareMentionText},
+		{name: "mention with a file", hasMedia: true, want: ""},
+		{name: "direct message", edit: func(m *channel.InboundMessage) { m.Source.ChatType = channel.ChatTypeP2P }, want: ""},
+		{name: "bare /clear", edit: func(m *channel.InboundMessage) { m.CommandText, m.ForceFresh = "/clear", true }, want: ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t)
+			h.media.noMedia = !tc.hasMedia
+			msg := p2pMessage(t)
+			msg.Text = ""
+			msg.Source.ChatType = channel.ChatTypeGroup
+			msg.AddressedToBot = true
+			if tc.edit != nil {
+				tc.edit(&msg)
+			}
+			if err := h.router.Handle(context.Background(), msg); err != nil {
+				t.Fatalf("Handle: %v", err)
+			}
+			got := h.binder.appendedParams().Message
+			if got.Text != tc.want {
+				t.Fatalf("stored text = %q, want %q", got.Text, tc.want)
+			}
+			if title := chatTitleSource(got.Text, got.CommandText, false); tc.want != "" && title != "" {
+				t.Fatalf("chat would be named %q; the next message should name it", title)
+			}
+			if tc.want != "" && !waitFor(time.Second, h.tasks.wasCalled) {
+				t.Fatal("a bare mention must start a run")
+			}
+		})
+	}
+}
+
 func TestRouter_NoMediaMessageSkipsMediaPipeline(t *testing.T) {
 	h := newHarness(t)
 	h.media.noMedia = true
