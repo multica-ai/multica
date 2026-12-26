@@ -46,7 +46,7 @@ func TestReportBackChatRetriesUndeliveredNotice(t *testing.T) {
 					// The next attempt uses the ordinary database pool.
 					starter := c.svc.Tasks.TxStarter
 					c.svc.Tasks.TxStarter = &failNthBeginTxStarter{inner: starter, failOn: failOn}
-					err := c.svc.process(ctx, w.ID)
+					_, err := c.svc.process(ctx, w.ID)
 					c.svc.Tasks.TxStarter = starter
 					if err == nil || !strings.Contains(err.Error(), fmt.Sprintf("injected begin failure #%d", failOn)) {
 						t.Fatalf("enqueue failure = %v", err)
@@ -93,5 +93,44 @@ func TestReportBackChatRetriesUndeliveredNotice(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// Waking a chat now ends its report wait. The turn passes on a report that
+// already came in, and never a stall notice saying the wait stays open.
+func TestReportBackChatWakeNow(t *testing.T) {
+	for _, reported := range []bool{false, true} {
+		t.Run(fmt.Sprintf("reported=%v", reported), func(t *testing.T) {
+			ctx := t.Context()
+			c := newChatWakeupFixture(t)
+			runtime := c.fx.Runtime(t, "Delegate runtime")
+			delegate := c.fx.Agent(t, "Delegate", runtime)
+			issue := c.fx.Issue(t, "Delegated work", testutil.Cols{"assignee_type": "agent", "assignee_id": delegate})
+			t.Cleanup(func() { c.fx.Exec(t, "DELETE FROM report_back WHERE issue_id=$1", issue) })
+			condition, err := json.Marshal(map[string]any{"type": "report", "issue_id": issue, "watchdog_seconds": 3600})
+			if err != nil {
+				t.Fatal(err)
+			}
+			w := c.create(t, ChatWakeupInput{Condition: condition})
+			c.fx.Exec(t, "UPDATE report_back SET watchdog_at=now()-interval '1 second' WHERE wakeup_id=$1", w.ID)
+			if reported {
+				c.fx.Exec(t, "UPDATE report_back SET final_status='done',final_summary='All green',final_at=now() WHERE wakeup_id=$1", w.ID)
+			}
+			c.at(time.Now())
+			got, err := c.svc.WakeNow(ctx, w.ChatSessionID, w.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Status != "fired" || got.EndReason.String != ChatWakeupReasonManual {
+				t.Fatalf("woken wait = %s (%s)", got.Status, got.EndReason.String)
+			}
+			_, input := c.turn(t, got)
+			if strings.Contains(input.Content, "stays open") {
+				t.Fatalf("the turn says an ended wait stays open:\n%s", input.Content)
+			}
+			if has := strings.Contains(input.Content, "All green"); has != reported {
+				t.Fatalf("report in the turn = %v, want %v:\n%s", has, reported, input.Content)
+			}
+		})
 	}
 }

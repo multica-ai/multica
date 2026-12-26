@@ -748,7 +748,7 @@ func (s *ReportBackService) wake(ctx context.Context, kind string, issueRule db.
 		_ = issues.dispatch(context.WithoutCancel(ctx), issueRule)
 	case "chat":
 		chats := ChatWakeupService{Tasks: s.Tasks}
-		_ = chats.process(context.WithoutCancel(ctx), wakeupID)
+		_, _ = chats.process(context.WithoutCancel(ctx), wakeupID)
 	}
 }
 

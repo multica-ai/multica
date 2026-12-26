@@ -222,7 +222,7 @@ func TestWakeupCallbackChatSurvivesAFailedEnqueue(t *testing.T) {
 	due()
 	starter := f.svc.Tasks.TxStarter
 	f.svc.Tasks.TxStarter = &failNthBeginTxStarter{inner: starter, failOn: 2}
-	err := f.svc.process(ctx, w.ID)
+	_, err := f.svc.process(ctx, w.ID)
 	f.svc.Tasks.TxStarter = starter
 	if err == nil || !strings.Contains(err.Error(), "injected begin failure #2") {
 		t.Fatalf("enqueue failure = %v", err)

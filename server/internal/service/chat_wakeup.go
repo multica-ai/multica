@@ -1652,7 +1652,13 @@ func (s *ChatWakeupService) WakeNow(ctx context.Context, sessionID, id pgtype.UU
 					return err
 				}
 			}
-			if _, _, obs, evalErr := s.evaluateChatCondition(ctx, tx, qtx, w); evalErr == nil {
+			if isReportCondition(w.Condition) {
+				// This turn ends the wait, so only an outcome that ends it too
+				// is passed on: a watchdog notice says the wait stays open.
+				if st, evalErr := evaluateReport(ctx, tx, qtx, w.WorkspaceID, w.Condition, s.clock()); evalErr == nil && st.ends {
+					observed = st.observed
+				}
+			} else if _, _, obs, evalErr := s.evaluateChatCondition(ctx, tx, qtx, w); evalErr == nil {
 				observed = obs
 			}
 		}
