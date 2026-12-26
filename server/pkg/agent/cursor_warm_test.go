@@ -336,6 +336,64 @@ func TestCursorWarmPromptTimeSessionNotFoundRejectsResume(t *testing.T) {
 	}
 }
 
+// TestCursorWarmPoolHitAcrossPerTaskEnvPaths pins the per-task env exclusion
+// in the warm fingerprint: the daemon rebuilds the child env for every run,
+// and CURSOR_DATA_DIR is a per-task path by construction — the managed-mcp
+// auth copy under the task env root. Hashed, it makes the pool miss every
+// Cursor turn, and every follow-up message falls back to a cold session/load.
+// The second turn must hit the parked process, and the overlay must still
+// deliver the current run's volatile credentials while the static env stays
+// stripped of them.
+func TestCursorWarmPoolHitAcrossPerTaskEnvPaths(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell-script fake binary requires a POSIX shell")
+	}
+
+	dir := t.TempDir()
+	spawnLog := filepath.Join(dir, "spawns.log")
+	turnFile := filepath.Join(dir, "turns.txt")
+
+	fakeCursor := filepath.Join(dir, "cursor-agent")
+	writeTestExecutable(t, fakeCursor, []byte(fakeCursorWarmScript(spawnLog, turnFile)))
+
+	pool := newCursorWarmTestPool(t)
+
+	// Each run gets fresh per-task paths, exactly as the daemon's per-run
+	// environment rebuild produces them.
+	runTurn := func(taskID, token, cursorDataDir string) Result {
+		b := newCursorWarmBackend(t, fakeCursor, pool, map[string]string{
+			"CURSOR_DATA_DIR": cursorDataDir,
+		}, taskID, token)
+		return runCursorWarmTurn(t, b, dir, taskID, "ses-warm-1", "brief-v1", "")
+	}
+
+	// Turn 1: cold spawn, parked under its session id.
+	r1 := runTurn("task-1", "mat_t1", "/task-1/env/cursor-data")
+	if r1.Status != "completed" {
+		t.Fatalf("Turn 1 result = %+v", r1)
+	}
+	if n := countFileLines(t, spawnLog); n != 1 {
+		t.Fatalf("expected 1 spawn after Turn 1, got %d", n)
+	}
+
+	// Turn 2: the per-task path moved; the fingerprint must not notice. The
+	// overlay hands the parked process the new run's credentials, while its
+	// static env stays stripped of every volatile key.
+	r2 := runTurn("task-2", "mat_t2", "/task-2/env/cursor-data")
+	if r2.Status != "completed" || r2.SessionID != "ses-warm-1" {
+		t.Fatalf("Turn 2 result = %+v", r2)
+	}
+	if !strings.Contains(r2.Output, "turn=2 token=mat_t2 task=task-2") {
+		t.Fatalf("Turn 2 output = %q (expected the parked process serving turn 2)", r2.Output)
+	}
+	if !strings.Contains(r2.Output, "static=EMPTY/EMPTY") {
+		t.Fatalf("Turn 2 output = %q (static env must stay stripped of per-task paths)", r2.Output)
+	}
+	if n := countFileLines(t, spawnLog); n != 1 {
+		t.Fatalf("per-task env paths leaked into the fingerprint: %d spawns across two turns", n)
+	}
+}
+
 func TestCursorWarmSessionLoadRejectedFallsBackCold(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("shell-script fake binary requires a POSIX shell")
