@@ -610,6 +610,7 @@ Migration from CSV parsing: replace `--attachment a,b` with `--attachment a --at
 | | `progress <id>` | Show project progress, weekly history, forecast, and breakdown | `--history`, `--by` (`assignee` or `label`), `--output` (`table` or `json`) |
 | | `activity <id>` | List recent changes across the project's issues, newest first | `--limit`, `--before` (`next_cursor` from JSON output), `--output` (`table` or `json`) |
 | | `status <id> <status>` | Change project status | |
+| | `skill list/add/remove <project-id>` | [Manage project skills](/skills#project-skills) | `add --skill <skill-id-or-name>`, `remove <skill-id>` |
 | | `archive/restore <id>` | Archive or restore a project. Archived projects are hidden from `list`, accept no new issues, and pause the autopilots that file into them | `list --archived` lists only archived projects |
 | | `resource list/add/update/remove` | Manage project resources | `--type`, `--url`, `--default-branch-hint`, `--ref`, `--sparse-paths` (`github_repo`), `--clear-sparse-paths` (`update`, `github_repo`), `--local-path`, `--daemon-id`, `--execution-mode` (`in_place` / `worktree` for a local directory) |
 | | `member list/add/remove` | List, add, or remove the members of a private project. Only `owner`/`admin` members on the list and the project's access manager can add or remove; agents cannot change access | `add <project-id> <member>...`, `remove <project-id> <member>`; a member is a name, email, or user ID |

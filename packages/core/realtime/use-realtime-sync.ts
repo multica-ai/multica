@@ -1114,7 +1114,14 @@ export function useRealtimeSync(
       },
       skill: () => {
         const wsId = getCurrentWsId();
-        if (wsId) qc.invalidateQueries({ queryKey: workspaceKeys.skills(wsId) });
+        if (wsId) {
+          qc.invalidateQueries({ queryKey: workspaceKeys.skills(wsId) });
+          // Project summaries must lose a revoked skill as soon as the catalog does.
+          qc.invalidateQueries({
+            queryKey: projectKeys.all(wsId),
+            predicate: (query) => query.queryKey.at(-1) === "skills",
+          });
+        }
       },
       project: () => {
         const wsId = getCurrentWsId();

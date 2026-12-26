@@ -12,6 +12,7 @@ export const projectKeys = {
     [...projectKeys.all(wsId), "detail", id] as const,
   checkin: (wsId: string, id: string, sessionId: string) =>
     [...projectKeys.detail(wsId, id), "checkin", sessionId] as const,
+  skills: (wsId: string, id: string) => [...projectKeys.detail(wsId, id), "skills"] as const,
   members: (wsId: string, id: string) => [...projectKeys.detail(wsId, id), "members"] as const,
   subscription: (wsId: string, id: string) =>
     [...projectKeys.detail(wsId, id), "subscription"] as const,
@@ -22,6 +23,14 @@ export const projectKeys = {
   // refresh the activity feed.
   activity: (wsId: string, id: string) => [...projectKeys.detail(wsId, id), "activity"] as const,
 };
+
+export function projectSkillsOptions(wsId: string, projectId: string) {
+  return queryOptions({
+    queryKey: projectKeys.skills(wsId, projectId),
+    queryFn: () => api.listProjectSkills(projectId),
+    retry: false,
+  });
+}
 
 // The cached list includes archived projects: it doubles as the id → project
 // lookup for every issue row, breadcrumb and filter chip, and an issue in an

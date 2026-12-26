@@ -48,7 +48,7 @@ func (s *PluginService) InstallSkillResources(ctx context.Context, queries *db.Q
 	if err != nil {
 		return &PluginError{Kind: PluginErrorUnavailable, Message: "prune plugin skills", Err: err}
 	}
-	if err := queries.DeleteSkillDependents(ctx, pruned); err != nil {
+	if err := queries.DeleteSkillDependents(ctx, db.DeleteSkillDependentsParams{WorkspaceID: installation.WorkspaceID, SkillIds: pruned}); err != nil {
 		return &PluginError{Kind: PluginErrorUnavailable, Message: "prune plugin skills", Err: err}
 	}
 	if len(resources) == 0 {

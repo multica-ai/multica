@@ -1,4 +1,12 @@
 {
+  "skills": {
+    "title": "Skills",
+    "add": "Add skill",
+    "empty": "Skills you add here apply to issues in this project.",
+    "remove": "Remove {{name}} from project",
+    "load_failed": "Couldn’t load skills",
+    "save_failed": "Couldn’t update project skills"
+  },
   "lead_reply": "New reply from lead",
   "lead_failed": "Lead run failed",
   "wakeup": {

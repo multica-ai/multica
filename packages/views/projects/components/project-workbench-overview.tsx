@@ -44,6 +44,7 @@ import { ProjectAccessControl } from "./project-access";
 import { ProjectDueDatePicker } from "./project-due-date-picker";
 import { ProjectLeadPicker } from "./project-lead-picker";
 import { ProjectLeadValue } from "./project-lead-value";
+import { ProjectSkillsSection } from "./project-skills-section";
 import { ProjectResourcesSection } from "./project-resources-section";
 import { ProjectStartDatePicker } from "./project-start-date-picker";
 
@@ -385,6 +386,9 @@ export function ProjectWorkbenchOverview({
             readOnly={isArchived}
             defaultOpen={false}
           />
+        </div>
+        <div className="border-t border-border/60 pt-5">
+          <ProjectSkillsSection key={project.id} projectId={project.id} archived={isArchived} defaultOpen={false} />
         </div>
       </div>
     </div>

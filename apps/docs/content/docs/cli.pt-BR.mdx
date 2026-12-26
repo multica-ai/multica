@@ -595,6 +595,7 @@ Migração da análise em CSV: substitua `--attachment a,b` por `--attachment a 
 | | `progress <id>` | Exibir progresso do projeto, histórico semanal, previsão e detalhamento | `--history`, `--by` (`assignee` ou `label`), `--output` (`table` ou `json`) |
 | | `activity <id>` | Listar alterações recentes nas tarefas do projeto, mais recentes primeiro | `--limit`, `--before` (`next_cursor` da saída JSON), `--output` (`table` ou `json`) |
 | | `status <id> <status>` | Alterar status do projeto | |
+| | `skill list/add/remove <project-id>` | [Gerenciar skills do projeto](/skills#project-skills) | `add --skill <skill-id-or-name>`, `remove <skill-id>` |
 | | `archive/restore <id>` | Arquivar ou restaurar um projeto. Projetos arquivados ficam ocultos de `list`, não aceitam novas tarefas e pausam as automações que criam tarefas neles | `list --archived` lista apenas projetos arquivados |
 | | `resource list/add/update/remove` | Gerenciar recursos do projeto | `--type`, `--url`, `--default-branch-hint`, `--ref`, `--sparse-paths` (`github_repo`), `--clear-sparse-paths` (`update`, `github_repo`), `--local-path`, `--daemon-id`, `--execution-mode` (`in_place` / `worktree` para diretório local) |
 | | `member list/add/remove` | Listar, adicionar ou remover membros de um projeto privado. Apenas `owner`/`admin` na lista e o gestor de acesso do projeto podem adicionar ou remover; agentes não podem alterar acesso | `add <project-id> <member>...`, `remove <project-id> <member>`; um membro é nome, e-mail ou ID de usuário |

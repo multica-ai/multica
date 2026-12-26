@@ -2137,6 +2137,14 @@ type ProjectResource struct {
 	CreatedBy    pgtype.UUID        `json:"created_by"`
 }
 
+type ProjectSkill struct {
+	WorkspaceID pgtype.UUID        `json:"workspace_id"`
+	ProjectID   pgtype.UUID        `json:"project_id"`
+	SkillID     pgtype.UUID        `json:"skill_id"`
+	BindingID   pgtype.UUID        `json:"binding_id"`
+	CreatedAt   pgtype.Timestamptz `json:"created_at"`
+}
+
 type ProjectSubscriber struct {
 	WorkspaceID pgtype.UUID        `json:"workspace_id"`
 	ProjectID   pgtype.UUID        `json:"project_id"`

@@ -2229,6 +2229,15 @@ export const ProjectMemberSchema = z.object({
   avatar_url: z.string().nullable().default(null),
 }).loose();
 
+export const ProjectSkillsSchema = z.object({
+  skills: z.array(z.object({
+    id: z.string(),
+    name: z.string(),
+    description: z.string().catch(""),
+  })),
+  can_manage: z.boolean().catch(false),
+});
+
 export const ListProjectMembersResponseSchema = z.object({
   members: z.array(ProjectMemberSchema),
   total: z.number(),

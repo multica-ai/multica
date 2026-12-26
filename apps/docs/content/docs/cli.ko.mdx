@@ -587,6 +587,7 @@ HTTP 401, 403 또는 5xx API 오류 메시지 끝에 `(HTTP 401, request_id=…)
 | | `progress <id>` | 프로젝트 진행률, 주간 추이, 완료 예상일, 분포 확인 | `--history`, `--by`(`assignee` 또는 `label`), `--output`(`table` 또는 `json`) |
 | | `activity <id>` | 프로젝트 태스크의 최근 변경 사항을 최신순으로 조회 | `--limit`, `--before`(JSON 출력의 `next_cursor`), `--output`(`table` 또는 `json`) |
 | | `status <id> <status>` | 프로젝트 상태 변경 | |
+| | `skill list/add/remove <project-id>` | [프로젝트 스킬 관리](/skills#project-skills) | `add --skill <skill-id-or-name>`, `remove <skill-id>` |
 | | `archive/restore <id>` | 프로젝트 보관/복원. 보관된 프로젝트는 `list`에 표시되지 않고 새 태스크를 받지 않으며, 그 프로젝트에 태스크를 만드는 자동화는 일시 중지됨 | `list --archived`는 보관된 프로젝트만 표시 |
 | | `resource list/add/update/remove` | 프로젝트 추가 리소스 관리 | `--type`, `--url`, `--default-branch-hint`, `--ref`, `--sparse-paths`(`github_repo`), `--clear-sparse-paths`(`update`, `github_repo`), `--local-path`, `--daemon-id`, `--execution-mode`(로컬 디렉터리의 `in_place` / `worktree`) |
 | | `member list/add/remove` | 비공개 프로젝트의 멤버 조회, 추가, 제거. 추가와 제거는 목록에 있는 `owner`/`admin`과 프로젝트의 접근 관리자만 가능하며, 에이전트는 접근 권한을 바꿀 수 없음 | `add <project-id> <member>...`, `remove <project-id> <member>`; 멤버는 이름, 이메일 또는 사용자 ID |

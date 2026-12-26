@@ -1,4 +1,12 @@
 {
+  "skills": {
+    "title": "스킬",
+    "add": "스킬 추가",
+    "empty": "여기에서 추가한 스킬은 이 프로젝트의 이슈에만 적용됩니다.",
+    "remove": "프로젝트에서 {{name}} 제거",
+    "load_failed": "스킬을 불러올 수 없습니다",
+    "save_failed": "프로젝트 스킬을 업데이트할 수 없습니다"
+  },
   "lead_reply": "리드의 새 답변",
   "lead_failed": "리드 실행 실패",
   "wakeup": {
