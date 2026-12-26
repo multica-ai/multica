@@ -1275,11 +1275,16 @@ func (q *Queries) ListCommentAncestorsForIssue(ctx context.Context, arg ListComm
 const listCommentDescendantsForRoots = `-- name: ListCommentDescendantsForRoots :many
 WITH RECURSIVE descendants(id, depth) AS (
     SELECT c.id, 1::int AS depth
-    FROM comment c
-    WHERE c.parent_id = ANY($3::uuid[])
-      AND c.issue_id = $1
-      AND c.workspace_id = $2
-      AND (c.created_at, c.id) <= ($4::timestamptz, $5::uuid)
+    FROM unnest($3::uuid[]) AS r(root_id)
+    CROSS JOIN LATERAL (
+        SELECT c.id
+        FROM comment c
+        WHERE c.parent_id = r.root_id
+          AND c.issue_id = $1
+          AND c.workspace_id = $2
+          AND (c.created_at, c.id) <= ($4::timestamptz, $5::uuid)
+        OFFSET 0
+    ) c
     UNION
     SELECT ch.id, d.depth + 1
     FROM descendants d

@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -74,39 +75,87 @@ func TestCommentCompletionGenericPlansUsePrimaryKeyAndDeduplicate(t *testing.T) 
 	}
 	descendantSQL := capture.lastSQL
 
-	tx, err := testPool.Begin(ctx)
+	// Build an isolated scratch schema mirroring public.comment's exact indexes
+	// (INCLUDING INDEXES) with analyzed multi-workspace, multi-issue statistics
+	// so plan assertions run under default production planner settings
+	// (enable_seqscan = on) without noise from concurrent test table churn.
+	schema := fmt.Sprintf("comment_completion_plan_%d", time.Now().UnixNano())
+	if _, err := testPool.Exec(ctx, "CREATE SCHEMA "+schema); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = testPool.Exec(context.Background(), "DROP SCHEMA "+schema+" CASCADE")
+	})
+
+	cfg := testPool.Config().ConnConfig.Copy()
+	cfg.RuntimeParams["search_path"] = schema + ",public"
+	conn, err := pgx.ConnectConfig(ctx, cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer tx.Rollback(context.Background())
-	// The shared test tables can be tiny when a single test runs in isolation,
-	// so disable sequential scans to inspect index selection deterministically.
-	if _, err := tx.Exec(ctx, `SET LOCAL enable_seqscan = off`); err != nil {
-		t.Fatal(err)
+	t.Cleanup(func() { _ = conn.Close(context.Background()) })
+
+	for _, stmt := range []string{
+		`CREATE TABLE ` + schema + `.comment (LIKE public.comment INCLUDING DEFAULTS INCLUDING CONSTRAINTS INCLUDING INDEXES)`,
+		`INSERT INTO ` + schema + `.comment (id, issue_id, workspace_id, author_type, author_id, content, type, created_at, updated_at, parent_id)
+		 SELECT md5('root-' || w || '-' || i || '-' || r)::uuid,
+		        md5('issue-' || w || '-' || i)::uuid,
+		        md5('ws-' || w)::uuid,
+		        'member',
+		        md5('user-' || w)::uuid,
+		        'root body ' || r,
+		        'comment',
+		        now() - ((1000 - r) * interval '1 second'),
+		        now() - ((1000 - r) * interval '1 second'),
+		        NULL
+		 FROM generate_series(1, 5) w, generate_series(1, 20) i, generate_series(1, 10) r`,
+		`INSERT INTO ` + schema + `.comment (id, issue_id, workspace_id, author_type, author_id, content, type, created_at, updated_at, parent_id)
+		 SELECT md5('reply-' || w || '-' || i || '-' || r || '-' || k)::uuid,
+		        md5('issue-' || w || '-' || i)::uuid,
+		        md5('ws-' || w)::uuid,
+		        'member',
+		        md5('user-' || w)::uuid,
+		        'reply body ' || k,
+		        'comment',
+		        now() - ((500 - k) * interval '1 second'),
+		        now() - ((500 - k) * interval '1 second'),
+		        md5('root-' || w || '-' || i || '-' || r)::uuid
+		 FROM generate_series(1, 5) w, generate_series(1, 20) i, generate_series(1, 10) r, generate_series(1, 3) k`,
+		`ANALYZE ` + schema + `.comment`,
+	} {
+		if _, err := conn.Exec(ctx, stmt); err != nil {
+			t.Fatalf("scratch fixture: %v\n%s", err, stmt)
+		}
 	}
 
-	explainGeneric := func(sql string) string {
+	explainGeneric := func(sql string) (string, []string) {
 		t.Helper()
-		results, err := tx.Conn().PgConn().Exec(ctx, "EXPLAIN (GENERIC_PLAN, COSTS OFF) "+sql).ReadAll()
+		textRes, err := conn.PgConn().Exec(ctx, "EXPLAIN (GENERIC_PLAN, COSTS OFF) "+sql).ReadAll()
 		if err != nil {
 			t.Fatalf("EXPLAIN (GENERIC_PLAN): %v", err)
 		}
 		var b strings.Builder
-		for _, row := range results[0].Rows {
+		for _, row := range textRes[0].Rows {
 			b.Write(row[0])
 			b.WriteByte('\n')
 		}
-		return b.String()
+		jsonRes, err := conn.PgConn().Exec(ctx, "EXPLAIN (GENERIC_PLAN, COSTS OFF, FORMAT JSON) "+sql).ReadAll()
+		if err != nil {
+			t.Fatalf("EXPLAIN (GENERIC_PLAN, FORMAT JSON): %v", err)
+		}
+		var raw strings.Builder
+		for _, row := range jsonRes[0].Rows {
+			raw.Write(row[0])
+		}
+		return b.String(), collectPlanIndexNames(t, json.RawMessage(raw.String()))
 	}
 
 	t.Run("ListCommentAncestorsForIssue", func(t *testing.T) {
-		plan := explainGeneric(ancestorSQL)
+		plan, indexes := explainGeneric(ancestorSQL)
 		if !strings.Contains(plan, "Recursive Union") {
 			t.Fatalf("expected Recursive Union in plan:\n%s", plan)
 		}
 		for _, forbidden := range []string{
-			"idx_comment_issue",
-			"idx_comment_workspace",
 			"BitmapAnd",
 			"Seq Scan on comment",
 			"Hash Join",
@@ -116,9 +165,14 @@ func TestCommentCompletionGenericPlansUsePrimaryKeyAndDeduplicate(t *testing.T) 
 				t.Errorf("generic plan unexpectedly used %q:\n%s", forbidden, plan)
 			}
 		}
-		// Seed lookup + recursive parent hop + final full-row lookup must all hit comment_pkey with an Index Cond.
-		if got := strings.Count(plan, "comment_pkey"); got != 3 {
-			t.Errorf("expected 3 comment_pkey lookups (seed, recursive parent, final fetch), got %d:\n%s", got, plan)
+		// Seed lookup + recursive parent hop + final full-row lookup must all hit comment_pkey.
+		if len(indexes) != 3 {
+			t.Errorf("expected 3 index lookups, got %v:\n%s", indexes, plan)
+		}
+		for _, idx := range indexes {
+			if !strings.HasSuffix(idx, "comment_pkey") {
+				t.Errorf("unexpected index %q (want comment_pkey):\n%s", idx, plan)
+			}
 		}
 		for _, cond := range []string{
 			"Index Cond: (id = ANY ($",
@@ -133,13 +187,11 @@ func TestCommentCompletionGenericPlansUsePrimaryKeyAndDeduplicate(t *testing.T) 
 	})
 
 	t.Run("ListCommentDescendantsForRoots", func(t *testing.T) {
-		plan := explainGeneric(descendantSQL)
+		plan, indexes := explainGeneric(descendantSQL)
 		if !strings.Contains(plan, "Recursive Union") {
 			t.Fatalf("expected Recursive Union in plan:\n%s", plan)
 		}
 		for _, forbidden := range []string{
-			"idx_comment_issue",
-			"idx_comment_workspace",
 			"BitmapAnd",
 			"Seq Scan on comment",
 			"Hash Join",
@@ -149,14 +201,24 @@ func TestCommentCompletionGenericPlansUsePrimaryKeyAndDeduplicate(t *testing.T) 
 				t.Errorf("generic plan unexpectedly used %q:\n%s", forbidden, plan)
 			}
 		}
-		parentIdxHits := strings.Count(plan, "idx_comment_workspace_issue_parent") + strings.Count(plan, "idx_comment_parent_id")
-		if parentIdxHits != 2 {
-			t.Errorf("expected base and recursive descendant steps to use a parent_id index (2 lookups), got %d:\n%s", parentIdxHits, plan)
+		parentIdxHits := 0
+		pkHits := 0
+		for _, idx := range indexes {
+			switch {
+			case strings.Contains(idx, "workspace_issue_parent") || strings.Contains(idx, "parent_id"):
+				parentIdxHits++
+			case strings.HasSuffix(idx, "comment_pkey"):
+				pkHits++
+			default:
+				t.Errorf("unexpected index %q in generic plan:\n%s", idx, plan)
+			}
+		}
+		if parentIdxHits != 2 || pkHits != 1 {
+			t.Errorf("expected 2 parent_id index lookups and 1 comment_pkey lookup, got indexes=%v:\n%s", indexes, plan)
 		}
 		for _, cond := range []string{
-			"parent_id = ANY ($",
+			"parent_id = r.root_id",
 			"parent_id = d.id",
-			"comment_pkey",
 			"Index Cond: (id = l.id)",
 			"IS DISTINCT FROM",
 		} {
@@ -264,6 +326,9 @@ func TestCommentCompletionGenericPlanConvergingAncestorsAndWideSiblings(t *testi
 			t.Fatalf("seed foreign workspace comment: %v", err)
 		}
 		seedParents = append(seedParents, parseUUID(foreignIssueParent), parseUUID(foreignWsParent))
+		if _, err := testPool.Exec(ctx, `ANALYZE comment`); err != nil {
+			t.Fatalf("ANALYZE comment: %v", err)
+		}
 
 		tx, err := testPool.Begin(ctx)
 		if err != nil {
@@ -308,6 +373,9 @@ func TestCommentCompletionGenericPlanConvergingAncestorsAndWideSiblings(t *testi
 		base := time.Now().UTC().Add(-2 * time.Hour).Truncate(time.Second)
 		rootID := seedCommentRow(t, issueID, base, "wide root", nil, nil)
 		bulkSeedReplies(t, issueID, rootID, base.Add(time.Second), 2000)
+		if _, err := testPool.Exec(ctx, `ANALYZE comment`); err != nil {
+			t.Fatalf("ANALYZE comment: %v", err)
+		}
 
 		throughAt := base.Add(3000 * time.Second)
 		tx, err := testPool.Begin(ctx)
@@ -392,6 +460,37 @@ func findIndexScanNode(t *testing.T, raw json.RawMessage, indexName string) map[
 		idx, _ := m["Index Name"].(string)
 		return idx == indexName
 	})
+}
+
+func collectPlanIndexNames(t *testing.T, raw json.RawMessage) []string {
+	t.Helper()
+	var top []map[string]any
+	if err := json.Unmarshal(raw, &top); err != nil {
+		t.Fatalf("unmarshal explain json: %v", err)
+	}
+	if len(top) == 0 {
+		return nil
+	}
+	var names []string
+	var visit func(node map[string]any)
+	visit = func(node map[string]any) {
+		if node == nil {
+			return
+		}
+		if idx, ok := node["Index Name"].(string); ok && idx != "" {
+			names = append(names, idx)
+		}
+		if plans, ok := node["Plans"].([]any); ok {
+			for _, child := range plans {
+				if cm, ok := child.(map[string]any); ok {
+					visit(cm)
+				}
+			}
+		}
+	}
+	root, _ := top[0]["Plan"].(map[string]any)
+	visit(root)
+	return names
 }
 
 func walkPlanNode(node map[string]any, match func(map[string]any) bool) map[string]any {

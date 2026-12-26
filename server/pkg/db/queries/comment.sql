@@ -112,11 +112,16 @@ ORDER BY d.min_depth ASC, c.created_at ASC, c.id ASC;
 -- generic plans never rescan idx_comment_issue per returned row.
 WITH RECURSIVE descendants(id, depth) AS (
     SELECT c.id, 1::int AS depth
-    FROM comment c
-    WHERE c.parent_id = ANY(@root_ids::uuid[])
-      AND c.issue_id = @issue_id
-      AND c.workspace_id = @workspace_id
-      AND (c.created_at, c.id) <= (@through_at::timestamptz, @through_id::uuid)
+    FROM unnest(@root_ids::uuid[]) AS r(root_id)
+    CROSS JOIN LATERAL (
+        SELECT c.id
+        FROM comment c
+        WHERE c.parent_id = r.root_id
+          AND c.issue_id = @issue_id
+          AND c.workspace_id = @workspace_id
+          AND (c.created_at, c.id) <= (@through_at::timestamptz, @through_id::uuid)
+        OFFSET 0
+    ) c
     UNION
     SELECT ch.id, d.depth + 1
     FROM descendants d
