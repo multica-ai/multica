@@ -187,6 +187,14 @@ Under **Comments**, **Include squad handoffs** controls whether intermediate age
 
 Each request on an issue reports back on its own. A request is one comment or assignment that starts an agent, plus the handoffs and retries that follow from it. Its final report arrives as soon as no agent is working on it, even if another request on the same issue is still running or the agent has scheduled a [wakeup](/issue-wakeups) to continue later.
 
+## Email notifications [#email-notifications]
+
+When the server can send email, Multica also emails you each new inbox notification. **Settings → Notifications → Email notifications** turns this off for the current workspace; it's on by default.
+
+Email follows the inbox: a kind turned off under **Notify me about** sends no email, and neither does a notification that arrives while its issue is snoozed. Each email says what happened on which issue and links to it. Only current workspace members receive them.
+
+If the server has no email configured, the switch shows **Unavailable**. Self-hosted servers set it up in [Environment variables](/environment-variables#email-notifications).
+
 ## Next steps
 
 - [Comments](/comments) — replies, mentions, and discussion threads.
