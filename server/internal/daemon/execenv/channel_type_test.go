@@ -33,21 +33,9 @@ func TestChannelCarriesFiles(t *testing.T) {
 			want:          true,
 		},
 		{
-			// The same adapter on a deployment with no object storage. There
-			// is nothing to read the attachment out of, so the file cannot
-			// travel, and this is the row that an inference from the channel
-			// type gets wrong — it sees "wecom" and promises a delivery.
-			name:          "wecom, on a deployment with no object storage",
-			channelType:   ChannelTypeWecom,
-			serverVerdict: false,
-			want:          false,
-		},
-		{
-			// A daemon new enough to know about WeCom file delivery talking to
-			// a server too old to perform it. The field is absent from the
-			// claim, which decodes as false, and false is the brief that tells
-			// the agent to describe its file in words.
-			name:          "wecom, against a server that predates the capability",
+			// Both an unavailable store and an older server omitting the
+			// capability give the daemon the same false verdict.
+			name:          "wecom without server support for file delivery",
 			channelType:   ChannelTypeWecom,
 			serverVerdict: false,
 			want:          false,
