@@ -19,6 +19,34 @@ func TestParseWorkspaceAutomationSettingsDefaults(t *testing.T) {
 	}
 }
 
+func TestParseWorkspaceAutomationSettingsNullBooleans(t *testing.T) {
+	raw := []byte(`{
+		"automation_silent_on_self_handled": null,
+		"automation_checkin_dedupe_inbox": null,
+		"automation_external_channel_silence": null
+	}`)
+	if got, want := ParseWorkspaceAutomationSettings(raw), ParseWorkspaceAutomationSettings(nil); got != want {
+		t.Fatalf("null booleans should keep defaults, got %+v, want %+v", got, want)
+	}
+}
+
+func TestParseWorkspaceAutomationSettingsMixedBooleans(t *testing.T) {
+	raw := []byte(`{
+		"automation_silent_on_self_handled": "false",
+		"automation_checkin_dedupe_inbox": null,
+		"automation_external_channel_silence": false,
+		"automation_quiet_hours": {"enabled": true, "start": "23:00", "end": "08:00", "timezone": "UTC"}
+	}`)
+	s := ParseWorkspaceAutomationSettings(raw)
+	if !s.SilentOnSelfHandled || !s.CheckinDedupeInbox || s.ExternalChannelSilence {
+		t.Fatalf("only the explicit false should disable a guardrail, got %+v", s)
+	}
+	want := CheckinQuietHours{Enabled: true, Start: "23:00", End: "08:00", Timezone: "UTC"}
+	if s.QuietHours == nil || *s.QuietHours != want {
+		t.Fatalf("unexpected quiet hours: got %+v, want %+v", s.QuietHours, want)
+	}
+}
+
 func TestParseWorkspaceAutomationSettingsCustom(t *testing.T) {
 	raw := []byte(`{
 		"automation_quiet_hours": {"enabled": true, "start": "23:00", "end": "08:00", "timezone": "Asia/Shanghai"},
@@ -64,6 +92,14 @@ func TestValidateWorkspaceAutomationSettings(t *testing.T) {
 		},
 	}); err == nil {
 		t.Fatalf("expected invalid equal start/end to fail")
+	}
+
+	if err := ValidateWorkspaceAutomationSettings(map[string]any{
+		WorkspaceSettingAutomationSilentOnSelfHandled:    nil,
+		WorkspaceSettingAutomationCheckinDedupeInbox:     nil,
+		WorkspaceSettingAutomationExternalChannelSilence: nil,
+	}); err != nil {
+		t.Fatalf("expected null toggles to be accepted, got %v", err)
 	}
 
 	// Non-bool toggle must fail.

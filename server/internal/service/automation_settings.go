@@ -26,7 +26,7 @@ type WorkspaceAutomationSettings struct {
 
 // ParseWorkspaceAutomationSettings extracts automation defaults from raw
 // workspace.settings JSONB. Boolean silence guardrails default to true when
-// omitted; default quiet hours are off until explicitly configured.
+// omitted or null. Quiet hours are off until explicitly configured.
 func ParseWorkspaceAutomationSettings(raw []byte) WorkspaceAutomationSettings {
 	out := WorkspaceAutomationSettings{
 		SilentOnSelfHandled:    true,
@@ -46,23 +46,16 @@ func ParseWorkspaceAutomationSettings(raw []byte) WorkspaceAutomationSettings {
 			out.QuietHours = &h
 		}
 	}
+	// Decode into each default directly. JSON null leaves a bool unchanged,
+	// and a type error in one setting does not affect the others.
 	if v, ok := m[WorkspaceSettingAutomationSilentOnSelfHandled]; ok {
-		var b bool
-		if json.Unmarshal(v, &b) == nil {
-			out.SilentOnSelfHandled = b
-		}
+		_ = json.Unmarshal(v, &out.SilentOnSelfHandled)
 	}
 	if v, ok := m[WorkspaceSettingAutomationCheckinDedupeInbox]; ok {
-		var b bool
-		if json.Unmarshal(v, &b) == nil {
-			out.CheckinDedupeInbox = b
-		}
+		_ = json.Unmarshal(v, &out.CheckinDedupeInbox)
 	}
 	if v, ok := m[WorkspaceSettingAutomationExternalChannelSilence]; ok {
-		var b bool
-		if json.Unmarshal(v, &b) == nil {
-			out.ExternalChannelSilence = b
-		}
+		_ = json.Unmarshal(v, &out.ExternalChannelSilence)
 	}
 	return out
 }
