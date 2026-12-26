@@ -15,7 +15,9 @@ import {
 } from "../../test/issue-detail-harness";
 import { IssueDetail, groupSubIssuesByStage } from "./issue-detail";
 import { IssueSurfaceSelectionProvider, useCreateIssueSurfaceSelection } from "../surface/selection-context";
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach, onTestFinished } from "vitest";
+import { configStore } from "@multica/core/config";
+import { memberListOptions } from "@multica/core/workspace/queries";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClientProvider } from "@tanstack/react-query";
 import type { AgentTask, Issue, IssueStatusEntry, Label, TimelineEntry } from "@multica/core/types";
@@ -1302,6 +1304,45 @@ describe("IssueDetail (sub-issues, subscriptions and timeline filters)", () => {
         ),
       );
     });
+  });
+
+  const member = {
+    id: "member-1", user_id: "user-1", name: "Test User", email: "test@test.com",
+    workspace_id: "ws-1", role: "member", avatar_url: null, created_at: "2026-01-01T00:00:00Z",
+  } as const;
+
+  it.each([
+    ["a guest", [{ ...member, role: "guest" }], mockIssue],
+    ["an unresolved role", [], mockIssue],
+    ["membership in a different workspace", [{ ...member, workspace_id: "ws-2" }], mockIssue],
+    ["an issue from the previous workspace", [member], { ...mockIssue, workspace_id: "ws-2" }],
+  ] as const)("never requests a notification level for %s", async (_, members, issue) => {
+    configStore.getState().setIssueNotifyLevelSupported(true);
+    onTestFinished(() => configStore.getState().setIssueNotifyLevelSupported(false));
+    mockApiObj.listMembers.mockResolvedValue(members);
+    mockApiObj.getIssue.mockResolvedValue(issue);
+    renderIssueDetail();
+
+    // Wait for the Activity header, including its ordinary subscription action.
+    expect(await screen.findByText("Subscribe")).toBeVisible();
+    expect(mockApiObj.issueNotifyLevel).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: /^Notifications/ })).toBeNull();
+  });
+
+  it("shows a member's notification level and hides the cached setting on role loss", async () => {
+    configStore.getState().setIssueNotifyLevelSupported(true);
+    onTestFinished(() => configStore.getState().setIssueNotifyLevelSupported(false));
+    mockApiObj.listMembers.mockResolvedValue([member]);
+    const { queryClient } = renderIssueDetail();
+    expect(await screen.findByRole("button", { name: /Notifications.*Mute/ })).toBeVisible();
+    expect(mockApiObj.issueNotifyLevel).toHaveBeenCalledTimes(1);
+    const guest = { ...member, role: "guest" } as const;
+    mockApiObj.listMembers.mockResolvedValue([guest]);
+    act(() => {
+      queryClient.setQueryData(memberListOptions("ws-1").queryKey, [guest]);
+    });
+    await waitFor(() => expect(screen.queryByRole("button", { name: /^Notifications/ })).toBeNull());
+    expect(mockApiObj.issueNotifyLevel).toHaveBeenCalledTimes(1);
   });
 
   // A guest changes only its own subscription (MUL-9869): it sees who follows

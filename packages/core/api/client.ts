@@ -3000,10 +3000,16 @@ export class ApiClient {
   }
 
   // Subscribers
-  async issueNotifyLevel(issueId: string, level?: IssueNotifyLevel): Promise<IssueNotifyLevel> {
-    const raw = await this.fetch<unknown>(`/api/issues/${issueId}/notify-level`, level
-      ? { method: "PUT", body: JSON.stringify({ notify_level: level }) }
-      : {});
+  async issueNotifyLevel(
+    issueId: string,
+    level?: IssueNotifyLevel,
+    options?: { signal?: AbortSignal; workspace?: WorkspaceScope },
+  ): Promise<IssueNotifyLevel> {
+    const raw = await this.fetch<unknown>(`/api/issues/${issueId}/notify-level`, {
+      headers: workspaceHeader(options?.workspace),
+      signal: options?.signal,
+      ...(level ? { method: "PUT", body: JSON.stringify({ notify_level: level }) } : {}),
+    });
     const result = parseWithFallback<{ notify_level: IssueNotifyLevel } | null>(raw, IssueNotifyLevelSchema, null, {
       endpoint: `${level ? "PUT" : "GET"} /api/issues/:id/notify-level`,
     });

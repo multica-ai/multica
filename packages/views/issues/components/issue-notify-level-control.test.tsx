@@ -36,11 +36,13 @@ it("restores the inherited tier without changing subscription, retaining the sav
     fireEvent.click(await screen.findByRole("menuitemradio", { name: option }));
   };
   await select(/Key updates only/, "Get all activity");
-  await waitFor(() => expect(level).toHaveBeenCalledWith("issue", "all"));
+  const scope = { workspace: { workspaceId: "workspace" } };
+  expect(level).toHaveBeenCalledWith("issue", undefined, { ...scope, signal: expect.any(AbortSignal) });
+  await waitFor(() => expect(level).toHaveBeenCalledWith("issue", "all", scope));
   await select(/All activity/, "Mute");
   await waitFor(() => expect(error).toHaveBeenCalled());
   await select(/All activity/, "Use my settings");
   const restored = await screen.findByRole("button", { name: /Key updates only/ });
   await waitFor(() => expect(restored).toBeEnabled());
-  expect(level).toHaveBeenCalledWith("issue", "default");
+  expect(level).toHaveBeenCalledWith("issue", "default", scope);
 });

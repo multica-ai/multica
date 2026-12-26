@@ -28,11 +28,11 @@ export function IssueNotifyLevelControl({
   const queryKey = issueKeys.notifyLevel(workspaceId, issueId, userId);
   const level = useQuery({
     queryKey,
-    queryFn: () => api.issueNotifyLevel(issueId),
+    queryFn: ({ signal }) => api.issueNotifyLevel(issueId, undefined, { workspace: { workspaceId }, signal }),
     enabled: !!workspaceId && !!issueId && !!userId,
   });
   const update = useMutation({
-    mutationFn: (next: IssueNotifyLevel) => api.issueNotifyLevel(issueId, next),
+    mutationFn: (next: IssueNotifyLevel) => api.issueNotifyLevel(issueId, next, { workspace: { workspaceId } }),
     onSuccess: (saved) => {
       client.setQueryData(queryKey, saved);
     },

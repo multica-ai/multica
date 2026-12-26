@@ -484,6 +484,17 @@ describe("ApiClient schema fallback", () => {
       }
     });
 
+    it("pins notification level reads and writes to the issue workspace", async () => {
+      const client = new ApiClient("https://api.example.test");
+      for (const level of [undefined, "mute"] as const) {
+        stubFetchJson({ notify_level: "mute" });
+        await client.issueNotifyLevel("issue-1", level, { workspace: { workspaceId: "ws-1" } });
+        expect(vi.mocked(fetch).mock.calls[0]?.[1]?.headers).toMatchObject({
+          "X-Workspace-ID": "ws-1", "X-Workspace-Slug": "",
+        });
+      }
+    });
+
     it("rejects unknown or unconfirmed notification levels", async () => {
       const client = new ApiClient("https://api.example.test");
       stubFetchJson({ notify_level: "unknown" });

@@ -87,6 +87,7 @@ import { CreateRunHint } from "../issues/components/create-run-hint";
 import { useStatusLabel } from "../issues/utils/status-label";
 import { useCurrentWorkspace, useWorkspacePaths, issueRouteRef } from "@multica/core/paths";
 import { useWorkspaceId } from "@multica/core/hooks";
+import { isFullWorkspaceMember, useCurrentMember } from "@multica/core/permissions";
 import { useConfigStore } from "@multica/core/config";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
 import {
@@ -334,6 +335,8 @@ export function CreateIssuePanel({
   const fieldFade = useScrollFade(fieldScroll, 16, "horizontal");
 
   const wsId = useWorkspaceId();
+  const { member } = useCurrentMember(wsId);
+  const canSetNotifyLevel = notifySupported && isFullWorkspaceMember(wsId, member);
   const queryClient = useQueryClient();
   const { categoryOf: draftStatusCategory, colorOf, iconOf, isParked } = useIssueStatuses(wsId);
   const statusLabelOf = useStatusLabel(wsId);
@@ -655,7 +658,7 @@ export function CreateIssuePanel({
 
         const issuePayload = {
           title: trimmedTitle,
-          ...(notifySupported && notifyLevel !== "default" ? { notify_level: notifyLevel } : {}),
+          ...(canSetNotifyLevel && notifyLevel !== "default" ? { notify_level: notifyLevel } : {}),
           description,
           ...(autoTitle ? { auto_title: true } : {}),
           status,
@@ -1361,7 +1364,7 @@ export function CreateIssuePanel({
             />
           )}
 
-          {notifySupported && (
+          {canSetNotifyLevel && (
             <IssueNotifyLevelPicker
               value={notifyLevel}
               disabled={submitBusy}
