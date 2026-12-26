@@ -769,21 +769,30 @@ func TestNormalizeDaemonReasonDistinguishesInsufficientBalanceFromRateLimit(t *t
 // TestClassifyAntigravityTransientFailure pins the adapter tag in rule 7
 // (#12700): only the prefix routes agy's mid-turn 404 to the retryable bucket.
 // The bare provider text, which a 404 before any tool ran reports, does not,
-// and real auth or 5xx evidence in the stderr tail still wins.
+// and real auth, quota, capacity, or 5xx evidence in the stderr tail still wins.
 func TestClassifyAntigravityTransientFailure(t *testing.T) {
 	t.Parallel()
 
 	const notFound = "NOT_FOUND (code 404): Requested entity was not found.; agy stderr: error: NOT_FOUND (code 404): Requested entity was not found."
+	const warmLogNotFound = "generating and executing: transport error (NotFound, HTTP 404): Requested entity was not found.: NOT_FOUND (code 404): Requested entity was not found."
+	const warmAttemptlessEOF = `generating and executing: request failed: Post "https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse": unexpected EOF`
 	for _, tc := range []struct {
 		raw  string
 		want Reason
 	}{
 		{raw: AntigravityTransientFailurePrefix + ": " + notFound, want: ReasonAgentProviderNetwork},
 		{raw: "Agy provider request failed mid-turn: " + notFound, want: ReasonAgentProviderNetwork},
+		{raw: AntigravityTransientFailurePrefix + ": " + warmLogNotFound, want: ReasonAgentProviderNetwork},
+		{raw: AntigravityTransientFailurePrefix + ": " + warmAttemptlessEOF, want: ReasonAgentProviderNetwork},
 		{raw: notFound, want: ReasonAgentUnknown},
 		{raw: "bad request: " + AntigravityTransientFailurePrefix, want: ReasonAgentUnknown},
 		{raw: AntigravityTransientFailurePrefix + ": PERMISSION_DENIED (code 403)", want: ReasonAgentProviderAuthOrAccess},
+		{raw: AntigravityTransientFailurePrefix + ": " + notFound + "\nquota exceeded", want: ReasonAgentProviderQuotaLimit},
+		{raw: AntigravityTransientFailurePrefix + ": " + notFound + "\nHTTP 429 rate limit exceeded", want: ReasonAgentProviderCapacityOrRateLimit},
 		{raw: AntigravityTransientFailurePrefix + ": " + notFound + "\nUNAVAILABLE (code 503): service unavailable", want: ReasonAgentProviderServerError},
+		{raw: "NOT_FOUND (code 404): Model gemini-x not found.", want: ReasonAgentModelNotFoundOrUnavailable},
+		{raw: `antigravity model "missing-model" not found in ` + "`agy models`" + `; pick one of: gemini-4-neon-high`, want: ReasonAgentModelNotFoundOrUnavailable},
+		{raw: "agy provider error: " + warmLogNotFound, want: ReasonAgentModelNotFoundOrUnavailable},
 	} {
 		if got := Classify(tc.raw); got != tc.want {
 			t.Errorf("Classify(%q) = %q, want %q", tc.raw, got, tc.want)

@@ -96,16 +96,16 @@ type antigravitySupplementInput struct {
 	claimed bool
 }
 
-func startAntigravitySupplementSession(ctx context.Context, cwd string, hookCommand []string, logger *slog.Logger) (*antigravitySupplementSession, error) {
+// newAntigravityTurnSupplementSession prepares a per-turn steering session
+// backed by a managed .agents/hooks.json without starting its own HTTP server.
+// Warm ACP processes share one process-scoped antigravityWarmHookRelay whose
+// URL and bearer token stay fixed in the child's environment across turns.
+func newAntigravityTurnSupplementSession(ctx context.Context, cwd string, hookCommand []string, logger *slog.Logger) (*antigravitySupplementSession, error) {
 	if strings.TrimSpace(cwd) == "" {
 		return nil, errors.New("antigravity hooks require a working directory")
 	}
 	if len(hookCommand) == 0 || strings.TrimSpace(hookCommand[0]) == "" {
 		return nil, errors.New("antigravity hook relay command is not configured")
-	}
-	token, err := randomHex(32)
-	if err != nil {
-		return nil, err
 	}
 	hooksData, err := antigravityHooksFileData(hookShellCommand(hookCommand))
 	if err != nil {
@@ -114,13 +114,107 @@ func startAntigravitySupplementSession(ctx context.Context, cwd string, hookComm
 	s := &antigravitySupplementSession{
 		ctx:       ctx,
 		logger:    logger,
-		token:     token,
 		hooksPath: filepath.Join(cwd, filepath.FromSlash(AntigravityHooksFile)),
 		hooksData: hooksData,
 	}
 	if err := s.writeHooksFile(); err != nil {
 		return nil, err
 	}
+	return s, nil
+}
+
+// antigravityWarmHookRelay owns one process-scoped loopback HTTP endpoint for a
+// pooled `agy acp` process. Its URL and bearer token live in the child's static
+// environment across turns, while each turn attaches and detaches its own
+// antigravitySupplementSession (and writes/removes .agents/hooks.json for the
+// duration of that turn). When the process is parked or no turn is active, the
+// relay answers "{}" so stray hook calls never block agy or leak guidance across
+// turns.
+type antigravityWarmHookRelay struct {
+	logger *slog.Logger
+	token  string
+	url    string
+	server *http.Server
+
+	mu        sync.Mutex
+	active    *antigravitySupplementSession
+	closeOnce sync.Once
+}
+
+func startAntigravityWarmHookRelay(logger *slog.Logger) (*antigravityWarmHookRelay, error) {
+	token, err := randomHex(32)
+	if err != nil {
+		return nil, err
+	}
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return nil, fmt.Errorf("listen for antigravity hooks: %w", err)
+	}
+	relay := &antigravityWarmHookRelay{
+		logger: logger,
+		token:  token,
+		url:    "http://" + listener.Addr().String() + "/hook",
+	}
+	relay.server = &http.Server{Handler: relay, ReadHeaderTimeout: hookRelayTimeout}
+	go func() { _ = relay.server.Serve(listener) }()
+	return relay, nil
+}
+
+func (r *antigravityWarmHookRelay) setActive(s *antigravitySupplementSession) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	r.active = s
+	r.mu.Unlock()
+}
+
+func (r *antigravityWarmHookRelay) clearActive(s *antigravitySupplementSession) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	if r.active == s {
+		r.active = nil
+	}
+	r.mu.Unlock()
+}
+
+func (r *antigravityWarmHookRelay) currentActive() *antigravitySupplementSession {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.active
+}
+
+func (r *antigravityWarmHookRelay) ServeHTTP(w http.ResponseWriter, req *http.Request) {
+	serveAntigravityHookRequest(w, req, r.token, r.logger, r.currentActive())
+}
+
+func (r *antigravityWarmHookRelay) close() {
+	if r == nil {
+		return
+	}
+	r.closeOnce.Do(func() {
+		r.mu.Lock()
+		r.active = nil
+		r.mu.Unlock()
+		if r.server != nil {
+			_ = r.server.Close()
+		}
+	})
+}
+
+func startAntigravitySupplementSession(ctx context.Context, cwd string, hookCommand []string, logger *slog.Logger) (*antigravitySupplementSession, error) {
+	s, err := newAntigravityTurnSupplementSession(ctx, cwd, hookCommand, logger)
+	if err != nil {
+		return nil, err
+	}
+	token, err := randomHex(32)
+	if err != nil {
+		s.removeHooksFile()
+		return nil, err
+	}
+	s.token = token
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		s.removeHooksFile()
@@ -364,11 +458,15 @@ func (s *antigravitySupplementSession) receipt(marker string) {
 }
 
 func (s *antigravitySupplementSession) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	serveAntigravityHookRequest(w, r, s.token, s.logger, s)
+}
+
+func serveAntigravityHookRequest(w http.ResponseWriter, r *http.Request, token string, logger *slog.Logger, session *antigravitySupplementSession) {
 	if r.Method != http.MethodPost || r.URL.Path != "/hook" {
 		http.NotFound(w, r)
 		return
 	}
-	if subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+s.token)) != 1 {
+	if subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+token)) != 1 {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
@@ -377,16 +475,22 @@ func (s *antigravitySupplementSession) ServeHTTP(w http.ResponseWriter, r *http.
 		http.Error(w, "invalid hook request", http.StatusBadRequest)
 		return
 	}
-	claimed, reply := s.prepareHook(req)
+	var claimed *antigravitySupplementInput
+	reply := map[string]any{}
+	if session != nil {
+		claimed, reply = session.prepareHook(req)
+	}
 	body, err := json.Marshal(reply)
 	if err == nil {
 		w.Header().Set("Content-Type", "application/json")
 		_, err = w.Write(body)
 	}
 	if err != nil {
-		s.unclaim(claimed)
-		if s.logger != nil {
-			s.logger.Warn("antigravity hook response failed", "error", err)
+		if session != nil {
+			session.unclaim(claimed)
+		}
+		if logger != nil {
+			logger.Warn("antigravity hook response failed", "error", err)
 		}
 	}
 }
@@ -412,7 +516,9 @@ func (s *antigravitySupplementSession) close() {
 	}
 	s.closeOnce.Do(func() {
 		s.end()
-		_ = s.server.Close()
+		if s.server != nil {
+			_ = s.server.Close()
+		}
 		s.removeHooksFile()
 	})
 }

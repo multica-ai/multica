@@ -32,7 +32,37 @@ const (
 // return false always launch cold and must use cold per-task preparation even
 // when the daemon has a warm pool enabled.
 func SupportsWarmPool(provider string) bool {
-	return provider == "claude" || provider == "codex"
+	return provider == "claude" || provider == "codex" || provider == "cursor" || provider == "antigravity"
+}
+
+func releaseSessionMCPBinding(binding *SessionMCPBinding) {
+	if binding == nil {
+		return
+	}
+	if binding.Unbind != nil {
+		binding.Unbind()
+	}
+	if binding.Finish != nil {
+		binding.Finish(false, "")
+	}
+}
+
+func wrapSessionCleanup(sess *Session, cleanup func()) *Session {
+	if sess == nil || cleanup == nil {
+		return sess
+	}
+	resCh := make(chan Result, 1)
+	go func() {
+		defer close(resCh)
+		res, ok := <-sess.Result
+		cleanup()
+		if ok {
+			resCh <- res
+		}
+	}()
+	wrapped := *sess
+	wrapped.Result = resCh
+	return &wrapped
 }
 
 type warmPoolKey struct {
@@ -473,6 +503,20 @@ func isWarmPoolIgnoredEnvKey(key string) bool {
 	}
 	switch upper {
 	case "TMPDIR", "TMP", "TEMP", "CLAUDE_CODE_TMPDIR":
+		return true
+	case "CURSOR_DATA_DIR":
+		// Per-task by construction: with a managed mcp_config every run gets
+		// its own <env root>/cursor-data copy of the agent's MCP auth, so the
+		// path never repeats across turns and hashing it makes the warm pool
+		// miss every Cursor turn. It must also never travel through the
+		// overlay: a parked process has its session store, MCP approvals and
+		// open handles bound to the data dir it started with, and a
+		// mid-session repoint would split them. Isolation between sessions is
+		// already carried by Cwd and the session-id pool key; a turn the pool
+		// cannot serve cold-starts with the new run's data dir, where the
+		// recorded session id does not exist, and the backend's resume
+		// recovery chain handles that refusal the same way it handles any
+		// other lost session.
 		return true
 	default:
 		return false

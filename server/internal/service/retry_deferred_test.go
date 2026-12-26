@@ -12,6 +12,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
+	"github.com/multica-ai/multica/server/pkg/taskfailure"
 )
 
 // TestCreateRetryTaskFireAtControlsDeferral locks in the SQL half of the
@@ -396,4 +397,216 @@ func TestFailTaskTraeDisconnectNeedsToolHistory(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestFailTaskAntigravityTransient404RetryAndSystemComment(t *testing.T) {
+	coldPrefixedErr := taskfailure.AntigravityTransientFailurePrefix + ": NOT_FOUND (code 404): Requested entity was not found."
+	warmPrefixedErr := taskfailure.AntigravityTransientFailurePrefix + ": generating and executing: transport error (NotFound, HTTP 404): Requested entity was not found.: NOT_FOUND (code 404): Requested entity was not found."
+	warmAttemptlessEOFErr := taskfailure.AntigravityTransientFailurePrefix + `: generating and executing: request failed: Post "https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse": unexpected EOF`
+	const bareNotFoundErr = "NOT_FOUND (code 404): Requested entity was not found."
+
+	pool := newResolveOriginatorPool(t)
+	ctx := context.Background()
+	ws, user, agentID, _ := seedAttributionFixture(t, pool)
+	fx := testutil.New(pool, ws, user)
+	svc := NewTaskService(db.New(pool), pool, nil, events.New())
+	var runtimeID string
+	fx.QueryRow(t, `SELECT runtime_id FROM agent WHERE id = $1`, agentID).Scan(&runtimeID)
+
+	for _, tc := range []struct {
+		name           string
+		errMsg         string
+		reportedReason string
+	}{
+		{"cold prefixed 404 with empty reason", coldPrefixedErr, ""},
+		{"warm prefixed 404 with empty reason", warmPrefixedErr, ""},
+		{"warm prefixed attemptless unexpected EOF with empty reason", warmAttemptlessEOFErr, ""},
+		{"daemon reported provider_network with prefixed 404", warmPrefixedErr, string(taskfailure.ReasonAgentProviderNetwork)},
+	} {
+		t.Run("attempt 1 retries with session/"+tc.name, func(t *testing.T) {
+			issue := fx.Issue(t, tc.name)
+			parentID := fx.Task(t, agentID, testutil.Cols{
+				"runtime_id":   runtimeID,
+				"issue_id":     issue,
+				"status":       "running",
+				"attempt":      1,
+				"max_attempts": 2,
+				"session_id":   "src-session",
+				"work_dir":     "/tmp/src-workdir",
+			})
+			t.Cleanup(func() {
+				fx.Exec(t, `DELETE FROM comment WHERE issue_id = $1`, issue)
+				fx.Exec(t, `DELETE FROM agent_task_queue WHERE parent_task_id = $1 OR id = $1`, parentID)
+			})
+
+			failed, _, err := svc.FailTaskWithTransition(ctx, util.MustParseUUID(parentID), protocol.TaskFailRequest{
+				Error:         tc.errMsg,
+				SessionID:     "src-session",
+				FailureReason: tc.reportedReason,
+			})
+			if err != nil {
+				t.Fatalf("FailTaskWithTransition: %v", err)
+			}
+			if failed.Status != "failed" || failed.FailureReason.String != string(taskfailure.ReasonAgentProviderNetwork) {
+				t.Fatalf("parent = %s / %s, want failed / agent_error.provider_network", failed.Status, failed.FailureReason.String)
+			}
+
+			var (
+				childAttempt, childMax int32
+				childStatus, childSID  string
+				n                      int
+			)
+			if err := pool.QueryRow(ctx, `
+				SELECT count(*), coalesce(max(attempt),0), coalesce(max(max_attempts),0), coalesce(max(status),''), coalesce(max(session_id),'')
+				FROM agent_task_queue WHERE parent_task_id = $1
+			`, parentID).Scan(&n, &childAttempt, &childMax, &childStatus, &childSID); err != nil {
+				t.Fatalf("query retry child: %v", err)
+			}
+			if n != 1 || childAttempt != 2 || childMax != 3 || childStatus != "queued" || childSID != "src-session" {
+				t.Fatalf("retry child = count:%d attempt:%d max:%d status:%q sid:%q", n, childAttempt, childMax, childStatus, childSID)
+			}
+			if comments := fx.Count(t, `SELECT count(*) FROM comment WHERE issue_id = $1`, issue); comments != 0 {
+				t.Fatalf("expected 0 comments while auto-retry pending, got %d", comments)
+			}
+		})
+	}
+
+	t.Run("bare untagged 404 stays unknown and does not retry", func(t *testing.T) {
+		issue := fx.Issue(t, "agy-404-bare-negative")
+		parentID := fx.Task(t, agentID, testutil.Cols{
+			"runtime_id":   runtimeID,
+			"issue_id":     issue,
+			"status":       "running",
+			"attempt":      1,
+			"max_attempts": 2,
+			"session_id":   "src-session",
+			"work_dir":     "/tmp/src-workdir",
+		})
+		t.Cleanup(func() {
+			fx.Exec(t, `DELETE FROM comment WHERE issue_id = $1`, issue)
+			fx.Exec(t, `DELETE FROM agent_task_queue WHERE parent_task_id = $1 OR id = $1`, parentID)
+		})
+
+		failed, _, err := svc.FailTaskWithTransition(ctx, util.MustParseUUID(parentID), protocol.TaskFailRequest{
+			Error:     bareNotFoundErr,
+			SessionID: "src-session",
+		})
+		if err != nil {
+			t.Fatalf("FailTaskWithTransition: %v", err)
+		}
+		if failed.Status != "failed" || failed.FailureReason.String != string(taskfailure.ReasonAgentUnknown) {
+			t.Fatalf("parent = %s / %s, want failed / agent_error.unknown", failed.Status, failed.FailureReason.String)
+		}
+		if n := fx.Count(t, `SELECT count(*) FROM agent_task_queue WHERE parent_task_id = $1`, parentID); n != 0 {
+			t.Fatalf("expected 0 retry children for bare 404, got %d", n)
+		}
+		var commentType, commentContent string
+		var commentCount int
+		if err := pool.QueryRow(ctx, `
+			SELECT count(*), coalesce(max(type),''), coalesce(max(content),'')
+			FROM comment WHERE issue_id = $1
+		`, issue).Scan(&commentCount, &commentType, &commentContent); err != nil {
+			t.Fatalf("query failure comment: %v", err)
+		}
+		if commentCount != 1 || commentType != "system" || !strings.Contains(commentContent, bareNotFoundErr) {
+			t.Fatalf("comment = count:%d type:%q content:%q, want 1 system comment with bare error", commentCount, commentType, commentContent)
+		}
+	})
+
+	for _, tc := range []struct {
+		name   string
+		errMsg string
+	}{
+		{"cold prefixed 404", coldPrefixedErr},
+		{"warm prefixed 404", warmPrefixedErr},
+	} {
+		t.Run("exhausted retries persists failed task and system failure comment/"+tc.name, func(t *testing.T) {
+			issue := fx.Issue(t, "agy-404-exhausted-"+tc.name)
+			parentID := fx.Task(t, agentID, testutil.Cols{
+				"runtime_id":   runtimeID,
+				"issue_id":     issue,
+				"status":       "running",
+				"attempt":      3,
+				"max_attempts": 3,
+				"session_id":   "src-session",
+				"work_dir":     "/tmp/src-workdir",
+			})
+			t.Cleanup(func() {
+				fx.Exec(t, `DELETE FROM comment WHERE issue_id = $1`, issue)
+				fx.Exec(t, `DELETE FROM agent_task_queue WHERE parent_task_id = $1 OR id = $1`, parentID)
+			})
+
+			failed, _, err := svc.FailTaskWithTransition(ctx, util.MustParseUUID(parentID), protocol.TaskFailRequest{
+				Error:     tc.errMsg,
+				SessionID: "src-session",
+			})
+			if err != nil {
+				t.Fatalf("FailTaskWithTransition: %v", err)
+			}
+			if failed.Status != "failed" || failed.FailureReason.String != string(taskfailure.ReasonAgentProviderNetwork) {
+				t.Fatalf("parent = %s / %s, want failed / agent_error.provider_network", failed.Status, failed.FailureReason.String)
+			}
+			if n := fx.Count(t, `SELECT count(*) FROM agent_task_queue WHERE parent_task_id = $1`, parentID); n != 0 {
+				t.Fatalf("expected 0 retry children after budget exhausted, got %d", n)
+			}
+
+			var commentType, commentContent string
+			var commentCount int
+			if err := pool.QueryRow(ctx, `
+				SELECT count(*), coalesce(max(type),''), coalesce(max(content),'')
+				FROM comment WHERE issue_id = $1
+			`, issue).Scan(&commentCount, &commentType, &commentContent); err != nil {
+				t.Fatalf("query failure comment: %v", err)
+			}
+			if commentCount != 1 || commentType != "system" {
+				t.Fatalf("comment = count:%d type:%q, want 1 system comment", commentCount, commentType)
+			}
+			if !strings.Contains(commentContent, tc.errMsg) {
+				t.Fatalf("system comment content = %q, want %q", commentContent, tc.errMsg)
+			}
+		})
+	}
+
+	t.Run("missing model catalog precheck classifies model_not_found_or_unavailable and does not retry", func(t *testing.T) {
+		const precheckErr = `antigravity model "missing-model" not found in ` + "`agy models`" + `; pick one of: gemini-4-neon-high`
+		issue := fx.Issue(t, "agy-missing-model-precheck")
+		parentID := fx.Task(t, agentID, testutil.Cols{
+			"runtime_id":   runtimeID,
+			"issue_id":     issue,
+			"status":       "running",
+			"attempt":      1,
+			"max_attempts": 2,
+			"session_id":   "src-session",
+			"work_dir":     "/tmp/src-workdir",
+		})
+		t.Cleanup(func() {
+			fx.Exec(t, `DELETE FROM comment WHERE issue_id = $1`, issue)
+			fx.Exec(t, `DELETE FROM agent_task_queue WHERE parent_task_id = $1 OR id = $1`, parentID)
+		})
+
+		failed, _, err := svc.FailTaskWithTransition(ctx, util.MustParseUUID(parentID), protocol.TaskFailRequest{
+			Error:     precheckErr,
+			SessionID: "src-session",
+		})
+		if err != nil {
+			t.Fatalf("FailTaskWithTransition: %v", err)
+		}
+		if failed.Status != "failed" || failed.FailureReason.String != string(taskfailure.ReasonAgentModelNotFoundOrUnavailable) {
+			t.Fatalf("parent = %s / %s, want failed / agent_error.model_not_found_or_unavailable", failed.Status, failed.FailureReason.String)
+		}
+		if n := fx.Count(t, `SELECT count(*) FROM agent_task_queue WHERE parent_task_id = $1`, parentID); n != 0 {
+			t.Fatalf("expected 0 retry children for missing model precheck, got %d", n)
+		}
+		var commentType, commentContent string
+		var commentCount int
+		if err := pool.QueryRow(ctx, `
+			SELECT count(*), coalesce(max(type),''), coalesce(max(content),'')
+			FROM comment WHERE issue_id = $1
+		`, issue).Scan(&commentCount, &commentType, &commentContent); err != nil {
+			t.Fatalf("query failure comment: %v", err)
+		}
+		if commentCount != 1 || commentType != "system" || !strings.Contains(commentContent, precheckErr) {
+			t.Fatalf("comment = count:%d type:%q content:%q, want 1 system comment with precheck error", commentCount, commentType, commentContent)
+		}
+	})
 }

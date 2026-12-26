@@ -3567,6 +3567,25 @@ func (s *acpProviderErrorSniffer) Finalize() {
 	_, _ = s.Write([]byte(remaining + "\n"))
 }
 
+// Reset clears all per-turn state so a long-lived warm ACP process starts each
+// turn with a clean sniffer. Without this, a transient per-attempt warning from
+// an earlier turn lingers and can falsely fail a later turn whose output is empty.
+func (s *acpProviderErrorSniffer) Reset() {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.remains = s.remains[:0]
+	s.lines = s.lines[:0]
+	clear(s.seen)
+	s.terminal = false
+	s.errorHeader = ""
+	s.errorDetail = ""
+	s.errorStatus = ""
+	s.resetEchoJSON()
+}
+
 func (s *acpProviderErrorSniffer) startEchoJSON(payload string) {
 	payload = strings.TrimSpace(payload)
 	if payload == "" || (payload[0] != '{' && payload[0] != '[') {

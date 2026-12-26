@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -391,6 +392,35 @@ func PrepareColdManagedGHEnv(taskTempDir string, env map[string]string) error {
 	env[ManagedGHPathEnv] = shimPath
 	prependPathDir(env, binDir)
 	return nil
+}
+
+// prepareFallbackColdManagedGHEnv runs PrepareColdManagedGHEnv when a
+// SupportsWarmPool provider falls back to a cold/one-shot transport while
+// the daemon's warm pool is enabled (so daemon.go skipped cold GH setup).
+func prepareFallbackColdManagedGHEnv(baseEnv map[string]string) (map[string]string, func(), error) {
+	if isManagedGHProxyEnv(baseEnv) || (!isManagedGHEnv(baseEnv) && !isIsolatedHostGHEnv(baseEnv)) {
+		return baseEnv, nil, nil
+	}
+	// Already prepared by daemon.go (taskWarmPool == nil).
+	if strings.TrimSpace(baseEnv[ManagedGHPathEnv]) != "" {
+		return baseEnv, nil, nil
+	}
+	if !isManagedGHEnv(baseEnv) && hasExplicitGHCredential(baseEnv) && strings.TrimSpace(baseEnv["GH_CONFIG_DIR"]) != "" {
+		return baseEnv, nil, nil
+	}
+	ghDir, err := os.MkdirTemp("", "multica-cold-gh-*")
+	if err != nil {
+		return nil, nil, fmt.Errorf("create cold managed gh dir: %w", err)
+	}
+	cloned := maps.Clone(baseEnv)
+	if cloned == nil {
+		cloned = make(map[string]string)
+	}
+	if err := PrepareColdManagedGHEnv(ghDir, cloned); err != nil {
+		_ = os.RemoveAll(ghDir)
+		return nil, nil, err
+	}
+	return cloned, func() { _ = os.RemoveAll(ghDir) }, nil
 }
 
 func writeFailClosedGHShim(binDir, message string) (string, error) {

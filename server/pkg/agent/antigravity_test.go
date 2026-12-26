@@ -499,8 +499,8 @@ func TestAntigravityModelError(t *testing.T) {
 	}
 
 	// Unknown model with a known catalog → actionable error that names the
-	// rejected value and points at `agy models`. THIS is the case that stops
-	// the silent empty-success.
+	// rejected value, points at `agy models`, and classifies as missing model.
+	// THIS is the case that stops the silent empty-success.
 	err := antigravityModelError("Totally Made Up Model", catalog)
 	if err == nil {
 		t.Fatal("unknown model should be rejected, not silently accepted")
@@ -511,14 +511,21 @@ func TestAntigravityModelError(t *testing.T) {
 	if !strings.Contains(err.Error(), "agy models") {
 		t.Errorf("error should point the user at `agy models`: %v", err)
 	}
+	if got := taskfailure.Classify(err.Error()); got != taskfailure.ReasonAgentModelNotFoundOrUnavailable {
+		t.Errorf("Classify(%q) = %q, want %q", err.Error(), got, taskfailure.ReasonAgentModelNotFoundOrUnavailable)
+	}
 
 	// Near-miss (trailing space / dropped suffix) → still rejected, because agy
 	// needs the exact display string and would no-op on anything else.
-	if err := antigravityModelError("Claude Opus 4.6 (Thinking) ", catalog); err == nil {
-		t.Error("near-miss model (trailing space) should be rejected")
-	}
-	if err := antigravityModelError("Claude Opus 4.6", catalog); err == nil {
-		t.Error("near-miss model (dropped suffix) should be rejected")
+	for _, nearMiss := range []string{"Claude Opus 4.6 (Thinking) ", "Claude Opus 4.6"} {
+		nearErr := antigravityModelError(nearMiss, catalog)
+		if nearErr == nil {
+			t.Errorf("near-miss model %q should be rejected", nearMiss)
+			continue
+		}
+		if got := taskfailure.Classify(nearErr.Error()); got != taskfailure.ReasonAgentModelNotFoundOrUnavailable {
+			t.Errorf("Classify(%q) = %q, want %q", nearErr.Error(), got, taskfailure.ReasonAgentModelNotFoundOrUnavailable)
+		}
 	}
 }
 
@@ -1780,12 +1787,17 @@ func TestAntigravityBackendMidTurnProviderErrorIsRetryable(t *testing.T) {
 
 	const notFound = "NOT_FOUND (code 404): Requested entity was not found."
 	const eof = `API error (attempt 3): request failed: Post "https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse": EOF`
+	const attemptlessEOF = `request failed: Post "https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse": unexpected EOF`
+	const apiErrEOF = `API error: request failed: Post "https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse": unexpected EOF`
+	const cid = "87a6d8f2-8523-46fc-8fc9-87e630cbe295"
 	for _, tc := range []struct {
 		name         string
 		conversation bool
+		opts         ExecOptions
 		err          string
 		steps        []string
 		want         taskfailure.Reason
+		wantRejected bool
 	}{
 		{name: "404 after a tool this turn", conversation: true, err: notFound, steps: []string{"1:user_input", "2:tool"}, want: taskfailure.ReasonAgentProviderNetwork},
 		{name: "404 before any tool", conversation: true, err: notFound, steps: []string{"1:user_input"}, want: taskfailure.ReasonAgentUnknown},
@@ -1800,21 +1812,36 @@ func TestAntigravityBackendMidTurnProviderErrorIsRetryable(t *testing.T) {
 		{name: "upstream request EOF after a tool", conversation: true, err: eof, steps: []string{"1:user_input", "2:tool"}, want: taskfailure.ReasonAgentProviderNetwork},
 		{name: "upstream request EOF before any tool", conversation: true, err: eof, steps: []string{"1:user_input"}, want: taskfailure.ReasonAgentProviderNetwork},
 		{name: "upstream request EOF before any tool or conversation", conversation: false, err: eof, want: taskfailure.ReasonAgentProviderNetwork},
+		{name: "attemptless upstream request unexpected EOF after a tool", conversation: true, err: attemptlessEOF, steps: []string{"1:user_input", "2:tool"}, want: taskfailure.ReasonAgentProviderNetwork},
+		{name: "attemptless upstream request unexpected EOF before any tool", conversation: true, err: attemptlessEOF, steps: []string{"1:user_input"}, want: taskfailure.ReasonAgentProviderNetwork},
+		{name: "api error without attempt request unexpected EOF after a tool", conversation: true, err: apiErrEOF, steps: []string{"1:user_input", "2:tool"}, want: taskfailure.ReasonAgentProviderNetwork},
 		{name: "network issue sentence", conversation: true, err: antigravityNetworkIssueError, steps: []string{"1:user_input", "2:tool"}, want: taskfailure.ReasonAgentProviderNetwork},
 		{name: "local tool EOF", conversation: true, err: "MCP tool failed: read stdin: EOF", steps: []string{"1:user_input", "2:tool"}, want: taskfailure.ReasonAgentUnknown},
+		{name: "local tool prefix wrapping upstream request failed", conversation: true, err: "MCP tool failed: " + attemptlessEOF, steps: []string{"1:user_input", "2:tool"}, want: taskfailure.ReasonAgentUnknown},
+		{name: "non-googleapis request unexpected EOF", conversation: true, err: `request failed: Post "https://mcp.example.com/rpc": unexpected EOF`, steps: []string{"1:user_input", "2:tool"}, want: taskfailure.ReasonAgentUnknown},
+		{name: "host boundary spoofing googleapis", conversation: true, err: `request failed: Post "https://evil-googleapis.com/v1": unexpected EOF`, steps: []string{"1:user_input", "2:tool"}, want: taskfailure.ReasonAgentUnknown},
+		{name: "suffix spoofing googleapis", conversation: true, err: `request failed: Post "https://googleapis.com.evil.com/v1": unexpected EOF`, steps: []string{"1:user_input", "2:tool"}, want: taskfailure.ReasonAgentUnknown},
+		{name: "attemptless upstream request with non-transport cause", conversation: true, err: `request failed: Post "https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent": model capacity exhausted`, steps: []string{"1:user_input", "2:tool"}, want: taskfailure.ReasonAgentUnknown},
 		{name: "upstream request with a non-transport cause", conversation: true, err: `API error (attempt 3): request failed: Post "https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent": model capacity exhausted`, steps: []string{"1:user_input", "2:tool"}, want: taskfailure.ReasonAgentUnknown},
 		{name: "other provider error after a tool", conversation: true, err: "INVALID_ARGUMENT (code 400): bad request", steps: []string{"1:user_input", "2:tool"}, want: taskfailure.ReasonAgentUnknown},
+		{name: "refused resume is never tagged", conversation: true, opts: ExecOptions{ResumeSessionID: cid}, err: fmt.Sprintf(`conversation "%s" not found`, cid), steps: []string{"1:user_input", "2:tool"}, want: taskfailure.ReasonAgentUnknown, wantRejected: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			result := runFakeAgy(t, fakeAgyMidTurnProviderErrorScript(tc.conversation, tc.err, tc.steps...), ExecOptions{})
+			result := runFakeAgy(t, fakeAgyMidTurnProviderErrorScript(tc.conversation, tc.err, tc.steps...), tc.opts)
 			if result.Status != "failed" {
 				t.Fatalf("status = %q, want failed (error %q)", result.Status, result.Error)
 			}
 			if got := taskfailure.Classify(result.Error); got != tc.want {
 				t.Fatalf("Classify(%q) = %q, want %q", result.Error, got, tc.want)
 			}
-			if tc.conversation && (result.SessionID != "87a6d8f2-8523-46fc-8fc9-87e630cbe295" || result.ResumeRejected) {
+			if tc.wantRejected {
+				if !result.ResumeRejected || result.SessionID != "" {
+					t.Fatalf("session = %q resumeRejected = %v, want empty session and ResumeRejected=true", result.SessionID, result.ResumeRejected)
+				}
+				return
+			}
+			if tc.conversation && (result.SessionID != cid || result.ResumeRejected) {
 				t.Fatalf("session = %q resumeRejected = %v, want the conversation kept for the retry", result.SessionID, result.ResumeRejected)
 			}
 		})
