@@ -1,7 +1,9 @@
 package main
 
 import (
+	"flag"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -306,26 +308,44 @@ func TestApplyConfigSetPositiveDurationRoundTripsToDaemonResolver(t *testing.T) 
 }
 
 func TestCodexFirstTurnTimeoutProfile(t *testing.T) {
-	redirectTestHome(t, t.TempDir())
-	cmd := newConfigTestCmd()
-	_ = cmd.Flags().Set("profile", "desktop-example.org")
+	// TestMain isolates each child in its own home. Share only the parent's
+	// temporary profile directory across CLI invocations.
+	if home := os.Getenv("MULTICA_TEST_FIRST_TURN_HOME"); home != "" {
+		redirectTestHome(t, home)
+		os.Args = append([]string{"multica"}, flag.Args()...)
+		main()
+		return
+	}
+
+	home := t.TempDir()
+	redirectTestHome(t, home)
+	const first, second = "desktop-example.org", "other"
 	for _, tc := range []struct {
-		value, want string
-		invalid     bool
+		profile, value, wantErr, wantFirst, wantSecond string
 	}{
-		{" 3m ", "3m", false},
-		{"-1s", "3m", true},
-		{"bad", "3m", true},
-		{"0", "0", false},
-		{"", "", false},
+		{first, " 75s ", "", "75s", ""},
+		{second, "2m", "", "75s", "2m"},
+		{first, "-1s", "must be >= 0", "75s", "2m"},
+		{first, "bad", "must be a Go duration", "75s", "2m"},
+		{first, "9223372036854775808ns", "must be a Go duration", "75s", "2m"},
+		{first, "0", "", "0", "2m"},
+		{first, "0s", "", "0s", "2m"},
+		{first, "", "", "", "2m"},
 	} {
-		err := runConfigSet(cmd, []string{"codex_first_turn_timeout", tc.value})
-		if (err != nil) != tc.invalid {
-			t.Fatalf("set %q: %v", tc.value, err)
+		cmd := exec.Command(os.Args[0], "-test.run=^TestCodexFirstTurnTimeoutProfile$", "--",
+			"config", "set", "--profile", tc.profile, "codex_first_turn_timeout", "--", tc.value)
+		// main exits directly on validation errors, so own the child's scratch files.
+		cmd.Env = append(os.Environ(), "MULTICA_TEST_FIRST_TURN_HOME="+home,
+			"TMPDIR="+home, "TMP="+home, "TEMP="+home)
+		out, err := cmd.CombinedOutput()
+		if (err != nil) != (tc.wantErr != "") || !strings.Contains(string(out), tc.wantErr) {
+			t.Fatalf("set %s to %q: %v, %s", tc.profile, tc.value, err, out)
 		}
-		cfg, err := cli.LoadCLIConfigForProfile("desktop-example.org")
-		if err != nil || cfg.CodexFirstTurnTimeout != tc.want {
-			t.Fatalf("after %q: got %q, %v; want %q", tc.value, cfg.CodexFirstTurnTimeout, err, tc.want)
+		for profile, want := range map[string]string{first: tc.wantFirst, second: tc.wantSecond} {
+			cfg, err := cli.LoadCLIConfigForProfile(profile)
+			if err != nil || cfg.CodexFirstTurnTimeout != want {
+				t.Fatalf("after setting %s to %q: %s got %q, %v; want %q", tc.profile, tc.value, profile, cfg.CodexFirstTurnTimeout, err, want)
+			}
 		}
 	}
 }
