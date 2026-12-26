@@ -233,7 +233,7 @@ describe("redactSecrets", () => {
       "GITHUB TOKEN", "GITLAB TOKEN", "GOOGLE API KEY", "JWT", "PRIVATE KEY", "SLACK TOKEN", "STRIPE KEY",
       "URL CREDENTIALS",
     ];
-    for (const marker of ["[REDACTED]", "[REDACTED_MULTICA_TOKEN]", "[REDACTED_HUGGING_FACE_TOKEN]", "[REDACTED_NPM_TOKEN]", "[REDACTED_XAI_API_KEY]", ...labels.map((l) => `[REDACTED ${l}]`)]) {
+    for (const marker of ["[REDACTED]", "[REDACTED_MULTICA_TOKEN]", "[REDACTED_HUGGING_FACE_TOKEN]", "[REDACTED_NPM_TOKEN]", "[REDACTED_XAI_API_KEY]", "[REDACTED_TELEGRAM_BOT_TOKEN]", ...labels.map((l) => `[REDACTED ${l}]`)]) {
       expect(redactSecrets(`API_KEY=${marker}`)).toBe(`API_KEY=${marker}`);
     }
   });
@@ -439,6 +439,68 @@ describe("redactSecrets", () => {
         "X" + tok,
         "_" + tok,
         "shpat_short",
+      ]) {
+        expect(redactSecrets(s)).toBe(s);
+      }
+    });
+  });
+
+  describe("Telegram bot tokens", () => {
+    // 8 to 10 digit bot id, ":" and a 35 character secret starting with A,
+    // ending in a letter, "-" or "_".
+    const body = "AA" + "fAk3_t-b".repeat(4);
+    const token = "123456789:" + body + "Q";
+    const tokenDash = "12345678:" + body + "-";
+    const tokenUnder = "1234567890:" + body + "_";
+    const marker = "[REDACTED_TELEGRAM_BOT_TOKEN]";
+
+    it("redacts a token wherever it appears", () => {
+      for (const [input, want] of [
+        [`token is ${token} ok`, `token is ${marker} ok`],
+        [`token is ${tokenDash} ok`, `token is ${marker} ok`],
+        [tokenDash, marker],
+        [`token is ${tokenUnder}.`, `token is ${marker}.`],
+        [`https://api.telegram.org/bot${token}/getMe`, `https://api.telegram.org/bot${marker}/getMe`],
+        [`https://api.telegram.org/file/bot${tokenUnder}/photos/file_1.jpg`, `https://api.telegram.org/file/bot${marker}/photos/file_1.jpg`],
+        [`Post "https://api.telegram.org/bot${tokenDash}/sendMessage": dial tcp: i/o timeout`, `Post "https://api.telegram.org/bot${marker}/sendMessage": dial tcp: i/o timeout`],
+        [`{"bot_token": "${token}"}`, `{"bot_token": "${marker}"}`],
+        [`telebot.TeleBot("${tokenDash}")`, `telebot.TeleBot("${marker}")`],
+        [String.raw`{"t":"line1\n${tokenDash}\t${tokenUnder}"}`, String.raw`{"t":"line1\n${marker}\t${marker}"}`],
+        [`tgram://${token}/123456`, `tgram://${marker}/123456`],
+        [`${tokenDash},${token}`, `${marker},${marker}`],
+        [`${token}-tail`, `${marker}-tail`],
+        [`TELEGRAM_BOT_TOKEN=${token}`, `TELEGRAM_BOT_TOKEN=${marker}`],
+      ] as const) {
+        expect(redactSecrets(input)).toBe(want);
+        expect(redactSecrets(want)).toBe(want);
+      }
+    });
+
+    it("masks the whole surrounding password or assigned value", () => {
+      expect(redactSecrets(`redis://app:pre-${token}-tail@cache.example.com:6379`)).toBe(
+        "[REDACTED CONNECTION STRING]@cache.example.com:6379",
+      );
+      expect(redactSecrets(`DB_PASSWORD=pre-${token}-tail`)).toBe("DB_PASSWORD=[REDACTED CREDENTIAL]");
+    });
+
+    it("leaves strings that only resemble a token alone", () => {
+      const secret = token.slice("123456789:".length);
+      for (const s of [
+        `1234567:${secret}`,
+        `12345678901:${secret}`,
+        token.slice(0, -1),
+        token + "0",
+        tokenDash + "x",
+        `123456789:B${secret.slice(1)}`,
+        `123456789:a${secret.slice(1)}`,
+        "0" + tokenUnder,
+        "X" + token,
+        "_" + token,
+        'type="clm12345678:AgencyIdentificationCodeContentType"',
+        'ref="clm12345:AgencyIdentificationCodeContentType"',
+        'type="clmbot12345678:AgencyIdentificationCodeContentType"',
+        `server/pkg/redact/redact.go:12345:A${secret.slice(1)}`,
+        "handler.go:1234:AuthorizationMiddlewareForTelegramX",
       ]) {
         expect(redactSecrets(s)).toBe(s);
       }

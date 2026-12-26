@@ -51,6 +51,7 @@
   "rule_xai_api_key": "clave de API de xAI",
   "rule_digitalocean_token": "token de DigitalOcean",
   "rule_shopify_token": "token de Shopify",
+  "rule_telegram_bot_token": "token de bot de Telegram",
   "rule_connection_string_password": "contraseña de base de datos",
   "rule_unknown": "secreto"
 }

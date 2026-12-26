@@ -63,6 +63,12 @@ const patterns: { re: RegExp; replacement: string }[] = [
   // Runs after the connection-string rule and keeps short JSON control escapes,
   // as the server does.
   { re: /(?:\b|(\\[bfnrt]))shp(?:at|ca|pa|ua|rt|ss)_[0-9a-fA-F]{32}\b/g, replacement: "$1[REDACTED_SHOPIFY_TOKEN]" },
+  // Telegram bot tokens (8 to 10 digit bot id, ":", 35 character secret
+  // starting with A). Keeps a word-initial "bot" from the Bot API URL path
+  // (/bot<token>/getMe) and short JSON control escapes, and ends zero-width so
+  // a secret ending in "-" is caught without taking the escape a following
+  // token needs, as the server does.
+  { re: /(?:\b|(\\[bfnrt]))(bot)?[0-9]{8,10}:A[0-9A-Za-z_-]{33}(?:[0-9A-Za-z_]\b|-\B)/g, replacement: "$1$2[REDACTED_TELEGRAM_BOT_TOKEN]" },
 ];
 
 // Apply after specific rules and recognize complete markers from the server.
@@ -72,7 +78,7 @@ const patterns: { re: RegExp; replacement: string }[] = [
 const anyCase = (s: string) => s.replace(/[A-Z]/g, (c) => `[${c}${c.toLowerCase()}]`);
 const credentialAssignment = new RegExp(
   String.raw`(\b[A-Za-z0-9_]*(?:${anyCase("API_KEY|API_SECRET|SECRET_KEY|SECRET|ACCESS_TOKEN|AUTH_TOKEN|PRIVATE_KEY|DATABASE_URL|DB_PASSWORD|DB_URL|REDIS_URL|PASSWORD|TOKEN")})\s*[=:]\s*)` +
-    String.raw`(?:(["']?)(\[REDACTED(?: (?:API KEY|AWS KEY|AWS SECRET|BASE64 SECRET|CONNECTION STRING|CREDENTIAL|DEPTH LIMIT|GITHUB TOKEN|GITLAB TOKEN|GOOGLE API KEY|JWT|PRIVATE KEY|SLACK TOKEN|STRIPE KEY|URL CREDENTIALS)|_MULTICA_TOKEN|_HUGGING_FACE_TOKEN|_NPM_TOKEN|_XAI_API_KEY|_DIGITALOCEAN_TOKEN|_SHOPIFY_TOKEN)?\])(\S*)|\S+)`,
+    String.raw`(?:(["']?)(\[REDACTED(?: (?:API KEY|AWS KEY|AWS SECRET|BASE64 SECRET|CONNECTION STRING|CREDENTIAL|DEPTH LIMIT|GITHUB TOKEN|GITLAB TOKEN|GOOGLE API KEY|JWT|PRIVATE KEY|SLACK TOKEN|STRIPE KEY|URL CREDENTIALS)|_MULTICA_TOKEN|_HUGGING_FACE_TOKEN|_NPM_TOKEN|_XAI_API_KEY|_DIGITALOCEAN_TOKEN|_SHOPIFY_TOKEN|_TELEGRAM_BOT_TOKEN)?\])(\S*)|\S+)`,
   "g",
 );
 

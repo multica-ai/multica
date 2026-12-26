@@ -51,6 +51,7 @@
   "rule_xai_api_key": "xAI API キー",
   "rule_digitalocean_token": "DigitalOcean トークン",
   "rule_shopify_token": "Shopify トークン",
+  "rule_telegram_bot_token": "Telegram ボットトークン",
   "rule_connection_string_password": "データベースのパスワード",
   "rule_unknown": "シークレット"
 }

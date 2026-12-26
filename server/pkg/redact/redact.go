@@ -240,6 +240,26 @@ var patterns = []secretPattern{
 		placeholder: "[REDACTED_SHOPIFY_TOKEN]",
 		literals:    []string{"shpat_", "shpca_", "shppa_", "shpua_", "shprt_", "shpss_"},
 	},
+
+	// Telegram bot tokens: an 8 to 10 digit bot id, ":" and a 35 character
+	// secret that starts with A. Without a keyword nearby the shape is all
+	// there is to go on, so the id length, the leading A and a word boundary
+	// in front keep look-alikes such as file:line references and XSD type
+	// names (clm12345678:AgencyIdentificationCodeContentType) out. The Bot API
+	// URL path glues "bot" to the id (/bot<token>/getMe), so a "bot" right
+	// after that boundary is kept, like a short JSON control escape. The end
+	// is zero-width: after a final "-", \b would need a word character next,
+	// and consuming the next character would take the escape a following
+	// token needs, so a final "-" uses \B and a "-" after the secret ends it
+	// too. Its position and the placeholder without spaces follow the npm
+	// token rule above.
+	{
+		re:          regexp.MustCompile(`(?:\b|(\\[bfnrt]))(bot)?(?P<secret>[0-9]{8,10}:A[0-9A-Za-z_-]{33}(?:[0-9A-Za-z_]\b|-\B))`),
+		replacement: "${1}${2}[REDACTED_TELEGRAM_BOT_TOKEN]",
+		rule:        RuleTelegramBotToken,
+		placeholder: "[REDACTED_TELEGRAM_BOT_TOKEN]",
+		literals:    []string{":A"},
+	},
 }
 
 // Rules Find reports. JWTs, Bearer headers and KEY=value pairs are masked in
@@ -262,6 +282,7 @@ const (
 	RuleXAIKey             = "xai_api_key"
 	RuleDigitalOceanToken  = "digitalocean_token"
 	RuleShopifyToken       = "shopify_token"
+	RuleTelegramBotToken   = "telegram_bot_token"
 )
 
 // Match is one secret Find located. Start and End are byte offsets of the
@@ -591,7 +612,7 @@ var credentialAssignment = regexp.MustCompile(
 // Marker is a case-sensitive regular expression matching exactly the markers
 // Text writes in place of a secret. Code that renders redacted text again uses
 // it to leave those markers whole; add a new label here, not there.
-const Marker = `\[REDACTED(?: (?:API KEY|AWS KEY|AWS SECRET|BASE64 SECRET|CONNECTION STRING|CREDENTIAL|DEPTH LIMIT|GITHUB TOKEN|GITLAB TOKEN|GOOGLE API KEY|JWT|PRIVATE KEY|SLACK TOKEN|STRIPE KEY|URL CREDENTIALS)|_MULTICA_TOKEN|_HUGGING_FACE_TOKEN|_NPM_TOKEN|_XAI_API_KEY|_DIGITALOCEAN_TOKEN|_SHOPIFY_TOKEN)?\]`
+const Marker = `\[REDACTED(?: (?:API KEY|AWS KEY|AWS SECRET|BASE64 SECRET|CONNECTION STRING|CREDENTIAL|DEPTH LIMIT|GITHUB TOKEN|GITLAB TOKEN|GOOGLE API KEY|JWT|PRIVATE KEY|SLACK TOKEN|STRIPE KEY|URL CREDENTIALS)|_MULTICA_TOKEN|_HUGGING_FACE_TOKEN|_NPM_TOKEN|_XAI_API_KEY|_DIGITALOCEAN_TOKEN|_SHOPIFY_TOKEN|_TELEGRAM_BOT_TOKEN)?\]`
 
 var exactMarker = regexp.MustCompile(`^(?:` + Marker + `)$`)
 
