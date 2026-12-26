@@ -189,7 +189,7 @@ export function QoderDetailPage() {
         ) : undefined
       }
     >
-      <div className={cn(OBJECT_PAGE_BODY, "space-y-8")}>
+      <div className={OBJECT_PAGE_BODY}>
         <div className="space-y-3">
           <ObjectIdentity
             media={
@@ -560,7 +560,7 @@ export function DisconnectQoderDialog({
 
 function QoderBodySkeleton() {
   return (
-    <div className={cn(OBJECT_PAGE_BODY, "space-y-8")}>
+    <div className={OBJECT_PAGE_BODY}>
       <div className="flex items-center gap-3">
         <Skeleton className="size-12 rounded-xl" />
         <div className="flex-1 space-y-2">

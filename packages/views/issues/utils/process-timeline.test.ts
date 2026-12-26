@@ -240,6 +240,108 @@ describe("resolveProcessGroupDisplay", () => {
     expect(display.expanded).toBe(true);
     expect(display.visibleEvents).toHaveLength(1);
   });
+
+  it("keeps a preserved ex-trailing 3-4 event block expanded while allowing manual collapse and re-expand", () => {
+    const events = Array.from({ length: 3 }, (_, i) => actEvent(`a${i}`));
+    const preserved = resolveProcessGroupDisplay({
+      ...base,
+      events,
+      isTrailing: false,
+      preserveExpanded: true,
+    });
+    expect(preserved).toEqual({
+      collapsible: true,
+      expanded: true,
+      showHeader: true,
+      hiddenOlderCount: 0,
+      visibleEvents: events,
+    });
+
+    const collapsed = resolveProcessGroupDisplay({
+      ...base,
+      events,
+      isTrailing: false,
+      preserveExpanded: true,
+      manuallyCollapsed: true,
+    });
+    expect(collapsed).toEqual({
+      collapsible: true,
+      expanded: false,
+      showHeader: true,
+      hiddenOlderCount: 0,
+      visibleEvents: [],
+    });
+
+    const reopened = resolveProcessGroupDisplay({
+      ...base,
+      events,
+      isTrailing: false,
+      preserveExpanded: true,
+      manuallyExpanded: true,
+    });
+    expect(reopened).toEqual({
+      collapsible: true,
+      expanded: true,
+      showHeader: true,
+      hiddenOlderCount: 0,
+      visibleEvents: events,
+    });
+  });
+
+  it("preserves the 4-row trailing window for a preserved 5+ event block until Show more is clicked", () => {
+    const events = Array.from({ length: 7 }, (_, i) => actEvent(`a${i}`));
+    const preserved = resolveProcessGroupDisplay({
+      ...base,
+      events,
+      isTrailing: false,
+      preserveExpanded: true,
+    });
+    expect(preserved.expanded).toBe(true);
+    expect(preserved.showHeader).toBe(false);
+    expect(preserved.hiddenOlderCount).toBe(3);
+    expect(preserved.visibleEvents.map((e) => (e.kind === "activity" ? e.entry.id : ""))).toEqual([
+      "a3",
+      "a4",
+      "a5",
+      "a6",
+    ]);
+
+    const expandedAll = resolveProcessGroupDisplay({
+      ...base,
+      events,
+      isTrailing: false,
+      preserveExpanded: true,
+      showOlder: true,
+    });
+    expect(expandedAll.expanded).toBe(true);
+    expect(expandedAll.showHeader).toBe(true);
+    expect(expandedAll.hiddenOlderCount).toBe(0);
+    expect(expandedAll.visibleEvents).toHaveLength(7);
+
+    const folded = resolveProcessGroupDisplay({
+      ...base,
+      events,
+      isTrailing: false,
+      preserveExpanded: true,
+      showOlder: true,
+      manuallyCollapsed: true,
+    });
+    expect(folded.expanded).toBe(false);
+    expect(folded.showHeader).toBe(true);
+    expect(folded.visibleEvents).toHaveLength(0);
+  });
+
+  it("keeps 2+ quiet-only runs folded even when preserveExpanded is set", () => {
+    const events = [quietEvent("r1"), quietEvent("r2")];
+    const display = resolveProcessGroupDisplay({
+      ...base,
+      events,
+      isTrailing: false,
+      preserveExpanded: true,
+    });
+    expect(display.expanded).toBe(false);
+    expect(display.showHeader).toBe(true);
+  });
 });
 
 describe("summarizeProcessGroup", () => {

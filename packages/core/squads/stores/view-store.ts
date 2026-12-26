@@ -57,7 +57,8 @@ export const EMPTY_SQUAD_FILTERS: SquadListFilters = {
 
 export interface SquadsViewState
   extends CollectionViewCore<SquadSortField, SquadColumnKey, SquadListFilters> {
-  scope: SquadsScope;
+  /** Null until the user picks one; the page then shows its layout's default. */
+  scope: SquadsScope | null;
   setScope: (scope: SquadsScope) => void;
 }
 
@@ -65,7 +66,7 @@ export const useSquadsViewStore = createCollectionViewStore<
   SquadSortField,
   SquadColumnKey,
   SquadListFilters,
-  { scope: SquadsScope },
+  { scope: SquadsScope | null },
   { setScope: (scope: SquadsScope) => void }
 >({
   name: "multica_squads_view",
@@ -73,6 +74,6 @@ export const useSquadsViewStore = createCollectionViewStore<
   sortDefaultDirection: SQUAD_SORT_DEFAULT_DIRECTION,
   defaultHiddenColumns: SQUAD_DEFAULT_HIDDEN_COLUMNS,
   emptyFilters: EMPTY_SQUAD_FILTERS,
-  extraState: { scope: "mine" },
+  extraState: { scope: null },
   extraActions: (set) => ({ setScope: (scope) => set({ scope }) }),
 });

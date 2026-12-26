@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { autoUpdate, computePosition } from "@floating-ui/dom";
 import type { Editor } from "@tiptap/core";
 import { useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -174,7 +175,7 @@ describe("EditorBubbleMenu accessibility", () => {
     const handler = (event: string) =>
       vi.mocked(editor.on).mock.calls.find(([name]) => name === event)?.[1] as () => void;
     act(() => handler("transaction")());
-    return { blur: handler("blur") };
+    return { blur: handler("blur"), transaction: handler("transaction") };
   }
 
   it("stays up while a context menu opened in the editor takes focus and runs an item", async () => {
@@ -219,6 +220,31 @@ describe("EditorBubbleMenu accessibility", () => {
 
     expect(screen.getByLabelText("Bold", { selector: "button" })).not.toBeVisible();
     outside.remove();
+    editor.view.dom.remove();
+  });
+
+  it("stays hidden when a pending position resolves after the selection is cleared", async () => {
+    const editor = createEditor();
+    const { transaction } = showOver(editor);
+    const bold = screen.getByLabelText("Bold", { selector: "button" });
+    expect(bold).toBeVisible();
+
+    let resolvePosition!: (value: Awaited<ReturnType<typeof computePosition>>) => void;
+    vi.mocked(computePosition).mockReturnValueOnce(
+      new Promise((resolve) => { resolvePosition = resolve; }),
+    );
+    const updatePosition = vi.mocked(autoUpdate).mock.calls[0]![2];
+    updatePosition();
+    expect(computePosition).toHaveBeenCalledTimes(1);
+
+    Object.assign(editor.state.selection, { empty: true, to: 1 });
+    act(() => transaction());
+    expect(bold).not.toBeVisible();
+
+    await act(async () => {
+      resolvePosition({ x: 0, y: 0, placement: "top", strategy: "fixed", middlewareData: {} });
+    });
+    expect(bold).not.toBeVisible();
     editor.view.dom.remove();
   });
 

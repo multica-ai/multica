@@ -55,7 +55,7 @@ Multica 把团队已经在用的 Antigravity、Claude Code、Codex 等 Coding Ag
 一关就什么都不记得，同一段上下文你今天已经讲到第四遍。结果是智能体越加越多，你越忙。
 
 Multica 把这些智能体和你的队友放进同一个工作区。任务派给智能体，它自己接手，在你自己的机器上跑，
-边做边评论，做完挪到审核中等你验收。从最初的想法，到中间的每一次执行、每一个决定，再到最后的
+做完把结果发到评论里，等你验收。从最初的想法，到中间的每一次执行、每一个决定，再到最后的
 diff，全都挂在同一个任务下——没人需要重新捋一遍上下文，也没有任何东西能不经人点头就上线。
 
 ### 什么时候用 Multica
@@ -90,10 +90,10 @@ diff，全都挂在同一个任务下——没人需要重新捋一遍上下文�
 </p>
 
 - **[你已经在用的智能体 CLI](#支持的智能体-cli) →** Antigravity、Claude Code、Codex、Cursor、Copilot、OpenCode 等等。
-- **[智能体也是队友](https://multica.ai/docs/zh/agents) →** 起个名字、选个提供方、配台运行时，它就上了看板，跟其他同事没两样。
+- **[智能体也是队友](https://multica.ai/docs/zh/agents) →** 起个名字，选个运行时，它就上了看板，跟其他同事没两样。
 - **[小队](https://multica.ai/docs/zh/squads) →** 人和智能体混编成队，leader 决定谁来接活。
 - **[Skills](https://multica.ai/docs/zh/skills) →** 解决过一次的问题沉淀下来，全团队的智能体都能复用。
-- **[你自己的运行时](https://multica.ai/docs/zh/daemon-runtimes) →** 它们的"工位"就是你的机器——守护进程跑在你的笔记本或云主机上，代码不出门。
+- **[你自己的运行时](https://multica.ai/docs/zh/daemon-runtimes) →** 守护进程在你的笔记本或服务器上运行编程工具。发回 Multica 的执行日志可能包含代码片段。
 
 ## 把活交出去
 
@@ -117,7 +117,7 @@ diff，全都挂在同一个任务下——没人需要重新捋一遍上下文�
 </p>
 
 - **[执行日志](https://multica.ai/docs/zh/tasks) →** 每次工具调用、命令和报错都带时间戳，可以完整回放。
-- **[运行中插话](https://multica.ai/docs/zh/providers#插话支持) →** 智能体干活时直接回复，消息会进到当前这次运行，不用等下一次。目前支持 Claude Code、Codex、Cursor Agent、Grok、Hermes、Kiro、MiniMax Code、Pi 和 Antigravity。
+- **[运行中插话](https://multica.ai/docs/zh/providers#插话支持) →** 在任务评论里选**插话到当前运行**，或在对话里选**插话**，就能在智能体工作时补充指令。目前支持 Claude Code、Codex、Cursor Agent、Grok、Hermes、Kiro、MiniMax Code、OpenCode、Pi 和 Antigravity。
 - **用量统计 →** 每次运行花了多少，按智能体、按任务都看得到。
 - **[人来验收](https://multica.ai/docs/zh/issues) →** 活先进入审核中，不直接进 main。上不上线你说了算。
 - **[收件箱](https://multica.ai/docs/zh/inbox) →** 只在智能体需要你拍板时提醒你，而不是每一步都来烦你。
@@ -132,7 +132,7 @@ diff，全都挂在同一个任务下——没人需要重新捋一遍上下文�
 - **[工作区](https://multica.ai/docs/zh/workspaces) →** 按团队隔离智能体、任务和设置。
 - **[角色](https://multica.ai/docs/zh/members-roles)与[使用权限](https://multica.ai/docs/zh/agents#权限与-access) →** 向访客分享指定项目，管理工作区角色，并设置谁能运行每个智能体。
 - **[安全模型](https://multica.ai/docs/zh/security-model) →** 智能体碰得到什么，碰不到什么。
-- **[Slack、飞书/Lark、钉钉、企业微信、Telegram、微信](https://multica.ai/docs/zh/channels) →** 在团队本来就在聊天的地方，触发和跟进智能体的工作。微信仅接收扫码连接账号的私聊消息。飞书/Lark 目前只开放中国大陆飞书的新连接；钉钉、企业微信、Telegram 和微信由[社区维护](https://multica.ai/docs/zh/community-maintained)。
+- **[Slack、飞书/Lark、钉钉、企业微信、Telegram、微信](https://multica.ai/docs/zh/channels) →** 在团队本来就在聊天的地方，触发和跟进智能体的工作。微信仅接收扫码连接账号的私聊消息。飞书/Lark 目前只开放中国大陆飞书的新连接；企业微信仅支持自托管部署；钉钉、企业微信、Telegram 和微信由[社区维护](https://multica.ai/docs/zh/community-maintained)。
 - **Web、[桌面端](https://multica.ai/docs/zh/desktop-app)、[移动端](https://multica.ai/docs/zh/mobile-app) →** macOS、Windows、Linux、iPhone、iPad，打开都是同一个工作区——iOS App 现在要自己从源码编译安装，还没上 App Store。
 - **[CLI 与 API](https://multica.ai/docs/zh/cli) →** 界面上能点的，CLI 和 API 里都能调。智能体操作 Multica，用的就是你那套 CLI。
 
@@ -141,8 +141,8 @@ diff，全都挂在同一个任务下——没人需要重新捋一遍上下文�
 ## 开始使用
 
 - **云端**——直接在 **[multica.ai](https://multica.ai)** 注册，不用打开终端。
-- **桌面端**——下载 **[Multica 桌面端](https://multica.ai/download)**（macOS / Windows / Linux）。打开它，
-  这台电脑就自动成了一个运行时。
+- **桌面端**——下载 **[Multica 桌面端](https://multica.ai/download)**（macOS / Windows / Linux）。
+  登录后，桌面端会自动接入这台电脑，检测已安装的编程工具。
 - **自托管**——整套跑在你自己的基础设施上，见下方。
 
 | | 云端 | 桌面端 | 自托管 |
@@ -186,16 +186,16 @@ multica setup self-host
 
 ### 五分钟跑通第一个智能体
 
-**1. 接入一台电脑。** 所谓*运行时*，就是智能体干活用的机器——你的笔记本，或者一台云主机。用桌面端，
-这一步是自动的：它会注册好这台电脑，顺便检测装了哪些智能体 CLI。用网页版、或者想再接一台机器，就
-打开**团队 → 运行时**，点**添加运行时 → 其他机器或服务器**，把弹窗里的两条命令粘到那台机器的终端里。
+**1. 接入一台电脑。** 桌面端会自动启动守护进程。用网页版或想再接一台电脑时，打开**团队 → 运行时**，
+点**添加运行时 → 其他机器或服务器**，在那台电脑的终端里运行弹窗中的两条命令。
+守护进程会为检测到的每种受支持的 CLI 分别注册一个运行时。同一台电脑上装了 Claude Code 和 Codex，就有两个运行时可选。
 
-**2. 创建智能体。** 打开侧边栏的**团队**，点 **+**（**新建智能体**）。选中刚接入的运行时，选一个提供方，
-起个名字——或者选**通过 AI 创建**，描述几句，配置自动生成。这个名字就是它之后在看板和评论里的身份。
+**2. 创建智能体。** 打开**团队 → 智能体**，点**新建智能体**。在刚接入的电脑下选一个在线工具，
+填好名字，点**创建智能体**。想自动生成配置，可以在创建前点**让 AI 帮我写**。
 
 **3. 派给它一件事。** 新建一个「待办」任务，指派给这个智能体，它就会在你的机器上开始工作。
-指派「待规划」任务不会触发运行，准备好后再把它移到「待办」。
-智能体会边做边评论，干完把任务挪到「审核中」。
+新工作区里，指派「待规划」任务默认也会启动智能体。如果在**设置 → 工作流 → 状态库**中关闭了「待规划」的**自动触发**，准备好后再把任务移到「待办」。
+在任务的**执行日志**里查看进度。默认情况下，智能体交付时会把结果发到评论里，并把任务移到**审核中**。
 
 完整流程：[快速开始](https://multica.ai/docs/zh/cloud-quickstart) · [上手教程](https://multica.ai/docs/zh/tutorial)
 

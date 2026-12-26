@@ -9,6 +9,7 @@ describe("runNowToastKind", () => {
   it("shows success only for explicit start statuses", () => {
     expect(runNowToastKind("issue_created")).toBe("success");
     expect(runNowToastKind("running")).toBe("success");
+    expect(runNowToastKind("completed")).toBe("success");
   });
 
   it("warns on a skipped (admission-blocked) run", () => {

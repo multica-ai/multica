@@ -12,7 +12,8 @@ import { isDeletedComment } from "@multica/core/issues/comment-deletion";
 import { parseMentions } from "@multica/core/issues/comment-trigger-outcomes";
 import { issueDetailOptions, issueKeys } from "@multica/core/issues/queries";
 import { buildQuickActionBody, quickActionListOptions } from "@multica/core/quick-actions";
-import type { Agent, AgentSkillSummary, AgentTask, Issue, MemberWithUser, Squad, TimelineEntry } from "@multica/core/types";
+import { isSlashPickableSkill } from "@multica/core/agents/slash-skills";
+import type { Agent, AgentSkillRef, AgentTask, Issue, MemberWithUser, Squad, TimelineEntry } from "@multica/core/types";
 import {
   agentListOptions,
   memberListOptions,
@@ -94,7 +95,7 @@ function resolveThreadSlashTargetIds(
 export function resolveIssueSlashSkills(
   doc: Node,
   { issue, agents, squads, members, userId, parentId, targetMissing, timeline, tasks }: IssueSlashSkillContext,
-): AgentSkillSummary[] {
+): AgentSkillRef[] {
   if (targetMissing) return [];
   const agentsById = new Map(agents.map((agent) => [agent.id, agent]));
   const squadsById = new Map(squads.map((squad) => [squad.id, squad]));
@@ -139,7 +140,7 @@ export function resolveIssueSlashSkills(
   const memberRole = members.find((member) => member.user_id === userId)?.role ?? null;
   const seenAgentIds = new Set<string>();
   const seenSkillIds = new Set<string>();
-  const skills: AgentSkillSummary[] = [];
+  const skills: AgentSkillRef[] = [];
   for (const agentId of targetIds) {
     if (seenAgentIds.has(agentId)) continue;
     seenAgentIds.add(agentId);
@@ -151,12 +152,32 @@ export function resolveIssueSlashSkills(
       !canAssignAgentToIssue(agent, { userId, role: memberRole }).allowed
     ) continue;
     for (const skill of agent.skills) {
-      if (skill.enabled === false || seenSkillIds.has(skill.id)) continue;
+      if (!isSlashPickableSkill(skill) || seenSkillIds.has(skill.id)) continue;
       seenSkillIds.add(skill.id);
       skills.push(skill);
     }
   }
   return skills;
+}
+
+/**
+ * The `/` skills for the targets a server trigger preview resolved: the same
+ * per-skill filter as the local inference in `resolveIssueSlashSkills`, so
+ * either path offers the same skills for one target.
+ */
+export function resolvePreviewSlashSkills(
+  previewAgents: readonly { id: string }[],
+  agents: readonly Agent[],
+): AgentSkillRef[] {
+  const agentsById = new Map(agents.map((agent) => [agent.id, agent]));
+  const seenSkillIds = new Set<string>();
+  return previewAgents.flatMap(({ id }) =>
+    (agentsById.get(id)?.skills ?? []).filter((skill) => {
+      if (!isSlashPickableSkill(skill) || seenSkillIds.has(skill.id)) return false;
+      seenSkillIds.add(skill.id);
+      return true;
+    }),
+  );
 }
 
 /**
@@ -244,19 +265,9 @@ export function useQuickActionMenu(
   // synchronous resolution there so the first nonempty query need not wait
   // for a network round-trip before offering skills.
   const hasCurrentPreview = triggerPreview?.isCurrent && commentTriggerPreviewSignature(previewContent) !== "empty";
-  const getSkills = useCallback((editor: Editor): AgentSkillSummary[] => {
+  const getSkills = useCallback((editor: Editor): AgentSkillRef[] => {
     if (!hasIssueContext || targetMissing) return [];
-    if (hasCurrentPreview) {
-      const agentsById = new Map((agents ?? []).map((agent) => [agent.id, agent]));
-      const seenSkillIds = new Set<string>();
-      return (previewAgents ?? []).flatMap(({ id }) =>
-        (agentsById.get(id)?.skills ?? []).filter((skill) => {
-          if (skill.enabled === false || seenSkillIds.has(skill.id)) return false;
-          seenSkillIds.add(skill.id);
-          return true;
-        }),
-      );
-    }
+    if (hasCurrentPreview) return resolvePreviewSlashSkills(previewAgents ?? [], agents ?? []);
     const timeline = parentId && issueId
       ? queryClient.getQueryData<TimelineEntry[]>(issueKeys.timeline(issueId))
       : undefined;

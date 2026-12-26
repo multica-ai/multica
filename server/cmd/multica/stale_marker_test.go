@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/spf13/cobra"
+
 	"github.com/multica-ai/multica/server/internal/cli"
 	"github.com/multica-ai/multica/server/internal/daemon/execenv"
 )
@@ -66,6 +68,16 @@ func refusalPaths() map[string]func() error {
 			return err
 		},
 		"task-local-config": requireTaskLocalConfigRoot,
+		"daemon-status": func() error {
+			_, err := daemonStatusHealthPort(testCmd())
+			return err
+		},
+		"daemon-status-profile": func() error {
+			cmd := &cobra.Command{}
+			cmd.Flags().String("profile", "staging", "")
+			_, err := daemonStatusHealthPort(cmd)
+			return err
+		},
 	}
 }
 
@@ -231,6 +243,14 @@ func TestWorkspacesRootMarkerNeverReportedAsLeftover(t *testing.T) {
 		}
 		if strings.Contains(err.Error(), "leftover") || strings.Contains(err.Error(), "remove it") {
 			t.Fatalf("%s must not describe the workspaces root marker as removable; got %q", name, err.Error())
+		}
+		// A user who pointed workspaces_root at a directory they work in lands
+		// here too, and needs to know which setting and which file are behind
+		// the refusal (#13819).
+		for _, want := range []string{markerPath, "workspaces_root"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Fatalf("%s error should contain %q; got %q", name, want, err.Error())
+			}
 		}
 	}
 

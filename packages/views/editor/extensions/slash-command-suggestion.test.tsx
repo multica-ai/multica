@@ -1,8 +1,7 @@
-import { act, render } from "@testing-library/react";
+import { act, fireEvent, render } from "@testing-library/react";
 import { createRef, type ReactNode } from "react";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "@multica/core/i18n/react";
-import type { AgentSkillSummary } from "@multica/core/types";
 import enEditor from "../../locales/en/editor.json";
 
 const TEST_RESOURCES = {
@@ -24,144 +23,12 @@ beforeAll(() => {
 import {
   SlashCommandList,
   type SlashCommandListRef,
-  createSlashCommandSuggestion,
   type SlashCommandItem,
   buildBuiltinCommandItems,
   BUILTIN_COMMANDS,
   createBuiltinCommandSuggestion,
   QUICK_ACTION_ITEM_PREFIX,
 } from "./slash-command-suggestion";
-
-function items(skills: AgentSkillSummary[], query = ""): SlashCommandItem[] {
-  const config = createSlashCommandSuggestion(() => skills);
-  return config.items!({
-    query,
-    editor: {} as never,
-    signal: new AbortController().signal,
-  }) as SlashCommandItem[];
-}
-
-describe("slash command suggestion items", () => {
-  it("lists the given skills in order when query is empty", () => {
-    const skills = [
-      { id: "s1", name: "deploy", description: "Ship changes" },
-      { id: "s2", name: "review", description: "Review code" },
-    ];
-
-    expect(items(skills)).toEqual([
-      { id: "s1", label: "deploy", description: "Ship changes" },
-      { id: "s2", label: "review", description: "Review code" },
-    ]);
-  });
-
-  it("reads the skills again on every query", () => {
-    let skills: AgentSkillSummary[] = [{ id: "s1", name: "deploy", description: "" }];
-    const config = createSlashCommandSuggestion(() => skills);
-    const run = () =>
-      (config.items!({
-        query: "",
-        editor: {} as never,
-        signal: new AbortController().signal,
-      }) as SlashCommandItem[]).map((i) => i.id);
-
-    expect(run()).toEqual(["s1"]);
-    skills = [{ id: "s2", name: "review", description: "" }];
-    expect(run()).toEqual(["s2"]);
-  });
-
-  it("filters skills by name case-insensitively", () => {
-    const skills = [
-      { id: "s1", name: "Deploy", description: "" },
-      { id: "s2", name: "Review", description: "" },
-    ];
-
-    expect(items(skills, "dep").map((i) => i.id)).toEqual(["s1"]);
-  });
-
-  it("filters skills by description", () => {
-    const skills = [
-      { id: "s1", name: "deploy", description: "Ship changes" },
-      { id: "s2", name: "review", description: "Read a pull request" },
-    ];
-
-    expect(items(skills, "pull").map((i) => i.id)).toEqual(["s2"]);
-  });
-
-  it("ranks name prefix matches above description-only matches", () => {
-    const skills = [
-      { id: "s1", name: "grilling", description: "Grill the user about a plan" },
-      { id: "s2", name: "prototype", description: "Build a throwaway prototype" },
-      { id: "s3", name: "wayfinder", description: "Plan a huge chunk of work" },
-    ];
-
-    expect(items(skills, "wa").map((i) => i.id)).toEqual(["s3", "s2"]);
-  });
-
-  it("ranks an exact name match ahead of a longer prefix match", () => {
-    const skills = [
-      { id: "s1", name: "reviewer", description: "" },
-      { id: "s2", name: "review", description: "" },
-    ];
-
-    expect(items(skills, "review").map((i) => i.id)).toEqual(["s2", "s1"]);
-  });
-
-  it("ranks a name prefix above a mid-name match", () => {
-    const skills = [
-      { id: "s1", name: "pr-review", description: "" },
-      { id: "s2", name: "review", description: "" },
-    ];
-
-    expect(items(skills, "rev").map((i) => i.id)).toEqual(["s2", "s1"]);
-  });
-
-  it("keeps the configured skill order within a match tier", () => {
-    const skills = [
-      { id: "s1", name: "deploy-web", description: "" },
-      { id: "s2", name: "deploy-api", description: "" },
-    ];
-
-    expect(items(skills, "deploy").map((i) => i.id)).toEqual(["s1", "s2"]);
-  });
-
-  it("keeps a name match inside the 20-item cap when description hits fill it", () => {
-    const skills = [
-      ...Array.from({ length: 25 }, (_, i) => ({
-        id: `d${i}`,
-        name: `skill-${i}`,
-        description: "Build a throwaway prototype",
-      })),
-      { id: "s-named", name: "wayfinder", description: "" },
-    ];
-
-    const result = items(skills, "wa");
-    expect(result).toHaveLength(20);
-    expect(result[0]?.id).toBe("s-named");
-  });
-
-  it("tolerates skills with missing descriptions from cached API data", () => {
-    const skills = [{ id: "s1", name: "deploy" } as AgentSkillSummary];
-
-    expect(() => items(skills, "dep")).not.toThrow();
-    expect(items(skills, "dep")).toEqual([
-      { id: "s1", label: "deploy", description: "" },
-    ]);
-  });
-
-  it("returns empty when given no skills", () => {
-    expect(items([])).toEqual([]);
-  });
-
-  it("caps results at 20", () => {
-    const skills = Array.from({ length: 25 }, (_, i) => ({
-      id: `s${i}`,
-      name: `skill-${i}`,
-      description: "",
-    }));
-
-    expect(items(skills)).toHaveLength(20);
-  });
-});
 
 describe("SlashCommandList keyboard handling", () => {
   it("lets Enter and arrow keys fall through when there are no selectable items", () => {
@@ -336,30 +203,10 @@ describe("SlashCommandList keyboard handling", () => {
 });
 
 describe("SlashCommandList empty states", () => {
-  it("shows a configured-skills empty state before search text is entered", () => {
-    const { getByText } = render(
-      <I18nWrapper>
-        <SlashCommandList items={[]} query="" command={vi.fn()} />
-      </I18nWrapper>,
-    );
-
-    expect(getByText("No skills configured")).toBeInTheDocument();
-  });
-
-  it("shows a no-results empty state when search text has no matches", () => {
-    const { getByText } = render(
-      <I18nWrapper>
-        <SlashCommandList items={[]} query="deploy" command={vi.fn()} />
-      </I18nWrapper>,
-    );
-
-    expect(getByText("No matching skills")).toBeInTheDocument();
-  });
-
-  it("renders nothing on empty items when hideOnEmpty is set (command menu)", () => {
+  it("renders nothing on empty items so `/` in prose stays unobtrusive", () => {
     const { container } = render(
       <I18nWrapper>
-        <SlashCommandList items={[]} query="6" command={vi.fn()} hideOnEmpty />
+        <SlashCommandList items={[]} query="6" command={vi.fn()} />
       </I18nWrapper>,
     );
 
@@ -369,59 +216,36 @@ describe("SlashCommandList empty states", () => {
 });
 
 describe("buildBuiltinCommandItems", () => {
-  it("returns only quick actions and /note for an empty query with many skills", () => {
-    const skills = Array.from({ length: 18 }, (_, index) => ({
-      id: `skill-${index}`,
-      name: `skill-${index}`,
-      description: "",
-    }));
+  it("returns quick actions ahead of /note for an empty query", () => {
     const actions = [{ id: "qa-1", name: "Request changes", description: "Review this" }];
 
-    expect(buildBuiltinCommandItems("", actions, skills)).toEqual([
+    expect(buildBuiltinCommandItems("", actions)).toEqual([
       { id: "quick-action:qa-1", label: "Request changes", description: "Review this" },
       BUILTIN_COMMANDS[0],
     ]);
   });
 
-  it("merges matching quick actions, skills, and /note for a nonempty query", () => {
+  it("filters quick actions and built-ins together", () => {
     expect(buildBuiltinCommandItems(
       "no",
       [
         { id: "qa-1", name: "notify", description: "Notify the team" },
         { id: "qa-2", name: "review", description: "Review this" },
       ],
-      [{ id: "skill-1", name: "note-deploy", description: "Ship changes" }],
     )).toEqual([
       { id: "quick-action:qa-1", label: "notify", description: "Notify the team" },
-      { id: "skill:skill-1", label: "note-deploy", description: "Ship changes" },
       BUILTIN_COMMANDS[0],
     ]);
   });
 
-  it("ranks Issue skills by name and description within the shared item cap", () => {
-    const skills = [
-      ...Array.from({ length: 25 }, (_, index) => ({
-        id: `description-${index}`,
-        name: `skill-${index}`,
-        description: "Build a throwaway prototype",
-      })),
-      { id: "named", name: "wayfinder", description: "" },
-    ];
-    const result = buildBuiltinCommandItems("wa", [], skills);
-
-    expect(result).toHaveLength(20);
-    expect(result[0]?.id).toBe("skill:named");
-    expect(result.every((item) => item.id.startsWith("skill:"))).toBe(true);
-  });
-
-  it.each(["n", "no"])("reserves /note for query %j with 25 matching skills", (query) => {
-    const skills = Array.from({ length: 25 }, (_, index) => ({
-      id: `skill-${index}`,
-      name: `skill-${index}`,
-      description: "note",
+  it("reserves /note when quick actions exceed the shared item cap", () => {
+    const actions = Array.from({ length: 25 }, (_, index) => ({
+      id: `qa-${index}`,
+      name: `notify-${index}`,
+      description: "Send update",
     }));
 
-    const result = buildBuiltinCommandItems(query, [], skills);
+    const result = buildBuiltinCommandItems("no", actions);
     expect(result).toHaveLength(20);
     expect(result.at(-1)?.id).toBe("note");
   });
@@ -438,9 +262,8 @@ describe("buildBuiltinCommandItems", () => {
     expect(buildBuiltinCommandItems("ote")).toEqual([]);
   });
 
-  it("returns nothing for a query that matches no command or skill", () => {
-    const skills = [{ id: "skill-1", name: "code-review", description: "Review code" }];
-    expect(buildBuiltinCommandItems("zzz", [], skills)).toEqual([]);
+  it("returns nothing for a query that matches no command", () => {
+    expect(buildBuiltinCommandItems("zzz", [])).toEqual([]);
   });
 });
 
@@ -452,7 +275,6 @@ describe("SlashCommandList built-in command rendering", () => {
           items={buildBuiltinCommandItems("")}
           query=""
           command={vi.fn()}
-          hideOnEmpty
         />
       </I18nWrapper>,
     );
@@ -510,29 +332,6 @@ describe("builtin `/` menu — cached quick action content", () => {
     expect(chain.insertContentAt).not.toHaveBeenCalled();
   });
 
-  it("inserts a skill through the shared slashCommand node shape", () => {
-    const selection = window.getSelection()!;
-    const collapse = vi.spyOn(selection, "collapseToEnd").mockImplementation(() => {});
-    const { editor, chain } = fakeEditor();
-    const suggestion = createBuiltinCommandSuggestion();
-
-    suggestion.command!({
-      editor,
-      range,
-      props: { id: "skill:skill-1", label: "deploy" },
-    } as never);
-
-    expect(chain.insertContentAt).toHaveBeenCalledWith(range, [
-      {
-        type: "slashCommand",
-        attrs: { id: "skill-1", label: "deploy", mentionSuggestionChar: "/" },
-      },
-      { type: "text", text: " " },
-    ]);
-    expect(chain.run).toHaveBeenCalledOnce();
-    collapse.mockRestore();
-  });
-
   it("keeps /note as plain text", () => {
     const selection = window.getSelection()!;
     const collapse = vi.spyOn(selection, "collapseToEnd").mockImplementation(() => {});
@@ -545,5 +344,48 @@ describe("builtin `/` menu — cached quick action content", () => {
       { type: "text", text: "/note " },
     ]);
     collapse.mockRestore();
+  });
+});
+
+describe("SlashCommandList selection and hover guard", () => {
+  it("resets selection to the first item when query changes and ignores stationary hover", () => {
+    const list: SlashCommandItem[] = [
+      { id: "s1", label: "deploy", description: "Ship changes" },
+      { id: "s2", label: "review", description: "Review code" },
+    ];
+    const command = vi.fn();
+    const ref = createRef<SlashCommandListRef>();
+
+    const { container, rerender } = render(
+      <I18nWrapper>
+        <SlashCommandList ref={ref} items={list} query="" command={command} />
+      </I18nWrapper>,
+    );
+
+    const selectedLabel = () =>
+      Array.from(container.querySelectorAll<HTMLButtonElement>("button")).find(
+        (b) => b.dataset.selected === "true",
+      )?.textContent ?? "";
+
+    const secondBtn = container.querySelectorAll<HTMLButtonElement>("button")[1]!;
+    fireEvent.mouseEnter(secondBtn, { clientX: 80, clientY: 90 });
+    fireEvent.mouseMove(secondBtn, { clientX: 80, clientY: 90 });
+    expect(selectedLabel()).toContain("/deploy");
+
+    // Genuine pointer move selects /review.
+    fireEvent.mouseMove(secondBtn, { clientX: 84, clientY: 90 });
+    expect(selectedLabel()).toContain("/review");
+
+    // Typing narrows the query and synchronously resets selection back to row 0.
+    rerender(
+      <I18nWrapper>
+        <SlashCommandList ref={ref} items={list} query="d" command={command} />
+      </I18nWrapper>,
+    );
+    expect(selectedLabel()).toContain("/deploy");
+    act(() => {
+      ref.current?.onKeyDown({ event: new KeyboardEvent("keydown", { key: "Enter" }) });
+    });
+    expect(command).toHaveBeenCalledWith(expect.objectContaining({ id: "s1", label: "deploy" }));
   });
 });

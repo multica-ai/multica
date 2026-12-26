@@ -8,25 +8,24 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import { motion } from "motion/react";
 import { useReducedMotion } from "@multica/core/appearance";
-import type { Layout, PanelSize } from "react-resizable-panels";
+import { usePanelRef, type Layout, type PanelSize } from "react-resizable-panels";
 import {
   isEditableShortcutTarget,
+  isPortalLayerShortcutTarget,
+  isShortcutSafeInEditable,
   shortcutMatchesEvent,
   useShortcut,
 } from "@multica/core/shortcuts";
 import { isImeComposing } from "@multica/core/utils";
-import { UI_SPRING_PANEL } from "@multica/ui/lib/motion";
 import { cn } from "@multica/ui/lib/utils";
 
 export const rightSidebarPanelMotionProps = {
   "data-right-sidebar-panel": "true",
-  style: { overflowX: "hidden" },
+  // The group clips at the right edge. Let the closing scroller slide over
+  // the newly available space even though its panel already occupies zero.
+  style: { position: "relative", overflow: "visible" },
 } as const;
-
-const RIGHT_SIDEBAR_PANEL_TRANSITION_MS = 220;
-const RIGHT_SIDEBAR_PANEL_SETTLE_MS = RIGHT_SIDEBAR_PANEL_TRANSITION_MS + 80;
 
 export function getAnimatedRightSidebarInitialOpen(
   defaultOpen: boolean,
@@ -37,56 +36,33 @@ export function getAnimatedRightSidebarInitialOpen(
   return typeof restoredSize === "number" ? restoredSize > 0 : defaultOpen;
 }
 
-function isRightSidebarPanelOpen(size: PanelSize) {
-  return size.asPercentage > 0 || size.inPixels > 0;
-}
-
 export function useAnimatedRightSidebarState(initialOpen: boolean) {
+  const panelRef = usePanelRef();
+  const contentRef = useRef<HTMLDivElement>(null);
+  // Changing defaultSize re-registers the panel and drops its expand-to size.
+  const [defaultOpen] = useState(initialOpen);
   const [open, setOpen] = useState(initialOpen);
-  const [visualOpen, setVisualOpen] = useState(initialOpen);
-  const [motionEnabled, setMotionEnabled] = useState(false);
-  const toggleTargetRef = useRef<boolean | null>(null);
-  const settleTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const beginToggle = useCallback((nextOpen: boolean) => {
-    toggleTargetRef.current = nextOpen;
-    setMotionEnabled(true);
-    setOpen(nextOpen);
-    setVisualOpen(nextOpen);
-
-    if (settleTimeoutRef.current) {
-      clearTimeout(settleTimeoutRef.current);
+  const toggle = useCallback(() => {
+    const panel = panelRef.current;
+    if (!panel) return;
+    const nextOpen = panel.isCollapsed();
+    const content = contentRef.current;
+    if (content && !nextOpen) {
+      // Freeze only the outgoing surface. The next open (and every drag)
+      // follows the live panel width. No frame-by-frame measurement.
+      content.style.setProperty("--exit-width", `${content.offsetWidth}px`);
     }
-
-    settleTimeoutRef.current = setTimeout(() => {
-      toggleTargetRef.current = null;
-      settleTimeoutRef.current = null;
-      setMotionEnabled(false);
-    }, RIGHT_SIDEBAR_PANEL_SETTLE_MS);
-  }, []);
+    if (nextOpen) panel.expand();
+    else panel.collapse();
+    setOpen(nextOpen);
+  }, [panelRef]);
 
   const handleResize = useCallback((size: PanelSize) => {
-    const nextOpen = isRightSidebarPanelOpen(size);
-    const toggleTarget = toggleTargetRef.current;
-
-    if (toggleTarget === null) {
-      setOpen(nextOpen);
-      setVisualOpen(nextOpen);
-      return;
-    }
-
-    setOpen(toggleTarget);
+    setOpen(size.asPercentage > 0 || size.inPixels > 0);
   }, []);
 
-  useEffect(() => {
-    return () => {
-      if (settleTimeoutRef.current) {
-        clearTimeout(settleTimeoutRef.current);
-      }
-    };
-  }, []);
-
-  return { open, visualOpen, motionEnabled, beginToggle, handleResize };
+  return { open, defaultOpen, panelRef, contentRef, toggle, handleResize };
 }
 
 /** Toggle the right sidebar only for the visible detail page that owns it. */
@@ -99,8 +75,13 @@ export function useRightSidebarShortcut(
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.repeat || isImeComposing(event)) return;
-      if (isEditableShortcutTarget(event.target)) return;
       if (!shortcutMatchesEvent(shortcut, event)) return;
+      // Typing must never toggle the sidebar, nor may a field in a dialog
+      // toggle the page behind it.
+      if (
+        isEditableShortcutTarget(event.target) &&
+        (!isShortcutSafeInEditable(shortcut) || isPortalLayerShortcutTarget(event.target))
+      ) return;
 
       const target = targetRef.current;
       if (!target || target.getClientRects().length === 0) return;
@@ -116,37 +97,33 @@ export function useRightSidebarShortcut(
 
 export function AnimatedRightSidebar({
   open,
-  motionEnabled,
+  contentRef,
   children,
   className,
   contentClassName = "p-4",
 }: {
   open: boolean;
-  motionEnabled?: boolean;
+  contentRef: RefObject<HTMLDivElement | null>;
   children: ReactNode;
   className?: string;
   contentClassName?: string;
 }) {
   const reduceMotion = useReducedMotion();
   return (
-    <motion.div
-      animate={{ opacity: open ? 1 : 0, x: open ? 0 : 12 }}
+    <div
+      ref={contentRef}
+      data-sidebar-scroller=""
       inert={!open}
-      // `relative` makes this scroller the containing block of absolutely
-      // positioned descendants (`sr-only` labels in the execution log, etc.).
-      // Without it they resolve against an ancestor outside the scroller:
-      // they escape its clip and stretch the enclosing panel's scroll height,
-      // so wheeling past the end of the comments scrolled the whole issue
-      // detail up and left a blank band at the bottom (MUL-8100).
+      // This scroller is also the containing block for absolute descendants
+      // (including screen-reader labels in the execution log, MUL-8100).
       className={cn(
-        "relative h-full overflow-x-hidden overflow-y-auto [scrollbar-gutter:stable] border-l",
-        !open && "pointer-events-none",
+        "absolute inset-y-0 right-0 w-full overflow-x-hidden overflow-y-auto [scrollbar-gutter:stable] border-l",
+        !reduceMotion && "transition-[translate] duration-(--duration-ui-standard) ease-ui-out motion-reduce:transition-none",
+        !open && "pointer-events-none w-[var(--exit-width,0px)] translate-x-full bg-page-canvas",
         className,
       )}
-      initial={false}
-      transition={motionEnabled && !reduceMotion ? UI_SPRING_PANEL : { duration: 0 }}
     >
       <div className={contentClassName}>{children}</div>
-    </motion.div>
+    </div>
   );
 }

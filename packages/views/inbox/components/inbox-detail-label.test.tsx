@@ -113,6 +113,18 @@ describe("InboxDetailLabel quick-create outcomes", () => {
   });
 });
 
+describe("InboxDetailLabel sub-issues", () => {
+  const label = (details: Record<string, unknown>) =>
+    render(<InboxDetailLabel item={item({ type: "children_done", details: details as Record<string, string> })} />)
+      .container.textContent;
+
+  it("tells delivered sub-issues from closed ones", () => {
+    expect(label({ total: 3 })).toBe(en.types.children_done);
+    expect(label({ timing: "delivered", total: 3, undelivered: 0 })).toBe(en.labels.children_delivered);
+    expect(label({ timing: "delivered", total: 3, undelivered: 1 })).toBe("Sub-issues stopped, 1 without delivering");
+  });
+});
+
 describe("InboxDetailLabel localized values", () => {
   it("uses the localized built-in status instead of the English catalog seed", () => {
     const { container } = render(

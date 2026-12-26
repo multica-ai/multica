@@ -23,6 +23,20 @@
   height: 0;
 }
 
+/* Reserve the wrapped placeholder's real height so multi-line placeholders in
+   narrow panes expand the empty block instead of overflowing onto sibling
+   content below the editor. Pulling ::after up by 1lh overlaps the single empty
+   <br> line box so single-line placeholders add zero extra height while the
+   caret stays at the start of line 1. */
+.rich-text-editor .is-editor-empty:first-child[data-placeholder]:not([data-placeholder=""])::after {
+  content: attr(data-placeholder);
+  display: block;
+  visibility: hidden;
+  pointer-events: none;
+  min-height: 1lh;
+  margin-top: -1lh;
+}
+
 /* Readonly mode overrides */
 .rich-text-editor.readonly.ProseMirror {
   caret-color: transparent;
@@ -92,6 +106,7 @@
   background: var(--popover);
   border: 1px solid color-mix(in srgb, var(--foreground) 10%, transparent);
   border-radius: var(--radius);
+  corner-shape: var(--surface-corner-shape, round);
   box-shadow:
     0 4px 12px color-mix(in srgb, black 12%, transparent),
     0 0 0 1px color-mix(in srgb, black 4%, transparent);
@@ -106,6 +121,7 @@
   background: var(--popover);
   border: 1px solid color-mix(in srgb, var(--foreground) 10%, transparent);
   border-radius: var(--radius);
+  corner-shape: var(--surface-corner-shape, round);
   box-shadow:
     0 4px 12px color-mix(in srgb, black 12%, transparent),
     0 0 0 1px color-mix(in srgb, black 4%, transparent);
@@ -121,6 +137,7 @@
   background: var(--popover);
   border: 1px solid color-mix(in srgb, var(--foreground) 10%, transparent);
   border-radius: var(--radius);
+  corner-shape: var(--surface-corner-shape, round);
   box-shadow:
     0 4px 12px color-mix(in srgb, black 12%, transparent),
     0 0 0 1px color-mix(in srgb, black 4%, transparent);

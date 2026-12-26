@@ -14,9 +14,10 @@ import (
 const createGitHubInstallation = `-- name: CreateGitHubInstallation :one
 INSERT INTO github_installation (
     workspace_id, installation_id, account_login, account_type, account_avatar_url, connected_by_id
-) VALUES (
-    $1, $2, $3, $4, $5, $6
 )
+SELECT
+    $1, $2, $3, $4, $5, $6
+WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
 ON CONFLICT (workspace_id, installation_id) DO UPDATE SET
     account_login = EXCLUDED.account_login,
     account_type = EXCLUDED.account_type,
@@ -35,6 +36,7 @@ type CreateGitHubInstallationParams struct {
 	ConnectedByID    pgtype.UUID `json:"connected_by_id"`
 }
 
+// Takes the workspace write fence (see LockWorkspaceForDelete).
 func (q *Queries) CreateGitHubInstallation(ctx context.Context, arg CreateGitHubInstallationParams) (GithubInstallation, error) {
 	row := q.db.QueryRow(ctx, createGitHubInstallation,
 		arg.WorkspaceID,
@@ -345,9 +347,9 @@ const linkIssueToPullRequest = `-- name: LinkIssueToPullRequest :execrows
 
 INSERT INTO issue_pull_request (
     issue_id, pull_request_id, linked_by_type, linked_by_id
-) VALUES (
-    $1, $2, 'system', NULL
 )
+SELECT $1, $2, 'system', NULL
+WHERE EXISTS (SELECT 1 FROM issue WHERE issue.id = $1 FOR KEY SHARE)
 ON CONFLICT (issue_id, pull_request_id) DO NOTHING
 `
 
@@ -364,6 +366,10 @@ type LinkIssueToPullRequestParams struct {
 // link event and not on every redelivery. An existing link (automatic or
 // manual) is left untouched. close_intent is no longer read or written
 // (MUL-7726).
+//
+// Takes the FOR KEY SHARE lock on the issue that the
+// issue_pull_request.issue_id foreign key used to take (MUL-11573), so a link
+// written while the issue is being deleted waits and then links nothing.
 func (q *Queries) LinkIssueToPullRequest(ctx context.Context, arg LinkIssueToPullRequestParams) (int64, error) {
 	result, err := q.db.Exec(ctx, linkIssueToPullRequest, arg.IssueID, arg.PullRequestID)
 	if err != nil {
@@ -375,9 +381,9 @@ func (q *Queries) LinkIssueToPullRequest(ctx context.Context, arg LinkIssueToPul
 const linkIssueToPullRequestManually = `-- name: LinkIssueToPullRequestManually :execrows
 INSERT INTO issue_pull_request (
     issue_id, pull_request_id, linked_by_type, linked_by_id
-) VALUES (
-    $1, $2, 'member', $3
 )
+SELECT $1, $2, 'member', $3
+WHERE EXISTS (SELECT 1 FROM issue WHERE issue.id = $1 FOR KEY SHARE)
 ON CONFLICT (issue_id, pull_request_id) DO UPDATE SET
     linked_by_type = 'member',
     linked_by_id = EXCLUDED.linked_by_id
@@ -393,8 +399,50 @@ type LinkIssueToPullRequestManuallyParams struct {
 // A member linked this PR by hand. Marking an existing automatic link as
 // manual keeps a later title edit from removing it. Returns 1 when the row was
 // inserted or converted.
+// Locks the issue as LinkIssueToPullRequest does.
 func (q *Queries) LinkIssueToPullRequestManually(ctx context.Context, arg LinkIssueToPullRequestManuallyParams) (int64, error) {
 	result, err := q.db.Exec(ctx, linkIssueToPullRequestManually, arg.IssueID, arg.PullRequestID, arg.LinkedByID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const linkIssueToPullRequestWithOwner = `-- name: LinkIssueToPullRequestWithOwner :execrows
+INSERT INTO issue_pull_request (
+    issue_id, pull_request_id, linked_by_type, linked_by_id
+)
+SELECT $1, $2, 'system', $3
+WHERE EXISTS (SELECT 1 FROM issue WHERE issue.id = $1 FOR KEY SHARE)
+  AND EXISTS (
+      SELECT 1 FROM github_pull_request pr
+      WHERE pr.id = $2
+        AND pr.installation_id = 0
+        AND pr.pr_updated_at = $4
+  )
+ON CONFLICT (issue_id, pull_request_id) DO NOTHING
+`
+
+type LinkIssueToPullRequestWithOwnerParams struct {
+	IssueID             pgtype.UUID        `json:"issue_id"`
+	PullRequestID       pgtype.UUID        `json:"pull_request_id"`
+	LinkedByID          pgtype.UUID        `json:"linked_by_id"`
+	ExpectedPrUpdatedAt pgtype.Timestamptz `json:"expected_pr_updated_at"`
+}
+
+// Automatic link created by a local-gh daemon sync. Keeps linked_by_type =
+// 'system' so reconcileAutoLinks can clean it up when a PR title/branch stops
+// claiming the issue, while recording the authenticated daemon owner in
+// linked_by_id so only that owner's local daemon polls the PR. Guarded by
+// installation_id = 0 and pr_updated_at so a stale local sync can never link
+// after a GitHub App webhook or newer update has taken over the PR.
+func (q *Queries) LinkIssueToPullRequestWithOwner(ctx context.Context, arg LinkIssueToPullRequestWithOwnerParams) (int64, error) {
+	result, err := q.db.Exec(ctx, linkIssueToPullRequestWithOwner,
+		arg.IssueID,
+		arg.PullRequestID,
+		arg.LinkedByID,
+		arg.ExpectedPrUpdatedAt,
+	)
 	if err != nil {
 		return 0, err
 	}
@@ -658,6 +706,87 @@ func (q *Queries) ListIssuePullRequestSummaries(ctx context.Context, arg ListIss
 	return items, nil
 }
 
+const listLocalSyncedOpenGitHubPRsForOwner = `-- name: ListLocalSyncedOpenGitHubPRsForOwner :many
+WITH owned AS (
+    SELECT DISTINCT pr.id, pr.repo_owner, pr.repo_name, pr.pr_number, pr.head_sha
+    FROM github_pull_request pr
+    JOIN issue_pull_request ipr ON ipr.pull_request_id = pr.id
+    WHERE pr.workspace_id = $5
+      AND pr.installation_id = 0
+      AND pr.state IN ('open', 'draft')
+      AND ipr.linked_by_id = $6
+)
+SELECT id, repo_owner, repo_name, pr_number, head_sha
+FROM owned
+ORDER BY (
+    ROW(repo_owner, repo_name, pr_number) >
+    ROW(
+        $1::TEXT,
+        $2::TEXT,
+        $3::INTEGER
+    )
+) DESC,
+repo_owner, repo_name, pr_number
+LIMIT $4
+`
+
+type ListLocalSyncedOpenGitHubPRsForOwnerParams struct {
+	AfterRepoOwner string      `json:"after_repo_owner"`
+	AfterRepoName  string      `json:"after_repo_name"`
+	AfterPrNumber  int32       `json:"after_pr_number"`
+	MaxRows        int32       `json:"max_rows"`
+	WorkspaceID    pgtype.UUID `json:"workspace_id"`
+	OwnerID        pgtype.UUID `json:"owner_id"`
+}
+
+type ListLocalSyncedOpenGitHubPRsForOwnerRow struct {
+	ID        pgtype.UUID `json:"id"`
+	RepoOwner string      `json:"repo_owner"`
+	RepoName  string      `json:"repo_name"`
+	PrNumber  int32       `json:"pr_number"`
+	HeadSha   string      `json:"head_sha"`
+}
+
+// Open/draft GitHub PRs synced without a GitHub App (installation_id = 0)
+// that are linked to at least one issue in the workspace by the calling
+// daemon's authenticated owner. Filtering happens in SQL before the LIMIT so
+// one member's PRs can never crowd out another's, and the keyset cursor wraps
+// around so persistently failing PRs yield to the rest of the queue.
+// idx_github_pull_request_local_open_workspace (migration 962) serves the PR
+// filter; its predicate must stay identical to the one here (MUL-11712).
+func (q *Queries) ListLocalSyncedOpenGitHubPRsForOwner(ctx context.Context, arg ListLocalSyncedOpenGitHubPRsForOwnerParams) ([]ListLocalSyncedOpenGitHubPRsForOwnerRow, error) {
+	rows, err := q.db.Query(ctx, listLocalSyncedOpenGitHubPRsForOwner,
+		arg.AfterRepoOwner,
+		arg.AfterRepoName,
+		arg.AfterPrNumber,
+		arg.MaxRows,
+		arg.WorkspaceID,
+		arg.OwnerID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListLocalSyncedOpenGitHubPRsForOwnerRow{}
+	for rows.Next() {
+		var i ListLocalSyncedOpenGitHubPRsForOwnerRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.RepoOwner,
+			&i.RepoName,
+			&i.PrNumber,
+			&i.HeadSha,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listPullRequestsByIssue = `-- name: ListPullRequestsByIssue :many
 WITH issue_prs AS (
     SELECT pr.id, pr.snapshot_head_sha
@@ -829,6 +958,37 @@ func (q *Queries) UnlinkIssueFromPullRequest(ctx context.Context, arg UnlinkIssu
 	return result.RowsAffected(), nil
 }
 
+const unlinkLocalIssueFromPullRequest = `-- name: UnlinkLocalIssueFromPullRequest :execrows
+DELETE FROM issue_pull_request
+WHERE issue_id = $1
+  AND pull_request_id = $2
+  AND COALESCE(linked_by_type, 'system') <> 'member'
+  AND EXISTS (
+      SELECT 1 FROM github_pull_request pr
+      WHERE pr.id = $2
+        AND pr.installation_id = 0
+        AND pr.pr_updated_at = $3
+  )
+`
+
+type UnlinkLocalIssueFromPullRequestParams struct {
+	IssueID             pgtype.UUID        `json:"issue_id"`
+	PullRequestID       pgtype.UUID        `json:"pull_request_id"`
+	ExpectedPrUpdatedAt pgtype.Timestamptz `json:"expected_pr_updated_at"`
+}
+
+// Removes an automatic link during local-gh sync ONLY while the PR row still
+// belongs to local sync (installation_id = 0) at the expected version.
+// Prevents a stale local sync from deleting links written by a GitHub App
+// webhook that took over the PR.
+func (q *Queries) UnlinkLocalIssueFromPullRequest(ctx context.Context, arg UnlinkLocalIssueFromPullRequestParams) (int64, error) {
+	result, err := q.db.Exec(ctx, unlinkLocalIssueFromPullRequest, arg.IssueID, arg.PullRequestID, arg.ExpectedPrUpdatedAt)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const updateGitHubInstallationAccountByInstallationID = `-- name: UpdateGitHubInstallationAccountByInstallationID :many
 UPDATE github_installation
 SET account_login = $2,
@@ -892,13 +1052,14 @@ INSERT INTO github_pull_request (
     merged_at, closed_at, pr_created_at, pr_updated_at,
     head_sha, mergeable_state,
     additions, deletions, changed_files
-) VALUES (
+)
+SELECT
     $1, $2, $3, $4, $5,
     $6, $7, $8, $15, $16, $17,
     $18, $19, $9, $10,
     $11, $20,
     $12, $13, $14
-)
+WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
 ON CONFLICT (workspace_id, repo_owner, repo_name, pr_number) DO UPDATE SET
     installation_id = EXCLUDED.installation_id,
     title = EXCLUDED.title,
@@ -921,6 +1082,7 @@ ON CONFLICT (workspace_id, repo_owner, repo_name, pr_number) DO UPDATE SET
     changed_files = EXCLUDED.changed_files,
     updated_at = now()
 WHERE EXCLUDED.pr_updated_at >= github_pull_request.pr_updated_at
+   OR (github_pull_request.installation_id = 0 AND EXCLUDED.installation_id > 0)
 RETURNING id, workspace_id, installation_id, repo_owner, repo_name, pr_number, title, state, html_url, branch, author_login, author_avatar_url, merged_at, closed_at, pr_created_at, pr_updated_at, created_at, updated_at, head_sha, mergeable_state, additions, deletions, changed_files, api_mergeable, api_merge_state_status, checks_rollup_state, snapshot_head_sha, snapshot_fetched_at
 `
 
@@ -965,6 +1127,8 @@ type UpsertGitHubPullRequestParams struct {
 // GitHub may deliver events out of order. An event older than the stored row
 // (pr_updated_at) updates nothing and returns no row, so a late "opened" can't
 // roll a merged PR back to open — the same guard UpsertVCSPullRequest has.
+// It also returns no row once the workspace is gone: the insert takes the
+// workspace write fence (see LockWorkspaceForDelete).
 func (q *Queries) UpsertGitHubPullRequest(ctx context.Context, arg UpsertGitHubPullRequestParams) (GithubPullRequest, error) {
 	row := q.db.QueryRow(ctx, upsertGitHubPullRequest,
 		arg.WorkspaceID,
@@ -988,6 +1152,136 @@ func (q *Queries) UpsertGitHubPullRequest(ctx context.Context, arg UpsertGitHubP
 		arg.ClosedAt,
 		arg.MergeableState,
 		arg.ClearMergeableState,
+	)
+	var i GithubPullRequest
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.InstallationID,
+		&i.RepoOwner,
+		&i.RepoName,
+		&i.PrNumber,
+		&i.Title,
+		&i.State,
+		&i.HtmlUrl,
+		&i.Branch,
+		&i.AuthorLogin,
+		&i.AuthorAvatarUrl,
+		&i.MergedAt,
+		&i.ClosedAt,
+		&i.PrCreatedAt,
+		&i.PrUpdatedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.HeadSha,
+		&i.MergeableState,
+		&i.Additions,
+		&i.Deletions,
+		&i.ChangedFiles,
+		&i.ApiMergeable,
+		&i.ApiMergeStateStatus,
+		&i.ChecksRollupState,
+		&i.SnapshotHeadSha,
+		&i.SnapshotFetchedAt,
+	)
+	return i, err
+}
+
+const upsertLocalGitHubPullRequest = `-- name: UpsertLocalGitHubPullRequest :one
+INSERT INTO github_pull_request (
+    workspace_id, installation_id, repo_owner, repo_name, pr_number,
+    title, state, html_url, branch, author_login, author_avatar_url,
+    merged_at, closed_at, pr_created_at, pr_updated_at,
+    head_sha, mergeable_state,
+    additions, deletions, changed_files
+)
+SELECT
+    $1, 0, $2, $3, $4,
+    $5, $6, $7, $14, $15, $16,
+    $17, $18, $8, $9,
+    $10, NULL,
+    $11, $12, $13
+WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
+ON CONFLICT (workspace_id, repo_owner, repo_name, pr_number) DO UPDATE SET
+    title = EXCLUDED.title,
+    state = EXCLUDED.state,
+    html_url = EXCLUDED.html_url,
+    branch = EXCLUDED.branch,
+    author_login = EXCLUDED.author_login,
+    author_avatar_url = EXCLUDED.author_avatar_url,
+    merged_at = EXCLUDED.merged_at,
+    closed_at = EXCLUDED.closed_at,
+    pr_updated_at = EXCLUDED.pr_updated_at,
+    head_sha = EXCLUDED.head_sha,
+    additions     = EXCLUDED.additions,
+    deletions     = EXCLUDED.deletions,
+    changed_files = EXCLUDED.changed_files,
+    updated_at = now()
+WHERE github_pull_request.installation_id = 0
+  AND EXCLUDED.pr_updated_at >= github_pull_request.pr_updated_at
+  AND (
+      EXISTS (
+          SELECT 1 FROM issue_pull_request ipr
+          WHERE ipr.pull_request_id = github_pull_request.id
+            AND ipr.linked_by_id = $19
+      )
+      OR NOT EXISTS (
+          SELECT 1 FROM issue_pull_request ipr
+          WHERE ipr.pull_request_id = github_pull_request.id
+      )
+  )
+RETURNING id, workspace_id, installation_id, repo_owner, repo_name, pr_number, title, state, html_url, branch, author_login, author_avatar_url, merged_at, closed_at, pr_created_at, pr_updated_at, created_at, updated_at, head_sha, mergeable_state, additions, deletions, changed_files, api_mergeable, api_merge_state_status, checks_rollup_state, snapshot_head_sha, snapshot_fetched_at
+`
+
+type UpsertLocalGitHubPullRequestParams struct {
+	WorkspaceID     pgtype.UUID        `json:"workspace_id"`
+	RepoOwner       string             `json:"repo_owner"`
+	RepoName        string             `json:"repo_name"`
+	PrNumber        int32              `json:"pr_number"`
+	Title           string             `json:"title"`
+	State           string             `json:"state"`
+	HtmlUrl         string             `json:"html_url"`
+	PrCreatedAt     pgtype.Timestamptz `json:"pr_created_at"`
+	PrUpdatedAt     pgtype.Timestamptz `json:"pr_updated_at"`
+	HeadSha         string             `json:"head_sha"`
+	Additions       int32              `json:"additions"`
+	Deletions       int32              `json:"deletions"`
+	ChangedFiles    int32              `json:"changed_files"`
+	Branch          pgtype.Text        `json:"branch"`
+	AuthorLogin     pgtype.Text        `json:"author_login"`
+	AuthorAvatarUrl pgtype.Text        `json:"author_avatar_url"`
+	MergedAt        pgtype.Timestamptz `json:"merged_at"`
+	ClosedAt        pgtype.Timestamptz `json:"closed_at"`
+	OwnerID         pgtype.UUID        `json:"owner_id"`
+}
+
+// Atomic local-gh PR upsert (installation_id = 0). Never overwrites a row
+// owned by a connected GitHub App installation (installation_id > 0), and on
+// conflict with an already-linked local PR requires the calling daemon owner
+// to have linked/synced that PR themselves so one member cannot mutate or
+// merge-close another member's local PR. Returns no row when unauthorized,
+// App-managed, or older than the stored update.
+func (q *Queries) UpsertLocalGitHubPullRequest(ctx context.Context, arg UpsertLocalGitHubPullRequestParams) (GithubPullRequest, error) {
+	row := q.db.QueryRow(ctx, upsertLocalGitHubPullRequest,
+		arg.WorkspaceID,
+		arg.RepoOwner,
+		arg.RepoName,
+		arg.PrNumber,
+		arg.Title,
+		arg.State,
+		arg.HtmlUrl,
+		arg.PrCreatedAt,
+		arg.PrUpdatedAt,
+		arg.HeadSha,
+		arg.Additions,
+		arg.Deletions,
+		arg.ChangedFiles,
+		arg.Branch,
+		arg.AuthorLogin,
+		arg.AuthorAvatarUrl,
+		arg.MergedAt,
+		arg.ClosedAt,
+		arg.OwnerID,
 	)
 	var i GithubPullRequest
 	err := row.Scan(
@@ -1061,4 +1355,22 @@ func (q *Queries) UpsertPendingGitHubInstallation(ctx context.Context, arg Upser
 		&i.UpdatedAt,
 	)
 	return i, err
+}
+
+const workspaceHasLocalGitHubPRSyncSource = `-- name: WorkspaceHasLocalGitHubPRSyncSource :one
+SELECT EXISTS (
+    SELECT 1 FROM github_pull_request pr
+    WHERE pr.workspace_id = $1 AND pr.installation_id = 0
+)::boolean AS has_local_source
+`
+
+// Reports whether a workspace without a GitHub App or VCS integration has an
+// observed local gh PR sync source (at least one local-synced GitHub PR row,
+// installation_id = 0). Presence of a local runtime alone does not prove `gh`
+// is installed or authenticated on that host.
+func (q *Queries) WorkspaceHasLocalGitHubPRSyncSource(ctx context.Context, workspaceID pgtype.UUID) (bool, error) {
+	row := q.db.QueryRow(ctx, workspaceHasLocalGitHubPRSyncSource, workspaceID)
+	var has_local_source bool
+	err := row.Scan(&has_local_source)
+	return has_local_source, err
 }

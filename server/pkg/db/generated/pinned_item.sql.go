@@ -13,7 +13,8 @@ import (
 
 const createPinnedItem = `-- name: CreatePinnedItem :one
 INSERT INTO pinned_item (workspace_id, user_id, item_type, item_id, position)
-VALUES ($1, $2, $3, $4, $5)
+SELECT $1, $2, $3, $4, $5
+WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
 RETURNING id, workspace_id, user_id, item_type, item_id, position, created_at
 `
 
@@ -25,6 +26,7 @@ type CreatePinnedItemParams struct {
 	Position    float64     `json:"position"`
 }
 
+// Takes the workspace write fence (see LockWorkspaceForDelete).
 func (q *Queries) CreatePinnedItem(ctx context.Context, arg CreatePinnedItemParams) (PinnedItem, error) {
 	row := q.db.QueryRow(ctx, createPinnedItem,
 		arg.WorkspaceID,

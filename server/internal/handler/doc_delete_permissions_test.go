@@ -71,7 +71,7 @@ func TestDocDeletionPermissions(t *testing.T) {
 				}
 				switch tc.creator {
 				case "missing-agent":
-					dbfx.Exec(t, "DELETE FROM agent WHERE id=$1", agent)
+					dbfx.Exec(t, testutil.DeleteAgentByID, agent)
 				case "former-agent":
 					dbfx.Exec(t, "UPDATE agent SET owner_id=$1 WHERE id=$2", other, agent)
 				}

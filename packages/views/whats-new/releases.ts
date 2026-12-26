@@ -1,8 +1,8 @@
-import { AlarmClock, BellOff, Blocks, CircleDot, CodeXml, Command, CreditCard, FileText, Flag, Folder, FolderKanban, Gauge, Globe, History, Inbox, KeyRound, Layers, ListChecks, ListPlus, Lock, MessageSquarePlus, Mic, Monitor, Palette, PanelLeft, PanelRight, Pin, Plug, Quote, Server, Sparkles, SquarePlus, Target, Terminal, Undo2, Users, WeChat, Workflow, type IconComponent } from "@multica/ui/icons";
+import { AlarmClock, BellOff, Blocks, CalendarDays, CircleDot, CircleHelp, CirclePause, CodeXml, Command, CreditCard, FileText, Flag, Folder, FolderKanban, Gauge, Globe, History, Inbox, KeyRound, Layers, ListChecks, ListPlus, Lock, MessageSquarePlus, Mic, Monitor, Palette, PanelLeft, PanelRight, Pin, Plug, Quote, Server, Sparkles, SquarePlus, Target, Terminal, Undo2, Users, WeChat, Workflow, type IconComponent } from "@multica/ui/icons";
 import type { SupportedLocale } from "@multica/core/i18n";
 import type { WorkspacePaths } from "@multica/core/paths";
 import type { ReleaseStamp } from "@multica/core/whats-new";
-import { ANNOTATIONS_HERO, BILLING_HERO, BLOCK_EDITING_HERO, CHAT_STEERING_HERO, CHAT_WAKEUP_HERO, DOCS_HERO, ENVIRONMENTS_HERO, INBOX_TABS_HERO, INBOX_TRIAGE_HERO, ISSUE_RELATIONS_HERO, MULTICA_MCP_HERO, PINNED_COMMENTS_HERO, PROJECT_FOLDERS_HERO, PROJECT_OVERVIEW_HERO, QUICK_SWITCH_HERO, SNOOZE_HERO, THEMES_HERO, VOICE_HERO, WEIXIN_HERO, WORKFLOW_ROUTING_HERO, type WhatsNewHero } from "./heroes";
+import { AGENT_QUESTIONS_HERO, ANNOTATIONS_HERO, BILLING_HERO, BLOCK_EDITING_HERO, CHAT_STEERING_HERO, CHAT_WAKEUP_HERO, CREATE_ISSUE_HERO, DOCS_HERO, ENVIRONMENTS_HERO, FILE_SPLIT_HERO, INBOX_TABS_HERO, INBOX_TRIAGE_HERO, ISSUE_RELATIONS_HERO, MULTICA_MCP_HERO, NATURAL_DATES_HERO, PINNED_COMMENTS_HERO, PROJECT_FOLDERS_HERO, PROJECT_OVERVIEW_HERO, QUICK_SWITCH_HERO, SKILL_TRIGGER_HERO, SNOOZE_HERO, THEMES_HERO, VOICE_HERO, WEIXIN_HERO, WORKFLOW_ROUTING_HERO, type WhatsNewHero } from "./heroes";
 
 export interface HighlightCopy {
   title: string;
@@ -51,6 +51,325 @@ export type CompleteWhatsNewRelease = Omit<WhatsNewRelease, "highlights"> & {
 };
 
 export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
+  {
+    version: "0.17.2",
+    date: "2026-12-23",
+    highlights: [
+      {
+        id: "create-issue-dialog",
+        icon: SquarePlus,
+        hero: CREATE_ISSUE_HERO,
+        copy: {
+          en: {
+            title: "Create an issue without a title",
+            body: "Open New issue, pick a member, agent, or squad next to Assign to, and describe what you need. Leave the title blank and Multica fills it in from your description.",
+          },
+          "zh-Hans": {
+            title: "新建任务，标题可以留空",
+            body: "打开「新建任务」，在「指派给」旁选择成员、智能体或小队，然后直接写描述。标题留空时，Multica 会根据描述自动补上。",
+          },
+          "zh-Hant": {
+            title: "新建任務，標題可以留空",
+            body: "打開「新建任務」，在「指派給」旁選擇成員、AI 代理或小隊，然後直接寫描述。標題留空時，Multica 會根據描述自動補上。",
+          },
+          ja: {
+            title: "タイトルなしでタスクを作成",
+            body: "「新規タスク」を開き、「担当者」の横でメンバー、エージェント、スクワッドを選んで、内容を説明欄に書きます。タイトルを空欄にすると、説明をもとに Multica が付けます。",
+          },
+          ko: {
+            title: "제목 없이 태스크 만들기",
+            body: "'새 태스크'를 열고 '담당자' 옆에서 멤버, 에이전트, 스쿼드를 고른 뒤 필요한 내용을 설명에 적으세요. 제목을 비워 두면 Multica가 설명을 바탕으로 채워 줍니다.",
+          },
+          fr: {
+            title: "Créez une tâche sans titre",
+            body: "Ouvrez Nouvelle tâche, choisissez un membre, un agent ou un squad à côté de Assigner à, puis décrivez votre besoin. Si le titre reste vide, Multica le remplit à partir de la description.",
+          },
+          es: {
+            title: "Crea una tarea sin título",
+            body: "Abre Nueva tarea, elige un miembro, un agente o un squad junto a Asignar a y describe lo que necesitas. Si dejas el título vacío, Multica lo completa a partir de la descripción.",
+          },
+          ru: {
+            title: "Создавайте задачи без названия",
+            body: "Откройте «Новая задача», выберите участника, агента или команду рядом с «Назначить» и опишите, что нужно сделать. Если оставить название пустым, Multica заполнит его по описанию.",
+          },
+          "pt-BR": {
+            title: "Crie uma tarefa sem título",
+            body: "Abra Nova tarefa, escolha um membro, agente ou squad ao lado de Atribuir a e descreva o que precisa. Se o título ficar vazio, o Multica o preenche com base na descrição.",
+          },
+        },
+      },
+    ],
+  },
+  {
+    version: "0.17.1",
+    date: "2026-12-21",
+    highlights: [
+      {
+        id: "files-beside-conversation",
+        icon: PanelRight,
+        hero: FILE_SPLIT_HERO,
+        copy: {
+          en: {
+            title: "Read files beside the conversation",
+            body: "In a wide window, open a Markdown or PDF attachment in Chat or an issue and it opens next to the discussion, so you can keep replying. Enlarge an image and click Write a reply to answer from there.",
+          },
+          "zh-Hans": {
+            title: "在对话旁阅读文件",
+            body: "窗口够宽时，在聊天或任务中打开 Markdown 或 PDF 附件，文件会在讨论旁展开，可以边看边回复。放大图片后点「写回复」，就能在图片下方直接回复。",
+          },
+          "zh-Hant": {
+            title: "在對話旁閱讀檔案",
+            body: "視窗夠寬時，在聊天或任務中開啟 Markdown 或 PDF 附件，檔案會在討論旁展開，可以邊看邊回覆。放大圖片後點選「寫回覆」，就能在圖片下方直接回覆。",
+          },
+          ja: {
+            title: "会話の横でファイルを読む",
+            body: "ウィンドウが広いときにチャットやタスクで Markdown や PDF の添付ファイルを開くと、会話の横に表示され、読みながら返信できます。画像を拡大して「返信を書く」をクリックすると、その場で返信できます。",
+          },
+          ko: {
+            title: "대화 옆에서 파일 읽기",
+            body: "창이 넓을 때 채팅이나 태스크에서 Markdown 또는 PDF 첨부 파일을 열면 대화 옆에 열려, 읽으면서 답할 수 있습니다. 이미지를 확대하고 '답장 작성'을 누르면 그 자리에서 답장할 수 있습니다.",
+          },
+          fr: {
+            title: "Lisez les fichiers à côté de la conversation",
+            body: "Dans une fenêtre assez large, une pièce jointe Markdown ou PDF ouverte dans une discussion ou une tâche s'affiche à côté des échanges, et vous pouvez continuer à répondre. Agrandissez une image et cliquez sur Répondre pour répondre depuis l'image.",
+          },
+          es: {
+            title: "Lee archivos junto a la conversación",
+            body: "En una ventana amplia, abre un adjunto Markdown o PDF en un chat o una tarea y se mostrará junto a la conversación para que sigas respondiendo. Amplía una imagen y haz clic en Responder para contestar desde ahí.",
+          },
+          ru: {
+            title: "Читайте файлы рядом с обсуждением",
+            body: "В широком окне вложение Markdown или PDF из чата или задачи открывается рядом с обсуждением, и можно отвечать, не закрывая его. Увеличьте изображение и нажмите «Написать ответ», чтобы ответить прямо под ним.",
+          },
+          "pt-BR": {
+            title: "Leia arquivos ao lado da conversa",
+            body: "Em uma janela larga, abra um anexo Markdown ou PDF no chat ou em uma tarefa e ele aparece ao lado da conversa, para você continuar respondendo. Amplie uma imagem e clique em Responder para responder dali.",
+          },
+        },
+      },
+      {
+        id: "natural-dates",
+        icon: CalendarDays,
+        hero: NATURAL_DATES_HERO,
+        copy: {
+          en: {
+            title: "Type dates in plain words",
+            body: "When you snooze, set a due date, or pick a wakeup time, type something like fri 3pm, next week, or dec 25. The time it means shows up right away; press Enter to use it.",
+          },
+          "zh-Hans": {
+            title: "用日常说法输入日期",
+            body: "延后、设置截止日期或选择唤醒时间时，直接输入「周五下午3点」「下周」或 dec 25 这样的说法，下方会立即显示对应时间，按 Enter 即可使用。",
+          },
+          "zh-Hant": {
+            title: "用日常說法輸入日期",
+            body: "延後、設定截止日期或選擇喚醒時間時，直接輸入「週五下午3點」「下週」或 dec 25 這樣的說法，下方會立即顯示對應時間，按 Enter 即可使用。",
+          },
+          ja: {
+            title: "日付を普段の言葉で入力",
+            body: "スヌーズ、期限、ウェイクアップの時刻を設定するときに、fri 3pm、next week、dec 25 のように入力できます。該当する日時がすぐに表示され、Enter で確定します。",
+          },
+          ko: {
+            title: "날짜를 평소 말하듯 입력하기",
+            body: "다시 알림, 마감일, 깨우기 시간을 정할 때 fri 3pm, next week, dec 25처럼 입력하세요. 해당 시각이 바로 표시되고, Enter를 누르면 적용됩니다.",
+          },
+          fr: {
+            title: "Saisissez les dates en langage courant",
+            body: "Pour reporter, fixer une date d'échéance ou choisir l'heure d'un réveil, tapez par exemple lundi, fri 3pm ou dec 25. Le moment correspondant s'affiche aussitôt ; appuyez sur Entrée pour l'utiliser.",
+          },
+          es: {
+            title: "Escribe fechas con tus palabras",
+            body: "Al posponer, fijar una fecha de entrega o elegir la hora de una activación, escribe algo como lunes, fri 3pm o dec 25. Verás al instante la hora que corresponde; pulsa Intro para usarla.",
+          },
+          ru: {
+            title: "Вводите даты своими словами",
+            body: "Когда откладываете уведомление, задаёте срок выполнения или время будильника, введите, например, monday, fri 3pm или dec 25. Нужное время сразу появится ниже — нажмите Enter, чтобы применить его.",
+          },
+          "pt-BR": {
+            title: "Digite datas com suas palavras",
+            body: "Ao adiar, definir uma data de vencimento ou escolher o horário de uma retomada, digite algo como monday, fri 3pm ou dec 25. O horário correspondente aparece na hora; pressione Enter para usá-lo.",
+          },
+        },
+      },
+      {
+        id: "settings-search",
+        icon: Command,
+        action: { kind: "command-palette" },
+        copy: {
+          en: {
+            title: "Find settings from the command bar",
+            body: "Open the command bar and type the name of a setting, like time zone or shortcuts, to jump straight to it.",
+          },
+          "zh-Hans": {
+            title: "在命令栏里直接找设置",
+            body: "打开命令栏，输入「时区」「快捷键」等设置名称，就能直接跳到对应位置。",
+          },
+          "zh-Hant": {
+            title: "在命令列裡直接找設定",
+            body: "打開命令列，輸入「時區」「快捷鍵」等設定名稱，就能直接跳到對應位置。",
+          },
+          ja: {
+            title: "コマンドバーから設定を探す",
+            body: "コマンドバーを開いて「タイムゾーン」や「ショートカット」などの設定名を入力すると、その設定にすぐ移動できます。",
+          },
+          ko: {
+            title: "명령 바에서 설정 찾기",
+            body: "명령 바를 열고 시간대나 단축키처럼 설정 이름을 입력하면 해당 설정으로 바로 이동합니다.",
+          },
+          fr: {
+            title: "Trouvez un paramètre depuis la barre de commandes",
+            body: "Ouvrez la barre de commandes et tapez le nom d'un paramètre, comme fuseau horaire ou raccourcis, pour y accéder directement.",
+          },
+          es: {
+            title: "Busca en la configuración desde la barra de comandos",
+            body: "Abre la barra de comandos y escribe el nombre de una opción, como zona horaria o atajos, para ir directamente a ella.",
+          },
+          ru: {
+            title: "Ищите настройки в командной панели",
+            body: "Откройте командную панель и введите название настройки, например «часовой пояс» или «горячие клавиши», чтобы сразу перейти к ней.",
+          },
+          "pt-BR": {
+            title: "Encontre configurações na barra de comandos",
+            body: "Abra a barra de comandos e digite o nome de uma configuração, como fuso horário ou atalhos, para ir direto a ela.",
+          },
+        },
+      },
+    ],
+  },
+  {
+    version: "0.17.0",
+    date: "2026-12-18",
+    highlights: [
+      {
+        id: "agent-questions",
+        icon: CircleHelp,
+        hero: AGENT_QUESTIONS_HERO,
+        copy: {
+          en: {
+            title: "Answer agents' questions in one click",
+            body: "When an agent needs your decision, it asks on the issue with a question card, which also lands in your inbox. Pick an option or write your own answer, then click Submit answer and the agent continues.",
+          },
+          "zh-Hans": {
+            title: "一键回答智能体的提问",
+            body: "智能体需要你拍板时，会在任务里发出提问卡片，同时出现在你的收件箱。选一个选项或自己写答案，点「提交回答」后智能体就会接着做。",
+          },
+          "zh-Hant": {
+            title: "一鍵回答 AI 代理的提問",
+            body: "AI 代理需要你拍板時，會在任務中發出提問卡片，同時出現在你的收件箱。選一個選項或自己寫答案，點選「提交回答」後 AI 代理就會接著做。",
+          },
+          ja: {
+            title: "エージェントの質問にワンクリックで回答",
+            body: "エージェントが判断を求めるときは、タスクに質問カードを投稿し、インボックスにも届きます。選択肢を選ぶか自分で回答を書き、「回答を送信」をクリックするとエージェントが作業を続けます。",
+          },
+          ko: {
+            title: "에이전트 질문에 한 번에 답하기",
+            body: "에이전트가 결정이 필요하면 태스크에 질문 카드를 올리고 인박스에도 알려 줍니다. 선택지를 고르거나 직접 답을 적은 뒤 '답변 보내기'를 누르면 에이전트가 이어서 작업합니다.",
+          },
+          fr: {
+            title: "Répondez aux questions des agents en un clic",
+            body: "Quand un agent a besoin d'une décision, il pose une carte de question sur la tâche, qui arrive aussi dans votre boîte de réception. Choisissez une option ou écrivez votre réponse, puis cliquez sur Envoyer la réponse : l'agent reprend.",
+          },
+          es: {
+            title: "Responde a las preguntas de los agentes con un clic",
+            body: "Cuando un agente necesita una decisión, publica una tarjeta de pregunta en la tarea, que también llega a tu bandeja de entrada. Elige una opción o escribe tu respuesta y haz clic en Enviar respuesta para que el agente continúe.",
+          },
+          ru: {
+            title: "Отвечайте на вопросы агентов в один клик",
+            body: "Когда агенту нужно ваше решение, он задаёт вопрос карточкой в задаче, и она приходит во «Входящие». Выберите вариант или напишите свой ответ и нажмите «Отправить ответ» — агент продолжит работу.",
+          },
+          "pt-BR": {
+            title: "Responda às perguntas dos agentes com um clique",
+            body: "Quando um agente precisa de uma decisão, ele publica um cartão de pergunta na tarefa, que também chega à sua caixa de entrada. Escolha uma opção ou escreva sua resposta e clique em Enviar resposta para o agente continuar.",
+          },
+        },
+      },
+      {
+        id: "status-auto-start",
+        icon: CirclePause,
+        action: { kind: "route", to: (p) => `${p.settings()}?tab=workflows` },
+        copy: {
+          en: {
+            title: "Choose which statuses start agents",
+            body: "Owners and admins can open Settings → Workflows and switch off Auto-start for a status in the Status library. Agents assigned to issues in that status stay paused until the issue moves on.",
+          },
+          "zh-Hans": {
+            title: "选择哪些状态自动触发智能体",
+            body: "所有者和管理员可以在「设置 → 工作流」的「状态库」里关闭某个状态的「自动触发」。分配到这个状态下任务的智能体会保持待命，直到任务移出该状态。",
+          },
+          "zh-Hant": {
+            title: "選擇哪些狀態自動觸發 AI 代理",
+            body: "所有者和管理員可以在「設定 → 工作流」的「狀態庫」中關閉某個狀態的「自動觸發」。指派到這個狀態下任務的 AI 代理會保持待命，直到任務移出該狀態。",
+          },
+          ja: {
+            title: "エージェントを自動開始するステータスを選ぶ",
+            body: "オーナーと管理者は「設定 → ワークフロー」の「ステータスライブラリ」で、ステータスごとに「自動開始」をオフにできます。そのステータスのタスクに割り当てたエージェントは、タスクが移動するまで待機します。",
+          },
+          ko: {
+            title: "에이전트를 자동 시작할 상태 고르기",
+            body: "소유자와 관리자는 '설정 → 워크플로'의 '상태 라이브러리'에서 상태별로 '자동 시작'을 끌 수 있습니다. 그 상태의 태스크에 배정된 에이전트는 태스크가 다른 상태로 옮겨질 때까지 대기합니다.",
+          },
+          fr: {
+            title: "Choisissez les états qui démarrent les agents",
+            body: "Les propriétaires et administrateurs peuvent ouvrir Paramètres → Workflows et désactiver Démarrage auto pour un état dans la Bibliothèque d’états. Les agents assignés aux tâches dans cet état restent en pause jusqu'à ce que la tâche en sorte.",
+          },
+          es: {
+            title: "Elige qué estados inician agentes",
+            body: "Los propietarios y administradores pueden abrir Configuración → Flujos de trabajo y desactivar Inicio auto para un estado en la Biblioteca de estados. Los agentes asignados a tareas en ese estado esperan hasta que la tarea salga de él.",
+          },
+          ru: {
+            title: "Выберите статусы с автозапуском агентов",
+            body: "Владельцы и администраторы могут в разделе «Настройки → Рабочие процессы» отключить «Автозапуск» для статуса в «Библиотеке статусов». Агенты, назначенные на задачи в этом статусе, ждут, пока задача не перейдёт в другой статус.",
+          },
+          "pt-BR": {
+            title: "Escolha quais status iniciam agentes",
+            body: "Proprietários e administradores podem abrir Configurações → Fluxos de trabalho e desativar Início auto para um status na Biblioteca de status. Agentes atribuídos a tarefas nesse status ficam em espera até a tarefa sair dele.",
+          },
+        },
+      },
+      {
+        id: "skill-trigger",
+        icon: Sparkles,
+        hero: SKILL_TRIGGER_HERO,
+        copy: {
+          en: {
+            title: "Type $ to use a skill",
+            body: "In chat or an issue comment, type $ and pick a skill. A workspace skill the agent doesn't have is added for that run only, if both of you can access it.",
+          },
+          "zh-Hans": {
+            title: "输入 $ 调用 skill",
+            body: "在聊天或任务评论中输入 $ 并选择 skill。智能体还没启用的工作区 skill，在双方都有权限时只用于这一次运行。",
+          },
+          "zh-Hant": {
+            title: "輸入 $ 調用 skill",
+            body: "在聊天或任務留言中輸入 $ 並選擇 skill。AI 代理還沒啟用的工作區 skill，在雙方都有權限時只用於這一次執行。",
+          },
+          ja: {
+            title: "$ を入力して skill を使う",
+            body: "チャットやタスクのコメントで $ を入力して skill を選びます。エージェントでまだ有効になっていないワークスペースの skill も、双方に権限があればその実行だけに使われます。",
+          },
+          ko: {
+            title: "$를 입력해 skill 쓰기",
+            body: "채팅이나 태스크 댓글에서 $를 입력하고 skill을 고르세요. 에이전트에 아직 없는 워크스페이스 skill도 양측 권한이 있으면 이번 실행에만 적용됩니다.",
+          },
+          fr: {
+            title: "Tapez $ pour utiliser un skill",
+            body: "Dans une discussion ou un commentaire de tâche, tapez $ et choisissez un skill. Un skill de l'espace que l'agent n'a pas est ajouté pour cette exécution seulement, si vous y avez accès tous les deux.",
+          },
+          es: {
+            title: "Escribe $ para usar una skill",
+            body: "En un chat o en un comentario de una tarea, escribe $ y elige una skill. Una skill del espacio que el agente no tiene se añade solo para esa ejecución, si ambas partes tienen acceso.",
+          },
+          ru: {
+            title: "Введите $, чтобы использовать навык",
+            body: "В чате или комментарии к задаче введите $ и выберите навык. Навык пространства, которого нет у агента, подключается только к этому запуску, если доступ есть у обеих сторон.",
+          },
+          "pt-BR": {
+            title: "Digite $ para usar uma skill",
+            body: "No chat ou em um comentário de tarefa, digite $ e escolha uma skill. Uma skill do espaço que o agente não tem é adicionada só para essa execução, se ambos tiverem acesso.",
+          },
+        },
+      },
+    ],
+  },
   {
     version: "0.16.0",
     date: "2026-12-15",
@@ -792,40 +1111,40 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
         hero: QUICK_SWITCH_HERO,
         copy: {
           en: {
-            title: "Pick your usual agent in one keystroke",
-            body: "When you create an issue with an agent, your three most-used agents and squads sit next to Created by. Click one or press Alt/Option+1–3 to switch, or click the arrow beside them to search them all.",
+            title: "Pick your usual assignee in one keystroke",
+            body: "When you create an issue, the three members, agents, or squads you assign most sit next to Assign to. Click one or press Alt/Option+1–3 to pick it, or click the arrow beside them to search them all.",
           },
           "zh-Hans": {
-            title: "一键切换常用智能体",
-            body: "通过智能体创建任务时，「创建者」旁会列出你最常用的三个智能体或小队。点击或按 Alt/Option+1–3 即可切换，点旁边的箭头可以搜索全部。",
+            title: "一键选择常用负责人",
+            body: "新建任务时，「指派给」旁会列出你最常指派的三个成员、智能体或小队。点击或按 Alt/Option+1–3 即可选中，点旁边的箭头可以搜索全部。",
           },
           "zh-Hant": {
-            title: "一鍵切換常用 AI 代理",
-            body: "透過 AI 代理建立任務時，「建立者」旁會列出你最常用的三個 AI 代理或小隊。點選或按 Alt/Option+1–3 即可切換，點旁邊的箭頭可以搜尋全部。",
+            title: "一鍵選擇常用負責人",
+            body: "新建任務時，「指派給」旁會列出你最常指派的三個成員、AI 代理或小隊。點選或按 Alt/Option+1–3 即可選取，點旁邊的箭頭可以搜尋全部。",
           },
           ja: {
-            title: "よく使うエージェントをワンキーで選ぶ",
-            body: "エージェントでタスクを作成するとき、「作成者」の横によく使うエージェントやスクワッドが 3 つ並びます。クリックするか Alt/Option+1–3 で切り替え、横の矢印からすべてを検索できます。",
+            title: "よく使う担当者をワンキーで選ぶ",
+            body: "タスクを作成するとき、「担当者」の横によく割り当てるメンバー、エージェント、スクワッドが 3 つ並びます。クリックするか Alt/Option+1–3 で選び、横の矢印からすべてを検索できます。",
           },
           ko: {
-            title: "자주 쓰는 에이전트를 키 하나로 고르기",
-            body: "에이전트로 태스크를 만들 때 '생성자' 옆에 자주 쓰는 에이전트와 스쿼드 3개가 표시됩니다. 클릭하거나 Alt/Option+1–3으로 전환하고, 옆의 화살표를 누르면 전체를 검색할 수 있습니다.",
+            title: "자주 쓰는 담당자를 키 하나로 고르기",
+            body: "태스크를 만들 때 '담당자' 옆에 자주 배정하는 멤버, 에이전트, 스쿼드 3개가 표시됩니다. 클릭하거나 Alt/Option+1–3으로 고르고, 옆의 화살표를 누르면 전체를 검색할 수 있습니다.",
           },
           fr: {
-            title: "Choisissez votre agent habituel d'une touche",
-            body: "Quand vous créez une tâche avec un agent, vos trois agents et squads les plus utilisés s'affichent à côté de Créé par. Cliquez sur l'un d'eux ou appuyez sur Alt/Option+1–3 pour changer, ou ouvrez la flèche à côté pour les chercher tous.",
+            title: "Choisissez votre responsable habituel d'une touche",
+            body: "Quand vous créez une tâche, les trois membres, agents ou squads que vous assignez le plus s'affichent à côté de Assigner à. Cliquez sur l'un d'eux ou appuyez sur Alt/Option+1–3 pour le choisir, ou ouvrez la flèche à côté pour les chercher tous.",
           },
           es: {
-            title: "Elige tu agente habitual con una tecla",
-            body: "Al crear una tarea con un agente, tus tres agentes y squads más usados aparecen junto a Creado por. Haz clic en uno o pulsa Alt/Option+1–3 para cambiar, o abre la flecha de al lado para buscar entre todos.",
+            title: "Elige tu responsable habitual con una tecla",
+            body: "Al crear una tarea, los tres miembros, agentes o squads que más asignas aparecen junto a Asignar a. Haz clic en uno o pulsa Alt/Option+1–3 para elegirlo, o abre la flecha de al lado para buscar entre todos.",
           },
           ru: {
-            title: "Выбирайте привычного агента одной клавишей",
-            body: "При создании задачи с агентом рядом с «Создано» появляются три агента и команды, которых вы выбираете чаще всего. Нажмите на нужного или Alt/Option+1–3, а стрелка рядом открывает поиск по всем.",
+            title: "Выбирайте привычного исполнителя одной клавишей",
+            body: "При создании задачи рядом с «Назначить» появляются три участника, агента или команды, которых вы назначаете чаще всего. Нажмите на нужного или Alt/Option+1–3, а стрелка рядом открывает поиск по всем.",
           },
           "pt-BR": {
-            title: "Escolha seu agente habitual em uma tecla",
-            body: "Ao criar uma tarefa com um agente, seus três agentes e squads mais usados aparecem ao lado de Criado por. Clique em um ou pressione Alt/Option+1–3 para alternar, ou clique na seta ao lado para pesquisar todos.",
+            title: "Escolha seu responsável habitual em uma tecla",
+            body: "Ao criar uma tarefa, os três membros, agentes ou squads que você mais atribui aparecem ao lado de Atribuir a. Clique em um ou pressione Alt/Option+1–3 para escolhê-lo, ou clique na seta ao lado para pesquisar todos.",
           },
         },
       },

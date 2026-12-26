@@ -18,6 +18,15 @@ describe("LabelChip", () => {
     expect(el).toHaveAttribute("data-color", "#8b5cf6");
   });
 
+  it("keeps the colour to a dot in the outline variant", () => {
+    const el = chip(renderWithI18n(<LabelChip label={label("#8b5cf6")} variant="outline" />).container);
+
+    expect(el).toHaveAttribute("data-variant", "outline");
+    expect(el.className).not.toContain("bg-(--label-color)");
+    expect(el.querySelector('[aria-hidden="true"]')!.className).toContain("bg-(--label-color)");
+    expect(el).toHaveTextContent("Design");
+  });
+
   it("paints through its colour slot, falling back to the colour as picked", () => {
     const el = chip(renderWithI18n(<LabelChip label={label("#ef4444")} />).container);
 

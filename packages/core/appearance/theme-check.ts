@@ -666,6 +666,8 @@ function measureContrast(
     measure("page", palette, "--muted-foreground", backgrounds, TEXT);
     measure("page", palette, "--faint-foreground", backgrounds, NON_TEXT);
     measure("page", palette, "--brand", READING_SURFACES, TEXT);
+    measure("page", palette, "--warning", READING_SURFACES, TEXT);
+    measure("page", palette, "--ring", READING_SURFACES, NON_TEXT);
     if (palette.has("--button-primary")) {
       const label = palette.has("--button-primary-foreground") ? "--button-primary-foreground" : "--primary-foreground";
       measure("page", palette, label, ["--button-primary"], TEXT);

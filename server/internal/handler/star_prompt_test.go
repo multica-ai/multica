@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
 func callStarPrompt(t *testing.T, userID, action string) *httptest.ResponseRecorder {
@@ -22,6 +24,8 @@ func callStarPrompt(t *testing.T, userID, action string) *httptest.ResponseRecor
 		testHandler.ClaimStarPromptShowing(w, req)
 	case "starred":
 		testHandler.MarkStarPromptStarred(w, req)
+	case "dismiss":
+		testHandler.DismissStarPrompt(w, req)
 	default:
 		t.Fatalf("unknown action %q", action)
 	}
@@ -62,7 +66,7 @@ func backdateStarPromptShowing(t *testing.T, userID string, days int) {
 }
 
 func TestClaimStarPromptShowingFrequency(t *testing.T) {
-	userID := starPromptUser(t, "star-prompt-frequency@multica.ai", 4)
+	userID := starPromptUser(t, "star-prompt-frequency@multica.ai", 0)
 
 	w := callStarPrompt(t, userID, "claim")
 	if w.Code != http.StatusOK {
@@ -80,28 +84,62 @@ func TestClaimStarPromptShowingFrequency(t *testing.T) {
 		t.Fatalf("claim inside cooldown: expected 409, got %d", w.Code)
 	}
 
-	backdateStarPromptShowing(t, userID, 31)
-	if w := callStarPrompt(t, userID, "claim"); w.Code != http.StatusOK {
-		t.Fatalf("claim after cooldown: expected 200, got %d: %s", w.Code, w.Body.String())
+	backdateStarPromptShowing(t, userID, 6)
+	if w := callStarPrompt(t, userID, "claim"); w.Code != http.StatusConflict {
+		t.Fatalf("claim at day 6 of 7-day cooldown: expected 409, got %d", w.Code)
 	}
 
-	backdateStarPromptShowing(t, userID, 31)
-	if w := callStarPrompt(t, userID, "claim"); w.Code != http.StatusConflict {
-		t.Fatalf("claim past the last showing: expected 409, got %d", w.Code)
+	backdateStarPromptShowing(t, userID, 8)
+	if w := callStarPrompt(t, userID, "claim"); w.Code != http.StatusOK {
+		t.Fatalf("second claim after 7-day cooldown: expected 200, got %d: %s", w.Code, w.Body.String())
 	}
-	if n := storedStarPromptShownCount(t, userID); n != 2 {
-		t.Fatalf("stored count = %d, want 2", n)
+
+	backdateStarPromptShowing(t, userID, 8)
+	if w := callStarPrompt(t, userID, "claim"); w.Code != http.StatusOK {
+		t.Fatalf("third claim after 7-day cooldown: expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+
+	backdateStarPromptShowing(t, userID, 8)
+	if w := callStarPrompt(t, userID, "claim"); w.Code != http.StatusConflict {
+		t.Fatalf("claim past the third showing: expected 409, got %d", w.Code)
+	}
+	if n := storedStarPromptShownCount(t, userID); n != 3 {
+		t.Fatalf("stored count = %d, want 3", n)
 	}
 }
 
-func TestClaimStarPromptShowingWaitsForAccountAge(t *testing.T) {
-	userID := starPromptUser(t, "star-prompt-new-account@multica.ai", 1)
+func TestClaimStarPromptShowingAllowsNewAccount(t *testing.T) {
+	userID := newWaitlistTestUser(t, "star-prompt-new-account@multica.ai")
 
-	if w := callStarPrompt(t, userID, "claim"); w.Code != http.StatusConflict {
-		t.Fatalf("claim on a new account: expected 409, got %d", w.Code)
+	if w := callStarPrompt(t, userID, "claim"); w.Code != http.StatusOK {
+		t.Fatalf("claim on a brand-new account: expected 200, got %d: %s", w.Code, w.Body.String())
 	}
-	if n := storedStarPromptShownCount(t, userID); n != 0 {
-		t.Fatalf("refused claim must not write, got count %d", n)
+	if n := storedStarPromptShownCount(t, userID); n != 1 {
+		t.Fatalf("stored count = %d, want 1", n)
+	}
+}
+
+func TestDismissStarPromptRetiresWithoutMarkingStarred(t *testing.T) {
+	userID := starPromptUser(t, "star-prompt-dismiss@multica.ai", 0)
+
+	w := callStarPrompt(t, userID, "dismiss")
+	if w.Code != http.StatusOK {
+		t.Fatalf("dismiss: expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+	var resp UserResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if resp.StarPromptShownCount < 3 {
+		t.Fatalf("dismiss must saturate shown count (>= 3), got %d", resp.StarPromptShownCount)
+	}
+	if resp.StarPromptStarredAt != nil {
+		t.Fatalf("dismiss must not set star_prompt_starred_at, got %v", *resp.StarPromptStarredAt)
+	}
+
+	backdateStarPromptShowing(t, userID, 30)
+	if w := callStarPrompt(t, userID, "claim"); w.Code != http.StatusConflict {
+		t.Fatalf("claim after permanent dismiss: expected 409, got %d", w.Code)
 	}
 }
 
@@ -167,7 +205,7 @@ func TestListIssuesCountsAgentDoneCategoryIncludingCustomStatuses(t *testing.T) 
 		t.Fatalf("create custom status: %v", err)
 	}
 	t.Cleanup(func() {
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM issue WHERE assignee_id = $1`, agentID)
+		_, _ = testPool.Exec(context.Background(), testutil.DeleteIssuesWhere(`assignee_id = $1`), agentID)
 		_, _ = testPool.Exec(context.Background(), `DELETE FROM issue_status WHERE workspace_id = $1 AND key = $2`, testWorkspaceID, customKey)
 	})
 

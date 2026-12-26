@@ -78,7 +78,10 @@ func (h *Handler) DisconnectQoderConnection(w http.ResponseWriter, r *http.Reque
 	}
 	teardowns := make([]service.RuntimeTeardownResult, 0, len(runtimeIDs))
 	for _, runtimeID := range runtimeIDs {
-		teardown, err := service.TeardownRuntime(r.Context(), qtx, runtimeID, service.RuntimeTeardownOptions{CancelNonTerminalTasks: true})
+		teardown, err := service.TeardownRuntime(r.Context(), qtx, runtimeID, service.RuntimeTeardownOptions{
+			CancelNonTerminalTasks:   true,
+			DeferAutopilotSettlement: true,
+		})
 		if err != nil {
 			if errors.Is(err, service.ErrRuntimeNotDrained) {
 				writeError(w, http.StatusConflict, "Qoder still has tasks in flight; retry in a moment")
@@ -88,7 +91,8 @@ func (h *Handler) DisconnectQoderConnection(w http.ResponseWriter, r *http.Reque
 			writeError(w, http.StatusInternalServerError, "cannot disconnect Qoder")
 			return
 		}
-		if err := qtx.DeleteAgentRuntime(r.Context(), runtimeID); err != nil {
+		if err := service.DeleteAgentRuntime(r.Context(), qtx, runtimeID); err != nil {
+			slog.Error("qoder disconnect runtime delete failed", "runtime_id", uuidToString(runtimeID), "error", err)
 			writeError(w, http.StatusInternalServerError, "cannot disconnect Qoder")
 			return
 		}
@@ -101,6 +105,15 @@ func (h *Handler) DisconnectQoderConnection(w http.ResponseWriter, r *http.Reque
 	}
 	if tag.RowsAffected() == 0 {
 		writeError(w, http.StatusConflict, "Qoder is stopped and still cancelling remote sessions; retry shortly")
+		return
+	}
+	var allCancelled []db.AgentTaskQueue
+	for _, teardown := range teardowns {
+		allCancelled = append(allCancelled, teardown.CancelledTasks...)
+	}
+	if err := service.SettleAutopilotRunsForTerminalTasks(r.Context(), qtx, allCancelled...); err != nil {
+		slog.Error("qoder disconnect: settle cancelled autopilot runs failed", "error", err)
+		writeError(w, http.StatusInternalServerError, "cannot disconnect Qoder")
 		return
 	}
 	if err := tx.Commit(r.Context()); err != nil {

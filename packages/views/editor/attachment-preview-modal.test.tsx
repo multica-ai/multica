@@ -194,7 +194,7 @@ vi.mock("../i18n", () => ({
           table_columns: "columns",
           spreadsheet_sheets: "Sheets",
           spreadsheet_truncated: "Showing first rows",
-          docx_empty: "This document is empty.",
+          docx_frame_title: "Word document preview",
           archive_empty: "This archive is empty.",
           archive_filter: "Filter files...",
           archive_no_matches: "No matching files",
@@ -221,6 +221,7 @@ import { withFragmentNavShim } from "./utils/iframe-fragment-nav";
 import { withWidthBridge } from "./utils/iframe-width-bridge";
 import { withLocationBridge } from "./utils/iframe-location-bridge";
 import { renderHook, act as hookAct } from "@testing-library/react";
+import { Dialog, DialogContent, DialogTitle } from "@multica/ui/components/ui/dialog";
 
 // Fresh QueryClient per render — no retries (preview errors are typed,
 // not transient) and no caching across tests so each scenario is hermetic.
@@ -459,6 +460,83 @@ describe("AttachmentPreviewModal — dispatch", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
+  it("closes only the viewer on Escape when it was opened from inside a dialog", async () => {
+    const att = makeAttachment({ filename: "notes.txt", content_type: "text/plain" });
+    getAttachmentTextContentMock.mockResolvedValueOnce({ text: "hi", originalContentType: "text/plain" });
+    const onDialogOpenChange = vi.fn();
+    function DialogWithPreview() {
+      const [previewOpen, setPreviewOpen] = useState(false);
+      return (
+        <Dialog open onOpenChange={onDialogOpenChange}>
+          <DialogContent showCloseButton={false}>
+            <DialogTitle>New issue</DialogTitle>
+            <button type="button" onClick={() => setPreviewOpen(true)}>Preview</button>
+            <AttachmentPreviewModal
+              source={{ kind: "full", attachment: att }}
+              open={previewOpen}
+              onClose={() => setPreviewOpen(false)}
+            />
+          </DialogContent>
+        </Dialog>
+      );
+    }
+    render(<DialogWithPreview />);
+    // The dialog is already up when the reader opens a file from its editor.
+    fireEvent.click(await screen.findByRole("button", { name: "Preview" }));
+
+    const viewer = await screen.findByRole("dialog", { name: att.filename });
+    fireEvent.keyDown(viewer, { key: "Escape" });
+
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: att.filename })).toBeNull());
+    expect(screen.getByRole("dialog", { name: "New issue" })).toBeTruthy();
+    expect(onDialogOpenChange).not.toHaveBeenCalled();
+  });
+
+  it("keeps the dialog open on Escape after focus left the viewer for the body", async () => {
+    const att = makeAttachment({ filename: "notes.txt", content_type: "text/plain" });
+    getAttachmentTextContentMock.mockResolvedValueOnce({ text: "hi", originalContentType: "text/plain" });
+    const onDialogOpenChange = vi.fn();
+    const onPreviewClose = vi.fn();
+    function DialogWithPreview() {
+      const [previewOpen, setPreviewOpen] = useState(false);
+      return (
+        <Dialog open onOpenChange={onDialogOpenChange}>
+          <DialogContent showCloseButton={false}>
+            <DialogTitle>New issue</DialogTitle>
+            <button type="button" onClick={() => setPreviewOpen(true)}>Preview</button>
+            <AttachmentPreviewModal
+              source={{ kind: "full", attachment: att }}
+              open={previewOpen}
+              onClose={() => {
+                onPreviewClose();
+                setPreviewOpen(false);
+              }}
+            />
+          </DialogContent>
+        </Dialog>
+      );
+    }
+    render(<DialogWithPreview />);
+    // Wait for Base UI Dialog's initial focus rAF to settle on the dialog's
+    // trigger before clicking Preview, otherwise it fires after the viewer
+    // mounts and steals focus back to the button.
+    const previewBtn = await screen.findByRole("button", { name: "Preview" });
+    await waitFor(() => expect(previewBtn).toHaveFocus());
+    fireEvent.click(previewBtn);
+
+    const viewer = await screen.findByRole("dialog", { name: att.filename });
+    await waitFor(() => expect(viewer).toHaveFocus());
+    // Clicking non-focusable content (or a control that disables itself) can
+    // then move focus back to the body.
+    viewer.blur();
+    fireEvent.keyDown(document.body, { key: "Escape" });
+
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: att.filename })).toBeNull());
+    expect(onPreviewClose).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("dialog", { name: "New issue" })).toBeTruthy();
+    expect(onDialogOpenChange).not.toHaveBeenCalled();
+  });
+
   it("renders a code block with lowlight for source files", async () => {
     getAttachmentTextContentMock.mockResolvedValueOnce({
       text: "package main\n",
@@ -649,7 +727,8 @@ describe("AttachmentPreviewModal — streamed media (MUL-8892)", () => {
       .mockRejectedValueOnce(new TypeError("Failed to fetch"))
       .mockRejectedValueOnce(new TypeError("Failed to fetch"))
       .mockResolvedValue({ ...att, download_url: fresh });
-    const qc = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false, retryDelay: 0, gcTime: 0 } } });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
     try {
       rtlRender(<QueryClientProvider client={qc}><AttachmentPreviewModal source={{ kind: "full", attachment: att }} open onClose={() => {}} /></QueryClientProvider>);
       const audio = await waitFor(() => {
@@ -663,7 +742,8 @@ describe("AttachmentPreviewModal — streamed media (MUL-8892)", () => {
       const play = vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue();
       clock.mockReturnValue(now + 61000);
       fireEvent.error(audio);
-      await waitFor(() => expect(screen.getByText("Couldn't load preview")).toBeInTheDocument(), { timeout: 6000 });
+      await act(async () => { await vi.advanceTimersByTimeAsync(6000); });
+      await waitFor(() => expect(screen.getByText("Couldn't load preview")).toBeInTheDocument());
       act(() => { focusManager.setFocused(false); focusManager.setFocused(true); });
       await waitFor(() => expect(getAttachmentMock).toHaveBeenCalledTimes(5));
       expect(qc.getQueryData<Attachment>(["attachment-stream-resign", id])?.download_url).toBe(fresh);
@@ -677,7 +757,7 @@ describe("AttachmentPreviewModal — streamed media (MUL-8892)", () => {
       expect(restored.playbackRate).toBe(1.5);
       expect(play).toHaveBeenCalled();
       play.mockRestore();
-    } finally { clock.mockRestore(); qc.clear(); focusManager.setFocused(undefined); }
+    } finally { vi.useRealTimers(); clock.mockRestore(); qc.clear(); focusManager.setFocused(undefined); }
   });
 
   it.each(["video", "audio"] as const)("renews an expired local %s and restores the seek and play state", async (kind) => {
@@ -848,14 +928,21 @@ describe("AttachmentPreviewModal — controls", () => {
     }
   });
 
-  it("keeps the viewer toolbar clear of the host's window controls", () => {
-    // Windows desktop draws its native caption buttons over the top-right
-    // corner of the window; the host publishes their width as
-    // --window-controls-inset-end (unset, so 0, everywhere else).
+  it("starts below the host's window controls, and a click up there closes", () => {
+    // Windows desktop draws its native caption buttons over the top of the
+    // window; the host publishes their height as --window-controls-inset-top
+    // (unset, so 0, everywhere else).
+    const onClose = vi.fn();
     const att = makeAttachment({ filename: "manual.pdf", content_type: "application/pdf" });
-    render(<AttachmentPreviewModal source={{ kind: "full", attachment: att }} open onClose={() => {}} />);
-    const header = screen.getByRole("dialog").querySelector("header");
-    expect(header?.className).toContain("var(--window-controls-inset-end,0px)");
+    render(<AttachmentPreviewModal source={{ kind: "full", attachment: att }} open onClose={onClose} />);
+    const dialog = screen.getByRole("dialog");
+    expect(dialog).toHaveClass("inset-0", "top-[var(--window-controls-inset-top,0px)]");
+    const scrim = dialog.querySelector('[data-slot="preview-title-bar-scrim"]')!;
+    expect(scrim).toHaveClass("bottom-full", "h-[var(--window-controls-inset-top,0px)]");
+    fireEvent.mouseDown(scrim);
+    fireEvent.mouseUp(scrim);
+    fireEvent.click(scrim, { detail: 1 });
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 
   it("clicking the backdrop closes the modal", () => {
@@ -865,6 +952,80 @@ describe("AttachmentPreviewModal — controls", () => {
     const dialog = screen.getByRole("dialog");
     fireEvent.click(dialog);
     expect(onClose).toHaveBeenCalled();
+  });
+
+  it("keeps a text selection released over the backdrop from closing the modal", async () => {
+    getAttachmentTextContentMock.mockResolvedValueOnce({
+      text: "# A wide table",
+      originalContentType: "text/markdown",
+    });
+    const onClose = vi.fn();
+    const att = makeAttachment({ filename: "report.md", content_type: "text/markdown" });
+    render(<AttachmentPreviewModal source={{ kind: "full", attachment: att }} open onClose={onClose} />);
+    const text = await screen.findByText(/A wide table/);
+    const dialog = screen.getByRole("dialog");
+    const gutter = text.closest(".overflow-y-auto")!;
+
+    // The browser sends the click to the closest element around both ends of
+    // the drag: the gutter beside the document, or the dialog above it. Even
+    // a 3 or 4 px drag off the content's edge must not count as a click.
+    for (const target of [gutter, dialog]) {
+      for (const dx of [3, 4, 600]) {
+        fireEvent.mouseDown(text, { clientX: 300, clientY: 200 });
+        fireEvent.mouseUp(target, { clientX: 300 + dx, clientY: 200 });
+        fireEvent.click(target, { clientX: 300 + dx, clientY: 200, detail: 1 });
+      }
+    }
+    expect(onClose).not.toHaveBeenCalled();
+
+    fireEvent.mouseDown(gutter, { clientX: 900, clientY: 210 });
+    fireEvent.mouseUp(gutter, { clientX: 900, clientY: 210 });
+    fireEvent.click(gutter, { clientX: 900, clientY: 210, detail: 1 });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps a drag that starts on the backdrop and ends on the content open", async () => {
+    getAttachmentTextContentMock.mockResolvedValueOnce({
+      text: "# A wide table",
+      originalContentType: "text/markdown",
+    });
+    const onClose = vi.fn();
+    const att = makeAttachment({ filename: "report.md", content_type: "text/markdown" });
+    render(<AttachmentPreviewModal source={{ kind: "full", attachment: att }} open onClose={onClose} />);
+    const text = await screen.findByText(/A wide table/);
+    const gutter = text.closest(".overflow-y-auto")!;
+
+    fireEvent.mouseDown(gutter, { clientX: 900, clientY: 210 });
+    fireEvent.mouseUp(text, { clientX: 300, clientY: 200 });
+    fireEvent.click(gutter, { clientX: 300, clientY: 200, detail: 1 });
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("still closes when a press and its release both land on the backdrop", () => {
+    const onClose = vi.fn();
+    const att = makeAttachment({ filename: "manual.pdf", content_type: "application/pdf" });
+    render(<AttachmentPreviewModal source={{ kind: "full", attachment: att }} open onClose={onClose} />);
+    const dialog = screen.getByRole("dialog");
+
+    // Movement within the backdrop is still a backdrop click, as before.
+    fireEvent.mouseDown(dialog, { clientX: 100, clientY: 100 });
+    fireEvent.mouseMove(dialog, { clientX: 140, clientY: 100, buttons: 1 });
+    fireEvent.mouseUp(dialog, { clientX: 140, clientY: 100 });
+    fireEvent.click(dialog, { clientX: 140, clientY: 100, detail: 1 });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("ignores a mouse click whose press was never seen", () => {
+    const onClose = vi.fn();
+    const att = makeAttachment({ filename: "manual.pdf", content_type: "application/pdf" });
+    render(<AttachmentPreviewModal source={{ kind: "full", attachment: att }} open onClose={onClose} />);
+    const dialog = screen.getByRole("dialog");
+
+    fireEvent.click(dialog, { detail: 1 });
+    expect(onClose).not.toHaveBeenCalled();
+    // A keyboard-made click has no press and closes as before.
+    fireEvent.click(dialog, { detail: 0 });
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 
   it("keeps the dialog mounted for its exit and then removes it", async () => {

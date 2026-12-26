@@ -18,9 +18,10 @@ export interface DocSummary {
   updatedAt: string;
 }
 /**
- * A comment in a discussion on a doc's text. The discussion's first comment
- * (parentId null) carries the anchor: the quoted text and up to 64 characters
- * of context on each side, re-located by text in the rendered doc.
+ * A comment in a discussion on a doc. The discussion's first comment
+ * (parentId null) optionally carries an anchor — the quoted text and up to 64
+ * characters of context on each side, re-located by text in the rendered doc —
+ * or empty anchor fields for a document-level discussion.
  */
 export interface DocComment {
   id: string;

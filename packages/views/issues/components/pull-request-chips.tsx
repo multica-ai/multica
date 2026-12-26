@@ -14,7 +14,8 @@ import type { GitHubPullRequestState, IssuePullRequestSummary } from "@multica/c
 import { cn } from "@multica/ui/lib/utils";
 import { useSingleRowFit } from "../../common/single-row-fit";
 import { useT } from "../../i18n";
-import { openExternal } from "../../platform/open-external";
+import { rowLinkInteractiveProps } from "../../navigation/use-row-link";
+import { isIosStandalonePwa } from "../../platform/standalone";
 
 export const PULL_REQUEST_STATE_ICON: Record<
   GitHubPullRequestState,
@@ -56,54 +57,9 @@ const OVERFLOW_RESERVE = 24;
 const stopPress = (e: React.SyntheticEvent) => e.stopPropagation();
 
 /**
- * A chip inside the issue link. An anchor cannot nest in an anchor, so this
- * is a `role="link"` span that opens the PR itself, the way
- * IssueDuplicateOfMarker's in-row control does. The PR is always external, so
- * click, modifier click, middle click and Enter all open it outside the app
- * and none of them reach the row: not its navigation, peek or drag.
- */
-function NestedChipLink({
-  href,
-  title,
-  className,
-  children,
-}: {
-  href: string;
-  title: string;
-  className: string;
-  children: React.ReactNode;
-}) {
-  const open = (e: React.SyntheticEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    openExternal(href);
-  };
-  return (
-    <span
-      role="link"
-      tabIndex={0}
-      title={title}
-      data-testid="issue-pull-request-chip"
-      className={className}
-      onMouseDown={stopPress}
-      onPointerDown={stopPress}
-      onClick={open}
-      onAuxClick={(e) => {
-        if (e.button === 1) open(e);
-      }}
-      onKeyDown={(e) => {
-        if (e.key === "Enter") open(e);
-      }}
-    >
-      {children}
-    </span>
-  );
-}
-
-/**
  * Compact "state icon + #number" chips for issue cards, rows and table cells.
- * Every chip opens its PR: a plain anchor where nothing wraps it (table
- * cells), a NestedChipLink inside the issue link of board cards and list rows.
+ * Keep these anchors outside the issue link. On iOS, the native long-press
+ * menu takes its Copy destination from the anchor, not a click handler.
  *
  * The group fits whatever width its slot gives it: the newest PRs that fit at
  * their natural width are shown and "+N" counts every PR that is not. At
@@ -113,14 +69,11 @@ function NestedChipLink({
 export function IssuePullRequestChips({
   pullRequests,
   max,
-  insideLink = false,
   className,
 }: {
   pullRequests: readonly IssuePullRequestSummary[];
   /** Most chips to show even when more would fit. */
   max: number;
-  /** The chips sit inside the issue's own link (board cards, list rows). */
-  insideLink?: boolean;
   className?: string;
 }) {
   const { t } = useT("issues");
@@ -192,11 +145,7 @@ export function IssuePullRequestChips({
         {visible.map((pr) => {
           const label = stateLabel(pr.state);
           const title = `${pr.repo_owner}/${pr.repo_name}#${pr.number} · ${label}${pr.title ? `\n${pr.title}` : ""}`;
-          return insideLink ? (
-            <NestedChipLink key={pr.id} href={pr.html_url} title={title} className={linkClass}>
-              {chipContent(pr, label)}
-            </NestedChipLink>
-          ) : (
+          return (
             <a
               key={pr.id}
               href={pr.html_url}
@@ -205,8 +154,13 @@ export function IssuePullRequestChips({
               title={title}
               data-testid="issue-pull-request-chip"
               className={linkClass}
-              onClick={(event) => event.stopPropagation()}
-              onAuxClick={(event) => event.stopPropagation()}
+              {...rowLinkInteractiveProps}
+              onMouseDown={stopPress}
+              onPointerDown={stopPress}
+              onContextMenu={(event) => {
+                // Keep the existing issue context menu for desktop right-click.
+                if (isIosStandalonePwa()) event.stopPropagation();
+              }}
             >
               {chipContent(pr, label)}
             </a>

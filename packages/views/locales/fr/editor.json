@@ -45,6 +45,7 @@
     "copy_image_failed": "Impossible de copier l'image",
     "canvas_label": "Zone d'image. Faites glisser pour déplacer, faites défiler pour zoomer, double-cliquez pour basculer en taille réelle.",
     "unavailable": "Cette image n'est plus disponible et a été ignorée.",
+    "load_failed": "Impossible de charger l'image",
     "resize_left": "Redimensionner l’image depuis le bord gauche",
     "resize_right": "Redimensionner l’image depuis le bord droit",
     "caption_placeholder": "Ajouter une légende...",
@@ -58,6 +59,14 @@
     "zoom_actual": "Taille réelle"
   },
   "attachment": {
+    "properties_and_files": "Propriétés et livrables",
+    "back_to": "Retour à {{name}}",
+    "write_reply": "Répondre",
+    "hide_reply": "Masquer la réponse",
+    "comment_on": "Commenter {{name}}",
+    "message_to": "Écrire à {{name}}",
+    "back_to_split": "Revenir à la vue scindée",
+    "resize_preview": "Redimensionner l’aperçu",
     "download_failed": "Impossible d'obtenir un lien de téléchargement. Réessayez dans un instant.",
     "preparing_download": "Préparation du fichier…",
     "download_ready": "{{filename}} est prêt",
@@ -109,7 +118,7 @@
     "view_notebook": "Carnet",
     "spreadsheet_sheets": "Feuilles",
     "spreadsheet_truncated": "Affichage des {{max}} premières lignes",
-    "docx_empty": "Ce document est vide.",
+    "docx_frame_title": "Aperçu du document Word",
     "archive_empty": "Cette archive est vide.",
     "archive_filter": "Filtrer les fichiers...",
     "archive_no_matches": "Aucun fichier correspondant",
@@ -143,14 +152,23 @@
     "group_current": "Page actuelle",
     "group_recent": "Consultés récemment",
     "group_search": "Résultats de recherche",
-    "group_cancelled": "Annulés"
+    "group_cancelled": "Annulés",
+    "tab_all": "Tout",
+    "tab_people": "Membres",
+    "tab_objects": "Tâches et docs",
+    "doc_badge": "Doc",
+    "private_doc": "Document privé",
+    "project_badge": "Projet",
+    "search_objects_hint": "Saisissez pour chercher tâches, projets ou documents"
   },
   "slash_command": {
     "no_skills_configured": "Aucun skill configuré",
     "no_results": "Aucun skill correspondant",
     "commands": {
       "note": "Ajouter une note — ne déclenchera aucun agent"
-    }
+    },
+    "group_quick_actions": "Actions rapides",
+    "group_commands": "Commandes"
   },
   "code_block": {
     "html_preview": "Aperçu HTML",
@@ -169,7 +187,10 @@
     "view": "Affichage",
     "copy_source": "Copier la source",
     "show_all": "Tout afficher",
+    "show_less": "Afficher moins",
     "rendering": "Rendu en cours...",
+    "generating_html": "Génération de l’aperçu HTML...",
+    "generating_mermaid": "Génération du diagramme Mermaid...",
     "error_html": "Erreur de script dans l’aperçu",
     "error_mermaid": "Impossible de dessiner ce diagramme",
     "error_at_line": "{{message}} (ligne {{line}})",
@@ -333,5 +354,10 @@
     "created_from_doc": "Créé depuis le document {{doc}}.",
     "create_failed": "Impossible de créer le ticket. Veuillez réessayer.",
     "create_failed_with_reason": "Impossible de créer le ticket : {{reason}}"
+  },
+  "skill_picker": {
+    "group_enabled": "Actif sur l'agent",
+    "group_workspace": "Skills de l'espace (pour cette exécution, si les deux parties y ont accès)",
+    "group_workspace_reference": "Skills de l'espace (référence uniquement)"
   }
 }

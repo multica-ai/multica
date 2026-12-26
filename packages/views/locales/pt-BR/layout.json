@@ -8,6 +8,7 @@
     "autopilots": "Automações",
     "agents": "Agentes",
     "squads": "Squads",
+    "agents_and_squads": "Agentes e squads",
     "usage": "Análises",
     "runtimes": "Runtimes",
     "skills": "Skills",
@@ -41,6 +42,7 @@
     "changelog": "Registro de alterações",
     "discord": "Discord",
     "star_on_github": "Dar estrela no GitHub",
+    "starred_on_github": "Com estrela no GitHub",
     "feedback": "Feedback",
     "server_version": "Versão do servidor {{version}}"
   },
@@ -65,6 +67,59 @@
       "page": "Atualização {{current}} de {{total}}"
     }
   },
+  "layout_tour": {
+    "skip": "Pular",
+    "next": "Próximo",
+    "go_to_project": "Mostrar em um projeto",
+    "done": "Entendi",
+    "progress": "Etapa {{current}} de {{total}}",
+    "top": {
+      "title": "Comece por aqui todo dia",
+      "new_issue": "Crie de qualquer página",
+      "new_issue_collapsed": "Expanda a barra, lá no topo",
+      "inbox": "Veja “Precisa de mim” primeiro",
+      "chat": "Suas conversas anteriores"
+    },
+    "dock": {
+      "title": "O restante fica embaixo",
+      "agents": "Crie agentes aqui",
+      "runtimes": "Veja o que está online",
+      "usage": "Uso e custo",
+      "quota": "Veja quanto resta",
+      "settings": "Membros, preferências e skills"
+    },
+    "lead": {
+      "title": "Escolha um Lead Agent",
+      "title_chosen": "Conte o objetivo a {{agent}}",
+      "title_on_board": "Fale com seu Lead Agent",
+      "body": "Conte seu objetivo. Ele divide as tarefas e acompanha o progresso.",
+      "body_chosen": "Ele divide as tarefas e acompanha o progresso. Clique no nome para trocar.",
+      "body_on_board": "Abra “{{chat}}” e conte seu objetivo. Ele divide as tarefas e acompanha o progresso."
+    },
+    "create": {
+      "title": "Comece com um projeto",
+      "body": "Crie um projeto, escolha um Lead Agent e conte seu objetivo."
+    },
+    "board": {
+      "title": "{{view}} está aqui",
+      "body": "Alterne com “{{chat}}” quando quiser. Este dispositivo lembra sua escolha."
+    },
+    "classic_note": "Prefere o layout clássico? Volte pelo seu avatar. Apenas neste dispositivo; os projetos mantêm o novo layout e o clássico será removido depois.",
+    "card": {
+      "title": "Um novo visual",
+      "close": "Fechar",
+      "open_sidebar": "Selecione {{icon}} no canto superior esquerdo para abrir a barra lateral",
+      "new_issue": "Topo da barra lateral",
+      "inbox": "Veja “Precisa de mim” primeiro",
+      "agents": "Base da barra, crie agentes",
+      "board": "Alterne no topo do projeto"
+    },
+    "replay": {
+      "title": "Tour pelo novo layout",
+      "body": "Onde ficam agora o chat, os agentes, a caixa de entrada e o quadro.",
+      "action": "Ver novamente"
+    }
+  },
   "star_prompt": {
     "title_one": "{{agent}} concluiu {{count}} tarefa",
     "title_other": "{{agent}} concluiu {{count}} tarefas",
@@ -72,7 +127,17 @@
     "star": "Dar estrela",
     "star_label": "Dar estrela ao Multica no GitHub",
     "later": "Agora não",
-    "close": "Fechar"
+    "close": "Fechar",
+    "title_agents_one": "Seus agentes concluíram {{count}} tarefa",
+    "title_agents_other": "Seus agentes concluíram {{count}} tarefas",
+    "body_direct": "Se o Multica tem sido útil, um clique dá uma estrela no GitHub e ajuda outras equipes a encontrá-lo.",
+    "body_fallback": "Não foi possível dar estrela pelo gh local. Você pode abrir o GitHub diretamente.",
+    "starring": "Adicionando...",
+    "open_github": "Abrir GitHub",
+    "dont_ask_again": "Não perguntar novamente",
+    "starred_title": "Obrigado por dar estrela ao Multica",
+    "starred_body": "Estrela adicionada no GitHub pelo gh CLI local.",
+    "dismiss_failed": "Não foi possível salvar sua preferência. Tente novamente."
   },
   "workspace_loader": {
     "loading_workspace": "Carregando espaço de trabalho...",
@@ -129,7 +194,10 @@
   "bottom_bar": {
     "label": "Barra de status",
     "working_one": "{{count}} agente trabalhando",
-    "working_other": "{{count}} agentes trabalhando"
+    "working_other": "{{count}} agentes trabalhando",
+    "realtime_paused": "Atualizações ao vivo pausadas",
+    "realtime_reconnect": "Reconectar",
+    "realtime_paused_hint": "Conexão em tempo real perdida. Atualizando periodicamente — clique para reconectar e atualizar agora."
   },
   "panels": {
     "work": {
@@ -203,11 +271,14 @@
       "needs_attention": "Precisa de atenção",
       "stuck_one": "{{count}} execução aguardando um runtime offline",
       "stuck_other": "{{count}} execuções aguardando um runtime offline",
+      "machine_offline_one": "{{machine}} offline · {{count}} execução aguardando",
+      "machine_offline_other": "{{machine}} offline · {{count}} execuções aguardando",
       "working_now": "Trabalhando agora",
       "show_more_agents": "Mostrar mais {{count}}...",
       "show_fewer_agents": "Mostrar menos",
       "running_tasks_one": "{{count}} execução em andamento",
       "running_tasks_other": "{{count}} execuções em andamento",
+      "running_and_waiting_tasks": "{{running}} em andamento · {{waiting}} aguardando",
       "all_agents": "Todos os agentes",
       "my_agents": "Meus agentes",
       "squads_and_members": "Squads e membros",
@@ -235,9 +306,12 @@
       "system": "Sistema"
     },
     "mode": "Modo",
+    "get_more_themes": "Obter mais temas...",
     "appearance_settings": "Configurações de aparência",
     "language": "Idioma",
-    "shortcuts": "Atalhos de teclado"
+    "shortcuts": "Atalhos de teclado",
+    "switch_to_classic_layout": "Alternar para o layout clássico",
+    "switch_to_new_layout": "Alternar para o novo layout"
   },
   "collection": {
     "filter": "Filtrar",
@@ -288,5 +362,60 @@
     "copy_table": "Copiar tabela",
     "copied": "Copiado",
     "copy_failed": "Não foi possível copiar"
+  },
+  "v1": {
+    "search_placeholder": "Pesquisar ou ir para...",
+    "workbench": "Base de trabalho",
+    "automation": "Automação",
+    "all_agents": "Todos os agentes",
+    "all_projects": "Todos os projetos",
+    "squad_badge": "Esquadrão",
+    "back_to_workspace": "Voltar ao espaço",
+    "settings_capabilities": "Recursos e infra",
+    "pin_to_sidebar": "Fixar na barra lateral",
+    "unpin_from_sidebar": "Desafixar da barra lateral",
+    "hide_from_sidebar": "Ocultar da barra lateral",
+    "show_in_sidebar": "Mostrar na barra lateral",
+    "customize_agents": "Personalizar agentes",
+    "customize_projects": "Personalizar projetos",
+    "visible_count": "Exibidos por padrão",
+    "open_profile": "Abrir perfil",
+    "open_chat": "Abrir conversa",
+    "no_agents": "Nenhum agente ainda",
+    "no_projects": "Nenhum projeto ainda",
+    "issues_all": "Todas as tarefas",
+    "issues_mine": "Minhas tarefas",
+    "issues_views": "Visualizações",
+    "collapse_sidebar": "Recolher barra lateral",
+    "directory_all": "Todos",
+    "open_squad": "Abrir esquadrão",
+    "quota_attention": "Cota de ambiente baixa",
+    "add_to_sidebar": "Adicionar à barra lateral",
+    "remove_from_sidebar": "Remover da barra lateral",
+    "sidebar_not_loaded": "A barra lateral não tinha sido carregada, então sua alteração não foi salva. Tente novamente.",
+    "open_project": "Abrir projeto",
+    "create_first_agent": "Criar primeiro agente",
+    "create_first_project": "Criar primeiro projeto",
+    "no_sidebar_agents": "Nenhum agente na barra lateral",
+    "browse_agents": "Ver todos os agentes ({{count}})",
+    "no_sidebar_projects": "Nenhum projeto na barra lateral",
+    "browse_projects": "Ver todos os projetos ({{count}})",
+    "customize_sidebar": "Personalizar barra lateral...",
+    "customize_sidebar_title": "Personalizar barra lateral",
+    "reset_sidebar_layout": "Redefinir",
+    "top_entries_label": "Navegação superior",
+    "always_shown": "Sempre visível",
+    "sidebar_sections_label": "Seções",
+    "drag_to_reorder": "Arraste para ordenar",
+    "section_sub_pinned": "Visível quando houver fixados",
+    "section_sub_agents": "Agentes e squads",
+    "section_sub_projects": "Lista manual",
+    "section_sub_issues": "Visualizações rápidas",
+    "customize_sync_hint": "Sincronizado entre dispositivos · Itens ocultos seguem no ⌘K",
+    "hide_section": "Ocultar seção {{section}}",
+    "hide_entry": "Ocultar {{name}} da barra lateral",
+    "toggle_item_visibility": "Alternar {{name}}",
+    "drag_section_handle": "Reordenar {{section}}",
+    "save_failed": "Não foi possível salvar a alteração do layout"
   }
 }

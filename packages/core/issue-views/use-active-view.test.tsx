@@ -38,14 +38,14 @@ describe("useActiveIssueView and the built-in filtered views", () => {
   });
 
   it.each([
-    ["my_work", { relationFilters: ["assigned", "my_agents"] }],
-    ["working", { agentRunningFilter: true }],
-    ["subscribed", { relationFilters: ["subscribed"] }],
-  ])("opens %s on the workspace page without a saved view behind it", async (id, query) => {
+    ["my_work", { relationFilters: ["assigned", "my_agents"] }, {}],
+    ["working", { agentRunningFilter: true }, { hiddenStatuses: [] }],
+    ["subscribed", { relationFilters: ["subscribed"] }, {}],
+  ])("opens %s on the workspace page without a saved view behind it", async (id, query, display) => {
     act(() => useActiveIssueViewStore.getState().setActive(issueViewContainerKey("ws-1", WORKSPACE), id));
     const { result } = render(WORKSPACE);
     await waitFor(() => expect(result.current.viewsReady).toBe(true));
-    expect(result.current.activeView).toMatchObject({ id, query });
+    expect(result.current.activeView).toMatchObject({ id, query, display });
     expect(result.current.missing).toBe(false);
   });
 

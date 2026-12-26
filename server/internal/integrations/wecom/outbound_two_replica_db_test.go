@@ -40,6 +40,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/multica-ai/multica/server/internal/events"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
@@ -126,13 +127,13 @@ func seedBoundTurn(t *testing.T, pool *pgxpool.Pool) boundTurn {
 			_, _ = pool.Exec(ctx, sql, turn.sessionID)
 		}
 		_, _ = pool.Exec(ctx, `DELETE FROM channel_task_delivery WHERE task_id = $1`, turn.taskID)
-		_, _ = pool.Exec(ctx, `DELETE FROM agent_task_queue WHERE id = ANY($1)`,
+		_, _ = pool.Exec(ctx, testutil.DeleteTasksWhere(`id = ANY($1)`),
 			[]string{turn.taskID, inputTaskID})
-		_, _ = pool.Exec(ctx, `DELETE FROM chat_session WHERE id = $1`, turn.sessionID)
+		_, _ = pool.Exec(ctx, testutil.DeleteChatSessionByID, turn.sessionID)
 		_, _ = pool.Exec(ctx, `DELETE FROM channel_installation WHERE id = $1`, turn.instID)
-		_, _ = pool.Exec(ctx, `DELETE FROM agent WHERE id = $1`, agentID)
-		_, _ = pool.Exec(ctx, `DELETE FROM "user" WHERE id = $1`, userID)
-		_, _ = pool.Exec(ctx, `DELETE FROM workspace WHERE id = $1`, wsID)
+		_, _ = pool.Exec(ctx, testutil.DeleteAgentByID, agentID)
+		_, _ = pool.Exec(ctx, testutil.DeleteUserByID, userID)
+		_, _ = pool.Exec(ctx, testutil.DeleteWorkspaceByID, wsID)
 	})
 
 	exec(`INSERT INTO workspace (id, name, slug) VALUES ($1, $2, $3)`,

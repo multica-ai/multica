@@ -10,7 +10,13 @@ import { useAuthStore } from "@multica/core/auth";
 import { NoAccessPage } from "@multica/views/workspace/no-access-page";
 import { AppShellSkeleton } from "@multica/views/layout";
 import { useWorkspaceSeen } from "@multica/views/workspace/use-workspace-seen";
+import { useDesktopHandoffNoticeStore } from "@multica/core/desktop-handoff";
 import { workspaceSlugFromPathname } from "@/lib/workspace-slug-from-pathname";
+import {
+  buildCleanReturnPath,
+  tryUnauthenticatedDesktopHandoff,
+  useAuthenticatedDesktopAutoHandoff,
+} from "@/platform/desktop-handoff";
 
 export default function WorkspaceLayout({
   children,
@@ -22,16 +28,37 @@ export default function WorkspaceLayout({
   const { workspaceSlug } = use(params);
   const user = useAuthStore((s) => s.user);
   const isAuthLoading = useAuthStore((s) => s.isLoading);
+  const loggedOut = useAuthStore((s) => s.loggedOut);
+  const accessNotAllowed = useAuthStore((s) => s.accessNotAllowed);
   const router = useRouter();
   const pathname = usePathname();
 
+  // Auto-handoff external detail links to Multica Desktop once auth settles
+  // for signed-in visitors. Runs here so it starts in parallel with workspace
+  // resolution instead of waiting for page content.
+  useAuthenticatedDesktopAutoHandoff({
+    userId: user?.id ?? null,
+    isAuthLoading,
+  });
+
   // Workspace routes require auth. If user is unauthenticated (initial visit
   // without a session, token expired, another tab logged out, etc.), bounce
-  // to /login. Without this, the layout renders null and the user sees a
-  // blank page stuck on /{slug}/...
+  // to /login. Carry `next` (including query and `#comment-...`) unless the
+  // user explicitly signed out or the account is not allowed, so switching
+  // accounts does not redirect back to the previous user's page.
   useEffect(() => {
-    if (!isAuthLoading && !user) router.replace(paths.login());
-  }, [isAuthLoading, user, router]);
+    if (isAuthLoading || user) return;
+    if (loggedOut || accessNotAllowed) {
+      useDesktopHandoffNoticeStore.getState().dismiss();
+      router.replace(paths.login());
+      return;
+    }
+    tryUnauthenticatedDesktopHandoff();
+    const next = buildCleanReturnPath(pathname);
+    router.replace(
+      next ? `${paths.login()}?next=${encodeURIComponent(next)}` : paths.login(),
+    );
+  }, [isAuthLoading, user, loggedOut, accessNotAllowed, pathname, router]);
 
   // Hard onboarding gate. Authenticated user but onboarded_at NULL means
   // they bypassed /onboarding (typed the URL, deeplink, etc.). Redirect

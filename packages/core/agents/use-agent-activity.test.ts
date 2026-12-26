@@ -38,7 +38,6 @@ const fullHistoryAgent: Agent = {
   runtime_id: "r1",
   name: "Old Agent",
   description: "",
-  instructions: "",
   avatar_url: null,
   runtime_mode: "cloud",
   runtime_config: {},

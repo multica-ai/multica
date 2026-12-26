@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/imagemetadata"
 	"github.com/multica-ai/multica/server/internal/integrations/channel"
 	"github.com/multica-ai/multica/server/internal/integrations/channel/engine"
 	"github.com/multica-ai/multica/server/internal/util"
@@ -216,5 +217,6 @@ func (r *mediaResolver) ingest(ctx context.Context, inst engine.ResolvedInstalla
 	if _, err := r.store.Upload(ctx, key, data, contentType, name); err != nil {
 		return channel.MediaRef{}, errors.New("weixin: media storage failed")
 	}
-	return channel.MediaRef{Type: m.kind, StorageKey: key, StorageURL: link, Filename: name, MimeType: contentType, SizeBytes: int64(len(data)), InlinePlaceholder: m.placeholder, InlineIndex: m.index}, nil
+	imageSize, _ := imagemetadata.Dimensions(data)
+	return channel.MediaRef{Type: m.kind, StorageKey: key, StorageURL: link, Filename: name, MimeType: contentType, SizeBytes: int64(len(data)), ImageSize: imageSize, InlinePlaceholder: m.placeholder, InlineIndex: m.index}, nil
 }

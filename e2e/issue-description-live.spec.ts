@@ -1,4 +1,4 @@
-import { test, expect, type Browser, type Page } from "@playwright/test";
+import { test, expect, type Browser, type Page, type WebSocketRoute } from "@playwright/test";
 // Live issue descriptions need collab and the issue_description_live flag:
 // run `make up` with FF_ISSUE_DESCRIPTION_LIVE=true. Without them the issue
 // page keeps its solo editor and this spec skips.
@@ -146,6 +146,54 @@ test("typing before the live session is ready keeps the solo editor until it los
   await expect
     .poll(async () => (await alice.getIssue(issue.id)).description, { timeout: 20_000 })
     .toBe("Draft notes. First half. Second half.");
+  await context.close();
+});
+
+test("text typed without a connection survives closing the page and goes live again on retry", async ({ browser }) => {
+  const issue = await alice.createIssue("Launch plan", { description: "Draft notes." });
+  const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
+  // Going offline leaves an open socket connected, so it is cut here.
+  let cut = false;
+  const sockets = new Set<WebSocketRoute>();
+  await context.routeWebSocket(/\/collab/, (socket) => {
+    if (cut) return void socket.close();
+    socket.connectToServer();
+    sockets.add(socket);
+  });
+  await context.addInitScript((t) => {
+    localStorage.setItem("multica_token", t);
+    localStorage.setItem("multica:chat:isOpen", "false");
+  }, alice.getToken()!);
+  const page = await context.newPage();
+  const ticket = page.waitForResponse((response) => response.url().endsWith(`/api/issues/${issue.id}/collab-ticket`));
+  await page.goto(`/${slug}/issues/${issue.id}`);
+  const live = ((await (await ticket).json()) as { enabled?: boolean }).enabled === true;
+  test.skip(!live, "Live issue descriptions are off; start collab with FF_ISSUE_DESCRIPTION_LIVE=true.");
+  await expect(page.locator('[data-comment-content^="description:"] div:not([hidden]) > .ProseMirror')).toHaveCount(1);
+  await expect.poll(() => sockets.size).toBeGreaterThan(0);
+
+  cut = true;
+  await context.setOffline(true);
+  for (const socket of sockets) await socket.close();
+  await typeAt(page, "Draft notes.", "End", " Written offline.");
+  await expect(page.getByTestId("issue-description-offline")).toBeVisible();
+  // A real close copies the last edits on the way out; this one is abrupt.
+  await expect.poll(() => page.evaluate(() => JSON.stringify(localStorage))).toContain("Written offline.");
+  await page.close();
+  cut = false;
+  await context.setOffline(false);
+
+  const back = await context.newPage();
+  await back.goto(`/${slug}/issues/${issue.id}`);
+  const unsaved = back.getByTestId("issue-description-unsaved");
+  await expect(unsaved).toBeVisible();
+  expect(await descriptionText(back)).toBe("Draft notes. Written offline.");
+  await description(back).evaluate((element) => element.setAttribute("data-e2e-solo", ""));
+  await unsaved.getByRole("button", { name: "Retry" }).click();
+  await expect(unsaved).toHaveCount(0);
+  await expect(back.locator("[data-e2e-solo]")).toHaveCount(0);
+  await expect.poll(() => descriptionText(back)).toBe("Draft notes. Written offline.");
+  expect((await alice.getIssue(issue.id)).description).toBe("Draft notes. Written offline.");
   await context.close();
 });
 

@@ -116,6 +116,11 @@ func (c *client) processHeartbeat(payload protocol.DaemonHeartbeatRequestPayload
 	if ack == nil {
 		return
 	}
+	// The daemon remembers the capabilities until it disconnects, so repeating
+	// them on every ack only costs bandwidth.
+	if c.capabilitiesSent {
+		ack.ServerCapabilities = nil
+	}
 	frame, err := json.Marshal(protocol.Message{
 		Type:    protocol.EventDaemonHeartbeatAck,
 		Payload: mustMarshalRaw(ack),
@@ -129,5 +134,12 @@ func (c *client) processHeartbeat(payload protocol.DaemonHeartbeatRequestPayload
 		slog.Debug("daemon websocket heartbeat ack dropped",
 			"daemon_id", c.identity.DaemonID,
 			"runtime_id", payload.RuntimeID)
+		return
+	}
+	// Only a queued ack counts: a daemon that never sees the capabilities stays
+	// on HTTP claims and the short cancellation poll until it reconnects. It
+	// also returns from a runtime_gone ack before reading them.
+	if len(ack.ServerCapabilities) > 0 && !ack.RuntimeGone {
+		c.capabilitiesSent = true
 	}
 }

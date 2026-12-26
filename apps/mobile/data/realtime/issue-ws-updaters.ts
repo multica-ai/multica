@@ -15,6 +15,7 @@ import type {
   TimelineEntry,
 } from "@multica/core/types";
 import { issueKeys } from "@/data/queries/issue-keys";
+import { useFailedCommentsStore } from "@/data/stores/failed-comments-store";
 
 type TimelinePredicate = (entry: TimelineEntry) => boolean;
 type TimelineMutate = (entry: TimelineEntry) => TimelineEntry;
@@ -213,6 +214,31 @@ export function invalidateIssueAfterReconnect(
 
 // Issue timeline (flat TimelineEntry[], ASC oldest-first)
 
+/** Row id prefix `useCreateComment` gives a comment while its POST is in
+ *  flight (data/mutations/issues.ts). */
+const OPTIMISTIC_COMMENT_ID_PREFIX = "optimistic-";
+
+function hasTimelineEntry(entries: TimelineEntry[], entry: TimelineEntry) {
+  // The backend can re-emit on reconnect or two clients can echo the same
+  // comment.
+  return entries.some((e) => e.id === entry.id && e.type === entry.type);
+}
+
+/** `entries` with `entry` in timeline order, or `entries` itself when that
+ *  entry is already cached. */
+function withTimelineEntry(
+  entries: TimelineEntry[],
+  entry: TimelineEntry,
+): TimelineEntry[] {
+  if (hasTimelineEntry(entries, entry)) return entries;
+  const next = [...entries, entry];
+  next.sort((a, b) => {
+    if (a.created_at !== b.created_at) return a.created_at < b.created_at ? -1 : 1;
+    return a.id < b.id ? -1 : 1;
+  });
+  return next;
+}
+
 export function appendTimelineEntry(
   qc: QueryClient,
   wsId: string,
@@ -221,19 +247,57 @@ export function appendTimelineEntry(
 ) {
   qc.setQueryData<TimelineEntry[]>(
     issueKeys.timeline(wsId, issueId),
+    (old) => (old ? withTimelineEntry(old, entry) : old),
+  );
+}
+
+/**
+ * Whether `candidate` is this device's still-sending row for the server
+ * comment `entry`: same author, reply target and content.
+ */
+function isInFlightCommentSend(
+  candidate: TimelineEntry,
+  entry: TimelineEntry,
+) {
+  return (
+    candidate.type === "comment" &&
+    candidate.id.startsWith(OPTIMISTIC_COMMENT_ID_PREFIX) &&
+    // A failed send keeps its row for Retry / Discard; it is not this comment.
+    !(candidate.id in useFailedCommentsStore.getState().failed) &&
+    candidate.actor_type === entry.actor_type &&
+    candidate.actor_id === entry.actor_id &&
+    (candidate.parent_id ?? null) === (entry.parent_id ?? null) &&
+    (candidate.content ?? "").trim() === (entry.content ?? "").trim()
+  );
+}
+
+/**
+ * Append a server comment over this device's in-flight row for the same send.
+ *
+ * The server broadcasts `comment:created` before it answers the POST that
+ * created the comment, so the author's own event arrives while that send is
+ * still an `optimistic-*` row here. The two differ only by id, so the id
+ * dedupe in `appendTimelineEntry` would show the comment twice until the
+ * success refetch. Dropping the oldest matching row instead is the rule web
+ * applies in `matchIncomingComment`
+ * (packages/core/issues/stores/pending-comments-store.ts).
+ *
+ * An event for a comment that is already cached says nothing about a row that
+ * is still being sent, so a reconnect re-emit never consumes one.
+ */
+export function appendCreatedComment(
+  qc: QueryClient,
+  wsId: string,
+  issueId: string,
+  entry: TimelineEntry,
+) {
+  qc.setQueryData<TimelineEntry[]>(
+    issueKeys.timeline(wsId, issueId),
     (old) => {
-      if (!old) return old;
-      // Skip if the entry is already present — backend can re-emit on
-      // reconnect or two clients can echo the same comment.
-      if (old.some((e) => e.id === entry.id && e.type === entry.type)) {
-        return old;
-      }
-      const next = [...old, entry];
-      next.sort((a, b) => {
-        if (a.created_at !== b.created_at) return a.created_at < b.created_at ? -1 : 1;
-        return a.id < b.id ? -1 : 1;
-      });
-      return next;
+      if (!old || hasTimelineEntry(old, entry)) return old;
+      const inFlight = old.find((e) => isInFlightCommentSend(e, entry));
+      if (!inFlight) return withTimelineEntry(old, entry);
+      return withTimelineEntry(old.filter((e) => e.id !== inFlight.id), entry);
     },
   );
 }

@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
 // An unbound agent is refused by every execution entry point — that part already
@@ -150,7 +152,7 @@ func TestUpdateAutopilot_UnboundAgentCannotResume(t *testing.T) {
 		t.Fatalf("insert paused autopilot: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM autopilot WHERE id = $1`, autopilotID)
+		testPool.Exec(context.Background(), testutil.DeleteAutopilotByID, autopilotID)
 	})
 
 	unbindRuntime(t, ctx, runtimeID, agentID)
@@ -226,7 +228,7 @@ func createMentionFixtureIssue(t *testing.T, ctx context.Context, title string) 
 		t.Fatalf("insert fixture issue: %v", err)
 	}
 	t.Cleanup(func() {
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1`, issueID)
+		_, _ = testPool.Exec(context.Background(), testutil.DeleteIssueByID, issueID)
 	})
 	return issueID
 }

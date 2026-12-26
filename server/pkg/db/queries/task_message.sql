@@ -1,8 +1,3 @@
--- name: CreateTaskMessage :one
-INSERT INTO task_message (id, task_id, seq, type, tool, content, input, output, output_truncated, call_id)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-RETURNING *;
-
 -- name: GetTaskMessageReportTarget :one
 -- Everything ReportTaskMessages reads before it writes a batch, in one round
 -- trip (MUL-11279): the task's links, the workspace of its issue or chat
@@ -31,7 +26,7 @@ SELECT
     i.workspace_id AS issue_workspace_id,
     i.project_id AS issue_project_id,
     cs.workspace_id AS chat_session_workspace_id,
-    cs.creator_id AS chat_session_creator_id,
+    (CASE WHEN NOT cs.is_project_channel THEN cs.creator_id END)::uuid AS chat_session_owner_id,
     rt.workspace_id AS runtime_workspace_id,
     rt.daemon_id AS runtime_daemon_id,
     rt.owner_id AS runtime_owner_id,
@@ -54,7 +49,7 @@ LEFT JOIN agent AS a ON a.id = t.agent_id
 WHERE t.id = $1;
 
 -- name: CreateTaskMessages :many
--- Batch variant of CreateTaskMessage: persists a whole daemon-reported batch in
+-- The only writer of task_message: persists a whole daemon-reported batch in
 -- ONE statement — therefore one round trip and, more importantly, one commit
 -- instead of one per message. The commit, not the insert, is what this
 -- statement spends its time on; the round trip is a bonus.
@@ -86,8 +81,8 @@ WHERE t.id = $1;
 --
 -- NULLIF is what makes per-row NULL expressible through a non-nullable []string
 -- (the Go type sqlc gives a text[] parameter): it reproduces, exactly, the
--- `pgtype.Text{Valid: x != ""}` mapping the single-row query carries — empty
--- string means SQL NULL. input is passed as text and cast here for the same
+-- `pgtype.Text{Valid: x != ""}` mapping of the single-row insert this
+-- replaced — empty string means SQL NULL. input is passed as text and cast here for the same
 -- reason; it is the one column that genuinely has to be parsed as JSON, because
 -- it is a jsonb column. created_at also rides this transport so an older daemon
 -- can omit its event time and keep the database-time fallback. output_truncated
@@ -128,9 +123,10 @@ WITH async_commit AS (
     -- batch and a purge (MarkTaskTranscriptPurged, PurgeChatSessionTaskContent,
     -- which update this row before deleting its log) take turns: a batch
     -- that started first commits before the purge's delete looks, and one
-    -- that waits re-reads the row and finds it purged. The foreign key
-    -- already locks this row for every inserted message; this is one lock
-    -- per batch on top.
+    -- that waits re-reads the row and finds it purged. It is also the lock the
+    -- dropped task_id foreign key took for every inserted message (MUL-11577):
+    -- it conflicts with deleting the task (DeleteTaskBatch), so a batch for a
+    -- task being deleted waits and then writes nothing.
     SELECT t.id FROM agent_task_queue AS t
     WHERE t.id = sqlc.arg('task_id')::uuid
       AND t.transcript_purged_at IS NULL
@@ -234,7 +230,7 @@ SET transcript_purged_at = COALESCE(q.transcript_purged_at, now()),
     result = (
         SELECT jsonb_object_agg(e.key, e.value)
         FROM jsonb_each(CASE WHEN jsonb_typeof(q.result) = 'object' THEN q.result ELSE '{}'::jsonb END) AS e
-        WHERE e.key IN ('process_cleanup_pending', 'process_cleanup_capability')
+        WHERE e.key IN ('process_cleanup_pending', 'process_cleanup_capability', 'process_cleanup_confirmed', 'process_cleanup_check_until')
     ),
     error = NULL,
     work_dir = NULL,

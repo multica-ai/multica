@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"golang.org/x/sync/errgroup"
 
@@ -71,15 +72,15 @@ func (s *Service) runTool(ctx context.Context, cc *callContext, name string, arg
 	return res, ws, err
 }
 
-func (s *Service) invokeBackend(ctx context.Context, cc *callContext, method, path string, workspaceID string, body any, extraHeaders map[string]string) (int, []byte, error) {
+func (s *Service) invokeBackend(ctx context.Context, cc *callContext, method, path string, workspaceID string, body any, extraHeaders map[string]string) (int, http.Header, []byte, error) {
 	if s.backend == nil {
-		return 0, nil, fmt.Errorf("MCP backend is not configured")
+		return 0, nil, nil, fmt.Errorf("MCP backend is not configured")
 	}
 	var bodyReader *bytes.Reader
 	if body != nil {
 		raw, err := json.Marshal(body)
 		if err != nil {
-			return 0, nil, fmt.Errorf("marshal request: %w", err)
+			return 0, nil, nil, fmt.Errorf("marshal request: %w", err)
 		}
 		bodyReader = bytes.NewReader(raw)
 	} else {
@@ -91,7 +92,7 @@ func (s *Service) invokeBackend(ctx context.Context, cc *callContext, method, pa
 	innerCtx = middleware.WithMCPClientLabel(innerCtx, resolveMCPClientLabel(cc))
 	req, err := http.NewRequestWithContext(innerCtx, method, path, bodyReader)
 	if err != nil {
-		return 0, nil, err
+		return 0, nil, nil, err
 	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
@@ -109,24 +110,31 @@ func (s *Service) invokeBackend(ctx context.Context, cc *callContext, method, pa
 
 	rec := httptest.NewRecorder()
 	s.backend.ServeHTTP(rec, req)
-	return rec.Code, rec.Body.Bytes(), nil
+	return rec.Code, rec.Header(), rec.Body.Bytes(), nil
 }
 
 func (s *Service) invokeJSON(ctx context.Context, cc *callContext, method, path string, workspaceID string, body any, extraHeaders map[string]string, out any) error {
-	status, raw, err := s.invokeBackend(ctx, cc, method, path, workspaceID, body, extraHeaders)
+	_, err := s.invokeJSONHeader(ctx, cc, method, path, workspaceID, body, extraHeaders, out)
+	return err
+}
+
+// invokeJSONHeader is invokeJSON for callers that also read the response
+// headers, such as the comment list's paging cursor.
+func (s *Service) invokeJSONHeader(ctx context.Context, cc *callContext, method, path string, workspaceID string, body any, extraHeaders map[string]string, out any) (http.Header, error) {
+	status, header, raw, err := s.invokeBackend(ctx, cc, method, path, workspaceID, body, extraHeaders)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if status < 200 || status >= 300 {
-		return fmt.Errorf("%s", extractAPIError(status, raw))
+		return nil, fmt.Errorf("%s", extractAPIError(status, raw))
 	}
 	if out == nil || len(bytes.TrimSpace(raw)) == 0 {
-		return nil
+		return header, nil
 	}
 	if err := json.Unmarshal(raw, out); err != nil {
-		return fmt.Errorf("decode response: %w", err)
+		return nil, fmt.Errorf("decode response: %w", err)
 	}
-	return nil
+	return header, nil
 }
 
 func extractAPIError(status int, raw []byte) string {
@@ -294,9 +302,10 @@ func (s *Service) handleSearch(ctx context.Context, cc *callContext, ws workspac
 	}
 
 	var (
-		issueItems   []map[string]any
-		docItems     []map[string]any
-		projectItems []map[string]any
+		issueItems         []map[string]any
+		commentsIncomplete bool
+		docItems           []map[string]any
+		projectItems       []map[string]any
 	)
 
 	g, gctx := errgroup.WithContext(ctx)
@@ -305,16 +314,19 @@ func (s *Service) handleSearch(ctx context.Context, cc *callContext, ws workspac
 			params := url.Values{}
 			params.Set("q", query)
 			params.Set("limit", strconv.Itoa(limit))
+			params.Set("allow_partial", "true")
 			if includeClosed {
 				params.Set("include_closed", "true")
 			}
 			var resp struct {
-				Issues []map[string]any `json:"issues"`
+				Issues             []map[string]any `json:"issues"`
+				CommentsIncomplete bool             `json:"comments_incomplete"`
 			}
 			if err := s.invokeJSON(gctx, cc, http.MethodGet, "/api/issues/search?"+params.Encode(), ws.ID, nil, nil, &resp); err != nil {
 				return err
 			}
 			issueItems = compactIssueList(resp.Issues, func(id string) string { return s.issueURL(ws.Slug, id) })
+			commentsIncomplete = resp.CommentsIncomplete
 			return nil
 		})
 	}
@@ -373,6 +385,9 @@ func (s *Service) handleSearch(ctx context.Context, cc *callContext, ws workspac
 	}
 	if wantIssues {
 		out["issues"] = nonNilSlice(issueItems)
+	}
+	if commentsIncomplete {
+		out["comments_incomplete"] = true
 	}
 	if wantDocs {
 		out["docs"] = nonNilSlice(docItems)
@@ -459,8 +474,6 @@ func (s *Service) handleGetProjectContext(ctx context.Context, cc *callContext, 
 		params.Set("project_id", projectID)
 		params.Set("limit", strconv.Itoa(maxIssues))
 		if !includeClosed {
-			// Use status_categories rather than open_only=true so the backend
-			// applies limit/offset pagination and avoids unbounded full scans.
 			params.Set("status_categories", "unstarted,started")
 		}
 		var resp struct {
@@ -543,8 +556,6 @@ func (s *Service) handleListIssues(ctx context.Context, cc *callContext, ws work
 		params.Set("assignee_id", v)
 	}
 	if boolArg(args, "open_only", false) {
-		// Use status_categories so limit, offset, status, and priority filters
-		// are all honored together (the backend's open_only shortcut ignores them).
 		params.Set("status_categories", "unstarted,started")
 	}
 	limit := clampInt(intArg(args, "limit", 25), 1, 50)
@@ -568,76 +579,6 @@ func (s *Service) handleListIssues(ctx context.Context, cc *callContext, ws work
 	}, nil
 }
 
-func (s *Service) handleGetIssue(ctx context.Context, cc *callContext, ws workspaceSummary, args map[string]any) (any, error) {
-	issueRef := strings.TrimSpace(stringArg(args, "issue"))
-	if issueRef == "" {
-		return nil, fmt.Errorf("issue is required")
-	}
-	includeComments := boolArg(args, "include_comments", true)
-	threadID := strings.TrimSpace(stringArg(args, "thread_id"))
-	commentLimit := clampInt(intArg(args, "comment_limit", 20), 1, 50)
-
-	issuePath := "/api/issues/" + url.PathEscape(issueRef)
-	if includeComments {
-		// One issue read brings the pins along instead of a second
-		// authorized lookup of the same issue (MUL-11318).
-		issuePath += "?include=pinned_comments"
-	}
-	var issue map[string]any
-	if err := s.invokeJSON(ctx, cc, http.MethodGet, issuePath, ws.ID, nil, nil, &issue); err != nil {
-		return nil, err
-	}
-	// Pinned comments are reported beside the issue, not inside it.
-	var pinned []map[string]any
-	if raw, ok := issue["pinned_comments"].([]any); ok {
-		for _, c := range raw {
-			if m, ok := c.(map[string]any); ok {
-				pinned = append(pinned, m)
-			}
-		}
-	}
-	delete(issue, "pinned_comments")
-	if u := s.issueURL(ws.Slug, stringVal(issue["identifier"])); u != "" {
-		issue["url"] = u
-	}
-
-	out := map[string]any{
-		"workspace": ws.Slug,
-		"issue":     issue,
-	}
-	if !includeComments {
-		return out, nil
-	}
-
-	issueID := stringVal(issue["id"])
-	if issueID == "" {
-		issueID = issueRef
-	}
-
-	params := url.Values{}
-	params.Set("compact", "true")
-	if threadID != "" {
-		params.Set("thread", threadID)
-		params.Set("tail", strconv.Itoa(commentLimit))
-	} else {
-		params.Set("roots_only", "true")
-		params.Set("summary", "true")
-	}
-	var comments []map[string]any
-	if err := s.invokeJSON(ctx, cc, http.MethodGet, "/api/issues/"+url.PathEscape(issueID)+"/comments?"+params.Encode(), ws.ID, nil, nil, &comments); err != nil {
-		return nil, err
-	}
-
-	out["pinned_comments"] = nonNilSlice(pinned)
-	if threadID != "" {
-		out["thread_id"] = threadID
-		out["comments"] = nonNilSlice(comments)
-	} else {
-		out["comment_threads"] = nonNilSlice(comments)
-	}
-	return out, nil
-}
-
 func (s *Service) handleListDocs(ctx context.Context, cc *callContext, ws workspaceSummary, args map[string]any) (any, error) {
 	params := url.Values{}
 	if scope := strings.TrimSpace(stringArg(args, "scope")); scope != "" {
@@ -647,24 +588,117 @@ func (s *Service) handleListDocs(ctx context.Context, cc *callContext, ws worksp
 	if encoded := params.Encode(); encoded != "" {
 		path += "?" + encoded
 	}
-	var tree map[string]any
+	var tree struct {
+		Folders []map[string]any `json:"folders"`
+		Docs    []map[string]any `json:"docs"`
+	}
 	if err := s.invokeJSON(ctx, cc, http.MethodGet, path, ws.ID, nil, nil, &tree); err != nil {
 		return nil, err
 	}
-	if docs, ok := tree["docs"].([]any); ok {
-		for _, raw := range docs {
-			if m, ok := raw.(map[string]any); ok {
-				if u := s.docURL(ws.Slug, stringVal(m["id"])); u != "" {
-					m["url"] = u
-				}
-			}
+	offset := intArg(args, "offset", 0)
+	if offset < 0 || offset > len(tree.Docs) {
+		return nil, fmt.Errorf("offset %d is outside the doc list (%d docs)", offset, len(tree.Docs))
+	}
+	docs := tree.Docs[offset:]
+	for _, m := range docs {
+		if u := s.docURL(ws.Slug, stringVal(m["id"])); u != "" {
+			m["url"] = u
 		}
 	}
-	tree["workspace"] = ws.Slug
-	return tree, nil
+	out := map[string]any{
+		"workspace":  ws.Slug,
+		"folders":    nonNilSlice(tree.Folders),
+		"docs":       []map[string]any{},
+		"total_docs": len(tree.Docs),
+	}
+	noRoom := fmt.Errorf("the %d folders leave no room for docs; pass scope to list fewer", len(tree.Folders))
+	// First try the rest of the list without a cursor, so a last page that
+	// fits exactly is not refused for a next_offset it would never carry.
+	kept, err := countFitting(out, docs)
+	if err != nil {
+		return nil, err
+	}
+	if kept < len(docs) {
+		// Sized with the largest possible value so that only docs give way.
+		out["next_offset"] = len(tree.Docs)
+		if kept, err = countFitting(out, docs); err != nil {
+			return nil, err
+		}
+		if kept == 0 {
+			return nil, noRoom
+		}
+		out["next_offset"] = offset + kept
+	}
+	out["docs"] = nonNilSlice(docs[:kept])
+	// countFitting only measures docs against the budget; an empty page
+	// (no docs left) whose folders alone pass it must fail here with noRoom
+	// instead of reaching the generic result budget in encodeToolResult.
+	if kept == 0 {
+		encoded, err := marshalToolJSON(out)
+		if err != nil {
+			return nil, err
+		}
+		if len(encoded) > maxToolResultBytes {
+			return nil, noRoom
+		}
+	}
+	return out, nil
 }
 
 func (s *Service) handleGetDoc(ctx context.Context, cc *callContext, ws workspaceSummary, args map[string]any) (any, error) {
+	doc, err := s.fetchDoc(ctx, cc, ws, args)
+	if err != nil {
+		return nil, err
+	}
+	content := stringVal(doc["content"])
+	offset := intArg(args, "offset", 0)
+	if offset < 0 || offset > len(content) {
+		return nil, fmt.Errorf("offset %d is outside the doc content (%d bytes)", offset, len(content))
+	}
+	out := map[string]any{
+		"workspace": ws.Slug,
+		"doc":       doc,
+	}
+	if err := fillContentPart(out, doc, "content", content, offset); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// fillContentPart sets holder[key] to the longest part of content from offset
+// that keeps out within maxToolResultBytes, and sets out["next_offset"] when
+// the rest needs another call. offset must be within content.
+func fillContentPart(out, holder map[string]any, key, content string, offset int) error {
+	for offset < len(content) && !utf8.RuneStart(content[offset]) {
+		offset--
+	}
+	// A rest that fits without a cursor comes back whole, exactly as before.
+	holder[key] = ""
+	base, err := marshalToolJSON(out)
+	if err != nil {
+		return err
+	}
+	end, err := fittingContentEnd(content, offset, maxToolResultBytes-len(base))
+	if err != nil {
+		return err
+	}
+	if end < len(content) {
+		// Size the envelope with the largest possible next_offset so that only
+		// content gives way, never the revision or title an edit needs.
+		out["next_offset"] = len(content)
+		if base, err = marshalToolJSON(out); err != nil {
+			return err
+		}
+		if end, err = fittingContentEnd(content, offset, maxToolResultBytes-len(base)); err != nil {
+			return err
+		}
+		out["next_offset"] = end
+	}
+	holder[key] = content[offset:end]
+	return nil
+}
+
+func (s *Service) fetchDoc(ctx context.Context, cc *callContext, ws workspaceSummary, args map[string]any) (map[string]any, error) {
 	docID := strings.TrimSpace(stringArg(args, "doc_id"))
 	if docID == "" {
 		return nil, fmt.Errorf("doc_id is required")
@@ -676,10 +710,31 @@ func (s *Service) handleGetDoc(ctx context.Context, cc *callContext, ws workspac
 	if u := s.docURL(ws.Slug, stringVal(doc["id"])); u != "" {
 		doc["url"] = u
 	}
-	return map[string]any{
-		"workspace": ws.Slug,
-		"doc":       doc,
-	}, nil
+	return doc, nil
+}
+
+// fittingContentEnd returns the largest rune-aligned end such that
+// content[offset:end], JSON-encoded, adds at most budget bytes. JSON escapes
+// each rune on its own, so the encoded length is the sum over runes.
+func fittingContentEnd(content string, offset, budget int) (int, error) {
+	used := 0
+	for i := offset; i < len(content); {
+		_, size := utf8.DecodeRuneInString(content[i:])
+		n := 1
+		if c := content[i]; c < 0x20 || c >= utf8.RuneSelf || c == '"' || c == '\\' {
+			b, err := marshalToolJSON(content[i : i+size])
+			if err != nil {
+				return 0, err
+			}
+			n = len(b) - len(`""`)
+		}
+		if used+n > budget {
+			return i, nil
+		}
+		used += n
+		i += size
+	}
+	return len(content), nil
 }
 
 func (s *Service) handleListAgentsAndSquads(ctx context.Context, cc *callContext, ws workspaceSummary) (any, error) {
@@ -730,6 +785,31 @@ func marshalToolJSON(v any) ([]byte, error) {
 	return bytes.TrimSpace(buf.Bytes()), nil
 }
 
+// countFitting returns how many leading items fit in the still empty list of
+// out without the encoded result exceeding maxToolResultBytes, so
+// encodeToolResult never has to shorten the list.
+func countFitting(out map[string]any, items []map[string]any) (int, error) {
+	baseBytes, err := marshalToolJSON(out)
+	if err != nil {
+		return 0, err
+	}
+	usedBytes := len(baseBytes)
+	for i, item := range items {
+		itemBytes, err := marshalToolJSON(item)
+		if err != nil {
+			return 0, err
+		}
+		usedBytes += len(itemBytes)
+		if i > 0 {
+			usedBytes++ // JSON array comma separator
+		}
+		if usedBytes > maxToolResultBytes {
+			return i, nil
+		}
+	}
+	return len(items), nil
+}
+
 func (s *Service) handleListMembers(ctx context.Context, cc *callContext, ws workspaceSummary, args map[string]any) (any, error) {
 	var raw []map[string]any
 	headers := map[string]string{
@@ -760,8 +840,7 @@ func (s *Service) handleListMembers(ctx context.Context, cc *callContext, ws wor
 	}
 
 	// Reserve the worst-case envelope size ("truncated": false is 1 byte longer
-	// than true) and only include complete member objects that fit inside
-	// maxToolResultBytes so toolJSONResult never cuts JSON mid-payload.
+	// than true) and only include complete member objects that fit.
 	out := map[string]any{
 		"workspace": ws.Slug,
 		"total":     total,
@@ -811,6 +890,7 @@ func (s *Service) handleCreateIssue(ctx context.Context, cc *callContext, ws wor
 	copyStringArg(args, payload, "parent_issue_id")
 	copyStringArg(args, payload, "assignee_type")
 	copyStringArg(args, payload, "assignee_id")
+	copyStringArg(args, payload, "start_date")
 	copyStringArg(args, payload, "due_date")
 
 	var created map[string]any
@@ -833,6 +913,8 @@ func (s *Service) handleUpdateIssue(ctx context.Context, cc *callContext, ws wor
 	}
 
 	var updated map[string]any
+	// null counts as not sent, the same in both steps below.
+	hasExpectedRevision := args["expected_revision"] != nil
 
 	// Apply targeted description edits first if provided.
 	if rawEdits, hasEdits := args["description_edits"]; hasEdits && rawEdits != nil {
@@ -841,7 +923,11 @@ func (s *Service) handleUpdateIssue(ctx context.Context, cc *callContext, ws wor
 			return nil, fmt.Errorf("invalid description_edits: %w", err)
 		}
 		if len(edits) > 0 {
-			if err := s.invokeJSON(ctx, cc, http.MethodPost, "/api/issues/"+url.PathEscape(issueRef)+"/description/edits", ws.ID, map[string]any{"edits": edits}, nil, &updated); err != nil {
+			editPayload := map[string]any{"edits": edits}
+			if hasExpectedRevision {
+				editPayload["expected_revision"] = intArg(args, "expected_revision", 0)
+			}
+			if err := s.invokeJSON(ctx, cc, http.MethodPost, "/api/issues/"+url.PathEscape(issueRef)+"/description/edits", ws.ID, editPayload, nil, &updated); err != nil {
 				return nil, err
 			}
 		}
@@ -853,8 +939,10 @@ func (s *Service) handleUpdateIssue(ctx context.Context, cc *callContext, ws wor
 		"parent_issue_id": true,
 		"assignee_type":   true,
 		"assignee_id":     true,
+		"due_date":        true,
+		"start_date":      true,
 	}
-	for _, field := range []string{"title", "status", "priority", "project_id", "parent_issue_id", "assignee_type", "assignee_id", "description"} {
+	for _, field := range []string{"title", "status", "priority", "project_id", "parent_issue_id", "assignee_type", "assignee_id", "due_date", "start_date", "description"} {
 		if val, exists := args[field]; exists {
 			if nullableFields[field] {
 				if s, ok := val.(string); ok && strings.TrimSpace(s) == "" {
@@ -877,10 +965,12 @@ func (s *Service) handleUpdateIssue(ctx context.Context, cc *callContext, ws wor
 	if _, exists := args["description_base_revision"]; exists {
 		payload["description_base_revision"] = intArg(args, "description_base_revision", 0)
 	}
-	if _, exists := args["expected_revision"]; exists {
+	// expected_revision pins the field update; with no fields to change,
+	// edits alone need no second write.
+	if hasExpectedRevision && len(payload) > 0 {
 		expectedRev := intArg(args, "expected_revision", 0)
-		// If step 1 (/description/edits) ran and bumped revision in the same
-		// call, carry forward its updated revision so step 2 does not self-409.
+		// Step 1 (/description/edits) already checked the caller's revision;
+		// carry forward the revision it wrote so step 2 does not self-409.
 		if updated != nil {
 			if newRev := intVal(updated["revision"]); newRev > 0 {
 				expectedRev = newRev
@@ -975,6 +1065,11 @@ func (s *Service) handleEditDoc(ctx context.Context, cc *callContext, ws workspa
 		}
 		if len(edits) == 0 {
 			return nil, fmt.Errorf("edits must not be empty")
+		}
+		for _, field := range []string{"title", "content"} {
+			if args[field] != nil {
+				return nil, fmt.Errorf("edits cannot be combined with %s; update %s in a separate call with base_revision", field, field)
+			}
 		}
 		payload := map[string]any{"edits": edits}
 		copyStringArg(args, payload, "message")

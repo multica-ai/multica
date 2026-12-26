@@ -87,10 +87,11 @@ func IsFixed(key string) bool {
 }
 
 // AcceptsHandoff reports whether entering the status can hand an issue off.
-// Parking, finishing and cancelling an issue never reassign it.
+// Finishing and cancelling an issue never reassign it. Parked statuses are
+// rejected against the workspace catalog in Validate.
 func AcceptsHandoff(key string) bool {
 	switch key {
-	case issuestatus.Backlog, issuestatus.Done, issuestatus.Cancelled:
+	case issuestatus.Done, issuestatus.Cancelled:
 		return false
 	}
 	return true
@@ -434,10 +435,11 @@ func (d Definition) handlerlessSpan(key string, effective func(string) string) h
 
 // CatalogEntry is the slice of an issue_status row validation needs.
 type CatalogEntry struct {
-	Key      string
-	Name     string
-	Category string
-	Archived bool
+	Key        string
+	Name       string
+	Category   string
+	Archived   bool
+	ParksAgent bool
 }
 
 // Normalize trims free text and handoffs and puts the steps in board order.
@@ -462,6 +464,15 @@ func invalid(format string, args ...any) error {
 // catalog. The Default workflow keeps its reserved name. Handler ids are
 // checked by the caller, which owns the workspace lookups.
 func Validate(name, description string, steps []Step, isDefault bool, catalog map[string]CatalogEntry) error {
+	return ValidateUpdate(name, description, steps, nil, isDefault, catalog)
+}
+
+// ValidateUpdate validates a workflow update against the status catalog while
+// keeping pre-existing unchanged handoffs on custom terminal statuses valid so
+// legacy workflows can still be renamed, edited on other steps, or have that
+// legacy handoff cleared. Adding or modifying any handoff on a parked or
+// terminal status is rejected.
+func ValidateUpdate(name, description string, steps, prevSteps []Step, isDefault bool, catalog map[string]CatalogEntry) error {
 	if !isDefault {
 		if name == "" || utf8.RuneCountInString(name) > MaxNameRunes {
 			return invalid("name must be 1-%d characters", MaxNameRunes)
@@ -490,13 +501,25 @@ func Validate(name, description string, steps []Step, isDefault bool, catalog ma
 		}
 		seen[key] = true
 	}
+	prevByKey := make(map[string]Step, len(prevSteps))
+	for _, p := range prevSteps {
+		prevByKey[p.StatusKey] = NormalizeHandoff(p)
+	}
 	def := Definition{Steps: steps}
 	for _, s := range steps {
-		if err := ValidateHandoff(s, def); err != nil {
+		if err := validateHandoffStep(s, def, catalog, prevByKey); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func sameHandoff(a, b Step) bool {
+	return a.Handler == b.Handler &&
+		a.Instructions == b.Instructions &&
+		a.NextStatusKey == b.NextStatusKey &&
+		a.BackStatusKey == b.BackStatusKey &&
+		a.RouteByInstructions == b.RouteByInstructions
 }
 
 // NormalizeHandoff trims a handoff and drops fields its handler type does
@@ -533,9 +556,23 @@ func NormalizeHandoff(s Step) Step {
 	return s
 }
 
-// ValidateHandoff checks one normalized handoff against its workflow.
-// Handler ids are checked by the caller, which owns the workspace lookups.
+// ValidateHandoff checks one normalized handoff against its workflow without
+// catalog context. Callers that hold the workspace status catalog should call
+// ValidateHandoffWithCatalog so parked and custom terminal statuses are
+// enforced consistently across all write endpoints.
 func ValidateHandoff(s Step, def Definition) error {
+	return validateHandoffStep(s, def, nil, nil)
+}
+
+// ValidateHandoffWithCatalog checks one normalized handoff against both its
+// workflow and the workspace status catalog. Clearing an existing handoff
+// (HandlerNone) is always allowed; setting a handoff on a parked or terminal
+// status is rejected.
+func ValidateHandoffWithCatalog(s Step, def Definition, catalog map[string]CatalogEntry) error {
+	return validateHandoffStep(s, def, catalog, nil)
+}
+
+func validateHandoffStep(s Step, def Definition, catalog map[string]CatalogEntry, prevByKey map[string]Step) error {
 	if !def.Has(s.StatusKey) {
 		return invalid("status %q is not part of this workflow", s.StatusKey)
 	}
@@ -550,8 +587,30 @@ func ValidateHandoff(s Step, def Definition) error {
 	default:
 		return invalid("unknown handler type %q", s.Handler.Type)
 	}
-	if s.HandsOff() && !AcceptsHandoff(s.StatusKey) {
-		return invalid("issues entering %q cannot be handed off", s.StatusKey)
+	if s.HandsOff() {
+		if !AcceptsHandoff(s.StatusKey) {
+			return invalid("issues entering %q cannot be handed off", s.StatusKey)
+		}
+		if catalog != nil {
+			entry, ok := catalog[s.StatusKey]
+			isCustomTerminal := ok && !issuestatus.IsBuiltIn(s.StatusKey) &&
+				(entry.Category == issuestatus.CategoryDone || entry.Category == issuestatus.CategoryClosed)
+			if isCustomTerminal {
+				// Preserve legacy unchanged custom-terminal handoffs on whole-workflow
+				// updates so admins can still rename workflows or clear them, while
+				// blocking any newly added or modified handoff on a terminal status.
+				prev, existed := prevByKey[s.StatusKey]
+				if !(existed && prev.HandsOff() && sameHandoff(prev, s)) {
+					return invalid("issues entering %q cannot be handed off", s.StatusKey)
+				}
+			} else if ok && (entry.Category == issuestatus.CategoryDone || entry.Category == issuestatus.CategoryClosed) {
+				return invalid("issues entering %q cannot be handed off", s.StatusKey)
+			}
+			parked := (ok && entry.ParksAgent) || (!ok && s.StatusKey == issuestatus.Backlog)
+			if parked {
+				return invalid("parked status %q cannot have a workflow handoff; enable auto-start for it first", s.StatusKey)
+			}
+		}
 	}
 	if utf8.RuneCountInString(s.Instructions) > MaxInstructionsRunes {
 		return invalid("instructions must be at most %d characters", MaxInstructionsRunes)

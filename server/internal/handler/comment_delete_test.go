@@ -483,7 +483,7 @@ func TestDeletedCommentLeavesItsWakeupRunnable(t *testing.T) {
 		t.Skip("database not available")
 	}
 	issueID := dbfx.Issue(t, "wakeup outlives its comment")
-	dbfx.Cleanup(t, "DELETE FROM agent_task_queue WHERE issue_id=$1", issueID)
+	dbfx.Cleanup(t, testutil.DeleteTasksWhere("issue_id=$1"), issueID)
 	dbfx.Cleanup(t, "DELETE FROM issue_wakeup_receipt WHERE wakeup_id IN (SELECT id FROM issue_wakeup WHERE issue_id=$1)", issueID)
 	dbfx.Cleanup(t, "DELETE FROM issue_wakeup WHERE issue_id=$1", issueID)
 	root := dbfx.Comment(t, issueID, "check this later")

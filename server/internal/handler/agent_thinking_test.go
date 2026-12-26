@@ -27,7 +27,7 @@ func TestCreateAgent_ThinkingLevel_ValidationConsistency(t *testing.T) {
 
 	t.Cleanup(func() {
 		testPool.Exec(ctx,
-			`DELETE FROM agent WHERE workspace_id = $1 AND name LIKE 'thinking-test-%'`,
+			testutil.DeleteAgentsWhere("workspace_id = $1 AND name LIKE 'thinking-test-%'"),
 			testWorkspaceID,
 		)
 	})
@@ -110,7 +110,7 @@ func TestCreateAgent_PiThinkingLevelValidation(t *testing.T) {
 	piRuntimeID := createPiProviderRuntime(t)
 	t.Cleanup(func() {
 		testPool.Exec(ctx,
-			`DELETE FROM agent WHERE workspace_id = $1 AND name LIKE 'pi-thinking-%'`,
+			testutil.DeleteAgentsWhere("workspace_id = $1 AND name LIKE 'pi-thinking-%'"),
 			testWorkspaceID,
 		)
 	})
@@ -181,7 +181,7 @@ func TestAgentServiceTierValidationAndTriState(t *testing.T) {
 		}
 		agentID, _ := resp["id"].(string)
 		t.Cleanup(func() {
-			testPool.Exec(ctx, `DELETE FROM agent WHERE id = $1`, agentID)
+			testPool.Exec(ctx, testutil.DeleteAgentByID, agentID)
 		})
 
 		clear := httptest.NewRecorder()
@@ -234,7 +234,7 @@ func TestUpdateAgent_ThinkingLevel_TriState(t *testing.T) {
 	agentID := createAgentOnRuntime(t, "thinking-update-test", claudeRuntimeID, "high")
 
 	t.Cleanup(func() {
-		testPool.Exec(ctx, `DELETE FROM agent WHERE id = $1`, agentID)
+		testPool.Exec(ctx, testutil.DeleteAgentByID, agentID)
 	})
 
 	// 1. Omitted field — name-only update must NOT touch thinking_level.
@@ -328,7 +328,7 @@ func TestUpdateAgent_RuntimeSwitch_PreservesValidValueRejectsInvalid(t *testing.
 	codexRuntimeID := createCodexProviderRuntime(t)
 
 	t.Cleanup(func() {
-		testPool.Exec(ctx, `DELETE FROM agent WHERE workspace_id = $1 AND name LIKE 'runtime-switch-%'`, testWorkspaceID)
+		testPool.Exec(ctx, testutil.DeleteAgentsWhere("workspace_id = $1 AND name LIKE 'runtime-switch-%'"), testWorkspaceID)
 	})
 
 	// Direction is Codex → Claude: Codex's enum is a superset of Claude's
@@ -432,7 +432,7 @@ func TestUpdateAgent_RuntimeSwitch_ClearsKnownIncompatibleModel(t *testing.T) {
 	codexRuntimeID := createCodexProviderRuntime(t)
 
 	t.Cleanup(func() {
-		testPool.Exec(ctx, `DELETE FROM agent WHERE workspace_id = $1 AND name LIKE 'runtime-model-switch-%'`, testWorkspaceID)
+		testPool.Exec(ctx, testutil.DeleteAgentsWhere("workspace_id = $1 AND name LIKE 'runtime-model-switch-%'"), testWorkspaceID)
 	})
 
 	t.Run("runtime-only switch clears known foreign model", func(t *testing.T) {
@@ -608,7 +608,7 @@ func TestCreateAgent_NoReasoningControlRejectsThinkingLevel(t *testing.T) {
 	gapRuntimeID := createProviderRuntime(t, "copilot")
 	t.Cleanup(func() {
 		testPool.Exec(context.Background(),
-			`DELETE FROM agent WHERE workspace_id = $1 AND name LIKE '%-thinking-%'`,
+			testutil.DeleteAgentsWhere("workspace_id = $1 AND name LIKE '%-thinking-%'"),
 			testWorkspaceID,
 		)
 	})
@@ -721,7 +721,7 @@ func TestUpdateAgent_ThinkingLevelCarriesOverToUndiscoveredHermes(t *testing.T) 
 	var seeded map[string]any
 	_ = json.NewDecoder(created.Body).Decode(&seeded)
 	agentID, _ := seeded["id"].(string)
-	t.Cleanup(func() { testPool.Exec(ctx, `DELETE FROM agent WHERE id = $1`, agentID) })
+	t.Cleanup(func() { testPool.Exec(ctx, testutil.DeleteAgentByID, agentID) })
 
 	w := httptest.NewRecorder()
 	testHandler.UpdateAgent(w, withURLParam(
@@ -835,7 +835,7 @@ func createProviderRuntime(t *testing.T, provider string) string {
 		t.Fatalf("create %s runtime: %v", provider, err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent_runtime WHERE id = $1`, runtimeID)
+		testPool.Exec(context.Background(), testutil.DeleteRuntimeByID, runtimeID)
 	})
 	return runtimeID
 }
@@ -855,7 +855,7 @@ func createPiProviderRuntime(t *testing.T) string {
 		t.Fatalf("create pi runtime: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent_runtime WHERE id = $1`, runtimeID)
+		testPool.Exec(context.Background(), testutil.DeleteRuntimeByID, runtimeID)
 	})
 	return runtimeID
 }
@@ -878,7 +878,7 @@ func createCodexProviderRuntime(t *testing.T) string {
 		t.Fatalf("create codex runtime: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent_runtime WHERE id = $1`, runtimeID)
+		testPool.Exec(context.Background(), testutil.DeleteRuntimeByID, runtimeID)
 	})
 	return runtimeID
 }
@@ -902,7 +902,7 @@ func createClaudeProviderRuntime(t *testing.T) string {
 		t.Fatalf("create claude runtime: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent_runtime WHERE id = $1`, runtimeID)
+		testPool.Exec(context.Background(), testutil.DeleteRuntimeByID, runtimeID)
 	})
 	return runtimeID
 }
@@ -931,7 +931,7 @@ func createAgentOnRuntime(t *testing.T, name, runtimeID, level string) string {
 		t.Fatalf("create agent on runtime %s: %v", runtimeID, err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent WHERE id = $1`, agentID)
+		testPool.Exec(context.Background(), testutil.DeleteAgentByID, agentID)
 	})
 	return agentID
 }
@@ -952,7 +952,7 @@ func createAgentOnRuntimeWithModel(t *testing.T, name, runtimeID, model string) 
 		t.Fatalf("create agent on runtime %s with model %s: %v", runtimeID, model, err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent WHERE id = $1`, agentID)
+		testPool.Exec(context.Background(), testutil.DeleteAgentByID, agentID)
 	})
 	return agentID
 }
@@ -980,7 +980,7 @@ func createOmpAgent(t *testing.T, name, runtimeID, model, level string) string {
 		t.Fatalf("create omp agent: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent WHERE id = $1`, agentID)
+		testPool.Exec(context.Background(), testutil.DeleteAgentByID, agentID)
 	})
 	return agentID
 }
@@ -1001,7 +1001,7 @@ func TestAgent_OmpThinkingLevelRequiresExplicitModel(t *testing.T) {
 
 	t.Cleanup(func() {
 		testPool.Exec(ctx,
-			`DELETE FROM agent WHERE workspace_id = $1 AND name LIKE 'omp-model-gate-%'`,
+			testutil.DeleteAgentsWhere("workspace_id = $1 AND name LIKE 'omp-model-gate-%'"),
 			testWorkspaceID,
 		)
 	})
@@ -1190,7 +1190,7 @@ func TestAgentSaveWithPartialHermesEffortCatalog(t *testing.T) {
 	if err := json.NewDecoder(created.Body).Decode(&result); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { testPool.Exec(ctx, "DELETE FROM agent WHERE id = $1", result.ID) })
+	t.Cleanup(func() { testPool.Exec(ctx, testutil.DeleteAgentByID, result.ID) })
 
 	for _, tc := range []struct {
 		model, level string

@@ -56,3 +56,8 @@ export const useWorkspaceStore = create<WorkspaceState>((set) => ({
 export function getCurrentSlug(): string | null {
   return useWorkspaceStore.getState().currentWorkspaceSlug;
 }
+
+/** The current workspace id, null until the workspace list has resolved it. */
+export function getCurrentWorkspaceId(): string | null {
+  return useWorkspaceStore.getState().currentWorkspaceId;
+}

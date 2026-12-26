@@ -41,7 +41,7 @@ function Harness({
   tailPending?: boolean;
 }) {
   const [el, setEl] = useState<HTMLDivElement | null>(null);
-  const { visible, away, animateEnter, jump } = useJumpToLatest(el, { nearTopOnly, tailPending });
+  const { visible, away, animateEnter, jump, cancel } = useJumpToLatest(el, { nearTopOnly, tailPending });
   return (
     <div
       data-testid="scroller"
@@ -55,6 +55,7 @@ function Harness({
       }}
     >
       {visible && <button onClick={jump}>latest</button>}
+      <button onClick={cancel}>cancel</button>
     </div>
   );
 }
@@ -270,5 +271,21 @@ describe("useJumpToLatest", () => {
     scrollTo(scroller, 800);
     expect(latestButton()).toBeTruthy();
     expect(scroller.dataset.animateEnter).toBe("true");
+  });
+
+  it("cancels an active bottom-follow loop when cancel() is called", () => {
+    const metrics = { scrollHeight: 2000, clientHeight: 500 };
+    render(<Harness metrics={metrics} />);
+    const scroller = screen.getByTestId("scroller");
+
+    fireEvent.click(screen.getByRole("button", { name: "latest" }));
+    expect(scroller.scrollTop).toBe(1500);
+
+    fireEvent.click(screen.getByRole("button", { name: "cancel" }));
+    scroller.scrollTop = 0;
+    metrics.scrollHeight = 2600;
+    flushFrame();
+    flushFrame();
+    expect(scroller.scrollTop).toBe(0);
   });
 });

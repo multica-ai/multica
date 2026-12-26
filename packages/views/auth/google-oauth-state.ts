@@ -1,6 +1,12 @@
 export interface GoogleOAuthStateMetadata {
   platform?: "desktop";
   desktopNonce?: string;
+  /**
+   * Set when Desktop sent the person to the browser for a sign-in that needs
+   * a passkey. It rides along so the sign-in page still knows after a round
+   * trip through Google.
+   */
+  desktopMethod?: "passkey";
   next?: string;
   cliCallback?: string;
   cliState?: string;
@@ -51,6 +57,9 @@ function isStoredState(value: unknown): value is StoredGoogleOAuthState {
     return false;
   }
   if (candidate.desktopNonce !== undefined && typeof candidate.desktopNonce !== "string") {
+    return false;
+  }
+  if (candidate.desktopMethod !== undefined && candidate.desktopMethod !== "passkey") {
     return false;
   }
   if (candidate.next !== undefined && typeof candidate.next !== "string") {
@@ -113,6 +122,9 @@ export function createGoogleOAuthState(
     ...(metadata.platform !== undefined ? { platform: metadata.platform } : {}),
     ...(metadata.desktopNonce !== undefined
       ? { desktopNonce: metadata.desktopNonce }
+      : {}),
+    ...(metadata.desktopMethod !== undefined
+      ? { desktopMethod: metadata.desktopMethod }
       : {}),
     ...(metadata.next !== undefined ? { next: metadata.next } : {}),
     ...(metadata.cliCallback !== undefined

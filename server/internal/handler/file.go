@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -28,6 +29,8 @@ import (
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
+	"golang.org/x/text/encoding/unicode"
+	"golang.org/x/text/transform"
 )
 
 // extContentTypes overrides http.DetectContentType for extensions it gets wrong.
@@ -466,7 +469,7 @@ func (h *Handler) UploadFile(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal error")
 		return
 	}
-	filename := id.String() + path.Ext(header.Filename)
+	filename := id.String() + storage.KeyExt(header.Filename)
 	var key string
 	if workspaceID != "" {
 		key = "workspaces/" + workspaceID + "/" + filename
@@ -660,11 +663,13 @@ func (h *Handler) UploadFile(w http.ResponseWriter, r *http.Request) {
 				// could leave a committed attachment pointing at a missing object.
 				return
 			}
-			if params.ChatSessionID.Valid && isForeignKeyViolation(err) {
+			if params.ChatSessionID.Valid && errors.Is(err, pgx.ErrNoRows) {
 				// The chat was deleted while the file uploaded (its owner, or
-				// their account, deleted it). Nothing can reference the object,
-				// so it goes too. A failed delete leaves an object nothing
-				// points at; it is logged at error level so it can be removed.
+				// their account, deleted it), or its whole workspace was:
+				// CreateAttachment found no session or workspace to lock and
+				// wrote no row. Nothing can reference the object, so it goes
+				// too. A failed delete leaves an object nothing points at; it is
+				// logged at error level so it can be removed.
 				if delErr := h.deleteStoredObjects(r.Context(), h.storedObjectKeys([]string{link})); delErr != nil {
 					slog.Error("upload to a deleted chat: stored object left behind", "key", key, "error", delErr)
 				}
@@ -1451,7 +1456,9 @@ func normalizeFrameAncestorSource(raw string) (string, bool) {
 
 // GetAttachmentContent — GET /api/attachments/{id}/content
 //
-// Streams the raw bytes of a text-previewable attachment back to the client.
+// Streams the bytes of a text-previewable attachment back to the client. UTF-16
+// files with a byte order mark are converted to UTF-8; everything else is sent
+// unchanged.
 // Exists to (a) bypass CloudFront CORS (not configured) and (b) bypass
 // Content-Disposition: attachment which Chromium honors for iframe document
 // loads. Media types (image/video/audio/pdf) intentionally use download_url
@@ -1459,7 +1466,8 @@ func normalizeFrameAncestorSource(raw string) (string, bool) {
 // the explicit /download route signs redirects as attachment downloads and
 // proxy mode streams with the same media-type policy as storage uploads.
 //
-// Files above the configured preview limit return 413. Anything outside the
+// Files above the configured preview limit return 413. The limit applies to the
+// stored file, before any UTF-16 conversion. Anything outside the
 // text whitelist returns 415.
 
 func (h *Handler) GetAttachmentContent(w http.ResponseWriter, r *http.Request) {
@@ -1503,6 +1511,19 @@ func (h *Handler) GetAttachmentContent(w http.ResponseWriter, r *http.Request) {
 	if int64(len(body)) > limit {
 		writeError(w, http.StatusRequestEntityTooLarge, "file too large for inline preview")
 		return
+	}
+
+	// Windows PowerShell 5.1 and Excel save text as UTF-16 with a byte order
+	// mark, and the reply is declared as UTF-8. Anything else is sent as is.
+	// The size limit above applies to the stored file, so a converted reply
+	// can be up to about 1.5x the limit.
+	if bytes.HasPrefix(body, []byte{0xff, 0xfe}) || bytes.HasPrefix(body, []byte{0xfe, 0xff}) {
+		body, _, err = transform.Bytes(unicode.BOMOverride(transform.Nop), body)
+		if err != nil {
+			slog.Error("failed to decode attachment body for preview", "id", attachmentID, "error", err)
+			writeError(w, http.StatusBadGateway, "failed to read attachment body")
+			return
+		}
 	}
 
 	// Always reply as text/plain so a hostile HTML payload can't be
@@ -1706,8 +1727,8 @@ const attachmentOwnerLockAttempts = 3
 // which is the issue -> comment -> child order LockIssueForDelete,
 // UpdateComment, LockLiveComment and CreateComment all take. Locking the
 // attachment row and then touching its issue is the opposite order, and closes
-// a deadlock cycle with issue teardown: teardown holds the issue and reaches
-// the same attachment through the issue_id cascade.
+// a deadlock cycle with issue teardown: teardown holds the issue and then
+// deletes the same attachment by issue_id (DeleteIssueDependents).
 //
 // The row is re-read under those locks, so a link that committed while this
 // waited is seen before the write; an attachment that gained an owner is
@@ -1739,7 +1760,7 @@ func (h *Handler) attachmentOwnerLockAttempt(ctx context.Context, att db.Attachm
 	defer tx.Rollback(ctx)
 	qtx := h.Queries.WithTx(tx)
 	if att.IssueID.Valid {
-		// A missing issue is not an error here: its cascade took the attachment
+		// A missing issue is not an error here: its delete took the attachment
 		// with it, which the re-read below reports as pgx.ErrNoRows.
 		if _, err := qtx.LockIssueForWrite(ctx, db.LockIssueForWriteParams{
 			ID:          att.IssueID,

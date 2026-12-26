@@ -6,6 +6,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/events"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -58,13 +59,13 @@ func TestRerunIssuePinsForceFreshSessionForRollbackSafety(t *testing.T) {
 			`, agentID, runtimeID, issueID, tc.status, tc.failureReason).Scan(&sourceID); err != nil {
 				t.Fatalf("insert source task: %v", err)
 			}
-			t.Cleanup(func() { pool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE id = $1`, sourceID) })
+			t.Cleanup(func() { pool.Exec(context.Background(), testutil.DeleteTaskByID, sourceID) })
 
 			task, err := svc.RerunIssue(ctx, util.MustParseUUID(issueID), sourceID, pgtype.UUID{}, util.MustParseUUID(creatorID), false, nil)
 			if err != nil {
 				t.Fatalf("RerunIssue: %v", err)
 			}
-			t.Cleanup(func() { pool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE id = $1`, task.ID) })
+			t.Cleanup(func() { pool.Exec(context.Background(), testutil.DeleteTaskByID, task.ID) })
 
 			var forceFresh bool
 			var rerunOf pgtype.UUID

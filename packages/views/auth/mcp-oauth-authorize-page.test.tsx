@@ -122,6 +122,18 @@ describe("McpOAuthAuthorizePage", () => {
     );
   });
 
+  it("keeps the user on the error page when the callback is rejected", async () => {
+    apiMocks.getMcpOAuthClientInfo.mockRejectedValueOnce(
+      new Error("Invalid redirect URI"),
+    );
+    const { onRedirect } = renderPage();
+
+    expect(await screen.findByText("Invalid redirect URI")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Allow access" })).toBeNull();
+    expect(onRedirect).not.toHaveBeenCalled();
+  });
+
   it("shows an error without fetching when PKCE S256 is missing", async () => {
     renderPage({ codeChallenge: "", codeChallengeMethod: "plain" });
 

@@ -212,6 +212,9 @@ test.describe("as a guest", () => {
 
     await inbox.getByText(fixture.issues.review.title, { exact: true }).click();
     await expect(page).toHaveURL(new RegExp(`/${slug}/inbox\\?issue=${fixture.issues.review.id}`));
+    await expect(page.getByRole("button", { name: "Mark as done & archive" })).toHaveCount(0);
+    await page.keyboard.press("d");
+    await expect(page).toHaveURL(new RegExp(`/${slug}/inbox\\?issue=${fixture.issues.review.id}`));
     await page.getByRole("button", { name: "Toggle right sidebar" }).click();
     await expect(page.getByText("Guests can view and comment, but cannot change issue properties.")).toBeVisible();
     await expectClean(seen);
@@ -326,6 +329,14 @@ test.describe("as a guest", () => {
     // The doc search fires DOC_SEARCH_DEBOUNCE_MS (300 ms) after the last keystroke.
     await page.waitForTimeout(500);
     await expectClean(seen);
+
+    // Settings search in ⌘K keeps personal settings and hides workspace settings.
+    await input.fill("Git");
+    const settingHits = page.locator('[cmdk-item][data-value^="setting:"]');
+    await expect
+      .poll(() => settingHits.evaluateAll((rows) => rows.map((row) => row.getAttribute("data-value"))))
+      .toEqual(["setting:profile#git-identity"]);
+    await expectClean(seen);
   });
 
   test("a guest can annotate a read-only description without editing it", async ({ page }) => {
@@ -382,7 +393,7 @@ test.describe("as a guest", () => {
     const sheet = page.getByRole("dialog", { name: "Keyboard shortcuts" });
     await expect(sheet.getByText("Go to Inbox", { exact: true })).toBeVisible();
     await expect(sheet.getByText("Reply", { exact: true })).toBeVisible();
-    for (const name of ["Go to Chat", "Go to Agents", "Create issue", "Change status", "Toggle chat window"]) {
+    for (const name of ["Go to Chat", "Go to Agents", "Create issue", "Change status", "Mark as done & archive", "Toggle chat window"]) {
       await expect(sheet.getByText(name, { exact: true })).toHaveCount(0);
     }
     await page.keyboard.press("Escape");

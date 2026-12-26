@@ -28,10 +28,10 @@ import { RunPathDemo } from "@/components/demos/run-path-demo";
 | 智能体配置与 skill | 代码目录和本地文件 |
 | 运行状态、执行记录和结果 | 实际的文件修改与命令执行 |
 
-这条边界在 Multica Cloud 和自托管中相同。
+这条边界在 Multica Cloud 和自托管中相同。工具输入、输出预览和智能体回复中的代码片段都可能保存在服务器的[执行日志](/daemon-runtimes)中。
 
 <Callout type="warning">
-有一个例外：保存到智能体 `custom_env` 的内容会存放在 Multica 服务器端，执行时传给运行时。不希望离开你电脑的 secret，不要写进 `custom_env`。
+保存到智能体 `custom_env` 的内容会存放在 Multica 服务器端，执行时传给运行时。不希望离开你电脑的 secret，不要写进 `custom_env`。
 </Callout>
 
 ## 智能体的触发方式

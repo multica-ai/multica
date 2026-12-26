@@ -47,7 +47,7 @@ func TestRerunTaskByUserContinuity(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE id = $1`, result.ID) })
+			t.Cleanup(func() { testPool.Exec(context.Background(), testutil.DeleteTaskByID, result.ID) })
 			if uuidToString(row.AgentID) != agentID || uuidToString(row.RerunOfTaskID) != sourceID || uuidToString(row.TriggerCommentID) != commentID {
 				t.Fatalf("rerun lost source agent, lineage, or comment: %+v", row)
 			}
@@ -122,5 +122,5 @@ func TestRerunTaskByUserPrivateHistoricalAgent(t *testing.T) {
 		ID string `json:"id"`
 	}
 	testutil.Call(t, testHandler.RerunTaskByUser, withChatTestWorkspaceCtx(t, req)).Want(http.StatusAccepted).JSON(&result)
-	t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE id = $1`, result.ID) })
+	t.Cleanup(func() { testPool.Exec(context.Background(), testutil.DeleteTaskByID, result.ID) })
 }

@@ -56,7 +56,10 @@ export function autopilotQuotaAdminAsk(
   summary: WorkspaceSubscriptionSummary | null | undefined,
 ): AutopilotQuotaAdminAsk {
   if (!summary?.autopilotAddon) return "upgrade";
-  return summary.entitlement.plan === "business" ? "addon" : "addon_or_upgrade";
+  return summary.entitlement.plan === "business" ||
+    summary.entitlement.plan === "scale"
+    ? "addon"
+    : "addon_or_upgrade";
 }
 
 /**
