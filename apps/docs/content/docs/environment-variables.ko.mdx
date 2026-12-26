@@ -141,7 +141,7 @@ allowlist의 정확한 판단 순서는 [로그인과 가입](/auth-setup#가입
 
 ## 첨부 파일 저장소
 
-`S3_BUCKET`을 설정하지 않으면 Multica가 로컬 디스크를 사용합니다.
+`STORAGE_PROVIDER=gcs`이면 Multica가 첨부 파일을 Google Cloud Storage에 저장합니다. 그렇지 않고 `S3_BUCKET`이 설정되어 있으면 S3에, 둘 다 없으면 로컬 디스크에 저장합니다.
 
 | 변수 | 기본값 | 설명 |
 |---|---|---|
@@ -165,6 +165,16 @@ Word(`.docx`), Excel(`.xlsx`, `.xls`), 압축 파일(`.zip`, `.tar`, `.tar.gz`, 
 `AWS_ENDPOINT_URL`이 Google Cloud Storage를 가리키면 `Accept-Encoding`이 요청 서명에서 자동으로 제외됩니다.
 
 내부 네트워크의 MinIO처럼 브라우저에서 endpoint에 직접 접근할 수 없다면 `ATTACHMENT_DOWNLOAD_MODE=proxy`를 사용하세요.
+
+### Google Cloud Storage
+
+| 변수 | 기본값 | 설명 |
+|---|---|---|
+| `STORAGE_PROVIDER` | 비어 있음 | `gcs`이면 Google Cloud Storage를 사용합니다. 비어 있거나 `s3`, `local`이면 위의 선택을 따릅니다. 그 밖의 값이면 서버가 시작되지 않습니다 |
+| `GCS_BUCKET` | 비어 있음 | Bucket 이름. `gs://` URL이 아님. `STORAGE_PROVIDER=gcs`일 때 필수 |
+| `STORAGE_EMULATOR_HOST` | 비어 있음 | fake-gcs-server 같은 에뮬레이터. 자격 증명 없이 호출합니다 |
+
+자격 증명은 Application Default Credentials에서 가져옵니다. 예를 들어 Compute Engine VM, GKE 워크로드, Cloud Run 서비스에 연결된 서비스 계정이며, 키 파일이나 HMAC 키가 필요하지 않습니다. `ATTACHMENT_DOWNLOAD_MODE`는 `auto`로 두거나 `proxy`로 설정하세요. 다운로드는 서버가 전달하므로 Bucket을 비공개로 유지할 수 있습니다.
 
 ### 로컬 디스크
 

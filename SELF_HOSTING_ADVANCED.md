@@ -132,27 +132,30 @@ ACCESS_ALLOWED_EMAILS=*@example.com,contractor@partner.com
 ### File Storage (Optional)
 
 Uploads and attachments are written to local disk by default. Set `S3_BUCKET` to
-use S3-compatible object storage instead.
+use S3-compatible object storage instead, or `STORAGE_PROVIDER=gcs` to use
+Google Cloud Storage without keys.
 
 `MULTICA_MAX_PREVIEW_SIZE` limits the stored file size for text and HTML
-previews (default `2MiB`, maximum `16MiB`) with either storage backend.
+previews (default `2MiB`, maximum `16MiB`) with any storage backend.
 Word (`.docx`), Excel (`.xls`, `.xlsx`), and supported archives have a
 `16MiB` preview limit. A value below `2MiB` lowers both limits to that
 value. Restart the API to apply changes.
 
 #### Moving existing local attachments to object storage
 
-Setting `S3_BUCKET` selects the object-storage backend; it does not copy files
-from the uploads volume. Before switching, back up the uploads volume and keep
-the same Compose project and volume names during upgrades.
+Setting `S3_BUCKET` or `STORAGE_PROVIDER=gcs` selects an object-storage backend;
+it does not copy files from the uploads volume. Before switching, back up the
+uploads volume and keep the same Compose project and volume names during
+upgrades.
 
 For attachment records with site-relative `/uploads/<key>` URLs, copy each file
 relative to `LOCAL_UPLOAD_DIR` to the same `<key>` in the private bucket. For
 example, `workspaces/<workspace-id>/<attachment-id>.png` must retain the entire
-workspace path. The S3 reader strips only `/uploads/` from these records, so the
-existing attachment IDs and Markdown download links can stay unchanged. Do not
-flatten objects to their filenames. URLs written with an absolute
-`LOCAL_UPLOAD_BASE_URL` need a separately verified mapping before migration.
+workspace path. The S3 and Google Cloud Storage readers strip only `/uploads/`
+from these records, so the existing attachment IDs and Markdown download links
+can stay unchanged. Do not flatten objects to their filenames. URLs written with
+an absolute `LOCAL_UPLOAD_BASE_URL` need a separately verified mapping before
+migration.
 
 Compare byte counts and SHA-256 hashes between source files and downloaded
 objects; exclude `.meta.json` sidecars and `.tmp` staging files from the copy.
@@ -193,6 +196,25 @@ no upload-size environment variable is supported.
 | `CLOUDFRONT_KEY_PAIR_ID` | CloudFront key pair ID for signed URLs |
 | `CLOUDFRONT_PRIVATE_KEY` | CloudFront private key (PEM format) |
 
+#### Google Cloud Storage
+
+The backend calls the Cloud Storage JSON API with Application Default
+Credentials: on Compute Engine, GKE with Workload Identity, or Cloud Run, the
+attached service account's token, so no key file or HMAC key is stored. Grant
+that account `roles/storage.objectUser` on the bucket. Elsewhere, point
+`GOOGLE_APPLICATION_CREDENTIALS` at a credentials file. The S3 variables are
+ignored.
+
+| Variable | Description |
+|----------|-------------|
+| `STORAGE_PROVIDER` | `gcs` selects Google Cloud Storage. Leave empty (or `s3`, `local`) for the selection above: S3 when `S3_BUCKET` is set, else local disk. Any other value, or `gcs` without `GCS_BUCKET`, stops the backend at startup |
+| `GCS_BUCKET` | Bucket name only (e.g. `my-bucket`), not `gs://my-bucket` |
+| `STORAGE_EMULATOR_HOST` | Optional emulator such as fake-gcs-server (e.g. `localhost:4443`), called without credentials |
+
+The bucket can stay private: the backend has no signing key, so it streams
+downloads itself. Leave `ATTACHMENT_DOWNLOAD_MODE` at `auto` (or set `proxy`);
+`presign` and `cloudfront` do not apply.
+
 #### Avatars on a private bucket
 
 User / agent / squad / workspace avatars are stored as the raw storage object
@@ -200,7 +222,7 @@ URL. When the bucket is public — a public `CLOUDFRONT_DOMAIN`, or the default
 local-disk backend — that URL is served to clients unchanged.
 
 When the bucket is private and no public CDN domain is configured (S3 with
-Block Public Access, R2, MinIO), the API instead serves avatars from
+Block Public Access, R2, MinIO, Google Cloud Storage), the API instead serves avatars from
 `/api/avatars/<signature>/<key>` and resolves each request through
 `ATTACHMENT_DOWNLOAD_MODE` — a presigned redirect, a CloudFront-signed
 redirect, or a proxied body. The signature in the path is what authorizes the
@@ -292,7 +314,7 @@ Docs work without it: every edit saves through the API. The `collab` service add
 | `COLLAB_MAX_CONNECTIONS_PER_ACTOR`, `COLLAB_MAX_DOCUMENTS_PER_WORKSPACE` | collab | Live connections one person or agent may hold (default 100), and docs one workspace may keep open at once (default 500). Past either, new joins fall back to saving through the API. |
 | `COLLAB_MAX_HEAP_RATIO` | collab | Share of the Node heap limit past which collab loads no further docs (default 0.8). Set the heap limit below the container's memory limit with `NODE_OPTIONS=--max-old-space-size=<MB>`. |
 | `COLLAB_MAX_MESSAGE_BYTES` | collab | Largest WebSocket message accepted, before authentication too (default 8 MiB). |
-| `MULTICA_CDN_DOMAIN` | collab | Must equal the CDN domain the backend reports, so links to uploaded files become the same nodes the editor makes. That is `CLOUDFRONT_DOMAIN` with S3 storage, and the host of `LOCAL_UPLOAD_BASE_URL` with local uploads (empty when that is unset). Compose fills it from `CLOUDFRONT_DOMAIN`. |
+| `MULTICA_CDN_DOMAIN` | collab | Must equal the CDN domain the backend reports, so links to uploaded files become the same nodes the editor makes. That is `CLOUDFRONT_DOMAIN` with S3 storage, empty with Google Cloud Storage, and the host of `LOCAL_UPLOAD_BASE_URL` with local uploads (empty when that is unset). Compose fills it from `CLOUDFRONT_DOMAIN`. |
 | `MULTICA_COLLAB_IMAGE` | Compose | Image repository; the tag follows `MULTICA_IMAGE_TAG`. |
 
 Turn it on with both lines in `.env`, then `make selfhost` (or `docker compose -f docker-compose.selfhost.yml up -d`):

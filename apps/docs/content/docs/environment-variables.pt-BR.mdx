@@ -141,7 +141,7 @@ Para a ordem exata de avaliação da lista de permissão, veja [Login e cadastro
 
 ## Armazenamento de anexos [#attachment-storage]
 
-Quando `S3_BUCKET` não está definida, o Multica usa o disco local.
+O Multica armazena anexos no Google Cloud Storage quando `STORAGE_PROVIDER=gcs`; caso contrário, no S3 quando `S3_BUCKET` está definida; caso contrário, no disco local.
 
 | Variável | Padrão | Descrição |
 |---|---|---|
@@ -165,6 +165,16 @@ A pré-visualização de documentos do Word (`.docx`), planilhas do Excel (`.xls
 Quando `AWS_ENDPOINT_URL` aponta para o Google Cloud Storage, `Accept-Encoding` é automaticamente excluído da assinatura da requisição.
 
 Use `ATTACHMENT_DOWNLOAD_MODE=proxy` quando o endpoint — um MinIO interno, por exemplo — não for acessível pelo navegador.
+
+### Google Cloud Storage
+
+| Variável | Padrão | Descrição |
+|---|---|---|
+| `STORAGE_PROVIDER` | vazio | `gcs` seleciona o Google Cloud Storage; vazio, `s3` ou `local` mantém a seleção acima. Qualquer outro valor impede o servidor de iniciar |
+| `GCS_BUCKET` | vazio | Nome do bucket, não uma URL `gs://`; obrigatória com `STORAGE_PROVIDER=gcs` |
+| `STORAGE_EMULATOR_HOST` | vazio | Emulador como o fake-gcs-server, chamado sem credenciais |
+
+As credenciais vêm das Application Default Credentials, como a conta de serviço associada a uma VM do Compute Engine, a uma carga de trabalho do GKE ou a um serviço do Cloud Run, então nenhum arquivo de chave ou chave HMAC é necessário. Mantenha `ATTACHMENT_DOWNLOAD_MODE` em `auto` ou use `proxy`: o servidor repassa os downloads, então o bucket pode continuar privado.
 
 ### Disco local
 

@@ -141,7 +141,7 @@ MULTICA_PUBLIC_URL=https://api.multica.example.com
 
 ## 附件儲存
 
-沒有設定 `S3_BUCKET` 時，Multica 使用本地磁碟。
+設定 `STORAGE_PROVIDER=gcs` 時，Multica 把附件存到 Google Cloud Storage；否則設定了 `S3_BUCKET` 時存到 S3；都沒有設定時使用本地磁碟。
 
 | 變數 | 預設值 | 說明 |
 |---|---|---|
@@ -165,6 +165,16 @@ Word（`.docx`）、Excel（`.xlsx`、`.xls`）和壓縮檔（`.zip`、`.tar`、
 當 `AWS_ENDPOINT_URL` 指向 Google Cloud Storage 時，會自動將 `Accept-Encoding` 排除在請求籤名之外。
 
 內網 MinIO 等 endpoint 無法被瀏覽器直接訪問時，使用 `ATTACHMENT_DOWNLOAD_MODE=proxy`。
+
+### Google Cloud Storage
+
+| 變數 | 預設值 | 說明 |
+|---|---|---|
+| `STORAGE_PROVIDER` | 空 | `gcs` 表示使用 Google Cloud Storage；留空、`s3` 或 `local` 時沿用上面的選擇。其他值會讓服務啟動失敗 |
+| `GCS_BUCKET` | 空 | Bucket 名稱，不是 `gs://` URL；`STORAGE_PROVIDER=gcs` 時必填 |
+| `STORAGE_EMULATOR_HOST` | 空 | 模擬器位址，例如 fake-gcs-server，存取時不帶憑證 |
+
+憑證來自 Application Default Credentials，例如 Compute Engine VM、GKE 工作負載或 Cloud Run 服務綁定的服務帳號，不需要金鑰檔案或 HMAC 金鑰。`ATTACHMENT_DOWNLOAD_MODE` 保持 `auto` 或設為 `proxy`：下載由伺服器轉送，Bucket 可以保持私有。
 
 ### 本地磁碟
 

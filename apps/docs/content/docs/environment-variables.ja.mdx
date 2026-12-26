@@ -141,7 +141,7 @@ allowlist の正確な判定順序は[ログインとサインアップ](/auth-s
 
 ## 添付ファイルストレージ
 
-`S3_BUCKET` が未設定の場合、Multica はローカルディスクを使います。
+`STORAGE_PROVIDER=gcs` の場合、Multica は添付ファイルを Google Cloud Storage に保存します。それ以外で `S3_BUCKET` が設定されていれば S3 に、どちらもなければローカルディスクに保存します。
 
 | 変数 | デフォルト | 説明 |
 |---|---|---|
@@ -165,6 +165,16 @@ Word（`.docx`）、Excel（`.xlsx`、`.xls`）、アーカイブ（`.zip`、`.t
 `AWS_ENDPOINT_URL` が Google Cloud Storage を指す場合、`Accept-Encoding` はリクエスト署名から自動的に除外されます。
 
 内部ネットワークの MinIO など、ブラウザから endpoint に直接到達できない場合は `ATTACHMENT_DOWNLOAD_MODE=proxy` を使ってください。
+
+### Google Cloud Storage
+
+| 変数 | デフォルト | 説明 |
+|---|---|---|
+| `STORAGE_PROVIDER` | 空 | `gcs` で Google Cloud Storage を使います。空、`s3`、`local` の場合は上記の選択のままです。それ以外の値ではサーバーが起動しません |
+| `GCS_BUCKET` | 空 | バケット名。`gs://` URL ではありません。`STORAGE_PROVIDER=gcs` のとき必須 |
+| `STORAGE_EMULATOR_HOST` | 空 | fake-gcs-server などのエミュレーター。認証情報なしで呼び出します |
+
+認証情報は Application Default Credentials から取得します。たとえば Compute Engine VM、GKE ワークロード、Cloud Run サービスに割り当てたサービスアカウントです。キーファイルや HMAC キーは不要です。`ATTACHMENT_DOWNLOAD_MODE` は `auto` のままにするか `proxy` にしてください。ダウンロードはサーバーが中継するため、バケットは非公開のままにできます。
 
 ### ローカルディスク
 
