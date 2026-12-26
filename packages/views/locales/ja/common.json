@@ -150,6 +150,18 @@
     "placeholder": "例: fri、in 2 weeks、dec 25...",
     "invalid": "fri、in 2 weeks、dec 25 などの日付を入力してください。"
   },
+  "metadata": {
+    "title": "メタデータ",
+    "empty": "メタデータはありません",
+    "add": "メタデータを追加",
+    "key": "キー",
+    "value": "値",
+    "remove": "{{key}} を削除",
+    "key_hint": "先頭は英字またはアンダースコア、以降は英数字、ドット、ハイフン、アンダースコアを使用できます（最大 64 文字）。",
+    "save_failed": "メタデータを保存できませんでした",
+    "no_value": "値なし",
+    "no_grouping": "なし"
+  },
   "desktop_handoff": {
     "prompt_title": "デスクトップで開きますか？",
     "prompt_body": "一度開くと、次回から自動で切り替わります。",

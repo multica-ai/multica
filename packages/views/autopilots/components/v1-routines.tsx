@@ -15,6 +15,7 @@ import { parseWorkspaceAutomationSettings, useUpdateAutopilot } from "@multica/c
 import { autopilotListOptions } from "@multica/core/autopilots/queries";
 import { useAutopilotsViewStore, type AutopilotListFilters } from "@multica/core/autopilots/stores";
 import { useWorkspaceId } from "@multica/core/hooks";
+import { groupByMetadata, matchesMetadataFilter } from "@multica/core/metadata";
 import { useCurrentWorkspace, useWorkspacePaths } from "@multica/core/paths";
 import { useRunProjectCheckin, useUpdateProject } from "@multica/core/projects/mutations";
 import { projectListOptions } from "@multica/core/projects/queries";
@@ -50,10 +51,11 @@ function hasCheckin(project: Project): boolean {
   return Boolean(project.checkin_enabled || project.checkin_paused_reason || project.checkin_last_checked_at);
 }
 
-// A check-in runs on a schedule under the project's lead; it has no mode or
-// creator, so filtering by either leaves it out.
+// A check-in runs on a schedule under the project's lead; it has no mode,
+// creator or metadata, so filtering by any of them leaves it out.
 function matchesCheckinFilters(project: Project, filters: AutopilotListFilters): boolean {
   if (filters.modes.length > 0 || filters.creators.length > 0) return false;
+  if (!matchesMetadataFilter(undefined, filters.metadata)) return false;
   if (filters.triggerKinds.length > 0 && !filters.triggerKinds.includes("schedule")) return false;
   return (
     filters.assignees.length === 0 ||
@@ -68,10 +70,12 @@ function byNextRun(a: Routine, b: Routine): number {
 
 export function V1Routines({ onCreate }: { onCreate: (template?: AutopilotTemplate) => void }) {
   const { t } = useT("autopilots");
+  const { t: tCommon } = useT("common");
   const wsId = useWorkspaceId();
   const workspaceQuiet = parseWorkspaceAutomationSettings(useCurrentWorkspace()?.settings).quietHours;
   const filters = useAutopilotsViewStore((s) => s.filters);
   const clearFilters = useAutopilotsViewStore((s) => s.clearFilters);
+  const groupBy = useAutopilotsViewStore((s) => s.groupBy);
   const { data: autopilots, error, refetch } = useQuery({ ...autopilotListOptions(wsId), enabled: !!wsId });
   const { data: projects = [], isPending: projectsPending } = useQuery({ ...projectListOptions(wsId), enabled: !!wsId });
 
@@ -156,6 +160,25 @@ export function V1Routines({ onCreate }: { onCreate: (template?: AutopilotTempla
     ) : (
       <CheckinRoutine key={routine.id} project={routine.project} workspaceQuiet={workspaceQuiet} />
     );
+  // A key nobody uses any more leaves the list in its default sections.
+  if (groupBy && autopilots.some((a) => a.status !== "archived" && a.metadata?.[groupBy] !== undefined)) {
+    const metadataOf = (r: Routine) => (r.kind === "autopilot" ? r.autopilot.metadata : undefined);
+    return (
+      <AutomationList>
+        {groupByMetadata(routines, groupBy, metadataOf).map((group) => (
+          <AutomationSection
+            key={group.token}
+            label={group.label ?? tCommon(($) => $.metadata.no_value)}
+            count={group.rows.length}
+            timeLabel={t(($) => $.page.table.next_run)}
+            hasSwitch
+          >
+            {group.rows.map(row)}
+          </AutomationSection>
+        ))}
+      </AutomationList>
+    );
+  }
   return (
     <>
       {banner}

@@ -150,6 +150,18 @@
     "placeholder": "試試 fri、下週五、12月25日...",
     "invalid": "請輸入有效日期，例如 fri、下週五或 12月25日。"
   },
+  "metadata": {
+    "title": "後設資料",
+    "empty": "尚無後設資料",
+    "add": "新增後設資料",
+    "key": "鍵",
+    "value": "值",
+    "remove": "移除 {{key}}",
+    "key_hint": "以字母或底線開頭，其後可用字母、數字、點、連字號或底線，最多 64 個字元。",
+    "save_failed": "無法儲存後設資料",
+    "no_value": "無值",
+    "no_grouping": "不分組"
+  },
   "desktop_handoff": {
     "prompt_title": "在桌面版開啟？",
     "prompt_body": "開啟一次後，以後會自動跳轉",

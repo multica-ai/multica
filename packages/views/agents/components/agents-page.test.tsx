@@ -42,7 +42,10 @@ const mocks = vi.hoisted(() => ({
       owners: [] as string[],
       models: [] as string[],
       access: [] as string[],
+      metadata: [] as string[],
     },
+    groupBy: "",
+    setGroupBy: vi.fn(),
     search: "",
     setSearch: vi.fn(),
     setScope: vi.fn(),
@@ -278,7 +281,9 @@ beforeEach(() => {
     owners: [],
     models: [],
     access: [],
+    metadata: [],
   };
+  mocks.viewState.groupBy = "";
 });
 
 describe("AgentsPage default scope", () => {
@@ -507,6 +512,29 @@ describe("AgentsPage model column (GitHub #9500)", () => {
 
     expect(screen.getByText("Model")).toBeInTheDocument();
     expect(screen.getAllByText("claude").length).toBeGreaterThan(0);
+  });
+});
+
+describe("AgentsPage metadata", () => {
+  const groupLabels = () =>
+    screen.getAllByText(/^(payments|platform|No value)$/).map((label) => label.textContent);
+
+  it("groups agents by a metadata key, with agents lacking it last", () => {
+    mocks.agents = [
+      makeAgent({ id: "a-1", name: "Untagged Agent", metadata: {} }),
+      makeAgent({ id: "a-2", name: "Platform Agent", metadata: { team: "platform" } }),
+      makeAgent({ id: "a-3", name: "Payments Agent", metadata: { team: "payments" } }),
+    ];
+    mocks.viewState.groupBy = "team";
+    renderPage();
+    expect(groupLabels()).toEqual(["payments", "platform", "No value"]);
+  });
+
+  it("shows a flat list when no agent has the grouped key", () => {
+    mocks.viewState.groupBy = "team";
+    renderPage();
+    expect(screen.getByText("Alpha Agent")).toBeInTheDocument();
+    expect(screen.queryByText("No value")).toBeNull();
   });
 });
 

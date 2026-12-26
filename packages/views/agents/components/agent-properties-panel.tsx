@@ -19,7 +19,9 @@ import { useFeatureEnabled } from "@multica/core/config";
 import { COMPOSIO_MCP_APPS_FLAG } from "@multica/core/feature-flags";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { providerDisplayName } from "@multica/core/runtimes";
+import { useWriteAgentMetadata } from "@multica/core/workspace/mutations";
 import { ActorAvatar } from "../../common/actor-avatar";
+import { MetadataPanelSection } from "../../common/metadata-editor";
 import { ObjectPanelSection, ObjectProperty } from "../../layout/object-page";
 import { ProviderLogo } from "../../runtimes/components/provider-logo";
 import { useLocale, useT } from "../../i18n";
@@ -220,6 +222,8 @@ export function AgentPropertiesPanel({
         </ObjectProperty>
       </ObjectPanelSection>
 
+      <AgentMetadata agent={agent} canWrite={canEdit} />
+
       <div className="border-t pt-3">
         <Button
           variant="ghost"
@@ -243,6 +247,13 @@ export function AgentPropertiesPanel({
       </ObjectPanelSection>
     </div>
   );
+}
+
+function AgentMetadata({ agent, canWrite }: { agent: Agent; canWrite: boolean }) {
+  const { mutateAsync } = useWriteAgentMetadata(agent.id);
+  // Older servers omit the field and have no endpoint to write it.
+  if (!agent.metadata) return null;
+  return <MetadataPanelSection metadata={agent.metadata} canWrite={canWrite} onWrite={mutateAsync} />;
 }
 
 /** A read-only value, inset to line up with the pickers' chip text. */

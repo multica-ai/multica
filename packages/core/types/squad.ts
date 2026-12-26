@@ -1,3 +1,4 @@
+import type { IssueMetadata } from "./issue";
 export type SquadMemberType = "agent" | "member";
 
 export type SquadActivityOutcome = "action" | "no_action" | "failed";
@@ -35,6 +36,8 @@ export interface Squad {
   member_count?: number;
   member_preview?: SquadMemberPreview[];
   handoff_mode?: SquadHandoffMode;
+  /** Custom key-value pairs for filtering and grouping. Absent on older servers. */
+  metadata?: IssueMetadata;
 }
 
 export interface SquadMember {

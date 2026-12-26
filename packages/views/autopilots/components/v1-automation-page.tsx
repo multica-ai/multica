@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Plus } from "@multica/ui/icons";
 import { Button } from "@multica/ui/components/ui/button";
@@ -9,6 +9,8 @@ import { useAutopilotsViewStore } from "@multica/core/autopilots/stores";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useWorkspacePaths } from "@multica/core/paths";
 import { useT } from "../../i18n";
+import { useMetadataGrouping } from "../../common/metadata-filter";
+import { CollectionDisplayMenu } from "../../layout/collection-list";
 import { CollectionResetButton } from "../../layout/collection-page";
 import { PageHeader } from "../../layout/page-header";
 import { V1AutomationTabs } from "../../layout/v1-section-tabs";
@@ -55,6 +57,7 @@ export function V1AutomationPage() {
           )}
         </div>
         <div className="ml-auto flex shrink-0 items-center gap-1 @min-[560px]/header:min-w-0 @min-[560px]/header:shrink">
+          {!onFollowups && <RoutineDisplayMenu />}
           <WorkspaceQuietHoursPopover />
           <AutomationDefaultRules
             open={rulesOpen}
@@ -92,6 +95,20 @@ export function V1AutomationPage() {
       {dialog}
     </div>
   );
+}
+
+/** Offers grouping only; it stays away until a routine has metadata. */
+function RoutineDisplayMenu() {
+  const wsId = useWorkspaceId();
+  const { data: autopilots } = useQuery({ ...autopilotListOptions(wsId), enabled: !!wsId });
+  const groupBy = useAutopilotsViewStore((s) => s.groupBy);
+  const setGroupBy = useAutopilotsViewStore((s) => s.setGroupBy);
+  const metadatas = useMemo(
+    () => (autopilots ?? []).filter((a) => a.status !== "archived").map((a) => a.metadata),
+    [autopilots],
+  );
+  const grouping = useMetadataGrouping(metadatas, groupBy, setGroupBy);
+  return grouping ? <CollectionDisplayMenu columns={[]} grouping={grouping} /> : null;
 }
 
 function RoutineFilters() {

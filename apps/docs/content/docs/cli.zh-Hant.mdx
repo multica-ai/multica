@@ -596,6 +596,7 @@ CLI 配置檔案包含可代表你訪問 Multica 的令牌。不要提交到倉�
 | | `comment list/add <doc-id>` | 讀取文件討論並在其中回覆。開始、解決和刪除討論留給人來做。針對整份文件的首則留言在表格的 `QUOTE` 欄顯示 `-`，JSON 中的 `anchor_quote` 為空。 | `list`：`--thread`、`--include-resolved`；`add`：`--parent`（必填）、`--content` / `--content-file` / `--content-stdin` |
 | | `folder list/create/update/move` | 管理文件資料夾；`update` 用於重新命名 | `list`：`--scope`（`workspace`、`private`、`all`）；`create`：`--title`、`--parent`、`--visibility`（`workspace` 或 `private`）；`update`：`--title`；`move`：`--parent`（資料夾 ID 或 `root`）、`--visibility`（`workspace` 或 `private`，僅成員可用） |
 | `agent` | `list/get/create/update/archive/restore` | 管理 AI 代理 | `--name`、`--runtime-id`（`create` 必填）、`--instructions` / `--instructions-file`、`--conversation-starters`、`--model`、`--thinking-level`、`--custom-env` / `--custom-env-file` / `--custom-env-stdin`（僅 `create`）、`--custom-args`、`--mcp-config` / `--mcp-config-file` / `--mcp-config-stdin`、`--permission-mode`、`--visibility`（舊寫法）、`--max-concurrent-tasks` |
+| | `metadata list/get/set/delete <agent-id>` | 管理AI 代理的鍵值後設資料 | 用 `agent list --metadata key=value` 篩選（可重複） |
 | | `copy <agent-id>` | 複製為新 AI 代理，原 AI 代理不受影響 | `--name`（預設為原名加 ` (copy)`）、`--runtime-id`（複製到其他執行時時必須同時指定 `--model`）、`--no-skills`；`custom_env`、`mcp_config`、`runtime_config` 等機密配置不會複製，需用與 `create` 相同的 flag 重新提供 |
 | | `tasks <id>` | 檢視 AI 代理的執行 | |
 | | `avatar <id>` | 上傳頭像 | |
@@ -603,6 +604,7 @@ CLI 配置檔案包含可代表你訪問 Multica 的令牌。不要提交到倉�
 | | `skills list/set/add/remove <agent-id>` | 管理繫結的 skill | `--skill-ids`（`set` 全量替換，`add` 增量新增，`remove` 僅移除指定的 skill） |
 | | `mcp list/add/enable/disable/remove <agent-id>` | 給該 agent 分配工作區 MCP 服務 | server id 從 `workspace mcp list` 獲取。庫裡的條目在這裡新增之前不會生效；`disable` 只停止下發，保留分配 |
 | `autopilot` | `list/get/create/update/delete` | 管理自動化 | `create`：`--title`、`--mode`（均必填）、`--agent` / `--squad` / `--squad-id`（三選一，必填）、`--description`、`--issue-title-template`、`--project`、`--subscriber`（可重複） |
+| | `metadata list/get/set/delete <autopilot-id>` | 管理自動化的鍵值後設資料 | 用 `autopilot list --metadata key=value` 篩選（可重複） |
 | | `trigger <id>` | 手動觸發一次 | |
 | | `runs <id>` | 檢視執行歷史 | |
 | | `trigger-add/trigger-update/trigger-delete/trigger-rotate-url` | 管理定時和 webhook 觸發器 | `trigger-add`：`--kind`（`schedule` 或 `webhook`）、`--cron`、`--timezone`（預設 UTC）、`--label` |
@@ -616,6 +618,7 @@ CLI 配置檔案包含可代表你訪問 Multica 的令牌。不要提交到倉�
 | | `files list/upsert/delete <skill-id>` | 管理 skill 內的檔案 | `list`：`--with-content`；`upsert` / `delete`：`--base-revision`（內容已變更時回傳 HTTP 409 拒絕覆寫） |
 | | `label list/add/remove <skill-id>` | 管理 skill 上的標籤 | `add` / `remove`：`<label-id>` 可使用完整 UUID 或短字首 |
 | `squad` | `list/get/create/update/delete` | 管理小隊（`delete` 為歸檔） | `create` / `update`：`--name`、`--description`、`--instructions` / `--instructions-file`、`--leader`、`--avatar-url`、`--handoff-mode`（`leader` 或 `direct`，見[協作方式](/squads#協作方式)） |
+| | `metadata list/get/set/delete <squad-id>` | 管理小隊的鍵值後設資料 | 用 `squad list --metadata key=value` 篩選（可重複） |
 | | `export <squad>` | 匯出小隊為可攜式 `.squad` ZIP 套件或解包資料夾（`SQUAD.md` 標準格式）。系統自動排除受管設定（環境變數、MCP、執行環境）與成員電子郵件；分享前請自行檢查指令、skill 檔案與來源連結，必要時透過排除參數過濾 | `--out`（預設 `<slug>.squad`）、`--dir`（匯出至資料夾）、`--exclude-member`（可重複）、`--exclude-skill`（可重複） |
 | | `briefs <squad>` | 查看每個 AI 代理成員實際收到的小隊內容；需要有管理該小隊的權限 | `--agent`（名稱或 ID） |
 | | `member list/add/set-role/remove` | 管理小隊成員 | |

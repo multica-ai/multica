@@ -13,6 +13,7 @@ import { isImeComposing } from "@multica/core/utils";
 import { getShortcut, shortcutMatchesEvent } from "@multica/core/shortcuts";
 import { useLocale, useT, useTimeAgo } from "../../i18n";
 import { agentListOptions, memberListOptions, squadMemberStatusOptions, workspaceKeys } from "@multica/core/workspace/queries";
+import { useWriteSquadMetadata } from "@multica/core/workspace/mutations";
 import { AppLink, currentPath, useNavigation } from "../../navigation";
 import {
   OBJECT_PAGE_BODY,
@@ -87,6 +88,7 @@ import { copyText } from "@multica/ui/lib/clipboard";
 import { cn } from "@multica/ui/lib/utils";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { AvatarUploadControl } from "../../common/avatar-upload-control";
+import { MetadataPanelSection } from "../../common/metadata-editor";
 import { useSaveOnLeave } from "../../common/use-save-on-leave";
 import { ContentEditor, type ContentEditorRef } from "../../editor/content-editor";
 import { TitleEditor } from "../../editor/title-editor";
@@ -399,17 +401,20 @@ export function SquadDetailPage() {
         </>
       }
       panel={
-        <ObjectPanelSection title={tLayout(($) => $.object_page.properties)}>
-          <SquadProperties
-            squad={squad}
-            members={members}
-            canManage={canManage && !archived}
-            isArchived={isArchived}
-            getEntityName={getEntityName}
-            onSetLeader={(id) => setLeaderMut.mutate(id)}
-            setLeaderPending={setLeaderMut.isPending}
-          />
-        </ObjectPanelSection>
+        <>
+          <ObjectPanelSection title={tLayout(($) => $.object_page.properties)}>
+            <SquadProperties
+              squad={squad}
+              members={members}
+              canManage={canManage && !archived}
+              isArchived={isArchived}
+              getEntityName={getEntityName}
+              onSetLeader={(id) => setLeaderMut.mutate(id)}
+              setLeaderPending={setLeaderMut.isPending}
+            />
+          </ObjectPanelSection>
+          <SquadMetadata squad={squad} canWrite={canManage && !archived} />
+        </>
       }
     >
       <div className={OBJECT_PAGE_BODY}>
@@ -949,6 +954,13 @@ function SquadRecentWorkSection({
       )}
     </ObjectSection>
   );
+}
+
+function SquadMetadata({ squad, canWrite }: { squad: Squad; canWrite: boolean }) {
+  const { mutateAsync } = useWriteSquadMetadata(squad.id);
+  // Older servers omit the field and have no endpoint to write it.
+  if (!squad.metadata) return null;
+  return <MetadataPanelSection metadata={squad.metadata} canWrite={canWrite} onWrite={mutateAsync} />;
 }
 
 function SquadProperties({

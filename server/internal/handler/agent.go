@@ -147,10 +147,13 @@ type AgentResponse struct {
 	OwnerID               *string                `json:"owner_id"`
 	Skills                []AgentSkillSummary    `json:"skills"`
 	DisabledRuntimeSkills []DisabledRuntimeSkill `json:"disabled_runtime_skills"`
-	CreatedAt             string                 `json:"created_at"`
-	UpdatedAt             string                 `json:"updated_at"`
-	ArchivedAt            *string                `json:"archived_at"`
-	ArchivedBy            *string                `json:"archived_by"`
+	// Metadata is the custom key-value map (see agent_squad_metadata.go). Always
+	// emitted, as an empty object when unset.
+	Metadata   map[string]any `json:"metadata"`
+	CreatedAt  string         `json:"created_at"`
+	UpdatedAt  string         `json:"updated_at"`
+	ArchivedAt *string        `json:"archived_at"`
+	ArchivedBy *string        `json:"archived_by"`
 }
 
 // runtimeConfigGatewayTokenMask is the placeholder the API substitutes for
@@ -237,6 +240,7 @@ func (h *Handler) agentToResponse(a db.Agent) AgentResponse {
 		OwnerID:                  uuidToPtr(a.OwnerID),
 		Skills:                   []AgentSkillSummary{},
 		DisabledRuntimeSkills:    decodeDisabledRuntimeSkills(a.DisabledRuntimeSkills),
+		Metadata:                 parseIssueMetadata(a.Metadata),
 		CreatedAt:                timestampToString(a.CreatedAt),
 		UpdatedAt:                timestampToString(a.UpdatedAt),
 		ArchivedAt:               timestampToPtr(a.ArchivedAt),
@@ -1322,6 +1326,10 @@ func (h *Handler) ListAgents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	userID := requestUserID(r)
+	metadataFilter, ok := parseMetadataFilterParam(w, r.URL.Query().Get("metadata"))
+	if !ok {
+		return
+	}
 
 	var agents []db.Agent
 	var err error
@@ -1333,6 +1341,12 @@ func (h *Handler) ListAgents(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to list agents")
 		return
+	}
+	// Guests are not shown metadata, so they cannot probe it with the filter.
+	if metadataFilter != nil && !projectaccess.IsGuestRole(member.Role) {
+		agents = slices.DeleteFunc(agents, func(a db.Agent) bool {
+			return !metadataContains(a.Metadata, metadataFilter)
+		})
 	}
 	if projectaccess.IsGuestRole(member.Role) {
 		// Not the agent directory: only the agents the guest meets in its

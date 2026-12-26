@@ -3415,6 +3415,8 @@ export const SquadSchema = z.object({
   member_preview: z.array(SquadMemberPreviewSchema).default([]),
   // Older backends predate handoff modes; they always routed through the leader.
   handoff_mode: z.enum(["leader", "direct"]).catch("leader").default("leader"),
+  // Absent on older servers; a malformed map must not cost the list.
+  metadata: IssueMetadataSchema.optional().catch(undefined),
 }).loose();
 
 export const SquadListSchema = z.array(SquadSchema);
@@ -3670,6 +3672,8 @@ const AutopilotListItemSchema = z.object({
     .array(z.object({ cron_expression: z.string(), timezone: z.string().default("UTC") }))
     .optional()
     .catch(undefined),
+  // Absent on older servers; a malformed map must not cost the list.
+  metadata: IssueMetadataSchema.optional().catch(undefined),
   // Per-caller write capability; absent on older servers (treated as unknown).
   can_write: z.boolean().optional(),
   // Narrower per-caller access-management capability (detail endpoint only).
@@ -3680,6 +3684,8 @@ export const ListAutopilotsResponseSchema = z.object({
   autopilots: z.array(AutopilotListItemSchema).default([]),
   total: z.number().default(0),
 }).loose();
+
+export const MetadataResponseSchema = z.object({ metadata: IssueMetadataSchema }).loose();
 
 export const EMPTY_LIST_AUTOPILOTS_RESPONSE = {
   autopilots: [],

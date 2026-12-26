@@ -77,6 +77,70 @@ func validateIssueMetadataValue(raw json.RawMessage) error {
 	}
 }
 
+// decodeMetadataSet reads the key from the URL and the value from the body of a
+// metadata PUT, applying the rules every metadata-bearing resource shares.
+func decodeMetadataSet(w http.ResponseWriter, r *http.Request) (string, []byte, bool) {
+	key, ok := metadataKeyFromURL(w, r)
+	if !ok {
+		return "", nil, false
+	}
+	var req SetIssueMetadataKeyRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return "", nil, false
+	}
+	if err := validateIssueMetadataValue(req.Value); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return "", nil, false
+	}
+	return key, []byte(req.Value), true
+}
+
+func metadataKeyFromURL(w http.ResponseWriter, r *http.Request) (string, bool) {
+	key := chi.URLParam(r, "key")
+	if err := validateIssueMetadataKey(key); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return "", false
+	}
+	return key, true
+}
+
+// requireMetadataCapacity rejects a new key once the map is full. Overwriting
+// an existing key is always allowed.
+func requireMetadataCapacity(w http.ResponseWriter, raw []byte, key string) bool {
+	existing := parseIssueMetadata(raw)
+	if _, present := existing[key]; !present && len(existing) >= maxIssueMetadataKeys {
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("metadata cannot exceed %d keys", maxIssueMetadataKeys))
+		return false
+	}
+	return true
+}
+
+// metadataContains reports whether raw holds every pair of a filter built by
+// parseMetadataFilterParam, matching what `metadata @> filter` does in SQL.
+func metadataContains(raw, filter []byte) bool {
+	metadata := parseIssueMetadata(raw)
+	for key, want := range parseIssueMetadata(filter) {
+		if got, ok := metadata[key]; !ok || got != want {
+			return false
+		}
+	}
+	return true
+}
+
+// writeMetadataMutationError maps a failed single-key write to a response.
+func writeMetadataMutationError(w http.ResponseWriter, r *http.Request, err error, noun, id string) {
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		writeError(w, http.StatusNotFound, noun+" not found")
+	case isCheckViolation(err):
+		writeError(w, http.StatusBadRequest, "metadata exceeds the 8KB size limit")
+	default:
+		slog.Warn(noun+" metadata write failed", append(logger.RequestAttrs(r), "error", err, noun+"_id", id)...)
+		writeError(w, http.StatusInternalServerError, "failed to update "+noun+" metadata")
+	}
+}
+
 // parseIssueMetadata decodes the JSONB bytes from db.Issue.Metadata into a
 // Go map suitable for response serialization. Empty or unparseable blobs
 // degrade to an empty map — the DB CHECK guarantees object shape, so this
@@ -157,19 +221,8 @@ func (h *Handler) ListIssueMetadata(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) SetIssueMetadataKey(w http.ResponseWriter, r *http.Request) {
 	r = h.withWakeupActor(r)
 	issueID := chi.URLParam(r, "id")
-	key := chi.URLParam(r, "key")
-	if err := validateIssueMetadataKey(key); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-
-	var req SetIssueMetadataKeyRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid request body")
-		return
-	}
-	if err := validateIssueMetadataValue(req.Value); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+	key, value, ok := decodeMetadataSet(w, r)
+	if !ok {
 		return
 	}
 
@@ -185,9 +238,7 @@ func (h *Handler) SetIssueMetadataKey(w http.ResponseWriter, r *http.Request) {
 	// Enforce the key-count cap in the handler. The DB only guards size,
 	// and a clear 4xx for "too many keys" beats a CHECK violation that
 	// happens to fire on the size cap once enough keys accumulate.
-	existing := parseIssueMetadata(issue.Metadata)
-	if _, present := existing[key]; !present && len(existing) >= maxIssueMetadataKeys {
-		writeError(w, http.StatusBadRequest, fmt.Sprintf("metadata cannot exceed %d keys", maxIssueMetadataKeys))
+	if !requireMetadataCapacity(w, issue.Metadata, key) {
 		return
 	}
 
@@ -197,7 +248,7 @@ func (h *Handler) SetIssueMetadataKey(w http.ResponseWriter, r *http.Request) {
 			ID:          issue.ID,
 			WorkspaceID: issue.WorkspaceID,
 			Key:         key,
-			Value:       []byte(req.Value),
+			Value:       value,
 		})
 	})
 	queryDuration := time.Since(queryStarted)
@@ -252,9 +303,8 @@ func (h *Handler) SetIssueMetadataKey(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) DeleteIssueMetadataKey(w http.ResponseWriter, r *http.Request) {
 	r = h.withWakeupActor(r)
 	issueID := chi.URLParam(r, "id")
-	key := chi.URLParam(r, "key")
-	if err := validateIssueMetadataKey(key); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+	key, ok := metadataKeyFromURL(w, r)
+	if !ok {
 		return
 	}
 

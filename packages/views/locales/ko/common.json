@@ -150,6 +150,18 @@
     "placeholder": "예: fri, in 2 weeks, dec 25...",
     "invalid": "fri, in 2 weeks, dec 25 같은 날짜를 입력하세요."
   },
+  "metadata": {
+    "title": "메타데이터",
+    "empty": "메타데이터 없음",
+    "add": "메타데이터 추가",
+    "key": "키",
+    "value": "값",
+    "remove": "{{key}} 제거",
+    "key_hint": "영문자나 밑줄로 시작하고, 이후 영문자, 숫자, 점, 하이픈, 밑줄을 사용할 수 있습니다(최대 64자).",
+    "save_failed": "메타데이터를 저장하지 못했습니다",
+    "no_value": "값 없음",
+    "no_grouping": "없음"
+  },
   "desktop_handoff": {
     "prompt_title": "데스크톱에서 열까요?",
     "prompt_body": "한 번 열면 다음부터 자동으로 이동합니다.",

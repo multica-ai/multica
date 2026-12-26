@@ -1,3 +1,4 @@
+import type { IssueMetadata } from "./issue";
 import type { ChatSession } from "./chat";
 import type { Label } from "./label";
 
@@ -609,6 +610,8 @@ export interface MikaBootstrapResponse extends Agent {
 export interface Agent {
   id: string;
   workspace_id: string;
+  /** Custom key-value pairs for filtering and grouping. Absent on older servers. */
+  metadata?: IssueMetadata;
   /**
    * Empty string when the agent is unbound: it kept its configuration, chats and
    * task history when its runtime was deleted, and needs a new runtime before it

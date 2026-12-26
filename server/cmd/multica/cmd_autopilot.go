@@ -126,9 +126,18 @@ func init() {
 	autopilotCmd.AddCommand(autopilotTriggerUpdateCmd)
 	autopilotCmd.AddCommand(autopilotTriggerDeleteCmd)
 	autopilotCmd.AddCommand(autopilotTriggerRotateURLCmd)
+	autopilotCmd.AddCommand(newMetadataCmd(metadataResource{
+		noun:     "autopilot",
+		basePath: "/api/autopilots",
+		resolve: func(ctx context.Context, client *cli.APIClient, input string) (string, error) {
+			ref, err := resolveAutopilotID(ctx, client, input)
+			return ref.ID, err
+		},
+	}))
 
 	// list
 	autopilotListCmd.Flags().String("status", "", "Filter by status (active, paused)")
+	autopilotListCmd.Flags().StringSlice("metadata", nil, metadataFilterUsage)
 	autopilotListCmd.Flags().String("output", "table", "Output format: table or json")
 	autopilotListCmd.Flags().Bool("full-id", false, "Show full UUIDs in table output")
 
@@ -218,9 +227,16 @@ func runAutopilotList(cmd *cobra.Command, _ []string) error {
 	ctx, cancel := cli.APIContext(context.Background())
 	defer cancel()
 
-	path := "/api/autopilots"
+	params := url.Values{}
 	if status, _ := cmd.Flags().GetString("status"); status != "" {
-		path += "?" + url.Values{"status": {status}}.Encode()
+		params.Set("status", status)
+	}
+	if err := setMetadataFilterParam(cmd, params); err != nil {
+		return err
+	}
+	path := "/api/autopilots"
+	if len(params) > 0 {
+		path += "?" + params.Encode()
 	}
 
 	var resp struct {

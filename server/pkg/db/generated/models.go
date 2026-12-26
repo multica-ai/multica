@@ -77,6 +77,7 @@ type Agent struct {
 	// AES-256-GCM sealed mcp_config JSON (agentsecret v1). Authoritative when non-NULL; mcp_config then holds NULL.
 	McpConfigSealed       []byte `json:"mcp_config_sealed"`
 	ToolDetailsVisibility string `json:"tool_details_visibility"`
+	Metadata              []byte `json:"metadata"`
 }
 
 type AgentApp struct {
@@ -360,6 +361,7 @@ type Autopilot struct {
 	PauseReason         pgtype.Text        `json:"pause_reason"`
 	TargetChatSessionID pgtype.UUID        `json:"target_chat_session_id"`
 	QuietHours          []byte             `json:"quiet_hours"`
+	Metadata            []byte             `json:"metadata"`
 }
 
 type AutopilotCollaborator struct {
@@ -2360,6 +2362,7 @@ type Squad struct {
 	AvatarUrl    pgtype.Text        `json:"avatar_url"`
 	Instructions string             `json:"instructions"`
 	HandoffMode  string             `json:"handoff_mode"`
+	Metadata     []byte             `json:"metadata"`
 }
 
 type SquadMember struct {

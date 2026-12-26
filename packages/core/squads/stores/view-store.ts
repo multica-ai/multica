@@ -48,11 +48,14 @@ export interface SquadListFilters {
   leaders: string[];
   /** Creator member user ids. */
   creators: string[];
+  /** `metadataToken` values. */
+  metadata: string[];
 }
 
 export const EMPTY_SQUAD_FILTERS: SquadListFilters = {
   leaders: [],
   creators: [],
+  metadata: [],
 };
 
 export interface SquadsViewState
@@ -60,20 +63,26 @@ export interface SquadsViewState
   /** Null until the user picks one; the page then shows its layout's default. */
   scope: SquadsScope | null;
   setScope: (scope: SquadsScope) => void;
+  /** Metadata key the list is grouped by; empty when ungrouped. */
+  groupBy: string;
+  setGroupBy: (key: string) => void;
 }
 
 export const useSquadsViewStore = createCollectionViewStore<
   SquadSortField,
   SquadColumnKey,
   SquadListFilters,
-  { scope: SquadsScope | null },
-  { setScope: (scope: SquadsScope) => void }
+  { scope: SquadsScope | null; groupBy: string },
+  { setScope: (scope: SquadsScope) => void; setGroupBy: (key: string) => void }
 >({
   name: "multica_squads_view",
   defaultSortField: "name",
   sortDefaultDirection: SQUAD_SORT_DEFAULT_DIRECTION,
   defaultHiddenColumns: SQUAD_DEFAULT_HIDDEN_COLUMNS,
   emptyFilters: EMPTY_SQUAD_FILTERS,
-  extraState: { scope: null },
-  extraActions: (set) => ({ setScope: (scope) => set({ scope }) }),
+  extraState: { scope: null, groupBy: "" },
+  extraActions: (set) => ({
+    setScope: (scope) => set({ scope }),
+    setGroupBy: (groupBy) => set({ groupBy }),
+  }),
 });

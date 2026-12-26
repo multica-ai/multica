@@ -292,6 +292,8 @@ func TestListAgents_SharedAgentCarriesPrivateRuntimeAvailability(t *testing.T) {
 		"target_id":   testWorkspaceID,
 	})
 
+	dbfx.Exec(t, `UPDATE agent_runtime SET metadata = '{"host":"private-host"}' WHERE id = $1`, runtimeID)
+
 	listResponse := testutil.Call(t, testHandler.ListAgents,
 		newRequestAs(memberID, "GET", "/api/agents", nil)).Want(http.StatusOK)
 
@@ -318,7 +320,6 @@ func TestListAgents_SharedAgentCarriesPrivateRuntimeAvailability(t *testing.T) {
 		}
 		for _, field := range []string{
 			"device_info",
-			"metadata",
 			"daemon_id",
 			"runtime_status",
 			"runtime_last_seen_at",
@@ -326,6 +327,10 @@ func TestListAgents_SharedAgentCarriesPrivateRuntimeAvailability(t *testing.T) {
 			if _, ok := item[field]; ok {
 				t.Errorf("agent response leaked runtime field %q", field)
 			}
+		}
+		// The agent has a metadata field of its own; the runtime's stays private.
+		if string(item["metadata"]) != "{}" {
+			t.Errorf("metadata = %s, want the agent's own empty map", item["metadata"])
 		}
 		if string(item["runtime_availability"]) != strconv.Quote("online") {
 			t.Errorf("runtime_availability = %s, want online", item["runtime_availability"])

@@ -52,6 +52,8 @@ export interface AgentListFilters {
   models: string[];
   /** Effective access-scope values (MUL-3963): workspace | specific-people | owner-only. */
   access: AccessScope[];
+  /** `metadataToken` values. */
+  metadata: string[];
 }
 
 export const EMPTY_AGENT_FILTERS: AgentListFilters = {
@@ -60,6 +62,7 @@ export const EMPTY_AGENT_FILTERS: AgentListFilters = {
   owners: [],
   models: [],
   access: [],
+  metadata: [],
 };
 
 // User-hideable columns. Name and the structural columns (checkbox, kebab)
@@ -93,14 +96,17 @@ export interface AgentsViewState
   /** Null until the user picks one; the page then shows its layout's default. */
   scope: AgentsScope | null;
   setScope: (scope: AgentsScope) => void;
+  /** Metadata key the list is grouped by; empty when ungrouped. */
+  groupBy: string;
+  setGroupBy: (key: string) => void;
 }
 
 export const useAgentsViewStore = createCollectionViewStore<
   AgentSortField,
   AgentColumnKey,
   AgentListFilters,
-  { scope: AgentsScope | null },
-  { setScope: (scope: AgentsScope) => void }
+  { scope: AgentsScope | null; groupBy: string },
+  { setScope: (scope: AgentsScope) => void; setGroupBy: (key: string) => void }
 >({
   name: "multica_agents_view",
   version: AGENT_VIEW_STORE_VERSION,
@@ -129,7 +135,7 @@ export const useAgentsViewStore = createCollectionViewStore<
   sortDefaultDirection: AGENT_SORT_DEFAULT_DIRECTION,
   defaultHiddenColumns: AGENT_DEFAULT_HIDDEN_COLUMNS,
   emptyFilters: EMPTY_AGENT_FILTERS,
-  extraState: { scope: null },
+  extraState: { scope: null, groupBy: "" },
   // "Mine" is the clean personal view: entering it clears all filters, so
   // Mine never carries filters. Switching to all/archived leaves filters
   // intact (you can carry "owner = Bob" between them).
@@ -138,6 +144,7 @@ export const useAgentsViewStore = createCollectionViewStore<
       set(
         scope === "mine" ? { scope, filters: EMPTY_AGENT_FILTERS } : { scope },
       ),
+    setGroupBy: (groupBy) => set({ groupBy }),
   }),
   // Applying any filter leaves the clean "mine" view for "all". Archived
   // keeps its own scope (it can carry filters).

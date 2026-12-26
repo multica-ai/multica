@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strconv"
 	"time"
 
@@ -40,6 +41,9 @@ type SquadResponse struct {
 	ArchivedBy    *string                      `json:"archived_by"`
 	MemberCount   int                          `json:"member_count"`
 	MemberPreview []SquadMemberPreviewResponse `json:"member_preview"`
+	// Metadata is the custom key-value map (see agent_squad_metadata.go). Always
+	// emitted, as an empty object when unset.
+	Metadata map[string]any `json:"metadata"`
 }
 
 type SquadMemberPreviewResponse struct {
@@ -80,6 +84,7 @@ func (h *Handler) squadToResponse(s db.Squad) SquadResponse {
 		ArchivedAt:    timestampToPtr(s.ArchivedAt),
 		ArchivedBy:    uuidToPtr(s.ArchivedBy),
 		MemberPreview: []SquadMemberPreviewResponse{},
+		Metadata:      parseIssueMetadata(s.Metadata),
 	}
 }
 
@@ -209,10 +214,19 @@ func (h *Handler) ListSquads(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	metadataFilter, ok := parseMetadataFilterParam(w, r.URL.Query().Get("metadata"))
+	if !ok {
+		return
+	}
 	squads, err := h.Queries.ListSquads(r.Context(), wsUUID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to list squads")
 		return
+	}
+	if metadataFilter != nil {
+		squads = slices.DeleteFunc(squads, func(s db.Squad) bool {
+			return !metadataContains(s.Metadata, metadataFilter)
+		})
 	}
 
 	previewRows, err := h.Queries.ListSquadMemberPreviewRows(r.Context(), wsUUID)

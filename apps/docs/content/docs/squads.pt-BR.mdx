@@ -137,6 +137,12 @@ Você pode exportar qualquer squad a que tenha acesso em um pacote `.squad` port
 - **Exportar pelo app**: abra **Exportar squad** no menu da linha ou na página de detalhes do squad para escolher quais membros e skills incluir, baixar o arquivo `.squad` ou usar **Copiar para espaço** para enviar o pacote diretamente ao fluxo de importação de outro espaço de trabalho.
 - **Importar com um agente**: clique em **+** na página Squads e escolha **Importar squad**. Envie um pacote `.squad`/`.zip`, selecione uma pasta local com `SQUAD.md` ou cole uma URL pública do GitHub, escolha um agente deste espaço e adicione instruções opcionais de adaptação. O Multica cria uma tarefa atribuída a esse agente, que lê o pacote, pergunta sobre runtimes ou mapeamento de funções se necessário e reconstrói as skills, os agentes e o squad. Escolha um agente seu que rode no seu próprio runtime: os novos agentes pertencem ao proprietário desse runtime e são criados como **Somente eu**, a menos que você peça um acesso mais amplo.
 
+## Agrupar e filtrar com metadados [#metadata]
+
+Adicione pares chave-valor, como `team` = `payments`, na seção **Metadados** da página de um squad. Qualquer pessoa que possa editar o squad pode alterá-los. Depois, escolha valores no menu de filtro da lista e agrupe-a por uma chave no menu de exibição.
+
+Os metadados apenas descrevem o squad: não são adicionados às instruções de uma execução. Quem pode ver o squad pode lê-los, portanto não armazene segredos neles.
+
 ## Usando a CLI
 
 ```bash

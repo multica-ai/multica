@@ -605,6 +605,7 @@ CSV 形式からの移行: 2 つのファイルを添付する場合は `--attac
 | | `comment list/add <doc-id>` | ドキュメントの議論を読み、返信する。議論の開始・解決・削除は人が行う。文書全体への親コメントでは、表の `QUOTE` は `-`、JSON の `anchor_quote` は空になります。 | `list`: `--thread`、`--include-resolved`；`add`: `--parent`（必須）、`--content` / `--content-file` / `--content-stdin` |
 | | `folder list/create/update/move` | ドキュメントのフォルダを管理。`update` で名前を変更 | `list`: `--scope`（`workspace`、`private`、`all`）；`create`: `--title`、`--parent`、`--visibility`（`workspace` または `private`）；`update`: `--title`；`move`: `--parent`（フォルダ ID または `root`）、`--visibility`（`workspace` または `private`、人のみ） |
 | `agent` | `list/get/create/update/archive/restore` | エージェントを管理 | `--name`、`--runtime-id`（`create` では必須）、`--instructions` / `--instructions-file`、`--conversation-starters`、`--model`、`--thinking-level`、`--custom-env` / `--custom-env-file` / `--custom-env-stdin`（`create` のみ）、`--custom-args`、`--mcp-config` / `--mcp-config-file` / `--mcp-config-stdin`、`--permission-mode`、`--visibility`（古い書き方）、`--max-concurrent-tasks` |
+| | `metadata list/get/set/delete <agent-id>` | エージェントのキー・バリューメタデータを管理 | `agent list --metadata key=value` で絞り込み（繰り返し可） |
 | | `copy <agent-id>` | 新しいエージェントとして複製。元のエージェントは変更されません | `--name`（デフォルトは元の名前 + ` (copy)`）、`--runtime-id`（別のランタイムへ複製する場合は `--model` の同時指定が必須）、`--no-skills`；`custom_env`、`mcp_config`、`runtime_config` などの機密設定は複製されないため、`create` と同じフラグで再指定してください |
 | | `tasks <id>` | エージェントの実行を表示 | |
 | | `avatar <id>` | アバターをアップロード | |
@@ -612,6 +613,7 @@ CSV 形式からの移行: 2 つのファイルを添付する場合は `--attac
 | | `skills list/set/add/remove <agent-id>` | 紐付けられたスキルを管理 | `--skill-ids`（`set` は全置換、`add` は追加、`remove` は指定したスキルのみ解除） |
 | | `mcp list/add/enable/disable/remove <agent-id>` | ワークスペース MCP サーバーをこのエージェントに割り当て | server id は `workspace mcp list` から取得。ライブラリの項目はここで追加するまで機能しません。`disable` は割り当てを残したまま送信を停止します |
 | `autopilot` | `list/get/create/update/delete` | オートパイロットを管理 | `create`: `--title`、`--mode`（どちらも必須）、`--agent` / `--squad` / `--squad-id` のいずれか1つ（必須）、`--description`、`--issue-title-template`、`--project`、`--subscriber`（繰り返し可） |
+| | `metadata list/get/set/delete <autopilot-id>` | オートパイロットのキー・バリューメタデータを管理 | `autopilot list --metadata key=value` で絞り込み（繰り返し可） |
 | | `trigger <id>` | 手動で 1 回トリガー | |
 | | `runs <id>` | 実行履歴を表示 | |
 | | `trigger-add/trigger-update/trigger-delete/trigger-rotate-url` | スケジュールと webhook のトリガーを管理 | `trigger-add`: `--kind`（`schedule` または `webhook`）、`--cron`、`--timezone`（既定は UTC）、`--label` |
@@ -625,6 +627,7 @@ CSV 形式からの移行: 2 つのファイルを添付する場合は `--attac
 | | `files list/upsert/delete <skill-id>` | スキル内のファイルを管理 | `list`: `--with-content`；`upsert` / `delete`: `--base-revision`（更新済みなら HTTP 409 で上書きを拒否） |
 | | `label list/add/remove <skill-id>` | スキルのラベルを管理 | `add` / `remove`: `<label-id>` は完全な UUID または短いプレフィックス |
 | `squad` | `list/get/create/update/delete` | スクワッドを管理（`delete` はアーカイブ） | `create` / `update`：`--name`、`--description`、`--instructions` / `--instructions-file`、`--leader`、`--avatar-url`、`--handoff-mode`（`leader` または `direct`。[連携方法](/squads#連携方法)を参照） |
+| | `metadata list/get/set/delete <squad-id>` | スクワッドのキー・バリューメタデータを管理 | `squad list --metadata key=value` で絞り込み（繰り返し可） |
 | | `export <squad>` | スクワッドを移植可能な `.squad` ZIP または展開ディレクトリ（`SQUAD.md` 形式）へエクスポート。管理下の設定（環境変数・MCP・ランタイム）やメンバーのメールアドレスは自動で除外されます。共有前にプロンプト、スキルファイル、ソース URL を確認してください | `--out`（既定 `<slug>.squad`）、`--dir`（ディレクトリへ展開）、`--exclude-member`（複数指定可）、`--exclude-skill`（複数指定可） |
 | | `briefs <squad>` | 各エージェントメンバーが受け取るスクワッドの内容を表示。スクワッドを管理できる権限が必要 | `--agent`（名前または ID） |
 | | `member list/add/set-role/remove` | スクワッドのメンバーを管理 | |

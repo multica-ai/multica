@@ -150,6 +150,18 @@
     "placeholder": "Tente fri, in 2 weeks, dec 25...",
     "invalid": "Informe uma data como fri, in 2 weeks ou dec 25."
   },
+  "metadata": {
+    "title": "Metadados",
+    "empty": "Sem metadados",
+    "add": "Adicionar metadados",
+    "key": "Chave",
+    "value": "Valor",
+    "remove": "Remover {{key}}",
+    "key_hint": "Comece com uma letra ou sublinhado e use letras, números, pontos, hifens ou sublinhados (no máximo 64 caracteres).",
+    "save_failed": "Não foi possível salvar os metadados",
+    "no_value": "Sem valor",
+    "no_grouping": "Nenhum"
+  },
   "desktop_handoff": {
     "prompt_title": "Abrir no aplicativo desktop?",
     "prompt_body": "Abra uma vez e os próximos links serão abertos automaticamente.",
