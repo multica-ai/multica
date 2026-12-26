@@ -34,7 +34,7 @@ export function WorkflowHistoryDialog(props: Props) {
         <History aria-hidden className="size-3.5" />
         {title}
       </DialogTrigger>
-      <DialogContent className="flex max-h-[min(90dvh,52rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-3xl">
+      <DialogContent className="flex max-h-[min(90%,52rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-3xl">
         <div className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-b px-5 py-4 pr-12">
           <DialogTitle>{title}</DialogTitle>
           <span className="ml-auto flex min-w-0 items-center gap-1.5 text-caption text-muted-foreground">
