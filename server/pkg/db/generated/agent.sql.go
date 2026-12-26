@@ -5513,6 +5513,8 @@ WITH retired_sessions AS (
         COALESCE(t.failure_reason, '') = 'codex_resume_oversized'
         OR (COALESCE(t.error, '') ILIKE '%thread/resume failed%' AND COALESCE(t.error, '') ILIKE '%token too long%')
       )
+      AND ($3::timestamptz IS NULL
+           OR COALESCE(t.completed_at, t.started_at, t.dispatched_at, t.created_at) <= $3::timestamptz)
 ), latest_per_session AS (
     SELECT DISTINCT ON (t.session_id)
         t.session_id, t.work_dir, t.runtime_id, t.status, t.failure_reason,
@@ -5526,6 +5528,12 @@ WITH retired_sessions AS (
       AND COALESCE(t.context->>'type', '') NOT IN ('triage', 'quick_create')
       AND t.session_id IS NOT NULL
       AND t.status IN ('completed', 'failed', 'cancelled')
+      -- Optional upper bound for a manual rerun falling back to the session
+      -- the source run itself would have resumed: only runs that ended before
+      -- the source was created are candidates, so a parallel or later task on
+      -- the same issue can never hijack the retry (MUL-4869).
+      AND ($3::timestamptz IS NULL
+           OR COALESCE(t.completed_at, t.started_at, t.dispatched_at, t.created_at) <= $3::timestamptz)
     ORDER BY t.session_id, COALESCE(t.completed_at, t.started_at, t.dispatched_at, t.created_at) DESC
 )
 SELECT session_id, work_dir, runtime_id, status, started_at, issue_snapshot FROM latest_per_session
@@ -5585,8 +5593,9 @@ LIMIT 1
 `
 
 type GetLastTaskSessionParams struct {
-	AgentID pgtype.UUID `json:"agent_id"`
-	IssueID pgtype.UUID `json:"issue_id"`
+	AgentID  pgtype.UUID        `json:"agent_id"`
+	IssueID  pgtype.UUID        `json:"issue_id"`
+	BeforeAt pgtype.Timestamptz `json:"before_at"`
 }
 
 type GetLastTaskSessionRow struct {
@@ -5623,7 +5632,7 @@ type GetLastTaskSessionRow struct {
 // newest one. Measuring against the newest one would then tell an agent whose
 // resumed memory predates an edit that the issue is unchanged.
 func (q *Queries) GetLastTaskSession(ctx context.Context, arg GetLastTaskSessionParams) (GetLastTaskSessionRow, error) {
-	row := q.db.QueryRow(ctx, getLastTaskSession, arg.AgentID, arg.IssueID)
+	row := q.db.QueryRow(ctx, getLastTaskSession, arg.AgentID, arg.IssueID, arg.BeforeAt)
 	var i GetLastTaskSessionRow
 	err := row.Scan(
 		&i.SessionID,

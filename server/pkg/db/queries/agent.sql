@@ -1767,6 +1767,8 @@ WITH retired_sessions AS (
         COALESCE(t.failure_reason, '') = 'codex_resume_oversized'
         OR (COALESCE(t.error, '') ILIKE '%thread/resume failed%' AND COALESCE(t.error, '') ILIKE '%token too long%')
       )
+      AND (sqlc.narg('before_at')::timestamptz IS NULL
+           OR COALESCE(t.completed_at, t.started_at, t.dispatched_at, t.created_at) <= sqlc.narg('before_at')::timestamptz)
 ), latest_per_session AS (
     SELECT DISTINCT ON (t.session_id)
         t.session_id, t.work_dir, t.runtime_id, t.status, t.failure_reason,
@@ -1780,6 +1782,12 @@ WITH retired_sessions AS (
       AND COALESCE(t.context->>'type', '') NOT IN ('triage', 'quick_create')
       AND t.session_id IS NOT NULL
       AND t.status IN ('completed', 'failed', 'cancelled')
+      -- Optional upper bound for a manual rerun falling back to the session
+      -- the source run itself would have resumed: only runs that ended before
+      -- the source was created are candidates, so a parallel or later task on
+      -- the same issue can never hijack the retry (MUL-4869).
+      AND (sqlc.narg('before_at')::timestamptz IS NULL
+           OR COALESCE(t.completed_at, t.started_at, t.dispatched_at, t.created_at) <= sqlc.narg('before_at')::timestamptz)
     ORDER BY t.session_id, COALESCE(t.completed_at, t.started_at, t.dispatched_at, t.created_at) DESC
 )
 -- status, started_at and issue_snapshot ride along because the row this query

@@ -3446,6 +3446,85 @@ func (h *Handler) rerunSessionRetired(ctx context.Context, agentID pgtype.UUID, 
 	return retired
 }
 
+type rerunResumeCandidate struct {
+	sessionID     string
+	workDir       pgtype.Text
+	status        string
+	startedAt     pgtype.Timestamptz
+	issueSnapshot []byte
+}
+
+// resolveRerunFallbackSession finds the conversation a rerun source was
+// continuing when the source died before recording a session of its own.
+// Follow explicit rerun lineage before consulting the newest session on the
+// issue: a rerun of X was continuing X's conversation, not whichever later run
+// happened to name a session. An explicit fresh rerun has no conversation to
+// inherit, and an unusable ancestor session must not fall through to an
+// unrelated one. Only a source without an explicit lineage falls back to the
+// latest resumable issue session that ended before the source started — the
+// started_at cutoff still includes a run that was executing when the source was
+// queued (MUL-4869).
+func (h *Handler) resolveRerunFallbackSession(ctx context.Context, task, src db.AgentTaskQueue) (rerunResumeCandidate, bool) {
+	if service.IsFreshRerun(src) {
+		return rerunResumeCandidate{}, false
+	}
+	current := src
+	seen := map[pgtype.UUID]struct{}{}
+	for current.RerunOfTaskID.Valid {
+		if _, dup := seen[current.ID]; dup {
+			return rerunResumeCandidate{}, false
+		}
+		seen[current.ID] = struct{}{}
+		if service.IsFreshRerun(current) || current.SessionRolloutMissing ||
+			service.ResumeUnsafeFailure(current.FailureReason.String, current.Error.String) {
+			return rerunResumeCandidate{}, false
+		}
+		parent, err := h.Queries.GetAgentTask(ctx, current.RerunOfTaskID)
+		if err != nil || !rerunSourceMatchesTaskScope(task, parent) {
+			return rerunResumeCandidate{}, false
+		}
+		if parent.SessionID.Valid {
+			if parent.SessionRolloutMissing ||
+				service.ResumeUnsafeFailure(parent.FailureReason.String, parent.Error.String) ||
+				parent.RuntimeID != task.RuntimeID ||
+				h.rerunSessionRetired(ctx, task.AgentID, parent.SessionID.String) {
+				return rerunResumeCandidate{}, false
+			}
+			return rerunResumeCandidate{
+				sessionID:     parent.SessionID.String,
+				workDir:       parent.WorkDir,
+				status:        parent.Status,
+				startedAt:     parent.StartedAt,
+				issueSnapshot: parent.IssueSnapshot,
+			}, true
+		}
+		current = parent
+	}
+	if service.IsFreshRerun(current) || current.SessionRolloutMissing ||
+		service.ResumeUnsafeFailure(current.FailureReason.String, current.Error.String) {
+		return rerunResumeCandidate{}, false
+	}
+	cutoff := current.StartedAt
+	if !cutoff.Valid {
+		cutoff = current.CreatedAt
+	}
+	prior, err := h.Queries.GetLastTaskSession(ctx, db.GetLastTaskSessionParams{
+		AgentID:  task.AgentID,
+		IssueID:  task.IssueID,
+		BeforeAt: cutoff,
+	})
+	if err != nil || !prior.SessionID.Valid || prior.RuntimeID != task.RuntimeID {
+		return rerunResumeCandidate{}, false
+	}
+	return rerunResumeCandidate{
+		sessionID:     prior.SessionID.String,
+		workDir:       prior.WorkDir,
+		status:        prior.Status,
+		startedAt:     prior.StartedAt,
+		issueSnapshot: prior.IssueSnapshot,
+	}, true
+}
+
 func rerunSourceMatchesTaskScope(task, source db.AgentTaskQueue) bool {
 	if task.AgentID != source.AgentID {
 		return false
@@ -4305,8 +4384,8 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 					// agent rather than letting it assume continuity.
 					resp.PriorSessionResumeUnavailable = true
 				}
-				if !service.ResumeUnsafeFailure(src.FailureReason.String, src.Error.String) &&
-					src.SessionID.Valid && src.RuntimeID == task.RuntimeID && !sourceSessionRetired {
+				sourceResumeSafe := !service.ResumeUnsafeFailure(src.FailureReason.String, src.Error.String)
+				if sourceResumeSafe && src.SessionID.Valid && src.RuntimeID == task.RuntimeID && !sourceSessionRetired {
 					resp.PriorSessionID = src.SessionID.String
 					resumedRunStartedAt = src.StartedAt
 					// The deltas date from the run we actually resume, which on
@@ -4314,6 +4393,23 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 					// the newest run on the issue. nil unless that run proved it
 					// delivered its prompt to the provider (MUL-7344).
 					resumeAnchor = newResumedRunAnchor(src.Status, src.StartedAt, src.IssueSnapshot)
+				} else if sourceResumeSafe && !src.SessionID.Valid && !src.SessionRolloutMissing && task.IssueID.Valid {
+					// The source died before it recorded a session — for example
+					// the provider was unreachable before the agent emitted its
+					// first frame. Resume the conversation it was continuing
+					// instead of starting a new one and throwing the context
+					// away. Explicit rerun lineage wins over the newest session
+					// on the issue, an explicit fresh rerun inherits nothing,
+					// and the fallback cutoff keeps a parallel or later run from
+					// hijacking the retry (MUL-4869).
+					if prior, ok := h.resolveRerunFallbackSession(r.Context(), *task, src); ok {
+						resp.PriorSessionID = prior.sessionID
+						resumedRunStartedAt = prior.startedAt
+						resumeAnchor = newResumedRunAnchor(prior.status, prior.startedAt, prior.issueSnapshot)
+						if !src.WorkDir.Valid && prior.workDir.Valid {
+							resp.PriorWorkDir = prior.workDir.String
+						}
+					}
 				}
 				// MUL-5305: if the source task withheld its Codex session because
 				// the rollout was missing, this rerun has nothing resumable from it
