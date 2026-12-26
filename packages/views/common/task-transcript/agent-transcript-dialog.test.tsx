@@ -556,6 +556,69 @@ describe("AgentTranscriptDialog", () => {
     expect(useTranscriptViewStore.getState().selectedFilterKeys).toEqual(["tool:Bash"]);
   });
 
+  it("labels Skill and MCP targets independently while retaining raw audit names", () => {
+    renderDialog([
+      { seq: 1, type: "tool_use", tool: "Skill", input: { skill: "ponytail" } },
+      { seq: 2, type: "tool_use", tool: "call_mcp_tool", input: { ServerName: "docs", ToolName: "search", Arguments: { query: "release" } } },
+      { seq: 3, type: "tool_use", tool: "call_mcp_tool", input: { ServerName: "docs", ToolName: "fetch", Arguments: { url: "https://example.com" } } },
+    ]);
+
+    const skillRow = screen.getByRole("button", { name: "Skill · Skill · ponytail" });
+    expect(skillRow.querySelector(".icon-book-open-text")).not.toBeNull();
+    expect(within(skillRow).getByText("Skill").parentElement).toHaveClass("text-muted-foreground");
+    expect(within(skillRow).getByText("ponytail")).toHaveClass("font-medium", "text-foreground");
+    const searchRow = screen.getByRole("button", {
+      name: "call_mcp_tool · MCP · docs / search · release",
+    });
+    expect(within(searchRow).getByText("MCP · docs").parentElement).toHaveClass("text-muted-foreground");
+    expect(within(searchRow).getByText("search")).toHaveClass("shrink", "font-medium", "text-foreground");
+    const searchFacet = screen.getByRole("menuitemcheckbox", { name: "MCP · docs / search" });
+    expect(screen.getByRole("menuitemcheckbox", { name: "MCP · docs / fetch" })).toBeInTheDocument();
+    fireEvent.click(searchFacet);
+    expect(useTranscriptViewStore.getState().selectedFilterKeys).toEqual([
+      JSON.stringify(["mcp", "docs", "search"]),
+    ]);
+
+    fireEvent.click(screen.getByText("release").closest("button")!);
+    expect(screen.getByRole("region", { name: "MCP · docs / search" })).toHaveTextContent("call_mcp_tool");
+  });
+
+  it("gives the tool name priority over a long MCP server in grouped rows", () => {
+    const server = "company-knowledge-base-with-a-very-long-name";
+    const tool = "search_documents_with_filters";
+    renderDialog([
+      { seq: 1, type: "tool_use", tool: "call_mcp_tool", input: { ServerName: server, ToolName: tool, Arguments: { query: "release" } } },
+      { seq: 2, type: "tool_result", tool: "call_mcp_tool", output: "release" },
+      { seq: 3, type: "tool_use", tool: "call_mcp_tool", input: { ServerName: server, ToolName: tool, Arguments: { query: "checklist" } } },
+      { seq: 4, type: "tool_result", tool: "call_mcp_tool", output: "checklist" },
+      { seq: 5, type: "tool_use", tool: "call_mcp_tool", input: { ServerName: server, ToolName: tool, Arguments: { query: "filters" } } },
+      { seq: 6, type: "tool_result", tool: "call_mcp_tool", output: "filters" },
+    ]);
+
+    const group = screen.getByRole("button", {
+      name: `call_mcp_tool · MCP · ${server} / ${tool} · release · 3 calls`,
+    });
+    expect(within(group).getByText(tool)).toHaveClass("shrink", "font-medium", "text-foreground");
+    expect(within(group).getByText(tool).parentElement).toHaveClass("max-w-[75%]");
+    expect(within(group).getByText("release")).toHaveClass("truncate");
+    expect(within(group).getByText(`MCP · ${server}`).parentElement).toHaveClass(
+      "min-w-12",
+      "flex-[0_999_auto]",
+      "text-muted-foreground",
+    );
+    expect(group.getAttribute("title")).toContain("call_mcp_tool");
+    expect(group.getAttribute("title")).toContain(`MCP · ${server} / ${tool}`);
+  });
+
+  it("uses the localized Skill prefix in the compact badge", () => {
+    renderDialog([
+      { seq: 1, type: "tool_use", tool: "Skill", input: { skill: "ponytail" } },
+    ], { locale: "ja" });
+
+    const row = screen.getByRole("button", { name: "Skill · スキル · ponytail" });
+    expect(within(row).getByText("スキル").parentElement).toHaveClass("text-muted-foreground");
+  });
+
   it("folds a call and its result into one step instead of two rows", () => {
     renderDialog([
       { seq: 1, type: "tool_use", tool: "Bash", input: { command: "ls" } },
@@ -1564,6 +1627,22 @@ describe("restricted tool details", () => {
     expect(row).toHaveTextContent("Hidden");
     expect(screen.getByText("Tool details hidden")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Checking the deploy config/ })).toBeInTheDocument();
+  });
+
+  it("uses a neutral glyph without inspecting a withheld input's shape", () => {
+    renderDialog([
+      {
+        seq: 1,
+        type: "tool_use",
+        tool: "Bash",
+        detailsHidden: true,
+        get input(): Record<string, unknown> { throw new Error("hidden input was read"); },
+      },
+    ]);
+
+    const row = document.querySelector("[data-step-row]")!;
+    expect(row.querySelector(".icon-wrench")).not.toBeNull();
+    expect(row.querySelector(".icon-terminal")).toBeNull();
   });
 
   it("explains in the inspector why a withheld call has nothing to show", () => {

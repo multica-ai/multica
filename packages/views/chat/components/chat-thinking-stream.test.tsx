@@ -153,6 +153,48 @@ describe("ChatThinkingStream", () => {
     expect(collapsiblePanel?.className).toContain("data-ending-style:duration-200");
   });
 
+  it("renders MCP targets with source chips and raw-tool inspection", () => {
+    resetChatViewMemory();
+    render(
+      wrap(
+        <ChatThinkingStream
+          foldKey="task-mcp-target"
+          items={[
+            {
+              seq: 1,
+              type: "tool_use",
+              tool: "mcp__docs__search",
+              callId: "m1",
+              input: { query: "release checklist" },
+            },
+            {
+              seq: 2,
+              type: "tool_result",
+              tool: "mcp__docs__search",
+              callId: "m1",
+              output: JSON.stringify({ results: [{ title: "Release", url: "https://example.com/release" }] }),
+            },
+          ]}
+          isStreaming={false}
+          isActivePhase={false}
+          defaultExpanded
+        />,
+      ),
+    );
+
+    const trigger = screen.getByRole("button", {
+      name: "mcp__docs__search · MCP · docs / search · release checklist",
+    });
+    expect(screen.getByText("MCP · docs").parentElement).toHaveClass("bg-muted/70", "text-muted-foreground");
+    expect(screen.getByText("search")).toHaveClass("shrink", "font-medium", "text-foreground");
+    expect(screen.getByText("· release checklist")).toHaveClass("text-muted-foreground");
+    expect(document.querySelector(".icon-plug")).not.toBeNull();
+    expect(screen.getByRole("link")).toHaveAttribute("href", "https://example.com/release");
+    expect(screen.getByRole("link")).toHaveTextContent("example.com");
+    fireEvent.click(trigger);
+    expect(document.querySelector('[data-slot="thinking-step-detail"]')).toHaveTextContent("mcp__docs__search");
+  });
+
   it("caps long live runs to the newest 6 steps with a Show earlier steps toggle", () => {
     resetChatViewMemory();
     const items = Array.from({ length: 8 }, (_, idx) => ({

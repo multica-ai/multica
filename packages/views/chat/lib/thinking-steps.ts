@@ -15,6 +15,14 @@ import {
 } from "../../common/task-transcript/trace-event-presenter";
 import { redactSecrets } from "../../common/task-transcript/redact";
 import { classifyToolKey } from "../components/chat-stage";
+import {
+  resolveToolCallEvent,
+  toolCallDetailsHidden,
+  toolCallEventSummary,
+  toolCallText,
+  type ToolCallLabels,
+  type ToolCallSemantics,
+} from "../../common/task-transcript/tool-call-semantics";
 
 export interface ThinkingSourceChip {
   key: string;
@@ -43,6 +51,8 @@ export type ThinkingStepEntry =
       running: boolean;
       calls: TraceCallStep[];
       inspectable: boolean;
+      toolCall?: ToolCallSemantics;
+      toolCallSummary?: string;
     }
   | {
       kind: "step";
@@ -61,6 +71,7 @@ export type ThinkingStepEntry =
       };
       running: boolean;
       call?: TraceCallStep;
+      toolCall?: ToolCallSemantics;
       fullThinkingText?: string;
       inspectable: boolean;
     }
@@ -77,7 +88,7 @@ export type ThinkingStepEntry =
       content: string;
     };
 
-export interface ThinkingStepLabels extends TraceSummaryLabels {
+export interface ThinkingStepLabels extends TraceSummaryLabels, ToolCallLabels {
   searchWeb: (query: string) => string;
   searchWebActive: (query: string) => string;
   searchWebFallback: string;
@@ -394,7 +405,9 @@ function isShellCommandStep(step: TraceCallStep): boolean {
 }
 
 function isFileReadStep(step: TraceCallStep): boolean {
-  if (isShellCommandStep(step)) return false;
+  if (toolCallDetailsHidden(step.call, step.result)) return false;
+  const resolved = resolveToolCallEvent(step.tool, step.call);
+  if (resolved || isShellCommandStep(step)) return false;
   return classifyToolKey(step.tool) === "reading_files";
 }
 
@@ -526,6 +539,59 @@ export function buildThinkingEntries(
       continue;
     }
 
+    const detailsHidden = toolCallDetailsHidden(step.call, step.result);
+    const resolved = resolveToolCallEvent(step.tool, step.call, detailsHidden);
+
+    // Withheld calls retain only their raw or protocol-carried name. In
+    // particular, a hidden SKILL.md read must not expose its path.
+    if (detailsHidden && !resolved) {
+      entries.push({
+        kind: "step",
+        key: `call:${step.seq}`,
+        seq: step.seq,
+        label: step.tool || "Tool",
+        running: !step.result,
+        call: step,
+        inspectable: false,
+      });
+      i += 1;
+      continue;
+    }
+
+    // Skill and MCP calls share one semantic presentation across every
+    // timeline, while web results keep their source chips and active shimmer.
+    if (resolved) {
+      const argSummary = toolCallEventSummary(
+        resolved,
+        step.call,
+        detailsHidden,
+        (input) => traceToolArgSummary(input, labels),
+        labels,
+      );
+      const allSources = extractWebSources(
+        detailsHidden ? undefined : step.call?.input,
+        detailsHidden ? undefined : step.result?.output,
+      );
+      const { sources, moreSources } = splitChips(allSources);
+      const toolCallSummary = clip(argSummary, LABEL_CLIP_MAX);
+      entries.push({
+        kind: "search",
+        key: `call:${step.seq}`,
+        seq: step.seq,
+        icon: "files",
+        label: toolCallText(resolved, toolCallSummary, labels),
+        sources,
+        moreSources,
+        running: !step.result,
+        calls: [step],
+        inspectable: callHasInspectableDetail(step),
+        toolCall: resolved,
+        toolCallSummary,
+      });
+      i += 1;
+      continue;
+    }
+
     const toolKey = classifyToolKey(step.tool);
 
     // 1. Web search / web fetch → Globe node + extracted clickable source chips
@@ -626,14 +692,7 @@ export function buildThinkingEntries(
         cleanString(step.call?.input?.query) ||
         cleanString(step.call?.input?.pattern) ||
         traceToolArgSummary(step.call?.input, labels);
-      const isCustomMcp = step.tool.toLowerCase().startsWith("mcp__");
-      const label = isCustomMcp
-        ? query
-          ? `${step.tool} · ${clip(query, 90)}`
-          : step.tool
-        : query
-          ? labels.searchCode(clip(query, 90))
-          : step.tool;
+      const label = query ? labels.searchCode(clip(query, 90)) : step.tool;
       entries.push({
         kind: "search",
         key: `code:${step.seq}`,

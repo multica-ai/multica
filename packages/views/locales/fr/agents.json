@@ -933,6 +933,8 @@
     "purged_by": "Journal effacé par {{name}} · {{time}}",
     "kind_text": "Agent",
     "kind_tool": "Outil",
+    "kind_skill": "Skill · {{name}}",
+    "kind_mcp": "MCP · {{server}} / {{tool}}",
     "kind_thinking": "Réflexion",
     "kind_error": "Erreur",
     "kind_steer": "Message ajouté",

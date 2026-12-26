@@ -18,6 +18,8 @@ const LABELS: ThinkingStepLabels = {
   searchCode: (query) => `Search code "${query}"`,
   runCommand: (command) => `Run ${command}`,
   editTarget: (target) => `Edit ${target}`,
+  skill: (name) => `Skill · ${name}`,
+  mcp: (server, tool) => `MCP · ${server} / ${tool}`,
 };
 
 describe("extractWebSources", () => {
@@ -174,7 +176,7 @@ describe("buildThinkingEntries", () => {
     });
   });
 
-  it("strips login shell wrappers on commands and keeps custom MCP tool names verbatim", () => {
+  it("strips login shell wrappers on commands and resolves custom MCP targets", () => {
     const { entries } = buildThinkingEntries(
       [
         {
@@ -200,9 +202,11 @@ describe("buildThinkingEntries", () => {
       running: true,
     });
     expect(entries[1]).toMatchObject({
-      kind: "step",
-      label: "mcp__treg__call · verify.email",
+      kind: "search",
+      label: "MCP · treg / call · verify.email",
       running: true,
+      toolCall: { kind: "mcp", server: "treg", tool: "call" },
+      toolCallSummary: "verify.email",
     });
   });
 
@@ -234,6 +238,98 @@ describe("buildThinkingEntries", () => {
         suffix: "",
       },
     });
+  });
+
+  it("keeps Skill reads out of file batches and preserves MCP web sources", () => {
+    const { entries } = buildThinkingEntries(
+      [
+        { seq: 1, type: "tool_use", tool: "Read", callId: "s1", input: { file_path: "/repo/skills/review/SKILL.md" } },
+        { seq: 2, type: "tool_result", tool: "Read", callId: "s1", output: "# Review" },
+        { seq: 3, type: "tool_use", tool: "Read", callId: "r1", input: { file_path: "/repo/src/app.ts" } },
+        { seq: 4, type: "tool_result", tool: "Read", callId: "r1", output: "export {}" },
+        { seq: 5, type: "tool_use", tool: "mcp__docs__search", callId: "m1", input: { query: "release" } },
+        { seq: 6, type: "tool_result", tool: "mcp__docs__search", callId: "m1", output: JSON.stringify({ results: [{ title: "Release", url: "https://example.com/release" }] }) },
+      ],
+      LABELS,
+    );
+
+    expect(entries.map((entry) => entry.kind === "narration" || entry.kind === "error" ? entry.kind : entry.label)).toEqual([
+      "Skill · review",
+      "Read .../src/app.ts",
+      "MCP · docs / search · release",
+    ]);
+    expect(entries[2]).toMatchObject({
+      kind: "search",
+      sources: [expect.objectContaining({ href: "https://example.com/release" })],
+    });
+  });
+
+  it("keeps a hidden lookahead read out of a visible file batch without reading its payload", () => {
+    const { entries } = buildThinkingEntries(
+      [
+        { seq: 1, type: "tool_use", tool: "Read", input: { file_path: "/repo/src/visible.ts" } },
+        {
+          seq: 2,
+          type: "tool_use",
+          tool: "Read",
+          detailsHidden: true,
+          get input(): Record<string, unknown> { throw new Error("hidden input was read"); },
+        },
+      ],
+      LABELS,
+    );
+
+    expect(entries.map((entry) => entry.kind === "narration" || entry.kind === "error" ? entry.kind : entry.label)).toEqual([
+      "Read .../src/visible.ts",
+      "Read",
+    ]);
+    expect(entries[0]).toMatchObject({ sources: [], inspectable: true });
+    expect(entries[1]).toMatchObject({ inspectable: false });
+    expect(entries[1]).not.toHaveProperty("sources");
+  });
+
+  it("ends a visible file batch before structured MCP reads and keeps different targets separate", () => {
+    const { entries } = buildThinkingEntries(
+      [
+        { seq: 1, type: "tool_use", tool: "Read", input: { file_path: "/repo/src/visible.ts" } },
+        { seq: 2, type: "tool_use", tool: "read_file", input: { server: "docs", arguments: { path: "b.ts" } } },
+        { seq: 3, type: "tool_use", tool: "read_file", input: { server: "git", arguments: { path: "c.ts" } } },
+      ],
+      LABELS,
+    );
+
+    expect(entries.map((entry) => entry.kind === "narration" || entry.kind === "error" ? entry.kind : entry.label)).toEqual([
+      "Read .../src/visible.ts",
+      "MCP · docs / read_file · b.ts",
+      "MCP · git / read_file · c.ts",
+    ]);
+  });
+
+  it("does not inspect withheld input or output", () => {
+    const { entries } = buildThinkingEntries(
+      [
+        {
+          seq: 1,
+          type: "tool_use",
+          tool: "Read",
+          detailsHidden: true,
+          get input(): Record<string, unknown> { throw new Error("hidden input was read"); },
+        },
+        {
+          seq: 2,
+          type: "tool_use",
+          tool: "mcp__docs__search",
+          detailsHidden: true,
+          get input(): Record<string, unknown> { throw new Error("hidden input was read"); },
+        },
+      ],
+      LABELS,
+    );
+
+    expect(entries).toEqual([
+      expect.objectContaining({ label: "Read", inspectable: false }),
+      expect.objectContaining({ label: "MCP · docs / search", inspectable: false, sources: [] }),
+    ]);
   });
 
   it("recovers Codex web_search query and source chips from completed result output", () => {

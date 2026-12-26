@@ -1,4 +1,5 @@
 import type { TimelineItem } from "./build-timeline";
+import { resolveToolCallEvent, toolCallDetailsHidden } from "./tool-call-semantics";
 
 /**
  * A run's steps, derived from the flat event stream.
@@ -42,6 +43,20 @@ export interface TraceMessageStep {
 
 export type TraceStep = TraceCallStep | TraceMessageStep;
 
+/** Copy only safe metadata when either side of a call withholds its details. */
+function hideToolPayload(item: TimelineItem, hidden = item.detailsHidden === true): TimelineItem {
+  if (!hidden) return item;
+  return {
+    seq: item.seq,
+    type: item.type,
+    tool: item.tool,
+    callId: item.callId,
+    content: item.content,
+    created_at: item.created_at,
+    detailsHidden: true,
+  };
+}
+
 /** Consecutive same-tool calls, folded. Expands back to its members. */
 export interface TraceGroupRow {
   kind: "group";
@@ -73,7 +88,8 @@ export const MIN_GROUP_SIZE = 3;
  * rather than a tool-name allowlist, so it holds for every backend.
  */
 function isShellCall(step: TraceCallStep): boolean {
-  return typeof step.call?.input?.command === "string";
+  return !toolCallDetailsHidden(step.call, step.result) &&
+    typeof step.call?.input?.command === "string";
 }
 
 function timeMs(iso: string | undefined): number | undefined {
@@ -106,7 +122,7 @@ export function buildSteps(items: TimelineItem[]): TraceStep[] {
         kind: "call",
         seq: item.seq,
         tool,
-        call: item,
+        call: hideToolPayload(item),
         startedAt: item.created_at,
       };
       steps.push(step);
@@ -120,7 +136,8 @@ export function buildSteps(items: TimelineItem[]): TraceStep[] {
       const tool = item.tool ?? "";
       const pending = open.get(pairingKey)?.shift();
       if (pending) {
-        pending.result = item;
+        if (pending.call) pending.call = hideToolPayload(pending.call, item.detailsHidden === true);
+        pending.result = hideToolPayload(item, pending.call?.detailsHidden === true);
         pending.endedAt = item.created_at;
         pending.durationMs = durationBetween(pending.startedAt, item.created_at);
         continue;
@@ -130,7 +147,7 @@ export function buildSteps(items: TimelineItem[]): TraceStep[] {
         kind: "call",
         seq: item.seq,
         tool,
-        result: item,
+        result: hideToolPayload(item),
         startedAt: item.created_at,
         endedAt: item.created_at,
       });
@@ -183,7 +200,11 @@ export function groupSteps(steps: TraceStep[]): TraceRow[] {
     if (
       step.kind === "call" &&
       !isShellCall(step) &&
-      (run.length === 0 || run[0]!.tool === step.tool)
+      (run.length === 0 || (
+        run[0]!.tool === step.tool &&
+        (resolveToolCallEvent(run[0]!.tool, run[0]!.call, toolCallDetailsHidden(run[0]!.call, run[0]!.result))?.identity ?? run[0]!.tool) ===
+          (resolveToolCallEvent(step.tool, step.call, toolCallDetailsHidden(step.call, step.result))?.identity ?? step.tool)
+      ))
     ) {
       run.push(step);
       continue;
@@ -452,7 +473,7 @@ export function toolKindTotals(steps: readonly TraceStep[], nowMs?: number): Too
       if (start !== undefined && nowMs > start) durationMs = nowMs - start;
     }
     if (durationMs === undefined) continue;
-    const input = step.call?.input;
+    const input = toolCallDetailsHidden(step.call, step.result) ? undefined : step.call?.input;
     const kind: keyof ToolKindTotals =
       typeof input?.command === "string"
         ? "command"

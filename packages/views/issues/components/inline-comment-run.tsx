@@ -22,6 +22,7 @@ import { IconButton } from "@multica/ui/components/common/icon-button";
 import { Tooltip, TooltipTrigger, TooltipContent } from "@multica/ui/components/ui/tooltip";
 import { cn } from "@multica/ui/lib/utils";
 import { TruncatedTooltip } from "@multica/ui/components/common/truncated-tooltip";
+import { DeferredTooltip } from "@multica/ui/components/common/deferred-tooltip";
 import { AgentTranscriptDialog, StepBody } from "../../common/task-transcript/agent-transcript-dialog";
 import { buildTimeline } from "../../common/task-transcript/build-timeline";
 import { callDetailsHidden, HiddenDetails, HiddenDetailsNotice } from "../../common/task-transcript/tool-details-hidden";
@@ -42,6 +43,13 @@ import { useStatusLabel } from "./task-run-labels";
 import { commentRunOutput, isActiveCommentRun, showCommentRunInHeader, type CommentRun, type CommentRunLog, type DeliveredSteer } from "./comment-runs";
 
 import { useRunAnimationVisibility, useRunDisclosureMotion } from "./use-run-comment-motion";
+import {
+  resolveToolCallEvent,
+  toolCallEventSummary,
+  toolCallText,
+} from "../../common/task-transcript/tool-call-semantics";
+import { ToolCallIcon } from "../../common/task-transcript/tool-call-icon";
+import { useToolCallLabels } from "../../common/task-transcript/use-tool-call-labels";
 
 function thinkingPreview(content: string | undefined, formatText: (text: string) => string): string {
   // Redact the complete content before clipping so a split credential cannot leak.
@@ -90,6 +98,7 @@ export const REPLY_PENDING_CALL_NOTICE_MS = 60_000;
  */
 function ReplyRunPendingCall({ task }: { task: AgentTask }) {
   const { t } = useT("issues");
+  const toolCallLabels = useToolCallLabels();
   const [now, setNow] = useState(Date.now);
   const { data } = useTaskMessages(task, true);
   const items = useMemo(() => buildTimeline(data ?? []), [data]);
@@ -105,7 +114,17 @@ function ReplyRunPendingCall({ task }: { task: AgentTask }) {
   }, [waiting]);
   const startedAt = pending?.startedAt ? Date.parse(pending.startedAt) : Number.NaN;
   if (!pending || !Number.isFinite(startedAt) || now - startedAt < REPLY_PENDING_CALL_NOTICE_MS) return null;
-  const step = redactSecrets(traceToolArgSummary(pending.call?.input, { formatText }) || pending.tool);
+  const resolved = resolveToolCallEvent(pending.tool, pending.call, callDetailsHidden(pending));
+  const argSummary = toolCallEventSummary(
+    resolved,
+    pending.call,
+    callDetailsHidden(pending),
+    (input) => traceToolArgSummary(input, { formatText }),
+    toolCallLabels,
+  );
+  const step = redactSecrets(resolved
+    ? toolCallText(resolved, argSummary, toolCallLabels)
+    : argSummary || pending.tool);
   const text = t(($) => $.inline_run.reply_pending_call, { step });
   return <div className="flex min-h-7 min-w-0 items-center gap-2 py-1 text-label text-muted-foreground" data-reply-pending-call={task.id}>
     <Spinner aria-hidden className="size-3.5 text-info [animation-duration:900ms] motion-reduce:animate-none" />
@@ -266,9 +285,24 @@ function InlineCommentRunBody({ run, className, viewState, showIdentity = false,
   const latest = steps.findLast((step) => step.kind !== "text" || step.item.content?.trim());
   const pendingCall = lastPendingCall(steps);
   const current = pendingCall ?? latest;
+  const toolCallLabels = useToolCallLabels();
   // Keep the last activity visible after a tool returns, until new progress arrives.
+  const activityCall = current && isCallStep(current)
+    ? resolveToolCallEvent(current.tool, current.call, callDetailsHidden(current))
+    : null;
+  const activityArgSummary = current && isCallStep(current)
+    ? toolCallEventSummary(
+        activityCall,
+        current.call,
+        callDetailsHidden(current),
+        (input) => traceToolArgSummary(input, { formatText }),
+        toolCallLabels,
+      )
+    : "";
   const activitySummary = current && isCallStep(current)
-    ? redactSecrets(traceToolArgSummary(current.call?.input, { formatText }) || current.tool)
+    ? redactSecrets(activityCall
+      ? toolCallText(activityCall, activityArgSummary, toolCallLabels)
+      : activityArgSummary || current.tool)
     : current?.kind === "text" ? redactSecrets(formatText(current.item.content ?? ""))
     : current?.kind === "thinking" ? thinkingPreview(current.item.content, formatText) || t(($) => $.inline_run.thinking)
     : current?.kind === "error" ? t(($) => $.inline_run.error)
@@ -539,6 +573,7 @@ function InlineSteer({ steer }: { steer: DeliveredSteer }) {
 
 function InlineStep({ row, live, formatText }: { row: TraceRow; live: boolean; formatText: (text: string) => string }) {
   const { t } = useT("issues");
+  const toolCallLabels = useToolCallLabels();
   const [open, setOpen] = useState(false);
   const disclosure = useRunDisclosureMotion(open);
   const [limit, setLimit] = useState(12);
@@ -550,28 +585,54 @@ function InlineStep({ row, live, formatText }: { row: TraceRow; live: boolean; f
   const error = !grouped && !call && row.kind === "error";
   const Icon = grouped || call ? Terminal : row.kind === "text" ? MessageSquare : row.kind === "thinking" ? Brain : AlertCircle;
   const previewCall = grouped ? row.steps[0] : call ? row : undefined;
+  const previewResolved = previewCall
+    ? resolveToolCallEvent(previewCall.tool, previewCall.call, callDetailsHidden(previewCall))
+    : null;
   const toolSummary = previewCall
-    ? redactSecrets(traceToolArgSummary(previewCall.call?.input, { formatText }) || (previewCall.result ? traceEventSummary(previewCall.result, { formatText }) : ""))
+    ? redactSecrets(
+        toolCallEventSummary(
+          previewResolved,
+          previewCall.call,
+          callDetailsHidden(previewCall),
+          (input) => traceToolArgSummary(input, { formatText }),
+          toolCallLabels,
+        ) || (!previewResolved && !callDetailsHidden(previewCall) && previewCall.result
+          ? traceEventSummary(previewCall.result, { formatText })
+          : ""),
+      )
     : "";
-  const summary = call
-    ? toolSummary || row.tool
-    : grouped ? toolSummary ? `${row.tool} · ${toolSummary}` : row.tool
+  const summary = previewCall && previewResolved
+    ? toolCallText(previewResolved, toolSummary, toolCallLabels)
+    : call
+      ? toolSummary || row.tool
+      : grouped ? toolSummary ? `${row.tool} · ${toolSummary}` : row.tool
     : row.kind === "text" ? traceEventSummary({ ...row.item, content: redactSecrets(formatText(row.item.content ?? "")) }) || t(($) => $.inline_run.message)
     : row.kind === "thinking" ? thinkingPreview(row.item.content, formatText) || t(($) => $.inline_run.thinking)
     : t(($) => $.inline_run.error);
-  const tooltip = call && toolSummary ? `${row.tool} · ${toolSummary}` : summary;
+  const tooltip = previewCall
+    ? [previewCall.tool, previewResolved ? toolCallText(previewResolved, toolSummary, toolCallLabels) : toolSummary]
+      .filter(Boolean)
+      .join(" · ")
+    : summary;
+  const summaryContent = <summary onClick={disclosure.onTrigger} className="flex cursor-pointer list-none items-center gap-2 rounded-xs py-1.5 hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
+    {pending ? <Spinner aria-hidden className="size-3.5 text-info motion-reduce:animate-none" />
+      : previewResolved ? <ToolCallIcon call={previewResolved} className="size-3.5 shrink-0 text-muted-foreground" />
+      : <Icon aria-hidden className={cn("size-3.5 shrink-0", error ? "text-destructive" : "text-muted-foreground")} />}
+    <span className={cn("min-w-0 flex-1 truncate", error && "text-destructive")}>{summary}</span>
+    {grouped ? <span className="max-w-[40%] shrink-0 truncate text-micro text-muted-foreground">
+      {t(($) => $.inline_run.steps, { count: row.steps.length })}
+    </span> : call && (detailsHidden || !previewResolved) ? <span className="max-w-[40%] shrink-0 truncate text-micro text-muted-foreground">
+      {detailsHidden ? <HiddenDetails /> : row.tool}
+    </span> : null}
+    <ChevronRight ref={disclosure.chevronRef} aria-hidden className={cn("size-3 shrink-0 text-muted-foreground", open && "rotate-90")} />
+  </summary>;
   return <details className="min-w-0 text-caption" onToggle={onToggle}>
-    <TruncatedTooltip content={tooltip}>
-      <summary onClick={disclosure.onTrigger} className="flex cursor-pointer list-none items-center gap-2 rounded-xs py-1.5 hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
-        {pending ? <Spinner aria-hidden className="size-3.5 text-info motion-reduce:animate-none" />
-          : <Icon aria-hidden className={cn("size-3.5 shrink-0", error ? "text-destructive" : "text-muted-foreground")} />}
-        <span className={cn("min-w-0 flex-1 truncate", error && "text-destructive")}>{summary}</span>
-        {(grouped || call) && <span className="max-w-[40%] shrink-0 truncate text-micro text-muted-foreground">
-          {grouped ? t(($) => $.inline_run.steps, { count: row.steps.length }) : detailsHidden ? <HiddenDetails /> : row.tool}
-        </span>}
-        <ChevronRight ref={disclosure.chevronRef} aria-hidden className={cn("size-3 shrink-0 text-muted-foreground", open && "rotate-90")} />
-      </summary>
-    </TruncatedTooltip>
+    {previewResolved ? <DeferredTooltip
+      trigger={summaryContent}
+      content={tooltip}
+      openOnFocus
+      contentClassName="[overflow-wrap:anywhere]"
+    /> : <TruncatedTooltip content={tooltip}>{summaryContent}</TruncatedTooltip>}
     {open && <div ref={disclosure.contentRef} className="min-w-0 space-y-2 overflow-hidden pl-5.5">
       {grouped ? <>
         {row.steps.length > limit && <button type="button" className="py-1 text-muted-foreground" onClick={() => setLimit((value) => value + 12)}>
@@ -579,6 +640,7 @@ function InlineStep({ row, live, formatText }: { row: TraceRow; live: boolean; f
         {row.steps.slice(-limit).map((step) => <InlineStep key={step.seq} row={step} live={live} formatText={formatText} />)}
       </> : call ? <>
         {detailsHidden ? <HiddenDetailsNotice className="space-y-0.5 py-1" /> : <>
+          {previewResolved && <div className="w-fit max-w-full break-all font-mono text-micro text-muted-foreground">{row.tool}</div>}
           {row.call && <StepBody item={row.call} />}
           {row.result && <StepBody item={row.result} />}
         </>}

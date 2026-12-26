@@ -8,6 +8,7 @@ import { TooltipProvider } from "@multica/ui/components/ui/tooltip";
 import type { Attachment, ChatMessage, ChatQuickAction, TaskMessagePayload } from "@multica/core/types";
 import type { ReactElement } from "react";
 import enChat from "../../locales/en/chat.json";
+import enAgents from "../../locales/en/agents.json";
 import zhHansAgents from "../../locales/zh-Hans/agents.json";
 import zhHansChat from "../../locales/zh-Hans/chat.json";
 
@@ -51,7 +52,7 @@ vi.mock("./chat-virtual-list", () => ({
 import { ChatMessageList, extractUserBubbleMedia } from "./chat-message-list";
 import { markSteeredMessageId, resetChatViewMemory } from "./chat-view-memory";
 
-const TEST_RESOURCES = { en: { chat: enChat } };
+const TEST_RESOURCES = { en: { chat: enChat, agents: enAgents } };
 const TASK_ID = "6af44cbe-80ab-4dfe-b07d-bd3cfd588f4d";
 
 function taskMsg(
@@ -591,9 +592,11 @@ describe("ChatMessageList tool rows (#8835 regression)", () => {
 
     fireEvent.click(await screen.findByRole("button", { name: /2 steps/i }));
 
-    expect(
-      screen.getByText("mcp__treg__call · zerobounce.people.email.verify"),
-    ).toBeInTheDocument();
+    const callRow = screen.getByRole("button", {
+      name: "mcp__treg__call · MCP · treg / call · zerobounce.people.email.verify",
+    });
+    expect(callRow).toHaveTextContent("MCP · treg");
+    expect(callRow).toHaveTextContent("zerobounce.people.email.verify");
     expect(screen.getByText("Read")).toBeInTheDocument();
   });
 
@@ -648,7 +651,7 @@ describe("ChatMessageList command tool rows", () => {
     );
     const stepsContainer = document.querySelector<HTMLElement>("[data-slot='thinking-steps']")!;
     const trigger = within(stepsContainer).getByRole("button", {
-      name: `${tool} · release checklist`,
+      name: `${tool} · MCP · company-knowledge-base / search_documents_with_filters · release checklist`,
     });
 
     fireEvent.click(trigger);
