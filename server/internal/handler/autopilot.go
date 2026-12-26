@@ -9,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -47,6 +48,42 @@ func (h *Handler) computeNextRunForAutopilot(ctx context.Context, ap db.Autopilo
 
 func nextRunTimestamp(t time.Time) pgtype.Timestamptz {
 	return pgtype.Timestamptz{Time: t, Valid: !t.IsZero()}
+}
+
+// quietHoursRefreshBatch bounds how many autopilots refreshAutopilotsNextRun
+// reads, and how many triggers it writes, in one statement.
+const quietHoursRefreshBatch = 100
+
+// refreshAutopilotsNextRun recomputes the display-only next_run_at of the
+// autopilots' schedule triggers after the quiet hours that apply to them
+// changed. All of them must resolve to the same quietHours.
+func refreshAutopilotsNextRun(ctx context.Context, q *db.Queries, autopilotIDs []pgtype.UUID, quietHours service.CheckinQuietHours) error {
+	now := time.Now()
+	for ids := range slices.Chunk(autopilotIDs, quietHoursRefreshBatch) {
+		triggers, err := q.ListScheduleTriggersForAutopilots(ctx, ids)
+		if err != nil {
+			return fmt.Errorf("list schedule triggers: %w", err)
+		}
+		// One autopilot can have any number of triggers.
+		for batch := range slices.Chunk(triggers, quietHoursRefreshBatch) {
+			var params db.RefreshTriggersNextRunParams
+			for _, trig := range batch {
+				next, err := service.NextAutopilotRunAtUTC(trig.CronExpression, trig.Timezone, now, quietHours)
+				if err != nil {
+					continue // An unreadable schedule keeps the time it shows.
+				}
+				params.TriggerIds = append(params.TriggerIds, trig.ID)
+				params.NextRunAts = append(params.NextRunAts, nextRunTimestamp(next))
+			}
+			if len(params.TriggerIds) == 0 {
+				continue
+			}
+			if err := q.RefreshTriggersNextRun(ctx, params); err != nil {
+				return fmt.Errorf("refresh next runs: %w", err)
+			}
+		}
+	}
+	return nil
 }
 
 // ── Response types ──────────────────────────────────────────────────────────
@@ -1435,28 +1472,14 @@ func (h *Handler) UpdateAutopilot(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if params.QuietHoursSet {
-		if triggers, tErr := qtx.ListAutopilotTriggers(r.Context(), autopilot.ID); tErr == nil {
-			var wsQuiet *service.CheckinQuietHours
-			if ws, wsErr := qtx.GetWorkspace(r.Context(), autopilot.WorkspaceID); wsErr == nil {
-				wsQuiet = service.ParseWorkspaceAutomationSettings(ws.Settings).QuietHours
-			}
-			effQuiet, _ := service.ResolveEffectiveQuietHours(autopilot.QuietHours, wsQuiet)
-			now := time.Now()
-			for _, trig := range triggers {
-				if trig.Kind != "schedule" || !trig.CronExpression.Valid || trig.CronExpression.String == "" {
-					continue
-				}
-				tz := "UTC"
-				if trig.Timezone.Valid && trig.Timezone.String != "" {
-					tz = trig.Timezone.String
-				}
-				if next, nErr := service.NextAutopilotRunAtUTC(trig.CronExpression.String, tz, now, effQuiet); nErr == nil {
-					_ = qtx.SetTriggerNextRunOnly(r.Context(), db.SetTriggerNextRunOnlyParams{
-						ID:        trig.ID,
-						NextRunAt: nextRunTimestamp(next),
-					})
-				}
-			}
+		var wsQuiet *service.CheckinQuietHours
+		if ws, wsErr := qtx.GetWorkspace(r.Context(), autopilot.WorkspaceID); wsErr == nil {
+			wsQuiet = service.ParseWorkspaceAutomationSettings(ws.Settings).QuietHours
+		}
+		effQuiet, _ := service.ResolveEffectiveQuietHours(autopilot.QuietHours, wsQuiet)
+		if err := refreshAutopilotsNextRun(r.Context(), qtx, []pgtype.UUID{autopilot.ID}, effQuiet); err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to update autopilot")
+			return
 		}
 	}
 
@@ -1545,6 +1568,16 @@ func (h *Handler) validateAutopilotChatTurnTargetTx(
 		writeProjectArchived(w)
 		return pgtype.UUID{}, false
 	}
+	chat, err := service.ProjectChatForUser(r.Context(), qtx, project, actor.UserID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to load target chat session")
+		return pgtype.UUID{}, false
+	}
+	if !chat.IsOriginal() && !chat.Project.ChatSessionID.Valid {
+		writeError(w, http.StatusForbidden, "only the owner of this project's main chat can attach a chat_turn autopilot")
+		return pgtype.UUID{}, false
+	}
+	project = chat.Project
 	if !project.ChatSessionID.Valid || !project.LeadAgentID.Valid {
 		writeError(w, http.StatusBadRequest, "target project has no active Lead Agent main chat")
 		return pgtype.UUID{}, false

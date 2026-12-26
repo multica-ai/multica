@@ -646,6 +646,27 @@ describe("ApiClient schema fallback", () => {
       const res = await client.searchIssues({ q: "bug" });
       expect(res).toEqual({ issues: [] });
     });
+
+    it.each([
+      [true, true],
+      ["yes", undefined],
+      [null, undefined],
+    ])("reads comments_incomplete %j as %j", async (raw, want) => {
+      stubFetchJson({ issues: [], comments_incomplete: raw });
+      const client = new ApiClient("https://api.example.test");
+      const res = await client.searchIssues({ q: "bug", allow_partial: true });
+      expect(res.comments_incomplete).toBe(want);
+    });
+
+    it("asks for partial results only when the caller accepts them", async () => {
+      const fetchMock = vi.fn(async (_url: string) => Response.json({ issues: [] }));
+      vi.stubGlobal("fetch", fetchMock);
+      const client = new ApiClient("https://api.example.test");
+      await client.searchIssues({ q: "bug" });
+      await client.searchIssues({ q: "bug", allow_partial: true });
+      const params = fetchMock.mock.calls.map(([url]) => new URL(url).searchParams.get("allow_partial"));
+      expect(params).toEqual([null, "true"]);
+    });
   });
 
   describe("searchProjects", () => {
@@ -1830,6 +1851,37 @@ describe("workspace subscription contract", () => {
     expect(malformed).not.toBeNull();
     expect(malformed?.availableActions.purchaseAutopilotRuns).toBe(false);
     expect(malformed?.autopilotAddon).toBeNull();
+  });
+
+  it("reads the trial's autopilot run limit, or none from an older or malformed summary", async () => {
+    const client = new ApiClient("https://api.example.test");
+    const base = {
+      entitlement, billing_interval: null, human_members: 2, seat_capacity: null,
+      cancel_at_period_end: false, grace_until: null, has_stripe_customer: false,
+      available_actions: { checkout: true, portal: false, purchase_seats: false, start_trial: true },
+    };
+    for (const [sent, expected] of [[40, 40], [undefined, null], ["many", null], [-1, null]]) {
+      stubFetchJson({ ...base, autopilot_trial_runs: sent });
+      const summary = await client.getWorkspaceSubscriptionSummary();
+      expect(summary).not.toBeNull();
+      expect(summary?.autopilotTrialRuns ?? null).toBe(expected);
+    }
+  });
+
+  it("reads when the counted autopilot usage began, or nothing from an older or malformed summary", async () => {
+    const client = new ApiClient("https://api.example.test");
+    const base = {
+      entitlement, billing_interval: null, human_members: 2, seat_capacity: null,
+      cancel_at_period_end: false, grace_until: null, has_stripe_customer: false,
+      available_actions: { checkout: true, portal: false, purchase_seats: false },
+    };
+    const start = "2026-11-10T12:30:00.5Z";
+    for (const [sent, expected] of [[start, start], [undefined, null], [7, null]]) {
+      stubFetchJson({ ...base, autopilot_period_start: sent });
+      const summary = await client.getWorkspaceSubscriptionSummary();
+      expect(summary).not.toBeNull();
+      expect(summary?.autopilotPeriodStart ?? null).toBe(expected);
+    }
   });
 
   it("reads optional upgrade capacities without invalidating older or malformed summaries", async () => {

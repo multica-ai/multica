@@ -296,7 +296,8 @@ function WakeupRow({
               {t(($) => $.wakeups.source_run)}: {wakeup.filter_task_id}
             </p>
           )}
-          {wakeup.next_fire_at && (
+          {/* On an event rule this is when the platform next checks its condition. */}
+          {wakeup.kind !== "event" && wakeup.next_fire_at && (
             <p className="text-caption text-muted-foreground">
               {new Date(wakeup.next_fire_at).toLocaleString(undefined, {
                 timeZone: viewTZ,

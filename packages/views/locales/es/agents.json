@@ -75,7 +75,9 @@
     "fallback_runtime_cloud": "Nube",
     "actions_aria": "Acciones de fila",
     "task_count_one": "{{count}} ejecución",
-    "task_count_other": "{{count}} ejecuciones"
+    "task_count_other": "{{count}} ejecuciones",
+    "queued_count_one": "{{count}} en cola",
+    "queued_count_other": "{{count}} en cola"
   },
   "activity_tooltip": {
     "last_7_days": "Últimos 7 días",
@@ -145,7 +147,7 @@
     "archive_failed_toast": "No se ha podido archivar el agente",
     "agent_restored_toast": "Agente restaurado",
     "restore_failed_toast": "No se ha podido restaurar el agente",
-    "dm": "Mensaje directo",
+    "dm": "Nuevo chat con {{name}}",
     "dm_no_permission_toast": "No tienes acceso para chatear con este agente.",
     "runtime_required_toast": "Vincula un runtime antes de ejecutar este agente.",
     "assign_work": "Asignar trabajo",
@@ -995,6 +997,7 @@
       "runtime_reconnect_timeout": "El daemon no se reconectó a tiempo",
       "runtime_recovery": "El daemon se reinició",
       "runtime_access_revoked": "Acceso al runtime revocado",
+      "project_access_revoked": "Acceso al proyecto perdido",
       "timeout": "La ejecución agotó el tiempo",
       "cleanup_unconfirmed": "No se pudo confirmar que el proceso del agente se detuvo",
       "cleanup_blocked": "Una ejecución previa puede seguir activa; reinicia a mano",

@@ -72,6 +72,7 @@ export type WSEventType =
   | "chat:message"
   | "chat:done"
   | "chat:reply_notification"
+  | "chat:project_activity"
   | "chat:quick_actions"
   | "chat:cancel_finalized"
   | "chat:wakeup_changed"
@@ -83,6 +84,7 @@ export type WSEventType =
   | "project:updated"
   | "project:deleted"
   | "project:members_changed"
+  | "project:access_revoked"
   | "project_resource:created"
   | "project_resource:updated"
   | "project_resource:deleted"
@@ -116,7 +118,8 @@ export type WSEventType =
   | "pull_request:linked"
   | "pull_request:updated"
   | "pull_request:unlinked"
-  | "environment:changed";
+  | "environment:changed"
+  | "wakeup:changed";
 
 export interface WSMessage<T = unknown> {
   type: WSEventType;
@@ -227,6 +230,12 @@ export interface IssueViewPreferenceChangedPayload {
 
 export interface AgentStatusPayload {
   agent: Agent;
+  /**
+   * Present and true on task-lifecycle status reconciliations where only
+   * `agent.status` and `agent.updated_at` changed. Clients can patch cached
+   * agent entries in place instead of refetching the workspace agent list.
+   */
+  status_only?: boolean;
 }
 
 export interface AgentCreatedPayload {
@@ -679,6 +688,11 @@ export interface ProjectMembersChangedPayload {
   project_id: string;
 }
 
+/** This member can no longer see the project; sent to them alone. */
+export interface ProjectAccessRevokedPayload {
+  project_id: string;
+}
+
 export interface ProjectResourceCreatedPayload {
   project_id: string;
   resource: ProjectResource;
@@ -799,6 +813,7 @@ export interface WSEventPayloadMap {
   "chat:message": ChatMessageEventPayload;
   "chat:done": ChatDonePayload;
   "chat:reply_notification": ChatReplyNotificationPayload;
+  "chat:project_activity": Pick<ChatReplyNotificationPayload, "workspace_id" | "chat_session_id" | "message_id">;
   "chat:quick_actions": ChatQuickActionsPayload;
   "chat:cancel_finalized": ChatCancelFinalizedPayload;
   "chat:wakeup_changed": ChatWakeupChangedPayload;
@@ -810,6 +825,7 @@ export interface WSEventPayloadMap {
   "project:updated": ProjectUpdatedPayload;
   "project:deleted": ProjectDeletedPayload;
   "project:members_changed": ProjectMembersChangedPayload;
+  "project:access_revoked": ProjectAccessRevokedPayload;
   "project_resource:created": ProjectResourceCreatedPayload;
   "project_resource:updated": ProjectResourceUpdatedPayload;
   "project_resource:deleted": ProjectResourceDeletedPayload;
@@ -840,6 +856,8 @@ export interface WSEventPayloadMap {
   "pull_request:updated": unknown;
   "pull_request:unlinked": unknown;
   "environment:changed": { issue_id: string };
+  /** Without `issue_id` the change reaches every issue in the workspace. */
+  "wakeup:changed": { issue_id?: string };
 }
 
 /**

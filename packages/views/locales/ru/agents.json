@@ -79,7 +79,11 @@
     "task_count_one": "{{count}} запуск",
     "task_count_other": "{{count}} запуска",
     "task_count_few": "{{count}} запуска",
-    "task_count_many": "{{count}} запусков"
+    "task_count_many": "{{count}} запусков",
+    "queued_count_one": "{{count}} в очереди",
+    "queued_count_other": "{{count}} в очереди",
+    "queued_count_few": "{{count}} в очереди",
+    "queued_count_many": "{{count}} в очереди"
   },
   "activity_tooltip": {
     "last_7_days": "Последние 7 дней",
@@ -161,7 +165,7 @@
     "archive_failed_toast": "Не удалось архивировать агента",
     "agent_restored_toast": "Агент восстановлен",
     "restore_failed_toast": "Не удалось восстановить агента",
-    "dm": "Личное сообщение",
+    "dm": "Новый чат с {{name}}",
     "dm_no_permission_toast": "У вас нет доступа к чату с этим агентом.",
     "runtime_required_toast": "Привяжите среду выполнения перед запуском этого агента.",
     "assign_work": "Назначить работу",
@@ -1080,6 +1084,7 @@
       "runtime_reconnect_timeout": "Демон не переподключился вовремя",
       "runtime_recovery": "Демон перезапущен",
       "runtime_access_revoked": "Доступ к среде выполнения отозван",
+      "project_access_revoked": "Доступ к проекту потерян",
       "timeout": "Истекло время выполнения запуска",
       "cleanup_unconfirmed": "Не удалось подтвердить остановку процесса агента",
       "cleanup_blocked": "Прошлый запуск может идти; перезапустите вручную",

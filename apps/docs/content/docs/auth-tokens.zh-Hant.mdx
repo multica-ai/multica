@@ -9,7 +9,7 @@ import { Callout } from "fumadocs-ui/components/callout";
 
 ## 瀏覽器登入會話
 
-透過信箱驗證碼或 Google 登入後，Multica 會把 JWT 儲存到名為 `multica_auth` 的 HttpOnly cookie 中。瀏覽器自動攜帶它，JavaScript 無法直接讀取。
+透過信箱驗證碼、Google 或[通行密鑰](/two-step-verification)登入後，Multica 會把 JWT 儲存到名為 `multica_auth` 的 HttpOnly cookie 中。瀏覽器自動攜帶它，JavaScript 無法直接讀取。
 
 會話預設有效 30 天，但這不是從登入起算的倒計時：持續使用的會話會在到期前自動續期，所以不需要每隔一段時間重新登入一次。續期只在剩餘有效期過半之後才發生，因此閒置的會話可能在最後一次使用後不到 30 天就失效。自託管管理員可以透過 `AUTH_TOKEN_TTL` 調整有效期，見[登入與註冊](/auth-setup#登入有效期)。退出登入會清除當前瀏覽器的認證與 CSRF cookie。
 
@@ -91,6 +91,9 @@ API 請求按呼叫方限流，演算法是漏桶：每個桶裝得下一小時�
 | `X-RateLimit-Requests-Limit` | 每小時允許的請求數 |
 | `X-RateLimit-Requests-Remaining` | 現在還能發出的請求數 |
 | `X-RateLimit-Requests-Reset` | 桶重新裝滿的時間，UTC 毫秒時間戳 |
+| `X-RateLimit-Requests-Cost` | 大回應個人訪問令牌請求消耗的額度單位（大於 `1` 時回傳） |
+
+對個人訪問令牌而言，不超過 64 KiB 的回應計為 `1` 次請求，更大的回應按每 64 KiB（未壓縮）折算 `1` 個額度單位；對同一 issue 反覆拉取大體積評論列表還受單獨的單 issue 小時限額約束，請改用 `--since <RFC3339>` 或 `--roots-only --summary` 增量/摘要讀取。
 
 超出額度的請求會收到 HTTP `429`，帶有以秒為單位的 `Retry-After` header，內文類似：
 

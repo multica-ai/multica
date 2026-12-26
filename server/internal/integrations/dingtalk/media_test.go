@@ -25,7 +25,7 @@ import (
 )
 
 var (
-	pngBytes  = append([]byte{0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A}, make([]byte, 64)...)
+	pngBytes  = []byte("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x50\x00\x00\x00\x28\x08\x02\x00\x00\x00\xe6\x02\xea\x56") // 80x40
 	jpegBytes = append([]byte{0xFF, 0xD8, 0xFF, 0xE0}, make([]byte, 64)...)
 	svgBytes  = []byte(`<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>`)
 )
@@ -275,6 +275,9 @@ func TestMediaResolver_HappyPathAndIntentLedger(t *testing.T) {
 	}
 	if got.MediaRefs[0].MimeType != "image/png" || got.MediaRefs[1].MimeType != "image/jpeg" {
 		t.Fatalf("mime types = %q/%q", got.MediaRefs[0].MimeType, got.MediaRefs[1].MimeType)
+	}
+	if size := got.MediaRefs[0].ImageSize; size.Width != 80 || size.Height != 40 {
+		t.Fatalf("image size = %+v, want 80x40", size)
 	}
 	if got.MediaRefs[0].InlinePlaceholder != "[Image]" || got.MediaRefs[0].InlineIndex != 0 ||
 		got.MediaRefs[1].InlinePlaceholder != "[Image]" || got.MediaRefs[1].InlineIndex != 1 {

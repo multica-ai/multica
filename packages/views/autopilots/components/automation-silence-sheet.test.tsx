@@ -99,6 +99,17 @@ describe("QuietHoursOverrideControl", () => {
     fireEvent.click(screen.getByRole("button", { name: "Use default" }));
     expect(onSave).toHaveBeenCalledWith(null);
   });
+
+  it("saves an edited window when the page goes away", () => {
+    const onSave = vi.fn();
+    wrap(<QuietHoursOverrideControl value={wsDefaultQuiet} workspaceDefault={null} onSave={onSave} />);
+
+    fireEvent.keyDown(screen.getByRole("textbox", { name: "Window start hour" }), { key: "ArrowDown" });
+    expect(onSave).not.toHaveBeenCalled();
+    fireEvent(window, new Event("pagehide"));
+
+    expect(onSave).toHaveBeenCalledExactlyOnceWith({ ...wsDefaultQuiet, start: "22:00" });
+  });
 });
 
 describe("WorkspaceQuietHoursPopover permissions", () => {

@@ -50,6 +50,7 @@ func TestAgentActivityWindowIndexes(t *testing.T) {
 			t.Fatalf("fixture: %v\n%s", err, stmt)
 		}
 	}
+	waitAllVisible(t, ctx, pool, "agent_task_queue")
 
 	activity := readNamedQuery(t, "agent.sql", "GetWorkspaceAgentActivity30d :many")
 	runCounts := readNamedQuery(t, "agent.sql", "GetWorkspaceAgentRunCounts :many")

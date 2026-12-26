@@ -44,10 +44,10 @@ const (
 	// Member-private: delivered only to an authorized issue owner (creator or
 	// requester who can read the issue) when an issue task completes cleanly.
 	// Keeps workspace-wide task:completed free of user ownership metadata.
-	EventTaskOwnerCompleted        = "task:owner_completed"
-	EventTaskFailed                = "task:failed"    // running → failed
-	EventTaskMessage               = "task:message"
-	EventTaskCancelled             = "task:cancelled" // * → cancelled
+	EventTaskOwnerCompleted = "task:owner_completed"
+	EventTaskFailed         = "task:failed" // running → failed
+	EventTaskMessage        = "task:message"
+	EventTaskCancelled      = "task:cancelled" // * → cancelled
 
 	// Inbox events
 	EventInboxNew           = "inbox:new"
@@ -92,8 +92,9 @@ const (
 	EventSkillDeleted = "skill:deleted"
 
 	// Chat events
-	EventChatMessage = "chat:message"
-	EventChatDone    = "chat:done"
+	EventChatMessage         = "chat:message"
+	EventProjectChatActivity = "chat:project_activity"
+	EventChatDone            = "chat:done"
 	// Bounded owner-only alert; unlike chat content, delivered across workspaces.
 	EventChatReplyNotification = "chat:reply_notification"
 	// EventChatQuickActions supplements a finished turn with follow-up
@@ -124,6 +125,11 @@ const (
 	// EventProjectMembersChanged carries {project_id}: a private project's
 	// member list changed (MUL-8472).
 	EventProjectMembersChanged = "project:members_changed"
+
+	// EventProjectAccessRevoked carries {project_id} to one member who can no
+	// longer see that project. The project's own events stop reaching them, so
+	// this is what tells their open pages to refresh.
+	EventProjectAccessRevoked = "project:access_revoked"
 
 	// Label events
 	EventLabelCreated       = "label:created"
@@ -236,6 +242,12 @@ const (
 	// An issue's local environments changed: one started, stopped, changed
 	// state, or its daemon stopped reporting it.
 	EventEnvironmentChanged = "environment:changed"
+
+	// An issue's wakeup rules changed without a timeline entry: an edit, a
+	// schedule that moved on, an error noted or cleared. Entries announce
+	// themselves with activity:created. Without an issue_id the workspace
+	// default of the platform's rules changed, which reaches every issue.
+	EventWakeupChanged = "wakeup:changed"
 
 	// VCS integration events (Forgejo / Gitea / GitLab)
 	EventVCSConnectionCreated = "vcs_connection:created"

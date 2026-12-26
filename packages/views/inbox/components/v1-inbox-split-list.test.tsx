@@ -1,8 +1,8 @@
 import type { ReactNode, RefObject } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/react-query";
-import type { VirtuosoHandle } from "react-virtuoso";
+import type { InboxListHandle, InboxListSection } from "./inbox-list";
 import { I18nProvider } from "@multica/core/i18n/react";
 import { WorkspaceSlugProvider } from "@multica/core/paths";
 import type { InboxItem } from "@multica/core/types";
@@ -10,9 +10,11 @@ import { RESOURCES } from "../../locales";
 import { NavigationProvider } from "../../navigation";
 import { InboxContextMenuProvider } from "./inbox-context-menu";
 import { V1InboxSplitList } from "./v1-inbox-split-list";
+import { InboxRowTime, InboxTimeSamples, useInboxTimeSamples, useTimeAgo } from "./inbox-row-time";
 import type { V1InboxWorkingEntry } from "./v1-inbox-sections";
 
-const virtuosoScrollIntoView = vi.hoisted(() => vi.fn());
+const revealRow = vi.hoisted(() => vi.fn());
+const scrollToSection = vi.hoisted(() => vi.fn());
 const prefState = vi.hoisted(() => ({
   userId: "u-1",
   remoteByUserWs: new Map<string, Record<string, unknown>>(),
@@ -57,26 +59,24 @@ vi.mock("@multica/core/issue-views/preferences", () => ({
 vi.mock("./inbox-list", () => ({
   InboxList: ({
     items,
+    compact,
     section,
     onSelect,
     emptyLabel,
     emptyAction,
     emptyContent,
-    virtuosoRef,
+    listRef,
   }: {
     items: InboxItem[];
-    section?: { at: number; header: ReactNode };
+    compact?: boolean;
+    section?: InboxListSection;
     onSelect: (item: InboxItem) => void;
     emptyLabel?: string;
     emptyAction?: ReactNode;
     emptyContent?: ReactNode;
-    virtuosoRef?: RefObject<VirtuosoHandle | null>;
+    listRef?: RefObject<InboxListHandle | null>;
   }) => {
-    if (virtuosoRef) {
-      (virtuosoRef as { current: VirtuosoHandle | null }).current = {
-        scrollIntoView: virtuosoScrollIntoView,
-      } as unknown as VirtuosoHandle;
-    }
+    if (listRef) listRef.current = { revealRow, scrollToSection };
     if (items.length === 0 && emptyContent) {
       return <div data-testid="mock-needs-me-list">{emptyContent}</div>;
     }
@@ -89,7 +89,11 @@ vi.mock("./inbox-list", () => ({
       );
     }
     return (
-      <div data-testid="mock-needs-me-list">
+      <div
+        data-testid="mock-needs-me-list"
+        data-compact={compact}
+        onScroll={(e) => section?.onBelowChange?.(e.currentTarget.scrollTop === 0)}
+      >
         {items.map((item, index) => (
           <div key={item.id}>
             {index === section?.at && section.header}
@@ -101,10 +105,6 @@ vi.mock("./inbox-list", () => ({
       </div>
     );
   },
-}));
-
-vi.mock("./inbox-list-item", () => ({
-  useTimeAgo: () => () => "just now",
 }));
 
 vi.mock("@multica/core/issues/queries", () => ({
@@ -208,8 +208,31 @@ describe("V1InboxSplitList", () => {
   beforeEach(() => {
     prefState.userId = "u-1";
     prefState.remoteByUserWs.clear();
-    virtuosoScrollIntoView.mockClear();
+    revealRow.mockClear();
     indicatorPropsSpy.mockClear();
+  });
+
+  it("applies notification density to Needs me and Updates only in the saved workspace", async () => {
+    prefState.remoteByUserWs.set("u-1:ws-1", { inboxNotificationsCompact: true });
+    const qc = new QueryClient();
+    const list = (wsId: string) => wrap(
+      <V1InboxSplitList
+        wsId={wsId}
+        needsMeItems={[makeItem({ id: "ask", issue_id: "a" })]}
+        updateItems={[makeItem({ id: "update", issue_id: "b" })]}
+        workingEntries={[]}
+        selectedKey=""
+        onSelect={vi.fn()}
+        onSelectIssue={vi.fn()}
+        onAction={vi.fn()}
+      />,
+      qc,
+    );
+    const { rerender } = render(list("ws-1"));
+    const compact = () => screen.getByTestId("mock-needs-me-list").getAttribute("data-compact");
+    await waitFor(() => expect(compact()).toBe("true"));
+    rerender(list("ws-2"));
+    await waitFor(() => expect(compact()).toBe("false"));
   });
 
   it("renders Needs me items on top, persists manual Working collapse across refresh, and isolates across accounts", async () => {
@@ -468,9 +491,9 @@ describe("V1InboxSplitList", () => {
 
     // ArrowUp from Working[0] steps back to Needs me[1] and scrolls Virtuoso to index 1.
     onSelect.mockClear();
-    virtuosoScrollIntoView.mockClear();
+    revealRow.mockClear();
     fireEvent.keyDown(splitList, { key: "ArrowUp" });
-    expect(virtuosoScrollIntoView).toHaveBeenCalledWith({ index: 1 });
+    expect(revealRow).toHaveBeenCalledWith(1, undefined);
     expect(onSelect).toHaveBeenCalledWith(needsMe[1]);
 
     // Arrow keys inside the sibling detail textarea must not be intercepted.
@@ -513,11 +536,42 @@ describe("V1InboxSplitList", () => {
     fireEvent.keyDown(container.querySelector('[data-slot="v1-inbox-split-list"]')!, { key: "ArrowDown" });
     expect(onSelect).toHaveBeenLastCalledWith(news);
 
-    // Nothing to do: one quiet line says so, above the news.
+    // No extra row should push Updates down while the last request exits.
     rerender(list([]));
-    expect(
-      follows(screen.getByText("Nothing waiting on you"), container.querySelector('[data-slot="v1-inbox-updates"]')!),
-    ).toBe(true);
+    expect(screen.queryByText("Nothing waiting on you")).toBeNull();
+    expect(container.querySelector('[data-slot="v1-inbox-updates"]')).toHaveTextContent(/^Updates.*1$/);
+  });
+
+  it("jumps to offscreen Updates without opening or reading the preview", async () => {
+    const onSelect = vi.fn();
+    const latest = makeItem({ id: "up", issue_id: "news", type: "new_comment", title: "New reply" });
+    const list = (read: boolean) => wrap(
+      <V1InboxSplitList
+        wsId="ws-1"
+        needsMeItems={[makeItem({})]}
+        updateItems={[
+          makeItem({ id: "seen", issue_id: "seen", title: "Already read", read: true }),
+          { ...latest, read },
+        ]}
+        workingEntries={[]}
+        selectedKey="issue-1"
+        onSelect={onSelect}
+        onSelectIssue={vi.fn()}
+        onAction={vi.fn()}
+      />,
+    );
+    const { rerender } = render(list(true));
+    const scroller = screen.getByTestId("mock-needs-me-list");
+    const button = () => screen.queryByRole("button", { name: /Updates.*New reply/ });
+    fireEvent.scroll(scroller);
+    expect(button()).toBeNull();
+    rerender(list(false));
+    expect(button()).toHaveTextContent(/Updates.*1.*New reply/);
+    fireEvent.click(button()!);
+    expect(scrollToSection).toHaveBeenCalledOnce();
+    expect(onSelect).not.toHaveBeenCalled();
+    fireEvent.scroll(scroller, { target: { scrollTop: 500 } });
+    await waitFor(() => expect(button()).toBeNull());
   });
 
   it("keeps Working anchored to the bottom when Needs me is empty and shows calm caught-up empty state", () => {
@@ -846,6 +900,61 @@ describe("V1InboxSplitList", () => {
     expect(container.querySelector('[data-slot="v1-inbox-working-pulse"]')).toBeNull();
   });
 
+  it("sizes times across sections using the displayed Working task time", () => {
+    const now = Date.now();
+    const recent = makeItem({ created_at: new Date(now - 180_000).toISOString() });
+    const old = makeItem({ created_at: new Date(now - 1234 * 86_400_000).toISOString() });
+    const entry: V1InboxWorkingEntry = {
+      kind: "inbox",
+      key: "iss-1",
+      issueId: "iss-1",
+      item: recent,
+      taskCreatedAt: new Date(now - 2345 * 86_400_000).toISOString(),
+    };
+    const { result, rerender } = renderHook(
+      (compact: boolean) => useInboxTimeSamples([recent], [old], compact ? undefined : [entry]),
+      { initialProps: true, wrapper: ({ children }) => wrap(children) },
+    );
+    expect(result.current.split("\n")).toEqual(["59m", "23h", "1234d"]);
+    rerender(false);
+    expect(result.current.split("\n")).toEqual(["59m", "23h", "2345d"]);
+  });
+
+  it("keeps the time column stable on arrival and after a read update past one minute", () => {
+    const now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+    const existing = makeItem({ created_at: new Date(now - 31 * 60_000).toISOString() });
+    const incoming = makeItem({ id: "new", created_at: new Date(now).toISOString() });
+
+    function Rows({ items }: { items: InboxItem[] }) {
+      const samples = useInboxTimeSamples(items);
+      const timeAgo = useTimeAgo();
+      return (
+        <InboxTimeSamples value={samples}>
+          {items.map((item) => <InboxRowTime key={item.id} createdAt={item.created_at} />)}
+          <span>{timeAgo(items[0]!.created_at)}</span>
+        </InboxTimeSamples>
+      );
+    }
+
+    try {
+      const { rerender, container } = render(wrap(<Rows items={[existing]} />));
+      const column = () => Array.from(container.querySelectorAll("[data-time-samples]"));
+      const samples = column()[0]!.getAttribute("data-time-samples");
+      rerender(wrap(<Rows items={[incoming, existing]} />));
+      expect(screen.getByText("just now")).toBeTruthy();
+      expect(column().map((el) => el.textContent)).toEqual(["1m", "31m"]);
+      for (const el of column()) expect(el).toHaveAttribute("data-time-samples", samples);
+
+      clock.mockReturnValue(now + 61_000);
+      rerender(wrap(<Rows items={[{ ...incoming, read: true }, existing]} />));
+      expect(column().map((el) => el.textContent)).toEqual(["1m", "32m"]);
+      for (const el of column()) expect(el).toHaveAttribute("data-time-samples", samples);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   it("toggles Compact view and Show all workspace via the Working settings popover, deduping standard-row agent avatars", async () => {
     const workingItem = makeItem({
       id: "wk-1",
@@ -902,6 +1011,7 @@ describe("V1InboxSplitList", () => {
     );
 
     // Compact mode is on by default, and workspace-other entries render under the divider.
+    expect(container.querySelector("[data-time-samples]")).toBeNull();
     expect(container.querySelector('[data-slot="v1-inbox-working"]')?.getAttribute("data-working-density")).toBe("compact");
     expect(screen.getByText("Queued")).toBeTruthy();
     expect(container.querySelector('[data-slot="v1-inbox-working-workspace-divider"]')).toHaveTextContent(
@@ -925,7 +1035,7 @@ describe("V1InboxSplitList", () => {
     );
     expect(prefState.remoteByUserWs.get("u-1:ws-1")?.inboxWorkingCompact).toBe(false);
     const standardInboxRow = screen.getByTestId("working-row-iss-1");
-    expect(standardInboxRow).toBeTruthy();
+    expect(standardInboxRow.querySelector("[data-time-samples]")).toHaveClass("text-right", "tabular-nums");
     // Standard mode renders the active agent's avatar (not the stale notification actor) and dedupes it.
     const standardInboxAvatar = standardInboxRow.querySelector('[data-testid="working-avatar"]');
     expect(standardInboxAvatar?.getAttribute("data-actor-type")).toBe("agent");

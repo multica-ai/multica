@@ -201,6 +201,7 @@ func TestChildDoneWakeupPrivateProjectNeedsTheAgentOwner(t *testing.T) {
 			// The parent's creator is in the project, so the agent's owner
 			// is the only principal the project can stop.
 			f.addToProject(t, f.UserID)
+			f.allowMember(t, f.agent, f.UserID)
 			f.Exec(t, "UPDATE issue SET status='in_progress',assignee_type='agent',assignee_id=$2,creator_id=$3 WHERE id=$1", f.issue, f.agent, f.UserID)
 			child := f.Issue(t, "pp-run child", testutil.Cols{"parent_issue_id": f.issue, "project_id": f.project, "status": "in_progress"})
 			f.Cleanup(t, "DELETE FROM issue_child_event WHERE parent_id=$1", f.issue)

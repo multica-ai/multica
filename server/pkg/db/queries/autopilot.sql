@@ -263,9 +263,20 @@ WHERE id = $1;
 -- Such a change governs every trigger's future runs, so responsibility transfers to
 -- the editing member for all of them; a per-trigger edit uses the single-trigger
 -- variant so it never reassigns another trigger (MUL-4302).
-UPDATE autopilot_trigger
+--
+-- Rows are locked in id order, as in RefreshTriggersNextRun: the two can cover
+-- the same triggers at once, and opposite orders deadlock.
+WITH locked AS (
+    SELECT id FROM autopilot_trigger
+    WHERE autopilot_id = $1
+    ORDER BY id
+    FOR NO KEY UPDATE
+)
+UPDATE autopilot_trigger t
 SET published_by_type = $2, published_by_id = $3, updated_at = now()
-WHERE autopilot_id = $1;
+FROM locked
+WHERE t.autopilot_id = $1
+  AND t.id = locked.id;
 
 -- name: LockAutopilotTriggerForUpdate :one
 SELECT * FROM autopilot_trigger
@@ -335,19 +346,50 @@ SET next_run_at = sqlc.narg('next_run_at'),
     updated_at = now()
 WHERE id = $1;
 
--- name: ListScheduleTriggersInheritingWorkspaceQuietHours :many
--- Lists schedule triggers in a workspace whose autopilot inherits the
--- workspace-level default quiet hours (autopilot.quiet_hours IS NULL), so
--- updating workspace automation_quiet_hours can refresh their next_run_at.
-SELECT t.id, t.cron_expression, t.timezone
-FROM autopilot_trigger t
-JOIN autopilot a ON a.id = t.autopilot_id
-WHERE a.workspace_id = $1
-  AND a.status != 'archived'
-  AND a.quiet_hours IS NULL
-  AND t.kind = 'schedule'
-  AND t.cron_expression IS NOT NULL
-  AND t.cron_expression <> '';
+-- name: RefreshTriggersNextRun :exec
+-- Batch form of SetTriggerNextRunOnly: next_run_ats[i] belongs to
+-- trigger_ids[i]. A row that already holds its value is not written again.
+-- Rows are locked in id order, so statements covering the same triggers cannot
+-- deadlock; a transaction that runs several batches must pass ascending ids.
+-- The UPDATE repeats the id filter because, with the join alone, the planner can
+-- read the whole table to find the locked rows.
+WITH locked AS (
+    SELECT id FROM autopilot_trigger
+    WHERE id = ANY(@trigger_ids::uuid[])
+    ORDER BY id
+    FOR NO KEY UPDATE
+), refreshed AS (
+    SELECT unnest(@trigger_ids::uuid[]) AS id,
+           unnest(@next_run_ats::timestamptz[]) AS next_run_at
+)
+UPDATE autopilot_trigger t
+SET next_run_at = refreshed.next_run_at,
+    updated_at = now()
+FROM locked
+JOIN refreshed ON refreshed.id = locked.id
+WHERE t.id = ANY(@trigger_ids::uuid[])
+  AND t.id = locked.id
+  AND t.next_run_at IS DISTINCT FROM refreshed.next_run_at;
+
+-- name: ListAutopilotIDsInheritingWorkspaceQuietHours :many
+-- The autopilots a change of the workspace's default quiet hours applies to.
+-- Their triggers are read separately, by autopilot id: autopilot_trigger has no
+-- workspace_id, and a generic plan for the join reads every workspace's rows.
+SELECT id FROM autopilot
+WHERE workspace_id = $1
+  AND status != 'archived'
+  AND quiet_hours IS NULL;
+
+-- name: ListScheduleTriggersForAutopilots :many
+-- Schedule triggers whose next_run_at depends on their autopilot's quiet hours.
+-- idx_autopilot_trigger_autopilot supports ANY($1). In id order, the order
+-- RefreshTriggersNextRun needs across batches.
+SELECT id, cron_expression::text AS cron_expression, COALESCE(NULLIF(timezone, ''), 'UTC')::text AS timezone
+FROM autopilot_trigger
+WHERE autopilot_id = ANY(@autopilot_ids::uuid[])
+  AND kind = 'schedule'
+  AND cron_expression <> ''
+ORDER BY id;
 
 -- name: GetWebhookTriggerByToken :one
 -- Look up a webhook trigger by its public bearer token. Joined to autopilot
@@ -656,6 +698,10 @@ RETURNING *;
 -- The CTE sequence is: update the run, lock a still-reserved slot, finalize
 -- that slot exactly once, then move one unit from reserved_count to either
 -- used_count (consume) or nowhere (release). used_count never decreases.
+-- free_request_key is only for the dispatch that is ending its own run: it lets
+-- the same request be tried again, provided the run has created nothing. That is
+-- decided here, once: later the links prove nothing, because deleting the issue
+-- clears them and removes its tasks.
 WITH updated_run AS (
     UPDATE autopilot_run AS ar
     SET status = @terminal_status::text,
@@ -671,6 +717,17 @@ WITH updated_run AS (
         reason_code = CASE
             WHEN @terminal_status::text IN ('failed', 'skipped') THEN sqlc.narg('reason_code')::text
             ELSE ar.reason_code
+        END,
+        idempotency_key = CASE
+            WHEN @free_request_key::boolean
+                AND ar.status NOT IN ('completed', 'failed', 'skipped')
+                AND ar.issue_id IS NULL
+                AND ar.task_id IS NULL
+                AND NOT EXISTS (
+                    SELECT 1 FROM agent_task_queue task WHERE task.autopilot_run_id = ar.id
+                )
+            THEN NULL
+            ELSE ar.idempotency_key
         END
     WHERE ar.id = @run_id
     RETURNING ar.*

@@ -293,7 +293,7 @@ func TestIssueBlockerDeletionAndWorkspaceIsolation(t *testing.T) {
 		t.Fatalf("cross-workspace reference = %v", err)
 	}
 	// The database change is observed without a materialized stage edge.
-	f.Exec(t, testutil.DeleteIssueByID, earlier)
+	f.execAs(t, "member", f.UserID, "", testutil.DeleteIssueByID, earlier)
 	if n := f.Count(t, "SELECT count(*) FROM issue_child_event WHERE parent_id=$1 AND child_id=$2 AND kind='detached'", parent, earlier); n != 1 {
 		t.Fatalf("delete recorded %d detached events", n)
 	}

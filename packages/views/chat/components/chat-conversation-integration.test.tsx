@@ -28,6 +28,7 @@ import projects from "../../locales/en/projects.json";
 import { NavigationProvider, type NavigationAdapter } from "../../navigation";
 import { ChatPage } from "../chat-page";
 import { ChatWindow } from "./chat-window";
+import { resetChatViewMemory } from "./chat-view-memory";
 import { ProjectWorkbenchChat } from "../../projects/components/project-workbench-chat";
 
 const mocks = vi.hoisted(() => ({
@@ -114,24 +115,23 @@ vi.mock("@multica/ui/hooks/use-mobile", () => ({
   useIsMobile: () => false,
   useIsCompact: () => false,
 }));
-vi.mock("react-virtuoso", () => ({
-  Virtuoso: ({
+vi.mock("./chat-virtual-list", () => ({
+  ChatVirtualList: ({
     data,
-    firstItemIndex = 0,
     itemContent,
-    computeItemKey,
-    followOutput,
+    footer,
+    following,
   }: {
-    data: unknown[];
-    firstItemIndex?: number;
+    data: { key: string }[];
     itemContent: (i: number, item: unknown) => ReactElement;
-    computeItemKey: (i: number, item: unknown) => string;
-    followOutput?: unknown;
+    footer: ReactElement;
+    following: boolean;
   }) => (
-    <div data-testid="virtuoso-list" ref={() => void mocks.listCommits.push({ rows: data.length, follows: Boolean(followOutput) })}>
+    <div ref={() => void mocks.listCommits.push({ rows: data.length, follows: following })}>
       {data.map((item, i) => (
-        <div key={computeItemKey(firstItemIndex + i, item)}>{itemContent(firstItemIndex + i, item)}</div>
+        <div key={item.key}>{itemContent(i, item)}</div>
       ))}
+      {footer}
     </div>
   ),
 }));
@@ -274,7 +274,6 @@ const agent: Agent = {
   runtime_id: "rt-1",
   name: "Lambda",
   description: "",
-  instructions: "",
   avatar_url: null,
   runtime_mode: "local",
   runtime_config: {},
@@ -766,6 +765,99 @@ describe("Shared conversation integration (in-flight Stop & messagesPage observe
     });
   });
 
+  describe("A sent message keeps the row it was first drawn in", () => {
+    const text = "check the last run";
+    const surfaces: [string, string, () => ReactNode][] = [
+      ["chat page", SESSION_A, () => <ChatPage />],
+      ["chat window", SESSION_A, () => { useChatStore.setState({ isOpen: true }); return <ChatWindow />; }],
+      ["project chat", SESSION_SPACE, () => (
+        <ProjectWorkbenchChat project={spaceProject} sessionId={SESSION_SPACE} onSwapLeadAgent={vi.fn()} />
+      )],
+    ];
+    const bubbles = () => [...document.querySelectorAll('[data-role="user"], [data-slot="chat-queue-bubble"]')];
+
+    function deferSend(sessionId: string) {
+      let resolve!: (value: unknown) => void;
+      mocks.sendChatMessage.mockReturnValueOnce(new Promise((r) => { resolve = r; }));
+      mocks.listChatMessagesPage.mockImplementation(async () => stored(sessionId));
+      return () => act(async () => {
+        resolve({ message_id: "msg-sent", task_id: TASK_1, created_at: "2026-12-20T00:02:00Z", supports_queue: true });
+      });
+    }
+    function stored(sessionId: string): ChatMessagesPage {
+      const messages = [assistantMessage(`msg-${sessionId}`, sessionId, "Earlier reply", "2026-12-20T00:01:00Z")];
+      if (mocks.sendChatMessage.mock.calls.length > 0) {
+        messages.push({ ...assistantMessage("msg-sent", sessionId, text, "2026-12-20T00:02:00Z"), role: "user", task_id: TASK_1 });
+      }
+      return {
+        messages,
+        limit: 50,
+        has_more: false,
+      };
+    }
+    function send() {
+      fireEvent.change(screen.getByTestId("chat-composer"), { target: { value: text } });
+      fireEvent.click(document.querySelector('[data-slot="chat-send-button"] button')!);
+    }
+    /** The realtime event, which can be ahead of the send response. */
+    const receive = (qc: QueryClient, sessionId: string) => act(() => {
+      qc.setQueryData(chatKeys.messagesPage(sessionId), { pages: [stored(sessionId)], pageParams: [null] });
+    });
+
+    beforeEach(() => {
+      resetChatViewMemory();
+      useChatStore.setState({ activeSessionId: SESSION_A });
+    });
+
+    it.each(surfaces)("%s: when the realtime message arrives before the send response", async (_label, sessionId, ui) => {
+      const qc = makeQueryClient();
+      const respond = deferSend(sessionId);
+      renderWithProviders(qc, ui());
+      send();
+      await waitFor(() => expect(bubbles()).toHaveLength(1));
+      const bubble = bubbles()[0];
+
+      receive(qc, sessionId);
+      expect(bubbles()).toEqual([bubble]);
+
+      await respond();
+      expect(bubbles()).toEqual([bubble]);
+    });
+
+    it.each(surfaces)("%s: when the send response arrives first", async (_label, sessionId, ui) => {
+      const qc = makeQueryClient();
+      const respond = deferSend(sessionId);
+      renderWithProviders(qc, ui());
+      send();
+      await waitFor(() => expect(bubbles()).toHaveLength(1));
+      const bubble = bubbles()[0];
+
+      await respond();
+      expect(bubbles()).toEqual([bubble]);
+    });
+
+    it.each(surfaces)("%s: when the message waits behind a running reply", async (_label, sessionId, ui) => {
+      const qc = makeQueryClient();
+      const running = { task_id: TASK_B, status: "running", supports_queue: true, queued_tasks: [] };
+      qc.setQueryData(chatKeys.pendingTask(sessionId), running);
+      mocks.getPendingChatTask.mockImplementation(async () => mocks.sendChatMessage.mock.calls.length === 0 ? running : {
+        ...running,
+        queued_tasks: [{ task_id: TASK_1, message_id: "msg-sent", status: "queued", created_at: "2026-12-20T00:02:00Z", content: text }],
+      });
+      const respond = deferSend(sessionId);
+      renderWithProviders(qc, ui());
+      send();
+      await waitFor(() => expect(bubbles()).toHaveLength(1));
+      const bubble = bubbles()[0];
+
+      receive(qc, sessionId);
+      expect(bubbles()).toEqual([bubble]);
+
+      await respond();
+      expect(bubbles()).toEqual([bubble]);
+    });
+  });
+
   describe("Quote reply", () => {
     const older = assistantMessage("msg-old", SESSION_A, "Plan A: **move** the toggle", "2026-12-20T00:00:30Z");
     const mine: ChatMessage = {
@@ -792,6 +884,7 @@ describe("Shared conversation integration (in-flight Stop & messagesPage observe
 
     beforeEach(() => {
       shell.workspaceV1 = true;
+      resetChatViewMemory();
       useChatStore.setState({ activeSessionId: SESSION_A });
     });
     afterEach(() => {
@@ -864,6 +957,79 @@ describe("Shared conversation integration (in-flight Stop & messagesPage observe
       expect([sentTo, text]).toEqual([SESSION_A, "change this"]);
       expect(options.quotedMessage).toEqual(enabled ? quote : undefined);
       expect(useChatStore.getState().inputDraftQuotes[SESSION_A]).toEqual(draftQuote);
+    });
+
+    describe("scroll position after sending", () => {
+      const EXTENT = 2000;
+      const VIEWPORT = 400;
+      const following = () => mocks.listCommits.at(-1)!.follows;
+
+      /** jsdom has no layout: give the list one, resting at the live end. */
+      function layOut() {
+        const el = document.querySelector<HTMLElement>("[data-tab-scroll-root]")!;
+        const at = { top: EXTENT - VIEWPORT, height: EXTENT };
+        Object.defineProperties(el, {
+          scrollHeight: { configurable: true, get: () => at.height },
+          clientHeight: { configurable: true, get: () => VIEWPORT },
+          scrollTop: { configurable: true, get: () => at.top, set: (v: number) => { at.top = v; } },
+        });
+        act(() => void el.dispatchEvent(new Event("scroll")));
+        return {
+          scrollUp: (px: number) => act(() => {
+            el.dispatchEvent(new WheelEvent("wheel", { deltaY: -px }));
+            at.top -= px;
+            el.dispatchEvent(new Event("scroll"));
+          }),
+        };
+      }
+      const quoteMessage = async () => {
+        fireEvent.click((await screen.findAllByRole("button", { name: "Reply" }))[0]!);
+      };
+      const annotate = async (sessionId: string) => {
+        act(() => void useCommentDraftStore.getState().addAnnotation(`chat:${sessionId}`, {
+          id: "ann-1", sourceCommentId: `msg-${sessionId}`, sourceActorName: "Lambda",
+          quote: "Reply", note: "Say more", start: 0, prefix: "", suffix: " in",
+        }));
+      };
+      async function send(sessionId: string, surface: ReactNode, { scrolledUp, quote }: {
+        scrolledUp: boolean;
+        quote?: (sessionId: string) => Promise<void>;
+      }) {
+        mocks.sendChatMessage.mockResolvedValue({
+          message_id: "msg-sent", task_id: TASK_1, created_at: "2026-12-20T00:03:00Z", supports_queue: true,
+        });
+        mocks.listChatMessagesPage.mockReturnValue(new Promise(() => {}));
+        renderWithProviders(makeQueryClient(), surface);
+        const list = layOut();
+        if (scrolledUp) {
+          list.scrollUp(600);
+          expect(following()).toBe(false);
+        }
+        await quote?.(sessionId);
+        fireEvent.change(composer(), { target: { value: "change this" } });
+        const button = screen.getByRole("button", { name: /^Send/ });
+        await waitFor(() => expect(button).not.toBeDisabled());
+        fireEvent.click(button);
+        await waitFor(() => expect(mocks.sendChatMessage).toHaveBeenCalledTimes(1));
+        await waitFor(() => expect(document.querySelectorAll('[data-role="user"]')).toHaveLength(1));
+      }
+
+      it.each(surfaces)("stays put for a message quote while reading history on the %s", async (_name, sessionId, surface) => {
+        await send(sessionId, surface(), { scrolledUp: true, quote: quoteMessage });
+        expect(following()).toBe(false);
+      });
+      it.each(surfaces)("stays put for an annotation while reading history on the %s", async (_name, sessionId, surface) => {
+        await send(sessionId, surface(), { scrolledUp: true, quote: annotate });
+        expect(following()).toBe(false);
+      });
+      it.each([["message quote", quoteMessage], ["annotation", annotate]])("keeps following at the live end after a %s", async (_name, quote) => {
+        await send(SESSION_A, <ChatPage />, { scrolledUp: false, quote });
+        expect(following()).toBe(true);
+      });
+      it("still returns to the live end for a message without a quote", async () => {
+        await send(SESSION_A, <ChatPage />, { scrolledUp: true });
+        expect(following()).toBe(true);
+      });
     });
 
     it("keeps one quote per chat and clears it without touching the text", () => {

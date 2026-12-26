@@ -2198,6 +2198,16 @@ var ErrChatTaskAgentArchived = errors.New("chat task: agent archived")
 // path returns a task row, not this error.
 var ErrChatTaskAgentNoRuntime = errors.New("chat task: agent has no runtime")
 
+// TaskAwaitsRuntime reports whether a queued task has to wait for its runtime
+// to come back online before anything can claim it.
+func (s *TaskService) TaskAwaitsRuntime(ctx context.Context, task db.AgentTaskQueue) (bool, error) {
+	rt, err := s.runtimeLookup().Get(ctx, task.RuntimeID)
+	if err != nil {
+		return false, fmt.Errorf("load task runtime: %w", err)
+	}
+	return rt.Status != "online", nil
+}
+
 // ErrChatQuickActionsNoTurn signals that a quick-actions regeneration was asked
 // for a session with no eligible assistant turn to resume from (empty session,
 // or the latest turn is a no_response / failure with nothing to suggest from).
@@ -2866,6 +2876,11 @@ func (s *TaskService) sendDirectChatMessage(
 			if projErr != nil {
 				return fmt.Errorf("reload project for chat send: %w", projErr)
 			}
+			chat, chatErr := ProjectChatForSession(ctx, qtx, proj, currentSession.ID)
+			if chatErr != nil {
+				return fmt.Errorf("resolve project chat for send: %w", chatErr)
+			}
+			proj = chat.Project
 			if proj.ArchivedAt.Valid || !proj.ChatSessionID.Valid || proj.ChatSessionID != currentSession.ID ||
 				!proj.LeadAgentID.Valid || proj.LeadAgentID != currentSession.AgentID {
 				return ErrProjectLeadInactive
@@ -3477,9 +3492,11 @@ func (s *TaskService) CancelTask(ctx context.Context, taskID pgtype.UUID) (*db.A
 // user's decision instead of recreating the task.
 // CancelClaimedTask cancels a task a claim handler rejected before launch,
 // fenced on the exact claim generation it was handed (see ClaimGenerationFence).
-func (s *TaskService) CancelClaimedTask(ctx context.Context, task db.AgentTaskQueue) (*db.AgentTaskQueue, error) {
+// An empty reason leaves the run without one.
+func (s *TaskService) CancelClaimedTask(ctx context.Context, task db.AgentTaskQueue, reason taskfailure.Reason) (*db.AgentTaskQueue, error) {
 	result, err := s.CancelTaskWithResult(ctx, task.ID, CancelTaskOptions{
 		ClientSupportsDraftRestore: true,
+		FailureReason:              reason.String(),
 		ClaimGeneration:            claimGenerationOf(task),
 	})
 	if err != nil {
@@ -4445,6 +4462,31 @@ func (s *TaskService) claimTask(ctx context.Context, agentID, runtimeID pgtype.U
 	return claimed, nil
 }
 
+// listClaimCandidates runs ListClaimCandidateAgents under a generic plan.
+// Planning it costs more than running it, and a daemon's runtime list is
+// usually shorter than the planner's guess for an array parameter, so the
+// default plan_cache_mode keeps choosing a custom plan and every poll would plan
+// the statement again (MUL-12282). Each pooled connection now plans it once;
+// either plan reads the queue one agent and runtime at a time.
+func (s *TaskService) listClaimCandidates(ctx context.Context, runtimeIDs []pgtype.UUID) ([]db.ListClaimCandidateAgentsRow, error) {
+	if s.TxStarter == nil {
+		return s.Queries.ListClaimCandidateAgents(ctx, runtimeIDs)
+	}
+	tx, err := s.TxStarter.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, forceGenericPlan); err != nil {
+		return nil, err
+	}
+	candidates, err := s.Queries.WithTx(tx).ListClaimCandidateAgents(ctx, runtimeIDs)
+	if err != nil {
+		return nil, err
+	}
+	return candidates, tx.Commit(ctx)
+}
+
 // ClaimTaskForRuntime claims the next runnable task for a runtime while
 // still respecting each agent's max_concurrent_tasks limit.
 //
@@ -4471,7 +4513,7 @@ func (s *TaskService) ClaimTaskForRuntime(ctx context.Context, runtimeID pgtype.
 			"outcome", outcome,
 			"total_ms", totalMs,
 			"list_pending_ms", listMs,
-			"list_pending_count", listCount,
+			"candidate_agents", listCount,
 			"agents_tried", tried,
 			"claim_loop_ms", loopMs,
 			"claimed", claimedFlag,
@@ -4543,16 +4585,16 @@ func (s *TaskService) ClaimTaskForRuntime(ctx context.Context, runtimeID pgtype.
 	preSelectVersion := emptyProbe.Version
 
 	t0 := time.Now()
-	tasks, err := s.Queries.ListQueuedClaimCandidatesByRuntime(ctx, runtimeID)
+	agents, err := s.listClaimCandidates(ctx, []pgtype.UUID{runtimeID})
 	listMs = time.Since(t0).Milliseconds()
-	listCount = len(tasks)
+	listCount = len(agents)
 	if err != nil {
 		outcome = "error_list"
 		s.recordClaimDecision(pgtype.UUID{}, runtimeID, outcome, claimScope{claimPath: claimPathRuntime}, claimDecisionDetail{})
-		return nil, fmt.Errorf("list queued claim candidates: %w", err)
+		return nil, fmt.Errorf("list claim candidate agents: %w", err)
 	}
 
-	if len(tasks) == 0 {
+	if len(agents) == 0 {
 		s.EmptyClaim.MarkEmpty(ctx, runtimeKey, preSelectVersion)
 		outcome = "empty_db"
 		s.recordClaimDecision(pgtype.UUID{}, runtimeID, outcome, claimScope{claimPath: claimPathRuntime}, claimDecisionDetail{})
@@ -4560,26 +4602,13 @@ func (s *TaskService) ClaimTaskForRuntime(ctx context.Context, runtimeID pgtype.
 	}
 
 	loopStart := time.Now()
-	triedAgents := map[string]struct{}{}
-	// Candidate rows per agent, counted before the loop so each claimTask call
-	// can report whether the runtime saw work for that agent (the #8551
-	// attribution split between candidates_blocked and no_candidates).
-	candidatesByAgent := make(map[string]int, len(tasks))
-	for i := range tasks {
-		candidatesByAgent[util.UUIDToString(tasks[i].AgentID)]++
-	}
 	var claimed *db.AgentTaskQueue
-	for _, candidate := range tasks {
-		agentKey := util.UUIDToString(candidate.AgentID)
-		if _, seen := triedAgents[agentKey]; seen {
-			continue
-		}
-		triedAgents[agentKey] = struct{}{}
+	for _, candidate := range agents {
 		tried++
 
 		task, err := s.claimTask(ctx, candidate.AgentID, runtimeID, claimScope{
-			claimPath:  claimPathRuntime,
-			candidates: candidatesByAgent[agentKey],
+			claimPath:    claimPathRuntime,
+			hasCandidate: true,
 		})
 		if err != nil {
 			loopMs = time.Since(loopStart).Milliseconds()
@@ -4595,14 +4624,14 @@ func (s *TaskService) ClaimTaskForRuntime(ctx context.Context, runtimeID pgtype.
 	if claimed != nil {
 		claimedFlag = true
 		outcome = "claimed"
-	} else if len(tasks) > 0 {
+	} else {
 		// Work was visible for at least one agent but every claim attempt lost
 		// (capacity cap, SQL serialization fence, or runtime binding). This is
 		// the key signal for attributing queue waits to a fence rather than to
 		// an empty queue (#8551).
 		slog.Debug("claim poll exhausted candidates without a claim",
 			"runtime_id", runtimeKey,
-			"candidates", len(tasks),
+			"candidate_agents", len(agents),
 		)
 	}
 
@@ -5106,8 +5135,8 @@ func (s *TaskService) ClaimTasksForRuntimesWithRecovery(ctx context.Context, run
 		return claimed, forceRechecked, nil
 	}
 
-	// 4. One candidate SELECT across the non-empty set.
-	candidates, err := s.Queries.ListQueuedClaimCandidatesByRuntimes(ctx, nonEmpty)
+	// 4. One candidate SELECT across the non-empty set, one row per agent.
+	candidates, err := s.listClaimCandidates(ctx, nonEmpty)
 	if err != nil {
 		s.recordClaimDecision(pgtype.UUID{}, pgtype.UUID{}, "error_list", claimScope{claimPath: claimPathBatch}, claimDecisionDetail{})
 		// Steps 2/6 commit reclaimed/claimed tasks in their own transactions,
@@ -5125,7 +5154,7 @@ func (s *TaskService) ClaimTasksForRuntimesWithRecovery(ctx context.Context, run
 			// acknowledge none of them and let the daemon keep them forced.
 			return claimed, nil, nil
 		}
-		return nil, nil, fmt.Errorf("list queued claim candidates: %w", err)
+		return nil, nil, fmt.Errorf("list claim candidate agents: %w", err)
 	}
 
 	// 5. Mark runtimes with zero candidates empty so their next idle poll skips
@@ -5163,32 +5192,20 @@ func (s *TaskService) ClaimTasksForRuntimesWithRecovery(ctx context.Context, run
 		return claimed, forceRechecked, nil
 	}
 
-	// 6. Claim per distinct agent through the runtime-scoped helper, preserving
+	// 6. Claim once per agent through the runtime-scoped helper, preserving
 	// per-(issue, agent) serialization, capacity caps, and dispatch side effects.
-	triedAgents := make(map[string]struct{}, len(candidates))
-	// Candidate rows per agent for the claim-decision scope; see the singular
-	// path above for why it is counted before the loop.
-	candidatesByAgent := make(map[string]int, len(candidates))
-	for i := range candidates {
-		candidatesByAgent[util.UUIDToString(candidates[i].AgentID)]++
-	}
 	for i := range candidates {
 		if len(claimed) >= maxTasks {
 			slog.Debug("batch claim: reached max tasks",
 				"claimed", len(claimed),
-				"candidates_remaining", len(candidates)-i,
+				"candidate_agents_remaining", len(candidates)-i,
 			)
 			break
 		}
-		agentKey := util.UUIDToString(candidates[i].AgentID)
-		if _, tried := triedAgents[agentKey]; tried {
-			continue
-		}
-		triedAgents[agentKey] = struct{}{}
 
 		task, err := s.claimTask(ctx, candidates[i].AgentID, candidates[i].RuntimeID, claimScope{
-			claimPath:  claimPathBatch,
-			candidates: candidatesByAgent[agentKey],
+			claimPath:    claimPathBatch,
+			hasCandidate: true,
 		})
 		if err != nil {
 			// Each scoped claim commits in its own transaction, so earlier
@@ -5399,7 +5416,20 @@ func (s *TaskService) taskStarted(ctx context.Context, task db.AgentTaskQueue) {
 	// staleTime, so any UI that distinguishes "queued" from "running" (e.g.
 	// the issue-card agent activity indicator) lags by up to half a minute
 	// on the transition users care about most.
-	s.broadcastTaskEvent(ctx, protocol.EventTaskRunning, task)
+	scope := s.ResolveTaskScope(ctx, task)
+	s.publishTaskEvent(protocol.EventTaskRunning, scope.WorkspaceID, task)
+
+	// Only an issue run names its workspace on task:progress. The event does not
+	// say which chat a run belongs to, so a workspace here would show a private
+	// chat's run to every member.
+	progressWorkspaceID := ""
+	if task.IssueID.Valid {
+		progressWorkspaceID = scope.WorkspaceID
+	}
+	// The bus is synchronous and Telegram sends its "starting" message from the
+	// handler, while the daemon waits for the start response before it launches
+	// the agent. Publish on a separate goroutine so chat I/O cannot delay a run.
+	go s.publishStartProgress(util.UUIDToString(task.ID), progressWorkspaceID)
 }
 
 // ExtendTaskPrepareLease keeps a claimed-but-not-started task protected while
@@ -6011,6 +6041,7 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 	// text we will actually persist (GH #7098). Kept at the service boundary
 	// rather than only in the /fail handler because failClaimedTaskBeforeLaunch
 	// reaches FailTask without going through request decoding.
+	var failureMessage db.ChatMessage
 	errMsg := util.SanitizeTextForPostgres(report.Error)
 	failureReason := report.FailureReason
 
@@ -6027,9 +6058,6 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 	// Classify isolates DSH argument echoes. Discard them before legacy
 	// normalization and retry checks can mistake model text for a failure.
 	diagnostic, sensitive := taskfailure.ToolFailureDiagnostic(errMsg)
-	if sensitive {
-		errMsg = diagnostic
-	}
 	// MUL-5370: daemons upgrade on their own cadence, so a fix that depends on
 	// a new daemon-side label only reaches hosts that happened to update. An
 	// older daemon reports a *non-empty* catchall for a failed skill-bundle
@@ -6038,7 +6066,7 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 	// Runs after the empty-reason branch so a legacy reason synthesised there
 	// is normalised too, and before the retry pre-compute below so the upgraded
 	// reason is what decides retry eligibility.
-	failureReason = taskfailure.NormalizeDaemonReason(failureReason, errMsg).String()
+	failureReason = taskfailure.NormalizeDaemonReason(failureReason, diagnostic).String()
 
 	// Pre-compute the auto-retry so the retry child can be created inside the
 	// SAME transaction as the fail (MUL-4351). Doing it atomically closes the
@@ -6056,7 +6084,7 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 	// Only the original daemon callback carries native history. Never let
 	// legacy parser text (including echoed arguments) enter the generic
 	// network/timeout retry path or persist that text in comments or logs.
-	retryable := retryableReasons[failureReason] && (report.NoToolCallsStarted || !taskfailure.IsTraePromptStreamDisconnect(errMsg))
+	retryable := retryableReasons[failureReason] && (report.NoToolCallsStarted || !taskfailure.IsTraePromptStreamDisconnect(diagnostic))
 	if sensitive || failureReason == taskfailure.ReasonAgentMalformedToolJSON.String() {
 		retryable = failureReason == taskfailure.ReasonAgentMalformedToolJSON.String() && report.FailureReason == failureReason &&
 			report.Error == taskfailure.MalformedToolJSONMessage && report.NoToolCallsStarted &&
@@ -6066,9 +6094,12 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 			failureReason = taskfailure.ReasonAgentUnknown.String()
 		}
 		if !sensitive {
-			errMsg = "Unverified tool argument failure. Check the run before retrying."
+			diagnostic = "Unverified tool argument failure. Check the run before retrying."
 		}
 	}
+	// Retry and resume use the diagnostic without tool argument echoes.
+	// Filter every copy that is stored, logged or broadcast.
+	errMsg = redact.Text(diagnostic)
 	if retryable {
 		if parent, perr := s.Queries.GetAgentTask(ctx, taskID); perr != nil {
 			slog.Warn("fail task auto-retry: load parent failed",
@@ -6157,7 +6188,7 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 		// is left alone. ResumeUnsafeFailure (not the reason alone) so an
 		// un-upgraded daemon's agent_error.unknown row is caught by the error
 		// text too.
-		if t.ChatSessionID.Valid && !IsIsolatedProjectCheckinTask(t) && ResumeUnsafeFailure(failureReason, errMsg) {
+		if t.ChatSessionID.Valid && !IsIsolatedProjectCheckinTask(t) && ResumeUnsafeFailure(failureReason, diagnostic) {
 			deadSession := report.SessionID
 			if deadSession == "" {
 				deadSession = t.SessionID.String
@@ -6183,7 +6214,7 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 			// Seal off older pre-overflow sessions so GetLastChatTaskSession
 			// starts clean instead of jumping backward onto a stale session
 			// from before this overflow (MUL-11913).
-			if failureReason == taskfailure.ReasonAgentContextOverflow.String() || taskfailure.InputTokensOverModelLimit(errMsg) {
+			if failureReason == taskfailure.ReasonAgentContextOverflow.String() || taskfailure.InputTokensOverModelLimit(diagnostic) {
 				if err := qtx.StampChatSessionRolloverAt(ctx, db.StampChatSessionRolloverAtParams{
 					ID:      t.ChatSessionID,
 					AgentID: t.AgentID,
@@ -6218,7 +6249,7 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 		// ResumeUnsafeFailure, not resumeUnsafeFailureReason: the reason-only
 		// check passes an un-upgraded daemon's agent_error.unknown row, which
 		// would re-pin the very session the clear above just removed.
-		if t.ChatSessionID.Valid && !IsIsolatedProjectCheckinTask(t) && !ResumeUnsafeFailure(failureReason, errMsg) {
+		if t.ChatSessionID.Valid && !IsIsolatedProjectCheckinTask(t) && !ResumeUnsafeFailure(failureReason, diagnostic) {
 			// Pin the chat_session's runtime_id alongside the session_id so the
 			// next claim can apply the runtime-guard. Both fields move together:
 			// when there's no session_id to record, leave runtime_id untouched
@@ -6406,7 +6437,8 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 			// empty workbench if it fails — never pollute a brand-new project
 			// conversation with a red failure bubble (MUL-11612).
 			if !IsProjectKickoffTask(t) {
-				if _, err := createAssistantChatMessage(ctx, qtx, db.CreateChatMessageParams{
+				var err error
+				if failureMessage, err = createAssistantChatMessage(ctx, qtx, db.CreateChatMessageParams{
 					ID:            dbid.NewV7(),
 					ChatSessionID: t.ChatSessionID,
 					Role:          "assistant",
@@ -6449,6 +6481,11 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 
 	slog.Warn("task failed", "task_id", util.UUIDToString(task.ID), "issue_id", util.UUIDToString(task.IssueID), "error", errMsg, "failure_reason", failureReason)
 	s.captureTaskFailed(ctx, task)
+	if failureMessage.ID.Valid && retried == nil {
+		if cs, err := s.Queries.GetChatSession(ctx, task.ChatSessionID); err == nil && cs.IsProjectMain {
+			s.publishProjectChatActivity(ctx, cs, failureMessage.ID)
+		}
+	}
 	s.PublishChatSupplementSettlement(ctx, chatSupplements)
 
 	// The auto-retry child (if any) was created inside the transaction above so
@@ -8431,19 +8468,19 @@ func (s *TaskService) runInTx(ctx context.Context, fn func(*db.Queries) error) e
 	return tx.Commit(ctx)
 }
 
-// ReportProgress broadcasts a progress update via the event bus.
-func (s *TaskService) ReportProgress(ctx context.Context, taskID string, workspaceID string, summary string, step, total int) {
+// publishStartProgress announces that a run's agent is being launched. Channel
+// integrations open their reply on it, before the run's first message.
+func (s *TaskService) publishStartProgress(taskID, workspaceID string) {
 	s.Bus.Publish(events.Event{
 		Type:        protocol.EventTaskProgress,
 		WorkspaceID: workspaceID,
 		ActorType:   "system",
-		ActorID:     "",
 		TaskID:      taskID,
 		Payload: protocol.TaskProgressPayload{
 			TaskID:  taskID,
-			Summary: summary,
-			Step:    step,
-			Total:   total,
+			Summary: "Launching agent",
+			Step:    1,
+			Total:   2,
 		},
 	})
 }
@@ -8466,7 +8503,14 @@ func (s *TaskService) publishAgentStatus(agent db.Agent) {
 		WorkspaceID: util.UUIDToString(agent.WorkspaceID),
 		ActorType:   "system",
 		ActorID:     "",
-		Payload:     map[string]any{"agent": agentToMap(agent)},
+		// ReconcileAgentStatus only mutates agent.status and updated_at via
+		// RefreshAgentStatusFromTasks. Flagging the event lets clients patch
+		// cached agent rows in place instead of refetching the full workspace
+		// agent list on every task start and completion.
+		Payload: map[string]any{
+			"agent":       agentToMap(agent),
+			"status_only": true,
+		},
 	})
 }
 
@@ -8811,6 +8855,7 @@ func (s *TaskService) NotifyTaskEnqueued(ctx context.Context, task db.AgentTaskQ
 func (s *TaskService) NotifyTaskFinished(task db.AgentTaskQueue) {
 	s.forgetTaskReclaim(task)
 	s.notifyRuntimeMayHaveWork(task.RuntimeID, "")
+	s.notifySubIssueRunsEnded(task)
 }
 
 // NotifyRuntimeCapacityChanged wakes a runtime's daemon after its
@@ -8843,6 +8888,7 @@ func (s *TaskService) notifyTasksFinished(tasks []db.AgentTaskQueue) {
 		seen[runtimeKey] = struct{}{}
 		s.notifyRuntimeMayHaveWork(task.RuntimeID, "")
 	}
+	s.notifySubIssueRunsEnded(tasks...)
 }
 
 // notifyTaskAvailable runs after a task has been inserted: bumps the
@@ -9228,6 +9274,23 @@ func (s *TaskService) ResolveTaskScopeChecked(ctx context.Context, task db.Agent
 	return TaskScope{}, nil
 }
 
+// Only the durable, latest unread result can cause a banner. Missed events
+// recover as badges through the same query, never as replayed notifications.
+func (s *TaskService) publishProjectChatActivity(ctx context.Context, cs db.ChatSession, messageID pgtype.UUID) {
+	ws, owner := util.UUIDToString(cs.WorkspaceID), privateChatOwner(cs)
+	if owner == "" || !featureflags.MulticaV1Enabled(featureflag.WithEvalContext(ctx, featureflag.EvalContext{WorkspaceID: ws, UserID: owner}), s.FeatureFlags) {
+		return
+	}
+	rows, err := s.Queries.ListProjectChatActivity(ctx, db.ListProjectChatActivityParams{WorkspaceID: cs.WorkspaceID, CreatorID: cs.CreatorID, TargetSession: cs.ID})
+	if err != nil || len(rows) != 1 || rows[0].Archived || rows[0].MessageID != messageID {
+		return
+	}
+	sid := util.UUIDToString(cs.ID)
+	s.Bus.Publish(events.Event{Type: protocol.EventProjectChatActivity, WorkspaceID: ws, ChatSessionOwnerID: owner, ChatSessionID: sid,
+		Payload: protocol.ProjectChatActivityPayload{WorkspaceID: ws, ChatSessionID: sid, MessageID: util.UUIDToString(messageID)},
+	})
+}
+
 func (s *TaskService) broadcastChatDone(ctx context.Context, task db.AgentTaskQueue, msg *db.ChatMessage, quickActionsPending bool) {
 	scope := s.ResolveTaskScope(ctx, task)
 	workspaceID := scope.WorkspaceID
@@ -9257,11 +9320,15 @@ func (s *TaskService) broadcastChatDone(ctx context.Context, task db.AgentTaskQu
 			origin, originErr := s.Queries.GetTaskChannelOrigin(ctx, task.ID)
 			if sessionErr == nil && originErr == nil && !origin.ChannelIngested &&
 				session.Status == "active" && !session.IsAgentIntro && util.UUIDToString(session.WorkspaceID) == workspaceID {
-				title := strings.TrimSpace(session.Title)
-				if title == "" {
-					title = "Chat reply"
+				if session.IsProjectMain {
+					s.publishProjectChatActivity(ctx, session, msg.ID)
+				} else {
+					title := strings.TrimSpace(session.Title)
+					if title == "" {
+						title = "Chat reply"
+					}
+					payload.Notification = &protocol.ChatReplyNotification{WorkspaceID: workspaceID, Title: title}
 				}
-				payload.Notification = &protocol.ChatReplyNotification{WorkspaceID: workspaceID, Title: title}
 			}
 		}
 	}

@@ -80,7 +80,7 @@
     "copy_link": "Copiar link do projeto"
   },
   "agent": {
-    "chat": "Conversar com {{name}}",
+    "chat": "Novo chat com {{name}}",
     "assign_issue": "Atribuir uma tarefa a {{name}}...",
     "new_issue": "Nova tarefa para {{name}}",
     "pin_in_chat": "Fixar no chat",
@@ -136,6 +136,12 @@
     "update_failed": "Falha ao atualizar",
     "assigned": "{{identifier}} atribuída a {{name}}"
   },
+  "search_status": {
+    "comments_incomplete": "Nem todos os comentários foram pesquisados, então podem faltar tarefas.",
+    "no_title_matches": "Nenhuma correspondência em títulos ou descrições. Nem todos os comentários foram pesquisados.",
+    "failed": "A pesquisa não foi concluída.",
+    "retry": "Tentar novamente"
+  },
   "empty": {
     "no_results": "Nenhum resultado encontrado.",
     "no_labels": "Nenhuma etiqueta",
@@ -148,7 +154,7 @@
   },
   "best": {
     "assign": "Atribuir {{subject}} a {{name}}",
-    "chat": "Conversar com {{name}}",
+    "chat": "Novo chat com {{name}}",
     "new_issue_in": "Nova tarefa em {{name}}"
   },
   "types": {

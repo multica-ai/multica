@@ -28,6 +28,7 @@ import {
   useUpdateIssue,
 } from "./mutations";
 import {
+  issueDetailOptions,
   issueKeys,
   type IssueSortParam,
 } from "./queries";
@@ -2353,6 +2354,29 @@ describe("useToggleIssueReaction — 0ms optimistic updates & rollback", () => {
         serverReaction,
       ]);
     });
+  });
+
+  // The issue page shows a list row, reaction bar included, while its first
+  // read is on the way.
+  it("lets the issue's first read finish when a reaction is added meanwhile", async () => {
+    let answerRead!: (issue: Issue) => void;
+    const getIssue = vi.fn(() => new Promise<Issue>((resolve) => { answerRead = resolve; }));
+    const addIssueReaction = vi.fn(async () => ({
+      id: "irx-1", issue_id: ISSUE_ID, actor_type: "member", actor_id: "user-1", emoji: "🚀",
+      created_at: "2026-08-19T00:00:01Z", issue_revision: 4,
+    }));
+    setApiInstance({ getIssue, addIssueReaction } as unknown as ApiClient);
+
+    const { result } = renderHook(
+      () => ({ detail: useQuery(issueDetailOptions(WS_ID, ISSUE_ID)), toggle: useToggleIssueReaction(ISSUE_ID) }),
+      { wrapper: createWrapper(qc) },
+    );
+    await act(async () => {
+      await result.current.toggle.mutateAsync({ emoji: "🚀", existing: undefined, actorId: "user-1" });
+    });
+    await act(async () => answerRead(makeIssue(1, { revision: 4 })));
+
+    await waitFor(() => expect(result.current.detail.data?.revision).toBe(4));
   });
 
   it("rolls back optimistic issue reaction add on error without clobbering concurrent field updates", async () => {

@@ -42,7 +42,7 @@ import { shortcutModifiersMatchEvent, useShortcut, type ShortcutChord } from "@m
 import { ShortcutKeycaps } from "../../common/shortcut-keycaps";
 import type { MentionItem } from "../../editor/extensions/mention-suggestion";
 import { escapeMarkdownLabel } from "../../editor/utils/escape-markdown-label";
-import type { AgentSkillSummary, Attachment, ChatQuotedMessage, ChatSendOptions, Project } from "@multica/core/types";
+import type { AgentSkillRef, Attachment, ChatQuotedMessage, ChatSendOptions, Project } from "@multica/core/types";
 import { ProjectPicker } from "../../projects/components/project-picker";
 import { ClearablePillButton } from "../../common/pill-button";
 import { StorageLimitNotice } from "../../billing/storage-limit-notice";
@@ -197,6 +197,8 @@ interface ChatInputProps {
    *  surfaces a distinct placeholder. Kept separate from `disabled` so
    *  archived-session copy stays untouched. */
   noAgent?: boolean;
+  /** Replaces the "create an agent" placeholder shown with `noAgent`. */
+  noAgentPlaceholder?: string;
   /** True when `disabled` is because the bound agent was archived (retired),
    *  as opposed to the session itself being archived — swaps the placeholder
    *  copy so the read-only reason reads accurately. */
@@ -216,7 +218,7 @@ interface ChatInputProps {
   /** Target agent's enabled skills pinned first in the `$` picker. Omitted
    *  for composers that are not talking to a workspace agent (Agent Builder),
    *  which then have no `$` skill picker. */
-  slashSkills?: AgentSkillSummary[];
+  slashSkills?: AgentSkillRef[];
   /** Rendered at the bottom-left of the input bar — typically the agent picker. */
   leftAdornment?: ReactNode;
   /** Current page and recent entries for chat @ suggestions. */
@@ -286,6 +288,7 @@ export function ChatInput({
   hasOrderedFollowUps,
   disabled,
   noAgent,
+  noAgentPlaceholder,
   agentArchived,
   agentAccessRevoked,
   agentRuntimeRequired,
@@ -909,7 +912,7 @@ export function ChatInput({
       // The page goes ahead of the message as a mention, which is how chat
       // already hands the agent an issue, project, or doc to read.
       const sent = attachedPage
-        ? `[${escapeMarkdownLabel(attachedPage.label)}](mention://${attachedPage.type}/${attachedPage.id})\n\n${content}`
+        ? `[${escapeMarkdownLabel(attachedPage.privateDoc ? tEditor(($) => $.mention.private_doc) : attachedPage.label)}](mention://${attachedPage.type}/${attachedPage.id})\n\n${content}`
         : content;
       const sendArgs = [
         sent,
@@ -1009,6 +1012,7 @@ export function ChatInput({
           queue: !!queue,
           preserveOrder: !forcedMode && defaultRunReply === "steer" && !skill,
           quotedMessage: quoteAtSend,
+          keepReadingPosition: Boolean(quoteAtSend) || sentAnnotationIds.length > 0 || undefined,
         }),
       );
 
@@ -1131,7 +1135,7 @@ export function ChatInput({
   const placeholder = agentAccessRevoked
     ? t(($) => $.input.placeholder_access_revoked)
     : noAgent
-    ? t(($) => $.input.placeholder_no_agent)
+    ? (noAgentPlaceholder ?? t(($) => $.input.placeholder_no_agent))
     : disabled
       ? agentArchived
         ? t(($) => $.input.placeholder_archived_agent)
@@ -1425,7 +1429,7 @@ export function ChatInput({
             )}
           </div>
         )}
-        <div ref={editorAreaRef} className="flex-1 min-h-0 overflow-y-auto px-3 py-3">
+        <div ref={editorAreaRef} data-mc="chat-input-editor" className="flex-1 min-h-0 overflow-y-auto px-3 py-3">
           <ContentEditor
             // See the editorKey / draftKey split note above — editor identity
             // intentionally tracks neither the session nor the agent.

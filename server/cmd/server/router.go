@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"net/netip"
 	"os"
 	"strings"
 	"time"
@@ -109,6 +108,9 @@ var corsExposedHeaders = append([]string{
 	"ETag",
 	"X-Request-ID",
 	handler.HeaderCommentsTruncated,
+	handler.HeaderCommentsContextIncomplete,
+	handler.HeaderNextBefore,
+	handler.HeaderNextBeforeID,
 	handler.HeaderTimelineTruncated,
 	handler.HeaderActiveRunsTruncated,
 	handler.HeaderAgentTasksNextCursor,
@@ -205,33 +207,6 @@ func pluginActionBaseURL(publicURL string) string {
 		return ""
 	}
 	return publicURL + publicapiv1.BasePath
-}
-
-// parseTrustedProxies parses a comma-separated list of CIDR prefixes from the
-// MULTICA_TRUSTED_PROXIES env var. Invalid entries are dropped with a single
-// warn-line per entry rather than crashing the server — a typo in one CIDR
-// shouldn't take the whole API down. Returns nil for empty input, which the
-// rate limiter treats as "trust no proxy headers, use RemoteAddr only".
-func parseTrustedProxies(raw string) []netip.Prefix {
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
-		return nil
-	}
-	var out []netip.Prefix
-	for _, part := range strings.Split(raw, ",") {
-		s := strings.TrimSpace(part)
-		if s == "" {
-			continue
-		}
-		p, err := netip.ParsePrefix(s)
-		if err != nil {
-			slog.Warn("MULTICA_TRUSTED_PROXIES: ignoring invalid CIDR",
-				"value", s, "error", err)
-			continue
-		}
-		out = append(out, p)
-	}
-	return out
 }
 
 // normalizeServerVersion maps the unstamped "dev" default (main.go's
@@ -499,7 +474,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		VCSIntegrationEnabled:          os.Getenv("MULTICA_VCS_INTEGRATION_ENABLED") == "true",
 		PublicURL:                      strings.TrimRight(strings.TrimSpace(os.Getenv("MULTICA_PUBLIC_URL")), "/"),
 		AppURL:                         appURLFromEnv(),
-		TrustedProxies:                 parseTrustedProxies(os.Getenv("MULTICA_TRUSTED_PROXIES")),
+		TrustedProxies:                 middleware.TrustedProxiesFromEnv(os.Getenv),
 		CloudURL:                       strings.TrimSpace(os.Getenv("MULTICA_CLOUD_URL")),
 		CloudServiceToken:              strings.TrimSpace(os.Getenv("MULTICA_CLOUD_SERVICE_TOKEN")),
 		CloudTimeout:                   35 * time.Second,
@@ -1689,8 +1664,14 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 
 	r := chi.NewRouter()
 
+	// One trusted-proxy list (MULTICA_TRUSTED_PROXIES) for every consumer of
+	// the client address: RequestMetadata resolves it once per request, and
+	// the rate limiters, webhooks, request log and WebSocket origin check
+	// all read that result.
+	trustedProxies := signupConfig.TrustedProxies
+
 	// Global middleware
-	r.Use(chimw.RequestID)
+	r.Use(middleware.RequestMetadata(trustedProxies))
 	r.Use(middleware.ClientMetadata)
 	r.Use(middleware.RequestLogger)
 	if opts.HTTPMetrics != nil {
@@ -1703,10 +1684,9 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 	// Share allowed origins with WebSocket origin checker.
 	realtime.SetAllowedOrigins(origins)
 
-	// Share the same trusted-proxy CIDRs (MULTICA_TRUSTED_PROXIES) so the
-	// WebSocket origin check honors X-Forwarded-Host only from trusted proxies,
-	// using one config source instead of a parallel one.
-	realtime.SetTrustedProxies(signupConfig.TrustedProxies)
+	// The WebSocket origin check honors X-Forwarded-Host only from the same
+	// trusted proxies.
+	realtime.SetTrustedProxies(trustedProxies)
 
 	r.Use(cors.Handler(cors.Options{
 		AllowedOrigins:   origins,
@@ -1756,10 +1736,9 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 	// POST /api/docs/{id}/collab-ticket. The service calls back on its own
 	// listener (collabCallbackRouter), not this one.
 	if h.Collab != nil {
-		collabProxyTrust := middleware.ParseTrustedProxies(os.Getenv("RATE_LIMIT_TRUSTED_PROXIES"))
 		r.Get("/collab", h.Collab.Proxy(
 			envPositiveInt("COLLAB_MAX_SOCKETS_PER_CLIENT", defaultCollabMaxSocketsPerClient),
-			func(r *http.Request) string { return middleware.ClientIP(r, collabProxyTrust) },
+			func(r *http.Request) string { return middleware.RateLimitKey(r, trustedProxies) },
 		).ServeHTTP)
 		// A service still pointed at this listener hears why, instead of a
 		// 404 it would take for a deleted doc.
@@ -1801,7 +1780,6 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 	// with 503 if Redis is unavailable so an outage cannot disable brute-force
 	// protection. When REDIS_URL is unset (single-node self-host or local dev),
 	// fall back to a bounded in-memory per-IP limiter instead of a no-op.
-	trustedProxies := middleware.ParseTrustedProxies(os.Getenv("RATE_LIMIT_TRUSTED_PROXIES"))
 	redisConfigured := strings.TrimSpace(os.Getenv("REDIS_URL")) != ""
 	if rdb == nil {
 		if redisConfigured {
@@ -2087,6 +2065,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		r.With(h.RequireTrigger).Post("/api/me/onboarding/complete", h.CompleteOnboarding)
 		r.With(h.RequireTrigger).Post("/api/me/onboarding/cloud-waitlist", h.JoinCloudWaitlist)
 		r.With(h.RequireTrigger).Post("/api/me/whats-new/seen", h.MarkWhatsNewSeen)
+		r.With(handler.RequireHumanActor).Post("/api/me/layout-tour/seen", h.MarkLayoutTourSeen)
 		r.With(handler.RequireHumanActor).Post("/api/me/star-prompt/claim", h.ClaimStarPromptShowing)
 		r.With(handler.RequireHumanActor).Post("/api/me/star-prompt/starred", h.MarkStarPromptStarred)
 		r.With(handler.RequireHumanActor).Post("/api/me/star-prompt/dismiss", h.DismissStarPrompt)
@@ -2129,6 +2108,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		r.Post("/api/upload-file", h.UploadFile)
 		r.Post("/api/feedback", h.CreateFeedback)
 		r.With(handler.RequireHumanActor).Post("/api/client-usage", h.UpsertClientUsage)
+		r.With(handler.RequireHumanActor).Get("/api/me/desktop-clients", h.ListRecentDesktopClients)
 
 		// Note (MUL-4309): the generic OpenAI-compatible passthrough endpoints
 		// (POST /api/llm/v1/chat/completions[/stream]) were intentionally
@@ -2593,7 +2573,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.Post("/comments/trigger-preview", h.PreviewCommentTriggers)
 					r.Post("/comments", h.CreateComment)
 					r.Get("/comments/idempotent", h.LookupIdempotentComment)
-					r.Get("/comments", h.ListComments)
+					r.With(apiRateLimiter.HeavyCommentRead("id")).Get("/comments", h.ListComments)
 					r.Get("/pinned-comments", h.ListPinnedComments)
 					r.Get("/timeline", h.ListTimeline)
 					r.Get("/workflow-handoff", h.PreviewWorkflowHandoff)
@@ -3091,6 +3071,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 			// Workspace-wide 30-day run counts per agent for the Agents-list RUNS column.
 			r.Get("/api/agent-run-counts", h.GetWorkspaceAgentRunCounts)
 
+			r.Get("/api/chat/project-activity", h.ProjectChatActivity)
 			r.Route("/api/chat/sessions", func(r chi.Router) {
 				r.Post("/", h.CreateChatSession)
 				r.Get("/", h.ListChatSessions)

@@ -158,6 +158,12 @@ WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
 AND (($2::text = 'member' AND EXISTS (
     SELECT 1 FROM member WHERE workspace_id = $1 AND user_id = $3
       AND role IN ('owner', 'admin', 'member', 'guest')
+      -- Recheck guest access at delivery, including for workspace-visible projects.
+      AND (role <> 'guest' OR $6::uuid IS NULL OR EXISTS (
+          SELECT 1 FROM issue guest_issue
+          JOIN project_member pm ON pm.workspace_id = guest_issue.workspace_id AND pm.project_id = guest_issue.project_id
+          WHERE guest_issue.workspace_id = $1 AND guest_issue.id = $6 AND pm.user_id = $3
+      ))
 )) OR ($2::text = 'agent' AND EXISTS (
     SELECT 1 FROM agent WHERE workspace_id = $1 AND id = $3
 )))
@@ -280,9 +286,24 @@ WHERE workspace_id = $1 AND recipient_type = $2 AND recipient_id = $3 AND issue_
 -- for it) without the agent_question rows: acting on the issue, even
 -- answering one question, does not answer another agent's question. Those
 -- rows are archived when their own question is answered (MUL-7067).
+-- With arrived_before set, rows that arrived since are kept too: the action
+-- could not have been about them. A handoff that became a result arrived when it
+-- did (result_at).
 UPDATE inbox_item SET archived = true, snoozed_until = NULL, snoozed_at = NULL, returned_at = NULL
 WHERE workspace_id = $1 AND recipient_type = $2 AND recipient_id = $3 AND issue_id = $4 AND archived = false
-  AND type <> 'agent_question';
+  AND type <> 'agent_question'
+  AND (sqlc.narg('arrived_before')::timestamptz IS NULL OR GREATEST(created_at, result_at) < sqlc.narg('arrived_before')::timestamptz);
+
+-- name: SettleInboxByIssueKeepingQuestions :execrows
+-- The recipient put an agent to work on the issue at acted_at: what its active
+-- rows asked of them by then is dealt with. An open question is not, only its
+-- answer settles it. A row settled before is left alone unless a snooze brings it
+-- back after that.
+UPDATE inbox_item SET settled_at = sqlc.arg('acted_at')::timestamptz
+WHERE workspace_id = $1 AND recipient_type = $2 AND recipient_id = $3 AND issue_id = $4 AND archived = false
+  AND type <> 'agent_question'
+  AND GREATEST(created_at, result_at) < sqlc.arg('acted_at')::timestamptz
+  AND (settled_at IS NULL OR (settled_at < snoozed_until AND settled_at < sqlc.arg('acted_at')::timestamptz));
 
 -- name: UnarchiveInboxByIssueTypeAndComment :many
 -- Brings back one comment's rows of a type, e.g. an agent question's rows

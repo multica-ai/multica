@@ -89,6 +89,58 @@ func getIssueThroughMiddleware(t *testing.T, h *Handler, q *db.Queries, ref, tok
 	return testutil.Call(t, serve.ServeHTTP, req)
 }
 
+// The issue page reserves its sub-issue list's height from this. It must match
+// what the caller's own children list will show, and cost no round trip.
+func TestGetIssueSubIssueLayout(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	get := func(t *testing.T, id, query string) (*subIssueLayoutResponse, []string) {
+		t.Helper()
+		spy := &roundTripSpy{pool: testPool}
+		h := *testHandler
+		h.Queries = db.New(spy)
+		req := testutil.WithHeaders(testutil.JSONRequest(http.MethodGet, "/api/issues/"+id+query, nil), "X-Workspace-ID", testWorkspaceID, "X-User-ID", testUserID)
+		res := testutil.Call(t, middleware.RequireWorkspaceMember(h.Queries)(http.HandlerFunc(h.GetIssue)).ServeHTTP, testutil.WithURLParams(req, "id", id))
+		res.Want(http.StatusOK)
+		var body struct {
+			Layout *subIssueLayoutResponse `json:"sub_issue_layout"`
+		}
+		res.JSON(&body)
+		return body.Layout, spy.take()
+	}
+	const include = "?include=sub_issue_layout"
+	parent := dbfx.Issue(t, "layout parent")
+	want := func(t *testing.T, total, groups int32) {
+		t.Helper()
+		got, _ := get(t, parent, include)
+		if got == nil || *got != (subIssueLayoutResponse{Total: total, Groups: groups}) {
+			t.Fatalf("layout = %+v, want total %d groups %d", got, total, groups)
+		}
+	}
+
+	want(t, 0, 0)
+	dbfx.Issue(t, "layout child 1", testutil.Cols{"parent_issue_id": parent})
+	child := dbfx.Issue(t, "layout child 2", testutil.Cols{"parent_issue_id": parent})
+	dbfx.Issue(t, "layout grandchild", testutil.Cols{"parent_issue_id": child})
+	want(t, 2, 0)
+	dbfx.Issue(t, "layout stage 1", testutil.Cols{"parent_issue_id": parent, "stage": 1})
+	dbfx.Issue(t, "layout stage 2", testutil.Cols{"parent_issue_id": parent, "stage": 2})
+	want(t, 4, 3)
+
+	hiddenProject := dbfx.Project(t, "layout private", testutil.Cols{"visibility": projectaccess.VisibilityPrivate})
+	dbfx.Issue(t, "layout hidden", testutil.Cols{"parent_issue_id": parent, "stage": 3, "project_id": hiddenProject})
+	want(t, 4, 3)
+
+	plain, plainTrips := get(t, parent, "")
+	if plain != nil {
+		t.Fatalf("layout returned without being asked for: %+v", plain)
+	}
+	if _, trips := get(t, parent, include); len(trips) != len(plainTrips) {
+		t.Fatalf("round trips with layout %v, without %v", trips, plainTrips)
+	}
+}
+
 // MUL-11329: GET /api/issues/{id} is the most read detail endpoint. It read
 // the caller's hidden projects and the workspace row two or three times each
 // and sent six independent reads one after another, 12 round trips for a plain

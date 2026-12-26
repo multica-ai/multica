@@ -56,6 +56,14 @@ WITH next AS MATERIALIZED (
                 AND p.archived_at IS NULL
                 AND p.lead_agent_id = t.agent_id
           )
+          OR EXISTS (
+              SELECT 1 FROM project_member_chat mc
+              JOIN project p ON p.id = mc.project_id
+              WHERE mc.chat_session_id = cs.id
+                AND mc.workspace_id = cs.workspace_id
+                AND p.archived_at IS NULL
+                AND mc.lead_agent_id = t.agent_id
+          )
       )
       AND NOT EXISTS (
           SELECT 1 FROM chat_message m

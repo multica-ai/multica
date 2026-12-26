@@ -121,6 +121,8 @@ export const SHORTCUT_ACTIONS: readonly ShortcutActionDefinition[] = [
     id: "toggleRightSidebar",
     category: "general",
     defaultShortcut: primary("/"),
+    // `useRightSidebarShortcut` runs Command/Control chords inside editors too.
+    // This stays false so saved plain-key bindings remain valid outside them.
     allowInEditable: false,
   },
   // Shift+W cycles page reading width (Standard -> Wide -> Full) across
@@ -695,6 +697,14 @@ function hasShortcutModifier(shortcut: ShortcutChord): boolean {
 function hasCommandModifier(shortcut: ShortcutChord): boolean {
   const { modifiers } = shortcut;
   return modifiers.primary || modifiers.control || modifiers.meta;
+}
+
+/**
+ * Whether a chord can run while the caret is in a field: Command/Control chords
+ * never type a character, while plain, Shift and Option/Alt ones may.
+ */
+export function isShortcutSafeInEditable(shortcut: ShortcutChord | null): boolean {
+  return shortcut !== null && !shortcut.then && hasCommandModifier(shortcut);
 }
 
 /**

@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Loader2, Save } from "@multica/ui/icons";
-import type { Agent } from "@multica/core/types";
+import type { AgentDetail } from "@multica/core/types";
 import { Button } from "@multica/ui/components/ui/button";
 import { Textarea } from "@multica/ui/components/ui/textarea";
 import { ReadonlyContent } from "../../../editor/readonly-content";
@@ -17,7 +17,7 @@ export function InstructionsTab({
   onSaved,
   onDirtyChange,
 }: {
-  agent: Agent;
+  agent: AgentDetail;
   onSave: (updates: { instructions: string }) => Promise<void>;
   onSaved?: () => void;
   onDirtyChange?: (dirty: boolean) => void;

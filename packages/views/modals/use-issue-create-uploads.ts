@@ -24,71 +24,74 @@ function appendMarkdown(existing: string, markdown: string): string {
   return existing.trim() ? `${existing.replace(/\s+$/, "")}\n\n${markdown}` : markdown;
 }
 
-function draftUploads(): DraftUpload[] {
-  return useIssueDraftStore.getState().draft.attachments ?? [];
-}
-
-function setDraftUploads(next: DraftUpload[]): void {
-  useIssueDraftStore.getState().setDraft({ attachments: next });
-}
-
 export function useIssueCreateUploads(
   editorGate: UploadGate,
   editorRef: RefObject<ContentEditorRef | null>,
+  useDraft: typeof useIssueDraftStore = useIssueDraftStore,
+  registryKey = "issue-create",
 ): CoordinatedUploads {
-  const uploads = useIssueDraftStore((s) => s.draft.attachments);
+  const uploads = useDraft((s) => s.draft.attachments);
 
   const binding = useMemo<UploadDraftBinding>(
-    () => ({
-      registryKey: "issue-create",
-      getUploads: draftUploads,
-      addUpload: (u) => {
-        const cur = draftUploads();
-        if (cur.some((x) => x.clientUploadId === u.clientUploadId)) return;
-        setDraftUploads([...cur, u]);
-      },
-      settleUpload: (id, att) => {
-        const cur = draftUploads();
-        if (!cur.some((u) => u.clientUploadId === id)) return;
-        // attachmentToDraftUpload strips the response-scoped signed
-        // download_url before the row is persisted.
-        setDraftUploads(
-          cur.map((u) =>
-            u.clientUploadId === id ? { ...attachmentToDraftUpload(att), clientUploadId: id } : u,
-          ),
-        );
-      },
-      failUpload: (id, error) => {
-        const cur = draftUploads();
-        const target = cur.find((u) => u.clientUploadId === id);
-        if (!target) return;
-        setDraftUploads(
-          cur.map((u) =>
-            u.clientUploadId === id
-              ? {
-                  clientUploadId: id,
-                  status: "failed",
-                  filename: target.filename,
-                  size: target.size,
-                  contentType: target.contentType,
-                  error,
-                }
-              : u,
-          ),
-        );
-      },
-      removeUpload: (id) => {
-        const cur = draftUploads();
-        if (!cur.some((u) => u.clientUploadId === id)) return;
-        setDraftUploads(cur.filter((u) => u.clientUploadId !== id));
-      },
-      getBody: () => useIssueDraftStore.getState().draft.description,
-      appendToBody: (md) => {
-        const state = useIssueDraftStore.getState();
-        state.setDraft({ description: appendMarkdown(state.draft.description, md) });
-      },
-    }),
-    [],
+    () => {
+      function draftUploads(): DraftUpload[] {
+        return useDraft.getState().draft.attachments ?? [];
+      }
+
+      function setDraftUploads(next: DraftUpload[]): void {
+        useDraft.getState().setDraft({ attachments: next });
+      }
+      return {
+        registryKey,
+        getUploads: draftUploads,
+        addUpload: (u) => {
+          const cur = draftUploads();
+          if (cur.some((x) => x.clientUploadId === u.clientUploadId)) return;
+          setDraftUploads([...cur, u]);
+        },
+        settleUpload: (id, att) => {
+          const cur = draftUploads();
+          if (!cur.some((u) => u.clientUploadId === id)) return;
+          // attachmentToDraftUpload strips the response-scoped signed
+          // download_url before the row is persisted.
+          setDraftUploads(
+            cur.map((u) =>
+              u.clientUploadId === id ? { ...attachmentToDraftUpload(att), clientUploadId: id } : u,
+            ),
+          );
+        },
+        failUpload: (id, error) => {
+          const cur = draftUploads();
+          const target = cur.find((u) => u.clientUploadId === id);
+          if (!target) return;
+          setDraftUploads(
+            cur.map((u) =>
+              u.clientUploadId === id
+                ? {
+                    clientUploadId: id,
+                    status: "failed",
+                    filename: target.filename,
+                    size: target.size,
+                    contentType: target.contentType,
+                    error,
+                  }
+                : u,
+            ),
+          );
+        },
+        removeUpload: (id) => {
+          const cur = draftUploads();
+          if (!cur.some((u) => u.clientUploadId === id)) return;
+          setDraftUploads(cur.filter((u) => u.clientUploadId !== id));
+        },
+        getBody: () => useDraft.getState().draft.description,
+        appendToBody: (md) => {
+          const state = useDraft.getState();
+          state.setDraft({ description: appendMarkdown(state.draft.description, md) });
+        },
+      };
+    },
+    [registryKey, useDraft],
   );
 
   return useCoordinatedUploads(binding, uploads, {}, editorGate, editorRef);

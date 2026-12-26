@@ -139,6 +139,8 @@ Open the issue's **execution log** and check the run's current status and what i
 3. Does the agent still have concurrency headroom?
 4. Does the daemon still have global execution capacity?
 
+The bottom status bar only alerts you about runs waiting on your own offline machines. If the runtime belongs to a teammate, ask them to bring it back online.
+
 An agent executes at most 6 runs concurrently by default; a single daemon executes at most 20. At the limit, new runs stay in the queue until an active one finishes. Runs also keep queueing while the runtime is offline; they only fail once that runtime has stopped heartbeating for longer than the reconnect grace and the run has itself waited that long, so a long queue behind a busy runtime is never expired for waiting, and assigning work to a machine that is already offline still leaves a full grace to bring it back.
 
 ```bash
@@ -263,7 +265,7 @@ docker compose -f docker-compose.selfhost.yml logs backend \
   | grep "EmailService:"
 ```
 
-- **DEV mode**: no email is sent; verification codes and invitation links are only written to the backend log.
+- **DEV mode**: no email is sent; verification codes and invitation links are written to the backend log. Owners and admins can also copy a pending [invitation link](/members-roles) in Settings → Members.
 - **Resend**: confirm the API key is valid and the sender address's domain is verified.
 - **SMTP**: confirm the host, port, credentials, and sender address, and use the error log to tell whether the failure happened at the connection, TLS, authentication, or delivery stage.
 

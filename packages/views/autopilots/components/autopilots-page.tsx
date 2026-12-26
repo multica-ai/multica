@@ -6,6 +6,7 @@ import {
   Clock,
   Code,
   Pause,
+  SkipForward,
   Webhook,
   Zap,
 } from "@multica/ui/icons";
@@ -18,12 +19,19 @@ import {
   type AutopilotScope,
   type AutopilotSortField,
 } from "@multica/core/autopilots/stores";
+import { isRunSkippedByLimit } from "@multica/core/billing";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useWorkspacePaths } from "@multica/core/paths";
 import { useActorName } from "@multica/core/workspace/hooks";
 import type { Autopilot } from "@multica/core/types";
+import { Badge } from "@multica/ui/components/ui/badge";
 import { Button } from "@multica/ui/components/ui/button";
 import { WorkspaceWakeups } from "./workspace-wakeups";
+import {
+  AutopilotLimitBanner,
+  useAutopilotLimit,
+  useFormatLimitDate,
+} from "../../billing/autopilot-limit";
 import { useNavigation } from "../../navigation";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { formatInTimeZone } from "../../common/format-in-time-zone";
@@ -41,6 +49,7 @@ import {
   CollectionEmptyValue,
   CollectionList,
   CollectionNameCell,
+  CollectionTag,
   type CollectionColumn,
   type CollectionSort,
 } from "../../layout/collection-list";
@@ -61,28 +70,79 @@ import { useLocale, useT, useTimeAgo } from "../../i18n";
 
 // Cells
 
-function NameCell({ autopilot }: { autopilot: Autopilot }) {
+function LastRunStatusBadge({
+  status,
+  className,
+}: {
+  status: string | null | undefined;
+  className?: string;
+}) {
   const { t } = useT("autopilots");
+  if (status === "failed") {
+    return (
+      <Badge variant="destructive" size="sm" className={className}>
+        <AlertCircle />
+        <span>{t(($) => $.run_status.failed)}</span>
+      </Badge>
+    );
+  }
+  if (status === "skipped") {
+    return (
+      <Badge variant="warning" size="sm" className={className}>
+        <SkipForward />
+        <span>{t(($) => $.run_status.skipped)}</span>
+      </Badge>
+    );
+  }
+  if (status === "running") {
+    return (
+      <Badge variant="info" size="sm" dot live className={className}>
+        {t(($) => $.run_status.running)}
+      </Badge>
+    );
+  }
+  return null;
+}
+
+function NameCell({
+  autopilot,
+  lastRunHidden,
+}: {
+  autopilot: Autopilot;
+  lastRunHidden: boolean;
+}) {
+  const { t } = useT("autopilots");
+  const isPaused = autopilot.status === "paused";
+  const isAlertPause =
+    Boolean(autopilot.pause_reason) || autopilot.last_run_status === "failed";
+  const pauseTitle =
+    autopilot.pause_reason === "agent_runtime_required"
+      ? t(($) => $.status.paused_runtime_required)
+      : autopilot.pause_reason === "project_archived"
+        ? t(($) => $.status.paused_project_archived)
+        : t(($) => $.status.paused);
   return (
     <CollectionNameCell
       title={autopilot.title}
+      muted={isPaused}
       badges={
-        // Paused marker: in the "all" scope active and paused rows mix, so a
-        // paused automation needs an inline signal.
-        autopilot.status === "paused" ? (
-          <span
-            title={
-              autopilot.pause_reason === "agent_runtime_required"
-                ? t(($) => $.status.paused_runtime_required)
-                : autopilot.pause_reason === "project_archived"
-                  ? t(($) => $.status.paused_project_archived)
-                  : t(($) => $.status.paused)
-            }
-            className="flex shrink-0 items-center text-warning"
-          >
-            <Pause className="size-3" />
-          </span>
-        ) : null
+        <>
+          {isPaused ? (
+            isAlertPause ? (
+              <Badge variant="warning" size="sm" title={pauseTitle}>
+                <Pause />
+                <span>{t(($) => $.status.paused)}</span>
+              </Badge>
+            ) : (
+              <CollectionTag>{t(($) => $.status.paused)}</CollectionTag>
+            )
+          ) : autopilot.last_run_at ? (
+            <LastRunStatusBadge
+              status={autopilot.last_run_status}
+              className={lastRunHidden ? undefined : "@2xl:hidden"}
+            />
+          ) : null}
+        </>
       }
     />
   );
@@ -134,24 +194,6 @@ function TriggerCell({ autopilot }: { autopilot: Autopilot }) {
   );
 }
 
-// Dot color per last run outcome. Server-driven enum — unknown values fall
-// through to the neutral dot, never crash (API compatibility rule).
-function runStatusDotClass(status: string | null | undefined): string {
-  switch (status) {
-    case "completed":
-    case "issue_created":
-      return "bg-success";
-    case "failed":
-      return "bg-destructive";
-    case "skipped":
-      return "bg-warning";
-    case "running":
-      return "bg-info";
-    default:
-      return "bg-muted-foreground/40";
-  }
-}
-
 function LastRunCell({ autopilot }: { autopilot: Autopilot }) {
   const { t } = useT("autopilots");
   const timeAgo = useTimeAgo();
@@ -165,28 +207,36 @@ function LastRunCell({ autopilot }: { autopilot: Autopilot }) {
     status === "skipped"
       ? status
       : null;
+  const statusLabel = knownStatus
+    ? t(($) => $.run_status[knownStatus])
+    : (status ?? undefined);
   return (
     <>
-      <span
-        title={
-          knownStatus
-            ? t(($) => $.run_status[knownStatus])
-            : (status ?? undefined)
-        }
-        className={`size-1.5 shrink-0 rounded-full ${runStatusDotClass(status)}`}
-      />
-      <span className="tabular-nums">{timeAgo(autopilot.last_run_at)}</span>
+      <LastRunStatusBadge status={status} />
+      <span title={statusLabel} className="truncate tabular-nums">
+        {timeAgo(autopilot.last_run_at)}
+      </span>
     </>
   );
 }
 
-function NextRunCell({ autopilot }: { autopilot: Autopilot }) {
-  const { i18n } = useT("autopilots");
+function NextRunCell({
+  autopilot,
+  resumeAt,
+}: {
+  autopilot: Autopilot;
+  /** When a used-up allowance resets; runs due before that are skipped. */
+  resumeAt: string | null;
+}) {
+  const { t, i18n } = useT("autopilots");
+  const formatDate = useFormatLimitDate();
   const next = autopilot.next_run_at;
   if (!next) return <CollectionEmptyValue />;
   return (
     <span className="truncate tabular-nums">
-      {formatInTimeZone(next, undefined, i18n.language)}
+      {isRunSkippedByLimit(next, resumeAt)
+        ? t(($) => $.page.next_run_after, { date: formatDate(resumeAt) })
+        : formatInTimeZone(next, undefined, i18n.language)}
     </span>
   );
 }
@@ -233,6 +283,8 @@ function AutopilotList() {
     ...autopilotListOptions(wsId),
     enabled: !!wsId,
   });
+  const limit = useAutopilotLimit(wsId);
+  const resumeAt = limit.resumeAt;
 
   const { openCreate, dialog: createDialog } = useAutopilotCreate();
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(
@@ -315,18 +367,20 @@ function AutopilotList() {
     return filtered;
   }, [scopeRows, filters, sortField, sortDirection]);
 
+  const lastRunHidden = hiddenColumns.includes("lastRun");
+
   const columns = useMemo<CollectionColumn<Autopilot>[]>(
     () => [
       {
         key: "name",
         header: t(($) => $.page.table.name),
         sortKey: "name",
-        cell: (a) => <NameCell autopilot={a} />,
+        cell: (a) => <NameCell autopilot={a} lastRunHidden={lastRunHidden} />,
       },
       {
         key: "assignee",
         header: t(($) => $.page.table.assignee),
-        width: 144,
+        width: 124,
         core: true,
         hideable: true,
         cell: (a) => (
@@ -340,14 +394,14 @@ function AutopilotList() {
       {
         key: "trigger",
         header: t(($) => $.page.table.trigger),
-        width: 144,
+        width: 156,
         hideable: true,
         cell: (a) => <TriggerCell autopilot={a} />,
       },
       {
         key: "lastRun",
         header: t(($) => $.page.table.last_run),
-        width: 112,
+        width: 164,
         sortKey: "lastRun",
         hideable: true,
         cell: (a) => <LastRunCell autopilot={a} />,
@@ -358,7 +412,7 @@ function AutopilotList() {
         width: 128,
         sortKey: "nextRun",
         hideable: true,
-        cell: (a) => <NextRunCell autopilot={a} />,
+        cell: (a) => <NextRunCell autopilot={a} resumeAt={resumeAt} />,
       },
       {
         key: "mode",
@@ -387,7 +441,7 @@ function AutopilotList() {
         ),
       },
     ],
-    [t, locale],
+    [t, locale, resumeAt, lastRunHidden],
   );
 
   const sort: CollectionSort = {
@@ -446,6 +500,10 @@ function AutopilotList() {
           </>
         }
       />
+
+      {!listError && !isLoading && !showEmpty && (
+        <AutopilotLimitBanner wsId={wsId} limit={limit} />
+      )}
 
       {listError ? (
         <CollectionPageState

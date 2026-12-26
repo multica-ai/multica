@@ -139,8 +139,11 @@ func TestAgentTaskListsRedactForeignChatTaskContent(t *testing.T) {
 				}
 			}
 
+			// Run history never returns a result, so there only the error
+			// tells an owner's row from a redacted one.
+			returnsResult := name != "agent tasks"
 			own := byViewer[f.ownerID][f.chatTaskID]
-			if own.Result == nil || own.Error == nil || *own.Error != "private chat error" {
+			if (own.Result != nil) != returnsResult || own.Error == nil || *own.Error != "private chat error" {
 				t.Fatalf("owner sees chat task result=%v error=%v, want full content", own.Result, own.Error)
 			}
 			foreign := byViewer[testUserID][f.chatTaskID]
@@ -151,7 +154,7 @@ func TestAgentTaskListsRedactForeignChatTaskContent(t *testing.T) {
 				t.Fatalf("non-owner chat row = %+v, want its metadata kept", foreign)
 			}
 			issue := byViewer[testUserID][f.issueTaskID]
-			if issue.Result == nil || issue.Error == nil || *issue.Error != "issue error" {
+			if (issue.Result != nil) != returnsResult || issue.Error == nil || *issue.Error != "issue error" {
 				t.Fatalf("issue task result=%v error=%v, want it untouched", issue.Result, issue.Error)
 			}
 		})

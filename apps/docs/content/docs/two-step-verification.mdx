@@ -1,0 +1,61 @@
+---
+title: Two-step verification
+description: Protect your account with a passkey or an authenticator app, and get back in if you lose them.
+---
+
+import { Callout } from "fumadocs-ui/components/callout";
+
+With two-step verification on, signing in with an email code or Google also asks for a second step: a passkey, a code from an authenticator app, or a recovery code. It is off until you turn it on for your account.
+
+<Callout type="warning">
+The [iOS app](/mobile-app) doesn't support the second step yet. Once two-step verification is on, you can't sign in there. A phone that is already signed in stays signed in.
+</Callout>
+
+## Turn it on
+
+1. Open **Settings → Profile** and go to **Two-step verification**.
+2. Click **Add passkey**, or click **Turn on** next to **Authenticator app**.
+3. Enter the code sent to your account email.
+4. Follow your browser's passkey prompt, or scan the QR code with your authenticator app and enter the 6-digit code it shows.
+5. Save the 10 recovery codes. They are shown only once.
+
+Add passkeys in a browser; the desktop app can't create them. You can use several passkeys and an authenticator app on the same account.
+
+## Sign in
+
+After your email code or Google sign-in, use your passkey or enter a code from your authenticator app. Any unused recovery code works too.
+
+If you have a passkey, you can also click **Sign in with a passkey** on the sign-in page. It needs no email code and no second step. In the desktop app, this button continues in your browser.
+
+`multica login` signs in through the browser, so it works the same way. Personal access tokens keep working and never ask for a second step.
+
+## Change or turn it off
+
+Adding or removing a method, regenerating recovery codes, and turning two-step verification off each ask for a second step. Multica emails you about every change.
+
+You can't remove your only method. To stop using it, open the **More actions** menu next to **Two-step verification** and choose **Turn off two-step verification**. This deletes your passkeys, authenticator app setup, and recovery codes from Multica.
+
+## If you lose access [#lost-access]
+
+Each recovery code works once. When you run low, click **Regenerate** to get a new set; the old codes stop working.
+
+If you lose every method and every recovery code, you can't get back in on your own. On Multica Cloud, contact support@multica.ai. On a self-hosted instance, ask its administrator.
+
+## Self-hosting [#self-hosting]
+
+Each method is offered only when the server can use it. With neither available, **Two-step verification** doesn't appear in settings.
+
+- **Passkeys** need `MULTICA_APP_URL` to be an HTTPS address with a domain name; `http://localhost` also works. Passkeys are bound to that host. To share them across subdomains, set `MULTICA_PASSKEY_RP_ID` to the parent domain before anyone adds a passkey: changing it later makes every existing passkey unusable.
+- **Authenticator apps** need `MULTICA_TWO_FACTOR_SECRET_KEY`, a base64-encoded 32-byte key (`openssl rand -base64 32`). Use the same key on every replica and keep it: without it, nobody can sign in with their authenticator app. Passkeys and recovery codes still work.
+
+To turn two-step verification off for someone who lost access, first confirm that the request really comes from them, then run:
+
+```bash
+docker compose -f docker-compose.selfhost.yml exec backend ./reset_two_factor --email person@example.com
+```
+
+## Next steps
+
+- [Sign-in and signup](/auth-setup) — email codes, Google sign-in, and who can sign up.
+- [Authentication and tokens](/auth-tokens) — sign-in sessions and token types.
+- [Environment variables](/environment-variables#secret-encryption) — the full variable reference.

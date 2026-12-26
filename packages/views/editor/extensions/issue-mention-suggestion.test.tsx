@@ -1,8 +1,9 @@
 import { createRef } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { act, render, fireEvent } from "@testing-library/react";
 import { QueryClient } from "@tanstack/react-query";
 import { Editor, EditorContent, useEditor } from "@tiptap/react";
+import { setApiInstance, type ApiClient } from "@multica/core/api";
 import { issueKeys } from "@multica/core/issues/queries";
 import { isLocalSearchReady, searchIssuesLite } from "@multica/core/search-index";
 import { getShortcutPlatform } from "@multica/core/shortcuts";
@@ -157,6 +158,28 @@ describe("# issue quick mention", () => {
     fireEvent.click(option);
 
     expect(ed.getMarkdown().trim()).toBe("See [MUL-10797](mention://issue/iss-2)");
+  });
+
+  it("loads recent issues on the first # and shows them without another keystroke (MUL-12118)", async () => {
+    let answer!: (value: unknown) => void;
+    const listIssues = vi.fn(() => new Promise((resolve) => { answer = resolve; }));
+    setApiInstance({ listIssues } as unknown as ApiClient);
+    const qc = new QueryClient();
+    onTestFinished(() => qc.clear());
+    let ed: Editor | null = null;
+    render(<TestHashEditor qc={qc} onReady={(created) => { ed = created; }} />);
+    await vi.waitFor(() => expect(ed).not.toBeNull());
+    expect(listIssues).not.toHaveBeenCalled();
+
+    typeIntoEditor(ed!, "#");
+    await vi.waitFor(() => expect(listIssues).toHaveBeenCalledOnce());
+    await act(async () => {
+      answer({ issues: [makeIssue("iss-1", "MUL-10790", "Fix button hover states")], total: 1 });
+    });
+
+    await vi.waitFor(() => {
+      expect(document.querySelector('[data-kind="issue-hash-mention"]')?.textContent).toContain("MUL-10790");
+    });
   });
 
   it("does not trigger on pasted #, mid-word #, or ## markdown headings", async () => {

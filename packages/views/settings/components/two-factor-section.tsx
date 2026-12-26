@@ -1,15 +1,25 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type ComponentType, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useAuthStore } from "@multica/core/auth";
 import { twoFactorStatusOptions } from "@multica/core/two-factor";
 import type { TwoFactorMethod, TwoFactorPasskey } from "@multica/core/types";
+import { IconButton } from "@multica/ui/components/common/icon-button";
+import { TruncatedTooltip } from "@multica/ui/components/common/truncated-tooltip";
+import { Badge } from "@multica/ui/components/ui/badge";
 import { Button } from "@multica/ui/components/ui/button";
-import { KeyRound, TriangleAlert } from "@multica/ui/icons";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@multica/ui/components/ui/dropdown-menu";
+import { MoreHorizontal, Pencil, ShieldOff, Trash2, TriangleAlert } from "@multica/ui/icons";
+import { TWO_FACTOR_METHOD_ICONS } from "../../auth/two-factor-code-entry";
 import { usePasskeysUsable } from "../../auth/two-factor-proof";
 import { useLocale, useT } from "../../i18n";
-import { SettingsCard, SettingsRow, SettingsSection } from "./settings-layout";
+import { SettingsCard, SettingsSection } from "./settings-layout";
 import {
   TwoFactorConfirmDialog,
   TwoFactorSetupDialog,
@@ -42,15 +52,71 @@ interface DialogState {
 }
 
 /**
+ * One sign-in method, or the group of passkeys: its icon, its name, what is
+ * known about it, and the one thing to do with it. The icon hangs in the
+ * margin, so the name, the description and the action share one left edge.
+ */
+function MethodRow({
+  icon: Icon,
+  label,
+  description,
+  children,
+}: {
+  icon: ComponentType<{ className?: string }>;
+  label: ReactNode;
+  description?: ReactNode;
+  children?: ReactNode;
+}) {
+  return (
+    // The text keeps a width it can be read at. An action that does not fit
+    // beside it (a long label, a narrow window) wraps underneath.
+    <div className="flex min-h-14 flex-wrap items-center gap-x-4 gap-y-2 py-3 pr-4 pl-12">
+      <div className="min-w-36 flex-1">
+        <div className="relative text-label font-medium leading-5 text-foreground">
+          <span
+            aria-hidden="true"
+            className="absolute -left-8 flex size-5 items-center justify-center text-muted-foreground"
+          >
+            <Icon className="size-4" />
+          </span>
+          {label}
+        </div>
+        {description ? (
+          <div className="mt-0.5 text-caption leading-4 text-pretty text-muted-foreground">
+            {description}
+          </div>
+        ) : null}
+      </div>
+      {children ? <div className="shrink-0">{children}</div> : null}
+    </div>
+  );
+}
+
+/** The rare and destructive actions, behind one button. */
+function ActionsMenu({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger render={<IconButton variant="ghost" size="icon-sm" label={label} />}>
+        <MoreHorizontal />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-auto">
+        {children}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+/**
  * Two-step verification for the signed-in account (MUL-11964): turn it on
  * with a passkey or an authenticator app, add and remove methods, replace
  * the recovery codes, turn it off.
  *
  * Renders nothing until the server says the feature is available, which
- * covers a server that has it off and one that does not know it at all.
+ * covers a server that can offer no method and one that does not know it at all.
  */
 export function TwoFactorSection() {
   const { t } = useT("settings");
+  const { t: tc } = useT("common");
   const locale = useLocale();
   const userId = useAuthStore((s) => s.user?.id ?? "");
   const { data: status } = useQuery({ ...twoFactorStatusOptions(userId), enabled: !!userId });
@@ -121,6 +187,7 @@ export function TwoFactorSection() {
   // verification off is the way to drop it.
   const canRemovePasskey = totpUsable || passkeys.length > 1;
   const canRemoveTotp = passkeys.length > 0;
+  const authenticatorLabel = t(($) => $.account.two_factor.authenticator_label);
 
   return (
     <>
@@ -128,85 +195,101 @@ export function TwoFactorSection() {
         <SettingsSection
           anchor="two-step-verification"
           title={t(($) => $.account.two_factor.title)}
+          // What is on, and the way to turn it off, in the corner a switch
+          // would be in. Turning it off is rare, so it waits in the menu.
+          action={
+            enabled ? (
+              <div className="flex items-center gap-2">
+                <Badge variant="success" dot>
+                  {t(($) => $.account.two_factor.on)}
+                </Badge>
+                <ActionsMenu label={tc(($) => $.more_actions)}>
+                  <DropdownMenuItem variant="destructive" onClick={() => confirm({ kind: "disable" })}>
+                    <ShieldOff />
+                    {t(($) => $.account.two_factor.confirm.disable_title)}
+                  </DropdownMenuItem>
+                </ActionsMenu>
+              </div>
+            ) : undefined
+          }
         >
           <SettingsCard>
             {enabled ? (
               <>
                 {passkeysAvailable || passkeys.length > 0 ? (
-                  <SettingsRow
-                    label={t(($) => $.account.two_factor.passkeys_label)}
-                    description={
-                      !passkeysHere
-                        ? t(($) => $.account.two_factor.passkey_browser_only)
-                        : passkeys.length === 0
-                          ? t(($) => $.account.two_factor.passkey_description)
-                          : undefined
-                    }
-                  >
-                    {canAddPasskey ? addPasskeyButton : null}
-                  </SettingsRow>
-                ) : null}
-
-                {passkeys.map((passkey) => {
-                  const added = formatDate(passkey.created_at);
-                  const lastUsed = formatDate(passkey.last_used_at);
-                  return (
-                    <SettingsRow
-                      key={passkey.id}
-                      label={
-                        <span className="flex min-w-0 items-center gap-2">
-                          <KeyRound
-                            className="size-3.5 shrink-0 text-muted-foreground"
-                            aria-hidden="true"
-                          />
-                          <span className="truncate">{passkey.name}</span>
-                        </span>
-                      }
+                  // One block, so no rule is drawn between the group and
+                  // the passkeys in it.
+                  <div>
+                    <MethodRow
+                      icon={TWO_FACTOR_METHOD_ICONS.passkey}
+                      label={t(($) => $.account.two_factor.passkeys_label)}
                       description={
-                        <>
-                          {added ? (
-                            <>
-                              {t(($) => $.account.two_factor.passkey_added_on, { date: added })}
-                              {" · "}
-                            </>
-                          ) : null}
-                          {lastUsed
-                            ? t(($) => $.account.two_factor.passkey_last_used, { date: lastUsed })
-                            : t(($) => $.account.two_factor.passkey_never_used)}
-                        </>
+                        !passkeysHere
+                          ? t(($) => $.account.two_factor.passkey_browser_only)
+                          : passkeys.length === 0
+                            ? t(($) => $.account.two_factor.passkey_description)
+                            : undefined
                       }
                     >
-                      <div className="flex items-center gap-2">
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          aria-label={t(($) => $.account.two_factor.rename_passkey, {
-                            name: passkey.name,
-                          })}
-                          onClick={() => openDialog({ kind: "rename_passkey", passkey })}
-                        >
-                          {t(($) => $.account.two_factor.rename)}
-                        </Button>
-                        {canRemovePasskey ? (
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            aria-label={t(($) => $.account.two_factor.remove_passkey, {
-                              name: passkey.name,
-                            })}
-                            onClick={() => confirm({ kind: "remove_passkey", passkey })}
-                          >
-                            {t(($) => $.account.two_factor.remove)}
-                          </Button>
-                        ) : null}
-                      </div>
-                    </SettingsRow>
-                  );
-                })}
+                      {canAddPasskey ? addPasskeyButton : null}
+                    </MethodRow>
+                    {passkeys.length > 0 ? (
+                      <ul className="pb-2">
+                        {passkeys.map((passkey) => {
+                          const added = formatDate(passkey.created_at);
+                          const lastUsed = formatDate(passkey.last_used_at);
+                          return (
+                            // Indented to the group's name: 16px edge, 20px icon, 12px gap.
+                            <li key={passkey.id} className="flex items-center gap-4 py-1.5 pr-4 pl-12">
+                              <div className="min-w-0 flex-1">
+                                <TruncatedTooltip content={passkey.name} focusable>
+                                  <p className="truncate text-label font-medium leading-5 text-foreground">
+                                    {passkey.name}
+                                  </p>
+                                </TruncatedTooltip>
+                                <p className="mt-0.5 text-caption leading-4 text-muted-foreground">
+                                  {added ? (
+                                    <>
+                                      {t(($) => $.account.two_factor.passkey_added_on, { date: added })}
+                                      {" · "}
+                                    </>
+                                  ) : null}
+                                  {lastUsed
+                                    ? t(($) => $.account.two_factor.passkey_last_used, { date: lastUsed })
+                                    : t(($) => $.account.two_factor.passkey_never_used)}
+                                </p>
+                              </div>
+                              <ActionsMenu
+                                label={t(($) => $.account.two_factor.actions_for, { name: passkey.name })}
+                              >
+                                <DropdownMenuItem
+                                  onClick={() => openDialog({ kind: "rename_passkey", passkey })}
+                                >
+                                  <Pencil />
+                                  {t(($) => $.account.two_factor.rename)}
+                                </DropdownMenuItem>
+                                {canRemovePasskey ? (
+                                  <DropdownMenuItem
+                                    variant="destructive"
+                                    onClick={() => confirm({ kind: "remove_passkey", passkey })}
+                                  >
+                                    <Trash2 />
+                                    {t(($) => $.account.two_factor.remove)}
+                                  </DropdownMenuItem>
+                                ) : null}
+                              </ActionsMenu>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    ) : null}
+                  </div>
+                ) : null}
 
                 {totpEnabled ? (
-                  <SettingsRow
-                    label={t(($) => $.account.two_factor.authenticator_label)}
+                  <MethodRow
+                    icon={TWO_FACTOR_METHOD_ICONS.totp}
+                    label={authenticatorLabel}
                     description={
                       totpUsable
                         ? onSince(status?.totp_enabled_at ?? null)
@@ -214,19 +297,23 @@ export function TwoFactorSection() {
                     }
                   >
                     {canRemoveTotp ? (
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        aria-label={t(($) => $.account.two_factor.confirm.remove_totp_title)}
-                        onClick={() => confirm({ kind: "remove_totp" })}
+                      <ActionsMenu
+                        label={t(($) => $.account.two_factor.actions_for, { name: authenticatorLabel })}
                       >
-                        {t(($) => $.account.two_factor.remove)}
-                      </Button>
+                        <DropdownMenuItem
+                          variant="destructive"
+                          onClick={() => confirm({ kind: "remove_totp" })}
+                        >
+                          <Trash2 />
+                          {t(($) => $.account.two_factor.remove)}
+                        </DropdownMenuItem>
+                      </ActionsMenu>
                     ) : null}
-                  </SettingsRow>
+                  </MethodRow>
                 ) : totpAvailable ? (
-                  <SettingsRow
-                    label={t(($) => $.account.two_factor.authenticator_label)}
+                  <MethodRow
+                    icon={TWO_FACTOR_METHOD_ICONS.totp}
+                    label={authenticatorLabel}
                     description={t(($) => $.account.two_factor.not_set_up)}
                   >
                     <Button
@@ -236,14 +323,17 @@ export function TwoFactorSection() {
                     >
                       {t(($) => $.account.two_factor.set_up)}
                     </Button>
-                  </SettingsRow>
+                  </MethodRow>
                 ) : null}
 
-                <SettingsRow
+                <MethodRow
+                  icon={TWO_FACTOR_METHOD_ICONS.recovery_code}
                   label={t(($) => $.account.two_factor.recovery_label)}
                   description={
                     <>
-                      {t(($) => $.account.two_factor.recovery_remaining, { count: remaining })}
+                      <span className="tabular-nums">
+                        {t(($) => $.account.two_factor.recovery_remaining, { count: remaining })}
+                      </span>
                       {low ? (
                         <span className="mt-0.5 flex items-center gap-1 text-warning" role="status">
                           <TriangleAlert className="size-3.5 shrink-0" aria-hidden="true" />
@@ -260,21 +350,13 @@ export function TwoFactorSection() {
                   >
                     {t(($) => $.account.two_factor.regenerate)}
                   </Button>
-                </SettingsRow>
-
-                <SettingsRow
-                  label={t(($) => $.account.two_factor.title)}
-                  description={onSince(status?.enabled_at ?? null)}
-                >
-                  <Button variant="outline" size="sm" onClick={() => confirm({ kind: "disable" })}>
-                    {t(($) => $.account.two_factor.turn_off)}
-                  </Button>
-                </SettingsRow>
+                </MethodRow>
               </>
             ) : (
               <>
                 {passkeysAvailable ? (
-                  <SettingsRow
+                  <MethodRow
+                    icon={TWO_FACTOR_METHOD_ICONS.passkey}
                     label={t(($) => $.account.two_factor.passkey_label)}
                     description={
                       passkeysHere
@@ -283,12 +365,13 @@ export function TwoFactorSection() {
                     }
                   >
                     {canAddPasskey ? addPasskeyButton : null}
-                  </SettingsRow>
+                  </MethodRow>
                 ) : null}
 
                 {totpAvailable ? (
-                  <SettingsRow
-                    label={t(($) => $.account.two_factor.authenticator_label)}
+                  <MethodRow
+                    icon={TWO_FACTOR_METHOD_ICONS.totp}
+                    label={authenticatorLabel}
                     description={t(($) => $.account.two_factor.off_description)}
                   >
                     <Button
@@ -298,7 +381,7 @@ export function TwoFactorSection() {
                     >
                       {t(($) => $.account.two_factor.turn_on)}
                     </Button>
-                  </SettingsRow>
+                  </MethodRow>
                 ) : null}
               </>
             )}

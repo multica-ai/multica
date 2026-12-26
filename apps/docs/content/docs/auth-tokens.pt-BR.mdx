@@ -9,7 +9,7 @@ No uso diário do Multica você lida principalmente com dois tipos de credenciai
 
 ## Sessões de login no navegador
 
-Depois de entrar com um código de verificação por e-mail ou com Google, o Multica armazena um JWT em um cookie HttpOnly chamado `multica_auth`. O navegador o envia automaticamente; o JavaScript não consegue lê-lo diretamente.
+Depois de entrar com um código de verificação por e-mail, com Google ou com uma [chave de acesso](/two-step-verification), o Multica armazena um JWT em um cookie HttpOnly chamado `multica_auth`. O navegador o envia automaticamente; o JavaScript não consegue lê-lo diretamente.
 
 Por padrão, uma sessão dura 30 dias, mas isso não é uma contagem regressiva a partir do login: uma sessão em uso contínuo é reemitida antes de expirar, então permanecer conectado não exige entrar novamente em uma agenda fixa. Ela só é reemitida depois de passar da metade da sua duração, portanto uma sessão deixada sem uso pode encerrar antes de 30 dias após o último acesso. Administradores de instâncias self-hosted podem ajustar a duração com `AUTH_TOKEN_TTL`; veja [Configuração de login e cadastro](/auth-setup#session-lifetime). Sair da conta limpa os cookies de autenticação e CSRF no navegador atual.
 
@@ -91,6 +91,9 @@ Toda resposta contada traz estes headers:
 | `X-RateLimit-Requests-Limit` | Requisições permitidas por hora |
 | `X-RateLimit-Requests-Remaining` | Requisições que você pode fazer agora |
 | `X-RateLimit-Requests-Reset` | Quando o balde fica cheio de novo, em milissegundos desde a época Unix (UTC) |
+| `X-RateLimit-Requests-Cost` | Unidades consumidas por uma resposta grande com token de acesso pessoal (presente quando maior que `1`) |
+
+Para tokens de acesso pessoal, respostas de até 64 KiB contam como `1` requisição, e respostas maiores consomem `1` unidade a cada 64 KiB (sem compressão). Leituras repetidas de listas grandes de comentários na mesma tarefa também têm um limite por hora separado por tarefa; use `--since <RFC3339>` ou `--roots-only --summary` em vez de buscar todo o histórico repetidamente.
 
 Uma requisição além do limite recebe HTTP `429`, um header `Retry-After` em segundos e um corpo como:
 

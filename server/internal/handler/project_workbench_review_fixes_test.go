@@ -47,20 +47,29 @@ func newWorkbenchHandler(t *testing.T, enabled bool) (*Handler, *events.Bus) {
 	return &h, bus
 }
 
-func cleanupCreatedProject(t *testing.T, projectID string, chatSessionID *string) {
+func cleanupProjectChat(t *testing.T, chatSessionID string) {
 	t.Helper()
 	t.Cleanup(func() {
 		ctx := context.Background()
-		if chatSessionID != nil && *chatSessionID != "" {
-			testPool.Exec(ctx, `DELETE FROM task_message WHERE task_id IN (SELECT id FROM agent_task_queue WHERE chat_session_id = $1)`, *chatSessionID)
-			testPool.Exec(ctx, `DELETE FROM chat_draft_restore WHERE chat_session_id = $1`, *chatSessionID)
-			testPool.Exec(ctx, `DELETE FROM chat_task_supplement WHERE chat_session_id = $1`, *chatSessionID)
-			testPool.Exec(ctx, `DELETE FROM task_supplement_capability WHERE task_id IN (SELECT id FROM agent_task_queue WHERE chat_session_id = $1)`, *chatSessionID)
-			testPool.Exec(ctx, `DELETE FROM chat_wakeup WHERE chat_session_id = $1`, *chatSessionID)
-			testPool.Exec(ctx, `DELETE FROM chat_message WHERE chat_session_id = $1`, *chatSessionID)
-			testPool.Exec(ctx, testutil.DeleteTasksWhere(`chat_session_id = $1`), *chatSessionID)
-			testPool.Exec(ctx, testutil.DeleteChatSessionByID, *chatSessionID)
-		}
+		testPool.Exec(ctx, `DELETE FROM task_message WHERE task_id IN (SELECT id FROM agent_task_queue WHERE chat_session_id = $1)`, chatSessionID)
+		testPool.Exec(ctx, `DELETE FROM chat_draft_restore WHERE chat_session_id = $1`, chatSessionID)
+		testPool.Exec(ctx, `DELETE FROM chat_task_supplement WHERE chat_session_id = $1`, chatSessionID)
+		testPool.Exec(ctx, `DELETE FROM task_supplement_capability WHERE task_id IN (SELECT id FROM agent_task_queue WHERE chat_session_id = $1)`, chatSessionID)
+		testPool.Exec(ctx, `DELETE FROM chat_wakeup WHERE chat_session_id = $1`, chatSessionID)
+		testPool.Exec(ctx, `DELETE FROM chat_message WHERE chat_session_id = $1`, chatSessionID)
+		testPool.Exec(ctx, testutil.DeleteTasksWhere(`chat_session_id = $1`), chatSessionID)
+		testPool.Exec(ctx, testutil.DeleteChatSessionByID, chatSessionID)
+	})
+}
+
+func cleanupCreatedProject(t *testing.T, projectID string, chatSessionID *string) {
+	t.Helper()
+	if chatSessionID != nil && *chatSessionID != "" {
+		cleanupProjectChat(t, *chatSessionID)
+	}
+	t.Cleanup(func() {
+		ctx := context.Background()
+		testPool.Exec(ctx, `DELETE FROM project_member_chat WHERE project_id = $1`, projectID)
 		testPool.Exec(ctx, `DELETE FROM project_member WHERE project_id = $1`, projectID)
 		testPool.Exec(ctx, `DELETE FROM project_resource WHERE project_id = $1`, projectID)
 		testPool.Exec(ctx, `DELETE FROM search_index_change WHERE workspace_id = $1 AND entity_id = $2`, testWorkspaceID, projectID)
@@ -967,13 +976,19 @@ func TestProjectWorkbench_ClearLeadAndRebindRestoresActiveSession(t *testing.T) 
 		t.Fatalf("wakeup stayed active after clear Lead")
 	}
 
-	// Non-owner attempting to re-bind must be rejected with 403.
-	rec := httptest.NewRecorder()
-	h.UpdateProject(rec, withURLParam(withMemberEvalCtx(t, newRequestAs(otherMemberID, http.MethodPut, "/api/projects/"+proj.ID, map[string]any{
-		"lead_agent_id": agentA,
-	}), otherMemberID), "id", proj.ID))
-	if rec.Code != http.StatusForbidden {
-		t.Fatalf("non-owner re-bind status = %d %s, want 403", rec.Code, rec.Body.String())
+	// Another member's pick opens their own chat. It neither revives nor takes
+	// over the owner's (MUL-12129).
+	othersLead := dbfx.Agent(t, "Other member's lead", testRuntimeID, testutil.Cols{"owner_id": otherMemberID, "visibility": "private"})
+	var others ProjectResponse
+	testutil.Call(t, h.UpdateProject, withURLParam(withMemberEvalCtx(t, newRequestAs(otherMemberID, http.MethodPut, "/api/projects/"+proj.ID, map[string]any{
+		"lead_agent_id": othersLead,
+	}), otherMemberID), "id", proj.ID)).Want(http.StatusOK).JSON(&others)
+	cleanupProjectChat(t, *others.ChatSessionID)
+	if *others.ChatSessionID == sessionID || *others.ChatSessionOwnerID != otherMemberID {
+		t.Fatalf("another member's pick = chat %v of %v, want their own", *others.ChatSessionID, *others.ChatSessionOwnerID)
+	}
+	if sess, err := h.Queries.GetChatSession(ctx, parseUUID(sessionID)); err != nil || sess.Status != "archived" {
+		t.Fatalf("owner's chat after another member's pick = %q (err=%v), want archived", sess.Status, err)
 	}
 
 	// Owner re-binds back to Lead A -> 200, session active, check-in stays off, wakeup stays off.
@@ -2317,7 +2332,7 @@ func TestProjectWorkbench_QuietHours(t *testing.T) {
 	assertNext()
 	dbfx.Exec(t, `UPDATE project SET checkin_enabled=false, checkin_next_at=NULL,checkin_paused_reason='idle_paused' WHERE id=$1`, p.ID)
 
-	resumed, err := h.touchProjectCheckin(t.Context(), db.TouchProjectCheckinActivityByChatSessionParams{WorkspaceID: parseUUID(p.WorkspaceID), ChatSessionID: parseUUID(*p.ChatSessionID)})
+	resumed, err := h.touchProjectCheckin(t.Context(), db.ChatSession{ID: parseUUID(*p.ChatSessionID), ProjectID: parseUUID(p.ID)})
 	if err != nil || !resumed.CheckinEnabled || !resumed.CheckinNextAt.Time.Equal(end) {
 		t.Fatalf("resume: %+v %v", resumed, err)
 	}
@@ -2403,7 +2418,7 @@ func TestProjectWorkbench_CheckinInstructionsAndDailyTime(t *testing.T) {
 
 	// An idle pause resumes on the same daily slot.
 	dbfx.Exec(t, `UPDATE project SET checkin_enabled=false,checkin_next_at=NULL,checkin_paused_reason='idle_paused' WHERE id=$1`, p.ID)
-	resumed, err := h.touchProjectCheckin(t.Context(), db.TouchProjectCheckinActivityByChatSessionParams{WorkspaceID: parseUUID(p.WorkspaceID), ChatSessionID: parseUUID(*p.ChatSessionID)})
+	resumed, err := h.touchProjectCheckin(t.Context(), db.ChatSession{ID: parseUUID(*p.ChatSessionID), ProjectID: parseUUID(p.ID)})
 	if err != nil || !resumed.CheckinNextAt.Time.Equal(end) {
 		t.Fatalf("resume: %+v %v", resumed.CheckinNextAt, err)
 	}

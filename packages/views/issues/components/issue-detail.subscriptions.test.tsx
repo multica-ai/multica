@@ -22,6 +22,7 @@ import type { AgentTask, Issue, IssueStatusEntry, Label, TimelineEntry } from "@
 import enIssues from "../../locales/en/issues.json";
 import { issueKeys } from "@multica/core/issues/queries";
 import { onIssueCreated, onIssueUpdated } from "@multica/core/issues/ws-updaters";
+import { createQueryClient } from "@multica/core/query-client";
 import { I18nProvider } from "@multica/core/i18n/react";
 import { toast } from "sonner";
 import { useCommentComposerStore } from "@multica/core/issues/stores";
@@ -838,6 +839,78 @@ describe("IssueDetail (sub-issues, subscriptions and timeline filters)", () => {
     });
   });
 
+  describe("while the sub-issue list is loading", () => {
+    const subscribed = [{
+      issue_id: "issue-1",
+      user_type: "member" as const,
+      user_id: "user-1",
+      reason: "manual" as const,
+      created_at: "2026-01-01T00:00:00Z",
+    }];
+
+    afterEach(() => {
+      document.body.innerHTML = "";
+    });
+
+    it.each([
+      ["Unsubscribe from this issue", "unsubscribeFromIssue", "unsubscribeFromIssueSubtree"],
+      ["Unsubscribe from this issue and its sub-issues", "unsubscribeFromIssueSubtree", "unsubscribeFromIssue"],
+    ] as const)("lets the reader choose %s", async (name, called, untouched) => {
+      mockApiObj.listIssueSubscribers.mockResolvedValue(subscribed);
+      mockApiObj.listChildIssues.mockReturnValue(new Promise(() => {}));
+      renderIssueDetail();
+      const control = await screen.findByText("Unsubscribe");
+      expect(control).toBeVisible();
+      fireEvent.click(control);
+      fireEvent.click(await screen.findByRole("menuitem", { name }));
+      await waitFor(() => expect(mockApiObj[called]).toHaveBeenCalledWith("issue-1", "user-1", "member"));
+      expect(mockApiObj[untouched]).not.toHaveBeenCalled();
+    });
+
+    it("holds the height of a list whose count another surface already loaded", async () => {
+      const child = { ...mockIssue, id: "child-1", identifier: "TES-2", title: "Late child", parent_issue_id: "issue-1" };
+      let resolve!: (value: { issues: Issue[] }) => void;
+      mockApiObj.listChildIssues.mockReturnValue(new Promise((done) => { resolve = done; }));
+      const queryClient = createTestQueryClient();
+      queryClient.setQueryData(issueKeys.childProgress("ws-1"), {
+        progress: [{ parent_issue_id: "issue-1", done: 0, total: 1 }],
+      });
+      render(
+        <I18nProvider locale="en" resources={TEST_RESOURCES}>
+          <QueryClientProvider client={queryClient}>
+            <IssueDetail issueId="issue-1" />
+          </QueryClientProvider>
+        </I18nProvider>,
+      );
+      const placeholder = await screen.findByTestId("sub-issues-placeholder");
+      expect(placeholder.lastElementChild!.lastElementChild).toHaveStyle({ height: "36px" });
+      await act(async () => resolve({ issues: [child] }));
+      expect(await screen.findByText("Late child")).toBeInTheDocument();
+      expect(screen.queryByTestId("sub-issues-placeholder")).toBeNull();
+    });
+
+    it("holds the rows and stage headings the detail read announced, with nothing cached", async () => {
+      mockApiObj.listIssueSubscribers.mockResolvedValue(subscribed);
+      mockApiObj.getIssue.mockResolvedValue({ ...mockIssue, sub_issue_layout: { total: 5, groups: 3 } });
+      mockApiObj.listChildIssues.mockReturnValue(new Promise(() => {}));
+      renderIssueDetail();
+      const list = (await screen.findByTestId("sub-issues-placeholder")).lastElementChild!;
+      expect(list.children).toHaveLength(4);
+      expect(list.lastElementChild).toHaveStyle({ height: "184px" });
+      // The hint reserves space. It must not settle the opt-out scope.
+      expect((await screen.findByText("Unsubscribe")).getAttribute("aria-haspopup")).toBe("menu");
+    });
+
+    it("does not take an announced zero for a settled answer", async () => {
+      mockApiObj.listIssueSubscribers.mockResolvedValue(subscribed);
+      mockApiObj.getIssue.mockResolvedValue({ ...mockIssue, sub_issue_layout: { total: 0, groups: 0 } });
+      mockApiObj.listChildIssues.mockReturnValue(new Promise(() => {}));
+      renderIssueDetail();
+      expect((await screen.findByText("Unsubscribe")).getAttribute("aria-haspopup")).toBe("menu");
+      expect(screen.queryByTestId("sub-issues-placeholder")).toBeNull();
+    });
+  });
+
   // The reported bug: on an issue with no sub-issues the only way to leave was
   // a menu whose second item pointed at a sub-tree that does not exist
   // (MUL-5714).
@@ -1001,6 +1074,80 @@ describe("IssueDetail (sub-issues, subscriptions and timeline filters)", () => {
       await waitFor(() =>
         expect((button as HTMLButtonElement).disabled).toBe(false),
       );
+    });
+  });
+
+  // Opening an issue again reuses its sub-issue list instead of refetching it
+  // (MUL-12114), so the control answers from the cache unless that list was
+  // marked outdated in the meantime.
+  describe("unsubscribe when the issue is opened again", () => {
+    const child = { ...mockIssue, id: "child-1", parent_issue_id: "issue-1", revision: 1 };
+    const childrenKey = issueKeys.children("ws-1", "issue-1");
+    const control = () => screen.findByText("Unsubscribe");
+
+    beforeEach(() => {
+      mockApiObj.listIssueSubscribers.mockResolvedValue([
+        {
+          issue_id: "issue-1",
+          user_type: "member" as const,
+          user_id: "user-1",
+          reason: "manual" as const,
+          created_at: "2026-01-01T00:00:00Z",
+        },
+      ]);
+    });
+
+    afterEach(() => {
+      document.body.innerHTML = "";
+    });
+
+    /** Opens the issue with `children`, leaves it, and returns how to reopen it. */
+    async function visit(children: Issue[]) {
+      mockApiObj.listChildIssues.mockResolvedValue({ issues: children });
+      const queryClient = createQueryClient();
+      const open = () =>
+        render(
+          <I18nProvider locale="en" resources={TEST_RESOURCES}>
+            <QueryClientProvider client={queryClient}>
+              <IssueDetail issueId="issue-1" />
+            </QueryClientProvider>
+          </I18nProvider>,
+        );
+      const { unmount } = open();
+      await control();
+      await waitFor(() => expect(queryClient.getQueryData(childrenKey)).toEqual(children));
+      unmount();
+      return { queryClient, open };
+    }
+
+    it("acts directly without sub-issues, with no new request", async () => {
+      const { open } = await visit([]);
+      open();
+      expect((await control()).getAttribute("aria-haspopup")).toBeNull();
+      expect(mockApiObj.listChildIssues).toHaveBeenCalledTimes(1);
+    });
+
+    it("offers the scope menu with sub-issues, with no new request", async () => {
+      const { open } = await visit([child]);
+      open();
+      expect((await control()).getAttribute("aria-haspopup")).toBe("menu");
+      expect(mockApiObj.listChildIssues).toHaveBeenCalledTimes(1);
+    });
+
+    it("offers the scope menu on an outdated empty list until the refetch settles it", async () => {
+      const { queryClient, open } = await visit([]);
+      let land = (_: { issues: Issue[] }) => {};
+      mockApiObj.listChildIssues.mockReturnValue(new Promise((resolve) => { land = resolve; }));
+      // A reconnect, then an update that rewrites the empty list in place.
+      await queryClient.invalidateQueries({ queryKey: issueKeys.all("ws-1") });
+      onIssueUpdated(queryClient, "ws-1", { id: child.id, title: "renamed", revision: 2 }, { parentChanged: false, prevParentIssueId: "issue-1" });
+
+      open();
+      expect((await control()).getAttribute("aria-haspopup")).toBe("menu");
+      expect(mockApiObj.listChildIssues).toHaveBeenCalledTimes(2);
+
+      act(() => land({ issues: [] }));
+      await waitFor(() => expect(screen.getByText("Unsubscribe").getAttribute("aria-haspopup")).toBeNull());
     });
   });
 

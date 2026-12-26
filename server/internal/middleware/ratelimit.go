@@ -4,19 +4,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
-	"net"
 	"net/http"
+	"net/netip"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/redis/go-redis/v9"
 )
-
-// ipv6RateLimitMask aggregates IPv6 clients to their /64 prefix so an attacker
-// rotating interface identifiers within a standard /64 allocation shares one
-// rate-limit bucket.
-var ipv6RateLimitMask = net.CIDRMask(64, 128)
 
 // memoryRateLimitMaxBuckets caps the number of distinct IP keys held in an
 // in-memory limiter so an IP-spray cannot grow process memory unboundedly.
@@ -34,30 +29,6 @@ end
 return count
 `)
 
-// ParseTrustedProxies parses a comma-separated list of CIDRs into a
-// slice of *net.IPNet. Invalid entries are warned and skipped.
-// Returns nil if raw is empty (default: never trust X-Forwarded-For).
-func ParseTrustedProxies(raw string) []*net.IPNet {
-	if strings.TrimSpace(raw) == "" {
-		return nil
-	}
-	parts := strings.Split(raw, ",")
-	var nets []*net.IPNet
-	for _, p := range parts {
-		p = strings.TrimSpace(p)
-		if p == "" {
-			continue
-		}
-		_, cidr, err := net.ParseCIDR(p)
-		if err != nil {
-			slog.Warn("ratelimit: invalid trusted proxy CIDR, skipping", "cidr", p, "error", err)
-			continue
-		}
-		nets = append(nets, cidr)
-	}
-	return nets
-}
-
 // RateLimit returns a per-IP fixed-window rate limiter backed by Redis.
 // If rdb is nil the middleware is a no-op (fail-open).
 //
@@ -68,7 +39,7 @@ func ParseTrustedProxies(raw string) []*net.IPNet {
 // When the list is empty (default), XFF is never consulted — only
 // RemoteAddr is used. This matches the project's conservative trust
 // model (see health_realtime.go).
-func RateLimit(rdb redis.UniversalClient, limit int, window time.Duration, trustedProxies []*net.IPNet) func(http.Handler) http.Handler {
+func RateLimit(rdb redis.UniversalClient, limit int, window time.Duration, trustedProxies []netip.Prefix) func(http.Handler) http.Handler {
 	return rateLimitWithPolicy(rdb, limit, window, trustedProxies, false)
 }
 
@@ -76,11 +47,11 @@ func RateLimit(rdb redis.UniversalClient, limit int, window time.Duration, trust
 // Redis that rejects requests with 503 Service Unavailable whenever Redis is
 // nil or returns an error. Use this on security-sensitive authentication routes
 // so a Redis outage cannot silently disable brute-force protection.
-func RateLimitFailClosed(rdb redis.UniversalClient, limit int, window time.Duration, trustedProxies []*net.IPNet) func(http.Handler) http.Handler {
+func RateLimitFailClosed(rdb redis.UniversalClient, limit int, window time.Duration, trustedProxies []netip.Prefix) func(http.Handler) http.Handler {
 	return rateLimitWithPolicy(rdb, limit, window, trustedProxies, true)
 }
 
-func rateLimitWithPolicy(rdb redis.UniversalClient, limit int, window time.Duration, trustedProxies []*net.IPNet, failClosed bool) func(http.Handler) http.Handler {
+func rateLimitWithPolicy(rdb redis.UniversalClient, limit int, window time.Duration, trustedProxies []netip.Prefix, failClosed bool) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		if rdb == nil {
 			if !failClosed {
@@ -125,7 +96,7 @@ type memoryRateBucket struct {
 // limiter using the same IP extraction and IPv6 /64 aggregation as the Redis
 // limiter. Used when REDIS_URL is not configured (e.g. local dev or single-node
 // self-hosting) so authentication endpoints still enforce rate limits.
-func MemoryRateLimit(limit int, window time.Duration, trustedProxies []*net.IPNet) func(http.Handler) http.Handler {
+func MemoryRateLimit(limit int, window time.Duration, trustedProxies []netip.Prefix) func(http.Handler) http.Handler {
 	var (
 		mu      sync.Mutex
 		buckets = make(map[string]memoryRateBucket)
@@ -190,63 +161,35 @@ func writeRateLimitUnavailable(w http.ResponseWriter) {
 	_ = json.NewEncoder(w).Encode(map[string]string{"error": "service temporarily unavailable"})
 }
 
-// ClientIP is the client key the rate limiters use: the caller's IP, from
-// X-Forwarded-For only behind a trusted proxy, with IPv6 aggregated to /64.
-func ClientIP(r *http.Request, trustedProxies []*net.IPNet) string {
+// RateLimitKey is the client key the IP rate limiters use: the caller's
+// address (see ClientIP) with IPv6 aggregated to its /64 so one host cannot
+// rotate through its prefix to reset the window.
+func RateLimitKey(r *http.Request, trustedProxies []netip.Prefix) string {
 	return extractIP(r, trustedProxies)
 }
 
-// extractIP determines the client IP key for rate limiting purposes.
-// It only honors X-Forwarded-For when RemoteAddr is from a trusted proxy,
-// and aggregates IPv6 addresses to their /64 prefix.
-func extractIP(r *http.Request, trustedProxies []*net.IPNet) string {
-	remoteHost, _, err := net.SplitHostPort(r.RemoteAddr)
+func extractIP(r *http.Request, trustedProxies []netip.Prefix) string {
+	var client netip.Addr
+	if meta := RequestMetaFromContext(r.Context()); meta != nil {
+		client = meta.ClientIP
+	} else {
+		client, _ = ResolveClientIP(r, trustedProxies)
+	}
+	if !client.IsValid() {
+		return r.RemoteAddr
+	}
+	return normalizeRateLimitIP(client)
+}
+
+func normalizeRateLimitIP(ip netip.Addr) string {
+	if ip.Is4() {
+		return ip.String()
+	}
+	prefix, err := ip.Prefix(64)
 	if err != nil {
-		// No port: a bare address, possibly a bracketed IPv6 literal.
-		remoteHost = strings.Trim(r.RemoteAddr, "[]")
+		return ip.String()
 	}
-
-	if len(trustedProxies) > 0 {
-		remoteIP := net.ParseIP(remoteHost)
-		if remoteIP != nil && isTrustedProxy(remoteIP, trustedProxies) {
-			// Repeated header lines are one list (RFC 9110 section 5.3).
-			// Walk it right-to-left: the rightmost non-trusted entry is
-			// the last hop before the trusted proxy chain. A blank or
-			// unparseable entry ends the walk, so RemoteAddr is used.
-			hops := strings.Split(strings.Join(r.Header.Values("X-Forwarded-For"), ","), ",")
-			for i := len(hops) - 1; i >= 0; i-- {
-				hop := net.ParseIP(strings.TrimSpace(hops[i]))
-				if hop == nil {
-					break
-				}
-				if !isTrustedProxy(hop, trustedProxies) {
-					return normalizeRateLimitIP(hop)
-				}
-			}
-		}
-	}
-
-	// Default: use RemoteAddr in canonical rate-limit form.
-	if ip := net.ParseIP(remoteHost); ip != nil {
-		return normalizeRateLimitIP(ip)
-	}
-	return remoteHost
-}
-
-func normalizeRateLimitIP(ip net.IP) string {
-	if v4 := ip.To4(); v4 != nil {
-		return v4.String()
-	}
-	return ip.Mask(ipv6RateLimitMask).String() + "/64"
-}
-
-func isTrustedProxy(ip net.IP, cidrs []*net.IPNet) bool {
-	for _, cidr := range cidrs {
-		if cidr.Contains(ip) {
-			return true
-		}
-	}
-	return false
+	return prefix.Addr().String() + "/64"
 }
 
 func rateLimitKey(path, ip string) string {

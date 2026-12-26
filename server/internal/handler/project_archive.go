@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"context"
 	"errors"
 	"net/http"
 
@@ -81,11 +80,12 @@ func (h *Handler) loadArchivableProject(w http.ResponseWriter, r *http.Request) 
 	return project, workspaceID, true
 }
 
-func (h *Handler) projectResponseWithCounts(ctx context.Context, project db.Project) ProjectResponse {
+func (h *Handler) projectResponseWithCounts(r *http.Request, project db.Project) ProjectResponse {
+	ctx := r.Context()
 	resp := projectToResponse(project)
 	h.fillProjectIssueStats(ctx, &resp, project)
 	resp.ResourceCount = h.loadProjectResourceCount(ctx, project.ID)
-	h.fillProjectChatOwner(ctx, &resp, project)
+	h.fillProjectChat(r, &resp, project)
 	return resp
 }
 
@@ -136,26 +136,41 @@ func (h *Handler) ArchiveProject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var cancelledCheckins []db.AgentTaskQueue
-	if archived.ChatSessionID.Valid {
-		if _, lockErr := qtx.LockChatSessionForDelete(r.Context(), archived.ChatSessionID); lockErr == nil {
-			if sess, getErr := qtx.GetChatSession(r.Context(), archived.ChatSessionID); getErr == nil {
-				if _, agErr := qtx.GetAgentForClaimUpdate(r.Context(), sess.AgentID); agErr == nil || errors.Is(agErr, pgx.ErrNoRows) {
-					if cancelled, cancelErr := qtx.CancelPendingProjectCheckinTasksForSession(r.Context(), sess.ID); cancelErr != nil {
-						writeError(w, http.StatusInternalServerError, "failed to cancel pending project check-ins")
-						return
-					} else if len(cancelled) > 0 {
-						for _, t := range cancelled {
-							_ = qtx.DeleteHiddenSystemChatInputsForTask(r.Context(), t.ID)
-						}
-						if settleErr := service.SettleTerminalTaskState(r.Context(), qtx, cancelled...); settleErr != nil {
-							writeError(w, http.StatusInternalServerError, "failed to settle cancelled check-ins")
-							return
-						}
-						cancelledCheckins = cancelled
-					}
-				}
-			}
+	// Every member's own chat may have a check-in waiting.
+	chatIDs, err := service.ProjectChatSessionIDs(r.Context(), qtx, archived)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to load project chats")
+		return
+	}
+	for _, chatID := range chatIDs {
+		if _, err := qtx.LockChatSessionForDelete(r.Context(), chatID); errors.Is(err, pgx.ErrNoRows) {
+			continue
+		} else if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to lock project chat")
+			return
 		}
+		sess, err := qtx.GetChatSession(r.Context(), chatID)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to load project chat")
+			return
+		}
+		if _, err := qtx.GetAgentForClaimUpdate(r.Context(), sess.AgentID); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			writeError(w, http.StatusInternalServerError, "failed to lock project chat agent")
+			return
+		}
+		cancelled, err := qtx.CancelPendingProjectCheckinTasksForSession(r.Context(), sess.ID)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to cancel pending project check-ins")
+			return
+		}
+		for _, t := range cancelled {
+			_ = qtx.DeleteHiddenSystemChatInputsForTask(r.Context(), t.ID)
+		}
+		if err := service.SettleTerminalTaskState(r.Context(), qtx, cancelled...); err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to settle cancelled check-ins")
+			return
+		}
+		cancelledCheckins = append(cancelledCheckins, cancelled...)
 	}
 	if err := tx.Commit(r.Context()); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to archive project")
@@ -169,10 +184,10 @@ func (h *Handler) ArchiveProject(w http.ResponseWriter, r *http.Request) {
 	}
 
 	resp := ArchiveProjectResponse{
-		ProjectResponse:    h.projectResponseWithCounts(r.Context(), archived),
+		ProjectResponse:    h.projectResponseWithCounts(r, archived),
 		PausedAutopilotIDs: make([]string, 0, len(paused)),
 	}
-	h.publish(protocol.EventProjectUpdated, workspaceID, actorType, actorID, map[string]any{"project": resp.ProjectResponse})
+	h.publish(protocol.EventProjectUpdated, workspaceID, actorType, actorID, map[string]any{"project": h.broadcastProject(r.Context(), resp.ProjectResponse, archived)})
 	for _, autopilot := range paused {
 		resp.PausedAutopilotIDs = append(resp.PausedAutopilotIDs, uuidToString(autopilot.ID))
 		h.publish(protocol.EventAutopilotUpdated, workspaceID, actorType, actorID, map[string]any{
@@ -207,7 +222,7 @@ func (h *Handler) RestoreProject(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to restore project")
 		return
 	}
-	resp := h.projectResponseWithCounts(r.Context(), restored)
-	h.publish(protocol.EventProjectUpdated, workspaceID, actorType, actorID, map[string]any{"project": resp})
+	resp := h.projectResponseWithCounts(r, restored)
+	h.publish(protocol.EventProjectUpdated, workspaceID, actorType, actorID, map[string]any{"project": h.broadcastProject(r.Context(), resp, restored)})
 	writeJSON(w, http.StatusOK, resp)
 }

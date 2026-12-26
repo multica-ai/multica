@@ -1,14 +1,7 @@
-/**
- * The rail sits on the app shell, where the page surface tokens are nearly
- * invisible (`--surface-hover` is within a hair of `--app-shell` in light
- * mode), so rail controls use the sidebar accent instead.
- */
-/**
- * The space panel's and list columns' collapse motion. Their content is
- * end-aligned, so it slides with the moving edge instead of being wiped.
- */
+// Change the space reserved for the page once. Only the fixed-size surface
+// slides, so nested resizable panels never see intermediate widths.
 export const NAV_COLUMN_MOTION_CLASS =
-  "transition-[width] duration-(--nav-panel-duration) ease-(--nav-panel-easing) motion-reduce:transition-none";
+  "transition-[translate,opacity] duration-(--duration-ui-standard) ease-ui-out motion-reduce:transition-none";
 
 /**
  * The Inbox list width. Capped against the viewport so a column
@@ -33,5 +26,22 @@ export const NAV_PEEK_CLASS =
  *  control the sidebar surface consistently across panels and sticky bars. */
 export const PANEL_SURFACE_CLASS = "bg-sidebar";
 
+/**
+ * The rail sits on the app shell, where the page surface tokens are nearly
+ * invisible (`--surface-hover` is within a hair of `--app-shell` in light
+ * mode), so rail controls use the sidebar accent instead.
+ */
 export const RAIL_ICON_BUTTON_CLASS =
   "relative inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-muted-foreground transition-colors outline-none hover:bg-sidebar-accent/70 hover:text-sidebar-accent-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring data-popup-open:bg-sidebar-accent data-popup-open:text-sidebar-accent-foreground aria-[current=page]:bg-sidebar-accent aria-[current=page]:text-sidebar-accent-foreground [&_svg:not([class*='size-'])]:size-4";
+
+/** Unread count in the Multica 1.0 layout: Inbox, Chat and the chat list share it. */
+export const V1_UNREAD_BADGE_CLASS =
+  "inline-flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full bg-brand/12 px-1.5 text-micro font-medium tabular-nums text-brand";
+
+/** Row-end slot for a Multica 1.0 unread dot. As wide as a one-digit
+ *  `V1_UNREAD_BADGE_CLASS`, so dots and counts share one center line. */
+export const V1_UNREAD_DOT_SLOT_CLASS = "flex w-[18px] shrink-0 items-center justify-center";
+
+/** Corner dot on a 32px icon in the collapsed Multica 1.0 sidebar. */
+export const V1_RAIL_DOT_CLASS =
+  "absolute top-1.5 right-1.5 size-1.5 rounded-full ring-2 ring-app-shell";

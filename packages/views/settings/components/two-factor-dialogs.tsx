@@ -52,7 +52,6 @@ import {
 const AUTHORIZE_FORM_ID = "two-factor-setup-authorize";
 const TOTP_FORM_ID = "two-factor-setup-totp";
 const CONFIRM_FORM_ID = "two-factor-confirm";
-const TOTP_ONLY: readonly TwoFactorMethod[] = ["totp"];
 
 /**
  * Setting up an authenticator app: authorize it, scan the secret into the
@@ -208,49 +207,54 @@ function SetupFlow({
         {totp ? (
           <form
             id={TOTP_FORM_ID}
-            className="flex flex-col items-center gap-3"
+            // Two groups, further apart than the things inside them: what
+            // goes into the app, then the code that comes out of it.
+            className="flex flex-col items-center gap-5"
             onSubmit={(event) => {
               event.preventDefault();
               submitTotpCode();
             }}
           >
-            <div className="rounded-md border bg-white p-3">
-              <QRCode value={totp.otpauth_url} size={176} />
-            </div>
-            <div className="flex w-full flex-col items-center gap-1">
-              <p className="text-center text-caption text-muted-foreground">
-                {t(($) => $.account.two_factor.setup.secret_label)}
-              </p>
-              <div className="flex max-w-full items-center gap-1">
-                <code className="rounded-xs bg-muted px-1.5 py-0.5 font-mono text-caption break-all select-all">
-                  {totp.secret}
-                </code>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-xs"
-                  aria-label={t(($) => $.account.two_factor.setup.copy_secret)}
-                  onClick={() => void copySecret()}
-                >
-                  <CopyCheckIcon copied={secretCopied} />
-                </Button>
+            <div className="flex w-full flex-col items-center gap-3">
+              <div className="rounded-md border bg-white p-3">
+                <QRCode value={totp.otpauth_url} size={176} />
+              </div>
+              <div className="flex w-full flex-col items-center gap-1">
+                <p className="text-center text-caption text-pretty text-muted-foreground">
+                  {t(($) => $.account.two_factor.setup.secret_label)}
+                </p>
+                <div className="flex max-w-full items-center gap-1">
+                  <code className="rounded-xs bg-muted px-1.5 py-0.5 font-mono text-caption break-all select-all">
+                    {totp.secret}
+                  </code>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-xs"
+                    aria-label={t(($) => $.account.two_factor.setup.copy_secret)}
+                    onClick={() => void copySecret()}
+                  >
+                    <CopyCheckIcon copied={secretCopied} />
+                  </Button>
+                </div>
               </div>
             </div>
-            <TwoFactorCodeEntry
-              methods={TOTP_ONLY}
-              method="totp"
-              onMethodChange={() => {}}
-              code={totpCode}
-              onCodeChange={(value) => {
-                setTotpCode(value);
-                setCodeError(null);
-              }}
-              disabled={confirm.isPending}
-              error={codeError}
-              shakeKey={shakeKey}
-              autoFocus
-            />
-            {formError ? <FormError>{formError}</FormError> : null}
+            <div className="flex w-full flex-col items-center gap-3">
+              <TwoFactorCodeEntry
+                method="totp"
+                code={totpCode}
+                onCodeChange={(value) => {
+                  setTotpCode(value);
+                  setCodeError(null);
+                }}
+                disabled={confirm.isPending}
+                invalid={Boolean(codeError)}
+                shakeKey={shakeKey}
+                autoFocus
+              />
+              {codeError ? <FormError>{codeError}</FormError> : null}
+              {formError ? <FormError>{formError}</FormError> : null}
+            </div>
           </form>
         ) : (
           <form

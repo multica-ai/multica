@@ -26,7 +26,7 @@ vi.mock("@multica/core/issue-statuses/hooks", () => ({
   useIssueStatuses: () => buildIssueStatusCatalog(undefined),
 }));
 
-import { IssuePickerModal } from "./issue-picker-modal";
+import { IssuePickerCommand, IssuePickerModal } from "./issue-picker-modal";
 
 function issue(overrides: Partial<Issue>): Issue {
   return { id: "issue", identifier: "MUL-1", title: "An issue", status: "todo", ...overrides } as Issue;
@@ -46,6 +46,29 @@ afterEach(() => {
   searchIssues.mockReset();
   localSearchReady.mockReset();
   localSearchReady.mockReturnValue(false);
+});
+
+it("keeps a failed inline search distinct from no matches and retries in place", async () => {
+  localSearchReady.mockReturnValue(true);
+  searchIssues.mockRejectedValueOnce(new Error("Offline")).mockResolvedValueOnce({ issues: [] });
+  renderWithI18n(
+    <IssuePickerCommand
+      open
+      inlineLabel="Set parent issue"
+      onOpenChange={vi.fn()}
+      excludeIds={[]}
+      onSelect={vi.fn()}
+    />,
+  );
+  const input = screen.getByRole("combobox", { name: "Set parent issue" });
+  fireEvent.change(input, { target: { value: "release" } });
+  expect(screen.queryByText("No issues found.")).toBeNull();
+  fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
+  await screen.findByText("No issues found.");
+  expect(searchIssues).toHaveBeenLastCalledWith(expect.objectContaining({ q: "release" }));
+  fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
+  expect(input).toHaveValue("");
+  expect(input).toHaveFocus();
 });
 
 // The mark-as-duplicate picker must not offer an issue that is itself a

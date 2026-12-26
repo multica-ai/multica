@@ -91,6 +91,7 @@ O **Acesso** de um projeto é **Todo o espaço de trabalho** ou **Somente membro
 
 - **Apenas as pessoas na lista de membros, e ninguém mais.** O cargo no espaço de trabalho não libera acesso: um `owner` ou `admin` que não esteja na lista não vê o projeto. Eles podem ser adicionados à lista como qualquer pessoa e também removidos dela.
 - **Agentes** seguem as pessoas para quem trabalham. Uma execução de agente só enxerga um projeto privado quando tanto quem disparou a execução quanto o proprietário do agente estão na lista. Uma tarefa em um projeto privado só pode ser atribuída a um agente cujo proprietário esteja na lista.
+- **A perda de acesso vale na hora.** Quando alguém é removido da lista, ou um projeto se torna privado sem essa pessoa, as páginas que ela tem abertas passam a mostrar que o projeto não foi encontrado. As execuções na fila que dependem do acesso dela são canceladas e mostram **Acesso ao projeto perdido**; as que já começaram não são canceladas.
 - Um membro que sai do espaço de trabalho sai automaticamente de todos os projetos privados dele.
 
 <Callout type="info">

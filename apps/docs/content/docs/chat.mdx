@@ -15,6 +15,8 @@ A chat is **not bound to any issue**. The agent isn't watching your board, doesn
 
 A chat can also carry background. Click **+** at the bottom left of the input and choose **Project context** to attach a [project](/projects) to the conversation; when the agent runs, it receives that project's description, repositories, and other resources.
 
+In an open chat, press `⌘K` (`Ctrl+K` on Windows and Linux) and choose **Link to project...**. Type a project name and press `Enter` to select the first match. Choosing a different project opens a new chat and keeps the original chat linked. If only **No project** matches, `Enter` leaves the menu open. To unlink, click **No project** or select it with the arrow keys and press `Enter`.
+
 ## Start a conversation
 
 <Steps>
@@ -54,7 +56,7 @@ On the full Chat page on web and desktop, Markdown and PDF files open beside the
 
 You don't have to leave the page you're on to chat. Workspace pages can open a chat in a floating window. The window and the **Chat** page share the same conversations, so you can pick up a chat from either one.
 
-On an issue, project, or titled workspace doc, click **Add this page as context** in the floating chat window or press `Tab` in the message box. The next message includes a link to that page. Private and untitled docs are excluded.
+On an issue, project, or titled doc, click **Add this page as context** in the floating chat window or press `Tab` in the message box. The next message includes a link to that page. Untitled docs are excluded.
 
 In a wide desktop window (non-touch web or the Desktop app), quick chat sits at the right end of the status bar along the bottom of the app:
 
@@ -73,7 +75,7 @@ A narrow window (such as a portrait phone) has no status bar. Instead, a round c
 - Drag the window's edges to resize it, or expand or minimize it.
 - On the **Chat** page itself, quick chat doesn't appear in the status bar and the round button doesn't show. Neither `⌘J` nor `⇧⌘J` does anything there: the page already shows the same conversation.
 
-If you don't want the floating window, turn off **Floating chat window** under **Settings → Preferences → Comments & chat**. Quick chat then leaves the status bar, the round button no longer appears, and Chat is reachable only from the sidebar. The switch applies to the current device only.
+If you don't want the floating window, turn off **Floating chat window** under **Settings → Preferences → Chat & agents**. Quick chat then leaves the status bar, the round button no longer appears, and Chat is reachable only from the sidebar. The switch applies to the current device only.
 
 ## Chat vs. issues
 
@@ -110,7 +112,7 @@ If the agent hadn't produced anything yet, the message you just sent is taken ba
 
 You can keep typing while the agent is replying. When the active run supports steering, you can choose between **Steer** (adds the message — attachments included — to the current reply at the next safe boundary without stopping it) and **Queue** (holds the message for a fresh turn after the current reply finishes). Steering requires a compatible daemon and a [supported AI coding tool](/providers).
 
-On Web and Desktop, **Settings → Preferences → Comments & chat → When replying to a running agent** sets the default for both chat and issue comments on this device. It starts at **Add to current run**.
+On Web and Desktop, **Settings → Preferences → Chat & agents → When replying to a running agent** sets the default for both chat and issue comments on this device. It starts at **Add to current run**.
 
 In chat, the button shows what your send shortcut will do during a reply. If a message has to queue while the reply starts, later messages follow it in order until those messages are removed or the next turn starts. This also applies after a refresh. When both modes are available, hold `Option` / `Alt` along with any modifier keys in your send shortcut to preview the other mode. Press `Enter` or click the button while holding the keys to send that way. You can also right-click the button. If a suggestion list is open, the shortcut picks the highlighted item first. Once the draft contains a skill link, the message can only be queued. Choosing **Queue** once or sending a skill link does not change the next send.
 

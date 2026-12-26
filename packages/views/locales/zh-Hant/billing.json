@@ -453,7 +453,7 @@
     "start": "開始試用 Business",
     "started_other": "{{count}} 天 Business 試用已開始",
     "unavailable_title": "這個工作區不能開始試用",
-    "unavailable_body": "它已經試用過，或者已經是付費方案。",
+    "unavailable_body": "它已經試用過或已經是付費方案，或者你已經用過自己的試用。",
     "failed": "試用沒有開始，請重試。",
     "card_title": "免費試用 Business",
     "card_description_other": "{{count}} 天 Business，不需要綁卡。試用結束後工作區回到 Free。"
@@ -530,5 +530,26 @@
     "success": "已釋放 {{size}}",
     "partial": "已釋放 {{size}}，仍有部分附件未清理，再清理一次即可釋放剩餘空間。",
     "error": "清理失敗，請重試。"
+  },
+  "autopilot_limit": {
+    "stopped": "本月 {{limit}} 次執行已用完，定時和 Webhook 觸發已停止。",
+    "stopped_no_figures": "本月的執行次數已用完，定時和 Webhook 觸發已停止。",
+    "resumes": "{{date}}恢復，手動執行不受影響。",
+    "stopped_until": "本月 {{limit}} 次執行已用完，定時和 Webhook 觸發已停止，{{date}}恢復。",
+    "manual_runs": "手動執行不受影響。",
+    "subscribe_business": "訂閱 Business",
+    "buy_runs": "加購執行次數",
+    "trial_note": "試用不需要綁卡，開始後立即恢復。",
+    "subscribe_note": "訂閱後本月額度會重新計算，立即恢復。",
+    "admins_notified": "已通知管理員。",
+    "ask_admin": "請聯絡工作區管理員。",
+    "check_failed": "暫時無法載入升級選項。",
+    "recovered_title": "自動化已恢復",
+    "recovered_trial": "Business 試用已開始，{{date}}結束。之後的定時和 Webhook 觸發會照常執行。",
+    "recovered_body": "之後的定時和 Webhook 觸發會照常執行。",
+    "missed": "因額度用完沒有執行",
+    "ran_since": "之後已經執行過",
+    "run_missed": "立即補跑",
+    "view_autopilot": "查看自動化"
   }
 }

@@ -8,6 +8,7 @@
     "autopilots": "自動化",
     "agents": "AI 代理",
     "squads": "小隊",
+    "agents_and_squads": "AI 代理與小隊",
     "usage": "統計",
     "runtimes": "執行時",
     "skills": "Skills",
@@ -64,6 +65,59 @@
       "next": "下一則",
       "done": "知道了",
       "page": "第 {{current}} 則，共 {{total}} 則"
+    }
+  },
+  "layout_tour": {
+    "skip": "略過",
+    "next": "下一步",
+    "go_to_project": "去專案裡看",
+    "done": "知道了",
+    "progress": "第 {{current}} 步，共 {{total}} 步",
+    "top": {
+      "title": "每天從這裡開始",
+      "new_issue": "在任何頁面都能直接建",
+      "new_issue_collapsed": "展開側欄，在最上方",
+      "inbox": "先看「待我處理」",
+      "chat": "以前的對話都在這裡"
+    },
+    "dock": {
+      "title": "其他入口都在底部",
+      "agents": "在這裡新建 AI 代理",
+      "runtimes": "看哪台電腦線上",
+      "usage": "看用量和費用",
+      "quota": "看還剩多少",
+      "settings": "成員、偏好和 Skills"
+    },
+    "lead": {
+      "title": "先選一位 Lead Agent",
+      "title_chosen": "把目標告訴 {{agent}}",
+      "title_on_board": "和 Lead Agent 對話",
+      "body": "把目標告訴它，由它拆任務、跟進度。",
+      "body_chosen": "由它拆任務、跟進度。想換一位，點它的名字。",
+      "body_on_board": "點「{{chat}}」，把目標告訴它，由它拆任務、跟進度。"
+    },
+    "create": {
+      "title": "從專案開始",
+      "body": "建立專案，選一位 Lead Agent，把目標告訴它。"
+    },
+    "board": {
+      "title": "{{view}}在這裡",
+      "body": "和「{{chat}}」隨時來回切，這台裝置會記住你的選擇。"
+    },
+    "classic_note": "想用舊版版面，點頭像切回。只影響這台裝置，專案仍是新版，舊版以後會移除。",
+    "card": {
+      "title": "介面換新了",
+      "close": "關閉",
+      "open_sidebar": "點左上角 {{icon}} 開啟側欄",
+      "new_issue": "側欄頂部",
+      "inbox": "先看「待我處理」",
+      "agents": "側欄底部，可新建 AI 代理",
+      "board": "在專案頂部切換"
+    },
+    "replay": {
+      "title": "新版面介紹",
+      "body": "聊天、AI 代理、收件匣和看板現在在哪裡。",
+      "action": "重新看一遍"
     }
   },
   "star_prompt": {
@@ -211,6 +265,7 @@
       "new_agent": "新建 AI 代理",
       "needs_attention": "需要處理",
       "stuck_other": "{{count}} 次執行正在等待離線的執行時",
+      "machine_offline_other": "{{machine}} 已離線 · {{count}} 次執行等待中",
       "working_now": "正在工作",
       "show_more_agents": "再顯示 {{count}} 項...",
       "show_fewer_agents": "收起",
@@ -325,12 +380,13 @@
     "quota_attention": "執行額度偏緊",
     "add_to_sidebar": "加入側欄",
     "remove_from_sidebar": "從側欄移出",
+    "sidebar_not_loaded": "側欄尚未載入成功，變更未儲存，請重試。",
     "open_project": "開啟專案",
     "create_first_agent": "建立第一個智能體",
     "create_first_project": "建立第一個專案",
     "no_sidebar_agents": "尚未加入任何智能體",
     "browse_agents": "瀏覽全部智能體 ({{count}})",
-    "no_sidebar_projects": "尚未加入任何專案",
+    "no_sidebar_projects": "側欄尚無專案",
     "browse_projects": "瀏覽全部專案 ({{count}})",
     "customize_sidebar": "自訂側欄...",
     "customize_sidebar_title": "自訂側欄",
@@ -347,6 +403,7 @@
     "hide_section": "隱藏「{{section}}」分組",
     "hide_entry": "從側欄隱藏「{{name}}」",
     "toggle_item_visibility": "切換「{{name}}」顯示狀態",
-    "drag_section_handle": "拖曳調整「{{section}}」順序"
+    "drag_section_handle": "拖曳調整「{{section}}」順序",
+    "save_failed": "儲存版面變更失敗"
   }
 }

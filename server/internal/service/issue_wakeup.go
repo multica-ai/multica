@@ -347,7 +347,13 @@ func (s *IssueWakeupService) EditInstruction(ctx context.Context, issueID, id, m
 	if err != nil {
 		return err
 	}
-	return tx.Commit(ctx)
+	if err = tx.Commit(ctx); err != nil {
+		return err
+	}
+	if in.Instruction != w.Instruction {
+		s.publishWakeupChanged(w.WorkspaceID, w.IssueID)
+	}
+	return nil
 }
 
 // Enable reads the configuration under Save's locks; clients never round-trip
@@ -627,6 +633,10 @@ func (s *IssueWakeupService) save(ctx context.Context, issueID, member, source, 
 		return out, err
 	}
 	s.publishWakeupActivities(activities...)
+	if len(activities) == 0 {
+		// An edit writes no timeline entry.
+		s.publishWakeupChanged(out.WorkspaceID, out.IssueID)
+	}
 	return out, nil
 }
 
@@ -909,8 +919,13 @@ func (s *IssueWakeupService) dispatchFromTick(ctx context.Context, w db.IssueWak
 	if err := dispatch(ctx, w); err != nil {
 		errs = append(errs, fmt.Errorf("wakeup %s: %w", util.UUIDToString(w.ID), err))
 		outcomeCtx, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
-		_ = s.Tasks.Queries.NoteWakeupFailure(outcomeCtx, db.NoteWakeupFailureParams{ID: w.ID, LastError: pgtype.Text{String: truncateForSummary(err.Error(), 500), Valid: true}})
+		lastError := pgtype.Text{String: truncateForSummary(err.Error(), 500), Valid: true}
+		noteErr := s.Tasks.Queries.NoteWakeupFailure(outcomeCtx, db.NoteWakeupFailureParams{ID: w.ID, LastError: lastError})
 		cancel()
+		// A rule that keeps failing the same way is written again every pass.
+		if noteErr == nil && w.LastError != lastError {
+			s.publishWakeupChanged(w.WorkspaceID, w.IssueID)
+		}
 	}
 	return errs
 }
@@ -1137,7 +1152,7 @@ func (s *IssueWakeupService) dispatch(ctx context.Context, prev db.IssueWakeup) 
 		if _, err = q.CancelUnstartedWakeupTasks(ctx, util.UUIDToString(w.ID)); err != nil {
 			return err
 		}
-		return tx.Commit(ctx)
+		return s.commitDispatch(ctx, tx, q, w, nil)
 	}
 	if _, err = tx.Exec(ctx, "UPDATE issue_wakeup_receipt SET processed_at=now() WHERE wakeup_id=$1 AND revision<>$2 AND processed_at IS NULL", w.ID, w.Revision); err != nil {
 		return err
@@ -1157,13 +1172,8 @@ func (s *IssueWakeupService) dispatch(ctx context.Context, prev db.IssueWakeup) 
 	// Timeline entries are written with the rule's changes and published only
 	// once they commit.
 	var activities []wakeupActivity
-	commit := func() error {
-		if err := tx.Commit(ctx); err != nil {
-			return err
-		}
-		s.publishWakeupActivities(activities...)
-		return nil
-	}
+	before := w
+	commit := func() error { return s.commitDispatch(ctx, tx, q, before, activities) }
 	note := func(action string, details map[string]any) error {
 		a, err := recordWakeupActivity(ctx, q, w, action, "system", pgtype.UUID{}, details)
 		if err == nil {
@@ -1200,7 +1210,7 @@ func (s *IssueWakeupService) dispatch(ctx context.Context, prev db.IssueWakeup) 
 			if next, err = s.pollCondition(ctx, tx, q, w, now); err != nil {
 				return err
 			}
-		} else if _, _, _, err = consumeConditionHints(ctx, tx, w.ID); err != nil {
+		} else if _, err = consumeConditionHints(ctx, tx, w.ID); err != nil {
 			return err
 		}
 	}

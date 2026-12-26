@@ -59,7 +59,7 @@ multica daemon start
 
 守護程序沒有回應時，`multica daemon stop --force` 會先等待正常結束，逾時後再強制終止。在 macOS 和 Linux 上，強制終止後，CLI 會嘗試停止該守護程序記錄的 AI 代理程序群組，無法確認清理結果時會回報錯誤。守護程序當機後，下次啟動時也會先檢查殘留的程序群組，再恢復執行。
 
-如需把執行工作目錄放到其他磁碟，可用 `multica config set workspaces_root <path>` 為當前 profile 持久化根目錄，也可在 `daemon start` 或 `daemon restart` 中傳入 `--workspaces-root <path>`。flag 的優先順序高於 `MULTICA_WORKSPACES_ROOT`，環境變數又高於 profile 配置。修改根目錄不會遷移已有的執行目錄。
+如需把執行工作目錄放到其他磁碟，可用 `multica config set workspaces_root <path>` 為當前 profile 持久化根目錄，也可在 `daemon start` 或 `daemon restart` 中傳入 `--workspaces-root <path>`。flag 的優先順序高於 `MULTICA_WORKSPACES_ROOT`，環境變數又高於 profile 配置。修改根目錄不會遷移已有的執行目錄。請使用守護程序專用的目錄，不要指向存放自己檔案的目錄：守護程序啟動後，你在該根目錄下任何位置執行的 `multica` 命令都會被拒絕。
 
 啟動時，守護程序檢測 `PATH` 中受支援的 AI 程式設計工具，為你有權連線的工作區註冊執行時。守護程序執行期間每兩分鐘檢查一次新工具。如需立即重新偵測，可以重新啟動守護程序。
 
@@ -139,7 +139,7 @@ multica daemon autostart disable
 
 等待直接修改模式本地目錄的執行不佔用守護程序執行槽位。開始前會重新取得槽位；等待期間仍由守護程序持有，關閉和更新時的安全檢查仍會計入這些執行。
 
-達到上限後，新執行繼續排隊。單個 AI 代理的併發數在 AI 代理設定中調整，整臺電腦的上限用 `MULTICA_DAEMON_MAX_CONCURRENT_TASKS` 調整。並行執行會同時佔用機器效能、工具帳號額度和同一工作目錄。
+達到上限後，新執行繼續排隊。優先級高的執行先開始；每等待一小時，執行的優先級就相當於提高一級，所以後來的緊急工作不會讓較早的執行一直等下去。單個 AI 代理的併發數在 AI 代理設定中調整，整臺電腦的上限用 `MULTICA_DAEMON_MAX_CONCURRENT_TASKS` 調整。並行執行會同時佔用機器效能、工具帳號額度和同一工作目錄。
 
 執行消耗的 token、費用和失敗情況在[統計](/analytics)頁按工作區彙總；單條執行時的 token 用量也可以用 `multica runtime usage <runtime-id>` 檢視。
 
@@ -240,6 +240,8 @@ CODEX_HOME=~/multica_workspaces/.codex-mcp-auth/<agent-id> codex mcp login canva
 
 當工作目錄根目錄總佔用超過 `MULTICA_GC_MAX_BYTES`（預設 `50GiB`，設 `0` 關閉）時，守護程序按 4 級安全優先級從最久未活躍開始 LRU 驅逐：已終態執行目錄 → 可再生建置產物 → 乾淨無改動/已合入 worktree → 最久未活躍的乾淨已推送 worktree。配額驅逐永遠不會移除執行中任務、活躍本地環境、直接執行記錄目錄，以及含未提交或未推送改動的檢出。你也可以透過 `multica daemon gc`（支援 `--dry-run`、`--artifacts-only`、`--max-bytes`）按需預覽或執行清理。
 
+守護程序還會每分鐘檢查工作目錄根目錄所在磁碟區的剩餘空間。低於 `MULTICA_GC_DISK_LOW_WATERMARK`（預設 `30GiB`，最多取磁碟區容量的 15%，但不低於臨界水位；設 `0` 關閉）時立即清理，不等下一輪：先清理各次執行共用的 Go 建置快取，仍不足的部分再按上述配額優先級回收。低於 `MULTICA_GC_DISK_CRITICAL_WATERMARK`（預設 `5GiB`，最多取磁碟區容量的 10%；自行設定的值按原值生效；設 `0` 關閉）時暫停領取新任務，空間恢復後繼續；執行中的任務不受影響，`multica daemon status` 會顯示原因。
+
 因超出配額或分支已合併而刪除整個目錄前，守護程序會檢查找到的 Git 儲存庫，包括巢狀儲存庫和已初始化的子模組。無法確認變更都已提交並推送時，會略過該目錄。**到期清理仍可能捨棄本機變更**。請在到期前推送提交，並將需要保留的其他檔案複製到執行目錄之外。
 
 直接執行時，專案的本地目錄就是工作目錄。守護程序清理時會保留這個目錄。執行記錄目錄保留 daemon 日誌和 `output/`。執行完成超過 `MULTICA_GC_COMPLETED_TASK_TTL`（預設 14 天）後，如果會話記錄保存在記錄目錄外，就刪除整個 `codex-home`；仍保存任務本地會話記錄的 home 會保留。將該變數設為 `0` 可關閉 home 到期清理。後續執行會重建 home 並重新連接會話儲存；會話儲存仍遵循下文獨立的保留策略。
@@ -277,6 +279,7 @@ CODEX_HOME=~/multica_workspaces/.codex-mcp-auth/<agent-id> codex mcp login canva
 | Cursor 的 MCP 登入（每個 AI 代理一份） | 同一目錄下的 `cursor-mcp-auth/` | 保留 |
 | Codex 的 MCP 登入（每個 AI 代理一份） | 工作區根目錄下的 `.codex-mcp-auth/` | 保留 |
 | 每次執行的私有臨時目錄（`TMPDIR`） | 系統臨時目錄下的 `multica-task-*` | 執行結束後刪除，守護程序被強制結束時由之後的清理補刪 |
+| 各次執行共用的 Go 建置快取（`GOCACHE`） | `~/.multica` 下的 `cache/go-build` | 超過 20 GiB（`MULTICA_GC_GO_CACHE_MAX_BYTES`）時從最久未使用的項目開始刪除；你自己的 Go 建置快取不會被清理 |
 
 Hermes 在任務和聊天中的執行會將會話持久目錄作為隔離的 `HERMES_HOME`，`state.db` 及其 SQLite 日誌檔案均為目錄內的普通檔案。這個佈局同時支援舊版程序內 ACP 和新版由 Gateway 執行的 ACP。已有會話記錄會直接重複使用，舊執行目錄中的會話歷史會在下次執行前遷移。
 
@@ -290,7 +293,7 @@ Codex 原生子 AI 代理同樣預設關閉：父執行緒結束時，Multica �
 
 ### Codex 使用者層級 Hooks [#codex-hooks]
 
-在 Desktop 的**設定 → 常駐程式 → 繼承 Codex 使用者層級 Hooks** 啟用，待工作結束後重新啟動常駐程式。只影響目前的 Desktop 設定檔。從終端機管理時，請使用下方命令，指定設定檔時加上 `--profile <名稱>`。
+在 Desktop 的**設定 → 常駐程式 → 進階 → 繼承 Codex 使用者層級 Hooks** 啟用，待工作結束後重新啟動常駐程式。只影響目前的 Desktop 設定檔。從終端機管理時，請使用下方命令，指定設定檔時加上 `--profile <名稱>`。
 
 在常駐程式所在機器執行 `multica config set codex_inherit_user_hooks true` 並重新啟動常駐程式後，所有 Codex 工作都會繼承使用者層級 Hooks。共用執行環境中，其他成員發起的工作也可能觸發你的本機命令，請確認後再啟用。預設關閉。將目前設定檔中的值改為 `false` 並重新啟動即可關閉。`MULTICA_CODEX_INHERIT_USER_HOOKS=0` / `1` 優先於設定檔。
 
@@ -350,6 +353,7 @@ Multica 將常駐程式使用者的 `hooks.json`（上限 32 MiB）複製到工�
 | `MULTICA_TASK_SLOT` | 守護程序全域性併發池中的槽位，可用於 GPU 等按槽位編號的資源 | 僅供參考 |
 | `MULTICA_REPO_CHECKOUT_MODE` | 只在 Linux 和 Windows 的 Codex 執行中設為 `isolated`，讓 `multica repo checkout` 生成 `.git` 在工作目錄內的獨立克隆；其他執行不設定 | 僅供參考 |
 | `TMPDIR` | 當前 task 的私有臨時目錄；也會以 `TMP` 和 `TEMP` 提供，但在 Windows 上 task 會繼承使用者臨時路徑以維持 Git Bash 的共享 `/tmp`；Windows 上的 Claude Code 會將 `CLAUDE_CODE_TMPDIR` 預設設為 task 臨時目錄 | 僅供參考 |
+| `GOCACHE` | 該守護程序各次執行共用的 Go 建置快取，由守護程序控制容量上限；AI 代理的自訂環境變數可以覆寫它。你自己指定了 Go 建置快取或設定 `MULTICA_GC_GO_CACHE_MAX_BYTES=0` 時不設定 | 僅供參考 |
 
 使用 `MULTICA_TOKEN` 發起請求時，作者身份由服務端決定；任務評論等寫入操作會歸屬到被指派的 AI 代理和當前 task。令牌的完整繫結關係、權限、歸屬方式、最長 24 小時的有效期和清理規則見[AI 代理執行的臨時令牌](/auth-tokens#ai-代理執行的臨時令牌)。
 

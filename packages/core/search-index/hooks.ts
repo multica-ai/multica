@@ -19,6 +19,7 @@ const SEARCH_INDEX_EVENTS: WSEventType[] = [
   "project:updated",
   "project:deleted",
   "project:members_changed",
+  "project:access_revoked",
 ];
 
 /**

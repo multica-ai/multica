@@ -33,6 +33,11 @@ const (
 	// connection poll task status at its long safety-net interval; against an
 	// older server it keeps the short cancellation poll.
 	DaemonCapabilityTaskTerminalHintV1 = "task-terminal-hint-v1"
+	// DaemonCapabilityTaskCheckV1 is a server capability, sent in the WebSocket
+	// heartbeat ack: the server answers the tasks.check RPC. A daemon on that
+	// connection asks about all of its running tasks in one request instead of
+	// running a safety-net HTTP poll per task (MUL-12343).
+	DaemonCapabilityTaskCheckV1 = "task-check-v1"
 	// DaemonCapabilityClaimPollHintsV1 advertises that the daemon understands
 	// the batch-claim response's safety-poll metadata. The server only performs
 	// the extra deferred-task lookup for clients that opt in, and an older
@@ -143,6 +148,15 @@ const (
 	// released before guests index their role tables by role and crash on an
 	// unknown one. Authorization never depends on it.
 	AppCapabilityWorkspaceGuestsV1 = "workspace-guests-v1"
+
+	// AppCapabilityAgentListSummaryV1 is advertised (X-Client-Capabilities) by
+	// web and desktop builds that read an agent's instructions and skill
+	// descriptions from the agent itself rather than from its row in the agent
+	// list. The list leaves those fields out for every other caller too; only a
+	// web or desktop build without this capability still gets them, because it
+	// renders the list row as the agent's page and would show an empty prompt
+	// that a save then writes over the real one.
+	AppCapabilityAgentListSummaryV1 = "agent-list-summary-v1"
 )
 
 // ChatQuickAction is a server-validated follow-up attached to one assistant
@@ -180,6 +194,33 @@ type RPCResponsePayload struct {
 	Status    int             `json:"status"`
 	Body      json.RawMessage `json:"body,omitempty"`
 	Error     string          `json:"error,omitempty"`
+}
+
+// MaxTaskCheckIDs bounds the task IDs of one tasks.check request. A daemon
+// running more tasks splits them over several requests.
+const MaxTaskCheckIDs = 200
+
+// TaskCheckRequest is the body of the tasks.check RPC.
+type TaskCheckRequest struct {
+	TaskIDs []string `json:"task_ids"`
+}
+
+// TaskCheckResponse answers tasks.check. A requested task that is missing from
+// Tasks was deleted or is not visible to this daemon.
+//
+// The answer is only a hint for where to look: the daemon confirms a terminal
+// or missing task through the task status endpoint before it interrupts a run,
+// and claims a supplement through the claim endpoint.
+type TaskCheckResponse struct {
+	Tasks []TaskCheckResult `json:"tasks"`
+}
+
+type TaskCheckResult struct {
+	TaskID string `json:"task_id"`
+	Status string `json:"status"`
+	// SupplementPending reports that a message added to the running task waits
+	// to be claimed.
+	SupplementPending bool `json:"supplement_pending,omitempty"`
 }
 
 // Message is the envelope for all WebSocket messages.
@@ -277,7 +318,8 @@ type PendingWorkPayload struct {
 	Kind      string `json:"kind,omitempty"`
 }
 
-// TaskProgressPayload is sent from daemon to server during task execution.
+// TaskProgressPayload is published by the server when a run starts. Step 1 is
+// the launch, the only step published today.
 type TaskProgressPayload struct {
 	TaskID  string `json:"task_id"`
 	Summary string `json:"summary"`
@@ -503,6 +545,13 @@ type ChatDonePayload struct {
 type ChatReplyNotification struct {
 	WorkspaceID string `json:"workspace_id"`
 	Title       string `json:"title"`
+}
+
+// ProjectChatActivityPayload deliberately omits transcript and error text.
+type ProjectChatActivityPayload struct {
+	WorkspaceID   string `json:"workspace_id"`
+	ChatSessionID string `json:"chat_session_id"`
+	MessageID     string `json:"message_id"`
 }
 
 type ChatReplyNotificationPayload struct {

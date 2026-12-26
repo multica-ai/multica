@@ -4,7 +4,7 @@ import { setCurrentWorkspace } from "../platform/workspace-storage";
 import { configStore } from "../config";
 import type { StorageAdapter, User } from "../types";
 import { EMPTY_INBOX_FILTERS } from "../inbox/filters";
-import { ApiClient, ApiError, CHAT_DRAFT_RESTORE_CAPABILITY, WORKSPACE_GUESTS_CAPABILITY, clientErrorMessage } from "./client";
+import { AGENT_LIST_SUMMARY_CAPABILITY, ApiClient, ApiError, CHAT_DRAFT_RESTORE_CAPABILITY, WORKSPACE_GUESTS_CAPABILITY, clientErrorMessage } from "./client";
 import { setApiRequestObserver } from "./request-observer";
 import { EMPTY_COMMENT, EMPTY_PLUGIN_PACKAGE_LIST, EMPTY_PLUGIN_PREVIEW, EMPTY_PLUGIN_SURFACE_LAUNCH } from "./schemas";
 
@@ -40,6 +40,38 @@ describe("ApiClient agent avatar suggestion", () => {
     expect(await client.suggestAgentAvatar()).toBeNull();
     expect(await client.suggestAgentAvatar()).toBeNull();
     expect(await client.suggestAgentAvatar()).toBeNull();
+  });
+});
+
+describe("ApiClient agent task snapshot", () => {
+  const snapshot = (body: unknown) => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json(body)));
+    return new ApiClient("https://api.example.test").getAgentTaskSnapshot();
+  };
+  const run = (attribution?: unknown) => ({ id: "run", issue_id: "issue-1", status: "running", attribution });
+
+  it("keeps a valid request time", async () => {
+    const [task] = await snapshot([run({ source: "delegation", requested_at: "2026-12-25T05:01:27Z" })]);
+    expect(task?.attribution?.requested_at).toBe("2026-12-25T05:01:27Z");
+  });
+
+  it.each([undefined, null, ["2026-12-25T05:01:27Z"], 1798174887, {}])(
+    "drops a missing or malformed request time, not the run: %j",
+    async (requested_at) => {
+      const [task] = await snapshot([run({ source: "delegation", requested_at })]);
+      expect(task).toMatchObject({ id: "run", status: "running", attribution: { source: "delegation" } });
+      expect(task?.attribution?.requested_at).toBeUndefined();
+    },
+  );
+
+  it.each([undefined, null, "delegation", []])("keeps a run whose attribution is %j", async (attribution) => {
+    const tasks = await snapshot([run(attribution), { ...run(), id: "other" }]);
+    expect(tasks.map((task) => task.id)).toEqual(["run", "other"]);
+    expect(tasks[0]?.attribution).toBeUndefined();
+  });
+
+  it("falls back to no tasks when the response is not a list", async () => {
+    expect(await snapshot({ tasks: [] })).toEqual([]);
   });
 });
 
@@ -3991,6 +4023,40 @@ describe("workspace guest lists", () => {
   });
 });
 
+describe("agent list", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  // Without the capability the server keeps sending web and desktop the
+  // instructions in every row, as builds that render a row as the agent need.
+  it("tells the server the list may leave out instructions and skill descriptions", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response("[]", {
+      status: 200, headers: { "Content-Type": "application/json" },
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await new ApiClient("https://api.example.test").listAgents({
+      workspace_id: "ws-1",
+      include_archived: true,
+    });
+
+    const [url, init] = fetchMock.mock.calls[0] as [string, { headers: Record<string, string> }];
+    expect(url).toBe("https://api.example.test/api/agents?workspace_id=ws-1&include_archived=true");
+    expect(init.headers["X-Client-Capabilities"]).toBe(AGENT_LIST_SUMMARY_CAPABILITY);
+  });
+
+  it("does not advertise it when reading one agent", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response("{}", {
+      status: 200, headers: { "Content-Type": "application/json" },
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await new ApiClient("https://api.example.test").getAgent("agent-1");
+
+    const init = fetchMock.mock.calls[0]?.[1] as { headers: Record<string, string> };
+    expect(init.headers["X-Client-Capabilities"]).toBeUndefined();
+  });
+});
+
 describe("GitHub star daemon relay client validation", () => {
   afterEach(() => vi.unstubAllGlobals());
 
@@ -4040,5 +4106,69 @@ describe("GitHub star daemon relay client validation", () => {
     expect(await client.checkGithubStarViaDaemon()).toEqual({
       status: "unavailable",
     });
+  });
+});
+
+describe("listRecentDesktopClients schema validation", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("parses valid desktop clients and ignores extra fields from newer servers", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          clients: [
+            {
+              os: "macos",
+              version: "0.18.0",
+              last_active_at: "2026-12-25T10:00:00Z",
+              arch: "arm64",
+            },
+          ],
+          extra_server_field: true,
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const client = new ApiClient("https://api.example.test");
+    const res = await client.listRecentDesktopClients();
+    expect(res.clients).toHaveLength(1);
+    expect(res.clients[0]).toMatchObject({
+      os: "macos",
+      version: "0.18.0",
+      last_active_at: "2026-12-25T10:00:00Z",
+    });
+  });
+
+  it("falls back to an empty list via parseWithFallback on malformed responses", async () => {
+    const malformedPayloads: unknown[] = [
+      null,
+      { clients: "not-an-array" },
+      { clients: [{ os: 123, version: "0.18.0", last_active_at: "2026-12-25T10:00:00Z" }] },
+      { clients: [{ os: "macos" }] },
+    ];
+    const fetchMock = vi.fn();
+    for (const payload of malformedPayloads) {
+      fetchMock.mockResolvedValueOnce(
+        new Response(JSON.stringify(payload), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+      );
+    }
+    // Missing `clients` field defaults to `[]` cleanly.
+    fetchMock.mockResolvedValueOnce(
+      new Response(JSON.stringify({}), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const client = new ApiClient("https://api.example.test");
+    for (let i = 0; i < malformedPayloads.length + 1; i++) {
+      expect(await client.listRecentDesktopClients()).toEqual({ clients: [] });
+    }
   });
 });

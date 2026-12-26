@@ -69,6 +69,7 @@
     "needs_me_caught_up_hint": "智能體提問、有人 @ 你或任務失敗時會出現在這裡",
     "working_display_settings": "顯示設定",
     "working_settings_title": "執行中檢視",
+    "notifications_title": "通知",
     "working_compact_label": "精簡檢視",
     "working_compact_hint": "單行顯示，一屏查看更多任務",
     "working_workspace_label": "顯示整個工作區",
@@ -91,22 +92,14 @@
     "quick_create_failed_body": "AI 代理這次沒把任務建出來，內容沒丟，可以重新提交。",
     "technical_details": "技術詳情",
     "resubmit": "重新提交",
-    "autopilot_quota_exceeded_body": "目前週期的 {{limit}} 次自動化執行額度已用完。在 {{resetAt}} 重置、升級方案或加購之前，後續自動化執行將不會啟動。",
-    "app_tool_calls_quota_exceeded_body": "本工作區本月的 {{limit}} 次應用呼叫已用完。在 {{resetAt}} 重置、升級方案或增加席位之前，AI 代理無法呼叫應用工具。",
+    "app_tool_calls_quota_exceeded_body": "本工作區的 {{limit}} 次應用呼叫已用完。在 {{resetAt}} 重置、升級方案或增加席位之前，AI 代理無法呼叫應用工具。",
     "app_tool_calls_quota_action": "管理帳單",
     "project_owner_joined_body": "{{name}} 是工作區所有者，已把自己加入這個私有專案，現在可以看到其中的任務、評論和附件。",
     "open_project": "開啟專案",
     "open_app": "開啟應用程式",
-    "autopilot_quota_upgrade": "查看選項",
     "archive": "歸檔",
     "unarchive": "取消歸檔",
-    "open_doc": "開啟文件",
-    "autopilot_quota_upgrade_action": "升級",
-    "autopilot_quota_addon_action": "加購執行次數",
-    "autopilot_quota_portal_action": "管理帳單",
-    "autopilot_quota_contact_upgrade": "請聯絡工作區所有者或管理員升級方案。",
-    "autopilot_quota_contact_addon": "請聯絡工作區所有者或管理員加購執行次數。",
-    "autopilot_quota_contact_addon_or_upgrade": "請聯絡工作區所有者或管理員加購執行次數或升級方案。"
+    "open_doc": "開啟文件"
   },
   "types": {
     "issue_assigned": "已分配",
@@ -158,8 +151,11 @@
     "commented": "評論了",
     "created_with_agent": "透過 AI 代理建立：{{identifier}}",
     "autopilot_quota_blocked": "執行已被阻止：額度已用完",
-    "app_tool_calls_quota_blocked": "本月 AI 代理無法再呼叫應用工具",
-    "children_done_stage": "第 {{stage}} 階段的子任務已全部結束"
+    "app_tool_calls_quota_blocked": "額度重置前 AI 代理無法再呼叫應用工具",
+    "children_done_stage": "第 {{stage}} 階段的子任務已全部結束",
+    "children_delivered": "子任務已全部交付",
+    "children_stopped": "子任務已停下，其中 {{undelivered}} 個沒有交付",
+    "autopilot_quota_not_run": "{{title}}沒有執行"
   },
   "toasts": {
     "source_context_retry_started": "已使用原始上下文開始重試",

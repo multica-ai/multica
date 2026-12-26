@@ -2,18 +2,29 @@
 
 import { create } from "zustand";
 
-/** Cards that slide into the bottom-right corner. */
-export type CornerCard = "update" | "whats-new" | "star" | "trial";
+/**
+ * Cards that slide into the bottom-right corner. The layout tour (`tour`)
+ * holds it for its whole run, so no other card arrives in the middle of it.
+ */
+export type CornerCard =
+  | "update"
+  | "desktop-handoff"
+  | "whats-new"
+  | "star"
+  | "trial"
+  | "tour";
 
 const CORNER_PRIORITY: Record<CornerCard, number> = {
   update: 0,
+  "desktop-handoff": 0,
   trial: 1,
   star: 2,
   "whats-new": 3,
+  tour: 4,
 };
 
 function isStackableCornerCard(card: CornerCard): boolean {
-  return card !== "whats-new";
+  return card !== "whats-new" && card !== "tour";
 }
 
 function sortCornerStack(cards: readonly CornerCard[]): CornerCard[] {
@@ -24,7 +35,7 @@ function effectiveCornerStack(
   corner: CornerCard | null,
   cornerStack: readonly CornerCard[],
 ): CornerCard[] {
-  if (corner === null || corner === "whats-new") return [];
+  if (corner === null || !isStackableCornerCard(corner)) return [];
   if (cornerStack.includes(corner)) return [...cornerStack];
   return sortCornerStack([...cornerStack, corner]);
 }
@@ -54,8 +65,8 @@ interface SessionPromptStore {
   corner: CornerCard | null;
   /**
    * Ordered stack of active text-based persistent corner notices (highest
-   * priority first: `update` -> `trial` -> `star`). `whats-new` remains
-   * exclusive with text notices so hero cards and text notices never collide.
+   * priority first: `update` -> `trial` -> `star`). `whats-new` and `tour`
+   * are exclusive: neither shares the corner with another card.
    */
   cornerStack: readonly CornerCard[];
   markPrompted: () => void;
@@ -113,7 +124,7 @@ export const useSessionPromptStore = create<SessionPromptStore>((set, get) => ({
       if (updatePending) return false;
       return (corner === null || corner === card) && activeStack.length === 0;
     }
-    if (corner === "whats-new") return false;
+    if (corner !== null && !isStackableCornerCard(corner)) return false;
     if (card !== "update") {
       // Block lower-priority cards while Desktop Update is settling before
       // first appearance or mid-exit; once visibly mounted, they may stack behind it.
@@ -161,7 +172,7 @@ export const useSessionPromptStore = create<SessionPromptStore>((set, get) => ({
       return;
     }
     const nextStack = activeStack.filter((entry) => entry !== card);
-    const nextCorner = corner === "whats-new" ? "whats-new" : (nextStack[0] ?? null);
+    const nextCorner = nextStack[0] ?? null;
     set({ cornerStack: nextStack, corner: nextCorner });
   },
   reset: () => set({ prompted: false, deckDealt: false }),

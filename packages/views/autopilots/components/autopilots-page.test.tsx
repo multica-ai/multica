@@ -9,6 +9,8 @@ import {
   EMPTY_AUTOPILOT_FILTERS,
   useAutopilotsViewStore,
 } from "@multica/core/autopilots/stores";
+import { configStore } from "@multica/core/config";
+import { BILLING_WORKSPACE_SUBSCRIPTIONS_FLAG } from "@multica/core/feature-flags";
 import { projectListOptions } from "@multica/core/projects/queries";
 import { memberListOptions, workspaceKeys, workspaceListOptions } from "@multica/core/workspace/queries";
 import type { Autopilot, MemberWithUser, Workspace } from "@multica/core/types";
@@ -18,9 +20,12 @@ import { AutopilotsPage } from "./autopilots-page";
 
 const mockV1Enabled = vi.hoisted(() => ({ current: false }));
 
-vi.mock("@multica/core/api", () => ({
+vi.mock("@multica/core/api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@multica/core/api")>()),
   api: {
     listAutopilots: vi.fn(),
+    getAutopilotQuotaUsage: vi.fn(),
+    getWorkspaceSubscriptionSummary: vi.fn(),
     updateWorkspace: vi.fn(),
     listProjects: vi.fn(async () => []),
     listMembers: vi.fn(async () => []),
@@ -39,6 +44,7 @@ vi.mock("@multica/core/paths", () => ({
   },
   useWorkspacePaths: () => ({
     autopilots: () => "/ws/autopilots",
+    settings: () => "/ws/settings",
     autopilotDetail: (id: string) => `/ws/autopilots/${id}`,
     projectDetail: (id: string) => `/ws/projects/${id}`,
   }),
@@ -130,6 +136,8 @@ function mount(initialPath = "/ws/autopilots") {
 }
 
 beforeEach(() => {
+  configStore.getState().setFeatureFlags({});
+  vi.mocked(api.getAutopilotQuotaUsage).mockReset().mockRejectedValue(new Error("offline"));
   useAutopilotsViewStore.setState({ scope: "all", filters: EMPTY_AUTOPILOT_FILTERS });
   vi.mocked(api.listAutopilots).mockReset().mockResolvedValue({
     autopilots: [
@@ -143,6 +151,91 @@ beforeEach(() => {
 });
 
 describe("AutopilotsPage", () => {
+  describe("with this month's runs used up", () => {
+    const reset = "2126-10-01T12:00:00Z";
+
+    beforeEach(() => {
+      configStore.getState().setFeatureFlags({ [BILLING_WORKSPACE_SUBSCRIPTIONS_FLAG]: true });
+      vi.mocked(api.getAutopilotQuotaUsage).mockResolvedValue({
+        action: "enforce",
+        used: 10,
+        reserved: 0,
+        total: 10,
+        limit: 10,
+        reached: true,
+        period_start: null,
+        period_end: reset,
+        reset_at: reset,
+        blocked_counts: null,
+      });
+      vi.mocked(api.getWorkspaceSubscriptionSummary).mockResolvedValue({
+        entitlement: { plan: "free", limits: { autopilotRuns: { mode: "limited", limit: 10 } } },
+        humanMembers: 1,
+        availableActions: { checkout: true, startTrial: false },
+        trial: null,
+      } as never);
+      vi.mocked(api.listAutopilots).mockResolvedValue({
+        autopilots: [
+          { ...autopilot("a1", "Daily sync", "active"), next_run_at: "2126-09-12T12:00:00Z" },
+          { ...autopilot("a2", "Quarterly", "active"), next_run_at: "2126-10-05T12:00:00Z" },
+        ],
+        total: 2,
+      });
+    });
+
+    it("says so above the list and leads to the upgrade", async () => {
+      const user = userEvent.setup();
+      mount();
+
+      expect(await screen.findByText(/All 10 autopilot runs for this month are used/)).toBeVisible();
+      expect(screen.getByText(/They resume on Oct 1/)).toBeVisible();
+      await user.click(await screen.findByRole("button", { name: "Upgrade to Pro" }));
+      expect(currentPath).toBe("/ws/settings?tab=billing&from=autopilot_limit&upgrade=pro");
+    });
+
+    it("sends a member to an admin without claiming anyone was notified", async () => {
+      vi.mocked(api.getWorkspaceSubscriptionSummary).mockResolvedValue({
+        entitlement: { plan: "free", limits: { autopilotRuns: { mode: "limited", limit: 10 } } },
+        humanMembers: 2,
+        availableActions: { checkout: false, startTrial: false },
+        trial: null,
+      } as never);
+      mount();
+
+      expect(await screen.findByText("Ask a workspace admin for more runs.")).toBeVisible();
+      expect(screen.queryByText(/have been notified/)).toBeNull();
+    });
+
+    it("shows no limit once a trial lifted it, even while the usage lags", async () => {
+      vi.mocked(api.getWorkspaceSubscriptionSummary).mockResolvedValue({
+        entitlement: { plan: "business", limits: { autopilotRuns: { mode: "limited", limit: 50 } } },
+        humanMembers: 1,
+        availableActions: { checkout: true, startTrial: false },
+        trial: { state: "active", endsAt: "2126-10-01T00:00:00Z" },
+      } as never);
+      mount();
+
+      expect(await screen.findByText(/Sep 12/)).toBeVisible();
+      await waitFor(() => expect(screen.queryByText(/autopilot runs for this month/)).toBeNull());
+      expect(screen.queryByText("After Oct 1")).toBeNull();
+    });
+
+    it("does not promise a next run that will be skipped", async () => {
+      mount();
+
+      expect(await screen.findByText("After Oct 1")).toBeVisible();
+      expect(screen.queryByText(/Sep 12/)).toBeNull();
+      expect(screen.getByText(/Oct 5/)).toBeVisible();
+    });
+  });
+
+  it("shows no limit banner while runs are left or the usage cannot be read", async () => {
+    mount();
+    await screen.findByText("Daily sync");
+    await waitFor(() => expect(api.getAutopilotQuotaUsage).toHaveBeenCalled());
+    expect(screen.queryByText(/autopilot runs for this month/)).toBeNull();
+  });
+
   it("shows the workspace's issue wakeups on ?tab=wakeups instead of the list", async () => {
     mount("/ws/autopilots?tab=wakeups");
 
@@ -222,6 +315,64 @@ describe("AutopilotsPage", () => {
 
     expect(await screen.findByText("Autopilots unavailable")).toBeVisible();
     expect(screen.getByRole("button", { name: "New autopilot" })).toBeVisible();
+  });
+
+  it("surfaces failed, skipped, running and paused states with explicit visible labels without hover (MUL-12329)", async () => {
+    const recent = new Date(Date.now() - 30 * 60_000).toISOString();
+    vi.mocked(api.listAutopilots).mockResolvedValue({
+      autopilots: [
+        { ...autopilot("a1", "Healthy sync", "active"), last_run_at: recent, last_run_status: "completed" },
+        { ...autopilot("a2", "Broken reminder", "active"), last_run_at: recent, last_run_status: "failed" },
+        { ...autopilot("a3", "Skipped scan", "active"), last_run_at: recent, last_run_status: "skipped" },
+        { ...autopilot("a4", "Active sweep", "active"), last_run_at: recent, last_run_status: "running" },
+        { ...autopilot("a5", "Manual pause", "paused"), pause_reason: null, last_run_at: recent, last_run_status: "completed" },
+        { ...autopilot("a6", "Unbound pause", "paused"), pause_reason: "agent_runtime_required" },
+        { ...autopilot("a7", "Failure pause", "paused"), pause_reason: null, last_run_at: recent, last_run_status: "failed" },
+        { ...autopilot("a8", "Creator left pause", "paused"), pause_reason: "member_removed", last_run_at: recent, last_run_status: "completed" },
+      ],
+      total: 8,
+    });
+    mount();
+
+    const rowFor = async (title: string) =>
+      (await screen.findByText(title)).closest('[role="row"]') as HTMLElement;
+
+    const healthyRow = await rowFor("Healthy sync");
+    expect(healthyRow.querySelector('[data-slot="badge"]')).toBeNull();
+
+    const failedRow = await rowFor("Broken reminder");
+    expect(within(failedRow).getAllByText("Failed").length).toBeGreaterThan(0);
+    expect(failedRow.querySelector('[data-slot="badge"][data-variant="destructive"]')).not.toBeNull();
+
+    const skippedRow = await rowFor("Skipped scan");
+    expect(within(skippedRow).getAllByText("Skipped").length).toBeGreaterThan(0);
+    expect(skippedRow.querySelector('[data-slot="badge"][data-variant="warning"]')).not.toBeNull();
+
+    const runningRow = await rowFor("Active sweep");
+    expect(within(runningRow).getAllByText("Running").length).toBeGreaterThan(0);
+    expect(runningRow.querySelector('[data-slot="badge"][data-variant="info"]')).not.toBeNull();
+
+    const manualPauseRow = await rowFor("Manual pause");
+    expect(within(manualPauseRow).getByText("Paused")).toBeVisible();
+    expect(manualPauseRow.querySelector('[data-slot="badge"]')).toBeNull();
+
+    const autoPauseRow = await rowFor("Unbound pause");
+    const pauseBadge = autoPauseRow.querySelector('[data-slot="badge"][data-variant="warning"]');
+    expect(pauseBadge).not.toBeNull();
+    expect(pauseBadge).toHaveTextContent("Paused");
+    expect(pauseBadge).toHaveAttribute("title", "Paused — the assignee needs a runtime");
+
+    const failurePauseRow = await rowFor("Failure pause");
+    const failurePauseBadge = failurePauseRow.querySelector('[data-slot="badge"][data-variant="warning"]');
+    expect(failurePauseBadge).not.toBeNull();
+    expect(failurePauseBadge).toHaveTextContent("Paused");
+    expect(failurePauseBadge).toHaveAttribute("title", "Paused");
+
+    const creatorLeftRow = await rowFor("Creator left pause");
+    const creatorLeftBadge = creatorLeftRow.querySelector('[data-slot="badge"][data-variant="warning"]');
+    expect(creatorLeftBadge).not.toBeNull();
+    expect(creatorLeftBadge).toHaveTextContent("Paused");
+    expect(creatorLeftBadge).toHaveAttribute("title", "Paused");
   });
 
   it("refreshes routine list and detail caches without reload when enabling workspace default quiet hours", async () => {

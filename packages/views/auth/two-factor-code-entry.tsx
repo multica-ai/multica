@@ -1,17 +1,23 @@
 "use client";
 
-import { useCallback, type Ref } from "react";
+import { useCallback, type ReactNode, type Ref } from "react";
 import type { TwoFactorFailure } from "@multica/core/two-factor";
 import type { TwoFactorCodeMethod, TwoFactorMethod } from "@multica/core/types";
+import { Button } from "@multica/ui/components/ui/button";
 import { Input } from "@multica/ui/components/ui/input";
 import { InputOTP, InputOTPGroup, InputOTPSlot } from "@multica/ui/components/ui/input-otp";
+import { ChevronRight, FileText, KeyRound, Smartphone } from "@multica/ui/icons";
 import { useLocale, useT } from "../i18n";
 
 /** The methods this client can ask for, in the order they are offered. */
 export const TWO_FACTOR_METHODS: readonly TwoFactorMethod[] = ["passkey", "totp", "recovery_code"];
-/** The methods that are answered by typing a code. */
-export const TWO_FACTOR_CODE_METHODS: readonly TwoFactorCodeMethod[] = ["totp", "recovery_code"];
 export const TWO_FACTOR_TOTP_LENGTH = 6;
+/** One icon per method, wherever a method is named: sign-in, settings, dialogs. */
+export const TWO_FACTOR_METHOD_ICONS = {
+  passkey: KeyRound,
+  totp: Smartphone,
+  recovery_code: FileText,
+} as const satisfies Record<TwoFactorMethod, unknown>;
 
 /** Whether `code` is complete enough to send for `method`. */
 export function isTwoFactorCodeComplete(method: TwoFactorCodeMethod, code: string) {
@@ -55,7 +61,7 @@ export function useTwoFactorFailureMessage() {
 }
 
 /**
- * The links to the other ways of proving the second step. Renders nothing
+ * The other ways of proving the second step, one row each. Renders nothing
  * when `method` is the only one offered.
  */
 export function TwoFactorMethodSwitch({
@@ -73,54 +79,60 @@ export function TwoFactorMethodSwitch({
   const others = methods.filter((m) => m !== method);
   if (others.length === 0) return null;
   return (
-    <div className="flex flex-col items-center gap-1.5">
-      {others.map((other) => (
-        <button
-          key={other}
-          type="button"
-          onClick={() => onMethodChange(other)}
-          disabled={disabled}
-          className="text-body text-primary underline-offset-4 hover:underline disabled:cursor-not-allowed disabled:text-muted-foreground disabled:no-underline"
-        >
-          {other === "passkey"
-            ? t(($) => $.two_factor.use_passkey)
-            : other === "recovery_code"
-              ? t(($) => $.two_factor.use_recovery_code)
-              : t(($) => $.two_factor.use_authenticator)}
-        </button>
-      ))}
+    <div data-slot="two-factor-methods" className="flex w-full flex-col gap-0.5">
+      {others.map((other) => {
+        const Icon = TWO_FACTOR_METHOD_ICONS[other];
+        return (
+          <Button
+            key={other}
+            type="button"
+            variant="ghost"
+            onClick={() => onMethodChange(other)}
+            disabled={disabled}
+            // A row, not a pill: the label wraps in the longer languages
+            // instead of being cut.
+            className="h-auto min-h-9 w-full justify-start gap-3 px-3 py-2 text-left font-normal whitespace-normal"
+          >
+            <Icon className="size-4 text-muted-foreground" aria-hidden="true" />
+            <span className="min-w-0 flex-1">
+              {other === "passkey"
+                ? t(($) => $.two_factor.use_passkey)
+                : other === "recovery_code"
+                  ? t(($) => $.two_factor.use_recovery_code)
+                  : t(($) => $.two_factor.use_authenticator)}
+            </span>
+            <ChevronRight className="size-4 text-faint-foreground" aria-hidden="true" />
+          </Button>
+        );
+      })}
     </div>
   );
 }
 
 /**
  * The code that proves two-step verification: six digits from an
- * authenticator app, or a recovery code typed as text, with links to the
- * other methods offered. The state lives with the caller, which also decides
- * when to send: `onComplete` fires when the sixth authenticator digit lands.
+ * authenticator app, or a recovery code typed as text. The state lives with
+ * the caller, which also words a rejection and decides when to send:
+ * `onComplete` fires when the sixth authenticator digit lands.
  */
 export function TwoFactorCodeEntry({
-  methods = TWO_FACTOR_CODE_METHODS,
   method,
-  onMethodChange,
   code,
   onCodeChange,
   onComplete,
   disabled = false,
-  error,
+  invalid = false,
   shakeKey = 0,
   inputRef,
   autoFocus = false,
 }: {
-  /** Methods to offer; the links show the ones other than `method`. */
-  methods?: readonly TwoFactorMethod[];
   method: TwoFactorCodeMethod;
-  onMethodChange: (method: TwoFactorMethod) => void;
   code: string;
   onCodeChange: (code: string) => void;
   onComplete?: (code: string) => void;
   disabled?: boolean;
-  error?: string | null;
+  /** The last code was turned down. */
+  invalid?: boolean;
   /** Increment to replay the shake on a repeated wrong code. */
   shakeKey?: number;
   inputRef?: Ref<HTMLInputElement>;
@@ -128,16 +140,19 @@ export function TwoFactorCodeEntry({
 }) {
   const { t } = useT("auth");
 
-  return (
-    <div className="flex w-full flex-col items-center gap-3">
-      {method === "totp" ? (
+  if (method === "totp") {
+    return (
+      // Centered by its parent, at its own width: the field behind the six
+      // boxes is wider than they are, and a box stretched across a clipped
+      // card would let it scroll the card sideways.
+      <div className="flex justify-center">
         <InputOTP
           ref={inputRef}
           autoFocus={autoFocus}
           maxLength={TWO_FACTOR_TOTP_LENGTH}
           value={code}
           aria-label={t(($) => $.two_factor.totp_label)}
-          aria-invalid={Boolean(error)}
+          aria-invalid={invalid}
           invalidShakeKey={shakeKey}
           disabled={disabled}
           onChange={(value) => {
@@ -152,36 +167,35 @@ export function TwoFactorCodeEntry({
             ))}
           </InputOTPGroup>
         </InputOTP>
-      ) : (
-        <Input
-          ref={inputRef}
-          autoFocus={autoFocus}
-          type="text"
-          value={code}
-          onChange={(event) => onCodeChange(event.target.value)}
-          aria-label={t(($) => $.two_factor.recovery_label)}
-          aria-invalid={Boolean(error)}
-          // eslint-disable-next-line no-restricted-syntax -- the code's shape, not words
-          placeholder="XXXX-XXXX-XXXX-XXXX"
-          autoComplete="off"
-          autoCapitalize="characters"
-          autoCorrect="off"
-          spellCheck={false}
-          disabled={disabled}
-          className="text-center font-mono"
-        />
-      )}
-      {error ? (
-        <p role="alert" className="text-center text-body text-destructive">
-          {error}
-        </p>
-      ) : null}
-      <TwoFactorMethodSwitch
-        methods={methods}
-        method={method}
-        onMethodChange={onMethodChange}
-        disabled={disabled}
-      />
-    </div>
+      </div>
+    );
+  }
+  return (
+    <Input
+      ref={inputRef}
+      autoFocus={autoFocus}
+      type="text"
+      value={code}
+      onChange={(event) => onCodeChange(event.target.value)}
+      aria-label={t(($) => $.two_factor.recovery_label)}
+      aria-invalid={invalid}
+      // eslint-disable-next-line no-restricted-syntax -- the code's shape, not words
+      placeholder="XXXX-XXXX-XXXX-XXXX"
+      autoComplete="off"
+      autoCapitalize="characters"
+      autoCorrect="off"
+      spellCheck={false}
+      disabled={disabled}
+      className="text-center font-mono"
+    />
+  );
+}
+
+/** Why a second step was turned down, under the control it is about. */
+export function TwoFactorError({ children }: { children: ReactNode }) {
+  return (
+    <p role="alert" className="text-center text-body text-balance text-destructive">
+      {children}
+    </p>
   );
 }

@@ -33,10 +33,13 @@ Quando alguém sai, o assento dessa pessoa fica livre para outra pessoa até a r
 
 ## Teste do Business [#business-trial]
 
-Cada espaço de trabalho pode testar o Business por 14 dias, uma única vez, sem cartão:
+Cada pessoa pode testar o Business por 14 dias, uma única vez, sem cartão. O teste vale para um espaço de trabalho:
 
-- Um novo espaço de trabalho inicia o teste automaticamente ao ser criado.
-- Um espaço de trabalho existente que nunca teve uma assinatura paga o inicia em **Configurações → Faturamento** com **Testar o Business**. Um `owner` ou `admin` também pode iniciá-lo onde um limite do Free o impede: **Testar e convidar** quando o limite de membros bloqueia um convite, ou **Testar grátis por 14 dias** quando o limite de armazenamento recusa um envio.
+- O primeiro espaço de trabalho que você cria inicia o teste automaticamente. Os que você criar depois começam no Free e podem assinar a qualquer momento.
+- Um espaço de trabalho criado antes de o teste ser automático, que nunca teve um teste nem uma assinatura paga, o inicia em **Configurações → Faturamento** com **Testar o Business**, desde que o `owner` ou `admin` que o inicia ainda não tenha usado o próprio teste. Ele também pode iniciá-lo onde um limite do Free o impede: **Testar e convidar** quando o limite de membros bloqueia um convite, ou **Testar grátis por 14 dias** quando o limite de armazenamento recusa um envio.
+- Entrar em um espaço de trabalho criado por outra pessoa não usa o seu teste, e um espaço de trabalho só tem direito a um teste, não importa quem o inicie.
+
+Durante o teste, o espaço de trabalho tem todos os recursos do Business, com uma cota própria do teste para chamadas de aplicativos e armazenamento de arquivos: ela é compartilhada por todo o espaço de trabalho, não cresce com novos membros, e as chamadas de aplicativos são contadas ao longo de todo o teste, não por mês. **Configurações → Faturamento** mostra as duas.
 
 Se o teste não estiver mais disponível, o convite não será enviado. Se o envio de um arquivo for bloqueado, você poderá tentar de novo se o editor ainda tiver o arquivo e houver espaço suficiente após a atualização.
 
@@ -44,7 +47,7 @@ Assinar o Pro, o Business ou o Scale encerra o teste na hora, e ele não volta s
 
 - Nada é excluído.
 - Os recursos do Business configurados durante o teste continuam funcionando, e você ainda pode removê-los, mas não pode adicionar mais. Veja [Recursos do Business](#business-features).
-- Os limites do Free passam a valer, incluindo o limite de membros. O uso durante o teste conta para o restante daquele mês.
+- Os limites do Free passam a valer, incluindo o limite de membros. As execuções de automação usadas durante o teste contam para o restante daquele mês; a contagem de chamadas de aplicativos recomeça do zero.
 - Convidados com convites pendentes só podem entrar quando o espaço de trabalho tiver o plano Business ou Scale. Entre em contato com quem fez o convite.
 
 ## Upgrade, downgrade e cancelamento [#plan-changes]
@@ -75,18 +78,18 @@ Os membros existentes sempre permanecem.
 - Contadas por espaço de trabalho e zeradas no início de cada mês do calendário UTC. No Pro e no Business, a cota mensal cresce com os assentos; no Scale, ela é fixa para todo o espaço de trabalho.
 - Entram na cota as execuções iniciadas por programação, por webhook ou quando um agente usa **Executar agora** em nome de alguém.
 - Ficam fora da cota as execuções que um membro inicia ao clicar em **Executar agora**, atribuir uma tarefa, conversar no chat ou mencionar um agente.
-- Acima do limite, cada execução programada é ignorada e registrada como `quota_exceeded`. A automação não é pausada, então suas programações voltam a rodar quando houver execuções disponíveis. Uma entrega de webhook retorna HTTP 200 com status `ignored` e `reason_code` `quota_exceeded`, e nenhuma execução é criada. `owner` e `admin` recebem uma notificação na Caixa de entrada.
+- Acima do limite, cada execução programada é ignorada e registrada como `quota_exceeded`. A automação não é pausada, então suas programações voltam a rodar quando houver execuções disponíveis. Uma entrega de webhook retorna HTTP 200 com status `ignored` e `reason_code` `quota_exceeded`, e nenhuma execução é criada. `owner` e `admin` recebem uma notificação na Caixa de entrada, e a página de automações mostra quando as execuções voltam. Em qualquer um dos dois, eles podem obter mais execuções na hora e depois executar o que foi perdido.
 - Com uma assinatura Pro, Business ou Scale ativa (não durante um teste), `owner` e `admin` podem comprar 1.000 execuções extras em **Configurações → Faturamento**. As execuções extras valem apenas no mês UTC em que foram compradas e não se acumulam para o mês seguinte.
 
 ### Chamadas de aplicativos [#app-calls]
 
-- As chamadas que agentes fazem em aplicativos conectados são contadas por espaço de trabalho e zeradas no início de cada mês do calendário UTC. No Pro e no Business, a cota cresce com os assentos; no Scale, ela é fixa para todo o espaço de trabalho.
+- As chamadas que agentes fazem em aplicativos conectados são contadas por espaço de trabalho e zeradas no início de cada mês do calendário UTC. No Pro e no Business, a cota cresce com os assentos; no Scale, ela é fixa para todo o espaço de trabalho. Durante um [teste do Business](#business-trial), o espaço de trabalho tem uma cota fixa para todo o teste.
 - Uma chamada conta quando o agente a faz, mesmo se o aplicativo retornar um erro.
-- Acima do limite, as chamadas de aplicativos do agente são rejeitadas. Se assinar pela primeira vez, fazer upgrade ou adicionar assentos deixar chamadas disponíveis, elas voltam a funcionar na hora; caso contrário, voltam quando a contagem for zerada no mês seguinte. Na primeira vez que uma chamada é rejeitada por esse limite, `owner` e `admin` recebem uma notificação na Caixa de entrada.
+- Acima do limite, as chamadas de aplicativos do agente são rejeitadas. Se assinar pela primeira vez, fazer upgrade ou adicionar assentos deixar chamadas disponíveis, elas voltam a funcionar na hora; caso contrário, voltam quando a contagem for zerada: no mês seguinte ou ao fim de um teste. Na primeira vez que uma chamada é rejeitada por esse limite, `owner` e `admin` recebem uma notificação na Caixa de entrada.
 
 ### Armazenamento de arquivos [#file-storage]
 
-- Os anexos contam para um limite de armazenamento que não é zerado. No Pro e no Business, ele cresce com os assentos; no Scale, é fixo para todo o espaço de trabalho.
+- Os anexos contam para um limite de armazenamento que não é zerado. No Pro e no Business, ele cresce com os assentos; no Scale e durante um teste do Business, é fixo para todo o espaço de trabalho.
 - Acima do limite, o envio de novos arquivos é bloqueado. Os anexos existentes ainda podem ser visualizados e baixados.
 - Não há armazenamento extra para comprar; adicione assentos ou faça upgrade.
 - Se um envio for bloqueado, o editor compara o espaço usado e o tamanho do arquivo com a capacidade após o upgrade. Se o Pro não for suficiente, os planos são exibidos lado a lado. Confira o espaço antes de confirmar o upgrade. Após a limpeza, tente enviar novamente se houver espaço e o arquivo ainda estiver no editor.

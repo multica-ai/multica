@@ -39,6 +39,20 @@ describe("InboxTabs", () => {
     expect(tabs()).toEqual(["Inbox5", "Waiting", "Snoozed2", "Archived"]);
   });
 
+  it("describes the check on the active tab without renaming it", () => {
+    renderTabs({ inboxLabel: "Needs me", needsMeCaughtUp: true, unread: 0 });
+    const tab = screen.getByRole("tab", { name: "Needs me" });
+    expect(tab).toHaveAccessibleDescription("Nothing waiting on you");
+    expect(tab.querySelector("svg.icon-check")).toBeVisible();
+  });
+
+  it("keeps the closed Inbox tab icon-only when caught up", () => {
+    renderTabs({ tab: "waiting", waiting: 1, needsMeCaughtUp: true, unread: 0 });
+    const tab = screen.getByRole("tab", { name: "Inbox" });
+    expect(tab).not.toHaveAttribute("aria-description");
+    expect(tab.querySelector("svg.icon-check")).toBeNull();
+  });
+
   it("walks through Waiting with the arrow keys", () => {
     const { onSelect } = renderTabs({ waiting: 3 });
     fireEvent.keyDown(screen.getByRole("tablist"), { key: "ArrowRight" });

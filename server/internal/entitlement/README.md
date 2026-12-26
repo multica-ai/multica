@@ -259,8 +259,8 @@ admitted and counted as `fail_open`.
 ## Attachment storage limit
 
 `storage_bytes` caps the attachment bytes a workspace holds, on every plan:
-Cloud sends Free's flat limit or the paid plan's per-seat limit. It carries a
-`limit` and no period. `service.StorageQuota`
+Cloud sends Free's flat limit, the paid plan's per-seat limit, or a trial's
+own limit. It carries a `limit` and no period. `service.StorageQuota`
 (`server/internal/service/storage_quota.go`) checks it.
 
 Usage is not stored: it is `SUM(size_bytes)` over the workspace's attachment
@@ -291,7 +291,9 @@ returns `action` and, while a limit applies, `used_bytes` and `limit_bytes`;
 ## Monthly app call limit
 
 `app_tool_calls` caps the Connected Apps tool calls a workspace sends to
-Composio in a Cloud-defined period (a UTC calendar month). Like
+Composio in a Cloud-defined period: a UTC calendar month, or a whole trial
+when the trial has its own allowance. Usage is counted within whatever period
+the gate carries, so a different period starts a new count. Like
 `autopilot_runs` it carries a `limit`, the period, and under `enforce` a
 `first_rejection_per_limit` notification policy. `service.AppToolCallQuota`
 (`server/internal/service/app_tool_call_quota.go`) checks it; the gateway

@@ -1,14 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, render } from "@testing-library/react";
+import { act, render, renderHook } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { I18nProvider } from "@multica/core/i18n/react";
 import { useAppearanceStore } from "@multica/core/appearance";
 import { chatKeys } from "@multica/core/chat/queries";
-import type { TaskMessagePayload } from "@multica/core/types";
+import type { ChatMessage, TaskMessagePayload } from "@multica/core/types";
 import type { ReactElement } from "react";
 import enChat from "../../locales/en/chat.json";
 import { ChatMessageList, type ChatMessageEnterTransition } from "./chat-message-list";
-import { resetRevealedLists } from "./stick-to-bottom";
+import { resetRevealedLists, useStickToBottom } from "./stick-to-bottom";
 import { getSavedChatScroll, resetChatViewMemory, saveChatScroll } from "./chat-view-memory";
 
 // Auto-scroll wiring: the list must keep the live end visible through streaming
@@ -19,56 +19,39 @@ import { getSavedChatScroll, resetChatViewMemory, saveChatScroll } from "./chat-
 // are wheel INPUT followed by the scroll it causes — position-only moves model
 // the browser (clamps), input-led moves model the reader.
 
-// Virtuoso cannot render rows in jsdom's zero-height viewport. The stub keeps
-// the row count visible, surfaces `followOutput` verdicts as attributes,
-// captures `totalListHeightChanged` so the harness can report content growth
-// the way the real Virtuoso does, and answers `scrollToIndex` by moving the
-// scroller to the bottom — the real component's job, and the only route the
-// bottom-stick may take (MUL-6879).
+// Model list measurements after layout. The real virtualizer needs a browser.
 let reportContentHeightChanged: (() => void) | undefined;
 let pinCalls: unknown[] = [];
-let scrollToCalls: unknown[] = [];
 let scrollToLastItemEnd: (() => void) | undefined;
 
-vi.mock("react-virtuoso", () => ({
-  Virtuoso: ({
+vi.mock("./chat-virtual-list", () => ({
+  ChatVirtualList: ({
     ref,
     data,
     itemContent,
-    computeItemKey,
-    followOutput,
-    totalListHeightChanged,
+    following,
+    onHeightChange,
   }: {
     ref?: { current: unknown } | ((handle: unknown) => void);
-    data: unknown[];
+    data: { key: string }[];
     itemContent: (i: number, item: unknown) => ReactElement;
-    computeItemKey: (i: number, item: unknown) => string;
-    followOutput?: boolean | "smooth" | "auto" | ((atBottom: boolean) => "smooth" | "auto" | false);
-    totalListHeightChanged?: () => void;
+    following: boolean;
+    onHeightChange: () => void;
   }) => {
-    reportContentHeightChanged = totalListHeightChanged;
+    reportContentHeightChanged = onHeightChange;
     const handle = {
-      scrollToIndex: (location: unknown) => {
-        pinCalls.push(location);
+      scrollToEnd: () => {
+        pinCalls.push("end");
         scrollToLastItemEnd?.();
       },
-      scrollTo: (location: unknown) => {
-        scrollToCalls.push(location);
-        scrollToLastItemEnd?.();
-      },
+      readingAnchor: () => undefined,
     };
     if (typeof ref === "function") ref(handle);
     else if (ref) ref.current = handle;
-    const evalFollow = (atBottom: boolean) =>
-      typeof followOutput === "function" ? followOutput(atBottom) : followOutput;
     return (
-      <div
-        data-testid="virtuoso-rows"
-        data-follow-at-bottom={String(evalFollow(true))}
-        data-follow-away-from-bottom={String(evalFollow(false))}
-      >
+      <div data-follow-at-bottom={following ? "auto" : "false"}>
         {data.map((item, i) => (
-          <div key={computeItemKey(i, item)} data-row-key={computeItemKey(i, item)}>
+          <div key={item.key} data-row-key={item.key}>
             {itemContent(i, item)}
           </div>
         ))}
@@ -120,7 +103,6 @@ beforeEach(() => {
   nextAnimationFrameId = 1;
   reportContentHeightChanged = undefined;
   pinCalls = [];
-  scrollToCalls = [];
   scrollToLastItemEnd = undefined;
   now = 0;
   vi.spyOn(Date, "now").mockImplementation(() => now);
@@ -165,10 +147,8 @@ interface Scroller {
   el: HTMLElement;
   scrollTop: number;
   distanceFromBottom(): number;
-  /** A streamed chunk grew the content; Virtuoso reports the new height. */
+  /** A streamed chunk grew the content; the virtual list reports the new height. */
   grow(px: number): void;
-  /** Virtuoso reports a new height, and React commits it right after. */
-  growOnCommit(px: number): Promise<void>;
   /** Content shrank (a fold closing); the browser clamps scrollTop. */
   shrinkContent(px: number): void;
   /** The composer collapsed, giving the list `px` back; scrollTop clamps. */
@@ -197,15 +177,15 @@ interface Scroller {
   shiftSpaceFromRowControl(): void;
   /** The browser scrolls the list itself (answering a key), no input seen. */
   browserScrollsListUp(px: number): void;
-  /** Every `scrollToIndex` the bottom-stick asked Virtuoso for. */
+  /** Every end pin the bottom-stick asked the virtual list for. */
   pinCalls(): unknown[];
-  /** Writes to `scrollTop` from outside Virtuoso — always a bug (MUL-6879). */
+  /** Writes to `scrollTop` from outside the virtual list — always a bug (MUL-6879). */
   directScrollTopWrites(): number;
 }
 
 function scroller(el: HTMLElement, initialContent = 2000): Scroller {
   const state = { scrollTop: 0, contentHeight: initialContent, viewportHeight: VIEWPORT };
-  // Open at the bottom, matching Virtuoso's `initialTopMostItemIndex: LAST`.
+  // Open at the bottom, as on a fresh visit.
   state.scrollTop = Math.max(0, state.contentHeight - state.viewportHeight);
   let directScrollTopWrites = 0;
 
@@ -222,14 +202,11 @@ function scroller(el: HTMLElement, initialContent = 2000): Scroller {
     },
   });
 
-  // What the mock Virtuoso does for `scrollToIndex({ index: "LAST", align:
-  // "end" })`: the list moves its own scroller. Nothing else may write
-  // scrollTop, so this bypasses the counted setter.
+  // Model the list handle moving its own viewport.
   scrollToLastItemEnd = () => {
     state.scrollTop = Math.max(0, state.contentHeight - state.viewportHeight);
   };
   pinCalls = [];
-  scrollToCalls = [];
 
   const scrollEvent = () => {
     act(() => {
@@ -287,14 +264,6 @@ function scroller(el: HTMLElement, initialContent = 2000): Scroller {
     grow(px) {
       state.contentHeight += px;
       contentChanged();
-    },
-    async growOnCommit(px) {
-      await act(async () => {
-        reportContentHeightChanged?.();
-        queueMicrotask(() => {
-          state.contentHeight += px;
-        });
-      });
     },
     shrinkContent(px) {
       state.contentHeight -= px;
@@ -496,24 +465,21 @@ describe("ChatMessageList auto-scroll", () => {
 
   // MUL-6879: the pin used to write `scrollTop = scrollHeight - clientHeight`
   // on the container. In a virtualised list that height is an estimate over
-  // the unrendered rows, so the pin landed Virtuoso somewhere it then
+  // the unrendered rows, so the pin landed the virtual list somewhere it then
   // re-measured, moving the estimate — and the next height change pinned
   // again. The loop swallowed the reader's wheel scrolls, leaving the list
-  // shaking and immovable. Corrections must go through Virtuoso.
-  it("corrects through Virtuoso rather than writing scrollTop on the container", () => {
+  // shaking and immovable. Corrections must go through the virtual list.
+  it("corrects through the virtual list rather than writing scrollTop on the container", () => {
     const { scroll } = renderStreamingChat();
 
     scroll.grow(180);
     scroll.shrinkViewport(72);
 
-    expect(scroll.pinCalls()).toEqual([
-      { index: "LAST", align: "end" },
-      { index: "LAST", align: "end" },
-    ]);
+    expect(scroll.pinCalls()).toEqual(["end", "end"]);
     expect(scroll.directScrollTopWrites()).toBe(0);
   });
 
-  // MUL-6879: Virtuoso opens the list by scrolling to where it PREDICTS the
+  // MUL-6879: the virtual list opens the list by scrolling to where it PREDICTS the
   // newest message is, paints there, and only then measures the rows and
   // corrects — so the first painted frame showed the wrong part of the
   // conversation and the next one jumped. Readiness is judged from the
@@ -575,6 +541,32 @@ describe("ChatMessageList auto-scroll", () => {
 
     // It stops, and the list appears.
     for (let i = 0; i < 20; i++) act(() => renderFrame());
+    expect(scroll.el.className).not.toContain("invisible");
+  });
+
+  // MUL-12216: a tag shows its number first and grows once its title arrives.
+  it("waits for content on screen that is still to change size", () => {
+    const { view, scroll } = renderStreamingChat();
+    const box = (el: Element, top: number, bottom: number) => {
+      el.getBoundingClientRect = () => ({ top, bottom }) as DOMRect;
+    };
+    const frames = (count: number) => {
+      for (let i = 0; i < count; i++) act(() => renderFrame());
+    };
+    box(scroll.el, 0, VIEWPORT);
+    const liveEndRow = view.container.querySelector("[data-chat-live-end]")!;
+    box(liveEndRow, VIEWPORT - 200, VIEWPORT - 16);
+    const tag = document.createElement("span");
+    tag.setAttribute("data-awaiting-size", "true");
+    liveEndRow.appendChild(tag);
+
+    box(tag, 420, 440);
+    frames(10);
+    expect(scroll.el.className).toContain("invisible");
+
+    // The list holds the visible rows in place when one above them resizes.
+    box(tag, -80, -60);
+    frames(10);
     expect(scroll.el.className).not.toContain("invisible");
   });
 
@@ -818,18 +810,6 @@ describe("ChatMessageList auto-scroll", () => {
     expect(pinsAfterGrow).toBeGreaterThanOrEqual(pinsBefore);
   });
 
-  it("pins to a height React commits after Virtuoso reports it, without waiting a frame", async () => {
-    const { scroll } = renderStreamingChat();
-    await scroll.growOnCommit(35);
-    expect(scroll.distanceFromBottom()).toBe(0);
-
-    // Same growth, but the reader has scrolled away: nothing moves.
-    scroll.readerScrollsUp(120);
-    const parked = scroll.scrollTop;
-    await scroll.growOnCommit(35);
-    expect(scroll.scrollTop).toBe(parked);
-  });
-
   it("does not re-engage when content shrinks (e.g. ThinkingStream auto-collapse) while scrolled up", () => {
     const { scroll, streamChunk } = renderStreamingChat();
 
@@ -849,49 +829,15 @@ describe("ChatMessageList auto-scroll", () => {
     expect(scroll.pinCalls().length).toBe(pinsBefore);
   });
 
-  it("blocks unsolicited scrollEl.scrollTo retries (react-virtuoso scrollToIndex loop) once scrolled up", () => {
-    const { scroll } = renderStreamingChat();
-    const nativeScrollTo = vi.fn();
-    // Re-render with a fresh container that already has a native scrollTo to verify the guard.
-    scroll.el.scrollTo = nativeScrollTo;
-
-    // Fresh render where scrollTo exists before useStickToBottom attaches.
-    resetChatViewMemory();
-    const qc = new QueryClient();
-    qc.setQueryData(chatKeys.taskMessages(TASK_ID), [taskMsg(0, "Streaming...")]);
-    const origProtoScrollTo = HTMLElement.prototype.scrollTo;
-    const protoSpy = vi.fn();
-    HTMLElement.prototype.scrollTo = protoSpy;
-    try {
-      const view2 = render(
-        <I18nProvider locale="en" resources={TEST_RESOURCES}>
-          <QueryClientProvider client={qc}>
-            <ChatMessageList
-              active
-              revealKey="retry-guard"
-              messages={[]}
-              pendingTask={{ task_id: TASK_ID, status: "running" }}
-              availability={undefined}
-            />
-          </QueryClientProvider>
-        </I18nProvider>,
-      );
-      const el2 = view2.container.querySelector<HTMLElement>("[data-tab-scroll-root]")!;
-      const sc2 = scroller(el2, 2000);
-
-      // While following, Virtuoso's scrollTo is allowed.
-      el2.scrollTo({ top: 1400, behavior: "auto" });
-      expect(protoSpy).toHaveBeenCalledTimes(1);
-
-      // Once user scrolls up, unsolicited scrollTo retries are blocked.
-      sc2.readerScrollsUp(120);
-      el2.scrollTo({ top: 1600, behavior: "auto" });
-      expect(protoSpy).toHaveBeenCalledTimes(1);
-
-      view2.unmount();
-    } finally {
-      HTMLElement.prototype.scrollTo = origProtoScrollTo;
-    }
+  it("rejects delayed index jumps after the reader scrolls up", () => {
+    const scroller = document.createElement("div");
+    const { result } = renderHook(() => useStickToBottom(scroller, vi.fn()));
+    act(() => result.current.runExplicitScroll(vi.fn()));
+    expect(result.current.canJump()).toBe(true);
+    act(() => {
+      scroller.dispatchEvent(new WheelEvent("wheel", { deltaY: -120 }));
+    });
+    expect(result.current.canJump()).toBe(false);
   });
 
   it("starts disengaged when returning to a saved scrolled-up session while streaming", () => {
@@ -903,12 +849,10 @@ describe("ChatMessageList auto-scroll", () => {
 
     expect(followsAtBottom()).toBe("false");
     const pinsBefore = scroll.pinCalls().length;
-    const scrollToBefore = scrollToCalls.length;
     streamChunk(1);
     scroll.grow(240);
 
     expect(scroll.pinCalls().length).toBe(pinsBefore);
-    expect(scrollToCalls.length).toBe(scrollToBefore);
     resetChatViewMemory();
   });
 
@@ -999,17 +943,14 @@ describe("ChatMessageList auto-scroll", () => {
     });
 
     // Remounting the same session restores the saved offset and stays disengaged.
-    scrollToCalls = [];
     const second = renderStreamingChat({ revealKey: "roundtrip-80px" });
     expect(second.followsAtBottom()).toBe("false");
     const pinsBefore = second.scroll.pinCalls().length;
-    const scrollToBefore = scrollToCalls.length;
 
     second.streamChunk(1);
     second.scroll.grow(180);
 
     expect(second.scroll.pinCalls().length).toBe(pinsBefore);
-    expect(scrollToCalls.length).toBe(scrollToBefore);
     second.view.unmount();
 
     // Closing while actively following (`active: true -> false`, e.g. Floating
@@ -1162,9 +1103,7 @@ describe("ChatMessageList auto-scroll", () => {
     expect(scroll.pinCalls().length).toBe(pinsBefore);
   });
 
-  // `followOutput` is `atBottom && isFollowing()`: a released follow must turn
-  // it off even while Virtuoso still reports the reader at the bottom.
-  it("turns followOutput off while released, even when Virtuoso reports atBottom", () => {
+  it("stops following once released", () => {
     const { scroll, streamChunk, followsAtBottom } = renderStreamingChat();
 
     expect(followsAtBottom()).toBe("auto");
@@ -1335,7 +1274,10 @@ describe("ChatMessageList auto-scroll", () => {
     const sc = scroller(el, 2000);
 
     view.rerender(renderWithQuoting(true));
+    // Saving the note adds a row to the composer: less room, nothing new to read.
+    sc.shrinkViewport(40);
     view.rerender(renderWithQuoting(false));
+    expect(sc.distanceFromBottom()).toBe(0);
     sc.grow(180);
     expect(sc.distanceFromBottom()).toBe(0);
   });
@@ -1366,5 +1308,38 @@ describe("ChatMessageList auto-scroll", () => {
     } finally {
       sel.removeAllRanges();
     }
+  });
+
+  it("says Replying until the reply finishes, then New reply, for a reader above the live end", async () => {
+    const qc = new QueryClient();
+    qc.setQueryData(chatKeys.taskMessages(TASK_ID), []);
+    const content = (pending: boolean, messages: ChatMessage[]) => (
+      <I18nProvider locale="en" resources={TEST_RESOURCES}>
+        <QueryClientProvider client={qc}>
+          <ChatMessageList
+            messages={messages}
+            pendingTask={pending ? { task_id: TASK_ID, status: "running" } : null}
+            availability={undefined}
+          />
+        </QueryClientProvider>
+      </I18nProvider>
+    );
+    const message = (id: string, role: "user" | "assistant", task_id: string | null): ChatMessage => ({
+      id, role, task_id, chat_session_id: "sess-1", content: id, created_at: "2026-12-20T00:00:00Z",
+    });
+    const earlier = message("earlier", "assistant", null);
+    const sent = message("sent", "user", TASK_ID);
+    const view = render(content(false, [earlier]));
+    const sc = scroller(view.container.querySelector<HTMLElement>("[data-tab-scroll-root]")!);
+    sc.readerScrollsUp(600);
+    await view.findByRole("button", { name: "Jump to latest" });
+
+    view.rerender(content(true, [earlier, sent]));
+    await view.findByRole("button", { name: "Replying" });
+    act(() => void qc.setQueryData(chatKeys.taskMessages(TASK_ID), [taskMsg(0, "Partial")]));
+    expect(view.queryByRole("button", { name: "New reply" })).toBeNull();
+
+    view.rerender(content(false, [earlier, sent, message("reply", "assistant", TASK_ID)]));
+    await view.findByRole("button", { name: "New reply" });
   });
 });

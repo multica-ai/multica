@@ -437,8 +437,11 @@ func (h *Handler) syncOneDaemonLocalGitHubPR(
 	}
 	pr = fresh
 
+	// The merge is known only from this daemon's report, so an issue it
+	// completes is completed by the daemon's owner.
+	completeCtx := withMemberWakeupActor(ctx, ownerUUID)
 	for issueID := range touched {
-		h.maybeAutoCompleteIssue(ctx, ws.ID, issueID, resolver)
+		h.maybeAutoCompleteIssue(completeCtx, ws.ID, issueID, resolver)
 	}
 	h.publish(protocol.EventPullRequestUpdated, uuidToString(ws.ID), "system", "", map[string]any{
 		"pull_request":     githubPullRequestToResponse(pr, true),

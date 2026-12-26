@@ -47,8 +47,8 @@ function SectionTabBar({
           )}
         >
           <span className="truncate">{item.label}</span>
-          {item.count !== undefined && item.count > 0 ? (
-            <span className="shrink-0 text-micro tabular-nums text-muted-foreground">{item.count}</span>
+          {item.count !== undefined ? (
+            <span className="min-w-[2ch] shrink-0 text-center text-micro tabular-nums text-muted-foreground">{item.count > 0 ? item.count : null}</span>
           ) : null}
         </AppLink>
       ))}

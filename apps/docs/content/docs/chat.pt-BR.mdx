@@ -15,6 +15,8 @@ Um chat **não está vinculado a nenhuma tarefa**. O agente não fica observando
 
 Um chat também pode carregar contexto de fundo. Clique em **+** no canto inferior esquerdo do campo de entrada e escolha **Contexto do projeto** para anexar um [projeto](/projects) à conversa; quando o agente executa, ele recebe a descrição, os repositórios e outros recursos daquele projeto.
 
+Em um chat aberto, pressione `⌘K` (`Ctrl+K` no Windows e no Linux) e escolha **Vincular ao projeto...**. Digite um nome e pressione `Enter` para selecionar o primeiro projeto correspondente. Escolher outro projeto abre um novo chat e mantém o vínculo do chat original. Se apenas **Sem projeto** corresponder à busca, `Enter` mantém o menu aberto. Para desvincular o chat, clique em **Sem projeto** ou selecione essa opção com as setas e pressione `Enter`.
+
 ## Iniciar uma conversa
 
 <Steps>
@@ -54,7 +56,7 @@ Na página de chat na Web e no aplicativo para computador, os arquivos Markdown 
 
 Você não precisa sair da página em que está para conversar. Páginas do espaço de trabalho podem abrir um chat em uma janela flutuante. A janela e a página **Chat** compartilham as mesmas conversas, então você pode continuar um chat em qualquer uma delas.
 
-Em uma tarefa, projeto ou documento com título do espaço de trabalho, clique em **Adicionar esta página como contexto** na janela flutuante ou pressione `Tab` no campo de mensagem. A próxima mensagem incluirá um link para a página. O botão não aparece em documentos privados ou sem título.
+Em uma tarefa, projeto ou documento com título, clique em **Adicionar esta página como contexto** na janela flutuante ou pressione `Tab` no campo de mensagem. A próxima mensagem incluirá um link para a página. O botão não aparece em documentos sem título.
 
 Em uma janela larga no desktop (Web sem toque principal ou aplicativo Desktop), o chat rápido fica na extremidade direita da barra de status na parte inferior do aplicativo:
 
@@ -73,7 +75,7 @@ Uma janela estreita (como um celular na vertical) não tem barra de status. Em v
 - Arraste as bordas da janela para redimensioná-la, ou expanda e minimize.
 - Na própria página **Chat**, o chat rápido não aparece na barra de status e o botão redondo não é exibido. Nem `⌘J` nem `⇧⌘J` fazem nada ali: a página já mostra a mesma conversa.
 
-Se você não quiser a janela flutuante, desative **Janela de chat flutuante** em **Configurações → Preferências → Comentários e chat**. O chat rápido sai da barra de status, o botão redondo deixa de aparecer e o Chat fica acessível apenas pela barra lateral. A opção vale somente para o dispositivo atual.
+Se você não quiser a janela flutuante, desative **Janela de chat flutuante** em **Configurações → Preferências → Chat e agentes**. O chat rápido sai da barra de status, o botão redondo deixa de aparecer e o Chat fica acessível apenas pela barra lateral. A opção vale somente para o dispositivo atual.
 
 ## Chat vs. tarefas
 
@@ -110,7 +112,7 @@ Se o agente ainda não tiver produzido nada, a mensagem que você acabou de envi
 
 Você pode continuar digitando enquanto o agente está respondendo. Quando a execução atual suporta direcionamento, é possível escolher entre **Guiar** (adiciona a mensagem — anexos incluídos — à resposta atual no próximo ponto seguro sem interrompê-la) e **Fila** (guarda a mensagem para um novo turno após o término da resposta atual). O direcionamento requer um daemon e uma [ferramenta de código com IA](/providers) compatíveis.
 
-Na web e no Desktop, **Configurações → Preferências → Comentários e chat → Ao responder a um agente em execução** define o padrão para o chat e os comentários de tarefas neste dispositivo. A opção inicial é **Adicionar à execução atual**.
+Na web e no Desktop, **Configurações → Preferências → Chat e agentes → Ao responder a um agente em execução** define o padrão para o chat e os comentários de tarefas neste dispositivo. A opção inicial é **Adicionar à execução atual**.
 
 No chat, o botão indica a ação do atalho durante a resposta. Se uma mensagem precisar entrar na fila durante a inicialização, as próximas seguem em ordem, mesmo após recarregar, até que essas mensagens sejam removidas ou comece o próximo turno. Quando os dois modos estiverem disponíveis, mantenha `Option` / `Alt` e as demais teclas modificadoras do atalho de envio pressionadas para ver o outro modo no botão. Sem soltar as teclas, pressione `Enter` ou clique no botão para enviar nesse modo. Você também pode clicar com o botão direito. Com uma lista de sugestões aberta, o atalho escolhe primeiro o item destacado. Quando o rascunho contém um link de skill, a mensagem só pode entrar na fila. Colocar uma mensagem na fila manualmente ou enviar um link de skill não afeta o próximo envio.
 

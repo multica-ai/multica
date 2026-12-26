@@ -45,7 +45,7 @@ import { useWorkspaceId } from "@multica/core/hooks";
 import type { IssueStatusCatalog } from "@multica/core/issue-statuses";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
 import { useActorName } from "@multica/core/workspace/hooks";
-import { childrenByParentsOptions, issueKeys } from "@multica/core/issues/queries";
+import { childIssuesOptions, childrenByParentsOptions, issueKeys } from "@multica/core/issues/queries";
 import {
   DropdownMenu,
   DropdownMenuTrigger,
@@ -776,11 +776,12 @@ function SwimLaneViewImpl({
 
   // Pure cache observers — enabled:false so no fetch fires, just re-renders
   // when setQueryData writes to these keys (from batch hydration, optimistic
-  // mutations, or WS events).
+  // mutations, or WS events). They share the real queryFn: TanStack refetches a
+  // query with whichever observer's options were set last, so a stub here would
+  // answer the refetch of a parent also open in a peek (MUL-12114).
   const perParentChildrenLists = useQueries({
     queries: subscribedParentIds.map((parentId) => ({
-      queryKey: issueKeys.children(wsId, parentId),
-      queryFn: async (): Promise<Issue[]> => [],
+      ...childIssuesOptions(wsId, parentId),
       enabled: false,
     })),
     combine: combineChildrenLists,
@@ -1896,7 +1897,7 @@ function SwimLaneCell({
               issue={issue}
               childProgress={childProgressMap.get(issue.id)}
               project={
-                issue.project_id ? projectMap?.get(issue.project_id) : undefined
+                issue.project_id ? (projectMap ? projectMap.get(issue.project_id) : null) : undefined
               }
               disableSorting={sortBy !== "position"}
             />

@@ -46,7 +46,7 @@ import {
 import { ReactNodeViewRenderer } from "@tiptap/react";
 import type { AnyExtension } from "@tiptap/core";
 import type { UploadResult } from "@multica/core/hooks/use-file-upload";
-import type { AgentSkillSummary } from "@multica/core/types";
+import type { AgentSkillRef } from "@multica/core/types";
 import { shouldAutoLink } from "@multica/ui/markdown/linkify";
 import { BaseMentionExtension } from "./mention-extension";
 import { createMentionSuggestion, type MentionItem } from "./mention-suggestion";
@@ -163,7 +163,7 @@ export interface EditorExtensionsOptions {
   /** "execute" for Chat & Issue comments; "reference" for descriptions, docs, and autopilots. */
   skillPickerMode?: SkillPickerMode;
   /** Target agent's enabled skills pinned above workspace skills in the `$` picker. */
-  getSlashSkills?: () => AgentSkillSummary[];
+  getSlashSkills?: () => AgentSkillRef[];
   /**
    * Quick actions and Issue target-agent skills offered in the "command" `/`
    * menu, plus the resolver that turns a quick-action pick into draft text.

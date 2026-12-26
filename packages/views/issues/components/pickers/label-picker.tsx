@@ -10,6 +10,7 @@ import { useWorkspacePaths } from "@multica/core/paths";
 import {
   labelListOptions,
   issueLabelsOptions,
+  type IssueLabelsSource,
   resourceLabelsOptions,
   useAttachLabel,
   useDetachLabel,
@@ -36,9 +37,9 @@ interface LabelPickerProps {
    * issue once it's created.
    */
   issueId?: string;
-  /** The issue's labels as its own payload has them, shown until the picker's
-   *  own read answers, so chips are there from the first frame. */
-  initialLabels?: Label[];
+  /** The loaded issue. Its payload carries its labels, so chips are there from
+   *  the first frame and the picker doesn't request them. */
+  issue?: IssueLabelsSource;
   /**
    * The skill whose labels are edited. Switches the picker to the skill label
    * catalog; skill labels never draft, so this always runs in attached mode.
@@ -103,7 +104,7 @@ function pickInlineColor(name: string): string {
  */
 export function LabelPicker({
   issueId,
-  initialLabels,
+  issue,
   skillId,
   selectedIds = [],
   onSelectedIdsChange,
@@ -145,10 +146,7 @@ export function LabelPicker({
   const { data: allLabels = [] } = useQuery(labelListOptions(wsId, resourceType));
   // Both by-resource reads disable themselves for an empty id, so only the
   // one matching this picker's resource ever fires.
-  const { data: issueLabels = [] } = useQuery({
-    ...issueLabelsOptions(wsId, issueId ?? ""),
-    placeholderData: initialLabels && { labels: initialLabels },
-  });
+  const { data: issueLabels = [] } = useQuery(issueLabelsOptions(wsId, issueId ?? "", issue));
   const { data: skillLabels = [] } = useQuery(
     resourceLabelsOptions(wsId, "skill", skillId ?? ""),
   );
