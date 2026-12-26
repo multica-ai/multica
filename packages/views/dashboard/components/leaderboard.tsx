@@ -22,7 +22,6 @@ import {
   type SquadDashboardRow,
 } from "../utils";
 import { Segmented } from "./dashboard-shared";
-import "./leaderboard.css";
 import { TruncatedTooltip } from "@multica/ui/components/common/truncated-tooltip";
 
 // Which metric ranks the leaderboard. Drives row order, progress bar
@@ -377,7 +376,7 @@ export function Leaderboard({
           role="region"
           aria-label={t(($) => $.leaderboard.title)}
           tabIndex={0}
-          className="leaderboard-scroll-region overflow-x-auto overscroll-x-contain [-webkit-overflow-scrolling:touch]"
+          className="overflow-x-auto overscroll-x-contain outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:-outline-offset-2 focus-visible:outline-ring [-webkit-overflow-scrolling:touch]"
         >
           <div>
             <div
