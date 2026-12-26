@@ -901,3 +901,24 @@ WHERE workspace_id = sqlc.arg(workspace_id)::uuid
        OR NOT (COALESCE(project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY(sqlc.narg('hidden_project_ids')::uuid[])))
 ORDER BY number ASC
 LIMIT sqlc.arg(row_limit)::int;
+
+-- name: GetIssueTransitionDateTimezone :one
+-- Only a timezone explicitly set by a workspace manager enables the rule.
+-- CreateActivity takes the workspace fence. The status write already holds
+-- the issue lock, so never wait here behind a teardown holding the workspace.
+SELECT (settings->>'issue_transition_date_timezone')::text AS timezone
+FROM workspace
+WHERE id = $1 AND jsonb_typeof(settings->'issue_transition_date_timezone') = 'string'
+FOR KEY SHARE NOWAIT;
+
+-- name: ApplyIssueTransitionDate :one
+-- The caller holds the issue lock from its status write. This is part of that
+-- revision, never an independent edit. A NULL input still consumes the first
+-- transition (a manual date or an explicit clear).
+UPDATE issue SET
+    start_date_considered = start_date_considered OR @starting::boolean,
+    due_date_considered = due_date_considered OR NOT @starting::boolean,
+    start_date = COALESCE(start_date, sqlc.narg('start_date')::date),
+    due_date = COALESCE(due_date, sqlc.narg('due_date')::date)
+WHERE id = @id AND workspace_id = @workspace_id
+RETURNING *;

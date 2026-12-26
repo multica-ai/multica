@@ -731,6 +731,8 @@
     "changed_assignee": "alterou o responsável",
     "status_changed": "alterou o status de {{from}} para {{to}}",
     "priority_changed": "alterou a prioridade de {{from}} para {{to}}",
+    "start_date_auto": "definiu automaticamente a data de início para {{date}}",
+    "due_date_auto": "definiu automaticamente o prazo para {{date}}",
     "start_date_set": "definiu a data de início para {{date}}",
     "start_date_removed": "removeu a data de início",
     "due_date_set": "definiu a data de vencimento para {{date}}",

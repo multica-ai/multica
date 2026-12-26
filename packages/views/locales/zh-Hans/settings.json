@@ -1,6 +1,8 @@
 {
   "issue_statuses": {
     "title": "任务状态",
+    "transition_dates": "状态变更时补齐空白日期",
+    "transition_dates_hint": "按 {{timezone}} 的日期，任务首次开始时填写开始日期，首次完成时填写截止日期。已有日期不变。",
     "loading": "正在加载状态...",
     "add": "添加状态",
     "show_archived": "显示已归档（{{count}}）",

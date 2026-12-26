@@ -112,9 +112,11 @@ import { useStatusLabel } from "../../issues/utils/status-label";
 import { useT } from "../../i18n";
 import { AppLink, useNavigation } from "../../navigation";
 import {
+  SettingsCard,
   SettingsReadOnlyNotice,
   SettingsTab,
 } from "./settings-layout";
+import { IssueTransitionDatesRow } from "./issue-transition-dates-row";
 import { settingsHref } from "./settings-navigation";
 
 /**
@@ -230,6 +232,9 @@ export function IssueStatusesTab({
     <>
       {myRole && !isAdmin ? <SettingsReadOnlyNotice wsId={wsId} /> : null}
       <div className="space-y-4">
+        <SettingsCard>
+          <IssueTransitionDatesRow canManage={isAdmin} />
+        </SettingsCard>
         {embedded && archivedToggle}
 
         {isLoading ? (

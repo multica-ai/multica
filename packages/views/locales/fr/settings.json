@@ -1,6 +1,8 @@
 {
   "issue_statuses": {
     "title": "États des tâches",
+    "transition_dates": "Compléter les dates manquantes lors des changements de statut",
+    "transition_dates_hint": "La date du jour ({{timezone}}) sert de date de début au premier démarrage et d’échéance à la première clôture réussie. Les dates existantes restent inchangées.",
     "loading": "Chargement des états…",
     "add": "Ajouter un état",
     "show_archived": "Afficher les archivés ({{count}})",

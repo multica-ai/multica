@@ -131,6 +131,7 @@ Como ele se compara: [Linear e Jira](https://multica.ai/docs/pt-BR/compare/linea
 - **[Direcione um agente em execução](https://multica.ai/docs/pt-BR/providers#steer-a-running-run) →** Escolha **Adicionar à execução atual** no comentário da tarefa ou **Guiar** no chat para enviar instruções enquanto o agente trabalha. Hoje com suporte a Claude Code, Codex, Cursor Agent, Grok, Hermes, Kiro, MiniMax Code, OpenCode, Pi e Antigravity.
 - **Análises de uso →** Veja quanto cada execução custou, por agente e por tarefa.
 - **[Portões de revisão](https://multica.ai/docs/pt-BR/issues) →** O trabalho vai para revisão, não direto para a `main`. Você decide o que entra em produção.
+- **[Datas automáticas](https://multica.ai/docs/pt-BR/issues) →** Administradores podem ativar o preenchimento de datas de início e prazos em branco ao iniciar e concluir tarefas.
 - **[Caixa de entrada](https://multica.ai/docs/pt-BR/inbox) →** Receba avisos quando um agente precisar de uma decisão sua, não a cada pequeno passo.
 - **[Tentativas e timeouts](https://multica.ai/docs/pt-BR/tasks#failures-and-automatic-retries) →** Execuções com falha tentam novamente sozinhas, ou param e explicam o motivo.
 

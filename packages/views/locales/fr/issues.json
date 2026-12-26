@@ -731,6 +731,8 @@
     "changed_assignee": "a changé l'assignation",
     "status_changed": "a changé le statut de {{from}} à {{to}}",
     "priority_changed": "a changé la priorité de {{from}} à {{to}}",
+    "start_date_auto": "a automatiquement fixé la date de début au {{date}}",
+    "due_date_auto": "a automatiquement fixé l’échéance au {{date}}",
     "start_date_set": "a défini la date de début au {{date}}",
     "start_date_removed": "a retiré la date de début",
     "due_date_set": "a défini la date d'échéance au {{date}}",

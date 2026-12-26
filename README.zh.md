@@ -120,6 +120,7 @@ diff，全都挂在同一个任务下——没人需要重新捋一遍上下文�
 - **[运行中插话](https://multica.ai/docs/zh/providers#插话支持) →** 在任务评论里选**插话到当前运行**，或在对话里选**插话**，就能在智能体工作时补充指令。目前支持 Claude Code、Codex、Cursor Agent、Grok、Hermes、Kiro、MiniMax Code、OpenCode、Pi 和 Antigravity。
 - **用量统计 →** 每次运行花了多少，按智能体、按任务都看得到。
 - **[人来验收](https://multica.ai/docs/zh/issues) →** 活先进入审核中，不直接进 main。上不上线你说了算。
+- **[自动补齐日期](https://multica.ai/docs/zh/issues) →** 工作区管理员可以开启自动补齐，在任务开始和完成时分别填写空白的开始日期和截止日期。
 - **[收件箱](https://multica.ai/docs/zh/inbox) →** 只在智能体需要你拍板时提醒你，而不是每一步都来烦你。
 - **[重试与超时](https://multica.ai/docs/zh/tasks#失败与自动重试) →** 失败的运行会自己重试，或者停下来告诉你为什么。
 

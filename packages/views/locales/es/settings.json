@@ -1,6 +1,8 @@
 {
   "issue_statuses": {
     "title": "Estados de tarea",
+    "transition_dates": "Completar fechas vacías al cambiar el estado",
+    "transition_dates_hint": "Usa el día de {{timezone}} para la fecha de inicio al empezar por primera vez y para el vencimiento al completar la tarea por primera vez. Conserva las fechas existentes.",
     "loading": "Cargando estados…",
     "add": "Añadir estado",
     "show_archived": "Mostrar archivados ({{count}})",

@@ -1,6 +1,8 @@
 {
   "issue_statuses": {
     "title": "태스크 상태",
+    "transition_dates": "상태가 바뀔 때 빈 날짜 채우기",
+    "transition_dates_hint": "{{timezone}} 기준으로 처음 작업을 시작할 때 시작일을, 처음 완료할 때 마감일을 입력합니다. 기존 날짜는 유지됩니다.",
     "loading": "상태를 불러오는 중…",
     "add": "상태 추가",
     "show_archived": "보관됨 표시 ({{count}})",

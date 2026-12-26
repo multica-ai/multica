@@ -4757,6 +4757,20 @@ export class ApiClient {
     });
   }
 
+  // Patch only the switch. An old server may accept the request but ignore
+  // the new field, so confirm the effective setting before changing the UI.
+  async setIssueTransitionDateTimezone(id: string, timezone: string): Promise<Workspace | null> {
+    const raw = await this.fetch<unknown>(`/api/workspaces/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify({ issue_transition_date_timezone: timezone }),
+    });
+    const workspace = parseWithFallback<Workspace | null>(raw, WorkspaceListItemSchema, null, {
+      endpoint: "PATCH /api/workspaces/{id}",
+    });
+    if (workspace?.id !== id || !workspace.settings || typeof workspace.settings !== "object" || Array.isArray(workspace.settings)) return null;
+    return (workspace.settings.issue_transition_date_timezone ?? "") === timezone ? workspace : null;
+  }
+
   async updateWorkspace(id: string, data: { name?: string; description?: string; context?: string; settings?: Record<string, unknown>; repos?: WorkspaceRepo[]; issue_prefix?: string; avatar_url?: string }): Promise<Workspace> {
     return this.fetch(`/api/workspaces/${id}`, {
       method: "PATCH",

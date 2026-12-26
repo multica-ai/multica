@@ -731,6 +731,8 @@
     "changed_assignee": "changed assignee",
     "status_changed": "changed status from {{from}} to {{to}}",
     "priority_changed": "changed priority from {{from}} to {{to}}",
+    "start_date_auto": "automatically set the start date to {{date}}",
+    "due_date_auto": "automatically set the due date to {{date}}",
     "start_date_set": "set start date to {{date}}",
     "start_date_removed": "removed start date",
     "due_date_set": "set due date to {{date}}",

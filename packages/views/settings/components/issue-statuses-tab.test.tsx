@@ -15,7 +15,7 @@ const createMutate = vi.hoisted(() => vi.fn());
 const updateMutate = vi.hoisted(() => vi.fn());
 const archiveMutate = vi.hoisted(() => vi.fn());
 const navigatePush = vi.hoisted(() => vi.fn());
-const updateWorkspace = vi.hoisted(() => vi.fn());
+const setIssueTransitionDateTimezone = vi.hoisted(() => vi.fn());
 let workspaceSettings: Record<string, unknown> = {};
 vi.mock("@multica/core/paths", () => ({
   useWorkspacePaths: () => ({ issues: () => "/dev/issues" }),
@@ -23,7 +23,7 @@ vi.mock("@multica/core/paths", () => ({
 }));
 vi.mock("@multica/core/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@multica/core/api")>()),
-  api: { updateWorkspace },
+  api: { setIssueTransitionDateTimezone },
 }));
 vi.mock("../../navigation", () => ({
   useNavigation: () => ({
@@ -122,7 +122,7 @@ afterEach(() => {
   updateMutate.mockClear();
   archiveMutate.mockReset();
   navigatePush.mockClear();
-  updateWorkspace.mockReset();
+  setIssueTransitionDateTimezone.mockReset();
   workspaceSettings = {};
   catalog = [];
   role = "owner";
@@ -502,5 +502,36 @@ describe("IssueStatusesTab", () => {
       { id: "backlog", parks_agent: false },
       expect.any(Object),
     );
+  });
+});
+
+describe("automatic issue dates", () => {
+  const toggle = () => screen.getByRole("switch", { name: en.issue_statuses.transition_dates });
+
+  it("starts off and saves the timezone without dropping other settings", async () => {
+    workspaceSettings = { pr_merge_status: "none" };
+    setIssueTransitionDateTimezone.mockResolvedValue({ id: "ws-1", settings: { issue_transition_date_timezone: Intl.DateTimeFormat().resolvedOptions().timeZone } });
+    render(<IssueStatusesTab />);
+    expect(toggle()).toHaveAttribute("aria-checked", "false");
+    fireEvent.click(toggle());
+    await waitFor(() => expect(setIssueTransitionDateTimezone).toHaveBeenCalledWith("ws-1", Intl.DateTimeFormat().resolvedOptions().timeZone));
+  });
+
+  it("shows the shared timezone and lets an admin turn the rule off", async () => {
+    role = "admin";
+    workspaceSettings = { issue_transition_date_timezone: "Asia/Tokyo" };
+    setIssueTransitionDateTimezone.mockResolvedValue({ id: "ws-1" });
+    render(<IssueStatusesTab />);
+    expect(screen.getByText(/Asia\/Tokyo/)).toBeInTheDocument();
+    expect(toggle()).toHaveAttribute("aria-checked", "true");
+    fireEvent.click(toggle());
+    await waitFor(() => expect(setIssueTransitionDateTimezone).toHaveBeenCalledWith("ws-1", ""));
+  });
+
+  it("is read-only for regular members", () => {
+    role = "member";
+    render(<IssueStatusesTab />);
+    fireEvent.click(toggle());
+    expect(setIssueTransitionDateTimezone).not.toHaveBeenCalled();
   });
 });

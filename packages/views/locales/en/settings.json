@@ -1,6 +1,8 @@
 {
   "issue_statuses": {
     "title": "Issue statuses",
+    "transition_dates": "Fill missing dates on status changes",
+    "transition_dates_hint": "Fill the start date when work first begins and the due date when it first finishes, using {{timezone}}. Keep existing dates and deadlines.",
     "loading": "Loading statuses...",
     "add": "Add status",
     "show_archived": "Show archived ({{count}})",
