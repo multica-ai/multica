@@ -3,7 +3,7 @@
 import { act, cleanup, fireEvent, screen, within, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ButtonHTMLAttributes, ReactElement, ReactNode } from "react";
+import { forwardRef, useImperativeHandle, type ButtonHTMLAttributes, type ReactElement, type ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { api } from "@multica/core/api";
 import type { RunFileChanges } from "@multica/core/agents/file-changes";
@@ -62,24 +62,66 @@ vi.mock("@multica/ui/lib/clipboard", () => ({
   copyText: copyTextMock,
 }));
 
+const virtuosoMock = vi.hoisted(() => ({
+  scrollToIndex: vi.fn(),
+  snapshot: null as { ranges: unknown[]; scrollTop: number } | null,
+  omitIndices: new Set<number>(),
+  propsHistory: [] as Array<{
+    restoreStateFrom?: unknown;
+    initialScrollTop?: number;
+    initialTopMostItemIndex?: unknown;
+  }>,
+  reset() {
+    this.scrollToIndex.mockReset();
+    this.snapshot = null;
+    this.omitIndices.clear();
+    this.propsHistory = [];
+  },
+}));
+
 // Real react-virtuoso renders no data rows under jsdom's zero-height viewport,
 // so stub it with a flat render to make rows visible to these tests.
 vi.mock("react-virtuoso", () => ({
-  Virtuoso: ({
-    data,
-    itemContent,
-    computeItemKey,
-  }: {
-    data: TimelineItem[];
-    itemContent: (i: number, item: TimelineItem) => ReactNode;
-    computeItemKey: (i: number, item: TimelineItem) => number;
-  }) => (
-    <div>
-      {data.map((item, i) => (
-        <div key={computeItemKey(i, item)}>{itemContent(i, item)}</div>
-      ))}
-    </div>
-  ),
+  Virtuoso: forwardRef(function MockVirtuoso(
+    {
+      data,
+      itemContent,
+      computeItemKey,
+      restoreStateFrom,
+      initialScrollTop,
+      initialTopMostItemIndex,
+    }: {
+      data: TimelineItem[];
+      itemContent: (i: number, item: TimelineItem) => ReactNode;
+      computeItemKey: (i: number, item: TimelineItem) => number;
+      restoreStateFrom?: unknown;
+      initialScrollTop?: number;
+      initialTopMostItemIndex?: unknown;
+    },
+    ref,
+  ) {
+    virtuosoMock.propsHistory.push({
+      restoreStateFrom,
+      initialScrollTop,
+      initialTopMostItemIndex,
+    });
+    useImperativeHandle(ref, () => ({
+      scrollToIndex: virtuosoMock.scrollToIndex,
+      scrollTo: vi.fn(),
+      getState: (cb: (state: { ranges: unknown[]; scrollTop: number }) => void) => {
+        if (virtuosoMock.snapshot) cb(virtuosoMock.snapshot);
+      },
+    }));
+    return (
+      <div>
+        {data.map((item, i) =>
+          virtuosoMock.omitIndices.has(i) ? null : (
+            <div key={computeItemKey(i, item)}>{itemContent(i, item)}</div>
+          ),
+        )}
+      </div>
+    );
+  }),
 }));
 
 // The receipt button fetches through React Query and has its own tests
@@ -1641,6 +1683,148 @@ describe("run file diff takeover", () => {
       expect(document.activeElement).toBe(screen.getByRole("button", { name: /^Bash.*echo slowest/ })),
     );
     client.clear();
+  });
+
+  it("captures and restores Virtuoso state across RunFileDiffView and omits initialTopMostItemIndex", async () => {
+    virtuosoMock.reset();
+    const savedSnapshot = { ranges: [{ startIndex: 0, endIndex: 1, size: 40 }], scrollTop: 640 };
+    virtuosoMock.snapshot = savedSnapshot;
+    const user = userEvent.setup();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    renderWithI18n(
+      <QueryClientProvider client={client}>
+        <AgentTranscriptDialog
+          open
+          onOpenChange={vi.fn()}
+          task={baseTask}
+          items={[
+            { seq: 1, type: "tool_use", tool: "Bash", input: { command: "echo hi" }, created_at: "2026-06-08T08:00:00Z" },
+            { seq: 2, type: "tool_result", tool: "Bash", output: "hi", created_at: "2026-06-08T08:00:02Z" },
+          ]}
+          agentName="Cursor"
+        />
+      </QueryClientProvider>,
+    );
+
+    const chip = await screen.findByRole("button", { name: "No baseline" });
+    virtuosoMock.propsHistory = [];
+    await user.click(chip);
+    expect(await screen.findByTestId("run-file-diff-view")).toBeInTheDocument();
+
+    await user.keyboard("{Escape}");
+    expect(screen.queryByTestId("run-file-diff-view")).not.toBeInTheDocument();
+    expect(virtuosoMock.propsHistory.length).toBeGreaterThan(0);
+    const restored = virtuosoMock.propsHistory[0]!;
+    expect(restored.restoreStateFrom).toBe(savedSnapshot);
+    expect(restored.initialTopMostItemIndex).toBeUndefined();
+    client.clear();
+    virtuosoMock.reset();
+  });
+
+  it("scrolls and focuses an unmounted step trigger when collapsing inline details with Escape", async () => {
+    virtuosoMock.reset();
+    const user = userEvent.setup();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const items: TimelineItem[] = [
+      { seq: 1, type: "tool_use", tool: "Bash", input: { command: "echo one" }, created_at: "2026-06-08T08:00:00Z" },
+      { seq: 2, type: "tool_result", tool: "Bash", output: "one", created_at: "2026-06-08T08:00:01Z" },
+      { seq: 3, type: "tool_use", tool: "Bash", input: { command: "echo target" }, created_at: "2026-06-08T08:00:02Z" },
+      { seq: 4, type: "tool_result", tool: "Bash", output: "target", created_at: "2026-06-08T08:00:03Z" },
+    ];
+    const view = renderWithI18n(
+      <QueryClientProvider client={client}>
+        <AgentTranscriptDialog open onOpenChange={vi.fn()} task={baseTask} items={items} agentName="Cursor" />
+      </QueryClientProvider>,
+    );
+
+    const rowBtn = screen.getByRole("button", { name: /^Bash.*echo target/ });
+    await user.click(rowBtn);
+    expect(screen.getByRole("region", { name: "Bash" })).toBeInTheDocument();
+
+    // Simulate Virtuoso having unmounted the expanded row while scrolled away.
+    virtuosoMock.omitIndices.add(1);
+    view.rerender(
+      <QueryClientProvider client={client}>
+        <AgentTranscriptDialog open onOpenChange={vi.fn()} task={baseTask} items={items} agentName="Cursor" />
+      </QueryClientProvider>,
+    );
+    expect(screen.queryByRole("button", { name: /^Bash.*echo target/ })).not.toBeInTheDocument();
+
+    virtuosoMock.scrollToIndex.mockImplementationOnce(() => {
+      virtuosoMock.omitIndices.delete(1);
+      view.rerender(
+        <QueryClientProvider client={client}>
+          <AgentTranscriptDialog open onOpenChange={vi.fn()} task={baseTask} items={items} agentName="Cursor" />
+        </QueryClientProvider>,
+      );
+    });
+
+    // Focus sits inside the dialog (e.g. on the file chip after returning from diff).
+    (await screen.findByRole("button", { name: "No baseline" })).focus();
+    await user.keyboard("{Escape}");
+    await waitFor(() => {
+      expect(virtuosoMock.scrollToIndex).toHaveBeenCalledWith({
+        index: 1,
+        align: "center",
+        behavior: "auto",
+      });
+    });
+    await waitFor(() => {
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: /^Bash.*echo target/ }));
+    });
+    client.clear();
+    virtuosoMock.reset();
+  });
+
+  it("clears saved snapshot and mounts Virtuoso at slowest step when jumping from RunFileDiffView", async () => {
+    virtuosoMock.reset();
+    virtuosoMock.snapshot = { ranges: [{ startIndex: 0, endIndex: 1, size: 40 }], scrollTop: 320 };
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const timedItems: TimelineItem[] = [
+      { seq: 1, type: "tool_use", tool: "Bash", input: { command: "echo fast" }, created_at: "2026-06-08T08:00:00Z" },
+      { seq: 2, type: "tool_result", tool: "Bash", output: "fast", created_at: "2026-06-08T08:00:01Z" },
+      { seq: 3, type: "tool_use", tool: "Bash", input: { command: "echo slowest" }, created_at: "2026-06-08T08:00:02Z" },
+      { seq: 4, type: "tool_result", tool: "Bash", output: "done", created_at: "2026-06-08T08:00:14Z" },
+    ];
+    const view = renderWithI18n(
+      <QueryClientProvider client={client}>
+        <AgentTranscriptDialog open onOpenChange={() => {}} task={baseTask} items={timedItems} agentName="Cursor" />
+      </QueryClientProvider>,
+    );
+
+    const chip = await screen.findByRole("button", { name: "No baseline" });
+    fireEvent.click(chip);
+    expect(await screen.findByTestId("run-file-diff-view")).toBeInTheDocument();
+
+    // Delay mounting row index 1 across animation frames to mimic virtualized mounting.
+    virtuosoMock.omitIndices.add(1);
+    virtuosoMock.propsHistory = [];
+    virtuosoMock.scrollToIndex.mockImplementationOnce(() => {
+      setTimeout(() => {
+        virtuosoMock.omitIndices.delete(1);
+        view.rerender(
+          <QueryClientProvider client={client}>
+            <AgentTranscriptDialog open onOpenChange={() => {}} task={baseTask} items={timedItems} agentName="Cursor" />
+          </QueryClientProvider>,
+        );
+      }, 20);
+    });
+
+    const jumpBtn = screen.getByRole("button", { name: /Jump to slowest step/ });
+    jumpBtn.focus();
+    fireEvent.click(jumpBtn);
+
+    expect(screen.queryByTestId("run-file-diff-view")).not.toBeInTheDocument();
+    expect(virtuosoMock.propsHistory[0]?.restoreStateFrom).toBeUndefined();
+    expect(virtuosoMock.propsHistory[0]?.initialTopMostItemIndex).toEqual({
+      index: 1,
+      align: "center",
+    });
+    await waitFor(() => {
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: /^Bash.*echo slowest/ }));
+    });
+    client.clear();
+    virtuosoMock.reset();
   });
 
   it("closes the dialog on the first overlay click while the file diff is open", async () => {

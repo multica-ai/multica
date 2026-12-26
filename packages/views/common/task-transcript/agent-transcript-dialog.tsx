@@ -17,7 +17,7 @@ import { prefersReducedMotion } from "@multica/core/appearance";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { UI_EASE_OUT_CSS } from "@multica/ui/lib/motion";
 import { useTraceIssueLabels } from "./use-trace-issue-labels";
-import { Virtuoso, type VirtuosoHandle, type Components } from "react-virtuoso";
+import { Virtuoso, type VirtuosoHandle, type Components, type StateSnapshot } from "react-virtuoso";
 import {
   AlertTriangle,
   ArrowDownNarrowWide,
@@ -529,8 +529,18 @@ export function AgentTranscriptDialog({
   const toggleFilterKey = useTranscriptViewStore((s) => s.toggleFilterKey);
   const clearFilters = useTranscriptViewStore((s) => s.clearFilterKeys);
   const virtuosoRef = useRef<VirtuosoHandle>(null);
+  const scrollerElRef = useRef<HTMLElement | null>(null);
+  const savedWaterfallStateRef = useRef<{
+    epoch: string;
+    snapshot?: StateSnapshot;
+    scrollTop: number;
+  } | null>(null);
   const rowTriggerRefs = useRef(new Map<number, HTMLButtonElement>());
-  const [jumpRequest, setJumpRequest] = useState<{ seq: number; nonce: number } | null>(null);
+  const [jumpRequest, setJumpRequest] = useState<{
+    seq: number;
+    nonce: number;
+    behavior?: "auto" | "smooth";
+  } | null>(null);
   const jumpFrameRef = useRef<number | null>(null);
   const followCtl = useMemo(() => createLiveEndFollow(), []);
   const detachScrollerRef = useRef<(() => void) | null>(null);
@@ -544,7 +554,9 @@ export function AgentTranscriptDialog({
     (el: HTMLElement | Window | null) => {
       detachScrollerRef.current?.();
       detachScrollerRef.current = null;
+      scrollerElRef.current = null;
       if (!(el instanceof HTMLElement)) return;
+      scrollerElRef.current = el;
       let inputFrame: number | null = null;
       const stageInput = (delta: number) => {
         followCtl.input(delta);
@@ -611,6 +623,7 @@ export function AgentTranscriptDialog({
       window.addEventListener("mouseup", onPointerUp, { capture: true });
       el.addEventListener("scroll", onScroll, { passive: true });
       detachScrollerRef.current = () => {
+        if (scrollerElRef.current === el) scrollerElRef.current = null;
         if (inputFrame !== null) cancelAnimationFrame(inputFrame);
         followCtl.endInputFrame();
         el.removeEventListener("wheel", onWheel);
@@ -638,6 +651,7 @@ export function AgentTranscriptDialog({
   );
 
   useEffect(() => {
+    savedWaterfallStateRef.current = null;
     setSelectedSeq(null);
     setExpandedGroups(new Set());
     setJumpRequest(null);
@@ -645,7 +659,10 @@ export function AgentTranscriptDialog({
   }, [task.id]);
 
   useEffect(() => {
-    if (!open || purge) setFilesOpen(false);
+    if (!open || purge) {
+      savedWaterfallStateRef.current = null;
+      setFilesOpen(false);
+    }
   }, [open, purge]);
 
   const { data: fetchedSteers = NO_STEERS } = useQuery({
@@ -803,6 +820,7 @@ export function AgentTranscriptDialog({
   const handleSortDirectionChange = useCallback(
     (dir: TranscriptSortDirection) => {
       if (dir === sortDirection) return;
+      savedWaterfallStateRef.current = null;
       setSortDirection(dir);
       virtuosoRef.current?.scrollTo({ top: 0 });
     },
@@ -876,58 +894,144 @@ export function AgentTranscriptDialog({
     return () => clearInterval(interval);
   }, [isLive, task.started_at, task.dispatched_at]);
 
-  const scrollToStep = useCallback(
-    (seq: number) => {
-      const index = displayRows.findIndex(
-        (row) => row.kind !== "steer" && (row.seq === seq || rowCalls(row).some((c) => c.seq === seq)),
-      );
-      if (index < 0) return false;
-      if (index > 0) followCtl.disengage();
-      virtuosoRef.current?.scrollToIndex({
-        index,
-        align: "center",
-        behavior: prefersReducedMotion() ? "auto" : "smooth",
-      });
-      return true;
-    },
-    [displayRows, followCtl],
-  );
+  const jumpTargetIndex = useMemo(() => {
+    if (!jumpRequest) return -1;
+    const { seq } = jumpRequest;
+    const index = displayRows.findIndex(
+      (row) => row.kind !== "steer" && (row.seq === seq || rowCalls(row).some((c) => c.seq === seq)),
+    );
+    if (index < 0) return -1;
+    const targetRow = displayRows[index]!;
+    if (targetRow.kind === "group" && !expandedGroups.has(targetRow.seq)) return -1;
+    return index;
+  }, [jumpRequest, displayRows, expandedGroups]);
 
   // Execute a jump once the target row is rendered and its enclosing group is open.
   useEffect(() => {
-    if (!jumpRequest || filesOpen) return;
-    const { seq } = jumpRequest;
-    const targetRow = displayRows.find(
-      (row) => row.kind !== "steer" && (row.seq === seq || rowCalls(row).some((c) => c.seq === seq)),
-    );
-    if (!targetRow) return;
-    if (targetRow.kind === "group" && !expandedGroups.has(targetRow.seq)) return;
+    if (!jumpRequest || filesOpen || jumpTargetIndex < 0) return;
+    const { seq, behavior } = jumpRequest;
+    const effectiveBehavior: "auto" | "smooth" =
+      behavior ?? (prefersReducedMotion() ? "auto" : "smooth");
+    if (jumpTargetIndex > 0) followCtl.disengage();
 
-    scrollToStep(seq);
-    setJumpRequest(null);
-
-    const focusAndReveal = () => {
-      const trigger = rowTriggerRefs.current.get(seq);
-      if (!trigger) return false;
-      trigger.scrollIntoView?.({
-        block: "nearest",
-        behavior: prefersReducedMotion() ? "auto" : "smooth",
+    const immediateTrigger = rowTriggerRefs.current.get(seq);
+    if (immediateTrigger) {
+      virtuosoRef.current?.scrollToIndex({
+        index: jumpTargetIndex,
+        align: "center",
+        behavior: effectiveBehavior,
       });
-      trigger.focus({ preventScroll: true });
-      return true;
+      immediateTrigger.scrollIntoView?.({
+        block: "nearest",
+        behavior: effectiveBehavior,
+      });
+      immediateTrigger.focus({ preventScroll: true });
+      setJumpRequest(null);
+      return;
+    }
+
+    let cancelled = false;
+    let frames = 0;
+    let issuedScroll = false;
+    let fellBackToAuto = false;
+    let idleFrames = 0;
+    let lastScrollTop = scrollerElRef.current?.scrollTop ?? 0;
+    let abortScroller: HTMLElement | null = null;
+
+    const cleanup = () => {
+      cancelled = true;
+      if (jumpFrameRef.current !== null) {
+        cancelAnimationFrame(jumpFrameRef.current);
+        jumpFrameRef.current = null;
+      }
+      if (abortScroller) {
+        abortScroller.removeEventListener("wheel", handleUserScroll);
+        abortScroller.removeEventListener("touchstart", handleUserScroll);
+        abortScroller.removeEventListener("pointerdown", handleUserScroll);
+        abortScroller = null;
+      }
     };
 
-    if (jumpFrameRef.current !== null) {
-      cancelAnimationFrame(jumpFrameRef.current);
+    const handleUserScroll = () => {
+      cleanup();
+      setJumpRequest(null);
+    };
+
+    const attachUserListeners = () => {
+      const el = scrollerElRef.current;
+      if (!el || abortScroller === el) return;
+      if (abortScroller) {
+        abortScroller.removeEventListener("wheel", handleUserScroll);
+        abortScroller.removeEventListener("touchstart", handleUserScroll);
+        abortScroller.removeEventListener("pointerdown", handleUserScroll);
+      }
+      abortScroller = el;
+      el.addEventListener("wheel", handleUserScroll, { passive: true, once: true });
+      el.addEventListener("touchstart", handleUserScroll, { passive: true, once: true });
+      el.addEventListener("pointerdown", handleUserScroll, { passive: true, once: true });
+    };
+
+    const step = () => {
       jumpFrameRef.current = null;
-    }
-    if (!focusAndReveal()) {
-      jumpFrameRef.current = requestAnimationFrame(() => {
-        jumpFrameRef.current = null;
-        focusAndReveal();
-      });
-    }
-  }, [jumpRequest, filesOpen, displayRows, expandedGroups, scrollToStep]);
+      if (cancelled) return;
+      attachUserListeners();
+      const trigger = rowTriggerRefs.current.get(seq);
+      if (trigger) {
+        // react-virtuoso keeps rows visibility:hidden until initialItemFinalLocationReached;
+        // focus() is a silent no-op until the list becomes visible.
+        trigger.focus({ preventScroll: true });
+        if (document.activeElement === trigger) {
+          trigger.scrollIntoView?.({
+            block: "nearest",
+            behavior: fellBackToAuto ? "auto" : effectiveBehavior,
+          });
+          cleanup();
+          setJumpRequest(null);
+          return;
+        }
+      } else {
+        const currentScroller = scrollerElRef.current;
+        const hasLayout = !currentScroller || currentScroller.clientHeight > 0;
+        if (!issuedScroll && hasLayout && virtuosoRef.current) {
+          issuedScroll = true;
+          lastScrollTop = currentScroller?.scrollTop ?? 0;
+          virtuosoRef.current.scrollToIndex({
+            index: jumpTargetIndex,
+            align: "center",
+            behavior: effectiveBehavior,
+          });
+        } else if (issuedScroll && hasLayout) {
+          const top = currentScroller?.scrollTop ?? lastScrollTop;
+          if (Math.abs(top - lastScrollTop) < 1) {
+            idleFrames += 1;
+          } else {
+            idleFrames = 0;
+            lastScrollTop = top;
+          }
+          if (idleFrames >= 6) {
+            idleFrames = 0;
+            fellBackToAuto = true;
+            virtuosoRef.current?.scrollToIndex({
+              index: jumpTargetIndex,
+              align: "center",
+              behavior: "auto",
+            });
+          }
+        }
+      }
+
+      if (++frames < 120) {
+        jumpFrameRef.current = requestAnimationFrame(step);
+      } else {
+        cleanup();
+        setJumpRequest(null);
+      }
+    };
+
+    attachUserListeners();
+    jumpFrameRef.current = requestAnimationFrame(step);
+    return cleanup;
+  }, [jumpRequest, filesOpen, jumpTargetIndex, followCtl]);
 
   const handleJumpToSlowest = useCallback(() => {
     if (!slowestMatch) return;
@@ -952,9 +1056,15 @@ export function AgentTranscriptDialog({
         return next;
       });
     }
+    savedWaterfallStateRef.current = null;
+    const comingFromFiles = filesOpen;
     setFilesOpen(false);
     setSelectedSeq(targetSeq);
-    setJumpRequest((prev) => ({ seq: targetSeq, nonce: (prev?.nonce ?? 0) + 1 }));
+    setJumpRequest((prev) => ({
+      seq: targetSeq,
+      nonce: (prev?.nonce ?? 0) + 1,
+      behavior: comingFromFiles ? "auto" : undefined,
+    }));
   }, [
     slowestMatch,
     filteredSteps,
@@ -963,20 +1073,51 @@ export function AgentTranscriptDialog({
     activeFilterKeys,
     clearFilters,
     transcriptSteps,
+    filesOpen,
   ]);
 
   const handleToggleSelect = useCallback((seq: number) => {
     setSelectedSeq((prev) => (prev === seq ? null : seq));
   }, []);
 
+  const captureWaterfallScroll = useCallback(() => {
+    const entry: { epoch: string; snapshot?: StateSnapshot; scrollTop: number } = {
+      epoch: listEpoch,
+      scrollTop: scrollerElRef.current?.scrollTop ?? 0,
+    };
+    savedWaterfallStateRef.current = entry;
+    virtuosoRef.current?.getState((state) => {
+      entry.snapshot = state;
+    });
+  }, [listEpoch]);
+
   const handleCloseFiles = useCallback(() => {
     setFilesOpen(false);
     fileChipRef.current?.focus();
   }, []);
 
+  const handleToggleFiles = useCallback(() => {
+    if (filesOpen) {
+      handleCloseFiles();
+      return;
+    }
+    captureWaterfallScroll();
+    setJumpRequest(null);
+    setFilesOpen(true);
+  }, [filesOpen, handleCloseFiles, captureWaterfallScroll]);
+
   const handleCloseInlineDetails = useCallback((seq: number) => {
     setSelectedSeq(null);
-    rowTriggerRefs.current.get(seq)?.focus();
+    const trigger = rowTriggerRefs.current.get(seq);
+    if (trigger) {
+      trigger.focus();
+      return;
+    }
+    setJumpRequest((prev) => ({
+      seq,
+      nonce: (prev?.nonce ?? 0) + 1,
+      behavior: "auto",
+    }));
   }, []);
 
   const handleDialogOpenChange = useCallback<
@@ -1611,13 +1752,7 @@ export function AgentTranscriptDialog({
                             "border-brand bg-brand/10 text-foreground hover:bg-brand/15",
                         )}
                         aria-pressed={filesOpen}
-                        onClick={() => {
-                          setFilesOpen((current) => {
-                            const next = !current;
-                            if (!next) fileChipRef.current?.focus();
-                            return next;
-                          });
-                        }}
+                        onClick={handleToggleFiles}
                       >
                         {activeFileEntry.variant === "locked" ? (
                           <Lock aria-hidden className="h-3 w-3 shrink-0" />
@@ -1944,17 +2079,34 @@ export function AgentTranscriptDialog({
                 )}
               </div>
             ) : (
+              (() => {
+                const restorableWaterfallState =
+                  jumpTargetIndex < 0 && savedWaterfallStateRef.current?.epoch === listEpoch
+                    ? savedWaterfallStateRef.current
+                    : null;
+                const virtuosoInitialProps = restorableWaterfallState?.snapshot
+                  ? { restoreStateFrom: restorableWaterfallState.snapshot }
+                  : restorableWaterfallState && restorableWaterfallState.scrollTop > 0
+                    ? {
+                        initialScrollTop: restorableWaterfallState.scrollTop,
+                        initialTopMostItemIndex: 0 as const,
+                      }
+                    : {
+                        initialTopMostItemIndex:
+                          jumpTargetIndex >= 0
+                            ? { index: jumpTargetIndex, align: "center" as const }
+                            : isLive && sortDirection !== "newest_first"
+                              ? { index: "LAST" as const, align: "end" as const }
+                              : (0 as const),
+                      };
+                return (
               <Virtuoso
                 key={listEpoch}
                 ref={virtuosoRef}
                 style={{ height: "100%" }}
                 data={displayRows}
                 firstItemIndex={firstItemIndex}
-                initialTopMostItemIndex={
-                  isLive && sortDirection !== "newest_first"
-                    ? { index: "LAST", align: "end" }
-                    : 0
-                }
+                {...virtuosoInitialProps}
                 followOutput={transcriptFollowOutput}
                 atBottomThreshold={FOLLOW_EDGE_THRESHOLD}
                 atBottomStateChange={setChronoAtBottom}
@@ -1984,6 +2136,8 @@ export function AgentTranscriptDialog({
                   />
                 )}
               />
+                );
+              })()
             )}
           </div>
         </div>
