@@ -355,3 +355,22 @@ func TestFinalReplyLinksOnlyWholeReferencesInAPart(t *testing.T) {
 		})
 	}
 }
+
+// The opening line put in front of a part must not move the link that comes
+// after the code, or give one to the code.
+func TestFinalReplyLinksReferencesAfterACutCodeBlock(t *testing.T) {
+	const page = "https://app.example/acme/issues/MUL-12"
+	o, _, requests := newReferenceLinkOutbound(t)
+	content := "```sh\n" + strings.Repeat("echo one\n", 400) + "echo MUL-12\n```\nMUL-12 done"
+	if err := sendTerminalReplySynchronouslyForTest(t.Context(), o, referenceLinkReply(content)); err != nil {
+		t.Fatal(err)
+	}
+	if len(*requests) != 2 {
+		t.Fatalf("requests = %d, want 2 parts", len(*requests))
+	}
+	text := sentHTML((*requests)[1].body)
+	want := "echo MUL-12</code></pre><p><a href=\"" + page + "\">MUL-12</a> done</p>"
+	if !strings.HasPrefix(text, `<pre><code class="language-sh">echo one`) || !strings.HasSuffix(text, want) {
+		t.Errorf("part 2 = %q, want a code block ending in %q", text, want)
+	}
+}
