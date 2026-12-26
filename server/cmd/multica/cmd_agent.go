@@ -11,14 +11,17 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
 
+	"github.com/multica-ai/multica/server/internal/agentconfig"
 	"github.com/multica-ai/multica/server/internal/cli"
 	"github.com/multica-ai/multica/server/internal/daemon"
 	"github.com/multica-ai/multica/server/internal/daemon/execenv"
+	"github.com/multica-ai/multica/server/internal/util"
 )
 
 var agentCmd = &cobra.Command{
@@ -233,6 +236,7 @@ func init() {
 	agentUpdateCmd.Flags().Bool("public-to-workspace", false, "public_to: allow every workspace member to invoke this agent.")
 	agentUpdateCmd.Flags().StringSlice("public-to-member", nil, "public_to: allow the given member user id(s) to invoke this agent. Repeatable.")
 	agentUpdateCmd.Flags().String("status", "", "New status")
+	agentUpdateCmd.Flags().String("project-concurrency", "", "Set one project limit (PROJECT_UUID=N, 1-50 or 0 to clear)")
 	agentUpdateCmd.Flags().Int32("max-concurrent-tasks", 0, "New max concurrent runs (1-50)")
 	agentUpdateCmd.Flags().String("output", "json", "Output format: table or json")
 
@@ -863,8 +867,19 @@ func runAgentUpdate(cmd *cobra.Command, args []string) error {
 		body["mcp_config"] = mc
 	}
 
+	if cmd.Flags().Changed("project-concurrency") {
+		raw, _ := cmd.Flags().GetString("project-concurrency")
+		key, value, _ := strings.Cut(raw, "=")
+		id, idErr := util.ParseUUID(key)
+		n, err := strconv.ParseInt(value, 10, 32)
+		if idErr != nil || err != nil || (n != 0 && !agentconfig.IsValidMaxConcurrentTasks(int32(n))) {
+			return fmt.Errorf("--project-concurrency expects PROJECT_UUID=N (1-50, or 0 to clear)")
+		}
+		body["project_concurrency"] = map[string]any{"project_id": util.UUIDToString(id), "max_concurrent_tasks": n}
+	}
+
 	if len(body) == 0 {
-		return fmt.Errorf("no fields to update; use --name, --description, --instructions, --conversation-starters, --runtime-id, --runtime-config, --model, --thinking-level, --service-tier, --custom-args, --mcp-config, --visibility, --status, or --max-concurrent-tasks (env vars now live behind `multica agent env set <id>`)")
+		return fmt.Errorf("no fields to update; use --name, --description, --instructions, --conversation-starters, --runtime-id, --runtime-config, --model, --thinking-level, --service-tier, --custom-args, --mcp-config, --visibility, --status, --project-concurrency, or --max-concurrent-tasks (env vars now live behind `multica agent env set <id>`)")
 	}
 
 	ctx, cancel := cli.APIContext(context.Background())

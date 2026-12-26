@@ -189,6 +189,10 @@ func (d *claimCandidateQuery) Query(ctx context.Context, sql string, args ...any
 func TestClaimCandidatesReadOnlyTheirRuntimesQueue(t *testing.T) {
 	pool := newTaskClaimRacePool(t)
 	ctx := t.Context()
+	var view string
+	if err := pool.QueryRow(ctx, "SELECT pg_get_viewdef('public.claimable_agent_task'::regclass)").Scan(&view); err != nil {
+		t.Fatal(err)
+	}
 	schema := fmt.Sprintf("claim_candidates_plan_%d", time.Now().UnixNano())
 	if _, err := pool.Exec(ctx, "CREATE SCHEMA "+schema); err != nil {
 		t.Fatal(err)
@@ -199,7 +203,7 @@ func TestClaimCandidatesReadOnlyTheirRuntimesQueue(t *testing.T) {
 		}
 	})
 	config := pool.Config().ConnConfig.Copy()
-	config.RuntimeParams["search_path"] = schema
+	config.RuntimeParams["search_path"] = schema + ",public"
 	conn, err := pgx.ConnectConfig(ctx, config)
 	if err != nil {
 		t.Fatal(err)
@@ -214,6 +218,8 @@ func TestClaimCandidatesReadOnlyTheirRuntimesQueue(t *testing.T) {
 		`CREATE TABLE agent (LIKE public.agent INCLUDING ALL)`,
 		`CREATE TABLE agent_task_queue (LIKE public.agent_task_queue INCLUDING ALL)`,
 		`CREATE TABLE issue_wakeup (LIKE public.issue_wakeup INCLUDING ALL)`,
+		`CREATE TABLE agent_project_admission (LIKE public.agent_project_admission INCLUDING ALL)`,
+		`CREATE VIEW claimable_agent_task AS ` + view,
 		`INSERT INTO agent_runtime (id, workspace_id, name, runtime_mode, provider, status, visibility)
 		 SELECT ('00000000-0000-0000-0001-' || lpad(to_hex(g), 12, '0'))::uuid, gen_random_uuid(), 'runtime', 'local', 'claude', 'online', 'private'
 		 FROM generate_series(0, 22) g`,

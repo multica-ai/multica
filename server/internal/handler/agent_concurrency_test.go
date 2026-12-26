@@ -211,3 +211,68 @@ func TestUpdateAgent_MaxConcurrentTasksChangeWakesRuntime(t *testing.T) {
 		t.Fatalf("updates that leave the cap unchanged: expected no wakeup, got %d", got)
 	}
 }
+
+func TestAgentProjectConcurrency(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+	agent := createHandlerTestAgent(t, "project-cap", nil)
+	project := dbfx.Project(t, "limited")
+	private := newPrivateProjectFixture(t)
+	other := dbfx.Workspace(t, "other", "other-"+project)
+	foreign := dbfx.Project(t, "foreign", testutil.Cols{"workspace_id": other})
+	recorder := &terminalWakeupRecorder{}
+	previous := testHandler.TaskService.Wakeup
+	testHandler.TaskService.Wakeup = recorder
+	t.Cleanup(func() { testHandler.TaskService.Wakeup = previous })
+
+	update := func(user, id string, value any, want int) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		req := newRequestAs(user, http.MethodPut, "/api/agents/"+agent, map[string]any{
+			"project_concurrency": map[string]any{"project_id": id, "max_concurrent_tasks": value},
+		})
+		testHandler.UpdateAgent(w, withURLParam(req, "id", agent))
+		if w.Code != want {
+			t.Fatalf("update %s to %v: got %d, want %d: %s", id, value, w.Code, want, w.Body.String())
+		}
+	}
+	read := func(user string) map[string]int32 {
+		t.Helper()
+		w := httptest.NewRecorder()
+		req := newRequestAs(user, http.MethodGet, "/api/agents/"+agent, nil)
+		testHandler.GetAgent(w, withURLParam(req, "id", agent))
+		var result AgentResponse
+		if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &result) != nil {
+			t.Fatalf("read agent: %d %s", w.Code, w.Body.String())
+		}
+		return result.ProjectConcurrencyLimits
+	}
+	for _, bad := range []any{nil, -1, 51, 1.5} {
+		update(testUserID, project, bad, http.StatusBadRequest)
+	}
+	update(testUserID, "invalid", 1, http.StatusBadRequest)
+	update(testUserID, foreign, 1, http.StatusNotFound)
+	update(private.outsider, project, 1, http.StatusForbidden)
+	update(private.outsideAdmin, private.projectID, 1, http.StatusNotFound)
+	update(testUserID, project, 2, http.StatusOK)
+	update(testUserID, project, 2, http.StatusOK)
+	update(testUserID, private.projectID, 1, http.StatusOK)
+	if limits := read(testUserID); len(limits) != 2 || limits[project] != 2 || limits[private.projectID] != 1 {
+		t.Fatalf("owner limits = %v", limits)
+	}
+	if limits := read(private.outsideAdmin); len(limits) != 1 || limits[project] != 2 {
+		t.Fatalf("admin outside private project saw %v", limits)
+	}
+	update(testUserID, project, 0, http.StatusOK)
+	if limits := read(testUserID); len(limits) != 1 || limits[private.projectID] != 1 {
+		t.Fatalf("clear changed another project: %v", limits)
+	}
+	update(testUserID, private.projectID, 0, http.StatusOK)
+	if limits := read(testUserID); len(limits) != 0 {
+		t.Fatalf("limits after clear = %v", limits)
+	}
+	if len(recorder.calls) != 4 {
+		t.Fatalf("got %d runtime wakeups, want one per change", len(recorder.calls))
+	}
+}

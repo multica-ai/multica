@@ -124,7 +124,7 @@ Access는 어떤 멤버가 이 에이전트를 실행할 수 있는지 결정합
 | **MCP** | 지원되는 AI 코딩 도구의 MCP server를 설정합니다. 이 에이전트 전용으로 추가하거나, 워크스페이스에서 공유하는 MCP 서버 중에서 고를 수 있습니다. |
 | **메신저** | 에이전트를 Feishu, Slack, DingTalk, WeCom(자체 호스팅 전용), Telegram 같은 채팅 플랫폼에 연결합니다. |
 
-런타임이 속한 데몬에도 전체 동시 실행 상한(기본 20)이 있으며 실제 동시 실행 수에는 둘 중 더 작은 값이 적용됩니다.
+데몬 전체의 동시 실행 상한은 기본 20개입니다. `multica agent update AGENT_ID --project-concurrency PROJECT_UUID=2`로 이 에이전트에서 한 프로젝트가 사용할 수 있는 슬롯을 제한합니다. 1~50을 지정하고 0으로 해당 프로젝트의 제한만 해제합니다. `multica agent get AGENT_ID --output json`의 `project_concurrency_limits`에서 볼 수 있는 설정을 확인하세요.
 
 설정을 수정해도 이미 진행 중인 실행은 바뀌지 않습니다. 이후 실행이 런타임에 의해 수령될 때 당시 저장된 에이전트 설정을 사용합니다.
 

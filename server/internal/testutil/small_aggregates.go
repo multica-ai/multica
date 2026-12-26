@@ -83,6 +83,9 @@ deleted_tasks AS (
 deleted_chat_sessions AS (
     DELETE FROM chat_session WHERE id IN (SELECT id FROM doomed_chat_sessions)
 ),
+deleted_project_limits AS (
+    DELETE FROM agent_project_admission WHERE agent_id IN (SELECT id FROM doomed_agents)
+),
 deleted_agent_skills AS (
     DELETE FROM agent_skill WHERE agent_id IN (SELECT id FROM doomed_agents)
 ),

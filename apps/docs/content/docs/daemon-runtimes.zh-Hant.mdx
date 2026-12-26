@@ -141,6 +141,8 @@ multica daemon autostart disable
 
 達到上限後，新執行繼續排隊。優先級高的執行先開始；每等待一小時，執行的優先級就相當於提高一級，所以後來的緊急工作不會讓較早的執行一直等下去。單個 AI 代理的併發數在 AI 代理設定中調整，整臺電腦的上限用 `MULTICA_DAEMON_MAX_CONCURRENT_TASKS` 調整。並行執行會同時佔用機器效能、工具帳號額度和同一工作目錄。
 
+領取執行時也會檢查 [AI 代理的專案併發上限](/agents-create)。只要設有任一專案上限，計入等待時間後優先順序相同的專案就會輪流取得名額。已滿的專案繼續排隊。未指定專案的執行共用一個輪次，不受專案上限約束。清除最後一項設定後恢復原有順序。
+
 執行消耗的 token、費用和失敗情況在[統計](/analytics)頁按工作區彙總；單條執行時的 token 用量也可以用 `multica runtime usage <runtime-id>` 檢視。
 
 對於 Claude Code、Codex、Antigravity 和 Grok CLI 執行時，Multica 以**剩餘額度**（%）統一顯示各方案視窗（如 5 小時工作階段、每週或每月）還剩多少、什麼時候重置，以及消耗是否跑在時間前面。

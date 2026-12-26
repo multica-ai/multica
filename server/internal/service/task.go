@@ -4391,6 +4391,9 @@ func (s *TaskService) claimTask(ctx context.Context, agentID, runtimeID pgtype.U
 
 		t0 = time.Now()
 		reclaimCheckAfter = t0.Add(claimResponseRecoveryWindow + ReclaimCheckHintSafetyMargin)
+		// The agent lock above also fences project-limit edits and other claims.
+		// Recheck active project slots and advance the turn in the dispatch
+		// statement itself. A poll's candidate order is only a hint.
 		task, err := qtx.ClaimAgentTask(ctx, db.ClaimAgentTaskParams{
 			AgentID:          agentID,
 			RuntimeID:        claimRuntimeID,

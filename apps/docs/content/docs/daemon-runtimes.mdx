@@ -140,6 +140,8 @@ Runs waiting for a Direct local directory do not use a daemon execution slot. Th
 
 Once a limit is reached, new runs keep queueing. Higher-priority runs start first, and each hour of waiting raises a run by one priority level, so newer urgent work cannot hold back an older run forever. Adjust a single agent's concurrency in the agent settings, and the machine-wide cap with `MULTICA_DAEMON_MAX_CONCURRENT_TASKS`. Parallel runs compete for machine capacity, tool account quota, and the same working directory all at once.
 
+An optional [project limit on a shared agent](/agents-create) also applies at dispatch. Once any project limit is set on that agent, projects take turns within the same priority level after aging. Full projects wait. Runs without a project share an uncapped turn. Clearing the last limit restores the original queue order.
+
 Token usage, cost, and failures across runs are summarized per workspace on the [Analytics](/analytics) page; `multica runtime usage <runtime-id>` shows token usage for a single runtime.
 
 For Claude Code, Codex, Antigravity, and Grok CLI runtimes, Multica shows **Limits** as **remaining quota (%)** across each plan window (such as 5-hour session, weekly, or monthly), when each resets, and whether usage is running ahead of elapsed time.

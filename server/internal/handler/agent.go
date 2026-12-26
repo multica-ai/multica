@@ -55,8 +55,10 @@ type AgentConversationStarter struct {
 }
 
 type AgentResponse struct {
-	ID          string `json:"id"`
-	WorkspaceID string `json:"workspace_id"`
+	// Only populated on an individual read, after filtering private projects.
+	ProjectConcurrencyLimits map[string]int32 `json:"project_concurrency_limits,omitempty"`
+	ID                       string           `json:"id"`
+	WorkspaceID              string           `json:"workspace_id"`
 	// RuntimeID is the empty string when the agent is unbound — it kept its
 	// configuration and history when its runtime was deleted, and needs a new
 	// runtime before it can run again (MUL-5559). The wire type stays a string
@@ -1488,6 +1490,29 @@ func (h *Handler) GetAgent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	limits, err := h.Queries.GetAgentProjectLimits(r.Context(), db.GetAgentProjectLimitsParams{
+		AgentID: agent.ID, WorkspaceID: agent.WorkspaceID,
+	})
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		writeError(w, http.StatusInternalServerError, "failed to load project limits")
+		return
+	}
+	if len(limits) > 0 {
+		if err := json.Unmarshal(limits, &resp.ProjectConcurrencyLimits); err != nil {
+			writeError(w, http.StatusInternalServerError, "invalid stored project limits")
+			return
+		}
+		hidden, ok := h.requestHiddenProjects(w, r, workspaceID)
+		if !ok {
+			return
+		}
+		for key := range resp.ProjectConcurrencyLimits {
+			if id, err := util.ParseUUID(key); err != nil || !hidden.CanSeeProject(id) {
+				delete(resp.ProjectConcurrencyLimits, key)
+			}
+		}
+	}
+
 	// mcp_config redaction (custom_env was removed from this response shape
 	// in MUL-2600; secrets are now fetched via GET /api/agents/{id}/env).
 	if err := h.redactAgentSecretsForViewer(r, agent, actorType, userID, &resp); err != nil {
@@ -1988,6 +2013,10 @@ func (h *Handler) CreateAgent(w http.ResponseWriter, r *http.Request) {
 }
 
 type UpdateAgentRequest struct {
+	ProjectConcurrency *struct {
+		ProjectID          string `json:"project_id"`
+		MaxConcurrentTasks *int32 `json:"max_concurrent_tasks"`
+	} `json:"project_concurrency"`
 	Name                 *string                     `json:"name"`
 	Description          *string                     `json:"description"`
 	Instructions         *string                     `json:"instructions"`
@@ -2543,6 +2572,23 @@ func (h *Handler) UpdateAgent(w http.ResponseWriter, r *http.Request) {
 	if req.Status != nil {
 		params.Status = pgtype.Text{String: *req.Status, Valid: true}
 	}
+	var limitProject pgtype.UUID
+	if limit := req.ProjectConcurrency; limit != nil {
+		if limit.MaxConcurrentTasks == nil {
+			writeError(w, http.StatusBadRequest, "project_concurrency.max_concurrent_tasks is required")
+			return
+		}
+		if *limit.MaxConcurrentTasks != 0 {
+			if err := validateAgentMaxConcurrentTasks(*limit.MaxConcurrentTasks); err != nil {
+				writeError(w, http.StatusBadRequest, err.Error())
+				return
+			}
+		}
+		limitProject, ok = parseUUIDOrBadRequest(w, limit.ProjectID, "project_id")
+		if !ok || !h.requireProjectVisible(w, r, uuidToString(existing.WorkspaceID), limitProject, http.StatusNotFound, "project not found") {
+			return
+		}
+	}
 	if req.MaxConcurrentTasks != nil {
 		if err := validateAgentMaxConcurrentTasks(*req.MaxConcurrentTasks); err != nil {
 			writeError(w, http.StatusBadRequest, err.Error())
@@ -2740,22 +2786,18 @@ func (h *Handler) UpdateAgent(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Only binding writes need this transaction. Hold the same runtime lock as
-	// revocation until the new binding commits; a preflight-only check is stale
-	// as soon as a public runtime becomes private.
+	// Project limits and binding changes commit with the agent update.
+	// Hold the same runtime lock as revocation until the new binding commits.
+	// A preflight-only check is stale as soon as a public runtime becomes private.
 	updateQueries := h.Queries
 	var bindingTx pgx.Tx
 	// Set when queued/deferred rows were re-stamped, so the new runtime's daemon
 	// is woken after commit instead of waiting out its empty-claim cache.
 	var pendingMovedTo pgtype.UUID
-	if req.RuntimeID != nil {
-		member, ok := h.workspaceMember(w, r, uuidToString(existing.WorkspaceID))
-		if !ok {
-			return
-		}
+	if req.RuntimeID != nil || limitProject.Valid {
 		bindingTx, err = h.TxStarter.Begin(r.Context())
 		if err != nil {
-			writeError(w, http.StatusInternalServerError, "failed to start agent binding transaction")
+			writeError(w, http.StatusInternalServerError, "failed to start agent update transaction")
 			return
 		}
 		defer bindingTx.Rollback(r.Context())
@@ -2766,6 +2808,26 @@ func (h *Handler) UpdateAgent(w http.ResponseWriter, r *http.Request) {
 			} else {
 				writeError(w, http.StatusInternalServerError, "failed to lock workspace")
 			}
+			return
+		}
+	}
+	if limitProject.Valid {
+		// Hold the project through the write so deletion cannot miss a new limit.
+		_, err = updateQueries.LockProjectForChatSessionCreate(r.Context(), db.LockProjectForChatSessionCreateParams{
+			ID: limitProject, WorkspaceID: existing.WorkspaceID,
+		})
+		if errors.Is(err, pgx.ErrNoRows) {
+			writeError(w, http.StatusNotFound, "project not found")
+			return
+		}
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to lock project")
+			return
+		}
+	}
+	if req.RuntimeID != nil {
+		member, ok := h.workspaceMember(w, r, uuidToString(existing.WorkspaceID))
+		if !ok {
 			return
 		}
 		runtime, err := updateQueries.LockAgentRuntimeForAccessChange(r.Context(), params.RuntimeID)
@@ -2826,9 +2888,26 @@ func (h *Handler) UpdateAgent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	var limitChanges int64
+	if limit := req.ProjectConcurrency; limit != nil {
+		// UpdateAgent has locked the same agent row as claimTask.
+		if *limit.MaxConcurrentTasks == 0 {
+			limitChanges, err = updateQueries.ClearAgentProjectLimit(r.Context(), db.ClearAgentProjectLimitParams{
+				WorkspaceID: updated.WorkspaceID, AgentID: updated.ID, ProjectID: limitProject,
+			})
+		} else {
+			limitChanges, err = updateQueries.SetAgentProjectLimit(r.Context(), db.SetAgentProjectLimitParams{
+				WorkspaceID: updated.WorkspaceID, AgentID: updated.ID, ProjectID: limitProject, Cap: *limit.MaxConcurrentTasks,
+			})
+		}
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to update project limit")
+			return
+		}
+	}
 	if bindingTx != nil {
 		if err := bindingTx.Commit(r.Context()); err != nil {
-			writeError(w, http.StatusInternalServerError, "failed to commit agent binding")
+			writeError(w, http.StatusInternalServerError, "failed to commit agent update")
 			return
 		}
 		if pendingMovedTo.Valid {
@@ -2840,7 +2919,7 @@ func (h *Handler) UpdateAgent(w http.ResponseWriter, r *http.Request) {
 	// cap change does, instead of leaving the queue to the daemon's next poll.
 	// A runtime switch above already woke the same runtime.
 	capChanged := req.MaxConcurrentTasks != nil && *req.MaxConcurrentTasks != existing.MaxConcurrentTasks
-	if capChanged && updated.RuntimeID.Valid && updated.RuntimeID != pendingMovedTo && h.TaskService != nil {
+	if (capChanged || limitChanges > 0) && updated.RuntimeID.Valid && updated.RuntimeID != pendingMovedTo && h.TaskService != nil {
 		h.TaskService.NotifyRuntimeCapacityChanged(updated.RuntimeID)
 	}
 

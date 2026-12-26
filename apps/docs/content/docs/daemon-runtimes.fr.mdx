@@ -140,6 +140,8 @@ Les exécutions qui attendent un répertoire local en mode Direct n'occupent pas
 
 Une fois une limite atteinte, les nouvelles exécutions restent en file d'attente. Les plus prioritaires démarrent en premier, et chaque heure d'attente fait gagner un niveau de priorité à une exécution : un travail urgent plus récent ne peut donc pas en bloquer indéfiniment une plus ancienne. Le parallélisme d'un agent se règle dans ses paramètres, le plafond global de la machine avec `MULTICA_DAEMON_MAX_CONCURRENT_TASKS`. Les exécutions en parallèle se disputent en même temps la capacité de la machine, le quota du compte de l'outil et le même répertoire de travail.
 
+À la prise en charge, le [plafond par projet de cet agent](/agents-create) s’applique aussi. Dès qu’un plafond est défini, les projets de même priorité après prise en compte de l’attente passent à tour de rôle. Les projets au plafond attendent. Les exécutions sans projet partagent un tour sans plafond de projet. Retirer le dernier plafond rétablit l’ordre initial.
+
 La consommation de tokens, les coûts et les échecs des exécutions sont regroupés par espace de travail sur la page [Statistiques](/analytics) ; `multica runtime usage <runtime-id>` affiche la consommation de tokens d'un seul runtime.
 
 Pour les runtimes Claude Code, Codex, Antigravity et Grok CLI, Multica affiche les **Limites** sous forme de **quota restant (%)** pour chaque fenêtre du forfait (session de 5 heures, hebdomadaire ou mensuelle), leur prochaine réinitialisation, et si la consommation avance plus vite que le temps écoulé.

@@ -124,7 +124,7 @@ Sur la page de détail de l'agent, vous pouvez continuer à ajuster :
 | **MCP** | Configure les serveurs MCP des outils de codage IA qui les prennent en charge : ajoutez-en un propre à cet agent, ou choisissez parmi les serveurs MCP partagés de l'espace de travail. |
 | **Messagerie** | Connecte cet agent à des plateformes de discussion comme Feishu, Slack, DingTalk, WeCom (en auto-hébergement uniquement) ou Telegram. |
 
-Le daemon qui héberge le runtime a aussi un plafond global de parallélisme (20 par défaut) ; le parallélisme effectif est le plus petit des deux.
+Le daemon limite aussi le total à 20 exécutions simultanées par défaut. Utilisez `multica agent update AGENT_ID --project-concurrency PROJECT_UUID=2` pour limiter les places de cet agent accessibles à un projet. Choisissez entre 1 et 50, ou 0 pour retirer ce plafond. Consultez les limites visibles dans `project_concurrency_limits` avec `multica agent get AGENT_ID --output json`.
 
 Modifier la configuration ne change pas les exécutions déjà en cours. Les exécutions suivantes utilisent la configuration de l'agent enregistrée au moment où le runtime les récupère.
 

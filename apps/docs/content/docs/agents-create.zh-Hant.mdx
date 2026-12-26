@@ -124,7 +124,7 @@ Access 決定哪些成員可以執行這名 AI 代理（分配、@提及或對�
 | **MCP** | 為支援的 AI 程式設計工具配置 MCP server：可以單獨新增，也可以從工作區共享的 MCP Server 裡選用。 |
 | **訊息渠道** | 將 AI 代理連接到飛書、Slack、釘釘、企業微信（僅限自託管）或 Telegram 等聊天平台。|
 
-執行時所在的守護程式還有一個全域性併發上限（預設 20），實際併發取兩者中的較小值。
+守護程式預設最多同時執行 20 次。用 `multica agent update AGENT_ID --project-concurrency PROJECT_UUID=2` 可限制一個專案佔用此 AI 代理的名額。上限為 1–50，設為 0 只清除此專案的上限。用 `multica agent get AGENT_ID --output json` 查看 `project_concurrency_limits` 中可見的設定。
 
 修改配置不會改變已經開始的執行。後續執行被執行時領取時，會使用當時儲存的 AI 代理配置。
 

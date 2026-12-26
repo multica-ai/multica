@@ -2534,3 +2534,48 @@ func TestParseConversationStarters(t *testing.T) {
 		}
 	})
 }
+
+func TestAgentProjectConcurrencyFlag(t *testing.T) {
+	const project = "e2785968-cbf8-400f-8352-34633e83ed2c"
+	var updates []map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Limit map[string]any `json:"project_concurrency"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Error(err)
+		}
+		updates = append(updates, body.Limit)
+		json.NewEncoder(w).Encode(map[string]any{"id": "agent-id"})
+	}))
+	defer srv.Close()
+	redirectTestHome(t, t.TempDir())
+	t.Setenv("MULTICA_SERVER_URL", srv.URL)
+	t.Setenv("MULTICA_WORKSPACE_ID", "ws-1")
+	t.Setenv("MULTICA_TOKEN", "test-token")
+	t.Setenv("MULTICA_AGENT_ID", "")
+	t.Setenv("MULTICA_TASK_ID", "")
+	run := func(value string) error {
+		cmd := &cobra.Command{Use: "update"}
+		cmd.Flags().String("project-concurrency", "", "")
+		cmd.Flags().String("output", "json", "")
+		cmd.Flags().String("profile", "", "")
+		if err := cmd.Flags().Set("project-concurrency", value); err != nil {
+			t.Fatal(err)
+		}
+		return runAgentUpdate(cmd, []string{"agent-id"})
+	}
+	for _, invalid := range []string{"bad=1", project, project + "=-1", project + "=51", project + "="} {
+		if err := run(invalid); err == nil {
+			t.Fatalf("accepted %q", invalid)
+		}
+	}
+	for _, value := range []string{"2", "0"} {
+		if err := run(project + "=" + value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(updates) != 2 || updates[0]["project_id"] != project || updates[0]["max_concurrent_tasks"] != float64(2) || updates[1]["max_concurrent_tasks"] != float64(0) {
+		t.Fatalf("updates = %v", updates)
+	}
+}
