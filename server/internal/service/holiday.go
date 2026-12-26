@@ -11,7 +11,7 @@ import (
 )
 
 // Calendar kinds stored on autopilot_trigger.calendar (migration
-// 987_autopilot_trigger_calendar). With a non-none kind the dispatcher
+// 1004_autopilot_trigger_calendar). With a non-none kind the dispatcher
 // filters each cron occurrence by the holiday arrangement: workday fires on
 // arrangement working days (Mon–Fri minus designated rest days, plus weekends
 // swapped in by adjusted-workday schedules), holiday fires only on designated rest days. Day
