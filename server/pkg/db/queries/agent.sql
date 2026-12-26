@@ -978,6 +978,16 @@ WHERE p.id = $1
             ))
       ELSE FALSE
   END
+  -- Claim requires the original wakeup rule to remain enabled at this revision.
+  AND (
+        p.context->>'wakeup_id' IS NULL
+        OR EXISTS (
+            SELECT 1 FROM issue_wakeup w
+            WHERE w.id = (p.context->>'wakeup_id')::uuid
+              AND w.disabled_at IS NULL
+              AND w.revision = (p.context->>'wakeup_revision')::bigint
+        )
+      )
 FOR KEY SHARE OF p
 ON CONFLICT (issue_id, agent_id, (COALESCE(comment_thread_id, '00000000-0000-0000-0000-000000000000'::uuid))) WHERE status IN ('queued', 'dispatched')
        OR (status = 'deferred' AND context->>'channel_issue_media_pending' = 'true')
