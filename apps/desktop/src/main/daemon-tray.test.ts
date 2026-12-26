@@ -266,7 +266,38 @@ describe("resolveTrayVisualState", () => {
     });
   });
 
+  it.each([
+    ["running", "trayLinux.png"],
+    ["stopped", "trayMutedLinux.png"],
+    ["starting", "trayMutedLinux.png"],
+    ["stopping", "trayMutedLinux.png"],
+    ["installing_cli", "trayMutedLinux.png"],
+    ["auth_expired", "trayAlertLinux.png"],
+    ["recovery_paused", "trayAlertLinux.png"],
+    ["cli_not_found", "trayAlertLinux.png"],
+  ] as const)("uses the same Linux %s icon for both themes", (state, iconFile) => {
+    for (const isDark of [false, true]) {
+      expect(
+        resolveTrayVisualState(
+          { state, activeTaskCount: 3 },
+          [],
+          "linux",
+          isDark,
+          true,
+        ),
+      ).toEqual({
+        iconFile,
+        isTemplate: false,
+        title: "",
+        activeCount: state === "running" ? 3 : 0,
+      });
+    }
+  });
+
   it("picks light/dark non-template assets on Windows and hides title", () => {
+    expect(
+      resolveTrayVisualState({ state: "running" }, [], "win32", false),
+    ).toMatchObject({ iconFile: "trayTemplate.png", isTemplate: false });
     expect(
       resolveTrayVisualState(
         { state: "running", activeTaskCount: 3 },
