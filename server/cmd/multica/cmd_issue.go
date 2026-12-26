@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"reflect"
 	"regexp"
@@ -18,6 +19,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 	"unicode/utf8"
 
@@ -1787,6 +1789,9 @@ func collectLocalAttachments(cmd *cobra.Command, attachments []string) ([]pendin
 	return pending, nil
 }
 
+// issueAttachmentPaths returns the --attachment values. When there are any, it
+// also makes the process survive a closed output pipe, so every caller must
+// read them before it prints anything.
 func issueAttachmentPaths(cmd *cobra.Command) ([]string, error) {
 	flag := cmd.Flags().Lookup("attachment")
 	if flag == nil {
@@ -1798,7 +1803,19 @@ func issueAttachmentPaths(cmd *cobra.Command) ([]string, error) {
 	}
 	// GetStringArray round-trips through CSV and loses a single empty string.
 	// Read the stored values so an explicit empty path reaches file validation.
-	return paths.GetSlice(), nil
+	attachments := paths.GetSlice()
+	if len(attachments) > 0 {
+		ignoreClosedOutputPipe()
+	}
+	return attachments, nil
+}
+
+// ignoreClosedOutputPipe ignores SIGPIPE for the rest of the process. Commands
+// with attachments print warnings and upload progress before they send the
+// issue or comment. With `2>&1 | head`, the reader can be gone by then, and
+// SIGPIPE would end the command with nothing posted.
+func ignoreClosedOutputPipe() {
+	signal.Ignore(syscall.SIGPIPE)
 }
 
 // appendAttachmentReferences appends the markdown snippet of every uploaded
