@@ -106,7 +106,7 @@ Les agents mettent à jour le statut au fil du travail : par défaut, ils passen
 Deux changements sont effectués par le système :
 
 - Lorsqu'une exécution échoue, que la tâche n'a aucune autre exécution et qu'aucune relance n'est déclenchée, `in_progress` revient à `todo`.
-- Lorsqu'une PR GitHub liée est fusionnée avec intention de clôture et qu'aucune autre PR liée n'est encore ouverte ou en brouillon, la tâche passe à `done`.
+- Lorsque toutes les PR liées à la tâche sont fusionnées, la tâche passe au statut choisi par l'espace de travail (`done` par défaut) — sauf si l'espace de travail laisse le statut inchangé ou si l'option est désactivée sur la tâche. Voir [Intégration GitHub](/github-integration#quand-une-pr-fusionnée-fait-passer-une-tâche-à-terminé).
 </Callout>
 
 ### Statuts personnalisés
