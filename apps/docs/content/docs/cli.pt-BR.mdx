@@ -71,6 +71,8 @@ multica auth status
 multica daemon status
 ```
 
+Para comparar dois ambientes de execução, execute `multica auth status --json` com o mesmo executável, perfil e ambiente usados pelo comando que falhou. O JSON informa a versão e o commit da CLI, o perfil e o espaço de trabalho selecionados, a origem do servidor, se o daemon gerencia a execução e o estado da verificação do token. A saída omite o valor do token, os dados da conta e o conteúdo das respostas do servidor. O estado `verified` do token não confirma o acesso ao espaço de trabalho selecionado.
+
 Se precisar apenas entrar novamente sem sobrescrever outras configurações, execute `multica login`.
 
 Em uma máquina sem navegador, como uma sessão SSH, um contêiner ou uma VM na nuvem, adicione `--remote` (`multica setup` também aceita):

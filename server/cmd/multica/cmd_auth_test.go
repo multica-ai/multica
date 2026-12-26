@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -817,5 +818,124 @@ func TestRunAuthStatusDistinguishesVerificationFailure(t *testing.T) {
 				t.Fatalf("unexpected debug details in auth status output: %q", out)
 			}
 		})
+	}
+}
+
+func TestAuthStatusJSON(t *testing.T) {
+	debugOption := rootCmd.PersistentFlags().Lookup("debug")
+	originalDebug, originalDebugChanged := debugFlag, debugOption.Changed
+	t.Cleanup(func() {
+		debugFlag, debugOption.Changed = originalDebug, originalDebugChanged
+	})
+	const userID = "00000000-0000-4000-8000-000000000234"
+	for _, tc := range []struct {
+		name, tokenState, verificationError, body                   string
+		status                                                      int
+		task, noServer, noToken, disconnect, noTaskRoot, wrongScope bool
+	}{
+		{name: "ordinary profile", tokenState: "verified", status: http.StatusOK},
+		{name: "managed task", tokenState: "verified", status: http.StatusOK, task: true},
+		{name: "rejected", tokenState: "rejected", verificationError: "auth_required", status: http.StatusUnauthorized},
+		{name: "managed task rejected", tokenState: "rejected", verificationError: "task_token_rejected", status: http.StatusUnauthorized, task: true},
+		{name: "forbidden", tokenState: "unverified", verificationError: "forbidden", status: http.StatusForbidden},
+		{name: "incomplete identity", tokenState: "unverified", verificationError: "invalid_response", status: http.StatusOK, body: `{"name":"test user"}`},
+		{name: "null identity", tokenState: "unverified", verificationError: "invalid_response", status: http.StatusOK, body: "null"},
+		{name: "server error", tokenState: "unverified", verificationError: "server_error", status: http.StatusServiceUnavailable},
+		{name: "unreachable", tokenState: "unverified", verificationError: "network_refused", disconnect: true},
+		{name: "missing server", tokenState: "unverified", verificationError: "server_unconfigured", noServer: true},
+		{name: "missing token", tokenState: "missing", noToken: true},
+		{name: "managed task missing token", tokenState: "missing", task: true, noToken: true},
+		{name: "managed task missing config", tokenState: "unverified", verificationError: "task_config_unavailable", task: true, noTaskRoot: true},
+		{name: "managed task with a personal token", tokenState: "invalid_scope", task: true, wrongScope: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const secret = "secret-token-material"
+			const workspace = "00000000-0000-4000-8000-000000000123"
+			token := "mul_" + secret
+			if tc.task {
+				if !tc.wrongScope {
+					token = "mat_" + secret
+				}
+				t.Setenv("MULTICA_TASK_ID", "test-task-id")
+				if !tc.noTaskRoot {
+					t.Setenv("MULTICA_TASK_CONFIG_ROOT", t.TempDir())
+				}
+			}
+			if tc.noToken {
+				token = ""
+			}
+			t.Setenv("MULTICA_TOKEN", token)
+			t.Setenv("MULTICA_WORKSPACE_ID", workspace)
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if tc.noToken || tc.noTaskRoot || tc.wrongScope || r.URL.Path != "/api/me" || r.Header.Get("Authorization") != "Bearer "+token {
+					t.Errorf("unexpected status request: %s %s", r.Method, r.URL.Path)
+				}
+				w.WriteHeader(tc.status)
+				if tc.body != "" {
+					fmt.Fprint(w, tc.body)
+				} else if tc.status == http.StatusOK {
+					fmt.Fprintf(w, `{"id":%q,"name":"test user","email":"private@example.test"}`, userID)
+				} else {
+					fmt.Fprint(w, "private server body")
+				}
+			}))
+			defer srv.Close()
+			if tc.disconnect {
+				srv.Close()
+			}
+			origin := srv.URL
+			if tc.noServer {
+				origin = ""
+			}
+			t.Setenv("MULTICA_SERVER_URL", origin)
+
+			stderr := captureStderr(t)
+			defer stderr.restore()
+			var out bytes.Buffer
+			rootCmd.SetArgs([]string{"auth", "status", "--json", "--debug", "--profile", "bridge-diagnostics"})
+			rootCmd.SetOut(&out)
+			t.Cleanup(func() {
+				rootCmd.SetArgs(nil)
+				rootCmd.SetOut(nil)
+				rootCmd.PersistentFlags().Set("profile", "")
+				rootCmd.PersistentFlags().Lookup("profile").Changed = false
+				if flag := authStatusCmd.Flags().Lookup("json"); flag != nil {
+					_ = authStatusCmd.Flags().Set("json", "false")
+					flag.Changed = false
+				}
+			})
+			if err := rootCmd.Execute(); err != nil {
+				t.Fatal(err)
+			}
+			var got map[string]any
+			if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+				t.Fatalf("invalid JSON status: %v", err)
+			}
+			for key, want := range map[string]any{
+				"version": version, "commit": commit, "profile": "bridge-diagnostics",
+				"server_origin": origin, "workspace_id": workspace,
+				"daemon_managed": tc.task, "token_state": tc.tokenState,
+			} {
+				if got[key] != want {
+					t.Errorf("%s = %v, want %v", key, got[key], want)
+				}
+			}
+			if code, _ := got["verification_error"].(string); code != tc.verificationError {
+				t.Errorf("verification_error = %q, want %q", code, tc.verificationError)
+			}
+			diagnostics := stderr.read()
+			for _, forbidden := range []string{secret, userID, "test user", "private@example.test", "private server body", "test-task-id"} {
+				if strings.Contains(out.String(), forbidden) || strings.Contains(diagnostics, forbidden) {
+					t.Fatal("JSON status leaked private data")
+				}
+			}
+		})
+	}
+}
+
+func TestAuthStatusServerOriginOmitsURLCredentials(t *testing.T) {
+	got := authStatusServerOrigin("https://user:private@example.test:8443/private-path?token=private#private")
+	if got != "https://example.test:8443" {
+		t.Fatalf("server origin = %q", got)
 	}
 }

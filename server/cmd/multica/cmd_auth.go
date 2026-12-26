@@ -65,6 +65,7 @@ const callbackHostFlag = "callback-host"
 const callbackHostFlagHelp = "Callback host reachable from the browser: localhost or 127.0.0.1 by default, or an RFC 1918 IPv4 address when the server enables ALLOW_PRIVATE_CLI_CALLBACK=true. For SSH-only machines, use --remote or the printed tunnel hint instead."
 
 func init() {
+	authStatusCmd.Flags().Bool("json", false, "Print connection and token status as JSON without credentials")
 	authCmd.AddCommand(authStatusCmd)
 	authCmd.AddCommand(authLogoutCmd)
 }
@@ -501,6 +502,9 @@ func runAuthLoginToken(cmd *cobra.Command, providedToken string) error {
 var authStatusVersionTimeout = time.Second
 
 func runAuthStatus(cmd *cobra.Command, _ []string) error {
+	if asJSON, _ := cmd.Flags().GetBool("json"); asJSON {
+		return runAuthStatusJSON(cmd)
+	}
 	if err := requireTaskLocalConfigRoot(); err != nil {
 		return err
 	}
@@ -565,6 +569,94 @@ func runAuthStatus(cmd *cobra.Command, _ []string) error {
 		fmt.Fprintln(os.Stderr, versionWarning)
 	}
 	return nil
+}
+
+type authStatusJSON struct {
+	Version           string `json:"version"`
+	Commit            string `json:"commit"`
+	Profile           string `json:"profile"`
+	ServerOrigin      string `json:"server_origin"`
+	WorkspaceID       string `json:"workspace_id"`
+	DaemonManaged     bool   `json:"daemon_managed"`
+	TokenState        string `json:"token_state"`
+	VerificationError string `json:"verification_error,omitempty"`
+}
+
+func runAuthStatusJSON(cmd *cobra.Command) error {
+	serverURL := tryResolveServerURL(cmd)
+	status := authStatusJSON{
+		Version:       version,
+		Commit:        commit,
+		Profile:       resolveProfile(cmd),
+		ServerOrigin:  authStatusServerOrigin(serverURL),
+		WorkspaceID:   resolveWorkspaceID(cmd),
+		DaemonManaged: inDaemonManagedExecutionContext(),
+		TokenState:    "unverified",
+	}
+	if status.Profile == "" {
+		status.Profile = "default"
+	}
+
+	token := resolveToken(cmd)
+	switch {
+	case token == "":
+		status.TokenState = "missing"
+	case status.DaemonManaged && !strings.HasPrefix(token, "mat_"):
+		status.TokenState = "invalid_scope"
+	}
+	switch {
+	case requireTaskLocalConfigRoot() != nil:
+		status.VerificationError = "task_config_unavailable"
+	case serverURL == "":
+		status.VerificationError = "server_unconfigured"
+	case status.ServerOrigin == "":
+		status.VerificationError = "server_invalid"
+	case status.TokenState == "unverified":
+		ctx, cancel := cli.APIContext(cmd.Context())
+		defer cancel()
+		var me struct {
+			ID string `json:"id"`
+		}
+		err := cli.NewAPIClient(serverURL, "", token).GetJSON(ctx, "/api/me", &me)
+		if err != nil {
+			kind := authStatusErrorKind(err)
+			status.VerificationError = kind.String()
+			if kind == cli.KindAuthRequired || kind == cli.KindTaskTokenRejected {
+				status.TokenState = "rejected"
+			}
+		} else if strings.TrimSpace(me.ID) == "" {
+			status.VerificationError = "invalid_response"
+		} else {
+			status.TokenState = "verified"
+		}
+	}
+	return cli.PrintJSON(cmd.OutOrStdout(), status)
+}
+
+// Report only the origin so diagnosing a caller does not expose URL
+// credentials or values embedded in a path, query, or fragment.
+func authStatusServerOrigin(raw string) string {
+	parsed, err := url.Parse(raw)
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Hostname() == "" {
+		return ""
+	}
+	return parsed.Scheme + "://" + parsed.Host
+}
+
+func authStatusErrorKind(err error) cli.ErrorKind {
+	var httpErr *cli.HTTPError
+	if errors.As(err, &httpErr) {
+		kind := httpErr.Kind()
+		if kind == cli.KindAuthRequired && httpErr.TaskScoped {
+			return cli.KindTaskTokenRejected
+		}
+		return kind
+	}
+	var networkErr *cli.NetworkError
+	if errors.As(err, &networkErr) {
+		return networkErr.Kind
+	}
+	return cli.KindUnknown
 }
 
 // The .brand SVG is written by `node scripts/brand/sync.mjs` from
