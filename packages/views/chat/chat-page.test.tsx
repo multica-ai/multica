@@ -411,7 +411,8 @@ function renderPage(
     strict = false,
     entry = null,
     cancelSeed = () => {},
-  }: { strict?: boolean; entry?: string | null; cancelSeed?: () => void } = {},
+    v1 = false,
+  }: { strict?: boolean; entry?: string | null; cancelSeed?: () => void; v1?: boolean } = {},
 ) {
   const pushWithReturnPath = vi.fn();
   const backToReturnPath = vi.fn((_path: string) => false);
@@ -447,7 +448,15 @@ function renderPage(
       <QueryClientProvider client={qc}>
         <I18nProvider locale="en" resources={TEST_RESOURCES}>
           <NavigationProvider value={navigation}>
-            <ChatPage />
+            {v1 ? (
+              <SidebarProvider>
+                <AppShellProvider v1Enabled>
+                  <ChatPage />
+                </AppShellProvider>
+              </SidebarProvider>
+            ) : (
+              <ChatPage />
+            )}
           </NavigationProvider>
         </I18nProvider>
       </QueryClientProvider>
@@ -631,6 +640,38 @@ describe("ChatPage URL synchronization", () => {
 
     expect(markReturnPath).toHaveBeenCalledExactlyOnceWith("/acme/chat");
     expect(seedReturnPath).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { width: FOLD_INNER_PORTRAIT, shown: null },
+    { width: DESKTOP, shown: "session-1" },
+  ])("shows $shown after stepping back to the bare 1.0 entry at $width px", ({ width, shown }) => {
+    layout.width = width;
+    window.history.replaceState(null, "", "/acme/chat");
+    storeRef.current = { activeSessionId: "session-1" };
+    const { replace, rerender } = renderPage("session=session-1", { v1: true });
+
+    act(() => window.dispatchEvent(new PopStateEvent("popstate")));
+    rerender({ search: "" });
+
+    expect(storeRef.current.activeSessionId).toBe(shown);
+    if (shown) expect(replace).toHaveBeenCalledExactlyOnceWith(`/acme/chat?session=${shown}`);
+    else expect(replace).not.toHaveBeenCalled();
+  });
+
+  it("puts the list under the last chat a bare 1.0 link returns to", () => {
+    layout.width = FOLD_INNER_PORTRAIT;
+    storeRef.current = { activeSessionId: "session-1" };
+    const { replace, seedReturnPath, markReturnPath, rerender } = renderPage("", {
+      v1: true,
+      strict: true,
+    });
+    expect(replace).toHaveBeenCalledWith("/acme/chat?session=session-1");
+
+    rerender({ search: "session=session-1" });
+
+    expect(seedReturnPath).toHaveBeenCalledExactlyOnceWith("/acme/chat");
+    expect(markReturnPath).not.toHaveBeenCalled();
   });
 
   it("keeps the history of a link from one conversation to another", () => {

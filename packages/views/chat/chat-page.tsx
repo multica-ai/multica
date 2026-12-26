@@ -87,6 +87,10 @@ export function ChatPage() {
   const urlAgent = searchParams.get("agent") || null;
   const urlNew = searchParams.get("new") === "1";
   const pendingListSelection = useRef<ChatSession | null>(null);
+  // Back or Forward just landed on the bare list entry.
+  const steppedToList = useRef(false);
+  // The conversation this page put over a bare Chat entry in place.
+  const replacedList = useRef<string | null>(null);
 
   // "Composing a brand-new chat" — the user hit ⊕ but hasn't sent yet, so no
   // session exists. At compact widths this decides list-vs-conversation; on desktop the
@@ -111,11 +115,15 @@ export function ChatPage() {
     }
     const selection = pendingListSelection.current;
     pendingListSelection.current = null;
+    // At compact widths the bare entry is the list, so stepping back to it
+    // shows the list instead of returning to the chat the user just left.
+    const steppedBack = isCompact && steppedToList.current;
+    steppedToList.current = false;
     if (selection && selection.id === urlSession) {
       c.handleSelectSession(selection);
       return;
     }
-    if (resumesLastChat) return;
+    if (resumesLastChat && !steppedBack) return;
     if (urlSession !== useChatStore.getState().activeSessionId) {
       c.setActiveSession(urlSession);
     }
@@ -151,6 +159,7 @@ export function ChatPage() {
       // Switching conversations, or a new chat getting its session on first
       // send, keeps the entry's way back to the list.
       if (live && replaceReturnEntry?.(next)) return;
+      if (live && !current) replacedList.current = live;
       replace(next);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- searchParams is a fresh object per render; urlSession tracks what matters
@@ -176,8 +185,12 @@ export function ChatPage() {
     // The layout widened or the URL moved on: a seed for the old one is stale.
     cancelSeed.current?.();
     cancelSeed.current = null;
+    const overList = replacedList.current === urlSession;
+    replacedList.current = null;
     if (!active || !urlSession) return;
-    if (before === undefined) cancelSeed.current = seedReturnPath?.(wsPaths.chat()) ?? null;
+    // A conversation that took over the bare entry (the last chat, resumed)
+    // has no list under it either.
+    if (before === undefined || overList) cancelSeed.current = seedReturnPath?.(wsPaths.chat()) ?? null;
     else if (before === null) markReturnPath?.(wsPaths.chat());
     // eslint-disable-next-line react-hooks/exhaustive-deps -- react to the URL and layout, not to path helpers
   }, [isSurfaceActive, isCompact, urlSession]);
@@ -199,12 +212,15 @@ export function ChatPage() {
   // urlSession never changes and the effect above never consumes the pending
   // selection. Drop it on any traversal so later rows stay selectable.
   useEffect(() => {
-    const dropPendingSelection = () => {
+    const onTraversal = () => {
       pendingListSelection.current = null;
+      steppedToList.current =
+        window.location.pathname === chatPath &&
+        !new URLSearchParams(window.location.search).has("session");
     };
-    window.addEventListener("popstate", dropPendingSelection);
-    return () => window.removeEventListener("popstate", dropPendingSelection);
-  }, []);
+    window.addEventListener("popstate", onTraversal);
+    return () => window.removeEventListener("popstate", onTraversal);
+  }, [chatPath]);
 
   const listCollapsed = useListColumnCollapsed();
   // Under Multica 1.0 the shell's toggle folds the outer sidebar, so the thread
