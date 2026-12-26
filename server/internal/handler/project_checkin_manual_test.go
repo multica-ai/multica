@@ -110,7 +110,7 @@ func TestProjectCheckinQueueOnly(t *testing.T) {
 			sid := *p.ChatSessionID
 			svc := service.ProjectCheckinService{Tasks: h.TaskService, FeatureFlags: h.FeatureFlags}
 			if !manual {
-				dbfx.Exec(t, `UPDATE project SET checkin_enabled=true,checkin_next_at=now(),description='changed',overview_updated_at=now() WHERE id=$1`, p.ID)
+				dbfx.Exec(t, `UPDATE project SET checkin_enabled=true,checkin_next_at=now()-interval '1 minute',description='changed',overview_updated_at=now() WHERE id=$1`, p.ID)
 				if err := svc.Tick(ctx); err != nil {
 					t.Fatal(err)
 				}
