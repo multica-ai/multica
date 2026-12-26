@@ -212,9 +212,9 @@ func TestBuildMetaSkillContentSlimKindMatrix(t *testing.T) {
 		{"## Project Context", nonQuickCreateKinds},
 		{"## Instruction Precedence", issueKinds},
 		{"## Sub-issue Creation", issueKinds},
-		// Quick-create skips execution-time skills (MUL-11485); all other kinds
-		// use the brief as their single skill index (MUL-6984).
-		{"## Skills", nonQuickCreateKinds},
+		// Quick-create skips execution-time skills (MUL-11485); native-discovery
+		// runtimes also omit the skill index from the brief.
+		// Skills coverage lives in TestBriefOmitsSkillIndexForNativeDiscovery.
 		{"## Mentions", issueKinds},
 		{"## Attachments", issueKinds},
 	}

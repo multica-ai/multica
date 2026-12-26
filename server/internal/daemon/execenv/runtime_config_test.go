@@ -2642,8 +2642,9 @@ func TestBriefByteIdenticalAcrossRunsForEveryKind(t *testing.T) {
 	}
 }
 
-// TestBriefSkillsListIsNamesOnly pins the native-discovery Skills section
-// byte-for-byte. TRAE's file-loading index has separate coverage.
+// TestBriefSkillsListIsNamesOnly pins the fallback Skills section byte-for-byte
+// for runtimes without native discovery, while native-discovery runtimes omit
+// the index entirely. TRAE's file-loading index has separate coverage.
 func TestBriefSkillsListIsNamesOnly(t *testing.T) {
 	t.Parallel()
 
@@ -2660,21 +2661,25 @@ func TestBriefSkillsListIsNamesOnly(t *testing.T) {
 		},
 	}
 
-	for _, provider := range []string{"claude", "codex", "opencode", "hermes", "grok", "some-unknown-provider"} {
+	for _, provider := range []string{"claude", "codex", "opencode", "hermes", "grok", "qwenpaw"} {
 		t.Run(provider, func(t *testing.T) {
 			t.Parallel()
 			out := buildMetaSkillContent(provider, ctx)
-
-			_, section, ok := strings.Cut(out, "## Skills\n\n")
-			if !ok {
-				t.Fatal("brief has no Skills section")
-			}
-			section, _, _ = strings.Cut(section, "## Mentions\n\n")
-			const want = "You have the following skills installed (discovered automatically):\n\n- **pr-review**\n\n"
-			if section != want {
-				t.Errorf("native-discovery Skills section changed:\ngot  %q\nwant %q", section, want)
+			if strings.Contains(out, "## Skills") {
+				t.Errorf("native-discovery brief should omit the skill index:\n%s", out)
 			}
 		})
+	}
+
+	out := buildMetaSkillContent("some-unknown-provider", ctx)
+	_, section, ok := strings.Cut(out, "## Skills\n\n")
+	if !ok {
+		t.Fatal("fallback brief has no Skills section")
+	}
+	section, _, _ = strings.Cut(section, "## Mentions\n\n")
+	const want = "You have the following skills installed (discovered automatically):\n\n- **pr-review**\n\n"
+	if section != want {
+		t.Errorf("fallback Skills section changed:\ngot  %q\nwant %q", section, want)
 	}
 }
 

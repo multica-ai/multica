@@ -130,8 +130,8 @@ func TestRunTaskListsAllocatedSkillInvocationName(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read captured runtime brief: %v", err)
 	}
-	if !strings.Contains(string(brief), "**review-multica**") || strings.Contains(string(brief), "**review**") {
-		t.Errorf("runtime brief must list the allocated skill name review-multica, not the user-owned review:\n%s", brief)
+	if strings.Contains(string(brief), "**review-multica**") || strings.Contains(string(brief), "**review**") {
+		t.Errorf("native-discovery brief should omit the skill index:\n%s", brief)
 	}
 	if got, err := os.ReadFile(userSkillPath); err != nil || string(got) != userSkill {
 		t.Fatalf("user-owned skill changed: %q, %v", got, err)

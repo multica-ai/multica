@@ -1202,35 +1202,50 @@ func builtinSlug(skills []SkillContextForEnv, name string) (string, bool) {
 	return "", false
 }
 
-// writeSkills keeps native discovery's names-only index, except for TRAE:
-// its task-local skills need descriptions and file-loading instructions when
-// the runtime does not discover them.
+// writeSkills omits the skill index for runtimes that discover their skills
+// natively: listing every installed skill name only repeats what the runtime
+// already injects, while the cached brief still keeps the one recall hint for
+// the platform contract skill. TRAE and non-native fallbacks keep the listing
+// because the model has no other way to find their skill files.
 func writeSkills(b *strings.Builder, provider string, ctx TaskContextForEnv) {
 	skills := briefSkills(ctx.AgentSkills)
 	if len(skills) == 0 {
 		return
 	}
-	b.WriteString("## Skills\n\n")
+	platformSlug, _ := builtinSlug(skills, platformSkillName)
 	if provider == "traecli" {
+		b.WriteString("## Skills\n\n")
 		writeTraecliSkills(b, skills)
 		return
 	}
+	if providerDiscoversSkillsNatively(provider) {
+		if platformSlug == "" {
+			return
+		}
+		b.WriteString("## Skills\n\n")
+		b.WriteString("Your installed skills are discovered automatically. ")
+		writePlatformSkillHint(b, platformSlug)
+		return
+	}
+	b.WriteString("## Skills\n\n")
 	b.WriteString("You have the following skills installed (discovered automatically):\n\n")
 	for _, skill := range skills {
 		fmt.Fprintf(b, "- **%s**\n", skill.Name)
 	}
 	b.WriteString("\n")
-	platformSlug, _ := builtinSlug(skills, platformSkillName)
-	// One recall hint for the platform skill, because it is the only listed
-	// skill whose trigger is "the platform itself" rather than a task the
-	// agent already knows it is doing. Its single description now covers eight
-	// domains that used to advertise one apiece, so an agent reaching for a
-	// Multica contract has one name to guess instead of eight — this line is
-	// what keeps that consolidation from costing recall, and it must therefore
-	// name the skill that actually holds those contracts.
 	if platformSlug != "" {
-		b.WriteString("For a Multica platform action this brief does not fully cover — " + platformSkillDomains + " — load the `" + platformSlug + "` skill and open the reference(s) its routing table names for the domains your task touches.\n\n")
+		writePlatformSkillHint(b, platformSlug)
 	}
+}
+
+// writePlatformSkillHint is the one recall hint for the platform skill, because
+// it is the only skill whose trigger is "the platform itself" rather than a
+// task the agent already knows it is doing. Its single description covers the
+// platform domains, so an agent reaching for a Multica contract has one name
+// to guess instead of many — this line keeps that consolidation from costing
+// recall, and it must name the skill that actually holds those contracts.
+func writePlatformSkillHint(b *strings.Builder, platformSlug string) {
+	b.WriteString("For a Multica platform action this brief does not fully cover — " + platformSkillDomains + " — load the `" + platformSlug + "` skill and open the reference(s) its routing table names for the domains your task touches.\n\n")
 }
 
 func writeTraecliSkills(b *strings.Builder, skills []SkillContextForEnv) {
