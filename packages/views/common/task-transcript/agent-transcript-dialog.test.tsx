@@ -1776,6 +1776,61 @@ describe("run file diff takeover", () => {
     virtuosoMock.reset();
   });
 
+  it("re-scrolls and restores focus if Virtuoso unmounts the trigger during post-collapse re-measurement", async () => {
+    virtuosoMock.reset();
+    const user = userEvent.setup();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const items: TimelineItem[] = [
+      { seq: 1, type: "tool_use", tool: "Bash", input: { command: "echo one" }, created_at: "2026-06-08T08:00:00Z" },
+      { seq: 2, type: "tool_result", tool: "Bash", output: "one", created_at: "2026-06-08T08:00:01Z" },
+      { seq: 3, type: "tool_use", tool: "Bash", input: { command: "echo target" }, created_at: "2026-06-08T08:00:02Z" },
+      { seq: 4, type: "tool_result", tool: "Bash", output: "target", created_at: "2026-06-08T08:00:03Z" },
+    ];
+    const view = renderWithI18n(
+      <QueryClientProvider client={client}>
+        <AgentTranscriptDialog open onOpenChange={vi.fn()} task={baseTask} items={items} agentName="Cursor" />
+      </QueryClientProvider>,
+    );
+
+    const rowBtn = screen.getByRole("button", { name: /^Bash.*echo target/ });
+    await user.click(rowBtn);
+    expect(screen.getByRole("region", { name: "Bash" })).toBeInTheDocument();
+
+    virtuosoMock.scrollToIndex.mockImplementationOnce(() => {
+      virtuosoMock.omitIndices.delete(1);
+      view.rerender(
+        <QueryClientProvider client={client}>
+          <AgentTranscriptDialog open onOpenChange={vi.fn()} task={baseTask} items={items} agentName="Cursor" />
+        </QueryClientProvider>,
+      );
+    });
+
+    await user.keyboard("{Escape}");
+    expect(document.activeElement).toBe(rowBtn);
+
+    // Simulate Virtuoso unmounting row 1 during height re-measurement right after Escape.
+    virtuosoMock.omitIndices.add(1);
+    view.rerender(
+      <QueryClientProvider client={client}>
+        <AgentTranscriptDialog open onOpenChange={vi.fn()} task={baseTask} items={items} agentName="Cursor" />
+      </QueryClientProvider>,
+    );
+    expect(screen.queryByRole("button", { name: /^Bash.*echo target/ })).not.toBeInTheDocument();
+
+    await waitFor(() => {
+      expect(virtuosoMock.scrollToIndex).toHaveBeenCalledWith({
+        index: 1,
+        align: "center",
+        behavior: "auto",
+      });
+    });
+    await waitFor(() => {
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: /^Bash.*echo target/ }));
+    });
+    client.clear();
+    virtuosoMock.reset();
+  });
+
   it("clears saved snapshot and mounts Virtuoso at slowest step when jumping from RunFileDiffView", async () => {
     virtuosoMock.reset();
     virtuosoMock.snapshot = { ranges: [{ startIndex: 0, endIndex: 1, size: 40 }], scrollTop: 320 };
