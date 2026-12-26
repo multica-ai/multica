@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   DndContext,
   KeyboardSensor,
@@ -39,10 +39,12 @@ import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
 import { statusColumnKeys } from "@multica/core/issues";
 import {
   isFixedWorkflowStatus,
+  issueWorkflowKeys,
   routesByInstructions,
   statusAcceptsHandoff,
   useCreateIssueWorkflow,
   useDeleteIssueWorkflow,
+  useIssueWorkflowPresence,
   useIssueWorkflows,
   useUpdateIssueWorkflow,
   workflowMiddleKeys,
@@ -203,6 +205,7 @@ export function WorkflowEditorPage({
   canDuplicate = canEdit,
   canCreateStatus = canEdit,
   onBack,
+  onGone,
   onOpen,
 }: {
   workflowId: string | null;
@@ -218,6 +221,8 @@ export function WorkflowEditorPage({
    */
   canCreateStatus?: boolean;
   onBack: () => void;
+  /** Leaves a workflow that no longer exists, without keeping its address in history. */
+  onGone: () => void;
   /** Navigates to another workflow's editor (after create, or to a duplicate). */
   onOpen: (target: { id: string } | { duplicateOf: string }) => void;
 }) {
@@ -225,7 +230,9 @@ export function WorkflowEditorPage({
   const wsId = useWorkspaceId();
   const catalog = useIssueStatuses(wsId);
   const labelOf = useStatusLabel(wsId);
-  const { workflows, isLoaded } = useIssueWorkflows(wsId);
+  const { workflows } = useIssueWorkflows(wsId);
+  const queryClient = useQueryClient();
+  const presence = useIssueWorkflowPresence(wsId, workflowId);
   const { data: projects = [] } = useQuery(projectListOptions(wsId));
   const createWorkflow = useCreateIssueWorkflow();
   const updateWorkflow = useUpdateIssueWorkflow();
@@ -412,22 +419,64 @@ export function WorkflowEditorPage({
     }
   };
 
+  const notFound = t(($) => $.workflows.editor.not_found);
+  const onGoneRef = useRef(onGone);
+  const mountedRef = useRef(true);
+  const [deleting, setDeleting] = useState(false);
+  useEffect(() => {
+    onGoneRef.current = onGone;
+  });
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+  // Deleted elsewhere, or a saved tab reopened a workflow deleted since. While
+  // this page deletes it, `remove` leaves; if that fails, this decides again.
+  useEffect(() => {
+    if (presence !== "gone" || deleting) return;
+    toast.info(notFound, { id: `workflow-gone:${workflowId}` });
+    onGoneRef.current();
+  }, [presence, deleting, workflowId, notFound]);
+
   const remove = async () => {
     if (!workflowId) return;
+    setDeleting(true);
     try {
       await deleteWorkflow.mutateAsync(workflowId);
       toast.success(t(($) => $.workflows.settings.deleted));
-      onBack();
+      // On desktop the user may have switched tabs meanwhile, and leaving
+      // would navigate the tab they are on now.
+      if (mountedRef.current) onGoneRef.current();
     } catch (err) {
+      setDeleting(false);
       toast.error(clientErrorMessage(err) ?? t(($) => $.workflows.settings.delete_error));
     }
   };
 
-  if (workflowId && isLoaded && !saved) {
+  if (presence === "checking" || presence === "gone") {
     return (
       <div className="space-y-4">
-        <Breadcrumb onBack={onBack} current="" />
-        <p className="text-body text-muted-foreground">{t(($) => $.workflows.editor.not_found)}</p>
+        <Breadcrumb onBack={onGone} current="" />
+        <Spinner className="size-4" />
+      </div>
+    );
+  }
+  if (presence === "unverified") {
+    // The list page stays mounted under the editor, so a list that failed to
+    // load is not fetched again just by going back to it.
+    const leave = () => {
+      void queryClient.invalidateQueries({ queryKey: issueWorkflowKeys.list(wsId) });
+      onGone();
+    };
+    return (
+      <div className="space-y-4">
+        <Breadcrumb onBack={leave} current="" />
+        <p className="text-body text-muted-foreground">{t(($) => $.workflows.editor.load_failed)}</p>
+        <Button variant="outline" size="sm" onClick={leave}>
+          {t(($) => $.workflows.editor.back_to_list)}
+        </Button>
       </div>
     );
   }

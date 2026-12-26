@@ -14,6 +14,8 @@ import type { IssueWorkflow, IssueWorkflowStep, Project } from "../types";
 export const issueWorkflowKeys = {
   all: (wsId: string) => ["issue-workflows", wsId] as const,
   list: (wsId: string) => [...issueWorkflowKeys.all(wsId), "list"] as const,
+  existence: (wsId: string, workflowId: string) =>
+    [...issueWorkflowKeys.all(wsId), "existence", workflowId] as const,
   handoffPreview: (wsId: string, issueId: string, status: string, projectId = "") =>
     [...issueWorkflowKeys.all(wsId), "handoff-preview", issueId, status, projectId] as const,
 };
@@ -40,6 +42,29 @@ export function issueWorkflowListOptions(wsId: string) {
     // Workflows change only when an admin edits one; the
     // `issue_workflow:changed` event refreshes every client when that happens.
     staleTime: 5 * 60_000,
+  });
+}
+
+/**
+ * Whether the server still has a workflow the cached list lacks. Kept apart
+ * from that list, which local saves also write to. Under the same prefix, so a
+ * realtime event restarts it with the list.
+ */
+export function issueWorkflowExistenceOptions(wsId: string, workflowId: string) {
+  return queryOptions({
+    queryKey: issueWorkflowKeys.existence(wsId, workflowId),
+    queryFn: async ({ client }): Promise<boolean | null> => {
+      const { workflows } = await api.listIssueWorkflows();
+      // The server always lists Default; an unreadable response parses as empty.
+      if (workflows.length === 0) throw new Error("workflow list response has no workflows");
+      const exists = workflows.some((w) => w.id === workflowId);
+      if (exists) await client.refetchQueries({ queryKey: issueWorkflowKeys.list(wsId), exact: true });
+      return exists;
+    },
+    // Unknown. A refresh restarts a request in flight only when there is data.
+    initialData: null,
+    staleTime: 0,
+    gcTime: 0,
   });
 }
 

@@ -2,7 +2,12 @@ import { useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
 import { projectListOptions } from "../projects/queries";
 import type { IssueWorkflow, Project } from "../types";
-import { defaultWorkflow, issueWorkflowListOptions, resolveProjectWorkflow } from "./queries";
+import {
+  defaultWorkflow,
+  issueWorkflowExistenceOptions,
+  issueWorkflowListOptions,
+  resolveProjectWorkflow,
+} from "./queries";
 
 const EMPTY: IssueWorkflow[] = [];
 
@@ -10,6 +15,33 @@ const EMPTY: IssueWorkflow[] = [];
 export function useIssueWorkflows(wsId: string): { workflows: IssueWorkflow[]; isLoaded: boolean } {
   const { data } = useQuery({ ...issueWorkflowListOptions(wsId), enabled: Boolean(wsId) });
   return useMemo(() => ({ workflows: data ?? EMPTY, isLoaded: data !== undefined }), [data]);
+}
+
+/**
+ * - `present`: in the list, or no workflow was asked for
+ * - `checking`: still loading the list, or asking the server about a workflow it lacks
+ * - `gone`: the server's current list lacks it, so it was deleted
+ * - `unverified`: the server could not be asked, or its answer was unusable
+ */
+export type IssueWorkflowPresence = "present" | "checking" | "gone" | "unverified";
+
+/**
+ * Whether a workflow still exists. The cached list cannot tell on its own: it
+ * lacks a workflow created moments ago until its realtime event refreshes it.
+ */
+export function useIssueWorkflowPresence(wsId: string, workflowId: string | null): IssueWorkflowPresence {
+  const list = useQuery({ ...issueWorkflowListOptions(wsId), enabled: Boolean(wsId) });
+  const listed = list.data?.some((w) => w.id === workflowId);
+  const existence = useQuery({
+    ...issueWorkflowExistenceOptions(wsId, workflowId ?? ""),
+    enabled: Boolean(wsId) && Boolean(workflowId) && listed === false,
+  });
+  if (!workflowId || listed) return "present";
+  if (listed === false) {
+    if (existence.data === false) return "gone";
+    return existence.isFetching ? "checking" : "unverified";
+  }
+  return list.isPaused || list.isError ? "unverified" : "checking";
 }
 
 /**
