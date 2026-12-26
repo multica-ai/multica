@@ -94,6 +94,17 @@ func TestPrintDaemonStatusIncludesCLIVersion(t *testing.T) {
 	}
 }
 
+func TestBuildDaemonStartArgsForwardsZeroFirstTurnTimeout(t *testing.T) {
+	cmd := &cobra.Command{}
+	cmd.Flags().Duration("codex-first-turn-timeout", 0, "")
+	if err := cmd.Flags().Set("codex-first-turn-timeout", "0"); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(buildDaemonStartArgs(cmd), " "); got != "daemon start --foreground --codex-first-turn-timeout 0s" {
+		t.Fatalf("explicit zero must reach the foreground child: %q", got)
+	}
+}
+
 func TestBuildDaemonStartArgsForwardsCodexHandshakeTimeout(t *testing.T) {
 	cmd := &cobra.Command{}
 	cmd.Flags().Duration("codex-handshake-timeout", 0, "")

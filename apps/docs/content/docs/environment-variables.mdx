@@ -478,6 +478,7 @@ Supported keys:
 | `agent_timeout` | unlimited | Absolute time limit per run |
 | `agent_idle_watchdog` | `2h` | Silence ceiling when no tool call is in flight; `0s` turns off the daemon watchdog entirely, including `agent_tool_watchdog`; silence during a Codex `clock.sleep` (capped at `12h`) only counts once the sleep ends or its announced end passes |
 | `agent_tool_watchdog` | same as `agent_idle_watchdog` | Silence ceiling while a tool call is in flight; `0s` means the daemon watchdog never stops a run over a silent tool call, so the run is bounded only by `agent_timeout`, which is unlimited by default |
+| `codex_first_turn_timeout` | `0` | Codex first-turn no-progress timeout. Zero keeps the 60s ceiling. Set `--codex-first-turn-timeout` or `MULTICA_CODEX_FIRST_TURN_TIMEOUT` to override it. For Desktop, select its `--profile desktop-<host>` and restart the daemon. |
 | `codex_semantic_inactivity_timeout` | derived | Codex semantic-silence threshold. With nothing set it takes the larger of the idle and tool watchdog budgets; a tool budget of `0` falls back to the idle budget, and only when the whole watchdog suite is disabled does Codex keep its own `10m`. During a Codex `clock.sleep` (capped at `12h`) it waits until the announced end plus up to `1m`, and at least this threshold from the sleep's start |
 | `codex_handshake_timeout` | `30s`; `thread/start`, `thread/resume`: `60s` | Codex app-server startup handshake ceilings. An explicit value overrides both budgets globally |
 | `codex_inherit_user_hooks` | `false` | [inherit user hooks](/daemon-runtimes#codex-hooks) |
@@ -491,7 +492,7 @@ Supported keys:
 
 A few value rules:
 
-- Duration keys take a positive Go duration such as `10s` or `2h`; negative values are always rejected. Only `agent_timeout`, `agent_idle_watchdog`, and `agent_tool_watchdog` also accept `0s`: for `agent_timeout` it removes the run time limit, and for the two watchdog keys the table says what it turns off.
+- Duration keys take a positive Go duration such as `10s` or `2h`; negative values are always rejected. Only `agent_timeout`, `codex_first_turn_timeout`, `agent_idle_watchdog`, and `agent_tool_watchdog` also accept `0s`: for `agent_timeout` it removes the run time limit, and for the two watchdog keys the table says what it turns off.
 - Passing an empty string clears a persisted value and falls back to the env var or built-in default, for example `multica config set poll_interval ""`.
 - `max_concurrent_tasks` requires a non-negative integer.
 - Relative `workspaces_root` values are converted to absolute paths when saved.

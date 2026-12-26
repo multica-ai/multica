@@ -124,6 +124,8 @@ type CLIConfig struct {
 	// means unset; 0s disables the tool-specific bound.
 	AgentToolWatchdog string `json:"agent_tool_watchdog,omitempty"`
 
+	// Empty or zero keeps the backend's default first-turn watchdog.
+	CodexFirstTurnTimeout string `json:"codex_first_turn_timeout,omitempty"`
 	// CodexSemanticInactivityTimeout is the Codex-specific inactivity
 	// watchdog window (Go duration string). Persist-once semantics match
 	// PollInterval: empty = not set, positive = use this value.

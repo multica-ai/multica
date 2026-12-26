@@ -243,6 +243,8 @@ type Overrides struct {
 	RuntimeName                    string
 	Profile                        string // profile name (empty = default)
 	HealthPort                     int    // health check port (0 = use default)
+	// A zero flag restores the backend default even when the environment sets a timeout.
+	CodexFirstTurnNoProgressTimeout *time.Duration
 	// AllowNoAgents is reserved for read-only local configuration probes. Daemon
 	// startup keeps the default false and still refuses to run with no agent CLI.
 	AllowNoAgents bool
@@ -480,9 +482,19 @@ func LoadConfig(overrides Overrides) (Config, error) {
 
 	// 0 = unset: the codex backend keeps its default first-turn ceiling. A
 	// positive value is an explicit operator override (GH #3262 / #5959).
-	codexFirstTurnNoProgressTimeout, err := durationFromEnv("MULTICA_CODEX_FIRST_TURN_TIMEOUT", 0)
-	if err != nil {
-		return Config{}, err
+	var codexFirstTurnNoProgressTimeout time.Duration
+	if overrides.CodexFirstTurnNoProgressTimeout != nil {
+		codexFirstTurnNoProgressTimeout = *overrides.CodexFirstTurnNoProgressTimeout
+	} else {
+		codexFirstTurnNoProgressTimeout, err = durationFromEnv("MULTICA_CODEX_FIRST_TURN_TIMEOUT", 0)
+		if err != nil {
+			return Config{}, err
+		}
+		// Historically the backend treated non-positive env values as unset.
+		if codexFirstTurnNoProgressTimeout < 0 {
+			slog.Warn("Ignoring negative MULTICA_CODEX_FIRST_TURN_TIMEOUT; using the default first-turn ceiling")
+			codexFirstTurnNoProgressTimeout = 0
+		}
 	}
 	// The first-turn override only raises the first-turn watchdog, not the
 	// concurrent semantic-inactivity timer that the same first status:running
@@ -501,7 +513,7 @@ func LoadConfig(overrides Overrides) (Config, error) {
 			effectiveSemanticTimeout = DefaultCodexSemanticInactivityTimeout
 		}
 		if codexFirstTurnNoProgressTimeout >= effectiveSemanticTimeout {
-			slog.Warn("MULTICA_CODEX_FIRST_TURN_TIMEOUT is greater than or equal to the semantic-inactivity timeout; the effective first-turn wait is truncated to the semantic timeout and the model-catalog startup retry is disabled. Because the semantic timer is armed first and equal durations do not deterministically favour the first-turn deadline, set MULTICA_CODEX_SEMANTIC_INACTIVITY_TIMEOUT strictly above MULTICA_CODEX_FIRST_TURN_TIMEOUT (with some margin) to preserve it.",
+			slog.Warn("Codex first-turn timeout is greater than or equal to the semantic-inactivity timeout; the effective first-turn wait is truncated to the semantic timeout and the model-catalog startup retry is disabled. Because the semantic timer is armed first and equal durations do not deterministically favour the first-turn deadline, set the semantic-inactivity timeout strictly above the first-turn timeout (with some margin) to preserve it.",
 				"first_turn_timeout", codexFirstTurnNoProgressTimeout.String(),
 				"semantic_inactivity_timeout", effectiveSemanticTimeout.String(),
 			)

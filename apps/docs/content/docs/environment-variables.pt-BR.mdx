@@ -478,6 +478,7 @@ Chaves suportadas:
 | `agent_timeout` | ilimitado | Limite absoluto de tempo por execução |
 | `agent_idle_watchdog` | `2h` | Limite de silêncio quando nenhuma chamada de ferramenta está em andamento; `0s` desliga completamente o watchdog do daemon, incluindo `agent_tool_watchdog`; o silêncio durante um `clock.sleep` do Codex (no máximo `12h`) só conta depois que o sleep termina ou passa do fim anunciado |
 | `agent_tool_watchdog` | igual a `agent_idle_watchdog` | Limite de silêncio enquanto uma chamada de ferramenta está em andamento; `0s` significa que o watchdog do daemon nunca interrompe uma execução por uma chamada de ferramenta silenciosa, ficando a execução limitada apenas por `agent_timeout`, que é ilimitado por padrão |
+| `codex_first_turn_timeout` | `0` | Tempo sem progresso no primeiro turno do Codex. Zero mantém o limite de 60 s. `--codex-first-turn-timeout` ou `MULTICA_CODEX_FIRST_TURN_TIMEOUT` tem precedência. Para o Desktop, use `--profile desktop-<host>` e reinicie o daemon. |
 | `codex_semantic_inactivity_timeout` | derivado | Limite de silêncio semântico do Codex. Sem nada definido, usa o maior entre os orçamentos idle e tool; um orçamento tool igual a `0` recai no orçamento idle, e apenas quando todo o conjunto de watchdogs está desativado o Codex mantém seu próprio `10m`; durante um `clock.sleep` do Codex (no máximo `12h`), espera até o fim anunciado mais no máximo `1m`, e pelo menos este limite desde o início do sleep |
 | `codex_handshake_timeout` | `30s`; `thread/start`, `thread/resume`: `60s` | Limites de handshake de inicialização do app-server do Codex. Um valor explícito sobrescreve ambos os orçamentos globalmente |
 | `codex_inherit_user_hooks` | `false` | [herdar os hooks do usuário](/daemon-runtimes#codex-hooks) |
@@ -491,7 +492,7 @@ Chaves suportadas:
 
 Algumas regras de valores:
 
-- Chaves de duração aceitam uma duração positiva no formato Go, como `10s` ou `2h`; valores negativos são sempre rejeitados. Apenas `agent_timeout`, `agent_idle_watchdog` e `agent_tool_watchdog` também aceitam `0s`: para `agent_timeout`, isso remove o limite de tempo da execução, e para as duas chaves de watchdog a tabela explica o que é desativado.
+- Chaves de duração aceitam uma duração positiva no formato Go, como `10s` ou `2h`; valores negativos são sempre rejeitados. Apenas `agent_timeout`, `codex_first_turn_timeout`, `agent_idle_watchdog` e `agent_tool_watchdog` também aceitam `0s`: para `agent_timeout`, isso remove o limite de tempo da execução, e para as duas chaves de watchdog a tabela explica o que é desativado.
 - Passar uma string vazia limpa um valor persistido e volta para a variável de ambiente ou o padrão interno, por exemplo `multica config set poll_interval ""`.
 - `max_concurrent_tasks` exige um inteiro não negativo.
 - Valores relativos de `workspaces_root` são convertidos em caminhos absolutos ao serem salvos.
