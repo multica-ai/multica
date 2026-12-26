@@ -77,6 +77,41 @@ func decodeIssueCursor(s, threadID string) (*issueCursor, error) {
 	return &c, nil
 }
 
+// The issue detail endpoint validates field names. Check the array here so
+// an empty or malformed selection never becomes an unrestricted read.
+func issueFieldsArg(args map[string]any) ([]string, error) {
+	for _, key := range []string{"include_description", "include_pinned"} {
+		if v, ok := args[key]; ok {
+			if _, valid := v.(bool); !valid {
+				return nil, fmt.Errorf("%s must be a boolean", key)
+			}
+		}
+	}
+	raw, present := args["fields"]
+	if !present {
+		return nil, nil
+	}
+	items, ok := raw.([]any)
+	if !ok || len(items) == 0 {
+		return nil, fmt.Errorf("fields must be a non-empty array of issue field names")
+	}
+	includeDescription := boolArg(args, "include_description", true)
+	fields := make([]string, 0, len(items))
+	for _, item := range items {
+		key := strings.TrimSpace(stringVal(item))
+		if key == "" || strings.Contains(key, ",") {
+			return nil, fmt.Errorf("each entry in fields must be a single issue field name")
+		}
+		if key == "pinned_comments" {
+			return nil, fmt.Errorf("use include_pinned to request pinned comments")
+		}
+		if key != "description" || includeDescription {
+			fields = append(fields, key)
+		}
+	}
+	return fields, nil
+}
+
 func (s *Service) handleGetIssue(ctx context.Context, cc *callContext, ws workspaceSummary, args map[string]any) (any, error) {
 	issueRef := strings.TrimSpace(stringArg(args, "issue"))
 	if issueRef == "" {
@@ -85,27 +120,50 @@ func (s *Service) handleGetIssue(ctx context.Context, cc *callContext, ws worksp
 	if contentOf := strings.TrimSpace(stringArg(args, "content_of")); contentOf != "" {
 		return s.readIssueContent(ctx, cc, ws, issueRef, contentOf, intArg(args, "offset", 0), strings.TrimSpace(stringArg(args, "digest")))
 	}
-	includeComments := boolArg(args, "include_comments", true)
+	fields, err := issueFieldsArg(args)
+	if err != nil {
+		return nil, err
+	}
 	threadID := strings.TrimSpace(stringArg(args, "thread_id"))
 	commentLimit := clampInt(intArg(args, "comment_limit", 20), 1, 50)
 	cursor, err := decodeIssueCursor(stringArg(args, "cursor"), threadID)
 	if err != nil {
 		return nil, err
 	}
-	if cursor != nil && !includeComments {
+	firstPage := cursor == nil
+	pinnedPage := cursor != nil && cursor.Pinned
+	includeComments := boolArg(args, "include_comments", fields == nil || threadID != "" || !firstPage)
+	includePinned := boolArg(args, "include_pinned", includeComments && (fields == nil || pinnedPage))
+	if pinnedPage && !includePinned {
+		return nil, fmt.Errorf("set include_pinned=true to continue a pinned comment cursor")
+	}
+	if !firstPage && !pinnedPage && !includeComments {
 		return nil, fmt.Errorf("cursor pages through comments; it cannot be combined with include_comments=false")
 	}
 
-	// The first page carries the issue and its pins; a cursor page carries
-	// only the list it continues, so every page makes progress.
-	firstPage := cursor == nil
-	pinnedPage := cursor != nil && cursor.Pinned
-	issue, pinned, err := s.fetchIssue(ctx, cc, ws, issueRef, includeComments && (firstPage || pinnedPage))
+	// A cursor page carries only the list it continues, so every page makes progress.
+	issue, pinned, err := s.fetchIssue(ctx, cc, ws, issueRef, includePinned && (firstPage || pinnedPage), fields...)
 	if err != nil {
 		return nil, err
 	}
+	issueID := stringVal(issue["id"])
+	if issueID == "" {
+		issueID = issueRef
+	}
 	if !firstPage {
 		issue = pickFields(issue, "id", "identifier", "title", "url")
+	}
+	if fields != nil {
+		cc.issueForLog = issue
+		selected := make(map[string]any)
+		for _, key := range fields {
+			if value, ok := issue[key]; ok {
+				selected[key] = value
+			}
+		}
+		issue = selected
+	} else if !boolArg(args, "include_description", true) {
+		delete(issue, "description")
 	}
 	page := &issuePage{
 		out: map[string]any{
@@ -116,10 +174,6 @@ func (s *Service) handleGetIssue(ctx context.Context, cc *callContext, ws worksp
 		continued: !firstPage,
 	}
 	page.preview(issue, "description", issueDescriptionPreviewBytes)
-	if !includeComments {
-		return page.fit()
-	}
-
 	if pinnedPage {
 		pins, err := commentsBefore(pinned, cursor.After)
 		if err != nil {
@@ -128,19 +182,19 @@ func (s *Service) handleGetIssue(ctx context.Context, cc *callContext, ws worksp
 		page.lists = []*pagedList{newPinnedList(pins, cursor.After)}
 		return page.fit()
 	}
-	if firstPage {
+	if firstPage && includePinned {
 		pins := newPinnedList(pinned, "")
 		pins.caps = pinnedListCaps
 		page.lists = append(page.lists, pins)
 		for _, c := range pinned {
 			page.preview(c, "content", pinnedCommentPreviewBytes)
 		}
-		cursor = &issueCursor{Thread: threadID}
 	}
-
-	issueID := stringVal(issue["id"])
-	if issueID == "" {
-		issueID = issueRef
+	if !includeComments {
+		return page.fit()
+	}
+	if firstPage {
+		cursor = &issueCursor{Thread: threadID}
 	}
 	window := *cursor
 	var rootTimes map[string]string
@@ -206,10 +260,23 @@ func (s *Service) handleGetIssue(ctx context.Context, cc *callContext, ws worksp
 }
 
 // fetchIssue reads an issue and, when withPins is set, its pinned comments,
-// which are reported beside the issue rather than inside it.
-func (s *Service) fetchIssue(ctx context.Context, cc *callContext, ws workspaceSummary, issueRef string, withPins bool) (map[string]any, []map[string]any, error) {
+// which are reported beside the issue. A nil selection reads the full
+// issue. An empty selection can result from excluding the only field.
+func (s *Service) fetchIssue(ctx context.Context, cc *callContext, ws workspaceSummary, issueRef string, withPins bool, fields ...string) (map[string]any, []map[string]any, error) {
 	issuePath := "/api/issues/" + url.PathEscape(issueRef)
-	if withPins {
+	if fields != nil {
+		// Keep both IDs for the audit log, comment reads and the MCP URL.
+		keys := []string{"id", "identifier"}
+		for _, field := range fields {
+			if field != "id" && field != "identifier" && field != "url" {
+				keys = append(keys, field)
+			}
+		}
+		if withPins {
+			keys = append(keys, "pinned_comments")
+		}
+		issuePath += "?fields=" + url.QueryEscape(strings.Join(keys, ","))
+	} else if withPins {
 		// One issue read brings the pins along instead of a second
 		// authorized lookup of the same issue (MUL-11318).
 		issuePath += "?include=pinned_comments"

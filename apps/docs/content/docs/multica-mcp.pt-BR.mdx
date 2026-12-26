@@ -102,6 +102,8 @@ Ferramentas de leitura (`mcp:read`): `list_workspaces`, `search`, `get_project_c
 
 `list_members` encontra membros visíveis por nome ou e-mail (`query`) e retorna `current_user_id`. Use o `user_id` de um membro como `assignee_id` com `assignee_type: member` ao criar ou atualizar uma tarefa, ou ao filtrar tarefas. O ID do registro de associação não é o ID do responsável.
 
+Para consultar o status de uma tarefa, chame `get_issue` com `{"issue":"MUL-123","fields":["identifier","status"]}`. Com `fields`, a primeira página omite por padrão a discussão e os comentários fixados. Adicione `include_comments: true` para obter resumos das conversas, `thread_id` para uma conversa específica ou `include_pinned: true` para os comentários fixados. Para ler uma conversa sem a descrição da tarefa nem os comentários fixados, defina `include_description` e `include_pinned` como `false`.
+
 Enquanto `list_docs` retornar `next_offset`, passe esse valor em `offset` na chamada seguinte e mantenha o mesmo `scope`. Aqui o deslocamento conta documentos. Cada página repete a lista de pastas. Adicionar ou remover documentos entre chamadas pode omitir ou repetir itens.
 
 Ferramentas de escrita (`mcp:write`): `create_issue`, `update_issue`, `add_comment`, `create_doc`, `edit_doc`.

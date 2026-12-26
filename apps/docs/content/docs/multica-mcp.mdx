@@ -102,6 +102,8 @@ Read tools (`mcp:read`): `list_workspaces`, `search`, `get_project_context`, `li
 
 `list_members` finds visible workspace members by name or email (`query`) and returns `current_user_id`. Use a member's `user_id` as `assignee_id` with `assignee_type: member` when creating or updating an issue, or when filtering issues. Membership row IDs are not assignee IDs.
 
+To check an issue’s status, call `get_issue` with `{"issue":"MUL-123","fields":["identifier","status"]}`. With `fields`, the first page skips discussion and pinned comments by default. Add `include_comments: true` for thread summaries, `thread_id` for one thread, or `include_pinned: true` for pins. To read a thread without the issue description or pins, set `include_description` and `include_pinned` to `false`.
+
 For a long `list_docs` result, keep `scope` unchanged and pass each `next_offset` back as `offset` until it disappears. This offset counts documents. Each page repeats the folders. Adding or removing documents between calls can skip or repeat entries.
 
 Write tools (`mcp:write`): `create_issue`, `update_issue`, `add_comment`, `create_doc`, `edit_doc`.
