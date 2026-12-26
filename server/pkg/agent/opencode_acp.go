@@ -247,7 +247,7 @@ func opencodeACPMcpServers(raw json.RawMessage, cfg Config) ([]any, error) {
 			})
 		case "remote":
 			if oauth, ok := entry["oauth"]; ok && oauth != false {
-				return nil, fmt.Errorf("opencode mcp_config: server %q uses OAuth, which OpenCode 2.x cannot receive over ACP; use headers, an OpenCode 1.x runtime, or %s=run", name, opencodeTransportEnv)
+				return nil, fmt.Errorf("opencode mcp_config: server %q uses OAuth, which OpenCode 2.x cannot receive over ACP. Use header-based authentication if the server supports it, or use an OpenCode 1.x runtime", name)
 			}
 			url, _ := entry["url"].(string)
 			out = append(out, map[string]any{
@@ -570,6 +570,17 @@ func (b *opencodeBackend) executeACP(ctx context.Context, execPath, prompt strin
 		}
 		c.sessionID = sessionID
 		supplements.sessionID = sessionID
+
+		sessionResult, err = opencodeACPSelectMode(runCtx, c.request, sessionID, opts.OpenCodeMode, sessionResult)
+		if err != nil {
+			status, errText, _ := classifyACPResumeFailure(runCtx, "opencode", "mode selection", err, timeout, b.cfg.Logger)
+			keep := sessionID
+			if setupFailureWithholdsSessionID(opts) {
+				keep = ""
+			}
+			result(status, errText, keep, false)
+			return
+		}
 
 		model, level := opencodeACPSplitModel(opts.Model, opts.ThinkingLevel)
 		options, err := opencodeACPSelectModel(runCtx, c.request, sessionID, model, sessionResult)

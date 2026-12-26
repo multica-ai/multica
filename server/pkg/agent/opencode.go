@@ -141,6 +141,11 @@ func openCodeEnvironment(cfg Config, opts ExecOptions) ([]string, error) {
 }
 
 func (b *opencodeBackend) Execute(ctx context.Context, prompt string, opts ExecOptions) (*Session, error) {
+	opts.OpenCodeMode = strings.TrimSpace(opts.OpenCodeMode)
+	useACP, reason := opencodeUsesACP(b.cfg, opts)
+	if opts.OpenCodeMode != "" && !useACP {
+		return nil, fmt.Errorf("OpenCode mode selection requires ACP: %s", reason)
+	}
 	execPath, err := resolveOpenCodeExecutable(b.cfg)
 	if err != nil {
 		return nil, err
@@ -148,7 +153,7 @@ func (b *opencodeBackend) Execute(ctx context.Context, prompt string, opts ExecO
 	// ACP streams tool starts, which the daemon needs to tell a long tool from
 	// a hang; see opencode_acp.go. Everything below is the run transport, kept
 	// as the fallback.
-	if useACP, reason := opencodeUsesACP(b.cfg, opts); useACP {
+	if useACP {
 		return b.executeACP(ctx, execPath, prompt, opts)
 	} else {
 		b.cfg.Logger.Info("opencode: using the run transport", "reason", reason)
