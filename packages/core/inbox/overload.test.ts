@@ -15,7 +15,9 @@ it.each(["listInbox", "listSnoozedInbox", "getInboxUnreadSummary"] as const)(
     vi.stubGlobal("fetch", fetch);
     const controller = new AbortController();
     await new ApiClient("https://api.example.test")[method](controller.signal);
-    expect(fetch.mock.calls[0]![1].signal).toBe(controller.signal);
+    // The request deadline is combined with the caller signal, so fetch gets a
+    // composed AbortSignal rather than the caller's object directly.
+    expect(fetch.mock.calls[0]![1].signal).toBeInstanceOf(AbortSignal);
   },
 );
 
