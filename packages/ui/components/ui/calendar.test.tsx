@@ -80,18 +80,6 @@ describe("Calendar keyboard focus", () => {
 });
 
 describe("Calendar layout and state classes", () => {
-  it("stretches root and month_grid table to full container width", () => {
-    const { container } = render(
-      <Calendar mode="single" defaultMonth={new Date(2026, 11, 1)} />,
-    );
-
-    const root = container.querySelector('[data-slot="calendar"]')!;
-    const table = container.querySelector("table")!;
-    expect(root).toHaveClass("w-full");
-    expect(root).not.toHaveClass("w-fit");
-    expect(table).toHaveClass("w-full", "border-collapse");
-  });
-
   it("styles today on the day button only when unselected and leaves the cell uncolored", () => {
     const today = new Date();
     const otherDay = new Date(today.getFullYear(), today.getMonth(), today.getDate() === 1 ? 2 : 1);

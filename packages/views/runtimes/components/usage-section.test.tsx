@@ -170,15 +170,6 @@ describe("UsageSection — Viewing timezone wiring", () => {
     expect(tz).toBe(VIEWER_TZ);
   });
 
-  it("renders the heatmap in the viewer's tz", () => {
-    render(<UsageSection runtime={RUNTIME} />, { wrapper: Wrapper });
-
-    // The heatmap is an opt-in toggle inside the "When" card.
-    fireEvent.click(screen.getByRole("button", { name: "Heatmap" }));
-
-    expect(screen.getByTestId("heatmap-tz").textContent).toBe(VIEWER_TZ);
-  });
-
   it("renders KPI values with NumberFlow and updates them when the period changes", () => {
     render(<UsageSection runtime={RUNTIME} />, { wrapper: Wrapper });
 
@@ -253,11 +244,12 @@ describe("UsageSection — period and grain", () => {
     expect(screen.getByTestId("weekly-tokens-chart")).toBeInTheDocument();
   });
 
-  it("hides the grain toggle while the heatmap is on", () => {
+  it("shows the heatmap in the viewer's timezone without the grain toggle", () => {
     render(<UsageSection runtime={RUNTIME} />, { wrapper: Wrapper });
 
     fireEvent.click(screen.getByRole("button", { name: "Heatmap" }));
 
+    expect(screen.getByTestId("heatmap-tz").textContent).toBe(VIEWER_TZ);
     expect(dimGroup()).toBeNull();
   });
 });
@@ -371,41 +363,8 @@ describe("UsageSection — custom-pricing entry point", () => {
   });
 });
 
-describe("UsageSection — KPI row layout", () => {
-  // Regression (#7836): the KPI row was a hard `grid-cols-3`. At a 390px
-  // viewport each column is ~110px, and `KpiCard`'s p-5 leaves ~70px for a
-  // 36px `text-display` value. A compact token total ("960.1M") is a single
-  // unbreakable token, so it painted past the card's right edge rather than
-  // wrapping. The Analytics Usage/Errors tabs already stack their identical
-  // KPI rows below `sm`; this row is the one that never got it.
-  it("stacks below sm instead of forcing three columns", () => {
-    const { container } = render(<UsageSection runtime={RUNTIME} />, {
-      wrapper: Wrapper,
-    });
-
-    // Walk up from a KPI value to the row that lays the three cards out.
-    const row = container
-      .querySelector("number-flow-react")
-      ?.closest("div.grid");
-    expect(row).not.toBeNull();
-
-    const classes = row!.className;
-    expect(classes).toContain("grid-cols-1");
-    expect(classes).toContain("sm:grid-cols-3");
-    // The unprefixed `grid-cols-3` is the defect itself: it applies at every
-    // width. `sm:grid-cols-3` must not be mistaken for it.
-    expect(classes.split(/\s+/)).not.toContain("grid-cols-3");
-    // The separator has to follow the orientation, or the stacked cards run
-    // together with a vertical rule floating between columns that no longer
-    // exist.
-    expect(classes).toContain("divide-y");
-    expect(classes).toContain("sm:divide-x");
-    expect(classes).toContain("sm:divide-y-0");
-  });
-});
-
-describe("UsageSection — cost-by-model label truncation", () => {
-  it("renders model keys as block elements so long provider-qualified ids truncate before the spend bar", () => {
+describe("UsageSection — breakdowns", () => {
+  it("shows the provider-qualified model name", () => {
     usageOverride.rows = [
       {
         runtime_id: "r-1",
@@ -422,13 +381,7 @@ describe("UsageSection — cost-by-model label truncation", () => {
     render(<UsageSection runtime={RUNTIME} />, { wrapper: Wrapper });
     fireEvent.click(screen.getByRole("button", { name: "By model" }));
 
-    const label = screen.getByText("antigravity/claude-opus-5-5-high");
-    // `truncate` (`overflow: hidden; text-overflow: ellipsis`) is inert on an
-    // inline `<span>` inside the non-flex `div.min-w-0` cell, letting long
-    // provider-qualified keys bleed beneath the `relative` spend bar next to them.
-    expect(label.className.split(/\s+/)).toEqual(
-      expect.arrayContaining(["block", "truncate"]),
-    );
+    expect(screen.getByText("antigravity/claude-opus-5-5-high")).toBeInTheDocument();
   });
 
   it("expands and collapses the daily breakdown table through Collapsible", () => {

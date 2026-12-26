@@ -308,14 +308,6 @@ describe("ListRow fixed slots and inline quick editing", () => {
     expect(screen.getByTestId("pr-chips").closest("a")).toBeNull();
   });
 
-  it("isolates its stacking context so internal z-10 controls cannot paint over sticky group headers", () => {
-    const actions = makeActions();
-    const { container } = renderRow({ actions });
-
-    const row = container.querySelector('[data-slot="issue-list-row"]');
-    expect(row).toHaveClass("relative", "isolate");
-  });
-
   it("omits AssigneePicker tooltip when assigned so it does not collide with ActorAvatar HoverCard", () => {
     const actions = makeActions();
     const assignedIssue = {

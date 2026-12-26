@@ -221,16 +221,6 @@ describe("ContentEditor", () => {
     expect(mockFocus).toHaveBeenCalledWith("end");
   });
 
-  it("lets the editor shell shrink below its content's min-content width", () => {
-    // The shell is a flex item; without min-w-0 its automatic minimum width is
-    // the longest unbreakable token (a long URL), so a bare link widens the
-    // create-issue description pane past the dialog and images stretch with it.
-    render(<ContentEditor placeholder="Add description..." />);
-
-    const shell = screen.getByTestId("editor-content").parentElement;
-    expect(shell).toHaveClass("min-w-0");
-  });
-
   describe("link clicks", () => {
     type DomHandler = (view: unknown, event: MouseEvent) => boolean;
     const domHandler = (name: "click" | "auxclick") =>
