@@ -530,7 +530,7 @@ func autopilotHandler(
 			return HandlerResult{}, fmt.Errorf("dispatch for plan: %w", err)
 		}
 
-		if next, ok := advancedNextRunWithQuietHours(trigger.CronExpression.String, tz, normalizeStoredCalendar(trigger.Calendar), in.PlanTime, time.Now(), effQuiet, service.WeeklyExclusions{ExcludeHolidays: trigger.ExcludeHolidays, ExcludeSwapWorkdays: trigger.ExcludeSwapWorkdays}); ok {
+		if next, ok := advancedNextRunWithCalendarAndQuietHours(trigger.CronExpression.String, tz, normalizeStoredCalendar(trigger.Calendar), in.PlanTime, time.Now(), effQuiet, service.WeeklyExclusions{ExcludeHolidays: trigger.ExcludeHolidays, ExcludeSwapWorkdays: trigger.ExcludeSwapWorkdays}); ok {
 			// The zero time means the cron has no further occurrence the
 			// library can find; store NULL rather than year 0001.
 			_ = queries.AdvanceTriggerNextRun(ctx, db.AdvanceTriggerNextRunParams{
@@ -586,9 +586,15 @@ func advancedNextRun(cronExpr, timezone, calendar string, planTime, now time.Tim
 }
 
 // advancedNextRunWithQuietHours computes the next effective run time after
-// max(now, planTime) using both calendar/exclusion filtering and the same
-// quiet-hours deferral rule as the scheduler.
-func advancedNextRunWithQuietHours(cronExpr, timezone, calendar string, planTime, now time.Time, quietHours service.CheckinQuietHours, exclusions ...service.WeeklyExclusions) (time.Time, bool) {
+// max(now, planTime) using the same quiet-hours deferral rule as the scheduler
+// (any occurrence inside quiet hours defers to the end of that quiet window).
+func advancedNextRunWithQuietHours(cronExpr, timezone string, planTime, now time.Time, quietHours service.CheckinQuietHours) (time.Time, bool) {
+	return advancedNextRunWithCalendarAndQuietHours(cronExpr, timezone, service.CalendarNone, planTime, now, quietHours)
+}
+
+// advancedNextRunWithCalendarAndQuietHours composes calendar/exclusion filtering
+// with quiet-hours deferral when advancing a trigger's display-only next_run_at.
+func advancedNextRunWithCalendarAndQuietHours(cronExpr, timezone, calendar string, planTime, now time.Time, quietHours service.CheckinQuietHours, exclusions ...service.WeeklyExclusions) (time.Time, bool) {
 	next, ok := advancedNextRun(cronExpr, timezone, calendar, planTime, now, exclusions...)
 	if !ok || next.IsZero() || !quietHours.Enabled {
 		return next, ok
@@ -604,7 +610,6 @@ func normalizeStoredCalendar(calendar string) string {
 		return calendar
 	}
 	return service.CalendarNone
-}
 }
 
 // parseScopeUUID converts a scope.ID string back into pgtype.UUID.
