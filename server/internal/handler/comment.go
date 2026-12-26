@@ -2859,6 +2859,30 @@ func (h *Handler) resolveCommentTriggerEnqueue(ctx context.Context, issue db.Iss
 	return h.dispatchClaimedCommentDelivery(ctx, obligation, issue, trigger)
 }
 
+// Agent-authored comments can start runs for other agents, and those runs can
+// comment back. Bound the chain per (issue, agent) with an hourly allowance so
+// two agents cannot keep waking each other indefinitely. Human comments are
+// never counted or blocked: a person can always restart the pair.
+const (
+	maxAgentCommentTriggerRunsPerHour = 12
+	agentCommentTriggerCapWindow      = time.Hour
+)
+
+// agentCommentTriggerCapReached reports whether this (issue, agent) pair has
+// already started the hourly allowance of runs triggered by agent-authored
+// comments.
+func (h *Handler) agentCommentTriggerCapReached(ctx context.Context, issueID, agentID pgtype.UUID) (bool, error) {
+	recent, err := h.Queries.CountRecentAgentCommentTriggerTasks(ctx, db.CountRecentAgentCommentTriggerTasksParams{
+		IssueID: issueID,
+		AgentID: agentID,
+		Since:   pgtype.Timestamptz{Time: time.Now().Add(-agentCommentTriggerCapWindow), Valid: true},
+	})
+	if err != nil {
+		return false, err
+	}
+	return recent >= maxAgentCommentTriggerRunsPerHour, nil
+}
+
 func (h *Handler) resolveCommentTriggerEnqueueNow(ctx context.Context, issue db.Issue, trigger commentAgentTrigger, obligation db.CommentDeliveryObligation) (status DispatchStatus, reason DispatchReasonCode, retry bool) {
 	triggerCommentID := obligation.CommentID
 	pending := trigger.AlreadyPending
@@ -2926,6 +2950,20 @@ func (h *Handler) resolveCommentTriggerEnqueueNow(ctx context.Context, issue db.
 				}
 				// A different-head task cannot accept this input. Try a fresh
 				// enqueue; a duplicate rechecks the slot before durable deferral.
+			}
+		}
+		if obligation.ActorType == "agent" {
+			capped, err := h.agentCommentTriggerCapReached(ctx, issue.ID, trigger.Agent.ID)
+			if err != nil {
+				return DispatchBlocked, ReasonInternalError, true
+			}
+			if capped {
+				slog.Info("agent comment trigger capped",
+					"issue_id", uuidToString(issue.ID),
+					"agent_id", uuidToString(trigger.Agent.ID),
+					"comment_id", uuidToString(obligation.CommentID),
+					"limit", maxAgentCommentTriggerRunsPerHour)
+				return DispatchBlocked, ReasonAgentCommentRunCap, false
 			}
 		}
 		if err := h.enqueueSingleCommentTrigger(ctx, issue, obligation, trigger); err != nil {

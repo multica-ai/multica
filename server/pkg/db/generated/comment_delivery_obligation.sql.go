@@ -170,6 +170,31 @@ func (q *Queries) CommentDeliveryObligationCoverage(ctx context.Context, arg Com
 	return i, err
 }
 
+const countRecentAgentCommentTriggerTasks = `-- name: CountRecentAgentCommentTriggerTasks :one
+SELECT count(*) FROM agent_task_queue t
+JOIN comment c ON c.id = t.trigger_comment_id
+WHERE t.issue_id = $1
+  AND t.agent_id = $2
+  AND c.author_type = 'agent'
+  AND t.created_at > $3
+`
+
+type CountRecentAgentCommentTriggerTasksParams struct {
+	IssueID pgtype.UUID        `json:"issue_id"`
+	AgentID pgtype.UUID        `json:"agent_id"`
+	Since   pgtype.Timestamptz `json:"since"`
+}
+
+// Runs that agent-authored comments started for this (issue, agent) pair in
+// the recent window. Human-authored comments are excluded so a person can
+// always restart the pair after the loop breaker pauses it.
+func (q *Queries) CountRecentAgentCommentTriggerTasks(ctx context.Context, arg CountRecentAgentCommentTriggerTasksParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countRecentAgentCommentTriggerTasks, arg.IssueID, arg.AgentID, arg.Since)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const deleteCommentDeliveryObligation = `-- name: DeleteCommentDeliveryObligation :exec
 DELETE FROM comment_delivery_obligation
 WHERE workspace_id = $1 AND comment_id = $2
