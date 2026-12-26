@@ -217,6 +217,14 @@
     "auto_open_in_desktop": {
       "title": "데스크톱 앱에서 링크 자동으로 열기",
       "hint": "브라우저 외부에서 연 이슈, 채팅, 프로젝트, 문서 링크를 데스크톱 앱으로 자동 연결합니다. 이 브라우저에 저장됩니다."
+    },
+    "open_file": {
+      "title": "파일 열기 앱",
+      "hint": "실행 기록 Diff에서 파일을 열 때 사용합니다. 이 기기에 저장됩니다.",
+      "desktop_only": "데스크톱 앱에서만 사용할 수 있습니다.",
+      "finder": "Finder",
+      "explorer": "파일 탐색기",
+      "file_manager": "파일 관리자"
     }
   },
   "appearance": {

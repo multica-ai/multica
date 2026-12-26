@@ -51,6 +51,7 @@ import {
   agentTasksKeys,
   taskUsageKeys,
 } from "../agents/queries";
+import { fileChangesKeys } from "../agents/file-changes";
 import { githubKeys } from "../github/queries";
 import { useGitHubConnectionStore } from "../github/connection-store";
 import { larkKeys } from "../lark/queries";
@@ -1255,6 +1256,9 @@ export function useRealtimeSync(
       task: () => {
         const wsId = getCurrentWsId();
         if (!wsId) return;
+        // Run file changes finalize on the task's terminal event; polling
+        // covers the collecting phase.
+        qc.invalidateQueries({ queryKey: fileChangesKeys.all(wsId) });
         // 30d activity series and 30d run counts refresh in onAny via
         // markForCoalescedRefresh, narrowed to mutating task events.
         // Per-agent run history is refreshed in onAny, scoped to the run's agent.
