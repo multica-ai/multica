@@ -23,7 +23,10 @@ import (
 	"github.com/google/uuid"
 )
 
-const scanTimeout = 10 * time.Second
+// scanTimeout bounds each snapshot pass. A variable only so tests, whose
+// fixtures run far slower under the race detector, can lift it; production
+// never changes it.
+var scanTimeout = 10 * time.Second
 const maxScanBytes int64 = 1 << 30
 
 // errFileLimit is the sentinel returned by WalkDir when one root's own
