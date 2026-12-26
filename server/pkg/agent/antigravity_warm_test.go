@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/multica-ai/multica/server/pkg/taskfailure"
 )
 
 // fakeAntigravityWarmScript is a minimal `agy` fake: the `acp --add-dir <cwd>`
@@ -58,6 +60,10 @@ while IFS= read -r line; do
       if [ -f "$flags/load-fail" ]; then
         printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32002,"message":"ACP session not found"}}\n' "$id"
       else
+        if [ -f "$flags/load-replay-tool" ]; then
+          printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses-warm-1","update":{"sessionUpdate":"tool_call","toolCallId":"tc-old","kind":"read","title":"read: old.json","status":"pending","rawInput":{"path":"old.json"}}}}\n'
+          printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses-warm-1","update":{"sessionUpdate":"tool_call_update","toolCallId":"tc-old","status":"completed","content":[{"type":"content","content":{"type":"text","text":"old"}}]}}}\n'
+        fi
         printf '{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"ses-warm-1"}}\n' "$id"
       fi
       ;;
@@ -86,6 +92,34 @@ while IFS= read -r line; do
         printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32603,"message":"prompt failed"}}\n' "$id"
         continue
       fi
+      if [ -f "$flags/mid-turn-custom" ]; then
+        steps_mode="none"
+        [ -f "$flags/mid-turn-steps" ] && steps_mode=$(cat "$flags/mid-turn-steps")
+        case "$steps_mode" in
+          completed_tool)
+            printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses-warm-1","update":{"sessionUpdate":"tool_call","toolCallId":"tc-mt","kind":"read","title":"read: issue.json","status":"pending","rawInput":{"path":"issue.json"}}}}\n'
+            printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses-warm-1","update":{"sessionUpdate":"tool_call_update","toolCallId":"tc-mt","status":"completed","content":[{"type":"content","content":{"type":"text","text":"ok"}}]}}}\n'
+            ;;
+          pending_tool)
+            printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses-warm-1","update":{"sessionUpdate":"tool_call","toolCallId":"tc-mt","kind":"read","title":"read: issue.json","status":"pending","rawInput":{"path":"issue.json"}}}}\n'
+            ;;
+        esac
+        if [ -f "$flags/mid-turn-log-err" ]; then
+          err_line=$(cat "$flags/mid-turn-log-err")
+          printf 'E1214 12:23:34.638000 66201 log.go:92] agent executor error: %s\n' "$err_line" >> "$log_file"
+        fi
+        if [ -f "$flags/mid-turn-warn" ]; then
+          warn_line=$(cat "$flags/mid-turn-warn")
+          printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses-warm-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":%s}}}}\n' "$warn_line"
+        fi
+        if [ -f "$flags/mid-turn-rpc-error" ]; then
+          rpc_err=$(cat "$flags/mid-turn-rpc-error")
+          printf '{"jsonrpc":"2.0","id":%s,%s}\n' "$id" "$rpc_err"
+          continue
+        fi
+        printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn","usage":{"inputTokens":120,"outputTokens":20}}}\n' "$id"
+        continue
+      fi
       if [ -f "$flags/stderr-transient" ]; then
         printf '⚠️ API call failed (attempt 1/3): HTTP 429\nError: transient rate limit\n' >&2
       fi
@@ -94,10 +128,36 @@ while IFS= read -r line; do
       fi
       if [ -f "$flags/log-404" ]; then
         printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses-warm-1","update":{"sessionUpdate":"tool_call","toolCallId":"tc-1","kind":"read","title":"read: issue.json","status":"pending","rawInput":{"path":"issue.json"}}}}\n'
-        printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses-warm-1","update":{"sessionUpdate":"tool_call_update","toolCallId":"tc-1","status":"completed","content":[{"type":"content","content":{"type":"text","text":"ok"}}]}}}}\n'
+        printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses-warm-1","update":{"sessionUpdate":"tool_call_update","toolCallId":"tc-1","status":"completed","content":[{"type":"content","content":{"type":"text","text":"ok"}}]}}}\n'
         printf 'E1214 12:23:34.638000 66201 log.go:92] agent executor error: generating and executing: transport error (NotFound, HTTP 404): Requested entity was not found.: NOT_FOUND (code 404): Requested entity was not found.\n' >> "$log_file"
         printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses-warm-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"\\n⚠ NOT_FOUND (code 404): Requested entity was not found.\\n"}}}}\n'
         printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn","usage":{"inputTokens":3613,"outputTokens":521}}}\n' "$id"
+        continue
+      fi
+      if [ -f "$flags/log-404-no-tool" ]; then
+        printf 'E1214 12:23:34.638000 66201 log.go:92] agent executor error: generating and executing: transport error (NotFound, HTTP 404): Requested entity was not found.: NOT_FOUND (code 404): Requested entity was not found.\n' >> "$log_file"
+        printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses-warm-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"\\n⚠ NOT_FOUND (code 404): Requested entity was not found.\\n"}}}}\n'
+        printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn","usage":{"inputTokens":50,"outputTokens":10}}}\n' "$id"
+        continue
+      fi
+      if [ -f "$flags/log-404-pending-tool" ]; then
+        printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses-warm-1","update":{"sessionUpdate":"tool_call","toolCallId":"tc-pend","kind":"read","title":"read: issue.json","status":"pending","rawInput":{"path":"issue.json"}}}}\n'
+        printf 'E1214 12:23:34.638000 66201 log.go:92] agent executor error: generating and executing: transport error (NotFound, HTTP 404): Requested entity was not found.: NOT_FOUND (code 404): Requested entity was not found.\n' >> "$log_file"
+        printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses-warm-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"\\n⚠ NOT_FOUND (code 404): Requested entity was not found.\\n"}}}}\n'
+        printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn","usage":{"inputTokens":50,"outputTokens":10}}}\n' "$id"
+        continue
+      fi
+      if [ -f "$flags/tool-then-standalone-warning" ]; then
+        printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses-warm-1","update":{"sessionUpdate":"tool_call","toolCallId":"tc-w1","kind":"read","title":"read: issue.json","status":"pending","rawInput":{"path":"issue.json"}}}}\n'
+        printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses-warm-1","update":{"sessionUpdate":"tool_call_update","toolCallId":"tc-w1","status":"completed","content":[{"type":"content","content":{"type":"text","text":"ok"}}]}}}\n'
+        printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses-warm-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"\\n⚠ NOT_FOUND (code 404): Requested entity was not found.\\n"}}}}\n'
+        printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn","usage":{"inputTokens":120,"outputTokens":15}}}\n' "$id"
+        continue
+      fi
+      if [ -f "$flags/tool-then-rpc-404" ]; then
+        printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses-warm-1","update":{"sessionUpdate":"tool_call","toolCallId":"tc-r1","kind":"read","title":"read: issue.json","status":"pending","rawInput":{"path":"issue.json"}}}}\n'
+        printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses-warm-1","update":{"sessionUpdate":"tool_call_update","toolCallId":"tc-r1","status":"completed","content":[{"type":"content","content":{"type":"text","text":"ok"}}]}}}\n'
+        printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32603,"message":"Internal error","data":"NOT_FOUND (code 404): Requested entity was not found."}}\n' "$id"
         continue
       fi
       if [ -f "$flags/benign-log" ]; then
@@ -115,7 +175,7 @@ while IFS= read -r line; do
       fi
       if [ -f "$flags/tool-only-empty-text" ]; then
         printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses-warm-1","update":{"sessionUpdate":"tool_call","toolCallId":"tc-2","kind":"read","title":"read: a.txt","status":"pending","rawInput":{"path":"a.txt"}}}}\n'
-        printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses-warm-1","update":{"sessionUpdate":"tool_call_update","toolCallId":"tc-2","status":"completed","content":[{"type":"content","content":{"type":"text","text":"done"}}]}}}}\n'
+        printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses-warm-1","update":{"sessionUpdate":"tool_call_update","toolCallId":"tc-2","status":"completed","content":[{"type":"content","content":{"type":"text","text":"done"}}]}}}\n'
         printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn","usage":{"inputTokens":50,"outputTokens":5}}}\n' "$id"
         continue
       fi
@@ -1038,9 +1098,15 @@ func TestAntigravityWarmProviderErrorFromLogFile(t *testing.T) {
 	if res.Status != "failed" {
 		t.Fatalf("Status = %q, want failed (result=%+v)", res.Status, res)
 	}
-	if !strings.Contains(res.Error, "agy provider error: ") ||
+	if !strings.HasPrefix(res.Error, taskfailure.AntigravityTransientFailurePrefix+": ") ||
 		!strings.Contains(res.Error, "transport error (NotFound, HTTP 404): Requested entity was not found.") {
-		t.Fatalf("Error = %q, want agy provider error with 404 transport detail", res.Error)
+		t.Fatalf("Error = %q, want transient mid-turn prefix with 404 transport detail", res.Error)
+	}
+	if got := taskfailure.Classify(res.Error); got != taskfailure.ReasonAgentProviderNetwork {
+		t.Fatalf("Classify(%q) = %q, want %q", res.Error, got, taskfailure.ReasonAgentProviderNetwork)
+	}
+	if res.SessionID != "ses-warm-1" || res.ResumeRejected {
+		t.Fatalf("session = %q resumeRejected = %v, want ses-warm-1 preserved for retry", res.SessionID, res.ResumeRejected)
 	}
 	if pool.Len() != 0 {
 		t.Fatalf("pool.Len() = %d, want 0 (failed turn must not park)", pool.Len())
@@ -1260,6 +1326,9 @@ func TestAntigravityWarmSyntheticWarningFallbackAndNoFalsePositive(t *testing.T)
 		if res.Error != wantErr {
 			t.Fatalf("Error = %q, want %q", res.Error, wantErr)
 		}
+		if got := taskfailure.Classify(res.Error); got != taskfailure.ReasonAgentUnknown {
+			t.Fatalf("Classify(%q) = %q, want %q", res.Error, got, taskfailure.ReasonAgentUnknown)
+		}
 		if pool.Len() != 0 {
 			t.Fatalf("pool.Len() = %d, want 0", pool.Len())
 		}
@@ -1323,6 +1392,940 @@ func TestAntigravityWarmStderrProviderErrorAndTurnReset(t *testing.T) {
 		}
 		if pool.Len() != 0 {
 			t.Fatalf("pool.Len() = %d, want 0", pool.Len())
+		}
+	})
+}
+
+func TestAntigravityWarmTransientMidTurnTagging(t *testing.T) {
+	t.Parallel()
+
+	const logGeneric404 = "generating and executing: transport error (NotFound, HTTP 404): Requested entity was not found.: NOT_FOUND (code 404): Requested entity was not found."
+	const bareTransport404 = "transport error (NotFound, HTTP 404): Requested entity was not found."
+	const eof = `API error (attempt 3): request failed: Post "https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse": EOF`
+
+	cases := []struct {
+		name           string
+		raw            string
+		toolFinished   bool
+		sawTool        bool
+		sessionID      string
+		resumeID       string
+		resumeRejected bool
+		wantTagged     bool
+		wantReason     taskfailure.Reason
+	}{
+		{
+			name:         "log generic 404 after tool finished with session",
+			raw:          logGeneric404,
+			toolFinished: true, sawTool: true, sessionID: "ses-1",
+			wantTagged: true, wantReason: taskfailure.ReasonAgentProviderNetwork,
+		},
+		{
+			name:         "bare transport 404 after tool finished with session",
+			raw:          bareTransport404,
+			toolFinished: true, sawTool: true, sessionID: "ses-1",
+			wantTagged: true, wantReason: taskfailure.ReasonAgentProviderNetwork,
+		},
+		{
+			name: "log generic 404 before any tool",
+			raw:  logGeneric404, sessionID: "ses-1",
+			wantTagged: false, wantReason: taskfailure.ReasonAgentModelNotFoundOrUnavailable,
+		},
+		{
+			name:         "log generic 404 after tool without session",
+			raw:          logGeneric404,
+			toolFinished: true, sawTool: true, sessionID: "",
+			wantTagged: false, wantReason: taskfailure.ReasonAgentModelNotFoundOrUnavailable,
+		},
+		{
+			name:         "standalone warning 404 after tool finished with session",
+			raw:          "⚠ " + antigravityUpstreamNotFoundError,
+			toolFinished: true, sawTool: true, sessionID: "ses-1",
+			wantTagged: true, wantReason: taskfailure.ReasonAgentProviderNetwork,
+		},
+		{
+			name:         "standalone warning emoji 404 after tool finished with session",
+			raw:          "⚠️\t" + antigravityUpstreamNotFoundError,
+			toolFinished: true, sawTool: true, sessionID: "ses-1",
+			wantTagged: true, wantReason: taskfailure.ReasonAgentProviderNetwork,
+		},
+		{
+			name: "standalone warning 404 before any tool",
+			raw:  "⚠ " + antigravityUpstreamNotFoundError, sessionID: "ses-1",
+			wantTagged: false, wantReason: taskfailure.ReasonAgentUnknown,
+		},
+		{
+			name:         "missing model NOT_FOUND after tool is not tagged",
+			raw:          "NOT_FOUND (code 404): Model gemini-x not found.",
+			toolFinished: true, sawTool: true, sessionID: "ses-1",
+			wantTagged: false, wantReason: taskfailure.ReasonAgentModelNotFoundOrUnavailable,
+		},
+		{
+			name:         "missing model transport 404 after tool is not tagged",
+			raw:          "transport error (NotFound, HTTP 404): models/gemini-x not found",
+			toolFinished: true, sawTool: true, sessionID: "ses-1",
+			wantTagged: false, wantReason: taskfailure.ReasonAgentModelNotFoundOrUnavailable,
+		},
+		{
+			name:         "wrapped upstream EOF after tool with session",
+			raw:          "generating and executing: " + eof,
+			toolFinished: true, sawTool: true, sessionID: "ses-1",
+			wantTagged: true, wantReason: taskfailure.ReasonAgentProviderNetwork,
+		},
+		{
+			name:         "bare upstream EOF without tool or session",
+			raw:          eof,
+			toolFinished: false, sawTool: false, sessionID: "",
+			wantTagged: true, wantReason: taskfailure.ReasonAgentProviderNetwork,
+		},
+		{
+			name:         "upstream EOF after tool without session is not tagged",
+			raw:          eof,
+			toolFinished: false, sawTool: true, sessionID: "",
+			wantTagged: false, wantReason: taskfailure.ReasonAgentUnknown,
+		},
+		{
+			name:         "network issue sentence with session",
+			raw:          antigravityNetworkIssueError,
+			toolFinished: true, sawTool: true, sessionID: "ses-1",
+			wantTagged: true, wantReason: taskfailure.ReasonAgentProviderNetwork,
+		},
+		{
+			name:         "stream interrupted sentence with session",
+			raw:          antigravityStreamInterruptedError,
+			toolFinished: true, sawTool: true, sessionID: "ses-1",
+			wantTagged: true, wantReason: taskfailure.ReasonAgentProviderNetwork,
+		},
+		{
+			name:         "local tool EOF is not tagged",
+			raw:          "MCP tool failed: read stdin: EOF",
+			toolFinished: true, sawTool: true, sessionID: "ses-1",
+			wantTagged: false, wantReason: taskfailure.ReasonAgentUnknown,
+		},
+		{
+			name:         "non-transport upstream request failure is not tagged",
+			raw:          `API error (attempt 3): request failed: Post "https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent": model capacity exhausted`,
+			toolFinished: true, sawTool: true, sessionID: "ses-1",
+			wantTagged: false, wantReason: taskfailure.ReasonAgentUnknown,
+		},
+		{
+			name:         "other provider 400 error is not tagged",
+			raw:          "INVALID_ARGUMENT (code 400): bad request",
+			toolFinished: true, sawTool: true, sessionID: "ses-1",
+			wantTagged: false, wantReason: taskfailure.ReasonAgentUnknown,
+		},
+		{
+			name:           "resumeRejected blocks tagging",
+			raw:            eof,
+			toolFinished:   true,
+			sawTool:        true,
+			sessionID:      "",
+			resumeRejected: true,
+			wantTagged:     false,
+			wantReason:     taskfailure.ReasonAgentUnknown,
+		},
+		{
+			name:         "refused resume conversation missing blocks tagging",
+			raw:          `conversation "11111111-2222-3333-4444-555555555555" not found`,
+			toolFinished: true, sawTool: true, sessionID: "ses-1",
+			resumeID:   "11111111-2222-3333-4444-555555555555",
+			wantTagged: false, wantReason: taskfailure.ReasonAgentUnknown,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			formatted := antigravityWarmFormatProviderError(tc.raw, tc.toolFinished, tc.sawTool, tc.sessionID, tc.resumeID, tc.resumeRejected)
+			tagged := strings.HasPrefix(formatted, taskfailure.AntigravityTransientFailurePrefix+": ")
+			if tagged != tc.wantTagged {
+				t.Fatalf("tagged = %v (%q), want %v", tagged, formatted, tc.wantTagged)
+			}
+			if got := taskfailure.Classify(formatted); got != tc.wantReason {
+				t.Fatalf("Classify(%q) = %q, want %q", formatted, got, tc.wantReason)
+			}
+		})
+	}
+
+	t.Run("acpRPCError unwraps only empty or Internal error wrapper for transient data", func(t *testing.T) {
+		t.Parallel()
+		rpcInternal := &acpRPCError{
+			Method:  "session/prompt",
+			Code:    -32603,
+			Message: "Internal error",
+			Data:    antigravityUpstreamNotFoundError,
+		}
+		detail, ok := antigravityWarmTransientPromptError(rpcInternal, true, true, "ses-1", "")
+		if !ok || detail != antigravityUpstreamNotFoundError {
+			t.Fatalf("got (%q, %v), want (%q, true)", detail, ok, antigravityUpstreamNotFoundError)
+		}
+		if got := taskfailure.Classify(taskfailure.AntigravityTransientFailurePrefix + ": " + detail); got != taskfailure.ReasonAgentProviderNetwork {
+			t.Fatalf("Classify = %q, want %q", got, taskfailure.ReasonAgentProviderNetwork)
+		}
+
+		rpcAuth := &acpRPCError{
+			Method:  "session/prompt",
+			Code:    -32603,
+			Message: "HTTP 401 unauthorized",
+			Data:    antigravityUpstreamNotFoundError,
+		}
+		if _, ok := antigravityWarmTransientPromptError(rpcAuth, true, true, "ses-1", ""); ok {
+			t.Fatal("HTTP 401 unauthorized RPC error must not be unwrapped/tagged")
+		}
+		if got := taskfailure.Classify("antigravity session/prompt failed: " + rpcAuth.Error()); got != taskfailure.ReasonAgentProviderAuthOrAccess {
+			t.Fatalf("Classify(rpcAuth) = %q, want %q", got, taskfailure.ReasonAgentProviderAuthOrAccess)
+		}
+	})
+}
+
+func TestAntigravityWarmMidTurnProviderErrorClassification(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell-script fake binary requires a POSIX shell")
+	}
+
+	t.Run("log generic 404 before any tool is not tagged as transient", func(t *testing.T) {
+		dir, _, pool := newAntigravityWarmTestEnv(t)
+		cwd := filepath.Join(dir, "work")
+		flags := flagsPath(t, dir)
+		if err := os.WriteFile(filepath.Join(flags, "log-404-no-tool"), []byte("1"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		antigravityFakePath = filepath.Join(dir, "agy")
+		t.Cleanup(func() { antigravityFakePath = "" })
+
+		b := newAntigravityWarmBackend(t, pool, map[string]string{"ANTIGRAVITY_FLAGS_DIR": flags}, "task-1", "mat_t1")
+		res := runAntigravityWarmTurn(t, b, cwd, "task-1", "", "brief-v1", "")
+		if res.Status != "failed" {
+			t.Fatalf("Status = %q, want failed", res.Status)
+		}
+		if strings.HasPrefix(res.Error, taskfailure.AntigravityTransientFailurePrefix) {
+			t.Fatalf("Error = %q, must not be tagged transient before any tool", res.Error)
+		}
+		if pool.Len() != 0 {
+			t.Fatalf("pool.Len() = %d, want 0", pool.Len())
+		}
+	})
+
+	t.Run("log generic 404 after pending-only tool is not tagged as transient", func(t *testing.T) {
+		dir, _, pool := newAntigravityWarmTestEnv(t)
+		cwd := filepath.Join(dir, "work")
+		flags := flagsPath(t, dir)
+		if err := os.WriteFile(filepath.Join(flags, "log-404-pending-tool"), []byte("1"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		antigravityFakePath = filepath.Join(dir, "agy")
+		t.Cleanup(func() { antigravityFakePath = "" })
+
+		b := newAntigravityWarmBackend(t, pool, map[string]string{"ANTIGRAVITY_FLAGS_DIR": flags}, "task-1", "mat_t1")
+		res := runAntigravityWarmTurn(t, b, cwd, "task-1", "", "brief-v1", "")
+		if res.Status != "failed" {
+			t.Fatalf("Status = %q, want failed", res.Status)
+		}
+		if strings.HasPrefix(res.Error, taskfailure.AntigravityTransientFailurePrefix) {
+			t.Fatalf("Error = %q, must not be tagged transient for pending-only tool", res.Error)
+		}
+		if pool.Len() != 0 {
+			t.Fatalf("pool.Len() = %d, want 0", pool.Len())
+		}
+	})
+
+	t.Run("standalone synthetic warning 404 after completed tool tags as provider_network", func(t *testing.T) {
+		dir, _, pool := newAntigravityWarmTestEnv(t)
+		cwd := filepath.Join(dir, "work")
+		flags := flagsPath(t, dir)
+		if err := os.WriteFile(filepath.Join(flags, "tool-then-standalone-warning"), []byte("1"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		antigravityFakePath = filepath.Join(dir, "agy")
+		t.Cleanup(func() { antigravityFakePath = "" })
+
+		b := newAntigravityWarmBackend(t, pool, map[string]string{"ANTIGRAVITY_FLAGS_DIR": flags}, "task-1", "mat_t1")
+		res := runAntigravityWarmTurn(t, b, cwd, "task-1", "", "brief-v1", "")
+		if res.Status != "failed" {
+			t.Fatalf("Status = %q, want failed", res.Status)
+		}
+		if !strings.HasPrefix(res.Error, taskfailure.AntigravityTransientFailurePrefix+": ") {
+			t.Fatalf("Error = %q, want transient mid-turn prefix", res.Error)
+		}
+		if got := taskfailure.Classify(res.Error); got != taskfailure.ReasonAgentProviderNetwork {
+			t.Fatalf("Classify(%q) = %q, want %q", res.Error, got, taskfailure.ReasonAgentProviderNetwork)
+		}
+		if res.SessionID != "ses-warm-1" || res.ResumeRejected {
+			t.Fatalf("session = %q resumeRejected = %v, want ses-warm-1 preserved", res.SessionID, res.ResumeRejected)
+		}
+		if pool.Len() != 0 {
+			t.Fatalf("pool.Len() = %d, want 0", pool.Len())
+		}
+	})
+
+	t.Run("turn-1 tool does not bleed into turn-2 standalone warning 404", func(t *testing.T) {
+		dir, spawnLog, pool := newAntigravityWarmTestEnv(t)
+		cwd := filepath.Join(dir, "work")
+		flags := flagsPath(t, dir)
+		if err := os.WriteFile(filepath.Join(flags, "tool-only-empty-text"), []byte("1"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		antigravityFakePath = filepath.Join(dir, "agy")
+		t.Cleanup(func() { antigravityFakePath = "" })
+
+		b1 := newAntigravityWarmBackend(t, pool, map[string]string{"ANTIGRAVITY_FLAGS_DIR": flags}, "task-1", "mat_t1")
+		r1 := runAntigravityWarmTurn(t, b1, cwd, "task-1", "", "brief-v1", "")
+		if r1.Status != "completed" || pool.Len() != 1 {
+			t.Fatalf("Turn 1 = %+v, pool.Len=%d, want completed and parked", r1, pool.Len())
+		}
+
+		_ = os.Remove(filepath.Join(flags, "tool-only-empty-text"))
+		if err := os.WriteFile(filepath.Join(flags, "standalone-warning"), []byte("1"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		b2 := newAntigravityWarmBackend(t, pool, map[string]string{"ANTIGRAVITY_FLAGS_DIR": flags}, "task-2", "mat_t2")
+		r2 := runAntigravityWarmTurn(t, b2, cwd, "task-2", r1.SessionID, "brief-v1", "")
+		if r2.Status != "failed" {
+			t.Fatalf("Turn 2 Status = %q, want failed", r2.Status)
+		}
+		if strings.HasPrefix(r2.Error, taskfailure.AntigravityTransientFailurePrefix) {
+			t.Fatalf("Turn 2 Error = %q, must not inherit Turn 1 tool completion", r2.Error)
+		}
+		if got := taskfailure.Classify(r2.Error); got != taskfailure.ReasonAgentUnknown {
+			t.Fatalf("Classify(%q) = %q, want %q", r2.Error, got, taskfailure.ReasonAgentUnknown)
+		}
+		if pool.Len() != 0 {
+			t.Fatalf("pool.Len() = %d, want 0", pool.Len())
+		}
+		if n := countFileLines(t, spawnLog); n != 1 {
+			t.Fatalf("spawns = %d, want 1", n)
+		}
+	})
+
+	t.Run("session/load replayed tool does not count for current turn 404", func(t *testing.T) {
+		dir, _, pool := newAntigravityWarmTestEnv(t)
+		cwd := filepath.Join(dir, "work")
+		flags := flagsPath(t, dir)
+		if err := os.WriteFile(filepath.Join(flags, "load-replay-tool"), []byte("1"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(flags, "standalone-warning"), []byte("1"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		antigravityFakePath = filepath.Join(dir, "agy")
+		t.Cleanup(func() { antigravityFakePath = "" })
+
+		b := newAntigravityWarmBackend(t, pool, map[string]string{"ANTIGRAVITY_FLAGS_DIR": flags}, "task-1", "mat_t1")
+		res := runAntigravityWarmTurn(t, b, cwd, "task-1", "ses-warm-1", "brief-v1", "")
+		if res.Status != "failed" {
+			t.Fatalf("Status = %q, want failed", res.Status)
+		}
+		if strings.HasPrefix(res.Error, taskfailure.AntigravityTransientFailurePrefix) {
+			t.Fatalf("Error = %q, replayed session/load tool must not trigger transient tag", res.Error)
+		}
+		if got := taskfailure.Classify(res.Error); got != taskfailure.ReasonAgentUnknown {
+			t.Fatalf("Classify(%q) = %q, want %q", res.Error, got, taskfailure.ReasonAgentUnknown)
+		}
+		if pool.Len() != 0 {
+			t.Fatalf("pool.Len() = %d, want 0", pool.Len())
+		}
+	})
+
+	t.Run("session/prompt RPC -32603 Internal error with 404 after tool tags as provider_network", func(t *testing.T) {
+		dir, _, pool := newAntigravityWarmTestEnv(t)
+		cwd := filepath.Join(dir, "work")
+		flags := flagsPath(t, dir)
+		if err := os.WriteFile(filepath.Join(flags, "tool-then-rpc-404"), []byte("1"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		antigravityFakePath = filepath.Join(dir, "agy")
+		t.Cleanup(func() { antigravityFakePath = "" })
+
+		b := newAntigravityWarmBackend(t, pool, map[string]string{"ANTIGRAVITY_FLAGS_DIR": flags}, "task-1", "mat_t1")
+		res := runAntigravityWarmTurn(t, b, cwd, "task-1", "", "brief-v1", "")
+		if res.Status != "failed" {
+			t.Fatalf("Status = %q, want failed (result=%+v)", res.Status, res)
+		}
+		if !strings.HasPrefix(res.Error, taskfailure.AntigravityTransientFailurePrefix+": ") {
+			t.Fatalf("Error = %q, want transient mid-turn prefix", res.Error)
+		}
+		if got := taskfailure.Classify(res.Error); got != taskfailure.ReasonAgentProviderNetwork {
+			t.Fatalf("Classify(%q) = %q, want %q", res.Error, got, taskfailure.ReasonAgentProviderNetwork)
+		}
+		if res.SessionID != "ses-warm-1" || res.ResumeRejected {
+			t.Fatalf("session = %q resumeRejected = %v, want ses-warm-1 preserved", res.SessionID, res.ResumeRejected)
+		}
+		if pool.Len() != 0 {
+			t.Fatalf("pool.Len() = %d, want 0", pool.Len())
+		}
+	})
+
+	t.Run("antigravityWarmCanTagTransient guard matrix", func(t *testing.T) {
+		const notFound = "NOT_FOUND (code 404): Requested entity was not found."
+		const eof = `API error (attempt 3): request failed: Post "https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse": EOF`
+		const cid = "87a6d8f2-8523-46fc-8fc9-87e630cbe295"
+
+		for _, tc := range []struct {
+			name         string
+			detail       string
+			toolFinished bool
+			sawTool      bool
+			sessionID    string
+			resumeID     string
+			rejected     bool
+			want         bool
+		}{
+			{name: "404 after tool with session", detail: notFound, toolFinished: true, sawTool: true, sessionID: "ses-1", want: true},
+			{name: "404 after tool without session", detail: notFound, toolFinished: true, sawTool: true, sessionID: "", want: false},
+			{name: "eof after tool without session", detail: eof, toolFinished: true, sawTool: true, sessionID: "", want: false},
+			{name: "eof before tool without session", detail: eof, toolFinished: false, sawTool: false, sessionID: "", want: true},
+			{name: "local tool EOF excluded", detail: "MCP tool failed: read stdin: EOF", toolFinished: true, sawTool: true, sessionID: "ses-1", want: false},
+			{name: "resume rejected suppresses tagging", detail: notFound, toolFinished: true, sawTool: true, sessionID: "ses-1", rejected: true, want: false},
+			{name: "conversation missing never tagged", detail: `conversation "` + cid + `" not found`, toolFinished: true, sawTool: true, sessionID: cid, resumeID: cid, want: false},
+		} {
+			if got := antigravityWarmCanTagTransient(tc.detail, tc.toolFinished, tc.sawTool, tc.sessionID, tc.resumeID, tc.rejected); got != tc.want {
+				t.Errorf("%s: got %v, want %v", tc.name, got, tc.want)
+			}
+		}
+
+		longEOFWithAuth := eof + " trace=" + strings.Repeat("a", acpMaxErrorLineLen) + " HTTP 401 unauthorized"
+		formatted := antigravityWarmFormatProviderError(longEOFWithAuth, true, true, "ses-1", "", false)
+		if strings.HasPrefix(formatted, taskfailure.AntigravityTransientFailurePrefix+": ") {
+			t.Fatalf("antigravityWarmFormatProviderError tagged oversized EOF+401: %q", formatted)
+		}
+		if got := taskfailure.Classify(formatted); got != taskfailure.ReasonAgentProviderAuthOrAccess {
+			t.Fatalf("Classify(antigravityWarmFormatProviderError oversized EOF+401) = %q, want %q", got, taskfailure.ReasonAgentProviderAuthOrAccess)
+		}
+	})
+
+	t.Run("antigravityWarmTransientPromptError dual-field matrix", func(t *testing.T) {
+		const bare404 = "NOT_FOUND (code 404): Requested entity was not found."
+		const cid = "87a6d8f2-8523-46fc-8fc9-87e630cbe295"
+
+		for _, tc := range []struct {
+			name       string
+			msg        string
+			data       string
+			resumeID   string
+			wantTagged bool
+			wantDetail string
+			wantReason taskfailure.Reason
+		}{
+			{
+				name:       "explicit 401 primary with generic 404 data",
+				msg:        "HTTP 401 unauthorized",
+				data:       bare404,
+				wantTagged: false,
+				wantReason: taskfailure.ReasonAgentProviderAuthOrAccess,
+			},
+			{
+				name:       "explicit quota primary with generic 404 data",
+				msg:        "quota exceeded",
+				data:       bare404,
+				wantTagged: false,
+				wantReason: taskfailure.ReasonAgentProviderQuotaLimit,
+			},
+			{
+				name:       "explicit 429 primary with generic 404 data",
+				msg:        "HTTP 429 rate limit exceeded",
+				data:       bare404,
+				wantTagged: false,
+				wantReason: taskfailure.ReasonAgentProviderCapacityOrRateLimit,
+			},
+			{
+				name:       "explicit 503 primary with generic 404 data",
+				msg:        "UNAVAILABLE (code 503): service unavailable",
+				data:       bare404,
+				wantTagged: false,
+				wantReason: taskfailure.ReasonAgentProviderServerError,
+			},
+			{
+				name:       "explicit missing model primary with generic 404 data",
+				msg:        "NOT_FOUND (code 404): Model gemini-x not found.",
+				data:       bare404,
+				wantTagged: false,
+				wantReason: taskfailure.ReasonAgentModelNotFoundOrUnavailable,
+			},
+			{
+				name:       "generic 404 primary with opaque trace data",
+				msg:        bare404,
+				data:       "trace-123",
+				wantTagged: true,
+				wantDetail: bare404 + " (trace-123)",
+				wantReason: taskfailure.ReasonAgentProviderNetwork,
+			},
+			{
+				name:       "internal error wrapper with generic 404 data",
+				msg:        "Internal error",
+				data:       bare404,
+				wantTagged: true,
+				wantDetail: bare404,
+				wantReason: taskfailure.ReasonAgentProviderNetwork,
+			},
+			{
+				name:       "empty message with generic 404 data",
+				msg:        "",
+				data:       bare404,
+				wantTagged: true,
+				wantDetail: bare404,
+				wantReason: taskfailure.ReasonAgentProviderNetwork,
+			},
+			{
+				name:       "generic 404 primary with 403 data keeps auth precedence",
+				msg:        bare404,
+				data:       "PERMISSION_DENIED (code 403)",
+				wantTagged: false,
+				wantReason: taskfailure.ReasonAgentProviderAuthOrAccess,
+			},
+			{
+				name:       "generic 404 primary with missing model data suppresses tag",
+				msg:        bare404,
+				data:       "NOT_FOUND (code 404): Model gemini-x not found.",
+				wantTagged: false,
+				wantReason: taskfailure.ReasonAgentModelNotFoundOrUnavailable,
+			},
+			{
+				name:       "generic 404 primary with missing conversation data suppresses tag",
+				msg:        bare404,
+				data:       `conversation "` + cid + `" not found`,
+				resumeID:   cid,
+				wantTagged: false,
+				wantReason: taskfailure.ReasonAgentUnknown,
+			},
+			{
+				name:       "internal error wrapper with 503 data suppresses tag",
+				msg:        "Internal error",
+				data:       "UNAVAILABLE (code 503): service unavailable",
+				wantTagged: false,
+				wantReason: taskfailure.ReasonAgentProviderServerError,
+			},
+			// Trailing high-priority errors past acpMaxErrorLineLen must suppress
+			// mid-turn tagging before truncation, while normal long opaque traces still tag.
+			{
+				name:       "3900-a trace + 401 suppresses tag and preserves auth",
+				msg:        bare404,
+				data:       "trace=" + strings.Repeat("a", 3900) + " HTTP 401 unauthorized",
+				wantTagged: false,
+				wantReason: taskfailure.ReasonAgentProviderAuthOrAccess,
+			},
+			{
+				name:       "4000-a trace + 401 suppresses tag and preserves auth",
+				msg:        bare404,
+				data:       "trace=" + strings.Repeat("a", 4000) + " HTTP 401 unauthorized",
+				wantTagged: false,
+				wantReason: taskfailure.ReasonAgentProviderAuthOrAccess,
+			},
+			{
+				name:       "3900-a trace + quota suppresses tag and preserves quota",
+				msg:        bare404,
+				data:       "trace=" + strings.Repeat("a", 3900) + " quota exceeded",
+				wantTagged: false,
+				wantReason: taskfailure.ReasonAgentProviderQuotaLimit,
+			},
+			{
+				name:       "4000-a trace + quota suppresses tag and preserves quota",
+				msg:        bare404,
+				data:       "trace=" + strings.Repeat("a", 4000) + " quota exceeded",
+				wantTagged: false,
+				wantReason: taskfailure.ReasonAgentProviderQuotaLimit,
+			},
+			{
+				name:       "3900-a trace + 429 suppresses tag and preserves rate limit",
+				msg:        bare404,
+				data:       "trace=" + strings.Repeat("a", 3900) + " HTTP 429 rate limit exceeded",
+				wantTagged: false,
+				wantReason: taskfailure.ReasonAgentProviderCapacityOrRateLimit,
+			},
+			{
+				name:       "4000-a trace + 429 suppresses tag and preserves rate limit",
+				msg:        bare404,
+				data:       "trace=" + strings.Repeat("a", 4000) + " HTTP 429 rate limit exceeded",
+				wantTagged: false,
+				wantReason: taskfailure.ReasonAgentProviderCapacityOrRateLimit,
+			},
+			{
+				name:       "3900-a trace + 503 suppresses tag and preserves server error",
+				msg:        bare404,
+				data:       "trace=" + strings.Repeat("a", 3900) + " UNAVAILABLE (code 503): service unavailable",
+				wantTagged: false,
+				wantReason: taskfailure.ReasonAgentProviderServerError,
+			},
+			{
+				name:       "4000-a trace + 503 suppresses tag and preserves server error",
+				msg:        bare404,
+				data:       "trace=" + strings.Repeat("a", 4000) + " UNAVAILABLE (code 503): service unavailable",
+				wantTagged: false,
+				wantReason: taskfailure.ReasonAgentProviderServerError,
+			},
+			{
+				name:       "4000-a trace + missing model suppresses tag and preserves model error",
+				msg:        bare404,
+				data:       "trace=" + strings.Repeat("a", 4000) + " NOT_FOUND (code 404): Model gemini-x not found.",
+				wantTagged: false,
+				wantReason: taskfailure.ReasonAgentModelNotFoundOrUnavailable,
+			},
+			{
+				name:       "3900-a normal trace tags provider_network",
+				msg:        bare404,
+				data:       "trace=" + strings.Repeat("a", 3900) + " normal-trace-end",
+				wantTagged: true,
+				wantDetail: bare404 + " (trace=" + strings.Repeat("a", 3900) + " normal-trace-end)",
+				wantReason: taskfailure.ReasonAgentProviderNetwork,
+			},
+			{
+				name:       "4000-a normal trace tags provider_network even after truncation",
+				msg:        bare404,
+				data:       "trace=" + strings.Repeat("a", 4000) + " normal-trace-end",
+				wantTagged: true,
+				wantDetail: bare404 + " (trace=" + strings.Repeat("a", 4000) + " normal-trace-end)",
+				wantReason: taskfailure.ReasonAgentProviderNetwork,
+			},
+		} {
+			rpcErr := &acpRPCError{Method: "session/prompt", Code: -32603, Message: tc.msg, Data: tc.data}
+			detail, ok := antigravityWarmTransientPromptError(rpcErr, true, true, "ses-warm-1", tc.resumeID)
+			if ok != tc.wantTagged {
+				t.Fatalf("%s: ok=%v, want %v (detail=%q)", tc.name, ok, tc.wantTagged, detail)
+			}
+			if ok && detail != tc.wantDetail {
+				t.Fatalf("%s: detail=%q, want %q", tc.name, detail, tc.wantDetail)
+			}
+			errText := "antigravity session/prompt failed: " + rpcErr.Error()
+			if ok {
+				errText = acpTruncateError(taskfailure.AntigravityTransientFailurePrefix + ": " + detail)
+			}
+			if got := taskfailure.Classify(errText); got != tc.wantReason {
+				t.Fatalf("%s: Classify(%q) = %q, want %q", tc.name, errText, got, tc.wantReason)
+			}
+		}
+	})
+
+	t.Run("mid-turn custom E2E matrix", func(t *testing.T) {
+		const warmTransport404 = "generating and executing: transport error (NotFound, HTTP 404): Requested entity was not found.: NOT_FOUND (code 404): Requested entity was not found."
+		const bare404 = "NOT_FOUND (code 404): Requested entity was not found."
+		const eof = `API error (attempt 3): request failed: Post "https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse": EOF`
+
+		for _, tc := range []struct {
+			name         string
+			resumeID     string
+			replayTool   bool
+			stepsMode    string
+			logErr       string
+			warnText     string
+			rpcErrorJSON string
+			wantTagged   bool
+			wantReason   taskfailure.Reason
+			wantRejected bool
+		}{
+			{
+				name:       "log transport 404 after tool completed",
+				stepsMode:  "completed_tool",
+				logErr:     warmTransport404,
+				wantTagged: true,
+				wantReason: taskfailure.ReasonAgentProviderNetwork,
+			},
+			{
+				name:       "log bare 404 after tool completed",
+				stepsMode:  "completed_tool",
+				logErr:     bare404,
+				wantTagged: true,
+				wantReason: taskfailure.ReasonAgentProviderNetwork,
+			},
+			{
+				name:       "standalone synthetic warning 404 after tool completed",
+				stepsMode:  "completed_tool",
+				warnText:   "⚠ " + bare404,
+				wantTagged: true,
+				wantReason: taskfailure.ReasonAgentProviderNetwork,
+			},
+			{
+				name:         "jsonrpc -32603 404 after tool completed",
+				stepsMode:    "completed_tool",
+				rpcErrorJSON: `"error":{"code":-32603,"message":"Internal error","data":"` + bare404 + `"}`,
+				wantTagged:   true,
+				wantReason:   taskfailure.ReasonAgentProviderNetwork,
+			},
+			{
+				name:       "upstream transport EOF after tool completed",
+				stepsMode:  "completed_tool",
+				logErr:     eof,
+				wantTagged: true,
+				wantReason: taskfailure.ReasonAgentProviderNetwork,
+			},
+			{
+				name:       "upstream transport EOF before any tool",
+				stepsMode:  "none",
+				logErr:     eof,
+				wantTagged: true,
+				wantReason: taskfailure.ReasonAgentProviderNetwork,
+			},
+			{
+				name:       "network issue sentence",
+				stepsMode:  "completed_tool",
+				logErr:     antigravityNetworkIssueError,
+				wantTagged: true,
+				wantReason: taskfailure.ReasonAgentProviderNetwork,
+			},
+			{
+				name:       "log transport 404 before any tool",
+				stepsMode:  "none",
+				logErr:     warmTransport404,
+				wantTagged: false,
+				wantReason: taskfailure.ReasonAgentModelNotFoundOrUnavailable,
+			},
+			{
+				name:       "log bare 404 before any tool",
+				stepsMode:  "none",
+				logErr:     bare404,
+				wantTagged: false,
+				wantReason: taskfailure.ReasonAgentUnknown,
+			},
+			{
+				name:       "standalone synthetic warning 404 before any tool",
+				stepsMode:  "none",
+				warnText:   "⚠ " + bare404,
+				wantTagged: false,
+				wantReason: taskfailure.ReasonAgentUnknown,
+			},
+			{
+				name:       "log bare 404 after pending tool only",
+				stepsMode:  "pending_tool",
+				logErr:     bare404,
+				wantTagged: false,
+				wantReason: taskfailure.ReasonAgentUnknown,
+			},
+			{
+				name:       "log bare 404 after only replayed session/load tool",
+				resumeID:   "ses-warm-1",
+				replayTool: true,
+				stepsMode:  "none",
+				logErr:     bare404,
+				wantTagged: false,
+				wantReason: taskfailure.ReasonAgentUnknown,
+			},
+			{
+				name:       "missing model 404 after tool completed",
+				stepsMode:  "completed_tool",
+				logErr:     "NOT_FOUND (code 404): Model gemini-x not found.",
+				wantTagged: false,
+				wantReason: taskfailure.ReasonAgentModelNotFoundOrUnavailable,
+			},
+			{
+				name:       "missing models path transport 404 after tool completed",
+				stepsMode:  "completed_tool",
+				logErr:     "generating and executing: transport error (NotFound, HTTP 404): models/gemini-99 not found",
+				wantTagged: false,
+				wantReason: taskfailure.ReasonAgentModelNotFoundOrUnavailable,
+			},
+			{
+				name:       "local tool EOF after tool completed",
+				stepsMode:  "completed_tool",
+				logErr:     "MCP tool failed: read stdin: EOF",
+				wantTagged: false,
+				wantReason: taskfailure.ReasonAgentUnknown,
+			},
+			{
+				name:       "non-transport upstream request error after tool completed",
+				stepsMode:  "completed_tool",
+				logErr:     `API error (attempt 3): request failed: Post "https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent": model capacity exhausted`,
+				wantTagged: false,
+				wantReason: taskfailure.ReasonAgentUnknown,
+			},
+			{
+				name:       "other provider error after tool completed",
+				stepsMode:  "completed_tool",
+				logErr:     "INVALID_ARGUMENT (code 400): bad request",
+				wantTagged: false,
+				wantReason: taskfailure.ReasonAgentUnknown,
+			},
+			{
+				name:         "refused resume at prompt time is never tagged",
+				resumeID:     "ses-warm-1",
+				stepsMode:    "completed_tool",
+				rpcErrorJSON: `"error":{"code":-32002,"message":"ACP session not found"}`,
+				wantTagged:   false,
+				wantReason:   taskfailure.ReasonAgentUnknown,
+				wantRejected: true,
+			},
+			{
+				name:         "explicit 401 primary with generic 404 data preserves auth",
+				stepsMode:    "completed_tool",
+				rpcErrorJSON: `"error":{"code":-32603,"message":"HTTP 401 unauthorized","data":"` + bare404 + `"}`,
+				wantTagged:   false,
+				wantReason:   taskfailure.ReasonAgentProviderAuthOrAccess,
+			},
+			{
+				name:         "explicit quota primary with generic 404 data preserves quota",
+				stepsMode:    "completed_tool",
+				rpcErrorJSON: `"error":{"code":-32603,"message":"quota exceeded","data":"` + bare404 + `"}`,
+				wantTagged:   false,
+				wantReason:   taskfailure.ReasonAgentProviderQuotaLimit,
+			},
+			{
+				name:         "explicit 429 primary with generic 404 data preserves rate limit",
+				stepsMode:    "completed_tool",
+				rpcErrorJSON: `"error":{"code":-32603,"message":"HTTP 429 rate limit exceeded","data":"` + bare404 + `"}`,
+				wantTagged:   false,
+				wantReason:   taskfailure.ReasonAgentProviderCapacityOrRateLimit,
+			},
+			{
+				name:         "explicit 503 primary with generic 404 data preserves server error",
+				stepsMode:    "completed_tool",
+				rpcErrorJSON: `"error":{"code":-32603,"message":"UNAVAILABLE (code 503): service unavailable","data":"` + bare404 + `"}`,
+				wantTagged:   false,
+				wantReason:   taskfailure.ReasonAgentProviderServerError,
+			},
+			{
+				name:         "explicit missing model primary with generic 404 data preserves model error",
+				stepsMode:    "completed_tool",
+				rpcErrorJSON: `"error":{"code":-32603,"message":"NOT_FOUND (code 404): Model gemini-x not found.","data":"` + bare404 + `"}`,
+				wantTagged:   false,
+				wantReason:   taskfailure.ReasonAgentModelNotFoundOrUnavailable,
+			},
+			{
+				name:         "generic 404 primary with opaque trace-123 data tags provider_network",
+				stepsMode:    "completed_tool",
+				rpcErrorJSON: `"error":{"code":-32603,"message":"` + bare404 + `","data":"trace-123"}`,
+				wantTagged:   true,
+				wantReason:   taskfailure.ReasonAgentProviderNetwork,
+			},
+			{
+				name:         "generic 404 primary with opaque trace-123 data before any tool stays unknown",
+				stepsMode:    "none",
+				rpcErrorJSON: `"error":{"code":-32603,"message":"` + bare404 + `","data":"trace-123"}`,
+				wantTagged:   false,
+				wantReason:   taskfailure.ReasonAgentUnknown,
+			},
+			{
+				name:         "generic 404 primary with missing model data suppresses tag",
+				stepsMode:    "completed_tool",
+				rpcErrorJSON: `"error":{"code":-32603,"message":"` + bare404 + `","data":"NOT_FOUND (code 404): Model gemini-x not found."}`,
+				wantTagged:   false,
+				wantReason:   taskfailure.ReasonAgentModelNotFoundOrUnavailable,
+			},
+			{
+				name:         "3900-a trace + 401 preserves auth",
+				stepsMode:    "completed_tool",
+				rpcErrorJSON: `"error":{"code":-32603,"message":"` + bare404 + `","data":"trace=` + strings.Repeat("a", 3900) + ` HTTP 401 unauthorized"}`,
+				wantTagged:   false,
+				wantReason:   taskfailure.ReasonAgentProviderAuthOrAccess,
+			},
+			{
+				name:         "4000-a trace + 401 preserves auth",
+				stepsMode:    "completed_tool",
+				rpcErrorJSON: `"error":{"code":-32603,"message":"` + bare404 + `","data":"trace=` + strings.Repeat("a", 4000) + ` HTTP 401 unauthorized"}`,
+				wantTagged:   false,
+				wantReason:   taskfailure.ReasonAgentProviderAuthOrAccess,
+			},
+			{
+				name:         "3900-a trace + quota preserves quota",
+				stepsMode:    "completed_tool",
+				rpcErrorJSON: `"error":{"code":-32603,"message":"` + bare404 + `","data":"trace=` + strings.Repeat("a", 3900) + ` quota exceeded"}`,
+				wantTagged:   false,
+				wantReason:   taskfailure.ReasonAgentProviderQuotaLimit,
+			},
+			{
+				name:         "4000-a trace + quota preserves quota",
+				stepsMode:    "completed_tool",
+				rpcErrorJSON: `"error":{"code":-32603,"message":"` + bare404 + `","data":"trace=` + strings.Repeat("a", 4000) + ` quota exceeded"}`,
+				wantTagged:   false,
+				wantReason:   taskfailure.ReasonAgentProviderQuotaLimit,
+			},
+			{
+				name:         "3900-a trace + 429 preserves rate limit",
+				stepsMode:    "completed_tool",
+				rpcErrorJSON: `"error":{"code":-32603,"message":"` + bare404 + `","data":"trace=` + strings.Repeat("a", 3900) + ` HTTP 429 rate limit exceeded"}`,
+				wantTagged:   false,
+				wantReason:   taskfailure.ReasonAgentProviderCapacityOrRateLimit,
+			},
+			{
+				name:         "4000-a trace + 429 preserves rate limit",
+				stepsMode:    "completed_tool",
+				rpcErrorJSON: `"error":{"code":-32603,"message":"` + bare404 + `","data":"trace=` + strings.Repeat("a", 4000) + ` HTTP 429 rate limit exceeded"}`,
+				wantTagged:   false,
+				wantReason:   taskfailure.ReasonAgentProviderCapacityOrRateLimit,
+			},
+			{
+				name:         "3900-a trace + 503 preserves server error",
+				stepsMode:    "completed_tool",
+				rpcErrorJSON: `"error":{"code":-32603,"message":"` + bare404 + `","data":"trace=` + strings.Repeat("a", 3900) + ` UNAVAILABLE (code 503): service unavailable"}`,
+				wantTagged:   false,
+				wantReason:   taskfailure.ReasonAgentProviderServerError,
+			},
+			{
+				name:         "4000-a trace + 503 preserves server error",
+				stepsMode:    "completed_tool",
+				rpcErrorJSON: `"error":{"code":-32603,"message":"` + bare404 + `","data":"trace=` + strings.Repeat("a", 4000) + ` UNAVAILABLE (code 503): service unavailable"}`,
+				wantTagged:   false,
+				wantReason:   taskfailure.ReasonAgentProviderServerError,
+			},
+			{
+				name:         "4000-a trace + missing model preserves model error",
+				stepsMode:    "completed_tool",
+				rpcErrorJSON: `"error":{"code":-32603,"message":"` + bare404 + `","data":"trace=` + strings.Repeat("a", 4000) + ` NOT_FOUND (code 404): Model gemini-x not found."}`,
+				wantTagged:   false,
+				wantReason:   taskfailure.ReasonAgentModelNotFoundOrUnavailable,
+			},
+			{
+				name:         "4000-a normal trace tags provider_network for retry",
+				stepsMode:    "completed_tool",
+				rpcErrorJSON: `"error":{"code":-32603,"message":"` + bare404 + `","data":"trace=` + strings.Repeat("a", 4000) + ` normal-trace-end"}`,
+				wantTagged:   true,
+				wantReason:   taskfailure.ReasonAgentProviderNetwork,
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				dir, _, pool := newAntigravityWarmTestEnv(t)
+				cwd := filepath.Join(dir, "work")
+				flags := flagsPath(t, dir)
+				writeFlag := func(name, val string) {
+					if err := os.WriteFile(filepath.Join(flags, name), []byte(val), 0o600); err != nil {
+						t.Fatal(err)
+					}
+				}
+				writeFlag("mid-turn-custom", "1")
+				writeFlag("mid-turn-steps", tc.stepsMode)
+				if tc.replayTool {
+					writeFlag("load-replay-tool", "1")
+				}
+				if tc.logErr != "" {
+					writeFlag("mid-turn-log-err", tc.logErr)
+				}
+				if tc.warnText != "" {
+					encoded, err := json.Marshal(tc.warnText)
+					if err != nil {
+						t.Fatal(err)
+					}
+					writeFlag("mid-turn-warn", string(encoded))
+				}
+				if tc.rpcErrorJSON != "" {
+					writeFlag("mid-turn-rpc-error", tc.rpcErrorJSON)
+				}
+
+				antigravityFakePath = filepath.Join(dir, "agy")
+				t.Cleanup(func() { antigravityFakePath = "" })
+
+				b := newAntigravityWarmBackend(t, pool, map[string]string{"ANTIGRAVITY_FLAGS_DIR": flags}, "task-1", "mat_t1")
+				res := runAntigravityWarmTurn(t, b, cwd, "task-1", tc.resumeID, "brief-v1", "")
+
+				if res.Status != "failed" {
+					t.Fatalf("Status = %q, want failed (result=%+v)", res.Status, res)
+				}
+				hasTag := strings.HasPrefix(res.Error, taskfailure.AntigravityTransientFailurePrefix+": ")
+				if hasTag != tc.wantTagged {
+					t.Fatalf("hasPrefix=%v want=%v (err=%q)", hasTag, tc.wantTagged, res.Error)
+				}
+				if tc.wantTagged && len(tc.rpcErrorJSON) > acpMaxErrorLineLen && len(res.Error) > acpMaxErrorLineLen+len("…(truncated)") {
+					t.Fatalf("truncated tagged Error too long: len=%d", len(res.Error))
+				}
+				if got := taskfailure.Classify(res.Error); got != tc.wantReason {
+					t.Fatalf("Classify(%q) = %q, want %q", res.Error, got, tc.wantReason)
+				}
+				if tc.wantRejected {
+					if !res.ResumeRejected || res.SessionID != "" {
+						t.Fatalf("SessionID=%q ResumeRejected=%v, want empty session and ResumeRejected=true", res.SessionID, res.ResumeRejected)
+					}
+				} else if res.SessionID != "ses-warm-1" || res.ResumeRejected {
+					t.Fatalf("SessionID=%q ResumeRejected=%v, want ses-warm-1 kept", res.SessionID, res.ResumeRejected)
+				}
+				if pool.Len() != 0 {
+					t.Fatalf("pool.Len() = %d, want 0 (failed turn must not park)", pool.Len())
+				}
+			})
 		}
 	})
 }
