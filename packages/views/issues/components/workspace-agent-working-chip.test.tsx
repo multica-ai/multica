@@ -126,40 +126,9 @@ describe("WorkspaceAgentWorkingChip", () => {
     expect(screen.getByText(EMPTY_HOVER)).toBeTruthy();
   });
 
-  it("renders an indeterminate label while the projection is unresolved", () => {
-    renderWithI18n(
-      <WorkspaceAgentWorkingChip
-        value={false}
-        onToggle={() => {}}
-        agents={undefined}
-      />,
-    );
-
-    expect(
-      screen.getByRole("button", { name: "Agents working: —" }),
-    ).toBeTruthy();
-    expect(screen.queryByTestId("agent-avatar-stack")).toBeNull();
-  });
-
-  // Regression: the chip passed `agents ?? []` to the hover body, so an
-  // unresolved projection rendered "No agents working right now" — an assertion
-  // of zero on no evidence, from the one surface with room to say otherwise.
-  it("does not let the hover body downgrade an unresolved projection to zero", () => {
-    renderWithI18n(
-      <WorkspaceAgentWorkingChip
-        value={false}
-        onToggle={() => {}}
-        agents={undefined}
-      />,
-    );
-
-    expect(screen.getByTestId("hover-content").textContent).toBe(UNKNOWN_HOVER);
-    expect(screen.queryByText(EMPTY_HOVER)).toBeNull();
-  });
-
   // The neutral tier's muted text is what reads as "idle", so it must not be
   // worn while the answer is still unknown.
-  it("does not dim the chip while the projection is unresolved", () => {
+  it("shows an unknown count on the chip and hover card until the projection resolves", () => {
     renderWithI18n(
       <WorkspaceAgentWorkingChip
         value={false}
@@ -171,6 +140,9 @@ describe("WorkspaceAgentWorkingChip", () => {
     const button = screen.getByRole("button", { name: "Agents working: —" });
     expect(mockState.buttonVariant).toBe("outline");
     expect(button.className).not.toContain("text-muted-foreground");
+    expect(screen.queryByTestId("agent-avatar-stack")).toBeNull();
+    expect(screen.getByTestId("hover-content").textContent).toBe(UNKNOWN_HOVER);
+    expect(screen.queryByText(EMPTY_HOVER)).toBeNull();
   });
 
   it("keeps the active filter visually selected after the final agent stops", () => {

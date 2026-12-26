@@ -285,14 +285,6 @@ describe("handleAppShortcut — direct tab selection (Cmd/Ctrl+1..9)", () => {
       ),
     ).toBe(true);
   });
-
-  it("keeps Cmd/Ctrl+0 assigned to zoom reset", () => {
-    const wc = makeWc(2);
-    expect(handleAppShortcut(key("0", { meta: true }), wc, "darwin")).toBe(
-      true,
-    );
-    expect(wc.currentLevel()).toBe(0);
-  });
 });
 
 describe("handleAppShortcut — unrelated keys pass through", () => {

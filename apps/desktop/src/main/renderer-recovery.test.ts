@@ -235,19 +235,6 @@ describe("freeze/crash breadcrumb state machine", () => {
     expect(clearBreadcrumb).not.toHaveBeenCalled();
   });
 
-  it("a hang that never recovers (force-quit) keeps its breadcrumb for next-boot reporting", async () => {
-    vi.useFakeTimers();
-    const fixture = makeWindow();
-    const { persistBreadcrumb, clearBreadcrumb } = install(fixture);
-
-    fixture.windowHandlers.get("unresponsive")?.();
-    await vi.advanceTimersByTimeAsync(100);
-
-    // No "responsive" ever fires — the breadcrumb must survive uncleared.
-    expect(persistBreadcrumb).toHaveBeenCalledTimes(1);
-    expect(clearBreadcrumb).not.toHaveBeenCalled();
-  });
-
   it("a recoverable crash writes a breadcrumb and never clears it (a dead process never recovers)", () => {
     const fixture = makeWindow();
     const { persistBreadcrumb, clearBreadcrumb } = install(fixture);

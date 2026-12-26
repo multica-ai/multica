@@ -509,7 +509,7 @@ describe("execution log failure reasons", () => {
     return queryClient;
   }
 
-  it("renders a failed run's reason in the active locale", () => {
+  it("localizes the failure reason and keeps raw diagnostics out of the tooltip", () => {
     renderWithI18n(
       <QueryClientProvider client={failedLogClient()}>
         <ExecutionLogSection issueId="issue-1" />
@@ -522,21 +522,6 @@ describe("execution log failure reasons", () => {
     expect(
       screen.queryByText(/Provider quota exhausted/),
     ).not.toBeInTheDocument();
-  });
-
-  // #7411: the raw `task.error` is English prose the server writes for logs
-  // and classification. It used to be concatenated into the status tooltip,
-  // which put untranslated text — and absolute worktree paths — in front of
-  // every non-English workspace. The localized reason is the whole hover text
-  // now; the raw diagnostic lives in the transcript's Run details.
-  it("keeps the raw server error out of the status tooltip", () => {
-    renderWithI18n(
-      <QueryClientProvider client={failedLogClient()}>
-        <ExecutionLogSection issueId="issue-1" />
-      </QueryClientProvider>,
-      { locale: "zh-Hans" },
-    );
-
     expect(screen.queryByTitle(/provider returned 402/)).not.toBeInTheDocument();
     expect(screen.getByTitle("提供方额度已用尽")).toBeInTheDocument();
   });
@@ -836,7 +821,6 @@ describe("execution log past runs", () => {
     fireEvent.click(screen.getByRole("button", { name: /Open timeline/ }));
     expect(screen.getByRole("heading", { name: "Runs" })).toBeInTheDocument();
   });
-
 });
 
 describe("ExecutionLogSection pricing", () => {

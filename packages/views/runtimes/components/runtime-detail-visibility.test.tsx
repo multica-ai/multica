@@ -411,31 +411,18 @@ describe("RuntimeDetail visibility section", () => {
     expect(screen.queryByText("Private")).not.toBeInTheDocument();
   });
 
-  // MUL-6126: a workspace admin may rename or delete someone else's runtime,
-  // but not share it — sharing is the owner's consent to lend their machine,
-  // and the PATCH refuses an admin regardless of what this UI renders.
-  it("keeps visibility read-only for a workspace admin who does not own the runtime", () => {
+  it("lets an admin delete another member's private runtime without sharing it or viewing usage", async () => {
     mockQueryData.members = [
       { user_id: "user-me", role: "admin" },
       { user_id: "someone-else", role: "member" },
     ];
+
     renderDetail(
       makeRuntime({ owner_id: "someone-else", visibility: "private" }),
     );
+
     expect(screen.getByText("Private")).toBeInTheDocument();
     expect(screen.queryByText("Public")).not.toBeInTheDocument();
-  });
-
-  it("hides usage from a workspace admin viewing another member's private runtime", async () => {
-    mockQueryData.members = [
-      { user_id: "user-me", role: "admin" },
-      { user_id: "someone-else", role: "member" },
-    ];
-
-    renderDetail(
-      makeRuntime({ owner_id: "someone-else", visibility: "private" }),
-    );
-
     expect(screen.queryByTestId("usage-section")).not.toBeInTheDocument();
     expect(await openDeleteItem()).toBeInTheDocument();
   });

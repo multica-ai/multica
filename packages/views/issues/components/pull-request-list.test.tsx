@@ -343,15 +343,6 @@ describe("PullRequestList sidebar rows", () => {
     expect(a).toHaveTextContent("widget#42");
     expect(b).toHaveTextContent("gadget#7");
     expect(screen.queryByText(/acme\//)).not.toBeInTheDocument();
-  });
-
-  it("truncates only the repo name, never the number", async () => {
-    mockPRs = [
-      makePR({ id: "a", number: 42 }),
-      makePR({ id: "b", number: 7, repo_name: "gadget" }),
-    ];
-    renderList();
-    await waitForRender();
     expect(screen.getByText("widget")).toHaveClass("truncate");
     expect(screen.getByText("#42")).toHaveClass("shrink-0");
   });
