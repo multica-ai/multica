@@ -110,7 +110,7 @@ Se o agente ainda não tiver produzido nada, a mensagem que você acabou de envi
 
 ## Enviar mensagens enquanto uma resposta está em andamento [#send-messages-while-a-reply-is-in-progress]
 
-Você pode continuar digitando enquanto o agente está respondendo. Quando a execução atual suporta direcionamento, é possível escolher entre **Guiar** (adiciona a mensagem — anexos incluídos — à resposta atual no próximo ponto seguro sem interrompê-la) e **Fila** (guarda a mensagem para um novo turno após o término da resposta atual). O direcionamento requer um daemon e uma [ferramenta de código com IA](/providers) compatíveis.
+Você pode continuar digitando enquanto o agente está respondendo. Quando a execução atual suporta direcionamento, é possível escolher entre **Direcionar** (adiciona a mensagem — anexos incluídos — à resposta atual no próximo ponto seguro sem interrompê-la) e **Na fila** (guarda a mensagem para um novo turno após o término da resposta atual). O direcionamento requer um daemon e uma [ferramenta de código com IA](/providers) compatíveis.
 
 Na web e no Desktop, **Configurações → Preferências → Chat e agentes → Ao responder a um agente em execução** define o padrão para o chat e os comentários de tarefas neste dispositivo. A opção inicial é **Adicionar à execução atual**.
 
@@ -118,7 +118,7 @@ No chat, o botão indica a ação do atalho durante a resposta. Se uma mensagem 
 
 No celular, abra **More**, toque no seu perfil e configure **Preferences → When replying to a running agent** em cada aparelho. Quando os dois modos estão disponíveis, **Send** usa o padrão do aparelho; mantenha-o pressionado para enviar uma única mensagem pelo outro modo.
 
-Mensagens com links de skill, e mensagens enviadas antes de uma resposta começar ou para um runtime sem suporte a direcionamento, ficam travadas em **Fila**. Se uma orientação não for entregue antes de a resposta terminar, ela automaticamente se torna uma mensagem na fila; você não precisa reenviar. Se você parar enquanto a entrega está em andamento, o Chat aguarda o resultado dela antes de enfileirar orientações não entregues. Se a resposta for tentada novamente de forma automática, a orientação permanece com a solicitação original para que ambas sejam processadas juntas. Ao retomar a mesma sessão, orientações já entregues ali não são enviadas novamente.
+Mensagens com links de skill, e mensagens enviadas antes de uma resposta começar ou para um runtime sem suporte a direcionamento, ficam travadas em **Na fila**. Se uma orientação não for entregue antes de a resposta terminar, ela automaticamente se torna uma mensagem na fila; você não precisa reenviar. Se você parar enquanto a entrega está em andamento, o Chat aguarda o resultado dela antes de enfileirar orientações não entregues. Se a resposta for tentada novamente de forma automática, a orientação permanece com a solicitação original para que ambas sejam processadas juntas. Ao retomar a mesma sessão, orientações já entregues ali não são enviadas novamente.
 
 Mensagens na fila aparecem inline ao final da conversa e são executadas em ordem. Cada mensagem traz ações diretas de **Mover para cima / Mover para baixo** (com várias mensagens na fila), **Enviar agora**, **Editar mensagem na fila** (edita no local sem mexer no seu rascunho atual) e **Remover**, e quando há várias mensagens na fila você pode usar **Limpar tudo** para retirá-las. **Enviar agora (para a resposta atual)** move uma mensagem da fila para a frente e interrompe a resposta atual. Isso exige uma resposta ativa e permissão para executar o agente.
 
