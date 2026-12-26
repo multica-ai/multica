@@ -373,7 +373,7 @@ test("chat: a question into the running reply gets a Telepathy answer while the 
     const draft = page.locator("[data-mc=chat-input] .ProseMirror[contenteditable=true]").first();
     await draft.fill("How many orders so far?");
     const posted = page.waitForResponse((r) => r.request().method() === "POST" && r.url().endsWith(`/api/chat/sessions/${sessionId}/messages`));
-    await page.locator("[data-mc=chat-input]").getByRole("button", { name: "Send", exact: true }).click();
+    await page.locator("[data-mc=chat-input]").getByRole("button", { name: "Steer", exact: true }).click();
     const steer = await (await posted).json();
     expect(steer.steered).toBe(true);
     expect(steer.task_id).toBe(turnId);
@@ -481,8 +481,9 @@ for (const scheme of ["light", "dark"] as const) {
 
       // The marker line in the agent's text is a Telepathy chip, not prose.
       await expect(page.getByTestId("telepathy-marker-chip").first()).toHaveAttribute("data-telepathy-kind", "share");
-      // The collapsed steps name the Telepathy call; opening them shows its own row.
-      const steps = page.getByRole("button", { name: /steps.*Sending a Telepathy message/ });
+      // The answer has started, so the steps are folded; opening them shows the
+      // Telepathy call as its own row.
+      const steps = page.getByRole("button", { name: /, \d+ steps$/ });
       await expect(steps).toBeVisible({ timeout: 15_000 });
       await steps.click();
       await expect(page.getByTestId("telepathy-step").first()).toBeVisible({ timeout: 15_000 });
