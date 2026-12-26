@@ -204,6 +204,11 @@ type ExecOptions struct {
 	// with EnableTaskSupplement, to accept additional messages; other
 	// providers ignore it.
 	SupplementHookCommand []string
+	// ExpectTextReply marks a run whose reader is a person waiting for a
+	// visible reply, such as a direct chat turn; other runs may end silent.
+	// With EnableTaskSupplement the antigravity backend uses it to ask agy for
+	// one more reply when a turn ends on whitespace-only output.
+	ExpectTextReply bool
 	// OnUsage optionally receives the backend's cumulative usage snapshot while
 	// the run is still live, keyed exactly like Result.Usage so a mid-run flush
 	// and the terminal report upsert the same (task, provider, model) rows

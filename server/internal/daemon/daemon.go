@@ -383,6 +383,13 @@ func workdirSupplementHookCommand(env *execenv.Environment, installable func(str
 	return []string{executable, helperArg}, true
 }
 
+// expectTaskTextReply reports whether the run is a member's own turn in a
+// web chat, where a person is waiting for a visible reply; every other run
+// may end silent.
+func expectTaskTextReply(task Task) bool {
+	return memberSkillTurn(task) && task.ChatChannelType == ""
+}
+
 // localWorktreeSupplementHooksFile returns the managed hooks file, relative to
 // the worktree root, that a steerable run installs in a local worktree, or ""
 // when the run installs none there. workdirSupplementHookCommand guarantees the
@@ -11274,6 +11281,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		SkillInvocation:            skillInvocation,
 		EnableTaskSupplement:       started.SupplementNegotiated,
 		SupplementHookCommand:      supplementHookCommand,
+		ExpectTextReply:            expectTaskTextReply(task),
 		Cwd:                        env.WorkDir,
 		PiSkillPaths:               env.PiSkillPaths,
 		Model:                      model,
