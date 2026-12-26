@@ -509,6 +509,9 @@ WHERE i.workspace_id = $1
   AND i.triage_state IS NULL
   AND i.origin_type = 'autopilot'
   AND i.origin_id = $2
+  -- Without a configured parent, keep the original guard even when a
+  -- member has since moved the last issue under another issue.
+  AND (sqlc.narg('parent_issue_id')::uuid IS NULL OR i.parent_issue_id = sqlc.narg('parent_issue_id')::uuid)
   AND i.project_id IS NOT DISTINCT FROM sqlc.arg('project_id')::uuid
   AND lower(btrim(regexp_replace(i.title, '[[:space:]]+', ' ', 'g'))) = sqlc.arg('normalized_title')
   AND i.created_at >= sqlc.arg('created_after')::timestamptz

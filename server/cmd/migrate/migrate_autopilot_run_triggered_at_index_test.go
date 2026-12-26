@@ -14,11 +14,12 @@ func TestAutopilotLatestRunIndex(t *testing.T) {
 	// Keep the existing history index. The newest trigger deliberately has
 	// the oldest creation time, and the last autopilot has never run.
 	for _, stmt := range []string{
-		`CREATE TABLE autopilot (id int PRIMARY KEY, workspace_id uuid, status text, created_at timestamptz)`,
+		`CREATE TABLE autopilot (id int PRIMARY KEY, workspace_id uuid, status text, created_at timestamptz, parent_issue_id uuid)`,
+		`CREATE TABLE issue (id uuid PRIMARY KEY, workspace_id uuid, project_id uuid)`,
 		`CREATE TABLE autopilot_trigger (autopilot_id int, enabled boolean, kind text, next_run_at timestamptz)`,
 		`CREATE TABLE autopilot_run (autopilot_id int, status text, triggered_at timestamptz, created_at timestamptz)`,
 		`CREATE INDEX idx_autopilot_run_autopilot ON autopilot_run (autopilot_id, created_at DESC)`,
-		`INSERT INTO autopilot
+		`INSERT INTO autopilot (id, workspace_id, status, created_at)
 		 SELECT i, md5('workspace')::uuid, 'active', now() - i * interval '1 day'
 		 FROM generate_series(1, 21) i`,
 		`INSERT INTO autopilot_run

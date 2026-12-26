@@ -423,6 +423,7 @@ multica autopilot trigger-add <autopilot-id> --cron "0 9 * * 1" --timezone Europ
 
 - `--lead` aceita o nome de um membro ou agente. `--default-branch-hint` apenas informa ao agente o branch padrão do repositório; não troca de branch.
 - O `--context` de um espaço de trabalho é fornecido a todos os agentes do espaço de trabalho. `--slug` não pode ser alterado após a criação. `--issue-prefix` é convertido para maiúsculas; alterá-lo renumera todas as tarefas existentes, e identificadores antigos em referências externas deixam de resolver.
+- Em `create_issue`, passe `--parent-issue OPS-42` ou um UUID completo para `autopilot create` ou `update`. Omitir a opção mantém a tarefa principal. Use `--parent-issue ""` para removê-la, inclusive ao mudar para `run_only`.
 - `--issue-title-template` interpola apenas `{{date}}` (UTC, `YYYY-MM-DD`) e rejeita qualquer outro token `{{...}}`. O `--timezone` de um gatilho agendado usa UTC como padrão.
 - Use `autopilot trigger-update <autopilot-id> <trigger-id>` com `--cron` ou `--timezone` para alterar o [agendamento](/autopilots), ou com `--enabled=false` para desativar apenas esse gatilho. Os campos omitidos mantêm seus valores.
 
@@ -619,7 +620,7 @@ Migração da análise em CSV: substitua `--attachment a,b` por `--attachment a 
 | | `env get/set <agent-id>` | Ler e gravar variáveis de ambiente personalizadas (proprietário do agente ou `owner`/`admin` do espaço de trabalho; toda leitura é registrada) | `set`: `--custom-env` / `--custom-env-file` / `--custom-env-stdin`; substitui o conjunto inteiro, e chaves com valor `****` mantêm o valor existente. Valores são exibidos como `****`, salvo com `--show-values` |
 | | `skills list/set/add/remove <agent-id>` | Gerenciar skills anexadas | `--skill-ids` (`set` substitui toda a lista, `add` acrescenta, `remove` retira apenas as skills indicadas) |
 | | `mcp list/add/enable/disable/remove <agent-id>` | Atribuir servidores MCP do espaço de trabalho a este agente | Obtenha o ID do servidor em `workspace mcp list`. Uma entrada na biblioteca não tem efeito até ser adicionada aqui; `disable` deixa de enviá-la sem remover a atribuição |
-| `autopilot` | `list/get/create/update/delete` | Gerenciar automações | `create`: `--title`, `--mode` (ambos obrigatórios), exatamente um de `--agent` / `--squad` / `--squad-id` (obrigatório), `--description`, `--issue-title-template`, `--project`, `--subscriber` (repetível) |
+| `autopilot` | `list/get/create/update/delete` | Gerenciar automações | `create`: `--title`, `--mode` (ambos obrigatórios), exatamente um de `--agent` / `--squad` / `--squad-id` (obrigatório), `--description`, `--issue-title-template`, `--parent-issue`, `--project`, `--subscriber` (repetível) |
 | | `trigger <id>` | Disparar uma execução manualmente | |
 | | `runs <id>` | Ver histórico de execuções | |
 | | `trigger-add/trigger-update/trigger-delete/trigger-rotate-url` | Gerenciar gatilhos agendados e de webhook | `trigger-add`: `--kind` (`schedule` ou `webhook`), `--cron`, `--timezone` (padrão UTC), `--label` |

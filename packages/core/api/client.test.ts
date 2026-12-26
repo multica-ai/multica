@@ -1586,8 +1586,13 @@ describe("ApiClient", () => {
   });
 
   it("uses the expected HTTP contract for autopilot endpoints", async () => {
+    const row = {
+      id: "ap-1", workspace_id: "ws-1", title: "Daily triage", assignee_id: "agent-1",
+      status: "active", execution_mode: "create_issue", created_by_type: "member",
+      created_by_id: "user-1", created_at: "", updated_at: "",
+    };
     const fetchMock = vi.fn().mockImplementation(() => Promise.resolve(
-      new Response(JSON.stringify({ autopilots: [], runs: [], total: 0 }), {
+      new Response(JSON.stringify({ ...row, autopilot: row, autopilots: [], runs: [], total: 0 }), {
         status: 200,
         headers: { "Content-Type": "application/json" },
       }),
@@ -1600,11 +1605,11 @@ describe("ApiClient", () => {
     await client.getAutopilot("ap-1");
     await client.createAutopilot({
       title: "Daily triage",
-      project_id: "project-1",
+      project_id: "project-1", parent_issue_id: "parent-1",
       assignee_id: "agent-1",
       execution_mode: "create_issue",
     });
-    await client.updateAutopilot("ap-1", { status: "paused", project_id: null });
+    await client.updateAutopilot("ap-1", { status: "paused", project_id: null, parent_issue_id: null });
     await client.deleteAutopilot("ap-1");
     await client.triggerAutopilot("ap-1");
     await client.getAutopilotQuotaUsage();
@@ -1633,7 +1638,7 @@ describe("ApiClient", () => {
         method: "POST",
         body: JSON.stringify({
           title: "Daily triage",
-          project_id: "project-1",
+          project_id: "project-1", parent_issue_id: "parent-1",
           assignee_id: "agent-1",
           execution_mode: "create_issue",
         }),
@@ -1641,7 +1646,7 @@ describe("ApiClient", () => {
       {
         url: "https://api.example.test/api/autopilots/ap-1",
         method: "PATCH",
-        body: JSON.stringify({ status: "paused", project_id: null }),
+        body: JSON.stringify({ status: "paused", project_id: null, parent_issue_id: null }),
       },
       { url: "https://api.example.test/api/autopilots/ap-1", method: "DELETE" },
       {

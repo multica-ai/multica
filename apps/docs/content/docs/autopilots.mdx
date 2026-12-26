@@ -26,6 +26,8 @@ Open **Auto** in the app rail, pick a template or start from scratch, then confi
 - **Subscribers**: members to notify after an issue is auto-created;
 - **Triggers**: a schedule or a webhook.
 
+In **Create issue** mode, choose an existing **Parent issue** in the form or details. Each new issue starts under that parent, even if the agent never starts. It inherits the parent’s project unless you select another one. If the parent is deleted, access is lost or the project is archived, the run skips creation. Choose another parent or clear the field to resume.
+
 An autopilot is enabled by default after saving. **Run now** executes the full flow once at any time, without waiting for the schedule.
 
 The clip below opens a Create-issue autopilot (**Weekly dead-code audit**), triggers **Run now**, and follows the created run and linked issue in Run history.

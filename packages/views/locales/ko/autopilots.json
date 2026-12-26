@@ -323,6 +323,8 @@
     "section_assignee": "담당자",
     "select_agent": "에이전트 선택",
     "select_assignee": "에이전트 또는 스쿼드 선택",
+    "parent_hint": "다른 프로젝트를 선택하지 않으면 상위 태스크의 프로젝트를 상속합니다.",
+    "parent_unavailable": "상위 태스크을 사용할 수 없음",
     "section_project": "프로젝트",
     "project_hint": "실행 환경도 결정합니다 — 해당 프로젝트의 저장소 또는 로컬 디렉터리",
     "no_project": "프로젝트 없음",

@@ -820,9 +820,12 @@ WHERE i.workspace_id = $1
   AND i.triage_state IS NULL
   AND i.origin_type = 'autopilot'
   AND i.origin_id = $2
-  AND i.project_id IS NOT DISTINCT FROM $4::uuid
-  AND lower(btrim(regexp_replace(i.title, '[[:space:]]+', ' ', 'g'))) = $5
-  AND i.created_at >= $6::timestamptz
+  -- Without a configured parent, keep the original guard even when a
+  -- member has since moved the last issue under another issue.
+  AND ($4::uuid IS NULL OR i.parent_issue_id = $4::uuid)
+  AND i.project_id IS NOT DISTINCT FROM $5::uuid
+  AND lower(btrim(regexp_replace(i.title, '[[:space:]]+', ' ', 'g'))) = $6
+  AND i.created_at >= $7::timestamptz
   AND EXISTS (
     SELECT 1
     FROM autopilot_run r
@@ -838,6 +841,7 @@ type FindRecentAutopilotDuplicateIssueParams struct {
 	WorkspaceID        pgtype.UUID        `json:"workspace_id"`
 	OriginID           pgtype.UUID        `json:"origin_id"`
 	TerminalStatusKeys []string           `json:"terminal_status_keys"`
+	ParentIssueID      pgtype.UUID        `json:"parent_issue_id"`
 	ProjectID          pgtype.UUID        `json:"project_id"`
 	NormalizedTitle    string             `json:"normalized_title"`
 	CreatedAfter       pgtype.Timestamptz `json:"created_after"`
@@ -848,6 +852,7 @@ func (q *Queries) FindRecentAutopilotDuplicateIssue(ctx context.Context, arg Fin
 		arg.WorkspaceID,
 		arg.OriginID,
 		arg.TerminalStatusKeys,
+		arg.ParentIssueID,
 		arg.ProjectID,
 		arg.NormalizedTitle,
 		arg.CreatedAfter,

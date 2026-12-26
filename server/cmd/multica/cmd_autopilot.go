@@ -143,6 +143,7 @@ func init() {
 	autopilotCreateCmd.Flags().String("squad", "", "Assignee squad (name or ID)")
 	autopilotCreateCmd.Flags().String("squad-id", "", "Assignee squad ID (canonical UUID)")
 	autopilotCreateCmd.Flags().String("mode", "", "Execution mode: create_issue or run_only (required)")
+	autopilotCreateCmd.Flags().String("parent-issue", "", "Parent issue key or UUID (create_issue mode)")
 	autopilotCreateCmd.Flags().String("project", "", "Project ID (optional)")
 	autopilotCreateCmd.Flags().String("issue-title-template", "", "Template for issue titles (create_issue mode). Only {{date}} (UTC, YYYY-MM-DD) is interpolated; any other {{...}} token is rejected at create-time.")
 	autopilotCreateCmd.Flags().StringArray("subscriber", nil, "Member subscriber to notify for issues this autopilot creates (name or user ID; repeatable)")
@@ -154,6 +155,7 @@ func init() {
 	autopilotUpdateCmd.Flags().String("agent", "", "New assignee agent (name or ID)")
 	autopilotUpdateCmd.Flags().String("squad", "", "New assignee squad (name or ID)")
 	autopilotUpdateCmd.Flags().String("squad-id", "", "New assignee squad ID (canonical UUID)")
+	autopilotUpdateCmd.Flags().String("parent-issue", "", "Parent issue key or UUID (create_issue mode, use empty string to clear)")
 	autopilotUpdateCmd.Flags().String("project", "", "New project ID (use empty string to clear)")
 	autopilotUpdateCmd.Flags().String("status", "", "New status (active, paused)")
 	autopilotUpdateCmd.Flags().String("mode", "", "New execution mode (create_issue or run_only)")
@@ -241,7 +243,7 @@ func runAutopilotList(cmd *cobra.Command, _ []string) error {
 	// NEXT_RUN is what distinguishes a scheduled autopilot from one with no
 	// trigger at all. The list payload has carried next_run_at all along, but
 	// the table dropped it, leaving the two indistinguishable here (MUL-6680).
-	headers := []string{"ID", "TITLE", "STATUS", "LAST_STATUS", "MODE", "ASSIGNEE", "NEXT_RUN", "LAST_RUN"}
+	headers := []string{"ID", "TITLE", "STATUS", "LAST_STATUS", "MODE", "ASSIGNEE", "PARENT", "NEXT_RUN", "LAST_RUN"}
 	rows := make([][]string, 0, len(resp.Autopilots))
 	for _, a := range resp.Autopilots {
 		rows = append(rows, []string{
@@ -251,6 +253,7 @@ func runAutopilotList(cmd *cobra.Command, _ []string) error {
 			displayLastRunStatus(strVal(a, "last_run_status")),
 			strVal(a, "execution_mode"),
 			formatAutopilotAssignee(a, actors),
+			strVal(a, "parent_issue_id"),
 			relativeTimestamp(strVal(a, "next_run_at")),
 			relativeTimestamp(strVal(a, "last_run_at")),
 		})
@@ -304,13 +307,14 @@ func runAutopilotGet(cmd *cobra.Command, args []string) error {
 
 	ap, _ := resp["autopilot"].(map[string]any)
 	actors := loadActorDisplayLookup(ctx, client)
-	headers := []string{"ID", "TITLE", "STATUS", "MODE", "ASSIGNEE", "LAST_RUN"}
+	headers := []string{"ID", "TITLE", "STATUS", "MODE", "ASSIGNEE", "PARENT", "LAST_RUN"}
 	rows := [][]string{{
 		strVal(ap, "id"),
 		strVal(ap, "title"),
 		strVal(ap, "status"),
 		strVal(ap, "execution_mode"),
 		formatAutopilotAssignee(ap, actors),
+		strVal(ap, "parent_issue_id"),
 		strVal(ap, "last_run_at"),
 	}}
 	cli.PrintTable(os.Stdout, headers, rows)
@@ -405,6 +409,26 @@ func webhookTokenHint(token string) string {
 	return token[len(token)-4:]
 }
 
+func setAutopilotParent(ctx context.Context, client *cli.APIClient, cmd *cobra.Command, body map[string]any) error {
+	if !cmd.Flags().Changed("parent-issue") {
+		return nil
+	}
+	ref, _ := cmd.Flags().GetString("parent-issue")
+	if ref == "" {
+		body["parent_issue_id"] = nil
+		return nil
+	}
+	if mode, ok := body["execution_mode"]; ok && mode != "create_issue" {
+		return fmt.Errorf("--parent-issue requires create_issue mode")
+	}
+	parent, err := resolveIssueRef(ctx, client, ref)
+	if err != nil {
+		return fmt.Errorf("resolve parent issue: %w", err)
+	}
+	body["parent_issue_id"] = parent.ID
+	return nil
+}
+
 func runAutopilotCreate(cmd *cobra.Command, _ []string) error {
 	client, err := newAPIClient(cmd)
 	if err != nil {
@@ -445,6 +469,9 @@ func runAutopilotCreate(cmd *cobra.Command, _ []string) error {
 	}
 	if v, _ := cmd.Flags().GetString("description"); v != "" {
 		body["description"] = v
+	}
+	if err := setAutopilotParent(ctx, client, cmd, body); err != nil {
+		return err
 	}
 	if v, _ := cmd.Flags().GetString("project"); v != "" {
 		projectRef, err := resolveProjectIDForNewWork(ctx, client, v)
@@ -532,6 +559,9 @@ func runAutopilotUpdate(cmd *cobra.Command, args []string) error {
 			return fmt.Errorf("--mode must be create_issue or run_only")
 		}
 		body["execution_mode"] = v
+	}
+	if err := setAutopilotParent(ctx, client, cmd, body); err != nil {
+		return err
 	}
 	if cmd.Flags().Changed("issue-title-template") {
 		v, _ := cmd.Flags().GetString("issue-title-template")

@@ -776,6 +776,25 @@ describe("ApiClient schema fallback", () => {
       expect(res.autopilots[0]?.last_run_status).toBeUndefined();
     });
 
+    it("reads an optional parent from detail and rejects missing autopilots", async () => {
+      const client = new ApiClient("https://api.example.test");
+      stubFetchJson({ autopilot: { ...baseAutopilot, parent_issue_id: "parent" }, triggers: [] });
+      expect((await client.getAutopilot("ap-1")).autopilot.parent_issue_id).toBe("parent");
+      stubFetchJson({ triggers: [] });
+      await expect(client.getAutopilot("ap-1")).rejects.toThrow(/Malformed response/);
+      stubFetchJson({});
+      await expect(client.updateAutopilot("ap-1", { parent_issue_id: null })).rejects.toThrow(/Malformed response/);
+    });
+
+    it("keeps a parent id and discards malformed parent fields without losing the row", async () => {
+      const autopilots = ["issue-1", null, 42].map((parent_issue_id) => ({
+        ...baseAutopilot, execution_mode: "create_issue", parent_issue_id,
+      }));
+      stubFetchJson({ autopilots, total: 3 });
+      const res = await new ApiClient("https://api.example.test").listAutopilots();
+      expect(res.autopilots.map((ap) => ap.parent_issue_id)).toEqual(["issue-1", null, undefined]);
+    });
+
     it("passes derived fields through and tolerates enum drift", async () => {
       stubFetchJson({
         autopilots: [

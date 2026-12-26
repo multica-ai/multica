@@ -20,6 +20,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/analytics"
 	"github.com/multica-ai/multica/server/internal/fieldlimit"
+	"github.com/multica-ai/multica/server/internal/issueworkflow"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/service"
@@ -89,27 +90,28 @@ func refreshAutopilotsNextRun(ctx context.Context, q *db.Queries, autopilotIDs [
 // ── Response types ──────────────────────────────────────────────────────────
 
 type AutopilotResponse struct {
-	ID          string  `json:"id"`
-	WorkspaceID string  `json:"workspace_id"`
-	Title       string  `json:"title"`
-	Description *string `json:"description"`
-	ProjectID   *string `json:"project_id"`
+	ID            string  `json:"id"`
+	WorkspaceID   string  `json:"workspace_id"`
+	Title         string  `json:"title"`
+	Description   *string `json:"description"`
+	ProjectID     *string `json:"project_id"`
+	ParentIssueID *string `json:"parent_issue_id"`
 	// AssigneeType is "agent" or "squad". Path A from MUL-2429: when set
 	// to "squad", AssigneeID points at squad(id) rather than agent(id) and
 	// dispatch resolves to squad.leader_id at run time.
-	AssigneeType       string  `json:"assignee_type"`
-	AssigneeID         string  `json:"assignee_id"`
-	Status             string  `json:"status"`
-	PauseReason        *string `json:"pause_reason"`
+	AssigneeType        string          `json:"assignee_type"`
+	AssigneeID          string          `json:"assignee_id"`
+	Status              string          `json:"status"`
+	PauseReason         *string         `json:"pause_reason"`
 	ExecutionMode       string          `json:"execution_mode"`
 	TargetChatSessionID *string         `json:"target_chat_session_id,omitempty"`
 	QuietHours          json.RawMessage `json:"quiet_hours"`
 	IssueTitleTemplate  *string         `json:"issue_title_template"`
-	CreatedByType      string  `json:"created_by_type"`
-	CreatedByID        string  `json:"created_by_id"`
-	LastRunAt          *string `json:"last_run_at"`
-	CreatedAt          string  `json:"created_at"`
-	UpdatedAt          string  `json:"updated_at"`
+	CreatedByType       string          `json:"created_by_type"`
+	CreatedByID         string          `json:"created_by_id"`
+	LastRunAt           *string         `json:"last_run_at"`
+	CreatedAt           string          `json:"created_at"`
+	UpdatedAt           string          `json:"updated_at"`
 
 	// List-endpoint-only derived fields (absent on the detail/create/update
 	// responses and on older servers — clients must treat them as optional).
@@ -248,6 +250,8 @@ type AutopilotRunResponse struct {
 
 // ── Converters ──────────────────────────────────────────────────────────────
 
+// Workspace broadcasts must not carry a potentially private parent id.
+// Only the visibility-checked HTTP responses populate ParentIssueID.
 func autopilotToResponse(a db.Autopilot, subscribers []db.AutopilotSubscriber) AutopilotResponse {
 	assigneeType := a.AssigneeType
 	if assigneeType == "" {
@@ -265,25 +269,25 @@ func autopilotToResponse(a db.Autopilot, subscribers []db.AutopilotSubscriber) A
 		}
 	}
 	return AutopilotResponse{
-		ID:                 uuidToString(a.ID),
-		WorkspaceID:        uuidToString(a.WorkspaceID),
-		Title:              a.Title,
-		Description:        textToPtr(a.Description),
-		ProjectID:          uuidToPtr(a.ProjectID),
-		AssigneeType:       assigneeType,
-		AssigneeID:         uuidToString(a.AssigneeID),
-		Status:             a.Status,
-		PauseReason:        textToPtr(a.PauseReason),
+		ID:                  uuidToString(a.ID),
+		WorkspaceID:         uuidToString(a.WorkspaceID),
+		Title:               a.Title,
+		Description:         textToPtr(a.Description),
+		ProjectID:           uuidToPtr(a.ProjectID),
+		AssigneeType:        assigneeType,
+		AssigneeID:          uuidToString(a.AssigneeID),
+		Status:              a.Status,
+		PauseReason:         textToPtr(a.PauseReason),
 		ExecutionMode:       a.ExecutionMode,
 		TargetChatSessionID: uuidToPtr(a.TargetChatSessionID),
 		QuietHours:          a.QuietHours,
 		IssueTitleTemplate:  textToPtr(a.IssueTitleTemplate),
-		CreatedByType:      a.CreatedByType,
-		CreatedByID:        uuidToString(a.CreatedByID),
-		LastRunAt:          timestampToPtr(a.LastRunAt),
-		CreatedAt:          timestampToString(a.CreatedAt),
-		UpdatedAt:          timestampToString(a.UpdatedAt),
-		Subscribers:        subResp,
+		CreatedByType:       a.CreatedByType,
+		CreatedByID:         uuidToString(a.CreatedByID),
+		LastRunAt:           timestampToPtr(a.LastRunAt),
+		CreatedAt:           timestampToString(a.CreatedAt),
+		UpdatedAt:           timestampToString(a.UpdatedAt),
+		Subscribers:         subResp,
 	}
 }
 
@@ -432,13 +436,14 @@ func runToResponseSlim(r db.ListAutopilotRunsRow) AutopilotRunResponse {
 // ── Request types ───────────────────────────────────────────────────────────
 
 type CreateAutopilotRequest struct {
-	Title       string  `json:"title"`
-	Description *string `json:"description"`
-	ProjectID   *string `json:"project_id"`
+	Title         string  `json:"title"`
+	Description   *string `json:"description"`
+	ProjectID     *string `json:"project_id"`
+	ParentIssueID *string `json:"parent_issue_id"`
 	// AssigneeType is optional and defaults to "agent" — preserves backward
 	// compatibility with desktop clients shipped before MUL-2429.
-	AssigneeType       *string           `json:"assignee_type"`
-	AssigneeID         string            `json:"assignee_id"`
+	AssigneeType        *string                    `json:"assignee_type"`
+	AssigneeID          string                     `json:"assignee_id"`
 	ExecutionMode       string                     `json:"execution_mode"`
 	TargetChatSessionID *string                    `json:"target_chat_session_id,omitempty"`
 	QuietHours          *service.CheckinQuietHours `json:"quiet_hours,omitempty"`
@@ -450,6 +455,7 @@ type UpdateAutopilotRequest struct {
 	Title               *string                    `json:"title"`
 	Description         *string                    `json:"description"`
 	ProjectID           *string                    `json:"project_id"`
+	ParentIssueID       *string                    `json:"parent_issue_id"`
 	AssigneeType        *string                    `json:"assignee_type"`
 	AssigneeID          *string                    `json:"assignee_id"`
 	Status              *string                    `json:"status"`
@@ -540,7 +546,7 @@ func (h *Handler) ListAutopilots(w http.ResponseWriter, r *http.Request) {
 	if !hidden.Empty() {
 		visible := autopilots[:0:0]
 		for _, row := range autopilots {
-			if hidden.CanSeeProject(row.Autopilot.ProjectID) {
+			if hidden.CanSeeProject(row.Autopilot.ProjectID) && (!row.Autopilot.ParentIssueID.Valid || hidden.CanSeeProject(row.ParentProjectID)) {
 				visible = append(visible, row)
 			}
 		}
@@ -609,6 +615,7 @@ func (h *Handler) ListAutopilots(w http.ResponseWriter, r *http.Request) {
 	resp := make([]AutopilotResponse, len(autopilots))
 	for i, row := range autopilots {
 		r := autopilotToResponse(row.Autopilot, subsByAutopilot[uuidToString(row.Autopilot.ID)])
+		r.ParentIssueID = uuidToPtr(row.Autopilot.ParentIssueID)
 		r.TriggerKinds = row.TriggerKinds
 		r.Schedules = schedulesByAutopilot[row.Autopilot.ID]
 		if row.NextRunAt.Valid {
@@ -646,6 +653,7 @@ func (h *Handler) GetAutopilot(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	resp := autopilotToResponse(autopilot, subs)
+	resp.ParentIssueID = uuidToPtr(autopilot.ParentIssueID)
 
 	// Resolve the acting caller's write access once: it both stamps can_write and
 	// gates webhook-secret exposure. Webhook tokens are trigger-granting
@@ -722,7 +730,8 @@ func (h *Handler) loadAutopilotInWorkspace(w http.ResponseWriter, r *http.Reques
 	// An autopilot on a private project (MUL-8472) is part of that project:
 	// its prompt, runs and triggers answer like a missing autopilot to anyone
 	// who cannot see the project.
-	if !h.requireProjectVisible(w, r, workspaceID, autopilot.ProjectID, http.StatusNotFound, "autopilot not found") {
+	if !h.requireProjectVisible(w, r, workspaceID, autopilot.ProjectID, http.StatusNotFound, "autopilot not found") ||
+		!h.requireIssueIDVisible(w, r, workspaceID, autopilot.ParentIssueID, http.StatusNotFound, "autopilot not found") {
 		return db.Autopilot{}, false
 	}
 	return autopilot, true
@@ -986,6 +995,14 @@ func (h *Handler) CreateAutopilot(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	var parentID pgtype.UUID
+	if req.ParentIssueID != nil {
+		parentID, ok = parseUUIDOrBadRequest(w, *req.ParentIssueID, "parent_issue_id")
+		if !ok {
+			return
+		}
+	}
+
 	// Parse before insert so a malformed payload doesn't open a transaction.
 	subscribers, ok := parseAutopilotSubscribers(w, req.Subscribers)
 	if !ok {
@@ -1009,7 +1026,14 @@ func (h *Handler) CreateAutopilot(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if !lockAutopilotProject(w, r, qtx, projectID, wsUUID) {
+	if parentID.Valid {
+		if !h.validateAutopilotParent(w, r, qtx, actor, db.Autopilot{
+			WorkspaceID: wsUUID, ProjectID: projectID, ParentIssueID: parentID,
+			ExecutionMode: req.ExecutionMode, AssigneeType: assigneeType, AssigneeID: assigneeUUID,
+		}) {
+			return
+		}
+	} else if !lockAutopilotProject(w, r, qtx, projectID, wsUUID) {
 		return
 	}
 
@@ -1056,6 +1080,7 @@ func (h *Handler) CreateAutopilot(w http.ResponseWriter, r *http.Request) {
 		Description:         ptrToText(req.Description),
 		IssueTitleTemplate:  ptrToText(req.IssueTitleTemplate),
 		ProjectID:           projectID,
+		ParentIssueID:       parentID,
 		TargetChatSessionID: targetChatSessionID,
 		QuietHours:          req.QuietHours.JSON(),
 	})
@@ -1093,6 +1118,7 @@ func (h *Handler) CreateAutopilot(w http.ResponseWriter, r *http.Request) {
 
 	resp := autopilotToResponse(autopilot, subs)
 	h.publish(protocol.EventAutopilotCreated, workspaceID, "member", userID, map[string]any{"autopilot": resp})
+	resp.ParentIssueID = uuidToPtr(autopilot.ParentIssueID)
 	obsmetrics.RecordEvent(h.Analytics, h.Metrics, analytics.AutopilotCreated(
 		userID,
 		workspaceID,
@@ -1218,6 +1244,7 @@ func (h *Handler) UpdateAutopilot(w http.ResponseWriter, r *http.Request) {
 		AssigneeID:          prev.AssigneeID,
 		IssueTitleTemplate:  prev.IssueTitleTemplate,
 		ProjectID:           prev.ProjectID,
+		ParentIssueID:       prev.ParentIssueID,
 		TargetChatSessionID: prev.TargetChatSessionID,
 	}
 	if _, ok := rawFields["target_chat_session_id"]; ok {
@@ -1274,6 +1301,15 @@ func (h *Handler) UpdateAutopilot(w http.ResponseWriter, r *http.Request) {
 		}
 		params.QuietHoursSet = true
 		params.QuietHours = req.QuietHours.JSON()
+	}
+	if _, set := rawFields["parent_issue_id"]; set {
+		params.ParentIssueID = pgtype.UUID{}
+		if req.ParentIssueID != nil {
+			params.ParentIssueID, ok = parseUUIDOrBadRequest(w, *req.ParentIssueID, "parent_issue_id")
+			if !ok {
+				return
+			}
+		}
 	}
 	if _, ok := rawFields["project_id"]; ok {
 		projectID, ok := h.parseAutopilotProjectID(w, r, req.ProjectID, prev.WorkspaceID)
@@ -1372,7 +1408,14 @@ func (h *Handler) UpdateAutopilot(w http.ResponseWriter, r *http.Request) {
 	// paused autopilot in place stays allowed.
 	projectChanged := params.ProjectID != prev.ProjectID
 	resuming := nextStatus == "active" && prev.Status != "active"
-	if (projectChanged || resuming || nextExecutionMode == "chat_turn") && !lockAutopilotProject(w, r, qtx, params.ProjectID, prev.WorkspaceID) {
+	if params.ParentIssueID.Valid && (req.ParentIssueID != nil || projectChanged || resuming || typeSent || idSent || nextExecutionMode != "create_issue") {
+		if !h.validateAutopilotParent(w, r, qtx, actor, db.Autopilot{
+			WorkspaceID: prev.WorkspaceID, ProjectID: params.ProjectID, ParentIssueID: params.ParentIssueID,
+			ExecutionMode: nextExecutionMode, AssigneeType: nextType, AssigneeID: nextID,
+		}) {
+			return
+		}
+	} else if (projectChanged || resuming || nextExecutionMode == "chat_turn") && !lockAutopilotProject(w, r, qtx, params.ProjectID, prev.WorkspaceID) {
 		return
 	}
 	if nextExecutionMode == "chat_turn" {
@@ -1414,7 +1457,7 @@ func (h *Handler) UpdateAutopilot(w http.ResponseWriter, r *http.Request) {
 	// the autopilot at a project that no longer exists (MUL-11572).
 	if lockedPrev.UpdatedAt.Valid != prev.UpdatedAt.Valid ||
 		(lockedPrev.UpdatedAt.Valid && !lockedPrev.UpdatedAt.Time.Equal(prev.UpdatedAt.Time)) ||
-		lockedPrev.ProjectID != prev.ProjectID {
+		lockedPrev.ProjectID != prev.ProjectID || lockedPrev.ParentIssueID != prev.ParentIssueID {
 		writeJSON(w, http.StatusConflict, map[string]any{
 			"error": "the autopilot changed while it was being edited; reload and try again.",
 			"code":  "autopilot_update_conflict",
@@ -1494,6 +1537,7 @@ func (h *Handler) UpdateAutopilot(w http.ResponseWriter, r *http.Request) {
 	}
 	resp := autopilotToResponse(autopilot, subs)
 	h.publish(protocol.EventAutopilotUpdated, workspaceID, "member", userID, map[string]any{"autopilot": resp})
+	resp.ParentIssueID = uuidToPtr(autopilot.ParentIssueID)
 	writeJSON(w, http.StatusOK, resp)
 }
 
@@ -1651,6 +1695,32 @@ func (h *Handler) recordAutopilotRuleVersion(ctx context.Context, q *db.Queries,
 	return service.RecordAutopilotRuleVersion(ctx, q, ap, publishedByType, publishedByID)
 }
 
+func (h *Handler) validateAutopilotParent(w http.ResponseWriter, r *http.Request, q *db.Queries, actor db.Member, ap db.Autopilot) bool {
+	if ap.ExecutionMode != "create_issue" {
+		writeError(w, http.StatusBadRequest, "parent_issue_id requires create_issue mode; clear it before switching modes")
+		return false
+	}
+	const unavailable = "parent issue not found in this workspace"
+	if !h.requireIssueIDVisible(w, r, uuidToString(ap.WorkspaceID), ap.ParentIssueID, http.StatusBadRequest, unavailable) {
+		return false
+	}
+	_, err := service.LockAutopilotParent(r.Context(), q, ap, actor.UserID)
+	var workflowErr *issueworkflow.NotInWorkflowError
+	switch {
+	case err == nil:
+		return true
+	case errors.Is(err, pgx.ErrNoRows), errors.Is(err, service.ErrParentIssueNotFound), errors.Is(err, service.ErrProjectAccessDenied):
+		writeError(w, http.StatusBadRequest, unavailable)
+	case errors.Is(err, service.ErrProjectArchived):
+		writeProjectArchived(w)
+	case errors.As(err, &workflowErr):
+		writeIssueWorkflowError(w, err)
+	default:
+		writeError(w, http.StatusInternalServerError, "failed to validate parent issue")
+	}
+	return false
+}
+
 func (h *Handler) parseAutopilotProjectID(
 	w http.ResponseWriter,
 	r *http.Request,
@@ -1700,7 +1770,8 @@ func (h *Handler) DeleteAutopilot(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "autopilot not found")
 		return
 	}
-	if !h.requireProjectVisible(w, r, workspaceID, ap.ProjectID, http.StatusNotFound, "autopilot not found") {
+	if !h.requireProjectVisible(w, r, workspaceID, ap.ProjectID, http.StatusNotFound, "autopilot not found") ||
+		!h.requireIssueIDVisible(w, r, workspaceID, ap.ParentIssueID, http.StatusNotFound, "autopilot not found") {
 		return
 	}
 	actor, ok := h.requireAutopilotWrite(w, r, ap, workspaceID)
@@ -2456,7 +2527,8 @@ func (h *Handler) DeleteAutopilotTrigger(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusNotFound, "autopilot not found")
 		return
 	}
-	if !h.requireProjectVisible(w, r, workspaceID, ap.ProjectID, http.StatusNotFound, "autopilot not found") {
+	if !h.requireProjectVisible(w, r, workspaceID, ap.ProjectID, http.StatusNotFound, "autopilot not found") ||
+		!h.requireIssueIDVisible(w, r, workspaceID, ap.ParentIssueID, http.StatusNotFound, "autopilot not found") {
 		return
 	}
 	actor, ok := h.requireAutopilotWrite(w, r, ap, workspaceID)

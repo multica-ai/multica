@@ -1,6 +1,6 @@
 import { useImperativeHandle, useRef, useState } from "react";
-import { describe, it, expect, vi, beforeEach } from "vitest";
-import { screen, waitFor, within } from "@testing-library/react";
+import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
+import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { AutopilotExecutionMode, AutopilotTrigger } from "@multica/core/types";
@@ -69,6 +69,24 @@ vi.mock("@multica/core/autopilots/mutations", () => ({
 }));
 
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+
+vi.mock("../../modals/issue-picker-modal", () => ({
+  IssuePickerModal: ({ open, onSelect, onOpenChange }: {
+    open: boolean;
+    onSelect: (issue: { id: string }) => void;
+    onOpenChange: (open: boolean) => void;
+  }) => open && (
+    <button type="button" onClick={() => { onSelect({ id: "parent-2" }); onOpenChange(false); }}>
+      Pick collection
+    </button>
+  ),
+}));
+vi.mock("@multica/core/issues/queries", () => ({
+  issueDetailOptions: (_ws: string, id: string) => ({
+    queryKey: ["issue", id],
+    queryFn: async () => ({ id, title: "Collection", identifier: "OPS-21" }),
+  }),
+}));
 
 vi.mock("../../editor", () => ({
   TitleEditor: ({ ref, defaultValue, placeholder, onChange, onSubmit }: any) => {
@@ -164,6 +182,8 @@ function trigger(overrides: Partial<AutopilotTrigger> = {}): AutopilotTrigger {
     ...overrides,
   };
 }
+
+afterEach(cleanup);
 
 // Regression cover for MUL-6681 (GH #7550): project binding for run_only & edit flows.
 describe("AutopilotDialog project section", () => {
@@ -328,6 +348,31 @@ describe("AutopilotDialog project section", () => {
       id: AUTOPILOT_ID,
       title: "Push fleet repo to GitHub v2",
     });
+  });
+
+  it("sets a parent when creating an issue automation", async () => {
+    const user = userEvent.setup();
+    renderCreateDialog();
+    expect(screen.queryByText("Parent issue")).toBeNull();
+    await user.type(screen.getByLabelText("title"), "Collect reports");
+    await user.click(screen.getByRole("button", { name: /Create issue/ }));
+    await user.click(screen.getByRole("button", { name: /Set parent issue/ }));
+    await user.click(screen.getByRole("button", { name: "Pick collection" }));
+    await user.click(screen.getByRole("button", { name: "Create autopilot" }));
+    await waitFor(() => expect(mockCreateAutopilot).toHaveBeenCalledWith(expect.objectContaining({
+      execution_mode: "create_issue", parent_issue_id: "parent-2",
+    })));
+  });
+
+  it.each(["Remove parent issue", "Run only"])("clears the parent on %s", async (action) => {
+    const user = userEvent.setup();
+    renderEditDialog("create_issue", null, { parent_issue_id: "parent-1" });
+    expect(await screen.findByText("OPS-21 Collection")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: new RegExp(action) }));
+    await user.click(saveButton());
+    await waitFor(() => expect(mockUpdateAutopilot).toHaveBeenCalledWith(expect.objectContaining({
+      parent_issue_id: null,
+    })));
   });
 
   it("sends every field the user changed", async () => {

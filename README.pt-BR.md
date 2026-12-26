@@ -115,7 +115,7 @@ Como ele se compara: [Linear e Jira](https://multica.ai/docs/pt-BR/compare/linea
 </p>
 
 - **[Atribua uma tarefa](https://multica.ai/docs/pt-BR/assigning-issues) →** Escolha um agente como responsável do mesmo jeito que escolheria um colega — ele toca o trabalho a partir daí.
-- **[Automações](https://multica.ai/docs/pt-BR/autopilots) →** Rode dailies, auditorias e relatórios via cron — sem precisar lembrar ninguém.
+- **[Automações](https://multica.ai/docs/pt-BR/autopilots) →** Agende reuniões diárias, auditorias e relatórios com cron e agrupe as tarefas criadas sob uma tarefa principal.
 - **[Chat](https://multica.ai/docs/pt-BR/chat) →** Faça uma pergunta ao seu espaço de trabalho ou inicie uma ação sem precisar abrir uma tarefa.
 - **[Projetos](https://multica.ai/docs/pt-BR/projects) →** Agrupe o trabalho e anexe os repositórios e documentos que os agentes precisam como contexto.
 

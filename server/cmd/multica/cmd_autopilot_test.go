@@ -23,6 +23,7 @@ func newAutopilotCreateTestCmd() *cobra.Command {
 	cmd.Flags().String("squad-id", "", "")
 	cmd.Flags().String("mode", "", "")
 	cmd.Flags().String("project", "", "")
+	cmd.Flags().String("parent-issue", "", "")
 	cmd.Flags().String("issue-title-template", "", "")
 	cmd.Flags().StringArray("subscriber", nil, "")
 	cmd.Flags().String("output", "json", "")
@@ -37,6 +38,7 @@ func newAutopilotUpdateTestCmd() *cobra.Command {
 	cmd.Flags().String("squad", "", "")
 	cmd.Flags().String("squad-id", "", "")
 	cmd.Flags().String("project", "", "")
+	cmd.Flags().String("parent-issue", "", "")
 	cmd.Flags().String("status", "", "")
 	cmd.Flags().String("mode", "", "")
 	cmd.Flags().String("issue-title-template", "", "")
@@ -1634,5 +1636,57 @@ func TestRunAutopilotDeliveriesShowsIgnoredReason(t *testing.T) {
 	}
 	if len(got.Deliveries) != 2 || got.Deliveries[0]["payload_condition_failure"] == nil {
 		t.Fatalf("json output dropped payload_condition_failure:\n%s", out)
+	}
+}
+
+func TestAutopilotParentIssueFlag(t *testing.T) {
+	const parent = "11111111-1111-1111-1111-111111111111"
+	const second = "22222222-2222-2222-2222-222222222222"
+	const apID = "33333333-3333-3333-3333-333333333333"
+	var bodies []map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/issues/OPS-21":
+			json.NewEncoder(w).Encode(map[string]string{"id": parent, "identifier": "OPS-21"})
+		case "/api/autopilots", "/api/autopilots/" + apID:
+			var body map[string]any
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				t.Error(err)
+			}
+			bodies = append(bodies, body)
+			json.NewEncoder(w).Encode(body)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	t.Setenv("MULTICA_SERVER_URL", srv.URL)
+	t.Setenv("MULTICA_WORKSPACE_ID", "ws-1")
+	t.Setenv("MULTICA_TOKEN", "mat_test-token")
+	cmd := newAutopilotCreateTestCmd()
+	for k, v := range map[string]string{"title": "Reports", "mode": "create_issue", "agent": apID, "parent-issue": "OPS-21"} {
+		if err := cmd.Flags().Set(k, v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := runAutopilotCreate(cmd, nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, edit := range [][2]string{{"title", "Other"}, {"parent-issue", second}, {"parent-issue", ""}} {
+		cmd = newAutopilotUpdateTestCmd()
+		if err := cmd.Flags().Set(edit[0], edit[1]); err != nil {
+			t.Fatal(err)
+		}
+		if err := runAutopilotUpdate(cmd, []string{apID}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(bodies) != 4 || bodies[0]["parent_issue_id"] != parent || bodies[2]["parent_issue_id"] != second {
+		t.Fatalf("unexpected writes: %v", bodies)
+	}
+	_, omitted := bodies[1]["parent_issue_id"]
+	cleared, present := bodies[3]["parent_issue_id"]
+	if omitted || !present || cleared != nil {
+		t.Fatalf("omission or clear: %v", bodies)
 	}
 }

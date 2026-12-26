@@ -3644,7 +3644,7 @@ export const EMPTY_LIST_WEBHOOK_DELIVERIES_RESPONSE: ListWebhookDeliveriesRespon
 // last_run_status / schedules) are list-endpoint-only and absent on older
 // servers — optional by contract, the list renders "—" without them.
 
-const AutopilotListItemSchema = z.object({
+export const AutopilotSchema = z.object({
   id: z.string(),
   workspace_id: z.string(),
   title: z.string(),
@@ -3657,6 +3657,7 @@ const AutopilotListItemSchema = z.object({
   status: z.string(),
   execution_mode: z.string(),
   issue_title_template: z.string().nullable().optional(),
+  parent_issue_id: z.string().nullish().catch(undefined),
   created_by_type: z.string(),
   created_by_id: z.string(),
   last_run_at: z.string().nullable().optional(),
@@ -3676,8 +3677,13 @@ const AutopilotListItemSchema = z.object({
   can_manage_access: z.boolean().optional(),
 }).loose();
 
+export const GetAutopilotResponseSchema = z.object({
+  autopilot: AutopilotSchema,
+  triggers: z.array(z.looseObject({})).default([]),
+}).loose();
+
 export const ListAutopilotsResponseSchema = z.object({
-  autopilots: z.array(AutopilotListItemSchema).default([]),
+  autopilots: z.array(AutopilotSchema).default([]),
   total: z.number().default(0),
 }).loose();
 

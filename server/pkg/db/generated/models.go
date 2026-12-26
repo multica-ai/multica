@@ -360,6 +360,7 @@ type Autopilot struct {
 	PauseReason         pgtype.Text        `json:"pause_reason"`
 	TargetChatSessionID pgtype.UUID        `json:"target_chat_session_id"`
 	QuietHours          []byte             `json:"quiet_hours"`
+	ParentIssueID       pgtype.UUID        `json:"parent_issue_id"`
 }
 
 type AutopilotCollaborator struct {
