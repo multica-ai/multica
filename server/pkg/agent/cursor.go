@@ -58,6 +58,30 @@ func (b *cursorBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 // transport's session store, whether the run just created it or the CLI
 // echoed it back on a resume.
 func (b *cursorBackend) executePrintCursor(ctx context.Context, execPath, prompt string, opts ExecOptions) (*Session, error) {
+	var mcpBinding *SessionMCPBinding
+	if opts.PrepareSessionMCP != nil {
+		binding, err := opts.PrepareSessionMCP(false)
+		if err != nil {
+			return nil, err
+		}
+		mcpBinding = binding
+		opts.McpConfig = binding.McpConfig
+	}
+	envMap, cleanupColdGH, err := prepareFallbackColdManagedGHEnv(b.cfg.Env)
+	if err != nil {
+		releaseSessionMCPBinding(mcpBinding)
+		return nil, err
+	}
+	var cleanupOnce sync.Once
+	cleanupCold := func() {
+		cleanupOnce.Do(func() {
+			if cleanupColdGH != nil {
+				cleanupColdGH()
+			}
+			releaseSessionMCPBinding(mcpBinding)
+		})
+	}
+
 	execName := b.cfg.ExecutablePath
 	if execName == "" {
 		execName = "cursor-agent"
@@ -73,16 +97,18 @@ func (b *cursorBackend) executePrintCursor(ctx context.Context, execPath, prompt
 	if opts.Cwd != "" {
 		cmd.Dir = opts.Cwd
 	}
-	cmd.Env = buildEnv(b.cfg.Env)
+	cmd.Env = buildEnv(envMap)
 
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		cancel()
+		cleanupCold()
 		return nil, fmt.Errorf("cursor stdout pipe: %w", err)
 	}
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		cancel()
+		cleanupCold()
 		return nil, fmt.Errorf("cursor stdin pipe: %w", err)
 	}
 	var closeStdinOnce sync.Once
@@ -107,6 +133,7 @@ func (b *cursorBackend) executePrintCursor(ctx context.Context, execPath, prompt
 		supplements.close()
 		closeStdin()
 		cancel()
+		cleanupCold()
 		return nil, fmt.Errorf("start cursor-agent: %w", err)
 	}
 
@@ -539,7 +566,7 @@ func (b *cursorBackend) executePrintCursor(ctx context.Context, execPath, prompt
 		}
 		session.SupplementReady = func() bool { return runCtx.Err() == nil }
 	}
-	return session, nil
+	return wrapSessionCleanup(session, cleanupCold), nil
 }
 
 const cursorIncompleteFinalizationWarning = "actions completed before finalization may already have taken effect"

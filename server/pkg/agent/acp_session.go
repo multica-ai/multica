@@ -210,3 +210,24 @@ func classifyACPResumeFailure(runCtx context.Context, backend, rpc string, err e
 	}
 	return "failed", errText, true
 }
+
+// acpTurnPromptWithFallback selects the prompt text for an ACP turn. When the
+// daemon expected a resumed session (opts.ResumeExpected) and the session did
+// not land on the requested conversation (silent session rebind on
+// session/load or session/resume, or an in-process fresh fallback), it swaps
+// in opts.FreshFallbackPrompt (restoring full identity/git/apps baselines
+// omitted by the session context ledger) and prepends
+// opts.ResumeContinuityNotice if non-empty.
+func acpTurnPromptWithFallback(prompt string, opts ExecOptions, resumeLanded bool) string {
+	if !opts.ResumeExpected || resumeLanded {
+		return prompt
+	}
+	base := prompt
+	if opts.FreshFallbackPrompt != "" {
+		base = opts.FreshFallbackPrompt
+	}
+	if opts.ResumeContinuityNotice != "" {
+		return opts.ResumeContinuityNotice + base
+	}
+	return base
+}

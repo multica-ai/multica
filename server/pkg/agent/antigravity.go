@@ -16,6 +16,7 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/multica-ai/multica/server/pkg/taskfailure"
@@ -714,6 +715,36 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 		}
 	}
 
+	var mcpBinding *SessionMCPBinding
+	if opts.PrepareSessionMCP != nil {
+		binding, err := opts.PrepareSessionMCP(false)
+		if err != nil {
+			return nil, err
+		}
+		mcpBinding = binding
+		opts.McpConfig = binding.McpConfig
+	}
+	envMap, cleanupColdGH, err := prepareFallbackColdManagedGHEnv(b.cfg.Env)
+	if err != nil {
+		releaseSessionMCPBinding(mcpBinding)
+		return nil, err
+	}
+	var cleanupOnce sync.Once
+	cleanupCold := func() {
+		cleanupOnce.Do(func() {
+			if cleanupColdGH != nil {
+				cleanupColdGH()
+			}
+			releaseSessionMCPBinding(mcpBinding)
+		})
+	}
+	keepCleanup := false
+	defer func() {
+		if !keepCleanup {
+			cleanupCold()
+		}
+	}()
+
 	mcpDir, mcpNotice, err := b.prepareAntigravityMcp(opts)
 	if err != nil {
 		return nil, err
@@ -754,7 +785,7 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 	if opts.Cwd != "" {
 		cmd.Dir = opts.Cwd
 	}
-	cmd.Env = antigravityEnv(buildEnv(b.cfg.Env))
+	cmd.Env = antigravityEnv(buildEnv(envMap))
 
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
@@ -1114,7 +1145,8 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 		}
 		session.SupplementReady = func() bool { return runCtx.Err() == nil }
 	}
-	return session, nil
+	keepCleanup = true
+	return wrapSessionCleanup(session, cleanupCold), nil
 }
 
 // antigravityConversationIDRe matches the glog line printmode.go writes when

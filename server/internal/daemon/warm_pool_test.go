@@ -16,12 +16,12 @@ func TestSelectTaskWarmPoolDisablesCustomProfileCommands(t *testing.T) {
 	})
 	defer pool.Close()
 
-	for _, provider := range []string{"claude", "codex"} {
+	for _, provider := range []string{"claude", "codex", "cursor", "antigravity"} {
 		if got := selectTaskWarmPool(pool, provider, false, false); got != pool {
 			t.Fatalf("selectTaskWarmPool(pool, %q, false, false) = %v, want %v", provider, got, pool)
 		}
 	}
-	for _, provider := range []string{"opencode", "hermes", "gemini", "cursor"} {
+	for _, provider := range []string{"opencode", "hermes", "gemini"} {
 		if got := selectTaskWarmPool(pool, provider, false, false); got != nil {
 			t.Fatalf("selectTaskWarmPool(pool, %q, false, false) = %v, want nil for non-pooled provider", provider, got)
 		}

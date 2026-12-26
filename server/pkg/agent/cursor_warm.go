@@ -227,15 +227,17 @@ func (b *cursorBackend) executeWarmCursor(ctx context.Context, execPath, prompt 
 	if opts.ResumeSessionID != "" && readCursorSessionTransport(opts.Cwd, opts.ResumeSessionID) == cursorTransportPrint {
 		return b.resumeCursorViaPrint(ctx, execPath, prompt, opts, started, "recorded in the print store")
 	}
-	proc, warmHit, err := b.acquireWarmCursor(execPath, opts)
+	proc, mcpBinding, spawnOpts, warmHit, err := b.acquireWarmCursor(execPath, opts)
 	if err != nil {
 		return nil, err
 	}
 
-	turn, turnErr := proc.runTurn(ctx, prompt, opts)
+	turn, turnErr := proc.runTurn(ctx, prompt, spawnOpts)
 	if turnErr != nil {
 		// The process could not take this turn at all (dead process, invalid
 		// mcp_config): it holds nothing reusable.
+		proc.clearTaskEnv()
+		releaseSessionMCPBinding(mcpBinding)
 		proc.Close()
 		if errors.Is(turnErr, errCursorSessionLost) {
 			// The ACP transport refused the recorded id. What that verdict is
@@ -277,9 +279,15 @@ func (b *cursorBackend) executeWarmCursor(ctx context.Context, execPath, prompt 
 				)
 				freshOpts := opts
 				freshOpts.ResumeSessionID = ""
+				freshOpts.ResumeExpected = false
+				freshOpts.ResumeContinuityNotice = ""
+				freshOpts.FreshFallbackPrompt = ""
 				freshPrompt := prompt
+				if opts.FreshFallbackPrompt != "" {
+					freshPrompt = opts.FreshFallbackPrompt
+				}
 				if opts.ResumeContinuityNotice != "" {
-					freshPrompt = opts.ResumeContinuityNotice + "\n\n" + prompt
+					freshPrompt = opts.ResumeContinuityNotice + "\n\n" + freshPrompt
 				}
 				return b.executeWarmCursor(ctx, execPath, freshPrompt, freshOpts)
 			}
@@ -312,14 +320,31 @@ func (b *cursorBackend) executeWarmCursor(ctx context.Context, execPath, prompt 
 	out := &Session{Messages: turn.Messages, Result: resCh}
 	go func() {
 		res := <-turn.Result
+		proc.clearTaskEnv()
+		if mcpBinding != nil && mcpBinding.Unbind != nil {
+			mcpBinding.Unbind()
+		}
 		parked := res.Status == "completed" && res.SessionID != "" && proc.Alive()
 		if parked {
-			proc.clearTaskEnv()
+			// Attach the already-unbound slot before publishing proc to
+			// WarmPool so an immediate follow-up turn sees the slot ready.
+			if mcpBinding != nil && mcpBinding.Finish != nil {
+				mcpBinding.Finish(true, res.SessionID)
+			}
 			parked = b.cfg.WarmPool.Park("cursor", res.SessionID, proc)
-		}
-		if !parked {
+			if !parked {
+				proc.Close()
+				if mcpBinding != nil && mcpBinding.Finish != nil {
+					mcpBinding.Finish(false, "")
+				}
+			}
+		} else {
 			proc.Close()
+			if mcpBinding != nil && mcpBinding.Finish != nil {
+				mcpBinding.Finish(false, "")
+			}
 		}
+		res.Parked = parked
 		b.cfg.Logger.Info("cursor finished",
 			"pid", proc.cmd.Process.Pid,
 			"warm_hit", warmHit,
@@ -370,9 +395,10 @@ func cursorACPModelUnavailable(sessionResult json.RawMessage, model string) bool
 }
 
 // acquireWarmCursor checks out the process parked for opts.ResumeSessionID,
-// refreshing its task-env overlay with this turn's credentials, or spawns a
-// fresh pooled process.
-func (b *cursorBackend) acquireWarmCursor(execPath string, opts ExecOptions) (*cursorWarmProcess, bool, error) {
+// refreshing its task-env overlay with this turn's credentials and binding the
+// daemon session MCP slot, or spawns a fresh pooled process with an isolated
+// slot.
+func (b *cursorBackend) acquireWarmCursor(execPath string, opts ExecOptions) (*cursorWarmProcess, *SessionMCPBinding, ExecOptions, bool, error) {
 	envMap := cursorWarmEnvSliceToMap(buildEnv(b.cfg.Env))
 	fingerprint := cursorWarmFingerprint(execPath, opts, envMap)
 
@@ -381,9 +407,26 @@ func (b *cursorBackend) acquireWarmCursor(execPath string, opts ExecOptions) (*c
 			if proc, ok := acquired.(*cursorWarmProcess); ok {
 				if err := WriteTaskEnvFile(proc.taskEnvFile, b.cfg.Env); err != nil {
 					b.cfg.Logger.Warn("warm cursor: failed to refresh task env overlay; evicting", "error", err)
+					proc.clearTaskEnv()
 					proc.Close()
+					b.cfg.WarmPool.notifyEvict("cursor", opts.ResumeSessionID)
+				} else if opts.PrepareSessionMCP != nil {
+					binding, bindErr := opts.PrepareSessionMCP(true)
+					if bindErr != nil {
+						b.cfg.Logger.Info("cursor warm MCP slot unavailable; spawning a fresh process",
+							"session_id", opts.ResumeSessionID,
+							"error", bindErr,
+						)
+						proc.clearTaskEnv()
+						proc.Close()
+						b.cfg.WarmPool.notifyEvict("cursor", opts.ResumeSessionID)
+					} else {
+						hitOpts := opts
+						hitOpts.McpConfig = binding.McpConfig
+						return proc, binding, hitOpts, true, nil
+					}
 				} else {
-					return proc, true, nil
+					return proc, nil, opts, true, nil
 				}
 			} else {
 				// Not ours; nothing of this shape should ever be parked under
@@ -393,11 +436,24 @@ func (b *cursorBackend) acquireWarmCursor(execPath string, opts ExecOptions) (*c
 		}
 	}
 
-	proc, err := b.spawnWarmCursor(execPath, opts, envMap, fingerprint)
-	if err != nil {
-		return nil, false, err
+	spawnOpts := opts
+	var mcpBinding *SessionMCPBinding
+	if opts.PrepareSessionMCP != nil {
+		binding, bindErr := opts.PrepareSessionMCP(false)
+		if bindErr != nil {
+			return nil, nil, spawnOpts, false, bindErr
+		}
+		mcpBinding = binding
+		spawnOpts.McpConfig = binding.McpConfig
+		fingerprint = cursorWarmFingerprint(execPath, spawnOpts, envMap)
 	}
-	return proc, false, nil
+
+	proc, err := b.spawnWarmCursor(execPath, spawnOpts, envMap, fingerprint)
+	if err != nil {
+		releaseSessionMCPBinding(mcpBinding)
+		return nil, nil, spawnOpts, false, err
+	}
+	return proc, mcpBinding, spawnOpts, false, nil
 }
 
 // cursorWarmEnvSliceToMap keeps the last assignment of duplicated keys, the
@@ -591,25 +647,10 @@ func (b *cursorBackend) spawnWarmCursor(execPath string, opts ExecOptions, envMa
 		return nil, fmt.Errorf("cursor working directory: %w", err)
 	}
 
-	sessionDir, err := os.MkdirTemp("", "multica-cursor-warm-")
+	sessionDir, taskEnvFile, launchEnv, err := prepareWarmSessionDir("cursor", envMap)
 	if err != nil {
-		return nil, fmt.Errorf("create warm cursor session dir: %w", err)
+		return nil, err
 	}
-	sessionTempDir := filepath.Join(sessionDir, "tmp")
-	if err := os.MkdirAll(sessionTempDir, 0o700); err != nil {
-		_ = os.RemoveAll(sessionDir)
-		return nil, fmt.Errorf("create warm cursor temp dir: %w", err)
-	}
-	taskEnvFile := filepath.Join(sessionDir, "task-env.json")
-	if err := WriteTaskEnvFile(taskEnvFile, b.cfg.Env); err != nil {
-		_ = os.RemoveAll(sessionDir)
-		return nil, fmt.Errorf("write warm cursor task env overlay: %w", err)
-	}
-	// The overlay repointing strips the volatile keys from the static child
-	// environment, adds the overlay pointer, and moves TMPDIR onto the
-	// session dir so per-task temp cleanup cannot pull the rug from under a
-	// parked process.
-	launchEnv := PreparePooledChildEnv(envMap, taskEnvFile, sessionTempDir)
 
 	args := cursorWarmArgs()
 	p := &cursorWarmProcess{
@@ -743,6 +784,7 @@ func (p *cursorWarmProcess) runTurn(ctx context.Context, prompt string, opts Exe
 	startTime := time.Now()
 	firstTurn := p.currentSessionID() == ""
 	sessionID := p.currentSessionID()
+	resumeLanded := true
 
 	// The turn's execution budget covers setup and prompt together — the
 	// one-shot path applies opts.Timeout to the whole process lifetime, so a
@@ -869,9 +911,11 @@ func (p *cursorWarmProcess) runTurn(ctx context.Context, prompt string, opts Exe
 				p.cfg.Logger.Warn("cursor returned a different session id on resume; continuing with the new id",
 					"requested", opts.ResumeSessionID, "actual", resolved)
 			}
+			resumeLanded = !changed
 			sessionID = p.storeSessionID(resolved)
 			sessionResult = loaded
 		} else {
+			resumeLanded = false
 			created, err := p.client.request(setupCtx, "session/new", map[string]any{
 				"cwd":        p.protocolCwd,
 				"mcpServers": mcpServers,
@@ -937,6 +981,8 @@ func (p *cursorWarmProcess) runTurn(ctx context.Context, prompt string, opts Exe
 	// goroutine clears the bridge when the result is decided; turnMu plus one
 	// turn at a time per process keep turns ordered.
 
+	turnPrompt := acpTurnPromptWithFallback(prompt, opts, resumeLanded)
+
 	turnOwned = true
 	go func() {
 		defer cancelTurn()
@@ -961,7 +1007,7 @@ func (p *cursorWarmProcess) runTurn(ctx context.Context, prompt string, opts Exe
 		go func() {
 			_, err := p.client.requestAndNotifySent(context.Background(), "session/prompt", map[string]any{
 				"sessionId": sessionID,
-				"prompt":    []map[string]any{{"type": "text", "text": prompt}},
+				"prompt":    []map[string]any{{"type": "text", "text": turnPrompt}},
 			}, func() { p.promptSent.Store(true) })
 			promptCh <- promptOutcome{err: err}
 		}()

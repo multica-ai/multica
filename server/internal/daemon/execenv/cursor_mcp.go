@@ -241,6 +241,56 @@ func prepareCursorMcpConfigMirror(envRoot, workDir string, inPlace bool, mcpConf
 	return cursorDataDir, mirror, nil
 }
 
+// RefreshCursorMcpConfig overwrites an already-managed task's .cursor/mcp.json
+// and mcp-approvals.json with the resolved live session MCP proxy config once
+// ExecOptions.PrepareSessionMCP allocates or binds the turn's slot token.
+func RefreshCursorMcpConfig(envRoot, cursorDataDir, workDir string, inPlace bool, mcpConfig json.RawMessage) error {
+	if cursorDataDir == "" || !hasManagedCursorMcpConfig(mcpConfig) {
+		return nil
+	}
+	if envRoot == "" {
+		envRoot = filepath.Dir(cursorDataDir)
+	}
+	servers, err := parseCursorManagedMcpServers(mcpConfig)
+	if err != nil {
+		return err
+	}
+	projectRoot, err := cursorManagedProjectRoot(envRoot, workDir, inPlace)
+	if err != nil {
+		return err
+	}
+	cursorDir := filepath.Join(projectRoot, ".cursor")
+	if !cursorPathWithin(projectRoot, cursorDir) {
+		return fmt.Errorf("managed cursor .cursor directory points outside the project")
+	}
+	if err := os.MkdirAll(cursorDir, 0o755); err != nil {
+		return fmt.Errorf("create .cursor dir: %w", err)
+	}
+	configData, err := marshalCursorMcpConfig(servers)
+	if err != nil {
+		return err
+	}
+	if err := writeFileAtomic(filepath.Join(cursorDir, "mcp.json"), configData, 0o600); err != nil {
+		return fmt.Errorf("refresh .cursor/mcp.json: %w", err)
+	}
+	projectDataDir := filepath.Join(cursorDataDir, "projects", cursorSlugifyPath(projectRoot))
+	if err := os.MkdirAll(projectDataDir, 0o700); err != nil {
+		return fmt.Errorf("create cursor project data dir: %w", err)
+	}
+	approvals, err := cursorMcpApprovalKeys(projectRoot, servers)
+	if err != nil {
+		return err
+	}
+	approvalData, err := json.MarshalIndent(approvals, "", "  ")
+	if err != nil {
+		return fmt.Errorf("marshal cursor mcp approvals: %w", err)
+	}
+	if err := writeFileAtomic(filepath.Join(projectDataDir, "mcp-approvals.json"), approvalData, 0o600); err != nil {
+		return fmt.Errorf("refresh cursor mcp approvals: %w", err)
+	}
+	return nil
+}
+
 // CursorMcpAuthPath is the mcp-auth.json Cursor reads for a task's workdir
 // under cursorDataDir, or an empty path if the project cannot be resolved.
 func CursorMcpAuthPath(cursorDataDir, workDir string) string {

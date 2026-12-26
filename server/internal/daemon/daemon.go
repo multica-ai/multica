@@ -9826,7 +9826,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	var unbindSessionMCP func()
 	var activeMCPSlotToken string
 	var buildSessionMCPConfig func(proxyAddr, slotToken string) (json.RawMessage, map[string]sessionMCPRoute, error)
-	usesDeferredSessionMCP := provider == "claude" || provider == "codex"
+	usesDeferredSessionMCP := agent.SupportsWarmPool(provider)
 	if isQuickCreate {
 		// Pin an explicitly empty managed MCP set for runtimes with strict
 		// empty-set isolation so personal MCP servers (e.g. ~/.codex/config.toml,
@@ -9948,7 +9948,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 					return cfg, routes, nil
 				}
 				if usesDeferredSessionMCP {
-					// Claude and Codex consume McpConfig at process-selection time
+					// Warm-pool providers consume McpConfig at process-selection time
 					// via ExecOptions.PrepareSessionMCP. Do NOT allocate or bind a
 					// live slot yet: build a secret-free tentative config here so
 					// pre-launch consumers (sandbox arg scan, context receipt) see
@@ -11189,7 +11189,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			// Peek the parked slot ONLY to construct a fingerprint-matching
 			// tentative McpConfig — NEVER activate or bind credentials yet!
 			// Actual binding happens strictly inside PrepareSessionMCP once
-			// Claude/Codex confirms whether WarmSessionPool.Acquire hit or
+			// the backend confirms whether WarmSessionPool.Acquire hit or
 			// whether a fresh process (or internal retry) is being spawned.
 			var (
 				peekedAddr string
@@ -11226,6 +11226,14 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 						sessionProxy.ReleaseSlot(slotToken)
 					}
 					return nil, buildErr
+				}
+				if provider == "cursor" && env.CursorDataDir != "" {
+					if refreshErr := execenv.RefreshCursorMcpConfig(env.RootDir, env.CursorDataDir, env.WorkDir, env.LocalDirectory, cfg); refreshErr != nil {
+						if !warmHit {
+							sessionProxy.ReleaseSlot(slotToken)
+						}
+						return nil, fmt.Errorf("refresh cursor mcp config: %w", refreshErr)
+					}
 				}
 				unbind, bindErr := sessionProxy.BindTurn(ctx, slotToken, task.ID, routes)
 				if bindErr != nil {

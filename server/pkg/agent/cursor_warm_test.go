@@ -2,6 +2,9 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
@@ -1518,6 +1521,416 @@ func TestCursorWarmParameterizedModelAndReasoning(t *testing.T) {
 					t.Fatalf("ACP must not prompt after cross-parameter drift: %q", string(reqData))
 				}
 			})
+		}
+	})
+}
+
+func TestCursorWarmGHShimRotationAndColdPrintFallback(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell-script fake binary requires a POSIX shell")
+	}
+
+	dir := t.TempDir()
+	realGHDir := filepath.Join(dir, "real-gh-bin")
+	if err := os.MkdirAll(realGHDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	realGH := filepath.Join(realGHDir, "gh")
+	writeTestExecutable(t, realGH, []byte("#!/bin/sh\necho real-gh-called\n"))
+	fakeCLI := filepath.Join(dir, "fake-multica")
+	writeTestExecutable(t, fakeCLI, []byte(`#!/bin/sh
+if [ "$1" = "`+GHRelayHelperArg+`" ]; then
+  tok=$(sed -n 's/.*"GH_TOKEN":"\([^"]*\)".*/\1/p' "$MULTICA_TASK_ENV_FILE")
+else
+  tok="${GH_TOKEN:-}"
+fi
+host_cfg=no
+[ -f "$GH_CONFIG_DIR/hosts.yml" ] && host_cfg=yes
+printf 'arg1=%s tok=%s host_cfg=%s' "$1" "${tok:-EMPTY}" "$host_cfg"
+`))
+	fakeHostCfg := filepath.Join(dir, "host-gh-cfg")
+	if err := os.MkdirAll(fakeHostCfg, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(fakeHostCfg, "hosts.yml"), []byte("github.com:\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GH_CONFIG_DIR", fakeHostCfg)
+	t.Setenv("GH_TOKEN", "ghp_host_should_not_leak")
+
+	overlayCapture := filepath.Join(dir, "overlay-path")
+	spawnLog := filepath.Join(dir, "spawns.log")
+	fakeCursor := filepath.Join(dir, "cursor-agent")
+	writeTestExecutable(t, fakeCursor, []byte(`#!/bin/sh
+if [ "$1" = "acp" ]; then
+  printf '%s\n' "$$" >> '`+spawnLog+`'
+  printf '%s' "$MULTICA_TASK_ENV_FILE" > '`+overlayCapture+`'
+  while IFS= read -r line; do
+    id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+    case "$line" in
+      *'"method":"initialize"'*)
+        printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true}}}\n' "$id"
+        ;;
+      *'"method":"session/new"'*)
+        printf '{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"ses-gh-1","models":{"currentModelId":"composer-2.5"}}}\n' "$id"
+        ;;
+      *'"method":"session/prompt"'*)
+        out=$("$MULTICA_GH_PATH" auth status 2>&1 || true)
+        printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses-gh-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"%s|static=%s"}}}}\n' "$out" "${GH_TOKEN:-EMPTY}"
+        printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn","usage":{"inputTokens":10,"outputTokens":2}}}\n' "$id"
+        ;;
+    esac
+  done
+  exit 0
+fi
+# Cold print fallback (triggered by CustomArgs).
+out=$("$MULTICA_GH_PATH" auth status 2>&1 || true)
+printf '{"type":"assistant","session_id":"print-gh-1","message":{"content":[{"type":"text","text":"%s|cfg=%s"}]}}\n' "$out" "$GH_CONFIG_DIR"
+printf '{"type":"result","session_id":"print-gh-1","result":"%s|cfg=%s","inputTokens":5,"outputTokens":1}\n' "$out" "$GH_CONFIG_DIR"
+`))
+
+	pool := newCursorWarmTestPool(t)
+	mkEnv := func(tok string) map[string]string {
+		return map[string]string{
+			"PATH":                    realGHDir + string(os.PathListSeparator) + os.Getenv("PATH"),
+			"MULTICA_CLI_PATH":        fakeCLI,
+			"MULTICA_MANAGED_GH_AUTH": "1",
+			"GH_TOKEN":                tok,
+		}
+	}
+
+	b1 := newCursorWarmBackend(t, fakeCursor, pool, mkEnv("ghs_cursor_rot_1"), "task-1", "mat_t1")
+	r1 := runCursorWarmTurn(t, b1, dir, "task-1", "", "brief-v1", "")
+	if r1.Status != "completed" || !r1.Parked || !strings.Contains(r1.Output, "arg1="+GHRelayHelperArg+" tok=ghs_cursor_rot_1 host_cfg=no|static=EMPTY") {
+		t.Fatalf("turn 1 = %+v", r1)
+	}
+
+	overlayBytes, err := os.ReadFile(overlayCapture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Idle shim must fail closed once the turn parked and cleared task-env.json.
+	t.Setenv(TaskEnvFileEnv, string(overlayBytes))
+	if code := RunGHRelay([]string{realGH, "auth", "status"}); code == 0 {
+		t.Fatal("RunGHRelay must fail closed while cursor process is idle")
+	}
+
+	b2 := newCursorWarmBackend(t, fakeCursor, pool, mkEnv("ghs_cursor_rot_2"), "task-2", "mat_t2")
+	r2 := runCursorWarmTurn(t, b2, dir, "task-2", r1.SessionID, "brief-v1", "")
+	if r2.Status != "completed" || !r2.Parked || !strings.Contains(r2.Output, "arg1="+GHRelayHelperArg+" tok=ghs_cursor_rot_2 host_cfg=no|static=EMPTY") {
+		t.Fatalf("turn 2 = %+v", r2)
+	}
+	if n := countFileLines(t, spawnLog); n != 1 {
+		t.Fatalf("spawns = %d, want 1 (rotating GH_TOKEN must reuse warm process)", n)
+	}
+
+	// Cold print fallback while WarmPool != nil must still run PrepareColdManagedGHEnv.
+	b3 := newCursorWarmBackend(t, fakeCursor, pool, map[string]string{
+		"PATH":                    realGHDir + string(os.PathListSeparator) + os.Getenv("PATH"),
+		"MULTICA_CLI_PATH":        fakeCLI,
+		"MULTICA_MANAGED_GH_AUTH": "1",
+		"GH_TOKEN":                "ghs_cursor_cold_3",
+	}, "task-3", "mat_t3")
+	sess3, err := b3.Execute(context.Background(), "hello", ExecOptions{
+		Cwd:        dir,
+		CustomArgs: []string{"--approve-mcps"},
+		Timeout:    10 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("cold fallback Execute: %v", err)
+	}
+	for range sess3.Messages {
+	}
+	r3 := <-sess3.Result
+	if r3.Status != "completed" || !strings.Contains(r3.Output, "arg1=gh tok=ghs_cursor_cold_3 host_cfg=no") {
+		t.Fatalf("cold print fallback = %+v", r3)
+	}
+}
+
+func TestCursorWarmPrepareSessionMCPOnEvictAndColdCleanup(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell-script fake binary requires a POSIX shell")
+	}
+
+	dir := t.TempDir()
+	flags := filepath.Join(dir, "flags")
+	if err := os.MkdirAll(flags, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	mcpLog := filepath.Join(dir, "mcp.log")
+	spawnLog := filepath.Join(dir, "spawns.log")
+	fakeCursor := filepath.Join(dir, "cursor-agent")
+	writeTestExecutable(t, fakeCursor, []byte(`#!/bin/sh
+flags="${CURSOR_FLAGS_DIR:-/nonexistent}"
+if [ "$1" = "acp" ]; then
+  printf '%s\n' "$$" >> '`+spawnLog+`'
+  while IFS= read -r line; do
+    id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+    case "$line" in
+      *'"method":"initialize"'*)
+        printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true,"mcpCapabilities":{"http":true}}}}\n' "$id"
+        ;;
+      *'"method":"session/load"'*)
+        if [ -f "$flags/load-fail" ]; then
+          printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32002,"message":"ACP session not found"}}\n' "$id"
+        else
+          printf '{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"ses-mcp-1"}}\n' "$id"
+        fi
+        ;;
+      *'"method":"session/new"'*)
+        printf '%s\n' "$line" >> '`+mcpLog+`'
+        printf '{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"ses-mcp-1","models":{"currentModelId":"composer-2.5"}}}\n' "$id"
+        ;;
+      *'"method":"session/prompt"'*)
+        printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses-mcp-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"ok"}}}}\n'
+        printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn","usage":{"inputTokens":20,"outputTokens":5}}}\n' "$id"
+        ;;
+    esac
+  done
+  exit 0
+fi
+printf '{"type":"result","session_id":"print-mcp-1","result":"ok","inputTokens":5,"outputTokens":1}\n'
+`))
+
+	pool := newCursorWarmTestPool(t)
+	var events []string
+	pool.SetOnEvict(func(provider, sessionID string) {
+		events = append(events, fmt.Sprintf("evict:%s:%s", provider, sessionID))
+	})
+
+	var seq int
+	makePrepare := func(failWarm bool) func(bool) (*SessionMCPBinding, error) {
+		return func(warmHit bool) (*SessionMCPBinding, error) {
+			if warmHit && failWarm {
+				events = append(events, "prepare:warm:err")
+				return nil, errors.New("slot missing")
+			}
+			seq++
+			tok := fmt.Sprintf("slot-%d", seq)
+			events = append(events, fmt.Sprintf("prepare:%t:%s", warmHit, tok))
+			return &SessionMCPBinding{
+				McpConfig: json.RawMessage(fmt.Sprintf(`{"mcpServers":{"apps":{"type":"http","url":"http://127.0.0.1:9/s/%s/apps"}}}`, tok)),
+				Unbind:    func() { events = append(events, "unbind:"+tok) },
+				Finish: func(parked bool, sid string) {
+					events = append(events, fmt.Sprintf("finish:%s:%t:%s", tok, parked, sid))
+				},
+			}, nil
+		}
+	}
+
+	tentative := json.RawMessage(`{"mcpServers":{"apps":{"type":"http","url":"http://127.0.0.1:9/s/pending/apps"}}}`)
+	b := newCursorWarmBackend(t, fakeCursor, pool, map[string]string{"CURSOR_FLAGS_DIR": flags}, "task-1", "mat_t1")
+	sess1, err := b.Execute(context.Background(), "t1", ExecOptions{
+		Cwd:               dir,
+		McpConfig:         tentative,
+		PrepareSessionMCP: makePrepare(false),
+		Timeout:           10 * time.Second,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range sess1.Messages {
+	}
+	r1 := <-sess1.Result
+	if r1.Status != "completed" || !r1.Parked {
+		t.Fatalf("r1 = %+v, want completed & parked", r1)
+	}
+	unbindIdx, finishIdx := -1, -1
+	for i, ev := range events {
+		if ev == "unbind:slot-1" {
+			unbindIdx = i
+		}
+		if ev == "finish:slot-1:true:ses-mcp-1" {
+			finishIdx = i
+		}
+	}
+	if unbindIdx < 0 || finishIdx < 0 || unbindIdx >= finishIdx {
+		t.Fatalf("expected unbind before finish(true), events=%v", events)
+	}
+
+	// Warm hit with failing PrepareSessionMCP(true) must evict and respawn with slot-2.
+	events = nil
+	slot1Cfg := json.RawMessage(`{"mcpServers":{"apps":{"type":"http","url":"http://127.0.0.1:9/s/slot-1/apps"}}}`)
+	b2 := newCursorWarmBackend(t, fakeCursor, pool, map[string]string{"CURSOR_FLAGS_DIR": flags}, "task-2", "mat_t2")
+	sess2, err := b2.Execute(context.Background(), "t2", ExecOptions{
+		Cwd:               dir,
+		ResumeSessionID:   r1.SessionID,
+		McpConfig:         slot1Cfg,
+		PrepareSessionMCP: makePrepare(true),
+		Timeout:           10 * time.Second,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range sess2.Messages {
+	}
+	r2 := <-sess2.Result
+	if r2.Status != "completed" || !r2.Parked {
+		t.Fatalf("r2 = %+v, want completed & parked", r2)
+	}
+	if got := strings.Join(events, ","); !strings.Contains(got, "prepare:warm:err,evict:cursor:ses-mcp-1,prepare:false:slot-2") {
+		t.Fatalf("unexpected warm-bind fallback events: %s", got)
+	}
+
+	// Release-before-rebuild on errCursorSessionLost: evict parked process first, fail session/load,
+	// ensure slot-3 is unbound & finished(false) before rebuilding with slot-4.
+	pool.Evict("cursor", r2.SessionID)
+	events = nil
+	if err := os.WriteFile(filepath.Join(flags, "load-fail"), []byte("1"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	b3 := newCursorWarmBackend(t, fakeCursor, pool, map[string]string{"CURSOR_FLAGS_DIR": flags}, "task-3", "mat_t3")
+	sess3, err := b3.Execute(context.Background(), "t3", ExecOptions{
+		Cwd:               dir,
+		ResumeSessionID:   "ses-mcp-1",
+		McpConfig:         tentative,
+		PrepareSessionMCP: makePrepare(false),
+		Timeout:           10 * time.Second,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range sess3.Messages {
+	}
+	r3 := <-sess3.Result
+	if r3.Status != "completed" || !r3.Parked {
+		t.Fatalf("r3 = %+v, want rebuilt completed & parked", r3)
+	}
+	if got := strings.Join(events, ","); !strings.Contains(got, "prepare:false:slot-3,unbind:slot-3,finish:slot-3:false:,prepare:false:slot-4") {
+		t.Fatalf("expected slot-3 released before slot-4 rebuild, got: %s", got)
+	}
+
+	// Cold print path calls PrepareSessionMCP(false) and cleans up on completion.
+	events = nil
+	sess4, err := b3.Execute(context.Background(), "t4", ExecOptions{
+		Cwd:               dir,
+		CustomArgs:        []string{"--approve-mcps"},
+		McpConfig:         tentative,
+		PrepareSessionMCP: makePrepare(false),
+		Timeout:           10 * time.Second,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range sess4.Messages {
+	}
+	r4 := <-sess4.Result
+	if r4.Status != "completed" || r4.Parked {
+		t.Fatalf("r4 = %+v, want cold completed & unparked", r4)
+	}
+	if got := strings.Join(events, ","); got != "prepare:false:slot-5,unbind:slot-5,finish:slot-5:false:" {
+		t.Fatalf("cold cleanup events = %s", got)
+	}
+	mcpData, err := os.ReadFile(mcpLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(mcpData), "/s/pending/") {
+		t.Fatalf("session/new received tentative pending slot: %s", mcpData)
+	}
+}
+
+func TestCursorFreshFallbackPromptOnSessionLostAndSilentRebind(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell-script fake binary requires a POSIX shell")
+	}
+
+	t.Run("errCursorSessionLost ACP-owned rebuild uses FreshFallbackPrompt without double prepend", func(t *testing.T) {
+		dir := t.TempDir()
+		flags := filepath.Join(dir, "flags")
+		if err := os.MkdirAll(flags, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(flags, "load-fail"), []byte("1"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		promptsFile := filepath.Join(dir, "prompts.log")
+		spawnLog := filepath.Join(dir, "spawns.log")
+		fakeCursor := filepath.Join(dir, "cursor-agent")
+		writeTestExecutable(t, fakeCursor, []byte(fakeCursorWarmScript(spawnLog, filepath.Join(dir, "turn"))))
+		recordCursorSessionTransport(dir, "ses-acp-lost", cursorTransportACP)
+
+		pool := newCursorWarmTestPool(t)
+		b := newCursorWarmBackend(t, fakeCursor, pool, map[string]string{
+			"CURSOR_FLAGS_DIR":    flags,
+			"CURSOR_PROMPTS_FILE": promptsFile,
+		}, "task-lost", "mat_lost")
+		sess, err := b.Execute(context.Background(), "delta prompt", ExecOptions{
+			Cwd:                    dir,
+			ResumeSessionID:        "ses-acp-lost",
+			ResumeExpected:         true,
+			ResumeContinuityNotice: "[notice]",
+			FreshFallbackPrompt:    "FULL-BASELINE prompt",
+			Timeout:                10 * time.Second,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for range sess.Messages {
+		}
+		res := <-sess.Result
+		if res.Status != "completed" {
+			t.Fatalf("res = %+v, want completed", res)
+		}
+		data, err := os.ReadFile(promptsFile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := strings.TrimSpace(string(data))
+		want := `[notice]\n\nFULL-BASELINE prompt`
+		if got != want {
+			t.Fatalf("prompt = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("silent session/load rebind uses FreshFallbackPrompt", func(t *testing.T) {
+		dir := t.TempDir()
+		promptsFile := filepath.Join(dir, "prompts.log")
+		fakeCursor := filepath.Join(dir, "cursor-agent")
+		writeTestExecutable(t, fakeCursor, []byte(`#!/bin/sh
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+  case "$line" in
+    *'"method":"initialize"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true}}}\n' "$id"
+      ;;
+    *'"method":"session/load"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"ses-rebound-2"}}\n' "$id"
+      ;;
+    *'"method":"session/prompt"'*)
+      printf '%s\n' "$line" >> '`+promptsFile+`'
+      printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses-rebound-2","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"ok"}}}}\n'
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn","usage":{"inputTokens":10,"outputTokens":2}}}\n' "$id"
+      ;;
+  esac
+done
+`))
+
+		pool := newCursorWarmTestPool(t)
+		b := newCursorWarmBackend(t, fakeCursor, pool, nil, "task-rebind", "mat_rebind")
+		sess, err := b.Execute(context.Background(), "delta prompt", ExecOptions{
+			Cwd:                    dir,
+			ResumeSessionID:        "ses-orig-1",
+			ResumeExpected:         true,
+			ResumeContinuityNotice: "[notice] ",
+			FreshFallbackPrompt:    "FULL-BASELINE",
+			Timeout:                10 * time.Second,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for range sess.Messages {
+		}
+		res := <-sess.Result
+		if res.Status != "completed" || res.SessionID != "ses-rebound-2" {
+			t.Fatalf("res = %+v, want completed with ses-rebound-2", res)
+		}
+		data, err := os.ReadFile(promptsFile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(data), "[notice] FULL-BASELINE") {
+			t.Fatalf("prompt = %s, want FreshFallbackPrompt with continuity notice", data)
 		}
 	})
 }
