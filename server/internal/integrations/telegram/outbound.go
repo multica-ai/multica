@@ -98,6 +98,7 @@ type outboundQueries interface {
 	GetChannelInstallation(ctx context.Context, arg db.GetChannelInstallationParams) (db.ChannelInstallation, error)
 	GetWorkspace(ctx context.Context, id pgtype.UUID) (db.Workspace, error)
 	ListTaskReplyFragments(ctx context.Context, taskID pgtype.UUID) ([]db.ListTaskReplyFragmentsRow, error)
+	ListTaskReplyPartsSince(ctx context.Context, arg db.ListTaskReplyPartsSinceParams) ([]db.ListTaskReplyPartsSinceRow, error)
 	// ListAttachmentsByChatMessage is the files the agent bound to its reply,
 	// read by the attachment hop (outbound_media.go).
 	ListAttachmentsByChatMessage(ctx context.Context, arg db.ListAttachmentsByChatMessageParams) ([]db.Attachment, error)
@@ -133,14 +134,22 @@ type streamState struct {
 	// back for, so idle streams are reclaimed rather than kept forever.
 	lastFrameAt time.Time
 	accumulated string
-	schedule    *chatSchedule
+	// seq is the last transcript row the stream holds, heard the newest one
+	// this process was told about. heard is ahead when a row before it was
+	// reported to another replica: the stream reads what it is missing from
+	// the transcript before it is shown (catchUp).
+	seq, heard int32
+	// restricted is whether the agent hides its tool details from this chat,
+	// as the newest event said; the transcript does not carry it.
+	restricted bool
+	schedule   *chatSchedule
 	// target is where the reply goes, resolved by the frame that opened the
 	// stream and reused by every later one.
 	target *replyTarget
 	// steps is what the agent is doing right now, shown under the text.
 	steps stepFeed
-	// startedAt is when this process first saw the run; the clock under the
-	// steps counts from it.
+	// startedAt is when the reply was opened; the clock under the steps counts
+	// from it.
 	startedAt time.Time
 	// lastPushed is the body the chat shows, so a push that would change
 	// nothing is not sent.
@@ -411,23 +420,17 @@ func (o *Outbound) handleTaskMessage(e events.Event) {
 	if !ok || !isChatRun(e) {
 		return
 	}
-	// A chat is not one of the people the agent shows its tool details to,
-	// whoever is in it: a step names the tool and nothing it was given.
-	if e.ToolDetailsRestricted {
-		payload = payload.WithoutToolDetails()
-	}
+	shown := false
 	switch payload.Type {
 	case "text":
-		if payload.Content == "" {
-			return
-		}
+		shown = payload.Content != ""
 	case "tool_use", "error":
-		if o.progress == ProgressOff {
-			return
-		}
-	default:
+		shown = o.progress != ProgressOff
+	}
+	if !shown {
 		// A tool's output above all: it is most of the event's volume and none
 		// of it belongs in the chat.
+		o.passOver(e, payload.Seq)
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -436,13 +439,10 @@ func (o *Outbound) handleTaskMessage(e events.Event) {
 	if !ok {
 		return
 	}
-	frame := streamFrame{text: payload.Content}
-	if payload.Type != "text" {
-		step, ok := o.stepFor(target, payload)
-		if !ok {
-			return
-		}
-		frame = streamFrame{step: &step}
+	frame := o.frameFor(target, payload, e.ToolDetailsRestricted)
+	if frame.empty() {
+		o.passOver(e, payload.Seq)
+		return
 	}
 	o.advanceStream(ctx, target, turn, frame)
 }
@@ -478,15 +478,31 @@ func (o *Outbound) streamTarget(ctx context.Context, e events.Event) (*replyTarg
 // result to Telegram. An empty frame is the deferred push: it sends what an
 // earlier frame left behind, or moves the clock, and never opens a stream.
 func (o *Outbound) advanceStream(ctx context.Context, target *replyTarget, turn replyTurn, frame streamFrame) {
+	deferred := frame.empty()
 	// Keep the frame before asking for the turn. The deferred push holds the
 	// turn while it talks to Telegram, and a frame that arrives meanwhile must
 	// not leave a hole in what the next push shows.
 	o.mu.Lock()
 	st := o.streams[target.streamKey]
-	if st != nil && !frame.empty() {
+	if st == nil {
+		if deferred {
+			o.mu.Unlock()
+			return
+		}
+		schedule := o.retainChatLocked(target.botKey, target.chatID)
+		if schedule == nil {
+			o.mu.Unlock()
+			return
+		}
+		st = &streamState{
+			chatID: target.chatID, threadID: target.threadID, replyTo: target.replyTo,
+			target: target, turn: turn, schedule: schedule,
+		}
+		o.streams[target.streamKey] = st
+	}
+	if !deferred {
 		now := o.now()
 		st.absorb(frame, now)
-		frame = streamFrame{}
 		if !st.flushAt.IsZero() && st.flushAt.Sub(now) <= st.schedule.editInterval() {
 			// A push is already waiting for the chat's next slot and carries
 			// this frame with it. A burst of tool calls costs one edit and no
@@ -518,9 +534,7 @@ func (o *Outbound) advanceStream(ctx context.Context, target *replyTarget, turn 
 		// Another path owns the turn right now. A stream frame is decoration —
 		// the answer still lands — so it steps aside. What it has already kept
 		// is pushed once the turn is free again.
-		if st != nil {
-			o.armFlush(target, st, o.now().Add(deliveryBusyRetry))
-		}
+		o.armFlush(target, st, o.now().Add(deliveryBusyRetry))
 		return
 	}
 	defer o.releaseDelivery(ctx, lease)
@@ -529,33 +543,26 @@ func (o *Outbound) advanceStream(ctx context.Context, target *replyTarget, turn 
 		return
 	}
 
-	o.mu.Lock()
-	st, exists := o.streams[target.streamKey]
-	now := o.now()
-	if !exists {
-		if frame.empty() {
-			o.mu.Unlock()
-			return
-		}
-		schedule := o.retainChatLocked(target.botKey, target.chatID)
-		if schedule == nil {
-			o.mu.Unlock()
-			return
-		}
-		st = &streamState{
-			chatID: target.chatID, threadID: target.threadID, replyTo: target.replyTo,
-			target: target, turn: turn, schedule: schedule, startedAt: now, lastFrameAt: now,
-		}
-		o.streams[target.streamKey] = st
+	if !o.catchUp(ctx, target, st, deferred) {
+		return
 	}
+
+	o.mu.Lock()
+	now := o.now()
 	// A reply this process did not start — the placeholder came from another
 	// replica, or from the attempt this automatic retry inherited — still
-	// edits that message instead of opening a second one. Its text is whatever
-	// this process has seen; the final answer overwrites it either way.
-	if msgID := lease.messageID(); msgID != 0 {
+	// edits that message instead of opening a second one, and its clock goes
+	// on from when that message was opened.
+	msgID := lease.messageID()
+	if msgID != 0 {
 		st.messageID = msgID
 	}
-	st.absorb(frame, now)
+	if st.startedAt.IsZero() {
+		st.startedAt = now
+		if msgID != 0 {
+			st.startedAt = lease.row.CreatedAt.Time
+		}
+	}
 	body := st.render(now)
 	unchanged := st.messageID != 0 && body == st.lastPushed
 	o.mu.Unlock()

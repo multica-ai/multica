@@ -499,6 +499,57 @@ func (q *Queries) ListTaskReplyFragments(ctx context.Context, taskID pgtype.UUID
 	return items, nil
 }
 
+const listTaskReplyPartsSince = `-- name: ListTaskReplyPartsSince :many
+SELECT seq, type, tool, content, input FROM task_message
+WHERE task_id = $1
+  AND seq > $2
+  AND type IN ('text', 'tool_use', 'error')
+ORDER BY seq ASC
+`
+
+type ListTaskReplyPartsSinceParams struct {
+	TaskID   pgtype.UUID `json:"task_id"`
+	AfterSeq int32       `json:"after_seq"`
+}
+
+type ListTaskReplyPartsSinceRow struct {
+	Seq     int32       `json:"seq"`
+	Type    string      `json:"type"`
+	Tool    pgtype.Text `json:"tool"`
+	Content pgtype.Text `json:"content"`
+	Input   []byte      `json:"input"`
+}
+
+// What a run added to its Telegram reply past the last row a replica holds:
+// prose, tool calls and errors. Each replica of a deployment is told about the
+// part of a run that was reported to it, and reads the rest here. Not output:
+// a tool's result is never shown and is routinely the largest column.
+func (q *Queries) ListTaskReplyPartsSince(ctx context.Context, arg ListTaskReplyPartsSinceParams) ([]ListTaskReplyPartsSinceRow, error) {
+	rows, err := q.db.Query(ctx, listTaskReplyPartsSince, arg.TaskID, arg.AfterSeq)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListTaskReplyPartsSinceRow{}
+	for rows.Next() {
+		var i ListTaskReplyPartsSinceRow
+		if err := rows.Scan(
+			&i.Seq,
+			&i.Type,
+			&i.Tool,
+			&i.Content,
+			&i.Input,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const markTaskTranscriptPurged = `-- name: MarkTaskTranscriptPurged :one
 UPDATE agent_task_queue
 SET transcript_purged_at = COALESCE(transcript_purged_at, now()),
