@@ -25,7 +25,12 @@ import { InboxFilterMenu } from "./inbox-filter-menu";
 // The directory hook resolves the current workspace through the route, which
 // this leaf render has none of — stubbed the same way the sibling
 // inbox-detail-label suite stubs it.
-const ACTOR_NAMES: Record<string, string> = { alice: "Alice", bob: "Bob" };
+const ACTOR_NAMES: Record<string, string> = {
+  alice: "Alice",
+  bob: "Bob",
+  unknown_agent: "Unknown Agent",
+  unknown_long: "Unknown Agent With A Very Long Name",
+};
 vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws-1" }));
 vi.mock("@multica/core/workspace/hooks", () => ({
   useActorName: () => ({
@@ -393,5 +398,66 @@ describe("InboxFilterMenu", () => {
     await screen.findByRole("menuitem", { name: /^Status/ });
     expect(screen.queryByRole("menuitem", { name: /^Priority/ })).toBeNull();
     await waitFor(() => expect(storedFilters()).toBeUndefined());
+  });
+
+  it("renders From and Project submenus inside non-scrolling flex containers with a single inner scrollable list", async () => {
+    renderMenu({
+      items: [
+        item("from-alice", "todo", "high", {
+          actor_type: "member",
+          actor_id: "alice",
+          issue_project_id: "project-1",
+          issue_label_ids: [],
+        }),
+      ],
+    });
+
+    await openSubmenu("From");
+    const aliceItem = await screen.findByRole("menuitemcheckbox", { name: /Alice/ });
+    const fromSubContent = aliceItem.closest('[data-slot="dropdown-menu-sub-content"]');
+    expect(fromSubContent).not.toBeNull();
+    expect(fromSubContent).toHaveClass("flex", "flex-col", "overflow-hidden", "p-0");
+    expect(fromSubContent).not.toHaveClass("overflow-y-auto");
+    const fromScrollContainers = fromSubContent?.querySelectorAll(".overflow-y-auto");
+    expect(fromScrollContainers).toHaveLength(1);
+    expect(fromScrollContainers?.[0]).toHaveClass("min-h-0", "overflow-x-hidden", "max-h-72");
+
+    fireEvent.click(screen.getByRole("menuitem", { name: /^Project$/ }));
+    const projectSearch = await screen.findByPlaceholderText("Filter...");
+    const projectSubContent = projectSearch.closest('[data-slot="dropdown-menu-sub-content"]');
+    expect(projectSubContent).not.toBeNull();
+    expect(projectSubContent).toHaveClass("flex", "flex-col", "overflow-hidden", "p-0");
+    expect(projectSubContent).not.toHaveClass("overflow-y-auto");
+    expect(projectSearch.parentElement).toHaveClass("shrink-0");
+    const projectScrollContainers = projectSubContent?.querySelectorAll(".overflow-y-auto");
+    expect(projectScrollContainers).toHaveLength(1);
+    expect(projectScrollContainers?.[0]).toHaveClass("min-h-0", "overflow-x-hidden", "max-h-64");
+  });
+
+  it("keeps double-digit notification counts non-wrapping and truncates long sender labels in From submenu", async () => {
+    renderMenu({
+      items: [],
+      archived: true,
+      getArchivedInboxFacets: vi.fn(async () => ({
+        statuses: {},
+        priorities: {},
+        actors: {
+          "agent:unknown_agent": 10,
+          "agent:unknown_long": 24,
+        },
+        unreadCount: 0,
+      })),
+    });
+
+    await openSubmenu("From");
+    const countTen = await screen.findByText("10 notifications");
+    const countTwentyFour = screen.getByText("24 notifications");
+    expect(countTen).toHaveClass("shrink-0", "whitespace-nowrap", "tabular-nums");
+    expect(countTwentyFour).toHaveClass("shrink-0", "whitespace-nowrap", "tabular-nums");
+
+    const shortLabel = screen.getByText("Unknown Agent");
+    const longLabel = screen.getByText("Unknown Agent With A Very Long Name");
+    expect(shortLabel).toHaveClass("min-w-0", "flex-1", "truncate");
+    expect(longLabel).toHaveClass("min-w-0", "flex-1", "truncate");
   });
 });

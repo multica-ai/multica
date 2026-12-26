@@ -79,7 +79,7 @@ Tabs, views, a filter that changes a list, the next or previous item in a detail
 Tabs and segmented controls.
 
 - The indicator moves from the old option to the new one; the labels stay put. Use the indicator the shared control renders (`Tabs`, `SegmentedToggle`), with the transition it ships. Do not build a per-call-site indicator.
-- Controls whose labels change width during the switch, such as tabs that show only an icon while closed, or a header that gains or loses a button, cannot use a layout animation: it measures a box that is still moving and overshoots. Measure the start and end of every part once before paint, animate them all on one curve, and tween the indicator on that same curve and duration from where it is straight to the new tab's measured end box. Do not derive it from the boxes while they move: blending moving boxes bulges past the end when the new tab starts far from where it settles. `useTabSwitchMotion` in `packages/views/inbox/components/inbox-tabs.tsx` is the reference.
+- Controls whose labels change width during the switch, such as tabs that show only an icon while closed, or a header that gains or loses a button, cannot use a layout animation: it measures a box that is still moving and overshoots. Measure the start and end of every part once before paint, animate them all on one curve, and tween the indicator on that same curve and duration from where it is straight to the new tab's measured end box. Do not derive it from the boxes while they move: blending moving boxes bulges past the end when the new tab starts far from where it settles. `FoldingTabs` / `useTabSwitchMotion` in `packages/views/common/folding-tabs.tsx` is the reference.
 
 ### State and value feedback
 
@@ -144,7 +144,7 @@ These stay instant:
 | Tabs indicator | `Tabs` | `packages/ui/components/ui/tabs.tsx` |
 | Segmented control indicator | `SegmentedToggle` | `packages/views/common/segmented-toggle.tsx` |
 | Reduced motion for motion/react | `MotionProvider` (mounted at the web and desktop roots) | `packages/views/common/motion-provider.tsx` |
-| Tabs whose labels fold and unfold | `useTabSwitchMotion` | `packages/views/inbox/components/inbox-tabs.tsx` |
+| Tabs whose labels fold and unfold | `FoldingTabs` / `useTabSwitchMotion` | `packages/views/common/folding-tabs.tsx` |
 | Content switch that keeps its height while loading | `InboxTabBody` (pattern; extract it when a second caller needs it) | `packages/views/layout/panels/inbox-section.tsx` |
 | Row exit collapse | Inbox row `motion.li` exit | `packages/views/layout/panels/inbox-section.tsx` |
 | Grouped issue list live row/group motion & arrival highlight | `useListLiveMotion`, `AnimatedListRow`, `AnimatedStatusGroup`, `ListRowArrivalHighlight` | `packages/views/issues/components/list-motion.tsx` |

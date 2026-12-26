@@ -67,7 +67,7 @@ function originIcon(type: SkillOriginType) {
 
 function CountBadge({ n }: { n: number }) {
   return (
-    <span className="ml-auto pl-3 text-caption text-muted-foreground">{n}</span>
+    <span className="ml-auto shrink-0 whitespace-nowrap pl-3 text-caption tabular-nums text-muted-foreground">{n}</span>
   );
 }
 
@@ -260,8 +260,8 @@ export function SkillFilterMenu({
             </span>
             {dimensionCount(filters.labels.length)}
           </DropdownMenuSubTrigger>
-          <DropdownMenuSubContent className="w-auto min-w-52 p-0">
-            <div className="border-b border-foreground/5 px-2 py-1.5">
+          <DropdownMenuSubContent className="flex w-auto min-w-52 max-w-72 flex-col overflow-hidden p-0">
+            <div className="shrink-0 border-b border-foreground/5 px-2.5 py-2">
               <input
                 type="text"
                 value={labelSearch}
@@ -272,7 +272,7 @@ export function SkillFilterMenu({
                 autoFocus
               />
             </div>
-            <div className="max-h-64 overflow-y-auto p-1">
+            <div className="min-h-0 max-h-64 overflow-x-hidden overflow-y-auto p-1.5">
               {filteredLabels.map((label) => {
                 const checked = filters.labels.includes(label.id);
                 const count = labelCounts.get(label.id) ?? 0;

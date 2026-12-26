@@ -136,6 +136,205 @@ func (q *Queries) AdvanceCancelledChatSessionPointer(ctx context.Context, taskID
 	return err
 }
 
+const archiveAllChatSessions = `-- name: ArchiveAllChatSessions :many
+UPDATE chat_session AS cs
+SET status = 'archived',
+    updated_at = now()
+WHERE cs.workspace_id = $1
+  AND cs.creator_id = $2
+  AND cs.status = 'active'
+  AND cs.is_project_main = FALSE
+  AND cs.pinned_at IS NULL
+  AND cs.agent_id = ANY($3::uuid[])
+  AND (
+    cs.explicitly_created_at IS NOT NULL
+    OR EXISTS (
+      SELECT 1 FROM chat_message lm
+      WHERE lm.chat_session_id = cs.id
+        AND lm.message_kind != 'channel_command'
+    )
+  )
+  AND NOT EXISTS (
+    SELECT 1 FROM agent_task_queue atq
+    WHERE atq.chat_session_id = cs.id
+      AND atq.status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
+      AND atq.regenerate_quick_actions_for IS NULL
+  )
+  AND NOT EXISTS (
+    SELECT 1 FROM channel_chat_session_binding b
+    WHERE b.chat_session_id = cs.id
+      AND b.retired_at IS NULL
+  )
+RETURNING cs.id, cs.updated_at
+`
+
+type ArchiveAllChatSessionsParams struct {
+	WorkspaceID     pgtype.UUID   `json:"workspace_id"`
+	CreatorID       pgtype.UUID   `json:"creator_id"`
+	AllowedAgentIds []pgtype.UUID `json:"allowed_agent_ids"`
+}
+
+type ArchiveAllChatSessionsRow struct {
+	ID        pgtype.UUID        `json:"id"`
+	UpdatedAt pgtype.Timestamptz `json:"updated_at"`
+}
+
+// Archives every active, visible chat session owned by creator_id in
+// workspace_id except the three protected classes: pinned, running
+// (queued/dispatched/running/waiting_local_directory/deferred excluding
+// quick-actions regenerations), and actively channel-bound sessions.
+func (q *Queries) ArchiveAllChatSessions(ctx context.Context, arg ArchiveAllChatSessionsParams) ([]ArchiveAllChatSessionsRow, error) {
+	rows, err := q.db.Query(ctx, archiveAllChatSessions, arg.WorkspaceID, arg.CreatorID, arg.AllowedAgentIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ArchiveAllChatSessionsRow{}
+	for rows.Next() {
+		var i ArchiveAllChatSessionsRow
+		if err := rows.Scan(&i.ID, &i.UpdatedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const archiveAllReadChatSessions = `-- name: ArchiveAllReadChatSessions :many
+UPDATE chat_session AS cs
+SET status = 'archived',
+    updated_at = now()
+WHERE cs.workspace_id = $1
+  AND cs.creator_id = $2
+  AND cs.status = 'active'
+  AND cs.is_project_main = FALSE
+  AND cs.pinned_at IS NULL
+  AND cs.agent_id = ANY($3::uuid[])
+  AND (
+    cs.explicitly_created_at IS NOT NULL
+    OR EXISTS (
+      SELECT 1 FROM chat_message lm
+      WHERE lm.chat_session_id = cs.id
+        AND lm.message_kind != 'channel_command'
+    )
+  )
+  AND NOT EXISTS (
+    SELECT 1 FROM chat_message m
+    WHERE m.chat_session_id = cs.id
+      AND m.role = 'assistant'
+      AND m.created_at > cs.last_read_at
+  )
+  AND NOT EXISTS (
+    SELECT 1 FROM agent_task_queue atq
+    WHERE atq.chat_session_id = cs.id
+      AND atq.status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
+      AND atq.regenerate_quick_actions_for IS NULL
+  )
+  AND NOT EXISTS (
+    SELECT 1 FROM channel_chat_session_binding b
+    WHERE b.chat_session_id = cs.id
+      AND b.retired_at IS NULL
+  )
+RETURNING cs.id, cs.updated_at
+`
+
+type ArchiveAllReadChatSessionsParams struct {
+	WorkspaceID     pgtype.UUID   `json:"workspace_id"`
+	CreatorID       pgtype.UUID   `json:"creator_id"`
+	AllowedAgentIds []pgtype.UUID `json:"allowed_agent_ids"`
+}
+
+type ArchiveAllReadChatSessionsRow struct {
+	ID        pgtype.UUID        `json:"id"`
+	UpdatedAt pgtype.Timestamptz `json:"updated_at"`
+}
+
+// Same safety guards as ArchiveAllChatSessions, restricted to sessions with
+// no unread assistant messages.
+func (q *Queries) ArchiveAllReadChatSessions(ctx context.Context, arg ArchiveAllReadChatSessionsParams) ([]ArchiveAllReadChatSessionsRow, error) {
+	rows, err := q.db.Query(ctx, archiveAllReadChatSessions, arg.WorkspaceID, arg.CreatorID, arg.AllowedAgentIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ArchiveAllReadChatSessionsRow{}
+	for rows.Next() {
+		var i ArchiveAllReadChatSessionsRow
+		if err := rows.Scan(&i.ID, &i.UpdatedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const batchUnarchiveChatSessions = `-- name: BatchUnarchiveChatSessions :many
+UPDATE chat_session AS cs
+SET status = 'active',
+    updated_at = now()
+WHERE cs.workspace_id = $1
+  AND cs.creator_id = $2
+  AND cs.id = ANY($3::uuid[])
+  AND cs.status = 'archived'
+  AND cs.is_project_main = FALSE
+  AND cs.agent_id = ANY($4::uuid[])
+  AND (
+    cs.explicitly_created_at IS NOT NULL
+    OR EXISTS (
+      SELECT 1 FROM chat_message lm
+      WHERE lm.chat_session_id = cs.id
+        AND lm.message_kind != 'channel_command'
+    )
+  )
+RETURNING cs.id, cs.updated_at
+`
+
+type BatchUnarchiveChatSessionsParams struct {
+	WorkspaceID     pgtype.UUID   `json:"workspace_id"`
+	CreatorID       pgtype.UUID   `json:"creator_id"`
+	SessionIds      []pgtype.UUID `json:"session_ids"`
+	AllowedAgentIds []pgtype.UUID `json:"allowed_agent_ids"`
+}
+
+type BatchUnarchiveChatSessionsRow struct {
+	ID        pgtype.UUID        `json:"id"`
+	UpdatedAt pgtype.Timestamptz `json:"updated_at"`
+}
+
+// Restores a caller-specified batch of archived, visible chat sessions owned
+// by creator_id in workspace_id back to active without altering last_read_at
+// so prior unread state is preserved.
+func (q *Queries) BatchUnarchiveChatSessions(ctx context.Context, arg BatchUnarchiveChatSessionsParams) ([]BatchUnarchiveChatSessionsRow, error) {
+	rows, err := q.db.Query(ctx, batchUnarchiveChatSessions,
+		arg.WorkspaceID,
+		arg.CreatorID,
+		arg.SessionIds,
+		arg.AllowedAgentIds,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []BatchUnarchiveChatSessionsRow{}
+	for rows.Next() {
+		var i BatchUnarchiveChatSessionsRow
+		if err := rows.Scan(&i.ID, &i.UpdatedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const chatSessionHasPublicUserMessage = `-- name: ChatSessionHasPublicUserMessage :one
 SELECT EXISTS (
     SELECT 1 FROM chat_message
@@ -290,6 +489,54 @@ func (q *Queries) ClearChatSessionSessionIfMatches(ctx context.Context, arg Clea
 		arg.RuntimeID,
 	)
 	return err
+}
+
+const countProtectedActiveChatSessions = `-- name: CountProtectedActiveChatSessions :one
+SELECT count(*)::int
+FROM chat_session AS cs
+WHERE cs.workspace_id = $1
+  AND cs.creator_id = $2
+  AND cs.status = 'active'
+  AND cs.is_project_main = FALSE
+  AND cs.agent_id = ANY($3::uuid[])
+  AND (
+    cs.explicitly_created_at IS NOT NULL
+    OR EXISTS (
+      SELECT 1 FROM chat_message lm
+      WHERE lm.chat_session_id = cs.id
+        AND lm.message_kind != 'channel_command'
+    )
+  )
+  AND (
+    cs.pinned_at IS NOT NULL
+    OR EXISTS (
+      SELECT 1 FROM agent_task_queue atq
+      WHERE atq.chat_session_id = cs.id
+        AND atq.status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
+        AND atq.regenerate_quick_actions_for IS NULL
+    )
+    OR EXISTS (
+      SELECT 1 FROM channel_chat_session_binding b
+      WHERE b.chat_session_id = cs.id
+        AND b.retired_at IS NULL
+    )
+  )
+`
+
+type CountProtectedActiveChatSessionsParams struct {
+	WorkspaceID     pgtype.UUID   `json:"workspace_id"`
+	CreatorID       pgtype.UUID   `json:"creator_id"`
+	AllowedAgentIds []pgtype.UUID `json:"allowed_agent_ids"`
+}
+
+// Counts active, visible sessions protected from bulk archiving across the three
+// safeguard classes: pinned, running/queued/deferred (excluding quick-actions
+// regenerations), and actively channel-bound.
+func (q *Queries) CountProtectedActiveChatSessions(ctx context.Context, arg CountProtectedActiveChatSessionsParams) (int32, error) {
+	row := q.db.QueryRow(ctx, countProtectedActiveChatSessions, arg.WorkspaceID, arg.CreatorID, arg.AllowedAgentIds)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
 }
 
 const createChatDraftRestore = `-- name: CreateChatDraftRestore :one
@@ -2316,17 +2563,23 @@ func (q *Queries) ListAgentBuilderSessionsByCreator(ctx context.Context, arg Lis
 const listAllChatSessionsByCreator = `-- name: ListAllChatSessionsByCreator :many
 SELECT cs.id, cs.workspace_id, cs.agent_id, cs.creator_id, cs.title, cs.session_id, cs.work_dir, cs.status, cs.created_at, cs.updated_at, cs.unread_since, cs.runtime_id, cs.last_read_at, cs.is_agent_intro, cs.pinned_at, cs.project_id, cs.explicitly_created_at, cs.is_project_main, cs.rolling_summary, cs.rolling_summary_cursor_at, cs.rolling_summary_cursor_id, cs.rolling_summary_updated_at, cs.session_rollover_at, cs.is_project_channel,
        CASE WHEN cs.status = 'archived' THEN 0
-            ELSE (SELECT count(*) FROM chat_message m
-                    WHERE m.chat_session_id = cs.id
-                      AND m.role = 'assistant'
-                      AND m.created_at > cs.last_read_at)
+            ELSE COALESCE(uc.cnt, 0)
        END::int AS unread_count,
+       CASE WHEN cs.status = 'archived' THEN COALESCE(uc.cnt, 0)
+            ELSE 0
+       END::int AS archived_unread_count,
        COALESCE(lm.content, '') AS last_message_content,
        COALESCE(lm.role, '') AS last_message_role,
        lm.created_at AS last_message_at,
        lm.failure_reason AS last_message_failure_reason,
        COALESCE(lm.message_kind, '') AS last_message_kind
 FROM chat_session cs
+LEFT JOIN LATERAL (
+  SELECT count(*)::int AS cnt FROM chat_message m
+   WHERE m.chat_session_id = cs.id
+     AND m.role = 'assistant'
+     AND m.created_at > cs.last_read_at
+) uc ON true
 LEFT JOIN LATERAL (
   SELECT content, role, created_at, failure_reason, message_kind
     FROM chat_message m
@@ -2377,6 +2630,7 @@ type ListAllChatSessionsByCreatorRow struct {
 	SessionRolloverAt        pgtype.Timestamptz `json:"session_rollover_at"`
 	IsProjectChannel         bool               `json:"is_project_channel"`
 	UnreadCount              int32              `json:"unread_count"`
+	ArchivedUnreadCount      int32              `json:"archived_unread_count"`
 	LastMessageContent       string             `json:"last_message_content"`
 	LastMessageRole          string             `json:"last_message_role"`
 	LastMessageAt            pgtype.Timestamptz `json:"last_message_at"`
@@ -2385,12 +2639,11 @@ type ListAllChatSessionsByCreatorRow struct {
 }
 
 // Unlike ListChatSessionsByCreator this returns archived sessions too (for the
-// "Archived" view), so unread must be forced to 0 for archived rows: archiving
+// "Archived" view), so unread_count must stay 0 for archived rows: archiving
 // deliberately does NOT advance last_read_at (so unarchive can restore the true
-// unread state), but an archived session is read-only and hidden from history,
-// so any residual unread is uncleanable and must not light up any badge. Gating
-// on status here is the single source of truth for all unread surfaces (FAB,
-// sidebar Chat tab, chat-window header) — see MUL-4360.
+// unread state), and live unread badges must never count archived rows (MUL-4360).
+// Expose archived_unread_count separately so the Archived tab's "Unread only"
+// filter can match pre-archive read state without lighting up any live badge.
 func (q *Queries) ListAllChatSessionsByCreator(ctx context.Context, arg ListAllChatSessionsByCreatorParams) ([]ListAllChatSessionsByCreatorRow, error) {
 	rows, err := q.db.Query(ctx, listAllChatSessionsByCreator, arg.WorkspaceID, arg.CreatorID)
 	if err != nil {
@@ -2426,6 +2679,7 @@ func (q *Queries) ListAllChatSessionsByCreator(ctx context.Context, arg ListAllC
 			&i.SessionRolloverAt,
 			&i.IsProjectChannel,
 			&i.UnreadCount,
+			&i.ArchivedUnreadCount,
 			&i.LastMessageContent,
 			&i.LastMessageRole,
 			&i.LastMessageAt,
@@ -4344,6 +4598,60 @@ func (q *Queries) LockUserChatInputByTask(ctx context.Context, taskID pgtype.UUI
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const markAllChatSessionsRead = `-- name: MarkAllChatSessionsRead :many
+UPDATE chat_session AS cs
+SET last_read_at = now()
+WHERE cs.workspace_id = $1
+  AND cs.creator_id = $2
+  AND cs.status = 'active'
+  AND cs.is_project_main = FALSE
+  AND cs.agent_id = ANY($3::uuid[])
+  AND (
+    cs.explicitly_created_at IS NOT NULL
+    OR EXISTS (
+      SELECT 1 FROM chat_message lm
+      WHERE lm.chat_session_id = cs.id
+        AND lm.message_kind != 'channel_command'
+    )
+  )
+  AND EXISTS (
+    SELECT 1 FROM chat_message m
+    WHERE m.chat_session_id = cs.id
+      AND m.role = 'assistant'
+      AND m.created_at > cs.last_read_at
+  )
+RETURNING cs.id
+`
+
+type MarkAllChatSessionsReadParams struct {
+	WorkspaceID     pgtype.UUID   `json:"workspace_id"`
+	CreatorID       pgtype.UUID   `json:"creator_id"`
+	AllowedAgentIds []pgtype.UUID `json:"allowed_agent_ids"`
+}
+
+// Advances last_read_at for every unread, active, visible chat session owned by
+// creator_id in workspace_id without touching updated_at. Returns updated IDs
+// so the caller can broadcast a single batch-read WebSocket event.
+func (q *Queries) MarkAllChatSessionsRead(ctx context.Context, arg MarkAllChatSessionsReadParams) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, markAllChatSessionsRead, arg.WorkspaceID, arg.CreatorID, arg.AllowedAgentIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []pgtype.UUID{}
+	for rows.Next() {
+		var id pgtype.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

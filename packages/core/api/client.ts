@@ -161,6 +161,7 @@ import type {
   WorkspaceRuntimeRateLimitsResponse,
   Attachment,
   ChatSession,
+  ChatSessionsBatchResponse,
   ChatPinnedAgent,
   ChatMessage,
   ChatMessagesPage,
@@ -370,7 +371,7 @@ import type {
 import { type Logger, noopLogger } from "../logger";
 import { createRequestId, createSafeId } from "../utils";
 import { getCurrentSlug, getCurrentWsId } from "../platform/workspace-storage";
-import { parseWithFallback } from "./schema";
+import { parseStrict, parseWithFallback } from "./schema";
 import { getApiRequestObserver } from "./request-observer";
 import { ApiError, errorCode } from "./errors";
 import {
@@ -385,11 +386,14 @@ import {
   CancelTaskResponseSchema,
   ChatDraftRestoresResponseSchema,
   ChatWakeupListSchema,
+  StrictChatWakeupListSchema,
   ChatMessageListSchema,
   ChatMessagesPageSchema,
   ChatPendingTaskSchema,
   ChatQueuedTaskSchema,
+  PendingChatTasksResponseSchema,
   ChatSessionListSchema,
+  ChatSessionsBatchResponseSchema,
   PrioritizeQueuedChatTaskResponseSchema,
   ReorderQueuedChatTasksResponseSchema,
   SendChatMessageResponseSchema,
@@ -422,6 +426,7 @@ import {
   EMPTY_CHAT_PENDING_TASK,
   EMPTY_CHAT_QUEUED_TASK,
   EMPTY_CHAT_SESSION_LIST,
+  EMPTY_CHAT_SESSIONS_BATCH_RESPONSE,
   EMPTY_PRIORITIZE_QUEUED_CHAT_TASK_RESPONSE,
   EMPTY_REORDER_QUEUED_CHAT_TASKS_RESPONSE,
   EMPTY_AGENT_BUILDER_SESSION,
@@ -5561,6 +5566,57 @@ export class ApiClient {
     });
   }
 
+  async markAllChatSessionsRead(): Promise<ChatSessionsBatchResponse> {
+    const raw: unknown = await this.fetch("/api/chat/sessions/mark-all-read", {
+      method: "POST",
+    });
+    return parseWithFallback(
+      raw,
+      ChatSessionsBatchResponseSchema,
+      EMPTY_CHAT_SESSIONS_BATCH_RESPONSE,
+      { endpoint: "POST /api/chat/sessions/mark-all-read" },
+    );
+  }
+
+  async archiveAllChatSessions(): Promise<ChatSessionsBatchResponse> {
+    const raw: unknown = await this.fetch("/api/chat/sessions/archive-all", {
+      method: "POST",
+    });
+    return parseWithFallback(
+      raw,
+      ChatSessionsBatchResponseSchema,
+      EMPTY_CHAT_SESSIONS_BATCH_RESPONSE,
+      { endpoint: "POST /api/chat/sessions/archive-all" },
+    );
+  }
+
+  async archiveAllReadChatSessions(): Promise<ChatSessionsBatchResponse> {
+    const raw: unknown = await this.fetch("/api/chat/sessions/archive-all-read", {
+      method: "POST",
+    });
+    return parseWithFallback(
+      raw,
+      ChatSessionsBatchResponseSchema,
+      EMPTY_CHAT_SESSIONS_BATCH_RESPONSE,
+      { endpoint: "POST /api/chat/sessions/archive-all-read" },
+    );
+  }
+
+  async batchUnarchiveChatSessions(
+    sessionIds: string[],
+  ): Promise<ChatSessionsBatchResponse> {
+    const raw: unknown = await this.fetch("/api/chat/sessions/batch-unarchive", {
+      method: "POST",
+      body: JSON.stringify({ session_ids: sessionIds }),
+    });
+    return parseWithFallback(
+      raw,
+      ChatSessionsBatchResponseSchema,
+      EMPTY_CHAT_SESSIONS_BATCH_RESPONSE,
+      { endpoint: "POST /api/chat/sessions/batch-unarchive" },
+    );
+  }
+
   // Quick-agent bar: per-user pinned agents.
   async listChatPinnedAgents(workspace?: WorkspaceScope): Promise<ChatPinnedAgent[]> {
     return this.fetch("/api/chat/pinned-agents", { headers: workspaceHeader(workspace) });
@@ -5817,21 +5873,22 @@ export class ApiClient {
     });
   }
 
-  async listMyChatWakeups(): Promise<ChatWakeup[]> {
-    let raw: unknown;
-    try {
-      raw = await this.fetch<unknown>(`/api/chat/my-wakeups`);
-    } catch (err) {
-      if (err instanceof ApiError && err.status === 404) return [];
-      throw err;
-    }
-    return parseWithFallback(raw, ChatWakeupListSchema, EMPTY_CHAT_WAKEUP_LIST, {
+  async listMyChatWakeups(workspace?: WorkspaceScope): Promise<ChatWakeup[]> {
+    const raw = await this.fetch<unknown>(`/api/chat/my-wakeups`, {
+      headers: workspaceHeader(workspace),
+    });
+    return parseStrict(raw, StrictChatWakeupListSchema, {
       endpoint: "GET /api/chat/my-wakeups",
     });
   }
 
   async listPendingChatTasks(workspace?: WorkspaceScope): Promise<PendingChatTasksResponse> {
-    return this.fetch(`/api/chat/pending-tasks`, { headers: workspaceHeader(workspace) });
+    const raw = await this.fetch<unknown>(`/api/chat/pending-tasks`, {
+      headers: workspaceHeader(workspace),
+    });
+    return parseStrict(raw, PendingChatTasksResponseSchema, {
+      endpoint: "GET /api/chat/pending-tasks",
+    });
   }
 
   async hasAnyPendingChatTasks(workspace?: WorkspaceScope): Promise<HasPendingChatTasksResponse> {

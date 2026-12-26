@@ -159,9 +159,13 @@ export function useChatWorkspaceController(opts?: {
   const { data: members = [], isSuccess: membersLoaded } = useQuery(
     memberListOptions(wsId),
   );
-  const { data: sessions = [], isSuccess: sessionsLoaded } = useQuery(
-    chatSessionsOptions(wsId),
-  );
+  const {
+    data: sessions = [],
+    isSuccess: sessionsLoaded,
+    isPending: sessionsLoading,
+    isError: sessionsError,
+    refetch: refetchSessions,
+  } = useQuery(chatSessionsOptions(wsId));
   const { data: projects = [], isSuccess: projectsLoaded } = useQuery(
     projectListOptions(wsId),
   );
@@ -514,6 +518,9 @@ export function useChatWorkspaceController(opts?: {
     agentsSettled,
     agentsLoading,
     sessions,
+    sessionsLoading,
+    sessionsError,
+    refetchSessions,
     projects,
     activeSessionId,
     selectedAgentId,

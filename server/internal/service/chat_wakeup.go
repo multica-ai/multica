@@ -724,18 +724,20 @@ func (s *ChatWakeupService) CheckIn(ctx context.Context, task db.AgentTaskQueue,
 	return updated, nil
 }
 
-// EndForArchivedSession ends a conversation's wakeups when it is archived.
-func (s *ChatWakeupService) EndForArchivedSession(ctx context.Context, sessionID pgtype.UUID) {
+// EndForArchivedSession ends a conversation's wakeups when it is archived and
+// returns the number of active wakeups cancelled.
+func (s *ChatWakeupService) EndForArchivedSession(ctx context.Context, sessionID pgtype.UUID) int {
 	ended, err := s.Tasks.Queries.EndActiveChatWakeupsForSession(ctx, db.EndActiveChatWakeupsForSessionParams{
 		ChatSessionID: sessionID, EndReason: pgtype.Text{String: "session_archived", Valid: true},
 	})
 	if err != nil {
 		slog.Warn("chat wakeup: end for archived session failed", "chat_session_id", util.UUIDToString(sessionID), "error", err)
-		return
+		return 0
 	}
 	for _, w := range ended {
 		s.publish(ctx, w, pgtype.UUID{})
 	}
+	return len(ended)
 }
 
 // Tick evaluates every due wakeup once. A failure on one wakeup is recorded

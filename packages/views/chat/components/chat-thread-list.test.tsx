@@ -1,8 +1,9 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { VirtuosoMockContext } from "react-virtuoso";
 import { I18nProvider } from "@multica/core/i18n/react";
+import { useChatFilterStore } from "@multica/core/chat/filter-store";
 import type { Agent, ChatSession } from "@multica/core/types";
 import enChat from "../../locales/en/chat.json";
 import enIssues from "../../locales/en/issues.json";
@@ -57,6 +58,9 @@ vi.mock("@multica/core/chat/mutations", () => ({
   useSetChatSessionPinned: () => ({ mutate: vi.fn(), isPending: false }),
   useSetChatSessionArchived: () => ({ mutate: archiveMutate, isPending: false }),
   useUpdateChatSession: () => ({ mutate: vi.fn(), isPending: false }),
+  useMarkAllChatSessionsRead: () => ({ mutateAsync: vi.fn(), isPending: false }),
+  useArchiveAllChatSessions: () => ({ mutateAsync: vi.fn(), isPending: false }),
+  useArchiveAllReadChatSessions: () => ({ mutateAsync: vi.fn(), isPending: false }),
 }));
 
 vi.mock("@tanstack/react-query", async (importOriginal) => {
@@ -64,7 +68,9 @@ vi.mock("@tanstack/react-query", async (importOriginal) => {
   return {
     ...actual,
     useQuery: ({ queryKey }: { queryKey: readonly unknown[] }) =>
-      queryKey.includes("my-wakeups") ? { data: [] } : { data: { tasks: [] } },
+      queryKey.includes("pending-tasks")
+        ? { data: { tasks: [] } }
+        : { data: [] },
     useQueryClient: () => ({ setQueryData: vi.fn(), invalidateQueries: vi.fn() }),
   };
 });
@@ -168,10 +174,21 @@ describe("ChatThreadList windowing", () => {
         ...Array.from({ length: 200 }, (_, i) => makeSession({ id: `archived-${i}`, status: "archived" })),
       ],
     });
-    fireEvent.click(screen.getByRole("button", { name: /Archived.*200/ }));
+    fireEvent.click(screen.getByRole("tab", { name: "Archived" }));
     expect(screen.getByText("Chat archived-0")).toBeInTheDocument();
     expect(screen.getAllByTestId("avatar-agent-1").length).toBeLessThan(30);
     expect(screen.queryByText("Chat archived-199")).not.toBeInTheDocument();
+  });
+
+  it("stays on the Archived tab when archived list is empty and hides bulk actions", () => {
+    renderList(null, { renderedSessions: sessions });
+    fireEvent.click(screen.getByRole("tab", { name: "Archived" }));
+    expect(screen.getByRole("tab", { name: "Archived" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(screen.getByText("No archived chats")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "More actions" })).not.toBeInTheDocument();
   });
 });
 
@@ -499,7 +516,7 @@ describe("ChatThreadList double-click rename", () => {
   it("does not open rename from a double-click in the archived view", () => {
     const archived = [makeSession({ id: "a1", status: "archived" })];
     renderList(null, { renderedSessions: [...sessions, ...archived] });
-    fireEvent.click(screen.getByRole("button", { name: /Archived.*1/ }));
+    fireEvent.click(screen.getByRole("tab", { name: "Archived" }));
 
     fireEvent.doubleClick(screen.getByText("Chat a1"));
 
@@ -550,7 +567,7 @@ describe("ChatThreadList prefetch and smooth exit", () => {
     const { rerenderList } = renderList(null, {
       renderedSessions: [...sessions, ...archived],
     });
-    fireEvent.click(screen.getByRole("button", { name: /Archived.*2/ }));
+    fireEvent.click(screen.getByRole("tab", { name: "Archived" }));
     expect(screen.getByText("Chat a1")).toBeInTheDocument();
 
     rerenderList(
@@ -580,5 +597,73 @@ describe("ChatThreadList prefetch and smooth exit", () => {
 
     const scrollerAfter = document.querySelector("[data-chat-session-scroller]");
     expect(scrollerAfter).toBe(scrollerBefore);
+  });
+
+  it("renders load error with retry instead of empty state when sessions fail to load", () => {
+    const onRetry = vi.fn();
+    render(
+      <VirtuosoMockContext.Provider value={{ viewportHeight: 560, itemHeight: 56 }}>
+        <I18nProvider locale="en" resources={TEST_RESOURCES}>
+          <ChatThreadList
+            sessions={[]}
+            sessionsError
+            onRetrySessions={onRetry}
+            agents={[agent]}
+            activeSessionId={null}
+            onSelectSession={vi.fn()}
+            onArchive={vi.fn()}
+          />
+        </I18nProvider>
+      </VirtuosoMockContext.Provider>,
+    );
+
+    expect(screen.getByText("Couldn't load chats")).toBeInTheDocument();
+    expect(screen.queryByText("No previous chats")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(onRetry).toHaveBeenCalledTimes(1);
+  });
+
+  it("filters archived unread sessions on Archived tab using archived_unread_count", async () => {
+    localStorage.clear();
+    useChatFilterStore.setState({ filtersByWorkspace: {} });
+    const archivedSessions = [
+      makeSession({
+        id: "arch-unread",
+        status: "archived",
+        unread_count: 0,
+        has_unread: false,
+        archived_unread_count: 1,
+        updated_at: "2026-07-08T03:00:00Z",
+      }),
+      makeSession({
+        id: "arch-read",
+        status: "archived",
+        unread_count: 0,
+        has_unread: false,
+        archived_unread_count: 0,
+        updated_at: "2026-07-08T02:00:00Z",
+      }),
+    ];
+    renderList(null, { renderedSessions: archivedSessions });
+
+    fireEvent.click(screen.getByRole("tab", { name: "Archived" }));
+    expect(screen.getByText("Chat arch-unread")).toBeInTheDocument();
+    expect(screen.getByText("Chat arch-read")).toBeInTheDocument();
+
+    const filterBtn = screen.getByRole("button", { name: "Filter chats" });
+    fireEvent.pointerDown(filterBtn);
+    fireEvent.click(filterBtn);
+
+    fireEvent.click(await screen.findByRole("menuitem", { name: /^Read state/ }));
+    const unreadItem = await screen.findByRole("menuitemcheckbox", {
+      name: /^Unread/,
+    });
+    expect(unreadItem).toHaveTextContent("1");
+    fireEvent.click(unreadItem);
+
+    expect(screen.getByText("Chat arch-unread")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.queryByText("Chat arch-read")).not.toBeInTheDocument(),
+    );
   });
 });

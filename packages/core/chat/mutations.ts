@@ -1,10 +1,13 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { api } from "../api";
+import { useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { api, ApiError } from "../api";
 import { useWorkspaceId } from "../hooks";
 import { chatKeys, sortChatSessions, QUICK_ACTIONS_PENDING_TIMEOUT_MS } from "./queries";
+import { getBulkArchiveCandidates } from "./filters";
+import { isChatSessionUnread } from "./unread";
 import { createLogger } from "../logger";
 import type {
   ChatSession,
+  ChatSessionsBatchResponse,
   ChatPinnedAgent,
   ChatWakeup,
   ChatWakeupTiming,
@@ -315,30 +318,49 @@ class MarkChatSessionsReadError extends Error {
 }
 
 /**
- * Clears unread on every chat session that has any, one read per session (the
- * server has no bulk read, and each read broadcasts its own chat:session_read
- * to other devices). All rows drop to 0 optimistically; if any read fails the
- * mutation rejects and only the failed rows get their unread back, so the
- * badge stays right even when the follow-up refetch fails too.
+ * Clears unread on all active unread sessions in the workspace via the atomic
+ * `POST /api/chat/sessions/mark-all-read` endpoint. Falls back to per-session
+ * `markChatSessionRead` calls on 404/405 during a rolling deploy where an older
+ * API server does not expose the batch route yet.
  */
 export function useMarkAllChatSessionsRead() {
   const qc = useQueryClient();
   const wsId = useWorkspaceId();
 
   return useMutation({
-    mutationFn: async (sessionIds: string[]) => {
-      logger.info("markAllChatSessionsRead.start", { count: sessionIds.length });
-      const results = await Promise.allSettled(sessionIds.map((id) => api.markChatSessionRead(id)));
-      const failedIds = sessionIds.filter((_, i) => results[i]!.status === "rejected");
-      if (failedIds.length > 0) throw new MarkChatSessionsReadError(failedIds, sessionIds.length);
+    mutationFn: async (sessionIds?: string[]): Promise<ChatSessionsBatchResponse> => {
+      const requested = sessionIds ?? [];
+      logger.info("markAllChatSessionsRead.start", { count: requested.length });
+      try {
+        return await api.markAllChatSessionsRead();
+      } catch (err) {
+        if (
+          requested.length > 0 &&
+          err instanceof ApiError &&
+          (err.status === 404 || err.status === 405)
+        ) {
+          const results = await Promise.allSettled(
+            requested.map((id) => api.markChatSessionRead(id)),
+          );
+          const failedIds = requested.filter(
+            (_, i) => results[i]!.status === "rejected",
+          );
+          if (failedIds.length > 0) {
+            throw new MarkChatSessionsReadError(failedIds, requested.length);
+          }
+          return { count: requested.length, ids: requested };
+        }
+        throw err;
+      }
     },
     onMutate: async (sessionIds) => {
       await qc.cancelQueries({ queryKey: chatKeys.sessions(wsId) });
-      const ids = new Set(sessionIds);
+      const ids = sessionIds ? new Set(sessionIds) : null;
       const prevUnread = new Map<string, Pick<ChatSession, "has_unread" | "unread_count">>();
       qc.setQueryData<ChatSession[]>(chatKeys.sessions(wsId), (old) =>
         old?.map((s) => {
-          if (!ids.has(s.id)) return s;
+          if (s.status === "archived") return s;
+          if (ids ? !ids.has(s.id) : !isChatSessionUnread(s)) return s;
           prevUnread.set(s.id, { has_unread: s.has_unread, unread_count: s.unread_count });
           return { ...s, has_unread: false, unread_count: 0 };
         }),
@@ -348,7 +370,12 @@ export function useMarkAllChatSessionsRead() {
     onError: (err, sessionIds, ctx) => {
       logger.error("markAllChatSessionsRead.error.rollback", { err });
       if (!ctx) return;
-      const failed = new Set(err instanceof MarkChatSessionsReadError ? err.failedIds : sessionIds);
+      const failed =
+        err instanceof MarkChatSessionsReadError
+          ? new Set(err.failedIds)
+          : sessionIds
+            ? new Set(sessionIds)
+            : new Set(ctx.prevUnread.keys());
       qc.setQueryData<ChatSession[]>(chatKeys.sessions(wsId), (old) =>
         old?.map((s) => {
           const prev = failed.has(s.id) ? ctx.prevUnread.get(s.id) : undefined;
@@ -359,6 +386,153 @@ export function useMarkAllChatSessionsRead() {
     onSettled: () => {
       qc.invalidateQueries({ queryKey: chatKeys.sessions(wsId) });
     },
+  });
+}
+
+export interface ArchiveChatBatchVars {
+  runningSessionIds?: ReadonlySet<string>;
+}
+
+function archiveChatSessionInCache(s: ChatSession, updatedAt?: string): ChatSession {
+  const archivedUnread =
+    s.status === "archived"
+      ? (s.archived_unread_count ?? 0)
+      : (s.unread_count ?? (s.has_unread ? 1 : 0));
+  return {
+    ...s,
+    status: "archived",
+    ...(updatedAt ? { updated_at: updatedAt } : {}),
+    unread_count: 0,
+    has_unread: false,
+    ...(archivedUnread > 0 ? { archived_unread_count: archivedUnread } : {}),
+  };
+}
+
+function useBulkArchiveChatSessions(mode: "all" | "read") {
+  const qc = useQueryClient();
+  const wsId = useWorkspaceId();
+
+  return useMutation({
+    mutationFn: async (_vars?: ArchiveChatBatchVars): Promise<ChatSessionsBatchResponse> => {
+      logger.info(
+        mode === "all" ? "archiveAllChatSessions.start" : "archiveAllReadChatSessions.start",
+      );
+      return mode === "all"
+        ? api.archiveAllChatSessions()
+        : api.archiveAllReadChatSessions();
+    },
+    onMutate: async (vars) => {
+      await qc.cancelQueries({ queryKey: chatKeys.sessions(wsId) });
+      const prevSessions = qc.getQueryData<ChatSession[]>(chatKeys.sessions(wsId));
+      if (prevSessions) {
+        const { eligibleAll, eligibleRead } = getBulkArchiveCandidates(
+          prevSessions,
+          vars?.runningSessionIds ?? new Set<string>(),
+        );
+        const targetIds = new Set(
+          (mode === "all" ? eligibleAll : eligibleRead).map((s) => s.id),
+        );
+        if (targetIds.size > 0) {
+          qc.setQueryData<ChatSession[]>(chatKeys.sessions(wsId), (old) =>
+            old
+              ? sortChatSessions(
+                  old.map((s) =>
+                    targetIds.has(s.id) ? archiveChatSessionInCache(s) : s,
+                  ),
+                )
+              : old,
+          );
+        }
+      }
+      return { prevSessions };
+    },
+    onSuccess: (res, _vars, ctx) => {
+      const committedIds = new Set(res.ids);
+      if (ctx?.prevSessions) {
+        const prevById = new Map(ctx.prevSessions.map((s) => [s.id, s]));
+        qc.setQueryData<ChatSession[]>(chatKeys.sessions(wsId), (old) =>
+          old
+            ? sortChatSessions(
+                old.map((s) => {
+                  if (committedIds.has(s.id)) {
+                    return archiveChatSessionInCache(prevById.get(s.id) ?? s);
+                  }
+                  const prev = prevById.get(s.id);
+                  return prev && prev.status === "active" && s.status === "archived"
+                    ? prev
+                    : s;
+                }),
+              )
+            : old,
+        );
+      }
+    },
+    onError: (err, _vars, ctx) => {
+      logger.error("bulkArchiveChatSessions.error.rollback", { mode, err });
+      if (ctx?.prevSessions) {
+        qc.setQueryData(chatKeys.sessions(wsId), ctx.prevSessions);
+      }
+    },
+    onSettled: () => {
+      qc.invalidateQueries({ queryKey: chatKeys.sessions(wsId) });
+      qc.invalidateQueries({ queryKey: chatKeys.myWakeups(wsId) });
+    },
+  });
+}
+
+export function useArchiveAllChatSessions() {
+  return useBulkArchiveChatSessions("all");
+}
+
+export function useArchiveAllReadChatSessions() {
+  return useBulkArchiveChatSessions("read");
+}
+
+/**
+ * Restores a specific batch of archived chat sessions back to `active` without
+ * mutating server-side read cursors; the follow-up invalidation refreshes true
+ * unread counts. Designed for Undo toasts so restoring works even after the
+ * triggering menu unmounts.
+ */
+export async function undoArchiveChatBatch(
+  qc: QueryClient,
+  wsId: string,
+  sessionIds: string[],
+): Promise<ChatSessionsBatchResponse> {
+  if (sessionIds.length === 0) return { count: 0, ids: [] };
+  await qc.cancelQueries({ queryKey: chatKeys.sessions(wsId) });
+  const idSet = new Set(sessionIds);
+  const prevSessions = qc.getQueryData<ChatSession[]>(chatKeys.sessions(wsId));
+  qc.setQueryData<ChatSession[]>(chatKeys.sessions(wsId), (old) =>
+    old
+      ? sortChatSessions(
+          old.map((s) =>
+            idSet.has(s.id)
+              ? { ...s, status: "active", archived_unread_count: 0 }
+              : s,
+          ),
+        )
+      : old,
+  );
+  try {
+    return await api.batchUnarchiveChatSessions(sessionIds);
+  } catch (err) {
+    if (prevSessions) {
+      qc.setQueryData(chatKeys.sessions(wsId), prevSessions);
+    }
+    throw err;
+  } finally {
+    qc.invalidateQueries({ queryKey: chatKeys.sessions(wsId) });
+  }
+}
+
+export function useBatchUnarchiveChatSessions() {
+  const qc = useQueryClient();
+  const wsId = useWorkspaceId();
+
+  return useMutation({
+    mutationFn: (sessionIds: string[]) =>
+      undoArchiveChatBatch(qc, wsId, sessionIds),
   });
 }
 
@@ -511,16 +685,18 @@ export function useSetChatSessionArchived() {
       const patch = (old?: ChatSession[]) =>
         old &&
         sortChatSessions(
-          old.map((s) =>
-            s.id === sessionId
-              ? {
-                  ...s,
-                  status: archived ? "archived" : "active",
-                  updated_at: nowIso,
-                  ...(archived ? { unread_count: 0, has_unread: false } : {}),
-                }
-              : s,
-          ),
+          old.map((s) => {
+            if (s.id !== sessionId) return s;
+            if (archived) {
+              return archiveChatSessionInCache(s, nowIso);
+            }
+            return {
+              ...s,
+              status: "active",
+              updated_at: nowIso,
+              archived_unread_count: 0,
+            };
+          }),
         );
       qc.setQueryData<ChatSession[]>(chatKeys.sessions(wsId), patch);
 

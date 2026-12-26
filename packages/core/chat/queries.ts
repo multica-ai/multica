@@ -375,7 +375,7 @@ export function holdChatSession(qc: QueryClient, sessionId: string): () => void 
 export function myChatWakeupsOptions(wsId: string) {
   return queryOptions({
     queryKey: chatKeys.myWakeups(wsId),
-    queryFn: () => api.listMyChatWakeups(),
+    queryFn: () => api.listMyChatWakeups({ workspaceId: wsId }),
     enabled: !!wsId,
     staleTime: Infinity,
   });

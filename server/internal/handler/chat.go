@@ -230,19 +230,20 @@ func (h *Handler) ListChatSessions(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			resp = append(resp, ChatSessionResponse{
-				ID:          uuidToString(s.ID),
-				WorkspaceID: uuidToString(s.WorkspaceID),
-				AgentID:     uuidToString(s.AgentID),
-				CreatorID:   uuidToString(s.CreatorID),
-				ProjectID:   uuidToPtr(s.ProjectID),
-				Title:       s.Title,
-				Status:      s.Status,
-				HasUnread:   s.UnreadCount > 0,
-				UnreadCount: int(s.UnreadCount),
-				LastMessage: buildChatLastMessage(s.LastMessageAt, s.LastMessageContent, s.LastMessageRole, s.LastMessageFailureReason, s.LastMessageKind),
-				Pinned:      s.PinnedAt.Valid,
-				CreatedAt:   timestampToString(s.CreatedAt),
-				UpdatedAt:   timestampToString(s.UpdatedAt),
+				ID:                  uuidToString(s.ID),
+				WorkspaceID:         uuidToString(s.WorkspaceID),
+				AgentID:             uuidToString(s.AgentID),
+				CreatorID:           uuidToString(s.CreatorID),
+				ProjectID:           uuidToPtr(s.ProjectID),
+				Title:               s.Title,
+				Status:              s.Status,
+				HasUnread:           s.UnreadCount > 0,
+				UnreadCount:         int(s.UnreadCount),
+				ArchivedUnreadCount: int(s.ArchivedUnreadCount),
+				LastMessage:         buildChatLastMessage(s.LastMessageAt, s.LastMessageContent, s.LastMessageRole, s.LastMessageFailureReason, s.LastMessageKind),
+				Pinned:              s.PinnedAt.Valid,
+				CreatedAt:           timestampToString(s.CreatedAt),
+				UpdatedAt:           timestampToString(s.UpdatedAt),
 			})
 		}
 	} else {
@@ -2538,9 +2539,10 @@ type ChatSessionResponse struct {
 	Status      string  `json:"status"`
 	// Only populated by list endpoints — single-session fetches return 0/false/nil.
 	// HasUnread is kept as a convenience (== UnreadCount > 0) for existing consumers.
-	HasUnread   bool             `json:"has_unread"`
-	UnreadCount int              `json:"unread_count"`
-	LastMessage *ChatLastMessage `json:"last_message"`
+	HasUnread           bool             `json:"has_unread"`
+	UnreadCount         int              `json:"unread_count"`
+	ArchivedUnreadCount int              `json:"archived_unread_count,omitempty"`
+	LastMessage         *ChatLastMessage `json:"last_message"`
 	// Pinned marks a chat the user has stuck to the top of the list. Populated
 	// by list endpoints and by the pin/unpin + single-session responses.
 	Pinned bool `json:"pinned"`

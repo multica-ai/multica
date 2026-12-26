@@ -362,25 +362,30 @@ ORDER BY (cs.pinned_at IS NOT NULL) DESC, cs.pinned_at DESC, COALESCE(lm.created
 
 -- name: ListAllChatSessionsByCreator :many
 -- Unlike ListChatSessionsByCreator this returns archived sessions too (for the
--- "Archived" view), so unread must be forced to 0 for archived rows: archiving
+-- "Archived" view), so unread_count must stay 0 for archived rows: archiving
 -- deliberately does NOT advance last_read_at (so unarchive can restore the true
--- unread state), but an archived session is read-only and hidden from history,
--- so any residual unread is uncleanable and must not light up any badge. Gating
--- on status here is the single source of truth for all unread surfaces (FAB,
--- sidebar Chat tab, chat-window header) — see MUL-4360.
+-- unread state), and live unread badges must never count archived rows (MUL-4360).
+-- Expose archived_unread_count separately so the Archived tab's "Unread only"
+-- filter can match pre-archive read state without lighting up any live badge.
 SELECT cs.*,
        CASE WHEN cs.status = 'archived' THEN 0
-            ELSE (SELECT count(*) FROM chat_message m
-                    WHERE m.chat_session_id = cs.id
-                      AND m.role = 'assistant'
-                      AND m.created_at > cs.last_read_at)
+            ELSE COALESCE(uc.cnt, 0)
        END::int AS unread_count,
+       CASE WHEN cs.status = 'archived' THEN COALESCE(uc.cnt, 0)
+            ELSE 0
+       END::int AS archived_unread_count,
        COALESCE(lm.content, '') AS last_message_content,
        COALESCE(lm.role, '') AS last_message_role,
        lm.created_at AS last_message_at,
        lm.failure_reason AS last_message_failure_reason,
        COALESCE(lm.message_kind, '') AS last_message_kind
 FROM chat_session cs
+LEFT JOIN LATERAL (
+  SELECT count(*)::int AS cnt FROM chat_message m
+   WHERE m.chat_session_id = cs.id
+     AND m.role = 'assistant'
+     AND m.created_at > cs.last_read_at
+) uc ON true
 LEFT JOIN LATERAL (
   SELECT content, role, created_at, failure_reason, message_kind
     FROM chat_message m
@@ -2530,3 +2535,161 @@ LIMIT 1;
 SELECT id, COALESCE(chat_input_task_id, id)::uuid AS input_task_id
 FROM agent_task_queue
 WHERE id = ANY(sqlc.arg(task_ids)::uuid[]);
+
+-- name: MarkAllChatSessionsRead :many
+-- Advances last_read_at for every unread, active, visible chat session owned by
+-- creator_id in workspace_id without touching updated_at. Returns updated IDs
+-- so the caller can broadcast a single batch-read WebSocket event.
+UPDATE chat_session AS cs
+SET last_read_at = now()
+WHERE cs.workspace_id = $1
+  AND cs.creator_id = $2
+  AND cs.status = 'active'
+  AND cs.is_project_main = FALSE
+  AND cs.agent_id = ANY(sqlc.arg('allowed_agent_ids')::uuid[])
+  AND (
+    cs.explicitly_created_at IS NOT NULL
+    OR EXISTS (
+      SELECT 1 FROM chat_message lm
+      WHERE lm.chat_session_id = cs.id
+        AND lm.message_kind != 'channel_command'
+    )
+  )
+  AND EXISTS (
+    SELECT 1 FROM chat_message m
+    WHERE m.chat_session_id = cs.id
+      AND m.role = 'assistant'
+      AND m.created_at > cs.last_read_at
+  )
+RETURNING cs.id;
+
+-- name: ArchiveAllChatSessions :many
+-- Archives every active, visible chat session owned by creator_id in
+-- workspace_id except the three protected classes: pinned, running
+-- (queued/dispatched/running/waiting_local_directory/deferred excluding
+-- quick-actions regenerations), and actively channel-bound sessions.
+UPDATE chat_session AS cs
+SET status = 'archived',
+    updated_at = now()
+WHERE cs.workspace_id = $1
+  AND cs.creator_id = $2
+  AND cs.status = 'active'
+  AND cs.is_project_main = FALSE
+  AND cs.pinned_at IS NULL
+  AND cs.agent_id = ANY(sqlc.arg('allowed_agent_ids')::uuid[])
+  AND (
+    cs.explicitly_created_at IS NOT NULL
+    OR EXISTS (
+      SELECT 1 FROM chat_message lm
+      WHERE lm.chat_session_id = cs.id
+        AND lm.message_kind != 'channel_command'
+    )
+  )
+  AND NOT EXISTS (
+    SELECT 1 FROM agent_task_queue atq
+    WHERE atq.chat_session_id = cs.id
+      AND atq.status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
+      AND atq.regenerate_quick_actions_for IS NULL
+  )
+  AND NOT EXISTS (
+    SELECT 1 FROM channel_chat_session_binding b
+    WHERE b.chat_session_id = cs.id
+      AND b.retired_at IS NULL
+  )
+RETURNING cs.id, cs.updated_at;
+
+-- name: ArchiveAllReadChatSessions :many
+-- Same safety guards as ArchiveAllChatSessions, restricted to sessions with
+-- no unread assistant messages.
+UPDATE chat_session AS cs
+SET status = 'archived',
+    updated_at = now()
+WHERE cs.workspace_id = $1
+  AND cs.creator_id = $2
+  AND cs.status = 'active'
+  AND cs.is_project_main = FALSE
+  AND cs.pinned_at IS NULL
+  AND cs.agent_id = ANY(sqlc.arg('allowed_agent_ids')::uuid[])
+  AND (
+    cs.explicitly_created_at IS NOT NULL
+    OR EXISTS (
+      SELECT 1 FROM chat_message lm
+      WHERE lm.chat_session_id = cs.id
+        AND lm.message_kind != 'channel_command'
+    )
+  )
+  AND NOT EXISTS (
+    SELECT 1 FROM chat_message m
+    WHERE m.chat_session_id = cs.id
+      AND m.role = 'assistant'
+      AND m.created_at > cs.last_read_at
+  )
+  AND NOT EXISTS (
+    SELECT 1 FROM agent_task_queue atq
+    WHERE atq.chat_session_id = cs.id
+      AND atq.status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
+      AND atq.regenerate_quick_actions_for IS NULL
+  )
+  AND NOT EXISTS (
+    SELECT 1 FROM channel_chat_session_binding b
+    WHERE b.chat_session_id = cs.id
+      AND b.retired_at IS NULL
+  )
+RETURNING cs.id, cs.updated_at;
+
+-- name: CountProtectedActiveChatSessions :one
+-- Counts active, visible sessions protected from bulk archiving across the three
+-- safeguard classes: pinned, running/queued/deferred (excluding quick-actions
+-- regenerations), and actively channel-bound.
+SELECT count(*)::int
+FROM chat_session AS cs
+WHERE cs.workspace_id = $1
+  AND cs.creator_id = $2
+  AND cs.status = 'active'
+  AND cs.is_project_main = FALSE
+  AND cs.agent_id = ANY(sqlc.arg('allowed_agent_ids')::uuid[])
+  AND (
+    cs.explicitly_created_at IS NOT NULL
+    OR EXISTS (
+      SELECT 1 FROM chat_message lm
+      WHERE lm.chat_session_id = cs.id
+        AND lm.message_kind != 'channel_command'
+    )
+  )
+  AND (
+    cs.pinned_at IS NOT NULL
+    OR EXISTS (
+      SELECT 1 FROM agent_task_queue atq
+      WHERE atq.chat_session_id = cs.id
+        AND atq.status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
+        AND atq.regenerate_quick_actions_for IS NULL
+    )
+    OR EXISTS (
+      SELECT 1 FROM channel_chat_session_binding b
+      WHERE b.chat_session_id = cs.id
+        AND b.retired_at IS NULL
+    )
+  );
+
+-- name: BatchUnarchiveChatSessions :many
+-- Restores a caller-specified batch of archived, visible chat sessions owned
+-- by creator_id in workspace_id back to active without altering last_read_at
+-- so prior unread state is preserved.
+UPDATE chat_session AS cs
+SET status = 'active',
+    updated_at = now()
+WHERE cs.workspace_id = $1
+  AND cs.creator_id = $2
+  AND cs.id = ANY(sqlc.arg('session_ids')::uuid[])
+  AND cs.status = 'archived'
+  AND cs.is_project_main = FALSE
+  AND cs.agent_id = ANY(sqlc.arg('allowed_agent_ids')::uuid[])
+  AND (
+    cs.explicitly_created_at IS NOT NULL
+    OR EXISTS (
+      SELECT 1 FROM chat_message lm
+      WHERE lm.chat_session_id = cs.id
+        AND lm.message_kind != 'channel_command'
+    )
+  )
+RETURNING cs.id, cs.updated_at;

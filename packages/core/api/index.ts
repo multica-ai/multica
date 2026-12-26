@@ -19,7 +19,7 @@ export type {
   RecentDesktopClient,
   RecentDesktopClientsResponse,
 } from "./client";
-export { parseWithFallback, setSchemaLogger } from "./schema";
+export { parseStrict, parseWithFallback, setSchemaLogger } from "./schema";
 export type { ProjectChatActivity } from "./schemas";
 export type { ParseOptions } from "./schema";
 export {
