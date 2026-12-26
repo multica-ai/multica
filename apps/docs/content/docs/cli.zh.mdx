@@ -424,7 +424,7 @@ multica autopilot trigger-add <autopilot-id> --cron "0 9 * * 1" --timezone Asia/
 - `--lead` 接受成员或智能体的名称。`--default-branch-hint` 只告诉智能体仓库的默认分支，不会切换分支。
 - 工作区的 `--context` 会提供给工作区里的每个智能体。`--slug` 创建后不能修改；`--issue-prefix` 会转成大写，修改它会给所有现有任务重新编号，外部引用里的旧编号随之失效。
 - `--issue-title-template` 只替换 `{{date}}`（UTC，`YYYY-MM-DD`），其他 `{{...}}` 会被拒绝。定时触发器的 `--timezone` 默认 UTC。
-- 用 `autopilot trigger-update <autopilot-id> <trigger-id>` 加 `--cron` 或 `--timezone` 修改[时间表](/autopilots)，也可以用 `--enabled=false` 单独停用这个触发器。未指定的字段保持原值。
+- 用 `autopilot trigger-update <autopilot-id> <trigger-id>` 加 `--cron` 或 `--timezone` 修改[时间表](/autopilots)，也可以用 `--enabled=false` 单独停用这个触发器。定时触发器支持中国法定节假日过滤：`--calendar none|workday|holiday`（`workday` 需搭配星期字段 `1-5`，`holiday` 需搭配 `*`）；普通每周日程（`calendar=none`）还支持 `--exclude-holidays` 与 `--exclude-swap-workdays`。未指定的字段保持原值。
 
 ### Webhook 事件过滤 [#webhook-event-filters]
 
@@ -614,7 +614,7 @@ CLI 配置文件包含可代表你访问 Multica 的令牌。不要提交到仓�
 | `autopilot` | `list/get/create/update/delete` | 管理自动化 | `create`：`--title`、`--mode`（均必填）、`--agent` / `--squad` / `--squad-id`（三选一，必填）、`--description`、`--issue-title-template`、`--project`、`--subscriber`（可重复） |
 | | `trigger <id>` | 手动触发一次 | |
 | | `runs <id>` | 查看运行历史 | |
-| | `trigger-add/trigger-update/trigger-delete/trigger-rotate-url` | 管理定时和 webhook 触发器 | `trigger-add`：`--kind`（`schedule` 或 `webhook`）、`--cron`、`--timezone`（默认 UTC）、`--label` |
+| | `trigger-add/trigger-update/trigger-delete/trigger-rotate-url` | 管理定时和 webhook 触发器 | `trigger-add`：`--kind`（`schedule` 或 `webhook`）、`--cron`、`--timezone`（默认 UTC）、`--calendar`（`none`/`workday`/`holiday`）、`--exclude-holidays`、`--exclude-swap-workdays`、`--label` |
 | `workspace` | `list/get/create/update/switch` | 管理工作区；`switch` 设置当前 profile 的默认工作区；智能体运行时 `list` 只返回所在工作区 | `create`：`--name`、`--slug`（均必填）、`--issue-prefix`、`--description`、`--context` / `--context-stdin`；`update` 可改除 slug 外的同类字段 |
 | | `mcp list/add/update/remove` | 管理工作区的 MCP 服务库 | 写操作需要 owner/admin。这里添加的服务不会分配给任何 agent——用 `multica agent mcp add` 分配给某个 agent。`list` 只列出名称与 transport；存储的条目是只写的，任何角色都读不回。`--server-config-file` / `--server-config-stdin` 避免 token 进入 shell 历史 |
 | | `member list/invite <email>` | 查看成员、发出邀请 | `invite`：`--role`（member 或 admin，默认 member） |

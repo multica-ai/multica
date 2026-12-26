@@ -203,6 +203,12 @@ To manage existing rules:
 
 An [autopilot](/autopilots) starts new work again and again from a schedule or webhook, and can create a new issue each time. A wakeup belongs to one existing issue: it brings an agent back to that issue after a set time or event, and ends when the issue does.
 
+## Calendar-based wakeups
+
+Recurring wakeups support **workday** (including adjusted working weekends) and **holiday** recurrences from the built-in Chinese statutory holiday calendar, plus a time-of-day picker for fixed-time wakeups. A coverage status row shows the holiday calendar's health, and when a rule's calendar coverage runs out the wakeup visibly pauses with a readable error instead of firing on the wrong day; re-enabling after calendar data updates recalculates the schedule.
+
+This feature is **off by default**. Enable it under **Settings → Preferences → Language & region → Chinese holiday calendar**. Turning the preference off does not stop existing calendar-based wakeups.
+
 ## Next steps
 
 - [Put agents to work](/triggering-agents) — the other ways to start work.
