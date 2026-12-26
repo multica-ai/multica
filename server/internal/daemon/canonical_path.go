@@ -27,9 +27,17 @@ func discoveredExecutablePath(path string) string {
 	if !isNameDispatchingAgentShim(real) {
 		return real
 	}
+	return discoveredExecutableLink(path)
+}
+
+// discoveredExecutableLink returns the command name path was discovered under,
+// with only its directory canonicalized. Following it tracks an upgrade of that
+// one install; resolving the directory up front keeps a per-shell prefix (fnm's
+// multishell links) from moving launches to another install.
+func discoveredExecutableLink(path string) string {
 	abs, err := filepath.Abs(path)
 	if err != nil {
-		return real
+		return path
 	}
 	realDir, err := filepath.EvalSymlinks(filepath.Dir(abs))
 	if err != nil {

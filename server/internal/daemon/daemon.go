@@ -1267,9 +1267,11 @@ type healedAgent struct {
 }
 
 // resolveAgentEntry returns a usable executable and its matching version.
-// Resolve retargetable Windows junctions per launch. Prefer an existing healed
-// path over a reappearing old path; otherwise keep a live pinned path even when
-// PATH changes, so task launches cannot be redirected incidentally.
+// Resolve retargetable Windows junctions per launch, and elsewhere follow the
+// link the command was discovered through when an upgrade repoints it. Prefer an
+// existing healed path over a reappearing old path; otherwise keep a live pinned
+// path even when PATH changes, so task launches cannot be redirected
+// incidentally.
 //
 // If the pinned path vanished, rediscover the command with the normal hooks
 // exclusion and login-shell fallback. Adopt only a version-detectable candidate
@@ -1341,6 +1343,8 @@ func (d *Daemon) resolveAgentEntryWithHeal(ctx context.Context, provider string,
 		}
 	}
 
+	d.followAgentLink(ctx, provider, entry)
+
 	// A prior self-heal wins over the original pinned path: it carries a
 	// {path, version} pair we already verified together, so it can never regress
 	// to the mismatched pairing a reappearing stale path would produce.
@@ -1374,6 +1378,40 @@ func (d *Daemon) resolveAgentEntryWithHeal(ctx context.Context, provider string,
 	}
 	entry.Path = outcome.adopted.path
 	return entry, outcome.adopted.version, outcome
+}
+
+// followAgentLink adopts the executable entry.Link points at once an upgrade has
+// repointed it. Installers such as Claude Code's keep the previous version on
+// disk, so the pinned path never vanishes and the self-heal alone would keep
+// using the old binary until the daemon restarted (MUL-11809).
+//
+// The new target is published only after the same version checks a self-heal
+// applies. Otherwise the binary already in use stays in use while it exists.
+func (d *Daemon) followAgentLink(ctx context.Context, provider string, entry AgentEntry) {
+	if entry.Link == "" {
+		return
+	}
+	target := discoveredExecutablePath(entry.Link)
+	inUse := func() string {
+		d.resolvedPathsMu.RLock()
+		defer d.resolvedPathsMu.RUnlock()
+		if adopted, ok := d.resolvedPaths[provider]; ok {
+			return adopted.path
+		}
+		return entry.Path
+	}
+	if target == inUse() || !agentExecutablePresent(target) {
+		return
+	}
+	// Keyed by target as well: a caller that sees a newer version must not share
+	// the result for the previous one.
+	_, _, _ = d.healGroup.Do(provider+"\x00"+target, func() (any, error) {
+		if target == inUse() {
+			return nil, nil
+		}
+		d.adoptAgentPath(ctx, provider, entry.Command, target, "installed command was repointed")
+		return nil, nil
+	})
 }
 
 // resolveAgentLaunchTarget handles platforms whose stable discovered entry
@@ -5661,7 +5699,10 @@ func (d *Daemon) handleModelList(ctx context.Context, rt Runtime, requestID stri
 		return
 	}
 
-	discoveryCtx := agent.WithModelDiscoveryLifecycle(ctx, d.daemonLifecycleCtx())
+	// The server asks only when its own snapshot needs refreshing or the user
+	// pressed refresh, so answering from the memo that keeps task startup fast
+	// would hide a CLI upgraded in place.
+	discoveryCtx := agent.WithLiveModelDiscovery(agent.WithModelDiscoveryLifecycle(ctx, d.daemonLifecycleCtx()))
 	catalog, err := listModels(discoveryCtx, rt.Provider, agent.NewCommand(execPath, fixedArgs))
 	if err != nil {
 		d.reportModelListResult(ctx, rt, requestID, map[string]any{

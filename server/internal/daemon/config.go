@@ -930,7 +930,8 @@ func shellArgsFromEnv(name string) ([]string, error) {
 // resolved during startup so later PATH changes cannot redirect task launches.
 // Ordinary executables are pinned to their concrete target; entrypoints owned
 // by a name-dispatching shim keep the command name the manager needs to select
-// the right package (see discoveredExecutablePath).
+// the right package (see discoveredExecutablePath). resolveAgentExecutable also
+// returns the link behind a pinned target, so upgrades can still be followed.
 // On Windows this deliberately keeps the stable discovered junction path;
 // resolveAgentEntryWithHeal follows it for each launch so installer upgrades
 // that retarget a still-live junction take effect without a daemon restart.
@@ -938,19 +939,27 @@ func shellArgsFromEnv(name string) ([]string, error) {
 // previously generated hook wrappers can execute the same command name and
 // recurse forever if the daemon records or launches the wrapper.
 func resolveAgentExecutablePath(cmd string) (string, error) {
+	path, _, err := resolveAgentExecutable(cmd)
+	return path, err
+}
+
+// resolveAgentExecutable is resolveAgentExecutablePath plus the AgentEntry.Link
+// for the result. The link is empty for a configured path, which is launched as
+// written rather than pinned to a target.
+func resolveAgentExecutable(cmd string) (path, link string, err error) {
 	resolved, err := exec.LookPath(cmd)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	if strings.ContainsAny(cmd, "/\\") {
-		return canonicalConfiguredExecutablePath(resolved), nil
+		return canonicalConfiguredExecutablePath(resolved), "", nil
 	}
 	if isInMulticaHooksDir(resolved) {
 		if unshadowed, err := lookPathExcludingMulticaHooks(cmd); err == nil {
-			return unshadowed, nil
+			resolved = unshadowed
 		}
 	}
-	return discoveredExecutablePath(resolved), nil
+	return discoveredExecutablePath(resolved), discoveredExecutableLink(resolved), nil
 }
 
 // agentExecutablePresent reports whether path currently resolves to a runnable
@@ -1004,7 +1013,7 @@ func lookPathExcludingMulticaHooks(cmd string) (string, error) {
 		}
 		candidate := filepath.Join(dir, cmd)
 		if isExecutableFile(candidate) {
-			return discoveredExecutablePath(candidate), nil
+			return candidate, nil
 		}
 	}
 	return "", exec.ErrNotFound

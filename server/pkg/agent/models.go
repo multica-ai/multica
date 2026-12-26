@@ -178,9 +178,13 @@ var errACPEffortDiscoveryIncomplete = errors.New("ACP per-model effort discovery
 // serves the last verified catalog immediately (stale-while-revalidate) and
 // kicks off at most one background refresh per cache key so task startup
 // latency never stalls on a cold discovery subprocess.
+//
+// WithLiveModelDiscovery callers skip entries older than modelCacheLiveReuse
+// and refresh the memo for everyone else.
 type modelCacheEntry struct {
 	models      []Model
 	unavailable []UnavailableModel
+	storedAt    time.Time
 	freshUntil  time.Time
 	staleUntil  time.Time
 }
@@ -194,7 +198,13 @@ var (
 	modelCacheNow      = time.Now
 )
 
-const modelCacheRefreshTimeout = 30 * time.Second
+const (
+	modelCacheRefreshTimeout = 30 * time.Second
+	// modelCacheLiveReuse lets a burst of live requests share one probe. Keep
+	// it shorter than upgrading a CLI takes, or the refresh that follows an
+	// upgrade is answered with the catalog from before it.
+	modelCacheLiveReuse = 5 * time.Second
+)
 
 // ListModels returns the models supported by the given agent provider.
 // For providers with a known static catalog it returns the baked-in
@@ -591,7 +601,11 @@ func cachedDiscovery(key string, fn func() (Catalog, error)) (Catalog, error) {
 func cachedDiscoveryWithContext(ctx context.Context, key string, fn func(context.Context) (Catalog, error)) (Catalog, error) {
 	now := modelCacheNow()
 	modelCacheMu.Lock()
-	if entry, ok := modelCache[key]; ok {
+	entry, ok := modelCache[key]
+	if ok && LiveModelDiscovery(ctx) && now.Sub(entry.storedAt) >= modelCacheLiveReuse {
+		ok = false
+	}
+	if ok {
 		if now.Before(entry.freshUntil) {
 			out, unavailable := entry.models, entry.unavailable
 			modelCacheMu.Unlock()
@@ -672,6 +686,7 @@ func storeModelCacheEntry(key string, catalog Catalog) {
 	modelCache[key] = modelCacheEntry{
 		models:      catalog.Models,
 		unavailable: catalog.Unavailable,
+		storedAt:    now,
 		freshUntil:  now.Add(modelCacheTTL),
 		staleUntil:  now.Add(staleTTL),
 	}
