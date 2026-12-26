@@ -126,6 +126,9 @@ catalogs:
     next-themes:
       specifier: ^0.4.6
       version: 0.4.6
+    node-diff3:
+      specifier: ^4.0.0
+      version: 4.0.0
     pinyin-pro:
       specifier: 3.26.0
       version: 3.26.0
@@ -294,7 +297,7 @@ importers:
         specifier: ^21.0.4
         version: 21.0.4
       node-diff3:
-        specifier: ^4.0.0
+        specifier: 'catalog:'
         version: 4.0.0
       tsx:
         specifier: ^4.21.0
@@ -1411,6 +1414,9 @@ importers:
       motion:
         specifier: 'catalog:'
         version: 12.38.0(react-dom@19.2.3(react@19.2.3))(react@19.2.3)
+      node-diff3:
+        specifier: 'catalog:'
+        version: 4.0.0
       pinyin-pro:
         specifier: 'catalog:'
         version: 3.26.0

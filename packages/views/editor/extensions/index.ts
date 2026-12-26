@@ -360,6 +360,7 @@ function renderCaret(user: Record<string, string>): HTMLElement {
   const caret = document.createElement("span");
   caret.classList.add("collaboration-carets__caret");
   caret.setAttribute("aria-hidden", "true");
+  caret.setAttribute("data-find-ignore", "");
   if (user.id) caret.dataset.collaborator = `${user.kind ?? "member"}:${user.id}`;
   caret.style.borderColor = user.color ?? "";
   const label = document.createElement("div");

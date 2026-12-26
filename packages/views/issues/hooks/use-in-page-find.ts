@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { getShortcut, shortcutMatchesEvent } from "@multica/core/shortcuts";
 import { isImeComposing } from "@multica/core/utils";
 
-// In-page find (Cmd/Ctrl+F) for the issue detail page.
+// In-page find (Cmd/Ctrl+F) for the issue detail and doc pages.
 //
 // Native browser find only sees the comments the virtualized timeline has
 // mounted. This hook searches the rest of the page's DOM directly and, for the
@@ -36,8 +36,9 @@ function highlightApiSupported(): boolean {
   );
 }
 
-// Element text we never search.
-const SKIP_TAGS = new Set(["SCRIPT", "STYLE", "NOSCRIPT"]);
+// Element text we never search. A textarea's text cannot be painted or
+// measured, and goes stale once someone types in it.
+const SKIP_TAGS = new Set(["SCRIPT", "STYLE", "NOSCRIPT", "TEXTAREA"]);
 
 export interface TextMatch {
   node: Text;
@@ -149,6 +150,18 @@ function collapsedBodyIdHidingRange(range: Range | undefined): string | null {
   if (!hit || (box.height === 0 && box.width === 0)) return id;
   // The bottom ~112px carries the fade gradient + fold button.
   return hit.bottom > box.bottom - 112 ? id : null;
+}
+
+/**
+ * Whether `range` was hidden and something agreed to show it. `beforematch` is
+ * the event browsers send before their own find reveals hidden content, so a
+ * collapsed section only needs to listen for it.
+ */
+function revealHiddenRange(range: Range | undefined): boolean {
+  if (!range || typeof range.getClientRects !== "function" || range.getClientRects().length > 0) return false;
+  const event = new Event("beforematch", { bubbles: true, cancelable: true });
+  range.startContainer.parentElement?.dispatchEvent(event);
+  return event.defaultPrevented;
 }
 
 /** Searchable text that is not necessarily in the DOM. */
@@ -306,6 +319,15 @@ export function useInPageFind<U extends InPageFindUnit = InPageFindUnit>(options
       if (!scroll || !match) return;
       cancelReveal();
       const scrollHit = (hitRange: Range | undefined, fallbackEl?: HTMLElement | null) => {
+        if (revealHiddenRange(hitRange)) {
+          const raf = requestAnimationFrame(() => {
+            if (activeIndexRef.current === index && hitRange) {
+              scrollRectIntoView(containerRef.current, rangeRect(hitRange));
+            }
+          });
+          cancelRevealRef.current = () => cancelAnimationFrame(raf);
+          return;
+        }
         const hiddenId = collapsedBodyIdHidingRange(hitRange);
         if (hiddenId && onRevealCollapsedRef.current) {
           onRevealCollapsedRef.current(hiddenId);
@@ -459,7 +481,7 @@ export function useInPageFind<U extends InPageFindUnit = InPageFindUnit>(options
     activate(activeIndex, true, { deferReveal });
   }, [activeIndex, restart, open, activate]);
 
-  // Global Cmd/Ctrl+F. The listener is scoped to the mounted issue detail; on
+  // Global Cmd/Ctrl+F. The listener is scoped to the mounted page; on
   // desktop, <Activity> cycles this effect with tab visibility, so only the
   // visible tab intercepts the key. The visibility guard is defensive.
   useEffect(() => {

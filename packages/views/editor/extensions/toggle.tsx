@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { NodeViewContent, NodeViewWrapper, ReactNodeViewRenderer } from "@tiptap/react";
 import type { NodeViewProps } from "@tiptap/react";
 import { Fragment } from "@tiptap/pm/model";
@@ -69,8 +69,22 @@ function ToggleView({ node, editor, getPos }: NodeViewProps) {
     };
   }, [editor, getPos]);
 
+  // In-page find announces a match hidden in the body.
+  const wrapperRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const wrapper = wrapperRef.current;
+    if (!wrapper) return;
+    const onBeforeMatch = (event: Event) => {
+      event.preventDefault();
+      setOpen(true);
+    };
+    wrapper.addEventListener("beforematch", onBeforeMatch);
+    return () => wrapper.removeEventListener("beforematch", onBeforeMatch);
+  }, []);
+
   return (
     <NodeViewWrapper
+      ref={wrapperRef}
       className="toggle-node"
       data-type="toggle"
       data-open={open ? "true" : "false"}

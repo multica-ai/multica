@@ -54,7 +54,7 @@ const { apiMock, ApiError, live, collabState, editorProps, editorMode, liveEditi
       openInDesktop: undefined as undefined | ((path: string) => void),
     },
     apiMock: {
-      getDoc: vi.fn(), updateDoc: vi.fn(), deleteDoc: vi.fn(), listDocTree: vi.fn(),
+      getDoc: vi.fn(), createDoc: vi.fn(), updateDoc: vi.fn(), deleteDoc: vi.fn(), listDocTree: vi.fn(),
       listDocVersions: vi.fn(), getDocVersion: vi.fn(),
       listDocComments: vi.fn(), createDocComment: vi.fn(), listDocTaskRuns: vi.fn(), listMembers: vi.fn(), listAgents: vi.fn(),
     },
@@ -623,6 +623,8 @@ it("repaints the draft highlight when moving selection between identical words i
       expect(active?.ranges[0]?.startContainer).toBe(paragraphs[1]!.firstChild);
     });
   } finally {
+    // The page clears its highlights as it unmounts.
+    cleanup();
     Object.defineProperty(globalThis, "Highlight", { value: origHighlight, configurable: true });
     Object.defineProperty(globalThis, "CSS", { value: origCss, configurable: true });
   }
@@ -859,4 +861,65 @@ describe("DocPage solo draft persistence (MUL-10424)", () => {
     await waitFor(() => expect(onDelete).toHaveBeenCalledOnce());
     expect(navMock.push).not.toHaveBeenCalled();
   });
+});
+
+async function duplicateFromMenu() {
+  fireEvent.click(screen.getByRole("button", { name: "More" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Duplicate" }));
+}
+
+it("duplicates a solo doc with text that is not saved yet", async () => {
+  live.answer = { enabled: false };
+  collabState.value = { mode: "solo" };
+  editorMode.buffered = true;
+  apiMock.createDoc.mockResolvedValue({ ...doc, id: "copy" });
+  mount("Steps");
+  fireEvent.change(await screen.findByLabelText("Body"), { target: { value: "Steps, still typing" } });
+  await duplicateFromMenu();
+
+  await waitFor(() => expect(navMock.push).toHaveBeenCalledWith("/review/docs/copy"));
+  expect(apiMock.createDoc).toHaveBeenCalledWith({
+    title: "Release runbook (copy)",
+    content: "Steps, still typing",
+    folderId: null,
+    visibility: "workspace",
+  });
+});
+
+it("asks the server for live edits before duplicating a live doc, and reports a failure", async () => {
+  mount("Steps");
+  await screen.findByTestId("readonly");
+  apiMock.getDoc.mockResolvedValue({ ...doc, content: "Steps typed live" });
+  apiMock.createDoc.mockRejectedValue(new Error("Offline"));
+  await duplicateFromMenu();
+
+  await waitFor(() => expect(toastError).toHaveBeenCalledWith("Offline"));
+  expect(apiMock.getDoc).toHaveBeenCalledWith("runbook", { flush: true });
+  expect(apiMock.createDoc).toHaveBeenCalledWith(expect.objectContaining({ content: "Steps typed live" }));
+  expect(navMock.push).not.toHaveBeenCalled();
+});
+
+it("finds text in the doc's body only", async () => {
+  // jsdom lays nothing out; the shortcut answers only on a visible page.
+  const rects = vi.spyOn(Element.prototype, "getClientRects")
+    .mockReturnValue([{}] as unknown as DOMRectList);
+  try {
+    live.answer = { enabled: false };
+    collabState.value = { mode: "solo" };
+    mount("Release on Friday\n\nThen release again");
+    await screen.findByTestId("prose");
+    const primaryMod = getShortcutPlatform() === "macos" ? { metaKey: true } : { ctrlKey: true };
+    fireEvent.keyDown(document, { key: "f", code: "KeyF", ...primaryMod });
+
+    const input = await screen.findByRole("textbox", { name: "Find in doc..." });
+    fireEvent.change(input, { target: { value: "release" } });
+    // The title says "Release runbook" and must not count.
+    expect(await screen.findByText("1/2")).toBeTruthy();
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(await screen.findByText("2/2")).toBeTruthy();
+    fireEvent.keyDown(input, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("search")).toBeNull());
+  } finally {
+    rects.mockRestore();
+  }
 });

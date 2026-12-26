@@ -13,7 +13,7 @@
     "@hocuspocus/server": "^4.9.0",
     "@multica/views": "workspace:*",
     "happy-dom": "^21.0.4",
-    "node-diff3": "^4.0.0",
+    "node-diff3": "catalog:",
     "tsx": "^4.21.0",
     "y-protocols": "catalog:",
     "yjs": "catalog:"

@@ -12,20 +12,24 @@ import { cn } from "@multica/ui/lib/utils";
 import { useT } from "../../i18n";
 import type { UseInPageFindResult } from "../hooks/use-in-page-find";
 
-// Floating find-in-page bar for the issue detail page. Presentational — all
+// Floating find-in-page bar for the issue detail and doc pages. Presentational — all
 // search state, highlighting, and scrolling live in `useInPageFind`. Rendered
 // only while `find.open`, so the input's autoFocus fires on every open.
 //
 // `data-find-ignore` keeps the bar's own text out of the match walk.
 export function FindBar({
   find,
+  placeholder,
   className,
 }: {
   find: UseInPageFindResult;
+  /** Names what is searched; defaults to the issue. */
+  placeholder?: string;
   className?: string;
 }) {
   const { t } = useT("issues");
   const reduceMotion = useReducedMotion();
+  const inputLabel = placeholder ?? t(($) => $.detail.find.placeholder);
   const {
     query,
     matchCount,
@@ -93,8 +97,8 @@ export function FindBar({
         onChange={(e) => setQuery(e.target.value)}
         onKeyDown={handleKeyDown}
         autoFocus
-        placeholder={t(($) => $.detail.find.placeholder)}
-        aria-label={t(($) => $.detail.find.placeholder)}
+        placeholder={inputLabel}
+        aria-label={inputLabel}
         className="h-7 w-44 border-0 bg-transparent px-1 shadow-none focus-visible:ring-0"
       />
       <span className="min-w-[3.5rem] shrink-0 whitespace-nowrap text-right text-caption tabular-nums text-muted-foreground">

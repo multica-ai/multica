@@ -5,6 +5,14 @@ import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { useReducedMotion } from "@multica/core/appearance";
 import { Button } from "@multica/ui/components/ui/button";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@multica/ui/components/ui/select";
+import { Toggle } from "@multica/ui/components/ui/toggle";
 import { UI_EASE_OUT } from "@multica/ui/lib/motion";
 import {
   docDetailOptions,
@@ -14,6 +22,7 @@ import {
   useUpdateDoc,
 } from "@multica/core/docs";
 import { useWorkspaceId } from "@multica/core/hooks";
+import type { DocVersion } from "@multica/core/types";
 import { useWorkspacePaths } from "@multica/core/paths";
 import { useActorName } from "@multica/core/workspace/hooks";
 import { ReadonlyContent } from "../../editor";
@@ -21,6 +30,9 @@ import { BreadcrumbHeader } from "../../layout/breadcrumb-header";
 import { AppLink, useNavigation } from "../../navigation";
 import { useT } from "../../i18n";
 import { DocNotFound } from "./doc-not-found";
+import { DocVersionDiff } from "./doc-version-diff";
+
+const diffSide = (v: DocVersion) => ({ title: v.title, content: v.content ?? "" });
 
 export function DocHistoryPage({ docId }: { docId: string }) {
   const { t } = useT("docs");
@@ -37,6 +49,15 @@ export function DocHistoryPage({ docId }: { docId: string }) {
   const version = useQuery({
     ...docVersionOptions(wsId, docId, number),
     enabled: !!versions.data?.length,
+  });
+  // Compared with the version before it unless the reader picks another one.
+  const [showChanges, setShowChanges] = useState(false);
+  const [compareWith, setCompareWith] = useState<number | null>(null);
+  const others = versions.data?.filter((v) => v.number !== number) ?? [];
+  const compareNumber = compareWith ?? others.find((v) => v.number < number)?.number ?? null;
+  const compared = useQuery({
+    ...docVersionOptions(wsId, docId, compareNumber ?? 0),
+    enabled: showChanges && compareNumber !== null,
   });
   const update = useUpdateDoc();
   const restore = async () => {
@@ -81,7 +102,10 @@ export function DocHistoryPage({ docId }: { docId: string }) {
               <button
                 type="button"
                 key={v.number}
-                onClick={() => setSelected(v.number)}
+                onClick={() => {
+                  setSelected(v.number);
+                  setCompareWith(null);
+                }}
                 aria-pressed={number === v.number}
                 className={`mb-1 block w-full rounded-md p-3 text-left text-body transition-colors ${number === v.number ? "bg-surface-selected text-surface-selected-foreground" : "hover:bg-surface-hover"}`}
               >
@@ -133,24 +157,35 @@ export function DocHistoryPage({ docId }: { docId: string }) {
                 animate={{ opacity: 1 }}
                 transition={{ duration: reduceMotion ? 0 : 0.12, ease: UI_EASE_OUT }}
               >
-                <div className="mb-6 flex items-start justify-between gap-3">
-                  <h1 className="min-w-0 flex-1 text-display-sm font-semibold leading-snug wrap-anywhere">
+                <div className="mb-6 flex flex-wrap items-start gap-3">
+                  <h1 className="min-w-0 grow basis-60 text-display-sm font-semibold leading-snug wrap-anywhere">
                     {version.data.title || t(($) => $.untitled)}
                   </h1>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="shrink-0"
-                    disabled={
-                      update.isPending ||
-                      !doc.data ||
-                      number === doc.data.versionCount ||
-                      version.data.content === undefined
-                    }
-                    onClick={() => void restore()}
-                  >
-                    {t(($) => $.history.restore)}
-                  </Button>
+                  <div className="flex shrink-0 gap-2">
+                    {others.length > 0 && (
+                      <Toggle
+                        variant="outline"
+                        size="sm"
+                        pressed={showChanges}
+                        onPressedChange={setShowChanges}
+                      >
+                        {t(($) => $.history.show_changes)}
+                      </Toggle>
+                    )}
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={
+                        update.isPending ||
+                        !doc.data ||
+                        number === doc.data.versionCount ||
+                        version.data.content === undefined
+                      }
+                      onClick={() => void restore()}
+                    >
+                      {t(($) => $.history.restore)}
+                    </Button>
+                  </div>
                 </div>
                 {selectedVersion?.docThreadId && (
                   <AppLink
@@ -162,7 +197,57 @@ export function DocHistoryPage({ docId }: { docId: string }) {
                       : t(($) => $.history.from_doc_discussion)}
                   </AppLink>
                 )}
-                <ReadonlyContent content={version.data.content ?? ""} />
+                {showChanges && others.length > 0 ? (
+                  <>
+                    <div className="mb-6 flex items-center gap-2 text-caption text-muted-foreground">
+                      <span>{t(($) => $.history.compare_with)}</span>
+                      <Select
+                        items={others.map((v) => ({
+                          value: String(v.number),
+                          label: t(($) => $.version_number, { number: v.number }),
+                        }))}
+                        value={compareNumber === null ? null : String(compareNumber)}
+                        onValueChange={(next) => next && setCompareWith(Number(next))}
+                      >
+                        <SelectTrigger size="sm" aria-label={t(($) => $.history.compare_with)}>
+                          <SelectValue>
+                            {compareNumber === null
+                              ? "-"
+                              : t(($) => $.version_number, { number: compareNumber })}
+                          </SelectValue>
+                        </SelectTrigger>
+                        <SelectContent>
+                          {others.map((v) => (
+                            <SelectItem key={v.number} value={String(v.number)}>
+                              {t(($) => $.version_number, { number: v.number })}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    {compareNumber === null ? (
+                      <p className="text-body text-muted-foreground">
+                        {t(($) => $.history.first_version)}
+                      </p>
+                    ) : compared.isError || (!compared.isPending && !compared.data) ? (
+                      <Button onClick={() => void compared.refetch()}>
+                        {t(($) => $.editor.retry)}
+                      </Button>
+                    ) : compared.data ? (
+                      // Always read from the older version to the newer one.
+                      <DocVersionDiff
+                        key={`${compareNumber}:${number}`}
+                        {...(compareNumber < number
+                          ? { before: diffSide(compared.data), after: diffSide(version.data) }
+                          : { before: diffSide(version.data), after: diffSide(compared.data) })}
+                      />
+                    ) : (
+                      t(($) => $.history.loading)
+                    )}
+                  </>
+                ) : (
+                  <ReadonlyContent content={version.data.content ?? ""} />
+                )}
               </motion.div>
             ) : (
               t(($) => $.history.loading)

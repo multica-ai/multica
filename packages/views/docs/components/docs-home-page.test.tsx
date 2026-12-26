@@ -1,8 +1,9 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { I18nProvider } from "@multica/core/i18n/react";
 import { docKeys } from "@multica/core/docs";
+import { useRecentVisitsStore } from "@multica/core/command-bar";
 import { DocsHomePage } from "./docs-home-page";
 import enDocs from "../../locales/en/docs.json";
 import enLayout from "../../locales/en/layout.json";
@@ -22,6 +23,8 @@ vi.mock("../../navigation", () => ({
   useNavigation: () => ({ pathname: "/docs", push }),
   AppLink: ({ children, ...props }: React.ComponentProps<"a">) => <a {...props}>{children}</a>,
 }));
+vi.mock("@multica/core/workspace/hooks", () => ({ useActorName: () => ({ getActorName: () => "Mia" }) }));
+vi.mock("../../common/actor-avatar", () => ({ ActorAvatar: () => null }));
 vi.mock("./use-prefetch-doc", () => ({ usePrefetchDoc: () => () => ({}), useWarmDocPage: () => undefined }));
 
 const doc = (id: string, title: string, folderId: string | null = null) => ({
@@ -32,7 +35,7 @@ let qc: QueryClient;
 beforeEach(() => {
   qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
 });
-afterEach(() => { cleanup(); qc.clear(); vi.clearAllMocks(); });
+afterEach(() => { cleanup(); useRecentVisitsStore.setState({ byWorkspace: {} }); qc.clear(); vi.clearAllMocks(); });
 
 function mount(folderId?: string) {
   render(
@@ -109,4 +112,32 @@ it("explains a failed load and retries it", async () => {
   apiMock.listDocTree.mockResolvedValueOnce({ folders: [], docs: [doc("a", "Runbook")] });
   fireEvent.click(screen.getByRole("button", { name: "Retry" }));
   expect(await screen.findByRole("link", { name: "Runbook" })).toBeTruthy();
+});
+
+it("leads with recently viewed and updated docs once there are enough of them", () => {
+  const docs = ["a", "b", "c", "d", "e", "f"].map((id, i) => ({
+    ...doc(id, `Doc ${id}`, id === "b" ? "specs" : null),
+    updatedByType: "member", updatedById: "me", updatedAt: `2026-11-${10 + i}T00:00:00Z`,
+  }));
+  qc.setQueryData(docKeys.tree("ws"), { folders: [{ id: "specs", title: "Specs", parentId: null }], docs });
+  const { recordVisit } = useRecentVisitsStore.getState();
+  recordVisit("ws", { type: "doc", id: "b" });
+  // Deleted since, and another kind of object: neither is listed.
+  recordVisit("ws", { type: "doc", id: "gone" });
+  recordVisit("ws", { type: "project", id: "a" });
+  mount();
+
+  const viewed = within(screen.getByRole("region", { name: "Recently viewed" })).getAllByRole("link");
+  expect(viewed.map((link) => link.getAttribute("href"))).toEqual(["/docs/b"]);
+  expect(viewed[0]!.textContent).toContain("Specs");
+  const updated = within(screen.getByRole("region", { name: "Recently updated" })).getAllByRole("link");
+  expect(updated.map((link) => link.getAttribute("href"))).toEqual(["/docs/f", "/docs/e", "/docs/d", "/docs/c", "/docs/b"]);
+});
+
+it("keeps a small library to its plain list", () => {
+  qc.setQueryData(docKeys.tree("ws"), { folders: [], docs: [doc("a", "Runbook")] });
+  useRecentVisitsStore.getState().recordVisit("ws", { type: "doc", id: "a" });
+  mount();
+  expect(screen.queryByRole("region")).toBeNull();
+  expect(screen.getAllByRole("link", { name: "Runbook" })).toHaveLength(1);
 });

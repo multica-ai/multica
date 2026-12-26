@@ -477,8 +477,8 @@
         "description": "Start a new chat in the floating chat window."
       },
       "findInIssue": {
-        "label": "Find in issue",
-        "description": "Search within the open issue detail."
+        "label": "Find in issue or doc",
+        "description": "Search within the open issue or doc."
       },
       "archiveInboxItem": {
         "label": "Archive notification",
