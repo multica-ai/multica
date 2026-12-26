@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
@@ -1162,11 +1163,48 @@ func (s *importedSkill) skippedBinaryNote() string {
 	if len(s.skippedFiles) == 0 {
 		return ""
 	}
-	note := "Skipped binary attachments over the " + strconv.Itoa(maxImportFileSize) + " byte limit: " + strings.Join(s.skippedFiles, ", ") + "."
-	if len(note) > 500 {
-		note = note[:497] + "..."
+	prefix := "Skipped binary attachments over the " + strconv.Itoa(maxImportFileSize) + " byte limit: "
+	const maxNoteRunes = 500
+	note := prefix
+	omitted := false
+	for i, path := range s.skippedFiles {
+		part := path
+		if i > 0 {
+			part = ", " + path
+		}
+		// Reserve one rune for the closing period. Stop before a filename that
+		// would not fit whole, so a multi-byte name is never split.
+		if utf8.RuneCountInString(note)+utf8.RuneCountInString(part)+1 > maxNoteRunes {
+			omitted = true
+			break
+		}
+		note += part
+	}
+	if omitted {
+		return note + "..."
+	}
+	note += "."
+	if utf8.RuneCountInString(note) > maxNoteRunes {
+		return trimToRuneBoundary(prefix, maxNoteRunes-3) + "..."
 	}
 	return note
+}
+
+// trimToRuneBoundary returns the longest prefix of s that is at most n runes
+// and ends on a character boundary.
+func trimToRuneBoundary(s string, n int) string {
+	if n <= 0 || s == "" {
+		return ""
+	}
+	if utf8.RuneCountInString(s) <= n {
+		return s
+	}
+	i := 0
+	for count := 0; count < n; count++ {
+		_, size := utf8.DecodeRuneInString(s[i:])
+		i += size
+	}
+	return s[:i]
 }
 
 func (s *importedSkill) addFile(path, content string) error {
@@ -1690,13 +1728,16 @@ func addSupportingFilesViaCrawl(ctx context.Context, httpClient *http.Client, re
 		basePath = skillDir + "/"
 	}
 	for _, entry := range allFiles {
-		if entry.DownloadURL == "" {
-			return fmt.Errorf("%w: no download URL for %s", errImportSourceUnavailable, entry.Path)
-		}
 		relPath := strings.TrimPrefix(entry.Path, basePath)
+		// Size is known from the listing. Skip an oversized binary before
+		// requiring a download URL: a truncated tree's Contents fallback can
+		// list the file with download_url null, and it must not be fetched.
 		if skillpkg.IsLikelyBinaryFilePath(relPath) && entry.Size > maxImportFileSize {
 			result.noteSkippedBinary(relPath, entry.Size)
 			continue
+		}
+		if entry.DownloadURL == "" {
+			return fmt.Errorf("%w: no download URL for %s", errImportSourceUnavailable, entry.Path)
 		}
 		body, err := fetchRawFile(ctx, httpClient, entry.DownloadURL)
 		if err != nil {

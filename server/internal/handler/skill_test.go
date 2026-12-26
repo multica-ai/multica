@@ -14,6 +14,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 func TestFetchFromSkillsSh_UsesEntryURLForNestedDirectories(t *testing.T) {
@@ -1640,6 +1641,84 @@ func TestFetchFromSkillsSh_SkipsOversizedPNGInCrawl(t *testing.T) {
 		if strings.Contains(request, "theme-style-grid.png") {
 			t.Fatalf("oversized png was requested: %v", *requests)
 		}
+	}
+}
+
+func TestFetchFromSkillsSh_SkipsOversizedPNGWithNullDownloadURL(t *testing.T) {
+	client, requests := newGitHubFixtureClient(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.Header.Get("X-Test-Original-Host") {
+		case "api.github.com":
+			switch r.URL.Path {
+			case "/repos/acme/skills":
+				writeJSON(w, http.StatusOK, map[string]any{"default_branch": "main"})
+			case "/repos/acme/skills/git/trees/main":
+				writeJSON(w, http.StatusOK, githubTreeResponse{
+					Tree:      []githubTreeEntry{{Path: "skills/foo/SKILL.md", Type: "blob"}},
+					Truncated: true,
+				})
+			case "/repos/acme/skills/contents/skills/foo":
+				writeJSON(w, http.StatusOK, []githubContentEntry{
+					{Name: "SKILL.md", Path: "skills/foo/SKILL.md", Type: "file", DownloadURL: "https://raw.githubusercontent.com/acme/skills/main/skills/foo/SKILL.md"},
+					{Name: "extra.md", Path: "skills/foo/extra.md", Type: "file", DownloadURL: "https://raw.githubusercontent.com/acme/skills/main/skills/foo/extra.md"},
+					{Name: "chart.png", Path: "skills/foo/chart.png", Type: "file", Size: 1048577, DownloadURL: ""},
+				})
+			default:
+				http.NotFound(w, r)
+			}
+		case "raw.githubusercontent.com":
+			switch r.URL.Path {
+			case "/acme/skills/main/skills/foo/SKILL.md":
+				w.Write([]byte("---\nname: foo\n---\nbody"))
+			case "/acme/skills/main/skills/foo/extra.md":
+				w.Write([]byte("extra"))
+			default:
+				t.Errorf("unexpected raw fetch %s", r.URL.Path)
+				http.NotFound(w, r)
+			}
+		default:
+			http.NotFound(w, r)
+		}
+	})
+
+	result, err := fetchFromSkillsSh(t.Context(), client, "https://skills.sh/acme/skills/foo")
+	if err != nil {
+		t.Fatalf("fetchFromSkillsSh: %v", err)
+	}
+	if got, want := importedFilePaths(result.files), []string{"extra.md"}; !equalStrings(got, want) {
+		t.Fatalf("files = %v, want %v", got, want)
+	}
+	if got, want := result.skippedFiles, []string{"chart.png"}; !equalStrings(got, want) {
+		t.Fatalf("skipped = %v, want %v", got, want)
+	}
+	if strings.Contains(strings.Join(*requests, "\n"), "chart.png") {
+		t.Fatalf("oversized png without a download URL was requested: %v", *requests)
+	}
+}
+
+func TestSkippedBinaryNote_TruncatesOnFilenameBoundary(t *testing.T) {
+	s := &importedSkill{}
+	for i := 0; i < 12; i++ {
+		s.noteSkippedBinary(fmt.Sprintf("files/%02d-%s.png", i, strings.Repeat("🌷", 8)), int64(maxImportFileSize+1))
+	}
+	note := s.skippedBinaryNote()
+	if !utf8.ValidString(note) {
+		t.Fatalf("note is not valid UTF-8: %q", note)
+	}
+	if strings.ContainsRune(note, '\uFFFD') {
+		t.Fatalf("note contains a replacement character: %q", note)
+	}
+	if utf8.RuneCountInString(note) > 500 {
+		t.Fatalf("note is %d runes, want at most 500", utf8.RuneCountInString(note))
+	}
+	if !strings.HasSuffix(note, "...") {
+		t.Fatalf("note = %q, want an ellipsis after the last whole filename", note)
+	}
+	if !strings.Contains(note, "files/00-") || strings.Contains(note, "files/11-") {
+		t.Fatalf("note = %q, want an early filename kept and a later one omitted whole", note)
+	}
+	// A cut inside a filename would leave a partial tulip or a dangling separator.
+	if strings.HasSuffix(strings.TrimSuffix(note, "..."), ",") || strings.HasSuffix(strings.TrimSuffix(note, "..."), "-") {
+		t.Fatalf("note = %q, want truncation on a filename boundary", note)
 	}
 }
 
