@@ -16,6 +16,12 @@ import { Step, Steps } from "fumadocs-ui/components/steps";
 
 AI 代理所有者或工作區 owner/admin 可以把 AI 代理接入釘釘。一個 AI 代理對應一個釘釘 Bot。
 
+### 掃碼連線 [#scan-qr-code]
+
+開啟 **AI 代理 → 訊息管道 → 新增訊息管道 → 釘釘**，選擇 **掃碼連線**。用釘釘 App 掃描 QR 碼，並依照提示授權機器人。確認後，Multica 會將機器人連線至目前的 AI 代理。QR 碼過期後，點選 **重新取得 QR 碼**。
+
+如果已在釘釘開發者後臺設定 Stream 模式機器人，選擇 **輸入應用程式憑證**，再依下方步驟連線。
+
 <Steps>
 <Step>
 
@@ -48,14 +54,11 @@ AI 代理所有者或工作區 owner/admin 可以把 AI 代理接入釘釘。一
 3. 填入 **AppKey** 和 **AppSecret** 後提交。
 
 </Step>
-<Step>
+</Steps>
 
 ### 關聯釘釘帳號與 Multica 平臺帳號 [#5-關聯釘釘帳號與-multica-平臺帳號]
 
 在釘釘上跟 Bot 私聊，或者在群裡 @ Bot，觸發一次關聯請求。Bot 會在私聊裡發來一個連結（有效期約 15 分鐘），點選後看到連線成功的提示即完成關聯。
-
-</Step>
-</Steps>
 
 ## 在釘釘中交代工作 [#在釘釘中給 AI 代理交代工作]
 

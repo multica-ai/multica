@@ -16,6 +16,12 @@ DingTalk 연동은 [커뮤니티가 유지관리](/community-maintained)하며 �
 
 에이전트 소유자 또는 워크스페이스 owner/admin은 에이전트를 DingTalk에 연결할 수 있습니다. 에이전트 하나에 DingTalk 봇 하나가 대응합니다.
 
+### QR 코드로 연결하기 [#scan-qr-code]
+
+**에이전트 → 메시지 채널 → 메시지 채널 추가 → DingTalk**을 열고 **QR 코드 스캔**을 선택합니다. DingTalk 앱으로 코드를 스캔하고 안내에 따라 로봇을 승인합니다. 승인이 완료되면 Multica에서 로봇을 에이전트에 연결합니다. 코드가 만료되면 **새 코드 받기**를 선택합니다.
+
+DingTalk 개발자 콘솔에서 만든 Stream 모드의 로봇을 연결하려면 **앱 자격 증명 입력**을 선택합니다.
+
 <Steps>
 <Step>
 
@@ -48,14 +54,11 @@ DingTalk 연동은 [커뮤니티가 유지관리](/community-maintained)하며 �
 3. **AppKey**와 **AppSecret**을 입력한 뒤 제출합니다.
 
 </Step>
-<Step>
+</Steps>
 
 ### DingTalk 계정과 Multica 계정 연결하기 [#5-dingtalk-계정과-multica-계정-연결하기]
 
 DingTalk에서 봇에게 DM을 보내거나 그룹에서 @ 멘션하면 계정 연결 요청이 시작됩니다. 봇이 DM으로 링크를 보내며, 링크는 약 15분 동안 유효합니다. 링크를 열어 연결 성공 안내가 표시되면 완료입니다.
-
-</Step>
-</Steps>
 
 ## DingTalk에서 에이전트에게 작업 요청하기
 

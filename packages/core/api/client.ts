@@ -301,6 +301,8 @@ import type {
   RedeemSlackBindingTokenResponse,
   DingTalkInstallation,
   ListDingTalkInstallationsResponse,
+  DingTalkScanSession,
+  DingTalkScanStatus,
   ListDingTalkGroupsResponse,
   ListDingTalkGroupsParams,
   RegisterDingTalkBYORequest,
@@ -555,6 +557,8 @@ import {
   CreateWorkspaceSubscriptionPortalResponseSchema,
   DingTalkInstallationSchema,
   ListDingTalkInstallationsResponseSchema,
+  DingTalkScanSessionSchema,
+  DingTalkScanStatusSchema,
   ListDingTalkGroupsResponseSchema,
   RedeemDingTalkBindingTokenResponseSchema,
   EMPTY_DINGTALK_INSTALLATION,
@@ -7611,6 +7615,33 @@ export class ApiClient {
       EMPTY_LIST_DINGTALK_INSTALLATIONS_RESPONSE,
       { endpoint: "GET /api/workspaces/:id/dingtalk/installations" },
     );
+  }
+
+  async beginDingTalkScan(workspaceId: string, agentId: string): Promise<DingTalkScanSession | null> {
+    const search = new URLSearchParams({ agent_id: agentId });
+    const raw = await this.fetch<unknown>(
+      `/api/workspaces/${workspaceId}/dingtalk/install/begin?${search}`,
+      { method: "POST" },
+    );
+    return parseWithFallback(raw, DingTalkScanSessionSchema.nullable(), null, {
+      endpoint: "POST /api/workspaces/:id/dingtalk/install/begin",
+    });
+  }
+
+  async pollDingTalkScan(
+    workspaceId: string,
+    agentId: string,
+    sessionId: string,
+    signal?: AbortSignal,
+  ): Promise<DingTalkScanStatus> {
+    const search = new URLSearchParams({ agent_id: agentId });
+    const raw = await this.fetch<unknown>(
+      `/api/workspaces/${workspaceId}/dingtalk/install/${encodeURIComponent(sessionId)}/poll?${search}`,
+      { method: "POST", signal },
+    );
+    return parseWithFallback(raw, DingTalkScanStatusSchema, { status: "failed" }, {
+      endpoint: "POST /api/workspaces/:id/dingtalk/install/:sessionId/poll",
+    });
   }
 
   async listDingTalkGroups(
