@@ -130,7 +130,6 @@ func TestRegisterListeners_TaskEventsGoToWorkspace(t *testing.T) {
 		chatID    string
 	}{
 		{"issue task:message", protocol.EventTaskMessage, "task-1", ""},
-		{"task:progress", protocol.EventTaskProgress, "task-2", ""},
 		{"chat task:queued", protocol.EventTaskQueued, "task-3", "chat-1"},
 		{"chat task:dispatch", protocol.EventTaskDispatch, "task-3", ""},
 		{"chat task:completed", protocol.EventTaskCompleted, "task-3", "chat-1"},
@@ -161,6 +160,31 @@ func TestRegisterListeners_TaskEventsGoToWorkspace(t *testing.T) {
 				t.Fatalf("expected workspace ws-1, got %q", fb.workspaceCalls[0].workspaceID)
 			}
 		})
+	}
+}
+
+func TestRegisterListeners_TaskProgressStaysInProcessOnly(t *testing.T) {
+	bus := events.New()
+	fb := &fakeBroadcaster{}
+	inProcessCalls := 0
+	bus.Subscribe(protocol.EventTaskProgress, func(e events.Event) {
+		inProcessCalls++
+	})
+	registerListeners(bus, fb)
+
+	bus.Publish(events.Event{
+		Type:        protocol.EventTaskProgress,
+		WorkspaceID: "ws-1",
+		TaskID:      "task-2",
+		Payload:     protocol.TaskProgressPayload{TaskID: "task-2", Step: 1, Summary: "Launching..."},
+	})
+
+	if inProcessCalls != 1 {
+		t.Fatalf("in-process subscriber calls = %d, want 1", inProcessCalls)
+	}
+	if len(fb.workspaceCalls) != 0 || len(fb.scopeCalls) != 0 || len(fb.userCalls) != 0 || fb.broadcastCalled != 0 {
+		t.Fatalf("expected no external WS/relay broadcasts for task:progress, got workspace=%d scope=%d user=%d global=%d",
+			len(fb.workspaceCalls), len(fb.scopeCalls), len(fb.userCalls), fb.broadcastCalled)
 	}
 }
 
