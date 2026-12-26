@@ -127,7 +127,15 @@ Les mises à jour sont distribuées par système d'exploitation et par architect
 
 ## Se connecter à une instance auto-hébergée
 
-Desktop se connecte par défaut à Multica Cloud. Pour vous connecter à une instance auto-hébergée, créez `desktop.json` dans le répertoire `.multica` de votre répertoire personnel, avec ce contenu :
+Desktop se connecte par défaut à Multica Cloud. Pour vous connecter à une instance auto-hébergée :
+
+1. Sur la page de connexion, cliquez sur **Modifier** à côté de **Serveur**, puis choisissez **Auto-hébergé**.
+2. Saisissez l'adresse du backend, par exemple `localhost:8080` ou `https://api.example.com`, puis cliquez sur **Tester**.
+3. Cliquez sur **Utiliser ce serveur**, puis connectez-vous.
+
+Si le serveur n'indique pas d'adresse d'application web utilisable depuis cet ordinateur, Desktop en propose une à vérifier. Elle sert à la connexion par navigateur et aux liens partagés. Changer de serveur vous déconnecte et arrête le daemon intégré. Pour revenir en arrière, choisissez **Multica Cloud** au même endroit.
+
+Desktop enregistre ce choix dans `desktop.json`, dans le répertoire `.multica` de votre répertoire personnel. Vous pouvez aussi créer ce fichier vous-même, par exemple pour préconfigurer un ordinateur ou définir une adresse WebSocket distincte :
 
 ```json
 {

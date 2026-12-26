@@ -127,7 +127,15 @@ Desktop 也會在 macOS 選單列以及 Windows、Linux 系統匣顯示本機守
 
 ## 連線自託管例項
 
-Desktop 預設連線 Multica Cloud。連線自託管例項時，在使用者目錄的 `.multica` 下建立 `desktop.json`，內容如下：
+Desktop 預設連線至 Multica Cloud。要連線至自託管例項：
+
+1. 在登入頁點選**伺服器**旁的**變更**，然後選擇**自託管**。
+2. 輸入後端位址，例如 `localhost:8080` 或 `https://api.example.com`，然後點選**測試**。
+3. 點選**使用此伺服器**，然後登入。
+
+如果伺服器沒有提供這台電腦可用的 Web 應用程式位址，Desktop 會提出建議供你核對。瀏覽器登入和分享連結會使用這個位址。變更伺服器會將你登出，並停止內建守護程式。要恢復，在同一位置選擇 **Multica Cloud**。
+
+Desktop 會把選擇儲存到使用者目錄下 `.multica` 裡的 `desktop.json`。你也可以自行建立這個檔案，例如預先設定電腦，或另外指定 WebSocket 位址：
 
 ```json
 {

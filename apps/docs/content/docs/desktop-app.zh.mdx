@@ -127,7 +127,15 @@ Desktop 还会提供系统托盘与菜单栏入口：macOS 顶部菜单栏默认
 
 ## 连接自托管实例
 
-Desktop 默认连接 Multica Cloud。连接自托管实例时，在用户目录的 `.multica` 下创建 `desktop.json`，内容如下：
+Desktop 默认连接 Multica Cloud。要连接自托管实例：
+
+1. 在登录页点击**服务器**旁的**更改**，然后选择**自托管**。
+2. 输入后端地址，例如 `localhost:8080` 或 `https://api.example.com`，然后点击**测试**。
+3. 点击**使用此服务器**，然后登录。
+
+如果服务器没有提供这台电脑可用的 Web 应用地址，Desktop 会给出建议供你核对。浏览器登录和分享链接会使用这个地址。更改服务器会使你退出登录，并停止内置守护进程。要恢复，在同一位置选择 **Multica Cloud**。
+
+Desktop 会把选择保存到用户目录下 `.multica` 里的 `desktop.json`。你也可以自己创建这个文件，例如预先配置电脑，或单独指定 WebSocket 地址：
 
 ```json
 {

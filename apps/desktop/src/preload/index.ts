@@ -1,6 +1,13 @@
 import { contextBridge, ipcRenderer } from "electron";
 import { electronAPI } from "@electron-toolkit/preload";
 import type { RuntimeConfigResult } from "../shared/runtime-config";
+import {
+  SERVER_SELECT_CHANNEL,
+  SERVER_TEST_CHANNEL,
+  type ServerSelection,
+  type ServerSelectResult,
+  type ServerTestResult,
+} from "../shared/server-connection";
 import type { FreezeBreadcrumb } from "../shared/freeze-breadcrumb";
 import type {
   ManualUpdateCheckResult,
@@ -221,6 +228,12 @@ const desktopAPI = {
   },
   /** Validated runtime endpoint config, or a blocking config error. */
   runtimeConfig,
+  /** Check that a Multica server answers at an address. */
+  testServer: (address: string): Promise<ServerTestResult> =>
+    ipcRenderer.invoke(SERVER_TEST_CHANNEL, address),
+  /** Change the server this app connects to. Takes effect on reload. */
+  selectServer: (selection: ServerSelection): Promise<ServerSelectResult> =>
+    ipcRenderer.invoke(SERVER_SELECT_CHANNEL, selection),
   /** Identifies whether this renderer owns the main tabbed window or a
    *  dedicated issue window, parsed from validated launch arguments. */
   windowContext,

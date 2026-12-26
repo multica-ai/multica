@@ -6,6 +6,7 @@ import {
   ipcMain,
   nativeImage,
   nativeTheme,
+  net,
   Notification,
   screen,
 } from "electron";
@@ -66,8 +67,13 @@ import {
 } from "./daemon-tray";
 import { createRendererWebPreferences } from "./renderer-web-preferences";
 import { getAppVersion } from "./app-version";
-import { loadRuntimeConfig } from "./runtime-config-loader";
+import { desktopConfigPath, loadRuntimeConfig } from "./runtime-config-loader";
+import { selectServer, testServer } from "./server-selection";
 import type { RuntimeConfigResult } from "../shared/runtime-config";
+import {
+  SERVER_SELECT_CHANNEL,
+  SERVER_TEST_CHANNEL,
+} from "../shared/server-connection";
 import {
   RENDERER_ROUTE_CONTEXT_CHANNEL,
   sanitizeRendererRouteContext,
@@ -1104,6 +1110,24 @@ function startPrimaryInstance(): void {
     ipcMain.on("runtime-config:get", (event) => {
       event.returnValue = runtimeConfigResult;
     });
+
+    ipcMain.handle(SERVER_TEST_CHANNEL, (_event, address: unknown) =>
+      testServer(address, (url, init) => net.fetch(url, init)),
+    );
+
+    // The renderer ends its session before calling this and reloads after it,
+    // so preload hands the new endpoints to a renderer that holds no token.
+    ipcMain.handle(SERVER_SELECT_CHANNEL, (_event, selection: unknown) =>
+      selectServer(selection, {
+        current: runtimeConfigResult.ok ? runtimeConfigResult.config : null,
+        configPath: is.dev ? null : desktopConfigPath(),
+        apply: (config) => {
+          runtimeConfigResult = { ok: true, config };
+          // A browser sign-in still in flight belongs to the previous server.
+          pendingDesktopAuth.clear();
+        },
+      }),
+    );
 
     const devToolbarToggle = installDevToolbarToggle({
       enabled: is.dev && Boolean(viteEnv.VITE_DEV_TOOLBAR),

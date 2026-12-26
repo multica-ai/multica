@@ -53,8 +53,8 @@ import {
 import {
   tearDownOnLogout,
   tearDownOnSessionExpiry,
-  type SessionTeardown,
 } from "./platform/session-teardown";
+import { sessionTeardown } from "./platform/session-teardown-steps";
 
 /**
  * Cmd/Ctrl+W: close the active tab. When the last real tab is closed
@@ -487,18 +487,6 @@ function BlockingRuntimeConfigError({
     </div>
   );
 }
-
-// Binds the teardown steps to this renderer's real stores and IPC. Which of
-// them each path runs — and why logout stops the daemon while an expiry
-// leaves it running — lives in platform/session-teardown.
-const sessionTeardown: SessionTeardown = {
-  reportAuthSession: (userId) =>
-    window.desktopAPI.reportAuthSession?.(userId),
-  resetTabs: () => useTabStore.getState().reset(),
-  closeOverlay: () => useWindowOverlayStore.getState().close(),
-  clearDaemonToken: () => window.daemonAPI.clearToken(),
-  stopDaemon: () => window.daemonAPI.stop(),
-};
 
 function handleDaemonLogout() {
   return tearDownOnLogout(sessionTeardown);

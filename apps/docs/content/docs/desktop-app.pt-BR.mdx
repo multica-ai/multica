@@ -127,7 +127,15 @@ As atualizações são distribuídas por sistema operacional e arquitetura de CP
 
 ## Conectando a uma instância auto-hospedada
 
-Por padrão, o Desktop se conecta ao Multica Cloud. Para conectar a uma instância auto-hospedada, crie o arquivo `desktop.json` dentro do diretório `.multica` da sua pasta pessoal com este conteúdo:
+Por padrão, o Desktop se conecta ao Multica Cloud. Para conectar a uma instância auto-hospedada:
+
+1. Na página de login, clique em **Alterar** ao lado de **Servidor** e escolha **Auto-hospedado**.
+2. Digite o endereço do backend, como `localhost:8080` ou `https://api.example.com`, e clique em **Testar**.
+3. Clique em **Usar este servidor** e faça login.
+
+Se o servidor não informar um endereço do aplicativo web que este computador possa usar, o Desktop sugere um para você conferir. Ele é usado no login pelo navegador e nos links compartilhados. Trocar de servidor encerra sua sessão e para o daemon integrado. Para voltar, escolha **Multica Cloud** no mesmo lugar.
+
+O Desktop salva a escolha em `desktop.json`, dentro do diretório `.multica` da sua pasta pessoal. Você também pode criar esse arquivo manualmente, por exemplo para pré-configurar um computador ou definir um endereço WebSocket separado:
 
 ```json
 {
