@@ -1947,7 +1947,7 @@ func (h *Handler) CreateAgent(w http.ResponseWriter, r *http.Request) {
 		RuntimeConfig:            rc,
 		RuntimeID:                runtime.ID,
 		ShareRuntime:             pgtype.Bool{Bool: share, Valid: true},
-		RecommendedCli:           cli,
+		RecommendedCli:           pgtype.Text{String: cli, Valid: true},
 		Visibility:               perm.legacyVisibility(),
 		PermissionMode:           pgtype.Text{String: perm.mode, Valid: true},
 		MaxConcurrentTasks:       req.MaxConcurrentTasks,

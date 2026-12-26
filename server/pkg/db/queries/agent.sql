@@ -87,7 +87,7 @@ SELECT
     sqlc.narg('composio_toolkit_allowlist')::text[],
     COALESCE(sqlc.narg('permission_mode')::text, 'private'),
     COALESCE(sqlc.narg('share_runtime')::boolean, TRUE),
-    COALESCE(sqlc.narg('recommended_cli'), ''),
+    COALESCE(sqlc.narg('recommended_cli')::text, ''),
     sqlc.narg('custom_env_sealed')::bytea, sqlc.narg('custom_args_sealed')::bytea, sqlc.narg('mcp_config_sealed')::bytea
 WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
 RETURNING *;
