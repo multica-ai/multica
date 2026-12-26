@@ -100,6 +100,19 @@
     "show_less": "只看前 {{count}} 個",
     "by_squad": "問題最多的 Squad"
   },
+  "unreported": {
+    "title": "{{name}} · 未上報用量的執行",
+    "explanation": "這些執行有開始和結束時間，但沒有用量紀錄。零用量或部分用量即使仍在彙整，也算已上報。單憑執行結果無法判斷是否呼叫過模型。",
+    "unavailable": "暫時無法查看執行明細。",
+    "empty": "目前沒有缺少用量紀錄的執行。",
+    "reasons": {
+      "cancelled": "已取消",
+      "failed_before_launch": "AI 代理啟動前失敗",
+      "failed": "執行失敗，未上報用量",
+      "completed": "執行完成，未上報用量",
+      "unknown": "原因不明"
+    }
+  },
   "leaderboard": {
     "title": "排行榜",
     "caption": "{{count}} 個 AI 代理",

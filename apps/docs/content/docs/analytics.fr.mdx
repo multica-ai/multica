@@ -45,6 +45,8 @@ Le **Classement** liste les tokens, le coût, le temps et les exécutions, trié
 
 Quand une partie des exécutions d'un agent ou d'un squad n'a pas transmis de tokens, ses Tokens et son Coût sont précédés de `≥`, et une ligne sous son nom indique combien d'exécutions n'ont pas transmis leur consommation.
 
+Sélectionnez le nombre sous le nom de l’agent pour afficher l’identifiant, l’heure de fin et le résultat de chaque exécution. Dans la vue par squad, dépliez d’abord le squad. Seules les exécutions sans consommation enregistrée ayant une heure de début et de fin sont comptées. Une déclaration nulle ou partielle compte même pendant le calcul des totaux. Seule une erreur explicite de préparation ou de démarrage indique un échec avant le lancement de l’agent.
+
 La séquence ci-dessous présente un espace de travail avec trois agents (Engineer, Reviewer et Docs) : elle parcourt les tokens quotidiens et le classement, bascule vers le coût, puis examine les échecs dans l'onglet Errors.
 
 <UsageDemo />

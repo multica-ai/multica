@@ -2572,6 +2572,17 @@ const DashboardUsageBySquadSchema = DashboardUsageByAgentSchema.extend({
 
 export const DashboardUsageBySquadListSchema = z.array(DashboardUsageBySquadSchema);
 
+export const DashboardUnreportedRunsSchema = z.object({
+  runs: z.array(z.object({
+    task_id: z.string().min(1),
+    completed_at: z.iso.datetime({ offset: true }),
+    reason: z.enum(["cancelled", "failed_before_launch", "failed", "completed", "unknown"]).catch("unknown"),
+  })),
+  next_cursor: z.string().nullish().catch(null),
+});
+
+export type DashboardUnreportedRuns = z.infer<typeof DashboardUnreportedRunsSchema>;
+
 // `cancelled_count` defaults to 0 so an installed client pointed at a
 // backend that predates it still renders: those rows simply carry no
 // cancelled segment, which is exactly what that backend measured.
