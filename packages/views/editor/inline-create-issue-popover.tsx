@@ -110,8 +110,16 @@ export function InlineCreateIssuePopover({
   const floatingRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const submittingRef = useRef(false);
+  const mountedRef = useRef(true);
   const childPopupOpenRef = useRef(false);
   childPopupOpenRef.current = statusOpen || assigneeOpen;
+
+  useLayoutEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   // Focus & select the prefilled title on mount so typing immediately replaces
   // or trims it without extra clicks.
@@ -207,7 +215,7 @@ export function InlineCreateIssuePopover({
         recordAssigneePick(assigneeType, assigneeId);
       }
 
-      onCreated(issue);
+      if (mountedRef.current) onCreated(issue);
 
       toast.success(tModals(($) => $.create_issue.toast_created), {
         description: `${issue.identifier} – ${issue.title}`,
@@ -222,17 +230,20 @@ export function InlineCreateIssuePopover({
           : undefined,
       });
 
-      onClose();
+      if (mountedRef.current) onClose();
     } catch (err) {
       const detail = err instanceof Error && err.message ? err.message : null;
-      setErrorMessage(
-        detail
-          ? t(($) => $.inline_create_issue.create_failed_with_reason, { reason: detail })
-          : t(($) => $.inline_create_issue.create_failed),
-      );
+      const message = detail
+        ? t(($) => $.inline_create_issue.create_failed_with_reason, { reason: detail })
+        : t(($) => $.inline_create_issue.create_failed);
+      if (mountedRef.current) {
+        setErrorMessage(message);
+      } else {
+        toast.error(message);
+      }
     } finally {
       submittingRef.current = false;
-      setSubmitting(false);
+      if (mountedRef.current) setSubmitting(false);
     }
   }, [
     title,
