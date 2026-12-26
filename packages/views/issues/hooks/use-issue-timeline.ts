@@ -52,7 +52,7 @@ import {
 import { toast } from "sonner";
 import { useT } from "../../i18n";
 import { commentWriteErrorMessage } from "../comment-write-error";
-import { blockedShortReasonLabel } from "../blocked-trigger-copy";
+import { blockedOutcomeShortReasonLabel, isImplicitRefusal } from "../blocked-trigger-copy";
 import { composerFocusFor, replyComposerFocusFor } from "../components/composer-focus";
 
 type TLCache = TimelineEntry[];
@@ -371,14 +371,26 @@ export function useIssueTimeline(issueId: string, userId?: string, focusCommentI
       // enumeration-safety). Several refusals fall back to a count.
       if (unhandled.length === 1) {
         const outcome = unhandled[0]!;
-        const name = mentionLabelsByTarget(content ?? "").get(
+        // An implicit refusal (the assignee or replied-to agent) has no
+        // markup to label it from: the server names the agent when the
+        // author may see it, otherwise the sentence calls it by its role.
+        const name = outcome.name || mentionLabelsByTarget(content ?? "").get(
           `${outcome.target_type}:${outcome.target_id}`,
         );
+        if (!name && isImplicitRefusal(outcome)) {
+          const reason = blockedOutcomeShortReasonLabel(outcome, t);
+          toast.warning(
+            outcome.source === "thread_parent"
+              ? t(($) => $.comment.posted_partial_trigger_implicit_thread_parent, { reason })
+              : t(($) => $.comment.posted_partial_trigger_implicit_issue_assignee, { reason }),
+          );
+          return;
+        }
         if (name) {
           toast.warning(
             t(($) => $.comment.posted_partial_trigger_named, {
               name,
-              reason: blockedShortReasonLabel(outcome.reason_code, t),
+              reason: blockedOutcomeShortReasonLabel(outcome, t),
             }),
           );
           return;

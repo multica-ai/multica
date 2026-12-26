@@ -125,7 +125,9 @@ type CommentResponse struct {
 	// create/edit responses: old clients ignore it. A saved comment whose mention
 	// was blocked (no invoke permission, target unavailable, runtime offline) now
 	// reports that here instead of silently dropping the trigger, so the client
-	// can show "comment posted, but N targets were not triggered".
+	// can show "comment posted, but N targets were not triggered". A member's
+	// comment that names no agent also gets one blocked entry (with source and
+	// name) when the agent it would reach implicitly refuses them.
 	TriggerOutcomes []CommentTriggerOutcome `json:"trigger_outcomes,omitempty"`
 	// NoAgentRoute is a create-time diagnostic: this comment reached no agent
 	// although one had a stake in it (see commentMissedAgent). Absence says
@@ -151,6 +153,13 @@ type CommentTriggerOutcome struct {
 	TargetID   string             `json:"target_id"`
 	Status     DispatchStatus     `json:"status"` // queued | coalesced | deferred | blocked
 	ReasonCode DispatchReasonCode `json:"reason_code"`
+	// Source and Name are set only on an implicit route the author may not
+	// invoke: the issue's assignee agent, or the agent whose comment a reply
+	// answers. There is no mention markup to label it from; Name is filled only
+	// when the author may already see the agent, and the client otherwise
+	// labels it by Source. Mention outcomes leave both empty.
+	Source string `json:"source,omitempty"` // issue_assignee | thread_parent
+	Name   string `json:"name,omitempty"`
 }
 
 func commentToResponse(c db.Comment, reactions []ReactionResponse, attachments []AttachmentResponse) CommentResponse {
@@ -1983,7 +1992,8 @@ type CommentTriggerPreviewResponse struct {
 	// Blocked lists explicit @agent / @squad mentions that will NOT trigger if
 	// this comment is posted as-is (MUL-4525 §2). Additive: old clients ignore
 	// it. It lets the composer warn before sending instead of the user only
-	// discovering the silent no-op afterwards.
+	// discovering the silent no-op afterwards. It also lists the issue assignee
+	// or the replied-to agent when the author may not invoke it (source set).
 	Blocked []CommentTriggerOutcome `json:"blocked,omitempty"`
 }
 
@@ -2978,9 +2988,14 @@ func commentTriggerOutcomes(targets []commentMentionTarget, enqueued map[string]
 			outcomes = append(outcomes, CommentTriggerOutcome{TargetType: t.TargetType, TargetID: t.TargetID, Status: status, ReasonCode: reason})
 			continue
 		}
-		outcomes = append(outcomes, CommentTriggerOutcome{TargetType: t.TargetType, TargetID: t.TargetID, Status: t.Status, ReasonCode: t.ReasonCode})
+		outcomes = append(outcomes, t.outcome())
 	}
 	return outcomes
+}
+
+// outcome is a terminal target's own result.
+func (t commentMentionTarget) outcome() CommentTriggerOutcome {
+	return CommentTriggerOutcome{TargetType: t.TargetType, TargetID: t.TargetID, Status: t.Status, ReasonCode: t.ReasonCode, Source: string(t.Source), Name: t.Name}
 }
 
 // commentBlockedTargetOutcomes is the composer-preview projection: the explicit
@@ -2991,7 +3006,7 @@ func commentBlockedTargetOutcomes(targets []commentMentionTarget) []CommentTrigg
 	var blocked []CommentTriggerOutcome
 	for _, t := range targets {
 		if t.Status == DispatchBlocked {
-			blocked = append(blocked, CommentTriggerOutcome{TargetType: t.TargetType, TargetID: t.TargetID, Status: t.Status, ReasonCode: t.ReasonCode})
+			blocked = append(blocked, t.outcome())
 		}
 	}
 	return blocked
@@ -3387,7 +3402,7 @@ func (h *Handler) computeCommentAgentTriggers(ctx context.Context, issue db.Issu
 	if parentComment != nil && parentComment.AuthorType == "agent" && !parentComment.DeletedAt.Valid {
 		trigger, ok := h.routeReplyToParentAuthor(ctx, issue, parentComment, actorType, actorID, opts)
 		if !ok {
-			return nil, nil
+			return nil, h.implicitRouteRefusal(ctx, issue, parentComment.AuthorID, commentTriggerSourceThreadParent, actorType, actorID, opts)
 		}
 		return []commentAgentTrigger{trigger}, nil
 	}
@@ -3412,7 +3427,64 @@ func (h *Handler) computeCommentAgentTriggers(ctx context.Context, issue db.Issu
 	if trigger, ok := h.routeAssigneeFallback(ctx, issue, actorType, actorID, opts); ok {
 		return []commentAgentTrigger{trigger}, nil
 	}
+	if issue.AssigneeType.Valid && issue.AssigneeType.String == "agent" && !issue.TriageState.Valid {
+		return nil, h.implicitRouteRefusal(ctx, issue, issue.AssigneeID, commentTriggerSourceIssueAssignee, actorType, actorID, opts)
+	}
 	return nil, nil
+}
+
+// implicitRouteRefusal reports the agent an implicit route (the issue
+// assignee, or the author of the comment being answered) would have started,
+// when the only reason it did not is that the author may not invoke it. Without
+// it a member's comment that cannot reach the agent is a silent no-op: no run,
+// and nothing in the composer or after sending says so. Other refusals
+// (archived agent, no runtime) are left as they were.
+//
+// The result rides the mention-target list, so the preview's `blocked` and the
+// submit response's trigger_outcomes carry it, with the generic reason code.
+// It names the agent only when the author could already see it (see
+// implicitRefusalName); otherwise the client labels it by source.
+func (h *Handler) implicitRouteRefusal(ctx context.Context, issue db.Issue, agentID pgtype.UUID, source commentAgentTriggerSource, actorType, actorID string, opts commentTriggerComputeOptions) []commentMentionTarget {
+	if actorType != "member" || !agentID.Valid {
+		return nil
+	}
+	agent, err := h.Queries.GetAgentInWorkspace(ctx, db.GetAgentInWorkspaceParams{
+		ID:          agentID,
+		WorkspaceID: issue.WorkspaceID,
+	})
+	if err != nil || !agent.RuntimeID.Valid || agent.ArchivedAt.Valid {
+		return nil
+	}
+	if h.canInvokeAgent(ctx, agent, actorType, actorID, opts.OriginatorUserID, uuidToString(issue.WorkspaceID)) {
+		return nil
+	}
+	return []commentMentionTarget{{
+		TargetType: "agent",
+		TargetID:   uuidToString(agent.ID),
+		Status:     DispatchBlocked,
+		ReasonCode: ReasonInvocationNotAllowed,
+		Source:     source,
+		Name:       h.implicitRefusalName(ctx, issue, agent, actorID),
+	}}
+}
+
+// implicitRefusalName is the agent's name when the author may already see it:
+// workspace owners and admins, the agent's owner, and members a "specific
+// members" or workspace agent lists see it in the agent directory. Another
+// member's "Only me" agent stays unnamed, as it is everywhere else on the page.
+func (h *Handler) implicitRefusalName(ctx context.Context, issue db.Issue, agent db.Agent, actorID string) string {
+	member, err := h.getWorkspaceMember(ctx, actorID, uuidToString(issue.WorkspaceID))
+	if err != nil {
+		return ""
+	}
+	targets, err := h.Queries.ListAgentInvocationTargets(ctx, agent.ID)
+	if err != nil {
+		return ""
+	}
+	if !memberAllowedToViewAgent(agent, targets, actorID, member.Role) {
+		return ""
+	}
+	return agent.Name
 }
 
 // routeAgentCommentFallback is the implicit routing of an agent-authored
@@ -3910,6 +3982,9 @@ type commentMentionTarget struct {
 	ExecAgentID string
 	Status      DispatchStatus
 	ReasonCode  DispatchReasonCode
+	// Source and Name mark a refused implicit route (see CommentTriggerOutcome).
+	Source commentAgentTriggerSource
+	Name   string
 	// unusable carries the refused agent and its verdict for the reasons that
 	// need a durable trace (runtime_unusable or runtime_access_denied). Internal
 	// to the handler:

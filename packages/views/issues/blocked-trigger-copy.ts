@@ -53,3 +53,40 @@ export function blockedShortReasonLabel(reasonCode: string, t: IssuesT): string 
       return t(($) => $.comment.trigger_blocked_short_generic);
   }
 }
+
+// A comment that named no agent, refused by the agent it would reach on its
+// own (the issue assignee, or the agent being replied to). The server sets
+// `source` only for these; the agent is real and on the page, so the copy
+// says plainly that the author can't use it instead of "not found or no
+// permission".
+interface BlockedOutcomeLike {
+  reason_code: string;
+  source?: string;
+}
+
+const IMPLICIT_SOURCES = new Set(["issue_assignee", "thread_parent"]);
+
+export function isImplicitRefusal(outcome: BlockedOutcomeLike): boolean {
+  return !!outcome.source && IMPLICIT_SOURCES.has(outcome.source) && outcome.reason_code === "invocation_not_allowed";
+}
+
+export function blockedOutcomeReasonLabel(outcome: BlockedOutcomeLike, t: IssuesT): string {
+  return isImplicitRefusal(outcome)
+    ? t(($) => $.comment.trigger_blocked_implicit_not_allowed)
+    : blockedReasonLabel(outcome.reason_code, t);
+}
+
+export function blockedOutcomeShortReasonLabel(outcome: BlockedOutcomeLike, t: IssuesT): string {
+  return isImplicitRefusal(outcome)
+    ? t(($) => $.comment.trigger_blocked_short_implicit_not_allowed)
+    : blockedShortReasonLabel(outcome.reason_code, t);
+}
+
+// What to call an implicit refusal the server left unnamed: the author can't
+// see that agent anywhere else, so name its role instead.
+export function implicitRefusalLabel(outcome: BlockedOutcomeLike, t: IssuesT): string | undefined {
+  if (!isImplicitRefusal(outcome)) return undefined;
+  return outcome.source === "thread_parent"
+    ? t(($) => $.comment.trigger_blocked_implicit_label_thread_parent)
+    : t(($) => $.comment.trigger_blocked_implicit_label_issue_assignee);
+}

@@ -122,13 +122,17 @@ vi.mock("@multica/core/realtime", () => ({
   },
 }));
 
+const toastMock = vi.hoisted(() => ({ error: vi.fn(), success: vi.fn(), warning: vi.fn() }));
 vi.mock("sonner", () => ({
-  toast: { error: vi.fn(), success: vi.fn() },
+  toast: toastMock,
 }));
 
 import { useCommentDraftStore, usePendingCommentsStore } from "@multica/core/issues/stores";
 import { registerReplyComposerFocus } from "../components/composer-focus";
 import { useIssueTimeline } from "./use-issue-timeline";
+import { I18nProvider } from "@multica/core/i18n/react";
+import type { ReactNode } from "react";
+import { getTestResources } from "../../test/i18n";
 
 describe("useIssueTimeline", () => {
   beforeEach(() => {
@@ -176,6 +180,39 @@ describe("useIssueTimeline", () => {
     expect(result.current.deleteComment).toBe(first.deleteComment);
     expect(result.current.toggleReaction).toBe(first.toggleReaction);
     expect(result.current.submitComment).toBe(first.submitComment);
+  });
+
+  it("calls an unnamed refused assignee or replied-to agent by its role in the post-send warning", async () => {
+    const resources = getTestResources("en");
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <I18nProvider locale="en" resources={resources}>{children}</I18nProvider>
+    );
+    const { result } = renderHook(() => useIssueTimeline("issue-1", "user-1"), { wrapper });
+    const refused = (source: string, name?: string) => ({
+      id: "comment-1",
+      content: "status?",
+      trigger_outcomes: [{
+        target_type: "agent",
+        target_id: "agent-1",
+        status: "blocked",
+        reason_code: "invocation_not_allowed",
+        source,
+        ...(name ? { name } : {}),
+      }],
+    });
+    const cases: [ReturnType<typeof refused>, string][] = [
+      [refused("thread_parent"), "Comment posted, but the agent you replied to wasn't triggered (No permission to use)"],
+      [refused("issue_assignee"), "Comment posted, but the assigned agent wasn't triggered (No permission to use)"],
+      [refused("issue_assignee", "Atlas"), "Comment posted, but Atlas wasn't triggered (No permission to use)"],
+    ];
+    for (const [comment, want] of cases) {
+      toastMock.warning.mockClear();
+      stableHandles.createMutateAsync.mockResolvedValueOnce(comment as never);
+      await act(async () => {
+        await result.current.submitComment("status?");
+      });
+      expect(toastMock.warning).toHaveBeenCalledWith(want);
+    }
   });
 
   it("passes suppressed agent ids through editComment", async () => {

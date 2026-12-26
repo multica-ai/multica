@@ -1,3 +1,4 @@
+import type { ComponentProps } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, screen, within } from "@testing-library/react";
 import type { AgentTask, CommentTriggerPreviewAgent } from "@multica/core/types";
@@ -21,6 +22,16 @@ vi.mock("@multica/core/api", () => ({
 
 vi.mock("@multica/core/paths", () => ({
   useCurrentWorkspace: () => ({ id: "ws-1" }),
+  useWorkspacePaths: () => ({ newAgent: () => "/acme/agents/new" }),
+}));
+
+const currentRole = vi.hoisted(() => ({ value: "member" as string | null }));
+vi.mock("@multica/core/permissions", () => ({
+  useCurrentMember: () => ({ userId: "u1", role: currentRole.value, member: null, isLoading: false }),
+}));
+
+vi.mock("../../navigation", () => ({
+  AppLink: ({ href, ...props }: ComponentProps<"a">) => <a href={href} {...props} />,
 }));
 
 vi.mock("../../common/actor-avatar", () => ({
@@ -214,5 +225,79 @@ describe("CommentTriggerChips", () => {
     expect(screen.getByText("Not found or no permission")).toBeInTheDocument();
     expect(screen.getByText("Ops")).toBeInTheDocument();
     expect(screen.getByText("Runtime offline")).toBeInTheDocument();
+  });
+
+  it("names the assignee the author can't use, with no mention in the draft", () => {
+    currentRole.value = "member";
+    renderWithI18n(
+      <CommentTriggerChips
+        recipients={[]}
+        blocked={[
+          {
+            target_type: "agent",
+            target_id: "deadbeef-0003",
+            status: "blocked",
+            reason_code: "invocation_not_allowed",
+            source: "issue_assignee",
+            name: "Private Walt",
+          },
+        ]}
+        draftContent="is this still running?"
+        onActionChange={vi.fn()}
+      />,
+    );
+
+    // The agent is on the page, so the server names it, and the reason says
+    // the author can't use it rather than "not found".
+    expect(screen.getByText("Private Walt")).toBeInTheDocument();
+    expect(screen.getByText("No permission to use")).toBeInTheDocument();
+    expect(screen.queryByText("Not found or no permission")).not.toBeInTheDocument();
+    // The way out: an agent of their own.
+    expect(screen.getByRole("link", { name: "Create an agent" })).toHaveAttribute("href", "/acme/agents/new");
+  });
+
+  it("calls an agent the author can't see by its role", () => {
+    currentRole.value = "member";
+    renderWithI18n(
+      <CommentTriggerChips
+        recipients={[]}
+        blocked={[
+          { target_type: "agent", target_id: "deadbeef-0004", status: "blocked", reason_code: "invocation_not_allowed", source: "issue_assignee" },
+        ]}
+        draftContent="status?"
+        onActionChange={vi.fn()}
+      />,
+    );
+    expect(screen.getByText("Assigned agent")).toBeInTheDocument();
+    expect(screen.getByText("No permission to use")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Create an agent" })).toBeInTheDocument();
+  });
+
+  it("offers no create link to a guest, or on a refused mention", () => {
+    currentRole.value = "guest";
+    const { unmount } = renderWithI18n(
+      <CommentTriggerChips
+        recipients={[]}
+        blocked={[
+          { target_type: "agent", target_id: "deadbeef-0003", status: "blocked", reason_code: "invocation_not_allowed", source: "thread_parent", name: "Private Walt" },
+        ]}
+        onActionChange={vi.fn()}
+      />,
+    );
+    expect(screen.getByText("Private Walt")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Create an agent" })).not.toBeInTheDocument();
+    unmount();
+
+    currentRole.value = "member";
+    renderWithI18n(
+      <CommentTriggerChips
+        recipients={[]}
+        blocked={[{ target_type: "agent", target_id: "deadbeef-0001", status: "blocked", reason_code: "invocation_not_allowed" }]}
+        draftContent="[@Go](mention://agent/deadbeef-0001) hi"
+        onActionChange={vi.fn()}
+      />,
+    );
+    expect(screen.getByText("Not found or no permission")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Create an agent" })).not.toBeInTheDocument();
   });
 });

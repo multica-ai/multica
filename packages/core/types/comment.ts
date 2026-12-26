@@ -171,6 +171,11 @@ export interface CommentTriggerOutcome {
   target_id: string;
   status: CommentTriggerStatus | string;
   reason_code: string;
+  // Set only when the comment named no agent and the one it would reach
+  // implicitly (the issue assignee, or the agent being replied to) refused the
+  // author. The page already shows that agent, so the server names it.
+  source?: "issue_assignee" | "thread_parent" | string;
+  name?: string;
 }
 
 export type CommentTriggerSource =
