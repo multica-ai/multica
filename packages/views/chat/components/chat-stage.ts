@@ -1,4 +1,5 @@
 import type { AgentAvailability } from "@multica/core/agents";
+import { detectTelepathyToolCall } from "@multica/core/telepathy";
 import type { TaskMessagePayload } from "@multica/core/types";
 import { useT } from "../../i18n";
 
@@ -30,6 +31,8 @@ export type ChatToolKey =
   | "searching_code"
   | "making_edits"
   | "searching_web"
+  | "telepathy_send"
+  | "telepathy_wait"
   | "fallback";
 
 /**
@@ -101,18 +104,30 @@ export function pickStageKeys(
 
   // running: latest meaningful message decides the label.
   let latest: Partial<TaskMessagePayload> | null = null;
+  let answered = false;
   for (let i = taskMessages.length - 1; i >= 0; i--) {
     const m = taskMessages[i];
     if (m && m.type !== "error" && m.type !== "tool_result") {
       latest = m;
       break;
     }
+    if (m?.type === "tool_result") answered = true;
   }
 
   if (!latest) return { stageKey: "thinking" };
   if (latest.type === "thinking") return { stageKey: "thinking" };
   if (latest.type === "text") return { stageKey: "typing" };
   if (latest.type === "tool_use") {
+    // A Telepathy message reaches the person, so it never reads as a command
+    // or a tool call; a wait holds for their reply until its result is in.
+    const telepathy = detectTelepathyToolCall(latest.tool, latest.input);
+    if (telepathy) {
+      if (answered) return { stageKey: "thinking" };
+      return {
+        stageKey: "thinking",
+        toolKey: telepathy.waits ? "telepathy_wait" : "telepathy_send",
+      };
+    }
     const toolKey = classifyToolKey(latest.tool);
     return { stageKey: "thinking", toolKey };
   }

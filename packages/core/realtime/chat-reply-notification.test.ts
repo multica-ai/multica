@@ -5,7 +5,8 @@ import { notificationPreferenceKeys } from "../notification-preferences/queries"
 import type { NotificationPreferences } from "../types/notification-preference";
 import type { ChatReplyNotificationPayload } from "../types/events";
 import { workspaceKeys } from "../workspace/queries";
-import { createChatReplyNotifier } from "./use-realtime-sync";
+import { chatKeys } from "../chat/queries";
+import { createChatReplyNotifier, createTelepathyChatMessageTracker } from "./use-realtime-sync";
 
 function reply(overrides: Partial<ChatReplyNotificationPayload> = {}): ChatReplyNotificationPayload {
   return {
@@ -113,5 +114,27 @@ describe("chat reply OS notifications", () => {
     qc.setQueryData(workspaceKeys.list(), [workspaces[1]]);
     await notify(reply());
     expect(showNotification).not.toHaveBeenCalled();
+  });
+
+  describe("Telepathy messages", () => {
+    it("titles the alert Telepathy · {agent} when the server marks the kind", async () => {
+      qc.setQueryData(chatKeys.sessions("ws-a"), [{ id: "session-1", agent_id: "agent-1" }]);
+      qc.setQueryData(workspaceKeys.agents("ws-a"), [{ id: "agent-1", name: "Lambda" }]);
+      await notify(reply({ message_kind: "telepathy", body: "Which staging account?" }));
+      expect(showNotification).toHaveBeenCalledWith(
+        expect.objectContaining({ title: "Telepathy · Lambda", body: "Which staging account?" }),
+      );
+    });
+
+    it("recognises a Telepathy message seen on chat:message, and falls back to the session title", async () => {
+      const tracker = createTelepathyChatMessageTracker();
+      tracker.note({ message_id: "message-1", message_kind: "telepathy" });
+      tracker.note({ message_id: "message-2" });
+      notify = createChatReplyNotifier(qc, () => userId, (id) => tracker.has(id));
+      await notify(reply());
+      await notify(reply({ message_id: "message-2" }));
+      expect(showNotification).toHaveBeenNthCalledWith(1, expect.objectContaining({ title: "Telepathy · Review changes" }));
+      expect(showNotification).toHaveBeenNthCalledWith(2, expect.objectContaining({ title: "Review changes" }));
+    });
   });
 });

@@ -157,7 +157,10 @@
     "children_done_stage": "{{stage}}단계 하위 태스크가 모두 끝났습니다",
     "children_delivered": "하위 태스크가 모두 제출되었습니다",
     "children_stopped": "하위 태스크가 멈췄고, 그중 {{undelivered}}개는 제출되지 않았습니다",
-    "autopilot_quota_not_run": "{{title}} 실행되지 않음"
+    "autopilot_quota_not_run": "{{title}} 실행되지 않음",
+    "telepathy_ask": "Telepathy · 질문",
+    "telepathy_share": "Telepathy · 참고",
+    "telepathy": "Telepathy"
   },
   "toasts": {
     "source_context_retry_started": "원본 컨텍스트로 재시도를 시작했습니다",

@@ -1,3 +1,4 @@
+import { detectTelepathyToolCall, type TelepathyToolStep } from "@multica/core/telepathy";
 import type { TimelineItem } from "./build-timeline";
 
 /**
@@ -74,6 +75,15 @@ export const MIN_GROUP_SIZE = 3;
  */
 function isShellCall(step: TraceCallStep): boolean {
   return typeof step.call?.input?.command === "string";
+}
+
+/**
+ * The Telepathy send or wait a call made, or null for any other call. A
+ * Telepathy step is a message to the person, so it never folds into a group
+ * either: each one is something the reader came to find.
+ */
+export function telepathyCallStep(step: TraceCallStep): TelepathyToolStep | null {
+  return step.call ? detectTelepathyToolCall(step.call.tool ?? step.tool, step.call.input) : null;
 }
 
 function timeMs(iso: string | undefined): number | undefined {
@@ -183,6 +193,7 @@ export function groupSteps(steps: TraceStep[]): TraceRow[] {
     if (
       step.kind === "call" &&
       !isShellCall(step) &&
+      !telepathyCallStep(step) &&
       (run.length === 0 || run[0]!.tool === step.tool)
     ) {
       run.push(step);

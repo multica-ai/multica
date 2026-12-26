@@ -157,7 +157,10 @@
     "children_done_stage": "第 {{stage}} 階段的子任務已全部結束",
     "children_delivered": "子任務已全部交付",
     "children_stopped": "子任務已停下，其中 {{undelivered}} 個沒有交付",
-    "autopilot_quota_not_run": "{{title}}沒有執行"
+    "autopilot_quota_not_run": "{{title}}沒有執行",
+    "telepathy_ask": "Telepathy · 提問",
+    "telepathy_share": "Telepathy · 供參考",
+    "telepathy": "Telepathy"
   },
   "toasts": {
     "source_context_retry_started": "已使用原始上下文開始重試",

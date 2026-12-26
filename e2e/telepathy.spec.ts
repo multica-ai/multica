@@ -442,3 +442,81 @@ for (const surface of ["issue", "chat"] as const) {
     }
   });
 }
+
+/** The daemon reports a run's steps, as it streams them. */
+async function daemonReportSteps(f: Fixture, taskId: string, messages: Array<Record<string, unknown>>) {
+  const res = await fetch(`${API_BASE}/api/daemon/tasks/${taskId}/messages`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${f.api.getToken()}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ messages }),
+  });
+  expect(res.status).toBe(200);
+}
+
+// Telepathy looks like itself everywhere: its step in the run's live steps,
+// a marker line in the agent's text, the card's header (live, then ended) and
+// the inbox item, in light and dark mode.
+for (const scheme of ["light", "dark"] as const) {
+  test(`chat (${scheme}): Telepathy has its own look in the live steps, the card and the marker line`, async ({ page }, testInfo) => {
+    test.setTimeout(120_000);
+    let f: Fixture | undefined;
+    try {
+      f = await setUp(`look-${scheme}`);
+      const { sessionId, turnId } = await runningChatTurn(f);
+      await daemonReportSteps(f, turnId, [
+        { seq: 1, type: "tool_use", tool: "Bash", call_id: "c1", input: { command: "ls exports/" } },
+        { seq: 2, type: "tool_result", tool: "Bash", call_id: "c1", output: "orders-2026-11.csv" },
+        { seq: 3, type: "tool_use", tool: "mcp__multica__telepathy_send", call_id: "c2", input: { message: "Which region should the export use?", kind: "ask" } },
+        { seq: 4, type: "text", content: "Exporting the orders now.\n⟪telepathy:share⟫ Heads up: the eu-west bucket is 90% full." },
+      ]);
+      const sent = await daemonSend(f, turnId, "Which region should the export use?", "tool");
+
+      await page.emulateMedia({ colorScheme: scheme });
+      await signIn(page, f);
+      await page.goto(`/${f.workspace.slug}/chat?session=${sessionId}`, { waitUntil: "domcontentloaded" });
+      const c = card(page, sent.id);
+      await expect(c).toBeVisible({ timeout: 45_000 });
+      await expect(c.getByTestId("telepathy-card-header")).toContainText("Telepathy · live run");
+      await expect(page.getByRole("group", { name: "Telepathy question from Lambda, live run" })).toBeVisible();
+
+      // The marker line in the agent's text is a Telepathy chip, not prose.
+      await expect(page.getByTestId("telepathy-marker-chip").first()).toHaveAttribute("data-telepathy-kind", "share");
+      // The collapsed steps name the Telepathy call; opening them shows its own row.
+      const steps = page.getByRole("button", { name: /steps.*Sending a Telepathy message/ });
+      await expect(steps).toBeVisible({ timeout: 15_000 });
+      await steps.click();
+      await expect(page.getByTestId("telepathy-step").first()).toBeVisible({ timeout: 15_000 });
+      await expect(page.getByTestId("telepathy-step").first()).toHaveAttribute("data-telepathy-kind", "ask");
+      await page.screenshot({ path: testInfo.outputPath(`look-chat-${scheme}-live.png`) });
+
+      // The run ends: the card says so and where a late reply goes.
+      await f.db.query(`UPDATE agent_task_queue SET status = 'completed', completed_at = now() WHERE id = $1`, [turnId]);
+      await page.reload({ waitUntil: "domcontentloaded" });
+      await expect(c.getByTestId("telepathy-card-header")).toContainText("Telepathy · run ended", { timeout: 30_000 });
+      await expect(c).toHaveAttribute("data-telepathy-live", "false");
+      await page.screenshot({ path: testInfo.outputPath(`look-chat-${scheme}-ended.png`) });
+    } finally {
+      await tearDown(f);
+    }
+  });
+}
+
+test("issue: a Telepathy question shows as Telepathy in the inbox", async ({ page }, testInfo) => {
+  test.setTimeout(120_000);
+  let f: Fixture | undefined;
+  try {
+    f = await setUp("look-inbox");
+    const { turnId } = await runningIssueTurn(f, "Export orders (inbox)");
+    await daemonSend(f, turnId, "Which region should the export use?", "tool");
+    await signIn(page, f);
+    await page.goto(`/${f.workspace.slug}/inbox`, { waitUntil: "domcontentloaded" });
+    // The row carries Telepathy's mark, named for screen readers by kind.
+    const mark = page.getByRole("region", { name: "Inbox" }).getByTestId("telepathy-inbox-mark").first();
+    await expect(mark).toBeVisible({ timeout: 45_000 });
+    await expect(mark).toHaveAttribute("data-telepathy-kind", "ask");
+    await expect(mark).toContainText("Telepathy · Question");
+    await page.screenshot({ path: testInfo.outputPath("look-inbox.png") });
+  } finally {
+    await tearDown(f);
+  }
+});

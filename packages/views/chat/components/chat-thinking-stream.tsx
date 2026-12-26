@@ -38,7 +38,9 @@ import {
   ToolDetailSurface,
 } from "../../common/task-transcript/detail-surfaces";
 import { redactSecrets } from "../../common/task-transcript/redact";
-import { RichContent } from "../../rich-content";
+import { TelepathyRichContent } from "../../common/telepathy-marked-content";
+import { TelepathyStepContent } from "../../common/telepathy-step";
+import { telepathyTone } from "../../common/telepathy-tone";
 import { IssuePeekAnchorScope } from "../../issues/surface/peek-context";
 import { formatElapsedSecs } from "../lib/format";
 import {
@@ -432,6 +434,7 @@ export function ChatThinkingStream({
                   key={entry.key}
                   entry={entry}
                   isActive={isActive}
+                  runLive={isStreaming}
                   isLiveArrival={isLiveArrival}
                   reduceMotion={reduceMotion}
                   attachments={attachments}
@@ -614,6 +617,7 @@ function SourceChip({
 function ThinkingStepRow({
   entry,
   isActive,
+  runLive,
   isLiveArrival,
   reduceMotion,
   attachments,
@@ -621,6 +625,8 @@ function ThinkingStepRow({
 }: {
   entry: ThinkingStepEntry;
   isActive: boolean;
+  /** The turn's run is still going. */
+  runLive: boolean;
   isLiveArrival: boolean;
   reduceMotion: boolean;
   attachments?: Attachment[];
@@ -662,7 +668,7 @@ function ThinkingStepRow({
         </span>
         <div className="min-w-0 text-caption text-muted-foreground">
           <IssuePeekAnchorScope scope={`step:${entry.seq}`}>
-            <RichContent
+            <TelepathyRichContent
               content={entry.content}
               attachments={attachments}
               density="compact"
@@ -680,9 +686,14 @@ function ThinkingStepRow({
       : entry.label;
   const inspectable = entry.inspectable;
   const useShimmer = isActive && !reduceMotion;
+  // A Telepathy send or wait is a message to the person: the shared Telepathy
+  // content on the accent surface, with the call itself still a click away.
+  const telepathy = entry.kind === "step" ? entry.telepathy : undefined;
 
   const nodeIcon =
-    entry.kind === "search" ? (
+    telepathy ? (
+      <span className={cn("size-1.5 rounded-full", telepathyTone.rail)} />
+    ) : entry.kind === "search" ? (
       entry.icon === "globe" ? (
         <GlobeSearchGlyph />
       ) : (
@@ -700,7 +711,20 @@ function ThinkingStepRow({
   const isToolRow = entry.kind === "search" || Boolean(entry.call);
   const commandParts = entry.kind === "step" ? entry.commandParts : undefined;
 
-  const labelContent = commandParts ? (
+  const labelContent = telepathy ? (
+    <span
+      className={cn(
+        "flex w-fit max-w-full min-w-0 rounded-md px-1.5 leading-5",
+        telepathyTone.surface,
+      )}
+    >
+      <TelepathyStepContent
+        step={telepathy}
+        live={runLive}
+        waiting={runLive && entry.kind === "step" && entry.running}
+      />
+    </span>
+  ) : commandParts ? (
     <span
       className={cn(
         "flex max-w-full min-w-0 items-baseline gap-1.5 leading-5",
@@ -792,7 +816,7 @@ function ThinkingStepRow({
             }}
           >
             <CollapsibleTrigger
-              aria-label={label}
+              aria-label={telepathy ? undefined : label}
               onClick={() => setSelectedCallSeq(null)}
               className="block w-full max-w-full cursor-pointer rounded-xs text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring focus-visible:outline-solid"
             >

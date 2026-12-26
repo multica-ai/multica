@@ -1,8 +1,10 @@
 import type { TimelineItem } from "../../common/task-transcript/build-timeline";
+import type { TelepathyToolStep } from "@multica/core/telepathy";
 import { truncateWithEllipsis } from "@multica/core/utils";
 import {
   buildSteps,
   isCallStep,
+  telepathyCallStep,
   type TraceCallStep,
 } from "../../common/task-transcript/build-steps";
 import {
@@ -61,6 +63,8 @@ export type ThinkingStepEntry =
       };
       running: boolean;
       call?: TraceCallStep;
+      /** Set for a Telepathy send or wait: a message to the person, not a tool call. */
+      telepathy?: TelepathyToolStep;
       fullThinkingText?: string;
       inspectable: boolean;
     }
@@ -522,6 +526,23 @@ export function buildThinkingEntries(
     }
 
     if (!step.call && !(step.result?.output ?? "").trim()) {
+      i += 1;
+      continue;
+    }
+
+    // Telepathy send or wait → its own row, whatever tool or command made it
+    const telepathy = telepathyCallStep(step);
+    if (telepathy) {
+      entries.push({
+        kind: "step",
+        key: `telepathy:${step.seq}`,
+        seq: step.seq,
+        label: telepathy.message || step.tool,
+        running: !step.result,
+        call: step,
+        telepathy,
+        inspectable: callHasInspectableDetail(step),
+      });
       i += 1;
       continue;
     }

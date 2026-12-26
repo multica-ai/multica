@@ -280,4 +280,23 @@ describe("buildThinkingEntries", () => {
       ],
     });
   });
+
+  it("gives each Telepathy send or wait its own entry, whatever tool or command made it", () => {
+    const { entries } = buildThinkingEntries(
+      [
+        { seq: 1, type: "tool_use", tool: "mcp__multica-telepathy__telepathy_send", input: { message: "Which region?" } },
+        { seq: 2, type: "tool_result", tool: "mcp__multica-telepathy__telepathy_send", output: "Sent (id tp-1)." },
+        { seq: 3, type: "tool_use", tool: "Bash", input: { command: "multica telepathy send --kind share 'Shipped'" } },
+        { seq: 4, type: "tool_result", tool: "Bash", output: "Shared." },
+        { seq: 5, type: "tool_use", tool: "mcp__multica-telepathy__telepathy_wait", input: { id: "tp-1" } },
+      ],
+      LABELS,
+    );
+
+    expect(entries).toMatchObject([
+      { kind: "step", label: "Which region?", running: false, inspectable: true, telepathy: { action: "send", kind: "ask" } },
+      { kind: "step", label: "Shipped", running: false, telepathy: { action: "send", kind: "share" } },
+      { kind: "step", running: true, telepathy: { action: "wait" } },
+    ]);
+  });
 });

@@ -160,7 +160,10 @@
     "children_done_stage": "Subtarefas da etapa {{stage}} concluídas",
     "children_delivered": "Subtarefas entregues",
     "children_stopped": "Subtarefas paradas, {{undelivered}} sem entregar",
-    "autopilot_quota_not_run": "{{title}} não foi executada"
+    "autopilot_quota_not_run": "{{title}} não foi executada",
+    "telepathy_ask": "Telepathy · Pergunta",
+    "telepathy_share": "Telepathy · Aviso",
+    "telepathy": "Telepathy"
   },
   "toasts": {
     "source_context_retry_started": "Nova tentativa iniciada com o contexto original",

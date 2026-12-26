@@ -124,6 +124,7 @@ import {
 import { ChatTelepathyMessage } from "./chat-telepathy";
 import { TelepathySensitiveReply } from "../../common/telepathy-card";
 import { telepathyLivenessFromPendingChatTask } from "@multica/core/telepathy";
+import { TelepathyRichContent } from "../../common/telepathy-marked-content";
 
 // ─── Public component ────────────────────────────────────────────────────
 
@@ -1642,7 +1643,7 @@ function AssistantMessage({
           data-awaiting-size={taskMessagesLoading || undefined}
           data-comment-content={sourceId}
         >
-          <RichContent
+          <TelepathyRichContent
             content={settledContent ?? message.content}
             attachments={message.attachments}
             density="compact"
@@ -2452,7 +2453,7 @@ function TimelineView({
       <>
         {showPrefaceOutside && (
           <IssuePeekAnchorScope key="preface" scope="preface">
-            <RichContent
+            <TelepathyRichContent
               content={prefaceText}
               attachments={attachments}
               density="compact"
@@ -2477,7 +2478,7 @@ function TimelineView({
           />
         )}
         <div key="answer" data-comment-content={sourceId}>
-          <RichContent
+          <TelepathyRichContent
             content={answer}
             attachments={attachments}
             density="compact"
@@ -2527,7 +2528,7 @@ function TimelineView({
     <>
       {preface.length > 0 && (
         <IssuePeekAnchorScope key="preface" scope="preface">
-          <RichContent
+          <TelepathyRichContent
             content={preface.map((t) => t.content ?? "").join("")}
             attachments={attachments}
             density="compact"
@@ -2542,7 +2543,7 @@ function TimelineView({
         // ThinkingStream so the live execution indicator always stays at the
         // bottom frontier instead of appearing stranded above written prose.
         <IssuePeekAnchorScope key={`narration:${narration[0]!.seq}`} scope={`narration:${narration[0]!.seq}`}>
-          <RichContent
+          <TelepathyRichContent
             content={narration.map((t) => t.content ?? "").join("")}
             attachments={attachments}
             density="compact"
@@ -2574,7 +2575,7 @@ function TimelineView({
       {hasFinalText && (
         // Same element type as the settled answer so the handoff keeps it mounted.
         <div key="answer">
-          <RichContent
+          <TelepathyRichContent
             content={final.map((t) => t.content ?? "").join("")}
             attachments={attachments}
             density="compact"

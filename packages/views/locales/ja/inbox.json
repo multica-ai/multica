@@ -157,7 +157,10 @@
     "children_done_stage": "ステージ {{stage}} のサブタスクがすべて終わりました",
     "children_delivered": "サブタスクがすべて提出されました",
     "children_stopped": "サブタスクが止まり、うち {{undelivered}} 件は未提出です",
-    "autopilot_quota_not_run": "{{title}} は実行されませんでした"
+    "autopilot_quota_not_run": "{{title}} は実行されませんでした",
+    "telepathy_ask": "Telepathy · 質問",
+    "telepathy_share": "Telepathy · お知らせ",
+    "telepathy": "Telepathy"
   },
   "toasts": {
     "source_context_retry_started": "元のコンテキストで再試行を開始しました",

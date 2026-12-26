@@ -52,3 +52,17 @@ export function telepathyLivenessFromPendingChatTask(
   if (pending === undefined) return liveness(telepathy, telepathy.run_live);
   return liveness(telepathy, !!pending?.task_id && pending.task_id === telepathy.task_id);
 }
+
+export {
+  detectTelepathyToolCall,
+  findTelepathyMarkers,
+  isTelepathyToolCall,
+  parseTelepathyMarkerLine,
+  splitTelepathyMarkers,
+  telepathyNotificationTitle,
+  telepathyResultKind,
+  type TelepathyMarker,
+  type TelepathyStepAction,
+  type TelepathyTextSegment,
+  type TelepathyToolStep,
+} from "./steps";
