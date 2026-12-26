@@ -124,6 +124,7 @@ var reservedMediaPrefixes = []netip.Prefix{
 // and no deployment lives in translation space, so there is no shape to
 // accommodate here the way there is for a fake-IP proxy.
 var translationMediaPrefixes = []netip.Prefix{
+	netip.MustParsePrefix("::/96"),          // deprecated IPv4-compatible (RFC 4291)
 	netip.MustParsePrefix("64:ff9b::/96"),   // NAT64, well-known prefix
 	netip.MustParsePrefix("64:ff9b:1::/48"), // NAT64, local-use prefix (RFC 8215)
 	netip.MustParsePrefix("2002::/16"),      // 6to4 — the last 112 bits open with an IPv4 address
@@ -185,7 +186,10 @@ func publicAddrOnly(a netip.Addr) bool {
 	// An IPv4-mapped IPv6 address (::ffff:127.0.0.1) reports none of the IPv4
 	// predicates until it is unmapped, which is the whole trick.
 	a = a.Unmap()
-	if !a.IsValid() {
+	// netip.Prefix.Contains never matches a zoned address, so a zone suffix
+	// like %0 or %eth0 would bypass every translation and reserved prefix
+	// check below. No public media URL needs an IPv6 zone.
+	if !a.IsValid() || a.Zone() != "" {
 		return false
 	}
 	if a.IsLoopback() || a.IsPrivate() || a.IsUnspecified() ||
