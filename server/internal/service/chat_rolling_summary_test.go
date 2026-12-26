@@ -702,8 +702,8 @@ func TestChatRollingSummaryPromptContractAndTwoPassFolding(t *testing.T) {
 	ts1 := time.Date(2026, 12, 26, 10, 0, 0, 0, time.UTC)
 	ts2 := time.Date(2026, 12, 26, 10, 5, 0, 0, time.UTC)
 	prompt := buildRollingSummaryPrompt("Existing recap", []db.ListSettledChatMessagesAfterCursorRow{
-		{Role: "user", Content: "Remove floating quick chat; approved implementation only, do not merge.", MessageKind: protocol.ChatMessageKindMessage, CreatedAt: pgtype.Timestamptz{Time: ts1, Valid: true}},
-		{Role: "assistant", Content: "Suggestion: we could also reference MUL-12215 for shortcut behavior.", MessageKind: protocol.ChatMessageKindMessage, CreatedAt: pgtype.Timestamptz{Time: ts2, Valid: true}},
+		{Role: "user", Content: "Remove the legacy banner widget; approved implementation only, do not merge.", MessageKind: protocol.ChatMessageKindMessage, CreatedAt: pgtype.Timestamptz{Time: ts1, Valid: true}},
+		{Role: "assistant", Content: "Suggestion: we could also reference DEMO-201 as an optional example.", MessageKind: protocol.ChatMessageKindMessage, CreatedAt: pgtype.Timestamptz{Time: ts2, Valid: true}},
 	})
 	for _, want := range []string{
 		"EXISTING SUMMARY:\nExisting recap",
@@ -721,15 +721,15 @@ func TestChatRollingSummaryPromptContractAndTwoPassFolding(t *testing.T) {
 	llmStub := &stubRollingSummaryLLM{
 		enabled: true,
 		replies: []string{
-			"已确认决定：\n- 移除悬浮快捷聊天和常驻底栏。\n- MUL-12355 仅同意实现，未允许合并。\n主管建议：\n- 可参考旧实现。",
-			"已确认决定：\n- 保留常驻底栏（用户更正替代旧决定）；仍移除悬浮快捷聊天。\n- MUL-12355 仅同意实现，未允许合并。\n主管建议：\n- 可参考旧实现。",
+			"已确认决定：\n- 移除旧版横幅和底部提示条。\n- DEMO-200 仅同意实现，未允许合并。\n主管建议：\n- 可参考 DEMO-201 的旧方案（非必须照做）。",
+			"已确认决定：\n- 保留底部提示条（用户更正替代旧决定）；仍移除旧版横幅。\n- DEMO-200 仅同意实现，未允许合并。\n主管建议：\n- 可参考 DEMO-201 的旧方案（非必须照做）。",
 		},
 	}
 	f := newRollingSummaryFixture(t, llmStub)
 
 	// Pass 1: 5 exchanges (10 msgs) -> folds first 4 messages (exchanges 1-2).
 	var lastTask db.AgentTaskQueue
-	lastTask = f.addCompletedExchange(t, "决定移除悬浮快捷聊天和常驻底栏；MUL-12355 同意实现，不允许合并。", "收到。建议：可以参考旧实现。", "prov-sess-1")
+	lastTask = f.addCompletedExchange(t, "决定移除旧版横幅和底部提示条；DEMO-200 同意实现，不允许合并。", "收到。建议：可以参考 DEMO-201 的旧方案，不要求照做。", "prov-sess-1")
 	for i := 2; i <= 5; i++ {
 		lastTask = f.addCompletedExchange(t, fmt.Sprintf("Follow-up %d", i), fmt.Sprintf("Ack %d", i), "prov-sess-1")
 	}
@@ -741,7 +741,7 @@ func TestChatRollingSummaryPromptContractAndTwoPassFolding(t *testing.T) {
 	}
 
 	// Pass 2: add user correction + 4 more exchanges so the correction enters the foldable window.
-	f.addCompletedExchange(t, "更正一下：保留常驻底栏，悬浮快捷聊天仍然移除。", "已更新：保留常驻底栏，移除悬浮快捷聊天。", "prov-sess-1")
+	f.addCompletedExchange(t, "更正一下：保留底部提示条，旧版横幅仍然移除。", "已更新：保留底部提示条，移除旧版横幅。", "prov-sess-1")
 	for i := 7; i <= 10; i++ {
 		lastTask = f.addCompletedExchange(t, fmt.Sprintf("Later turn %d", i), fmt.Sprintf("Later reply %d", i), "prov-sess-1")
 	}
@@ -757,7 +757,7 @@ func TestChatRollingSummaryPromptContractAndTwoPassFolding(t *testing.T) {
 	if !strings.Contains(llmStub.prompts[1], "EXISTING SUMMARY:\n已确认决定：") {
 		t.Fatalf("pass 2 must include pass 1 output as EXISTING SUMMARY:\n%s", llmStub.prompts[1])
 	}
-	if !strings.Contains(llmStub.prompts[1], "更正一下：保留常驻底栏") {
+	if !strings.Contains(llmStub.prompts[1], "更正一下：保留底部提示条") {
 		t.Fatalf("pass 2 must include the newer user correction:\n%s", llmStub.prompts[1])
 	}
 }

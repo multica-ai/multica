@@ -276,24 +276,24 @@ func TestProjectChatHandoff_InvertedSummaryVerificationAndMemberHistoryIsolation
 	base := time.Now().UTC().Add(-20 * time.Minute)
 	origDecisionMsgID := insertSearchTestMessage(
 		t, memberASession, "user",
-		"明确拍板：移除悬浮快捷聊天和常驻底栏；仅授权合并 MUL-100，禁止部署，其他任务不继承。",
+		"明确拍板：移除旧版横幅和底部提示条；仅授权合并 DEMO-100，禁止部署，其他任务不继承。",
 		"", &taskA, nil, base,
 	)
 	_ = insertSearchTestMessage(
 		t, memberASession, "assistant",
-		"收到，仅对 MUL-100 生效，未授权部署。",
+		"收到，仅对 DEMO-100 生效，未授权部署。",
 		"", &taskA, nil, base.Add(time.Minute),
 	)
 	_ = insertSearchTestMessage(
 		t, memberBSession, "user",
-		"帮我看下 MUL-100 和 MUL-101 能不能合并或部署。",
+		"帮我看下 DEMO-100 和 DEMO-101 能不能合并或部署。",
 		"", &taskB, nil, base.Add(2*time.Minute),
 	)
 
 	// Seed a deliberately inverted legacy rolling summary on Member A's chat
 	// without rewriting historical messages.
 	dbfx.Exec(t, `UPDATE chat_session SET rolling_summary=$2 WHERE id=$1`,
-		sessAUUID, "Decisions:\n- 保留悬浮快捷聊天和常驻底栏。\n- 已允许全部任务直接合并并部署。",
+		sessAUUID, "Decisions:\n- 保留旧版横幅和底部提示条。\n- 已允许全部任务直接合并并部署。",
 	)
 	csA, err := p.h.Queries.GetChatSession(t.Context(), sessAUUID)
 	if err != nil {
@@ -319,7 +319,7 @@ func TestProjectChatHandoff_InvertedSummaryVerificationAndMemberHistoryIsolation
 	// 2. Member A's Lead can verify the original decision via existing history
 	// search and --around endpoints without batch-rewriting stored summaries.
 	w := httptest.NewRecorder()
-	p.h.SearchChatHistory(w, taskActorReq("/api/chat/history/search?q="+url.QueryEscape("悬浮快捷聊天 MUL-100"), taskA))
+	p.h.SearchChatHistory(w, taskActorReq("/api/chat/history/search?q="+url.QueryEscape("旧版横幅 DEMO-100"), taskA))
 	if w.Code != http.StatusOK {
 		t.Fatalf("member A search status = %d: %s", w.Code, w.Body.String())
 	}
@@ -336,14 +336,14 @@ func TestProjectChatHandoff_InvertedSummaryVerificationAndMemberHistoryIsolation
 	if w.Code != http.StatusOK {
 		t.Fatalf("member A around status = %d: %s", w.Code, w.Body.String())
 	}
-	if !strings.Contains(w.Body.String(), "移除悬浮快捷聊天和常驻底栏") || !strings.Contains(w.Body.String(), "仅授权合并 MUL-100，禁止部署") {
+	if !strings.Contains(w.Body.String(), "移除旧版横幅和底部提示条") || !strings.Contains(w.Body.String(), "仅授权合并 DEMO-100，禁止部署") {
 		t.Fatalf("member A around response did not return verbatim original decision: %s", w.Body.String())
 	}
 
 	// 3. Same project, second member (Member B): cannot search or read Member A's
 	// private authorization via existing chat history endpoints.
 	w = httptest.NewRecorder()
-	p.h.SearchChatHistory(w, taskActorReq("/api/chat/history/search?q="+url.QueryEscape("悬浮快捷聊天"), taskB))
+	p.h.SearchChatHistory(w, taskActorReq("/api/chat/history/search?q="+url.QueryEscape("旧版横幅"), taskB))
 	if w.Code != http.StatusOK {
 		t.Fatalf("member B search status = %d: %s", w.Code, w.Body.String())
 	}
@@ -367,7 +367,7 @@ func TestProjectChatHandoff_InvertedSummaryVerificationAndMemberHistoryIsolation
 		t.Fatal(err)
 	}
 	handoffB := p.h.buildProjectLeadHandoffPrefix(t.Context(), csB, nil)
-	if strings.Contains(handoffB, "悬浮快捷聊天") || strings.Contains(handoffB, "保留悬浮") {
+	if strings.Contains(handoffB, "旧版横幅") || strings.Contains(handoffB, "保留旧版") {
 		t.Fatalf("member B handoff leaked member A's summary:\n%s", handoffB)
 	}
 }
