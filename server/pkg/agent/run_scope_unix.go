@@ -44,6 +44,10 @@ type runScope struct {
 	// joined are the scopes of processes the daemon started on the runtime's
 	// behalf (ACP terminals). Their process groups belong to this scope.
 	joined []*runScope
+	// unwatched are processes the lineage tracker saw this scope start but
+	// could not watch. Only the exact identity proves one: its PID may be
+	// reused without notice.
+	unwatched map[ProcessIdentity]bool
 	// owner is the scope this one joined, if any.
 	owner atomic.Pointer[runScope]
 	// stopCtx ends a stop early; only a scope rebuilt from a crash record,
@@ -531,7 +535,34 @@ func (s *runScope) joinedGroups() map[int]bool {
 // scope that joined it, start the process.
 func (s *runScope) startedByLineage(info cursorUnixProcessInfo) bool {
 	started := runScopeLineageOf(info.pid, info.start)
-	return started != nil && (started == s || started.owner.Load() == s)
+	if started != nil && (started == s || started.owner.Load() == s) {
+		return true
+	}
+	id := ProcessIdentity{PID: info.pid, Start: info.start}
+	s.mu.Lock()
+	kept := s.unwatched[id]
+	joined := s.joined
+	s.mu.Unlock()
+	for _, m := range joined {
+		if kept {
+			break
+		}
+		m.mu.Lock()
+		kept = m.unwatched[id]
+		m.mu.Unlock()
+	}
+	return kept
+}
+
+// keepUnwatched records a process the scope started that the lineage tracker
+// cannot follow.
+func (s *runScope) keepUnwatched(id ProcessIdentity) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.unwatched == nil {
+		s.unwatched = make(map[ProcessIdentity]bool)
+	}
+	s.unwatched[id] = true
 }
 
 // descendsFromLeader reports whether info is the live leader or one of its
