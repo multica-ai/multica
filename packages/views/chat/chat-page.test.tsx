@@ -100,7 +100,7 @@ vi.mock("./components/chat-thread-list", () => ({
   ),
 }));
 const mockCurrentSession = vi.hoisted(() => ({
-  current: null as { id: string; agent_id: string } | null,
+  current: null as { id: string; agent_id: string; is_agent_main?: boolean } | null,
 }));
 
 vi.mock("./components/chat-session-header", () => ({
@@ -386,7 +386,7 @@ const agent: Agent = {
 
 const NO_ACCESS_MSG = "You don't have access to chat with this agent.";
 
-function renderPage(search: string, { strict = false } = {}) {
+function renderPage(search: string, { strict = false, v1Enabled = false } = {}) {
   const replace = vi.fn();
   let navigation: NavigationAdapter = {
     push: vi.fn(),
@@ -407,7 +407,7 @@ function renderPage(search: string, { strict = false } = {}) {
       <QueryClientProvider client={qc}>
         <I18nProvider locale="en" resources={TEST_RESOURCES}>
           <NavigationProvider value={navigation}>
-            <ChatPage />
+            {v1Enabled ? <AppShellProvider v1Enabled><ChatPage /></AppShellProvider> : <ChatPage />}
           </NavigationProvider>
         </I18nProvider>
       </QueryClientProvider>
@@ -550,6 +550,29 @@ describe("ChatPage URL synchronization", () => {
       expect(replace).not.toHaveBeenCalled();
     },
   );
+});
+
+describe("Agent side chat links", () => {
+  it("retains the agent in the URL until the first send creates a session", () => {
+    const { replace } = renderPage("side=agent-1", { strict: true, v1Enabled: true });
+    expect(mockStartNewChat).toHaveBeenCalledExactlyOnceWith(agent);
+    expect(replace).not.toHaveBeenCalled();
+    expect(screen.getByText("chat-input")).toBeInTheDocument();
+
+    act(() => mockSetActiveSession("new-side"));
+    expect(replace).toHaveBeenCalledWith("/acme/chat?session=new-side");
+  });
+
+  it("only consumes side links under the new layout", () => {
+    renderPage("side=agent-1");
+    expect(mockStartNewChat).not.toHaveBeenCalled();
+  });
+
+  it("keeps explicit session links authoritative", () => {
+    renderPage("session=original&side=agent-1&main=agent-1", { v1Enabled: true });
+    expect(storeRef.current.activeSessionId).toBe("original");
+    expect(mockStartNewChat).not.toHaveBeenCalled();
+  });
 });
 
 describe("ChatPage ?agent= deep link", () => {
@@ -870,7 +893,7 @@ describe("ChatPage across multica_v1", () => {
     expect(screen.queryByText("chat-input")).toBeNull();
   });
 
-  it.each(["agent=agent-1", "new=1"])("starts fresh on ?%s despite a last open chat", (search) => {
+  it.each(["agent=agent-1", "new=1", "side=agent-1"])("starts fresh on ?%s despite a last open chat", (search) => {
     storeRef.current = { activeSessionId: "session-1" };
     const { replace } = renderInShell(true, search);
     expect(storeRef.current.activeSessionId).toBeNull();
@@ -888,6 +911,13 @@ describe("ChatPage across multica_v1", () => {
     const { container } = renderInShell(true, "session=session-1");
     const column = container.querySelector("[data-slot='list-column']");
     expect(column).toHaveAttribute("data-state", "expanded");
+    expect(screen.getByText("new-chat-button")).toBeInTheDocument();
+  });
+
+  it("focuses an agent main chat by default", () => {
+    mockCurrentSession.current = { id: "session-1", agent_id: "agent-1", is_agent_main: true };
+    const { container } = renderInShell(true, "session=session-1");
+    expect(container.querySelector("[data-slot='list-column']")).toHaveAttribute("data-state", "collapsed");
   });
 
   it("keeps reading and writing list_column_width when multica_v1 is disabled", () => {

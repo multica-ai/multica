@@ -68,6 +68,7 @@ const navState = vi.hoisted(() => ({
   sessions: [
     {
       id: "sess-ag-1",
+      is_agent_main: true,
       agent_id: "ag-1",
       status: "active",
       is_project_main: false,
@@ -703,6 +704,7 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
     navState.sessions = [
       {
         id: "sess-ag-1",
+        is_agent_main: true,
         agent_id: "ag-1",
         status: "active",
         is_project_main: false,
@@ -1264,6 +1266,28 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
     );
     expect(scrollSections).toEqual(["Pinned", "Agents", "Projects", "Issues"]);
     expect(container.querySelector("[data-pinned-section]")).toHaveAttribute("data-variant", "v1");
+  });
+
+  it.each(["side", "main"])("keeps the same agent selected in both sidebar modes on a %s link", async (intent) => {
+    navState.agentsSection = true;
+    navState.pathname = "/acme/chat";
+    navState.searchParams = new URLSearchParams(`${intent}=ag-1`);
+    navState.sessions.push({
+      id: "newer-side",
+      agent_id: "ag-1",
+      status: "active",
+      last_message: { created_at: "2026-06-02T01:00:00Z" },
+    });
+    const { container } = renderV1Sidebar();
+    // The agent can appear before the session query resolves.
+    await waitFor(() => {
+      const expanded = screen.getByText("Lambda").closest("a");
+      const rail = container.querySelector('[data-slot="v1-sidebar-rail"] a[aria-label="Lambda"]');
+      for (const link of [expanded, rail]) {
+        expect(link).toHaveAttribute("href", "/acme/chat?session=sess-ag-1");
+        expect(link).toHaveAttribute("aria-current", "page");
+      }
+    });
   });
 
   it("keeps squads sharing a leader strictly separate from the leader agent in links and active highlights", async () => {

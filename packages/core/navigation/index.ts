@@ -33,7 +33,6 @@ export {
   isV1SidebarLayoutDefault,
   isV1SidebarSectionKey,
   normalizeV1SidebarPrefs,
-  resolveLatestV1ChatSession,
   resolveV1SidebarAgents,
   resolveV1SidebarProjects,
   squadEntryKey,

@@ -577,27 +577,6 @@ export function getV1SessionMessageTimestamp(session: ChatSession): number {
 }
 
 /**
- * Picks the 1:1 DM session for an agent with the most recent real message,
- * matching the exact timestamp used to include and order dynamic Agents rows.
- */
-export function resolveLatestV1ChatSession(
-  sessions: readonly ChatSession[],
-  agentId: string,
-): ChatSession | null {
-  let latest: ChatSession | null = null;
-  let latestTs = 0;
-  for (const session of sessions) {
-    if (session.agent_id !== agentId) continue;
-    const ts = getV1SessionMessageTimestamp(session);
-    if (ts > latestTs) {
-      latest = session;
-      latestTs = ts;
-    }
-  }
-  return latest;
-}
-
-/**
  * Builds a map from agent_id to latest real 1:1 DM message timestamp (ms),
  * ignoring archived sessions, canonical project-main sessions, and empty drafts.
  */

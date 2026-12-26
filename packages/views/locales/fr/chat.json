@@ -1,5 +1,9 @@
 {
   "page": {
+    "open_failed": "Impossible d’ouvrir la discussion principale.",
+    "main_chat": "Discussion principale",
+    "back_main": "Revenir au chat principal",
+    "new_side": "Discussion séparée",
     "title": "Discussion",
     "no_agent_title": "Aucun agent avec qui discuter pour l'instant",
     "no_agent_description": "Créez un agent, puis décrivez-lui une demande ici pour qu'il la transforme en tâches.",

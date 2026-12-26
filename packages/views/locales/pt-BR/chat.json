@@ -1,5 +1,9 @@
 {
   "page": {
+    "open_failed": "Não foi possível abrir a conversa principal.",
+    "main_chat": "Conversa principal",
+    "back_main": "Voltar à conversa principal",
+    "new_side": "Conversa separada",
     "title": "Chat",
     "no_agent_title": "Nenhum agente para conversar ainda",
     "no_agent_description": "Crie um agente, converse sobre o que você precisa aqui e deixe que ele transforme o pedido em tarefas.",

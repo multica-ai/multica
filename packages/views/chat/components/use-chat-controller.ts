@@ -137,6 +137,7 @@ export function hasInFlightPendingTask(
  * it on close) and composed with `useChatSessionMessages` by `useChatController`.
  */
 export function useChatWorkspaceController(opts?: {
+  sideAgentId?: string | null;
   isActive?: boolean;
 }) {
   const isActive = opts?.isActive ?? true;
@@ -227,7 +228,11 @@ export function useChatWorkspaceController(opts?: {
   const currentHasUnread =
     sessions.find((s) => s.id === activeSessionId)?.has_unread ?? false;
 
-  const sessionPromiseRef = useRef<{ wsId: string; promise: Promise<string> } | null>(null);
+  const sideAgentId = opts?.sideAgentId;
+  // An explicit side chat has its own draft. The normal new-chat picker
+  // continues to share one draft across recipients.
+  const draftKey = !activeSessionId && sideAgentId ? `agent-side:${sideAgentId}` : undefined;
+  const sessionPromiseRef = useRef<{ wsId: string; draftKey?: string; promise: Promise<string> } | null>(null);
   const ensureSession = useCallback(async (): Promise<string | null> => {
     if (
       activeSessionId &&
@@ -238,16 +243,19 @@ export function useChatWorkspaceController(opts?: {
       return activeSessionId;
     }
     if (!activeAgent) return null;
-    if (sessionPromiseRef.current?.wsId === wsId) return sessionPromiseRef.current.promise;
+    if (sideAgentId && activeAgent.id !== sideAgentId) return null;
+    const pending = sessionPromiseRef.current;
+    if (pending?.wsId === wsId && pending.draftKey === draftKey) return pending.promise;
 
     const promise = createSession
       .mutateAsync({
         workspaceId: wsId,
         agent_id: activeAgent.id,
         project_id: activeProjectId,
+        ...(sideAgentId && !activeProjectId ? { agent_chat: "side" as const } : {}),
       })
       .then((session) => session.id);
-    sessionPromiseRef.current = { wsId, promise };
+    sessionPromiseRef.current = { wsId, draftKey, promise };
     try {
       return await promise;
     } finally {
@@ -259,6 +267,8 @@ export function useChatWorkspaceController(opts?: {
     activeAgent,
     activeProjectId,
     createSession,
+    sideAgentId,
+    draftKey,
     sessions,
     sessionsLoaded,
     qc,
@@ -311,10 +321,9 @@ export function useChatWorkspaceController(opts?: {
       }
       if (stillInSourceWorkspace) {
         const live = useChatStore.getState();
-        const stillOnSourceSession = isStillOnComposeTarget(
-          live.activeSessionId,
-          sentFromSessionId,
-        );
+        const stillOnSourceSession =
+          (!sideAgentId || live.selectedAgentId === sideAgentId) &&
+          isStillOnComposeTarget(live.activeSessionId, sentFromSessionId);
         if (stillOnSourceSession) {
           setActiveSession(sessionId);
         }
@@ -326,6 +335,7 @@ export function useChatWorkspaceController(opts?: {
       memberRole,
       qc,
       sessions,
+      sideAgentId,
       setActiveSession,
       user?.id,
       addsAgentToSidebar,
@@ -341,6 +351,8 @@ export function useChatWorkspaceController(opts?: {
   );
 
   const conversation = useChatConversationCore({
+    draftKeyOverride: draftKey,
+    editorKeyOverride: draftKey,
     sessionId: activeSessionId,
     agent: activeAgent,
     slashSkillAgent,
@@ -574,10 +586,11 @@ export function useChatWorkspaceController(opts?: {
  * owner) used by full-page `ChatPage`.
  */
 export function useChatController(opts?: {
+  sideAgentId?: string | null;
   isActive?: boolean;
 }) {
   const isActive = opts?.isActive ?? true;
-  const workspace = useChatWorkspaceController({ isActive });
+  const workspace = useChatWorkspaceController(opts);
   const sessionMessages = useChatSessionMessages({
     sessionId: workspace.activeSessionId,
     enabled: isActive,

@@ -116,6 +116,8 @@ export interface ChatSession {
   pinned?: boolean;
   /** True when this session is a Project workbench's canonical 1:1 Lead chat. */
   is_project_main?: boolean;
+  /** Stable direct thread for this workspace member and agent. */
+  is_agent_main?: boolean;
   /** Present for Chats created by an external Channel. Historical Chats keep
    *  their source even after a newer route generation becomes current. */
   channel_source?: ChatChannelSource;

@@ -36,6 +36,9 @@ const chatSessionTitleMaxLen = 200
 // Chat Sessions
 
 type CreateChatSessionRequest struct {
+	// An explicit main intent resolves a stable thread. Side chats remain
+	// ordinary saved sessions but are never candidates for adoption.
+	AgentChat string  `json:"agent_chat,omitempty"`
 	AgentID   string  `json:"agent_id"`
 	Title     string  `json:"title"`
 	ProjectID *string `json:"project_id"`
@@ -55,6 +58,12 @@ func (h *Handler) CreateChatSession(w http.ResponseWriter, r *http.Request) {
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
+	}
+	if req.AgentChat != "" {
+		if !h.multicaV1EnabledForRequest(r) || (req.AgentChat != "main" && req.AgentChat != "side") || req.ProjectID != nil {
+			writeError(w, http.StatusBadRequest, "invalid agent chat intent")
+			return
+		}
 	}
 	if req.AgentID == "" {
 		writeError(w, http.StatusBadRequest, "agent_id is required")
@@ -136,11 +145,44 @@ func (h *Handler) CreateChatSession(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	creatorID := parseUUID(userID)
+	if req.AgentChat == "main" {
+		ctx := r.Context()
+		if err := qtx.LockAgentMainChat(ctx, workspaceID+":"+userID+":"+uuidToString(agentID)); err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to lock main chat")
+			return
+		}
+		existing, findErr := qtx.FindAgentMainChat(ctx, db.FindAgentMainChatParams{
+			WorkspaceID: workspaceUUID, CreatorID: creatorID, AgentID: agentID,
+		})
+		if findErr == nil {
+			if !existing.IsAgentMain.Bool {
+				existing, err = qtx.AdoptAgentMainChat(ctx, db.AdoptAgentMainChatParams{
+					ID: existing.ID, WorkspaceID: workspaceUUID, CreatorID: creatorID,
+				})
+				if err != nil {
+					writeError(w, http.StatusInternalServerError, "failed to adopt main chat")
+					return
+				}
+			}
+			if err := tx.Commit(ctx); err != nil {
+				writeError(w, http.StatusInternalServerError, "failed to commit main chat")
+				return
+			}
+			writeJSON(w, http.StatusOK, chatSessionToResponse(existing))
+			return
+		}
+		if !errors.Is(findErr, pgx.ErrNoRows) {
+			writeError(w, http.StatusInternalServerError, "failed to resolve main chat")
+			return
+		}
+	}
 	session, err := qtx.CreateChatSession(r.Context(), db.CreateChatSessionParams{
+		IsAgentMain: pgtype.Bool{Bool: req.AgentChat == "main", Valid: req.AgentChat != "" || projectID.Valid},
 		ID:          dbid.NewV7(),
 		WorkspaceID: workspaceUUID,
 		AgentID:     agentID,
-		CreatorID:   parseUUID(userID),
+		CreatorID:   creatorID,
 		Title:       req.Title,
 		ProjectID:   projectID,
 	})
@@ -241,6 +283,7 @@ func (h *Handler) ListChatSessions(w http.ResponseWriter, r *http.Request) {
 				UnreadCount: int(s.UnreadCount),
 				LastMessage: buildChatLastMessage(s.LastMessageAt, s.LastMessageContent, s.LastMessageRole, s.LastMessageFailureReason, s.LastMessageKind),
 				Pinned:      s.PinnedAt.Valid,
+				IsAgentMain: s.IsAgentMain.Bool,
 				CreatedAt:   timestampToString(s.CreatedAt),
 				UpdatedAt:   timestampToString(s.UpdatedAt),
 			})
@@ -271,6 +314,7 @@ func (h *Handler) ListChatSessions(w http.ResponseWriter, r *http.Request) {
 				UnreadCount: int(s.UnreadCount),
 				LastMessage: buildChatLastMessage(s.LastMessageAt, s.LastMessageContent, s.LastMessageRole, s.LastMessageFailureReason, s.LastMessageKind),
 				Pinned:      s.PinnedAt.Valid,
+				IsAgentMain: s.IsAgentMain.Bool,
 				CreatedAt:   timestampToString(s.CreatedAt),
 				UpdatedAt:   timestampToString(s.UpdatedAt),
 			})
@@ -1139,7 +1183,7 @@ func (h *Handler) SendChatMessage(w http.ResponseWriter, r *http.Request) {
 
 	// Project proactive check-in Guardrail 3: human activity in a Project's main
 	// chat refreshes the idle clock and auto-resumes idle-paused check-ins.
-	if session.IsProjectMain && h.projectWorkbenchEnabledForRequest(r) {
+	if session.IsProjectMain && h.multicaV1EnabledForRequest(r) {
 		if _, touchErr := h.touchProjectCheckin(r.Context(), session); touchErr == nil {
 			h.Bus.Publish(events.Event{
 				Type: protocol.EventProjectUpdated, WorkspaceID: workspaceID, ActorType: "member", ActorID: userID,
@@ -2547,6 +2591,7 @@ type ChatSessionResponse struct {
 	// IsProjectMain marks the canonical 1:1 Lead Agent chat attached to a
 	// Project workbench (MUL-11612).
 	IsProjectMain bool `json:"is_project_main,omitempty"`
+	IsAgentMain   bool `json:"is_agent_main,omitempty"`
 	// ChannelSource is present only for Chats created from an external channel.
 	// IsCurrentChannelRoute distinguishes the active route generation from an
 	// older Chat that remains readable and writable in Multica.
@@ -2717,6 +2762,7 @@ func chatSessionToResponse(s db.ChatSession) ChatSessionResponse {
 		Status:        s.Status,
 		Pinned:        s.PinnedAt.Valid,
 		IsProjectMain: s.IsProjectMain,
+		IsAgentMain:   s.IsAgentMain.Bool,
 		CreatedAt:     timestampToString(s.CreatedAt),
 		UpdatedAt:     timestampToString(s.UpdatedAt),
 	}

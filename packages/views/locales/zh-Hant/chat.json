@@ -1,5 +1,9 @@
 {
   "page": {
+    "open_failed": "無法開啟主對話。",
+    "main_chat": "主對話",
+    "back_main": "返回主對話",
+    "new_side": "另開對話",
     "title": "聊天",
     "no_agent_title": "還沒有可以對話的 AI 代理",
     "no_agent_description": "建立一個 AI 代理後，就能在這裡和它聊需求，讓它拆成任務。",

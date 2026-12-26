@@ -18,6 +18,8 @@ import { Button } from "@multica/ui/components/ui/button";
 import { Skeleton } from "@multica/ui/components/ui/skeleton";
 import { cn } from "@multica/ui/lib/utils";
 import { ActorAvatar } from "../../common/actor-avatar";
+import { useAppShell } from "../../layout/app-shell-context";
+import { agentMainHref } from "../../chat/agent-main-href";
 import { AppLink, useNavigation } from "../../navigation";
 import { useT } from "../../i18n";
 import { CreateFlowFooter } from "./create-agent-footer";
@@ -30,6 +32,7 @@ import { AgentCreateShell } from "./create-shell";
 export function AgentCreatedPage({ agentId }: { agentId: string }) {
   const { t } = useT("agents");
   const wsId = useWorkspaceId();
+  const v1Enabled = useAppShell()?.v1Enabled;
   const paths = useWorkspacePaths();
   const navigation = useNavigation();
   const squadId = navigation.searchParams.get("squad");
@@ -127,7 +130,7 @@ export function AgentCreatedPage({ agentId }: { agentId: string }) {
             <DoneAction
               icon={MessageSquare}
               title={t(($) => $.creation_studio.done.chat_title)}
-              href={`${paths.chat()}?agent=${encodeURIComponent(agentId)}`}
+              href={v1Enabled ? agentMainHref(paths.chat(), agentId) : `${paths.chat()}?agent=${encodeURIComponent(agentId)}`}
             />
             <DoneAction
               icon={AtSign}

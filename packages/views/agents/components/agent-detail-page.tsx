@@ -74,6 +74,8 @@ import {
 import { Skeleton } from "@multica/ui/components/ui/skeleton";
 import { copyText } from "@multica/ui/lib/clipboard";
 import { cn } from "@multica/ui/lib/utils";
+import { useAppShell } from "../../layout/app-shell-context";
+import { agentMainHref } from "../../chat/agent-main-href";
 import { AppLink, useNavigation } from "../../navigation";
 import { CollectionPageState } from "../../layout/collection-page";
 import {
@@ -123,6 +125,7 @@ interface AgentDetailPageProps {
 export function AgentDetailPage({ agentId }: AgentDetailPageProps) {
   const { t } = useT("agents");
   const wsId = useWorkspaceId();
+  const v1Enabled = useAppShell()?.v1Enabled;
   const [scrollParent, setScrollParent] = useState<HTMLDivElement | null>(null);
   const paths = useWorkspacePaths();
   const navigation = useNavigation();
@@ -500,7 +503,7 @@ export function AgentDetailPage({ agentId }: AgentDetailPageProps) {
           className="text-muted-foreground data-disabled:pointer-events-none data-disabled:opacity-50"
           disabled={permissionsLoading}
           render={
-            <AppLink href={`${paths.chat()}?agent=${agent.id}`} onClick={handleDm} />
+            <AppLink href={v1Enabled ? agentMainHref(paths.chat(), agent.id) : `${paths.chat()}?agent=${agent.id}`} onClick={handleDm} />
           }
           nativeButton={false}
         >

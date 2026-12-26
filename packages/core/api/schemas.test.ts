@@ -169,6 +169,15 @@ describe("ChatSessionSchema", () => {
     updated_at: "2026-08-18T00:00:00Z",
   };
 
+  it("recognizes main chats without dropping older or malformed session metadata", () => {
+    const sessions = ChatSessionListSchema.parse([
+      baseSession,
+      { ...baseSession, id: "main", is_agent_main: true },
+      { ...baseSession, id: "mistyped", is_agent_main: "false" },
+    ]);
+    expect(sessions.map((s) => s.is_agent_main)).toEqual([undefined, true, undefined]);
+  });
+
   it("accepts channel route metadata and leaves it absent for first-party Chats", () => {
     expect(ChatSessionSchema.parse(baseSession).channel_source).toBeUndefined();
 

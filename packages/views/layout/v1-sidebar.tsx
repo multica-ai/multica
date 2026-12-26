@@ -163,7 +163,6 @@ import {
   isV1IssuesPath,
   isV1SettingsPath,
   isV1SidebarLayoutDefault,
-  resolveLatestV1ChatSession,
   resolveV1SidebarAgents,
   resolveV1SidebarProjects,
   squadEntryKey,
@@ -178,6 +177,8 @@ import {
 } from "@multica/core/navigation";
 import { useV1SidebarEdits } from "./use-v1-sidebar-edits";
 
+import { agentMainHref } from "../chat/agent-main-href";
+
 const EMPTY_PROJECTS: Project[] = [];
 const EMPTY_SQUADS: Squad[] = [];
 const EMPTY_SESSIONS: ChatSession[] = [];
@@ -186,15 +187,14 @@ const WORKSPACE_SCOPE = { scope_type: "workspace" } as const;
 /** Core built-in issue views pinned in order inside the independent Issues section. */
 const V1_CORE_ISSUE_VIEWS: readonly BuiltinViewKey[] = ["working", "my_work", "all_issues"];
 
-function chatHrefForAgent(
-  chatBase: string,
+function chatEntryKey(
+  params: Pick<URLSearchParams, "get">,
   sessions: readonly ChatSession[],
-  agentId: string,
-): string {
-  const existing = resolveLatestV1ChatSession(sessions, agentId);
-  return existing
-    ? `${chatBase}?session=${encodeURIComponent(existing.id)}`
-    : `${chatBase}?agent=${encodeURIComponent(agentId)}`;
+): V1AgentEntryKey | null {
+  const id = params.get("session");
+  const session = id ? sessions.find((s) => s.id === id) : undefined;
+  const agentId = session?.agent_id ?? params.get("main") ?? params.get("side") ?? params.get("agent");
+  return agentId ? agentEntryKey(agentId) : null;
 }
 
 function routeSegmentAfter(pathname: string, base: string): string | null {
@@ -1068,13 +1068,7 @@ function V1WorkspaceSidebarContent({
     if (squadId) return squadEntryKey(squadId);
     const agentId = routeSegmentAfter(pathname, p.agents());
     if (agentId && agentId !== "new") return agentEntryKey(agentId);
-    if (pathname === p.chat()) {
-      const sessionId = searchParams.get("session");
-      const queryAgentId = searchParams.get("agent");
-      const resolvedAgentId =
-        (sessionId ? sessions.find((s) => s.id === sessionId)?.agent_id : null) ?? queryAgentId;
-      if (resolvedAgentId) return agentEntryKey(resolvedAgentId);
-    }
+    if (pathname === p.chat()) return chatEntryKey(searchParams, sessions);
     return null;
   }, [pathname, searchParams, p, sessions]);
 
@@ -1238,7 +1232,7 @@ function V1WorkspaceSidebarContent({
     const primaryHref =
       entry.kind === "squad"
         ? p.squadDetail(entry.squad.id)
-        : chatHrefForAgent(p.chat(), sessions, entry.agent.id);
+        : agentMainHref(p.chat(), entry.agent.id, sessions);
     const profileHref =
       entry.kind === "squad"
         ? p.squadDetail(entry.squad.id)
@@ -2145,22 +2139,14 @@ function V1CollapsedRailContent({
     enabled: !guest && !!wsId,
   });
 
-  const activeSessionId = searchParams?.get("session") ?? null;
-  const activeAgentParam = searchParams?.get("agent") ?? null;
   const activeAgentKey: V1AgentEntryKey | null = useMemo(() => {
     const squadSeg = routeSegmentAfter(pathname, p.squads());
     if (squadSeg) return squadEntryKey(squadSeg);
     const agentSeg = routeSegmentAfter(pathname, p.agents());
     if (agentSeg && agentSeg !== "new") return agentEntryKey(agentSeg);
-    if (isPathWithin(pathname, p.chat())) {
-      if (activeSessionId) {
-        const session = sessions.find((s) => s.id === activeSessionId);
-        if (session) return agentEntryKey(session.agent_id);
-      }
-      if (activeAgentParam) return agentEntryKey(activeAgentParam);
-    }
+    if (isPathWithin(pathname, p.chat())) return chatEntryKey(searchParams, sessions);
     return null;
-  }, [pathname, p, activeSessionId, activeAgentParam, sessions]);
+  }, [pathname, p, searchParams, sessions]);
 
   const activeProjectId = routeSegmentAfter(pathname, p.projects());
   const issueSegment = routeSegmentAfter(pathname, p.issues());
@@ -2292,7 +2278,7 @@ function V1CollapsedRailContent({
               const href =
                 entry.kind === "squad"
                   ? p.squadDetail(entry.squad.id)
-                  : chatHrefForAgent(p.chat(), sessions, entry.agent.id);
+                  : agentMainHref(p.chat(), entry.agent.id, sessions);
               return (
                 <TooltipHint key={entry.key} label={name} side="right">
                   <AppLink

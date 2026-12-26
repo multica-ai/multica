@@ -250,6 +250,7 @@ export function useCreateChatSession() {
     }: {
       workspaceId: string;
       agent_id: string;
+      agent_chat?: "main" | "side";
       title?: string;
       project_id?: string | null;
     }) => {
@@ -260,7 +261,18 @@ export function useCreateChatSession() {
       });
       return api.createChatSession(data, { workspaceId });
     },
-    onSuccess: (session) => {
+    onSuccess: async (session, { workspaceId, agent_chat }) => {
+      if (agent_chat === "main") {
+        // The page drops dangling session links. Publish the committed row
+        // before redirecting, preserving list-only previews on adoption.
+        const queryKey = chatKeys.sessions(workspaceId);
+        await qc.cancelQueries({ queryKey });
+        qc.setQueryData<ChatSession[]>(queryKey, (old = []) =>
+          old.some((item) => item.id === session.id)
+            ? old.map((item) => item.id === session.id ? { ...item, is_agent_main: true } : item)
+            : [session, ...old],
+        );
+      }
       logger.info("createChatSession.success", { sessionId: session.id, agentId: session.agent_id });
     },
     onError: (err) => {

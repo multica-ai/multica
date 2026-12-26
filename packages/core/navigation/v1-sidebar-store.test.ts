@@ -22,12 +22,12 @@ import {
   computeSetInboxWorkingShowInSidebar,
   computeSetSectionVisible,
   computeSetTopItemVisible,
+  getV1LatestChatByAgent,
   isV1AgentInSidebar,
   isV1IssuesPath,
   isV1ProjectInSidebar,
   isV1SettingsPath,
   isV1SidebarLayoutDefault,
-  resolveLatestV1ChatSession,
   resolveV1SidebarAgents,
   resolveV1SidebarProjects,
   squadEntryKey,
@@ -434,7 +434,7 @@ describe("resolveV1SidebarAgents (unified curated list)", () => {
     expect(after.visible.map((e) => e.key)).toEqual(["agent:a-2", "agent:a-1", "agent:a-3"]);
   });
 
-  it("picks the session with the latest real message for navigation, ignoring newer renames and empty drafts", () => {
+  it("orders sidebar activity by the latest real message, ignoring newer renames and empty drafts", () => {
     const sessions = [
       makeSession("a-1", "2026-06-05T00:00:00Z", { id: "sess-empty", lastMessageAt: null }),
       makeSession("a-1", "2026-06-04T00:00:00Z", {
@@ -446,8 +446,8 @@ describe("resolveV1SidebarAgents (unified curated list)", () => {
         lastMessageAt: "2026-06-02T00:00:00Z",
       }),
     ];
-    expect(resolveLatestV1ChatSession(sessions, "a-1")?.id).toBe("sess-newest-msg");
-    expect(resolveLatestV1ChatSession([sessions[0]!], "a-1")).toBeNull();
+    expect(getV1LatestChatByAgent(sessions).get("a-1")).toBe(Date.parse("2026-06-02T00:00:00Z"));
+    expect(getV1LatestChatByAgent([sessions[0]!]).has("a-1")).toBe(false);
   });
 
   it("migrates legacy pinnedAgentKeys and survives mixed-version old/new client writebacks without losing starred entries or order", () => {

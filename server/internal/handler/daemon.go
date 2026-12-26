@@ -4840,6 +4840,14 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			}
 		}
 
+		// The daemon can still lose a seemingly valid provider session locally.
+		// Send recovery data separately so resume, skill selection and retries
+		// always see only the current input.
+		if cs.IsAgentMain.Bool && cs.AgentID == task.AgentID && cs.CreatorID.Valid && cs.CreatorID == task.InitiatorUserID &&
+			!cs.ProjectID.Valid && !cs.IsProjectMain && !cs.IsProjectChannel && !cs.IsAgentIntro &&
+			resp.ChatChannelType == "" && resp.WakeupID == "" && len(messageIDs) > 0 {
+			resp.ChatRecoveryContext = h.agentChatRecovery(r.Context(), cs, messageIDs)
+		}
 		if strings.TrimSpace(resp.ThreadName) == "" && resp.ChatMessage != "" {
 			resp.ThreadName = resp.ChatMessage
 		}

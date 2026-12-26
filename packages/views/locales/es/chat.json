@@ -1,5 +1,9 @@
 {
   "page": {
+    "open_failed": "No se pudo abrir el chat principal.",
+    "main_chat": "Chat principal",
+    "back_main": "Volver al chat principal",
+    "new_side": "Chat aparte",
     "title": "Chat",
     "select_prompt": "Elige una conversación, o empieza una nueva con +",
     "agent_link_no_access": "No tienes acceso para chatear con este agente.",
