@@ -5861,6 +5861,76 @@ func (q *Queries) GetWorkspaceAgentActivity30d(ctx context.Context, workspaceID 
 	return items, nil
 }
 
+const getWorkspaceAgentActivity30dByOriginator = `-- name: GetWorkspaceAgentActivity30dByOriginator :many
+SELECT
+    atq.agent_id,
+    DATE_TRUNC('day', atq.completed_at)::timestamptz AS bucket,
+    COUNT(*)::int AS task_count,
+    COUNT(*) FILTER (WHERE atq.status = 'failed')::int AS failed_count,
+    COUNT(*) FILTER (WHERE atq.status = 'completed')::int AS completed_count,
+    COUNT(*) FILTER (WHERE atq.status = 'cancelled')::int AS cancelled_count,
+    COALESCE(SUM(EXTRACT(EPOCH FROM (atq.completed_at - atq.started_at)) * 1000)
+        FILTER (WHERE atq.completed_at > atq.started_at), 0)::float8 AS duration_ms,
+    COUNT(*) FILTER (WHERE atq.completed_at > atq.started_at)::int AS duration_count
+FROM agent_task_queue atq
+JOIN agent a ON a.id = atq.agent_id
+WHERE a.workspace_id = $1
+  AND atq.completed_at IS NOT NULL
+  AND atq.completed_at > now() - INTERVAL '30 days'
+  AND atq.originator_user_id = $2::uuid
+GROUP BY atq.agent_id, bucket
+ORDER BY atq.agent_id, bucket
+`
+
+type GetWorkspaceAgentActivity30dByOriginatorParams struct {
+	WorkspaceID      pgtype.UUID `json:"workspace_id"`
+	OriginatorUserID pgtype.UUID `json:"originator_user_id"`
+}
+
+type GetWorkspaceAgentActivity30dByOriginatorRow struct {
+	AgentID        pgtype.UUID        `json:"agent_id"`
+	Bucket         pgtype.Timestamptz `json:"bucket"`
+	TaskCount      int32              `json:"task_count"`
+	FailedCount    int32              `json:"failed_count"`
+	CompletedCount int32              `json:"completed_count"`
+	CancelledCount int32              `json:"cancelled_count"`
+	DurationMs     float64            `json:"duration_ms"`
+	DurationCount  int32              `json:"duration_count"`
+}
+
+// Same 30-day activity bucket shape as GetWorkspaceAgentActivity30d, scoped
+// to a single originator_user_id. Kept separate so the unfiltered workspace
+// query preserves exact text compatibility with TestAgentActivityWindowIndexes
+// and avoids a sqlc.narg schema parameter in the hot index-only scan.
+func (q *Queries) GetWorkspaceAgentActivity30dByOriginator(ctx context.Context, arg GetWorkspaceAgentActivity30dByOriginatorParams) ([]GetWorkspaceAgentActivity30dByOriginatorRow, error) {
+	rows, err := q.db.Query(ctx, getWorkspaceAgentActivity30dByOriginator, arg.WorkspaceID, arg.OriginatorUserID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []GetWorkspaceAgentActivity30dByOriginatorRow{}
+	for rows.Next() {
+		var i GetWorkspaceAgentActivity30dByOriginatorRow
+		if err := rows.Scan(
+			&i.AgentID,
+			&i.Bucket,
+			&i.TaskCount,
+			&i.FailedCount,
+			&i.CompletedCount,
+			&i.CancelledCount,
+			&i.DurationMs,
+			&i.DurationCount,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const getWorkspaceAgentRunCounts = `-- name: GetWorkspaceAgentRunCounts :many
 SELECT
     atq.agent_id,

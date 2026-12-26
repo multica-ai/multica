@@ -3802,10 +3802,23 @@ func (h *Handler) GetWorkspaceAgentActivity30d(w http.ResponseWriter, r *http.Re
 		return
 	}
 
-	rows, err := h.Queries.GetWorkspaceAgentActivity30d(r.Context(), db.GetWorkspaceAgentActivity30dParams{
-		WorkspaceID:      parseUUID(workspaceID),
-		OriginatorUserID: originatorUserID,
-	})
+	var rows []db.GetWorkspaceAgentActivity30dRow
+	var err error
+	if originatorUserID.Valid {
+		filtered, ferr := h.Queries.GetWorkspaceAgentActivity30dByOriginator(r.Context(), db.GetWorkspaceAgentActivity30dByOriginatorParams{
+			WorkspaceID:      parseUUID(workspaceID),
+			OriginatorUserID: originatorUserID,
+		})
+		err = ferr
+		if err == nil {
+			rows = make([]db.GetWorkspaceAgentActivity30dRow, len(filtered))
+			for i, row := range filtered {
+				rows[i] = db.GetWorkspaceAgentActivity30dRow(row)
+			}
+		}
+	} else {
+		rows, err = h.Queries.GetWorkspaceAgentActivity30d(r.Context(), parseUUID(workspaceID))
+	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to get agent activity")
 		return
