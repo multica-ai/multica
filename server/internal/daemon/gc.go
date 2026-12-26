@@ -1521,7 +1521,10 @@ func (d *Daemon) cleanTaskDir(taskDir string) (bytes int64, removed bool) {
 	// directory to be replaced underneath us — checking before that walk would
 	// hand RemoveAll a path last proven ours tens of seconds earlier. This is
 	// the defense-in-depth check, so it sits immediately before the removal.
-	bytes = dirSize(taskDir)
+	return d.cleanMeasuredTaskDir(taskDir, dirSize(taskDir))
+}
+
+func (d *Daemon) cleanMeasuredTaskDir(taskDir string, bytes int64) (int64, bool) {
 	owner, ownerErr := d.gcTaskDirOwner(taskDir)
 	if ownerErr != nil {
 		d.logger.Warn("gc: refusing to remove unowned task directory", "dir", taskDir, "error", ownerErr)
