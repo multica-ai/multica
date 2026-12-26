@@ -58,6 +58,10 @@ func (f *fakeOutboundQueries) GetChannelTaskDelivery(context.Context, pgtype.UUI
 	}, nil
 }
 
+func (f *fakeOutboundQueries) ListEndedChannelInputs(context.Context, []pgtype.UUID) ([]pgtype.UUID, error) {
+	return nil, nil
+}
+
 func (f *fakeOutboundQueries) GetChannelInstallation(context.Context, db.GetChannelInstallationParams) (db.ChannelInstallation, error) {
 	return f.inst, f.instErr
 }

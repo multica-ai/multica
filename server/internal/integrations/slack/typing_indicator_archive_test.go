@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/slack-go/slack"
 
@@ -83,7 +84,7 @@ func TestTypingIndicator_ArchiveRemovesSlackReaction(t *testing.T) {
 	}
 	bus := events.New()
 	manager.Register(bus)
-	manager.Add(ctx, inst, util.MustParseUUID(sessionID), channelID, ts)
+	manager.Add(ctx, inst, util.MustParseUUID(sessionID), pgtype.UUID{}, channelID, ts)
 	mu.Lock()
 	added := append([]reactionCall(nil), calls...)
 	mu.Unlock()

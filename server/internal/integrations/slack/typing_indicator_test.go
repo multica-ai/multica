@@ -60,7 +60,7 @@ func TestTypingIndicator_AddThenClear(t *testing.T) {
 	m := newTestTyping(q, fr)
 
 	ts := freshTS()
-	m.Add(context.Background(), db.ChannelInstallation{ID: uid(1), Config: slackInstallConfigJSON()}, sessionID, "C1", ts)
+	m.Add(context.Background(), db.ChannelInstallation{ID: uid(1), Config: slackInstallConfigJSON()}, sessionID, uid(8), "C1", ts)
 
 	if len(fr.added) != 1 || fr.added[0].Channel != "C1" || fr.added[0].Timestamp != ts {
 		t.Fatalf("add reaction = %+v, want one on C1/%s", fr.added, ts)
@@ -95,7 +95,7 @@ func TestTypingIndicator_SkipsStaleAndEmpty(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			fr := &fakeReactor{}
 			m := newTestTyping(&fakeOutboundQueries{}, fr)
-			m.Add(context.Background(), db.ChannelInstallation{ID: uid(1), Config: slackInstallConfigJSON()}, uid(7), tc.channelID, tc.ts)
+			m.Add(context.Background(), db.ChannelInstallation{ID: uid(1), Config: slackInstallConfigJSON()}, uid(7), uid(8), tc.channelID, tc.ts)
 			if len(fr.added) != 0 {
 				t.Errorf("%s: must not add a reaction, added %d", tc.name, len(fr.added))
 			}
@@ -116,7 +116,7 @@ func TestTypingIndicator_ClearsOnTaskFailed(t *testing.T) {
 	}
 	fr := &fakeReactor{}
 	m := newTestTyping(q, fr)
-	m.Add(context.Background(), db.ChannelInstallation{ID: uid(1), Config: slackInstallConfigJSON()}, sessionID, "C1", freshTS())
+	m.Add(context.Background(), db.ChannelInstallation{ID: uid(1), Config: slackInstallConfigJSON()}, sessionID, uid(8), "C1", freshTS())
 
 	// EventTaskFailed carries the session id only in the broadcast payload map,
 	// not on the envelope — the clear handler must read it from there.
@@ -151,7 +151,7 @@ func TestSlackTypingNotifier_OnSettledClears(t *testing.T) {
 	}
 	fr := &fakeReactor{}
 	m := newTestTyping(q, fr)
-	m.Add(context.Background(), db.ChannelInstallation{ID: uid(1), Config: slackInstallConfigJSON()}, sessionID, "C1", freshTS())
+	m.Add(context.Background(), db.ChannelInstallation{ID: uid(1), Config: slackInstallConfigJSON()}, sessionID, uid(8), "C1", freshTS())
 
 	(&slackTypingNotifier{mgr: m}).OnSettled(context.Background(), sessionID, engine.TypingSettlement{})
 	if len(fr.removed) != 1 || fr.removed[0].Channel != "C1" {
@@ -180,7 +180,7 @@ func TestTypingIndicator_ClearsOnTaskCancelled(t *testing.T) {
 	m.Register(bus)
 
 	ts := freshTS()
-	m.Add(context.Background(), db.ChannelInstallation{ID: uid(1), Config: slackInstallConfigJSON()}, sessionID, "C1", ts)
+	m.Add(context.Background(), db.ChannelInstallation{ID: uid(1), Config: slackInstallConfigJSON()}, sessionID, uid(8), "C1", ts)
 
 	// The shape a cancel is published with: ids on the envelope
 	// and in the payload map, status "cancelled", and no content of any kind.
@@ -223,7 +223,7 @@ func TestTypingIndicator_ClearsAfterSessionDeleteRemovedTheBinding(t *testing.T)
 	m.Register(bus)
 
 	ts := freshTS()
-	m.Add(context.Background(), db.ChannelInstallation{ID: uid(1), Config: slackInstallConfigJSON()}, sessionID, "C1", ts)
+	m.Add(context.Background(), db.ChannelInstallation{ID: uid(1), Config: slackInstallConfigJSON()}, sessionID, uid(8), "C1", ts)
 
 	// The session and its binding are deleted; the cancel is broadcast after.
 	q.binding = db.ChannelChatSessionBinding{}
@@ -274,7 +274,7 @@ func TestTypingIndicator_ClearsOnCancelOfATaskThatReadsAsAWebRun(t *testing.T) {
 	m.Register(bus)
 
 	ts := freshTS()
-	m.Add(context.Background(), db.ChannelInstallation{ID: uid(1), Config: slackInstallConfigJSON()}, sessionID, "C1", ts)
+	m.Add(context.Background(), db.ChannelInstallation{ID: uid(1), Config: slackInstallConfigJSON()}, sessionID, uid(8), "C1", ts)
 
 	bus.Publish(events.Event{
 		Type:          protocol.EventTaskCancelled,
@@ -314,7 +314,7 @@ func TestTypingIndicator_TeardownDeletedInstallationStillClears(t *testing.T) {
 	m := newTestTyping(q, fr)
 
 	ts := freshTS()
-	m.Add(context.Background(), db.ChannelInstallation{ID: uid(1), Config: slackInstallConfigJSON()}, sessionID, "C1", ts)
+	m.Add(context.Background(), db.ChannelInstallation{ID: uid(1), Config: slackInstallConfigJSON()}, sessionID, uid(8), "C1", ts)
 	if len(fr.added) != 1 {
 		t.Fatalf("setup: the reaction should be on the message; added = %d", len(fr.added))
 	}
@@ -352,7 +352,7 @@ func TestTypingIndicator_ALiveInstallationIsPreferredOverTheSnapshot(t *testing.
 	fr := &fakeReactor{}
 	m := newTestTyping(q, fr)
 
-	m.Add(context.Background(), db.ChannelInstallation{ID: uid(1), Config: slackInstallConfigJSON()}, sessionID, "C1", freshTS())
+	m.Add(context.Background(), db.ChannelInstallation{ID: uid(1), Config: slackInstallConfigJSON()}, sessionID, uid(8), "C1", freshTS())
 
 	// A lookup error that is NOT "the row is gone" must still refuse: it says
 	// nothing about whether the installation exists.

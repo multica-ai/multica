@@ -923,6 +923,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 			// reaction on a failed run, which the outbound replier does not handle.
 			slackTyping := slack.NewTypingIndicatorManager(queries, box.Open, slog.Default())
 			slackTyping.Register(bus)
+			h.SlackTyping = slackTyping
 			// Slack attachments require object storage because each chat
 			// attachment points to an uploaded object. When storage is disabled,
 			// leave the media resolver unset and ingest Slack messages as text.

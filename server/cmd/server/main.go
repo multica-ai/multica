@@ -929,6 +929,9 @@ func main() {
 		go h.ChannelSupervisor.Run(sweepCtx)
 	}
 
+	if h.SlackTyping != nil {
+		go h.SlackTyping.Run(sweepCtx)
+	}
 	if h.LarkTyping != nil {
 		go h.LarkTyping.Run(sweepCtx)
 	}
