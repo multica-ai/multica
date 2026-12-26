@@ -31,6 +31,9 @@ type telegramRawEvent struct {
 	// body: the file of a quoted message first, then the sender's own. Empty
 	// for text-only messages.
 	Media []inboundMedia `json:"media,omitempty"`
+	// RestOfSend marks a group message that only reaches the bot through an
+	// earlier message of the same send, which gets any notice for the sender.
+	RestOfSend bool `json:"rest_of_send,omitempty"`
 }
 
 // inboundMedia is what the media resolver needs to fetch a message's file:
@@ -579,6 +582,7 @@ func enrichWithRecentContext(instruction string, m *Message, recent recentContex
 	if len(entries) == 0 {
 		return instruction
 	}
+	restoreSplitText(entries, m)
 	block := renderRecentContextBlock(entries)
 	if instruction == "" {
 		return block

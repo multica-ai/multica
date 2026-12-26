@@ -41,6 +41,9 @@ type telegramChannel struct {
 	// (see album.go). A nil ledger keeps the record in memory for one loop.
 	installationID pgtype.UUID
 	albums         AlbumLedger
+	// groupSends holds, per sender in a group chat, the last send that addressed
+	// the bot (see split_send.go). Only the polling loop touches it.
+	groupSends map[groupSender]groupSend
 }
 
 // pollRetryDelay spaces retries after a transient getUpdates failure inside
@@ -208,7 +211,7 @@ func (c *telegramChannel) handOffAlbum(ctx context.Context, ledger AlbumLedger, 
 	}
 	switch kind {
 	case albumIssue:
-		c.notifyAfterIssue(ctx, fresh[0])
+		c.notifyAfterIssue(ctx, fresh[0].Message, msgFileAfterIssue)
 	case albumHelp:
 	default:
 		msg, handled, err := c.deliver(ctx, fresh, kind == albumTurn)
@@ -266,6 +269,7 @@ func (c *telegramChannel) deliver(ctx context.Context, items []Update, followUp 
 	if !ok {
 		return msg, false, nil
 	}
+	c.addressRestOfSend(ctx, items[albumLead(items, c.botUsername)].Message, &msg)
 	for _, u := range items {
 		c.recordRecent(u.Message, msg)
 	}
@@ -380,20 +384,20 @@ func (c *telegramChannel) notifyUnsupported(ctx context.Context, u Update) {
 	}
 }
 
-// notifyAfterIssue tells the sender an album item that arrived after its
-// album created an issue is not on the issue. Best-effort, like
-// notifyUnsupported.
-func (c *telegramChannel) notifyAfterIssue(ctx context.Context, u Update) {
+// notifyAfterIssue tells the sender that m is not on the issue: an album item
+// that arrived after its album created one, or a message sent along with an
+// /issue command. Best-effort, like notifyUnsupported.
+func (c *telegramChannel) notifyAfterIssue(ctx context.Context, m *Message, text string) {
 	if _, err := c.api.SendMessage(ctx, sendMessageParams{
-		ChatID:          u.Message.Chat.ID,
-		Text:            msgFileAfterIssue,
-		MessageThreadID: u.Message.MessageThreadID,
+		ChatID:          m.Chat.ID,
+		Text:            text,
+		MessageThreadID: m.MessageThreadID,
 		ReplyParameters: &replyParameters{
-			MessageID:                u.Message.MessageID,
+			MessageID:                m.MessageID,
 			AllowSendingWithoutReply: true,
 		},
 	}); err != nil {
-		c.logger.WarnContext(ctx, "telegram: late album file notice failed", "error", err)
+		c.logger.WarnContext(ctx, "telegram: after-issue notice failed", "error", err)
 	}
 }
 
