@@ -36,6 +36,8 @@ One runtime can host multiple agents, and one agent can complete many runs over 
 
 Follow-up runs on the same issue try to continue the agent's previous session. To retry a run without it, and to see which files the new session can read, see [Rerun with a fresh session](/tasks#fresh-rerun).
 
+A fixed agent runs on its bound runtime. A smart agent runs on a runtime owned by the member who triggered it, so members can share the definition and keep their execution settings separate. You can also configure a workspace preferred runtime (with an optional switch to prioritize it over each agent's recommended CLI) in **Settings → Preferences**.
+
 ## Ways an agent participates
 
 - **Own an issue** — set the agent as the assignee; it starts once the run is enqueued.

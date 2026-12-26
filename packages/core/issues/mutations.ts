@@ -1125,6 +1125,10 @@ export interface CreateCommentVariables {
   suppressAgentIds?: string[];
   /** Running turns this comment goes into instead of a follow-up run. */
   steerTaskIds?: string[];
+  /** Running turns the comment goes into instead of a follow-up run. */
+  requesterRuntimeAgentIds?: string[];
+  /** Pins a sticky "current task" continuation per agent to the picked run. */
+  runtimeSourceTaskIds?: Record<string, string>;
   /** Existing pending comment id when retrying a failed optimistic send. */
   clientId?: string;
   /**
@@ -1163,8 +1167,10 @@ export function useCreateComment(issueId: string) {
       suppressAgentIds,
       steerTaskIds,
       idempotencyKey,
-    }: CreateCommentVariables) =>
-      api.createComment(
+      requesterRuntimeAgentIds,
+      runtimeSourceTaskIds,
+    }: CreateCommentVariables) => {
+      const baseArgs = [
         issueId,
         content,
         type,
@@ -1173,7 +1179,15 @@ export function useCreateComment(issueId: string) {
         suppressAgentIds,
         steerTaskIds,
         idempotencyKey,
-      ),
+      ] as const;
+      if (runtimeSourceTaskIds) {
+        return api.createComment(...baseArgs, requesterRuntimeAgentIds, runtimeSourceTaskIds);
+      }
+      if (requesterRuntimeAgentIds) {
+        return api.createComment(...baseArgs, requesterRuntimeAgentIds);
+      }
+      return api.createComment(...baseArgs);
+    },
     onMutate: (vars) => {
       // Pin a stable Idempotency-Key on the vars object before mutationFn runs
       // so retries of the same composed message reuse it (GH #12953). Mutating
@@ -1300,6 +1314,8 @@ export function useUpdateComment(issueId: string) {
       suppressAgentIds,
       contentBase,
       expectedRevision,
+      requesterRuntimeAgentIds,
+      runtimeSourceTaskIds,
     }: {
       commentId: string;
       content: string;
@@ -1307,7 +1323,25 @@ export function useUpdateComment(issueId: string) {
       suppressAgentIds?: string[];
       contentBase?: string;
       expectedRevision?: number;
-    }) => api.updateComment(commentId, content, attachmentIds, suppressAgentIds, contentBase, expectedRevision),
+      requesterRuntimeAgentIds?: string[];
+      runtimeSourceTaskIds?: Record<string, string>;
+    }) => {
+      const baseArgs = [
+        commentId,
+        content,
+        attachmentIds,
+        suppressAgentIds,
+        contentBase,
+        expectedRevision,
+      ] as const;
+      if (runtimeSourceTaskIds) {
+        return api.updateComment(...baseArgs, requesterRuntimeAgentIds, runtimeSourceTaskIds);
+      }
+      if (requesterRuntimeAgentIds) {
+        return api.updateComment(...baseArgs, requesterRuntimeAgentIds);
+      }
+      return api.updateComment(...baseArgs);
+    },
     onMutate: async ({ commentId, content, attachmentIds }) => {
       await qc.cancelQueries({ queryKey: issueKeys.timeline(issueId) });
       const prev = qc.getQueryData<TimelineCache>(issueKeys.timeline(issueId));

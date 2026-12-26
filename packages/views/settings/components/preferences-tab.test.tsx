@@ -63,6 +63,9 @@ vi.mock("@multica/core/chat", () => ({
 
 // Reads the workspace's agents; covered by its own test.
 vi.mock("./quick-chat-agent-row", () => ({ QuickChatAgentRow: () => null }));
+vi.mock("./runtime-preference-section", () => ({
+  RuntimePreferenceSection: () => null,
+}));
 
 const flags = vi.hoisted(() => ({ multica_v1: false }));
 vi.mock("@multica/core/paths", () => ({

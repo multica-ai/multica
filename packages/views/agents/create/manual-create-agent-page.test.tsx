@@ -17,7 +17,11 @@ const nav = vi.hoisted(() => ({
 const getAgent = vi.hoisted(() => vi.fn());
 const seedDuplicate = vi.hoisted(() => vi.fn());
 
-vi.mock("@multica/core/api", () => ({ api: {} }));
+vi.mock("@multica/core/api", () => ({
+  api: {
+    getUserRuntimePreference: vi.fn().mockResolvedValue(null),
+  },
+}));
 vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws-test" }));
 vi.mock("@multica/core/paths", () => ({
   useWorkspacePaths: () => ({

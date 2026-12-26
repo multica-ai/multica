@@ -19,6 +19,9 @@ export function toStoredAgentDraft(
     qoder_agent_id: draft.qoderAgentId,
     thinking_level: draft.thinkingLevel,
     service_tier: draft.serviceTier,
+    ...(draft.maxConcurrentTasks !== undefined
+      ? { max_concurrent_tasks: draft.maxConcurrentTasks }
+      : {}),
     skill_ids: [...draft.skillIds],
     permission_scope: draft.permissionScope,
     member_ids: [...draft.memberIds],
@@ -49,6 +52,9 @@ export function fromStoredAgentDraft(
     qoderAgentId: stored.qoder_agent_id ?? "",
     thinkingLevel: stored.thinking_level,
     serviceTier: stored.service_tier,
+    ...(stored.max_concurrent_tasks !== undefined
+      ? { maxConcurrentTasks: stored.max_concurrent_tasks }
+      : {}),
     skillIds: new Set(stored.skill_ids),
     permissionScope: stored.permission_scope,
     memberIds: new Set(stored.member_ids),

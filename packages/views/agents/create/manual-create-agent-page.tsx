@@ -1,19 +1,25 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Loader2, Sparkles } from "@multica/ui/icons";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@multica/core/api";
 import {
+  EMPTY_AGENT_DRAFT,
   agentBuilderSessionKeys,
   restrictedSkillsLeftOut,
   toStoredAgentDraft,
+  type AgentDraft,
+  type StoredAgentDraft,
 } from "@multica/core/agents";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useModalStore } from "@multica/core/modals";
 import { usePaidFeatureAccess } from "@multica/core/billing";
 import { useWorkspacePaths } from "@multica/core/paths";
-import { runtimeDisplayLabel } from "@multica/core/runtimes";
+import {
+  runtimeDisplayLabel,
+  userRuntimePreferenceOptions,
+} from "@multica/core/runtimes";
 import type { RuntimeDevice } from "@multica/core/types";
 import { agentDetailOptions } from "@multica/core/workspace/queries";
 import { Button } from "@multica/ui/components/ui/button";
@@ -26,6 +32,11 @@ import { AgentConfigurationPanel } from "./agent-configuration-panel";
 import { CreateAgentFooter } from "./create-agent-footer";
 import { AgentCreateChip, AgentCreateShell } from "./create-shell";
 import {
+  applyRuntimePreferencePatch,
+  buildRuntimePreferenceDraftPatch,
+} from "./runtime-preference-seed";
+import { useRuntimeStrategy } from "./use-runtime-strategy";
+import {
   CREATE_PROJECT_RETURN_ORIGIN,
   createPathWithParams,
   sanitizeReturnPath,
@@ -37,6 +48,14 @@ import {
   clearManualDraftForOwner,
   useManualDraftSync,
 } from "./use-manual-draft-sync";
+
+const TRACKED_PREFERENCE_FIELDS: ReadonlyArray<keyof AgentDraft> = [
+  "runtimeId",
+  "model",
+  "thinkingLevel",
+  "serviceTier",
+  "maxConcurrentTasks",
+];
 
 /**
  * Step 2 of agent creation: configure an agent on the runtime chosen in step 1
@@ -59,11 +78,14 @@ export function ManualCreateAgentPage() {
   const fromParam = navigation.searchParams.get("from");
   const returnToParam = sanitizeReturnPath(navigation.searchParams.get("return_to"));
   const runtimeParam = duplicateId ? null : navigation.searchParams.get("runtime");
+  // Step 1's "continue without a machine" entry: a smart runtime agent picks a
+  // recommended CLI in step 2, so it arrives without a runtime to seed.
+  const smartEntry = navigation.searchParams.get("strategy") === "smart";
   // On desktop the location is the tab's URL, and it moves to the done page
   // while this route is still mounted. Its missing `?runtime=` is not a
   // skipped step 1; redirecting on it threw the user back there.
   const onThisRoute = navigation.pathname === paths.newAgentManual();
-  const needsRuntime = onThisRoute && !duplicateId && !runtimeParam;
+  const needsRuntime = onThisRoute && !duplicateId && !runtimeParam && !smartEntry;
 
   useEffect(() => {
     if (needsRuntime) {
@@ -77,13 +99,19 @@ export function ManualCreateAgentPage() {
     }
   }, [needsRuntime, navigation, paths, squadId, fromParam, returnToParam]);
 
-  const form = useCreateAgentForm({
-    runtimeSeed: { ready: !needsRuntime, runtimeId: runtimeParam ?? "" },
-  });
   // A copy starts from the agent itself: its row in the agent list has no
   // instructions. Disabled when this is not a duplicate.
   const duplicateQuery = useQuery(agentDetailOptions(wsId, duplicateId ?? ""));
   const duplicateAgent = duplicateQuery.data ?? null;
+  const runtimeStrategy = useRuntimeStrategy(duplicateAgent);
+  const smartDraft = runtimeStrategy.shareRuntime === false;
+  // A machine-less member picks a bare recommended CLI; it lives beside the
+  // form because the draft's runtime fields stay machine-shaped.
+  const [recommendedCli, setRecommendedCli] = useState("");
+  const form = useCreateAgentForm({
+    runtimeSeed: { ready: !needsRuntime, runtimeId: runtimeParam ?? "" },
+    runtimeOptional: smartDraft,
+  });
 
   // A new agent has no member list yet, so a locked plan is "unavailable".
   const invocationMembers = usePaidFeatureAccess(wsId, "agent_invocation_members", {
@@ -123,20 +151,105 @@ export function ManualCreateAgentPage() {
 
   // What #6287 reported: the desktop shell mounts only the active tab, so
   // coming back from another tab is a remount and everything typed was gone.
-  useManualDraftSync({
+  const prefEnabled = !!wsId && !duplicateId;
+  const prefQuery = useQuery({
+    ...userRuntimePreferenceOptions(wsId),
+    enabled: prefEnabled,
+  });
+  const prefSettled = !prefEnabled || prefQuery.isSuccess || prefQuery.isError;
+  const [prefSeeded, setPrefSeeded] = useState(!prefEnabled);
+  const [prefBaseline, setPrefBaseline] = useState<StoredAgentDraft | null>(null);
+  const touchedFieldsRef = useRef<Set<keyof AgentDraft>>(new Set());
+  const prefSeedAppliedRef = useRef(false);
+
+  const manualDraftSync = useManualDraftSync({
     duplicateId,
     draft: form.draft,
     setDraft: form.setDraft,
     ready: !duplicateId || duplicateSeeded,
+    saveReady: !prefEnabled || prefSeeded,
+    baselineDraft: prefBaseline,
     runtimeId: runtimeParam,
   });
+  const manualDraftRestored = manualDraftSync?.restored ?? true;
+  const restoredFromManualDraft = manualDraftSync?.restoredFromStorage ?? false;
+  const {
+    setDraft: setFormDraft,
+    runtimes: formRuntimes,
+    runtimesSettled: formRuntimesSettled,
+    currentUserId: formCurrentUserId,
+  } = form;
+  const formRuntimeId = form.draft.runtimeId;
+
+  useEffect(() => {
+    if (
+      !prefEnabled ||
+      prefSeedAppliedRef.current ||
+      !manualDraftRestored ||
+      !formRuntimesSettled ||
+      !prefSettled
+    ) {
+      return;
+    }
+    if (!restoredFromManualDraft && runtimeParam && !formRuntimeId) {
+      return;
+    }
+    prefSeedAppliedRef.current = true;
+    if (restoredFromManualDraft) {
+      setPrefSeeded(true);
+      return;
+    }
+    const activeRuntimeId = formRuntimeId || runtimeParam || "";
+    const patch = buildRuntimePreferenceDraftPatch({
+      pref: prefQuery.data,
+      runtimeId: activeRuntimeId,
+      runtimes: formRuntimes,
+      currentUserId: formCurrentUserId,
+    });
+    if (patch) {
+      setPrefBaseline(
+        toStoredAgentDraft(
+          { ...EMPTY_AGENT_DRAFT, runtimeId: activeRuntimeId, ...patch },
+          null,
+        ),
+      );
+      setFormDraft((current) =>
+        applyRuntimePreferencePatch(current, patch, touchedFieldsRef.current),
+      );
+    }
+    setPrefSeeded(true);
+  }, [
+    prefEnabled,
+    manualDraftRestored,
+    restoredFromManualDraft,
+    formRuntimesSettled,
+    prefSettled,
+    runtimeParam,
+    formRuntimeId,
+    prefQuery.data,
+    formRuntimes,
+    formCurrentUserId,
+    setFormDraft,
+  ]);
+
+  const handleUserDraftChange = (next: AgentDraft) => {
+    for (const field of TRACKED_PREFERENCE_FIELDS) {
+      if (field === "runtimeId" && form.draft.runtimeId === "") continue;
+      if (next[field] !== form.draft[field]) {
+        touchedFieldsRef.current.add(field);
+      }
+    }
+    form.setDraft(next);
+  };
 
   const submit = useCreateAgentSubmit({
     draft: form.draft,
     runtimeId: form.selectedRuntime?.id ?? null,
-    runtimeProvider: form.selectedRuntime?.provider,
+    runtimeCli: form.selectedRuntime?.provider ?? recommendedCli,
+    runtimeProvider: form.selectedRuntime?.provider ?? recommendedCli,
     squadId,
     duplicateSource: duplicateAgent,
+    shareRuntime: runtimeStrategy.shareRuntime,
     // The work is committed; leaving it stored would hand the finished agent's
     // fields to whoever opens this form next. Only this flow's slot — another
     // half-finished copy is still someone's unfinished work.
@@ -286,7 +399,8 @@ export function ManualCreateAgentPage() {
           ) : null}
           <AgentConfigurationPanel
             draft={form.draft}
-            onChange={form.setDraft}
+            onChange={handleUserDraftChange}
+            onAutomaticChange={form.setDraft}
             runtimes={form.runtimes}
             runtimesLoading={form.runtimesLoading}
             members={form.members}
@@ -294,15 +408,33 @@ export function ManualCreateAgentPage() {
             nameError={submit.nameError}
             onNameChange={(name) => {
               submit.clearNameError();
+              touchedFieldsRef.current.add("name");
               form.setDraft((current) => ({ ...current, name }));
             }}
+            shareRuntime={runtimeStrategy.shareRuntime}
+            onShareRuntimeChange={
+              runtimeStrategy.setShareRuntime
+            }
+            onRecommendedCliSelect={setRecommendedCli}
             runtimeSummary={
               duplicateId ? undefined : (
-                <RuntimeSummaryCard
-                  runtime={runtime}
-                  loading={form.runtimesLoading}
-                  onChange={changeRuntime}
-                />
+                // Under the smart runtime policy the panel
+                // must render the Recommended runtime CLI picker, so the
+                // machine summary card is withheld there entirely. Under the
+                // fixed policy it only appears once a machine is explicitly
+                // chosen (two-step flow handoff or the policy switch); with
+                // nothing chosen yet the inline picker stays available.
+                !runtimeStrategy.shareRuntime
+                  ? undefined
+                  : form.draft.runtimeId
+                    ? (
+                      <RuntimeSummaryCard
+                        runtime={runtime}
+                        loading={form.runtimesLoading}
+                        onChange={changeRuntime}
+                      />
+                    )
+                    : undefined
               )
             }
           />

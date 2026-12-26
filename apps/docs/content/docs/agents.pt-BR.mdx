@@ -36,6 +36,8 @@ Um runtime pode hospedar vários agentes, e um agente pode concluir muitas execu
 
 Execuções de acompanhamento na mesma tarefa tentam continuar a sessão anterior do agente. Para repetir uma execução sem essa sessão e saber quais arquivos a nova sessão consegue ler, consulte [Executar novamente com uma nova sessão](/tasks#fresh-rerun).
 
+Um agente fixo executa no runtime vinculado. Um agente inteligente executa em um runtime pertencente ao membro que o acionou, permitindo compartilhar a definição e manter as configurações de execução separadas. Você também pode definir um runtime preferido do espaço de trabalho (com a opção de priorizá-lo sobre o CLI recomendado do agente) em **Configurações → Preferências**.
+
 ## Formas de participação de um agente
 
 - **Assumir uma tarefa** — defina o agente como responsável; ele começa assim que a execução entra na fila.

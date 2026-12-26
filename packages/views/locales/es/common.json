@@ -160,5 +160,13 @@
     "disable_auto_open": "No abrir automáticamente",
     "try_again": "Reintentar",
     "close": "Cerrar"
-  }
+  },
+  "agents": {
+    "recent": {
+      "load_failed": "No se pudieron cargar los agentes usados recientemente.",
+      "retry": "Reintentar",
+      "sync_failed": "Se seleccionó el agente, pero no se pudo sincronizar la lista de recientes entre dispositivos."
+    }
+  },
+  "recently_used": "Usados recientemente"
 }

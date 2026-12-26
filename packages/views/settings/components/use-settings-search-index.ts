@@ -216,6 +216,18 @@ export function useSettingsSearchIndex(
             },
           ]
         : []),
+      {
+        tab: "preferences",
+        anchor: "runtime-preference",
+        title: tr(($) => $.preferences.runtime_title),
+        description: tr(($) => $.preferences.runtime.description),
+      },
+      {
+        tab: "preferences",
+        anchor: "runtime-preference-priority",
+        title: tr(($) => $.preferences.runtime.prioritize_over_recommended),
+        description: tr(($) => $.preferences.runtime.prioritize_over_recommended_hint),
+      },
       { tab: "appearance", anchor: "mode", title: tr(($) => $.appearance.mode.title) },
       {
         tab: "appearance",

@@ -107,4 +107,23 @@ describe("stored agent draft", () => {
       ),
     ).toBe(false);
   });
+
+  it("round-trips valid max_concurrent_tasks and drops out-of-range values on parse", () => {
+    const withConcurrency = { ...draft(), maxConcurrentTasks: 12 };
+    const stored = toStoredAgentDraft(withConcurrency, null);
+    expect(stored.max_concurrent_tasks).toBe(12);
+    expect(
+      fromStoredAgentDraft(StoredAgentDraftSchema.parse(stored), "runtime-1")
+        .maxConcurrentTasks,
+    ).toBe(12);
+
+    for (const invalid of [0, 51, -1, 1.5, "bad"]) {
+      expect(
+        StoredAgentDraftSchema.parse({
+          ...stored,
+          max_concurrent_tasks: invalid,
+        }).max_concurrent_tasks,
+      ).toBeUndefined();
+    }
+  });
 });

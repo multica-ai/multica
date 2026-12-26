@@ -218,6 +218,26 @@
     "auto_open_in_desktop": {
       "title": "Ouvrir automatiquement les liens dans l’application",
       "hint": "Transfère automatiquement les liens de tickets, discussions, projets et documents ouverts hors du navigateur vers l’application de bureau. Enregistré dans ce navigateur."
+    },
+    "runtime_title": "Runtime préféré",
+    "runtime": {
+      "description": "Configuration par défaut pour les agents intelligents et nouveaux.",
+      "runtime": "Runtime",
+      "model": "Modèle",
+      "thinking": "Réflexion",
+      "speed": "Vitesse",
+      "concurrency": "Concurrence",
+      "concurrency_hint": "Par défaut : {{count}}.",
+      "prioritize_over_recommended": "Prioriser sur la configuration recommandée",
+      "prioritize_over_recommended_hint": "Privilégier ce réglage face à la configuration recommandée.",
+      "reset": "Réinitialiser",
+      "loading": "Chargement...",
+      "load_failed": "Impossible de charger le runtime préféré.",
+      "saved_toast": "Runtime préféré mis à jour",
+      "reset_toast": "Runtime préféré réinitialisé",
+      "save_failed_toast": "Impossible de mettre à jour le runtime préféré",
+      "reset_failed_toast": "Impossible de réinitialiser le runtime préféré",
+      "model_unavailable_named": "Le modèle « {{model}} » est indisponible. Choisissez-en un autre ou effacez-le."
     }
   },
   "appearance": {
