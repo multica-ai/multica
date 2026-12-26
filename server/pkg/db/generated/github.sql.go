@@ -1222,7 +1222,9 @@ ON CONFLICT (workspace_id, repo_owner, repo_name, pr_number) DO UPDATE SET
     changed_files = EXCLUDED.changed_files,
     updated_at = now()
 WHERE github_pull_request.installation_id = 0
-  AND EXCLUDED.pr_updated_at >= github_pull_request.pr_updated_at
+  AND (EXCLUDED.pr_updated_at > github_pull_request.pr_updated_at
+       OR (EXCLUDED.pr_updated_at = github_pull_request.pr_updated_at
+           AND (github_pull_request.state <> 'merged' OR EXCLUDED.state = 'merged')))
   AND (
       EXISTS (
           SELECT 1 FROM issue_pull_request ipr
@@ -1264,7 +1266,9 @@ type UpsertLocalGitHubPullRequestParams struct {
 // conflict with an already-linked local PR requires the calling daemon owner
 // to have linked/synced that PR themselves so one member cannot mutate or
 // merge-close another member's local PR. Returns no row when unauthorized,
-// App-managed, or older than the stored update.
+// App-managed, or older than the stored update. On equal timestamps, a delayed
+// pre-merge payload cannot undo a merged row, while edits of the merged PR are
+// still accepted — matching UpsertGitHubPullRequest.
 func (q *Queries) UpsertLocalGitHubPullRequest(ctx context.Context, arg UpsertLocalGitHubPullRequestParams) (GithubPullRequest, error) {
 	row := q.db.QueryRow(ctx, upsertLocalGitHubPullRequest,
 		arg.WorkspaceID,
