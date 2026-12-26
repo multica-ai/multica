@@ -24,7 +24,7 @@ vi.mock("../../i18n", () => ({
 
 import { ApiError } from "@multica/core/api";
 import { setCurrentWorkspace } from "@multica/core/platform";
-import { QuickCreateFailedNotice, QuickCreateResubmitButton } from "./quick-create-failed-notice";
+import { QuickCreateCancelledNotice, QuickCreateFailedNotice, QuickCreateResubmitButton } from "./quick-create-failed-notice";
 import { openQuickCreateFullForm, resubmitQuickCreate } from "./quick-create-recovery";
 
 // A real runtime failure: the daemon joins the stderr tail onto one short
@@ -358,4 +358,101 @@ describe("Quick Create failure recovery keeps the original request (#12639)", ()
     expect(onError).toHaveBeenCalledTimes(1);
   });
 
+});
+
+describe("QuickCreateCancelledNotice", () => {
+  beforeEach(() => {
+    modalOpen.mockReset();
+    getAttachment.mockReset();
+    getIssue.mockReset();
+    getIssue.mockResolvedValue({ id: "parent-1", identifier: "DEV-3" });
+    setCurrentWorkspace("acme", "workspace-1");
+  });
+
+  it("shows cancelled copy without an error section even when body carries fallback copy", () => {
+    render(
+      <QuickCreateCancelledNotice
+        item={item({
+          type: "quick_create_cancelled",
+          severity: "info",
+          title: "Quick create cancelled",
+          body: "Issue creation was cancelled. Your original input is saved below.",
+          details: {
+            task_id: "task-1",
+            agent_id: "agent-1",
+            original_prompt: "Create the report",
+            source_context_id: "",
+          },
+        })}
+      />,
+    );
+    expect(screen.getByText(en.detail.quick_create_cancelled_body)).toBeTruthy();
+    expect(screen.queryByTestId("quick-create-cancelled-reason")).toBeNull();
+    expect(screen.queryByTestId("quick-create-cancelled-technical")).toBeNull();
+    expect(screen.queryByRole("button", { name: en.detail.technical_details })).toBeNull();
+  });
+
+  it("shows short and folded server cancellation reasons from details.error", () => {
+    const { rerender } = render(
+      <QuickCreateCancelledNotice
+        item={item({
+          type: "quick_create_cancelled",
+          details: { error: "runtime access was revoked" },
+        })}
+      />,
+    );
+    expect(screen.getByTestId("quick-create-cancelled-reason").textContent).toBe(
+      "runtime access was revoked",
+    );
+
+    const multi = "cancelled by runtime\ndetails: locked";
+    rerender(
+      <QuickCreateCancelledNotice
+        item={item({
+          type: "quick_create_cancelled",
+          details: { error: multi },
+        })}
+      />,
+    );
+    expect(screen.queryByTestId("quick-create-cancelled-reason")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: en.detail.technical_details }));
+    expect(screen.getByText(/details: locked/)).toBeTruthy();
+  });
+
+  it("recovers all original fields on Submit again and Open full form for cancelled items", async () => {
+    const cancelled = item({
+      type: "quick_create_cancelled",
+      severity: "info",
+      body: "Issue creation was cancelled. Your original input is saved below.",
+      details: fullDetails,
+    });
+    render(<QuickCreateResubmitButton item={cancelled} />);
+    fireEvent.click(screen.getByRole("button", { name: en.detail.resubmit }));
+    await waitFor(() => expect(modalOpen).toHaveBeenCalledTimes(1));
+    expect(modalOpen).toHaveBeenCalledWith("create-issue", {
+      isolated_draft: true,
+      initial_description: fullDetails.original_prompt,
+      project_id: "project-1",
+      parent_issue_id: "parent-1",
+      parent_issue_identifier: "DEV-3",
+      assignee_type: "squad",
+      assignee_id: "squad-1",
+      priority: "high",
+      due_date: "2026-12-31",
+    });
+
+    openQuickCreateFullForm(cancelled, vi.fn());
+    await waitFor(() => expect(modalOpen).toHaveBeenCalledTimes(2));
+    expect(modalOpen).toHaveBeenLastCalledWith("create-issue", {
+      isolated_draft: true,
+      initial_description: fullDetails.original_prompt,
+      project_id: "project-1",
+      parent_issue_id: "parent-1",
+      parent_issue_identifier: "DEV-3",
+      priority: "high",
+      due_date: "2026-12-31",
+      assignee_type: "squad",
+      assignee_id: "squad-1",
+    });
+  });
 });

@@ -35,6 +35,9 @@ export type InboxItemType =
   // quick_create_failed because it must NOT be rendered with failure framing:
   // the issue may actually have been created.
   | "quick_create_unconfirmed"
+  // Quick create that was cancelled before creating an issue; carries the
+  // original prompt and fields so the requester can resubmit.
+  | "quick_create_cancelled"
   // System notifications are intentionally issue-less. Keep them in the
   // same Inbox model so read/archive/realtime behavior remains consistent.
   | "autopilot_paused"
@@ -148,6 +151,76 @@ export interface InboxItem {
    * news since then, not since `created_at`. Absent on servers that do not record it.
    */
   result_at?: string | null;
+  /**
+   * Whether a failed/cancelled quick-create carrying a source context can
+   * still be retried in place. `false` once retried, attached, or cleaned up;
+   * omitted on older servers or unrelated rows.
+   */
+  source_context_retry_available?: boolean | null;
+}
+
+const QUICK_CREATE_FILE_CARD_RE = /!file\[((?:\\.|[^\]\\\r\n])*)\]\(([^)\r\n]+)\)/g;
+const QUICK_CREATE_IMAGE_RE = /!\[((?:\\.|[^\]\\\r\n])*)\]\(([^)\r\n]+)\)/g;
+
+function unescapeMarkdownPreviewLabel(value: string): string {
+  return value.replace(/\\([\\[\]()])/g, "$1").trim();
+}
+
+function previewFilenameFromUrl(rawUrl: string): string {
+  const token = rawUrl.trim().split(/\s+/, 1)[0] ?? "";
+  const pathOnly = token.split(/[?#]/, 1)[0] ?? "";
+  const segment = pathOnly.slice(pathOnly.lastIndexOf("/") + 1);
+  if (!segment) return "";
+  let decoded = segment;
+  try {
+    decoded = decodeURIComponent(segment);
+  } catch {
+    // Keep the raw segment if percent-decoding fails on malformed input.
+  }
+  const normalized = decoded.trim();
+  if (!normalized || normalized.toLowerCase() === "download") return "";
+  return normalized;
+}
+
+/**
+ * Replaces serialized attachment/image markdown (`!file[name](url)` and
+ * `![alt](url)`) with readable single-line filename labels for notification
+ * row/hover previews without modifying stored `details.original_prompt`.
+ */
+export function formatQuickCreatePromptPreview(prompt: string | null | undefined): string {
+  const raw = prompt ?? "";
+  if (!raw || (!raw.includes("!file[") && !raw.includes("!["))) {
+    return raw;
+  }
+  const formatAttachment = (label: string, url: string): string => {
+    const name = unescapeMarkdownPreviewLabel(label) || previewFilenameFromUrl(url);
+    return name ? `📎 ${name}` : "";
+  };
+  return raw
+    .replace(QUICK_CREATE_FILE_CARD_RE, (_, label: string, url: string) => formatAttachment(label, url))
+    .replace(QUICK_CREATE_IMAGE_RE, (_, alt: string, url: string) => formatAttachment(alt, url));
+}
+
+/**
+ * Non-success quick-create outcomes. They share a row shape (original
+ * prompt + recovery affordance) while keeping failure, cancellation, and
+ * unconfirmed wording distinct.
+ */
+export function isQuickCreateOutcome(type: InboxItemType): boolean {
+  return (
+    type === "quick_create_failed" ||
+    type === "quick_create_cancelled" ||
+    type === "quick_create_unconfirmed"
+  );
+}
+
+/**
+ * Quick-create outcomes confirmed not to have created an issue, so in-place
+ * retry and resubmit actions are safe without risking a duplicate.
+ * Deliberately excludes `quick_create_unconfirmed`.
+ */
+export function isQuickCreateRetryableOutcome(type: InboxItemType): boolean {
+  return type === "quick_create_failed" || type === "quick_create_cancelled";
 }
 
 /** One snoozed issue in the viewer's inbox (`GET /api/inbox/snoozed`). */

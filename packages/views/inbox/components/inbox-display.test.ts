@@ -11,6 +11,7 @@ import {
   inboxRowHref,
   isAutopilotQuotaNotice,
   isQuickCreateOutcome,
+  isQuickCreateRetryableOutcome,
   isQuotaNotice,
   resolveDetailItem,
   QUICK_CREATE_REASON_MAX,
@@ -128,13 +129,26 @@ describe("inbox display helpers", () => {
     );
   });
 
-  it("treats both non-success quick-create outcomes as recoverable rows", () => {
+  it("treats non-success quick-create outcomes as recoverable rows", () => {
     // Drives the original-prompt box and the "Edit as advanced form" recovery
-    // affordance in inbox-page.tsx — the unconfirmed row must keep both.
+    // affordance in inbox-page.tsx — cancelled and unconfirmed rows must keep both.
     expect(isQuickCreateOutcome("quick_create_failed")).toBe(true);
+    expect(isQuickCreateOutcome("quick_create_cancelled")).toBe(true);
     expect(isQuickCreateOutcome("quick_create_unconfirmed")).toBe(true);
     expect(isQuickCreateOutcome("quick_create_done")).toBe(false);
     expect(isQuickCreateOutcome("new_comment")).toBe(false);
+  });
+
+  it("uses the original prompt as the cancelled quick-create row title", () => {
+    const cancelledItem = item({
+      type: "quick_create_cancelled",
+      title: "Quick create cancelled",
+      body: "Issue creation was cancelled. Your original input is saved below.",
+      issue_id: null,
+      details: { original_prompt: "Restore cancelled\nprompt" },
+    });
+
+    expect(getInboxDisplayTitle(cancelledItem)).toBe("Restore cancelled prompt");
   });
 
   it("uses the original prompt as the unconfirmed quick-create row title", () => {
@@ -167,6 +181,58 @@ describe("inbox display helpers", () => {
 });
 
 describe("quick-create failure display", () => {
+  it("formats attachment file cards and images cleanly in quick-create row/hover titles", () => {
+    expect(
+      getInboxDisplayTitle(
+        item({
+          type: "quick_create_cancelled",
+          issue_id: null,
+          details: {
+            original_prompt:
+              "Check cancelled attachment refill\n\n!file[release-notes.txt](https://files.example.test/api/attachments/019876ea-9a91-7f21-a5c8-5d95e79f4e11/download)",
+          },
+        }),
+      ),
+    ).toBe("Check cancelled attachment refill 📎 release-notes.txt");
+
+    expect(
+      getInboxDisplayTitle(
+        item({
+          type: "quick_create_failed",
+          issue_id: null,
+          details: {
+            original_prompt:
+              "!file[report \\[v2\\].pdf](/api/attachments/019876ea-9a91-7f21-a5c8-5d95e79f4e11/download)",
+          },
+        }),
+      ),
+    ).toBe("📎 report [v2].pdf");
+
+    expect(
+      getInboxDisplayTitle(
+        item({
+          type: "quick_create_unconfirmed",
+          issue_id: null,
+          details: {
+            original_prompt: "Check screenshot ![error-shot.png](https://cdn.example.test/error-shot.png?sig=1)",
+          },
+        }),
+      ),
+    ).toBe("Check screenshot 📎 error-shot.png");
+
+    expect(
+      getInboxDisplayTitle(
+        item({
+          type: "quick_create_failed",
+          issue_id: null,
+          details: {
+            original_prompt: "Add the export button ![](/api/attachments/att-1/download)",
+          },
+        }),
+      ),
+    ).toBe("Add the export button");
+  });
+
   it("caps a long prompt used as a title", () => {
     const prompt = "字".repeat(QUICK_CREATE_TITLE_MAX + 40);
     const title = getInboxDisplayTitle(
@@ -211,6 +277,37 @@ describe("quick-create failure display", () => {
     );
     expect(getQuickCreateFailureReason(failed("x".repeat(QUICK_CREATE_REASON_MAX + 1)))).toBe("");
     expect(getQuickCreateFailureReason(item({ type: "quick_create_failed", body: null }))).toBe("");
+    // Cancelled notices keep a fallback sentence in body; never surface it as an error.
+    expect(
+      getQuickCreateFailureTechnicalDetail(
+        item({
+          type: "quick_create_cancelled",
+          body: "Issue creation was cancelled. Your original input is saved below.",
+          details: {},
+        }),
+      ),
+    ).toBe("");
+    expect(
+      getQuickCreateFailureTechnicalDetail(
+        item({
+          type: "quick_create_cancelled",
+          body: "fallback",
+          details: { error: "runtime access was revoked" },
+        }),
+      ),
+    ).toBe("runtime access was revoked");
+  });
+
+  it("distinguishes quick-create outcome vs retryable predicates", () => {
+    expect(isQuickCreateOutcome("quick_create_failed")).toBe(true);
+    expect(isQuickCreateOutcome("quick_create_cancelled")).toBe(true);
+    expect(isQuickCreateOutcome("quick_create_unconfirmed")).toBe(true);
+    expect(isQuickCreateOutcome("quick_create_done")).toBe(false);
+
+    expect(isQuickCreateRetryableOutcome("quick_create_failed")).toBe(true);
+    expect(isQuickCreateRetryableOutcome("quick_create_cancelled")).toBe(true);
+    expect(isQuickCreateRetryableOutcome("quick_create_unconfirmed")).toBe(false);
+    expect(isQuickCreateRetryableOutcome("quick_create_done")).toBe(false);
   });
 });
 

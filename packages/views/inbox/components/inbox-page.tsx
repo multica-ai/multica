@@ -150,11 +150,16 @@ import {
   isAutopilotQuotaNotice,
   isQuotaNotice,
   isQuickCreateOutcome,
+  isQuickCreateRetryableOutcome,
   resolveDetailItem,
 } from "./inbox-display";
 import { AutopilotQuotaNotice } from "./autopilot-quota-notice";
 import { AppCallQuotaNotice } from "./app-call-quota-notice";
-import { QuickCreateFailedNotice, QuickCreateResubmitButton } from "./quick-create-failed-notice";
+import {
+  QuickCreateCancelledNotice,
+  QuickCreateFailedNotice,
+  QuickCreateResubmitButton,
+} from "./quick-create-failed-notice";
 import { openQuickCreateFullForm } from "./quick-create-recovery";
 import { InboxEmptyState } from "./inbox-empty-state";
 import { InboxKeptActions, useKeptInboxRowText } from "./inbox-kept-actions";
@@ -173,6 +178,7 @@ import { useInboxIssuePrefetch } from "./use-inbox-issue-prefetch";
 import { useInboxShortcut } from "./use-inbox-shortcut";
 import { InboxAppRequest } from "../../common/app-requests";
 import { useT } from "../../i18n";
+import { RichContent } from "../../rich-content";
 
 
 /** The phone's Inbox list, apart from the Work panel section's. */
@@ -800,6 +806,17 @@ export function InboxPage() {
   const archiveAllReadMutation = useArchiveAllReadInbox();
   const archiveCompletedMutation = useArchiveCompletedInbox();
   const retrySourceContextMutation = useRetrySourceContextQuickCreate();
+  const [unavailableRetryTaskIds, setUnavailableRetryTaskIds] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+  const markRetrySourceContextUnavailable = useCallback((taskId: string) => {
+    setUnavailableRetryTaskIds((prev) => {
+      if (prev.has(taskId)) return prev;
+      const next = new Set(prev);
+      next.add(taskId);
+      return next;
+    });
+  }, []);
   const timeAgo = useTimeAgo();
   const typeLabels = useTypeLabels();
 
@@ -1770,6 +1787,58 @@ export function InboxPage() {
     ),
   });
 
+  const renderDetailHeading = (item: InboxItem): string => {
+    if (isQuotaNotice(item.type)) return typeLabels[item.type];
+    switch (item.type) {
+      case "quick_create_failed":
+        return t(($) => $.detail.quick_create_failed_title);
+      case "quick_create_cancelled":
+        return t(($) => $.detail.quick_create_cancelled_title);
+      default:
+        return getInboxDisplayTitle(item);
+    }
+  };
+
+  const renderNoticeBody = (item: InboxItem): ReactNode => {
+    if (isAutopilotQuotaNotice(item.type)) {
+      return <AutopilotQuotaNotice item={item} />;
+    }
+    switch (item.type) {
+      case "app_tool_calls_quota_exceeded":
+        return <AppCallQuotaNotice item={item} />;
+      case "quick_create_failed":
+        return <QuickCreateFailedNotice item={item} />;
+      case "quick_create_cancelled":
+        return <QuickCreateCancelledNotice item={item} />;
+      case "project_owner_joined":
+        if (item.details?.joined_by) {
+          return (
+            <div className="mt-4 text-body leading-relaxed text-foreground">
+              {t(($) => $.detail.project_owner_joined_body, { name: item.details.joined_by })}
+            </div>
+          );
+        }
+        break;
+    }
+    if (item.body) {
+      return (
+        <div className="mt-4 whitespace-pre-wrap text-body leading-relaxed text-foreground">
+          {item.body}
+        </div>
+      );
+    }
+    return null;
+  };
+
+  const canRetrySourceContext = Boolean(
+    detailItem &&
+      isQuickCreateRetryableOutcome(detailItem.type) &&
+      detailItem.details?.source_context_id &&
+      detailItem.details?.task_id &&
+      detailItem.source_context_retry_available !== false &&
+      !unavailableRetryTaskIds.has(detailItem.details.task_id),
+  );
+
   const detailContent = detailIssueId ? (
     // Key by issue_id (not inbox-item id): a new comment/reaction generates a
     // new inbox notification for the same issue, and the dedup helper picks the
@@ -1844,32 +1913,14 @@ export function InboxPage() {
       {!isAutopilotQuotaNotice(detailItem.type) && (
         <>
           <h2 className="text-title font-semibold">
-            {isQuotaNotice(detailItem.type)
-              ? typeLabels[detailItem.type]
-              : detailItem.type === "quick_create_failed"
-                ? t(($) => $.detail.quick_create_failed_title)
-                : getInboxDisplayTitle(detailItem)}
+            {renderDetailHeading(detailItem)}
           </h2>
           <p className="mt-1 text-body text-muted-foreground">
             {typeLabels[detailItem.type]} · {timeAgo(detailItem.created_at)}
           </p>
         </>
       )}
-      {isAutopilotQuotaNotice(detailItem.type) ? (
-        <AutopilotQuotaNotice item={detailItem} />
-      ) : detailItem.type === "app_tool_calls_quota_exceeded" ? (
-        <AppCallQuotaNotice item={detailItem} />
-      ) : detailItem.type === "quick_create_failed" ? (
-        <QuickCreateFailedNotice item={detailItem} />
-      ) : detailItem.type === "project_owner_joined" && detailItem.details?.joined_by ? (
-        <div className="mt-4 text-body leading-relaxed text-foreground">
-          {t(($) => $.detail.project_owner_joined_body, { name: detailItem.details.joined_by })}
-        </div>
-      ) : detailItem.body ? (
-        <div className="mt-4 whitespace-pre-wrap text-body leading-relaxed text-foreground">
-          {detailItem.body}
-        </div>
-      ) : null}
+      {renderNoticeBody(detailItem)}
       {detailItem.details?.request_id && detailItem.type.startsWith("app_") && (
         <InboxAppRequest
           requestId={detailItem.details.request_id}
@@ -1877,11 +1928,18 @@ export function InboxPage() {
         />
       )}
       {isQuickCreateOutcome(detailItem.type) && detailItem.details?.original_prompt && (
-        <div className="mt-4 rounded-md border bg-muted/40 p-3">
+        <div
+          className="mt-4 rounded-md border bg-muted/40 p-3"
+          data-testid="quick-create-original-input"
+        >
           <p className="text-caption font-medium text-muted-foreground">
             {t(($) => $.detail.original_input)}
           </p>
-          <p className="mt-1 whitespace-pre-wrap text-body">{detailItem.details.original_prompt}</p>
+          <RichContent
+            content={detailItem.details.original_prompt}
+            density="compact"
+            className="mt-1"
+          />
         </div>
       )}
       <div
@@ -1920,21 +1978,26 @@ export function InboxPage() {
             {t(($) => $.detail.open_project)}
           </Button>
         )}
-        {detailItem.type === "quick_create_failed" &&
-          detailItem.details?.source_context_id &&
-          detailItem.details?.task_id && (
+        {canRetrySourceContext && (
             <Button
               size="sm"
               data-testid="retry-source-context"
               disabled={retrySourceContextMutation.isPending}
               onClick={async () => {
+                const taskId = detailItem.details!.task_id!;
                 try {
-                  await retrySourceContextMutation.mutateAsync(detailItem.details!.task_id!);
+                  await retrySourceContextMutation.mutateAsync(taskId);
+                  markRetrySourceContextUnavailable(taskId);
                   toast.success(t(($) => $.toasts.source_context_retry_started));
                 } catch (error) {
-                  toast.error(
+                  const isUnavailable =
                     error instanceof ApiError &&
-                      errorCode(error) === "source_context_retry_unavailable"
+                    errorCode(error) === "source_context_retry_unavailable";
+                  if (isUnavailable) {
+                    markRetrySourceContextUnavailable(taskId);
+                  }
+                  toast.error(
+                    isUnavailable
                       ? t(($) => $.errors.source_context_retry_unavailable)
                       : t(($) => $.errors.source_context_retry_failed),
                   );
@@ -1944,16 +2007,16 @@ export function InboxPage() {
               {t(($) => $.detail.retry_with_context)}
             </Button>
           )}
-        {/* A failure carrying a source context retries in
-            place above; every other failure is resubmitted through the dialog. */}
-        {detailItem.type === "quick_create_failed" &&
-          !(detailItem.details?.source_context_id && detailItem.details?.task_id) && (
+        {/* A failure or cancellation with an active source context retries in
+            place above; once unavailable (retried, expired, or without context),
+            degrade to isolated draft resubmission while keeping 409 guards. */}
+        {isQuickCreateRetryableOutcome(detailItem.type) && !canRetrySourceContext && (
           <QuickCreateResubmitButton item={detailItem} />
         )}
         {isQuickCreateOutcome(detailItem.type) && (
           <Button
             size="sm"
-            variant={detailItem.type === "quick_create_failed" ? "outline" : undefined}
+            variant={isQuickCreateRetryableOutcome(detailItem.type) ? "outline" : undefined}
             onClick={() => {
               // Open the full form in an isolated draft seeded with the
               // original request (prompt, agent or squad, project, parent,

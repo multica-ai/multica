@@ -500,10 +500,13 @@ func TestCancelTaskByUser_QuickCreate_Succeeds(t *testing.T) {
 	dbfx.QueryRow(t, `
 		INSERT INTO agent_task_queue (agent_id, runtime_id, status, priority, issue_id, context)
 		VALUES ($1, (SELECT runtime_id FROM agent WHERE id = $1), 'running', 0, NULL,
-		        '{"type":"quick_create","workspace_id":"ws","prompt":"do a thing"}'::jsonb)
+		        jsonb_build_object('type', 'quick_create', 'workspace_id', $2::text, 'requester_id', $3::text, 'prompt', 'do a thing'))
 		RETURNING id
-	`, agentID).Scan(&taskID)
-	t.Cleanup(func() { testPool.Exec(context.Background(), testutil.DeleteTaskByID, taskID) })
+	`, agentID, testWorkspaceID, testUserID).Scan(&taskID)
+	t.Cleanup(func() {
+		testPool.Exec(context.Background(), `DELETE FROM inbox_item WHERE details->>'task_id' = $1`, taskID)
+		testPool.Exec(context.Background(), testutil.DeleteTaskByID, taskID)
+	})
 
 	w := httptest.NewRecorder()
 	testHandler.CancelTaskByUser(w, cancelTaskByUserRequest(t, testUserID, taskID))
@@ -512,6 +515,15 @@ func TestCancelTaskByUser_QuickCreate_Succeeds(t *testing.T) {
 	}
 	if got := taskStatus(t, taskID); got != "cancelled" {
 		t.Fatalf("task not cancelled: status = %q", got)
+	}
+	var inboxType string
+	dbfx.QueryRow(t, `
+		SELECT type FROM inbox_item
+		WHERE recipient_type = 'member' AND recipient_id = $1 AND details->>'task_id' = $2
+		ORDER BY created_at DESC LIMIT 1
+	`, testUserID, taskID).Scan(&inboxType)
+	if inboxType != "quick_create_cancelled" {
+		t.Fatalf("inbox item type = %q, want quick_create_cancelled", inboxType)
 	}
 }
 
@@ -567,7 +579,10 @@ func TestCancelTaskByUser_IssueTask_Succeeds(t *testing.T) {
 		VALUES ($1, (SELECT runtime_id FROM agent WHERE id = $1), 'queued', 0, $2)
 		RETURNING id
 	`, agentID, issueID).Scan(&taskID)
-	t.Cleanup(func() { testPool.Exec(context.Background(), testutil.DeleteTaskByID, taskID) })
+	t.Cleanup(func() {
+		testPool.Exec(context.Background(), `DELETE FROM inbox_item WHERE details->>'task_id' = $1`, taskID)
+		testPool.Exec(context.Background(), testutil.DeleteTaskByID, taskID)
+	})
 
 	w := httptest.NewRecorder()
 	testHandler.CancelTaskByUser(w, cancelTaskByUserRequest(t, testUserID, taskID))
@@ -576,6 +591,15 @@ func TestCancelTaskByUser_IssueTask_Succeeds(t *testing.T) {
 	}
 	if got := taskStatus(t, taskID); got != "cancelled" {
 		t.Fatalf("task not cancelled: status = %q", got)
+	}
+	var cancelledInboxCount int
+	dbfx.QueryRow(t, `
+		SELECT COUNT(*) FROM inbox_item
+		WHERE recipient_type = 'member' AND recipient_id = $1 AND details->>'task_id' = $2
+		  AND type = 'quick_create_cancelled'
+	`, testUserID, taskID).Scan(&cancelledInboxCount)
+	if cancelledInboxCount != 0 {
+		t.Fatalf("issue task cancel emitted %d quick_create_cancelled inbox items, want 0", cancelledInboxCount)
 	}
 }
 

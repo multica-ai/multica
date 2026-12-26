@@ -990,11 +990,12 @@ RETURNING *;
 UPDATE agent_task_queue SET workflow_step = @workflow_step WHERE id = @id;
 
 -- name: CreateManualQuickCreateRetryTask :one
--- A human retry of an issue-less quick-create is a new direct_human run, not
--- an automatic retry. It preserves the immutable quick-create context JSON
--- (including source_context_id), but deliberately starts a fresh session and
--- records rerun_of_task_id so attribution/reporting can distinguish the human
--- action from CreateRetryTask's retry_of_task_id lineage.
+-- A human retry of an issue-less quick-create (failed or cancelled) is a new
+-- direct_human run, not an automatic retry. It preserves the immutable
+-- quick-create context JSON (including source_context_id), but deliberately
+-- starts a fresh session and records rerun_of_task_id so attribution/reporting
+-- can distinguish the human action from CreateRetryTask's retry_of_task_id
+-- lineage.
 --
 -- The caller locks and transfers the pending issue_source_context in the same
 -- transaction. lock_task_owner_rows provides the usual workspace-teardown
@@ -1016,7 +1017,7 @@ SELECT
 FROM agent_task_queue p
 LEFT JOIN agent a ON a.id = p.agent_id
 WHERE p.id = sqlc.arg(source_task_id)
-  AND p.status = 'failed'
+  AND p.status IN ('failed', 'cancelled')
   AND p.issue_id IS NULL
   AND p.chat_session_id IS NULL
   AND p.autopilot_run_id IS NULL

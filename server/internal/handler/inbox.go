@@ -73,6 +73,77 @@ type InboxItemResponse struct {
 	// When a handoff followed live became its request's result: news since then,
 	// not since created_at.
 	ResultAt *string `json:"result_at,omitempty"`
+	// Whether a quick-create failure/cancellation carrying a source context can
+	// still be retried in place (`issue_source_context` is still pending on its
+	// origin_task_id). Omitted on unrelated rows and on transient read errors.
+	SourceContextRetryAvailable *bool `json:"source_context_retry_available,omitempty"`
+}
+
+func (h *Handler) hydrateSourceContextRetryAvailability(ctx context.Context, workspaceID pgtype.UUID, items []InboxItemResponse) {
+	type retryCandidate struct {
+		index     int
+		taskID    pgtype.UUID
+		contextID pgtype.UUID
+	}
+	var candidates []retryCandidate
+	seenTasks := make(map[pgtype.UUID]struct{})
+	var taskIDs []pgtype.UUID
+
+	for i := range items {
+		item := &items[i]
+		if item.Type != "quick_create_failed" && item.Type != "quick_create_cancelled" {
+			continue
+		}
+		if len(item.Details) == 0 || string(item.Details) == "null" {
+			continue
+		}
+		var details struct {
+			TaskID          string `json:"task_id"`
+			SourceContextID string `json:"source_context_id"`
+		}
+		if err := json.Unmarshal(item.Details, &details); err != nil || details.TaskID == "" || details.SourceContextID == "" {
+			continue
+		}
+		taskUUID, taskErr := util.ParseUUID(details.TaskID)
+		contextUUID, ctxErr := util.ParseUUID(details.SourceContextID)
+		if taskErr != nil || ctxErr != nil {
+			unavailable := false
+			item.SourceContextRetryAvailable = &unavailable
+			continue
+		}
+		candidates = append(candidates, retryCandidate{
+			index:     i,
+			taskID:    taskUUID,
+			contextID: contextUUID,
+		})
+		if _, seen := seenTasks[taskUUID]; !seen {
+			seenTasks[taskUUID] = struct{}{}
+			taskIDs = append(taskIDs, taskUUID)
+		}
+	}
+	if len(candidates) == 0 {
+		return
+	}
+	// Query the primary DB rather than a read replica so an inbox refetch right
+	// after retry-source-context transfers or clears pending ownership never
+	// observes a stale true.
+	rows, err := h.Queries.ListPendingIssueSourceContextOriginTasks(ctx, db.ListPendingIssueSourceContextOriginTasksParams{
+		WorkspaceID:   workspaceID,
+		OriginTaskIds: taskIDs,
+	})
+	if err != nil {
+		slog.Warn("list pending source context origin tasks failed", "workspace_id", uuidToString(workspaceID), "error", err)
+		return
+	}
+	pendingByTask := make(map[pgtype.UUID]pgtype.UUID, len(rows))
+	for _, row := range rows {
+		pendingByTask[row.OriginTaskID] = row.ID
+	}
+	for _, cand := range candidates {
+		pendingContextID, ok := pendingByTask[cand.taskID]
+		available := ok && pendingContextID == cand.contextID
+		items[cand.index].SourceContextRetryAvailable = &available
+	}
 }
 
 func inboxToResponse(i db.InboxItem) InboxItemResponse {
@@ -379,6 +450,7 @@ func (h *Handler) ListInbox(w http.ResponseWriter, r *http.Request) {
 		resp[i] = inboxRowToResponse(item, issuePrefix)
 	}
 	h.resolveAppAutopilotInboxTitles(r.Context(), wsUUID, hidden, resp)
+	h.hydrateSourceContextRetryAvailability(r.Context(), wsUUID, resp)
 
 	writeJSON(w, http.StatusOK, resp)
 }
@@ -461,6 +533,7 @@ func (h *Handler) ListArchivedInbox(w http.ResponseWriter, r *http.Request) {
 		resp[i] = archivedInboxRowToResponse(item, issuePrefix)
 	}
 	h.resolveAppAutopilotInboxTitles(r.Context(), wsUUID, hidden, resp)
+	h.hydrateSourceContextRetryAvailability(r.Context(), wsUUID, resp)
 
 	writeJSON(w, http.StatusOK, resp)
 }
