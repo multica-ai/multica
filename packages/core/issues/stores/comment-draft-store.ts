@@ -1,4 +1,4 @@
-import { type ReplyAnnotation, EMPTY_REPLY_ANNOTATIONS, MAX_REPLY_ANNOTATIONS, MAX_ANNOTATION_QUOTE_LENGTH, normalizeReplyAnnotations } from "../../drafts/reply-annotation";
+import { type ReplyAnnotation, EMPTY_REPLY_ANNOTATIONS, sameAnnotationSource, MAX_REPLY_ANNOTATIONS, MAX_ANNOTATION_QUOTE_LENGTH, normalizeReplyAnnotations } from "../../drafts/reply-annotation";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 import { createWorkspaceAwareStorage, registerForWorkspaceRehydration } from "../../platform/workspace-storage";
@@ -301,8 +301,7 @@ export const useCommentDraftStore = create<CommentDraftStore>()(
       addAnnotation: (key, annotation) => {
         if ((!key.startsWith("reply:") && !key.startsWith("new:") && !key.startsWith("chat:")) || !annotation.note.trim() || !annotation.quote.trim() || annotation.quote.length > MAX_ANNOTATION_QUOTE_LENGTH) return undefined;
         const current = get().getAnnotations(key);
-        const duplicate = current.find((a) => a.sourceCommentId === annotation.sourceCommentId &&
-          a.start === annotation.start && a.quote === annotation.quote && a.prefix === annotation.prefix && a.suffix === annotation.suffix);
+        const duplicate = current.find((a) => sameAnnotationSource(a, annotation));
         if (duplicate) return duplicate.id;
         if (current.length >= MAX_REPLY_ANNOTATIONS) return undefined;
         set((s) => {
