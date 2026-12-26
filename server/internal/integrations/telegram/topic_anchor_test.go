@@ -1,6 +1,7 @@
 // Canonical layer for messages in a forum topic: Telegram sends each of them
 // with reply_to_message set to the message that opened the topic, whether or
-// not the sender replied to anything.
+// not the sender replied to anything. A private chat with the bot has topics
+// too once the bot's owner turns them on.
 package telegram
 
 import (
@@ -63,5 +64,36 @@ func TestInboundRealReplyInsideATopicStillQuotes(t *testing.T) {
 	msg, ok = inboundFromUpdate(topicUpdate("and now?", nil, bot), 999, "my_bot")
 	if !ok || !msg.AddressedToBot {
 		t.Fatalf("ok=%v addressed=%v, want a reply to the bot addressed", ok, msg.AddressedToBot)
+	}
+}
+
+func TestPrivateChatTopicsKeepTheirOwnSession(t *testing.T) {
+	for _, tt := range []struct {
+		name       string
+		thread     int64
+		topic      bool
+		key, reply string
+	}{
+		{"no topic", 0, false, "111", ""},
+		{"one topic", 11, true, "111:999:11", "11"},
+		{"another topic", 22, true, "111:999:22", "22"},
+		{"thread that is not a topic", 33, false, "111", ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			msg, ok := inboundFromUpdate(Update{UpdateID: 1, Message: &Message{
+				MessageID: 30, From: &User{ID: 111, FirstName: "Grace"}, Chat: Chat{ID: 111, Type: "private"},
+				Text: "where were we?", MessageThreadID: tt.thread, IsTopicMessage: tt.topic,
+			}}, 999, "my_bot")
+			if !ok || !msg.AddressedToBot {
+				t.Fatalf("ok=%v addressed=%v, want an addressed message", ok, msg.AddressedToBot)
+			}
+			key, cfg, reply := telegramSessionRouting(msg)
+			if key != tt.key || reply != tt.reply {
+				t.Errorf("key=%q reply thread=%q, want %q and %q", key, reply, tt.key, tt.reply)
+			}
+			if want := `{"chat_id":"111"}`; string(cfg) != want {
+				t.Errorf("config = %s, want %s", cfg, want)
+			}
+		})
 	}
 }

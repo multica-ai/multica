@@ -63,6 +63,8 @@ Multica は Telegram で Bot を検証し、long polling と競合する webhook
 
 Bot を開き、そのままテキストを送信します。@メンションは不要です。
 
+[@BotFather](https://t.me/BotFather) で Bot との DM の topic を有効にすると、topic ごとに別々の Multica 会話が続きます。`/new` と `/clear` は、送信した topic にだけ適用されます。会話を続けるには、その topic の中で送信してください。ユーザーが topic を作成できる設定では、topic の外で送信するたびに Telegram が新しい topic を作成します。
+
 以前のメッセージについて指示するときは、そのメッセージに返信してください。返信先のメッセージは、`/new` や `/clear` より前のものでも、入力したテキストと一緒にエージェントへ渡されます。
 
 ### グループと forum topic
