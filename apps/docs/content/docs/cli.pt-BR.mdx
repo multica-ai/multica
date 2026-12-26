@@ -570,7 +570,7 @@ Migração da análise em CSV: substitua `--attachment a,b` por `--attachment a 
 | | `delete <id>...` | Excluir permanentemente uma ou mais tarefas | `--yes` pula confirmação; aceita chaves de tarefa ou UUIDs completos; `--dry-run` |
 | | `assign <id>` | Atribuir ou remover responsável | `--to` (busca aproximada por nome em membros, agentes e squads), `--to-id`, `--unassign`, `--no-start` |
 | | `status <id> <status>` | Alterar status | `--no-start`, `--duplicate-of` |
-| | `reorder <id>` | Mover dentro de uma coluna | |
+| | `reorder <id>` | Mover na coluna ou na etapa | `--top`, `--bottom`, `--before <id>`, `--after <id>` · `--within-stage` + `--before <id>` / `--after <id>` (mesma tarefa pai e mesma etapa) |
 | | `search <query>` | Buscar tarefas | `--limit`, `--include-closed`, `--project` |
 | | `children <id>` | Listar subtarefas agrupadas por etapa | |
 | | `pull-requests <id>` | Listar PRs vinculados | |

@@ -350,8 +350,10 @@ var issueStatusCmd = &cobra.Command{
 
 var issueReorderCmd = &cobra.Command{
 	Use:   "reorder <id>",
-	Short: "Move an issue within its status column",
-	Long: "Reposition an issue inside its current status column by computing a new\n" +
+	Short: "Move an issue within its status column or stage",
+	Long: "Use --within-stage with --before or --after to order children of the same\n" +
+		"parent and stage across statuses, without changing board positions.\n\n" +
+		"By default, reposition an issue inside its current status column by computing a new\n" +
 		"ordering position, the same value the board's drag-and-drop sets.\n\n" +
 		"Pick exactly one target:\n" +
 		"  --before <id>  place it directly above another issue in the same column\n" +
@@ -1625,7 +1627,7 @@ func runIssueChildren(cmd *cobra.Command, args []string) error {
 	children := resp.Issues
 
 	// Order by stage ascending (unstaged last), preserving the API's
-	// within-stage order (position, then created_at desc).
+	// within-stage order, including moves across status columns.
 	sort.SliceStable(children, func(i, j int) bool {
 		si, oki := childStage(children[i])
 		sj, okj := childStage(children[j])
@@ -2707,6 +2709,7 @@ func recordedDuplicateOf(result map[string]any, ref string) (string, error) {
 // — it hides the sibling target flags once one of them is set. It is shared with
 // the command's tests so they exercise the exact flag-group wiring that ships.
 func registerIssueReorderFlags(cmd *cobra.Command) {
+	cmd.Flags().Bool("within-stage", false, "Move relative to a sibling in the same stage, across status columns")
 	cmd.Flags().String("before", "", "Place the issue directly above this issue (same column)")
 	cmd.Flags().String("after", "", "Place the issue directly below this issue (same column)")
 	cmd.Flags().Bool("top", false, "Move the issue to the top of its status column")
@@ -2726,6 +2729,10 @@ func registerIssueReorderFlags(cmd *cobra.Command) {
 func runIssueReorder(cmd *cobra.Command, args []string) error {
 	before, _ := cmd.Flags().GetString("before")
 	after, _ := cmd.Flags().GetString("after")
+	within, _ := cmd.Flags().GetBool("within-stage")
+	if within && before == "" && after == "" {
+		return fmt.Errorf("--within-stage requires --before or --after")
+	}
 	top, _ := cmd.Flags().GetBool("top")
 	bottom, _ := cmd.Flags().GetBool("bottom")
 
@@ -2798,6 +2805,18 @@ func runIssueReorder(cmd *cobra.Command, args []string) error {
 		if otherRef.ID == issueRef.ID {
 			return fmt.Errorf("cannot reorder issue %s relative to itself", targetDisplay)
 		}
+	}
+
+	if within {
+		side := "before_id"
+		if after != "" {
+			side = "after_id"
+		}
+		if err := client.PostJSON(ctx, "/api/issues/"+url.PathEscape(issueRef.ID)+"/stage-order", map[string]string{side: otherRef.ID}, nil); err != nil {
+			return fmt.Errorf("reorder within stage: %w", err)
+		}
+		fmt.Fprintf(os.Stderr, "Issue %s reordered within its stage.\n", targetDisplay)
+		return issueReorderOutput(cmd, target)
 	}
 
 	// Scope the column to the issue's own project (when it has one) so the

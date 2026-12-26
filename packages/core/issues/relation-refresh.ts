@@ -147,7 +147,7 @@ export function refreshRelationsAfterIssueUpdated(
     citedIds: [issue.id],
     stageParentIds: hierarchyChanged ? [issue.parent_issue_id, payload.prev_parent_issue_id] : [],
   });
-  if (payload.parent_changed) {
+  if (hierarchyChanged) {
     // onIssueUpdated finds the old parent only when this issue is cached.
     const parents = [...idSet([issue.parent_issue_id, payload.prev_parent_issue_id])];
     markForCoalescedRefresh(qc, wsId, [

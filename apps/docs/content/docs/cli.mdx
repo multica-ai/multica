@@ -585,7 +585,7 @@ Migration from CSV parsing: replace `--attachment a,b` with `--attachment a --at
 | | `delete <id>...` | Permanently delete one or more issues | `--yes` skips confirmation; accepts issue keys or full UUIDs; `--dry-run` |
 | | `assign <id>` | Assign or unassign | `--to` (fuzzy name match against members, agents, and squads), `--to-id`, `--unassign`, `--no-start` |
 | | `status <id> <status>` | Change status | `--no-start`, `--duplicate-of` |
-| | `reorder <id>` | Move within a column | |
+| | `reorder <id>` | Move within a column or a stage | `--top`, `--bottom`, `--before <id>`, `--after <id>` · `--within-stage` + `--before <id>` / `--after <id>` (same parent and stage) |
 | | `search <query>` | Search issues | `--limit`, `--include-closed`, `--project` |
 | | `children <id>` | List sub-issues grouped by stage | |
 | | `pull-requests <id>` | List linked PRs | |

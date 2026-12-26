@@ -1508,6 +1508,11 @@ type IssueSourceContextObjectIntent struct {
 	CreatedAt       pgtype.Timestamptz `json:"created_at"`
 }
 
+type IssueStageOrder struct {
+	IssueID pgtype.UUID `json:"issue_id"`
+	Slot    int32       `json:"slot"`
+}
+
 type IssueStatus struct {
 	ID                   pgtype.UUID        `json:"id"`
 	WorkspaceID          pgtype.UUID        `json:"workspace_id"`

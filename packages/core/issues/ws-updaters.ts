@@ -566,6 +566,7 @@ export function onIssueCreated(
     const childrenKey = issueKeys.children(wsId, issue.parent_issue_id);
     markChildListOutdated(qc, childrenKey);
     marks.push({ queryKey: childrenKey }, { queryKey: issueKeys.childProgress(wsId) });
+    if (issue.stage != null) marks.push({ queryKey: issueKeys.childrenByParentsAll(wsId) });
   }
   // Like the projections above, these are server-owned, and every open tab
   // receives every `issue:created` of the workspace: an agent adding several

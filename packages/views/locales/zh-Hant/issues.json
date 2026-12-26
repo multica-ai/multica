@@ -199,6 +199,7 @@
     "none": "無優先順序"
   },
   "stage": {
+    "reorder": "調整 {{identifier}} 在本階段的順序",
     "none": "無階段",
     "placeholder": "輸入階段編號...",
     "invalid": "請輸入 1 到 {{max}} 之間的整數。",

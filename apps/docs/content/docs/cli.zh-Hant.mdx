@@ -553,7 +553,7 @@ CLI 配置檔案包含可代表你訪問 Multica 的令牌。不要提交到倉�
 | | `delete <id>...` | 永久刪除一條或多條任務 | `--yes` 跳過確認；接受任務編號或完整 UUID; `--dry-run` |
 | | `assign <id>` | 指派或取消指派 | `--to`（名稱模糊匹配成員、AI 代理或小隊）、`--to-id`、`--unassign`、`--no-start` |
 | | `status <id> <status>` | 修改狀態 | `--no-start`、`--duplicate-of` |
-| | `reorder <id>` | 在列內移動 | |
+| | `reorder <id>` | 在欄內或階段內移動 | `--top`, `--bottom`, `--before <id>`, `--after <id>` · `--within-stage` + `--before <id>` / `--after <id>` (相同父任務和階段) |
 | | `search <query>` | 搜尋任務 | `--limit`、`--include-closed`、`--project` |
 | | `children <id>` | 按階段分組列出子任務 | |
 | | `pull-requests <id>` | 列出關聯的 PR | |

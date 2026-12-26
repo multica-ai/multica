@@ -161,6 +161,10 @@ Sub-issues can be given a **stage** to advance in batches — 1, 2, 3. A later s
 
 When creating or editing a sub-issue, open **Stage** to choose from stages 1–10 or type a whole number from 1 to 2147483647 and press Enter. The list expands for nearby stages and skips long gaps. Batch menus only offer the listed choices.
 
+Drag a sub-issue by its handle to reorder it within a numbered stage. With the handle focused, press Space, use the arrow keys, then press Space to drop or Escape to cancel. Everyone sees this order across status changes. The default board uses it only among loaded siblings in the same column. Choosing a sort takes precedence. Stage barriers and column positions stay unchanged.
+
+Children start in issue-number order. Changing parent or stage clears the old slot. New children go last. A returning child uses its issue number again, with ties broken by issue number and ID. Unstaged children stay in issue-number order. Use `multica issue reorder MUL-9 --within-stage --before MUL-4` or `--after MUL-4` and check the result with `multica issue children MUL-1`.
+
 ## Views and display settings [#switch-views]
 
 The Issues page offers five layouts — list, board, table, Gantt, and swimlane — filterable by status, assignee, project, and other properties. They all show the same issues.

@@ -22,7 +22,7 @@ import { createLogger } from "../logger";
 import { clearWorkspaceStorage } from "../platform/storage-cleanup";
 import { defaultStorage } from "../platform/storage";
 import { getCurrentWsId, getCurrentSlug } from "../platform/workspace-storage";
-import { issueKeys } from "../issues/queries";
+import { issueKeys, refreshStageOrder } from "../issues/queries";
 import { findCachedIssue } from "../issues/undo";
 import type { SidebarIssuesRequest } from "../issues/sidebar-list";
 import { refreshIssueUnread } from "../issues/unread";
@@ -1408,7 +1408,7 @@ export function useRealtimeSync(
     // Event types handled by specific handlers below -- skip generic refresh
     const specificEvents = new Set([
       "workspace:updated",
-      "issue:updated", "issue:created", "issue:deleted", "issue_attachments:changed", "issue_labels:changed", "issue_unread:changed", "issue_metadata:changed", "issue_properties:changed", "property:created", "property:updated", "inbox:new",
+      "issue:updated", "issue:stage_order_changed", "issue:created", "issue:deleted", "issue_attachments:changed", "issue_labels:changed", "issue_unread:changed", "issue_metadata:changed", "issue_properties:changed", "property:created", "property:updated", "inbox:new",
       "environment:changed", "wakeup:changed",
       "pull_request:linked", "pull_request:updated", "pull_request:unlinked",
       "comment:created", "comment:updated", "comment:deleted",
@@ -1706,6 +1706,13 @@ export function useRealtimeSync(
         filters.push({ queryKey: runtimeKeys.rateLimits(runtimeId) });
       }
       markForCoalescedRefresh(qc, wsId, filters);
+    });
+
+    const unsubStageOrder = ws.on("issue:stage_order_changed", (payload) => {
+      const wsId = getCurrentWsId();
+      if (wsId && payload && typeof payload === "object" && "issue_id" in payload && typeof payload.issue_id === "string") {
+        void refreshStageOrder(qc, wsId, payload.issue_id);
+      }
     });
 
     const unsubIssueUpdated = ws.on("issue:updated", (p) => {
@@ -2796,6 +2803,7 @@ export function useRealtimeSync(
       unsubGitHubInstallationCreated();
       unsubRuntimeRateLimitsUpdated();
       unsubIssueUpdated();
+      unsubStageOrder();
       unsubIssueCreated();
       unsubIssueDeleted();
       unsubIssueAttachmentsChanged();

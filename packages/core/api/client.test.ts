@@ -927,6 +927,25 @@ describe("ApiClient server Table query", () => {
 });
 
 describe("ApiClient issue move intent", () => {
+  it("keeps stage moves separate and accepts older or malformed order envelopes", async () => {
+    const json = (body: unknown) => new Response(JSON.stringify(body), { headers: { "Content-Type": "application/json" } });
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockResolvedValueOnce(json({ stage_order: ["b", "a"] }))
+      .mockResolvedValueOnce(json({ issues: [] }))
+      .mockResolvedValueOnce(json({ stage_order: [123] }));
+    vi.stubGlobal("fetch", fetchMock);
+    const client = new ApiClient("https://api.example.test");
+    await client.moveStageSibling("b", { before_id: "a" });
+    expect(fetchMock).toHaveBeenCalledWith(
+      "https://api.example.test/api/issues/b/stage-order",
+      expect.objectContaining({ method: "POST", body: JSON.stringify({ before_id: "a" }) }),
+    );
+    expect(await client.listStageOrder(["p"])).toEqual(["b", "a"]);
+    expect(await client.listStageOrder(["p"])).toEqual([]);
+    expect(await client.listStageOrder(["p"])).toEqual([]);
+  });
+
   it("posts relative anchors without a client-authored position", async () => {
     const fetchMock = vi.fn().mockResolvedValue(
       new Response(JSON.stringify({ id: "issue-1", position: 15 }), {

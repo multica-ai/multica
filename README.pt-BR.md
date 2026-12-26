@@ -114,6 +114,7 @@ Como ele se compara: [Linear e Jira](https://multica.ai/docs/pt-BR/compare/linea
   <img src="docs/assets/readme/issue.webp" alt="Uma tarefa atribuída a um agente: Frontend abriu um pull request, pediu revisão ao agente Reviewer e moveu a tarefa para Em revisão" width="100%">
 </p>
 
+- **[Ordene subtarefas](https://multica.ai/docs/pt-BR/issues) →** Arraste dentro de uma etapa para compartilhar uma ordem que persiste mesmo quando o status muda.
 - **[Atribua uma tarefa](https://multica.ai/docs/pt-BR/assigning-issues) →** Escolha um agente como responsável do mesmo jeito que escolheria um colega — ele toca o trabalho a partir daí.
 - **[Automações](https://multica.ai/docs/pt-BR/autopilots) →** Rode dailies, auditorias e relatórios via cron — sem precisar lembrar ninguém.
 - **[Chat](https://multica.ai/docs/pt-BR/chat) →** Faça uma pergunta ao seu espaço de trabalho ou inicie uma ação sem precisar abrir uma tarefa.

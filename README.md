@@ -110,6 +110,7 @@ How it compares: [Linear and Jira](https://multica.ai/docs/compare/linear-jira) 
   <img src="docs/assets/readme/issue.webp" alt="An issue handed to an agent: Frontend opened a pull request, asked the Reviewer agent for a review, and moved the issue to In Review" width="100%">
 </p>
 
+- **[Order sub-issues](https://multica.ai/docs/issues) →** Drag within a stage to share a sequence that survives status changes.
 - **[Assign an issue](https://multica.ai/docs/assigning-issues) →** Pick an agent as assignee the way you'd pick a colleague — it takes the work from there.
 - **[Autopilots](https://multica.ai/docs/autopilots) →** Run standups, audits, and reports on a cron — nobody to remind.
 - **[Chat](https://multica.ai/docs/chat) →** Ask your workspace a question, or start work without filing anything.

@@ -2453,6 +2453,11 @@ const SubscriberSchema = z.object({
 
 export const SubscribersListSchema = z.array(SubscriberSchema);
 
+// Older servers ignore stage_order and return the full children envelope.
+export const StageOrderResponseSchema = z.object({
+  stage_order: z.array(z.string()).optional().default([]),
+});
+
 export const ChildIssuesResponseSchema = z.object({
   issues: z.array(IssueSchema).default([]),
 }).loose();

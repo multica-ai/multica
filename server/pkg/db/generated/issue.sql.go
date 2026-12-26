@@ -1418,17 +1418,15 @@ func (q *Queries) IssueHasDuplicates(ctx context.Context, arg IssueHasDuplicates
 }
 
 const listChildIssues = `-- name: ListChildIssues :many
-SELECT id, workspace_id, title, description, status, priority, assignee_type, assignee_id, creator_type, creator_id, parent_issue_id, acceptance_criteria, context_refs, position, due_date, created_at, updated_at, number, project_id, origin_type, origin_id, first_executed_at, start_date, metadata, stage, properties, revision, last_activity_at, triage_state, duplicate_of_issue_id, requester_user_id, description_revision, status_changed_at FROM issue
-WHERE parent_issue_id = $1
-ORDER BY number ASC
+SELECT i.id, i.workspace_id, i.title, i.description, i.status, i.priority, i.assignee_type, i.assignee_id, i.creator_type, i.creator_id, i.parent_issue_id, i.acceptance_criteria, i.context_refs, i.position, i.due_date, i.created_at, i.updated_at, i.number, i.project_id, i.origin_type, i.origin_id, i.first_executed_at, i.start_date, i.metadata, i.stage, i.properties, i.revision, i.last_activity_at, i.triage_state, i.duplicate_of_issue_id, i.requester_user_id, i.description_revision, i.status_changed_at FROM issue i
+LEFT JOIN issue_stage_order o ON o.issue_id = i.id
+WHERE i.parent_issue_id = $1
+ORDER BY COALESCE(o.slot, i.number), i.number, i.id
 `
 
-// Order by number ASC so sub-issues display in stable creation order
-// (oldest first), matching how a parent's plan reads top-to-bottom. The
-// position column is computed per-(workspace, status) by NextTopPosition,
-// not relative to siblings, so ordering by it interleaves children
-// unpredictably across batches and statuses; number is a per-workspace
-// monotonic counter and is sibling-stable.
+// A stage permutes its own issue-number slots. Untouched children keep
+// their creation order even in a mixed list. A rejoining child can share
+// a former slot until the next move, so break ties by number and ID.
 func (q *Queries) ListChildIssues(ctx context.Context, parentIssueID pgtype.UUID) ([]Issue, error) {
 	rows, err := q.db.Query(ctx, listChildIssues, parentIssueID)
 	if err != nil {
@@ -1487,7 +1485,9 @@ const listChildrenByParents = `-- name: ListChildrenByParents :many
 SELECT id, workspace_id, title, description, status, priority, assignee_type, assignee_id, creator_type, creator_id, parent_issue_id, acceptance_criteria, context_refs, position, due_date, created_at, updated_at, number, project_id, origin_type, origin_id, first_executed_at, start_date, metadata, stage, properties, revision, last_activity_at, triage_state, duplicate_of_issue_id, requester_user_id, description_revision, status_changed_at FROM issue
 WHERE workspace_id = $1
   AND parent_issue_id = ANY($2::uuid[])
-ORDER BY parent_issue_id, number ASC
+ORDER BY parent_issue_id,
+         COALESCE((SELECT slot FROM issue_stage_order WHERE issue_id = issue.id), number),
+         number, id
 `
 
 type ListChildrenByParentsParams struct {
@@ -1500,8 +1500,8 @@ type ListChildrenByParentsParams struct {
 // (one request per visible parent lane). Result is grouped client-side by
 // parent_issue_id; the workspace filter is also enforced so callers can't
 // enumerate children of parents in workspaces they don't belong to.
-// Within each parent, order by number ASC for the same sibling-stable
-// creation order as ListChildIssues.
+// Keep the parent index available for an incremental sort of wide batches.
+// The secondary keys match ListChildIssues, including ties on re-entry.
 func (q *Queries) ListChildrenByParents(ctx context.Context, arg ListChildrenByParentsParams) ([]Issue, error) {
 	rows, err := q.db.Query(ctx, listChildrenByParents, arg.WorkspaceID, arg.ParentIds)
 	if err != nil {
@@ -1805,12 +1805,13 @@ func (q *Queries) ListIssueRefsInWorkspace(ctx context.Context, arg ListIssueRef
 const listIssueTreeLevel = `-- name: ListIssueTreeLevel :many
 SELECT id, workspace_id, number, title, status, priority,
        assignee_type, assignee_id, parent_issue_id, project_id, stage
-FROM issue
+FROM issue i
+LEFT JOIN issue_stage_order o ON o.issue_id = i.id
 WHERE workspace_id = $1::uuid
   AND parent_issue_id = ANY($2::uuid[])
   AND ($3::uuid[] IS NULL
        OR NOT (COALESCE(project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY($3::uuid[])))
-ORDER BY number ASC
+ORDER BY COALESCE(o.slot, i.number), i.number, i.id
 LIMIT $4::int
 `
 
@@ -1836,7 +1837,7 @@ type ListIssueTreeLevelRow struct {
 }
 
 // One level of the issue tree walk: the visible children of the given parents
-// within the workspace, in ListChildIssues sibling order (number ASC). The
+// within the workspace, in ListChildIssues sibling order. The
 // caller passes its remaining node budget + 1 as row_limit, so a wide level
 // reads at most one row past the cap and the walk never descends further.
 func (q *Queries) ListIssueTreeLevel(ctx context.Context, arg ListIssueTreeLevelParams) ([]ListIssueTreeLevelRow, error) {

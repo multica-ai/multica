@@ -161,6 +161,10 @@ Subtarefas podem receber uma **etapa** para avançar em lotes — 1, 2, 3. Uma e
 
 Ao criar ou editar uma subtarefa, abra **Etapa** e escolha de 1 a 10 ou digite um número inteiro de 1 a 2147483647 e pressione Enter. A lista se expande conforme as etapas usadas e pula grandes intervalos. Em ações em lote, só é possível escolher entre as opções da lista.
 
+Arraste a alça da subtarefa para mudar a ordem em uma etapa numerada. Pelo teclado, foque a alça, pressione Espaço, use as setas e pressione Espaço para soltar ou Esc para cancelar. A ordem é compartilhada e persiste quando o status muda. Por padrão, o quadro aplica essa ordem apenas às subtarefas do mesmo grupo carregadas na mesma coluna. A ordenação escolhida tem prioridade. As condições de início das etapas e as posições nas colunas permanecem iguais.
+
+As subtarefas começam em ordem numérica. Trocar de tarefa pai ou etapa apaga a posição anterior. As novas vão para o fim. Ao voltar, a subtarefa ocupa a posição do seu número. O número e o ID resolvem empates. As que não têm etapa continuam em ordem numérica. Use `multica issue reorder MUL-9 --within-stage --before MUL-4` ou `--after MUL-4` e confira com `multica issue children MUL-1`.
+
 ## Visualizações e configurações de exibição [#switch-views]
 
 A página Tarefas oferece cinco layouts — lista, quadro, tabela, Gantt e raias — filtráveis por status, responsável, projeto e outras propriedades. Todos exibem as mesmas tarefas.

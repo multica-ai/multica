@@ -395,6 +395,7 @@ import {
   SendChatMessageResponseSchema,
   StartMikaOnboardingResponseSchema,
   ChildIssuesResponseSchema,
+  StageOrderResponseSchema,
   IssueTreeResponseSchema,
   IssueDuplicatesResponseSchema,
   ChildIssueProgressResponseSchema,
@@ -2719,6 +2720,23 @@ export class ApiClient {
       { duplicate_of: null, duplicates: [] },
       { endpoint: "GET /api/issues/:id/duplicates" },
     );
+  }
+
+  async moveStageSibling(id: string, anchor: { before_id: string } | { after_id: string }): Promise<void> {
+    return this.fetch(`/api/issues/${encodeURIComponent(id)}/stage-order`, {
+      method: "POST",
+      body: JSON.stringify(anchor),
+    });
+  }
+
+  async listStageOrder(parentIds: string[], signal?: AbortSignal): Promise<string[]> {
+    const raw = await this.fetch<unknown>(
+      `/api/issues/children?stage_order=true&parent_ids=${parentIds.join(",")}`,
+      { signal },
+    );
+    return parseWithFallback(raw, StageOrderResponseSchema, { stage_order: [] }, {
+      endpoint: "GET /api/issues/children?stage_order=true",
+    }).stage_order;
   }
 
   async listChildIssues(id: string): Promise<{ issues: Issue[] }> {
