@@ -306,6 +306,10 @@ func (c *Client) restGet(ctx context.Context, installationID int64, path string)
 	const maxBody = 8 << 20
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBody+1))
 	if err != nil {
+		// Only the status and headers are reliable after a partial read.
+		if isRateLimited(resp, nil) {
+			return nil, rateLimitFromResponse(resp, c.now())
+		}
 		return nil, errors.New("github REST: failed to read response")
 	}
 	if isRateLimited(resp, body) {

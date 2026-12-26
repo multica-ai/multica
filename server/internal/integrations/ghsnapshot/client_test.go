@@ -337,6 +337,59 @@ func TestRESTErrorsKeepPermissionsSeparateFromRateLimits(t *testing.T) {
 	}
 }
 
+func TestRESTTruncatedResponse(t *testing.T) {
+	now := time.Unix(1000, 0)
+	cases := []struct {
+		name    string
+		status  int
+		headers map[string]string
+		body    string
+		want    time.Duration
+	}{
+		{"too many requests", 429, map[string]string{"Retry-After": "37"}, "private", 37 * time.Second},
+		{"default delay", 429, nil, "private", time.Minute},
+		{"retry after", 403, map[string]string{"Retry-After": "37"}, "private", 37 * time.Second},
+		{"quota exhausted", 403, map[string]string{"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": "1090"}, "private", 90 * time.Second},
+		{"permission denied", 403, nil, "private", 0},
+		{"body alone", 403, nil, `{"message":"secondary rate limit"}`, 0},
+		{"interrupted success", 200, map[string]string{"Retry-After": "37"}, "private", 0},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := snapshotServer(t, func(w http.ResponseWriter, r *http.Request) {
+				for key, value := range tc.headers {
+					w.Header().Set(key, value)
+				}
+				// Force an unexpected EOF even when the bytes form valid JSON.
+				w.Header().Set("Content-Length", "1200")
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte(tc.body))
+			})
+			defer srv.Close()
+			c := newTestClient(t, srv.URL)
+			c.now = func() time.Time { return now }
+			c.tokens[1] = cachedToken{token: "ghs_secret", expiry: now.Add(time.Hour)}
+
+			_, err := FetchPRSnapshot(t.Context(), c, 1, "o", "r", 5)
+			if err == nil {
+				t.Fatal("expected a truncated response error")
+			}
+			if strings.Contains(err.Error(), "ghs_secret") || strings.Contains(err.Error(), tc.body) {
+				t.Fatal("token or response body leaked through error")
+			}
+			var rl *RateLimitError
+			limited := asRateLimit(err, &rl)
+			if tc.want == 0 {
+				if limited || err.Error() != "github REST: failed to read response" {
+					t.Fatalf("got %v, want ordinary read error", err)
+				}
+			} else if !limited || rl.RetryAfter != tc.want {
+				t.Fatalf("got %v, want rate limit of %s", err, tc.want)
+			}
+		})
+	}
+}
+
 func TestRESTRejectsOversizedResponse(t *testing.T) {
 	srv := snapshotServer(t, func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(strings.Repeat(" ", (8<<20)+1)))
