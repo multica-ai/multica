@@ -656,7 +656,7 @@ export const MentionList = forwardRef<MentionListRef, MentionListProps>(
       <div
         role="tablist"
         aria-label={t(($) => $.mention.segment_label)}
-        className="flex shrink-0 gap-1 px-3 pt-2.5"
+        className="flex shrink-0 gap-1 px-3 pt-3"
       >
         {MENTION_SEGMENTS.map((segment) => {
           const active = segment === activeSegment;
@@ -704,7 +704,7 @@ export const MentionList = forwardRef<MentionListRef, MentionListProps>(
       "h-[min(420px,var(--suggestion-available-height,420px))] w-[clamp(360px,calc(100vw-24px),440px)] rounded-lg shadow-menu",
     );
     const footerHints = (
-      <div className="z-10 flex shrink-0 gap-3.5 border-t border-border bg-popover px-4 py-2 text-micro text-muted-foreground">
+      <div className="z-10 flex shrink-0 gap-3 border-t border-border bg-popover px-4 py-2 text-micro text-muted-foreground">
         <span>{t(($) => $.mention.footer_move)}</span>
         <span>{t(($) => $.mention.footer_select)}</span>
         <span>{t(($) => $.mention.footer_segment)}</span>
