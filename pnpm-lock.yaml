@@ -240,6 +240,9 @@ patchedDependencies:
   '@tiptap/y-tiptap@3.3.1':
     hash: 14d7ede9660b3b5d4a79d087e330a430d8ad458dfcaeca5dacba6e5a9f1d7bdd
     path: patches/@tiptap__y-tiptap@3.3.1.patch
+  docx-preview@0.4.1:
+    hash: 97ab897460115e26efcb6f2d4533d1e9b032de9c4e0164eff6b75f44c17957d1
+    path: patches/docx-preview@0.4.1.patch
   expo-modules-core@57.0.21:
     hash: 52e0bb7a9afc2d62b773afaf938f3be85fde749ce4047635e71547c1ba8cde0e
     path: apps/mobile/patches/expo-modules-core@57.0.21.patch
@@ -1365,7 +1368,7 @@ importers:
         version: 1.1.1(@types/react-dom@19.2.3(@types/react@19.2.14))(@types/react@19.2.14)(react-dom@19.2.3(react@19.2.3))(react@19.2.3)
       docx-preview:
         specifier: ^0.4.1
-        version: 0.4.1
+        version: 0.4.1(patch_hash=97ab897460115e26efcb6f2d4533d1e9b032de9c4e0164eff6b75f44c17957d1)
       dompurify:
         specifier: ^3.5.1
         version: 3.5.1
@@ -18586,7 +18589,7 @@ snapshots:
     dependencies:
       esutils: 2.0.3
 
-  docx-preview@0.4.1:
+  docx-preview@0.4.1(patch_hash=97ab897460115e26efcb6f2d4533d1e9b032de9c4e0164eff6b75f44c17957d1):
     dependencies:
       jszip: 3.10.2
 
