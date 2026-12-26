@@ -218,6 +218,14 @@
     "auto_open_in_desktop": {
       "title": "Abrir links automaticamente no desktop",
       "hint": "Abre automaticamente no Multica Desktop links de tarefas, chats, projetos e documentos abertos fora do navegador. Salvo neste navegador."
+    },
+    "open_file": {
+      "title": "Abrir arquivos com",
+      "hint": "Usado ao abrir um arquivo a partir do diff de uma execução. Salvo neste dispositivo.",
+      "desktop_only": "Disponível somente no app para desktop.",
+      "finder": "Finder",
+      "explorer": "Explorador de Arquivos",
+      "file_manager": "Gerenciador de arquivos"
     }
   },
   "appearance": {
