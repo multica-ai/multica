@@ -343,6 +343,8 @@ describe("PullRequestList sidebar rows", () => {
     expect(a).toHaveTextContent("widget#42");
     expect(b).toHaveTextContent("gadget#7");
     expect(screen.queryByText(/acme\//)).not.toBeInTheDocument();
+    expect(screen.getByText("widget")).toHaveClass("truncate");
+    expect(screen.getByText("#42")).toHaveClass("shrink-0");
   });
 
   it("hides the diff size when all stats are 0 (legacy backend)", async () => {
@@ -358,9 +360,32 @@ describe("PullRequestList sidebar rows", () => {
     renderList();
     await waitForRender();
     const diff = screen.getByTestId("pull-request-diff");
+    expect(diff).toHaveClass("shrink-0");
     expect(within(diff).getByText("+6.7k")).toHaveClass("text-success");
     expect(within(diff).getByText("−6")).toHaveClass("text-destructive");
     expect(screen.getByTestId("pull-request-row")).not.toHaveTextContent("119 files");
+  });
+
+  it("lets the diff wrap away on its own instead of squeezing the number", async () => {
+    // Nested in the number's shrinkable group, a narrow row drew the diff
+    // over the number; as a sibling it wraps whole onto the clipped line.
+    mockPRs = [makePR({ number: 11590, additions: 500, deletions: 22 })];
+    renderList();
+    await waitForRender();
+    const line = screen.getByTestId("pull-request-diff").parentElement!;
+    expect(line).toHaveClass("flex-wrap", "overflow-hidden");
+    expect(screen.getByText("#11590").parentElement).toBe(line);
+  });
+
+  it("gives the repo name only leftover room, so it truncates before the diff wraps", async () => {
+    mockPRs = [
+      makePR({ id: "a", number: 42, additions: 5, deletions: 1 }),
+      makePR({ id: "b", number: 7, repo_name: "gadget" }),
+    ];
+    renderList();
+    await waitForRender();
+    expect(screen.getByText("widget")).toHaveClass("basis-0", "grow", "max-w-fit", "truncate");
+    expect(screen.getByText("widget").parentElement).toBe(screen.getByTestId("pull-request-diff").parentElement);
   });
 
   it.each([

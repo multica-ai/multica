@@ -5,6 +5,7 @@ import { DEFAULT_APPEARANCE, useAppearanceStore } from "@multica/core/appearance
 import {
   PanelBody,
   PanelDisclosure,
+  PanelHeader,
   PanelScrollFadeContext,
   PanelStickyCollapse,
   keepCollapsedTargetInView,
@@ -43,6 +44,23 @@ describe("PanelBody scroll fade", () => {
       </PanelScrollFadeContext.Provider>,
     );
     expect(scroller()).not.toHaveAttribute("style");
+  });
+
+  it("reserves a stable vertical scrollbar gutter and aligns PanelHeader trailing padding", () => {
+    render(
+      <>
+        <PanelHeader title="Work">
+          <button type="button">Add</button>
+        </PanelHeader>
+        <PanelBody>
+          <span>rows</span>
+        </PanelBody>
+      </>,
+    );
+    expect(scroller()).toHaveClass("overflow-x-hidden", "overflow-y-auto", "scrollbar-gutter-panel", "after:h-4");
+    expect(scroller()).not.toHaveClass("px-2");
+    const header = screen.getByRole("heading", { name: "Work" }).closest("div")!.parentElement!;
+    expect(header).toHaveClass("pe-panel-header");
   });
 });
 

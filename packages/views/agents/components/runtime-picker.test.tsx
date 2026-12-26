@@ -81,11 +81,16 @@ describe("RuntimePicker (creation studio)", () => {
   beforeEach(() => cleanup());
   afterEach(() => cleanup());
 
-  it("shows the selected runtime name and opens the list on click", () => {
+  it("truncates long runtime names and opens the list on click", () => {
+    // Same flex-row truncation contract as ModelDropdown: the label needs
+    // min-w-0 or it overflows the picker when names grow long.
     const longName = `Claude (${"very-long-host-name-".repeat(12)}.local)`;
     const runtimes = [makeRuntime({ id: "rt-long", name: longName })];
     const { container } = renderPicker({ runtimes, selectedRuntimeId: "rt-long" });
-    expect(trigger(container).textContent).toContain(longName);
+    const label = trigger(container).querySelector("span.truncate");
+    expect(label?.textContent).toBe(longName);
+    expect(label?.className).toContain("min-w-0");
+
     fireEvent.click(trigger(container));
     expect(trigger(container).getAttribute("aria-expanded")).toBe("true");
   });
