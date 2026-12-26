@@ -125,6 +125,9 @@ type DiskUsageReport struct {
 type DiskUsageRoot struct {
 	Profile string
 	Root    string
+	// OmitIfEmpty hides a namespace only after excluding separately scanned roots.
+	// Default and configured profiles retain their empty reports.
+	OmitIfEmpty bool `json:"-"`
 }
 
 // RootDiskUsage is one root's report inside an AggregateDiskUsageReport.
@@ -184,6 +187,9 @@ func ScanDiskUsageRoots(roots []DiskUsageRoot, artifactPatterns []string) (Aggre
 		report, err := scanDiskUsage(r.Root, artifactPatterns, excluded)
 		if err != nil {
 			return agg, err
+		}
+		if r.OmitIfEmpty && report.TotalTaskCount == 0 && report.RepoCacheCount == 0 && report.TrashEntryCount == 0 {
+			continue
 		}
 		agg.Roots = append(agg.Roots, RootDiskUsage{Profile: r.Profile, Report: report})
 		agg.TotalTaskCount += report.TotalTaskCount
