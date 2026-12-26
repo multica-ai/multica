@@ -21,7 +21,8 @@
   },
   "member_type": {
     "agent": "AI 代理",
-    "member": "成員"
+    "member": "成員",
+    "squad": "小隊"
   },
   "archive_dialog": {
     "title": "歸檔這個小隊？",
@@ -36,17 +37,18 @@
   },
   "add_member_dialog": {
     "title": "新增成員",
-    "description": "可選擇工作區成員或 AI 代理。",
+    "description": "可選擇工作區成員、AI 代理或小隊。",
     "label_member": "成員",
     "label_role": "角色",
     "label_optional": "（可選）",
     "cancel": "取消",
-    "select_target": "選擇成員或 AI 代理",
-    "search_placeholder": "搜尋成員或 AI 代理...",
+    "select_target": "選擇成員、AI 代理或小隊",
+    "search_placeholder": "搜尋成員、AI 代理或小隊...",
     "members_section": "成員",
     "agents_section": "AI 代理",
     "role_placeholder": "例如：審查者、前端負責人",
-    "add": "新增"
+    "add": "新增",
+    "squads_section": "小隊"
   },
   "role_editor": {
     "empty": "新增角色…",
@@ -60,7 +62,7 @@
     "section_title": "成員",
     "add_member_button": "新增成員",
     "empty_title": "還沒有成員",
-    "empty_description": "加入 AI 代理或成員後，指派給這個小隊的任務會由他們接手。",
+    "empty_description": "加入 AI 代理、成員或小隊後，指派給這個小隊的任務會由他們接手。",
     "create_agent_button": "建立 AI 代理",
     "leader_chip": "隊長",
     "view_agent_tooltip": "開啟 AI 代理詳情",

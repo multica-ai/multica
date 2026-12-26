@@ -131,7 +131,7 @@ function LeaderCell({
   );
 }
 
-// Polymorphic member avatar stack (agent + human members), driven by the
+// Polymorphic member avatar stack (agents, people, and nested squads), driven by the
 // list payload's member_preview / member_count. NOT AgentAvatarStack, which
 // is agent-only.
 function MembersCell({ squad }: { squad: Squad }) {
@@ -151,7 +151,7 @@ function MembersCell({ squad }: { squad: Squad }) {
               actorType={m.member_type}
               actorId={m.member_id}
               size="sm"
-              enableHoverCard={m.member_type === "agent"}
+              enableHoverCard={m.member_type !== "member"}
             />
           </span>
         ))}

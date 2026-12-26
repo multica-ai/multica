@@ -76,6 +76,30 @@ func TestRunSquadMemberSetRolePatchesRole(t *testing.T) {
 	}
 }
 
+func TestRunSquadMemberAddAcceptsNestedSquad(t *testing.T) {
+	var gotBody map[string]any
+	squadTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if err := json.NewDecoder(r.Body).Decode(&gotBody); err != nil {
+			t.Fatalf("decode request body: %v", err)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"member_type": "squad", "member_id": "child-squad"})
+	})
+
+	cmd := newSquadTestCmd("add", map[string]string{
+		"member-id": "child-squad",
+		"type":      "squad",
+		"role":      "",
+		"output":    "json",
+	})
+	if err := runSquadMemberAdd(cmd, []string{"parent-squad"}); err != nil {
+		t.Fatalf("runSquadMemberAdd: %v", err)
+	}
+	if gotBody["member_type"] != "squad" || gotBody["member_id"] != "child-squad" {
+		t.Fatalf("request body = %#v, want nested squad membership", gotBody)
+	}
+}
+
 func newSquadTestCmd(use string, flags map[string]string) *cobra.Command {
 	cmd := &cobra.Command{Use: use}
 	for _, name := range []string{"server-url", "workspace-id", "profile"} {
@@ -155,7 +179,9 @@ func TestRunSquadBriefs(t *testing.T) {
 			},
 		})
 	})
-	newCmd := func() *cobra.Command { return newSquadTestCmd("briefs", map[string]string{"agent": "", "output": "table"}) }
+	newCmd := func() *cobra.Command {
+		return newSquadTestCmd("briefs", map[string]string{"agent": "", "output": "table"})
+	}
 
 	t.Run("table prints every agent", func(t *testing.T) {
 		out, err := captureStdout(t, func() error { return runSquadBriefs(newCmd(), []string{"squad-123"}) })

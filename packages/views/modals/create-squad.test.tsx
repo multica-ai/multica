@@ -22,6 +22,7 @@ const OTHER = "user-other";
 const mocks = vi.hoisted(() => ({
   agents: [] as Agent[],
   members: [] as MemberWithUser[],
+  squads: [] as Squad[],
   createSquad: vi.fn(),
   addSquadMember: vi.fn(),
   navigationPush: vi.fn(),
@@ -40,6 +41,9 @@ vi.mock("@tanstack/react-query", () => ({
     if (Array.isArray(key) && key.includes("members")) {
       return { data: mocks.members };
     }
+    if (Array.isArray(key) && key.includes("squads")) {
+      return { data: mocks.squads };
+    }
     return { data: [] };
   },
   useQueryClient: () => ({ invalidateQueries: mocks.invalidate }),
@@ -48,6 +52,7 @@ vi.mock("@tanstack/react-query", () => ({
 vi.mock("@multica/core/workspace/queries", () => ({
   agentListOptions: () => ({ queryKey: ["agents"] }),
   memberListOptions: () => ({ queryKey: ["members"] }),
+  squadListOptions: () => ({ queryKey: ["squads"] }),
   workspaceKeys: { squads: (id: string) => ["squads", id] },
 }));
 
@@ -271,6 +276,8 @@ describe("CreateSquadModal", () => {
     vi.clearAllMocks();
     mocks.agents = [otherAgent, myAgent, myAgent2];
     mocks.members = [wsMember];
+    mocks.squads = [];
+    mocks.addSquadMember.mockReset().mockResolvedValue({});
   });
 
   it("supports the non-native members trigger without button warnings", () => {
@@ -435,6 +442,37 @@ describe("CreateSquadModal", () => {
     expect(mocks.addSquadMember).not.toHaveBeenCalled();
     expect(mocks.toastWarning).not.toHaveBeenCalled();
     expect(mocks.navigationPush).toHaveBeenCalledWith("/test-ws/squads/sq-1");
+  });
+
+  it("adds an existing squad as a nested member", async () => {
+    mocks.squads = [makeSquad({ id: "sq-child", name: "Child Squad" })];
+    renderModal();
+    fireEvent.click(firstMatch("MineAgentOne"));
+    fireEvent.change(screen.getByPlaceholderText(/e\.g\. Frontend Team/i), {
+      target: { value: "Parent Squad" },
+    });
+    fireEvent.click(screen.getByRole("combobox"));
+    fireEvent.click(screen.getByText("Child Squad"));
+
+    mocks.createSquad.mockResolvedValue(makeSquad({ id: "sq-parent" }));
+    fireEvent.click(getSubmitButton());
+
+    await waitFor(() => {
+      expect(mocks.addSquadMember).toHaveBeenCalledWith("sq-parent", {
+        member_type: "squad",
+        member_id: "sq-child",
+      });
+    });
+  });
+
+  it("does not offer a squad whose leader is not available to the creator", () => {
+    mocks.squads = [
+      makeSquad({ id: "sq-hidden", name: "Hidden Squad", leader_id: "agent-hidden" }),
+    ];
+
+    renderModal();
+
+    expect(screen.queryByText("Hidden Squad")).not.toBeInTheDocument();
   });
 
   it("on success with partial member failure shows success + warning toasts and still navigates", async () => {

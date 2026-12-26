@@ -2,7 +2,7 @@ import { useImperativeHandle, type Ref } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { act, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { Issue, Squad, SquadMember, SquadMemberStatus } from "@multica/core/types";
+import type { Issue, Squad, SquadMember, SquadMemberStatus, SquadMemberType } from "@multica/core/types";
 import { renderWithI18n } from "../../test/i18n";
 import { NavigationProvider, type NavigationAdapter } from "../../navigation";
 import { SquadDetailPage } from "./squad-detail-page";
@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
   openModal: vi.fn(),
   copyText: vi.fn(),
   api: {
+    addSquadMember: vi.fn(),
     updateSquad: vi.fn(),
     deleteSquad: vi.fn(),
     removeSquadMember: vi.fn(),
@@ -39,6 +40,7 @@ vi.mock("@tanstack/react-query", () => ({
 vi.mock("@multica/core/workspace/queries", () => ({
   agentListOptions: () => ({ queryKey: ["agents"] }),
   memberListOptions: () => ({ queryKey: ["members"] }),
+  squadListOptions: () => ({ queryKey: ["squads"] }),
   squadMemberStatusOptions: () => ({ queryKey: ["member-status"] }),
   squadBriefsOptions: () => ({ queryKey: ["briefs"] }),
   workspaceKeys: { squads: () => ["squads"], squadBriefs: () => ["briefs"] },
@@ -55,6 +57,7 @@ vi.mock("@multica/core/paths", () => ({
     squads: () => "/acme/squads",
     newAgent: () => "/acme/agents/new",
     agentDetail: (id: string) => `/acme/agents/${id}`,
+    squadDetail: (id: string) => `/acme/squads/${id}`,
     issueDetail: (id: string) => `/acme/issues/${id}`,
   }),
 }));
@@ -140,11 +143,18 @@ const SQUAD: Squad = {
   archived_by: null,
 };
 
-function member(id: string, type: "agent" | "member", role = ""): SquadMember {
+function member(id: string, type: SquadMemberType, role = ""): SquadMember {
   return { id: `m-${id}`, squad_id: "sq-1", member_type: type, member_id: id, role, created_at: SQUAD.created_at };
 }
 
 const MEMBERS = [member("agent-lead", "agent", "Coordinator"), member("agent-2", "agent"), member("creator", "member")];
+
+const CHILD_SQUAD: Squad = {
+  ...SQUAD,
+  id: "sq-child",
+  name: "Child Squad",
+  leader_id: "agent-child",
+};
 
 const STATUSES: SquadMemberStatus[] = [
   {
@@ -169,6 +179,7 @@ const ISSUE = {
 function seed(squad: Squad | undefined = SQUAD, extra: Record<string, QueryResult> = {}) {
   mocks.queries = {
     "squads/sq-1": { data: squad },
+    squads: { data: [squad, CHILD_SQUAD] },
     "squads/sq-1/members": { data: MEMBERS },
     "member-status": { data: { members: STATUSES } },
     "squads/sq-1/recent-issues": { data: { issues: [ISSUE], total: 1 } },
@@ -185,6 +196,7 @@ function seed(squad: Squad | undefined = SQUAD, extra: Record<string, QueryResul
       data: [
         { id: "agent-lead", name: "Lambda", archived_at: null },
         { id: "agent-2", name: "Kappa", archived_at: null },
+        { id: "agent-child", name: "Child Leader", archived_at: null },
       ],
     },
     members: {
@@ -225,6 +237,7 @@ beforeEach(() => {
   mocks.openModal.mockReset();
   mocks.copyText.mockReset().mockResolvedValue(true);
   mocks.api.updateSquad.mockReset().mockResolvedValue(SQUAD);
+  mocks.api.addSquadMember.mockReset().mockResolvedValue({});
   mocks.api.deleteSquad.mockReset().mockResolvedValue(undefined);
   mocks.api.removeSquadMember.mockReset().mockResolvedValue(undefined);
 });
@@ -313,6 +326,61 @@ describe("SquadDetailPage", () => {
       member_type: "member",
       member_id: "creator",
     });
+  });
+
+  it("renders a nested squad with its name and removes it by squad type", async () => {
+    const user = userEvent.setup();
+    seed(SQUAD, {
+      "squads/sq-1/members": { data: [...MEMBERS, member("sq-child", "squad", "Delivery")] },
+    });
+    renderPage();
+
+    const members = section("Members");
+    expect(within(members).getByText("Child Squad")).toBeInTheDocument();
+    expect(within(members).getByText("Squad")).toBeInTheDocument();
+
+    await user.click(within(members).getByRole("button", { name: "Actions for Child Squad" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Remove from squad" }));
+    expect(mocks.api.removeSquadMember).toHaveBeenCalledWith("sq-1", {
+      member_type: "squad",
+      member_id: "sq-child",
+    });
+  });
+
+  it("offers another squad in Add member and submits it with squad membership data", async () => {
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.click(within(section("Members")).getByRole("button", { name: "Add member" }));
+    await user.click(screen.getByRole("button", { name: "Select a member, agent, or squad" }));
+    await user.click(screen.getByText("Child Squad"));
+    await user.type(screen.getByPlaceholderText(/Reviewer, Frontend Lead/), "Delivery");
+    await user.click(screen.getByRole("button", { name: "Add" }));
+
+    expect(mocks.api.addSquadMember).toHaveBeenCalledWith("sq-1", {
+      member_type: "squad",
+      member_id: "sq-child",
+      role: "Delivery",
+    });
+  });
+
+  it("does not offer a nested squad whose leader is archived", async () => {
+    const user = userEvent.setup();
+    seed(SQUAD, {
+      agents: {
+        data: [
+          { id: "agent-lead", name: "Lambda", archived_at: null },
+          { id: "agent-2", name: "Kappa", archived_at: null },
+          { id: "agent-child", name: "Child Leader", archived_at: SQUAD.created_at },
+        ],
+      },
+    });
+    renderPage();
+
+    await user.click(within(section("Members")).getByRole("button", { name: "Add member" }));
+    await user.click(screen.getByRole("button", { name: "Select a member, agent, or squad" }));
+
+    expect(screen.queryByText("Child Squad")).not.toBeInTheDocument();
   });
 
   it("switches how members hand off and previews what they receive", async () => {

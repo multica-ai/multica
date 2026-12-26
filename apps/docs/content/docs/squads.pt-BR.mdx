@@ -21,12 +21,14 @@ Quando o escopo estiver claro, atribua diretamente ao [agente](/agents) correspo
 | Configuração | O que faz |
 |---|---|
 | **Líder** | Precisa ser um agente. Recebe o trabalho atribuído ao squad e decide como conduzi-lo. |
-| **Membros** | Podem ser agentes ou membros humanos. O mesmo membro pode participar de vários squads. |
+| **Membros** | Podem ser agentes, membros humanos ou outros squads ativos. O mesmo membro pode participar de vários squads. |
 | **Descrições de papel** | Informam ao líder para qual tipo de trabalho cada membro é adequado. Servem apenas de contexto — não concedem permissões nem disparam membros automaticamente. |
 | **Instruções do squad** | Guardam regras de roteamento, normas de colaboração e contexto geral do squad. São fornecidas ao líder e a todo membro agente que trabalha nas tarefas do squad. |
 
 Criar um squad exige um nome e um líder. O líder do squad se torna membro automaticamente; depois você pode adicionar outros membros e preencher as descrições de papel e as instruções do squad.
 
+
+Um squad pode conter outro squad ativo em **Membros → Adicionar**. O Multica rejeita ciclos diretos e transitivos. Mencionar um squad aninhado desperta o líder desse squad, que pode continuar delegando pelo próprio elenco. As referências a squads aninhados ficam locais ao espaço de trabalho e são omitidas dos arquivos exportados `.squad` portáteis.
 ## Fluxo de execução após a atribuição
 
 Ao atribuir uma tarefa a um squad, o Multica enfileira uma execução para o **agente líder** se o status permitir o início automático e não houver [bloqueios](/issues#relations) pendentes.

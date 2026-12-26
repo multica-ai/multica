@@ -1576,16 +1576,18 @@ describe("SquadListSchema member preview drift", () => {
     const parsed = SquadListSchema.parse([
       {
         ...baseSquad,
-        member_count: 2,
+        member_count: 3,
         member_preview: [
           { member_type: "agent", member_id: "agent-1", role: "leader" },
           { member_type: "member", member_id: "user-2", role: "member" },
+          { member_type: "squad", member_id: "squad-3", role: "delivery" },
         ],
       },
     ]);
-    expect(parsed[0]?.member_count).toBe(2);
-    expect(parsed[0]?.member_preview).toHaveLength(2);
+    expect(parsed[0]?.member_count).toBe(3);
+    expect(parsed[0]?.member_preview).toHaveLength(3);
     expect(parsed[0]?.member_preview?.[0]?.role).toBe("leader");
+    expect(parsed[0]?.member_preview?.[2]?.member_type).toBe("squad");
   });
 
   it("treats a squad from an older backend as leader handoff", () => {

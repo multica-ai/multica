@@ -406,7 +406,7 @@ func squadRosterRows(ctx context.Context, q *db.Queries, squad db.Squad, members
 		if m.MemberType == "agent" && slices.Contains(exclude, util.UUIDToString(m.MemberID)) {
 			continue
 		}
-		row, skipReason, err := renderMemberRow(ctx, q, m, skillNamesByAgentID, skillsLoaded)
+		row, skipReason, err := renderMemberRow(ctx, q, squad, m, skillNamesByAgentID, skillsLoaded)
 		if err != nil {
 			return nil, err
 		}
@@ -457,7 +457,7 @@ func loadSquadMemberSkillNames(ctx context.Context, q *db.Queries, members []db.
 
 // renderMemberRow renders a single roster row, or returns why the member
 // cannot take work. err means the member's record could not be read.
-func renderMemberRow(ctx context.Context, q *db.Queries, m db.SquadMember, skillNamesByAgentID map[string][]string, skillsLoaded bool) (row, skipReason string, err error) {
+func renderMemberRow(ctx context.Context, q *db.Queries, squad db.Squad, m db.SquadMember, skillNamesByAgentID map[string][]string, skillsLoaded bool) (row, skipReason string, err error) {
 	id := util.UUIDToString(m.MemberID)
 	role := strings.TrimSpace(m.Role)
 	switch m.MemberType {
@@ -487,6 +487,37 @@ func renderMemberRow(ctx context.Context, q *db.Queries, m db.SquadMember, skill
 		// the product — see util.MentionRe and frontend mention payloads).
 		// Humans have no Multica skills, so no skills segment is rendered.
 		return formatRosterRow(user.Name, "member (human)", role, "", formatMention(user.Name, "member", id)), "", nil
+	case "squad":
+		child, err := q.GetSquadInWorkspace(ctx, db.GetSquadInWorkspaceParams{
+			ID:          m.MemberID,
+			WorkspaceID: squad.WorkspaceID,
+		})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return "", "deleted", nil
+		}
+		if err != nil {
+			return "", "", fmt.Errorf("load nested squad member %s: %w", id, err)
+		}
+		if child.ArchivedAt.Valid {
+			return "", "archived", nil
+		}
+		leader, err := q.GetAgentInWorkspace(ctx, db.GetAgentInWorkspaceParams{
+			ID:          child.LeaderID,
+			WorkspaceID: squad.WorkspaceID,
+		})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return "", "deleted", nil
+		}
+		if err != nil {
+			return "", "", fmt.Errorf("load nested squad leader %s: %w", id, err)
+		}
+		if leader.ArchivedAt.Valid {
+			return "", "archived", nil
+		}
+		// Mentioning the nested squad wakes its leader. The leader then reads
+		// that squad's own roster and delegates recursively, so the parent does
+		// not need to flatten the child's members into its prompt.
+		return formatRosterRow(child.Name, "squad", role, "", formatMention(child.Name, "squad", id)), "", nil
 	default:
 		return "", "unsupported_type", nil
 	}

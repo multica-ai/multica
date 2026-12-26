@@ -21,7 +21,8 @@
   },
   "member_type": {
     "agent": "智能体",
-    "member": "成员"
+    "member": "成员",
+    "squad": "小队"
   },
   "archive_dialog": {
     "title": "归档这个小队？",
@@ -36,17 +37,18 @@
   },
   "add_member_dialog": {
     "title": "添加成员",
-    "description": "可选择工作区成员或智能体。",
+    "description": "可选择工作区成员、智能体或小队。",
     "label_member": "成员",
     "label_role": "角色",
     "label_optional": "（可选）",
     "cancel": "取消",
-    "select_target": "选择成员或智能体",
-    "search_placeholder": "搜索成员或智能体...",
+    "select_target": "选择成员、智能体或小队",
+    "search_placeholder": "搜索成员、智能体或小队...",
     "members_section": "成员",
     "agents_section": "智能体",
     "role_placeholder": "例如：审查者、前端负责人",
-    "add": "添加"
+    "add": "添加",
+    "squads_section": "小队"
   },
   "role_editor": {
     "empty": "添加角色...",
@@ -60,7 +62,7 @@
     "section_title": "成员",
     "add_member_button": "添加成员",
     "empty_title": "还没有成员",
-    "empty_description": "添加智能体或成员后，分配给这个小队的任务会由他们接手。",
+    "empty_description": "添加智能体、成员或小队后，分配给这个小队的任务会由他们接手。",
     "create_agent_button": "创建智能体",
     "leader_chip": "队长",
     "view_agent_tooltip": "打开智能体详情",
