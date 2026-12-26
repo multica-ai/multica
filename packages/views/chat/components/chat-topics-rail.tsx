@@ -186,7 +186,7 @@ export function ChatTopicsSplit({
             <AnimatedRightSidebar
               open={desktop.open}
               contentRef={desktop.contentRef}
-              contentClassName="flex min-h-full flex-col px-2 pt-2.5 pb-4"
+              contentClassName="flex min-h-full flex-col px-2 pt-3 pb-4"
             >
               {rail}
             </AnimatedRightSidebar>
