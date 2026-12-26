@@ -3688,6 +3688,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     const cancel = scrollToTimelineComment({
       container, virtualizer: virtuosoRef.current,
       index: targetIdx, commentId: landingId,
+      settleRoot: landingId === targetId && rootId === targetId && items[targetIdx]?.kind === "comment",
       onMounted: () => {
         landedCommentIdRef.current = landingId;
         setLandingAligned(true);

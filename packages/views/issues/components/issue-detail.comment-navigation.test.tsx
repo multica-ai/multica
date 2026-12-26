@@ -225,6 +225,7 @@ describe("IssueDetail (comment navigation)", () => {
       let interrupt: (() => void) | null = null;
       let alignedReads = 0;
       let interrupted = false;
+      const scrollHeight = vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(2000);
       const rect = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
         const container = this.closest<HTMLElement>("[data-tab-scroll-root]");
         if (this === container) return new DOMRect(0, 0, 400, 200);
@@ -256,6 +257,7 @@ describe("IssueDetail (comment navigation)", () => {
         await waitFor(() => expect(container.scrollTop).toBe(534), { timeout: 2000 });
       } finally {
         rect.mockRestore();
+        scrollHeight.mockRestore();
       }
     });
 

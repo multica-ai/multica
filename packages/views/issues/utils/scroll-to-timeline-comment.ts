@@ -76,7 +76,7 @@ export function revealTimelineList(
 
 /** Reveal a nested anchor before aligning it against measured reply content. */
 export function scrollToTimelineComment({
-  container, virtualizer, index, commentId, selector, align = "center", offset, onMounted, onComplete, onUserCancel,
+  container, virtualizer, index, commentId, selector, align = "center", offset, settleRoot = false, onMounted, onComplete, onUserCancel,
 }: {
   container: HTMLElement;
   virtualizer: VirtuosoHandle | null;
@@ -88,6 +88,8 @@ export function scrollToTimelineComment({
   align?: "center" | "start";
   /** Target top relative to the viewport; omitted to use `align`. */
   offset?: number;
+  /** Wait for a measured quiet interval and visible image layout on root deep links. */
+  settleRoot?: boolean;
   onMounted?: () => void;
   onComplete?: () => void;
   /** Called if the user scrolls or interacts before the landing settles. */
@@ -98,6 +100,8 @@ export function scrollToTimelineComment({
   let frames = 0;
   let settledFrames = 0;
   let last = -1;
+  let quietSince: number | null = null;
+  const rootDeadline = performance.now() + 2500;
   let cancelled = false;
   let mounted = false;
   const stop = () => {
@@ -149,8 +153,9 @@ export function scrollToTimelineComment({
     }
     // Native scrollIntoView also scrolls ancestors and can move the desktop
     // shell offscreen (#3929). Only the timeline owns this scroll.
-    container.scrollTop = target;
-    return target;
+    const clampedTarget = settleRoot ? Math.min(target, Math.max(0, container.scrollHeight - container.clientHeight)) : target;
+    container.scrollTop = clampedTarget;
+    return clampedTarget;
   };
   const findComment = () => container.querySelector<HTMLElement>(`[id="comment-${commentId}"]`);
   const findAnchor = () => (selector ? container.querySelector<HTMLElement>(selector) : findComment());
@@ -167,7 +172,7 @@ export function scrollToTimelineComment({
       // viewport (MUL-12051).
       const comment = el ?? findComment();
       if (comment) alignTarget(comment, true);
-      if (++mountFrames < 60) rafId = requestAnimationFrame(land);
+      if (settleRoot ? performance.now() < rootDeadline : ++mountFrames < 60) rafId = requestAnimationFrame(land);
       else finish();
       return;
     }
@@ -180,13 +185,27 @@ export function scrollToTimelineComment({
       // timeline to the top and pass for a settled landing (MUL-9068).
       const current = findAnchor();
       if (!current || current.dataset.virtualThreadMounted === "false") {
-        if (++frames >= 30) { finish(); return; }
+        quietSince = null;
+        if (settleRoot ? performance.now() >= rootDeadline : ++frames >= 30) { finish(); return; }
         if (!current && !findComment()) virtualizer?.scrollIntoView({ index, align: rowAlign, done: queueLanding });
         queueLanding();
         return;
       }
       const target = alignTarget(current);
-      if (Math.abs(target - last) <= 1) {
+      if (settleRoot) {
+        const now = performance.now();
+        const viewport = container.getBoundingClientRect();
+        const hasPendingImage = Array.from(current.querySelectorAll("img")).some((img) => {
+          if (img.complete) return false;
+          if (img.loading !== "lazy") return true;
+          const rect = img.getBoundingClientRect();
+          return rect.bottom > viewport.top && rect.top < viewport.bottom;
+        });
+        const aligned = Math.abs(container.scrollTop - target) <= 1;
+        if (aligned && Math.abs(target - last) <= 1 && !hasPendingImage) quietSince ??= now;
+        else quietSince = null;
+        if (now >= rootDeadline || (quietSince !== null && now - quietSince >= 160)) { finish(); return; }
+      } else if (Math.abs(target - last) <= 1) {
         if (++settledFrames >= 3 || ++frames >= 30) { finish(); return; }
       } else {
         settledFrames = 0;
