@@ -1,4 +1,10 @@
-import { act, render, screen } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { ApiClient, setApiInstance } from "@multica/core/api";
+import { IssueViewSchema } from "@multica/core/api/schemas";
+import { createAuthStore, registerAuthStore } from "@multica/core/auth";
+import { defaultStorage, setCurrentWorkspace } from "@multica/core/platform";
+import type { User } from "@multica/core/types";
+import { act, render as renderPage, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useActiveIssueViewStore } from "@multica/core/issue-views/active-view-store";
 import { getActiveTab, useTabStore } from "@/stores/tab-store";
@@ -7,12 +13,15 @@ vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws-1" }));
 vi.mock("@/stores/window-overlay-store", () => ({
   useWindowOverlayStore: Object.assign(() => null, { getState: () => ({ overlay: null, open: vi.fn(), close: vi.fn() }) }),
 }));
-vi.mock("@multica/core/auth", () => ({
-  useAuthStore: Object.assign(() => null, { getState: () => ({ logout: vi.fn() }) }),
-}));
-
 import { DesktopNavigationProvider } from "./navigation";
 import { IssueViewUrlSync, __resetIssueViewTabsForTests, initIssueViewTabs } from "./issue-view-tabs";
+
+function render(page: React.ReactElement) {
+  const client = new QueryClient();
+  return renderPage(page, {
+    wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+  });
+}
 
 const KEY = "ws-1:workspace";
 const WORKSPACE = { scope_type: "workspace" } as const;
@@ -53,9 +62,55 @@ beforeEach(() => {
   rendered = [];
 });
 
-afterEach(() => __resetIssueViewTabsForTests());
+afterEach(() => {
+  __resetIssueViewTabsForTests();
+  setCurrentWorkspace(null, null);
+  window.localStorage.clear();
+});
+
+function signIn() {
+  const api = new ApiClient("https://api.example");
+  setApiInstance(api);
+  const auth = createAuthStore({ api, storage: defaultStorage });
+  registerAuthStore(auth);
+  auth.setState({ user: { id: "alice" } as User, status: "authenticated" });
+  setCurrentWorkspace("acme", "ws-1");
+  return api;
+}
 
 describe("desktop issue views per tab", () => {
+  it("does not replace a newer tab URL when the saved view list arrives late", async () => {
+    const api = signIn();
+    const view = IssueViewSchema.parse({ id: "saved", workspace_id: "ws-1", owner_id: "alice" });
+    const pending = Promise.withResolvers<typeof view[]>();
+    api.listIssueViews = vi.fn(() => pending.promise);
+    useActiveIssueViewStore.getState().setActive(KEY, view.id);
+    useActiveIssueViewStore.setState({ active: {} });
+    render(<ActiveIssuesPage />);
+    expect(api.listIssueViews).toHaveBeenCalledTimes(1);
+    const next = "/acme/issues?sort=priority";
+    act(() => useTabStore.getState().navigateActiveSession(next));
+    await act(async () => pending.resolve([view]));
+    expect(activeUrl()).toBe(next);
+    expect(shown()).toBe("none");
+  });
+
+  it("restores on workspace entry without imposing that choice on a new or parked tab", () => {
+    signIn();
+    useActiveIssueViewStore.getState().setActive(KEY, "working");
+    useActiveIssueViewStore.setState({ active: {} });
+
+    render(<ActiveIssuesPage />);
+    expect(activeUrl()).toBe("/acme/issues?view=working");
+    expect(getActiveTab(useTabStore.getState())!.history.stack).toEqual([activeUrl()]);
+    const original = getActiveTab(useTabStore.getState())!.id;
+    act(() => { useTabStore.getState().openTab("/acme/issues", "Issues", { activate: true }); });
+    expect(shown()).toBe("none");
+    act(() => useActiveIssueViewStore.getState().setActive(KEY, "subscribed"));
+    act(() => useTabStore.getState().setActiveTab(original));
+    expect(shown()).toBe("working");
+  });
+
   it("opens a cmd+clicked view in its own tab, and each tab keeps its view", () => {
     useTabStore.getState().navigateActiveSession("/acme/issues?view=a");
     render(<ActiveIssuesPage />);

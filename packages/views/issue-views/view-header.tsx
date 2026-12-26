@@ -172,7 +172,7 @@ export function IssueViewHeader({
 
   useEffect(() => {
     if (missing) {
-      setActive(null);
+      setActive(null, "missing");
       toast.info(t(($) => $.views.unavailable));
     }
   }, [missing, setActive, t]);
