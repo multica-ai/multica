@@ -6,6 +6,7 @@ import { DEFAULT_APPEARANCE, useAppearanceStore, useInstalledThemesStore } from 
 import { configStore } from "@multica/core/config";
 import {
   BILLING_WORKSPACE_SUBSCRIPTIONS_FLAG,
+  INTENTS_V1_FLAG,
   PLUGINS_V1_FLAG,
 } from "@multica/core/feature-flags";
 import { buildIssueStatusCatalog } from "@multica/core/issue-statuses/queries";
@@ -32,8 +33,6 @@ import { chatSessionsOptions } from "@multica/core/chat/queries";
 import { quickActionListOptions } from "@multica/core/quick-actions";
 import { configureShortcutPlatform } from "@multica/core/shortcuts";
 import { WORKSPACE_PAGES } from "@multica/core/paths";
-import { configStore } from "@multica/core/config";
-import { INTENTS_V1_FLAG } from "@multica/core/feature-flags";
 import type { Issue } from "@multica/core/types";
 import { DEFAULT_VOICE_SETTINGS, useVoiceSettingsStore } from "@multica/core/voice";
 import {
