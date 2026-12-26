@@ -126,6 +126,7 @@ How it compares: [Linear and Jira](https://multica.ai/docs/compare/linear-jira) 
 - **[Execution log](https://multica.ai/docs/tasks) →** Replay every tool call, command, and error, timestamped.
 - **[Steer a running agent](https://multica.ai/docs/providers#steer-a-running-run) →** Choose **Add to current run** on a comment or **Steer** in Chat to send guidance while the agent works. Claude Code, Codex, Cursor Agent, Grok, Hermes, Kiro, MiniMax Code, OpenCode, Pi, and Antigravity today.
 - **Usage analytics →** See what each run cost, per agent and per issue.
+- **[Issue labels](https://multica.ai/docs/issues) →** Choose one value per key, such as `area::web`, and filter by `area::` in saved views.
 - **[Review gates](https://multica.ai/docs/issues) →** Work lands in review, not in main. You decide what ships.
 - **[Inbox](https://multica.ai/docs/inbox) →** Get pinged when an agent needs a call, not for every step.
 - **[Retries and timeouts](https://multica.ai/docs/tasks#failures-and-automatic-retries) →** Failed runs retry on their own, or stop and tell you why.

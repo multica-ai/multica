@@ -13,6 +13,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/issuelabel"
 	"github.com/multica-ai/multica/server/internal/logger"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
@@ -117,6 +118,12 @@ func normalizeColor(c string) (string, error) {
 
 const maxLabelNameLen = 32
 
+var errLabelSyntax = errors.New("use key::value with a nonempty key and value, no spaces or commas in the key and no extra colons")
+
+func invalidIssueLabelName(name string) bool {
+	return strings.Contains(name, "::") && issuelabel.Key(name) == ""
+}
+
 // validateLabelName trims and validates a label name. Returns the trimmed
 // name or an error suitable for a 400 response.
 func validateLabelName(raw string) (string, error) {
@@ -210,12 +217,15 @@ func (h *Handler) CreateLabel(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	if resourceType == "issue" && invalidIssueLabelName(name) {
+		writeError(w, http.StatusBadRequest, errLabelSyntax.Error())
+		return
+	}
 	workspaceID := h.resolveWorkspaceID(r)
 	userID, ok := requireUserID(w, r)
 	if !ok {
 		return
 	}
-
 	label, err := h.Queries.CreateLabel(r.Context(), db.CreateLabelParams{
 		WorkspaceID:  parseUUID(workspaceID),
 		ResourceType: resourceType,
@@ -283,12 +293,49 @@ func (h *Handler) UpdateLabel(w http.ResponseWriter, r *http.Request) {
 		params.Color = pgtype.Text{String: color, Valid: true}
 	}
 
-	// Branch on pgx.ErrNoRows directly from the UPDATE — the WHERE clause
-	// already enforces (id, workspace_id), so a missing row means either the
-	// label doesn't exist or it's not in this workspace. Dropping the prior
-	// GetLabel precheck removes a TOCTOU window and saves a round-trip.
-	label, err := h.Queries.UpdateLabel(r.Context(), params)
+	label, err := wakeupWrite(h, r, func(q *db.Queries) (db.IssueLabel, error) {
+		ctx := r.Context()
+		if !params.Name.Valid {
+			return q.UpdateLabel(ctx, params)
+		}
+		if err := q.LockLabelRename(ctx, wsUUID); err != nil {
+			return db.IssueLabel{}, err
+		}
+		old, err := q.GetLabel(ctx, db.GetLabelParams{ID: idUUID, WorkspaceID: wsUUID})
+		if err != nil {
+			return old, err
+		}
+		if old.ResourceType == "issue" && params.Name.String != old.Name && invalidIssueLabelName(params.Name.String) {
+			return old, errLabelSyntax
+		}
+		updated, err := q.UpdateLabel(ctx, params)
+		if err != nil || updated.ResourceType != "issue" {
+			return updated, err
+		}
+		key := issuelabel.Key(updated.Name)
+		if key == "" || key == issuelabel.Key(old.Name) {
+			return updated, nil
+		}
+		names, err := q.ListCoassignedIssueLabelNames(ctx, db.ListCoassignedIssueLabelNamesParams{WorkspaceID: wsUUID, LabelID: idUUID})
+		if err != nil {
+			return updated, err
+		}
+		for _, name := range names {
+			if issuelabel.Key(name) == key {
+				return updated, issuelabel.ErrConflict
+			}
+		}
+		return updated, nil
+	})
 	if err != nil {
+		if errors.Is(err, errLabelSyntax) {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		if errors.Is(err, issuelabel.ErrConflict) {
+			writeError(w, http.StatusConflict, "another label with that key is already on an affected issue")
+			return
+		}
 		if errors.Is(err, pgx.ErrNoRows) {
 			writeError(w, http.StatusNotFound, "label not found")
 			return
@@ -374,24 +421,6 @@ type AttachLabelRequest struct {
 	LabelID string `json:"label_id"`
 }
 
-// listLabelsForIssueSafe reads the attached-label list and handles the error
-// by logging + returning nil. Callers use this after a successful attach/detach
-// mutation: if the read fails, the mutation is already committed, so returning
-// nil → clients refetch via query invalidation, and we skip broadcasting an
-// empty list that would incorrectly overwrite every subscriber's optimistic
-// state.
-func (h *Handler) listLabelsForIssueSafe(r *http.Request, issueID, workspaceID pgtype.UUID) ([]db.IssueLabel, bool) {
-	labels, err := h.Queries.ListLabelsByIssue(r.Context(), db.ListLabelsByIssueParams{
-		IssueID:     issueID,
-		WorkspaceID: workspaceID,
-	})
-	if err != nil {
-		slog.Warn("ListLabelsByIssue failed after mutation", append(logger.RequestAttrs(r), "error", err, "issue_id", uuidToString(issueID))...)
-		return nil, false
-	}
-	return labels, true
-}
-
 // ListLabelsForIssue returns the labels currently attached to an issue.
 func (h *Handler) ListLabelsForIssue(w http.ResponseWriter, r *http.Request) {
 	issueID := chi.URLParam(r, "id")
@@ -444,65 +473,7 @@ func (h *Handler) AttachLabel(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	label, err := h.Queries.GetLabel(r.Context(), db.GetLabelParams{
-		ID: labelID, WorkspaceID: issue.WorkspaceID,
-	})
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			writeError(w, http.StatusNotFound, "label not found")
-			return
-		}
-		slog.Warn("GetLabel in AttachLabel failed", append(logger.RequestAttrs(r), "error", err)...)
-		writeError(w, http.StatusInternalServerError, "failed to attach label")
-		return
-	}
-	if label.ResourceType != "issue" {
-		writeError(w, http.StatusNotFound, "issue label not found")
-		return
-	}
-
-	attached, err := wakeupWrite(h, r, func(q *db.Queries) (db.AttachLabelToIssueRow, error) {
-		return q.AttachLabelToIssue(r.Context(), db.AttachLabelToIssueParams{
-			IssueID:     issue.ID,
-			LabelID:     labelID,
-			WorkspaceID: issue.WorkspaceID,
-		})
-	})
-	if err != nil {
-		slog.Warn("AttachLabelToIssue failed", append(logger.RequestAttrs(r), "error", err)...)
-		writeError(w, http.StatusInternalServerError, "failed to attach label")
-		return
-	}
-
-	// Read the updated label list; on read failure, the attach is already
-	// committed — return success without a labels body (clients refetch via
-	// query invalidation) and skip the broadcast so we don't overwrite every
-	// subscriber's optimistic state with an incorrect empty list.
-	labels, ok2 := h.listLabelsForIssueSafe(r, issue.ID, issue.WorkspaceID)
-	if !ok2 {
-		writeJSON(w, http.StatusOK, map[string]any{})
-		return
-	}
-	resp := labelsToResponse(labels)
-	workspaceID := uuidToString(issue.WorkspaceID)
-	actorType, actorID := h.resolveActor(r, userID, workspaceID)
-	if attached.Changed {
-		h.publish(protocol.EventIssueLabelsChanged, workspaceID, actorType, actorID, map[string]any{
-			"issue_id":       uuidToString(issue.ID),
-			"labels":         resp,
-			"issue_revision": attached.IssueRevision,
-		})
-		h.recordIssueActivity(r.Context(), issue.WorkspaceID, issue.ID, actorType, actorID, "label_added", map[string]string{
-			"label_id":    uuidToString(label.ID),
-			"label_name":  label.Name,
-			"label_color": label.Color,
-		})
-	}
-	payload := map[string]any{"labels": resp}
-	if attached.IssueRevision > 0 {
-		payload["issue_revision"] = attached.IssueRevision
-	}
-	writeJSON(w, http.StatusOK, payload)
+	h.changeIssueLabels(w, r, issue, userID, &batchLabelPlan{add: []pgtype.UUID{labelID}})
 }
 
 // DetachLabel removes a label from an issue.
@@ -527,61 +498,41 @@ func (h *Handler) DetachLabel(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	label, err := h.Queries.GetLabel(r.Context(), db.GetLabelParams{
-		ID: labelUUID, WorkspaceID: issue.WorkspaceID,
-	})
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			writeError(w, http.StatusNotFound, "label not found")
-			return
+	h.changeIssueLabels(w, r, issue, userID, &batchLabelPlan{remove: []pgtype.UUID{labelUUID}})
+}
+
+func (h *Handler) changeIssueLabels(w http.ResponseWriter, r *http.Request, issue db.Issue, userID string, plan *batchLabelPlan) {
+	change, err := wakeupWrite(h, r, func(q *db.Queries) (issueLabelChange, error) {
+		if _, err := q.LockWorkspaceForLabelWrite(r.Context(), issue.WorkspaceID); err != nil {
+			return issueLabelChange{}, err
 		}
-		slog.Warn("GetLabel in DetachLabel failed", append(logger.RequestAttrs(r), "error", err)...)
-		writeError(w, http.StatusInternalServerError, "failed to detach label")
-		return
-	}
-	if label.ResourceType != "issue" {
-		writeError(w, http.StatusNotFound, "issue label not found")
-		return
-	}
-
-	detached, err := wakeupWrite(h, r, func(q *db.Queries) (db.DetachLabelFromIssueRow, error) {
-		return q.DetachLabelFromIssue(r.Context(), db.DetachLabelFromIssueParams{
-			IssueID:     issue.ID,
-			LabelID:     labelUUID,
-			WorkspaceID: issue.WorkspaceID,
-		})
+		return applyLabelPlan(r.Context(), q, issue, plan)
 	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		writeError(w, http.StatusNotFound, "issue or label not found")
+		return
+	}
 	if err != nil {
-		slog.Warn("DetachLabelFromIssue failed", append(logger.RequestAttrs(r), "error", err)...)
-		writeError(w, http.StatusInternalServerError, "failed to detach label")
+		slog.Warn("change issue labels failed", append(logger.RequestAttrs(r), "error", err)...)
+		writeError(w, http.StatusInternalServerError, "failed to change issue labels")
 		return
 	}
-
-	labels, ok2 := h.listLabelsForIssueSafe(r, issue.ID, issue.WorkspaceID)
-	if !ok2 {
-		writeJSON(w, http.StatusOK, map[string]any{})
-		return
-	}
-	resp := labelsToResponse(labels)
-	workspaceID := uuidToString(issue.WorkspaceID)
-	actorType, actorID := h.resolveActor(r, userID, workspaceID)
-	if detached.Changed {
-		h.publish(protocol.EventIssueLabelsChanged, workspaceID, actorType, actorID, map[string]any{
-			"issue_id":       uuidToString(issue.ID),
-			"labels":         resp,
-			"issue_revision": detached.IssueRevision,
-		})
-		h.recordIssueActivity(r.Context(), issue.WorkspaceID, issue.ID, actorType, actorID, "label_removed", map[string]string{
-			"label_id":    uuidToString(label.ID),
-			"label_name":  label.Name,
-			"label_color": label.Color,
-		})
-	}
-	payload := map[string]any{"labels": resp}
-	if detached.IssueRevision > 0 {
-		payload["issue_revision"] = detached.IssueRevision
+	payload := map[string]any{"labels": labelsToResponse(change.labels)}
+	if change.revision > 0 {
+		payload["issue_revision"] = change.revision
+		actorType, actorID := h.resolveActor(r, userID, uuidToString(issue.WorkspaceID))
+		h.publishLabelChange(issue, actorType, actorID, change)
 	}
 	writeJSON(w, http.StatusOK, payload)
+}
+
+func (h *Handler) publishLabelChange(issue db.Issue, actorType, actorID string, change issueLabelChange) {
+	h.publish(protocol.EventIssueLabelsChanged, uuidToString(issue.WorkspaceID), actorType, actorID, map[string]any{
+		"issue_id": uuidToString(issue.ID), "labels": labelsToResponse(change.labels), "issue_revision": change.revision,
+	})
+	for _, activity := range change.activities {
+		h.publishIssueActivity(activity, actorType, actorID)
+	}
 }
 
 // Handlers — agent/skill↔label attach/detach

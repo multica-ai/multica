@@ -198,7 +198,11 @@ Com a pré-visualização aberta e mais de uma tarefa no contexto, `J` / `K` nav
 
 Selecione várias tarefas em uma lista, tabela ou lista de subtarefas para exibir a barra de ações em lote. Em uma tabela, Shift+Clique seleciona um intervalo. A barra edita status, prioridade, responsável, etiquetas, projeto e data de vencimento. **Mais ações** acrescenta data de início, tarefa pai, etapa para subtarefas, propriedades personalizadas, cópia de links e exclusão. O menu de clique com o botão direito sobre a seleção oferece as mesmas ações.
 
-As etiquetas mostram se estão presentes em todas, algumas ou nenhuma das tarefas selecionadas. Adicione ou remova uma sem alterar as demais, ou limpe todas as etiquetas. Propriedades personalizadas podem ser definidas ou limpas; propriedades de múltiplos valores substituem todo o valor atual.
+As etiquetas mostram se estão presentes em todas, algumas ou nenhuma das tarefas selecionadas. Adicione ou remova uma etiqueta ou limpe todas. Um novo valor substitui o anterior para a mesma chave. Propriedades personalizadas podem ser definidas ou limpas; propriedades de múltiplos valores substituem todo o valor atual.
+
+As etiquetas de tarefa como `area::web` e `area::server` ficam agrupadas por chave. Em filtros e visualizações salvas, escolha `area::` para todos os valores, inclusive os futuros, ou `area::web` para uma única etiqueta. As etiquetas comuns e as de skills continuam iguais.
+
+Separe a chave e o valor, ambos obrigatórios, com um único `::`, sem espaços ao redor nem outros dois-pontos. A chave não aceita espaços nem vírgulas e ignora a diferença entre maiúsculas e minúsculas ASCII. O sistema rejeita vários valores para a mesma chave em uma solicitação e mudanças de nome que criariam conflitos. Conflitos existentes permanecem até você alterar a chave.
 
 Se algumas tarefas não puderem receber uma alteração, as demais ainda são atualizadas. O resultado lista as tarefas ignoradas e seus motivos, com uma ação para selecionar apenas essas tarefas para correção e nova tentativa.
 

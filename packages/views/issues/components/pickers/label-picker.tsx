@@ -1,5 +1,7 @@
 "use client";
 
+import { LabelGroups } from "../../../labels/label-groups";
+import { addDraftLabel } from "@multica/core/labels/key";
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Tag, Plus, Settings2 } from "@multica/ui/icons";
@@ -130,13 +132,6 @@ export function LabelPicker({
   // for an error the user didn't cause. A ref closes the window cleanly.
   const creatingRef = useRef(false);
 
-  // A create request may finish after the user edits the controlled draft
-  // selection. Read the latest committed props when that response arrives.
-  const draftSelectionRef = useRef({ selectedIds, onSelectedIdsChange });
-  useLayoutEffect(() => {
-    draftSelectionRef.current = { selectedIds, onSelectedIdsChange };
-  }, [selectedIds, onSelectedIdsChange]);
-
   const resourceType: LabelScope = skillId !== undefined ? "skill" : "issue";
   // Draft mode when no issue exists yet: hold selection in the caller instead
   // of hitting the attach/detach endpoints.
@@ -144,6 +139,12 @@ export function LabelPicker({
 
   const wsId = useWorkspaceId();
   const { data: allLabels = [] } = useQuery(labelListOptions(wsId, resourceType));
+  // An inline create can finish after the draft or the catalog changes.
+  const draftSelectionRef = useRef({ selectedIds, onSelectedIdsChange, allLabels });
+  useLayoutEffect(() => {
+    draftSelectionRef.current = { selectedIds, onSelectedIdsChange, allLabels };
+  }, [selectedIds, onSelectedIdsChange, allLabels]);
+
   // Both by-resource reads disable themselves for an empty id, so only the
   // one matching this picker's resource ever fires.
   const { data: issueLabels = [] } = useQuery(issueLabelsOptions(wsId, issueId ?? "", issue));
@@ -184,12 +185,13 @@ export function LabelPicker({
   const exactMatch = allLabels.some((l) => l.name.toLowerCase() === queryLower);
   const canCreate = query.length > 0 && !exactMatch && !create.isPending;
 
-  const toggle = (labelId: string) => {
+  const toggle = (label: Label) => {
+    const labelId = label.id;
     if (isDraft) {
       onSelectedIdsChange?.(
         selectedIdSet.has(labelId)
           ? selectedIds.filter((id) => id !== labelId)
-          : [...selectedIds, labelId],
+          : addDraftLabel(selectedIds, allLabels, label),
       );
     } else if (selectedIdSet.has(labelId)) {
       detach.mutate(labelId);
@@ -209,7 +211,7 @@ export function LabelPicker({
           if (isDraft) {
             const latest = draftSelectionRef.current;
             if (!latest.selectedIds.includes(label.id)) {
-              latest.onSelectedIdsChange?.([...latest.selectedIds, label.id]);
+              latest.onSelectedIdsChange?.(addDraftLabel(latest.selectedIds, latest.allLabels, label));
             }
           } else {
             attach.mutate(label.id);
@@ -287,13 +289,13 @@ export function LabelPicker({
           </button>
         }
       >
-        {filtered.map((label) => {
+        <LabelGroups labels={filtered} scope={resourceType}>{(label) => {
           const selected = selectedIdSet.has(label.id);
           return (
             <PickerItem
               key={label.id}
               selected={selected}
-              onClick={() => toggle(label.id)}
+              onClick={() => toggle(label)}
             >
               <span
                 className="inline-block h-3 w-3 shrink-0 rounded-full"
@@ -303,7 +305,7 @@ export function LabelPicker({
               <span className="truncate">{label.name}</span>
             </PickerItem>
           );
-        })}
+        }}</LabelGroups>
         {filtered.length === 0 && !canCreate && <PickerEmpty />}
         {canCreate && (
           <PickerItem selected={false} onClick={createAndAttach}>

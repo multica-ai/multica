@@ -192,7 +192,7 @@ multica issue batch update MUL-123 MUL-124 --priority high --add-label QA
 multica issue batch update MUL-123 MUL-124 --property "Severity=High" --unset-property Reviewer
 ```
 
-`--add-label` と `--remove-label` は他のラベルを変えません。`--clear-labels` は追加の前に全ラベルを消します。`--property` で値を設定し、`--unset-property` で消します。複数値のプロパティは値全体を置き換えます。ステータス、担当者、プロジェクト、日付、親タスク、ステージも変更できます。`--no-start` を付けるとエージェントの実行を開始せずに変更を適用します。
+`--add-label` で `area::web` を追加すると、以前の `area` の値が置き換わります。`--remove-label` は指定したラベルだけを外します。保存済みビューでは `--label area::` で全値、`--label area::web` で特定のラベルを選べます。`--clear-labels` は追加の前に全ラベルを消します。`--property` で値を設定し、`--unset-property` で消します。複数値のプロパティは値全体を置き換えます。ステータス、担当者、プロジェクト、日付、親タスク、ステージも変更できます。`--no-start` を付けるとエージェントの実行を開始せずに変更を適用します。
 
 タスクごとに `updated`、`unchanged`、または理由付きの `skipped` が返ります。1件でもスキップされると結果を出力して非ゼロで終了しますが、成功した変更は残ります。修正後はスキップされたタスクだけを再試行してください。`--dry-run` は検証と変更予定の表示だけを行い、書き込みません。
 

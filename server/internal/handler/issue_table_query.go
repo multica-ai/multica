@@ -758,12 +758,13 @@ func (h *Handler) compileIssueTableQuery(w http.ResponseWriter, r *http.Request,
 		))
 	}
 
-	labelIDs, ok := parseIssueTableUUIDList(w, spec.Filters.LabelIDs, "filters.label_ids")
+	labelFilter, ok := issueLabelPredicate(spec.Filters.LabelIDs, addArg)
 	if !ok {
+		writeError(w, http.StatusBadRequest, "invalid filters.label_ids")
 		return issueTableSQL{}, false
 	}
-	if len(labelIDs) > 0 {
-		appendFilter("label_ids", fmt.Sprintf("EXISTS (SELECT 1 FROM issue_to_label itl WHERE itl.issue_id = i.id AND itl.label_id = ANY(%s::uuid[]))", addArg(labelIDs)))
+	if labelFilter != "" {
+		appendFilter("label_ids", labelFilter)
 	}
 
 	var (

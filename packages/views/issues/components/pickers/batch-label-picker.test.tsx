@@ -5,7 +5,7 @@ import { renderWithI18n } from "../../../test/i18n";
 import { BatchLabelPicker } from "./batch-label-picker";
 
 const LABELS = vi.hoisted(() =>
-  ["bug", "frontend", "docs"].map((name) => ({ id: `l-${name}`, name, color: "blue" })),
+  ["bug", "frontend", "docs", "area::web", "Area::api"].map((name) => ({ id: `l-${name}`, name, color: "blue" })),
 );
 
 vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws-1" }));
@@ -31,6 +31,15 @@ function renderPicker(issues: Issue[], onApply = vi.fn().mockResolvedValue(true)
 
 describe("BatchLabelPicker", () => {
   const issues = [issue("a", ["bug", "frontend"]), issue("b", ["bug"]), issue("c", [])];
+
+  it("clears the other value after a successful keyed add", async () => {
+    const { row, box, onApply } = renderPicker([issue("a", ["area::web"]), issue("b", [])]);
+    expect(box("area::web")).toHaveAttribute("data-state", "some");
+    fireEvent.click(row("Area::api"));
+    await waitFor(() => expect(box("area::web")).toHaveAttribute("data-state", "none"));
+    expect(box("Area::api")).toHaveAttribute("data-state", "all");
+    expect(onApply).toHaveBeenCalledWith({ add: ["l-Area::api"] });
+  });
 
   it("shows whether all, some or none of the selection has each label", () => {
     const { row, box } = renderPicker(issues);

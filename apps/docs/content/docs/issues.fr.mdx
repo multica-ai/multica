@@ -196,7 +196,11 @@ Quand l'aperçu est ouvert et que le contexte compte plusieurs tâches, `J` / `K
 
 Sélectionnez plusieurs tâches dans une liste, une grille ou une liste de sous-tâches pour afficher la barre d'actions groupées. Dans une grille, Maj+clic sélectionne une plage. La barre permet de modifier le statut, la priorité, l'assigné, les étiquettes, le projet et l'échéance. **Plus d'actions** propose la date de début, la tâche parente, l'étape des sous-tâches, les propriétés personnalisées, la copie des liens et la suppression. Le menu contextuel de la sélection offre les mêmes actions.
 
-Les étiquettes indiquent si elles sont présentes sur toutes les tâches sélectionnées, certaines ou aucune. Ajoutez ou retirez une étiquette sans toucher aux autres, ou effacez-les toutes. Les propriétés personnalisées peuvent être définies ou effacées ; une propriété à plusieurs valeurs est remplacée en entier.
+Les étiquettes indiquent si elles sont présentes sur toutes les tâches sélectionnées, certaines ou aucune. Vous pouvez en ajouter, en retirer ou tout effacer. Une nouvelle valeur remplace la précédente pour la même clé. Les propriétés personnalisées peuvent être définies ou effacées ; une propriété à plusieurs valeurs est remplacée en entier.
+
+Les étiquettes de tâche comme `area::web` et `area::server` sont regroupées par clé. Dans un filtre ou une vue enregistrée, choisissez `area::` pour toutes les valeurs, même futures, ou `area::web` pour cette seule étiquette. Les étiquettes simples et celles des skills restent inchangées.
+
+Séparez une clé et une valeur non vides par un seul `::`, sans espace autour ni autre deux-points. Les clés excluent les espaces et les virgules et ignorent la casse des lettres ASCII. Une requête qui ajoute plusieurs valeurs pour la même clé ou un renommage qui créerait un conflit est refusé. Les conflits existants subsistent tant que vous ne modifiez pas la clé.
 
 Si certaines tâches refusent une modification, les autres sont quand même mises à jour. Le résultat indique les tâches ignorées et pourquoi, avec une action pour ne sélectionner que celles-ci afin de les corriger et de réessayer.
 

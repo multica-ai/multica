@@ -7,18 +7,19 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 	"sort"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/issuelabel"
 	"github.com/multica-ai/multica/server/internal/logger"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
-// Label and property changes carried by a batch update (MUL-8882). They are
-// operations, not replacement values: add and remove leave every other label
-// on the issue alone, and clear + add is how a caller replaces the set.
+// Batch changes leave unrelated labels alone. Adding a keyed label replaces
+// peers of that key. Clear followed by add replaces the entire set.
 type BatchLabelOps struct {
 	Add    []string `json:"add"`
 	Remove []string `json:"remove"`
@@ -70,7 +71,6 @@ type batchLabelPlan struct {
 	add    []pgtype.UUID
 	remove []pgtype.UUID
 	clear  bool
-	byID   map[pgtype.UUID]db.IssueLabel
 }
 
 type batchPropertySet struct {
@@ -104,7 +104,8 @@ func (h *Handler) resolveBatchLabelPlan(w http.ResponseWriter, r *http.Request, 
 		writeError(w, http.StatusBadRequest, fmt.Sprintf("at most %d label operations per batch update", maxBatchFieldOps))
 		return nil, false
 	}
-	plan := &batchLabelPlan{clear: ops.Clear, byID: make(map[pgtype.UUID]db.IssueLabel, len(ops.Add)+len(ops.Remove))}
+	plan := &batchLabelPlan{clear: ops.Clear}
+	keys := issuelabel.Keys{}
 	seen := make(map[pgtype.UUID]bool, len(ops.Add)+len(ops.Remove))
 	resolve := func(raw string, adding bool) (pgtype.UUID, bool, bool) {
 		id, err := util.ParseUUID(raw)
@@ -134,7 +135,12 @@ func (h *Handler) resolveBatchLabelPlan(w http.ResponseWriter, r *http.Request, 
 			return id, false, false
 		}
 		seen[id] = adding
-		plan.byID[id] = label
+		if adding {
+			if err := keys.Add(label.Name); err != nil {
+				writeError(w, http.StatusBadRequest, err.Error())
+				return id, false, false
+			}
+		}
 		return id, true, true
 	}
 	for _, raw := range ops.Add {
@@ -256,8 +262,7 @@ type batchIssueWrite struct {
 	prev              db.Issue
 	labelsChanged     bool
 	propertiesChanged bool
-	addedLabels       []db.IssueLabel
-	removedLabels     []db.IssueLabel
+	labelChange       issueLabelChange
 	propertyChanges   []batchPropertyChange
 }
 
@@ -286,6 +291,11 @@ func (h *Handler) writeBatchIssue(ctx context.Context, workspaceID pgtype.UUID, 
 		return out, err
 	}
 
+	if labels != nil {
+		if _, err = q.LockWorkspaceForLabelWrite(ctx, workspaceID); err != nil {
+			return out, err
+		}
+	}
 	var cancelled []db.AgentTaskQueue
 	if params != nil {
 		out.prev, err = lockIssueForFieldUpdate(ctx, q, workspaceID, params, rawFields, workflowAssignee)
@@ -298,9 +308,14 @@ func (h *Handler) writeBatchIssue(ctx context.Context, workspaceID pgtype.UUID, 
 		}
 	}
 	if labels != nil {
-		if out.labelsChanged, out.addedLabels, out.removedLabels, err = applyBatchLabelPlan(ctx, q, prev, labels); err != nil {
+		out.labelChange, err = applyLabelPlan(ctx, q, prev, labels)
+		if errors.Is(err, issuelabel.ErrConflict) || errors.Is(err, pgx.ErrNoRows) {
+			return out, &batchSkipError{code: "label_conflict", message: "labels changed; reload and retry"}
+		}
+		if err != nil {
 			return out, err
 		}
+		out.labelsChanged = len(out.labelChange.activities) > 0
 	}
 	if properties != nil {
 		if out.propertiesChanged, out.propertyChanges, err = applyBatchPropertyPlan(ctx, q, prev, properties); err != nil {
@@ -319,56 +334,90 @@ func (h *Handler) writeBatchIssue(ctx context.Context, workspaceID pgtype.UUID, 
 	return out, nil
 }
 
-func applyBatchLabelPlan(ctx context.Context, q *db.Queries, issue db.Issue, plan *batchLabelPlan) (bool, []db.IssueLabel, []db.IssueLabel, error) {
-	remove := plan.remove
-	labelByID := make(map[pgtype.UUID]db.IssueLabel, len(plan.byID))
-	for k, v := range plan.byID {
-		labelByID[k] = v
+type issueLabelChange struct {
+	labels     []db.IssueLabel
+	revision   int64
+	activities []db.ActivityLog
+}
+
+// Both single and batch writes hold the workspace fence. Take a fresh
+// snapshot after locking the issue, then pin all names until commit.
+func applyLabelPlan(ctx context.Context, q *db.Queries, issue db.Issue, plan *batchLabelPlan) (issueLabelChange, error) {
+	var out issueLabelChange
+	if _, err := q.LockIssueForWrite(ctx, db.LockIssueForWriteParams{ID: issue.ID, WorkspaceID: issue.WorkspaceID}); err != nil {
+		return out, err
 	}
-	if plan.clear {
-		current, err := q.ListLabelsByIssue(ctx, db.ListLabelsByIssueParams{IssueID: issue.ID, WorkspaceID: issue.WorkspaceID})
-		if err != nil {
-			return false, nil, nil, err
-		}
-		keep := make(map[pgtype.UUID]bool, len(plan.add))
-		for _, id := range plan.add {
-			keep[id] = true
-		}
-		remove = nil
-		for _, label := range current {
-			labelByID[label.ID] = label
-			if !keep[label.ID] {
-				remove = append(remove, label.ID)
-			}
+	ids := slices.Concat(plan.add, plan.remove)
+	rows, err := q.LockIssueLabels(ctx, db.LockIssueLabelsParams{IssueID: issue.ID, WorkspaceID: issue.WorkspaceID, LabelIds: ids})
+	if err != nil {
+		return out, err
+	}
+	byID := make(map[pgtype.UUID]db.IssueLabel, len(rows))
+	for _, l := range rows {
+		byID[l.ID] = l
+	}
+	for _, id := range ids {
+		if _, ok := byID[id]; !ok {
+			return out, pgx.ErrNoRows
 		}
 	}
-	changed := false
-	var added, removed []db.IssueLabel
-	for _, id := range remove {
-		row, err := q.DetachLabelFromIssue(ctx, db.DetachLabelFromIssueParams{IssueID: issue.ID, LabelID: id, WorkspaceID: issue.WorkspaceID})
+	keys := issuelabel.Keys{}
+	keep := make(map[pgtype.UUID]bool)
+	for _, id := range plan.add {
+		if err := keys.Add(byID[id].Name); err != nil {
+			return out, err
+		}
+		keep[id] = true
+	}
+	remove := make(map[pgtype.UUID]bool)
+	for _, id := range plan.remove {
+		remove[id] = true
+	}
+	params := db.ListLabelsByIssueParams{IssueID: issue.ID, WorkspaceID: issue.WorkspaceID}
+	current, err := q.ListLabelsByIssue(ctx, params)
+	if err != nil {
+		return out, err
+	}
+	actor, _ := ctx.Value(wakeupActorKey{}).(wakeupActor)
+	record := func(action string, label db.IssueLabel) error {
+		activity, err := createIssueActivity(ctx, q, issue.WorkspaceID, issue.ID, actor.kind, actor.id, action, map[string]string{
+			"label_id": uuidToString(label.ID), "label_name": label.Name, "label_color": label.Color,
+		})
 		if err != nil {
-			return false, nil, nil, err
+			return err
+		}
+		out.activities = append(out.activities, activity)
+		return nil
+	}
+	for _, l := range current {
+		if keep[l.ID] || !(plan.clear || remove[l.ID] || keys[issuelabel.Key(l.Name)]) {
+			continue
+		}
+		row, err := q.DetachLabelFromIssue(ctx, db.DetachLabelFromIssueParams{IssueID: issue.ID, LabelID: l.ID, WorkspaceID: issue.WorkspaceID})
+		if err != nil {
+			return out, err
 		}
 		if row.Changed {
-			changed = true
-			if label, ok := labelByID[id]; ok {
-				removed = append(removed, label)
+			out.revision = row.IssueRevision
+			if err := record("label_removed", l); err != nil {
+				return out, err
 			}
 		}
 	}
 	for _, id := range plan.add {
 		row, err := q.AttachLabelToIssue(ctx, db.AttachLabelToIssueParams{IssueID: issue.ID, LabelID: id, WorkspaceID: issue.WorkspaceID})
 		if err != nil {
-			return false, nil, nil, err
+			return out, err
 		}
 		if row.Changed {
-			changed = true
-			if label, ok := labelByID[id]; ok {
-				added = append(added, label)
+			out.revision = row.IssueRevision
+			if err := record("label_added", byID[id]); err != nil {
+				return out, err
 			}
 		}
 	}
-	return changed, added, removed, nil
+	out.labels, err = q.ListLabelsByIssue(ctx, params)
+	return out, err
 }
 
 func applyBatchPropertyPlan(ctx context.Context, q *db.Queries, issue db.Issue, plan *batchPropertyPlan) (bool, []batchPropertyChange, error) {

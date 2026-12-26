@@ -607,7 +607,7 @@ export function useFilterChips(
             .filter((c): c is string => !!c)}
         />
       ),
-      value: summarize(deltaLabels.map((id) => labelById.get(id)?.name)),
+      value: summarize(deltaLabels.map((id) => labelById.get(id)?.name ?? (id.endsWith("::") ? id : undefined))),
       negated: negated.has("label"),
       onRemove: () => clearDimension("label"),
     });

@@ -112,7 +112,7 @@ function renderMenu({
       total: statusEntries.length,
     }),
     listProjects: async () => ({ projects: PROJECTS, total: PROJECTS.length }),
-    listLabels: async () => ({ labels: [], total: 0 }),
+    listLabels: async () => ({ labels: [{ id: "label-web", name: "area::web", color: "#123456" }], total: 1 }),
     listMembers: async () => [],
     listAgents: async () => [],
     listSquads: async () => [],
@@ -212,6 +212,18 @@ describe("InboxFilterMenu", () => {
 
     expect(storedFilters()).toMatchObject({ types: ["run"], negated: ["type"] });
     expect(screen.getByRole("menuitemradio", { name: "is not" })).toHaveAttribute("aria-checked", "true");
+  });
+
+  it("keeps label search limited to exact IDs", async () => {
+    renderMenu();
+    openMenu();
+    fireEvent.change(await screen.findByRole("textbox", { name: "Filter by field or value..." }), {
+      target: { value: "area::" },
+    });
+    const row = await screen.findByRole("menuitemcheckbox", { name: /area::web/ });
+    expect(screen.queryByText("area::")).toBeNull();
+    fireEvent.click(row);
+    expect(storedFilters()?.labels).toEqual(["label-web"]);
   });
 
   it("finds a value by search and adds it in one click", async () => {

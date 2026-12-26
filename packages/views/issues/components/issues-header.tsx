@@ -1,5 +1,6 @@
 "use client";
 
+import { groupIssueLabels, issueLabelKey } from "@multica/core/labels/key";
 import { cloneElement, useEffect, useId, useMemo, useRef, useState } from "react";
 import { motion } from "motion/react";
 import { useReducedMotion } from "@multica/core/appearance";
@@ -335,9 +336,13 @@ function useIssueCounts(
       }
 
       if (issue.labels) {
+        const keys = new Set<string>();
         for (const l of issue.labels) {
           label.set(l.id, (label.get(l.id) ?? 0) + 1);
+          const key = issueLabelKey(l.name);
+          if (key) keys.add(key);
         }
+        for (const key of keys) label.set(key, (label.get(key) ?? 0) + 1);
       }
 
       for (const [propertyId, value] of Object.entries(issue.properties ?? {})) {
@@ -707,6 +712,7 @@ function ProjectStatusSubContent({
 // Label sub-menu content
 
 export function LabelSubContent({
+  includeKeys = false,
   counts,
   selected,
   onToggle,
@@ -716,6 +722,7 @@ export function LabelSubContent({
   counts: Map<string, number>;
   selected: string[];
   onToggle: (labelId: string) => void;
+  includeKeys?: boolean;
   fixedIds?: Set<string>;
   fixedTitle?: string;
 }) {
@@ -724,7 +731,13 @@ export function LabelSubContent({
   const wsId = useWorkspaceId();
   const { data: labels = [] } = useQuery(labelListOptions(wsId));
   const query = search.trim().toLowerCase();
-  const filtered = labels.filter((l) => l.name.toLowerCase().includes(query));
+  const matches = labels.filter((l) => l.name.toLowerCase().includes(query));
+  // Inbox reuses this menu with an ID-only filter.
+  const filtered = includeKeys
+    ? groupIssueLabels(matches).flatMap(([key, group]) => [
+        ...(key ? [{ id: key }] : []), ...group,
+      ])
+    : matches;
 
   return (
     <>
@@ -754,7 +767,7 @@ export function LabelSubContent({
               className={FILTER_ITEM_CLASS}
             >
               <HoverCheck checked={checked} />
-              <LabelChip label={l} />
+              {"name" in l ? <LabelChip label={l} /> : <span className="font-medium">{l.id}</span>}
               {count > 0 && (
                 <span className="ml-auto text-caption text-muted-foreground">
                   {count}
@@ -1604,6 +1617,7 @@ export function IssueFilterMenu({
               <DropdownMenuSubContent className="w-auto min-w-52 p-0">
                 <FilterOperatorSwitch dimension="label" />
                 <LabelSubContent
+                  includeKeys
                   counts={counts.label}
                   selected={labelFilters}
                   onToggle={act.toggleLabelFilter}
