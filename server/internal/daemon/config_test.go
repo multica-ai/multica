@@ -1460,6 +1460,116 @@ func TestLoadConfig_UsesNestedChatGPTCodexCLIPath(t *testing.T) {
 	}
 }
 
+// Regression for #8943: current ChatGPT builds relocate the bundled CLI again,
+// to Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex. The production
+// candidate list must cover that layout — ahead of the codex-cli/bin and flat
+// Resources/codex layouts, so the newest install wins while older installs
+// still resolve.
+func TestCodexDesktopAppBundlePathsCoversCodexCLIAppBundle(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the Codex Desktop app bundle fallback is macOS-only")
+	}
+	paths := codexDesktopAppBundlePaths()
+	indexOf := func(want string) int {
+		for i, p := range paths {
+			if p == want {
+				return i
+			}
+		}
+		return -1
+	}
+	const newest = "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex"
+	if idx := indexOf(newest); idx < 0 {
+		t.Fatalf("candidate list missing the CodexCLI.app bundle path %q: %v", newest, paths)
+	} else {
+		for _, older := range []string{
+			"/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex",
+			"/Applications/ChatGPT.app/Contents/Resources/codex",
+			"/Applications/Codex.app/Contents/Resources/codex",
+		} {
+			if oi := indexOf(older); oi >= 0 && oi < idx {
+				t.Fatalf("older candidate %q ordered ahead of the CodexCLI.app bundle path", older)
+			}
+		}
+	}
+	if home, err := os.UserHomeDir(); err == nil {
+		homeVariant := filepath.Join(home, "Applications", "ChatGPT.app", "Contents", "Resources", "codex-cli", "CodexCLI.app", "Contents", "MacOS", "codex")
+		if indexOf(homeVariant) < 0 {
+			t.Fatalf("candidate list missing the per-user CodexCLI.app bundle path %q", homeVariant)
+		}
+	}
+}
+
+// LoadConfig must discover the CodexCLI.app layout through the production
+// candidate list. A stubbed list would stay green even if config.go never
+// learned the new path (#8943).
+func TestLoadConfig_PrefersProductionCodexCLIAppBundlePath(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the Codex Desktop app bundle fallback is macOS-only")
+	}
+
+	writeCLI := func(t *testing.T, path string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatalf("mkdir: %v", err)
+		}
+		if err := os.WriteFile(path, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+			t.Fatalf("write fake CLI: %v", err)
+		}
+	}
+
+	home := t.TempDir()
+	nestedHome := filepath.Join(home, "Applications", "ChatGPT.app", "Contents", "Resources", "codex-cli", "CodexCLI.app", "Contents", "MacOS", "codex")
+	olderHome := filepath.Join(home, "Applications", "ChatGPT.app", "Contents", "Resources", "codex-cli", "bin", "codex")
+	writeCLI(t, nestedHome)
+	writeCLI(t, olderHome)
+
+	t.Setenv("HOME", home)
+	t.Setenv("PATH", t.TempDir())
+	t.Setenv("SHELL", filepath.Join(t.TempDir(), "fish"))
+	t.Setenv("MULTICA_DAEMON_ID", "11111111-1111-1111-1111-111111111111")
+	pinNonCodexAgentsToMissingPaths(t)
+
+	const systemNested = "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex"
+	want := nestedHome
+	if executableCandidate(systemNested) {
+		want = systemNested
+	} else {
+		for _, p := range []string{
+			"/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex",
+			"/Applications/ChatGPT.app/Contents/Resources/codex",
+			"/Applications/Codex.app/Contents/Resources/codex",
+		} {
+			if executableCandidate(p) {
+				t.Skip("host system Codex install outranks the per-user CodexCLI.app fixture")
+			}
+		}
+	}
+
+	cfg, err := LoadConfig(Overrides{
+		ServerURL:      "http://localhost:0",
+		WorkspacesRoot: t.TempDir(),
+	})
+	if err != nil {
+		t.Fatalf("LoadConfig: %v", err)
+	}
+	got, ok := cfg.Agents["codex"]
+	if !ok {
+		t.Fatalf("expected codex agent from CodexCLI.app bundle, got %#v", cfg.Agents)
+	}
+	gotPath, err := filepath.EvalSymlinks(got.Path)
+	if err != nil {
+		gotPath = got.Path
+	}
+	wantPath, err := filepath.EvalSymlinks(want)
+	if err != nil {
+		wantPath = want
+	}
+	if gotPath != wantPath {
+		t.Fatalf("codex path = %q, want CodexCLI.app bundle %q", got.Path, want)
+	}
+}
+
 // A bundled CLI that exists but cannot be spawned must stay unregistered:
 // registering it would advertise a healthy runtime whose every task fails.
 func TestProbeAgentCLIsIgnoresNonExecutableCodexBundle(t *testing.T) {
