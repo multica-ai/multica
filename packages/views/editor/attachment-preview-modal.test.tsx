@@ -289,6 +289,93 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+describe("Markdown reading position", () => {
+  const attachment = makeAttachment({ filename: "notes.md", content_type: "text/markdown" });
+  const key = "multica:attachment-preview:reading:v1:ws-1:att-1";
+
+  beforeEach(() => {
+    getAttachmentTextContentMock.mockResolvedValue({ text: "Reading notes", originalContentType: "text/markdown" });
+  });
+
+  afterEach(() => window.sessionStorage.removeItem(key));
+
+  it("saves the last document and nested scroll on exit and restores them on reopen", async () => {
+    const first = render(<ClosablePreview attachment={attachment} />);
+    const body = await screen.findByText("Reading notes");
+    const viewport = body.closest<HTMLElement>(".overflow-y-auto")!;
+    const table = document.createElement("div");
+    table.className = "tableWrapper";
+    body.append(table);
+    viewport.scrollTop = 430;
+    viewport.scrollLeft = 15;
+    table.scrollLeft = 74;
+    fireEvent.scroll(table);
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(JSON.parse(window.sessionStorage.getItem(key)!)).toEqual({
+      v: 1, t: expect.any(Number), x: 15, y: 430, z: 1, tw: [74],
+    });
+    first.unmount();
+
+    render(<ClosablePreview attachment={attachment} />);
+    const reopened = (await screen.findByText("Reading notes")).closest<HTMLElement>(".overflow-y-auto")!;
+    expect(reopened.scrollTop).toBe(430);
+    expect(reopened.scrollLeft).toBe(15);
+  });
+
+  it("owns only Ctrl+wheel, including both limits, and remembers the zoom", async () => {
+    const first = render(<ClosablePreview attachment={attachment} />);
+    const body = await screen.findByText("Reading notes");
+    const sheet = body.parentElement!;
+    expect(fireEvent.wheel(body, { deltaY: 60 })).toBe(true);
+    for (const modifier of [{ metaKey: true }, { altKey: true }]) {
+      expect(fireEvent.wheel(body, { ctrlKey: true, deltaY: 60, ...modifier })).toBe(true);
+    }
+    for (const [deltaY, zoom] of [[1000, 0.5], [1000, 0.5], [-1000, 3], [-1000, 3]]) {
+      expect(fireEvent.wheel(body, { ctrlKey: true, deltaY })).toBe(false);
+      expect(Number(sheet.style.zoom)).toBe(zoom);
+    }
+    first.unmount();
+    render(<ClosablePreview attachment={attachment} />);
+    expect(Number((await screen.findByText("Reading notes")).parentElement!.style.zoom)).toBe(3);
+  });
+
+  it("keeps the exiting frame and cannot overwrite a rapid reopen", async () => {
+    const first = render(<ClosablePreview attachment={attachment} />);
+    const body = await screen.findByText("Reading notes");
+    fireEvent.wheel(body, { ctrlKey: true, deltaY: -1000 });
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(Number(body.parentElement!.style.zoom)).toBe(3);
+    expect(JSON.parse(window.sessionStorage.getItem(key)!).z).toBe(3);
+
+    const second = render(<ClosablePreview attachment={attachment} />);
+    await waitFor(() => expect(screen.getAllByText("Reading notes").at(-1)).not.toBe(body));
+    const current = screen.getAllByText("Reading notes").at(-1)!;
+    fireEvent.wheel(current, { ctrlKey: true, deltaY: 1000 });
+    second.unmount();
+    first.unmount();
+    expect(JSON.parse(window.sessionStorage.getItem(key)!).z).toBe(0.5);
+  });
+
+  it("does not persist clamped offsets when closed during restoration", async () => {
+    const stored = JSON.stringify({ v: 1, t: Date.now(), x: 0, y: 1600, z: 2, tw: [240] });
+    window.sessionStorage.setItem(key, stored);
+    const view = render(<ClosablePreview attachment={attachment} />);
+    const viewport = (await screen.findByText("Reading notes")).closest<HTMLElement>(".overflow-y-auto")!;
+    viewport.scrollTop = 100;
+    fireEvent.scroll(viewport);
+    view.unmount();
+    expect(window.sessionStorage.getItem(key)).toBe(stored);
+  });
+
+  it("leaves standalone Markdown at its own scale and position", async () => {
+    window.sessionStorage.setItem(key, JSON.stringify({ v: 1, t: Date.now(), x: 0, y: 100, z: 2, tw: [] }));
+    render(<AttachmentPreviewStandalone attachment={attachment} />);
+    const body = await screen.findByText("Reading notes");
+    expect(body.closest(".overflow-y-auto")!.scrollTop).toBe(0);
+    expect(fireEvent.wheel(body, { ctrlKey: true, deltaY: 60 })).toBe(true);
+  });
+});
+
 describe("AttachmentPreviewModal — dispatch", () => {
   it("renders an <img> centered in the modal for image content types", async () => {
     const att = makeAttachment({ filename: "shot.png", content_type: "image/png" });
