@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ButtonHTMLAttributes, ReactElement, ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { api } from "@multica/core/api";
+import type { RunFileChanges } from "@multica/core/agents/file-changes";
 import type { SupportedLocale } from "@multica/core/i18n";
 import type { AgentRuntime, AgentTask } from "@multica/core/types/agent";
 import { DEFAULT_APPEARANCE, useAppearanceStore } from "@multica/core/appearance";
@@ -25,8 +26,21 @@ vi.mock("./use-trace-issue-labels", () => ({
 const copyTextMock = vi.hoisted(() => vi.fn().mockResolvedValue(true));
 const memberRole = vi.hoisted(() => ({ current: "member" as "owner" | "admin" | "member" }));
 
+const legacyUnavailableFileChanges = vi.hoisted(() => ({
+  collectionId: null,
+  status: "unavailable",
+  reason: "legacy_no_baseline",
+  scope: "registered_workdir_roots",
+  roots: [],
+  files: [],
+  filesTotal: 0,
+  totalsComplete: false,
+  nextCursor: null,
+}));
+
 vi.mock("@multica/core/api", () => ({
   api: {
+    listRunFileChanges: vi.fn().mockResolvedValue(legacyUnavailableFileChanges),
     getAgent: vi.fn().mockResolvedValue(null),
     listRuntimes: vi.fn().mockResolvedValue([]),
     purgeTaskTranscript: vi.fn(),
@@ -99,7 +113,21 @@ vi.mock("@multica/ui/components/ui/dialog", async () => {
       ) => void;
       children: ReactNode;
     }) =>
-      open ? <DialogCtx.Provider value={{ onOpenChange }}>{children}</DialogCtx.Provider> : null,
+      open ? (
+        <DialogCtx.Provider value={{ onOpenChange }}>
+          <div
+            data-slot="dialog-overlay"
+            onClick={(e) =>
+              onOpenChange?.(false, {
+                reason: "outside-press",
+                cancel: () => {},
+                event: e.nativeEvent,
+              })
+            }
+          />
+          {children}
+        </DialogCtx.Provider>
+      ) : null,
     DialogContent: ({ children }: { children: ReactNode }) => {
       const { onOpenChange } = React.useContext(DialogCtx);
       return (
@@ -318,6 +346,7 @@ beforeEach(() => {
   vi.mocked(api.listTimeline).mockResolvedValue([]);
   vi.mocked(api.getTaskUsage).mockReset().mockResolvedValue([]);
   vi.mocked(api.purgeTaskTranscript).mockReset();
+  vi.mocked(api.listRunFileChanges).mockResolvedValue(legacyUnavailableFileChanges);
   useAppearanceStore.setState({ ...DEFAULT_APPEARANCE });
   useTranscriptViewStore.setState({
     sortDirection: "chronological",
@@ -1006,6 +1035,14 @@ describe("AgentTranscriptDialog", () => {
 
       unmount();
 
+      // TanStack Query can leave one short bookkeeping timer behind when its
+      // snapshot query settles around the unmount. Advancing past it — but
+      // staying short of the 2s copy-feedback window — proves this
+      // component's own timer was the one cleaned up.
+      await act(async () => {
+        vi.advanceTimersByTime(1_000);
+      });
+
       expect(vi.getTimerCount()).toBe(0);
     } finally {
       vi.clearAllTimers();
@@ -1447,6 +1484,399 @@ describe("readable issue references", () => {
     expect(screen.getByText("multica issue get DEV-17 --output json")).toBeInTheDocument();
     fireEvent.change(search, { target: { value: issueId } });
     expect(screen.getByText("multica issue get DEV-17 --output json")).toBeInTheDocument();
+  });
+});
+
+// Body/pagination behavior is covered in run-file-diff-view.test.tsx.
+describe("run file diff takeover", () => {
+  const readyWithFile: RunFileChanges = {
+    collectionId: "col-1",
+    status: "ready",
+    reason: "",
+    scope: "registered_workdir_roots",
+    roots: [{ id: "r1", label: "repo", kind: "git", coverage: "complete", reason: "" }],
+    files: [
+      {
+        id: "f1",
+        rootId: "r1",
+        path: "src/app.ts",
+        change: "modified",
+        beforeBytes: 10,
+        afterBytes: 20,
+        beforeMode: "100644",
+        afterMode: "100644",
+        binary: false,
+        bodyStatus: "available",
+        reason: "",
+        insertions: 6,
+        deletions: 2,
+      },
+    ],
+    filesTotal: 1,
+    totalsComplete: true,
+    nextCursor: null,
+    insertionsTotal: 6,
+    deletionsTotal: 2,
+    statsComplete: true,
+  };
+
+  it("mounts the file chip inside the all-viewport Layer 2 summary strip", async () => {
+    vi.mocked(api.listRunFileChanges).mockResolvedValue(readyWithFile);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    renderWithI18n(
+      <QueryClientProvider client={client}>
+        <AgentTranscriptDialog open onOpenChange={() => {}} task={baseTask} items={items} agentName="Cursor" />
+      </QueryClientProvider>,
+    );
+
+    const strip = screen.getByTestId("transcript-summary-strip");
+    const cell = await within(strip).findByTestId("transcript-file-changes-cell");
+    const chip = within(cell).getByTestId("transcript-file-changes-chip");
+    expect(chip).toHaveTextContent("1 file");
+    expect(chip).toHaveTextContent("+6");
+    expect(chip).toHaveTextContent("−2");
+    for (let el: HTMLElement | null = chip; el; el = el.parentElement) {
+      expect(el.className.split(/\s+/)).not.toContain("hidden");
+    }
+    client.clear();
+  });
+
+  it("keeps Layer 2 visible and swaps Layer 3/4 with RunFileDiffView, restoring on back or chip toggle", async () => {
+    const onOpenChange = vi.fn();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    renderWithI18n(
+      <QueryClientProvider client={client}>
+        <AgentTranscriptDialog open onOpenChange={onOpenChange} task={baseTask} items={items} agentName="Cursor" />
+      </QueryClientProvider>,
+    );
+    const chip = await screen.findByRole("button", { name: "No baseline" });
+    expect(screen.getByLabelText("Search this run...")).toBeInTheDocument();
+
+    fireEvent.click(chip);
+    expect(await screen.findByText("This run has no baseline. Final file changes are unavailable.")).toBeInTheDocument();
+    expect(screen.getByTestId("transcript-summary-strip")).toBeInTheDocument();
+    expect(chip).toHaveAttribute("aria-pressed", "true");
+    expect(screen.queryByLabelText("Search this run...")).not.toBeInTheDocument();
+    expect(api.listRunFileChanges).toHaveBeenCalledWith(baseTask.id, "0");
+
+    fireEvent.click(screen.getByRole("button", { name: "Back to steps" }));
+    expect(screen.queryByTestId("run-file-diff-view")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Search this run...")).toBeInTheDocument();
+    expect(chip).toHaveAttribute("aria-pressed", "false");
+    expect(chip).toHaveFocus();
+    expect(onOpenChange).not.toHaveBeenCalled();
+
+    fireEvent.click(chip);
+    expect(await screen.findByTestId("run-file-diff-view")).toBeInTheDocument();
+    fireEvent.click(chip);
+    expect(screen.queryByTestId("run-file-diff-view")).not.toBeInTheDocument();
+    expect(chip).toHaveFocus();
+    client.clear();
+  });
+
+  it("exits RunFileDiffView back to the waterfall on first Escape, then collapses/closes on subsequent Escapes", async () => {
+    const user = userEvent.setup();
+    const onOpenChange = vi.fn();
+    const timedItems: TimelineItem[] = [
+      { seq: 1, type: "tool_use", tool: "Bash", input: { command: "echo hi" }, created_at: "2026-06-08T08:00:00Z" },
+      { seq: 2, type: "tool_result", tool: "Bash", output: "hi", created_at: "2026-06-08T08:00:02Z" },
+    ];
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    renderWithI18n(
+      <QueryClientProvider client={client}>
+        <AgentTranscriptDialog open onOpenChange={onOpenChange} task={baseTask} items={timedItems} agentName="Cursor" />
+      </QueryClientProvider>,
+    );
+
+    // Expand a step in waterfall first so we verify Layer 2 -> Layer 3a -> Layer 3b.
+    const rowBtn = screen.getByRole("button", { name: /^Bash.*echo hi/ });
+    await user.click(rowBtn);
+    expect(screen.getByRole("region", { name: "Bash" })).toBeInTheDocument();
+
+    const chip = await screen.findByRole("button", { name: "No baseline" });
+    await user.click(chip);
+    expect(await screen.findByTestId("run-file-diff-view")).toBeInTheDocument();
+
+    // First Escape exits RunFileDiffView and restores focus to the file chip.
+    await user.keyboard("{Escape}");
+    expect(onOpenChange).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("run-file-diff-view")).not.toBeInTheDocument();
+    expect(chip).toHaveAttribute("aria-pressed", "false");
+    expect(document.activeElement).toBe(chip);
+    expect(screen.getByRole("region", { name: "Bash" })).toBeInTheDocument();
+
+    // Second Escape collapses the open inline step details and focuses the row.
+    await user.keyboard("{Escape}");
+    expect(onOpenChange).not.toHaveBeenCalled();
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Bash" })).not.toBeInTheDocument());
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: /^Bash.*echo hi/ }));
+
+    // Third Escape closes the dialog itself.
+    await user.keyboard("{Escape}");
+    expect(onOpenChange).toHaveBeenCalledTimes(1);
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+    client.clear();
+  });
+
+  it("switches from RunFileDiffView back to waterfall when clicking Slowest step", async () => {
+    const timedItems: TimelineItem[] = [
+      { seq: 1, type: "tool_use", tool: "Bash", input: { command: "echo slowest" }, created_at: "2026-06-08T08:00:00Z" },
+      { seq: 2, type: "tool_result", tool: "Bash", output: "done", created_at: "2026-06-08T08:00:05Z" },
+    ];
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    renderWithI18n(
+      <QueryClientProvider client={client}>
+        <AgentTranscriptDialog open onOpenChange={() => {}} task={baseTask} items={timedItems} agentName="Cursor" />
+      </QueryClientProvider>,
+    );
+
+    const chip = await screen.findByRole("button", { name: "No baseline" });
+    fireEvent.click(chip);
+    expect(await screen.findByTestId("run-file-diff-view")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /Jump to slowest step/ }));
+    expect(screen.queryByTestId("run-file-diff-view")).not.toBeInTheDocument();
+    expect(await screen.findByRole("region", { name: "Bash" })).toBeInTheDocument();
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: /^Bash.*echo slowest/ })),
+    );
+    client.clear();
+  });
+
+  it("closes the dialog on the first overlay click while the file diff is open", async () => {
+    const onOpenChange = vi.fn();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    renderWithI18n(
+      <QueryClientProvider client={client}>
+        <AgentTranscriptDialog open onOpenChange={onOpenChange} task={baseTask} items={[]} agentName="Cursor" />
+      </QueryClientProvider>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "No baseline" }));
+    expect(await screen.findByTestId("run-file-diff-view")).toBeInTheDocument();
+    const overlay = document.querySelector<HTMLElement>('[data-slot="dialog-overlay"]');
+    expect(overlay).not.toBeNull();
+    fireEvent.click(overlay!);
+    expect(onOpenChange).toHaveBeenCalledTimes(1);
+    expect(onOpenChange).toHaveBeenCalledWith(false, expect.objectContaining({ reason: "outside-press" }));
+    client.clear();
+  });
+
+  it("never substitutes historical tool edits for an unavailable baseline", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    renderWithI18n(
+      <QueryClientProvider client={client}>
+        <AgentTranscriptDialog
+          open
+          onOpenChange={() => {}}
+          task={baseTask}
+          items={[{ seq: 1, type: "tool_use", tool: "Edit", input: { file_path: "old.ts", old_string: "old", new_string: "new" } }]}
+          agentName="Cursor"
+        />
+      </QueryClientProvider>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "No baseline" }));
+    await screen.findByText("This run has no baseline. Final file changes are unavailable.");
+    expect(document.querySelector("[data-github-split-diff]")).toBeNull();
+    client.clear();
+  });
+});
+
+describe("run file entry presence", () => {
+  const readyNoFiles: RunFileChanges = {
+    collectionId: "col-empty",
+    status: "ready",
+    reason: "",
+    scope: "registered_workdir_roots",
+    roots: [{ id: "r1", label: "repo", kind: "git", coverage: "complete", reason: "" }],
+    files: [],
+    filesTotal: 0,
+    totalsComplete: true,
+    nextCursor: null,
+  };
+
+  function renderEntry(dialogItems: TimelineItem[] = []) {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    renderWithI18n(
+      <QueryClientProvider client={client}>
+        <AgentTranscriptDialog open onOpenChange={() => {}} task={baseTask} items={dialogItems} agentName="Cursor" />
+      </QueryClientProvider>,
+    );
+    return client;
+  }
+
+  it("hides the file entry when the snapshot proves the run changed no files", async () => {
+    vi.mocked(api.listRunFileChanges).mockResolvedValue(readyNoFiles);
+    const client = renderEntry();
+
+    await waitFor(() => expect(api.listRunFileChanges).toHaveBeenCalledWith(baseTask.id, "0"));
+    expect(screen.queryByTestId("transcript-file-changes-cell")).not.toBeInTheDocument();
+    client.clear();
+  });
+
+  it("renders no file entry while the snapshot is still loading", () => {
+    vi.mocked(api.listRunFileChanges).mockReturnValue(new Promise<RunFileChanges>(() => {}));
+    renderEntry();
+
+    expect(screen.queryByTestId("transcript-file-changes-cell")).not.toBeInTheDocument();
+  });
+
+  it("keeps a solid file entry when the snapshot records changes", async () => {
+    vi.mocked(api.listRunFileChanges).mockResolvedValue({
+      ...readyNoFiles,
+      files: [{
+        id: "f1",
+        rootId: "r1",
+        path: "README.md",
+        change: "modified",
+        beforeBytes: 4,
+        afterBytes: 9,
+        beforeMode: "100644",
+        afterMode: "100644",
+        binary: false,
+        bodyStatus: "available",
+        reason: "",
+      }],
+      filesTotal: 1,
+    });
+    const client = renderEntry();
+
+    const chip = (await screen.findByText("1 file")).closest("button")!;
+    expect(chip).toHaveAttribute("aria-pressed", "false");
+    expect(chip).toHaveTextContent("1 file");
+    expect(screen.queryByText("+9")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("file-entry-partial-badge")).not.toBeInTheDocument();
+    client.clear();
+  });
+
+  it("shows file count and line totals when the snapshot carries them", async () => {
+    vi.mocked(api.listRunFileChanges).mockResolvedValue({
+      ...readyNoFiles,
+      files: [{
+        id: "f1",
+        rootId: "r1",
+        path: "README.md",
+        change: "modified",
+        beforeBytes: 4,
+        afterBytes: 9,
+        beforeMode: "100644",
+        afterMode: "100644",
+        binary: false,
+        bodyStatus: "available",
+        reason: "",
+        insertions: 9,
+        deletions: 4,
+      }],
+      filesTotal: 1,
+      insertionsTotal: 9,
+      deletionsTotal: 4,
+      statsComplete: true,
+    });
+    const client = renderEntry();
+
+    const count = await screen.findByText("1 file");
+    const chip = count.closest("button")!;
+    expect(chip).toHaveTextContent("+9");
+    expect(chip).toHaveTextContent("−4");
+    client.clear();
+  });
+
+  it.each([
+    [{}, "fields absent"],
+    [{ statsComplete: false, insertionsTotal: 5, deletionsTotal: 2 }, "stats incomplete"],
+  ])("hides the line totals when they are not provable (%s)", async (extra: Record<string, unknown>) => {
+    vi.mocked(api.listRunFileChanges).mockResolvedValue({
+      ...readyNoFiles,
+      ...extra,
+      files: [{
+        id: "f1",
+        rootId: "r1",
+        path: "README.md",
+        change: "modified",
+        beforeBytes: 4,
+        afterBytes: 9,
+        beforeMode: "100644",
+        afterMode: "100644",
+        binary: false,
+        bodyStatus: "available",
+        reason: "",
+      }],
+      filesTotal: 1,
+    });
+    const client = renderEntry();
+
+    expect(await screen.findByText("1 file")).toBeInTheDocument();
+    expect(screen.queryByText("+9")).not.toBeInTheDocument();
+    expect(screen.queryByText("−4")).not.toBeInTheDocument();
+    client.clear();
+  });
+
+  it("marks a partial snapshot's entry with a warning badge", async () => {
+    vi.mocked(api.listRunFileChanges).mockResolvedValue({
+      ...readyNoFiles,
+      status: "partial",
+      files: [{
+        id: "f1",
+        rootId: "r1",
+        path: "README.md",
+        change: "modified",
+        beforeBytes: 4,
+        afterBytes: 9,
+        beforeMode: "100644",
+        afterMode: "100644",
+        binary: false,
+        bodyStatus: "available",
+        reason: "",
+      }],
+      filesTotal: 3,
+    });
+    const client = renderEntry();
+
+    await screen.findByRole("button", { name: "Files this run changed" });
+    expect(screen.getByTestId("file-entry-partial-badge")).toBeInTheDocument();
+    client.clear();
+  });
+
+  it("spins the entry while the run is still collecting", async () => {
+    vi.mocked(api.listRunFileChanges).mockResolvedValue({
+      ...readyNoFiles,
+      status: "collecting",
+    });
+    const client = renderEntry();
+
+    await screen.findByRole("button", { name: "Files this run changed" });
+    expect(screen.getByTestId("file-entry-collecting-spinner")).toBeInTheDocument();
+    client.clear();
+  });
+
+  it.each([
+    ["legacy_no_baseline", "No baseline"],
+    ["interrupted", "Collection interrupted"],
+    ["invalid_response", "File changes unavailable"],
+  ])("weakens the entry for an unavailable snapshot (%s)", async (reason, label) => {
+    vi.mocked(api.listRunFileChanges).mockResolvedValue({
+      ...readyNoFiles,
+      status: "unavailable",
+      reason,
+    });
+    const client = renderEntry();
+
+    const chip = await screen.findByRole("button", { name: label });
+    expect(chip).toHaveAttribute("aria-pressed", "false");
+    client.clear();
+  });
+
+  it("still opens the panel from a weakened entry", async () => {
+    vi.mocked(api.listRunFileChanges).mockResolvedValue({
+      ...readyNoFiles,
+      status: "unavailable",
+      reason: "interrupted",
+    });
+    const client = renderEntry();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Collection interrupted" }));
+    expect(await screen.findByText("The run was interrupted; final file changes are temporarily unavailable.")).toBeInTheDocument();
+    expect(api.listRunFileChanges).toHaveBeenCalledWith(baseTask.id, "0");
+    client.clear();
   });
 });
 

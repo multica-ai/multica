@@ -19,6 +19,7 @@ import { UI_EASE_OUT_CSS } from "@multica/ui/lib/motion";
 import { useTraceIssueLabels } from "./use-trace-issue-labels";
 import { Virtuoso, type VirtuosoHandle, type Components } from "react-virtuoso";
 import {
+  AlertTriangle,
   ArrowDownNarrowWide,
   ArrowUpNarrowWide,
   ArrowUpRight,
@@ -29,6 +30,7 @@ import {
   CircleAlert,
   FilePen,
   FileText,
+  FileX,
   Filter,
   GitBranch,
   Info,
@@ -43,7 +45,7 @@ import {
   X,
   XCircle,
 } from "@multica/ui/icons";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import {
   AlertDialog,
@@ -77,6 +79,7 @@ import {
   DropdownMenuItem,
 } from "@multica/ui/components/ui/dropdown-menu";
 import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@multica/ui/components/ui/tooltip";
 import { ActorAvatar } from "../actor-avatar";
 import { PanelDisclosure } from "../../layout/panel-nav";
 import { AttributionBadge } from "../../issues/components/attribution-badge";
@@ -122,6 +125,8 @@ import {
   type TranscriptStep,
 } from "./transcript-steers";
 import { buildRunOutcome } from "./run-outcome";
+import { RunFileDiffView } from "./run-file-diff-view";
+import { fileChangesOptions, fileChangesStatus } from "@multica/core/agents/file-changes";
 import {
   buildWaterfallWindow,
   computeGroupSpan,
@@ -439,6 +444,70 @@ export function AgentTranscriptDialog({
   const [copied, showCopied] = useCopyFeedback();
   const [copiedWorkdir, showCopiedWorkdir] = useCopyFeedback();
   const [copiedBranch, showCopiedBranch] = useCopyFeedback();
+  const [filesOpen, setFilesOpen] = useState(false);
+  const fileChipRef = useRef<HTMLButtonElement>(null);
+  // Shares the RunFileDiffView cache, so opening the panel costs no extra
+  // request. The file-changes entry is state semantics, not a constant button:
+  // it hides while loading (no flash) and for a run that truly changed
+  // nothing, weakens for an unavailable snapshot, and goes solid for
+  // collecting / partial / ready-with-files.
+  const fileChangesQuery = useInfiniteQuery(
+    fileChangesOptions(wsId, task.id, open),
+  );
+  const firstChangesPage = fileChangesQuery.data?.pages[0];
+  let fileEntry: FileEntryState = { variant: "hidden" };
+  if (fileChangesQuery.isPending) {
+    fileEntry = { variant: "hidden" };
+  } else if (fileChangesQuery.isError) {
+    fileEntry = {
+      variant: "muted",
+      label: t(($) => $.transcript.net_chip_unavailable),
+      tooltip: t(($) => $.transcript.net_error),
+    };
+  } else if (firstChangesPage !== undefined) {
+    const status = fileChangesStatus(firstChangesPage);
+    if (status === "unavailable") {
+      fileEntry =
+        firstChangesPage.reason === "legacy_no_baseline"
+          ? {
+              variant: "muted",
+              label: t(($) => $.transcript.net_chip_legacy),
+              tooltip: t(($) => $.transcript.net_legacy),
+            }
+          : firstChangesPage.reason === "interrupted"
+            ? {
+                variant: "muted",
+                label: t(($) => $.transcript.net_chip_interrupted),
+                tooltip: t(($) => $.transcript.net_interrupted),
+              }
+            : {
+                variant: "muted",
+                label: t(($) => $.transcript.net_chip_unavailable),
+                tooltip: t(($) => $.transcript.net_unavailable),
+              };
+    } else if (status === "ready" && firstChangesPage.filesTotal === 0) {
+      fileEntry = { variant: "hidden" };
+    } else {
+      const stats =
+        status === "ready" &&
+        firstChangesPage.filesTotal > 0 &&
+        firstChangesPage.statsComplete === true &&
+        firstChangesPage.insertionsTotal !== undefined &&
+        firstChangesPage.deletionsTotal !== undefined
+          ? {
+              added: firstChangesPage.insertionsTotal,
+              removed: firstChangesPage.deletionsTotal,
+            }
+          : undefined;
+      fileEntry = {
+        variant: "solid",
+        collecting: status === "collecting",
+        partial: status === "partial",
+        filesCount: firstChangesPage.filesTotal,
+        stats,
+      };
+    }
+  }
   const [agentInfo, setAgentInfo] = useState<Agent | null>(null);
   const [runtimeInfo, setRuntimeInfo] = useState<AgentRuntime | null>(null);
   const workdirCopyTarget = useMemo(
@@ -563,7 +632,12 @@ export function AgentTranscriptDialog({
     setSelectedSeq(null);
     setExpandedGroups(new Set());
     setJumpRequest(null);
+    setFilesOpen(false);
   }, [task.id]);
+
+  useEffect(() => {
+    if (!open) setFilesOpen(false);
+  }, [open]);
 
   const { data: fetchedSteers = NO_STEERS } = useQuery({
     ...issueTimelineOptions(task.issue_id),
@@ -812,7 +886,7 @@ export function AgentTranscriptDialog({
 
   // Execute a jump once the target row is rendered and its enclosing group is open.
   useEffect(() => {
-    if (!jumpRequest) return;
+    if (!jumpRequest || filesOpen) return;
     const { seq } = jumpRequest;
     const targetRow = displayRows.find(
       (row) => row.kind !== "steer" && (row.seq === seq || rowCalls(row).some((c) => c.seq === seq)),
@@ -844,7 +918,7 @@ export function AgentTranscriptDialog({
         focusAndReveal();
       });
     }
-  }, [jumpRequest, displayRows, expandedGroups, scrollToStep]);
+  }, [jumpRequest, filesOpen, displayRows, expandedGroups, scrollToStep]);
 
   const handleJumpToSlowest = useCallback(() => {
     if (!slowestMatch) return;
@@ -869,6 +943,7 @@ export function AgentTranscriptDialog({
         return next;
       });
     }
+    setFilesOpen(false);
     setSelectedSeq(targetSeq);
     setJumpRequest((prev) => ({ seq: targetSeq, nonce: (prev?.nonce ?? 0) + 1 }));
   }, [
@@ -885,6 +960,11 @@ export function AgentTranscriptDialog({
     setSelectedSeq((prev) => (prev === seq ? null : seq));
   }, []);
 
+  const handleCloseFiles = useCallback(() => {
+    setFilesOpen(false);
+    fileChipRef.current?.focus();
+  }, []);
+
   const handleCloseInlineDetails = useCallback((seq: number) => {
     setSelectedSeq(null);
     rowTriggerRefs.current.get(seq)?.focus();
@@ -894,19 +974,22 @@ export function AgentTranscriptDialog({
     NonNullable<ComponentProps<typeof Dialog>["onOpenChange"]>
   >(
     (nextOpen, details) => {
-      if (
-        !nextOpen &&
-        details.reason === "escape-key" &&
-        selectedSeq !== null &&
-        !confirmPurge
-      ) {
-        details.cancel();
-        handleCloseInlineDetails(selectedSeq);
-        return;
+      if (!nextOpen && details.reason === "escape-key" && !confirmPurge) {
+        if (filesOpen) {
+          details.cancel();
+          handleCloseFiles();
+          return;
+        }
+        if (selectedSeq !== null) {
+          details.cancel();
+          handleCloseInlineDetails(selectedSeq);
+          return;
+        }
       }
+      if (!nextOpen) setFilesOpen(false);
       onOpenChange(nextOpen);
     },
-    [selectedSeq, confirmPurge, handleCloseInlineDetails, onOpenChange],
+    [filesOpen, selectedSeq, confirmPurge, handleCloseFiles, handleCloseInlineDetails, onOpenChange],
   );
 
   const handleCopyWorkdir = useCallback(() => {
@@ -1158,8 +1241,9 @@ export function AgentTranscriptDialog({
     !!completedLabel ||
     !!usage;
 
+  const showFileCell = fileEntry.variant !== "hidden";
   const hasInlineOutcome =
-    !toolDetailsHidden && (Boolean(outcome) || Boolean(task.branch_name));
+    (!toolDetailsHidden && outcome.commandCount > 0) || Boolean(task.branch_name);
 
   const waterfallVars = {
     "--twf-offset": `${offsetChars}ch`,
@@ -1372,10 +1456,25 @@ export function AgentTranscriptDialog({
           </div>
         </header>
 
-        {/* ── Layer 2: 3-cell summary stats strip ─────────────────────── */}
-        <dl className="grid shrink-0 grid-cols-1 divide-y divide-border border-b border-border sm:grid-cols-[1fr_1.15fr_1.35fr] sm:divide-x sm:divide-y-0">
+        {/* ── Layer 2: Summary stats strip (3 cells, or 4 with file changes) ─ */}
+        <dl
+          data-testid="transcript-summary-strip"
+          className={cn(
+            "grid shrink-0 border-b border-border",
+            showFileCell
+              ? "grid-cols-2 lg:grid-cols-[1fr_1.1fr_1.25fr_minmax(11rem,0.95fr)]"
+              : "grid-cols-1 divide-y divide-border sm:grid-cols-[1fr_1.15fr_1.35fr] sm:divide-x sm:divide-y-0",
+          )}
+        >
           {/* Cell 1: Duration + model/tools split */}
-          <div className="min-w-0 px-4 py-3 sm:px-5">
+          <div
+            className={cn(
+              "min-w-0",
+              showFileCell
+                ? "border-b border-r border-border px-3 py-2 sm:px-4 sm:py-3 lg:border-b-0 lg:px-5"
+                : "px-4 py-3 sm:px-5",
+            )}
+          >
             <dt className="text-micro font-medium text-muted-foreground">
               {t(($) => $.transcript.stat_duration)}
             </dt>
@@ -1399,7 +1498,12 @@ export function AgentTranscriptDialog({
 
           {/* Cell 2: Cost & tokens */}
           <div
-            className="min-w-0 px-4 py-3 sm:px-5"
+            className={cn(
+              "min-w-0",
+              showFileCell
+                ? "border-b border-border px-3 py-2 sm:px-4 sm:py-3 lg:border-b-0 lg:border-r lg:px-5"
+                : "px-4 py-3 sm:px-5",
+            )}
             title={usage ? t(($) => $.transcript.usage_chip_title) : undefined}
           >
             <dt className="text-micro font-medium text-muted-foreground">
@@ -1431,7 +1535,14 @@ export function AgentTranscriptDialog({
           </div>
 
           {/* Cell 3: Slowest step (one-click jump & expand) */}
-          <div className="min-w-0 px-4 py-3 sm:px-5">
+          <div
+            className={cn(
+              "min-w-0",
+              showFileCell
+                ? "border-r border-border px-3 py-2 sm:px-4 sm:py-3 lg:px-5"
+                : "px-4 py-3 sm:px-5",
+            )}
+          >
             <dt className="text-micro font-medium text-muted-foreground">
               {t(($) => $.transcript.stat_slowest)}
             </dt>
@@ -1459,8 +1570,117 @@ export function AgentTranscriptDialog({
               )}
             </dd>
           </div>
+
+          {/* Cell 4: File changes entry (visible on all viewports) */}
+          {showFileCell && (
+            <div
+              data-testid="transcript-file-changes-cell"
+              className="min-w-0 px-3 py-2 sm:px-4 sm:py-2.5 lg:px-5"
+            >
+              <dt className="text-micro font-medium text-muted-foreground">
+                {t(($) => $.transcript.stat_files)}
+              </dt>
+              <dd className="mt-0.5 flex min-w-0 items-center">
+                <Tooltip>
+                  <TooltipTrigger
+                    render={
+                      <button
+                        ref={fileChipRef}
+                        type="button"
+                        data-testid="transcript-file-changes-chip"
+                        className={cn(
+                          "inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-md border bg-surface px-2 py-0.5 text-caption transition-colors outline-none hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-ring",
+                          fileEntry.variant === "muted" &&
+                            "border-transparent bg-transparent px-1 font-normal text-muted-foreground hover:bg-muted/60",
+                          filesOpen &&
+                            "border-brand bg-brand/10 text-foreground hover:bg-brand/15",
+                        )}
+                        aria-pressed={filesOpen}
+                        onClick={() => {
+                          setFilesOpen((current) => {
+                            const next = !current;
+                            if (!next) fileChipRef.current?.focus();
+                            return next;
+                          });
+                        }}
+                      >
+                        {fileEntry.variant === "solid" ? (
+                          fileEntry.collecting ? (
+                            <Loader2
+                              aria-hidden
+                              data-testid="file-entry-collecting-spinner"
+                              className="h-3 w-3 shrink-0 animate-spin motion-reduce:animate-none text-muted-foreground"
+                            />
+                          ) : (
+                            <FilePen
+                              aria-hidden
+                              className="h-3 w-3 shrink-0 text-muted-foreground"
+                            />
+                          )
+                        ) : (
+                          <FileX aria-hidden className="h-3 w-3 shrink-0" />
+                        )}
+                        {fileEntry.variant === "muted" ? (
+                          <span className="min-w-0 truncate">{fileEntry.label}</span>
+                        ) : fileEntry.collecting || fileEntry.partial ? (
+                          <span className="min-w-0 truncate font-medium">
+                            {t(($) => $.transcript.files_title)}
+                          </span>
+                        ) : (
+                          <>
+                            <span className="min-w-0 truncate font-medium">
+                              {t(($) => $.transcript.outcome_files, {
+                                count: fileEntry.filesCount,
+                              })}
+                            </span>
+                            {fileEntry.stats && fileEntry.stats.added > 0 && (
+                              <span className="shrink-0 tabular-nums text-success">
+                                +{fileEntry.stats.added}
+                              </span>
+                            )}
+                            {fileEntry.stats && fileEntry.stats.removed > 0 && (
+                              <span className="shrink-0 tabular-nums text-destructive">
+                                −{fileEntry.stats.removed}
+                              </span>
+                            )}
+                          </>
+                        )}
+                        {fileEntry.variant === "solid" && fileEntry.partial && (
+                          <AlertTriangle
+                            aria-hidden
+                            data-testid="file-entry-partial-badge"
+                            className="h-3 w-3 shrink-0 text-warning"
+                          />
+                        )}
+                      </button>
+                    }
+                  />
+                  <TooltipContent>
+                    {fileEntry.variant === "muted"
+                      ? fileEntry.tooltip
+                      : fileEntry.collecting
+                        ? t(($) => $.transcript.net_collecting)
+                        : fileEntry.partial
+                          ? t(($) => $.transcript.net_partial)
+                          : filesOpen
+                            ? t(($) => $.transcript.files_chip_close)
+                            : t(($) => $.transcript.files_chip_open)}
+                  </TooltipContent>
+                </Tooltip>
+              </dd>
+            </div>
+          )}
         </dl>
 
+        {filesOpen ? (
+          <RunFileDiffView
+            taskId={task.id}
+            workdir={workdirCopyTarget?.path}
+            runtime={runtimeInfo?.id === task.runtime_id ? runtimeInfo : null}
+            onBack={handleCloseFiles}
+          />
+        ) : (
+        <>
         {/* ── Optional header slot (e.g. webhook payload preview) ──────── */}
         {headerSlot && (
           <div className="shrink-0 border-b border-border bg-muted/20 px-4 py-3">
@@ -1483,35 +1703,17 @@ export function AgentTranscriptDialog({
 
           {hasInlineOutcome && (
             <div className="hidden min-w-0 flex-1 items-center gap-2 overflow-hidden text-caption text-muted-foreground md:flex">
-              {outcome && outcome.paths.length > 0 && (
-                <span
-                  className="inline-flex shrink-0 items-center gap-1.5"
-                  title={outcome.paths.join("\n")}
-                >
-                  <FilePen aria-hidden className="h-3 w-3 text-faint-foreground" />
-                  <span>{t(($) => $.transcript.outcome_files, { count: outcome.paths.length })}</span>
-                  {outcome.addedLines > 0 && (
-                    <span className="tabular-nums text-success">+{outcome.addedLines}</span>
-                  )}
-                  {outcome.removedLines > 0 && (
-                    <span className="tabular-nums text-destructive">−{outcome.removedLines}</span>
-                  )}
-                </span>
-              )}
-              {outcome && outcome.commandCount > 0 && (
-                <>
-                  {outcome.paths.length > 0 && <FactDot />}
-                  <span className="inline-flex shrink-0 items-center gap-1">
-                    <Terminal aria-hidden className="h-3 w-3 text-faint-foreground" />
-                    <span>
-                      {t(($) => $.transcript.outcome_commands, { count: outcome.commandCount })}
-                    </span>
+              {!toolDetailsHidden && outcome.commandCount > 0 && (
+                <span className="inline-flex shrink-0 items-center gap-1">
+                  <Terminal aria-hidden className="h-3 w-3 text-faint-foreground" />
+                  <span>
+                    {t(($) => $.transcript.outcome_commands, { count: outcome.commandCount })}
                   </span>
-                </>
+                </span>
               )}
               {task.branch_name && (
                 <>
-                  {outcome && <FactDot />}
+                  {!toolDetailsHidden && outcome.commandCount > 0 && <FactDot />}
                   <span className="inline-flex min-w-0 items-center gap-1" title={task.branch_name}>
                     <GitBranch aria-hidden className="h-3 w-3 shrink-0 text-faint-foreground" />
                     <span className="truncate font-mono text-micro">{task.branch_name}</span>
@@ -1757,6 +1959,8 @@ export function AgentTranscriptDialog({
             )}
           </div>
         </div>
+        </>
+        )}
 
         <AlertDialog open={confirmPurge} onOpenChange={(next) => !purging && setConfirmPurge(next)}>
           <AlertDialogContent className="sm:max-w-md">
@@ -1786,6 +1990,17 @@ const TRANSCRIPT_PROVIDER_LABELS: Record<string, string> = {
 function transcriptProviderLabel(provider: string): string {
   return TRANSCRIPT_PROVIDER_LABELS[provider.toLowerCase()] ?? providerDisplayName(provider);
 }
+
+type FileEntryState =
+  | { variant: "hidden" }
+  | {
+      variant: "solid";
+      collecting: boolean;
+      partial: boolean;
+      filesCount: number;
+      stats?: { added: number; removed: number };
+    }
+  | { variant: "muted"; label: ReactNode; tooltip: ReactNode };
 
 function FactDot() {
   return (
