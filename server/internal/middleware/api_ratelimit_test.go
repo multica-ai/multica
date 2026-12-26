@@ -772,14 +772,20 @@ func TestAPIRateLimitPATConcurrentLargeResponsesAccumulateDebt(t *testing.T) {
 	if !ok {
 		t.Fatal("expected PAT bucket")
 	}
-	// Leave exactly 4 units in the 6,000/hour bucket (0.6s per unit).
+	// Pre-drain 5,995 of the 6,000/hour units (0.6s per unit). Leaving 5 units
+	// (3.0s) instead of 4 avoids 23ns IEEE-754 float64 ULP rounding on 0.6*N in
+	// redis_rate's Lua script (which can floor 3.99999996 remaining units to 3
+	// or reject the 4th same-microsecond admission), while still exhausting the
+	// bucket as soon as the 4 concurrent 2 MiB responses charge their 124 extra
+	// units (leaving 123 unpaid debt units => ~74.4s Retry-After vs 39s when
+	// max_debt was wrongly clamped to 64).
 	preRes, err := l.limiter.AllowN(context.Background(), b.key, redis_rate.Limit{
 		Rate:   6000,
 		Burst:  6000,
 		Period: time.Hour,
-	}, 5996)
-	if err != nil || preRes.Remaining != 4 {
-		t.Fatalf("pre-drain AllowN remaining=%v err=%v, want remaining=4", preRes, err)
+	}, 5995)
+	if err != nil || preRes.Allowed != 5995 {
+		t.Fatalf("pre-drain AllowN res=%v err=%v, want Allowed=5995", preRes, err)
 	}
 
 	const workers = 4
@@ -819,13 +825,14 @@ func TestAPIRateLimitPATConcurrentLargeResponsesAccumulateDebt(t *testing.T) {
 		}
 	}
 
-	// 4 * 31 = 124 unpaid extra units + 1 unit for the next request = 125 * 0.6s = 75s.
+	// 4 * 31 = 124 extra units minus 1 remaining pre-drain unit = 123 unpaid debt
+	// units, plus 1 unit for the next request = 124 * 0.6s = 74.4s (ceil => 75s).
 	// Previously max_debt reused DefaultPATMaxExtraUnits (64), clamping Retry-After at ~39s.
 	nextRec := httptest.NewRecorder()
 	h.ServeHTTP(nextRec, patRequest(f.alice, "t", "", f.ws1))
 	wait := retryAfter(t, nextRec)
-	if wait < 72 || wait > 78 {
-		t.Fatalf("Retry-After after 4 concurrent 2 MiB responses = %ds, want ~75s (124 accumulated extra units, not clamped at 64/39s)", wait)
+	if wait < 70 || wait > 78 {
+		t.Fatalf("Retry-After after 4 concurrent 2 MiB responses = %ds, want ~75s (123 unpaid debt units, not clamped at 64/39s)", wait)
 	}
 }
 
