@@ -3,6 +3,7 @@ package telegram
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
@@ -12,8 +13,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/integrations/channel"
+	"github.com/multica-ai/multica/server/internal/testutil"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 	"github.com/multica-ai/multica/server/pkg/redact"
 )
@@ -45,6 +51,12 @@ func newProgressHarness(t *testing.T, chatType channel.ChatType, configure ...fu
 	t.Helper()
 	h := &progressHarness{t: t, taskID: telegramTestEvent().TaskID}
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasPrefix(r.URL.Path, "/bot") {
+			// Not a Bot API call: a test in another package that reached this
+			// port. Counting it fails a test that did nothing wrong.
+			http.NotFound(w, r)
+			return
+		}
 		var body map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		text := sentHTML(body)
@@ -104,6 +116,25 @@ func (h *progressHarness) last(n int) progressRequest {
 		h.t.Fatalf("requests = %+v, want %d", got, n)
 	}
 	return got[n-1]
+}
+
+// settled waits until the reply's row says the turn is over, which is after
+// everything the turn had to send.
+func (h *progressHarness) settled() {
+	h.t.Helper()
+	ctx := h.t.Context()
+	for {
+		var phase string
+		err := testPool.QueryRow(ctx,
+			`SELECT phase FROM channel_reply_delivery WHERE turn_id = $1`, h.taskID).Scan(&phase)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			h.t.Fatalf("read the reply's row: %v", err)
+		}
+		if phase == deliveryPhaseSettled {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 }
 
 // openEditSlot ends the chat's edit interval, so the next frame goes out at
@@ -237,6 +268,151 @@ func TestOutboundOpensTheReplyWhenTheAgentIsLaunched(t *testing.T) {
 	if got := h.last(3); got.text != "<p>Go 1.26.</p>" {
 		t.Fatalf("text after launch = %q", got.text)
 	}
+}
+
+// storedRouteQueries reads a run's route from the database, where the run's
+// status and input decide whether its progress is shown.
+type storedRouteQueries struct{ *fakeTelegramOutboundQueries }
+
+func (q storedRouteQueries) GetChannelTaskDelivery(ctx context.Context, taskID pgtype.UUID) (db.ChannelTaskDelivery, error) {
+	return q.Queries.GetChannelTaskDelivery(ctx, taskID)
+}
+
+func (q storedRouteQueries) GetChannelStreamDelivery(ctx context.Context, taskID pgtype.UUID) (db.ChannelTaskDelivery, error) {
+	return q.Queries.GetChannelStreamDelivery(ctx, taskID)
+}
+
+// storedRun is a harness whose run is in the database, as the server leaves it
+// once the agent is at work.
+type storedRun struct {
+	*progressHarness
+	fx      *testutil.Fixture
+	agent   string
+	runtime string
+	// route is the run's delivery row without its task.
+	route   testutil.Cols
+	session string
+	input   string
+}
+
+// newStoredRun starts a run from one input row of the given kind: "wakeup" for
+// a scheduled check, "message" for something a person wrote.
+func newStoredRun(t *testing.T, kind string) *storedRun {
+	t.Helper()
+	// Before the harness, so that its workers stop before the rows go.
+	f := newMoverFixture(t)
+	r := &storedRun{fx: f.fx, agent: f.agent, runtime: f.runtime, session: f.fx.ChatSession(t, f.agent)}
+	r.progressHarness = newProgressHarness(t, channel.ChatTypeP2P)
+	r.o.q = storedRouteQueries{r.o.q.(*fakeTelegramOutboundQueries)}
+	r.route = testutil.Cols{
+		"binding_id": testutil.Raw("gen_random_uuid()"), "installation_id": f.instID,
+		"channel_type": string(TypeTelegram), "channel_chat_id": "42", "chat_type": string(channel.ChatTypeP2P),
+		"channel_message_id": "42:17", "route_revision": 1, "config": `{"chat_id":"42"}`,
+	}
+	r.taskID = r.task(testutil.Cols{})
+	f.fx.Exec(t, `UPDATE agent_task_queue SET chat_input_task_id = id WHERE id = $1`, r.taskID)
+	r.input = f.fx.Insert(t, "chat_message", testutil.Cols{
+		"chat_session_id": r.session, "role": "user", "content": "Check the build.",
+		"task_id": r.taskID, "message_kind": kind, "channel_ingested": true,
+	})
+	return r
+}
+
+// task adds a running attempt with its own delivery row.
+func (r *storedRun) task(over testutil.Cols) string {
+	r.t.Helper()
+	cols := testutil.Cols{"chat_session_id": r.session, "runtime_id": r.runtime, "status": "running"}
+	for name, value := range over {
+		cols[name] = value
+	}
+	id := r.fx.Task(r.t, r.agent, cols)
+	route := testutil.Cols{"task_id": id}
+	for name, value := range r.route {
+		route[name] = value
+	}
+	r.fx.InsertNoID(r.t, "channel_task_delivery", route, "task_id = $1", id)
+	r.fx.Cleanup(r.t, `DELETE FROM channel_reply_delivery WHERE turn_id = $1`, id)
+	return id
+}
+
+// work is what a run publishes on the way to its end.
+func (h *progressHarness) work() {
+	h.launch()
+	h.tool("exec_command", map[string]any{"command": "gh pr checks 12"})
+	h.text("Still running, nothing to report.")
+}
+
+func (h *progressHarness) done(content string) {
+	e := telegramTestEvent()
+	e.TaskID = h.taskID
+	e.Payload = protocol.ChatDonePayload{TaskID: h.taskID, ChatSessionID: e.ChatSessionID, Content: content}
+	h.o.enqueueTerminalReply(e)
+}
+
+// Nobody is waiting in the chat when a wakeup starts a run, and most checks
+// find nothing to report. Opening a reply for one notified the chat about a
+// message that was deleted seconds later, on every check.
+func TestOutboundStaysQuietWhileAWokenRunWorks(t *testing.T) {
+	wantNothing := func(t *testing.T, r *storedRun) {
+		t.Helper()
+		if got := r.sent(); len(got) != 0 {
+			t.Fatalf("requests = %+v, want none", got)
+		}
+	}
+
+	t.Run("a check with nothing to report sends nothing", func(t *testing.T) {
+		r := newStoredRun(t, protocol.ChatMessageKindWakeup)
+		r.work()
+		r.done("")
+		r.settled()
+		wantNothing(t, r)
+	})
+
+	t.Run("a report arrives as one message", func(t *testing.T) {
+		r := newStoredRun(t, protocol.ChatMessageKindWakeup)
+		r.work()
+		r.done("You asked about the build: it passed.")
+		r.settled()
+		if got := r.last(1); got.method != "sendMessage" || got.text != "You asked about the build: it passed." {
+			t.Fatalf("report = %+v", got)
+		}
+	})
+
+	t.Run("an automatic retry is as quiet as the first attempt", func(t *testing.T) {
+		r := newStoredRun(t, protocol.ChatMessageKindWakeup)
+		root := r.taskID
+		r.fx.Exec(t, `UPDATE agent_task_queue SET status = 'failed' WHERE id = $1`, root)
+		r.taskID = r.task(testutil.Cols{"retry_of_task_id": root, "chat_input_task_id": root})
+		r.work()
+		wantNothing(t, r)
+	})
+
+	// A quiet check deletes its input in the transaction that completes the
+	// run, and the turn is closed only after that. A frame another replica
+	// handles in between has nothing left that says a wakeup started the run.
+	t.Run("a frame that arrives after a quiet end sends nothing", func(t *testing.T) {
+		r := newStoredRun(t, protocol.ChatMessageKindWakeup)
+		r.fx.Exec(t, `
+			WITH ended AS (UPDATE agent_task_queue SET status = 'completed', completed_at = now() WHERE id = $1)
+			DELETE FROM chat_message WHERE id = $2`, r.taskID, r.input)
+		first := r.o
+		r.o = NewOutbound(first.q, nil, first.apiBase, first.client, nil)
+		r.work()
+		wantNothing(t, r)
+
+		r.o = first
+		r.done("")
+		r.settled()
+		wantNothing(t, r)
+	})
+
+	t.Run("a run someone asked for still shows its progress", func(t *testing.T) {
+		r := newStoredRun(t, "message")
+		r.launch()
+		if got := r.last(1); got.method != "sendMessage" || clockless(got.text) != "<blockquote>⏳ Starting the agent</blockquote>" {
+			t.Fatalf("launch = %+v", got)
+		}
+	})
 }
 
 // A group is read by people the run does not belong to. They see what kind of

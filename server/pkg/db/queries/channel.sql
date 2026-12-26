@@ -961,6 +961,24 @@ RETURNING *;
 -- name: GetChannelTaskDelivery :one
 SELECT * FROM channel_task_delivery WHERE task_id = $1;
 
+-- name: GetChannelStreamDelivery :one
+-- The route for showing a run's progress, or no row when there is nobody to
+-- show it to: the run is over, or a wakeup started it rather than someone in
+-- the chat. One statement answers both, because a quiet check deletes its
+-- hidden input in the transaction that completes the run: a frame that arrives
+-- later finds no input, and only the status still says to stay silent. An
+-- automatic retry finds the input through its root (chat_input_task_id).
+SELECT delivery.* FROM channel_task_delivery AS delivery
+JOIN agent_task_queue AS task ON task.id = delivery.task_id
+WHERE delivery.task_id = $1
+  AND task.status NOT IN ('completed', 'failed', 'cancelled')
+  AND NOT EXISTS (
+      SELECT 1 FROM chat_message AS input
+      WHERE input.task_id = COALESCE(task.chat_input_task_id, task.id)
+        AND input.role = 'user'
+        AND input.message_kind IN ('wakeup', 'project_checkin')
+  );
+
 -- name: CopyChannelTaskDelivery :exec
 INSERT INTO channel_task_delivery (
     task_id, binding_id, installation_id, channel_type, channel_chat_id, chat_type,
