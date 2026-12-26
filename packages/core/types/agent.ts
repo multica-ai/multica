@@ -1561,11 +1561,12 @@ export interface RuntimeLocalSkillSummary {
   /**
    * Which discovery root surfaced this skill: "provider" for the runtime's
    * own skill directory (e.g. ~/.claude/skills) or "universal" for the
-   * cross-tool ~/.agents/skills fallback. Daemons that predate multi-root
+   * cross-tool ~/.agents/skills fallback, or "hosted" for read-only Amp
+   * personal skills. Daemons that predate multi-root
    * discovery omit the field; treat `undefined` as unknown rather than
    * asserting either origin.
    */
-  root?: "provider" | "universal" | "plugin";
+  root?: "provider" | "universal" | "plugin" | "hosted";
   /** Enabled runtime plugin that contributed this skill, when applicable. */
   plugin?: string;
   /** New daemons set this only when they can enforce per-agent disablement. */

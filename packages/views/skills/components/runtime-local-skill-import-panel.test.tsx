@@ -307,6 +307,20 @@ describe("RuntimeLocalSkillImportPanel", () => {
     expect(screen.getByText("Created")).toBeInTheDocument();
   });
 
+  it("does not offer read-only hosted skills for local import", async () => {
+    mockRuntimeLocalSkillsOptions.mockReturnValue({
+      queryKey: ["runtimes", "local-skills", "runtime-1"],
+      queryFn: () => Promise.resolve({
+        supported: true,
+        skills: [MOCK_SKILL_A, { ...MOCK_SKILL_B, name: "Amp hosted", root: "hosted" }],
+      }),
+    });
+    renderPanel();
+    expect(await screen.findByText("Review Helper")).toBeInTheDocument();
+    expect(screen.queryByText("Amp hosted")).not.toBeInTheDocument();
+    expect(screen.getByText("Select all (1)")).toBeInTheDocument();
+  });
+
   it("filters local runtime skills and selects only visible matches", async () => {
     mockRuntimeLocalSkillsOptions.mockReturnValue({
       queryKey: ["runtimes", "local-skills", "runtime-1"],

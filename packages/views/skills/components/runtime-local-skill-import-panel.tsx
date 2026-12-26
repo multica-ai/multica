@@ -568,7 +568,7 @@ export function RuntimeLocalSkillImportPanel({
     enabled: canBrowseSkills,
   });
   const runtimeSkills = useMemo(
-    () => skillsQuery.data?.skills ?? [],
+    () => (skillsQuery.data?.skills ?? []).filter((skill) => skill.root !== "hosted"),
     [skillsQuery.data],
   );
   const filteredRuntimeSkills = useMemo(() => {
