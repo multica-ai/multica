@@ -20,6 +20,9 @@ vi.mock("@multica/core/workspace/hooks", () => ({
   useActorName: () => ({ getActorName: (_type: string, id: string) => (id === "orion" ? "Orion" : "Lambda") }),
 }));
 
+const toastError = vi.hoisted(() => vi.fn());
+vi.mock("sonner", () => ({ toast: { error: toastError } }));
+
 const turn = "4a2e8d1c-7f9b-4e2a-9c1d-123456789abc";
 
 function task(overrides: Partial<AgentTask> = {}): AgentTask {
@@ -114,6 +117,51 @@ describe("SteerReceipts", () => {
     expect(screen.getByRole("alert")).toHaveTextContent("Lambda didn't get it · the agent rejected the message");
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     await waitFor(() => expect(api.retryTaskSupplement).toHaveBeenCalledWith("issue", turn, "steer"));
+  });
+});
+
+describe("steer retry feedback after navigation", () => {
+  function pendingRetry() {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+    client.setQueryData(issueKeys.tasks("issue"), [task()]);
+    client.setQueryData(issueKeys.timeline("issue"), []);
+    let resolve!: () => void;
+    let reject!: (error: Error) => void;
+    const pending = new Promise<void>((yes, no) => { resolve = yes; reject = no; });
+    vi.mocked(api.retryTaskSupplement).mockReset().mockReturnValueOnce(pending);
+    vi.mocked(api.listTasksByIssue).mockResolvedValue([task()]);
+    const view = renderWithI18n(<QueryClientProvider client={client}>
+      <SteerReceipts issueId="issue" entry={entry({ supplements: [
+        { task_id: turn, agent_id: "lambda", status: "failed", failure_reason: "provider_rejected" },
+      ] })} />
+    </QueryClientProvider>);
+    return { client, view, resolve, reject };
+  }
+
+  it.each([false, true])("reports a failed delivery retry when unmounted=%s", async (leave) => {
+    const h = pendingRetry();
+    try {
+      fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+      await waitFor(() => expect(api.retryTaskSupplement).toHaveBeenCalledExactlyOnceWith("issue", turn, "steer"));
+      if (leave) h.view.unmount();
+      await act(async () => h.reject(new Error("Synthetic delivery retry failure")));
+      await waitFor(() => expect(toastError).toHaveBeenCalledExactlyOnceWith("Could not retry delivery."));
+      if (!leave) expect(screen.getByRole("button", { name: "Retry" })).toBeEnabled();
+    } finally { h.view.unmount(); h.client.clear(); }
+  });
+
+  it("keeps successful retry invalidation after leaving without an error notification", async () => {
+    const h = pendingRetry();
+    try {
+      fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+      await waitFor(() => expect(api.retryTaskSupplement).toHaveBeenCalled());
+      h.view.unmount();
+      await act(async () => h.resolve());
+      await waitFor(() => expect(h.client.getMutationCache().getAll()[0]?.state.status).toBe("success"));
+      expect(toastError).not.toHaveBeenCalled();
+      expect(h.client.getQueryState(issueKeys.tasks("issue"))?.isInvalidated).toBe(true);
+      expect(h.client.getQueryState(issueKeys.timeline("issue"))?.isInvalidated).toBe(true);
+    } finally { h.view.unmount(); h.client.clear(); }
   });
 });
 
