@@ -499,8 +499,8 @@ func TestAntigravityModelError(t *testing.T) {
 	}
 
 	// Unknown model with a known catalog → actionable error that names the
-	// rejected value and points at `agy models`. THIS is the case that stops
-	// the silent empty-success.
+	// rejected value, points at `agy models`, and classifies as missing model.
+	// THIS is the case that stops the silent empty-success.
 	err := antigravityModelError("Totally Made Up Model", catalog)
 	if err == nil {
 		t.Fatal("unknown model should be rejected, not silently accepted")
@@ -511,14 +511,21 @@ func TestAntigravityModelError(t *testing.T) {
 	if !strings.Contains(err.Error(), "agy models") {
 		t.Errorf("error should point the user at `agy models`: %v", err)
 	}
+	if got := taskfailure.Classify(err.Error()); got != taskfailure.ReasonAgentModelNotFoundOrUnavailable {
+		t.Errorf("Classify(%q) = %q, want %q", err.Error(), got, taskfailure.ReasonAgentModelNotFoundOrUnavailable)
+	}
 
 	// Near-miss (trailing space / dropped suffix) → still rejected, because agy
 	// needs the exact display string and would no-op on anything else.
-	if err := antigravityModelError("Claude Opus 4.6 (Thinking) ", catalog); err == nil {
-		t.Error("near-miss model (trailing space) should be rejected")
-	}
-	if err := antigravityModelError("Claude Opus 4.6", catalog); err == nil {
-		t.Error("near-miss model (dropped suffix) should be rejected")
+	for _, nearMiss := range []string{"Claude Opus 4.6 (Thinking) ", "Claude Opus 4.6"} {
+		nearErr := antigravityModelError(nearMiss, catalog)
+		if nearErr == nil {
+			t.Errorf("near-miss model %q should be rejected", nearMiss)
+			continue
+		}
+		if got := taskfailure.Classify(nearErr.Error()); got != taskfailure.ReasonAgentModelNotFoundOrUnavailable {
+			t.Errorf("Classify(%q) = %q, want %q", nearErr.Error(), got, taskfailure.ReasonAgentModelNotFoundOrUnavailable)
+		}
 	}
 }
 

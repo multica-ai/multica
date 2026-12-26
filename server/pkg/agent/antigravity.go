@@ -1531,7 +1531,7 @@ func antigravityModelError(model string, available []Model) error {
 		ids = append(ids, m.ID)
 	}
 	return fmt.Errorf(
-		"antigravity model %q is not available from `agy models`; pick one of: %s",
+		"antigravity model %q not found in `agy models`; pick one of: %s",
 		model, strings.Join(ids, ", "),
 	)
 }

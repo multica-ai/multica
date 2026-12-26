@@ -791,6 +791,7 @@ func TestClassifyAntigravityTransientFailure(t *testing.T) {
 		{raw: AntigravityTransientFailurePrefix + ": " + notFound + "\nHTTP 429 rate limit exceeded", want: ReasonAgentProviderCapacityOrRateLimit},
 		{raw: AntigravityTransientFailurePrefix + ": " + notFound + "\nUNAVAILABLE (code 503): service unavailable", want: ReasonAgentProviderServerError},
 		{raw: "NOT_FOUND (code 404): Model gemini-x not found.", want: ReasonAgentModelNotFoundOrUnavailable},
+		{raw: `antigravity model "missing-model" not found in ` + "`agy models`" + `; pick one of: gemini-4-neon-high`, want: ReasonAgentModelNotFoundOrUnavailable},
 		{raw: "agy provider error: " + warmLogNotFound, want: ReasonAgentModelNotFoundOrUnavailable},
 	} {
 		if got := Classify(tc.raw); got != tc.want {
