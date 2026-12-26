@@ -35,6 +35,9 @@ export type InboxItemType =
   // quick_create_failed because it must NOT be rendered with failure framing:
   // the issue may actually have been created.
   | "quick_create_unconfirmed"
+  // Quick create that was cancelled before creating an issue; carries the
+  // original prompt and fields so the requester can resubmit.
+  | "quick_create_cancelled"
   // System notifications are intentionally issue-less. Keep them in the
   // same Inbox model so read/archive/realtime behavior remains consistent.
   | "autopilot_paused"
@@ -148,6 +151,28 @@ export interface InboxItem {
    * news since then, not since `created_at`. Absent on servers that do not record it.
    */
   result_at?: string | null;
+}
+
+/**
+ * Non-success quick-create outcomes. They share a row shape (original
+ * prompt + recovery affordance) while keeping failure, cancellation, and
+ * unconfirmed wording distinct.
+ */
+export function isQuickCreateOutcome(type: InboxItemType): boolean {
+  return (
+    type === "quick_create_failed" ||
+    type === "quick_create_cancelled" ||
+    type === "quick_create_unconfirmed"
+  );
+}
+
+/**
+ * Quick-create outcomes confirmed not to have created an issue, so in-place
+ * retry and resubmit actions are safe without risking a duplicate.
+ * Deliberately excludes `quick_create_unconfirmed`.
+ */
+export function isQuickCreateRetryableOutcome(type: InboxItemType): boolean {
+  return type === "quick_create_failed" || type === "quick_create_cancelled";
 }
 
 /** One snoozed issue in the viewer's inbox (`GET /api/inbox/snoozed`). */

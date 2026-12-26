@@ -1122,6 +1122,57 @@ describe("InboxPage", () => {
     expect(screen.queryByTestId("quick-create-resubmit")).toBeNull();
   });
 
+  it("offers resubmit and full-form recovery for a cancelled quick-create without showing an error", () => {
+    reset();
+    modalState.open.mockReset();
+    const prompt = "Cancelled prompt to restore";
+    listData.active = [
+      item({
+        id: "plain-cancelled",
+        issue_id: null,
+        type: "quick_create_cancelled",
+        severity: "info",
+        body: "Issue creation was cancelled. Your original input is saved below.",
+        details: { task_id: "task-cancel-1", agent_id: "agent-1", original_prompt: prompt, source_context_id: "" },
+      }),
+    ];
+
+    render(<InboxPage />);
+    fireEvent.click(screen.getByTestId("row"));
+
+    expect(screen.queryByTestId("retry-source-context")).toBeNull();
+    expect(screen.queryByTestId("quick-create-cancelled-technical")).toBeNull();
+    expect(screen.getByText(prompt)).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId("quick-create-resubmit"));
+    expect(modalState.open).toHaveBeenCalledWith("quick-create-issue", {
+      isolated_draft: true,
+      prompt,
+      agent_id: "agent-1",
+    });
+  });
+
+  it("retries a cancelled quick-create with its original source context", async () => {
+    reset();
+    listData.active = [
+      item({
+        id: "source-context-cancelled",
+        issue_id: null,
+        type: "quick_create_cancelled",
+        details: { task_id: "task-cancel-2", source_context_id: "context-2", original_prompt: "make a cancelled child" },
+      }),
+    ];
+
+    render(<InboxPage />);
+    fireEvent.click(screen.getByTestId("row"));
+    expect(screen.queryByTestId("quick-create-resubmit")).toBeNull();
+    fireEvent.click(screen.getByTestId("retry-source-context"));
+
+    await act(async () => undefined);
+    expect(retrySourceContextMutateAsync).toHaveBeenCalledWith("task-cancel-2");
+    expect(toast.success).toHaveBeenCalledTimes(1);
+  });
+
   it("lets the autopilot quota notice own its heading", () => {
     reset();
     listData.active = [

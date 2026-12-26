@@ -293,10 +293,11 @@ func (h *Handler) rerunIssue(w http.ResponseWriter, r *http.Request, issue db.Is
 	writeJSON(w, http.StatusAccepted, resp)
 }
 
-// RetrySourceContextQuickCreate manually re-enqueues a failed issue-less
-// quick-create while atomically moving its pending immutable source context to
-// the new task. The workspace middleware supplies tenancy; the service also
-// requires the original requester and the normal private-agent invoke gate.
+// RetrySourceContextQuickCreate manually re-enqueues a failed or cancelled
+// issue-less quick-create while atomically moving its pending immutable source
+// context to the new task. The workspace middleware supplies tenancy; the
+// service also requires the original requester and the normal private-agent
+// invoke gate.
 func (h *Handler) RetrySourceContextQuickCreate(w http.ResponseWriter, r *http.Request) {
 	userID, ok := requireUserID(w, r)
 	if !ok {

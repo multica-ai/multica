@@ -5,7 +5,7 @@
  * the title a user sees in the mobile inbox MUST match what they see on
  * web for the same item. When the web version changes, sync this file.
  */
-import type { InboxItem, TimelineEntry } from "@multica/core/types";
+import { isQuickCreateOutcome, type InboxItem, type TimelineEntry } from "@multica/core/types";
 import { groupInboxItemsByIssue } from "@multica/core/inbox/group";
 import { i18n } from "@/lib/i18n/singleton";
 
@@ -109,10 +109,9 @@ export function getInboxDisplayTitle(item: InboxItem): string {
     const prompt = singleLine(details.original_prompt);
     if (prompt) return prompt;
   }
-  // Both non-success quick-create outcomes surface the user's original input
-  // as the row title. Mirrors isQuickCreateOutcome in
-  // packages/views/inbox/components/inbox-display.ts.
-  if (item.type === "quick_create_failed" || item.type === "quick_create_unconfirmed") {
+  // Non-success quick-create outcomes surface the user's original input
+  // as the row title. Shares isQuickCreateOutcome with web via @multica/core.
+  if (isQuickCreateOutcome(item.type)) {
     // Capped like the web title (QUICK_CREATE_TITLE_MAX).
     const prompt = truncateTitle(singleLine(details.original_prompt));
     if (prompt) return prompt;
@@ -120,6 +119,12 @@ export function getInboxDisplayTitle(item: InboxItem): string {
   // Prefer the issue's current title: `title` is the snapshot written with the
   // notification and goes stale on rename. Mirrors packages/views inbox-display.
   return item.issue_title || item.title;
+}
+
+export function getQuickCreateCancelledDetail(item: InboxItem): string {
+  // Server-side cancellations may carry `details.error`; `item.body` is only
+  // the neutral fallback sentence for older clients, never an error.
+  return singleLine(item.details?.error);
 }
 
 /** Issue-less notices that open in the inbox's own detail sheet. */

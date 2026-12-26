@@ -111,6 +111,20 @@ describe("InboxDetailLabel quick-create outcomes", () => {
     expect(container.textContent).toBe(en.types.quick_create_unconfirmed);
     expect(container.textContent).not.toMatch(/failed/i);
   });
+
+  it("labels a cancelled quick-create with its cancelled type label", () => {
+    const { container } = render(
+      <InboxDetailLabel
+        item={item({
+          type: "quick_create_cancelled",
+          body: "Issue creation was cancelled. Your original input is saved below.",
+        })}
+      />,
+    );
+
+    expect(container.textContent).toBe(en.types.quick_create_cancelled);
+    expect(container.textContent).not.toMatch(/failed/i);
+  });
 });
 
 describe("InboxDetailLabel sub-issues", () => {
