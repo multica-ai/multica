@@ -177,6 +177,8 @@ Abonnez-vous à ces événements :
 
 Les instantanés de PR seuls utilisent les API REST Pull requests, Checks et Commit statuses et ne nécessitent pas la permission Contents ; **Identité Bot gérée** exige l'écriture sur Contents et Pull requests (avec l'écriture sur Issues en option). Avec la permission facultative Actions, Multica lit aussi les exécutions de workflow du commit. Sans elle, une exécution annulée compte toujours comme un échec, même après la réussite d'une exécution plus récente du même workflow. Les actualisations déclenchées par les webhooks, les événements CI et le balayage périodique ne lisent que les PR associées à une tâche Multica ou surveillées par un réveil de conversation qui attend la fin de leurs vérifications, de sorte qu'une installation avec de nombreuses autres PR consomme proportionnellement moins de son quota d'API.
 
+Avec l’accès en lecture à Actions, Multica peut aussi écarter un échec antérieur si la dernière exécution du même workflow pour le même événement et le même commit réussit. Chaque job en échec doit correspondre à un seul job du même nom ayant explicitement réussi. Un job ignoré ne suffit pas.
+
 <Callout type="warning">
 Il s'agit du **Webhook secret**, et non du Client secret OAuth. Si les deux côtés n'ont pas le même secret de webhook, les livraisons GitHub renvoient `401 invalid signature`.
 </Callout>

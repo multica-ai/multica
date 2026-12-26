@@ -203,38 +203,74 @@ func FetchPRSnapshot(ctx context.Context, c *Client, installationID int64, owner
 // which workflow and trigger a check suite belongs to.
 const actionsAppSlug = "github-actions"
 
-// fetchSupersededSuites returns the check suites on this head that a newer run
-// of the same workflow has replaced, so their check runs stay out of the
-// rollup. `filter=latest` only drops older attempts inside one suite; a second
-// workflow run on the same head (cancel-in-progress, a re-trigger on `edited`)
-// is a separate suite, and its cancelled predecessor would otherwise keep the
-// rollup at FAILURE after the newer run goes green.
-//
-// A suite is dropped only when its workflow run concluded cancelled and a newer
-// run of the same workflow for the same event exists on this head. That newer
-// run must already have check runs in this snapshot, and must be finished or
-// still have one running, so the rollup reads PENDING rather than passing
-// before the replacement has reported. A failed run is never dropped.
-//
-// Workflow identity is only available through the Actions API. Without the
-// optional Actions read permission nothing is dropped and the cancelled run
-// still fails the rollup: no Checks-only signal (check name, app, suite order)
-// proves two suites come from the same workflow. The lookup also runs only
-// when a failing Actions check sits beside another Actions suite.
+type actionsSuite struct {
+	jobs               map[string]string
+	failed             []string
+	running, ambiguous bool
+}
+
+// A successful rollup alone isn't proof of recovery: skipped and neutral
+// checks count as passing but don't establish that a failed job passed.
+func (old *actionsSuite) recoveredBy(latest *actionsSuite) bool {
+	if old.running || latest.running || old.ambiguous || latest.ambiguous {
+		return false
+	}
+	if len(old.failed) == 0 || len(latest.failed) != 0 {
+		return false
+	}
+	for _, name := range old.failed {
+		if latest.jobs[name] != "success" {
+			return false
+		}
+	}
+	return true
+}
+
+func (old *actionsSuite) coveredBy(latest *actionsSuite) bool {
+	if old.running || old.ambiguous || len(old.failed) != 0 {
+		return false
+	}
+	for name := range old.jobs {
+		if _, ok := latest.jobs[name]; !ok {
+			return false
+		}
+	}
+	return true
+}
+
+// fetchSupersededSuites handles separate suites that survive filter=latest
+// after another run on the same head. Only Actions can confirm the workflow
+// and event. Without Actions read permission keep all checks.
 func fetchSupersededSuites(ctx context.Context, c *Client, installationID int64, base, headSHA string, runs []restCheckRun) (map[int64]struct{}, error) {
-	shown := make(map[int64]struct{})
-	running := make(map[int64]struct{})
+	shown := make(map[int64]*actionsSuite)
 	failing := false
 	for _, run := range runs {
 		if run.App.Slug != actionsAppSlug || run.CheckSuite.ID <= 0 {
 			continue
 		}
-		shown[run.CheckSuite.ID] = struct{}{}
-		if normalizeRunStatus(run.Status) != "completed" {
-			running[run.CheckSuite.ID] = struct{}{}
-		} else if rollupConclusion(strings.ToLower(run.Conclusion)) == "FAILURE" {
-			failing = true
+		suite := shown[run.CheckSuite.ID]
+		if suite == nil {
+			suite = &actionsSuite{jobs: make(map[string]string)}
+			shown[run.CheckSuite.ID] = suite
 		}
+		if normalizeRunStatus(run.Status) != "completed" {
+			suite.running = true
+			continue
+		}
+		conclusion := strings.ToLower(run.Conclusion)
+		if _, duplicate := suite.jobs[run.Name]; duplicate {
+			suite.ambiguous = true
+		}
+		switch conclusion {
+		case "failure":
+			failing = true
+			suite.failed = append(suite.failed, run.Name)
+		case "success", "neutral", "skipped":
+		default:
+			suite.ambiguous = true
+			failing = failing || rollupConclusion(conclusion) == "FAILURE"
+		}
+		suite.jobs[run.Name] = conclusion
 	}
 	if len(shown) < 2 || !failing {
 		return nil, nil
@@ -267,18 +303,43 @@ func fetchSupersededSuites(ctx context.Context, c *Client, installationID int64,
 		}
 	}
 	superseded := make(map[int64]struct{})
+	recovered := make(map[trigger]*actionsSuite)
 	for _, wr := range workflowRuns {
-		latest := newest[trigger{wr.WorkflowID, wr.Event}]
-		if latest.ID == wr.ID || !strings.EqualFold(wr.Conclusion, "cancelled") {
+		key := trigger{wr.WorkflowID, wr.Event}
+		latest := newest[key]
+		old, replacement := shown[wr.CheckSuiteID], shown[latest.CheckSuiteID]
+		if latest.ID == wr.ID || old == nil || replacement == nil {
 			continue
 		}
-		if _, ok := shown[latest.CheckSuiteID]; !ok {
-			continue
-		}
-		if _, ok := running[latest.CheckSuiteID]; !ok && !strings.EqualFold(latest.Status, "completed") {
+		switch strings.ToLower(wr.Conclusion) {
+		case "cancelled":
+			// A running check keeps the rollup pending between snapshots.
+			if !replacement.running && !strings.EqualFold(latest.Status, "completed") {
+				continue
+			}
+		case "failure":
+			if strings.TrimSpace(wr.Event) == "" || !strings.EqualFold(wr.Status, "completed") ||
+				!strings.EqualFold(latest.Status, "completed") || !strings.EqualFold(latest.Conclusion, "success") ||
+				!old.recoveredBy(replacement) {
+				continue
+			}
+			recovered[key] = replacement
+		default:
 			continue
 		}
 		superseded[wr.CheckSuiteID] = struct{}{}
+	}
+	// Earlier successful suites can also contribute duplicate passing rows
+	// (including skipped jobs). Only prune them after confirmed recovery.
+	for _, wr := range workflowRuns {
+		latest := recovered[trigger{wr.WorkflowID, wr.Event}]
+		old := shown[wr.CheckSuiteID]
+		if latest == nil || old == nil || old == latest {
+			continue
+		}
+		if strings.EqualFold(wr.Status, "completed") && strings.EqualFold(wr.Conclusion, "success") && old.coveredBy(latest) {
+			superseded[wr.CheckSuiteID] = struct{}{}
+		}
 	}
 	return superseded, nil
 }

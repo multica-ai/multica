@@ -175,6 +175,8 @@ Repository permissions:
 
 PR スナップショットの取得だけなら Pull requests、Checks、Commit statuses の REST API を使い、Contents 権限は不要です。**マネージド Bot ID** を使う場合は Contents と Pull requests の書き込み権限が必要です（Issues の書き込み権限は任意）。任意の Actions 権限を付与すると、そのコミットのワークフロー実行も読み取ります。付与しない場合、同じワークフローの新しい実行が成功しても、キャンセルされた古い実行は失敗として数えられます。webhook・CI イベント・定期スイープによる更新は、Multica のタスクに紐づいた PR と、チャットのウェイクアップがチェックの終了を待っている PR だけを読み取るため、それ以外の PR が多いインストールでは API レート制限の消費がそれに応じて少なくなります。
 
+Actions の読み取り権限がある場合、同じコミットで同じイベント種別によって起動した同じワークフローの最新の実行が成功すると、Multica は以前の失敗を集計から除外できます。失敗した各ジョブについて、同名のジョブが一意に対応し、明示的に成功している必要があります。スキップされたジョブでは失敗は解消されません。
+
 <Callout type="warning">
 必要なのは **Webhook secret** であり、OAuth Client secret ではありません。GitHub と Multica に入力した Webhook secret が異なる場合、GitHub delivery は `401 invalid signature` を返します。
 </Callout>

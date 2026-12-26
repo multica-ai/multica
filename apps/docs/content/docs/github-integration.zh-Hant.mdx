@@ -177,6 +177,8 @@ Repository permissions：
 
 僅取得 PR 快照時透過 Pull requests、Checks 和 Commit statuses 的 REST API 完成，不需要 Contents 權限；啟用**託管 Bot 身分**則需要 Contents 與 Pull requests 的寫入權限（Issues 寫入權限可選）。授予可選的 Actions 權限後，還會讀取該提交的工作流執行記錄；未授予時，即使同一工作流的新執行已通過，被取消的舊執行仍按失敗計算。由 webhook、CI 事件和定期掃描觸發的更新只讀取關聯到 Multica 任務、或有對話喚醒在等待其檢查結束的 PR，因此其他 PR 較多的安裝，其 API 速率限制消耗也會相應減少。
 
+授予 Actions 讀取權限後，如果同一提交上由同一事件類型觸發的同一工作流最近一次執行成功，Multica 還可以清除先前的失敗記錄。每個失敗的作業都必須能依名稱唯一對應到已通過的作業。略過作業無法清除失敗記錄。
+
 <Callout type="warning">
 這裡需要的是 **Webhook secret**，不是 OAuth Client secret。兩邊填寫的 Webhook secret 不一致時，GitHub delivery 會返回 `401 invalid signature`。
 </Callout>

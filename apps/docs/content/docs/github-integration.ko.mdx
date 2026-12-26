@@ -175,6 +175,8 @@ Repository permissions:
 
 PR snapshot 조회만으로는 Pull requests, Checks 및 Commit statuses REST API를 사용하며 Contents 권한이 필요하지 않습니다. **관리형 Bot 신원**을 사용하려면 Contents와 Pull requests 쓰기 권한이 필요합니다(Issues 쓰기 권한은 선택 사항). 선택 사항인 Actions 권한을 부여하면 해당 커밋의 워크플로 실행도 읽습니다. 부여하지 않으면 같은 워크플로의 새 실행이 통과해도 취소된 이전 실행은 실패로 계산됩니다. webhook·CI 이벤트·주기적 스캔에 의한 갱신은 Multica 태스크에 연결된 PR과 대화 웨이크업이 검사 완료를 기다리는 PR만 읽으므로, 그 밖의 PR이 많은 설치일수록 API 레이트 리밋 소모가 그만큼 줄어듭니다.
 
+Actions 읽기 권한이 있으면 같은 커밋에서 같은 이벤트 유형으로 시작한 동일한 워크플로의 최신 실행이 성공했을 때 Multica가 이전 실패를 집계에서 제외할 수 있습니다. 실패한 각 작업은 이름이 같고 명시적으로 성공한 작업 하나와 고유하게 일치해야 합니다. 건너뛴 작업은 이전 실패를 해소하지 않습니다.
+
 <Callout type="warning">
 여기에는 OAuth Client secret이 아니라 **Webhook secret**이 필요합니다. 양쪽에 입력한 Webhook secret이 다르면 GitHub delivery가 `401 invalid signature`를 반환합니다.
 </Callout>

@@ -233,9 +233,7 @@ func TestFetchPRSnapshotRESTRejectsPartialResults(t *testing.T) {
 }
 
 // A second workflow run on the same head is a separate check suite that
-// `filter=latest` keeps. Only a cancelled run that a newer run of the same
-// workflow and event replaced may leave the rollup, and only when the Actions
-// API can confirm that.
+// `filter=latest` keeps. Only Actions can confirm workflow identity.
 func TestFetchPRSnapshotRESTSupersededSuites(t *testing.T) {
 	check := func(id, suite int, name, status, conclusion string) map[string]any {
 		r := map[string]any{"id": id, "head_sha": "sha1", "name": name, "status": status,
@@ -267,10 +265,19 @@ func TestFetchPRSnapshotRESTSupersededSuites(t *testing.T) {
 		done(1, 10, "test", "cancelled"), done(2, 10, "gate", "failure"),
 		done(3, 20, "test", "success"), done(4, 20, "gate", "success"),
 	}
+	failed := done(1, 10, "test", "failure")
+	passed := done(2, 20, "test", "success")
+	old := workflowRun(100, ci, "pull_request", 10, "completed", "failure")
+	green := workflowRun(200, ci, "pull_request", 20, "completed", "success")
+	recovered := []map[string]any{green, old}
+	threeRuns := []map[string]any{
+		workflowRun(50, ci, "pull_request", 5, "completed", "success"), green, old,
+	}
 	cases := []struct {
 		name         string
 		runs         []map[string]any
 		workflowRuns []map[string]any
+		withStatus   bool
 		noActions    bool
 		runsFail     bool
 		want         string
@@ -349,7 +356,30 @@ func TestFetchPRSnapshotRESTSupersededSuites(t *testing.T) {
 			want: "FAILURE", wantNames: []string{"test", "test"}, wantFetch: true,
 		},
 		{
-			name: "failed run is never dropped",
+			name: "failed jobs pass on the newest run despite unrelated skips",
+			runs: []map[string]any{failed, passed, done(3, 10, "docs", "skipped"),
+				done(4, 20, "docs", "skipped"), otherApp(done(5, 30, "external", "success"))},
+			workflowRuns: recovered, withStatus: true,
+			want: "SUCCESS", wantNames: []string{"test", "docs", "external", "deploy"}, wantFetch: true,
+		},
+		{
+			name: "skipped then failed then successful counts once",
+			runs: []map[string]any{
+				done(1, 5, "size", "skipped"), done(2, 10, "size", "failure"), done(3, 20, "size", "success"),
+			},
+			workflowRuns: threeRuns,
+			want:         "SUCCESS", wantNames: []string{"size"}, wantFetch: true,
+		},
+		{
+			name: "recovery keeps a partially covered successful suite",
+			runs: []map[string]any{
+				done(3, 5, "test", "skipped"), done(4, 5, "lint", "success"), failed, passed,
+			},
+			workflowRuns: threeRuns,
+			want:         "SUCCESS", wantNames: []string{"test", "lint", "test"}, wantFetch: true,
+		},
+		{
+			name: "failed matrix run with a cancelled sibling",
 			runs: []map[string]any{
 				done(1, 10, "test (a)", "failure"), done(2, 10, "test (b)", "cancelled"),
 				done(3, 20, "test (a)", "success"), done(4, 20, "test (b)", "success"),
@@ -359,6 +389,71 @@ func TestFetchPRSnapshotRESTSupersededSuites(t *testing.T) {
 				workflowRun(200, ci, "pull_request", 20, "completed", "success"),
 			},
 			want: "FAILURE", wantNames: []string{"test (a)", "test (b)", "test (a)", "test (b)"}, wantFetch: true,
+		},
+		{
+			name:         "one failed job missing",
+			runs:         []map[string]any{failed, passed, done(3, 10, "lint", "failure")},
+			workflowRuns: recovered,
+			want:         "FAILURE", wantNames: []string{"test", "test", "lint"}, wantFetch: true,
+		},
+		{
+			name:         "duplicate predecessor name",
+			runs:         []map[string]any{failed, passed, done(3, 10, "test", "success")},
+			workflowRuns: recovered,
+			want:         "FAILURE", wantNames: []string{"test", "test", "test"}, wantFetch: true,
+		},
+		{
+			name:         "duplicate replacement name",
+			runs:         []map[string]any{failed, passed, done(3, 20, "test", "success")},
+			workflowRuns: recovered,
+			want:         "FAILURE", wantNames: []string{"test", "test", "test"}, wantFetch: true,
+		},
+		{
+			name:         "unknown replacement conclusion",
+			runs:         []map[string]any{failed, passed, done(3, 20, "lint", "unknown")},
+			workflowRuns: recovered,
+			want:         "FAILURE", wantNames: []string{"test", "test", "lint"}, wantFetch: true,
+		},
+		{
+			name:         "skipped replacement",
+			runs:         []map[string]any{failed, done(2, 20, "test", "skipped")},
+			workflowRuns: recovered,
+			want:         "FAILURE", wantNames: []string{"test", "test"}, wantFetch: true,
+		},
+		{
+			name:         "neutral replacement",
+			runs:         []map[string]any{failed, done(2, 20, "test", "neutral")},
+			workflowRuns: recovered,
+			want:         "FAILURE", wantNames: []string{"test", "test"}, wantFetch: true,
+		},
+		{
+			name:         "newest run still pending",
+			runs:         []map[string]any{failed, passed},
+			workflowRuns: []map[string]any{green, old, workflowRun(300, ci, "pull_request", 30, "queued", "")},
+			want:         "FAILURE", wantNames: []string{"test", "test"}, wantFetch: true,
+		},
+		{
+			name:         "another workflow",
+			runs:         []map[string]any{failed, passed},
+			workflowRuns: []map[string]any{old, workflowRun(200, docs, "pull_request", 20, "completed", "success")},
+			want:         "FAILURE", wantNames: []string{"test", "test"}, wantFetch: true,
+		},
+		{
+			name:         "another event",
+			runs:         []map[string]any{failed, passed},
+			workflowRuns: []map[string]any{old, workflowRun(200, ci, "push", 20, "completed", "success")},
+			want:         "FAILURE", wantNames: []string{"test", "test"}, wantFetch: true,
+		},
+		{
+			name:         "missing event",
+			runs:         []map[string]any{failed, passed},
+			workflowRuns: []map[string]any{workflowRun(100, ci, "", 10, "completed", "failure"), workflowRun(200, ci, "", 20, "completed", "success")},
+			want:         "FAILURE", wantNames: []string{"test", "test"}, wantFetch: true,
+		},
+		{
+			name: "failure without Actions permission",
+			runs: []map[string]any{failed, passed}, noActions: true,
+			want: "FAILURE", wantNames: []string{"test", "test"},
 		},
 		{
 			name: "newest run cancelled",
@@ -405,14 +500,21 @@ func TestFetchPRSnapshotRESTSupersededSuites(t *testing.T) {
 			if tc.noActions {
 				delete(permissions, "actions")
 			}
-			workflowCalls := 0
+			var prCalls, checkCalls, statusCalls, workflowCalls int
 			srv := snapshotServerWithPermissions(t, permissions, func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
 				case "/repos/o/r/pulls/5":
+					prCalls++
 					writeTestPR(w, "sha1", true, "clean")
 				case "/repos/o/r/commits/sha1/check-runs":
+					checkCalls++
 					_ = json.NewEncoder(w).Encode(map[string]any{"total_count": len(tc.runs), "check_runs": tc.runs})
 				case "/repos/o/r/commits/sha1/status":
+					statusCalls++
+					if tc.withStatus {
+						_, _ = w.Write([]byte(`{"total_count":1,"statuses":[{"context":"deploy","state":"success"}]}`))
+						return
+					}
 					_, _ = w.Write([]byte(`{"total_count":0,"statuses":[]}`))
 				case "/repos/o/r/actions/runs":
 					workflowCalls++
@@ -439,6 +541,9 @@ func TestFetchPRSnapshotRESTSupersededSuites(t *testing.T) {
 			case err != nil:
 				t.Fatal(err)
 			default:
+				if prCalls != 2 || checkCalls != 1 || statusCalls != 1 {
+					t.Fatalf("requests: PR=%d checks=%d statuses=%d", prCalls, checkCalls, statusCalls)
+				}
 				var names []string
 				for _, cc := range snap.Contexts {
 					names = append(names, cc.Name)
@@ -450,7 +555,7 @@ func TestFetchPRSnapshotRESTSupersededSuites(t *testing.T) {
 			// The workflow runs list costs a request and needs the optional
 			// Actions permission, so it is read only when it can change the
 			// result.
-			if (workflowCalls > 0) != tc.wantFetch {
+			if workflowCalls > 1 || (workflowCalls > 0) != tc.wantFetch {
 				t.Fatalf("workflow runs calls = %d, want fetch %v", workflowCalls, tc.wantFetch)
 			}
 		})
