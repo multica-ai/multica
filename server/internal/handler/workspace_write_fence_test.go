@@ -32,7 +32,7 @@ var workspaceFencedTables = []string{
 	"github_installation", "github_pull_request", "inbox_item", "issue",
 	"issue_label", "issue_reaction", "lark_binding_token", "lark_installation",
 	"member", "notification_preference", "pinned_item", "project",
-	"project_resource", "skill", "squad", "task_token", "webhook_delivery",
+	"project_resource", "project_skill", "skill", "squad", "task_token", "webhook_delivery",
 	"workspace_invitation",
 }
 

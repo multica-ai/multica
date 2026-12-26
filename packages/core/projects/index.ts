@@ -7,9 +7,10 @@ export {
   useProjectsPagePrefsSync,
   type ProjectsPagePrefs,
 } from "./page-prefs";
-export { projectKeys, projectListOptions, projectDetailOptions, projectSubscriptionOptions } from "./queries";
+export { projectKeys, projectListOptions, projectSkillsOptions, projectDetailOptions, projectSubscriptionOptions } from "./queries";
 export {
   useCreateProject,
+  useSetProjectSkill,
   useUpdateProject,
   useDeleteProject,
   useArchiveProject,

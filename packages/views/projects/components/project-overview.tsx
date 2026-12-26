@@ -19,6 +19,7 @@ import { OBJECT_PAGE_BODY, ObjectSection } from "../../layout/object-page";
 import { TitleEditor, ContentEditor, ReadonlyContent } from "../../editor";
 import { useT } from "../../i18n";
 import { ProjectIcon } from "./project-icon";
+import { ProjectSkillsSection } from "./project-skills-section";
 import { ProjectResourcesSection } from "./project-resources-section";
 
 const TAB_TRIGGER_CLASS = "h-full rounded-none px-2.5";
@@ -240,6 +241,7 @@ export function ProjectOverviewBody({
         </ObjectSection>
 
         <ProjectResourcesSection projectId={project.id} />
+        <ProjectSkillsSection key={project.id} projectId={project.id} archived={!!project.archived_at} />
       </div>
     </div>
   );

@@ -3048,6 +3048,15 @@ func (h *Handler) finalizeClaimDelivery(
 		if err := requireRunProjectAccess(ctx, qtx, task, agent, response); err != nil {
 			return err
 		}
+		if snapshot, ok := decodeIssueStateSnapshot(issueSnapshot); ok && len(snapshot.ProjectSkills) > 0 {
+			current, err := checkProjectSkillGrants(ctx, qtx, *task, agent, snapshot.ProjectSkills)
+			if err != nil {
+				return fmt.Errorf("check project skills before delivery: %w", err)
+			}
+			if len(current) == 0 {
+				return errors.New("project skills changed before delivery")
+			}
+		}
 		if response != nil {
 			response.RuntimeOwnerID = uuidToString(locked.OwnerID)
 			response.RuntimeMode = locked.RuntimeMode
@@ -3925,6 +3934,12 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		// was actually handed. Building it here, from the issue row already
 		// loaded, is what makes the snapshot mean "the issue as of this claim".
 		currentSnapshot := buildIssueStateSnapshot(issue)
+		grants, skillErr := h.attachProjectSkills(r.Context(), *task, agent, runtime, issue, resp.Agent, useSkillRefs)
+		if skillErr != nil {
+			return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, h.rejectClaimSkillLoad(task, skillErr)
+		}
+		currentSnapshot.ProjectSkills = grants
+		agentSkillCount += len(grants)
 		if encoded, err := json.Marshal(currentSnapshot); err != nil {
 			// A snapshot that cannot be encoded is simply not recorded; the
 			// next run reports "not compared" and reads the issue, which is
@@ -4271,6 +4286,7 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		}
 
 		// Resolve the prior agent session / workdir to resume.
+		var priorSnapshot []byte
 		if task.RerunOfTaskID.Valid && !service.IsFreshRerun(*task) {
 			// Manual retry: resume precisely from the source task the user
 			// clicked, NOT the most-recent (agent, issue) row — a parallel task
@@ -4314,6 +4330,7 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 					// the newest run on the issue. nil unless that run proved it
 					// delivered its prompt to the provider (MUL-7344).
 					resumeAnchor = newResumedRunAnchor(src.Status, src.StartedAt, src.IssueSnapshot)
+					priorSnapshot = src.IssueSnapshot
 				}
 				// MUL-5305: if the source task withheld its Codex session because
 				// the rollout was missing, this rerun has nothing resumable from it
@@ -4352,6 +4369,7 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 					// cancelled rows, which keep the session resumable but prove
 					// nothing about delivery (MUL-7344).
 					resumeAnchor = newResumedRunAnchor(prior.Status, prior.StartedAt, prior.IssueSnapshot)
+					priorSnapshot = prior.IssueSnapshot
 				}
 				if prior.WorkDir.Valid {
 					resp.PriorWorkDir = prior.WorkDir.String
@@ -4374,6 +4392,18 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			// parent's workdir, never its session. A force_fresh task with no
 			// retry lineage still resumes nothing.
 			applyFreshSessionRetryWorkdir(*task, &resp, requestHasClientCapability(r, protocol.DaemonCapabilityCheckoutKeepsWorkV1))
+		}
+
+		// A resumed provider can retain the previous run's skill instructions.
+		// Preserve checkout work (Reuse refreshes tracked skill files), but
+		// start a new conversation when the project contribution changes.
+		if resp.PriorSessionID != "" {
+			prev, _ := decodeIssueStateSnapshot(priorSnapshot)
+			if !slices.Equal(prev.ProjectSkills, currentSnapshot.ProjectSkills) {
+				resp.PriorSessionID = ""
+				resp.PriorSessionResumeUnavailable = true
+				resumeAnchor = nil
+			}
 		}
 
 		// MUL-8218: a comment edit cancels the affected run and retriggers from
@@ -5566,6 +5596,15 @@ func (h *Handler) ResolveTaskSkillBundles(w http.ResponseWriter, r *http.Request
 		}
 	}
 	if len(missingWorkspaceIDs) > 0 {
+		projectBundles, projectErr := h.resolveProjectSkillBundles(r.Context(), task, runtime.WorkspaceID, missingWorkspaceIDs)
+		if projectErr != nil {
+			writeError(w, http.StatusInternalServerError, "failed to load skill bundles")
+			return
+		}
+		for _, bundle := range projectBundles {
+			allowed[service.AgentSkillBundleKey(bundle.Source, bundle.ID)] = bundle
+			delete(missingWorkspaceIDs, bundle.ID)
+		}
 		ephemeralAllowed, ephemeralErr := h.resolveTaskEphemeralSkillBundles(r.Context(), task, runtime.WorkspaceID, missingWorkspaceIDs)
 		if ephemeralErr != nil {
 			slog.Error("resolve skill bundles: load ephemeral skills failed",

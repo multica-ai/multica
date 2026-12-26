@@ -45,6 +45,7 @@ type skillQuerySpy struct {
 
 	mu               sync.Mutex
 	fullSkillCalls   int
+	projectSkillIDs  []int
 	scopedSkillIDs   []int
 	skillFileCallIDs []int
 }
@@ -59,6 +60,8 @@ func (s *skillQuerySpy) QueryRow(ctx context.Context, sql string, args ...any) p
 
 func (s *skillQuerySpy) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
 	switch {
+	case strings.Contains(sql, "-- name: ListIssueProjectSkills :many"):
+		s.record(&s.projectSkillIDs, uuidArgLen(args, 5))
 	case strings.Contains(sql, queryScopedAgentSkills):
 		s.record(&s.scopedSkillIDs, uuidArgLen(args, 1))
 		if s.failQuery == queryScopedAgentSkills {

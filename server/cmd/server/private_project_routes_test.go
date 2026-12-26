@@ -100,7 +100,7 @@ var routeParamsOutsideProjects = map[string]outsideProjectParam{
 	"agents/{id}":                    {why: "a workspace agent; its runs are listed, not fetched through it"},
 	"pinned-agents/{agentId}":        {why: "the caller's pinned agent"},
 	"skills/{id}":                    {why: "a workspace skill"},
-	"skills/{skillId}":               {why: "a workspace skill"},
+	"skills/{skillId}":               {why: "a workspace skill", value: func(f *privateRouteFixture) string { return f.shared.skillID }},
 	"files/{fileId}":                 {why: "a skill file"},
 	"versions/{version}":             {why: "a skill version"},
 	"mcp-servers/{serverId}":         {why: "a workspace MCP server"},
@@ -170,6 +170,9 @@ type privateRouteRequest struct {
 }
 
 var privateProjectRouteRequests = map[string]privateRouteRequest{
+	"DELETE /api/projects/{id}/skills/{skillId}": {params: map[string]privateRouteResolver{
+		"projects/{id}": func(f *privateRouteFixture, _ string) string { return f.projectWithSkill() },
+	}},
 	"POST /api/inbox/issues/{issueId}/snooze": {body: func(*privateRouteFixture, string) string {
 		return fmt.Sprintf(`{"until":%q}`, time.Now().Add(time.Hour).UTC().Format(time.RFC3339))
 	}},
@@ -192,6 +195,7 @@ type privateRouteShared struct {
 	insiderID                          string
 	agentID, runtimeID                 string
 	labelID, propertyID, quickActionID string
+	skillID                            string
 	uploadDir                          string
 }
 
@@ -354,6 +358,16 @@ func (f *privateRouteFixture) projectResource() string {
 	})
 }
 
+// Start DELETE with a binding so the insider's control request removes it.
+func (f *privateRouteFixture) projectWithSkill() string {
+	return f.once("projectWithSkill", func() string {
+		f.fx.InsertNoID(f.t, "project_skill", dbfx.Cols{
+			"workspace_id": f.fx.WorkspaceID, "project_id": f.projectID, "skill_id": f.shared.skillID,
+		}, "project_id = $1 AND skill_id = $2", f.projectID, f.shared.skillID)
+		return f.projectID
+	})
+}
+
 func (f *privateRouteFixture) projectView() string {
 	return f.once("projectView", func() string {
 		return f.fx.Insert(f.t, "issue_view", dbfx.Cols{
@@ -496,6 +510,7 @@ func TestEveryRouteByProjectObjectIDHidesPrivateProjects(t *testing.T) {
 	fx.Insert(t, "agent_invocation_target", dbfx.Cols{"agent_id": shared.agentID, "target_type": "workspace", "target_id": fx.WorkspaceID})
 	shared.labelID = fx.Insert(t, "issue_label", dbfx.Cols{"workspace_id": fx.WorkspaceID, "name": "probe", "color": "#000000"})
 	shared.propertyID = fx.Insert(t, "issue_property", dbfx.Cols{"workspace_id": fx.WorkspaceID, "name": "Probe", "type": "text"})
+	shared.skillID = fx.Insert(t, "skill", dbfx.Cols{"workspace_id": fx.WorkspaceID, "name": "route-probe", "created_by": insiderID})
 	shared.quickActionID = fx.Insert(t, "quick_action", dbfx.Cols{
 		"workspace_id": fx.WorkspaceID, "name": "Probe", "assignee_type": "agent", "assignee_id": shared.agentID,
 		"prompt": "Probe", "created_by_type": "member", "created_by_id": insiderID,

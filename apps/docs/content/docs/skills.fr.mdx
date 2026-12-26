@@ -96,6 +96,18 @@ Choisissez le skill dans le menu `$` pour insérer son lien dans le message. Sai
 
 Seuls les membres autorisés à modifier l'agent peuvent ajouter, retirer ou désactiver ses skills.
 
+## Rattacher un skill à un projet [#project-skills]
+
+Dans la vue d’ensemble du projet, ouvrez **Skills** près des ressources et choisissez **Ajouter un skill**. Les propriétaires et administrateurs de l’espace qui voient le projet et la personne qui gère l’accès à un projet privé peuvent ajouter ou retirer un skill. Seuls les skills que vous pouvez consulter sont visibles.
+
+Quand un agent prend une tâche, il charge les skills du projet actuel, les siens et ceux choisis avec `$`, sans doublon. Un skill désactivé sur l’agent ne se charge pas automatiquement. Chaque personne représentée par l’exécution, dont le propriétaire de l’agent et le demandeur, doit pouvoir consulter un skill restreint. Un déplacement ou un retrait s’applique aux exécutions suivantes. Si les skills du projet changent, une nouvelle conversation démarre. Qoder Cloud gère ses propres skills.
+
+```bash
+multica project skill add <project-id> --skill <skill-id-or-name>
+multica project skill list <project-id>
+multica project skill remove <project-id> <skill-id>
+```
+
 ## Skills de l'espace de travail et skills du dépôt
 
 Les skills de l'espace de travail sont stockés dans Multica — idéal pour les skills que l'équipe maintient ensemble et ajoute à différents agents.
@@ -137,7 +149,7 @@ L'Accès décide qui peut trouver et ouvrir un skill, pas ce qu'un agent en dit.
 
 Tout membre de l'espace de travail peut créer ou importer un skill. Le créateur ainsi que les `owner` et `admin` de l'espace de travail peuvent le modifier ou le supprimer ; les autres membres qui le voient peuvent l'utiliser, mais pas écraser son contenu.
 
-La suppression est définitive et retire le skill de tous les agents en même temps.
+La suppression est définitive et retire le skill de tous les agents et projets.
 
 <Callout type="warning">
 Les skills importés depuis des sources externes peuvent contenir des scripts, des commandes ou des instructions dangereuses. Multica ne les vérifie pas, ne les signe pas et ne les isole pas dans un bac à sable à votre place. Le contenu importé est transmis tel quel aux agents : la source doit donc être digne de confiance.

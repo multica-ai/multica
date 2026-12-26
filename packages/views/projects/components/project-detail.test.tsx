@@ -252,6 +252,9 @@ vi.mock("../../issues/components/priority-icon", () => ({
   PriorityIcon: () => null,
 }));
 
+vi.mock("./project-skills-section", () => ({
+  ProjectSkillsSection: () => <div data-testid="project-skills" />,
+}));
 vi.mock("./project-resources-section", () => ({
   ProjectResourcesSection: ({ readOnly }: { readOnly?: boolean }) => (
     <div data-testid="project-resources" data-read-only={String(!!readOnly)} />
@@ -542,6 +545,7 @@ describe("ProjectDetail for a guest", () => {
     expect(screen.getByText("Ship the launch.")).toBeInTheDocument();
     expect(screen.queryByText("Agent context")).not.toBeInTheDocument();
     expect(screen.getByTestId("project-resources")).toHaveAttribute("data-read-only", "true");
+    expect(screen.queryByTestId("project-skills")).toBeNull();
   });
 
   it("locks the properties for guests", () => {
@@ -582,6 +586,7 @@ describe("ProjectDetail for a guest", () => {
     expect(screen.getByRole("button", { name: "Rename project" })).toBeInTheDocument();
     expect(screen.getByText("Agent context")).toBeInTheDocument();
     expect(screen.getByTestId("project-resources")).toHaveAttribute("data-read-only", "false");
+    expect(screen.queryByTestId("project-skills")).toBeInTheDocument();
     expect(within(screen.getByTestId("project-properties")).getByRole("button", { name: "No lead" }).closest("[inert]")).toBeNull();
   });
 });

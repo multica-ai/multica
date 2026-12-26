@@ -40,7 +40,7 @@ import type {
   UpdateDocRequest,
   CreateDocFolderRequest,
 } from "../types/doc";
-import type { ZodType } from "zod";
+import type { ZodType, z } from "zod";
 import { AgentRuntimeSchema, EMPTY_RUNTIME } from "../runtimes/schema";
 import type { IssueWakeup, IssueWakeupInput, IssueWakeupSummaryRow, IssueWaitingSummaryRow, PausedWakeup, SystemWakeup, SystemWakeupInput, WakeupRun, WorkspaceSystemWakeup } from "../types/issue-wakeup";
 import type { WorkspaceWakeupPage, WorkspaceWakeupFilters } from "../types/issue-wakeup";
@@ -498,6 +498,7 @@ import {
   type ProjectChatActivity,
   EMPTY_PROJECT_ACTIVITY_PAGE,
   ListProjectMembersResponseSchema,
+  ProjectSkillsSchema,
   ListPrivateProjectsResponseSchema,
   ProjectSubscriptionSchema,
   ListProjectsResponseSchema,
@@ -6159,6 +6160,19 @@ export class ApiClient {
   async joinPrivateProject(id: string): Promise<Project> {
     const raw = await this.fetch<unknown>(`/api/projects/${id}/join`, { method: "POST" });
     return parseWithFallback(raw, ProjectSchema, EMPTY_PROJECT, { endpoint: "POST /api/projects/:id/join" });
+  }
+
+  async listProjectSkills(projectId: string) {
+    const raw = await this.fetch<unknown>(`/api/projects/${projectId}/skills`);
+    return parseWithFallback<z.output<typeof ProjectSkillsSchema>>(raw, ProjectSkillsSchema, { skills: [], can_manage: false }, {
+      endpoint: "GET /api/projects/:id/skills",
+    });
+  }
+
+  async setProjectSkill(projectId: string, skillId: string, attached: boolean): Promise<void> {
+    return this.fetch(`/api/projects/${projectId}/skills/${encodeURIComponent(skillId)}`, {
+      method: attached ? "PUT" : "DELETE",
+    });
   }
 
   // Project resources
