@@ -13,6 +13,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/featureflag"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
@@ -209,9 +210,15 @@ func TestChatTopicProjectSessionsAreRefused(t *testing.T) {
 		t.Skip("database not available")
 	}
 	withFeatureFlag(t, testHandler, featureflags.ChatTopics, true)
+	// Project main chats answer only with the project workbench on as well; the
+	// cleanup above restores the handler's own flags.
+	flags := featureflag.NewStaticProvider()
+	flags.Set(featureflags.ChatTopics, featureflag.Rule{Default: true})
+	flags.Set(featureflags.MulticaV1, featureflag.Rule{Default: true})
+	testHandler.FeatureFlags = featureflag.NewService(flags)
 	agentID := createHandlerTestAgent(t, "ChatTopicProjectAgent", []byte("[]"))
 	projectID := dbfx.Project(t, "Chat topic project")
-	sessionID := dbfx.ChatSession(t, agentID, testutil.Cols{"project_id": projectID, "is_project_main": true})
+	sessionID := dbfx.ChatSession(t, agentID, testutil.Cols{"project_id": projectID, "is_project_main": true, "explicitly_created_at": time.Now()})
 
 	req := chatTopicPersonReq(t, http.MethodPost, "/api/chat/sessions/"+sessionID+"/topics", map[string]any{"title": "x"}, "sessionId", sessionID)
 	resp := testutil.Call(t, testHandler.CreateChatSessionTopic, req).Want(http.StatusBadRequest)
