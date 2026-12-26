@@ -1409,6 +1409,7 @@ export function TableView({
     (state) => state.toggleTableParentCollapsed,
   );
   const tableHierarchy = useViewStore((state) => state.tableHierarchy);
+  const followParent = useViewStore((state) => state.tableFollowParentGroup);
   const sortBy = useViewStore((state) => state.sortBy);
   const setSortBy = useViewStore((state) => state.setSortBy);
   const sortDirection = useViewStore((state) => state.sortDirection);
@@ -1449,8 +1450,13 @@ export function TableView({
   ]);
 
   const serverGroupSpec = useMemo(
-    () => tableGroupSpec(effectiveTableGrouping),
-    [effectiveTableGrouping],
+    () => {
+      const group = tableGroupSpec(effectiveTableGrouping);
+      return tableHierarchy && followParent && group.kind !== "none"
+        ? { ...group, follow_parent: true }
+        : group;
+    },
+    [effectiveTableGrouping, tableHierarchy, followParent],
   );
   const usesServerGrouping = serverGroupSpec.kind !== "none";
   // Project group rows carry only a project id; the title comes from the

@@ -274,6 +274,10 @@ func (h *Handler) queryIssueTableRows(w http.ResponseWriter, r *http.Request, re
 	if !ok {
 		return issueTableRowsResponse{}, false
 	}
+	if request.Group.FollowParent && !request.Hierarchy.Enabled {
+		writeError(w, http.StatusBadRequest, "follow_parent requires hierarchy.enabled=true")
+		return issueTableRowsResponse{}, false
+	}
 	if !request.Hierarchy.Enabled && request.ParentID != nil {
 		writeError(w, http.StatusBadRequest, "parent_id requires hierarchy.enabled=true")
 		return issueTableRowsResponse{}, false
@@ -352,11 +356,18 @@ func (h *Handler) queryIssueTableRows(w http.ResponseWriter, r *http.Request, re
 	pageSource := "issue"
 	pagePredicate := fmt.Sprintf("(%s) AND (%s)", compiled.where, groupPredicate)
 	if request.Hierarchy.Enabled {
-		ctePrefix += fmt.Sprintf(`membership AS NOT MATERIALIZED (
-  SELECT i.*
-  FROM issue i
-  WHERE %s AND (%s)
+		if request.Group.FollowParent {
+			ctePrefix += fmt.Sprintf(`membership AS NOT MATERIALIZED (
+  SELECT i.*, (%s) AS in_root_group FROM issue i WHERE %s
+), `, groupPredicate, compiled.where)
+			if request.ParentID == nil {
+				branchPredicate = "i.in_root_group AND (" + branchPredicate + ")"
+			}
+		} else {
+			ctePrefix += fmt.Sprintf(`membership AS NOT MATERIALIZED (
+  SELECT i.* FROM issue i WHERE %s AND (%s)
 ), `, compiled.where, groupPredicate)
+		}
 		pageSource = "membership"
 		pagePredicate = branchPredicate
 	} else if group.kind == "compound" &&
