@@ -206,9 +206,13 @@ function ProjectMenuItems({ project }: { project: Project }) {
 function CreateProjectField({
   value,
   onChange,
+  open,
+  onOpenChange,
 }: {
   value: string | null;
   onChange: (folderId: string | null) => void;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
 }) {
   const t = useFoldersT();
   const { folders, canFile } = useProjectFoldersState(useWorkspaceId());
@@ -216,7 +220,7 @@ function CreateProjectField({
   if (folders.length === 0 || !canFile) return null;
   const current = folders.find((folder) => folder.id === value);
   return (
-    <DropdownMenu>
+    <DropdownMenu open={open} onOpenChange={onOpenChange}>
       <DropdownMenuTrigger
         render={
           <PillButton>

@@ -47,7 +47,7 @@ func createIssueForTimeline(t *testing.T, title string) string {
 		ctx := context.Background()
 		testPool.Exec(ctx, `DELETE FROM activity_log WHERE issue_id = $1`, issue.ID)
 		testPool.Exec(ctx, `DELETE FROM comment WHERE issue_id = $1`, issue.ID)
-		testPool.Exec(ctx, `DELETE FROM issue WHERE id = $1`, issue.ID)
+		testPool.Exec(ctx, testutil.DeleteIssueByID, issue.ID)
 	})
 	return issue.ID
 }

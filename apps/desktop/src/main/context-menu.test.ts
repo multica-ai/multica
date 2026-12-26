@@ -288,6 +288,31 @@ describe("installContextMenu — links and images", () => {
     expect(ctx.clipboardWriteText).toHaveBeenCalledWith("https://multica.ai/welcome");
   });
 
+  it("marks same-instance links with open_in_web=1 when opening in browser, but leaves copyLink and external links untouched", () => {
+    const wc = makeWebContents();
+    installContextMenu(wc as never, {
+      getAppUrl: () => "https://app.multica.ai",
+    });
+
+    wc.fire(params({ linkURL: "https://app.multica.ai/acme/issues/ACM-42?view=activity#comment-c1" }));
+    wc.command({ id: wc.lastRequest().id, type: "openLink" });
+    expect(ctx.openExternalSpy).toHaveBeenCalledWith(
+      "https://app.multica.ai/acme/issues/ACM-42?view=activity&open_in_web=1#comment-c1",
+    );
+
+    wc.fire(params({ linkURL: "https://app.multica.ai/acme/issues/ACM-42#comment-c1" }));
+    wc.command({ id: wc.lastRequest().id, type: "copyLink" });
+    expect(ctx.clipboardWriteText).toHaveBeenCalledWith(
+      "https://app.multica.ai/acme/issues/ACM-42#comment-c1",
+    );
+
+    wc.fire(params({ linkURL: "https://github.com/multica-ai/multica" }));
+    wc.command({ id: wc.lastRequest().id, type: "openLink" });
+    expect(ctx.openExternalSpy).toHaveBeenLastCalledWith(
+      "https://github.com/multica-ai/multica",
+    );
+  });
+
   it("does not offer links that are not http(s)", () => {
     const wc = setup();
     wc.fire(params({ linkURL: "javascript:alert(1)" }));

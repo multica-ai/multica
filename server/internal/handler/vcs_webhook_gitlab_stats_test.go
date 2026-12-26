@@ -15,6 +15,8 @@ import (
 // GitLab merge request hooks carry no line counts, so the webhook looks them up
 // through GraphQL. A failed lookup must never block mirroring the merge request.
 func TestVCSWebhook_GitlabMergeRequestDiffStats(t *testing.T) {
+	// The stats lookup calls the stored instance URL, an httptest server on loopback.
+	t.Cleanup(allowLoopbackVCSInstances(t))
 	for _, tc := range []struct {
 		name      string
 		respond   func(w http.ResponseWriter, r *http.Request)
@@ -128,6 +130,7 @@ func TestVCSWebhook_GitlabMergeRequestDiffStats(t *testing.T) {
 // A failed lookup sends zeros. For the same head they must not erase counts an
 // earlier lookup stored; after a push to a new head, zeros (hidden) are right.
 func TestVCSWebhook_GitlabFailedStatsLookupKeepsStoredCounts(t *testing.T) {
+	t.Cleanup(allowLoopbackVCSInstances(t))
 	ctx := context.Background()
 	box := withVCSBox(t)
 	var fail atomic.Bool

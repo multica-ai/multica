@@ -19,6 +19,7 @@ func TestTaskSupplementVersionGate(t *testing.T) {
 		{"kiro", "kiro-cli 2.33.0", true}, {"kiro", "2.34.1", true}, {"kiro", "kiro-cli 2.32.9", false},
 		{"hermes", "0.22.3", true}, {"hermes", "0.22.5", true}, {"hermes", "0.22.2", false}, {"hermes", "", false},
 		{"mcode", "0.7.4", true}, {"mcode", "0.7.6", true}, {"mcode", "0.7.3", false}, {"mcode", "", false},
+		{"opencode", "opencode v2.2.7", true}, {"opencode", "2.2.6", false}, {"opencode", "1.19.4", false}, {"opencode", "", false},
 		{"codex", "", false}, {"claude", "dev", false}, {"kimi", "9.0.0", false},
 	} {
 		if got := SupportsTaskSupplement(tc.provider, tc.version); got != tc.want {

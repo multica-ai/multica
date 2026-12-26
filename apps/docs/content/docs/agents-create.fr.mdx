@@ -104,7 +104,7 @@ L'Accès détermine quels membres peuvent exécuter cet agent (l'assigner, l'@me
 |---|---|
 | **Moi uniquement** | Vous seul pouvez l'exécuter. Valeur par défaut. |
 | **Tout l'espace de travail** | Les membres ayant le rôle `owner`, `admin` ou `member`. |
-| **Personnes précises** | Seuls vous et les membres sélectionnés pouvez l'exécuter. Sur Multica Cloud, cette option nécessite le forfait Business ; voir [Forfaits et facturation](/billing#business-features). |
+| **Personnes précises** | Seuls vous et les membres sélectionnés pouvez l'exécuter. Sur Multica Cloud, cette option nécessite le forfait Business ou Scale ; voir [Forfaits et facturation](/billing#business-features). |
 
 ![Paramètres d'Accès : Moi uniquement, Tout l'espace de travail, Personnes précises](/images/docs/agent-access-settings.webp)
 
@@ -122,7 +122,7 @@ Sur la page de détail de l'agent, vous pouvez continuer à ajuster :
 | **Variables d'environnement** | Injectent des variables au démarrage de l'outil de codage IA. |
 | **Arguments personnalisés** | Ajoutés un par un aux arguments CLI de l'outil de codage IA. |
 | **MCP** | Configure les serveurs MCP des outils de codage IA qui les prennent en charge : ajoutez-en un propre à cet agent, ou choisissez parmi les serveurs MCP partagés de l'espace de travail. |
-| **Messagerie** | Connecte cet agent à des plateformes de discussion comme Feishu, Slack, DingTalk, WeCom ou Telegram. |
+| **Messagerie** | Connecte cet agent à des plateformes de discussion comme Feishu, Slack, DingTalk, WeCom (en auto-hébergement uniquement) ou Telegram. |
 
 Le daemon qui héberge le runtime a aussi un plafond global de parallélisme (20 par défaut) ; le parallélisme effectif est le plus petit des deux.
 
@@ -164,12 +164,12 @@ En cas de noms identiques, l'entrée propre à l'agent l'emporte sur un serveur 
 
 ### Serveurs MCP partagés de l'espace de travail
 
-Quand plusieurs agents ont besoin du même serveur MCP, inutile de saisir son URL et son jeton sur chacun. Un `owner` ou un `admin` de l'espace de travail l'ajoute une fois dans **Paramètres → Serveurs MCP**, puis l'assigne aux agents qui en ont besoin.
+Quand plusieurs agents ont besoin du même serveur MCP, inutile de saisir son URL et son jeton sur chacun. Un `owner` ou un `admin` de l'espace de travail l'ajoute une fois dans **Paramètres → Outils MCP partagés**, puis l'assigne aux agents qui en ont besoin.
 
 <Steps>
 <Step>
 
-Un administrateur ouvre **Paramètres → Serveurs MCP**, clique sur **Ajouter un serveur** et saisit un nom et une configuration.
+Un administrateur ouvre **Paramètres → Outils MCP partagés**, clique sur **Ajouter un serveur** et saisit un nom et une configuration.
 
 </Step>
 <Step>
@@ -184,7 +184,7 @@ Chaque assignation a son propre interrupteur : vous pouvez désactiver un serveu
 </Step>
 </Steps>
 
-Dans la liste **Paramètres → Serveurs MCP**, chaque serveur indique « Utilisé par N agents » ou « Attribué à aucun agent ». À savoir :
+Dans la liste **Paramètres → Outils MCP partagés**, chaque serveur indique « Utilisé par N agents » ou « Attribué à aucun agent ». À savoir :
 
 - **La configuration est en écriture seule.** Une fois enregistrées, les URL, commandes, en-têtes et valeurs d'environnement ne sont plus jamais affichés, à personne, owners compris. Pour les changer, cliquez sur **Remplacer la configuration** et saisissez une configuration complète. Renommer conserve la configuration et toutes les assignations.
 - **La suppression touche tous les agents.** Supprimer un serveur dans les paramètres le retire aussi de tous les agents auxquels il était assigné, à partir de leur prochaine exécution. Pour qu'un seul agent cesse de l'utiliser, désactivez-le ou retirez-le dans l'onglet **MCP** de cet agent.

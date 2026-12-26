@@ -57,6 +57,7 @@ import type {
   UpdateMeRequest,
   UpdateProjectRequest,
   User,
+  WorkflowHandoffPreview,
   Workspace,
   WorkspaceSubscriptionSummary,
 } from "@multica/core/types";
@@ -64,6 +65,7 @@ import {
   AppConfigSchema,
   EMPTY_APP_CONFIG,
   EMPTY_REFRESH_SESSION_RESPONSE,
+  EMPTY_WORKFLOW_HANDOFF_PREVIEW,
   RefreshSessionResponseSchema,
   EMPTY_LIST_ISSUE_STATUSES_RESPONSE,
   EMPTY_LIST_ISSUES_RESPONSE,
@@ -72,6 +74,7 @@ import {
   ListIssuesResponseSchema,
   ListIssueStatusesResponseSchema,
   TimelineEntriesSchema,
+  WorkflowHandoffPreviewSchema,
   WorkspaceSubscriptionSummarySchema,
 } from "@multica/core/api/schemas";
 import type {
@@ -669,9 +672,19 @@ class ApiClient {
    *  workspace resolved by the `X-Workspace-Slug` middleware (same as
    *  `listIssues`). Caller passes its own `AbortController.signal` so the
    *  search modal can cancel an in-flight request when the user types
-   *  again — see app/(app)/[workspace]/search.tsx. */
+   *  again — see app/(app)/[workspace]/search.tsx.
+   *  `allow_partial` accepts title and description matches when the comments
+   *  cannot be searched in time; without it that search fails with a 503.
+   *  Only set it where `comments_incomplete` is shown, or where comment
+   *  matches do not matter. */
   async searchIssues(
-    params: { q: string; limit?: number; include_closed?: boolean; offset?: number },
+    params: {
+      q: string;
+      limit?: number;
+      include_closed?: boolean;
+      offset?: number;
+      allow_partial?: boolean;
+    },
     opts?: { signal?: AbortSignal },
   ): Promise<SearchIssuesResponse> {
     const search = new URLSearchParams();
@@ -989,6 +1002,23 @@ class ApiClient {
       ListIssueStatusesResponseSchema,
       EMPTY_LIST_ISSUE_STATUSES_RESPONSE,
       { ...opts, endpoint: "GET /api/issue-statuses" },
+    );
+  }
+
+  async previewWorkflowHandoff(
+    issueId: string,
+    status: string,
+    projectId?: string,
+    opts?: { signal?: AbortSignal },
+  ): Promise<WorkflowHandoffPreview> {
+    const params = new URLSearchParams();
+    if (status) params.set("status", status);
+    if (projectId) params.set("project_id", projectId);
+    return this.fetchValidated(
+      `/api/issues/${issueId}/workflow-handoff?${params.toString()}`,
+      WorkflowHandoffPreviewSchema,
+      EMPTY_WORKFLOW_HANDOFF_PREVIEW,
+      { ...opts, endpoint: "GET /api/issues/{id}/workflow-handoff" },
     );
   }
 

@@ -60,6 +60,8 @@ export interface SquadActivityLog {
 export interface CreateSquadRequest {
   name: string;
   description?: string;
+  instructions?: string;
+  handoff_mode?: SquadHandoffMode;
   leader_id: string;
   avatar_url?: string;
 }
@@ -143,4 +145,48 @@ export interface SquadBrief {
 export interface SquadBriefsResponse {
   handoff_mode: SquadHandoffMode;
   briefs: SquadBrief[];
+}
+
+export interface SquadExportSummary {
+  id: string;
+  name: string;
+  description: string;
+  handoff_mode: SquadHandoffMode;
+}
+
+export interface SquadExportMember {
+  key: string;
+  member_type: SquadMemberType;
+  member_id: string;
+  name: string;
+  role: string;
+  is_leader: boolean;
+  is_archived: boolean;
+  accessible: boolean;
+  skill_ids: string[];
+}
+
+export interface SquadExportSkill {
+  id: string;
+  name: string;
+  description: string;
+  origin_type: string;
+  source_url: string;
+  agent_ids: string[];
+}
+
+export interface SquadExportPreview {
+  squad: SquadExportSummary;
+  members: SquadExportMember[];
+  skills: SquadExportSkill[];
+}
+
+export interface ExportSquadRequest {
+  include_member_keys?: string[];
+  include_skill_ids?: string[];
+}
+
+export interface ExportSquadResult {
+  blob: Blob;
+  filename: string;
 }

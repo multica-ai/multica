@@ -49,7 +49,7 @@ import {
 } from "@multica/ui/components/ui/dropdown-menu";
 import { cn } from "@multica/ui/lib/utils";
 import { useLocale, useT } from "../../i18n";
-import { SettingsTab } from "./settings-layout";
+import { SETTINGS_SEARCH_INPUT_CLASS, SettingsTab } from "./settings-layout";
 import { CatalogHeader, CatalogRow, CatalogRows, CatalogTable } from "./catalog-table";
 
 // Quick Actions catalog (MUL-5465).
@@ -213,16 +213,16 @@ export function QuickActionsTab() {
     >
       <div className="space-y-5">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div className="relative w-full sm:max-w-sm">
+          <div className="relative w-full sm:max-w-xs">
             <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
             <Input
               value={query}
               onChange={(event) => setQuery(event.target.value)}
               placeholder={t(($) => $.quick_actions.search_placeholder)}
-              className="pl-9"
+              className={cn("pl-9", SETTINGS_SEARCH_INPUT_CLASS)}
             />
           </div>
-          <Button className="gap-2" onClick={() => setCreating(true)}>
+          <Button size="sm" className="shrink-0 gap-1.5 whitespace-nowrap" onClick={() => setCreating(true)}>
             <Plus className="size-4" />
             {t(($) => $.quick_actions.add)}
           </Button>

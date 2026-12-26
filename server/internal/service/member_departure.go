@@ -35,6 +35,18 @@ func (r RetiredMemberAssets) IsEmpty() bool {
 // backfill for members removed before this existed. Archiving and pausing are
 // reversible, so an admin can take over anything worth keeping.
 func RetireMemberAssets(ctx context.Context, qtx *db.Queries, workspaceID, userID, archivedBy, heir pgtype.UUID) (RetiredMemberAssets, error) {
+	return retireMemberAssets(ctx, qtx, workspaceID, userID, archivedBy, heir, true)
+}
+
+// RetireMemberAssetsDeferredAutopilot runs RetireMemberAssets without locking
+// autopilot_run / autopilot_quota_period so a composite caller (such as member
+// removal) that cancels other task batches in the same transaction can settle
+// all autopilot runs in one batch right before commit.
+func RetireMemberAssetsDeferredAutopilot(ctx context.Context, qtx *db.Queries, workspaceID, userID, archivedBy, heir pgtype.UUID) (RetiredMemberAssets, error) {
+	return retireMemberAssets(ctx, qtx, workspaceID, userID, archivedBy, heir, false)
+}
+
+func retireMemberAssets(ctx context.Context, qtx *db.Queries, workspaceID, userID, archivedBy, heir pgtype.UUID, settleAutopilot bool) (RetiredMemberAssets, error) {
 	var out RetiredMemberAssets
 	var err error
 
@@ -78,7 +90,7 @@ func RetireMemberAssets(ctx context.Context, qtx *db.Queries, workspaceID, userI
 		if err := qtx.WithdrawChatTaskSupplementsByTasks(ctx, cancelledIDs); err != nil {
 			return out, fmt.Errorf("withdraw chat supplements: %w", err)
 		}
-		if err := SettleTerminalTaskState(ctx, qtx, out.CancelledTasks...); err != nil {
+		if err := SettleTerminalTaskStateDeferredAutopilot(ctx, qtx, out.CancelledTasks...); err != nil {
 			return out, fmt.Errorf("settle cancelled tasks: %w", err)
 		}
 	}
@@ -115,6 +127,11 @@ func RetireMemberAssets(ctx context.Context, qtx *db.Queries, workspaceID, userI
 	})
 	if err != nil {
 		return out, fmt.Errorf("end chat wakeups: %w", err)
+	}
+	if settleAutopilot && len(out.CancelledTasks) > 0 {
+		if err := SettleAutopilotRunsForTerminalTasks(ctx, qtx, out.CancelledTasks...); err != nil {
+			return out, fmt.Errorf("settle cancelled autopilot runs: %w", err)
+		}
 	}
 	return out, nil
 }

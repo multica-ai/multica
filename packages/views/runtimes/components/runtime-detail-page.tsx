@@ -32,7 +32,6 @@ import {
   DropdownMenuTrigger,
 } from "@multica/ui/components/ui/dropdown-menu";
 import { Skeleton } from "@multica/ui/components/ui/skeleton";
-import { cn } from "@multica/ui/lib/utils";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { CollectionPageState } from "../../layout/collection-page";
 import {
@@ -55,6 +54,7 @@ import {
   type RuntimeMachine,
 } from "./runtime-machines";
 import { DeleteRuntimeDialog } from "./delete-runtime-dialog";
+import { CliRestartSection, cliRestartRuntime } from "./cli-restart-section";
 import { RenameMachineDialog } from "./rename-machine-dialog";
 import { RuntimeProfilesDialog } from "./runtime-profiles-dialog";
 import { pendingRuntimesForProfiles } from "./pending-runtime";
@@ -83,6 +83,8 @@ export interface RuntimeDetailPageProps {
   localMachineName?: string | null;
   localMachineActions?: React.ReactNode;
   hasLocalMachine?: boolean;
+  /** Desktop is matching the local device to its registered runtimes. */
+  identityLoading?: boolean;
   bootstrapping?: boolean;
 }
 
@@ -130,6 +132,7 @@ export function RuntimeDetailPage({
   localMachineName,
   localMachineActions,
   hasLocalMachine,
+  identityLoading,
   bootstrapping,
 }: RuntimeDetailPageProps) {
   const { t } = useT("runtimes");
@@ -248,7 +251,7 @@ export function RuntimeDetailPage({
 
   const segments = [{ href: paths.runtimes(), label: t(($) => $.page.title) }];
 
-  if (isLoading) {
+  if (isLoading || identityLoading) {
     return (
       <ObjectPage
         type="runtime"
@@ -298,6 +301,14 @@ export function RuntimeDetailPage({
   const updateRuntime = machineUpdateRuntime(machine, currentUserId, isAdmin);
   const daemonActions = machine.isCurrent ? localMachineActions : null;
   const hasCliInfo = machineHasCliInfo(machine, updateRuntime);
+  const cliRuntime = cliRestartRuntime(machine, currentUserId);
+  const cliInfo = hasCliInfo && (
+    <MachineCliSection
+      machine={machine}
+      currentUserId={currentUserId}
+      canManagePublicRuntimes={isAdmin}
+    />
+  );
   const summary = [
     machine.subtitle,
     machine.cliVersion ? `CLI ${machine.cliVersion}` : null,
@@ -335,7 +346,7 @@ export function RuntimeDetailPage({
         }
         panel={<MachineProperties machine={machine} members={members} />}
       >
-        <div className={cn(OBJECT_PAGE_BODY, "space-y-8")}>
+        <div className={OBJECT_PAGE_BODY}>
           <ObjectIdentity
             media={<ObjectIconMark icon={Icon} />}
             title={machine.title}
@@ -349,19 +360,22 @@ export function RuntimeDetailPage({
             description={summary}
           />
 
-          {(hasCliInfo || daemonActions) && (
+          {cliRuntime ? (
+            <CliRestartSection
+              key={wsId + ":" + currentUserId + ":" + machine.id}
+              runtime={cliRuntime}
+              name={machine.title}
+              localActions={daemonActions}
+            >
+              {cliInfo}
+            </CliRestartSection>
+          ) : (hasCliInfo || daemonActions) && (
             <ObjectSection
               title={t(($) => $.machine.daemon_title)}
               action={daemonActions}
             >
               {hasCliInfo && (
-                <ObjectSectionCard className="px-3 py-2.5 text-caption">
-                  <MachineCliSection
-                    machine={machine}
-                    currentUserId={currentUserId}
-                    canManagePublicRuntimes={isAdmin}
-                  />
-                </ObjectSectionCard>
+                <ObjectSectionCard className="p-3 text-caption">{cliInfo}</ObjectSectionCard>
               )}
             </ObjectSection>
           )}
@@ -574,7 +588,7 @@ function PropertiesSkeleton() {
 
 function MachineBodySkeleton() {
   return (
-    <div className={cn(OBJECT_PAGE_BODY, "space-y-8")}>
+    <div className={OBJECT_PAGE_BODY}>
       <div className="flex items-center gap-3">
         <Skeleton className="size-12 rounded-xl" />
         <div className="flex-1 space-y-2">

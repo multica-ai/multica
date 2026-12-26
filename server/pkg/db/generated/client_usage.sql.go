@@ -11,6 +11,45 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const listRecentDesktopClientUsage = `-- name: ListRecentDesktopClientUsage :many
+SELECT DISTINCT ON (os)
+    os,
+    client_version,
+    last_active_at
+FROM client_usage_daily
+WHERE user_id = $1
+  AND client_type = 'desktop'
+  AND activity_date >= ((CURRENT_TIMESTAMP AT TIME ZONE 'UTC')::date - 30)
+  AND last_active_at >= (CURRENT_TIMESTAMP - INTERVAL '30 days')
+ORDER BY os, last_active_at DESC, activity_date DESC, install_id DESC
+`
+
+type ListRecentDesktopClientUsageRow struct {
+	Os            string             `json:"os"`
+	ClientVersion string             `json:"client_version"`
+	LastActiveAt  pgtype.Timestamptz `json:"last_active_at"`
+}
+
+func (q *Queries) ListRecentDesktopClientUsage(ctx context.Context, userID pgtype.UUID) ([]ListRecentDesktopClientUsageRow, error) {
+	rows, err := q.db.Query(ctx, listRecentDesktopClientUsage, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListRecentDesktopClientUsageRow{}
+	for rows.Next() {
+		var i ListRecentDesktopClientUsageRow
+		if err := rows.Scan(&i.Os, &i.ClientVersion, &i.LastActiveAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const upsertClientUsageDaily = `-- name: UpsertClientUsageDaily :one
 INSERT INTO client_usage_daily (
     user_id,

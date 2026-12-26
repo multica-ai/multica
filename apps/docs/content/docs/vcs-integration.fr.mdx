@@ -8,7 +8,7 @@ import { Step, Steps } from "fumadocs-ui/components/steps";
 import { Tab, Tabs } from "fumadocs-ui/components/tabs";
 
 <Callout type="warn">
-**Multica auto-hébergé uniquement.** Cette intégration n'est disponible que si vous exécutez Multica vous-même ; elle n'est pas proposée sur Multica Cloud. On auto-héberge généralement Multica pour qu'il puisse joindre une instance Git de son propre réseau. Le serveur doit activer `MULTICA_VCS_INTEGRATION_ENABLED=true` et définir `MULTICA_VCS_SECRET_KEY` ; sinon, la ligne n'apparaît pas dans **Paramètres → Code**.
+**Multica auto-hébergé uniquement.** Si Git auto-hébergé n’apparaît pas dans **Paramètres → Code**, vérifiez `MULTICA_VCS_INTEGRATION_ENABLED`. Si le bouton **Connecter** est grisé pour un propriétaire ou un administrateur de l’espace de travail, vérifiez `MULTICA_VCS_SECRET_KEY`.
 </Callout>
 
 Multica se connecte à un fournisseur Git auto-hébergé par espace de travail : Forgejo, Gitea ou GitLab. Une fois la connexion établie, toute pull request (GitLab : merge request) dont le nom de branche ou le titre contient un identifiant de tâche (par exemple `MUL-123`), ou dont la description en cite un après un mot-clé de clôture (`Closes MUL-123`), est associée automatiquement à cette [tâche](/issues) et apparaît sous **Pull requests** dans la barre latérale de la tâche. Une fois toutes les PR associées fusionnées, la tâche passe au statut choisi par l'espace de travail (**Terminé** par défaut). Une tâche encore bloquée ne passe pas automatiquement à un statut de catégorie `done`. La CI du commit de tête s'affiche sous forme de barre de vérifications sur la carte.
@@ -29,7 +29,7 @@ MULTICA_VCS_INTEGRATION_ENABLED=true
 
 Le fichier `docker compose` officiel d'auto-hébergement (`docker-compose.selfhost.yml`) la définit pour vous.
 
-Définissez ensuite une clé de 32 octets encodée en base64 pour que le serveur puisse chiffrer les identifiants stockés. Sans elle, le formulaire de connexion est désactivé.
+`make selfhost` et `make selfhost-build` génèrent `MULTICA_VCS_SECRET_KEY` lors de la création de `.env`. Conservez la clé existante. Si elle manque, générez une clé de 32 octets encodée en Base64 et configurez-la sur le serveur.
 
 ```sh
 openssl rand -base64 32
@@ -53,10 +53,10 @@ Chez votre fournisseur, créez un jeton d'accès disposant d'un accès en lectur
 - **GitLab** : un jeton d'accès personnel (ou de groupe/projet) avec la portée `read_api`.
 </Step>
 <Step>
-Dans Multica, ouvrez **Paramètres → Code**, puis cliquez sur **Connecter** sur la ligne **Git auto-hébergé**.
+En tant que propriétaire ou administrateur de l’espace de travail, ouvrez **Paramètres → Code**. Sur la ligne **Git auto-hébergé**, cliquez sur **Connecter** ou **Connecter une autre instance**.
 </Step>
 <Step>
-Choisissez le **Fournisseur**, saisissez l'URL de l'instance (par exemple `https://forgejo.example.com`) et le jeton d'accès, puis cliquez sur **Connecter**. Multica valide le jeton auprès de l'instance avant d'enregistrer.
+Choisissez le **Fournisseur** et indiquez une **URL de l'instance** HTTP ou HTTPS accessible depuis le serveur Multica, par exemple `https://forgejo.example.com`. Les adresses de réseau privé sont acceptées. Multica refuse `localhost`, les adresses de bouclage, de liaison locale ou de métadonnées cloud et les URL contenant des identifiants. Saisissez le **Jeton d'accès** séparément et cliquez sur **Connecter**. Multica vérifie le jeton avant l’enregistrement.
 </Step>
 <Step>
 Copiez l'**URL du webhook** et le **Secret du webhook** affichés après la connexion.

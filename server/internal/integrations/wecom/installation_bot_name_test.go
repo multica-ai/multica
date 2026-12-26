@@ -16,6 +16,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -36,7 +37,7 @@ func setupBotName(t *testing.T) (context.Context, *pgxpool.Pool, *InstallationSe
 	clean := func() {
 		_, _ = pool.Exec(ctx, `DELETE FROM channel_installation WHERE config->>'app_id' = ANY($1)`,
 			[]string{wcNameBotA, wcNameBotB})
-		_, _ = pool.Exec(ctx, `DELETE FROM workspace WHERE id = $1`, wcNameWS)
+		_, _ = pool.Exec(ctx, testutil.DeleteWorkspaceByID, wcNameWS)
 	}
 	clean()
 	exec := func(q string, args ...any) {

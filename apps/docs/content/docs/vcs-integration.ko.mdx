@@ -8,7 +8,7 @@ import { Step, Steps } from "fumadocs-ui/components/steps";
 import { Tab, Tabs } from "fumadocs-ui/components/tabs";
 
 <Callout type="warn">
-**자체 배포한 Multica에서만 사용할 수 있습니다.** 이 연동은 Multica를 직접 배포해 운영할 때만 제공되며 Multica Cloud에서는 사용할 수 없습니다. 자체 배포는 보통 Multica가 내부 네트워크의 Git 인스턴스에 접근하게 하려는 목적입니다. 서버에서 `MULTICA_VCS_INTEGRATION_ENABLED=true`를 켜고 `MULTICA_VCS_SECRET_KEY`를 설정해야 하며, 그전에는 **설정 → 코드**에 이 행이 표시되지 않습니다.
+**자체 호스팅 환경에서만 사용할 수 있습니다.** **설정 → 코드**에 셀프 호스팅 Git이 보이지 않으면 `MULTICA_VCS_INTEGRATION_ENABLED`를 확인하세요. 워크스페이스 소유자나 관리자에게도 **Connect** 버튼이 비활성화되어 있으면 `MULTICA_VCS_SECRET_KEY`를 확인하세요.
 </Callout>
 
 Multica는 워크스페이스별로 자체 호스팅 Git 코드 호스팅인 Forgejo, Gitea, GitLab 중 하나에 연결합니다. 연결하면 브랜치 이름이나 제목에 태스크 번호(예: `MUL-123`)가 포함되거나 본문의 종료 키워드 뒤에 태스크 번호(`Closes MUL-123`)가 있는 Pull Request(GitLab에서는 Merge Request)가 해당 [태스크](/issues)에 자동으로 연결되고 태스크 사이드바의 **Pull requests**에 표시됩니다. 태스크에 연결된 PR이 모두 merge되면 태스크가 워크스페이스가 정한 상태(기본값 완료)로 이동합니다. 미해결 차단 태스크가 있으면 `done` 범주의 상태로 자동 전환되지 않습니다. head commit의 CI는 카드에 check bar로 표시됩니다.
@@ -29,7 +29,7 @@ MULTICA_VCS_INTEGRATION_ENABLED=true
 
 공식 자체 호스팅 `docker compose` 파일(`docker-compose.selfhost.yml`)에는 이미 설정되어 있습니다.
 
-그런 다음 서버가 저장된 자격 증명을 암호화할 수 있도록 base64로 인코딩한 32바이트 키를 설정합니다. 설정하지 않으면 연결 양식을 사용할 수 없습니다.
+`make selfhost`와 `make selfhost-build`는 `.env`를 생성할 때 `MULTICA_VCS_SECRET_KEY`도 만듭니다. 기존 키가 있으면 그대로 사용하세요. 키가 없을 때만 Base64로 인코딩한 32바이트 키를 생성해 서버에 설정하세요.
 
 ```sh
 openssl rand -base64 32
@@ -53,10 +53,10 @@ Git 코드 호스팅에서 저장소 읽기 권한이 있는 액세스 token을 
 - **GitLab**: `read_api` 권한이 있는 개인(또는 그룹/프로젝트) 액세스 token.
 </Step>
 <Step>
-Multica에서 **설정 → 코드**를 열고 **셀프 호스팅 Git** 행에서 **연결**을 클릭합니다.
+워크스페이스 소유자나 관리자로 **설정 → 코드**를 열고 **셀프 호스팅 Git** 행에서 **Connect** 또는 **추가로 연결**을 클릭하세요.
 </Step>
 <Step>
-**제공자**를 선택하고 인스턴스 URL(예: `https://forgejo.example.com`)과 액세스 token을 입력한 뒤 **연결**을 클릭합니다. Multica는 저장하기 전에 해당 token으로 인스턴스에 접근해 검증합니다.
+**Provider**를 선택하고 **Instance URL**에 Multica 서버에서 접근할 수 있는 HTTP 또는 HTTPS 주소(예: `https://forgejo.example.com`)를 입력하세요. 사설 네트워크 주소도 사용할 수 있습니다. `localhost`, 루프백, 링크 로컬, 클라우드 메타데이터 주소와 자격 증명이 포함된 URL은 허용되지 않습니다. **Access token**에 토큰을 따로 입력하고 **Connect**를 클릭하세요. Multica는 저장 전에 토큰을 확인합니다.
 </Step>
 <Step>
 연결 후 표시되는 **Webhook URL**과 **Webhook secret**을 복사합니다.
@@ -69,7 +69,7 @@ Webhook secret은 한 번만 표시됩니다. 페이지를 떠나기 전에 복�
 
 ### 사설 CA를 사용하는 인스턴스
 
-**연결** 시 제공자 인증서에 대해 "is signed by a certificate authority this server does not trust"라는 메시지가 나오면, 인스턴스의 HTTPS 인증서가 Multica 서버가 신뢰하지 않는 내부 CA로 발급되었거나 자체 서명된 것입니다. 서버 관리자가 해당 CA를 백엔드 신뢰 저장소에 추가해야 합니다. Helm에서는 `backend.extraCACerts.configMap`을 설정하고, Docker Compose에서는 CA를 마운트한 뒤 `SSL_CERT_DIR`을 설정합니다. 자세한 절차는 [Private CA certificates](https://github.com/multica-ai/multica/blob/main/SELF_HOSTING_ADVANCED.md#private-ca-certificates-optional)를 참고하세요. 백엔드는 이 CA를 데몬에도 전달하므로, 데몬의 git도 같은 인스턴스의 저장소를 클론할 수 있습니다.
+**Connect** 시 제공자 인증서에 대해 "is signed by a certificate authority this server does not trust"라는 메시지가 나오면, 인스턴스의 HTTPS 인증서가 Multica 서버가 신뢰하지 않는 내부 CA로 발급되었거나 자체 서명된 것입니다. 서버 관리자가 해당 CA를 백엔드 신뢰 저장소에 추가해야 합니다. Helm에서는 `backend.extraCACerts.configMap`을 설정하고, Docker Compose에서는 CA를 마운트한 뒤 `SSL_CERT_DIR`을 설정합니다. 자세한 절차는 [Private CA certificates](https://github.com/multica-ai/multica/blob/main/SELF_HOSTING_ADVANCED.md#private-ca-certificates-optional)를 참고하세요. 백엔드는 이 CA를 데몬에도 전달하므로, 데몬의 git도 같은 인스턴스의 저장소를 클론할 수 있습니다.
 
 연결 요청에는 액세스 token이 포함되므로 Multica는 인증서 검증을 건너뛰는 옵션을 제공하지 않습니다. 인증서가 호스트 이름과 일치하지 않거나 검증에 실패했다는(예: 만료) 메시지가 나오면 인증서 자체를 고쳐야 합니다. CA를 신뢰하는 것으로는 해결되지 않습니다.
 

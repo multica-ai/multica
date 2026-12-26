@@ -75,6 +75,14 @@ Revision 7 adds the `agent_invocation_members`, `runtime_member_sharing` and
 ignores features it does not know, and this consumer reads a policy without
 one as that feature `off` with reason `feature_missing`.
 
+The `skill_access_members` feature is safe in either order as well: an older
+consumer ignores it; this consumer reads a policy without it as that feature
+`off` with reason `feature_missing`.
+
+The `secret_scanning` feature is safe in either order as well: an older
+consumer ignores it; this consumer reads a policy without it as that feature
+`off` with reason `feature_missing`.
+
 `gates.dashboard_history_days` (revision 9) is optional like `members`: a
 missing or malformed gate, including a `limit` outside 1–365 or one carrying a
 period, is `off` with reason `gate_missing` or `gate_invalid` for that gate
@@ -251,8 +259,8 @@ admitted and counted as `fail_open`.
 ## Attachment storage limit
 
 `storage_bytes` caps the attachment bytes a workspace holds, on every plan:
-Cloud sends Free's flat limit or the paid plan's per-seat limit. It carries a
-`limit` and no period. `service.StorageQuota`
+Cloud sends Free's flat limit, the paid plan's per-seat limit, or a trial's
+own limit. It carries a `limit` and no period. `service.StorageQuota`
 (`server/internal/service/storage_quota.go`) checks it.
 
 Usage is not stored: it is `SUM(size_bytes)` over the workspace's attachment
@@ -283,7 +291,9 @@ returns `action` and, while a limit applies, `used_bytes` and `limit_bytes`;
 ## Monthly app call limit
 
 `app_tool_calls` caps the Connected Apps tool calls a workspace sends to
-Composio in a Cloud-defined period (a UTC calendar month). Like
+Composio in a Cloud-defined period: a UTC calendar month, or a whole trial
+when the trial has its own allowance. Usage is counted within whatever period
+the gate carries, so a different period starts a new count. Like
 `autopilot_runs` it carries a `limit`, the period, and under `enforce` a
 `first_rejection_per_limit` notification policy. `service.AppToolCallQuota`
 (`server/internal/service/app_tool_call_quota.go`) checks it; the gateway
@@ -362,6 +372,8 @@ it never waits on Cloud under a lock.
 | `agent_invocation_members` | create an agent that specific members may invoke (including duplicating one and the CLI `--public-to-member`); add someone to the list; switch from "only me" or "whole workspace" to specific members | remove someone; switch to "only me" or "whole workspace" (an emptied list is the whole workspace); re-save the same list; other fields; invoking the agent |
 | `runtime_member_sharing` | add someone to a private runtime's `shared_with`, including switching from "only me" or public to specific members (decided on the locked runtime row) | remove someone; make it public or "only me"; re-save the same list; using the runtime |
 | `team_app_accounts` | connect a team account for an app that has none, including after a disconnect (checked when the connect starts and again in the OAuth callback before the account is written); give an agent a team-account app or switch one from a personal account; raise an agent's level on a team account; set a team rule to a value that is neither its current value nor the default | reauthorize an app's existing team account; disconnect; remove an app from an agent; lower a level; restore default team rules (Allow all actions); personal accounts and rules; gateway calls, including existing `block` rules |
+| `skill_access_members` | create or import a skill visible only to specific members; switch a skill from the whole workspace to specific members; add someone to a skill's `visible_to` | remove someone; switch to the whole workspace; re-save the same list; delete; content edits; viewing and running the skill |
+| `secret_scanning` | scanning new or edited comments; switching workspace mode from `notify` to `redact` | reading settings and findings; switching `redact` back to `notify`; re-saving the same mode; redacting or dismissing existing findings |
 
 A stale cached `enforce` is downgraded to `observe` with reason `stale` and
 `Downgraded` set, then to `off`, exactly like gates, so a Cloud outage admits additions rather than

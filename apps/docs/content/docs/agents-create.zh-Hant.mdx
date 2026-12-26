@@ -104,7 +104,7 @@ Access 決定哪些成員可以執行這名 AI 代理（分配、@提及或對�
 |---|---|
 | **僅自己**（Only me） | 只有你可以執行。預設選項。 |
 | **整個工作區**（Entire workspace） | 角色為 `owner`、`admin` 或 `member` 的成員。 |
-| **指定成員**（Specific people） | 只有你和選中的成員可以執行。在 Multica Cloud 上需要 Business 套餐，見[套餐與計費](/billing#business-features)。 |
+| **指定成員**（Specific people） | 只有你和選中的成員可以執行。在 Multica Cloud 上需要 Business 或 Scale 套餐，見[套餐與計費](/billing#business-features)。 |
 
 ![Access 設定：僅自己、整個工作區、指定成員三檔](/images/docs/agent-access-settings.webp)
 
@@ -122,7 +122,7 @@ Access 決定哪些成員可以執行這名 AI 代理（分配、@提及或對�
 | **環境變數** | 在 AI 程式設計工具啟動時注入變數。 |
 | **自定義引數** | 逐項追加到 AI 程式設計工具的 CLI 引數中。 |
 | **MCP** | 為支援的 AI 程式設計工具配置 MCP server：可以單獨新增，也可以從工作區共享的 MCP Server 裡選用。 |
-| **訊息渠道** | 將 AI 代理連接到飛書、Slack、釘釘、企業微信或 Telegram 等聊天平台。|
+| **訊息渠道** | 將 AI 代理連接到飛書、Slack、釘釘、企業微信（僅限自託管）或 Telegram 等聊天平台。|
 
 執行時所在的守護程式還有一個全域性併發上限（預設 20），實際併發取兩者中的較小值。
 
@@ -166,12 +166,12 @@ AI 代理詳情頁的 **MCP** 分三組列出這名 AI 代理能用的 MCP serve
 
 ### 工作區共享的 MCP Server
 
-同一個 MCP server 要給多名 AI 代理用時，不必在每名 AI 代理裡各填一遍地址和 token。工作區 `owner` 或 `admin` 在**設定 → MCP 伺服器**裡新增一次，再分給需要它的 AI 代理。
+同一個 MCP server 要給多名 AI 代理用時，不必在每名 AI 代理裡各填一遍地址和 token。工作區 `owner` 或 `admin` 在**設定 → 共享 MCP 工具**裡新增一次，再分給需要它的 AI 代理。
 
 <Steps>
 <Step>
 
-管理員開啟**設定 → MCP 伺服器**，點選**新增 MCP Server**，填寫名稱和配置。
+管理員開啟**設定 → 共享 MCP 工具**，點選**新增 MCP Server**，填寫名稱和配置。
 
 </Step>
 <Step>
@@ -186,7 +186,7 @@ AI 代理詳情頁的 **MCP** 分三組列出這名 AI 代理能用的 MCP serve
 </Step>
 </Steps>
 
-**設定 → MCP 伺服器**的列表裡，每個 server 下方顯示"已分配給 N 個 AI 代理"或"未分配給任何 AI 代理"。使用時注意：
+**設定 → 共享 MCP 工具**的列表裡，每個 server 下方顯示"已分配給 N 個 AI 代理"或"未分配給任何 AI 代理"。使用時注意：
 
 - **配置只寫不讀**：儲存後，地址、命令、請求頭和環境變數的值不會再顯示給任何人，包括 owner。要改配置只能點**替換配置**，重新填寫一份完整配置；只改名稱不影響配置和已有分配。
 - **刪除影響所有 AI 代理**：在設定裡刪除一個 server，會把它從所有分配過的 AI 代理上一併移除，從各自的下一次執行起生效。只想讓某一名 AI 代理不再用，在它的 **MCP** 裡關掉開關或移除即可。

@@ -102,7 +102,6 @@ describe("coalesced refresh of issue projections", () => {
     const projectId = "project-1";
     const list = observe(projectKeys.list(WS_ID), { projects: [] }, async () => ({ projects: [] }));
     const detail = observe(projectKeys.detail(WS_ID, projectId), {}, async () => ({}));
-    const progress = observe(projectKeys.progress(WS_ID, projectId), {}, async () => ({}));
     const activity = observe([...projectKeys.activity(WS_ID, projectId), 30], {}, async () => ({}));
     // Not about the project's issues, or about another project.
     const members = observe(projectKeys.members(WS_ID, projectId), [], async () => []);
@@ -110,7 +109,6 @@ describe("coalesced refresh of issue projections", () => {
     const resources = observe([...projectKeys.detail(WS_ID, projectId), "resources"], [], async () => []);
     const overview = observe(projectKeys.privateOverview(WS_ID), { projects: [] }, async () => ({ projects: [] }));
     const otherDetail = observe(projectKeys.detail(WS_ID, "project-2"), {}, async () => ({}));
-    const otherProgress = observe(projectKeys.progress(WS_ID, "project-2"), {}, async () => ({}));
     // An agent adds nine issues to the project, one every 100 ms. Before
     // coalescing, each issue refetched every project query.
     for (let i = 0; i < 9; i++) {
@@ -119,8 +117,8 @@ describe("coalesced refresh of issue projections", () => {
     }
     expect(list.fn).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(COALESCED_REFRESH_WINDOW_MS);
-    for (const refreshed of [list, detail, progress, activity]) expect(refreshed.fn).toHaveBeenCalledTimes(1);
-    for (const untouched of [members, subscription, resources, overview, otherDetail, otherProgress]) {
+    for (const refreshed of [list, detail, activity]) expect(refreshed.fn).toHaveBeenCalledTimes(1);
+    for (const untouched of [members, subscription, resources, overview, otherDetail]) {
       expect(untouched.fn).not.toHaveBeenCalled();
     }
   });
@@ -128,7 +126,7 @@ describe("coalesced refresh of issue projections", () => {
   it("refetches the project counters once when issues are deleted in a burst", async () => {
     const list = observe(projectKeys.list(WS_ID), { projects: [] }, async () => ({ projects: [] }));
     // A deletion does not name its project, so every project's counters go.
-    const progress = observe(projectKeys.progress(WS_ID, "project-2"), {}, async () => ({}));
+    const detail = observe(projectKeys.detail(WS_ID, "project-2"), {}, async () => ({}));
     const members = observe(projectKeys.members(WS_ID, "project-2"), [], async () => []);
     const overview = observe(projectKeys.privateOverview(WS_ID), { projects: [] }, async () => ({ projects: [] }));
     for (let i = 0; i < 5; i++) {
@@ -138,7 +136,7 @@ describe("coalesced refresh of issue projections", () => {
     expect(list.fn).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(COALESCED_REFRESH_WINDOW_MS);
     expect(list.fn).toHaveBeenCalledTimes(1);
-    expect(progress.fn).toHaveBeenCalledTimes(1);
+    expect(detail.fn).toHaveBeenCalledTimes(1);
     expect(members.fn).not.toHaveBeenCalled();
     expect(overview.fn).not.toHaveBeenCalled();
   });

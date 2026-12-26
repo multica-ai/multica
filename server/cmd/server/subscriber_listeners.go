@@ -133,8 +133,33 @@ func registerSubscriberListeners(bus *events.Bus, pool *pgxpool.Pool) {
 			return
 		}
 
+		// Commenter is subscribed before notifications run (notifySubscribers
+		// always excludes e.ActorID). Comment @mentioned members are subscribed
+		// AFTER comment notifications dispatch (in notification_listeners.go)
+		// so existing subscriptions — including delegated and project-level
+		// watchers — receive this comment's new_comment undisturbed while
+		// first-time mentioned members who muted mentions start following from
+		// subsequent comments.
 		addSubscriber(bus, queries, e.WorkspaceID, issueID, authorType, authorID, "commenter")
 	})
+}
+
+// subscribeCommentMentionedMembers auto-subscribes workspace members @mentioned
+// in a comment after that comment's notifications have been dispatched.
+func subscribeCommentMentionedMembers(
+	bus *events.Bus,
+	queries *db.Queries,
+	workspaceID, issueID, authorID string,
+	mentions []mention,
+) {
+	if issueID == "" || len(mentions) == 0 {
+		return
+	}
+	for _, m := range mentions {
+		if m.Type == "member" && m.ID != authorID {
+			addSubscriber(bus, queries, workspaceID, issueID, m.Type, m.ID, "mentioned")
+		}
+	}
 }
 
 // subscribeDelegatedHuman auto-subscribes the accountable human behind an
@@ -266,15 +291,32 @@ func extractIssueFields(v any) (handler.IssueResponse, bool) {
 	issue := handler.IssueResponse{}
 	issue.ID, _ = m["id"].(string)
 	issue.WorkspaceID, _ = m["workspace_id"].(string)
+	issue.Title, _ = m["title"].(string)
+	issue.Status, _ = m["status"].(string)
 	issue.CreatorType, _ = m["creator_type"].(string)
 	issue.CreatorID, _ = m["creator_id"].(string)
-	issue.AssigneeType, _ = m["assignee_type"].(*string)
-	issue.AssigneeID, _ = m["assignee_id"].(*string)
-	issue.Description, _ = m["description"].(*string)
+	issue.AssigneeType = mapOptionalStringPtr(m, "assignee_type")
+	issue.AssigneeID = mapOptionalStringPtr(m, "assignee_id")
+	issue.Description = mapOptionalStringPtr(m, "description")
+	issue.ProjectID = mapOptionalStringPtr(m, "project_id")
 	if issue.ID == "" || issue.CreatorID == "" {
 		return handler.IssueResponse{}, false
 	}
 	return issue, true
+}
+
+func mapOptionalStringPtr(m map[string]any, key string) *string {
+	v, ok := m[key]
+	if !ok || v == nil {
+		return nil
+	}
+	if p, ok := v.(*string); ok {
+		return p
+	}
+	if s, ok := v.(string); ok && s != "" {
+		return &s
+	}
+	return nil
 }
 
 // addSubscriber adds a user as an issue subscriber and publishes a
@@ -284,11 +326,34 @@ func addSubscriber(bus *events.Bus, queries *db.Queries, workspaceID, issueID, u
 	if !isAssignmentRecipientType(userType) {
 		return
 	}
+	issueUUID, err := util.ParseUUID(issueID)
+	if err != nil {
+		return
+	}
+	userUUID, err := util.ParseUUID(userID)
+	if err != nil {
+		// User-authored markdown can contain syntactically matching but invalid
+		// mention IDs (e.g. hex fragments); ignore them rather than panicking
+		// and aborting subsequent valid mentions in the same comment.
+		return
+	}
+	if userType == "member" && reason == "mentioned" {
+		wsUUID, wsErr := util.ParseUUID(workspaceID)
+		if wsErr != nil {
+			return
+		}
+		if _, err := queries.GetMemberByUserAndWorkspace(context.Background(), db.GetMemberByUserAndWorkspaceParams{
+			UserID:      userUUID,
+			WorkspaceID: wsUUID,
+		}); err != nil {
+			return
+		}
+	}
 
 	affected, err := queries.AddIssueSubscriber(context.Background(), db.AddIssueSubscriberParams{
-		IssueID:  parseUUID(issueID),
+		IssueID:  issueUUID,
 		UserType: userType,
-		UserID:   parseUUID(userID),
+		UserID:   userUUID,
 		Reason:   reason,
 	})
 	if err != nil {

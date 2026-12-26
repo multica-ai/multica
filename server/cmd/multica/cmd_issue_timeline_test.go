@@ -472,3 +472,22 @@ func TestRunIssueTimelineEmptyResultPrintsEmptyJSONArray(t *testing.T) {
 		t.Fatalf("entries = %v, want empty", entries)
 	}
 }
+
+func TestIssueTimelineTableKeepsTimeZones(t *testing.T) {
+	entries := []map[string]any{
+		{"created_at": "2026-10-30T13:15:22.123Z"},
+		{"created_at": "2026-10-30T21:15:22+08:00"},
+	}
+	out, err := captureStdout(t, func() error {
+		printIssueTimelineTable(entries, actorDisplayLookup{}, false)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"2026-10-30T13:15Z", "2026-10-30T21:15+08:00"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in timeline:\n%s", want, out)
+		}
+	}
+}

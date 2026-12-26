@@ -28,7 +28,7 @@ Common notifications include:
 - an agent run fails on an issue you subscribe to;
 - an issue is created in a project you subscribe to;
 - every [blocker](/issues#relations) on an issue assigned to you ends (**Waiting tasks ended**);
-- [creating an issue through an agent](/issues#create-with-agent) completes or fails;
+- a legacy background quick-create from an older client completes or fails (see [Create an issue](/issues#create-an-issue));
 - an autopilot you subscribe to creates a new issue, or is paused after consecutive failures.
 
 Your own actions don't notify you. Multiple notifications on the same issue merge into one row; open it to see the issue's recent changes.
@@ -40,7 +40,7 @@ These participants subscribe to an issue automatically:
 - the issue's creator;
 - a new assignee;
 - anyone who comments;
-- anyone newly @-mentioned in the issue description;
+- anyone newly @-mentioned in the issue description or a comment;
 - subscribers preconfigured in an autopilot.
 
 Changing the assignee does not remove existing subscriptions. Subscribe or unsubscribe anytime on the issue page; after unsubscribing, ordinary updates stop reaching your inbox, while direct @-mentions still notify you individually.
@@ -80,7 +80,7 @@ Handle notifications by the IDs the list shows:
 multica inbox read <id>...                      # unread <id>... reverses it
 multica inbox read --issue MUL-123              # every notification on one issue
 multica inbox archive <id>...                   # unarchive <id>... restores
-multica inbox snooze <id>... --until tomorrow            # RFC 3339, 30m, 3h, 1d, 1w; unsnooze <id>... ends it
+multica inbox snooze <id>... --until "monday 9am"        # RFC 3339, 30m, 3h, 1d, 1w, tomorrow, "fri 3pm", "dec 25"; unsnooze <id>... ends it
 multica inbox snooze --issue MUL-123 --until tomorrow
 ```
 
@@ -94,20 +94,20 @@ An authorized agent run uses its task credential for all of this; it never falls
 
 ## Handle notifications
 
-Click a row to open the notification on the Inbox page, at the comment it is about. Every notification opens there, including those without an issue, such as autopilot pauses and quick-create results. The row stays lit while it is open, and clicking it again takes you back to that spot. Opening it marks the notification read, and the row stays in the list. In the issue's header, **Open issue page** (↗) opens the issue on a page of its own, without the inbox actions; on a phone, the button at the left of the header opens the drawer to move to another notification, and going back returns to the list you opened it from.
+Click a row to open the notification on the Inbox page, at the comment it is about. Every notification opens there, including those without an issue, such as autopilot pauses and quick-create results. The row stays lit while it is open, and clicking it again takes you back to that spot. Opening it marks the notification read, and the row stays in the list. Clicking the issue identifier at the left of the header opens the issue on a page of its own, without the inbox actions (its title fades in beside the identifier once the page heading scrolls out of view); on a phone, the button at the left of the header opens the drawer to move to another notification, and going back returns to the list you opened it from.
 
 <InboxDemo />
 
-The issue header keeps the actions that usually settle the notification in one row, without covering the thread or the comment box:
+The issue header stays dedicated to settling the notification, without covering the thread or the comment box, while **Status**, **Assignee**, **Quick actions** (when configured) and **Project** appear inline directly below the issue title whenever the right properties sidebar is closed. Except on a phone, all but the project move into the header once the title scrolls out of view:
 
-- **Status**, **Assignee** and **Quick actions** change the issue itself while the properties sidebar is closed, matching the issue page. Quick actions appear once your workspace has some.
-- **Snooze** (`H`) takes the issue out of your inbox until a time you pick, and opens the next one. See [Snooze an issue](#snooze-an-issue) below.
-- **Archive** (`E`), the filled button, archives the notification and opens the next one. Archiving doesn't modify or delete the issue. To finish the issue, change its status instead; by default that archives its notification too (see [When a notification leaves the inbox](#when-a-notification-leaves-the-inbox)).
+- **Snooze** (`H`), the clock icon, takes the issue out of your inbox until a time you pick, and opens the next one. See [Snooze an issue](#snooze-an-issue) below.
+- **Mark as done & archive** (`D`), the check-circle icon, marks the issue as Done, archives the notification, and opens the next one. Available on open, non-terminal issues when you can edit them (also in **⋯**, right-click, and `⌘K`). **Undo** (`Z`) restores both the previous issue status (without starting an agent run) and the notification.
+- **Archive** (`E`), the archive icon, archives the notification and opens the next one. Archiving doesn't modify or delete the issue. To finish the issue without leaving it right away, change its status inline below the title (or in the properties sidebar); by default that archives its notification too (see [When a notification leaves the inbox](#when-a-notification-leaves-the-inbox)).
 - **⋯** holds the less frequent notification actions at the top of the menu, above the issue's own actions:
   - **Mark as unread / Mark as read** (`U`) toggles the open notification's read state in place without closing it.
   - **Unsubscribe & archive** (`⇧E`) is offered on issues that aren't yours: not assigned to you or to an agent you own. It unsubscribes you from the issue, archives the notification and opens the next one. Ordinary updates stop reaching your inbox, while @mentions still do. On an issue with sub-issues the menu lists two choices, this issue only or this issue with all its sub-issues, and `⇧E` opens it on them. For this issue only, the confirmation offers **Undo**, which restores the subscription as it was. Leaving the sub-issues as well can't be undone there; subscribe again on the issue page instead. The same action is on the hover card and in a row's right-click menu.
 
-When the header is narrow, the issue chips and secondary labels collapse to icons; hover any button to see its name and shortcut.
+All three open triage buttons sit as compact monochrome icons matching the rest of the header, while the identifier truncates cleanly on narrow headers; hover any button to see its name and shortcut.
 
 The next one is the next row the section lists under its current filters, so you can work through the inbox without going back to the list. Press `J` and `K` to step to the next or previous notification in the current tab without archiving.
 
@@ -124,12 +124,18 @@ The **Archived** tab lists the archived notifications. More records load as you 
 
 ## Snooze an issue
 
-Snooze takes an issue out of your inbox until a time you pick, then brings it back on top, unread — and works on any visible issue even when it has no active inbox notification. Snooze from **Snooze** in the inbox issue header (or press `H`), from the **⋯** menu on an issue page, from the right-click menu in lists, boards, or the sidebar, from `⌘K`, from the button beside Archive when you hover an inbox row, or from a row's hover card. Pick **1 hour**, **3 hours**, **1 day**, **3 days** or **1 week**, or **Pick a date and time…** for any time within a year. A day or more keeps the current time of day, except that one chosen between 22:00 and 6:00 comes back at 9:00. The confirmation lets you undo (`Z`); undoing a change of time puts back the previous one, and undoing a brand-new reminder removes it cleanly without leaving it in the inbox.
+Snooze takes an issue out of your inbox until a time you pick, then brings it back on top, unread — and works on any visible issue even when it has no active inbox notification. Snooze from **Snooze** in the inbox issue header (or press `H`), from the **⋯** menu on an issue page, from the right-click menu in lists, boards, or the sidebar, from `⌘K`, from the button beside Archive when you hover an inbox row, or from a row's hover card.
+
+Pick **An hour from now** or **In 3 hours**, or choose a local date and time. Morning, tomorrow, next Monday and a month from now default to 9:00 AM. This evening is 6:00 PM. The menu hides past and duplicate times. On Sundays, **Next week** skips the Monday already offered as **Tomorrow**. If next month is shorter, the monthly option uses its last day.
+
+You can also type natural language such as `monday`, `fri 3pm`, `next monday`, `dec 25`, `4 pm`, `2 days`, or `in 5 weeks` and press Enter to accept the preview. Bare dates and weekdays default to 9:00 AM local time, and a bare clock time means its next occurrence. Day and week durations keep the current local time during the day and snap to 9:00 AM when set late at night (22:00–6:00). For an exact date within a year, choose **Custom...**, select the date and time, then click **Apply**. Two months appear side by side on wider screens.
+
+Press `Z` to undo. Rescheduled reminders return to their previous time. Undoing a new standalone reminder removes it without adding it to your inbox.
 
 While an issue is snoozed:
 
 - new notifications on it wait with it and don't count toward the unread badge. When it comes back, the row says **Snooze ended** and how many updates arrived meanwhile;
-- it comes back early when someone mentions you by name, it is assigned to you, a run fails, all its sub-issues finish, or all its blockers end. `@all` mentions don't wake it;
+- it comes back early when someone mentions you by name, it is assigned to you, a run fails, all its sub-issues finish or are delivered, or all its blockers end. `@all` mentions don't wake it;
 - **Mark all as read**, **Archive all read**, and **Archive all** skip snoozed issues. **Archive completed** includes snoozed issues in the `done` or `closed` category. Archiving an issue ends its snooze. Completing it yourself does too if **Archive issues you handle** includes completion (the default);
 - opening the issue's own page doesn't read it or end the snooze; while snoozed, the header shows a pill with when it comes back. Click that time to reschedule, bring it back now (`H`), or **Cancel snooze** (on a standalone reminder with no real notifications, which removes it without moving it into the inbox).
 
@@ -143,11 +149,13 @@ Reading a notification doesn't remove it. A row leaves the inbox only when:
 
 - you archive it, from its row, the hover card, the issue header, or a bulk action;
 - you snooze its issue. This one is temporary: the issue comes back at the time you picked, or earlier when something needs you. See [Snooze an issue](#snooze-an-issue);
-- you handle its issue yourself, as **Archive issues you handle** in **Settings → Notifications** says. The default, **When you complete it or trigger an agent**, counts moving the issue to a `done` or `closed` status, and any action that actually hands work to an agent: commenting, running a quick action, or steering an active run; assigning an agent or squad on a non-`backlog` issue; promoting an agent- or squad-assigned issue out of `backlog` (including to `todo`); moving into a workflow step with an agent handler; rerunning a task; or manually firing a wakeup. Organizing an issue without waking an agent—such as moving an unassigned issue from `backlog` to `todo`, parking an agent assignment in `backlog`, unassigning, posting a `/note` comment, suppressing triggers, or hitting a blocked runtime—leaves the notification in your inbox. **When you complete it** counts only `done` and `closed`, **Never** turns this off, and **Custom** picks actions one by one, including replying, moving status forward, reassigning, or changing priority, project, dates or labels, which are off by default. Only your own notifications on that issue are archived, read or not. When someone else or an agent does the same, its notifications stay in your inbox, so you still see the news;
+- you handle its issue yourself, as **Archive issues you handle** in **Settings → Notifications** says. The default, **When you complete it or trigger an agent**, counts moving the issue to a `done` or `closed` status, and any action that actually hands work to an agent: commenting, running a quick action, or steering an active run; assigning an agent or squad in an auto-start status, moving an assigned issue from a parked status to an auto-start status such as `todo`; moving into a workflow step with an agent handler; rerunning a task; or manually firing a wakeup. Organizing an issue without waking an agent—such as moving an unassigned issue from `backlog` to `todo`, assigning an agent with auto-start off, unassigning, posting a `/note` comment, suppressing triggers, or hitting a blocked runtime—leaves the notification in your inbox. **When you complete it** counts only `done` and `closed`, **Never** turns this off, and **Custom** picks actions one by one, including replying, moving status forward, reassigning, or changing priority, project, dates or labels, which are off by default. Only your own notifications on that issue are archived, read or not. When someone else or an agent does the same, its notifications stay in your inbox, so you still see the news;
 - it's a **Run failed** notification and its issue moves to a status that hands it back to a person: `in_review`, a custom status in the `started` category, or any status in the `done` or `closed` category. This archives everyone's Run failed notifications on the issue, whoever moved it, and doesn't depend on the setting above. `blocked` is the exception: it hands the issue over too, but the work is still stuck, so the earlier failures are still worth reading.
 - your inbox in the workspace goes past 2,000 notifications. It keeps the newest 2,000 and shortly afterwards archives the older ones, read or not. A notification that comes back from a snooze or that you restore from the archive counts from when it came back. Notifications on a snoozed issue don't count and are left alone.
 
-Open windows drop an archived row right away, except the one you have open. When its notification leaves the inbox on its own (you set the issue to `done` from its status, trigger an agent on it, another window archived it, or an edit took it out of the section's filters), the row stays lit where it was and the issue header offers **Undo archive** (`Z`), which brings the notification back. Hover it for why it was archived and what happens next, as in *Changed to In Progress · Returns to Inbox on new activity*. When you trigger an agent, the issue's header shows it at work, while the sidebar row updates in place until you move on. When a change you made from the header archived the notification, the header keeps **Status**, **Assignee** and **Quick actions** for the next change. **Next** (`E`), now the filled button, opens the next row. On an issue that isn't yours, the header's **⋯** menu offers **Unsubscribe from this issue**, which leaves the notification where it is; a snoozed issue or one opened from the **Archived** tab offers it too. The row leaves once you move on, and any running issue stays visible under **Views → Working**. When it was the last notification in your inbox, there is no **Next**; `E` opens the cleared inbox.
+When you dismiss a question, you can still archive or restore the **Follow up** in your inbox. Restoring it never brings back a request to answer a closed question.
+
+Open windows drop an archived row right away, except the one you have open. When its notification leaves the inbox on its own (you set the issue to `done` from its status, trigger an agent on it, another window archived it, or an edit took it out of the section's filters), the row stays lit where it was and the issue header offers **Undo archive** (`Z`), which brings the notification back. Hover it for why it was archived and what happens next, as in *Changed to In Progress · Returns to Inbox on new activity*. When you trigger an agent, the issue's header shows it at work, while the sidebar row updates in place until you move on. When a change you made via **Status**, **Assignee** or **Quick actions** below the title (or in the properties sidebar) archives the notification, you stay on the current issue with those controls ready for follow-up edits. **Next** (`E`) opens the next row. On an issue that isn't yours, the header's **⋯** menu offers **Unsubscribe from this issue**, which leaves the notification where it is; a snoozed issue or one opened from the **Archived** tab offers it too. The row leaves once you move on, and any running issue stays visible under **Views → Working**. When it was the last notification in your inbox, there is no **Next**; `E` opens the cleared inbox.
 
 When you take the open row out yourself, from the issue header, its row, the hover card, or a bulk action that includes it, the next row opens instead. With nothing left to open, the inbox page opens on **Inbox cleared**. It names what you just did, with **Undo** (or `Z`) to bring it back, and shows how many issues are snoozed and when the next one returns. When filters hid the rest of your inbox, it says how many notifications are left and offers **Clear filters and continue** instead. Going back returns to the issue. Archiving and the bulk actions confirm with **Undo**, which brings the notifications back and leaves the issue's status as it is. Confirmations that offer **Undo**, for archiving, snoozing and unsubscribing alike, stay for 10 seconds, and while one shows, `Z` undoes that latest action.
 
@@ -175,7 +183,9 @@ Below them, **Notify me about** turns each kind of notification on or off. These
 
 **Status changes** and **Include squad handoffs** start off; every other kind starts on. A kind that's turned off creates no notification, and turning it back on doesn't bring back what you missed; the changes are still recorded on the issue. A few types, such as quick-create results and autopilot pauses, sit outside these groups and are always delivered. System and browser notifications control desktop banners and don't change the inbox itself.
 
-Under **Comments**, **Include squad handoffs** controls whether intermediate agent and squad handoff comments (as well as delegated worker failures already handed back to a leader for automatic recovery) arrive live while work is still in flight. It starts off so an issue stays quiet while agents work through handoffs, retries, or waiting wakeups; turn it on to follow every intermediate step live. Comments that @-mention you or anyone else, agent comments posted outside a task, unrecovered failed runs, and the final settled report delivered once active work on the issue finishes still arrive by default. Status changes follow the **Status changes** switch.
+Under **Comments**, **Include squad handoffs** controls whether intermediate agent and squad handoff comments (as well as delegated worker failures already handed back to a leader for automatic recovery) arrive live while work is still in flight. It starts off so an issue stays quiet while agents work through handoffs and retries; turn it on to follow every intermediate step live. Comments that @-mention you (or `@all`), agent questions directed to you, agent comments posted outside a task, unrecovered failed runs, and the final report on each request still arrive by default. Status changes follow the **Status changes** switch.
+
+Each request on an issue reports back on its own. A request is one comment or assignment that starts an agent, plus the handoffs and retries that follow from it. Its final report arrives as soon as no agent is working on it, even if another request on the same issue is still running or the agent has scheduled a [wakeup](/issue-wakeups) to continue later.
 
 ## Next steps
 

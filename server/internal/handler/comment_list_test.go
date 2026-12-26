@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
 	"testing"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -83,7 +85,7 @@ func newCommentListFixture(t *testing.T) commentListFixture {
 		t.Fatalf("create issue: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1`, issueID)
+		testPool.Exec(context.Background(), testutil.DeleteIssueByID, issueID)
 	})
 
 	base := time.Now().UTC().Add(-1 * time.Hour).Truncate(time.Second)
@@ -373,7 +375,7 @@ func TestListComments_SummaryClipsContent(t *testing.T) {
 		t.Fatalf("create issue: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1`, issueID)
+		testPool.Exec(context.Background(), testutil.DeleteIssueByID, issueID)
 	})
 
 	base := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
@@ -465,7 +467,7 @@ func TestListComments_RootsOnlySummaryComposes(t *testing.T) {
 		t.Fatalf("create issue: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1`, issueID)
+		testPool.Exec(context.Background(), testutil.DeleteIssueByID, issueID)
 	})
 
 	base := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
@@ -635,7 +637,7 @@ func TestListComments_RecentRanksStaleThreadAheadIfRecentlyReplied(t *testing.T)
 		t.Fatalf("create issue: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1`, issueID)
+		testPool.Exec(context.Background(), testutil.DeleteIssueByID, issueID)
 	})
 
 	base := time.Now().UTC().Add(-1 * time.Hour).Truncate(time.Second)
@@ -762,7 +764,7 @@ func TestListComments_ThreadCursorStableUnderSameLastActivity(t *testing.T) {
 		t.Fatalf("create issue: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1`, issueID)
+		testPool.Exec(context.Background(), testutil.DeleteIssueByID, issueID)
 	})
 
 	ts := time.Now().UTC().Add(-30 * time.Minute).Truncate(time.Millisecond)
@@ -871,17 +873,44 @@ func TestListComments_FlagCombinationRules(t *testing.T) {
 			status: http.StatusBadRequest,
 		},
 		{
-			name: "before + before_id without recent rejected",
-			// Cursor without --recent used to fall through to the default /
-			// since path and silently return the full timeline (the gap Elon
-			// called out in the PR #2787 second review). The 400 here pins
-			// the documented "cursor scrolls within a recent window" rule.
+			name: "since + before + before_id without recent or thread+tail rejected",
 			query: (func() string {
 				v := url.Values{}
+				v.Set("since", time.Now().UTC().Add(-time.Hour).Format(time.RFC3339))
 				v.Set("before", time.Now().UTC().Format(time.RFC3339))
 				v.Set("before_id", uuid.NewString())
 				return v.Encode()
 			})(),
+			status: http.StatusBadRequest,
+		},
+		{
+			name:   "zero limit rejected",
+			query:  "limit=0",
+			status: http.StatusBadRequest,
+		},
+		{
+			name:   "negative limit rejected",
+			query:  "limit=-5",
+			status: http.StatusBadRequest,
+		},
+		{
+			name:   "limit + roots_only rejected",
+			query:  "limit=10&roots_only=true",
+			status: http.StatusBadRequest,
+		},
+		{
+			name:   "limit + recent rejected",
+			query:  "limit=10&recent=3",
+			status: http.StatusBadRequest,
+		},
+		{
+			name:   "limit + thread rejected",
+			query:  "limit=10&thread=" + fx.Root1,
+			status: http.StatusBadRequest,
+		},
+		{
+			name:   "limit + since rejected",
+			query:  "limit=1&since=" + url.QueryEscape(time.Now().UTC().Add(-time.Hour).Format(time.RFC3339)),
 			status: http.StatusBadRequest,
 		},
 		{
@@ -1189,6 +1218,35 @@ func TestListComments_ThreadTailEmitsReplyCursorWhenPageFull(t *testing.T) {
 	})
 }
 
+func TestListComments_ThreadTailTiedRepliesAcrossBranches(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+	fx := newCommentListFixture(t)
+	// The two siblings and one grandchild differ only in their IDs and parent links
+	// for pagination purposes. The cursor must split the tie even across levels.
+	dbfx.Exec(t, `UPDATE comment SET created_at = $1, content = 'same reply'
+		WHERE issue_id = $2 AND parent_id IS NOT NULL`, fx.Base.Add(time.Minute), fx.IssueID)
+	replies := []string{fx.R1a, fx.R1b, fx.R1b1}
+	sort.Strings(replies)
+
+	v := url.Values{"thread": {fx.R1b1}, "tail": {"2"}}
+	w, first := listComments(t, fx.IssueID, v.Encode())
+	eqIDs(t, ids(first), []string{fx.Root1, replies[1], replies[2]}, "newest tied replies")
+	before, beforeID := nextReplyCursor(w)
+	if before == "" || beforeID != replies[1] {
+		t.Fatalf("cursor = (%q, %q), want oldest returned reply %s", before, beforeID, replies[1])
+	}
+
+	v.Set("before", before)
+	v.Set("before_id", beforeID)
+	w, last := listComments(t, fx.IssueID, v.Encode())
+	eqIDs(t, ids(last), []string{fx.Root1, replies[0]}, "remaining tied reply")
+	if at, id := nextReplyCursor(w); at != "" || id != "" {
+		t.Fatalf("unexpected cursor after last reply (%q, %q)", at, id)
+	}
+}
+
 // TestListComments_ThreadTailCursorScrollsOlderReplies walks a long thread
 // reply-by-reply via the cursor the server emits. This is the analogue of
 // TestListComments_RecentWithThreadCursorScrollsOlderThreads but inside
@@ -1477,7 +1535,7 @@ func TestCreateCommentPreservesDirectParent(t *testing.T) {
 		t.Fatalf("create issue: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1`, issueID)
+		testPool.Exec(context.Background(), testutil.DeleteIssueByID, issueID)
 	})
 
 	create := func(parentID, body string) CommentResponse {
@@ -1619,5 +1677,42 @@ func TestListComments_RootsOnlyResolutionSinceAndSummary(t *testing.T) {
 	}
 	if s := m[fx.Root1]; s.ResolutionContentTruncated == nil || *s.ResolutionContentTruncated || *s.ResolutionContent != "r1b1" {
 		t.Fatalf("summary: short resolution should be untruncated, got %v %v", s.ResolutionContentTruncated, s.ResolutionContent)
+	}
+}
+
+func TestListComments_RootLimitKeepsExactSeekKey(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+	issue := createIssueForTimeline(t, "root seek")
+	base := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
+	older := seedCommentRow(t, issue, base.Add(time.Microsecond), "old", nil, nil)
+	tie := base.Add(2 * time.Microsecond)
+	a := seedCommentRow(t, issue, tie, "a", nil, nil)
+	b := seedCommentRow(t, issue, tie, "b", nil, nil)
+	if a > b {
+		a, b = b, a
+	}
+	seedCommentRow(t, issue, tie, "reply", &b, nil)
+	_, all := listComments(t, issue, "roots_only=true")
+	eqIDs(t, ids(all), []string{older, a, b}, "default roots")
+	if all[0].RootCursorAt != "" {
+		t.Fatal("unbounded response exposed cursor metadata")
+	}
+	w, first := listComments(t, issue, "roots_only=true&root_limit=1")
+	eqIDs(t, ids(first), []string{b}, "newest root")
+	at, id := nextThreadCursor(w)
+	if at != tie.Format(time.RFC3339Nano) || first[0].RootCursorAt != at || id != b {
+		t.Fatalf("lost exact cursor (%s, %s)", at, id)
+	}
+	w, last := listComments(t, issue, "roots_only=true&root_limit=2&"+cursorQuery(0, at, id))
+	eqIDs(t, ids(last), []string{older, a}, "last two roots")
+	if at, id := nextThreadCursor(w); at != "" || id != "" {
+		t.Fatal("unexpected cursor at exact boundary")
+	}
+	for _, q := range []string{"root_limit=1", "roots_only=true&root_limit=0", "roots_only=true&root_limit=1&since=2026-01-01T00:00:00Z", "roots_only=true&root_limit=bad"} {
+		if w, _ := listComments(t, issue, q); w.Code != http.StatusBadRequest {
+			t.Errorf("%s returned %d", q, w.Code)
+		}
 	}
 }

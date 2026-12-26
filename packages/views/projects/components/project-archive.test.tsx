@@ -100,4 +100,18 @@ describe("project restore feedback", () => {
     expect(toast.error).toHaveBeenCalledWith("Undo restore rejected");
     expect(client.getQueryData<Project>(projectKeys.detail("ws", project.id))?.archived_at).toBe(project.archived_at);
   });
+
+  it("shows a concise paused-autopilot description when archiving pauses autopilots", async () => {
+    vi.mocked(api.archiveProject).mockResolvedValue({ ...project, paused_autopilot_ids: ["ap-1", "ap-2"] });
+    renderFlow(true);
+    fireEvent.click(screen.getByText("Archive"));
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith(
+        "Archived “Release”",
+        expect.objectContaining({
+          description: "Paused 2 autopilots",
+        }),
+      ),
+    );
+  });
 });

@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
   setAutomaticUpdates: vi.fn(),
   checkForUpdates: vi.fn(),
   getDownloadState: vi.fn(),
+  installUpdate: vi.fn(),
   unsubscribe: vi.fn(),
   toastSuccess: vi.fn(),
   toastError: vi.fn(),
@@ -34,6 +35,7 @@ const translations = {
       check_failed: "Unable to check. Please retry.",
       download_failed: "Download failed. You can keep using this version.",
       download_ready: "v{{version}} is ready to install.",
+      banner_restart: "Restart now",
       retry: "Retry",
     },
   },
@@ -73,6 +75,7 @@ describe("UpdatesSettingsTab", () => {
     mocks.setAutomaticUpdates.mockReset();
     mocks.checkForUpdates.mockReset();
     mocks.getDownloadState.mockReset().mockResolvedValue({ status: "idle" });
+    mocks.installUpdate.mockReset().mockResolvedValue(undefined);
     mocks.unsubscribe.mockReset();
     mocks.toastSuccess.mockReset();
     mocks.toastError.mockReset();
@@ -88,6 +91,7 @@ describe("UpdatesSettingsTab", () => {
         setAutomaticUpdates: mocks.setAutomaticUpdates,
         checkForUpdates: mocks.checkForUpdates,
         getDownloadState: mocks.getDownloadState,
+        installUpdate: mocks.installUpdate,
         onDownloadState: (listener: typeof downloadListener) => {
           downloadListener = listener;
           return mocks.unsubscribe;
@@ -137,6 +141,10 @@ describe("UpdatesSettingsTab", () => {
     act(() => downloadListener({ status: "downloaded", version: "1.2.4" }));
     expect(screen.getByRole("status")).toHaveTextContent("v1.2.4 is ready to install.");
     expect(screen.queryByText("Downloading v1.2.4")).not.toBeInTheDocument();
+    const restartButton = screen.getByRole("button", { name: "Restart now" });
+    expect(restartButton).toBeEnabled();
+    fireEvent.click(restartButton);
+    expect(mocks.installUpdate).toHaveBeenCalledOnce();
     unmount();
     expect(mocks.unsubscribe).toHaveBeenCalledOnce();
   });

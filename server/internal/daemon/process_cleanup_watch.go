@@ -132,12 +132,19 @@ func newProcessCleanupLedger(cfg Config, client *Client, logger *slog.Logger) *p
 	if client != nil {
 		l.confirm = client.ConfirmTaskProcessCleanup
 	}
-	if strings.TrimSpace(cfg.WorkspacesRoot) != "" {
-		identity := strings.TrimRight(cfg.ServerBaseURL, "/") + "\x00" + cfg.Profile + "\x00" + cfg.DaemonID
-		sum := sha256.Sum256([]byte(identity))
-		l.dir = filepath.Join(cfg.WorkspacesRoot, ".pending-process-cleanups", "v1", hex.EncodeToString(sum[:16]))
-	}
+	l.dir = daemonStateDir(cfg, ".pending-process-cleanups")
 	return l
+}
+
+// daemonStateDir is where this daemon identity keeps the named state between
+// runs. It is empty, which disables persistence, without a workspaces root.
+func daemonStateDir(cfg Config, name string) string {
+	if strings.TrimSpace(cfg.WorkspacesRoot) == "" {
+		return ""
+	}
+	identity := strings.TrimRight(cfg.ServerBaseURL, "/") + "\x00" + cfg.Profile + "\x00" + cfg.DaemonID
+	sum := sha256.Sum256([]byte(identity))
+	return filepath.Join(cfg.WorkspacesRoot, name, "v1", hex.EncodeToString(sum[:16]))
 }
 
 // start resumes watches persisted by an earlier daemon process.

@@ -50,17 +50,17 @@ func TestMain(m *testing.M) {
 	testPool = pool
 
 	code := m.Run()
-	_, _ = pool.Exec(ctx, `DELETE FROM workspace WHERE slug = $1`, fixtureSlug)
-	_, _ = pool.Exec(ctx, `DELETE FROM "user" WHERE email = $1`, fixtureEmail)
+	_, _ = pool.Exec(ctx, DeleteWorkspaceBySlug, fixtureSlug)
+	_, _ = pool.Exec(ctx, DeleteUserByEmail, fixtureEmail)
 	pool.Close()
 	os.Exit(code)
 }
 
 func seedFixtureWorkspace(ctx context.Context, pool *pgxpool.Pool) error {
-	if _, err := pool.Exec(ctx, `DELETE FROM workspace WHERE slug = $1`, fixtureSlug); err != nil {
+	if _, err := pool.Exec(ctx, DeleteWorkspaceBySlug, fixtureSlug); err != nil {
 		return err
 	}
-	if _, err := pool.Exec(ctx, `DELETE FROM "user" WHERE email = $1`, fixtureEmail); err != nil {
+	if _, err := pool.Exec(ctx, DeleteUserByEmail, fixtureEmail); err != nil {
 		return err
 	}
 	if err := pool.QueryRow(ctx, `INSERT INTO "user" (name, email) VALUES ($1, $2) RETURNING id`,

@@ -3,8 +3,10 @@ package publicmcp
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -25,7 +27,8 @@ type issueFixture struct {
 	thread      []map[string]any // root, then replies oldest first
 	rootCap     int              // thread summaries per backend window; 0 for all
 	source      map[string]any   // a large issue field, when set
-	tails       []int            // tail of every thread read, in order
+	rootReads   []int
+	tails       []int // tail of every thread read, in order
 }
 
 func commentID(n int) string {
@@ -80,7 +83,21 @@ func (f *issueFixture) service(t *testing.T) *Service {
 	r.Get("/api/issues/{id}/comments", func(w http.ResponseWriter, req *http.Request) {
 		q := req.URL.Query()
 		if q.Get("roots_only") == "true" {
-			writeJSON(w, nonNilSlice(f.window(w, q, f.threads, f.rootCap)))
+			limit := f.rootCap
+			requested, _ := strconv.Atoi(q.Get("root_limit"))
+			if requested > 0 && (limit == 0 || requested < limit) {
+				limit = requested
+			}
+			rows := f.window(w, q, f.threads, limit)
+			f.rootReads = append(f.rootReads, len(rows))
+			if requested > 0 {
+				rows = slices.Clone(rows)
+				for i, row := range rows {
+					rows[i] = maps.Clone(row)
+					rows[i]["root_cursor_at"] = "at-" + stringVal(row["id"])
+				}
+			}
+			writeJSON(w, nonNilSlice(rows))
 			return
 		}
 		if q.Get("thread") != commentID(0) {
@@ -649,5 +666,50 @@ func TestGetIssueFieldReadRejectsChangedField(t *testing.T) {
 	}
 	if got := mustGetIssue(t, svc, map[string]any{"issue": "ACM-42", "content_of": "source_context"})["digest"]; got == digest {
 		t.Fatalf("digest %v did not change with the field", got)
+	}
+}
+
+func TestGetIssueBoundsSummaryReadsAcrossByteCuts(t *testing.T) {
+	f := &issueFixture{}
+	var want []string
+	for i := 1; i <= 400; i++ {
+		f.threads = append(f.threads, fixtureComment(i, nil, strings.Repeat("x", 200)))
+		want = append(want, commentID(i))
+	}
+	svc := f.service(t)
+	pages := readAllPages(t, svc, map[string]any{"issue": "ACM-42"})
+	var got []string
+	for i := len(pages) - 1; i >= 0; i-- {
+		got = append(got, listIDs(t, pages[i], "comment_threads")...)
+		for _, v := range pages[i]["comment_threads"].([]any) {
+			if _, ok := v.(map[string]any)["root_cursor_at"]; ok {
+				t.Fatal("backend cursor metadata reached the tool result")
+			}
+		}
+	}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatal("missing, repeated or reordered summaries")
+	}
+	if len(f.rootReads) != len(pages) {
+		t.Fatalf("%d reads for %d pages", len(f.rootReads), len(pages))
+	}
+	for _, n := range f.rootReads {
+		if n > 128 {
+			t.Fatalf("read %d roots for one page", n)
+		}
+	}
+	// A byte cut inside a window must seek from the last item returned, not
+	// re-read that window and skip its newer items in memory.
+	next, err := decodeIssueCursor(stringVal(pages[0]["next_cursor"]), "")
+	ids := listIDs(t, pages[0], "comment_threads")
+	if err != nil || next == nil || next.BeforeID != ids[0] || next.Before != "at-"+ids[0] || next.After != "" {
+		t.Fatalf("next cursor = %+v, err = %v", next, err)
+	}
+
+	// A cursor issued before bounded reads may point outside the first window.
+	old := issueCursor{After: commentID(30)}.encode()
+	page := mustGetIssue(t, svc, map[string]any{"issue": "ACM-42", "cursor": old})
+	if ids := listIDs(t, page, "comment_threads"); len(ids) != 29 || ids[28] != commentID(29) {
+		t.Fatalf("old cursor returned %v", ids)
 	}
 }

@@ -293,10 +293,9 @@ func TestATaskMessagePaintsTheToolCallIntoTheBubble(t *testing.T) {
 	}
 }
 
-// task:progress fires exactly twice per run and both lines are the daemon's
-// own, so on its own it leaves the whole middle of a run blank — but the first
-// is the only thing said before the first tool call, which on a slow start is
-// the longest silence there is.
+// task:progress fires once per run, at launch, so on its own it leaves the
+// whole middle of a run blank — but it is the only thing said before the first
+// tool call, which on a slow start is the longest silence there is.
 //
 // A milestone REWRITES the round's bubble: it goes into the open one and
 // leaves it open. The two ways to get that wrong both leave the user worse off

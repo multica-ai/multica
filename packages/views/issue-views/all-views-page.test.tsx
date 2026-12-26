@@ -12,12 +12,17 @@ const WORKSPACE_KEY = "ws-1:workspace";
 const mocks = vi.hoisted(() => ({
   views: [] as IssueView[],
   starred: new Set<string>(),
+  v1Enabled: false,
   star: vi.fn(),
   unstar: vi.fn(),
   open: vi.fn(),
   create: vi.fn(),
   canManage: vi.fn(() => true),
   setVisibility: vi.fn(),
+}));
+
+vi.mock("../layout/app-shell-context", () => ({
+  useAppShell: () => (mocks.v1Enabled ? { v1Enabled: true } : null),
 }));
 
 vi.mock("@tanstack/react-query", () => ({
@@ -109,6 +114,7 @@ beforeEach(() => {
     view("v2", "Team backlog", { owner_id: "someone", visibility: "workspace" }),
   ];
   mocks.starred = new Set(["builtin:my_issues", "view:v1"]);
+  mocks.v1Enabled = false;
   mocks.star.mockReset();
   mocks.unstar.mockReset();
   mocks.open.mockReset();
@@ -265,5 +271,23 @@ describe("AllViewsPage", () => {
     await user.click(row);
     await user.keyboard("{/Meta}");
     expect(openInNewTab).toHaveBeenCalledWith("/acme/issues?view=my_work", "My work");
+  });
+
+  it("under Multica 1.0 hides sidebar star toggles on built-in views while keeping them on custom views", async () => {
+    mocks.v1Enabled = true;
+    const user = userEvent.setup();
+    renderPage();
+
+    // Built-ins have no sidebar star buttons in Multica 1.0 (core 3 are fixed; Subscribed stays in All Views)
+    expect(screen.queryByRole("button", { name: "Add All issues to sidebar" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Add Working to sidebar" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Add My work to sidebar" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Add Subscribed to sidebar" })).toBeNull();
+
+    // Custom saved views still toggle cleanly
+    await user.click(screen.getByRole("button", { name: "Add Team backlog to sidebar" }));
+    expect(mocks.star).toHaveBeenCalledWith("view:v2");
+    await user.click(screen.getByRole("button", { name: "Remove Needs review from sidebar" }));
+    expect(mocks.unstar).toHaveBeenCalledWith("view:v1");
   });
 });

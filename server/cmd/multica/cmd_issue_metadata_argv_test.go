@@ -73,6 +73,7 @@ func TestIssueMetadataMutationKeyArgv(t *testing.T) {
 		t.Run(operation, func(t *testing.T) {
 			for _, tc := range cases {
 				t.Run(tc.name, func(t *testing.T) {
+					t.Parallel()
 					initial := map[string]any{"pipeline_status": "original", "untouched": true}
 					stored := map[string]any{"pipeline_status": "original", "untouched": true}
 					var mu sync.Mutex

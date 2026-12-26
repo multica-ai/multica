@@ -2,9 +2,14 @@ package handler
 
 import (
 	"context"
+	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/multica-ai/multica/server/internal/dbreader"
+	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
 // The comment-list endpoint shares ListCommentsForIssue with the timeline, so the
@@ -356,45 +361,61 @@ func TestListComments_UntailedThreadExactCapStillFolds(t *testing.T) {
 	}
 }
 
-// TestListComments_DeepChainBeyondBudgetIsPrunedNotOrphaned exercises the depth
-// budget. A chain deeper than commentThreadMaxDepth cannot be closed, so the
-// affected reply is dropped rather than returned as an unrenderable orphan. The
-// response must stay bounded and must terminate.
-func TestListComments_DeepChainBeyondBudgetIsPrunedNotOrphaned(t *testing.T) {
+// TestListComments_DeepChainBeyondBudgetPreservesNewestRepliesAndPagesCompletely
+// exercises the depth budget on ListComments. When a verified same-tenant reply
+// chain is deeper than commentThreadMaxDepth, ListComments must stay bounded,
+// retain the window's replies (advertising X-Comments-Context-Incomplete), and
+// yield every comment across --before pages without dropping the newest page to [].
+func TestListComments_DeepChainBeyondBudgetPreservesNewestRepliesAndPagesCompletely(t *testing.T) {
 	shrinkListCapsForTest(t)
 	issueID := createIssueForTimeline(t, "deep chain beyond budget")
 
 	base := time.Now().UTC().Add(-6 * time.Hour).Truncate(time.Second)
-	// A chain deeper than the walk is allowed to climb.
-	depth := commentThreadMaxDepth + 6
-	rootID := seedCommentRow(t, issueID, base, "chain root", nil, nil)
-	parent := rootID
-	for i := 0; i < depth; i++ {
-		parent = seedCommentRow(t, issueID, base.Add(time.Duration(i+1)*time.Second), "chain link", &parent, nil)
+	totalChain := commentDefaultListLimit + commentThreadMaxDepth + 5
+	var chainIDs []string
+	var parent *string
+	for i := 0; i < totalChain; i++ {
+		id := seedCommentRow(t, issueID, base.Add(time.Duration(i)*time.Second), "chain link", parent, nil)
+		chainIDs = append(chainIDs, id)
+		p := id
+		parent = &p
 	}
-	// Push the whole chain out of the window.
-	bulkSeedComments(t, issueID, base.Add(time.Hour), commentHardCap+50)
-	// The newest comment is a reply at the bottom of that chain.
-	deepReplyID := seedCommentRow(t, issueID, time.Now().UTC().Truncate(time.Second), "deep reply", &parent, nil)
+	deepReplyID := chainIDs[len(chainIDs)-1]
 
-	_, rows := listComments(t, issueID, "")
-	if rows == nil {
-		t.Fatal("ListComments returned no rows")
+	w, rows := listComments(t, issueID, "fold=true")
+	if len(rows) == 0 {
+		t.Fatal("deep same-tenant reply chain dropped the newest page to []")
 	}
-
-	// Bounded: window plus at most the ancestor budget.
-	if len(rows) > commentHardCap+commentThreadContextBudget {
+	if len(rows) > commentDefaultListLimit+commentThreadContextBudget {
 		t.Errorf("returned %d comments, exceeds the provable bound of %d",
-			len(rows), commentHardCap+commentThreadContextBudget)
+			len(rows), commentDefaultListLimit+commentThreadContextBudget)
 	}
-	// The chain could not be closed, so the deep reply is dropped rather than
-	// emitted as an orphan.
+	if got := w.Header().Get(HeaderCommentsContextIncomplete); got != "true" {
+		t.Errorf("%s = %q, want true", HeaderCommentsContextIncomplete, got)
+	}
+	foundDeep := false
+	seenAcrossPages := make(map[string]struct{})
 	for _, c := range rows {
+		seenAcrossPages[c.ID] = struct{}{}
 		if c.ID == deepReplyID {
-			t.Error("the deep reply survived without a closed parent chain")
+			foundDeep = true
 		}
 	}
-	assertNoOrphanCommentRows(t, rows)
+	if !foundDeep {
+		t.Error("newest deep reply was omitted from the first page")
+	}
+
+	before, beforeID := nextThreadCursor(w)
+	for steps := 0; before != "" && steps < 10; steps++ {
+		wp, pageRows := listComments(t, issueID, "fold=true&"+cursorQuery(0, before, beforeID))
+		for _, c := range pageRows {
+			seenAcrossPages[c.ID] = struct{}{}
+		}
+		before, beforeID = nextThreadCursor(wp)
+	}
+	if len(seenAcrossPages) != len(chainIDs) {
+		t.Fatalf("cursor walk visited %d unique comments, want all %d", len(seenAcrossPages), len(chainIDs))
+	}
 }
 
 // TestListComments_SharedAncestorFetchedOnce checks the dedup in the walk: many
@@ -497,7 +518,7 @@ func TestListComments_CrossWorkspaceParentNeverCrossesBoundary(t *testing.T) {
 			// Deleting the foreign parent cascades to the anomalous reply below.
 			testPool.Exec(ctx, `DELETE FROM comment WHERE id = $1`, foreignID)
 		}
-		testPool.Exec(ctx, `DELETE FROM workspace WHERE id = $1`, otherWorkspaceID)
+		testPool.Exec(ctx, testutil.DeleteWorkspaceByID, otherWorkspaceID)
 	})
 	if err := testPool.QueryRow(ctx, `
 		INSERT INTO comment (issue_id, workspace_id, author_type, author_id, content, type,
@@ -562,7 +583,7 @@ func TestListComments_CrossWorkspaceDescendantNeverCrossesBoundary(t *testing.T)
 		if foreignChildID != "" {
 			testPool.Exec(ctx, `DELETE FROM comment WHERE id = $1`, foreignChildID)
 		}
-		testPool.Exec(ctx, `DELETE FROM workspace WHERE id = $1`, otherWorkspaceID)
+		testPool.Exec(ctx, testutil.DeleteWorkspaceByID, otherWorkspaceID)
 	})
 	if err := testPool.QueryRow(ctx, `
 		INSERT INTO comment (issue_id, workspace_id, author_type, author_id, content, type,
@@ -602,4 +623,387 @@ func TestListComments_CrossWorkspaceDescendantNeverCrossesBoundary(t *testing.T)
 		t.Error("the same-workspace fresh reply is missing")
 	}
 	assertNoOrphanCommentRows(t, rows)
+}
+
+func TestListComments_DefaultLimitBoundsUnscopedReadsAndHonorsExplicitLimit(t *testing.T) {
+	if commentDefaultListLimit != 200 || commentHardCap != 2000 {
+		t.Fatalf("production caps = (%d, %d), want (200, 2000)", commentDefaultListLimit, commentHardCap)
+	}
+	shrinkListCapsForTest(t)
+	commentDefaultListLimit = 10
+	commentHardCap = 30
+
+	issueID := createIssueForTimeline(t, "default limit vs explicit limit")
+	base := time.Now().UTC().Add(-2 * time.Hour).Truncate(time.Second)
+	var allIDs []string
+	for i := 0; i < 25; i++ {
+		allIDs = append(allIDs, seedCommentRow(t, issueID, base.Add(time.Duration(i)*time.Second), "entry", nil, nil))
+	}
+
+	w, rows := listComments(t, issueID, "fold=true")
+	if len(rows) != 10 {
+		t.Fatalf("default list len = %d, want 10", len(rows))
+	}
+	if got := w.Header().Get(HeaderCommentsTruncated); got != "true" {
+		t.Errorf("%s = %q, want true", HeaderCommentsTruncated, got)
+	}
+	nb, nbid := nextThreadCursor(w)
+	if nb == "" || nbid != allIDs[15] {
+		t.Fatalf("cursor = (%q, %q), want oldest retained row %s", nb, nbid, allIDs[15])
+	}
+	eqIDs(t, ids(rows), allIDs[15:], "newest 10 comments")
+
+	// Explicit ?limit= expands up to commentHardCap.
+	wFull, rowsFull := listComments(t, issueID, "limit=25&fold=true")
+	if len(rowsFull) != 25 {
+		t.Fatalf("explicit limit=25 len = %d, want 25", len(rowsFull))
+	}
+	if got := wFull.Header().Get(HeaderCommentsTruncated); got != "" {
+		t.Errorf("limit=25 %s = %q, want unset", HeaderCommentsTruncated, got)
+	}
+}
+
+// TestListComments_OversizedCutThreadPreservesRootAndNewestReplies guards
+// against the drop-whole-thread failure mode when a single long discussion
+// exceeds window + sibling budget: the response must keep the thread root and
+// newest replies (never returning []), leave the partial mega-thread unfolded,
+// and still fold unrelated complete resolved threads inside the window.
+func TestListComments_OversizedCutThreadPreservesRootAndNewestReplies(t *testing.T) {
+	shrinkListCapsForTest(t)
+	commentDefaultListLimit = 10
+	commentDefaultThreadSiblingBudget = 5
+
+	issueID := createIssueForTimeline(t, "oversized single thread")
+	base := time.Now().UTC().Add(-4 * time.Hour).Truncate(time.Second)
+
+	megaRootID := seedCommentRow(t, issueID, base, "mega thread root", nil, nil)
+	oldestReplyID := seedCommentRow(t, issueID, base.Add(time.Second), "oldest mega reply", &megaRootID, nil)
+	// 20 older replies exceed commentDefaultThreadSiblingBudget (5), so full
+	// sibling backfill cannot complete the thread.
+	for i := 0; i < 20; i++ {
+		resolvedAt := base.Add(time.Duration(i+2) * time.Second)
+		var resPtr *time.Time
+		if i == 10 {
+			resPtr = &resolvedAt
+		}
+		seedCommentRow(t, issueID, resolvedAt, "older mega reply", &megaRootID, resPtr)
+	}
+
+	// Inside the newest-10 window: one complete resolved 3-comment thread, plus
+	// 7 fresh replies on the mega-thread.
+	winStart := base.Add(time.Hour)
+	smallRootID := seedCommentRow(t, issueID, winStart, "small thread root", nil, nil)
+	smallChatterID := seedCommentRow(t, issueID, winStart.Add(time.Second), "small chatter", &smallRootID, nil)
+	smallConclusionAt := winStart.Add(2 * time.Second)
+	smallConclusionID := seedCommentRow(t, issueID, smallConclusionAt, "small conclusion", &smallRootID, &smallConclusionAt)
+
+	var freshMegaReplies []string
+	for i := 0; i < 7; i++ {
+		freshMegaReplies = append(freshMegaReplies, seedCommentRow(
+			t, issueID, winStart.Add(time.Duration(10+i)*time.Second), "fresh mega reply", &megaRootID, nil,
+		))
+	}
+
+	w, rows := listComments(t, issueID, "fold=true")
+	if len(rows) == 0 {
+		t.Fatal("oversized cut thread returned an empty comment list")
+	}
+	if got := w.Header().Get(HeaderCommentsTruncated); got != "true" {
+		t.Errorf("%s = %q, want true", HeaderCommentsTruncated, got)
+	}
+	assertNoOrphanCommentRows(t, rows)
+
+	// Expected: megaRoot (1) + smallRoot + smallConclusion (2, smallChatter folded) + 7 fresh mega replies = 10 rows.
+	if len(rows) != 10 {
+		t.Fatalf("returned %d rows, want 10 (bounded by window + restored root, minus folded chatter)", len(rows))
+	}
+	present := byID(rows)
+	if _, ok := present[megaRootID]; !ok {
+		t.Fatal("mega thread root was not preserved")
+	}
+	if _, ok := present[oldestReplyID]; ok {
+		t.Error("oldest mega reply outside window should not have been backfilled")
+	}
+	for _, id := range freshMegaReplies {
+		if _, ok := present[id]; !ok {
+			t.Errorf("fresh mega reply %s missing", id)
+		}
+	}
+	// Partial mega-thread must not invent fold metadata.
+	assertNotFolded(t, present[megaRootID], "partial mega-thread root")
+	// Complete resolved thread inside the window still folds normally.
+	if _, ok := present[smallChatterID]; ok {
+		t.Error("complete resolved thread inside window did not fold its chatter reply")
+	}
+	if _, ok := present[smallConclusionID]; !ok {
+		t.Error("complete resolved thread lost its conclusion")
+	}
+	assertFolded(t, present[smallRootID], 1, "complete resolved thread inside window")
+}
+
+func TestListComments_DefaultWindowCursorPaginatesOlderComments(t *testing.T) {
+	shrinkListCapsForTest(t)
+	commentDefaultListLimit = 4
+
+	issueID := createIssueForTimeline(t, "default cursor paging")
+	base := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
+	var want []string
+	for i := 0; i < 10; i++ {
+		want = append(want, seedCommentRow(t, issueID, base.Add(time.Duration(i)*time.Millisecond), "row", nil, nil))
+	}
+
+	var pages [][]string
+	query := "fold=true"
+	for len(pages) < 10 {
+		w, rows := listComments(t, issueID, query)
+		if rows == nil {
+			t.Fatalf("query %q failed: %d %s", query, w.Code, w.Body.String())
+		}
+		assertNoOrphanCommentRows(t, rows)
+		pages = append(pages, ids(rows))
+		before, beforeID := nextThreadCursor(w)
+		if before == "" {
+			if got := w.Header().Get(HeaderCommentsTruncated); got != "" {
+				t.Errorf("final page advertised %s=%q", HeaderCommentsTruncated, got)
+			}
+			break
+		}
+		query = "fold=true&" + cursorQuery(0, before, beforeID)
+	}
+	if len(pages) != 3 {
+		t.Fatalf("read %d pages, want 3 for 10 comments at window 4", len(pages))
+	}
+	var got []string
+	for i := len(pages) - 1; i >= 0; i-- {
+		got = append(got, pages[i]...)
+	}
+	eqIDs(t, got, want, "cursor-paged full set")
+}
+
+func TestListComments_UnresolvedFlatThreadDoesNotInflateSmallLimitWithSiblings(t *testing.T) {
+	shrinkListCapsForTest(t)
+	issueID := createIssueForTimeline(t, "flat thread small limit")
+	base := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
+
+	rootID := seedCommentRow(t, issueID, base, "root", nil, nil)
+	var replies []string
+	for i := 0; i < 5; i++ {
+		replies = append(replies, seedCommentRow(t, issueID, base.Add(time.Duration(i+1)*time.Second), "flat reply", &rootID, nil))
+	}
+
+	_, rows := listComments(t, issueID, "limit=1&fold=true")
+	// Only the newest reply plus its restored root should be returned, not all 4 older siblings.
+	eqIDs(t, ids(rows), []string{rootID, replies[4]}, "limit=1 on flat unresolved thread")
+}
+
+// TestListComments_DeepChainUsesBoundedSQLRoundTrips reproduces the 264-comment
+// nested reply chain benchmark (window 200 + max ancestor depth 64). Previously
+// ListComments ran 130 comment SQL queries (1 window + 64 ancestor + 65
+// descendant — even when fold=false discarded the descendant walk). With
+// batched recursive CTEs and the upfront !fold check, fold=false runs 2 comment
+// queries and fold=true runs 3.
+func TestListComments_DeepChainUsesBoundedSQLRoundTrips(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+	issueID := createIssueForTimeline(t, "264-deep chain SQL budget")
+	base := time.Now().UTC().Add(-6 * time.Hour).Truncate(time.Second)
+
+	const totalChain = 264
+	if _, err := testPool.Exec(context.Background(), `
+		WITH RECURSIVE chain(idx, id, parent_id) AS (
+			SELECT 0, gen_random_uuid(), NULL::uuid
+			UNION ALL
+			SELECT idx + 1, gen_random_uuid(), id
+			FROM chain
+			WHERE idx < $5::int - 1
+		)
+		INSERT INTO comment (id, issue_id, workspace_id, author_type, author_id, content, type, created_at, updated_at, parent_id)
+		SELECT id, $1, $2, 'member', $3, 'chain-' || idx, 'comment',
+		       $4::timestamptz + (idx * interval '1 second'),
+		       $4::timestamptz + (idx * interval '1 second'),
+		       parent_id
+		FROM chain
+		ORDER BY idx ASC
+	`, issueID, testWorkspaceID, testUserID, base, totalChain); err != nil {
+		t.Fatalf("bulk seed %d-deep chain: %v", totalChain, err)
+	}
+
+	runAndRecord := func(rawQuery string) ([]CommentResponse, []string) {
+		t.Helper()
+		recReplica := &queryRecordingReplica{Pool: testPool}
+		h := *testHandler
+		h.ReadSelector = dbreader.New(h.Queries, recReplica, nil)
+
+		target := "/api/issues/" + issueID + "/comments"
+		if rawQuery != "" {
+			target += "?" + rawQuery
+		}
+		req := withURLParam(newRequest(http.MethodGet, target, nil), "id", issueID)
+		var rows []CommentResponse
+		resp := testutil.Call(t, h.ListComments, req).Want(http.StatusOK)
+		resp.JSON(&rows)
+		return rows, recReplica.ran()
+	}
+
+	unfoldedRows, unfoldedQueries := runAndRecord("")
+	if len(unfoldedRows) != totalChain {
+		t.Fatalf("fold=false returned %d rows, want all %d", len(unfoldedRows), totalChain)
+	}
+	assertNoOrphanCommentRows(t, unfoldedRows)
+	wantUnfolded := []string{"ListCommentsForIssue", "ListCommentAncestorsForIssue"}
+	if !slices.Equal(unfoldedQueries, wantUnfolded) {
+		t.Fatalf("fold=false comment SQL queries = %v (%d queries), want %v", unfoldedQueries, len(unfoldedQueries), wantUnfolded)
+	}
+
+	foldedRows, foldedQueries := runAndRecord("fold=true")
+	if len(foldedRows) != totalChain {
+		t.Fatalf("fold=true returned %d rows, want all %d", len(foldedRows), totalChain)
+	}
+	assertNoOrphanCommentRows(t, foldedRows)
+	wantFolded := []string{"ListCommentsForIssue", "ListCommentAncestorsForIssue", "ListCommentDescendantsForRoots"}
+	if !slices.Equal(foldedQueries, wantFolded) {
+		t.Fatalf("fold=true comment SQL queries = %v (%d queries), want %v", foldedQueries, len(foldedQueries), wantFolded)
+	}
+}
+
+// TestListComments_ThreadSinceOverCapContinuesViaTailCursorWithoutLosingOldestReplies
+// pins the server half of --thread <id> --since <t> continuation when matching
+// replies exceed commentHardCap: untailed thread+since keeps the newest
+// commentHardCap-1 replies and sets X-Comments-Truncated, while re-reading with
+// the original since + tail and paging --before recovers every matching reply
+// including the oldest omitted ones.
+func TestListComments_ThreadSinceOverCapContinuesViaTailCursorWithoutLosingOldestReplies(t *testing.T) {
+	shrinkListCapsForTest(t)
+	issueID := createIssueForTimeline(t, "thread since over cap continuation")
+	base := time.Now().UTC().Add(-2 * time.Hour).Truncate(time.Second)
+
+	rootID := seedCommentRow(t, issueID, base, "thread root", nil, nil)
+	since := base.Add(10 * time.Second)
+	// One pre-since reply that must never match, followed by commentHardCap+1 post-since replies.
+	preSinceID := seedCommentRow(t, issueID, base.Add(5*time.Second), "pre-since reply", &rootID, nil)
+	var wantPostSince []string
+	for i := 0; i < commentHardCap+1; i++ {
+		wantPostSince = append(wantPostSince, seedCommentRow(
+			t, issueID, since.Add(time.Duration(i+1)*time.Millisecond), "post-since reply", &rootID, nil,
+		))
+	}
+
+	sinceParam := "since=" + since.UTC().Format(time.RFC3339Nano)
+	w, untailed := listComments(t, issueID, "thread="+rootID+"&"+sinceParam)
+	if got := w.Header().Get(HeaderCommentsTruncated); got != "true" {
+		t.Fatalf("untailed thread+since %s = %q, want true", HeaderCommentsTruncated, got)
+	}
+	if len(untailed) != commentHardCap-1 {
+		t.Fatalf("untailed thread+since count = %d, want newest %d replies", len(untailed), commentHardCap-1)
+	}
+
+	// Follow the CLI guidance: keep original since, add tail=7, and walk before/before_id.
+	collected := make(map[string]struct{})
+	query := "thread=" + rootID + "&" + sinceParam + "&tail=7"
+	for page := 0; page < 10; page++ {
+		wp, rows := listComments(t, issueID, query)
+		for _, r := range rows {
+			if r.ID == rootID {
+				continue
+			}
+			collected[r.ID] = struct{}{}
+		}
+		nb, nbid := nextThreadCursor(wp)
+		if nb == "" {
+			break
+		}
+		query = "thread=" + rootID + "&" + sinceParam + "&tail=7&" + cursorQuery(0, nb, nbid)
+	}
+	if _, leaked := collected[preSinceID]; leaked {
+		t.Error("pre-since reply leaked into post-since continuation")
+	}
+	if len(collected) != len(wantPostSince) {
+		t.Fatalf("tail+before continuation recovered %d replies, want all %d (including oldest 2 omitted by untailed cap)", len(collected), len(wantPostSince))
+	}
+	for _, wantID := range wantPostSince {
+		if _, ok := collected[wantID]; !ok {
+			t.Errorf("missing post-since reply %s after tail+before continuation", wantID)
+		}
+	}
+}
+
+// TestListComments_SinceOverCapWithTiedBoundaryRecoversAllViaUnfoldedBeforePaging
+// reproduces the plain --since timestamp-tie boundary: when rows #cap and
+// #(cap+1) share the exact same whole-second created_at, advancing since to the
+// last returned created_at would skip #(cap+1) under strict `>`. Dropping since
+// and paging backward from the newest comments with fold=false (--full) down to
+// the original since timestamp (deduplicating by id) recovers every row.
+func TestListComments_SinceOverCapWithTiedBoundaryRecoversAllViaUnfoldedBeforePaging(t *testing.T) {
+	shrinkListCapsForTest(t)
+	commentDefaultListLimit = 7
+	issueID := createIssueForTimeline(t, "plain since tied boundary continuation")
+	base := time.Now().UTC().Add(-2 * time.Hour).Truncate(time.Second)
+
+	preSinceID := seedCommentRow(t, issueID, base, "pre-since", nil, nil)
+	since := base.Add(5 * time.Second)
+
+	var wantPostSince []string
+	// First commentHardCap-1 comments at distinct seconds after since.
+	for i := 0; i < commentHardCap-1; i++ {
+		wantPostSince = append(wantPostSince, seedCommentRow(
+			t, issueID, since.Add(time.Duration(i+1)*time.Second), "post-since", nil, nil,
+		))
+	}
+	// Rows #commentHardCap and #(commentHardCap+1) share the exact same whole-second created_at.
+	tiedAt := since.Add(time.Duration(commentHardCap) * time.Second)
+	wantPostSince = append(wantPostSince,
+		seedCommentRow(t, issueID, tiedAt, "tied-1", nil, nil),
+		seedCommentRow(t, issueID, tiedAt, "tied-2", nil, nil),
+	)
+
+	sinceParam := "since=" + since.UTC().Format(time.RFC3339Nano)
+	w, firstPage := listComments(t, issueID, sinceParam)
+	if got := w.Header().Get(HeaderCommentsTruncated); got != "true" {
+		t.Fatalf("since over cap %s = %q, want true", HeaderCommentsTruncated, got)
+	}
+	if len(firstPage) != commentHardCap {
+		t.Fatalf("first since page count = %d, want %d", len(firstPage), commentHardCap)
+	}
+
+	collected := make(map[string]struct{}, len(wantPostSince))
+	for _, c := range firstPage {
+		collected[c.ID] = struct{}{}
+	}
+
+	// Follow the CLI guidance: drop --since, read unfolded (--full => no fold param),
+	// and walk --before / --before-id down to the original since boundary.
+	query := ""
+	for page := 0; page < 10; page++ {
+		wp, rows := listComments(t, issueID, query)
+		reachedBoundary := false
+		for _, r := range rows {
+			ts, err := time.Parse(time.RFC3339Nano, r.CreatedAt)
+			if err != nil {
+				t.Fatalf("parse created_at %q: %v", r.CreatedAt, err)
+			}
+			if !ts.After(since) {
+				reachedBoundary = true
+				continue
+			}
+			collected[r.ID] = struct{}{}
+		}
+		nb, nbid := nextThreadCursor(wp)
+		if nb == "" || reachedBoundary {
+			break
+		}
+		query = cursorQuery(0, nb, nbid)
+	}
+
+	if _, leaked := collected[preSinceID]; leaked {
+		t.Error("pre-since comment leaked past original since boundary")
+	}
+	if len(collected) != len(wantPostSince) {
+		t.Fatalf("recovered %d post-since comments across tied timestamp boundary, want all %d", len(collected), len(wantPostSince))
+	}
+	for _, wantID := range wantPostSince {
+		if _, ok := collected[wantID]; !ok {
+			t.Errorf("missing post-since comment %s", wantID)
+		}
+	}
 }

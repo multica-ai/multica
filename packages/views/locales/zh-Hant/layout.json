@@ -8,6 +8,7 @@
     "autopilots": "自動化",
     "agents": "AI 代理",
     "squads": "小隊",
+    "agents_and_squads": "AI 代理與小隊",
     "usage": "統計",
     "runtimes": "執行時",
     "skills": "Skills",
@@ -41,6 +42,7 @@
     "changelog": "更新日誌",
     "discord": "Discord",
     "star_on_github": "在 GitHub 上 Star",
+    "starred_on_github": "已在 GitHub 上 Star",
     "feedback": "反饋",
     "server_version": "伺服器版本 {{version}}"
   },
@@ -65,13 +67,75 @@
       "page": "第 {{current}} 則，共 {{total}} 則"
     }
   },
+  "layout_tour": {
+    "skip": "略過",
+    "next": "下一步",
+    "go_to_project": "去專案裡看",
+    "done": "知道了",
+    "progress": "第 {{current}} 步，共 {{total}} 步",
+    "top": {
+      "title": "每天從這裡開始",
+      "new_issue": "在任何頁面都能直接建",
+      "new_issue_collapsed": "展開側欄，在最上方",
+      "inbox": "先看「待我處理」",
+      "chat": "以前的對話都在這裡"
+    },
+    "dock": {
+      "title": "其他入口都在底部",
+      "agents": "在這裡新建 AI 代理",
+      "runtimes": "看哪台電腦線上",
+      "usage": "看用量和費用",
+      "quota": "看還剩多少",
+      "settings": "成員、偏好和 Skills"
+    },
+    "lead": {
+      "title": "先選一位 Lead Agent",
+      "title_chosen": "把目標告訴 {{agent}}",
+      "title_on_board": "和 Lead Agent 對話",
+      "body": "把目標告訴它，由它拆任務、跟進度。",
+      "body_chosen": "由它拆任務、跟進度。想換一位，點它的名字。",
+      "body_on_board": "點「{{chat}}」，把目標告訴它，由它拆任務、跟進度。"
+    },
+    "create": {
+      "title": "從專案開始",
+      "body": "建立專案，選一位 Lead Agent，把目標告訴它。"
+    },
+    "board": {
+      "title": "{{view}}在這裡",
+      "body": "和「{{chat}}」隨時來回切，這台裝置會記住你的選擇。"
+    },
+    "classic_note": "想用舊版版面，點頭像切回。只影響這台裝置，專案仍是新版，舊版以後會移除。",
+    "card": {
+      "title": "介面換新了",
+      "close": "關閉",
+      "open_sidebar": "點左上角 {{icon}} 開啟側欄",
+      "new_issue": "側欄頂部",
+      "inbox": "先看「待我處理」",
+      "agents": "側欄底部，可新建 AI 代理",
+      "board": "在專案頂部切換"
+    },
+    "replay": {
+      "title": "新版面介紹",
+      "body": "聊天、AI 代理、收件匣和看板現在在哪裡。",
+      "action": "重新看一遍"
+    }
+  },
   "star_prompt": {
     "title_other": "{{agent}} 已經完成了 {{count}} 個任務",
     "body": "如果 Multica 幫上了忙，在 GitHub 上按個 Star，能讓更多團隊發現它。",
     "star": "Star",
     "star_label": "在 GitHub 上給 Multica 按 Star",
     "later": "以後再說",
-    "close": "關閉"
+    "close": "關閉",
+    "title_agents_other": "你的智能體已完成 {{count}} 個任務",
+    "body_direct": "如果 Multica 幫上了忙，點一下即可在 GitHub 上為專案按 Star，讓更多團隊發現它。",
+    "body_fallback": "本機 gh 無法完成按 Star，可前往 GitHub 手動操作。",
+    "starring": "處理中...",
+    "open_github": "前往 GitHub",
+    "dont_ask_again": "不再提示",
+    "starred_title": "感謝支持，已為 Multica 按 Star",
+    "starred_body": "已透過本機 gh CLI 完成按 Star，無須跳轉瀏覽器。",
+    "dismiss_failed": "儲存設定失敗，請再試一次。"
   },
   "workspace_loader": {
     "loading_workspace": "正在載入工作區...",
@@ -126,7 +190,10 @@
   },
   "bottom_bar": {
     "label": "狀態列",
-    "working_other": "{{count}} 個 AI 代理正在工作"
+    "working_other": "{{count}} 個 AI 代理正在工作",
+    "realtime_paused": "即時更新已暫停",
+    "realtime_reconnect": "重連",
+    "realtime_paused_hint": "即時連線已中斷，目前正在背景定時重新整理，點擊立即重新連線並更新。"
   },
   "panels": {
     "work": {
@@ -198,10 +265,12 @@
       "new_agent": "新建 AI 代理",
       "needs_attention": "需要處理",
       "stuck_other": "{{count}} 次執行正在等待離線的執行時",
+      "machine_offline_other": "{{machine}} 已離線 · {{count}} 次執行等待中",
       "working_now": "正在工作",
       "show_more_agents": "再顯示 {{count}} 項...",
       "show_fewer_agents": "收起",
       "running_tasks_other": "{{count}} 次執行進行中",
+      "running_and_waiting_tasks": "{{running}} 個執行中 · {{waiting}} 個等待續跑",
       "all_agents": "全部 AI 代理",
       "my_agents": "我的 AI 代理",
       "squads_and_members": "小隊與成員",
@@ -227,9 +296,12 @@
       "system": "跟隨系統"
     },
     "mode": "模式",
+    "get_more_themes": "取得更多主題...",
     "appearance_settings": "外觀設定",
     "language": "語言",
-    "shortcuts": "快捷鍵"
+    "shortcuts": "快捷鍵",
+    "switch_to_classic_layout": "切回舊版版面",
+    "switch_to_new_layout": "切回新版版面"
   },
   "collection": {
     "filter": "篩選",
@@ -278,5 +350,60 @@
     "copy_table": "複製表格",
     "copied": "已複製",
     "copy_failed": "複製失敗"
+  },
+  "v1": {
+    "search_placeholder": "搜尋或跳轉...",
+    "workbench": "工作台",
+    "automation": "自動化",
+    "all_agents": "全部智能體",
+    "all_projects": "全部專案",
+    "squad_badge": "小隊",
+    "back_to_workspace": "返回工作區",
+    "settings_capabilities": "能力與基建",
+    "pin_to_sidebar": "釘選至側欄",
+    "unpin_from_sidebar": "取消釘選",
+    "hide_from_sidebar": "從側欄隱藏",
+    "show_in_sidebar": "在側欄顯示",
+    "customize_agents": "管理智能體顯示",
+    "customize_projects": "管理專案顯示",
+    "visible_count": "預設顯示數量",
+    "open_profile": "檢視詳情",
+    "open_chat": "開始對話",
+    "no_agents": "尚無智能體",
+    "no_projects": "尚無專案",
+    "issues_all": "全部任務",
+    "issues_mine": "我的任務",
+    "issues_views": "檢視",
+    "collapse_sidebar": "收起側欄",
+    "directory_all": "全部",
+    "open_squad": "開啟小隊",
+    "quota_attention": "執行額度偏緊",
+    "add_to_sidebar": "加入側欄",
+    "remove_from_sidebar": "從側欄移出",
+    "sidebar_not_loaded": "側欄尚未載入成功，變更未儲存，請重試。",
+    "open_project": "開啟專案",
+    "create_first_agent": "建立第一個智能體",
+    "create_first_project": "建立第一個專案",
+    "no_sidebar_agents": "尚未加入任何智能體",
+    "browse_agents": "瀏覽全部智能體 ({{count}})",
+    "no_sidebar_projects": "側欄尚無專案",
+    "browse_projects": "瀏覽全部專案 ({{count}})",
+    "customize_sidebar": "自訂側欄...",
+    "customize_sidebar_title": "自訂側欄",
+    "reset_sidebar_layout": "恢復預設",
+    "top_entries_label": "頂部入口",
+    "always_shown": "始終顯示",
+    "sidebar_sections_label": "側欄分組",
+    "drag_to_reorder": "可拖曳排序",
+    "section_sub_pinned": "有釘選項時顯示",
+    "section_sub_agents": "智能體與小隊",
+    "section_sub_projects": "手動維護",
+    "section_sub_issues": "檢視捷徑",
+    "customize_sync_hint": "跨端即時同步 · 隱藏項仍可用 ⌘K 直達",
+    "hide_section": "隱藏「{{section}}」分組",
+    "hide_entry": "從側欄隱藏「{{name}}」",
+    "toggle_item_visibility": "切換「{{name}}」顯示狀態",
+    "drag_section_handle": "拖曳調整「{{section}}」順序",
+    "save_failed": "儲存版面變更失敗"
   }
 }

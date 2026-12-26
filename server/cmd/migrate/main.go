@@ -62,6 +62,36 @@ var commentContentBigramIndex = usableIndexRequirement{
 	Extension:     "pg_bigm",
 }
 
+// Migrations 036 and 039 built these bigram indexes on the same expressions as
+// migrations 138, 141 and 142's trigram fallbacks. Title and description search
+// only uses LOWER(...) LIKE, which either opclass serves.
+var issueTitleBigramIndex = usableIndexRequirement{
+	IndexRegclass: "public.idx_issue_title_bigm",
+	TableRegclass: "public.issue",
+	AccessMethod:  "gin",
+	OperatorClass: "gin_bigm_ops",
+	Expression:    "lower(title)",
+	Extension:     "pg_bigm",
+}
+
+var projectTitleBigramIndex = usableIndexRequirement{
+	IndexRegclass: "public.idx_project_title_bigm",
+	TableRegclass: "public.project",
+	AccessMethod:  "gin",
+	OperatorClass: "gin_bigm_ops",
+	Expression:    "lower(title)",
+	Extension:     "pg_bigm",
+}
+
+var projectDescriptionBigramIndex = usableIndexRequirement{
+	IndexRegclass: "public.idx_project_description_bigm",
+	TableRegclass: "public.project",
+	AccessMethod:  "gin",
+	OperatorClass: "gin_bigm_ops",
+	Expression:    "lower(COALESCE(description, ''::text))",
+	Extension:     "pg_bigm",
+}
+
 // extensionOperatorClass names an operator class a migration writes literally
 // into a CREATE INDEX, together with the extension that must own it. A
 // migration cannot both build concurrently and swallow a missing extension in a
@@ -140,6 +170,37 @@ var pgBigmOperatorClass = extensionOperatorClass{
 // they are still pending: a fresh self-hosted install, which is exactly where an
 // interrupted build would otherwise leave a permanently unusable index.
 var concurrentIndexCleanups = map[string]string{
+	"1054_project_member_chat_workspace_idx":                    "idx_project_member_chat_workspace",
+	"1051_agent_task_queue_claim_rank_idx":                      "idx_agent_task_queue_claim_rank",
+	"1048_project_member_chat_checkin_due_idx":                  "idx_project_member_chat_checkin_due",
+	"1046_agent_task_queue_issue_unfinished_idx":                "idx_agent_task_queue_issue_unfinished",
+	"1043_user_passkey_ceremony_user_idx":                       "idx_user_passkey_ceremony_user",
+	"1042_user_passkey_user_idx":                                "idx_user_passkey_user",
+	"1038_auth_login_challenge_expires_idx":                     "idx_auth_login_challenge_expires",
+	"1037_auth_login_challenge_user_idx":                        "idx_auth_login_challenge_user",
+	"1027_agent_task_queue_runtime_unfinished_idx":              "idx_agent_task_queue_runtime_unfinished",
+	"992_storage_cleanup_preview_created_at_idx":                "idx_storage_cleanup_preview_created_at",
+	"1032_project_channel_session":                              "project_channel_session_idx",
+	"990_agent_task_queue_active_session_idx":                   "idx_agent_task_queue_active_session",
+	"989_qoder_session_cleanup_workspace_idx":                   "idx_qoder_session_cleanup_workspace",
+	"986_qoder_session_cleanup_due_idx":                         "idx_qoder_session_cleanup_due",
+	"985_qoder_session_cleanup_dedupe_idx":                      "uq_qoder_session_cleanup_session",
+	"983_activity_log_project_feed_idx":                         "idx_activity_log_project_feed",
+	"982_agent_task_queue_agent_completed_activity_idx":         "idx_agent_task_queue_agent_completed_activity",
+	"951_issue_wakeup_pr_checks_index":                          "idx_issue_wakeup_pr_checks_issue",
+	"905_workspace_invitation_workspace_idx":                    "idx_workspace_invitation_workspace",
+	"904_feedback_workspace_idx":                                "idx_feedback_workspace",
+	"873_inbox_archived_by_issue_idx":                           "idx_inbox_archived_by_issue",
+	"868_attachment_issue_workspace_idx":                        "idx_attachment_issue_workspace",
+	"861_secret_finding_issue_idx":                              "idx_secret_finding_issue",
+	"860_secret_finding_workspace_status_idx":                   "idx_secret_finding_workspace_status",
+	"859_secret_finding_comment_fingerprint_idx":                "uq_secret_finding_comment_fingerprint",
+	"857_comment_delivery_obligation_agent_idx":                 "idx_comment_delivery_obligation_agent",
+	"856_comment_delivery_obligation_workspace_issue_idx":       "idx_comment_delivery_obligation_workspace_issue",
+	"851_runtime_rate_limit_workspace_idx":                      "idx_runtime_rate_limit_workspace_id",
+	"850_comment_delivery_obligation_due_idx":                   "idx_comment_delivery_obligation_due",
+	"849_comment_delivery_obligation_unique_idx":                "uq_comment_delivery_obligation_target",
+	"847_autopilot_run_triggered_at_idx":                        "idx_autopilot_run_triggered_at",
 	"840_comment_delegated_failure_unsettled_task_idx":          "idx_comment_delegated_failure_unsettled_task",
 	"838_task_usage_task_covering_idx":                          "idx_task_usage_task_covering",
 	"837_issue_child_event_parent_idx":                          "idx_issue_child_event_parent",
@@ -489,6 +550,10 @@ var concurrentIndexCleanups = map[string]string{
 	"482_agent_task_queue_telemetry_started_index":              "idx_agent_task_queue_telemetry_started",
 	"484_issue_triage_state_index":                              "idx_issue_triage_state",
 	"537_issue_duplicate_of_index":                              "idx_issue_duplicate_of",
+	"954_project_chat_session_index":                            "idx_project_chat_session",
+	"955_project_checkin_due_index":                             "idx_project_checkin_due",
+	"962_github_pr_local_open_workspace_index":                  "idx_github_pull_request_local_open_workspace",
+	"963_activity_log_unlinked_workspace_index":                 "idx_activity_log_unlinked_workspace",
 }
 
 // concurrentDownIndexCleanups covers every migration whose down direction
@@ -497,6 +562,30 @@ var concurrentIndexCleanups = map[string]string{
 // the retry, while a bare CREATE would stay wedged on "already exists"; both
 // cases need direction-specific cleanup before the rollback can retry safely.
 var concurrentDownIndexCleanups = map[string]string{
+	"1052_drop_agent_task_queue_claim_candidates_index":     "idx_agent_task_queue_claim_candidates",
+	"885_drop_redundant_agent_task_queue_issue_id_index":    "idx_agent_task_queue_issue_id",
+	"886_drop_redundant_issue_project_index":                "idx_issue_project",
+	"887_drop_redundant_issue_workspace_index":              "idx_issue_workspace",
+	"888_drop_redundant_agent_runtime_workspace_index":      "idx_agent_runtime_workspace",
+	"889_drop_redundant_github_pr_workspace_index":          "idx_github_pull_request_workspace",
+	"890_drop_redundant_skill_file_skill_index":             "idx_skill_file_skill",
+	"891_drop_redundant_agent_skill_agent_index":            "idx_agent_skill_agent",
+	"892_drop_redundant_invocation_target_agent_index":      "agent_invocation_target_agent_id_idx",
+	"893_drop_redundant_agent_workspace_index":              "idx_agent_workspace",
+	"894_drop_redundant_skill_workspace_index":              "idx_skill_workspace",
+	"895_drop_redundant_member_workspace_index":             "idx_member_workspace",
+	"896_drop_redundant_squad_member_squad_index":           "idx_squad_member_squad",
+	"897_drop_task_usage_hourly_workspace_agent_time_index": "idx_task_usage_hourly_workspace_agent_time",
+	"898_drop_issue_first_executed_at_index":                "idx_issue_first_executed_at",
+	"899_drop_autopilot_run_status_index":                   "idx_autopilot_run_status",
+	"900_drop_sys_cron_exec_failed_recent_index":            "idx_sys_cron_exec_failed_recent",
+	"901_drop_agent_task_queue_originator_user_id_index":    "agent_task_queue_originator_user_id_idx",
+	"902_drop_agent_task_queue_escalation_for_index":        "idx_agent_task_queue_escalation_for",
+	"903_drop_agent_task_wakeup_terminal_index":             "agent_task_wakeup_terminal_idx",
+	"870_drop_issue_title_trgm_index":                       "idx_issue_title_trgm",
+	"871_drop_project_title_trgm_index":                     "idx_project_title_trgm",
+	"872_drop_project_description_trgm_index":               "idx_project_description_trgm",
+	"862_drop_redundant_task_usage_task_id_index":           "idx_task_usage_task_id",
 	"826_agent_name_unique_rollback_idx":                    "agent_workspace_name_unique",
 	"785_project_folder_drop_workspace_name_idx":            "uq_project_folder_workspace_name",
 	"740_task_usage_hourly_drop_legacy_key":                 "uq_task_usage_hourly_key",
@@ -526,6 +615,7 @@ var concurrentDownIndexCleanups = map[string]string{
 	"464_drop_issue_description_trgm_index":                 "idx_issue_description_trgm",
 	"473_drop_agent_task_queue_chat_with_session_index":     "idx_agent_task_queue_chat_with_session_created_at",
 	"709_drop_attachment_workspace_index":                   "idx_attachment_workspace",
+	"869_drop_attachment_issue_index":                       "idx_attachment_issue",
 }
 
 var preMigrationHooks = func() map[string]preMigrationHook {
@@ -612,6 +702,13 @@ var upMigrationConditions = map[string]migrationCondition{
 	// fallback only after proving the preferred index has the exact usable shape;
 	// pg_bigm-less self-hosted databases keep trgm and record 371 as a no-op.
 	"371_comment_content_search_index_strategy": whenIndexUsable(commentContentBigramIndex),
+	// Same rule for the title and description fallbacks: drop each one only
+	// where its bigram twin is usable, so pg_bigm-less databases keep their only
+	// search index. Rollback rebuilds the fallback unconditionally, restoring
+	// the pre-migration state; IF NOT EXISTS makes it a no-op where it was kept.
+	"870_drop_issue_title_trgm_index":         whenIndexUsable(issueTitleBigramIndex),
+	"871_drop_project_title_trgm_index":       whenIndexUsable(projectTitleBigramIndex),
+	"872_drop_project_description_trgm_index": whenIndexUsable(projectDescriptionBigramIndex),
 	// The properties prefilter index is an optimization, not a correctness
 	// requirement: build it where pg_bigm exists and record a no-op everywhere
 	// else, rather than failing the run (and with it backend startup) on every

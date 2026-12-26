@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/service"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
@@ -270,7 +271,7 @@ func TestUnbindAgentsAndDeleteRuntime_KeepsAutopilotConfig(t *testing.T) {
 		t.Fatalf("insert autopilot: %v", err)
 	}
 	t.Cleanup(func() {
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM autopilot WHERE id = $1`, autopilotID)
+		_, _ = testPool.Exec(context.Background(), testutil.DeleteAutopilotByID, autopilotID)
 	})
 
 	unbindRuntime(t, ctx, runtimeID, agentID)
@@ -509,7 +510,7 @@ func insertFixtureTask(t *testing.T, ctx context.Context, runtimeID, agentID, st
 		t.Fatalf("insert fixture task (%s): %v", status, err)
 	}
 	t.Cleanup(func() {
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE id = $1`, taskID)
+		_, _ = testPool.Exec(context.Background(), testutil.DeleteTaskByID, taskID)
 	})
 	return taskID
 }

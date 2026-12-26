@@ -145,3 +145,27 @@ func TestDelegatedSubscriber_UnknownRootIsInert(t *testing.T) {
 		}
 	}
 }
+
+// TestHumanRequester: the originator is who a run acts as; only a chain a
+// person began makes them who asked (MUL-11905).
+func TestHumanRequester(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		facts RequesterFacts
+		want  bool
+	}{
+		{"member started the chain", RequesterFacts{Originator: human, RootSource: SourceDirectHuman}, true},
+		{"member set the wakeup", RequesterFacts{Originator: human, RootSource: SourceTriggerOwner, RootMemberWakeup: true}, true},
+		{"autopilot trigger", RequesterFacts{Originator: human, RootSource: SourceTriggerOwner}, false},
+		{"unproven root", RequesterFacts{Originator: human, RootSource: SourceDelegation}, false},
+		{"no label", RequesterFacts{Originator: human}, false},
+		{"no human", RequesterFacts{RootSource: SourceDirectHuman}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := HumanRequester(tc.facts)
+			if ok != tc.want || (ok && got != human) {
+				t.Fatalf("HumanRequester = %v, %t; want ok %t", got, ok, tc.want)
+			}
+		})
+	}
+}

@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -24,7 +25,101 @@ import (
 	dbfx "github.com/multica-ai/multica/server/internal/testutil"
 )
 
+func TestPublicMCPOAuthLegacyRedirects(t *testing.T) {
+	if testPool == nil {
+		t.Skip("no database connection")
+	}
+
+	// An older client can have a mix of valid and retired callbacks.
+	const valid = "https://例子.example/callback"
+	const retired = "https://client.example/callback#"
+	const userinfo = "https://legacy-user@client.example/callback"
+	clientID := "moc_" + uuid.NewString()
+	uris, _ := json.Marshal([]string{valid, retired, userinfo})
+	if _, err := testPool.Exec(t.Context(), `
+		INSERT INTO mcp_oauth_client (client_id, client_name, redirect_uris)
+		VALUES ($1, 'Legacy client', $2)`, clientID, uris); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = testPool.Exec(context.Background(), "DELETE FROM mcp_oauth_auth_code WHERE client_id = $1", clientID)
+		_, _ = testPool.Exec(context.Background(), "DELETE FROM mcp_oauth_client WHERE client_id = $1", clientID)
+	})
+
+	for _, tc := range []struct {
+		uri  string
+		want int
+		hint string
+	}{
+		{retired, http.StatusBadRequest, "trailing #"},
+		{userinfo, http.StatusBadRequest, "unsupported"},
+		{"https://unregistered.example/callback#", http.StatusBadRequest, "trailing #"},
+		{"https://client.example/callback", http.StatusBadRequest, ""},
+		{"https://xn--fsqu00a.example/callback", http.StatusBadRequest, ""},
+		{valid, http.StatusOK, ""},
+	} {
+		params := url.Values{"client_id": {clientID}, "redirect_uri": {tc.uri}}
+		body, _ := json.Marshal(map[string]string{
+			"client_id":             clientID,
+			"redirect_uri":          tc.uri,
+			"workspace_id":          testWorkspaceID,
+			"code_challenge_method": "S256",
+			"code_challenge":        strings.Repeat("a", 43),
+		})
+		for _, req := range []*http.Request{
+			httptest.NewRequest(http.MethodGet, "/api/oauth/mcp/client?"+params.Encode(), nil),
+			httptest.NewRequest(http.MethodPost, "/api/oauth/mcp/authorize", bytes.NewReader(body)),
+		} {
+			req.Header.Set("Authorization", "Bearer "+testToken)
+			req.Header.Set("Content-Type", "application/json")
+			rec := httptest.NewRecorder()
+			testServer.Config.Handler.ServeHTTP(rec, req)
+			if rec.Code != tc.want {
+				t.Errorf("%s for %q returned %d, want %d", req.URL.Path, tc.uri, rec.Code, tc.want)
+			}
+			if tc.want != http.StatusBadRequest {
+				continue
+			}
+			if rec.Header().Get("Location") != "" || strings.Contains(rec.Body.String(), `"redirect_to"`) {
+				t.Errorf("%s returned a redirect for an invalid callback", req.URL.Path)
+			}
+			var refusal struct{ Code, Error string }
+			if err := json.Unmarshal(rec.Body.Bytes(), &refusal); err != nil {
+				t.Fatal(err)
+			}
+			if tc.hint == "" {
+				if refusal.Error != "redirect_uri is not allowed for this client" || refusal.Code != "" {
+					t.Errorf("unexpected registration mismatch response: %+v", refusal)
+				}
+				continue
+			}
+			if refusal.Code != "unsupported_redirect_uri" || !strings.Contains(refusal.Error, tc.hint) ||
+				!strings.Contains(refusal.Error, "reconnect") || !strings.Contains(refusal.Error, "register a new client") {
+				t.Errorf("%s missing recovery guidance: %+v", req.URL.Path, refusal)
+			}
+			if strings.Contains(rec.Body.String(), tc.uri) || strings.Contains(rec.Body.String(), valid) {
+				t.Errorf("%s disclosed a callback URI", req.URL.Path)
+			}
+		}
+	}
+	var unexpected int
+	if err := testPool.QueryRow(t.Context(), `
+		SELECT count(*) FROM mcp_oauth_auth_code WHERE client_id = $1 AND redirect_uri <> $2`,
+		clientID, valid).Scan(&unexpected); err != nil || unexpected != 0 {
+		t.Fatalf("unexpected authorization codes: %d, error: %v", unexpected, err)
+	}
+}
+
 func TestPublicMCPOAuth21AndResourcesEndToEnd(t *testing.T) {
+	t.Run("loopback", func(t *testing.T) {
+		testPublicMCPOAuthFlow(t, "http://127.0.0.1:54321/callback")
+	})
+	t.Run("internationalized domain", func(t *testing.T) {
+		testPublicMCPOAuthFlow(t, "https://例子.example/callback")
+	})
+}
+
+func testPublicMCPOAuthFlow(t *testing.T, redirectURI string) {
 	if testPool == nil {
 		t.Skip("no database connection")
 	}
@@ -112,7 +207,6 @@ func TestPublicMCPOAuth21AndResourcesEndToEnd(t *testing.T) {
 	}
 
 	// 3. Dynamic Client Registration (RFC 7591).
-	redirectURI := "http://127.0.0.1:54321/callback"
 	dcrBody, _ := json.Marshal(map[string]any{
 		"client_name":                "Cursor Test",
 		"redirect_uris":              []string{redirectURI},
@@ -217,6 +311,9 @@ func TestPublicMCPOAuth21AndResourcesEndToEnd(t *testing.T) {
 	parsedRedirect, err := url.Parse(authResp.RedirectTo)
 	if err != nil {
 		t.Fatalf("parse redirect_to: %v", err)
+	}
+	if parsedRedirect.Scheme+"://"+parsedRedirect.Host+parsedRedirect.Path != redirectURI {
+		t.Fatalf("callback did not preserve registered destination %q", redirectURI)
 	}
 	code := parsedRedirect.Query().Get("code")
 	if !strings.HasPrefix(code, "mocd_") || parsedRedirect.Query().Get("state") != "st-123" {
@@ -477,8 +574,8 @@ func TestPublicMCPAuditLogsEndToEnd(t *testing.T) {
 	})
 
 	// 2. Execute MCP calls for owner (read-only PAT: 1 ok + 1 scope_denied) and member (rw PAT: 1 resource read ok).
-	ownerPAT := mintScopedPATDirect(t, fx.UserID, []string{auth.PATScopeMCPRead}, wsID)
-	memberPAT := mintScopedPATDirect(t, memberUser, []string{auth.PATScopeMCPRead, auth.PATScopeMCPWrite}, wsID)
+	ownerPAT := mintNamedScopedPATDirect(t, fx.UserID, "owner-client", []string{auth.PATScopeMCPRead}, wsID)
+	memberPAT := mintNamedScopedPATDirect(t, memberUser, "member-client", []string{auth.PATScopeMCPRead, auth.PATScopeMCPWrite}, wsID)
 
 	callMCP := func(token, clientHeader string, payload map[string]any) {
 		t.Helper()
@@ -518,6 +615,15 @@ func TestPublicMCPAuditLogsEndToEnd(t *testing.T) {
 		return rec
 	}
 
+	// Another workspace has a log for the same user. Neither scope should
+	// include it in this workspace's rows or client options.
+	otherWS := fx.Workspace(t, "Other audit workspace", "other-"+uuid.NewString()[:8])
+	fx.Exec(t, `INSERT INTO mcp_call_log (id, workspace_id, user_id, token_name, tool_name, action_kind, status)
+ VALUES (gen_random_uuid(),$1,$2,'other-client','get_issue','read','ok')`, otherWS, fx.UserID)
+	t.Cleanup(func() {
+		_, _ = testPool.Exec(context.Background(), "DELETE FROM mcp_call_log WHERE workspace_id=$1", otherWS)
+	})
+
 	// 3. Owner scope=me sees own 2 calls and can_view_workspace=true.
 	meRec := getLogs(ownerJWT, "?scope=me")
 	if meRec.Code != http.StatusOK {
@@ -525,7 +631,7 @@ func TestPublicMCPAuditLogsEndToEnd(t *testing.T) {
 	}
 	var meResp handler.ListMCPCallLogsResponse
 	_ = json.Unmarshal(meRec.Body.Bytes(), &meResp)
-	if !meResp.CanViewWorkspace || len(meResp.Logs) != 2 {
+	if !meResp.CanViewWorkspace || len(meResp.Logs) != 2 || !reflect.DeepEqual(meResp.Clients, []string{"owner-client"}) {
 		t.Fatalf("unexpected owner scope=me response: %+v", meResp)
 	}
 
@@ -541,11 +647,36 @@ func TestPublicMCPAuditLogsEndToEnd(t *testing.T) {
 		t.Fatalf("unexpected owner scope=workspace page 1: %+v", wsResp)
 	}
 
-	wsPage2Rec := getLogs(ownerJWT, "?scope=workspace&limit=2&before="+url.QueryEscape(wsResp.NextCursor))
+	page2 := "?scope=workspace&limit=2&before=" + url.QueryEscape(wsResp.NextCursor)
+	wsPage2Rec := getLogs(ownerJWT, page2)
 	var wsPage2 handler.ListMCPCallLogsResponse
 	_ = json.Unmarshal(wsPage2Rec.Body.Bytes(), &wsPage2)
 	if len(wsPage2.Logs) != 1 || wsPage2.HasMore {
 		t.Fatalf("unexpected owner scope=workspace page 2: %+v", wsPage2)
+	}
+
+	wantClients := []string{"member-client", "owner-client"}
+	if !reflect.DeepEqual(wsResp.Clients, wantClients) || !reflect.DeepEqual(wsPage2.Clients, wantClients) {
+		t.Fatalf("default requests must include workspace clients on both pages: %v, %v", wsResp.Clients, wsPage2.Clients)
+	}
+	admin := fx.User(t, "Audit Admin", "audit-admin-"+uuid.NewString()+"@example.test")
+	fx.Member(t, wsID, admin, "admin")
+	adminJWT := signJWT(admin, "admin@example.test")
+	// An opt-out only changes the clients array. A cursor grants no access.
+	leanPage := page2 + "&include_clients=false"
+	wsPage2.Clients = []string{}
+	for _, token := range []string{ownerJWT, adminJWT} {
+		rec := getLogs(token, leanPage)
+		var got handler.ListMCPCallLogsResponse
+		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &got) != nil || !reflect.DeepEqual(got, wsPage2) {
+			t.Fatalf("unexpected workspace page without clients: %d %s", rec.Code, rec.Body)
+		}
+	}
+	if rec := getLogs(memberJWT, leanPage); rec.Code != http.StatusForbidden {
+		t.Fatalf("member workspace pagination returned %d, want 403", rec.Code)
+	}
+	if rec := getLogs(outsiderJWT, leanPage); rec.Code != http.StatusNotFound {
+		t.Fatalf("outsider pagination returned %d, want 404", rec.Code)
 	}
 
 	deniedRec := getLogs(ownerJWT, "?scope=workspace&status=denied")
@@ -563,8 +694,17 @@ func TestPublicMCPAuditLogsEndToEnd(t *testing.T) {
 	}
 	var memberMeResp handler.ListMCPCallLogsResponse
 	_ = json.Unmarshal(memberMeRec.Body.Bytes(), &memberMeResp)
-	if memberMeResp.CanViewWorkspace || len(memberMeResp.Logs) != 1 || memberMeResp.Logs[0].ToolName != "resources/read" {
+	if memberMeResp.CanViewWorkspace || len(memberMeResp.Logs) != 1 || memberMeResp.Logs[0].ToolName != "resources/read" || !reflect.DeepEqual(memberMeResp.Clients, []string{"member-client"}) {
 		t.Fatalf("unexpected member scope=me: %+v", memberMeResp)
+	}
+	memberPage := getLogs(memberJWT, "?scope=me&include_clients=false")
+	memberMeResp.Clients = []string{}
+	var memberLean handler.ListMCPCallLogsResponse
+	if memberPage.Code != http.StatusOK || json.Unmarshal(memberPage.Body.Bytes(), &memberLean) != nil || !reflect.DeepEqual(memberLean, memberMeResp) {
+		t.Fatalf("unexpected member response without clients: %d %s", memberPage.Code, memberPage.Body)
+	}
+	if rec := getLogs(ownerPAT, leanPage); rec.Code != http.StatusForbidden {
+		t.Fatalf("mcp-only PAT pagination returned %d, want 403", rec.Code)
 	}
 	if rec := getLogs(memberJWT, "?scope=workspace"); rec.Code != http.StatusForbidden {
 		t.Fatalf("member scope=workspace status = %d, want 403", rec.Code)

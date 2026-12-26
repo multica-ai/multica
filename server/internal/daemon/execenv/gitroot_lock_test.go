@@ -29,7 +29,7 @@ func TestGitRootLockHolderProcess(t *testing.T) {
 	readyPath := os.Getenv("MULTICA_TEST_LOCK_READY")
 	releasePath := os.Getenv("MULTICA_TEST_LOCK_RELEASE")
 
-	unlock, err := lockGitRoot(repo, worktreeTestLogger())
+	lease, err := lockGitRoot(repo, gitSection{TaskID: os.Getenv("MULTICA_TEST_LOCK_TASK"), Op: "test"}, worktreeTestLogger())
 	if err != nil {
 		os.Exit(3)
 	}
@@ -46,7 +46,7 @@ func TestGitRootLockHolderProcess(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	unlock()
+	lease.unlock()
 	os.Exit(0)
 }
 
@@ -70,6 +70,12 @@ func waitForFile(t *testing.T, path string, within time.Duration) {
 // production never has two contenders inside one process.
 func startLockHolder(t *testing.T, repo string) (release func()) {
 	t.Helper()
+	return startLockHolderAs(t, repo, "")
+}
+
+// startLockHolderAs is startLockHolder with the holder recording taskID.
+func startLockHolderAs(t *testing.T, repo, taskID string) (release func()) {
+	t.Helper()
 	signals := t.TempDir()
 	readyPath := filepath.Join(signals, "ready")
 	releasePath := filepath.Join(signals, "release")
@@ -79,6 +85,7 @@ func startLockHolder(t *testing.T, repo string) (release func()) {
 		"MULTICA_TEST_LOCK_REPO="+repo,
 		"MULTICA_TEST_LOCK_READY="+readyPath,
 		"MULTICA_TEST_LOCK_RELEASE="+releasePath,
+		"MULTICA_TEST_LOCK_TASK="+taskID,
 	)
 	if err := child.Start(); err != nil {
 		t.Fatalf("start lock holder: %v", err)
@@ -106,10 +113,8 @@ func TestLockGitRootExcludesOtherProcesses(t *testing.T) {
 
 	acquired := make(chan error, 1)
 	go func() {
-		unlock, err := lockGitRoot(repo, worktreeTestLogger())
-		if unlock != nil {
-			unlock()
-		}
+		lease, err := lockGitRoot(repo, gitSection{Op: "test"}, worktreeTestLogger())
+		lease.unlock()
 		acquired <- err
 	}()
 
@@ -200,10 +205,8 @@ func TestGitRootLockTimeoutDoesNotAdviseDeletingTheLock(t *testing.T) {
 		t.Fatalf("hold the repository lock: ok=%v err=%v", ok, err)
 	}
 
-	unlock, err := lockGitRoot(repo, worktreeTestLogger())
-	if unlock != nil {
-		unlock()
-	}
+	lease, err := lockGitRoot(repo, gitSection{Op: "test"}, worktreeTestLogger())
+	lease.unlock()
 	if err == nil {
 		t.Fatal("lockGitRoot succeeded while another process held the lock")
 	}

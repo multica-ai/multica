@@ -72,7 +72,7 @@ func TestIssueCommentListsReadFromReplica(t *testing.T) {
 			}
 
 			var comments []CommentResponse
-			req = withURLParam(newRequest(http.MethodGet, "/api/issues/"+cappedIssueID+"/comments", nil), "id", cappedIssueID)
+			req = withURLParam(newRequest(http.MethodGet, "/api/issues/"+cappedIssueID+"/comments?fold=true", nil), "id", cappedIssueID)
 			resp := testutil.Call(t, fresh().ListComments, req).Want(http.StatusOK)
 			resp.JSON(&comments)
 			if got := resp.Header().Get(HeaderCommentsTruncated); got != "true" {
@@ -107,8 +107,8 @@ func TestIssueCommentListsReadFromReplica(t *testing.T) {
 	for _, name := range []string{
 		"ListRootCommentsForIssue",
 		"ListCommentsForIssue",
-		"ListCommentsByIDsForIssue",
-		"ListChildCommentsForParents",
+		"ListCommentAncestorsForIssue",
+		"ListCommentDescendantsForRoots",
 	} {
 		if !slices.Contains(ran, name) {
 			t.Errorf("%s did not run on the replica; replica ran %v", name, ran)

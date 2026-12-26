@@ -263,7 +263,7 @@ func TestPrepareCursorMcpConfigLoginPersistsAcrossTasksViaAgentStore(t *testing.
 	if err := os.MkdirAll(firstWork, 0o755); err != nil {
 		t.Fatalf("mkdir first workdir: %v", err)
 	}
-	firstData, firstMirror, err := prepareCursorMcpConfigMirror(firstRoot, firstWork, mcpConfig, "", store, nil, nil)
+	firstData, firstMirror, err := prepareCursorMcpConfigMirror(firstRoot, firstWork, false, mcpConfig, "", store, nil, nil)
 	if err != nil {
 		t.Fatalf("prepare first task: %v", err)
 	}
@@ -300,7 +300,7 @@ func TestPrepareCursorMcpConfigLoginPersistsAcrossTasksViaAgentStore(t *testing.
 	if err := os.MkdirAll(secondWork, 0o755); err != nil {
 		t.Fatalf("mkdir second workdir: %v", err)
 	}
-	secondData, secondMirror, err := prepareCursorMcpConfigMirror(secondRoot, secondWork, mcpConfig, "", store, nil, nil)
+	secondData, secondMirror, err := prepareCursorMcpConfigMirror(secondRoot, secondWork, false, mcpConfig, "", store, nil, nil)
 	if err != nil {
 		t.Fatalf("prepare second task: %v", err)
 	}
@@ -713,7 +713,7 @@ func TestCursorMcpLoginWorkspaceSurvivesInPlaceCleanup(t *testing.T) {
 	userDir := newTestRepo(t)
 	envRoot := filepath.Join(root, "task-1")
 	manifest := &sidecarManifest{}
-	dataDir, err := prepareCursorMcpConfig(envRoot, userDir, mcpConfig, "", store, manifest, nil)
+	dataDir, _, err := prepareCursorMcpConfigMirror(envRoot, userDir, true, mcpConfig, "", store, manifest, nil)
 	if err != nil {
 		t.Fatalf("prepare in-place task: %v", err)
 	}
@@ -734,7 +734,7 @@ func TestCursorMcpLoginWorkspaceSurvivesInPlaceCleanup(t *testing.T) {
 	})
 
 	nextRoot := filepath.Join(root, "task-2")
-	next := &Environment{}
+	next := &Environment{LocalDirectory: true}
 	if err := prepareCursorMcp(next, nextRoot, userDir, mcpConfig, "", store, "", &sidecarManifest{}, nil); err != nil {
 		t.Fatalf("prepare next in-place task: %v", err)
 	}
@@ -909,5 +909,221 @@ func TestCursorProjectRootWithinStopsAtCeiling(t *testing.T) {
 	}
 	if got := cursorProjectRootWithin(workDir, ceiling); got != repo {
 		t.Fatalf("with a repository below the ceiling = %q, want %q", got, repo)
+	}
+}
+
+func TestCursorManagedTasksInsideRepository(t *testing.T) {
+	t.Parallel()
+	home := newTestRepo(t)
+	task := TaskContextForEnv{IssueID: "cursor-isolation"}
+	prepare := func(id, name string) string {
+		t.Helper()
+		env, err := Prepare(PrepareParams{
+			WorkspacesRoot: filepath.Join(home, "workspaces"),
+			WorkspaceID:    "ws-cursor", TaskID: id, Task: task, Provider: "cursor",
+			McpConfig: json.RawMessage(`{"mcpServers":{"` + name + `":{"command":"echo"}}}`),
+		}, testLogger())
+		if err != nil {
+			t.Fatalf("prepare %s: %v", name, err)
+		}
+		t.Cleanup(func() { env.Cleanup(true) })
+		return env.WorkDir
+	}
+	// Keep both tasks alive and then rotate the first task's configuration.
+	first := prepare("11111111-2222-3333-4444-555555555555", "first")
+	second := prepare("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", "second")
+	for _, work := range []string{first, second} {
+		if got := cursorProjectRoot(work); got != work {
+			t.Errorf("project = %q, want %q", got, work)
+		}
+		if got, err := resolveGitRoot(work); err != nil || got != work {
+			t.Fatalf("git root = %q, %v, want %q", got, err, work)
+		}
+		gitRun(t, work, "check-ignore", ".cursor/mcp.json")
+	}
+	updated := json.RawMessage(`{"mcpServers":{"updated":{"command":"echo"}}}`)
+	if Reuse(ReuseParams{WorkDir: first, Provider: "cursor", Task: task, McpConfig: updated}, testLogger()) == nil {
+		t.Fatal("reuse failed")
+	}
+	assertCursorAuthJSON(t, filepath.Join(first, ".cursor", "mcp.json"), string(updated))
+	assertCursorAuthJSON(t, filepath.Join(second, ".cursor", "mcp.json"), `{"mcpServers":{"second":{"command":"echo"}}}`)
+	if _, err := os.Stat(filepath.Join(home, ".cursor")); !os.IsNotExist(err) {
+		t.Fatalf("touched enclosing project: %v", err)
+	}
+}
+
+func TestCursorManagedLoginInsideRepository(t *testing.T) {
+	t.Parallel()
+	home := newTestRepo(t)
+	store := filepath.Join(home, "profile", cursorMcpAuthStoreRoot, "agent", cursorMcpAuthFile)
+	global := filepath.Join(home, ".cursor", "mcp.json")
+	writeTestFile(t, global, "user config")
+	cfg := json.RawMessage(`{"mcpServers":{"mobbin":{"url":"https://example.com/mcp"}}}`)
+	work, data, err := PrepareCursorMcpLoginWorkspace("", store, cfg, []string{"mobbin"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cursorSave(t, CursorMcpAuthPath(data, work), testCursorLogin)
+	taskData, taskWork, _ := prepareCursorTask(t, home, "task", store, cfg)
+	assertCursorAuthJSON(t, CursorMcpAuthPath(taskData, taskWork), testCursorLogin)
+	if readFile(t, global) != "user config" {
+		t.Fatal("changed the enclosing project's config")
+	}
+}
+
+func TestCursorManagedSubdirectories(t *testing.T) {
+	t.Parallel()
+	repo := newTestRepo(t)
+	cfg := json.RawMessage(`{"mcpServers":{}}`)
+	root := t.TempDir()
+	worktree := filepath.Join(root, localWorktreeDirName)
+	gitRun(t, repo, "worktree", "add", "--detach", worktree)
+	for _, dir := range []string{repo, worktree} {
+		work := filepath.Join(dir, "sub")
+		if err := os.Mkdir(work, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		env := &Environment{LocalDirectory: dir == repo}
+		if dir == worktree {
+			env.LocalWorktree = &LocalWorktree{}
+		}
+		err := prepareCursorMcp(env, root, work, cfg, "", "", "", &sidecarManifest{}, nil)
+		if dir == repo && err == nil {
+			t.Fatal("accepted a project outside the selected local directory")
+		}
+		if dir == worktree && err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(filepath.Join(work, ".git")); !os.IsNotExist(err) {
+			t.Fatalf("unexpected nested repository in %s: %v", work, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(repo, ".cursor")); !os.IsNotExist(err) {
+		t.Fatalf("touched parent of local directory: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(worktree, ".cursor", "mcp.json")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCursorManagedIsolationFailure(t *testing.T) {
+	home := newTestRepo(t)
+	root, work := newCursorUserTaskRoot(t, home, "task")
+	t.Setenv("PATH", t.TempDir())
+	cfg := json.RawMessage(`{"mcpServers":{}}`)
+	if err := prepareCursorMcp(&Environment{}, root, work, cfg, "", "", "", &sidecarManifest{}, nil); err == nil {
+		t.Fatal("expected isolation to fail without git")
+	}
+	if _, err := os.Stat(filepath.Join(home, ".cursor")); !os.IsNotExist(err) {
+		t.Fatalf("touched parent after isolation failed: %v", err)
+	}
+}
+
+func TestCursorManagedWorkspaceRejectsExternalLinks(t *testing.T) {
+	t.Parallel()
+	for _, path := range []string{"workdir", "workdir/.cursor"} {
+		root := t.TempDir()
+		target := t.TempDir()
+		link := filepath.Join(root, path)
+		if err := os.MkdirAll(filepath.Dir(link), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(target, link); err != nil {
+			t.Skipf("symlinks unavailable: %v", err)
+		}
+		cfg := json.RawMessage(`{"mcpServers":{}}`)
+		if _, err := prepareCursorMcpConfig(root, filepath.Join(root, "workdir"), cfg, "", "", &sidecarManifest{}, nil); err == nil {
+			t.Fatalf("accepted external link at %s", path)
+		}
+		if entries, err := os.ReadDir(target); err != nil || len(entries) != 0 {
+			t.Fatalf("external directory after prepare: %v, %v", entries, err)
+		}
+	}
+}
+
+func TestCursorManagedReusePreservesLegacyExternalConfig(t *testing.T) {
+	t.Parallel()
+	home := newTestRepo(t)
+	root, work := newCursorUserTaskRoot(t, home, "task")
+	global := filepath.Join(home, ".cursor", "mcp.json")
+	personal := "{\n  \"mcpServers\": {\"personal\": {\"command\": \"echo\"}}\n}\n"
+	writeTestFile(t, global, personal)
+	externalDir := filepath.Join(home, "empty")
+	if err := os.Mkdir(externalDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// The old daemon recorded the enclosing project's config as its own.
+	legacy := &sidecarManifest{Files: []string{global}, Dirs: []string{filepath.Dir(global), externalDir}}
+	if err := writeSidecarManifest(root, legacy); err != nil {
+		t.Fatal(err)
+	}
+	updated := json.RawMessage(`{"mcpServers":{"current":{"command":"echo"}}}`)
+	params := ReuseParams{WorkDir: work, Provider: "cursor", McpConfig: updated, Task: TaskContextForEnv{IssueID: "cursor-upgrade"}}
+	if Reuse(params, testLogger()) == nil {
+		t.Fatal("reuse failed")
+	}
+	if readFile(t, global) != personal {
+		t.Fatal("changed the user's global configuration")
+	}
+	if _, err := os.Stat(externalDir); err != nil {
+		t.Fatalf("removed external directory: %v", err)
+	}
+	assertCursorAuthJSON(t, filepath.Join(work, ".cursor", "mcp.json"), string(updated))
+}
+
+func TestCursorManagedReuseRejectsAmbiguousManifest(t *testing.T) {
+	t.Parallel()
+	root, work := newCursorUserTaskRoot(t, t.TempDir(), "task")
+	if err := writeSidecarManifest(root, &sidecarManifest{Files: []string{"relative-mcp.json"}}); err != nil {
+		t.Fatal(err)
+	}
+	if Reuse(ReuseParams{WorkDir: work, Provider: "cursor"}, testLogger()) != nil {
+		t.Fatal("reused environment with a relative manifest entry")
+	}
+}
+
+func TestCursorManagedReuseRejectsRedirectedConfig(t *testing.T) {
+	t.Parallel()
+	root, work := newCursorUserTaskRoot(t, t.TempDir(), "task")
+	target := t.TempDir()
+	global := filepath.Join(target, "mcp.json")
+	writeTestFile(t, global, "user config")
+	dir := filepath.Join(work, ".cursor")
+	if err := os.Symlink(target, dir); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	manifest := &sidecarManifest{Files: []string{filepath.Join(dir, "mcp.json")}, Dirs: []string{dir}}
+	if err := writeSidecarManifest(root, manifest); err != nil {
+		t.Fatal(err)
+	}
+	if Reuse(ReuseParams{WorkDir: work, Provider: "cursor"}, testLogger()) != nil {
+		t.Fatal("reused environment with a redirected config")
+	}
+	if _, err := os.Lstat(dir); err != nil {
+		t.Fatalf("removed the replacement link: %v", err)
+	}
+	if readFile(t, global) != "user config" {
+		t.Fatal("changed the external configuration")
+	}
+}
+
+func TestCursorManagedPathRequiresKnownParent(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	dir := filepath.Join(root, ".cursor")
+	if !cursorPathWithin(root, dir) {
+		t.Fatal("rejected a missing leaf under a known parent")
+	}
+	if cursorPathWithin(root, filepath.Join(dir, "missing")) {
+		t.Fatal("accepted a path with a missing parent")
+	}
+	if err := os.Symlink(filepath.Join(root, "missing"), dir); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	if cursorPathWithin(root, dir) {
+		t.Fatal("treated a dangling link as a missing directory")
+	}
+	if path := CursorMcpAuthPath(root, dir); path != "" {
+		t.Fatalf("unresolved project produced an auth path: %q", path)
 	}
 }
