@@ -106,7 +106,7 @@ Agents update the issue’s status as work progresses: by default they set `in_p
 Two changes are made by the system:
 
 - When a run fails, the issue has no other runs, and no retry is triggered, `in_progress` rolls back to `todo`.
-- When every PR linked to the issue is merged, the issue moves to the status the workspace chose (`done` by default) — unless the workspace leaves status alone or the issue is switched off. See [GitHub integration](/github-integration#when-merged-prs-move-an-issue).
+- When every PR linked to the issue is merged, the issue moves to the status the workspace chose (`done` by default) — unless the workspace leaves status alone or the issue is switched off. Open blockers prevent automatic moves to any `done` status. See [GitHub integration](/github-integration#when-merged-prs-move-an-issue).
 </Callout>
 
 ### Custom statuses

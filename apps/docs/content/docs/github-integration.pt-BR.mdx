@@ -116,6 +116,8 @@ Uma tarefa muda para o status escolhido quando todas as condições abaixo são 
 1. todos os PRs vinculados estão como `Merged`: um PR `Open` ou `Draft` mantém a tarefa aguardando, assim como um PR fechado sem merge até que você o remova da tarefa;
 2. a tarefa não está em `done` (Concluído) nem `cancelled` (Cancelado), ainda não possui o status de destino e não teve esse comportamento desativado para ela (**Pull requests → ⋯ → Manter status quando PRs forem mesclados**).
 
+Tarefas bloqueadas não passam automaticamente para nenhum status da categoria `done`. Isso inclui bloqueios por tarefas de etapas anteriores. Um merge ainda pode mover a tarefa para a categoria `started`. Remover o último bloqueio não repete a verificação.
+
 <PrLinkDemo />
 
 Não importa como o PR foi vinculado: o título, o nome da branch e um `Closes MUL-123` no corpo servem apenas para criar o vínculo. Quando um PR entrega apenas parte da tarefa, ou quando um lançamento ou verificação precisa acontecer após o merge, mantenha o status da tarefa pelo menu **Pull requests** dela.
@@ -230,7 +232,7 @@ Reinicie o servidor de API e conclua a conexão em **Configurações → Código
 - **PR não vinculado**: verifique se o repositório está no escopo autorizado do App, se o vínculo automático está ativado, se o identificador pertence ao espaço de trabalho atual e se ninguém removeu o PR da tarefa.
 - **Identificador no corpo, mas não vinculado**: coloque-o logo após uma palavra-chave de fechamento (`Closes MUL-123`), no nome da branch ou no título do PR, ou vincule o PR manualmente.
 - **Sem status de CI**: confirme se `GITHUB_APP_ID` e `GITHUB_APP_PRIVATE_KEY` estão configuradas e se o App possui permissões somente leitura de Pull requests, Checks e Commit statuses com os eventos correspondentes assinados. Acesso a Contents não é necessário. Se permissões foram adicionadas a um App já instalado, cada proprietário de instalação precisa aprová-las no GitHub antes que entrem em vigor.
-- **A tarefa não mudou de status após o merge do PR**: leia a linha abaixo da lista **Pull requests** da tarefa. Ela informa se algum PR ainda está aberto ou foi fechado sem merge, ou indica que a tarefa mantém seu status quando PRs são mesclados. Ausência de linha significa que a configuração do espaço de trabalho está em **Não alterar** ou que a tarefa já está no status de destino.
+- **A tarefa não mudou de status após o merge do PR**: leia a linha abaixo da lista **Pull requests** da tarefa. Ela informa se algum PR ainda está aberto ou foi fechado sem merge, ou indica que a tarefa mantém seu status quando PRs são mesclados. Se não houver uma linha, confira a configuração do espaço de trabalho, o status atual e os bloqueios pendentes.
 
 ## Próximos passos
 

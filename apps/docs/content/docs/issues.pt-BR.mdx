@@ -106,7 +106,7 @@ Os agentes atualizam o status da tarefa conforme o trabalho avança: por padrão
 Duas mudanças são feitas pelo próprio sistema:
 
 - Quando uma execução falha, a tarefa não tem outras execuções e nenhuma nova tentativa é disparada, `in_progress` volta para `todo`.
-- Quando todos os PRs vinculados à tarefa são mesclados, a tarefa passa para o status escolhido pelo espaço de trabalho (`done` por padrão) — a menos que o espaço de trabalho não altere o status ou que a opção esteja desativada na tarefa. Consulte [Integração com GitHub](/github-integration#when-merged-prs-move-an-issue).
+- Quando todos os PRs vinculados à tarefa são mesclados, a tarefa passa para o status escolhido pelo espaço de trabalho (`done` por padrão) — a menos que o espaço de trabalho não altere o status ou que a opção esteja desativada na tarefa. Tarefas bloqueadas não passam automaticamente para nenhum status da categoria `done`. Consulte [Integração com GitHub](/github-integration#when-merged-prs-move-an-issue).
 </Callout>
 
 ### Status personalizados [#custom-statuses]

@@ -65,7 +65,7 @@ Assignment and comments carry the handoff, and the issue keeps the context betwe
 1. **Agent writes the code.** Assign the issue to an agent. By default, it sets `in_progress` when it starts. When it delivers, it posts a comment, usually with a pull request, and sets `in_review`.
 2. **A teammate reviews it.** The reviewer reads the run's execution log and the linked PR on the issue. With the [GitHub integration](/github-integration), the issue shows PR state, CI results, and conflicts.
 3. **An agent fixes the review comments.** The reviewer replies on the issue and @-mentions the agent, or another agent, with what to change. The mentioned agent picks up the same issue with the whole discussion. If it is still working, the reply can [join its current run](/mentioning-agents#steer-a-running-agent).
-4. **The work closes.** By default, agents stop at `in_review`; `done` is left to a person, or to the GitHub integration, which by default moves the issue to `done` once every linked PR is merged.
+4. **The work closes.** By default, agents stop at `in_review`; `done` is left to a person, or to the GitHub integration, which by default moves the issue to `done` if every linked PR is merged and no blockers remain open.
 
 To make the steps fixed instead of ad hoc, use a [workflow](/workflows). Each status can hand the issue to an agent or a member, with instructions for that step, plus **When done, move to** and **If rejected, send back to**. Moving an issue into Review then hands it to the review agent, and a rejection sends it back to Development.
 
