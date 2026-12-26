@@ -124,7 +124,7 @@ Na página de detalhes do agente, você pode continuar ajustando:
 | **MCP** | Configura servidores MCP para ferramentas de código com IA que oferecem suporte: adicione um exclusivo para este agente ou escolha entre os servidores MCP compartilhados do espaço de trabalho. |
 | **Mensageria** | Conecta este agente a plataformas de chat como Feishu, Slack, DingTalk, WeCom (apenas em instalações auto-hospedadas) ou Telegram. |
 
-O daemon que hospeda o runtime também tem um limite global de concorrência (padrão 20); a concorrência efetiva é o menor dos dois valores.
+O daemon também limita o total a 20 execuções simultâneas por padrão. Use `multica agent update AGENT_ID --project-concurrency PROJECT_UUID=2` para limitar as vagas deste agente usadas por um projeto. Escolha de 1 a 50, ou 0 para remover apenas esse limite. Veja os limites visíveis em `project_concurrency_limits` com `multica agent get AGENT_ID --output json`.
 
 Editar a configuração não altera execuções já em andamento. Execuções posteriores usam a configuração do agente salva no momento em que o runtime as assume.
 

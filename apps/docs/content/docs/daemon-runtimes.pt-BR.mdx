@@ -140,6 +140,8 @@ Execuções aguardando um diretório local direto (Direct) não consomem um slot
 
 Quando um limite é atingido, novas execuções continuam entrando na fila. As de maior prioridade começam primeiro, e cada hora de espera eleva a execução em um nível de prioridade, então um trabalho urgente mais novo não segura uma execução antiga para sempre. Ajuste a concorrência de um único agente nas configurações do agente e o limite global da máquina com `MULTICA_DAEMON_MAX_CONCURRENT_TASKS`. Execuções paralelas competem pela capacidade da máquina, pela cota da conta da ferramenta e pelo mesmo diretório de trabalho ao mesmo tempo.
 
+Na retirada da fila, também se aplica o [limite por projeto deste agente](/agents-create). Com pelo menos um limite definido, os projetos de mesma prioridade após considerar o tempo de espera se revezam. Projetos no limite aguardam. Execuções sem projeto compartilham uma vez na fila sem limite de projeto. Remover o último limite restaura a ordem original.
+
 O uso de tokens, custos e falhas entre execuções são resumidos por espaço de trabalho na página [Análises](/analytics); `multica runtime usage <runtime-id>` mostra o uso de tokens de um único runtime.
 
 Para runtimes do Claude Code, Codex, Antigravity e Grok CLI, o Multica exibe **Limites** como **cota restante (%)** em cada janela do plano (como sessão de 5 horas, semanal ou mensal), quando cada uma é redefinida e se o consumo está avançando mais rápido que o tempo decorrido.

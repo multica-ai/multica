@@ -22,6 +22,7 @@ func TestAgentRuntimeCleanupUsesIndexes(t *testing.T) {
 		`CREATE TABLE agent_task_queue (LIKE public.agent_task_queue INCLUDING ALL)`,
 		`CREATE TABLE chat_session (LIKE public.chat_session INCLUDING ALL)`,
 		`CREATE TABLE agent_skill (LIKE public.agent_skill INCLUDING ALL)`,
+		`CREATE TABLE agent_project_admission (LIKE public.agent_project_admission INCLUDING ALL)`,
 		`CREATE TABLE daemon_connection (LIKE public.daemon_connection INCLUDING ALL)`,
 		`CREATE TABLE task_token (LIKE public.task_token INCLUDING ALL)`,
 		`CREATE TABLE squad (LIKE public.squad INCLUDING ALL)`,
@@ -40,6 +41,8 @@ func TestAgentRuntimeCleanupUsesIndexes(t *testing.T) {
 		        md5('user')::uuid, 'chat',
 		        CASE WHEN n % 3 = 0 THEN md5('runtime-' || CASE WHEN n % 30 = 0 THEN 0 ELSE n % 500 END)::uuid END
 		 FROM generate_series(1, 30000) n`,
+		`INSERT INTO agent_project_admission (agent_id, workspace_id, limits)
+		 SELECT id, workspace_id, jsonb_build_object(md5('project')::uuid::text, 1) FROM agent WHERE kind = 'user'`,
 		`INSERT INTO agent_skill (agent_id, skill_id)
 		 SELECT md5('agent-' || a)::uuid, md5('skill-' || s)::uuid
 		 FROM generate_series(0, 5000) a, LATERAL generate_series(1, CASE WHEN a = 0 THEN 400 ELSE 4 END) s`,
@@ -57,6 +60,7 @@ func TestAgentRuntimeCleanupUsesIndexes(t *testing.T) {
 		`ANALYZE agent_task_queue`,
 		`ANALYZE chat_session`,
 		`ANALYZE agent_skill`,
+		`ANALYZE agent_project_admission`,
 		`ANALYZE daemon_connection`,
 		`ANALYZE task_token`,
 		`ANALYZE squad`,

@@ -31,6 +31,25 @@ ORDER BY created_at ASC;
 SELECT * FROM agent
 WHERE id = $1;
 
+-- name: GetAgentProjectLimits :one
+SELECT limits FROM agent_project_admission
+WHERE agent_id = @agent_id AND workspace_id = @workspace_id AND limits <> '{}'::jsonb;
+
+-- name: SetAgentProjectLimit :execrows
+-- The agent update holds the same row lock as a claim. Change just the
+-- named project so a caller need not see or replace private project limits.
+INSERT INTO agent_project_admission AS p (workspace_id, agent_id, limits)
+VALUES (@workspace_id, @agent_id, jsonb_build_object((sqlc.arg(project_id)::uuid)::text, @cap::int))
+ON CONFLICT (agent_id) DO UPDATE
+SET limits = p.limits || excluded.limits
+WHERE p.workspace_id = excluded.workspace_id AND NOT p.limits @> excluded.limits;
+
+-- name: ClearAgentProjectLimit :execrows
+UPDATE agent_project_admission
+SET limits = limits - (sqlc.arg(project_id)::uuid)::text,
+    last_project = CASE WHEN limits - (sqlc.arg(project_id)::uuid)::text <> '{}'::jsonb THEN last_project END
+WHERE agent_id = @agent_id AND workspace_id = @workspace_id AND jsonb_exists(limits, (sqlc.arg(project_id)::uuid)::text);
+
 -- name: GetAgentForUpdate :one
 -- Serializes read-modify-write updates to disabled_runtime_skills so two
 -- concurrent per-skill toggles cannot overwrite each other.
@@ -138,6 +157,9 @@ WHERE a.id = ANY(@agent_ids::uuid[]);
 -- rows out of this statement whatever the caller passes.
 WITH doomed AS MATERIALIZED (
     SELECT id FROM agent WHERE id = ANY(@agent_ids::uuid[]) AND kind = 'system'
+),
+deleted_project_limits AS (
+    DELETE FROM agent_project_admission WHERE agent_id IN (SELECT id FROM doomed)
 ),
 deleted_agent_skills AS (
     DELETE FROM agent_skill WHERE agent_id IN (SELECT id FROM doomed)
@@ -1309,96 +1331,59 @@ WHERE atq.id = $1 AND a.workspace_id = $2;
 -- "any other quick-create-shaped task" (all four FKs NULL) for the same agent —
 -- otherwise a user mashing the create button could fire concurrent quick-creates
 -- whose completion lookup would race over "most recent issue by this agent".
+-- The caller holds the agent row lock. Recompute capacity here, then
+-- advance the cursor and dispatch in the same statement. Within each
+-- effective priority (one hour of waiting per level, #8551), walk project
+-- keys cyclically, keeping the original rank and ID order inside a project.
+WITH chosen AS (
+    SELECT COALESCE(regular.id, fair.id) AS id, fair.project_key
+    FROM agent a JOIN agent_runtime r ON r.id = a.runtime_id
+    LEFT JOIN LATERAL (
+        SELECT p.agent_id, p.last_project, full_agent_projects(a.workspace_id, a.id, p.limits) AS full_projects
+        FROM agent_project_admission p
+        WHERE p.agent_id = a.id AND p.workspace_id = a.workspace_id AND p.limits <> '{}'::jsonb
+        LIMIT 1
+    ) policy ON TRUE
+    LEFT JOIN LATERAL (
+        SELECT q.id
+        FROM claimable_agent_task q
+        WHERE q.agent_id = a.id AND q.runtime_id = r.id
+          AND policy.agent_id IS NULL
+        ORDER BY q.claim_rank, q.id
+        LIMIT 1
+        FOR UPDATE OF q SKIP LOCKED
+    ) regular ON TRUE
+    LEFT JOIN LATERAL (
+        SELECT q.id, scope.project_key
+        FROM claimable_agent_task q
+        CROSS JOIN LATERAL (
+            SELECT task_project_key(a.workspace_id, q.issue_id, q.chat_session_id, q.autopilot_run_id, q.context) AS project_key
+            OFFSET 0
+        ) scope
+        WHERE q.agent_id = a.id AND q.runtime_id = r.id
+          AND policy.agent_id IS NOT NULL
+          AND scope.project_key <> ALL(policy.full_projects)
+        ORDER BY floor(extract(epoch FROM ((now() AT TIME ZONE 'UTC') - q.claim_rank)) / 3600) DESC,
+                 scope.project_key <= policy.last_project,
+                 CASE WHEN policy.last_project IS NOT NULL THEN scope.project_key END,
+                 q.claim_rank, q.id
+        LIMIT 1
+        FOR UPDATE OF q SKIP LOCKED
+    ) fair ON TRUE
+    WHERE a.id = @agent_id AND r.id = @runtime_id AND r.status = 'online'
+      AND r.visibility IN ('public', 'private')
+), advance AS (
+    UPDATE agent_project_admission p SET last_project = chosen.project_key
+    FROM chosen
+    WHERE p.agent_id = @agent_id AND chosen.project_key IS NOT NULL
+      AND p.last_project IS DISTINCT FROM chosen.project_key
+)
 UPDATE agent_task_queue
 SET status = 'dispatched',
     dispatched_at = now(),
     first_dispatched_at = now(),
     prepare_lease_expires_at = now() + make_interval(secs => @prepare_lease_secs::double precision)
-WHERE id = (
-    SELECT atq.id FROM agent_task_queue atq
-    WHERE atq.agent_id = @agent_id
-      AND atq.runtime_id = @runtime_id
-      AND atq.status = 'queued'
-      AND (atq.context->>'wakeup_id' IS NULL OR EXISTS (SELECT 1 FROM issue_wakeup w WHERE w.id=(atq.context->>'wakeup_id')::uuid AND w.disabled_at IS NULL AND w.revision=(atq.context->>'wakeup_revision')::bigint))
-      AND EXISTS (
-          SELECT 1
-          FROM agent a
-          JOIN agent_runtime r ON r.id = atq.runtime_id
-          WHERE a.id = atq.agent_id
-            -- A task's persisted runtime is not authority after an agent rebind.
-            AND a.runtime_id = atq.runtime_id
-            -- Queued private-runtime rows are claimable so the handler can
-            -- settle an owner mismatch through the existing FailTask path
-            -- before daemon delivery. Public runtimes remain shareable across
-            -- agent owners; dispatched reclaim keeps its owner fence below.
-            AND (
-                r.visibility = 'public'
-                OR r.visibility = 'private'
-            )
-            AND r.status = 'online'
-      )
-      -- An earlier run's daemon is still checking that run's leftover
-      -- processes: leave later automatic work queued, holding no capacity,
-      -- instead of starting it into the process-cleanup fence. Keep in sync
-      -- with TaskHeldByProcessCleanupCheck.
-      AND NOT EXISTS (
-          SELECT 1 FROM agent_task_queue checking
-          WHERE checking.agent_id = atq.agent_id
-            AND checking.runtime_id = atq.runtime_id
-            AND checking.failure_reason = 'cleanup_unconfirmed'
-            AND checking.status = 'failed'
-            AND checking.result->>'process_cleanup_confirmed' IS DISTINCT FROM 'true'
-            AND (checking.result->>'process_cleanup_check_until')::timestamptz > now()
-            AND NOT EXISTS (
-                SELECT 1 FROM agent_task_queue manual
-                WHERE manual.agent_id = atq.agent_id
-                  AND manual.runtime_id = atq.runtime_id
-                  AND manual.rerun_of_task_id IS NOT NULL
-                  AND manual.retry_of_task_id IS NULL
-                  AND manual.created_at > checking.completed_at
-                  AND (manual.id = atq.id OR manual.status = 'completed')
-            )
-      )
-      AND NOT EXISTS (
-          SELECT 1 FROM agent_task_queue active
-          WHERE active.agent_id = atq.agent_id
-            AND active.status IN ('dispatched', 'running', 'waiting_local_directory')
-            AND (
-              (atq.issue_id IS NOT NULL AND active.issue_id = atq.issue_id)
-              OR (atq.chat_session_id IS NOT NULL AND active.chat_session_id = atq.chat_session_id)
-              OR (atq.doc_id IS NOT NULL AND active.doc_id = atq.doc_id)
-              OR (
-                atq.issue_id IS NULL
-                AND atq.chat_session_id IS NULL
-                AND atq.autopilot_run_id IS NULL
-                AND atq.doc_id IS NULL
-                AND active.issue_id IS NULL
-                AND active.chat_session_id IS NULL
-                AND active.autopilot_run_id IS NULL
-                AND active.doc_id IS NULL
-              )
-            )
-      )
-      -- One chat runs its queue in the order it shows ("Send now" first), so
-      -- an older message never passes its chat's head however long it waited.
-      -- Same order as the visible-head selector above ListChatMessages.
-      AND NOT EXISTS (
-          SELECT 1 FROM agent_task_queue ahead
-          WHERE ahead.chat_session_id = atq.chat_session_id
-            AND ahead.agent_id = atq.agent_id
-            AND ahead.runtime_id = atq.runtime_id
-            AND ahead.status = 'queued'
-            AND (-ahead.priority, ahead.created_at, ahead.id) < (-atq.priority, atq.created_at, atq.id)
-      )
-    -- One priority level is worth one hour of waiting, so newer higher-priority
-    -- work delays an older run but cannot starve it (#8551, #11621). Every row
-    -- ages at the same rate, so the order never changes while rows wait and
-    -- idx_agent_task_queue_claim_rank can hold it. fire_at is when a deferred
-    -- row was released; the time it was held back does not count as waiting.
-    ORDER BY (COALESCE(atq.fire_at, atq.created_at) AT TIME ZONE 'UTC') - atq.priority * interval '1 hour', atq.id
-    LIMIT 1
-    FOR UPDATE SKIP LOCKED
-)
+WHERE id = (SELECT chosen.id FROM chosen)
 RETURNING *;
 
 -- name: SetTaskDeliveredCommentIDs :one
@@ -3140,7 +3125,7 @@ RETURNING *;
 -- agent's older run. Agents whose queued runs are all held back come last:
 -- they still show the runtime has work, so it is not cached as empty.
 -- Keep the runtime check and the fences in sync with ClaimAgentTask.
--- The queue is only read through the two LIMIT 1 laterals, one agent and
+-- The queue is only read through LIMIT 1 laterals, one agent and
 -- runtime at a time (MUL-12282). Postgres cannot turn a lateral with LIMIT into
 -- a join, so neither can become a semi-join that matches the runtime list
 -- against every queued run on the server, which an EXISTS here did.
@@ -3157,65 +3142,38 @@ JOIN LATERAL (
     LIMIT 1
 ) queued ON TRUE
 LEFT JOIN LATERAL (
-    SELECT (COALESCE(atq.fire_at, atq.created_at) AT TIME ZONE 'UTC') - atq.priority * interval '1 hour' AS claim_rank
-    FROM agent_task_queue atq
-    WHERE atq.agent_id = a.id
-      AND atq.runtime_id = r.id
-      AND atq.status = 'queued'
-      AND r.status = 'online'
-      AND (atq.context->>'wakeup_id' IS NULL OR EXISTS (SELECT 1 FROM issue_wakeup w WHERE w.id=(atq.context->>'wakeup_id')::uuid AND w.disabled_at IS NULL AND w.revision=(atq.context->>'wakeup_revision')::bigint))
-      AND NOT EXISTS (
-          SELECT 1 FROM agent_task_queue checking
-          WHERE checking.agent_id = atq.agent_id
-            AND checking.runtime_id = atq.runtime_id
-            AND checking.failure_reason = 'cleanup_unconfirmed'
-            AND checking.status = 'failed'
-            AND checking.result->>'process_cleanup_confirmed' IS DISTINCT FROM 'true'
-            AND (checking.result->>'process_cleanup_check_until')::timestamptz > now()
-            AND NOT EXISTS (
-                SELECT 1 FROM agent_task_queue manual
-                WHERE manual.agent_id = atq.agent_id
-                  AND manual.runtime_id = atq.runtime_id
-                  AND manual.rerun_of_task_id IS NOT NULL
-                  AND manual.retry_of_task_id IS NULL
-                  AND manual.created_at > checking.completed_at
-                  AND (manual.id = atq.id OR manual.status = 'completed')
-            )
-      )
-      AND NOT EXISTS (
-          SELECT 1 FROM agent_task_queue active
-          WHERE active.agent_id = atq.agent_id
-            AND active.status IN ('dispatched', 'running', 'waiting_local_directory')
-            AND (
-              (atq.issue_id IS NOT NULL AND active.issue_id = atq.issue_id)
-              OR (atq.chat_session_id IS NOT NULL AND active.chat_session_id = atq.chat_session_id)
-              OR (atq.doc_id IS NOT NULL AND active.doc_id = atq.doc_id)
-              OR (
-                atq.issue_id IS NULL
-                AND atq.chat_session_id IS NULL
-                AND atq.autopilot_run_id IS NULL
-                AND atq.doc_id IS NULL
-                AND active.issue_id IS NULL
-                AND active.chat_session_id IS NULL
-                AND active.autopilot_run_id IS NULL
-                AND active.doc_id IS NULL
-              )
-            )
-      )
-      AND NOT EXISTS (
-          SELECT 1 FROM agent_task_queue ahead
-          WHERE ahead.chat_session_id = atq.chat_session_id
-            AND ahead.agent_id = atq.agent_id
-            AND ahead.runtime_id = atq.runtime_id
-            AND ahead.status = 'queued'
-            AND (-ahead.priority, ahead.created_at, ahead.id) < (-atq.priority, atq.created_at, atq.id)
-      )
-    ORDER BY (COALESCE(atq.fire_at, atq.created_at) AT TIME ZONE 'UTC') - atq.priority * interval '1 hour', atq.id
+    SELECT p.agent_id, p.last_project, full_agent_projects(a.workspace_id, a.id, p.limits) AS full_projects
+    FROM agent_project_admission p
+    WHERE p.agent_id = a.id AND p.workspace_id = a.workspace_id AND p.limits <> '{}'::jsonb
     LIMIT 1
-) head ON TRUE
+) policy ON TRUE
+LEFT JOIN LATERAL (
+    SELECT q.claim_rank
+    FROM claimable_agent_task q
+    WHERE q.agent_id = a.id AND q.runtime_id = r.id
+      AND policy.agent_id IS NULL
+    ORDER BY q.claim_rank, q.id
+    LIMIT 1
+) regular ON r.status = 'online'
+LEFT JOIN LATERAL (
+    SELECT q.claim_rank
+    FROM claimable_agent_task q
+    CROSS JOIN LATERAL (
+        SELECT task_project_key(a.workspace_id, q.issue_id, q.chat_session_id, q.autopilot_run_id, q.context) AS project_key
+        OFFSET 0
+    ) scope
+    WHERE q.agent_id = a.id AND q.runtime_id = r.id
+      AND policy.agent_id IS NOT NULL
+      AND scope.project_key <> ALL(policy.full_projects)
+    ORDER BY floor(extract(epoch FROM ((now() AT TIME ZONE 'UTC') - q.claim_rank)) / 3600) DESC,
+             scope.project_key <= policy.last_project,
+             CASE WHEN policy.last_project IS NOT NULL THEN scope.project_key END,
+             q.claim_rank, q.id
+    LIMIT 1
+) fair ON r.status = 'online'
 WHERE r.id = ANY(@runtime_ids::uuid[])
   AND r.visibility IN ('public', 'private')
-ORDER BY head.claim_rank ASC NULLS LAST, a.id;
+ORDER BY COALESCE(regular.claim_rank, fair.claim_rank) ASC NULLS LAST, a.id;
 
 -- name: NextDeferredTaskFireAtForRuntimes :one
 -- Returns the next future deferred task for a daemon's authorized runtime set,

@@ -115,6 +115,13 @@ type AgentMcpServer struct {
 	CreatedAt pgtype.Timestamptz `json:"created_at"`
 }
 
+type AgentProjectAdmission struct {
+	AgentID     pgtype.UUID `json:"agent_id"`
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	Limits      []byte      `json:"limits"`
+	LastProject pgtype.Text `json:"last_project"`
+}
+
 type AgentRuntime struct {
 	ID                 pgtype.UUID        `json:"id"`
 	WorkspaceID        pgtype.UUID        `json:"workspace_id"`
@@ -776,6 +783,17 @@ type ChatWakeup struct {
 	LastError         pgtype.Text        `json:"last_error"`
 	CreatedAt         pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt         pgtype.Timestamptz `json:"updated_at"`
+}
+
+type ClaimableAgentTask struct {
+	ID             pgtype.UUID `json:"id"`
+	AgentID        pgtype.UUID `json:"agent_id"`
+	RuntimeID      pgtype.UUID `json:"runtime_id"`
+	IssueID        pgtype.UUID `json:"issue_id"`
+	ChatSessionID  pgtype.UUID `json:"chat_session_id"`
+	AutopilotRunID pgtype.UUID `json:"autopilot_run_id"`
+	Context        []byte      `json:"context"`
+	ClaimRank      int32       `json:"claim_rank"`
 }
 
 type CliLoginCode struct {
