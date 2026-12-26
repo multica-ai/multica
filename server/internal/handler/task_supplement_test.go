@@ -526,7 +526,7 @@ func TestTaskSupplementTimestampOrderAndCommentIDTieBreak(t *testing.T) {
 			}
 			dbfx.Exec(t, `UPDATE task_supplement SET created_at = $2 WHERE comment_id = $1`, first.ID, firstTime)
 			dbfx.Exec(t, `UPDATE task_supplement SET created_at = $2 WHERE comment_id = $1`, second.ID, secondTime)
-			rows, err := testHandler.Queries.ListTaskSupplementMetadata(context.Background(), db.ListTaskSupplementMetadataParams{
+			rows, err := testHandler.Queries.ListTaskSupplementCommentIDs(context.Background(), db.ListTaskSupplementCommentIDsParams{
 				WorkspaceID: parseUUID(testWorkspaceID), TaskIds: []pgtype.UUID{parseUUID(fixture.taskID)},
 			})
 			if err != nil || len(rows) != 1 {
