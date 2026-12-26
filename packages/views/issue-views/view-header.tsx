@@ -229,7 +229,8 @@ export function IssueViewHeader({
   const activeViewName = activeBuiltin ? builtinLabel(activeBuiltin) : activeView?.name;
   // Under Multica 1.0, built-in issue views are fixed by the Issues sidebar
   // section (no individual star/unstar); only custom saved views toggle.
-  const starId = v1Enabled
+  // No project is reached through the Work tree, never the starred list.
+  const starId = v1Enabled || activeBuiltin === "no_project"
     ? activeView && !activeBuiltin
       ? savedViewItemId(activeView.id)
       : null
