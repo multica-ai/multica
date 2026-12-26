@@ -319,13 +319,19 @@ type taskMessage struct {
 func taskMessageFields(payload any) taskMessage {
 	switch p := payload.(type) {
 	case protocol.TaskMessagePayload:
+		if p.Subagent != nil {
+			return taskMessage{}
+		}
 		return taskMessage{msgType: p.Type, tool: p.Tool, content: p.Content, input: p.Input}
 	case *protocol.TaskMessagePayload:
-		if p == nil {
+		if p == nil || p.Subagent != nil {
 			return taskMessage{}
 		}
 		return taskMessage{msgType: p.Type, tool: p.Tool, content: p.Content, input: p.Input}
 	case map[string]any:
+		if p["subagent"] != nil {
+			return taskMessage{}
+		}
 		var m taskMessage
 		m.msgType, _ = p["type"].(string)
 		m.tool, _ = p["tool"].(string)

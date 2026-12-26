@@ -80,6 +80,8 @@ O diagrama abaixo mapeia todas as transições de estado no ciclo de vida de uma
 
 ![Registro de execução: linha do tempo de status, resumo do agente e chamadas individuais de ferramentas](/images/docs/task-transcript.webp)
 
+Quando o runtime do Hermes informa sessões filhas via ACP v1, o registro da execução agrupa a atividade por subagente. Expanda um subagente para ver mensagens, planos e chamadas de ferramentas. Os registros pertencem à execução atual, sem criar outra tarefa nem alterar a resposta do agente principal.
+
 <Callout type="warning">
 Alterar o responsável ou o status de uma tarefa não interrompe uma execução que já começou; para interrompê-la, pare-a no registro de execução. Excluir uma tarefa cancela suas execuções ativas.
 </Callout>

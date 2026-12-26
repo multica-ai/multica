@@ -13,6 +13,8 @@ import (
 	"log/slog"
 	"strings"
 	"time"
+
+	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
 // Backend is the unified interface for executing prompts via coding agents.
@@ -326,6 +328,7 @@ type Session struct {
 type MessageType string
 
 const (
+	MessageSubagent   MessageType = "subagent" // Child association or state snapshot.
 	MessageText       MessageType = "text"
 	MessageThinking   MessageType = "thinking"
 	MessageToolUse    MessageType = "tool-use"
@@ -338,6 +341,7 @@ const (
 
 // Message is a unified event emitted by an agent during execution.
 type Message struct {
+	Subagent  *protocol.TaskSubagent
 	Type      MessageType
 	Content   string         // text content (Text, Error, Log)
 	Tool      string         // tool name (ToolUse, ToolResult)

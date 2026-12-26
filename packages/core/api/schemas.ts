@@ -2960,12 +2960,21 @@ export const AgentTaskPageSchema = z.object({
 // field to "unknown" is the correct loss; deleting the run is not. Every other
 // field keeps a default for the same reason.
 export const TaskMessagePayloadSchema = z.object({
+  subagent: z.object({
+    session_id: z.string().catch(""),
+    parent_session_id: z.string().catch(""),
+    title: z.string().optional().catch(undefined),
+    state: z.string().optional().catch(undefined),
+    stop_reason: z.string().optional().catch(undefined),
+    event: z.string().optional().catch(undefined),
+    message_id: z.string().optional().catch(undefined),
+  }).optional().catch(undefined),
   call_id: z.string().optional().catch(undefined),
   task_id: z.string().default(""),
   issue_id: z.string().default(""),
   chat_session_id: z.string().optional(),
   seq: z.number().default(0),
-  type: z.enum(["text", "thinking", "tool_use", "tool_result", "error"]).catch("text"),
+  type: z.enum(["text", "thinking", "tool_use", "tool_result", "error", "subagent"]).catch("text"),
   tool: z.string().optional(),
   content: z.string().optional(),
   input: z.record(z.string(), z.unknown()).optional(),

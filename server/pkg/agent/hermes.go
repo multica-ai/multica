@@ -577,6 +577,7 @@ func (b *hermesBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 	supplements := newHermesSupplementSession()
 
 	c := &hermesClient{
+		subagents:                  &acpSubagents{root: opts.ResumeSessionID},
 		cfg:                        b.cfg,
 		stdin:                      stdin,
 		pending:                    make(map[int]*pendingRPC),
@@ -594,6 +595,10 @@ func (b *hermesBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 			}
 		},
 		onMessage: func(msg Message) {
+			if msg.Subagent != nil {
+				trySend(msgCh, msg)
+				return
+			}
 			if !streamingCurrentTurn.Load() {
 				return
 			}
@@ -700,7 +705,7 @@ func (b *hermesBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 				"name":    "multica-agent-sdk",
 				"version": "0.2.0",
 			},
-			"clientCapabilities": map[string]any{},
+			"clientCapabilities": map[string]any{"subagents": struct{}{}},
 		})
 		depSync.Finish(err == nil)
 		if err != nil {
@@ -970,7 +975,19 @@ func (b *hermesBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 				c.mergeUsage(pr.usage)
 			default:
 			}
-			waitForHermesNotificationQuiescence(runCtx, activity, readerDone)
+			if finalStatus == "completed" && acpStopReasonFailure("hermes", promptStopReason) == "" {
+				c.subagents.wait(runCtx, activity, readerDone, 2*time.Minute)
+				// Capture caller cancellation before pipe cleanup can cancel
+				// our own context or the child sends its last idle update.
+				switch runCtx.Err() {
+				case context.Canceled:
+					finalStatus, finalError = "aborted", "execution cancelled"
+				case context.DeadlineExceeded:
+					finalStatus, finalError = "timeout", "hermes timed out waiting for notifications"
+				}
+			} else {
+				waitForHermesNotificationQuiescence(runCtx, activity, readerDone)
+			}
 		}
 
 		duration := time.Since(startTime)
@@ -1079,6 +1096,20 @@ func (b *hermesBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 		// surfaced Result.Error string as the backend-agnostic path (#6083).
 		if finalStatus == "failed" && opts.ResumeSessionID != "" && providerErr.isPoisonedHistory() {
 			resumeRejected = true
+		}
+
+		// Check after EOF: an idle snapshot can arrive during the pipe drain.
+		// An incomplete observation is a run error, never a claim about the
+		// child's outcome. Child-reported errors do not fail the parent.
+		if c.subagents.pending.Load() > 0 {
+			for _, child := range c.subagents.children {
+				if child.info.State != "idle" {
+					child.emit(c, Message{Type: MessageSubagent}, "disconnected", "")
+				}
+			}
+			if finalStatus == "completed" {
+				finalStatus, finalError = "failed", "hermes stopped before all subagents reported idle. Remaining activity is unknown"
+			}
 		}
 
 		// Build usage map.
@@ -1195,6 +1226,7 @@ type hermesPromptResult struct {
 }
 
 type hermesClient struct {
+	subagents    *acpSubagents // Set only by backends that advertise ACP v1 subagents.
 	cfg          Config
 	stdin        interface{ Write([]byte) (int, error) }
 	writeMu      sync.Mutex // serialises stdin.Write calls across goroutines
@@ -1537,6 +1569,15 @@ func (c *hermesClient) handleAgentRequest(raw map[string]json.RawMessage) {
 		}
 		resp = map[string]any{"jsonrpc": "2.0", "id": json.RawMessage(rawID), "result": result}
 	case "session/request_permission":
+		if s := c.subagents; s != nil {
+			var request struct {
+				SessionID string `json:"sessionId"`
+			}
+			if json.Unmarshal(raw["params"], &request) != nil || (request.SessionID != "" && !s.owns(request.SessionID)) {
+				resp = map[string]any{"jsonrpc": "2.0", "id": rawID, "error": map[string]any{"code": -32602, "message": "unannounced session"}}
+				break
+			}
+		}
 		selector := c.selectPermission
 		if selector == nil {
 			selector = selectACPPermissionOption
@@ -1916,6 +1957,16 @@ func (c *hermesClient) handleResponse(raw map[string]json.RawMessage) {
 		_ = json.Unmarshal(errData, &rpcErr)
 		pr.ch <- rpcResult{err: &acpRPCError{Method: pr.method, Code: rpcErr.Code, Message: rpcErr.Message, Data: acpErrorDataDetail(rpcErr.Data)}}
 	} else {
+		// Resolve on the reader before the next frame can arrive. Resume
+		// may announce live children before its response (unlike load).
+		if s := c.subagents; s != nil && (pr.method == "session/new" || pr.method == "session/resume") {
+			if id, _ := resolveHermesResumedSessionID(s.root, raw["result"]); id != s.root {
+				s.root = id
+				s.children = nil
+				s.pending.Store(0)
+				s.active.Store(0)
+			}
+		}
 		// If this is a prompt response, extract usage and stop reason.
 		if pr.method == "session/prompt" && !pr.command {
 			c.extractPromptResult(raw["result"])
@@ -1987,7 +2038,7 @@ func parseACPModelIDFromMeta(meta json.RawMessage) string {
 func (c *hermesClient) handleNotification(raw map[string]json.RawMessage) {
 	var method string
 	_ = json.Unmarshal(raw["method"], &method)
-	if c.onNotification != nil {
+	if c.onNotification != nil && c.subagents == nil {
 		c.onNotification(method, raw["params"])
 	}
 
@@ -1999,14 +2050,22 @@ func (c *hermesClient) handleNotification(raw map[string]json.RawMessage) {
 		SessionID string          `json:"sessionId"`
 		Update    json.RawMessage `json:"update"`
 	}
-	if p, ok := raw["params"]; ok {
-		_ = json.Unmarshal(p, &params)
-	}
-	if len(params.Update) == 0 {
+	if json.Unmarshal(raw["params"], &params) != nil || len(params.Update) == 0 {
 		return
 	}
 
 	updateType, updateData := normalizeACPUpdate(params.Update)
+	if c.subagents != nil {
+		if c.routeChild(params.SessionID, updateType, updateData) {
+			if c.onActivity != nil && c.subagents.owns(params.SessionID) {
+				c.onActivity()
+			}
+			return
+		}
+		if c.onNotification != nil {
+			c.onNotification(method, raw["params"])
+		}
+	}
 	if c.acceptNotification != nil && !c.acceptNotification(updateType) {
 		return
 	}
@@ -2061,6 +2120,14 @@ func normalizeACPUpdate(data json.RawMessage) (string, json.RawMessage) {
 func normalizeACPUpdateType(t string) string {
 	key := strings.ToLower(strings.ReplaceAll(strings.ReplaceAll(strings.TrimSpace(t), "_", ""), "-", ""))
 	switch key {
+	case "subagentupdate":
+		return "subagent_update"
+	case "sessionmessage":
+		return "session_message"
+	case "sessionmessagechunk":
+		return "session_message_chunk"
+	case "plan":
+		return "plan"
 	case "agentmessagechunk":
 		return "agent_message_chunk"
 	case "agentthoughtchunk":

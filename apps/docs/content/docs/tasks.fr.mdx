@@ -80,6 +80,8 @@ Le schéma ci-dessous présente chaque transition du cycle de vie d'une exécuti
 
 ![Enregistrement d'exécution : chronologie des états, résumé de l'agent et appels d'outils individuels](/images/docs/task-transcript.webp)
 
+Quand le moteur Hermes signale des sessions enfants via ACP v1, le journal d’exécution regroupe les activités par sous-agent. Dépliez un sous-agent pour consulter ses messages, ses plans et ses appels d’outils. Ces entrées restent dans cette exécution sans créer de nouvelle tâche ni modifier la réponse du parent.
+
 <Callout type="warning">
 Changer l'assigné ou le statut d'une tâche n'arrête pas une exécution déjà démarrée. Pour en interrompre une, arrêtez-la dans le journal d'exécution. Supprimer une tâche annule ses exécutions actives.
 </Callout>

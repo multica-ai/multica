@@ -103,7 +103,7 @@ export function pickStageKeys(
   let latest: Partial<TaskMessagePayload> | null = null;
   for (let i = taskMessages.length - 1; i >= 0; i--) {
     const m = taskMessages[i];
-    if (m && m.type !== "error" && m.type !== "tool_result") {
+    if (m && !m.subagent && m.type !== "subagent" && m.type !== "error" && m.type !== "tool_result") {
       latest = m;
       break;
     }

@@ -240,6 +240,8 @@ detects every supported CLI on a machine, and different agents in one workspace 
 | Amp | `amp` | Factory Droid | `droid` |
 | ZCode | `zcode` / ZCode Desktop | | |
 
+When a Hermes runtime reports child sessions over ACP v1, the run log groups each subagent’s activity separately.
+
 Gemini CLI is not supported; it was removed from the built-in tools.
 
 How they differ — models, MCP, session resume, steering, and skills — is in

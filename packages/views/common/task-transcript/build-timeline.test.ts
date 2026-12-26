@@ -20,6 +20,27 @@ function message(seq: number, type: TaskMessagePayload["type"], content?: string
 }
 
 describe("task transcript timeline", () => {
+  it("never joins adjacent text across tasks, sessions or message IDs", () => {
+    const subagent = { session_id: "a", parent_session_id: "root", message_id: "1" };
+    const child = { ...message(2, "text", "one"), subagent };
+    expect(buildTimeline([
+      message(1, "text", "parent"), child,
+      { ...child, seq: 3, task_id: "retry", content: "two" },
+      { ...child, seq: 4, task_id: "retry", content: "three", subagent: { ...subagent, message_id: "2" } },
+    ]).map((item) => item.content)).toEqual(["parent", "one", "two", "three"]);
+  });
+
+  it("orders replayed session messages and applies replacements without mutating a cached chunk", () => {
+    const child = { session_id: "a", parent_session_id: "root", message_id: "1" };
+    const start = { ...message(1, "subagent", "start"), subagent: { ...child, event: "session_message" } };
+    const chunk = { ...message(3, "subagent", " end"), subagent: { ...child, event: "session_message_chunk" } };
+    const rows = [chunk, message(2, "text", "parent"), start];
+    expect(buildTimeline(rows).map((row) => row.content)).toEqual(["start end", "parent"]);
+    expect(buildTimeline(rows)[0]?.content).toBe("start end");
+    expect(buildTimeline([...rows, { ...start, seq: 4, content: "edited" }])[0]?.content).toBe("edited");
+    expect(buildTimeline([start])[0]?.content).toBe("start");
+  });
+
   it("merges adjacent text and thinking fragments split by streaming flushes", () => {
     const items = buildTimeline([
       message(2, "text", "world"),

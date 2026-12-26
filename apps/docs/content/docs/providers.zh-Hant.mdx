@@ -53,6 +53,8 @@ Multica 支援 31 款 AI 程式設計工具。它不替代你在用的工具：�
 | ZeroClaw | `zeroclaw` | ✓ | — | — | — |
 | ZCode | `zcode` / ZCode Desktop | ✓ | ✓ | ✓ | `.zcode/skills/` |
 
+如果 Hermes 執行階段透過 ACP v1 回報子工作階段，執行記錄會依子 AI 代理分組。 父 AI 代理回覆時，子 AI 代理可能仍在工作。Multica 最多再等兩分鐘，讓子 AI 代理回報閒置狀態。執行逾時會提早結束等待。狀態未確認時只短暫等待。如果追蹤提早結束，執行記錄會標示追蹤不完整，子 AI 代理的結果仍未確認。
+
 <Callout type="info">
 不支援 Gemini CLI。它已從內建工具中移除，把 Gemini 列為 Multica 可執行工具的頁面資訊已經過時。
 </Callout>

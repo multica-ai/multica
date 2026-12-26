@@ -235,6 +235,8 @@ Multica はモデルを同梱していません。インストールと認証を
 | Amp | `amp` | Factory Droid | `droid` |
 | ZCode | `zcode` / ZCode Desktop | | |
 
+Hermes ランタイムが ACP v1 で子セッションを報告すると、実行ログがサブエージェントごとにまとまります。
+
 Gemini CLI には対応していません。組み込みツールから削除されました。
 
 モデル、MCP、セッションの再開、割り込み、スキルなどの違いは[プロバイダー](https://multica.ai/docs/ja/providers)をご覧ください。

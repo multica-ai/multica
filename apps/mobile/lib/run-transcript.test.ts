@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { subagentStatus } from "@multica/core/agents/transcript";
 import { describe, expect, it } from "vitest";
 import type { TaskMessagePayload } from "@multica/core/types";
 import { AgentTaskSchema } from "@/data/schemas";
@@ -40,6 +41,20 @@ function message(seq: number, type: TaskMessagePayload["type"], content?: string
 }
 
 describe("historical run transcript", () => {
+  it("folds a child into one entry without merging adjacent parent text", () => {
+    const child = { session_id: "child", parent_session_id: "root" };
+    const rows = buildRunTranscriptEntries([
+      { ...message(1, "subagent"), subagent: { ...child, event: "state" } },
+      { ...message(2, "text", "notes"), subagent: child },
+      message(3, "text", "answer"),
+      { ...message(4, "subagent"), subagent: { ...child, event: "state", state: "idle" } },
+    ]);
+    expect(rows).toMatchObject([
+      { kind: "subagent", child: { state: "idle" }, entries: [{ message: { content: "notes" } }] },
+      { kind: "message", message: { content: "answer" } },
+    ]);
+  });
+
   it("pairs parallel same-name calls by ID when results finish in reverse order", () => {
     const callA = { ...message(1, "tool_use"), tool: "Bash", call_id: "A", input: { command: "test A" } };
     const callB = { ...message(2, "tool_use"), tool: "Bash", call_id: "B", input: { command: "test B" } };
@@ -146,6 +161,14 @@ describe("historical run transcript", () => {
     }))).toEqual({ reasonKey: "failure_reason.default", error: "Authorization: Bearer [REDACTED]" });
     expect(getRunDiagnostics(AgentTaskSchema.parse({ id: "task-1", status: "completed" }))).toBeNull();
   });
+});
+
+it("does not present a saved running snapshot as confirmed activity", () => {
+  const child = { session_id: "c", parent_session_id: "p", state: "running" };
+  expect(subagentStatus(child, true)).toBe("subagent_running");
+  expect(subagentStatus(child, false)).toBe("subagent_unknown");
+  expect(subagentStatus({ ...child, event: "disconnected" }, true)).toBe("subagent_unknown");
+  expect(subagentStatus({ ...child, state: "idle", stop_reason: "error" }, false)).toBe("subagent_error");
 });
 
 describe("run cancellation after schema parsing", () => {

@@ -12441,15 +12441,25 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 		var mu sync.Mutex
 		var pendingContent strings.Builder
 		var pendingType string
+		var pendingChild *protocol.TaskSubagent
 		var pendingAt time.Time
 		var batch []TaskMessageData
-		callIDToTool := map[string]string{}
+		type toolKey struct{ session, id string }
+		callIDToTool := map[toolKey]string{}
+		// Provider session IDs can be sensitive and can recur on retries.
+		sessionIDs := map[string]string{}
+		sessionID := func(raw string) string {
+			if sessionIDs[raw] == "" {
+				sessionIDs[raw] = uuid.NewString()
+			}
+			return sessionIDs[raw]
+		}
 		// Provider IDs can restart on a same-task retry (for example item_0).
 		// Allocate opaque transcript IDs per execution, including orphan results,
 		// so neither a retry nor a missing call can steal another call's result.
-		transcriptCallIDs := map[string]string{}
-		transcriptCallID := func(providerID string) string {
-			if providerID == "" {
+		transcriptCallIDs := map[toolKey]string{}
+		transcriptCallID := func(providerID toolKey) string {
+			if providerID.id == "" {
 				return ""
 			}
 			if id, ok := transcriptCallIDs[providerID]; ok {
@@ -12472,11 +12482,13 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 			batch = append(batch, TaskMessageData{
 				Seq:       int(s),
 				Type:      pendingType,
+				Subagent:  pendingChild,
 				Content:   pendingContent.String(),
 				CreatedAt: pendingAt,
 			})
 			pendingContent.Reset()
 			pendingType = ""
+			pendingChild = nil
 			pendingAt = time.Time{}
 		}
 
@@ -12491,17 +12503,19 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 			}
 		}
 
-		appendPending := func(messageType, content string, observedAt time.Time) {
+		appendPending := func(messageType, content string, child *protocol.TaskSubagent, observedAt time.Time) {
 			if content == "" {
 				return
 			}
 			mu.Lock()
 			defer mu.Unlock()
-			if pendingType != "" && pendingType != messageType {
+			sameSession := pendingChild == child || (pendingChild != nil && child != nil && *pendingChild == *child && child.Event == "")
+			if pendingType != "" && (pendingType != messageType || !sameSession) {
 				sealPendingLocked()
 			}
 			if pendingContent.Len() == 0 {
 				pendingType = messageType
+				pendingChild = child
 				pendingAt = observedAt
 			}
 			pendingContent.WriteString(content)
@@ -12617,7 +12631,27 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 				// can't be misattributed to backend silence.
 				observedAt := time.Now().UTC()
 				lastActivityAt.Store(int64(awakeclock.Now()))
+				key := toolKey{id: msg.CallID}
+				if msg.Subagent != nil {
+					child := *msg.Subagent
+					child.SessionID = sessionID(child.SessionID)
+					child.ParentSessionID = sessionID(child.ParentSessionID)
+					child.Title = redact.Text(child.Title)
+					child.State = redact.Text(child.State)
+					child.StopReason = redact.Text(child.StopReason)
+					if child.MessageID != "" {
+						child.MessageID = sessionID(child.MessageID)
+					}
+					key.session = child.SessionID
+					msg.Subagent = &child
+				}
 				switch msg.Type {
+				case agent.MessageSubagent:
+					mu.Lock()
+					sealPendingLocked()
+					batch = append(batch, TaskMessageData{Seq: int(msgSeq.Add(1)), Type: "subagent", Subagent: msg.Subagent, Content: msg.Content, CreatedAt: observedAt})
+					mu.Unlock()
+					flushFirstVisible()
 				case agent.MessageStatus:
 					// Persist the session/work_dir as soon as the backend
 					// reveals them. Without this, a daemon crash mid-run
@@ -12658,13 +12692,14 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 					mu.Lock()
 					sealPendingLocked()
 					if msg.CallID != "" {
-						callIDToTool[msg.CallID] = msg.Tool
+						callIDToTool[key] = msg.Tool
 					}
 					s := msgSeq.Add(1)
 					batch = append(batch, TaskMessageData{
 						Seq:       int(s),
 						Type:      "tool_use",
-						CallID:    transcriptCallID(msg.CallID),
+						CallID:    transcriptCallID(key),
+						Subagent:  msg.Subagent,
 						Tool:      msg.Tool,
 						CreatedAt: observedAt,
 						// Redact before the payload leaves this process, not
@@ -12700,14 +12735,15 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 					sealPendingLocked()
 					toolName := msg.Tool
 					if toolName == "" && msg.CallID != "" {
-						toolName = callIDToTool[msg.CallID]
+						toolName = callIDToTool[key]
 					}
 					s := msgSeq.Add(1)
 					taskLog.Info("tool_result observed", "seq", s, "tool", toolName, "call_id", msg.CallID)
 					batch = append(batch, TaskMessageData{
 						Seq:       int(s),
 						Type:      "tool_result",
-						CallID:    transcriptCallID(msg.CallID),
+						CallID:    transcriptCallID(key),
+						Subagent:  msg.Subagent,
 						Tool:      toolName,
 						Output:    output,
 						CreatedAt: observedAt,
@@ -12720,7 +12756,7 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 					mu.Unlock()
 					flushFirstVisible()
 				case agent.MessageThinking:
-					appendPending("thinking", msg.Content, observedAt)
+					appendPending("thinking", msg.Content, msg.Subagent, observedAt)
 					if msg.Content != "" {
 						flushFirstVisible()
 					}
@@ -12728,7 +12764,7 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 					if msg.Content != "" {
 						taskLog.Debug("agent", "text", truncateLog(msg.Content, 200))
 					}
-					appendPending("text", msg.Content, observedAt)
+					appendPending("text", msg.Content, msg.Subagent, observedAt)
 					if msg.Content != "" {
 						flushFirstVisible()
 					}
@@ -12740,6 +12776,7 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 					batch = append(batch, TaskMessageData{
 						Seq:       int(s),
 						Type:      "error",
+						Subagent:  msg.Subagent,
 						Content:   msg.Content,
 						CreatedAt: observedAt,
 					})

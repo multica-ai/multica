@@ -389,14 +389,25 @@ export interface ActivityCreatedPayload {
   entry: TimelineEntry;
 }
 
+export interface TaskSubagent {
+  session_id: string;
+  parent_session_id: string;
+  title?: string;
+  state?: string;
+  stop_reason?: string;
+  event?: string;
+  message_id?: string;
+}
+
 export interface TaskMessagePayload {
+  subagent?: TaskSubagent;
   /** Opaque tool-call identity, scoped to one backend execution. */
   call_id?: string;
   task_id: string;
   issue_id: string;
   chat_session_id?: string;
   seq: number;
-  type: "text" | "thinking" | "tool_use" | "tool_result" | "error";
+  type: "text" | "thinking" | "tool_use" | "tool_result" | "error" | "subagent";
   tool?: string;
   content?: string;
   input?: Record<string, unknown>;
