@@ -72,6 +72,17 @@ describe("api.listAgents", () => {
   });
 });
 
+describe("api.createComment", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("sends the comment's idempotency key as a header", async () => {
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => Response.json({}));
+    vi.stubGlobal("fetch", fetchMock);
+    await api.createComment("issue-1", "ping", { idempotencyKey: "key-1" });
+    expect(fetchMock.mock.calls[0]?.[1]?.headers).toMatchObject({ "Idempotency-Key": "key-1" });
+  });
+});
+
 // The server leaves guests out of the member list unless the caller declares
 // it can render them; useIsGuest reads the caller's own row from that list.
 describe("api.listMembers", () => {

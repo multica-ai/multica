@@ -793,7 +793,12 @@ class ApiClient {
   async createComment(
     issueId: string,
     content: string,
-    opts?: { parentId?: string; type?: string; attachmentIds?: string[] },
+    opts?: {
+      parentId?: string;
+      type?: string;
+      attachmentIds?: string[];
+      idempotencyKey?: string;
+    },
   ): Promise<Comment> {
     // Body shape mirrors backend `CreateCommentRequest`
     // (server/internal/handler/comment.go:165). `parent_id` is sent only
@@ -805,6 +810,9 @@ class ApiClient {
       EMPTY_COMMENT,
       {
         method: "POST",
+        ...(opts?.idempotencyKey
+          ? { headers: { "Idempotency-Key": opts.idempotencyKey } }
+          : {}),
         body: JSON.stringify({
           content,
           type: opts?.type ?? "comment",

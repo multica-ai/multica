@@ -15,6 +15,7 @@
  */
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type {
+  Comment,
   CreateIssueRequest,
   Issue,
   IssueReaction,
@@ -37,6 +38,11 @@ import { inboxKeys } from "@/data/queries/inbox";
 import { useAuthStore } from "@/data/auth-store";
 import { useWorkspaceStore } from "@/data/workspace-store";
 import { useFailedCommentsStore } from "@/data/stores/failed-comments-store";
+import {
+  createIdempotencyKey,
+  isSameComment,
+  type CommentRequest,
+} from "@/lib/comment-idempotency";
 import { shouldAcceptServerRevision } from "@/data/revision";
 import {
   advanceCommentRevision,
@@ -75,7 +81,15 @@ export type CreateCommentVars = {
    *  too. Mirrors web's `CommentInput.handleSubmit` `activeIds` derivation
    *  (`packages/views/issues/components/comment-input.tsx:76-78`). */
   attachmentIds?: string[];
+  /** One per comment; every attempt to send it reuses the key. Never the
+   *  `optimistic-*` id, which is a timestamp and changes on each attempt. */
+  idempotencyKey: string;
 };
+
+/** idempotencyKey → the request still sending it. At most one per key, so a
+ *  resend of a comment whose send is still in flight waits on that request
+ *  instead of racing it. */
+const commentSendsInFlight = new Map<string, Promise<Comment>>();
 
 export function useCreateComment(issueId: string) {
   const qc = useQueryClient();
@@ -83,8 +97,19 @@ export function useCreateComment(issueId: string) {
   const userId = useAuthStore((s) => s.user?.id ?? null);
 
   return useMutation({
-    mutationFn: ({ content, parentId, attachmentIds }: CreateCommentVars) =>
-      api.createComment(issueId, content, { parentId, attachmentIds }),
+    mutationFn: ({ content, parentId, attachmentIds, idempotencyKey }: CreateCommentVars) => {
+      const request = api.createComment(issueId, content, {
+        parentId,
+        attachmentIds,
+        idempotencyKey,
+      });
+      commentSendsInFlight.set(idempotencyKey, request);
+      return request.finally(() => {
+        if (commentSendsInFlight.get(idempotencyKey) === request) {
+          commentSendsInFlight.delete(idempotencyKey);
+        }
+      });
+    },
     onMutate: async ({ content, parentId }) => {
       const key = issueKeys.timeline(wsId, issueId);
       await qc.cancelQueries({ queryKey: key });
@@ -133,6 +158,7 @@ export function useCreateComment(issueId: string) {
           content: vars.content,
           parentId: vars.parentId,
           attachmentIds: vars.attachmentIds,
+          idempotencyKey: vars.idempotencyKey,
           error: err instanceof Error ? err.message : "Send failed",
         });
       }
@@ -141,15 +167,64 @@ export function useCreateComment(issueId: string) {
     // to keep its optimistic entry so the inline retry UI has something to
     // render against. The success refetch replaces the synthetic id with
     // the server-issued one (same ASC bottom position).
-    onSuccess: (comment) => {
+    onSuccess: (comment, _vars, ctx) => {
       if (wsId) {
         onIssueAuxiliaryRevision(qc, wsId, issueId, comment.issue_revision);
+      }
+      // Swap the optimistic row for the saved comment now, so it does not
+      // linger next to it when comment:created already arrived or the refetch
+      // below fails. A replayed key returns the same comment for every send of
+      // it, so drop the row instead when that comment is already shown.
+      const optimisticId = ctx?.optimistic?.id;
+      if (optimisticId && comment.id) {
+        qc.setQueryData<TimelineEntry[]>(issueKeys.timeline(wsId, issueId), (old) => {
+          if (!old) return old;
+          if (old.some((e) => e.type === "comment" && e.id === comment.id)) {
+            return old.filter((e) => e.id !== optimisticId);
+          }
+          return old.map((e) =>
+            e.id === optimisticId ? commentToTimelineEntry(comment) : e,
+          );
+        });
       }
       qc.invalidateQueries({
         queryKey: issueKeys.timeline(wsId, issueId),
       });
     },
   });
+}
+
+/**
+ * Prepares a comment sent from the composer. `restored` is the send whose
+ * text the composer put back after it failed; any other send passes `null`.
+ *
+ * Sending that restored text unchanged is the same comment, so it keeps the
+ * key: while that key's request is still in flight (a Retry tapped on the
+ * failed row) the composer waits on it instead of sending again; while it has
+ * a failed row, the resend replaces the row instead of stacking another. Once
+ * neither holds (the row was retried or discarded) the key is spent, and any
+ * other text was never that comment — both get a new key.
+ */
+export function prepareComposerComment(
+  qc: ReturnType<typeof useQueryClient>,
+  wsId: string | null,
+  issueId: string,
+  restored: CreateCommentVars | null,
+  request: CommentRequest,
+): { vars: CreateCommentVars; inFlight?: Promise<Comment> } {
+  if (restored && isSameComment(restored, request)) {
+    const key = restored.idempotencyKey;
+    const inFlight = commentSendsInFlight.get(key);
+    if (inFlight) return { vars: restored, inFlight };
+    const failedRows = Object.entries(useFailedCommentsStore.getState().failed).filter(
+      ([, failed]) => failed.idempotencyKey === key,
+    );
+    if (wsId && failedRows.length > 0) {
+      for (const [failedId] of failedRows) discardFailedComment(qc, wsId, issueId, failedId);
+      return { vars: { ...request, idempotencyKey: key } };
+    }
+  }
+  return { vars: { ...request, idempotencyKey: createIdempotencyKey() } };
 }
 
 /**

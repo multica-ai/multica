@@ -246,6 +246,7 @@ describe("useIssueRealtime comment:created over an in-flight send", () => {
     const emit = connect();
     const sending = useCreateComment(issueId).mutateAsync({
       content: confirmed.content,
+      idempotencyKey: "key-1",
     });
     await vi.waitFor(() => expect(api.createComment).toHaveBeenCalledOnce());
     expect(rows()).toEqual(["comment-1", expect.stringMatching(/^optimistic-/)]);
@@ -284,6 +285,7 @@ describe("useIssueRealtime comment:created over an in-flight send", () => {
     const emit = connect();
     const sending = useCreateComment(issueId).mutateAsync({
       content: confirmed.content,
+      idempotencyKey: "key-1",
     });
     await vi.waitFor(() => expect(api.createComment).toHaveBeenCalledOnce());
     const optimisticId = rows()?.[1];
