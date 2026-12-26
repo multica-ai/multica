@@ -887,3 +887,48 @@ func TestClaudeProcessWithClosedStdinIsNotAlive(t *testing.T) {
 		t.Fatal("process with closed stdin must not be alive")
 	}
 }
+
+func TestClaudeSessionTitlePreservesEarlyProviderError(t *testing.T) {
+	cfg := Config{BuiltinRuntime: true, CLIVersion: claudeCommandLifecycleMinVersion}
+	result := runClaudeFake(t, cfg, "early_result_before_init", ExecOptions{ThreadName: "Fixture title"})
+	if result.Status != "failed" || !strings.Contains(result.Error, "provider rejected resumed session") || strings.Contains(result.Error, "prompt written after the result") {
+		t.Fatalf("result = %+v, want the original provider error", result)
+	}
+}
+
+func TestClaudeSessionTitleFirstMainPromptOnly(t *testing.T) {
+	session := newClaudeSupplementSession(t.Context())
+	session.sessionTitle = "Fixture title"
+	for _, step := range []struct {
+		event, agentID, parent, title string
+	}{
+		{event: "UserPromptSubmit", agentID: "child-agent"},
+		{event: "UserPromptSubmit", parent: "child-tool"},
+		{event: "PreToolUse"},
+		{event: "UserPromptSubmit", title: "Fixture title"},
+		{event: "UserPromptSubmit"},
+	} {
+		var output bytes.Buffer
+		msg := claudeSupplementHook(step.event, step.agentID)
+		msg.ParentToolUseID = step.parent
+		handled, err := session.handleHook(msg, &output)
+		if err != nil || !handled {
+			t.Fatalf("hook %s handled=%t, err=%v", step.event, handled, err)
+		}
+		var frame struct {
+			Response struct {
+				Response struct {
+					HookSpecificOutput struct {
+						SessionTitle string `json:"sessionTitle"`
+					} `json:"hookSpecificOutput"`
+				} `json:"response"`
+			} `json:"response"`
+		}
+		if err := json.Unmarshal(output.Bytes(), &frame); err != nil {
+			t.Fatal(err)
+		}
+		if got := frame.Response.Response.HookSpecificOutput.SessionTitle; got != step.title {
+			t.Fatalf("hook %s title = %q, want %q", step.event, got, step.title)
+		}
+	}
+}
