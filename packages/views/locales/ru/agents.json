@@ -79,7 +79,11 @@
     "task_count_one": "{{count}} запуск",
     "task_count_other": "{{count}} запуска",
     "task_count_few": "{{count}} запуска",
-    "task_count_many": "{{count}} запусков"
+    "task_count_many": "{{count}} запусков",
+    "queued_count_one": "{{count}} в очереди",
+    "queued_count_other": "{{count}} в очереди",
+    "queued_count_few": "{{count}} в очереди",
+    "queued_count_many": "{{count}} в очереди"
   },
   "activity_tooltip": {
     "last_7_days": "Последние 7 дней",

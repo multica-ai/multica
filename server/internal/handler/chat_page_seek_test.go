@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -19,6 +20,16 @@ type chatPageQuery struct {
 func (q *chatPageQuery) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
 	q.sql = sql
 	return q.DBTX.Query(ctx, sql, args...)
+}
+
+func (q *chatPageQuery) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
+	q.sql = sql
+	return q.DBTX.QueryRow(ctx, sql, args...)
+}
+
+func (q *chatPageQuery) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+	q.sql = sql
+	return q.DBTX.Exec(ctx, sql, args...)
 }
 
 func TestChatPageGenericPlanSeeksToCursor(t *testing.T) {

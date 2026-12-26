@@ -14,7 +14,7 @@ import { DOCKED_PEEK_WIDTH, useIssueOpeningStore } from "./issue-opening-store";
 
 beforeEach(() => {
   storage.clear();
-  useIssueOpeningStore.setState({ openMode: "page", dockedPeekWidth: DOCKED_PEEK_WIDTH.default });
+  useIssueOpeningStore.setState({ newTabTarget: "create", openMode: "page", dockedPeekWidth: DOCKED_PEEK_WIDTH.default });
 });
 
 describe("issue opening preference", () => {
@@ -33,6 +33,23 @@ describe("issue opening preference", () => {
     storage.set("multica_issue_opening", JSON.stringify({ state, version: 0 }));
     await useIssueOpeningStore.persist.rehydrate();
     expect(useIssueOpeningStore.getState().openMode).toBe("page");
+  });
+
+  it("keeps the new-tab choice independent of the click action", async () => {
+    useIssueOpeningStore.getState().setNewTabTarget("issues");
+    useIssueOpeningStore.getState().setOpenMode("peek");
+    const saved = storage.get("multica_issue_opening")!;
+    useIssueOpeningStore.getState().setNewTabTarget("create");
+    storage.set("multica_issue_opening", saved);
+    await useIssueOpeningStore.persist.rehydrate();
+    expect(useIssueOpeningStore.getState()).toMatchObject({ newTabTarget: "issues", openMode: "peek" });
+  });
+
+  it.each([undefined, null, "unknown"])("opens a draft for missing or invalid new-tab settings: %j", async (newTabTarget) => {
+    const state = { newTabTarget, openMode: "peek", dockedPeekWidth: 600 };
+    storage.set("multica_issue_opening", JSON.stringify({ state, version: 0 }));
+    await useIssueOpeningStore.persist.rehydrate();
+    expect(useIssueOpeningStore.getState()).toMatchObject({ ...state, newTabTarget: "create" });
   });
 
   it("restores a clamped docked width from storage", async () => {

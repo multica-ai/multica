@@ -764,13 +764,13 @@ describe("issueIdentifierOptions", () => {
     expect(qc.getQueryData(issueKeys.detail(WS_ID, "issue-7"))).toMatchObject({ id: "issue-7" });
   });
 
-  it.each(["mention", "link"])("keeps detail invalidated when resolving a %s", async (source) => {
+  // A link refreshes the entry instead: see fetchIssueByRef.
+  it("keeps detail invalidated when resolving a mention", async () => {
     const key = issueKeys.detail(WS_ID, "issue-7");
     qc.setQueryData(key, { ...makeIssue(7), title: "Old" });
     await qc.invalidateQueries({ queryKey: key });
     installFakeIssueApi(vi.fn().mockResolvedValue(makeIssue(7)));
-    if (source === "mention") await qc.fetchQuery(issueIdentifierOptions(WS_ID, "MUL-7"));
-    else await fetchIssueByRef(qc, WS_ID, "MUL-7");
+    await qc.fetchQuery(issueIdentifierOptions(WS_ID, "MUL-7"));
     expect(qc.getQueryState(key)?.isInvalidated).toBe(true);
     const detail = await qc.fetchQuery({ queryKey: key, staleTime: Infinity, queryFn: async () => makeIssue(7) });
     expect(detail).toEqual(makeIssue(7));
@@ -910,6 +910,35 @@ describe("fetchIssueByRef", () => {
 
     // Both entries are there now, so another call is answered from the cache.
     await fetchIssueByRef(qc, WS_ID, issue.identifier);
+    expect(getIssue).toHaveBeenCalledTimes(1);
+  });
+
+  it("answers an identifier from the issue loaded by UUID", async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+    const issue = makeIssue(7);
+    const getIssue = vi.fn().mockResolvedValue(issue);
+    setApiInstance({ getIssue } as unknown as ApiClient);
+    qc.setQueryData(issueKeys.detail(WS_ID, issue.id), issue);
+
+    expect(await fetchIssueByRef(qc, WS_ID, issue.identifier)).toEqual(issue);
+    expect(getIssue).not.toHaveBeenCalled();
+    // An identifier URL resolves through this entry.
+    expect(qc.getQueryData(issueKeys.detail(WS_ID, issue.identifier))).toEqual(issue);
+  });
+
+  it("refreshes an invalidated UUID entry instead of keeping its outdated issue", async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+    const issue = makeIssue(7);
+    const getIssue = vi.fn().mockResolvedValue(issue);
+    setApiInstance({ getIssue } as unknown as ApiClient);
+    const outdated = { ...issue, title: "Outdated" };
+    qc.setQueryData(issueKeys.detail(WS_ID, issue.id), outdated);
+    qc.setQueryData(issueKeys.detail(WS_ID, issue.identifier), outdated);
+    await qc.invalidateQueries({ queryKey: issueKeys.all(WS_ID) });
+
+    expect(await fetchIssueByRef(qc, WS_ID, issue.identifier)).toEqual(issue);
+    expect(qc.getQueryData(issueKeys.detail(WS_ID, issue.id))).toEqual(issue);
+    expect(qc.getQueryData(issueKeys.detail(WS_ID, issue.identifier))).toEqual(issue);
     expect(getIssue).toHaveBeenCalledTimes(1);
   });
 });

@@ -20,6 +20,7 @@ import {
   CHANNEL_INTEGRATIONS,
   type ChannelIntegration,
   settingsHref,
+  showWecomInSettings,
 } from "./settings-navigation";
 import {
   useMessagingChannels,
@@ -58,13 +59,12 @@ export function ChannelsTab() {
   return (
     <SettingsTab title={t(($) => $.page.tabs.channels)} scope="workspace">
       <SettingsCard>
-        {CHANNEL_INTEGRATIONS.filter(
-          (id) =>
-            isAdmin ||
-            queries[id].data?.configured ||
-            queries[id].isPending ||
-            queries[id].isError,
-        ).map((id) => {
+        {CHANNEL_INTEGRATIONS.filter((id) => {
+          const query = queries[id];
+          if (query.isError) return true;
+          if (id === "wecom") return showWecomInSettings(queries.wecom.data);
+          return isAdmin || query.data?.configured || query.isPending;
+        }).map((id) => {
           const query = queries[id];
           const orphaned =
             isAdmin && agentsQuery.isSuccess

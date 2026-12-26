@@ -4162,3 +4162,67 @@ describe("GitHub star daemon relay client validation", () => {
     });
   });
 });
+
+describe("listRecentDesktopClients schema validation", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("parses valid desktop clients and ignores extra fields from newer servers", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          clients: [
+            {
+              os: "macos",
+              version: "0.18.0",
+              last_active_at: "2026-12-25T10:00:00Z",
+              arch: "arm64",
+            },
+          ],
+          extra_server_field: true,
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const client = new ApiClient("https://api.example.test");
+    const res = await client.listRecentDesktopClients();
+    expect(res.clients).toHaveLength(1);
+    expect(res.clients[0]).toMatchObject({
+      os: "macos",
+      version: "0.18.0",
+      last_active_at: "2026-12-25T10:00:00Z",
+    });
+  });
+
+  it("falls back to an empty list via parseWithFallback on malformed responses", async () => {
+    const malformedPayloads: unknown[] = [
+      null,
+      { clients: "not-an-array" },
+      { clients: [{ os: 123, version: "0.18.0", last_active_at: "2026-12-25T10:00:00Z" }] },
+      { clients: [{ os: "macos" }] },
+    ];
+    const fetchMock = vi.fn();
+    for (const payload of malformedPayloads) {
+      fetchMock.mockResolvedValueOnce(
+        new Response(JSON.stringify(payload), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+      );
+    }
+    // Missing `clients` field defaults to `[]` cleanly.
+    fetchMock.mockResolvedValueOnce(
+      new Response(JSON.stringify({}), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const client = new ApiClient("https://api.example.test");
+    for (let i = 0; i < malformedPayloads.length + 1; i++) {
+      expect(await client.listRecentDesktopClients()).toEqual({ clients: [] });
+    }
+  });
+});

@@ -2460,9 +2460,7 @@ func (h *Handler) resolveCommentTriggerEnqueue(ctx context.Context, issue db.Iss
 		return DispatchBlocked, ReasonInternalError
 	}
 	defer h.releaseCommentDeliveryObligation(ctx, obligation)
-	coverage, err := h.Queries.CommentDeliveryObligationCoverage(ctx, db.CommentDeliveryObligationCoverageParams{
-		WorkspaceID: issue.WorkspaceID, CommentID: triggerCommentID, AgentID: trigger.Agent.ID,
-	})
+	coverage, err := h.commentDeliveryCoverage(ctx, obligation)
 	if err != nil {
 		return DispatchDeferred, ReasonDeferred
 	}

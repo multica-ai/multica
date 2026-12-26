@@ -231,6 +231,12 @@ export interface IssueViewPreferenceChangedPayload {
 
 export interface AgentStatusPayload {
   agent: Agent;
+  /**
+   * Present and true on task-lifecycle status reconciliations where only
+   * `agent.status` and `agent.updated_at` changed. Clients can patch cached
+   * agent entries in place instead of refetching the workspace agent list.
+   */
+  status_only?: boolean;
 }
 
 export interface AgentCreatedPayload {

@@ -8450,7 +8450,14 @@ func (s *TaskService) publishAgentStatus(agent db.Agent) {
 		WorkspaceID: util.UUIDToString(agent.WorkspaceID),
 		ActorType:   "system",
 		ActorID:     "",
-		Payload:     map[string]any{"agent": agentToMap(agent)},
+		// ReconcileAgentStatus only mutates agent.status and updated_at via
+		// RefreshAgentStatusFromTasks. Flagging the event lets clients patch
+		// cached agent rows in place instead of refetching the full workspace
+		// agent list on every task start and completion.
+		Payload: map[string]any{
+			"agent":       agentToMap(agent),
+			"status_only": true,
+		},
 	})
 }
 
@@ -8795,6 +8802,7 @@ func (s *TaskService) NotifyTaskEnqueued(ctx context.Context, task db.AgentTaskQ
 func (s *TaskService) NotifyTaskFinished(task db.AgentTaskQueue) {
 	s.forgetTaskReclaim(task)
 	s.notifyRuntimeMayHaveWork(task.RuntimeID, "")
+	s.notifySubIssueRunsEnded(task)
 }
 
 // NotifyRuntimeCapacityChanged wakes a runtime's daemon after its
@@ -8827,6 +8835,7 @@ func (s *TaskService) notifyTasksFinished(tasks []db.AgentTaskQueue) {
 		seen[runtimeKey] = struct{}{}
 		s.notifyRuntimeMayHaveWork(task.RuntimeID, "")
 	}
+	s.notifySubIssueRunsEnded(tasks...)
 }
 
 // notifyTaskAvailable runs after a task has been inserted: bumps the

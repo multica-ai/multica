@@ -7,16 +7,18 @@ import { setApiInstance } from "../api";
 import type { ApiClient } from "../api/client";
 import type { WSClient } from "../api/ws-client";
 import { EMPTY_INBOX_FILTERS } from "../inbox/filters";
-import { useMarkInboxRead } from "../inbox/mutations";
+import { useArchiveInbox, useMarkInboxRead, useSnoozeInbox, useUnsnoozeInbox } from "../inbox/mutations";
 import {
   archivedInboxPagesOptions,
   deduplicateInboxItems,
   inboxKeys,
   inboxListOptions,
   isInboxRowKnownRead,
+  isIssueInboxKnownRead,
   snoozedInboxOptions,
   useInboxUnreadCount,
 } from "../inbox/queries";
+import { INBOX_REFRESH_DEBOUNCE_MS } from "../inbox/ws-updaters";
 import { createQueryClient } from "../query-client";
 import type { InboxItem, SnoozedInboxIssue } from "../types";
 import { COALESCED_REFRESH_WINDOW_MS } from "./coalesced-refresh";
@@ -433,7 +435,11 @@ describe("inbox:new list refresh (MUL-12286)", () => {
     mountShell();
     mountList();
     await advance(LATENCY_MS * 2);
-    const knownRead = () => isInboxRowKnownRead(qc, "ws-1", "seed");
+    const knownRead = () => {
+      const row = isInboxRowKnownRead(qc, "ws-1", "seed");
+      expect(isIssueInboxKnownRead(qc, "ws-1", "issue-seed")).toBe(row);
+      return row;
+    };
     expect(knownRead()).toBe(true);
 
     // A request already out when the notification arrives lands without it.
@@ -545,7 +551,7 @@ describe("inbox:new list refresh (MUL-12286)", () => {
     expect(list.result.current?.map((item) => item.id)).toEqual(["revived", "seed"]);
   });
 
-  it("lets the viewer's own read refresh at once and answer the wait", async () => {
+  it("lets the viewer's own read refresh first and answer the wait", async () => {
     const shell = mountShell();
     const list = mountList();
     await advance(LATENCY_MS * 2);
@@ -557,7 +563,7 @@ describe("inbox:new list refresh (MUL-12286)", () => {
     await advance(100);
     act(() => shell.result.current.markRead.mutate("first"));
     // The write, then the refresh it owes.
-    await advance(LATENCY_MS * 3);
+    await advance(LATENCY_MS * 3 + INBOX_REFRESH_DEBOUNCE_MS);
     expect(list.result.current?.map((item) => [item.id, item.read])).toEqual([
       ["second", false],
       ["first", true],
@@ -566,5 +572,153 @@ describe("inbox:new list refresh (MUL-12286)", () => {
     await advance(COALESCED_REFRESH_WINDOW_MS * 2);
     expect(started).toEqual({ "ws-1": 1 });
     expect(shell.result.current.unread).toBe(1);
+  });
+});
+
+describe("a write and its own event (MUL-12320)", () => {
+  const RESPONSE_MS = 40;
+  const until = new Date("2099-01-01T00:00:00Z");
+  const snoozedEntry: SnoozedInboxIssue = {
+    issue_id: "issue-snoozed",
+    item_id: "n-snoozed",
+    snoozed_until: until.toISOString(),
+    snoozed_at: "2026-09-11T00:00:00Z",
+    updates: 0,
+  };
+  const row = {
+    id: "n1",
+    workspace_id: "ws-1",
+    issue_id: "issue-1",
+    type: "new_comment",
+    title: "Issue 1",
+    read: false,
+    archived: false,
+    created_at: "2026-09-11T00:00:00Z",
+  } as InboxItem;
+  let qc: ReturnType<typeof createQueryClient>;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    focusManager.setFocused(true);
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    qc = createQueryClient();
+  });
+  afterEach(() => {
+    cleanup();
+    qc.clear();
+    focusManager.setFocused(undefined);
+    vi.useRealTimers();
+  });
+
+  const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+
+  async function mount() {
+    const requests = { list: 0, summary: 0, snoozed: 0 };
+    const server = { read: false, listMs: 0 };
+    const write = async () => {
+      await new Promise((resolve) => setTimeout(resolve, RESPONSE_MS));
+      server.read = true;
+      return { count: 1 };
+    };
+    setApiInstance({
+      // Answers with the state at the time the request arrived.
+      listInbox: async () => {
+        requests.list += 1;
+        const rows = [{ ...row, read: server.read }];
+        if (server.listMs > 0) await new Promise((resolve) => setTimeout(resolve, server.listMs));
+        return rows;
+      },
+      getInboxUnreadSummary: async () => { requests.summary += 1; return [{ workspace_id: "ws-1", count: 1 }]; },
+      listSnoozedInbox: async () => { requests.snoozed += 1; return [snoozedEntry]; },
+      markInboxRead: write,
+      archiveInbox: write,
+      snoozeInbox: write,
+      unsnoozeInbox: write,
+    } as unknown as ApiClient);
+    let emit: (msg: { type: string; payload: unknown }) => void = () => {};
+    const ws = {
+      on: () => () => {},
+      onAny: (handler: typeof emit) => { emit = handler; return () => {}; },
+      onReconnect: () => () => {},
+    } as unknown as WSClient;
+    const stores = { authStore: { getState: () => ({ user: { id: "u1" } }) } } as unknown as RealtimeSyncStores;
+    const { result } = renderHook(
+      () => {
+        useRealtimeSync(ws, stores);
+        useQuery(inboxListOptions("ws-1"));
+        useQuery(snoozedInboxOptions("ws-1"));
+        useInboxUnreadCount("ws-1");
+        return {
+          read: useMarkInboxRead(),
+          archive: useArchiveInbox(),
+          snooze: useSnoozeInbox(),
+          unsnooze: useUnsnoozeInbox(),
+        };
+      },
+      { wrapper: ({ children }: { children: ReactNode }) => <QueryClientProvider client={qc}>{children}</QueryClientProvider> },
+    );
+    await advance(0);
+    expect(requests).toEqual({ list: 1, summary: 1, snoozed: 1 });
+    Object.assign(requests, { list: 0, summary: 0, snoozed: 0 });
+    return { requests, server, writes: result.current, emit: (type: string, payload: unknown) => act(() => emit({ type, payload })) };
+  }
+  type Writes = Awaited<ReturnType<typeof mount>>["writes"];
+
+  const cases: { name: string; write: (writes: Writes) => void; events: [string, unknown][]; snoozed: number }[] = [
+    {
+      name: "a read",
+      write: (writes) => writes.read.mutate("n1"),
+      events: [["inbox:read", { item_id: "n1" }]],
+      snoozed: 0,
+    },
+    {
+      // The event alone would skip the snoozed list; the write asked for it.
+      name: "an archive",
+      write: (writes) => writes.archive.mutate("n1"),
+      events: [["inbox:archived", { item_id: "n1", issue_id: "issue-1" }]],
+      snoozed: 1,
+    },
+    {
+      name: "a snooze",
+      write: (writes) => writes.snooze.mutate({ id: "n1", until }),
+      events: [["inbox:snoozed", { item_id: "n1", issue_id: "issue-1" }], ["inbox:batch-read", { count: 0 }]],
+      snoozed: 1,
+    },
+    {
+      name: "an unsnooze",
+      write: (writes) => writes.unsnooze.mutate({ id: "n-snoozed" }),
+      events: [["inbox:unsnoozed", { item_id: "n-snoozed", issue_id: "issue-snoozed" }], ["inbox:batch-read", { count: 0 }]],
+      snoozed: 1,
+    },
+  ];
+  const timings = [
+    { when: "just after the response", eventAt: RESPONSE_MS + 3 },
+    { when: "just before the response", eventAt: RESPONSE_MS - 3 },
+    { when: "never", eventAt: null },
+  ];
+
+  it.each(cases.flatMap((c) => timings.map((timing) => ({ ...c, ...timing }))))(
+    "refetches once for $name whose event arrives $when",
+    async ({ write, events, snoozed, eventAt }) => {
+      const { requests, writes, emit } = await mount();
+      act(() => write(writes));
+      await advance(eventAt ?? RESPONSE_MS);
+      if (eventAt !== null) for (const [type, payload] of events) emit(type, payload);
+      await advance(INBOX_REFRESH_DEBOUNCE_MS * 3);
+      expect(requests).toEqual({ list: 1, summary: 1, snoozed });
+    },
+  );
+
+  it("does not show an older list response while the refetch waits", async () => {
+    const { server, writes } = await mount();
+    server.listMs = RESPONSE_MS;
+    act(() => writes.read.mutate("n1"));
+    await advance(RESPONSE_MS / 2);
+    // Reads the row before the write commits, and lands after it settled.
+    act(() => void qc.invalidateQueries({ queryKey: inboxKeys.list("ws-1") }));
+    for (let elapsed = 0; elapsed < INBOX_REFRESH_DEBOUNCE_MS * 3; elapsed += 10) {
+      expect(qc.getQueryData<InboxItem[]>(inboxKeys.list("ws-1"))?.[0]?.read).toBe(true);
+      await advance(10);
+    }
   });
 });

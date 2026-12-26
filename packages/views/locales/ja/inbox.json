@@ -69,6 +69,7 @@
     "needs_me_caught_up_hint": "質問、メンション、失敗があるとここに表示されます",
     "working_display_settings": "表示設定",
     "working_settings_title": "実行中ビュー",
+    "notifications_title": "通知",
     "working_compact_label": "コンパクト表示",
     "working_compact_hint": "1行表示でより多くのタスクを一覧",
     "working_workspace_label": "ワークスペース全体を表示",
@@ -152,6 +153,8 @@
     "autopilot_quota_blocked": "上限に達したため実行をブロックしました",
     "app_tool_calls_quota_blocked": "リセットされるまでエージェントはアプリのツールを実行できません",
     "children_done_stage": "ステージ {{stage}} のサブタスクがすべて終わりました",
+    "children_delivered": "サブタスクがすべて提出されました",
+    "children_stopped": "サブタスクが止まり、うち {{undelivered}} 件は未提出です",
     "autopilot_quota_not_run": "{{title}} は実行されませんでした"
   },
   "toasts": {

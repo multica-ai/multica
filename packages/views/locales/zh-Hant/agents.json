@@ -73,7 +73,8 @@
     "no_description": "暫無描述",
     "fallback_runtime_cloud": "雲端",
     "actions_aria": "行操作",
-    "task_count_other": "{{count}} 次執行"
+    "task_count_other": "{{count}} 次執行",
+    "queued_count_other": "{{count}} 排隊"
   },
   "activity_tooltip": {
     "last_7_days": "近 7 天",

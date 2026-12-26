@@ -71,6 +71,7 @@
     "needs_me_caught_up_hint": "Les questions, mentions et échecs apparaissent ici",
     "working_display_settings": "Paramètres d'affichage",
     "working_settings_title": "Vue en cours",
+    "notifications_title": "Notifications",
     "working_compact_label": "Vue compacte",
     "working_compact_hint": "Lignes simples pour afficher plus de tâches",
     "working_workspace_label": "Tout l'espace de travail",
@@ -154,6 +155,8 @@
     "autopilot_quota_blocked": "Exécution bloquée car la limite a été atteinte",
     "app_tool_calls_quota_blocked": "Les agents ne peuvent plus utiliser les outils d'apps avant la réinitialisation",
     "children_done_stage": "Sous-tâches de l’étape {{stage}} terminées",
+    "children_delivered": "Sous-tâches livrées",
+    "children_stopped": "Sous-tâches arrêtées, {{undelivered}} sans livraison",
     "autopilot_quota_not_run": "{{title}} ne s'est pas exécutée"
   },
   "toasts": {

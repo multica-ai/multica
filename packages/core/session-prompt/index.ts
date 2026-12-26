@@ -6,10 +6,17 @@ import { create } from "zustand";
  * Cards that slide into the bottom-right corner. The layout tour (`tour`)
  * holds it for its whole run, so no other card arrives in the middle of it.
  */
-export type CornerCard = "update" | "whats-new" | "star" | "trial" | "tour";
+export type CornerCard =
+  | "update"
+  | "desktop-handoff"
+  | "whats-new"
+  | "star"
+  | "trial"
+  | "tour";
 
 const CORNER_PRIORITY: Record<CornerCard, number> = {
   update: 0,
+  "desktop-handoff": 0,
   trial: 1,
   star: 2,
   "whats-new": 3,
