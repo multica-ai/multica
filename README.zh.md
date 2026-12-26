@@ -122,6 +122,7 @@ diff，全都挂在同一个任务下——没人需要重新捋一遍上下文�
 - **[人来验收](https://multica.ai/docs/zh/issues) →** 活先进入审核中，不直接进 main。上不上线你说了算。
 - **[收件箱](https://multica.ai/docs/zh/inbox) →** 只在智能体需要你拍板时提醒你，而不是每一步都来烦你。
 - **[重试与超时](https://multica.ai/docs/zh/tasks#失败与自动重试) →** 失败的运行会自己重试，或者停下来告诉你为什么。
+- **[项目甘特图](https://multica.ai/docs/zh/projects) →** 展开父任务查看已排期的子任务，或折叠它们以便浏览其他排期。
 
 ## 整套都归你
 

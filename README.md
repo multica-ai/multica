@@ -129,6 +129,7 @@ How it compares: [Linear and Jira](https://multica.ai/docs/compare/linear-jira) 
 - **[Review gates](https://multica.ai/docs/issues) →** Work lands in review, not in main. You decide what ships.
 - **[Inbox](https://multica.ai/docs/inbox) →** Get pinged when an agent needs a call, not for every step.
 - **[Retries and timeouts](https://multica.ai/docs/tasks#failures-and-automatic-retries) →** Failed runs retry on their own, or stop and tell you why.
+- **[Project Gantt](https://multica.ai/docs/projects) →** Expand a parent issue to see its scheduled sub-issues, or collapse it to focus on the rest of the timeline.
 
 ## Make it yours.
 
