@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  AlertCircle,
   Check,
   Copy,
   Crown,
@@ -47,6 +48,7 @@ import {
 } from "@multica/ui/components/ui/dialog";
 import { Badge } from "@multica/ui/components/ui/badge";
 import { Alert, AlertDescription, AlertTitle } from "@multica/ui/components/ui/alert";
+import { Skeleton } from "@multica/ui/components/ui/skeleton";
 import {
   AlertDialog,
   AlertDialogContent,
@@ -116,7 +118,9 @@ import { ObjectSectionEmpty } from "../../layout/object-page";
 import {
   SETTINGS_SEARCH_INPUT_CLASS,
   SettingsCard,
+  SettingsLoadError,
   SettingsReadOnlyNotice,
+  SettingsSkeleton,
   SettingsTab,
   SettingsViewTabs,
 } from "./settings-layout";
@@ -515,6 +519,107 @@ function ShareLinkRow({
   );
 }
 
+function isForbiddenError(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 403;
+}
+
+function ListRefreshError({
+  message,
+  retrying,
+  onRetry,
+}: {
+  message: string;
+  retrying: boolean;
+  onRetry: () => void;
+}) {
+  const { t } = useT("settings");
+  return (
+    <div
+      role="alert"
+      className="flex items-center justify-between gap-3 rounded-card border border-destructive/30 bg-destructive/5 px-4 py-2 text-caption text-foreground"
+    >
+      <div className="flex min-w-0 items-center gap-2">
+        <AlertCircle className="size-3.5 shrink-0 text-destructive" aria-hidden="true" />
+        <span className="min-w-0 text-pretty">{message}</span>
+      </div>
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        className="shrink-0"
+        disabled={retrying}
+        onClick={onRetry}
+      >
+        {t(($) => $.members.retry)}
+      </Button>
+    </div>
+  );
+}
+
+function MembersListSkeleton({ label }: { label: string }) {
+  return (
+    <SettingsSkeleton label={label}>
+      {Array.from({ length: 3 }).map((_, index) => (
+        <div key={index} className="flex items-center gap-3 px-4 py-3">
+          <Skeleton className="size-8 shrink-0 rounded-full" />
+          <div className="min-w-0 flex-1 space-y-1.5">
+            <Skeleton className="h-3.5 w-32 rounded-full" />
+            <Skeleton className="h-3 w-44 max-w-full rounded-full" />
+          </div>
+          <Skeleton className="hidden h-3 w-24 shrink-0 rounded-full @lg/members:block" />
+          <Skeleton className="h-3.5 w-16 shrink-0 rounded-full" />
+          <span className="size-7 shrink-0" aria-hidden="true" />
+        </div>
+      ))}
+    </SettingsSkeleton>
+  );
+}
+
+function InvitationsListSkeleton({
+  label,
+  canManage,
+}: {
+  label: string;
+  canManage: boolean;
+}) {
+  return (
+    <SettingsSkeleton label={label}>
+      {Array.from({ length: 2 }).map((_, index) => (
+        <div key={index} className="flex items-center gap-2 px-3 py-3 sm:gap-3 sm:px-4">
+          <Skeleton className="hidden size-8 shrink-0 rounded-full sm:block" />
+          <div className="min-w-0 flex-1 space-y-1.5">
+            <Skeleton className="h-3.5 w-44 max-w-full rounded-full" />
+            <Skeleton className="h-3 w-52 max-w-full rounded-full" />
+          </div>
+          {canManage ? (
+            <>
+              <Skeleton className="h-[var(--button-height-sm)] w-20 shrink-0 rounded-button-sm" />
+              <Skeleton className="size-[var(--button-height-sm)] shrink-0 rounded-button-sm" />
+            </>
+          ) : null}
+        </div>
+      ))}
+    </SettingsSkeleton>
+  );
+}
+
+function ShareLinksListSkeleton({ label }: { label: string }) {
+  return (
+    <SettingsSkeleton label={label}>
+      <div className="flex items-center gap-2 px-3 py-3 sm:gap-3 sm:px-4">
+        <Skeleton className="hidden size-8 shrink-0 rounded-full sm:block" />
+        <div className="min-w-0 flex-1 space-y-1.5">
+          <Skeleton className="h-3.5 w-36 max-w-full rounded-full" />
+          <Skeleton className="h-3 w-64 max-w-full rounded-full" />
+        </div>
+        <Skeleton className="h-3.5 w-12 shrink-0 rounded-full" />
+        <Skeleton className="h-[var(--button-height-sm)] w-20 shrink-0 rounded-button-sm" />
+        <Skeleton className="size-[var(--button-height-sm)] shrink-0 rounded-button-sm" />
+      </div>
+    </SettingsSkeleton>
+  );
+}
+
 export function MembersTab() {
   const { t } = useT("settings");
   const { t: billingT } = useT("billing");
@@ -527,12 +632,20 @@ export function MembersTab() {
   const navigation = useOptionalNavigation();
   const memberListQuery = useQuery(memberListOptions(wsId));
   const invitationListQuery = useQuery(invitationListOptions(wsId));
+  const hasMembers = memberListQuery.data !== undefined;
   const members = memberListQuery.data ?? [];
+  const membersInitialLoading = !hasMembers && !memberListQuery.isError;
+  const membersInitialError = !hasMembers && Boolean(memberListQuery.isError);
+  const membersRefreshError = hasMembers && Boolean(memberListQuery.isError);
+  const hasInvitations = invitationListQuery.data !== undefined;
   // Expiration doesn't publish a realtime event. A cached row must not
   // divert a fresh invitation to an expired personal link.
   const invitations = (invitationListQuery.data ?? []).filter(
     (inv) => Date.parse(inv.expires_at) > Date.now(),
   );
+  const invitationsInitialLoading = !hasInvitations && !invitationListQuery.isError;
+  const invitationsInitialError = !hasInvitations && Boolean(invitationListQuery.isError);
+  const invitationsRefreshError = hasInvitations && Boolean(invitationListQuery.isError);
   // An upgrade buys a seat for the invitation, so it waits until both lists
   // have loaded and the invitation is known to be sendable.
   const inviteChecksReady = memberListQuery.isSuccess && invitationListQuery.isSuccess;
@@ -639,9 +752,17 @@ export function MembersTab() {
   const ownerCount = members.filter((m) => m.role === "owner").length;
   // Only owners/admins may list share links; skip the request for plain
   // members (the server would 403) once the current member's role is known.
-  const { data: shareLinks = [], isPending: loadingLinks, isError: linksUnavailable } = useQuery(shareLinkListOptions(wsId, canManageWorkspace));
-  // With no reliable list, warn about rotation rather than silently replacing a link.
-  const replacing = linksUnavailable || shareLinks.length > 0;
+  const shareLinksQuery = useQuery(shareLinkListOptions(wsId, canManageWorkspace));
+  const hasShareLinks = shareLinksQuery.data !== undefined;
+  const shareLinks = shareLinksQuery.data ?? [];
+  const linksUnavailable = Boolean(shareLinksQuery.isError);
+  const shareLinksInitialLoading = canManageWorkspace && !hasShareLinks && !linksUnavailable;
+  const shareLinksInitialError = canManageWorkspace && !hasShareLinks && linksUnavailable;
+  const shareLinksRefreshError = canManageWorkspace && hasShareLinks && linksUnavailable;
+  const shareLinksForbidden = shareLinksInitialError && isForbiddenError(shareLinksQuery.error);
+  // With no confirmed empty list (still loading, failed, or stale after a
+  // refresh failure), warn about rotation rather than silently replacing a link.
+  const replacing = !hasShareLinks || linksUnavailable || shareLinks.length > 0;
   const linkTitle = replacing ? t(($) => $.members.replace_link) : t(($) => $.members.share_links_create_title);
   const billingEnabled = useFeatureEnabled(BILLING_WORKSPACE_SUBSCRIPTIONS_FLAG, false);
   const subscriptionSummary = useQuery({
@@ -1364,25 +1485,39 @@ export function MembersTab() {
   ];
   const inviteRoles: MemberRole[] = guestsEnabled ? ["member", "admin", "guest"] : ["member", "admin"];
   const guestInviteLocked = inviteRole === "guest" && !canAddGuests;
-  const views: { value: MembersView; label: string; count: number }[] = [
+  const views: { value: MembersView; label: string; count?: number }[] = [
     {
       value: "members",
       label: showGuestViews ? t(($) => $.members.all_label) : t(($) => $.members.members_label),
-      count: members.length,
+      count: hasMembers ? members.length : undefined,
     },
     ...(showGuestViews
       ? [
           {
             value: "seated" as const,
             label: t(($) => $.members.members_label),
-            count: members.length - guestCount,
+            count: hasMembers ? members.length - guestCount : undefined,
           },
-          { value: "guests" as const, label: t(($) => $.members.guests_label), count: guestCount },
+          {
+            value: "guests" as const,
+            label: t(($) => $.members.guests_label),
+            count: hasMembers ? guestCount : undefined,
+          },
         ]
       : []),
-    { value: "invitations", label: t(($) => $.members.pending_label), count: invitations.length },
+    {
+      value: "invitations",
+      label: t(($) => $.members.pending_label),
+      count: hasInvitations ? invitations.length : undefined,
+    },
     ...(canManageWorkspace
-      ? [{ value: "links" as const, label: t(($) => $.members.share_links_label), count: shareLinks.length }]
+      ? [
+          {
+            value: "links" as const,
+            label: t(($) => $.members.share_links_label),
+            count: hasShareLinks ? shareLinks.length : undefined,
+          },
+        ]
       : []),
   ];
   const activeView = views.some((item) => item.value === view) ? view : "members";
@@ -1469,72 +1604,156 @@ export function MembersTab() {
                 />
               </div>
             ) : activeView === "links" ? (
-              <Button variant="outline" size="sm" disabled={loadingLinks} onClick={() => setShareLinkOpen(true)}>
-                {!replacing && <Plus />}
-                {linkTitle}
-              </Button>
+              shareLinksInitialLoading ? (
+                <Skeleton
+                  aria-hidden="true"
+                  className="h-[var(--button-height-sm)] w-28 rounded-button-sm"
+                />
+              ) : shareLinksForbidden ? null : (
+                <Button variant="outline" size="sm" onClick={() => setShareLinkOpen(true)}>
+                  {!replacing && <Plus />}
+                  {linkTitle}
+                </Button>
+              )
             ) : null}
           </div>
         </div>
 
         {isPeopleView ? (
-          visibleMembers.length > 0 ? (
-            <SettingsCard>
-              {visibleMembers.map((m) => (
-                <div key={m.id}>
-                  <MemberRow
-                    member={m}
-                    canManage={canManageWorkspace}
-                    canManageOwners={isOwner}
-                    guestsEnabled={canAddGuests}
-                    projectNames={(m.project_ids ?? []).flatMap((id) => projectTitles.get(id) ?? [])}
-                    ownerCount={ownerCount}
-                    isSelf={m.user_id === user?.id}
-                    busy={memberActionId === m.id}
-                    onRoleChange={(role) => handleRoleChange(m, role)}
-                    onManageProjects={() => setProjectsDialog({ member: m, mode: "edit" })}
-                    onRemove={() => handleRemoveMember(m)}
-                  />
-                </div>
-              ))}
-            </SettingsCard>
-          ) : (
-            <ObjectSectionEmpty
-              icon={needle ? Search : Users}
-              description={needle ? t(($) => $.members.no_results) : t(($) => $.members.no_members)}
+          membersInitialLoading ? (
+            <MembersListSkeleton label={t(($) => $.members.loading_members)} />
+          ) : membersInitialError ? (
+            <SettingsLoadError
+              message={t(($) => $.members.members_load_failed)}
+              retryLabel={t(($) => $.members.retry)}
+              retrying={Boolean(memberListQuery.isFetching)}
+              onRetry={() => void memberListQuery.refetch()}
             />
+          ) : (
+            <div className="space-y-3">
+              {membersRefreshError ? (
+                <ListRefreshError
+                  message={t(($) => $.members.members_refresh_failed)}
+                  retrying={Boolean(memberListQuery.isFetching)}
+                  onRetry={() => void memberListQuery.refetch()}
+                />
+              ) : null}
+              {visibleMembers.length > 0 ? (
+                <SettingsCard>
+                  {visibleMembers.map((m) => (
+                    <div key={m.id}>
+                      <MemberRow
+                        member={m}
+                        canManage={canManageWorkspace}
+                        canManageOwners={isOwner}
+                        guestsEnabled={canAddGuests}
+                        projectNames={(m.project_ids ?? []).flatMap((id) => projectTitles.get(id) ?? [])}
+                        ownerCount={ownerCount}
+                        isSelf={m.user_id === user?.id}
+                        busy={memberActionId === m.id}
+                        onRoleChange={(role) => handleRoleChange(m, role)}
+                        onManageProjects={() => setProjectsDialog({ member: m, mode: "edit" })}
+                        onRemove={() => handleRemoveMember(m)}
+                      />
+                    </div>
+                  ))}
+                </SettingsCard>
+              ) : (
+                <ObjectSectionEmpty
+                  icon={needle ? Search : Users}
+                  description={needle ? t(($) => $.members.no_results) : t(($) => $.members.no_members)}
+                  action={
+                    needle ? (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => setMemberQuery("")}
+                      >
+                        {t(($) => $.members.clear_search)}
+                      </Button>
+                    ) : undefined
+                  }
+                />
+              )}
+            </div>
           )
         ) : activeView === "invitations" ? (
-          invitations.length > 0 ? (
-            <SettingsCard>
-              {invitations.map((inv) => (
-                <div key={inv.id}>
-                  <InvitationRow
-                    invitation={inv}
-                    canManage={canManageWorkspace}
-                    onRevoke={() => handleRevokeInvitation(inv)}
-                    busy={invitationActionId === inv.id}
-                  />
-                </div>
-              ))}
-            </SettingsCard>
+          invitationsInitialLoading ? (
+            <InvitationsListSkeleton
+              label={t(($) => $.members.loading_invitations)}
+              canManage={canManageWorkspace}
+            />
+          ) : invitationsInitialError ? (
+            <SettingsLoadError
+              message={t(($) => $.members.invitations_load_failed)}
+              retryLabel={t(($) => $.members.retry)}
+              retrying={Boolean(invitationListQuery.isFetching)}
+              onRetry={() => void invitationListQuery.refetch()}
+            />
           ) : (
-            <ObjectSectionEmpty icon={Mail} description={t(($) => $.members.no_invitations)} />
-          )
-        ) : shareLinks.length > 0 ? (
-          <SettingsCard>
-            {shareLinks.map((link) => (
-              <div key={link.id}>
-                <ShareLinkRow
-                  link={link}
-                  onRevoke={() => handleRevokeShareLink(link)}
-                  busy={shareLinkActionId === link.id}
+            <div className="space-y-3">
+              {invitationsRefreshError ? (
+                <ListRefreshError
+                  message={t(($) => $.members.invitations_refresh_failed)}
+                  retrying={Boolean(invitationListQuery.isFetching)}
+                  onRetry={() => void invitationListQuery.refetch()}
                 />
-              </div>
-            ))}
-          </SettingsCard>
+              ) : null}
+              {invitations.length > 0 ? (
+                <SettingsCard>
+                  {invitations.map((inv) => (
+                    <div key={inv.id}>
+                      <InvitationRow
+                        invitation={inv}
+                        canManage={canManageWorkspace}
+                        onRevoke={() => handleRevokeInvitation(inv)}
+                        busy={invitationActionId === inv.id}
+                      />
+                    </div>
+                  ))}
+                </SettingsCard>
+              ) : (
+                <ObjectSectionEmpty icon={Mail} description={t(($) => $.members.no_invitations)} />
+              )}
+            </div>
+          )
+        ) : shareLinksInitialLoading ? (
+          <ShareLinksListSkeleton label={t(($) => $.members.loading_share_links)} />
+        ) : shareLinksForbidden ? (
+          <SettingsLoadError message={t(($) => $.members.share_links_no_permission)} />
+        ) : shareLinksInitialError ? (
+          <SettingsLoadError
+            message={t(($) => $.members.share_links_load_failed)}
+            retryLabel={t(($) => $.members.retry)}
+            retrying={Boolean(shareLinksQuery.isFetching)}
+            onRetry={() => void shareLinksQuery.refetch()}
+          />
         ) : (
-          <ObjectSectionEmpty icon={Link} description={t(($) => $.members.no_share_links)} />
+          <div className="space-y-3">
+            {shareLinksRefreshError ? (
+              <ListRefreshError
+                message={t(($) => $.members.share_links_refresh_failed)}
+                retrying={Boolean(shareLinksQuery.isFetching)}
+                onRetry={() => void shareLinksQuery.refetch()}
+              />
+            ) : null}
+            {shareLinks.length > 0 ? (
+              <SettingsCard>
+                {shareLinks.map((link) => (
+                  <div key={link.id}>
+                    <ShareLinkRow
+                      link={link}
+                      onRevoke={() => handleRevokeShareLink(link)}
+                      busy={shareLinkActionId === link.id}
+                    />
+                  </div>
+                ))}
+              </SettingsCard>
+            ) : (
+              <ObjectSectionEmpty icon={Link} description={t(($) => $.members.no_share_links)} />
+            )}
+          </div>
         )}
       </section>
 

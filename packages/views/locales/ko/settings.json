@@ -1873,7 +1873,19 @@
     "save_projects": "저장",
     "toast_projects_updated": "프로젝트를 업데이트했습니다",
     "revoke_invitation_confirm": "초대 취소",
-    "remove_member_confirm": "멤버 제거"
+    "remove_member_confirm": "멤버 제거",
+    "retry": "다시 시도",
+    "clear_search": "검색 지우기",
+    "members_load_failed": "멤버를 불러오지 못했습니다.",
+    "members_refresh_failed": "멤버를 새로고침하지 못했습니다. 마지막으로 불러온 목록을 표시합니다.",
+    "invitations_load_failed": "대기 중인 초대를 불러오지 못했습니다.",
+    "invitations_refresh_failed": "대기 중인 초대를 새로고침하지 못했습니다. 마지막으로 불러온 목록을 표시합니다.",
+    "share_links_load_failed": "공용 링크를 불러오지 못했습니다.",
+    "share_links_refresh_failed": "공용 링크를 새로고침하지 못했습니다. 마지막으로 불러온 목록을 표시합니다.",
+    "share_links_no_permission": "워크스페이스 소유자와 관리자만 공용 링크를 볼 수 있습니다.",
+    "loading_members": "멤버 불러오는 중",
+    "loading_invitations": "대기 중인 초대 불러오는 중",
+    "loading_share_links": "공용 링크 불러오는 중"
   },
   "lark": {
     "section_title": "Lark",

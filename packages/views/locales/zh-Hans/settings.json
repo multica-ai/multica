@@ -2037,7 +2037,19 @@
     "save_projects": "保存",
     "toast_projects_updated": "已更新可访问的项目",
     "revoke_invitation_confirm": "撤销邀请",
-    "remove_member_confirm": "移除成员"
+    "remove_member_confirm": "移除成员",
+    "retry": "重试",
+    "clear_search": "清除搜索",
+    "members_load_failed": "无法加载成员列表。",
+    "members_refresh_failed": "刷新成员列表失败，当前显示上次加载的结果。",
+    "invitations_load_failed": "无法加载待接受的邀请。",
+    "invitations_refresh_failed": "刷新待接受邀请失败，当前显示上次加载的结果。",
+    "share_links_load_failed": "无法加载通用链接。",
+    "share_links_refresh_failed": "刷新通用链接失败，当前显示上次加载的结果。",
+    "share_links_no_permission": "只有工作区所有者和管理员可以查看通用链接。",
+    "loading_members": "正在加载成员",
+    "loading_invitations": "正在加载待接受邀请",
+    "loading_share_links": "正在加载通用链接"
   },
   "integrations": {
     "status_connected": "已连接",
