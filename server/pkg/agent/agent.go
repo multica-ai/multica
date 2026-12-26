@@ -66,6 +66,11 @@ type ExecOptions struct {
 	// a running turn gone quiet?"), so the two move independently. Currently
 	// honoured by the codex backend (GH #3262).
 	FirstTurnNoProgressTimeout time.Duration
+	// ClaudeFirstTurnTimeout fails a Claude turn whose model sends no output
+	// (no stream event, assistant message or result) this long after the turn
+	// starts. Zero disables it. The daemon sets it from
+	// MULTICA_CLAUDE_FIRST_TURN_TIMEOUT. See claude_first_turn.go.
+	ClaudeFirstTurnTimeout time.Duration
 	// IdleWatchdogTimeout optionally narrows the daemon's generic no-message
 	// watchdog for this execution. Zero keeps the daemon-wide window, and a
 	// value above that window cannot extend the global safety bound. The

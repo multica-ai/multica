@@ -312,6 +312,7 @@ API key と base URL の両方が空の場合、このレイヤーは無効に�
 | `MULTICA_OPENCODE_IDLE_WATCHDOG` | `10m` | OpenCode 専用の静穏しきい値 |
 | `MULTICA_CODEX_SEMANTIC_INACTIVITY_TIMEOUT` | idle と tool の予算のうち大きい方。デーモンの watchdog が無効なら `10m` | Codex のセマンティック静穏しきい値。Codex のタイマーはツールの実行中かどうかを判別できません。`MULTICA_AGENT_IDLE_WATCHDOG` が `0` でこの変数が未設定の場合、Codex は既定値の `10m` を使います。Codex の `clock.sleep`（最大 `12h`）中は、宣言された終了時刻に最大 `1m` を足した時点まで待ち、sleep 開始から少なくともこのしきい値は待ちます。 |
 | `MULTICA_CODEX_FIRST_TURN_TIMEOUT` | `0` | Codex 初回ターンの無進捗上限を明示的に上書き；`0` はデフォルトを維持。実効の初回ターン待機は依然として `MULTICA_CODEX_SEMANTIC_INACTIVITY_TIMEOUT` と全体の実行タイムアウトに制限される——`MULTICA_CODEX_SEMANTIC_INACTIVITY_TIMEOUT` をこの値より厳密に大きく（余裕を持たせて）設定すること。さもないと待機はその値で打ち切られ、モデルカタログの起動リトライがスキップされる。同値では不十分：セマンティックタイマーが先に起動するため、同値の場合でもリトライが失われることがある |
+| `MULTICA_CLAUDE_FIRST_TURN_TIMEOUT` | `5m` | Claude の各ターンがモデルの最初の出力（ストリームイベント、メッセージ、結果）を待つ上限。超えるとタイムアウトとして失敗し、タイムアウトと同じく再試行されます。`0` で無効。起動イベント、リクエストの再試行、エコーされたプロンプトは出力に数えません。出力が届いた後は idle watchdog に任せます |
 | `MULTICA_CODEX_HANDSHAKE_TIMEOUT` | `30s`、`thread/start`・`thread/resume`：`60s` | Codex app-server 起動ハンドシェイクの上限。明示的な値は両方の予算を一括で上書きします |
 | `MULTICA_CODEX_MEMORY` | オフ | `1`、`true`、`yes`、`on` のいずれかにすると、デーモンが管理する Codex の実行で Codex ネイティブのメモリを残します。既定では実行ごとにオフになります。[Codex のネイティブメモリとサブエージェント](/daemon-runtimes#codex-memory)を参照 |
 | `MULTICA_CODEX_MULTI_AGENT` | オフ | 値は同上。Codex ネイティブのサブエージェントを残します。親スレッドが終わった時点で実行は終了扱いになり、サブエージェントがまだ返していない結果は失われます |

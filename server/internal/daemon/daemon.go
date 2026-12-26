@@ -2392,6 +2392,7 @@ func (d *Daemon) run(ctx context.Context, healthLn net.Listener) error {
 		// tool-aware), so it needs the same treatment as tool_watchdog: without
 		// it the effective Codex budget is invisible until a timeout fires.
 		"codex_semantic_inactivity", d.cfg.CodexSemanticInactivityTimeout,
+		"claude_first_turn_timeout", d.cfg.ClaudeFirstTurnTimeout,
 		"max_concurrent_tasks", d.cfg.MaxConcurrentTasks,
 		"gc_enabled", d.cfg.GCEnabled,
 		"auto_update", d.cfg.AutoUpdateEnabled,
@@ -11277,6 +11278,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		Timeout:                    d.cfg.AgentTimeout,
 		SemanticInactivityTimeout:  d.cfg.CodexSemanticInactivityTimeout,
 		FirstTurnNoProgressTimeout: d.cfg.CodexFirstTurnNoProgressTimeout,
+		ClaudeFirstTurnTimeout:     d.cfg.ClaudeFirstTurnTimeout,
 		IdleWatchdogTimeout:        idleWatchdogTimeout,
 		HandshakeTimeout:           d.cfg.CodexHandshakeTimeout,
 		TurnInterruptTimeout:       d.cfg.CodexTurnInterruptTimeout,

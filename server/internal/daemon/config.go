@@ -192,6 +192,7 @@ type Config struct {
 	// can only shrink. A positive value raises (or lowers) that ceiling outright,
 	// for app-servers that are legitimately slow to their first event (GH #3262).
 	CodexFirstTurnNoProgressTimeout time.Duration
+	ClaudeFirstTurnTimeout          time.Duration // fail a Claude turn whose model sends no output this long after it starts (MULTICA_CLAUDE_FIRST_TURN_TIMEOUT, default agent.DefaultClaudeFirstTurnTimeout; 0 disables)
 	CodexHandshakeTimeout           time.Duration
 	CodexInheritUserHooks           bool
 	CodexHooksEnvOverride           bool
@@ -480,6 +481,13 @@ func LoadConfig(overrides Overrides) (Config, error) {
 
 	// 0 = unset: the codex backend keeps its default first-turn ceiling. A
 	// positive value is an explicit operator override (GH #3262 / #5959).
+	claudeFirstTurnTimeout, err := durationFromEnv("MULTICA_CLAUDE_FIRST_TURN_TIMEOUT", agent.DefaultClaudeFirstTurnTimeout)
+	if err != nil {
+		return Config{}, err
+	}
+	if claudeFirstTurnTimeout < 0 {
+		return Config{}, fmt.Errorf("MULTICA_CLAUDE_FIRST_TURN_TIMEOUT: must not be negative, got %s", claudeFirstTurnTimeout)
+	}
 	codexFirstTurnNoProgressTimeout, err := durationFromEnv("MULTICA_CODEX_FIRST_TURN_TIMEOUT", 0)
 	if err != nil {
 		return Config{}, err
@@ -783,6 +791,7 @@ func LoadConfig(overrides Overrides) (Config, error) {
 		AgentTimeout:                    agentTimeout,
 		CodexSemanticInactivityTimeout:  codexSemanticInactivityTimeout,
 		CodexFirstTurnNoProgressTimeout: codexFirstTurnNoProgressTimeout,
+		ClaudeFirstTurnTimeout:          claudeFirstTurnTimeout,
 		CodexHandshakeTimeout:           codexHandshakeTimeout,
 		CodexTurnInterruptTimeout:       codexTurnInterruptTimeout,
 		CodexThreadHandshakeTimeout:     codexThreadHandshakeTimeout,

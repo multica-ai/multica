@@ -123,6 +123,7 @@ func (b *claudeBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 		resultCh:      make(chan struct{}),
 		usage:         make(map[string]TokenUsage),
 		seenUsage:     make(map[string]struct{}),
+		firstTurn:     newClaudeFirstTurnWatch(opts.ClaudeFirstTurnTimeout),
 	}
 	// The daemon detects the CLI version, so the turn knows before any event
 	// arrives whether its prompt will report starting.
@@ -303,16 +304,39 @@ func (b *claudeBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 		// pendingAtStop is the background work still out when a cancel or
 		// timeout stops the process; stopping it ends that work.
 		pendingAtStop := ""
-		select {
-		case <-resultSeen:
-			endedAtDone = true
-		case <-proc.procDone:
-		case <-runCtx.Done():
-			cancelledOrTimedOut = true
-			pendingAtStop = turn.backgroundPending()
-			proc.terminate()
-			<-proc.procDone
+		// noOutputTimedOut: the model sent nothing within the first-turn
+		// window (claude_first_turn.go), so the daemon stopped the process.
+		noOutputTimedOut := false
+		firstTurnExpired := turn.firstTurn.expired()
+	wait:
+		for {
+			select {
+			case <-resultSeen:
+				endedAtDone = true
+			case <-proc.procDone:
+			case <-runCtx.Done():
+				cancelledOrTimedOut = true
+				pendingAtStop = turn.backgroundPending()
+				proc.terminate()
+				<-proc.procDone
+			case <-firstTurnExpired:
+				firstTurnExpired = nil
+				if !turn.firstTurn.claimTimeout() {
+					// Output arrived just as the timer fired.
+					continue wait
+				}
+				noOutputTimedOut = true
+				cancelledOrTimedOut = true
+				b.cfg.Logger.Warn(ClaudeFirstTurnNoOutputMarker,
+					"pid", proc.cmd.Process.Pid,
+					"timeout", opts.ClaudeFirstTurnTimeout.String(),
+				)
+				proc.terminate()
+				<-proc.procDone
+			}
+			break
 		}
+		turn.firstTurn.stop()
 		turn.endInitializer()
 		// Detach before reading the turn's state or waiting on its control
 		// writes: a pooled process keeps emitting after its result event.
@@ -468,6 +492,14 @@ func (b *claudeBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 			},
 			completionGuardError,
 		)
+		// The process exited because the daemon stopped it, which reads as a
+		// failure. Report what happened: a timeout, retried like the
+		// execution timeout, with what Claude reported while it waited.
+		if noOutputTimedOut && !sawResult && runErr == nil {
+			finalStatus = "timeout"
+			finalOutput = ""
+			finalError = turn.firstTurn.timeoutError()
+		}
 
 		// Attach the stderr tail to any non-empty failure message; callers
 		// upstream surface this as the task's error field, which is the only
@@ -607,6 +639,9 @@ type claudeTurn struct {
 	assistantEventCount      int
 	toolUseCount             int
 	unreadableAssistantCount int
+	// firstTurn fails the turn when the model sends no output in time; nil
+	// when disabled. See claude_first_turn.go.
+	firstTurn *claudeFirstTurnWatch
 	// coldStart is a freshly spawned process; promptSent is set just before
 	// the prompt is written. An error result on a cold start before the
 	// prompt went out is a startup failure (a rejected --resume), and belongs
@@ -644,6 +679,7 @@ type claudeTurnFinal struct {
 func (t *claudeTurn) handleMessage(msg claudeSDKMessage) {
 	t.mu.Lock()
 	t.eventCount++
+	t.firstTurn.observe(msg)
 	switch msg.Type {
 	case "stream_event":
 		if msg.ParentToolUseID == "" {
@@ -1390,6 +1426,13 @@ type claudeSDKMessage struct {
 
 	// system/informational fields
 	PromptSubmitOutcome *claudePromptSubmitOutcome `json:"prompt_submit_outcome,omitempty"`
+
+	// system api_retry fields: error_status is the HTTP status (a number, or
+	// null), error a short category such as "overloaded". Kept raw so another
+	// message type's differently shaped "error" never fails the decode of the
+	// whole line.
+	ErrorStatus json.RawMessage `json:"error_status,omitempty"`
+	Error       json.RawMessage `json:"error,omitempty"`
 
 	// control request fields
 	RequestID string          `json:"request_id,omitempty"`

@@ -107,6 +107,9 @@ func TestMain(m *testing.M) {
 	case "replay":
 		runFakeClaudeReplay()
 		os.Exit(0)
+	case "no_output", "no_output_api_retry", "no_output_echoed_user", "slow_output":
+		runFakeClaudeFirstTurn(mode)
+		os.Exit(0)
 	default:
 		fmt.Fprintf(os.Stderr, "unknown CLAUDE_FAKE_MODE: %q\n", mode)
 		os.Exit(2)

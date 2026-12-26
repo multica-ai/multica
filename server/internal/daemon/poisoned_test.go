@@ -411,6 +411,14 @@ func TestClassifyResumeUnsafeTimeout(t *testing.T) {
 			wantOK:   false,
 		},
 		{
+			// Nothing reached the conversation, so the retry may resume it like
+			// any execution timeout.
+			name:     "claude no model output stays a resumable timeout",
+			provider: "claude",
+			errMsg:   agent.ClaudeFirstTurnNoOutputMarker + " after 5m0s: Claude started but the model service sent no output; last system event: init",
+			wantOK:   false,
+		},
+		{
 			name:     "other provider same text is not classified",
 			provider: "claude",
 			errMsg:   agent.CodexSemanticInactivityMarker + " after 10m0s without agent progress",
