@@ -208,6 +208,46 @@ func TestRunScopeLineageExitReportKeepsANewerProcess(t *testing.T) {
 	}
 }
 
+// A listing can be out of date by the time it is used: a newer process recorded
+// under the PID since then stays.
+func TestRunScopeLineageOldListingKeepsANewerProcess(t *testing.T) {
+	t.Parallel()
+
+	job, _ := startLineageJob(t)
+	newer := lineageEntry{start: job.start + 1, scope: &runScope{}}
+	l := newLineageTracker(t, map[int]lineageEntry{job.pid: newer})
+	if added, err := l.follow(&runScope{}, job); added || err != nil {
+		t.Errorf("follow = %v, %v; want false, nil", added, err)
+	}
+	if e := l.procs[job.pid]; e != newer {
+		t.Fatalf("an old listing replaced the newer process: %+v", e)
+	}
+}
+
+// A process that is running but cannot be read may still be the one on record,
+// so the run keeps its identity. launchd stands in for it: anyone can watch
+// it, only root can read it.
+func TestRunScopeLineageExitReportKeepsWhatItCannotRead(t *testing.T) {
+	t.Parallel()
+
+	const launchd = 1
+	if _, err := readLineageInfo(launchd); err == nil || errors.Is(err, unix.ESRCH) {
+		t.Skipf("launchd is readable here (err = %v)", err)
+	}
+	scope := &runScope{}
+	l := newLineageTracker(t, map[int]lineageEntry{launchd: {start: 1, scope: scope}})
+	if err := l.watch(launchd); err != nil {
+		t.Skipf("launchd cannot be watched here: %v", err)
+	}
+	l.exited(launchd)
+	if len(l.procs) != 0 {
+		t.Errorf("a process that cannot be identified can still link others to the run: %+v", l.procs)
+	}
+	if !scope.unwatched[ProcessIdentity{PID: launchd, Start: 1}] {
+		t.Error("the run lost the identity of a process that is still running")
+	}
+}
+
 // A process that is running but cannot be watched is still stopped with its
 // run, by its exact identity, and its PID links nothing else to the run.
 func TestRunScopeLineageKeepsWhatItCannotWatch(t *testing.T) {

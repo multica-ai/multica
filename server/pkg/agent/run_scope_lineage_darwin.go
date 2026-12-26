@@ -292,10 +292,11 @@ func (l *lineageTracker) adoptNew() bool {
 
 // follow records info as one of s's processes and watches it. It reports
 // whether the process was new. One that could not be watched is the caller's
-// to unfollow, with the error.
+// to unfollow, with the error. info may be out of date: a newer process
+// recorded under the PID since it was read stays.
 func (l *lineageTracker) follow(s *runScope, info cursorUnixProcessInfo) (added bool, err error) {
 	l.mu.Lock()
-	if e, ok := l.procs[info.pid]; ok && e.start == info.start {
+	if e, ok := l.procs[info.pid]; ok && e.start >= info.start {
 		l.mu.Unlock()
 		return false, nil
 	}
@@ -331,16 +332,19 @@ func (l *lineageTracker) exited(pid int) {
 	}
 	err := l.watch(pid)
 	if err == nil {
-		if info, readErr := readLineageInfo(pid); readErr == nil && info.start == e.start {
-			return
+		var info cursorUnixProcessInfo
+		if info, err = readLineageInfo(pid); err == nil {
+			if info.start == e.start {
+				return
+			}
+			err = unix.ESRCH
 		}
-		err = unix.ESRCH
 	}
 	l.unfollow(pid, e.start, err)
 }
 
-// unfollow drops a process that could not be watched. Its exit would go
-// unnoticed, so its PID must not link anything to the scope from here on.
+// unfollow drops a process that could not be watched or identified. Its exit
+// could go unnoticed, so its PID must not link anything to the scope from here on.
 // Unless it is gone (ESRCH), the scope keeps its identity, to stop it with the
 // rest.
 func (l *lineageTracker) unfollow(pid int, start uint64, err error) {
