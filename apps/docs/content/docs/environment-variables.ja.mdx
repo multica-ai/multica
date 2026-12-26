@@ -195,6 +195,11 @@ Word（`.docx`）、Excel（`.xlsx`、`.xls`）、アーカイブ（`.zip`、`.t
 | `RATE_LIMIT_INVITATION_WORKSPACE_24H` | `50` | ワークスペース内の全管理者による 24 時間スライディングウィンドウ内の招待総数。`0` でこの制限を無効化 |
 | `RATE_LIMIT_INVITATION_RECIPIENT_24H` | `6` | 正規化された同一受信メールアドレスがワークスペースをまたいで 24 時間スライディングウィンドウ内に受け取れる招待数。`0` でこの制限を無効化 |
 | `RATE_LIMIT_API_PAT_PER_HOUR` | `0` | 1 人の個人アクセストークンがワークスペースごとに 1 時間に送れる API リクエスト数。ワークスペースを伴わないリクエストは別枠。`0` で無制限。`REDIS_URL` が必要。[レート制限](/auth-tokens#rate-limits)を参照 |
+| `RATE_LIMIT_API_PAT_UNIT_BYTES` | `65536` | 個人アクセストークンの 1 枠あたりの未圧縮レスポンスバイト数（`0` はサイズに関係なく `1` 回としてカウント） |
+| `RATE_LIMIT_API_PAT_HEAVY_COMMENTS_PER_HOUR` | `30`（PAT 制限が有効な場合、それ以外は `0`） | 1 人の個人アクセストークンが同一 issue で 1 時間に受け取れる大きな（`RATE_LIMIT_API_PAT_HEAVY_COMMENT_BYTES` 以上の）`GET /api/issues/{id}/comments` 応答数。`0` で無効 |
+| `RATE_LIMIT_API_PAT_HEAVY_COMMENTS_BURST` | `5` | `RATE_LIMIT_API_PAT_HEAVY_COMMENTS_PER_HOUR` のバースト上限 |
+| `RATE_LIMIT_API_PAT_HEAVY_COMMENT_BYTES` | `65536` | `RATE_LIMIT_API_PAT_HEAVY_COMMENTS_PER_HOUR` の対象となる未圧縮レスポンスバイト数のしきい値 |
+| `RATE_LIMIT_API_PAT_HEAVY_COMMENTS_ACTION` | `RATE_LIMIT_API_ACTION` を継承 | issue ごとの大きなコメント一覧制限にのみ適用する動作（`enforce`、`observe`、または `off`） |
 | `RATE_LIMIT_API_SESSION_PER_HOUR` | `0` | Web、Desktop、モバイルのサインインセッションの同じ上限。トークンとは別に数える。`0` で無制限 |
 | `RATE_LIMIT_API_TASK_PER_HOUR` | `0` | エージェント実行が 1 時間に送れる API リクエスト数。エージェント所有者 1 人につきワークスペースごとに数えます。`0` で無制限 |
 | `RATE_LIMIT_API_UNAUTHENTICATED_PER_HOUR` | `0` | 1 つのクライアント IP に 1 時間あたり許す認証失敗の回数。超えると API は `401` ではなく `429` を返す。`0` で無制限 |

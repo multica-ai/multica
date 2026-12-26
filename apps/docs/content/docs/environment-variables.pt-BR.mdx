@@ -195,6 +195,11 @@ Use `ATTACHMENT_DOWNLOAD_MODE=proxy` quando o endpoint — um MinIO interno, por
 | `RATE_LIMIT_INVITATION_WORKSPACE_24H` | `50` | Convites de espaço de trabalho que todos os administradores podem criar por espaço de trabalho em uma janela deslizante de 24 horas; `0` desativa esse limite |
 | `RATE_LIMIT_INVITATION_RECIPIENT_24H` | `6` | Convites que um único e-mail destinatário normalizado pode receber entre espaços de trabalho em uma janela deslizante de 24 horas; `0` desativa esse limite |
 | `RATE_LIMIT_API_PAT_PER_HOUR` | `0` | Requisições à API por hora que os tokens de acesso pessoal de uma pessoa podem fazer em cada espaço de trabalho, e de novo fora de qualquer espaço de trabalho; `0` é ilimitado. Requer `REDIS_URL`. Veja [Limites de taxa](/auth-tokens#rate-limits) |
+| `RATE_LIMIT_API_PAT_UNIT_BYTES` | `65536` | Bytes de resposta não comprimidos por unidade de cota para tokens de acesso pessoal (`0` conta cada resposta como `1`) |
+| `RATE_LIMIT_API_PAT_HEAVY_COMMENTS_PER_HOUR` | `30` (quando limites de PAT se aplicam, senão `0`) | Respostas grandes (`RATE_LIMIT_API_PAT_HEAVY_COMMENT_BYTES` ou mais) em `GET /api/issues/{id}/comments` por hora para os tokens de acesso pessoal de uma pessoa em uma mesma tarefa; `0` desativa |
+| `RATE_LIMIT_API_PAT_HEAVY_COMMENTS_BURST` | `5` | Tamanho de rajada (burst) para `RATE_LIMIT_API_PAT_HEAVY_COMMENTS_PER_HOUR` |
+| `RATE_LIMIT_API_PAT_HEAVY_COMMENT_BYTES` | `65536` | Limite em bytes não comprimidos para contabilizar uma lista de comentários em `RATE_LIMIT_API_PAT_HEAVY_COMMENTS_PER_HOUR` |
+| `RATE_LIMIT_API_PAT_HEAVY_COMMENTS_ACTION` | herda `RATE_LIMIT_API_ACTION` | Substituição (`enforce`, `observe` ou `off`) aplicada apenas a `RATE_LIMIT_API_PAT_HEAVY_COMMENTS_PER_HOUR` |
 | `RATE_LIMIT_API_SESSION_PER_HOUR` | `0` | O mesmo para sessões de login na web, no Desktop e no celular, contadas à parte dos tokens; `0` é ilimitado |
 | `RATE_LIMIT_API_TASK_PER_HOUR` | `0` | Requisições à API por hora para execuções de agentes, contadas por proprietário de agente por espaço de trabalho; `0` é ilimitado |
 | `RATE_LIMIT_API_UNAUTHENTICATED_PER_HOUR` | `0` | Falhas de autenticação por hora de um mesmo IP de cliente antes de a API responder `429` em vez de `401`; `0` é ilimitado |

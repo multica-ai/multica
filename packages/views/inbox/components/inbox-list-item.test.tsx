@@ -154,16 +154,24 @@ const unreadDot = (container: HTMLElement) => container.querySelector('[data-mc=
 const title = (container: HTMLElement) => container.querySelector(".truncate");
 
 describe("InboxListItem unread affordance", () => {
-  it("keeps the reason, unread state and keyboard activation in compact rows", () => {
+  it("hides the action label in compact rows while keeping unread state and keyboard activation", () => {
     const onClick = vi.fn();
-    const { container } = renderRow({ item: item(), compact: true, view: "inbox", onClick });
-    expect(screen.getByText("New comment")).toBeTruthy();
+    const { container, unmount } = renderRow({ item: item({ type: "new_comment" }), compact: true, view: "inbox", onClick });
+    expect(screen.queryByText("New comment")).toBeNull();
+    expect(screen.queryByTestId("inbox-detail-label")).toBeNull();
     expect(unreadDot(container)).not.toBeNull();
+    expect(title(container)?.parentElement?.className).toContain("basis-24");
     fireEvent.keyDown(screen.getByRole("button", { name: /Issue title/ }), { key: "Enter" });
     expect(onClick).toHaveBeenCalledOnce();
+    unmount();
+
+    const needsMe = renderRow({ item: item({ type: "agent_question" }), compact: true, view: "inbox" });
+    expect(screen.queryByText("Waiting for your answer")).toBeNull();
+    expect(needsMe.queryByTestId("inbox-detail-label")).toBeNull();
+    needsMe.unmount();
   });
 
-  it("keeps the settled label instead of a compact reason after archiving", () => {
+  it("keeps the settled label in compact rows after archiving", () => {
     const { container } = renderRow({ item: item(), compact: true, view: "inbox", kept: "Archived", settled: true });
     expect(screen.getByText("Archived")).toBeTruthy();
     expect(screen.queryByText("New comment")).toBeNull();

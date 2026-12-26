@@ -91,6 +91,9 @@ Toda resposta contada traz estes headers:
 | `X-RateLimit-Requests-Limit` | Requisições permitidas por hora |
 | `X-RateLimit-Requests-Remaining` | Requisições que você pode fazer agora |
 | `X-RateLimit-Requests-Reset` | Quando o balde fica cheio de novo, em milissegundos desde a época Unix (UTC) |
+| `X-RateLimit-Requests-Cost` | Unidades consumidas por uma resposta grande com token de acesso pessoal (presente quando maior que `1`) |
+
+Para tokens de acesso pessoal, respostas de até 64 KiB contam como `1` requisição, e respostas maiores consomem `1` unidade a cada 64 KiB (sem compressão). Leituras repetidas de listas grandes de comentários na mesma tarefa também têm um limite por hora separado por tarefa; use `--since <RFC3339>` ou `--roots-only --summary` em vez de buscar todo o histórico repetidamente.
 
 Uma requisição além do limite recebe HTTP `429`, um header `Retry-After` em segundos e um corpo como:
 

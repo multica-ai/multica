@@ -46,6 +46,7 @@ Choisissez un assigné dans **Assigner à** en haut — un **membre**, un **agen
 - **Génération automatique du titre** : si le titre est vide, un texte court sur une seule ligne (60 caractères maximum, sans liens, mentions, pièces jointes ni contexte de commentaire) devient directement le titre. Les descriptions plus longues ou structurées sont conservées telles quelles tandis que le [LLM côté serveur](/environment-variables#llm-côté-serveur) résume un titre concis, avec repli silencieux sur la première phrase si le modèle n'est pas configuré ou expire.
 - **Barre de sélection rapide mixte** : jusqu'à trois membres, agents et squads fréquemment assignés s'affichent à côté de **Assigner à** ; cliquez ou appuyez sur `⌥1`–`⌥3` (`Alt+1`–`Alt+3` sous Windows et Linux) pour changer, cliquez sur **×** pour revenir à Non assigné, ou ouvrez le chevron pour rechercher toutes les cibles autorisées.
 - **Toutes les propriétés sur place** : statut, projet, priorité, étiquettes, dates de début et d'échéance, tâches parentes/sous-tâches, propriétés personnalisées, pièces jointes, dictée vocale et **En créer un autre** sont accessibles sans changer de mode. Choisissez les champs toujours visibles dans **Paramètres → Préférences → Champs affichés à la création de tâches**.
+- Dans **Plus d'options**, choisissez **Définir la tâche parente** ou **Ajouter une sous-tâche** pour lancer une recherche à côté de la barre d’outils. Appuyez sur `Échap` pour fermer la recherche et revenir au bouton sans fermer le brouillon.
 - Avec **En créer un autre**, la tâche suivante conserve le projet, le statut et la personne assignée. Vous pouvez changer de projet ou le retirer dans la barre d’outils.
 - **Récupération des anciennes notifications** : les notifications d'échec issues d'anciens clients utilisant la création rapide en arrière-plan conservent **Modifier dans le formulaire** et **Soumettre à nouveau** pour rouvrir cette fenêtre dans un brouillon isolé avec le texte d'origine, l'assigné et les pièces jointes encore accessibles.
 
@@ -105,7 +106,7 @@ Les agents mettent à jour le statut au fil du travail : par défaut, ils passen
 Deux changements sont effectués par le système :
 
 - Lorsqu'une exécution échoue, que la tâche n'a aucune autre exécution et qu'aucune relance n'est déclenchée, `in_progress` revient à `todo`.
-- Lorsqu'une PR GitHub liée est fusionnée avec intention de clôture et qu'aucune autre PR liée n'est encore ouverte ou en brouillon, la tâche passe à `done`.
+- Lorsque toutes les PR liées à la tâche sont fusionnées, la tâche passe au statut choisi par l'espace de travail (`done` par défaut) — sauf si l'espace de travail laisse le statut inchangé ou si l'option est désactivée sur la tâche. Voir [Intégration GitHub](/github-integration#quand-une-pr-fusionnée-fait-passer-une-tâche-à-terminé).
 </Callout>
 
 ### Statuts personnalisés
