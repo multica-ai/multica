@@ -136,17 +136,27 @@ Para programações contínuas como um relatório diário, use uma [automação]
 
 ## Organizar a lista de conversas
 
-Conversas podem ser renomeadas, fixadas, arquivadas e excluídas:
+A página **Chat** e o painel lateral compartilham uma barra de duas linhas: alterne entre as abas **Chats** e **Arquivados** abaixo do cabeçalho, use **Filtrar chats** para refinar a lista e abra **⋯** na aba **Chats** para ações em lote. Conversas podem ser renomeadas, fixadas, arquivadas e excluídas:
 
 - **Renomear chat** fica no menu da linha de cada conversa não arquivada. Na web e no desktop, você também pode clicar duas vezes no título na barra lateral. Pressione `Enter` para salvar ou `Esc` para cancelar.
 - **Fixar** mantém conversas usadas com frequência no topo da lista;
-- **Arquivar** move uma conversa para Arquivadas e a torna somente leitura;
+- **Arquivar** move uma conversa para **Arquivados** e a torna somente leitura;
 - **Desarquivar** permite enviar mensagens novamente;
 - **Excluir** remove permanentemente a conversa e suas mensagens.
 
-Se uma conversa estiver vinculada a um canal externo (como o Slack), arquivá-la quebra o vínculo; desarquivar não o restaura — vincule novamente.
+**Filtrar chats** oferece seis dimensões salvas por espaço de trabalho com chips removíveis no topo da lista: **Apenas não lidos**, **Agente** (é / não é), **Projeto** (inclui **Sem projeto**, é / não é), **Última atividade** (Hoje, Últimos 7 dias, Últimos 30 dias), além de **Estado do agente** (Em execução / Ocioso) e **Aguardando retomada** apenas na aba **Chats**. Na aba **Arquivados**, **Apenas não lidos** filtra pelo estado de leitura preservado antes do arquivamento, sem somar conversas arquivadas ao contador da barra lateral.
 
-A quantidade de respostas não lidas nas suas conversas aparece como um indicador em **Chat** na barra lateral. No aplicativo desktop, clique com o botão direito em **Chat** para **Marcar tudo como lido**.
+Na aba **Chats**, o menu **⋯** reúne três ações em lote:
+
+- **Marcar tudo como lido** marca como lidas todas as conversas ativas não lidas;
+- **Arquivar todos os lidos** arquiva as conversas lidas elegíveis do espaço de trabalho;
+- **Arquivar tudo** solicita confirmação e move todas as conversas ativas elegíveis para **Arquivados**.
+
+Tanto **Arquivar todos os lidos** quanto **Arquivar tudo** preservam automaticamente três classes protegidas: conversas **fixadas**, **em execução / na fila / adiadas** e **vinculadas ativamente a um canal externo** (como Lark ou Slack). Se o status de execução ou retomada falhar ao carregar, o arquivamento em massa fica desativado com opção de tentar novamente. **Arquivar tudo** sempre pede confirmação prévia, e **Arquivar todos os lidos** também confirma antes quando há conversas elegíveis com retomadas ativas, pois o arquivamento cancela essas retomadas permanentemente. Após um arquivamento em lote, o aviso oferece **10 segundos** para clicar em **Desfazer** e restaurar apenas as conversas do lote (retomadas canceladas e vínculos rompidos não são restaurados); depois desse prazo, ainda é possível desarquivar individualmente em **Arquivados**.
+
+Se uma conversa estiver vinculada a um canal externo (como o Slack ou Lark), arquivá-la quebra o vínculo; desarquivar não o restaura — vincule novamente.
+
+A quantidade de respostas não lidas nas suas conversas ativas aparece como um indicador em **Chat** na barra lateral. No aplicativo desktop, clique com o botão direito em **Chat** para **Marcar tudo como lido**.
 
 <Callout type="warning">
 Excluir uma conversa não pode ser desfeito e interrompe quaisquer execuções nela que ainda não tenham terminado. Arquive em vez disso quando apenas não precisar dela por enquanto.

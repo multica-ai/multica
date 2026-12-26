@@ -136,17 +136,27 @@ For ongoing schedules such as a daily report, use an [autopilot](/autopilots). A
 
 ## Organize the conversation list
 
-Conversations can be renamed, pinned, archived, and deleted:
+The **Chat** page and the sidebar peek share a two-row toolbar. Switch between the **Chats** and **Archived** tabs below the header, use **Filter** to narrow the list, and open **⋯** on the **Chats** tab for bulk actions:
 
 - **Rename chat** is available from the row menu for unarchived chats. On web and desktop, you can also double-click the title in the sidebar. Press `Enter` to save or `Esc` to cancel.
 - **Pin** keeps frequently used conversations at the top of the list;
-- **Archive** moves a conversation to Archived and makes it read-only;
+- **Archive** moves a conversation to **Archived** and makes it read-only;
 - **Unarchive** lets you send messages again;
 - **Delete** permanently removes the conversation and its messages.
 
-If a conversation is bound to an external channel (such as Slack), archiving breaks the binding; unarchiving does not restore it — bind again.
+**Filter chats** supports six dimensions saved per workspace, with removable chips at the top of the list: **Unread only**, **Agent** (include or exclude), **Project** (include or exclude, including **No project**), **Last active** (Today, Last 7 days, Last 30 days), plus **Agent status** (Running / Idle) and **Waiting for wakeup** on the **Chats** tab. On the **Archived** tab, **Unread only** filters by each conversation's preserved pre-archive read state without adding archived conversations back to the unread badge in the app rail.
 
-The number of unread replies across your conversations shows as a badge on **Chat** in the app rail. In the desktop app, right-click **Chat** for **Mark all as read**.
+On the **Chats** tab, **⋯** provides bulk actions:
+
+- **Mark all as read** marks all unread active conversations as read;
+- **Archive all read** archives eligible read conversations in the workspace;
+- **Archive all** asks for confirmation and moves all eligible active conversations to **Archived**.
+
+Both **Archive all read** and **Archive all** automatically skip and preserve three protected conversation classes: **Pinned**, **Running** (queued, running, or deferred agent tasks), and actively **channel-bound** conversations (such as Lark or Slack). If running or wakeup status fails to load, bulk archive actions stay disabled with a retry prompt until status checks succeed. **Archive all** always asks for confirmation before running, and **Archive all read** also confirms beforehand whenever eligible conversations have active wakeups, because archiving permanently cancels them. After a bulk archive succeeds, you have **10 seconds** to click **Undo** on the toast to restore the archived batch; **Undo** restores only the conversations themselves (cancelled wakeups and broken channel bindings are not restored), and after 10 seconds you can still unarchive conversations individually from **Archived**.
+
+If a conversation is bound to an external channel (such as Slack or Lark), archiving breaks the binding; unarchiving does not restore it — bind again.
+
+The number of unread replies across your active conversations shows as a badge on **Chat** in the app rail. In the desktop app, right-click **Chat** for **Mark all as read**.
 
 <Callout type="warning">
 Deleting a conversation cannot be undone and stops any runs in it that haven't finished. Archive instead when you just don't need it for now.

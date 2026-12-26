@@ -136,17 +136,27 @@ Pour un calendrier durable, comme un rapport quotidien, utilisez une [automatisa
 
 ## Organiser la liste des conversations
 
-Les conversations peuvent être renommées, épinglées, archivées et supprimées :
+La page **Discussions** et l'aperçu latéral partagent une barre d'outils à deux lignes : basculez entre **Discussions** et **Archivés** sous l'en-tête, utilisez **Filtrer les discussions** pour affiner la liste et ouvrez **⋯** dans **Discussions** pour les actions groupées. Les conversations peuvent être renommées, épinglées, archivées et supprimées :
 
 - **Renommer la discussion** est accessible dans le menu de chaque discussion non archivée. Sur le web et sur ordinateur, vous pouvez aussi double-cliquer sur son titre dans la barre latérale. Appuyez sur `Entrée` pour enregistrer ou sur `Échap` pour annuler.
 - **Épingler** maintient les conversations fréquemment utilisées en haut de la liste ;
-- **Archiver** déplace une conversation dans Archivées et la passe en lecture seule ;
+- **Archiver** déplace une conversation dans **Archivés** et la passe en lecture seule ;
 - **Désarchiver** vous permet d'envoyer à nouveau des messages ;
 - **Supprimer** retire définitivement la conversation et ses messages.
 
-Si une conversation est liée à un canal externe (comme Slack), l'archiver rompt cette liaison ; la désarchiver ne la rétablit pas — liez-la à nouveau.
+**Filtrer les discussions** gère six critères enregistrés par espace de travail avec des pastilles supprimables en haut de liste : **Non lus uniquement**, **Agent** (est / n'est pas), **Projet** (inclut **Aucun projet**, est / n'est pas), **Dernière activité** (Aujourd'hui, 7 derniers jours, 30 derniers jours), ainsi que **État de l'agent** (En cours / Inactif) et **En attente de réveil** sur l'onglet **Discussions**. Sur l'onglet **Archivés**, **Non lus uniquement** filtre selon l'état de lecture conservé avant archivage sans compter les discussions archivées dans le badge de la barre d'applications.
 
-Le nombre de réponses non lues dans vos conversations apparaît sur le badge **Chat** de la barre d'applications. Dans l'application desktop, faites un clic droit sur **Chat**, puis choisissez **Tout marquer comme lu**.
+Sur l'onglet **Discussions**, le menu **⋯** propose trois actions groupées :
+
+- **Tout marquer comme lu** marque toutes les discussions actives non lues comme lues ;
+- **Archiver tous les lus** archive les discussions lues éligibles de l'espace de travail ;
+- **Tout archiver** demande confirmation puis déplace toutes les discussions actives éligibles vers **Archivés**.
+
+**Archiver tous les lus** et **Tout archiver** conservent automatiquement trois catégories protégées : les discussions **épinglées**, **en cours d'exécution / en file / différées**, et **activement liées à un canal externe** (comme Lark ou Slack). Si le statut d'exécution ou de réveil ne se charge pas, l'archivage en masse reste désactivé avec une option de nouvelle tentative. **Tout archiver** demande toujours confirmation, et **Archiver tous les lus** affiche également un avertissement préalable lorsque des discussions éligibles ont des réveils actifs (l'archivage les annule définitivement). Après un archivage groupé, le bouton **Annuler** de la notification reste disponible pendant **10 secondes** et restaure uniquement les discussions (jamais les réveils annulés ni les liaisons rompues) ; au-delà, vous pouvez toujours désarchiver chaque discussion dans **Archivés**.
+
+Si une conversation est liée à un canal externe (comme Slack ou Lark), l'archiver rompt cette liaison ; la désarchiver ne la rétablit pas — liez-la à nouveau.
+
+Le nombre de réponses non lues dans vos conversations actives apparaît sur le badge **Discussions** de la barre d'applications. Dans l'application desktop, faites un clic droit sur **Discussions**, puis choisissez **Tout marquer comme lu**.
 
 <Callout type="warning">
 La suppression d'une conversation est irréversible et arrête toutes les exécutions qu'elle contient et qui ne sont pas terminées. Archivez-la plutôt si vous n'en avez simplement plus besoin pour le moment.
