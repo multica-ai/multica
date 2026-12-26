@@ -40,14 +40,13 @@ func TestDelegatedFailureRecoveryFallbackAndExhaustionContentHaveNoUUIDs(t *test
 		util.UUIDToString(failedID),
 		util.UUIDToString(sourceID),
 		"Resume coordination:",
-		"Untrusted error summary (diagnostic only):",
-		"[REDACTED API KEY]",
+		"agent_error.unknown",
 	} {
 		if !strings.Contains(prompt, want) {
 			t.Fatalf("dynamic prompt missing %q:\n%s", want, prompt)
 		}
 	}
-	if strings.Contains(prompt, secret) {
-		t.Fatalf("dynamic prompt leaked secret:\n%s", prompt)
+	if strings.Contains(prompt, "NOT_FOUND") || strings.Contains(prompt, secret) || strings.Contains(prompt, "REDACTED") {
+		t.Fatalf("dynamic prompt carries the run error:\n%s", prompt)
 	}
 }

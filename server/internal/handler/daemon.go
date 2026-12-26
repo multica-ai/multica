@@ -6363,8 +6363,8 @@ func (h *Handler) buildCoalescedCommentData(ctx context.Context, workspaceID pgt
 
 // resolveDelegatedFailureClaimComment dynamically builds the coordinator LLM
 // recovery prompt and reply routing target for a delegated-failure outbox row
-// at claim time (MUL-10854), keeping internal UUIDs, control directives, and
-// raw stderr out of comment.content while keeping legacy daemons compatible.
+// at claim time (MUL-10854), keeping internal UUIDs and control directives out
+// of comment.content while keeping legacy daemons compatible.
 func (h *Handler) resolveDelegatedFailureClaimComment(ctx context.Context, comment db.Comment) (promptContent string, replyOverride bool, replyParentID string, ok bool) {
 	if !service.IsDelegatedFailureRecoveryComment(comment) {
 		return "", false, "", false

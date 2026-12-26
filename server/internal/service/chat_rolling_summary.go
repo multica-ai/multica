@@ -572,7 +572,7 @@ func buildRollingSummaryPrompt(existingSummary string, messages []db.ListSettled
 	}
 	b.WriteString("NEW MESSAGES:\n")
 	for _, m := range messages {
-		content := strings.TrimSpace(m.Content)
+		content := strings.TrimSpace(ChatTextForModel(m.Content, m.TaskID, m.FailureReason))
 		if content == "" {
 			continue
 		}

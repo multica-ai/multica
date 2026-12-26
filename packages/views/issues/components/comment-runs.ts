@@ -42,8 +42,8 @@ export function isActiveCommentRun(task: AgentTask): boolean {
 }
 
 /**
- * The comment the platform posts for a run that ended in failure: the raw
- * error, authored as the agent. It restates how the run ended, so the run
+ * The comment the platform posts for a run that ended in failure, authored as
+ * the agent. It restates how the run ended, so the run
  * block renders in its place instead of a second, differently worded copy
  * (MUL-7692).
  */

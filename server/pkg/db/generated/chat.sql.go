@@ -3732,7 +3732,8 @@ func (q *Queries) ListPendingChatTasksForSession(ctx context.Context, chatSessio
 }
 
 const listRecentChatMessagesForHandoff = `-- name: ListRecentChatMessagesForHandoff :many
-SELECT m.id, m.role, m.content, m.message_kind, m.created_at
+SELECT m.id, m.role, m.content, m.message_kind, m.created_at,
+       m.task_id, m.failure_reason
 FROM chat_message m
 WHERE m.chat_session_id = $1
   AND m.message_kind IN ('message', 'project_notice')
@@ -3772,11 +3773,13 @@ type ListRecentChatMessagesForHandoffParams struct {
 }
 
 type ListRecentChatMessagesForHandoffRow struct {
-	ID          pgtype.UUID        `json:"id"`
-	Role        string             `json:"role"`
-	Content     string             `json:"content"`
-	MessageKind string             `json:"message_kind"`
-	CreatedAt   pgtype.Timestamptz `json:"created_at"`
+	ID            pgtype.UUID        `json:"id"`
+	Role          string             `json:"role"`
+	Content       string             `json:"content"`
+	MessageKind   string             `json:"message_kind"`
+	CreatedAt     pgtype.Timestamptz `json:"created_at"`
+	TaskID        pgtype.UUID        `json:"task_id"`
+	FailureReason pgtype.Text        `json:"failure_reason"`
 }
 
 // Only already-settled conversation messages belong in handoff history. A user
@@ -3799,6 +3802,8 @@ func (q *Queries) ListRecentChatMessagesForHandoff(ctx context.Context, arg List
 			&i.Content,
 			&i.MessageKind,
 			&i.CreatedAt,
+			&i.TaskID,
+			&i.FailureReason,
 		); err != nil {
 			return nil, err
 		}
@@ -3811,7 +3816,8 @@ func (q *Queries) ListRecentChatMessagesForHandoff(ctx context.Context, arg List
 }
 
 const listSettledChatMessagesAfterCursor = `-- name: ListSettledChatMessagesAfterCursor :many
-SELECT m.id, m.role, m.content, m.message_kind, m.created_at
+SELECT m.id, m.role, m.content, m.message_kind, m.created_at,
+       m.task_id, m.failure_reason
 FROM chat_message m
 WHERE m.chat_session_id = $1
   AND m.message_kind IN ('message', 'project_notice')
@@ -3858,11 +3864,13 @@ type ListSettledChatMessagesAfterCursorParams struct {
 }
 
 type ListSettledChatMessagesAfterCursorRow struct {
-	ID          pgtype.UUID        `json:"id"`
-	Role        string             `json:"role"`
-	Content     string             `json:"content"`
-	MessageKind string             `json:"message_kind"`
-	CreatedAt   pgtype.Timestamptz `json:"created_at"`
+	ID            pgtype.UUID        `json:"id"`
+	Role          string             `json:"role"`
+	Content       string             `json:"content"`
+	MessageKind   string             `json:"message_kind"`
+	CreatedAt     pgtype.Timestamptz `json:"created_at"`
+	TaskID        pgtype.UUID        `json:"task_id"`
+	FailureReason pgtype.Text        `json:"failure_reason"`
 }
 
 // Returns settled visible conversation messages strictly after the rolling
@@ -3888,6 +3896,8 @@ func (q *Queries) ListSettledChatMessagesAfterCursor(ctx context.Context, arg Li
 			&i.Content,
 			&i.MessageKind,
 			&i.CreatedAt,
+			&i.TaskID,
+			&i.FailureReason,
 		); err != nil {
 			return nil, err
 		}
@@ -4844,6 +4854,8 @@ SELECT
   message.content,
   message.message_kind,
   message.created_at,
+  message.task_id,
+  message.failure_reason,
   (
     message.role = 'assistant'
     AND (
@@ -4941,12 +4953,14 @@ type SearchChatSessionMessagesParams struct {
 }
 
 type SearchChatSessionMessagesRow struct {
-	ID          pgtype.UUID        `json:"id"`
-	Role        string             `json:"role"`
-	Content     string             `json:"content"`
-	MessageKind string             `json:"message_kind"`
-	CreatedAt   pgtype.Timestamptz `json:"created_at"`
-	IsCheckin   bool               `json:"is_checkin"`
+	ID            pgtype.UUID        `json:"id"`
+	Role          string             `json:"role"`
+	Content       string             `json:"content"`
+	MessageKind   string             `json:"message_kind"`
+	CreatedAt     pgtype.Timestamptz `json:"created_at"`
+	TaskID        pgtype.UUID        `json:"task_id"`
+	FailureReason pgtype.Text        `json:"failure_reason"`
+	IsCheckin     bool               `json:"is_checkin"`
 }
 
 // Session-scoped keyword search over visible conversation messages for
@@ -4979,6 +4993,8 @@ func (q *Queries) SearchChatSessionMessages(ctx context.Context, arg SearchChatS
 			&i.Content,
 			&i.MessageKind,
 			&i.CreatedAt,
+			&i.TaskID,
+			&i.FailureReason,
 			&i.IsCheckin,
 		); err != nil {
 			return nil, err

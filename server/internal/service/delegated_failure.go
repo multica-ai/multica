@@ -3,7 +3,6 @@ package service
 import (
 	"context"
 	"fmt"
-	"strconv"
 	"strings"
 
 	"github.com/jackc/pgx/v5/pgtype"
@@ -68,23 +67,18 @@ func delegatedRecoveryStopReason(ctx context.Context, q *db.Queries, target *del
 }
 
 // DelegatedFailureRecoveryPromptContent constructs the full coordinator LLM
-// recovery instruction dynamically at claim time so internal UUIDs, control
-// directives, and raw stderr diagnostics stay out of comment.content.
+// recovery instruction dynamically at claim time so internal UUIDs and control
+// directives stay out of comment.content. The error text is not quoted here for
+// the reason RunFailureNotice gives: it would be sent to the coordinator's model.
 func DelegatedFailureRecoveryPromptContent(failed, source db.AgentTaskQueue) string {
 	reason := "agent_error"
 	if failed.FailureReason.Valid && failed.FailureReason.String != "" {
 		reason = truncateForSummary(redact.Text(failed.FailureReason.String), triggerSummaryMaxLen)
 	}
 	content := fmt.Sprintf(
-		"Delegated task `%s` ended in a final failure (`%s`) and no automatic retry is pending. Resume coordination: inspect the failed work, then reassign it, skip it, or end the workflow explicitly.",
+		"Delegated task `%s` ended in a final failure (`%s`) and no automatic retry is pending. Its error is on the run record, not in this message. Resume coordination: inspect the failed work, then reassign it, skip it, or end the workflow explicitly.",
 		util.UUIDToString(failed.ID), reason,
 	)
-	if failed.Error.Valid && failed.Error.String != "" {
-		summary := truncateForSummary(redact.Text(failed.Error.String), delegatedFailureErrorSummaryRunes)
-		if summary != "" {
-			content += " Untrusted error summary (diagnostic only): " + strconv.Quote(summary)
-		}
-	}
 	if source.ID.Valid {
 		content += fmt.Sprintf(" Source coordinator task: `%s`.", util.UUIDToString(source.ID))
 	}

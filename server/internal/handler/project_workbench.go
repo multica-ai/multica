@@ -1018,7 +1018,7 @@ func (h *Handler) buildProjectLeadHandoffPrefix(
 				label = "Previous Lead"
 			}
 		}
-		snippet := truncateRunesWithEllipsis(strings.TrimSpace(row.Content), perMsgMax)
+		snippet := truncateRunesWithEllipsis(strings.TrimSpace(service.ChatTextForModel(row.Content, row.TaskID, row.FailureReason)), perMsgMax)
 		line := fmt.Sprintf("- %s: %s\n", label, snippet)
 		lineRunes := utf8.RuneCountInString(line)
 		if len(selectedLines) > 0 && totalRunes+lineRunes > recentMaxChars {
