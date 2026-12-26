@@ -16,6 +16,7 @@ import {
 } from "@multica/core/desktop-handoff";
 import { detectWebOS } from "./client-os";
 import { canGoBackInApp } from "./in-app-history";
+import { resolveLaunchPath } from "./pwa-launch";
 
 /**
  * Web half of the `multica:navigate` bridge — the event shared content
@@ -50,6 +51,28 @@ function useInternalLinkHandler(router: ReturnType<typeof useRouter>) {
     };
     window.addEventListener("multica:navigate", handler);
     return () => window.removeEventListener("multica:navigate", handler);
+  }, [router]);
+}
+
+/** Minimal shape of the Launch Handler API — not in TypeScript's DOM lib yet. */
+type LaunchQueue = {
+  setConsumer(consumer: (params: { targetURL?: string }) => void): void;
+};
+
+/**
+ * A launch of the installed app that reused this window (see
+ * platform/pwa-launch.ts) navigates in place with the client router.
+ */
+function useLaunchQueueNavigation(router: ReturnType<typeof useRouter>) {
+  useEffect(() => {
+    const launchQueue = (window as { launchQueue?: LaunchQueue }).launchQueue;
+    if (!launchQueue) return;
+    launchQueue.setConsumer(({ targetURL }) => {
+      if (!targetURL) return;
+      const path = resolveLaunchPath(targetURL, new URL(window.location.href));
+      if (path) router.push(path);
+    });
+    return () => launchQueue.setConsumer(() => {});
   }, [router]);
 }
 
@@ -106,6 +129,7 @@ function NavigationProviderInner({
     () => "",
   );
   useInternalLinkHandler(router);
+  useLaunchQueueNavigation(router);
 
   const adapter: NavigationAdapter = {
     push: (path: string) => {
