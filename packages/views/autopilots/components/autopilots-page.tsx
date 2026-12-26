@@ -11,7 +11,7 @@ import {
   Zap,
 } from "@multica/ui/icons";
 import { useQuery } from "@tanstack/react-query";
-import { autopilotListOptions } from "@multica/core/autopilots/queries";
+import { autopilotDetailOptions, autopilotListOptions } from "@multica/core/autopilots/queries";
 import {
   useAutopilotsViewStore,
   AUTOPILOT_SCOPES,
@@ -67,6 +67,8 @@ import { AutopilotsIntro } from "./autopilots-intro";
 import { useAutopilotCreate } from "./use-autopilot-create";
 import { V1AutomationPage } from "./v1-automation-page";
 import { useLocale, useT, useTimeAgo } from "../../i18n";
+import { parseCalendarSchedule, scheduleExclusions } from "./schedule-editor/cron-mapping";
+import { useDescribeSchedule } from "./schedule-editor/describe";
 
 // Cells
 
@@ -172,7 +174,36 @@ const TRIGGER_ICONS: Record<string, typeof Zap> = {
 
 function TriggerCell({ autopilot }: { autopilot: Autopilot }) {
   const { t } = useT("autopilots");
+  const wsId = useWorkspaceId();
+  const describeSchedule = useDescribeSchedule();
   const kinds = autopilot.trigger_kinds ?? [];
+  // The list API only carries trigger kinds. Reuse cached details for mounted
+  // schedule rows rather than infer date filters from the next occurrence.
+  const { data: detail } = useQuery({
+    ...autopilotDetailOptions(wsId, autopilot.id),
+    enabled: kinds.includes("schedule"),
+  });
+  const schedules =
+    detail?.triggers.filter(
+      (trigger) => trigger.enabled && trigger.kind === "schedule",
+    ) ?? [];
+  const excluded = schedules.some(
+    (trigger) =>
+      trigger.exclude_holidays || trigger.exclude_swap_workdays,
+  );
+  const scheduleSummary = schedules
+    .map((trigger) =>
+      describeSchedule(
+        parseCalendarSchedule(
+          trigger.cron_expression ?? "",
+          trigger.timezone ?? "UTC",
+          trigger.calendar,
+          scheduleExclusions(trigger),
+        ),
+      ),
+    )
+    .filter(Boolean)
+    .join("; ");
   if (kinds.length === 0) return <CollectionEmptyValue />;
   return (
     <span className="flex min-w-0 items-center gap-2">
@@ -184,9 +215,18 @@ function TriggerCell({ autopilot }: { autopilot: Autopilot }) {
             ? t(($) => $.trigger_kind[kind])
             : kind;
         return (
-          <span key={kind} className="flex min-w-0 items-center gap-1">
+          <span
+            key={kind}
+            title={kind === "schedule" ? scheduleSummary : undefined}
+            className="flex min-w-0 items-center gap-1"
+          >
             <Icon className="size-3 shrink-0" />
             <span className="truncate">{label}</span>
+            {kind === "schedule" && excluded && (
+              <span className="shrink-0 rounded-xs border px-1 text-micro">
+                {t(($) => $.schedule_editor.exclusions.badge)}
+              </span>
+            )}
           </span>
         );
       })}

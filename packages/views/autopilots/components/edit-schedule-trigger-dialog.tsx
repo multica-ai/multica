@@ -9,7 +9,12 @@ import { Dialog, DialogContent, DialogTitle } from "@multica/ui/components/ui/di
 import { toast } from "sonner";
 import type { AutopilotTrigger } from "@multica/core/types";
 import { ScheduleEditor } from "./schedule-editor/schedule-editor";
-import { parseCron, toCron } from "./schedule-editor/cron-mapping";
+import {
+  parseCalendarSchedule,
+  scheduleCalendar,
+  scheduleExclusions,
+  toCron,
+} from "./schedule-editor/cron-mapping";
 import { useScheduleSubmitGate } from "./schedule-editor/validate";
 import type { ScheduleConfig } from "./schedule-editor/model";
 import { useT } from "../../i18n";
@@ -57,7 +62,12 @@ function EditScheduleTriggerDialogBody({
   // the structured model comes back as an advanced config holding the raw
   // fields, which the editor renders in its expression row. So every schedule
   // row is editable here, not only the ones the pickers can describe.
-  const initialCfg = parseCron(trigger.cron_expression ?? "", trigger.timezone ?? "UTC");
+  const initialCfg = parseCalendarSchedule(
+    trigger.cron_expression ?? "",
+    trigger.timezone ?? "UTC",
+    trigger.calendar,
+    scheduleExclusions(trigger),
+  );
   const [config, setConfig] = useState<ScheduleConfig>(initialCfg);
   const [label, setLabel] = useState(trigger.label ?? "");
   const [enabled, setEnabled] = useState(trigger.enabled);
@@ -79,6 +89,8 @@ function EditScheduleTriggerDialogBody({
   // settled must not happen on a label-only or no-op save.
   const baseline = useRef({
     cron: toCron(initialCfg),
+    calendar: scheduleCalendar(initialCfg),
+    exclusions: JSON.stringify(scheduleExclusions(initialCfg)),
     timezone: initialCfg.timezone,
     // Trimmed like the value submit sends, so a stored label carrying stray
     // whitespace is not already an edit the moment the dialog opens.
@@ -87,6 +99,8 @@ function EditScheduleTriggerDialogBody({
   });
   const scheduleDirty =
     toCron(config) !== baseline.current.cron ||
+    scheduleCalendar(config) !== baseline.current.calendar ||
+    JSON.stringify(scheduleExclusions(config)) !== baseline.current.exclusions ||
     config.timezone !== baseline.current.timezone;
   const labelDirty = label.trim() !== baseline.current.label;
   const enabledDirty = enabled !== baseline.current.enabled;
@@ -121,7 +135,12 @@ function EditScheduleTriggerDialogBody({
         autopilotId,
         triggerId: trigger.id,
         ...(cronExpr !== null
-          ? { cron_expression: cronExpr, timezone: config.timezone || undefined }
+          ? {
+              cron_expression: cronExpr,
+              calendar: scheduleCalendar(config),
+              ...scheduleExclusions(config),
+              timezone: config.timezone || undefined,
+            }
           : {}),
         ...(labelDirty ? { label: label.trim() } : {}),
         ...(enabledDirty ? { enabled } : {}),

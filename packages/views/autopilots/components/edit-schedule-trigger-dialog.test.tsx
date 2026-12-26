@@ -31,6 +31,11 @@ vi.mock("@multica/core/autopilots/queries", () => ({
     },
     retry: false,
   }),
+  holidayCalendarStatusOptions: (wsId: string) => ({
+    queryKey: ["holiday-calendar", wsId],
+    queryFn: async () => ({ available: false }),
+    enabled: false,
+  }),
 }));
 
 vi.mock("@multica/core/autopilots/mutations", () => ({
@@ -248,5 +253,56 @@ describe("EditScheduleTriggerDialog sends only what the user changed", () => {
     expect(patch.label).toBeUndefined();
     expect(patch.enabled).toBeUndefined();
     expect(patch.cron_expression).toBeDefined();
+  });
+
+  it("preserves and patches calendar kind when editing a workday trigger", async () => {
+    const user = userEvent.setup();
+    renderDialog(
+      trigger({
+        cron_expression: "0 9 * * 1-5",
+        timezone: "Asia/Shanghai",
+        calendar: "workday",
+      }),
+    );
+
+    expect(saveButton()).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "At an interval" }));
+    await user.click(saveButton());
+
+    await waitFor(() => expect(mockUpdateTrigger).toHaveBeenCalledTimes(1));
+    expect(mockUpdateTrigger.mock.calls[0]?.[0]).toMatchObject({
+      autopilotId: AUTOPILOT_ID,
+      triggerId: "trg-evening",
+      calendar: "workday",
+      exclude_holidays: false,
+      exclude_swap_workdays: false,
+    });
+  });
+
+  it("patches weekly exclusion flags cleanly when toggled", async () => {
+    const user = userEvent.setup();
+    renderDialog(
+      trigger({
+        cron_expression: "0 9 * * 1,5",
+        timezone: "Asia/Shanghai",
+        calendar: "none",
+        exclude_holidays: true,
+        exclude_swap_workdays: false,
+      }),
+    );
+
+    expect(saveButton()).toBeDisabled();
+    await user.click(screen.getByRole("checkbox", { name: /^Exclude holidays/ }));
+    expect(saveButton()).toBeEnabled();
+    await user.click(saveButton());
+
+    await waitFor(() => expect(mockUpdateTrigger).toHaveBeenCalledTimes(1));
+    expect(mockUpdateTrigger.mock.calls[0]?.[0]).toMatchObject({
+      autopilotId: AUTOPILOT_ID,
+      triggerId: "trg-evening",
+      calendar: "none",
+      exclude_holidays: false,
+      exclude_swap_workdays: false,
+    });
   });
 });

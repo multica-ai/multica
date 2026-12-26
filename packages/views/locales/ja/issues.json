@@ -1559,8 +1559,8 @@
       "at_tomorrow": "明日 09:00",
       "at_custom": "時刻を指定",
       "hourly": "毎時",
-      "daily": "毎日 09:00",
-      "weekdays": "平日 09:00",
+      "daily": "毎日",
+      "weekdays": "平日",
       "until": "終了日",
       "anyone": "誰でも",
       "members": "メンバー",
@@ -1625,7 +1625,11 @@
       "checked": "オン",
       "unchecked": "オフ",
       "assignee_comment_hint": "{{name}} は担当者のため、メンバーのコメントですでに起きます。このルールはその実行に合流し、別の実行は始めません。追加の指示を渡したいときだけ使ってください。",
-      "events_selected_other": "{{count}} 件のイベント"
+      "events_selected_other": "{{count}} 件のイベント",
+      "recurrence": "繰り返し頻度",
+      "recurrence_time": "実行時刻 {{time}}",
+      "recurrence_time_hour": "時 (0–23)",
+      "recurrence_time_minute": "分 (0–59)"
     },
     "system": {
       "badge": "システム",
@@ -1762,7 +1766,12 @@
       "every_seconds": "{{seconds}} 秒ごと"
     },
     "custom_time_placeholder": "例: monday 9am、fri 3pm、in 2 hours...",
-    "pick_date_time": "カレンダーから選択"
+    "pick_date_time": "カレンダーから選択",
+    "hourly_plain": "毎時",
+    "every_hours_plain": "{{hours}} 時間ごと",
+    "every_seconds_plain": "{{seconds}} 秒ごと",
+    "at_time_plain": "{{time}}",
+    "scheduled_time_plain": "指定時刻"
   },
   "duplicates": {
     "banner_prefix": "重複元:",

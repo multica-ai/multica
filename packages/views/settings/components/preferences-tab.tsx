@@ -60,6 +60,7 @@ import { api } from "@multica/core/api";
 import { cn } from "@multica/ui/lib/utils";
 import { browserTimezone, timezoneOptions } from "../../common/timezone-select";
 import { useLanguageSwitch } from "../../common/use-language-switch";
+import { useChineseHolidayCalendarEnabled } from "../../common/use-chinese-holiday-calendar";
 import { SegmentedToggle } from "../../common/segmented-toggle";
 import { useT } from "../../i18n";
 import { isDesktopShell } from "../../platform/local-directory";
@@ -102,6 +103,7 @@ export function PreferencesTab() {
         <SettingsCard>
           <LanguageRow />
           <TimezoneRow />
+          <ChineseHolidayCalendarRow />
         </SettingsCard>
       </SettingsSection>
 
@@ -591,6 +593,46 @@ function TimezoneRow() {
           </Command>
         </PopoverContent>
       </Popover>
+    </SettingsRow>
+  );
+}
+
+function ChineseHolidayCalendarRow() {
+  const { t } = useT("settings");
+  const setUser = useAuthStore((s) => s.setUser);
+  const enabled = useChineseHolidayCalendarEnabled();
+  const [saving, setSaving] = useState(false);
+  const label = t(($) => $.preferences.chinese_holiday_calendar.title);
+
+  const handleChange = async (next: boolean) => {
+    setSaving(true);
+    try {
+      const updated = await api.updateMe({ chinese_holiday_calendar: next });
+      setUser(updated);
+    } catch (err) {
+      toast.error(
+        err instanceof Error && err.message
+          ? err.message
+          : t(($) => $.preferences.chinese_holiday_calendar.sync_failed),
+      );
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <SettingsRow
+      anchor="chinese-holiday-calendar"
+      label={label}
+      description={t(($) => $.preferences.chinese_holiday_calendar.hint)}
+    >
+      <Switch
+        checked={enabled}
+        disabled={saving}
+        aria-busy={saving || undefined}
+        aria-label={label}
+        onCheckedChange={(checked) => void handleChange(checked)}
+      />
     </SettingsRow>
   );
 }

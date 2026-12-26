@@ -182,6 +182,9 @@ func init() {
 	autopilotTriggerAddCmd.Flags().String("kind", "schedule", "Trigger kind: schedule or webhook")
 	autopilotTriggerAddCmd.Flags().String("cron", "", "Cron expression (required for --kind schedule)")
 	autopilotTriggerAddCmd.Flags().String("timezone", "", "IANA timezone (default UTC; schedule only)")
+	autopilotTriggerAddCmd.Flags().String("calendar", "", "Holiday-calendar day filter for --kind schedule: none (default), workday, or holiday; requires day-of-week '1-5' (workday) or '*' (holiday)")
+	autopilotTriggerAddCmd.Flags().Bool("exclude-holidays", false, "Exclude Chinese statutory holidays from weekly schedule runs (requires --calendar none/omitted and numeric weekday list)")
+	autopilotTriggerAddCmd.Flags().Bool("exclude-swap-workdays", false, "Exclude Chinese adjusted swap workdays from weekly schedule runs (requires --calendar none/omitted and numeric weekday list)")
 	autopilotTriggerAddCmd.Flags().String("label", "", "Optional human-readable label")
 	autopilotTriggerAddCmd.Flags().String("event-filters-file", "", "Read webhook event/action filters, each with optional payload conditions, from a JSON array file (webhook only)")
 	autopilotTriggerAddCmd.Flags().String("output", "json", "Output format: table or json")
@@ -198,6 +201,9 @@ func init() {
 	autopilotTriggerUpdateCmd.Flags().Bool("enabled", true, "Enable or disable the trigger")
 	autopilotTriggerUpdateCmd.Flags().String("cron", "", "New cron expression")
 	autopilotTriggerUpdateCmd.Flags().String("timezone", "", "New IANA timezone")
+	autopilotTriggerUpdateCmd.Flags().String("calendar", "", "Holiday-calendar day filter: none, workday, or holiday; requires day-of-week '1-5' (workday) or '*' (holiday)")
+	autopilotTriggerUpdateCmd.Flags().Bool("exclude-holidays", false, "Exclude Chinese statutory holidays from weekly schedule runs (requires --calendar none/omitted and numeric weekday list)")
+	autopilotTriggerUpdateCmd.Flags().Bool("exclude-swap-workdays", false, "Exclude Chinese adjusted swap workdays from weekly schedule runs (requires --calendar none/omitted and numeric weekday list)")
 	autopilotTriggerUpdateCmd.Flags().String("label", "", "New label")
 	autopilotTriggerUpdateCmd.Flags().String("event-filters-file", "", "Replace webhook event/action filters, each with optional payload conditions, from a JSON array file (webhook only)")
 	autopilotTriggerUpdateCmd.Flags().Bool("clear-event-filters", false, "Remove webhook filters and accept all events (webhook only)")
@@ -858,6 +864,21 @@ func runAutopilotTriggerList(cmd *cobra.Command, args []string) error {
 		if tz := strVal(t, "timezone"); schedule != "" && tz != "" {
 			schedule += " (" + tz + ")"
 		}
+		if schedule != "" {
+			var tags []string
+			if cal := strVal(t, "calendar"); cal == "workday" || cal == "holiday" {
+				tags = append(tags, "calendar="+cal)
+			}
+			if exclH, _ := t["exclude_holidays"].(bool); exclH {
+				tags = append(tags, "exclude_holidays")
+			}
+			if exclS, _ := t["exclude_swap_workdays"].(bool); exclS {
+				tags = append(tags, "exclude_swap_workdays")
+			}
+			if len(tags) > 0 {
+				schedule += " [" + strings.Join(tags, ", ") + "]"
+			}
+		}
 		rows = append(rows, []string{
 			displayID(strVal(t, "id"), fullID),
 			strVal(t, "kind"),
@@ -895,6 +916,15 @@ func runAutopilotTriggerAdd(cmd *cobra.Command, args []string) error {
 		if cron != "" {
 			return fmt.Errorf("--cron is only valid with --kind schedule")
 		}
+		if v, _ := cmd.Flags().GetString("calendar"); v != "" && v != "none" {
+			return fmt.Errorf("--calendar is only valid with --kind schedule")
+		}
+		if v, _ := cmd.Flags().GetBool("exclude-holidays"); v {
+			return fmt.Errorf("--exclude-holidays is only valid with --kind schedule")
+		}
+		if v, _ := cmd.Flags().GetBool("exclude-swap-workdays"); v {
+			return fmt.Errorf("--exclude-swap-workdays is only valid with --kind schedule")
+		}
 	}
 
 	body := map[string]any{"kind": kind}
@@ -912,6 +942,19 @@ func runAutopilotTriggerAdd(cmd *cobra.Command, args []string) error {
 		body["cron_expression"] = cron
 		if v, _ := cmd.Flags().GetString("timezone"); v != "" {
 			body["timezone"] = v
+		}
+		if cmd.Flags().Changed("calendar") {
+			if v, _ := cmd.Flags().GetString("calendar"); v != "" {
+				body["calendar"] = v
+			}
+		}
+		if cmd.Flags().Changed("exclude-holidays") {
+			v, _ := cmd.Flags().GetBool("exclude-holidays")
+			body["exclude_holidays"] = v
+		}
+		if cmd.Flags().Changed("exclude-swap-workdays") {
+			v, _ := cmd.Flags().GetBool("exclude-swap-workdays")
+			body["exclude_swap_workdays"] = v
 		}
 	}
 	if v, _ := cmd.Flags().GetString("label"); v != "" {
@@ -1040,12 +1083,24 @@ func runAutopilotTriggerUpdate(cmd *cobra.Command, args []string) error {
 		v, _ := cmd.Flags().GetString("timezone")
 		body["timezone"] = v
 	}
+	if cmd.Flags().Changed("calendar") {
+		v, _ := cmd.Flags().GetString("calendar")
+		body["calendar"] = v
+	}
+	if cmd.Flags().Changed("exclude-holidays") {
+		v, _ := cmd.Flags().GetBool("exclude-holidays")
+		body["exclude_holidays"] = v
+	}
+	if cmd.Flags().Changed("exclude-swap-workdays") {
+		v, _ := cmd.Flags().GetBool("exclude-swap-workdays")
+		body["exclude_swap_workdays"] = v
+	}
 	if cmd.Flags().Changed("label") {
 		v, _ := cmd.Flags().GetString("label")
 		body["label"] = v
 	}
 	if len(body) == 0 {
-		return fmt.Errorf("no fields to update; use --enabled, --cron, --timezone, --label, --event-filters-file, or --clear-event-filters")
+		return fmt.Errorf("no fields to update; use --enabled, --cron, --timezone, --calendar, --exclude-holidays, --exclude-swap-workdays, --label, --event-filters-file, or --clear-event-filters")
 	}
 
 	ctx, cancel := cli.APIContext(context.Background())

@@ -439,7 +439,7 @@ multica autopilot trigger-add <autopilot-id> --cron "0 9 * * 1" --timezone Europ
 - `--lead` takes the name of a member or an agent. `--default-branch-hint` only tells the agent the repository's default branch; it does not switch branches.
 - A workspace's `--context` is provided to every agent in the workspace. `--slug` cannot be changed after creation. `--issue-prefix` is uppercased; changing it renumbers every existing issue, and old identifiers in external references stop resolving.
 - `--issue-title-template` interpolates only `{{date}}` (UTC, `YYYY-MM-DD`) and rejects any other `{{...}}` token. A schedule trigger's `--timezone` defaults to UTC.
-- Use `autopilot trigger-update <autopilot-id> <trigger-id>` with `--cron` or `--timezone` to edit a [schedule](/autopilots), or `--enabled=false` to disable just that trigger. Omitted fields keep their values.
+- Use `autopilot trigger-update <autopilot-id> <trigger-id>` with `--cron` or `--timezone` to edit a [schedule](/autopilots), or `--enabled=false` to disable just that trigger. Schedule triggers also accept Chinese statutory holiday filters: `--calendar none|workday|holiday` (`workday` requires day-of-week `1-5`, `holiday` requires `*`), and plain weekly schedules (`calendar=none`) accept `--exclude-holidays` and `--exclude-swap-workdays`. Omitted fields keep their values.
 
 ### Webhook event filters [#webhook-event-filters]
 
@@ -637,7 +637,7 @@ Migration from CSV parsing: replace `--attachment a,b` with `--attachment a --at
 | `autopilot` | `list/get/create/update/delete` | Manage automations | `create`: `--title`, `--mode` (both required), exactly one of `--agent` / `--squad` / `--squad-id` (required), `--description`, `--issue-title-template`, `--project`, `--subscriber` (repeatable) |
 | | `trigger <id>` | Trigger a run manually | |
 | | `runs <id>` | View run history | |
-| | `trigger-add/trigger-update/trigger-delete/trigger-rotate-url` | Manage schedule and webhook triggers | `trigger-add`: `--kind` (`schedule` or `webhook`), `--cron`, `--timezone` (default UTC), `--label` |
+| | `trigger-add/trigger-update/trigger-delete/trigger-rotate-url` | Manage schedule and webhook triggers | `trigger-add`: `--kind` (`schedule` or `webhook`), `--cron`, `--timezone` (default UTC), `--calendar` (`none`/`workday`/`holiday`), `--exclude-holidays`, `--exclude-swap-workdays`, `--label` |
 | `workspace` | `list/get/create/update/switch` | Manage workspaces; `switch` sets the current profile's default workspace; in an agent run, `list` shows only its own workspace | `create`: `--name`, `--slug` (both required), `--issue-prefix`, `--description`, `--context` / `--context-stdin`; `update` changes the same fields except the slug |
 | | `mcp list/add/update/remove` | Manage the workspace's MCP server library | Writes are owner/admin. A server added here is assigned to no agent — give it to one with `multica agent mcp add`. `list` shows names and transports only; the stored entry is write-only and never returned. `--server-config-file` / `--server-config-stdin` keep tokens out of shell history |
 | | `member list/invite <email>` | View members, send invites | `invite`: `--role` (member or admin, default member) |

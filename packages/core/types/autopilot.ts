@@ -114,6 +114,12 @@ export interface AutopilotCollaboratorsResponse {
   collaborators: AutopilotCollaborator[];
 }
 
+// Holiday-arrangement day filter a schedule trigger applies on top of its cron
+// expression. "workday" fires only on statutory working days (Mon-Fri minus
+// statutory holidays, plus adjusted working weekends); "holiday" fires only on
+// designated rest days. Older servers omit the field — treat that as "none".
+export type AutopilotCalendarKind = "none" | "workday" | "holiday";
+
 export interface AutopilotTrigger {
   id: string;
   autopilot_id: string;
@@ -121,6 +127,11 @@ export interface AutopilotTrigger {
   enabled: boolean;
   cron_expression: string | null;
   timezone: string | null;
+  // Holiday-calendar day filter ("none" / "workday" / "holiday"). Optional so
+  // older servers can be talked to gracefully.
+  calendar?: AutopilotCalendarKind | null;
+  exclude_holidays?: boolean;
+  exclude_swap_workdays?: boolean;
   next_run_at: string | null;
   webhook_token: string | null;
   // webhook_path is computed server-side from webhook_token (always
@@ -214,6 +225,12 @@ export interface CreateAutopilotTriggerRequest {
   kind: AutopilotTriggerKind;
   cron_expression?: string;
   timezone?: string;
+  // Holiday-calendar day filter. Only valid on schedule triggers; with a
+  // non-none value the cron's day-of-week field must use the canonical form
+  // ("1-5" for workday, "*" for holiday).
+  calendar?: AutopilotCalendarKind;
+  exclude_holidays?: boolean;
+  exclude_swap_workdays?: boolean;
   label?: string;
   // event_filters is only meaningful for webhook triggers.
   event_filters?: WebhookEventFilter[];
@@ -223,9 +240,42 @@ export interface UpdateAutopilotTriggerRequest {
   enabled?: boolean;
   cron_expression?: string;
   timezone?: string;
+  // Tri-state: omit to leave the current value untouched, "" / "none" to
+  // clear, a kind to set it. Only valid on schedule triggers.
+  calendar?: AutopilotCalendarKind | "";
+  exclude_holidays?: boolean;
+  exclude_swap_workdays?: boolean;
   label?: string;
   // event_filters is only meaningful for webhook triggers.
   event_filters?: WebhookEventFilter[] | null;
+}
+
+// One annotated run in a calendar-filtered preview. badge is the server-side
+// reason this run happens (or how tentative it is): "swap" = a weekend made a
+// working day by an adjusted schedule, "holiday" = a designated rest day,
+// "tentative" = a workday-kind run beyond the published coverage (degrades to
+// Mon-Fri). Plain in-coverage runs carry null.
+export interface CronPreviewCalendarItem {
+  at: string;
+  badge: "swap" | "holiday" | "tentative" | null;
+}
+
+// Coverage state of the server's holiday arrangement — the four-state signal
+// behind the editor's data status row. days_remaining counts calendar days to
+// coverage_end; both dates are "" and days_remaining null when unavailable.
+export interface CronPreviewCalendar {
+  kind: string;
+  status: "ok" | "expiring" | "stale" | "unavailable";
+  region: string;
+  coverage_start: string;
+  coverage_end: string;
+  days_remaining: number | null;
+  items: CronPreviewCalendarItem[];
+  // Arrangement-driven skips over the preview window: the workday view
+  // counts skipped statutory holidays ("offday"), the holiday view counts
+  // skipped adjusted working weekends ("swap_workday"). Ordinary weekends are
+  // expected defaults and never counted.
+  skipped: Record<string, number>;
 }
 
 export interface CronPreviewResponse {
@@ -234,6 +284,19 @@ export interface CronPreviewResponse {
   // "the response could not be read" (schema drift), which callers must not
   // present as "never fires".
   next_runs: string[] | null;
+  // Present only when the preview request carried a non-none calendar or
+  // weekly exclusions.
+  calendar?: CronPreviewCalendar | null;
+}
+
+// Holiday-calendar coverage status. Four states: ok / expiring (coverage ends
+// within the 30-day window) / stale (next year's arrangement not published
+// yet) / unavailable. `coverage_end` is the inclusive last date the built-in
+// data answers for (ISO "YYYY-MM-DD"), carried by the first three states and
+// null for unavailable. Every parse failure degrades to `unavailable`.
+export interface HolidayCalendarStatus {
+  status: "ok" | "expiring" | "stale" | "unavailable";
+  coverage_end: string | null;
 }
 
 export interface ListAutopilotsResponse {

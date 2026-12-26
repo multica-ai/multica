@@ -1633,8 +1633,8 @@
       "at_tomorrow": "Amanhã 09:00",
       "at_custom": "Escolher um horário",
       "hourly": "A cada hora",
-      "daily": "Todos os dias às 09:00",
-      "weekdays": "Dias úteis às 09:00",
+      "daily": "Every day",
+      "weekdays": "Weekdays",
       "until": "Até",
       "anyone": "Qualquer pessoa",
       "members": "Membros",
@@ -1702,7 +1702,11 @@
       "unchecked": "Desmarcado",
       "assignee_comment_hint": "{{name}} é o responsável e já executa quando um membro comenta. Esta regra se junta a essa execução em vez de iniciar outra; adicione-a apenas para passar uma instrução extra a essa execução.",
       "events_selected_one": "{{count}} evento",
-      "events_selected_other": "{{count}} eventos"
+      "events_selected_other": "{{count}} eventos",
+      "recurrence": "Repeat",
+      "recurrence_time": "Wake time {{time}}",
+      "recurrence_time_hour": "Hour (0–23)",
+      "recurrence_time_minute": "Minute (0–59)"
     },
     "system": {
       "badge": "Sistema",
@@ -1843,7 +1847,12 @@
       "every_seconds": "A cada {{seconds}} segundos"
     },
     "custom_time_placeholder": "Tente monday 9am, fri 3pm, in 2 hours...",
-    "pick_date_time": "Escolher no calendário"
+    "pick_date_time": "Escolher no calendário",
+    "hourly_plain": "every hour",
+    "every_hours_plain": "every {{hours}} hours",
+    "every_seconds_plain": "every {{seconds}} seconds",
+    "at_time_plain": "{{time}}",
+    "scheduled_time_plain": "the scheduled time"
   },
   "duplicates": {
     "banner_prefix": "Duplicada de",

@@ -1559,8 +1559,8 @@
       "at_tomorrow": "明天 09:00",
       "at_custom": "自定义时间",
       "hourly": "每小时",
-      "daily": "每天 09:00",
-      "weekdays": "工作日 09:00",
+      "daily": "每天",
+      "weekdays": "工作日",
       "until": "截止",
       "anyone": "任何人",
       "members": "成员",
@@ -1625,7 +1625,11 @@
       "checked": "已勾选",
       "unchecked": "未勾选",
       "assignee_comment_hint": "{{name}} 是负责人，成员发评论时本来就会被触发。这条规则会并入那次运行，不会多跑一次；只有想追加指令时才需要它。",
-      "events_selected_other": "{{count}} 个事件"
+      "events_selected_other": "{{count}} 个事件",
+      "recurrence": "重复频率",
+      "recurrence_time": "触发时间 {{time}}",
+      "recurrence_time_hour": "小时（0–23）",
+      "recurrence_time_minute": "分钟（0–59）"
     },
     "system": {
       "badge": "系统",
@@ -1762,7 +1766,12 @@
       "every_seconds": "每 {{seconds}} 秒"
     },
     "custom_time_placeholder": "试试 monday 9am、下周三下午3点、2小时后...",
-    "pick_date_time": "从日历选择"
+    "pick_date_time": "从日历选择",
+    "hourly_plain": "每小时",
+    "every_hours_plain": "每 {{hours}} 小时",
+    "every_seconds_plain": "每 {{seconds}} 秒",
+    "at_time_plain": "{{time}}",
+    "scheduled_time_plain": "指定时间"
   },
   "duplicates": {
     "banner_prefix": "重复于",

@@ -1633,8 +1633,8 @@
       "at_tomorrow": "Tomorrow 09:00",
       "at_custom": "Pick a time",
       "hourly": "Every hour",
-      "daily": "Every day 09:00",
-      "weekdays": "Weekdays 09:00",
+      "daily": "Every day",
+      "weekdays": "Weekdays",
       "until": "Until",
       "anyone": "Anyone",
       "members": "Members",
@@ -1702,7 +1702,11 @@
       "unchecked": "Unchecked",
       "assignee_comment_hint": "{{name}} is the assignee and already runs when a member comments. This rule joins that run instead of starting another; add it only to give that run an extra instruction.",
       "events_selected_one": "{{count}} event",
-      "events_selected_other": "{{count}} events"
+      "events_selected_other": "{{count}} events",
+      "recurrence": "Repeat",
+      "recurrence_time": "Wake time {{time}}",
+      "recurrence_time_hour": "Hour (0–23)",
+      "recurrence_time_minute": "Minute (0–59)"
     },
     "system": {
       "badge": "System",
@@ -1843,7 +1847,12 @@
       "every_seconds": "Every {{seconds}} seconds"
     },
     "custom_time_placeholder": "Try monday 9am, fri 3pm, in 2 hours...",
-    "pick_date_time": "Pick from calendar"
+    "pick_date_time": "Pick from calendar",
+    "hourly_plain": "every hour",
+    "every_hours_plain": "every {{hours}} hours",
+    "every_seconds_plain": "every {{seconds}} seconds",
+    "at_time_plain": "{{time}}",
+    "scheduled_time_plain": "the scheduled time"
   },
   "duplicates": {
     "banner_prefix": "Duplicate of",

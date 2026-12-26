@@ -1855,7 +1855,11 @@
       "events_selected_one": "{{count}} событие",
       "events_selected_few": "Выбрано событий: {{count}}",
       "events_selected_many": "Выбрано событий: {{count}}",
-      "events_selected_other": "Выбрано событий: {{count}}"
+      "events_selected_other": "Выбрано событий: {{count}}",
+      "recurrence": "Repeat",
+      "recurrence_time": "Wake time {{time}}",
+      "recurrence_time_hour": "Hour (0–23)",
+      "recurrence_time_minute": "Minute (0–59)"
     },
     "system": {
       "badge": "Системное",
@@ -2004,7 +2008,12 @@
       "every_seconds": "Каждые {{seconds}} с"
     },
     "custom_time_placeholder": "Например, monday 9am, fri 3pm, in 2 hours...",
-    "pick_date_time": "Выбрать в календаре"
+    "pick_date_time": "Выбрать в календаре",
+    "hourly_plain": "every hour",
+    "every_hours_plain": "every {{hours}} hours",
+    "every_seconds_plain": "every {{seconds}} seconds",
+    "at_time_plain": "{{time}}",
+    "scheduled_time_plain": "the scheduled time"
   },
   "duplicates": {
     "banner_prefix": "Дубликат",

@@ -218,6 +218,11 @@
     "auto_open_in_desktop": {
       "title": "Automatically open links in Desktop",
       "hint": "Hand off issue, chat, project, and doc links opened from outside the browser to Multica Desktop. Saved on this browser."
+    },
+    "chinese_holiday_calendar": {
+      "title": "Chinese holiday calendar",
+      "hint": "Show Chinese statutory workday, holiday, and make-up day options in Autopilot schedules and issue wakeups. Existing schedules keep running when off.",
+      "sync_failed": "Couldn’t save your holiday calendar preference."
     }
   },
   "appearance": {

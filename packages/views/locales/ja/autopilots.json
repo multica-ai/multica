@@ -451,7 +451,9 @@
       "time_every_hours_window": "{{interval}} 時間ごと",
       "time_every_minute": "毎分",
       "time_every_minutes": "{{interval}} 分ごと",
-      "window": "{{from}}–{{to}}"
+      "window": "{{from}}–{{to}}",
+      "days_workday": "平日（振替含む）",
+      "days_holiday": "休日（振替含む）"
     },
     "countdown": {
       "days_hours": "{{days}}日 {{hours}}時間 {{minutes}}分",
@@ -479,8 +481,51 @@
         "thu": "木曜日",
         "fri": "金曜日",
         "sat": "土曜日"
-      }
-    }
+      },
+      "day_pattern_workday": "平日（振替含む）— 祝日カレンダーに従います",
+      "day_pattern_holiday": "休日（振替含む）— 祝日カレンダーの休みの日のみ実行します",
+      "holiday_data_status": "祝日データのカバレッジ"
+    },
+    "days_workday": "平日（振替含む）",
+    "days_holiday": "休日（振替含む）",
+    "workday_hint": "法定休日は実行せず、振替出勤日の週末は実行します。",
+    "holiday_hint": "法定休日と連休の休みの日のみ実行し、振替出勤日の週末は実行しません。",
+    "cron_holiday_badge": "⊕ 祝日カレンダー",
+    "preview": {
+      "adjusted_badge": "振替",
+      "holiday_badge": "休日",
+      "pending_badge": "未定",
+      "holiday_skip_note": "プレビュー期間中、法定休日 {{count}} 日をスキップします。",
+      "workday_skip_note": "プレビュー期間中、振替出勤日 {{count}} 日をスキップします。",
+      "pending_note": "{{date}} からは月曜〜金曜の推定で表示されます。公表後に自動的に補正されます。",
+      "holiday_stale_note": "{{date}} からは実行されません。公表後にプレビューが再開します。",
+      "holiday_unavailable": "祝日データが利用できないためプレビューできません。復旧後に自動的に補正されます。"
+    },
+    "exclusions": {
+      "label": "除外する日（任意）",
+      "holidays": "祝日を除外",
+      "holidays_hint": "振替休日を含む祝日カレンダーの休日。通常の週⁠末は含みません。",
+      "swaps": "振替出勤日を除外",
+      "swaps_hint": "祝日の調整により出勤日となる日付。",
+      "hint": "選択した曜日からのみ除外し、他の日付は追加しません。",
+      "badge": "日付の除外",
+      "cron_hint": "Cron に除外条件は含まれません。編集する前に両方の除外を解除してください。",
+      "empty_week": "曜日を1つ以上選択してください。",
+      "loading": "カレンダーと実行予定を読み込み中...",
+      "unavailable": "不明な日付には実行しません。対象期間内は通常どおり実行し、データ復旧後に今後の実行を再開します。",
+      "retry": "再試行",
+      "unsupported": "カスタム Cron 式は除外日ルールと同時に編集できません。",
+      "skipped": "ウィンドウ起点から最後の表示実行まで：休日 {{holidays}} 日、振替出勤日 {{swaps}} 日を除外（日付で重複排除）。",
+      "timezone_hint": "曜日と日付はこのタイムゾーンで判定します。カレンダー地域：中国。",
+      "no_confirmed_runs": "確定した実行予定はありません。不明な日付には実行しません。"
+    },
+    "holiday_data_ok": "中国の祝日データは {{date}} まで更新済みです。",
+    "holiday_data_expiring": "祝日データは {{date}} に期限を迎えます。翌年の発表にご注意ください。",
+    "holiday_data_stale_title": "{{year}} 年の祝日カレンダーはまだ公表されていません。",
+    "holiday_data_stale_detail_workday": "{{date}} からは月曜〜金曜として実行されます（振替・祝日は考慮されません）。公表後、自動的に更新されます。",
+    "holiday_data_stale_detail_holiday": "{{date}} からは実行されません。公表後、自動的に再開します。",
+    "holiday_data_unavailable_workday": "祝日データを取得できないため、プレビューが不正確な可能性があります。",
+    "holiday_data_unavailable_holiday": "祝日データを取得できないため、復旧まで実行されません。"
   },
   "agent_picker": {
     "filter_placeholder": "エージェントまたはスクワッドを絞り込み...",

@@ -207,6 +207,12 @@ multica autopilot trigger-rotate-url <autopilot-id> <trigger-id>
 
 See [Using the CLI](/cli) for the full parameters.
 
+## Workday, holiday, and exclusion schedules
+
+Weekly and daily schedules can filter cron candidates through the built-in Chinese statutory holiday calendar: **workdays** include adjusted working weekends, and **holidays** match statutory rest days. Missing calendar coverage degrades visibly (workdays fall back to Monday–Friday and are marked tentative; holidays do not execute). Weekly schedules can also independently exclude holidays or adjusted working weekends.
+
+This feature is **off by default**. Enable it under **Settings → Preferences → Language & region → Chinese holiday calendar**. Turning the preference off only hides new-creation options; existing schedules continue executing and remain viewable and editable. The cron expression itself keeps its plain five-field shape.
+
 ## Next steps
 
 - [Assign issues to agents](/assigning-issues) — assignment and the confirmation window.

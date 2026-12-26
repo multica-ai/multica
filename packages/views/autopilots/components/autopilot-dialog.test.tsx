@@ -25,6 +25,13 @@ vi.mock("../../layout/app-shell-context", () => ({
 }));
 
 vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws-test" }));
+vi.mock("@multica/core/auth", () => ({
+  useAuthStore: Object.assign(
+    (selector: (state: { user: { id: string; chinese_holiday_calendar: boolean } }) => unknown) =>
+      selector({ user: { id: "user-test", chinese_holiday_calendar: true } }),
+    { getState: () => ({ user: { id: "user-test", chinese_holiday_calendar: true } }) },
+  ),
+}));
 vi.mock("@multica/core/paths", () => ({ useCurrentWorkspace: () => ({ name: "Acme" }) }));
 
 vi.mock("@multica/core/workspace/queries", () => ({
@@ -57,6 +64,12 @@ vi.mock("@multica/core/autopilots/queries", () => ({
   cronPreviewOptions: (wsId: string, expr: string, tz: string) => ({
     queryKey: ["cron-preview", wsId, expr, tz],
     queryFn: async () => ({ next_runs: ["2126-07-14T01:00:00Z"] }),
+    retry: false,
+  }),
+  holidayCalendarStatusOptions: (wsId: string, options?: { enabled?: boolean }) => ({
+    queryKey: ["autopilots", wsId, "holiday-calendar"],
+    queryFn: async () => ({ status: "ok", coverage_end: "2126-12-31" }),
+    enabled: options?.enabled ?? true,
     retry: false,
   }),
 }));
@@ -366,14 +379,14 @@ describe("AutopilotDialog project section", () => {
   });
 });
 
-function renderScheduleEditDialog(triggers: AutopilotTrigger[]) {
+function renderScheduleEditDialog(triggers: AutopilotTrigger[], onOpenChange = vi.fn()) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return renderWithI18n(
     <QueryClientProvider client={qc}>
       <AutopilotDialog
         mode="edit"
         open
-        onOpenChange={vi.fn()}
+        onOpenChange={onOpenChange}
         autopilotId={AUTOPILOT_ID}
         initial={{
           title: "Issue title sweep",
@@ -494,6 +507,104 @@ describe("AutopilotDialog schedule section on an autopilot that has one", () => 
     expect(mockUpdateTrigger).not.toHaveBeenCalled();
     expect(mockCreateTrigger).not.toHaveBeenCalled();
   });
+});
+
+describe("calendar persistence", () => {
+  beforeEach(() => {
+    mockProjects.current = [];
+    flushRunbook.mockReset().mockReturnValue(null);
+    mockUpdateAutopilot.mockReset().mockResolvedValue({ id: AUTOPILOT_ID });
+    mockCreateTrigger.mockReset().mockResolvedValue({ id: "trg-new" });
+    mockUpdateTrigger.mockReset().mockResolvedValue({ id: "trg-1" });
+  });
+
+  it("hydrates a holiday trigger without silently changing it to daily", async () => {
+    const user = userEvent.setup();
+    renderScheduleEditDialog([trigger({ calendar: "holiday" })]);
+    expect(screen.getByText("Runs only on statutory holidays and holiday breaks; skips adjusted working weekends.")).toBeInTheDocument();
+    await user.click(saveButton());
+    await waitFor(() => expect(mockUpdateAutopilot).toHaveBeenCalledTimes(1));
+    expect(mockUpdateTrigger).not.toHaveBeenCalled();
+  });
+
+  it("clears holiday identity when switched to daily even though cron is unchanged", async () => {
+    const user = userEvent.setup();
+    renderScheduleEditDialog([trigger({ calendar: "holiday" })]);
+    await user.click(screen.getByLabelText("Day pattern"));
+    await user.click(await screen.findByRole("option", { name: "Every day" }));
+    await user.click(saveButton());
+    await waitFor(() => expect(mockUpdateTrigger).toHaveBeenCalledWith(expect.objectContaining({ calendar: "none" })));
+  });
+
+  it("sets holiday identity on an existing daily trigger despite identical cron", async () => {
+    const user = userEvent.setup();
+    renderScheduleEditDialog([trigger({ calendar: "none" })]);
+    await user.click(screen.getByLabelText("Day pattern"));
+    await user.click(await screen.findByRole("option", { name: /Holidays.*runs only/ }));
+    await user.click(saveButton());
+    await waitFor(() => expect(mockUpdateTrigger).toHaveBeenCalledWith(expect.objectContaining({ calendar: "holiday" })));
+  });
+});
+
+describe("weekly exclusion persistence", () => {
+  beforeEach(() => {
+    mockProjects.current = [];
+    flushRunbook.mockReset().mockReturnValue(null);
+    mockUpdateAutopilot.mockReset().mockResolvedValue({ id: AUTOPILOT_ID });
+    mockCreateTrigger.mockReset().mockResolvedValue({ id: "trg-new" });
+    mockUpdateTrigger.mockReset().mockResolvedValue({ id: "trg-1" });
+  });
+
+  it("saves checkbox-only edits with both explicit flags and no timezone prefix", async () => {
+    const user = userEvent.setup();
+    renderScheduleEditDialog([trigger({ cron_expression: "0 9 * * 1,5" })]);
+    await user.click(screen.getByRole("checkbox", { name: /^Exclude holidays/ }));
+    await user.click(saveButton());
+    await waitFor(() => expect(mockUpdateTrigger).toHaveBeenCalledWith(expect.objectContaining({
+      cron_expression: "0 9 * * 1,5", calendar: "none", exclude_holidays: true, exclude_swap_workdays: false,
+    })));
+  });
+
+  it("reads flags back and explicitly clears both when leaving weekly", async () => {
+    const user = userEvent.setup();
+    renderScheduleEditDialog([trigger({ cron_expression: "0 9 * * 0", exclude_holidays: true, exclude_swap_workdays: true })]);
+    expect(screen.getByRole("checkbox", { name: /^Exclude holidays/ })).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: /^Exclude adjusted workdays/ })).toBeChecked();
+    expect(screen.getByRole("button", { name: "click to edit" })).toBeDisabled();
+    await user.click(screen.getByLabelText("Day pattern"));
+    await user.click(await screen.findByRole("option", { name: "Every day" }));
+    await user.click(saveButton());
+    await waitFor(() => expect(mockUpdateTrigger).toHaveBeenCalledWith(expect.objectContaining({
+      exclude_holidays: false, exclude_swap_workdays: false,
+    })));
+  });
+
+  it("does not rewrite a stored excluded schedule when only the title changes", async () => {
+    const user = userEvent.setup();
+    renderScheduleEditDialog([trigger({ cron_expression: "0 9 * * 0", exclude_swap_workdays: true })]);
+    await user.type(screen.getByLabelText("title"), " v2");
+    await user.click(saveButton());
+    await waitFor(() => expect(mockUpdateAutopilot).toHaveBeenCalledTimes(1));
+    expect(mockUpdateTrigger).not.toHaveBeenCalled();
+  });
+});
+
+it("keeps the weekly draft open when its PATCH fails and retries the same trigger", async () => {
+  mockProjects.current = [];
+  flushRunbook.mockReset().mockReturnValue(null);
+  mockUpdateAutopilot.mockReset().mockResolvedValue({ id: AUTOPILOT_ID });
+  mockUpdateTrigger.mockReset().mockRejectedValueOnce(new Error("Temporary failure")).mockResolvedValue({ id: "trg-1" });
+  const close = vi.fn();
+  const user = userEvent.setup();
+  renderScheduleEditDialog([trigger({ cron_expression: "0 9 * * 0" })], close);
+  await user.click(screen.getByRole("checkbox", { name: /^Exclude adjusted workdays/ }));
+  await user.click(saveButton());
+  await waitFor(() => expect(mockUpdateTrigger).toHaveBeenCalledTimes(1));
+  expect(close).not.toHaveBeenCalled();
+  expect(screen.getByRole("checkbox", { name: /^Exclude adjusted workdays/ })).toBeChecked();
+  await user.click(saveButton());
+  await waitFor(() => expect(close).toHaveBeenCalledWith(false));
+  expect(mockUpdateTrigger).toHaveBeenCalledTimes(2);
 });
 
 // Regression cover for MUL-7478: editing schedule alongside webhook triggers.

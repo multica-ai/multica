@@ -100,6 +100,12 @@ A schedule trigger without `--timezone` runs in **UTC**. Name the zone whenever
 a human confirmed a wall-clock time, or they will confirm a morning job and
 receive an afternoon one.
 
+Schedule triggers accept optional Chinese statutory holiday filters on both
+`trigger-add` and `trigger-update`: `--calendar none|workday|holiday` (pair
+`workday` with day-of-week `1-5` and `holiday` with `*`), or on plain weekly
+schedules (`calendar=none`) `--exclude-holidays` / `--exclude-swap-workdays`.
+These CLI flags are not restricted by the personal UI preference toggle.
+
 `autopilot get` redacts `webhook_token`, `webhook_path`, and `webhook_url` by
 default while reporting whether a token exists and its non-sensitive hint. Only
 add `--show-secrets` when the user explicitly asks to retrieve the live webhook

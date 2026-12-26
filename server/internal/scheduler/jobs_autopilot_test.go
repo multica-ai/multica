@@ -29,7 +29,7 @@ func TestAdvancedNextRunStrictlyAfterPlanTime(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got, ok := advancedNextRun(cron, tz, planTime, tc.now)
+			got, ok := advancedNextRun(cron, tz, "none", planTime, tc.now)
 			if !ok {
 				t.Fatal("expected ok=true for a valid cron/timezone")
 			}
@@ -49,10 +49,32 @@ func TestAdvancedNextRunStrictlyAfterPlanTime(t *testing.T) {
 // bump) when the cron or timezone cannot be parsed.
 func TestAdvancedNextRunInvalidInputsSignalFallback(t *testing.T) {
 	planTime := time.Date(2026, 6, 26, 7, 0, 0, 0, time.UTC)
-	if _, ok := advancedNextRun("not a cron", "UTC", planTime, planTime); ok {
+	if _, ok := advancedNextRun("not a cron", "UTC", "none", planTime, planTime); ok {
 		t.Fatal("expected ok=false for an invalid cron expression")
 	}
-	if _, ok := advancedNextRun("0 * * * *", "Mars/Olympus", planTime, planTime); ok {
+	if _, ok := advancedNextRun("0 * * * *", "Mars/Olympus", "none", planTime, planTime); ok {
 		t.Fatal("expected ok=false for an invalid timezone")
+	}
+}
+
+// The candidate budget must not suppress the post-dispatch display update across long holiday gaps.
+func TestAdvancedNextRunCalendarLongGap(t *testing.T) {
+	loc, _ := time.LoadLocation("Asia/Shanghai")
+	fired := time.Date(2026, 1, 3, 23, 59, 0, 0, loc)
+	want := time.Date(2026, 2, 15, 0, 0, 0, 0, loc)
+	got, ok := advancedNextRun("* * * * *", "Asia/Shanghai", "holiday", fired, fired)
+	if !ok || !got.Equal(want) {
+		t.Fatalf("next=%s ok=%v want=%s", got, ok, want)
+	}
+}
+
+func TestCalendarPlanWindowAtFirstHolidayMinute(t *testing.T) {
+	loc, _ := time.LoadLocation("Asia/Shanghai")
+	now := time.Date(2026, 9, 25, 0, 0, 0, 0, loc)
+	got, err := planOccurrencesForTrigger(autopilotTriggerConfig{
+		CronExpression: "* * * * *", Timezone: "Asia/Shanghai", Calendar: "holiday",
+	}, now.Add(-24*time.Hour), now)
+	if err != nil || len(got) != 1 || !got[0].Equal(now) {
+		t.Fatalf("24h due window=%v err=%v want=%s", got, err, now)
 	}
 }

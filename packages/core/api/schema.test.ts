@@ -2903,4 +2903,14 @@ describe("Scale plan schema compatibility (MUL-11768)", () => {
     expect(summary?.availableActions.purchaseAutopilotRuns).toBe(true);
     expect(summary?.storageUpgrade?.scaleBytes).toBe(500000000000);
   });
+
+  it("parses user.chinese_holiday_calendar leniently", async () => {
+    const { UserSchema } = await import("./schemas");
+    const base = { id: "u-1" };
+    expect(UserSchema.parse({ ...base, chinese_holiday_calendar: true }).chinese_holiday_calendar).toBe(true);
+    expect(UserSchema.parse({ ...base, chinese_holiday_calendar: false }).chinese_holiday_calendar).toBe(false);
+    expect(UserSchema.parse({ ...base, chinese_holiday_calendar: null }).chinese_holiday_calendar).toBeNull();
+    expect(UserSchema.parse(base).chinese_holiday_calendar).toBeUndefined();
+    expect(UserSchema.parse({ ...base, chinese_holiday_calendar: "yes" }).chinese_holiday_calendar).toBeNull();
+  });
 });

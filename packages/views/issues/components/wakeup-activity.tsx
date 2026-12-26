@@ -36,6 +36,7 @@ interface StoredPreview {
   filter_agent_id?: string;
   interval_seconds?: number;
   cron_expression?: string;
+  calendar?: WakeupPreview["calendar"];
   next_fire_at?: string;
   created_by?: string;
   created_by_agent_id?: string;
@@ -91,6 +92,7 @@ function previewOf(stored: StoredPreview, getActorName: ActorName): WakeupPrevie
     filter_actor_name: stored.filter_actor_type && stored.filter_actor_id ? getActorName(stored.filter_actor_type, stored.filter_actor_id) : null,
     interval_seconds: stored.interval_seconds ?? null,
     cron_expression: stored.cron_expression ?? null,
+    calendar: stored.calendar,
     timezone: stored.timezone ?? "UTC",
     next_fire_at: stored.next_fire_at ?? null,
     condition: stored.condition ?? null,
@@ -129,7 +131,9 @@ export function formatWakeupActivity(
 ): string {
   const details = detailsOf(entry);
   const preview = details.wakeup ? previewOf(details.wakeup, getActorName) : null;
-  const condition = preview ? text.trigger(preview) : "";
+  // The sentence continues with the wake verb, so the trigger must be read
+  // as a verb-free clause to avoid duplicating the verb in front of it.
+  const condition = preview ? text.triggerCondition(preview) : "";
   const agent = preview?.agent_name ?? "";
   switch (entry.action) {
     case "wakeup_created":

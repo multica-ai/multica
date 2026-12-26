@@ -1559,8 +1559,8 @@
       "at_tomorrow": "내일 09:00",
       "at_custom": "시간 지정",
       "hourly": "매시간",
-      "daily": "매일 09:00",
-      "weekdays": "평일 09:00",
+      "daily": "매일",
+      "weekdays": "평일",
       "until": "종료일",
       "anyone": "누구나",
       "members": "멤버",
@@ -1625,7 +1625,11 @@
       "checked": "선택됨",
       "unchecked": "선택 안 됨",
       "assignee_comment_hint": "{{name}}은(는) 담당자라 멤버가 댓글을 달면 이미 실행됩니다. 이 규칙은 그 실행에 합쳐지고 새 실행을 만들지 않습니다. 추가 지시가 필요할 때만 사용하세요.",
-      "events_selected_other": "이벤트 {{count}}개"
+      "events_selected_other": "이벤트 {{count}}개",
+      "recurrence": "반복 주기",
+      "recurrence_time": "실행 시간 {{time}}",
+      "recurrence_time_hour": "시 (0–23)",
+      "recurrence_time_minute": "분 (0–59)"
     },
     "system": {
       "badge": "시스템",
@@ -1762,7 +1766,12 @@
       "every_seconds": "{{seconds}}초마다"
     },
     "custom_time_placeholder": "예: monday 9am, fri 3pm, in 2 hours...",
-    "pick_date_time": "캘린더에서 선택"
+    "pick_date_time": "캘린더에서 선택",
+    "hourly_plain": "매시간",
+    "every_hours_plain": "{{hours}}시간마다",
+    "every_seconds_plain": "{{seconds}}초마다",
+    "at_time_plain": "{{time}}",
+    "scheduled_time_plain": "지정 시간"
   },
   "duplicates": {
     "banner_prefix": "중복 원본:",

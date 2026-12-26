@@ -51,6 +51,7 @@ UPDATE "user" SET
         WHEN sqlc.narg('git_email')::text = ''    THEN NULL
         ELSE sqlc.narg('git_email')::text
     END,
+    chinese_holiday_calendar = COALESCE(sqlc.narg('chinese_holiday_calendar')::boolean, chinese_holiday_calendar),
     updated_at = now()
 WHERE id = $1
   -- A tombstone takes no personal data, even from a request that was
@@ -201,6 +202,7 @@ UPDATE "user" SET
     github_login = NULL,
     git_name = NULL,
     git_email = NULL,
+    chinese_holiday_calendar = NULL,
     updated_at = now()
 WHERE id = $1
   AND deleted_at IS NULL
