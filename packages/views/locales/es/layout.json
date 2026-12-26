@@ -95,52 +95,50 @@
     "go_to_project": "Verlo en un proyecto",
     "done": "Entendido",
     "progress": "Paso {{current}} de {{total}}",
-    "chat": {
-      "title": "El chat y los agentes han cambiado de sitio",
-      "body": "El chat está en la parte superior de la barra lateral. Los agentes y squads están en el icono de abajo a la izquierda."
+    "top": {
+      "title": "Empieza aquí cada día",
+      "new_issue": "Crea desde cualquier página",
+      "new_issue_collapsed": "Expande la barra lateral, arriba",
+      "inbox": "Revisa «Requiere atención» primero",
+      "chat": "Tus conversaciones anteriores"
     },
-    "inbox": {
-      "title": "Empieza por «Requiere atención» en tu bandeja",
-      "body": "Aquí están las preguntas, las menciones, las ejecuciones fallidas y las tareas asignadas a ti. Los resultados están en «Novedades» y lo que sigue en marcha, en «En curso»."
+    "dock": {
+      "title": "El resto está abajo",
+      "agents": "Crea agentes aquí",
+      "runtimes": "Ve qué equipos están en línea",
+      "usage": "Uso y coste",
+      "quota": "Ve cuánto queda",
+      "settings": "Miembros, preferencias y skills"
     },
     "lead": {
-      "title": "Habla con un Lead Agent en tu proyecto",
-      "body": "Elige un agente y dile qué quieres conseguir. Cada persona elige el suyo y solo tú puedes ver tu chat.",
-      "body_chosen": "Este es tu chat con {{agent}}. Solo tú puedes verlo. Para cambiar, selecciona su nombre.",
-      "body_on_board": "Selecciona «{{chat}}» y dile a tu Lead Agent qué quieres conseguir. Cada persona elige el suyo y solo tú puedes ver tu chat."
+      "title": "Elige primero un Lead Agent",
+      "title_chosen": "Cuéntale tu objetivo a {{agent}}",
+      "title_on_board": "Habla con tu Lead Agent",
+      "body": "Cuéntale tu objetivo; divide las tareas y sigue el progreso.",
+      "body_chosen": "Divide las tareas y sigue el progreso. Pulsa su nombre para cambiar.",
+      "body_on_board": "Pulsa «{{chat}}» y cuéntale tu objetivo; divide tareas y sigue el progreso."
     },
     "create": {
       "title": "Empieza con un proyecto",
-      "body": "Crea un proyecto, elige un Lead Agent y cuéntale tu objetivo. El chat y el tablero están dentro del proyecto."
+      "body": "Crea un proyecto, elige un Lead Agent y cuéntale tu objetivo."
     },
     "board": {
-      "title": "Tu tablero está aquí",
-      "body": "Selecciona «{{view}}» para ver todo el proyecto y «{{chat}}» para volver."
+      "title": "{{view}} está aquí",
+      "body": "Cambia con «{{chat}}» cuando quieras. Este dispositivo recuerda tu elección."
     },
-    "classic_note": "¿Prefieres el diseño clásico? Vuelve a él desde el menú de tu avatar, en la parte inferior de la barra lateral. Solo afecta a este dispositivo. Los proyectos mantienen el nuevo diseño y el clásico se eliminará más adelante.",
+    "classic_note": "¿Prefieres el diseño clásico? Vuelve desde tu avatar. Solo en este dispositivo; los proyectos mantienen el nuevo diseño y el clásico se retirará más adelante.",
     "card": {
       "title": "Una nueva interfaz",
       "close": "Cerrar",
-      "chat": {
-        "title": "Chat y agentes",
-        "body": "El chat está arriba en la barra lateral; los agentes y squads, abajo"
-      },
-      "inbox": {
-        "title": "Bandeja de entrada",
-        "body": "Empieza por «Requiere atención». Los resultados están en «Novedades»"
-      },
-      "project": {
-        "title": "Proyectos",
-        "body": "Elige un Lead Agent y avanza desde el chat"
-      },
-      "board": {
-        "title": "Tablero",
-        "body": "En la parte superior de cada proyecto, junto a «Chat»"
-      }
+      "open_sidebar": "Pulsa {{icon}} arriba a la izquierda para abrir la barra lateral",
+      "new_issue": "Parte superior de la barra",
+      "inbox": "Revisa «Requiere atención»",
+      "agents": "Abajo en la barra, crea agentes",
+      "board": "Cambia arriba en cada proyecto"
     },
     "replay": {
       "title": "Recorrido por el nuevo diseño",
-      "body": "Dónde están ahora el chat, los agentes, la bandeja de entrada y el tablero.",
+      "body": "Dónde están ahora el chat, los agentes, la bandeja y el tablero.",
       "action": "Ver de nuevo"
     }
   },

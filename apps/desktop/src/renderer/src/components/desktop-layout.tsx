@@ -64,6 +64,7 @@ import {
   routeContentLinkPath,
 } from "@/platform/navigation";
 import { useRenderedRouteStore } from "@/stores/rendered-route-store";
+import { openIssueTab } from "@/stores/issue-tabs";
 import { useTabStore } from "@/stores/tab-store";
 import type { AppMenuCommand } from "../../../shared/app-menu";
 import type { DaemonStatus } from "../../../shared/daemon-types";
@@ -430,15 +431,9 @@ function DesktopAppMenuBridge({
           p.chat(),
         );
       switch (command) {
-        case "new-tab": {
-          const activeSlug = useTabStore.getState().activeWorkspaceSlug;
-          if (!activeSlug) return;
-          const tabId = useTabStore
-            .getState()
-            .addTab(paths.workspace(activeSlug).issues(), "");
-          if (tabId) useTabStore.getState().setActiveTab(tabId);
+        case "new-tab":
+          openIssueTab();
           return;
-        }
         case "reopen-closed-tab":
           useTabStore.getState().reopenClosedTab();
           return;

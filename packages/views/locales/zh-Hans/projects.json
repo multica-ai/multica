@@ -193,6 +193,7 @@
     "section_activity": "动态",
     "activity": {
       "empty": "这个项目的任务还没有动态。",
+      "load_failed": "无法加载动态。",
       "load_more": "加载更多",
       "view_all": "查看全部",
       "hint": "项目内所有任务的状态、负责人、优先级和日期变化。"
@@ -440,6 +441,7 @@
     "compact_context_done": "已整理早期上下文，后续回复将在全新会话中轻装继续。",
     "compact_context_already": "当前上下文已处于整理状态。",
     "compact_context_busy": "请等当前回复结束后再整理上下文。",
-    "compact_context_failed": "整理上下文失败，请重试。"
+    "compact_context_failed": "整理上下文失败，请重试。",
+    "close_panel": "关闭"
   }
 }

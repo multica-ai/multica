@@ -179,7 +179,7 @@ func TestWakeupChangedForTheSubIssueRule(t *testing.T) {
 	off, on := false, true
 	set := func(enabled *bool) {
 		t.Helper()
-		if _, err := s.SetChildDoneDefault(ctx, workspace, enabled, nil); err != nil {
+		if _, err := s.SetChildDoneDefault(ctx, workspace, SystemWakeupInput{Enabled: enabled}); err != nil {
 			t.Fatal(err)
 		}
 	}

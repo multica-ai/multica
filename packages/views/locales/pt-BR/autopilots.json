@@ -598,10 +598,10 @@
       }
     },
     "defaults": {
-      "title": "Quando subtarefas terminarem",
+      "title": "Acionar o responsável pela tarefa pai",
       "description": "Retoma o responsável pela tarefa pai quando uma etapa termina e outra posterior está aguardando, e mais uma vez quando todas as subtarefas são fechadas. Um membro responsável recebe uma notificação na caixa de entrada.",
+      "description_delivered": "Aciona o responsável pela tarefa pai quando ninguém mais está trabalhando em uma subtarefa, incluindo as bloqueadas ou com falha. Uma subtarefa refeita o aciona de novo. Um membro responsável recebe uma notificação na caixa de entrada.",
       "badge": "Padrão do espaço de trabalho",
-      "enabled": "Ativado por padrão",
       "instruction": "Instrução padrão",
       "instruction_hint": "Enviada ao agente retomado. Deixe vazio para usar a instrução integrada abaixo.",
       "instruction_placeholder": "Deixe vazio para usar a instrução integrada",
@@ -690,6 +690,7 @@
     "rules": {
       "title": "Regras padrão",
       "child_done_on": "Acionar o responsável pela tarefa principal quando as subtarefas terminarem: ativado",
+      "child_done_delivered": "Acionar o responsável pela tarefa pai quando as subtarefas forem entregues",
       "child_done_off": "Acionar o responsável pela tarefa principal quando as subtarefas terminarem: desativado",
       "adjust": "Ajustar regras",
       "view": "Ver regras",

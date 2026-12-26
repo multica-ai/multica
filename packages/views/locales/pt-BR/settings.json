@@ -213,7 +213,12 @@
     "chat_agents_title": "Chat e agentes",
     "issues_section_title": "Tarefas",
     "reset_fields": "Restaurar padrão",
-    "issue_fields_short_hint": "Os demais ficam no menu ⋯"
+    "issue_fields_short_hint": "Os demais ficam no menu ⋯",
+    "desktop_app_title": "Aplicativo desktop",
+    "auto_open_in_desktop": {
+      "title": "Abrir links automaticamente no desktop",
+      "hint": "Abre automaticamente no Multica Desktop links de tarefas, chats, projetos e documentos abertos fora do navegador. Salvo neste navegador."
+    }
   },
   "appearance": {
     "reset": "Restaurar padrões",
@@ -670,6 +675,12 @@
     "ask_agent_last_used": "Último usado"
   },
   "issue": {
+    "new_tab": {
+      "label": "Ao abrir uma nova aba",
+      "hint": "Aplica-se a todos os espaços de trabalho neste dispositivo.",
+      "create": "Nova tarefa",
+      "issues": "Todas as tarefas"
+    },
     "opening": {
       "title": "Abertura de tarefas",
       "click": "Clicar em um cartão ou linha abre",
@@ -1900,7 +1911,19 @@
     "invite_email_placeholder": "usuario@empresa.com",
     "invite_button": "Convidar",
     "inviting": "Convidando...",
-    "toast_invitation_sent": "Convite enviado",
+    "invitation_created": "Convite criado",
+    "invitation_pending": "Convite pendente",
+    "invite_link_hint": "Depois de enviar o convite por e-mail, você pode copiar um link pessoal.",
+    "personal_link_hint": "Envie este link em particular. Só a conta convidada pode aceitar.",
+    "copy_personal_link": "Copiar link pessoal",
+    "copied": "Copiado",
+    "copy_manually": "Selecione o link abaixo e copie-o manualmente.",
+    "invite_another": "Convidar outra pessoa",
+    "invite_done": "Concluir",
+    "view_invitation": "Ver convite",
+    "replace_link": "Substituir link geral",
+    "replace_link_hint": "O link anterior deixará de funcionar imediatamente. Os convites pessoais não serão afetados.",
+    "confirm_replace": "Confirmar substituição",
     "toast_invitation_failed": "Falha ao enviar o convite",
     "toast_seat_capacity_unavailable": "Não foi possível verificar a capacidade de membros. Tente novamente.",
     "toast_seat_capacity_rate_limited": "Muitas alterações de assentos ao mesmo tempo. Tente novamente em instantes.",
@@ -1946,18 +1969,17 @@
         "description": "Visualiza e comenta nos projetos compartilhados com ele. Não pode executar agentes."
       }
     },
-    "share_links_create_title": "Criar link de compartilhamento",
+    "share_links_create_title": "Criar link geral",
     "share_links_create_button": "Gerar",
     "share_links_creating": "Gerando...",
     "share_link_uses": "{{used}} / {{max}} usos",
     "share_link_expires": "Expira em {{date}}",
     "share_link_copy_tooltip": "Copiar link",
     "share_link_revoke_tooltip": "Revogar link",
-    "toast_share_link_created": "Link de compartilhamento criado",
-    "toast_share_link_failed": "Falha ao criar link de compartilhamento",
-    "toast_share_link_revoked": "Link de compartilhamento revogado",
-    "toast_share_link_revoke_failed": "Falha ao revogar link de compartilhamento",
-    "toast_share_link_copied": "Link copiado",
+    "toast_share_link_created": "Link geral criado",
+    "toast_share_link_failed": "Falha ao criar link geral",
+    "toast_share_link_revoked": "Link geral revogado",
+    "toast_share_link_revoke_failed": "Falha ao revogar link geral",
     "toast_share_link_copy_failed": "Falha ao copiar link",
     "expiry_24h": "24 horas",
     "expiry_7d": "7 dias",
@@ -1965,12 +1987,12 @@
     "expiry_never": "Nunca",
     "members_label": "Membros",
     "pending_label": "Convites pendentes",
-    "share_links_label": "Links de compartilhamento",
+    "share_links_label": "Links gerais",
     "share_links_description": "Qualquer pessoa com o link pode entrar com a função escolhida até que ele expire ou você o revogue.",
     "search_placeholder": "Buscar nome ou e-mail",
     "no_results": "Nenhum membro corresponde a esta busca.",
     "no_invitations": "Nenhum convite pendente.",
-    "no_share_links": "Nenhum link de compartilhamento ainda.",
+    "no_share_links": "Ainda não há links gerais.",
     "email_label": "E-mail",
     "role_label": "Função",
     "expiry_label": "Expira após",
@@ -2032,7 +2054,19 @@
     "save_projects": "Salvar",
     "toast_projects_updated": "Projetos atualizados",
     "revoke_invitation_confirm": "Revogar convite",
-    "remove_member_confirm": "Remover membro"
+    "remove_member_confirm": "Remover membro",
+    "retry": "Tentar novamente",
+    "clear_search": "Limpar busca",
+    "members_load_failed": "Não foi possível carregar os membros.",
+    "members_refresh_failed": "Não foi possível atualizar os membros. Exibindo a última lista carregada.",
+    "invitations_load_failed": "Não foi possível carregar os convites pendentes.",
+    "invitations_refresh_failed": "Não foi possível atualizar os convites pendentes. Exibindo a última lista carregada.",
+    "share_links_load_failed": "Não foi possível carregar os links gerais.",
+    "share_links_refresh_failed": "Não foi possível atualizar os links gerais. Exibindo a última lista carregada.",
+    "share_links_no_permission": "Apenas proprietários e administradores do workspace podem ver os links gerais.",
+    "loading_members": "Carregando membros",
+    "loading_invitations": "Carregando convites pendentes",
+    "loading_share_links": "Carregando links gerais"
   },
   "integrations": {
     "status_connected": "Conectado",

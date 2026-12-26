@@ -68,15 +68,17 @@ vi.mock("./project-workbench", () => ({
     project,
     isMobile,
     openConversation,
-    initialRightTab,
-    initialCompactRightOpen,
+    initialTasks,
+    openTasks,
+    openPanel,
     menu,
   }: {
     project: Project;
     isMobile?: boolean;
     openConversation?: boolean;
-    initialRightTab?: string;
-    initialCompactRightOpen?: boolean;
+    initialTasks?: boolean;
+    openTasks?: boolean;
+    openPanel?: string;
     menu?: React.ReactNode;
   }) => (
     <div
@@ -84,8 +86,9 @@ vi.mock("./project-workbench", () => ({
       data-project-id={project.id}
       data-is-mobile={isMobile ? "true" : "false"}
       data-open-conversation={!!openConversation}
-      data-initial-right-tab={initialRightTab ?? ""}
-      data-initial-compact-right-open={initialCompactRightOpen ? "true" : "false"}
+      data-initial-tasks={!!initialTasks}
+      data-open-tasks={!!openTasks}
+      data-open-panel={openPanel ?? ""}
     >
       {menu}
     </div>
@@ -350,7 +353,7 @@ function deferred() {
   return { promise, resolve, reject };
 }
 
-function projectDetailTree(search = "") {
+function projectDetailTree(search = "", extraNav?: Partial<NavigationAdapter>) {
   qc.setQueryData(["members"], [{ user_id: "user-1", name: "User One", role: mocks.role }]);
   const adapter: NavigationAdapter = {
     push: mocks.push,
@@ -360,6 +363,7 @@ function projectDetailTree(search = "") {
     searchParams: new URLSearchParams(search),
     hash: "",
     getShareableUrl: mocks.getShareableUrl,
+    ...extraNav,
   };
 
   return (
@@ -371,8 +375,8 @@ function projectDetailTree(search = "") {
   );
 }
 
-function renderProjectDetail(search = "") {
-  return renderWithI18n(projectDetailTree(search));
+function renderProjectDetail(search = "", extraNav?: Partial<NavigationAdapter>) {
+  return renderWithI18n(projectDetailTree(search, extraNav));
 }
 
 beforeEach(() => {
@@ -594,6 +598,17 @@ describe("ProjectDetail sharing", () => {
     );
     expect(mocks.copyText).toHaveBeenCalledWith(
       "https://app.example/test-workspace/projects/project-1",
+    );
+  });
+
+  it("offers Open in Desktop on web and passes the current project path", async () => {
+    const user = userEvent.setup();
+    const openInDesktop = vi.fn();
+    renderProjectDetail("tab=activity", { openInDesktop });
+
+    await user.click(screen.getByRole("button", { name: "Open in Desktop" }));
+    expect(openInDesktop).toHaveBeenCalledWith(
+      "/test-workspace/projects/project-1?tab=activity",
     );
   });
 });
@@ -961,18 +976,22 @@ describe("ProjectDetail shared project with private Lead chat", () => {
     const bare = renderProjectDetail();
     const workbench = await screen.findByTestId("project-workbench");
     bare.rerender(projectDetailTree("?view=saved"));
-    expect(workbench).toHaveAttribute("data-initial-right-tab", "");
+    expect(workbench).toHaveAttribute("data-open-tasks", "false");
     bare.rerender(projectDetailTree("?view=saved&tab=issues"));
-    expect(screen.getByTestId("project-workbench")).toHaveAttribute("data-initial-right-tab", "issues");
+    expect(screen.getByTestId("project-workbench")).toHaveAttribute("data-open-tasks", "true");
     bare.unmount();
 
     const linked = renderProjectDetail("?view=saved");
-    expect(await screen.findByTestId("project-workbench")).toHaveAttribute("data-initial-right-tab", "issues");
+    expect(await screen.findByTestId("project-workbench")).toHaveAttribute("data-open-tasks", "true");
     linked.rerender(projectDetailTree("?view=saved&tab=chat"));
     expect(screen.getByTestId("project-workbench")).toHaveAttribute("data-open-conversation", "true");
+    // Opening Activity from chat while a view param stays in the URL must not force tasks open.
+    linked.rerender(projectDetailTree("?view=saved&tab=activity"));
+    expect(screen.getByTestId("project-workbench")).toHaveAttribute("data-open-tasks", "false");
+    expect(screen.getByTestId("project-workbench")).toHaveAttribute("data-open-panel", "activity");
   });
 
-  it.each(["tab=chat", "tab=overview", "tab=issues&layout=list"])(
+  it.each(["tab=chat", "tab=overview", "tab=activity", "tab=issues&layout=list"])(
     "keeps the same workbench when consuming %s",
     async (query) => {
       qc.setQueryData(["workspaces"], [{ id: "workspace-1", feature_flags: { multica_v1: true } }]);
@@ -1032,15 +1051,36 @@ describe("ProjectDetail shared project with private Lead chat", () => {
 
     const workbench = await screen.findByTestId("project-workbench");
     expect(workbench).toHaveAttribute("data-is-mobile", "true");
-    expect(workbench).toHaveAttribute("data-initial-compact-right-open", "false");
+    expect(workbench).toHaveAttribute("data-open-panel", "");
 
-    // Workbench menu retains access to Activity.
+    // Workbench menu pushes ?tab=activity so Activity opens in-place and browser Back returns cleanly.
     const activityItem = screen.getByRole("button", { name: "Activity" });
     await userEvent.click(activityItem);
-    expect(mocks.replace).toHaveBeenCalledWith("/test-workspace/projects/project-1?tab=activity");
+    expect(mocks.push).toHaveBeenCalledWith("/test-workspace/projects/project-1?tab=activity");
   });
 
-  it("preserves ?tab=activity direct link for workbench owners on mobile, returns to chat, and opens selected right-pane tab on Overview/Issues click", async () => {
+  it("replaces ?tab=overview with ?tab=activity from the project menu so closing still pops in one step", async () => {
+    qc.setQueryData(["workspaces"], [
+      { id: "workspace-1", feature_flags: { multica_v1: true } },
+    ]);
+    qc.setQueryData(projectKeys.detail("workspace-1", PROJECT.id), {
+      ...PROJECT,
+      lead_agent_id: "agent-lead",
+      chat_session_id: "chat-owner",
+      chat_session_owner_id: "user-1",
+    });
+
+    renderProjectDetail("?tab=overview");
+    await screen.findByTestId("project-workbench");
+    mocks.push.mockClear();
+    mocks.replace.mockClear();
+
+    await userEvent.click(screen.getByRole("button", { name: "Activity" }));
+    expect(mocks.replace).toHaveBeenCalledWith("/test-workspace/projects/project-1?tab=activity");
+    expect(mocks.push).not.toHaveBeenCalled();
+  });
+
+  it("opens ?tab=activity and ?tab=overview inside ProjectWorkbench instead of falling back to legacy tabs", async () => {
     mocks.isMobile = true;
     qc.setQueryData(["workspaces"], [
       { id: "workspace-1", feature_flags: { multica_v1: true } },
@@ -1054,27 +1094,29 @@ describe("ProjectDetail shared project with private Lead chat", () => {
 
     const view = renderProjectDetail("?tab=activity");
 
-    expect(screen.queryByTestId("project-workbench")).not.toBeInTheDocument();
-    expect(screen.getByTestId("project-activity-page")).toBeInTheDocument();
-
-    // Clicking Overview navigates to ?tab=overview, which opens workbench directly on the Overview right pane.
-    await userEvent.click(screen.getByRole("tab", { name: "Overview" }));
-    expect(mocks.replace).toHaveBeenCalledWith("/test-workspace/projects/project-1?tab=overview");
+    const activityWb = await screen.findByTestId("project-workbench");
+    expect(activityWb).toHaveAttribute("data-open-panel", "activity");
+    expect(screen.queryByTestId("project-activity-page")).not.toBeInTheDocument();
 
     view.rerender(projectDetailTree("?tab=overview"));
-    const overviewWb = await screen.findByTestId("project-workbench");
-    expect(overviewWb).toHaveAttribute("data-initial-right-tab", "overview");
-    expect(overviewWb).toHaveAttribute("data-initial-compact-right-open", "true");
-
-    // Back to Chat overrides remembered tasks without changing the preference.
-    view.rerender(projectDetailTree("?tab=activity"));
-    const backToChat = screen.getByTestId("project-activity-back-to-chat");
-    await userEvent.click(backToChat);
-    expect(mocks.replace).toHaveBeenCalledWith("/test-workspace/projects/project-1?tab=chat");
+    expect(screen.getByTestId("project-workbench")).toBe(activityWb);
+    expect(activityWb).toHaveAttribute("data-open-panel", "overview");
 
     view.rerender(projectDetailTree("?tab=chat"));
-    const chatWb = await screen.findByTestId("project-workbench");
-    expect(chatWb).toHaveAttribute("data-initial-compact-right-open", "false");
+    expect(screen.getByTestId("project-workbench")).toBe(activityWb);
+    expect(activityWb).toHaveAttribute("data-open-conversation", "true");
+    expect(activityWb).toHaveAttribute("data-open-panel", "");
+  });
+
+  it("preserves legacy ?tab=activity page for guests and archived projects without chat", () => {
+    qc.setQueryData(["workspaces"], [
+      { id: "workspace-1", feature_flags: { multica_v1: true } },
+    ]);
+    mocks.role = "guest";
+    renderProjectDetail("?tab=activity");
+
+    expect(screen.queryByTestId("project-workbench")).not.toBeInTheDocument();
+    expect(screen.getByTestId("project-activity-page")).toBeInTheDocument();
   });
 
   it("keeps standard shared project view on mobile for a non-owner member", () => {

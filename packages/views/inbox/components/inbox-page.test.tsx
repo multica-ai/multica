@@ -294,7 +294,6 @@ vi.mock("./inbox-list", () => ({
 vi.mock("./inbox-filter-menu", () => ({
   InboxFilterMenu: () => <button type="button">Filter inbox</button>,
 }));
-vi.mock("./inbox-list-item", () => ({ useTimeAgo: () => vi.fn() }));
 vi.mock("./inbox-filter-options", () => ({
   InboxFilterChipsBar: ({ filters }: { filters: { types: string[]; agent: string | null } }) => (
     <div data-testid="filter-chips" data-types={filters.types.join(",")} data-agent={filters.agent ?? ""} />
@@ -1804,18 +1803,51 @@ describe("InboxPage", () => {
     // With 0 personal working issues under default "mine" scope, Working shelf stays hidden.
     expect(screen.queryByText("Teammate running issue")).toBeNull();
 
-    // Opening the Inbox top-right ⋯ menu exposes the fallback Working view display toggles.
+    // Opening the Inbox top-right ⋯ menu groups compact toggles together and exposes Working view settings.
     const moreTrigger = container.querySelector('[data-trigger="dropdown-menu"]') as HTMLElement;
     expect(moreTrigger).not.toBeNull();
     fireEvent.click(moreTrigger);
-    const compactItem = document.querySelector('[data-slot="v1-inbox-menu-working-compact"]');
-    const workspaceItem = document.querySelector('[data-slot="v1-inbox-menu-working-workspace"]');
-    const sidebarCountItem = document.querySelector('[data-slot="v1-inbox-menu-working-sidebar"]');
+    const groups = Array.from(document.querySelectorAll('[data-slot="dropdown-menu-group"]'));
+    expect(groups).toHaveLength(2);
+    expect(groups[0]?.querySelector('[data-slot="dropdown-menu-label"]')).not.toBeNull();
+    expect(groups[1]?.querySelector('[data-slot="dropdown-menu-label"]')).not.toBeNull();
+
+    const notifications = groups[0]?.querySelector('[data-slot="v1-inbox-menu-notifications-compact"]');
+    const compactItem = groups[0]?.querySelector('[data-slot="v1-inbox-menu-working-compact"]');
+    const workspaceItem = groups[1]?.querySelector('[data-slot="v1-inbox-menu-working-workspace"]');
+    const sidebarCountItem = groups[1]?.querySelector('[data-slot="v1-inbox-menu-working-sidebar"]');
+    expect(notifications?.getAttribute("aria-checked")).toBe("false");
     expect(compactItem?.getAttribute("aria-checked")).toBe("true");
     expect(workspaceItem?.getAttribute("aria-checked")).toBe("false");
     expect(sidebarCountItem?.getAttribute("aria-checked")).toBe("true");
 
     listData.tasks = [];
+  });
+
+  it("shows only the Compact view group in the Inbox more menu for guests", () => {
+    reset();
+    layout.width = DESKTOP;
+    permission.guest = true;
+
+    const { container } = render(
+      <SidebarProvider>
+        <AppShellProvider v1Enabled>
+          <InboxPage />
+        </AppShellProvider>
+      </SidebarProvider>,
+    );
+
+    const moreTrigger = container.querySelector('[data-trigger="dropdown-menu"]') as HTMLElement;
+    expect(moreTrigger).not.toBeNull();
+    fireEvent.click(moreTrigger);
+
+    const groups = Array.from(document.querySelectorAll('[data-slot="dropdown-menu-group"]'));
+    expect(groups).toHaveLength(1);
+    expect(groups[0]?.querySelector('[data-slot="dropdown-menu-label"]')).not.toBeNull();
+    expect(groups[0]?.querySelector('[data-slot="v1-inbox-menu-notifications-compact"]')).not.toBeNull();
+    expect(groups[0]?.querySelector('[data-slot="v1-inbox-menu-working-compact"]')).not.toBeNull();
+    expect(document.querySelector('[data-slot="v1-inbox-menu-working-workspace"]')).toBeNull();
+    expect(document.querySelector('[data-slot="v1-inbox-menu-working-sidebar"]')).toBeNull();
   });
 
   it("clears selection instead of jumping into Working when archiving the last Needs me row from the V1 list", () => {

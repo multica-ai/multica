@@ -5,7 +5,7 @@ import {
   useQueryClient,
   type QueryFilters,
 } from "@tanstack/react-query";
-import type { IssueWakeupInput, SystemWakeup, WorkspaceSystemWakeup, WorkspaceWakeupFilters } from "../types";
+import type { IssueWakeupInput, SystemWakeup, SystemWakeupInput, WorkspaceSystemWakeup, WorkspaceWakeupFilters } from "../types";
 import { api } from "../api";
 import { issueKeys } from "./queries";
 
@@ -75,7 +75,7 @@ export function useCreateIssueWakeup(workspaceId: string, issueId: string) {
 export function useUpdateIssueSystemWakeup(workspaceId: string, issueId: string) {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: ({ rule, ...input }: { rule: SystemWakeup["rule"]; enabled?: boolean; instruction?: string }) =>
+    mutationFn: ({ rule, ...input }: { rule: SystemWakeup["rule"] } & SystemWakeupInput) =>
       api.updateIssueSystemWakeup(issueId, rule, input),
     onSettled: () =>
       Promise.all([
@@ -101,7 +101,7 @@ export function workspaceSystemWakeupsOptions(workspaceId: string) {
 export function useUpdateWorkspaceSystemWakeup(workspaceId: string) {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: ({ rule, ...input }: { rule: WorkspaceSystemWakeup["rule"]; enabled?: boolean; instruction?: string }) =>
+    mutationFn: ({ rule, ...input }: { rule: WorkspaceSystemWakeup["rule"] } & SystemWakeupInput) =>
       api.updateWorkspaceSystemWakeup(rule, input),
     onSettled: () =>
       Promise.all([

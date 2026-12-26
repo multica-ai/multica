@@ -91,6 +91,9 @@ Multica Cloud에서는 개인 액세스 토큰 한도가 워크스페이스의 �
 | `X-RateLimit-Requests-Limit` | 시간당 허용되는 요청 수 |
 | `X-RateLimit-Requests-Remaining` | 지금 보낼 수 있는 요청 수 |
 | `X-RateLimit-Requests-Reset` | 버킷이 다시 가득 차는 시각(UTC epoch 밀리초) |
+| `X-RateLimit-Requests-Cost` | 큰 개인 액세스 토큰 응답이 소모한 한도 단위(`1`보다 클 때 포함) |
+
+개인 액세스 토큰의 경우 64 KiB 이하 응답은 요청 `1`회로 계산되고, 더 큰 응답은 비압축 64 KiB당 `1`단위를 소모합니다. 또한 같은 이슈에서 큰 댓글 목록을 반복해서 가져오는 요청에는 이슈별 시간당 한도가 별도로 적용되므로 전체 내역을 반복 조회하는 대신 `--since <RFC3339>` 또는 `--roots-only --summary`를 사용하세요.
 
 한도를 넘은 요청은 HTTP `429`와 초 단위의 `Retry-After` 헤더, 그리고 다음과 같은 본문을 받습니다.
 

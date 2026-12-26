@@ -91,6 +91,9 @@ Chaque réponse comptée porte ces en-têtes :
 | `X-RateLimit-Requests-Limit` | Requêtes autorisées par heure |
 | `X-RateLimit-Requests-Remaining` | Requêtes que vous pouvez envoyer tout de suite |
 | `X-RateLimit-Requests-Reset` | Moment où le seau est de nouveau plein, en millisecondes epoch UTC |
+| `X-RateLimit-Requests-Cost` | Unités consommées par une réponse volumineuse via jeton d'accès personnel (présent lorsque supérieur à `1`) |
+
+Pour les jetons d'accès personnels, les réponses jusqu'à 64 Kio comptent pour `1` requête, et les réponses plus volumineuses consomment `1` unité par tranche de 64 Kio (non compressée). Les lectures répétées de listes de commentaires volumineuses sur une même tâche sont également soumises à un plafond horaire par tâche ; utilisez `--since <RFC3339>` ou `--roots-only --summary` plutôt que de relire tout l'historique.
 
 Une requête au-delà de la limite reçoit HTTP `429`, un en-tête `Retry-After` en secondes et un corps comme :
 
