@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
@@ -1035,14 +1036,24 @@ const (
 	maxImportFileCount = 512     // max number of supporting files
 )
 
+// importFileCapKind distinguishes a text supporting file, which must fail the
+// import, from a known binary attachment, which is skipped and reported.
+type importFileCapKind int
+
+const (
+	importFileCapText importFileCapKind = iota
+	importFileCapBinary
+)
+
 // importedSkill holds the data extracted from an external source.
 type importedSkill struct {
-	name        string
-	description string
-	content     string // SKILL.md body
-	files       []importedFile
-	bundleSize  int            // running sum of file content bytes for cap enforcement
-	origin      map[string]any // written into skill.config.origin so the UI can show provenance
+	name         string
+	description  string
+	content      string // SKILL.md body
+	files        []importedFile
+	bundleSize   int            // running sum of file content bytes for cap enforcement
+	skippedFiles []string       // oversized known binary attachments left out of the import
+	origin       map[string]any // written into skill.config.origin so the UI can show provenance
 }
 
 type importedFile struct {
@@ -1054,6 +1065,33 @@ type importedFile struct {
 // Such errors must abort the import — silently dropping a file would otherwise
 // produce an incomplete skill that looks valid to the user.
 var errImportCapExceeded = errors.New("import cap exceeded")
+
+// importFileCapError is a per-file size failure. Text files keep the import
+// fatal; known binary attachments are skipped before download and named in the
+// import result so the user can see what was left out.
+type importFileCapError struct {
+	path string
+	size int64
+	kind importFileCapKind
+}
+
+func (e *importFileCapError) Error() string {
+	kind := "text file"
+	if e.kind == importFileCapBinary {
+		kind = "binary attachment"
+	}
+	return fmt.Sprintf("%s: %s is a %s of %d bytes, exceeding the %d byte limit", errImportCapExceeded, e.path, kind, e.size, maxImportFileSize)
+}
+
+func (e *importFileCapError) Unwrap() error { return errImportCapExceeded }
+
+func newImportFileCapError(path string, size int64) *importFileCapError {
+	kind := importFileCapText
+	if skillpkg.IsLikelyBinaryFilePath(path) {
+		kind = importFileCapBinary
+	}
+	return &importFileCapError{path: path, size: size, kind: kind}
+}
 
 // errImportSourceUnavailable marks a transient failure to read the upstream
 // source (e.g. the GitHub tree API rate limiting). The import can't proceed
@@ -1113,6 +1151,66 @@ func isCapError(err error) bool {
 // can't survive a PG TEXT column (SQLSTATE 22021), and they're reference
 // assets the agent never reads as text anyway. Logging the skip leaves a
 // breadcrumb if a user expected one of these to import.
+
+func (s *importedSkill) noteSkippedBinary(path string, size int64) {
+	slog.Info("skill import: skipping oversized binary attachment", "path", path, "size", size, "limit", maxImportFileSize)
+	s.skippedFiles = append(s.skippedFiles, path)
+}
+
+// skippedBinaryNote is the user-visible record of binary attachments left out
+// because each one exceeded the per-file cap. The import itself still succeeds.
+func (s *importedSkill) skippedBinaryNote() string {
+	if len(s.skippedFiles) == 0 {
+		return ""
+	}
+	prefix := "Skipped binary attachments over the " + strconv.Itoa(maxImportFileSize) + " byte limit: "
+	const maxNoteRunes = 500
+	note := prefix
+	omitted := false
+	for i, path := range s.skippedFiles {
+		part := path
+		if i > 0 {
+			part = ", " + path
+		}
+		// "..." replaces the closing period once a later filename is dropped,
+		// so a name is kept only when it and that marker both fit. Names are
+		// never split, including multi-byte ones.
+		marker := 1
+		if i+1 < len(s.skippedFiles) {
+			marker = 3
+		}
+		if utf8.RuneCountInString(note)+utf8.RuneCountInString(part)+marker > maxNoteRunes {
+			omitted = true
+			break
+		}
+		note += part
+	}
+	if omitted || utf8.RuneCountInString(note) > maxNoteRunes-1 {
+		if utf8.RuneCountInString(note) > maxNoteRunes-3 {
+			note = trimToRuneBoundary(note, maxNoteRunes-3)
+		}
+		return note + "..."
+	}
+	return note + "."
+}
+
+// trimToRuneBoundary returns the longest prefix of s that is at most n runes
+// and ends on a character boundary.
+func trimToRuneBoundary(s string, n int) string {
+	if n <= 0 || s == "" {
+		return ""
+	}
+	if utf8.RuneCountInString(s) <= n {
+		return s
+	}
+	i := 0
+	for count := 0; count < n; count++ {
+		_, size := utf8.DecodeRuneInString(s[i:])
+		i += size
+	}
+	return s[:i]
+}
+
 func (s *importedSkill) addFile(path, content string) error {
 	if skillpkg.IsLikelyBinaryFilePath(path) {
 		slog.Info("skill import: skipping binary file", "path", path, "size", len(content))
@@ -1188,6 +1286,7 @@ type githubContentEntry struct {
 	Name        string `json:"name"`
 	Path        string `json:"path"`
 	Type        string `json:"type"` // "file" or "dir"
+	Size        int64  `json:"size"`
 	URL         string `json:"url"`
 	GitURL      string `json:"git_url"`
 	DownloadURL string `json:"download_url"`
@@ -1468,6 +1567,12 @@ func fetchFromClawHub(ctx context.Context, httpClient *http.Client, rawURL strin
 		}
 		body, err := fetchRawFile(ctx, httpClient, fileURL)
 		if err != nil {
+			if skipOversizedBinaryAttachment(result, fp, err) {
+				continue
+			}
+			if isCapError(err) && !skillpkg.IsLikelyBinaryFilePath(fp) {
+				return nil, fmt.Errorf("clawhub import: %w", newImportFileCapError(fp, int64(maxImportFileSize+1)))
+			}
 			return nil, fmt.Errorf("clawhub import: %s: %w", fp, err)
 		}
 		if fp == "SKILL.md" {
@@ -1627,14 +1732,27 @@ func addSupportingFilesViaCrawl(ctx context.Context, httpClient *http.Client, re
 		basePath = skillDir + "/"
 	}
 	for _, entry := range allFiles {
+		relPath := strings.TrimPrefix(entry.Path, basePath)
+		// Size is known from the listing. Skip an oversized binary before
+		// requiring a download URL: a truncated tree's Contents fallback can
+		// list the file with download_url null, and it must not be fetched.
+		if skillpkg.IsLikelyBinaryFilePath(relPath) && entry.Size > maxImportFileSize {
+			result.noteSkippedBinary(relPath, entry.Size)
+			continue
+		}
 		if entry.DownloadURL == "" {
 			return fmt.Errorf("%w: no download URL for %s", errImportSourceUnavailable, entry.Path)
 		}
 		body, err := fetchRawFile(ctx, httpClient, entry.DownloadURL)
 		if err != nil {
+			if skipOversizedBinaryAttachment(result, relPath, err) {
+				continue
+			}
+			if isCapError(err) && !skillpkg.IsLikelyBinaryFilePath(relPath) {
+				return fmt.Errorf("github import: %w", newImportFileCapError(relPath, int64(maxImportFileSize+1)))
+			}
 			return fmt.Errorf("github import: %s: %w", entry.Path, err)
 		}
-		relPath := strings.TrimPrefix(entry.Path, basePath)
 		if err := result.addFile(relPath, string(body)); err != nil {
 			return err
 		}
@@ -1818,10 +1936,16 @@ func addSupportingFilesFromTree(ctx context.Context, httpClient *http.Client, re
 		if lowerBase == "skill.md" || lowerBase == "license" || lowerBase == "license.txt" || lowerBase == "license.md" {
 			continue
 		}
+		// Ordinary binary assets stay out of the text bundle. An oversized one is
+		// still recorded so the import result names the attachment that was left out.
+		size := entry.size()
 		if skillpkg.IsLikelyBinaryFilePath(relPath) {
+			if size > maxImportFileSize {
+				result.noteSkippedBinary(relPath, size)
+			}
 			continue
 		}
-		eligible = append(eligible, treeFile{repoPath: entry.Path, relPath: relPath, size: entry.size()})
+		eligible = append(eligible, treeFile{repoPath: entry.Path, relPath: relPath, size: size})
 	}
 
 	// Stable order so imports are deterministic regardless of download timing.
@@ -1833,12 +1957,20 @@ func addSupportingFilesFromTree(ctx context.Context, httpClient *http.Client, re
 		return fmt.Errorf("%w: import bundle would contain %d files, exceeding the %d file limit", errImportCapExceeded, len(eligible), maxImportFileCount)
 	}
 	var totalSize int64
+	kept := eligible[:0]
 	for _, f := range eligible {
 		if f.size > maxImportFileSize {
-			return fmt.Errorf("%w: %s is %d bytes, exceeding the %d byte per-file limit", errImportCapExceeded, f.relPath, f.size, maxImportFileSize)
+			capErr := newImportFileCapError(f.relPath, f.size)
+			if capErr.kind == importFileCapBinary {
+				result.noteSkippedBinary(f.relPath, f.size)
+				continue
+			}
+			return capErr
 		}
 		totalSize += f.size
+		kept = append(kept, f)
 	}
+	eligible = kept
 	if totalSize > maxImportTotalSize {
 		return fmt.Errorf("%w: import bundle is %d bytes, exceeding the %d byte limit", errImportCapExceeded, totalSize, maxImportTotalSize)
 	}
@@ -1852,6 +1984,9 @@ func addSupportingFilesFromTree(ctx context.Context, httpClient *http.Client, re
 		g.Go(func() error {
 			body, err := fetchRawFile(gctx, httpClient, buildRawGitHubURL(rawPrefix, f.repoPath))
 			if err != nil {
+				if isCapError(err) && !skillpkg.IsLikelyBinaryFilePath(f.relPath) {
+					return fmt.Errorf("github import: %w", newImportFileCapError(f.relPath, int64(maxImportFileSize+1)))
+				}
 				return fmt.Errorf("github import: %s: %w", f.repoPath, err)
 			}
 			contents[i] = string(body)
@@ -1893,7 +2028,10 @@ func collectGitHubFiles(ctx context.Context, httpClient *http.Client, entries []
 			continue
 		}
 		if entry.Type == "file" {
-			if skillpkg.IsLikelyBinaryFilePath(entry.Path) {
+			// Binary assets are not stored as text. Keep an oversized one so the
+			// caller can name it; a within-limit binary is dropped here, the same
+			// as before, and never needs a download URL.
+			if skillpkg.IsLikelyBinaryFilePath(entry.Path) && entry.Size <= maxImportFileSize {
 				continue
 			}
 			*out = append(*out, entry)
@@ -2417,9 +2555,25 @@ func fetchRawFile(ctx context.Context, httpClient *http.Client, fileURL string) 
 		return nil, err
 	}
 	if len(body) > maxImportFileSize {
-		return nil, fmt.Errorf("%w: file exceeds %d byte limit", errImportCapExceeded, maxImportFileSize)
+		return nil, newImportFileCapError(fileURL, int64(len(body)))
 	}
 	return body, nil
+}
+
+// skipOversizedBinaryAttachment reports a known binary attachment that is
+// larger than the per-file cap. The attachment is not stored, and the caller
+// continues the import. Oversized text stays fatal.
+func skipOversizedBinaryAttachment(result *importedSkill, path string, err error) bool {
+	if !skillpkg.IsLikelyBinaryFilePath(path) || !isCapError(err) {
+		return false
+	}
+	var capErr *importFileCapError
+	size := int64(maxImportFileSize + 1)
+	if errors.As(err, &capErr) && capErr.size > 0 {
+		size = capErr.size
+	}
+	result.noteSkippedBinary(path, size)
+	return true
 }
 
 // newRawFileRequest builds the GET request for a raw skill file, attaching the
@@ -2749,6 +2903,13 @@ func (h *Handler) finishSkillImport(w http.ResponseWriter, r *http.Request, work
 	config := map[string]any{}
 	if imported.origin != nil {
 		config["origin"] = imported.origin
+	}
+	if note := imported.skippedBinaryNote(); note != "" {
+		if imported.origin == nil {
+			imported.origin = map[string]any{}
+			config["origin"] = imported.origin
+		}
+		imported.origin["skipped_files"] = note
 	}
 	name := sanitizeNullBytes(imported.name)
 

@@ -14,6 +14,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 func TestFetchFromSkillsSh_UsesEntryURLForNestedDirectories(t *testing.T) {
@@ -1483,6 +1484,246 @@ func TestNewRawFileRequest_NoAuthHeaderWhenTokenUnset(t *testing.T) {
 
 // --- Bundle / file size cap tests ---
 
+func TestFetchFromGitHub_SkipsOversizedBinaryAndImportsSkill(t *testing.T) {
+	client, requests := newGitHubFixtureClient(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.Header.Get("X-Test-Original-Host") {
+		case "api.github.com":
+			switch r.URL.Path {
+			case "/repos/acme/skills/commits/main":
+				w.Write([]byte("deadbeef"))
+			case "/repos/acme/skills/git/trees/main":
+				writeJSON(w, http.StatusOK, githubTreeResponse{
+					Tree: []githubTreeEntry{
+						{Path: "foo/SKILL.md", Type: "blob", Size: 24},
+						{Path: "foo/notes.md", Type: "blob", Size: 4},
+						{Path: "foo/assets/theme-style-grid.png", Type: "blob", Size: int64(maxImportFileSize + 512)},
+					},
+				})
+			default:
+				http.NotFound(w, r)
+			}
+		case "raw.githubusercontent.com":
+			switch r.URL.Path {
+			case "/acme/skills/main/foo/SKILL.md":
+				w.Write([]byte("---\nname: foo\n---\nbody"))
+			case "/acme/skills/main/foo/notes.md":
+				w.Write([]byte("note"))
+			case "/acme/skills/main/foo/assets/theme-style-grid.png":
+				t.Errorf("oversized png must not be downloaded")
+				w.Write(bytes.Repeat([]byte("z"), maxImportFileSize+512))
+			default:
+				http.NotFound(w, r)
+			}
+		default:
+			http.NotFound(w, r)
+		}
+	})
+
+	result, err := fetchFromGitHub(t.Context(), client, "https://github.com/acme/skills/tree/main/foo")
+	if err != nil {
+		t.Fatalf("fetchFromGitHub: %v", err)
+	}
+	if result.name != "foo" || !strings.Contains(result.content, "body") {
+		t.Fatalf("skill = %#v, want imported SKILL.md", result)
+	}
+	if got, want := importedFilePaths(result.files), []string{"notes.md"}; !equalStrings(got, want) {
+		t.Fatalf("files = %v, want %v", got, want)
+	}
+	if got, want := result.skippedFiles, []string{"assets/theme-style-grid.png"}; !equalStrings(got, want) {
+		t.Fatalf("skipped = %v, want %v", got, want)
+	}
+	if !strings.Contains(result.skippedBinaryNote(), "assets/theme-style-grid.png") || !strings.Contains(result.skippedBinaryNote(), "Skipped binary attachments") {
+		t.Fatalf("note = %q, want the skipped png named for the user", result.skippedBinaryNote())
+	}
+	for _, request := range *requests {
+		if strings.Contains(request, "theme-style-grid.png") {
+			t.Fatalf("oversized png was requested: %v", *requests)
+		}
+	}
+}
+
+func TestFetchFromGitHub_OversizedTextFileFailsWithTextLimit(t *testing.T) {
+	client, _ := newGitHubFixtureClient(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.Header.Get("X-Test-Original-Host") {
+		case "api.github.com":
+			switch r.URL.Path {
+			case "/repos/acme/skills/commits/main":
+				w.Write([]byte("deadbeef"))
+			case "/repos/acme/skills/git/trees/main":
+				writeJSON(w, http.StatusOK, githubTreeResponse{
+					Tree: []githubTreeEntry{
+						{Path: "foo/SKILL.md", Type: "blob", Size: 24},
+						{Path: "foo/guide.md", Type: "blob", Size: int64(maxImportFileSize + 8)},
+					},
+				})
+			default:
+				http.NotFound(w, r)
+			}
+		case "raw.githubusercontent.com":
+			switch r.URL.Path {
+			case "/acme/skills/main/foo/SKILL.md":
+				w.Write([]byte("---\nname: foo\n---\nbody"))
+			default:
+				t.Errorf("unexpected raw fetch %s", r.URL.Path)
+				http.NotFound(w, r)
+			}
+		default:
+			http.NotFound(w, r)
+		}
+	})
+
+	_, err := fetchFromGitHub(t.Context(), client, "https://github.com/acme/skills/tree/main/foo")
+	if err == nil {
+		t.Fatal("expected oversized text file to fail the import")
+	}
+	if !isCapError(err) {
+		t.Fatalf("error %q must be a cap error", err)
+	}
+	if !strings.Contains(err.Error(), "guide.md") || !strings.Contains(err.Error(), "text file") {
+		t.Fatalf("error %q should name the text file and the text limit", err)
+	}
+	if strings.Contains(err.Error(), "binary attachment") {
+		t.Fatalf("error %q should not describe the text file as binary", err)
+	}
+}
+
+func TestFetchFromSkillsSh_SkipsOversizedPNGInCrawl(t *testing.T) {
+	client, requests := newGitHubFixtureClient(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.Header.Get("X-Test-Original-Host") {
+		case "api.github.com":
+			switch r.URL.Path {
+			case "/repos/acme/skills":
+				writeJSON(w, http.StatusOK, map[string]any{"default_branch": "main"})
+			case "/repos/acme/skills/git/trees/main":
+				writeJSON(w, http.StatusOK, githubTreeResponse{
+					Tree:      []githubTreeEntry{{Path: "skills/foo/SKILL.md", Type: "blob"}},
+					Truncated: true,
+				})
+			case "/repos/acme/skills/contents/skills/foo":
+				writeJSON(w, http.StatusOK, []githubContentEntry{
+					{Name: "SKILL.md", Path: "skills/foo/SKILL.md", Type: "file", DownloadURL: "https://raw.githubusercontent.com/acme/skills/main/skills/foo/SKILL.md"},
+					{Name: "notes.md", Path: "skills/foo/notes.md", Type: "file", DownloadURL: "https://raw.githubusercontent.com/acme/skills/main/skills/foo/notes.md"},
+					{Name: "theme-style-grid.png", Path: "skills/foo/assets/theme-style-grid.png", Type: "file", Size: int64(maxImportFileSize + 512), DownloadURL: "https://raw.githubusercontent.com/acme/skills/main/skills/foo/assets/theme-style-grid.png"},
+				})
+			default:
+				http.NotFound(w, r)
+			}
+		case "raw.githubusercontent.com":
+			switch r.URL.Path {
+			case "/acme/skills/main/skills/foo/SKILL.md":
+				w.Write([]byte("---\nname: foo\n---\nbody"))
+			case "/acme/skills/main/skills/foo/notes.md":
+				w.Write([]byte("note"))
+			case "/acme/skills/main/skills/foo/assets/theme-style-grid.png":
+				w.Write(bytes.Repeat([]byte("z"), maxImportFileSize+512))
+			default:
+				http.NotFound(w, r)
+			}
+		default:
+			http.NotFound(w, r)
+		}
+	})
+
+	result, err := fetchFromSkillsSh(t.Context(), client, "https://skills.sh/acme/skills/foo")
+	if err != nil {
+		t.Fatalf("fetchFromSkillsSh: %v", err)
+	}
+	if got, want := importedFilePaths(result.files), []string{"notes.md"}; !equalStrings(got, want) {
+		t.Fatalf("files = %v, want %v", got, want)
+	}
+	if got, want := result.skippedFiles, []string{"assets/theme-style-grid.png"}; !equalStrings(got, want) {
+		t.Fatalf("skipped = %v, want %v", got, want)
+	}
+	if !containsString(*requests, "raw.githubusercontent.com /acme/skills/main/skills/foo/notes.md") {
+		t.Fatalf("text supporting file was not fetched: %v", *requests)
+	}
+	for _, request := range *requests {
+		if strings.Contains(request, "theme-style-grid.png") {
+			t.Fatalf("oversized png was requested: %v", *requests)
+		}
+	}
+}
+
+func TestFetchFromSkillsSh_SkipsOversizedPNGWithNullDownloadURL(t *testing.T) {
+	client, requests := newGitHubFixtureClient(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.Header.Get("X-Test-Original-Host") {
+		case "api.github.com":
+			switch r.URL.Path {
+			case "/repos/acme/skills":
+				writeJSON(w, http.StatusOK, map[string]any{"default_branch": "main"})
+			case "/repos/acme/skills/git/trees/main":
+				writeJSON(w, http.StatusOK, githubTreeResponse{
+					Tree:      []githubTreeEntry{{Path: "skills/foo/SKILL.md", Type: "blob"}},
+					Truncated: true,
+				})
+			case "/repos/acme/skills/contents/skills/foo":
+				writeJSON(w, http.StatusOK, []githubContentEntry{
+					{Name: "SKILL.md", Path: "skills/foo/SKILL.md", Type: "file", DownloadURL: "https://raw.githubusercontent.com/acme/skills/main/skills/foo/SKILL.md"},
+					{Name: "extra.md", Path: "skills/foo/extra.md", Type: "file", DownloadURL: "https://raw.githubusercontent.com/acme/skills/main/skills/foo/extra.md"},
+					{Name: "chart.png", Path: "skills/foo/chart.png", Type: "file", Size: 1048577, DownloadURL: ""},
+				})
+			default:
+				http.NotFound(w, r)
+			}
+		case "raw.githubusercontent.com":
+			switch r.URL.Path {
+			case "/acme/skills/main/skills/foo/SKILL.md":
+				w.Write([]byte("---\nname: foo\n---\nbody"))
+			case "/acme/skills/main/skills/foo/extra.md":
+				w.Write([]byte("extra"))
+			default:
+				t.Errorf("unexpected raw fetch %s", r.URL.Path)
+				http.NotFound(w, r)
+			}
+		default:
+			http.NotFound(w, r)
+		}
+	})
+
+	result, err := fetchFromSkillsSh(t.Context(), client, "https://skills.sh/acme/skills/foo")
+	if err != nil {
+		t.Fatalf("fetchFromSkillsSh: %v", err)
+	}
+	if got, want := importedFilePaths(result.files), []string{"extra.md"}; !equalStrings(got, want) {
+		t.Fatalf("files = %v, want %v", got, want)
+	}
+	if got, want := result.skippedFiles, []string{"chart.png"}; !equalStrings(got, want) {
+		t.Fatalf("skipped = %v, want %v", got, want)
+	}
+	if strings.Contains(strings.Join(*requests, "\n"), "chart.png") {
+		t.Fatalf("oversized png without a download URL was requested: %v", *requests)
+	}
+}
+
+func TestSkippedBinaryNote_TruncatesOnFilenameBoundary(t *testing.T) {
+	s := &importedSkill{}
+	// Twelve short names fit under the cap and must stay a complete sentence.
+	// A longer list has to drop later names whole and end in an ellipsis.
+	for i := 0; i < 30; i++ {
+		s.noteSkippedBinary(fmt.Sprintf("files/%02d-%s.png", i, strings.Repeat("🌷", 8)), int64(maxImportFileSize+1))
+	}
+	note := s.skippedBinaryNote()
+	if !utf8.ValidString(note) {
+		t.Fatalf("note is not valid UTF-8: %q", note)
+	}
+	if strings.ContainsRune(note, '\uFFFD') {
+		t.Fatalf("note contains a replacement character: %q", note)
+	}
+	if utf8.RuneCountInString(note) > 500 {
+		t.Fatalf("note is %d runes, want at most 500", utf8.RuneCountInString(note))
+	}
+	if !strings.HasSuffix(note, "...") {
+		t.Fatalf("note = %q, want an ellipsis after the last whole filename", note)
+	}
+	if !strings.Contains(note, "files/00-") || strings.Contains(note, "files/29-") {
+		t.Fatalf("note = %q, want an early filename kept and a later one omitted whole", note)
+	}
+	// A cut inside a filename would leave a partial tulip or a dangling separator.
+	if strings.HasSuffix(strings.TrimSuffix(note, "..."), ",") || strings.HasSuffix(strings.TrimSuffix(note, "..."), "-") {
+		t.Fatalf("note = %q, want truncation on a filename boundary", note)
+	}
+}
+
 func TestFetchRawFile_ReturnsErrorOnOversizedFile(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Write(bytes.Repeat([]byte("a"), maxImportFileSize+1024))
@@ -1573,8 +1814,8 @@ func TestFetchFromGitHub_OversizedSupportingFileFailsImport(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected oversized supporting file to fail the whole import")
 	}
-	if !strings.Contains(err.Error(), "huge.bin") || !strings.Contains(err.Error(), "byte limit") {
-		t.Fatalf("error %q should name the file and the cap", err.Error())
+	if !strings.Contains(err.Error(), "huge.bin") || !strings.Contains(err.Error(), "text file") || !strings.Contains(err.Error(), "byte limit") {
+		t.Fatalf("error %q should name the text file and the text cap", err.Error())
 	}
 }
 
@@ -1623,8 +1864,8 @@ func TestFetchFromSkillsSh_OversizedSupportingFileFailsImport(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected oversized supporting file to fail the whole import")
 	}
-	if !strings.Contains(err.Error(), "huge.bin") {
-		t.Fatalf("error %q should name the offending file", err.Error())
+	if !strings.Contains(err.Error(), "huge.bin") || !strings.Contains(err.Error(), "text file") {
+		t.Fatalf("error %q should name the text file and the text cap", err.Error())
 	}
 }
 
