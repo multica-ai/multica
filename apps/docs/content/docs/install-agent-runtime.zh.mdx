@@ -189,6 +189,8 @@ command -v <command>
 <command> --version
 ```
 
+在 Linux（x64 或 ARM64）上使用 VS Code Remote-SSH 时，如果找不到 `codex`，守护进程还会在 `~/.vscode-server/extensions` 下查找带有可执行 `codex` 的最新版 `openai.chatgpt` 扩展。也可以用 `MULTICA_CODEX_PATH` 指定可执行文件的路径。
+
 </Tab>
 <Tab value="Windows">
 

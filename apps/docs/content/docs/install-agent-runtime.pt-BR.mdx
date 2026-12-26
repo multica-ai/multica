@@ -189,6 +189,8 @@ command -v <command>
 <command> --version
 ```
 
+No Linux (x64 ou ARM64) com o VS Code Remote-SSH, se o daemon não encontrar `codex`, ele procura em `~/.vscode-server/extensions` a versão mais recente da extensão `openai.chatgpt` que inclui um arquivo `codex` executável. Defina `MULTICA_CODEX_PATH` para indicar o caminho do executável.
+
 </Tab>
 <Tab value="Windows">
 
