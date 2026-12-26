@@ -235,7 +235,7 @@ func TestCommentDeliveryObligationEditAfterClaimStaysPending(t *testing.T) {
 				if caller == "drain" {
 					drainErr = h.DrainCommentDeliveryObligations(ctx, 50)
 				} else {
-					status, _ = h.resolveCommentTriggerEnqueue(ctx, issueRow, commentAgentTrigger{Agent: target, Source: commentTriggerSourceIssueAssignee}, first)
+					status, _, _ = h.resolveCommentTriggerEnqueue(ctx, issueRow, commentAgentTrigger{Agent: target, Source: commentTriggerSourceIssueAssignee}, first)
 				}
 			}()
 			unblock := sync.OnceFunc(func() { close(barrier.release) })
