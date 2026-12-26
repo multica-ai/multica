@@ -11,7 +11,7 @@ import {
   type ReactNode,
   type TransitionEvent,
 } from "react";
-import { BookOpen, ChevronDown } from "@multica/ui/icons";
+import { ChevronDown } from "@multica/ui/icons";
 import { prefersReducedMotion } from "@multica/core/appearance";
 import { cn } from "@multica/ui/lib/utils";
 import { useIsMobile } from "@multica/ui/hooks/use-mobile";
@@ -21,8 +21,6 @@ import {
   COMMENT_FOLD_HEIGHT_PX,
   COMMENT_FOLD_TRIGGER_MOBILE_PX,
   COMMENT_FOLD_TRIGGER_PX,
-  COMMENT_READER_TRIGGER_MOBILE_PX,
-  COMMENT_READER_TRIGGER_PX,
   estimateCommentMetrics,
   looksLikeLongComment,
 } from "../utils/comment-body-metrics";
@@ -150,13 +148,10 @@ export function anchorCommentTopOnCollapse(commentId: string, originEl: HTMLElem
 export interface CollapsibleCommentBodyProps {
   commentId: string;
   content: string;
-  highlighted?: boolean;
   hasDraftAnnotations?: boolean;
   /** Exempt from automatic folding (latest comment, deep-link target, pinned). */
   exemptFromAutoFold?: boolean;
-  onOpenReader?: () => void;
   onOverflowChange?: (overflowing: boolean) => void;
-  onReaderEligibleChange?: (eligible: boolean) => void;
   className?: string;
   children: ReactNode;
 }
@@ -164,12 +159,9 @@ export interface CollapsibleCommentBodyProps {
 export function CollapsibleCommentBody({
   commentId,
   content,
-  highlighted = false,
   hasDraftAnnotations = false,
   exemptFromAutoFold = false,
-  onOpenReader,
   onOverflowChange,
-  onReaderEligibleChange,
   className,
   children,
 }: CollapsibleCommentBodyProps) {
@@ -178,7 +170,6 @@ export function CollapsibleCommentBody({
   const isMobile = useIsMobile();
   const triggerPx = isMobile ? COMMENT_FOLD_TRIGGER_MOBILE_PX : COMMENT_FOLD_TRIGGER_PX;
   const clampPx = isMobile ? COMMENT_FOLD_HEIGHT_MOBILE_PX : COMMENT_FOLD_HEIGHT_PX;
-  const readerTriggerPx = isMobile ? COMMENT_READER_TRIGGER_MOBILE_PX : COMMENT_READER_TRIGGER_PX;
 
   const autoFoldEnabled = useCommentComposerStore((s) => s.autoFoldLongComments);
   const isExpandedInStore = useCommentBodyFoldStore((s) => s.expandedIds.has(commentId));
@@ -189,7 +180,6 @@ export function CollapsibleCommentBody({
   const innerRef = useRef<HTMLDivElement>(null);
   const preClamp = useMemo(() => looksLikeLongComment(content), [content]);
   const [measuredOverflowing, setMeasuredOverflowing] = useState<boolean | null>(null);
-  const [measuredReaderEligible, setMeasuredReaderEligible] = useState<boolean | null>(null);
 
   useLayoutEffect(() => {
     const el = innerRef.current;
@@ -200,25 +190,19 @@ export function CollapsibleCommentBody({
       // when layout is unavailable.
       if (height === 0) return;
       setMeasuredOverflowing(height > triggerPx);
-      setMeasuredReaderEligible(height > readerTriggerPx);
     };
     measure();
     if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(measure);
     observer.observe(el);
     return () => observer.disconnect();
-  }, [triggerPx, readerTriggerPx, content]);
+  }, [triggerPx, content]);
 
   const overflowing = measuredOverflowing ?? (autoFoldEnabled ? preClamp : false);
-  const readerEligible = measuredReaderEligible ?? preClamp;
 
   useEffect(() => {
     onOverflowChange?.(overflowing);
   }, [overflowing, onOverflowChange]);
-
-  useEffect(() => {
-    onReaderEligibleChange?.(readerEligible);
-  }, [readerEligible, onReaderEligibleChange]);
 
   const exempt = (hasDraftAnnotations || exemptFromAutoFold) && !isManuallyCollapsed;
   const expanded = isExpandedInStore || exempt;
@@ -256,12 +240,7 @@ export function CollapsibleCommentBody({
           <>
             <div
               aria-hidden
-              className={cn(
-                "pointer-events-none absolute inset-x-0 bottom-0 h-28 bg-gradient-to-b from-transparent",
-                highlighted
-                  ? "via-[color-mix(in_srgb,var(--card)_95%,var(--brand)_5%)]/80 to-[color-mix(in_srgb,var(--card)_95%,var(--brand)_5%)]"
-                  : "via-card/80 to-card",
-              )}
+              className="pointer-events-none absolute inset-x-0 bottom-0 h-28 bg-gradient-to-b from-transparent via-card/80 to-card"
             />
             <div
               data-find-ignore
@@ -278,19 +257,6 @@ export function CollapsibleCommentBody({
                   <span className="font-normal text-muted-foreground">· {formattedCount}</span>
                 )}
               </button>
-              {onOpenReader && (
-                <>
-                  <span className="h-4 w-px shrink-0 bg-border" aria-hidden />
-                  <button
-                    type="button"
-                    onClick={onOpenReader}
-                    className="inline-flex h-[30px] cursor-pointer items-center gap-1.5 px-2.5 text-caption font-medium whitespace-nowrap text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:-outline-offset-2 focus-visible:outline-ring"
-                  >
-                    <BookOpen className="size-3.5 shrink-0" aria-hidden />
-                    <span>{t(($) => $.comment.reader.open_button)}</span>
-                  </button>
-                </>
-              )}
             </div>
           </>
         )}

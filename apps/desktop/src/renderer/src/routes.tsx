@@ -1,6 +1,7 @@
 import { lazy, useLayoutEffect } from "react";
 import { createMemoryRouter, Outlet, useLocation } from "react-router-dom";
 import type { RouteObject } from "react-router-dom";
+import { CreateIssueTab } from "./components/create-issue-tab";
 import { WorkspaceRouteLayout } from "./components/workspace-route-layout";
 import { DesktopRouteErrorPage } from "./components/route-error-page";
 import { IssueViewUrlSync } from "./platform/issue-view-tabs";
@@ -8,12 +9,16 @@ import { useRenderedRouteStore } from "./stores/rendered-route-store";
 // Static on purpose: the shell (tab titles, inbox panel, search, create-issue
 // modal) already imports this barrel, so a lazy import would not split it.
 import { IssuesPage } from "@multica/views/issues/components";
+// Static too: the page is a thin wrapper over IssueDetailRoute from the same
+// barrel, so a lazy import splits nothing. It would still suspend the first
+// render, and React holds the content for 300ms after a Suspense fallback
+// shows, which delayed opening an issue on launch by ~140ms (MUL-11039).
+import { IssueDetailPage } from "./pages/issue-detail-page";
 
 const DocsHomePage = lazy(() => import("@multica/views/docs").then((m) => ({ default: m.DocsHomePage })));
 const DocRoute = lazy(() => import("./pages/doc-pages").then((m) => ({ default: m.DocRoute })));
 const DocHistoryRoute = lazy(() => import("./pages/doc-pages").then((m) => ({ default: m.DocHistoryRoute })));
 const DocFolderRoute = lazy(() => import("./pages/doc-pages").then((m) => ({ default: m.DocFolderRoute })));
-const IssueDetailPage = lazy(() => import("./pages/issue-detail-page").then((m) => ({ default: m.IssueDetailPage })));
 const ProjectDetailPage = lazy(() => import("./pages/project-detail-page").then((m) => ({ default: m.ProjectDetailPage })));
 const AutopilotDetailPage = lazy(() => import("./pages/autopilot-detail-page").then((m) => ({ default: m.AutopilotDetailPage })));
 const SkillDetailPage = lazy(() => import("./pages/skill-detail-page").then((m) => ({ default: m.SkillDetailPage })));
@@ -112,6 +117,7 @@ export const appRoutes: RouteObject[] = [
               </IssueViewUrlSync>
             ),
           },
+          { path: "compose/:draftId", element: <CreateIssueTab /> },
           { path: "issues/:id", element: <IssueDetailPage /> },
           {
             // The issue, opened on the newest version of one deliverable.

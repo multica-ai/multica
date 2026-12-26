@@ -15,7 +15,88 @@ export interface Reaction {
   comment_revision?: number;
 }
 
-export interface Comment {
+/** One choice of an agent question (MUL-7067). */
+export interface AgentQuestionOption {
+  id: string;
+  label: string;
+  description?: string;
+  recommended?: boolean;
+}
+
+/** One question on an agent's question card. */
+export interface AgentQuestionItem {
+  id: string;
+  type: "single" | "multiple";
+  title: string;
+  description?: string;
+  options: AgentQuestionOption[];
+  /** Offers a written answer next to the options. */
+  allow_other: boolean;
+}
+
+/**
+ * The structured question an agent posted with a comment (MUL-7067). The
+ * comment's `content` holds a Markdown copy for clients that do not draw the
+ * card; `text` is the agent's own text shown above it.
+ */
+export interface AgentQuestion {
+  text?: string;
+  questions: AgentQuestionItem[];
+}
+
+export interface AgentQuestionAnswerItem {
+  question_id: string;
+  option_ids: string[];
+  other?: string;
+}
+
+/** A quoted passage and the member's Markdown note on it, sent with an answer. */
+export interface AgentQuestionAnnotation {
+  quote: string;
+  note: string;
+}
+
+/** Set on a member's answer to an agent question. */
+export interface AgentQuestionAnswer {
+  question_comment_id: string;
+  answers: AgentQuestionAnswerItem[];
+  /** The thread's quotes that were submitted with the card (MUL-12053). */
+  annotations?: AgentQuestionAnnotation[];
+  /** Optional card-level supplemental note submitted alongside the answers. */
+  note?: string;
+}
+
+/** Agent question fields shared by comments and timeline entries. Server-set only. */
+export interface AgentQuestionFields {
+  question?: AgentQuestion | null;
+  question_answer?: AgentQuestionAnswer | null;
+  /** When the question closed: its first valid answer, or its dismissal. */
+  question_answered_at?: string | null;
+  question_answer_comment_id?: string | null;
+  /** True when a member closed the question without answering it (MUL-11760). */
+  question_dismissed?: boolean;
+}
+
+/** One built-in platform action attached to an agent reply (MUL-11939). */
+export type CommentReplyAction =
+  | { type: "set_status"; status: string }
+  | {
+      type: "mark_duplicate";
+      duplicate_of_issue_id: string;
+      duplicate_of_identifier?: string;
+    }
+  | { type: "assign"; assignee_type?: string; assignee_id?: string }
+  | { type: "set_priority"; priority: import("./issue").IssuePriority }
+  | { type: "resolve_thread" };
+
+/** Built-in reply action fields shared by comments and timeline entries. Server-set only. */
+export interface CommentReplyActionFields {
+  reply_actions?: CommentReplyAction[] | null;
+  /** Original prose before fallback action summary is appended to `content`. */
+  reply_actions_text?: string | null;
+}
+
+export interface Comment extends AgentQuestionFields, CommentReplyActionFields {
   id: string;
   issue_id: string;
   author_type: CommentAuthorType;
@@ -44,6 +125,9 @@ export interface Comment {
   // keys off the id rather than a dedicated `type`, because `type` is
   // client-supplied on the generic comment endpoint and would be forgeable.
   quick_action_id?: string | null;
+  /** Server-stamped external write source (e.g. "mcp") and client name snapshot (MUL-10961). */
+  actor_source?: string | null;
+  actor_source_label?: string | null;
   // Set only on a comment deleted while it still had replies (#8296): the
   // server keeps an empty tombstone so the replies keep their parent. Older
   // servers omit it.

@@ -210,6 +210,46 @@ describe("createLiveEndFollow", () => {
     expect(follow.isFollowing()).toBe(false);
   });
 
+  it.each(["scrollbar", "wheel", "momentum"])(
+    "resumes after a %s return entirely inside the edge zone",
+    (source) => {
+      const { follow, tick } = makeFollow();
+      follow.input(100);
+      follow.onScroll(100);
+      follow.endInputFrame();
+      tick(400);
+      follow.input(100);
+      follow.onAtEdgeChange(false);
+      expect(follow.onScroll(869)).toBe(true); // remeasurement forces a pin
+      follow.endInputFrame();
+      follow.onAtEdgeChange(true);
+      follow.onScroll(0);
+      tick(400);
+      follow.input(30);
+      follow.onScroll(30);
+      follow.endInputFrame();
+      expect(follow.isFollowing()).toBe(false); // cumulative motion, still inside the zone
+
+      // No edge transition fires on the way back. A wheel can land a device
+      // pixel short of the bottom on a high-DPI display.
+      if (source === "scrollbar") {
+        follow.pointerDown(true);
+        follow.onScroll(0);
+        follow.pointerUp();
+      } else {
+        follow.input(-30);
+        if (source === "momentum") {
+          follow.onScroll(15);
+          follow.endInputFrame();
+        }
+        follow.onScroll(0.5);
+      }
+      expect(follow.isFollowing()).toBe(true);
+      expect(follow.onResize(24)).toBe(true); // composer grows
+      expect(follow.onResize(80)).toBe(true); // reply streams
+    },
+  );
+
   it("attributes a scroll that differs from its input by sub-pixel rounding", () => {
     // The surface snaps scroll offsets to device pixels, so a fractional
     // trackpad delta, or a list resting half a pixel above its end, never

@@ -119,7 +119,7 @@ describe("useEditorUpload", () => {
       "design-v3.fig wasn't uploaded",
       expect.objectContaining({
         description:
-          "Attachment storage is full. Ask an admin to upgrade the plan, or delete attachments you no longer need.",
+          "Attachment storage is full. Ask an admin for more storage.",
       }),
     );
     expect(result.current.storageRefusal).toBeNull();
@@ -129,15 +129,18 @@ describe("useEditorUpload", () => {
     mockUploadFile.mockRejectedValue(storageRefusal());
     const { result } = renderHook(() => useEditorUpload({ inlineStorageNotice: true }), { wrapper });
 
+    const refused = new File(["x"], "design-v3.fig");
     await act(async () => {
-      await result.current.uploadWithToast(new File(["x"], "design-v3.fig"));
+      await result.current.uploadWithToast(refused);
     });
 
     expect(mockToastError).not.toHaveBeenCalled();
+    // The refused file stays with the refusal so the notice can retry it.
     expect(result.current.storageRefusal).toEqual({
       filename: "design-v3.fig",
       usedBytes: 1_000_000_000,
       limitBytes: 1_000_000_000,
+      file: refused,
     });
     act(() => result.current.dismissStorageRefusal());
     expect(result.current.storageRefusal).toBeNull();

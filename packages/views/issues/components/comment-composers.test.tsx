@@ -9,6 +9,8 @@ import { useCommentComposerStore, useCommentDraftStore } from "@multica/core/iss
 import { issueKeys } from "@multica/core/issues/queries";
 import { workspaceKeys } from "@multica/core/workspace/queries";
 import { WorkspaceSlugProvider } from "@multica/core/paths";
+import { getCurrentSlug, setCurrentWorkspace, getCurrentWsId } from "@multica/core/platform";
+import { flushWorkspaceCommentDrafts } from "../hooks/use-comment-draft-flush";
 import { renderWithI18n } from "../../test/i18n";
 import { CommentInput } from "./comment-input";
 import { ReplyInput } from "./reply-input";
@@ -54,6 +56,7 @@ const editorQuickActionMenu = vi.hoisted(() => ({
 // so the page's keyboard shortcuts work again straight after a send.
 const focusCalls = vi.hoisted(() => ({ focused: 0, blurred: 0 }));
 const insertMarkdownSpy = vi.hoisted(() => vi.fn());
+const flushPendingUpdate = vi.hoisted(() => vi.fn<() => string | null>(() => null));
 const insertPlaceholderSpy = vi.hoisted(() => vi.fn());
 const insertMarkdownBehavior = vi.hoisted(() => ({ succeed: true }));
 // Lets a test drop the editor's uploading placeholder out of the document
@@ -184,6 +187,7 @@ vi.mock("../../editor", async () => ({
 
     useImperativeHandle(ref, () => ({
       getMarkdown: () => valueRef.current,
+      flushPendingUpdate,
       clearContent: () => {
         valueRef.current = "";
         setEditorValue("");
@@ -610,6 +614,35 @@ async function chooseRecipientAction(chip: string, action: RegExp) {
 }
 
 describe("comment composers", () => {
+  it("flushes into the outgoing workspace only, even if its editor unmounts later", () => {
+    const slug = getCurrentSlug();
+    const id = getCurrentWsId();
+    try {
+      setCurrentWorkspace("old", "ws-1");
+      const view = renderCommentInput();
+      activateComposer("comment-composer-shell");
+      flushPendingUpdate.mockReturnValueOnce("private draft");
+      act(() => flushWorkspaceCommentDrafts());
+      expect(useCommentDraftStore.getState().getDraft("new:issue-1")).toBe("private draft");
+      setCurrentWorkspace("next", "ws-2");
+      flushPendingUpdate.mockClear();
+      view.unmount();
+      expect(flushPendingUpdate).not.toHaveBeenCalled();
+    } finally {
+      setCurrentWorkspace(slug, id);
+    }
+  });
+
+  it.each(["comment", "reply"] as const)("saves a %s typed just before a tab switch", (kind) => {
+    const draftKey = "reply:issue-1:comment-1";
+    const view = kind === "comment" ? renderCommentInput() : renderReplyInput({ draftKey });
+    activateComposer(`${kind}-composer-shell`);
+    flushPendingUpdate.mockReturnValueOnce("last edit 中文");
+    view.unmount();
+    expect(useCommentDraftStore.getState().getDraft(kind === "comment" ? "new:issue-1" : draftKey))
+      .toBe("last edit 中文");
+  });
+
   it("renders the main comment composer without a manual expand control", () => {
     const { container } = renderCommentInput();
 
@@ -641,6 +674,66 @@ describe("comment composers", () => {
     const shell = screen.getByTestId("drop-zone");
     expect(shell.className).not.toMatch(/max-h-/);
     expect(shell.className).not.toContain("h-[60vh]");
+  });
+
+  // GitHub #12931: the native file dialog takes focus from the page. An empty
+  // reply box must not read that as focus leaving the box and fold away the
+  // toolbar, or the file input the dialog belongs to is unmounted and the
+  // chosen file is dropped.
+  it("keeps an empty reply box open while the page loses focus to the file dialog", async () => {
+    const { container } = renderReplyInput();
+    activateComposer("reply-composer-shell");
+    act(() => screen.getByTestId("editor").focus());
+    const attach = screen.getByRole("button", { name: "Attach file" });
+    const input = container.querySelector('input[type="file"]');
+    expect(input).not.toBeNull();
+
+    act(() => attach.focus());
+    const hasFocus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
+    try {
+      fireEvent.focusOut(attach, { relatedTarget: null });
+    } finally {
+      hasFocus.mockRestore();
+    }
+
+    expect(screen.getByRole("button", { name: "Send" })).toBeInTheDocument();
+    expect(input).toBeInTheDocument();
+    apiUploadFile.mockResolvedValueOnce({
+      id: "att-1", url: "https://cdn.example/att-1.png", download_url: "https://cdn.example/att-1.png",
+      markdown_url: "https://cdn.example/att-1.png", filename: "a.png", content_type: "image/png", size_bytes: 1,
+    });
+    fireEvent.change(input!, { target: { files: [new File(["x"], "a.png", { type: "image/png" })] } });
+    await waitFor(() => expect(apiUploadFile).toHaveBeenCalledTimes(1));
+  });
+
+  // Safari does not focus a clicked button: unless the press keeps focus in
+  // the editor, it blurs to the page and the empty box folds before the click.
+  it("keeps focus in the empty reply box when the expanded paperclip is pressed", () => {
+    const { container } = renderReplyInput();
+    activateComposer("reply-composer-shell");
+    const editor = screen.getByTestId("editor");
+    act(() => editor.focus());
+    const attach = screen.getByRole("button", { name: "Attach file" });
+    const input = container.querySelector<HTMLInputElement>('input[type="file"]');
+    const openPicker = vi.spyOn(input!, "click").mockImplementation(() => {});
+
+    expect(fireEvent.mouseDown(attach)).toBe(false);
+    fireEvent.click(attach);
+
+    expect(document.activeElement).toBe(editor);
+    expect(screen.getByRole("button", { name: "Send" })).toBeInTheDocument();
+    expect(openPicker).toHaveBeenCalledTimes(1);
+  });
+
+  it("folds an empty reply box when focus moves elsewhere on the page", () => {
+    renderReplyInput();
+    activateComposer("reply-composer-shell");
+    act(() => screen.getByTestId("editor").focus());
+    expect(screen.getByRole("button", { name: "Send" })).toBeInTheDocument();
+
+    act(() => screen.getByTestId("editor").blur());
+
+    expect(screen.queryByRole("button", { name: "Send" })).not.toBeInTheDocument();
   });
 
   it("makes room for recipients a pending annotation previews while the reply is empty", async () => {

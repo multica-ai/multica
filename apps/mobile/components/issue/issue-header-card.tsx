@@ -17,6 +17,7 @@ import type { Issue } from "@multica/core/types";
 import { Text } from "@/components/ui/text";
 import { AttributeRow } from "./attribute-row";
 import { AgentActivityRow } from "./agent-activity-row";
+import { StandbyBanner } from "./standby-banner";
 import { useIsGuest } from "@/lib/use-is-guest";
 
 export function IssueHeaderCard({ issue }: { issue: Issue }) {
@@ -32,6 +33,7 @@ export function IssueHeaderCard({ issue }: { issue: Issue }) {
        *  which is higher-IA than the static property chips below.
        *  Conditionally renders null when there are no tasks at all. */}
       {!guest && <AgentActivityRow issueId={issue.id} />}
+      {!guest && <StandbyBanner issue={issue} />}
       <AttributeRow issue={issue} readOnly={guest} />
     </View>
   );

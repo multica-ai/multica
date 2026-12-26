@@ -29,19 +29,23 @@ func startStopLockHolder(t *testing.T, profile string, daemonName bool) (*exec.C
 			name += ".exe"
 		}
 		executable = filepath.Join(t.TempDir(), name)
-		in, err := os.Open(os.Args[0])
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer in.Close()
-		out, err := os.OpenFile(executable, os.O_CREATE|os.O_WRONLY, 0o700)
-		if err != nil {
-			t.Fatal(err)
-		}
-		_, err = io.Copy(out, in)
-		out.Close()
-		if err != nil {
-			t.Fatal(err)
+		// A hard link renames the large test binary without copying it; fall
+		// back to a copy when the temp dir is on another filesystem.
+		if err := os.Link(os.Args[0], executable); err != nil {
+			in, err := os.Open(os.Args[0])
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer in.Close()
+			out, err := os.OpenFile(executable, os.O_CREATE|os.O_WRONLY, 0o700)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = io.Copy(out, in)
+			out.Close()
+			if err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
 	release := filepath.Join(t.TempDir(), "release")
@@ -287,5 +291,39 @@ func TestDaemonStopForceReportsFailureIfProfileRemainsLocked(t *testing.T) {
 	_, port := stopTestServer(t, health, func() {})
 	if err := stopDaemonAndWait(profile, port, health, 0, 50*time.Millisecond); err == nil || !strings.Contains(err.Error(), "still locked") {
 		t.Fatalf("incomplete stop was reported as success: %v", err)
+	}
+}
+
+// With KeepAlive, launchd retries a job that keeps failing every 10 seconds,
+// so between attempts no daemon answers and nothing holds the profile. Stop
+// and restart must still release the job then, or launchd starts it again
+// after a stop, or next to the daemon restart starts.
+func TestDaemonStopAndRestartReleaseSupervisorWhenNothingRuns(t *testing.T) {
+	clearDaemonTaskEnv(t)
+	const profile = "stop-idle-supervisor-test"
+	mkProfiles(t, profile)
+	var released []string
+	original := preventSupervisorRestart
+	preventSupervisorRestart = func(p string) { released = append(released, p) }
+	t.Cleanup(func() { preventSupervisorRestart = original })
+
+	for _, tc := range []struct {
+		name string
+		run  func() error
+	}{
+		{"stop", func() error { return runDaemonStop(daemonStatusCmdFor(t, profile, ""), nil) }},
+		{"stop --force", func() error {
+			cmd := daemonStatusCmdFor(t, profile, "")
+			cmd.Flags().Bool("force", true, "")
+			return runDaemonStop(cmd, nil)
+		}},
+		// The start phase fails without a login; only the release matters.
+		{"restart", func() error { return runDaemonRestart(newRestartTestCmd(t, profile), nil) }},
+	} {
+		released = nil
+		_ = tc.run()
+		if len(released) != 1 || released[0] != profile {
+			t.Errorf("%s with no daemon running released %q, want exactly [%q]", tc.name, released, profile)
+		}
 	}
 }

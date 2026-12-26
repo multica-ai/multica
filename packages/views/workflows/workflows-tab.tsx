@@ -63,6 +63,7 @@ const NEW_WORKFLOW = "new";
  */
 export function WorkflowsTab() {
   const { t } = useT("issues");
+  const { t: settingsT } = useT("settings");
   const navigation = useNavigation();
   const wsId = useWorkspaceId();
   const { workflows, isLoaded } = useIssueWorkflows(wsId);
@@ -134,7 +135,7 @@ export function WorkflowsTab() {
 
   return (
     <SettingsTab
-      title={t(($) => $.workflows.settings.title)}
+      title={settingsT(($) => $.page.tabs.workflows)}
       actions={
         canCreate && (
           <DropdownMenu>
@@ -256,7 +257,7 @@ function WorkflowRowLayout({
   steps: IssueWorkflowStep[];
 }) {
   return (
-    <div className="relative flex items-center gap-4 px-4 py-3.5 transition-colors hover:bg-accent/40">
+    <div className="relative flex items-center gap-4 px-4 py-3 transition-colors hover:bg-accent/40">
       <div className="min-w-0 flex-1 space-y-2.5">
         <div className="flex min-h-7 min-w-0 items-center gap-2">
           {name}
@@ -364,7 +365,7 @@ function WorkflowUsage({ name, projects, isDefault }: { name: string; projects: 
           )}
         </div>
         {isDefault && (
-          <p className="flex items-center gap-2 border-t border-surface-border px-3 py-2.5 text-caption text-muted-foreground">
+          <p className="flex items-center gap-2 border-t border-surface-border p-3 text-caption text-muted-foreground">
             <Info aria-hidden className="size-3.5 shrink-0" />
             {t(($) => $.workflows.settings.default_covers_no_project)}
           </p>

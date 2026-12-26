@@ -50,6 +50,7 @@ const GROUPS: readonly { id: GroupId; rows: readonly Row[] }[] = [
     id: "inbox",
     rows: [
       action("archiveInboxItem"),
+      action("markDoneArchiveInboxItem"),
       action("unsubscribeArchiveInboxItem"),
       action("snoozeInboxItem"),
       action("markInboxUnread"),
@@ -100,6 +101,7 @@ const GROUPS: readonly { id: GroupId; rows: readonly Row[] }[] = [
       action("showShortcuts"),
       action("toggleSidebar"),
       action("toggleRightSidebar"),
+      action("cyclePageWidth"),
       action("toggleChat"),
       action("newChat"),
     ],

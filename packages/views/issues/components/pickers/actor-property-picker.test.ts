@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, it, expect } from "vitest";
 import { MAX_ISSUE_PROPERTY_ACTOR_VALUES } from "@multica/core/types";
 import { toggleActorRefValue } from "./actor-property-picker";

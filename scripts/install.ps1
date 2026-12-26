@@ -22,6 +22,10 @@ $InstallDir    = if ($env:MULTICA_INSTALL_DIR) { $env:MULTICA_INSTALL_DIR } else
 $script:SelfHostBackendPort  = $null
 $script:SelfHostFrontendPort = $null
 
+# Result of Install-Server's health check; the summary reports backend
+# readiness from it instead of assuming the stack answered.
+$script:SelfHostBackendReady = $false
+
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
@@ -580,21 +584,21 @@ function Install-Server {
     }
 
     Write-Info "Waiting for backend to be ready..."
-    $ready = $false
+    $script:SelfHostBackendReady = $false
     for ($i = 1; $i -le 45; $i++) {
         try {
             $null = Invoke-WebRequest -Uri "http://localhost:$($script:SelfHostBackendPort)/health" -UseBasicParsing -TimeoutSec 2
-            $ready = $true
+            $script:SelfHostBackendReady = $true
             break
         } catch {
             Start-Sleep -Seconds 2
         }
     }
 
-    if ($ready) {
+    if ($script:SelfHostBackendReady) {
         Write-Ok "Multica server is running"
     } else {
-        Write-Warn "Server is still starting. Check logs with:"
+        Write-Warn "Backend readiness was not confirmed. Check logs with:"
         Write-Host "  cd $InstallDir; docker compose -f docker-compose.selfhost.yml logs"
     }
 
@@ -641,9 +645,17 @@ function Start-LocalInstall {
     Install-Cli
 
     Write-Host ""
-    Write-Host "  ============================================" -ForegroundColor Green
-    Write-Host "  [OK] Multica server is running and CLI is ready!" -ForegroundColor Green
-    Write-Host "  ============================================" -ForegroundColor Green
+    if ($script:SelfHostBackendReady) {
+        Write-Host "  ============================================" -ForegroundColor Green
+        Write-Host "  [OK] Multica server is running and CLI is ready!" -ForegroundColor Green
+        Write-Host "  ============================================" -ForegroundColor Green
+    } else {
+        Write-Host "  ============================================" -ForegroundColor Yellow
+        Write-Host "  [!] Multica CLI is ready, but the backend did not pass its health check." -ForegroundColor Yellow
+        Write-Host "      Check the logs before connecting:" -ForegroundColor Yellow
+        Write-Host "      cd $InstallDir; docker compose -f docker-compose.selfhost.yml logs" -ForegroundColor Yellow
+        Write-Host "  ============================================" -ForegroundColor Yellow
+    }
     Write-Host ""
     Write-Host "  Frontend:  http://localhost:$($script:SelfHostFrontendPort)"
     Write-Host "  Backend:   http://localhost:$($script:SelfHostBackendPort)"

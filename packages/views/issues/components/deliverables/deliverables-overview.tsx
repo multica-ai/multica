@@ -51,7 +51,8 @@ interface FileGroup {
  *
  * A full-window Dialog: the primitive owns focus (moved in on open, trapped
  * while open, returned to the opener on close) and Escape; this only restyles
- * the popup to cover the window.
+ * the popup to cover the window, below any native window controls the host
+ * draws over the page (Windows caption buttons).
  */
 export function DeliverablesOverview({
   open,
@@ -112,7 +113,7 @@ export function DeliverablesOverview({
         <DialogContent
           showCloseButton={false}
           style={NO_DRAG}
-          className="dark top-0 left-0 flex h-full max-h-none w-full max-w-none translate-x-0 translate-y-0 flex-col gap-0 overflow-hidden rounded-none bg-black/95 p-0 text-foreground shadow-none ring-0 backdrop-blur-xl sm:max-w-none"
+          className="dark top-[var(--window-controls-inset-top,0px)] left-0 flex h-[calc(100%-var(--window-controls-inset-top,0px))] max-h-none w-full max-w-none translate-x-0 translate-y-0 flex-col gap-0 overflow-hidden rounded-none bg-black/95 p-0 text-foreground shadow-none ring-0 backdrop-blur-xl sm:max-w-none"
         >
           <OverviewBody
             identifier={identifier}
@@ -219,7 +220,7 @@ function OverviewBody({
         className="grid shrink-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-2 py-2 pl-3 pr-2 sm:h-14 sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] sm:py-0"
         style={DRAG}
       >
-        <div className="flex min-w-0 items-center gap-2.5">
+        <div className="flex min-w-0 items-center gap-2">
           <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-secondary text-muted-foreground">
             <LayoutGrid className="size-4" />
           </span>

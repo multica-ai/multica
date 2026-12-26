@@ -24,6 +24,7 @@ import { cn } from "@multica/ui/lib/utils";
 import { useT } from "../../i18n";
 import { shouldOpenRowMenu, useRowMenu } from "../../common/point-menu";
 import { DeferredTooltip } from "@multica/ui/components/common/deferred-tooltip";
+import { isImeComposing } from "@multica/core/utils";
 
 /**
  * What a row may offer beyond selection. Absent for read-only viewers, so the
@@ -330,6 +331,7 @@ function RenameRow({
         }}
         onBlur={submit}
         onKeyDown={(event) => {
+          if (isImeComposing(event)) return;
           if (event.key === "Enter") submit();
           if (event.key === "Escape") onDone();
         }}

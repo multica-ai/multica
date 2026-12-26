@@ -41,11 +41,12 @@ function Harness({
   tailPending?: boolean;
 }) {
   const [el, setEl] = useState<HTMLDivElement | null>(null);
-  const { visible, away, jump } = useJumpToLatest(el, { nearTopOnly, tailPending });
+  const { visible, away, animateEnter, jump, cancel } = useJumpToLatest(el, { nearTopOnly, tailPending });
   return (
     <div
       data-testid="scroller"
       data-away={away}
+      data-animate-enter={animateEnter}
       ref={(node) => {
         if (node && node !== el) {
           defineMetrics(node, metrics);
@@ -54,6 +55,7 @@ function Harness({
       }}
     >
       {visible && <button onClick={jump}>latest</button>}
+      <button onClick={cancel}>cancel</button>
     </div>
   );
 }
@@ -253,5 +255,37 @@ describe("useJumpToLatest", () => {
     fireEvent.click(screen.getByRole("button", { name: "latest" }));
     flushFrame(JUMP_FOLLOW_MS);
     expect(remove).toHaveBeenCalledWith("keydown", expect.any(Function), true);
+  });
+
+  it("suppresses entrance animation on initial mount measurement and enables it after user interaction", () => {
+    render(<Harness metrics={{ scrollHeight: 2000, clientHeight: 500 }} />);
+    const scroller = screen.getByTestId("scroller");
+    expect(latestButton()).toBeTruthy();
+    expect(scroller.dataset.animateEnter).toBe("false");
+
+    // User scrolls to the bottom, hiding the button, then back up.
+    fireEvent.wheel(scroller);
+    scrollTo(scroller, 1300);
+    expect(latestButton()).toBeNull();
+
+    scrollTo(scroller, 800);
+    expect(latestButton()).toBeTruthy();
+    expect(scroller.dataset.animateEnter).toBe("true");
+  });
+
+  it("cancels an active bottom-follow loop when cancel() is called", () => {
+    const metrics = { scrollHeight: 2000, clientHeight: 500 };
+    render(<Harness metrics={metrics} />);
+    const scroller = screen.getByTestId("scroller");
+
+    fireEvent.click(screen.getByRole("button", { name: "latest" }));
+    expect(scroller.scrollTop).toBe(1500);
+
+    fireEvent.click(screen.getByRole("button", { name: "cancel" }));
+    scroller.scrollTop = 0;
+    metrics.scrollHeight = 2600;
+    flushFrame();
+    flushFrame();
+    expect(scroller.scrollTop).toBe(0);
   });
 });

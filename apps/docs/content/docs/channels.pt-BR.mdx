@@ -8,7 +8,9 @@ import { ChannelChatDemo } from "@/components/demos/channel-chat-demo";
 
 As integrações de chat permitem que a equipe faça perguntas a um agente em uma DM, mencione o bot com `@` em um chat em grupo ou crie tarefas direto da janela de chat, sem abrir o Multica.
 
-Feishu/Lark, Slack, DingTalk, WeCom, Telegram e WeChat estão disponíveis. O WeChat aceita mensagens privadas apenas da conta que escaneia o QR code de conexão. Todos compartilham a mesma mecânica de sessão, identidade e execução, mas são instalados de formas diferentes.
+Feishu/Lark, Slack, DingTalk, Telegram e WeChat estão disponíveis. O WeChat aceita mensagens privadas apenas da conta que escaneia o QR code de conexão. Todos compartilham a mesma mecânica de sessão, identidade e execução, mas são instalados de formas diferentes.
+
+O WeCom ainda não está disponível no Multica Cloud. Em instalações auto-hospedadas, o WeCom aparece quando o administrador o ativa.
 
 ## Escolha uma plataforma
 
@@ -44,12 +46,12 @@ Guias passo a passo:
 ## Como uma mensagem é processada
 
 1. O Multica resolve o bot para seu espaço de trabalho e agente correspondentes.
-2. Em um grupo ou canal, apenas mensagens que mencionam o bot explicitamente com `@` prosseguem; DMs não precisam de menção.
-3. O Multica verifica o vínculo da conta do remetente e sua participação no espaço de trabalho.
+2. Em grupos ou canais, mencione o bot com `@`. No Telegram, você também pode responder diretamente a uma mensagem dele. DMs não exigem menção.
+3. O Multica verifica se o remetente vinculou a conta, faz parte do espaço de trabalho e tem permissão para executar o agente.
 4. A mensagem entra em uma sessão de [chat de agente](/chat) e uma execução é criada.
 5. A resposta do agente volta para a DM ou thread original.
 
-Mensagens de canal que não mencionam o bot com `@` nunca acionam o agente nem se tornam um turno próprio. Feishu/Lark e Telegram anexam as mensagens recentes do grupo como contexto somente leitura antes do turno quando alguém se dirige ao bot; a página de cada plataforma traz os detalhes.
+Mensagens de grupo que não são dirigidas ao bot não iniciam um turno por conta própria. Quando você chama o bot, o Feishu/Lark e o Telegram incluem as mensagens recentes do grupo como contexto somente leitura. Consulte o guia de cada plataforma para saber mais.
 
 `/issue` é um comando, não um turno de chat: o Multica cria a tarefa a partir da mensagem, atribui essa tarefa ao agente vinculado ao bot e publica o resultado de volta no chat original. O comando em si nunca aparece no Chat do Multica. O comando de barra nativo do Slack passa por um fluxo assíncrono separado de criação de tarefas.
 
@@ -74,7 +76,7 @@ No Slack, `/new` e `/clear` são comandos de barra nativos em uma DM. O payload 
 - O Telegram separa as sessões por chat; tópicos de fórum são isolados por tópico.
 - O WeChat mantém uma sessão para o bot conectado e a conta que escaneou seu QR code.
 
-Mensagens de acompanhamento em um canal ainda exigem uma nova menção com `@`. Além do contexto recente descrito acima, o agente nunca lê o histórico do canal automaticamente.
+Mesmo em uma sessão em andamento, dirija ao bot cada mensagem de acompanhamento. A sessão não inclui automaticamente todo o histórico do canal.
 
 ## Vínculo de conta
 
@@ -107,7 +109,7 @@ MULTICA_TELEGRAM_SECRET_KEY=<base64-encoded 32-byte key>
 MULTICA_WEIXIN_SECRET_KEY=<base64-encoded 32-byte key>
 ```
 
-Essas chaves criptografam as credenciais armazenadas do bot. Consulte [Variáveis de ambiente](/environment-variables) para saber como gerá-las, armazená-las e rotacioná-las. O Multica Cloud já vem com isso configurado.
+Essas chaves criptografam as credenciais armazenadas do bot. Consulte [Variáveis de ambiente](/environment-variables) para saber como gerá-las, armazená-las e rotacioná-las.
 
 O WeCom só pode enviar respostas pelo WebSocket mantido por um único processo. O que acontece com uma resposta produzida em outra réplica depende do modo de relay em tempo real:
 

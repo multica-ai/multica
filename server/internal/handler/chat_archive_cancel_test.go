@@ -39,6 +39,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/integrations/channel"
 	"github.com/multica-ai/multica/server/internal/integrations/slack"
 	"github.com/multica-ai/multica/server/internal/service"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
@@ -176,7 +177,7 @@ func TestArchivingInsideTheDebounceWindowRefusesTheLateEnqueue(t *testing.T) {
 	// assertions below fail.
 	t.Cleanup(func() {
 		testPool.Exec(context.Background(),
-			`DELETE FROM agent_task_queue WHERE chat_session_id = $1`, sessionID)
+			testutil.DeleteTasksWhere(`chat_session_id = $1`), sessionID)
 	})
 
 	// The window expires. flushChatRun reloads the session by id and hands it
@@ -473,7 +474,7 @@ func queueArchiveTestTask(t *testing.T, agentID, sessionID, status string) strin
 	}
 	t.Cleanup(func() {
 		testPool.Exec(context.Background(), `DELETE FROM task_token WHERE task_id = $1`, taskID)
-		testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE id = $1`, taskID)
+		testPool.Exec(context.Background(), testutil.DeleteTaskByID, taskID)
 	})
 	return taskID
 }

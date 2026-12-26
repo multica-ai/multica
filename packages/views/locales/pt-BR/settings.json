@@ -75,14 +75,25 @@
       "in_review": "Entregue, aguardando revisão humana. Finaliza a execução da automação.",
       "blocked": "Parada por uma dependência externa.",
       "done": "Concluída.",
-      "cancelled": "Decidido não fazer."
+      "cancelled": "Decidido não fazer.",
+      "backlog_auto_start": "Não iniciado. Atribuir um agente ou squad inicia o trabalho imediatamente."
     },
     "pr_auto_complete_badge": "Definido ao mesclar PRs",
     "built_in_locked": "Os status internos controlam o comportamento do sistema, portanto não podem ser editados nem arquivados. Você ainda pode reordená-los.",
     "builtin_badge": "Interno",
     "workflow_usage_one": "Usado em {{count}} fluxo de trabalho",
     "workflow_usage_other": "Usado em {{count}} fluxos de trabalho",
-    "workflow_usage_none": "Em nenhum fluxo de trabalho"
+    "workflow_usage_none": "Em nenhum fluxo de trabalho",
+    "auto_start_column": "Início auto",
+    "auto_start_label": "Iniciar agentes automaticamente",
+    "auto_start_on_hint": "Atribuir um agente ou squad inicia uma execução imediatamente.",
+    "auto_start_off_hint": "Pausado. Atribuir um agente ou squad aqui não inicia automaticamente.",
+    "auto_start_safety_note": "Aplica-se apenas a atribuições e mudanças de status futuras. Tarefas existentes não são disparadas.",
+    "auto_start_locked_todo": "Status inicial padrão do fluxo; sempre inicia automaticamente.",
+    "auto_start_locked_builtin": "Status integrados mantêm o comportamento padrão.",
+    "auto_start_locked_terminal": "Status finais nunca iniciam execuções.",
+    "auto_start_toggle_aria": "Início automático de agentes para {{name}}",
+    "auto_start_update_failed": "Falha ao atualizar o início automático"
   },
   "quick_actions": {
     "title": "Ações rápidas",
@@ -162,7 +173,8 @@
       "empty": "Nenhum fuso horário correspondente"
     },
     "sticky_comment_bar": {
-      "title": "Fixar barra de comentários na parte inferior"
+      "title": "Fixar barra de comentários na parte inferior",
+      "short_hint": "Fixar barra de comentários"
     },
     "running_agent_reply": {
       "title": "Ao responder a um agente em execução",
@@ -178,21 +190,34 @@
     },
     "auto_fold_comments": {
       "title": "Recolher comentários longos automaticamente",
-      "hint": "Recolhe comentários longos mais antigos para manter a linha do tempo fácil de percorrer. O comentário mais recente, os fixados e o comentário acessado por link permanecem expandidos."
+      "hint": "Recolhe comentários longos mais antigos para manter a linha do tempo fácil de percorrer. O comentário mais recente, os fixados e o comentário acessado por link permanecem expandidos.",
+      "short_hint": "Manter discussões longas compactas"
     },
-    "comments_title": "Comentários e chat",
-    "inbox_title": "Caixa de entrada",
-    "inbox_bar": {
-      "title": "Barra de ações",
-      "hint": "Mostra status, responsável, adiar e arquivar abaixo de uma tarefa aberta na caixa de entrada. Desativada, status e responsável vão para o cabeçalho e os atalhos continuam funcionando."
-    },
-    "region_title": "Idioma e região",
+    "comments_title": "Comentários e discussões",
+    "layout_title": "Layout",
+    "classic_layout": "Usar o layout clássico",
+    "classic_layout_description": "Somente neste dispositivo. Os projetos mantêm o novo layout. O layout clássico será removido no futuro.",
+    "region_title": "Idioma e fuso",
     "issue_fields_title": "Campos exibidos ao criar tarefas",
     "issue_fields": {
       "field": "Campo",
       "quick": "Criar com agente",
       "manual": "Criação manual",
       "unsupported": "Indisponível ao criar com um agente"
+    },
+    "auto_fold_agent_handoffs": {
+      "title": "Recolher repasses internos da equipe",
+      "hint": "Recolhe os repasses intermediários entre agentes na linha do tempo. O primeiro comentário, menções a pessoas, perguntas, execuções ativas ou com falha e a resposta final permanecem expandidos.",
+      "short_hint": "Ocultar repasses intermediários"
+    },
+    "chat_agents_title": "Chat e agentes",
+    "issues_section_title": "Tarefas",
+    "reset_fields": "Restaurar padrão",
+    "issue_fields_short_hint": "Os demais ficam no menu ⋯",
+    "desktop_app_title": "Aplicativo desktop",
+    "auto_open_in_desktop": {
+      "title": "Abrir links automaticamente no desktop",
+      "hint": "Abre automaticamente no Multica Desktop links de tarefas, chats, projetos e documentos abertos fora do navegador. Salvo neste navegador."
     }
   },
   "appearance": {
@@ -210,7 +235,6 @@
       "title": "Tema",
       "description": "Cores, bordas, sombras e cantos em todo o aplicativo.",
       "default": "Padrão",
-      "pop": "Pop",
       "built_in": "Integrado",
       "installed": "Instalado",
       "remove": "Remover {{name}}",
@@ -244,8 +268,10 @@
     },
     "store": {
       "manage": "Gerenciar",
+      "open": "Loja de temas",
+      "browse": "Explorar loja de temas...",
       "title": "Temas",
-      "description": "Os temas que você instalou e os temas criados pela comunidade.",
+      "description": "Os temas que você instalou, além de temas oficiais e da comunidade.",
       "description_local": "Os temas que você instalou.",
       "search": "Buscar temas",
       "installed_only": "Mostrar apenas instalados",
@@ -273,7 +299,7 @@
       "installed_toast": "“{{name}}” instalado.",
       "updated": "“{{name}}” atualizado para {{version}}.",
       "install_failed": "Não foi possível instalar “{{name}}”",
-      "warning": "Temas podem alterar o estilo de todas as páginas, incluindo caixas de diálogo e avisos. Os temas da loja são verificados automaticamente, mas são criados pela comunidade."
+      "warning": "Temas podem alterar o estilo de qualquer página, incluindo caixas de diálogo e avisos. Os temas da loja são verificados automaticamente antes de serem listados."
     },
     "updates": {
       "title": "Temas da loja",
@@ -286,7 +312,7 @@
     },
     "own": {
       "title": "Crie o seu",
-      "description": "Peça a qualquer agente para criar um em um chat ou tarefa, importe um tema em .zip ou pasta, ou comece a partir de uma cópia do tema atual."
+      "description": "Gere com um agente, importe um .zip ou pasta, ou duplique o tema atual."
     },
     "tools": {
       "duplicate": "Duplicar “{{name}}” como novo tema",
@@ -362,16 +388,24 @@
     "layout": {
       "title": "Layout e acessibilidade"
     },
+    "content_width": {
+      "title": "Largura da página",
+      "description": "Largura de leitura em páginas de detalhes; ajusta automaticamente em painéis estreitos.",
+      "standard": "Padrão",
+      "wide": "Larga",
+      "full": "Total",
+      "switched_toast": "Largura da página: {{width}}"
+    },
     "density": {
       "title": "Densidade",
-      "description": "Altura das linhas em listas de tarefas, busca e barra lateral, e espaçamento no quadro.",
+      "description": "Altura das linhas e espaçamento em listas, quadros e páginas de detalhes.",
       "compact": "Compacta",
       "default": "Padrão",
       "comfortable": "Confortável"
     },
     "reduce_motion": {
       "title": "Reduzir movimento",
-      "description": "Desativa animações e transições. Quando desativado, a configuração do seu sistema continua valendo."
+      "description": "Desativa animações. Segue a preferência do sistema quando desativado."
     },
     "high_contrast": {
       "title": "Aumentar contraste",
@@ -380,7 +414,7 @@
   },
   "shortcuts": {
     "title": "Atalhos de teclado",
-    "description": "Clique em um atalho e pressione uma nova combinação. Salvo neste dispositivo.",
+    "description": "Clique em um atalho para gravar uma nova combinação.",
     "search_placeholder": "Buscar ações...",
     "reset_all": "Restaurar padrões",
     "reset_confirm": {
@@ -430,6 +464,10 @@
         "label": "Alternar barra lateral direita",
         "description": "Disponível em páginas com barra lateral direita."
       },
+      "cyclePageWidth": {
+        "label": "Alternar largura da página",
+        "description": "Alterna a largura de leitura entre Padrão, Larga e Total."
+      },
       "toggleChat": {
         "label": "Alternar janela de chat",
         "description": "Abrir ou fechar a janela de chat flutuante. Ao abrir, o foco vai para o campo de mensagem."
@@ -445,6 +483,10 @@
       "archiveInboxItem": {
         "label": "Arquivar notificação",
         "description": "Arquivar a notificação aberta na Caixa de entrada ou restaurá-la ao visualizar os arquivados."
+      },
+      "markDoneArchiveInboxItem": {
+        "label": "Marcar como concluído e arquivar",
+        "description": "Marca o item da notificação aberta como concluído e o arquiva."
       },
       "unsubscribeArchiveInboxItem": {
         "label": "Cancelar inscrição e arquivar",
@@ -633,6 +675,12 @@
     "ask_agent_last_used": "Último usado"
   },
   "issue": {
+    "new_tab": {
+      "label": "Ao abrir uma nova aba",
+      "hint": "Aplica-se a todos os espaços de trabalho neste dispositivo.",
+      "create": "Nova tarefa",
+      "issues": "Todas as tarefas"
+    },
     "opening": {
       "title": "Abertura de tarefas",
       "click": "Clicar em um cartão ou linha abre",
@@ -640,7 +688,7 @@
       "peek": "Pré-visualização lateral",
       "hint": "Shift+Clique abre a outra opção."
     },
-    "description": "Escolha quais campos cada caixa de diálogo de criação mantém na barra de ferramentas. Os campos ocultos continuam disponíveis no menu ⋯ e reaparecem enquanto tiverem um valor.",
+    "description": "Escolha quais campos a caixa de diálogo de criação mantém na barra de ferramentas. Os campos ocultos continuam disponíveis no menu ⋯ e reaparecem enquanto tiverem um valor.",
     "fields": {
       "status": "Status",
       "priority": "Prioridade",
@@ -700,19 +748,21 @@
       "properties": "Propriedades",
       "quick_actions": "Ações rápidas",
       "plugins": "Plugins",
-      "mcp": "Servidores MCP",
+      "mcp": "Ferramentas MCP compartilhadas",
       "billing": "Faturamento",
       "code": "Código",
       "channels": "Mensageria",
-      "workflows": "Fluxos de trabalho",
+      "workflows": "Fluxos e status",
       "voice_input": "Entrada de voz",
-      "multica_mcp": "Multica MCP"
+      "multica_mcp": "Multica MCP",
+      "access": "Acesso de desenvolvedor",
+      "taxonomy": "Etiquetas e propriedades"
     },
     "groups": {
       "personal": "Pessoal",
       "workspace": "Espaço de trabalho",
-      "issues": "Tarefas e fluxos",
-      "connections": "Conexões e extensões",
+      "issues": "Tarefas",
+      "connections": "Integrações",
       "device": "Este dispositivo"
     },
     "navigate": "Ir para a página de configurações",
@@ -902,7 +952,7 @@
     },
     "usage_count": "{{count}} usos",
     "loading": "Carregando etiquetas...",
-    "empty": "Nenhuma etiqueta de {{scope}} ainda",
+    "empty": "Nenhuma etiqueta ainda",
     "no_results": "Nenhuma etiqueta correspondente",
     "save_failed": "Não foi possível salvar a etiqueta",
     "actions": {
@@ -947,7 +997,7 @@
     "toast_profile_failed": "Falha ao atualizar o perfil",
     "delete": {
       "title": "Excluir conta",
-      "description": "Exclua permanentemente sua conta e seus dados pessoais.",
+      "description": "Exclui permanentemente sua conta e dados. Não pode ser desfeito.",
       "button": "Excluir conta",
       "toast_deleted": "Sua conta foi excluída",
       "dialog": {
@@ -998,9 +1048,107 @@
         "deleting": "Excluindo..."
       }
     },
+    "two_factor": {
+      "title": "Verificação em duas etapas",
+      "authenticator_label": "Aplicativo autenticador",
+      "off_description": "Pede um código do aplicativo autenticador sempre que você entra.",
+      "on": "Ativada",
+      "on_since": "Ativada desde {{date}}",
+      "turn_on": "Ativar",
+      "recovery_label": "Códigos de recuperação",
+      "recovery_remaining": "Não usados: {{count}}",
+      "recovery_low": "Restam poucos. Gere-os novamente para obter um novo conjunto.",
+      "regenerate": "Regerar",
+      "toast_disabled": "Verificação em duas etapas desativada",
+      "copy_failed": "Não foi possível copiar. Selecione o texto e copie manualmente.",
+      "passkey_label": "Chave de acesso",
+      "passkeys_label": "Chaves de acesso",
+      "passkey_description": "Entre com sua impressão digital, seu rosto ou o bloqueio de tela.",
+      "passkey_browser_only": "Para adicionar uma chave de acesso, abra as configurações em um navegador compatível com chaves de acesso.",
+      "add_passkey": "Adicionar chave de acesso",
+      "passkey_added_on": "Adicionada em {{date}}",
+      "passkey_last_used": "Último uso: {{date}}",
+      "passkey_never_used": "Ainda não usada",
+      "rename": "Renomear",
+      "actions_for": "Ações para {{name}}",
+      "remove": "Remover",
+      "set_up": "Configurar",
+      "not_set_up": "Não configurado",
+      "authenticator_unavailable": "Configurado, mas este servidor não consegue verificar os códigos.",
+      "toast_totp_added": "Aplicativo autenticador adicionado",
+      "toast_totp_removed": "Aplicativo autenticador removido",
+      "toast_passkey_removed": "Chave de acesso removida",
+      "failed": "Algo deu errado. Tente novamente.",
+      "setup": {
+        "title": "Ativar a verificação em duas etapas",
+        "email_sending": "Enviando um código de verificação para {{email}}...",
+        "email_description": "Enviamos um código de verificação para {{email}}. Digite-o para continuar.",
+        "email_code_label": "Código de verificação",
+        "resend_code": "Reenviar código",
+        "resend_in": "Reenviar em {{seconds}}s",
+        "send_failed": "Não foi possível enviar o código.",
+        "email_code_invalid": "Código inválido ou expirado.",
+        "scan_description": "Escaneie o código QR com o aplicativo autenticador e digite o código de 6 dígitos que ele mostrar.",
+        "secret_label": "Não consegue escanear? Digite esta chave no aplicativo.",
+        "copy_secret": "Copiar chave",
+        "expired": "A configuração expirou. Comece de novo.",
+        "already_enabled": "A verificação em duas etapas já está ativada.",
+        "failed": "Não foi possível ativar a verificação em duas etapas. Tente novamente.",
+        "cancel": "Cancelar",
+        "continue": "Continuar",
+        "submit": "Ativar",
+        "submitting": "Ativando...",
+        "add_title": "Configurar o aplicativo autenticador",
+        "already_added": "Já existe um aplicativo autenticador configurado."
+      },
+      "passkey": {
+        "add_title": "Adicionar uma chave de acesso",
+        "prompt": "Siga as etapas do navegador para criar a chave de acesso.",
+        "saving": "Salvando sua chave de acesso...",
+        "dismissed": "A chave de acesso não foi criada. Tente novamente quando quiser.",
+        "create_failed": "Não foi possível criar uma chave de acesso neste dispositivo.",
+        "try_again": "Tentar novamente",
+        "exists": "Esta chave de acesso já está na sua conta.",
+        "limit": "Você atingiu o limite de chaves de acesso. Remova uma para adicionar outra.",
+        "unavailable": "Chaves de acesso não estão disponíveis neste servidor.",
+        "not_found": "Essa chave de acesso não está mais na sua conta.",
+        "failed": "Não foi possível adicionar a chave de acesso. Tente novamente.",
+        "added_title": "Chave de acesso adicionada",
+        "added_description": "Dê um nome a ela para distinguir suas chaves de acesso.",
+        "name_label": "Nome da chave de acesso",
+        "done": "Concluir",
+        "close": "Fechar",
+        "rename_title": "Renomear chave de acesso",
+        "rename_save": "Salvar",
+        "rename_failed": "Não foi possível renomear a chave de acesso. Tente novamente."
+      },
+      "codes": {
+        "title": "Salve seus códigos de recuperação",
+        "description": "Se você não puder usar sua chave de acesso ou o aplicativo autenticador, cada código permite entrar uma vez. Eles não serão mostrados novamente.",
+        "copy": "Copiar",
+        "download": "Baixar",
+        "saved": "Salvei estes códigos"
+      },
+      "confirm": {
+        "regenerate_title": "Regerar códigos de recuperação",
+        "regenerate_description": "Seus códigos de recuperação atuais deixarão de funcionar.",
+        "disable_title": "Desativar a verificação em duas etapas",
+        "disable_description": "Entrar não pedirá mais uma segunda etapa.",
+        "not_enabled": "A verificação em duas etapas não está mais ativada.",
+        "cancel": "Cancelar",
+        "regenerate_submit": "Regerar",
+        "disable_submit": "Desativar",
+        "remove_totp_title": "Remover o aplicativo autenticador",
+        "remove_totp_description": "Os códigos do aplicativo autenticador deixarão de funcionar para entrar.",
+        "remove_passkey_title": "Remover chave de acesso",
+        "remove_passkey_description": "{{name}} deixará de funcionar para entrar.",
+        "last_method": "Este é seu único método de verificação. Para deixar de usá-lo, desative a verificação em duas etapas.",
+        "passkey_description": "Confirme com sua chave de acesso para continuar."
+      }
+    },
     "git_identity": {
       "section_title": "Identidade Git",
-      "section_description": "Usada para atribuir você como coautor e vincular seu usuário do GitHub quando agentes fazem commits ou abrem PRs em seu nome.",
+      "section_description": "Atribui seus commits e pull requests quando agentes fazem push em seu nome.",
       "github_label": "GitHub",
       "status_connected": "Conectado",
       "status_not_connected": "Não conectado",
@@ -1014,13 +1162,13 @@
       "customize": "Personalizar",
       "done_customizing": "Concluir",
       "manual_label": "Configuração manual",
-      "manual_hint": "Usa GitLab, Git auto-hospedado ou prefere não vincular o GitHub? Informe um nome e e-mail de commit.",
+      "manual_hint": "Para GitLab, Git auto-hospedado ou commits sem vincular o GitHub.",
       "manual_action": "Configurar",
       "git_name_label": "Nome de commit Git",
       "git_name_hint": "Nome exibido na linha Co-authored-by.",
       "git_name_placeholder": "Seu nome",
       "git_email_label": "E-mail de commit Git",
-      "git_email_hint": "Use um e-mail vinculado ao seu provedor Git. Seu e-mail de login na Multica nunca é usado automaticamente.",
+      "git_email_hint": "Use um e-mail vinculado ao seu provedor Git. Seu e-mail de login no Multica nunca é usado automaticamente.",
       "git_email_placeholder": "you@example.com",
       "preview_label": "Prévia da assinatura",
       "toast_connected": "Identidade do GitHub vinculada",
@@ -1029,7 +1177,8 @@
       "toast_disconnect_failed": "Falha ao desconectar identidade do GitHub",
       "toast_not_configured": "A integração com o GitHub não está configurada nesta implantação",
       "toast_save_failed": "Falha ao salvar identidade Git"
-    }
+    },
+    "email_label": "E-mail"
   },
   "notifications": {
     "title": "Caixa de entrada",
@@ -1042,7 +1191,7 @@
     },
     "others_issues": {
       "label": "Tarefas de outras pessoas",
-      "description": "Tarefas atribuídas a outra pessoa ou ao agente dela que você acompanha porque criou, comentou ou foi mencionado nelas. Atualizações importantes incluem @menções, respostas em tópicos dos quais você participou e — quando Mudanças de status está ativado — status que exigem atenção (Em revisão, Bloqueada, Concluída).",
+      "description": "@menções, respostas em tópicos dos quais você participa e status que exigem atenção",
       "key_updates": "Apenas atualizações importantes",
       "all": "Toda a atividade"
     },
@@ -1078,7 +1227,7 @@
         "labels": "Alterar etiquetas"
       },
       "archived_label": "Notificações arquivadas",
-      "archived_description": "Encontre-as novamente e desarquive quando quiser",
+      "archived_description": "Encontre-as novamente e desarquive quando quiser.",
       "archived_action": "Ver arquivadas"
     },
     "toast_failed": "Falha ao atualizar as configurações de notificação",
@@ -1209,7 +1358,7 @@
     "leave_confirm_description": "Sair de {{name}}? Você perderá o acesso até ser convidado novamente.",
     "toast_leave_failed": "Falha ao sair do espaço de trabalho",
     "delete_title": "Excluir espaço de trabalho",
-    "delete_description": "Exclua permanentemente este espaço de trabalho e seus dados.",
+    "delete_description": "Exclui permanentemente este espaço de trabalho e seus dados. Não pode ser desfeito.",
     "delete_button": "Excluir espaço de trabalho",
     "deleting": "Excluindo...",
     "toast_delete_failed": "Falha ao excluir o espaço de trabalho",
@@ -1266,7 +1415,7 @@
     "feature_co_author_description_suffix": "aos commits de autoria de agentes.",
     "feature_auto_link_label": "Vincular tarefas e PRs automaticamente",
     "toast_failed": "Falha ao atualizar as configurações do GitHub",
-    "feature_auto_link_description": "Vincular automaticamente um pull request quando um ID de tarefa aparecer no nome da branch ou no título, ou seguir “Closes {{example}}” na descrição.",
+    "feature_auto_link_description": "Vincula PRs com um ID de tarefa na branch ou no título, ou \"Closes {{example}}\" na descrição.",
     "status_paused": "Pausado",
     "pause": "Pausar recursos do GitHub",
     "resume": "Retomar recursos do GitHub",
@@ -1281,7 +1430,22 @@
       "verification_failed": "Não foi possível verificar o acesso à sua instalação do GitHub. Tente conectar novamente; se o erro se repetir, peça ao operador do Multica para verificar a configuração do GitHub App.",
       "persist_failed": "Não foi possível salvar a conexão do GitHub. Tente novamente em Configurações → Código; se o erro se repetir, entre em contato com o operador do Multica."
     },
-    "feature_co_author_bot_description": "No modo Bot gerenciado, o agente é o autor principal do commit e adiciona quem acionou em Co-authored-by (omitido sem vínculo ou em execuções autônomas)."
+    "feature_co_author_bot_description": "No modo Bot gerenciado, isso se aplica apenas a repositórios não gerenciados (não conectados ou Git auto-hospedado). Repositórios GitHub conectados atribuem o solicitante a partir de Configurações → Perfil de forma independente.",
+    "permissions_update_needed": "Atualização de permissões necessária",
+    "permissions_update_action": "Atualizar permissões",
+    "permissions_missing_workflows": "Falta permissão de Workflows; aprove no GitHub para atualizar a configuração de CI",
+    "permissions_missing_list": "Permissões ausentes: {{permissions}}",
+    "permission_labels": {
+      "contents": "Contents",
+      "pull_requests": "Pull requests",
+      "workflows": "Workflows",
+      "actions": "Actions",
+      "issues": "Issues",
+      "checks": "Checks",
+      "statuses": "Commit statuses"
+    },
+    "connect_existing": "Conectar instalação existente",
+    "install_new": "Instalar em outra conta ou organização"
   },
   "vcs": {
     "section_title": "Git auto-hospedado",
@@ -1563,6 +1727,7 @@
       "unpin": "Desafixar aba",
       "close": "Fechar aba",
       "close_others": "Fechar outras abas",
+      "open_tab": "Abrir em nova aba",
       "open_window": "Abrir em nova janela",
       "new": "Nova aba",
       "pinned_name": "{{title}} (fixada)",
@@ -1574,7 +1739,7 @@
       "title": "Atualizações",
       "current_version": "Versão atual",
       "automatic_updates_title": "Atualizações automáticas em segundo plano",
-      "automatic_updates_description": "Verifica logo após a abertura e a cada hora, depois baixa as atualizações disponíveis em segundo plano.",
+      "automatic_updates_description": "Verifica a cada hora e baixa atualizações em segundo plano.",
       "automatic_updates_save_failed": "Falha ao salvar as configurações de atualização automática",
       "check_section_title": "Verificar atualizações",
       "check_section_description": "Você receberá um aviso para reiniciar quando o download estiver pronto.",
@@ -1592,6 +1757,7 @@
       "banner_title": "Atualização pronta",
       "banner_body": "A v{{version}} será aplicada na próxima abertura.",
       "banner_changelog": "Ver registro de alterações",
+      "banner_later": "Mais tarde",
       "banner_restart": "Reiniciar agora"
     },
     "daemon": {
@@ -1603,17 +1769,21 @@
       "signin_again": "Entrar novamente",
       "external_description_before": "O daemon deste dispositivo é executado fora do aplicativo — por exemplo, dentro do WSL2 —, portanto o aplicativo não pode iniciá-lo nem pará-lo. Inicie ou pare-o nesse ambiente com",
       "external_description_after": ".",
+      "codex_hooks": "Herdar hooks do usuário do Codex",
+      "codex_hooks_description": "Permite que execuções do Codex nesta máquina — inclusive de outros membros — rodem scripts locais confiáveis.",
+      "codex_hooks_pending": "Salvo. Reinicie o daemon quando estiver ocioso para aplicar.",
+      "codex_hooks_override": "Gerenciado pela variável de ambiente",
+      "codex_hooks_external": "Configure e reinicie o daemon na máquina em que ele é executado.",
+      "codex_hooks_unavailable": "Configuração indisponível. Verifique a versão e o perfil do daemon.",
       "auto_start_title": "Iniciar automaticamente ao abrir",
       "auto_start_description": "Iniciar o daemon automaticamente quando o Desktop for aberto.",
       "auto_stop_title": "Parar automaticamente ao sair",
       "auto_stop_description": "Parar o daemon quando o Desktop for fechado.",
       "show_tray_task_count_title": "Mostrar tarefas ativas na barra de menus",
-      "show_tray_task_count_description": "Exibe a contagem em tempo real de tarefas locais em execução ao lado do ícone na barra de menus.",
       "cli_status": "Status da CLI",
-      "cli_checking": "Verificando...",
-      "cli_installed": "multica CLI está instalada e disponível no PATH.",
       "cli_missing": "multica CLI não encontrada. Instale-a para ativar o gerenciamento do daemon.",
       "installation_guide": "Guia de instalação",
+      "advanced_title": "Avançado",
       "diagnostics_title": "Diagnóstico",
       "state": "Estado",
       "uptime": "Tempo ativo",
@@ -1669,7 +1839,9 @@
       "waiting_logs": "Aguardando logs...",
       "reconnect_failed": "Não foi possível reconectar o daemon",
       "try_again_moment": "Tente novamente em instantes.",
-      "try_again": "Tente novamente."
+      "try_again": "Tente novamente.",
+      "start_local": "Iniciar daemon local",
+      "copy_diagnostics": "Copiar"
     },
     "errors": {
       "not_found_title": "Esta página não existe",
@@ -1682,6 +1854,8 @@
       "report_error": "Relatar erro",
       "issue_unavailable_title": "Tarefa indisponível",
       "issue_unavailable_description": "Este espaço de trabalho não está mais disponível na sua conta.",
+      "doc_unavailable_title": "Documento indisponível",
+      "doc_unavailable_description": "Este espaço de trabalho ou documento não está disponível na sua conta.",
       "something_went_wrong": "Algo deu errado",
       "reload": "Recarregar",
       "close_window": "Fechar janela",
@@ -1711,9 +1885,11 @@
       "action_delete": "Delete workspace",
       "empty_title": "No local workspaces",
       "empty_desc": "Local task directories created on this device will appear here.",
-      "offline_notice": "Start the local daemon to clean up storage.",
+      "offline_notice": "Inicie o daemon local para limpar o armazenamento.",
       "loading": "Checking local storage...",
       "load_failed": "Unable to check storage",
+      "error_daemon_unavailable": "Inicie o daemon local para verificar o armazenamento.",
+      "error_reveal_failed": "Não foi possível abrir esta pasta.",
       "retry": "Retry",
       "cleanup_title": "Free up local storage?",
       "cleanup_desc": "This will clear completed caches and idle workspaces to free about {{size}}. Active tasks and uncommitted changes are kept.",
@@ -1735,7 +1911,19 @@
     "invite_email_placeholder": "usuario@empresa.com",
     "invite_button": "Convidar",
     "inviting": "Convidando...",
-    "toast_invitation_sent": "Convite enviado",
+    "invitation_created": "Convite criado",
+    "invitation_pending": "Convite pendente",
+    "invite_link_hint": "Depois de enviar o convite por e-mail, você pode copiar um link pessoal.",
+    "personal_link_hint": "Envie este link em particular. Só a conta convidada pode aceitar.",
+    "copy_personal_link": "Copiar link pessoal",
+    "copied": "Copiado",
+    "copy_manually": "Selecione o link abaixo e copie-o manualmente.",
+    "invite_another": "Convidar outra pessoa",
+    "invite_done": "Concluir",
+    "view_invitation": "Ver convite",
+    "replace_link": "Substituir link geral",
+    "replace_link_hint": "O link anterior deixará de funcionar imediatamente. Os convites pessoais não serão afetados.",
+    "confirm_replace": "Confirmar substituição",
     "toast_invitation_failed": "Falha ao enviar o convite",
     "toast_seat_capacity_unavailable": "Não foi possível verificar a capacidade de membros. Tente novamente.",
     "toast_seat_capacity_rate_limited": "Muitas alterações de assentos ao mesmo tempo. Tente novamente em instantes.",
@@ -1781,18 +1969,17 @@
         "description": "Visualiza e comenta nos projetos compartilhados com ele. Não pode executar agentes."
       }
     },
-    "share_links_create_title": "Criar link de compartilhamento",
+    "share_links_create_title": "Criar link geral",
     "share_links_create_button": "Gerar",
     "share_links_creating": "Gerando...",
     "share_link_uses": "{{used}} / {{max}} usos",
     "share_link_expires": "Expira em {{date}}",
     "share_link_copy_tooltip": "Copiar link",
     "share_link_revoke_tooltip": "Revogar link",
-    "toast_share_link_created": "Link de compartilhamento criado",
-    "toast_share_link_failed": "Falha ao criar link de compartilhamento",
-    "toast_share_link_revoked": "Link de compartilhamento revogado",
-    "toast_share_link_revoke_failed": "Falha ao revogar link de compartilhamento",
-    "toast_share_link_copied": "Link copiado",
+    "toast_share_link_created": "Link geral criado",
+    "toast_share_link_failed": "Falha ao criar link geral",
+    "toast_share_link_revoked": "Link geral revogado",
+    "toast_share_link_revoke_failed": "Falha ao revogar link geral",
     "toast_share_link_copy_failed": "Falha ao copiar link",
     "expiry_24h": "24 horas",
     "expiry_7d": "7 dias",
@@ -1800,12 +1987,12 @@
     "expiry_never": "Nunca",
     "members_label": "Membros",
     "pending_label": "Convites pendentes",
-    "share_links_label": "Links de compartilhamento",
+    "share_links_label": "Links gerais",
     "share_links_description": "Qualquer pessoa com o link pode entrar com a função escolhida até que ele expire ou você o revogue.",
     "search_placeholder": "Buscar nome ou e-mail",
     "no_results": "Nenhum membro corresponde a esta busca.",
     "no_invitations": "Nenhum convite pendente.",
-    "no_share_links": "Nenhum link de compartilhamento ainda.",
+    "no_share_links": "Ainda não há links gerais.",
     "email_label": "E-mail",
     "role_label": "Função",
     "expiry_label": "Expira após",
@@ -1821,6 +2008,10 @@
     "member_limit_full_description_pending": "Convites pendentes também ocupam uma vaga ({{pending}} agora). Faça upgrade para o Pro para ter membros ilimitados (cada membro é um assento pago, e o upgrade inclui um para este convite), ou revogue um convite ou remova um membro primeiro.",
     "member_limit_usage": "{{used}} / {{limit}} membros",
     "upgrade_and_invite": "Fazer upgrade e convidar",
+    "member_limit_trial_description_one": "Teste o Business grátis por {{count}} dia e continue convidando, sem cartão. Quando o teste terminar, o espaço de trabalho volta para o Free e os membros que entraram continuam.",
+    "member_limit_trial_description_other": "Teste o Business grátis por {{count}} dias e continue convidando, sem cartão. Quando o teste terminar, o espaço de trabalho volta para o Free e os membros que entraram continuam.",
+    "trial_and_invite": "Testar e convidar",
+    "upgrade_instead": "Fazer upgrade para o Pro",
     "toast_member_limit_reached": "O espaço de trabalho está cheio. Faça upgrade para convidar mais membros.",
     "member_limit_full_description_no_upgrade": "Revogue um convite pendente ou remova um membro para liberar uma vaga.",
     "toast_invalid_email": "Informe um endereço de e-mail válido.",
@@ -1828,9 +2019,12 @@
     "toast_invitation_pending": "Já existe um convite pendente para {{email}}.",
     "toast_invite_check_unavailable": "Não foi possível verificar os membros e convites existentes. Tente novamente em instantes.",
     "member_limit_full_description_billing": "A assinatura do espaço de trabalho precisa de atenção. Restaure-a em Faturamento para adicionar membros ou remova um membro primeiro.",
+    "member_limit_over_description": "{{used}} de {{limit}} vagas de membro estão ocupadas, incluindo convites pendentes. Faça upgrade para o Pro para ter membros ilimitados (cada membro é um assento pago, e o upgrade inclui um para este convite), ou remova membros ou revogue convites até que menos de {{limit}} vagas estejam ocupadas.",
+    "member_limit_over_description_no_upgrade": "{{used}} de {{limit}} vagas de membro estão ocupadas, incluindo convites pendentes. Remova membros ou revogue convites até que menos de {{limit}} vagas estejam ocupadas.",
+    "member_limit_over_description_billing": "A assinatura do espaço de trabalho precisa de atenção. Restaure-a em Faturamento para adicionar membros, ou remova membros ou revogue convites até que menos de {{limit}} das {{used}} vagas de membro estejam ocupadas.",
     "open_billing": "Abrir Faturamento",
     "guest_free_tag": "Grátis · sem assento",
-    "guest_paid_tag": "Pro e Business",
+    "guest_paid_tag": "Business",
     "guest_projects_label": "Projetos que pode acessar",
     "guest_projects_add": "Adicionar projeto...",
     "guest_projects_remove": "Remover {{project}}",
@@ -1841,9 +2035,8 @@
     "guest_count": "Convidados: {{count}}",
     "guest_limit_usage": "{{used}} / {{limit}} convidados",
     "guest_limit_full_title": "Limite de convidados atingido",
-    "guest_limit_full_description": "Este espaço de trabalho atingiu o limite de {{limit}} convidados, incluindo convites de convidado pendentes. Adicione assentos ou faça upgrade para convidar mais.",
-    "guest_limit_full_description_no_billing": "Este espaço de trabalho atingiu o limite de {{limit}} convidados, incluindo convites de convidado pendentes. Revogue um convite de convidado pendente ou remova um convidado para liberar uma vaga.",
-    "toast_guest_limit_reached": "Este espaço de trabalho atingiu o limite de convidados. Adicione assentos ou faça upgrade para adicionar mais convidados.",
+    "guest_limit_full_description": "Este espaço de trabalho atingiu o limite de {{limit}} convidados, incluindo convites de convidado pendentes. Revogue um convite de convidado pendente ou remova um convidado para liberar uma vaga.",
+    "toast_guest_limit_reached": "Este espaço de trabalho atingiu o limite de convidados. Revogue um convite de convidado pendente ou remova um convidado primeiro.",
     "list_separator": ", ",
     "takes_seat": "Ocupa 1 assento",
     "frees_seat": "Libera um assento",
@@ -1861,7 +2054,19 @@
     "save_projects": "Salvar",
     "toast_projects_updated": "Projetos atualizados",
     "revoke_invitation_confirm": "Revogar convite",
-    "remove_member_confirm": "Remover membro"
+    "remove_member_confirm": "Remover membro",
+    "retry": "Tentar novamente",
+    "clear_search": "Limpar busca",
+    "members_load_failed": "Não foi possível carregar os membros.",
+    "members_refresh_failed": "Não foi possível atualizar os membros. Exibindo a última lista carregada.",
+    "invitations_load_failed": "Não foi possível carregar os convites pendentes.",
+    "invitations_refresh_failed": "Não foi possível atualizar os convites pendentes. Exibindo a última lista carregada.",
+    "share_links_load_failed": "Não foi possível carregar os links gerais.",
+    "share_links_refresh_failed": "Não foi possível atualizar os links gerais. Exibindo a última lista carregada.",
+    "share_links_no_permission": "Apenas proprietários e administradores do workspace podem ver os links gerais.",
+    "loading_members": "Carregando membros",
+    "loading_invitations": "Carregando convites pendentes",
+    "loading_share_links": "Carregando links gerais"
   },
   "integrations": {
     "status_connected": "Conectado",
@@ -1896,10 +2101,10 @@
     "github_actions": "Ações do GitHub",
     "agent_git_identity": {
       "section_title": "Identidade Git dos agentes",
-      "section_description": "Escolha qual identidade os agentes usam ao fazer push e abrir PRs. Workspaces existentes mantêm o modo de compatibilidade até a troca.",
+      "section_description": "Escolha qual identidade os agentes usam ao fazer push e abrir pull requests.",
       "bot_label": "Identidade Bot gerenciada (multica[bot])",
       "bot_badge": "Recomendado",
-      "bot_description": "Repositórios conectados usam multica[bot] no ambiente local e na nuvem. O agente assina como autor do commit e adiciona quem acionou via Co-authored-by.",
+      "bot_description": "Repositórios conectados usam multica[bot] para código, PRs e CI no local e na nuvem; na sua máquina local, criação de repositórios, configurações e repositórios externos usam automaticamente o gh local.",
       "host_label": "Identidade Git da máquina local",
       "host_badge": "Compatibilidade",
       "host_description": "Mantém o comportamento anterior usando a configuração e credenciais Git locais. Útil enquanto ajusta regras de CLA ou revisão.",
@@ -1908,11 +2113,13 @@
       "upgrade_action": "Mudar agora",
       "toast_updated": "Modo de identidade Git atualizado",
       "toast_failed": "Falha ao atualizar o modo de identidade Git"
-    }
+    },
+    "apps_pointer_text": "Procurando Gmail, Linear ou Notion? Apps externos ficam em Apps conectados.",
+    "apps_pointer_action": "Abrir apps"
   },
   "channels": {
     "breadcrumb": "Trilha de navegação",
-    "add": "Adicionar canal de mensageria",
+    "empty": "Nenhum canal de mensageria conectado",
     "connect": "Conectar",
     "disconnect": "Desconectar",
     "open": "Abrir",
@@ -2306,6 +2513,86 @@
       "resumes": "Conectá-la uma vez atende todas as solicitações aqui, e as execuções em espera retomam de onde pararam.",
       "decline_all": "Recusar tudo",
       "open_app": "Abrir aplicativo"
+    },
+    "lark_connect": {
+      "region_label": "Região",
+      "region_feishu": "Feishu (China)",
+      "region_lark": "Lark (Global)",
+      "manual_toggle": "Já tem um app próprio? Inserir App ID / Secret",
+      "manual_required": "Preencha tanto o App ID quanto o App Secret.",
+      "register_title_feishu": "Conectar Feishu (China)",
+      "register_title_lark": "Conectar Lark (Global)",
+      "register_description": "A primeira conexão cria um app pessoal no seu tenant (sem aprovação de TI).",
+      "step_create_app": "Criar app",
+      "step_authorize": "Autorizar",
+      "scan_create_hint": "Escaneie com o Feishu / Lark para criar o app",
+      "cross_brand_hint": "Ao escanear com uma conta do Lark ou do Feishu, o Multica seleciona automaticamente a região correspondente.",
+      "open_in_browser": "Abrir página de confirmação no navegador",
+      "waiting_scan": "Aguardando confirmação da leitura...",
+      "qr_expired": "O QR code expirou ou a autorização foi cancelada. Atualize para tentar novamente.",
+      "back": "Voltar",
+      "refresh_qr": "Atualizar QR",
+      "auth_title": "Autorizar permissões do Feishu / Lark",
+      "auth_description": "App pronto ({{appId}}). Escolha os domínios e escaneie para fazer login.",
+      "selected_domains": "Domínios selecionados ({{count}})",
+      "incremental_scopes_badge": "escopos extras",
+      "scan_auth_hint": "Escaneie para aprovar o acesso",
+      "token_managed_note": "Os tokens são criptografados no servidor do Multica e renovados automaticamente. Você pode adicionar domínios depois.",
+      "auto_resume_note": "Agentes em espera retomam automaticamente após a conexão.",
+      "manage_scopes": "Gerenciar domínios",
+      "granted_domains_summary": "{{count}} domínios autorizados",
+      "team_coming_soon_badge": "Em breve",
+      "team_coming_soon_hint": "Por enquanto, o Feishu / Lark só aceita contas pessoais.",
+      "capabilities_note": "Os recursos seguem os limites dos escopos concedidos no Feishu / Lark e das regras do proxy do Multica. Você pode enviar e baixar arquivos locais diretamente no espaço de trabalho da tarefa. Assinaturas contínuas de eventos e comandos locais de configuração ficam desativados.",
+      "grant_scopes_cta": "Conceder permissões",
+      "domains": {
+        "docs": "Docs",
+        "drive": "Drive",
+        "calendar": "Calendário",
+        "im": "Mensagens",
+        "base": "Base",
+        "sheets": "Planilhas",
+        "task": "Tarefas",
+        "wiki": "Wiki",
+        "contact": "Contatos",
+        "mail": "E-mail",
+        "approval": "Aprovações",
+        "minutes": "Atas",
+        "okr": "OKR"
+      },
+      "manual_app_id_label": "App ID",
+      "manual_app_id_placeholder": "App ID (cli_xxx)",
+      "manual_app_secret_label": "App Secret",
+      "manual_app_secret_placeholder": "App Secret"
+    },
+    "lark_cli": {
+      "preparing": "Preparando o lark-cli...",
+      "downloading_mirror": "Baixando o lark-cli ({{mirror}})...",
+      "verifying": "Verificando SHA256...",
+      "offline_queued": "Offline · instalação na primeira execução",
+      "install_failed": "Falha ao instalar o lark-cli",
+      "retry": "Tentar novamente",
+      "retry_all": "Tentar novamente em todos",
+      "retry_install": "Repetir instalação automática",
+      "install_now": "Instalar o lark-cli",
+      "manual_command": "Comando manual",
+      "copied": "Copiado",
+      "show_details": "Detalhes",
+      "hide_details": "Ocultar",
+      "banner_title": "Falha na instalação do lark-cli · Runtimes afetados: {{count}}",
+      "banner_hint": "A fonte de download pode estar restrita. Tente novamente ou use um espelho.",
+      "agent_failed_hint": "{{machine}} não conseguiu instalar o lark-cli automaticamente. Tente novamente ou instale manualmente.",
+      "ready": "Pronto",
+      "download_restricted": "Falha no download",
+      "source_managed": "Gerenciado em ~/.multica/bin",
+      "source_managed_verified": "Gerenciado em ~/.multica/bin · SHA256 verificado",
+      "source_host": "Usando o lark-cli oficial disponível no PATH do host",
+      "source_explicit": "Usando MULTICA_LARK_CLI_PATH",
+      "mirror_hint": "Defina MULTICA_LARK_CLI_DOWNLOAD_BASE_URL ou execute no host:",
+      "toast_retry_sent": "Instalação do lark-cli solicitada em {{machine}}",
+      "toast_retry_failed": "Não foi possível iniciar a instalação do lark-cli.",
+      "toast_copied": "Comando manual copiado.",
+      "toast_copy_failed": "Área de transferência indisponível. Copie o comando abaixo manualmente."
     }
   },
   "voice_input": {
@@ -2409,7 +2696,7 @@
   },
   "private_projects": {
     "title": "Projetos privados",
-    "description": "Somente os membros de um projeto privado podem abri-lo. Como proprietário do espaço de trabalho, você pode ver quem está em cada um e adicionar a si mesmo quando precisar intervir.",
+    "description": "Visível apenas para membros do projeto. Proprietários podem ver membros e entrar quando precisarem.",
     "empty": "Este espaço de trabalho não tem projetos privados.",
     "load_failed": "Não foi possível carregar os projetos privados.",
     "retry": "Tentar novamente",
@@ -2429,15 +2716,17 @@
     "toast_failed": "Não foi possível entrar no projeto."
   },
   "multica_mcp": {
-    "description": "Conecte Claude Code, Codex, Cursor ou qualquer cliente MCP a este workspace.",
+    "description": "Conecte qualquer cliente MCP (OpenCode, Claude Code, Codex, Cursor, Claude.ai ou harnesses personalizados) a este workspace.",
     "connect_title": "Conectar",
     "connected_title": "Clientes conectados",
     "clients": {
       "claude": "Claude Code",
       "codex": "Codex",
       "cursor": "Cursor",
-      "cli": "CLI",
-      "http": "HTTP"
+      "cli": "CLI (stdio)",
+      "http": "HTTP",
+      "claude_ai": "Claude.ai",
+      "json": "JSON genérico"
     },
     "access_label": "Permissão",
     "access": {
@@ -2466,6 +2755,105 @@
     "toast_load_failed": "Falha ao carregar clientes conectados",
     "toast_connect_failed": "Falha ao conectar cliente",
     "toast_disconnected": "Cliente desconectado",
-    "toast_disconnect_failed": "Falha ao desconectar cliente"
+    "toast_disconnect_failed": "Falha ao desconectar cliente",
+    "connect_description": "Autorize no navegador via OAuth 2.1 — sem chave estática.",
+    "oauth_badge": "OAuth 2.1 · Sem chave",
+    "oauth_hint": {
+      "claude": "Execute /mcp após adicionar — seu navegador abrirá o Multica para autorizar.",
+      "codex": "Cole em ~/.codex/config.toml e autorize no navegador quando solicitado.",
+      "cursor": "Clique em Adicionar ao Cursor ou cole em mcp.json e autorize no navegador.",
+      "claude_ai": "Cole esta URL em Claude.ai → Settings → Connectors → Add custom connector.",
+      "http": "Use esta URL em qualquer cliente MCP com descoberta OAuth 2.1.",
+      "json": "Funciona no OpenCode, Windsurf, Cline, Cursor, Claude Desktop e em qualquer cliente que aceite mcpServers JSON."
+    },
+    "static_fallback_toggle": "Ambiente sem navegador? Usar um token estático",
+    "static_fallback_note": "Gera um token Bearer estático limitado ao workspace para scripts.",
+    "auth_type": {
+      "oauth": "OAuth 2.1",
+      "pat": "Token estático"
+    },
+    "views": {
+      "connect": "Conexões",
+      "logs": "Logs"
+    },
+    "logs": {
+      "filter_label": "Filtrar logs MCP",
+      "filters": {
+        "all": "Todos",
+        "write": "Escritas",
+        "failed": "Falhas"
+      },
+      "client_filter_label": "Filtrar por cliente",
+      "all_clients": "Todos os clientes",
+      "refresh": "Atualizar",
+      "retry": "Tentar novamente",
+      "load_more": "Carregar mais",
+      "empty": "Nenhuma chamada MCP externa registrada neste workspace ainda.",
+      "load_failed": "Não foi possível carregar os logs MCP. Tente novamente.",
+      "unknown_client": "MCP externo",
+      "focused_comment_notice": "Exibindo log MCP do comentário #{{id}}",
+      "show_all": "Mostrar todos",
+      "target_comment": "Comentário",
+      "target_comment_suffix": "· Comentário",
+      "kind": {
+        "read": "Leitura",
+        "write": "Escrita"
+      },
+      "status": {
+        "ok": "Sucesso",
+        "error": "Falha",
+        "denied": "Negado"
+      },
+      "detail": {
+        "client": "Cliente e credencial",
+        "status": "Status e duração",
+        "target": "Destino",
+        "idempotency_key": "Chave de idempotência",
+        "error": "Erro",
+        "summary": "Resumo",
+        "comment_summary": "Trecho do comentário",
+        "caller": "Membro"
+      },
+      "tools": {
+        "list_workspaces": "Listar workspaces",
+        "search": "Pesquisar",
+        "get_project_context": "Obter contexto do projeto",
+        "list_issues": "Listar tarefas",
+        "get_issue": "Obter tarefa",
+        "list_docs": "Listar documentos",
+        "get_doc": "Obter documento",
+        "list_agents_and_squads": "Listar agentes e squads",
+        "list_members": "Listar membros",
+        "create_issue": "Criar tarefa",
+        "update_issue": "Atualizar tarefa",
+        "add_comment": "Adicionar comentário",
+        "create_doc": "Criar documento",
+        "edit_doc": "Editar documento",
+        "resources_read": "Ler recurso",
+        "resources_list": "Listar recursos"
+      },
+      "duration_ms": "{{ms}}ms",
+      "scope_label": "Escopo do registro",
+      "scope_me": "Meus",
+      "scope_workspace": "Workspace"
+    },
+    "endpoint_title": "Endpoint do servidor MCP",
+    "endpoint_label": "Remote MCP Server URL",
+    "endpoint_badge": "Streamable HTTP · OAuth 2.1 · Sem chave",
+    "endpoint_hint": "Cole esta URL em qualquer cliente MCP padrão (OpenCode, Claude Code, Codex, Cursor, Claude.ai, Windsurf, Cline ou harnesses próprios) para autorizar no navegador.",
+    "quick_setup_title": "Configuração rápida por cliente"
+  },
+  "access": {
+    "tabs": {
+      "mcp": "Clientes externos (MCP)",
+      "tokens": "Tokens de API"
+    }
+  },
+  "taxonomy": {
+    "tabs": {
+      "issue_labels": "Etiquetas de tarefas",
+      "skill_labels": "Etiquetas de skills",
+      "properties": "Propriedades"
+    }
   }
 }

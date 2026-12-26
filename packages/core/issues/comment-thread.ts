@@ -22,12 +22,21 @@ export function commentToTimelineEntry(c: Comment): TimelineEntry {
     pinned_by_type: c.pinned_by_type ?? null,
     pinned_by_id: c.pinned_by_id ?? null,
     source_task_id: c.source_task_id,
+    actor_source: c.actor_source,
+    actor_source_label: c.actor_source_label,
     supplements: c.supplements,
     supplement_task_id: c.supplement_task_id,
     supplement_status: c.supplement_status,
     supplement_failure_reason: c.supplement_failure_reason,
     supplement_delivered_at: c.supplement_delivered_at,
     deleted_at: c.deleted_at,
+    question: c.question,
+    question_answer: c.question_answer,
+    question_answered_at: c.question_answered_at,
+    question_answer_comment_id: c.question_answer_comment_id,
+    question_dismissed: c.question_dismissed,
+    reply_actions: c.reply_actions,
+    reply_actions_text: c.reply_actions_text,
   };
 }
 

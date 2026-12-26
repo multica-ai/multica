@@ -1,4 +1,4 @@
-import type { InboxItem } from "../types";
+import type { InboxItem, InboxUnarchiveResult } from "../types";
 import { inboxRowTime } from "./snooze";
 
 function byNewest(a: InboxItem, b: InboxItem): number {
@@ -32,6 +32,32 @@ function inboxTimelineTarget(item: InboxItem): string | undefined {
   if (item.details?.comment_id) return item.details.comment_id;
   if (item.type === "task_failed" && item.details?.task_id) return item.details.task_id;
   return undefined;
+}
+
+/** Where on its issue a notification points; nothing for one about the issue itself. */
+export interface InboxItemTarget {
+  /** A timeline entry: a comment, or a failed run by its task id. */
+  commentId?: string;
+  appRequestId?: string;
+}
+
+/** The place this notification itself points at, never one of another notification. */
+export function inboxItemTarget(item: InboxItem): InboxItemTarget {
+  if (item.type.startsWith("app_") && item.details?.request_id) {
+    return { appRequestId: item.details.request_id };
+  }
+  const { comment_id: _borrowed, ...own } = item.details ?? {};
+  const commentId = inboxTimelineTarget(item.comment_id_borrowed ? { ...item, details: own } : item);
+  return commentId ? { commentId } : {};
+}
+
+/**
+ * The row of the group `newest` leads, presenting another of its notifications.
+ * It stays the newest one to every action, count and guard: an issue's read
+ * state is that of its newest notification.
+ */
+export function inboxRowShowing(newest: InboxItem, shown: InboxItem): InboxItem {
+  return shown.id === newest.id ? newest : { ...shown, id: newest.id, read: newest.read };
 }
 
 /**
@@ -81,4 +107,13 @@ export function groupInboxItemsByIssue(
 export function sortInboxNewestFirst(items: InboxItem[]): InboxItem[] {
   const now = Date.now();
   return items.sort((a, b) => inboxRowTime(b, now) - inboxRowTime(a, now));
+}
+
+/**
+ * Whether a restore brought anything back. The server accepts one for an
+ * archived request to answer a closed question but leaves it archived.
+ * Other notifications, including personal follow-ups, can still return.
+ */
+export function restoredFromArchive({ archived, count }: InboxUnarchiveResult): boolean {
+  return !(archived && count === 0);
 }

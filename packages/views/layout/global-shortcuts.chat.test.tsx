@@ -1,9 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render } from "@testing-library/react";
+import { DEFAULT_APPEARANCE, useAppearanceStore } from "@multica/core/appearance";
+import { I18nProvider } from "@multica/core/i18n/react";
 import { configureShortcutPlatform } from "@multica/core/shortcuts";
 import { openCreateIssueWithPreference } from "@multica/core/issues/stores";
 import { useRef } from "react";
+import enSettings from "../locales/en/settings.json";
 import { useChatInputFocus } from "../chat/components/use-chat-input-focus";
+import { AppShellProvider } from "./app-shell-context";
 import { GlobalShortcuts } from "./global-shortcuts";
 
 // The floating chat overlay is reachable from the keyboard (MUL-5522). What
@@ -16,13 +20,19 @@ const h = vi.hoisted(() => ({
     activeSessionId: null as string | null,
     toggle: vi.fn(),
     setOpen: vi.fn(),
+    setActiveSession: vi.fn(),
     startNewChat: vi.fn(),
   },
-  navigation: { pathname: "/acme/issues", push: vi.fn() },
+  navigation: { pathname: "/acme/issues", push: vi.fn(), back: vi.fn() },
   toggleSidebar: vi.fn(),
   searchToggle: vi.fn(),
+  toast: vi.fn(),
   guest: false,
+  viewportWidth: 1280,
+  coarsePointer: false,
 }));
+
+vi.mock("sonner", () => ({ toast: h.toast }));
 
 vi.mock("@multica/core/chat", () => ({
   useChatStore: Object.assign(
@@ -38,6 +48,7 @@ vi.mock("@multica/core/modals", () => ({
 }));
 vi.mock("@multica/core/permissions", () => ({ useIsGuest: () => h.guest }));
 vi.mock("@multica/core/paths", () => ({
+  spaceForPath: () => "work",
   useCurrentWorkspace: () => ({ id: "ws-1" }),
   useWorkspacePaths: () => ({
     inbox: () => "/acme/inbox",
@@ -56,6 +67,7 @@ vi.mock("@multica/core/paths", () => ({
 }));
 vi.mock("@multica/ui/components/ui/sidebar", () => ({
   useSidebar: () => ({ toggleSidebar: h.toggleSidebar }),
+  useSidebarSafe: () => ({ toggleSidebar: h.toggleSidebar, open: true, isCompact: false, setOpen: vi.fn() }),
 }));
 vi.mock("../navigation", () => ({ useNavigation: () => h.navigation }));
 vi.mock("@multica/core/command-bar", () => ({
@@ -87,6 +99,27 @@ function pressNewChat(target: EventTarget = document): boolean {
   return event.defaultPrevented;
 }
 
+const originalInnerWidth = window.innerWidth;
+const originalDesktopAPI = (window as { desktopAPI?: unknown }).desktopAPI;
+
+function syncViewport() {
+  Object.defineProperty(window, "innerWidth", {
+    configurable: true,
+    writable: true,
+    value: h.viewportWidth,
+  });
+  vi.spyOn(window, "matchMedia").mockImplementation((query: string) => ({
+    matches: query === "(pointer: coarse)" ? h.coarsePointer : h.viewportWidth < 768,
+    media: query,
+    onchange: null,
+    addListener: () => {},
+    removeListener: () => {},
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    dispatchEvent: () => false,
+  }) as MediaQueryList);
+}
+
 beforeEach(() => {
   // Pin the platform: jsdom's user agent reports the host OS, so Command vs
   // Control would otherwise depend on where the suite runs.
@@ -96,10 +129,24 @@ beforeEach(() => {
   h.chat.activeSessionId = null;
   h.navigation.pathname = "/acme/issues";
   h.guest = false;
+  h.viewportWidth = 1280;
+  h.coarsePointer = false;
+  syncViewport();
 });
 
 afterEach(() => {
+  Object.defineProperty(window, "innerWidth", {
+    configurable: true,
+    writable: true,
+    value: originalInnerWidth,
+  });
+  if (originalDesktopAPI === undefined) {
+    delete (window as { desktopAPI?: unknown }).desktopAPI;
+  } else {
+    (window as { desktopAPI?: unknown }).desktopAPI = originalDesktopAPI;
+  }
   configureShortcutPlatform(null);
+  vi.restoreAllMocks();
   vi.clearAllMocks();
 });
 
@@ -184,6 +231,41 @@ describe("chat toggle shortcut", () => {
     expect(h.chat.startNewChat).not.toHaveBeenCalled();
   });
 
+  it("leaves both chat chords alone on wide touch viewports (>= md, coarse pointer)", () => {
+    h.viewportWidth = 951;
+    h.coarsePointer = true;
+    syncViewport();
+    render(<GlobalShortcuts />);
+
+    expect(pressToggleChat()).toBe(false);
+    expect(pressNewChat()).toBe(false);
+    expect(h.chat.toggle).not.toHaveBeenCalled();
+    expect(h.chat.startNewChat).not.toHaveBeenCalled();
+  });
+
+  it("keeps chat chords active in touch-primary Electron Desktop app (>= md, coarse pointer)", () => {
+    (window as { desktopAPI?: unknown }).desktopAPI = {};
+    h.viewportWidth = 1280;
+    h.coarsePointer = true;
+    syncViewport();
+    render(<GlobalShortcuts />);
+
+    expect(pressToggleChat()).toBe(true);
+    expect(pressNewChat()).toBe(true);
+    expect(h.chat.toggle).toHaveBeenCalledTimes(1);
+    expect(h.chat.startNewChat).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps chat chords active on portrait phones (< md, coarse pointer) where the FAB is present", () => {
+    h.viewportWidth = 390;
+    h.coarsePointer = true;
+    syncViewport();
+    render(<GlobalShortcuts />);
+
+    expect(pressToggleChat()).toBe(true);
+    expect(h.chat.toggle).toHaveBeenCalledTimes(1);
+  });
+
   it("reads the preference at press time, not at mount", () => {
     render(<GlobalShortcuts />);
 
@@ -264,5 +346,101 @@ describe("new chat shortcut", () => {
     render(<GlobalShortcuts />);
     expect(pressNewChat()).toBe(false);
     expect(h.chat.startNewChat).not.toHaveBeenCalled();
+  });
+
+  it("routes toggleChat and newChat directly to the visible Chat page under Multica 1.0", () => {
+    h.chat.toggle.mockClear();
+    h.chat.startNewChat.mockClear();
+    h.chat.setActiveSession.mockClear();
+    h.navigation.push.mockClear();
+    h.navigation.pathname = "/acme/issues";
+
+    render(
+      <AppShellProvider v1Enabled>
+        <GlobalShortcuts />
+      </AppShellProvider>,
+    );
+
+    // Mod+J opens Chat, which resumes the last chat itself.
+    expect(pressToggleChat()).toBe(true);
+    expect(h.navigation.push).toHaveBeenCalledWith("/acme/chat");
+    expect(h.chat.toggle).not.toHaveBeenCalled();
+
+    // Shift+Mod+J always clears active session and lands straight in a new composer.
+    h.navigation.push.mockClear();
+    expect(pressNewChat()).toBe(true);
+    expect(h.chat.setActiveSession).toHaveBeenCalledWith(null);
+    expect(h.navigation.push).toHaveBeenCalledWith("/acme/chat?new=1");
+    expect(h.chat.startNewChat).not.toHaveBeenCalled();
+  });
+});
+
+describe("cyclePageWidth global shortcut (Shift+W)", () => {
+  const settingsResources = { en: { settings: enSettings } };
+
+  function pressShiftW(target: EventTarget = document): boolean {
+    const event = new KeyboardEvent("keydown", {
+      key: "W",
+      shiftKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    target.dispatchEvent(event);
+    return event.defaultPrevented;
+  }
+
+  beforeEach(() => {
+    useAppearanceStore.setState(DEFAULT_APPEARANCE);
+    h.guest = false;
+    h.toast.mockReset();
+  });
+
+  afterEach(() => {
+    useAppearanceStore.setState(DEFAULT_APPEARANCE);
+  });
+
+  it("cycles page width standard -> wide -> full -> standard and toasts", () => {
+    render(
+      <I18nProvider locale="en" resources={settingsResources}>
+        <GlobalShortcuts />
+      </I18nProvider>,
+    );
+
+    expect(pressShiftW()).toBe(true);
+    expect(useAppearanceStore.getState().contentWidth).toBe("wide");
+    expect(h.toast).toHaveBeenLastCalledWith("Page width: Wide", { id: "content-width-toast" });
+
+    expect(pressShiftW()).toBe(true);
+    expect(useAppearanceStore.getState().contentWidth).toBe("full");
+    expect(h.toast).toHaveBeenLastCalledWith("Page width: Full", { id: "content-width-toast" });
+
+    expect(pressShiftW()).toBe(true);
+    expect(useAppearanceStore.getState().contentWidth).toBe("standard");
+    expect(h.toast).toHaveBeenLastCalledWith("Page width: Standard", { id: "content-width-toast" });
+  });
+
+  it("ignores Shift+W inside editable inputs", () => {
+    render(
+      <I18nProvider locale="en" resources={settingsResources}>
+        <GlobalShortcuts />
+        <input data-testid="editor" />
+      </I18nProvider>,
+    );
+
+    const input = document.querySelector("input")!;
+    expect(pressShiftW(input)).toBe(false);
+    expect(useAppearanceStore.getState().contentWidth).toBe("standard");
+  });
+
+  it("remains available for guests as a device-local reading preference", () => {
+    h.guest = true;
+    render(
+      <I18nProvider locale="en" resources={settingsResources}>
+        <GlobalShortcuts />
+      </I18nProvider>,
+    );
+
+    expect(pressShiftW()).toBe(true);
+    expect(useAppearanceStore.getState().contentWidth).toBe("wide");
   });
 });

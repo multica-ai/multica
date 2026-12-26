@@ -5,6 +5,8 @@ export type InboxSeverity = "action_required" | "attention" | "info";
 export type InboxItemType =
   | "issue_assigned"
   | "issue_subscribed"
+  // Personal snooze reminder created from outside the inbox (MUL-11141).
+  | "issue_snoozed"
   // A new issue in a project the recipient subscribes to.
   | "issue_created"
   | "unassigned"
@@ -50,6 +52,9 @@ export type InboxItemType =
   // Connected Apps (MUL-8516): an agent waits on the recipient to confirm an
   // app call, or to connect their account.
   | "app_action_requested"
+  | "agent_question"
+  // Dismissed without an answer. The existing personal action stays in Inbox.
+  | "question_follow_up"
   | "app_action_reminder"
   | "app_connect_requested"
   | "app_action_result";
@@ -63,6 +68,15 @@ export type InboxItemType =
 export interface InboxWorkspaceUnread {
   workspace_id: string;
   count: number;
+}
+
+/**
+ * Outcome of restoring a notification: `count` covers its issue's whole group,
+ * and is null when the server did not say.
+ */
+export interface InboxUnarchiveResult {
+  archived: boolean;
+  count: number | null;
 }
 
 export interface InboxItem {
@@ -111,6 +125,12 @@ export interface InboxItem {
   created_at: string;
   details: Record<string, string> | null;
   /**
+   * Archived rows only: `details.comment_id` is the newest comment another
+   * notification on the issue points at, because this one points at none.
+   * Absent on older servers, which do not tell the two apart.
+   */
+  comment_id_borrowed?: boolean;
+  /**
    * When the issue came back from a snooze. A listed row only carries a time
    * that has passed: a snoozed issue is left out of the list until then.
    * Absent on servers that predate snooze.
@@ -118,6 +138,16 @@ export interface InboxItem {
   snoozed_until?: string | null;
   /** When that snooze began. */
   snoozed_at?: string | null;
+  /**
+   * When the viewer put an agent to work on the issue after this row arrived,
+   * which settles what it asked of them. Absent on servers that do not record it.
+   */
+  settled_at?: string | null;
+  /**
+   * When a handoff the viewer followed live became its request's result: it is
+   * news since then, not since `created_at`. Absent on servers that do not record it.
+   */
+  result_at?: string | null;
 }
 
 /** One snoozed issue in the viewer's inbox (`GET /api/inbox/snoozed`). */
@@ -134,6 +164,8 @@ export interface SnoozedInboxIssue {
   snoozed_at: string;
   /** Notifications that arrived on the issue while it was snoozed. */
   updates: number;
+  /** True when the snooze is a standalone reminder with no real inbox notifications. */
+  standalone?: boolean;
 }
 
 

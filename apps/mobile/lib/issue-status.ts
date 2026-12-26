@@ -202,6 +202,22 @@ export function issueStatusColor(entry: IssueStatusEntry | undefined): string | 
 }
 
 /**
+ * Whether assigning an agent/squad on `statusKey` leaves it parked instead of
+ * auto-starting. Mirrors `packages/core/issue-statuses/queries.ts`.
+ */
+export function isIssueStatusEntryParked(
+  statusKey: string,
+  entry: IssueStatusEntry | undefined,
+): boolean {
+  const category = entry
+    ? normalizeIssueStatusCategory(entry.category) ?? statusCategoryOfKey(statusKey)
+    : statusCategoryOfKey(statusKey);
+  if (category === "done" || category === "closed") return false;
+  if (entry && entry.parks_agent !== undefined) return entry.parks_agent;
+  return statusKey === "backlog";
+}
+
+/**
  * A resolved view over the workspace catalog. Every lookup falls back to
  * something renderable, because an issue can legitimately carry a status this
  * client has not heard of: one created moments ago in another session, or one
@@ -226,6 +242,8 @@ export interface IssueStatusCatalog {
   /** See {@link issueStatusColor} — null keeps the category's token colour. */
   colorOf: (statusKey: string) => string | null;
   iconOf: (statusKey: string) => string | null;
+  /** Whether assigning an agent/squad in this status stays parked. */
+  isParked: (statusKey: string) => boolean;
   /** ACTIVE statuses in one category, in display order. */
   inCategory: (category: IssueStatusCategory) => IssueStatusEntry[];
   /** True once the catalog has loaded; false while it is still in flight. */
@@ -256,6 +274,7 @@ export function buildIssueStatusCatalog(
     entryOf: (statusKey) => byKey.get(statusKey),
     colorOf: (statusKey) => issueStatusColor(byKey.get(statusKey)),
     iconOf: (statusKey) => byKey.get(statusKey)?.icon ?? null,
+    isParked: (statusKey) => isIssueStatusEntryParked(statusKey, byKey.get(statusKey)),
     labelOf: (statusKey) => {
       // Built-in first, so a workspace that never opened status settings reads
       // exactly as it did before the catalog existed.

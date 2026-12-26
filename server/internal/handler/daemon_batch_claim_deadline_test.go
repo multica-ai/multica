@@ -67,7 +67,13 @@ func TestClaimTasksByRuntime_PartialSuccessFitsClientDeadlines(t *testing.T) {
 				h := *testHandler
 				h.Queries = db.New(&slowBatchClaimDB{DBTX: testPool, failingAgent: parseUUID(agentB)})
 				hub := daemonws.NewHub()
-				recoveryDB := &slowBatchClaimDB{DBTX: testPool, expired: true, recoveryDelay: recoveryDelay}
+				var recoveryBase db.DBTX = testPool
+				if recoveryDelay == 0 {
+					// A database that answers recovery at once; the slow one is
+					// the recovery_3s case.
+					recoveryBase = &instantRecoveryDB{DBTX: testPool}
+				}
+				recoveryDB := &slowBatchClaimDB{DBTX: recoveryBase, expired: true, recoveryDelay: recoveryDelay}
 				h.TaskService = service.NewTaskService(db.New(recoveryDB), testPool, testHandler.TaskService.Hub, testHandler.TaskService.Bus, hub)
 				completed := make(chan struct{})
 				hub.SetRPCHandler(func(ctx context.Context, identity daemonws.ClientIdentity, method string, body json.RawMessage) (int, json.RawMessage, error) {
@@ -151,11 +157,10 @@ func TestClaimTasksByRuntime_PartialSuccessFitsClientDeadlines(t *testing.T) {
 				}
 				elapsed := time.Since(start)
 				// Collect the handler even when exercising the broken implementation.
-				select {
-				case <-completed:
-				case <-time.After(10 * time.Second):
-					t.Fatal("claim handler did not finish")
-				}
+				// Its recovery write is a database round trip with no deadline in
+				// recovery_0s, so wait for it rather than racing the runner's load;
+				// go test -timeout bounds a hang.
+				<-completed
 				if readErr != nil {
 					t.Fatalf("successful task missed %s client deadline after %s: %v", transport, elapsed, readErr)
 				}

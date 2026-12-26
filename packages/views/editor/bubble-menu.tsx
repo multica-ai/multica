@@ -19,7 +19,7 @@
  *   inside the menu from stealing focus from the editor.
  */
 
-import { useState, useEffect, useCallback, useRef, useMemo } from "react";
+import { useState, useEffect, useLayoutEffect, useCallback, useRef, useMemo } from "react";
 import { useReducedMotion } from "@multica/core/appearance";
 import {
   computePosition,
@@ -37,6 +37,7 @@ import { toast } from "sonner";
 import { useCreateIssue } from "@multica/core/issues/mutations";
 import { useT } from "../i18n";
 import { createShortcutChord, type ShortcutChord } from "@multica/core/shortcuts";
+import { isImeComposing } from "@multica/core/utils";
 import { ShortcutKeycaps } from "../common/shortcut-keycaps";
 import { contextMenuOrigin } from "@multica/ui/lib/context-menu-origin";
 import { Toggle, toggleVariants } from "@multica/ui/components/ui/toggle";
@@ -215,6 +216,7 @@ function LinkEditBar({
         aria-label={t(($) => $.bubble_menu.url_aria_label)}
         className="h-7 flex-1 text-caption"
         onKeyDown={(e) => {
+          if (isImeComposing(e)) return;
           if (e.key === "Enter") { e.preventDefault(); apply(); }
           if (e.key === "Escape") { e.preventDefault(); onClose(); editor.commands.focus(); }
         }}
@@ -563,18 +565,21 @@ function EditorBubbleMenu({
     return () => { editor.off("blur", onBlur); };
   }, [editor]);
 
-  // Position the floating element with autoUpdate when visible
-  useEffect(() => {
+  // Position the floating element with autoUpdate when visible.
+  // A layout effect, so cleanup runs in the same commit that hides the toolbar;
+  // `active` drops a computePosition result that resolves after that.
+  useLayoutEffect(() => {
     const el = floatingRef.current;
     if (!visible || !el || !editor.isInitialized) return;
 
+    let active = true;
     const updatePosition = () => {
       computePosition(virtualRef, el, {
         strategy: "fixed",
         placement: "top",
         middleware: [offset(8), flip(), shift({ padding: 8 }), hide()],
       }).then(({ x, y, middlewareData }) => {
-        if (!el.isConnected) return;
+        if (!active || !el.isConnected) return;
         const hidden = middlewareData.hide?.referenceHidden;
         el.dataset.state = hidden ? "closed" : "open";
         el.style.visibility = hidden ? "hidden" : "visible";
@@ -586,7 +591,10 @@ function EditorBubbleMenu({
     // autoUpdate monitors all scroll ancestors (via contextElement),
     // resize, and animation frames — no manual scroll listener needed.
     const cleanup = autoUpdate(virtualRef, el, updatePosition);
-    return cleanup;
+    return () => {
+      active = false;
+      cleanup();
+    };
   }, [visible, editor, virtualRef]);
 
   // Close on outside click
@@ -640,7 +648,7 @@ function EditorBubbleMenu({
         key={mode}
         className={
           modeChanged && !reduceMotion
-            ? "animate-in fade-in duration-[120ms] ease-ui-out motion-reduce:animate-none"
+            ? "animate-in fade-in duration-150 ease-ui-out motion-reduce:animate-none"
             : undefined
         }
       >

@@ -25,6 +25,7 @@ import { useWorkspaceStore } from "@/data/workspace-store";
 import { useAgentPresence } from "@/lib/use-agent-presence";
 import { PresenceDot } from "@/components/ui/presence-dot";
 import { THEME } from "@/lib/theme";
+import { resolveAttachmentUrl } from "@/lib/attachment-url";
 
 // `system` actors are server-side automation (state changes triggered by the
 // platform itself, not a member or an agent). InboxItem.actor_type carries
@@ -119,9 +120,10 @@ function BareAvatar({
   const emoji = rawUrl?.startsWith("emoji:")
     ? rawUrl.slice("emoji:".length).trim() || null
     : null;
+  const resolvedUrl = resolveAttachmentUrl(rawUrl);
   const url =
-    !emoji && rawUrl && /^(https?:|data:|file:|asset:)/.test(rawUrl)
-      ? rawUrl
+    !emoji && resolvedUrl && /^(https?:|data:|file:|asset:)/.test(resolvedUrl)
+      ? resolvedUrl
       : null;
 
   if (emoji) {

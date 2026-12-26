@@ -16,18 +16,6 @@ export interface ComposioToolkit {
   connectable: boolean;
 }
 
-/** A user's Composio connected account, as returned by
- * GET /api/integrations/composio/connections. Mirrors
- * `ComposioConnectionResponse` server-side. */
-export interface ComposioConnection {
-  id: string;
-  toolkit_slug: string;
-  /** The backend does not yet emit "expired"; the reconnect UI is prepared for it. */
-  status: "active" | "expired" | "revoked" | string;
-  connected_at: string;
-  last_used_at?: string | null;
-}
-
 /** Response of POST /api/integrations/composio/connect/init — the hosted
  * Composio Connect Link the browser is redirected to. */
 export interface ComposioConnectInitResponse {

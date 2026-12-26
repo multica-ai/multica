@@ -79,7 +79,10 @@ export function SessionHistoryList({
       <div
         ref={setScrollEl}
         data-chat-session-scroller=""
-        className="overflow-y-auto"
+        className={cn(
+          "overflow-x-hidden overflow-y-auto",
+          maxHeight == null && "[scrollbar-gutter:stable]",
+        )}
         style={{ height }}
       >
         {virtualize ? (

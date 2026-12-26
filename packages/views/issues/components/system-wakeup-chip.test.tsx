@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
+import { ApiError } from "@multica/core/api";
 import type { SystemWakeup } from "@multica/core/types";
 import { renderWithI18n } from "../../test/i18n";
 import { SystemWakeupChips } from "./system-wakeup-chip";
@@ -30,10 +32,14 @@ vi.mock("@tanstack/react-query", () => ({
 vi.mock("../../common/use-viewing-timezone", () => ({
   useViewingTimezone: () => "UTC",
 }));
+vi.mock("../utils/status-label", () => ({
+  useStatusLabel: () => (status: string) =>
+    status === "icebox" ? "Icebox" : status === "backlog" ? "Backlog" : status,
+}));
 
 const childDone = (patch: Partial<SystemWakeup> = {}): SystemWakeup => ({
   id: "rule", revision: 1, default_instruction: "Advance the next stage.", customized: false, paused_reason: null,
-  rule: "child_done", workspace_default: true, enabled: true, instruction: "", staged: false, stage: null, total: 3, remaining: 1,
+  rule: "child_done", timing: "closed", workspace_default: true, workspace_timing: "closed", enabled: true, instruction: "", staged: false, stage: null, total: 3, remaining: 1,
   waiting: ["MUL-7704"], target: { type: "agent", id: "a", name: "Emacs" }, blocked: "",
   ...patch,
 });
@@ -42,6 +48,12 @@ beforeEach(() => {
   updateSystem.mockReset().mockResolvedValue(undefined);
   rules = [];
 });
+
+async function choose(name: string) {
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("combobox", { name: "When to wake" }));
+  await user.click(await screen.findByRole("option", { name }));
+}
 
 describe("SystemWakeupChips", () => {
   it("renders nothing without a system rule", () => {
@@ -58,27 +70,51 @@ describe("SystemWakeupChips", () => {
     expect(screen.getByText(/2\/3 已结束/)).toHaveTextContent("还差 MUL-7704");
   });
 
+  it("says what was delivered and who still works on a sub-issue when the rule waits for delivery", async () => {
+    rules = [childDone({
+      timing: "delivered", total: 5, remaining: 2, undelivered: 1, not_started: 1, waiting: ["MUL-1", "MUL-2"],
+      waiting_on: [{ identifier: "MUL-1", reason: "running" }, { identifier: "MUL-2", reason: "" }],
+    })];
+    renderWithI18n(<SystemWakeupChips workspaceId="ws" issueId="issue" />, { locale: "zh-Hans" });
+    fireEvent.click(screen.getByRole("button", { name: "交付后唤醒 Emacs" }));
+    expect(await screen.findByText("当子任务全部交付时")).toBeVisible();
+    expect(screen.getByText("2/5 已交付 · 1 个停下但没交付 · 还差 MUL-1（运行中）, MUL-2 · 1 个未开始")).toBeVisible();
+    expect(screen.getByRole("combobox", { name: "什么时候唤醒" })).toHaveTextContent("全部交付后");
+    expect(screen.getByText(/工作区默认：全部关闭后。/)).toBeVisible();
+  });
+
+  it("switches this issue to waking on delivery", async () => {
+    rules = [childDone()];
+    renderWithI18n(<SystemWakeupChips workspaceId="ws" issueId="issue" />);
+    fireEvent.click(screen.getByRole("button", { name: "Wakes Emacs when all finish" }));
+    await choose("After all are delivered");
+    await waitFor(() => expect(updateSystem).toHaveBeenCalledWith({ rule: "child_done", enabled: true, timing: "delivered" }));
+  });
+
   it("turns the rule off for this issue from the popover", async () => {
     rules = [childDone()];
     renderWithI18n(<SystemWakeupChips workspaceId="ws" issueId="issue" />);
     fireEvent.click(screen.getByRole("button", { name: "Wakes Emacs when all finish" }));
-    fireEvent.click(await screen.findByRole("switch", { name: "Wake the assignee when sub-issues finish" }));
-    await waitFor(() => expect(updateSystem).toHaveBeenCalledWith({ rule: "child_done", enabled: false, instruction: "" }));
+    await choose("Don't wake");
+    await waitFor(() => expect(updateSystem).toHaveBeenCalledWith({ rule: "child_done", enabled: false }));
   });
 
   it("keeps a quiet chip for a turned-off rule so it can be turned back on", async () => {
     rules = [childDone({ enabled: false, customized: true })];
     renderWithI18n(<SystemWakeupChips workspaceId="ws" issueId="issue" />);
     fireEvent.click(screen.getByRole("button", { name: "Sub-issue wakeup off" }));
-    fireEvent.click(await screen.findByRole("switch", { name: "Wake the assignee when sub-issues finish" }));
-    await waitFor(() => expect(updateSystem).toHaveBeenCalledWith({ rule: "child_done", enabled: true, instruction: "" }));
+    await choose("After all are closed");
+    await waitFor(() => expect(updateSystem).toHaveBeenCalledWith({ rule: "child_done", enabled: true, timing: "closed" }));
   });
 
-  it("explains in the popover why a backlog issue wakes nobody yet", async () => {
+  it("explains in the popover why a backlog or custom parked issue wakes nobody yet", async () => {
     rules = [childDone({ blocked: "backlog" })];
-    renderWithI18n(<SystemWakeupChips workspaceId="ws" issueId="issue" />);
+    const { rerender } = renderWithI18n(<SystemWakeupChips workspaceId="ws" issueId="issue" />);
     fireEvent.click(screen.getByRole("button", { name: "Wakes Emacs when all finish" }));
-    expect(await screen.findByText("Issue is in backlog; no wakeup for now")).toBeVisible();
+    expect(await screen.findByText("Issue is in Backlog; no wakeup for now")).toBeVisible();
+
+    rerender(<SystemWakeupChips workspaceId="ws" issueId="issue" issueStatus="icebox" />);
+    expect(await screen.findByText("Issue is in Icebox; no wakeup for now")).toBeVisible();
   });
 
   it("says a member assignee is notified instead of woken", () => {
@@ -99,5 +135,18 @@ describe("SystemWakeupChips", () => {
     fireEvent.change(input, { target: { value: "Ask Jiayuan first" } });
     fireEvent.submit(input.closest("form")!);
     await waitFor(() => expect(updateSystem).toHaveBeenCalledWith({ rule: "child_done", enabled: true, instruction: "Ask Jiayuan first" }));
+  });
+
+  it("says why someone who may not run the agent cannot change its instruction", async () => {
+    updateSystem.mockRejectedValue(new ApiError("wakeup permission denied: the agent cannot be run", 403, "Forbidden", { code: "wakeup_agent_not_invocable" }));
+    rules = [childDone()];
+    renderWithI18n(<SystemWakeupChips workspaceId="ws" issueId="issue" />);
+    fireEvent.click(screen.getByRole("button", { name: "Wakes Emacs when all finish" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Edit instruction" }));
+    const input = screen.getByLabelText("What to do when woken");
+    fireEvent.change(input, { target: { value: "Ask Jiayuan first" } });
+    fireEvent.submit(input.closest("form")!);
+    expect(await screen.findByRole("alert")).toHaveTextContent("You can't run this agent. Ask its owner for access.");
+    expect(input).toHaveValue("Ask Jiayuan first");
   });
 });

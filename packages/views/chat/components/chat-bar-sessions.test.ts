@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { ChatSession } from "@multica/core/types";
 import { chatActivity, selectChatBarSessions } from "./chat-bar-sessions";

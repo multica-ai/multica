@@ -1012,3 +1012,116 @@ func TestMcodeWithoutNegotiatedSupplementExposesNoCallbacks(t *testing.T) {
 	}
 	<-session.Result
 }
+
+// writeFakeMcodeACPWithUsage reports token usage on session/prompt. newModel is
+// the model session/new reports ("" reports none); switchedModel is the model a
+// switch echoes back ("" echoes no config options).
+func writeFakeMcodeACPWithUsage(t *testing.T, newModel, switchedModel string) string {
+	t.Helper()
+	newOptions := ""
+	if newModel != "" {
+		newOptions = fmt.Sprintf(`,"configOptions":[{"id":"model","category":"model","currentValue":"%s","options":[]}]`, newModel)
+	}
+	switched := `{}`
+	if switchedModel != "" {
+		switched = fmt.Sprintf(`{"configOptions":[{"id":"model","category":"model","currentValue":"%s","options":[]}]}`, switchedModel)
+	}
+	bin := filepath.Join(t.TempDir(), "mcode")
+	script := fmt.Sprintf(`#!/bin/sh
+while IFS= read -r line; do
+  id=$(printf '%%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+  case "$line" in
+    *'"method":"initialize"'*)
+      printf '{"jsonrpc":"2.0","id":%%s,"result":{"protocolVersion":1,"agentCapabilities":{}}}\n' "$id"
+      ;;
+    *'"method":"session/new"'*)
+      printf '{"jsonrpc":"2.0","id":%%s,"result":{"sessionId":"s"%s}}\n' "$id"
+      ;;
+    *'"method":"session/set_config_option"'*)
+      printf '{"jsonrpc":"2.0","id":%%s,"result":%s}\n' "$id"
+      ;;
+    *'"method":"session/prompt"'*)
+      printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"done"}}}}\n'
+      printf '{"jsonrpc":"2.0","id":%%s,"result":{"stopReason":"end_turn","usage":{"inputTokens":100,"outputTokens":30}}}\n' "$id"
+      ;;
+    *)
+      printf '{"jsonrpc":"2.0","id":%%s,"error":{"code":-32601,"message":"method not found"}}\n' "$id"
+      ;;
+  esac
+done
+`, newOptions, switched)
+	writeTestExecutable(t, bin, []byte(script))
+	return bin
+}
+
+// MCode usage must carry the model the session confirmed so the price tables
+// can estimate it; a run whose model cannot be identified stays "unknown".
+func TestMcodeUsageRecordsConfirmedModel(t *testing.T) {
+	t.Parallel()
+	const m4 = "m:minimax:MiniMax-M4:v:thinking"
+	const m3 = "m:minimax:MiniMax-M3:v:thinking"
+	for _, tc := range []struct {
+		name          string
+		newModel      string
+		switchedModel string
+		pick          string
+		want          string
+	}{
+		{name: "cli default reported by session", newModel: m4, want: "MiniMax-M4"},
+		{name: "switch confirmed by echoed config", newModel: m4, switchedModel: m3, pick: m3, want: "MiniMax-M3"},
+		{name: "switch accepted without echo", pick: m3, want: "MiniMax-M3"},
+		{name: "foreign model ignored, session reports default", newModel: m4, pick: "claude-opus-5", want: "MiniMax-M4"},
+		{name: "foreign model ignored, no model reported", pick: "claude-opus-5", want: "unknown"},
+		{name: "no model reported", want: "unknown"},
+		{name: "unrecognized model value", newModel: "mystery", want: "unknown"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			bin := writeFakeMcodeACPWithUsage(t, tc.newModel, tc.switchedModel)
+			backend, err := New("mcode", Config{ExecutablePath: bin, Logger: slog.Default()})
+			if err != nil {
+				t.Fatalf("New(mcode): %v", err)
+			}
+			session, err := backend.Execute(context.Background(), "ship it", ExecOptions{
+				Cwd:   t.TempDir(),
+				Model: tc.pick,
+			})
+			if err != nil {
+				t.Fatalf("Execute: %v", err)
+			}
+			for range session.Messages {
+			}
+			result := <-session.Result
+			if result.Status != "completed" {
+				t.Fatalf("result = %+v", result)
+			}
+			if len(result.Usage) != 1 {
+				t.Fatalf("usage = %+v, want one model entry", result.Usage)
+			}
+			got, ok := result.Usage[tc.want]
+			if !ok {
+				t.Fatalf("usage = %+v, want it keyed by %q", result.Usage, tc.want)
+			}
+			if got.InputTokens != 100 || got.OutputTokens != 30 {
+				t.Fatalf("usage[%q] = %+v, want the reported tokens", tc.want, got)
+			}
+		})
+	}
+}
+
+func TestMcodeUsageModel(t *testing.T) {
+	t.Parallel()
+	for in, want := range map[string]string{
+		"m:minimax:MiniMax-M4:v:thinking": "MiniMax-M4",
+		"m:minimax:MiniMax-M4:v:":         "MiniMax-M4",
+		"m:custom:MiniMax-M3.1-Flash:v:":  "MiniMax-M3.1-Flash",
+		"m:minimax::v:thinking":           "unknown",
+		"m:minimax:MiniMax-M4":            "unknown",
+		"MiniMax-M4":                      "unknown",
+		"":                                "unknown",
+	} {
+		if got := mcodeUsageModel(in); got != want {
+			t.Errorf("mcodeUsageModel(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

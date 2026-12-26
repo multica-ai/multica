@@ -17,6 +17,7 @@ export type PalettePage =
   | { type: "issue-project"; target: IssueTarget }
   | { type: "issue-parent"; target: IssueTarget }
   | { type: "issue-quick-action"; issue: Issue }
+  | { type: "issue-snooze"; issue: Issue }
   | { type: "theme" }
   | { type: "project-status"; project: Project }
   | { type: "agent-assign-issue"; agent: Agent }

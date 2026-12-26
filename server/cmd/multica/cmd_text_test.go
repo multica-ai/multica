@@ -173,6 +173,7 @@ func TestTextFlagRequests(t *testing.T) {
 			}
 			for _, tc := range cases {
 				t.Run(tc.name, func(t *testing.T) {
+					t.Parallel()
 					var mu sync.Mutex
 					var requests int
 					var body map[string]any

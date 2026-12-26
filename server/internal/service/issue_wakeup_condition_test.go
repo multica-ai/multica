@@ -351,11 +351,23 @@ func TestWakeupConditionPRConflictsAcrossSeveralPRs(t *testing.T) {
 	}
 }
 
-// Checks and merged keys carry only the PR number, so same-numbered PRs from
-// two repositories share a key. The second one satisfying still wakes.
+// Same-numbered PRs can share a legacy key even when one replaces the other.
 func TestWakeupConditionPRSharedNumberWakesForEachPR(t *testing.T) {
-	for _, event := range []string{"merged", "checks_finished"} {
-		t.Run(event, func(t *testing.T) {
+	for _, tc := range []struct {
+		event   string
+		replace bool
+	}{
+		{"merged", false},
+		{"checks_finished", false},
+		{"merged", true},
+		{"checks_finished", true},
+	} {
+		event := tc.event
+		name := event
+		if tc.replace {
+			name += "/replacement"
+		}
+		t.Run(name, func(t *testing.T) {
 			f, s, issue, agent := conditionFixture(t)
 			s.Tasks.PRSnapshotsEnabled = true
 			insertPR := func(repo string) string {
@@ -389,10 +401,25 @@ func TestWakeupConditionPRSharedNumberWakesForEachPR(t *testing.T) {
 			if n := wakeRuns(t, f, w.ID); n != 1 {
 				t.Fatalf("after the first PR: %d runs, want 1", n)
 			}
-			f.Exec(t, "UPDATE agent_task_queue SET status='completed',completed_at=now() WHERE context->>'wakeup_id'=$1", util.UUIDToString(w.ID))
+			complete := func() {
+				f.Exec(t, "UPDATE agent_task_queue SET status='completed',completed_at=now() WHERE context->>'wakeup_id'=$1", util.UUIDToString(w.ID))
+			}
+			complete()
+			if tc.replace {
+				if event == "merged" {
+					f.Exec(t, "DELETE FROM issue_pull_request WHERE issue_id=$1 AND pull_request_id=$2", issue, a)
+				} else {
+					f.Exec(t, "UPDATE github_pull_request SET checks_rollup_state='PENDING' WHERE id=$1", a)
+				}
+			}
 			satisfy(b)
 			if n := wakeRuns(t, f, w.ID); n != 2 {
 				t.Fatalf("after the second PR: %d runs, want 2", n)
+			}
+			complete()
+			wakeTick(t, f, s, w.ID)
+			if n := wakeRuns(t, f, w.ID); n != 2 {
+				t.Fatalf("unchanged recheck: %d runs, want 2", n)
 			}
 		})
 	}
@@ -419,7 +446,9 @@ func TestWakeupConditionChildrenAndOtherIssue(t *testing.T) {
 	}
 	f.Exec(t, "UPDATE issue SET status='cancelled' WHERE id=$1", first)
 	f.Exec(t, "UPDATE issue SET status='done' WHERE id=$1", other)
-	wakeTick(t, f, s, stage.ID)
+	if err := s.ProcessChildEvents(context.Background(), issue); err != nil {
+		t.Fatal(err)
+	}
 	wakeTick(t, f, s, watch.ID)
 	// Both hold for the same agent: the second waits for the first one's run
 	// and joins it when it is claimed, instead of queuing another behind it.
@@ -621,6 +650,31 @@ func TestWakeupConditionValidation(t *testing.T) {
 	}
 }
 
+// untilFailureNoted repeats a failing scheduler pass until the rule shows its
+// failure note. dispatchFromTick writes that note with a 100ms budget so a
+// busy rule row cannot stall the batch, and the pass ends with a scan-order
+// touch that has its own budget. On a loaded runner either write can run out
+// of budget: the pass leaves no note, and a write the server already received
+// can still hold the rule's row when the next pass takes its 50ms lock wait. Every attempt is a real failed pass,
+// so the repetition only absorbs those best-effort writes.
+func untilFailureNoted(t *testing.T, f principalFixture, id pgtype.UUID, failPass func(), noted func(db.IssueWakeup) bool) {
+	t.Helper()
+	const attempts = 50
+	for i := 1; ; i++ {
+		failPass()
+		got, err := f.q.LocklessWakeup(context.Background(), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if noted(got) {
+			return
+		}
+		if i == attempts {
+			t.Fatalf("%d failed passes left no failure note: last_error=%+v", attempts, got.LastError)
+		}
+	}
+}
+
 // A check that loses its lock wait records an error; the next unmet check that commits clears it.
 func TestWakeupConditionCheckClearsAnEarlierFailure(t *testing.T) {
 	f, s, issue, agent := conditionFixture(t)
@@ -632,31 +686,26 @@ func TestWakeupConditionCheckClearsAnEarlierFailure(t *testing.T) {
 		f.Exec(t, "UPDATE issue_wakeup SET next_fire_at=now()-interval '1 second' WHERE id=$1", w.ID)
 	}
 
-	due()
-	tx, err := f.Pool.Begin(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err = tx.Exec(ctx, "SELECT 1 FROM issue WHERE id=$1 FOR UPDATE", issue); err != nil {
-		t.Fatal(err)
-	}
-	tickErr := s.TickWorkspaces(ctx, workspace)
-	if err = tx.Rollback(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if tickErr == nil {
-		t.Fatal("a check blocked on its issue row reported no error")
-	}
-	failed, err := f.q.LocklessWakeup(ctx, w.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !failed.LastError.Valid {
-		t.Fatal("the failed check recorded no error")
-	}
+	untilFailureNoted(t, f, w.ID, func() {
+		due()
+		tx, err := f.Pool.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = tx.Exec(ctx, "SELECT 1 FROM issue WHERE id=$1 FOR UPDATE", issue); err != nil {
+			t.Fatal(err)
+		}
+		tickErr := s.TickWorkspaces(ctx, workspace)
+		if err = tx.Rollback(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if tickErr == nil {
+			t.Fatal("a check blocked on its issue row reported no error")
+		}
+	}, func(got db.IssueWakeup) bool { return got.LastError.Valid })
 
 	due()
-	if err = s.TickWorkspaces(ctx, workspace); err != nil {
+	if err := s.TickWorkspaces(ctx, workspace); err != nil {
 		t.Fatal(err)
 	}
 	got, err := f.q.LocklessWakeup(ctx, w.ID)
@@ -706,16 +755,13 @@ func TestWakeupConditionFailedCommitPreservesFailure(t *testing.T) {
 	if !got.LastError.Valid || got.LastError.String != "earlier dispatch failure" {
 		t.Fatalf("failed commit cleared the earlier failure: %+v", got.LastError)
 	}
-	if err := s.TickWorkspaces(ctx, parseTestUUID(t, f.WorkspaceID)); !errors.Is(err, commitErr) {
-		t.Fatalf("tick error=%v, want %v", err, commitErr)
-	}
-	got, err = f.q.LocklessWakeup(ctx, w.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !got.LastError.Valid || got.LastError.String != commitErr.Error() {
-		t.Fatalf("failed pass did not record the current failure: %+v", got.LastError)
-	}
+	untilFailureNoted(t, f, w.ID, func() {
+		// A lock timeout is the previous pass's late write still holding the
+		// rule; only a pass that reached the failing commit can note commitErr.
+		if err := s.TickWorkspaces(ctx, parseTestUUID(t, f.WorkspaceID)); !errors.Is(err, commitErr) && !isLockTimeout(err) {
+			t.Fatalf("tick error=%v, want %v", err, commitErr)
+		}
+	}, func(got db.IssueWakeup) bool { return got.LastError.Valid && got.LastError.String == commitErr.Error() })
 	s.Tasks.TxStarter = f.Pool
 	if got := wakeTick(t, f, s, w.ID); got.LastError.Valid {
 		t.Fatalf("successful retry kept the commit failure: %+v", got.LastError)

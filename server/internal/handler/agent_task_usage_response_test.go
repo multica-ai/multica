@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/dbreader"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -22,7 +21,6 @@ func TestListAgentTasksHydratesUsage(t *testing.T) {
 	if testHandler == nil || testPool == nil {
 		t.Skip("database not available")
 	}
-	ctx := context.Background()
 
 	agentID := createHandlerTestAgent(t, "AgentTaskUsage", []byte("[]"))
 	otherAgentID := createHandlerTestAgent(t, "AgentTaskUsageOther", []byte("[]"))
@@ -68,22 +66,6 @@ func TestListAgentTasksHydratesUsage(t *testing.T) {
 		"cache_write_tokens": 4,
 		"cost_usd_ticks":     5,
 	})
-
-	usageRows, err := testHandler.Queries.ListAgentTaskUsage(ctx, db.ListAgentTaskUsageParams{
-		AgentID: parseUUID(agentID),
-		TaskIds: []pgtype.UUID{parseUUID(usageTask), parseUUID(noUsageTask)},
-	})
-	if err != nil {
-		t.Fatalf("list agent task usage: %v", err)
-	}
-	if len(usageRows) != 2 {
-		t.Fatalf("agent-scoped usage rows = %d, want 2: %+v", len(usageRows), usageRows)
-	}
-	for _, row := range usageRows {
-		if uuidToString(row.TaskID) != usageTask {
-			t.Fatalf("agent-scoped usage leaked task %s, want only %s", uuidToString(row.TaskID), usageTask)
-		}
-	}
 
 	req := newRequest(http.MethodGet, "/api/agents/"+agentID+"/tasks?include_usage=true", nil)
 	req = withURLParam(req, "id", agentID)

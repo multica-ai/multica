@@ -141,3 +141,18 @@ describe("baselineFromQuery date filter", () => {
     expect(baselineFromQuery({ dateFilter: { field: "title", preset: "today" } }).date).toBeNull();
   });
 });
+
+describe("baselineFromQuery assignee type (scope_variant)", () => {
+  it("maps workspace/project variants and counts them as one filter dimension", () => {
+    expect(baselineFromQuery({}, "agents").assigneeType).toBe("agents");
+    expect(baselineFromQuery({}, "agents").raw.assigneeTypeFilter).toBe("agents");
+    expect(baselineFromQuery({}, "members").assigneeType).toBe("members");
+    expect(baselineFromQuery({}, null).assigneeType).toBe("all");
+    expect(baselineFromQuery({}, "assigned").assigneeType).toBe("all");
+
+    expect(issueViewFilterCount({}, "agents")).toBe(1);
+    expect(issueViewFilterCount({ statusFilters: ["todo"] }, "members")).toBe(2);
+    expect(issueViewFilterCount({}, null)).toBe(0);
+    expect(issueViewFilterCount({}, "assigned")).toBe(0);
+  });
+});

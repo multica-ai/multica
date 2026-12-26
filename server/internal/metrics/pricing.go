@@ -33,8 +33,12 @@ var modelPrices = map[string]ModelPrice{
 	// the collector normalizes those into mutually exclusive billing buckets.
 	"openai:gpt-6-astra": {Provider: "openai", Model: "gpt-6-astra", InputPerM: 10.00, CacheReadPerM: 1.00, CacheWritePerM: 12.50, OutputPerM: 50.00},
 	// Standard short-context rates from developers.openai.com/api/docs/models/.
-	// GPT-6.2 Sol, GPT-6.1 Sol, and GPT-6.1 Terra cache reads cost 0.05x input.
-	// GPT-6 Sol cache reads cost 0.1x input.
+	// GPT-6.3 Astra and GPT-6.2 Astra share $8 / $40 with the 30-minute cache
+	// write rate. GPT-6.3 Astra, GPT-6.2 Astra, GPT-6.2 Sol, GPT-6.1 Sol, and
+	// GPT-6.1 Terra cache reads cost 0.05x input. GPT-6 Sol cache reads cost
+	// 0.1x input.
+	"openai:gpt-6.3-astra": {Provider: "openai", Model: "gpt-6.3-astra", InputPerM: 8.00, CacheReadPerM: 0.40, CacheWritePerM: 10.00, OutputPerM: 40.00},
+	"openai:gpt-6.2-astra": {Provider: "openai", Model: "gpt-6.2-astra", InputPerM: 8.00, CacheReadPerM: 0.40, CacheWritePerM: 10.00, OutputPerM: 40.00},
 	"openai:gpt-6.1-sol":   {Provider: "openai", Model: "gpt-6.1-sol", InputPerM: 2.00, CacheReadPerM: 0.10, CacheWritePerM: 2.50, OutputPerM: 10.00},
 	"openai:gpt-6.2-sol":   {Provider: "openai", Model: "gpt-6.2-sol", InputPerM: 2.00, CacheReadPerM: 0.10, CacheWritePerM: 2.50, OutputPerM: 10.00},
 	"openai:gpt-6.1-terra": {Provider: "openai", Model: "gpt-6.1-terra", InputPerM: 1.00, CacheReadPerM: 0.05, CacheWritePerM: 1.25, OutputPerM: 5.00},
@@ -52,6 +56,7 @@ var modelPrices = map[string]ModelPrice{
 	// static table cannot schedule the published post-intro $3 / $15 change yet,
 	// so keep the intro rate here and update the row when catalog support exists.
 	"anthropic:claude-sonnet-5":   {Provider: "anthropic", Model: "claude-sonnet-5", InputPerM: 2.00, CacheReadPerM: 0.20, CacheWritePerM: 2.50, OutputPerM: 10.00},
+	"anthropic:claude-sonnet-5-6": {Provider: "anthropic", Model: "claude-sonnet-5-6", InputPerM: 2.00, CacheReadPerM: 0.10, CacheWritePerM: 2.50, OutputPerM: 10.00},
 	"anthropic:claude-sonnet-5-5": {Provider: "anthropic", Model: "claude-sonnet-5-5", InputPerM: 2.00, CacheReadPerM: 0.10, CacheWritePerM: 2.50, OutputPerM: 10.00},
 	// Haiku 5.5 uses the <=100K prompt tier, matching the frontend estimate.
 	// Above 100K (including cache reads/writes), all four rates are 5x higher.
@@ -61,6 +66,7 @@ var modelPrices = map[string]ModelPrice{
 	"anthropic:claude-fable-5-2":  {Provider: "anthropic", Model: "claude-fable-5-2", InputPerM: 8.00, CacheReadPerM: 0.20, CacheWritePerM: 10.00, OutputPerM: 40.00},
 	"anthropic:claude-fable-5-1":  {Provider: "anthropic", Model: "claude-fable-5-1", InputPerM: 10.00, CacheReadPerM: 0.25, CacheWritePerM: 12.50, OutputPerM: 50.00},
 	"anthropic:claude-fable-5":    {Provider: "anthropic", Model: "claude-fable-5", InputPerM: 10.00, CacheReadPerM: 1.00, CacheWritePerM: 12.50, OutputPerM: 50.00},
+	"anthropic:claude-opus-5-6":   {Provider: "anthropic", Model: "claude-opus-5-6", InputPerM: 4.00, CacheReadPerM: 0.20, CacheWritePerM: 5.00, OutputPerM: 20.00},
 	"anthropic:claude-opus-5-5":   {Provider: "anthropic", Model: "claude-opus-5-5", InputPerM: 4.00, CacheReadPerM: 0.20, CacheWritePerM: 5.00, OutputPerM: 20.00},
 	"anthropic:claude-opus-5":     {Provider: "anthropic", Model: "claude-opus-5", InputPerM: 5.00, CacheReadPerM: 0.50, CacheWritePerM: 6.25, OutputPerM: 25.00},
 	"anthropic:claude-opus-4.8":   {Provider: "anthropic", Model: "claude-opus-4.8", InputPerM: 5.00, CacheReadPerM: 0.50, CacheWritePerM: 6.25, OutputPerM: 25.00},
@@ -85,7 +91,7 @@ var modelPrices = map[string]ModelPrice{
 	// underestimated. Cache writes mirror input for newly cached input tokens,
 	// not an additional write fee (https://platform.minimax.io/docs/api-reference/text-prompt-caching).
 	// MiniMax rows mirror packages/views/runtimes/utils.ts.
-	"minimax:m3":             {Provider: "minimax", Model: "m3", InputPerM: 0.30, CacheReadPerM: 0.06, CacheWritePerM: 0.30, OutputPerM: 1.20},
+	"minimax:m3": {Provider: "minimax", Model: "m3", InputPerM: 0.30, CacheReadPerM: 0.06, CacheWritePerM: 0.30, OutputPerM: 1.20},
 	// MiniMax-M3.1-Flash flat list rate (https://platform.minimax.io/docs/pricing/overview).
 	"minimax:m3.1-flash":     {Provider: "minimax", Model: "m3.1-flash", InputPerM: 0.15, CacheReadPerM: 0.015, CacheWritePerM: 0.15, OutputPerM: 0.60},
 	"minimax:m2.7":           {Provider: "minimax", Model: "m2.7", InputPerM: 0.30, CacheReadPerM: 0.06, CacheWritePerM: 0.375, OutputPerM: 1.20},
@@ -221,6 +227,8 @@ var modelAliasRules = []struct {
 	// utils.ts does NOT dash-normalize, so a dashed `gpt-5-6-luna` must surface
 	// as unmapped on both sides rather than silently borrowing a tier here.
 	{regexp.MustCompile(`(^|/|:)gpt-6-astra$`), "openai:gpt-6-astra"},
+	{regexp.MustCompile(`(^|/|:)gpt-6\.3-astra$`), "openai:gpt-6.3-astra"},
+	{regexp.MustCompile(`(^|/|:)gpt-6\.2-astra$`), "openai:gpt-6.2-astra"},
 	{regexp.MustCompile(`(^|/|:)gpt-6\.1-sol$`), "openai:gpt-6.1-sol"},
 	{regexp.MustCompile(`(^|/|:)gpt-6\.2-sol$`), "openai:gpt-6.2-sol"},
 	{regexp.MustCompile(`(^|/|:)gpt-6\.1-terra$`), "openai:gpt-6.1-terra"},
@@ -234,8 +242,9 @@ var modelAliasRules = []struct {
 	{regexp.MustCompile(`(^|/|:)gpt-5[.-]4-mini($|[^a-z0-9])`), "openai:gpt-5.4-mini"},
 	{regexp.MustCompile(`(^|/|:)gpt-5[.-]3-codex$`), "openai:gpt-5.3-codex"},
 	{regexp.MustCompile(`(^|/|:)gpt-5[.-]2-codex$`), "openai:gpt-5.2-codex"},
-	// Sonnet 5.5 halves Sonnet 5's cache-read rate. End both rules at their
-	// own version so later SKUs cannot inherit either tier.
+	// Sonnet 5.5 and 5.6 halve Sonnet 5's cache-read rate. End every rule at
+	// its own version so later SKUs cannot inherit a tier.
+	{regexp.MustCompile(`claude-sonnet-5[-.]6` + claudeVersionEnd), "anthropic:claude-sonnet-5-6"},
 	{regexp.MustCompile(`claude-sonnet-5[-.]5` + claudeVersionEnd), "anthropic:claude-sonnet-5-5"},
 	{regexp.MustCompile(`(?:claude-sonnet-5|claude-5-sonnet)` + claudeVersionEnd), "anthropic:claude-sonnet-5"},
 	{regexp.MustCompile(`claude-haiku-5[-.]5` + claudeVersionEnd), "anthropic:claude-haiku-5-5"},
@@ -246,10 +255,11 @@ var modelAliasRules = []struct {
 	{regexp.MustCompile(`claude-fable-5[-.]2` + claudeVersionEnd), "anthropic:claude-fable-5-2"},
 	{regexp.MustCompile(`claude-fable-5[-.]1` + claudeVersionEnd), "anthropic:claude-fable-5-1"},
 	{regexp.MustCompile(`claude-fable-5` + claudeVersionEnd), "anthropic:claude-fable-5"},
-	// Opus 5.5 is cheaper than Opus 5 ($4 / $20) and prices cache reads at
-	// 0.05x input, so the two need separate rows. Both rules end at their own
-	// version (claudeVersionEnd), the same as the Fable pair above, so the
-	// Opus 5 rule cannot swallow 5.5 ids and bill them at Opus 5 rates.
+	// Opus 5.5 and 5.6 are cheaper than Opus 5 ($4 / $20) and price cache
+	// reads at 0.05x input, so they need separate rows. Every rule ends at its
+	// own version (claudeVersionEnd), the same as the Fable rules above, so the
+	// Opus 5 rule cannot swallow a later minor and bill it at Opus 5 rates.
+	{regexp.MustCompile(`claude-opus-5[-.]6` + claudeVersionEnd), "anthropic:claude-opus-5-6"},
 	{regexp.MustCompile(`claude-opus-5[-.]5` + claudeVersionEnd), "anthropic:claude-opus-5-5"},
 	{regexp.MustCompile(`claude-opus-5` + claudeVersionEnd), "anthropic:claude-opus-5"},
 	{regexp.MustCompile(`claude-opus-4[-.]8`), "anthropic:claude-opus-4.8"},

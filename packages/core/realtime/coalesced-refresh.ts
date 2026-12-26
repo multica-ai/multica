@@ -1,13 +1,20 @@
-import { focusManager, type Query, type QueryClient, type QueryFilters } from "@tanstack/react-query";
+import {
+  focusManager,
+  hashKey,
+  type Query,
+  type QueryClient,
+  type QueryFilters,
+  type QueryKey,
+} from "@tanstack/react-query";
 import { holdSyncCauses, runWithSyncCauses, type SyncCauses } from "../api/realtime-observer";
 
 /**
  * Coalesced refresh of server-owned projections: Table rows, groups and
- * facets, sidebar issue lists and counts, working-agent presence. An event
- * cannot patch them, so it asks for a refetch. Every open tab receives every
- * event of its workspace, and refetching per event turns a burst of writes
- * (an API import, an agent editing many issues) into a request storm from
- * each tab (#12024).
+ * facets, sidebar issue lists and counts, working-agent presence, inbox lists
+ * on a new notification. An event cannot patch them, so it asks for a refetch.
+ * Every open tab receives every event of its workspace, and refetching per
+ * event turns a burst of writes (an API import, an agent editing many issues)
+ * into a request storm from each tab (#12024).
  *
  * An event marks the queries it affects instead. One second after the first
  * mark of a batch, that workspace's marked queries are refetched together;
@@ -68,6 +75,12 @@ function stateOf(qc: QueryClient): ClientState {
   return state;
 }
 
+/** Whether no request has started since the query's latest mark in `marks`. */
+function isUnanswered(state: ClientState, marks: ReadonlyMap<string, number>, queryHash: string) {
+  const markedAt = marks.get(queryHash);
+  return markedAt !== undefined && (state.requestStarts.get(queryHash) ?? 0) < markedAt;
+}
+
 function isLoadingMore(query: Query) {
   return query.state.fetchStatus !== "idle" && !!query.state.fetchMeta?.fetchMore;
 }
@@ -90,10 +103,7 @@ async function flush(qc: QueryClient, state: ClientState, wsId: string, batch: B
   batch.marks = new Map();
   batch.causes = [];
   // Queries still waiting for an answer to their latest mark.
-  const unanswered = (query: Query) => {
-    const markedAt = marks.get(query.queryHash);
-    return markedAt !== undefined && (state.requestStarts.get(query.queryHash) ?? 0) < markedAt;
-  };
+  const unanswered = (query: Query) => isUnanswered(state, marks, query.queryHash);
   const targets = new Set<string>();
   let carried = false;
   for (const query of qc.getQueryCache().getAll()) {
@@ -142,6 +152,17 @@ export function markForCoalescedRefresh(qc: QueryClient, wsId: string, filters: 
   // The deferred refetch is still credited to the events that asked for it.
   batch.causes = holdSyncCauses(batch.causes);
   schedule(qc, state, wsId, batch);
+}
+
+/**
+ * Whether the query's cached data still misses an event that marked it.
+ * `isInvalidated` cannot tell: a request that began before the event clears it
+ * on landing, and so does any `setQueryData`.
+ */
+export function isAwaitingCoalescedRefresh(qc: QueryClient, wsId: string, queryKey: QueryKey): boolean {
+  const state = states.get(qc);
+  const batch = state?.batches.get(wsId);
+  return !!state && !!batch && isUnanswered(state, batch.marks, hashKey(queryKey));
 }
 
 /** Refetch the workspace's marked queries now, for this client's own writes. */

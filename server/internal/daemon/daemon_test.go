@@ -1006,6 +1006,13 @@ func TestSessionContinuityNoticeMatchesSurface(t *testing.T) {
 			tellUser:     false,
 			wantMentions: "multica chat history",
 		},
+		{
+			// Telegram takes the same AppendUserMessage path.
+			name:         "telegram rebuilds from the stored transcript",
+			task:         Task{ChatSessionID: "chat-1", ChatChannelType: execenv.ChannelTypeTelegram},
+			tellUser:     false,
+			wantMentions: "multica chat history",
+		},
 	}
 
 	for _, tc := range cases {
@@ -6996,6 +7003,23 @@ func TestFreshSessionMayHelp(t *testing.T) {
 	if !freshSessionMayHelp(hermesAuth) {
 		t.Fatalf("freshSessionMayHelp(auth-resolution error) = false; a fresh session cures this failure, it must report session-fixable")
 	}
+
+	// Claude Code sign-in expiry is provider_auth_or_access (GH #12753). A
+	// fresh session cannot renew the login, so the compatibility path must
+	// keep the session pointer rather than retry. Before the classifier fix
+	// this text was context_overflow on daemons before #12740 and
+	// agent_error.unknown afterwards, and freshSessionMayHelp returned true.
+	const claudeLoginExpiry = "Failed to authenticate: this login reached its time limit and cannot be renewed. Run `claude auth login` to sign in again, or use `claude setup-token` and set CLAUDE_CODE_OAUTH_TOKEN for unattended jobs"
+	if freshSessionMayHelp(claudeLoginExpiry) {
+		t.Fatalf("freshSessionMayHelp(claude login expiry) = true; auth failures must not trigger a fresh-session retry")
+	}
+	// Mixed with an explicit context overflow witness, rule 1 wins over the
+	// rule 3 auth match, as for every other auth rule, so the overflow path
+	// (a fresh session) applies.
+	mixed := claudeLoginExpiry + "\ncontext_length_exceeded"
+	if !freshSessionMayHelp(mixed) {
+		t.Fatalf("freshSessionMayHelp(expiry+context_length_exceeded) = false; explicit context overflow takes precedence over auth")
+	}
 }
 
 // TestBuildPromptSquadLeaderReplyCommandCarvesOutNoAction renders the COMPLETE
@@ -7060,15 +7084,20 @@ func TestBuildPromptSquadLeaderMultiThreadCarvesOutNoAction(t *testing.T) {
 	if scope < 0 {
 		t.Fatalf("leader multi-thread prompt missing the whole-block scope sentence\n---\n%s", prompt)
 	}
-	// Obligation strings track the converged fan-out block (MUL-5825). Pin
-	// ledger: "Post the replies in the order listed below" → the order rule
+	// Obligation strings track the converged fan-out block (MUL-5825, MUL-11245).
+	// Pin ledger: "Post the replies in the order listed below" → the order rule
 	// merged into the targets header ("OLDEST thread first"); "For EACH
 	// thread above" → the embedded cookbook collapsed to the
 	// `## Comment Formatting` pointer plus the per-thread file delta
-	// ("DISTINCT body file per thread"). The assertion shape is unchanged:
-	// every obligation must sit AFTER the no_action scope sentence.
+	// ("DISTINCT body file per thread"); "multiple replies are required and
+	// correct" → dropped with the retired "post exactly one comment per run"
+	// override, replaced here by the per-thread count and anti-merge constraint.
+	// The assertion shape is unchanged: every obligation must sit AFTER the
+	// no_action scope sentence.
 	for _, obligation := range []string{
-		"multiple replies are required and correct",
+		"post ONE reply per thread — 2 in total.",
+		"Do NOT merge separate threads into one comment or post twice in the same thread",
+		"except the one corrected-mention follow-up `## Output` allows",
 		"OLDEST thread first",
 		"DISTINCT body file per thread",
 	} {
@@ -7080,6 +7109,15 @@ func TestBuildPromptSquadLeaderMultiThreadCarvesOutNoAction(t *testing.T) {
 			t.Fatalf("obligation %q precedes the no_action scope sentence — it escapes the carve-out\n---\n%s", obligation, prompt)
 		}
 	}
+	for _, retired := range []string{
+		"OVERRIDES",
+		"post exactly one comment per run",
+		"multiple replies are required and correct",
+	} {
+		if strings.Contains(prompt, retired) {
+			t.Fatalf("leader multi-thread prompt leaked retired override text %q\n---\n%s", retired, prompt)
+		}
+	}
 	if strings.Contains(prompt, ". Post ONE reply per thread") {
 		t.Fatalf("leader multi-thread prompt still carries the unconditional imperative\n---\n%s", prompt)
 	}
@@ -7088,8 +7126,17 @@ func TestBuildPromptSquadLeaderMultiThreadCarvesOutNoAction(t *testing.T) {
 	ordinaryTask.IsLeaderTask = false
 	ordinaryTask.Agent = &AgentData{Name: "Reg", Instructions: "You are a regular agent."}
 	ordinary := BuildPrompt(ordinaryTask, "claude")
-	if !strings.Contains(ordinary, ". Post ONE reply per thread") {
+	if !strings.Contains(ordinary, ". Post ONE reply per thread — 2 in total.") {
 		t.Fatalf("ordinary multi-thread prompt missing the unconditional imperative\n---\n%s", ordinary)
+	}
+	for _, retired := range []string{
+		"OVERRIDES",
+		"post exactly one comment per run",
+		"multiple replies are required and correct",
+	} {
+		if strings.Contains(ordinary, retired) {
+			t.Fatalf("ordinary multi-thread prompt leaked retired override text %q\n---\n%s", retired, ordinary)
+		}
 	}
 	if strings.Contains(ordinary, "Unless your outcome is") || strings.Contains(ordinary, "skip this ENTIRE fan-out block") {
 		t.Fatalf("ordinary multi-thread prompt leaked the leader carve-out\n---\n%s", ordinary)

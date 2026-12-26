@@ -49,7 +49,7 @@ func TestCommentSelfMention_SourceIssueAndThread(t *testing.T) {
 					"trigger_comment_id": parentID,
 				})
 			}
-			dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1 AND id <> $2`, targetIssue, taskID)
+			dbfx.Cleanup(t, testutil.DeleteTasksWhere(`issue_id = $1 AND id <> $2`), targetIssue, taskID)
 			dbfx.Cleanup(t, `DELETE FROM comment WHERE issue_id = $1 AND source_task_id = $2`, targetIssue, taskID)
 			token := "mat_self_mention_" + taskID
 			dbfx.Insert(t, "task_token", testutil.Cols{

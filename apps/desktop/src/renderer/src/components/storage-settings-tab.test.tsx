@@ -254,6 +254,50 @@ describe("StorageSettingsTab", () => {
     expect(toast.success).not.toHaveBeenCalled();
   });
 
+  it("localizes the expected load failure and keeps raw detail for unexpected ones", async () => {
+    getStorage.mockResolvedValue({
+      ok: false,
+      code: "daemon_unavailable",
+      error: "Local daemon is not running and CLI is unavailable.",
+    });
+    const { unmount } = render(<StorageSettingsTab />);
+    expect(await screen.findByText("desktop.storage.error_daemon_unavailable")).toBeTruthy();
+    expect(screen.queryByText(/CLI is unavailable/)).toBeNull();
+    unmount();
+
+    getStorage.mockResolvedValue({ ok: false, error: "HTTP 500" });
+    render(<StorageSettingsTab />);
+    expect(await screen.findByText("HTTP 500")).toBeTruthy();
+  });
+
+  it("localizes cleanup and reveal errors reported by the main process", async () => {
+    cleanStorage.mockResolvedValueOnce({
+      ok: false,
+      code: "daemon_stopped",
+      error: "Start the local daemon to clean workspace directories.",
+    });
+    revealStoragePath.mockResolvedValueOnce({
+      ok: false,
+      code: "reveal_rejected",
+      error: "Path is outside managed workspaces root",
+    });
+
+    render(<StorageSettingsTab />);
+    await waitFor(() => expect(screen.getByText("MUL-10841")).toBeTruthy());
+
+    fireEvent.click(screen.getByRole("button", { name: /desktop\.storage\.clean_space/ }));
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(
+        'desktop.storage.toast_clean_failed:{"error":"desktop.storage.offline_notice"}',
+      ),
+    );
+
+    fireEvent.click(screen.getAllByRole("button", { name: "desktop.storage.action_reveal" })[0]!);
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith("desktop.storage.error_reveal_failed"),
+    );
+  });
+
   it("avoids duplicate CLI scan when daemon is offline on initial progressive load", async () => {
     getStorage.mockResolvedValue({ ok: true, report: sampleReport, source: "cli" });
 

@@ -10,6 +10,8 @@
  * then return without an adapter, producing a dead click on web. These tests
  * pin the no-adapter path for both chips.
  */
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { NavigationProvider } from "../../navigation/context";
@@ -177,5 +179,32 @@ describe("MentionView issue mention", () => {
     expect(defaultNotPrevented).toBe(false);
     expect(openInNewTab).toHaveBeenCalledWith(ISSUE_PATH, "MUL-7");
     expect(push).not.toHaveBeenCalled();
+  });
+});
+
+// #12498: plain-text inline NodeViews must sit on the text baseline like the
+// readonly renderer; only the chip mentions are vertically centered. The
+// shared `[data-node-view-wrapper]` rule used to center every wrapper, which
+// pushed `@Name` ~1.8px below the adjacent text in the editor.
+describe("MentionView line-box alignment", () => {
+  const wrapperOf = (el: HTMLElement) => el.parentElement as HTMLElement;
+
+  it("keeps plain-text member mentions on the baseline", () => {
+    renderMention({ type: "member", id: "u1", label: "Alice" }, makeAdapter());
+    expect(wrapperOf(screen.getByText("@Alice"))).not.toHaveClass("align-middle");
+  });
+
+  it("vertically centers issue and project chips, matching readonly content", () => {
+    renderMention({ type: "issue", id: "i1", label: "MUL-7" }, makeAdapter());
+    renderMention({ type: "project", id: PROJECT_ID, label: "Roadmap" }, makeAdapter());
+    expect(screen.getByTestId("issue-chip").closest(".inline")).toHaveClass("align-middle");
+    expect(screen.getByTestId("project-chip").closest(".inline")).toHaveClass("align-middle");
+  });
+
+  it("does not center every NodeView wrapper from the shared editor CSS", () => {
+    const css = readFileSync(join(__dirname, "../styles/shell.css"), "utf8");
+    const rule = css.match(/\.rich-text-editor \[data-node-view-wrapper\] \{([^}]*)\}/);
+    expect(rule).not.toBeNull();
+    expect(rule![1]).not.toMatch(/vertical-align/);
   });
 });

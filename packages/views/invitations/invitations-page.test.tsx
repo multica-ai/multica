@@ -81,14 +81,15 @@ import { ApiError } from "@multica/core/api";
 import { I18nProvider } from "@multica/core/i18n/react";
 import enCommon from "../locales/en/common.json";
 import enInvite from "../locales/en/invite.json";
+import zhInvite from "../locales/zh-Hans/invite.json";
 import { InvitationsPage, type InvitationsPageProps } from "./invitations-page";
 
-const TEST_RESOURCES = { en: { common: enCommon, invite: enInvite } };
+const TEST_RESOURCES = { en: { common: enCommon, invite: enInvite }, "zh-Hans": { invite: zhInvite } };
 
-function renderPage(props: InvitationsPageProps = {}) {
+function renderPage(props: InvitationsPageProps = {}, locale: "en" | "zh-Hans" = "en") {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
-    <I18nProvider locale="en" resources={TEST_RESOURCES}>
+    <I18nProvider locale={locale} resources={TEST_RESOURCES}>
       <QueryClientProvider client={client}>
         <InvitationsPage {...props} />
       </QueryClientProvider>
@@ -263,19 +264,34 @@ describe("InvitationsPage", () => {
     expect(navigate).not.toHaveBeenCalled();
   });
 
+  it("identifies a guest and explains how to join when the plan no longer includes guests", async () => {
+    listMyInvitations.mockResolvedValue([mkInvite("inv-1", "ws-1", "Acme", { role: "guest" })]);
+    acceptInvitation.mockRejectedValue(
+      new ApiError("server fallback", 403, "Forbidden", { code: "feature_locked", feature: "guests" }),
+    );
+    renderPage({}, "zh-Hans");
+    await screen.findByText("Alice 邀请你以访客身份加入");
+    fireEvent.click(within(row("Acme")).getByRole("button", { name: "加入" }));
+
+    await screen.findByText("Acme 需要恢复 Business 套餐才能添加访客。请联系邀请你的人。");
+    expect(screen.queryByText("server fallback")).toBeNull();
+    expect(navigate).not.toHaveBeenCalled();
+    expect(markOnboardingComplete).not.toHaveBeenCalled();
+  });
+
   it("explains a join the workspace's guest limit refused", async () => {
-    listMyInvitations.mockResolvedValue([mkInvite("inv-1", "ws-1", "Acme")]);
+    listMyInvitations.mockResolvedValue([mkInvite("inv-1", "ws-1", "Acme", { role: "guest" })]);
     acceptInvitation.mockRejectedValue(
       new ApiError("server fallback", 403, "Forbidden", { code: "guest_limit_reached" }),
     );
     renderPage();
-    await waitFor(() => screen.getByText("Acme"));
+    await screen.findByText("Alice invited you as a guest");
 
     fireEvent.click(within(row("Acme")).getByRole("button", { name: "Join" }));
 
     await waitFor(() =>
       expect(
-        screen.getByText("Acme has reached its guest limit. Ask an admin to add seats."),
+        screen.getByText("Acme has reached its guest limit. Ask an admin to remove a guest or revoke a pending guest invitation."),
       ).toBeInTheDocument(),
     );
     expect(screen.queryByText("server fallback")).toBeNull();
@@ -300,7 +316,38 @@ describe("InvitationsPage", () => {
 
     fireEvent.click(within(items[0]!).getByRole("button", { name: "Join" }));
     await waitFor(() => expect(navigate).toHaveBeenCalledWith("/beta/issues"));
-    expect(markOnboardingComplete).not.toHaveBeenCalled();
+  });
+
+  // The layout tour must not follow the invited flow, whatever the account's age.
+  it("records the invited flow for an already onboarded user before entering", async () => {
+    auth.user = { onboarded_at: "2026-01-01T00:00:00Z" };
+    listMyInvitations.mockResolvedValue([mkInvite("inv-1", "ws-1", "Acme")]);
+    listWorkspaces.mockResolvedValue([mkWs("ws-1", "acme")]);
+    renderPage();
+    await waitFor(() => screen.getByText("Acme"));
+
+    fireEvent.click(within(row("Acme")).getByRole("button", { name: "Join" }));
+
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith("/acme/issues"));
+    expect(markOnboardingComplete).toHaveBeenCalledWith({
+      completion_path: "invite_accept",
+      workspace_id: "ws-1",
+    });
+    expect(setUser.mock.invocationCallOrder[0]!).toBeLessThan(navigate.mock.invocationCallOrder[0]!);
+  });
+
+  it("lets an already onboarded user in when recording the invited flow fails", async () => {
+    auth.user = { onboarded_at: "2026-01-01T00:00:00Z" };
+    listMyInvitations.mockResolvedValue([mkInvite("inv-1", "ws-1", "Acme")]);
+    listWorkspaces.mockResolvedValue([mkWs("ws-1", "acme")]);
+    markOnboardingComplete.mockRejectedValue(new Error("boom"));
+    refreshMe.mockRejectedValue(new Error("network"));
+    renderPage();
+    await waitFor(() => screen.getByText("Acme"));
+
+    fireEvent.click(within(row("Acme")).getByRole("button", { name: "Join" }));
+
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith("/acme/issues"));
   });
 
   it("explains a linked invitation that can no longer be joined above the others", async () => {
@@ -312,6 +359,15 @@ describe("InvitationsPage", () => {
       expect(screen.getByText("This invitation has already been declined.")).toBeInTheDocument(),
     );
     expect(screen.getByText("Acme")).toBeInTheDocument();
+  });
+
+  it("asks for the invited account without revealing the recipient on a forbidden link", async () => {
+    listMyInvitations.mockResolvedValue([]);
+    getInvitation.mockRejectedValue(new ApiError("Private details", 403, "Forbidden"));
+    renderPage({ invitationId: "inv-9" });
+    expect(await screen.findByText(/Sign in with the invited account/)).toBeInTheDocument();
+    expect(screen.queryByText("Private details")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Join" })).toBeNull();
   });
 
   it("sends an onboarded user with nothing left to join back to the dashboard", async () => {

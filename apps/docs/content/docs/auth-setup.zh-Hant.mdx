@@ -8,6 +8,8 @@ import { Step, Steps } from "fumadocs-ui/components/steps";
 
 Multica 預設使用信箱驗證碼登入，也可以增加 Google OAuth。註冊限制只決定是否允許建立新帳號；除非同時配置了全實例訪問白名單 `ACCESS_ALLOWED_EMAILS`，否則既有使用者始終可以再次登入。
 
+使用者還可以用通行密鑰或驗證器應用保護自己的帳號，見[兩步驟驗證](/two-step-verification)。
+
 ## 信箱驗證碼
 
 使用者輸入信箱後，Multica 會傳送一個 6 位驗證碼（每個信箱每 60 秒最多傳送一次；重新申請會使先前未使用的驗證碼失效）。驗證碼 10 分鐘內有效，單次驗證碼最多允許 5 次校驗嘗試；同一信箱跨驗證碼連續失敗 10 次後會鎖定驗證 15 分鐘。驗證碼以繫結信箱的 HMAC-SHA256 摘要儲存（透過 `MULTICA_VERIFICATION_CODE_SECRET` 計算，未設定時從 `JWT_SECRET` 派生）。驗證成功後瀏覽器獲得登入 cookie。
@@ -59,7 +61,9 @@ SMTP_FROM_EMAIL=noreply@example.com
 |---|---|
 | 內網匿名 relay | `SMTP_PORT=25`，使用者名和密碼留空 |
 | STARTTLS | `SMTP_PORT=587`，預設會在伺服器支援時升級 TLS |
-| 隱式 TLS | `SMTP_PORT=465`，或顯式設定 `SMTP_TLS=implicit` |
+| 隱式 TLS | 設定 `SMTP_TLS=implicit`，或設定 `SMTP_PORT=465` 並將 `SMTP_TLS` 留空 |
+
+將 `SMTP_USERNAME` 留空即可略過驗證。遠端中繼需要驗證時，請使用 TLS。如果中繼宣告支援 `LOGIN` 但未列出 `PLAIN`，Multica 會直接使用 `LOGIN`。否則先用 `PLAIN`，僅當中繼明確拒絕這種驗證方式且支援 `LOGIN` 時才改用 `LOGIN` 重試。密碼錯誤不會觸發重試。
 
 如果沒有設定 `SMTP_FROM_EMAIL`，會回退到 `RESEND_FROM_EMAIL`。私有 CA 或自簽憑證需要把 CA 加入容器信任庫；`SMTP_TLS_INSECURE=true` 會跳過憑證校驗，只應在可信內網中臨時使用。
 
@@ -71,7 +75,7 @@ SMTP_EHLO_NAME=mail.example.com
 
 ### 無郵件服務時的行為
 
-伺服器仍可啟動，但驗證碼和邀請連結只會寫入日誌，不會傳送郵件。這種模式只適合本地開發。
+伺服器仍可啟動，但驗證碼和邀請連結會寫入日誌，不會傳送郵件。這種模式只適合本地開發。擁有者和管理員也可以在設定 → 成員複製待接受的[邀請連結](/members-roles)。
 
 啟動日誌會說明當前使用的是 `Resend API`、`SMTP relay` 還是 `DEV mode`。
 

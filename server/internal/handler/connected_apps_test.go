@@ -162,7 +162,7 @@ func newAppsFixture(t *testing.T, opts ...func(*connectedapps.Config)) *appsFixt
 			testPool.Exec(ctx, `DELETE FROM `+table+` WHERE workspace_id = $1`, testWorkspaceID)
 		}
 		testPool.Exec(ctx, `DELETE FROM inbox_item WHERE workspace_id = $1 AND type LIKE 'app\_%'`, testWorkspaceID)
-		testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE agent_id = $1`, agentID)
+		testPool.Exec(ctx, testutil.DeleteTasksWhere(`agent_id = $1`), agentID)
 	})
 
 	return &appsFixture{
@@ -263,6 +263,30 @@ func (f *appsFixture) legacyRequest(t *testing.T, scope, slug, tool, class strin
 		t.Fatal(err)
 	}
 	return f.h.requestResponse(req, parseUUID(testUserID), true)
+}
+
+// An integer ID above 2^53 does not fit a float64; the app must get the digits
+// the agent sent, at any depth.
+func TestConnectedApps_ToolArgumentsKeepLargeIntegers(t *testing.T) {
+	f := newAppsFixture(t)
+	if w := f.putAgentApps(t, testUserID, []map[string]string{{"toolkit_slug": "gmail", "account_scope": "personal", "level": "read"}}); w.Code != http.StatusOK {
+		t.Fatalf("UpdateAgentApps: %d %s", w.Code, w.Body.String())
+	}
+	args := map[string]any{"filter": map[string]any{"ids": []int64{1234567890123456789}}, "id": int64(9007199254740993)}
+	if _, text, isErr := f.gateway(t, f.token(t), "apps_run_tool", map[string]any{"tool": "GMAIL_FETCH_EMAILS", "arguments": args}); isErr {
+		t.Fatalf("call failed: %s", text)
+	}
+	calls := f.sdk.executions()
+	if len(calls) != 1 {
+		t.Fatalf("executions = %d, want 1", len(calls))
+	}
+	got, err := json.Marshal(calls[0].Arguments)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `{"filter":{"ids":[1234567890123456789]},"id":9007199254740993}`; string(got) != want {
+		t.Fatalf("app received %s, want %s", got, want)
+	}
 }
 
 func TestConnectedApps_LegacyApprovalResumes(t *testing.T) {
@@ -524,7 +548,7 @@ func TestConnectedApps_TeamImpactListsLiveAgents(t *testing.T) {
 		"owner_id": testUserID, "instructions": "", "archived_at": testutil.Raw("now()"),
 		"custom_env": testutil.Raw("'{}'::jsonb"), "custom_args": testutil.Raw("'[]'::jsonb"),
 	})
-	t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM agent WHERE id = $1`, archived) })
+	t.Cleanup(func() { testPool.Exec(context.Background(), testutil.DeleteAgentByID, archived) })
 	deleted := uuid.NewString()
 	for _, agentID := range []string{archived, deleted} {
 		dbfx.Exec(t, `INSERT INTO agent_app (workspace_id, agent_id, toolkit_slug, account_scope, level) VALUES ($1, $2, 'gmail', 'team', 'write')`, testWorkspaceID, agentID)

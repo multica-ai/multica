@@ -48,13 +48,29 @@ type ClientIdentity struct {
 	// Capabilities is the raw X-Client-Capabilities header captured at connect,
 	// so RPC handlers can honor the same capability gating as the HTTP path.
 	Capabilities string
+	// PersonalAccessToken is set when a mul_ personal access token
+	// authenticated the connection (nil for daemon tokens and sessions).
+	// RPCs replay it into each synthetic request, so a workspace-bound PAT
+	// stays bound to its workspace over WS as it is over HTTP (MUL-10994).
+	PersonalAccessToken *PersonalAccessToken
+}
+
+// PersonalAccessToken is the PAT metadata a connection keeps for its RPCs.
+type PersonalAccessToken struct {
+	TokenPrefix string
+	Scopes      []string
+	// WorkspaceID is the workspace the token is bound to; empty for a token
+	// that may reach every workspace its user belongs to.
+	WorkspaceID string
 }
 
 // RuntimeLease is the connection-scoped liveness state for one already
 // authenticated runtime. Ownership is immutable after the WebSocket upgrade;
 // only the last DB write and status advance as heartbeats are processed.
 type RuntimeLease struct {
-	mu sync.Mutex
+	// MachineKey is derived from the authorized row at connect, never from a frame.
+	MachineKey string
+	mu         sync.Mutex
 
 	workspaceID     string
 	status          string
@@ -213,6 +229,10 @@ type client struct {
 	// guarded by hbMu. See heartbeat_queue.go.
 	hbMu sync.Mutex
 	hb   heartbeatQueue
+
+	// capabilitiesSent records that an ack carrying the server capabilities
+	// was queued on this connection. Only the heartbeat worker touches it.
+	capabilitiesSent bool
 }
 
 // trySend delivers frame to the write pump without blocking and without ever
@@ -372,6 +392,11 @@ type Hub struct {
 
 	kindMu       sync.RWMutex
 	kindRecorder MessageKindRecorder
+
+	// taskWatchers are in-process task_available listeners keyed by runtime
+	// ID; see WatchTaskAvailable.
+	watchMu      sync.Mutex
+	taskWatchers map[string]map[chan struct{}]struct{}
 }
 
 func NewHub() *Hub {
@@ -389,6 +414,42 @@ func NewHub() *Hub {
 		byWorkspace:        make(map[string]map[*client]bool),
 		byUser:             make(map[string]map[*client]bool),
 		runtimeGoneSeenIDs: make(map[string]struct{}, runtimeGoneDedupCapacity),
+		taskWatchers:       make(map[string]map[chan struct{}]struct{}),
+	}
+}
+
+// WatchTaskAvailable lets an in-process runtime (the server's Qoder Cloud
+// bridge) receive the task_available hints a daemon would get over its
+// WebSocket, whether raised on this node or relayed from another one. Hints
+// coalesce: the channel holds at most one pending signal. Like every hint it
+// is best-effort, so the watcher still needs a fallback claim. stop
+// unsubscribes and may be called more than once.
+func (h *Hub) WatchTaskAvailable(runtimeID string) (signals <-chan struct{}, stop func()) {
+	ch := make(chan struct{}, 1)
+	h.watchMu.Lock()
+	if h.taskWatchers[runtimeID] == nil {
+		h.taskWatchers[runtimeID] = make(map[chan struct{}]struct{})
+	}
+	h.taskWatchers[runtimeID][ch] = struct{}{}
+	h.watchMu.Unlock()
+	return ch, func() {
+		h.watchMu.Lock()
+		defer h.watchMu.Unlock()
+		delete(h.taskWatchers[runtimeID], ch)
+		if len(h.taskWatchers[runtimeID]) == 0 {
+			delete(h.taskWatchers, runtimeID)
+		}
+	}
+}
+
+func (h *Hub) signalTaskWatchers(runtimeID string) {
+	h.watchMu.Lock()
+	defer h.watchMu.Unlock()
+	for ch := range h.taskWatchers[runtimeID] {
+		select {
+		case ch <- struct{}{}:
+		default:
+		}
 	}
 }
 
@@ -496,6 +557,13 @@ func (h *Hub) NotifyTaskSupplementAvailable(runtimeID, taskID string) {
 	h.notifyTask(protocol.EventDaemonTaskSupplementAvailable, runtimeID, taskID, "")
 }
 
+// NotifyTaskTerminal tells the daemon that owns runtimeID that taskID reached a
+// terminal state, so its cancellation watcher re-checks now instead of on its
+// next safety poll.
+func (h *Hub) NotifyTaskTerminal(runtimeID, taskID string) {
+	h.notifyTask(protocol.EventDaemonTaskTerminal, runtimeID, taskID, "")
+}
+
 // NotifyRuntimeProfilesChanged asks connected daemons in workspaceID to pull
 // runtime profiles after a create, update, disable, or delete.
 func (h *Hub) NotifyRuntimeProfilesChanged(workspaceID, profileID string) {
@@ -525,12 +593,15 @@ func (h *Hub) NotifyRuntimeGone(runtimeID string) {
 }
 
 func (h *Hub) notifyTask(eventType, runtimeID, taskID, eventID string) {
-	if h == nil || runtimeID == "" || (eventType == protocol.EventDaemonTaskSupplementAvailable && taskID == "") {
+	if h == nil || runtimeID == "" || (taskWakeupNeedsTaskID(eventType) && taskID == "") {
 		return
 	}
 	data, err := taskWakeupFrame(eventType, runtimeID, taskID)
 	if err != nil {
 		return
+	}
+	if eventType == protocol.EventDaemonTaskAvailable {
+		h.signalTaskWatchers(runtimeID)
 	}
 	delivered, deduped := h.notifyFrame(runtimeID, data, eventID)
 	if delivered {
@@ -657,12 +728,15 @@ func (h *Hub) DeliverDaemonRuntime(scopeID string, frame []byte, eventID string)
 		M.WakeupReceivedTotal.Add(1)
 	}
 	switch msg.Type {
-	case protocol.EventDaemonTaskAvailable, protocol.EventDaemonTaskSupplementAvailable:
+	case protocol.EventDaemonTaskAvailable, protocol.EventDaemonTaskSupplementAvailable, protocol.EventDaemonTaskTerminal:
 		var payload protocol.TaskAvailablePayload
-		if err := json.Unmarshal(msg.Payload, &payload); err != nil || payload.RuntimeID == "" || (msg.Type == protocol.EventDaemonTaskSupplementAvailable && payload.TaskID == "") {
+		if err := json.Unmarshal(msg.Payload, &payload); err != nil || payload.RuntimeID == "" || (taskWakeupNeedsTaskID(msg.Type) && payload.TaskID == "") {
 			slog.Debug("daemon websocket relay: invalid task wakeup payload", "type", msg.Type, "error", err, "scope_id", scopeID, "event_id", eventID)
 			M.WakeupDeliveredMiss.Add(1)
 			return
+		}
+		if msg.Type == protocol.EventDaemonTaskAvailable {
+			h.signalTaskWatchers(payload.RuntimeID)
 		}
 		delivered, deduped := h.notifyFrame(payload.RuntimeID, frame, eventID)
 		if delivered {
@@ -804,6 +878,13 @@ func (h *Hub) notifyUserFrame(userID string, data []byte, eventID string) (deliv
 		M.SlowEvictionsTotal.Add(int64(len(slow)))
 	}
 	return delivered, deduped
+}
+
+// taskWakeupNeedsTaskID reports whether a task-scoped hint is meaningless
+// without its task ID. Only daemon:task_available may omit it (a runtime-wide
+// "work may be claimable" nudge).
+func taskWakeupNeedsTaskID(eventType string) bool {
+	return eventType == protocol.EventDaemonTaskSupplementAvailable || eventType == protocol.EventDaemonTaskTerminal
 }
 
 func taskWakeupFrame(eventType, runtimeID, taskID string) ([]byte, error) {

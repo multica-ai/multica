@@ -1,14 +1,14 @@
 import { describe, expect, it, vi } from "vitest";
-import { fireEvent, screen } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { forwardRef, type ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { TimelineEntry } from "@multica/core/types";
 import { renderWithI18n } from "../../test/i18n";
 
 // Comment "more actions" menu layout, in four groups: respond (Reply, Add
-// reaction, Edit), act on the thread (Resolve, Create sub-issue), share (Open
-// in reading mode, Copy, Copy link), and Delete alone at the bottom. Edit and
-// Delete only show on comments the viewer may change.
+// reaction, Edit), act on the thread (Resolve, Create sub-issue), share (Copy,
+// Copy link), and Delete alone at the bottom. Edit and Delete only show on
+// comments the viewer may change.
 
 vi.mock("@multica/core/permissions", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@multica/core/permissions")>()),
@@ -126,6 +126,24 @@ async function openMenuLayout(index: number): Promise<string[]> {
 
 const agentAuthor = { actor_type: "agent", actor_id: "agent-1" } as const;
 
+it("keeps delete confirmation mounted until the close animation finishes", async () => {
+  renderThread(comment("root", null), []);
+  fireEvent.click(screen.getByRole("button", { name: "Comment actions" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Delete" }));
+  const dialog = await screen.findByRole("alertdialog");
+  const { promise: finished, resolve: finishExit } = Promise.withResolvers<void>();
+  const getAnimations = vi.fn(() => [{ finished }]);
+  Object.defineProperty(dialog, "getAnimations", { value: getAnimations });
+
+  fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(getAnimations).toHaveBeenCalled());
+  expect(dialog).toHaveAttribute("data-closed");
+  expect(dialog).toBeInTheDocument();
+
+  finishExit();
+  await waitFor(() => expect(dialog).not.toBeInTheDocument());
+});
+
 describe("CommentCard — actions menu layout", () => {
   it("groups the author's root menu as respond, act, share, delete", async () => {
     renderThread(comment("root", null), []);
@@ -138,7 +156,6 @@ describe("CommentCard — actions menu layout", () => {
       "Resolve thread",
       "Create sub-issue from here",
       SEPARATOR,
-      "Open in reading mode",
       "Copy",
       "Copy link",
       SEPARATOR,
@@ -158,7 +175,6 @@ describe("CommentCard — actions menu layout", () => {
       "Resolve thread with comment",
       "Create sub-issue from here",
       SEPARATOR,
-      "Open in reading mode",
       "Copy",
       "Copy link",
       SEPARATOR,
@@ -176,7 +192,6 @@ describe("CommentCard — actions menu layout", () => {
       "Resolve thread",
       "Create sub-issue from here",
       SEPARATOR,
-      "Open in reading mode",
       "Copy",
       "Copy link",
     ]);
@@ -194,7 +209,6 @@ describe("CommentCard — actions menu layout", () => {
       SEPARATOR,
       "Resolve thread",
       SEPARATOR,
-      "Open in reading mode",
       "Copy",
       "Copy link",
       SEPARATOR,
@@ -213,7 +227,6 @@ describe("CommentCard — actions menu layout", () => {
       SEPARATOR,
       "Resolve thread",
       SEPARATOR,
-      "Open in reading mode",
       "Copy",
       "Copy link",
     ]);
@@ -228,7 +241,6 @@ describe("CommentCard — actions menu layout", () => {
       SEPARATOR,
       "Create sub-issue from here",
       SEPARATOR,
-      "Open in reading mode",
       "Copy",
       "Copy link",
     ]);
@@ -251,7 +263,6 @@ describe("CommentCard — right-click", () => {
       "Edit",
       "Resolve thread",
       "Create sub-issue from here",
-      "Open in reading mode",
       "Copy",
       "Copy link",
       "Delete",
@@ -280,7 +291,6 @@ describe("CommentCard — menus opened inside a comment", () => {
       "Edit",
       "Resolve thread with comment",
       "Create sub-issue from here",
-      "Open in reading mode",
       "Copy",
       "Copy link",
       "Delete",
@@ -306,7 +316,6 @@ describe("CommentCard — pinning", () => {
       "Pin to top",
       "Create sub-issue from here",
       SEPARATOR,
-      "Open in reading mode",
       "Copy",
       "Copy link",
       SEPARATOR,

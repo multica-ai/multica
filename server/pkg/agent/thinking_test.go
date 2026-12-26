@@ -261,6 +261,7 @@ func TestParseCodexModelCatalog(t *testing.T) {
 					{"effort": "low", "description": "Fast"},
 					{"effort": "max", "description": "Maximum"},
 					{"effort": "ultra", "description": "Delegates"},
+					{"effort": "persistent"},
 					{"effort": "future", "description": "New CLI value"}
 				],
 				"service_tiers": [
@@ -343,7 +344,10 @@ func TestParseCodexModelCatalog(t *testing.T) {
 		}
 	}
 	if got[0].Thinking == nil || got[0].Thinking.DefaultLevel != "low" || !hasThinkingLevel(got[0].Thinking, "max") || !hasThinkingLevel(got[0].Thinking, "ultra") || !hasThinkingLevel(got[0].Thinking, "future") {
-		t.Errorf("unexpected per-model thinking catalog: %+v", got[0].Thinking)
+		t.Fatalf("unexpected per-model thinking catalog: %+v", got[0].Thinking)
+	}
+	if levels := got[0].Thinking.SupportedLevels; len(levels) < 4 || levels[3].Value != "persistent" || levels[3].Label != "Persistent" {
+		t.Fatalf("unexpected persistent level in %+v", levels)
 	}
 	if len(got[0].ServiceTiers) != 1 || got[0].ServiceTiers[0].ID != "priority" || got[0].ServiceTiers[0].Name != "Fast" {
 		t.Errorf("unexpected service-tier catalog: %+v", got[0].ServiceTiers)
@@ -558,12 +562,12 @@ func TestValidateCapabilitiesPassThroughUnverifiedCatalog(t *testing.T) {
 		}
 	}
 
-	// A verified catalog still decides: a listed model without the value, or a
-	// model it does not list, drops the value without an error.
+	// A listed model still decides. An omitted Codex model has unknown effort
+	// capabilities even when the catalog otherwise looks verified.
 	verified := func() (Catalog, error) { return Catalog{Models: []Model{listed}}, nil }
 	for _, model := range []string{"listed", "unlisted"} {
-		if ok, err := ValidateThinkingLevelWith(verified, "codex", model, "high"); ok || err != nil {
-			t.Errorf("verified catalog, model %q thinking: got (%v, %v), want (false, nil)", model, ok, err)
+		if ok, err := ValidateThinkingLevelWith(verified, "codex", model, "high"); ok || errors.Is(err, errUnverifiedCatalog) != (model == "unlisted") {
+			t.Errorf("verified catalog, model %q thinking: got (%v, %v), want unknown only for an unlisted model", model, ok, err)
 		}
 		if ok, err := ValidateServiceTierWith(verified, "codex", model, "priority"); ok || err != nil {
 			t.Errorf("verified catalog, model %q tier: got (%v, %v), want (false, nil)", model, ok, err)
@@ -1583,6 +1587,31 @@ func TestValidateThinkingLevel_ClaudeFallbackPassesSavedLevelThrough(t *testing.
 		ok, err := ValidateThinkingLevel(ctx, "claude", Command{Path: fakeClaude}, model, "ultra")
 		if ok || err != nil {
 			t.Errorf("model %q, level outside --help: got (%v, %v), want (false, nil)", model, ok, err)
+		}
+	}
+}
+
+// Codex app-server pinned effort to a fixed enum until 0.138.0-alpha.4; from then on
+// any advertised value is accepted and validated by Codex per model.
+func TestCodexCLIThinkingLevelsByVersion(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		version string
+		want    []string
+	}{
+		{version: "0.100.0", want: codexFixedEffortVocabulary},
+		{version: "0.137.0", want: codexFixedEffortVocabulary},
+		{version: "codex-cli 0.138.0-alpha.1", want: codexFixedEffortVocabulary},
+		{version: "codex-cli 0.138.0-alpha.3", want: codexFixedEffortVocabulary},
+		{version: "codex-cli 0.138.0-alpha.4", want: nil},
+		{version: "codex-cli 0.138.0-alpha.10", want: nil},
+		{version: "codex-cli 0.138.0-beta.1", want: nil},
+		{version: "0.138.0", want: nil},
+		{version: "codex-cli 0.139.0-alpha.1", want: nil},
+		{version: "0.167.2", want: nil},
+	} {
+		if got := codexCLIThinkingLevels(tc.version); !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("codexCLIThinkingLevels(%q) = %v, want %v", tc.version, got, tc.want)
 		}
 	}
 }

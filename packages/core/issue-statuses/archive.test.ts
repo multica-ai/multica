@@ -4,7 +4,6 @@ import { ApiError } from "../api/client";
 import { issueStatusArchiveConflictCount, createIssueStatusListStore } from "./archive";
 import { getIssueSurfaceViewStore } from "../issues/stores/surface-view-store";
 import { useActiveIssueViewStore } from "../issue-views/active-view-store";
-import { useIssuesScopeStore } from "../issues/stores/issues-scope-store";
 
 describe("archive precondition", () => {
   it("parses only a valid, structured in-use conflict", () => {
@@ -17,23 +16,22 @@ describe("archive precondition", () => {
 
   it("shows all matching work, including sub-issues and terminals, without changing a saved view", () => {
     const store = getIssueSurfaceViewStore("workspace:all");
-    store.setState({ statusFilters: ["todo"], priorityFilters: ["urgent"], projectFilters: ["p"], dateFilter: { field: "created_at", preset: "today" } as never,
+    store.setState({ assigneeTypeFilter: "agents", statusFilters: ["todo"], priorityFilters: ["urgent"], projectFilters: ["p"], dateFilter: { field: "created_at", preset: "today" } as never,
       hiddenStatuses: ["shipped"], listCollapsedStatuses: ["shipped"], showSubIssues: false, agentRunningFilter: true });
     const saved = getIssueSurfaceViewStore("view:v1");
     saved.setState({ statusFilters: ["backlog"] });
     useActiveIssueViewStore.getState().setActive("ws:workspace", "v1");
     useActiveIssueViewStore.getState().setActive("other:workspace", "v2");
-    useIssuesScopeStore.getState().setScope("issues", "agents");
     const previous = store.getState();
     const inspection = createIssueStatusListStore("shipped");
-    expect(inspection.getState()).toMatchObject({ statusFilters: ["shipped"], priorityFilters: [], projectFilters: [], dateFilter: null,
+    expect(inspection.getState()).toMatchObject({ assigneeTypeFilter: "all", statusFilters: ["shipped"], priorityFilters: [], projectFilters: [], dateFilter: null,
       hiddenStatuses: [], listCollapsedStatuses: [], showSubIssues: true, agentRunningFilter: false, viewMode: "list" });
     inspection.getState().toggleListCollapsed("shipped");
     expect(store.getState()).toBe(previous);
     expect(createIssueStatusListStore("shipped").getState().listCollapsedStatuses).toEqual([]);
     expect(useActiveIssueViewStore.getState().active["ws:workspace"]).toBe("v1");
     expect(useActiveIssueViewStore.getState().active["other:workspace"]).toBe("v2");
-    expect(useIssuesScopeStore.getState().scopes.issues).toBe("agents");
+    expect(store.getState().assigneeTypeFilter).toBe("agents");
     expect(saved.getState().statusFilters).toEqual(["backlog"]);
   });
 });

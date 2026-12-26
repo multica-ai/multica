@@ -14,6 +14,10 @@ type RecencyMap = Record<string, number>;
 const STORAGE_PREFIX = "multica:mention-recency:";
 const MAX_ENTRIES = 200;
 
+// Avoids re-parsing localStorage JSON multiple times per keystroke while still
+// reflecting external or test-driven localStorage writes immediately.
+const parsedCache = new Map<string, { raw: string | null; map: RecencyMap }>();
+
 function storageKey(workspaceId: string): string {
   return `${STORAGE_PREFIX}${workspaceId}`;
 }
@@ -30,22 +34,43 @@ function getStorage(): Storage | null {
 function readRecencyMap(workspaceId: string): RecencyMap {
   const storage = getStorage();
   if (!storage) return {};
-  const raw = storage.getItem(storageKey(workspaceId));
-  if (!raw) return {};
+  const key = storageKey(workspaceId);
+  let raw: string | null = null;
+  try {
+    raw = storage.getItem(key);
+  } catch {
+    return {};
+  }
+  const cached = parsedCache.get(key);
+  if (cached && cached.raw === raw) return cached.map;
+  if (!raw) {
+    const empty: RecencyMap = {};
+    parsedCache.set(key, { raw: null, map: empty });
+    return empty;
+  }
   try {
     const parsed = JSON.parse(raw);
-    if (parsed && typeof parsed === "object") return parsed as RecencyMap;
+    if (parsed && typeof parsed === "object") {
+      const map = parsed as RecencyMap;
+      parsedCache.set(key, { raw, map });
+      return map;
+    }
   } catch {
     // Corrupt entry — drop it on the next write rather than throwing.
   }
-  return {};
+  const empty: RecencyMap = {};
+  parsedCache.set(key, { raw, map: empty });
+  return empty;
 }
 
 function writeRecencyMap(workspaceId: string, map: RecencyMap): void {
   const storage = getStorage();
   if (!storage) return;
+  const key = storageKey(workspaceId);
+  const raw = JSON.stringify(map);
   try {
-    storage.setItem(storageKey(workspaceId), JSON.stringify(map));
+    storage.setItem(key, raw);
+    parsedCache.set(key, { raw, map });
   } catch {
     // Quota exceeded or storage disabled — silently skip.
   }
@@ -60,7 +85,7 @@ export function recordMentionUsage(
   item: Pick<MentionItem, "type" | "id">,
 ): void {
   if (!workspaceId) return;
-  const map = readRecencyMap(workspaceId);
+  const map = { ...readRecencyMap(workspaceId) };
   map[recencyKey(item)] = Date.now();
 
   // Lazy prune: keep the map bounded so it doesn't grow forever as members
@@ -84,17 +109,26 @@ export function getRecencyMap(workspaceId: string): RecencyMap {
   return readRecencyMap(workspaceId);
 }
 
-// Sorts user-type mention items (member/agent) by recency DESC, with an
-// alphabetical name fallback for items the user has never mentioned. Used to
-// merge the previously-separate member and agent buckets into a single list.
+// Sorts actor-type mention items (member/agent/squad) by recency DESC, with an
+// alphabetical name fallback for items the user has never mentioned. When
+// `runnableFirst` is set, selectable items precede disabled ones (e.g. agents
+// missing a runtime) on tied recency so unbound targets do not take empty-query
+// slots ahead of runnable ones.
 export function sortUserItemsByRecency(
   items: MentionItem[],
   recency: RecencyMap,
+  options?: { runnableFirst?: boolean },
 ): MentionItem[] {
+  const runnableFirst = options?.runnableFirst ?? false;
   return items.toSorted((a, b) => {
     const ra = recency[recencyKey(a)] ?? 0;
     const rb = recency[recencyKey(b)] ?? 0;
     if (ra !== rb) return rb - ra;
+    if (runnableFirst) {
+      const da = a.disabledReason ? 1 : 0;
+      const db = b.disabledReason ? 1 : 0;
+      if (da !== db) return da - db;
+    }
     return a.label.localeCompare(b.label);
   });
 }

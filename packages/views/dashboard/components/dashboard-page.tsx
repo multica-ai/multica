@@ -17,7 +17,10 @@ import {
   BILLING_WORKSPACE_SUBSCRIPTIONS_FLAG,
   DASHBOARD_HISTORY_365D_FLAG,
 } from "@multica/core/feature-flags";
-import { workspaceSubscriptionPricesOptions } from "@multica/core/billing";
+import {
+  workspaceSubscriptionPricesOptions,
+  workspaceSubscriptionSummaryOptions,
+} from "@multica/core/billing";
 import { useWorkspacePaths } from "@multica/core/paths";
 import type { Agent, Squad } from "@multica/core/types";
 import { agentListOptions, squadListOptions } from "@multica/core/workspace/queries";
@@ -193,12 +196,17 @@ export function DashboardPage() {
   const historyLimit = history.ready ? history.maxDays : undefined;
   const billingEnabled = useFeatureEnabled(BILLING_WORKSPACE_SUBSCRIPTIONS_FLAG, false);
   const workspacePaths = useWorkspacePaths();
-  const viewPlans = () => navigation.push(`${workspacePaths.settings()}?tab=billing`);
+  const viewPlans = () =>
+    navigation.push(`${workspacePaths.settings()}?tab=billing&from=dashboard_history_days`);
   // Plan labels on locked ranges come from the limits Cloud enforces; prices
   // are read only once a range is actually locked.
   const hasLockedRange = ranges.some((r) => !isRangeAllowed(r.days, history.maxDays));
   const { data: prices } = useQuery({
     ...workspaceSubscriptionPricesOptions(wsId),
+    enabled: billingEnabled && hasLockedRange && wsId.length > 0,
+  });
+  const { data: summary } = useQuery({
+    ...workspaceSubscriptionSummaryOptions(wsId),
     enabled: billingEnabled && hasLockedRange && wsId.length > 0,
   });
   const planLimits = prices?.planLimits ?? null;
@@ -675,26 +683,35 @@ export function DashboardPage() {
                 : tzLabel}
             </span>
           ) : null}
-          <TimeRangeFilter
-            days={days}
-            onChange={setSelectedDays}
-            maxDays={history.maxDays}
-            planForDays={(range) => planForRange(range, planLimits)}
-            onViewPlans={billingEnabled ? viewPlans : null}
-            ranges={ranges}
-          />
-          <ProjectFilter
-            projects={projects}
-            projectValue={projectValue}
-            onProjectChange={setProjectValue}
-          />
-          {squads.length > 0 ? (
-            <SquadFilter
-              squads={squads}
-              squadValue={squadValue}
-              onSquadChange={setSquadValue}
-            />
-          ) : null}
+          {!squadsQuery.isLoading && (
+            <>
+              <TimeRangeFilter
+                days={days}
+                onChange={setSelectedDays}
+                maxDays={history.maxDays}
+                planForDays={(range) =>
+                  planForRange(range, planLimits, {
+                    prices,
+                    humanMembers: summary?.humanMembers,
+                  })
+                }
+                onViewPlans={billingEnabled ? viewPlans : null}
+                ranges={ranges}
+              />
+              <ProjectFilter
+                projects={projects}
+                projectValue={projectValue}
+                onProjectChange={setProjectValue}
+              />
+              {squads.length > 0 ? (
+                <SquadFilter
+                  squads={squads}
+                  squadValue={squadValue}
+                  onSquadChange={setSquadValue}
+                />
+              ) : null}
+            </>
+          )}
           <IconButton
             label={t(($) => $.header.refresh)}
             tooltipSide="bottom"
@@ -710,7 +727,7 @@ export function DashboardPage() {
       <div
         ref={restoreScrollRef}
         data-tab-scroll-root="dashboard"
-        className="flex-1 overflow-y-auto"
+        className="flex-1 overflow-y-auto [scrollbar-gutter:stable_both-edges]"
       >
         <div className="mx-auto max-w-6xl p-6">
           <TabsContent value="usage" className="space-y-5">

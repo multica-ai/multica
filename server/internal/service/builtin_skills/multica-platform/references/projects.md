@@ -20,11 +20,7 @@ display metadata; it is context later injected into task briefs and
 Projects are durable context containers. Resources attached to a project can
 affect future agent tasks.
 
-```bash
-multica project list --output json
-multica project get <project-id> --output json
-multica project resource list <project-id> --output json
-```
+For inspection commands, see **CLI** below.
 
 Project progress counts issues: `scope` leaves out cancelled issues, `completed`
 is the done category, and `started` issues are tracked separately without adding
@@ -64,10 +60,21 @@ multica project progress <project-id> --output json   # scope/completed/started,
 multica project progress <project-id> --by label      # per-label breakdown table
 multica project activity <project-id> --output json   # issue changes in the project, newest first; page with --before <next_cursor>
 multica project create --title "<title>" --repo <github-url> --output json
+multica project create --title "<title>" --lead-agent <agent> --output json
+multica project create --title "<title>" --lead-agent <agent> --kickoff --checkin-every 1h --output json
 multica project create --title "<title>" --start-date 2026-03-01 --due-date 2026-03-31 --output json
 multica project update <project-id> --title "<title>" --output json
+multica project update <project-id> --lead-agent <agent> --output json
+multica project update <project-id> --clear-lead-agent --output json
 multica project update <project-id> --due-date 2026-04-15 --output json
 multica project update <project-id> --start-date "" --output json   # clear the start date
+multica project checkin get <project-id>                            # human-only: check-in status & next run
+multica project checkin run <project-id>                            # human-only: trigger a manual check-in now
+multica project checkin set <project-id> --enabled --every 1h --quiet-hours 23:00-08:00 --timezone Asia/Shanghai
+multica project checkin set <project-id> --no-quiet-hours
+multica project checkin set <project-id> --disabled
+multica project checkin silent <project-id> --note "<brief reason>" # during [PROJECT CHECK-IN] turns (alias: checkin-silent)
+multica project list --lead-agent <agent|none> --output json
 multica project status <project-id> in_progress --output json
 multica project list --archived --output json
 multica project archive <project-id> --output json
@@ -92,6 +99,15 @@ shortcuts. `project resource update` merges shortcut edits with the existing
 `--start-date` / `--due-date` are optional calendar days (`YYYY-MM-DD`, like
 issue dates). On `project update`, pass an empty string (`--start-date ""`) to
 clear a date; an unset flag leaves it untouched.
+
+`--lead-agent` is distinct from legacy `--lead` (project lead metadata):
+`--lead-agent` binds the Project's canonical Lead Agent and main chat session
+(requires the workspace's `multica_v1` workbench feature flag). Opening kickoff
+turns are off by default in the CLI; pass `--kickoff` to trigger one on creation
+or first-time binding. Unbinding requires `--clear-lead-agent`, which archives
+the main chat, cancels queued tasks, and disables proactive check-in. Proactive
+check-in presets are `30m`, `1h`, `4h`, and `1d`; `project checkin get` and
+`project checkin run` require a human credential.
 
 ## local_directory execution modes
 
@@ -261,10 +277,15 @@ issue inside a workflow needs none of them.
   workflow with `uses_default: true` when the project has none set.
 - One step: `multica workflow handoff set <workflow> <status-key>` with
   `--handler` (`none`, `project_lead`, `creator`, or a member/agent/squad),
-  `--instructions` / `--instructions-file`, `--next`, `--back`. Flags you do
-  not pass keep their current value. The change applies to every project on
-  that workflow; `--copy-for-project <project-id>` saves it on a copy only that
-  project uses.
+  `--instructions` / `--instructions-file`, `--next`, `--back`, or
+  `--route-by-instructions`. Flags you do not pass keep their current value,
+  except for routing. `--route-by-instructions` lets the handler pick the
+  next status from the instructions, which reference a status as
+  `{{status:<key>}}`. Only agent and squad handlers support it; a step saved
+  with any other handler loses it. Turning it on clears next and back;
+  passing `--next` or `--back` without it switches the step back to fixed
+  routes. The change applies to every project on that workflow;
+  `--copy-for-project <project-id>` saves it on a copy only that project uses.
 - Whole workflow: `multica workflow create|update --steps-file <json>`
   replaces all steps; `multica workflow delete` is refused for Default and for
   a workflow a project still uses.

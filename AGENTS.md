@@ -2,12 +2,20 @@
 
 Multica is a task management platform where people and agents collaborate on issues. Architecture boundaries, icon imports, visual/radius/focus/motion/typography tokens, dependency catalogs, test cache inputs, and SQL migration safety rules (no foreign keys/cascades, `CREATE [UNIQUE] INDEX CONCURRENTLY` in single-statement files, cleanup registration, `gofmt`) are enforced by ESLint, Go tests, and CI check scripts—run the checks below rather than relying on memory.
 
+## Engineering Restraint
+
+- **Challenge premises before building**: If a literal constraint drives disproportionate complexity, surface the trade-off and simpler alternative before designing around it.
+- **Reuse before inventing**: Prefer existing repo mechanisms and mature libraries over hand-rolled parsers, engines, or parallel/dual-written state machines.
+- **Simplify instead of recursive patching**: When fixing an edge case requires another defensive layer or state machine, step back and simplify the underlying rule rather than piling on patches.
+- **Match rigor to blast radius**: Be strict on migrations, persistence, auth, concurrency, and public APIs; keep UI polish and convenience features lean without speculative abstractions or unrequested internal shims.
+
 ## Scope and On-Demand References
 
 - Before editing `apps/mobile/`, read [apps/mobile/AGENTS.md](apps/mobile/AGENTS.md).
 - For naming, i18n glossary, or Chinese UI/docs copy, read [conventions.mdx](apps/docs/content/docs/developers/conventions.mdx) and [conventions.zh.mdx](apps/docs/content/docs/developers/conventions.zh.mdx).
-- For layout-changing UI motion (overlays, expand/collapse, list rows, drag and drop, content switches, indicators, value feedback), read [packages/ui/docs/motion.md](packages/ui/docs/motion.md) and attach a GIF + `scripts/motion/capture.mjs` output to the PR.
+- For layout-changing UI motion (overlays, expand/collapse, list rows, drag and drop, content switches, indicators, value feedback), read [packages/ui/docs/motion.md](packages/ui/docs/motion.md), reuse `@multica/ui` primitives + the 4-tier motion ladder (`100 / 150 / 200 / 260ms`, `ease-ui-out / ease-ui-in / ease-ui-spring`) enforced by `pnpm check:ui-motion`, and provide a GIF and `scripts/motion/capture.mjs` output for review. For internal PRs, keep both on the Multica issue.
 - To draw a missing icon in `@multica/ui/icons`, follow `.agents/skills/multica-icons/SKILL.md`.
+- When superseding a community PR or crediting an external contributor, add their ID-based GitHub noreply `Co-authored-by:` trailer to a branch commit via `scripts/co-author` (not only the PR description); see [CONTRIBUTING.md](CONTRIBUTING.md#crediting-co-authors).
 
 ## Package Boundaries
 
@@ -21,7 +29,7 @@ Dependency direction is `views -> core + ui` (`core` and `ui` stay independent);
 
 Run from repo root (`make up`/`make down` manage worktree environments via `.env.worktree`; run `make sqlc` after SQL changes):
 
-- Frontend (excluding mobile): `pnpm typecheck`, `pnpm lint`, `pnpm test`, `pnpm check:ui-tokens`
+- Frontend (excluding mobile): `pnpm typecheck`, `pnpm lint`, `pnpm test`, `pnpm check:ui-tokens`, `pnpm check:ui-motion`
 - `.github/` or `scripts/`: `pnpm test:scripts` (plus `bash scripts/<name>.test.sh` for edited shell scripts)
 - Go backend: `make test` (or `cd server && go test ./internal/migrations ./cmd/migrate` for migrations)
 - Combined: `make check`; E2E: `pnpm exec playwright test`
@@ -54,6 +62,7 @@ Run from repo root (`make up`/`make down` manage worktree environments via `.env
 ### Testing
 - Colocate tests by layer (`core`, `views`, `apps`, `e2e/`, `server`). DOM-free `.test.ts` files start with `// @vitest-environment node` (unless it switches the code under test to an SSR path).
 - DB-backed Go tests share one database across parallel packages: when code scans across workspaces (sweeps, outbox, GC), assert on your fixture's own rows/IDs, never on global totals or result length. Keep `cmd/migrate` tests in the bounded batch.
+- Other packages write the same tables while your test runs: scope fault-injection triggers to your fixture's rows, never rename or drop shared tables, and don't put short wall-clock deadlines on DB-backed correctness flows (use `t.Context()`; `go test -timeout` bounds a hang) — a loaded CI runner can stall for a minute.
 - Default tests must never resolve or execute user-installed agent CLIs (pass fake/missing paths; add new default CLI names to `scripts/agent-cli-command-names.txt`). Real-agent smoke tests require `-tags=agentintegration` and `MULTICA_RUN_REAL_AGENT_SMOKE=1` and explicit authorization.
 
 ### Docs Sync & Feature Flags
@@ -62,4 +71,6 @@ Run from repo root (`make up`/`make down` manage worktree environments via `.env
 
 ## Public Repository Writing
 
-This repository is public and history on `main` is permanent. Write PR titles/descriptions, commit messages, code comments (English only), tests, fixtures, docs, and screenshots strictly from what a reader can verify from the code and published product. Reference internal tracking issues by key (`MUL-xxx`) only; never include unpublished business details (pricing, plan limits, costs, vendor terms, customers, roadmap), production data, private repo internals, internal hosts/paths, or exploit steps for unpatched vulnerabilities (use [SECURITY.md](SECURITY.md)). Keep changes scoped without speculative complexity or unrequested internal compatibility shims; follow `.github/PULL_REQUEST_TEMPLATE.md` and attach screenshots/recordings for UI changes.
+This repository is public and history on `main` is permanent. Write PR titles/descriptions, commit messages, code comments (English only), tests, fixtures, docs, and screenshots strictly from what a reader can verify from the code and published product. Reference internal tracking issues by key (`MUL-xxx`) only; never include unpublished business details (pricing, plan limits, costs, vendor terms, customers, roadmap), production data, private repo internals, internal hosts/paths, or exploit steps for unpatched vulnerabilities (use [SECURITY.md](SECURITY.md)). Follow `.github/PULL_REQUEST_TEMPLATE.md` and the [visual evidence guidelines](CONTRIBUTING.md#screenshots-and-recordings). For internal PRs, put UI screenshots and recordings on the Multica issue. Skip GitHub uploads and never block review or merge on missing GitHub attachments. External UI PRs still require evidence on GitHub.
+
+**Before the first upload**, inspect every screenshot and watch each GIF and recording in full to verify that only synthetic data appears, including in sidebars, notifications, and filenames.

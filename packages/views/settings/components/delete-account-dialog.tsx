@@ -509,7 +509,7 @@ function ReviewBody({
       ) : null}
 
       {blockers.length > 0 ? (
-        <section className="space-y-2 rounded-lg border border-destructive/40 px-3 py-2.5">
+        <section className="space-y-2 rounded-lg border border-destructive/40 p-3">
           <h3 className="flex items-center gap-1.5 text-body font-medium text-destructive">
             <AlertTriangle className="size-4" aria-hidden="true" />
             {t(($) => $.account.delete.dialog.blockers_title)}

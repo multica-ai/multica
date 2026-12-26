@@ -95,19 +95,25 @@ multica version
 
 ---
 
-## Step 3: Log in
+## Step 3: Connect to Multica
 
-Run:
+Run these commands from a terminal on the user's machine. A Multica-managed agent run cannot change the user's CLI profile or start the daemon. Make sure at least one [supported coding tool](https://multica.ai/docs/install-agent-runtime) is installed and signed in.
+
+Set up a new Multica Cloud profile with this command.
 
 ```bash
-multica login
+multica setup
 ```
 
-**Important:** This command opens a browser window for OAuth authentication. Tell the user:
+For a self-hosted instance, use `multica setup self-host`. For a remote service, supply both the API and web addresses.
 
-> "A browser window will open for Multica login. Please complete the authentication in your browser, then come back here."
+```bash
+multica setup self-host --server-url https://api.example.com --app-url https://app.example.com
+```
 
-Wait for the command to complete. It will automatically discover and watch all workspaces the user belongs to.
+`setup` saves the addresses, opens a browser for the user to approve sign-in, discovers workspaces, and starts the daemon. Over SSH, add `--remote` to the setup command. Have the user open the printed URL on a device that can reach the web app and paste the one-time code into the original terminal.
+
+If the profile already points to the right server and web app, `multica login` or `multica login --remote` signs in again without running setup. To use a [personal access token](https://multica.ai/docs/auth-tokens#personal-access-tokens), have the user run `multica login --token` and enter it at the prompt.
 
 Verify:
 
@@ -117,13 +123,9 @@ multica auth status
 
 Expected output should show the authenticated user and server URL.
 
-**If login fails:**
-- If no browser is available (headless environment), the user can generate a Personal Access Token at `https://multica.ai/settings?tab=tokens` and run: `multica login --token <mul_...>` (use `--token=` with an empty value to be prompted interactively).
-- If the server URL needs to be customized: `multica config set server_url <url>` before logging in.
-
 ---
 
-## Step 4: Start the daemon
+## Step 4: Check the daemon and start it if needed
 
 First, check if the daemon is already running:
 

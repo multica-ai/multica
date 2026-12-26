@@ -25,6 +25,7 @@ import {
   ListTree,
   User,
   UserPen,
+  Users,
   X,
 } from "@multica/ui/icons";
 import { useQuery } from "@tanstack/react-query";
@@ -228,6 +229,7 @@ export function useFilterChips(
   const resolveStatusLabel = useStatusLabel(wsId);
   const { categoryOf, colorOf, iconOf } = useIssueStatuses(wsId);
 
+  const assigneeTypeFilter = useViewStore((s) => s.assigneeTypeFilter);
   const statusFilters = useViewStore((s) => s.statusFilters);
   const priorityFilters = useViewStore((s) => s.priorityFilters);
   const assigneeFilters = useViewStore((s) => s.assigneeFilters);
@@ -318,6 +320,7 @@ export function useFilterChips(
     const raw = baseline.raw;
     const otherNegations = s.negatedFilters.filter((d) => d !== dimension);
     const current: FilterSnapshot = {
+      assigneeTypeFilter: s.assigneeTypeFilter,
       statusFilters: s.statusFilters,
       priorityFilters: s.priorityFilters,
       assigneeFilters: s.assigneeFilters,
@@ -434,6 +437,16 @@ export function useFilterChips(
   }
 
   const chips: FilterChip[] = [];
+
+  if (assigneeTypeFilter !== "all" && assigneeTypeFilter !== baseline?.assigneeType) {
+    chips.push({
+      key: "assigneeType",
+      icon: <Users className={CHIP_ICON_CLASS} />,
+      label: t(($) => $.save_view.scope_label_workspace),
+      value: t(($) => $.save_view[assigneeTypeFilter === "members" ? "variant_members" : "variant_agents"]),
+      onRemove: () => store.getState().setAssigneeTypeFilter(baseline?.assigneeType ?? "all"),
+    });
+  }
 
   const [onlyStatus] = deltaStatus;
   if (deltaStatus.length > 0) {

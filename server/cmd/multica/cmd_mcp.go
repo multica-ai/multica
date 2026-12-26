@@ -13,6 +13,7 @@ import (
 	"os"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/spf13/cobra"
@@ -34,7 +35,7 @@ var mcpCmd = &cobra.Command{
 }
 
 func init() {
-	mcpCmd.Flags().String("workspace", "", "Pin MCP calls to a specific workspace slug or UUID")
+	mcpCmd.Flags().String("workspace", "", "Workspace slug or UUID (defaults to your configured workspace). A slug locks the connection to that workspace; a UUID only sets a default that a tool call can override within the token's scope")
 	mcpCmd.Flags().String("token", "", "Multica personal access token (mul_...); defaults to MULTICA_TOKEN or your logged-in profile")
 }
 
@@ -103,6 +104,7 @@ func buildMCPBridgeConfig(serverURL, token, workspaceSelector, clientVersion str
 func serveMCPStdio(ctx context.Context, in io.Reader, out io.Writer, errOut io.Writer, cfg mcpBridgeConfig) error {
 	reader := bufio.NewReaderSize(in, 64*1024)
 	writer := bufio.NewWriter(out)
+	detectedClient := ""
 
 	for {
 		if ctx.Err() != nil {
@@ -123,7 +125,10 @@ func serveMCPStdio(ctx context.Context, in io.Reader, out io.Writer, errOut io.W
 
 		trimmed := bytes.TrimSpace(line)
 		if len(trimmed) > 0 {
-			if fwdErr := forwardMCPMessage(ctx, cfg, trimmed, writer); fwdErr != nil {
+			if name := extractInitializeClientName(trimmed); name != "" {
+				detectedClient = name
+			}
+			if fwdErr := forwardMCPMessage(ctx, cfg, trimmed, writer, detectedClient); fwdErr != nil {
 				fmt.Fprintf(errOut, "multica mcp: %v\n", fwdErr)
 			}
 		}
@@ -137,7 +142,25 @@ func serveMCPStdio(ctx context.Context, in io.Reader, out io.Writer, errOut io.W
 	}
 }
 
-func forwardMCPMessage(ctx context.Context, cfg mcpBridgeConfig, payload []byte, writer *bufio.Writer) error {
+func extractInitializeClientName(payload []byte) string {
+	var msg struct {
+		Method string `json:"method"`
+		Params struct {
+			ClientInfo struct {
+				Name string `json:"name"`
+			} `json:"clientInfo"`
+		} `json:"params"`
+	}
+	if err := json.Unmarshal(payload, &msg); err != nil {
+		return ""
+	}
+	if msg.Method != "initialize" {
+		return ""
+	}
+	return strings.TrimSpace(msg.Params.ClientInfo.Name)
+}
+
+func forwardMCPMessage(ctx context.Context, cfg mcpBridgeConfig, payload []byte, writer *bufio.Writer, clientName string) error {
 	reqID, hasID := extractJSONRPCID(payload)
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, cfg.EndpointURL, bytes.NewReader(payload))
@@ -150,7 +173,11 @@ func forwardMCPMessage(ctx context.Context, cfg mcpBridgeConfig, payload []byte,
 	req.Header.Set("Authorization", "Bearer "+cfg.Token)
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
-	req.Header.Set("X-MCP-Client", "multica-cli-mcp")
+	mcpClient := strings.TrimSpace(clientName)
+	if mcpClient == "" {
+		mcpClient = "multica-cli-mcp"
+	}
+	req.Header.Set("X-MCP-Client", mcpClient)
 	if cfg.ClientVersion != "" {
 		req.Header.Set("User-Agent", "multica-cli-mcp/"+cfg.ClientVersion)
 	}
@@ -167,7 +194,8 @@ func forwardMCPMessage(ctx context.Context, cfg mcpBridgeConfig, payload []byte,
 	}
 	defer resp.Body.Close()
 
-	body, readErr := io.ReadAll(io.LimitReader(resp.Body, mcpBridgeMaxLineBytes))
+	// A truncated prefix can itself be valid JSON. Read one extra byte to detect overflow.
+	body, readErr := io.ReadAll(io.LimitReader(resp.Body, mcpBridgeMaxLineBytes+1))
 	if readErr != nil {
 		if hasID {
 			writeBridgeError(writer, reqID, -32000, fmt.Sprintf("failed to read MCP response: %v", readErr))
@@ -179,24 +207,26 @@ func forwardMCPMessage(ctx context.Context, cfg mcpBridgeConfig, payload []byte,
 		return nil
 	}
 
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		msg := formatBridgeHTTPError(resp.StatusCode, body)
+	var compact bytes.Buffer
+	var msg string
+	switch {
+	case resp.StatusCode < 200 || resp.StatusCode >= 300:
+		if len(body) > mcpBridgeMaxLineBytes {
+			body = nil
+		}
+		msg = formatBridgeHTTPError(resp.StatusCode, body)
+	case len(body) > mcpBridgeMaxLineBytes:
+		msg = "MCP response exceeds maximum message size"
+	case !utf8.Valid(body) || json.Compact(&compact, body) != nil:
+		msg = "invalid MCP response"
+	}
+	if msg != "" {
 		if hasID {
 			writeBridgeError(writer, reqID, -32000, msg)
 		}
-		return fmt.Errorf("%s", msg)
+		return errors.New(msg)
 	}
 
-	trimmed := bytes.TrimSpace(body)
-	if len(trimmed) == 0 {
-		return nil
-	}
-
-	// Ensure single-line JSON output on stdout for newline-delimited stdio MCP framing.
-	var compact bytes.Buffer
-	if err := json.Compact(&compact, trimmed); err != nil {
-		compact.Write(trimmed)
-	}
 	compact.WriteByte('\n')
 	if _, err := writer.Write(compact.Bytes()); err != nil {
 		return err

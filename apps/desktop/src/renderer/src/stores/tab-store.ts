@@ -176,7 +176,7 @@ interface TabStore {
 
   /**
    * Bumped by reloadActiveTab. The ActiveTabHost keys its subtree on
-   * `${activeTabId}:${mountGeneration}` so a bump force-remounts the whole
+   * `${workspaceSlug}:${mountGeneration}` so a bump force-remounts the whole
    * page tree (RFC: reload is a remount, never router.revalidate()).
    * Deliberately NOT persisted.
    */
@@ -346,6 +346,10 @@ export function splitTabUrl(url: string): { pathname: string; suffix: string } {
         : Math.min(searchIdx, hashIdx);
   if (cut === -1) return { pathname: url, suffix: "" };
   return { pathname: url.slice(0, cut), suffix: url.slice(cut) };
+}
+
+export function isIssueDraftPath(url: string): boolean {
+  return /^\/[^/]+\/compose\/[^/?#]+$/.test(url);
 }
 
 /**
@@ -603,7 +607,7 @@ function withBrowsingVisit(
   options: BrowsingVisitOptions = {},
 ): WorkspaceTabGroup {
   const clean = sanitizeTabPath(url);
-  if (!clean || workspaceSlugForPath(clean) !== slug) return group;
+  if (!clean || workspaceSlugForPath(clean) !== slug || isIssueDraftPath(clean)) return group;
   const historyKey = browsingHistoryKeyForUrl(clean);
   const replacedHistoryKey = options.replacedUrl
     ? browsingHistoryKeyForUrl(options.replacedUrl)

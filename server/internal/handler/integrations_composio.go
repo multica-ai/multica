@@ -195,6 +195,9 @@ func (h *Handler) GetComposioConnectionImpact(w http.ResponseWriter, r *http.Req
 	} else if remote, rerr := h.remotePersonalConnection(ctx, connUUID, userUUID); rerr == nil {
 		// Personal remote app accounts are disconnected through this API too.
 		slug, workspaceID = remote.AppSlug, remote.WorkspaceID
+	} else if larkConn, lerr := h.larkPersonalConnection(ctx, connUUID, userUUID); lerr == nil {
+		// Personal native Lark CLI app accounts share the same disconnect flow.
+		slug, workspaceID = larkConn.AppSlug, larkConn.WorkspaceID
 	} else {
 		writeError(w, http.StatusNotFound, "composio connection not found")
 		return
@@ -341,6 +344,10 @@ func (h *Handler) DeleteComposioConnection(w http.ResponseWriter, r *http.Reques
 		// Personal remote app accounts are listed with these and removed
 		// through the same endpoint.
 		_, err = h.ConnectedApps.DisconnectRemote(r.Context(), connUUID, connectedapps.ScopePersonal, userUUID)
+	}
+	if errors.Is(err, composio.ErrConnectionNotFound) && h.ConnectedApps != nil {
+		// Personal native Lark CLI app accounts are removed here too.
+		_, err = h.ConnectedApps.DisconnectLark(r.Context(), connUUID, connectedapps.ScopePersonal, userUUID)
 	}
 	if err != nil {
 		if errors.Is(err, composio.ErrConnectionNotFound) {

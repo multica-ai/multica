@@ -1,8 +1,8 @@
-import { AlarmClock, BellOff, Blocks, CircleDot, CodeXml, Command, FileText, Flag, Folder, FolderKanban, Gauge, Globe, History, Inbox, KeyRound, Layers, ListChecks, ListPlus, Lock, MessageSquarePlus, Mic, Monitor, Palette, PanelLeft, PanelRight, Pin, Quote, Server, Sparkles, Target, Terminal, Undo2, Users, WeChat, Workflow, type IconComponent } from "@multica/ui/icons";
+import { AlarmClock, BellOff, Blocks, CalendarDays, CircleDot, CircleHelp, CirclePause, CodeXml, Command, CreditCard, FileText, Flag, Folder, FolderKanban, Gauge, Globe, History, Inbox, KeyRound, Layers, ListChecks, ListPlus, Lock, MessageSquarePlus, Mic, Monitor, Palette, PanelLeft, PanelRight, Pin, Plug, Quote, Server, Sparkles, SquarePlus, Target, Terminal, Undo2, Users, WeChat, Workflow, type IconComponent } from "@multica/ui/icons";
 import type { SupportedLocale } from "@multica/core/i18n";
 import type { WorkspacePaths } from "@multica/core/paths";
 import type { ReleaseStamp } from "@multica/core/whats-new";
-import { ANNOTATIONS_HERO, BLOCK_EDITING_HERO, CHAT_STEERING_HERO, CHAT_WAKEUP_HERO, DOCS_HERO, ENVIRONMENTS_HERO, INBOX_TABS_HERO, INBOX_TRIAGE_HERO, ISSUE_RELATIONS_HERO, PINNED_COMMENTS_HERO, PROJECT_FOLDERS_HERO, PROJECT_OVERVIEW_HERO, QUICK_SWITCH_HERO, SNOOZE_HERO, THEMES_HERO, VOICE_HERO, WEIXIN_HERO, type WhatsNewHero } from "./heroes";
+import { AGENT_QUESTIONS_HERO, ANNOTATIONS_HERO, BILLING_HERO, BLOCK_EDITING_HERO, CHAT_STEERING_HERO, CHAT_WAKEUP_HERO, CREATE_ISSUE_HERO, DOCS_HERO, ENVIRONMENTS_HERO, FILE_SPLIT_HERO, INBOX_TABS_HERO, INBOX_TRIAGE_HERO, ISSUE_RELATIONS_HERO, MULTICA_MCP_HERO, NATURAL_DATES_HERO, PINNED_COMMENTS_HERO, PROJECT_FOLDERS_HERO, PROJECT_OVERVIEW_HERO, QUICK_SWITCH_HERO, SKILL_TRIGGER_HERO, SNOOZE_HERO, THEMES_HERO, VOICE_HERO, WEIXIN_HERO, WORKFLOW_ROUTING_HERO, type WhatsNewHero } from "./heroes";
 
 export interface HighlightCopy {
   title: string;
@@ -51,6 +51,603 @@ export type CompleteWhatsNewRelease = Omit<WhatsNewRelease, "highlights"> & {
 };
 
 export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
+  {
+    version: "0.17.2",
+    date: "2026-12-23",
+    highlights: [
+      {
+        id: "create-issue-dialog",
+        icon: SquarePlus,
+        hero: CREATE_ISSUE_HERO,
+        copy: {
+          en: {
+            title: "Create an issue without a title",
+            body: "Open New issue, pick a member, agent, or squad next to Assign to, and describe what you need. Leave the title blank and Multica fills it in from your description.",
+          },
+          "zh-Hans": {
+            title: "新建任务，标题可以留空",
+            body: "打开「新建任务」，在「指派给」旁选择成员、智能体或小队，然后直接写描述。标题留空时，Multica 会根据描述自动补上。",
+          },
+          "zh-Hant": {
+            title: "新建任務，標題可以留空",
+            body: "打開「新建任務」，在「指派給」旁選擇成員、AI 代理或小隊，然後直接寫描述。標題留空時，Multica 會根據描述自動補上。",
+          },
+          ja: {
+            title: "タイトルなしでタスクを作成",
+            body: "「新規タスク」を開き、「担当者」の横でメンバー、エージェント、スクワッドを選んで、内容を説明欄に書きます。タイトルを空欄にすると、説明をもとに Multica が付けます。",
+          },
+          ko: {
+            title: "제목 없이 태스크 만들기",
+            body: "'새 태스크'를 열고 '담당자' 옆에서 멤버, 에이전트, 스쿼드를 고른 뒤 필요한 내용을 설명에 적으세요. 제목을 비워 두면 Multica가 설명을 바탕으로 채워 줍니다.",
+          },
+          fr: {
+            title: "Créez une tâche sans titre",
+            body: "Ouvrez Nouvelle tâche, choisissez un membre, un agent ou un squad à côté de Assigner à, puis décrivez votre besoin. Si le titre reste vide, Multica le remplit à partir de la description.",
+          },
+          es: {
+            title: "Crea una tarea sin título",
+            body: "Abre Nueva tarea, elige un miembro, un agente o un squad junto a Asignar a y describe lo que necesitas. Si dejas el título vacío, Multica lo completa a partir de la descripción.",
+          },
+          ru: {
+            title: "Создавайте задачи без названия",
+            body: "Откройте «Новая задача», выберите участника, агента или команду рядом с «Назначить» и опишите, что нужно сделать. Если оставить название пустым, Multica заполнит его по описанию.",
+          },
+          "pt-BR": {
+            title: "Crie uma tarefa sem título",
+            body: "Abra Nova tarefa, escolha um membro, agente ou squad ao lado de Atribuir a e descreva o que precisa. Se o título ficar vazio, o Multica o preenche com base na descrição.",
+          },
+        },
+      },
+    ],
+  },
+  {
+    version: "0.17.1",
+    date: "2026-12-21",
+    highlights: [
+      {
+        id: "files-beside-conversation",
+        icon: PanelRight,
+        hero: FILE_SPLIT_HERO,
+        copy: {
+          en: {
+            title: "Read files beside the conversation",
+            body: "In a wide window, open a Markdown or PDF attachment in Chat or an issue and it opens next to the discussion, so you can keep replying. Enlarge an image and click Write a reply to answer from there.",
+          },
+          "zh-Hans": {
+            title: "在对话旁阅读文件",
+            body: "窗口够宽时，在聊天或任务中打开 Markdown 或 PDF 附件，文件会在讨论旁展开，可以边看边回复。放大图片后点「写回复」，就能在图片下方直接回复。",
+          },
+          "zh-Hant": {
+            title: "在對話旁閱讀檔案",
+            body: "視窗夠寬時，在聊天或任務中開啟 Markdown 或 PDF 附件，檔案會在討論旁展開，可以邊看邊回覆。放大圖片後點選「寫回覆」，就能在圖片下方直接回覆。",
+          },
+          ja: {
+            title: "会話の横でファイルを読む",
+            body: "ウィンドウが広いときにチャットやタスクで Markdown や PDF の添付ファイルを開くと、会話の横に表示され、読みながら返信できます。画像を拡大して「返信を書く」をクリックすると、その場で返信できます。",
+          },
+          ko: {
+            title: "대화 옆에서 파일 읽기",
+            body: "창이 넓을 때 채팅이나 태스크에서 Markdown 또는 PDF 첨부 파일을 열면 대화 옆에 열려, 읽으면서 답할 수 있습니다. 이미지를 확대하고 '답장 작성'을 누르면 그 자리에서 답장할 수 있습니다.",
+          },
+          fr: {
+            title: "Lisez les fichiers à côté de la conversation",
+            body: "Dans une fenêtre assez large, une pièce jointe Markdown ou PDF ouverte dans une discussion ou une tâche s'affiche à côté des échanges, et vous pouvez continuer à répondre. Agrandissez une image et cliquez sur Répondre pour répondre depuis l'image.",
+          },
+          es: {
+            title: "Lee archivos junto a la conversación",
+            body: "En una ventana amplia, abre un adjunto Markdown o PDF en un chat o una tarea y se mostrará junto a la conversación para que sigas respondiendo. Amplía una imagen y haz clic en Responder para contestar desde ahí.",
+          },
+          ru: {
+            title: "Читайте файлы рядом с обсуждением",
+            body: "В широком окне вложение Markdown или PDF из чата или задачи открывается рядом с обсуждением, и можно отвечать, не закрывая его. Увеличьте изображение и нажмите «Написать ответ», чтобы ответить прямо под ним.",
+          },
+          "pt-BR": {
+            title: "Leia arquivos ao lado da conversa",
+            body: "Em uma janela larga, abra um anexo Markdown ou PDF no chat ou em uma tarefa e ele aparece ao lado da conversa, para você continuar respondendo. Amplie uma imagem e clique em Responder para responder dali.",
+          },
+        },
+      },
+      {
+        id: "natural-dates",
+        icon: CalendarDays,
+        hero: NATURAL_DATES_HERO,
+        copy: {
+          en: {
+            title: "Type dates in plain words",
+            body: "When you snooze, set a due date, or pick a wakeup time, type something like fri 3pm, next week, or dec 25. The time it means shows up right away; press Enter to use it.",
+          },
+          "zh-Hans": {
+            title: "用日常说法输入日期",
+            body: "延后、设置截止日期或选择唤醒时间时，直接输入「周五下午3点」「下周」或 dec 25 这样的说法，下方会立即显示对应时间，按 Enter 即可使用。",
+          },
+          "zh-Hant": {
+            title: "用日常說法輸入日期",
+            body: "延後、設定截止日期或選擇喚醒時間時，直接輸入「週五下午3點」「下週」或 dec 25 這樣的說法，下方會立即顯示對應時間，按 Enter 即可使用。",
+          },
+          ja: {
+            title: "日付を普段の言葉で入力",
+            body: "スヌーズ、期限、ウェイクアップの時刻を設定するときに、fri 3pm、next week、dec 25 のように入力できます。該当する日時がすぐに表示され、Enter で確定します。",
+          },
+          ko: {
+            title: "날짜를 평소 말하듯 입력하기",
+            body: "다시 알림, 마감일, 깨우기 시간을 정할 때 fri 3pm, next week, dec 25처럼 입력하세요. 해당 시각이 바로 표시되고, Enter를 누르면 적용됩니다.",
+          },
+          fr: {
+            title: "Saisissez les dates en langage courant",
+            body: "Pour reporter, fixer une date d'échéance ou choisir l'heure d'un réveil, tapez par exemple lundi, fri 3pm ou dec 25. Le moment correspondant s'affiche aussitôt ; appuyez sur Entrée pour l'utiliser.",
+          },
+          es: {
+            title: "Escribe fechas con tus palabras",
+            body: "Al posponer, fijar una fecha de entrega o elegir la hora de una activación, escribe algo como lunes, fri 3pm o dec 25. Verás al instante la hora que corresponde; pulsa Intro para usarla.",
+          },
+          ru: {
+            title: "Вводите даты своими словами",
+            body: "Когда откладываете уведомление, задаёте срок выполнения или время будильника, введите, например, monday, fri 3pm или dec 25. Нужное время сразу появится ниже — нажмите Enter, чтобы применить его.",
+          },
+          "pt-BR": {
+            title: "Digite datas com suas palavras",
+            body: "Ao adiar, definir uma data de vencimento ou escolher o horário de uma retomada, digite algo como monday, fri 3pm ou dec 25. O horário correspondente aparece na hora; pressione Enter para usá-lo.",
+          },
+        },
+      },
+      {
+        id: "settings-search",
+        icon: Command,
+        action: { kind: "command-palette" },
+        copy: {
+          en: {
+            title: "Find settings from the command bar",
+            body: "Open the command bar and type the name of a setting, like time zone or shortcuts, to jump straight to it.",
+          },
+          "zh-Hans": {
+            title: "在命令栏里直接找设置",
+            body: "打开命令栏，输入「时区」「快捷键」等设置名称，就能直接跳到对应位置。",
+          },
+          "zh-Hant": {
+            title: "在命令列裡直接找設定",
+            body: "打開命令列，輸入「時區」「快捷鍵」等設定名稱，就能直接跳到對應位置。",
+          },
+          ja: {
+            title: "コマンドバーから設定を探す",
+            body: "コマンドバーを開いて「タイムゾーン」や「ショートカット」などの設定名を入力すると、その設定にすぐ移動できます。",
+          },
+          ko: {
+            title: "명령 바에서 설정 찾기",
+            body: "명령 바를 열고 시간대나 단축키처럼 설정 이름을 입력하면 해당 설정으로 바로 이동합니다.",
+          },
+          fr: {
+            title: "Trouvez un paramètre depuis la barre de commandes",
+            body: "Ouvrez la barre de commandes et tapez le nom d'un paramètre, comme fuseau horaire ou raccourcis, pour y accéder directement.",
+          },
+          es: {
+            title: "Busca en la configuración desde la barra de comandos",
+            body: "Abre la barra de comandos y escribe el nombre de una opción, como zona horaria o atajos, para ir directamente a ella.",
+          },
+          ru: {
+            title: "Ищите настройки в командной панели",
+            body: "Откройте командную панель и введите название настройки, например «часовой пояс» или «горячие клавиши», чтобы сразу перейти к ней.",
+          },
+          "pt-BR": {
+            title: "Encontre configurações na barra de comandos",
+            body: "Abra a barra de comandos e digite o nome de uma configuração, como fuso horário ou atalhos, para ir direto a ela.",
+          },
+        },
+      },
+    ],
+  },
+  {
+    version: "0.17.0",
+    date: "2026-12-18",
+    highlights: [
+      {
+        id: "agent-questions",
+        icon: CircleHelp,
+        hero: AGENT_QUESTIONS_HERO,
+        copy: {
+          en: {
+            title: "Answer agents' questions in one click",
+            body: "When an agent needs your decision, it asks on the issue with a question card, which also lands in your inbox. Pick an option or write your own answer, then click Submit answer and the agent continues.",
+          },
+          "zh-Hans": {
+            title: "一键回答智能体的提问",
+            body: "智能体需要你拍板时，会在任务里发出提问卡片，同时出现在你的收件箱。选一个选项或自己写答案，点「提交回答」后智能体就会接着做。",
+          },
+          "zh-Hant": {
+            title: "一鍵回答 AI 代理的提問",
+            body: "AI 代理需要你拍板時，會在任務中發出提問卡片，同時出現在你的收件箱。選一個選項或自己寫答案，點選「提交回答」後 AI 代理就會接著做。",
+          },
+          ja: {
+            title: "エージェントの質問にワンクリックで回答",
+            body: "エージェントが判断を求めるときは、タスクに質問カードを投稿し、インボックスにも届きます。選択肢を選ぶか自分で回答を書き、「回答を送信」をクリックするとエージェントが作業を続けます。",
+          },
+          ko: {
+            title: "에이전트 질문에 한 번에 답하기",
+            body: "에이전트가 결정이 필요하면 태스크에 질문 카드를 올리고 인박스에도 알려 줍니다. 선택지를 고르거나 직접 답을 적은 뒤 '답변 보내기'를 누르면 에이전트가 이어서 작업합니다.",
+          },
+          fr: {
+            title: "Répondez aux questions des agents en un clic",
+            body: "Quand un agent a besoin d'une décision, il pose une carte de question sur la tâche, qui arrive aussi dans votre boîte de réception. Choisissez une option ou écrivez votre réponse, puis cliquez sur Envoyer la réponse : l'agent reprend.",
+          },
+          es: {
+            title: "Responde a las preguntas de los agentes con un clic",
+            body: "Cuando un agente necesita una decisión, publica una tarjeta de pregunta en la tarea, que también llega a tu bandeja de entrada. Elige una opción o escribe tu respuesta y haz clic en Enviar respuesta para que el agente continúe.",
+          },
+          ru: {
+            title: "Отвечайте на вопросы агентов в один клик",
+            body: "Когда агенту нужно ваше решение, он задаёт вопрос карточкой в задаче, и она приходит во «Входящие». Выберите вариант или напишите свой ответ и нажмите «Отправить ответ» — агент продолжит работу.",
+          },
+          "pt-BR": {
+            title: "Responda às perguntas dos agentes com um clique",
+            body: "Quando um agente precisa de uma decisão, ele publica um cartão de pergunta na tarefa, que também chega à sua caixa de entrada. Escolha uma opção ou escreva sua resposta e clique em Enviar resposta para o agente continuar.",
+          },
+        },
+      },
+      {
+        id: "status-auto-start",
+        icon: CirclePause,
+        action: { kind: "route", to: (p) => `${p.settings()}?tab=workflows` },
+        copy: {
+          en: {
+            title: "Choose which statuses start agents",
+            body: "Owners and admins can open Settings → Workflows and switch off Auto-start for a status in the Status library. Agents assigned to issues in that status stay paused until the issue moves on.",
+          },
+          "zh-Hans": {
+            title: "选择哪些状态自动触发智能体",
+            body: "所有者和管理员可以在「设置 → 工作流」的「状态库」里关闭某个状态的「自动触发」。分配到这个状态下任务的智能体会保持待命，直到任务移出该状态。",
+          },
+          "zh-Hant": {
+            title: "選擇哪些狀態自動觸發 AI 代理",
+            body: "所有者和管理員可以在「設定 → 工作流」的「狀態庫」中關閉某個狀態的「自動觸發」。指派到這個狀態下任務的 AI 代理會保持待命，直到任務移出該狀態。",
+          },
+          ja: {
+            title: "エージェントを自動開始するステータスを選ぶ",
+            body: "オーナーと管理者は「設定 → ワークフロー」の「ステータスライブラリ」で、ステータスごとに「自動開始」をオフにできます。そのステータスのタスクに割り当てたエージェントは、タスクが移動するまで待機します。",
+          },
+          ko: {
+            title: "에이전트를 자동 시작할 상태 고르기",
+            body: "소유자와 관리자는 '설정 → 워크플로'의 '상태 라이브러리'에서 상태별로 '자동 시작'을 끌 수 있습니다. 그 상태의 태스크에 배정된 에이전트는 태스크가 다른 상태로 옮겨질 때까지 대기합니다.",
+          },
+          fr: {
+            title: "Choisissez les états qui démarrent les agents",
+            body: "Les propriétaires et administrateurs peuvent ouvrir Paramètres → Workflows et désactiver Démarrage auto pour un état dans la Bibliothèque d’états. Les agents assignés aux tâches dans cet état restent en pause jusqu'à ce que la tâche en sorte.",
+          },
+          es: {
+            title: "Elige qué estados inician agentes",
+            body: "Los propietarios y administradores pueden abrir Configuración → Flujos de trabajo y desactivar Inicio auto para un estado en la Biblioteca de estados. Los agentes asignados a tareas en ese estado esperan hasta que la tarea salga de él.",
+          },
+          ru: {
+            title: "Выберите статусы с автозапуском агентов",
+            body: "Владельцы и администраторы могут в разделе «Настройки → Рабочие процессы» отключить «Автозапуск» для статуса в «Библиотеке статусов». Агенты, назначенные на задачи в этом статусе, ждут, пока задача не перейдёт в другой статус.",
+          },
+          "pt-BR": {
+            title: "Escolha quais status iniciam agentes",
+            body: "Proprietários e administradores podem abrir Configurações → Fluxos de trabalho e desativar Início auto para um status na Biblioteca de status. Agentes atribuídos a tarefas nesse status ficam em espera até a tarefa sair dele.",
+          },
+        },
+      },
+      {
+        id: "skill-trigger",
+        icon: Sparkles,
+        hero: SKILL_TRIGGER_HERO,
+        copy: {
+          en: {
+            title: "Type $ to use a skill",
+            body: "In chat or an issue comment, type $ and pick a skill. A workspace skill the agent doesn't have is added for that run only, if both of you can access it.",
+          },
+          "zh-Hans": {
+            title: "输入 $ 调用 skill",
+            body: "在聊天或任务评论中输入 $ 并选择 skill。智能体还没启用的工作区 skill，在双方都有权限时只用于这一次运行。",
+          },
+          "zh-Hant": {
+            title: "輸入 $ 調用 skill",
+            body: "在聊天或任務留言中輸入 $ 並選擇 skill。AI 代理還沒啟用的工作區 skill，在雙方都有權限時只用於這一次執行。",
+          },
+          ja: {
+            title: "$ を入力して skill を使う",
+            body: "チャットやタスクのコメントで $ を入力して skill を選びます。エージェントでまだ有効になっていないワークスペースの skill も、双方に権限があればその実行だけに使われます。",
+          },
+          ko: {
+            title: "$를 입력해 skill 쓰기",
+            body: "채팅이나 태스크 댓글에서 $를 입력하고 skill을 고르세요. 에이전트에 아직 없는 워크스페이스 skill도 양측 권한이 있으면 이번 실행에만 적용됩니다.",
+          },
+          fr: {
+            title: "Tapez $ pour utiliser un skill",
+            body: "Dans une discussion ou un commentaire de tâche, tapez $ et choisissez un skill. Un skill de l'espace que l'agent n'a pas est ajouté pour cette exécution seulement, si vous y avez accès tous les deux.",
+          },
+          es: {
+            title: "Escribe $ para usar una skill",
+            body: "En un chat o en un comentario de una tarea, escribe $ y elige una skill. Una skill del espacio que el agente no tiene se añade solo para esa ejecución, si ambas partes tienen acceso.",
+          },
+          ru: {
+            title: "Введите $, чтобы использовать навык",
+            body: "В чате или комментарии к задаче введите $ и выберите навык. Навык пространства, которого нет у агента, подключается только к этому запуску, если доступ есть у обеих сторон.",
+          },
+          "pt-BR": {
+            title: "Digite $ para usar uma skill",
+            body: "No chat ou em um comentário de tarefa, digite $ e escolha uma skill. Uma skill do espaço que o agente não tem é adicionada só para essa execução, se ambos tiverem acesso.",
+          },
+        },
+      },
+    ],
+  },
+  {
+    version: "0.16.0",
+    date: "2026-12-15",
+    highlights: [
+      {
+        id: "workspace-plans",
+        icon: CreditCard,
+        hero: BILLING_HERO,
+        action: { kind: "route", to: (p) => `${p.settings()}?tab=billing` },
+        copy: {
+          en: {
+            title: "Choose a plan for your workspace",
+            body: "On Multica Cloud, owners and admins can open Settings → Billing to try Business free for 14 days, upgrade, or buy more autopilot runs. Agents and runtimes are unlimited on every plan.",
+          },
+          "zh-Hans": {
+            title: "为工作区选择套餐",
+            body: "在 Multica Cloud 上，所有者和管理员可以在「设置 → 账单与套餐」免费试用 Business 14 天、升级套餐或加购自动化运行次数。所有套餐的智能体与运行时均不限量。",
+          },
+          "zh-Hant": {
+            title: "為工作區選擇方案",
+            body: "在 Multica Cloud 上，所有者和管理員可以在「設定 → 帳單與套餐」免費試用 Business 14 天、升級方案或加購自動化執行次數。所有方案的 AI 代理與執行環境均不限量。",
+          },
+          ja: {
+            title: "ワークスペースのプランを選ぶ",
+            body: "Multica Cloud では、オーナーと管理者が「設定 → 請求とプラン」で Business を 14 日間無料で試したり、アップグレードしたり、自動化の実行回数を追加購入したりできます。エージェントとランタイムはどのプランでも無制限です。",
+          },
+          ko: {
+            title: "워크스페이스 요금제 고르기",
+            body: "Multica Cloud에서는 소유자와 관리자가 '설정 → 결제 및 요금제'에서 Business를 14일 동안 무료로 체험하거나, 업그레이드하거나, 자동화 실행 횟수를 추가 구매할 수 있습니다. 에이전트와 런타임은 모든 요금제에서 무제한입니다.",
+          },
+          fr: {
+            title: "Choisissez le forfait de votre espace",
+            body: "Sur Multica Cloud, les propriétaires et administrateurs peuvent ouvrir Paramètres → Facturation pour essayer Business gratuitement pendant 14 jours, changer de forfait ou acheter des exécutions d'automatisation. Agents et environnements d'exécution sont illimités sur tous les forfaits.",
+          },
+          es: {
+            title: "Elige el plan de tu espacio",
+            body: "En Multica Cloud, los propietarios y administradores pueden abrir Configuración → Facturación para probar Business gratis durante 14 días, actualizar el plan o comprar más ejecuciones de automatización. Los agentes y entornos de ejecución son ilimitados en todos los planes.",
+          },
+          ru: {
+            title: "Выберите тариф для пространства",
+            body: "В Multica Cloud владельцы и администраторы могут в разделе «Настройки → Оплата» бесплатно попробовать Business 14 дней, повысить тариф или купить дополнительные запуски автоматизации. Агенты и среды выполнения не ограничены ни на одном тарифе.",
+          },
+          "pt-BR": {
+            title: "Escolha o plano do seu espaço",
+            body: "No Multica Cloud, proprietários e administradores podem abrir Configurações → Faturamento para testar o Business grátis por 14 dias, fazer upgrade ou comprar mais execuções de automação. Agentes e runtimes são ilimitados em todos os planos.",
+          },
+        },
+      },
+      {
+        id: "cli-remote-login",
+        icon: Terminal,
+        copy: {
+          en: {
+            title: "Sign in to the CLI without a browser",
+            body: "In an SSH session, container, or cloud machine, run multica login --remote. Open the link on any device, click Authorize, and paste the code into the terminal.",
+          },
+          "zh-Hans": {
+            title: "无需浏览器即可登录 CLI",
+            body: "在 SSH 会话、容器或云主机上运行 multica login --remote。在任意设备上打开链接并点击「授权」，再把登录码粘贴回终端即可。",
+          },
+          "zh-Hant": {
+            title: "無需瀏覽器即可登入 CLI",
+            body: "在 SSH 工作階段、容器或雲端主機上執行 multica login --remote。在任意裝置上開啟連結並點選「授權」，再把登入碼貼回終端機即可。",
+          },
+          ja: {
+            title: "ブラウザーなしで CLI にサインイン",
+            body: "SSH セッション、コンテナ、クラウドのマシンで multica login --remote を実行します。任意の端末でリンクを開いて「承認」をクリックし、表示されたコードをターミナルに貼り付けます。",
+          },
+          ko: {
+            title: "브라우저 없이 CLI에 로그인",
+            body: "SSH 세션, 컨테이너, 클라우드 머신에서 multica login --remote를 실행하세요. 아무 기기에서 링크를 열고 '승인'을 누른 뒤, 표시된 코드를 터미널에 붙여 넣으면 됩니다.",
+          },
+          fr: {
+            title: "Connectez le CLI sans navigateur",
+            body: "Dans une session SSH, un conteneur ou une machine cloud, lancez multica login --remote. Ouvrez le lien sur n'importe quel appareil, cliquez sur Autoriser, puis collez le code dans le terminal.",
+          },
+          es: {
+            title: "Inicia sesión en la CLI sin navegador",
+            body: "En una sesión SSH, un contenedor o una máquina en la nube, ejecuta multica login --remote. Abre el enlace en cualquier dispositivo, haz clic en Autorizar y pega el código en la terminal.",
+          },
+          ru: {
+            title: "Вход в CLI без браузера",
+            body: "В SSH-сессии, контейнере или на облачной машине запустите multica login --remote. Откройте ссылку на любом устройстве, нажмите «Авторизовать» и вставьте код в терминал.",
+          },
+          "pt-BR": {
+            title: "Entre na CLI sem navegador",
+            body: "Em uma sessão SSH, um contêiner ou uma máquina na nuvem, execute multica login --remote. Abra o link em qualquer dispositivo, clique em Autorizar e cole o código no terminal.",
+          },
+        },
+      },
+    ],
+  },
+  {
+    version: "0.15.1",
+    date: "2026-12-14",
+    highlights: [
+      {
+        id: "workflow-routing",
+        icon: Workflow,
+        hero: WORKFLOW_ROUTING_HERO,
+        action: { kind: "route", to: (p) => `${p.settings()}?tab=workflows` },
+        copy: {
+          en: {
+            title: "Let agents choose a workflow's next step",
+            body: "In Settings → Workflows, open a step handed to an agent and set Next step to By instructions. In What this step does, say where the issue should go; type # to reference a step.",
+          },
+          "zh-Hans": {
+            title: "让智能体决定工作流的下一步",
+            body: "在「设置 → 工作流」里打开交给智能体的步骤，把「下一步」设为「按说明判断」。在「这一步要做什么」里写明任务该去哪，输入 # 即可引用步骤。",
+          },
+          "zh-Hant": {
+            title: "讓 AI 代理決定工作流的下一步",
+            body: "在「設定 → 工作流」中打開交給 AI 代理的步驟，把「下一步」設為「按說明判斷」。在「這一步要做什麼」裡寫明任務該去哪，輸入 # 即可引用步驟。",
+          },
+          ja: {
+            title: "次のステップをエージェントに任せる",
+            body: "「設定 → ワークフロー」でエージェントに引き継ぐステップを開き、「次のステップ」を「説明に従って判断」にします。「このステップでやること」にタスクの行き先を書き、# を入力するとステップを参照できます。",
+          },
+          ko: {
+            title: "워크플로의 다음 단계를 에이전트에게 맡기기",
+            body: "'설정 → 워크플로'에서 에이전트에게 인계하는 단계를 열고 '다음 단계'를 '설명에 따라 판단'으로 바꾸세요. '이 단계에서 할 일'에 태스크가 갈 곳을 적고, #을 입력하면 단계를 참조할 수 있습니다.",
+          },
+          fr: {
+            title: "Laissez les agents choisir l'étape suivante",
+            body: "Dans Paramètres → Workflows, ouvrez une étape confiée à un agent et réglez Étape suivante sur Selon les instructions. Dans Ce que fait cette étape, indiquez où doit aller la tâche ; tapez # pour citer une étape.",
+          },
+          es: {
+            title: "Deja que los agentes elijan el siguiente paso",
+            body: "En Configuración → Flujos de trabajo, abre un paso asignado a un agente y pon Siguiente paso en Según las instrucciones. En Qué hace este paso, indica adónde debe ir la tarea; escribe # para citar un paso.",
+          },
+          ru: {
+            title: "Пусть агент выбирает следующий шаг",
+            body: "В разделе «Настройки → Рабочие процессы» откройте этап, переданный агенту, и для «Следующий шаг» выберите «По инструкциям». В поле «Что нужно сделать на этом этапе» укажите, куда отправить задачу; чтобы сослаться на шаг, введите #.",
+          },
+          "pt-BR": {
+            title: "Deixe os agentes escolherem a próxima etapa",
+            body: "Em Configurações → Fluxos de trabalho, abra uma etapa entregue a um agente e defina Próxima etapa como Pelas instruções. Em O que esta etapa faz, diga para onde a tarefa deve ir; digite # para citar uma etapa.",
+          },
+        },
+      },
+    ],
+  },
+  {
+    version: "0.15.0",
+    date: "2026-12-11",
+    highlights: [
+      {
+        id: "multica-mcp",
+        icon: Plug,
+        hero: MULTICA_MCP_HERO,
+        action: { kind: "route", to: (p) => `${p.settings()}?tab=multica-mcp` },
+        copy: {
+          en: {
+            title: "Connect your AI tools to Multica",
+            body: "Open Settings → Multica MCP, copy the URL into Claude Code, Codex, Cursor, or another MCP client, and approve it in your browser. The client can then read and update your issues and docs.",
+          },
+          "zh-Hans": {
+            title: "把你的 AI 工具连接到 Multica",
+            body: "打开「设置 → Multica MCP」，把 URL 复制到 Claude Code、Codex、Cursor 或其他 MCP 客户端，再在浏览器里授权。之后客户端就能读取和更新你的任务与文档。",
+          },
+          "zh-Hant": {
+            title: "把你的 AI 工具連接到 Multica",
+            body: "打開「設定 → Multica MCP」，把 URL 複製到 Claude Code、Codex、Cursor 或其他 MCP 用戶端，再在瀏覽器中授權。之後用戶端就能讀取和更新你的任務與文件。",
+          },
+          ja: {
+            title: "AI ツールを Multica に接続",
+            body: "「設定 → Multica MCP」で URL をコピーして Claude Code、Codex、Cursor などの MCP クライアントに貼り付け、ブラウザーで承認します。以降はクライアントからタスクやドキュメントを読んだり更新したりできます。",
+          },
+          ko: {
+            title: "AI 도구를 Multica에 연결하기",
+            body: "'설정 → Multica MCP'에서 URL을 복사해 Claude Code, Codex, Cursor 등 MCP 클라이언트에 붙여 넣고 브라우저에서 승인하세요. 이후 클라이언트에서 태스크와 문서를 읽고 수정할 수 있습니다.",
+          },
+          fr: {
+            title: "Connectez vos outils d'IA à Multica",
+            body: "Ouvrez Paramètres → Multica MCP, copiez l'URL dans Claude Code, Codex, Cursor ou un autre client MCP, puis autorisez-le dans votre navigateur. Le client peut ensuite lire et modifier vos tâches et vos documents.",
+          },
+          es: {
+            title: "Conecta tus herramientas de IA a Multica",
+            body: "Abre Configuración → Multica MCP, copia la URL en Claude Code, Codex, Cursor u otro cliente MCP y autorízalo en tu navegador. Después, el cliente podrá leer y actualizar tus tareas y documentos.",
+          },
+          ru: {
+            title: "Подключите свои ИИ-инструменты к Multica",
+            body: "Откройте «Настройки → Multica MCP», скопируйте URL в Claude Code, Codex, Cursor или другой MCP-клиент и подтвердите доступ в браузере. После этого клиент сможет читать и обновлять ваши задачи и документы.",
+          },
+          "pt-BR": {
+            title: "Conecte suas ferramentas de IA ao Multica",
+            body: "Abra Configurações → Multica MCP, copie a URL para o Claude Code, o Codex, o Cursor ou outro cliente MCP e autorize no navegador. Depois, o cliente pode ler e atualizar suas tarefas e documentos.",
+          },
+        },
+      },
+      {
+        id: "personal-docs",
+        icon: Lock,
+        action: { kind: "route", to: (p) => p.docs() },
+        copy: {
+          en: {
+            title: "Keep docs to yourself",
+            body: "In Docs, choose New personal doc to write under Only me, where only you and agents you run can see it. When it's ready, choose Publish to workspace; its link and history stay the same.",
+          },
+          "zh-Hans": {
+            title: "只给自己看的文档",
+            body: "在「知识库」里选择「新建个人文档」，它会放在「仅自己」下，只有你和你运行的智能体能看到。写好后选择「发布到工作区」，链接和历史版本都不变。",
+          },
+          "zh-Hant": {
+            title: "只給自己看的文件",
+            body: "在「知識庫」中選擇「新增個人文件」，它會放在「僅自己」下，只有你和你執行的 AI 代理看得到。寫好後選擇「發布到工作區」，連結和歷史版本都不變。",
+          },
+          ja: {
+            title: "自分だけのドキュメント",
+            body: "「ドキュメント」で「個人ドキュメントを作成」を選ぶと「自分のみ」に作成され、自分と自分が実行するエージェントだけが見られます。準備ができたら「ワークスペースに公開」を選びます。リンクと履歴はそのまま残ります。",
+          },
+          ko: {
+            title: "나만 보는 문서",
+            body: "'문서'에서 '개인 문서 만들기'를 고르면 '나만 보기'에 만들어지며, 나와 내가 실행한 에이전트만 볼 수 있습니다. 준비되면 '워크스페이스에 공개'를 고르세요. 링크와 기록은 그대로 유지됩니다.",
+          },
+          fr: {
+            title: "Gardez des documents pour vous",
+            body: "Dans Documents, choisissez Nouveau document personnel pour écrire dans Moi uniquement, visible seulement par vous et les agents que vous lancez. Quand il est prêt, choisissez Publier dans l'espace ; son lien et son historique ne changent pas.",
+          },
+          es: {
+            title: "Documentos solo para ti",
+            body: "En Documentos, elige Nuevo documento personal para escribir en Solo yo, donde solo tú y los agentes que ejecutas pueden verlo. Cuando esté listo, elige Publicar en el espacio; su enlace y su historial no cambian.",
+          },
+          ru: {
+            title: "Документы только для себя",
+            body: "В разделе «Документы» выберите «Новый личный документ», чтобы писать в разделе «Только я»: его видите только вы и агенты, которых вы запускаете. Когда документ готов, выберите «Опубликовать в пространстве» — ссылка и история сохранятся.",
+          },
+          "pt-BR": {
+            title: "Documentos só para você",
+            body: "Em Documentos, escolha Novo documento pessoal para escrever em Somente eu, onde só você e os agentes que você executa podem ver. Quando estiver pronto, escolha Publicar no espaço; o link e o histórico continuam os mesmos.",
+          },
+        },
+      },
+      {
+        id: "doc-create-issue",
+        icon: SquarePlus,
+        action: { kind: "route", to: (p) => p.docs() },
+        copy: {
+          en: {
+            title: "Turn doc text into issues",
+            body: "In a doc, select some text or hover an unchecked to-do, then click Create issue. The new issue is linked right where you made it.",
+          },
+          "zh-Hans": {
+            title: "从文档文字直接创建任务",
+            body: "在文档里选中一段文字，或把鼠标移到未勾选的待办项上，再点「创建任务」。新任务的链接会出现在原处。",
+          },
+          "zh-Hant": {
+            title: "從文件文字直接建立任務",
+            body: "在文件中選取一段文字，或把滑鼠移到未勾選的待辦項目上，再點「建立任務」。新任務的連結會出現在原處。",
+          },
+          ja: {
+            title: "ドキュメントの文章からタスクを作成",
+            body: "ドキュメントでテキストを選択するか、未完了の ToDo にカーソルを合わせて「タスクを作成」を押します。新しいタスクへのリンクがその場所に入ります。",
+          },
+          ko: {
+            title: "문서 내용으로 태스크 만들기",
+            body: "문서에서 텍스트를 선택하거나 체크하지 않은 할 일에 마우스를 올린 뒤, 나타나는 만들기 버튼을 누르세요. 새 태스크의 링크가 그 자리에 들어갑니다.",
+          },
+          fr: {
+            title: "Transformez le texte d'un document en tâches",
+            body: "Dans un document, sélectionnez du texte ou survolez une case à cocher non cochée, puis cliquez sur le bouton de création qui apparaît. Le lien vers la nouvelle tâche s'insère à cet endroit.",
+          },
+          es: {
+            title: "Convierte texto de un documento en tareas",
+            body: "En un documento, selecciona texto o pasa el cursor sobre una casilla sin marcar y haz clic en el botón de crear que aparece. El enlace a la nueva tarea queda en ese mismo lugar.",
+          },
+          ru: {
+            title: "Создавайте задачи из текста документа",
+            body: "Выделите текст в документе или наведите курсор на невыполненный пункт списка дел и нажмите «Создать задачу». Ссылка на новую задачу появится прямо на этом месте.",
+          },
+          "pt-BR": {
+            title: "Transforme texto de documentos em tarefas",
+            body: "Em um documento, selecione um trecho ou passe o mouse sobre um item de lista não marcado e clique em Criar tarefa. O link da nova tarefa aparece no mesmo lugar.",
+          },
+        },
+      },
+    ],
+  },
   {
     version: "0.14.3",
     date: "2026-12-09",
@@ -514,40 +1111,40 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
         hero: QUICK_SWITCH_HERO,
         copy: {
           en: {
-            title: "Pick your usual agent in one keystroke",
-            body: "When you create an issue with an agent, your three most-used agents and squads sit next to Created by. Click one or press Alt/Option+1–3 to switch, or click the arrow beside them to search them all.",
+            title: "Pick your usual assignee in one keystroke",
+            body: "When you create an issue, the three members, agents, or squads you assign most sit next to Assign to. Click one or press Alt/Option+1–3 to pick it, or click the arrow beside them to search them all.",
           },
           "zh-Hans": {
-            title: "一键切换常用智能体",
-            body: "通过智能体创建任务时，「创建者」旁会列出你最常用的三个智能体或小队。点击或按 Alt/Option+1–3 即可切换，点旁边的箭头可以搜索全部。",
+            title: "一键选择常用负责人",
+            body: "新建任务时，「指派给」旁会列出你最常指派的三个成员、智能体或小队。点击或按 Alt/Option+1–3 即可选中，点旁边的箭头可以搜索全部。",
           },
           "zh-Hant": {
-            title: "一鍵切換常用 AI 代理",
-            body: "透過 AI 代理建立任務時，「建立者」旁會列出你最常用的三個 AI 代理或小隊。點選或按 Alt/Option+1–3 即可切換，點旁邊的箭頭可以搜尋全部。",
+            title: "一鍵選擇常用負責人",
+            body: "新建任務時，「指派給」旁會列出你最常指派的三個成員、AI 代理或小隊。點選或按 Alt/Option+1–3 即可選取，點旁邊的箭頭可以搜尋全部。",
           },
           ja: {
-            title: "よく使うエージェントをワンキーで選ぶ",
-            body: "エージェントでタスクを作成するとき、「作成者」の横によく使うエージェントやスクワッドが 3 つ並びます。クリックするか Alt/Option+1–3 で切り替え、横の矢印からすべてを検索できます。",
+            title: "よく使う担当者をワンキーで選ぶ",
+            body: "タスクを作成するとき、「担当者」の横によく割り当てるメンバー、エージェント、スクワッドが 3 つ並びます。クリックするか Alt/Option+1–3 で選び、横の矢印からすべてを検索できます。",
           },
           ko: {
-            title: "자주 쓰는 에이전트를 키 하나로 고르기",
-            body: "에이전트로 태스크를 만들 때 '생성자' 옆에 자주 쓰는 에이전트와 스쿼드 3개가 표시됩니다. 클릭하거나 Alt/Option+1–3으로 전환하고, 옆의 화살표를 누르면 전체를 검색할 수 있습니다.",
+            title: "자주 쓰는 담당자를 키 하나로 고르기",
+            body: "태스크를 만들 때 '담당자' 옆에 자주 배정하는 멤버, 에이전트, 스쿼드 3개가 표시됩니다. 클릭하거나 Alt/Option+1–3으로 고르고, 옆의 화살표를 누르면 전체를 검색할 수 있습니다.",
           },
           fr: {
-            title: "Choisissez votre agent habituel d'une touche",
-            body: "Quand vous créez une tâche avec un agent, vos trois agents et squads les plus utilisés s'affichent à côté de Créé par. Cliquez sur l'un d'eux ou appuyez sur Alt/Option+1–3 pour changer, ou ouvrez la flèche à côté pour les chercher tous.",
+            title: "Choisissez votre responsable habituel d'une touche",
+            body: "Quand vous créez une tâche, les trois membres, agents ou squads que vous assignez le plus s'affichent à côté de Assigner à. Cliquez sur l'un d'eux ou appuyez sur Alt/Option+1–3 pour le choisir, ou ouvrez la flèche à côté pour les chercher tous.",
           },
           es: {
-            title: "Elige tu agente habitual con una tecla",
-            body: "Al crear una tarea con un agente, tus tres agentes y squads más usados aparecen junto a Creado por. Haz clic en uno o pulsa Alt/Option+1–3 para cambiar, o abre la flecha de al lado para buscar entre todos.",
+            title: "Elige tu responsable habitual con una tecla",
+            body: "Al crear una tarea, los tres miembros, agentes o squads que más asignas aparecen junto a Asignar a. Haz clic en uno o pulsa Alt/Option+1–3 para elegirlo, o abre la flecha de al lado para buscar entre todos.",
           },
           ru: {
-            title: "Выбирайте привычного агента одной клавишей",
-            body: "При создании задачи с агентом рядом с «Создано» появляются три агента и команды, которых вы выбираете чаще всего. Нажмите на нужного или Alt/Option+1–3, а стрелка рядом открывает поиск по всем.",
+            title: "Выбирайте привычного исполнителя одной клавишей",
+            body: "При создании задачи рядом с «Назначить» появляются три участника, агента или команды, которых вы назначаете чаще всего. Нажмите на нужного или Alt/Option+1–3, а стрелка рядом открывает поиск по всем.",
           },
           "pt-BR": {
-            title: "Escolha seu agente habitual em uma tecla",
-            body: "Ao criar uma tarefa com um agente, seus três agentes e squads mais usados aparecem ao lado de Criado por. Clique em um ou pressione Alt/Option+1–3 para alternar, ou clique na seta ao lado para pesquisar todos.",
+            title: "Escolha seu responsável habitual em uma tecla",
+            body: "Ao criar uma tarefa, os três membros, agentes ou squads que você mais atribui aparecem ao lado de Atribuir a. Clique em um ou pressione Alt/Option+1–3 para escolhê-lo, ou clique na seta ao lado para pesquisar todos.",
           },
         },
       },

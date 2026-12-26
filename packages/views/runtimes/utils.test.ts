@@ -198,6 +198,16 @@ describe("estimateCost", () => {
 
   it.each([
     {
+      model: "claude-opus-5-6",
+      dotted: "claude-opus-5.6",
+      expected: { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 },
+    },
+    {
+      model: "claude-sonnet-5-6",
+      dotted: "claude-sonnet-5.6",
+      expected: { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
+    },
+    {
       model: "claude-sonnet-5-5",
       dotted: "claude-sonnet-5.5",
       expected: { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
@@ -235,15 +245,18 @@ describe("estimateCost", () => {
     }
   });
 
-  it("keeps unknown Sonnet and Haiku variants unmapped", () => {
+  it("keeps unknown Opus, Sonnet and Haiku variants unmapped", () => {
     for (const model of [
-      "claude-sonnet-5-6",
-      "claude-sonnet-5.6",
+      "claude-opus-5-7",
+      "claude-opus-5.7",
+      "claude-opus-5-66",
+      "claude-sonnet-5-7",
+      "claude-sonnet-5.7",
       "claude-sonnet-5-55",
       "claude-haiku-5-6",
       "claude-haiku-5.6",
       "claude-haiku-5-55",
-      ...["claude-sonnet-5", "claude-sonnet-5-5", "claude-haiku-5-5"].flatMap(
+      ...["claude-opus-5-6", "claude-sonnet-5", "claude-sonnet-5-5", "claude-sonnet-5-6", "claude-haiku-5-5"].flatMap(
         (base) => ["x", "-preview", "-latest-preview", "-20261001x", "[1m]junk", "[1m][2m]", "[]"].map(
           (suffix) => base + suffix,
         ),
@@ -397,13 +410,15 @@ describe("estimateCost", () => {
 
   it("prices current Codex models per OpenAI's official cache-aware rates", () => {
     // OpenAI's standard short-context rates. 5.6 is the first OpenAI generation to bill
-    // cache writes separately: cacheRead generally = 0.1x input (GPT-6.2 Sol,
-    // GPT-6.1 Sol, and GPT-6.1 Terra use 0.05x), cacheWrite = 1.25x
-    // input. Cover every model x every token category so a wrong cache rate
+    // cache writes separately: cacheRead generally = 0.1x input (GPT-6.3 Astra,
+    // GPT-6.2 Astra, GPT-6.2 Sol, GPT-6.1 Sol, and GPT-6.1 Terra use 0.05x),
+    // cacheWrite = 1.25x input. Cover every model x every token category so a wrong cache rate
     // can't hide behind an input-only assertion. `total` is 1M of each of the
     // four categories priced at its own rate.
     const cases = [
       { model: "gpt-6-astra", input: 10, cacheRead: 1, cacheWrite: 12.5, output: 50, total: 73.5 },
+      { model: "gpt-6.3-astra", input: 8, cacheRead: 0.4, cacheWrite: 10, output: 40, total: 58.4 },
+      { model: "gpt-6.2-astra", input: 8, cacheRead: 0.4, cacheWrite: 10, output: 40, total: 58.4 },
       { model: "gpt-6.1-sol", input: 2, cacheRead: 0.1, cacheWrite: 2.5, output: 10, total: 14.6 },
       { model: "gpt-6.2-sol", input: 2, cacheRead: 0.1, cacheWrite: 2.5, output: 10, total: 14.6 },
       { model: "gpt-6.1-terra", input: 1, cacheRead: 0.05, cacheWrite: 1.25, output: 5, total: 7.3 },
@@ -666,6 +681,10 @@ describe("estimateCost", () => {
       expect(isModelPriced(model, "codex")).toBe(true);
       expect(estimateCost({ ...zeroUsage, provider: "codex", model, cache_read_tokens: 1_000_000 })).toBeCloseTo(0.05, 5);
     }
+    for (const model of ["gpt-6.2-astra", "openai/gpt-6.3-astra", "gpt-6.3-astra[1m]"]) {
+      expect(isModelPriced(model, "codex")).toBe(true);
+      expect(estimateCost({ ...zeroUsage, provider: "codex", model, cache_read_tokens: 1_000_000 })).toBeCloseTo(0.4, 5);
+    }
   });
 
   it("flags catalog SKUs without a published price (gpt-5.5-mini) as unmapped", () => {
@@ -696,6 +715,10 @@ describe("estimateCost", () => {
     expect(isModelPriced("gpt-5-6-sol")).toBe(false);
     expect(isModelPriced("gpt-6-astra")).toBe(true);
     expect(isModelPriced("gpt-6-astra-pro")).toBe(false);
+    expect(isModelPriced("gpt-6.3-astra-pro")).toBe(false);
+    expect(isModelPriced("gpt-6-3-astra")).toBe(false);
+    expect(isModelPriced("gpt-6.2-astra-pro")).toBe(false);
+    expect(isModelPriced("gpt-6-2-astra")).toBe(false);
     expect(isModelPriced("gpt-6.2-sol-pro")).toBe(false);
     expect(isModelPriced("gpt-6-2-sol")).toBe(false);
     expect(isModelPriced("gpt-6.1-sol-pro")).toBe(false);
@@ -878,6 +901,8 @@ describe("estimateCost", () => {
     const opus55 = 4 + 20 + 0.2 + 5;
     expect(cost("claude-opus-5-5-high")).toBeCloseTo(opus55, 5);
     expect(cost("claude-opus-5-5-max")).toBeCloseTo(opus55, 5);
+    expect(cost("claude-opus-5-6-high")).toBeCloseTo(4 + 20 + 0.2 + 5, 5);
+    expect(cost("claude-sonnet-5-6-medium")).toBeCloseTo(2 + 10 + 0.1 + 2.5, 5);
     expect(cost("claude-fable-5-1-thinking-high")).toBeCloseTo(10 + 50 + 0.25 + 12.5, 5);
     expect(cost("claude-fable-5-2-xhigh")).toBeCloseTo(8 + 40 + 0.2 + 10, 5);
     // Thinking after the effort level, and the older `claude-4.6-sonnet` naming.

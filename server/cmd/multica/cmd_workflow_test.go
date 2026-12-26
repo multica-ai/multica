@@ -37,6 +37,10 @@ func workflowTestServer(t *testing.T) (*httptest.Server, *[]recordedRequest) {
 		"steps": []any{
 			map[string]any{"status_key": "todo", "handler": map[string]any{"type": "none"}},
 			map[string]any{
+				"status_key": "in_progress", "handler": map[string]any{"type": "agent", "id": testAgentUUID},
+				"instructions": "Build it, then move to {{status:in_review}}", "route_by_instructions": true,
+			},
+			map[string]any{
 				"status_key": "in_review", "handler": map[string]any{"type": "agent", "id": testAgentUUID},
 				"instructions": "Review the PR", "next_status_key": "done", "back_status_key": "todo",
 			},
@@ -214,6 +218,53 @@ func TestWorkflowHandoffSetKeepsUnchangedFields(t *testing.T) {
 	}
 	if put.Body["back_status_key"] != "" {
 		t.Fatalf("back_status_key = %v, want cleared", put.Body["back_status_key"])
+	}
+}
+
+func TestWorkflowHandoffSetRoutesByInstructions(t *testing.T) {
+	_, reqs := workflowTestServer(t)
+	cmd := &cobra.Command{}
+	cmd.Flags().String("handler", "", "")
+	cmd.Flags().String("instructions", "", "")
+	cmd.Flags().String("instructions-file", "", "")
+	cmd.Flags().String("next", "", "")
+	cmd.Flags().String("back", "", "")
+	cmd.Flags().Bool("route-by-instructions", false, "")
+	cmd.Flags().String("copy-for-project", "", "")
+	cmd.Flags().String("output", "json", "")
+	_ = cmd.Flags().Set("route-by-instructions", "true")
+
+	if err := runWorkflowHandoffSet(cmd, []string{testWorkflowUUID, "in_review"}); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	put := lastRequest(t, *reqs, http.MethodPut)
+	if put.Body["route_by_instructions"] != true {
+		t.Fatalf("route_by_instructions = %v, want true", put.Body["route_by_instructions"])
+	}
+}
+
+func TestWorkflowHandoffSetNextSwitchesToFixedRoutes(t *testing.T) {
+	_, reqs := workflowTestServer(t)
+	cmd := &cobra.Command{}
+	cmd.Flags().String("handler", "", "")
+	cmd.Flags().String("instructions", "", "")
+	cmd.Flags().String("instructions-file", "", "")
+	cmd.Flags().String("next", "", "")
+	cmd.Flags().String("back", "", "")
+	cmd.Flags().Bool("route-by-instructions", false, "")
+	cmd.Flags().String("copy-for-project", "", "")
+	cmd.Flags().String("output", "json", "")
+	_ = cmd.Flags().Set("next", "in_review")
+
+	if err := runWorkflowHandoffSet(cmd, []string{testWorkflowUUID, "in_progress"}); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	put := lastRequest(t, *reqs, http.MethodPut)
+	if put.Body["route_by_instructions"] != false {
+		t.Fatalf("route_by_instructions = %v, want false once --next is passed", put.Body["route_by_instructions"])
+	}
+	if put.Body["next_status_key"] != "in_review" {
+		t.Fatalf("next_status_key = %v", put.Body["next_status_key"])
 	}
 }
 

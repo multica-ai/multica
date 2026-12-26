@@ -89,7 +89,15 @@ type wsRPCClient struct {
 	// clears it before exposing a replacement sender so a claim that races a
 	// reconnect can never carry negotiation state across connections.
 	rpcV1Supported bool
-	generation     uint64
+	// taskTerminalHints records that the attached connection's server pushes
+	// daemon:task_terminal hints. Reset by attach, exactly like rpcV1Supported.
+	taskTerminalHints bool
+	// taskCheckSupported records that the attached connection's server answers
+	// tasks.check; taskCheckOK that the latest one on it succeeded. Both are
+	// reset by attach.
+	taskCheckSupported bool
+	taskCheckOK        bool
+	generation         uint64
 	// grace is added to a call's server-side timeout budget to get how long the
 	// daemon waits for the response, so a claim that committed just before the
 	// server deadline still reports back before the daemon gives up (MUL-4257).
@@ -112,6 +120,9 @@ func (c *wsRPCClient) attach(sendFrame func([]byte) (*wsOutbound, error)) uint64
 	c.mu.Lock()
 	c.generation++
 	c.rpcV1Supported = false
+	c.taskTerminalHints = false
+	c.taskCheckSupported = false
+	c.taskCheckOK = false
 	c.sendFrame = sendFrame
 	for id, ch := range c.pending {
 		close(ch)
@@ -134,6 +145,87 @@ func (c *wsRPCClient) markRPCV1Supported(generation uint64) {
 		c.rpcV1Supported = true
 	}
 	c.mu.Unlock()
+}
+
+// markTaskTerminalHintsSupported records, for the connection identified by
+// generation, that its server advertised protocol.DaemonCapabilityTaskTerminalHintV1.
+func (c *wsRPCClient) markTaskTerminalHintsSupported(generation uint64) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	if c.sendFrame != nil && c.generation == generation {
+		c.taskTerminalHints = true
+	}
+	c.mu.Unlock()
+}
+
+// supportsTaskTerminalHints reports whether a live connection is attached and
+// its server pushes daemon:task_terminal. Cancellation watchers use it to pick
+// their safety-poll interval; it authorizes nothing else.
+func (c *wsRPCClient) supportsTaskTerminalHints() bool {
+	if c == nil {
+		return false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.sendFrame != nil && c.taskTerminalHints
+}
+
+// markTaskCheckSupported records, for the connection identified by generation,
+// that its server advertised protocol.DaemonCapabilityTaskCheckV1.
+func (c *wsRPCClient) markTaskCheckSupported(generation uint64) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	if c.sendFrame != nil && c.generation == generation {
+		c.taskCheckSupported = true
+	}
+	c.mu.Unlock()
+}
+
+// taskCheckConnection returns the attached connection's generation, and whether
+// its server answers tasks.check.
+func (c *wsRPCClient) taskCheckConnection() (generation uint64, supported bool) {
+	if c == nil {
+		return 0, false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.generation, c.sendFrame != nil && c.taskCheckSupported
+}
+
+// recordTaskCheck stores the outcome of the latest tasks.check on the
+// connection identified by generation.
+func (c *wsRPCClient) recordTaskCheck(generation uint64, ok bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.generation == generation {
+		c.taskCheckOK = ok
+	}
+}
+
+// tasksChecked reports whether the latest tasks.check on the attached
+// connection succeeded, so per-task safety polls can leave the work to it.
+func (c *wsRPCClient) tasksChecked() bool {
+	if c == nil {
+		return false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.sendFrame != nil && c.taskCheckOK
+}
+
+// connected reports whether a WebSocket connection is currently attached, so
+// server hints such as daemon:task_supplement_available can reach this daemon.
+func (c *wsRPCClient) connected() bool {
+	if c == nil {
+		return false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.sendFrame != nil
 }
 
 func (c *wsRPCClient) currentGeneration() uint64 {

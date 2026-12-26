@@ -97,7 +97,10 @@ describe("DESCRIBE_ARGS", () => {
   });
 });
 
-describe("deriveVersion (real git describe)", () => {
+// Each case spawns half a dozen real git processes. On a CI runner that is
+// also running the web, core and desktop suites, the first case has taken 8s,
+// past Vitest's 5s default, so these get a deadline sized for process startup.
+describe("deriveVersion (real git describe)", { timeout: 30_000 }, () => {
   // These exercise the actual `git describe` invocation — not just the
   // normalizeGitVersion string transform — because the bug that shipped a
   // `0.0.0-…` Windows Desktop build lived in HOW git was called, not in the

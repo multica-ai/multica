@@ -8,20 +8,24 @@ import type { AppConnectDeepLink } from "../shared/app-connect-deep-link";
 import type { DesktopAuthCallbackRejection } from "../shared/auth-session";
 import type {
   DesktopWindowContext,
+  EntityWindowRequest,
   IssueWindowRequest,
-} from "../shared/issue-window";
+} from "../shared/entity-window";
 import type {
   ManualUpdateCheckResult,
+  UpdatePromptState,
   UpdaterDownloadState,
   UpdaterPreferences,
 } from "../shared/updater-types";
 import type {
+  CodexHookSetting,
   DaemonStatus,
   DaemonPrefs,
   LocalRuntimeProbe,
   StorageCleanRequest,
   StorageCleanResult,
   StorageFetchResult,
+  StorageRevealResult,
 } from "../shared/daemon-types";
 import type { TabSelectionShortcutKey } from "../shared/main-renderer-messages";
 import type {
@@ -30,16 +34,15 @@ import type {
   ThemeFolderWriteResult,
 } from "../shared/theme-folder";
 import type {
+  GithubStarActionResult,
+  GithubStarCheckResult,
+} from "../shared/github-star";
+import type {
   WorkspacePathOptions,
   WorkspacePathRequest,
 } from "../shared/workspace-window";
 import type { AppMenuCommand } from "../shared/app-menu";
-import type {
-  TrayActiveTaskSummary,
-  TrayCancelTaskPayload,
-  TrayPopoverAction,
-  TrayPopoverState,
-} from "../shared/daemon-tray";
+import type { TrayActiveTaskSummary } from "../shared/daemon-tray";
 import type { ThemeMode } from "../shared/window-chrome";
 import type {
   VoiceHistoryAudio,
@@ -94,10 +97,14 @@ interface DesktopAPI {
   ) => () => void;
   /** Open a URL in the default browser. */
   openExternal: (url: string) => Promise<void>;
-  /** Initiate browser-based Desktop sign-in with a main-owned one-time nonce. */
-  startBrowserLogin: () => Promise<
-    { ok: true } | { ok: false; reason: "no_runtime_config" }
-  >;
+  /**
+   * Initiate browser-based Desktop sign-in with a main-owned one-time nonce.
+   * `method: "passkey"` says the person chose a passkey, so the browser asks
+   * before handing over a session it already has.
+   */
+  startBrowserLogin: (request?: {
+    method?: "passkey";
+  }) => Promise<{ ok: true } | { ok: false; reason: "no_runtime_config" }>;
   /** Download a file by URL through Electron's native download system.
    *  Shows a native save dialog. On non-desktop platforms this is undefined. */
   downloadURL: (url: string) => Promise<void>;
@@ -109,6 +116,7 @@ interface DesktopAPI {
     itemId: string;
     issueKey?: string;
     chatSessionId?: string;
+    projectId?: string;
     title: string;
     body: string;
   }) => void;
@@ -129,6 +137,7 @@ interface DesktopAPI {
       itemId: string;
       issueKey?: string;
       chatSessionId?: string;
+      projectId?: string;
     }) => void,
   ) => () => void;
   /** Listen for native macOS back/forward swipe gestures. Returns an unsubscribe function. */
@@ -168,6 +177,10 @@ interface DesktopAPI {
      *  Drives the worktree execution-mode option in the resource UI. */
     is_git_repo?: boolean;
   }>;
+  /** Check whether the local gh CLI has already starred Multica. */
+  checkGithubStar: () => Promise<GithubStarCheckResult>;
+  /** Star Multica directly through the user's local gh CLI. */
+  starGithubRepo: () => Promise<GithubStarActionResult>;
   /** Read every theme in the themes folder in user data, and start watching it. */
   readThemeFolder: () => Promise<ThemeFolderSnapshot>;
   /** Called once a change in the themes folder settles. Returns an unsubscribe function. */
@@ -218,10 +231,22 @@ interface DesktopAPI {
   ) => () => void;
   /** Ask the main process to close the window. */
   closeWindow: () => void;
+  /** Open an issue or doc route in a dedicated native window. */
+  openEntityWindow?: (
+    request: EntityWindowRequest,
+  ) => Promise<{ ok: true } | { ok: false; reason: "invalid_request" }>;
   /** Open an issue-detail tab in a dedicated native window. */
   openIssueWindow: (
     request: IssueWindowRequest,
   ) => Promise<{ ok: true } | { ok: false; reason: "invalid_request" }>;
+  /** Open an in-app workspace path in the tabbed main window for that workspace. */
+  openInMainWindow?: (
+    path: string,
+  ) => Promise<{ ok: true } | { ok: false; reason: "invalid_request" }>;
+  /** Report the current route of a dedicated entity window to main. */
+  reportEntityWindowPath?: (path: string) => void;
+  /** Listen for route updates when an existing dedicated entity window is refocused. */
+  onEntityWindowNavigate?: (callback: (path: string) => void) => () => void;
   /** Tell main which workspace this main window shows (null while none). */
   reportWindowWorkspace: (workspaceSlug: string | null) => void;
   /** Workspaces shown by the other main windows (synchronous). */
@@ -245,10 +270,6 @@ interface DesktopAPI {
   onAppMenuCommand?: (callback: (command: AppMenuCommand) => void) => () => void;
   /** Report live local-daemon tasks for this window's workspace to the system tray. */
   reportTrayActiveTasks?: (tasks: TrayActiveTaskSummary[]) => void;
-  /** Listen for task stop requests triggered from the tray popover. */
-  onTrayCancelTask?: (callback: (payload: TrayCancelTaskPayload) => void) => () => void;
-  /** Report completion status for a tray-initiated task cancellation. */
-  reportTrayCancelTaskResult?: (requestId: string, ok: boolean) => void;
   /** Whether View → Show Dev Toolbar is checked; false unless VITE_DEV_TOOLBAR is set. */
   getDevToolbarVisible: () => boolean;
   /** Listen for View → Show Dev Toolbar being toggled. Returns an unsubscribe function. */
@@ -268,6 +289,7 @@ interface DaemonAPI {
   start: () => Promise<{ success: boolean; error?: string }>;
   stop: () => Promise<{ success: boolean; error?: string }>;
   restart: () => Promise<{ success: boolean; error?: string }>;
+  codexHooks: (profile: string, enabled?: boolean) => Promise<CodexHookSetting>;
   getStatus: () => Promise<DaemonStatus>;
   probeRuntimes: () => Promise<LocalRuntimeProbe>;
   getHostName: () => Promise<string>;
@@ -292,11 +314,15 @@ interface DaemonAPI {
   openLogFile: () => Promise<{ success: boolean; error?: string }>;
   getStorage: (opts?: { includeGit?: boolean; refresh?: boolean }) => Promise<StorageFetchResult>;
   cleanStorage: (req: StorageCleanRequest) => Promise<StorageCleanResult>;
-  revealStoragePath: (targetPath: string) => Promise<{ ok: boolean; error?: string }>;
+  revealStoragePath: (targetPath: string) => Promise<StorageRevealResult>;
 }
 
 interface UpdaterAPI {
   getDownloadState: () => Promise<UpdaterDownloadState>;
+  getPromptState: () => Promise<UpdatePromptState>;
+  onPromptState: (callback: (state: UpdatePromptState) => void) => () => void;
+  markPromptShown: (version: string) => Promise<void>;
+  dismissPrompt: (version: string) => Promise<void>;
   onDownloadState: (callback: (state: UpdaterDownloadState) => void) => () => void;
   onUpdateAvailable: (callback: (info: { version: string; releaseNotes?: string }) => void) => () => void;
   onDownloadProgress: (callback: (progress: { percent: number }) => void) => () => void;
@@ -310,21 +336,12 @@ interface UpdaterAPI {
   checkForUpdates: () => Promise<ManualUpdateCheckResult>;
 }
 
-interface TrayPopoverAPI {
-  getState: () => Promise<TrayPopoverState>;
-  onStateChange: (callback: (state: TrayPopoverState) => void) => () => void;
-  dispatch: (action: TrayPopoverAction) => Promise<boolean | void>;
-  resize: (height: number) => void;
-  hide: () => void;
-}
-
 declare global {
   interface Window {
     electron: ElectronAPI;
     desktopAPI: DesktopAPI;
     daemonAPI: DaemonAPI;
     updater: UpdaterAPI;
-    trayPopoverAPI?: TrayPopoverAPI;
   }
 }
 

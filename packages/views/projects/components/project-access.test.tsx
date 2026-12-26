@@ -174,8 +174,8 @@ it("marks who manages access, and lets them manage a project an agent leads", as
   const row = (await screen.findByText("member@test")).parentElement!.parentElement!;
   expect(within(row).getByText("Manages access")).toBeVisible();
   expect(screen.getAllByText(/Manages access/)).toHaveLength(1);
-  // "Lead" is also a member's name here; the mark is the caption beside one.
-  expect(screen.queryByText("Lead", { selector: "span" })).not.toBeInTheDocument();
+  // The mark is the caption beside a member.
+  expect(screen.queryByText(/Project lead/, { selector: "span" })).not.toBeInTheDocument();
   expect(screen.getByRole("radio", { name: "Entire workspace" })).toBeEnabled();
   expect(screen.getByRole("button", { name: "Add workspace member" })).toBeEnabled();
   await user.click(screen.getByRole("button", { name: "Remove Lead" }));
@@ -200,7 +200,7 @@ it("shows a person who leads the project as its manager too", async () => {
   renderControl();
   await user.click(screen.getByRole("button", { name: "Access" }));
   const row = (await screen.findByText("lead@test")).parentElement!.parentElement!;
-  expect(within(row).getByText("Lead · Manages access")).toBeVisible();
+  expect(within(row).getByText("Project lead · Manages access")).toBeVisible();
 });
 
 it.each(["member", "lead"])("opens the lead picker of an agent-led project to its manager only (%s)", async (viewer) => {
@@ -247,7 +247,7 @@ it("names no lead for a project that turns private without one, and keeps whoeve
   await user.click(screen.getByRole("button", { name: "Access" }));
   await user.click(await screen.findByRole("radio", { name: "Project members only" }));
   await screen.findByText("owner@test");
-  expect(screen.queryByText("Lead", { selector: "span" })).not.toBeInTheDocument();
+  expect(screen.queryByText(/Project lead/, { selector: "span" })).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Remove Owner" })).not.toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "Save" }));
   await waitFor(() => expect(api.updateProject).toHaveBeenCalledWith("p1", expect.objectContaining({ visibility: "private" })));
@@ -259,7 +259,7 @@ it("shows who will manage a new private project: a person named lead, otherwise 
   const { unmount } = renderDraft({ visibility: "private", memberIds: ["member"], leadId: "lead", onChange: vi.fn() });
   await user.click(screen.getByRole("button", { name: "Access" }));
   let row = (await screen.findByText("lead@test")).parentElement!.parentElement!;
-  expect(within(row).getByText("Lead · Manages access")).toBeVisible();
+  expect(within(row).getByText("Project lead · Manages access")).toBeVisible();
   unmount();
 
   renderDraft({ visibility: "private", memberIds: ["member"], onChange: vi.fn() });
@@ -288,7 +288,7 @@ it("keeps an existing private project read-only to additions when the plan lacks
   renderControl();
   await user.click(screen.getByRole("button", { name: "Access" }));
   await screen.findByText("member@test");
-  expect(await screen.findByText(/Read-only\. Upgrade to edit\./)).toBeVisible();
+  expect(await screen.findByText(/You can still remove, but adding needs an upgrade\./)).toBeVisible();
   expect(screen.getByRole("link", { name: "View plans" })).toBeVisible();
   expect(screen.queryByRole("button", { name: "Add workspace member" })).not.toBeInTheDocument();
   // Reductions stay available: removing someone and making it public.
@@ -304,7 +304,7 @@ it("offers no way to make a workspace project private when the plan lacks the fe
   await user.click(screen.getByRole("button", { name: "Access" }));
   expect(await screen.findByText(/Not included in this workspace's plan\./)).toBeVisible();
   expect(screen.getByRole("radio", { name: "Project members only" })).toBeDisabled();
-  expect(screen.queryByText(/Read-only/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/adding needs an upgrade/)).not.toBeInTheDocument();
 });
 
 it("shows no plan notice while the feature is available", async () => {
@@ -312,7 +312,7 @@ it("shows no plan notice while the feature is available", async () => {
   renderControl();
   await user.click(screen.getByRole("button", { name: "Access" }));
   await screen.findByRole("button", { name: "Add workspace member" });
-  expect(screen.queryByText(/Read-only/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/adding needs an upgrade/)).not.toBeInTheDocument();
   expect(screen.queryByRole("link", { name: "View plans" })).not.toBeInTheDocument();
 });
 
@@ -327,7 +327,7 @@ it("explains a plan refusal from the server and switches the dialog to read-only
   await user.click(await screen.findByRole("button", { name: "Add workspace member" }));
   await user.click(await screen.findByText("outside@test"));
   expect(await screen.findByText(/isn't included in the workspace's plan/)).toBeVisible();
-  expect(await screen.findByText(/Read-only\. Upgrade to edit\./)).toBeVisible();
+  expect(await screen.findByText(/You can still remove, but adding needs an upgrade\./)).toBeVisible();
   expect(screen.queryByRole("button", { name: "Add workspace member" })).not.toBeInTheDocument();
 });
 

@@ -12,6 +12,7 @@ import { renderToString } from "react-dom/server";
 import { createRoot, hydrateRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
 import { LazyRichBlock } from "./lazy-rich-block";
+import { usePreviewReady } from "../editor/hooks/use-preview-ready";
 import { RichContentScrollRootProvider } from "./scroll-root";
 import { resetMountedBlocks } from "./mounted-block-registry";
 
@@ -107,23 +108,49 @@ describe("LazyRichBlock", () => {
     expect(screen.getByTestId("expensive")).toBeInTheDocument();
   });
 
-  // Howard's stated risk: lazy mounting must not disturb Virtuoso's height
-  // measurement. The shell therefore reserves the same space before and after.
-  it("reserves the same height before and after mount", () => {
-    const { container } = render(
+  it.each([
+    { bottom: -40, compensated: 0, expectedScroll: 640 },
+    { bottom: -40, compensated: 160, expectedScroll: 640 },
+    { bottom: -40, compensated: 60, expectedScroll: 640 },
+    { bottom: 100, compensated: 0, expectedScroll: 800 },
+  ])("anchors a ready preview after the list compensated $compensated px (bottom $bottom)", ({
+    bottom, compensated, expectedScroll,
+  }) => {
+    const observers: Array<() => void> = [];
+    const disconnect = vi.fn();
+    vi.stubGlobal("ResizeObserver", class {
+      constructor(callback: () => void) { observers.push(callback); }
+      observe() {}
+      disconnect = disconnect;
+    });
+    function Preview({ ready }: { ready: boolean }) {
+      usePreviewReady(ready);
+      return <div style={{ height: ready ? 320 : 480 }} />;
+    }
+    const block = (ready: boolean) => (
       <LazyRichBlock reservedHeightPx={480}>
-        <Expensive />
-      </LazyRichBlock>,
+        <Preview ready={ready} />
+      </LazyRichBlock>
     );
+    const { container, rerender } = render(block(false));
     const shell = container.querySelector("[data-rich-block-shell]") as HTMLElement;
-
-    expect(shell.style.minHeight).toBe("480px");
-    expect(shell.hasAttribute("data-mounted")).toBe(false);
-
+    container.scrollTop = 800;
+    vi.spyOn(shell, "getBoundingClientRect").mockImplementation(() =>
+      new DOMRect(0, bottom - 480 + 800 - container.scrollTop, 400, shell.style.minHeight ? 480 : 320),
+    );
     enterViewport();
-
-    expect(shell.style.minHeight).toBe("480px");
     expect(shell.hasAttribute("data-mounted")).toBe(true);
+    expect(shell.style.minHeight).toBe("480px");
+
+    rerender(block(true));
+    expect(shell.style.minHeight).toBe("");
+    // Writing scrollTop before Virtuoso reads it can change its direction
+    // to "up" and make the list apply the very same correction.
+    expect(container.scrollTop).toBe(800);
+    container.scrollTop -= compensated;
+    for (const measure of observers) measure();
+    expect(container.scrollTop).toBe(expectedScroll);
+    expect(disconnect).toHaveBeenCalledTimes(bottom < 0 ? 1 : 0);
   });
 
   it("watches an area larger than the viewport so blocks are ready on arrival", () => {

@@ -222,7 +222,7 @@ export function AgentBatchToolbar({
       {rows.length > 0 && <Dialog open={confirmArchive} onOpenChange={setConfirmArchive}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
-            <DialogTitle className="break-all">
+            <DialogTitle className="break-all pr-6 leading-tight">
               {t(($) => $.row_actions.archive_dialog_title, {
                 name:
                   rows.length === 1 && rows[0]
@@ -311,6 +311,7 @@ export function AgentBatchToolbar({
             canEdit
             hideFooter
             membersAccess={membersAccess}
+            workspaceId={wsId}
             lockedMemberPool={sharedMembers}
             onReadyChange={handleAccessReadyChange}
           />

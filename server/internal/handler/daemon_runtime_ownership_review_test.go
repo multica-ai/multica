@@ -106,7 +106,7 @@ func TestDaemonRegister_ConcurrentDifferentProvidersAndProfilesHaveOneOwner(t *t
 			daemonID := "race-" + uuid.NewString()
 			dbfx.Exec(t, `UPDATE runtime_profile SET daemon_id = $1 WHERE id = $2`, daemonID, profileID)
 			t.Cleanup(func() {
-				testPool.Exec(context.Background(), `DELETE FROM agent_runtime WHERE workspace_id = $1 AND daemon_id = $2`, testWorkspaceID, daemonID)
+				testPool.Exec(context.Background(), testutil.DeleteRuntimesWhere(`workspace_id = $1 AND daemon_id = $2`), testWorkspaceID, daemonID)
 			})
 
 			// The pre-check runs on the registration transaction, so the
@@ -267,7 +267,7 @@ func TestDaemonToken_OldOwnersCredentialCannotReachReplacementOwner(t *testing.T
 	}
 	t.Cleanup(func() {
 		testPool.Exec(context.Background(), `DELETE FROM daemon_token WHERE id = $1`, token.ID)
-		testPool.Exec(context.Background(), `DELETE FROM agent_runtime WHERE workspace_id = $1 AND daemon_id = $2`, testWorkspaceID, daemonID)
+		testPool.Exec(context.Background(), testutil.DeleteRuntimesWhere(`workspace_id = $1 AND daemon_id = $2`), testWorkspaceID, daemonID)
 	})
 	authed := func(h http.HandlerFunc, req *http.Request) *httptest.ResponseRecorder {
 		req.Header.Del("X-User-ID")
@@ -380,7 +380,7 @@ func TestDaemonToken_ReplacedOwnerAndUnboundTokensCannotRegisterOrAct(t *testing
 			}
 			t.Cleanup(func() {
 				testPool.Exec(context.Background(), `DELETE FROM daemon_token WHERE id = $1`, token.ID)
-				testPool.Exec(context.Background(), `DELETE FROM agent_runtime WHERE workspace_id = $1 AND daemon_id = $2`, testWorkspaceID, daemonID)
+				testPool.Exec(context.Background(), testutil.DeleteRuntimesWhere(`workspace_id = $1 AND daemon_id = $2`), testWorkspaceID, daemonID)
 			})
 			call := func(h http.HandlerFunc, req *http.Request) int {
 				req.Header.Del("X-User-ID")
@@ -500,7 +500,7 @@ func TestDaemonRegister_QoderPrefixNeedsLiveConnectionForEveryShape(t *testing.T
 		VALUES ($1, 'qoder_cloud', $2, $3, 'test-only', true)`, testWorkspaceID, testUserID, token.ID)
 	t.Cleanup(func() {
 		testPool.Exec(context.Background(), `DELETE FROM cloud_agent_connection WHERE workspace_id = $1 AND provider = 'qoder_cloud'`, testWorkspaceID)
-		testPool.Exec(context.Background(), `DELETE FROM agent_runtime WHERE workspace_id = $1 AND daemon_id = $2 AND provider = 'qoder_cloud'`, testWorkspaceID, daemonID)
+		testPool.Exec(context.Background(), testutil.DeleteRuntimesWhere(`workspace_id = $1 AND daemon_id = $2 AND provider = 'qoder_cloud'`), testWorkspaceID, daemonID)
 	})
 	if code := register(map[string]any{"runtimes": []map[string]any{{"type": "claude", "name": "written via prefix", "status": "offline"}}}); code != http.StatusForbidden {
 		t.Fatalf("connected qoder token registering a claude runtime = %d, want 403", code)

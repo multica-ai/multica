@@ -32,6 +32,7 @@ import {
   User,
   UserMinus,
   UserPen,
+  Users,
   Waves,
 } from "@multica/ui/icons";
 import { Button } from "@multica/ui/components/ui/button";
@@ -71,7 +72,8 @@ import { Toggle } from "@multica/ui/components/ui/toggle";
 import {
   PRIORITY_DISPLAY_ORDER,
 } from "@multica/core/issues/config";
-import { StatusIcon, PriorityIcon } from ".";
+import { StatusIcon } from "./status-icon";
+import { PriorityIcon } from "./priority-icon";
 import {
   DATE_PRESET_LABEL_KEY,
   FilterOperator,
@@ -116,6 +118,7 @@ import {
   type NegatableFilterDimension,
   type SortField,
   type IssueGrouping,
+  type ListGrouping,
   type SwimlaneGrouping,
   type TableGrouping,
   type ViewMode,
@@ -131,6 +134,7 @@ import {
   type AdvancedFilterGroup,
 } from "@multica/core/issues/stores/filter-tree";
 import { actorFilterKey, type IssueViewBaseline } from "@multica/core/issue-views/baseline";
+import type { WorkspaceIssueActorKind } from "@multica/core/issues/surface/scope";
 import { dateOnlyToLocalDate, formatDateOnly, toDateOnly } from "@multica/core/issues/date";
 import { Tooltip, TooltipTrigger, TooltipContent } from "@multica/ui/components/ui/tooltip";
 import { useT } from "../../i18n";
@@ -158,8 +162,11 @@ type LocalDateRange = {
 
 // Helpers
 
+const ASSIGNEE_TYPE_OPTIONS: WorkspaceIssueActorKind[] = ["all", "members", "agents"];
+
 function getActiveFilterCount(
   state: {
+    assigneeTypeFilter?: WorkspaceIssueActorKind;
     statusFilters: string[];
     priorityFilters: string[];
     assigneeFilters: ActorFilterValue[];
@@ -190,6 +197,13 @@ function getActiveFilterCount(
     baseline && baseline.negated.has(dimension) === negated.has(dimension) ? fixed : undefined;
   const delta = (values: string[], fixed?: Set<string>) =>
     fixed ? values.filter((v) => !fixed.has(v)).length : values.length;
+  if (
+    state.assigneeTypeFilter &&
+    state.assigneeTypeFilter !== "all" &&
+    state.assigneeTypeFilter !== (baseline?.assigneeType ?? "all")
+  ) {
+    count++;
+  }
   if (delta(state.statusFilters, fixedFor("status", baseline?.status)) > 0) count++;
   if (delta(state.priorityFilters, fixedFor("priority", baseline?.priority)) > 0) count++;
   const assigneeFixed = fixedFor("assignee", baseline?.assignee);
@@ -1040,6 +1054,7 @@ export function IssueFilterMenu({
   viewBaseline,
   leadingSections,
   align = "end",
+  showAssigneeType = false,
   showRelation = true,
   hiddenFields,
   modifiedKeys,
@@ -1050,6 +1065,9 @@ export function IssueFilterMenu({
   /** Rendered above the filter dimensions, e.g. the surface's scope axis. */
   leadingSections?: React.ReactNode;
   tooltip?: string;
+  /** Offer "assignee type" (members / agents). Shown on workspace and project
+   *  surfaces; hidden on "my" and actor-scoped surfaces. */
+  showAssigneeType?: boolean;
   /** Offer "relation to me". A surface already scoped to me hides it. */
   showRelation?: boolean;
   /** Fields the scope already fixes, left out of search and advanced mode. */
@@ -1081,6 +1099,7 @@ export function IssueFilterMenu({
   const { t } = useT("issues");
   const triggerRef = useRef<HTMLElement>(null);
   const [frozenAnchor, setFrozenAnchor] = useState<{ getBoundingClientRect: () => DOMRect } | null>(null);
+  const assigneeTypeFilter = useViewStore((s) => s.assigneeTypeFilter);
   const statusFilters = useViewStore((s) => s.statusFilters);
   const priorityFilters = useViewStore((s) => s.priorityFilters);
   const assigneeFilters = useViewStore((s) => s.assigneeFilters);
@@ -1145,6 +1164,7 @@ export function IssueFilterMenu({
   const hasActiveFilters =
     getActiveFilterCount(
       {
+        assigneeTypeFilter: showAssigneeType ? assigneeTypeFilter : "all",
         statusFilters,
         priorityFilters,
         propertyFilters: effectivePropertyFilters,
@@ -1169,7 +1189,11 @@ export function IssueFilterMenu({
   const fixedTitle = viewBaseline ? t(($) => $.filters.in_view) : undefined;
   const relationsFixed = (viewBaseline?.relation.size ?? 0) > 0;
   const { chips: allChips } = useFilterChips(showDateFilter ? dateFilter : null, onDateFilterChange, viewBaseline);
-  const chips = showRelation ? allChips : allChips.filter((chip) => chip.key !== "relation");
+  const chips = allChips.filter(
+    (chip) =>
+      (showRelation || chip.key !== "relation") &&
+      (showAssigneeType || chip.key !== "assigneeType"),
+  );
   const chipByKey = new Map(chips.map((chip) => [chip.key, chip]));
   const triggerValue = (key: string) => (
     <FilterTriggerValue chip={chipByKey.get(key)} modified={modifiedKeys?.has(key)} />
@@ -1199,7 +1223,9 @@ export function IssueFilterMenu({
   const inPass = (key: string, pass: "active" | "rest") =>
     activeKeys.has(key) === (pass === "active");
   const sectionLabel = (key: string) =>
-    key === "date"
+    key === "assigneeType"
+      ? `${t(($) => $.save_view.scope_label_workspace)} ${t(($) => $.save_view.variant_all)} ${t(($) => $.save_view.variant_members)} ${t(($) => $.save_view.variant_agents)}`
+      : key === "date"
       ? t(($) => $.filters.section_date)
       : key === "agentRunning"
         ? `${t(($) => $.filters.section_agent_status)} ${t(($) => $.filters.agent_status_running)} ${t(($) => $.filters.agent_status_idle)}`
@@ -1213,6 +1239,35 @@ export function IssueFilterMenu({
       pass === "search" ? matchesFilterQuery(sectionLabel(key), query) : inPass(key, pass);
     return (
           <>
+            {/* Assignee type */}
+            {showAssigneeType && show("assigneeType") && (
+            <DropdownMenuSub>
+              <DropdownMenuSubTrigger>
+                <Users className="size-3.5" />
+                <span className="flex-1">{t(($) => $.save_view.scope_label_workspace)}</span>
+                {triggerValue("assigneeType")}
+              </DropdownMenuSubTrigger>
+              <DropdownMenuSubContent className="w-auto min-w-44">
+                <DropdownMenuRadioGroup
+                  value={assigneeTypeFilter}
+                  onValueChange={(next) => act.setAssigneeTypeFilter(next as WorkspaceIssueActorKind)}
+                >
+                  {ASSIGNEE_TYPE_OPTIONS.map((value) => (
+                    <DropdownMenuRadioItem
+                      key={value}
+                      value={value}
+                      closeOnClick={false}
+                      disabled={viewBaseline !== undefined && viewBaseline.assigneeType !== "all"}
+                      title={viewBaseline !== undefined && viewBaseline.assigneeType !== "all" ? fixedTitle : undefined}
+                    >
+                      {t(($) => $.save_view[value === "all" ? "variant_all" : value === "members" ? "variant_members" : "variant_agents"])}
+                    </DropdownMenuRadioItem>
+                  ))}
+                </DropdownMenuRadioGroup>
+              </DropdownMenuSubContent>
+            </DropdownMenuSub>
+            )}
+
             {/* Status */}
             {show("status") && (
             <DropdownMenuSub
@@ -1657,6 +1712,7 @@ export function IssueFilterMenu({
     return viewBaseline[field].has(value);
   };
   const sectionKeys = [
+    ...(showAssigneeType ? ["assigneeType"] : []),
     ...searchFields.filter((field) => field !== "relation" || showRelation),
     "agentRunning",
     "unread",
@@ -1874,14 +1930,24 @@ export function IssueDisplayControls({
   onTableFacetChange,
   viewBaseline,
   hideFilter = false,
+  hideCardProperties = false,
   iconOnly = false,
+  iconClassName,
+  displayTrigger,
+  onLayoutSelect,
 }: {
+  displayTrigger?: React.ReactElement;
+  onLayoutSelect?: (mode: ViewMode) => void;
   scopedIssues: Issue[];
   hideViewToggle?: boolean;
   /** The host renders its own filter trigger (the view header's chip row). */
   hideFilter?: boolean;
+  /** Hide card-property toggles on compact surfaces whose rows fix their slots. */
+  hideCardProperties?: boolean;
   /** A ghost icon button named only by its tooltip, for the issue view header. */
   iconOnly?: boolean;
+  /** Styles the icon-only trigger's glyph without changing the button's hit area. */
+  iconClassName?: string;
   dateFilter?: IssueDateFilter | null;
   onDateFilterChange?: (filter: IssueDateFilter | null) => void;
   /** Open saved view: menu marks the view's values checked-and-disabled;
@@ -1924,6 +1990,7 @@ export function IssueDisplayControls({
   const sortBy = useViewStore((s) => s.sortBy);
   const sortDirection = useViewStore((s) => s.sortDirection);
   const grouping = useViewStore((s) => s.grouping);
+  const listGrouping = useViewStore((s) => s.listGrouping ?? "status");
   const swimlaneGrouping = useViewStore((s) => s.swimlaneGrouping);
   const cardProperties = useViewStore((s) => s.cardProperties);
   const tableGrouping = useViewStore((s) => s.tableGrouping ?? "none");
@@ -2029,8 +2096,10 @@ export function IssueDisplayControls({
     childProgress: "card_child_progress",
     pullRequests: "card_pull_requests",
   };
-  const availableCardPropertyOptions = cardPropertyOptionsForView(viewMode);
-  const availableSortOptions = sortOptionsForView(viewMode, grouping);
+  const availableCardPropertyOptions = hideCardProperties
+    ? []
+    : cardPropertyOptionsForView(viewMode);
+  const availableSortOptions = sortOptionsForView(viewMode, grouping, listGrouping);
   const sortPropertyId = propertyIdFromViewKey(sortBy);
   const groupingPropertyId = propertyIdFromViewKey(grouping);
   const tableGroupingPropertyId = propertyIdFromViewKey(tableGrouping);
@@ -2046,6 +2115,10 @@ export function IssueDisplayControls({
   const groupingLabel = groupingPropertyId
     ? propertyById.get(groupingPropertyId)?.name ?? t(($) => $.display.group_status)
     : t(($) => $.display[GROUPING_LABEL_KEY[grouping as keyof typeof GROUPING_LABEL_KEY]]);
+  const listGroupingLabel =
+    listGrouping === "none"
+      ? t(($) => $.table.group_none)
+      : t(($) => $.display.group_status);
   const swimlaneGroupingLabel = t(($) => $.display[SWIMLANE_GROUPING_LABEL_KEY[swimlaneGrouping]]);
   const effectiveTableGrouping =
     tableGroupingPropertyId && !propertyById.has(tableGroupingPropertyId)
@@ -2115,14 +2188,14 @@ export function IssueDisplayControls({
               render={
                 <TooltipTrigger
                   render={
-                    iconOnly ? (
+                    displayTrigger ?? (iconOnly ? (
                       <Button
                         variant="ghost"
                         size="icon-sm"
                         className="text-muted-foreground"
                         aria-label={t(($) => $.display.button)}
                       >
-                        <LayoutIcon />
+                        <LayoutIcon className={iconClassName} />
                       </Button>
                     ) : (
                       <Button
@@ -2135,7 +2208,7 @@ export function IssueDisplayControls({
                         <span className={controlLabelClass}>{t(($) => $.display.button)}</span>
                         <ChevronDown className={cn("size-3 text-muted-foreground", controlLabelClass)} />
                       </Button>
-                    )
+                    ))
                   }
                 />
               }
@@ -2159,7 +2232,10 @@ export function IssueDisplayControls({
                     <Toggle
                       key={mode}
                       pressed={active}
-                      onPressedChange={() => act.setViewMode(mode)}
+                      onPressedChange={() => {
+                        act.setViewMode(mode);
+                        onLayoutSelect?.(mode);
+                      }}
                       title={t(($) => $.view[mode])}
                       className="relative h-auto min-w-0 flex-col gap-1 rounded-md px-0.5 py-1.5 text-caption font-normal text-muted-foreground hover:bg-transparent hover:text-foreground aria-pressed:bg-transparent aria-pressed:text-foreground aria-pressed:hover:bg-transparent"
                     >
@@ -2217,6 +2293,33 @@ export function IssueDisplayControls({
                         </SelectItem>
                       ))}
                     </SelectGroup>
+                    </SelectContent>
+                  </Select>
+                </div>
+              )}
+              {viewMode === "list" && (
+                <div className="flex items-center justify-between gap-3">
+                  <span className="text-caption font-medium text-muted-foreground">
+                    {t(($) => $.display.grouping_section)}
+                  </span>
+                  <Select
+                    items={[
+                      { value: "status", label: t(($) => $.display.group_status) },
+                      { value: "none", label: t(($) => $.table.group_none) },
+                    ]}
+                    value={listGrouping}
+                    onValueChange={(v) => {
+                      if (v) act.setListGrouping(v as ListGrouping);
+                    }}
+                  >
+                    <SelectTrigger size="sm" className="w-36" aria-label={t(($) => $.display.grouping_section)}>
+                      <SelectValue>{listGroupingLabel}</SelectValue>
+                    </SelectTrigger>
+                    <SelectContent align="end">
+                      <SelectGroup>
+                        <SelectItem value="status">{t(($) => $.display.group_status)}</SelectItem>
+                        <SelectItem value="none">{t(($) => $.table.group_none)}</SelectItem>
+                      </SelectGroup>
                     </SelectContent>
                   </Select>
                 </div>
@@ -2358,7 +2461,9 @@ export function IssueDisplayControls({
               {showColumnToggles && (
                 <div>
                   <span className="text-caption font-medium text-muted-foreground">
-                    {t(($) => $.display.columns_section)}
+                    {viewMode === "list" && listGrouping === "none"
+                      ? t(($) => $.display.group_status)
+                      : t(($) => $.display.columns_section)}
                   </span>
                   {/* Same chip grammar as Card properties: pressed = column shown.
                       A status filter picks the columns itself and overrides
@@ -2386,7 +2491,9 @@ export function IssueDisplayControls({
                   </div>
                   {statusFilters.length > 0 && (
                     <p className="mt-1.5 text-caption text-faint-foreground">
-                      {t(($) => $.display.columns_locked_by_filter)}
+                      {viewMode === "list" && listGrouping === "none"
+                        ? t(($) => $.display.statuses_locked_by_filter)
+                        : t(($) => $.display.columns_locked_by_filter)}
                     </p>
                   )}
                 </div>

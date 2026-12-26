@@ -7,6 +7,8 @@ interface ProgressRingProps {
   total: number
   size?: number
   strokeWidth?: number
+  /** Set false while initial/refetch data is still reconciling so mount-time cache updates snap silently. */
+  animated?: boolean
   className?: string
   completeClassName?: string
   activeClassName?: string
@@ -21,6 +23,7 @@ function ProgressRing({
   total,
   size = 12,
   strokeWidth = 1.5,
+  animated = true,
   className,
   completeClassName = "text-info",
   activeClassName = "text-primary",
@@ -38,7 +41,8 @@ function ProgressRing({
       height={size}
       viewBox={`0 0 ${size} ${size}`}
       className={cn(
-        "shrink-0 transition-colors duration-200 ease-ui-out motion-reduce:transition-none",
+        "shrink-0",
+        animated && "transition-colors duration-200 ease-ui-out motion-reduce:transition-none",
         isComplete ? completeClassName : activeClassName,
         className,
       )}
@@ -64,7 +68,11 @@ function ProgressRing({
         strokeDashoffset={offset}
         strokeLinecap="round"
         transform={`rotate(-90 ${size / 2} ${size / 2})`}
-        className="transition-[stroke-dashoffset] duration-200 ease-ui-out motion-reduce:transition-none"
+        className={
+          animated
+            ? "transition-[stroke-dashoffset] duration-200 ease-ui-out motion-reduce:transition-none"
+            : undefined
+        }
       />
     </svg>
   )

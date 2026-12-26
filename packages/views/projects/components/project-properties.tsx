@@ -24,7 +24,7 @@ import { ProjectLeadPicker } from "./project-lead-picker";
 import { ProjectStartDatePicker } from "./project-start-date-picker";
 
 const PROPERTY_TRIGGER =
-  "flex min-w-0 items-center gap-1.5 rounded-sm text-caption outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50";
+  "flex min-w-0 items-center gap-1.5 rounded-sm text-caption outline-none transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring";
 
 /** The project's editable properties, as the panel section every object page opens with. */
 export function ProjectPropertiesPanel({

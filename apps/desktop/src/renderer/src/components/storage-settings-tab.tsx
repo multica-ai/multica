@@ -21,11 +21,15 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@multica/ui/components/ui/alert-dialog";
+import { Skeleton } from "@multica/ui/components/ui/skeleton";
 import { cn } from "@multica/ui/lib/utils";
 import { toast } from "sonner";
 import {
   SettingsCard,
   SettingsSection,
+  SettingsSkeleton,
+  SettingsSkeletonControl,
+  SettingsSkeletonRow,
   SettingsTab,
   SettingsViewTabs,
 } from "@multica/views/settings";
@@ -33,12 +37,15 @@ import { useT } from "@multica/views/i18n";
 import {
   formatStorageBytes,
   type StorageCleanResponse,
+  type StorageErrorCode,
   type StorageGitState,
   type StorageReport,
   type StorageTaskItem,
 } from "../../../shared/daemon-types";
 
 type ListFilter = "all" | "cleanable";
+
+type StorageError = { error: string; code?: StorageErrorCode };
 
 function formatAge(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds < 60) return "<1m";
@@ -70,7 +77,7 @@ export function StorageSettingsTab() {
   const [source, setSource] = useState<"daemon" | "cli" | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<StorageError | null>(null);
 
   const [filter, setFilter] = useState<ListFilter>("all");
   const [cleaning, setCleaning] = useState(false);
@@ -108,10 +115,10 @@ export function StorageSettingsTab() {
         setReport(fullRes.report);
         setSource(fullRes.source);
       } else {
-        setError(fullRes.error);
+        setError(fullRes);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError({ error: err instanceof Error ? err.message : String(err) });
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -144,6 +151,24 @@ export function StorageSettingsTab() {
     }
     return sortedTasks;
   }, [sortedTasks, filter]);
+
+  // Expected failures arrive with a code and get localized copy; anything else
+  // (daemon, CLI, OS errors) keeps its raw detail under a translated title.
+  const describeError = useCallback(
+    (err: StorageError): string => {
+      switch (err.code) {
+        case "daemon_unavailable":
+          return t(($) => $.desktop.storage.error_daemon_unavailable);
+        case "daemon_stopped":
+          return t(($) => $.desktop.storage.offline_notice);
+        case "reveal_rejected":
+          return t(($) => $.desktop.storage.error_reveal_failed);
+        default:
+          return err.error;
+      }
+    },
+    [t],
+  );
 
   const reportCleanOutcome = useCallback(
     (result: StorageCleanResponse) => {
@@ -183,9 +208,9 @@ export function StorageSettingsTab() {
       setCleanupPreview(res.result);
     } else {
       setCleanupDialogOpen(false);
-      toast.error(t(($) => $.desktop.storage.toast_clean_failed, { error: res.error }));
+      toast.error(t(($) => $.desktop.storage.toast_clean_failed, { error: describeError(res) }));
     }
-  }, [t]);
+  }, [describeError, t]);
 
   const handleConfirmCleanup = useCallback(async () => {
     setCleaning(true);
@@ -196,9 +221,9 @@ export function StorageSettingsTab() {
       reportCleanOutcome(res.result);
       void loadStorage({ refresh: true });
     } else {
-      toast.error(t(($) => $.desktop.storage.toast_clean_failed, { error: res.error }));
+      toast.error(t(($) => $.desktop.storage.toast_clean_failed, { error: describeError(res) }));
     }
-  }, [loadStorage, reportCleanOutcome, t]);
+  }, [describeError, loadStorage, reportCleanOutcome, t]);
 
   const handleConfirmDelete = useCallback(async () => {
     if (!deleteTarget) return;
@@ -214,16 +239,16 @@ export function StorageSettingsTab() {
       reportCleanOutcome(res.result);
       void loadStorage({ refresh: true });
     } else {
-      toast.error(t(($) => $.desktop.storage.toast_clean_failed, { error: res.error }));
+      toast.error(t(($) => $.desktop.storage.toast_clean_failed, { error: describeError(res) }));
     }
-  }, [deleteTarget, loadStorage, reportCleanOutcome, t]);
+  }, [deleteTarget, describeError, loadStorage, reportCleanOutcome, t]);
 
   const handleRevealPath = useCallback(async (targetPath: string) => {
     const res = await window.daemonAPI.revealStoragePath(targetPath);
-    if (!res.ok && res.error) {
-      toast.error(res.error);
+    if (!res.ok) {
+      toast.error(describeError(res));
     }
-  }, []);
+  }, [describeError]);
 
   const taskBytes = report?.total_reclaimable_bytes ?? 0;
   const repoBytes = report?.repo_cache_physical_bytes ?? report?.repo_cache_size_bytes ?? 0;
@@ -282,7 +307,9 @@ export function StorageSettingsTab() {
             <p className="text-body font-medium text-destructive">
               {t(($) => $.desktop.storage.load_failed)}
             </p>
-            <p className="mt-0.5 text-caption text-muted-foreground">{error}</p>
+            <p className="mt-0.5 text-caption text-muted-foreground">
+              {describeError(error)}
+            </p>
           </div>
           <Button size="sm" variant="outline" onClick={() => void loadStorage({ refresh: true })}>
             {t(($) => $.desktop.storage.retry)}
@@ -291,11 +318,26 @@ export function StorageSettingsTab() {
       )}
 
       {loading && !report ? (
-        <SettingsCard>
-          <div className="px-5 py-10 text-center text-body text-muted-foreground">
-            {t(($) => $.desktop.storage.loading)}
+        <SettingsSkeleton label={t(($) => $.desktop.storage.loading)}>
+          <div className="space-y-3.5 px-5 py-4.5">
+            <div className="flex items-center justify-between gap-4">
+              <div className="space-y-2">
+                <Skeleton className="h-6 w-28 rounded-md" />
+                <Skeleton className="h-3 w-44 rounded-full" />
+              </div>
+              <SettingsSkeletonControl kind="button" className="w-28" />
+            </div>
+            <Skeleton className="h-1.75 w-full rounded-full" />
           </div>
-        </SettingsCard>
+          {Array.from({ length: 3 }).map((_, i) => (
+            <SettingsSkeletonRow
+              key={i}
+              title={<Skeleton className="h-3.5 w-36 rounded-full" />}
+              description={<Skeleton className="h-2.5 w-20 rounded-full" />}
+              control={<Skeleton className="h-3.5 w-14 rounded-full" />}
+            />
+          ))}
+        </SettingsSkeleton>
       ) : (
         <>
           {/* Compact overview card */}
@@ -322,6 +364,7 @@ export function StorageSettingsTab() {
 
                 <Button
                   size="sm"
+                  variant={safeReclaimable > 0 ? "default" : "outline"}
                   onClick={() => void handleOpenCleanupDialog()}
                   disabled={loading || cleaning || isDaemonOffline}
                 >
@@ -444,7 +487,7 @@ export function StorageSettingsTab() {
                           </div>
                         </div>
 
-                        <div className="flex shrink-0 items-center gap-3.5 tabular-nums">
+                        <div className="flex shrink-0 items-center gap-3 tabular-nums">
                           <span className="min-w-14 text-right text-body font-medium text-foreground">
                             {formatStorageBytes(item.reclaimable_bytes)}
                           </span>
@@ -553,7 +596,7 @@ export function StorageSettingsTab() {
           </AlertDialogHeader>
 
           {deleteTargetRisky && (
-            <div className="flex items-start gap-2.5 rounded-lg border border-destructive/40 bg-destructive/5 px-3 py-2.5 text-caption text-destructive">
+            <div className="flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-caption text-destructive">
               <AlertTriangle className="mt-0.5 size-4 shrink-0" />
               <span>{t(($) => $.desktop.storage.delete_dirty_warning)}</span>
             </div>

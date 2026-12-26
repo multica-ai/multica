@@ -8,7 +8,9 @@ import { ChannelChatDemo } from "@/components/demos/channel-chat-demo";
 
 Les intégrations de messagerie permettent à l'équipe de poser des questions à un agent en message direct, de le @mentionner dans une conversation de groupe ou de créer des tâches depuis la fenêtre de conversation, sans ouvrir Multica.
 
-Feishu/Lark, Slack, DingTalk, WeCom, Telegram et WeChat sont pris en charge. WeChat accepte uniquement les messages privés du compte qui a scanné le QR code de connexion. Ils partagent les mêmes mécanismes de session, d'identité et d'exécution, mais s'installent différemment.
+Feishu/Lark, Slack, DingTalk, Telegram et WeChat sont pris en charge. WeChat accepte uniquement les messages privés du compte qui a scanné le QR code de connexion. Ils partagent les mêmes mécanismes de session, d'identité et d'exécution, mais s'installent différemment.
+
+WeCom est actuellement indisponible sur Multica Cloud. En auto-hébergement, WeCom apparaît une fois que l’administrateur l’a activé.
 
 ## Choisir une plateforme
 
@@ -44,12 +46,12 @@ Guides pas à pas :
 ## Traitement d'un message
 
 1. Multica identifie l'espace de travail et l'agent auxquels le bot est rattaché.
-2. Dans un groupe ou un canal, seuls les messages qui @mentionnent explicitement le bot sont traités ; les messages directs ne nécessitent aucune mention.
-3. Multica vérifie l'association du compte de l'expéditeur et son appartenance à l'espace de travail.
+2. Dans un groupe ou un canal, mentionnez le bot avec `@`. Sur Telegram, vous pouvez aussi répondre directement à l’un de ses messages. Les messages directs ne nécessitent aucune mention.
+3. Multica vérifie que l'expéditeur a associé son compte, qu'il est membre de l'espace de travail et qu'il a le droit d'exécuter l'agent.
 4. Le message rejoint une session de [discussion avec l'agent](/chat), et une exécution est créée.
 5. La réponse de l'agent est renvoyée dans le message direct ou le fil d'origine.
 
-Les messages de canal qui ne @mentionnent pas le bot ne déclenchent jamais l'agent et ne deviennent jamais un tour à eux seuls. Feishu/Lark et Telegram joignent toutefois les messages récents du groupe, en lecture seule, devant le tour lorsque quelqu'un s'adresse au bot ; la page de chaque plateforme donne le détail.
+Les messages du groupe qui ne s'adressent pas au bot ne déclenchent aucun tour de discussion à eux seuls. Quand vous sollicitez le bot, Feishu/Lark et Telegram joignent les messages récents du groupe comme contexte en lecture seule. Consultez le guide de chaque plateforme pour en savoir plus.
 
 `/issue` est une commande, pas un tour de discussion : Multica crée la tâche à partir du message, l'assigne à l'agent lié au bot et publie le résultat dans la conversation d'origine. La commande elle-même n'apparaît pas dans les discussions Multica. La commande slash native de Slack passe par un flux asynchrone distinct de création de tâche.
 
@@ -74,7 +76,7 @@ Sur Slack, `/new` et `/clear` sont des commandes slash natives dans un message d
 - Telegram sépare les sessions par conversation ; les sujets de forum sont isolés par sujet.
 - WeChat conserve une session pour le bot connecté et le compte qui a scanné son QR code.
 
-Dans un canal, chaque relance nécessite toujours une nouvelle @mention. En dehors du contexte récent décrit plus haut, l'agent ne lit jamais automatiquement l'historique du canal.
+Même dans une session existante, adressez chaque nouvelle question au bot. La session n'inclut pas automatiquement tout l'historique du canal.
 
 ## Association de compte
 
@@ -107,7 +109,7 @@ MULTICA_TELEGRAM_SECRET_KEY=<base64-encoded 32-byte key>
 MULTICA_WEIXIN_SECRET_KEY=<base64-encoded 32-byte key>
 ```
 
-Ces clés chiffrent les identifiants de bot stockés. Consultez [Variables d'environnement](/environment-variables) pour savoir comment les générer, les stocker et les renouveler. Multica Cloud est déjà configuré.
+Ces clés chiffrent les identifiants de bot stockés. Consultez [Variables d'environnement](/environment-variables) pour savoir comment les générer, les stocker et les renouveler.
 
 WeCom ne peut envoyer ses réponses que par le WebSocket détenu par un processus. Ce qu'il advient d'une réponse produite sur une autre réplique dépend du mode du relais temps réel :
 

@@ -119,30 +119,22 @@ func TestRuntimeAccessGatesQueuedTaskClaims(t *testing.T) {
 			}
 			q := db.New(fixture.pool)
 
-			candidates, err := q.ListQueuedClaimCandidatesByRuntime(ctx, fixture.runtimeID)
+			candidates, err := q.ListClaimCandidateAgents(ctx, []pgtype.UUID{fixture.runtimeID})
 			if err != nil {
-				t.Fatalf("list singular candidates: %v", err)
-			}
-			batchCandidates, err := q.ListQueuedClaimCandidatesByRuntimes(ctx, []pgtype.UUID{fixture.runtimeID})
-			if err != nil {
-				t.Fatalf("list batch candidates: %v", err)
+				t.Fatalf("list candidate agents: %v", err)
 			}
 			wantCandidates := 0
 			if tt.wantClaim {
 				wantCandidates = 1
 			}
 			if len(candidates) != wantCandidates {
-				t.Fatalf("singular candidates = %d, want %d", len(candidates), wantCandidates)
-			}
-			if len(batchCandidates) != wantCandidates {
-				t.Fatalf("batch candidates = %d, want %d", len(batchCandidates), wantCandidates)
+				t.Fatalf("candidate agents = %d, want %d", len(candidates), wantCandidates)
 			}
 
 			claimed, err := q.ClaimAgentTask(ctx, db.ClaimAgentTaskParams{
 				AgentID:          fixture.agentID,
 				RuntimeID:        fixture.runtimeID,
 				PrepareLeaseSecs: 60,
-				RuntimeStaleSecs: RuntimeClaimFreshnessSeconds,
 			})
 			if !tt.wantClaim {
 				if !errors.Is(err, pgx.ErrNoRows) {
@@ -199,7 +191,6 @@ func TestRuntimeAccessGatesStaleDispatchReclaim(t *testing.T) {
 				PrepareLeaseSecs:   60,
 				ClaimRecoverySecs:  30,
 				DeliveryWindowSecs: DispatchDeliveryWindow.Seconds(),
-				RuntimeStaleSecs:   RuntimeClaimFreshnessSeconds,
 			}
 			reclaimed, err := q.ReclaimStaleDispatchedTaskForRuntime(ctx, params)
 			if !tt.wantReclaim {
@@ -229,7 +220,6 @@ func TestRuntimeAccessGatesStaleDispatchReclaim(t *testing.T) {
 				PrepareLeaseSecs:   60,
 				ClaimRecoverySecs:  30,
 				DeliveryWindowSecs: DispatchDeliveryWindow.Seconds(),
-				RuntimeStaleSecs:   RuntimeClaimFreshnessSeconds,
 				MaxTasks:           10,
 			})
 			if err != nil {

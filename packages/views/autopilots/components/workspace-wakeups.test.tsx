@@ -1,5 +1,6 @@
 import { beforeEach, expect, it, vi } from "vitest";
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { Toaster, toast } from "sonner";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
@@ -101,6 +102,7 @@ function mount() {
   );
 }
 beforeEach(() => {
+  toast.dismiss();
   queries = [];
   rowLinks.length = 0;
   rows = ["a", "b"].map((id) => ({
@@ -315,6 +317,42 @@ it("lists the sub-issue system rule with its source and turns it off per issue",
   await waitFor(() => expect(updateSystem).toHaveBeenCalledWith("parent", "child_done", { enabled: false }));
 });
 
+it("names a system rule that waits for delivery", async () => {
+  rows = [{ ...systemRow(), condition: { type: "children_done", timing: "delivered" } }];
+  mount();
+  expect(await screen.findByRole("row", { name: /Parent issue/ })).toHaveTextContent("When all sub-issues are delivered");
+});
+
+it("shows a system rule save failure after leaving the wakeup list", async () => {
+  let rejectRequest!: (error: Error) => void;
+  updateSystem.mockReset().mockReturnValueOnce(new Promise((_, reject) => { rejectRequest = reject; }));
+  rows = [systemRow()];
+  renderWithI18n(<Toaster />);
+  const view = mount();
+  const row = await screen.findByRole("row", { name: /Parent issue/ });
+  fireEvent.click(within(row).getByRole("switch"));
+  await waitFor(() => expect(updateSystem).toHaveBeenCalled());
+  view.unmount();
+
+  await act(async () => { rejectRequest(new Error("offline")); });
+
+  expect(await screen.findByText("Could not save the system rule.")).toBeVisible();
+});
+
+it("shows a disable failure after leaving the wakeup list", async () => {
+  let rejectRequest!: (error: Error) => void;
+  disable.mockReturnValueOnce(new Promise((_, reject) => { rejectRequest = reject; }));
+  renderWithI18n(<Toaster />);
+  const view = mount();
+  fireEvent.click(await screen.findByRole("switch", { name: "Wakeup for Agent a" }));
+  await waitFor(() => expect(disable).toHaveBeenCalled());
+  view.unmount();
+
+  await act(async () => { rejectRequest(new Error("offline")); });
+
+  expect(await screen.findByText("Could not turn off wakeup")).toBeVisible();
+});
+
 it("shows who created a rule and how often it ran this week", async () => {
   rows[0] = { ...rows[0]!, source: "agent", source_agent_id: "a", source_agent_name: "Emacs", created_by_name: "Jiayuan", runs_7d: 4 };
   mount();
@@ -428,4 +466,14 @@ it("keeps the empty list when only the current scope has no wakeups", async () =
   mount();
   expect(await screen.findByText("No matching wakeups")).toBeInTheDocument();
   expect(screen.queryByRole("region", { name: "Bring agents back at the right moment" })).toBeNull();
+});
+
+it("shows when a timed rule fires next, but not when a condition is checked next", async () => {
+  rows[0] = { ...rows[0]!, next_fire_at: "2099-01-01T09:00:00Z" };
+  rows[1] = { ...rows[1]!, kind: "every", interval_seconds: 3600, next_fire_at: "2099-01-01T09:00:00Z" };
+  mount();
+  const condition = await screen.findByRole("row", { name: /Issue a/ });
+  const timed = screen.getByRole("row", { name: /Issue b/ });
+  expect(within(timed).getByTitle(/2099/)).toBeVisible();
+  expect(within(condition).queryByTitle(/2099/)).toBeNull();
 });

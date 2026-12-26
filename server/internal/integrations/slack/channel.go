@@ -53,6 +53,29 @@ func (c *slackSender) SendWithMetadata(ctx context.Context, out channel.Outbound
 	return c.send(ctx, out, metadata)
 }
 
+// SendEphemeral delivers a single plain-mrkdwn message via chat.postEphemeral
+// so only userID sees it, threading into the reply thread when set. It needs
+// only the chat:write scope the bot already holds.
+func (c *slackSender) SendEphemeral(ctx context.Context, out channel.OutboundMessage, userID string) error {
+	if c.api == nil {
+		return errors.New("slack: api client not configured")
+	}
+	if userID == "" {
+		return errors.New("slack: ephemeral reply needs a user id")
+	}
+	opts := []slack.MsgOption{
+		slack.MsgOptionText(formatMrkdwn(out.Text), false),
+		slack.MsgOptionDisableLinkUnfurl(),
+	}
+	if threadTS := outboundThreadTS(out); threadTS != "" {
+		opts = append(opts, slack.MsgOptionTS(threadTS))
+	}
+	if _, err := c.api.PostEphemeralContext(ctx, out.ChatID, userID, opts...); err != nil {
+		return fmt.Errorf("slack: chat.postEphemeral: %w", err)
+	}
+	return nil
+}
+
 // SendMarkdownWithMetadata delivers an agent's standard Markdown reply using
 // Slack Block Kit markdown blocks so headings, nested lists, horizontal rules,
 // fenced code blocks, and CJK bold/inline code render natively. Each chunk

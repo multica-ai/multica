@@ -62,7 +62,7 @@ function BatchToolbarContent({
       aria-label={typeof label === "string" ? label : defaultLabel}
       inert={!isPresent}
       layout={reduceMotion ? false : "size"}
-      className="flex max-w-full items-center gap-1 overflow-x-auto rounded-lg border bg-background px-2 py-1.5 shadow-floating [scrollbar-width:none]"
+      className="no-scrollbar flex max-w-full items-center gap-1 overflow-x-auto rounded-lg border bg-background px-2 py-1.5 shadow-floating"
       initial={reduceMotion ? { opacity: 0 } : { opacity: 0, y: 8, scale: 0.98 }}
       animate={{
         opacity: 1,

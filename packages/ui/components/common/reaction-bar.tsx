@@ -1,16 +1,8 @@
 "use client";
 
-import type { Ref } from "react";
-import { AnimatePresence, motion, useIsPresent } from "motion/react";
+import { useCallback, useEffect, useRef } from "react";
 import { NumberFlow } from "@multica/ui/components/ui/number-flow";
 import { Tooltip, TooltipTrigger, TooltipContent } from "@multica/ui/components/ui/tooltip";
-import {
-  UI_EASE_IN,
-  UI_EASE_OUT,
-  UI_MOTION_DURATION,
-  UI_SPRING_SNAPPY,
-} from "@multica/ui/lib/motion";
-import { useUIReducedMotion } from "@multica/ui/lib/reduced-motion";
 import { cn } from "@multica/ui/lib/utils";
 import { QuickEmojiPicker } from "./quick-emoji-picker";
 
@@ -45,69 +37,6 @@ function groupReactions(reactions: ReactionItem[], currentUserId?: string): Grou
   return Array.from(map.values());
 }
 
-function ReactionPill({
-  ref,
-  group,
-  onToggle,
-  getActorName,
-  reduceMotion,
-}: {
-  ref?: Ref<HTMLSpanElement>;
-  group: GroupedReaction;
-  onToggle: (emoji: string) => void;
-  getActorName: (type: string, id: string) => string;
-  reduceMotion: boolean;
-}) {
-  const isPresent = useIsPresent();
-  return (
-    <motion.span
-      ref={ref}
-      layout={reduceMotion ? false : "position"}
-      inert={!isPresent}
-      initial={reduceMotion ? false : { opacity: 0, scale: 0.85 }}
-      animate={{
-        opacity: 1,
-        scale: 1,
-        transition: reduceMotion
-          ? { duration: 0 }
-          : { duration: UI_MOTION_DURATION.fast, ease: UI_EASE_OUT },
-      }}
-      exit={{
-        opacity: 0,
-        scale: reduceMotion ? 1 : 0.85,
-        transition: reduceMotion
-          ? { duration: 0 }
-          : { duration: UI_MOTION_DURATION.micro, ease: UI_EASE_IN },
-      }}
-      transition={reduceMotion ? { duration: 0 } : { layout: UI_SPRING_SNAPPY }}
-      className="inline-flex"
-    >
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <button
-              type="button"
-              onClick={() => onToggle(group.emoji)}
-              className={cn(
-                "inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-caption transition-[background-color,border-color,color,scale] duration-100 ease-ui-out hover:bg-brand/15 active:scale-95 motion-reduce:transition-none motion-reduce:active:scale-100",
-                group.reacted
-                  ? "border-brand/30 bg-brand/8 text-brand"
-                  : "border-brand/10 bg-brand/4 text-muted-foreground",
-              )}
-            >
-              <span>{group.emoji}</span>
-              <NumberFlow value={group.count} className="leading-none" />
-            </button>
-          }
-        />
-        <TooltipContent side="top">
-          {group.actors.map((a) => getActorName(a.type, a.id)).join(", ")}
-        </TooltipContent>
-      </Tooltip>
-    </motion.span>
-  );
-}
-
 interface ReactionBarProps {
   reactions: ReactionItem[];
   currentUserId?: string;
@@ -126,32 +55,63 @@ function ReactionBar({
   showPicker = true,
 }: ReactionBarProps) {
   const grouped = groupReactions(reactions, currentUserId);
-  const reduceMotion = useUIReducedMotion();
+  // Only animate a brand-new pill when the user just added it from this bar.
+  // Async hydration (e.g. list-cache initialData followed by detail refetch)
+  // and vertical layout shifts above the bar (editor mount, scroll restore)
+  // must never animate pills or the emoji trigger.
+  const pendingAddedEmojiRef = useRef<string | null>(null);
+  const groupedRef = useRef(grouped);
+  groupedRef.current = grouped;
+
+  const handleToggle = useCallback(
+    (emoji: string) => {
+      const exists = groupedRef.current.some((g) => g.emoji === emoji);
+      pendingAddedEmojiRef.current = exists ? null : emoji;
+      onToggle(emoji);
+    },
+    [onToggle],
+  );
+
+  const pendingEmoji = pendingAddedEmojiRef.current;
+  useEffect(() => {
+    if (pendingEmoji && grouped.some((g) => g.emoji === pendingEmoji)) {
+      pendingAddedEmojiRef.current = null;
+    }
+  }, [grouped, pendingEmoji]);
 
   if (!showPicker && grouped.length === 0) return null;
 
   return (
-    <div className={cn("relative flex flex-wrap items-center gap-1.5", className)}>
-      <AnimatePresence initial={false} mode="popLayout">
-        {grouped.map((g) => (
-          <ReactionPill
-            key={g.emoji}
-            group={g}
-            onToggle={onToggle}
-            getActorName={getActorName}
-            reduceMotion={reduceMotion}
-          />
-        ))}
-      </AnimatePresence>
-      {showPicker && (
-        <motion.span
-          layout={reduceMotion ? false : "position"}
-          transition={reduceMotion ? { duration: 0 } : { layout: UI_SPRING_SNAPPY }}
-          className="inline-flex"
-        >
-          <QuickEmojiPicker onSelect={onToggle} />
-        </motion.span>
-      )}
+    <div className={cn("flex flex-wrap items-center gap-1.5", className)}>
+      {grouped.map((g) => {
+        const justAdded = g.emoji === pendingEmoji;
+        return (
+          <Tooltip key={g.emoji}>
+            <TooltipTrigger
+              render={
+                <button
+                  type="button"
+                  onClick={() => handleToggle(g.emoji)}
+                  className={cn(
+                    "inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-caption transition-[background-color,border-color,color,scale] duration-100 ease-ui-out hover:bg-brand/15 active:scale-95 motion-reduce:transition-none motion-reduce:active:scale-100",
+                    g.reacted
+                      ? "border-brand/30 bg-brand/8 text-brand"
+                      : "border-brand/10 bg-brand/4 text-muted-foreground",
+                    justAdded && "animate-in fade-in-0 zoom-in-95 duration-150 ease-ui-out motion-reduce:animate-none",
+                  )}
+                >
+                  <span>{g.emoji}</span>
+                  <NumberFlow value={g.count} className="leading-none" />
+                </button>
+              }
+            />
+            <TooltipContent side="top">
+              {g.actors.map((a) => getActorName(a.type, a.id)).join(", ")}
+            </TooltipContent>
+          </Tooltip>
+        );
+      })}
+      {showPicker && <QuickEmojiPicker onSelect={handleToggle} />}
     </div>
   );
 }

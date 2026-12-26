@@ -1,5 +1,5 @@
-import { QueryClient } from "@tanstack/react-query";
-import { describe, expect, it } from "vitest";
+import { QueryClient, QueryObserver } from "@tanstack/react-query";
+import { describe, expect, it, vi } from "vitest";
 import type { Issue } from "../types";
 import { flushCoalescedRefresh } from "../realtime/coalesced-refresh";
 import { issueKeys } from "./queries";
@@ -9,6 +9,7 @@ import {
   onIssuePropertiesChanged,
   onIssueUpdated,
   onIssueAuxiliaryRevision,
+  onIssueCommentRevision,
 } from "./ws-updaters";
 
 function issue(revision: number, title: string): Issue {
@@ -309,5 +310,132 @@ describe("auxiliary revision — sibling caches under a shared key prefix", () =
     onIssueAuxiliaryRevision(qc, "ws-1", "issue-1", 3);
 
     expect(qc.getQueryState(rowPageKey)?.isInvalidated).toBe(false);
+  });
+});
+
+// MUL-11004: a comment write moves only revision, updated_at and
+// last_activity_at on its issue, and a current server sends all three.
+describe("onIssueCommentRevision", () => {
+  const touch = {
+    issue_updated_at: "2026-08-16T00:05:00Z",
+    issue_last_activity_at: "2026-08-16T00:05:00.123456Z",
+  };
+  const detailKey = issueKeys.detail("ws-1", "issue-1");
+  const childrenKey = issueKeys.children("ws-1", "parent-1");
+  const listKey = issueKeys.listSorted("ws-1", { sort_by: "position" });
+  const flatKey = issueKeys.flat("ws-1", "all", {}, { sort_by: "position" });
+  const rowPageKey = [
+    ...issueKeys.tableRows(
+      "ws-1",
+      { scope: { kind: "workspace" }, filters: {}, sort: { field: "position", direction: "asc" } },
+      { kind: "none" },
+      null,
+      false,
+      null,
+    ),
+    "page",
+    null,
+  ] as const;
+
+  function seed(qc: QueryClient, revision: number) {
+    qc.setQueryData(detailKey, issue(revision, "detail"));
+    qc.setQueryData(childrenKey, [issue(revision, "child")]);
+    qc.setQueryData(listKey, {
+      byStatus: { unstarted: { issues: [issue(revision, "board")], total: 1 } },
+    });
+    qc.setQueryData(flatKey, {
+      pages: [{ issues: [issue(revision, "flat")], total: 1 }],
+      pageParams: [0],
+    });
+    qc.setQueryData(rowPageKey, {
+      query_fingerprint: "sha256:rows",
+      group_key: null,
+      parent_id: null,
+      total: 1,
+      rows: [{ issue: issue(revision, "row"), direct_child_count: 0 }],
+      branch_total: 1,
+      next_cursor: null,
+    });
+  }
+
+  function snapshots(qc: QueryClient): Issue[] {
+    return [
+      qc.getQueryData<Issue>(detailKey)!,
+      qc.getQueryData<Issue[]>(childrenKey)![0]!,
+      qc.getQueryData<{ byStatus: { unstarted: { issues: Issue[] } } }>(listKey)!.byStatus.unstarted.issues[0]!,
+      qc.getQueryData<{ pages: { issues: Issue[] }[] }>(flatKey)!.pages[0]!.issues[0]!,
+      qc.getQueryData<{ rows: { issue: Issue }[] }>(rowPageKey)!.rows[0]!.issue,
+    ];
+  }
+
+  const keys = [detailKey, childrenKey, listKey, flatKey, rowPageKey];
+
+  it("advances every snapshot one revision behind in place, without a refetch", async () => {
+    const qc = new QueryClient();
+    seed(qc, 2);
+    const fetchDetail = vi.fn(async () => issue(3, "refetched"));
+    const observer = new QueryObserver(qc, { queryKey: detailKey, queryFn: fetchDetail, staleTime: Infinity });
+    const unsubscribe = observer.subscribe(() => {});
+
+    onIssueCommentRevision(qc, "ws-1", "issue-1", 3, touch);
+    await flushCoalescedRefresh(qc, "ws-1");
+
+    for (const snapshot of snapshots(qc)) {
+      expect(snapshot).toMatchObject({
+        revision: 3,
+        updated_at: touch.issue_updated_at,
+        last_activity_at: touch.issue_last_activity_at,
+      });
+    }
+    expect(snapshots(qc).map((snapshot) => snapshot.title)).toEqual(["detail", "child", "board", "flat", "row"]);
+    for (const key of keys) expect(qc.getQueryState(key)?.isInvalidated).toBe(false);
+    expect(fetchDetail).not.toHaveBeenCalled();
+    unsubscribe();
+  });
+
+  it("refetches a snapshot that missed a revision instead of patching over the gap", async () => {
+    const qc = new QueryClient();
+    seed(qc, 1);
+
+    onIssueCommentRevision(qc, "ws-1", "issue-1", 3, touch);
+    await flushCoalescedRefresh(qc, "ws-1");
+
+    for (const snapshot of snapshots(qc)) {
+      expect(snapshot).toMatchObject({ revision: 1, updated_at: "2026-08-16T00:00:00Z" });
+    }
+    for (const key of keys) expect(qc.getQueryState(key)?.isInvalidated).toBe(true);
+  });
+
+  it("refetches when an older server sends no timestamps", async () => {
+    const qc = new QueryClient();
+    seed(qc, 2);
+
+    onIssueCommentRevision(qc, "ws-1", "issue-1", 3, {});
+    await flushCoalescedRefresh(qc, "ws-1");
+
+    for (const snapshot of snapshots(qc)) expect(snapshot.revision).toBe(2);
+    for (const key of keys) expect(qc.getQueryState(key)?.isInvalidated).toBe(true);
+  });
+
+  it("leaves a snapshot whose fetch is in flight to the refetch", () => {
+    const qc = new QueryClient();
+    qc.setQueryData(detailKey, issue(2, "detail"));
+    void qc.prefetchQuery({ queryKey: detailKey, queryFn: () => new Promise<Issue>(() => {}) });
+    expect(qc.getQueryState(detailKey)?.fetchStatus).toBe("fetching");
+
+    onIssueCommentRevision(qc, "ws-1", "issue-1", 3, touch);
+
+    expect(qc.getQueryData<Issue>(detailKey)?.revision).toBe(2);
+    expect(qc.getQueryState(detailKey)?.isInvalidated).toBe(true);
+  });
+
+  it("leaves a snapshot already at the event's revision alone", () => {
+    const qc = new QueryClient();
+    qc.setQueryData(detailKey, issue(3, "detail"));
+
+    onIssueCommentRevision(qc, "ws-1", "issue-1", 3, touch);
+
+    expect(qc.getQueryData<Issue>(detailKey)).toMatchObject({ revision: 3, updated_at: "2026-08-16T00:00:00Z" });
+    expect(qc.getQueryState(detailKey)?.isInvalidated).toBe(false);
   });
 });

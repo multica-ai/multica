@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { Agent, AgentRuntime, AgentTask } from "@multica/core/types";
 import { buildWorkloadIndex, canReadRuntimeUsage } from "./runtime-list";
@@ -9,7 +10,6 @@ function makeAgent(overrides: Partial<Agent> = {}): Agent {
     runtime_id: "runtime-1",
     name: "Agent",
     description: "",
-    instructions: "",
     avatar_url: null,
     runtime_mode: "local",
     runtime_config: {},

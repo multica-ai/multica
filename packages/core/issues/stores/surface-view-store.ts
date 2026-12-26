@@ -211,9 +211,26 @@ export function seedIssueSurfaceViewState(
   surfaceKey: string,
   definition: unknown,
 ) {
-  const hasLocal =
-    issueSurfaceViewRegistryStore.getState().surfaces[surfaceKey] !== undefined;
-  if (hasLocal) return;
+  const existingEntry =
+    issueSurfaceViewRegistryStore.getState().surfaces[surfaceKey];
+  if (existingEntry !== undefined) {
+    // Snapshots saved before `assigneeTypeFilter` moved into viewStore omit the
+    // field. Backfill it once from the saved view's `scope_variant` so reopened
+    // views keep their assignee-type scope without overwriting explicit user
+    // adjustments made afterwards (which always persist `"all" | "members" | "agents"`).
+    const seedVariant =
+      definition && typeof definition === "object"
+        ? (definition as { assigneeTypeFilter?: unknown }).assigneeTypeFilter
+        : undefined;
+    if (
+      existingEntry.state.assigneeTypeFilter === undefined &&
+      (seedVariant === "members" || seedVariant === "agents")
+    ) {
+      const store = getIssueSurfaceViewStore(surfaceKey);
+      store.setState({ assigneeTypeFilter: seedVariant });
+    }
+    return;
+  }
   const store = getIssueSurfaceViewStore(surfaceKey);
   // The definition is a server-owned jsonb blob — run it through the same
   // sanitizer persisted snapshots use so a malformed field degrades to the

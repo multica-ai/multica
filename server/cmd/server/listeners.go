@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 
 	"github.com/multica-ai/multica/server/internal/events"
@@ -71,6 +72,38 @@ func projectOutbound(eventType string, payload any) any {
 	return projected
 }
 
+// An outboundEvent belongs to one synchronous fanout. Resolve both the
+// audience and any redactions from the exact frame the listener encoded.
+// Most events don't need either lookup, so decode only on first use.
+type outboundEvent struct {
+	events.Event
+	frame  []byte
+	parsed *outboundPayload
+}
+
+type outboundPayload struct {
+	top   map[string]json.RawMessage
+	issue map[string]json.RawMessage
+}
+
+func (e *outboundEvent) payload() (*outboundPayload, error) {
+	if e.parsed == nil {
+		var wire struct {
+			Payload map[string]json.RawMessage `json:"payload"`
+		}
+		// frame is produced by json.Marshal. A non-object payload carries
+		// no named references, just as a null or absent payload does.
+		if err := json.Unmarshal(e.frame, &wire); err != nil {
+			if _, nonObject := err.(*json.UnmarshalTypeError); !nonObject {
+				return nil, err
+			}
+			wire.Payload = nil
+		}
+		e.parsed = &outboundPayload{top: wire.Payload, issue: jsonObject(wire.Payload["issue"])}
+	}
+	return e.parsed, nil
+}
+
 // isChatPrivateEvent reports whether e carries chat session content that only
 // the session's creator may receive. Every chat:* event qualifies, including
 // ones added later. Of the task events only task:message does: it streams the
@@ -92,6 +125,8 @@ var memberPrivateEvents = map[string]bool{
 	protocol.EventPinCreated:                 true,
 	protocol.EventPinDeleted:                 true,
 	protocol.EventPinReordered:               true,
+	protocol.EventProjectAccessRevoked:       true,
+	protocol.EventTaskOwnerCompleted:         true,
 }
 
 // registerListeners wires up event bus listeners for WS broadcasting.
@@ -116,20 +151,21 @@ func registerListeners(bus *events.Bus, b realtime.Broadcaster, audience ...priv
 
 	// Personal events should NOT be broadcast to the whole workspace.
 	personalEvents := map[string]bool{
-		protocol.EventInboxNew:           true,
-		protocol.EventInboxRead:          true,
-		protocol.EventInboxUnread:        true,
-		protocol.EventInboxArchived:      true,
-		protocol.EventInboxUnarchived:    true,
-		protocol.EventInboxDeleted:       true,
-		protocol.EventInboxBatchRead:     true,
-		protocol.EventInboxBatchArchived: true,
-		protocol.EventInboxSnoozed:       true,
-		protocol.EventInboxUnsnoozed:     true,
-		protocol.EventInvitationCreated:  true,
-		protocol.EventInvitationRevoked:  true,
-		protocol.EventIssueUnreadChanged: true,
-		protocol.EventAccountDeleted:     true,
+		protocol.EventProjectChatActivity: true,
+		protocol.EventInboxNew:            true,
+		protocol.EventInboxRead:           true,
+		protocol.EventInboxUnread:         true,
+		protocol.EventInboxArchived:       true,
+		protocol.EventInboxUnarchived:     true,
+		protocol.EventInboxDeleted:        true,
+		protocol.EventInboxBatchRead:      true,
+		protocol.EventInboxBatchArchived:  true,
+		protocol.EventInboxSnoozed:        true,
+		protocol.EventInboxUnsnoozed:      true,
+		protocol.EventInvitationCreated:   true,
+		protocol.EventInvitationRevoked:   true,
+		protocol.EventIssueUnreadChanged:  true,
+		protocol.EventAccountDeleted:      true,
 	}
 
 	// account:deleted — closes every realtime connection of the deleted
@@ -326,6 +362,9 @@ func registerListeners(bus *events.Bus, b realtime.Broadcaster, audience ...priv
 					"event_type", e.Type, "chat_session_id", e.ChatSessionID, "task_id", e.TaskID)
 				return
 			}
+			if !chatOwnerMayReceive(projectAudience, e) {
+				return
+			}
 			data, err := json.Marshal(map[string]any{"type": e.Type, "payload": projectOutbound(e.Type, e.Payload), "actor_id": e.ActorID, "actor_type": e.ActorType})
 			if err != nil {
 				slog.Error("failed to marshal event", "event_type", e.Type, "error", err)
@@ -348,10 +387,26 @@ func registerListeners(bus *events.Bus, b realtime.Broadcaster, audience ...priv
 			return
 		}
 
+		out := &outboundEvent{Event: e, frame: data}
 		if e.MemberPrivateUserID != "" || memberPrivateEvents[e.Type] {
 			if e.MemberPrivateUserID == "" || e.WorkspaceID == "" {
 				slog.Warn("realtime: dropping member-private event without recipient", "event_type", e.Type)
 				return
+			}
+			// Issue-scoped member-private events must also respect private-project
+			// read access so a creator/requester who lost project membership cannot
+			// receive completion signals for a private issue.
+			if e.Type == protocol.EventTaskOwnerCompleted && projectAudience != nil {
+				ctx, cancel := context.WithTimeout(context.Background(), audienceResolveTimeout)
+				recipients, private, err := projectAudience.Audience(ctx, out)
+				cancel()
+				if err != nil {
+					logAudienceFailure(e, err)
+					return
+				}
+				if private && !slices.Contains(recipients, e.MemberPrivateUserID) {
+					return
+				}
 			}
 			realtime.M.RecordEvent(e.Type)
 			b.BroadcastToScope(realtime.ScopeWorkspaceMember, realtime.WorkspaceMemberScopeID(e.WorkspaceID, e.MemberPrivateUserID), data)
@@ -360,12 +415,12 @@ func registerListeners(bus *events.Bus, b realtime.Broadcaster, audience ...priv
 
 		if projectAudience != nil && e.WorkspaceID != "" {
 			ctx, cancel := context.WithTimeout(context.Background(), audienceResolveTimeout)
-			recipients, private, err := projectAudience.Audience(ctx, e)
+			recipients, private, err := projectAudience.Audience(ctx, out)
 			var refReaders map[string]map[string]bool
 			if err == nil {
-				refReaders, err = projectAudience.IssueRefReaders(ctx, e)
+				refReaders, err = projectAudience.IssueRefReaders(ctx, out)
 			}
-			moved := len(refReaders) > 0 && duplicateMarkMoved(e)
+			moved := len(refReaders) > 0 && duplicateMarkMoved(out)
 			perReader := moved && anyRefReader(refReaders)
 			if err == nil && perReader && !private {
 				recipients, err = projectAudience.Members(ctx, e.WorkspaceID)
@@ -377,11 +432,11 @@ func registerListeners(bus *events.Bus, b realtime.Broadcaster, audience ...priv
 			}
 			if perReader {
 				realtime.M.RecordEvent(e.Type)
-				sendPerReader(b, e, data, recipients, refReaders)
+				sendPerReader(b, out, recipients, refReaders)
 				return
 			}
 			if len(refReaders) > 0 {
-				if data, err = strippedFrame(e, !moved, func(id string) bool { return refReaders[id] != nil }); err != nil {
+				if data, err = strippedFrame(out, !moved, func(id string) bool { return refReaders[id] != nil }); err != nil {
 					slog.Error("failed to marshal event", "event_type", e.Type, "error", err)
 					return
 				}
@@ -395,22 +450,14 @@ func registerListeners(bus *events.Bus, b realtime.Broadcaster, audience ...priv
 			}
 		}
 
-		// Phase 1 (MUL-1138): the per-resource scope routing for high-frequency
-		// task/chat events is intentionally NOT enabled yet. The server-side
-		// pieces — Hub.subscribe/unsubscribe protocol, ScopeAuthorizer, Redis
-		// Streams relay — have all landed, but the client (WSClient + the
-		// per-page chat/task hooks) does not yet send `subscribe` frames or
-		// replay subscriptions on reconnect. Routing these events through
-		// `BroadcastToScope("task"|"chat", ...)` today would silently drop
-		// every chat/task message on the floor, breaking the live chat
-		// timeline, chat unread badges, and pending-task UI.
-		//
-		// Until the client lands its scope-subscription PR, task events stay
-		// on workspace fanout, except chat-task transcripts, which take the
-		// creator-only user-scope route above. The `Event.TaskID` /
-		// `Event.ChatSessionID` hints are still populated by producers so
-		// that flipping the switch later is a one-line change here. See
-		// review on PR #1429 for context.
+		// Task events stay on workspace fanout, except chat-task transcripts,
+		// which take the creator-only user-scope route above. Clients that
+		// connect with task_messages=subscribed send `subscribe` frames for
+		// the runs they show, and the hub narrows an issue run's task:message
+		// to those subscribers at delivery (MUL-11279), so this route still
+		// decides who may receive a frame and the subscription only decides
+		// whether a client wants it. Clients that never subscribe keep the
+		// full fanout.
 
 		if e.WorkspaceID != "" {
 			realtime.M.RecordEvent(e.Type)

@@ -4,13 +4,16 @@ import { useMemo } from "react";
 import {
   computeFrecencyBonus,
   selectCommandFrecencyEntries,
+  selectRecentVisits,
   useCommandFrecencyStore,
+  useRecentVisitsStore,
   type CommandBarContext,
 } from "@multica/core/command-bar";
 import { useWorkspaceId } from "@multica/core/hooks";
+import { selectRecentIssues, useRecentIssuesStore } from "@multica/core/issues/stores";
 import { WORKSPACE_PAGES, type WorkspacePageKey } from "@multica/core/paths";
 import { useIsGuest } from "@multica/core/permissions";
-import { partitionAggregatedSearchResults } from "@multica/core/search/cancelled-rank";
+import { isIssueDirectHit, partitionAggregatedSearchResults } from "@multica/core/search/cancelled-rank";
 import type { SearchDocResult, SearchIssueResult, SearchProjectResult } from "@multica/core/types";
 import { useComposioAvailable } from "../common/use-composio-available";
 import { useT } from "../i18n";
@@ -19,11 +22,13 @@ import { useGlobalCommands } from "./commands/global-commands";
 import { useIssueCommandGroup } from "./commands/issue-commands";
 import { withCursorLast } from "./issue-target";
 import { parseScope, scoreRow, scoreText, type SearchScope } from "./matching";
+import { boostRecentlyVisitedIssues, withRecentVisitBonus } from "./recent-boost";
 import type { IssueTarget, PaletteCommand, PaletteCommandGroup } from "./types";
 import type { AgentEntry } from "./use-actor-directory";
 import { useObjectSearch, type ObjectHits, type PaletteDoc, type Scored } from "./use-object-search";
 import { useRecentItems, type RecentItem } from "./use-recent-items";
-import { useServerSearch, type SearchResults } from "./use-server-search";
+import { useServerSearch, type ServerSearch } from "./use-server-search";
+import { useSettingsSearch, type PaletteSettingHit } from "./use-settings-search";
 import { useDocSearch } from "./use-doc-search";
 
 // The palette's Pages group is generated from WORKSPACE_PAGES, the same
@@ -91,8 +96,9 @@ export interface RootModel {
   contextGroups: (PaletteCommandGroup & { score: number })[];
   commands: Scored<PaletteCommand>[];
   pages: Scored<NavPage>[];
+  settings: Scored<PaletteSettingHit>[];
   objects: ObjectHits;
-  server: { results: SearchResults; isLoading: boolean; stale: boolean };
+  server: ServerSearch;
   partitioned: ReturnType<typeof partitionAggregatedSearchResults>;
   liveIssueScore: number;
   liveProjectScore: number;
@@ -111,7 +117,7 @@ export interface RootModel {
 const SERVER_ONLY_SCORE = 10;
 
 export function issueScore(issue: SearchIssueResult, q: string): number {
-  if (issue.identifier.toLowerCase() === q) return 100;
+  if (isIssueDirectHit(issue, q)) return 100;
   return Math.max(scoreText(issue.title, q), SERVER_ONLY_SCORE);
 }
 
@@ -208,13 +214,17 @@ export function useRootModel(
   const chatGroup = useChatCommandGroup(find("chat"));
   const globalCommands = useGlobalCommands(contexts);
 
+  const wsId = useWorkspaceId();
   const searching = active && scope !== "commands" && scope !== "people" ? text : "";
   const server = useServerSearch(searching, { projects: scope === "all" });
   // A guest (MUL-9420) has no docs; the server refuses doc search.
-  const guest = useIsGuest(useWorkspaceId());
+  const guest = useIsGuest(wsId);
   const docSearch = useDocSearch(searching, scope === "all" && !guest);
   const objects = useObjectSearch(scope === "issues" || scope === "commands" ? "" : q, active);
+  const settings = useSettingsSearch(scope === "all" ? q : "", active);
   const recent = useRecentItems(active && !rawQuery.trim());
+  const recentIssues = useRecentIssuesStore(selectRecentIssues(wsId));
+  const recentVisits = useRecentVisitsStore(selectRecentVisits(wsId));
   const frecency = useCommandFrecencyStore(selectCommandFrecencyEntries);
 
   const appsAvailable = useComposioAvailable();
@@ -291,19 +301,53 @@ export function useRootModel(
     const { results, stale } = server;
     // The partition describes these rows, so it keys off the query they
     // answer — not what the user has typed since.
-    const partitioned = partitionAggregatedSearchResults({
+    const rawPartitioned = partitionAggregatedSearchResults({
       issues: results.issues,
       projects: scope === "all" ? results.projects : [],
       query: results.query,
     });
     const resultsQ = results.query.toLowerCase();
-    const liveIssueScore = partitioned.liveIssues.reduce((max, issue) => Math.max(max, issueScore(issue, resultsQ)), 0);
-    const liveProjectScore = partitioned.liveProjects.reduce(
-      (max, project) => Math.max(max, projectScore(project, resultsQ)),
-      0,
+    const recentIssueIds = new Set(recentIssues.map((entry) => entry.id));
+    const recentDocIds = new Set(
+      recentVisits.filter((entry) => entry.type === "doc").map((entry) => entry.id),
     );
+    const boostedLiveIssues = boostRecentlyVisitedIssues(
+      rawPartitioned.liveIssues,
+      recentIssueIds,
+      resultsQ,
+    );
+    const partitioned =
+      boostedLiveIssues === rawPartitioned.liveIssues
+        ? rawPartitioned
+        : { ...rawPartitioned, liveIssues: boostedLiveIssues };
+    // Score the Issues group from its top 3 hits rather than all 20 rows, so a
+    // stray tail hit cannot hoist the entire Issues group above Docs/Projects (MUL-11002).
+    const liveIssueScore = partitioned.liveIssues
+      .slice(0, 3)
+      .reduce((max, issue) => Math.max(max, issueScore(issue, resultsQ)), 0);
+    const liveProjectScore = partitioned.liveProjects
+      .slice(0, 3)
+      .reduce((max, project) => Math.max(max, projectScore(project, resultsQ)), 0);
 
     const people = scope === "all" || scope === "people";
+    // Keep each doc's raw match score intact for cross-group ranking so the
+    // local recent-visit bonus only reorders rows inside the Docs group and
+    // never lets a visited doc outrank equal-tier Context/Page/Actor/direct hits.
+    const mergedDocs =
+      scope === "all"
+        ? mergeDocHits(
+            objects.docs,
+            docSearch.docs,
+            objects.docFolders,
+            q,
+            docSearch.query !== searching.trim(),
+          ).sort((a, b) => {
+            const boostedDiff =
+              withRecentVisitBonus(b.score, recentDocIds.has(b.item.doc.id)) -
+              withRecentVisitBonus(a.score, recentDocIds.has(a.item.doc.id));
+            return boostedDiff !== 0 ? boostedDiff : b.score - a.score;
+          })
+        : [];
     const visibleObjects: ObjectHits = {
       agents: people ? objects.agents : [],
       squads: people ? objects.squads : [],
@@ -312,16 +356,7 @@ export function useRootModel(
       autopilots: scope === "all" ? objects.autopilots : [],
       chats: scope === "all" ? objects.chats : [],
       skills: scope === "all" ? objects.skills : [],
-      docs:
-        scope === "all"
-          ? mergeDocHits(
-              objects.docs,
-              docSearch.docs,
-              objects.docFolders,
-              q,
-              docSearch.query !== searching.trim(),
-            )
-          : [],
+      docs: mergedDocs,
       workspaces: scope === "all" ? objects.workspaces : [],
     };
 
@@ -360,6 +395,7 @@ export function useRootModel(
       results.issues.length > 0 ||
       results.projects.length > 0 ||
       pages.length > 0 ||
+      settings.length > 0 ||
       commands.length > 0 ||
       contextGroups.length > 0;
 
@@ -386,6 +422,7 @@ export function useRootModel(
       contextGroups,
       commands,
       pages,
+      settings,
       objects: visibleObjects,
       server,
       partitioned,
@@ -416,9 +453,12 @@ export function useRootModel(
     projectGroup,
     q,
     recent,
+    recentIssues,
+    recentVisits,
     scope,
     searching,
     server,
+    settings,
     singleGroup,
     singleTarget,
     text,

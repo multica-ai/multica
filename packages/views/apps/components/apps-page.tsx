@@ -17,6 +17,7 @@ import {
   useRestoreAppAccess,
 } from "@multica/core/connected-apps";
 import type { AppAccountScope } from "@multica/core/types";
+import { isImeComposing } from "@multica/core/utils";
 import { ConnectAppDialog } from "../../common/connect-app-dialog";
 import { SavedAppRestriction } from "../../common/saved-app-restriction";
 import { useComposioAvailable } from "../../common/use-composio-available";
@@ -350,14 +351,14 @@ function AppsDirectory() {
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             onKeyDown={(event) => {
-              if (event.key === "Escape" && query && !event.nativeEvent.isComposing) {
+              if (event.key === "Escape" && query && !isImeComposing(event)) {
                 event.preventDefault();
                 setQuery("");
               }
             }}
             placeholder={t(($) => $.connected_apps.hub.search)}
             aria-label={t(($) => $.connected_apps.hub.search)}
-            className="h-8 w-full rounded-lg border border-input bg-transparent pl-[37px] pr-8 text-body outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30 [&::-webkit-search-cancel-button]:hidden"
+            className="h-8 w-full rounded-lg border border-input bg-transparent pl-[37px] pr-8 text-body outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring dark:bg-input/30 [&::-webkit-search-cancel-button]:hidden"
           />
           {query ? (
             <button
@@ -506,7 +507,7 @@ function NavSkeleton({ rows }: { rows: number }) {
   return (
     <div aria-hidden="true" className="space-y-px">
       {Array.from({ length: rows }, (_, i) => (
-        <div key={i} className="flex h-(--nav-item-height,2rem) items-center gap-2.5 px-3">
+        <div key={i} className="flex h-(--nav-item-height,2rem) items-center gap-2 px-3">
           <Skeleton className="h-3 flex-1" style={{ maxWidth: `${55 + ((i * 37) % 35)}%` }} />
           <Skeleton className="h-3 w-5" />
         </div>

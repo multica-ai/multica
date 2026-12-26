@@ -35,6 +35,12 @@ export interface IssueWorkflowStep {
   next_status_key?: string;
   /** Status to send the issue back to when it needs changes. */
   back_status_key?: string;
+  /**
+   * The handler picks where the issue goes next from the instructions, which
+   * may reference statuses as `{{status:<key>}}`; no next or back status is
+   * set and nothing defaults to the next column. Agent and squad steps only.
+   */
+  route_by_instructions?: boolean;
 }
 
 export interface IssueWorkflow {
@@ -150,4 +156,5 @@ export interface SetWorkflowHandoffRequest {
   instructions?: string;
   next_status_key?: string;
   back_status_key?: string;
+  route_by_instructions?: boolean;
 }

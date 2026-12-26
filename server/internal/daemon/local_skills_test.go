@@ -49,24 +49,28 @@ func writeTestClaudePlugin(t *testing.T, home, id, name string, enabled bool) st
 	if err := os.MkdirAll(filepath.Join(installPath, ".claude-plugin"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	manifest := `{"name":"` + name + `","skills":"./skills","mcpServers":"./mcp.json"}`
-	if err := os.WriteFile(filepath.Join(installPath, ".claude-plugin", "plugin.json"), []byte(manifest), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	// JSON-encode every fixture: a Windows install path holds backslashes,
+	// which string concatenation would turn into invalid JSON.
+	writeTestJSON(t, filepath.Join(installPath, ".claude-plugin", "plugin.json"), map[string]any{
+		"name":       name,
+		"skills":     "./skills",
+		"mcpServers": "./mcp.json",
+	})
 	if err := os.MkdirAll(filepath.Join(home, ".claude", "plugins"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	installed := `{"version":2,"plugins":{"` + id + `":[{"scope":"user","installPath":"` + installPath + `"}]}}`
-	if err := os.WriteFile(filepath.Join(home, ".claude", "plugins", "installed_plugins.json"), []byte(installed), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	writeTestJSON(t, filepath.Join(home, ".claude", "plugins", "installed_plugins.json"), map[string]any{
+		"version": 2,
+		"plugins": map[string]any{
+			id: []any{map[string]any{"scope": "user", "installPath": installPath}},
+		},
+	})
 	if err := os.MkdirAll(filepath.Join(home, ".claude"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	settings := `{"enabledPlugins":{"` + id + `":` + map[bool]string{true: "true", false: "false"}[enabled] + `}}`
-	if err := os.WriteFile(filepath.Join(home, ".claude", "settings.json"), []byte(settings), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	writeTestJSON(t, filepath.Join(home, ".claude", "settings.json"), map[string]any{
+		"enabledPlugins": map[string]any{id: enabled},
+	})
 	return installPath
 }
 

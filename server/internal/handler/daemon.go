@@ -23,6 +23,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/agentsecret"
 	"github.com/multica-ai/multica/server/internal/analytics"
 	"github.com/multica-ai/multica/server/internal/auth"
+	"github.com/multica-ai/multica/server/internal/connectedapps"
 	"github.com/multica-ai/multica/server/internal/daemonws"
 	"github.com/multica-ai/multica/server/internal/dbreader"
 	"github.com/multica-ai/multica/server/internal/events"
@@ -84,7 +85,7 @@ func (h *Handler) requireDaemonWorkspaceAccess(w http.ResponseWriter, r *http.Re
 	}
 
 	// Workspace-bound PAT: refuse any daemon route targeting a different workspace.
-	if pat, ok := middleware.PersonalAccessTokenFromContext(r.Context()); ok && pat.WorkspaceID != "" && pat.WorkspaceID != workspaceID {
+	if patBoundToOtherWorkspace(r, workspaceID) {
 		writeError(w, http.StatusForbidden, "token is bound to a different workspace")
 		return false
 	}
@@ -300,6 +301,84 @@ func (h *Handler) requireDaemonTaskAccessWithScope(w http.ResponseWriter, r *htt
 	return task, scope, true
 }
 
+// taskMessageReportTarget is what ReportTaskMessages needs to know about a
+// task before it writes a batch.
+type taskMessageReportTarget struct {
+	task     db.GetTaskMessageReportTargetRow
+	scope    service.TaskScope
+	audience toolDetailsAudience
+}
+
+// requireDaemonTaskMessageTarget is requireDaemonTaskAccessWithScope for the
+// message-report route, plus the agent's tool details audience, read in one
+// query instead of four (MUL-11279). The authorization rules and the response
+// for each case are unchanged; only where the facts come from differs.
+//
+// An issue or chat task takes its workspace from the joined row. Any other
+// task (autopilot, quick-create and doc runs, or a task whose issue or chat
+// session is gone) resolves it through ResolveTaskScopeChecked as before,
+// which needs the whole task row.
+func (h *Handler) requireDaemonTaskMessageTarget(w http.ResponseWriter, r *http.Request, taskID string) (taskMessageReportTarget, bool) {
+	taskUUID, ok := parseUUIDOrBadRequest(w, taskID, "task_id")
+	if !ok {
+		return taskMessageReportTarget{}, false
+	}
+	// The daemon interrupts the run on `404 task not found`, so only a lookup
+	// that completed and found no task row may produce it (MUL-7259).
+	notFoundOr500 := func(err error, msg string) {
+		if isNotFound(err) {
+			writeError(w, http.StatusNotFound, "task not found")
+			return
+		}
+		slog.Warn(msg, "task_id", taskID, "error", err)
+		writeError(w, http.StatusInternalServerError, "failed to load task")
+	}
+	row, err := h.Queries.GetTaskMessageReportTarget(r.Context(), taskUUID)
+	if err != nil {
+		notFoundOr500(err, "get task message report target failed")
+		return taskMessageReportTarget{}, false
+	}
+
+	var scope service.TaskScope
+	switch {
+	case row.IssueID.Valid && row.IssueWorkspaceID.Valid:
+		scope.WorkspaceID = uuidToString(row.IssueWorkspaceID)
+	case row.ChatSessionID.Valid && row.ChatSessionWorkspaceID.Valid:
+		scope.WorkspaceID = uuidToString(row.ChatSessionWorkspaceID)
+		scope.ChatSessionOwnerID = uuidToString(row.ChatSessionOwnerID)
+	default:
+		task, err := h.Queries.GetAgentTask(r.Context(), taskUUID)
+		if err != nil {
+			notFoundOr500(err, "get agent task failed")
+			return taskMessageReportTarget{}, false
+		}
+		if scope, err = h.TaskService.ResolveTaskScopeChecked(r.Context(), task); err != nil {
+			slog.Warn("resolve task workspace failed", "task_id", taskID, "error", err)
+			writeError(w, http.StatusInternalServerError, "failed to load task")
+			return taskMessageReportTarget{}, false
+		}
+	}
+	wsID := scope.WorkspaceID
+	if wsID == "" {
+		writeError(w, http.StatusNotFound, "task not found")
+		return taskMessageReportTarget{}, false
+	}
+	if !h.requireDaemonWorkspaceAccess(w, r, wsID) {
+		return taskMessageReportTarget{}, false
+	}
+	// A task with no runtime, or whose runtime row is gone, joins no runtime
+	// workspace and fails this check: no provable executor, so not found.
+	if uuidToString(row.RuntimeWorkspaceID) != wsID || !daemonRuntimeBindingAllowed(r, row.RuntimeDaemonID, row.RuntimeOwnerID) {
+		writeError(w, http.StatusNotFound, "task not found")
+		return taskMessageReportTarget{}, false
+	}
+	return taskMessageReportTarget{
+		task:     row,
+		scope:    scope,
+		audience: newToolDetailsAudience(row.ToolDetailsVisibility, row.ToolDetailReaders),
+	}, true
+}
+
 // verifyDaemonWorkspaceAccess checks workspace access without writing an HTTP error.
 // Used in loops where individual items may be skipped silently.
 func (h *Handler) verifyDaemonWorkspaceAccess(r *http.Request, workspaceID string) bool {
@@ -317,6 +396,11 @@ func (h *Handler) verifyDaemonWorkspaceAccess(r *http.Request, workspaceID strin
 			return err == nil && allowed
 		}
 		return true
+	}
+	// Same workspace-bound PAT rule as requireDaemonWorkspaceAccess: batch
+	// claim and deregister skip another workspace's runtimes.
+	if patBoundToOtherWorkspace(r, workspaceID) {
+		return false
 	}
 	userID := requestUserID(r)
 	if userID == "" {
@@ -344,10 +428,11 @@ type DaemonRegisterRequest struct {
 	// may have registered under before switching to a persistent UUID. The
 	// handler merges any matching runtime rows into the new row so agents
 	// and tasks keep working without manual intervention.
-	LegacyDaemonIDs []string `json:"legacy_daemon_ids"`
-	DeviceName      string   `json:"device_name"`
-	CLIVersion      string   `json:"cli_version"` // multica CLI version
-	LaunchedBy      string   `json:"launched_by"` // "desktop" when spawned by the Electron app
+	LegacyDaemonIDs []string                          `json:"legacy_daemon_ids"`
+	DeviceName      string                            `json:"device_name"`
+	CLIVersion      string                            `json:"cli_version"` // multica CLI version
+	LaunchedBy      string                            `json:"launched_by"` // "desktop" when spawned by the Electron app
+	CLITools        map[string]protocol.CLIToolStatus `json:"cli_tools,omitempty"`
 	Runtimes        []struct {
 		Name        string `json:"name"`
 		RuntimeMode string `json:"runtime_mode,omitempty"`
@@ -824,12 +909,16 @@ func (h *Handler) DaemonRegister(w http.ResponseWriter, r *http.Request) {
 		// live request — the resource-save gate and the UI — decide from the
 		// same signal the claim path uses, instead of re-deriving it from a
 		// version string (MUL-5707).
-		metadata, _ := json.Marshal(map[string]any{
+		metaMap := map[string]any{
 			"version":      runtime.Version,
 			"cli_version":  req.CLIVersion,
 			"launched_by":  req.LaunchedBy,
 			"capabilities": requestClientCapabilities(r),
-		})
+		}
+		if cleanTools := sanitizeCLIToolsMap(req.CLITools); len(cleanTools) > 0 {
+			metaMap["cli_tools"] = cleanTools
+		}
+		metadata, _ := json.Marshal(metaMap)
 
 		var registered db.AgentRuntime
 		var inserted bool
@@ -1072,7 +1161,7 @@ func (h *Handler) DaemonRegister(w http.ResponseWriter, r *http.Request) {
 				// worktree gates read the newest row. Omitting them made a failed
 				// profile look, for that window, like a daemon that advertises
 				// nothing (and now like a capability-blind server).
-				metadata, _ := json.Marshal(map[string]any{
+				metaMap := map[string]any{
 					"version":                            "",
 					"cli_version":                        req.CLIVersion,
 					"launched_by":                        req.LaunchedBy,
@@ -1080,7 +1169,11 @@ func (h *Handler) DaemonRegister(w http.ResponseWriter, r *http.Request) {
 					"runtime_profile_registration_error": true,
 					"runtime_profile_failure_reason":     reason,
 					"command_name":                       resolvedCommandName,
-				})
+				}
+				if cleanTools := sanitizeCLIToolsMap(req.CLITools); len(cleanTools) > 0 {
+					metaMap["cli_tools"] = cleanTools
+				}
+				metadata, _ := json.Marshal(metaMap)
 				return db.UpsertAgentRuntimeWithProfileParams{
 					WorkspaceID:     wsUUID,
 					DaemonID:        strToText(req.DaemonID),
@@ -1098,9 +1191,17 @@ func (h *Handler) DaemonRegister(w http.ResponseWriter, r *http.Request) {
 		)
 		if err != nil {
 			_ = sp.Rollback(r.Context())
-			slog.Warn("failed to record runtime profile registration failure",
-				"workspace_id", req.WorkspaceID, "daemon_id", req.DaemonID,
-				"profile_id", profileID, "error", err)
+			if errors.Is(err, pgx.ErrNoRows) ||
+				errors.Is(err, errRuntimeProfileDisabled) ||
+				errors.Is(err, errRuntimeProfileMachine) {
+				slog.Debug("skipping stale runtime profile registration failure",
+					"workspace_id", req.WorkspaceID, "daemon_id", req.DaemonID,
+					"profile_id", profileID, "error", err)
+			} else {
+				slog.Warn("failed to record runtime profile registration failure",
+					"workspace_id", req.WorkspaceID, "daemon_id", req.DaemonID,
+					"profile_id", profileID, "error", err)
+			}
 			continue
 		}
 		if err := sp.Commit(r.Context()); err != nil {
@@ -1239,9 +1340,10 @@ var errRuntimeMergeUnauthorized = errors.New("runtime merge refused: caller does
 // target workspace is being torn down. Its verdict is separate from its row
 // count for exactly this reason: "0 tasks reassigned" is also what a legacy runtime
 // with no history looks like, and treating a fenced refusal as success would take
-// us straight to DeleteAgentRuntime below — where agent_task_queue's
-// ON DELETE CASCADE would delete the history this merge is supposed to carry
-// forward (MUL-5999 review).
+// us straight to DeleteAgentRuntime below — where agent_task_queue's dropped
+// ON DELETE CASCADE used to delete the history this merge is supposed to carry
+// forward (MUL-5999 review). service.DeleteAgentRuntime now refuses a runtime
+// that a task still names (MUL-11575), so that mistake fails the merge instead.
 //
 // One transaction, because the fence's workspace lock lives only as long as the
 // statement that took it. Run as four autocommit statements, the merge had two
@@ -1271,7 +1373,8 @@ func (h *Handler) mergeLegacyRuntime(ctx context.Context, newRuntimeID, oldRunti
 	// against the OLD runtime slipped through after the task scan — writers hold
 	// only FOR KEY SHARE on the workspace, and so did this merge, and two KEY SHARE
 	// locks do not conflict — and DeleteAgentRuntime below then removed that
-	// brand-new task through ON DELETE CASCADE.
+	// brand-new task through the ON DELETE CASCADE since dropped (today it would
+	// refuse instead).
 	runtimeIDs := []pgtype.UUID{oldRuntimeID, newRuntimeID}
 	if err := qtx.LockWorkspaceForRuntimeMerge(ctx, runtimeIDs); err != nil {
 		return fmt.Errorf("lock workspace: %w", err)
@@ -1324,7 +1427,7 @@ func (h *Handler) mergeLegacyRuntime(ctx context.Context, newRuntimeID, oldRunti
 	}); err != nil {
 		return fmt.Errorf("record legacy daemon_id: %w", err)
 	}
-	if err := qtx.DeleteAgentRuntime(ctx, oldRuntimeID); err != nil {
+	if err := service.DeleteAgentRuntime(ctx, qtx, oldRuntimeID); err != nil {
 		return fmt.Errorf("delete old runtime: %w", err)
 	}
 
@@ -1481,7 +1584,29 @@ func (h *Handler) DaemonDeregister(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
-type DaemonHeartbeatRequest = protocol.DaemonHeartbeatRequestPayload
+// DaemonHeartbeatRequest is the body of POST /api/daemon/heartbeat: the
+// single-runtime form (runtime_id) every daemon understands, or the batch
+// form (runtime_ids) newer daemons send while their WebSocket heartbeat is
+// not acknowledged (MUL-11328). Reason says why the daemon used HTTP; it is
+// only counted, and daemons that predate it omit it.
+type DaemonHeartbeatRequest struct {
+	protocol.DaemonHeartbeatRequestPayload
+	RuntimeIDs []string `json:"runtime_ids"`
+	Reason     string   `json:"reason"`
+}
+
+// maxDaemonHeartbeatBodyBytes bounds the heartbeat body. A full batch of
+// protocol.DaemonHeartbeatMaxBatchRuntimes ids is about 8KB.
+const maxDaemonHeartbeatBodyBytes = 64 << 10
+
+// daemonHTTPHeartbeatInterval is the next_heartbeat_ms an HTTP heartbeat
+// batch answers with (MUL-11328). It equals the daemon's own 15s default on
+// purpose: the liveness timings are derived from a ~15s beat —
+// runtimeLivenessTTL (90s, ~6 missed beats), service.RuntimeHeartbeatStaleSeconds
+// (a 45s buffer over flush + one beat + batch tick), and modelListPendingTimeout
+// (30s, a pending request claimed within one beat). Raise it only together
+// with those.
+const daemonHTTPHeartbeatInterval = 15 * time.Second
 
 // heartbeatHasPendingTimeout bounds the cheap HasPending probe on the
 // heartbeat hot path. Probes are read-only (ZCARD in Redis) so a timeout is
@@ -1549,11 +1674,24 @@ const runtimeHeartbeatDBFlushInterval = 60 * time.Second
 
 func (h *Handler) DaemonHeartbeat(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
+	r.Body = http.MaxBytesReader(w, r.Body, maxDaemonHeartbeatBodyBytes)
+	var req DaemonHeartbeatRequest
+	decodeErr := json.NewDecoder(r.Body).Decode(&req)
+	decodeMs := time.Since(start).Milliseconds()
+	if decodeErr == nil && len(req.RuntimeIDs) > 0 {
+		h.daemonHeartbeatBatch(w, r, req, start)
+		return
+	}
+	h.daemonHeartbeatSingle(w, r, req, decodeErr, start, decodeMs)
+}
+
+// daemonHeartbeatSingle serves the single-runtime form of the HTTP heartbeat.
+func (h *Handler) daemonHeartbeatSingle(w http.ResponseWriter, r *http.Request, req DaemonHeartbeatRequest, decodeErr error, start time.Time, decodeMs int64) {
 	authPath := middleware.DaemonAuthPathFromContext(r.Context())
 	var (
 		outcome                                                                                            = "unauth"
 		runtimeID                                                                                          string
-		decodeMs, runtimeLookupMs, workspaceCheckMs                                                        int64
+		runtimeLookupMs, workspaceCheckMs                                                                  int64
 		authMs, updateMs, probeModelMs, popModelMs, probeSkillsMs, popSkillsMs, probeImportMs, popImportMs int64
 		probeModelTimedOut, probeSkillsTimedOut, probeImportTimedOut                                       bool
 	)
@@ -1561,10 +1699,6 @@ func (h *Handler) DaemonHeartbeat(w http.ResponseWriter, r *http.Request) {
 		logHeartbeatEndpointSlow(runtimeID, outcome, authPath, start, decodeMs, runtimeLookupMs, workspaceCheckMs, authMs, updateMs, probeModelMs, popModelMs, probeSkillsMs, popSkillsMs, probeImportMs, popImportMs, probeModelTimedOut, probeSkillsTimedOut, probeImportTimedOut)
 	}()
 
-	decodeStart := time.Now()
-	var req DaemonHeartbeatRequest
-	decodeErr := json.NewDecoder(r.Body).Decode(&req)
-	decodeMs = time.Since(decodeStart).Milliseconds()
 	if decodeErr != nil {
 		outcome = "bad_body"
 		writeError(w, http.StatusBadRequest, "invalid request body")
@@ -1577,6 +1711,7 @@ func (h *Handler) DaemonHeartbeat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	runtimeID = req.RuntimeID
+	h.Metrics.RecordDaemonHTTPHeartbeat(req.Reason, 1)
 
 	// Inlined and instrumented version of requireDaemonRuntimeAccess so we
 	// can attribute the runtime-lookup and workspace-check sub-stages
@@ -1621,7 +1756,8 @@ func (h *Handler) DaemonHeartbeat(w http.ResponseWriter, r *http.Request) {
 	authMs = time.Since(start).Milliseconds()
 
 	updateStart := time.Now()
-	redisRound := h.runHeartbeatRedisRound(r.Context(), uuidToString(rt.ID), runtimeID)
+	beat := newRestartBeat(restartKey(rt), req.RestartInstance)
+	redisRound := h.runHeartbeatRedisRound(r.Context(), uuidToString(rt.ID), runtimeID, beat)
 	if err := h.recordHeartbeat(r.Context(), rt, redisRound); err != nil {
 		updateMs = time.Since(updateStart).Milliseconds()
 		outcome = "error_update"
@@ -1630,7 +1766,10 @@ func (h *Handler) DaemonHeartbeat(w http.ResponseWriter, r *http.Request) {
 	}
 	updateMs = time.Since(updateStart).Milliseconds()
 
-	ack, m, err := h.processHeartbeat(r.Context(), runtimeID, req, redisRound)
+	ack, m, err := h.processHeartbeat(r.Context(), runtimeID, req.DaemonHeartbeatRequestPayload, redisRound)
+	if err == nil && ack != nil {
+		ack.PendingRestart = h.Restarts.heartbeat(r.Context(), beat, uuidToString(rt.ID), redisRound)
+	}
 	probeModelMs = m.ProbeModelMs
 	popModelMs = m.PopModelMs
 	probeSkillsMs = m.ProbeSkillsMs
@@ -1651,6 +1790,9 @@ func (h *Handler) DaemonHeartbeat(w http.ResponseWriter, r *http.Request) {
 	// in the WS path and would be redundant noise on the HTTP path where the
 	// caller already knows which runtime it asked about.
 	resp := map[string]any{"status": ack.Status}
+	if ack.PendingRestart != nil {
+		resp["pending_restart"] = ack.PendingRestart
+	}
 	if ack.PendingUpdate != nil {
 		resp["pending_update"] = ack.PendingUpdate
 	}
@@ -1667,6 +1809,146 @@ func (h *Handler) DaemonHeartbeat(w http.ResponseWriter, r *http.Request) {
 		resp["pending_local_skill_imports"] = ack.PendingLocalSkillImports
 	}
 	writeJSON(w, http.StatusOK, resp)
+}
+
+// daemonHeartbeatBatch serves the batch form of the HTTP heartbeat
+// (MUL-11328). It does what the single form does for every runtime, but with
+// one agent_runtime read and one Redis round trip for the whole batch, and it
+// answers each runtime separately: a missing or refused runtime never fails
+// the others.
+//
+// Each runtime is authorized on its own, by the same two rules as the single
+// form (MUL-8154): workspace access, then the runtime binding (a daemon token
+// must match the runtime's daemon_id and owner, a user credential must own the
+// runtime). As in the single form, a binding refusal is indistinguishable from
+// a missing row, so a member cannot probe for another member's runtime ids.
+func (h *Handler) daemonHeartbeatBatch(w http.ResponseWriter, r *http.Request, req DaemonHeartbeatRequest, start time.Time) {
+	ctx := r.Context()
+	if len(req.RuntimeIDs) > protocol.DaemonHeartbeatMaxBatchRuntimes {
+		writeError(w, http.StatusBadRequest, "too many runtime_ids")
+		return
+	}
+	// Runtime ids are server-issued, so a malformed one is a broken client;
+	// the request is rejected the way the single form rejects one.
+	parsed, ok := parseUUIDSliceOrBadRequest(w, req.RuntimeIDs, "runtime_ids")
+	if !ok {
+		return
+	}
+	// One entry per distinct runtime, answered under the spelling the daemon
+	// sent; everything server-side uses the canonical id.
+	type batchEntry struct {
+		sentID      string
+		canonicalID string
+	}
+	entries := make([]batchEntry, 0, len(parsed))
+	ids := make([]pgtype.UUID, 0, len(parsed))
+	seen := make(map[string]struct{}, len(parsed))
+	for i, id := range parsed {
+		canonicalID := uuidToString(id)
+		if _, dup := seen[canonicalID]; dup {
+			continue
+		}
+		seen[canonicalID] = struct{}{}
+		entries = append(entries, batchEntry{sentID: req.RuntimeIDs[i], canonicalID: canonicalID})
+		ids = append(ids, id)
+	}
+	h.Metrics.RecordDaemonHTTPHeartbeat(req.Reason, len(entries))
+
+	lookupStart := time.Now()
+	runtimes, err := h.getAgentRuntimes(ctx, obsmetrics.RuntimeLookupSourceHeartbeatHTTP, ids)
+	lookupMs := time.Since(lookupStart).Milliseconds()
+	if err != nil {
+		if writeQueryCancellation(w, r, err) {
+			return
+		}
+		// A failed read is not "every runtime is gone": answer 500 so the
+		// daemon retries next round instead of re-registering them all.
+		slog.Warn("heartbeat batch: get agent runtimes failed", "runtimes", len(ids), "error", err)
+		writeError(w, http.StatusInternalServerError, "failed to load runtimes")
+		return
+	}
+
+	results := make([]protocol.DaemonHeartbeatAckPayload, len(entries))
+	authorized := make([]int, 0, len(entries))
+	authorizedIDs := make([]string, 0, len(entries))
+	// Workspace access is per workspace, and a daemon's runtimes share a few;
+	// checking each once keeps a large batch from repeating membership reads.
+	workspaceAllowed := make(map[string]bool)
+	for i, entry := range entries {
+		rt, found := runtimes[entry.canonicalID]
+		if !found {
+			results[i] = *runtimeGoneHeartbeatAck(entry.sentID)
+			continue
+		}
+		workspaceID := uuidToString(rt.WorkspaceID)
+		allowed, checked := workspaceAllowed[workspaceID]
+		if !checked {
+			allowed = h.verifyDaemonWorkspaceAccess(r, workspaceID)
+			workspaceAllowed[workspaceID] = allowed
+		}
+		if !allowed {
+			results[i] = protocol.DaemonHeartbeatAckPayload{RuntimeID: entry.sentID, Status: protocol.HeartbeatStatusDenied}
+			continue
+		}
+		if !daemonRuntimeBindingAllowed(r, rt.DaemonID, rt.OwnerID) {
+			results[i] = *runtimeGoneHeartbeatAck(entry.sentID)
+			continue
+		}
+		authorized = append(authorized, i)
+		authorizedIDs = append(authorizedIDs, entry.canonicalID)
+	}
+
+	redisStart := time.Now()
+	beats := make([]restartBeat, len(authorizedIDs))
+	for i, id := range authorizedIDs {
+		beats[i] = newRestartBeat(restartKey(runtimes[id]), req.RestartInstance)
+	}
+	rounds := h.runHeartbeatRedisRounds(ctx, authorizedIDs, beats...)
+	redisMs := time.Since(redisStart).Milliseconds()
+	payload := protocol.DaemonHeartbeatRequestPayload{
+		SupportsBatchImport:  req.SupportsBatchImport,
+		SupportsQueuedUpdate: req.SupportsQueuedUpdate,
+	}
+	for j, i := range authorized {
+		entry := entries[i]
+		results[i] = protocol.DaemonHeartbeatAckPayload{RuntimeID: entry.sentID, Status: protocol.HeartbeatStatusError}
+		var round *heartbeatRedisRound
+		if rounds != nil {
+			round = rounds[j]
+		}
+		if err := h.recordHeartbeat(ctx, runtimes[entry.canonicalID], round); err != nil {
+			slog.Warn("heartbeat batch: record liveness failed", "runtime_id", entry.canonicalID, "error", err)
+			continue
+		}
+		payload.RuntimeID = entry.canonicalID
+		ack, _, err := h.processHeartbeat(ctx, entry.canonicalID, payload, round)
+		if err != nil || ack == nil {
+			continue
+		}
+		ack.PendingRestart = h.Restarts.heartbeat(ctx, beats[j], entry.canonicalID, round)
+		ack.RuntimeID = entry.sentID
+		// Capabilities describe the WebSocket connection; the single HTTP
+		// form never sent them either.
+		ack.ServerCapabilities = nil
+		results[i] = *ack
+	}
+
+	writeJSON(w, http.StatusOK, protocol.DaemonHeartbeatBatchResponse{
+		Status:          "ok",
+		Runtimes:        results,
+		NextHeartbeatMs: daemonHTTPHeartbeatInterval.Milliseconds(),
+	})
+	if totalMs := time.Since(start).Milliseconds(); totalMs >= 500 {
+		slog.Info("heartbeat_endpoint slow",
+			"outcome", "batch",
+			"auth_path", middleware.DaemonAuthPathFromContext(ctx),
+			"runtimes", len(entries),
+			"authorized", len(authorized),
+			"total_ms", totalMs,
+			"runtime_lookup_ms", lookupMs,
+			"redis_ms", redisMs,
+		)
+	}
 }
 
 // HandleDaemonWSHeartbeat is the daemonws.HeartbeatHandler entry point. The
@@ -1705,7 +1987,8 @@ func (h *Handler) HandleDaemonWSHeartbeat(ctx context.Context, identity daemonws
 	// One pipelined Redis round trip covers the liveness write and every
 	// pending-work probe. It runs only after the membership check above so a
 	// revoked principal's runtime is never refreshed.
-	redisRound := h.runHeartbeatRedisRound(ctx, runtimeID, runtimeID)
+	beat := newRestartBeat(lease.MachineKey, req.RestartInstance)
+	redisRound := h.runHeartbeatRedisRound(ctx, runtimeID, runtimeID, beat)
 	if err := h.recordHeartbeatLease(ctx, runtimeID, lease, redisRound); err != nil {
 		if isNotFound(err) {
 			if h.DaemonRuntimeGone != nil {
@@ -1717,6 +2000,9 @@ func (h *Handler) HandleDaemonWSHeartbeat(ctx context.Context, identity daemonws
 		return nil, err
 	}
 	ack, _, err := h.processHeartbeat(ctx, runtimeID, req, redisRound)
+	if err == nil && ack != nil {
+		ack.PendingRestart = h.Restarts.heartbeat(ctx, beat, runtimeID, redisRound)
+	}
 	return ack, err
 }
 
@@ -1913,7 +2199,7 @@ func (h *Handler) processHeartbeat(ctx context.Context, runtimeID string, req pr
 	ack := &protocol.DaemonHeartbeatAckPayload{
 		RuntimeID:          runtimeID,
 		Status:             "ok",
-		ServerCapabilities: []string{protocol.DaemonCapabilityRPCV1},
+		ServerCapabilities: []string{protocol.DaemonCapabilityRPCV1, protocol.DaemonCapabilityTaskTerminalHintV1, protocol.DaemonCapabilityTaskCheckV1},
 	}
 
 	var pipelinedUpdate, pipelinedModel, pipelinedSkills, pipelinedImport *heartbeatProbe
@@ -2422,6 +2708,8 @@ func (h *Handler) ClaimTasksByRuntime(w http.ResponseWriter, r *http.Request) {
 	}
 
 	out := make([]AgentTaskResponse, 0, len(claimed))
+	awaitingReclaim := make(map[string]bool)
+	claimReq := withFirstTurnIssueBudget(r)
 	for i := range claimed {
 		if r.Context().Err() != nil {
 			break
@@ -2443,11 +2731,14 @@ func (h *Handler) ClaimTasksByRuntime(w http.ResponseWriter, r *http.Request) {
 		if handled, _ := h.repairStaleCommentPlanIfNeeded(r.Context(), &task, rtWorkspaceID); handled {
 			continue
 		}
-		resp, deliveredCommentIDs, issueSnapshot, _, _, failure := h.buildClaimedTaskResponse(r, &task, rt, uuidToString(task.RuntimeID), rtWorkspaceID)
+		resp, deliveredCommentIDs, issueSnapshot, _, _, failure := h.buildClaimedTaskResponse(claimReq, &task, rt, uuidToString(task.RuntimeID), rtWorkspaceID)
 		if failure != nil {
 			// Builder rejected this task (workspace isolation / chat-input);
 			// it has already settled the task where the failure requires it.
 			// Undelivered claims are recovered below with a separate budget.
+			if failure.awaitStaleReclaim {
+				awaitingReclaim[uuidToString(task.ID)] = true
+			}
 			continue
 		}
 		if !rt.OwnerID.Valid {
@@ -2529,10 +2820,7 @@ func (h *Handler) ClaimTasksByRuntime(w http.ResponseWriter, r *http.Request) {
 	// PollInterval. Omitted claims also retain that short poll in case recovery
 	// failed or the task_available wakeup raced with this response.
 	if len(out) == len(claimed) && len(out) < maxTasks && requestHasClientCapability(r, protocol.DaemonCapabilityClaimPollHintsV1) {
-		nextDeferred, nextErr := h.Queries.NextDeferredTaskFireAtForRuntimes(r.Context(), db.NextDeferredTaskFireAtForRuntimesParams{
-			RuntimeIds:       authorized,
-			RuntimeStaleSecs: service.RuntimeClaimFreshnessSeconds,
-		})
+		nextDeferred, nextErr := h.Queries.NextDeferredTaskFireAtForRuntimes(r.Context(), authorized)
 		if nextErr != nil {
 			slog.Warn("batch claim: next deferred task lookup failed; retaining short client poll",
 				"error", nextErr)
@@ -2555,8 +2843,17 @@ func (h *Handler) ClaimTasksByRuntime(w http.ResponseWriter, r *http.Request) {
 		// timeouts, so the recovery context alone cannot bound the response wait.
 		// HTTP already advertises Content-Length; flushing sends the whole body.
 		// WS keeps cleanup in the existing RPC worker after queuing its response.
+		requeueable := claimed
+		if len(awaitingReclaim) > 0 {
+			requeueable = make([]db.AgentTaskQueue, 0, len(claimed))
+			for _, task := range claimed {
+				if !awaitingReclaim[uuidToString(task.ID)] {
+					requeueable = append(requeueable, task)
+				}
+			}
+		}
 		cleanup := func() {
-			h.requeueUndeliveredBatchClaims(r.Context(), claimed, out, responseDeadline)
+			h.requeueUndeliveredBatchClaims(r.Context(), requeueable, out, responseDeadline)
 		}
 		if !daemonws.AfterRPCResponse(r.Context(), cleanup) {
 			_ = http.NewResponseController(w).Flush()
@@ -2720,6 +3017,7 @@ func (h *Handler) finalizeClaimDelivery(
 			response.RequestingUserName = ""
 			response.RequestingUserProfileDescription = ""
 			response.RuntimeOwnerID = ""
+			response.RuntimeMode = ""
 		}
 		agent, aerr := qtx.GetAgentForUpdate(ctx, task.AgentID)
 		if aerr != nil {
@@ -2747,8 +3045,12 @@ func (h *Handler) finalizeClaimDelivery(
 		if err := requireTaskStartersAreMembers(ctx, qtx, task, agent.WorkspaceID); err != nil {
 			return err
 		}
+		if err := requireRunProjectAccess(ctx, qtx, task, agent, response); err != nil {
+			return err
+		}
 		if response != nil {
 			response.RuntimeOwnerID = uuidToString(locked.OwnerID)
+			response.RuntimeMode = locked.RuntimeMode
 		}
 		if owner, oerr := qtx.GetUser(ctx, locked.OwnerID); oerr != nil {
 			slog.Debug("failed to load locked runtime owner for brief injection",
@@ -2767,7 +3069,11 @@ func (h *Handler) finalizeClaimDelivery(
 		return nil
 	}
 
-	receipt, err = h.TaskService.FinalizeTaskClaim(ctx, *task, token, deliveredCommentIDs, recordCommentReceipt, authorize, issueSnapshot, daemonTokens...)
+	commentReceipt := service.CommentDeliveryReceipt{IDs: deliveredCommentIDs}
+	if response != nil {
+		commentReceipt.Revisions = response.deliveredCommentRevisions
+	}
+	receipt, err = h.TaskService.FinalizeTaskClaim(ctx, *task, token, commentReceipt, recordCommentReceipt, authorize, issueSnapshot, daemonTokens...)
 	if err == nil {
 		return receipt, nil, nil
 	}
@@ -2779,7 +3085,9 @@ func (h *Handler) finalizeClaimDelivery(
 	// existing failure path so the task never reaches the daemon.
 	switch authzErr.Reason {
 	case "error_task_starter_not_member":
-		return nil, h.cancelClaimedTaskBeforeLaunch(ctx, task, authzErr.Reason, authzErr.Detail), nil
+		return nil, h.cancelClaimedTaskBeforeLaunch(ctx, task, "", authzErr.Reason, authzErr.Detail), nil
+	case "error_project_access_revoked":
+		return nil, h.cancelClaimedTaskBeforeLaunch(ctx, task, taskfailure.ReasonProjectAccessRevoked, authzErr.Reason, authzErr.Detail), nil
 	case "error_agent_runtime_changed":
 		failure := h.failClaimedTaskBeforeLaunch(
 			ctx, task,
@@ -2815,6 +3123,12 @@ type claimBuildFailure struct {
 	status  int
 	message string
 	settled bool
+	// awaitStaleReclaim keeps the batch endpoint from requeueing the task.
+	// An immediate requeue clears first_dispatched_at, so a failure that keeps
+	// recurring would bounce forever. Left dispatched, the task goes through
+	// stale-dispatch reclaim, which honors the delivery window and lets the
+	// sweeper fail it once that window closes.
+	awaitStaleReclaim bool
 }
 
 // rejectClaimSourceLoad settles a claim whose SOURCE row — the issue, chat
@@ -2835,14 +3149,11 @@ type claimBuildFailure struct {
 //     omitted claims within its response budget; the singular endpoint
 //     retains stale-dispatch recovery, as for chat-input reads (MUL-4351).
 //   - The row is GONE (ErrNoRows). Cancel: the task can never run, and
-//     preserving it would spin in the reclaim loop forever. Legacy FKs
-//     currently keep every one of these states from arising —
-//     agent_task_queue.issue_id ON DELETE CASCADE,
-//     agent_task_queue.chat_session_id ON DELETE SET NULL, and
-//     autopilot_run.autopilot_id ON DELETE CASCADE feeding
-//     agent_task_queue.autopilot_run_id ON DELETE SET NULL — so this branch is
-//     defensive. It is what protects the claim path when those FKs are dropped
-//     for the repo's no-FK rule.
+//     preserving it would spin in the reclaim loop forever. The delete paths
+//     keep every one of these states from arising — DeleteIssue deletes the
+//     issue's tasks, chat-session and autopilot deletes detach theirs — and no
+//     foreign key backs them (MUL-11577), so this branch is what protects the
+//     claim path from a row one of them missed.
 func (h *Handler) rejectClaimSourceLoad(ctx context.Context, task *db.AgentTaskQueue, err error, source, sourceID string) *claimBuildFailure {
 	if errors.Is(err, pgx.ErrNoRows) {
 		slog.Error("task claim: source row is missing; cancelling task",
@@ -2866,6 +3177,16 @@ func (h *Handler) rejectClaimSourceLoad(ctx context.Context, task *db.AgentTaskQ
 	}
 }
 
+// rejectClaimSquadLoad preserves a claim whose squad or roster could not be
+// read. It waits for stale reclaim on both endpoints: an immediate requeue wakes
+// the daemon at once, so a read that keeps failing would loop without a pause
+// and never reach the delivery window.
+func (h *Handler) rejectClaimSquadLoad(ctx context.Context, task *db.AgentTaskQueue, err error, squadID string) *claimBuildFailure {
+	failure := h.rejectClaimSourceLoad(ctx, task, err, "squad", squadID)
+	failure.awaitStaleReclaim = true
+	return failure
+}
+
 // rejectClaimSkillLoad preserves a claim whose agent skills could not be read.
 // Like other transient source failures, the batch endpoint requeues it within
 // its response budget; the singular endpoint retains stale-dispatch recovery.
@@ -2885,6 +3206,18 @@ func (h *Handler) rejectClaimSkillLoad(task *db.AgentTaskQueue, err error) *clai
 		status:  http.StatusInternalServerError,
 		message: "failed to load agent skills",
 	}
+}
+
+// isQuickCreateTask reports whether the claimed task row is an issue-less
+// quick-create job (MUL-11485). Used before hydrating execution-time context
+// (skills, connected apps, MCP overlays, plugin hooks, agent instructions) so
+// quick-create claims stay lean and neutral across both new and older daemons.
+func isQuickCreateTask(task *db.AgentTaskQueue) bool {
+	if task == nil || task.Context == nil || task.IssueID.Valid || task.ChatSessionID.Valid || task.AutopilotRunID.Valid || task.DocID.Valid {
+		return false
+	}
+	var qc service.QuickCreateContext
+	return json.Unmarshal(task.Context, &qc) == nil && qc.Type == service.QuickCreateContextType
 }
 
 // rejectClaimOnWorkspaceMismatch enforces the claim's tenant boundary against
@@ -2991,6 +3324,29 @@ func (h *Handler) failClaimedTaskBeforeLaunch(
 	return &claimBuildFailure{outcome: outcome, status: status, message: claimMessage, settled: true}
 }
 
+// requireRunProjectAccess rejects delivery of a run whose people can no longer
+// see what it reads: its own project as it is now, and the project whose
+// context the response already carries, which differs when an issue moves while
+// the claim is being prepared. Enqueue applied the same rule, but a run can
+// wait in the queue long after someone leaves the project.
+func requireRunProjectAccess(ctx context.Context, qtx *db.Queries, task *db.AgentTaskQueue, agent db.Agent, response *AgentTaskResponse) error {
+	var prepared pgtype.UUID
+	if response != nil && response.ProjectID != "" {
+		prepared = parseUUID(response.ProjectID)
+	}
+	allowed, err := projectaccess.TaskMayBeDelivered(ctx, qtx, *task, agent, prepared)
+	if err != nil {
+		return fmt.Errorf("check project access for delivery: %w", err)
+	}
+	if !allowed {
+		return &service.ClaimDeliveryAuthzError{
+			Reason: "error_project_access_revoked",
+			Detail: "the run's member or the agent's owner can no longer access its project",
+		}
+	}
+	return nil
+}
+
 // requireTaskStartersAreMembers rejects delivery of a task whose initiator or
 // originator is no longer a member of the workspace. Member removal cancels
 // such tasks in its own transaction (CancelAgentTasksStartedByMember); this
@@ -3023,9 +3379,9 @@ func requireTaskStartersAreMembers(ctx context.Context, qtx *db.Queries, task *d
 }
 
 // cancelClaimedTaskBeforeLaunch cancels a claimed task the way member removal
-// would have, so it never reaches the daemon. A failed cancellation requeues
-// the claim like failClaimedTaskBeforeLaunch does; the next claim re-runs the
-// gate.
+// would have, so it never reaches the daemon. reason, when set, is kept on the
+// run for its people to read. A failed cancellation requeues the claim like
+// failClaimedTaskBeforeLaunch does; the next claim re-runs the gate.
 // claimGenerationSupersededFailure answers a claim whose task moved to a newer
 // generation (redelivered, requeued or started) while this handler was
 // rejecting it: that generation owns the task now, so this one neither
@@ -3041,8 +3397,8 @@ func claimGenerationSupersededFailure(task *db.AgentTaskQueue, outcome string) *
 	}
 }
 
-func (h *Handler) cancelClaimedTaskBeforeLaunch(ctx context.Context, task *db.AgentTaskQueue, outcome, claimMessage string) *claimBuildFailure {
-	if _, err := h.TaskService.CancelClaimedTask(ctx, *task); err != nil {
+func (h *Handler) cancelClaimedTaskBeforeLaunch(ctx context.Context, task *db.AgentTaskQueue, reason taskfailure.Reason, outcome, claimMessage string) *claimBuildFailure {
+	if _, err := h.TaskService.CancelClaimedTask(ctx, *task, reason); err != nil {
 		if errors.Is(err, service.ErrClaimGenerationSuperseded) {
 			return claimGenerationSupersededFailure(task, outcome)
 		}
@@ -3200,6 +3556,10 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		return resp, nil, nil, 0, 0, h.failClaimedTaskBeforeLaunch(r.Context(), task, "Wakeup is disabled or its authorization is no longer available.", taskfailure.ReasonInvalidTaskIdentity, "wakeup_unavailable", http.StatusConflict, "wakeup unavailable")
 	}
 	if err := (&service.ChatWakeupService{Tasks: h.TaskService}).CheckClaim(r.Context(), *task); err != nil {
+		if errors.Is(err, service.ErrProjectChannelInactive) {
+			// Cancel without writing a private wakeup failure into a shared thread.
+			return resp, nil, nil, 0, 0, h.cancelClaimedTaskBeforeLaunch(r.Context(), task, "", "project_channel_inactive", err.Error())
+		}
 		if !errors.Is(err, service.ErrChatWakeupClaimForbidden) {
 			return resp, nil, nil, 0, 0, h.rejectClaimSourceLoad(r.Context(), task, err, "chat wakeup", "")
 		}
@@ -3222,10 +3582,14 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 	// Docs are always on now; installed daemons still leave the doc lines out
 	// of the brief unless the claim says so.
 	resp.DocsEnabled = true
-	// Agent-trigger plugin hooks, as tools. A failure here degrades to no
-	// tools rather than failing the claim: a plugin that cannot be listed must
-	// not stop an agent from working on the issue.
-	if h.PluginService != nil && h.pluginsV1Enabled(r.Context()) {
+	// Agent questions are always on too; the field stays because installed
+	// daemons teach `multica issue question ask` only when the claim says so.
+	resp.AgentQuestionsEnabled = true
+	resp.ReplyActionsEnabled = true
+	isQuickCreateClaim := isQuickCreateTask(task)
+	// Agent-trigger plugin hooks, as tools. Quick-create is a single-shot issue
+	// filer and never executes plugin hooks or external MCP tools (MUL-11485).
+	if !isQuickCreateClaim && h.PluginService != nil && h.pluginsV1Enabled(r.Context()) {
 		if tools, toolErr := h.PluginService.AgentHookTools(r.Context(), parseUUID(runtimeWorkspaceID)); toolErr != nil {
 			slog.Warn("plugins: could not list agent hook tools", "workspace_id", runtimeWorkspaceID, "error", toolErr)
 		} else {
@@ -3247,14 +3611,14 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 	// in the capability-aware response built below.
 	deliveredCommentIDs = []pgtype.UUID{}
 	composioMCPEnabled := h.composioMCPAppsEnabled(r.Context())
-	if composioMCPEnabled {
+	if !isQuickCreateClaim && composioMCPEnabled {
 		resp.ConnectedApps = parseRuntimeConnectedAppsForClaim(task.RuntimeConnectedApps, task.ID)
 	}
 	agent, err := h.Queries.GetAgent(r.Context(), task.AgentID)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			// The current schema cascades agent deletion to task rows, so a
-			// durable orphan task cannot normally reach this branch. It remains a
+			// Every agent delete deletes the agent's tasks first, so a durable
+			// orphan task cannot normally reach this branch. It remains a
 			// fail-closed guard for a deletion racing response assembly or for
 			// externally corrupted data; settlement may report that the task row
 			// already disappeared, but no claim payload is dispatched either way.
@@ -3352,48 +3716,48 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 	}
 	customEnv, envErr := h.agentCustomEnv(agent)
 	customArgs, argsErr := h.agentCustomArgs(agent)
-	mcpConfig, mcpErr := h.agentMcpConfig(agent)
+	var mcpConfig json.RawMessage
+	var mcpErr error
+	if !isQuickCreateClaim {
+		mcpConfig, mcpErr = h.agentMcpConfig(agent)
+	}
 	if err := errors.Join(envErr, argsErr, mcpErr); err != nil {
 		return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, failSecretUnavailable(err)
 	}
 	// Fold in the workspace MCP servers this agent has been explicitly
-	// given (GH #6062). Only bound AND enabled servers are read, so a
-	// workspace library entry nobody added reaches nothing. Read on every
-	// claim, exactly like the agent column, so an admin's edit or a toggle
-	// lands on the agent's next task with nothing to restart. Errors —
-	// including a failed read — leave the agent config untouched: a broken
-	// shared entry must never take away servers the agent runs with today.
-	if bound, err := h.Queries.ListEnabledAgentMcpServers(r.Context(), agent.ID); err != nil {
-		slog.Warn("daemon claim: load agent mcp servers failed; using agent mcp_config",
-			"task_id", uuidToString(task.ID), "agent_id", uuidToString(agent.ID), "error", err)
-	} else if len(bound) > 0 {
-		bindings := make([]WorkspaceMcpBinding, 0, len(bound))
-		for _, server := range bound {
-			// A sealed entry that cannot be opened is a key problem, not a
-			// broken entry: fail like the agent's own settings rather than
-			// launch without a server the agent was given.
-			config, err := h.boundMcpServerConfig(agent.ID, server)
-			if err != nil {
-				return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, failSecretUnavailable(err)
-			}
-			bindings = append(bindings, WorkspaceMcpBinding{Name: server.Name, Config: config})
-		}
-		if resolved, err := ResolveAgentMcpConfig(bindings, mcpConfig); err != nil {
-			slog.Warn("daemon claim: resolve agent mcp servers failed; falling back to agent mcp_config",
+	// given (GH #6062). Skipped on quick-create (MUL-11485): filing an issue
+	// only runs `multica issue create` and never calls external MCP tools.
+	if !isQuickCreateClaim {
+		if bound, err := h.Queries.ListEnabledAgentMcpServers(r.Context(), agent.ID); err != nil {
+			slog.Warn("daemon claim: load agent mcp servers failed; using agent mcp_config",
 				"task_id", uuidToString(task.ID), "agent_id", uuidToString(agent.ID), "error", err)
-		} else {
-			mcpConfig = resolved
+		} else if len(bound) > 0 {
+			bindings := make([]WorkspaceMcpBinding, 0, len(bound))
+			for _, server := range bound {
+				// A sealed entry that cannot be opened is a key problem, not a
+				// broken entry: fail like the agent's own settings rather than
+				// launch without a server the agent was given.
+				config, err := h.boundMcpServerConfig(agent.ID, server)
+				if err != nil {
+					return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, failSecretUnavailable(err)
+				}
+				bindings = append(bindings, WorkspaceMcpBinding{Name: server.Name, Config: config})
+			}
+			if resolved, err := ResolveAgentMcpConfig(bindings, mcpConfig); err != nil {
+				slog.Warn("daemon claim: resolve agent mcp servers failed; falling back to agent mcp_config",
+					"task_id", uuidToString(task.ID), "agent_id", uuidToString(agent.ID), "error", err)
+			} else {
+				mcpConfig = resolved
+			}
 		}
 	}
 	// Layer the per-task overlay (set at enqueue from the initiator
 	// user's active integrations — currently Composio) on top of the
-	// agent's saved mcp_config. Overlay wins on server-name collisions
-	// because it carries the live user-scoped session URL. A malformed
-	// overlay is skipped so the agent still runs with its base config, but a
-	// sealed overlay that cannot be opened is a key problem and is handled
-	// like the agent's own settings.
+	// agent's saved mcp_config. Skipped on quick-create (MUL-11485).
 	var overlay json.RawMessage
-	if composioMCPEnabled && len(task.RuntimeMcpOverlay) > 0 {
+	var mcpConfigWithoutApps json.RawMessage
+	appsOverlayMerged := false
+	if !isQuickCreateClaim && composioMCPEnabled && len(task.RuntimeMcpOverlay) > 0 {
 		opened, err := h.taskRuntimeMcpOverlay(*task, agent.WorkspaceID)
 		if err != nil && agentsecret.IsSealedJSON(task.RuntimeMcpOverlay) {
 			return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, failSecretUnavailable(err)
@@ -3411,10 +3775,19 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			} else {
 				overlay = authorized
 			}
+			for _, app := range resp.ConnectedApps {
+				if app.Provider == connectedapps.CLIProvider && app.AccountStatus == "connected" {
+					if tok, err := h.ConnectedApps.MintTaskToken(task.ID); err == nil {
+						resp.AppsGatewayToken = tok
+					}
+					break
+				}
+			}
 		}
 		if merged, err := mergeMCPOverlay(mcpConfig, overlay); err != nil {
 			slog.Warn("daemon claim: merge runtime_mcp_overlay failed; falling back to agent mcp_config", "task_id", uuidToString(task.ID), "error", err)
 		} else {
+			mcpConfigWithoutApps, appsOverlayMerged = mcpConfig, true
 			mcpConfig = merged
 		}
 	}
@@ -3426,13 +3799,21 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 	if rc := bytes.TrimSpace(agent.RuntimeConfig); len(rc) > 0 && !bytes.Equal(rc, []byte("{}")) && !bytes.Equal(rc, []byte("null")) {
 		runtimeConfig = json.RawMessage(agent.RuntimeConfig)
 	}
+	agentInstructions := agent.Instructions
+	if isQuickCreateClaim {
+		// Quick-create files the issue faithfully without carrying the agent's
+		// execution persona or workflow rules (MUL-11485).
+		agentInstructions = ""
+	}
 	resp.Agent = &TaskAgentData{
 		ID:                    uuidToString(agent.ID),
 		Name:                  agent.Name,
-		Instructions:          agent.Instructions,
+		Instructions:          agentInstructions,
 		CustomEnv:             customEnv,
 		CustomArgs:            customArgs,
 		McpConfig:             mcpConfig,
+		AppsOverlayMerged:     appsOverlayMerged,
+		McpConfigWithoutApps:  mcpConfigWithoutApps,
 		Model:                 agent.Model.String,
 		ThinkingLevel:         agent.ThinkingLevel.String,
 		ServiceTier:           agent.ServiceTier.String,
@@ -3446,34 +3827,30 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		resp.ModelOverride = openclawModelOverride(agent.RuntimeConfig)
 	}
 	// System agents carry a product-owned instruction layer that ships with
-	// this binary instead of being copied into their row at creation. That
-	// is what makes it hot-updatable: editing the embedded file and
-	// deploying reaches every existing workspace on its next task, with no
-	// migration and no client upgrade. agent.Instructions holds only the
-	// workspace's own notes, so a release can never overwrite them.
-	//
-	// Composing here covers every task kind, because this is the single
-	// place a claimed task's agent payload is assembled.
-	if agent.SystemKey.String == service.MikaSystemKey {
+	// this binary instead of being copied into their row at creation. Skipped
+	// on quick-create (MUL-11485) so filing stays neutral and fast.
+	if !isQuickCreateClaim && agent.SystemKey.String == service.MikaSystemKey {
 		resp.Agent.Instructions = service.ComposeMikaInstructions(agent.Name, agent.Instructions)
 	}
-	if useSkillRefs {
-		_, skillRefs, err := h.TaskService.LoadAgentSkillBundles(r.Context(), task.AgentID, agent.SystemKey.String, legacySkillRedirects)
-		if err != nil {
-			return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, h.rejectClaimSkillLoad(task, err)
+	if !isQuickCreateClaim {
+		if useSkillRefs {
+			_, skillRefs, err := h.TaskService.LoadAgentSkillBundles(r.Context(), task.AgentID, agent.SystemKey.String, legacySkillRedirects)
+			if err != nil {
+				return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, h.rejectClaimSkillLoad(task, err)
+			}
+			agentSkillCount = len(skillRefs)
+			resp.Agent.SkillRefs = skillRefs
+		} else {
+			skills, err := h.TaskService.LoadAgentSkills(r.Context(), task.AgentID)
+			if err != nil {
+				return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, h.rejectClaimSkillLoad(task, err)
+			}
+			agentSkillCount = len(skills)
+			builtinSkills := h.TaskService.BuiltinSkills(agent.SystemKey.String, legacySkillRedirects)
+			builtinSkillCount = len(builtinSkills)
+			skills = append(skills, builtinSkills...)
+			resp.Agent.Skills = skills
 		}
-		agentSkillCount = len(skillRefs)
-		resp.Agent.SkillRefs = skillRefs
-	} else {
-		skills, err := h.TaskService.LoadAgentSkills(r.Context(), task.AgentID)
-		if err != nil {
-			return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, h.rejectClaimSkillLoad(task, err)
-		}
-		agentSkillCount = len(skills)
-		builtinSkills := h.TaskService.BuiltinSkills(agent.SystemKey.String, legacySkillRedirects)
-		builtinSkillCount = len(builtinSkills)
-		skills = append(skills, builtinSkills...)
-		resp.Agent.Skills = skills
 	}
 	if !claimResponseAgentIdentityMatches(resp) {
 		responseAgentID := ""
@@ -3511,6 +3888,7 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 	// Include workspace ID and repos so the daemon can set up worktrees.
 	// Project context, repo precedence and the tenant/failure rules around both
 	// live in resolveClaimProjectContext, which every claim path shares.
+	var ephemeralSkillCandidates []memberSkillCandidate
 	if task.IssueID.Valid {
 		issue, issueErr := h.Queries.GetIssue(r.Context(), task.IssueID)
 		if issueErr != nil {
@@ -3597,9 +3975,12 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		// task was enqueued, we never feed a stale briefing to a
 		// non-leader. It also doubles as the dangling-squad_id guard: a
 		// squad hard-deleted after enqueue makes GetSquadInWorkspace
-		// return no row (err != nil) — we skip injection silently, which
-		// is exactly the same observable result as "condition not
-		// matched". Claim still succeeds; no stale briefing is emitted.
+		// return no row — we skip injection silently, which is exactly
+		// the same observable result as "condition not matched". Claim
+		// still succeeds; no stale briefing is emitted. Any other read
+		// error on the squad or its members fails the claim for
+		// redelivery: a leader without its real roster would do the
+		// work itself.
 		// (No FK on squad_id — see migration 127.) We append (not replace)
 		// so per-agent instructions stay authoritative; the squad briefing
 		// stacks on top as task-specific squad context.
@@ -3625,10 +4006,14 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		if task.IsLeaderTask {
 			injected := false
 			if resp.Agent != nil && task.SquadID.Valid {
-				if squad, err := h.Queries.GetSquadInWorkspace(r.Context(), db.GetSquadInWorkspaceParams{
+				squad, err := h.Queries.GetSquadInWorkspace(r.Context(), db.GetSquadInWorkspaceParams{
 					ID:          task.SquadID,
 					WorkspaceID: issue.WorkspaceID,
-				}); err == nil && uuidToString(squad.LeaderID) == resp.Agent.ID {
+				})
+				if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+					return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, h.rejectClaimSquadLoad(r.Context(), task, err, uuidToString(task.SquadID))
+				}
+				if err == nil && uuidToString(squad.LeaderID) == resp.Agent.ID {
 					// Parent-status authority is deliberately NARROWER than
 					// briefing injection. Injection is keyed off is_leader_task
 					// (see above) and therefore also fires on the MUL-3724 path,
@@ -3640,7 +4025,10 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 					ownsIssueStatus := issue.AssigneeType.Valid &&
 						issue.AssigneeType.String == "squad" &&
 						uuidToString(issue.AssigneeID) == uuidToString(squad.ID)
-					briefing := buildSquadLeaderBriefing(r.Context(), h.Queries, squad, ownsIssueStatus, leaderWorkflow, requestHasClientCapability(r, protocol.DaemonCapabilityCLICommentSteerV1))
+					briefing, err := buildSquadLeaderBriefing(r.Context(), h.Queries, squad, ownsIssueStatus, leaderWorkflow, requestHasClientCapability(r, protocol.DaemonCapabilityCLICommentSteerV1))
+					if err != nil {
+						return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, h.rejectClaimSquadLoad(r.Context(), task, err, uuidToString(squad.ID))
+					}
 					if strings.TrimSpace(resp.Agent.Instructions) == "" {
 						resp.Agent.Instructions = briefing
 					} else {
@@ -3674,13 +4062,15 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		} else if resp.Agent != nil {
 			// A member's run on its squad's issue carries the squad context the
 			// leader already gets: roster, rules, its role, and how to hand off.
-			if agent, err := h.Queries.GetAgent(r.Context(), task.AgentID); err == nil {
-				if brief := squadMemberBriefingForClaim(r.Context(), h.Queries, issue, agent); brief != "" {
-					if strings.TrimSpace(resp.Agent.Instructions) == "" {
-						resp.Agent.Instructions = brief
-					} else {
-						resp.Agent.Instructions = resp.Agent.Instructions + "\n\n" + brief
-					}
+			brief, err := squadMemberBriefingForClaim(r.Context(), h.Queries, issue, agent)
+			if err != nil {
+				return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, h.rejectClaimSquadLoad(r.Context(), task, err, uuidToString(issue.AssigneeID))
+			}
+			if brief != "" {
+				if strings.TrimSpace(resp.Agent.Instructions) == "" {
+					resp.Agent.Instructions = brief
+				} else {
+					resp.Agent.Instructions = resp.Agent.Instructions + "\n\n" + brief
 				}
 			}
 		}
@@ -3712,7 +4102,14 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		if task.TriggerCommentID.Valid {
 			plannedCommentIDs = append(plannedCommentIDs, task.TriggerCommentID)
 		}
-		loadedComments := h.buildCoalescedCommentData(r.Context(), runtime.WorkspaceID, plannedCommentIDs)
+		loadedComments, err := h.buildCoalescedCommentData(r.Context(), runtime.WorkspaceID, plannedCommentIDs)
+		if err != nil {
+			slog.Error("issue claim: load comment inputs failed", "task_id", uuidToString(task.ID), "error", err)
+			return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, &claimBuildFailure{
+				outcome: "error_comment_inputs", status: http.StatusInternalServerError, message: "failed to load comment inputs",
+				awaitStaleReclaim: true,
+			}
+		}
 		triggerCommentID := uuidToString(task.TriggerCommentID)
 		var deliveredComments []CoalescedCommentData
 		triggerLoaded := false
@@ -3734,11 +4131,22 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		// coverage for this claim. The trigger snapshot CAS below also rejects a
 		// concurrent edit/delete that changes the FK after this read.
 		deliveredCommentIDs = commentDataIDs(deliveredComments)
+		resp.deliveredCommentRevisions = make(map[string]int64, len(deliveredComments))
+		for _, comment := range deliveredComments {
+			resp.deliveredCommentRevisions[comment.ID] = comment.source.Revision
+		}
 		// taskToResponse exposes the enqueue plan to UI task-list callers. A
 		// daemon claim must instead advertise only the structured ids actually
 		// present in this payload, especially when the delivery budget truncates.
 		resp.CoalescedCommentIDs = nil
 		for _, comment := range deliveredComments {
+			if !task.ChatSessionID.Valid && resp.WakeupID == "" && !task.AutopilotRunID.Valid &&
+				task.TriggerCommentID.Valid && comment.AuthorType == "member" && comment.Content != "" && comment.source.AuthorID.Valid {
+				ephemeralSkillCandidates = append(ephemeralSkillCandidates, memberSkillCandidate{
+					senderID: comment.source.AuthorID,
+					content:  comment.Content,
+				})
+			}
 			if comment.ID == triggerCommentID {
 				// Populate the actual payload from the same successful read that
 				// earned the receipt. The richer GetComment lookup below resolves
@@ -3777,6 +4185,9 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 				WorkspaceID: runtime.WorkspaceID,
 			}); err == nil && !comment.DeletedAt.Valid {
 				loadedTrigger = &comment
+				if _, delivered := resp.deliveredCommentRevisions[uuidToString(comment.ID)]; delivered {
+					resp.deliveredCommentRevisions[uuidToString(comment.ID)] = comment.Revision
+				}
 				resp.TriggerCommentContent = comment.Content
 				resp.TriggerThreadID = uuidToString(comment.ID)
 				if comment.ParentID.Valid {
@@ -4037,6 +4448,23 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 				}
 			}
 		}
+
+		// A cold start on an issue nobody has commented on gets the issue
+		// record with the claim, in place of its opening reads (MUL-11514).
+		// Decided after the resume source, since only a run that resumes
+		// nothing opens with those reads.
+		if claimNeedsFirstTurnIssue(r, task, &resp) {
+			var handed db.Issue
+			resp.FirstTurnIssue, handed = h.firstTurnIssue(r, task, issue)
+			// The record may carry a description flushed from the live
+			// session after the snapshot above was taken; the snapshot must
+			// describe what this run was handed.
+			if len(resp.FirstTurnIssue) > 0 {
+				if encoded, err := json.Marshal(buildIssueStateSnapshot(handed)); err == nil {
+					issueSnapshot = encoded
+				}
+			}
+		}
 	}
 
 	// Chat task: populate workspace/session info from the chat_session table.
@@ -4111,19 +4539,18 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			}
 		}
 		projectCtx.applyTo(&resp)
-		if !task.ForceFreshSession && !task.ChannelContextRevision.Valid {
+		resp.IsProjectMainChat = cs.IsProjectMain
+		forceFresh := task.ForceFreshSession || service.IsIsolatedProjectCheckinTask(*task)
+		if !forceFresh && !task.ChannelContextRevision.Valid {
 			// Resume chat sessions only when the stored pointer was produced
-			// by the same runtime as the claiming task. When the chat_session
-			// pointer is missing (legacy NULL runtime_id), stale (last task
-			// failed before reporting completion), or runtime-mismatched, fall
-			// back to the most recent task row that recorded a session_id —
-			// otherwise a single failed turn would silently drop the entire
-			// conversation memory on the next message. The fallback also
-			// requires runtime to match.
-			if cs.SessionID.Valid && cs.RuntimeID.Valid && cs.RuntimeID == task.RuntimeID {
+			// by the SAME agent and runtime as the claiming task. Guarding on
+			// cs.AgentID == task.AgentID prevents a hot-swapped Project Lead
+			// Agent on the same runtime from inheriting the outgoing Lead's
+			// CLI provider session (MUL-11612).
+			if cs.SessionID.Valid && cs.AgentID == task.AgentID && cs.RuntimeID.Valid && cs.RuntimeID == task.RuntimeID {
 				resp.PriorSessionID = cs.SessionID.String
 			}
-			if cs.WorkDir.Valid {
+			if cs.WorkDir.Valid && cs.AgentID == task.AgentID {
 				resp.PriorWorkDir = cs.WorkDir.String
 			}
 		}
@@ -4169,7 +4596,7 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		// Input ownership is the claim's fail-closed boundary. Resume-history
 		// reads belong after it: a task that cannot load its input is preserved
 		// for redelivery and must not spend two more queries before returning.
-		if !task.ForceFreshSession {
+		if !forceFresh {
 			contextRevision := pgtype.Int8{}
 			if task.ChannelContextRevision.Valid {
 				contextRevision = task.ChannelContextRevision
@@ -4185,6 +4612,7 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 				started := time.Now()
 				prior, err := h.Queries.GetLastChatTaskSession(r.Context(), db.GetLastChatTaskSessionParams{
 					ChatSessionID:          cs.ID,
+					AgentID:                task.AgentID,
 					ChannelContextRevision: contextRevision,
 				})
 				h.Metrics.ObserveChatClaimLastSessionQuery(time.Since(started).Seconds())
@@ -4214,6 +4642,7 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			started := time.Now()
 			missing, err := h.Queries.GetLatestChatTaskRolloutMissing(r.Context(), db.GetLatestChatTaskRolloutMissingParams{
 				ChatSessionID:          cs.ID,
+				AgentID:                task.AgentID,
 				ChannelContextRevision: contextRevision,
 			})
 			h.Metrics.ObserveChatClaimRolloutMissingQuery(time.Since(started).Seconds())
@@ -4227,17 +4656,55 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			applyFreshSessionRetryWorkdir(*task, &resp, requestHasClientCapability(r, protocol.DaemonCapabilityCheckoutKeepsWorkV1))
 		}
 
-		parts := make([]string, 0, len(unanswered))
+		allMessageIDs := make([]pgtype.UUID, 0, len(unanswered))
+		for _, m := range unanswered {
+			allMessageIDs = append(allMessageIDs, m.ID)
+		}
+		var otherAgentDelivered map[pgtype.UUID]bool
+		currentTurnMessages := unanswered
+		if cs.IsProjectMain && task.RetryOfTaskID.Valid && len(allMessageIDs) > 0 {
+			// When a failed turn's retry is reassigned across Project Lead
+			// Agents (A -> B), mid-turn guidance already confirmed ('delivered')
+			// by the outgoing Lead belongs in handoff history rather than B's
+			// pending current-turn instructions. The original prompt and any
+			// undelivered supplements stay in B's current-turn input, while a
+			// same-Lead cold start (t.agent_id == task.AgentID) keeps the full
+			// input batch intact.
+			deliveredByOther, delErr := h.Queries.ListChatGuidanceDeliveredByOtherAgent(r.Context(), db.ListChatGuidanceDeliveredByOtherAgentParams{
+				WorkspaceID: cs.WorkspaceID,
+				MessageIds:  allMessageIDs,
+				AgentID:     task.AgentID,
+			})
+			if delErr != nil {
+				return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount,
+					h.rejectClaimSourceLoad(r.Context(), task, delErr, "cross-lead guidance receipts", uuidToString(task.ID))
+			}
+			if len(deliveredByOther) > 0 {
+				otherAgentDelivered = make(map[pgtype.UUID]bool, len(deliveredByOther))
+				for _, id := range deliveredByOther {
+					otherAgentDelivered[id] = true
+				}
+				filtered := make([]db.ChatMessage, 0, len(unanswered))
+				for _, m := range unanswered {
+					if !otherAgentDelivered[m.ID] {
+						filtered = append(filtered, m)
+					}
+				}
+				currentTurnMessages = filtered
+			}
+		}
+
+		parts := make([]string, 0, len(currentTurnMessages))
 		// Batch attachment lookups instead of one query per unanswered message
 		// (N+1). The batch orders globally by created_at, so grouping by
 		// chat_message_id keeps each message's attachments in created_at order,
-		// and iterating unanswered below in its original order reproduces the
-		// exact append order of the previous per-message loop.
-		messageIDs := make([]pgtype.UUID, 0, len(unanswered))
-		for _, m := range unanswered {
+		// and iterating currentTurnMessages below in its original order
+		// reproduces the exact append order of the previous per-message loop.
+		messageIDs := make([]pgtype.UUID, 0, len(currentTurnMessages))
+		for _, m := range currentTurnMessages {
 			messageIDs = append(messageIDs, m.ID)
 		}
-		attsByMessage := make(map[string][]db.Attachment, len(unanswered))
+		attsByMessage := make(map[string][]db.Attachment, len(currentTurnMessages))
 		if len(messageIDs) > 0 {
 			atts, attErr := h.Queries.ListAttachmentsByChatMessageIDs(r.Context(), db.ListAttachmentsByChatMessageIDsParams{
 				Column1:     messageIDs,
@@ -4266,7 +4733,13 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 				attsByMessage[mid] = append(attsByMessage[mid], a)
 			}
 		}
-		for _, m := range unanswered {
+		// Fail closed like the attachments above: without its quote, "change
+		// this" reaches the agent with nothing to change.
+		if err := prependChatQuotes(r.Context(), h.Queries, cs.ID, cs.WorkspaceID, currentTurnMessages); err != nil {
+			return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount,
+				h.rejectClaimSourceLoad(r.Context(), task, err, "quoted chat messages", uuidToString(task.ID))
+		}
+		for _, m := range currentTurnMessages {
 			if strings.TrimSpace(m.Content) != "" {
 				parts = append(parts, m.Content)
 			}
@@ -4279,8 +4752,37 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			}
 		}
 		resp.ChatMessage = strings.Join(parts, "\n\n")
-		resp.ChatSkillMessage = memberChatSkillMessage(task.Context, unanswered)
-		if task.RetryOfTaskID.Valid && resp.PriorSessionID != "" {
+		// Project main chat continuity (MUL-11612, MUL-11913):
+		//  - Fresh provider session (idle rollover, manual compact, overflow
+		//    recovery, Lead swap, or isolated check-in): prepend rolling
+		//    summary + recent verbatim messages so the turn starts clean with
+		//    zero amnesia.
+		//  - Warm resumed main session: prepend any visible briefs posted by
+		//    isolated Project check-ins since the Lead's last main turn.
+		var handoff string
+		if cs.IsProjectMain && !service.IsProjectKickoffTask(*task) {
+			if resp.PriorSessionID == "" || len(otherAgentDelivered) > 0 {
+				handoff = h.buildProjectLeadHandoffPrefix(r.Context(), cs, messageIDs)
+			} else if !service.IsIsolatedProjectCheckinTask(*task) {
+				handoff = h.buildProjectIsolatedCheckinPrefix(r.Context(), cs.ID, task.AgentID)
+			}
+			if handoff != "" {
+				if resp.ChatMessage != "" {
+					resp.ChatMessage = handoff + "\n\n" + resp.ChatMessage
+				} else {
+					resp.ChatMessage = handoff
+				}
+			}
+		}
+		resp.ChatSkillMessage = memberChatSkillMessage(task.Context, currentTurnMessages)
+		if !task.IssueID.Valid && resp.WakeupID == "" && !task.AutopilotRunID.Valid &&
+			!resp.ChatIntro && resp.ChatSkillMessage != nil && *resp.ChatSkillMessage != "" && cs.CreatorID.Valid {
+			ephemeralSkillCandidates = append(ephemeralSkillCandidates, memberSkillCandidate{
+				senderID: cs.CreatorID,
+				content:  *resp.ChatSkillMessage,
+			})
+		}
+		if task.RetryOfTaskID.Valid && resp.PriorSessionID != "" && len(messageIDs) > 0 {
 			// Keep the full input for cold starts and the daemon's local fresh
 			// retry. Only a positively identified provider session can omit
 			// guidance whose injection it already acknowledged.
@@ -4297,13 +4799,20 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 				for _, id := range rows {
 					delivered[id] = true
 				}
-				resumeParts := make([]string, 0, len(unanswered))
-				for _, m := range unanswered {
+				resumeParts := make([]string, 0, len(currentTurnMessages))
+				for _, m := range currentTurnMessages {
 					if !delivered[m.ID] && strings.TrimSpace(m.Content) != "" {
 						resumeParts = append(resumeParts, m.Content)
 					}
 				}
 				resume := strings.Join(resumeParts, "\n\n")
+				if handoff != "" {
+					if resume != "" {
+						resume = handoff + "\n\n" + resume
+					} else {
+						resume = handoff
+					}
+				}
 				resp.ChatResumeMessage = &resume
 			}
 		}
@@ -4368,29 +4877,32 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			resp.AutopilotTriggerPayload = json.RawMessage(run.TriggerPayload)
 		}
 		resp.AutopilotTitle = ap.Title
-		resp.ThreadName = ap.Title
+		if !task.ChatSessionID.Valid {
+			resp.ThreadName = ap.Title
+		}
 		if ap.Description.Valid {
 			resp.AutopilotDescription = ap.Description.String
 		}
 
-		// A run_only autopilot has no issue from which to inherit project
-		// context, so its configured project is hydrated here. That gives the
-		// daemon the same resource contract as issue-bound and quick-create
-		// tasks: project repositories scope the checkout, while local_directory
-		// lets the daemon select the bound path and write its managed manifest.
-		projectCtx, projectErr := h.resolveClaimProjectContext(r.Context(), ap.ProjectID, ap.WorkspaceID)
-		if projectErr != nil {
-			slog.Error("autopilot claim: load project context failed; preserving task for redelivery",
-				"task_id", uuidToString(task.ID),
-				"autopilot_id", uuidToString(run.AutopilotID),
-				"error", projectErr)
-			return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, &claimBuildFailure{
-				outcome: "error_project_context",
-				status:  http.StatusInternalServerError,
-				message: "failed to load project context",
+		// A run_only autopilot has no issue or chat session from which to
+		// inherit project context, so its configured project is hydrated here.
+		// A chat_turn autopilot already resolved its project context through
+		// chatRunProjectID (with private-project enforcement) above.
+		if !task.ChatSessionID.Valid {
+			projectCtx, projectErr := h.resolveClaimProjectContext(r.Context(), ap.ProjectID, ap.WorkspaceID)
+			if projectErr != nil {
+				slog.Error("autopilot claim: load project context failed; preserving task for redelivery",
+					"task_id", uuidToString(task.ID),
+					"autopilot_id", uuidToString(run.AutopilotID),
+					"error", projectErr)
+				return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, &claimBuildFailure{
+					outcome: "error_project_context",
+					status:  http.StatusInternalServerError,
+					message: "failed to load project context",
+				}
 			}
+			projectCtx.applyTo(&resp)
 		}
-		projectCtx.applyTo(&resp)
 	}
 
 	// Doc discussion run (MUL-9933): the workspace comes from the task
@@ -4448,19 +4960,23 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 				}
 				resp.QuickCreateSourceContext = append(json.RawMessage(nil), captured.Snapshot...)
 			}
-			// When the user picked a project in the modal, surface its title
-			// and resources to the daemon so the agent has the same context
-			// it would for an issue-bound task. A prompt-supplied project id
-			// that does not parse is treated as no project at all.
+			// When the user picked a project in the modal, surface ONLY its
+			// ownership metadata (ID/title/archived) so quick-create files the
+			// issue in the right project without pulling in execution-time
+			// project instructions, repositories, or local_directory resources
+			// (which would otherwise trip the worktree capability gate on older
+			// daemons that support quick-create). Execution-time directory
+			// binding and worktree gating run when the created issue itself is
+			// claimed (MUL-11485).
 			var quickCreateProjectID pgtype.UUID
 			if qc.ProjectID != "" {
 				if parsed, err := util.ParseUUID(qc.ProjectID); err == nil {
 					quickCreateProjectID = parsed
 				}
 			}
-			projectCtx, projectErr := h.resolveClaimProjectContext(r.Context(), quickCreateProjectID, parseUUID(qc.WorkspaceID))
+			projectCtx, projectErr := h.resolveClaimProjectOwnership(r.Context(), quickCreateProjectID, parseUUID(qc.WorkspaceID))
 			if projectErr != nil {
-				slog.Error("quick-create claim: load project context failed; preserving task for redelivery",
+				slog.Error("quick-create claim: load project ownership failed; preserving task for redelivery",
 					"task_id", uuidToString(task.ID),
 					"project_id", qc.ProjectID,
 					"error", projectErr)
@@ -4470,7 +4986,7 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 					message: "failed to load project context",
 				}
 			}
-			projectCtx.applyTo(&resp)
+			projectCtx.applyOwnershipTo(&resp)
 
 			// Parent-issue resolution for quick-create tasks opened from
 			// "Add sub issue". The handler already verified workspace
@@ -4510,12 +5026,13 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 				}
 			}
 
-			// Squad-leader briefing injection for quick-create tasks. When
-			// the user picked a squad in the modal, the task runs on the
-			// squad's leader agent (resolved by the handler). Surface the
-			// same Operating Protocol + Roster + user Instructions that
-			// issue-bound squad tasks see, so the leader can decide to
-			// delegate before opening the issue.
+			// Squad identity for quick-create tasks (MUL-11485). Keep surfacing
+			// resp.SquadID / resp.SquadName so `--assignee-picker` (and Qoder)
+			// still assign the newly created issue to the squad. Deliberately
+			// do NOT inject Squad Operating Protocol / Roster / Instructions
+			// here: quick-create only files the issue; the real squad-leader
+			// run starts once the squad-assigned issue is created, and THAT
+			// issue-bound claim receives the full leader briefing.
 			if resp.Agent != nil && qc.SquadID != "" {
 				wsUUID, wsErr := util.ParseUUID(qc.WorkspaceID)
 				squadUUID, sqErr := util.ParseUUID(qc.SquadID)
@@ -4524,22 +5041,9 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 						ID:          squadUUID,
 						WorkspaceID: wsUUID,
 					}); err == nil && uuidToString(squad.LeaderID) == resp.Agent.ID {
-						// Quick-create has no issue yet — there is no parent
-						// status to own on this turn. Once the leader opens the
-						// issue with the squad as assignee, the issue-bound
-						// claim path above grants ownership.
-						briefing := buildSquadLeaderBriefing(r.Context(), h.Queries, squad, false, leaderNoWorkflow, requestHasClientCapability(r, protocol.DaemonCapabilityCLICommentSteerV1))
-						if strings.TrimSpace(resp.Agent.Instructions) == "" {
-							resp.Agent.Instructions = briefing
-						} else {
-							resp.Agent.Instructions = resp.Agent.Instructions + "\n\n" + briefing
-						}
-						// Surface the squad identity to the daemon so the
-						// quick-create prompt defaults the new issue's
-						// assignee to the squad, not the leader agent.
 						resp.SquadID = uuidToString(squad.ID)
 						resp.SquadName = squad.Name
-						slog.Debug("injected squad leader briefing for quick-create",
+						slog.Debug("resolved squad ownership for quick-create without leader briefing",
 							"squad_id", uuidToString(squad.ID),
 							"squad_name", squad.Name,
 							"leader_agent_id", resp.Agent.ID,
@@ -4559,6 +5063,20 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, failure
 	}
 
+	// Ephemeral on-demand workspace skills (MUL-11460): when an authenticated
+	// human member explicitly selects a workspace skill via $skill that is not
+	// permanently enabled on the target agent, mount it for this run only after
+	// verifying the sender's skill-visibility permission.
+	if len(ephemeralSkillCandidates) > 0 {
+		ephemeralCount, ephemeralErr := h.attachClaimEphemeralSkills(
+			r.Context(), task, parseUUID(resp.WorkspaceID), agent.OwnerID, &resp, ephemeralSkillCandidates, useSkillRefs,
+		)
+		if ephemeralErr != nil {
+			return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, h.rejectClaimSkillLoad(task, ephemeralErr)
+		}
+		agentSkillCount += ephemeralCount
+	}
+
 	// Workspace-level Context (workspace.context DB column) — the per-workspace
 	// system prompt that workspace owners set in Settings → General. Inject it
 	// into the brief regardless of task kind (issue / chat / autopilot /
@@ -4573,12 +5091,17 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		if resp.ParentIssue != nil && parentIssueNumber > 0 {
 			resp.ParentIssue.Identifier = service.IssueIdentifier(ws.IssuePrefix, parentIssueNumber)
 		}
-		if ws.Context.Valid {
-			resp.WorkspaceContext = ws.Context.String
-		}
-		resp.AgentGitIdentityMode = workspaceAgentGitIdentityMode(ws.Settings)
-		if resp.AgentGitIdentityMode == AgentGitIdentityModeBot {
-			resp.GitHubBotName, resp.GitHubBotEmail = githubBotIdentity(r.Context())
+		if !isQuickCreateClaim {
+			if ws.Context.Valid {
+				resp.WorkspaceContext = ws.Context.String
+			}
+			resp.AgentGitIdentityMode = workspaceAgentGitIdentityMode(ws.Settings)
+			if resp.AgentGitIdentityMode == AgentGitIdentityModeBot {
+				// Use the non-blocking cache/env fast path during task claim so a
+				// slow or unreachable GitHub API never stalls batch claiming; live
+				// calibration runs at repo checkout in IssueDaemonGitHubRepoToken.
+				resp.GitHubBotName, resp.GitHubBotEmail = githubBotIdentityCached()
+			}
 		}
 	} else {
 		slog.Warn("task claim: failed to load workspace for context injection",
@@ -4602,7 +5125,11 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			"error", err,
 		)
 	} else {
+		parked := make([]string, 0, 2)
 		for _, entry := range entries {
+			if issuestatus.ParksAgent(entry) && entry.Category != issuestatus.CategoryDone && entry.Category != issuestatus.CategoryClosed {
+				parked = append(parked, entry.Key)
+			}
 			if entry.IsSystem {
 				continue
 			}
@@ -4616,8 +5143,10 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 				Name:        entry.Name,
 				Category:    issuestatus.WireCategory(entry.Key, entry.Category),
 				Description: entry.Description,
+				ParksAgent:  issuestatus.ParksAgent(entry) && entry.Category != issuestatus.CategoryDone && entry.Category != issuestatus.CategoryClosed,
 			})
 		}
+		resp.ParkedStatusKeys = &parked
 	}
 
 	// Last gate before dispatch: refuse to hand a worktree-mode local_directory
@@ -4692,6 +5221,11 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		} else {
 			task.Context = joined
 			resp.WakeupJoined = service.JoinedWakeupNotes(joined)
+			rawHandoffNote := ""
+			if task.HandoffNote.Valid {
+				rawHandoffNote = task.HandoffNote.String
+			}
+			resp.HandoffNote = service.EffectiveWakeupHandoffNote(rawHandoffNote, joined)
 		}
 	}
 
@@ -4829,7 +5363,7 @@ func (h *Handler) ClaimTaskByRuntime(w http.ResponseWriter, r *http.Request) {
 	outcome = "claimed"
 	buildStart = time.Now()
 
-	resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, failure := h.buildClaimedTaskResponse(r, task, runtime, runtimeID, runtimeWorkspaceID)
+	resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, failure := h.buildClaimedTaskResponse(withFirstTurnIssueBudget(r), task, runtime, runtimeID, runtimeWorkspaceID)
 	if failure != nil {
 		outcome = failure.outcome
 		if failure.settled {
@@ -5020,6 +5554,30 @@ func (h *Handler) ResolveTaskSkillBundles(w http.ResponseWriter, r *http.Request
 		return
 	}
 
+	// If any requested workspace skill ref was not in the agent's permanent
+	// skill set, check whether this task ephemerally authorized it from a
+	// human member's explicit $skill selection (MUL-11460).
+	missingWorkspaceIDs := make(map[string]bool)
+	for _, ref := range req.Skills {
+		if ref.Source == skillbundle.SourceWorkspace {
+			if _, ok := allowed[service.AgentSkillBundleKey(ref.Source, ref.ID)]; !ok {
+				missingWorkspaceIDs[ref.ID] = true
+			}
+		}
+	}
+	if len(missingWorkspaceIDs) > 0 {
+		ephemeralAllowed, ephemeralErr := h.resolveTaskEphemeralSkillBundles(r.Context(), task, runtime.WorkspaceID, missingWorkspaceIDs)
+		if ephemeralErr != nil {
+			slog.Error("resolve skill bundles: load ephemeral skills failed",
+				"task_id", uuidToString(task.ID), "agent_id", uuidToString(task.AgentID), "error", ephemeralErr)
+			writeError(w, http.StatusInternalServerError, "failed to load skill bundles")
+			return
+		}
+		for k, v := range ephemeralAllowed {
+			allowed[k] = v
+		}
+	}
+
 	resolved := make([]service.AgentSkillData, 0, len(req.Skills))
 	for _, ref := range req.Skills {
 		bundle, ok := allowed[service.AgentSkillBundleKey(ref.Source, ref.ID)]
@@ -5171,14 +5729,14 @@ func (h *Handler) StartTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if waiting {
-		if _, err := h.TaskService.RequeueTaskAfterClaimFailure(r.Context(), startTask); err != nil {
+		if _, err := h.TaskService.RequeueTaskForProcessCleanup(r.Context(), startTask); err != nil {
 			writeError(w, http.StatusInternalServerError, "failed to defer task until process cleanup")
 			return
 		}
 		writeError(w, http.StatusConflict, "previous run is still stopping; task was requeued")
 		return
 	}
-	blocked, blockErr := h.Queries.TaskBlockedByProcessCleanup(r.Context(), startTask.ID)
+	blocked, held, blockErr := h.processCleanupStartGate(r.Context(), startTask.ID)
 	if blockErr != nil {
 		writeError(w, http.StatusInternalServerError, "could not verify prior process cleanup")
 		return
@@ -5191,6 +5749,17 @@ func (h *Handler) StartTask(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeError(w, http.StatusConflict, "task blocked by unconfirmed process cleanup; manual rerun required")
+		return
+	}
+	// A task claimed before the earlier run failed, or reclaimed, can reach
+	// this point while that run's daemon is still checking its processes.
+	// Return it to the queue, where claims skip it until the check ends.
+	if held {
+		if _, err := h.TaskService.RequeueTaskForProcessCleanup(r.Context(), startTask); err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to defer task until process cleanup")
+			return
+		}
+		writeError(w, http.StatusConflict, "previous run's process cleanup is still being checked; task was requeued")
 		return
 	}
 	offered := service.TaskStartCapabilities{
@@ -5221,6 +5790,8 @@ func (h *Handler) StartTask(w http.ResponseWriter, r *http.Request) {
 
 	slog.Info("task started", "task_id", taskID, "agent_id", uuidToString(task.AgentID))
 	resp := taskToResponse(*task, workspaceID)
+	// Also true for a replayed start: the first one published it.
+	resp.StartProgressPublished = true
 	var result struct {
 		ProcessCleanupCapability string `json:"process_cleanup_capability"`
 	}
@@ -5281,36 +5852,64 @@ func (h *Handler) MarkTaskWaitingLocalDirectory(w http.ResponseWriter, r *http.R
 	writeJSON(w, http.StatusOK, taskToResponse(*task, workspaceID))
 }
 
-// ReportTaskProgress broadcasts a progress update.
-type TaskProgressRequest struct {
-	Summary string `json:"summary"`
-	Step    int    `json:"step"`
-	Total   int    `json:"total"`
+// processCleanupStartGate decides a start against earlier runs' process
+// cleanup. Both checks run in one read-only transaction: now() is fixed for
+// the transaction, so a check window cannot expire between them and leave
+// the task neither blocked nor held.
+func (h *Handler) processCleanupStartGate(ctx context.Context, taskID pgtype.UUID) (blocked, held bool, err error) {
+	tx, err := h.TxStarter.Begin(ctx)
+	if err != nil {
+		return false, false, err
+	}
+	defer tx.Rollback(ctx)
+	qtx := h.Queries.WithTx(tx)
+	if blocked, err = qtx.TaskBlockedByProcessCleanup(ctx, taskID); err != nil || blocked {
+		return blocked, false, err
+	}
+	held, err = qtx.TaskHeldByProcessCleanupCheck(ctx, taskID)
+	return false, held, err
 }
 
-func (h *Handler) ReportTaskProgress(w http.ResponseWriter, r *http.Request) {
+// ConfirmTaskProcessCleanup records that the daemon which ran a Pi/omp task
+// verified, after the run ended, that every process the run left behind has
+// exited. It lifts only that run's process-cleanup fence; the run keeps its
+// terminal outcome. 409 asks the daemon to retry once its terminal report has
+// landed; 200 with confirmed=false means there was nothing to confirm.
+func (h *Handler) ConfirmTaskProcessCleanup(w http.ResponseWriter, r *http.Request) {
 	taskID := chi.URLParam(r, "taskId")
-
-	var req TaskProgressRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid request body")
-		return
-	}
-
-	// Verify ownership and resolve workspace ID.
 	task, ok := h.requireDaemonTaskAccess(w, r, taskID)
 	if !ok {
 		return
 	}
-
-	workspaceID := ""
-	if task.IssueID.Valid {
-		if issue, err := h.Queries.GetIssue(r.Context(), task.IssueID); err == nil {
-			workspaceID = uuidToString(issue.WorkspaceID)
-		}
+	confirmed, err := h.Queries.ConfirmTaskProcessCleanup(r.Context(), task.ID)
+	if err != nil {
+		slog.Warn("confirm task process cleanup failed", "task_id", taskID, "error", err)
+		writeError(w, http.StatusInternalServerError, "could not record process cleanup")
+		return
 	}
+	if confirmed == 0 {
+		switch task.Status {
+		case "queued", "dispatched", "running", "waiting_local_directory", "deferred":
+			writeError(w, http.StatusConflict, "task has not finished")
+			return
+		}
+	} else {
+		slog.Info("task process cleanup confirmed after the run ended",
+			"task_id", taskID,
+			"agent_id", uuidToString(task.AgentID),
+			"runtime_id", uuidToString(task.RuntimeID),
+		)
+		// Work held for this check is claimable again.
+		h.TaskService.NotifyRuntimeMayHaveWork(task.RuntimeID)
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"confirmed": confirmed > 0})
+}
 
-	h.TaskService.ReportProgress(r.Context(), taskID, workspaceID, req.Summary, req.Step, req.Total)
+// ReportTaskProgress accepts a daemon's progress report and discards it. The
+// server publishes the start milestone itself (TaskService.taskStarted), and
+// nothing reads the finishing one. The route stays for released daemons, which
+// still post both.
+func (h *Handler) ReportTaskProgress(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
@@ -5347,7 +5946,10 @@ type TaskCompleteRequest struct {
 // JSONB; neither tolerates a NUL.
 func sanitizeTaskCompleteRequest(req *TaskCompleteRequest) {
 	req.PRURL = util.SanitizeTextForPostgres(req.PRURL)
-	req.Output = util.SanitizeTextForPostgres(req.Output)
+	// The result is stored and returned in run history, and becomes the
+	// fallback comment or chat reply, so it is filtered as those are: decoded
+	// first, and with the rules that leave links and code in a reply intact.
+	req.Output = redact.Prose(util.DecodeEscapedAgentOutput(util.SanitizeTextForPostgres(req.Output)))
 	req.SessionID = util.SanitizeTextForPostgres(req.SessionID)
 	req.WorkDir = util.SanitizeTextForPostgres(req.WorkDir)
 	req.DurableWorkDir = util.SanitizeTextForPostgres(req.DurableWorkDir)
@@ -5457,10 +6059,10 @@ func (h *Handler) CompleteTask(w http.ResponseWriter, r *http.Request) {
 
 	// Best-effort revoke of any agent task token minted at claim time.
 	// The token would naturally expire at the 24h watermark and is also
-	// cascaded on agent_task deletion, but eagerly deleting it on
+	// deleted with the task (DeleteTaskBatch), but eagerly deleting it on
 	// completion shrinks the window where a compromised agent process
 	// can keep making API calls after its task finishes. Failure here is
-	// non-fatal; the expiry / cascade are the durable guards.
+	// non-fatal; the expiry and the task delete are the durable guards.
 	if err := h.Queries.DeleteTaskTokensByTask(r.Context(), task.ID); err != nil {
 		slog.Warn("complete task: failed to revoke task tokens", "task_id", uuidToString(task.ID), "error", err)
 	}
@@ -5657,33 +6259,15 @@ func (h *Handler) reconcileCommentsOnCompletion(ctx context.Context, task *db.Ag
 		if len(scoped) == 0 {
 			continue
 		}
-		// The first qualifying comment enqueues the follow-up task; later ones
-		// find it AlreadyPending and merge in, so all undelivered comments end
-		// up covered by a single bounded run.
-		//
-		// A BLOCKED replay must not be discarded (#5914, Elon round 8): the slot
-		// can be held by a task that will never see this comment (it predates that
-		// task and is not in its planned ids), so dropping the failure here is
-		// exactly how a promised follow-up is lost. Hand the obligation to that
-		// blocker instead, keeping it alive until some run provably covers it.
-		res := h.enqueueCommentAgentTriggers(ctx, issue, c.ID, scoped)[agentID]
+		// Same-head queued input can coalesce into one follow-up. A blocker at
+		// another head cannot accept it, so retain an independent obligation
+		// until a later run delivers it or the input is withdrawn.
+		res := h.enqueueCommentAgentTriggers(ctx, issue, commentDeliverySource{Comment: c, ActorType: actorType, ActorID: actorID, OriginatorUserID: originatorUserID}, scoped)[agentID]
 		handled := res.status != DispatchBlocked
-		if res.status == DispatchBlocked {
-			headSha := h.TaskService.ResolveIssueReviewSHAParam(ctx, task.IssueID)
-			if h.propagateUncoveredCommentObligation(ctx, issue, scoped[0], c.ID, headSha) {
-				handled = true
-				slog.Info("reconcile comments on completion: replay blocked, obligation handed to the active task",
-					"issue_id", uuidToString(task.IssueID), "agent_id", agentID, "comment_id", uuidToString(c.ID))
-			} else {
-				// The slot is held by a DIFFERENT-head queued task: it can neither
-				// cover this comment nor accept it (merging would let an old-head
-				// run consume a new-head request — TEN-356). Today's schema has no
-				// safe place to park the obligation, so surface it loudly rather
-				// than let it disappear quietly.
-				slog.Error("reconcile comments on completion: replay blocked and obligation could not be handed off; comment needs a durable obligation record",
-					"issue_id", uuidToString(task.IssueID), "agent_id", agentID, "comment_id", uuidToString(c.ID),
-					"reason", res.reason)
-			}
+		if !handled {
+			slog.Error("reconcile comments on completion: could not retain input",
+				"issue_id", uuidToString(task.IssueID), "agent_id", agentID,
+				"comment_id", uuidToString(c.ID), "reason", res.reason)
 		}
 		// The replayed agent steer is now an ordinary input of the follow-up;
 		// its failed receipt would otherwise invite a member to resend it.
@@ -5727,55 +6311,31 @@ func keepReplayableAgentTriggers(triggers []commentAgentTrigger, planned bool) [
 	return filtered
 }
 
-// buildCoalescedCommentData loads the full detail of each comment that was
-// folded into a not-yet-started run (MUL-4195) so the claim response can embed
-// them and the prompt can address each without assuming they share the
-// triggering thread (review should-fix #3). Thread id follows the same rule as
-// the triggering comment (parent id when the comment is a reply, else the
-// comment's own id). Missing comments (deleted / wrong workspace) are skipped
-// rather than failing the claim. The set is bounded by how many comments a user
-// fires before a run starts, so the per-comment lookups stay cheap.
-func (h *Handler) buildCoalescedCommentData(ctx context.Context, workspaceID pgtype.UUID, ids []pgtype.UUID) []CoalescedCommentData {
-	if len(ids) == 0 {
-		return nil
-	}
-	out := make([]CoalescedCommentData, 0, len(ids))
-	seen := make(map[string]struct{}, len(ids))
+// buildCoalescedCommentData reads the planned inputs together. Missing,
+// deleted and foreign comments have no delivery receipt. A failed read must
+// instead retry the claim, since it tells us nothing about which inputs exist.
+func (h *Handler) buildCoalescedCommentData(ctx context.Context, workspaceID pgtype.UUID, ids []pgtype.UUID) ([]CoalescedCommentData, error) {
+	valid := make([]pgtype.UUID, 0, len(ids))
 	for _, id := range ids {
-		if !id.Valid {
-			continue
+		if id.Valid {
+			valid = append(valid, id)
 		}
-		idString := uuidToString(id)
-		if _, ok := seen[idString]; ok {
-			continue
-		}
-		seen[idString] = struct{}{}
-		// Workspace-scoped so a foreign comment UUID resolves to "missing"
-		// (skipped) instead of leaking another tenant's text into the prompt
-		// (MUL-4252). Matches this function's documented skip-on-missing rule.
-		comment, err := h.Queries.GetCommentInWorkspace(ctx, db.GetCommentInWorkspaceParams{
-			ID:          id,
-			WorkspaceID: workspaceID,
-		})
-		// A tombstone (deleted while it still had replies) is as missing as a
-		// removed row: there is no body left to deliver.
-		if err != nil || comment.DeletedAt.Valid {
-			continue
-		}
+	}
+	if len(valid) == 0 {
+		return nil, nil
+	}
+	// ANY returns each matching comment once, even if the plan repeats it.
+	rows, err := h.Queries.ListClaimComments(ctx, db.ListClaimCommentsParams{WorkspaceID: workspaceID, Ids: valid})
+	if err != nil || len(rows) == 0 {
+		return nil, err
+	}
+	out := make([]CoalescedCommentData, 0, len(rows))
+	for _, row := range rows {
+		comment := row.Comment
 		data := CoalescedCommentData{
-			ID:         uuidToString(comment.ID),
-			ThreadID:   uuidToString(comment.ID),
-			AuthorType: comment.AuthorType,
-			Content:    comment.Content,
-			CreatedAt:  timestampToString(comment.CreatedAt),
-			source:     comment,
-		}
-		if comment.ParentID.Valid {
-			root, err := h.Queries.GetCommentThreadRootID(ctx, comment.ID)
-			if err != nil {
-				continue
-			}
-			data.ThreadID = uuidToString(root)
+			ID: uuidToString(comment.ID), ThreadID: uuidToString(row.ThreadID),
+			AuthorType: comment.AuthorType, AuthorName: row.AuthorName,
+			Content: comment.Content, CreatedAt: timestampToString(comment.CreatedAt), source: comment,
 		}
 		if promptContent, replyOverride, replyParentID, ok := h.resolveDelegatedFailureClaimComment(ctx, comment); ok {
 			data.Content = promptContent
@@ -5785,22 +6345,7 @@ func (h *Handler) buildCoalescedCommentData(ctx context.Context, workspaceID pgt
 				data.ThreadID = ""
 			}
 		}
-		if comment.AuthorID.Valid {
-			switch comment.AuthorType {
-			case "agent":
-				if a, err := h.Queries.GetAgent(ctx, comment.AuthorID); err == nil {
-					data.AuthorName = a.Name
-				}
-			case "member":
-				if u, err := h.Queries.GetUser(ctx, comment.AuthorID); err == nil {
-					data.AuthorName = u.Name
-				}
-			}
-		}
 		out = append(out, data)
-	}
-	if len(out) == 0 {
-		return nil
 	}
 	sort.Slice(out, func(i, j int) bool {
 		left, leftErr := time.Parse(time.RFC3339Nano, out[i].CreatedAt)
@@ -5813,7 +6358,7 @@ func (h *Handler) buildCoalescedCommentData(ctx context.Context, workspaceID pgt
 		}
 		return out[i].ID < out[j].ID
 	})
-	return out
+	return out, nil
 }
 
 // resolveDelegatedFailureClaimComment dynamically builds the coordinator LLM
@@ -5996,6 +6541,7 @@ type TaskUsagePayload struct {
 	// (Qoder Cloud Agents). A pointer because 0 credits is a real answer that
 	// must stay distinct from "this provider does not report credits".
 	CreditsMicros *int64 `json:"credits_micros,omitempty"`
+	QuotaRefused  bool   `json:"quota_refused,omitempty"`
 }
 
 // reportedCredits converts a reported credit charge into the nullable column.
@@ -6064,7 +6610,24 @@ func (h *Handler) ReportTaskUsage(w http.ResponseWriter, r *http.Request) {
 			}
 			provider = runtimeProvider
 		}
-		if err := h.Queries.UpsertTaskUsage(r.Context(), db.UpsertTaskUsageParams{
+		// Only terminal, empty reports can attest to a refusal. Actual
+		// counters always take the normal path, even with a stray flag.
+		if u.QuotaRefused && u.InputTokens == 0 && u.OutputTokens == 0 &&
+			u.CacheReadTokens == 0 && u.CacheWriteTokens == 0 && u.CostUSDTicks == 0 && u.CreditsMicros == nil {
+			if req.Snapshot {
+				continue
+			}
+			inserted, err := h.Queries.InsertTaskQuotaRefusalUsage(r.Context(), db.InsertTaskQuotaRefusalUsageParams{
+				TaskID: task.ID, Provider: provider, Model: u.Model,
+			})
+			if err != nil {
+				slog.Warn("record zero usage for quota refusal failed", "task_id", taskID, "model", u.Model, "error", err)
+			} else if inserted > 0 {
+				updated = true
+			}
+			continue
+		}
+		stored, err := h.Queries.UpsertTaskUsage(r.Context(), db.UpsertTaskUsageParams{
 			TaskID:           task.ID,
 			Provider:         provider,
 			Model:            u.Model,
@@ -6074,8 +6637,15 @@ func (h *Handler) ReportTaskUsage(w http.ResponseWriter, r *http.Request) {
 			CacheWriteTokens: u.CacheWriteTokens,
 			CostUsdTicks:     authoritativeCostTicks(u.CostUSDTicks),
 			CreditsMicros:    reportedCredits(u.CreditsMicros),
-		}); err != nil {
+		})
+		if err != nil {
 			slog.Warn("upsert task usage failed", "task_id", taskID, "model", u.Model, "error", err)
+			continue
+		}
+		if stored == 0 {
+			// The task was deleted after it was loaded above; there is nothing
+			// left to record the usage against.
+			slog.Warn("upsert task usage skipped: task deleted", "task_id", taskID, "model", u.Model)
 			continue
 		}
 		updated = true
@@ -6230,12 +6800,13 @@ func (h *Handler) failTask(w http.ResponseWriter, r *http.Request, taskID, works
 
 	// Best-effort revoke of the mat_ task token minted at claim. Same
 	// rationale as CompleteTask — eager deletion shrinks the post-
-	// terminal window. The 24h expiry / cascade are the durable guards.
+	// terminal window. The 24h expiry and the task delete are the durable
+	// guards.
 	if err := h.Queries.DeleteTaskTokensByTask(r.Context(), task.ID); err != nil {
 		slog.Warn("fail task: failed to revoke task tokens", "task_id", uuidToString(task.ID), "error", err)
 	}
 
-	slog.Info("task failed", "task_id", taskID, "agent_id", uuidToString(task.AgentID), "task_error", req.Error, "failure_reason", req.FailureReason)
+	slog.Info("task failed", "task_id", taskID, "agent_id", uuidToString(task.AgentID), "task_error", task.Error.String, "failure_reason", req.FailureReason)
 	writeJSON(w, http.StatusOK, taskToResponse(*task, workspaceID))
 }
 
@@ -6264,6 +6835,27 @@ type TaskMessageRequest struct {
 
 type TaskMessageBatchRequest struct {
 	Messages []TaskMessageRequest `json:"messages"`
+	// FlushIntervalMs is the report interval the daemon used for this batch.
+	// Older daemons omit it.
+	FlushIntervalMs int64 `json:"flush_interval_ms,omitempty"`
+}
+
+// TaskMessageBatchResponse acknowledges a stored batch. FlushIntervalMs, when
+// set, is how often the daemon should report this run from now on; older
+// daemons ignore it and keep their own interval.
+type TaskMessageBatchResponse struct {
+	Status          string `json:"status"`
+	FlushIntervalMs int64  `json:"flush_interval_ms,omitempty"`
+}
+
+// writeTaskMessagesAccepted acknowledges a batch and tells the daemon how often
+// to report this run next.
+func (h *Handler) writeTaskMessagesAccepted(w http.ResponseWriter, r *http.Request, task db.GetTaskMessageReportTargetRow) {
+	resp := TaskMessageBatchResponse{Status: "ok"}
+	if interval, ok := h.taskMessageFlushInterval(r.Context(), task); ok {
+		resp.FlushIntervalMs = interval.Milliseconds()
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 // ReportTaskMessages receives a batch of agent execution messages from the daemon.
@@ -6280,19 +6872,19 @@ func (h *Handler) ReportTaskMessages(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Verify the caller owns this task's workspace. The access check already
-	// resolves the workspace id (it needs it to authorize the daemon), so take
-	// it from there instead of re-running GetIssue / GetChatSession: this
-	// endpoint fires every 500ms for every running task, and that second
-	// lookup was a whole extra query per batch on the hottest write path in
-	// the system (MUL-6523).
-	task, scope, ok := h.requireDaemonTaskAccessWithScope(w, r, taskID)
+	// Verify the caller owns this task's workspace. One query reads the task,
+	// its workspace, its runtime binding and its agent's tool details
+	// audience: this endpoint fires several times a second for every running
+	// task, the hottest write path in the system, and those were four reads
+	// per batch (MUL-6523, MUL-11279).
+	target, ok := h.requireDaemonTaskMessageTarget(w, r, taskID)
 	if !ok {
 		return
 	}
+	task, scope := target.task, target.scope
 	// An admin cleared this run's log. A late flush (a cancelled run's tail, a
-	// retried batch) must not put it back; the daemon does not retry here, so
-	// acknowledge and drop.
+	// retried batch) must not put it back. Acknowledge, so the daemon does not
+	// retry, and drop.
 	if task.TranscriptPurgedAt.Valid {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 		return
@@ -6340,7 +6932,7 @@ func (h *Handler) ReportTaskMessages(w http.ResponseWriter, r *http.Request) {
 		}
 		var id uuid.UUID
 		if msg.IdempotencyKey != "" {
-			id = uuid.NewSHA1(uuid.UUID(task.ID.Bytes), []byte(msg.IdempotencyKey))
+			id = taskMessageID(task.ID, msg.IdempotencyKey)
 		} else {
 			var err error
 			id, err = uuid.NewV7()
@@ -6359,9 +6951,8 @@ func (h *Handler) ReportTaskMessages(w http.ResponseWriter, r *http.Request) {
 		// redact.Text only masks secret-shaped substrings; it has no opinion on
 		// bytes PostgreSQL refuses to store. Tool output is the likeliest
 		// carrier of a stray NUL in the whole system — an agent that cats a
-		// binary, or a Windows tool emitting UTF-16 — and this endpoint has no
-		// retry on the daemon side, so an unsanitized batch is silently lost
-		// (GH #7098). Input is a JSONB column, so it needs the deep walk: the
+		// binary, or a Windows tool emitting UTF-16 — and retrying cannot fix
+		// a bad byte, so an unsanitized batch is lost (GH #7098). Input is a JSONB column, so it needs the deep walk: the
 		// offending byte can sit at any depth of a tool's arguments. Batching
 		// raises the stakes: one bad byte now fails the whole statement rather
 		// than a single row, which is inherent to one-statement writes.
@@ -6409,6 +7000,8 @@ func (h *Handler) ReportTaskMessages(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to persist task message")
 		return
 	}
+	_, clientVersion, _ := middleware.ClientMetadataFromContext(r.Context())
+	h.Metrics.RecordTaskMessageBatch(clientVersion, req.FlushIntervalMs, n)
 
 	if workspaceID != "" {
 		// CreateTaskMessages orders its result by seq, which is the daemon's
@@ -6424,16 +7017,20 @@ func (h *Handler) ReportTaskMessages(w http.ResponseWriter, r *http.Request) {
 		if scope.DocPrivate {
 			if scope.DocOwnerID == "" {
 				slog.Warn("dropping private doc task messages without resolved owner", "task_id", taskID)
-				writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+				h.writeTaskMessagesAccepted(w, r, task)
 				return
 			}
 			memberPrivateUserID = scope.DocOwnerID
 		}
-		// One indexed read per batch. A failed read restricts the batch to
-		// nobody rather than guessing the agent allows everyone.
-		audience, err := h.loadToolDetailsAudience(r.Context(), task.AgentID)
-		if err != nil && !isNotFound(err) {
-			slog.Warn("load tool details audience failed", "task_id", taskID, "error", err)
+		audience := target.audience
+		// The issue's project as this request read it, so the realtime layer
+		// narrows a private project's transcript from the same read on every
+		// replica (MUL-11337). Unknown when the issue row was not joined (the
+		// fallback scope path); the realtime layer then reads it itself.
+		issueProjectKnown := task.IssueID.Valid && task.IssueWorkspaceID.Valid
+		issueProjectID := ""
+		if issueProjectKnown {
+			issueProjectID = uuidToString(task.IssueProjectID)
 		}
 		for _, m := range created {
 			// The ordered CTE makes sqlc name the row type after the query
@@ -6451,11 +7048,13 @@ func (h *Handler) ReportTaskMessages(w http.ResponseWriter, r *http.Request) {
 				Payload:               taskMessageToPayload(db.TaskMessage(m), taskID, uuidToString(task.IssueID)),
 				ToolDetailsRestricted: audience.restricted,
 				ToolDetailReaders:     audience.readers,
+				IssueProjectKnown:     issueProjectKnown,
+				IssueProjectID:        issueProjectID,
 			})
 		}
 	}
 
-	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	h.writeTaskMessagesAccepted(w, r, task)
 }
 
 // AckTaskCancelled receives the daemon's acknowledgement that it observed a
@@ -6466,6 +7065,9 @@ func (h *Handler) ReportTaskMessages(w http.ResponseWriter, r *http.Request) {
 type TaskCancelAckRequest struct {
 	// Absent on older daemons: negotiated cleanup cannot be assumed complete.
 	ProcessCleanupConfirmed *bool `json:"process_cleanup_confirmed,omitempty"`
+	// ProcessCleanupCheck: the daemon keeps checking an unconfirmed cleanup;
+	// see protocol.TaskFailRequest.
+	ProcessCleanupCheck bool `json:"process_cleanup_check,omitempty"`
 	// BranchName: a cancelled worktree task has already committed whatever the
 	// agent produced — the worktree is finalized before the daemon learns of
 	// the cancellation. The rest of the result is discarded on this path, so
@@ -6500,7 +7102,7 @@ func (h *Handler) AckTaskCancelled(w http.ResponseWriter, r *http.Request) {
 	// into TEXT columns, and this endpoint fails LOUD on write errors, so an
 	// unsanitized NUL here turns a cancelled task's only pointer to its work
 	// into an endless 500 retry loop (GH #7098).
-	req.ErrorMessage = util.SanitizeTextForPostgres(req.ErrorMessage)
+	req.ErrorMessage = redact.Text(util.SanitizeTextForPostgres(req.ErrorMessage))
 	req.FailureReason = util.SanitizeTextForPostgres(req.FailureReason)
 	req.BranchName = util.SanitizeTextForPostgres(req.BranchName)
 	req.DurableWorkDir = util.SanitizeTextForPostgres(req.DurableWorkDir)
@@ -6576,7 +7178,9 @@ func (h *Handler) AckTaskCancelled(w http.ResponseWriter, r *http.Request) {
 		if msg == "" {
 			msg = "Process cleanup is unconfirmed; background processes may still be running. Check them before manually rerunning the task."
 		}
-		_, err := h.TaskService.FailTask(r.Context(), task.ID, msg, "", "", "", taskfailure.ReasonProcessCleanupUnconfirmed.String(), false, "", "")
+		_, _, err := h.TaskService.FailTaskWithTransition(r.Context(), task.ID, protocol.TaskFailRequest{
+			Error: msg, FailureReason: taskfailure.ReasonProcessCleanupUnconfirmed.String(), ProcessCleanupCheck: req.ProcessCleanupCheck,
+		})
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "failed to record process cleanup failure")
 			return
@@ -6762,7 +7366,11 @@ func (h *Handler) CancelTask(w http.ResponseWriter, r *http.Request) {
 	}
 
 	taskID := chi.URLParam(r, "taskId")
-	existing, err := h.Queries.GetAgentTask(r.Context(), parseUUID(taskID))
+	taskUUID, ok := parseUUIDOrBadRequest(w, taskID, "task_id")
+	if !ok {
+		return
+	}
+	existing, err := h.Queries.GetAgentTask(r.Context(), taskUUID)
 	if err != nil || uuidToString(existing.IssueID) != uuidToString(issue.ID) {
 		writeError(w, http.StatusNotFound, "task not found")
 		return
@@ -6947,7 +7555,31 @@ func (h *Handler) ListTasksByIssue(w http.ResponseWriter, r *http.Request) {
 	var err error
 	type issueLabel struct{ identifier, title string }
 	labels := make(map[string]issueLabel)
-	if scope == "subtree" {
+	if view == "timeline" {
+		params := db.ListIssueTimelineTasksParams{
+			RootIssueID: issue.ID, WorkspaceID: issue.WorkspaceID,
+			ActiveOnly: activeOnly, IncludeDescendants: scope == "subtree",
+		}
+		var rows []db.ListIssueTimelineTasksRow
+		// Match the history read below. Only the single-issue history may lag.
+		if activeOnly || scope == "subtree" {
+			rows, err = h.Queries.ListIssueTimelineTasks(r.Context(), params)
+		} else {
+			rows, err = dbreader.Read(r.Context(), h.ReadSelector, dbreader.BusinessIssueTaskRuns, dbreader.EventualConsistency,
+				func(ctx context.Context, q *db.Queries) ([]db.ListIssueTimelineTasksRow, error) {
+					return q.ListIssueTimelineTasks(ctx, params)
+				})
+		}
+		tasks = make([]db.AgentTaskQueue, len(rows))
+		for i, row := range rows {
+			tasks[i] = timelineTask(row)
+			if scope == "subtree" {
+				labels[uuidToString(row.IssueID)] = issueLabel{
+					identifier: service.IssueIdentifier(row.IssuePrefix, row.IssueNumber), title: row.IssueTitle,
+				}
+			}
+		}
+	} else if scope == "subtree" {
 		rows, queryErr := h.Queries.ListTasksByIssueSubtree(r.Context(), db.ListTasksByIssueSubtreeParams{
 			RootIssueID: issue.ID, WorkspaceID: issue.WorkspaceID, ActiveOnly: activeOnly,
 		})
@@ -7080,10 +7712,15 @@ func (h *Handler) hydrateTaskUsage(ctx context.Context, issueID pgtype.UUID, res
 }
 
 // hydrateAgentTaskUsage attaches the same per-run accounting shape used by the
-// issue execution log to an agent's user-facing task history. One agent-scoped
-// query covers exactly the returned task IDs, avoiding unrelated history and an
-// N+1 query per task.
-func (h *Handler) hydrateAgentTaskUsage(ctx context.Context, agentID pgtype.UUID, taskIDs []pgtype.UUID, resp []AgentTaskResponse) error {
+// issue execution log to an agent's user-facing task history. One query covers
+// exactly the returned task IDs, avoiding unrelated history and an N+1 query
+// per task.
+//
+// taskIDs must be the IDs of the page ListAgentTasks just returned for this
+// request. That read is already filtered by agent_id after the agent access
+// check, so the IDs are trusted and the usage read does not repeat the agent
+// predicate (a join back to agent_task_queue per usage row).
+func (h *Handler) hydrateAgentTaskUsage(ctx context.Context, taskIDs []pgtype.UUID, resp []AgentTaskResponse) error {
 	if len(resp) == 0 {
 		return nil
 	}
@@ -7091,11 +7728,8 @@ func (h *Handler) hydrateAgentTaskUsage(ctx context.Context, agentID pgtype.UUID
 	// Display metadata for rows ListAgentTasks already read, so it follows
 	// them to the replica.
 	rows, err := dbreader.Read(ctx, h.ReadSelector, dbreader.BusinessAgentTaskUsage, dbreader.EventualConsistency,
-		func(ctx context.Context, q *db.Queries) ([]db.ListAgentTaskUsageRow, error) {
-			return q.ListAgentTaskUsage(ctx, db.ListAgentTaskUsageParams{
-				AgentID: agentID,
-				TaskIds: taskIDs,
-			})
+		func(ctx context.Context, q *db.Queries) ([]db.ListTaskUsageByIDsRow, error) {
+			return q.ListTaskUsageByIDs(ctx, taskIDs)
 		})
 	if err != nil {
 		return err
@@ -7197,8 +7831,7 @@ func (h *Handler) loadTaskForUser(w http.ResponseWriter, r *http.Request) (db.Ag
 		writeError(w, http.StatusNotFound, "task not found")
 		return db.AgentTaskQueue{}, false
 	}
-	// A chat task's transcript belongs to the chat session's creator alone;
-	// to anyone else it does not exist either.
+	// Only a private chat has a transcript owner. A project channel has none.
 	if task.ChatSessionID.Valid && !h.requestIsUser(r, parseUUIDOrInvalid(scope.ChatSessionOwnerID)) {
 		writeError(w, http.StatusNotFound, "task not found")
 		return db.AgentTaskQueue{}, false
@@ -7209,6 +7842,17 @@ func (h *Handler) loadTaskForUser(w http.ResponseWriter, r *http.Request) (db.Ag
 	// page being unreachable.
 	if !h.requireTaskVisible(w, r, wsID, task, http.StatusNotFound, "task not found") {
 		return db.AgentTaskQueue{}, false
+	}
+	// A project conversation's run names no project itself; its session does.
+	if task.ChatSessionID.Valid {
+		projectID, err := h.projectChatProjectID(r.Context(), task.ChatSessionID)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to resolve project access")
+			return db.AgentTaskQueue{}, false
+		}
+		if projectID.Valid && !h.requireProjectVisible(w, r, wsID, projectID, http.StatusNotFound, "task not found") {
+			return db.AgentTaskQueue{}, false
+		}
 	}
 	// A doc discussion run has no project to gate it. If the doc is private
 	// (or deleted), its transcript belongs solely to its owner/originator;
@@ -7260,6 +7904,9 @@ func (h *Handler) ListTaskMessagesByUser(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusInternalServerError, "failed to list task messages")
 		return
 	}
+	// Someone is reading this run: its daemon reports it at the live interval
+	// from its next batch on.
+	h.watchTaskTranscript(r.Context(), task)
 	audience, err := h.loadToolDetailsAudience(r.Context(), task.AgentID)
 	if err != nil && !isNotFound(err) {
 		writeError(w, http.StatusInternalServerError, "failed to list task messages")
@@ -7581,4 +8228,163 @@ func (h *Handler) GetTaskGCCheck(w http.ResponseWriter, r *http.Request) {
 		"status":       task.Status,
 		"completed_at": task.CompletedAt.Time,
 	})
+}
+
+const (
+	maxWorkspaceGCBatchSize      = 500 // per ID list
+	maxWorkspaceGCBatchBodyBytes = 3 * maxIssueGCBatchBodyBytes
+)
+
+type batchWorkspaceGCCheckRequest struct {
+	ChatSessionIDs  []string `json:"chat_session_ids"`
+	AutopilotRunIDs []string `json:"autopilot_run_ids"`
+	TaskIDs         []string `json:"task_ids"`
+}
+
+// batchGCCheckItem is one explicit BatchWorkspaceGCCheck result. Chat sessions
+// carry updated_at; autopilot runs and tasks carry completed_at once terminal.
+type batchGCCheckItem struct {
+	ID          string     `json:"id"`
+	Found       bool       `json:"found"`
+	Status      string     `json:"status,omitempty"`
+	UpdatedAt   *time.Time `json:"updated_at,omitempty"`
+	CompletedAt *time.Time `json:"completed_at,omitempty"`
+}
+
+// BatchWorkspaceGCCheck answers the chat session, autopilot run, and task
+// gc-check endpoints for many IDs of one workspace in a single request, so a
+// daemon GC cycle costs one request per workspace instead of one per task
+// directory (MUL-11125). Like BatchIssueGCCheck, every lookup is
+// workspace-scoped in SQL and a row that is missing, owned by another
+// workspace, or not visible to the caller is reported as found=false, so the
+// endpoint is not an enumeration oracle. Each ID list is capped because
+// installed daemons call this on a timer.
+func (h *Handler) BatchWorkspaceGCCheck(w http.ResponseWriter, r *http.Request) {
+	workspaceID := chi.URLParam(r, "workspaceId")
+	workspaceUUID, ok := parseUUIDOrBadRequest(w, workspaceID, "workspace_id")
+	if !ok {
+		return
+	}
+	if !h.requireDaemonWorkspaceAccess(w, r, workspaceID) {
+		return
+	}
+
+	r.Body = http.MaxBytesReader(w, r.Body, maxWorkspaceGCBatchBodyBytes)
+	var req batchWorkspaceGCCheckRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	sessionIDs, ok := parseGCBatchIDs(w, req.ChatSessionIDs, "chat_session_ids")
+	if !ok {
+		return
+	}
+	runIDs, ok := parseGCBatchIDs(w, req.AutopilotRunIDs, "autopilot_run_ids")
+	if !ok {
+		return
+	}
+	taskIDs, ok := parseGCBatchIDs(w, req.TaskIDs, "task_ids")
+	if !ok {
+		return
+	}
+
+	ctx := r.Context()
+	sessions := make(map[string]batchGCCheckItem, len(sessionIDs))
+	if len(sessionIDs) > 0 {
+		rows, err := h.Queries.ListChatSessionGCStatuses(ctx, db.ListChatSessionGCStatusesParams{
+			WorkspaceID: workspaceUUID,
+			SessionIds:  sessionIDs,
+		})
+		if err != nil {
+			slog.Warn("list chat session GC statuses failed", "workspace_id", workspaceID, "count", len(sessionIDs), "error", err)
+			writeError(w, http.StatusInternalServerError, "failed to check chat sessions")
+			return
+		}
+		for _, row := range rows {
+			sessions[uuidToString(row.ID)] = batchGCCheckItem{Status: row.Status, UpdatedAt: gcTimePtr(row.UpdatedAt)}
+		}
+	}
+	runs := make(map[string]batchGCCheckItem, len(runIDs))
+	if len(runIDs) > 0 {
+		rows, err := h.Queries.ListAutopilotRunGCStatuses(ctx, db.ListAutopilotRunGCStatusesParams{
+			WorkspaceID: workspaceUUID,
+			RunIds:      runIDs,
+		})
+		if err != nil {
+			slog.Warn("list autopilot run GC statuses failed", "workspace_id", workspaceID, "count", len(runIDs), "error", err)
+			writeError(w, http.StatusInternalServerError, "failed to check autopilot runs")
+			return
+		}
+		for _, row := range rows {
+			runs[uuidToString(row.ID)] = batchGCCheckItem{Status: row.Status, CompletedAt: gcTimePtr(row.CompletedAt)}
+		}
+	}
+	tasks := make(map[string]batchGCCheckItem, len(taskIDs))
+	if len(taskIDs) > 0 {
+		rows, err := h.Queries.ListTaskGCStatuses(ctx, db.ListTaskGCStatusesParams{
+			WorkspaceID: workspaceUUID,
+			TaskIds:     taskIDs,
+		})
+		if err != nil {
+			slog.Warn("list task GC statuses failed", "workspace_id", workspaceID, "count", len(taskIDs), "error", err)
+			writeError(w, http.StatusInternalServerError, "failed to check tasks")
+			return
+		}
+		for _, row := range rows {
+			// Same runtime binding rule as requireDaemonTaskAccess: a task
+			// that ran on another member's runtime is not this caller's.
+			if !daemonRuntimeBindingAllowed(r, row.DaemonID, row.OwnerID) {
+				continue
+			}
+			tasks[uuidToString(row.ID)] = batchGCCheckItem{Status: row.Status, CompletedAt: gcTimePtr(row.CompletedAt)}
+		}
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"chat_sessions":  gcBatchItems(req.ChatSessionIDs, sessionIDs, sessions),
+		"autopilot_runs": gcBatchItems(req.AutopilotRunIDs, runIDs, runs),
+		"tasks":          gcBatchItems(req.TaskIDs, taskIDs, tasks),
+	})
+}
+
+// parseGCBatchIDs validates one ID list of a GC batch request, writing a 400
+// for an oversized list or a malformed ID.
+func parseGCBatchIDs(w http.ResponseWriter, ids []string, field string) ([]pgtype.UUID, bool) {
+	if len(ids) > maxWorkspaceGCBatchSize {
+		writeError(w, http.StatusBadRequest, "too many "+field)
+		return nil, false
+	}
+	parsed := make([]pgtype.UUID, 0, len(ids))
+	for _, id := range ids {
+		u, err := util.ParseUUID(id)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid "+field)
+			return nil, false
+		}
+		parsed = append(parsed, u)
+	}
+	return parsed, true
+}
+
+// gcBatchItems returns one result per requested ID, in request order, echoing
+// the ID exactly as the caller sent it.
+func gcBatchItems(requested []string, parsed []pgtype.UUID, found map[string]batchGCCheckItem) []batchGCCheckItem {
+	items := make([]batchGCCheckItem, 0, len(requested))
+	for i, id := range requested {
+		item, ok := found[uuidToString(parsed[i])]
+		item.ID = id
+		item.Found = ok
+		items = append(items, item)
+	}
+	return items
+}
+
+// gcTimePtr keeps the full timestamp precision the single-ID gc-check
+// endpoints and BatchIssueGCCheck return, and omits a NULL timestamp.
+func gcTimePtr(ts pgtype.Timestamptz) *time.Time {
+	if !ts.Valid {
+		return nil
+	}
+	t := ts.Time
+	return &t
 }

@@ -248,10 +248,16 @@ func daemonAdvertisesWorktree(runtimes []db.AgentRuntime, daemonID string) bool 
 	return runtimeHasCapability(newest.Metadata, protocol.DaemonCapabilityLocalWorktreeV1)
 }
 
-// runtimeSeenAfter orders two rows of the same daemon by last_seen_at. A row
+// runtimeSeenAfter orders two rows of the same daemon: an online row wins over
+// an offline one, then the later last_seen_at wins. Status comes first because
+// last_seen_at is not a heartbeat clock for online rows (MUL-10946): an online
+// row is by definition served by the binary running on the machine now. A row
 // that never reported (NULL) sorts oldest, so a live row always wins over one
 // that never checked in.
 func runtimeSeenAfter(candidate, current *db.AgentRuntime) bool {
+	if candidateOnline, currentOnline := candidate.Status == "online", current.Status == "online"; candidateOnline != currentOnline {
+		return candidateOnline
+	}
 	if !candidate.LastSeenAt.Valid {
 		return false
 	}
@@ -268,8 +274,9 @@ func runtimeSeenAfter(candidate, current *db.AgentRuntime) bool {
 // row reflects the binary currently running there.
 func latestDaemonCLIVersion(runtimes []db.AgentRuntime, daemonID string) string {
 	current := ""
-	var currentSeen pgtype.Timestamptz
-	for _, rt := range runtimes {
+	var currentRow *db.AgentRuntime
+	for i := range runtimes {
+		rt := &runtimes[i]
 		if !rt.DaemonID.Valid || rt.DaemonID.String != daemonID {
 			continue
 		}
@@ -277,9 +284,9 @@ func latestDaemonCLIVersion(runtimes []db.AgentRuntime, daemonID string) string 
 		if v == "" {
 			continue
 		}
-		if current == "" || (rt.LastSeenAt.Valid && rt.LastSeenAt.Time.After(currentSeen.Time)) {
+		if currentRow == nil || runtimeSeenAfter(rt, currentRow) {
 			current = v
-			currentSeen = rt.LastSeenAt
+			currentRow = rt
 		}
 	}
 	return current
@@ -626,8 +633,20 @@ func (h *Handler) CreateProjectResource(w http.ResponseWriter, r *http.Request) 
 			writeError(w, http.StatusConflict, "this resource is already attached to the project")
 			return
 		}
+		if errors.Is(err, pgx.ErrNoRows) {
+			// The project was deleted after it was loaded above.
+			writeError(w, http.StatusNotFound, "project not found")
+			return
+		}
 		writeError(w, http.StatusInternalServerError, "failed to create project resource")
 		return
+	}
+
+	if err := h.Queries.TouchProjectResourcesUpdatedAt(r.Context(), db.TouchProjectResourcesUpdatedAtParams{
+		ID:          project.ID,
+		WorkspaceID: project.WorkspaceID,
+	}); err != nil {
+		slog.Warn("touch project resources_updated_at after create failed", "project_id", uuidToString(project.ID), "error", err)
 	}
 
 	resp := projectResourceToResponse(resource)
@@ -837,6 +856,12 @@ func (h *Handler) UpdateProjectResource(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusInternalServerError, "failed to update project resource")
 		return
 	}
+	if err := h.Queries.TouchProjectResourcesUpdatedAt(r.Context(), db.TouchProjectResourcesUpdatedAtParams{
+		ID:          project.ID,
+		WorkspaceID: project.WorkspaceID,
+	}); err != nil {
+		slog.Warn("touch project resources_updated_at after update failed", "project_id", uuidToString(project.ID), "error", err)
+	}
 
 	resp := projectResourceToResponse(updated)
 	h.publish(
@@ -930,6 +955,12 @@ func (h *Handler) DeleteProjectResource(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusInternalServerError, "failed to delete project resource")
 		return
 	}
+	if err := h.Queries.TouchProjectResourcesUpdatedAt(r.Context(), db.TouchProjectResourcesUpdatedAtParams{
+		ID:          project.ID,
+		WorkspaceID: project.WorkspaceID,
+	}); err != nil {
+		slog.Warn("touch project resources_updated_at after delete failed", "project_id", uuidToString(project.ID), "error", err)
+	}
 	h.publish(
 		protocol.EventProjectResourceDeleted,
 		uuidToString(project.WorkspaceID),
@@ -992,6 +1023,46 @@ func (c claimProjectContext) applyTo(resp *AgentTaskResponse) {
 		resp.ProjectResources = c.Resources
 	}
 	resp.Repos = c.Repos
+}
+
+// applyOwnershipTo copies ONLY project ownership metadata onto a claim
+// response, omitting execution-time context (project description/instructions,
+// project resources such as local_directory, and repositories). Used by
+// quick-create claims so issue creation preserves project ownership without
+// binding directories or tripping execution-only capability gates (MUL-11485).
+func (c claimProjectContext) applyOwnershipTo(resp *AgentTaskResponse) {
+	resp.ProjectID = c.ProjectID
+	resp.ProjectTitle = c.Title
+	resp.ProjectArchived = c.Archived
+}
+
+// resolveClaimProjectOwnership loads only project ownership metadata (ID,
+// title, archived state) within the claiming workspace. Unlike
+// resolveClaimProjectContext, it deliberately omits project description,
+// project resources (including local_directory), and repositories — used by
+// quick-create claims where only project ownership matters and execution-time
+// directory/worktree gating belongs on the subsequent issue run (MUL-11485).
+func (h *Handler) resolveClaimProjectOwnership(ctx context.Context, projectID, workspaceID pgtype.UUID) (claimProjectContext, error) {
+	if !projectID.Valid {
+		return claimProjectContext{}, nil
+	}
+	project, err := h.Queries.GetProjectInWorkspace(ctx, db.GetProjectInWorkspaceParams{
+		ID:          projectID,
+		WorkspaceID: workspaceID,
+	})
+	switch {
+	case err == nil:
+		return claimProjectContext{
+			ProjectID: uuidToString(project.ID),
+			Title:     project.Title,
+			Archived:  project.ArchivedAt.Valid,
+		}, nil
+	case errors.Is(err, pgx.ErrNoRows):
+		// Stale/deleted/foreign reference: degrade to no project.
+		return claimProjectContext{}, nil
+	default:
+		return claimProjectContext{}, fmt.Errorf("get project: %w", err)
+	}
 }
 
 // resolveClaimProjectContext loads the project context for one daemon claim.

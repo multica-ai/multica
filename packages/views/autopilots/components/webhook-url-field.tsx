@@ -3,10 +3,10 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { motion } from "motion/react";
 import { useReducedMotion } from "@multica/core/appearance";
-import { Eye, EyeOff } from "@multica/ui/icons";
 import { toast } from "sonner";
 import { maskAutopilotWebhookUrl } from "@multica/core/autopilots";
 import { CopyCheckIcon } from "@multica/ui/components/common/copy-check-icon";
+import { VisibilityToggleIcon } from "@multica/ui/components/common/toggle-icons";
 import { IconButton } from "@multica/ui/components/common/icon-button";
 import { UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import { cn } from "@multica/ui/lib/utils";
@@ -126,19 +126,7 @@ export function WebhookUrlField({ url, size = "sm", actions }: WebhookUrlFieldPr
         onClick={() => setRevealedUrl(revealed ? null : url)}
         label={revealed ? t(($) => $.trigger_row.hide_url) : t(($) => $.trigger_row.show_url)}
       >
-        <motion.span
-          key={revealed ? "hide" : "show"}
-          initial={reduceMotion ? false : { opacity: 0, scale: 0.85 }}
-          animate={{ opacity: 1, scale: 1 }}
-          transition={revealTransition}
-          className="inline-flex"
-        >
-          {revealed ? (
-            <EyeOff className={cn(s.icon, "text-muted-foreground")} />
-          ) : (
-            <Eye className={cn(s.icon, "text-muted-foreground")} />
-          )}
-        </motion.span>
+        <VisibilityToggleIcon visible={revealed} className={cn(s.icon, "text-muted-foreground")} />
       </IconButton>
       <IconButton
         size="icon"

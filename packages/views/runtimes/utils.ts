@@ -166,8 +166,8 @@ export function hasTokenFigure(usage: Pick<TaskUsageSummary, "tokens" | "credits
 // is just discounted on subsequent reads), so cacheWrite mirrors input there.
 // OpenAI historically did the same, but its GPT-5.6+ generation bills cache
 // writes at 1.25× input, so those rows carry a distinct cacheWrite.
-// Cache reads generally get a 90% discount. GPT-6.2 Sol, GPT-6.1 Sol, and
-// GPT-6.1 Terra get 95%.
+// Cache reads generally get a 90% discount. GPT-6.3 Astra, GPT-6.2 Astra,
+// GPT-6.2 Sol, GPT-6.1 Sol, and GPT-6.1 Terra get 95%.
 //
 // The resolver matches exact keys after stripping a trailing date snapshot
 // (see `resolvePricing` below). It deliberately does NOT do startsWith
@@ -195,9 +195,10 @@ const MODEL_PRICING: Record<
   //    post-intro $3 / $15 rate takes effect. Fable 5 and 5.1 are Mythos-class
   //    SKUs at 10/50 (5.1 prices cache reads at 0.025x input, a quarter of the
   //    usual 0.1x); Opus 4.5 through Opus 5 stay on the lower 5/25 Opus tier,
-  //    and Opus 5.5 drops to 4/20 (cache reads at 0.05x input). --
+  //    and Opus 5.5 / 5.6 drop to 4/20 (cache reads at 0.05x input). --
   "claude-sonnet-5":     { input: 2,    output: 10,   cacheRead: 0.20, cacheWrite: 2.50 },
-  // Sonnet 5.5 keeps the 2/10 tier but halves the cache-read rate.
+  // Sonnet 5.5 / 5.6 keep the 2/10 tier but halve the cache-read rate.
+  "claude-sonnet-5-6":   { input: 2,    output: 10,   cacheRead: 0.10, cacheWrite: 2.50 },
   "claude-sonnet-5-5":   { input: 2,    output: 10,   cacheRead: 0.10, cacheWrite: 2.50 },
   // Haiku 5.5 uses the <=100K prompt tier. Above 100K (including cache
   // reads/writes), all four rates are 5x higher. Rollups lack per-request
@@ -208,6 +209,7 @@ const MODEL_PRICING: Record<
   "claude-fable-5-2":   { input: 8,    output: 40,   cacheRead: 0.20, cacheWrite: 10.00 },
   "claude-fable-5-1":   { input: 10,   output: 50,   cacheRead: 0.25, cacheWrite: 12.50 },
   "claude-fable-5":     { input: 10,   output: 50,   cacheRead: 1.00, cacheWrite: 12.50 },
+  "claude-opus-5-6":    { input: 4,    output: 20,   cacheRead: 0.20, cacheWrite: 5.00 },
   "claude-opus-5-5":    { input: 4,    output: 20,   cacheRead: 0.20, cacheWrite: 5.00 },
   "claude-opus-5":      { input: 5,    output: 25,   cacheRead: 0.50, cacheWrite: 6.25 },
   "claude-haiku-4-5":   { input: 1,    output: 5,    cacheRead: 0.10, cacheWrite: 1.25 },
@@ -239,8 +241,12 @@ const MODEL_PRICING: Record<
   //    = 1.25x input (see the header note above). Mirror
   //    server/internal/metrics/pricing.go.
   "gpt-6-astra":        { input: 10,   output: 50,   cacheRead: 1.00,  cacheWrite: 12.50 },
-  // GPT-6.2 Sol, GPT-6.1 Sol, and GPT-6.1 Terra cache reads cost 0.05x input.
-  // GPT-6 Sol cache reads cost 0.1x input.
+  // GPT-6.3 Astra and GPT-6.2 Astra share $8 / $40 with the 30-minute cache
+  // write rate. GPT-6.3 Astra, GPT-6.2 Astra, GPT-6.2 Sol, GPT-6.1 Sol, and
+  // GPT-6.1 Terra cache reads cost 0.05x input. GPT-6 Sol cache reads cost
+  // 0.1x input.
+  "gpt-6.3-astra":      { input: 8,    output: 40,   cacheRead: 0.40,  cacheWrite: 10.00 },
+  "gpt-6.2-astra":      { input: 8,    output: 40,   cacheRead: 0.40,  cacheWrite: 10.00 },
   "gpt-6.1-sol":        { input: 2,    output: 10,   cacheRead: 0.10,  cacheWrite: 2.50 },
   "gpt-6.2-sol":        { input: 2,    output: 10,   cacheRead: 0.10,  cacheWrite: 2.50 },
   "gpt-6.1-terra":      { input: 1,    output: 5,    cacheRead: 0.05,  cacheWrite: 1.25 },
@@ -490,6 +496,7 @@ const MODEL_PRICING: Record<
   //    0 (same as the Composer rows). Long-context surcharges (GPT >272K
   //    input) can't be seen in aggregated rows, so those requests are
   //    underestimated. --
+  "cursor/claude-opus-5-6":      { input: 4,    output: 20,   cacheRead: 0.2,   cacheWrite: 5 },
   "cursor/claude-opus-5-5":      { input: 4,    output: 20,   cacheRead: 0.2,   cacheWrite: 5 },
   // Opus 5.5 / Opus 5 Fast: Anthropic's fast-mode rates, with its cache
   // multipliers applied on top (Opus 5.5 reads at 0.05x input).
@@ -506,6 +513,7 @@ const MODEL_PRICING: Record<
   "cursor/claude-fable-5-2":     { input: 8,    output: 40,   cacheRead: 0.2,   cacheWrite: 10 },
   "cursor/claude-fable-5-1":     { input: 10,   output: 50,   cacheRead: 0.25,  cacheWrite: 12.5 },
   "cursor/claude-fable-5":       { input: 10,   output: 50,   cacheRead: 1,     cacheWrite: 12.5 },
+  "cursor/claude-sonnet-5-6":    { input: 2,    output: 10,   cacheRead: 0.1,   cacheWrite: 2.5 },
   "cursor/claude-sonnet-5-5":    { input: 2,    output: 10,   cacheRead: 0.1,   cacheWrite: 2.5 },
   "cursor/claude-sonnet-5":      { input: 2,    output: 10,   cacheRead: 0.2,   cacheWrite: 2.5 },
   "cursor/claude-4.6-sonnet":    { input: 3,    output: 15,   cacheRead: 0.3,   cacheWrite: 3.75 },
@@ -872,8 +880,8 @@ export function collectUnmappedModels(rows: readonly Priceable[]): string[] {
   return Array.from(set).toSorted();
 }
 
-// Anything carrying per-model token totals can be priced — RuntimeUsage,
-// RuntimeUsageByAgent, RuntimeUsageByHour all share this shape on purpose
+// Anything carrying per-model token totals can be priced — RuntimeUsage and
+// RuntimeUsageByAgent share this shape on purpose
 // (the back-end keeps the model dimension specifically so the client can
 // run this calculation for any aggregation axis).
 // `provider` is optional so callers with provider-less rows (and existing

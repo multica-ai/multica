@@ -27,6 +27,17 @@ const (
 	// Gated so only daemons+servers that both support it route claim over WS;
 	// everyone else keeps using the HTTP claim endpoint.
 	DaemonCapabilityRPCV1 = "rpc-v1"
+	// DaemonCapabilityTaskTerminalHintV1 is a server capability, sent in the
+	// WebSocket heartbeat ack: the server pushes EventDaemonTaskTerminal when it
+	// moves a task to a terminal state. Only then may a daemon on that
+	// connection poll task status at its long safety-net interval; against an
+	// older server it keeps the short cancellation poll.
+	DaemonCapabilityTaskTerminalHintV1 = "task-terminal-hint-v1"
+	// DaemonCapabilityTaskCheckV1 is a server capability, sent in the WebSocket
+	// heartbeat ack: the server answers the tasks.check RPC. A daemon on that
+	// connection asks about all of its running tasks in one request instead of
+	// running a safety-net HTTP poll per task (MUL-12343).
+	DaemonCapabilityTaskCheckV1 = "task-check-v1"
 	// DaemonCapabilityClaimPollHintsV1 advertises that the daemon understands
 	// the batch-claim response's safety-poll metadata. The server only performs
 	// the extra deferred-task lookup for clients that opt in, and an older
@@ -103,6 +114,19 @@ const (
 	// CLI has `doc comment add`. An older daemon would treat such a task as an
 	// issue run with no issue, so the claim fails it before launch instead.
 	DaemonCapabilityDocCommentV1 = "doc-comment-v1"
+	// DaemonCapabilityLarkCLIAutoInstallV1 advertises that the daemon handles
+	// PendingWorkKindLarkCLIEnsure notifications and reports companion lark-cli
+	// installation progress via POST /api/daemon/runtimes/{id}/cli-tools.
+	DaemonCapabilityLarkCLIAutoInstallV1 = "lark-cli-auto-install-v1"
+	// DaemonCapabilityGithubStarV1 advertises that this local daemon handles
+	// PendingWorkKindGithubStar requests for hardcoded multica-ai/multica
+	// 1-click GitHub star probe/write via the user's local gh CLI.
+	DaemonCapabilityGithubStarV1 = "github-star-v1"
+	// DaemonCapabilityFirstTurnIssueV1 advertises that the daemon renders the
+	// claim's first_turn_issue into the prompt in place of the opening issue
+	// read and comment scan (MUL-11514). The server only reads and renders the
+	// issue for daemons that say so; an older one would drop it unread.
+	DaemonCapabilityFirstTurnIssueV1 = "first-turn-issue-v1"
 
 	TaskSupplementFailureTurnNotStarted   = "turn_not_started"
 	TaskSupplementFailureProviderRejected = "provider_rejected"
@@ -124,10 +148,20 @@ const (
 	// released before guests index their role tables by role and crash on an
 	// unknown one. Authorization never depends on it.
 	AppCapabilityWorkspaceGuestsV1 = "workspace-guests-v1"
+
+	// AppCapabilityAgentListSummaryV1 is advertised (X-Client-Capabilities) by
+	// web and desktop builds that read an agent's instructions and skill
+	// descriptions from the agent itself rather than from its row in the agent
+	// list. The list leaves those fields out for every other caller too; only a
+	// web or desktop build without this capability still gets them, because it
+	// renders the list row as the agent's page and would show an empty prompt
+	// that a save then writes over the real one.
+	AppCapabilityAgentListSummaryV1 = "agent-list-summary-v1"
 )
 
 // ChatQuickAction is a server-validated follow-up attached to one assistant
-// reply. Label is the concise chip text; Prompt is the full next user turn.
+// reply. Label is both the concise chip text and the exact message sent back
+// to the agent; Prompt mirrors Label for mixed-version client compatibility.
 type ChatQuickAction struct {
 	Label   string `json:"label"`
 	Prompt  string `json:"prompt"`
@@ -160,6 +194,33 @@ type RPCResponsePayload struct {
 	Status    int             `json:"status"`
 	Body      json.RawMessage `json:"body,omitempty"`
 	Error     string          `json:"error,omitempty"`
+}
+
+// MaxTaskCheckIDs bounds the task IDs of one tasks.check request. A daemon
+// running more tasks splits them over several requests.
+const MaxTaskCheckIDs = 200
+
+// TaskCheckRequest is the body of the tasks.check RPC.
+type TaskCheckRequest struct {
+	TaskIDs []string `json:"task_ids"`
+}
+
+// TaskCheckResponse answers tasks.check. A requested task that is missing from
+// Tasks was deleted or is not visible to this daemon.
+//
+// The answer is only a hint for where to look: the daemon confirms a terminal
+// or missing task through the task status endpoint before it interrupts a run,
+// and claims a supplement through the claim endpoint.
+type TaskCheckResponse struct {
+	Tasks []TaskCheckResult `json:"tasks"`
+}
+
+type TaskCheckResult struct {
+	TaskID string `json:"task_id"`
+	Status string `json:"status"`
+	// SupplementPending reports that a message added to the running task waits
+	// to be claimed.
+	SupplementPending bool `json:"supplement_pending,omitempty"`
 }
 
 // Message is the envelope for all WebSocket messages.
@@ -203,6 +264,7 @@ type WorkspacesChangedPayload struct{}
 // heartbeat, which claims whatever is queued) — so an unknown value from a
 // newer server stays safe on an older daemon.
 const (
+	PendingWorkKindRestart          = "restart"
 	PendingWorkKindModelList        = "model_list"
 	PendingWorkKindLocalSkills      = "local_skills"
 	PendingWorkKindLocalSkillImport = "local_skill_import"
@@ -210,7 +272,40 @@ const (
 	// its queued environment commands instead of heartbeating. Older daemons
 	// heartbeat as for any kind, which claims nothing.
 	PendingWorkKindEnvironmentCommand = "environment_command"
+	// PendingWorkKindGithubStar asks a personal local daemon to claim and run a
+	// hardcoded multica-ai/multica check or star action via local gh CLI.
+	PendingWorkKindGithubStar = "github_star"
 )
+
+const (
+	GithubStarActionCheck = "check"
+	GithubStarActionStar  = "star"
+
+	GithubStarStatusStarred     = "starred"
+	GithubStarStatusNotStarred  = "not_starred"
+	GithubStarStatusUnavailable = "unavailable"
+)
+
+// DaemonGithubStarRequest is a server-queued check/star request claimed by the
+// user's own local daemon. It intentionally carries no repository, host, or CLI
+// arguments: the daemon hardcodes multica-ai/multica on github.com.
+type DaemonGithubStarRequest struct {
+	RequestID string `json:"request_id"`
+	Action    string `json:"action"`
+}
+
+// DaemonGithubStarClaimResponse is returned by
+// POST /api/daemon/runtimes/{runtimeId}/github-star/claim.
+type DaemonGithubStarClaimResponse struct {
+	Request *DaemonGithubStarRequest `json:"request"`
+}
+
+// DaemonGithubStarResultRequest is posted by the daemon to
+// POST /api/daemon/runtimes/{runtimeId}/github-star/{requestId}/complete.
+type DaemonGithubStarResultRequest struct {
+	Status string `json:"status,omitempty"`
+	OK     bool   `json:"ok,omitempty"`
+}
 
 // PendingWorkPayload is sent from server to daemon as a wakeup hint when a
 // heartbeat-carried request is enqueued for a runtime. The daemon responds by
@@ -223,7 +318,8 @@ type PendingWorkPayload struct {
 	Kind      string `json:"kind,omitempty"`
 }
 
-// TaskProgressPayload is sent from daemon to server during task execution.
+// TaskProgressPayload is published by the server when a run starts. Step 1 is
+// the launch, the only step published today.
 type TaskProgressPayload struct {
 	TaskID  string `json:"task_id"`
 	Summary string `json:"summary"`
@@ -257,6 +353,10 @@ type TaskFailRequest struct {
 	RetiredSessionID string `json:"retired_session_id,omitempty"`
 	// Older daemons and incomplete transcripts leave this proof unset.
 	NoToolCallsStarted bool `json:"no_tool_calls_started,omitempty"`
+	// ProcessCleanupCheck accompanies a cleanup_unconfirmed failure when the
+	// daemon keeps checking whether the run's leftover processes exit and will
+	// confirm the exit. Later work of the agent waits for it instead of failing.
+	ProcessCleanupCheck bool `json:"process_cleanup_check,omitempty"`
 }
 
 // TaskCompletedPayload is sent from daemon to server when a task finishes.
@@ -346,6 +446,21 @@ type ChatMessagePayload struct {
 	Content       string `json:"content"`
 	TaskID        string `json:"task_id,omitempty"`
 	CreatedAt     string `json:"created_at"`
+	// QuotedMessage previews the earlier message this one replies to.
+	QuotedMessage *ChatQuotedMessage `json:"quoted_message,omitempty"`
+}
+
+// ChatQuotedMessage previews the message a chat message replies to, so a
+// client can draw the quote without having loaded the original.
+type ChatQuotedMessage struct {
+	ID   string `json:"id"`
+	Role string `json:"role,omitempty"`
+	// Content is the start of the original's Markdown.
+	Content string `json:"content,omitempty"`
+	// AttachmentName is the original's first file, for messages without text.
+	AttachmentName string `json:"attachment_name,omitempty"`
+	// Unavailable marks an original that no longer exists.
+	Unavailable bool `json:"unavailable,omitempty"`
 }
 
 // Chat message kinds (chat_message.message_kind). Additive: unknown values
@@ -371,6 +486,29 @@ const (
 	// wakeup started. Its content is for the runtime; clients render a
 	// divider naming the wakeup (wakeup_id) instead of the text.
 	ChatMessageKindWakeup = "wakeup"
+	// ChatMessageKindProjectNotice marks a lightweight server-authored notice
+	// inside a Project main chat (e.g. Lead Agent hot-swap, context rollover
+	// divider, or passive flowback notice when the hourly circuit breaker is
+	// tripped).
+	ChatMessageKindProjectNotice = "project_notice"
+	// ChatContextCompactedNoticeText is the canonical English body written on
+	// a project_notice row when a long chat session rolls over to a fresh
+	// underlying model session (auto idle rollover or manual organize-context).
+	// Updated clients localize this canonical notice into a subtle hairline
+	// divider, while older web/desktop/mobile clients still render it cleanly
+	// as a centered project_notice without schema breakage (MUL-11913).
+	ChatContextCompactedNoticeText = "Earlier context organized"
+	// ChatMessageKindProjectKickoff is the server-authored, hidden first-turn
+	// trigger for a Project Lead Agent's proactive opening greeting. Filtered out
+	// of user-facing APIs and clients while kept in ListChatInputMessages so the
+	// runtime receives the immutable opening context cleanly.
+	ChatMessageKindProjectKickoff = "project_kickoff"
+	// ChatMessageKindProjectCheckin marks the server-authored input of a
+	// proactive Project check-in (or project chat_turn autopilot) turn. Its
+	// content is withheld on wire so internal prompts are never exposed, while
+	// the distinct kind lets clients render the Project check-in divider
+	// reliably across refreshes.
+	ChatMessageKindProjectCheckin = "project_checkin"
 )
 
 // ChatDonePayload is broadcast when an agent finishes responding to a chat
@@ -407,6 +545,13 @@ type ChatDonePayload struct {
 type ChatReplyNotification struct {
 	WorkspaceID string `json:"workspace_id"`
 	Title       string `json:"title"`
+}
+
+// ProjectChatActivityPayload deliberately omits transcript and error text.
+type ProjectChatActivityPayload struct {
+	WorkspaceID   string `json:"workspace_id"`
+	ChatSessionID string `json:"chat_session_id"`
+	MessageID     string `json:"message_id"`
 }
 
 type ChatReplyNotificationPayload struct {
@@ -519,8 +664,9 @@ type ChatSessionUpdatedPayload struct {
 // Mirrors the body of POST /api/daemon/heartbeat so both transports share
 // identical semantics.
 type DaemonHeartbeatRequestPayload struct {
-	RuntimeID           string `json:"runtime_id"`
-	SupportsBatchImport bool   `json:"supports_batch_import,omitempty"`
+	RestartInstance     *RestartInstance `json:"restart_instance,omitempty"`
+	RuntimeID           string           `json:"runtime_id"`
+	SupportsBatchImport bool             `json:"supports_batch_import,omitempty"`
 	// SupportsQueuedUpdate: the daemon can hold a deferrable update while
 	// busy and install it once idle (see DaemonHeartbeatPendingUpdate).
 	SupportsQueuedUpdate bool `json:"supports_queued_update,omitempty"`
@@ -539,6 +685,7 @@ type DaemonHeartbeatRequestPayload struct {
 // and re-registers; without it the dead UUID would keep heartbeating until the
 // daemon process restarts.
 type DaemonHeartbeatAckPayload struct {
+	PendingRestart          *PendingRestart                         `json:"pending_restart,omitempty"`
 	RuntimeID               string                                  `json:"runtime_id"`
 	Status                  string                                  `json:"status"`
 	ServerCapabilities      []string                                `json:"server_capabilities,omitempty"`
@@ -557,6 +704,60 @@ type DaemonHeartbeatAckPayload struct {
 // HeartbeatStatusRuntimeGone is the ack Status used when the runtime row no
 // longer exists server-side. Companion to DaemonHeartbeatAckPayload.RuntimeGone.
 const HeartbeatStatusRuntimeGone = "runtime_gone"
+
+// Per-runtime statuses of an HTTP heartbeat batch entry besides "ok" and
+// HeartbeatStatusRuntimeGone. They match the single-runtime answers a daemon
+// only logs: denied is the workspace-access refusal (404 "not found" / 403),
+// error a failed liveness write (500).
+const (
+	HeartbeatStatusDenied = "denied"
+	HeartbeatStatusError  = "error"
+)
+
+// Reasons a daemon gives for sending a heartbeat over HTTP rather than its
+// WebSocket (MUL-11328). The server only counts them.
+const (
+	// HeartbeatReasonWSDisconnected: no WebSocket connection is attached.
+	HeartbeatReasonWSDisconnected = "ws_disconnected"
+	// HeartbeatReasonWSAckStale: the WebSocket is attached but the runtime's
+	// heartbeat ack is older than the freshness window.
+	HeartbeatReasonWSAckStale = "ws_ack_stale"
+	// HeartbeatReasonPendingWorkHint: an immediate pull after a
+	// daemon:pending_work hint.
+	HeartbeatReasonPendingWorkHint = "pending_work_hint"
+)
+
+// DaemonHeartbeatMaxBatchRuntimes caps runtime_ids in one HTTP heartbeat
+// batch. A daemon with more runtimes splits them across requests.
+const DaemonHeartbeatMaxBatchRuntimes = 200
+
+// DaemonHeartbeatBatchRequest is the batch form of POST /api/daemon/heartbeat
+// (MUL-11328): one request for every runtime whose WebSocket heartbeat is not
+// being acknowledged, instead of one request per runtime. A server that
+// predates it answers 400 "runtime_id is required", and the daemon then falls
+// back to the single-runtime form.
+type DaemonHeartbeatBatchRequest struct {
+	RestartInstance      *RestartInstance `json:"restart_instance,omitempty"`
+	RuntimeIDs           []string         `json:"runtime_ids"`
+	Reason               string           `json:"reason,omitempty"`
+	SupportsBatchImport  bool             `json:"supports_batch_import,omitempty"`
+	SupportsQueuedUpdate bool             `json:"supports_queued_update,omitempty"`
+}
+
+// DaemonHeartbeatBatchResponse answers a DaemonHeartbeatBatchRequest with one
+// entry per distinct requested runtime, each shaped like a WebSocket heartbeat
+// ack: Status "ok" with the runtime's pending actions, RuntimeGone for a
+// runtime that does not exist or is not this caller's, or one of the
+// HeartbeatStatus* values above. One runtime never fails the whole batch.
+//
+// NextHeartbeatMs is how long the daemon should wait before its next HTTP
+// heartbeat round, so the server sets the fallback cadence without a daemon
+// release.
+type DaemonHeartbeatBatchResponse struct {
+	Status          string                      `json:"status"`
+	Runtimes        []DaemonHeartbeatAckPayload `json:"runtimes"`
+	NextHeartbeatMs int64                       `json:"next_heartbeat_ms,omitempty"`
+}
 
 // DaemonHeartbeatPendingUpdate describes a CLI-update action the daemon
 // should run for the runtime.

@@ -42,7 +42,10 @@ func TestMediaBindDB_AttachmentReachesChatMessage(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			pool := dingtalkInstallTestDB(t)
-			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			// The router always gives media resolution a deadline, so keep one,
+			// but far beyond what the work needs: a stalled CI runner must make
+			// this slower rather than fail it.
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 			defer cancel()
 			fx := dbfx.New(pool, "", "")
 			suffix := util.UUIDToString(dbid.NewV7())

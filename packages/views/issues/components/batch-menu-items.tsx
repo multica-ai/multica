@@ -22,7 +22,7 @@ import { copyText } from "@multica/ui/lib/clipboard";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useWorkspacePaths, issueRouteRef } from "@multica/core/paths";
 import { PRIORITY_CONFIG, PRIORITY_DISPLAY_ORDER } from "@multica/core/issues/config";
-import { addDaysDateOnly, todayDateOnly } from "@multica/core/issues/date";
+import { addDaysDateOnly, nextWeekDateOnly, todayDateOnly } from "@multica/core/issues/date";
 import type { CommonIssueFields } from "@multica/core/issues/batch";
 import { projectListOptions } from "@multica/core/projects/queries";
 import { propertyListOptions } from "@multica/core/properties";
@@ -42,7 +42,7 @@ import { SubmenuPanel } from "../actions/issue-actions-menu-items";
 import { useIssueStatusOptions } from "../utils/status-options";
 import { AssigneePickerPanel } from "./pickers";
 import { BatchLabelPanel, type BatchLabelApply } from "./pickers/batch-label-picker";
-import { stageOptions } from "./pickers/stage-picker";
+import { maxSiblingStage, stageOptions } from "./pickers/stage-picker";
 import { StatusIcon } from "./status-icon";
 import { PriorityIcon } from "./priority-icon";
 import { useT } from "../../i18n";
@@ -85,6 +85,8 @@ interface BatchMenuItemsProps {
   primitives: MenuPrimitives;
   /** `more` is the toolbar's overflow menu; `context` is the right-click menu, which repeats the toolbar's own fields. */
   variant: "more" | "context";
+  /** Include Labels, Project, and Due date in the `more` menu when a compact toolbar hides those inline buttons. */
+  includeCompactOverflow?: boolean;
   issues: Issue[];
   common: CommonIssueFields;
   projectId: string | null;
@@ -110,6 +112,7 @@ interface BatchMenuItemsProps {
 export function BatchMenuItems({
   primitives: P,
   variant,
+  includeCompactOverflow = false,
   issues,
   common,
   projectId,
@@ -136,8 +139,6 @@ export function BatchMenuItems({
   const count = issues.length;
   const anyParent = issues.some((issue) => !!issue.parent_issue_id);
   const allChildren = count > 0 && issues.every((issue) => !!issue.parent_issue_id);
-  const sharedStage = issues.every((issue) => issue.stage === issues[0]?.stage) ? (issues[0]?.stage ?? null) : null;
-  const maxStage = issues.reduce((max, issue) => Math.max(max, issue.stage ?? 0), 0);
 
   const copyLinks = useCopyIssueLinks(issues);
 
@@ -161,7 +162,7 @@ export function BatchMenuItems({
       <>
         <P.Item onClick={() => onUpdate(dateUpdate(field, todayDateOnly()))}>{labels.today}</P.Item>
         <P.Item onClick={() => onUpdate(dateUpdate(field, addDaysDateOnly(1)))}>{labels.tomorrow}</P.Item>
-        <P.Item onClick={() => onUpdate(dateUpdate(field, addDaysDateOnly(7)))}>{labels.nextWeek}</P.Item>
+        <P.Item onClick={() => onUpdate(dateUpdate(field, nextWeekDateOnly()))}>{labels.nextWeek}</P.Item>
         <P.Item onClick={() => onEditor({ kind: field })}>{t(($) => $.batch.pick_date)}</P.Item>
         {hasValue && (
           <>
@@ -270,6 +271,30 @@ export function BatchMenuItems({
           <P.Separator />
         </>
       )}
+      {variant === "more" && includeCompactOverflow && (
+        <>
+          <P.Sub>
+            <P.SubTrigger disabled={disabled}>
+              <Tag className="h-3.5 w-3.5" />
+              {t(($) => $.batch.labels)}
+            </P.SubTrigger>
+            <P.SubContent className="w-72 p-0">
+              <SubmenuPanel>
+                <BatchLabelPanel issues={issues} onApply={onLabels} onClose={onClose} />
+              </SubmenuPanel>
+            </P.SubContent>
+          </P.Sub>
+          <ProjectSub P={P} issues={issues} disabled={disabled} onUpdate={onUpdate} />
+          <P.Sub>
+            <P.SubTrigger disabled={disabled}>
+              <Calendar className="h-3.5 w-3.5" />
+              {t(($) => $.batch.due_date)}
+            </P.SubTrigger>
+            <P.SubContent>{dateItems("due_date")}</P.SubContent>
+          </P.Sub>
+          <P.Separator />
+        </>
+      )}
 
       <P.Sub>
         <P.SubTrigger disabled={disabled}>
@@ -295,16 +320,7 @@ export function BatchMenuItems({
             {t(($) => $.batch.stage)}
           </P.SubTrigger>
           <P.SubContent>
-            <P.Item onClick={() => onUpdate({ stage: null })}>
-              {t(($) => $.stage.none)}
-              {issues.every((issue) => issue.stage == null) && <Check className="ml-auto size-3.5 text-muted-foreground" />}
-            </P.Item>
-            {stageOptions(sharedStage, maxStage).map((n) => (
-              <P.Item key={n} onClick={() => onUpdate({ stage: n })}>
-                {t(($) => $.stage.value, { n })}
-                {sharedStage === n && <Check className="ml-auto size-3.5 text-muted-foreground" />}
-              </P.Item>
-            ))}
+            <StageMenuItems P={P} issues={issues} onUpdate={onUpdate} />
           </P.SubContent>
         </P.Sub>
       )}
@@ -345,6 +361,31 @@ export function BatchMenuItems({
           </P.Item>
         </>
       )}
+    </>
+  );
+}
+
+// Build the choices only when the submenu mounts.
+function StageMenuItems({
+  P,
+  issues,
+  onUpdate,
+}: Pick<BatchMenuItemsProps, "issues" | "onUpdate"> & { P: MenuPrimitives }) {
+  const { t } = useT("issues");
+  const first = issues[0]?.stage;
+  const sharedStage = issues.every((issue) => issue.stage === first) ? first : undefined;
+  return (
+    <>
+      <P.Item onClick={() => onUpdate({ stage: null })}>
+        {t(($) => $.stage.none)}
+        {sharedStage === null && <Check className="ml-auto size-3.5 text-muted-foreground" />}
+      </P.Item>
+      {stageOptions(sharedStage ?? null, maxSiblingStage(issues)).map((n) => (
+        <P.Item key={n} onClick={() => onUpdate({ stage: n })}>
+          {t(($) => $.stage.value, { n })}
+          {sharedStage === n && <Check className="ml-auto size-3.5 text-muted-foreground" />}
+        </P.Item>
+      ))}
     </>
   );
 }

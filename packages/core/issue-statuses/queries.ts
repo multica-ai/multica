@@ -78,6 +78,12 @@ export interface IssueStatusCatalog {
   iconOf: (statusKey: string) => string | null;
   /** ACTIVE statuses belonging to one category, in display order. */
   inCategory: (category: IssueStatusCategory) => IssueStatusEntry[];
+  /**
+   * Whether assigning an agent/squad on `statusKey` parks work instead of
+   * auto-starting a run (MUL-11419). Falls back to `statusKey === "backlog"`
+   * when talking to an older server or before the catalog loads.
+   */
+  isParked: (statusKey: string) => boolean;
   /** True once the catalog has loaded; false while it is still in flight. */
   isLoaded: boolean;
   /**
@@ -176,6 +182,38 @@ export function issueStatusColor(entry: IssueStatusEntry | undefined): string | 
 }
 
 /**
+ * Pure check for whether a status parks agent/squad runs (MUL-11419).
+ * Terminal statuses never park. When the catalog row is missing or comes from
+ * an older server without `parks_agent`, falls back to legacy `backlog`.
+ */
+export function isIssueStatusEntryParked(
+  statusKey: string,
+  entry: Pick<IssueStatusEntry, "key" | "category" | "parks_agent"> | undefined,
+): boolean {
+  if (entry) {
+    const category = normalizeIssueStatusCategory(entry.category);
+    if (category === "done" || category === "closed") return false;
+    if (entry.parks_agent !== undefined) return entry.parks_agent;
+    return entry.key === "backlog";
+  }
+  return statusKey === "backlog";
+}
+
+/**
+ * Whether an admin may configure agent parking on this status (MUL-11419).
+ * Matches `issuestatus.CanConfigureParking` on the server: built-in `backlog`
+ * plus all custom non-terminal statuses.
+ */
+export function canConfigureStatusParking(
+  entry: Pick<IssueStatusEntry, "key" | "category" | "is_system">,
+): boolean {
+  const category = normalizeIssueStatusCategory(entry.category);
+  if (category === "done" || category === "closed") return false;
+  if (entry.is_system) return entry.key === "backlog";
+  return category === "unstarted" || category === "started";
+}
+
+/**
  * Builds the resolved catalog from a raw entry list. Pure, so the store and
  * other non-React callers can use it with a list they already hold.
  */
@@ -216,6 +254,7 @@ export function buildIssueStatusCatalog(
       list.filter(
         (e) => normalizeIssueStatusCategory(e.category) === category && !e.archived_at,
       ),
+    isParked: (statusKey) => isIssueStatusEntryParked(statusKey, byKey.get(statusKey)),
     isLoaded: entries !== undefined,
     // Defaults describe a non-React caller holding a list it already has:
     // resolved when entries are present, still pending when they are not.

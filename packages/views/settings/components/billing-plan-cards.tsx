@@ -9,9 +9,18 @@ import {
   ArrowUpCircle,
   Check,
   CreditCard,
+  ExternalLink,
   Loader2,
   RefreshCw,
 } from "@multica/ui/icons";
+import {
+  availablePaidPlans,
+  formatStorageBytes,
+  isFlatRatePlan,
+  planPriceFor,
+  planTotalMinorAmount,
+  recommendedFeaturedPlan,
+} from "@multica/core/billing";
 import type {
   WorkspaceLaunchDiscount,
   WorkspaceSubscriptionInterval,
@@ -30,13 +39,21 @@ import {
 import { Skeleton } from "@multica/ui/components/ui/skeleton";
 import { cn } from "@multica/ui/lib/utils";
 import { useLocale, useT } from "../../i18n";
+import { PRICING_URL } from "../../layout/help-links";
 import { PanelDisclosure } from "../../layout/panel-nav";
-import { formatDiscountEnd, isFirstYearDiscount } from "../../billing/launch-offer";
+import { openExternal } from "../../platform";
+import {
+  formatDiscountEnd,
+  formatLaunchDiscountLabel,
+  isFirstYearDiscount,
+} from "../../billing/launch-offer";
 import { formatStripeMinorAmount } from "./billing-format";
 import { flowToken, LocalizedFlowText, StripeAmountFlow } from "./billing-number-flow";
-import { yearlyPriceMonthlyEquivalent } from "./billing-state";
-
-const PAID_PLANS = ["pro", "business"] as const;
+import {
+  discountedMinorAmount,
+  isPlanUpgrade,
+  yearlyPriceMonthlyEquivalent,
+} from "./billing-state";
 
 export function BillingIntervalToggle({
   interval,
@@ -48,8 +65,18 @@ export function BillingIntervalToggle({
   launchDiscount: WorkspaceLaunchDiscount | null;
 }) {
   const { t } = useT("billing");
+  const locale = useLocale();
   const indicatorId = useId();
   const reduceMotion = useReducedMotion();
+  const discountBadge = launchDiscount
+    ? formatLaunchDiscountLabel(
+        launchDiscount.percentOff,
+        locale,
+        t(($) => $.workspace.upgrade.launch_discount_badge, {
+          percent: launchDiscount.percentOff,
+        }),
+      )
+    : null;
   return (
     <div
       className="inline-flex w-full items-center gap-0.5 rounded-lg bg-muted p-0.5 sm:w-auto"
@@ -84,14 +111,12 @@ export function BillingIntervalToggle({
               ) : (
                 <>
                   {t(($) => $.workspace.upgrade.yearly)}
-                  {launchDiscount ? (
+                  {discountBadge ? (
                     <Badge
                       variant="secondary"
                       className="bg-brand/10 text-brand tabular-nums"
                     >
-                      {t(($) => $.workspace.upgrade.launch_discount_badge, {
-                        percent: launchDiscount.percentOff,
-                      })}
+                      {discountBadge}
                     </Badge>
                   ) : null}
                 </>
@@ -108,6 +133,11 @@ export function BillingPlanCards({
   mode,
   currentPlan,
   availablePlanChange,
+  availablePlanChangeTargets,
+  scheduledPlan = null,
+  scheduledPlanDate = null,
+  memberCount = 0,
+  pendingInvitationCount = 0,
   interval,
   prices,
   pricesLoading,
@@ -122,6 +152,11 @@ export function BillingPlanCards({
   mode: "checkout" | "compare";
   currentPlan: string;
   availablePlanChange: WorkspaceSubscriptionPaidPlan | null;
+  availablePlanChangeTargets?: readonly WorkspaceSubscriptionPaidPlan[];
+  scheduledPlan?: string | null;
+  scheduledPlanDate?: string | null;
+  memberCount?: number;
+  pendingInvitationCount?: number;
   interval: WorkspaceSubscriptionInterval;
   prices: WorkspaceSubscriptionPrices | null | undefined;
   pricesLoading: boolean;
@@ -136,27 +171,72 @@ export function BillingPlanCards({
   const { t } = useT("billing");
   const locale = useLocale();
 
+  const paidPlans = availablePaidPlans(prices);
+  const switchTargets =
+    availablePlanChangeTargets ??
+    (availablePlanChange ? [availablePlanChange] : []);
+  const effectiveMembers = Math.max(0, Math.floor(memberCount));
+  const effectivePending = Math.max(0, Math.floor(pendingInvitationCount));
+  const effectiveSeats = effectiveMembers + effectivePending;
+  const featuredPlan = recommendedFeaturedPlan(
+    prices,
+    interval,
+    Math.max(1, effectiveSeats),
+  );
+
   const planLabel = (plan: WorkspaceSubscriptionPaidPlan) =>
     plan === "pro"
       ? t(($) => $.workspace.plan.pro)
-      : t(($) => $.workspace.plan.business);
+      : plan === "business"
+        ? t(($) => $.workspace.plan.business)
+        : t(($) => $.workspace.plan.scale);
 
-  const launchDiscountNote = launchDiscount
-    ? isFirstYearDiscount(launchDiscount)
-      ? t(($) => $.workspace.upgrade.launch_discount_first_year, {
+  const discountLabel = launchDiscount
+    ? formatLaunchDiscountLabel(
+        launchDiscount.percentOff,
+        locale,
+        t(($) => $.workspace.upgrade.launch_discount_badge, {
           percent: launchDiscount.percentOff,
-          date: formatDiscountEnd(launchDiscount, locale),
-        })
-      : t(($) => $.workspace.upgrade.launch_discount_yearly, {
-          percent: launchDiscount.percentOff,
-          date: formatDiscountEnd(launchDiscount, locale),
-        })
+        }),
+      )
     : null;
 
+  const launchDiscountNote =
+    launchDiscount && discountLabel
+      ? isFirstYearDiscount(launchDiscount)
+        ? t(($) => $.workspace.upgrade.launch_discount_first_year, {
+            discount: discountLabel,
+            date: formatDiscountEnd(launchDiscount, locale),
+          })
+        : t(($) => $.workspace.upgrade.launch_discount_yearly, {
+            discount: discountLabel,
+            date: formatDiscountEnd(launchDiscount, locale),
+          })
+      : null;
+
+  const applyYearlyDiscount =
+    mode === "checkout" && interval === "year" && launchDiscount !== null;
+
   const planUnitPrice = (plan: WorkspaceSubscriptionPaidPlan) => {
-    const price = prices?.[plan][interval] ?? null;
+    const price = planPriceFor(plan, prices, interval);
     if (!price || price.intervalCount !== 1) return null;
+    const flat = isFlatRatePlan(plan);
     const pricePlaceholder = flowToken("price");
+    const withDiscount = (amount: number, template: string) => {
+      const discounted = applyYearlyDiscount
+        ? discountedMinorAmount(amount, launchDiscount.percentOff)
+        : null;
+      const regularFormatted =
+        discounted !== null
+          ? formatStripeMinorAmount(amount, price.currency, locale)
+          : null;
+      return {
+        amount: discounted ?? amount,
+        regularFormatted,
+        currency: price.currency,
+        template,
+      };
+    };
     if (price.interval === "year") {
       const monthly = yearlyPriceMonthlyEquivalent(price);
       if (monthly !== null) {
@@ -166,13 +246,16 @@ export function BillingPlanCards({
           locale,
         );
         if (formatted !== null) {
-          return {
-            amount: monthly,
-            currency: price.currency,
-            template: t(($) => $.workspace.upgrade.unit_price_year_monthly, {
-              price: pricePlaceholder,
-            }),
-          };
+          return withDiscount(
+            monthly,
+            flat
+              ? t(($) => $.workspace.upgrade.flat_price_year_monthly, {
+                  price: pricePlaceholder,
+                })
+              : t(($) => $.workspace.upgrade.unit_price_year_monthly, {
+                  price: pricePlaceholder,
+                }),
+          );
         }
       }
       const formatted = formatStripeMinorAmount(
@@ -182,13 +265,16 @@ export function BillingPlanCards({
       );
       return formatted === null
         ? null
-        : {
-            amount: price.unitAmount,
-            currency: price.currency,
-            template: t(($) => $.workspace.upgrade.unit_price_year, {
-              price: pricePlaceholder,
-            }),
-          };
+        : withDiscount(
+            price.unitAmount,
+            flat
+              ? t(($) => $.workspace.upgrade.flat_price_year, {
+                  price: pricePlaceholder,
+                })
+              : t(($) => $.workspace.upgrade.unit_price_year, {
+                  price: pricePlaceholder,
+                }),
+          );
     }
     const formatted = formatStripeMinorAmount(
       price.unitAmount,
@@ -199,17 +285,86 @@ export function BillingPlanCards({
       ? null
       : {
           amount: price.unitAmount,
+          regularFormatted: null,
           currency: price.currency,
-          template: t(($) => $.workspace.upgrade.unit_price_month, {
-            price: pricePlaceholder,
-          }),
+          template: flat
+            ? t(($) => $.workspace.upgrade.flat_price_month, {
+                price: pricePlaceholder,
+              })
+            : t(($) => $.workspace.upgrade.unit_price_month, {
+                price: pricePlaceholder,
+              }),
         };
   };
 
+  const planTotalSubtitle = (plan: WorkspaceSubscriptionPaidPlan): string | null => {
+    if (isFlatRatePlan(plan)) {
+      return t(($) => $.workspace.upgrade.flat_members_note);
+    }
+    if (effectiveSeats <= 0) return null;
+    const price = planPriceFor(plan, prices, interval);
+    if (!price || price.intervalCount !== 1) return null;
+    const membersCountLabel = t(($) => $.workspace.current.member_count, {
+      count: effectiveMembers,
+    });
+    const pendingLabel =
+      effectivePending > 0
+        ? t(($) => $.workspace.seats.pending_short, {
+            count: effectivePending,
+          })
+        : null;
+    const membersLabel = pendingLabel
+      ? effectiveMembers > 0
+        ? t(($) => $.workspace.upgrade.members_with_pending, {
+            members: membersCountLabel,
+            pending: pendingLabel,
+          })
+        : pendingLabel
+      : membersCountLabel;
+    const monthlyUnit =
+      price.interval === "year" ? yearlyPriceMonthlyEquivalent(price) : price.unitAmount;
+    if (monthlyUnit !== null) {
+      const baseTotal = monthlyUnit * effectiveSeats;
+      const effectiveTotal =
+        (applyYearlyDiscount
+          ? discountedMinorAmount(baseTotal, launchDiscount.percentOff)
+          : null) ?? baseTotal;
+      const formatted = formatStripeMinorAmount(
+        effectiveTotal,
+        price.currency,
+        locale,
+      );
+      return formatted
+        ? t(($) => $.workspace.upgrade.total_for_members, {
+            members: membersLabel,
+            price: formatted,
+          })
+        : null;
+    }
+    const yearlyTotal = planTotalMinorAmount(plan, prices, interval, effectiveSeats);
+    if (!yearlyTotal) return null;
+    const effectiveTotal =
+      (applyYearlyDiscount
+        ? discountedMinorAmount(yearlyTotal.amount, launchDiscount.percentOff)
+        : null) ?? yearlyTotal.amount;
+    const formatted = formatStripeMinorAmount(
+      effectiveTotal,
+      yearlyTotal.currency,
+      locale,
+    );
+    return formatted
+      ? t(($) => $.workspace.upgrade.total_for_members_year, {
+          members: membersLabel,
+          price: formatted,
+        })
+      : null;
+  };
+
+  const scaleLimits = prices?.planLimits?.scale;
+  const numberFormatter = new Intl.NumberFormat(locale);
   const planFeatures: Record<WorkspaceSubscriptionPaidPlan, string[]> = {
     pro: [
       t(($) => $.workspace.upgrade.features.pro_members),
-      t(($) => $.workspace.upgrade.features.pro_guests),
       t(($) => $.workspace.upgrade.features.pro_autopilots),
       t(($) => $.workspace.upgrade.features.pro_app_calls),
       t(($) => $.workspace.upgrade.features.pro_storage),
@@ -218,11 +373,38 @@ export function BillingPlanCards({
     business: [
       t(($) => $.workspace.upgrade.features.business_everything),
       t(($) => $.workspace.upgrade.features.business_access),
+      t(($) => $.workspace.upgrade.features.business_guests),
       t(($) => $.workspace.upgrade.features.business_apps),
       t(($) => $.workspace.upgrade.features.business_autopilots),
       t(($) => $.workspace.upgrade.features.business_app_calls),
       t(($) => $.workspace.upgrade.features.business_storage),
       t(($) => $.workspace.upgrade.features.business_dashboard),
+      t(($) => $.workspace.upgrade.features.business_secret_scanning),
+      t(($) => $.workspace.upgrade.features.business_support),
+    ],
+    scale: [
+      t(($) => $.workspace.upgrade.features.scale_everything),
+      t(($) => $.workspace.upgrade.features.scale_members),
+      scaleLimits?.autopilotRuns != null
+        ? t(($) => $.workspace.upgrade.features.scale_autopilots, {
+            limit: numberFormatter.format(scaleLimits.autopilotRuns),
+          })
+        : t(($) => $.workspace.upgrade.features.scale_autopilots_fallback),
+      scaleLimits?.appToolCalls != null
+        ? t(($) => $.workspace.upgrade.features.scale_app_calls, {
+            limit: numberFormatter.format(scaleLimits.appToolCalls),
+          })
+        : t(($) => $.workspace.upgrade.features.scale_app_calls_fallback),
+      scaleLimits?.storageBytes != null
+        ? t(($) => $.workspace.upgrade.features.scale_storage, {
+            size: formatStorageBytes(scaleLimits.storageBytes, locale),
+          })
+        : t(($) => $.workspace.upgrade.features.scale_storage_fallback),
+      scaleLimits?.dashboardHistoryDays != null
+        ? t(($) => $.workspace.upgrade.features.scale_dashboard, {
+            days: numberFormatter.format(scaleLimits.dashboardHistoryDays),
+          })
+        : t(($) => $.workspace.upgrade.features.business_dashboard),
     ],
   };
 
@@ -230,16 +412,27 @@ export function BillingPlanCards({
 
   return (
     <div className="space-y-3">
-      <div className="grid gap-3 md:grid-cols-2">
-        {PAID_PLANS.map((plan) => {
+      <div
+        className={cn(
+          "grid gap-3",
+          paidPlans.length >= 3 ? "md:grid-cols-3" : "md:grid-cols-2",
+        )}
+      >
+        {paidPlans.map((plan) => {
           const isCurrent = mode === "compare" && currentPlan === plan;
-          const recommended = plan === "business" && !isCurrent;
+          const recommended = plan === featuredPlan && !isCurrent;
           const unitPrice = planUnitPrice(plan);
+          const totalSubtitle = unitPrice ? planTotalSubtitle(plan) : null;
           const canSwitchTo =
-            mode === "compare" && availablePlanChange === plan && onSelectPlanChange;
+            mode === "compare" &&
+            switchTargets.includes(plan) &&
+            onSelectPlanChange;
+          const switchIsUpgrade = isPlanUpgrade(currentPlan, plan);
           return (
             <div
               key={plan}
+              data-slot={`billing-plan-card-${plan}`}
+              data-recommended={recommended ? "true" : undefined}
               className={cn(
                 "flex flex-col gap-4 rounded-card border bg-surface p-4 sm:p-5",
                 recommended ? "border-foreground" : "border-surface-border",
@@ -267,20 +460,40 @@ export function BillingPlanCards({
                     className="h-5 w-48 max-w-full motion-reduce:animate-none"
                   />
                 ) : unitPrice ? (
-                  <p className="text-body font-semibold tabular-nums">
-                    <LocalizedFlowText
-                      text={unitPrice.template}
-                      slots={{
-                        price: (
-                          <StripeAmountFlow
-                            amount={unitPrice.amount}
-                            currency={unitPrice.currency}
-                            locale={locale}
-                          />
-                        ),
-                      }}
-                    />
-                  </p>
+                  <div className="space-y-0.5">
+                    <p className="text-body font-semibold tabular-nums">
+                      <LocalizedFlowText
+                        text={unitPrice.template}
+                        slots={{
+                          price: (
+                            <>
+                              <StripeAmountFlow
+                                amount={unitPrice.amount}
+                                currency={unitPrice.currency}
+                                locale={locale}
+                              />
+                              {unitPrice.regularFormatted ? (
+                                <s
+                                  className="ml-1.5 font-normal text-muted-foreground"
+                                  data-slot="regular-price"
+                                >
+                                  {unitPrice.regularFormatted}
+                                </s>
+                              ) : null}
+                            </>
+                          ),
+                        }}
+                      />
+                    </p>
+                    {totalSubtitle ? (
+                      <p
+                        className="text-caption text-muted-foreground tabular-nums"
+                        data-slot={`plan-total-${plan}`}
+                      >
+                        {totalSubtitle}
+                      </p>
+                    ) : null}
+                  </div>
                 ) : null}
                 <PanelDisclosure
                   open={Boolean(
@@ -330,15 +543,21 @@ export function BillingPlanCards({
                 <Button className="w-full" variant="outline" disabled>
                   {t(($) => $.workspace.compare.active_plan)}
                 </Button>
+              ) : scheduledPlan === plan && scheduledPlanDate ? (
+                <Button className="w-full" variant="outline" disabled>
+                  {t(($) => $.workspace.compare.scheduled, {
+                    date: scheduledPlanDate,
+                  })}
+                </Button>
               ) : canSwitchTo ? (
                 <Button
                   className="w-full"
-                  variant={plan === "business" ? "default" : "outline"}
+                  variant={recommended || switchIsUpgrade ? "default" : "outline"}
                   disabled={isMutating}
                   onClick={() => onSelectPlanChange(plan)}
                 >
-                  {plan === "business" ? <ArrowUpCircle /> : <ArrowDown />}
-                  {plan === "business"
+                  {switchIsUpgrade ? <ArrowUpCircle /> : <ArrowDown />}
+                  {switchIsUpgrade
                     ? t(($) => $.workspace.actions.upgrade_to, {
                         plan: planLabel(plan),
                       })
@@ -362,43 +581,58 @@ export function BillingPlanCards({
         </span>
       ) : null}
 
-      {showCheckoutFootnote || canRetryPrice ? (
-        <div className="space-y-2 px-0.5">
+      <div className="space-y-2 px-0.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           {showCheckoutFootnote ? (
             <p className="max-w-[65ch] text-caption leading-5 text-muted-foreground">
               {t(($) => $.workspace.upgrade.price_at_checkout)}
             </p>
-          ) : null}
-          {canRetryPrice ? (
-            <>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                aria-busy={pricesFetching}
-                disabled={pricesFetching}
-                onClick={onRetryPrices}
-              >
-                {pricesFetching ? (
-                  <Loader2 className="animate-spin motion-reduce:animate-none" />
-                ) : (
-                  <RefreshCw />
-                )}
-                {t(($) => $.workspace.actions.retry)}
-              </Button>
-              {pricesFetching ? (
-                <span
-                  className="sr-only"
-                  role="status"
-                  aria-label={t(($) => $.workspace.upgrade.price_loading)}
-                >
-                  {t(($) => $.workspace.upgrade.price_loading)}
-                </span>
-              ) : null}
-            </>
-          ) : null}
+          ) : (
+            <span />
+          )}
+          <a
+            href={PRICING_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={(event) => {
+              event.preventDefault();
+              openExternal(PRICING_URL);
+            }}
+            className="inline-flex shrink-0 items-center gap-1 text-caption font-medium text-muted-foreground transition-colors hover:text-foreground"
+          >
+            {t(($) => $.workspace.actions.compare_all_plans)}
+            <ExternalLink className="size-3" aria-hidden="true" />
+          </a>
         </div>
-      ) : null}
+        {canRetryPrice ? (
+          <>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              aria-busy={pricesFetching}
+              disabled={pricesFetching}
+              onClick={onRetryPrices}
+            >
+              {pricesFetching ? (
+                <Loader2 className="animate-spin motion-reduce:animate-none" />
+              ) : (
+                <RefreshCw />
+              )}
+              {t(($) => $.workspace.actions.retry)}
+            </Button>
+            {pricesFetching ? (
+              <span
+                className="sr-only"
+                role="status"
+                aria-label={t(($) => $.workspace.upgrade.price_loading)}
+              >
+                {t(($) => $.workspace.upgrade.price_loading)}
+              </span>
+            ) : null}
+          </>
+        ) : null}
+      </div>
     </div>
   );
 }
@@ -408,6 +642,11 @@ export function BillingComparePlansDialog({
   onOpenChange,
   currentPlan,
   availablePlanChange,
+  availablePlanChangeTargets,
+  scheduledPlan = null,
+  scheduledPlanDate = null,
+  memberCount = 0,
+  pendingInvitationCount = 0,
   interval,
   onIntervalChange,
   prices,
@@ -421,6 +660,11 @@ export function BillingComparePlansDialog({
   onOpenChange: (open: boolean) => void;
   currentPlan: string;
   availablePlanChange: WorkspaceSubscriptionPaidPlan | null;
+  availablePlanChangeTargets?: readonly WorkspaceSubscriptionPaidPlan[];
+  scheduledPlan?: string | null;
+  scheduledPlanDate?: string | null;
+  memberCount?: number;
+  pendingInvitationCount?: number;
   interval: WorkspaceSubscriptionInterval;
   onIntervalChange: (value: WorkspaceSubscriptionInterval) => void;
   prices: WorkspaceSubscriptionPrices | null | undefined;
@@ -431,15 +675,26 @@ export function BillingComparePlansDialog({
   onRetryPrices: () => void;
 }) {
   const { t } = useT("billing");
+  const hasScale = availablePaidPlans(prices).length >= 3;
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-2xl">
+      <DialogContent className={hasScale ? "sm:max-w-4xl" : "sm:max-w-2xl"}>
         <DialogHeader>
           <div className="flex flex-wrap items-start justify-between gap-3 pr-9">
             <div className="space-y-1">
               <DialogTitle>{t(($) => $.workspace.compare.title)}</DialogTitle>
               <DialogDescription>
                 {t(($) => $.workspace.compare.description)}
+                {pendingInvitationCount > 0 ? (
+                  <span
+                    className="mt-1 block"
+                    data-slot="compare-pending-invitations"
+                  >
+                    {t(($) => $.workspace.confirm.pending, {
+                      pending: pendingInvitationCount,
+                    })}
+                  </span>
+                ) : null}
               </DialogDescription>
             </div>
             <BillingIntervalToggle
@@ -453,6 +708,11 @@ export function BillingComparePlansDialog({
           mode="compare"
           currentPlan={currentPlan}
           availablePlanChange={availablePlanChange}
+          availablePlanChangeTargets={availablePlanChangeTargets}
+          scheduledPlan={scheduledPlan}
+          scheduledPlanDate={scheduledPlanDate}
+          memberCount={memberCount}
+          pendingInvitationCount={pendingInvitationCount}
           interval={interval}
           prices={prices}
           pricesLoading={pricesLoading}

@@ -42,7 +42,8 @@
     "unarchive": "Désarchiver",
     "open_in_new_tab": "Ouvrir dans un nouvel onglet",
     "delete": "Supprimer",
-    "unsubscribe_archive": "Se désabonner et archiver"
+    "unsubscribe_archive": "Se désabonner et archiver",
+    "mark_done_archive": "Marquer comme terminé et archiver"
   },
   "list": {
     "loading_selection": "Chargement de la notification…",
@@ -55,13 +56,32 @@
       "days": "{{count}} j"
     },
     "archived_title": "Archivées",
+    "waiting_title": "En attente",
     "snoozed_title": "Reportés",
     "archived_empty": "Aucune notification archivée",
     "unarchive_tooltip": "Désarchiver",
     "actions_aria": "Actions de notification",
     "load_more": "Charger plus",
     "loading_more": "Chargement…",
-    "retry": "Réessayer"
+    "retry": "Réessayer",
+    "needs_me_title": "À traiter",
+    "updates_title": "Mises à jour",
+    "working_title": "En cours",
+    "needs_me_caught_up": "Rien en attente de votre part",
+    "needs_me_caught_up_hint": "Les questions, mentions et échecs apparaissent ici",
+    "working_display_settings": "Paramètres d'affichage",
+    "working_settings_title": "Vue en cours",
+    "notifications_title": "Notifications",
+    "working_compact_label": "Vue compacte",
+    "working_compact_hint": "Lignes simples pour afficher plus de tâches",
+    "working_workspace_label": "Tout l'espace de travail",
+    "working_workspace_hint": "Inclure les tickets actifs non suivis de l'équipe",
+    "working_sidebar_label": "Afficher le compteur dans la barre latérale",
+    "working_sidebar_hint": "Afficher les tâches en cours à côté de la boîte de réception",
+    "working_scope_all_badge": "Tous",
+    "working_workspace_others": "Autres de l'espace",
+    "working_collapse_aria": "Réduire la section",
+    "working_expand_aria": "Développer la section"
   },
   "detail": {
     "select_prompt": "Sélectionnez une notification pour afficher les détails",
@@ -70,22 +90,18 @@
     "original_input": "Saisie d'origine",
     "retry_with_context": "Réessayer avec le contexte",
     "edit_advanced": "Ouvrir le formulaire complet",
-    "autopilot_quota_exceeded_body": "Cet espace de travail a atteint sa limite de {{limit}} exécutions d'autopilot pour la période en cours. Les exécutions suivantes ne démarreront pas avant la réinitialisation de l'allocation {{resetAt}}, ou avant que l'espace de travail change de forfait ou achète des exécutions.",
-    "app_tool_calls_quota_exceeded_body": "Cet espace de travail a utilisé ses {{limit}} appels d'apps de ce mois. Les agents ne peuvent plus utiliser les outils d'apps avant la réinitialisation {{resetAt}}, ou tant que l'espace de travail n'est pas passé à un plan supérieur ou n'a pas ajouté de places.",
+    "quick_create_failed_title": "Impossible de créer la tâche",
+    "quick_create_failed_body": "L'agent n'a pas créé la tâche cette fois-ci. Votre texte est conservé ci-dessous : vous pouvez le soumettre à nouveau.",
+    "technical_details": "Détails techniques",
+    "resubmit": "Soumettre à nouveau",
+    "app_tool_calls_quota_exceeded_body": "Cet espace de travail a utilisé la totalité de ses {{limit}} appels d'apps. Les agents ne peuvent plus utiliser les outils d'apps avant la réinitialisation {{resetAt}}, ou tant que l'espace de travail n'est pas passé à un plan supérieur ou n'a pas ajouté de places.",
     "app_tool_calls_quota_action": "Gérer la facturation",
     "project_owner_joined_body": "{{name}}, propriétaire de l’espace de travail, s’est ajouté à ce projet privé et peut désormais voir ses tâches, commentaires et pièces jointes.",
     "open_project": "Ouvrir le projet",
     "open_app": "Ouvrir l'app",
-    "autopilot_quota_upgrade": "Voir les options",
     "archive": "Archiver",
     "unarchive": "Désarchiver",
-    "open_doc": "Ouvrir le document",
-    "autopilot_quota_upgrade_action": "Changer de forfait",
-    "autopilot_quota_addon_action": "Acheter des exécutions",
-    "autopilot_quota_portal_action": "Gérer la facturation",
-    "autopilot_quota_contact_upgrade": "Demandez à un propriétaire ou administrateur de l'espace de travail de changer de forfait.",
-    "autopilot_quota_contact_addon": "Demandez à un propriétaire ou administrateur de l'espace de travail d'acheter des exécutions.",
-    "autopilot_quota_contact_addon_or_upgrade": "Demandez à un propriétaire ou administrateur de l'espace de travail d'acheter des exécutions ou de changer de forfait."
+    "open_doc": "Ouvrir le document"
   },
   "types": {
     "issue_assigned": "Assigné",
@@ -114,12 +130,15 @@
     "autopilot_quota_exceeded": "Limite d'exécutions d'automatisation atteinte",
     "app_tool_calls_quota_exceeded": "Limite d'appels d'apps atteinte",
     "app_action_requested": "Confirmation requise",
+    "agent_question": "Attend votre réponse",
+    "question_follow_up": "À suivre",
     "app_action_reminder": "Confirmation bientôt expirée",
     "app_connect_requested": "Connecter une app",
     "app_action_result": "Résultat d'action d'app",
     "doc_comment": "Nouveau commentaire sur un document",
     "doc_mentioned": "Mentionné dans un document",
-    "blockers_done": "Les tâches attendues sont terminées"
+    "blockers_done": "Les tâches attendues sont terminées",
+    "issue_snoozed": "Rappel reporté"
   },
   "labels": {
     "set_status_to": "Statut défini sur",
@@ -133,10 +152,12 @@
     "reacted_to_comment": "A réagi {{emoji}} à votre commentaire",
     "commented": "A commenté",
     "created_with_agent": "Créé avec un agent : {{identifier}}",
-    "failed_with_detail": "Échec : {{detail}}",
     "autopilot_quota_blocked": "Exécution bloquée car la limite a été atteinte",
-    "app_tool_calls_quota_blocked": "Les agents ne peuvent plus utiliser les outils d'apps ce mois-ci",
-    "children_done_stage": "Sous-tâches de l’étape {{stage}} terminées"
+    "app_tool_calls_quota_blocked": "Les agents ne peuvent plus utiliser les outils d'apps avant la réinitialisation",
+    "children_done_stage": "Sous-tâches de l’étape {{stage}} terminées",
+    "children_delivered": "Sous-tâches livrées",
+    "children_stopped": "Sous-tâches arrêtées, {{undelivered}} sans livraison",
+    "autopilot_quota_not_run": "{{title}} ne s'est pas exécutée"
   },
   "toasts": {
     "source_context_retry_started": "Nouvelle tentative démarrée avec le contexte d'origine",
@@ -146,9 +167,9 @@
     "unarchived": "Notification restaurée",
     "deleted": "Notification supprimée",
     "unsubscribed_archived": "Désabonné et archivé",
-    "unsubscribed_archived_subtree": "Désabonné de cette tâche et de ses sous-tâches",
-    "unsubscribed_hint": "Ses mises à jour n'arriveront plus dans votre boîte de réception. Les @mentions, si.",
-    "undo": "Annuler"
+    "unsubscribed_archived_subtree": "Désabonné avec sous-tâches",
+    "undo": "Annuler",
+    "done_archived": "Terminé et archivé"
   },
   "kept": {
     "archived": "Archivée",
@@ -179,10 +200,16 @@
     "unarchive_failed": "Échec du désarchivage",
     "archived_load_failed": "Échec du chargement des notifications archivées",
     "load_failed": "Échec du chargement des notifications",
+    "waiting_load_failed": "Échec du chargement des tâches en attente",
     "filters_load_failed": "Impossible de charger les filtres",
     "delete_failed": "Impossible de supprimer la notification. Réessayez.",
     "unsubscribe_archive_failed": "Échec du désabonnement",
-    "undo_unsubscribe_failed": "Échec de l'annulation"
+    "undo_unsubscribe_failed": "Échec de l'annulation",
+    "quick_create_recovery_failed": "Impossible de restaurer les pièces jointes d’origine. Réessayez.",
+    "done_archive_failed": "Impossible de marquer comme terminé",
+    "undo_done_archive_failed": "Impossible d’annuler",
+    "undo_done_conflict": "Ce ticket a été modifié ailleurs ; l’état le plus récent a été chargé",
+    "done_archived_partial": "Terminé, échec de l'archivage"
   },
   "delete_dialog": {
     "title": "Supprimer la notification ?",
@@ -206,19 +233,30 @@
     "subtree_other": "Cette tâche et ses {{count}} sous-tâches",
     "subtree_unknown": "Cette tâche et ses sous-tâches"
   },
+  "waiting": {
+    "resumes_at": "Reprend {{time}}",
+    "view_empty": "Rien en attente",
+    "view_empty_description": "Quand un agent attend la fusion d'une PR, la fin de la CI ou une heure précise, la tâche patiente ici."
+  },
   "snooze": {
     "action": "Reporter",
     "menu_title": "Reporter jusqu'à…",
     "unsnooze": "Faire revenir maintenant",
     "change_time": "Changer l'heure",
-    "hours_1": "1 heure",
-    "hours_3": "3 heures",
-    "days_1": "1 jour",
-    "days_3": "3 jours",
-    "weeks_1": "1 semaine",
-    "pick_time": "Choisir une date et une heure…",
-    "picker_title": "Choisir une date et une heure",
-    "picker_back": "Retour",
+    "hours_1": "Dans 1 heure",
+    "hours_3": "Dans 3 heures",
+    "today": "Ce matin",
+    "evening": "Ce soir",
+    "tomorrow": "Demain",
+    "next_week": "Semaine prochaine",
+    "next_month": "Dans un mois",
+    "input_placeholder": "Essayez lundi, fri 3pm, 2d, dec 25...",
+    "input_invalid": "Date non reconnue. Essayez lundi, fri 3pm, 2d ou dec 25.",
+    "pick_time": "Personnaliser...",
+    "picker_title": "Reporter la notification jusqu’au",
+    "previous_month_button": "Mois précédent",
+    "next_month_button": "Mois suivant",
+    "apply": "Appliquer",
     "picker_time": "Heure",
     "picker_hour": "Heure",
     "picker_minute": "Minute",
@@ -235,7 +273,13 @@
     "failed": "Impossible de reporter",
     "unsnooze_failed": "Impossible de faire revenir",
     "view_empty": "Rien de reporté",
-    "view_empty_description": "Reportez une tâche depuis votre boîte de réception : elle attend ici jusqu'à son retour."
+    "view_empty_description": "Reportez une tâche depuis votre boîte de réception : elle attend ici jusqu'à son retour.",
+    "cancel": "Annuler le report",
+    "toast_cancelled": "Report annulé",
+    "input_past": "Cette date est passée. Indiquez une date future.",
+    "input_too_far": "Dépasse la limite d’un an. Indiquez une date dans l’année.",
+    "disambiguate_tomorrow_monday": "Demain (début de semaine prochaine)",
+    "disambiguate_following_monday": "Lundi suivant"
   },
   "auto_archive_prompt": {
     "title": "Archiver les notifications une fois traitées",
@@ -261,6 +305,7 @@
     "filtered_remaining_one": "{{count}} autre notification dans votre boîte de réception",
     "filtered_remaining_other": "{{count}} autres notifications dans votre boîte de réception",
     "clear_and_continue": "Effacer les filtres et continuer",
-    "undo_item": "Annuler {{label}}"
+    "undo_item": "Annuler {{label}}",
+    "just_done_archived": "Terminé et archivé : {{label}}"
   }
 }

@@ -95,7 +95,7 @@ describe("RuntimeAccessEditor member sharing (MUL-9491)", () => {
   it("lets a locked plan remove members from an existing list but not add any", async () => {
     setFeature("locked");
     renderEditor(runtime({ shared_with: ["u1"] }));
-    expect(await screen.findByText("Read-only. Upgrade to edit.")).toBeInTheDocument();
+    expect(await screen.findByText("You can still remove, but adding needs an upgrade.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: BADGE })).toBeInTheDocument();
     fireEvent.click(membersButton());
     expect(await screen.findByRole("checkbox", { name: "Alice" })).toBeInTheDocument();

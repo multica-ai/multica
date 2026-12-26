@@ -67,10 +67,4 @@ describe("issue window request", () => {
       readDesktopWindowContext(["electron", "--multica-issue-window=%7Bbad"]),
     ).toEqual({ kind: "main" });
   });
-
-  it("identifies the tray popover launch argument", () => {
-    expect(
-      readDesktopWindowContext(["electron", "--multica-tray-popover"]),
-    ).toEqual({ kind: "tray-popover" });
-  });
 });

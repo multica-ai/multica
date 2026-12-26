@@ -4,7 +4,7 @@ import { useCallback, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { copyText } from "@multica/ui/lib/clipboard";
-import { ApiError } from "@multica/core/api/client";
+import { ApiError } from "@multica/core/api/errors";
 import type { CreateIssueViewRequest, IssueView } from "@multica/core/api/schemas";
 import { useAuthStore } from "@multica/core/auth";
 import { useWorkspaceId } from "@multica/core/hooks";
@@ -102,6 +102,7 @@ export function useIssueViewActions() {
       view: IssueView,
       patch: Partial<Pick<IssueView, "name" | "query" | "display">> & {
         visibility?: "private" | "workspace";
+        scope_variant?: string | null;
       },
       success?: string,
     ) => {
@@ -156,8 +157,12 @@ export function useIssueViewActions() {
       [update],
     ),
     save: useCallback(
-      (view: IssueView, definition: IssueViewDefinition) =>
-        update(view, definition, t(($) => $.views.toast_saved)),
+      (view: IssueView, definition: IssueViewDefinition, scopeVariant?: string | null) =>
+        update(
+          view,
+          scopeVariant !== undefined ? { ...definition, scope_variant: scopeVariant } : definition,
+          t(($) => $.views.toast_saved),
+        ),
       [t, update],
     ),
     setVisibility: useCallback(

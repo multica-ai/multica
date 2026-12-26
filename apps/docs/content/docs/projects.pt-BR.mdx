@@ -19,7 +19,7 @@ Um trabalho que cabe em uma única tarefa não precisa de projeto. Projetos faze
 | **Prioridade** | `urgent` (Urgente), `high` (Alta), `medium` (Média), `low` (Baixa) ou `none` (Nenhuma). |
 | **Líder** | Um membro ou um agente — quem coordena o projeto. |
 | **Acesso** | Todo o espaço de trabalho ou apenas membros do projeto. Consulte [Projetos privados](#private-projects). |
-| **Datas de início e entrega** | Período planejado do projeto. |
+| **Datas de início e entrega** | Período planejado do projeto. Na web e no Desktop, escolha o dia no calendário ou digite `in 2 weeks` acima dele, confira a prévia e pressione `Enter`. |
 | **Tarefas e progresso** | O trabalho contido no projeto e quanto dele já foi concluído. |
 | **Recursos** | Repositórios do GitHub vinculados ou diretórios locais em computadores específicos. |
 | **Fluxo de trabalho** | As etapas que as tarefas seguem e quem assume em cada etapa. |
@@ -40,7 +40,7 @@ Abrir um projeto exibe três abas:
 
 A última aba aberta é lembrada por projeto neste dispositivo; projetos ainda sem tarefas abrem em **Visão geral**.
 
-A barra lateral direita fica disponível em todas as abas: **Propriedades**, **Progresso** (contagem de concluídas em relação às tarefas no escopo, barra segmentada de concluídas e em andamento, gráfico de progresso semanal e previsão de conclusão baseada no ritmo das últimas 4 semanas assim que houver histórico suficiente), **Detalhamento** (alterne entre **Responsável** e **Etiqueta**; selecionar uma linha abre **Tarefas** filtrada por aquele recorte) e **Atividade recente**, com **Ver tudo** abrindo a aba **Atividade**.
+A barra lateral direita fica disponível em todas as abas: **Propriedades** e **Atividade recente**, com **Ver tudo** abrindo a aba **Atividade**. Para filtrar por responsável ou etiqueta, use diretamente os filtros da aba **Tarefas**.
 
 ## Projetos e tarefas
 
@@ -52,7 +52,7 @@ O progresso do projeto é calculado automaticamente a partir das tarefas vincula
 progress = issues in the done category ÷ (all issues in the project − issues in the closed category)
 ```
 
-Entre os status integrados, `done` (Concluído) conta como concluído e `cancelled` (Cancelado) entra na categoria fechado. Uma tarefa fechada saiu do escopo do projeto, então não conta nem como concluída nem no total; o projeto exibe quantas foram canceladas ao lado do progresso. Status personalizados seguem sua categoria. A porcentagem é arredondada para baixo, portanto 100% significa que todas as tarefas ainda no escopo foram concluídas. Um projeto sem tarefas no escopo mostra 0%.
+Entre os status integrados, `done` (Concluído) conta como concluído e `cancelled` (Cancelado) entra na categoria fechado. Uma tarefa fechada saiu do escopo do projeto, então não conta nem como concluída nem no total. Status personalizados seguem sua categoria. A porcentagem é arredondada para baixo, portanto 100% significa que todas as tarefas ainda no escopo foram concluídas. Quando um projeto não tem tarefas no escopo, a lista de projetos omite o progresso.
 
 O status do projeto e o status das tarefas são independentes: concluir todas as tarefas não altera o projeto para `completed`, e mudar o status do projeto não altera suas tarefas em lote.
 
@@ -83,10 +83,15 @@ O líder pode ser um membro ou um agente; um membro que seja líder também pode
 
 O **Acesso** de um projeto é **Todo o espaço de trabalho** ou **Somente membros do projeto**. Um projeto privado — junto com suas tarefas, comentários e anexos — só fica visível para quem está na lista de membros dele. Para todos os demais, ele não aparece em listas nem na busca, e um link direto abre como não encontrado.
 
+<Callout type="info">
+**Multica Cloud**: projetos privados exigem o plano Business ou Scale. Sem um deles, os projetos privados existentes continuam funcionando e você pode remover membros ou mudar o acesso desses projetos para **Todo o espaço de trabalho**, mas não pode tornar um projeto privado nem adicionar membros à lista dele. Veja [Planos e faturamento](/billing#business-features).
+</Callout>
+
 ### Quem pode ver um projeto privado
 
 - **Apenas as pessoas na lista de membros, e ninguém mais.** O cargo no espaço de trabalho não libera acesso: um `owner` ou `admin` que não esteja na lista não vê o projeto. Eles podem ser adicionados à lista como qualquer pessoa e também removidos dela.
 - **Agentes** seguem as pessoas para quem trabalham. Uma execução de agente só enxerga um projeto privado quando tanto quem disparou a execução quanto o proprietário do agente estão na lista. Uma tarefa em um projeto privado só pode ser atribuída a um agente cujo proprietário esteja na lista.
+- **A perda de acesso vale na hora.** Quando alguém é removido da lista, ou um projeto se torna privado sem essa pessoa, as páginas que ela tem abertas passam a mostrar que o projeto não foi encontrado. As execuções na fila que dependem do acesso dela são canceladas e mostram **Acesso ao projeto perdido**; as que já começaram não são canceladas.
 - Um membro que sai do espaço de trabalho sai automaticamente de todos os projetos privados dele.
 
 <Callout type="info">

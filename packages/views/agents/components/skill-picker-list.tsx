@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { Search } from "@multica/ui/icons";
 import { SkillIcon } from "../../skills/lib/skill-icon";
+import { SkillRestrictedMarker } from "../../skills/components/skill-restricted-marker";
 import type { SkillSummary } from "@multica/core/types";
 import { Checkbox } from "@multica/ui/components/ui/checkbox";
 import { Input } from "@multica/ui/components/ui/input";
@@ -111,7 +112,7 @@ export function SkillPickerList({
                 onClick={() => onToggle(skill)}
                 aria-pressed={isSelected}
                 className={cn(
-                  "flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left transition-colors",
+                  "flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left transition-colors",
                   isSelected ? "bg-accent" : "hover:bg-accent/50",
                 )}
               >
@@ -125,7 +126,10 @@ export function SkillPickerList({
                 />
                 <SkillIcon className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
                 <div className="min-w-0 flex-1">
-                  <div className="truncate text-body font-medium">{skill.name}</div>
+                  <div className="flex min-w-0 items-center gap-1.5">
+                    <span className="truncate text-body font-medium">{skill.name}</span>
+                    <SkillRestrictedMarker skill={skill} />
+                  </div>
                   {skill.description ? (
                     <div className="truncate text-caption text-muted-foreground">
                       {skill.description}

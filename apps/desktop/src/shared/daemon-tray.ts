@@ -1,28 +1,14 @@
 import type {
-  DaemonStatus,
   DaemonTaskKind,
   DaemonTaskPhase,
   DaemonTaskSummary,
 } from "./daemon-types";
-import type { UpdaterDownloadState } from "./updater-types";
 import { parseWorkspaceSlug, parseWorkspaceWindowPath } from "./workspace-window";
 
 export const TRAY_ACTIVE_TASKS_REPORT_CHANNEL = "tray:active-tasks:report";
-export const TRAY_CANCEL_TASK_CHANNEL = "tray:cancel-task";
-export const TRAY_CANCEL_TASK_RESULT_CHANNEL = "tray:cancel-task:result";
-
-export const TRAY_POPOVER_WINDOW_ARG = "--multica-tray-popover";
-export const TRAY_POPOVER_GET_STATE_CHANNEL = "tray-popover:get-state";
-export const TRAY_POPOVER_STATE_CHANNEL = "tray-popover:state";
-export const TRAY_POPOVER_ACTION_CHANNEL = "tray-popover:action";
-export const TRAY_POPOVER_RESIZE_CHANNEL = "tray-popover:resize";
-export const TRAY_POPOVER_HIDE_CHANNEL = "tray-popover:hide";
-
-export const TRAY_POPOVER_WIDTH = 356;
-export const TRAY_POPOVER_MIN_HEIGHT = 160;
-export const TRAY_POPOVER_MAX_HEIGHT = 560;
 
 export const MAX_TRAY_ACTIVE_TASKS = 5;
+export const MAX_TRAY_RECENT_TASKS = 5;
 const MAX_REPORTED_TASKS = 10;
 const MAX_LABEL_LENGTH = 100;
 
@@ -39,41 +25,6 @@ export interface TrayActiveTaskSummary {
   startedAt?: string;
   completedAt?: string;
   durationMs?: number;
-}
-
-export interface TrayPopoverState {
-  appName: string;
-  locale: string;
-  isDark: boolean;
-  status: DaemonStatus;
-  activeCount: number;
-  activeTasks: TrayActiveTaskSummary[];
-  recentTasks: TrayActiveTaskSummary[];
-  unreadInboxCount: number;
-  updateState: UpdaterDownloadState;
-  canStopTask: boolean;
-}
-
-export type TrayPopoverAction =
-  | { type: "focus-app" }
-  | { type: "open-task"; task: TrayActiveTaskSummary }
-  | { type: "stop-task"; taskId: string; workspaceSlug?: string }
-  | { type: "new-issue" }
-  | { type: "open-inbox" }
-  | { type: "open-daemon-settings" }
-  | { type: "open-daemon-logs" }
-  | { type: "new-workspace-window" }
-  | { type: "start-daemon" }
-  | { type: "restart-daemon" }
-  | { type: "stop-daemon" }
-  | { type: "check-for-updates" }
-  | { type: "install-update" }
-  | { type: "quit" };
-
-export interface TrayCancelTaskPayload {
-  requestId: string;
-  taskId: string;
-  workspaceSlug?: string;
 }
 
 function clampString(value: unknown, maxLen: number): string {
@@ -222,60 +173,4 @@ export function mergeDaemonAndRendererTasks(
     });
   }
   return [...rendererTasks];
-}
-
-export interface RectLike {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-}
-
-/**
- * Compute screen coordinates for the tray popover anchored to the tray icon
- * while clamping inside the display's workArea (supports top menu bar on macOS
- * and top/bottom/side taskbars on Windows/Linux).
- */
-export function calculateTrayPopoverBounds(options: {
-  trayBounds: RectLike;
-  workArea: RectLike;
-  width: number;
-  height: number;
-  platform: NodeJS.Platform;
-}): { x: number; y: number } {
-  const { trayBounds, workArea, width, height, platform } = options;
-  const margin = 8;
-  const gap = 6;
-
-  // Center horizontally under/over the tray icon; if trayBounds is degenerate
-  // (e.g. certain Linux trays report 0x0), anchor to top-right of workArea.
-  const hasBounds = trayBounds.width > 0 || trayBounds.height > 0;
-  let x = hasBounds
-    ? Math.round(trayBounds.x + trayBounds.width / 2 - width / 2)
-    : workArea.x + workArea.width - width - margin;
-
-  const minX = workArea.x + margin;
-  const maxX = Math.max(minX, workArea.x + workArea.width - width - margin);
-  x = Math.min(Math.max(x, minX), maxX);
-
-  let y: number;
-  if (!hasBounds) {
-    y = workArea.y + margin;
-  } else if (platform === "darwin") {
-    y = Math.round(trayBounds.y + trayBounds.height + gap);
-  } else {
-    // Place below if tray is in the upper half of the display, else above.
-    const trayMidY = trayBounds.y + trayBounds.height / 2;
-    const workMidY = workArea.y + workArea.height / 2;
-    y =
-      trayMidY <= workMidY
-        ? Math.round(trayBounds.y + trayBounds.height + gap)
-        : Math.round(trayBounds.y - height - gap);
-  }
-
-  const minY = workArea.y + margin;
-  const maxY = Math.max(minY, workArea.y + workArea.height - height - margin);
-  y = Math.min(Math.max(y, minY), maxY);
-
-  return { x, y };
 }

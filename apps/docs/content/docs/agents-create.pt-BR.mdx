@@ -23,10 +23,12 @@ Na página **Agentes** do espaço de trabalho, clique em **Novo agente** e siga 
 
 **Configure o agente.** Preencha nome, descrição, instruções, skills, modelo e Acesso. Para não escrever tudo do zero, clique em **Deixar a IA escrever**: o rascunho atual é enviado ao Agent Builder, que faz perguntas sobre os detalhes principais em uma conversa e completa a configuração. O botão aparece apenas quando o runtime selecionado está online e não é um runtime em nuvem. Enquanto conversa com o Builder, você pode editar o rascunho ao lado da conversa a qualquer momento.
 
+O robô em pixel art da prévia continua como avatar ao criar o agente ou mudar seu nome. Clique no avatar para enviar uma imagem ou escolher um emoji. Se remover essa escolha antes de criar o agente, o robô original reaparecerá.
+
 </Step>
 <Step>
 
-**Clique em Criar agente.** A tela de conclusão mostra em qual runtime o agente executa e exibe atalhos para o próximo passo: atribuir a primeira tarefa, mencioná-lo em uma tarefa ou adicioná-lo a um squad.
+**Clique em Criar agente.** A tela de conclusão mostra em qual runtime o agente executa e exibe atalhos para o próximo passo: atribuir a primeira tarefa, conversar com ele, mencioná-lo em uma tarefa ou adicioná-lo a um squad.
 
 </Step>
 </Steps>
@@ -37,7 +39,7 @@ Na página **Agentes** do espaço de trabalho, clique em **Novo agente** e siga 
 
 Criar um agente exige apenas duas informações:
 
-- **Nome** — precisa ser único no espaço de trabalho.
+- **Nome** — precisa ser único entre os agentes não arquivados do espaço de trabalho. Um agente arquivado não reserva o nome.
 - **Runtime** — o ambiente que executa as tarefas na prática.
 
 Todos os outros campos podem começar com o padrão e ser ajustados após a criação. Por padrão, apenas quem criou o agente pode executá-lo.
@@ -102,7 +104,7 @@ O **Acesso** decide quais membros podem executar este agente (atribuir, menciona
 |---|---|
 | **Somente eu** | Apenas você pode executar. É o padrão. |
 | **Todo o espaço de trabalho** | Membros com a função `owner`, `admin` ou `member`. |
-| **Pessoas específicas** | Apenas você e os membros selecionados podem executar. |
+| **Pessoas específicas** | Apenas você e os membros selecionados podem executar. No Multica Cloud, isso exige o plano Business ou Scale; veja [Planos e faturamento](/billing#business-features). |
 
 ![Configurações de acesso: Somente eu, Todo o espaço de trabalho, Pessoas específicas](/images/docs/agent-access-settings.webp)
 
@@ -120,7 +122,7 @@ Na página de detalhes do agente, você pode continuar ajustando:
 | **Variáveis de ambiente** | Injeta variáveis quando a ferramenta de código com IA inicia. |
 | **Argumentos personalizados** | Anexados item por item aos argumentos de CLI da ferramenta de código com IA. |
 | **MCP** | Configura servidores MCP para ferramentas de código com IA que oferecem suporte: adicione um exclusivo para este agente ou escolha entre os servidores MCP compartilhados do espaço de trabalho. |
-| **Mensageria** | Conecta este agente a plataformas de chat como Feishu, Slack, DingTalk, WeCom ou Telegram. |
+| **Mensageria** | Conecta este agente a plataformas de chat como Feishu, Slack, DingTalk, WeCom (apenas em instalações auto-hospedadas) ou Telegram. |
 
 O daemon que hospeda o runtime também tem um limite global de concorrência (padrão 20); a concorrência efetiva é o menor dos dois valores.
 
@@ -160,16 +162,16 @@ A aba **MCP** do agente lista os servidores MCP disponíveis em três grupos:
 | **Da biblioteca do espaço de trabalho** | Servidores compartilhados do espaço de trabalho atribuídos a este agente; veja a próxima seção. |
 | **Herdados do runtime** | Configuração do próprio usuário na ferramenta de código com IA na máquina do runtime, somente leitura. Só pode ser lida enquanto um runtime local está online. |
 
-Quando há conflito de nomes, a entrada própria do agente prevalece sobre um servidor atribuído do espaço de trabalho, e ambos prevalecem sobre um servidor do runtime com o mesmo nome. A entrada preterida aparece marcada como **Substituído** ou **Substituído pelo Multica**.
+Quando há conflito de nomes, a entrada própria do agente prevalece sobre um servidor atribuído do espaço de trabalho, e ambos prevalecem sobre um servidor do runtime com o mesmo nome. A entrada preterida aparece marcada como **Substituído** ou **Substituído pelo Multica**. O Antigravity é a exceção: o servidor dele prevalece sobre um servidor do Multica com o mesmo nome, então o servidor do runtime aparece marcado como **Conflito de nome** e a execução falha antes de começar; veja [Configuração local de MCP](/daemon-runtimes#local-mcp).
 
 ### Servidores MCP compartilhados do espaço de trabalho [#shared-workspace-mcp-servers]
 
-Quando vários agentes precisam do mesmo servidor MCP, você não precisa informar URL e token em cada um deles. Um `owner` ou `admin` do espaço de trabalho adiciona o servidor uma única vez em **Configurações → Servidores MCP** e depois o atribui aos agentes que precisam dele.
+Quando vários agentes precisam do mesmo servidor MCP, você não precisa informar URL e token em cada um deles. Um `owner` ou `admin` do espaço de trabalho adiciona o servidor uma única vez em **Configurações → Ferramentas MCP compartilhadas** e depois o atribui aos agentes que precisam dele.
 
 <Steps>
 <Step>
 
-Um administrador abre **Configurações → Servidores MCP**, clica em **Adicionar servidor** e preenche o nome e a configuração.
+Um administrador abre **Configurações → Ferramentas MCP compartilhadas**, clica em **Adicionar servidor** e preenche o nome e a configuração.
 
 </Step>
 <Step>
@@ -184,7 +186,7 @@ Cada atribuição tem sua própria chave de ativação, permitindo desativar um 
 </Step>
 </Steps>
 
-Na lista **Configurações → Servidores MCP**, cada servidor mostra "Usado por N agentes" ou "Não atribuído a nenhum agente". Tenha em mente:
+Na lista **Configurações → Ferramentas MCP compartilhadas**, cada servidor mostra "Usado por N agentes" ou "Não atribuído a nenhum agente". Tenha em mente:
 
 - **A configuração é somente escrita.** Depois de salva, URLs, comandos, cabeçalhos e valores de ambiente nunca mais são exibidos para ninguém, nem mesmo para proprietários. Para alterá-los, clique em **Substituir configuração** e informe uma nova configuração completa. Renomear mantém a configuração e todas as atribuições.
 - **Excluir afeta todos os agentes.** Remover um servidor em Configurações também o remove de todos os agentes aos quais estava atribuído, a partir da próxima execução de cada um. Para impedir que apenas um agente o utilize, desative ou remova o servidor na aba **MCP** daquele agente.

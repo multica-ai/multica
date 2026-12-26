@@ -7,7 +7,7 @@ const electronMock = vi.hoisted(() => {
     image: unknown;
     title: string;
     tooltip: string;
-    menu: unknown;
+    menu: { template: MenuItemConstructorOptions[] } | null;
     destroyed: boolean;
     listeners: Map<string, (...args: unknown[]) => void>;
     setImage: ReturnType<typeof vi.fn>;
@@ -24,7 +24,7 @@ const electronMock = vi.hoisted(() => {
     image: unknown;
     title = "";
     tooltip = "";
-    menu: unknown = null;
+    menu: { template: MenuItemConstructorOptions[] } | null = null;
     destroyed = false;
     listeners = new Map<string, (...args: unknown[]) => void>();
     setImage = vi.fn((img: unknown) => {
@@ -36,10 +36,10 @@ const electronMock = vi.hoisted(() => {
     setToolTip = vi.fn((tip: string) => {
       this.tooltip = tip;
     });
-    setContextMenu = vi.fn((menu: unknown) => {
+    setContextMenu = vi.fn((menu: { template: MenuItemConstructorOptions[] }) => {
       this.menu = menu;
     });
-    popUpContextMenu = vi.fn((menu: unknown) => {
+    popUpContextMenu = vi.fn((menu: { template: MenuItemConstructorOptions[] }) => {
       this.menu = menu;
     });
     destroy = vi.fn(() => {
@@ -83,15 +83,17 @@ vi.mock("electron", () => ({
 }));
 
 import {
-  calculateTrayPopoverBounds,
   mergeDaemonAndRendererTasks,
   sanitizeTrayActiveTasks,
   type TrayActiveTaskSummary,
 } from "../shared/daemon-tray";
 import {
   buildDaemonTrayMenuTemplate,
+  formatCompactDuration,
   resolveTrayVisualState,
   setupDaemonTray,
+  stopDaemonConfirmationOptions,
+  type BuildDaemonTrayMenuOptions,
 } from "./daemon-tray";
 
 beforeEach(() => {
@@ -103,11 +105,46 @@ beforeEach(() => {
 const SAMPLE_TASK: TrayActiveTaskSummary = {
   taskId: "task-1",
   agentName: "Lambda",
+  provider: "claude",
   identifier: "MUL-10800",
   title: "Desktop native menu & tray",
   workspaceSlug: "acme",
   path: "/acme/issues/MUL-10800",
 };
+
+function makeMenuOptions(
+  overrides: Partial<BuildDaemonTrayMenuOptions> = {},
+): BuildDaemonTrayMenuOptions {
+  return {
+    platform: "darwin",
+    appName: "Multica",
+    locale: "en",
+    status: {
+      state: "running",
+      deviceName: "MacBook Pro",
+      agents: ["claude", "codex"],
+      activeTaskCount: 0,
+    },
+    activeTasks: [],
+    recentTasks: [],
+    unreadInboxCount: 0,
+    updateState: { status: "idle" },
+    onFocusApp: vi.fn(),
+    onNewIssue: vi.fn(),
+    onOpenInbox: vi.fn(),
+    onOpenTask: vi.fn(),
+    onOpenDaemonLogs: vi.fn(),
+    onOpenDaemonSettings: vi.fn(),
+    onNewWorkspaceWindow: vi.fn(),
+    onStartDaemon: vi.fn(),
+    onRestartDaemon: vi.fn(),
+    onStopDaemon: vi.fn(),
+    onCheckForUpdates: vi.fn(),
+    onInstallUpdate: vi.fn(),
+    onQuit: vi.fn(),
+    ...overrides,
+  };
+}
 
 describe("sanitizeTrayActiveTasks", () => {
   it("validates workspace-scoped paths, deduplicates, and rejects cross-workspace paths", () => {
@@ -123,6 +160,7 @@ describe("sanitizeTrayActiveTasks", () => {
         ...SAMPLE_TASK,
         taskId: "task-2",
         agentName: "Emacs",
+        provider: undefined,
         title: "  Review   PR  ",
         identifier: "",
         path: "/acme/issues/MUL-10799",
@@ -245,9 +283,24 @@ describe("resolveTrayVisualState", () => {
   });
 });
 
+describe("formatCompactDuration", () => {
+  it("formats seconds, minutes, and hours cleanly", () => {
+    expect(formatCompactDuration(undefined)).toBe("");
+    expect(formatCompactDuration(0)).toBe("");
+    expect(formatCompactDuration(42_000)).toBe("42s");
+    expect(formatCompactDuration(84_000)).toBe("1m 24s");
+    expect(formatCompactDuration(120_000)).toBe("2m");
+    expect(formatCompactDuration(3_900_000)).toBe("1h 5m");
+  });
+});
+
 describe("buildDaemonTrayMenuTemplate", () => {
-  it("lists clickable active tasks, caps at 5, and exposes restart/stop when running", () => {
+  it("uses macOS section headers, sublabels, caps active tasks at 5, and passes activeCount to onStopDaemon", () => {
     const onOpenTask = vi.fn();
+    const onOpenDaemonLogs = vi.fn();
+    const onOpenDaemonSettings = vi.fn();
+    const onNewIssue = vi.fn();
+    const onOpenInbox = vi.fn();
     const onRestartDaemon = vi.fn();
     const onStopDaemon = vi.fn();
     const tasks: TrayActiveTaskSummary[] = Array.from({ length: 6 }, (_, i) => ({
@@ -255,65 +308,203 @@ describe("buildDaemonTrayMenuTemplate", () => {
       taskId: `task-${i + 1}`,
       identifier: `MUL-${10800 + i}`,
       path: `/acme/issues/MUL-${10800 + i}`,
+      ...(i === 1 ? { phase: "waiting_local_directory" as const } : {}),
     }));
 
-    const items = buildDaemonTrayMenuTemplate({
-      appName: "Multica",
-      locale: "en",
-      status: {
-        state: "running",
-        deviceName: "MacBook Pro",
-        agents: ["claude", "codex"],
-        activeTaskCount: 6,
-      },
-      activeTasks: tasks,
-      updateState: { status: "idle" },
-      onFocusApp: vi.fn(),
-      onOpenTask,
-      onOpenDaemonMonitor: vi.fn(),
-      onNewWorkspaceWindow: vi.fn(),
-      onStartDaemon: vi.fn(),
-      onRestartDaemon,
-      onStopDaemon,
-      onCheckForUpdates: vi.fn(),
-      onInstallUpdate: vi.fn(),
-      onQuit: vi.fn(),
-    });
+    const items = buildDaemonTrayMenuTemplate(
+      makeMenuOptions({
+        platform: "darwin",
+        status: {
+          state: "running",
+          deviceName: "MacBook Pro",
+          agents: ["claude", "codex"],
+          activeTaskCount: 6,
+        },
+        activeTasks: tasks,
+        unreadInboxCount: 3,
+        onOpenTask,
+        onOpenDaemonLogs,
+        onOpenDaemonSettings,
+        onNewIssue,
+        onOpenInbox,
+        onRestartDaemon,
+        onStopDaemon,
+      }),
+    );
 
+    // macOS section headers use native `type: "header"`.
+    expect(items[0]).toEqual({
+      type: "header",
+      label: "Local Daemon · MacBook Pro",
+    });
+    expect(
+      items.some((i) => i.type === "header" && i.label === "Active Tasks"),
+    ).toBe(true);
+
+    // Active task uses native sublabel on macOS and stays 1-click clickable.
     const firstTaskItem = items.find((i) => i.label?.includes("MUL-10800"));
-    expect(firstTaskItem).toBeDefined();
+    expect(firstTaskItem).toMatchObject({
+      label: "MUL-10800 · Desktop native menu & tray",
+      sublabel: "Lambda · claude",
+    });
+    const waitingTaskItem = items.find((i) => i.label?.includes("MUL-10801"));
+    expect(waitingTaskItem?.sublabel).toBe(
+      "Lambda · claude · Waiting for local directory",
+    );
+
+    // Caps at 5 + overflow link.
     expect(items.some((i) => i.label?.includes("MUL-10805"))).toBe(false);
-    expect(items.some((i) => i.label === "+1 more active…")).toBe(true);
+    const moreItem = items.find((i) => i.label === "+1 more active…");
+    expect(moreItem).toBeDefined();
+    moreItem?.click?.({} as Electron.MenuItem, undefined, {} as Electron.KeyboardEvent);
+    expect(onOpenDaemonLogs).toHaveBeenCalledTimes(1);
 
     firstTaskItem?.click?.({} as Electron.MenuItem, undefined, {} as Electron.KeyboardEvent);
     expect(onOpenTask).toHaveBeenCalledWith(tasks[0]);
+
+    // Quick actions & conditional Inbox unread row.
+    const newIssueItem = items.find((i) => i.label === "New Issue…");
+    const inboxItem = items.find((i) => i.label === "Inbox (3 unread)");
+    const logsItem = items.find((i) => i.label === "View Daemon Logs…");
+    const settingsItem = items.find((i) => i.label === "Daemon Settings…");
+    expect(newIssueItem).toBeDefined();
+    expect(inboxItem).toBeDefined();
+    expect(logsItem).toBeDefined();
+    expect(settingsItem).toBeDefined();
+
+    newIssueItem?.click?.({} as Electron.MenuItem, undefined, {} as Electron.KeyboardEvent);
+    inboxItem?.click?.({} as Electron.MenuItem, undefined, {} as Electron.KeyboardEvent);
+    settingsItem?.click?.({} as Electron.MenuItem, undefined, {} as Electron.KeyboardEvent);
+    expect(onNewIssue).toHaveBeenCalledTimes(1);
+    expect(onOpenInbox).toHaveBeenCalledTimes(1);
+    expect(onOpenDaemonSettings).toHaveBeenCalledTimes(1);
 
     const restartItem = items.find((i) => i.label === "Restart Local Daemon");
     const stopItem = items.find((i) => i.label === "Stop Local Daemon");
     restartItem?.click?.({} as Electron.MenuItem, undefined, {} as Electron.KeyboardEvent);
     stopItem?.click?.({} as Electron.MenuItem, undefined, {} as Electron.KeyboardEvent);
     expect(onRestartDaemon).toHaveBeenCalledTimes(1);
-    expect(onStopDaemon).toHaveBeenCalledTimes(1);
+    expect(onStopDaemon).toHaveBeenCalledWith(6);
+  });
+
+  it("renders Recent Runs submenu with completion/failure sublabels and hides unread inbox when 0", () => {
+    const onOpenTask = vi.fn();
+    const recentTasks: TrayActiveTaskSummary[] = [
+      {
+        taskId: "r-1",
+        agentName: "Lambda",
+        identifier: "MUL-10958",
+        title: "Add daemon health tests",
+        workspaceSlug: "acme",
+        path: "/acme/issues/MUL-10958",
+        phase: "completed",
+        durationMs: 84_000,
+      },
+      {
+        taskId: "r-2",
+        agentName: "Emacs",
+        identifier: "MUL-10912",
+        title: "CSV export formatting",
+        workspaceSlug: "acme",
+        path: "/acme/issues/MUL-10912",
+        phase: "failed",
+        durationMs: 42_000,
+      },
+      {
+        taskId: "r-3",
+        agentName: "Lambda",
+        title: "",
+        kind: "chat",
+        workspaceSlug: "acme",
+        path: "/acme/chat",
+        phase: "cancelled",
+      },
+    ];
+
+    const items = buildDaemonTrayMenuTemplate(
+      makeMenuOptions({
+        platform: "darwin",
+        locale: "zh-Hans",
+        recentTasks,
+        unreadInboxCount: 0,
+        onOpenTask,
+      }),
+    );
+
+    expect(items.some((i) => i.label?.includes("收件箱"))).toBe(false);
+
+    const recentItem = items.find((i) => i.label === "最近运行");
+    expect(recentItem).toBeDefined();
+    const submenu = recentItem?.submenu as MenuItemConstructorOptions[];
+    expect(submenu).toHaveLength(3);
+    expect(submenu[0]).toMatchObject({
+      label: "MUL-10958 · Add daemon health tests",
+      sublabel: "Lambda · 已完成 · 1m 24s",
+    });
+    expect(submenu[1]).toMatchObject({
+      label: "MUL-10912 · CSV export formatting",
+      sublabel: "Emacs · 失败 · 42s",
+    });
+    expect(submenu[2]).toMatchObject({
+      label: "对话会话",
+      sublabel: "Lambda · 已取消",
+    });
+
+    submenu[0]?.click?.({} as Electron.MenuItem, undefined, {} as Electron.KeyboardEvent);
+    expect(onOpenTask).toHaveBeenCalledWith(recentTasks[0]);
+  });
+
+  it("falls back to disabled headers and inline agent labels on Windows/Linux", () => {
+    const items = buildDaemonTrayMenuTemplate(
+      makeMenuOptions({
+        platform: "win32",
+        status: {
+          state: "running",
+          deviceName: "Workstation",
+          activeTaskCount: 1,
+        },
+        activeTasks: [SAMPLE_TASK],
+      }),
+    );
+
+    expect(items[0]).toEqual({
+      label: "Local Daemon · Workstation",
+      enabled: false,
+    });
+    const taskItem = items.find((i) => i.label?.includes("MUL-10800"));
+    expect(taskItem?.sublabel).toBeUndefined();
+    expect(taskItem?.label).toBe(
+      "MUL-10800 · Desktop native menu & tray  (Lambda · claude)",
+    );
+  });
+
+  it("places Sign In to Reconnect directly under status when auth_expired and hides unread inbox", () => {
+    const onFocusApp = vi.fn();
+    const items = buildDaemonTrayMenuTemplate(
+      makeMenuOptions({
+        status: { state: "auth_expired" },
+        unreadInboxCount: 5,
+        onFocusApp,
+      }),
+    );
+
+    const reconnectMatches = items.filter(
+      (i) => i.label === "Sign In to Reconnect…",
+    );
+    expect(reconnectMatches).toHaveLength(1);
+    expect(items[2]?.label).toBe("Sign In to Reconnect…");
+    expect(items.some((i) => i.label?.includes("Inbox"))).toBe(false);
+
+    items[2]?.click?.({} as Electron.MenuItem, undefined, {} as Electron.KeyboardEvent);
+    expect(onFocusApp).toHaveBeenCalledTimes(1);
   });
 
   it("disables lifecycle actions when daemon is externally managed (WSL2)", () => {
-    const items = buildDaemonTrayMenuTemplate({
-      appName: "Multica",
-      locale: "en",
-      status: { state: "running", externallyManaged: true },
-      activeTasks: [],
-      updateState: { status: "idle" },
-      onFocusApp: vi.fn(),
-      onOpenTask: vi.fn(),
-      onOpenDaemonMonitor: vi.fn(),
-      onNewWorkspaceWindow: vi.fn(),
-      onStartDaemon: vi.fn(),
-      onRestartDaemon: vi.fn(),
-      onStopDaemon: vi.fn(),
-      onCheckForUpdates: vi.fn(),
-      onInstallUpdate: vi.fn(),
-      onQuit: vi.fn(),
-    });
+    const items = buildDaemonTrayMenuTemplate(
+      makeMenuOptions({
+        status: { state: "running", externallyManaged: true },
+      }),
+    );
 
     expect(
       items.some(
@@ -326,23 +517,15 @@ describe("buildDaemonTrayMenuTemplate", () => {
   it("shows Start when stopped and Restart to Update when downloaded", () => {
     const onStartDaemon = vi.fn();
     const onInstallUpdate = vi.fn();
-    const items = buildDaemonTrayMenuTemplate({
-      appName: "Multica",
-      locale: "zh-Hans",
-      status: { state: "stopped" },
-      activeTasks: [],
-      updateState: { status: "downloaded", version: "0.15.0" },
-      onFocusApp: vi.fn(),
-      onOpenTask: vi.fn(),
-      onOpenDaemonMonitor: vi.fn(),
-      onNewWorkspaceWindow: vi.fn(),
-      onStartDaemon,
-      onRestartDaemon: vi.fn(),
-      onStopDaemon: vi.fn(),
-      onCheckForUpdates: vi.fn(),
-      onInstallUpdate,
-      onQuit: vi.fn(),
-    });
+    const items = buildDaemonTrayMenuTemplate(
+      makeMenuOptions({
+        locale: "zh-Hans",
+        status: { state: "stopped" },
+        updateState: { status: "downloaded", version: "0.15.0" },
+        onStartDaemon,
+        onInstallUpdate,
+      }),
+    );
 
     const startItem = items.find((i) => i.label === "启动本地 Daemon");
     const updateItem = items.find((i) => i.label === "重启以安装更新 (v0.15.0)…");
@@ -355,36 +538,126 @@ describe("buildDaemonTrayMenuTemplate", () => {
   });
 });
 
+describe("stopDaemonConfirmationOptions", () => {
+  it("builds a localized native confirmation dialog with Cancel as default", () => {
+    const en = stopDaemonConfirmationOptions("en", 2);
+    expect(en).toMatchObject({
+      type: "warning",
+      title: "Stop Local Daemon",
+      message: "2 tasks are currently running on this device.",
+      buttons: ["Cancel", "Stop Daemon"],
+      defaultId: 0,
+      cancelId: 0,
+    });
+
+    const zh = stopDaemonConfirmationOptions("zh-Hans", 1);
+    expect(zh).toMatchObject({
+      title: "停止本地 Daemon",
+      message: "当前有 1 个任务正在此设备上运行。",
+      buttons: ["取消", "仍然停止"],
+    });
+  });
+});
+
 describe("setupDaemonTray", () => {
-  it("syncs status, window tasks, and destroys cleanly on quit", () => {
+  const baseHandlers = () => ({
+    onFocusApp: vi.fn(),
+    onNewIssue: vi.fn(),
+    onOpenInbox: vi.fn(),
+    onOpenTask: vi.fn(),
+    onOpenDaemonLogs: vi.fn(),
+    onOpenDaemonSettings: vi.fn(),
+    onNewWorkspaceWindow: vi.fn(),
+    onStartDaemon: vi.fn(),
+    onRestartDaemon: vi.fn(),
+    onStopDaemon: vi.fn(),
+    onCheckForUpdates: vi.fn(),
+    onInstallUpdate: vi.fn(),
+    onQuit: vi.fn(),
+  });
+
+  it("attaches native setContextMenu on macOS without click overrides, deduplicates polls, and refreshes on unread inbox changes", () => {
     const controller = setupDaemonTray({
       platform: "darwin",
       appName: "Multica",
-      initialLocale: "en",
+      initialLocale: "zh-Hans",
       initialIsDark: false,
-      onFocusApp: vi.fn(),
-      onOpenTask: vi.fn(),
-      onOpenDaemonMonitor: vi.fn(),
-      onNewWorkspaceWindow: vi.fn(),
-      onStartDaemon: vi.fn(),
-      onRestartDaemon: vi.fn(),
-      onStopDaemon: vi.fn(),
-      onCheckForUpdates: vi.fn(),
-      onInstallUpdate: vi.fn(),
-      onQuit: vi.fn(),
+      ...baseHandlers(),
     });
 
     const tray = electronMock.instances[0]!;
     expect(tray).toBeDefined();
+    // Native macOS menu bar mode attaches setContextMenu directly and leaves
+    // click/right-click unhandled so NSStatusItem.menu handles both natively.
+    expect(tray.setContextMenu).toHaveBeenCalledTimes(1);
+    expect(tray.listeners.has("click")).toBe(false);
+    expect(tray.listeners.has("right-click")).toBe(false);
 
-    controller.setStatus({ state: "running", activeTaskCount: 1, agents: ["claude"] });
+    const runningStatus = {
+      state: "running" as const,
+      deviceName: "MacBook Pro",
+      agents: ["claude", "codex"],
+      activeTaskCount: 1,
+      activeTasks: [
+        {
+          taskId: "t-daemon-1",
+          agentName: "Lambda",
+          provider: "claude",
+          kind: "issue" as const,
+          title: "Fix macOS menu bar",
+          issueId: "issue-uuid",
+          issueIdentifier: "MUL-10965",
+          workspaceSlug: "multica-ai",
+          phase: "running" as const,
+          startedAt: "2026-12-10T09:00:00Z",
+        },
+      ],
+      recentTasks: [
+        {
+          taskId: "t-recent-1",
+          agentName: "Emacs",
+          provider: "codex",
+          kind: "issue" as const,
+          title: "Fix sidebar scroll",
+          issueId: "issue-uuid-2",
+          issueIdentifier: "MUL-10887",
+          workspaceSlug: "multica-ai",
+          phase: "completed" as const,
+          startedAt: "2026-12-10T08:50:00Z",
+          completedAt: "2026-12-10T08:52:00Z",
+          durationMs: 120_000,
+        },
+      ],
+    };
+
+    controller.setStatus(runningStatus);
+    expect(tray.setContextMenu).toHaveBeenCalledTimes(2);
     // Default showTaskCount is false: title stays empty.
     expect(tray.setTitle).not.toHaveBeenCalled();
 
-    // Turning showTaskCount on immediately shows the count; turning off clears it.
+    // Identical 5s background poll does not rebuild or replace the native menu.
+    controller.setStatus({ ...runningStatus });
+    expect(tray.setContextMenu).toHaveBeenCalledTimes(2);
+
+    // Turning showTaskCount on shows the count without rebuilding the menu.
     controller.setShowTaskCount(true);
     expect(tray.setTitle).toHaveBeenCalledWith("1", { fontType: "monospacedDigit" });
+    expect(tray.setContextMenu).toHaveBeenCalledTimes(2);
 
+    // Unread inbox update refreshes the native menu with the conditional Inbox item.
+    controller.setUnreadInboxCount(3);
+    expect(tray.setContextMenu).toHaveBeenCalledTimes(3);
+    expect(
+      tray.menu?.template.some((i) => i.label === "收件箱（3 条未读）"),
+    ).toBe(true);
+    expect(
+      tray.menu?.template.some((i) => i.label === "MUL-10965 · Fix macOS menu bar"),
+    ).toBe(true);
+    expect(
+      tray.menu?.template.some((i) => i.label === "最近运行"),
+    ).toBe(true);
+
+    // Clearing active tasks clears the macOS title.
     controller.setActiveTasksForWindow(101, [SAMPLE_TASK]);
     controller.clearWindowTasks(101);
     controller.setStatus({ state: "running", activeTaskCount: 0, agents: ["claude"] });
@@ -395,127 +668,24 @@ describe("setupDaemonTray", () => {
     expect(tray.destroy).toHaveBeenCalledTimes(1);
   });
 
-  it("wires left-click popover toggle, right-click quick menu, and merges daemon tasks", () => {
-    const onTogglePopover = vi.fn();
-    const onHidePopover = vi.fn();
-    const onStateChange = vi.fn();
-
-    const controller = setupDaemonTray({
-      platform: "darwin",
-      appName: "Multica",
-      initialLocale: "zh-Hans",
-      initialIsDark: true,
-      onFocusApp: vi.fn(),
-      onOpenTask: vi.fn(),
-      onOpenDaemonMonitor: vi.fn(),
-      onNewWorkspaceWindow: vi.fn(),
-      onStartDaemon: vi.fn(),
-      onRestartDaemon: vi.fn(),
-      onStopDaemon: vi.fn(),
-      onCheckForUpdates: vi.fn(),
-      onInstallUpdate: vi.fn(),
-      onQuit: vi.fn(),
-      onTogglePopover,
-      onHidePopover,
-      onStateChange,
-    });
-
-    const tray = electronMock.instances[0]!;
-    // In popover mode, setContextMenu must NOT be attached so left-click triggers popover.
-    expect(tray.setContextMenu).not.toHaveBeenCalled();
-
-    controller.setStatus({
-      state: "running",
-      deviceName: "MacBook Pro",
-      agents: ["claude", "codex"],
-      activeTaskCount: 1,
-      activeTasks: [
-        {
-          taskId: "t-daemon-1",
-          agentName: "Lambda",
-          provider: "claude",
-          kind: "issue",
-          title: "Optimize menu bar",
-          issueId: "issue-uuid",
-          issueIdentifier: "MUL-10894",
-          workspaceSlug: "multica-ai",
-          phase: "running",
-          startedAt: "2026-12-09T14:00:00Z",
-        },
-      ],
-      recentTasks: [
-        {
-          taskId: "t-recent-1",
-          agentName: "Emacs",
-          provider: "codex",
-          kind: "issue",
-          title: "Fix sidebar scroll",
-          issueId: "issue-uuid-2",
-          issueIdentifier: "MUL-10887",
-          workspaceSlug: "multica-ai",
-          phase: "completed",
-          startedAt: "2026-12-09T13:50:00Z",
-          completedAt: "2026-12-09T13:52:00Z",
-          durationMs: 120_000,
-        },
-      ],
-    });
-    controller.setUnreadInboxCount(3);
-    controller.setCanStopTask(true);
-
-    const state = controller.getPopoverState();
-    expect(state.activeCount).toBe(1);
-    expect(state.activeTasks[0]).toMatchObject({
-      taskId: "t-daemon-1",
-      identifier: "MUL-10894",
-      title: "Optimize menu bar",
-      path: "/multica-ai/issues/MUL-10894",
-      provider: "claude",
-    });
-    expect(state.recentTasks[0]).toMatchObject({
-      taskId: "t-recent-1",
-      identifier: "MUL-10887",
-      phase: "completed",
-    });
-    expect(state.unreadInboxCount).toBe(3);
-    expect(state.canStopTask).toBe(true);
-
-    const clickBounds = { x: 800, y: 0, width: 28, height: 24 };
-    tray.listeners.get("click")?.({}, clickBounds);
-    expect(onTogglePopover).toHaveBeenCalledWith(clickBounds);
-
-    tray.listeners.get("right-click")?.();
-    expect(onHidePopover).toHaveBeenCalledTimes(1);
-    expect(tray.popUpContextMenu).toHaveBeenCalledTimes(1);
-  });
-
-  it("keeps native context menu and focus-on-click on Linux/Windows when popover is disabled", () => {
-    const onFocusApp = vi.fn();
+  it("keeps native context menu and focus-on-click on Linux/Windows", () => {
+    const handlers = baseHandlers();
     setupDaemonTray({
       platform: "linux",
       appName: "Multica",
       initialLocale: "en",
       initialIsDark: false,
-      onFocusApp,
-      onOpenTask: vi.fn(),
-      onOpenDaemonMonitor: vi.fn(),
-      onNewWorkspaceWindow: vi.fn(),
-      onStartDaemon: vi.fn(),
-      onRestartDaemon: vi.fn(),
-      onStopDaemon: vi.fn(),
-      onCheckForUpdates: vi.fn(),
-      onInstallUpdate: vi.fn(),
-      onQuit: vi.fn(),
+      ...handlers,
     });
 
     const tray = electronMock.instances[0]!;
     expect(tray.setContextMenu).toHaveBeenCalled();
     tray.listeners.get("click")?.();
-    expect(onFocusApp).toHaveBeenCalledTimes(1);
+    expect(handlers.onFocusApp).toHaveBeenCalledTimes(1);
   });
 });
 
-describe("mergeDaemonAndRendererTasks & calculateTrayPopoverBounds", () => {
+describe("mergeDaemonAndRendererTasks", () => {
   it("prefers daemon tasks and falls back to renderer tasks when daemon tasks are absent", () => {
     expect(mergeDaemonAndRendererTasks(undefined, [SAMPLE_TASK])).toEqual([SAMPLE_TASK]);
 
@@ -541,29 +711,5 @@ describe("mergeDaemonAndRendererTasks & calculateTrayPopoverBounds", () => {
       identifier: "MUL-10800",
       provider: "claude",
     });
-  });
-
-  it("anchors below menu bar on macOS, above taskbar on Windows, and clamps inside workArea", () => {
-    // macOS top right corner — clamped to right margin.
-    expect(
-      calculateTrayPopoverBounds({
-        trayBounds: { x: 1410, y: 0, width: 24, height: 24 },
-        workArea: { x: 0, y: 25, width: 1440, height: 875 },
-        width: 356,
-        height: 320,
-        platform: "darwin",
-      }),
-    ).toEqual({ x: 1076, y: 33 });
-
-    // Windows bottom taskbar — placed above tray bounds.
-    expect(
-      calculateTrayPopoverBounds({
-        trayBounds: { x: 1200, y: 860, width: 24, height: 40 },
-        workArea: { x: 0, y: 0, width: 1440, height: 860 },
-        width: 356,
-        height: 300,
-        platform: "win32",
-      }),
-    ).toEqual({ x: 1034, y: 552 });
   });
 });

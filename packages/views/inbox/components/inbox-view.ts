@@ -15,14 +15,25 @@ export type InboxView = "inbox" | "archived";
 
 export const ARCHIVED_VIEW_PARAM = "archived";
 export const SNOOZED_VIEW_PARAM = "snoozed";
+export const WAITING_VIEW_PARAM = "waiting";
 
 /**
  * The Inbox page's tab, from its `?view=`. The URL carries it so a refresh, a
  * back/forward step, or a phone's detail-back returns to the tab the user was
- * actually in.
+ * actually in. Only a page that has the Waiting tab (`hasWaiting`) opens it;
+ * elsewhere its URL is the live Inbox.
  */
-export function inboxTabFromParam(view: string | null): InboxTab {
-  return view === ARCHIVED_VIEW_PARAM ? "archived" : view === SNOOZED_VIEW_PARAM ? "snoozed" : "inbox";
+export function inboxTabFromParam(view: string | null, hasWaiting = false): InboxTab {
+  switch (view) {
+    case ARCHIVED_VIEW_PARAM:
+      return "archived";
+    case SNOOZED_VIEW_PARAM:
+      return "snoozed";
+    case WAITING_VIEW_PARAM:
+      return hasWaiting ? "waiting" : "inbox";
+    default:
+      return "inbox";
+  }
 }
 
 /**

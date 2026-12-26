@@ -5,6 +5,7 @@ import { Markdown } from "@tiptap/markdown";
 import { TaskItem, TaskList } from "@tiptap/extension-list";
 import { Table, TableCell, TableHeader, TableRow } from "@tiptap/extension-table";
 import { ImageExtension } from "./index";
+import { FileCardExtension } from "./file-card";
 import { CodeBlockExtension } from "./code-block";
 import { codeLowlight } from "../syntax-highlight";
 import {
@@ -38,6 +39,7 @@ function makeEditor(markdown: string) {
       TableHeader,
       TableCell,
       ImageExtension,
+      FileCardExtension,
       Markdown,
       SuggestionTriggerArmingExtension,
     ],
@@ -218,5 +220,41 @@ describe("insertBlock", () => {
     await vi.waitFor(() =>
       expect(md(editor)).toBe("![shot.png](https://app.test/api/attachments/att-1/download)"),
     );
+  });
+
+  it("uploads multiple picked non-image files in order via /file", async () => {
+    const editor = makeEditor("");
+    const docxMime =
+      "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+    const files = [
+      new File(["1"], "report-1.docx", { type: docxMime }),
+      new File(["2"], "report-2.docx", { type: docxMime }),
+    ];
+    let seq = 0;
+    const upload = vi.fn(async (file: File) => {
+      const id = ++seq;
+      return {
+        id: `att-${id}`,
+        filename: file.name,
+        content_type: file.type,
+        link: `https://files.test/att-${id}`,
+        markdownLink: `https://app.test/api/attachments/att-${id}/download`,
+      };
+    });
+    insertBlock(editor, typedSlash(editor, "file"), "file", {
+      upload: upload as never,
+      pick: async (accept) => {
+        expect(accept).toBeUndefined();
+        return files;
+      },
+    });
+    await vi.waitFor(() => expect(upload).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => {
+      const output = md(editor);
+      expect(output).toContain("!file[report-1.docx](https://app.test/api/attachments/att-1/download)");
+      expect(output).toContain("!file[report-2.docx](https://app.test/api/attachments/att-2/download)");
+    });
+    const output = md(editor);
+    expect(output.indexOf("report-1.docx")).toBeLessThan(output.indexOf("report-2.docx"));
   });
 });

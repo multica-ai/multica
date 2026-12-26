@@ -7,6 +7,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
 // setWorkspaceDeleteLockTimeoutForTest is a package-private hook used only by
@@ -22,7 +24,7 @@ func setWorkspaceDeleteLockTimeoutForTest(t *testing.T, v time.Duration) {
 func createDeleteLockTestWorkspace(t *testing.T, slug string) string {
 	t.Helper()
 	ctx := context.Background()
-	_, _ = testPool.Exec(ctx, `DELETE FROM workspace WHERE slug = $1`, slug)
+	_, _ = testPool.Exec(ctx, testutil.DeleteWorkspaceBySlug, slug)
 
 	var wsID string
 	if err := testPool.QueryRow(ctx, `
@@ -33,7 +35,7 @@ RETURNING id
 		t.Fatalf("create workspace: %v", err)
 	}
 	t.Cleanup(func() {
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM workspace WHERE id = $1`, wsID)
+		_, _ = testPool.Exec(context.Background(), testutil.DeleteWorkspaceByID, wsID)
 	})
 
 	if _, err := testPool.Exec(ctx, `

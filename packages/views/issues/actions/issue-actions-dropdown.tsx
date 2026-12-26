@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type MouseEvent, type ReactElement } from "react";
+import { useState, type MouseEvent, type ReactElement, type ReactNode } from "react";
 import type { Issue } from "@multica/core/types";
 import {
   DropdownMenu,
@@ -30,6 +30,8 @@ interface IssueActionsDropdownProps {
   /** Open state shared with a right-click surface, which opens this same
    *  menu at the cursor via `openAtPointer`. */
   rowMenu?: ReturnType<typeof useRowMenu>;
+  /** Optional items prepended above the issue actions (e.g. Inbox notification actions). */
+  leadingItems?: ReactNode;
 }
 
 /**
@@ -55,6 +57,7 @@ export function IssueActionsDropdown({
   archivedInboxItemId,
   onShowInSidebar,
   rowMenu,
+  leadingItems,
 }: IssueActionsDropdownProps) {
   const actions = useIssueActions(issue);
   const [ownOpen, setOwnOpen] = useState(false);
@@ -71,8 +74,9 @@ export function IssueActionsDropdown({
       <DropdownMenuContent
         align={atPoint ? "start" : align}
         anchor={rowMenu?.anchor}
-        className="w-auto"
+        className="w-auto min-w-56 max-w-80"
       >
+        {leadingItems}
         <IssueActionsMenuItems
           issue={issue}
           actions={actions}

@@ -46,7 +46,15 @@ export interface DaemonTaskSummary {
   durationMs?: number;
 }
 
+export interface CodexHookSetting {
+  enabled: boolean;
+  managed: boolean;
+}
+
 export interface DaemonStatus {
+  /** Actual startup value reported by the local daemon, absent on older builds. */
+  codexInheritUserHooks?: boolean;
+  codexHooksEnvOverride?: boolean;
   state: DaemonState;
   pid?: number;
   uptime?: string;
@@ -76,11 +84,21 @@ export interface DaemonStatus {
    * never disables the toggles for a normally-managed native daemon. See #3916.
    */
   externallyManaged?: boolean;
+  /**
+   * True on a non-running status when the last daemon seen for this profile
+   * was externally managed and has stopped answering /health. A display hint
+   * only: the runtime card keeps the managed-outside note and labels Start as
+   * starting the local daemon. Unlike `externallyManaged`, it does not lock
+   * lifecycle controls or settings. Cleared by a local start/restart or a
+   * profile change.
+   */
+  externalDaemonObserved?: boolean;
 }
 
 export interface DaemonPrefs {
   autoStart: boolean;
   autoStop: boolean;
+  confirmQuitWhenIdle: boolean;
   /** macOS menu bar: show active task count beside the icon. Defaults to false. */
   showTrayTaskCount?: boolean;
 }
@@ -276,13 +294,24 @@ export interface StorageCleanResponse {
   errors?: string[];
 }
 
+/**
+ * Expected Storage failures the main process detects itself. The renderer maps
+ * these to localized copy; `error` stays as the English detail for logs and
+ * for unexpected daemon / CLI / OS failures, which carry no code.
+ */
+export type StorageErrorCode = "daemon_unavailable" | "daemon_stopped" | "reveal_rejected";
+
 export type StorageFetchResult =
   | { ok: true; report: StorageReport; source: "daemon" | "cli" }
-  | { ok: false; error: string };
+  | { ok: false; error: string; code?: StorageErrorCode };
 
 export type StorageCleanResult =
   | { ok: true; result: StorageCleanResponse }
-  | { ok: false; error: string };
+  | { ok: false; error: string; code?: StorageErrorCode };
+
+export type StorageRevealResult =
+  | { ok: true }
+  | { ok: false; error: string; code?: StorageErrorCode };
 
 export function formatStorageBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";

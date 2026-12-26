@@ -11,6 +11,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/realtime"
 	"github.com/multica-ai/multica/server/internal/service"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -72,8 +73,8 @@ func setupRerunTestFixture(t *testing.T) (string, string, string) {
 func cleanupRerunFixture(t *testing.T, issueID string) {
 	t.Helper()
 	ctx := context.Background()
-	testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID)
-	testPool.Exec(ctx, `DELETE FROM issue WHERE id = $1`, issueID)
+	testPool.Exec(ctx, testutil.DeleteTasksWhere(`issue_id = $1`), issueID)
+	testPool.Exec(ctx, testutil.DeleteIssueByID, issueID)
 }
 
 // TestGetLastTaskSessionExcludesPoisonedFailures asserts that the
@@ -796,8 +797,8 @@ func TestRerunIssueTargetsSourceTaskAgent(t *testing.T) {
 		t.Fatalf("create secondary agent: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE agent_id = $1`, secondaryAgentID)
-		testPool.Exec(ctx, `DELETE FROM agent WHERE id = $1`, secondaryAgentID)
+		testPool.Exec(ctx, testutil.DeleteTasksWhere(`agent_id = $1`), secondaryAgentID)
+		testPool.Exec(ctx, testutil.DeleteAgentByID, secondaryAgentID)
 	})
 
 	// Insert a failed past task on this issue under the secondary agent —
