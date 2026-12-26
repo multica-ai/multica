@@ -87,8 +87,8 @@ type deliveryOutcome int
 const (
 	// deliveryAccepted — the provider returned a message id.
 	deliveryAccepted deliveryOutcome = iota
-	// deliveryRefused — the provider answered and refused. Nothing is in the
-	// chat, so the send may be attempted again.
+	// deliveryRefused — the provider answered and refused, or was never
+	// reached. Nothing is in the chat, so the send may be attempted again.
 	deliveryRefused
 	// deliveryUnknown — no answer came back. The message may be in the chat.
 	deliveryUnknown
@@ -255,7 +255,7 @@ func classifySend(err error) deliveryOutcome {
 	switch {
 	case err == nil:
 		return deliveryAccepted
-	case isDefiniteRejection(err):
+	case isDefiniteRejection(err), isUnsent(err):
 		return deliveryRefused
 	default:
 		return deliveryUnknown
