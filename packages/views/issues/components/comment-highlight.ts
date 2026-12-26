@@ -1,40 +1,50 @@
 /**
- * Flush left-border highlight for jumped-to comments (Inbox landing, deep
- * links, quote/rail jumps, and run targets). Directly illuminates the target
- * comment's own left edge with a crisp straight 2px vertical line (never
- * curving into card corners) so there is no double-line seam against the card
- * border, and keeps the card surface untinted so body copy, inline code, and
- * sticky headers stay clean.
- *
- * Motion: fast 150ms fade-in (`UI_MOTION_DURATION.fast`) when
- * `data-comment-highlighted="true"` turns on, gentle 500ms fade-out when it
- * clears, and instant under reduced motion.
+ * How long `data-comment-highlighted="true"` stays active after landing on a
+ * jumped-to comment (includes the 150ms fade-in; followed by the 260ms
+ * fade-out for ~1.26s total visible time).
  */
-const COMMENT_HIGHLIGHT_MOTION =
-  "relative before:pointer-events-none before:absolute before:z-11 before:opacity-0 before:transition-opacity before:duration-500 before:ease-ui-out motion-reduce:before:transition-none data-[comment-highlighted=true]:before:opacity-100 data-[comment-highlighted=true]:before:duration-150";
-
-/** Straight 2px brand-colored left-border line flush on the card's outer left edge. */
-const COMMENT_HIGHLIGHT_LEFT_BORDER =
-  `${COMMENT_HIGHLIGHT_MOTION} before:left-0 before:w-0.5 before:bg-brand/85 dark:before:bg-brand/90`;
+export const COMMENT_HIGHLIGHT_DURATION_MS = 1000;
 
 /**
- * Draws the comment card's 1px border as an inset overlay (`::after`) instead
- * of an outer CSS border. That keeps `overflow-clip` strictly at the outer card
- * corners (so opaque sticky headers never clip the rounded corner arcs) while
- * letting child rows' `before:left-0` sit directly on the card's outer left
- * edge with zero double-line seam.
+ * Crisp 1px perimeter outline highlight for jumped-to comments (Inbox landing,
+ * deep links, quote/rail jumps, and run targets). Directly illuminates the
+ * target's own 1px outer border and divider edges (zero double-line seam, zero
+ * background wash, zero outer glow) so body copy, inline code, and sticky
+ * headers stay untouched.
  *
- * `isolate` scopes the card's internal stacking ladder so its `::after`
- * border (`z-20`), highlight (`z-11`), and sticky bars (`z-10`/`z-20`) never
- * escape over outer scroll-container chrome such as the sticky composer
- * (`z-10`) or composer dock, without affecting `position: sticky`.
+ * Motion: fast 150ms fade-in (`UI_MOTION_DURATION.fast`) when
+ * `data-comment-highlighted="true"` turns on, held for
+ * `COMMENT_HIGHLIGHT_DURATION_MS` (1000ms), then crisp 260ms fade-out
+ * (`UI_MOTION_DURATION.narrative`) when it clears, and instant under reduced
+ * motion.
+ */
+const COMMENT_HIGHLIGHT_MOTION =
+  "relative before:pointer-events-none before:absolute before:z-21 before:opacity-0 before:transition-opacity before:duration-260 before:ease-ui-out motion-reduce:before:transition-none data-[comment-highlighted=true]:before:opacity-100 data-[comment-highlighted=true]:before:duration-150";
+
+/** Crisp, restrained 1px brand-colored perimeter outline flush on card edges and dividers. */
+const COMMENT_HIGHLIGHT_OUTLINE =
+  `${COMMENT_HIGHLIGHT_MOTION} before:border before:border-brand/45 dark:before:border-brand/55`;
+
+/**
+ * Draws the comment card's 1px neutral border as an inset overlay (`::after`)
+ * instead of an outer CSS border. That keeps `overflow-clip` strictly at the
+ * outer card corners (so opaque sticky headers never clip the rounded corner
+ * arcs) while letting child rows' and whole-card `::before` 1px outlines sit
+ * pixel-flush on the card's outer edges with zero double-line seam.
+ *
+ * `isolate` scopes the card's internal stacking ladder so its highlight
+ * (`z-21`), `::after` border (`z-20`), collapse bars (`z-20`), and sticky
+ * headers (`z-10`) never escape over outer scroll-container chrome such as the
+ * sticky composer (`z-10`) or composer dock, without affecting
+ * `position: sticky`.
  *
  * Layering inside the card:
  *   - `StickyHeaderShell`: `z-10`
- *   - Highlight left border (`::before`): `z-11`
  *   - Resolved/handoff collapse bars: `z-20`
  *   - Card hairline border (`::after`): `z-20` (later in DOM than children, so
  *     all four outer border arcs stay continuous over sticky headers and bars)
+ *   - Active 1px highlight outline (`::before`): `z-21` (paints pure brand
+ *     border right over the 1px hairline border and row dividers during flash)
  */
 export const commentHighlightCardClass =
   "relative isolate border-0 after:pointer-events-none after:absolute after:inset-0 after:z-20 after:rounded-[inherit] after:border after:border-surface-border";
@@ -49,10 +59,10 @@ export interface CommentHighlightEdgeOptions {
 }
 
 /**
- * Flush straight 2px left-border highlight for comment blocks and inline run
- * slots inside a thread Card. Rows touching the card's top or bottom edge stop
- * cleanly at `--radius-card` where the straight vertical border meets the
- * corner arc, so first and last rows stay straight without curved hooks.
+ * Flush 1px closed perimeter outline for comment blocks and inline run slots
+ * inside a multi-reply thread Card. Left/right edges overlap the card's outer
+ * 1px border, top/bottom edges overlap adjacent 1px row dividers (or follow
+ * `--radius-card` corners when touching the card's top or bottom edge).
  */
 export function commentHighlightBlockClass({
   topEdge = false,
@@ -60,21 +70,29 @@ export function commentHighlightBlockClass({
   hasTopDivider = false,
 }: CommentHighlightEdgeOptions = {}): string {
   const topClass = topEdge
-    ? "before:top-[var(--radius-card)]"
+    ? "before:top-0 before:rounded-t-card"
     : hasTopDivider
       ? "before:-top-px"
       : "before:top-0";
   const bottomClass = bottomEdge
-    ? "before:bottom-[var(--radius-card)]"
-    : "before:bottom-0";
-  return `${COMMENT_HIGHLIGHT_LEFT_BORDER} ${topClass} ${bottomClass}`;
+    ? "before:bottom-0 before:rounded-b-card"
+    : "before:-bottom-px";
+  return `${COMMENT_HIGHLIGHT_OUTLINE} before:inset-x-0 ${topClass} ${bottomClass}`;
 }
 
 /** Standard divider-separated row inside a thread Card (reply or inline run slot). */
 export const commentHighlightClass = commentHighlightBlockClass({ hasTopDivider: true });
 
-/** Standalone agent run card (no reply body yet, renders as its own `rounded-xl` bordered card). */
-export const commentHighlightStandaloneClass = `${COMMENT_HIGHLIGHT_LEFT_BORDER} before:inset-y-[var(--radius-xl)]`;
+/**
+ * Whole-card 1px perimeter outline matching the card's own rounded corners —
+ * used for single-comment / collapsed thread cards and standalone agent run
+ * cards (`rounded-card` or `rounded-xl`).
+ */
+export const commentHighlightStandaloneClass = `${COMMENT_HIGHLIGHT_OUTLINE} before:inset-0 before:rounded-[inherit]`;
 
-/** Single-line quiet run row inside the timeline activity stream (no card border). */
-export const commentHighlightQuietRowClass = `isolate ${COMMENT_HIGHLIGHT_MOTION} before:-left-2 before:inset-y-0.5 before:w-0.5 before:rounded-full before:bg-brand/80 dark:before:bg-brand/85`;
+/**
+ * Single-line quiet run row inside the timeline activity stream (no card
+ * border). Draws a compact 1px rounded outline around the row with 0px layout
+ * shift.
+ */
+export const commentHighlightQuietRowClass = `isolate ${COMMENT_HIGHLIGHT_MOTION} before:-inset-x-2 before:-inset-y-1 before:rounded-md before:border before:border-brand/40 dark:before:border-brand/50`;

@@ -337,7 +337,7 @@ export function PickerPanel({
   return (
     <>
       {searchable && (
-        <div className="px-2 py-1.5 border-b">
+        <div className="px-3 py-2 border-b">
           <input
             type="text"
             inputMode={searchInputMode}
@@ -361,7 +361,7 @@ export function PickerPanel({
         onFocus={handleListFocus}
         onPointerMove={handleListPointerMove}
         onPointerLeave={handleListPointerLeave}
-        className={`relative p-1 ${listMaxHeight ?? "max-h-72"} overflow-y-auto`}
+        className={`relative isolate p-1 ${listMaxHeight ?? "max-h-72"} overflow-y-auto`}
       >
         <MenuHighlight />
         {children}

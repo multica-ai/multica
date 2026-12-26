@@ -16,10 +16,9 @@ function getDesktopAPI(): ImmersiveCapableAPI | undefined {
  *
  * On macOS desktop this hides the traffic-light window controls so full-screen
  * modals (e.g. create-workspace) can place UI in the top-left corner without
- * fighting the native controls' hit-test. On Windows desktop, whose caption
- * buttons cannot be hidden, it switches their glyphs to the light color so
- * they stay visible on the dark overlays; overlays pad around them with
- * `--window-controls-inset-end`. On web this is a no-op.
+ * fighting the native controls' hit-test. Elsewhere this is a no-op: Windows
+ * caption buttons cannot be hidden, so overlays start below them with
+ * `--window-controls-inset-top`.
  *
  * `enabled=false` skips the IPC call (and cleanup) entirely, so a caller that
  * conditionally wants traffic lights visible — like onboarding, which has no

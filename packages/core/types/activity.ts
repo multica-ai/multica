@@ -1,7 +1,7 @@
-import type { AgentQuestionFields, CommentAuthorType, CommentSupplementReceipt, Reaction } from "./comment";
+import type { AgentQuestionFields, CommentAuthorType, CommentReplyActionFields, CommentSupplementReceipt, Reaction } from "./comment";
 import type { Attachment } from "./attachment";
 
-export interface TimelineEntry extends AgentQuestionFields {
+export interface TimelineEntry extends AgentQuestionFields, CommentReplyActionFields {
   type: "activity" | "comment";
   id: string;
   actor_type: string;

@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { Issue, IssueStatusEntry, TimelineEntry } from "@multica/core/types";
 import { useResolvedExpandStore } from "@multica/core/issues/stores/resolved-expand-store";
 import { useHandoffExpandStore } from "@multica/core/issues/stores/handoff-expand-store";
+import { issueTextKey, setUnsavedIssueText } from "@multica/core/issues/stores/unsaved-issue-text-store";
 import { useCommentBodyFoldStore } from "@multica/core/issues/stores/comment-body-fold-store";
 import { useCommentCollapseStore, useCommentComposerStore } from "@multica/core/issues/stores";
 import { issueStatusKeys } from "@multica/core/issue-statuses";
@@ -18,6 +19,7 @@ import { useIssueSidebarSectionsStore } from "@multica/core/issues/stores/issue-
 export const TEST_RESOURCES = { en: { agents: enAgents, common: enCommon, inbox: enInbox, issues: enIssues } };
 
 const mockViewport = vi.hoisted(() => ({ isMobile: false }));
+const mockSidebarPanel = vi.hoisted(() => ({ collapsed: false }));
 const mockLocalDirectoryHint: Mock = vi.hoisted(() => vi.fn());
 vi.mock("../projects/components/local-directory-hint", () => ({
   LocalDirectoryHint: (props: unknown) => {
@@ -41,6 +43,7 @@ const emptyDraftAttachments = vi.hoisted(() => [] as unknown[]);
 vi.mock("@multica/ui/hooks/use-mobile", () => ({
   useIsMobile: () => mockViewport.isMobile,
   useIsCompact: () => mockViewport.isMobile,
+  useMobileBreakpoint: () => mockViewport.isMobile,
 }));
 
 // useWorkspaceId() derives from useCurrentWorkspace (relative import inside
@@ -114,6 +117,7 @@ vi.mock("@multica/core/paths", async () => {
   return {
     ...actual,
     useCurrentWorkspace: () => ({ id: "ws-1", name: "Test WS", slug: "test" }),
+    useRequiredWorkspaceSlug: () => "test",
     useWorkspacePaths: () => actual.paths.workspace("test"),
   };
 });
@@ -251,6 +255,8 @@ vi.mock("../editor", async () => ({
         dirtyRef.current = false;
         setEditorValue(markdown);
       },
+      // Every change here reaches the host at once, so none is ever pending.
+      flushPendingUpdate: () => null,
       focus: () => {},
       focusAtCoords: () => {},
       // The top-level composer blurs after a posted comment (afterAccepted).
@@ -289,6 +295,10 @@ vi.mock("../editor", async () => ({
       onReady?.();
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
+    useEffect(() => {
+      valueRef.current = defaultValue || "";
+      setValue(defaultValue || "");
+    }, [defaultValue]);
     useImperativeHandle(ref, () => ({
       getText: () => valueRef.current,
       focus: () => {},
@@ -302,7 +312,7 @@ vi.mock("../editor", async () => ({
           setValue(e.target.value);
           onChange?.(e.target.value);
         }}
-        onBlur={() => onBlur?.(valueRef.current)}
+        onBlur={() => onBlur?.(valueRef.current, defaultValue || "")}
         placeholder={placeholder}
         data-testid="title-editor"
       />
@@ -350,6 +360,7 @@ export interface IssueDetailMockApi {
   getAgentTaskSnapshot: Mock;
   getWorkspaceWorkingAgents: Mock;
   listProperties: Mock;
+  listLabelsForIssue: Mock;
   listIssues: Mock;
   uploadFile: Mock;
   listIssueReactions: Mock;
@@ -395,6 +406,7 @@ const mockApiObj: IssueDetailMockApi = vi.hoisted(() => ({
   // The sub-issues header chip reads this narrowed to the parent issue.
   getWorkspaceWorkingAgents: vi.fn().mockResolvedValue([]),
   listProperties: vi.fn().mockResolvedValue({ properties: [], total: 0 }),
+  listLabelsForIssue: vi.fn().mockResolvedValue({ labels: [] }),
   listIssues: vi.fn().mockResolvedValue({ issues: [], total: 0 }),
   uploadFile: vi.fn(),
   listIssueReactions: vi.fn().mockResolvedValue([]),
@@ -455,6 +467,10 @@ vi.mock("@multica/core/issues/stores", async () => ({
   ...(await vi.importActual<
     typeof import("@multica/core/issues/stores/issue-sidebar-sections-store")
   >("@multica/core/issues/stores/issue-sidebar-sections-store")),
+  // Real store, in-memory: whether the execution log includes sub-issue runs.
+  ...(await vi.importActual<
+    typeof import("@multica/core/issues/stores/execution-log-store")
+  >("@multica/core/issues/stores/execution-log-store")),
   // Real store, in-memory: single-comment body folding state.
   ...(await vi.importActual<
     typeof import("@multica/core/issues/stores/comment-body-fold-store")
@@ -700,6 +716,7 @@ beforeEach(() => {
   useHandoffExpandStore.setState({ expandedByIssue: {} });
   useCommentCollapseStore.setState({ collapsedByIssue: {} });
   useCommentBodyFoldStore.getState().reset();
+  for (const field of ["title", "description"] as const) setUnsavedIssueText(issueTextKey("test", "issue-1", field), null);
   useCommentComposerStore.setState({ autoFoldLongComments: false, autoFoldAgentHandoffs: true });
 });
 
@@ -740,7 +757,7 @@ vi.mock("react-resizable-panels", () => ({
   Panel: ({ children, ...props }: any) => <div data-testid="panel" {...props}>{children}</div>,
   Separator: ({ children, ...props }: any) => <div data-testid="panel-handle" {...props}>{children}</div>,
   useDefaultLayout: () => ({ defaultLayout: undefined, onLayoutChanged: vi.fn() }),
-  usePanelRef: () => ({ current: { isCollapsed: () => false, expand: vi.fn(), collapse: vi.fn() } }),
+  usePanelRef: () => ({ current: { isCollapsed: () => mockSidebarPanel.collapsed, expand: vi.fn(), collapse: vi.fn() } }),
 }));
 
 // ---------------------------------------------------------------------------
@@ -897,7 +914,7 @@ export function hasHighlightedComment(root: ParentNode | null): boolean {
 export function threadRow(el: Element): Element {
   return el.closest("[data-thread-row]") ?? el;
 }
-export { mockViewport, mockLocalDirectoryHint, contentEditorMounts, readonlyContentRenders, descriptionSelectionAction, emptyDraftAttachments, settingsPush, mockApiObj, scrollIntoViewSpy, scrollToIndexSpy, scrollIntoViewIndexSpy, mockVirtualWindow, mockOpenModal };
+export { mockViewport, mockSidebarPanel, mockLocalDirectoryHint, contentEditorMounts, readonlyContentRenders, descriptionSelectionAction, emptyDraftAttachments, settingsPush, mockApiObj, scrollIntoViewSpy, scrollToIndexSpy, scrollIntoViewIndexSpy, mockVirtualWindow, mockOpenModal };
 
 export function resetIssueDetailTestState(): void {
   vi.clearAllMocks();
@@ -905,6 +922,7 @@ export function resetIssueDetailTestState(): void {
   readonlyContentRenders.length = 0;
   descriptionSelectionAction.current = undefined;
   mockViewport.isMobile = false;
+  mockSidebarPanel.collapsed = false;
   // Default: issue loads successfully
   mockApiObj.getIssue.mockResolvedValue(mockIssue);
   mockApiObj.listPins.mockResolvedValue([]);
@@ -921,6 +939,7 @@ export function resetIssueDetailTestState(): void {
   mockApiObj.getAgentTaskSnapshot.mockResolvedValue([]);
   mockApiObj.getWorkspaceWorkingAgents.mockResolvedValue([]);
   mockApiObj.listProperties.mockResolvedValue({ properties: [], total: 0 });
+  mockApiObj.listLabelsForIssue.mockResolvedValue({ labels: [] });
   mockApiObj.listIssues.mockResolvedValue({ issues: [], total: 0 });
   mockApiObj.listTasksByIssue.mockResolvedValue([]);
   mockApiObj.listTaskMessages.mockResolvedValue([]);

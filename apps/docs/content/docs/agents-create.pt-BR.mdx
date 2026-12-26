@@ -122,7 +122,7 @@ Na página de detalhes do agente, você pode continuar ajustando:
 | **Variáveis de ambiente** | Injeta variáveis quando a ferramenta de código com IA inicia. |
 | **Argumentos personalizados** | Anexados item por item aos argumentos de CLI da ferramenta de código com IA. |
 | **MCP** | Configura servidores MCP para ferramentas de código com IA que oferecem suporte: adicione um exclusivo para este agente ou escolha entre os servidores MCP compartilhados do espaço de trabalho. |
-| **Mensageria** | Conecta este agente a plataformas de chat como Feishu, Slack, DingTalk, WeCom ou Telegram. |
+| **Mensageria** | Conecta este agente a plataformas de chat como Feishu, Slack, DingTalk, WeCom (apenas em instalações auto-hospedadas) ou Telegram. |
 
 O daemon que hospeda o runtime também tem um limite global de concorrência (padrão 20); a concorrência efetiva é o menor dos dois valores.
 
@@ -166,12 +166,12 @@ Quando há conflito de nomes, a entrada própria do agente prevalece sobre um se
 
 ### Servidores MCP compartilhados do espaço de trabalho [#shared-workspace-mcp-servers]
 
-Quando vários agentes precisam do mesmo servidor MCP, você não precisa informar URL e token em cada um deles. Um `owner` ou `admin` do espaço de trabalho adiciona o servidor uma única vez em **Configurações → Servidores MCP** e depois o atribui aos agentes que precisam dele.
+Quando vários agentes precisam do mesmo servidor MCP, você não precisa informar URL e token em cada um deles. Um `owner` ou `admin` do espaço de trabalho adiciona o servidor uma única vez em **Configurações → Ferramentas MCP compartilhadas** e depois o atribui aos agentes que precisam dele.
 
 <Steps>
 <Step>
 
-Um administrador abre **Configurações → Servidores MCP**, clica em **Adicionar servidor** e preenche o nome e a configuração.
+Um administrador abre **Configurações → Ferramentas MCP compartilhadas**, clica em **Adicionar servidor** e preenche o nome e a configuração.
 
 </Step>
 <Step>
@@ -186,7 +186,7 @@ Cada atribuição tem sua própria chave de ativação, permitindo desativar um 
 </Step>
 </Steps>
 
-Na lista **Configurações → Servidores MCP**, cada servidor mostra "Usado por N agentes" ou "Não atribuído a nenhum agente". Tenha em mente:
+Na lista **Configurações → Ferramentas MCP compartilhadas**, cada servidor mostra "Usado por N agentes" ou "Não atribuído a nenhum agente". Tenha em mente:
 
 - **A configuração é somente escrita.** Depois de salva, URLs, comandos, cabeçalhos e valores de ambiente nunca mais são exibidos para ninguém, nem mesmo para proprietários. Para alterá-los, clique em **Substituir configuração** e informe uma nova configuração completa. Renomear mantém a configuração e todas as atribuições.
 - **Excluir afeta todos os agentes.** Remover um servidor em Configurações também o remove de todos os agentes aos quais estava atribuído, a partir da próxima execução de cada um. Para impedir que apenas um agente o utilize, desative ou remova o servidor na aba **MCP** daquele agente.

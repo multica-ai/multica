@@ -747,7 +747,7 @@ function DynamicBlockErrorPanel({
             {detail}
           </div>
         )}
-        <div className="mt-2.5 flex flex-wrap gap-2">
+        <div className="mt-3 flex flex-wrap gap-2">
           <Button type="button" variant="outline" size="sm" onClick={onViewSource}>
             <CodeXml />
             {t(($) => $.dynamic_block.view_source)}

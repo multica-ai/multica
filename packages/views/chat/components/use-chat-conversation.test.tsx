@@ -421,6 +421,7 @@ describe("useChatConversation shared engine", () => {
         focusAndInsertText: () => {},
         uploadFiles: () => {},
         containsNode: () => false,
+        quote: () => {},
       },
     };
 
@@ -660,6 +661,7 @@ describe("useChatConversation shared engine", () => {
         focusAndInsertText: vi.fn(),
         uploadFiles: vi.fn(),
         containsNode: () => false,
+        quote: () => {},
         hasDraft: () => true,
       },
     };

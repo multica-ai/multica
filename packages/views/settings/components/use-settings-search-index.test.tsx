@@ -5,10 +5,14 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { configStore } from "@multica/core/config";
 import { I18nProvider } from "@multica/core/i18n/react";
 import { notificationPreferenceKeys } from "@multica/core/notification-preferences/queries";
+import { privateProjectOverviewOptions } from "@multica/core/projects/queries";
 import { slackInstallationsOptions } from "@multica/core/slack";
+import { wecomInstallationsOptions } from "@multica/core/wecom";
 import type { MemberRole } from "@multica/core/types";
 import { DEFAULT_VOICE_SETTINGS, useVoiceSettingsStore } from "@multica/core/voice";
 import enSettings from "../../locales/en/settings.json";
+import zhSettings from "../../locales/zh-Hans/settings.json";
+import { searchSettings } from "./settings-search";
 import {
   useSettingsSearchIndex,
   type SettingsSearchPage,
@@ -28,14 +32,20 @@ function renderIndex(
   pages: readonly SettingsSearchPage[],
   opts: {
     role?: MemberRole | null;
+    locale?: "en" | "zh-Hans";
     seed?: (qc: QueryClient) => void;
   } = {},
 ) {
   const qc = new QueryClient();
   opts.seed?.(qc);
+  const locale = opts.locale ?? "en";
+  const resources = {
+    en: { settings: enSettings },
+    "zh-Hans": { settings: zhSettings },
+  };
   const wrapper = ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={qc}>
-      <I18nProvider locale="en" resources={{ en: { settings: enSettings } }}>
+      <I18nProvider locale={locale} resources={resources}>
         {children}
       </I18nProvider>
     </QueryClientProvider>
@@ -110,6 +120,32 @@ describe("deployment config, role, and channel anchors in settings search", () =
     expect(ownerEntries.some((e) => e.anchor === "private-projects")).toBe(true);
   });
 
+  it.each(["owner", "member"] as const)("indexes WeCom only once enabled or connected for a %s", (role) => {
+    const hasWecom = (configured?: boolean, status?: string) =>
+      renderIndex(workspacePages, {
+        role,
+        seed: (qc) => {
+          if (configured === undefined) return;
+          qc.setQueryData(wecomInstallationsOptions("ws-a").queryKey, {
+            configured,
+            installations: status ? [{
+              id: "installation-1",
+              workspace_id: "ws-a",
+              agent_id: "agent-1",
+              bot_id: "bot-1",
+              installer_user_id: "user-1",
+              status,
+            }] : [],
+          });
+        },
+      }).some((e) => e.tab === "channels" && e.anchor === "wecom");
+    expect(hasWecom()).toBe(false);
+    expect(hasWecom(false)).toBe(false);
+    expect(hasWecom(false, "revoked")).toBe(false);
+    expect(hasWecom(false, "active")).toBe(true);
+    expect(hasWecom(true)).toBe(true);
+  });
+
   it("indexes channels with section anchors and drops cached unconfigured channels for plain members", () => {
     const ownerEntries = renderIndex(workspacePages, {
       role: "owner",
@@ -168,5 +204,67 @@ describe("deployment config, role, and channel anchors in settings search", () =
     for (const anchor of ["voice-enabled", ...subAnchors, "voice-history"]) {
       expect(whenOn.some((e) => e.anchor === anchor)).toBe(true);
     }
+  });
+
+  it("hides workspace MCP and logs from search for guests and unresolved roles", () => {
+    const pages: SettingsSearchPage[] = [{ value: "access", label: "Developer access" }];
+
+    for (const role of ["guest", null] as const) {
+      const entries = renderIndex(pages, { role });
+      expect(entries.some((e) => e.tab === "access" && e.anchor === "mcp")).toBe(false);
+      expect(entries.some((e) => e.tab === "access" && e.anchor === "logs")).toBe(false);
+      expect(entries.some((e) => e.tab === "access" && e.anchor === "tokens")).toBe(true);
+    }
+
+    const memberEntries = renderIndex(pages, { role: "member" });
+    expect(memberEntries.some((e) => e.tab === "access" && e.anchor === "mcp")).toBe(true);
+    expect(memberEntries.some((e) => e.tab === "access" && e.anchor === "logs")).toBe(true);
+    expect(memberEntries.some((e) => e.tab === "access" && e.anchor === "tokens")).toBe(true);
+  });
+
+  it("finds and ranks exact segmented sub-views by English keywords in zh-Hans locale", () => {
+    const zhPages: SettingsSearchPage[] = [
+      { value: "access", label: zhSettings.page.tabs.access },
+      { value: "taxonomy", label: zhSettings.page.tabs.taxonomy },
+    ];
+    const entries = renderIndex(zhPages, { role: "member", locale: "zh-Hans" });
+
+    expect(searchSettings(entries, "Issue labels")[0]).toMatchObject({
+      tab: "taxonomy",
+      anchor: "issue",
+    });
+    expect(searchSettings(entries, "Skill labels")[0]).toMatchObject({
+      tab: "taxonomy",
+      anchor: "skill",
+    });
+    expect(searchSettings(entries, "properties")[0]).toMatchObject({
+      tab: "taxonomy",
+      anchor: "properties",
+    });
+    expect(searchSettings(entries, "External clients")[0]).toMatchObject({
+      tab: "access",
+      anchor: "mcp",
+    });
+    expect(searchSettings(entries, "Logs")[0]).toMatchObject({
+      tab: "access",
+      anchor: "logs",
+    });
+    expect(searchSettings(entries, "token")[0]).toMatchObject({
+      tab: "access",
+      anchor: "tokens",
+    });
+  });
+
+  it("drops private-projects from search when the cached overview is empty", () => {
+    const entries = renderIndex(workspacePages, {
+      role: "owner",
+      seed: (qc) => {
+        qc.setQueryData(privateProjectOverviewOptions("ws-a").queryKey, {
+          projects: [],
+          total: 0,
+        });
+      },
+    });
+    expect(entries.some((e) => e.anchor === "private-projects")).toBe(false);
   });
 });

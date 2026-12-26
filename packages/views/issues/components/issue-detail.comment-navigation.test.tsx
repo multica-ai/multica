@@ -15,18 +15,25 @@ import {
   resetIssueDetailTestState,
 } from "../../test/issue-detail-harness";
 import { IssueDetail } from "./issue-detail";
+import { COMMENT_HIGHLIGHT_DURATION_MS } from "./comment-highlight";
 import { ScrollRestorationProvider, type ScrollRestorationAdapter } from "../../platform";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClientProvider } from "@tanstack/react-query";
 import type { AgentTask, Attachment, Issue, TimelineEntry } from "@multica/core/types";
 import { issueKeys } from "@multica/core/issues/queries";
+import { configStore } from "@multica/core/config";
+import { COMPOSIO_MCP_APPS_FLAG } from "@multica/core/feature-flags";
 import { I18nProvider } from "@multica/core/i18n/react";
 import { useResolvedExpandStore } from "@multica/core/issues/stores/resolved-expand-store";
 import { useCommentCollapseStore } from "@multica/core/issues/stores";
 
+const holdTimelinePositionSpy = vi.hoisted(() => vi.fn(() => () => {}));
+vi.mock("../utils/hold-timeline-position", () => ({ holdTimelinePosition: holdTimelinePositionSpy }));
+
 describe("IssueDetail (comment navigation)", () => {
   beforeEach(() => {
+    holdTimelinePositionSpy.mockClear();
     resetIssueDetailTestState();
   });
 
@@ -369,6 +376,9 @@ describe("IssueDetail (comment navigation)", () => {
       ).toBe(true));
       // The tombstone itself never renders, so nothing waits on its anchor.
       expect(document.getElementById(`comment-${target.id}`)).toBeNull();
+      await waitFor(() => expect(holdTimelinePositionSpy).toHaveBeenCalledWith(
+        expect.any(HTMLElement), expect.any(HTMLElement), previous.id,
+      ));
     });
 
     it("scrolls to the highlighted comment after both issue and timeline finish loading", async () => {
@@ -390,6 +400,72 @@ describe("IssueDetail (comment navigation)", () => {
           hasHighlightedComment(document.getElementById("comment-comment-2")),
         ).toBe(true);
       });
+    });
+
+    it("holds a landed comment in place while the rows above it mount (MUL-11965)", async () => {
+      renderIssueDetailWithHighlight("comment-2");
+      await waitFor(() => {
+        expect(hasHighlightedComment(document.getElementById("comment-comment-2"))).toBe(true);
+      });
+      await waitFor(() => expect(holdTimelinePositionSpy).toHaveBeenCalledTimes(1));
+      expect(holdTimelinePositionSpy).toHaveBeenCalledWith(expect.any(HTMLElement), expect.any(HTMLElement), "comment-2");
+    });
+
+    it("leaves the scroll alone on a page opened without a comment", async () => {
+      renderIssueDetail();
+      await waitFor(() => expect(document.getElementById("comment-comment-2")).not.toBeNull());
+      // Past the frame and the timer that settle such a page.
+      await act(() => new Promise((resolve) => setTimeout(resolve, 100)));
+      expect(holdTimelinePositionSpy).not.toHaveBeenCalled();
+    });
+
+    it("clears the landed comment highlight after COMMENT_HIGHLIGHT_DURATION_MS", async () => {
+      const client = createTestQueryClient();
+      const { rerender } = render(
+        <I18nProvider locale="en" resources={TEST_RESOURCES}>
+          <QueryClientProvider client={client}>
+            <IssueDetail issueId="issue-1" />
+          </QueryClientProvider>
+        </I18nProvider>,
+      );
+
+      await waitFor(() => {
+        expect(document.getElementById("comment-comment-2")).not.toBeNull();
+      });
+
+      vi.useFakeTimers();
+      try {
+        rerender(
+          <I18nProvider locale="en" resources={TEST_RESOURCES}>
+            <QueryClientProvider client={client}>
+              <IssueDetail issueId="issue-1" highlightCommentId="comment-2" />
+            </QueryClientProvider>
+          </I18nProvider>,
+        );
+
+        await act(async () => {
+          vi.advanceTimersByTime(16);
+        });
+        expect(
+          hasHighlightedComment(document.getElementById("comment-comment-2")),
+        ).toBe(true);
+
+        await act(async () => {
+          vi.advanceTimersByTime(COMMENT_HIGHLIGHT_DURATION_MS - 1);
+        });
+        expect(
+          hasHighlightedComment(document.getElementById("comment-comment-2")),
+        ).toBe(true);
+
+        await act(async () => {
+          vi.advanceTimersByTime(1);
+        });
+        expect(
+          hasHighlightedComment(document.getElementById("comment-comment-2")),
+        ).toBe(false);
+      } finally {
+        vi.useRealTimers();
+      }
     });
 
     it("highlights only the target root comment, not the whole thread", async () => {
@@ -432,6 +508,41 @@ describe("IssueDetail (comment navigation)", () => {
       const reply = document.getElementById("comment-reply-under-root");
       expect(reply).not.toBeNull();
       expect(hasHighlightedComment(reply)).toBe(false);
+
+      // Multi-reply thread highlights only the root block, not the whole Card.
+      const rootWrap = document.getElementById("comment-comment-root")!;
+      const card = rootWrap.querySelector<HTMLElement>('[data-mc="comment"]')!;
+      const rootBlock = rootWrap.querySelector<HTMLElement>("[data-comment-block]")!;
+      expect(card).not.toHaveAttribute(COMMENT_HIGHLIGHTED_ATTR, "true");
+      expect(rootBlock).toHaveAttribute(COMMENT_HIGHLIGHTED_ATTR, "true");
+    });
+
+    it("highlights the whole Card for a standalone single comment with no replies", async () => {
+      mockApiObj.listTimeline.mockResolvedValue([
+        {
+          type: "comment",
+          id: "comment-solo",
+          actor_type: "member",
+          actor_id: "user-1",
+          content: "Standalone comment",
+          parent_id: null,
+          created_at: "2026-01-18T00:00:00Z",
+          updated_at: "2026-01-18T00:00:00Z",
+          comment_type: "comment",
+        } as TimelineEntry,
+      ]);
+
+      renderIssueDetailWithHighlight("comment-solo");
+
+      await waitFor(() => {
+        expect(hasHighlightedComment(document.getElementById("comment-comment-solo"))).toBe(true);
+      });
+
+      const soloWrap = document.getElementById("comment-comment-solo")!;
+      const card = soloWrap.querySelector<HTMLElement>('[data-mc="comment"]')!;
+      const rootBlock = soloWrap.querySelector<HTMLElement>("[data-comment-block]")!;
+      expect(card).toHaveAttribute(COMMENT_HIGHLIGHTED_ATTR, "true");
+      expect(rootBlock).not.toHaveAttribute(COMMENT_HIGHLIGHTED_ATTR, "true");
     });
 
     it("lands on a run that left no comment by its task id", async () => {
@@ -631,15 +742,90 @@ describe("IssueDetail (comment navigation)", () => {
       queryClient.setQueryData(issueKeys.detail("ws-1", "issue-1"), mockIssue);
       queryClient.setQueryData(issueKeys.timeline("issue-1"), mockTimeline);
       queryClient.setQueryData(issueKeys.tasks("issue-1"), []);
+      vi.useFakeTimers();
+      try {
+        render(
+          <I18nProvider locale="en" resources={TEST_RESOURCES}>
+            <QueryClientProvider client={queryClient}>
+              <IssueDetail issueId="issue-1" highlightRequestPending />
+            </QueryClientProvider>
+          </I18nProvider>,
+        );
+        expect(screen.queryByTestId("comment-composer-shell")).toBeNull();
+        // A few frames, well before the hold's upper bound. The clock is fake
+        // because rendering the composer can itself outlast a real deadline.
+        await act(async () => { await vi.advanceTimersByTimeAsync(50); });
+        expect(screen.getByTestId("comment-composer-shell")).toBeInTheDocument();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it.each(["wheel", "input"])("yields to %s while the deep link is waiting for data", async (intent) => {
+      let resolve!: (items: TimelineEntry[]) => void;
+      mockApiObj.listTimeline.mockReturnValue(new Promise<TimelineEntry[]>((done) => { resolve = done; }));
+      renderIssueDetailWithHighlight("comment-2");
+      const editor = await screen.findByTestId("rich-text-editor");
+      const container = editor.closest<HTMLElement>("[data-tab-scroll-root]")!;
+      container.scrollTop = 120;
+      if (intent === "wheel") fireEvent.wheel(container);
+      else fireEvent.keyDown(editor, { key: "a" });
+      await act(async () => resolve(mockTimeline));
+      await waitFor(() => expect(document.getElementById("comment-comment-2")).not.toBeNull());
+      expect(hasHighlightedComment(document)).toBe(false);
+      expect(container.scrollTop).toBe(120);
+      expect(scrollIntoViewIndexSpy).not.toHaveBeenCalled();
+    });
+
+    // The place saved on an earlier visit is the fallback for a link whose
+    // comment is gone. A reader who took over has already chosen a place.
+    it.each(["wheel", "input"])("does not return to an earlier reading position after %s takes over a pending deep link", async (intent) => {
+      mockApiObj.listTasksByIssue.mockResolvedValue([]);
+      let resolve!: (items: TimelineEntry[]) => void;
+      mockApiObj.listTimeline.mockReturnValue(new Promise<TimelineEntry[]>((done) => { resolve = done; }));
+      const viewState = new Map([["timeline-anchor:main:issue-1", JSON.stringify({ commentId: "comment-1", offset: 40 })]]);
+      const adapter: ScrollRestorationAdapter = {
+        get: () => undefined,
+        getViewState: (key) => viewState.get(key),
+        setViewState: (key, value) => {
+          if (value === undefined) viewState.delete(key);
+          else viewState.set(key, value);
+        },
+      };
       render(
         <I18nProvider locale="en" resources={TEST_RESOURCES}>
-          <QueryClientProvider client={queryClient}>
-            <IssueDetail issueId="issue-1" highlightRequestPending />
+          <QueryClientProvider client={createTestQueryClient()}>
+            <ScrollRestorationProvider adapter={adapter}>
+              <IssueDetail issueId="issue-1" highlightCommentId="comment-2" />
+            </ScrollRestorationProvider>
           </QueryClientProvider>
         </I18nProvider>,
       );
-      // Within a frame, well before the hold's upper bound.
-      expect(await screen.findByTestId("comment-composer-shell", {}, { timeout: 200 })).toBeInTheDocument();
+      const editor = await screen.findByTestId("rich-text-editor");
+      const container = editor.closest<HTMLElement>("[data-tab-scroll-root]")!;
+      container.scrollTop = 120;
+      if (intent === "wheel") fireEvent.wheel(container);
+      else fireEvent.keyDown(editor, { key: "a" });
+      await act(async () => resolve(mockTimeline));
+      await waitFor(() => expect(document.getElementById("comment-comment-2")).not.toBeNull());
+      // Long enough for a landing to request its row and align to it.
+      await act(async () => { await new Promise((done) => window.setTimeout(done, 200)); });
+      expect(container.scrollTop).toBe(120);
+      expect(scrollIntoViewIndexSpy).not.toHaveBeenCalled();
+      expect(hasHighlightedComment(document)).toBe(false);
+    });
+
+    it("keeps the reader's place on a plain open whose timeline arrives after they scrolled", async () => {
+      let resolve!: (items: TimelineEntry[]) => void;
+      mockApiObj.listTimeline.mockReturnValue(new Promise<TimelineEntry[]>((done) => { resolve = done; }));
+      renderIssueDetail();
+      const editor = await screen.findByTestId("rich-text-editor");
+      const container = editor.closest<HTMLElement>("[data-tab-scroll-root]")!;
+      fireEvent.wheel(container);
+      container.scrollTop = 120;
+      await act(async () => resolve(mockTimeline));
+      await waitFor(() => expect(document.getElementById("comment-comment-2")).not.toBeNull());
+      expect(container.scrollTop).toBe(120);
     });
 
     it("renders the composer while a deep link's timeline is still loading", async () => {
@@ -1714,4 +1900,61 @@ describe("IssueDetail (comment navigation)", () => {
     }
   });
 
+  it("lands on an app request once the timeline above it is in, and again only when asked", async () => {
+    const request = {
+      id: "request-1", kind: "connect", status: "pending", agent_id: "agent-1", issue_id: "issue-1",
+      chat_session_id: null, approver_user_id: "user-1", account_scope: "personal", toolkit_slug: "notion",
+      tool_slug: "", action_class: "read", summary: "Needs Notion", error: null, reason: null, redacted: false,
+      expires_at: "2099-01-01T00:00:00Z", decided_by: null, decided_at: null, created_at: "2026-01-01T00:00:00Z",
+    };
+    Object.assign(mockApiObj, { listAppRequests: vi.fn().mockResolvedValue({ requests: [request] }) });
+    configStore.getState().setFeatureFlags({ [COMPOSIO_MCP_APPS_FLAG]: true });
+    let resolveTimeline: (entries: TimelineEntry[]) => void = () => {};
+    mockApiObj.listTimeline.mockReturnValue(new Promise((resolve) => { resolveTimeline = resolve; }));
+
+    const nativeRect = HTMLElement.prototype.getBoundingClientRect;
+    const rectSpy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      if (this.hasAttribute("data-tab-scroll-root")) return new DOMRect(0, 0, 1280, 768);
+      if (this.hasAttribute("data-app-request")) {
+        const scrollTop = this.closest<HTMLElement>("[data-tab-scroll-root]")?.scrollTop ?? 0;
+        return new DOMRect(0, 2016 - scrollTop, 760, 130);
+      }
+      return nativeRect.call(this);
+    });
+    try {
+      const queryClient = createTestQueryClient();
+      const page = (token: number) => (
+        <I18nProvider locale="en" resources={TEST_RESOURCES}>
+          <QueryClientProvider client={queryClient}>
+            <IssueDetail issueId="issue-1" highlightAppRequestId="request-1" highlightRequestToken={token} />
+          </QueryClientProvider>
+        </I18nProvider>
+      );
+      const { container, rerender } = render(page(0));
+      await waitFor(() => expect(container.querySelector('[data-app-request="request-1"]')).not.toBeNull());
+      const scroller = container.querySelector<HTMLElement>("[data-tab-scroll-root]")!;
+      expect(scroller.scrollTop).toBe(0);
+
+      await act(async () => resolveTimeline(mockTimeline));
+      await waitFor(() => expect(scroller.scrollTop).toBeGreaterThan(1900));
+
+      // The reader moves away; a new comment must not pull them back.
+      fireEvent.wheel(scroller);
+      scroller.scrollTop = 100;
+      act(() => {
+        queryClient.setQueryData(issueKeys.timeline("issue-1"), [
+          ...mockTimeline,
+          { ...mockTimeline[0]!, id: "comment-late", content: "Arrived while reading" },
+        ]);
+      });
+      await screen.findByText("Arrived while reading");
+      expect(scroller.scrollTop).toBe(100);
+
+      rerender(page(1));
+      await waitFor(() => expect(scroller.scrollTop).toBeGreaterThan(1900));
+    } finally {
+      rectSpy.mockRestore();
+      configStore.getState().setFeatureFlags({});
+    }
+  });
 });

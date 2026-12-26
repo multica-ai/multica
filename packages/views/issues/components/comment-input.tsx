@@ -362,13 +362,13 @@ function CommentInput({
       {...dropZoneProps}
       {...focusProps}
       className={cn(
-        "relative flex flex-col rounded-lg bg-card ring-1 transition-shadow",
+        "relative flex flex-col rounded-xl bg-card ring-1 transition-shadow",
         focused ? "ring-foreground/25" : "ring-border",
       )}
       ref={voice.rootRef}
       onFocusCapture={voice.onFocusCapture}
     >
-      {annotations.length > 0 && <div className="px-3 pt-2">
+      {annotations.length > 0 && <div className="px-3 pt-3">
         <ReplyAnnotations draftKey={draftKey} annotations={annotations} disabled={submitting}
           onEditAnnotation={onEditAnnotation} />
       </div>}
@@ -379,7 +379,7 @@ function CommentInput({
       {lazy.active && (
       <div
         className={cn(
-          "flex-1 min-h-0 overflow-y-auto px-3 py-2",
+          "flex-1 min-h-0 overflow-y-auto px-3 py-3",
           // Pinned to the viewport bottom the composer grows upward; cap it
           // so a long draft can't swallow the whole timeline (the editor
           // area scrolls internally instead).
@@ -425,7 +425,7 @@ function CommentInput({
           role="button"
           tabIndex={0}
           aria-label={placeholder}
-          className="flex-1 min-h-0 cursor-text px-3 py-2"
+          className="flex-1 min-h-0 cursor-text px-3 py-3"
           onClick={() => lazy.activate()}
           onKeyDown={(e) => {
             if (e.key === "Enter" || e.key === " ") {
@@ -454,7 +454,7 @@ function CommentInput({
         />
       )}
       <ComposerToolbar
-        className="px-1.5 pb-1"
+        className="px-2 pb-2"
         voice={voice}
         hasRecipients={guest || showsTriggerChips}
         recipients={guest ? (

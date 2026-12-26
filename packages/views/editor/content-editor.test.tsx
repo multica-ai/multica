@@ -787,6 +787,89 @@ describe("ContentEditor", () => {
     expect(onUpdate).toHaveBeenCalledTimes(1);
   });
 
+  it("flushes a pending debounced update when the page closes", () => {
+    vi.useFakeTimers();
+    const onUpdate = vi.fn();
+    editorState.markdown = "old content";
+    render(
+      <ContentEditor
+        defaultValue="old content"
+        onUpdate={onUpdate}
+        debounceMs={1500}
+        flushPendingOnUnmount
+      />,
+    );
+
+    editorState.markdown = "old content and the last words";
+    act(() => {
+      latestEditorOptions.current?.onUpdate?.({ editor: editorRef.current });
+    });
+    expect(onUpdate).not.toHaveBeenCalled();
+
+    // Closing the window or reloading never unmounts the tree.
+    window.dispatchEvent(new Event("pagehide"));
+
+    expect(onUpdate).toHaveBeenCalledTimes(1);
+    expect(onUpdate).toHaveBeenCalledWith("old content and the last words", "old content");
+    act(() => {
+      vi.advanceTimersByTime(1500);
+    });
+    expect(onUpdate).toHaveBeenCalledTimes(1);
+  });
+
+  it("withholds IME candidates when the page closes, and saves once after they are confirmed", () => {
+    vi.useFakeTimers();
+    const onUpdate = vi.fn();
+    editorState.markdown = "base";
+    render(
+      <ContentEditor
+        value="base"
+        onUpdate={onUpdate}
+        debounceMs={1500}
+        deferUpdateDuringComposition
+        flushPendingOnUnmount
+      />,
+    );
+    const editor = editorRef.current as { view: { composing: boolean } };
+    editor.view.composing = true;
+    editorState.markdown = "base nihao";
+    act(() => {
+      latestEditorOptions.current?.onUpdate?.({ editor });
+    });
+    window.dispatchEvent(new Event("pagehide"));
+    expect(onUpdate).not.toHaveBeenCalled();
+
+    // The back/forward cache brought the page back.
+    editor.view.composing = false;
+    editorState.markdown = "base 你好";
+    act(() => {
+      latestEditorOptions.current?.onUpdate?.({ editor });
+      vi.advanceTimersByTime(3100);
+    });
+    expect(onUpdate).toHaveBeenCalledTimes(1);
+    expect(onUpdate).toHaveBeenCalledWith("base 你好", "base");
+  });
+
+  it("leaves a pending update to its timer when the page hides by default", () => {
+    // A page restored from the back/forward cache keeps running, so an editor
+    // that did not opt in must still emit once its pause is over.
+    vi.useFakeTimers();
+    const onUpdate = vi.fn();
+    render(<ContentEditor defaultValue="" onUpdate={onUpdate} debounceMs={300} />);
+
+    editorState.markdown = "typed content";
+    act(() => {
+      latestEditorOptions.current?.onUpdate?.({ editor: editorRef.current });
+    });
+    window.dispatchEvent(new Event("pagehide"));
+    expect(onUpdate).not.toHaveBeenCalled();
+
+    act(() => {
+      vi.advanceTimersByTime(300);
+    });
+    expect(onUpdate).toHaveBeenCalledTimes(1);
+  });
+
   it("drops a pending debounced update on unmount by default", () => {
     // Regression guard for draft resurrection: composers like comment edit
     // cancel `clearDraft()` and then unmount this editor. A default unmount
@@ -1219,17 +1302,17 @@ describe("editor placeholder height reservation", () => {
     const fs = await import("node:fs");
     const path = await import("node:path");
     const targets = [
-      { file: "./styles/shell.css", scope: ".rich-text-editor" },
-      { file: "./title-editor.css", scope: ".title-editor" },
-      { file: "../workflows/step-instructions-editor.css", scope: ".step-instructions-editor" },
+      { file: "./styles/shell.css", scope: ".rich-text-editor", empty: "is-editor-empty" },
+      { file: "./title-editor.css", scope: ".title-editor", empty: "is-empty" },
+      { file: "../workflows/step-instructions-editor.css", scope: ".step-instructions-editor", empty: "is-editor-empty" },
     ];
 
-    for (const { file, scope } of targets) {
+    for (const { file, scope, empty } of targets) {
       const css = fs.readFileSync(path.resolve(__dirname, file), "utf8");
       const escaped = scope.replace(".", "\\.");
       expect(css).toMatch(
         new RegExp(
-          `${escaped} \\.is-editor-empty:first-child\\[data-placeholder\\]:not\\(\\[data-placeholder=""\\]\\)::after\\s*\\{[^}]*content:\\s*attr\\(data-placeholder\\);[^}]*display:\\s*block;[^}]*visibility:\\s*hidden;[^}]*pointer-events:\\s*none;[^}]*min-height:\\s*1lh;[^}]*margin-top:\\s*-1lh;`,
+          `${escaped} \\.${empty}:first-child\\[data-placeholder\\]:not\\(\\[data-placeholder=""\\]\\)::after\\s*\\{[^}]*content:\\s*attr\\(data-placeholder\\);[^}]*display:\\s*block;[^}]*visibility:\\s*hidden;[^}]*pointer-events:\\s*none;[^}]*min-height:\\s*1lh;[^}]*margin-top:\\s*-1lh;`,
           "s",
         ),
       );

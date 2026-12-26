@@ -18,17 +18,18 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/agentquestion"
-	"github.com/multica-ai/multica/server/internal/attribution"
 	"github.com/multica-ai/multica/server/internal/dbreader"
 	"github.com/multica-ai/multica/server/internal/fieldlimit"
 	"github.com/multica-ai/multica/server/internal/logger"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
 	"github.com/multica-ai/multica/server/internal/middleware"
+	"github.com/multica-ai/multica/server/internal/replyaction"
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/dbid"
 	"github.com/multica-ai/multica/server/pkg/protocol"
+	"github.com/multica-ai/multica/server/pkg/redact"
 )
 
 type CommentResponse struct {
@@ -69,13 +70,23 @@ type CommentResponse struct {
 	// QuestionAnsweredAt / QuestionAnswerCommentID record the accepted answer
 	// on the question; QuestionDismissed marks a question a member closed
 	// without answering (MUL-11760), when QuestionAnsweredAt is when it was
-	// closed. Like QuickActionID, none of them is settable through a request
-	// field a member controls.
+	// closed. QuestionOpen marks one still waiting for either, so a reader that
+	// asked for compact comments, which leave Question out, can tell an open
+	// card from an ordinary comment. Like QuickActionID, none of them is
+	// settable through a request field a member controls.
 	Question                json.RawMessage `json:"question,omitempty"`
 	QuestionAnswer          json.RawMessage `json:"question_answer,omitempty"`
 	QuestionAnsweredAt      *string         `json:"question_answered_at,omitempty"`
 	QuestionAnswerCommentID *string         `json:"question_answer_comment_id,omitempty"`
 	QuestionDismissed       bool            `json:"question_dismissed,omitempty"`
+	QuestionOpen            bool            `json:"question_open,omitempty"`
+	// ReplyActions are 1..3 deterministic built-in issue actions attached by an
+	// agent run (MUL-11939). Unforgeable by regular members.
+	ReplyActions json.RawMessage `json:"reply_actions,omitempty"`
+	// ReplyActionsText carries the agent's original prose before the Markdown
+	// fallback summary is appended to Content, so clients that render the
+	// interactive action bar avoid showing the fallback twice.
+	ReplyActionsText *string `json:"reply_actions_text,omitempty"`
 	// ActorSource records an unforgeable server-stamped write origin (e.g.
 	// "mcp" for external Multica MCP writes). ActorSourceLabel snapshots the
 	// external client name at write time (e.g. "Claude Code", "Codex").
@@ -116,8 +127,9 @@ type CommentResponse struct {
 	// reports that here instead of silently dropping the trigger, so the client
 	// can show "comment posted, but N targets were not triggered".
 	TriggerOutcomes []CommentTriggerOutcome `json:"trigger_outcomes,omitempty"`
-	// NoAgentRoute is a create-time diagnostic for delegated workers. Absence
-	// says nothing about delivery (including on an idempotent replay).
+	// NoAgentRoute is a create-time diagnostic: this comment reached no agent
+	// although one had a stake in it (see commentMissedAgent). Absence says
+	// nothing about delivery (including on an idempotent replay).
 	NoAgentRoute bool `json:"no_agent_route,omitempty"`
 	// Supplements lists every running turn this comment steered, one receipt
 	// per run. The single supplement_* fields mirror the first receipt for
@@ -173,6 +185,8 @@ func commentToResponse(c db.Comment, reactions []ReactionResponse, attachments [
 		QuestionAnsweredAt:      timestampToPtr(c.QuestionAnsweredAt),
 		QuestionAnswerCommentID: uuidToPtr(c.QuestionAnswerCommentID),
 		QuestionDismissed:       questionDismissed(c),
+		QuestionOpen:            c.Question != nil && !c.QuestionAnsweredAt.Valid,
+		ReplyActions:            jsonOrNil(c.ReplyActions),
 		ActorSource:             textToPtr(c.ActorSource),
 		ActorSourceLabel:        textToPtr(c.ActorSourceLabel),
 		Reactions:               reactions,
@@ -268,6 +282,10 @@ type foldStat struct {
 // root and kept verbatim, so a partial thread degrades to "unchanged" rather
 // than to silent data loss.
 func foldResolvedThreads(comments []db.Comment) ([]db.Comment, map[string]foldStat) {
+	return foldResolvedThreadsExcept(comments, nil)
+}
+
+func foldResolvedThreadsExcept(comments []db.Comment, skipRoots map[string]struct{}) ([]db.Comment, map[string]foldStat) {
 	if len(comments) == 0 {
 		return comments, nil
 	}
@@ -318,6 +336,16 @@ func foldResolvedThreads(comments []db.Comment) ([]db.Comment, map[string]foldSt
 	keep := make(map[string]bool, len(comments))
 	stats := map[string]foldStat{}
 	for rid, th := range threads {
+		// Known-partial threads (for example an oversized thread cut by the
+		// default list window whose root chain was preserved) keep their
+		// returned comments unfolded rather than inventing resolution state.
+		if _, partial := skipRoots[rid]; partial {
+			keep[rid] = true
+			for _, r := range th.replies {
+				keep[uuidToString(r.ID)] = true
+			}
+			continue
+		}
 		// Root-resolved: keep only the root.
 		if th.root.ResolvedAt.Valid {
 			keep[rid] = true
@@ -358,22 +386,37 @@ func foldResolvedThreads(comments []db.Comment) ([]db.Comment, map[string]foldSt
 	return out, stats
 }
 
-// commentHardCap bounds the comments returned per issue. Sized as a defensive
-// safety net rather than a UX paging window: prod p99 is ~30 comments and
-// the all-time max observed is ~1.1k, so 2000 leaves ~2x headroom while still
-// preventing a runaway response if some user manages to accumulate a wild
-// number of rows on a single issue.
+// commentHardCap bounds the maximum comments returned per issue in one request.
+// Unscoped default reads use commentDefaultListLimit unless the caller asks for
+// a larger window with ?limit= (up to commentHardCap).
 //
 // This and the thread-completion budgets below are variables only so the cap
 // tests can run the same windowing without seeding thousands of rows per
 // scenario; nothing outside tests assigns them.
-var commentHardCap = 2000
+var (
+	commentHardCap                    = 2000
+	commentDefaultListLimit           = 200
+	commentDefaultThreadSiblingBudget = 50
+)
 
 // HeaderCommentsTruncated tells browser and CLI callers that a defensive
 // comment-list cap omitted rows. It is deliberately separate from the timeline
 // header: /comments has several projections (roots, one thread, since) whose
 // truncation cannot be described as a timeline activity kind.
 const HeaderCommentsTruncated = "X-Comments-Truncated"
+
+// HeaderCommentsContextIncomplete signals that an ancestor chain exceeded the
+// per-request parent-closure depth/row budget: the window's verified
+// same-tenant replies are retained so pagination never skips comments, while
+// older ancestors reside on earlier cursor pages.
+const HeaderCommentsContextIncomplete = "X-Comments-Context-Incomplete"
+
+// HeaderNextBefore and HeaderNextBeforeID carry the composite keyset cursor
+// for scrolling older comments, threads, roots, or replies.
+const (
+	HeaderNextBefore   = "X-Multica-Next-Before"
+	HeaderNextBeforeID = "X-Multica-Next-Before-Id"
+)
 
 // commentProbeLimit reads one row past the cap so a truncated read can be told
 // apart from an issue holding exactly commentHardCap comments. The difference
@@ -411,7 +454,7 @@ var (
 // the thread window. The validation below enforces supported combinations.
 func (h *Handler) ListComments(w http.ResponseWriter, r *http.Request) {
 	issueID := chi.URLParam(r, "id")
-	issue, ok := h.loadIssueForUser(w, r, issueID)
+	issue, ok := h.loadIssueForUserWithDescription(w, r, issueID, false)
 	if !ok {
 		return
 	}
@@ -432,6 +475,7 @@ func (h *Handler) ListComments(w http.ResponseWriter, r *http.Request) {
 	threadStr := q.Get("thread")
 	recentStr := q.Get("recent")
 	tailStr := q.Get("tail")
+	limitStr := q.Get("limit")
 	beforeTimeStr := q.Get("before")
 	beforeIDStr := q.Get("before_id")
 	if beforeIDStr == "" {
@@ -483,6 +527,10 @@ func (h *Handler) ListComments(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+
+	// compact=true leaves out the structured copy of question cards. It composes
+	// with every mode, like summary.
+	compact := parseBoolQuery(r, "compact")
 
 	// fold=true is a thread-level projection: it collapses every resolved thread
 	// in the result to root + conclusion (reply-resolved) or root only
@@ -546,14 +594,27 @@ func (h *Handler) ListComments(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "before and before_id must be set together (composite cursor)")
 		return
 	}
-	// Cursor needs a recent window (thread cursor), a tailed thread (reply
-	// cursor), or roots_only (root cursor). A bare cursor would otherwise fall
-	// through to the default / since path — returning a full timeline that the
-	// caller did not ask for. Reject loudly so the API surface matches the
-	// documented semantics.
-	if beforeTimeStr != "" && recentStr == "" && (threadStr == "" || tailStr == "") && !rootsOnly {
-		writeError(w, http.StatusBadRequest, "before / before_id require recent (thread cursor), thread + tail (reply cursor), or roots_only (root cursor)")
+	if beforeTimeStr != "" && threadStr != "" && tailStr == "" {
+		writeError(w, http.StatusBadRequest, "before / before_id with thread require tail (reply cursor)")
 		return
+	}
+	if beforeTimeStr != "" && sinceTime.Valid && !rootsOnly && recentStr == "" && threadStr == "" {
+		writeError(w, http.StatusBadRequest, "since without recent or thread + tail does not support before / before_id")
+		return
+	}
+
+	listLimit := 0
+	if limitStr != "" {
+		n, err := strconv.Atoi(limitStr)
+		if err != nil || n < 1 {
+			writeError(w, http.StatusBadRequest, "invalid limit parameter; expected positive integer")
+			return
+		}
+		if rootsOnly || threadStr != "" || recentStr != "" || sinceTime.Valid {
+			writeError(w, http.StatusBadRequest, "limit cannot be combined with since, roots_only, thread, or recent")
+			return
+		}
+		listLimit = min(n, commentHardCap)
 	}
 
 	// --- parse cursor / recent ----------------------------------------
@@ -608,9 +669,15 @@ func (h *Handler) ListComments(w http.ResponseWriter, r *http.Request) {
 		threadTailSet = true
 	}
 
+	if !middleware.AdmitCommentListFetch(w, r, uuidToString(issue.ID)) {
+		return
+	}
+
 	result, err := h.fetchCommentsForList(r.Context(), fetchCommentsArgs{
 		Issue:         issue,
 		Since:         sinceTime,
+		ListLimit:     listLimit,
+		Fold:          fold,
 		ThreadAnchor:  threadStr,
 		ThreadTail:    threadTail,
 		ThreadTailSet: threadTailSet,
@@ -650,7 +717,7 @@ func (h *Handler) ListComments(w http.ResponseWriter, r *http.Request) {
 	// state and folded_count.
 	var foldInfo map[string]foldStat
 	if fold && !result.FoldUnsafe {
-		result.Comments, foldInfo = foldResolvedThreads(result.Comments)
+		result.Comments, foldInfo = foldResolvedThreadsExcept(result.Comments, result.PartialRoots)
 	}
 
 	commentIDs := make([]pgtype.UUID, len(result.Comments))
@@ -698,12 +765,30 @@ func (h *Handler) ListComments(w http.ResponseWriter, r *http.Request) {
 			fc := st.FoldedCount
 			resp[i].FoldedCount = &fc
 		}
-		// Apply the summary projection last so it clips whatever content the
-		// chosen read mode produced, uniformly across every mode.
-		if summary {
+	}
+
+	h.decorateCommentReplyActions(r, uuidToString(issue.WorkspaceID), resp)
+
+	// Content already spells out a question card and its answer, so a reader
+	// that asks for compact comments gets their state without the structured
+	// second copy. summary keeps it: that projection clips Content, which makes
+	// the card the only whole copy of the options and the answer.
+	if compact {
+		for i := range resp {
+			resp[i].Question, resp[i].QuestionAnswer = nil, nil
+		}
+	}
+
+	// Apply the summary projection last so it clips whatever content the
+	// chosen read mode produced, uniformly across every mode.
+	if summary {
+		for i := range resp {
 			clipped, truncated := summarizeContent(resp[i].Content)
 			resp[i].Content = clipped
 			resp[i].ContentTruncated = &truncated
+			// Summary mode bounds the response to 200 runes; omit the full
+			// unclipped prose copy so long bodies never bypass the budget.
+			resp[i].ReplyActionsText = nil
 		}
 	}
 
@@ -715,11 +800,14 @@ func (h *Handler) ListComments(w http.ResponseWriter, r *http.Request) {
 	// body so the default flat-array response shape — which the desktop UI
 	// and existing callers depend on — is unchanged.
 	if result.NextBefore != "" && result.NextBeforeID != "" {
-		w.Header().Set("X-Multica-Next-Before", result.NextBefore)
-		w.Header().Set("X-Multica-Next-Before-Id", result.NextBeforeID)
+		w.Header().Set(HeaderNextBefore, result.NextBefore)
+		w.Header().Set(HeaderNextBeforeID, result.NextBeforeID)
 	}
 	if result.CommentsTruncated {
 		w.Header().Set(HeaderCommentsTruncated, "true")
+	}
+	if result.ContextIncomplete {
+		w.Header().Set(HeaderCommentsContextIncomplete, "true")
 	}
 
 	writeJSON(w, http.StatusOK, resp)
@@ -763,6 +851,8 @@ func (h *Handler) GetIssueComment(w http.ResponseWriter, r *http.Request) {
 type fetchCommentsArgs struct {
 	Issue         db.Issue
 	Since         pgtype.Timestamptz
+	ListLimit     int
+	Fold          bool
 	RootsOnly     bool
 	RootLimit     int
 	ThreadAnchor  string
@@ -788,10 +878,21 @@ type fetchCommentsResult struct {
 	// CommentsTruncated reports that a defensive cap omitted comments. Derived
 	// from a probe read, never from the final response length.
 	CommentsTruncated bool
+	// ContextIncomplete reports that a deep same-tenant reply chain stopped
+	// climbing at the ancestor depth/row budget; the window's replies are kept
+	// rather than dropped so cursor pagination never loses rows.
+	ContextIncomplete bool
 	// FoldUnsafe reports that the response contains a known-partial thread.
-	// Truncation alone does not imply this: completeCommentThreads makes the
-	// default newest window safe to fold by restoring or dropping whole threads.
+	// Truncation alone does not imply this: completeCommentThreadsForList
+	// restores small cut threads and records oversized partial threads in
+	// PartialRoots so they remain unfolded without suppressing folding on other
+	// complete threads in the response.
 	FoldUnsafe bool
+	// PartialRoots marks thread root IDs whose full sibling set was not loaded
+	// (oversized cut threads, budget-stopped ancestor heads, or cursor-paged
+	// historical slices). Those threads keep their returned rows verbatim and
+	// skip folding.
+	PartialRoots map[string]struct{}
 }
 
 // rootStat is the per-thread orientation metadata attached to each root comment
@@ -854,44 +955,7 @@ func (h *Handler) fetchCommentsForList(ctx context.Context, args fetchCommentsAr
 			if len(rows) == 0 {
 				return fetchCommentsResult{}, errCommentThreadNotFound
 			}
-			// Split the result into root + replies (ASC order preserved).
-			// Root is identified by parent_id IS NULL and is always
-			// present in the SQL output; we keep it out of the cursor /
-			// tail-trim logic so the user always sees thread context.
-			var rootComment *db.Comment
-			replies := make([]db.Comment, 0, len(rows))
-			for _, r := range rows {
-				c := db.Comment{
-					ID:               r.ID,
-					IssueID:          r.IssueID,
-					AuthorType:       r.AuthorType,
-					AuthorID:         r.AuthorID,
-					Content:          r.Content,
-					Type:             r.Type,
-					CreatedAt:        r.CreatedAt,
-					UpdatedAt:        r.UpdatedAt,
-					ParentID:         r.ParentID,
-					WorkspaceID:      r.WorkspaceID,
-					ResolvedAt:       r.ResolvedAt,
-					ResolvedByType:   r.ResolvedByType,
-					ResolvedByID:     r.ResolvedByID,
-					PinnedAt:         r.PinnedAt,
-					PinnedByType:     r.PinnedByType,
-					PinnedByID:       r.PinnedByID,
-					SourceTaskID:     r.SourceTaskID,
-					QuickActionID:    r.QuickActionID,
-					ActorSource:      r.ActorSource,
-					ActorSourceLabel: r.ActorSourceLabel,
-					Revision:         r.Revision,
-					DeletedAt:        r.DeletedAt,
-				}
-				if !r.ParentID.Valid {
-					root := c
-					rootComment = &root
-					continue
-				}
-				replies = append(replies, c)
-			}
+			root, replies := splitThreadRoot(rows)
 			// Trim the probe overflow back to the caller's tail. The SQL
 			// emits ASC, so the extra row is the oldest reply — dropping
 			// it from the head is what aligns "newest N" with the user's
@@ -901,8 +965,8 @@ func (h *Handler) fetchCommentsForList(ctx context.Context, args fetchCommentsAr
 				replies = replies[1:]
 			}
 			out := make([]db.Comment, 0, len(replies)+1)
-			if rootComment != nil {
-				out = append(out, *rootComment)
+			if root != nil {
+				out = append(out, *root)
 			}
 			for _, r := range replies {
 				// since drops stale rows AFTER the tail / cursor cut.
@@ -958,47 +1022,19 @@ func (h *Handler) fetchCommentsForList(ctx context.Context, args fetchCommentsAr
 		if len(rows) == 0 {
 			return fetchCommentsResult{}, errCommentThreadNotFound
 		}
-		var rootComment *db.Comment
-		replies := make([]db.Comment, 0, len(rows))
-		for _, r := range rows {
-			c := db.Comment{
-				ID:               r.ID,
-				IssueID:          r.IssueID,
-				AuthorType:       r.AuthorType,
-				AuthorID:         r.AuthorID,
-				Content:          r.Content,
-				Type:             r.Type,
-				CreatedAt:        r.CreatedAt,
-				UpdatedAt:        r.UpdatedAt,
-				ParentID:         r.ParentID,
-				WorkspaceID:      r.WorkspaceID,
-				ResolvedAt:       r.ResolvedAt,
-				ResolvedByType:   r.ResolvedByType,
-				ResolvedByID:     r.ResolvedByID,
-				PinnedAt:         r.PinnedAt,
-				PinnedByType:     r.PinnedByType,
-				PinnedByID:       r.PinnedByID,
-				SourceTaskID:     r.SourceTaskID,
-				QuickActionID:    r.QuickActionID,
-				ActorSource:      r.ActorSource,
-				ActorSourceLabel: r.ActorSourceLabel,
-				Revision:         r.Revision,
-				DeletedAt:        r.DeletedAt,
-			}
-			if !r.ParentID.Valid {
-				root := c
-				rootComment = &root
-				continue
-			}
-			replies = append(replies, c)
-		}
+		root, replies := splitThreadRoot(rows)
 		truncated := len(replies) >= commentHardCap
 		if truncated {
+			if args.Since.Valid && !replies[0].CreatedAt.Time.After(args.Since.Time) {
+				// Even the oldest probed reply in the newest-2000 window is
+				// already <= since, so no matching post-since reply was omitted.
+				truncated = false
+			}
 			replies = replies[1:]
 		}
 		out := make([]db.Comment, 0, len(replies)+1)
-		if rootComment != nil && (!args.Since.Valid || rootComment.CreatedAt.Time.After(args.Since.Time)) {
-			out = append(out, *rootComment)
+		if root != nil && (!args.Since.Valid || root.CreatedAt.Time.After(args.Since.Time)) {
+			out = append(out, *root)
 		}
 		for _, reply := range replies {
 			if args.Since.Valid && !reply.CreatedAt.Time.After(args.Since.Time) {
@@ -1030,8 +1066,7 @@ func (h *Handler) fetchCommentsForList(ctx context.Context, args fetchCommentsAr
 		// The SQL already orders rows by (last_activity_at ASC, root_id ASC,
 		// created_at ASC, id ASC), so the OLDEST-active thread sits at the
 		// head and the FRESHEST thread at the tail. Walk the rows once to:
-		//   1. Strip the thread-metadata columns down to db.Comment for the
-		//      caller (uniform shape across paths).
+		//   1. Collect the comments for the caller.
 		//   2. Count distinct threads in the page so we know whether a "next
 		//      older page" is likely to exist.
 		//   3. Capture the head thread's (last_activity_at, root_id) — that
@@ -1052,33 +1087,10 @@ func (h *Handler) fetchCommentsForList(ctx context.Context, args fetchCommentsAr
 			// semantics from the query (don't pre-filter rows before the
 			// MAX(created_at) ranking — that would silently downgrade a
 			// thread whose most recent activity falls inside the window).
-			if args.Since.Valid && !r.CreatedAt.Time.After(args.Since.Time) {
+			if args.Since.Valid && !r.Comment.CreatedAt.Time.After(args.Since.Time) {
 				continue
 			}
-			comments = append(comments, db.Comment{
-				ID:               r.ID,
-				IssueID:          r.IssueID,
-				AuthorType:       r.AuthorType,
-				AuthorID:         r.AuthorID,
-				Content:          r.Content,
-				Type:             r.Type,
-				CreatedAt:        r.CreatedAt,
-				UpdatedAt:        r.UpdatedAt,
-				ParentID:         r.ParentID,
-				WorkspaceID:      r.WorkspaceID,
-				ResolvedAt:       r.ResolvedAt,
-				ResolvedByType:   r.ResolvedByType,
-				ResolvedByID:     r.ResolvedByID,
-				PinnedAt:         r.PinnedAt,
-				PinnedByType:     r.PinnedByType,
-				PinnedByID:       r.PinnedByID,
-				SourceTaskID:     r.SourceTaskID,
-				QuickActionID:    r.QuickActionID,
-				ActorSource:      r.ActorSource,
-				ActorSourceLabel: r.ActorSourceLabel,
-				Revision:         r.Revision,
-				DeletedAt:        r.DeletedAt,
-			})
+			comments = append(comments, r.Comment)
 		}
 
 		// Only emit a cursor when the page is full. Fewer threads than
@@ -1131,16 +1143,8 @@ func (h *Handler) fetchCommentsForList(ctx context.Context, args fetchCommentsAr
 			}
 			comments := make([]db.Comment, len(rows))
 			for i, r := range rows {
-				comments[i] = db.Comment{
-					ID: r.ID, IssueID: r.IssueID, AuthorType: r.AuthorType, AuthorID: r.AuthorID,
-					Content: r.Content, Type: r.Type, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
-					ParentID: r.ParentID, WorkspaceID: r.WorkspaceID, ResolvedAt: r.ResolvedAt,
-					ResolvedByType: r.ResolvedByType, ResolvedByID: r.ResolvedByID,
-					PinnedAt: r.PinnedAt, PinnedByType: r.PinnedByType, PinnedByID: r.PinnedByID,
-					SourceTaskID: r.SourceTaskID, QuickActionID: r.QuickActionID, ActorSource: r.ActorSource, ActorSourceLabel: r.ActorSourceLabel, Revision: r.Revision,
-					DeletedAt: r.DeletedAt,
-				}
-				stats[uuidToString(r.ID)] = rootStat{
+				comments[i] = r.Comment
+				stats[uuidToString(r.Comment.ID)] = rootStat{
 					ReplyCount:        int(r.ReplyCount),
 					LastActivityAt:    r.LastActivityAt,
 					ResolutionID:      r.ResolutionID,
@@ -1180,16 +1184,8 @@ func (h *Handler) fetchCommentsForList(ctx context.Context, args fetchCommentsAr
 		}
 		comments := make([]db.Comment, len(rows))
 		for i, r := range rows {
-			comments[i] = db.Comment{
-				ID: r.ID, IssueID: r.IssueID, AuthorType: r.AuthorType, AuthorID: r.AuthorID,
-				Content: r.Content, Type: r.Type, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
-				ParentID: r.ParentID, WorkspaceID: r.WorkspaceID, ResolvedAt: r.ResolvedAt,
-				ResolvedByType: r.ResolvedByType, ResolvedByID: r.ResolvedByID,
-				PinnedAt: r.PinnedAt, PinnedByType: r.PinnedByType, PinnedByID: r.PinnedByID,
-				SourceTaskID: r.SourceTaskID, QuickActionID: r.QuickActionID, ActorSource: r.ActorSource, ActorSourceLabel: r.ActorSourceLabel, Revision: r.Revision,
-				DeletedAt: r.DeletedAt,
-			}
-			stats[uuidToString(r.ID)] = rootStat{
+			comments[i] = r.Comment
+			stats[uuidToString(r.Comment.ID)] = rootStat{
 				ReplyCount:        int(r.ReplyCount),
 				LastActivityAt:    r.LastActivityAt,
 				ResolutionID:      r.ResolutionID,
@@ -1201,7 +1197,7 @@ func (h *Handler) fetchCommentsForList(ctx context.Context, args fetchCommentsAr
 		}
 		if truncated {
 			// The root cursor reads the roots older than this window.
-			oldest := rows[0]
+			oldest := comments[0]
 			res.NextBefore = oldest.CreatedAt.Time.UTC().Format(time.RFC3339Nano)
 			res.NextBeforeID = uuidToString(oldest.ID)
 		}
@@ -1230,34 +1226,80 @@ func (h *Handler) fetchCommentsForList(ctx context.Context, args fetchCommentsAr
 	// access-checked the issue on primary. The window and its thread completion
 	// read the same database, so a capped response is never stitched together
 	// from two.
+	windowLimit := commentDefaultListLimit
+	if args.ListLimit > 0 {
+		windowLimit = min(args.ListLimit, commentHardCap)
+	}
 	return dbreader.Read(ctx, h.ReadSelector, dbreader.BusinessIssueCommentList, dbreader.EventualConsistency,
 		func(ctx context.Context, q *db.Queries) (fetchCommentsResult, error) {
-			comments, err := q.ListCommentsForIssue(ctx, db.ListCommentsForIssueParams{
-				IssueID:     issue.ID,
-				WorkspaceID: issue.WorkspaceID,
-				Limit:       commentProbeLimit(),
-			})
+			var (
+				comments []db.Comment
+				err      error
+			)
+			if args.HasCursor {
+				comments, err = q.ListCommentsForIssueBefore(ctx, db.ListCommentsForIssueBeforeParams{
+					IssueID:     issue.ID,
+					WorkspaceID: issue.WorkspaceID,
+					BeforeAt:    args.BeforeAt,
+					BeforeID:    args.BeforeID,
+					RowLimit:    int32(windowLimit) + 1,
+				})
+			} else {
+				comments, err = q.ListCommentsForIssue(ctx, db.ListCommentsForIssueParams{
+					IssueID:     issue.ID,
+					WorkspaceID: issue.WorkspaceID,
+					Limit:       int32(windowLimit) + 1,
+				})
+			}
 			if err != nil {
 				return fetchCommentsResult{}, err
 			}
-			// Probe read: an issue holding exactly commentHardCap comments is
-			// complete, and calling that truncated would needlessly suppress the
-			// thread fold below.
-			truncated := len(comments) > commentHardCap
+			// Probe read: an issue holding exactly windowLimit comments is
+			// complete, and calling that truncated would needlessly suppress
+			// thread folding or emit a wasted empty next-page cursor.
+			truncated := len(comments) > windowLimit
+			var nextBefore, nextBeforeID string
 			if truncated {
-				comments = comments[len(comments)-commentHardCap:]
-				// The cap keeps the NEWEST comments (MUL-5492), so a thread can
-				// be cut in half: an old root or sibling outside the window, a
-				// fresh reply inside it. Complete every affected thread within
-				// the shared context budget. If a thread cannot be completed, it
-				// is dropped as one unit.
-				comments, err = completeCommentThreads(ctx, q, issue.ID, issue.WorkspaceID, comments)
+				comments = comments[len(comments)-windowLimit:]
+				oldest := comments[0]
+				nextBefore = oldest.CreatedAt.Time.UTC().Format(time.RFC3339Nano)
+				nextBeforeID = uuidToString(oldest.ID)
+			}
+			var partialRoots map[string]struct{}
+			contextIncomplete := false
+			if truncated || args.HasCursor {
+				comments, partialRoots, contextIncomplete, err = completeCommentThreadsForList(
+					ctx, q, issue.ID, issue.WorkspaceID, comments, args.HasCursor, args.Fold,
+				)
 				if err != nil {
 					return fetchCommentsResult{}, err
 				}
 			}
-			return fetchCommentsResult{Comments: comments, CommentsTruncated: truncated}, nil
+			return fetchCommentsResult{
+				Comments:          comments,
+				NextBefore:        nextBefore,
+				NextBeforeID:      nextBeforeID,
+				CommentsTruncated: truncated,
+				ContextIncomplete: contextIncomplete,
+				PartialRoots:      partialRoots,
+			}, nil
 		})
+}
+
+// splitThreadRoot separates the root ListThreadCommentsForIssuePaged always
+// returns from its replies, keeping their order, so cursors and tail trimming
+// only ever see replies.
+func splitThreadRoot(rows []db.Comment) (*db.Comment, []db.Comment) {
+	var root *db.Comment
+	replies := make([]db.Comment, 0, len(rows))
+	for i := range rows {
+		if !rows[i].ParentID.Valid {
+			root = &rows[i]
+			continue
+		}
+		replies = append(replies, rows[i])
+	}
+	return root, replies
 }
 
 // completeCommentThreads restores complete renderable threads around a newest-N
@@ -1417,6 +1459,306 @@ func completeCommentThreads(ctx context.Context, q *db.Queries, issueID, workspa
 	return out, nil
 }
 
+// completeCommentThreadsForList closes parent chains up to same-tenant roots for
+// a bounded ListComments window, and completes cut threads only when their
+// missing siblings fit within commentDefaultThreadSiblingBudget.
+//
+// Unlike completeCommentThreads (used by ListTimeline, where the human timeline
+// omits an uncompletable thread rather than rendering partial resolution bars),
+// ListComments never drops an oversized thread to an empty list: when a cut
+// thread exceeds the sibling budget — or when paging backward with a cursor —
+// it keeps the restored root + parent chain + window replies intact and returns
+// those root IDs in partialRoots so foldResolvedThreadsExcept skips folding them.
+func completeCommentThreadsForList(
+	ctx context.Context,
+	q *db.Queries,
+	issueID, workspaceID pgtype.UUID,
+	window []db.Comment,
+	hasCursor bool,
+	fold bool,
+) ([]db.Comment, map[string]struct{}, bool, error) {
+	if len(window) == 0 {
+		return window, nil, false, nil
+	}
+
+	initialIDs := make(map[string]struct{}, len(window))
+	knownIDs := make([]pgtype.UUID, 0, len(window))
+	byID := make(map[string]db.Comment, len(window)+16)
+	through := window[0]
+	for _, c := range window {
+		id := uuidToString(c.ID)
+		initialIDs[id] = struct{}{}
+		knownIDs = append(knownIDs, c.ID)
+		byID[id] = c
+		if c.CreatedAt.Time.After(through.CreatedAt.Time) ||
+			(c.CreatedAt.Time.Equal(through.CreatedAt.Time) &&
+				bytes.Compare(c.ID.Bytes[:], through.ID.Bytes[:]) > 0) {
+			through = c
+		}
+	}
+
+	ancestorBudget := max(commentThreadContextBudget, len(window))
+	brokenParents := make(map[string]struct{})
+	collectMissingParents := func() ([]pgtype.UUID, map[string]struct{}) {
+		var missing []pgtype.UUID
+		seen := make(map[string]struct{})
+		for _, c := range byID {
+			if !c.ParentID.Valid {
+				continue
+			}
+			pid := uuidToString(c.ParentID)
+			if _, have := byID[pid]; have {
+				continue
+			}
+			if _, broken := brokenParents[pid]; broken {
+				continue
+			}
+			if _, dup := seen[pid]; dup {
+				continue
+			}
+			seen[pid] = struct{}{}
+			missing = append(missing, c.ParentID)
+		}
+		return missing, seen
+	}
+
+	if seedMissing, _ := collectMissingParents(); len(seedMissing) > 0 && len(seedMissing) <= ancestorBudget && commentThreadMaxDepth > 0 {
+		rows, err := q.ListCommentAncestorsForIssue(ctx, db.ListCommentAncestorsForIssueParams{
+			IssueID:       issueID,
+			WorkspaceID:   workspaceID,
+			SeedParentIds: seedMissing,
+			MaxDepth:      int32(commentThreadMaxDepth),
+			KnownIds:      knownIDs,
+			RowLimit:      int32(ancestorBudget),
+		})
+		if err != nil {
+			return nil, nil, false, err
+		}
+		for _, r := range rows {
+			id := uuidToString(r.ID)
+			if _, have := byID[id]; !have {
+				byID[id] = r
+			}
+		}
+	}
+
+	// If any parent reference remains unvisited — either because the chain hit
+	// commentThreadMaxDepth / ancestorBudget or because a parent row is missing
+	// or lives in another issue/workspace — verify those frontier IDs in one
+	// tenant-scoped query: cross-tenant/missing references are pruned, while
+	// genuinely deep same-tenant chains keep their window comments and report
+	// X-Comments-Context-Incomplete instead of dropping the page to [].
+	if frontierMissing, frontierSeen := collectMissingParents(); len(frontierMissing) > 0 {
+		rows, err := q.ListCommentsByIDsForIssue(ctx, db.ListCommentsByIDsForIssueParams{
+			Ids:         frontierMissing,
+			IssueID:     issueID,
+			WorkspaceID: workspaceID,
+		})
+		if err != nil {
+			return nil, nil, false, err
+		}
+		valid := make(map[string]struct{}, len(rows))
+		for _, r := range rows {
+			valid[uuidToString(r.ID)] = struct{}{}
+		}
+		for pid := range frontierSeen {
+			if _, ok := valid[pid]; !ok {
+				brokenParents[pid] = struct{}{}
+			}
+		}
+	}
+
+	connected, budgetHeads := keepValidListCommentChains(byID, brokenParents)
+	contextIncomplete := len(budgetHeads) > 0
+	partialRoots := make(map[string]struct{}, len(budgetHeads))
+	for id := range budgetHeads {
+		partialRoots[id] = struct{}{}
+	}
+
+	// Skip descendant queries altogether on cursor-paged historical slices and
+	// whenever resolved-thread folding is off: out-of-window siblings are only
+	// ever fetched to compute fold metadata for cut resolved threads.
+	if hasCursor || !fold {
+		for _, c := range connected {
+			if c.ParentID.Valid {
+				continue
+			}
+			id := uuidToString(c.ID)
+			if hasCursor {
+				partialRoots[id] = struct{}{}
+			} else if _, wasInWindow := initialIDs[id]; !wasInWindow {
+				partialRoots[id] = struct{}{}
+			}
+		}
+		sortCommentsChronologically(connected)
+		if len(partialRoots) == 0 {
+			partialRoots = nil
+		}
+		return connected, partialRoots, contextIncomplete, nil
+	}
+
+	connectedIDs := make(map[string]struct{}, len(connected))
+	expandedByID := make(map[string]db.Comment, len(connected)+commentDefaultThreadSiblingBudget)
+	for _, c := range connected {
+		id := uuidToString(c.ID)
+		connectedIDs[id] = struct{}{}
+		expandedByID[id] = c
+	}
+
+	affectedRoots := make(map[string]struct{})
+	var affectedRootUUIDs []pgtype.UUID
+	for id, c := range expandedByID {
+		if c.ParentID.Valid {
+			continue
+		}
+		if _, wasInWindow := initialIDs[id]; !wasInWindow {
+			affectedRoots[id] = struct{}{}
+			affectedRootUUIDs = append(affectedRootUUIDs, c.ID)
+		}
+	}
+
+	if len(affectedRootUUIDs) > 0 {
+		scanBudget := len(expandedByID) + commentDefaultThreadSiblingBudget
+		descRows, err := q.ListCommentDescendantsForRoots(ctx, db.ListCommentDescendantsForRootsParams{
+			IssueID:     issueID,
+			WorkspaceID: workspaceID,
+			RootIds:     affectedRootUUIDs,
+			ThroughAt:   through.CreatedAt,
+			ThroughID:   through.ID,
+			MaxDepth:    int32(commentThreadMaxDepth),
+			RowLimit:    int32(scanBudget + 1),
+		})
+		if err != nil {
+			return nil, nil, false, err
+		}
+		complete := len(descRows) <= scanBudget
+		siblingAdded := 0
+		if complete {
+			for _, row := range descRows {
+				if int(row.Depth) > commentThreadMaxDepth {
+					complete = false
+					break
+				}
+				id := uuidToString(row.Comment.ID)
+				if _, exists := expandedByID[id]; exists {
+					continue
+				}
+				if siblingAdded >= commentDefaultThreadSiblingBudget {
+					complete = false
+					break
+				}
+				expandedByID[id] = row.Comment
+				siblingAdded++
+			}
+		}
+		if !complete {
+			for id := range affectedRoots {
+				partialRoots[id] = struct{}{}
+			}
+			sortCommentsChronologically(connected)
+			return connected, partialRoots, contextIncomplete, nil
+		}
+
+		// Only keep out-of-window backfilled siblings for threads that actually
+		// carry a resolution under fold=true (where foldResolvedThreadsExcept
+		// immediately collapses them to root or root+conclusion and records
+		// folded_count). Unresolved threads keep only `connected` so a small
+		// --limit page is not inflated with unrequested sibling replies.
+		resolvedAffected := make(map[string]struct{})
+		for id, c := range expandedByID {
+			if !c.ResolvedAt.Valid {
+				continue
+			}
+			if rootID, ok := commentRootID(id, expandedByID); ok {
+				if _, affected := affectedRoots[rootID]; affected {
+					resolvedAffected[rootID] = struct{}{}
+				}
+			}
+		}
+		out := make([]db.Comment, 0, len(expandedByID))
+		for id, c := range expandedByID {
+			if _, inConnected := connectedIDs[id]; inConnected {
+				out = append(out, c)
+				continue
+			}
+			if rootID, ok := commentRootID(id, expandedByID); ok {
+				if _, keepForFold := resolvedAffected[rootID]; keepForFold {
+					out = append(out, c)
+				}
+			}
+		}
+		sortCommentsChronologically(out)
+		if len(partialRoots) == 0 {
+			partialRoots = nil
+		}
+		return out, partialRoots, contextIncomplete, nil
+	}
+
+	sortCommentsChronologically(connected)
+	if len(partialRoots) == 0 {
+		partialRoots = nil
+	}
+	return connected, partialRoots, contextIncomplete, nil
+}
+
+// keepValidListCommentChains retains comments whose parent chain either reaches
+// a true root (parent_id IS NULL) inside byID or stops at a verified same-tenant
+// comment where the ancestor depth/row budget halted expansion (returned in
+// budgetHeads). Chains that loop or reference a missing/cross-tenant parent in
+// brokenParents are pruned.
+func keepValidListCommentChains(byID map[string]db.Comment, brokenParents map[string]struct{}) ([]db.Comment, map[string]struct{}) {
+	verdictByID := make(map[string]bool, len(byID))
+	budgetHeads := make(map[string]struct{})
+
+	for id := range byID {
+		if _, decided := verdictByID[id]; decided {
+			continue
+		}
+		var path []string
+		visited := make(map[string]struct{})
+		verdict := false
+		for cur := id; ; {
+			if v, decided := verdictByID[cur]; decided {
+				verdict = v
+				break
+			}
+			if _, loop := visited[cur]; loop {
+				break
+			}
+			c, present := byID[cur]
+			if !present {
+				break
+			}
+			visited[cur] = struct{}{}
+			path = append(path, cur)
+			if !c.ParentID.Valid {
+				verdict = true
+				break
+			}
+			pid := uuidToString(c.ParentID)
+			if _, haveParent := byID[pid]; !haveParent {
+				if _, broken := brokenParents[pid]; !broken {
+					verdict = true
+					budgetHeads[cur] = struct{}{}
+				}
+				break
+			}
+			cur = pid
+		}
+		for _, p := range path {
+			verdictByID[p] = verdict
+		}
+	}
+
+	out := make([]db.Comment, 0, len(byID))
+	for id, c := range byID {
+		if verdictByID[id] {
+			out = append(out, c)
+		}
+	}
+	return out, budgetHeads
+}
+
 // addMissingCommentDescendants walks every affected thread breadth-first. It
 // returns false when the remaining context budget or depth bound cannot prove
 // all affected threads complete; callers then drop those threads as one unit.
@@ -1429,6 +1771,19 @@ func addMissingCommentDescendants(
 	through db.Comment,
 	added *int,
 ) (bool, error) {
+	return addMissingCommentDescendantsWithBudget(ctx, q, issueID, workspaceID, byID, affectedRoots, through, added, commentThreadContextBudget)
+}
+
+func addMissingCommentDescendantsWithBudget(
+	ctx context.Context,
+	q *db.Queries,
+	issueID, workspaceID pgtype.UUID,
+	byID map[string]db.Comment,
+	affectedRoots map[string]struct{},
+	through db.Comment,
+	added *int,
+	budget int,
+) (bool, error) {
 	frontier := make(map[string]string, len(affectedRoots)) // comment id -> root id
 	for rootID := range affectedRoots {
 		frontier[rootID] = rootID
@@ -1437,7 +1792,7 @@ func addMissingCommentDescendants(
 	// Every returned child is unique in a tree walk. The scan budget includes
 	// rows already present in the window plus the remaining add budget, so all
 	// descendant queries together inspect at most the response bound (+1 probe).
-	scanBudget := len(byID) + commentThreadContextBudget - *added
+	scanBudget := len(byID) + budget - *added
 	for depth := 0; depth <= commentThreadMaxDepth; depth++ {
 		parentKeys := make([]string, 0, len(frontier))
 		for id := range frontier {
@@ -1483,7 +1838,7 @@ func addMissingCommentDescendants(
 			if _, exists := byID[id]; exists {
 				continue
 			}
-			if *added >= commentThreadContextBudget {
+			if *added >= budget {
 				return false, nil
 			}
 			byID[id] = row
@@ -1612,6 +1967,9 @@ type CreateCommentRequest struct {
 	// Question makes the comment an agent question card (MUL-7067). Only an
 	// agent posting from its task token may set it.
 	Question *agentquestion.Payload `json:"question,omitempty"`
+	// ReplyActions attaches 1..3 built-in one-click issue actions below an
+	// agent's reply (MUL-11939). Only an agent run may set it.
+	ReplyActions []replyaction.Action `json:"reply_actions,omitempty"`
 }
 
 type CommentTriggerPreviewRequest struct {
@@ -1919,6 +2277,22 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "only an agent run can ask a question")
 		return
 	}
+	var replyActionsJSON []byte
+	if len(req.ReplyActions) > 0 {
+		if authorType != "agent" {
+			writeError(w, http.StatusForbidden, "only an agent run can attach reply actions")
+			return
+		}
+		if req.Type != "comment" {
+			writeError(w, http.StatusBadRequest, "reply actions can only be attached to a comment")
+			return
+		}
+		encoded, ok := h.normalizeAndValidateReplyActions(w, r, issue, req.ReplyActions)
+		if !ok {
+			return
+		}
+		replyActionsJSON = encoded
+	}
 	if h.refuseGuestMention(w, r, uuidToString(issue.WorkspaceID), userID, authorType, req.Content) {
 		return
 	}
@@ -1967,7 +2341,7 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 	// keep that check next to their own rule instead: the reply-parent /
 	// no_action guards below, and autopilotDelegationAuthority's lineage
 	// verification (MUL-4857).
-	var sourceTaskID, delegatedFromTaskID pgtype.UUID
+	var sourceTaskID pgtype.UUID
 	if authorType == "agent" {
 		if task, ok := h.taskFromRequestHeader(r); ok {
 			// Defense against resumed-session drift: when an agent posts from
@@ -1982,13 +2356,6 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 			// Assignment-triggered tasks (no TriggerCommentID) are also
 			// unaffected.
 			if task.IssueID.Valid && uuidToString(task.IssueID) == uuidToString(issue.ID) {
-				// Only a report on the worker's own issue, from a run another
-				// agent's comment started, can be a missed handoff. Assigned
-				// issues (agent- or quick-created), recovery runs and wakeups
-				// hand back through status, recovery or the wakeup itself.
-				if task.TriggerEvidenceKind.String == string(attribution.EvidenceComment) {
-					delegatedFromTaskID = task.DelegatedFromTaskID
-				}
 				if task.TriggerCommentID.Valid {
 					if !taskCoversReplyParent(task, parentID) {
 						// Keep this error actionable for agents (MUL-4417 / GH #5266).
@@ -2062,9 +2429,10 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 	}
 
 	scanned, commentSaved := h.scanCommentWrite(r.Context(), issue.WorkspaceID, CommentWrite{
-		Content:  req.Content,
-		Question: questionJSON,
-		MaxRunes: fieldlimit.CommentContentMaxChars,
+		Content:      req.Content,
+		Question:     questionJSON,
+		MaxRunes:     fieldlimit.CommentContentMaxChars,
+		AgentWritten: authorType == "agent",
 	}, false)
 	createParams := db.CreateCommentParams{
 		ID:               dbid.NewV7(),
@@ -2082,6 +2450,7 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 		// replay skips the agents it names.
 		SuppressedAgentIds: suppressAgentIDs,
 		Question:           scanned.Question,
+		ReplyActions:       replyActionsJSON,
 	}
 	var created db.CreateCommentRow
 	var err error
@@ -2187,6 +2556,7 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 	// Fetch linked attachments so the response includes them.
 	groupedAtt := h.groupAttachments(r, []pgtype.UUID{comment.ID})
 	resp := commentToResponse(comment, nil, groupedAtt[uuidToString(comment.ID)])
+	h.decorateCommentReplyAction(r, uuidToString(issue.WorkspaceID), &resp)
 	resp.IssueRevision = created.IssueRevision
 	slog.Info("comment created", append(logger.RequestAttrs(r), "comment_id", uuidToString(comment.ID), "issue_id", issueID)...)
 	createdPayload := map[string]any{
@@ -2212,14 +2582,7 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 	// success instead of a silent no-op (MUL-4525 §2).
 	outcomes, unrouted := h.triggerTasksForComment(r.Context(), issue, comment, parentComment, authorType, authorID, originatorUserID, suppressAgentIDs, steer)
 	resp.TriggerOutcomes = outcomes
-	if unrouted && delegatedFromTaskID.Valid {
-		// A self-scheduled wakeup also carries a source task. Only hint
-		// when we can confirm another agent delegated this work.
-		source, err := h.Queries.GetAgentTaskInWorkspace(r.Context(), db.GetAgentTaskInWorkspaceParams{
-			ID: delegatedFromTaskID, WorkspaceID: issue.WorkspaceID,
-		})
-		resp.NoAgentRoute = err == nil && source.AgentID.Valid && source.AgentID != comment.AuthorID
-	}
+	resp.NoAgentRoute = unrouted && h.commentMissedAgent(r.Context(), issue, parentComment, authorType, authorID)
 	if !steer.empty() {
 		applyCommentSupplements(&resp, h.listCommentSupplements(r.Context(), issue.WorkspaceID, []pgtype.UUID{comment.ID})[uuidToString(comment.ID)])
 	}
@@ -2264,8 +2627,8 @@ func isNoteComment(content string) bool {
 // deferred / blocked from enqueue. UI-suppressed triggers (the user unchecked
 // them) are removed before enqueue and produce no outcome.
 //
-// The second result flags an agent comment with no route. An empty outcome
-// list alone cannot establish that, since implicit squad routes have no entry.
+// The second result flags a comment with no route. An empty outcome list alone
+// cannot establish that, since implicit squad routes have no entry.
 //
 // steer names the running turns the author chose: a recipient whose chosen
 // turn is still running receives this comment there instead of a follow-up run.
@@ -2317,14 +2680,42 @@ func (h *Handler) triggerTasksForComment(ctx context.Context, issue db.Issue, co
 	}
 	h.recordSquadHandoffs(ctx, issue, comment, handoffPlan, enqueued)
 	if commentResultsTriggeredAgent(enqueued) {
-		h.archiveActorInboxOnAgentTrigger(ctx, uuidToString(issue.WorkspaceID), uuidToString(issue.ID), actorType, actorID)
+		// An edit triggers again, so it is the edit that counts.
+		h.archiveActorInboxOnAgentTrigger(ctx, uuidToString(issue.WorkspaceID), uuidToString(issue.ID), actorType, actorID, comment.UpdatedAt)
 	}
 	h.noteCommentInvocationDenied(ctx, issue, comment, outcomes)
-	// Blocked mentions have their own diagnostic. Suppression and direct
-	// handoffs to a person intentionally leave the agent queue empty.
-	noAgentRoute := actorType == "agent" && comment.Type == "comment" &&
-		len(targets) == 0 && len(enqueued) == 0 && len(suppressAgentIDs) == 0 && len(handoffPlan.records) == 0
+	// Blocked mentions have their own diagnostic. Suppression, a question card,
+	// direct handoffs to a person and a member talking to people intentionally
+	// leave the agent queue empty.
+	mentions := util.ParseMentions(comment.Content)
+	toPeople := actorType == "member" && (util.HasMentionAll(mentions) || hasMemberMention(mentions))
+	noAgentRoute := comment.Type == "comment" && len(comment.Question) == 0 && !toPeople &&
+		len(targets) == 0 && len(enqueued) == 0 && len(suppressAgentIDs) == 0 &&
+		len(handoffPlan.records) == 0 && !handoffPlan.guestToPerson
 	return outcomes, noAgentRoute
+}
+
+// commentMissedAgent reports whether an agent other than the author had a stake
+// in a comment that reached no agent: the comment replies to that agent, or the
+// issue is assigned to it (or to a squad it leads). Anything else, such as an
+// agent's note on its own issue, was never going to reach one.
+func (h *Handler) commentMissedAgent(ctx context.Context, issue db.Issue, parent *db.Comment, authorType, authorID string) bool {
+	isAuthor := func(agentID pgtype.UUID) bool {
+		return authorType == "agent" && uuidToString(agentID) == authorID
+	}
+	if parent != nil && parent.AuthorType == "agent" && !isAuthor(parent.AuthorID) {
+		return true
+	}
+	switch issue.AssigneeType.String {
+	case "agent":
+		return !isAuthor(issue.AssigneeID)
+	case "squad":
+		squad, err := h.Queries.GetSquadInWorkspace(ctx, db.GetSquadInWorkspaceParams{
+			ID: issue.AssigneeID, WorkspaceID: issue.WorkspaceID,
+		})
+		return err == nil && !isAuthor(squad.LeaderID)
+	}
+	return false
 }
 
 // noteBlockedRuntimeTargets leaves one system comment per agent refused for an
@@ -2450,9 +2841,7 @@ func (h *Handler) resolveCommentTriggerEnqueue(ctx context.Context, issue db.Iss
 		return DispatchBlocked, ReasonInternalError
 	}
 	defer h.releaseCommentDeliveryObligation(ctx, obligation)
-	coverage, err := h.Queries.CommentDeliveryObligationCoverage(ctx, db.CommentDeliveryObligationCoverageParams{
-		WorkspaceID: issue.WorkspaceID, CommentID: triggerCommentID, AgentID: trigger.Agent.ID,
-	})
+	coverage, err := h.commentDeliveryCoverage(ctx, obligation)
 	if err != nil {
 		return DispatchDeferred, ReasonDeferred
 	}
@@ -3037,11 +3426,18 @@ func (h *Handler) computeCommentAgentTriggers(ctx context.Context, issue db.Issu
 func (h *Handler) routeAgentCommentFallback(ctx context.Context, issue db.Issue, parentComment *db.Comment, mentions []util.Mention, actorType, actorID string, memberHandoff bool, opts commentTriggerComputeOptions) []commentAgentTrigger {
 	if actorType == "agent" {
 		if triggers, handled := h.routeGuestSquadLeaderFallback(ctx, issue, parentComment, actorID, opts); handled {
+			if len(triggers) == 1 && h.guestMemberHandsToPerson(ctx, triggers[0].Squad, parseUUID(actorID), mentions) {
+				if opts.handoffPlan != nil {
+					opts.handoffPlan.guestToPerson = true
+				}
+				return nil
+			}
 			return triggers
 		}
 	}
 	// In direct handoff mode a member that hands the issue to a person is
-	// waiting on that person, not on the leader.
+	// waiting on that person, not on the leader. The guest route above follows
+	// the same rule.
 	if memberHandoff {
 		if userID, ok := firstMemberMention(mentions); ok {
 			opts.handoffPlan.add(squadHandoffRecord{kind: squadHandoffKindHuman, toType: "member", toID: userID})
@@ -3883,8 +4279,9 @@ func (h *Handler) UpdateComment(w http.ResponseWriter, r *http.Request) {
 	// NOTE: See CreateComment — Markdown is sanitized at render/edit time, not here.
 	maxEditRunes := max(fieldlimit.CommentContentMaxChars, utf8.RuneCountInString(existing.Content))
 	scannedEdit, commentSaved := h.scanCommentWrite(r.Context(), wsUUID, CommentWrite{
-		Content:  req.Content,
-		MaxRunes: maxEditRunes,
+		Content:      req.Content,
+		MaxRunes:     maxEditRunes,
+		AgentWritten: actorType == "agent",
 	}, true)
 	req.Content = scannedEdit.Content
 
@@ -4012,7 +4409,10 @@ func (h *Handler) UpdateComment(w http.ResponseWriter, r *http.Request) {
 		// body are cancelled in the same transaction, so any failure above
 		// rolls back with them still queued.
 		if err == nil && oldContent != req.Content {
-			cancelled, err = qtx.CancelAgentTasksByTriggerComment(r.Context(), existing.ID)
+			cancelled, err = qtx.CancelAgentTasksByTriggerComment(r.Context(), db.CancelAgentTasksByTriggerCommentParams{
+				IssueID:   existing.IssueID,
+				CommentID: existing.ID,
+			})
 			if err == nil {
 				err = service.SettleTerminalTaskState(r.Context(), qtx, cancelled...)
 			}
@@ -4092,6 +4492,7 @@ func (h *Handler) UpdateComment(w http.ResponseWriter, r *http.Request) {
 	groupedAtt := h.groupAttachments(r, []pgtype.UUID{comment.ID})
 	cid := uuidToString(comment.ID)
 	resp := commentToResponse(comment, grouped[cid], groupedAtt[cid])
+	h.decorateCommentReplyAction(r, workspaceID, &resp)
 	resp.IssueRevision = issueRevision
 	slog.Info("comment updated", append(logger.RequestAttrs(r), "comment_id", commentId)...)
 	eventPayload := map[string]any{"comment": resp}
@@ -4109,10 +4510,28 @@ func (h *Handler) UpdateComment(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) scanCommentWrite(ctx context.Context, workspaceID pgtype.UUID, write CommentWrite, edit bool) (CommentWrite, func(context.Context, db.Comment)) {
-	if h.commentScanner == nil {
-		return write, nil
+	var saved func(context.Context, db.Comment)
+	if h.commentScanner != nil {
+		write, saved = h.commentScanner.ScanComment(ctx, workspaceID, write, edit)
 	}
-	return h.commentScanner.ScanComment(ctx, workspaceID, write, edit)
+	if write.AgentWritten {
+		// After the scan, which has to see a credential to record it.
+		write = redactAgentWrite(write)
+	}
+	return write, saved
+}
+
+// redactAgentWrite masks credentials in a comment an agent writes: it can paste
+// its own task token into one. A question card's fields are masked too and its
+// Markdown copy rendered from them, so an answer quoting the card is clean.
+func redactAgentWrite(write CommentWrite) CommentWrite {
+	mask := func(text string, _ int) string { return redact.Comment(text) }
+	content, question, _, isQuestion := agentquestion.RewriteQuestionComment(write.Content, write.Question, mask, write.MaxRunes)
+	if !isQuestion {
+		content = redact.Comment(write.Content)
+	}
+	write.Content, write.Question = content, question
+	return write
 }
 
 // RewriteComment replaces a comment's text and any structured question/answer
@@ -4187,6 +4606,7 @@ func (h *Handler) RewriteComment(r *http.Request, workspaceID, commentID pgtype.
 	comment := updated.Comment()
 	cid := uuidToString(comment.ID)
 	resp := commentToResponse(comment, h.groupReactions(r, []pgtype.UUID{comment.ID})[cid], h.groupAttachments(r, []pgtype.UUID{comment.ID})[cid])
+	h.decorateCommentReplyAction(r, uuidToString(workspaceID), &resp)
 	resp.IssueRevision = updated.IssueRevision
 	payload := map[string]any{"comment": resp}
 	if updated.IssueRevision > 0 {
@@ -4343,6 +4763,9 @@ type commentDeletion struct {
 	// RestoredReminders are the reopened questions' "Waiting for your answer"
 	// inbox items, brought back in the same transaction.
 	RestoredReminders []restoredQuestionReminder
+	// UndeliveredReminders are those of an unannounced answer, brought back in
+	// the same transaction. Their recipients have not heard of them yet.
+	UndeliveredReminders []db.InboxItem
 }
 
 // lockCommentAttachments validates and pins the full requested set, including
@@ -4445,11 +4868,11 @@ func (h *Handler) deleteComment(ctx context.Context, commentID, workspaceID pgty
 // member deleting a comment.
 type commentDeleteOptions struct {
 	guards []commentDeleteGuard
-	// leaveQuestionReminders reopens an answered question without touching
-	// its inbox reminders. Taking back an answer nobody was told about
-	// (withdrawQuestionAnswer) never retired them, so any archived reminder
-	// was archived by its recipient and stays that way.
-	leaveQuestionReminders bool
+	// unannouncedAnswer marks the comment as an answer nobody was told about
+	// (withdrawQuestionAnswer). It never retired the question's reminders, so
+	// one its recipient archived stays archived. The only reminders to bring
+	// back are those written while this answer held the question closed.
+	unannouncedAnswer bool
 }
 
 func (h *Handler) deleteCommentWith(ctx context.Context, commentID, workspaceID pgtype.UUID, opts commentDeleteOptions) (commentDeletion, error) {
@@ -4496,7 +4919,10 @@ func (h *Handler) deleteCommentWith(ctx context.Context, commentID, workspaceID 
 			return out, err
 		}
 	}
-	out.CancelledTasks, err = qtx.CancelAgentTasksByTriggerComment(ctx, target.ID)
+	out.CancelledTasks, err = qtx.CancelAgentTasksByTriggerComment(ctx, db.CancelAgentTasksByTriggerCommentParams{
+		IssueID:   target.IssueID,
+		CommentID: target.ID,
+	})
 	if err != nil {
 		return out, err
 	}
@@ -4596,20 +5022,31 @@ func (h *Handler) deleteCommentWith(ctx context.Context, commentID, workspaceID 
 		// The reminder comes back in the same commit, under the question
 		// row's lock, so a dismissal that follows this delete retires it
 		// again instead of being undone by a late restore (MUL-11760).
-		if !opts.leaveQuestionReminders {
-			for _, question := range reopened {
-				rows, err := qtx.UnarchiveInboxByIssueTypeAndComment(ctx, db.UnarchiveInboxByIssueTypeAndCommentParams{
-					WorkspaceID: question.WorkspaceID,
-					IssueID:     question.IssueID,
-					Type:        agentQuestionInboxType,
-					CommentID:   uuidToString(question.ID),
+		for _, question := range reopened {
+			if opts.unannouncedAnswer {
+				items, err := qtx.RestoreQuestionCardsClosedByAnswer(ctx, db.RestoreQuestionCardsClosedByAnswerParams{
+					WorkspaceID:     question.WorkspaceID,
+					IssueID:         question.IssueID,
+					CommentID:       uuidToString(question.ID),
+					AnswerCommentID: uuidToString(target.ID),
 				})
 				if err != nil {
 					return out, err
 				}
-				for _, row := range rows {
-					out.RestoredReminders = append(out.RestoredReminders, restoredQuestionReminder{Question: question, Row: row})
-				}
+				out.UndeliveredReminders = append(out.UndeliveredReminders, items...)
+				continue
+			}
+			rows, err := qtx.UnarchiveInboxByIssueTypeAndComment(ctx, db.UnarchiveInboxByIssueTypeAndCommentParams{
+				WorkspaceID: question.WorkspaceID,
+				IssueID:     question.IssueID,
+				Type:        agentQuestionInboxType,
+				CommentID:   uuidToString(question.ID),
+			})
+			if err != nil {
+				return out, err
+			}
+			for _, row := range rows {
+				out.RestoredReminders = append(out.RestoredReminders, restoredQuestionReminder{Question: question, Row: row})
 			}
 		}
 	}
@@ -4876,6 +5313,7 @@ func (h *Handler) ResolveComment(w http.ResponseWriter, r *http.Request) {
 		clearedReactions := h.groupReactions(r, []pgtype.UUID{c.ID})
 		clearedAtt := h.groupAttachments(r, []pgtype.UUID{c.ID})
 		clearedResp := commentToResponse(c, clearedReactions[clearedID], clearedAtt[clearedID])
+		h.decorateCommentReplyAction(r, workspaceID, &clearedResp)
 		slog.Info("comment unresolved (replaced)", append(logger.RequestAttrs(r), "comment_id", clearedID)...)
 		h.publish(protocol.EventCommentUnresolved, workspaceID, actorType, actorID, map[string]any{"comment": clearedResp})
 	}
@@ -4884,6 +5322,7 @@ func (h *Handler) ResolveComment(w http.ResponseWriter, r *http.Request) {
 	groupedAtt := h.groupAttachments(r, []pgtype.UUID{updated.ID})
 	cid := uuidToString(updated.ID)
 	resp := commentToResponse(updated, grouped[cid], groupedAtt[cid])
+	h.decorateCommentReplyAction(r, workspaceID, &resp)
 
 	// Suppress the target event on a re-resolve no-op so consumers do not
 	// re-process an unchanged thread (notifications, log spam). Cleared siblings
@@ -4916,6 +5355,7 @@ func (h *Handler) UnresolveComment(w http.ResponseWriter, r *http.Request) {
 	groupedAtt := h.groupAttachments(r, []pgtype.UUID{updated.ID})
 	cid := uuidToString(updated.ID)
 	resp := commentToResponse(updated, grouped[cid], groupedAtt[cid])
+	h.decorateCommentReplyAction(r, workspaceID, &resp)
 
 	if wasResolved {
 		slog.Info("comment unresolved", append(logger.RequestAttrs(r), "comment_id", cid)...)

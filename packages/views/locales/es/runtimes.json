@@ -248,6 +248,8 @@
     "running_chip_other": "· {{count}} en ejecución",
     "queued_chip_one": "· {{count}} en cola",
     "queued_chip_other": "· {{count}} en cola",
+    "registration_error_title": "Error al registrar el runtime personalizado",
+    "registration_error_hint": "Comprueba que el comando esté instalado y en el PATH que usa el daemon de esta máquina; luego reinicia el daemon. Si el comando es incorrecto, un administrador del espacio de trabajo puede corregirlo en el runtime personalizado.",
     "visibility_choice": {
       "private": "Privado",
       "public": "Público",

@@ -47,7 +47,9 @@
     "copy_issue_link": "태스크 링크 복사",
     "copy_identifier": "식별자 복사 ({{identifier}})",
     "fold_all_comments": "모든 댓글 접기",
-    "unfold_all_comments": "모든 댓글 펼치기"
+    "unfold_all_comments": "모든 댓글 펼치기",
+    "switch_to_classic_layout": "클래식 레이아웃으로 전환",
+    "switch_to_new_layout": "새 레이아웃으로 전환"
   },
   "issue": {
     "change_status": "상태 변경...",
@@ -75,7 +77,7 @@
     "copy_link": "프로젝트 링크 복사"
   },
   "agent": {
-    "chat": "{{name}}와 채팅",
+    "chat": "{{name}}와 새 채팅",
     "assign_issue": "{{name}}에게 태스크 지정...",
     "new_issue": "{{name}}에게 새 태스크",
     "pin_in_chat": "채팅에 고정",
@@ -131,6 +133,12 @@
     "update_failed": "업데이트에 실패했습니다",
     "assigned": "{{identifier}}를 {{name}}에게 지정했습니다"
   },
+  "search_status": {
+    "comments_incomplete": "댓글을 모두 검색하지 못해 일부 태스크가 빠졌을 수 있습니다.",
+    "no_title_matches": "제목과 설명에 일치하는 결과가 없습니다. 댓글은 모두 검색하지 못했습니다.",
+    "failed": "검색을 완료하지 못했습니다.",
+    "retry": "다시 시도"
+  },
   "empty": {
     "no_results": "결과가 없습니다.",
     "no_labels": "라벨이 없습니다",
@@ -143,7 +151,7 @@
   },
   "best": {
     "assign": "{{subject}}를 {{name}}에게 지정",
-    "chat": "{{name}}와 채팅",
+    "chat": "{{name}}와 새 채팅",
     "new_issue_in": "{{name}}에 새 태스크"
   },
   "types": {

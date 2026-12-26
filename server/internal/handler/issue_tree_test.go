@@ -37,7 +37,7 @@ func createTreeTestIssue(t *testing.T, title, status, parentID string) IssueResp
 		t.Fatalf("decode %q: %v", title, err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1`, out.ID)
+		testPool.Exec(context.Background(), testutil.DeleteIssueByID, out.ID)
 	})
 	return out
 }

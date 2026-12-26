@@ -522,7 +522,7 @@ describe("ProjectsPage table row navigation", () => {
         nth,
         "/test-workspace/projects/project-1",
         "_blank",
-        "noopener,noreferrer",
+        "noopener",
       );
     }
     expect(push).not.toHaveBeenCalled();

@@ -187,7 +187,7 @@ func TestWorkingAgentsFromLaggingReplicaHideDeletedPrivateIssues(t *testing.T) {
 	}
 
 	replica := beginLaggingReplica(t)
-	dbfx.Exec(t, `DELETE FROM issue WHERE id = ANY($1::uuid[])`, []string{f.secretIssue, child})
+	dbfx.Exec(t, testutil.DeleteIssuesWhere(`id = ANY($1::uuid[])`), []string{f.secretIssue, child})
 
 	h := *testHandler
 	h.ReadSelector = dbreader.New(h.Queries, replica, nil)

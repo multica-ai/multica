@@ -306,7 +306,7 @@ export function IntroArtCard({
   return (
     <div
       className={cn(
-        "w-full rounded-lg bg-surface p-2.5 text-caption shadow-menu ring-1",
+        "w-full rounded-lg bg-surface p-3 text-caption shadow-menu ring-1",
         highlighted ? "ring-brand" : "ring-surface-border",
         className,
       )}

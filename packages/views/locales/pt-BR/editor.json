@@ -45,6 +45,7 @@
     "copy_image_failed": "Não foi possível copiar a imagem",
     "canvas_label": "Tela de imagem. Arraste para mover, role para dar zoom, clique duas vezes para alternar o tamanho real.",
     "unavailable": "Esta imagem não está mais disponível e foi ignorada.",
+    "load_failed": "Não foi possível carregar a imagem",
     "resize_left": "Redimensionar imagem pela borda esquerda",
     "resize_right": "Redimensionar imagem pela borda direita",
     "caption_placeholder": "Adicionar legenda...",
@@ -156,6 +157,7 @@
     "tab_people": "Pessoas",
     "tab_objects": "Tarefas e docs",
     "doc_badge": "Doc",
+    "private_doc": "Documento privado",
     "project_badge": "Projeto",
     "search_objects_hint": "Digite para buscar tarefas, projetos ou documentos"
   },

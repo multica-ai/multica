@@ -210,10 +210,12 @@ func TestStatusRuleIsFactJudgmentAtBothMoments(t *testing.T) {
 		"whoever the assignee is",
 		// Delivery lands in in_review and the ceiling keeps `done` human.
 		"`done` stays human",
-		// Delivery is in_review, but stage barriers and the parent's
-		// child_done wakeup only count done/closed sub-issues, so the
-		// brief must not claim in_review advances either (MUL-10465).
-		"`in_review` neither starts a later stage nor triggers the parent's automatic sub-issue wakeup",
+		// Delivery is in_review, but stage barriers only count done/closed
+		// sub-issues, and so does the parent's child_done wakeup unless its
+		// timing is delivery, so the brief must not claim in_review always
+		// advances either (MUL-10465, MUL-11217).
+		"`in_review` does not start a later stage",
+		"automatic sub-issue wakeup waits for that too, unless the parent wakes once its sub-issues are delivered",
 		// Invariant 1: conversation does not move the board. Ancillary is
 		// defined by OUTPUT (no part of the issue's own deliverable), not by
 		// activity words like "research" that also describe real work.
@@ -842,6 +844,29 @@ func TestWorkspaceContextRenderedAcrossTaskKinds(t *testing.T) {
 				t.Errorf("[%s] `## Workspace Context` must appear above `## Available Commands` (ctx=%d, cmds=%d)", tc.name, ctxIdx, cmdsIdx)
 			}
 		})
+	}
+}
+
+// A resumed session keeps the briefs of earlier runs, so every kind of brief
+// says once, ahead of any per-run list, that only the latest copy counts.
+func TestBriefSupersedesEarlierCopies(t *testing.T) {
+	t.Parallel()
+	const rule = "Follow only the latest copy"
+	for name, ctx := range map[string]TaskContextForEnv{
+		"issue":        {IssueID: "11111111-2222-3333-4444-555555555555"},
+		"chat":         {ChatSessionID: "chat-1"},
+		"autopilot":    {AutopilotRunID: "run-1"},
+		"quick-create": {QuickCreatePrompt: "file a bug"},
+	} {
+		ctx.AgentName = "Lead"
+		ctx.AgentInstructions = "## Squad Roster"
+		out := buildMetaSkillContent("claude", ctx)
+		if strings.Count(out, rule) != 1 || strings.Index(out, rule) > strings.Index(out, "\n## ") {
+			t.Errorf("%s: want %q once, before the first section", name, rule)
+		}
+		if !strings.Contains(out, "What earlier runs did still stands") {
+			t.Errorf("%s: brief must keep earlier runs' work valid", name)
+		}
 	}
 }
 

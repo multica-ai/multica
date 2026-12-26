@@ -78,11 +78,15 @@ func newFakeBackend(t *testing.T, calls *[]recordedCall) http.Handler {
 
 	r.Get("/api/issues/search", func(w http.ResponseWriter, req *http.Request) {
 		record(req)
-		writeJSON(w, http.StatusOK, map[string]any{
+		resp := map[string]any{
 			"issues": []map[string]any{
 				{"id": "iss-1", "identifier": "ACM-42", "title": "MCP support", "status": "in_progress"},
 			},
-		})
+		}
+		if q := req.URL.Query(); q.Get("q") == "slow comments" && q.Get("allow_partial") == "true" {
+			resp["comments_incomplete"] = true
+		}
+		writeJSON(w, http.StatusOK, resp)
 	})
 	r.Get("/api/docs/search", func(w http.ResponseWriter, req *http.Request) {
 		record(req)
@@ -652,6 +656,12 @@ func TestAll14ToolsHappyPathAndActorStamp(t *testing.T) {
 	searchRes := callTool(toolSearch, map[string]any{"query": "MCP"})
 	if len(searchRes["issues"].([]any)) != 1 || len(searchRes["docs"].([]any)) != 1 || len(searchRes["projects"].([]any)) != 1 {
 		t.Fatalf("search unexpected result: %v", searchRes)
+	}
+	if got, present := searchRes["comments_incomplete"]; present {
+		t.Fatalf("complete search reported comments_incomplete = %v", got)
+	}
+	if partialRes := callTool(toolSearch, map[string]any{"query": "slow comments"}); partialRes["comments_incomplete"] != true || len(partialRes["issues"].([]any)) != 1 {
+		t.Fatalf("partial search did not report comments_incomplete: %v", partialRes)
 	}
 
 	// 3. get_project_context by name (resolves project + resources + linked doc + issues)

@@ -129,7 +129,7 @@ func linkPRToIssue(t *testing.T, pool *pgxpool.Pool, pr db.GithubPullRequest) {
 		t.Fatalf("seed issue: %v", err)
 	}
 	t.Cleanup(func() {
-		_, _ = pool.Exec(context.Background(), `DELETE FROM issue WHERE id=$1`, issueID)
+		_, _ = pool.Exec(context.Background(), testutil.DeleteIssueByID, issueID)
 	})
 	if _, err := pool.Exec(context.Background(),
 		`INSERT INTO issue_pull_request (issue_id, pull_request_id) VALUES ($1, $2)`,
@@ -265,7 +265,7 @@ func watchPR(t *testing.T, pool *pgxpool.Pool, pr db.GithubPullRequest, event st
 	t.Cleanup(func() {
 		_, _ = pool.Exec(context.Background(), `DELETE FROM issue_wakeup WHERE issue_id=$1`, issueID)
 		_, _ = pool.Exec(context.Background(), `DELETE FROM issue_pull_request WHERE issue_id=$1`, issueID)
-		_, _ = pool.Exec(context.Background(), `DELETE FROM issue WHERE id=$1`, issueID)
+		_, _ = pool.Exec(context.Background(), testutil.DeleteIssueByID, issueID)
 	})
 	if _, err := pool.Exec(ctx, `INSERT INTO issue_pull_request(issue_id,pull_request_id) VALUES($1,$2)`, issueID, pr.ID); err != nil {
 		t.Fatal(err)

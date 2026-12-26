@@ -122,10 +122,10 @@ func (h *Handler) taskRunSkillViewer(
 
 // resolveAuthorizedEphemeralSkills loads workspace skills explicitly requested
 // by human members for this run and authorizes each one against BOTH:
-//   1. the human sender's own visibility permission (memberCanViewSkill), AND
-//   2. the run's full principal set (taskRunSkillViewer / RunPrincipals), so a
-//      restricted skill can never be mounted into a run whose agent owner or
-//      originator is not allowed to see it.
+//  1. the human sender's own visibility permission (memberCanViewSkill), AND
+//  2. the run's full principal set (taskRunSkillViewer / RunPrincipals), so a
+//     restricted skill can never be mounted into a run whose agent owner or
+//     originator is not allowed to see it.
 //
 // Guests, non-members, cross-workspace IDs, and unauthorized restricted skills
 // are silently skipped (fail-closed).
@@ -330,7 +330,7 @@ func (h *Handler) loadTaskEphemeralSkillCandidates(
 		if err != nil {
 			return nil, fmt.Errorf("load chat session for ephemeral skills: %w", err)
 		}
-		if cs.WorkspaceID != workspaceID || !cs.CreatorID.Valid {
+		if cs.IsProjectChannel || cs.WorkspaceID != workspaceID || !cs.CreatorID.Valid {
 			return nil, nil
 		}
 		var unanswered []db.ChatMessage

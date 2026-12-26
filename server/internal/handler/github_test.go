@@ -451,7 +451,7 @@ func TestWebhook_MergedPR_AdvancesLinkedIssueToDone(t *testing.T) {
 		testPool.Exec(ctx, `DELETE FROM github_pull_request WHERE workspace_id = $1`, testWorkspaceID)
 		testPool.Exec(ctx, `DELETE FROM github_installation WHERE workspace_id = $1`, testWorkspaceID)
 		testPool.Exec(ctx, `DELETE FROM activity_log WHERE issue_id = $1`, created.ID)
-		testPool.Exec(ctx, `DELETE FROM issue WHERE id = $1`, created.ID)
+		testPool.Exec(ctx, testutil.DeleteIssueByID, created.ID)
 	})
 
 	// Wire up an installation row for the webhook to attribute to.
@@ -553,7 +553,7 @@ func TestWebhook_MergedPR_PreservesCancelled(t *testing.T) {
 		testPool.Exec(ctx, `DELETE FROM issue_pull_request WHERE issue_id = $1`, created.ID)
 		testPool.Exec(ctx, `DELETE FROM github_pull_request WHERE workspace_id = $1`, testWorkspaceID)
 		testPool.Exec(ctx, `DELETE FROM github_installation WHERE workspace_id = $1`, testWorkspaceID)
-		testPool.Exec(ctx, `DELETE FROM issue WHERE id = $1`, created.ID)
+		testPool.Exec(ctx, testutil.DeleteIssueByID, created.ID)
 	})
 
 	const installationID int64 = 11223344
@@ -663,7 +663,7 @@ func TestWebhook_MergedPR_WaitsForOpenSibling(t *testing.T) {
 		testPool.Exec(ctx, `DELETE FROM github_pull_request WHERE workspace_id = $1`, testWorkspaceID)
 		testPool.Exec(ctx, `DELETE FROM github_installation WHERE workspace_id = $1`, testWorkspaceID)
 		testPool.Exec(ctx, `DELETE FROM activity_log WHERE issue_id = $1`, created.ID)
-		testPool.Exec(ctx, `DELETE FROM issue WHERE id = $1`, created.ID)
+		testPool.Exec(ctx, testutil.DeleteIssueByID, created.ID)
 	})
 
 	const installationID int64 = 55667788
@@ -831,7 +831,7 @@ func TestWebhook_ClosedSiblingAfterMerge(t *testing.T) {
 		testPool.Exec(ctx, `DELETE FROM github_pull_request WHERE workspace_id = $1`, testWorkspaceID)
 		testPool.Exec(ctx, `DELETE FROM github_installation WHERE workspace_id = $1`, testWorkspaceID)
 		testPool.Exec(ctx, `DELETE FROM activity_log WHERE issue_id = $1`, created.ID)
-		testPool.Exec(ctx, `DELETE FROM issue WHERE id = $1`, created.ID)
+		testPool.Exec(ctx, testutil.DeleteIssueByID, created.ID)
 	})
 
 	const installationID int64 = 66778899
@@ -908,7 +908,7 @@ func TestWebhook_AllClosedWithoutMerge(t *testing.T) {
 		testPool.Exec(ctx, `DELETE FROM github_pull_request WHERE workspace_id = $1`, testWorkspaceID)
 		testPool.Exec(ctx, `DELETE FROM github_installation WHERE workspace_id = $1`, testWorkspaceID)
 		testPool.Exec(ctx, `DELETE FROM activity_log WHERE issue_id = $1`, created.ID)
-		testPool.Exec(ctx, `DELETE FROM issue WHERE id = $1`, created.ID)
+		testPool.Exec(ctx, testutil.DeleteIssueByID, created.ID)
 	})
 
 	const installationID int64 = 77889900
@@ -1005,7 +1005,7 @@ func prAutoCompleteTestIssue(t *testing.T, title string, installationID int64) I
 		testPool.Exec(bg, `DELETE FROM activity_log WHERE issue_id = $1`, created.ID)
 		testPool.Exec(bg, `DELETE FROM github_pull_request WHERE workspace_id = $1`, testWorkspaceID)
 		testPool.Exec(bg, `DELETE FROM github_installation WHERE workspace_id = $1`, testWorkspaceID)
-		testPool.Exec(bg, `DELETE FROM issue WHERE id = $1`, created.ID)
+		testPool.Exec(bg, testutil.DeleteIssueByID, created.ID)
 	})
 	if installationID != 0 {
 		if _, err := testHandler.Queries.CreateGitHubInstallation(ctx, db.CreateGitHubInstallationParams{
@@ -1459,8 +1459,27 @@ func TestWebhook_ReopenedIssueStaysOpenUntilNewPRMerges(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("reopen: %v", err)
 	}
-	// A later event on the already-merged PR (label, edit, redelivery).
+
+	// A pre-merge edit with the same updated_at arrives late without the issue reference.
+	firePRWebhook(t, secret, installationID, 1, "Stale edit", "", "fix/one", "edited")
+	linkedPR := func() db.ListPullRequestsByIssueRow {
+		t.Helper()
+		rows, err := testHandler.Queries.ListPullRequestsByIssue(ctx, parseUUID(created.ID))
+		if err != nil || len(rows) != 1 || rows[0].LinkedByType != "system" {
+			t.Fatalf("want one automatically linked PR, got %+v, err=%v", rows, err)
+		}
+		return rows[0]
+	}
+	pr := linkedPR()
+	mergedAt := time.Date(2026, 4, 29, 0, 0, 0, 0, time.UTC)
+	if pr.State != "merged" || pr.Title != "First fix" || !pr.MergedAt.Time.Equal(mergedAt) || !pr.ClosedAt.Time.Equal(mergedAt) {
+		t.Fatalf("merged PR changed after stale edit: %+v", pr)
+	}
+
 	firePRWebhook(t, secret, installationID, 1, "First fix (edited)", "Closes "+created.Identifier, "fix/one", "edited_merged")
+	if got := linkedPR().Title; got != "First fix (edited)" {
+		t.Fatalf("title after post-merge edit = %q, want First fix (edited)", got)
+	}
 	if got := issueStatusForTest(t, created.ID); got != "in_progress" {
 		t.Fatalf("reopened issue bounced back to %q on an event of a merged PR", got)
 	}
@@ -1992,7 +2011,7 @@ func setupPRTestIssue(t *testing.T, ctx context.Context, secret string) (IssueRe
 		testPool.Exec(ctx, `DELETE FROM github_pull_request WHERE workspace_id = $1`, testWorkspaceID)
 		testPool.Exec(ctx, `DELETE FROM github_installation WHERE installation_id = $1`, installationID)
 		testPool.Exec(ctx, `DELETE FROM activity_log WHERE issue_id = $1`, created.ID)
-		testPool.Exec(ctx, `DELETE FROM issue WHERE id = $1`, created.ID)
+		testPool.Exec(ctx, testutil.DeleteIssueByID, created.ID)
 	})
 	if _, err := testHandler.Queries.CreateGitHubInstallation(ctx, db.CreateGitHubInstallationParams{
 		WorkspaceID:    parseUUID(testWorkspaceID),
@@ -2482,8 +2501,8 @@ func TestWebhook_MergedPR_ChildWithParent_NotifiesParent(t *testing.T) {
 		testPool.Exec(ctx, `DELETE FROM github_installation WHERE workspace_id = $1`, testWorkspaceID)
 		testPool.Exec(ctx, `DELETE FROM activity_log WHERE issue_id IN ($1, $2)`, child.ID, parent.ID)
 		testPool.Exec(ctx, `DELETE FROM comment WHERE issue_id IN ($1, $2)`, child.ID, parent.ID)
-		testPool.Exec(ctx, `DELETE FROM issue WHERE id = $1`, child.ID)
-		testPool.Exec(ctx, `DELETE FROM issue WHERE id = $1`, parent.ID)
+		testPool.Exec(ctx, testutil.DeleteIssueByID, child.ID)
+		testPool.Exec(ctx, testutil.DeleteIssueByID, parent.ID)
 	})
 
 	const installationID int64 = 88990011
@@ -3191,7 +3210,7 @@ func TestWebhook_PullRequest_FansOutToBoundWorkspaces(t *testing.T) {
 		testPool.Exec(ctx, `DELETE FROM github_pull_request WHERE repo_owner = 'acme' AND repo_name = $1`, repo)
 		testPool.Exec(ctx, `DELETE FROM github_installation WHERE installation_id = $1`, installationID)
 		testPool.Exec(ctx, `DELETE FROM activity_log WHERE issue_id = $1`, created.ID)
-		testPool.Exec(ctx, `DELETE FROM issue WHERE id = $1`, created.ID)
+		testPool.Exec(ctx, testutil.DeleteIssueByID, created.ID)
 		testPool.Exec(ctx, testutil.DeleteWorkspaceByID, wsA.ID)
 	})
 
@@ -3300,7 +3319,7 @@ func TestWebhook_PullRequest_AmbiguousCloseAcrossWorkspaces(t *testing.T) {
 		testPool.Exec(bg, `DELETE FROM github_installation WHERE installation_id = $1`, installationID)
 		testPool.Exec(bg, `DELETE FROM activity_log WHERE issue_id = ANY($1)`,
 			[]string{issueB.ID, uuidToString(issueA.ID)})
-		testPool.Exec(bg, `DELETE FROM issue WHERE id = ANY($1)`,
+		testPool.Exec(bg, testutil.DeleteIssuesWhere(`id = ANY($1)`),
 			[]string{issueB.ID, uuidToString(issueA.ID)})
 		testPool.Exec(bg, testutil.DeleteWorkspaceByID, wsA.ID)
 	})
@@ -3472,7 +3491,7 @@ func TestWebhook_PullRequest_UniqueResolverAmongBindingsStillAutoCompletes(t *te
 		testPool.Exec(bg, `DELETE FROM issue_pull_request WHERE issue_id = $1`, issueB.ID)
 		testPool.Exec(bg, `DELETE FROM github_pull_request WHERE repo_owner = 'acme' AND repo_name = $1`, repo)
 		testPool.Exec(bg, `DELETE FROM activity_log WHERE issue_id = $1`, issueB.ID)
-		testPool.Exec(bg, `DELETE FROM issue WHERE id = $1`, issueB.ID)
+		testPool.Exec(bg, testutil.DeleteIssueByID, issueB.ID)
 	})
 
 	firePullRequestWebhook(t, secret, issueB.Identifier, installationID, repo, prNumber, "open")
@@ -3536,7 +3555,7 @@ func TestWebhook_PullRequest_UnreadableWorkspaceLinksNothing(t *testing.T) {
 		testPool.Exec(bg, `DELETE FROM issue_pull_request WHERE issue_id = $1`, issueB.ID)
 		testPool.Exec(bg, `DELETE FROM github_pull_request WHERE repo_owner = 'acme' AND repo_name = $1`, repo)
 		testPool.Exec(bg, `DELETE FROM activity_log WHERE issue_id = $1`, issueB.ID)
-		testPool.Exec(bg, `DELETE FROM issue WHERE id = $1`, issueB.ID)
+		testPool.Exec(bg, testutil.DeleteIssueByID, issueB.ID)
 	})
 
 	firePullRequestWebhook(t, secret, issueB.Identifier, installationID, repo, prNumber, "open")

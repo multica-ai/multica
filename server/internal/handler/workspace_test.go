@@ -529,7 +529,7 @@ RETURNING id
 	_, _ = conn.Exec(ctx, `DELETE FROM task_usage_hourly_dirty WHERE provider = $1`, provider)
 	_, _ = conn.Exec(ctx, `DELETE FROM task_usage_hourly WHERE provider = $1`, provider)
 	t.Cleanup(func() {
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1`, issueID)
+		_, _ = testPool.Exec(context.Background(), testutil.DeleteIssueByID, issueID)
 		_, _ = testPool.Exec(context.Background(), `DELETE FROM task_usage_hourly_dirty WHERE provider = $1`, provider)
 		_, _ = testPool.Exec(context.Background(), `DELETE FROM task_usage_hourly WHERE provider = $1`, provider)
 	})
@@ -564,7 +564,7 @@ VALUES ($1, $2, 'issue-delete', 10, 5)
 `, taskID, provider); err != nil {
 		t.Fatalf("create ordinary issue-delete usage: %v", err)
 	}
-	if _, err := conn.Exec(ctx, `DELETE FROM issue WHERE id = $1`, issueID); err != nil {
+	if _, err := conn.Exec(ctx, testutil.DeleteIssueByID, issueID); err != nil {
 		t.Fatalf("delete ordinary issue: %v", err)
 	}
 	if err := conn.QueryRow(ctx, `
@@ -1261,7 +1261,7 @@ func TestDeleteMember_PrunesSquadMemberships(t *testing.T) {
 			"creator_id":   testUserID,
 		})
 		dbfx.Cleanup(t, `DELETE FROM squad_member WHERE squad_id = $1`, id)
-		dbfx.Cleanup(t, `DELETE FROM squad WHERE id = $1`, id)
+		dbfx.Cleanup(t, testutil.DeleteSquadByID, id)
 		return id
 	}
 	squadID := insertSquad(fx.WorkspaceID)

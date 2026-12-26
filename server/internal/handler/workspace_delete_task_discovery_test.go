@@ -132,7 +132,7 @@ RETURNING id
 		bg := context.Background()
 		_, _ = testPool.Exec(bg, `DELETE FROM task_token WHERE id = ANY($1::uuid[])`,
 			[]string{f.victimToken, f.crossTaskToken, f.crossAgentToken, f.neighbourOnlyToken})
-		_, _ = testPool.Exec(bg, `DELETE FROM agent_task_queue WHERE id = ANY($1::uuid[])`,
+		_, _ = testPool.Exec(bg, testutil.DeleteTasksWhere(`id = ANY($1::uuid[])`),
 			[]string{f.taskViaAgent, f.taskViaIssue, f.taskViaRuntime, f.neighbourTask})
 	})
 
@@ -177,9 +177,9 @@ func rowExists(t *testing.T, table, id string) bool {
 
 // TestDeleteWorkspaceTasks_IsSelfSufficientWithoutCascades asserts that the task
 // sweep removes the rows on its own, inside the transaction and before any owner
-// row is deleted. That ordering is the whole point: the legacy FK cascades are
-// documented as an expand-phase safety net, so an assertion taken after the
-// handler has finished cannot tell teardown apart from a cascade doing the work.
+// row is deleted. That ordering is the whole point: an assertion taken after the
+// handler has finished cannot tell the sweep apart from the owner deletes that
+// follow it.
 func TestDeleteWorkspaceTasks_IsSelfSufficientWithoutCascades(t *testing.T) {
 	if testPool == nil {
 		t.Skip("database not available")
@@ -464,49 +464,6 @@ WHERE a.workspace_id = $1
 	}
 }
 
-// TestAgentTaskQueueOwnerFKsStillExist guards the precondition the write fence
-// leans on. Blocking a concurrent enqueue depends on an INSERT taking FOR KEY
-// SHARE on the agent / issue / runtime it references, which is a property of these
-// foreign keys. The file header calls the legacy FKs an expand-phase safety net,
-// so if a later migration removes them this test is what turns a silently missing
-// fence into a red build — the replacement has to be an explicit protocol shared
-// with every enqueue path.
-func TestAgentTaskQueueOwnerFKsStillExist(t *testing.T) {
-	if testPool == nil {
-		t.Skip("database not available")
-	}
-	ctx := context.Background()
-
-	for column, referenced := range map[string]string{
-		"agent_id":   "agent",
-		"issue_id":   "issue",
-		"runtime_id": "agent_runtime",
-	} {
-		var exists bool
-		if err := testPool.QueryRow(ctx, `
-SELECT EXISTS (
-    SELECT 1
-    FROM pg_constraint c
-    JOIN pg_class child ON child.oid = c.conrelid
-    JOIN pg_class parent ON parent.oid = c.confrelid
-    JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = ANY (c.conkey)
-    WHERE c.contype = 'f'
-      AND child.relname = 'agent_task_queue'
-      AND parent.relname = $1
-      AND a.attname = $2
-      AND array_length(c.conkey, 1) = 1
-)
-`, referenced, column).Scan(&exists); err != nil {
-			t.Fatalf("look up FK on %s: %v", column, err)
-		}
-		if !exists {
-			t.Errorf("agent_task_queue.%s no longer has an FK to %s: the workspace-delete write fence "+
-				"relied on that FK's implicit FOR KEY SHARE to block concurrent enqueues, so it needs an "+
-				"explicit application-layer replacement before this FK goes away", column, referenced)
-		}
-	}
-}
-
 // TestDeleteWorkspaceTasks_FencesConcurrentEnqueueAndReassignment covers the two
 // races a per-batch sweep would otherwise lose:
 //
@@ -534,7 +491,9 @@ func TestDeleteWorkspaceTasks_FencesConcurrentEnqueueAndReassignment(t *testing.
 		t.Fatalf("lock task owners: %v", err)
 	}
 
-	// A second transaction standing in for a concurrent writer. Its own short
+	// A second transaction standing in for a concurrent writer: every task write
+	// calls lock_task_owner_rows, which no foreign key backs up any more
+	// (MUL-11577), so the probes call it too. Its own short
 	// lock_timeout turns "blocked forever" into an assertable error; it only
 	// elapses while the writer is actually blocked, and every blocked writer
 	// pays all of it, so it is kept small.
@@ -559,18 +518,11 @@ func TestDeleteWorkspaceTasks_FencesConcurrentEnqueueAndReassignment(t *testing.
 		}
 	}
 
-	blocked("enqueue for a locked agent", `
-INSERT INTO agent_task_queue (agent_id, issue_id, runtime_id, status, completed_at)
-VALUES ($1, $2, $3, 'completed', now())
-`, f.victimAgent, f.neighbourIssue, f.neighbourRuntime)
-
-	blocked("enqueue against a locked runtime", `
-INSERT INTO agent_task_queue (agent_id, issue_id, runtime_id, status, completed_at)
-VALUES ($1, $2, $3, 'completed', now())
-`, f.neighbourAgent, f.neighbourIssue, f.victimRuntime)
-
+	blocked("enqueue for a locked agent", fencedTaskInsert, f.victimAgent, f.neighbourIssue, f.neighbourRuntime)
+	blocked("enqueue against a locked runtime", fencedTaskInsert, f.neighbourAgent, f.neighbourIssue, f.victimRuntime)
 	blocked("reassignment onto a locked runtime", `
-UPDATE agent_task_queue SET runtime_id = $1 WHERE id = $2
+UPDATE agent_task_queue SET runtime_id = $1
+WHERE id = $2 AND lock_task_owner_rows(agent_id, issue_id, $1)
 `, f.victimRuntime, f.neighbourTask)
 
 	// A writer that has nothing to do with the workspace under teardown must
@@ -583,10 +535,15 @@ UPDATE agent_task_queue SET runtime_id = $1 WHERE id = $2
 	if _, err := unrelated.Exec(ctx, "SET LOCAL lock_timeout = 200"); err != nil {
 		t.Fatalf("unrelated: set lock_timeout: %v", err)
 	}
-	if _, err := unrelated.Exec(ctx, `
-INSERT INTO agent_task_queue (agent_id, issue_id, runtime_id, status, completed_at)
-VALUES ($1, $2, $3, 'completed', now())
-`, f.neighbourAgent, f.neighbourIssue, f.neighbourRuntime); err != nil {
+	if _, err := unrelated.Exec(ctx, fencedTaskInsert, f.neighbourAgent, f.neighbourIssue, f.neighbourRuntime); err != nil {
 		t.Errorf("neighbour-only enqueue was blocked by the victim's teardown locks: %v", err)
 	}
 }
+
+// fencedTaskInsert is the shape of every task enqueue: the row is written only
+// if lock_task_owner_rows finds the owners and locks them.
+const fencedTaskInsert = `
+INSERT INTO agent_task_queue (agent_id, issue_id, runtime_id, status, completed_at)
+SELECT $1, $2, $3, 'completed', now()
+WHERE lock_task_owner_rows($1, $2, $3)
+`

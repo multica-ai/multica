@@ -74,6 +74,91 @@ it("saves a title typed just before leaving the page", async () => {
   expect(api.updateDoc).toHaveBeenCalledExactlyOnceWith(doc.id, { baseRevision: 1, title: "Renamed" });
 });
 
+it("saves a title typed just before the page is reloaded, once", async () => {
+  const view = mount({ doc, enabled: true });
+  act(() => view.result.current.change("Renamed"));
+  act(() => { window.dispatchEvent(new Event("pagehide")); });
+  expect(api.updateDoc).toHaveBeenCalledExactlyOnceWith(doc.id, { baseRevision: 1, title: "Renamed" });
+  await act(async () => { await vi.advanceTimersByTimeAsync(800); });
+  expect(api.updateDoc).toHaveBeenCalledOnce();
+});
+
+// Safari fails the request before `pagehide`, although the server may have it.
+it.each(["in flight", "failed just before"])("undoes a save %s when the page is reloaded right after a revert", async (state) => {
+  let fail = (_: unknown) => {};
+  vi.mocked(api.updateDoc).mockReturnValueOnce(new Promise((_, reject) => { fail = reject; }));
+  const view = mount({ doc, enabled: true });
+  act(() => view.result.current.change("Renamed"));
+  await act(async () => { await vi.advanceTimersByTimeAsync(800); });
+  act(() => view.result.current.change(doc.title));
+  if (state !== "in flight") await act(async () => fail(new TypeError("Load failed")));
+  act(() => { window.dispatchEvent(new Event("pagehide")); });
+  expect(vi.mocked(api.updateDoc).mock.calls.map(([, data]) => data.title)).toEqual(["Renamed", doc.title]);
+});
+
+it.each(["saved", "refused"])("sends nothing on a reload once the title was %s", async (state) => {
+  if (state === "refused") vi.mocked(api.updateDoc).mockRejectedValueOnce(new Error("refused"));
+  const view = mount({ doc, enabled: true });
+  act(() => view.result.current.change("Renamed"));
+  await act(async () => { await vi.advanceTimersByTimeAsync(800); });
+  act(() => { window.dispatchEvent(new Event("pagehide")); });
+  expect(api.updateDoc).toHaveBeenCalledTimes(1);
+});
+
+it.each([
+  ["reload", "pagehide", "in flight", 2],
+  ["reload", "pagehide", "failed", 2],
+  ["back", "popstate", "in flight", 1],
+  ["back", "popstate", "failed", 2],
+])("on a %s (%s), sends a title whose save is %s %i times in all", async (_how, event, state, times) => {
+  let fail = (_: unknown) => {};
+  vi.mocked(api.updateDoc).mockReturnValueOnce(new Promise((_, reject) => { fail = reject; }));
+  const view = mount({ doc, enabled: true });
+  act(() => view.result.current.change("Renamed"));
+  await act(async () => { await vi.advanceTimersByTimeAsync(800); });
+  if (state === "failed") await act(async () => fail(new TypeError("Load failed")));
+  act(() => { window.dispatchEvent(new Event(event)); });
+  expect(vi.mocked(api.updateDoc).mock.calls.map(([, data]) => data.title)).toEqual(Array(times).fill("Renamed"));
+});
+
+// Safari closes a tab after `beforeunload`, without a `pagehide`.
+it.each([
+  ["typed just before", "", ["Renamed"]],
+  ["undone behind a save in flight", doc.title, ["Renamed", doc.title]],
+  ["changed behind a save in flight", "Final", ["Renamed", "Final"]],
+])("sends a title %s on beforeunload, and only once", async (_state, latest, sent) => {
+  const view = mount({ doc, enabled: true });
+  act(() => view.result.current.change("Renamed"));
+  if (latest) {
+    vi.mocked(api.updateDoc).mockReturnValueOnce(new Promise(() => {}));
+    await act(async () => { await vi.advanceTimersByTimeAsync(800); });
+    act(() => view.result.current.change(latest));
+  }
+  const titles = () => vi.mocked(api.updateDoc).mock.calls.map(([, data]) => data.title);
+  act(() => { window.dispatchEvent(new Event("beforeunload")); });
+  expect(titles()).toEqual(sent);
+  act(() => { window.dispatchEvent(new Event("pagehide")); });
+  expect(titles()).toEqual(sent);
+});
+
+it("sends a title again when its save was cut off between beforeunload and pagehide", async () => {
+  vi.mocked(api.updateDoc).mockRejectedValue(new TypeError("Load failed"));
+  const view = mount({ doc, enabled: true });
+  act(() => view.result.current.change("Renamed"));
+  await act(async () => { window.dispatchEvent(new Event("beforeunload")); });
+  act(() => { window.dispatchEvent(new Event("pagehide")); });
+  expect(api.updateDoc).toHaveBeenCalledTimes(2);
+});
+
+it("sends a title typed between beforeunload and pagehide", () => {
+  const view = mount({ doc, enabled: true });
+  act(() => view.result.current.change("Renamed"));
+  act(() => { window.dispatchEvent(new Event("beforeunload")); });
+  act(() => view.result.current.change("Final"));
+  act(() => { window.dispatchEvent(new Event("pagehide")); });
+  expect(vi.mocked(api.updateDoc).mock.calls.map(([, data]) => data.title)).toEqual(["Renamed", "Final"]);
+});
+
 it("saves at once when the field loses focus", async () => {
   const view = mount({ doc, enabled: true });
   act(() => view.result.current.change("Renamed"));

@@ -9,7 +9,7 @@
  * (cancelled if mouse enters the card).
  */
 
-import { useState, useEffect, useCallback, useRef } from "react";
+import { useState, useContext, useEffect, useCallback, useRef } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "motion/react";
 import { computePosition, offset, flip, shift } from "@floating-ui/dom";
@@ -22,6 +22,7 @@ import { copyText } from "@multica/ui/lib/clipboard";
 import { UI_EASE_IN, UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import { useWorkspaceSlug } from "@multica/core/paths";
 import { useAppOrigin } from "../navigation";
+import { RICH_LINK_TARGET_ATTRIBUTE, RichLinkContext } from "../rich-content/link-context";
 import { useT } from "../i18n";
 import { openLink, isMentionHref } from "./utils/link-handler";
 import { useEditorOverlayOwner } from "./overlay-owner";
@@ -71,7 +72,7 @@ function useLinkHover(containerRef: React.RefObject<HTMLElement | null>, disable
       const target = e.target as HTMLElement;
       const link = target.closest("a") as HTMLAnchorElement | null;
       if (!link) return;
-      const href = link.getAttribute("href");
+      const href = link.getAttribute("href") ?? link.getAttribute(RICH_LINK_TARGET_ATTRIBUTE);
       if (!href || isMentionHref(href)) return;
       // Mention chips render as <a class="issue-mention"> / <a
       // class="project-mention"> — they display their own rich info, so a URL
@@ -125,7 +126,12 @@ function useLinkHover(containerRef: React.RefObject<HTMLElement | null>, disable
     }, HIDE_DELAY);
   }, []);
 
-  return { ...state, cardRef, onCardEnter, onCardLeave };
+  const onClose = useCallback(() => {
+    clearTimers();
+    setState((s) => ({ ...s, visible: false }));
+  }, [clearTimers]);
+
+  return { ...state, cardRef, onCardEnter, onCardLeave, onClose };
 }
 
 // Component
@@ -137,6 +143,7 @@ function LinkHoverCard({
   cardRef,
   onCardEnter,
   onCardLeave,
+  onClose,
 }: {
   visible: boolean;
   href: string;
@@ -144,6 +151,7 @@ function LinkHoverCard({
   cardRef: React.RefObject<HTMLDivElement | null>;
   onCardEnter: () => void;
   onCardLeave: () => void;
+  onClose: () => void;
 }) {
   const [pos, setPos] = useState({ top: 0, left: 0 });
   const [positioned, setPositioned] = useState(false);
@@ -153,6 +161,7 @@ function LinkHoverCard({
   const { t } = useT("editor");
   const overlayOwner = useEditorOverlayOwner();
   const attachmentLink = useOpenAttachmentLink();
+  const resolveRichLink = useContext(RichLinkContext);
 
   // Position the card when the portal div is mounted (ref callback).
   // Using useEffect would race with portal rendering — the div might
@@ -204,6 +213,13 @@ function LinkHoverCard({
   const handleOpen = (e: React.MouseEvent) => {
     e.stopPropagation();
     e.preventDefault();
+    const onActivate = resolveRichLink?.(href);
+    if (onActivate) {
+      // The page stays put and may scroll under the card, so close it.
+      onClose();
+      onActivate();
+      return;
+    }
     if (attachmentLink.open(href)) return;
     openLink(href, slug, appOrigin);
   };

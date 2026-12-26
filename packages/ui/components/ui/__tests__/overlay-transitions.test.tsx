@@ -14,6 +14,7 @@ import {
   DropdownMenuSubContent,
 } from "../dropdown-menu";
 import { HoverCard, HoverCardContent } from "../hover-card";
+import { MenuHighlight } from "../menu-highlight";
 import { Popover, PopoverContent } from "../popover";
 import { Select, SelectContent, SelectItem } from "../select";
 
@@ -183,6 +184,123 @@ describe("Gliding menu highlight", () => {
     });
     pill = document.querySelector<HTMLElement>("[data-slot='menu-highlight']");
     expect(pill?.style.translate).toBe("6px 40px");
+    expect(pill).toHaveClass("-z-10");
+    expect(popup).toHaveClass("isolate");
+    expect(popup).toHaveAttribute("data-menu-highlight-host");
+  });
+
+  it("remeasures the highlighted row when it resizes without a highlight change, and snaps instead of gliding", async () => {
+    render(
+      <div data-testid="host" className="relative isolate">
+        <MenuHighlight />
+        <div data-testid="row-1">Last used</div>
+        <div data-testid="row-2">Agent</div>
+      </div>,
+    );
+    const host = document.querySelector<HTMLElement>("[data-testid='host']")!;
+    const row1 = document.querySelector<HTMLElement>("[data-testid='row-1']")!;
+    const row2 = document.querySelector<HTMLElement>("[data-testid='row-2']")!;
+    const pill = host.querySelector<HTMLElement>("[data-slot='menu-highlight']")!;
+
+    let hostWidth = 144;
+    Object.defineProperty(host, "offsetWidth", { configurable: true, get: () => hostWidth });
+    Object.defineProperty(host, "offsetHeight", { configurable: true, value: 72 });
+    host.getBoundingClientRect = () => new DOMRect(0, 0, hostWidth, 72);
+    row1.getBoundingClientRect = () => new DOMRect(4, 4, hostWidth - 8, 32);
+    row2.getBoundingClientRect = () => new DOMRect(4, 36, hostWidth - 8, 32);
+
+    await act(async () => {
+      row1.setAttribute("data-highlighted", "");
+    });
+    act(() => flushRaf());
+    expect(pill.style.width).toBe("136px");
+    expect(pill).toHaveAttribute("data-gliding");
+
+    // The popup settles to its anchor width; the highlighted row stays the same.
+    hostWidth = 176;
+    act(() => triggerResizeObservers());
+    expect(pill.style.width).toBe("168px");
+    expect(pill).not.toHaveAttribute("data-gliding");
+
+    // A longer option arrives and widens the popup: the child list change is
+    // delivered before the resize, and must snap as well.
+    act(() => flushRaf());
+    expect(pill).toHaveAttribute("data-gliding");
+    await act(async () => {
+      hostWidth = 240;
+      host.append(document.createElement("div"));
+    });
+    expect(pill.style.width).toBe("232px");
+    expect(pill).not.toHaveAttribute("data-gliding");
+    act(() => triggerResizeObservers());
+    expect(pill.style.width).toBe("232px");
+
+    // Moving to another row glides again, and the observer's initial delivery
+    // for that newly observed row must not cut the glide short.
+    act(() => flushRaf());
+    await act(async () => {
+      row1.removeAttribute("data-highlighted");
+      row2.setAttribute("data-highlighted", "");
+    });
+    act(() => triggerResizeObservers());
+    expect(pill.style.translate).toBe("4px 36px");
+    expect(pill).toHaveAttribute("data-gliding");
+  });
+
+  it("isolates nested MenuHighlight hosts so an outer submenu does not double-highlight inner picker rows", async () => {
+    render(
+      <DropdownMenu open>
+        <DropdownMenuContent>
+          <div data-testid="inner-host" className="relative isolate">
+            <MenuHighlight />
+            <button type="button" data-testid="inner-item">
+              Inner row
+            </button>
+          </div>
+        </DropdownMenuContent>
+      </DropdownMenu>,
+    );
+
+    const outer = document.querySelector<HTMLElement>("[data-slot='dropdown-menu-content']")!;
+    const inner = document.querySelector<HTMLElement>("[data-testid='inner-host']")!;
+    const innerItem = document.querySelector<HTMLElement>("[data-testid='inner-item']")!;
+
+    const makeRect = (left: number, top: number, width: number, height: number): DOMRect =>
+      ({
+        left,
+        top,
+        width,
+        height,
+        right: left + width,
+        bottom: top + height,
+        x: left,
+        y: top,
+        toJSON: () => ({}),
+      }) as DOMRect;
+
+    outer.getBoundingClientRect = () => makeRect(0, 0, 220, 120);
+    Object.defineProperty(outer, "offsetWidth", { configurable: true, value: 220 });
+    Object.defineProperty(outer, "offsetHeight", { configurable: true, value: 120 });
+    inner.getBoundingClientRect = () => makeRect(0, 32, 220, 88);
+    Object.defineProperty(inner, "offsetWidth", { configurable: true, value: 220 });
+    Object.defineProperty(inner, "offsetHeight", { configurable: true, value: 88 });
+    innerItem.getBoundingClientRect = () => makeRect(4, 36, 212, 32);
+
+    act(() => flushRaf());
+
+    await act(async () => {
+      innerItem.setAttribute("data-highlighted", "");
+    });
+
+    const outerPill = outer.querySelector<HTMLElement>(":scope > [data-slot='menu-highlight']")!;
+    const innerPill = inner.querySelector<HTMLElement>(":scope > [data-slot='menu-highlight']")!;
+
+    await waitFor(() => {
+      expect(innerPill).toHaveAttribute("data-visible");
+    });
+    expect(inner).toHaveAttribute("data-menu-gliding");
+    expect(outerPill).not.toHaveAttribute("data-visible");
+    expect(outer).not.toHaveAttribute("data-menu-gliding");
   });
 
   it("omits gliding highlight under ReducedMotionProvider", async () => {

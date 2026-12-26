@@ -326,4 +326,19 @@ describe("useIssueDetailScrollRestore", () => {
 
     expect(scroller.scrollTop).toBe(500);
   });
+
+  it.each([true, false])("yields to a reader who starts scrolling (page ready: %s)", (ready) => {
+    const issueA = nextKey("issue-a");
+    const page = (loaded: boolean) => <Harness restoreKey={issueA} ready={loaded} overrideTop={640} />;
+    const { getByTestId, rerender } = render(page(ready));
+    const scroller = getByTestId("scroller") as HTMLElement;
+    expect(scroller.scrollTop).toBe(ready ? 640 : 0);
+
+    fireEvent.wheel(scroller);
+    setScroll(scroller, 200);
+    flushNextAnimationFrame();
+    rerender(page(true));
+    flushNextAnimationFrame();
+    expect(scroller.scrollTop).toBe(200);
+  });
 });

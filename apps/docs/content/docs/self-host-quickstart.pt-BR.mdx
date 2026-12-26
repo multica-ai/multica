@@ -147,7 +147,7 @@ handle @auth {
 }
 ```
 
-Em `.env`, defina também [`RATE_LIMIT_TRUSTED_PROXIES`](/environment-variables) com o endereço do proxy de confiança que o backend vê (`/32` para um IPv4 ou `/128` para um IPv6). Sem isso, os clientes atrás do proxy compartilham o limite mesmo sem Redis. A rota `/collab` permite a edição colaborativa de documentos.
+Em `.env`, defina também [`MULTICA_TRUSTED_PROXIES`](/environment-variables) com o endereço do proxy de confiança que o backend vê (`/32` para um IPv4 ou `/128` para um IPv6). Sem isso, os clientes atrás do proxy compartilham o limite mesmo sem Redis. A rota `/collab` permite a edição colaborativa de documentos.
 
 <Tabs items={["Dois domínios", "Origem única"]}>
 <Tab value="Dois domínios">

@@ -59,7 +59,7 @@ multica daemon start
 
 데몬이 응답하지 않으면 `multica daemon stop --force`로 정상 종료를 기다린 뒤 시간이 초과되면 강제로 종료할 수 있습니다. macOS와 Linux에서는 강제 종료 후 CLI가 해당 데몬이 기록한 에이전트 프로세스 그룹을 중지하려고 시도하며, 정리를 확인할 수 없으면 오류를 반환합니다. 데몬이 비정상 종료된 후 다시 시작할 때도 실행을 복구하기 전에 남은 프로세스 그룹을 확인합니다.
 
-실행용 작업 디렉터리를 다른 디스크에 두려면 `multica config set workspaces_root <path>`로 현재 profile의 루트를 저장하거나 `daemon start` 또는 `daemon restart`에 `--workspaces-root <path>`를 전달합니다. flag는 `MULTICA_WORKSPACES_ROOT`보다 우선하고, 환경 변수는 profile 설정보다 우선합니다. 루트를 변경해도 기존 작업 디렉터리는 이동되지 않습니다.
+실행용 작업 디렉터리를 다른 디스크에 두려면 `multica config set workspaces_root <path>`로 현재 profile의 루트를 저장하거나 `daemon start` 또는 `daemon restart`에 `--workspaces-root <path>`를 전달합니다. flag는 `MULTICA_WORKSPACES_ROOT`보다 우선하고, 환경 변수는 profile 설정보다 우선합니다. 루트를 변경해도 기존 작업 디렉터리는 이동되지 않습니다. 직접 작업하는 파일이 있는 디렉터리가 아니라 데몬 전용 디렉터리를 사용하세요. 데몬이 시작된 뒤에는 루트 아래 어디에서든 직접 실행한 `multica` 명령이 거부됩니다.
 
 시작할 때 데몬은 `PATH`에서 지원되는 AI 코딩 도구를 감지하고 사용자가 연결할 권한이 있는 워크스페이스에 런타임을 등록합니다. 실행 중인 데몬은 2분마다 새 도구를 확인합니다. 즉시 확인하려면 데몬을 다시 시작합니다.
 
@@ -138,11 +138,15 @@ multica daemon autostart disable
 
 직접 모드의 로컬 디렉터리를 기다리는 실행은 데몬 실행 슬롯을 차지하지 않습니다. 시작 전에 슬롯을 다시 확보하며, 대기 중에도 종료와 업데이트의 안전 확인에서는 데몬이 소유한 작업으로 계산됩니다.
 
-상한에 도달하면 새 실행은 계속 큐에서 기다립니다. 에이전트 설정에서 개별 에이전트의 동시 실행 수를 조정할 수 있고 `MULTICA_DAEMON_MAX_CONCURRENT_TASKS`로 컴퓨터 전체 상한을 조정할 수도 있습니다. 병렬 실행은 컴퓨터 성능, 도구 계정 사용량, 같은 작업 디렉터리를 동시에 사용합니다.
+상한에 도달하면 새 실행은 계속 큐에서 기다립니다. 우선순위가 높은 실행이 먼저 시작되며, 한 시간 기다릴 때마다 우선순위가 한 단계 오른 것으로 취급하므로 나중에 들어온 긴급 작업 때문에 오래된 실행이 끝없이 밀리지 않습니다. 에이전트 설정에서 개별 에이전트의 동시 실행 수를 조정할 수 있고 `MULTICA_DAEMON_MAX_CONCURRENT_TASKS`로 컴퓨터 전체 상한을 조정할 수도 있습니다. 병렬 실행은 컴퓨터 성능, 도구 계정 사용량, 같은 작업 디렉터리를 동시에 사용합니다.
 
 실행에 쓰인 토큰, 비용, 실패는 워크스페이스별로 [분석](/analytics) 페이지에 모여 있습니다. 런타임 하나의 토큰 사용량은 `multica runtime usage <runtime-id>`로도 볼 수 있습니다.
 
-Claude Code, Codex, Antigravity, Grok CLI 런타임은 각 요금제 기간(5시간 세션, 주간, 월간 등)의 **남은 한도(%)**, 초기화 시각, 사용량이 경과 시간보다 빠르게 줄고 있는지를 **한도**로 통일해 보여 줍니다. 남은 한도는 넓은 데스크톱 웹 창과 데스크톱 앱의 하단 상태 표시줄(**한도** — 기본 탭에 내 온라인 런타임을 표시하고 오프라인·공유 런타임은 **기타** 탭에 표시), 런타임 목록, 런타임 상세 페이지에서 확인할 수 있습니다. 휴대전화·폴더블 기기·태블릿 같은 터치 중심 모바일 웹에서는 하단 상태 표시줄이 숨겨지므로 **팀 → 런타임** 목록이나 런타임 상세 페이지에서 확인하세요. Claude Code는 작업 실행 중 CLI가 전달하는 한도 이벤트로 갱신되며, Codex·Antigravity(`agy` 1.5.22 이상)·Grok CLI는 유휴 상태에서도 각 공식 읽기 전용 CLI 명령으로 주기 조회합니다(로컬 OAuth 토큰은 직접 읽지 않습니다). 이전 버전의 `agy`는 백그라운드 한도 조회를 건너뜁니다. API 키 계정에는 요금제 한도가 없습니다.
+Claude Code, Codex, Antigravity, Grok CLI 런타임은 각 요금제 기간(5시간 세션, 주간, 월간 등)의 **남은 한도(%)**, 초기화 시각, 사용량이 경과 시간보다 빠르게 줄고 있는지를 **한도**로 통일해 보여 줍니다.
+
+웹과 데스크톱 앱에서는 왼쪽 탐색 모음 하단의 **런타임 잔여량**을 클릭하세요. 탭이 두 개라면 **내 온라인**에는 내 온라인 런타임이, **기타**에는 내 오프라인 런타임과 공유 런타임이 표시됩니다. 모바일 웹을 포함해 런타임 목록이나 상세 페이지에서도 잔여량을 확인할 수 있습니다.
+
+Claude Code는 작업 실행 중 CLI가 전달하는 한도 이벤트로 갱신되며, Codex·Antigravity(`agy` 1.5.22 이상)·Grok CLI는 유휴 상태에서도 각 공식 읽기 전용 CLI 명령으로 주기 조회합니다(로컬 OAuth 토큰은 직접 읽지 않습니다). 이전 버전의 `agy`는 백그라운드 한도 조회를 건너뜁니다. API 키 계정에는 요금제 한도가 없습니다.
 
 ## 로컬 MCP 설정 [#local-mcp]
 
@@ -192,6 +196,23 @@ cd ~/.multica/cursor-mcp-auth/<agent-id>/user-login/workdir && CURSOR_DATA_DIR=~
 
 로그인은 에이전트의 다음 실행부터 적용되며(그 실행이 시작 전에 로그인 디렉터리에서 로그인을 가져옵니다), 현재 실행에는 반영되지 않습니다. 내 로그인 파일을 쓰려면 에이전트 환경 변수에서 `CURSOR_MCP_AUTH_SOURCE`를 `mcp-auth.json` 또는 그 파일이 있는 Cursor 프로젝트 디렉터리의 절대 경로로 설정하세요. 에이전트별 파일보다 우선합니다. 같은 에이전트의 두 실행이 같은 토큰을 동시에 갱신하면 서로를 로그아웃시킬 수 있으니, 그럴 때는 다시 로그인하세요.
 
+### Codex MCP 로그인 [#codex-mcp-login]
+
+Codex가 MCP OAuth 로그인을 저장하는 위치는 런타임 컴퓨터에 따라 다릅니다.
+
+- **시스템 키체인**(macOS, 키링이 있는 Linux): 서버의 이름과 URL이 내 Codex와 같으면 실행도 같은 로그인을 씁니다. 한 번 로그인하면 이 컴퓨터의 모든 Codex 에이전트가 씁니다.
+- **파일**(Windows, 키링이 없는 Linux, 또는 Codex 구성에서 `mcp_oauth_credentials_store = "file"`을 설정한 경우): Codex는 로그인을 Codex 홈 하나에 묶어 두는데, 실행은 각자 자기 홈을 씁니다. 그래서 daemon은 워크스페이스 루트의 `.codex-mcp-auth/<agent-id>/`에 Codex 에이전트마다 로그인 하나를 두고, 그 에이전트의 모든 실행이 함께 씁니다. 내 Codex에서 한 로그인은 이어지지 않습니다. 이 파일은 암호화되지 않으므로 읽을 수 있는 사람은 누구나 이 로그인을 쓸 수 있습니다. Windows에서 내 Codex의 로그인은 계속 암호화됩니다.
+
+두 경우 모두 다른 멤버가 시작한 실행도 이 로그인을 씁니다.
+
+에이전트 구성에 있는 서버에 아직 로그인이 필요하면 실행 기록에 서버 이름과 런타임 컴퓨터에서 실행할 명령이 표시됩니다. 예:
+
+```bash
+CODEX_HOME=~/multica_workspaces/.codex-mcp-auth/<agent-id> codex mcp login canva
+```
+
+로그인은 에이전트의 다음 실행부터 적용되며, 현재 실행에는 반영되지 않습니다. 브라우저가 없는 컴퓨터에서는 `--no-browser`를 붙이세요. 로그아웃하려면 같은 명령에서 `login`을 `logout`으로 바꾸세요. Windows에서는 Codex 구성에 `mcp_oauth_credentials_store = "keyring"`을 설정하면 실행이 로그인을 함께 쓸 수 없으니, 이 설정을 지우거나 `"auto"`로 바꾸세요.
+
 ## 정리와 보존 [#cleanup]
 
 데몬은 시작하고 약 30초 뒤에 처음 정리하고, 그 뒤로는 2시간마다 정리합니다. 진행 중인 실행이 쓰는 디렉터리는 정리하지 않습니다. `multica daemon disk-usage`로 워크스페이스별, 실행별 사용량을 볼 수 있습니다. 아래 기간은 기본값이며 해당 `MULTICA_GC_*` 변수는 [환경 변수](/environment-variables#gc)에 있습니다.
@@ -218,6 +239,8 @@ cd ~/.multica/cursor-mcp-auth/<agent-id>/user-login/workdir && CURSOR_DATA_DIR=~
 
 작업 디렉터리 루트의 전체 용량이 `MULTICA_GC_MAX_BYTES`(기본 `50GiB`, `0`이면 끔)를 초과하면 데몬은 비활성 항목을 4단계 안전 우선순위(종료된 실행 디렉터리 → 재생성 가능한 산출물 → 변경 없는/병합된 깨끗한 worktree → 가장 오래된 푸시된 깨끗한 worktree)에 따라 오래된 순으로 정리합니다. 용량 초과 정리는 실행 중인 태스크, 활성 로컬 환경, 직접 실행 기록 디렉터리, 커밋·푸시되지 않은 변경이 있는 체크아웃을 절대 제거하지 않습니다. `multica daemon gc`(`--dry-run`, `--artifacts-only`, `--max-bytes` 지원)로 수동 미리 보기나 즉시 정리도 실행할 수 있습니다.
 
+데몬은 작업 디렉터리 루트가 있는 볼륨의 여유 공간도 1분마다 확인합니다. `MULTICA_GC_DISK_LOW_WATERMARK`(기본 `30GiB`, 볼륨 용량의 15%가 상한이지만 `MULTICA_GC_DISK_CRITICAL_WATERMARK`보다 낮아지지는 않음, `0`이면 끔)보다 적으면 다음 주기를 기다리지 않고 바로 정리합니다. 실행들이 함께 쓰는 Go 빌드 캐시를 먼저 정리하고, 부족한 만큼은 위의 우선순위에 따라 회수합니다. `MULTICA_GC_DISK_CRITICAL_WATERMARK`(기본 `5GiB`, 단 볼륨 용량의 10%가 상한, 직접 설정한 값은 그대로 적용, `0`이면 끔)보다 적으면 공간이 회복될 때까지 새 작업을 가져오지 않습니다. 실행 중인 작업은 계속되며 `multica daemon status`에 이유가 표시됩니다.
+
 용량 초과나 브랜치 병합으로 디렉터리 전체를 삭제하기 전에 데몬은 중첩된 저장소와 초기화된 하위 모듈을 포함해 발견한 Git 저장소를 검사합니다. 모든 변경 사항이 커밋되고 푸시됐는지 확인할 수 없으면 해당 디렉터리를 건너뜁니다. **보존 기간이 만료되면 로컬 변경 사항이 사라질 수 있습니다**. 만료 전에 커밋을 푸시하고 필요한 다른 파일은 실행 디렉터리 밖으로 복사하세요.
 
 직접 실행할 때는 프로젝트의 로컬 디렉터리를 작업 디렉터리로 사용합니다. 데몬은 정리할 때 이 디렉터리를 유지합니다. 실행 기록 디렉터리에는 daemon 로그와 `output/`을 유지합니다. 완료 후 `MULTICA_GC_COMPLETED_TASK_TTL`(기본 14일)이 지나고 세션 기록이 기록 디렉터리 밖에 있으면 `codex-home` 전체를 삭제합니다. 태스크 안에만 세션 기록이 있는 home은 유지합니다. `0`으로 설정하면 home 만료 삭제를 끕니다. 다음 실행은 home을 다시 만들고 대화 저장소를 연결합니다. 저장소에는 아래의 별도 보존 정책이 계속 적용됩니다.
@@ -232,7 +255,7 @@ cd ~/.multica/cursor-mcp-auth/<agent-id>/user-login/workdir && CURSOR_DATA_DIR=~
 
 캐시는 세 가지가 모두 충족될 때만 삭제됩니다. 어떤 워크스페이스나 프로젝트도 이 저장소를 참조하지 않고, 남은 worktree가 없고, 30일 동안 어떤 실행도 이 캐시에서 체크아웃하지 않았을 때입니다. 필요하면 다시 클론됩니다. 새 캐시는 기본적으로 `--filter=blob:none` 부분 클론을 사용하며(`MULTICA_REPO_PARTIAL_CLONE`, 미지원 원격은 전체 클론으로 자동 폴백), 가져올 때 `git fetch --prune origin`으로 삭제된 원격 브랜치를 정리합니다. 오래된 에이전트 브랜치를 지운 뒤에는 해당 저장소에 활성 worktree나 로컬 환경이 없을 때 저장소 단위로 `git reflog expire --expire=7.days --all`과 `git gc --prune=7.days`(`MULTICA_GC_REPO_PRUNE_AGE`로 조정 가능)를 실행하며, 포그라운드 작업이 들어오면 자동으로 선점·중단됩니다.
 
-저장소에 `.multica/worktree.toml`(`cow`, `shared`, 선택적 `copy_budget`) 또는 `.worktreeinclude`를 두면 `.gitignore`에 포함된 의존성 디렉터리를 새 worktree에서 재사용해 매번 다시 설치하지 않을 수 있습니다. `cow` 항목은 복사-온-라이트(macOS APFS `clonefile`, Linux Btrfs/XFS `FICLONE`)로 복제하며, 미지원 환경에서는 한도 제한 복사(기본 `2 GiB` / `50,000` 항목)로 폴백합니다. `shared` 항목은 심볼릭 링크(Windows에서는 디렉터리 정션)로 연결되며 worktree 정리 전에 안전하게 링크가 해제됩니다. 저장소 상대 경로이면서 `.gitignore` 대상인 미추적 경로만 허용됩니다.
+저장소에 `.multica/worktree.toml`(`cow`, `shared`, 선택적 `copy_budget`) 또는 `.worktreeinclude`를 두면 `.gitignore`에 포함된 의존성 디렉터리를 새 worktree에서 재사용해 매번 다시 설치하지 않을 수 있습니다. `cow` 항목은 복사-온-라이트(macOS APFS `clonefile`, Linux Btrfs/XFS `FICLONE`)로 복제하며, 미지원 환경에서는 한도 제한 복사(기본 `2 GiB` / `50,000` 항목)로 폴백합니다. `shared` 항목은 심볼릭 링크(Windows에서는 디렉터리 정션)로 연결되며 worktree 정리 전에 안전하게 링크가 해제됩니다. 로컬 디렉터리의 `worktree` 모드에서는 이 단계가 60초 후 중단되며, 처리하지 못한 경로 없이 실행이 시작됩니다. 저장소 상대 경로이면서 `.gitignore` 대상인 미추적 경로만 허용됩니다.
 
 ### 실행이 시작한 프로세스 [#run-processes]
 
@@ -253,7 +276,9 @@ Linux와 macOS에서 데몬은 런타임의 프로세스 그룹과 프로세스�
 | Hermes 세션 기록 | Multica 설정 디렉터리(기본값 `~/.multica`, 이름 있는 프로필은 `~/.multica/profiles/<name>`)의 `hermes-sessions/` | 14일 동안 쓰지 않으면 삭제 |
 | Hermes 메모리(에이전트마다 하나) | 같은 디렉터리의 `hermes-state/` | 90일 동안 쓰지 않으면 삭제 |
 | Cursor MCP 로그인(에이전트마다 하나) | 같은 디렉터리의 `cursor-mcp-auth/` | 보존 |
+| Codex MCP 로그인(에이전트마다 하나) | 워크스페이스 루트의 `.codex-mcp-auth/` | 보존 |
 | 실행마다 쓰는 전용 임시 디렉터리(`TMPDIR`) | 시스템 임시 디렉터리의 `multica-task-*` | 실행이 끝나면 삭제. 데몬이 강제 종료된 경우 이후 정리에서 삭제 |
+| 실행들이 함께 쓰는 Go 빌드 캐시(`GOCACHE`) | `~/.multica`의 `cache/go-build` | 20 GiB(`MULTICA_GC_GO_CACHE_MAX_BYTES`)를 넘으면 가장 오래 쓰이지 않은 항목부터 삭제. 사용자의 Go 빌드 캐시는 정리하지 않음 |
 
 Hermes의 태스크 및 채팅 실행은 대화의 영구 디렉터리를 격리된 `HERMES_HOME`으로 사용하며, 일반 파일인 `state.db`와 SQLite 저널을 그 안에 둡니다. 이 구조는 기존의 프로세스 내 ACP와 Gateway 기반 ACP를 모두 지원합니다. 기존 세션 기록은 그대로 재사용하고, 실행 로컬 디렉터리의 기록은 다음 실행 전에 이전합니다.
 
@@ -327,6 +352,7 @@ Multica는 데몬 사용자의 `hooks.json`(최대 32 MiB)을 작업별 `CODEX_H
 | `MULTICA_TASK_SLOT` | 데몬 전체 동시 실행 풀의 슬롯. GPU 같은 슬롯 번호 기반 리소스에 사용 가능 | 참고 정보 |
 | `MULTICA_REPO_CHECKOUT_MODE` | Linux와 Windows의 Codex 실행에서만 `isolated`로 설정되어, `multica repo checkout`이 작업 디렉터리 안에 `.git`이 있는 독립 클론을 만듭니다. 다른 실행에서는 설정되지 않습니다 | 참고 정보 |
 | `TMPDIR` | 실행 중인 작업의 비공개 임시 디렉터리. `TMP`와 `TEMP`로도 제공하지만, Windows에서는 Git Bash의 공유 `/tmp`를 위해 작업이 사용자 temp 경로를 상속합니다. Windows Claude Code는 `CLAUDE_CODE_TMPDIR`의 기본값을 작업 임시 디렉터리로 지정 | 참고 정보 |
+| `GOCACHE` | 이 데몬의 실행들이 함께 쓰는 Go 빌드 캐시. 데몬이 용량 상한 안으로 유지하며, 에이전트의 사용자 지정 환경 변수로 덮어쓸 수 있습니다. Go 빌드 캐시를 직접 지정했거나 `MULTICA_GC_GO_CACHE_MAX_BYTES=0`이면 설정하지 않음 | 참고 정보 |
 
 `MULTICA_TOKEN`을 사용하는 요청의 작성자는 서버가 결정하며, 태스크 댓글 같은 쓰기는 할당된 에이전트와 실행 중인 작업에 귀속됩니다. 자격 증명의 전체 바인딩, 권한, 귀속, 최대 24시간의 유효 기간 및 정리 동작은 [에이전트 실행용 임시 토큰](/auth-tokens#에이전트-실행용-임시-토큰)을 참고하세요.
 

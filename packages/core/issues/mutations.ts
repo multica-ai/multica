@@ -2,11 +2,12 @@ import { issueBehavesAs, normalizeStatusPatch } from "./status-category";
 import {
   hashKey,
   useMutation,
+  useMutationState,
   useQueryClient,
   type QueryClient,
   type QueryKey,
 } from "@tanstack/react-query";
-import { api } from "../api";
+import { api, ApiError } from "../api";
 import { issueKeys, issueTasksOptions } from "./queries";
 import {
   agentTaskSnapshotKeys,
@@ -16,10 +17,15 @@ import { projectKeys } from "../projects/queries";
 import { inboxKeys, type ArchivedInboxCache } from "../inbox/queries";
 import {
   cancelInboxLists,
+  inboxQueriesExceptSnoozed,
   isInboxListRequestInFlight,
   onInboxInvalidate,
   onInboxIssuesDeleted,
+  onInboxQuestionClosed,
+  onInboxQuestionReopened,
   onInboxSummaryInvalidate,
+  type QuestionClosure,
+  refreshInboxFromPrimary,
 } from "../inbox/ws-updaters";
 import {
   applyIssueChange,
@@ -64,7 +70,7 @@ import type {
   BatchIssueLabelOps,
   BatchIssuePropertyOps,
 } from "../types";
-import type { AgentQuestionAnswerItem, Comment, TimelineEntry, IssueSubscriber, Reaction } from "../types";
+import type { AgentQuestionAnnotation, AgentQuestionAnswerItem, Comment, TimelineEntry, IssueSubscriber, Reaction } from "../types";
 import { sortTimelineEntriesAsc } from "./timeline-sort";
 import { commentToTimelineEntry } from "./comment-thread";
 import { applyCommentDeletion, removeCommentSubtree } from "./comment-deletion";
@@ -293,7 +299,7 @@ export type UpdateIssueMutationInput = {
 // Shared by the single and batch update hooks, so the inbox re-read can wait
 // for the last of them (see `owedInboxRereads`).
 const ISSUE_WRITE = "issue-write";
-const issueWriteMutationKey = (wsId: string) => [ISSUE_WRITE, wsId] as const;
+export const issueWriteMutationKey = (wsId: string) => [ISSUE_WRITE, wsId] as const;
 
 // Workspaces whose inbox lists owe a re-read, per client.
 const inboxRereadsOwed = new WeakMap<QueryClient, Set<string>>();
@@ -414,6 +420,7 @@ export function useUpdateIssue() {
         duplicate_of_issue_id: _duplicateOfIssueId,
         description: _description,
         description_base: _descriptionBase,
+        description_base_revision: _descriptionBaseRevision,
         blocked_by: _blockedBy,
         remove_blocked_by: _removeBlockedBy,
         title_base: _titleBase,
@@ -529,6 +536,7 @@ export function useUpdateIssue() {
         enter_workflow_step: _enterWorkflowStep,
         duplicate_of_issue_id: _duplicateOfIssueId,
         description_base: _descriptionBase,
+        description_base_revision: _descriptionBaseRevision,
         blocked_by: _blockedBy,
         remove_blocked_by: _removeBlockedBy,
         move_intent: _moveIntent,
@@ -795,6 +803,7 @@ export function useBatchUpdateIssues() {
         enter_workflow_step: _enterWorkflowStep,
         description: _description,
         description_base: _descriptionBase,
+        description_base_revision: _descriptionBaseRevision,
         blocked_by: _blockedBy,
         remove_blocked_by: _removeBlockedBy,
         ...patch
@@ -1353,6 +1362,18 @@ export function useDeleteComment(issueId: string) {
     // confirms, mirror its outcome; realtime events and the settle refetch
     // reconcile the rest.
     onSuccess: (keptReplies, commentId) => {
+      const prevTimeline = qc.getQueryData<TimelineCache>(issueKeys.timeline(issueId));
+      const deletedEntry = prevTimeline?.find((entry) => entry.type === "comment" && entry.id === commentId);
+      const reopenedQuestionId =
+        deletedEntry?.type === "comment"
+          ? deletedEntry.question_answer?.question_comment_id
+          : undefined;
+      if (wsId && reopenedQuestionId) {
+        // The server restored the reminder in the delete's own transaction.
+        // Re-read here rather than count on the `inbox:unarchived` echo.
+        onInboxQuestionReopened(qc, wsId, issueId, reopenedQuestionId);
+        void refreshInboxFromPrimary(qc, wsId);
+      }
       qc.setQueryData<TimelineCache>(issueKeys.timeline(issueId), (old) => {
         if (!old) return old;
         return keptReplies
@@ -1417,6 +1438,48 @@ function collectThreadCommentIds(
   return ids;
 }
 
+/** Prefix of the mutation keys that close a question card: answer and dismiss. */
+const questionRequestKey = ["comment-question"] as const;
+
+function pendingQuestionRequests(commentId: string) {
+  return {
+    mutationKey: questionRequestKey,
+    status: "pending" as const,
+    predicate: ({ state }: { state: { variables: unknown } }) => {
+      const variables = state.variables as string | { commentId: string } | undefined;
+      return (typeof variables === "string" ? variables : variables?.commentId) === commentId;
+    },
+  };
+}
+
+/**
+ * Whether this client is still answering or dismissing a question comment.
+ * Until that settles, the question can look closed and then reopen: the server
+ * withdraws an answer whose agent did not start.
+ */
+export function hasPendingQuestionRequest(qc: QueryClient, commentId: string): boolean {
+  return qc.isMutating(pendingQuestionRequests(commentId)) > 0;
+}
+
+function closedQuestionConflict(err: unknown): QuestionClosure | undefined {
+  if (!(err instanceof ApiError) || err.status !== 409) return;
+  const body = err.body;
+  if (typeof body !== "object" || body === null || !("question" in body)) return;
+  const question = body.question;
+  if (typeof question !== "object" || question === null) return;
+  if ("question_dismissed" in question && question.question_dismissed) return "dismissed";
+  if ("question_answered_at" in question && question.question_answered_at) return "answered";
+  return undefined;
+}
+
+function settleQuestionInbox(qc: QueryClient, wsId: string, issueId: string, commentId: string, outcome: QuestionClosure) {
+  if (!wsId) return;
+  void qc.cancelQueries(inboxQueriesExceptSnoozed(wsId));
+  void qc.cancelQueries({ queryKey: inboxKeys.unreadSummary() });
+  onInboxQuestionClosed(qc, wsId, issueId, commentId, outcome);
+  void refreshInboxFromPrimary(qc, wsId);
+}
+
 /**
  * Answer an agent question card (MUL-7067). The server answers with the
  * question, now marked answered, and the member's answer comment; both go
@@ -1428,9 +1491,20 @@ export function useAnswerCommentQuestion(issueId: string) {
   const qc = useQueryClient();
   const wsId = useWorkspaceId();
   return useMutation({
-    mutationFn: ({ commentId, answers }: { commentId: string; answers: AgentQuestionAnswerItem[] }) =>
-      api.answerCommentQuestion(commentId, answers),
-    onSuccess: ({ question, answer }) => {
+    mutationKey: [...questionRequestKey, "answer"],
+    mutationFn: ({ commentId, answers, note, annotations }: {
+      commentId: string;
+      answers: AgentQuestionAnswerItem[];
+      note?: string;
+      annotations?: AgentQuestionAnnotation[];
+    }) => api.answerCommentQuestion(commentId, answers, note, annotations),
+    onSuccess: ({ question, answer }, { commentId }) => {
+      // Answering retires this question's inbox item on the server and
+      // subscribes the member to the issue. Patch the active inbox cache
+      // immediately so Inbox rows and V1 Needs me / Working split converge
+      // without waiting on a debounced WS refetch.
+      settleQuestionInbox(qc, wsId, issueId, commentId, "answered");
+      if (wsId) refreshSubscribedIssues(qc, wsId);
       if (!question.id || !answer.id) {
         qc.invalidateQueries({ queryKey: issueKeys.timeline(issueId) });
         return;
@@ -1449,7 +1523,9 @@ export function useAnswerCommentQuestion(issueId: string) {
       // The answer starts the asking agent's next run.
       refreshAgentRunsAfterDispatch(qc, wsId, [issueId]);
     },
-    onError: () => {
+    onError: (err, { commentId }) => {
+      const outcome = closedQuestionConflict(err);
+      if (outcome) settleQuestionInbox(qc, wsId, issueId, commentId, outcome);
       qc.invalidateQueries({ queryKey: issueKeys.timeline(issueId) });
     },
   });
@@ -1463,9 +1539,12 @@ export function useAnswerCommentQuestion(issueId: string) {
  */
 export function useDismissCommentQuestion(issueId: string) {
   const qc = useQueryClient();
+  const wsId = useWorkspaceId();
   return useMutation({
+    mutationKey: [...questionRequestKey, "dismiss"],
     mutationFn: (commentId: string) => api.dismissCommentQuestion(commentId),
-    onSuccess: (question) => {
+    onSuccess: (question, commentId) => {
+      settleQuestionInbox(qc, wsId, issueId, commentId, "dismissedByMe");
       if (!question.id) {
         qc.invalidateQueries({ queryKey: issueKeys.timeline(issueId) });
         return;
@@ -1479,10 +1558,34 @@ export function useDismissCommentQuestion(issueId: string) {
         ),
       );
     },
-    onError: () => {
+    onError: (err, commentId) => {
+      const outcome = closedQuestionConflict(err);
+      if (outcome) settleQuestionInbox(qc, wsId, issueId, commentId, outcome);
       qc.invalidateQueries({ queryKey: issueKeys.timeline(issueId) });
     },
   });
+}
+
+/**
+ * The answer or dismissal in flight for a question comment, or null. Read from
+ * the mutation cache rather than a hook's own `isPending`, so a card that
+ * unmounted and came back still sees the request it sent before.
+ */
+export function usePendingQuestionRequest(commentId: string): "answer" | "dismiss" | null {
+  const pending = useMutationState({
+    filters: pendingQuestionRequests(commentId),
+    select: (mutation) => mutation.options.mutationKey?.[questionRequestKey.length] as "answer" | "dismiss",
+  });
+  return pending[0] ?? null;
+}
+
+/** The questions whose answer is taking annotations to the server right now. */
+export function usePendingAnnotatedAnswerIds(): string[] {
+  const pending = useMutationState({
+    filters: { mutationKey: [...questionRequestKey, "answer"], status: "pending" },
+    select: (mutation) => mutation.state.variables as { commentId: string; annotations?: AgentQuestionAnnotation[] },
+  });
+  return pending.filter((answer) => answer.annotations?.length).map((answer) => answer.commentId);
 }
 
 export function useResolveComment(issueId: string) {
@@ -1681,8 +1784,9 @@ export function useToggleIssueReaction(issueId: string) {
     onMutate: ({ emoji, existing, actorId }) => {
       const detailKey = issueKeys.detail(wsId, issueId);
       // Fire-and-forget cancelQueries keeps the optimistic cache update
-      // synchronous (0ms) in the same tick as mutate().
-      void qc.cancelQueries({ queryKey: detailKey, exact: true });
+      // synchronous (0ms) in the same tick as mutate(). A first load is left
+      // alone: there is nothing to patch yet, and nothing would restart it.
+      if (qc.getQueryData(detailKey)) void qc.cancelQueries({ queryKey: detailKey, exact: true });
 
       if (existing) {
         let removedIndex = -1;

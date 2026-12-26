@@ -18,13 +18,12 @@ vi.mock("@multica/core/api", async (original) => {
   return { ...actual, api: { ...actual.api, listChatMessagesPage } };
 });
 
-// jsdom never lays out Virtuoso rows; render every row like the list tests do.
-vi.mock("react-virtuoso", () => ({
-  Virtuoso: ({ data, itemContent, computeItemKey }: {
-    data: unknown[];
+// jsdom never lays out the virtual list rows; render every row like the list tests do.
+vi.mock("./chat-virtual-list", () => ({
+  ChatVirtualList: ({ data, itemContent }: {
+    data: { key: string }[];
     itemContent: (i: number, item: unknown) => ReactElement;
-    computeItemKey: (i: number, item: unknown) => string;
-  }) => <div>{data.map((item, i) => <div key={computeItemKey(i, item)}>{itemContent(i, item)}</div>)}</div>,
+  }) => <div>{data.map((item, i) => <div key={item.key}>{itemContent(i, item)}</div>)}</div>,
 }));
 
 vi.mock("../../editor/content-editor", async () => {

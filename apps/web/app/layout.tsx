@@ -188,8 +188,8 @@ export default async function RootLayout({
             devToolbarApiUrl={devToolbarApiUrl}
           >
             {children}
+            <Toaster />
           </WebProviders>
-          <Toaster />
         </ThemeProvider>
         {googleAnalyticsId && <GoogleAnalytics measurementId={googleAnalyticsId} />}
       </body>

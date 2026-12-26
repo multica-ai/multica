@@ -276,7 +276,9 @@
     "running_chip_one": "· {{count}} em execução",
     "running_chip_other": "· {{count}} em execução",
     "queued_chip_one": "· {{count}} na fila",
-    "queued_chip_other": "· {{count}} na fila"
+    "queued_chip_other": "· {{count}} na fila",
+    "registration_error_title": "Falha ao registrar o runtime personalizado",
+    "registration_error_hint": "Verifique se o comando está instalado e no PATH usado pelo daemon desta máquina e reinicie o daemon. Se o comando estiver incorreto, um administrador do espaço de trabalho pode corrigi-lo no runtime personalizado."
   },
   "detail_page": {
     "not_found_title": "Runtime não encontrado",

@@ -417,6 +417,24 @@ const platformName = {
 } as const;
 
 describe("shared connection dialog", () => {
+  it("hides pending and disabled WeCom from admins without hiding other unconfigured channels", async () => {
+    const disabled = { configured: false, install_supported: false, installations: [] };
+    vi.mocked(api.listWecomInstallations).mockResolvedValue(disabled);
+    vi.mocked(api.listSlackInstallations).mockResolvedValue(disabled);
+    show(
+      <ChannelConnectDialog
+        agents={[agent]}
+        initialAgent={agent}
+        open
+        onOpenChange={vi.fn()}
+      />,
+    );
+    expect(screen.queryByText("WeCom")).toBeNull();
+    await waitFor(() => expect(screen.getByRole("button", { name: "DingTalk" })).toBeEnabled());
+    expect(screen.queryByText("WeCom")).toBeNull();
+    expect(screen.getByRole("button", { name: /Slack/ })).toBeDisabled();
+  });
+
   it("shows the WeChat QR to the agent owner and cancels it on close", async () => {
     state.role = "member";
     const login = {
@@ -655,6 +673,28 @@ describe("shared connection dialog", () => {
 });
 
 describe("workspace overview", () => {
+  it("does not show WeCom while loading or when disabled, even for owners", async () => {
+    state.role = "owner";
+    vi.mocked(api.listWecomInstallations).mockResolvedValue({
+      configured: false,
+      installations: [],
+    });
+    show(<ChannelsTab />);
+    expect(screen.queryByText("WeCom")).toBeNull();
+    await waitFor(() => expect(screen.getAllByRole("button", { name: "Connect" })).toHaveLength(5));
+    expect(screen.queryByText("WeCom")).toBeNull();
+  });
+
+  it("keeps active WeCom bots reachable when new connections are disabled", async () => {
+    vi.mocked(api.listWecomInstallations).mockResolvedValue({
+      configured: false,
+      installations: [{ ...active, bot_id: "bot", installer_user_id: "user-1" }],
+    });
+    show(<ChannelsTab />);
+    expect(await screen.findByRole("link", { name: "Mika" })).toBeInTheDocument();
+    expect(screen.getByText("WeCom")).toBeInTheDocument();
+  });
+
   it("lets admins disconnect an installation whose agent was deleted", async () => {
     vi.mocked(api.listTelegramInstallations).mockResolvedValue(
       listing([{ ...active, agent_id: "deleted-agent" }]) as never,
@@ -682,7 +722,9 @@ describe("workspace overview", () => {
       "/acme/agents/agent-1?view=channels",
     );
     expect(state.replace).toHaveBeenCalledWith("/acme/settings?tab=channels");
-    expect(screen.getByText("Who can connect")).toBeInTheDocument();
+    expect(screen.queryByText("Who can connect")).toBeNull();
+    expect(screen.getAllByText("Agent owner or workspace admin")).toHaveLength(4);
+    expect(screen.getAllByText("Workspace admins only")).toHaveLength(2);
     expect(screen.getAllByRole("button", { name: "Connect" })).toHaveLength(6);
     for (const channel of ["lark", "slack", "dingtalk", "wecom", "telegram", "weixin"]) {
       expect(
@@ -691,16 +733,17 @@ describe("workspace overview", () => {
     }
   });
 
-  it("reports failed reads as unavailable and keeps a retry control", async () => {
-    vi.mocked(api.listTelegramInstallations).mockRejectedValue(
-      new Error("offline"),
-    );
-    show(<ChannelsTab />);
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Status unavailable",
-    );
-    expect(
-      screen.getByRole("button", { name: "Scan again" }),
-    ).toBeInTheDocument();
-  });
+  it.each(["listTelegramInstallations", "listWecomInstallations"] as const)(
+    "allows retry when %s fails",
+    async (method) => {
+      vi.mocked(api[method]).mockRejectedValueOnce(new Error("offline"));
+      show(<ChannelsTab />);
+      expect(await screen.findByRole("alert")).toHaveTextContent(
+        "Status unavailable",
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Scan again" }));
+      await waitFor(() => expect(api[method]).toHaveBeenCalledTimes(2));
+      await waitFor(() => expect(screen.getAllByRole("button", { name: "Connect" })).toHaveLength(6));
+    },
+  );
 });

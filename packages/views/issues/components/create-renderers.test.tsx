@@ -159,6 +159,20 @@ describe("issue renderer create entrypoints", () => {
     expect(openModal).not.toHaveBeenCalled();
   });
 
+  it("keeps a board column's controls back until the viewer's role is known", () => {
+    const column = (onCreateIssue: (() => void) | null | undefined) => (
+      <BoardColumn group={{ id: "todo", title: "todo", status: "todo" }}
+        issueIds={[]} issueMap={new Map()} onCreateIssue={onCreateIssue} />
+    );
+    const { rerender } = render(column(null));
+    expect(screen.queryAllByRole("button")).toHaveLength(0);
+    // A guest gets the column menu, a member the create button after it.
+    rerender(column(undefined));
+    expect(screen.getAllByRole("button")).toHaveLength(1);
+    rerender(column(vi.fn()));
+    expect(screen.getAllByRole("button")).toHaveLength(2);
+  });
+
   it.each(["todo", "in_review", "awaiting_response"])("creates in the exact list section %s", (status) => {
     const onCreateIssue = vi.fn();
 
