@@ -688,6 +688,24 @@
     "task_tree_collapse_other": "{{identifier}} の {{count}} 件のサブタスクを折りたたむ",
     "task_tree_expand_other": "{{identifier}} の {{count}} 件のサブタスクを展開する"
   },
+  "workflow_history": {
+    "title": "ワークフロー履歴",
+    "elapsed": "経過時間",
+    "execution": "実行時間",
+    "wait": "レビュー待ち",
+    "retries": "失敗後の再試行",
+    "rework": "差し戻し",
+    "unknown": "不明",
+    "partial": "一部の記録がありません。記録されたイベントのみ表示します。",
+    "outcome": "ステップの結果",
+    "returned": "差し戻し",
+    "cleared": "{{name}} がブロックを解除",
+    "reply": "{{file}} への返信",
+    "review_file": "レビューで返信したファイル",
+    "current": "現在",
+    "retry": "{{id}} の再試行",
+    "note": "並列実行の重複時間は一度だけ数えます。レビュー待ち時間には実行時間を含みません。実行の終了だけではステップの結果は判断できません。"
+  },
   "timeline": {
     "loading": "読み込み中...",
     "load_failed": "アクティビティを読み込めませんでした。",

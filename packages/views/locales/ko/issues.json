@@ -688,6 +688,24 @@
     "task_tree_collapse_other": "{{identifier}}의 하위 태스크 {{count}}개 접기",
     "task_tree_expand_other": "{{identifier}}의 하위 태스크 {{count}}개 펼치기"
   },
+  "workflow_history": {
+    "title": "워크플로 기록",
+    "elapsed": "경과 시간",
+    "execution": "실행 시간",
+    "wait": "검토 대기",
+    "retries": "실패 후 재시도",
+    "rework": "검토 반려",
+    "unknown": "알 수 없음",
+    "partial": "일부 기록이 없습니다. 기록된 이벤트만 표시합니다.",
+    "outcome": "단계 결과",
+    "returned": "반려됨",
+    "cleared": "{{name}} 님이 차단 해제",
+    "reply": "{{file}}에 대한 답글",
+    "review_file": "검토 답글 대상 파일",
+    "current": "현재",
+    "retry": "{{id}} 재시도",
+    "note": "병렬 실행의 중복 시간은 한 번만 계산합니다. 검토 대기 시간에는 실행 시간이 포함되지 않습니다. 실행 완료만으로 단계 결과를 판단할 수 없습니다."
+  },
   "timeline": {
     "loading": "불러오는 중...",
     "load_failed": "활동을 불러올 수 없습니다.",

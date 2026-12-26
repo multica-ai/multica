@@ -688,6 +688,24 @@
     "task_tree_collapse_other": "收合 {{identifier}} 的 {{count}} 個子任務",
     "task_tree_expand_other": "展開 {{identifier}} 的 {{count}} 個子任務"
   },
+  "workflow_history": {
+    "title": "工作流程記錄",
+    "elapsed": "總耗時",
+    "execution": "執行時間",
+    "wait": "等待審核",
+    "retries": "失敗後重試",
+    "rework": "審核退回",
+    "unknown": "未知",
+    "partial": "部分記錄缺失，僅顯示有記錄的事件。",
+    "outcome": "階段結果",
+    "returned": "已退回",
+    "cleared": "{{name}} 解除了阻礙",
+    "reply": "回覆 {{file}}",
+    "review_file": "審核回覆對應的檔案",
+    "current": "目前",
+    "retry": "重試 {{id}}",
+    "note": "並行執行的重疊時間只算一次。等待審核的時間不含執行時間。僅憑執行結束無法判斷階段結果。"
+  },
   "timeline": {
     "loading": "載入中…",
     "load_failed": "無法載入動態。",
