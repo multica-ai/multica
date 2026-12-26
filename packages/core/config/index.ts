@@ -61,6 +61,10 @@ interface ConfigState {
   // deleted the replies too, so absent must fail closed: the client then
   // promises nothing about replies and uses the legacy delete route.
   commentDeleteKeepRepliesSupported: boolean;
+  // Whether POST /api/comments/{id}/question-dismiss exists (MUL-11760).
+  // Older servers answer it with 404, so absent must fail closed: the question
+  // card then offers no ignore button, instead of one that only ever fails.
+  questionDismissSupported: boolean;
   // Whether the server serves the community theme store. Absent on older
   // servers and off when the operator turned it off: no Browse entry, no
   // store requests.
@@ -94,6 +98,7 @@ interface ConfigState {
   setIssueCreatePropertiesSupported: (supported?: boolean) => void;
   setIssueAutoTitleConfig: (config: { supported?: boolean; llmEnabled?: boolean }) => void;
   setCommentDeleteKeepRepliesSupported: (supported?: boolean) => void;
+  setQuestionDismissSupported: (supported?: boolean) => void;
   setThemeStoreEnabled: (enabled?: boolean) => void;
   setPasskeySignInAvailable: (available?: boolean) => void;
 }
@@ -121,6 +126,7 @@ export const configStore = createStore<ConfigState>((set) => ({
   issueAutoTitleSupported: false,
   issueAutoTitleLlmEnabled: false,
   commentDeleteKeepRepliesSupported: false,
+  questionDismissSupported: false,
   themeStoreEnabled: false,
   passkeySignInAvailable: false,
   setConfigStatus: (configStatus) => set({ configStatus }),
@@ -174,6 +180,8 @@ export const configStore = createStore<ConfigState>((set) => ({
     }),
   setCommentDeleteKeepRepliesSupported: (supported = false) =>
     set({ commentDeleteKeepRepliesSupported: supported === true }),
+  setQuestionDismissSupported: (supported = false) =>
+    set({ questionDismissSupported: supported === true }),
   setThemeStoreEnabled: (enabled = false) => set({ themeStoreEnabled: enabled === true }),
   setPasskeySignInAvailable: (available = false) =>
     set({ passkeySignInAvailable: available === true }),

@@ -1176,6 +1176,10 @@ export interface AppConfigResponse {
    * DELETE /api/comments/{id}/keep-replies. Older servers deleted the replies
    * too, so absent must be treated as false (#8296). */
   comment_delete_keep_replies_supported?: boolean;
+  /** Whether the server routes POST /api/comments/{id}/question-dismiss
+   * (MUL-11760). Older servers answer it with 404, so absent must be treated
+   * as false and clients must not offer dismissing a question card. */
+  question_dismiss_supported?: boolean;
   /** Whether this server serves the community theme store under
    * /api/theme-store. Off when the operator turned it off, and absent on older
    * servers, so the app shows no Browse entry and makes no store requests. */
@@ -1593,6 +1597,7 @@ export const AppConfigSchema = z.object({
   issue_auto_title_supported: BooleanWithDefaultSchema(false),
   issue_auto_title_llm_enabled: BooleanWithDefaultSchema(false),
   comment_delete_keep_replies_supported: BooleanWithDefaultSchema(false),
+  question_dismiss_supported: BooleanWithDefaultSchema(false),
   theme_store_enabled: BooleanWithDefaultSchema(false),
   passkey_sign_in_available: BooleanWithDefaultSchema(false),
   server_version: OptionalStringSchema,
@@ -1623,6 +1628,7 @@ export const EMPTY_APP_CONFIG: AppConfigResponse = {
   issue_auto_title_llm_enabled: false,
   // Fail closed: old servers delete a comment's replies with it.
   comment_delete_keep_replies_supported: false,
+  question_dismiss_supported: false,
   theme_store_enabled: false,
   passkey_sign_in_available: false,
   feature_flags: {},

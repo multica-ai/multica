@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { TimelineEntry } from "@multica/core/types";
 import { resetAllRegisteredDrafts } from "@multica/core/drafts";
+import { configStore } from "@multica/core/config";
 import { setCurrentWorkspace } from "@multica/core/platform";
 import { issueKeys } from "@multica/core/issues/queries";
 import { ApiError } from "@multica/core/api";
@@ -90,6 +91,7 @@ describe("agent question card", () => {
   beforeEach(() => {
     setCurrentWorkspace("ws-a", "ws-id-a");
     resetAllRegisteredDrafts();
+    configStore.getState().setQuestionDismissSupported(true);
     mutateAsync.mockReset();
     mutateAsync.mockResolvedValue({});
     dismissAsync.mockReset();
@@ -101,6 +103,7 @@ describe("agent question card", () => {
 
   afterEach(() => {
     resetAllRegisteredDrafts();
+    configStore.getState().setQuestionDismissSupported(false);
     setCurrentWorkspace(null, null);
   });
 
@@ -398,6 +401,23 @@ describe("agent question card", () => {
     expect(screen.queryByRole("tablist")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Dismiss question" }));
     expect(dismissAsync).toHaveBeenCalledWith("q-1");
+  });
+
+  it("hides the ignore button when the server predates dismissal, and still takes answers", () => {
+    configStore.getState().setQuestionDismissSupported(false);
+    render(questionEntry());
+    expect(screen.queryByRole("button", { name: "Dismiss all" })).toBeNull();
+    fireEvent.click(screen.getByRole("radio", { name: /Current filter/ }));
+    fireEvent.click(screen.getByRole("radio", { name: /All orders/ }));
+    fireEvent.click(screen.getByTestId("agent-question-submit"));
+    expect(dismissAsync).not.toHaveBeenCalled();
+    expect(mutateAsync).toHaveBeenCalled();
+  });
+
+  it("hides the single-question ignore button too when dismissal is unsupported", () => {
+    configStore.getState().setQuestionDismissSupported(false);
+    render(questionEntry({ question: { questions: [questionEntry().question!.questions[0]!] } }));
+    expect(screen.queryByRole("button", { name: "Dismiss question" })).toBeNull();
   });
 
   it("says who got there first when dismissing loses the race", async () => {

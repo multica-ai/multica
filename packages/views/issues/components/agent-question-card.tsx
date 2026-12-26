@@ -21,6 +21,7 @@ import {
 } from "@multica/core/issues/stores/question-draft-store";
 import { useCommentDraftStore } from "@multica/core/issues/stores";
 import { EMPTY_REPLY_ANNOTATIONS, trimQuoteBlankLines } from "@multica/core/drafts/reply-annotation";
+import { useConfigStore } from "@multica/core/config";
 import { isDeletedComment } from "@multica/core/issues/comment-deletion";
 import { useActorName } from "@multica/core/workspace/hooks";
 import type { AgentQuestion, AgentQuestionAnswerItem, AgentQuestionItem, TimelineEntry } from "@multica/core/types";
@@ -245,7 +246,13 @@ function AgentQuestionCard({ draftKey, request, issueId, entry, question }: { dr
     );
   };
 
-  const dismissButton = (
+  // Older servers answer the dismiss route with 404 (MUL-11760 landed after
+  // them). Only offer ignoring when the server declares the route, so a
+  // client that shipped ahead of its server never shows a button that only
+  // ever fails.
+  const dismissSupported = useConfigStore((s) => s.questionDismissSupported);
+
+  const dismissButton = dismissSupported ? (
     <TooltipHint label={t(($) => $.comment.question.dismiss_hint, { name: agentName })}>
       <Button
         size="xs"
@@ -258,7 +265,7 @@ function AgentQuestionCard({ draftKey, request, issueId, entry, question }: { dr
         {multi ? t(($) => $.comment.question.dismiss_all) : t(($) => $.comment.question.dismiss)}
       </Button>
     </TooltipHint>
-  );
+  ) : null;
 
   // The card shortcut only advances an answered question. Buttons keep native Enter.
   const advance = () => {

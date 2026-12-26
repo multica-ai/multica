@@ -140,6 +140,11 @@ export function AuthInitializer({
           .setCommentDeleteKeepRepliesSupported(
             cfg.comment_delete_keep_replies_supported === true,
           );
+        // Older servers 404 the question-dismiss route; the card then offers
+        // no ignore button instead of one that only ever fails.
+        configStore
+          .getState()
+          .setQuestionDismissSupported(cfg.question_dismiss_supported === true);
         configStore.getState().setThemeStoreEnabled(cfg.theme_store_enabled === true);
         configStore
           .getState()

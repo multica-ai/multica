@@ -1794,6 +1794,23 @@ describe("AppConfigSchema comment_delete_keep_replies_supported drift", () => {
   });
 });
 
+// A server that predates question dismissal (MUL-11760) answers the dismiss
+// route with 404 and omits this flag, so absent or malformed must parse as
+// false: the question card then offers no ignore button.
+describe("AppConfigSchema question_dismiss_supported drift", () => {
+  it.each([
+    [undefined, false],
+    ["yes", false],
+    [true, true],
+  ])("%j parses as %s", (value, expected) => {
+    const parsed = AppConfigSchema.parse({
+      cdn_domain: "cdn.example.com",
+      question_dismiss_supported: value,
+    });
+    expect(parsed.question_dismiss_supported).toBe(expected);
+  });
+});
+
 describe("AppConfigSchema local_worktree_supported drift", () => {
   it("defaults to false when the server predates the signal", () => {
     const parsed = AppConfigSchema.parse({ cdn_domain: "cdn.example.com" });
