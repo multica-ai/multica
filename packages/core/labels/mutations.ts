@@ -1,3 +1,4 @@
+import { addIssueLabel } from "./key";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api";
 import { labelKeys } from "./queries";
@@ -191,7 +192,7 @@ export function useAttachLabel(issueId: string) {
       const list = qc.getQueryData<ListLabelsResponse>(labelKeys.list(wsId));
       const label = list?.labels.find((l) => l.id === labelId);
       if (!label) return { prev };
-      const next: IssueLabelsResponse = { ...prev, labels: [...prev.labels, label] };
+      const next: IssueLabelsResponse = { ...prev, labels: addIssueLabel(prev.labels, label) };
       qc.setQueryData<IssueLabelsResponse>(labelKeys.byIssue(wsId, issueId), next);
       patchIssueLabels(qc, wsId, issueId, next.labels);
       return { prev };

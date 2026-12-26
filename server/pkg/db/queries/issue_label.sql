@@ -282,3 +282,30 @@ WHERE skill_id = sqlc.arg('skill_id')::uuid
       WHERE s.id = sqlc.arg('skill_id')::uuid
         AND s.workspace_id = sqlc.arg('workspace_id')::uuid
   );
+
+-- name: LockWorkspaceForLabelWrite :one
+-- Activity rows take this fence too. Acquire it before locking the issue.
+SELECT id FROM workspace WHERE id = $1 FOR KEY SHARE;
+
+-- name: LockIssueLabels :many
+-- Run after LockIssueForWrite (or inserting the issue), in a new statement
+-- snapshot. SHARE protects names as well as existence until commit. Lock both
+-- the requested and existing labels so a rename cannot race a replacement.
+SELECT l.* FROM issue_label l
+WHERE l.workspace_id = sqlc.arg(workspace_id)::uuid AND l.resource_type = 'issue'
+  AND (l.id = ANY(sqlc.arg(label_ids)::uuid[]) OR l.id IN (
+    SELECT il.label_id FROM issue_to_label il WHERE il.issue_id = sqlc.arg(issue_id)::uuid
+  ))
+ORDER BY l.id FOR SHARE;
+
+-- name: LockLabelRename :exec
+-- Serialize two different labels moving into the same key. Assignment
+-- writers instead synchronize with the UPDATE via LockIssueLabels.
+SELECT pg_advisory_xact_lock(hashtextextended('label-rename:' || sqlc.arg(workspace_id)::uuid::text, 0));
+
+-- name: ListCoassignedIssueLabelNames :many
+SELECT DISTINCT l.name FROM issue_to_label a
+JOIN issue i ON i.id = a.issue_id AND i.workspace_id = sqlc.arg(workspace_id)::uuid
+JOIN issue_to_label b ON b.issue_id = i.id AND b.label_id <> a.label_id
+JOIN issue_label l ON l.id = b.label_id AND l.workspace_id = i.workspace_id AND l.resource_type = 'issue'
+WHERE a.label_id = sqlc.arg(label_id)::uuid;

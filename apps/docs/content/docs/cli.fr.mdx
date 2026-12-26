@@ -192,7 +192,7 @@ multica issue batch update MUL-123 MUL-124 --priority high --add-label QA
 multica issue batch update MUL-123 MUL-124 --property "Severity=High" --unset-property Reviewer
 ```
 
-`--add-label` et `--remove-label` préservent les autres étiquettes ; `--clear-labels` les efface avant les ajouts. `--property` définit une valeur et `--unset-property` l'efface ; les propriétés à plusieurs valeurs sont remplacées en entier. Le statut, l'assigné, le projet, les dates, la tâche parente et l'étape sont aussi pris en charge. Ajoutez `--no-start` pour appliquer la modification sans lancer d'exécution d'agent.
+`--add-label` avec `area::web` remplace la valeur de `area`. `--remove-label` retire uniquement l’étiquette indiquée. Pour une vue enregistrée, choisissez `--label area::` pour toutes les valeurs ou `--label area::web` pour une seule étiquette. `--clear-labels` les efface avant les ajouts. `--property` définit une valeur et `--unset-property` l'efface ; les propriétés à plusieurs valeurs sont remplacées en entier. Le statut, l'assigné, le projet, les dates, la tâche parente et l'étape sont aussi pris en charge. Ajoutez `--no-start` pour appliquer la modification sans lancer d'exécution d'agent.
 
 Chaque tâche reçoit un résultat : `updated`, `unchanged` ou `skipped` avec une raison. Si une tâche est ignorée, la commande affiche les résultats puis termine avec un code non nul ; les modifications réussies restent appliquées. Corrigez et relancez uniquement les tâches ignorées. `--dry-run` vérifie et affiche les changements prévus sans écrire de données.
 

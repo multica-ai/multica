@@ -1,5 +1,6 @@
 "use client";
 
+import { LabelGroups } from "./label-groups";
 import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { MoreHorizontal, Pencil, Plus, Search, Tag, Trash2 } from "@multica/ui/icons";
@@ -142,7 +143,7 @@ export function LabelManager({ scope }: { scope: LabelScope }) {
             </div>
           ) : (
             <CatalogRows>
-              {filteredLabels.map((label) => (
+              <LabelGroups labels={filteredLabels} scope={scope}>{(label) => (
                 <CatalogRow
                   key={label.id}
                   name={
@@ -203,7 +204,7 @@ export function LabelManager({ scope }: { scope: LabelScope }) {
                     </DropdownMenu>
                   }
                 />
-              ))}
+              )}</LabelGroups>
             </CatalogRows>
           )}
         </CatalogTable>

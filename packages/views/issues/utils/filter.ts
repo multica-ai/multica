@@ -1,3 +1,4 @@
+import { matchesIssueLabel } from "@multica/core/labels/key";
 import type { Issue, IssueStatus, IssuePriority, ProjectStatus, PropertyFilterValue, PropertyOperatorFilter } from "@multica/core/types";
 import type {
   ActorFilterValue,
@@ -374,7 +375,7 @@ export function applyIssueFilters(
     if (labelFilters.length > 0) {
       // OR semantics within the filter: keep issues that carry any of the
       // selected labels. Matches existing priority / project multi-select.
-      const matched = (issue.labels ?? []).some((l) => labelFilters.includes(l.id));
+      const matched = (issue.labels ?? []).some((l) => matchesIssueLabel(l, labelFilters));
       if (!passes("label", matched)) return false;
     }
 
@@ -512,7 +513,7 @@ function issueMatchesFilterCondition(
       break;
     }
     case "label":
-      matched = (issue.labels ?? []).some((label) => values.includes(label.id));
+      matched = (issue.labels ?? []).some((label) => matchesIssueLabel(label, values));
       break;
     case "relation": {
       const relation = context.relation;

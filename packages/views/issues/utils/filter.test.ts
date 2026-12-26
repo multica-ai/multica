@@ -272,6 +272,16 @@ describe("filterIssues", () => {
     makeIssue({ id: "L5" }), // labels field absent
   ];
 
+  it("matches a live key in flat and advanced filters while keeping exact IDs", () => {
+    const web = makeIssue({ id: "web", labels: [makeLabel("w", "Area::web", "#123456")] });
+    const api = makeIssue({ id: "api", labels: [makeLabel("a", "area::api", "#123456")] });
+    const rows = [web, api, ...labeledIssues];
+    expect(filterIssues(rows, { ...NO_FILTER, labelFilters: ["area::"] })).toEqual([web, api]);
+    expect(filterIssues(rows, { ...NO_FILTER, labelFilters: ["w"] })).toEqual([web]);
+    const advancedFilter = createFilterGroup("all", [createFilterCondition("label", ["area::"])]);
+    expect(filterIssues(rows, { ...NO_FILTER, advancedFilter })).toEqual([web, api]);
+  });
+
   it("filters by a single label", () => {
     const result = filterIssues(labeledIssues, { ...NO_FILTER, labelFilters: ["lab-bug"] });
     expect(result.map((i) => i.id)).toEqual(["L1", "L3"]);

@@ -276,7 +276,8 @@ export function InboxFilterMenu({
       })
       .sort((a, b) => a.name.localeCompare(b.name));
   }, [items, getActorName, archived, facets, filters.actors]);
-  const valueCatalog = useFilterValueCatalog(query.length > 0);
+  // Inbox projections carry exact label IDs only, including in archived search.
+  const valueCatalog = useFilterValueCatalog(query.length > 0, { includeLabelKeys: false });
 
   const isSelected = (dimension: InboxListDimension, value: string) =>
     inboxFilterValues(effectiveFilters, dimension).includes(value);

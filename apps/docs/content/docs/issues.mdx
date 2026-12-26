@@ -198,7 +198,11 @@ While the preview is open, `J` / `K` move to the next or previous issue when mor
 
 Select several issues in a list, a table, or a sub-issue list to show the batch toolbar. In a table, Shift-click selects a range. The toolbar edits status, priority, assignee, labels, project, and due date. **More actions** adds start date, parent, stage for sub-issues, custom properties, copying links, and deletion. The selection's right-click menu offers the same actions.
 
-Labels show whether they are on all, some, or none of the selected issues. Add or remove one without changing other labels, or clear all labels. Custom properties can be set or cleared; multi-value properties replace the whole value.
+Labels show whether they are on all, some, or none of the selected issues. Add or remove a label, or clear all labels. Adding a keyed value replaces the previous value for that key. Custom properties can be set or cleared; multi-value properties replace the whole value.
+
+Issue labels such as `area::web` and `area::server` form a group. Choose `area::` in a filter or saved view to include every value, including future ones. Choose `area::web` for just that label. Plain labels and skill labels work as before.
+
+Use one `::` between a nonempty key and value, with no extra colons or surrounding spaces. Keys cannot contain spaces or commas. ASCII letter case in keys is ignored. A request adding two values for a key fails, as does a rename that would create a conflict. Existing assignments remain until you change that key.
 
 If some issues cannot take a change, the others are still updated. The result names skipped issues and their reasons, with an action to select only those issues for correction and retry.
 

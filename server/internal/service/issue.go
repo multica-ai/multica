@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/multica-ai/multica/server/internal/attribution"
+	"github.com/multica-ai/multica/server/internal/issuelabel"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -406,15 +407,6 @@ func (s *IssueService) createOnce(ctx context.Context, p IssueCreateParams, opts
 		}
 	}
 
-	// Validate labels before we increment the issue counter so a stale or
-	// wrong-scope selection fails the create cheaply. The de-duplicated rows
-	// are attached to the issue below, inside this same transaction, and
-	// echoed back as the authoritative snapshot in the result.
-	labels, err := validateIssueLabels(ctx, qtx, p.WorkspaceID, p.LabelIDs)
-	if err != nil {
-		return IssueCreateResult{}, err
-	}
-
 	duplicate, found, err := issueguard.LockAndFindActiveDuplicate(ctx, qtx, p.WorkspaceID, projectID, p.ParentIssueID, p.Title, p.AllowDuplicate)
 	if err != nil {
 		return IssueCreateResult{}, fmt.Errorf("duplicate guard: %w", err)
@@ -597,12 +589,11 @@ func (s *IssueService) createOnce(ctx context.Context, p IssueCreateParams, opts
 		}
 	}
 
-	// Attach labels inside the create transaction so the issue and its
-	// labels commit together — the old flow created the issue first and
-	// attached labels in a second, non-atomic round-trip whose partial
-	// failure left the issue mis-categorized. AttachLabelToIssue is
-	// workspace/resource_type-guarded and ON CONFLICT DO NOTHING, and the
-	// ids were already validated above.
+	// Lock names only after the workspace and new issue, in teardown order.
+	labels, err := validateIssueLabels(ctx, qtx, issue, p.LabelIDs)
+	if err != nil {
+		return IssueCreateResult{}, err
+	}
 	for _, label := range labels {
 		if err := qtx.AttachLabelToIssueOnCreate(ctx, db.AttachLabelToIssueOnCreateParams{
 			IssueID:     issue.ID,
@@ -746,47 +737,38 @@ func validateIssueCreateProperties(ctx context.Context, tx pgx.Tx, qtx *db.Queri
 	return encoded, nil
 }
 
-// validateIssueLabels checks that every requested label exists in the
-// workspace and is issue-scoped, returning the de-duplicated label rows to
-// attach. Returning the full rows (not just ids) lets Create echo an
-// authoritative label snapshot on the create response + issue:created event
-// without a second query. It mirrors the workspace + resource_type='issue'
-// guard already enforced by AttachLabelToIssue so an unknown or wrong-scope id
-// surfaces as ErrIssueLabelNotFound instead of a silent no-op insert. Invalid
-// (zero) UUIDs are skipped. The label count per issue is small, so a GetLabel
-// per distinct id is fine and avoids introducing a new batch query.
-func validateIssueLabels(ctx context.Context, qtx *db.Queries, workspaceID pgtype.UUID, labelIDs []pgtype.UUID) ([]db.IssueLabel, error) {
-	if len(labelIDs) == 0 {
+// Preserve selection order and ignore duplicate IDs, while validating the
+// locked catalog snapshot that will also be used in the create response.
+func validateIssueLabels(ctx context.Context, qtx *db.Queries, issue db.Issue, ids []pgtype.UUID) ([]db.IssueLabel, error) {
+	if len(ids) == 0 {
 		return nil, nil
 	}
-	seen := make(map[string]struct{}, len(labelIDs))
-	deduped := make([]db.IssueLabel, 0, len(labelIDs))
-	for _, labelID := range labelIDs {
-		if !labelID.Valid {
+	rows, err := qtx.LockIssueLabels(ctx, db.LockIssueLabelsParams{WorkspaceID: issue.WorkspaceID, IssueID: issue.ID, LabelIds: ids})
+	if err != nil {
+		return nil, err
+	}
+	byID := make(map[pgtype.UUID]db.IssueLabel, len(rows))
+	for _, l := range rows {
+		byID[l.ID] = l
+	}
+	seen := make(map[pgtype.UUID]bool)
+	keys := issuelabel.Keys{}
+	var labels []db.IssueLabel
+	for _, id := range ids {
+		if !id.Valid || seen[id] {
 			continue
 		}
-		key := util.UUIDToString(labelID)
-		if _, ok := seen[key]; ok {
-			continue
-		}
-		seen[key] = struct{}{}
-
-		label, err := qtx.GetLabel(ctx, db.GetLabelParams{
-			ID:          labelID,
-			WorkspaceID: workspaceID,
-		})
-		if err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
-				return nil, ErrIssueLabelNotFound
-			}
-			return nil, fmt.Errorf("get issue label: %w", err)
-		}
-		if label.ResourceType != "issue" {
+		seen[id] = true
+		l, ok := byID[id]
+		if !ok {
 			return nil, ErrIssueLabelNotFound
 		}
-		deduped = append(deduped, label)
+		if err := keys.Add(l.Name); err != nil {
+			return nil, err
+		}
+		labels = append(labels, l)
 	}
-	return deduped, nil
+	return labels, nil
 }
 
 // linkAttachments links the given attachment IDs to the newly created

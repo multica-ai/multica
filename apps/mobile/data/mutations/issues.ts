@@ -13,6 +13,7 @@
  *   - On settled: invalidate so the server's real comment row replaces the
  *     synthetic one (real id, real created_at).
  */
+import { addIssueLabel } from "@multica/core/labels/key";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type {
   CreateIssueRequest,
@@ -546,7 +547,7 @@ export function useAttachLabel(issueId: string) {
         if (!existing.some((l) => l.id === label.id)) {
           qc.setQueryData<Issue>(key, {
             ...prev,
-            labels: [...existing, label],
+            labels: addIssueLabel(existing, label),
           });
         }
       }

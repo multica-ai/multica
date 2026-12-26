@@ -192,7 +192,7 @@ multica issue batch update MUL-123 MUL-124 --priority high --add-label QA
 multica issue batch update MUL-123 MUL-124 --property "Severity=High" --unset-property Reviewer
 ```
 
-`--add-label` 和 `--remove-label` 不影響其他標籤；`--clear-labels` 會先清空標籤，再執行新增。`--property` 設定屬性，`--unset-property` 清空屬性；多值屬性會整體取代。也支援狀態、負責人、專案、日期、父任務和階段。加上 `--no-start` 可套用修改而不啟動 AI 代理執行。
+用 `--add-label` 新增 `area::web` 會取代原有的 `area` 值。`--remove-label` 只移除指定標籤。儲存檢視時，用 `--label area::` 比對所有值，用 `--label area::web` 比對一個標籤。`--clear-labels` 會先清空標籤，再執行新增。`--property` 設定屬性，`--unset-property` 清空屬性；多值屬性會整體取代。也支援狀態、負責人、專案、日期、父任務和階段。加上 `--no-start` 可套用修改而不啟動 AI 代理執行。
 
 每條任務分別回傳 `updated`、`unchanged` 或帶原因的 `skipped`。只要有任務被略過，命令就會在輸出結果後以非零狀態結束，已成功的修改仍然保留。修正後只重試被略過的任務。`--dry-run` 只檢查並預覽擬議修改，不寫入資料。
 

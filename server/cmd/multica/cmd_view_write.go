@@ -16,6 +16,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/multica-ai/multica/server/internal/cli"
+	"github.com/multica-ai/multica/server/internal/issuelabel"
 )
 
 // View write commands — create, update, duplicate and delete saved views.
@@ -186,7 +187,7 @@ func addViewDefinitionFlags(cmd *cobra.Command, clearable bool) {
 	f.StringArray("project-filter", nil, "Project to match (name, ID, or ID prefix); not available on project views")
 	f.Bool("include-no-project", false, "Also match issues without a project; not available on project views")
 	f.StringArray("project-status", nil, "Status of the issue's project to match: "+strings.Join(validProjectStatuses, ", "))
-	f.StringArray("label", nil, "Label to match (name, ID, or ID prefix)")
+	f.StringArray("label", nil, "Label to match (name, ID, ID prefix, or key:: for any value)")
 	f.StringArray("relation", nil, "How the viewer relates to the issue: "+strings.Join(viewRelations, ", ")+"; not available on my views")
 	f.StringArray("due", nil, "Due date bucket to match: "+strings.Join(viewDueDates, ", "))
 	f.StringArray("property", nil, `Custom property condition, written as for issue list --property: "Name=Value", "Score>=3", "Notes~=review" (one per flag; repeating a property matches any of its values)`)
@@ -579,6 +580,12 @@ func (b *viewDefinitionBuilder) applyFilters(query map[string]any, scopeType str
 				return fmt.Errorf("resolve %s: %w", list.kind, err)
 			}
 			for _, ref := range refs {
+				if list.flag == "label" {
+					if key := issuelabel.FilterKey(ref); key != "" {
+						ids = append(ids, key+"::")
+						continue
+					}
+				}
 				match, err := matchNamedID(list.kind, ref, candidates)
 				if err != nil {
 					return fmt.Errorf("--%s: %w", list.flag, err)

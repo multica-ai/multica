@@ -27,6 +27,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/dispatch"
 	"github.com/multica-ai/multica/server/internal/fieldlimit"
 	"github.com/multica-ai/multica/server/internal/issueguard"
+	"github.com/multica-ai/multica/server/internal/issuelabel"
 	"github.com/multica-ai/multica/server/internal/issuestatus"
 	"github.com/multica-ai/multica/server/internal/issueworkflow"
 	"github.com/multica-ai/multica/server/internal/logger"
@@ -1962,15 +1963,13 @@ func (h *Handler) ListIssues(w http.ResponseWriter, r *http.Request) {
 		where = append(where, "("+strings.Join(ors, " OR ")+")")
 	}
 
-	labelIDs, ok := parseUUIDParamList(w, r.URL.Query().Get("label_ids"), "label_ids")
+	labelFilter, ok := issueLabelPredicate(splitCommaParam(r.URL.Query().Get("label_ids")), addArg)
 	if !ok {
+		writeError(w, http.StatusBadRequest, "invalid label_ids")
 		return
 	}
-	if len(labelIDs) > 0 {
-		where = append(where, fmt.Sprintf(
-			"EXISTS (SELECT 1 FROM issue_to_label itl WHERE itl.issue_id = i.id AND itl.label_id = ANY(%s::uuid[]))",
-			addArg(labelIDs),
-		))
+	if labelFilter != "" {
+		where = append(where, labelFilter)
 	}
 	// ids restricts the window to an explicit id set (the table's
 	// agents-working facet sends the live running-issue ids). Presence with an
@@ -2525,15 +2524,13 @@ func (h *Handler) ListGroupedIssues(w http.ResponseWriter, r *http.Request) {
 		where = append(where, "("+strings.Join(ors, " OR ")+")")
 	}
 
-	labelIDs, ok := parseUUIDParamList(w, r.URL.Query().Get("label_ids"), "label_ids")
+	labelFilter, ok := issueLabelPredicate(splitCommaParam(r.URL.Query().Get("label_ids")), addArg)
 	if !ok {
+		writeError(w, http.StatusBadRequest, "invalid label_ids")
 		return
 	}
-	if len(labelIDs) > 0 {
-		where = append(where, fmt.Sprintf(
-			"EXISTS (SELECT 1 FROM issue_to_label itl WHERE itl.issue_id = i.id AND itl.label_id = ANY(%s::uuid[]))",
-			addArg(labelIDs),
-		))
+	if labelFilter != "" {
+		where = append(where, labelFilter)
 	}
 
 	dateFilter, ok := parseIssueDateFilter(w, r.URL.Query())
@@ -4064,6 +4061,10 @@ func (h *Handler) CreateIssue(w http.ResponseWriter, r *http.Request) {
 	}
 	if errors.Is(err, service.ErrProjectArchived) {
 		writeProjectArchived(w)
+		return
+	}
+	if errors.Is(err, issuelabel.ErrConflict) {
+		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	if errors.Is(err, service.ErrIssueLabelNotFound) {
@@ -5838,7 +5839,7 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 		}
 		var issue db.Issue
 		labelsChanged, propertiesChanged := false, false
-		var batchAddedLabels, batchRemovedLabels []db.IssueLabel
+		var labelChange issueLabelChange
 		var batchPropertyChanges []batchPropertyChange
 		itemBlockers := blockers
 		switch {
@@ -5872,7 +5873,7 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 				prevIssue = written.prev
 			}
 			issue, labelsChanged, propertiesChanged = written.issue, written.labelsChanged, written.propertiesChanged
-			batchAddedLabels, batchRemovedLabels, batchPropertyChanges = written.addedLabels, written.removedLabels, written.propertyChanges
+			labelChange, batchPropertyChanges = written.labelChange, written.propertyChanges
 		}
 		if err != nil {
 			if message, ok := issueBlockerConflict(err); ok {
@@ -6008,27 +6009,8 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if labelsChanged {
-			if labels, ok := h.listLabelsForIssueSafe(r, issue.ID, issue.WorkspaceID); ok {
-				h.publish(protocol.EventIssueLabelsChanged, workspaceID, actorType, actorID, map[string]any{
-					"issue_id":       issueID,
-					"labels":         labelsToResponse(labels),
-					"issue_revision": issue.Revision,
-				})
-			}
-			for _, label := range batchRemovedLabels {
-				h.recordIssueActivity(r.Context(), issue.WorkspaceID, issue.ID, actorType, actorID, "label_removed", map[string]string{
-					"label_id":    uuidToString(label.ID),
-					"label_name":  label.Name,
-					"label_color": label.Color,
-				})
-			}
-			for _, label := range batchAddedLabels {
-				h.recordIssueActivity(r.Context(), issue.WorkspaceID, issue.ID, actorType, actorID, "label_added", map[string]string{
-					"label_id":    uuidToString(label.ID),
-					"label_name":  label.Name,
-					"label_color": label.Color,
-				})
-			}
+			labelChange.revision = issue.Revision
+			h.publishLabelChange(issue, actorType, actorID, labelChange)
 		}
 		if propertiesChanged {
 			h.publish(protocol.EventIssuePropertiesChanged, workspaceID, actorType, actorID, map[string]any{

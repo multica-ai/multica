@@ -192,7 +192,7 @@ multica issue batch update MUL-123 MUL-124 --priority high --add-label QA
 multica issue batch update MUL-123 MUL-124 --property "Severity=High" --unset-property Reviewer
 ```
 
-`--add-label` and `--remove-label` leave other labels alone; `--clear-labels` clears them before any additions. `--property` sets a value and `--unset-property` clears it; multi-value properties are replaced as a whole. Status, assignee, project, dates, parent, and stage are also supported. Add `--no-start` to apply the change without starting agent runs.
+Adding `area::web` with `--add-label` replaces the previous `area` value. `--remove-label` removes just the named label. In saved views, use `--label area::` for any value or `--label area::web` for one label. `--clear-labels` clears them before any additions. `--property` sets a value and `--unset-property` clears it; multi-value properties are replaced as a whole. Status, assignee, project, dates, parent, and stage are also supported. Add `--no-start` to apply the change without starting agent runs.
 
 Each issue gets its own result: `updated`, `unchanged`, or `skipped` with a reason. If any issue is skipped, the command prints the results and exits nonzero; successful changes remain. Correct and retry only the skipped issues. `--dry-run` previews checks and intended changes without writing.
 

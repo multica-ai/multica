@@ -192,7 +192,7 @@ multica issue batch update MUL-123 MUL-124 --priority high --add-label QA
 multica issue batch update MUL-123 MUL-124 --property "Severity=High" --unset-property Reviewer
 ```
 
-`--add-label`과 `--remove-label`은 다른 라벨을 바꾸지 않습니다. `--clear-labels`는 추가 전에 모든 라벨을 지웁니다. `--property`는 값을 설정하고 `--unset-property`는 지웁니다. 여러 값을 갖는 속성은 값 전체를 교체합니다. 상태, 담당자, 프로젝트, 날짜, 상위 태스크, 단계도 변경할 수 있습니다. `--no-start`를 추가하면 에이전트 실행을 시작하지 않고 변경을 적용합니다.
+`--add-label`로 `area::web`을 추가하면 기존 `area` 값이 바뀝니다. `--remove-label`은 지정한 라벨만 제거합니다. 저장된 보기에서 모든 값은 `--label area::`, 특정 라벨은 `--label area::web`으로 필터링하세요. `--clear-labels`는 추가 전에 모든 라벨을 지웁니다. `--property`는 값을 설정하고 `--unset-property`는 지웁니다. 여러 값을 갖는 속성은 값 전체를 교체합니다. 상태, 담당자, 프로젝트, 날짜, 상위 태스크, 단계도 변경할 수 있습니다. `--no-start`를 추가하면 에이전트 실행을 시작하지 않고 변경을 적용합니다.
 
 태스크마다 `updated`, `unchanged` 또는 이유가 있는 `skipped` 결과를 반환합니다. 하나라도 건너뛰면 결과를 출력한 뒤 0이 아닌 종료 코드를 반환하며, 성공한 변경은 유지됩니다. 수정 후에는 건너뛴 태스크만 재시도하세요. `--dry-run`은 검사와 변경 예정 표시만 수행하며 데이터를 쓰지 않습니다.
 
