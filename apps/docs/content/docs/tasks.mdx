@@ -74,6 +74,8 @@ In the execution log you can:
 - Retry a failed or cancelled run.
 - Tick **Include sub-issues**, shown when the issue has sub-issues, to add the runs of every sub-issue below it to the list, the run count, and the cost. The choice is remembered on this device for all issues; changing it in the **Runs** dialog affects only that dialog.
 
+When Antigravity reports an `error_message` step in the current turn, the transcript shows its step number once. The run can still succeed. These notices do not reset the idle timer.
+
 The diagram below maps every state transition in a run's lifecycle, including the retry path after failure and cancellation while queued or running. Select any state to inspect its transitions.
 
 <RunLifecycleDemo />
