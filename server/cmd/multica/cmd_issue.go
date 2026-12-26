@@ -233,7 +233,9 @@ var issueListCmd = &cobra.Command{
 	Long: "List issues in the workspace.\n\n" +
 		"Cancelled issues (and custom statuses in the closed category) are hidden\n" +
 		"unless you pass --include-closed or name them with --status. Done issues\n" +
-		"are listed. To find issues about a topic, use `multica issue search`.\n\n" +
+		"are listed by default. --overdue always excludes done and closed issues,\n" +
+		"even with --include-closed or --status. To find issues about a topic,\n" +
+		"use `multica issue search`.\n\n" +
 		"--property filters by a custom property, one member per flag. \"Name=Value\" is\n" +
 		"equality; the value is an option name or id (select, multi_select), true or\n" +
 		"false (checkbox), a member name, email or id (actor types), one list entry\n" +
@@ -725,6 +727,7 @@ func init() {
 	// issue list
 	issueListCmd.Flags().String("output", "table", "Output format: table or json")
 	issueListCmd.Flags().Bool("blocked", false, "Only issues still waiting on unfinished blockers (issues added with --blocked-by, or earlier stages)")
+	issueListCmd.Flags().Bool("overdue", false, "Only unfinished issues due before today in the CLI's local time zone")
 	issueListCmd.Flags().Bool("full-id", false, "Show full UUIDs in table output")
 	issueListCmd.Flags().String("status", "", "Filter by status (comma-separated keys; overrides the default that hides cancelled issues)")
 	issueListCmd.Flags().Bool("include-closed", false, "Include cancelled issues (and custom closed statuses), which are hidden by default")
@@ -962,6 +965,10 @@ func runIssueList(cmd *cobra.Command, _ []string) error {
 	if blocked, _ := cmd.Flags().GetBool("blocked"); blocked {
 		params.Set("blocked", "true")
 	}
+	overdue, _ := cmd.Flags().GetBool("overdue")
+	if overdue {
+		params.Set("overdue_before", time.Now().Format(time.DateOnly))
+	}
 	since, _ := cmd.Flags().GetString("updated-since")
 	until, _ := cmd.Flags().GetString("updated-until")
 	if cmd.Flags().Changed("updated-since") != cmd.Flags().Changed("updated-until") {
@@ -985,7 +992,7 @@ func runIssueList(cmd *cobra.Command, _ []string) error {
 	}
 	if v, _ := cmd.Flags().GetString("status"); v != "" {
 		params.Set("status", v)
-	} else if includeClosed, _ := cmd.Flags().GetBool("include-closed"); !includeClosed {
+	} else if includeClosed, _ := cmd.Flags().GetBool("include-closed"); !includeClosed && !overdue {
 		// Categories rather than a status list, so the server also hides custom
 		// closed-category statuses. A server that predates status_category
 		// ignores it and returns every issue, as before.
@@ -998,12 +1005,15 @@ func runIssueList(cmd *cobra.Command, _ []string) error {
 	if offset > 0 {
 		params.Set("offset", fmt.Sprintf("%d", offset))
 	}
-	_, aID, hasAssignee, resolveErr := pickAssigneeFromFlags(ctx, client, cmd, "assignee", "assignee-id", issueAssigneeKinds)
+	aType, aID, hasAssignee, resolveErr := pickAssigneeFromFlags(ctx, client, cmd, "assignee", "assignee-id", issueAssigneeKinds)
 	if resolveErr != nil {
 		return fmt.Errorf("resolve assignee: %w", resolveErr)
 	}
 	if hasAssignee {
 		params.Set("assignee_id", aID)
+		if overdue {
+			params.Set("assignee_types", aType)
+		}
 	}
 	if v, _ := cmd.Flags().GetString("project"); v != "" {
 		project, err := resolveProjectID(ctx, client, v)
@@ -1094,8 +1104,14 @@ func runIssueList(cmd *cobra.Command, _ []string) error {
 	}
 
 	var result map[string]any
-	if err := client.GetJSON(ctx, path, &result); err != nil {
+	headers, err := client.GetJSONWithHeaders(ctx, path, &result)
+	if err != nil {
 		return fmt.Errorf("list issues: %w", err)
+	}
+	// Older servers silently ignore unknown filters. Never print an unfiltered
+	// page to an automation expecting only overdue issues.
+	if overdue && headers.Get("X-Multica-Overdue-Before") != params.Get("overdue_before") {
+		return fmt.Errorf("server did not confirm --overdue filtering; check the server version")
 	}
 
 	issuesRaw, _ := result["issues"].([]any)

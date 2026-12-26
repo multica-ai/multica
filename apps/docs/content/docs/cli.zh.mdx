@@ -246,6 +246,8 @@ multica issue comment list MUL-123 --thread <comment-id> --tail 5 --output json 
 
 列表也可以只取需要的字段：`multica issue list --output json --fields id,identifier,title,status`。服务器支持 `fields` 参数时直接在服务端裁剪响应，旧服务器则由 CLI 本地筛选；两种方式都能减少输出和上下文。列表不包含任务描述：每一行的 `description` 都是 `null`，这里的 `--fields` 也不接受它。要读某个任务的描述请用 `multica issue get`。
 
+已有的定时自动化可以运行 `multica issue list --overdue --assignee "Support" --limit 100 --output json`，查看直接分配给 Support 小队且当前账号可见的逾期任务。名称重复时，用 `--assignee-id` 指定小队 UUID。按 CLI 所在时区计算，只列出截止日期早于今天的任务，包括仍在等待前置任务完成的项。即使传入 `--include-closed`，也会排除 `done` 和 `closed` 类别的所有任务。若 `has_more` 为 true，将 `--offset` 加上本页返回的任务数后继续查询。查询不会发送提醒。不要仅凭查询结果自动提及他人或发送消息。
+
 按最近更新时间列出任务时，同时传入 RFC3339 时间戳 `--updated-since` 和 `--updated-until`。服务端返回当前 `updated_at` 大于等于 `since`、小于 `until` 的任务，即 `[since, until)`。这两个参数可与现有筛选、排序和分页参数组合使用。翻页时保持时间范围一致；分页不提供快照，并发更新可能改变结果集。
 
 ```bash
@@ -553,7 +555,7 @@ CLI 配置文件包含可代表你访问 Multica 的令牌。不要提交到仓�
 
 | 命令 | 子命令 | 用途 | 关键 flag |
 | --- | --- | --- | --- |
-| `issue` | `list` | 列出任务 | `--status`、`--include-closed`（同时列出默认隐藏的已取消任务）、`--priority`、`--assignee`、`--project`、`--blocked`（仅列出等待未结束前置任务或前置阶段的任务）、`--updated-since` / `--updated-until`（配套的 RFC3339 时间范围）、`--metadata`（可重复）、`--property`（可重复，`"名称=值"` 或 `"Score>=3"`、`"Due<2026-01-01"`、`"Notes~=text"` 这样的比较；`__none__` 匹配未设置）、`--limit`、`--offset`、`--sort`（支持 `property:<名称或 id>`）、`--full-id`、`--fields`（仅 JSON；逗号分隔，只输出这些字段）、`--resolve-properties`（仅 JSON；在保存的 id 旁附上属性、选项和成员名称） |
+| `issue` | `list` | 列出任务 | `--status`、`--include-closed`（同时列出默认隐藏的已取消任务）、`--priority`、`--assignee`、`--project`、`--overdue`、`--blocked`（仅列出等待未结束前置任务或前置阶段的任务）、`--updated-since` / `--updated-until`（配套的 RFC3339 时间范围）、`--metadata`（可重复）、`--property`（可重复，`"名称=值"` 或 `"Score>=3"`、`"Due<2026-01-01"`、`"Notes~=text"` 这样的比较；`__none__` 匹配未设置）、`--limit`、`--offset`、`--sort`（支持 `property:<名称或 id>`）、`--full-id`、`--fields`（仅 JSON；逗号分隔，只输出这些字段）、`--resolve-properties`（仅 JSON；在保存的 id 旁附上属性、选项和成员名称） |
 | | `get <id>` | 查看单个任务（仅 JSON 输出包含 `pinned_comments`） | 仅适用于 JSON 输出。`--fields`（用逗号分隔字段名）、`--compact`（省略 `null`、空数组和空对象）、`--resolve-properties`（在保存的 id 旁附上属性、选项和成员名称） |
 | | `create` | 创建任务 | `--title`（必填）、`--description` / `--description-stdin` / `--description-file`、`--pr-auto-complete on/off`、`--status`、`--priority`、`--assignee` / `--assignee-id`、`--parent`、`--stage`、`--blocked-by`（可重复；开始前需等待的任务编号或 UUID）、`--project`、`--start-date`、`--due-date`、`--attachment`（可重复）、`--property`（可重复）、`--no-start`（只跳过创建时的运行，后续解除阻塞仍可启动）、`--allow-duplicate`（已有同名未关闭任务时仍创建） |
 | | `update <id>` | 更新任务字段 | 除 `--allow-duplicate` 和 `--property` 外与 `create` 同类，另有 `--remove-blocked-by`（可重复；移除手动阻塞）、`--description-base-revision`（取自 `issue get`，描述已变更时拒绝覆盖）、`--position`、`--duplicate-of` |

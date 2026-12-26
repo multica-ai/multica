@@ -738,6 +738,7 @@ multica issue list
 multica issue list --include-closed
 multica issue list --status in_progress
 multica issue list --blocked
+multica issue list --overdue --assignee "Support" --limit 100 --output json
 multica issue list --priority urgent --assignee "Agent Name"
 multica issue list --assignee-id 5fb87ac7-23b5-4a7a-81fa-ed295a54545d
 multica issue list --full-id
@@ -752,7 +753,9 @@ multica issue list --output json --resolve-properties  # property names beside t
 
 By default (when `--status` is omitted), `issue list` hides `cancelled` issues and custom statuses in the `closed` category while keeping `done` issues visible. Pass `--include-closed` to include them, or name a status explicitly with `--status` (for example `--status cancelled`).
 
-Table output shows a routable issue `KEY` such as `MUL-123`; copy that key into follow-up commands like `issue get`, `issue comment list`, `issue status`, or `--parent`. Add `--full-id` when you need canonical UUIDs. Available filters: `--status`, `--include-closed`, `--priority`, `--assignee` / `--assignee-id`, `--project`, `--blocked` (only issues waiting for unfinished manual blockers or earlier stages), `--metadata`, `--property`, plus `--limit` and `--offset` for paging. Use `--assignee-id <uuid>` for unambiguous filtering when names overlap.
+An existing scheduled Autopilot can use the Support example to check visible issues assigned directly to that squad. `--overdue` requires a due date before today in the CLI process's time zone. Issues waiting on blockers qualify. Built-in and custom statuses in the `done` and `closed` categories never qualify, even with `--status` or `--include-closed`. While `has_more` is true, increase `--offset` by the number of issues returned. Each call determines today anew. The CLI fails if the server does not confirm the date filter. The query sends no reminders. Do not automatically mention or message anyone just because an issue appears.
+
+Table output shows a routable issue `KEY` such as `MUL-123`; copy that key into follow-up commands like `issue get`, `issue comment list`, `issue status`, or `--parent`. Add `--full-id` when you need canonical UUIDs. Available filters: `--status`, `--include-closed`, `--priority`, `--assignee` / `--assignee-id`, `--project`, `--overdue`, `--blocked` (only issues waiting for unfinished manual blockers or earlier stages), `--metadata`, `--property`, plus `--limit` and `--offset` for paging. Use `--assignee-id <uuid>` for unambiguous filtering when names overlap.
 
 If the server cannot count the matching issues, the list request fails with `failed to count issues` instead of returning the page length as a fabricated total. Successful response fields are unchanged. This trades availability of a partial page for an explicit failure that callers can retry.
 

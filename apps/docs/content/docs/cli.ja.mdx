@@ -246,6 +246,8 @@ multica issue comment list MUL-123 --thread <comment-id> --tail 5 --output json 
 
 一覧も必要なフィールドだけに絞れます：`multica issue list --output json --fields id,identifier,title,status`。サーバーが `fields` パラメーターに対応していればサーバー側でページを射影し、古いサーバーでは CLI 側で絞り込みます。どちらも出力とコンテキストを減らします。一覧にタスクの説明は含まれません。各行の `description` は `null` で、ここでは `--fields` にも指定できません。タスクの説明は `multica issue get` で取得してください。
 
+既存の定期実行オートパイロットで `multica issue list --overdue --assignee "Support" --limit 100 --output json` を実行すると、Support スクワッドに直接割り当てられた閲覧可能なタスクを確認できます。同名の場合は `--assignee-id` にスクワッドの UUID を指定します。CLI の現地日付で昨日までに期限を迎えたタスクが対象で、先行タスクの完了待ちも含みます。`--include-closed` を指定しても `done` と `closed` カテゴリは除外されます。`has_more` が true の間は、取得件数を `--offset` に加えて次のページを取得します。検索でリマインダーは送信されません。結果だけを根拠にメンションやメッセージを自動送信しないでください。
+
 最終更新日時でタスクを絞り込むには、RFC3339 形式の `--updated-since` と `--updated-until` を両方指定します。サーバーは、現在の `updated_at` が `since` 以上、`until` 未満のタスクを返します：`[since, until)`。既存のフィルター、並べ替え、ページネーションと組み合わせて使えます。ページ間で同じ期間を指定してください。ページネーションはスナップショットを提供しないため、同時に更新が行われると結果が変わる場合があります。
 
 ```bash
@@ -553,7 +555,7 @@ CSV 形式からの移行: 2 つのファイルを添付する場合は `--attac
 
 | コマンド | サブコマンド | 用途 | 主なフラグ |
 | --- | --- | --- | --- |
-| `issue` | `list` | タスクを一覧 | `--status`、`--include-closed`（既定では非表示のキャンセル済みタスクも含める）、`--priority`、`--assignee`、`--project`、`--blocked`（未完了のブロック元または前ステージを待っているタスクのみ）、`--updated-since` / `--updated-until`（RFC3339 の期間指定、両方必須）、`--metadata`（繰り返し可）、`--property`（繰り返し可、`"名前=値"` または `"Score>=3"`、`"Due<2026-01-01"`、`"Notes~=text"` のような比較；`__none__` は未設定に一致）、`--limit`、`--offset`、`--sort`（`property:<名前または id>` に対応）、`--full-id`、`--resolve-properties`（JSON のみ；保存された id に加えてプロパティ名・選択肢名・メンバー名を返します）、`--fields`（JSON のみ；カンマ区切りで残すフィールドを指定） |
+| `issue` | `list` | タスクを一覧 | `--status`、`--include-closed`（既定では非表示のキャンセル済みタスクも含める）、`--priority`、`--assignee`、`--project`、`--overdue`、`--blocked`（未完了のブロック元または前ステージを待っているタスクのみ）、`--updated-since` / `--updated-until`（RFC3339 の期間指定、両方必須）、`--metadata`（繰り返し可）、`--property`（繰り返し可、`"名前=値"` または `"Score>=3"`、`"Due<2026-01-01"`、`"Notes~=text"` のような比較；`__none__` は未設定に一致）、`--limit`、`--offset`、`--sort`（`property:<名前または id>` に対応）、`--full-id`、`--resolve-properties`（JSON のみ；保存された id に加えてプロパティ名・選択肢名・メンバー名を返します）、`--fields`（JSON のみ；カンマ区切りで残すフィールドを指定） |
 | | `get <id>` | 単一のタスクを表示（`pinned_comments` は JSON 出力のみ） | JSON 出力のみ。`--fields`（フィールド名をカンマ区切りで指定）、`--compact`（`null`、空の配列とオブジェクトを省略）、`--resolve-properties`（保存された id に加えてプロパティ名・選択肢名・メンバー名を返します） |
 | | `create` | タスクを作成 | `--title`（必須）、`--description` / `--description-stdin` / `--description-file`、`--pr-auto-complete on/off`、`--status`、`--priority`、`--assignee` / `--assignee-id`、`--parent`、`--stage`、`--blocked-by`（繰り返し可；開始前に待つタスクの番号または UUID）、`--project`、`--start-date`、`--due-date`、`--attachment`（繰り返し可）、`--property`（繰り返し可）、`--no-start`（作成時のみ実行を抑止。後でブロックが解除されると実行される場合があります）、`--allow-duplicate`（同じタイトルの未完了タスクがあっても作成） |
 | | `update <id>` | タスクのフィールドを更新 | `--allow-duplicate` と `--property` を除く `create` の各項目に加え `--remove-blocked-by`（繰り返し可；手動のブロック元を解除）、`--description-base-revision`（`issue get` の値；説明が更新済みなら上書きを拒否）、`--position`、`--duplicate-of` |
