@@ -120,6 +120,8 @@ Le JSON dans `content[0].text` est limité à 60 000 octets. Si un résultat dé
 - Pour parcourir une **discussion**, appelez `get_issue` avec `issue` pour obtenir les résumés des fils. Pour ouvrir un fil, indiquez l’identifiant du commentaire initial dans `thread_id`. Pour lire les fils ou réponses plus anciens, passez `next_cursor` dans `cursor` sans changer `thread_id`. Pour les commentaires épinglés plus anciens, faites un appel séparé avec `pinned_next_cursor` dans `cursor`.
 - Pour continuer à lire une **description ou un commentaire**, appelez `get_issue`. Donnez à `content_of` la valeur `"description"` ou l’identifiant du commentaire et passez respectivement `description_next_offset` ou `content_next_offset` dans `offset`. Pour un champ de `omitted_issue_fields`, indiquez son nom dans `content_of`, commencez à l’octet 0 et renvoyez le `digest` du premier fragment à chaque appel suivant. Suivez `next_offset` jusqu’à sa disparition.
 
+Pour lire des fragments plus courts, passez `max_bytes` (un entier de 4 à 60 000) à chaque appel de `get_doc` ou de `get_issue` avec `content_of`. Par exemple, `{"issue":"MUL-123","content_of":"description","max_bytes":4096}` lit jusqu’à 4 096 octets UTF-8 de la description. Avec cette option, `total_bytes` indique la taille du texte complet en octets. L’échappement JSON et les métadonnées prennent de la place et peuvent réduire la taille du fragment. Reprenez la lecture à `next_offset`.
+
 Pour le texte, `get_doc` et `get_issue` mesurent les décalages en octets. Si la révision change ou si l’empreinte ne correspond plus, ignorez les fragments déjà lus et recommencez à l’octet 0.
 
 ### Ressources MCP en lecture seule

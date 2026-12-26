@@ -120,6 +120,8 @@ CI, 스크립트 또는 브라우저 OAuth를 지원하지 않는 클라이언�
 - **토론**을 살펴볼 때 `get_issue`에 `issue`를 전달하면 스레드 요약이 반환됩니다. 스레드를 펼치려면 첫 댓글 ID를 `thread_id`에 넣으세요. 이전 스레드나 답글을 읽으려면 `thread_id`를 그대로 두고 `next_cursor`를 `cursor`로 전달하세요. 이전 고정 댓글은 별도 호출에서 `pinned_next_cursor`를 `cursor`로 전달해 읽으세요.
 - **태스크 설명이나 댓글**을 이어서 읽으려면 `get_issue`의 `content_of`에 `"description"` 또는 댓글 ID를 지정하고 각각 `description_next_offset` 또는 `content_next_offset`을 `offset`에 넣으세요. `omitted_issue_fields`에 있는 필드는 이름을 `content_of`에 넣고 오프셋 0부터 읽으세요. 이후 호출에는 첫 응답의 `digest`를 매번 포함하세요. `next_offset`이 더 이상 나오지 않을 때까지 읽으세요.
 
+텍스트를 더 짧게 나눠 읽으려면 `get_doc` 또는 `content_of`를 지정한 `get_issue`를 호출할 때마다 `max_bytes`에 4부터 60,000까지의 정수를 전달하세요. 예를 들어 `{"issue":"MUL-123","content_of":"description","max_bytes":4096}`는 태스크 설명을 UTF-8 기준 최대 4,096바이트까지 읽습니다. 이 옵션을 사용하면 `total_bytes`에 전체 텍스트의 바이트 수가 반환됩니다. JSON 이스케이프와 메타데이터가 공간을 차지해 실제로 받는 텍스트는 더 짧을 수 있습니다. `next_offset`부터 이어서 읽으세요.
+
 `get_doc`과 `get_issue`의 텍스트 오프셋은 바이트 단위입니다. 리비전이 바뀌거나 다이제스트가 일치하지 않으면 이미 읽은 부분을 버리고 오프셋 0부터 다시 읽으세요.
 
 ### 읽기 전용 MCP Resources

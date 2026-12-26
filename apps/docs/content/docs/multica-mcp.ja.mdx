@@ -120,6 +120,8 @@ CI やスクリプトなどブラウザ認可が使えない環境では、**設
 - **議論**の概要を確認するには、`get_issue` に `issue` を渡すとスレッドの要約が返ります。スレッドを展開するには、親コメントの ID を `thread_id` に指定します。古いスレッドや返信を読むには、`thread_id` を変えずに `next_cursor` を `cursor` に渡します。古いピン留めコメントは別の呼び出しで `pinned_next_cursor` を `cursor` に渡して取得します。
 - **タスクの説明やコメント**の続きを読むには、`get_issue` の `content_of` に `"description"` またはコメント ID を指定し、それぞれ `description_next_offset` または `content_next_offset` を `offset` に渡します。`omitted_issue_fields` にあるフィールドは、その名前を `content_of` に指定してオフセット 0 から読み、以後は最初に返った `digest` を毎回渡します。`next_offset` が返る限り読み進めます。
 
+短く区切って読むには、`get_doc` または `content_of` を指定した `get_issue` を呼び出すたびに、`max_bytes`（4～60,000 の整数）を指定します。たとえば `{"issue":"MUL-123","content_of":"description","max_bytes":4096}` は、タスクの説明を UTF-8 で最大 4,096 バイト読み取ります。この指定があると、`total_bytes` にテキスト全体のバイト数が返ります。JSON のエスケープやメタデータに容量を使うため、取得できる部分が短くなることがあります。続きは `next_offset` から読み取ります。
+
 `get_doc` と `get_issue` のテキストのオフセットはバイト単位です。リビジョンが変わった場合やダイジェストが一致しない場合は、取得済みの内容を破棄してオフセット 0 から読み直してください。
 
 ### 読み取り専用 MCP Resources

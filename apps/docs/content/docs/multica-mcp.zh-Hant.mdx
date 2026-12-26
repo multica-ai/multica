@@ -120,6 +120,8 @@ multica mcp --workspace <workspace-slug>
 - 查看**討論**時，用 `issue` 呼叫 `get_issue` 取得討論串摘要。要展開討論串，將根評論 ID 傳給 `thread_id`。要讀取較早的討論串或回覆，把 `next_cursor` 當作 `cursor` 傳回，保持 `thread_id` 不變。較早的置頂評論需另外請求，把 `pinned_next_cursor` 傳給 `cursor`。
 - 要接著讀取**任務描述或評論**，呼叫 `get_issue` 時，將 `content_of` 設為 `"description"` 或評論 ID，分別用 `description_next_offset` 或 `content_next_offset` 作為 `offset`。讀取 `omitted_issue_fields` 列出的欄位時，將欄位名稱傳給 `content_of`，從位移量 0 開始，之後每次都帶上第一段傳回的 `digest`。依 `next_offset` 繼續讀取，直到它不再出現。
 
+要分小段讀取，每次呼叫 `get_doc` 或帶有 `content_of` 的 `get_issue` 時，傳入 `max_bytes`（4 到 60,000 之間的整數）。例如，`{"issue":"MUL-123","content_of":"description","max_bytes":4096}` 最多讀取 4,096 位元組的 UTF-8 任務描述。傳入此參數後，`total_bytes` 會傳回全文的位元組數。JSON 跳脫字元和中繼資料會佔用額外空間，實際傳回的片段可能較短。請從 `next_offset` 繼續讀取。
+
 `get_doc` 和 `get_issue` 的文字位移量以位元組計算。如果版本號變更或摘要不符，請捨棄已讀的片段，從位移量 0 重新讀取。
 
 ### 唯讀 MCP Resources

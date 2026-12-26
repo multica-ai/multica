@@ -120,6 +120,8 @@ Tool results contain up to 60,000 bytes of JSON in `content[0].text`. If a resul
 - To browse a **discussion**, call `get_issue` with `issue` for thread summaries. To expand one thread, set `thread_id` to its root comment ID. Pass `next_cursor` as `cursor` for older threads or replies, keeping `thread_id` unchanged. Use `pinned_next_cursor` as `cursor` in a separate call for older pins.
 - To resume a **description or comment**, call `get_issue` with `content_of` set to `"description"` or a comment ID and pass `description_next_offset` or `content_next_offset`, respectively, as `offset`. For a field listed in `omitted_issue_fields`, use its name as `content_of`, start at offset 0, and include the first part’s `digest` in each subsequent call. Follow `next_offset` until it disappears.
 
+For smaller parts, pass `max_bytes` (an integer from 4 to 60,000) on each `get_doc` call or each `get_issue` call with `content_of`. For example, `{"issue":"MUL-123","content_of":"description","max_bytes":4096}` reads up to 4,096 UTF-8 bytes of the description. With this option, `total_bytes` gives the full text length in bytes. JSON escaping and metadata take extra space, so a part may be shorter. Resume at `next_offset`.
+
 Text offsets for `get_doc` and `get_issue` count bytes. If the revision changes or the digest no longer matches, discard the parts and start again at offset 0.
 
 ### Read-only MCP Resources

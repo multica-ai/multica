@@ -645,7 +645,25 @@ func (s *Service) handleListDocs(ctx context.Context, cc *callContext, ws worksp
 	return out, nil
 }
 
+// A limit must fit any one UTF-8 code point so a caller can always advance.
+// Zero is reserved for calls that omit max_bytes.
+func contentByteLimit(args map[string]any) (int, error) {
+	raw, present := args["max_bytes"]
+	if !present {
+		return 0, nil
+	}
+	n, ok := raw.(float64)
+	if !ok || n < utf8.UTFMax || n > maxToolResultBytes || n != float64(int(n)) {
+		return 0, fmt.Errorf("max_bytes must be an integer between %d and %d", utf8.UTFMax, maxToolResultBytes)
+	}
+	return int(n), nil
+}
+
 func (s *Service) handleGetDoc(ctx context.Context, cc *callContext, ws workspaceSummary, args map[string]any) (any, error) {
+	maxBytes, err := contentByteLimit(args)
+	if err != nil {
+		return nil, err
+	}
 	doc, err := s.fetchDoc(ctx, cc, ws, args)
 	if err != nil {
 		return nil, err
@@ -659,21 +677,25 @@ func (s *Service) handleGetDoc(ctx context.Context, cc *callContext, ws workspac
 		"workspace": ws.Slug,
 		"doc":       doc,
 	}
-	if err := fillContentPart(out, doc, "content", content, offset); err != nil {
+	if err := fillContentPart(out, doc, content, offset, maxBytes); err != nil {
 		return nil, err
 	}
 	return out, nil
 }
 
-// fillContentPart sets holder[key] to the longest part of content from offset
-// that keeps out within maxToolResultBytes, and sets out["next_offset"] when
-// the rest needs another call. offset must be within content.
-func fillContentPart(out, holder map[string]any, key, content string, offset int) error {
+// fillContentPart limits the source bytes first, then fits the escaped text
+// and metadata into the JSON result. Offsets refer to the full source.
+func fillContentPart(out, holder map[string]any, content string, offset, maxBytes int) error {
 	for offset < len(content) && !utf8.RuneStart(content[offset]) {
 		offset--
 	}
+	total := len(content)
+	if maxBytes > 0 {
+		out["total_bytes"] = total
+		content = content[:offset+len(truncateUTF8(content[offset:], maxBytes))]
+	}
 	// A rest that fits without a cursor comes back whole, exactly as before.
-	holder[key] = ""
+	holder["content"] = ""
 	base, err := marshalToolJSON(out)
 	if err != nil {
 		return err
@@ -682,19 +704,22 @@ func fillContentPart(out, holder map[string]any, key, content string, offset int
 	if err != nil {
 		return err
 	}
-	if end < len(content) {
+	if end < total {
 		// Size the envelope with the largest possible next_offset so that only
 		// content gives way, never the revision or title an edit needs.
-		out["next_offset"] = len(content)
+		out["next_offset"] = total
 		if base, err = marshalToolJSON(out); err != nil {
 			return err
 		}
 		if end, err = fittingContentEnd(content, offset, maxToolResultBytes-len(base)); err != nil {
 			return err
 		}
+		if end == offset {
+			return errResultTooLarge
+		}
 		out["next_offset"] = end
 	}
-	holder[key] = content[offset:end]
+	holder["content"] = content[offset:end]
 	return nil
 }
 

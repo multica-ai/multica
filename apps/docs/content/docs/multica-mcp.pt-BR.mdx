@@ -120,6 +120,8 @@ O JSON em `content[0].text` tem um limite de 60.000 bytes. Quando um resultado u
 - Para acompanhar uma **discussão**, chame `get_issue` com `issue` para obter os resumos das conversas. Para expandir uma conversa, informe o ID do comentário inicial em `thread_id`. Para ler conversas ou respostas anteriores, passe `next_cursor` em `cursor` sem alterar `thread_id`. Para comentários fixados mais antigos, faça uma chamada separada com `pinned_next_cursor` em `cursor`.
 - Para continuar a leitura de uma **descrição ou de um comentário**, em `get_issue`, defina `content_of` como `"description"` ou o ID de um comentário e passe `description_next_offset` ou `content_next_offset`, respectivamente, em `offset`. Para um campo em `omitted_issue_fields`, informe o nome em `content_of`, comece no byte 0 e envie o `digest` do primeiro trecho em cada chamada seguinte. Siga `next_offset` até que ele deixe de aparecer.
 
+Para ler trechos menores, envie `max_bytes` (um inteiro de 4 a 60.000) em cada chamada de `get_doc` ou de `get_issue` com `content_of`. Por exemplo, `{"issue":"MUL-123","content_of":"description","max_bytes":4096}` lê até 4.096 bytes UTF-8 da descrição. Com essa opção, `total_bytes` indica o tamanho do texto completo em bytes. Os caracteres de escape do JSON e os metadados ocupam espaço e podem reduzir o tamanho do trecho. Continue a leitura a partir de `next_offset`.
+
 Em `get_doc` e `get_issue`, os deslocamentos de texto são em bytes. Se a revisão mudar ou se o resumo criptográfico não corresponder, descarte os trechos e recomece no byte 0.
 
 ### MCP Resources somente leitura
