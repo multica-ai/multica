@@ -343,7 +343,7 @@ func TestBuildAntigravityArgsAddsMcpDir(t *testing.T) {
 
 	opts := ExecOptions{Cwd: "/work", CustomArgs: []string{"--effort", "high"}}
 	opts.antigravityMcpDir = "/tmp/multica-agy-mcp-1"
-	args := buildAntigravityArgs("hello", "/tmp/agy.log", time.Minute, opts, false, quietAntigravityLogger())
+	args := buildAntigravityArgs("/tmp/agy.log", time.Minute, opts, false, quietAntigravityLogger())
 	tail := args[len(args)-6:]
 	want := []string{"--add-dir", "/work", "--add-dir", "/tmp/multica-agy-mcp-1", "--effort", "high"}
 	if !slices.Equal(tail, want) {
@@ -369,24 +369,38 @@ func TestAntigravityMcpStillConnecting(t *testing.T) {
 	}
 }
 
-// fakeAgyMcpRecorderScript records the prompt and copies the mcp_config.json
-// of every --add-dir directory into out, so a test can see what agy would have
-// loaded after the run directory is gone.
+// fakeAgyMcpRecorderScript records the stdin prompt frame and copies the
+// mcp_config.json of every --add-dir directory into out, so a test can see
+// what agy would have loaded after the run directory is gone.
 func fakeAgyMcpRecorderScript(out string) string {
 	return `#!/bin/sh
 out='` + out + `'
 prev=""
 for arg in "$@"; do
-  if [ "$prev" = "-p" ]; then printf '%s' "$arg" > "$out/prompt"; fi
   if [ "$prev" = "--add-dir" ]; then
     printf '%s\n' "$arg" >> "$out/add-dirs"
     if [ -f "$arg/.agents/mcp_config.json" ]; then cp "$arg/.agents/mcp_config.json" "$out/mcp_config.json"; fi
   fi
   prev="$arg"
 done
+cat > "$out/prompt"
 printf '%s\n' '{"event":"result","result":{"conversation_id":"5c2a1f8e-5b6f-4a51-9f0e-0f4f3b0d8a11","status":"SUCCESS","response":"ok"}}'
 exit 0
 `
+}
+
+// recordedPrompt decodes the stream-json user frame the recorder saved.
+func recordedPrompt(t *testing.T, out string) string {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(out, "prompt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var frame struct{ Message struct{ Content string } }
+	if err := json.Unmarshal(raw, &frame); err != nil {
+		t.Fatalf("stdin prompt = %q: %v", raw, err)
+	}
+	return frame.Message.Content
 }
 
 func runFakeAntigravityMcp(t *testing.T, cfg Config, opts ExecOptions) (Result, string) {
@@ -460,8 +474,7 @@ func TestAntigravityBackendDeliversManagedMcp(t *testing.T) {
 		t.Fatalf("working directory was touched: %v", entries)
 	}
 
-	prompt, _ := os.ReadFile(filepath.Join(out, "prompt"))
-	if !strings.HasPrefix(string(prompt), "do the task") || !strings.Contains(string(prompt), "could not load these MCP servers in this run: `legacy`") {
+	if prompt := recordedPrompt(t, out); !strings.HasPrefix(prompt, "do the task") || !strings.Contains(prompt, "could not load these MCP servers in this run: `legacy`") {
 		t.Fatalf("prompt = %q", prompt)
 	}
 }
@@ -523,8 +536,7 @@ func TestAntigravityBackendWithoutManagedMcpAddsNothing(t *testing.T) {
 			if n := len(strings.Fields(string(addDirs))); n != 1 {
 				t.Fatalf("--add-dir count = %d, want only the working directory", n)
 			}
-			prompt, _ := os.ReadFile(filepath.Join(out, "prompt"))
-			if string(prompt) != "do the task" {
+			if prompt := recordedPrompt(t, out); prompt != "do the task" {
 				t.Fatalf("prompt = %q", prompt)
 			}
 		})

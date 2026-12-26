@@ -18,7 +18,7 @@ func TestAntigravityToolsWithSlowConsumer(t *testing.T) {
 			t.Parallel()
 			const calls = 400 // More lifecycle events than the message buffer holds.
 			var script strings.Builder
-			script.WriteString("#!/bin/sh\n")
+			script.WriteString("#!/bin/sh\ncat >/dev/null\n")
 			for i := 0; i < calls; i++ {
 				fmt.Fprintf(&script, "printf '%%s\\n' '{\"event\":\"step_update\",\"step_update\":{\"step_index\":%d,\"state\":\"DONE\",\"step_type\":\"tool\",\"tool_name\":\"read_file\",\"tool_info\":{\"output\":\"ok\"}}}'\n", i)
 			}
@@ -292,6 +292,7 @@ func TestAntigravityToolsStreamBeforeProcessExit(t *testing.T) {
 	release := filepath.Join(dir, "release")
 	fakePath := filepath.Join(dir, "agy")
 	writeTestExecutable(t, fakePath, []byte(fmt.Sprintf(`#!/bin/sh
+cat >/dev/null
 printf '%%s\n' '{"event":"step_update","step_update":{"step_index":4,"state":"ACTIVE","step_type":"tool","tool_name":"run_command","tool_info":{"name":"run_command","parameters":{"CommandLine":"echo hello"}}}}'
 while [ ! -f %q ]; do sleep 0.01; done
 printf '%%s\n' '{"event":"step_update","step_update":{"step_index":4,"state":"DONE","step_type":"tool","tool_name":"run_command","tool_info":{"output":"hello\n"}}}'

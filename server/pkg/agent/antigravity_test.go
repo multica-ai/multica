@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
@@ -23,7 +24,6 @@ func TestBuildAntigravityArgsBasic(t *testing.T) {
 	t.Parallel()
 
 	args := buildAntigravityArgs(
-		"hello",
 		"/tmp/agy.log",
 		20*time.Minute,
 		ExecOptions{Cwd: "/work"},
@@ -31,7 +31,7 @@ func TestBuildAntigravityArgsBasic(t *testing.T) {
 	)
 
 	want := []string{
-		"-p", "hello",
+		"--input-format", "stream-json",
 		"--dangerously-skip-permissions",
 		"--output-format", "stream-json",
 		"--print-timeout", "20m0s",
@@ -50,7 +50,6 @@ func TestBuildAntigravityArgsModel(t *testing.T) {
 	// parens), not a slug. It must ride as a single argv element so no shell
 	// quoting is required, and it must sit before the user's custom args.
 	args := buildAntigravityArgs(
-		"hello",
 		"/tmp/agy.log",
 		20*time.Minute,
 		ExecOptions{Cwd: "/work", Model: "Claude Opus 4.6 (Thinking)"},
@@ -58,7 +57,7 @@ func TestBuildAntigravityArgsModel(t *testing.T) {
 	)
 
 	want := []string{
-		"-p", "hello",
+		"--input-format", "stream-json",
 		"--dangerously-skip-permissions",
 		"--output-format", "stream-json",
 		"--model", "Claude Opus 4.6 (Thinking)",
@@ -71,7 +70,7 @@ func TestBuildAntigravityArgsModel(t *testing.T) {
 	}
 
 	// Empty model must omit the flag entirely so agy resolves its own default.
-	bare := buildAntigravityArgs("hi", "/tmp/agy.log", 0, ExecOptions{}, false, quietAntigravityLogger())
+	bare := buildAntigravityArgs("/tmp/agy.log", 0, ExecOptions{}, false, quietAntigravityLogger())
 	if slices.Contains(bare, "--model") {
 		t.Fatalf("--model must be omitted when opts.Model is empty; got %v", bare)
 	}
@@ -86,7 +85,6 @@ func TestBuildAntigravityArgsNoCapUsesLargePrintTimeout(t *testing.T) {
 	// must therefore be expressed by passing a value large enough to defer to the
 	// daemon's idle/tool watchdogs — NOT by omitting the flag.
 	args := buildAntigravityArgs(
-		"hello",
 		"/tmp/agy.log",
 		0,
 		ExecOptions{Cwd: "/work"},
@@ -94,7 +92,7 @@ func TestBuildAntigravityArgsNoCapUsesLargePrintTimeout(t *testing.T) {
 	)
 
 	want := []string{
-		"-p", "hello",
+		"--input-format", "stream-json",
 		"--dangerously-skip-permissions",
 		"--output-format", "stream-json",
 		"--print-timeout", antigravityFormatTimeout(antigravityNoCapPrintTimeout),
@@ -199,7 +197,6 @@ func TestBuildAntigravityArgsResume(t *testing.T) {
 	t.Parallel()
 
 	args := buildAntigravityArgs(
-		"continue",
 		"/tmp/agy.log",
 		20*time.Minute,
 		ExecOptions{ResumeSessionID: "b8b263a4-4b2f-4339-acc9-78b248e2b606"},
@@ -216,7 +213,6 @@ func TestBuildAntigravityArgsFiltersBlockedCustomArgs(t *testing.T) {
 	t.Parallel()
 
 	args := buildAntigravityArgs(
-		"go",
 		"/tmp/agy.log",
 		time.Minute,
 		ExecOptions{
@@ -236,6 +232,8 @@ func TestBuildAntigravityArgsFiltersBlockedCustomArgs(t *testing.T) {
 				"--conversation", "bad-id",
 				"--model", "sneaky-model", // managed via ExecOptions.Model
 				"--output-format", "text",
+				"--input-format", "text",
+				"--input-format=stream-json",
 				"--dangerously-skip-permissions",
 				"--print-timeout", "1h",
 				"--log-file", "/elsewhere.log",
@@ -247,21 +245,18 @@ func TestBuildAntigravityArgsFiltersBlockedCustomArgs(t *testing.T) {
 	)
 
 	joined := strings.Join(args, " ")
-	// Prompt argument should appear exactly once — the daemon's, not the
-	// user's hijacked copy.
-	pCount := 0
-	for _, a := range args {
-		if a == "-p" {
-			pCount++
-		}
+	// The prompt rides stdin, so no -p may survive, and the daemon's own
+	// stream-json input flag must be the only --input-format.
+	if slices.Contains(args, "-p") {
+		t.Errorf("custom -p flag leaked through filter: %v", args)
 	}
-	if pCount != 1 {
-		t.Errorf("expected exactly one -p flag, got args=%v", args)
+	if strings.Count(joined, "--input-format") != 1 {
+		t.Errorf("expected exactly one --input-format flag, got args=%v", args)
 	}
 	if strings.Contains(joined, "hijacked-prompt") {
 		t.Errorf("custom -p value leaked through filter: %v", args)
 	}
-	if strings.Contains(joined, "-i") || strings.Contains(joined, "--prompt-interactive") {
+	if slices.Contains(args, "-i") || slices.Contains(args, "--prompt-interactive") {
 		t.Errorf("interactive-mode flags leaked through filter: %v", args)
 	}
 	if strings.Contains(joined, "bad-id") {
@@ -281,6 +276,84 @@ func TestBuildAntigravityArgsFiltersBlockedCustomArgs(t *testing.T) {
 	}
 	if !strings.Contains(joined, "--add-dir /extra") {
 		t.Errorf("non-blocked --add-dir flag should pass through: %v", args)
+	}
+}
+
+// The prompt is one stream-json user frame on stdin, so a frame larger than
+// the OS pipe buffer must not deadlock the run: agy drains stdin only while
+// the daemon reads its stdout, which the fake fills first to prove it. When
+// agy exits before reading stdin — an unknown --model fails that way — the
+// closed pipe is not the error; agy's own result is. A run that never took
+// the prompt and did not finish its turn fails on the write itself, whatever
+// it printed along the way.
+func TestAntigravityBackendDeliversPromptOnStdin(t *testing.T) {
+	t.Parallel()
+
+	prompt := strings.Repeat("第一行 \"quoted\" \\ backslash\nnext 'line' €🙂\n", 12<<10)
+	if len(prompt) <= 512<<10 {
+		t.Fatalf("prompt is %d bytes; it must exceed the pipe buffer and the 128 KiB argv limit", len(prompt))
+	}
+	const ok = `printf '%s\n' '{"event":"result","result":{"conversation_id":"c-stdin","status":"SUCCESS","response":"ok"}}'`
+	const working = `printf '%s\n' '{"event":"step_update","step_update":{"conversation_id":"c-stdin","step_index":0,"step_type":"agent_response","state":"ACTIVE","text_delta":"working"}}'`
+	for _, tc := range []struct {
+		name, script, wantStatus, wantError string
+		cancel                              bool
+	}{
+		{name: "drained", script: `printf '%s\n' "$@" > "$ARGV"; yes padding | head -n 10000; cat > "$STDIN"; ` + ok, wantStatus: "completed"},
+		{name: "exits before reading stdin", script: `printf '%s\n' '{"event":"result","result":{"status":"ERROR","error":"invalid model selection: no-such-model"}}'; exit 1`, wantStatus: "failed", wantError: "invalid model selection"},
+		{name: "cancelled before reading stdin", script: working + `; exec sleep 60`, wantStatus: "aborted", cancel: true},
+		{name: "exits silently before reading stdin", script: `exit 0`, wantStatus: "failed", wantError: "write agy prompt"},
+		{name: "prints without finishing the turn", script: `echo diagnostic; exit 0`, wantStatus: "failed", wantError: "write agy prompt"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			writeTestExecutable(t, filepath.Join(dir, "agy"), []byte("#!/bin/sh\n"+tc.script+"\n"))
+			backend, err := New("antigravity", Config{ExecutablePath: filepath.Join(dir, "agy"), Logger: quietAntigravityLogger(),
+				Env: map[string]string{"ARGV": filepath.Join(dir, "argv"), "STDIN": filepath.Join(dir, "stdin")}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			session, err := backend.Execute(ctx, prompt, ExecOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for msg := range session.Messages {
+				if tc.cancel && msg.Type == MessageText && msg.Content == "working" {
+					cancel()
+				}
+			}
+			result := <-session.Result
+			if result.Status != tc.wantStatus || !strings.Contains(result.Error, tc.wantError) {
+				t.Fatalf("result = %+v, want status %q and error containing %q", result, tc.wantStatus, tc.wantError)
+			}
+			if tc.wantStatus != "completed" {
+				return
+			}
+			argv, err := os.ReadFile(filepath.Join(dir, "argv"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if slices.Contains(strings.Split(string(argv), "\n"), "-p") || strings.Contains(string(argv), "quoted") {
+				t.Fatalf("prompt leaked into argv: %q", argv)
+			}
+			raw, err := os.ReadFile(filepath.Join(dir, "stdin"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var frame struct {
+				Event   string
+				Message struct{ Content string }
+			}
+			if err := json.Unmarshal(raw, &frame); err != nil {
+				t.Fatalf("stdin is not one JSON frame: %v: %.60q", err, raw)
+			}
+			if frame.Event != "user" || frame.Message.Content != prompt {
+				t.Fatalf("stdin frame event = %q, content bytes = %d, want user and %d", frame.Event, len(frame.Message.Content), len(prompt))
+			}
+		})
 	}
 }
 
@@ -648,6 +721,7 @@ if [ -n "$log" ]; then
   printf 'I0630 14:19:40.582492 1 common.go:156] CLI app data directory: ` + appDataDir + `\n' >> "$log"
   printf 'I0630 14:19:46.755801 1 printmode.go:179] Print mode: conversation=` + conversationID + `, sending message\n' >> "$log"
 fi
+cat > /dev/null
 exit 0
 `
 }
@@ -727,6 +801,7 @@ func TestAntigravityBackendRecoversEmptyStdoutFromTranscript(t *testing.T) {
 // `###`/`-` in chat when the streamed text loses its newlines (#6149).
 func fakeAgyMarkdownReplyScript() string {
 	return `#!/bin/sh
+cat > /dev/null
 cat <<'AGYREPLY'
 Intro line.
 
@@ -802,6 +877,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 [ -z "$log" ] || printf '%s\n' 'I0903 12:00:00.000000 1 model_config_manager.go:311] Propagating selected model override to backend: label="Gemini 3.8 Flash (High)"' >> "$log"
+cat > /dev/null
 cat <<'JSONL'
 {"event":"init","conversation_id":"07a6d8f2-8523-46fc-8fc9-87e630cbe295","init":{}}
 {"event":"step_update","step_update":{"conversation_id":"07a6d8f2-8523-46fc-8fc9-87e630cbe295","step_index":2,"state":"ACTIVE","step_type":"agent_response","text_delta":"Hello"}}
@@ -826,6 +902,7 @@ func fakeAgyTrailingNetworkErrorScript(responseDone bool) string {
 		state = "DONE"
 	}
 	return fmt.Sprintf(`#!/bin/sh
+cat > /dev/null
 printf '%%s\n' '{"event":"step_update","step_update":{"conversation_id":"37a6d8f2-8523-46fc-8fc9-87e630cbe295","step_index":2,"state":"%s","step_type":"agent_response","text_delta":"Complete answer."}}'
 printf '%%s\n' '{"event":"result","result":{"conversation_id":"37a6d8f2-8523-46fc-8fc9-87e630cbe295","status":"ERROR","response":"Complete answer.","error":"There was a network issue connecting to the server, please try again."}}'
 exit 1
@@ -839,6 +916,7 @@ exit 1
 // before the exact trailing network error.
 func fakeAgyTrailingNetworkErrorWithStaleActiveStepScript() string {
 	return `#!/bin/sh
+cat > /dev/null
 printf '%s\n' '{"event":"step_update","step_update":{"conversation_id":"47a6d8f2-8523-46fc-8fc9-87e630cbe295","step_index":1,"state":"ACTIVE","step_type":"tool"}}'
 printf '%s\n' '{"event":"step_update","step_update":{"conversation_id":"47a6d8f2-8523-46fc-8fc9-87e630cbe295","step_index":2,"state":"DONE","step_type":"tool"}}'
 printf '%s\n' '{"event":"step_update","step_update":{"conversation_id":"47a6d8f2-8523-46fc-8fc9-87e630cbe295","step_index":3,"state":"DONE","step_type":"agent_response","text_delta":"Complete answer after cancelling the background task."}}'
@@ -856,6 +934,7 @@ exit 1
 // transport failure — spelled differently, so it must be preserved too.
 func fakeAgyTrailingTransportErrorScript() string {
 	return `#!/bin/sh
+cat > /dev/null
 printf '%s\n' '{"event":"step_update","step_update":{"conversation_id":"67a6d8f2-8523-46fc-8fc9-87e630cbe295","step_index":1,"state":"DONE","step_type":"agent_response","text_delta":"Complete answer before the transport failure."}}'
 printf '%s\n' '{"event":"result","result":{"conversation_id":"67a6d8f2-8523-46fc-8fc9-87e630cbe295","status":"ERROR","response":"Complete answer before the transport failure.","error":"API error (attempt 3): request failed: Post \"https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse\": EOF"}}'
 exit 1
@@ -1544,6 +1623,7 @@ while [ $# -gt 0 ]; do
     *) shift ;;
   esac
 done
+cat > /dev/null
 cat <<'JSONL'
 ` + tc.steps + fmt.Sprintf("{\"event\":\"result\",\"result\":{\"status\":%q,\"response\":%q,\"error\":%q}}\nJSONL\nexit %d\n", tc.status, tc.response, tc.cause, tc.exit)
 			fakePath := filepath.Join(t.TempDir(), "agy")

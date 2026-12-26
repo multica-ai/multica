@@ -16,15 +16,18 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/multica-ai/multica/server/pkg/taskfailure"
 )
 
 // antigravityBackend implements Backend by spawning Google's Antigravity CLI
-// with a one-shot prompt (`agy -p <prompt>`). Despite the upstream flag name,
-// current agy print mode is still capable of running Antigravity tools; it is
-// the daemon-compatible mode because `agy -i` requires an attached TTY. Unlike
+// for a one-shot turn in print mode, with the prompt written to stdin as a
+// single stream-json user frame instead of `-p <prompt>` (see
+// buildAntigravityArgs). Despite the upstream flag name, current agy print mode
+// is still capable of running Antigravity tools; it is the daemon-compatible
+// mode because `agy -i` requires an attached TTY. Unlike
 // Claude / Codex / Cursor / Gemini, older Antigravity CLI releases exposed only
 // plain assistant text. agy 1.1.8 added stream-json output with per-turn token
 // usage, so the backend consumes that format while retaining plain-text
@@ -734,7 +737,7 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 	prompt += mcpNotice
 
 	allowSettings := supportsAntigravitySessionSettings(runCtx, b.cfg, execPath, opts)
-	args := buildAntigravityArgs(prompt, logPath, timeout, opts, allowSettings, b.cfg.Logger)
+	args := buildAntigravityArgs(logPath, timeout, opts, allowSettings, b.cfg.Logger)
 
 	cmd := b.cfg.commandAt(execPath).exec(runCtx, args...)
 	hideAgentWindow(cmd)
@@ -751,6 +754,14 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 		_ = os.Remove(logPath)
 		return nil, fmt.Errorf("agy stdout pipe: %w", err)
 	}
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		cancel()
+		_ = os.Remove(logPath)
+		return nil, fmt.Errorf("agy stdin pipe: %w", err)
+	}
+	var closeStdinOnce sync.Once
+	closeStdin := func() { closeStdinOnce.Do(func() { _ = stdin.Close() }) }
 
 	var supplements *antigravitySupplementSession
 	var supplementErr error
@@ -767,6 +778,7 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 	cmd.Stderr = stderrBuf
 
 	if err := startOwnedProcessTree(cmd, b.cfg.Logger); err != nil {
+		closeStdin()
 		supplements.close()
 		cancel()
 		_ = os.Remove(logPath)
@@ -776,11 +788,33 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 	b.cfg.Logger.Info("agy started", "pid", cmd.Process.Pid, "cwd", opts.Cwd, "model", opts.Model)
 	releaseMcpDir = nil
 
+	// The prompt is one stream-json user frame on stdin (see
+	// buildAntigravityArgs). It is written from its own goroutine because a
+	// frame larger than the OS pipe buffer blocks until agy drains it, and agy
+	// drains stdin only while the goroutine below is reading its stdout.
+	// Closing stdin is the end-of-prompt signal, so it always closes.
+	writeErrCh := make(chan error, 1)
+	go func() {
+		var frame struct {
+			Event   string `json:"event"`
+			Message struct {
+				Content string `json:"content"`
+			} `json:"message"`
+		}
+		frame.Event = "user"
+		frame.Message.Content = prompt
+		err := json.NewEncoder(stdin).Encode(frame)
+		closeStdin()
+		writeErrCh <- err
+	}()
+
 	msgCh := make(chan Message, 256)
 	resCh := make(chan Result, 1)
 
 	go func() {
 		<-runCtx.Done()
+		// Releases a prompt write still blocked on a full pipe.
+		closeStdin()
 		_ = stdout.Close()
 	}()
 
@@ -1006,6 +1040,16 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 			if waiting := antigravityMcpStillConnecting(logPath); waiting != "" {
 				finalError += "; " + waiting
 			}
+		}
+		// Wait has closed the stdin pipe, so a prompt write still blocked on a
+		// full pipe has returned by now; the writer sends exactly once. agy
+		// rejects an unknown --model or --conversation before it reads stdin
+		// and reports that itself above. What is left is a run that never
+		// took the prompt and did not finish its turn: report the write
+		// instead of passing partial output off as the reply.
+		if writeErr := <-writeErrCh; writeErr != nil && finalStatus == "completed" && !turn.completed(streamResponse) {
+			finalStatus = "failed"
+			finalError = fmt.Sprintf("write agy prompt: %v", writeErr)
 		}
 		if finalError != "" {
 			finalError = withAgentStderr(finalError, "agy", stderrBuf.Tail())
@@ -1424,6 +1468,7 @@ var antigravityBlockedArgs = map[string]blockedArgMode{
 	"--conversation":                 blockedWithValue, // managed via ExecOptions.ResumeSessionID
 	"--model":                        blockedWithValue, // managed via ExecOptions.Model / agent.model
 	"--output-format":                blockedWithValue, // stream-json is required for token accounting
+	"--input-format":                 blockedWithValue, // carries the stdin prompt frame
 	"--print-timeout":                blockedWithValue,
 	"--dangerously-skip-permissions": blockedStandalone, // always-on in daemon mode
 	"--log-file":                     blockedWithValue,  // daemon needs it for session capture
@@ -1445,9 +1490,14 @@ func supportsAntigravitySessionSettings(ctx context.Context, cfg Config, executa
 // buildAntigravityArgs assembles the argv for a daemon-compatible one-shot agy
 // invocation.
 //
-//	agy -p <prompt> --dangerously-skip-permissions [--model <catalog id>]
+//	agy --input-format stream-json --dangerously-skip-permissions
+//	    --output-format stream-json [--model <catalog id>]
 //	    --print-timeout <duration> --log-file <tmp>
 //	    [--conversation <id>] [--add-dir <cwd>] [--add-dir <mcp dir>]
+//
+// The prompt never enters argv: a single argument is capped at 128 KiB on
+// Linux and the whole command line near 32 KiB on Windows (#9148), and every
+// process on the host reads argv through ps.
 //
 // agy 1.0.6 added a `--model` flag (MUL-3125), so opts.Model is now wired
 // through when set. The value is the catalog identifier parseAntigravityModels
@@ -1462,9 +1512,9 @@ func supportsAntigravitySessionSettings(ctx context.Context, cfg Config, executa
 // and rejects an unrecognised value up front (see antigravityModelError) —
 // by the time we build argv the value is either empty or known-good. When
 // opts.Model is empty we omit the flag and agy resolves its own default.
-func buildAntigravityArgs(prompt, logPath string, timeout time.Duration, opts ExecOptions, allowSettings bool, logger *slog.Logger) []string {
+func buildAntigravityArgs(logPath string, timeout time.Duration, opts ExecOptions, allowSettings bool, logger *slog.Logger) []string {
 	args := []string{
-		"-p", prompt,
+		"--input-format", "stream-json",
 		"--dangerously-skip-permissions",
 		"--output-format", "stream-json",
 	}
