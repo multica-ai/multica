@@ -1,0 +1,25 @@
+{
+  "name": "multica",
+  "description": "Agent skills for operating Multica and contributing to its codebase",
+  "owner": {
+    "name": "Multica",
+    "url": "https://github.com/multica-ai/multica"
+  },
+  "plugins": [
+    {
+      "name": "multica",
+      "displayName": "Multica",
+      "source": "./plugins/multica",
+      "description": "Operate Multica through the local CLI, contribute to the Multica monorepo, and draw Multica UI icons.",
+      "category": "productivity",
+      "keywords": [
+        "multica",
+        "cli",
+        "agents",
+        "issues",
+        "daemon",
+        "skills"
+      ]
+    }
+  ]
+}

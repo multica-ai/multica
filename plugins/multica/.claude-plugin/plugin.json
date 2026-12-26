@@ -1,0 +1,20 @@
+{
+  "name": "multica",
+  "version": "0.1.0",
+  "description": "Operate Multica through the local CLI, contribute to the Multica monorepo, and draw Multica UI icons.",
+  "author": {
+    "name": "Multica",
+    "url": "https://multica.ai"
+  },
+  "homepage": "https://multica.ai",
+  "repository": "https://github.com/multica-ai/multica",
+  "license": "Apache-2.0",
+  "keywords": [
+    "multica",
+    "cli",
+    "agents",
+    "issues",
+    "daemon",
+    "skills"
+  ]
+}
