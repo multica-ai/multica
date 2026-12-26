@@ -133,6 +133,7 @@ Como ele se compara: [Linear e Jira](https://multica.ai/docs/pt-BR/compare/linea
 - **[Portões de revisão](https://multica.ai/docs/pt-BR/issues) →** O trabalho vai para revisão, não direto para a `main`. Você decide o que entra em produção.
 - **[Caixa de entrada](https://multica.ai/docs/pt-BR/inbox) →** Receba avisos quando um agente precisar de uma decisão sua, não a cada pequeno passo.
 - **[Tentativas e timeouts](https://multica.ai/docs/pt-BR/tasks#failures-and-automatic-retries) →** Execuções com falha tentam novamente sozinhas, ou param e explicam o motivo.
+- **[Gantt do projeto](https://multica.ai/docs/pt-BR/projects) →** Expanda uma tarefa para ver as subtarefas agendadas ou recolha o grupo para ver o restante do cronograma.
 
 ## Deixe do seu jeito.
 
