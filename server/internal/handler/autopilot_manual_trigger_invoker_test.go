@@ -253,3 +253,58 @@ func derefStr(s *string) string {
 	}
 	return *s
 }
+
+func TestTriggerAutopilot_PausedTrial(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+	for _, tc := range []struct {
+		name            string
+		status          string
+		agent           bool
+		archivedProject bool
+		want            int
+	}{
+		{"member trial", "paused", false, false, http.StatusOK},
+		{"agent must ask a member", "paused", true, false, http.StatusBadRequest},
+		{"archived autopilot", "archived", false, false, http.StatusBadRequest},
+		{"archived project", "paused", false, true, http.StatusConflict},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			id, agentID := triggerInvokerFixture(t, tc.name)
+			dbfx.Exec(t, `UPDATE autopilot SET status = $2 WHERE id = $1`, id, tc.status)
+			if tc.archivedProject {
+				projectID := dbfx.Project(t, "trial project", testutil.Cols{"archived_at": time.Now()})
+				dbfx.Exec(t, `UPDATE autopilot SET project_id = $2 WHERE id = $1`, id, projectID)
+			}
+			var res *testutil.Response
+			if tc.agent {
+				res = triggerAsAgent(t, id, agentID, callerTask(t, agentID, testUserID))
+			} else {
+				req := newRequestAs(testUserID, "POST", "/api/autopilots/"+id+"/trigger?workspace_id="+testWorkspaceID, nil)
+				res = testutil.Call(t, testHandler.TriggerAutopilot, withURLParam(req, "id", id))
+			}
+			res.Want(tc.want)
+			wantRuns := 0
+			if tc.want == http.StatusOK {
+				wantRuns = 1
+				var run AutopilotRunResponse
+				res.JSON(&run)
+				if run.Status != "issue_created" || run.Source != "manual" {
+					t.Fatalf("unexpected trial result: status %q source %q", run.Status, run.Source)
+				}
+			}
+			if tc.agent && res.Map()["error"] != "autopilot is paused. Ask a member to run it once or resume it." {
+				t.Fatalf("unexpected paused-agent response: %s", res.Text())
+			}
+			var status string
+			dbfx.QueryRow(t, `SELECT status FROM autopilot WHERE id = $1`, id).Scan(&status)
+			if status != tc.status {
+				t.Errorf("status after manual trigger = %q, want %q", status, tc.status)
+			}
+			if count := dbfx.Count(t, `SELECT count(*) FROM autopilot_run WHERE autopilot_id = $1`, id); count != wantRuns {
+				t.Errorf("run count = %d, want %d", count, wantRuns)
+			}
+		})
+	}
+}
