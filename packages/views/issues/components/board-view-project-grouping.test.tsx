@@ -1,18 +1,19 @@
 /**
  * @vitest-environment jsdom
  *
- * Board grouped by project. The server's group descriptors carry a project id
- * and nothing else, so both the column header text and the column's leading
+ * Board grouped by project or select property. Project descriptors carry only
+ * a project id, so both the column header text and the column's leading
  * glyph are resolved on the client — and `projectId` sits next to `assigneeId`
  * on BoardColumnGroup, where an unguarded fallthrough renders a project column
  * as the "no assignee" column.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, screen } from "@testing-library/react";
+import type { DndContextProps, DragEndEvent } from "@dnd-kit/core";
+import { act, cleanup, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ViewStoreProvider } from "@multica/core/issues/stores/view-store-context";
 import { getIssueSurfaceViewStore } from "@multica/core/issues/stores/surface-view-store";
-import type { SortField } from "@multica/core/issues/stores/view-store";
+import type { IssueGrouping, SortField } from "@multica/core/issues/stores/view-store";
 import type { Issue, Project } from "@multica/core/types";
 import { renderWithI18n } from "../../test/i18n";
 import { IssueContextMenuProvider } from "../actions/issue-actions-context-menu";
@@ -24,11 +25,20 @@ import {
 } from "../../platform";
 
 // jsdom has no layout, so dnd-kit never reports a hovered column by itself.
-const drag = vi.hoisted(() => ({ isOver: false }));
+const drag = vi.hoisted(() => ({
+  isOver: false,
+  handlers: {} as DndContextProps,
+  set: vi.fn().mockResolvedValue({}),
+  unset: vi.fn().mockResolvedValue({}),
+}));
 vi.mock("@dnd-kit/core", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@dnd-kit/core")>();
   return {
     ...actual,
+    DndContext: (props: DndContextProps) => {
+      drag.handlers = props;
+      return <actual.DndContext {...props} />;
+    },
     useDroppable: (args: Parameters<typeof actual.useDroppable>[0]) => ({
       ...actual.useDroppable(args),
       isOver: drag.isOver,
@@ -44,8 +54,8 @@ vi.mock("@multica/core/properties", async (importOriginal) => ({
     queryKey: ["properties"],
     queryFn: async () => [],
   }),
-  useSetIssueProperty: () => ({ mutate: () => {} }),
-  useUnsetIssueProperty: () => ({ mutate: () => {} }),
+  useSetIssueProperty: () => ({ mutate: drag.set, mutateAsync: drag.set }),
+  useUnsetIssueProperty: () => ({ mutate: drag.unset, mutateAsync: drag.unset }),
 }));
 
 vi.mock("@multica/core/workspace/hooks", async (importOriginal) => ({
@@ -196,7 +206,7 @@ class ObserverStub {
   }
 }
 
-describe("Board grouped by project", () => {
+describe("Board grouping", () => {
   let queryClient: QueryClient;
 
   beforeEach(() => {
@@ -211,6 +221,8 @@ describe("Board grouped by project", () => {
     cleanup();
     vi.unstubAllGlobals();
     drag.isOver = false;
+    drag.set.mockClear();
+    drag.unset.mockClear();
   });
 
   function render({
@@ -218,16 +230,20 @@ describe("Board grouped by project", () => {
     issues = ISSUES,
     scrollAdapter = { get: () => undefined },
     sortBy,
+    grouping = "project",
+    onMoveIssue = async () => true,
   }: {
     descriptors?: IssueGroupBranches["descriptors"];
     issues?: Issue[];
     scrollAdapter?: ScrollRestorationAdapter;
     sortBy?: SortField;
+    grouping?: IssueGrouping;
+    onMoveIssue?: React.ComponentProps<typeof BoardView>["onMoveIssue"];
   } = {}) {
     const store = getIssueSurfaceViewStore(
       `board-project-${Math.floor(Math.random() * 1e9)}`,
     );
-    store.getState().setGrouping("project");
+    store.getState().setGrouping(grouping);
     if (sortBy) store.getState().setSortBy(sortBy);
     // Cards carry their own project chip by default, which would put the same
     // title in two places and make "the column header says X" unprovable.
@@ -242,7 +258,7 @@ describe("Board grouped by project", () => {
           <BoardView
             issues={issues}
             visibleStatuses={["todo"]}
-            onMoveIssue={() => {}}
+            onMoveIssue={onMoveIssue}
             projectMap={
               new Map([[ACME_ID, makeProject(ACME_ID, "Acme Corp", "🚀")]])
             }
@@ -254,6 +270,68 @@ describe("Board grouped by project", () => {
       </QueryClientProvider>,
     );
   }
+
+  function renderPropertyBoard(from: string | null) {
+    queryClient.setQueryData(["properties"], [{
+      id: "kind",
+      type: "select",
+      config: { options: [{ id: "bug", name: "Bug" }, { id: "idea", name: "Idea" }] },
+    }]);
+    const issue = makeIssue("card", null);
+    if (from) issue.properties = { kind: from };
+    const move = vi.fn<React.ComponentProps<typeof BoardView>["onMoveIssue"]>();
+    render({ grouping: "property:kind", issues: [issue], descriptors: [], onMoveIssue: move });
+
+    return (to: string | null) => {
+      let finish!: (accepted: boolean) => void;
+      move.mockReturnValueOnce(new Promise<boolean>((resolve) => { finish = resolve; }));
+      const event = {
+        active: { id: issue.id },
+        over: { id: `property:kind:${to ?? "none"}` },
+      } as DragEndEvent;
+      act(() => drag.handlers.onDragStart?.(event));
+      act(() => drag.handlers.onDragOver?.(event));
+      act(() => drag.handlers.onDragEnd?.(event));
+      expect(move).toHaveBeenCalledTimes(1);
+      const settle = move.mock.calls[0]![2]!;
+      move.mockClear();
+      return (accepted: boolean) => act(async () => {
+        settle();
+        finish(accepted);
+      });
+    };
+  }
+
+  it.each([
+    ["sets", null, "bug"],
+    ["clears", "bug", null],
+  ] as const)("%s the grouping property only after the move succeeds", async (_, from, to) => {
+    const drop = renderPropertyBoard(from);
+    const reject = drop(to);
+    expect(drag.set).not.toHaveBeenCalled();
+    expect(drag.unset).not.toHaveBeenCalled();
+    await reject(false);
+    expect(drag.set).not.toHaveBeenCalled();
+    expect(drag.unset).not.toHaveBeenCalled();
+
+    await drop(to)(true);
+    const property = { issueId: "card", propertyId: "kind" };
+    if (to) expect(drag.set).toHaveBeenCalledWith({ ...property, value: to });
+    else expect(drag.unset).toHaveBeenCalledWith(property);
+  });
+
+  it.each([
+    ["a third column", null, true, ["idea", "bug"]],
+    ["the original column", "bug", true, ["idea", "bug"]],
+    ["a third column after a rejection", null, false, ["bug"]],
+  ] as const)("keeps drop order when a second move to %s finishes first", async (_, from, accepted, values) => {
+    const drop = renderPropertyBoard(from);
+    const first = drop("idea");
+    const second = drop("bug");
+    await second(true);
+    await first(accepted);
+    expect(drag.set.mock.calls.map(([input]) => input.value)).toEqual(values);
+  });
 
   it("titles each column with its project, never with its id", () => {
     render();

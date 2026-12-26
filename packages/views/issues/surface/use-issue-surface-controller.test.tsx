@@ -655,6 +655,27 @@ describe("useIssueSurfaceController", () => {
     expect(onSettled).toHaveBeenCalled();
   });
 
+  it("returns the result of each move even if a later drop replaces the observer", async () => {
+    const { result, unmount } = renderHook(
+      () => useIssueSurfaceController({
+        scope: { type: "project", projectId: "p1" },
+        modes: ["board"],
+      }),
+      { wrapper: makeWrapper(qc) },
+    );
+    let finishFirst!: () => void;
+    updateIssueMutateAsync
+      .mockReturnValueOnce(new Promise<void>((resolve) => { finishFirst = resolve; }))
+      .mockRejectedValueOnce(new Error("move anchors are stale or out of order"));
+    const anchors = { before_id: "a", after_id: "b" };
+    const first = result.current.moveIssue("first", anchors);
+    const second = result.current.moveIssue("second", anchors);
+    await expect(second).resolves.toBe(false);
+    unmount();
+    finishFirst();
+    await expect(first).resolves.toBe(true);
+  });
+
   it("never reports isEmpty in gantt mode — an empty scheduled subset cannot prove the window is empty", async () => {
     // The gantt query returns only issues with a start/due date. A project
     // full of unscheduled issues comes back [] here, and the surface used to

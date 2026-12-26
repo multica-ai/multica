@@ -8,9 +8,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { setApiInstance } from "../api";
 import type { ApiClient } from "../api/client";
-import type { Issue, IssuePropertiesResponse } from "../types";
-import { issueKeys } from "../issues/queries";
-import { useSetIssueProperty } from "./mutations";
+import type { Issue, IssuePropertiesResponse, IssueTableRowsResponse } from "../types";
+import { issueKeys, issueTableRowPageOptions } from "../issues/queries";
+import { patchIssueProperties } from "../issues/ws-updaters";
+import { useSetIssueProperty, useUnsetIssueProperty } from "./mutations";
 import { propertyKeys } from "./queries";
 
 vi.mock("../hooks", () => ({ useWorkspaceId: () => "ws-1" }));
@@ -55,8 +56,76 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
-describe("useSetIssueProperty", () => {
+describe("issue property mutations", () => {
   afterEach(() => vi.restoreAllMocks());
+
+  it.each(["set", "unset"] as const)("rolls back only the rejected %s in a table-only cache", async (operation) => {
+    const qc = new QueryClient();
+    const { queryKey } = issueTableRowPageOptions("ws-1", {
+      query: {
+        scope: { kind: "workspace" },
+        filters: {},
+        sort: { field: "position", direction: "asc" },
+      },
+      group: { kind: "none" },
+      group_key: null,
+      hierarchy: { enabled: false },
+      parent_id: null,
+    });
+    const page: IssueTableRowsResponse = {
+      query_fingerprint: "table",
+      group_key: null,
+      parent_id: null,
+      total: 1,
+      branch_total: 1,
+      next_cursor: null,
+      rows: [{
+        issue: { ...issue, properties: { estimate: 1, environment: "staging" } },
+        direct_child_count: 0,
+      }],
+    };
+    qc.setQueryData(queryKey, page);
+    const properties = () => qc.getQueryData(queryKey)?.rows[0]?.issue.properties;
+    const stale = deferred<IssueTableRowsResponse>();
+    const refetch = qc.fetchQuery({ queryKey, queryFn: () => stale.promise }).catch(() => undefined);
+    const write = deferred<void>();
+    const rejectWrite = async () => {
+      await write.promise;
+      throw new Error("Property write rejected");
+    };
+    setApiInstance({
+      setIssueProperty: rejectWrite,
+      unsetIssueProperty: rejectWrite,
+    } as unknown as ApiClient);
+    const { result } = renderHook(() => ({
+      set: useSetIssueProperty(),
+      unset: useUnsetIssueProperty(),
+    }), { wrapper: wrapper(qc) });
+
+    const target = { issueId: issue.id, propertyId: "estimate" };
+    act(() => {
+      if (operation === "set") result.current.set.mutate({ ...target, value: 2 });
+      else result.current.unset.mutate(target);
+    });
+    const optimistic = operation === "set"
+      ? { environment: "staging", estimate: 2 }
+      : { environment: "staging" };
+    await waitFor(() => expect(properties()).toEqual(optimistic));
+    stale.resolve(page);
+    await refetch;
+    expect(properties()).toEqual(optimistic);
+
+    // An unrelated change arrives while the write is pending.
+    patchIssueProperties(qc, "ws-1", issue.id, {
+      ...properties(),
+      environment: "production",
+    });
+    await act(async () => write.resolve());
+    await waitFor(() => expect(result.current[operation].isError).toBe(true));
+    expect(properties()).toEqual({ estimate: 1, environment: "production" });
+    expect(qc.getQueryState(queryKey)?.isInvalidated).toBe(true);
+    qc.clear();
+  });
 
   it("keeps an optimistic children-cache patch when an older fetch resolves late", async () => {
     const qc = new QueryClient({
