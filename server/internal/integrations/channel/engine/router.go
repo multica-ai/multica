@@ -367,8 +367,22 @@ const (
 func (r *Router) processClaimed(ctx context.Context, set ResolverSet, msg channel.InboundMessage, inst ResolvedInstallation, claimToken pgtype.UUID, bareFresh, startChat bool) (Result, dedupFinalize, error) {
 	// 3. Group-mention filter (group chats only), before identity so an
 	//    unbound user's idle group chatter never spams a binding card.
+	var followUp pgtype.UUID
 	if msg.Source.ChatType == channel.ChatTypeGroup && !msg.AddressedToBot {
-		return r.drop(ctx, set, msg, inst.ID, DropReasonNotAddressedInGroup), finalizeMark, nil
+		// Implicit replies are chat turns only. Commands still require an
+		// explicit address, including /new, which could replace the route.
+		if set.GroupFollowUp != nil && msg.Source.ThreadID != "" && !startChat && !msg.ForceFresh && !IsHelpCommand(msg.CommandText) {
+			if _, command := ParseIssueCommand(msg.CommandText); !command {
+				id, err := set.GroupFollowUp(ctx, inst, msg)
+				if err != nil {
+					return Result{}, finalizeRelease, fmt.Errorf("resolve group follow-up: %w", err)
+				}
+				followUp = id
+			}
+		}
+		if !followUp.Valid {
+			return r.drop(ctx, set, msg, inst.ID, DropReasonNotAddressedInGroup), finalizeMark, nil
+		}
 	}
 
 	// 4. Identity check: map the platform sender to a Multica user and
@@ -377,6 +391,9 @@ func (r *Router) processClaimed(ctx context.Context, set ResolverSet, msg channe
 	if err != nil {
 		switch {
 		case errors.Is(err, ErrSenderUnbound):
+			if followUp.Valid {
+				return r.drop(ctx, set, msg, inst.ID, DropReasonUnboundUser), finalizeMark, nil
+			}
 			_ = set.Audit.RecordDrop(ctx, inst.ID, msg, DropReasonUnboundUser)
 			return Result{
 				Outcome:        OutcomeNeedsBinding,
@@ -412,6 +429,9 @@ func (r *Router) processClaimed(ctx context.Context, set ResolverSet, msg channe
 		return Result{}, finalizeRelease, fmt.Errorf("check invoke permission: %w", err)
 	}
 	if !allowed {
+		if followUp.Valid {
+			return r.drop(ctx, set, msg, inst.ID, DropReasonInvokeDenied), finalizeMark, nil
+		}
 		_ = set.Audit.RecordDrop(ctx, inst.ID, msg, DropReasonInvokeDenied)
 		return Result{
 			Outcome:        OutcomeInvokeDenied,
@@ -468,7 +488,9 @@ func (r *Router) processClaimed(ctx context.Context, set ResolverSet, msg channe
 			return Result{}, finalizeRelease, ctxErr
 		}
 
-		if startChat {
+		if followUp.Valid {
+			sessionID = followUp
+		} else if startChat {
 			startedTask = db.AgentTaskQueue{}
 			var beforeCommit func(context.Context, pgx.Tx, db.ChatSession) error
 			if persistStartedMessage && !msg.SkipAgentRun {
@@ -587,6 +609,10 @@ func (r *Router) processClaimed(ctx context.Context, set ResolverSet, msg channe
 			MediaPendingSeconds: mediaPendingSeconds,
 		})
 		if errors.Is(err, ErrRouteChanged) {
+			// A reply must never follow a retry into a different Chat.
+			if followUp.Valid {
+				return r.drop(ctx, set, msg, inst.ID, DropReasonNotAddressedInGroup), finalizeMark, nil
+			}
 			routeChangeRetries++
 			r.logger.Info("channel route changed; retrying inbound",
 				"outcome", "chat_route_retry", "channel_type", string(msg.Source.ChannelType),

@@ -2606,3 +2606,46 @@ func TestRouter_MediaBindPersistBodyOnlyWhenResolverChangedText(t *testing.T) {
 		})
 	}
 }
+
+func TestGroupFollowUpPinsRouteAndReleasesOnLookupFailure(t *testing.T) {
+	for _, tc := range []struct {
+		name                 string
+		lookupErr, appendErr error
+		denied               bool
+		drop                 DropReason
+	}{
+		{name: "lookup failure", lookupErr: errors.New("unavailable")},
+		{name: "route replaced before append", appendErr: ErrRouteChanged, drop: DropReasonNotAddressedInGroup},
+		{name: "invoke denied", denied: true, drop: DropReasonInvokeDenied},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t)
+			msg := p2pMessage(t)
+			msg.Source.ChatType = channel.ChatTypeGroup
+			msg.AddressedToBot = false
+			msg.Source.ThreadID = "root"
+			h.tasks.denyInvoke = tc.denied
+			h.binder.appendErr = tc.appendErr
+			set := h.router.sets[msg.Source.ChannelType]
+			set.GroupFollowUp = func(context.Context, ResolvedInstallation, channel.InboundMessage) (pgtype.UUID, error) {
+				return uid(55), tc.lookupErr
+			}
+			res, _, err := h.router.dispatch(t.Context(), set, msg, false, false)
+			if h.binder.ensureCalls != 0 || h.binder.startCalls != 0 || h.tasks.wasCalled() {
+				t.Fatal("follow-up created a route or scheduled a task")
+			}
+			if tc.lookupErr != nil {
+				if !errors.Is(err, tc.lookupErr) || h.dedup.releases() != 1 || h.dedup.marks() != 0 {
+					t.Fatalf("lookup failure must release the claim, got %v", err)
+				}
+				return
+			}
+			if err != nil || res.Outcome != OutcomeDropped || res.DropReason != tc.drop || h.dedup.marks() != 1 {
+				t.Fatalf("expected silent drop %s, got %+v, %v", tc.drop, res, err)
+			}
+			if tc.appendErr != nil && h.binder.appendedParams().SessionID != uid(55) {
+				t.Fatal("did not use the pinned session")
+			}
+		})
+	}
+}
