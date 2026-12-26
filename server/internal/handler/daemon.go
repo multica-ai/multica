@@ -6146,6 +6146,8 @@ func (h *Handler) reconcileCommentsOnCompletion(ctx context.Context, task *db.Ag
 			"issue_id", uuidToString(task.IssueID), "task_id", uuidToString(task.ID), "error", err)
 		return
 	}
+	// A completed run may have received member guidance it never answered.
+	comments = h.withUnansweredSteers(ctx, task, comments)
 	if len(comments) == 0 {
 		return
 	}
