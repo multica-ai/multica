@@ -260,14 +260,15 @@ func TestOutboundCarriesABurstOfStepsInOneEdit(t *testing.T) {
 	h.text("Looking.")
 	h.last(1)
 
-	// Leave 150ms of the edit interval and send the burst inside it.
+	// Start a full edit interval and send the burst inside it. A shorter
+	// window can close before a loaded test runner delivers all three steps.
 	st := func() *streamState {
 		h.o.mu.Lock()
 		defer h.o.mu.Unlock()
 		return h.o.streams[h.taskID]
 	}()
 	st.schedule.mu.Lock()
-	st.schedule.lastEdit = time.Now().Add(150*time.Millisecond - privateEditInterval)
+	st.schedule.lastEdit = time.Now()
 	st.schedule.mu.Unlock()
 	for _, file := range []string{"a.go", "b.go", "c.go"} {
 		h.o.handleTaskMessage(toolFrame(h.taskID, "Read", map[string]any{"file_path": file}))

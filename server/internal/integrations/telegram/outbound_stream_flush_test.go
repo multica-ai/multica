@@ -71,12 +71,13 @@ func TestOutboundFlushesTextAThrottledFrameLeftBehind(t *testing.T) {
 		t.Fatalf("first frame requests = %+v, want one sendRichMessage", got)
 	}
 
-	// Leave 150ms of the edit interval, so the test does not wait out all of it.
+	// Start a full edit interval. A shorter window can close before a loaded
+	// test runner checks that the frame was held back.
 	o.mu.Lock()
 	schedule := o.streams[taskID].schedule
 	o.mu.Unlock()
 	schedule.mu.Lock()
-	schedule.lastEdit = time.Now().Add(150*time.Millisecond - privateEditInterval)
+	schedule.lastEdit = time.Now()
 	schedule.mu.Unlock()
 
 	o.handleTaskMessage(frame(" will check the open pull requests"))
