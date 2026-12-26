@@ -795,3 +795,729 @@ func TestCursorWarmProviderErrorPromotionAndTurnReset(t *testing.T) {
 		}
 	})
 }
+
+// The CLI's flat model aliases and print-mode sessions are not ACP IDs.
+// Exercise the public backend boundary so a transport switch cannot change
+// the requested model, discard history, or send the prompt twice.
+// FIXME(test-integration): exercises Cursor warm/print model and resume transport compatibility against a fake cursor-agent subprocess and temp files.
+func TestCursorWarmTransportCompatibility(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell-script fake binary requires a POSIX shell")
+	}
+	for _, tc := range []struct {
+		name, model, resume, mode string
+		wantCold, wantSuccess     bool
+	}{
+		{"direct print", "auto", "", "direct", true, true},
+		{"auto alias", "auto", "", "", true, true},
+		{"flat reasoning alias", "deepseek-v41-flash-1017-medium", "", "", true, true},
+		{"unsupported model", "unsupported", "", "", true, false},
+		{"exact ACP model", "auto-smart[optimize_for=balanced]", "", "", false, true},
+		{"provider default", "", "", "", false, true},
+		// An ACP-refused resume of an id with no transport record falls
+		// through to the print resume (the id may live in a print store from
+		// before the record existed — verified against the real
+		// CLI). Both inputs below land there, carrying the continuity check
+		// and the recorded id.
+		{"refused unknown id resumes via print", "auto", "print-session", "missing", true, true},
+		{"refused dead id resumes via print with the check", "auto", "gone-session", "missing", true, true},
+		{"ACP session model mismatch", "auto", "ses-warm-1", "", false, false},
+		{"resume auth failure", "auto", "ses-warm-1", "auth", false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			requests := filepath.Join(dir, "requests")
+			coldArgs := filepath.Join(dir, "cold-args")
+			coldPrompts := filepath.Join(dir, "cold-prompts")
+			fake := filepath.Join(dir, "cursor-agent")
+			script := fakeCursorWarmScript(filepath.Join(dir, "spawns"), filepath.Join(dir, "turns"))
+			catalog := `"models":{"currentModelId":"auto-smart[optimize_for=balanced]","availableModels":[{"modelId":"auto-smart[optimize_for=balanced]","name":"Auto Balance"},{"modelId":"deepseek-v41-flash-1017[reasoning_effort=high]","name":"DeepSeek High"}]}`
+			script = strings.ReplaceAll(script, `"models":{"currentModelId":"composer-2.5"}`, catalog)
+			script = strings.ReplaceAll(script, `"result":{"sessionId":"ses-warm-1"}`, `"result":{"sessionId":"ses-warm-1",`+catalog+`}`)
+			script = strings.Replace(script, `if [ -f "$flags/set-model-fail" ]; then`, `if [ "$TEST_MODEL" != 'auto-smart[optimize_for=balanced]' ]; then`, 1)
+			script = strings.Replace(script, `"code":-32603,"message":"model unavailable"`, `"code":-32602,"message":"Invalid params","data":{"message":"Invalid model value"}`, 1)
+			if tc.mode != "" && tc.mode != "direct" {
+				message := `Session print-session not found`
+				if tc.mode == "auth" {
+					message = "Authentication required"
+				}
+				script = strings.Replace(script, `if [ -f "$flags/load-fail" ]; then`, `if true; then`, 1)
+				script = strings.Replace(script, `"code":-32002,"message":"ACP session not found"`, `"code":-32602,"message":"Invalid params","data":{"message":"`+message+`"}`, 1)
+			}
+			cold := `
+if [ "$1" != acp ]; then
+  printf '%s\n' "$@" > "$COLD_ARGS"
+  cat >> "$COLD_PROMPTS"
+  # The real CLI accepts ANY --resume id and completes, so a
+  # routed print resume succeeds here regardless of the id; only the bogus
+  # model fails.
+  if [ "$TEST_MODEL" = unsupported ]; then
+    printf '%s\n' '{"type":"result","is_error":true,"error":"requested model unavailable"}'
+    exit 1
+  fi
+  printf '%s\n' '{"type":"system","subtype":"init","session_id":"print-session"}'
+  printf '%s\n' '{"type":"result","subtype":"success","result":"preserved history","session_id":"print-session"}'
+  exit 0
+fi
+`
+			script = strings.Replace(script, "#!/bin/sh\n", "#!/bin/sh\n"+cold, 1)
+			writeTestExecutable(t, fake, []byte(script))
+			pool := newCursorWarmTestPool(t)
+			if tc.mode == "direct" {
+				pool = nil
+			}
+			b := newCursorWarmBackend(t, fake, pool, map[string]string{
+				"CURSOR_REQUESTS_FILE": requests, "COLD_ARGS": coldArgs, "COLD_PROMPTS": coldPrompts,
+				"TEST_MODEL": tc.model, "TEST_RESUME": tc.resume,
+			}, "task-1", "mat_t1")
+			session, err := b.Execute(context.Background(), "hello", ExecOptions{
+				Cwd: dir, ResumeSessionID: tc.resume, WarmPoolBriefHash: "brief", Model: tc.model, Timeout: 10 * time.Second,
+				ResumeContinuityNotice: "[continuity notice]",
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for range session.Messages {
+			}
+			res := <-session.Result
+			if got := res.Status == "completed"; got != tc.wantSuccess {
+				t.Fatalf("result = %+v, want success=%v", res, tc.wantSuccess)
+			}
+			args, err := os.ReadFile(coldArgs)
+			if got := err == nil; got != tc.wantCold {
+				t.Fatalf("cold=%v, want %v; result=%+v", got, tc.wantCold, res)
+			}
+			if tc.wantCold {
+				if session.ToolActivity == nil || session.InterruptBackgroundTools == nil || session.TerminalObserved == nil {
+					t.Fatalf("print transport lost lifecycle callbacks: activity=%v interrupt=%v terminal=%v", session.ToolActivity != nil, session.InterruptBackgroundTools != nil, session.TerminalObserved != nil)
+				}
+				if !session.TerminalObserved() {
+					t.Fatal("print result must retain terminal protection")
+				}
+				if active, _ := session.ToolActivity(); active != 0 {
+					t.Fatalf("completed print fixture has %d active tools", active)
+				}
+				if session.InterruptBackgroundTools() {
+					t.Fatal("completed print fixture has no tools to interrupt")
+				}
+				if tc.model != "" && !strings.Contains(string(args), "--model\n"+tc.model+"\n") {
+					t.Fatalf("model changed: %s", args)
+				}
+				// A print attempt carries a resume id exactly when it IS a
+				// resume (the routed print-store restore, or the unknown-id
+				// attempt after the ACP refusal). It never carries one as a
+				// "restore of a rebuilt conversation" — those have no resume
+				// id to carry.
+				hasResumeArg := strings.Contains(string(args), "--resume")
+				if tc.resume != "" && tc.mode == "" {
+					t.Fatalf("a load-compatible resume must stay on the ACP transport, not print: %+v", res)
+				}
+				if tc.resume == "" && hasResumeArg {
+					t.Fatalf("a new conversation must not carry a resume id: %s", args)
+				}
+				if tc.resume != "" && !hasResumeArg {
+					t.Fatalf("the routed print resume must carry the recorded id: %s", args)
+				}
+				prompt, _ := os.ReadFile(coldPrompts)
+				wantPrompt := "hello"
+				if tc.resume != "" {
+					// The print resume carries the continuity check: the CLI
+					// reports the same id whether the history returned or was
+					// silently rebuilt, so the agent owns the disclosure.
+					wantPrompt = cursorResumeContinuityCheck + "\n\nhello"
+				}
+				if string(prompt) != wantPrompt {
+					t.Fatalf("prompt deliveries = %q, want %q", prompt, wantPrompt)
+				}
+				rpcs, _ := os.ReadFile(requests)
+				if strings.Contains(string(rpcs), "session/prompt") {
+					t.Fatalf("prompt already sent to ACP: %s", rpcs)
+				}
+				if pool != nil && pool.Len() != 0 {
+					t.Fatal("incompatible ACP process parked")
+				}
+			}
+			if tc.resume != "" && !tc.wantSuccess && (res.SessionID != tc.resume || res.ResumeRejected) {
+				t.Fatalf("failed resume must preserve the pointer without a fresh retry: %+v", res)
+			}
+		})
+	}
+}
+
+func fakeCursorParameterizedWarmScript(spawnLog string) string {
+	return `#!/bin/sh
+if [ "$1" != "acp" ]; then
+  if [ -n "$COLD_ARGS" ]; then
+    printf '%s\n' "$@" > "$COLD_ARGS"
+  fi
+  cat >/dev/null
+  printf '%s\n' '{"type":"system","subtype":"init","session_id":"print-param-1"}'
+  printf '%s\n' '{"type":"result","subtype":"success","result":"cold print fallback","session_id":"print-param-1"}'
+  exit 0
+fi
+
+flags="${CURSOR_FLAGS_DIR:-/nonexistent}"
+printf '%s\n' "$$" >> '` + spawnLog + `'
+
+cur_model="grok-4.7"
+cur_context="256k"
+cur_reasoning_effort="high"
+cur_reasoning="high"
+cur_effort="high"
+cur_thinking="true"
+cur_fast="true"
+
+model_options='[{"value":"default","name":"Auto"},{"value":"gpt-6.3-astra","name":"GPT-6.3 Astra"},{"value":"claude-opus-5","name":"Claude Opus 5"},{"value":"grok-4.7","name":"Grok 4.7"}]'
+
+emit_config_options() {
+  mode_opt='{"id":"mode","name":"Mode","category":"mode","type":"select","currentValue":"agent","options":[{"value":"agent","name":"Agent"}]}'
+  if [ -f "$flags/omit-model-current" ] && [ "$1" = "after-set" ]; then
+    model_opt='{"id":"model","name":"Model","category":"model","type":"select","options":'"$model_options"'}'
+  else
+    model_opt='{"id":"model","name":"Model","category":"model","type":"select","currentValue":"'"$cur_model"'","options":'"$model_options"'}'
+  fi
+  case "$cur_model" in
+    gpt-6.3-astra)
+      printf '[%s,%s,{"id":"context","category":"model_config","currentValue":"%s","options":[{"value":"272k"},{"value":"1m"}]},{"id":"reasoning","category":"thought_level","currentValue":"%s","options":[{"value":"low"},{"value":"medium"},{"value":"high"},{"value":"xhigh"},{"value":"max"}]},{"id":"fast","category":"model_config","currentValue":"%s","options":[{"value":"false"},{"value":"true"}]}]' \
+        "$mode_opt" "$model_opt" "$cur_context" "$cur_reasoning" "$cur_fast"
+      ;;
+    claude-opus-5)
+      printf '[%s,%s,{"id":"thinking","category":"thought_level","currentValue":"%s","options":[{"value":"false"},{"value":"true"}]},{"id":"context","category":"model_config","currentValue":"%s","options":[{"value":"300k"},{"value":"1m"}]},{"id":"effort","category":"thought_level","currentValue":"%s","options":[{"value":"low"},{"value":"medium"},{"value":"high"},{"value":"xhigh"},{"value":"max"}]},{"id":"fast","category":"model_config","currentValue":"%s","options":[{"value":"false"},{"value":"true"}]}]' \
+        "$mode_opt" "$model_opt" "$cur_thinking" "$cur_context" "$cur_effort" "$cur_fast"
+      ;;
+    grok-4.7)
+      printf '[%s,%s,{"id":"context","category":"model_config","currentValue":"%s","options":[{"value":"256k"},{"value":"500k"}]},{"id":"reasoning_effort","category":"thought_level","currentValue":"%s","options":[{"value":"low"},{"value":"medium"},{"value":"high"},{"value":"xhigh"}]},{"id":"fast","category":"model_config","currentValue":"%s","options":[{"value":"false"},{"value":"true"}]}]' \
+        "$mode_opt" "$model_opt" "$cur_context" "$cur_reasoning_effort" "$cur_fast"
+      ;;
+    *)
+      printf '[%s,%s]' "$mode_opt" "$model_opt"
+      ;;
+  esac
+}
+
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+  case "$line" in
+    *'"method":"initialize"'*)
+      case "$line" in
+        *'"parameterizedModelPicker":true'*)
+          if [ -n "$CURSOR_REQUESTS_FILE" ]; then
+            printf 'initialize:parameterized\n' >> "$CURSOR_REQUESTS_FILE"
+          fi
+          ;;
+        *)
+          printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32602,"message":"missing parameterizedModelPicker"}}\n' "$id"
+          continue
+          ;;
+      esac
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true}}}\n' "$id"
+      ;;
+    *'"method":"session/new"'*)
+      [ -n "$CURSOR_REQUESTS_FILE" ] && printf 'session/new\n' >> "$CURSOR_REQUESTS_FILE"
+      opts_json=$(emit_config_options)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"ses-param-1","models":{"currentModelId":"%s"},"configOptions":%s}}\n' "$id" "$cur_model" "$opts_json"
+      ;;
+    *'"method":"session/load"'*)
+      [ -n "$CURSOR_REQUESTS_FILE" ] && printf 'session/load\n' >> "$CURSOR_REQUESTS_FILE"
+      opts_json=$(emit_config_options)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"ses-param-1","models":{"currentModelId":"%s"},"configOptions":%s}}\n' "$id" "$cur_model" "$opts_json"
+      ;;
+    *'"method":"session/set_config_option"'*)
+      cid=$(printf '%s' "$line" | sed -n 's/.*"configId":"\([^"]*\)".*/\1/p')
+      val=$(printf '%s' "$line" | sed -n 's/.*"value":"\([^"]*\)".*/\1/p')
+      [ -n "$CURSOR_REQUESTS_FILE" ] && printf 'set_config_option:%s=%s\n' "$cid" "$val" >> "$CURSOR_REQUESTS_FILE"
+      case "$cid" in
+        model)
+          cur_model="$val"
+          case "$val" in
+            gpt-6.3-astra) cur_context="272k"; cur_reasoning="high"; cur_fast="false" ;;
+            claude-opus-5) cur_thinking="true"; cur_context="300k"; cur_effort="high"; cur_fast="false" ;;
+            grok-4.7) cur_context="256k"; cur_reasoning_effort="high"; cur_fast="true" ;;
+          esac
+          ;;
+        reasoning)
+          if [ ! -f "$flags/reject-reasoning" ]; then
+            cur_reasoning="$val"
+          fi
+          ;;
+        reasoning_effort) cur_reasoning_effort="$val" ;;
+        effort) cur_effort="$val" ;;
+        thinking) cur_thinking="$val" ;;
+        fast)
+          cur_fast="$val"
+          if [ -f "$flags/fast-reverts-reasoning" ]; then
+            cur_reasoning="high"
+          fi
+          ;;
+        context) cur_context="$val" ;;
+      esac
+      opts_json=$(emit_config_options after-set)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"configOptions":%s}}\n' "$id" "$opts_json"
+      ;;
+    *'"method":"session/prompt"'*)
+      [ -n "$CURSOR_REQUESTS_FILE" ] && printf 'session/prompt\n' >> "$CURSOR_REQUESTS_FILE"
+      printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses-param-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"model=%s reasoning=%s effort=%s reasoning_effort=%s thinking=%s fast=%s"}}}}\n' \
+        "$cur_model" "$cur_reasoning" "$cur_effort" "$cur_reasoning_effort" "$cur_thinking" "$cur_fast"
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn","usage":{"inputTokens":50,"outputTokens":10},"_meta":{"modelId":"%s"}}}\n' "$id" "$cur_model"
+      ;;
+    *)
+      printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32601,"message":"method not found"}}\n' "$id"
+      ;;
+  esac
+done
+`
+}
+
+// FIXME(test-integration): exercises warm Cursor parameterized ACP model and reasoning selection against a fake cursor-agent subprocess and temp files.
+func TestCursorWarmParameterizedModelAndReasoning(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell-script fake binary requires a POSIX shell")
+	}
+
+	t.Run("fresh gpt-6.3-astra-low uses parameterized ACP and reuses warm process", func(t *testing.T) {
+		dir := t.TempDir()
+		spawnLog := filepath.Join(dir, "spawns.log")
+		requests := filepath.Join(dir, "requests.log")
+		coldArgs := filepath.Join(dir, "cold-args")
+		fakeCursor := filepath.Join(dir, "cursor-agent")
+		writeTestExecutable(t, fakeCursor, []byte(fakeCursorParameterizedWarmScript(spawnLog)))
+
+		pool := newCursorWarmTestPool(t)
+		runTurn := func(taskID, resumeID string) Result {
+			b := newCursorWarmBackend(t, fakeCursor, pool, map[string]string{
+				"CURSOR_REQUESTS_FILE": requests,
+				"COLD_ARGS":            coldArgs,
+			}, taskID, "mat_t1")
+			return runCursorWarmTurn(t, b, dir, taskID, resumeID, "brief-v1", "gpt-6.3-astra-low")
+		}
+
+		r1 := runTurn("task-1", "")
+		if r1.Status != "completed" || r1.SessionID != "ses-param-1" {
+			t.Fatalf("Turn 1 = %+v, want completed on ACP", r1)
+		}
+		if !strings.Contains(r1.Output, "model=gpt-6.3-astra reasoning=low") || !strings.Contains(r1.Output, "fast=false") {
+			t.Fatalf("Turn 1 output = %q, want gpt-6.3-astra with reasoning=low and fast=false", r1.Output)
+		}
+		if _, err := os.Stat(coldArgs); err == nil {
+			t.Fatal("fresh gpt-6.3-astra-low fell back to print instead of using parameterized ACP")
+		}
+		if pool.Len() != 1 {
+			t.Fatalf("pool.Len() = %d, want 1", pool.Len())
+		}
+
+		r2 := runTurn("task-2", r1.SessionID)
+		if r2.Status != "completed" || r2.SessionID != "ses-param-1" {
+			t.Fatalf("Turn 2 = %+v, want warm reuse", r2)
+		}
+		if n := countFileLines(t, spawnLog); n != 1 {
+			t.Fatalf("spawns = %d, want 1 across warm turns", n)
+		}
+		reqData, err := os.ReadFile(requests)
+		if err != nil {
+			t.Fatal(err)
+		}
+		reqStr := string(reqData)
+		wantReqs := "initialize:parameterized\nsession/new\nset_config_option:model=gpt-6.3-astra\nset_config_option:reasoning=low\nsession/prompt\nsession/prompt\n"
+		if reqStr != wantReqs {
+			t.Fatalf("requests = %q, want %q", reqStr, wantReqs)
+		}
+	})
+
+	t.Run("resumed ACP session switches to gpt-6.3-astra-low", func(t *testing.T) {
+		dir := t.TempDir()
+		spawnLog := filepath.Join(dir, "spawns.log")
+		requests := filepath.Join(dir, "requests.log")
+		fakeCursor := filepath.Join(dir, "cursor-agent")
+		writeTestExecutable(t, fakeCursor, []byte(fakeCursorParameterizedWarmScript(spawnLog)))
+
+		pool := newCursorWarmTestPool(t)
+		b := newCursorWarmBackend(t, fakeCursor, pool, map[string]string{
+			"CURSOR_REQUESTS_FILE": requests,
+		}, "task-1", "mat_t1")
+		res := runCursorWarmTurn(t, b, dir, "task-1", "ses-param-1", "brief-v1", "gpt-6.3-astra-low")
+		if res.Status != "completed" {
+			t.Fatalf("resumed ACP session failed: %+v", res)
+		}
+		if !strings.Contains(res.Output, "model=gpt-6.3-astra reasoning=low") {
+			t.Fatalf("output = %q, want model=gpt-6.3-astra reasoning=low", res.Output)
+		}
+		reqData, _ := os.ReadFile(requests)
+		if !strings.Contains(string(reqData), "session/load\nset_config_option:model=gpt-6.3-astra\nset_config_option:reasoning=low\nsession/prompt") {
+			t.Fatalf("requests = %q, want session/load -> model -> reasoning -> prompt", string(reqData))
+		}
+	})
+
+	t.Run("claude-opus-5-thinking-low-fast and claude-opus-5-low set thinking, effort, and fast", func(t *testing.T) {
+		for _, tc := range []struct {
+			model       string
+			wantOutput  string
+			wantReqList []string
+		}{
+			{
+				model:       "claude-opus-5-thinking-low-fast",
+				wantOutput:  "model=claude-opus-5",
+				wantReqList: []string{"set_config_option:model=claude-opus-5", "set_config_option:effort=low", "set_config_option:fast=true"},
+			},
+			{
+				model:       "claude-opus-5-low",
+				wantOutput:  "thinking=false fast=false",
+				wantReqList: []string{"set_config_option:model=claude-opus-5", "set_config_option:thinking=false", "set_config_option:effort=low"},
+			},
+		} {
+			t.Run(tc.model, func(t *testing.T) {
+				dir := t.TempDir()
+				spawnLog := filepath.Join(dir, "spawns.log")
+				requests := filepath.Join(dir, "requests.log")
+				fakeCursor := filepath.Join(dir, "cursor-agent")
+				writeTestExecutable(t, fakeCursor, []byte(fakeCursorParameterizedWarmScript(spawnLog)))
+
+				pool := newCursorWarmTestPool(t)
+				b := newCursorWarmBackend(t, fakeCursor, pool, map[string]string{
+					"CURSOR_REQUESTS_FILE": requests,
+				}, "task-1", "mat_t1")
+				res := runCursorWarmTurn(t, b, dir, "task-1", "", "brief-v1", tc.model)
+				if res.Status != "completed" {
+					t.Fatalf("result = %+v, want completed", res)
+				}
+				if !strings.Contains(res.Output, tc.wantOutput) || !strings.Contains(res.Output, "effort=low") {
+					t.Fatalf("output = %q, want %q and effort=low", res.Output, tc.wantOutput)
+				}
+				reqData, _ := os.ReadFile(requests)
+				reqStr := string(reqData)
+				for _, wantReq := range tc.wantReqList {
+					if !strings.Contains(reqStr, wantReq) {
+						t.Fatalf("requests = %q, missing %q", reqStr, wantReq)
+					}
+				}
+			})
+		}
+	})
+
+	t.Run("grok-4.7-low overrides default fast=true to fast=false", func(t *testing.T) {
+		dir := t.TempDir()
+		spawnLog := filepath.Join(dir, "spawns.log")
+		requests := filepath.Join(dir, "requests.log")
+		fakeCursor := filepath.Join(dir, "cursor-agent")
+		writeTestExecutable(t, fakeCursor, []byte(fakeCursorParameterizedWarmScript(spawnLog)))
+
+		pool := newCursorWarmTestPool(t)
+		b := newCursorWarmBackend(t, fakeCursor, pool, map[string]string{
+			"CURSOR_REQUESTS_FILE": requests,
+		}, "task-1", "mat_t1")
+		res := runCursorWarmTurn(t, b, dir, "task-1", "", "brief-v1", "grok-4.7-low")
+		if res.Status != "completed" {
+			t.Fatalf("result = %+v, want completed", res)
+		}
+		if !strings.Contains(res.Output, "model=grok-4.7") || !strings.Contains(res.Output, "reasoning_effort=low") || !strings.Contains(res.Output, "fast=false") {
+			t.Fatalf("output = %q, want grok-4.7 with reasoning_effort=low and fast=false", res.Output)
+		}
+		reqData, _ := os.ReadFile(requests)
+		reqStr := string(reqData)
+		if !strings.Contains(reqStr, "set_config_option:reasoning_effort=low") || !strings.Contains(reqStr, "set_config_option:fast=false") {
+			t.Fatalf("requests = %q, want explicit reasoning_effort=low and fast=false", reqStr)
+		}
+	})
+
+	t.Run("unsupported reasoning level never substitutes silently", func(t *testing.T) {
+		t.Run("fresh falls back to print", func(t *testing.T) {
+			dir := t.TempDir()
+			spawnLog := filepath.Join(dir, "spawns.log")
+			requests := filepath.Join(dir, "requests.log")
+			coldArgs := filepath.Join(dir, "cold-args")
+			fakeCursor := filepath.Join(dir, "cursor-agent")
+			writeTestExecutable(t, fakeCursor, []byte(fakeCursorParameterizedWarmScript(spawnLog)))
+
+			pool := newCursorWarmTestPool(t)
+			b := newCursorWarmBackend(t, fakeCursor, pool, map[string]string{
+				"CURSOR_REQUESTS_FILE": requests,
+				"COLD_ARGS":            coldArgs,
+			}, "task-1", "mat_t1")
+			res := runCursorWarmTurn(t, b, dir, "task-1", "", "brief-v1", "gpt-6.3-astra-none")
+			if res.Status != "completed" {
+				t.Fatalf("result = %+v, want print fallback completed", res)
+			}
+			args, err := os.ReadFile(coldArgs)
+			if err != nil || !strings.Contains(string(args), "--model\ngpt-6.3-astra-none\n") {
+				t.Fatalf("expected print fallback with original model, got err=%v args=%q", err, string(args))
+			}
+			reqData, _ := os.ReadFile(requests)
+			if strings.Contains(string(reqData), "session/prompt") {
+				t.Fatalf("ACP must not prompt when reasoning level is unsupported: %q", string(reqData))
+			}
+			if pool.Len() != 0 {
+				t.Fatalf("pool.Len() = %d, want 0", pool.Len())
+			}
+		})
+
+		t.Run("resumed fails explicitly preserving session id", func(t *testing.T) {
+			dir := t.TempDir()
+			spawnLog := filepath.Join(dir, "spawns.log")
+			requests := filepath.Join(dir, "requests.log")
+			coldArgs := filepath.Join(dir, "cold-args")
+			fakeCursor := filepath.Join(dir, "cursor-agent")
+			writeTestExecutable(t, fakeCursor, []byte(fakeCursorParameterizedWarmScript(spawnLog)))
+
+			pool := newCursorWarmTestPool(t)
+			b := newCursorWarmBackend(t, fakeCursor, pool, map[string]string{
+				"CURSOR_REQUESTS_FILE": requests,
+				"COLD_ARGS":            coldArgs,
+			}, "task-1", "mat_t1")
+			res := runCursorWarmTurn(t, b, dir, "task-1", "ses-param-1", "brief-v1", "gpt-6.3-astra-none")
+			if res.Status != "failed" || res.ResumeRejected || res.SessionID != "ses-param-1" {
+				t.Fatalf("result = %+v, want explicit failure preserving ses-param-1", res)
+			}
+			if _, err := os.Stat(coldArgs); err == nil {
+				t.Fatal("resumed ACP session must not fall back to print")
+			}
+			reqData, _ := os.ReadFile(requests)
+			if strings.Contains(string(reqData), "session/prompt") {
+				t.Fatalf("ACP must not prompt when reasoning level is unsupported: %q", string(reqData))
+			}
+		})
+	})
+
+	t.Run("read-back refusal fails closed without prompting", func(t *testing.T) {
+		for _, resumeID := range []string{"", "ses-param-1"} {
+			name := "fresh falls back to print"
+			if resumeID != "" {
+				name = "resumed fails preserving session id"
+			}
+			t.Run(name, func(t *testing.T) {
+				dir := t.TempDir()
+				spawnLog := filepath.Join(dir, "spawns.log")
+				requests := filepath.Join(dir, "requests.log")
+				coldArgs := filepath.Join(dir, "cold-args")
+				flags := filepath.Join(dir, "flags")
+				if err := os.MkdirAll(flags, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(flags, "reject-reasoning"), []byte("1"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				fakeCursor := filepath.Join(dir, "cursor-agent")
+				writeTestExecutable(t, fakeCursor, []byte(fakeCursorParameterizedWarmScript(spawnLog)))
+
+				pool := newCursorWarmTestPool(t)
+				b := newCursorWarmBackend(t, fakeCursor, pool, map[string]string{
+					"CURSOR_REQUESTS_FILE": requests,
+					"CURSOR_FLAGS_DIR":     flags,
+					"COLD_ARGS":            coldArgs,
+				}, "task-1", "mat_t1")
+				res := runCursorWarmTurn(t, b, dir, "task-1", resumeID, "brief-v1", "gpt-6.3-astra-low")
+				if resumeID == "" {
+					if res.Status != "completed" {
+						t.Fatalf("fresh result = %+v, want print fallback completed", res)
+					}
+					if _, err := os.Stat(coldArgs); err != nil {
+						t.Fatalf("expected print fallback on read-back mismatch, got %v", err)
+					}
+				} else {
+					if res.Status != "failed" || res.ResumeRejected || res.SessionID != resumeID {
+						t.Fatalf("resumed result = %+v, want explicit failure preserving %q", res, resumeID)
+					}
+				}
+				reqData, _ := os.ReadFile(requests)
+				if strings.Contains(string(reqData), "session/prompt") {
+					t.Fatalf("ACP must not prompt after unconfirmed read-back: %q", string(reqData))
+				}
+			})
+		}
+	})
+
+	t.Run("ThinkingLevel change evicts parked process via fingerprint", func(t *testing.T) {
+		dir := t.TempDir()
+		spawnLog := filepath.Join(dir, "spawns.log")
+		requests := filepath.Join(dir, "requests.log")
+		fakeCursor := filepath.Join(dir, "cursor-agent")
+		writeTestExecutable(t, fakeCursor, []byte(fakeCursorParameterizedWarmScript(spawnLog)))
+
+		pool := newCursorWarmTestPool(t)
+		runWithThinking := func(taskID, resumeID, level string) Result {
+			b := newCursorWarmBackend(t, fakeCursor, pool, map[string]string{
+				"CURSOR_REQUESTS_FILE": requests,
+			}, taskID, "mat_t1")
+			sess, err := b.Execute(context.Background(), "hello", ExecOptions{
+				Cwd:               dir,
+				ResumeSessionID:   resumeID,
+				WarmPoolBriefHash: "brief-v1",
+				Model:             "gpt-6.3-astra",
+				ThinkingLevel:     level,
+				Timeout:           10 * time.Second,
+			})
+			if err != nil {
+				t.Fatalf("Execute(%s): %v", taskID, err)
+			}
+			for range sess.Messages {
+			}
+			return <-sess.Result
+		}
+
+		r1 := runWithThinking("task-1", "", "low")
+		if r1.Status != "completed" || !strings.Contains(r1.Output, "reasoning=low") {
+			t.Fatalf("Turn 1 = %+v", r1)
+		}
+		if n := countFileLines(t, spawnLog); n != 1 {
+			t.Fatalf("spawns after Turn 1 = %d, want 1", n)
+		}
+
+		r2 := runWithThinking("task-2", r1.SessionID, "high")
+		if r2.Status != "completed" || !strings.Contains(r2.Output, "reasoning=high") {
+			t.Fatalf("Turn 2 = %+v", r2)
+		}
+		if n := countFileLines(t, spawnLog); n != 2 {
+			t.Fatalf("spawns after ThinkingLevel change = %d, want 2 (fingerprint must evict)", n)
+		}
+	})
+
+	t.Run("bracket non-model parameter is rejected before any set_config_option", func(t *testing.T) {
+		for _, model := range []string{"gpt-6.3-astra[reasoning=low,model=grok-4.7]", "gpt-6.3-astra[mode=plan]"} {
+			t.Run(model, func(t *testing.T) {
+				t.Run("resumed fails explicitly preserving session id", func(t *testing.T) {
+					dir := t.TempDir()
+					spawnLog := filepath.Join(dir, "spawns.log")
+					requests := filepath.Join(dir, "requests.log")
+					coldArgs := filepath.Join(dir, "cold-args")
+					fakeCursor := filepath.Join(dir, "cursor-agent")
+					writeTestExecutable(t, fakeCursor, []byte(fakeCursorParameterizedWarmScript(spawnLog)))
+
+					pool := newCursorWarmTestPool(t)
+					b := newCursorWarmBackend(t, fakeCursor, pool, map[string]string{
+						"CURSOR_REQUESTS_FILE": requests,
+						"COLD_ARGS":            coldArgs,
+					}, "task-1", "mat_t1")
+					res := runCursorWarmTurn(t, b, dir, "task-1", "ses-param-1", "brief-v1", model)
+					if res.Status != "failed" || res.ResumeRejected || res.SessionID != "ses-param-1" {
+						t.Fatalf("resumed result = %+v, want explicit failure preserving ses-param-1", res)
+					}
+					if _, err := os.Stat(coldArgs); err == nil {
+						t.Fatal("resumed ACP session must not fall back to print")
+					}
+					reqData, _ := os.ReadFile(requests)
+					reqStr := string(reqData)
+					if strings.Contains(reqStr, "set_config_option") || strings.Contains(reqStr, "session/prompt") {
+						t.Fatalf("ACP must reject before set_config_option/prompt: %q", reqStr)
+					}
+				})
+
+				t.Run("fresh falls back to print without ACP set_config_option or prompt", func(t *testing.T) {
+					dir := t.TempDir()
+					spawnLog := filepath.Join(dir, "spawns.log")
+					requests := filepath.Join(dir, "requests.log")
+					coldArgs := filepath.Join(dir, "cold-args")
+					fakeCursor := filepath.Join(dir, "cursor-agent")
+					writeTestExecutable(t, fakeCursor, []byte(fakeCursorParameterizedWarmScript(spawnLog)))
+
+					pool := newCursorWarmTestPool(t)
+					b := newCursorWarmBackend(t, fakeCursor, pool, map[string]string{
+						"CURSOR_REQUESTS_FILE": requests,
+						"COLD_ARGS":            coldArgs,
+					}, "task-1", "mat_t1")
+					res := runCursorWarmTurn(t, b, dir, "task-1", "", "brief-v1", model)
+					if res.Status != "completed" {
+						t.Fatalf("fresh result = %+v, want print fallback completed", res)
+					}
+					args, err := os.ReadFile(coldArgs)
+					if err != nil || !strings.Contains(string(args), "--model\n"+model+"\n") {
+						t.Fatalf("expected print fallback with original model, got err=%v args=%q", err, string(args))
+					}
+					reqData, _ := os.ReadFile(requests)
+					reqStr := string(reqData)
+					if strings.Contains(reqStr, "set_config_option") || strings.Contains(reqStr, "session/prompt") {
+						t.Fatalf("ACP must reject before set_config_option/prompt: %q", reqStr)
+					}
+					if pool.Len() != 0 {
+						t.Fatalf("pool.Len() = %d, want 0", pool.Len())
+					}
+				})
+			})
+		}
+	})
+
+	t.Run("resumed fails when model set_config_option response omits currentValue", func(t *testing.T) {
+		dir := t.TempDir()
+		spawnLog := filepath.Join(dir, "spawns.log")
+		requests := filepath.Join(dir, "requests.log")
+		coldArgs := filepath.Join(dir, "cold-args")
+		flags := filepath.Join(dir, "flags")
+		if err := os.MkdirAll(flags, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(flags, "omit-model-current"), []byte("1"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		fakeCursor := filepath.Join(dir, "cursor-agent")
+		writeTestExecutable(t, fakeCursor, []byte(fakeCursorParameterizedWarmScript(spawnLog)))
+
+		pool := newCursorWarmTestPool(t)
+		b := newCursorWarmBackend(t, fakeCursor, pool, map[string]string{
+			"CURSOR_REQUESTS_FILE": requests,
+			"CURSOR_FLAGS_DIR":     flags,
+			"COLD_ARGS":            coldArgs,
+		}, "task-1", "mat_t1")
+		res := runCursorWarmTurn(t, b, dir, "task-1", "ses-param-1", "brief-v1", "gpt-6.3-astra-low")
+		if res.Status != "failed" || res.ResumeRejected || res.SessionID != "ses-param-1" {
+			t.Fatalf("resumed result = %+v, want explicit failure preserving ses-param-1", res)
+		}
+		if _, err := os.Stat(coldArgs); err == nil {
+			t.Fatal("resumed ACP session must not fall back to print")
+		}
+		reqData, _ := os.ReadFile(requests)
+		if strings.Contains(string(reqData), "session/prompt") {
+			t.Fatalf("ACP must not prompt when model currentValue is missing: %q", string(reqData))
+		}
+	})
+
+	t.Run("cross-parameter drift in final snapshot fails closed before prompt", func(t *testing.T) {
+		for _, resumeID := range []string{"", "ses-param-1"} {
+			name := "fresh falls back to print"
+			if resumeID != "" {
+				name = "resumed fails preserving session id"
+			}
+			t.Run(name, func(t *testing.T) {
+				dir := t.TempDir()
+				spawnLog := filepath.Join(dir, "spawns.log")
+				requests := filepath.Join(dir, "requests.log")
+				coldArgs := filepath.Join(dir, "cold-args")
+				flags := filepath.Join(dir, "flags")
+				if err := os.MkdirAll(flags, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(flags, "fast-reverts-reasoning"), []byte("1"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				fakeCursor := filepath.Join(dir, "cursor-agent")
+				writeTestExecutable(t, fakeCursor, []byte(fakeCursorParameterizedWarmScript(spawnLog)))
+
+				pool := newCursorWarmTestPool(t)
+				b := newCursorWarmBackend(t, fakeCursor, pool, map[string]string{
+					"CURSOR_REQUESTS_FILE": requests,
+					"CURSOR_FLAGS_DIR":     flags,
+					"COLD_ARGS":            coldArgs,
+				}, "task-1", "mat_t1")
+				res := runCursorWarmTurn(t, b, dir, "task-1", resumeID, "brief-v1", "gpt-6.3-astra-low-fast")
+				if resumeID == "" {
+					if res.Status != "completed" {
+						t.Fatalf("fresh result = %+v, want print fallback completed", res)
+					}
+					if _, err := os.Stat(coldArgs); err != nil {
+						t.Fatalf("expected print fallback on final config mismatch, got %v", err)
+					}
+					if pool.Len() != 0 {
+						t.Fatalf("pool.Len() = %d, want 0", pool.Len())
+					}
+				} else {
+					if res.Status != "failed" || res.ResumeRejected || res.SessionID != resumeID {
+						t.Fatalf("resumed result = %+v, want explicit failure preserving %q", res, resumeID)
+					}
+					if _, err := os.Stat(coldArgs); err == nil {
+						t.Fatal("resumed ACP session must not fall back to print")
+					}
+				}
+				reqData, _ := os.ReadFile(requests)
+				if strings.Contains(string(reqData), "session/prompt") {
+					t.Fatalf("ACP must not prompt after cross-parameter drift: %q", string(reqData))
+				}
+			})
+		}
+	})
+}
