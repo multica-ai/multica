@@ -19,6 +19,8 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
 const (
@@ -58,7 +60,7 @@ func setupBotSwap(t *testing.T) (context.Context, *pgxpool.Pool, *InstallationSe
 		_, _ = pool.Exec(ctx, `DELETE FROM channel_outbound_card_message WHERE chat_session_id = $1`, wcSwapChat)
 		_, _ = pool.Exec(ctx, `DELETE FROM channel_installation WHERE config->>'app_id' = ANY($1)`,
 			[]string{wcSwapBotA, wcSwapBotB})
-		_, _ = pool.Exec(ctx, `DELETE FROM workspace WHERE id = $1`, wcSwapWS)
+		_, _ = pool.Exec(ctx, testutil.DeleteWorkspaceByID, wcSwapWS)
 	}
 	clean()
 	exec := func(q string, args ...any) {

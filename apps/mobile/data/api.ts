@@ -7,7 +7,7 @@
  * runtime coupling. Zod schemas + fallbacks are imported from
  * @multica/core/api/schemas (pure data, on the mobile sharing whitelist).
  *
- * Design checklist (apps/mobile/CLAUDE.md "Lessons → ApiClient capability list"):
+ * Design checklist:
  *   1. Zod parseWithFallback for endpoints with schemas (drift defense)
  *   2. onUnauthorized callback on 401 (auto sign-out, avoids retry loops)
  *   3. X-Request-ID per request + structured logger (debug + tracing)
@@ -57,6 +57,7 @@ import type {
   UpdateMeRequest,
   UpdateProjectRequest,
   User,
+  WorkflowHandoffPreview,
   Workspace,
   WorkspaceSubscriptionSummary,
 } from "@multica/core/types";
@@ -64,6 +65,7 @@ import {
   AppConfigSchema,
   EMPTY_APP_CONFIG,
   EMPTY_REFRESH_SESSION_RESPONSE,
+  EMPTY_WORKFLOW_HANDOFF_PREVIEW,
   RefreshSessionResponseSchema,
   EMPTY_LIST_ISSUE_STATUSES_RESPONSE,
   EMPTY_LIST_ISSUES_RESPONSE,
@@ -72,6 +74,7 @@ import {
   ListIssuesResponseSchema,
   ListIssueStatusesResponseSchema,
   TimelineEntriesSchema,
+  WorkflowHandoffPreviewSchema,
   WorkspaceSubscriptionSummarySchema,
 } from "@multica/core/api/schemas";
 import type {
@@ -134,7 +137,7 @@ import {
   WorkspaceListSchema,
 } from "./schemas";
 import type { ZodType } from "zod";
-import { getCurrentSlug } from "./workspace-store";
+import { getCurrentSlug, getCurrentWorkspaceId } from "./workspace-store";
 import { parseWithFallback } from "@/lib/parse-response";
 import { createRequestId } from "@/lib/request-id";
 import { buildCommentUpdateBody } from "./revision";
@@ -163,8 +166,7 @@ export interface FileAsset {
   type: string;
 }
 
-/** Web mirrors this from `packages/core/constants/upload.ts`. Mobile keeps
- *  its own copy per the `mirror, don't import` rule in apps/mobile/CLAUDE.md. */
+/** Mirrors `packages/core/constants/upload.ts` locally for mobile. */
 const MAX_FILE_SIZE = 100 * 1024 * 1024;
 
 /** Hard ceiling for every HTTP request. Mobile-specific because iOS may
@@ -237,6 +239,10 @@ class ApiClient {
     const slug = getCurrentSlug();
     if (slug && !headers["X-Workspace-Slug"]) {
       headers["X-Workspace-Slug"] = slug;
+      // The server counts a request against a workspace's rate limit by its
+      // id; the slug still decides which workspace the request acts on.
+      const wsId = getCurrentWorkspaceId();
+      if (wsId) headers["X-Workspace-ID"] = wsId;
     }
 
     // Timeout + caller-signal forwarding.
@@ -572,7 +578,12 @@ class ApiClient {
   ): Promise<MemberWithUser[]> {
     const raw = await this.fetch<unknown>(
       `/api/workspaces/${workspaceId}/members`,
-      { signal: opts?.signal },
+      {
+        signal: opts?.signal,
+        // Without it the server leaves guests out of the list, and useIsGuest
+        // could not recognize a guest. Mirrors protocol.AppCapabilityWorkspaceGuestsV1.
+        headers: { "X-Client-Capabilities": "workspace-guests-v1" },
+      },
     );
     return parseWithFallback(raw, MemberListSchema, EMPTY_MEMBER_LIST, {
       endpoint: "listMembers",
@@ -649,6 +660,9 @@ class ApiClient {
       `/api/issues${qs ? `?${qs}` : ""}`,
       { signal: opts?.signal },
     );
+    if (params?.created_by_user_id && (!raw || typeof raw !== "object" || !("created_by_user_id" in raw) || raw.created_by_user_id !== params.created_by_user_id)) {
+      return this.listIssues({ ...params, created_by_user_id: undefined, creator_id: params.creator_id ?? params.created_by_user_id }, opts);
+    }
     return parseWithFallback(raw, ListIssuesResponseSchema, EMPTY_LIST_ISSUES_RESPONSE, {
       endpoint: "GET /api/issues",
     });
@@ -658,9 +672,19 @@ class ApiClient {
    *  workspace resolved by the `X-Workspace-Slug` middleware (same as
    *  `listIssues`). Caller passes its own `AbortController.signal` so the
    *  search modal can cancel an in-flight request when the user types
-   *  again — see app/(app)/[workspace]/search.tsx. */
+   *  again — see app/(app)/[workspace]/search.tsx.
+   *  `allow_partial` accepts title and description matches when the comments
+   *  cannot be searched in time; without it that search fails with a 503.
+   *  Only set it where `comments_incomplete` is shown, or where comment
+   *  matches do not matter. */
   async searchIssues(
-    params: { q: string; limit?: number; include_closed?: boolean; offset?: number },
+    params: {
+      q: string;
+      limit?: number;
+      include_closed?: boolean;
+      offset?: number;
+      allow_partial?: boolean;
+    },
     opts?: { signal?: AbortSignal },
   ): Promise<SearchIssuesResponse> {
     const search = new URLSearchParams();
@@ -981,11 +1005,32 @@ class ApiClient {
     );
   }
 
+  async previewWorkflowHandoff(
+    issueId: string,
+    status: string,
+    projectId?: string,
+    opts?: { signal?: AbortSignal },
+  ): Promise<WorkflowHandoffPreview> {
+    const params = new URLSearchParams();
+    if (status) params.set("status", status);
+    if (projectId) params.set("project_id", projectId);
+    return this.fetchValidated(
+      `/api/issues/${issueId}/workflow-handoff?${params.toString()}`,
+      WorkflowHandoffPreviewSchema,
+      EMPTY_WORKFLOW_HANDOFF_PREVIEW,
+      { ...opts, endpoint: "GET /api/issues/{id}/workflow-handoff" },
+    );
+  }
+
   // --- Projects ---
   async listProjects(opts?: {
     signal?: AbortSignal;
+    includeArchived?: boolean;
   }): Promise<ListProjectsResponse> {
-    const raw = await this.fetch<unknown>("/api/projects", {
+    const path = opts?.includeArchived
+      ? "/api/projects?include_archived=true"
+      : "/api/projects";
+    const raw = await this.fetch<unknown>(path, {
       signal: opts?.signal,
     });
     return parseWithFallback(
@@ -1161,7 +1206,7 @@ class ApiClient {
   async sendChatMessage(
     sessionId: string,
     content: string,
-    opts?: { attachmentIds?: string[] },
+    opts?: { attachmentIds?: string[]; queue?: boolean },
   ): Promise<SendChatMessageResponse> {
     // Strict parse — we need task_id + created_at to anchor the optimistic
     // StatusPill. Fallback would silently break the elapsed-time timer.
@@ -1170,7 +1215,16 @@ class ApiClient {
     // server-side `chat.go` back-fills `chat_message_id` on the listed
     // attachments after the message row is inserted (see
     // server/internal/handler/chat.go:410-456).
-    const body: { content: string; attachment_ids?: string[] } = { content };
+    //
+    // `steer` asks the server to add this message to the running reply. The
+    // server decides eligibility (plain text, direct chat, a started reply on
+    // a capable daemon) and queues otherwise; older servers ignore the field
+    // and queue. `queue: true` is the explicit next-turn send. Same contract
+    // as web's `packages/core/api/client.ts`.
+    const body: { content: string; steer: boolean; attachment_ids?: string[] } = {
+      content,
+      steer: opts?.queue !== true,
+    };
     if (opts?.attachmentIds && opts.attachmentIds.length > 0) {
       body.attachment_ids = opts.attachmentIds;
     }
@@ -1323,7 +1377,11 @@ class ApiClient {
     };
     if (this.token) headers["Authorization"] = `Bearer ${this.token}`;
     const slug = getCurrentSlug();
-    if (slug) headers["X-Workspace-Slug"] = slug;
+    if (slug) {
+      headers["X-Workspace-Slug"] = slug;
+      const wsId = getCurrentWorkspaceId();
+      if (wsId) headers["X-Workspace-ID"] = wsId;
+    }
 
     const formData = new FormData();
     // RN's FormData accepts `{ uri, name, type }` as the file value.

@@ -215,17 +215,27 @@ func (o qoderOverrides) validate() error {
 
 // storedQoderOverrides reads an agent's saved execution settings. Skills live
 // in their own table and are counted by the caller when they matter.
-func storedQoderOverrides(agent db.Agent) qoderOverrides {
-	var args []string
-	_ = json.Unmarshal(agent.CustomArgs, &args)
+func (h *Handler) storedQoderOverrides(agent db.Agent) (qoderOverrides, error) {
+	env, err := h.agentCustomEnv(agent)
+	if err != nil {
+		return qoderOverrides{}, err
+	}
+	args, err := h.agentCustomArgs(agent)
+	if err != nil {
+		return qoderOverrides{}, err
+	}
+	mcpConfig, err := h.agentMcpConfig(agent)
+	if err != nil {
+		return qoderOverrides{}, err
+	}
 	return qoderOverrides{
-		customEnv:     len(unmarshalCustomEnv(agent)),
+		customEnv:     len(env),
 		customArgs:    len(args),
-		mcpConfig:     agent.McpConfig,
+		mcpConfig:     mcpConfig,
 		model:         agent.Model.String,
 		thinkingLevel: agent.ThinkingLevel.String,
 		serviceTier:   agent.ServiceTier.String,
-	}
+	}, nil
 }
 
 // rejectQoderOverrides writes a 400 and reports true when the agent runs on

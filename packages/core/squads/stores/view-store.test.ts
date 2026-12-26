@@ -75,7 +75,7 @@ describe("useSquadsViewStore", () => {
     expect(useSquadsViewStore.getState().scope).toBe("mine");
   });
 
-  it("resets to 'mine' when switching to a workspace with no persisted value", async () => {
+  it("resets to no choice when switching to a workspace with no persisted value", async () => {
     localStorage.setItem(
       "multica_squads_view:acme",
       JSON.stringify({ state: { scope: "all" }, version: 0 }),
@@ -89,7 +89,7 @@ describe("useSquadsViewStore", () => {
     setCurrentWorkspace("beta", "ws_b");
     await flush();
     await flush();
-    expect(useSquadsViewStore.getState().scope).toBe("mine");
+    expect(useSquadsViewStore.getState().scope).toBeNull();
     expect(localStorage.getItem("multica_squads_view:acme")).not.toBeNull();
   });
 });

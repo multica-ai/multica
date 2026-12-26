@@ -139,3 +139,23 @@ func TestCloudConnectedClientRejectsUnsafeURL(t *testing.T) {
 		t.Fatalf("New() error = %v, want ErrInvalidConfig", err)
 	}
 }
+
+func TestClientSendsServiceToken(t *testing.T) {
+	workspaceID, memberID := uuid.New(), uuid.New()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got := r.Header.Get("Authorization"); got != "Bearer cloud-secret" {
+			t.Fatalf("Authorization = %q, want the configured service token", got)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"managed":true,"allowed":true}`))
+	}))
+	defer server.Close()
+
+	client, err := New(Config{BaseURL: server.URL, ServiceToken: "cloud-secret"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.ReleaseMember(context.Background(), workspaceID, memberID); err != nil {
+		t.Fatal(err)
+	}
+}

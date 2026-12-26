@@ -334,16 +334,6 @@ func (q *Queries) DeletePendingSourceContextObjectIntents(ctx context.Context, a
 	return items, nil
 }
 
-const deleteSourceContextObjectIntentsByWorkspace = `-- name: DeleteSourceContextObjectIntentsByWorkspace :exec
-DELETE FROM issue_source_context_object_intent
-WHERE workspace_id = $1
-`
-
-func (q *Queries) DeleteSourceContextObjectIntentsByWorkspace(ctx context.Context, workspaceID pgtype.UUID) error {
-	_, err := q.db.Exec(ctx, deleteSourceContextObjectIntentsByWorkspace, workspaceID)
-	return err
-}
-
 const getIssueSourceContextByID = `-- name: GetIssueSourceContextByID :one
 SELECT id, workspace_id, issue_id, origin_task_id, source_issue_id, anchor_comment_id, captured_by_user_id, snapshot_version, snapshot, capture_digest, state, captured_at, attached_at FROM issue_source_context
 WHERE workspace_id = $1
@@ -499,46 +489,6 @@ FOR UPDATE OF isc SKIP LOCKED
 
 func (q *Queries) ListExpiredPendingSourceContextsForCleanup(ctx context.Context, rowLimit int32) ([]IssueSourceContext, error) {
 	rows, err := q.db.Query(ctx, listExpiredPendingSourceContextsForCleanup, rowLimit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []IssueSourceContext{}
-	for rows.Next() {
-		var i IssueSourceContext
-		if err := rows.Scan(
-			&i.ID,
-			&i.WorkspaceID,
-			&i.IssueID,
-			&i.OriginTaskID,
-			&i.SourceIssueID,
-			&i.AnchorCommentID,
-			&i.CapturedByUserID,
-			&i.SnapshotVersion,
-			&i.Snapshot,
-			&i.CaptureDigest,
-			&i.State,
-			&i.CapturedAt,
-			&i.AttachedAt,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listIssueSourceContextsForWorkspace = `-- name: ListIssueSourceContextsForWorkspace :many
-SELECT id, workspace_id, issue_id, origin_task_id, source_issue_id, anchor_comment_id, captured_by_user_id, snapshot_version, snapshot, capture_digest, state, captured_at, attached_at FROM issue_source_context
-WHERE workspace_id = $1
-ORDER BY captured_at ASC
-`
-
-func (q *Queries) ListIssueSourceContextsForWorkspace(ctx context.Context, workspaceID pgtype.UUID) ([]IssueSourceContext, error) {
-	rows, err := q.db.Query(ctx, listIssueSourceContextsForWorkspace, workspaceID)
 	if err != nil {
 		return nil, err
 	}

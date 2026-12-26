@@ -4,6 +4,7 @@ import { memo, useCallback, useMemo, useState } from "react";
 import { Bell, Clock3, TriangleAlert } from "@multica/ui/icons";
 import { useQuery } from "@tanstack/react-query";
 import { ShimmerText } from "@multica/ui/components/common/shimmer-text";
+import { TruncatedTooltip } from "@multica/ui/components/common/truncated-tooltip";
 import {
   HoverCard,
   HoverCardTrigger,
@@ -11,6 +12,7 @@ import {
 } from "@multica/ui/components/ui/hover-card";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { agentTaskSnapshotOptions } from "@multica/core/agents";
+import { squadListOptions } from "@multica/core/workspace/queries";
 import type { AgentTask, IssueWakeupSummaryRow, PausedWakeup } from "@multica/core/types";
 import { pausedWakeupsOptions, workspaceWakeupSummariesOptions } from "@multica/core/issues/wakeups";
 import { cn } from "@multica/ui/lib/utils";
@@ -18,6 +20,7 @@ import type { AvatarSize } from "@multica/ui/lib/avatar-size";
 import { AgentAvatarStack } from "../../agents/components/agent-avatar-stack";
 import { AgentActivityHoverContent } from "../../agents/components/agent-activity-hover-content";
 import { selectIssueTasks, type IssueTaskGroups } from "../surface/activity";
+import { groupExecutionTasksByActor } from "../surface/execution-actors";
 import { useT } from "../../i18n";
 import { useWakeupText } from "./wakeup-presentation";
 
@@ -51,6 +54,11 @@ interface IssueAgentActivityIndicatorProps {
   // Whether hovering opens the activity card. Opt OUT where the card's only
   // incremental information is not worth a popup (Inbox — see below).
   hoverCard?: boolean;
+  /** When the row already renders this actor's avatar (e.g. as assignee in a
+   *  compact right-pane list), suppress the duplicate avatar stack when the
+   *  sole active executor is that same actor, keeping only the status label. */
+  dedupeActorId?: string | null;
+  className?: string;
 }
 
 /**
@@ -95,6 +103,8 @@ export const IssueAgentActivityIndicator = memo(
     issueId,
     size = "xs",
     hoverCard = true,
+    dedupeActorId,
+    className,
   }: IssueAgentActivityIndicatorProps) {
     const { t } = useT("issues");
     const wsId = useWorkspaceId();
@@ -126,20 +136,28 @@ export const IssueAgentActivityIndicator = memo(
       select,
     });
 
-    const { agentIds, opacity } = useMemo(() => {
+    const { data: squads } = useQuery(squadListOptions(wsId));
+    const knownSquadIds = useMemo(
+      () => (squads ? new Set(squads.map((s) => s.id)) : null),
+      [squads],
+    );
+
+    const { agentIds, actors, opacity } = useMemo(() => {
       // Stack heads: prefer running. If 0 running, fall back to queued.
       // Each case is visually distinct (running gets shimmer, queued gets
       // muted text) so the indicator always offers a face to hover.
       const primary =
         groups.running.length > 0 ? groups.running : groups.queued;
       const uniqueAgents = [...new Set(primary.map((t) => t.agent_id))];
+      const grouped = groupExecutionTasksByActor(primary, knownSquadIds);
       return {
         agentIds: uniqueAgents,
+        actors: grouped.map(({ type, id }) => ({ type, id })),
         opacity: (groups.running.length > 0 ? "full" : "half") as
           | "full"
           | "half",
       };
-    }, [groups]);
+    }, [groups, knownSquadIds]);
 
     const wakeupCount = wakeups[0]?.active_count ?? 0;
     const hasTasks = agentIds.length > 0;
@@ -160,17 +178,34 @@ export const IssueAgentActivityIndicator = memo(
         : t(($) => $.agent_activity.status_queued)
       : waitingLabel;
 
+    const hideDuplicateAvatar =
+      !!dedupeActorId &&
+      actors.length === 1 &&
+      actors[0]?.id === dedupeActorId;
+
+    const waitingText = (
+      <span className={cn("max-w-36 truncate text-micro", wakeups[0] ? "text-muted-foreground" : "text-destructive")}>
+        {waitingLabel}
+      </span>
+    );
+
+    // In a row too narrow for everything only the text truncates; the avatars,
+    // icons and counts keep their width, and so do the row's own neighbours.
     const badge = hasTasks ? (
       <>
-        <AgentAvatarStack
-          agentIds={agentIds}
-          size={size}
-          opacity={opacity}
-          max={3}
-        />
+        {!hideDuplicateAvatar && (
+          <AgentAvatarStack
+            agentIds={agentIds}
+            actors={actors}
+            size={size}
+            opacity={opacity}
+            max={3}
+            className="shrink-0"
+          />
+        )}
         <ShimmerText
           active={isRunning}
-          className="text-micro text-muted-foreground"
+          className="truncate text-micro text-muted-foreground"
         >
           {isRunning
             ? t(($) => $.agent_activity.status_running)
@@ -178,13 +213,13 @@ export const IssueAgentActivityIndicator = memo(
         </ShimmerText>
         {wakeupTriggered && (
           <Bell
-            className="size-3 text-muted-foreground"
+            className="size-3 shrink-0 text-muted-foreground"
             aria-label={t(($) => $.wakeups.triggered_by_wakeup)}
           />
         )}
         {wakeupCount > 0 && (
           <span
-            className="inline-flex items-center gap-1 text-micro tabular-nums text-muted-foreground"
+            className="inline-flex shrink-0 items-center gap-1 text-micro tabular-nums text-muted-foreground"
             title={t(($) => $.wakeups.upcoming, { count: wakeupCount })}
           >
             {!wakeupTriggered && <Bell className="size-3" aria-hidden="true" />}
@@ -195,26 +230,34 @@ export const IssueAgentActivityIndicator = memo(
     ) : (
       <>
         {!wakeups[0] ? (
-          <TriangleAlert className="size-3 text-destructive" aria-hidden="true" />
+          <TriangleAlert className="size-3 shrink-0 text-destructive" aria-hidden="true" />
         ) : wakeups[0].kind === "event" ? (
-          <Bell className="size-3 text-muted-foreground" aria-hidden="true" />
+          <Bell className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
         ) : (
-          <Clock3 className="size-3 text-muted-foreground" aria-hidden="true" />
+          <Clock3 className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
         )}
-        <span className={cn("max-w-36 truncate text-micro", wakeups[0] ? "text-muted-foreground" : "text-destructive")}>
-          {waitingLabel}
-        </span>
+        {/* The hover card already spells the wait out. */}
+        {hoverCard ? (
+          waitingText
+        ) : (
+          <TruncatedTooltip content={waitingLabel}>{waitingText}</TruncatedTooltip>
+        )}
         {wakeupCount > 1 && (
-          <span className="text-micro tabular-nums text-muted-foreground">
+          <span className="shrink-0 text-micro tabular-nums text-muted-foreground">
             +{wakeupCount - 1}
           </span>
         )}
       </>
     );
 
+    // A waiting sentence gives up width before its neighbours do. "Working" and
+    // "Queued" say more in less space, so they shrink only as a last resort. The
+    // weight is huge because losing a fraction of a pixel already draws an "…".
+    const shrinkClass = hasTasks ? "min-w-0" : "min-w-0 shrink-[9999]";
+
     if (!hoverCard) {
       return (
-        <span className="inline-flex shrink-0 items-center gap-1">{badge}</span>
+        <span className={cn("inline-flex items-center gap-1", shrinkClass, className)}>{badge}</span>
       );
     }
 
@@ -229,7 +272,11 @@ export const IssueAgentActivityIndicator = memo(
               aria-label={`${label}${wakeupTriggered ? ` · ${t(($) => $.wakeups.triggered_by_wakeup)}` : ""}${wakeupCount ? ` · ${t(($) => $.wakeups.upcoming, { count: wakeupCount })}` : ""}`}
               onFocus={() => setOpen(true)}
               onBlur={() => setOpen(false)}
-              className="inline-flex shrink-0 items-center gap-1 rounded-sm focus-visible:outline-2 focus-visible:outline-ring"
+              className={cn(
+                "inline-flex items-center gap-1 rounded-sm focus-visible:outline-2 focus-visible:outline-ring",
+                shrinkClass,
+                className,
+              )}
             />
           }
         >

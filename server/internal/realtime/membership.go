@@ -121,32 +121,46 @@ func parseMemberRemoval(workspaceID string, raw []byte) (string, bool) {
 	return frame.Payload.UserID, true
 }
 
+func frameContains(raw []byte) func(string) bool {
+	return func(marker string) bool { return bytes.Contains(raw, []byte(marker)) }
+}
+
 func memberRemovalCandidate(raw []byte) bool {
+	return hasMemberRemovalMarker(frameContains(raw))
+}
+
+// The relay holds a string and the hub holds bytes. Scan either in place.
+func hasMemberRemovalMarker(contains func(string) bool) bool {
 	// Require an event prefix, not the actor_type value "member" attached to
 	// ordinary comments and issue updates. A separator escape starts with '\'.
 	// An escaped "member" prefix must contain \u006* (m/e/b) or \u0072
 	// (r). HTML and line-separator escapes in ordinary content do not qualify.
-	return bytes.Contains(raw, []byte("member:")) || bytes.Contains(raw, []byte(`member\`)) ||
-		bytes.Contains(raw, []byte(`\u006`)) || bytes.Contains(raw, []byte(`\u0072`))
+	return contains("member:") || contains(`member\`) || contains(`\u006`) || contains(`\u0072`)
 }
 
 func (h *Hub) stopClient(client *Client, notice []byte, deadline time.Time) {
-	client.stopped.Store(true)
+	firstStop := !client.stopped.Swap(true)
+	// Write the removal notice before removeClient closes client.send: closing
+	// send wakes writePump, which acquires writeMu and calls defer conn.Close()
+	// on return, racing with both TryLock() and WriteMessage() here.
+	if client.conn != nil {
+		if firstStop && len(notice) != 0 && time.Now().Before(deadline) && client.writeMu.TryLock() {
+			client.conn.SetWriteDeadline(deadline)
+			_ = client.conn.WriteMessage(websocket.TextMessage, notice)
+			_ = client.conn.WriteMessage(
+				websocket.CloseMessage,
+				websocket.FormatCloseMessage(websocket.CloseNormalClosure, ""),
+			)
+			client.writeMu.Unlock()
+		}
+		client.conn.Close()
+	}
 	h.removeClient(client)
 	client.closeSend() // a writer may stop before registration completes
 	for range client.send {
 		// Discard queued content, including frames whose writer is doing a
 		// membership lookup concurrently. The writer also checks stopped.
 	}
-	if client.conn == nil {
-		return
-	}
-	if len(notice) != 0 && time.Now().Before(deadline) && client.writeMu.TryLock() {
-		client.conn.SetWriteDeadline(deadline)
-		_ = client.conn.WriteMessage(websocket.TextMessage, notice)
-		client.writeMu.Unlock()
-	}
-	client.conn.Close()
 }
 
 // Capture the bounded batch BEFORE querying membership. A successful lookup

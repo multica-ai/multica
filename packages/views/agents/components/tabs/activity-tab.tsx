@@ -5,6 +5,7 @@ import { forwardRef, memo, useCallback, useMemo, useState } from "react";
 import {
   ArrowUpRight,
   CircleHelp,
+  FileText,
   Hash,
   MessageSquare,
   Workflow,
@@ -20,6 +21,7 @@ import {
 import { Button } from "@multica/ui/components/ui/button";
 import { Skeleton } from "@multica/ui/components/ui/skeleton";
 import { cn } from "@multica/ui/lib/utils";
+import { Spinner } from "@multica/ui/components/ui/spinner";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import type { Agent, AgentTask } from "@multica/core/types";
 import {
@@ -30,10 +32,11 @@ import {
 } from "@multica/core/agents";
 import { api } from "@multica/core/api";
 import { useWorkspaceId } from "@multica/core/hooks";
-import { useWorkspacePaths } from "@multica/core/paths";
+import { useWorkspacePaths, issueRouteRef } from "@multica/core/paths";
 import { issueDetailOptions } from "@multica/core/issues/queries";
 import { AppLink } from "../../../navigation";
 import { TranscriptButton, type TimelineItem } from "../../../common/task-transcript";
+import { useIsCoarsePointer } from "@multica/ui/hooks/use-mobile";
 import { VirtuosoSeed } from "../../../common/virtuoso-seed";
 import { AttributionBadge } from "../../../issues/components/attribution-badge";
 import {
@@ -89,7 +92,9 @@ export function AgentWorkSections({
   agent,
   onViewAll,
   scrollParent,
+  children,
 }: {
+  children?: ReactNode;
   agent: Agent;
   scrollParent: HTMLElement | null;
   /** Opens every issue assigned to this agent. */
@@ -97,7 +102,7 @@ export function AgentWorkSections({
 }) {
   const wsId = useWorkspaceId();
 
-  const { data: snapshot = [] } = useQuery(agentTaskSnapshotOptions(wsId));
+  const { data: snapshot = [], isLoading: snapshotLoading } = useQuery(agentTaskSnapshotOptions(wsId));
   // `isLoading` (pending + fetching, no cached data) is true only on the
   // very first fetch. Once this cache is hydrated the section opens
   // straight into data with no skeleton flash.
@@ -180,12 +185,16 @@ export function AgentWorkSections({
 
   return (
     <>
-      <NowSection tasks={activeTasks} agent={agent} />
+      {snapshotLoading ? (
+        <Skeleton className="h-14 w-full rounded-lg" />
+      ) : (
+        <NowSection tasks={activeTasks} agent={agent} />
+      )}
       <RecentWorkSection
         tasks={recentTasks}
         weekRuns={activityLoading ? null : weekRuns}
         hasMore={hasMoreRecent}
-        loading={isLoadingRecent}
+        loading={isLoadingRecent || snapshotLoading}
         fetchingMore={isFetchingNextPage}
         fetchMoreFailed={isFetchNextPageError}
         onShowMore={() => {
@@ -203,6 +212,7 @@ export function AgentWorkSections({
         scrollParent={scrollParent}
         agent={agent}
       />
+      {!snapshotLoading && !isLoadingRecent && children}
     </>
   );
 }
@@ -383,6 +393,8 @@ function RecentWorkSection({
   const closeTranscript = useCallback((open: boolean) => {
     if (!open) setTranscript(null);
   }, []);
+  // The larger touch targets make the actual row 30px + 16px padding.
+  const rowHeight = useIsCoarsePointer() ? 46 : RECENT_ROW_HEIGHT;
   const renderRow = useCallback((_index: number, task: AgentTask) => (
     <RecentTaskRow task={task} agentName={agent.name} onOpenTranscript={openTranscript} />
   ), [agent.name, openTranscript]);
@@ -414,7 +426,7 @@ function RecentWorkSection({
             <Virtuoso
               data={tasks}
               customScrollParent={scrollParent}
-              defaultItemHeight={RECENT_ROW_HEIGHT}
+              defaultItemHeight={rowHeight}
               initialItemCount={Math.min(RECENT_INITIAL, tasks.length)}
               increaseViewportBy={200}
               components={RECENT_LIST_COMPONENTS}
@@ -426,7 +438,7 @@ function RecentWorkSection({
             <VirtuosoSeed
               data={tasks}
               count={RECENT_INITIAL}
-              estimatedItemHeight={RECENT_ROW_HEIGHT}
+              estimatedItemHeight={rowHeight}
               computeItemKey={recentTaskKey}
               itemContent={renderRow}
             />
@@ -501,9 +513,10 @@ type TimeAgoFn = (dateStr: string) => string;
 function useTaskRowModel(task: AgentTask) {
   const { t } = useT("agents");
   const cfg = taskStatusConfig[task.status] ?? taskStatusConfig.queued!;
+  const paths = useWorkspacePaths();
   const hasIssue = task.issue_id !== "";
   const wsId = useWorkspaceId();
-  const { data: issue } = useQuery({
+  const { data: issue, isLoading: issueLoading } = useQuery({
     ...issueDetailOptions(wsId, task.issue_id),
     enabled: hasIssue,
   });
@@ -520,7 +533,9 @@ function useTaskRowModel(task: AgentTask) {
         ? t(($) => $.tab_body.activity.source_chat_session)
         : task.autopilot_run_id
           ? t(($) => $.tab_body.activity.source_autopilot_run)
-          : t(($) => $.tab_body.activity.source_untracked)
+          : task.doc_id
+            ? t(($) => $.tab_body.activity.source_doc_comment)
+            : t(($) => $.tab_body.activity.source_untracked)
     : null;
   const SourceIcon = hasIssue
     ? Hash
@@ -528,14 +543,18 @@ function useTaskRowModel(task: AgentTask) {
       ? MessageSquare
       : task.autopilot_run_id
         ? Workflow
-        : CircleHelp;
+        : task.doc_id
+          ? FileText
+          : CircleHelp;
   const sourceLabel = hasIssue
     ? t(($) => $.tab_body.activity.source_issue)
     : task.chat_session_id
       ? t(($) => $.tab_body.activity.source_chat)
       : task.autopilot_run_id
         ? t(($) => $.tab_body.activity.source_autopilot)
-        : t(($) => $.tab_body.activity.source_untracked);
+        : task.doc_id
+          ? t(($) => $.tab_body.activity.source_doc)
+          : t(($) => $.tab_body.activity.source_untracked);
   const title =
     issue?.title ??
     (hasIssue
@@ -552,10 +571,16 @@ function useTaskRowModel(task: AgentTask) {
       ? failureReasonLabel(task.failure_reason, t)
       : cancelReasonLabel(task, t);
   const statusLabel = cancellationActorLabel(task, t) ?? taskStatusLabel(task.status, t);
+  const issuePath = paths.issueDetail(issueRouteRef({ id: task.issue_id, identifier: issue?.identifier || task.issue_identifier }));
+  // A wakeup run carries the thread its reply belongs in as
+  // `trigger_comment_id`; that comment did not start the run, so open the issue.
+  const triggerCommentId = task.wakeup_id ? undefined : task.trigger_comment_id;
   return {
     cfg,
     hasIssue,
     issue,
+    issueLoading,
+    issueHref: triggerCommentId ? `${issuePath}#comment-${triggerCommentId}` : issuePath,
     title,
     SourceIcon,
     sourceLabel,
@@ -591,13 +616,12 @@ function TaskTitle({ task, title }: { task: AgentTask; title: string }) {
   );
 }
 
-function OpenIssueIconLink({ issueId }: { issueId: string }) {
+function OpenIssueIconLink({ href }: { href: string }) {
   const { t } = useT("agents");
-  const paths = useWorkspacePaths();
   return (
     <Tooltip>
       <TooltipTrigger
-        render={<AppLink href={paths.issueDetail(issueId)} />}
+        render={<AppLink href={href} />}
         aria-label={t(($) => $.tab_body.activity.open_issue_aria)}
         className={`flex items-center justify-center rounded-xs p-1 text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground ${TOUCH_ACTION_CLASS}`}
       >
@@ -625,9 +649,8 @@ function LiveTaskRow({
 }) {
   const { t } = useT("agents");
   const timeAgo = useTimeAgo();
-  const paths = useWorkspacePaths();
   const [cancelling, setCancelling] = useState(false);
-  const { cfg, hasIssue, issue, title, SourceIcon, sourceLabel, sourceFallback, statusLabel } =
+  const { cfg, hasIssue, issue, issueHref, title, SourceIcon, sourceLabel, sourceFallback, statusLabel } =
     useTaskRowModel(task);
   const Icon = cfg.icon;
   const isRunning = task.status === "running";
@@ -654,27 +677,28 @@ function LiveTaskRow({
   };
 
   return (
-    <div className="group flex items-center gap-3 px-3 py-2.5">
+    <div className="group flex items-center gap-3 p-3">
       <span
         className={cn(
           "flex size-8 shrink-0 items-center justify-center rounded-md",
           isRunning ? "bg-brand/10" : "bg-muted",
         )}
       >
-        <Icon
-          className={cn(
-            "size-4",
-            cfg.color,
-            isRunning && "animate-spin motion-reduce:animate-none",
-          )}
-          aria-hidden="true"
-        />
+        {isRunning ? (
+          <Spinner
+            icon={Icon}
+            aria-hidden="true"
+            className={cn("size-4 motion-reduce:animate-none", cfg.color)}
+          />
+        ) : (
+          <Icon className={cn("size-4", cfg.color)} aria-hidden="true" />
+        )}
       </span>
       <div className="min-w-0 flex-1">
         <div className="flex min-w-0 items-center gap-1.5 text-caption text-muted-foreground">
           <SourceIcon className="size-3 shrink-0 text-faint-foreground" aria-label={sourceLabel} />
-          <span className={cn("shrink-0", issue && "font-mono")}>
-            {issue?.identifier ?? sourceFallback ?? sourceLabel}
+          <span className={cn("shrink-0", (issue || task.issue_identifier) && "font-mono")}>
+            {issue?.identifier ?? (task.issue_identifier || sourceFallback) ?? sourceLabel}
           </span>
           <span aria-hidden="true">·</span>
           <span className={cn("truncate", cfg.color)}>{statusLabel}</span>
@@ -721,7 +745,7 @@ function LiveTaskRow({
         <Button
           variant="outline"
           size="sm"
-          render={<AppLink href={paths.issueDetail(task.issue_id)} />}
+          render={<AppLink href={issueHref} />}
           nativeButton={false}
         >
           {t(($) => $.sections.open)}
@@ -743,7 +767,7 @@ const RecentTaskRow = memo(function RecentTaskRow({
 }) {
   const { t } = useT("agents");
   const timeAgo = useTimeAgo();
-  const { cfg, hasIssue, issue, title, SourceIcon, sourceLabel, failureLabel, statusLabel } =
+  const { cfg, hasIssue, issue, issueLoading, issueHref, title, SourceIcon, sourceLabel, failureLabel, statusLabel } =
     useTaskRowModel(task);
   const Icon = cfg.icon;
 
@@ -756,22 +780,29 @@ const RecentTaskRow = memo(function RecentTaskRow({
   }
 
   return (
-    <div className="group flex min-h-10 items-center gap-3 px-3 py-2 transition-colors hover:bg-accent/40">
+    <div className="group flex min-h-10 items-center gap-2 px-3 py-2 transition-colors sm:gap-3 hover:bg-accent/40">
       <Icon className={cn("size-4 shrink-0", cfg.color)} aria-hidden="true" />
-      {issue ? (
+      {issue || task.issue_identifier ? (
         <span className="shrink-0 font-mono text-caption text-muted-foreground">
-          {issue.identifier}
+          {issue?.identifier ?? task.issue_identifier}
         </span>
       ) : (
         <SourceIcon className="size-3 shrink-0 text-faint-foreground" aria-label={sourceLabel} />
       )}
       <div className="flex min-w-0 flex-1 items-center gap-2">
-        <TaskTitle task={task} title={title} />
+        {issueLoading ? (
+          <Skeleton className="h-3.5 w-3/5" />
+        ) : (
+          <TaskTitle task={task} title={title} />
+        )}
         {/* The localized reason is the whole user-facing explanation here;
             the raw `task.error` (untranslated, with absolute paths, #7411)
             lives in the transcript's Run details instead. */}
         {failureLabel && (
-          <span className="hidden shrink-0 text-caption text-destructive sm:inline">
+          <span
+            className="hidden min-w-0 max-w-[50%] truncate text-caption text-destructive sm:inline"
+            title={failureLabel}
+          >
             {failureLabel}
           </span>
         )}
@@ -792,7 +823,7 @@ const RecentTaskRow = memo(function RecentTaskRow({
         )}
       </span>
       <div className={HOVER_ACTIONS_CLASS}>
-        {hasIssue && <OpenIssueIconLink issueId={task.issue_id} />}
+        {hasIssue && <OpenIssueIconLink href={issueHref} />}
         <TranscriptButton
           task={task}
           agentName={agentName}

@@ -119,30 +119,22 @@ func TestRuntimeAccessGatesQueuedTaskClaims(t *testing.T) {
 			}
 			q := db.New(fixture.pool)
 
-			candidates, err := q.ListQueuedClaimCandidatesByRuntime(ctx, fixture.runtimeID)
+			candidates, err := q.ListClaimCandidateAgents(ctx, []pgtype.UUID{fixture.runtimeID})
 			if err != nil {
-				t.Fatalf("list singular candidates: %v", err)
-			}
-			batchCandidates, err := q.ListQueuedClaimCandidatesByRuntimes(ctx, []pgtype.UUID{fixture.runtimeID})
-			if err != nil {
-				t.Fatalf("list batch candidates: %v", err)
+				t.Fatalf("list candidate agents: %v", err)
 			}
 			wantCandidates := 0
 			if tt.wantClaim {
 				wantCandidates = 1
 			}
 			if len(candidates) != wantCandidates {
-				t.Fatalf("singular candidates = %d, want %d", len(candidates), wantCandidates)
-			}
-			if len(batchCandidates) != wantCandidates {
-				t.Fatalf("batch candidates = %d, want %d", len(batchCandidates), wantCandidates)
+				t.Fatalf("candidate agents = %d, want %d", len(candidates), wantCandidates)
 			}
 
 			claimed, err := q.ClaimAgentTask(ctx, db.ClaimAgentTaskParams{
 				AgentID:          fixture.agentID,
 				RuntimeID:        fixture.runtimeID,
 				PrepareLeaseSecs: 60,
-				RuntimeStaleSecs: RuntimeClaimFreshnessSeconds,
 			})
 			if !tt.wantClaim {
 				if !errors.Is(err, pgx.ErrNoRows) {
@@ -195,10 +187,10 @@ func TestRuntimeAccessGatesStaleDispatchReclaim(t *testing.T) {
 			}
 			q := db.New(fixture.pool)
 			params := db.ReclaimStaleDispatchedTaskForRuntimeParams{
-				RuntimeID:         fixture.runtimeID,
-				PrepareLeaseSecs:  60,
-				ClaimRecoverySecs: 30,
-				RuntimeStaleSecs:  RuntimeClaimFreshnessSeconds,
+				RuntimeID:          fixture.runtimeID,
+				PrepareLeaseSecs:   60,
+				ClaimRecoverySecs:  30,
+				DeliveryWindowSecs: DispatchDeliveryWindow.Seconds(),
 			}
 			reclaimed, err := q.ReclaimStaleDispatchedTaskForRuntime(ctx, params)
 			if !tt.wantReclaim {
@@ -224,11 +216,11 @@ func TestRuntimeAccessGatesStaleDispatchReclaim(t *testing.T) {
 				t.Fatalf("reset stale dispatch: %v", err)
 			}
 			batch, err := q.ReclaimStaleDispatchedTasksForRuntimes(ctx, db.ReclaimStaleDispatchedTasksForRuntimesParams{
-				RuntimeIds:        []pgtype.UUID{fixture.runtimeID},
-				PrepareLeaseSecs:  60,
-				ClaimRecoverySecs: 30,
-				RuntimeStaleSecs:  RuntimeClaimFreshnessSeconds,
-				MaxTasks:          10,
+				RuntimeIds:         []pgtype.UUID{fixture.runtimeID},
+				PrepareLeaseSecs:   60,
+				ClaimRecoverySecs:  30,
+				DeliveryWindowSecs: DispatchDeliveryWindow.Seconds(),
+				MaxTasks:           10,
 			})
 			if err != nil {
 				t.Fatalf("batch reclaim: %v", err)
@@ -364,7 +356,7 @@ func TestClaimTasksForRuntimesKeepsOwnerlessPrivateAgentClaimable(t *testing.T) 
 	}
 	svc := NewTaskService(db.New(fixture.pool), fixture.pool, nil, events.New())
 
-	claimed, err := svc.ClaimTasksForRuntimes(ctx, []pgtype.UUID{fixture.runtimeID}, 1)
+	claimed, _, err := svc.ClaimTasksForRuntimes(ctx, []pgtype.UUID{fixture.runtimeID}, 1)
 	if err != nil {
 		t.Fatalf("claim tasks: %v", err)
 	}

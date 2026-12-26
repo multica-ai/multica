@@ -79,7 +79,9 @@ func NextOccurrencesUTC(cronExpr, timezone string, after, until time.Time) ([]ti
 	untilLocal := until.In(loc)
 	for len(out) < hardCap {
 		next := sched.Next(cursor)
-		if next.After(untilLocal) {
+		// robfig reports "no further occurrence" (e.g. "0 0 30 2 *") as the
+		// zero time, which would otherwise pass the until check.
+		if next.IsZero() || next.After(untilLocal) {
 			break
 		}
 		out = append(out, next.UTC())
@@ -108,6 +110,18 @@ func ComputeNextRun(cronExpr, timezone string) (time.Time, error) {
 	return NextOccurrenceAfterUTC(cronExpr, timezone, time.Now())
 }
 
+// CronFiresOnHourOrHalfHour reports whether cronExpr's minute field includes
+// minute 0 or 30, the minutes schedules are commonly written for (MUL-11402). An
+// expression that does not parse reports false.
+func CronFiresOnHourOrHalfHour(cronExpr string) bool {
+	sched, _, err := parseCronSchedule(cronExpr, "UTC")
+	if err != nil {
+		return false
+	}
+	s, ok := sched.(wallClockSchedule)
+	return ok && s.spec.Minute&(1<<0|1<<30) != 0
+}
+
 // ValidateTimezone returns an error if the timezone string is not recognized.
 func ValidateTimezone(timezone string) error {
 	_, err := time.LoadLocation(timezone)
@@ -134,5 +148,115 @@ func parseCronSchedule(cronExpr, timezone string) (cron.Schedule, *time.Location
 	if err != nil {
 		return nil, nil, fmt.Errorf("invalid timezone %q: %w", timezone, err)
 	}
-	return sched, loc, nil
+	spec, ok := sched.(*cron.SpecSchedule)
+	if !ok {
+		return sched, loc, nil
+	}
+	if spec.Location != time.Local {
+		// A TZ= prefix already overrides the timezone argument inside robfig.
+		// Evaluate in that zone directly so the DST handling below sees the
+		// zone the schedule actually runs in.
+		loc, spec.Location = spec.Location, time.Local
+	}
+	return wallClockSchedule{spec: spec, fixedTime: hasFixedTime(cronExpr)}, loc, nil
+}
+
+// wallClockSchedule gives a parsed spec cron(8) behaviour across daylight
+// saving changes. robfig steps through absolute time, so on its own a
+// fixed-time entry such as "30 1 * * *" fires twice when clocks go back over
+// 01:30 and not at all when they jump past 02:30. For entries whose minute
+// and hour fields are both fixed, a repeated wall time fires once (the first
+// time it occurs) and a skipped wall time fires at the moment clocks jump.
+// Entries with "*" in the minute or hour field follow elapsed time, as in
+// cron(8), so an hourly schedule still runs every real hour.
+type wallClockSchedule struct {
+	spec      *cron.SpecSchedule
+	fixedTime bool
+}
+
+func (s wallClockSchedule) Next(t time.Time) time.Time {
+	loc := t.Location()
+	// robfig starts the five-year search at the first whole second after t.
+	yearLimit := t.Truncate(time.Second).Add(time.Second).Year() + 5
+
+	for start, after := t, t; start.Year() <= yearLimit; {
+		end := spanEnd(start)
+		_, seconds := start.Zone()
+		offset := time.Duration(seconds) * time.Second
+		if repeatEnd, ok := repeatedSpanEnd(start); s.fixedTime && ok {
+			// Fixed schedules fire only once. Wildcards match both occurrences.
+			if beforeFirst := repeatEnd.Add(-time.Second); beforeFirst.After(after) {
+				after = beforeFirst
+			}
+		}
+
+		// Within this span, wall time is absolute time plus a fixed offset.
+		// Let robfig match those calendar fields in UTC so its hour and day
+		// steps cannot skip a date when the real clock moves by part of an hour.
+		wall := s.spec.Next(after.UTC().Add(offset))
+		if wall.IsZero() {
+			return time.Time{}
+		}
+		next := wall.Add(-offset).In(loc)
+		if end.IsZero() || next.Before(end) {
+			if next.Year() <= yearLimit {
+				return next
+			}
+			break
+		}
+		if end.Year() > yearLimit {
+			break
+		}
+
+		_, nextSeconds := end.Zone()
+		jump := time.Duration(nextSeconds-seconds) * time.Second
+		if s.fixedTime && jump > 0 && next.Before(end.Add(jump)) {
+			// Only fixed schedules catch up. Fire at the first valid
+			// instant, which also covers a real match at that instant.
+			return end
+		}
+		// Start the following span inclusively. robfig advances to the
+		// next whole second before looking for a match.
+		start, after = end, end.Add(-time.Second)
+	}
+	return time.Time{}
+}
+
+// spanEnd returns the end of the zone offset span containing t, or zero when
+// the offset never changes again. For years covered only by a zone's TZ rule
+// string, Go's ZoneBounds ends a leap year's last span at December 31 00:00 UTC
+// and keeps returning that instant for the rest of the day. Go starts the next
+// span at January 1 00:00 UTC, so use that instead of an end that never moves
+// past t.
+func spanEnd(t time.Time) time.Time {
+	_, end := t.ZoneBounds()
+	if end.IsZero() || end.After(t) {
+		return end
+	}
+	return time.Date(t.UTC().Year()+1, time.January, 1, 0, 0, 0, 0, time.UTC).In(t.Location())
+}
+
+// repeatedSpanEnd reports whether t falls in the span clocks were set back
+// over, so its wall time already happened under the previous offset, and
+// returns the first instant after that span.
+func repeatedSpanEnd(t time.Time) (time.Time, bool) {
+	start, _ := t.ZoneBounds()
+	if start.IsZero() {
+		return time.Time{}, false
+	}
+	_, before := start.Add(-time.Nanosecond).Zone()
+	_, after := start.Zone()
+	end := start.Add(time.Duration(before-after) * time.Second)
+	return end, t.Before(end)
+}
+
+// hasFixedTime reports whether neither the minute nor the hour field starts
+// with "*", the test cron(8) uses to tell fixed-time jobs from ones that
+// follow elapsed time.
+func hasFixedTime(cronExpr string) bool {
+	fields := strings.Fields(cronExpr)
+	if len(fields) > 0 && (strings.HasPrefix(fields[0], "TZ=") || strings.HasPrefix(fields[0], "CRON_TZ=")) {
+		fields = fields[1:]
+	}
+	return len(fields) >= 2 && !strings.HasPrefix(fields[0], "*") && !strings.HasPrefix(fields[1], "*")
 }

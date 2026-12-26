@@ -23,10 +23,10 @@ Sign in on the web ([multica.ai](https://multica.ai)) or with [Multica Desktop](
 
 ## Connect a computer [#2-connect-a-computer]
 
-Agents execute work on the computers you connect. Open **Runtimes** under **AI Team** in the sidebar:
+Agents execute work on the computers you connect. Open **Runtimes** under **Team** in the sidebar:
 
-- **With Desktop**: Desktop automatically registers this computer as a runtime and detects the installed AI coding tools. For a tool you just installed, click **Refresh** to detect it again.
-- **With Web, or to add another computer**: click **Add** in the top right, choose **Other machine or server**, then run the two commands from the dialog in a terminal on the target computer:
+- **With Desktop**: After sign-in, Desktop connects this computer and registers each supported tool it detects as a separate runtime.
+- **With Web, or to add another computer**: click **Add runtime** in the top right, choose **Other machine or server**, then run the two commands from the dialog in a terminal on the target computer:
 
 <Tabs groupId="os" persist items={["macOS / Linux", "Windows"]}>
 <Tab value="macOS / Linux">
@@ -49,7 +49,9 @@ multica setup
 
 `multica setup` opens a browser to complete sign-in, then leaves the daemon running in the background. Once the daemon is online, the dialog usually detects the computer within a minute.
 
-**Success check**: an online computer appears in the runtime list.
+If the computer has no browser, use `multica setup --remote` for the second command. Open the printed URL on another device, approve sign-in, and paste the one-time code into the original terminal.
+
+**Success check**: The tool appears online under the connected computer.
 
 ![Add a computer dialog: two commands and the waiting-for-detection notice](/images/docs/quickstart-add-computer.webp)
 
@@ -62,7 +64,7 @@ The connection commands differ slightly on self-hosted instances — see the [Se
 
 ## Create an agent [#3-create-an-agent]
 
-Open **Agents** under **AI Team** in the sidebar and click **New agent**. Choose an AI coding tool on the computer you just connected, enter a name, and click **Create agent**. The runtime and the name are the only required fields.
+Open **Agents** under **Team** in the sidebar and click **New agent**. Choose an AI coding tool on the computer you just connected, enter a name, and click **Create agent**. The runtime and the name are the only required fields.
 
 If you would rather not write the configuration yourself, click **Let AI write it** on the configuration page: the Agent Builder asks a few questions and fills it in. This needs the selected runtime to be online. Everything else can be refined later — see [Create and configure an agent](/agents-create).
 
@@ -99,7 +101,7 @@ After submitting, open the issue: the execution log shows the run status, and th
 
 | Symptom | Check first |
 |---|---|
-| No runtime found | Confirm the AI coding tool is installed and runs in a terminal. On Desktop, click **Refresh**; on the CLI path, rerun `multica setup`. |
+| No runtime found | Confirm the tool runs in a terminal and you're signed in. [Check the daemon and tool path](/install-agent-runtime#4-re-detect-and-confirm-the-runtime-is-online). |
 | Runtime shows offline | Keep Desktop open; on the CLI path, run `multica daemon status`, and `multica daemon start` if it is not running. |
 | Issue stays queued | Confirm the runtime the agent uses is online. When a runtime hits its concurrency limit, new runs keep queueing. |
 

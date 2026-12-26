@@ -43,58 +43,39 @@ func conflictMessage(t *testing.T, body map[string]any) string {
 	return msg
 }
 
-// An offline profile-backed instance is the GH #8456 shape: the row the user
-// wants gone, on a machine that is never coming back. The refusal has to tell
-// them it is reclaimed on its own, because that is the whole answer — every
-// other route they could take from here is destructive.
-func TestDeleteAgentRuntime_OfflineProfileInstanceRefusalPointsAtAutoCleanup(t *testing.T) {
+func TestDeleteAgentRuntime_LegacyProfileExplainsMachineBinding(t *testing.T) {
 	if testHandler == nil {
 		t.Skip("database not available")
 	}
-	ctx := context.Background()
-
-	runtimeID, _ := createProfileBackedRuntime(t, ctx, "Retired Test Machine")
-	if _, err := testPool.Exec(ctx,
-		`UPDATE agent_runtime SET status = 'offline' WHERE id = $1`, runtimeID); err != nil {
-		t.Fatalf("mark runtime offline: %v", err)
-	}
-
+	runtimeID, profileID := createProfileBackedRuntime(t, context.Background(), "Legacy machine guidance")
+	dbfx.Exec(t, `UPDATE runtime_profile SET daemon_id = NULL WHERE id = $1`, profileID)
+	dbfx.Exec(t, `UPDATE agent_runtime SET status = 'offline' WHERE id = $1`, runtimeID)
+	req := withURLParam(newRequest("DELETE", "/", nil), "runtimeId", runtimeID)
 	w := httptest.NewRecorder()
-	req := newRequest("DELETE", "/api/runtimes/"+runtimeID, nil)
-	req = withURLParam(req, "runtimeId", runtimeID)
 	testHandler.DeleteAgentRuntime(w, req)
-
 	if w.Code != http.StatusConflict {
-		t.Fatalf("expected 409, got %d: %s", w.Code, w.Body.String())
+		t.Fatalf("status=%d: %s", w.Code, w.Body.String())
 	}
 	body := decodeConflict(t, w)
 	msg := conflictMessage(t, body)
+	if !strings.Contains(msg, "choose the machine") || strings.Contains(msg, "automatically after") {
+		t.Fatalf("incorrect legacy guidance: %s", msg)
+	}
+	if body["requires_machine_binding"] != true || body["auto_cleanup_after_days"] != float64(0) {
+		t.Fatalf("cleanup contract=%v", body)
+	}
+}
 
-	if got, _ := body["code"].(string); got != "runtime_profile_instance_delete_unsupported" {
-		t.Fatalf("code changed, installed clients branch on it: %q", got)
+func TestDeleteAgentRuntime_OtherMembersLegacyCopyCanBeRetired(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
 	}
-	if !strings.Contains(msg, "automatically") {
-		t.Fatalf("refusal must say the row is reclaimed automatically, got: %s", msg)
-	}
-	if !strings.Contains(msg, "Retired Test Machine Profile") {
-		t.Fatalf("refusal must name the owning profile, got: %s", msg)
-	}
-	// The old advice. Sending a user to a workspace-wide delete to clean up one
-	// machine is the defect; a message may mention the profile's blast radius,
-	// but must not recommend it as the fix.
-	if strings.Contains(msg, "delete its runtime profile instead") {
-		t.Fatalf("refusal still recommends deleting the shared profile: %s", msg)
-	}
-
-	if got, _ := body["auto_cleanup_after_days"].(float64); int(got) != service.OfflineRuntimeTTLDays() {
-		t.Fatalf("auto_cleanup_after_days = %v, want %d", got, service.OfflineRuntimeTTLDays())
-	}
-	if got, _ := body["runtime_status"].(string); got != "offline" {
-		t.Fatalf("runtime_status = %q, want offline", got)
-	}
-	if got, _ := body["profile_name"].(string); got != "Retired Test Machine Profile" {
-		t.Fatalf("profile_name = %q", got)
-	}
+	runtimeID, profileID := createProfileBackedRuntime(t, context.Background(), "Legacy other member")
+	creator := dbfx.User(t, "Another creator", "legacy-creator-"+profileID+"@example.com")
+	dbfx.Exec(t, `UPDATE runtime_profile SET daemon_id = NULL, created_by = $2 WHERE id = $1`, profileID, creator)
+	dbfx.Exec(t, `UPDATE agent_runtime SET status = 'offline' WHERE id = $1`, runtimeID)
+	req := withURLParam(newRequest("DELETE", "/", nil), "runtimeId", runtimeID)
+	testutil.Call(t, testHandler.DeleteAgentRuntime, req).Want(http.StatusOK)
 }
 
 // Online is the one case where waiting is not the answer — the daemon would
@@ -152,11 +133,31 @@ func TestUnbindAgentsAndDeleteRuntime_ProfileInstanceRefusalCarriesGuidance(t *t
 	}
 	body := decodeConflict(t, w)
 	msg := conflictMessage(t, body)
-	if !strings.Contains(msg, "automatically") {
-		t.Fatalf("cascade refusal must carry the same guidance, got: %s", msg)
+
+	if got, _ := body["code"].(string); got != "runtime_profile_instance_delete_unsupported" {
+		t.Fatalf("code changed, installed clients branch on it: %q", got)
 	}
+	if !strings.Contains(msg, "automatically") {
+		t.Fatalf("refusal must say the row is reclaimed automatically, got: %s", msg)
+	}
+	if !strings.Contains(msg, "Cascade Guidance Machine Profile") {
+		t.Fatalf("refusal must name the owning profile, got: %s", msg)
+	}
+	// The old advice. Sending a user to a workspace-wide delete to clean up one
+	// machine is the defect; a message may mention the profile's blast radius,
+	// but must not recommend it as the fix.
+	if strings.Contains(msg, "delete its runtime profile instead") {
+		t.Fatalf("refusal still recommends deleting the shared profile: %s", msg)
+	}
+
 	if got, _ := body["auto_cleanup_after_days"].(float64); int(got) != service.OfflineRuntimeTTLDays() {
-		t.Fatalf("auto_cleanup_after_days = %v", got)
+		t.Fatalf("auto_cleanup_after_days = %v, want %d", got, service.OfflineRuntimeTTLDays())
+	}
+	if got, _ := body["runtime_status"].(string); got != "offline" {
+		t.Fatalf("runtime_status = %q, want offline", got)
+	}
+	if got, _ := body["profile_name"].(string); got != "Cascade Guidance Machine Profile" {
+		t.Fatalf("profile_name = %q", got)
 	}
 }
 
@@ -332,17 +333,15 @@ func createSystemFixtureAgent(t *testing.T, ctx context.Context, runtimeID, name
 		t.Fatalf("insert system fixture agent (%s): %v", systemKey, err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent WHERE id = $1`, agentID)
+		testPool.Exec(context.Background(), testutil.DeleteAgentByID, agentID)
 	})
 	return agentID
 }
 
-// Mika cannot be archived — the archive endpoint rejects any agent carrying a
-// system_key — but it CAN be rebound, so the generic "reassign or archive them"
-// clause is wrong for it in both directions: half of it is impossible and the
-// half that works needs a destination the generic wording never gives. The
-// refusal has to carry Mika's own path instead. Capability itself is asserted
-// against the real endpoints in TestMikaRemedyMatchesWhatMikaCanDo.
+// Mika can be archived or rebound, but for a profile delete the rebind needs a
+// destination the generic "reassign or archive them" wording never gives, so
+// the refusal carries Mika's own path. Capability itself is asserted against
+// the real endpoints in TestMikaRemedyMatchesWhatMikaCanDo.
 func TestDeleteRuntimeProfile_MikaBlockerGetsItsOwnRemedy(t *testing.T) {
 	if testHandler == nil {
 		t.Skip("database not available")
@@ -359,12 +358,11 @@ func TestDeleteRuntimeProfile_MikaBlockerGetsItsOwnRemedy(t *testing.T) {
 	if strings.Contains(msg, "can be reassigned or archived") || strings.Contains(msg, "Reassign or archive them first.") {
 		t.Fatalf("the generic reassign-or-archive clause does not apply to Mika: %s", msg)
 	}
-	if !strings.Contains(msg, "cannot be archived") {
-		t.Fatalf("refusal must still say Mika cannot be archived, got: %s", msg)
+	if !strings.Contains(msg, "Mika can be archived") {
+		t.Fatalf("refusal must say Mika can be archived, got: %s", msg)
 	}
-	// The other half: Mika IS movable, and saying otherwise tells an owner who
-	// could fix this in one edit to give up. Scoped for a profile delete —
-	// moving Mika to a sibling runtime of the same profile would not help.
+	// Scoped for a profile delete — moving Mika to a sibling runtime of the
+	// same profile would not help.
 	if !strings.Contains(msg, "a runtime that this profile does not provide") {
 		t.Fatalf("refusal must point at the rebind that actually clears this, got: %s", msg)
 	}
@@ -385,9 +383,9 @@ func TestDeleteRuntimeProfile_MikaBlockerGetsItsOwnRemedy(t *testing.T) {
 	}
 }
 
-// With both an ordinary agent and Mika present each needs its own clause: the
-// user agent is archivable, Mika is not, and collapsing them loses one or the
-// other. A hidden builder carrier on the same runtime is not a blocker at all
+// With both an ordinary agent and Mika present each needs its own clause:
+// Mika's rebind needs a destination the generic clause does not give. A hidden
+// builder carrier on the same runtime is not a blocker at all
 // (GH #9762), so it must not be counted, named, or given a remedy.
 func TestDeleteRuntimeProfile_MixedBlockersGiveEachItsOwnRemedy(t *testing.T) {
 	if testHandler == nil {
@@ -406,8 +404,8 @@ func TestDeleteRuntimeProfile_MixedBlockersGiveEachItsOwnRemedy(t *testing.T) {
 	msg := conflictMessage(t, body)
 
 	for _, want := range []string{
-		"not marked as built into Multica can be reassigned or archived",
-		"Mika is built into Multica, so it cannot be archived",
+		"Reassign or archive them first.",
+		"Mika can be archived, or moved",
 	} {
 		if !strings.Contains(msg, want) {
 			t.Fatalf("mixed refusal missing %q, got: %s", want, msg)
@@ -493,8 +491,8 @@ func TestDeleteAgentRuntime_OfflineInstanceHeldByMikaGetsMikasOwnRemedy(t *testi
 	if strings.Contains(msg, "can be reassigned or archived") || strings.Contains(msg, "Reassign or archive them first.") {
 		t.Fatalf("the generic reassign-or-archive clause does not apply to Mika: %s", msg)
 	}
-	if !strings.Contains(msg, "cannot be archived") {
-		t.Fatalf("instance refusal must still say Mika cannot be archived, got: %s", msg)
+	if !strings.Contains(msg, "Mika can be archived") {
+		t.Fatalf("instance refusal must say Mika can be archived, got: %s", msg)
 	}
 	if !strings.Contains(msg, "bind it to another runtime") {
 		t.Fatalf("instance refusal must point at the rebind, got: %s", msg)
@@ -521,9 +519,8 @@ func deleteProfileExpectingConflict(t *testing.T, ctx context.Context, profileID
 // The remedies must come from the whole blocker set, not the sample. Sorting
 // puts the sample's contents outside the caller's control, so a class can fall
 // entirely past the cap: twenty ordinary agents that sort first push Mika to
-// position 21, and a message built from the sample would then tell the user to
-// archive all 21 — the exact unactionable instruction this change removes, just
-// deferred until they have worked through the first twenty.
+// position 21, and a message built from the sample would then omit the
+// profile-scoped destination Mika's rebind needs.
 func TestDeleteRuntimeProfile_RemedyCoversBlockersBeyondTheSample(t *testing.T) {
 	if testHandler == nil {
 		t.Skip("database not available")
@@ -541,14 +538,11 @@ func TestDeleteRuntimeProfile_RemedyCoversBlockersBeyondTheSample(t *testing.T) 
 	body := deleteProfileExpectingConflict(t, ctx, profileID)
 	msg := conflictMessage(t, body)
 
-	if !strings.Contains(msg, "Mika is built into Multica") {
+	if !strings.Contains(msg, "Mika can be archived") {
 		t.Fatalf("Mika is blocker #21 and must still be reported, got: %s", msg)
 	}
 	if !strings.Contains(msg, "a runtime that this profile does not provide") {
 		t.Fatalf("the out-of-sample Mika must still get its real remedy, got: %s", msg)
-	}
-	if strings.Contains(msg, "Reassign or archive them first.") {
-		t.Fatalf("the blanket remedy must not cover a Mika the sample never showed: %s", msg)
 	}
 	if got, _ := body["active_agent_count"].(float64); int(got) != maxReportedBlockingAgents+1 {
 		t.Fatalf("active_agent_count = %v", got)
@@ -691,6 +685,11 @@ func TestDeleteAgentRuntime_OfflineInstanceWithUnfinishedTaskDoesNotPromiseClean
 		if strings.Contains(msg, "without any action from you") {
 			t.Errorf("cascade=%v: GC excludes this 8-day-old runtime with a deferred task, but guidance promises cleanup: %s", cascade, msg)
 		}
+		var pinnedTo, status string
+		dbfx.QueryRow(t, `SELECT runtime_id::text, status FROM agent_task_queue WHERE id=$1`, taskID).Scan(&pinnedTo, &status)
+		if pinnedTo != runtimeID || status != "deferred" {
+			t.Fatalf("cascade=%v: refusal changed task: runtime=%s status=%s", cascade, pinnedTo, status)
+		}
 	}
 }
 
@@ -722,7 +721,7 @@ func TestDeleteRuntimeProfile_OtherMembersBuilderDraftDoesNotBlock(t *testing.T)
 	dbfx.Exec(t, `INSERT INTO agent_builder_draft (chat_session_id, workspace_id, draft) VALUES ($1, $2, '{"name":"Saved draft"}'::jsonb)`, session.SessionID, testWorkspaceID)
 	t.Cleanup(func() {
 		testPool.Exec(context.Background(), `DELETE FROM agent_builder_draft WHERE chat_session_id=$1`, session.SessionID)
-		testPool.Exec(context.Background(), `DELETE FROM agent WHERE id=$1`, session.BuilderAgentID)
+		testPool.Exec(context.Background(), testutil.DeleteAgentByID, session.BuilderAgentID)
 	})
 
 	// The admin really cannot reach it, which is why it must not block them.
@@ -826,7 +825,7 @@ func TestDeleteRuntimeProfile_DeletesLeftoverBuilderCarriers(t *testing.T) {
 		t.Cleanup(func() {
 			testPool.Exec(context.Background(), `DELETE FROM agent_builder_draft WHERE chat_session_id=$1`, s.SessionID)
 			testPool.Exec(context.Background(), `DELETE FROM chat_draft_restore WHERE chat_session_id=$1`, s.SessionID)
-			testPool.Exec(context.Background(), `DELETE FROM agent WHERE id=$1`, s.BuilderAgentID)
+			testPool.Exec(context.Background(), testutil.DeleteAgentByID, s.BuilderAgentID)
 		})
 		return s
 	}
@@ -896,16 +895,18 @@ func TestDeleteAgentRuntime_OfflineInstanceMatchesTheRealGCDrainGate(t *testing.
 	runtimeID, _ := createProfileBackedRuntime(t, ctx, "Review Archived Agent Host")
 	otherID := newTestRuntime(t, "Review Original Task Host", "online")
 	agentID := createCascadeFixtureAgent(t, ctx, otherID, "Review Archived Agent")
-	issueID := dbfx.Issue(t, "Review cross-runtime deferred task")
-	taskID := dbfx.Task(t, agentID, testutil.Cols{
-		"runtime_id": otherID, "issue_id": issueID, "status": "deferred",
-		"fire_at": testutil.Raw("now() + interval '30 days'"),
-	})
 	w := httptest.NewRecorder()
 	testHandler.UpdateAgent(w, withURLParam(newRequest("PATCH", "/api/agents/"+agentID, map[string]any{"runtime_id": runtimeID}), "id", agentID))
 	if w.Code != http.StatusOK {
 		t.Fatalf("rebind: %d %s", w.Code, w.Body.String())
 	}
+	// Rebinding also moves deferred work. Seed an outstanding run pinned to
+	// the old machine after that move so only the agent-side drain can see it.
+	issueID := dbfx.Issue(t, "Review cross-runtime deferred task")
+	taskID := dbfx.Task(t, agentID, testutil.Cols{
+		"runtime_id": otherID, "issue_id": issueID, "status": "deferred",
+		"fire_at": testutil.Raw("now() + interval '30 days'"),
+	})
 	// The real archive handler commits archive first and only logs a failure
 	// of its subsequent task-cancellation transaction. It still returns 200.
 	h := *testHandler
@@ -965,12 +966,17 @@ func TestDeleteAgentRuntime_OfflineInstanceMatchesTheRealGCDrainGate(t *testing.
 		if strings.Contains(msg, "without any action from you") {
 			t.Errorf("cascade=%v: actual GC drain count=1, but active_agent_count=%v undrained_task_count=%v: %s", cascade, body["active_agent_count"], body["undrained_task_count"], msg)
 		}
+		var pinnedTo, status string
+		dbfx.QueryRow(t, `SELECT runtime_id::text, status FROM agent_task_queue WHERE id=$1`, taskID).Scan(&pinnedTo, &status)
+		if pinnedTo != otherID || status != "deferred" {
+			t.Fatalf("cascade=%v: refusal changed task: runtime=%s status=%s", cascade, pinnedTo, status)
+		}
 	}
 }
 
 // The Mika clause makes two claims about product capability, and an earlier
-// version of it had the second one backwards — it said Mika could not be moved,
-// which told an owner who could have fixed the block in one edit to give up.
+// version of it had one backwards — it said Mika could not be moved, which told
+// an owner who could have fixed the block in one edit to give up.
 // Both halves are therefore asserted against the real endpoints rather than
 // against anyone's reading of them, so the message cannot drift from the
 // product again. Correction contributed by review.
@@ -984,12 +990,19 @@ func TestMikaRemedyMatchesWhatMikaCanDo(t *testing.T) {
 	target := newTestRuntime(t, "Mika Remedy Target", "online")
 	mikaID := createSystemFixtureAgent(t, ctx, source, "Mika", "user", "mika")
 
-	// Claim 1: Mika cannot be archived.
+	// Claim 1: Mika can be archived (and restored, to test the move below).
 	w := httptest.NewRecorder()
 	testHandler.ArchiveAgent(w, withURLParam(
 		newRequest("POST", "/api/agents/"+mikaID+"/archive", nil), "id", mikaID))
-	if w.Code == http.StatusOK {
-		t.Fatalf("Mika archived successfully; the refusal claims it cannot be: %s", w.Body.String())
+	if w.Code != http.StatusOK {
+		t.Fatalf("archiving Mika failed (%d), but the refusal tells the user to do it: %s",
+			w.Code, w.Body.String())
+	}
+	w = httptest.NewRecorder()
+	testHandler.RestoreAgent(w, withURLParam(
+		newRequest("POST", "/api/agents/"+mikaID+"/restore", nil), "id", mikaID))
+	if w.Code != http.StatusOK {
+		t.Fatalf("restore Mika: %d %s", w.Code, w.Body.String())
 	}
 
 	// Claim 2: Mika can be rebound to another runtime.
@@ -1017,14 +1030,7 @@ func TestMikaRemedyMatchesWhatMikaCanDo(t *testing.T) {
 	w = httptest.NewRecorder()
 	testHandler.DeleteAgentRuntime(w, withURLParam(
 		newRequest("DELETE", "/api/runtimes/"+source, nil), "runtimeId", source))
-	if w.Code != http.StatusConflict {
-		t.Fatalf("expected 409, got %d: %s", w.Code, w.Body.String())
-	}
-	body := decodeConflict(t, w)
-	if got, _ := body["active_agent_count"].(float64); int(got) != 0 {
-		t.Fatalf("after the rebind the source should hold no agents, got %v", got)
-	}
-	if msg := conflictMessage(t, body); strings.Contains(msg, "Mika is built into Multica") {
-		t.Fatalf("Mika moved away but is still named as a blocker: %s", msg)
+	if w.Code != http.StatusOK {
+		t.Fatalf("retire source after rebind: %d %s", w.Code, w.Body.String())
 	}
 }

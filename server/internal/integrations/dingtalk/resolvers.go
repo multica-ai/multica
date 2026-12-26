@@ -115,12 +115,21 @@ func dingtalkVisibleQuoteText(msg channel.InboundMessage) string {
 	if quote == "" {
 		// Older/internal callers may not populate CommandText. Falling back is
 		// safe only when Text has not been reply-enriched and is not media.
-		if msg.ReplyTo != nil || msg.Type == channel.MsgTypeImage {
+		if msg.ReplyTo != nil || isDingTalkMediaType(msg.Type) {
 			return ""
 		}
 		quote = strings.TrimSpace(msg.Text)
 	}
 	return quote
+}
+
+func isDingTalkMediaType(kind channel.MsgType) bool {
+	switch kind {
+	case channel.MsgTypeImage, channel.MsgTypeFile, channel.MsgTypeAudio, channel.MsgTypeVideo:
+		return true
+	default:
+		return false
+	}
 }
 
 // outboundTarget recovers the send target from a chat binding's config, falling
@@ -498,6 +507,7 @@ func (r *sessionBinder) BindMedia(ctx context.Context, p engine.BindMediaParams)
 		IssueCommandText:     p.IssueCommandText,
 		Body:                 p.Body,
 		MediaRefs:            p.MediaRefs,
+		PersistBody:          p.PersistBody,
 	}
 	if richer, ok := r.session.(interface {
 		BindMediaRefsWithResult(context.Context, engine.BindMediaInput) (engine.BindMediaResult, error)

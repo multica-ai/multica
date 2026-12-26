@@ -1,7 +1,7 @@
 "use client";
 
 import type { ReactNode } from "react";
-import { ArrowRight, AtSign, CircleCheck, ListPlus, Users } from "@multica/ui/icons";
+import { ArrowRight, AtSign, CircleCheck, ListPlus, MessageSquare, Users } from "@multica/ui/icons";
 import { useQuery } from "@tanstack/react-query";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useModalStore } from "@multica/core/modals";
@@ -13,7 +13,7 @@ import {
   agentListOptions,
   squadListOptions,
 } from "@multica/core/workspace/queries";
-import { MulticaArcade } from "@multica/ui/components/common/multica-graphics";
+import { MulticaStarRow } from "@multica/ui/components/common/multica-graphics";
 import { Button } from "@multica/ui/components/ui/button";
 import { Skeleton } from "@multica/ui/components/ui/skeleton";
 import { cn } from "@multica/ui/lib/utils";
@@ -35,15 +35,15 @@ export function AgentCreatedPage({ agentId }: { agentId: string }) {
   const squadId = navigation.searchParams.get("squad");
 
   const { data: agent, isLoading } = useQuery(agentDetailOptions(wsId, agentId));
-  const { data: runtimes = [] } = useQuery(runtimeListOptions(wsId));
-  const { data: squads = [] } = useQuery(squadListOptions(wsId));
+  const { data: runtimes = [], isLoading: runtimesLoading } = useQuery(runtimeListOptions(wsId));
+  const { data: squads = [], isLoading: squadsLoading } = useQuery(squadListOptions(wsId));
   const runtime = runtimes.find((item) => item.id === agent?.runtime_id) ?? null;
   const squad = squadId ? squads.find((item) => item.id === squadId) ?? null : null;
   const name = agent?.name ?? "";
   const { data: agents } = useQuery(agentListOptions(wsId));
-  // One arch per active agent, the newest last. Clamped so a tiny workspace
+  // One star per active agent, the newest last. Clamped so a tiny workspace
   // still reads as a row and a huge one still fits the banner.
-  const arches = agents
+  const stars = agents
     ? Math.min(Math.max(agents.filter((item) => !item.archived_at).length, 3), 11)
     : null;
 
@@ -57,13 +57,12 @@ export function AgentCreatedPage({ agentId }: { agentId: string }) {
       <main className="flex min-h-0 flex-1 flex-col overflow-y-auto px-5 py-12">
         <div className="m-auto w-full max-w-xl">
           <div aria-hidden="true" className="relative mb-10 h-36 overflow-hidden rounded-xl bg-multica-ink">
-            {arches && agent ? (
-              <MulticaArcade
-                count={arches}
-                legs={100}
-                rise="join"
+            {stars && agent ? (
+              <MulticaStarRow
+                count={stars}
+                join
                 delay={0.2}
-                className="absolute bottom-0 left-1/2 h-24 w-auto -translate-x-1/2 text-multica-paper/15"
+                className="absolute top-1/2 left-1/2 h-8 w-auto -translate-x-1/2 -translate-y-1/2 text-multica-paper/15"
                 lastClassName="fill-multica-paper"
               />
             ) : null}
@@ -72,7 +71,7 @@ export function AgentCreatedPage({ agentId }: { agentId: string }) {
             {isLoading || !agent ? (
               <Skeleton className="size-14 rounded-full" />
             ) : (
-              <span className="relative">
+              <span className="relative flex">
                 <ActorAvatar
                   actorType="agent"
                   actorId={agent.id}
@@ -91,14 +90,18 @@ export function AgentCreatedPage({ agentId }: { agentId: string }) {
                 ? t(($) => $.creation_studio.done.loading)
                 : t(($) => $.creation_studio.done.title, { name })}
             </h2>
-            {runtime ? (
+            {isLoading || runtimesLoading ? (
+              <Skeleton className="mt-1.5 h-5 w-36" />
+            ) : runtime ? (
               <p className="mt-1.5 text-body text-muted-foreground">
                 {t(($) => $.creation_studio.done.runs_on, {
                   runtime: runtimeDisplayLabel(runtime),
                 })}
               </p>
             ) : null}
-            {squad ? (
+            {squadId && squadsLoading ? (
+              <Skeleton className="mt-3 h-6 w-28 rounded-full" />
+            ) : squad ? (
               <p className="mt-3 rounded-full bg-success/10 px-2.5 py-1 text-caption text-success">
                 {t(($) => $.creation_studio.done.joined_squad, { squad: squad.name })}
               </p>
@@ -120,6 +123,11 @@ export function AgentCreatedPage({ agentId }: { agentId: string }) {
                   assignee_id: agentId,
                 })
               }
+            />
+            <DoneAction
+              icon={MessageSquare}
+              title={t(($) => $.creation_studio.done.chat_title)}
+              href={`${paths.chat()}?agent=${encodeURIComponent(agentId)}`}
             />
             <DoneAction
               icon={AtSign}

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 
 import { useIsNavigating } from "../navigation";
 
@@ -12,24 +13,32 @@ import { useIsNavigating } from "../navigation";
 // vanishing in one frame. The inner sweep is mounted only while navigating
 // (plus the fade-out tail); leaving its `infinite` keyframe animation
 // running while hidden would burn paints on every dashboard view.
+//
+// The tail is timed rather than tied to `transitionend`: a navigation that
+// settles before the fade-in gets going never transitions opacity, so no
+// `transitionend` fires and the sweep would keep running behind opacity 0.
+// One duration drives both the CSS fade and the unmount timer.
+const FADE_MS = UI_MOTION_DURATION.standard * 1000;
+
 export function NavigationProgress() {
   const isNavigating = useIsNavigating();
   const [renderSweep, setRenderSweep] = useState(false);
 
   useEffect(() => {
-    if (isNavigating) setRenderSweep(true);
+    if (isNavigating) {
+      setRenderSweep(true);
+      return;
+    }
+    const timer = setTimeout(() => setRenderSweep(false), FADE_MS);
+    return () => clearTimeout(timer);
   }, [isNavigating]);
 
   return (
     <div
       aria-hidden
       data-visible={isNavigating ? "true" : "false"}
-      onTransitionEnd={(event) => {
-        if (event.propertyName === "opacity" && !isNavigating) {
-          setRenderSweep(false);
-        }
-      }}
-      className="pointer-events-none absolute inset-x-0 top-0 z-50 h-0.5 overflow-hidden opacity-0 transition-opacity duration-200 data-[visible=true]:opacity-100"
+      className="pointer-events-none absolute inset-x-0 top-0 z-50 h-0.5 overflow-hidden opacity-0 transition-opacity data-[visible=true]:opacity-100"
+      style={{ transitionDuration: `${FADE_MS}ms` }}
     >
       {renderSweep && (
         <div

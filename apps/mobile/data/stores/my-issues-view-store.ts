@@ -2,8 +2,7 @@
  * Mobile-only zustand store for the My Issues view (scope + status/priority
  * filters). Mirrors the field shape of web's
  * `packages/core/issues/stores/my-issues-view-store.ts` so the same filter
- * input produces the same visible issue set on both clients (the "same N
- * rule" in apps/mobile/CLAUDE.md). Mobile cannot import core's runtime, so
+ * input produces the same visible issue set on both clients. Mobile cannot import core's runtime, so
  * this is re-implemented locally.
  *
  * Empty filter array = "show all" (matches web's predicate semantics in

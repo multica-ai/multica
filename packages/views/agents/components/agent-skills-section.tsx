@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Loader2, Plus, Settings2, X } from "@multica/ui/icons";
+import { Loader2, Lock, Plus, Settings2, X } from "@multica/ui/icons";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import type { Agent } from "@multica/core/types";
@@ -12,6 +12,11 @@ import {
   workspaceKeys,
 } from "@multica/core/workspace/queries";
 import { cn } from "@multica/ui/lib/utils";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@multica/ui/components/ui/tooltip";
 import { SkillIcon } from "../../skills/lib/skill-icon";
 import {
   ObjectSection,
@@ -95,8 +100,14 @@ export function AgentSkillsSection({
                   paused && "text-muted-foreground",
                 )}
               >
-                <SkillIcon className="size-3.5 shrink-0 text-muted-foreground" />
-                <span className="min-w-0 truncate">{skill.name}</span>
+                {skill.restricted ? (
+                  <RestrictedSkillName name={skill.name} />
+                ) : (
+                  <>
+                    <SkillIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                    <span className="min-w-0 truncate">{skill.name}</span>
+                  </>
+                )}
                 {canEdit ? (
                   <button
                     type="button"
@@ -121,5 +132,28 @@ export function AgentSkillsSection({
       )}
       <SkillAddDialog agent={agent} open={showAdd} onOpenChange={setShowAdd} />
     </ObjectSection>
+  );
+}
+
+/** A skill on the agent that this viewer can't open: name only. */
+function RestrictedSkillName({ name }: { name: string }) {
+  const { t } = useT("agents");
+  const hint = t(($) => $.tab_body.skills.restricted_hint);
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <span
+            tabIndex={0}
+            aria-label={`${name}. ${hint}`}
+            className="flex min-w-0 items-center gap-1.5 rounded-sm text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <Lock className="size-3.5 shrink-0" aria-hidden="true" />
+            <span className="min-w-0 truncate">{name}</span>
+          </span>
+        }
+      />
+      <TooltipContent>{hint}</TooltipContent>
+    </Tooltip>
   );
 }

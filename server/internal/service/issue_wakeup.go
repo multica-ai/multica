@@ -8,10 +8,12 @@ import (
 	"log/slog"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/dbreader"
 	"github.com/multica-ai/multica/server/internal/issuestatus"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -23,6 +25,11 @@ import (
 var ErrWakeupInput = errors.New("invalid wakeup")
 var ErrWakeupConflict = errors.New("wakeup changed; refresh and retry")
 var ErrWakeupForbidden = errors.New("wakeup permission denied")
+
+// ErrWakeupAgentNotInvocable is the ErrWakeupForbidden case where the rule's
+// agent is missing, archived, has no runtime, or may not be run by the member,
+// so a client can point the user at the agent instead of at the rule.
+var ErrWakeupAgentNotInvocable = fmt.Errorf("%w: the agent cannot be run", ErrWakeupForbidden)
 
 // WakeupEventTypes is independent of plugin availability. These facts have
 // transactional capture into matching receipts, including non-HTTP writers.
@@ -103,7 +110,10 @@ func (s *IssueWakeupService) Expiry(in *WakeupInput, now time.Time) (pgtype.Time
 	return pgtype.Timestamptz{Time: at, Valid: true}, pgtype.Int8{}, nil
 }
 
-type IssueWakeupService struct{ Tasks *TaskService }
+type IssueWakeupService struct {
+	Tasks              *TaskService
+	blockersBackfilled atomic.Bool
+}
 
 func (s *IssueWakeupService) Validate(in *WakeupInput, now time.Time) (pgtype.Timestamptz, error) {
 	bad := func(msg string) (pgtype.Timestamptz, error) {
@@ -274,6 +284,13 @@ type WakeupEnableInput struct {
 	Rearm    bool       `json:"rearm,omitempty"`
 }
 
+type WakeupRestoreInput struct {
+	Revision int64 `json:"revision"`
+}
+
+// wakeupRestoreWindow is how long a cancel can be undone, as for chat wakeups.
+const wakeupRestoreWindow = chatWakeupRestoreWindow
+
 type WakeupInstructionInput struct {
 	Instruction         string `json:"instruction"`
 	ExpectedInstruction string `json:"expected_instruction"`
@@ -318,7 +335,7 @@ func (s *IssueWakeupService) EditInstruction(ctx context.Context, issueID, id, m
 	}
 	agent, err := q.GetAgentInWorkspace(ctx, db.GetAgentInWorkspaceParams{ID: w.AgentID, WorkspaceID: issue.WorkspaceID})
 	if err != nil {
-		return ErrWakeupForbidden
+		return ErrWakeupAgentNotInvocable
 	}
 	if err = s.authorize(ctx, q, issue.WorkspaceID, member, agent); err != nil {
 		return err
@@ -330,7 +347,13 @@ func (s *IssueWakeupService) EditInstruction(ctx context.Context, issueID, id, m
 	if err != nil {
 		return err
 	}
-	return tx.Commit(ctx)
+	if err = tx.Commit(ctx); err != nil {
+		return err
+	}
+	if in.Instruction != w.Instruction {
+		s.publishWakeupChanged(w.WorkspaceID, w.IssueID)
+	}
+	return nil
 }
 
 // Enable reads the configuration under Save's locks; clients never round-trip
@@ -465,7 +488,7 @@ func (s *IssueWakeupService) save(ctx context.Context, issueID, member, source, 
 	}
 	agent, err := q.GetAgentInWorkspace(ctx, db.GetAgentInWorkspaceParams{ID: agentID, WorkspaceID: issue.WorkspaceID})
 	if err != nil {
-		return out, ErrWakeupForbidden
+		return out, ErrWakeupAgentNotInvocable
 	}
 	if err = s.authorize(ctx, q, issue.WorkspaceID, member, agent); err != nil {
 		return out, err
@@ -583,7 +606,7 @@ func (s *IssueWakeupService) save(ctx context.Context, issueID, member, source, 
 		}
 	}
 	var activities []wakeupActivity
-	if !existingID.Valid {
+	if !existingID.Valid || enable != nil {
 		actorType, actorID := "member", member
 		if source.Valid {
 			var agentID pgtype.UUID
@@ -591,44 +614,59 @@ func (s *IssueWakeupService) save(ctx context.Context, issueID, member, source, 
 				actorType, actorID = "agent", agentID
 			}
 		}
-		created, e := recordWakeupActivity(ctx, q, out, wakeupActivityCreated, actorType, actorID, nil)
+		action := wakeupActivityCreated
+		if enable != nil {
+			action = wakeupActivityEnabled
+		}
+		act, e := recordWakeupActivity(ctx, q, out, action, actorType, actorID, nil)
 		if e != nil {
 			return out, e
 		}
-		activities = append(activities, created)
+		activities = append(activities, act)
 	}
 	// Subscribe and inspect the concrete source under the same row lock. This
 	// closes the already-terminal race even if the caller exits immediately.
-	if filterTask.Valid && slices.Contains([]string{"completed", "failed", "cancelled"}, target.Status) && slices.Contains(in.EventTypes, eventcontract.TaskEvent(target.Status)) {
-		payload, _ := json.Marshal(map[string]any{
-			"event_id": util.UUIDToString(target.ID) + ":" + target.Status, "event_type": eventcontract.TaskEvent(target.Status), "version": 1,
-			"occurred_at": target.CompletedAt, "observed_at": now, "registration_snapshot": true,
-			"workspace_id": util.UUIDToString(issue.WorkspaceID), "issue_id": util.UUIDToString(issue.ID),
-			"task_id": util.UUIDToString(target.ID), "source_task_id": util.UUIDToString(target.ID), "status": target.Status,
-			"agent_id": util.UUIDToString(target.AgentID), "actor_type": "agent", "actor_id": util.UUIDToString(target.AgentID),
-			"retry_of_task_id": target.RetryOfTaskID, "rerun_of_task_id": target.RerunOfTaskID,
-		})
-		_, err = q.RecordWakeupReceipt(ctx, db.RecordWakeupReceiptParams{ID: dbid.NewV7(), WakeupID: out.ID, Revision: out.Revision, EventKey: util.UUIDToString(target.ID) + ":" + target.Status, EventType: "task." + target.Status, Payload: payload})
-		if err != nil {
-			return out, err
-		}
-		if out.Mode == "once" {
-			out.Enabled = false
-			err = q.AdvanceIssueWakeup(ctx, db.AdvanceIssueWakeupParams{ID: out.ID, Enabled: false})
-			if err != nil {
-				return out, err
-			}
-		}
+	if out, err = captureFinishedSource(ctx, q, out, target, now); err != nil {
+		return out, err
 	}
 	if err = tx.Commit(ctx); err != nil {
 		return out, err
 	}
 	s.publishWakeupActivities(activities...)
+	if len(activities) == 0 {
+		// An edit writes no timeline entry.
+		s.publishWakeupChanged(out.WorkspaceID, out.IssueID)
+	}
 	return out, nil
 }
 
+// captureFinishedSource records the end of the run a rule waits for when that
+// run is already over, since no event will announce it again. target is the
+// locked filter run, or zero without a run filter.
+func captureFinishedSource(ctx context.Context, q *db.Queries, w db.IssueWakeup, target db.AgentTaskQueue, now time.Time) (db.IssueWakeup, error) {
+	if !target.ID.Valid || !slices.Contains([]string{"completed", "failed", "cancelled"}, target.Status) || !slices.Contains(w.EventTypes, eventcontract.TaskEvent(target.Status)) {
+		return w, nil
+	}
+	payload, _ := json.Marshal(map[string]any{
+		"event_id": util.UUIDToString(target.ID) + ":" + target.Status, "event_type": eventcontract.TaskEvent(target.Status), "version": 1,
+		"occurred_at": target.CompletedAt, "observed_at": now, "registration_snapshot": true,
+		"workspace_id": util.UUIDToString(w.WorkspaceID), "issue_id": util.UUIDToString(w.IssueID),
+		"task_id": util.UUIDToString(target.ID), "source_task_id": util.UUIDToString(target.ID), "status": target.Status,
+		"agent_id": util.UUIDToString(target.AgentID), "actor_type": "agent", "actor_id": util.UUIDToString(target.AgentID),
+		"retry_of_task_id": target.RetryOfTaskID, "rerun_of_task_id": target.RerunOfTaskID,
+	})
+	if _, err := q.RecordWakeupReceipt(ctx, db.RecordWakeupReceiptParams{ID: dbid.NewV7(), WakeupID: w.ID, Revision: w.Revision, EventKey: util.UUIDToString(target.ID) + ":" + target.Status, EventType: "task." + target.Status, Payload: payload}); err != nil {
+		return w, err
+	}
+	if w.Mode == "once" {
+		w.Enabled = false
+		return w, q.AdvanceIssueWakeup(ctx, db.AdvanceIssueWakeupParams{ID: w.ID, Enabled: false})
+	}
+	return w, nil
+}
+
 func (s *IssueWakeupService) authorize(ctx context.Context, q *db.Queries, ws, member pgtype.UUID, a db.Agent) error {
-	if !member.Valid || a.ArchivedAt.Valid || !a.RuntimeID.Valid {
+	if !member.Valid {
 		return ErrWakeupForbidden
 	}
 	if _, err := q.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{UserID: member, WorkspaceID: ws}); err != nil {
@@ -637,8 +675,24 @@ func (s *IssueWakeupService) authorize(ctx context.Context, q *db.Queries, ws, m
 		}
 		return err
 	}
-	if !CanMemberInvokeAgent(ctx, q, a, member, ws) {
-		return ErrWakeupForbidden
+	if a.ArchivedAt.Valid || !a.RuntimeID.Valid || !CanMemberInvokeAgent(ctx, q, a, member, ws) {
+		return ErrWakeupAgentNotInvocable
+	}
+	return nil
+}
+
+// authorizeRun is authorize plus the private-project rule every issue run
+// obeys (guardRunProjectAccess): the rule's creator and the agent's owner must
+// both still see the issue's project.
+func (s *IssueWakeupService) authorizeRun(ctx context.Context, q *db.Queries, issue db.Issue, member pgtype.UUID, a db.Agent) error {
+	if err := s.authorize(ctx, q, issue.WorkspaceID, member, a); err != nil {
+		return err
+	}
+	if err := s.Tasks.guardRunProjectAccess(ctx, issue, a, member, member); err != nil {
+		if errors.Is(err, ErrProjectAccessDenied) {
+			return ErrWakeupForbidden
+		}
+		return err
 	}
 	return nil
 }
@@ -646,6 +700,9 @@ func (s *IssueWakeupService) authorize(ctx context.Context, q *db.Queries, ws, m
 // Tick uses the existing scheduler lease. Each config has a row lock as well,
 // so a manual retry or a second server cannot dispatch the same receipt twice.
 func (s *IssueWakeupService) Tick(ctx context.Context) error {
+	if err := s.backfillBlockerRules(ctx); err != nil {
+		return err
+	}
 	return s.tick(ctx, nil)
 }
 
@@ -679,16 +736,18 @@ const (
 	// the other is drained.
 	wakeupTickInputBudget = wakeupTickBudget / 2
 	wakeupTickMaxRules    = 1500
+	// Bounds one batch's scan-order write (see touchVisited).
+	wakeupTouchTimeout = 500 * time.Millisecond
 	// A pending input the scheduler could act on that is older than this is
 	// logged as a warning. Inputs a run holds are reported separately.
 	wakeupPendingWarnAge = 2 * time.Minute
 )
 
 // tickLimits are a pass's limits; zero fields take the defaults above. Tests
-// shrink them, and beforeDispatch lets a test make a dispatch slow.
+// change them, and beforeDispatch lets a test make a dispatch slow.
 type tickLimits struct {
-	budget, inputBudget time.Duration
-	beforeDispatch      func(db.IssueWakeup)
+	budget, inputBudget, touchTimeout time.Duration
+	beforeDispatch                    func(db.IssueWakeup)
 }
 
 // tick dispatches ready wakeups; nil workspaceIDs means every workspace.
@@ -708,6 +767,9 @@ func (s *IssueWakeupService) tickWith(ctx context.Context, workspaceIDs []pgtype
 	if lim.inputBudget <= 0 {
 		lim.inputBudget = wakeupTickInputBudget
 	}
+	if lim.touchTimeout <= 0 {
+		lim.touchTimeout = wakeupTouchTimeout
+	}
 	start := time.Now()
 	// Receipts are operational evidence, not the run history. Match the existing
 	// event telemetry's seven-day retention; never expire unprocessed inputs.
@@ -721,7 +783,23 @@ func (s *IssueWakeupService) tickWith(ctx context.Context, workspaceIDs []pgtype
 	// claimed holds every rule visited or queued in this pass. Never nil:
 	// "id = ANY(NULL)" is NULL and would exclude every rule.
 	claimed := []pgtype.UUID{}
+	isClaimed := map[pgtype.UUID]bool{}
+	claim := func(rows []db.IssueWakeup) {
+		for _, w := range rows {
+			claimed = append(claimed, w.ID)
+			isClaimed[w.ID] = true
+		}
+	}
+	// visited holds the rules dispatched since the last scan-order write. The
+	// deferred call writes the last batch however the pass ends.
+	var visited []pgtype.UUID
+	defer func() { s.touchVisited(ctx, visited, start, lim.touchTimeout) }()
 	var inputQ, dueQ []db.IssueWakeup
+	// dueList holds the due lane's rules for the whole pass, oldest first. It
+	// is read once, on first use: scanning again for every batch repeated the
+	// whole due scan several times per pass (MUL-11136).
+	var dueList []db.IssueWakeup
+	dueRead := false
 	inputDrained, dueDrained := false, false
 	var inputSpent time.Duration
 	inputs, due := 0, 0
@@ -748,22 +826,40 @@ func (s *IssueWakeupService) tickWith(ctx context.Context, workspaceIDs []pgtype
 			}
 			inputDrained = len(rows) < limit
 			inputQ = rows
-			for _, w := range rows {
-				claimed = append(claimed, w.ID)
-			}
+			claim(rows)
 			room -= len(rows)
 		}
 		if len(dueQ) == 0 && !dueDrained && room > 0 {
+			if !dueRead {
+				// The due scan only nominates rules, so it may lag primary.
+				// Dispatch locks each rule on primary and decides from that
+				// row, as it already must for a rule that changes between the
+				// scan and its turn in the pass: one already advanced is no
+				// longer due and does not fire again. A rule created, changed
+				// or newly due after the scan waits for the next pass, so it is
+				// late by the replication lag or by at most one pass.
+				rows, err := dbreader.Read(ctx, s.Tasks.readSelector(), dbreader.BusinessWakeupDueScan, dbreader.EventualConsistency,
+					func(ctx context.Context, q *db.Queries) ([]db.IssueWakeup, error) {
+						return q.ListDueWakeups(ctx, db.ListDueWakeupsParams{WorkspaceIds: workspaceIDs, RowLimit: wakeupTickMaxRules})
+					})
+				if err != nil {
+					return errors.Join(append(errs, err)...)
+				}
+				dueList, dueRead = rows, true
+			}
+			// Rules leave the list a batch at a time, as when each batch was
+			// its own scan: until its batch comes up, a due rule that also has
+			// inputs can still be taken by the input lane, and is then skipped
+			// here. A full list that runs out has filled the rule cap.
 			limit := min(wakeupTickBatch-len(inputQ), room)
-			rows, err := s.Tasks.Queries.ListDueWakeups(ctx, db.ListDueWakeupsParams{WorkspaceIds: workspaceIDs, SkipIds: claimed, RowLimit: int32(limit)})
-			if err != nil {
-				return errors.Join(append(errs, err)...)
+			for len(dueQ) < limit && len(dueList) > 0 {
+				if w := dueList[0]; !isClaimed[w.ID] {
+					dueQ = append(dueQ, w)
+				}
+				dueList = dueList[1:]
 			}
-			dueDrained = len(rows) < limit
-			dueQ = rows
-			for _, w := range rows {
-				claimed = append(claimed, w.ID)
-			}
+			claim(dueQ)
+			dueDrained = len(dueList) == 0
 		}
 		// Due work is left while the lane has queued rules or can still fetch.
 		dueLeft := len(dueQ) > 0 || (!dueDrained && wakeupTickMaxRules > len(claimed))
@@ -788,6 +884,10 @@ func (s *IssueWakeupService) tickWith(ctx context.Context, workspaceIDs []pgtype
 			lim.beforeDispatch(w)
 		}
 		errs = append(errs, s.dispatchFromTick(ctx, w)...)
+		if visited = append(visited, w.ID); len(visited) >= wakeupTickBatch {
+			s.touchVisited(ctx, visited, start, lim.touchTimeout)
+			visited = visited[:0]
+		}
 		if fromInput {
 			inputs++
 			inputSpent += time.Since(began)
@@ -819,21 +919,35 @@ func (s *IssueWakeupService) dispatchFromTick(ctx context.Context, w db.IssueWak
 	if err := dispatch(ctx, w); err != nil {
 		errs = append(errs, fmt.Errorf("wakeup %s: %w", util.UUIDToString(w.ID), err))
 		outcomeCtx, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
-		_ = s.Tasks.Queries.NoteWakeupFailure(outcomeCtx, db.NoteWakeupFailureParams{ID: w.ID, LastError: pgtype.Text{String: truncateForSummary(err.Error(), 500), Valid: true}})
+		lastError := pgtype.Text{String: truncateForSummary(err.Error(), 500), Valid: true}
+		noteErr := s.Tasks.Queries.NoteWakeupFailure(outcomeCtx, db.NoteWakeupFailureParams{ID: w.ID, LastError: lastError})
 		cancel()
+		// A rule that keeps failing the same way is written again every pass.
+		if noteErr == nil && w.LastError != lastError {
+			s.publishWakeupChanged(w.WorkspaceID, w.IssueID)
+		}
 	}
-	// Move the rule to the back of its lane so one noisy issue cannot
-	// monopolize the batches. Only scan order depends on this write: dispatch
-	// already committed the rule's outcome, and an unfinished rule stays a
-	// candidate either way. A pass now visits many more rules than one batch,
-	// so under load this bounded write can time out without anything being
-	// wrong; that is logged, not reported as a failed pass.
-	outcomeCtx, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
-	if touchErr := s.Tasks.Queries.TouchWakeupDispatch(outcomeCtx, w.ID); touchErr != nil && ctx.Err() == nil {
-		slog.DebugContext(ctx, "issue wakeup: scan-order touch skipped", "wakeup_id", util.UUIDToString(w.ID), "error", touchErr)
-	}
-	cancel()
 	return errs
+}
+
+// touchVisited moves the rules a pass visited to the back of their lanes so
+// one noisy issue cannot monopolize the batches. Dispatch usually did that
+// with the rule's outcome, so this writes only the rules it left untouched
+// since passStart, a batch per statement instead of a commit per rule
+// (MUL-11907). A rule is visited once per pass, so only the next pass reads
+// this order. Nothing else depends on the write: every outcome is already
+// committed, and an unfinished rule stays a candidate either way. Under load
+// it can time out without anything being wrong; that is logged, not reported
+// as a failed pass. It outlives a cancelled pass so that one keeps its order.
+func (s *IssueWakeupService) touchVisited(ctx context.Context, ids []pgtype.UUID, passStart time.Time, timeout time.Duration) {
+	if len(ids) == 0 {
+		return
+	}
+	touchCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
+	defer cancel()
+	if err := s.Tasks.Queries.TouchWakeupDispatches(touchCtx, db.TouchWakeupDispatchesParams{Ids: ids, PassStartedAt: pgtype.Timestamptz{Time: passStart, Valid: true}}); err != nil {
+		slog.DebugContext(ctx, "issue wakeup: scan-order touch skipped", "rules", len(ids), "error", err)
+	}
 }
 
 // logTick reports one global pass: how many rules each lane visited, how long
@@ -970,7 +1084,11 @@ func (s *IssueWakeupService) dispatch(ctx context.Context, prev db.IssueWakeup) 
 	}
 	var overlay runtimeMCPOverlayData
 	if candidate.ID.Valid && s.authorize(ctx, s.Tasks.Queries, prev.WorkspaceID, prev.CreatedBy, candidate) == nil {
-		overlay = s.Tasks.buildRuntimeMCPOverlay(ctx, prev.CreatedBy, candidate)
+		built, err := s.Tasks.buildRuntimeMCPOverlay(ctx, prev.CreatedBy, candidate)
+		if err != nil {
+			return err
+		}
+		overlay = built
 	}
 	tx, err := s.Tasks.TxStarter.Begin(ctx)
 	if err != nil {
@@ -1019,7 +1137,7 @@ func (s *IssueWakeupService) dispatch(ctx context.Context, prev db.IssueWakeup) 
 	if agent.ID.Valid && agent.RuntimeID != candidate.RuntimeID {
 		return tx.Commit(ctx)
 	}
-	authErr := s.authorize(ctx, q, w.WorkspaceID, w.CreatedBy, agent)
+	authErr := s.authorizeRun(ctx, q, issue, w.CreatedBy, agent)
 	if w.DisabledAt.Valid || !active || authErr != nil {
 		if authErr != nil && !errors.Is(authErr, ErrWakeupForbidden) {
 			return authErr
@@ -1034,7 +1152,7 @@ func (s *IssueWakeupService) dispatch(ctx context.Context, prev db.IssueWakeup) 
 		if _, err = q.CancelUnstartedWakeupTasks(ctx, util.UUIDToString(w.ID)); err != nil {
 			return err
 		}
-		return tx.Commit(ctx)
+		return s.commitDispatch(ctx, tx, q, w, nil)
 	}
 	if _, err = tx.Exec(ctx, "UPDATE issue_wakeup_receipt SET processed_at=now() WHERE wakeup_id=$1 AND revision<>$2 AND processed_at IS NULL", w.ID, w.Revision); err != nil {
 		return err
@@ -1054,13 +1172,8 @@ func (s *IssueWakeupService) dispatch(ctx context.Context, prev db.IssueWakeup) 
 	// Timeline entries are written with the rule's changes and published only
 	// once they commit.
 	var activities []wakeupActivity
-	commit := func() error {
-		if err := tx.Commit(ctx); err != nil {
-			return err
-		}
-		s.publishWakeupActivities(activities...)
-		return nil
-	}
+	before := w
+	commit := func() error { return s.commitDispatch(ctx, tx, q, before, activities) }
 	note := func(action string, details map[string]any) error {
 		a, err := recordWakeupActivity(ctx, q, w, action, "system", pgtype.UUID{}, details)
 		if err == nil {
@@ -1097,7 +1210,7 @@ func (s *IssueWakeupService) dispatch(ctx context.Context, prev db.IssueWakeup) 
 			if next, err = s.pollCondition(ctx, tx, q, w, now); err != nil {
 				return err
 			}
-		} else if _, _, err = consumeConditionHints(ctx, tx, w.ID); err != nil {
+		} else if _, err = consumeConditionHints(ctx, tx, w.ID); err != nil {
 			return err
 		}
 	}
@@ -1244,6 +1357,11 @@ func (s *IssueWakeupService) dispatch(ctx context.Context, prev db.IssueWakeup) 
 			return err
 		}
 		if self {
+			// An acknowledged event leaves the rule waiting for its first run.
+			// An acknowledged condition has already been satisfied.
+			if w.Kind == "event" && w.Mode == "once" && len(w.Condition) == 0 && !timedOut {
+				enabled = w.Enabled
+			}
 			if err = q.ConsumeWakeupReceipts(ctx, db.ConsumeWakeupReceiptsParams{Ids: ids}); err != nil {
 				return err
 			}
@@ -1323,7 +1441,7 @@ func (s *IssueWakeupService) dispatch(ctx context.Context, prev db.IssueWakeup) 
 		if err = guardIssueNotInTriage(ctx, q, issue.ID, OriginNamed); err != nil {
 			return err
 		}
-		var squadID pgtype.UUID
+		var leaderSquadID pgtype.UUID
 		if issue.AssigneeType.String == "squad" && issue.AssigneeID.Valid {
 			squad, squadErr := q.GetSquadInWorkspace(ctx, db.GetSquadInWorkspaceParams{
 				ID: issue.AssigneeID, WorkspaceID: issue.WorkspaceID,
@@ -1334,11 +1452,21 @@ func (s *IssueWakeupService) dispatch(ctx context.Context, prev db.IssueWakeup) 
 			// Only the issue's current, active squad leader gets leader authority.
 			// Other wakeup targets remain ordinary agent turns.
 			if squadErr == nil && !squad.ArchivedAt.Valid && squad.LeaderID == agent.ID {
-				squadID = squad.ID
+				leaderSquadID = squad.ID
+			}
+		}
+		usageSquadID := leaderSquadID
+		if !usageSquadID.Valid && w.SourceTaskID.Valid {
+			if srcTask, srcErr := q.GetAgentTask(ctx, w.SourceTaskID); srcErr == nil {
+				if srcTask.UsageSquadID.Valid {
+					usageSquadID = srcTask.UsageSquadID
+				} else if srcTask.SquadID.Valid {
+					usageSquadID = srcTask.SquadID
+				}
 			}
 		}
 		contextJSON, _ := json.Marshal(map[string]any{"wakeup_id": util.UUIDToString(w.ID), "wakeup_revision": w.Revision, "wakeup_evidence": evidence, "wakeup_chain": chain})
-		task, err = q.CreateWakeupTask(ctx, db.CreateWakeupTaskParams{ID: dbid.NewV7(), AgentID: w.AgentID, RuntimeID: agent.RuntimeID, IssueID: w.IssueID, Priority: priorityToInt(issue.Priority), TriggerCommentID: w.ParentCommentID, TriggerSummary: pgtype.Text{String: "Wakeup: " + truncateForSummary(w.Instruction, 160), Valid: true}, HandoffNote: pgtype.Text{String: noteText, Valid: true}, IsLeaderTask: pgtype.Bool{Bool: squadID.Valid, Valid: true}, SquadID: squadID, OriginatorUserID: w.CreatedBy, AccountableUserID: w.CreatedBy, OriginatorSource: pgtype.Text{String: "trigger_owner", Valid: true}, TriggerEvidenceKind: pgtype.Text{String: "issue_wakeup", Valid: true}, TriggerEvidenceRefID: w.ID, DelegatedFromTaskID: w.SourceTaskID, WakeupContext: contextJSON, RuntimeMcpOverlay: overlay.Overlay, RuntimeConnectedApps: overlay.ConnectedApps})
+		task, err = q.CreateWakeupTask(ctx, db.CreateWakeupTaskParams{ID: dbid.NewV7(), AgentID: w.AgentID, RuntimeID: agent.RuntimeID, IssueID: w.IssueID, Priority: priorityToInt(issue.Priority), TriggerCommentID: w.ParentCommentID, TriggerSummary: pgtype.Text{String: "Wakeup: " + truncateForSummary(w.Instruction, 160), Valid: true}, HandoffNote: pgtype.Text{String: noteText, Valid: true}, IsLeaderTask: pgtype.Bool{Bool: leaderSquadID.Valid, Valid: true}, SquadID: leaderSquadID, UsageSquadID: usageSquadID, OriginatorUserID: w.CreatedBy, AccountableUserID: w.CreatedBy, OriginatorSource: pgtype.Text{String: "trigger_owner", Valid: true}, TriggerEvidenceKind: pgtype.Text{String: "issue_wakeup", Valid: true}, TriggerEvidenceRefID: w.ID, DelegatedFromTaskID: w.SourceTaskID, WakeupContext: contextJSON, RuntimeMcpOverlay: overlay.Overlay, RuntimeConnectedApps: overlay.ConnectedApps})
 	}
 	if err != nil {
 		return err
@@ -1425,6 +1553,7 @@ func (s *IssueWakeupService) Disable(ctx context.Context, issueID, id, member pg
 	if out.SystemRule.Valid || (out.CreatedBy != member && membership.Role != "owner" && membership.Role != "admin") {
 		return db.IssueWakeup{}, ErrWakeupForbidden
 	}
+	wasEnabled := out.Enabled
 	_, err = tx.Exec(ctx, "UPDATE issue_wakeup SET enabled=false,disabled_at=COALESCE(disabled_at,now()),updated_at=now() WHERE id=$1", id)
 	if err != nil {
 		return out, err
@@ -1440,12 +1569,124 @@ func (s *IssueWakeupService) Disable(ctx context.Context, issueID, id, member pg
 	if err != nil {
 		return out, err
 	}
+	var disabledAct wakeupActivity
+	if wasEnabled {
+		disabledAct, err = recordWakeupActivity(ctx, q, out, wakeupActivityDisabled, "member", member, nil)
+		if err != nil {
+			return out, err
+		}
+	}
 	if err = tx.Commit(ctx); err != nil {
 		return out, err
 	}
+	s.publishWakeupActivities(disabledAct)
 	for _, task := range tasks {
 		s.Tasks.broadcastTaskEvent(ctx, protocol.EventTaskCancelled, task)
 	}
+	return out, nil
+}
+
+// Restore undoes the member's own recent Disable. Enable starts a rule over as
+// the caller's; this only reverses what Disable wrote, so the creator, source,
+// count, times and condition state carry on as if it had not been cancelled. A
+// time that passed in between fires on the next tick. Runs that Disable
+// withdrew stay cancelled.
+func (s *IssueWakeupService) Restore(ctx context.Context, issueID, id, member pgtype.UUID, in WakeupRestoreInput) (db.IssueWakeup, error) {
+	var out db.IssueWakeup
+	tx, err := s.Tasks.TxStarter.Begin(ctx)
+	if err != nil {
+		return out, err
+	}
+	defer tx.Rollback(ctx)
+	q := s.Tasks.Queries.WithTx(tx)
+	var now time.Time
+	if err = tx.QueryRow(ctx, "SELECT now() FROM workspace w JOIN issue i ON i.workspace_id=w.id WHERE i.id=$1 FOR KEY SHARE OF w", issueID).Scan(&now); err != nil {
+		return out, err
+	}
+	issue, err := q.LockWakeupIssue(ctx, issueID)
+	if err != nil {
+		return out, err
+	}
+	membership, err := q.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{UserID: member, WorkspaceID: issue.WorkspaceID})
+	if err != nil {
+		return out, ErrWakeupForbidden
+	}
+	w, err := q.LockIssueWakeup(ctx, id)
+	if err != nil {
+		return out, err
+	}
+	if w.IssueID != issue.ID || w.WorkspaceID != issue.WorkspaceID {
+		return out, pgx.ErrNoRows
+	}
+	if w.SystemRule.Valid || (w.CreatedBy != member && membership.Role != "owner" && membership.Role != "admin") {
+		return out, ErrWakeupForbidden
+	}
+	if in.Revision < 1 {
+		return out, fmt.Errorf("%w: revision is required", ErrWakeupInput)
+	}
+	if w.Revision != in.Revision {
+		return out, ErrWakeupConflict
+	}
+	if w.Enabled {
+		return w, tx.Commit(ctx)
+	}
+	active, err := wakeupIssueActive(ctx, q, issue)
+	if err != nil {
+		return out, err
+	}
+	if !active {
+		return out, fmt.Errorf("%w: issue is closed", ErrWakeupInput)
+	}
+	// Disable logs who cancelled in its own transaction, so that entry carries
+	// the same timestamp. A rule that was closed, paused or cancelled by anyone
+	// else has no such entry: nobody may put it back to work in the creator's
+	// name except through Enable, as themselves.
+	var ownCancel bool
+	if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM activity_log WHERE issue_id=$1 AND created_at=$2 AND action=$3
+		AND actor_type='member' AND actor_id=$4 AND details->'wakeup'->>'id'=$5)`,
+		issue.ID, w.DisabledAt, wakeupActivityDisabled, member, util.UUIDToString(w.ID)).Scan(&ownCancel); err != nil {
+		return out, err
+	}
+	if !ownCancel || now.Sub(w.DisabledAt.Time) > wakeupRestoreWindow {
+		return out, fmt.Errorf("%w: only your own recent cancel can be undone", ErrWakeupInput)
+	}
+	agent, err := q.GetAgentInWorkspace(ctx, db.GetAgentInWorkspaceParams{ID: w.AgentID, WorkspaceID: w.WorkspaceID})
+	if err != nil {
+		return out, ErrWakeupAgentNotInvocable
+	}
+	if err = s.authorizeRun(ctx, q, issue, w.CreatedBy, agent); err != nil {
+		return out, err
+	}
+	if _, err = tx.Exec(ctx, "UPDATE issue_wakeup SET enabled=true,disabled_at=NULL,updated_at=now() WHERE id=$1", w.ID); err != nil {
+		return out, err
+	}
+	// Inputs captured before the cancel were discarded with the same timestamp.
+	if _, err = tx.Exec(ctx, "UPDATE issue_wakeup_receipt SET processed_at=NULL WHERE wakeup_id=$1 AND revision=$2 AND processed_at=$3", w.ID, w.Revision, w.DisabledAt); err != nil {
+		return out, err
+	}
+	if out, err = q.LockIssueWakeup(ctx, w.ID); err != nil {
+		return out, err
+	}
+	act, err := recordWakeupActivity(ctx, q, out, wakeupActivityEnabled, "member", member, nil)
+	if err != nil {
+		return out, err
+	}
+	if w.FilterTaskID.Valid {
+		target, e := q.LockWakeupSourceTask(ctx, db.LockWakeupSourceTaskParams{ID: w.FilterTaskID, IssueID: issue.ID})
+		if e != nil && !errors.Is(e, pgx.ErrNoRows) {
+			return out, e
+		}
+		// Only an end the rule missed while it was off.
+		if e == nil && target.CompletedAt.Valid && !target.CompletedAt.Time.Before(w.DisabledAt.Time) {
+			if out, err = captureFinishedSource(ctx, q, out, target, now); err != nil {
+				return out, err
+			}
+		}
+	}
+	if err = tx.Commit(ctx); err != nil {
+		return out, err
+	}
+	s.publishWakeupActivities(act)
 	return out, nil
 }
 
@@ -1492,5 +1733,12 @@ func (s *IssueWakeupService) CheckClaim(ctx context.Context, task db.AgentTaskQu
 	if err != nil {
 		return err
 	}
-	return s.authorize(ctx, s.Tasks.Queries, w.WorkspaceID, w.CreatedBy, agent)
+	issue, err := s.Tasks.Queries.GetIssue(ctx, w.IssueID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrWakeupForbidden
+	}
+	if err != nil {
+		return err
+	}
+	return s.authorizeRun(ctx, s.Tasks.Queries, issue, w.CreatedBy, agent)
 }

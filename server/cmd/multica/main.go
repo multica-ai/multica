@@ -1,8 +1,8 @@
 package main
 
 import (
+	"errors"
 	"fmt"
-	"log/slog"
 	"os"
 	"runtime"
 
@@ -11,6 +11,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/cli"
 	"github.com/multica-ai/multica/server/internal/daemon/execenv"
 	"github.com/multica-ai/multica/server/pkg/agent"
+	"github.com/multica-ai/multica/server/pkg/httptransport"
 )
 
 var (
@@ -47,14 +48,24 @@ func init() {
 	rootCmd.PersistentFlags().String("profile", "", "Configuration profile name (e.g. dev) — isolates config, daemon state, and workspaces")
 	rootCmd.PersistentFlags().BoolVar(&debugFlag, "debug", false, "Print full error details on failure (env: MULTICA_DEBUG)")
 
+	// An initializer rather than a PersistentPreRun: cobra runs only the
+	// nearest PersistentPreRun, so a subcommand defining its own would
+	// silently skip this.
+	cobra.OnInitialize(applyPersistedTLSSettings)
+
 	// Core commands
 	issueCmd.GroupID = groupCore
+	inboxCmd.GroupID = groupCore
+	docCmd.GroupID = groupCore
+	issueStatusCatalogCmd.GroupID = groupCore
 	projectCmd.GroupID = groupCore
 	workflowCmd.GroupID = groupCore
 	labelCmd.GroupID = groupCore
 	propertyCmd.GroupID = groupCore
+	quickActionCmd.GroupID = groupCore
 	viewCmd.GroupID = groupCore
 	agentCmd.GroupID = groupCore
+	appCmd.GroupID = groupCore
 	autopilotCmd.GroupID = groupCore
 	workspaceCmd.GroupID = groupCore
 	repoCmd.GroupID = groupCore
@@ -65,6 +76,8 @@ func init() {
 	// Runtime commands
 	daemonCmd.GroupID = groupRuntime
 	runtimeCmd.GroupID = groupRuntime
+	environmentCmd.GroupID = groupRuntime
+	mcpCmd.GroupID = groupRuntime
 
 	// Additional commands
 	authCmd.GroupID = groupAdditional
@@ -77,20 +90,28 @@ func init() {
 	versionCmd.GroupID = groupAdditional
 
 	rootCmd.AddCommand(issueCmd)
+	rootCmd.AddCommand(inboxCmd)
+	rootCmd.AddCommand(docCmd)
+	rootCmd.AddCommand(issueStatusCatalogCmd)
 	rootCmd.AddCommand(projectCmd)
 	rootCmd.AddCommand(workflowCmd)
 	rootCmd.AddCommand(labelCmd)
 	rootCmd.AddCommand(propertyCmd)
+	rootCmd.AddCommand(quickActionCmd)
 	rootCmd.AddCommand(viewCmd)
 	rootCmd.AddCommand(agentCmd)
+	rootCmd.AddCommand(appCmd)
+	rootCmd.AddCommand(ghCmd)
 	rootCmd.AddCommand(autopilotCmd)
 	rootCmd.AddCommand(workspaceCmd)
 	rootCmd.AddCommand(repoCmd)
+	rootCmd.AddCommand(environmentCmd)
 	rootCmd.AddCommand(skillCmd)
 	rootCmd.AddCommand(squadCmd)
 	rootCmd.AddCommand(chatCmd)
 	rootCmd.AddCommand(daemonCmd)
 	rootCmd.AddCommand(runtimeCmd)
+	rootCmd.AddCommand(mcpCmd)
 	rootCmd.AddCommand(authCmd)
 	rootCmd.AddCommand(userCmd)
 	rootCmd.AddCommand(loginCmd)
@@ -103,9 +124,26 @@ func init() {
 	initHelp(rootCmd)
 }
 
+// applyPersistedTLSSettings turns the profile's disable_tls_mlkem into
+// GODEBUG=tlsmlkem=0 before the command dials the server. It runs for every
+// command, so a daemon that launchd, systemd, or the Windows Run key starts
+// at login honors the setting without an environment variable (GH #11239).
+// A config that cannot be read is left for the command itself to report.
+func applyPersistedTLSSettings() {
+	profile, _ := rootCmd.PersistentFlags().GetString("profile")
+	cfg, err := cli.LoadCLIConfigForProfile(profile)
+	if err == nil && cfg.DisableTLSMLKEM {
+		httptransport.DisableMLKEM()
+	}
+}
+
 func main() {
+	if err := agent.ApplyTaskEnvFileOverlay(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
 	if len(os.Args) == 2 && os.Args[1] == execenv.PreparationHelperArg {
-		logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
+		logger := execenv.NewPreparationHelperLogger(os.Stderr)
 		if err := execenv.RunPreparationHelper(os.Stdin, os.Stdout, logger); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
@@ -116,8 +154,19 @@ func main() {
 		agent.RunCursorHookRelay(os.Stdin, os.Stdout, os.Getenv)
 		return
 	}
+	if len(os.Args) == 2 && os.Args[1] == agent.AntigravityHookHelperArg {
+		agent.RunAntigravityHookRelay(os.Stdin, os.Stdout, os.Getenv)
+		return
+	}
+	if len(os.Args) >= 3 && os.Args[1] == agent.GHRelayHelperArg {
+		os.Exit(agent.RunGHRelay(os.Args[2:]))
+	}
 	cli.CleanupStaleUpdateArtifacts()
 	if err := rootCmd.Execute(); err != nil {
+		var childExit *childExitError
+		if errors.As(err, &childExit) {
+			os.Exit(childExit.code)
+		}
 		if err != errSilent {
 			fmt.Fprintln(os.Stderr, cli.FormatError(err, debugFlag))
 		}

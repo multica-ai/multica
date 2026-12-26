@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { createRef, useState } from "react";
+import { createPortal } from "react-dom";
 import type { Attachment } from "@multica/core/types";
 import type { UploadResult } from "@multica/core/hooks/use-file-upload";
 
@@ -34,6 +35,7 @@ const providerProps = vi.hoisted<{ attachments: Attachment[] | undefined }>(
 
 const uploadAndInsertFileMock = vi.hoisted(() => vi.fn());
 const preprocessMarkdownMock = vi.hoisted(() => vi.fn((value: string) => value));
+const mockSerialize = vi.hoisted(() => vi.fn((json: { markdown: string }) => json.markdown));
 
 vi.mock("@tanstack/react-query", () => ({
   useQueryClient: () => ({}),
@@ -80,6 +82,21 @@ vi.mock("./attachment-download-context", () => ({
   },
 }));
 
+const openAttachmentLinkMock = vi.hoisted(() => vi.fn((_href: string) => false));
+const attachmentLinkModal = vi.hoisted<{ current: React.ReactNode }>(() => ({ current: null }));
+const attachmentLinkRecords = vi.hoisted<{ current?: ReadonlyArray<Attachment> }>(() => ({}));
+vi.mock("./use-open-attachment-link", () => ({
+  useOpenAttachmentLink: (attachments?: ReadonlyArray<Attachment>) => {
+    // The hover card inside the editor calls it too, without records.
+    if (attachments) attachmentLinkRecords.current = attachments;
+    return {
+    resolve: () => undefined,
+      open: openAttachmentLinkMock,
+      modal: attachmentLinkModal.current,
+    };
+  },
+}));
+
 const editorRef = vi.hoisted<{ current: unknown }>(() => ({ current: null }));
 const onCreateFired = vi.hoisted(() => ({ value: false }));
 // Transaction listeners registered via `editor.on("transaction", …)`. The
@@ -92,6 +109,24 @@ const emitTransaction = () => {
 const latestEditorOptions = vi.hoisted<{
   current?: { onUpdate?: (args: { editor: unknown }) => void };
 }>(() => ({}));
+
+const mockDocs = new Map<string, object>();
+function mockDoc(markdown: string) {
+  let doc = mockDocs.get(markdown);
+  if (!doc) {
+    doc = {
+      content: { size: 0 },
+      toJSON: () => ({ markdown }),
+      descendants: (cb: (node: { attrs: { uploading?: boolean } }) => boolean | void) => {
+        for (const node of editorState.uploadingNodes) {
+          if (cb(node) === false) break;
+        }
+      },
+    };
+    mockDocs.set(markdown, doc);
+  }
+  return doc;
+}
 
 vi.mock("@tiptap/react", () => ({
   useEditor: (options: {
@@ -114,6 +149,7 @@ vi.mock("@tiptap/react", () => ({
           setTextSelection: mockSetTextSelection,
         },
         getMarkdown: () => editorState.markdown,
+        markdown: { serialize: mockSerialize },
         on: (event: string, cb: () => void) => {
           if (event === "transaction") transactionListeners.current.push(cb);
         },
@@ -128,13 +164,10 @@ vi.mock("@tiptap/react", () => ({
           get tr() {
             return emptyTr;
           },
-          doc: {
-            content: { size: 0 },
-            descendants: (cb: (node: { attrs: { uploading?: boolean } }) => boolean | void) => {
-              for (const node of editorState.uploadingNodes) {
-                if (cb(node) === false) break;
-              }
-            },
+          // ProseMirror documents are immutable, and the editor caches
+          // serialization per document: hand out a new one per content.
+          get doc() {
+            return mockDoc(editorState.markdown);
           },
           selection: { empty: true, from: 0, to: 0 },
         },
@@ -154,6 +187,7 @@ vi.mock("@tiptap/react", () => ({
 }));
 
 import { ContentEditor, type ContentEditorRef } from "./content-editor";
+import { NavigationProvider, type NavigationAdapter } from "../navigation";
 
 describe("ContentEditor", () => {
   beforeEach(() => {
@@ -167,6 +201,7 @@ describe("ContentEditor", () => {
     onCreateFired.value = false;
     latestEditorOptions.current = undefined;
     providerProps.attachments = undefined;
+    attachmentLinkRecords.current = undefined;
     capturedExtOptions.current = undefined;
     preprocessMarkdownMock.mockImplementation((value: string) => value);
   });
@@ -184,6 +219,126 @@ describe("ContentEditor", () => {
     fireEvent.mouseDown(shell!);
 
     expect(mockFocus).toHaveBeenCalledWith("end");
+  });
+
+  it("lets the editor shell shrink below its content's min-content width", () => {
+    // The shell is a flex item; without min-w-0 its automatic minimum width is
+    // the longest unbreakable token (a long URL), so a bare link widens the
+    // create-issue description pane past the dialog and images stretch with it.
+    render(<ContentEditor placeholder="Add description..." />);
+
+    const shell = screen.getByTestId("editor-content").parentElement;
+    expect(shell).toHaveClass("min-w-0");
+  });
+
+  describe("link clicks", () => {
+    type DomHandler = (view: unknown, event: MouseEvent) => boolean;
+    const domHandler = (name: "click" | "auxclick") =>
+      (latestEditorOptions.current as unknown as {
+        editorProps: { handleDOMEvents: Record<string, DomHandler> };
+      }).editorProps.handleDOMEvents[name]!;
+    const clickOn = (href: string, init: MouseEventInit = {}) => {
+      const anchor = document.createElement("a");
+      anchor.setAttribute("href", href);
+      document.body.appendChild(anchor);
+      const event = new MouseEvent("click", { bubbles: true, cancelable: true, ...init });
+      Object.defineProperty(event, "target", { value: anchor });
+      return event;
+    };
+    const cdnVideo =
+      "https://static.example/workspaces/0e0e0e0e-0000-4000-8000-000000000000/01a13179-08aa-7898-ae86-3a1994d2147e.mp4";
+    const desktopNavigation = {
+      push: vi.fn(),
+      replace: vi.fn(),
+      back: vi.fn(),
+      pathname: "/acme/issues",
+      searchParams: new URLSearchParams(),
+      hash: "",
+      getShareableUrl: (path: string) => `https://app.example${path}`,
+      openInNewTab: vi.fn(),
+    } as unknown as NavigationAdapter;
+
+    it("opens an attachment link in the app instead of the browser", () => {
+      openAttachmentLinkMock.mockReturnValueOnce(true);
+      const openSpy = vi.spyOn(window, "open").mockImplementation(() => null);
+      render(<ContentEditor />);
+
+      expect(domHandler("click")({}, clickOn(cdnVideo))).toBe(true);
+
+      expect(openAttachmentLinkMock).toHaveBeenCalledWith(cdnVideo);
+      expect(openSpy).not.toHaveBeenCalled();
+      openSpy.mockRestore();
+    });
+
+    // Web: a modified or middle click keeps opening the link in a new
+    // browser tab, as it did before attachment links opened the viewer.
+    it.each([
+      ["Cmd-click", "click", { metaKey: true }],
+      ["Ctrl-click", "click", { ctrlKey: true }],
+      ["Shift-click", "click", { shiftKey: true }],
+      ["middle click", "auxclick", { button: 1 }],
+    ] as const)("leaves a web %s on an attachment link to the browser", (_label, name, init) => {
+      const openSpy = vi.spyOn(window, "open").mockImplementation(() => null);
+      render(<ContentEditor />);
+
+      domHandler(name)({}, clickOn(cdnVideo, init));
+
+      expect(openAttachmentLinkMock).not.toHaveBeenCalled();
+      expect(openSpy).toHaveBeenCalledWith(cdnVideo, "_blank", "noopener,noreferrer");
+      openSpy.mockRestore();
+    });
+
+    // Desktop has no browser tab to give, so those clicks open in the app too.
+    it.each([
+      ["Cmd-click", "click", { metaKey: true }],
+      ["middle click", "auxclick", { button: 1 }],
+    ] as const)("opens a desktop %s on an attachment link in the app", (_label, name, init) => {
+      openAttachmentLinkMock.mockReturnValueOnce(true);
+      const openSpy = vi.spyOn(window, "open").mockImplementation(() => null);
+      render(
+        <NavigationProvider value={desktopNavigation}>
+          <ContentEditor />
+        </NavigationProvider>,
+      );
+
+      expect(domHandler(name)({}, clickOn(cdnVideo, init))).toBe(true);
+
+      expect(openAttachmentLinkMock).toHaveBeenCalledWith(cdnVideo);
+      expect(openSpy).not.toHaveBeenCalled();
+      openSpy.mockRestore();
+    });
+
+    it("still opens a regular link in the browser", () => {
+      const openSpy = vi.spyOn(window, "open").mockImplementation(() => null);
+      render(<ContentEditor />);
+
+      domHandler("click")({}, clickOn("https://github.com/multica-ai/multica"));
+
+      expect(openSpy).toHaveBeenCalledWith(
+        "https://github.com/multica-ai/multica",
+        "_blank",
+        "noopener,noreferrer",
+      );
+      openSpy.mockRestore();
+    });
+  });
+
+  it("ignores presses that bubble out of a portaled overlay", () => {
+    // React delivers a portal's events to its React parent — the editor shell
+    // — although the press landed outside the shell's DOM.
+    attachmentLinkModal.current = createPortal(
+      <div data-testid="overlay-surface" />,
+      document.body,
+    );
+    try {
+      render(<ContentEditor placeholder="Add description..." />);
+
+      fireEvent.mouseDown(screen.getAllByTestId("overlay-surface")[0]!);
+
+      expect(mockFocus).not.toHaveBeenCalled();
+    } finally {
+      attachmentLinkModal.current = null;
+    }
   });
 
   it("does not hijack clicks that land inside the ProseMirror node", () => {
@@ -259,6 +414,59 @@ describe("ContentEditor", () => {
     });
 
     expect(mockSetContent).not.toHaveBeenCalled();
+  });
+
+  it("preprocesses the initial document once, not on every render", () => {
+    vi.useFakeTimers();
+    function SynchronizedDraftHost() {
+      const [draft, setDraft] = useState("see dev.de");
+      return <ContentEditor value={draft} onUpdate={setDraft} debounceMs={0} />;
+    }
+
+    render(<SynchronizedDraftHost />);
+    expect(preprocessMarkdownMock).toHaveBeenCalledTimes(1);
+    editorState.markdown = "see dev.de, typed";
+
+    act(() => {
+      latestEditorOptions.current?.onUpdate?.({ editor: editorRef.current });
+      vi.advanceTimersByTime(0);
+    });
+
+    // The host re-rendered with the emitted draft. That is an echo, and the
+    // initial document is not read again, so nothing linkifies the text.
+    expect(preprocessMarkdownMock).toHaveBeenCalledTimes(1);
+    expect(mockSetContent).not.toHaveBeenCalled();
+  });
+
+  it("serializes each document once across the update, its emit and the echoed value", () => {
+    vi.useFakeTimers();
+    const onUpdate = vi.fn();
+    function SynchronizedDraftHost() {
+      const [draft, setDraft] = useState("");
+      return (
+        <ContentEditor
+          value={draft}
+          onUpdate={(md) => {
+            onUpdate(md);
+            setDraft(md);
+          }}
+          debounceMs={0}
+          flushPendingOnUnmount
+        />
+      );
+    }
+
+    render(<SynchronizedDraftHost />);
+    mockSerialize.mockClear();
+    editorState.markdown = "typed";
+
+    act(() => {
+      latestEditorOptions.current?.onUpdate?.({ editor: editorRef.current });
+      vi.advanceTimersByTime(0);
+    });
+
+    expect(onUpdate).toHaveBeenCalledWith("typed");
+    expect(mockSerialize).toHaveBeenCalledTimes(1);
   });
 
   it("recognizes a synchronized value echo before preprocessing it", () => {
@@ -517,6 +725,29 @@ describe("ContentEditor", () => {
     expect(ref.current?.getMarkdown()).toBe("kept body\n\n");
   });
 
+  it("withholds IME candidates from shared autosave until composition finishes", () => {
+    vi.useFakeTimers();
+    const onUpdate = vi.fn();
+    editorState.markdown = "base";
+    render(<ContentEditor value="base" onUpdate={onUpdate} debounceMs={1500} deferUpdateDuringComposition />);
+    const editor = editorRef.current as { view: { composing: boolean } };
+    editor.view.composing = true;
+    editorState.markdown = "base nihao";
+    act(() => {
+      latestEditorOptions.current?.onUpdate?.({ editor });
+      vi.advanceTimersByTime(1600);
+    });
+    expect(onUpdate).not.toHaveBeenCalled();
+    editor.view.composing = false;
+    editorState.markdown = "base 你好";
+    act(() => {
+      latestEditorOptions.current?.onUpdate?.({ editor });
+      vi.advanceTimersByTime(3100);
+    });
+    expect(onUpdate).toHaveBeenCalledTimes(1);
+    expect(onUpdate).toHaveBeenCalledWith("base 你好", "base");
+  });
+
   it("flushes a pending debounced update on unmount when flushPendingOnUnmount is set", () => {
     vi.useFakeTimers();
     const onUpdate = vi.fn();
@@ -552,6 +783,89 @@ describe("ContentEditor", () => {
     );
     act(() => {
       vi.advanceTimersByTime(1500);
+    });
+    expect(onUpdate).toHaveBeenCalledTimes(1);
+  });
+
+  it("flushes a pending debounced update when the page closes", () => {
+    vi.useFakeTimers();
+    const onUpdate = vi.fn();
+    editorState.markdown = "old content";
+    render(
+      <ContentEditor
+        defaultValue="old content"
+        onUpdate={onUpdate}
+        debounceMs={1500}
+        flushPendingOnUnmount
+      />,
+    );
+
+    editorState.markdown = "old content and the last words";
+    act(() => {
+      latestEditorOptions.current?.onUpdate?.({ editor: editorRef.current });
+    });
+    expect(onUpdate).not.toHaveBeenCalled();
+
+    // Closing the window or reloading never unmounts the tree.
+    window.dispatchEvent(new Event("pagehide"));
+
+    expect(onUpdate).toHaveBeenCalledTimes(1);
+    expect(onUpdate).toHaveBeenCalledWith("old content and the last words", "old content");
+    act(() => {
+      vi.advanceTimersByTime(1500);
+    });
+    expect(onUpdate).toHaveBeenCalledTimes(1);
+  });
+
+  it("withholds IME candidates when the page closes, and saves once after they are confirmed", () => {
+    vi.useFakeTimers();
+    const onUpdate = vi.fn();
+    editorState.markdown = "base";
+    render(
+      <ContentEditor
+        value="base"
+        onUpdate={onUpdate}
+        debounceMs={1500}
+        deferUpdateDuringComposition
+        flushPendingOnUnmount
+      />,
+    );
+    const editor = editorRef.current as { view: { composing: boolean } };
+    editor.view.composing = true;
+    editorState.markdown = "base nihao";
+    act(() => {
+      latestEditorOptions.current?.onUpdate?.({ editor });
+    });
+    window.dispatchEvent(new Event("pagehide"));
+    expect(onUpdate).not.toHaveBeenCalled();
+
+    // The back/forward cache brought the page back.
+    editor.view.composing = false;
+    editorState.markdown = "base 你好";
+    act(() => {
+      latestEditorOptions.current?.onUpdate?.({ editor });
+      vi.advanceTimersByTime(3100);
+    });
+    expect(onUpdate).toHaveBeenCalledTimes(1);
+    expect(onUpdate).toHaveBeenCalledWith("base 你好", "base");
+  });
+
+  it("leaves a pending update to its timer when the page hides by default", () => {
+    // A page restored from the back/forward cache keeps running, so an editor
+    // that did not opt in must still emit once its pause is over.
+    vi.useFakeTimers();
+    const onUpdate = vi.fn();
+    render(<ContentEditor defaultValue="" onUpdate={onUpdate} debounceMs={300} />);
+
+    editorState.markdown = "typed content";
+    act(() => {
+      latestEditorOptions.current?.onUpdate?.({ editor: editorRef.current });
+    });
+    window.dispatchEvent(new Event("pagehide"));
+    expect(onUpdate).not.toHaveBeenCalled();
+
+    act(() => {
+      vi.advanceTimersByTime(300);
     });
     expect(onUpdate).toHaveBeenCalledTimes(1);
   });
@@ -844,6 +1158,39 @@ describe("ContentEditor — in-session attachment tracking (MUL-3192)", () => {
     expect(providerProps.attachments?.[0]?.id).toBe("uploaded-1");
   });
 
+  // The editor runs its own hooks above the provider it renders, so the link
+  // opener cannot read the provider: it must get the same records directly,
+  // or a legacy storage link to a record the editor holds opens raw.
+  it("hands attachment links the same records as the provider, uploads included", async () => {
+    const seeded = makeAttachment("seed-1");
+    let capturedHandler: ((file: File) => Promise<UploadResult | null>) | undefined;
+    uploadAndInsertFileMock.mockImplementation(
+      async (_editor: unknown, file: File, handler: typeof capturedHandler) => {
+        capturedHandler = handler;
+        await handler?.(file);
+      },
+    );
+    let imperativeRef: { uploadFile: (file: File) => void } | null = null;
+    render(
+      <ContentEditor
+        attachments={[seeded]}
+        onUploadFile={async () => asUploadResult(makeAttachment("uploaded-1"))}
+        ref={(r) => {
+          imperativeRef = r;
+        }}
+      />,
+    );
+    expect(attachmentLinkRecords.current).toEqual([seeded]);
+
+    await act(async () => {
+      imperativeRef?.uploadFile(new File(["payload"], "clip.mp4", { type: "video/mp4" }));
+    });
+
+    expect(capturedHandler).toBeTypeOf("function");
+    expect(attachmentLinkRecords.current?.map((a) => a.id)).toEqual(["seed-1", "uploaded-1"]);
+    expect(attachmentLinkRecords.current).toBe(providerProps.attachments);
+  });
+
   it("merges in-session uploads with the caller's attachments prop, preferring the prop on id collision", async () => {
     // The pre-loaded record carries a freshly-signed download_url; the
     // upload result for the same id has an older download_url. After merge
@@ -947,5 +1294,28 @@ describe("ContentEditor — in-session attachment tracking (MUL-3192)", () => {
 
     expect(providerProps.attachments).toHaveLength(1);
     expect(providerProps.attachments?.[0]?.id).toBe("dedup-1");
+  });
+});
+
+describe("editor placeholder height reservation", () => {
+  it("reserves wrapped placeholder height via hidden ::after across ProseMirror editors", async () => {
+    const fs = await import("node:fs");
+    const path = await import("node:path");
+    const targets = [
+      { file: "./styles/shell.css", scope: ".rich-text-editor", empty: "is-editor-empty" },
+      { file: "./title-editor.css", scope: ".title-editor", empty: "is-empty" },
+      { file: "../workflows/step-instructions-editor.css", scope: ".step-instructions-editor", empty: "is-editor-empty" },
+    ];
+
+    for (const { file, scope, empty } of targets) {
+      const css = fs.readFileSync(path.resolve(__dirname, file), "utf8");
+      const escaped = scope.replace(".", "\\.");
+      expect(css).toMatch(
+        new RegExp(
+          `${escaped} \\.${empty}:first-child\\[data-placeholder\\]:not\\(\\[data-placeholder=""\\]\\)::after\\s*\\{[^}]*content:\\s*attr\\(data-placeholder\\);[^}]*display:\\s*block;[^}]*visibility:\\s*hidden;[^}]*pointer-events:\\s*none;[^}]*min-height:\\s*1lh;[^}]*margin-top:\\s*-1lh;`,
+          "s",
+        ),
+      );
+    }
   });
 });

@@ -300,6 +300,30 @@ func (h *Handler) JoinByShareLink(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// A joiner who also holds a pending email invitation takes the slot that
+	// invitation reserved, exactly as accepting it would. A guest invitation
+	// reserves no slot (CountWorkspaceMemberSlots), so it holds none to take.
+	holdsInvitation := false
+	if h.Entitlements != nil {
+		pending, pendingErr := h.Queries.GetPendingInvitationByEmail(r.Context(), db.GetPendingInvitationByEmailParams{
+			WorkspaceID: linkPreview.WorkspaceID, InviteeEmail: strings.ToLower(user.Email),
+		})
+		if pendingErr != nil && !errors.Is(pendingErr, pgx.ErrNoRows) {
+			writeError(w, http.StatusInternalServerError, "failed to join workspace")
+			return
+		}
+		holdsInvitation = pendingErr == nil && roleTakesMemberSlot(pending.Role)
+	}
+	memberLimit, err := h.memberLimitFor(r.Context(), linkPreview.WorkspaceID, linkPreview.Role, holdsInvitation)
+	if err != nil {
+		if errors.Is(err, errMemberLimitReached) {
+			writeMemberLimitReached(w)
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "failed to join workspace")
+		return
+	}
+
 	var capacityToken uuid.UUID
 	if h.seatCapacityEnabled() {
 		capacityToken, err = h.beginShareJoinCapacity(r.Context(), uuid.UUID(linkPreview.WorkspaceID.Bytes), uuid.UUID(linkPreview.ID.Bytes), uuid.UUID(user.ID.Bytes))
@@ -321,6 +345,11 @@ func (h *Handler) JoinByShareLink(w http.ResponseWriter, r *http.Request) {
 	defer tx.Rollback(r.Context())
 
 	qtx := h.Queries.WithTx(tx)
+	if err := memberLimit.lock(r.Context(), qtx); err != nil {
+		h.compensateCapacityIntent(r.Context(), capacityToken)
+		writeError(w, http.StatusInternalServerError, "failed to join workspace")
+		return
+	}
 
 	link, err := qtx.ClaimShareLinkByID(r.Context(), linkPreview.ID)
 	if err != nil {
@@ -374,6 +403,23 @@ func (h *Handler) JoinByShareLink(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// A joiner whose pending member invitation was settled above takes the
+	// slot that invitation held, as accepting it would; otherwise the join is
+	// a new slot.
+	memberLimit.reserved = settledInvitationID.Valid && roleTakesMemberSlot(pendingInv.Role)
+	limitAdmission, err := memberLimit.admit(r.Context(), qtx)
+	if err != nil {
+		_ = tx.Rollback(r.Context())
+		h.compensateCapacityIntent(r.Context(), capacityToken)
+		if errors.Is(err, errMemberLimitReached) {
+			limitAdmission.record(r.Context())
+			writeMemberLimitReached(w)
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "failed to join workspace")
+		return
+	}
+
 	member, err := qtx.CreateMember(r.Context(), db.CreateMemberParams{
 		WorkspaceID: link.WorkspaceID,
 		UserID:      user.ID,
@@ -385,13 +431,22 @@ func (h *Handler) JoinByShareLink(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusConflict, "you are already a member of this workspace")
 			return
 		}
+		if isNotFound(err) {
+			// The workspace is being deleted with its owner's account.
+			h.compensateCapacityIntent(r.Context(), capacityToken)
+			writeErrorCode(w, http.StatusConflict, workspaceDeletionPendingCode, workspaceDeletionPendingMessage)
+			return
+		}
 		writeError(w, http.StatusInternalServerError, "failed to create membership")
 		return
 	}
 
 	// Mark onboarded. A failure here must roll the whole join back, otherwise a
 	// first-time user could become a member while still blocked by onboarding.
-	if _, err := qtx.MarkUserOnboarded(r.Context(), user.ID); err != nil {
+	if _, err := qtx.MarkUserOnboarded(r.Context(), db.MarkUserOnboardedParams{
+		ID:               user.ID,
+		LearnedNewLayout: !user.OnboardedAt.Valid && h.newLayoutEnabled(r.Context(), uuidToString(link.WorkspaceID), uuidToString(user.ID)),
+	}); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to finalize onboarding")
 		return
 	}
@@ -416,6 +471,7 @@ func (h *Handler) JoinByShareLink(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to join workspace")
 		return
 	}
+	limitAdmission.record(r.Context())
 	if capacityToken != uuid.Nil {
 		h.confirmCapacityIntent(r.Context(), uuid.UUID(link.WorkspaceID.Bytes), capacityToken, uuid.UUID(member.ID.Bytes))
 	}

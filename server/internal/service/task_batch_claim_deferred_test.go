@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/multica-ai/multica/server/internal/events"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
@@ -45,7 +46,7 @@ func TestClaimTasksForRuntimes_PromotesDeferredAndEmitsQueuedEvent(t *testing.T)
 	svc := NewTaskService(db.New(pool), pool, nil, bus)
 	rt, deferredTaskID := deferredBatchFixture(t, ctx, pool)
 
-	got, err := svc.ClaimTasksForRuntimes(ctx, []pgtype.UUID{util.MustParseUUID(rt)}, 5)
+	got, _, err := svc.ClaimTasksForRuntimes(ctx, []pgtype.UUID{util.MustParseUUID(rt)}, 5)
 	if err != nil {
 		t.Fatalf("claim: %v", err)
 	}
@@ -109,13 +110,13 @@ func deferredBatchFixture(t *testing.T, ctx context.Context, pool *pgxpool.Pool)
 
 	t.Cleanup(func() {
 		c := context.Background()
-		pool.Exec(c, `DELETE FROM agent_task_queue WHERE agent_id = $1`, agentID)
-		pool.Exec(c, `DELETE FROM issue WHERE workspace_id = $1`, workspaceID)
-		pool.Exec(c, `DELETE FROM agent WHERE id = $1`, agentID)
-		pool.Exec(c, `DELETE FROM agent_runtime WHERE id = $1`, runtimeID)
+		pool.Exec(c, testutil.DeleteTasksWhere(`agent_id = $1`), agentID)
+		pool.Exec(c, testutil.DeleteIssuesWhere(`workspace_id = $1`), workspaceID)
+		pool.Exec(c, testutil.DeleteAgentByID, agentID)
+		pool.Exec(c, testutil.DeleteRuntimeByID, runtimeID)
 		pool.Exec(c, `DELETE FROM member WHERE workspace_id = $1 AND user_id = $2`, workspaceID, userID)
-		pool.Exec(c, `DELETE FROM workspace WHERE id = $1`, workspaceID)
-		pool.Exec(c, `DELETE FROM "user" WHERE id = $1`, userID)
+		pool.Exec(c, testutil.DeleteWorkspaceByID, workspaceID)
+		pool.Exec(c, testutil.DeleteUserByID, userID)
 	})
 	return runtimeID, taskID
 }

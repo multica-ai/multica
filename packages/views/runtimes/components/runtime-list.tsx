@@ -4,15 +4,13 @@ import { useMemo, useState } from "react";
 import {
   AlertTriangle,
   ExternalLink,
-  Globe,
-  Users,
-  Loader2,
   Pencil,
   Trash2,
 } from "@multica/ui/icons";
 import { toast } from "sonner";
 import { useQuery } from "@tanstack/react-query";
 import { CurrencyNumberFlow } from "@multica/ui/components/ui/number-flow";
+import { Spinner } from "@multica/ui/components/ui/spinner";
 import type {
   Agent,
   AgentRuntime,
@@ -32,17 +30,13 @@ import {
   isRuntimeUsableForUser,
   runtimeProfileListOptions,
   runtimeUsageOptions,
+  workspaceRuntimeRateLimitsOptions,
 } from "@multica/core/runtimes";
 import { useWorkspacePaths } from "@multica/core/paths";
 import {
   DropdownMenuItem,
   DropdownMenuSeparator,
 } from "@multica/ui/components/ui/dropdown-menu";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@multica/ui/components/ui/tooltip";
 import { useIntentNavigate } from "../../navigation";
 import {
   CollectionEmptyValue,
@@ -53,11 +47,14 @@ import {
 } from "../../layout/collection-list";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { useViewingTimezone } from "../../common/use-viewing-timezone";
+import { Badge } from "@multica/ui/components/ui/badge";
 import { ProviderLogo } from "./provider-logo";
+import { RateLimitCell } from "./rate-limit-section";
 import { HealthIcon, useHealthLabel } from "./shared";
 import { DeleteRuntimeDialog } from "./delete-runtime-dialog";
 import { DeleteRuntimeProfileDialog } from "./delete-runtime-profile-dialog";
 import { RuntimeProfilesDialog } from "./runtime-profiles-dialog";
+import { RuntimeListVisibility } from "./runtime-list-visibility";
 import {
   computeCostInWindow,
   pctChange,
@@ -70,7 +67,9 @@ import {
   isPendingCustomRuntimeWarning,
   pendingRuntimeCommandName,
 } from "./pending-runtime";
+import { canDeleteRuntime } from "./runtime-permissions";
 import { useT, useTimeAgo } from "../../i18n";
+import { DeferredTooltip } from "@multica/ui/components/common/deferred-tooltip";
 import { TruncatedTooltip } from "@multica/ui/components/common/truncated-tooltip";
 
 // The machine detail's runtimes table. A machine hosts 1-5 runtimes, so no
@@ -137,8 +136,11 @@ export function buildWorkloadIndex(
 function RuntimeNameCell({
   runtime,
   machineTitle,
+  canEditVisibility,
 }: {
   runtime: AgentRuntime;
+  /** Owner-only, the same rule as the detail page. */
+  canEditVisibility: boolean;
   /**
    * The containing machine's title. Lets a per-runtime alias surface here
    * while a machine-level rename (shared by every runtime on the daemon)
@@ -156,9 +158,9 @@ function RuntimeNameCell({
         <>
           <RuntimeKindBadge runtime={runtime} />
           <PendingRuntimeBadge runtime={runtime} />
-          <VisibilityBadge runtime={runtime} />
         </>
       }
+      trailing={<RuntimeListVisibility runtime={runtime} canEdit={canEditVisibility} />}
     />
   );
 }
@@ -171,17 +173,11 @@ function RuntimeKindBadge({ runtime }: { runtime: AgentRuntime }) {
   const { t } = useT("runtimes");
   const isCustom = !!runtime.profile_id;
   return (
-    <span
-      className={
-        isCustom
-          ? "inline-flex shrink-0 items-center rounded-xs bg-info/10 px-1 text-micro font-medium text-info"
-          : "inline-flex shrink-0 items-center rounded-xs bg-muted px-1 text-micro font-medium text-muted-foreground"
-      }
-    >
+    <Badge variant={isCustom ? "info" : "neutral"} size="sm">
       {isCustom
         ? t(($) => $.list.badge_custom)
         : t(($) => $.list.badge_builtin)}
-    </span>
+    </Badge>
   );
 }
 
@@ -190,39 +186,15 @@ function PendingRuntimeBadge({ runtime }: { runtime: AgentRuntime }) {
   if (!isPendingCustomRuntime(runtime)) return null;
   if (isDisabledCustomRuntime(runtime)) {
     return (
-      <span className="inline-flex shrink-0 items-center rounded-xs bg-muted px-1 text-micro font-medium text-muted-foreground">
+      <Badge variant="neutral" size="sm">
         {t(($) => $.list.badge_disabled)}
-      </span>
+      </Badge>
     );
   }
   return (
-    <span className="inline-flex shrink-0 items-center rounded-xs bg-warning/10 px-1 text-micro font-medium text-warning">
+    <Badge variant="warning" size="sm">
       {t(($) => $.list.badge_registering)}
-    </span>
-  );
-}
-
-// Only public is worth a badge — private is the default and rendering a
-// `🔒 Private` chip on every row turns the whole column into noise.
-function VisibilityBadge({ runtime }: { runtime: AgentRuntime }) {
-  const { t } = useT("runtimes");
-  const scope = runtime.visibility === "public" ? "public" : "members";
-  if (scope === "members" && !runtime.shared_with?.length) return null;
-  const Icon = scope === "public" ? Globe : Users;
-  return (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          <span className="inline-flex shrink-0 items-center gap-0.5 rounded-xs bg-info/10 px-1 text-micro font-medium text-info">
-            <Icon className="h-2.5 w-2.5" />
-            {t(($) => $.detail.visibility_label[scope])}
-          </span>
-        }
-      />
-      <TooltipContent>
-        {t(($) => $.detail.visibility_hint_readonly[scope])}
-      </TooltipContent>
-    </Tooltip>
+    </Badge>
   );
 }
 
@@ -233,7 +205,7 @@ function VisibilityBadge({ runtime }: { runtime: AgentRuntime }) {
 // it (idle is the unremarkable default). If "queued but nothing running"
 // ever becomes a signal worth surfacing, it belongs to the HEALTH layer
 // (a new deriveRuntimeHealth state), not to vocabulary hints here.
-function HealthCell({
+export function HealthCell({
   runtime,
   workload,
   now,
@@ -251,13 +223,23 @@ function HealthCell({
   }
   const registrationFailure = customRuntimeRegistrationFailure(runtime);
   if (registrationFailure) {
+    const command = pendingRuntimeCommandName(runtime);
+    const detail = command
+      ? `${command}: ${registrationFailure}`
+      : registrationFailure;
     return (
-      <>
-        <AlertTriangle className="size-3.5 shrink-0 text-destructive" />
-        <span className="min-w-0 truncate text-destructive" title={registrationFailure}>
-          {t(($) => $.list.pending_health_error)}
-        </span>
-      </>
+      <DeferredTooltip
+        content={detail}
+        contentClassName="max-w-xs break-words"
+        trigger={
+          <span className="inline-flex min-w-0 items-center gap-1.5 text-destructive">
+            <AlertTriangle aria-hidden="true" className="size-3.5 shrink-0" />
+            <span className="min-w-0 truncate">
+              {t(($) => $.list.pending_health_error)}
+            </span>
+          </span>
+        }
+      />
     );
   }
   if (isPendingCustomRuntime(runtime)) {
@@ -267,7 +249,7 @@ function HealthCell({
         {warning ? (
           <AlertTriangle className="size-3.5 shrink-0 text-warning" />
         ) : (
-          <Loader2 className="size-3.5 shrink-0 animate-spin text-info" />
+          <Spinner aria-hidden className="size-3.5 text-info" />
         )}
         <span className="min-w-0 truncate text-foreground">
           {warning
@@ -566,6 +548,7 @@ export function RuntimeList({
   const { data: members = [] } = useQuery(memberListOptions(wsId));
   const { data: snapshot = [] } = useQuery(agentTaskSnapshotOptions(wsId));
   const { data: profiles = [] } = useQuery(runtimeProfileListOptions(wsId));
+  const { data: workspaceRateLimits } = useQuery(workspaceRuntimeRateLimitsOptions(wsId));
 
   const currentMember = user
     ? members.find((m) => m.user_id === user.id)
@@ -607,7 +590,6 @@ export function RuntimeList({
       const profile = runtime.profile_id
         ? profileById.get(runtime.profile_id) ?? null
         : null;
-      const isCustomRuntime = !!runtime.profile_id;
       return {
         runtime,
         profile,
@@ -615,10 +597,12 @@ export function RuntimeList({
           ? memberById.get(runtime.owner_id) ?? null
           : null,
         workload: workloadIndex.get(runtime.id) ?? EMPTY_WORKLOAD,
-        canDelete: isCustomRuntime
-          ? isAdmin && !!profile
-          : !isPendingCustomRuntime(runtime) &&
-            (isAdmin || (!!user && runtime.owner_id === user.id)),
+        canDelete: canDeleteRuntime({
+          runtime,
+          profile,
+          isAdmin,
+          userId: user?.id,
+        }),
       };
     });
   }, [runtimes, profileById, memberById, workloadIndex, isAdmin, user]);
@@ -627,7 +611,19 @@ export function RuntimeList({
     {
       key: "name",
       header: t(($) => $.list.col_runtime),
-      cell: (row) => <RuntimeNameCell runtime={row.runtime} machineTitle={machineTitle} />,
+      cell: (row) => (
+        <RuntimeNameCell
+          runtime={row.runtime}
+          machineTitle={machineTitle}
+          // Pending custom runtimes are client-side placeholders the server
+          // cannot patch yet.
+          canEditVisibility={
+            !!user &&
+            row.runtime.owner_id === user.id &&
+            !isPendingCustomRuntime(row.runtime)
+          }
+        />
+      ),
     },
     {
       // Health folds the workload in as a suffix ("Healthy · 2 tasks") —
@@ -662,6 +658,21 @@ export function RuntimeList({
       header: t(($) => $.list.col_agents),
       width: 92,
       cell: (row) => <AgentStack agentIds={row.workload.agentIds} />,
+    },
+    {
+      key: "rate_limits",
+      header: t(($) => $.list.col_rate_limits),
+      width: 116,
+      cell: (row) =>
+        isPendingCustomRuntime(row.runtime) ? (
+          <CollectionEmptyValue />
+        ) : (
+          <RateLimitCell
+            runtime={row.runtime}
+            enabled={canReadRuntimeUsage(row.runtime, user?.id ?? null)}
+            rateLimits={workspaceRateLimits?.rate_limits[row.runtime.id] ?? null}
+          />
+        ),
     },
     {
       key: "cost",

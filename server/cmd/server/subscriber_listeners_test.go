@@ -1,11 +1,16 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"fmt"
+	"log/slog"
+	"strings"
 	"testing"
 
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/handler"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
@@ -52,12 +57,12 @@ func createTestUser(t *testing.T, email string) string {
 
 func cleanupTestIssue(t *testing.T, issueID string) {
 	t.Helper()
-	testPool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1`, issueID)
+	testPool.Exec(context.Background(), testutil.DeleteIssueByID, issueID)
 }
 
 func cleanupTestUser(t *testing.T, email string) {
 	t.Helper()
-	testPool.Exec(context.Background(), `DELETE FROM "user" WHERE email = $1`, email)
+	testPool.Exec(context.Background(), testutil.DeleteUserByEmail, email)
 }
 
 func isSubscribed(t *testing.T, queries *db.Queries, issueID, userType, userID string) bool {
@@ -198,6 +203,82 @@ func TestSubscriberIssueCreated_SelfAssign(t *testing.T) {
 	}
 	if !isSubscribed(t, queries, issueID, "member", testUserID) {
 		t.Fatal("expected creator/assignee to be subscribed")
+	}
+}
+
+func TestSubscriberDescriptionMentionsSkipNonRecipients(t *testing.T) {
+	fixture := testutil.New(testPool, testWorkspaceID, testUserID)
+	memberID := fixture.User(t, "Mentioned member", "subscriber-description-mentions@multica.ai")
+	fixture.Member(t, testWorkspaceID, memberID, "member")
+	agentID := fixture.Agent(t, "Mentioned agent", "")
+	squadID := fixture.Squad(t, "Mentioned squad", agentID)
+	queries := db.New(testPool)
+
+	for _, eventType := range []string{protocol.EventIssueCreated, protocol.EventIssueUpdated} {
+		t.Run(eventType, func(t *testing.T) {
+			for _, mentionType := range []string{"issue", "squad", "all"} {
+				t.Run(mentionType, func(t *testing.T) {
+					issueID := fixture.Issue(t, "Description with mixed mentions")
+					mentionID := map[string]string{"issue": issueID, "squad": squadID, "all": "all"}[mentionType]
+					description := fmt.Sprintf(
+						"[Reference](mention://%s/%s) [@Member](mention://member/%s) [@Agent](mention://agent/%s)",
+						mentionType, mentionID, memberID, agentID,
+					)
+					bus := events.New()
+					registerSubscriberListeners(bus, testPool)
+					var added []events.Event
+					bus.Subscribe(protocol.EventSubscriberAdded, func(e events.Event) { added = append(added, e) })
+
+					var logs bytes.Buffer
+					previousLogger := slog.Default()
+					slog.SetDefault(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelError})))
+					defer slog.SetDefault(previousLogger)
+
+					bus.Publish(events.Event{
+						Type:        eventType,
+						WorkspaceID: testWorkspaceID,
+						ActorType:   "member",
+						ActorID:     testUserID,
+						Payload: map[string]any{
+							"issue": handler.IssueResponse{
+								ID:          issueID,
+								WorkspaceID: testWorkspaceID,
+								Title:       "Description with mixed mentions",
+								Status:      "todo",
+								CreatorType: "member",
+								CreatorID:   testUserID,
+								Description: &description,
+							},
+							"description_changed": true,
+						},
+					})
+
+					// The database rejects non-recipient rows even before the fix;
+					// capture errors so a failed insert cannot make this test pass.
+					for _, line := range strings.Split(logs.String(), "\n") {
+						if strings.Contains(line, "issue_id="+issueID) {
+							t.Errorf("unexpected subscriber error: %s", line)
+						}
+					}
+					if !isSubscribed(t, queries, issueID, "member", memberID) {
+						t.Error("member after the non-recipient mention was not subscribed")
+					}
+					if !isSubscribed(t, queries, issueID, "agent", agentID) {
+						t.Error("agent after the non-recipient mention was not subscribed")
+					}
+					want := 2
+					if eventType == protocol.EventIssueCreated {
+						want++ // The creator also subscribes on creation.
+					}
+					if count := subscriberCount(t, queries, issueID); count != want {
+						t.Errorf("subscriber count = %d, want %d", count, want)
+					}
+					if len(added) != want {
+						t.Errorf("subscriber:added events = %d, want %d", len(added), want)
+					}
+				})
+			}
+		})
 	}
 }
 
@@ -389,5 +470,86 @@ func TestSubscriberIssueCreated_AutopilotMapPayload(t *testing.T) {
 
 	if !isSubscribed(t, queries, issueID, "member", testUserID) {
 		t.Fatal("expected creator to be subscribed when autopilot publishes map payload")
+	}
+}
+
+func TestExtractIssueFields_AutopilotMapCarriesTitleStatusProject(t *testing.T) {
+	projectID := "11111111-1111-4111-8111-111111111111"
+	desc := "Check [@Member](mention://member/22222222-2222-4222-8222-222222222222)"
+	fields, ok := extractIssueFields(map[string]any{
+		"id":           "33333333-3333-4333-8333-333333333333",
+		"title":        "Autopilot triage title",
+		"status":       "todo",
+		"project_id":   &projectID,
+		"creator_type": "member",
+		"creator_id":   "44444444-4444-4444-8444-444444444444",
+		"description":  &desc,
+	})
+	if !ok {
+		t.Fatal("expected extractIssueFields to succeed for map payload")
+	}
+	if fields.Title != "Autopilot triage title" {
+		t.Fatalf("Title = %q, want %q", fields.Title, "Autopilot triage title")
+	}
+	if fields.Status != "todo" {
+		t.Fatalf("Status = %q, want %q", fields.Status, "todo")
+	}
+	if fields.ProjectID == nil || *fields.ProjectID != projectID {
+		t.Fatalf("ProjectID = %v, want %q", fields.ProjectID, projectID)
+	}
+	if fields.Description == nil || *fields.Description != desc {
+		t.Fatalf("Description = %v, want %q", fields.Description, desc)
+	}
+}
+
+func TestSubscriberCommentCreated_InvalidMemberMentionDoesNotBreakValidSubscription(t *testing.T) {
+	queries := db.New(testPool)
+	bus := newNotificationBus(t, queries)
+
+	validEmail := "subscriber-valid-mention@multica.ai"
+	validUserID := createTestUser(t, validEmail)
+	t.Cleanup(func() { cleanupTestUser(t, validEmail) })
+	_, err := testPool.Exec(context.Background(), `
+		INSERT INTO member (workspace_id, user_id, role)
+		VALUES ($1, $2, 'member')
+		ON CONFLICT DO NOTHING
+	`, testWorkspaceID, validUserID)
+	if err != nil {
+		t.Fatalf("insert workspace member: %v", err)
+	}
+
+	outsiderEmail := "subscriber-outsider-mention@multica.ai"
+	outsiderUserID := createTestUser(t, outsiderEmail)
+	t.Cleanup(func() { cleanupTestUser(t, outsiderEmail) })
+
+	issueID := createTestIssue(t, testWorkspaceID, testUserID)
+	t.Cleanup(func() { cleanupTestIssue(t, issueID) })
+
+	// Include a malformed UUID and a non-workspace user BEFORE the valid workspace member.
+	// Neither should panic or prevent the valid member from being subscribed.
+	bus.Publish(events.Event{
+		Type:        protocol.EventCommentCreated,
+		WorkspaceID: testWorkspaceID,
+		ActorType:   "member",
+		ActorID:     testUserID,
+		Payload: map[string]any{
+			"issue_id": issueID,
+			"comment": handler.CommentResponse{
+				ID:         "55555555-5555-4555-8555-555555555555",
+				IssueID:    issueID,
+				AuthorType: "member",
+				AuthorID:   testUserID,
+				Content: "Ping [@Bad](mention://member/not-a-uuid) " +
+					"[@Outsider](mention://member/" + outsiderUserID + ") " +
+					"[@Valid](mention://member/" + validUserID + ")",
+			},
+		},
+	})
+
+	if isSubscribed(t, queries, issueID, "member", outsiderUserID) {
+		t.Fatal("expected non-workspace user NOT to be subscribed")
+	}
+	if !isSubscribed(t, queries, issueID, "member", validUserID) {
+		t.Fatal("expected valid mentioned workspace member to be subscribed after invalid mentions")
 	}
 }

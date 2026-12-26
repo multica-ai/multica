@@ -262,29 +262,6 @@ func TestBuildClaimedTaskResponseRejectsAgentReboundAfterClaim(t *testing.T) {
 	}
 }
 
-// PUCK-89 blocker 1: the claim path reads the runtime BEFORE claiming, so a
-// concurrent re-registration can flip runtime.owner_id between that read and
-// final delivery. The final delivery gate must re-authorize against the
-// CURRENT owner inside the finalize transaction — the singular claim must not
-// return the task to the daemon, must settle it through the existing failure
-// path, and must keep the empty successful-poll response.
-// finalizeClaimDeliveryForTest drives the singular finalize+delivery path
-// (shared gate included) against a task already claimed out-of-band, so a test
-// can mutate the runtime between claim and finalize the way a concurrent
-// re-registration would in production.
-func (h *Handler) finalizeClaimDeliveryForTest(
-	r *http.Request, task *db.AgentTaskQueue, runtimeID, runtimeWorkspaceID string,
-) (AgentTaskResponse, []pgtype.UUID, int, int, *claimBuildFailure, error) {
-	runtime, err := h.Queries.GetAgentRuntimeForWorkspace(r.Context(), db.GetAgentRuntimeForWorkspaceParams{
-		ID:          parseUUID(runtimeID),
-		WorkspaceID: parseUUID(runtimeWorkspaceID),
-	})
-	if err != nil {
-		return AgentTaskResponse{}, nil, 0, 0, nil, fmt.Errorf("load runtime: %w", err)
-	}
-	return h.finalizeClaimDeliveryForTestWithRuntime(r, task, runtime, runtimeID, runtimeWorkspaceID)
-}
-
 func (h *Handler) finalizeClaimDeliveryForTestWithRuntime(
 	r *http.Request, task *db.AgentTaskQueue, runtime db.AgentRuntime, runtimeID, runtimeWorkspaceID string,
 ) (AgentTaskResponse, []pgtype.UUID, int, int, *claimBuildFailure, error) {
@@ -541,7 +518,9 @@ func injectFailTaskSettlementFailure(t *testing.T, ctx context.Context, taskID s
 	functionName := "puck89_fail_task_" + suffix
 	triggerName := "puck89_fail_task_trg_" + suffix
 	t.Cleanup(func() {
-		testPool.Exec(ctx, fmt.Sprintf("DROP TRIGGER IF EXISTS %s ON agent_task_queue", triggerName))
+		if err := testutil.ExecDDL(ctx, testPool, fmt.Sprintf("DROP TRIGGER IF EXISTS %s ON agent_task_queue", triggerName)); err != nil {
+			t.Errorf("drop fault trigger: %v", err)
+		}
 		testPool.Exec(ctx, fmt.Sprintf("DROP FUNCTION IF EXISTS %s()", functionName))
 	})
 	if _, err := testPool.Exec(ctx, fmt.Sprintf(`
@@ -556,7 +535,7 @@ $fn$;
 `, functionName)); err != nil {
 		t.Fatalf("create FailTask fault function: %v", err)
 	}
-	if _, err := testPool.Exec(ctx, fmt.Sprintf(`
+	if err := testutil.ExecDDL(ctx, testPool, fmt.Sprintf(`
 CREATE TRIGGER %s
 BEFORE UPDATE ON agent_task_queue
 FOR EACH ROW WHEN (OLD.id = '%s'::uuid AND NEW.status = 'failed')
@@ -572,7 +551,9 @@ func injectRuntimeOwnerFlipAfterClaim(t *testing.T, ctx context.Context, taskID,
 	functionName := "puck89_flip_runtime_owner_" + suffix
 	triggerName := "puck89_flip_runtime_owner_trg_" + suffix
 	t.Cleanup(func() {
-		testPool.Exec(ctx, fmt.Sprintf("DROP TRIGGER IF EXISTS %s ON agent_task_queue", triggerName))
+		if err := testutil.ExecDDL(ctx, testPool, fmt.Sprintf("DROP TRIGGER IF EXISTS %s ON agent_task_queue", triggerName)); err != nil {
+			t.Errorf("drop fault trigger: %v", err)
+		}
 		testPool.Exec(ctx, fmt.Sprintf("DROP FUNCTION IF EXISTS %s()", functionName))
 	})
 	if _, err := testPool.Exec(ctx, fmt.Sprintf(`
@@ -585,7 +566,7 @@ $fn$;
 `, functionName, ownerID, runtimeID)); err != nil {
 		t.Fatalf("create runtime-owner flip function: %v", err)
 	}
-	if _, err := testPool.Exec(ctx, fmt.Sprintf(`
+	if err := testutil.ExecDDL(ctx, testPool, fmt.Sprintf(`
 CREATE TRIGGER %s
 AFTER UPDATE ON agent_task_queue
 FOR EACH ROW WHEN (OLD.id = '%s'::uuid AND OLD.status = 'queued' AND NEW.status = 'dispatched')

@@ -37,12 +37,10 @@ import { inboxKeys } from "@/data/queries/inbox";
 import { useAuthStore } from "@/data/auth-store";
 import { useWorkspaceStore } from "@/data/workspace-store";
 import { useFailedCommentsStore } from "@/data/stores/failed-comments-store";
-import {
-  commentContentFromTimeline,
-  shouldAcceptServerRevision,
-} from "@/data/revision";
+import { shouldAcceptServerRevision } from "@/data/revision";
 import {
   advanceCommentRevision,
+  appendTimelineEntry,
   invalidateIssueOwnerProjections,
   onIssueAuxiliaryRevision,
   reconcileIssueFullSnapshotRevision,
@@ -91,7 +89,7 @@ export function useCreateComment(issueId: string) {
       const key = issueKeys.timeline(wsId, issueId);
       await qc.cancelQueries({ queryKey: key });
       const prev = qc.getQueryData<TimelineEntry[]>(key);
-      if (!userId) return { prev, key, optimisticId: null };
+      if (!userId) return { prev, key, optimistic: null };
 
       const optimisticId = `optimistic-${Date.now()}`;
       const optimistic: TimelineEntry = {
@@ -113,7 +111,7 @@ export function useCreateComment(issueId: string) {
         old ? [...old, optimistic] : [optimistic],
       );
 
-      return { prev, key, optimisticId };
+      return { prev, key, optimistic };
     },
     onError: (err, vars, ctx) => {
       // Deliberately do NOT roll back here — the optimistic entry stays in
@@ -123,8 +121,15 @@ export function useCreateComment(issueId: string) {
       // payload needed to re-fire the same submission. Note: this is the
       // only mutation in the issues file that intentionally avoids
       // rollback — every other path treats error as "undo the optimism".
-      if (ctx?.optimisticId) {
-        useFailedCommentsStore.getState().markFailed(ctx.optimisticId, {
+      if (ctx?.optimistic) {
+        const optimistic = ctx.optimistic;
+        // A `comment:created` broadcast with the same author, reply target
+        // and content can arrive before the POST fails and replace this row
+        // (`appendCreatedComment`). Put the row back so the failed send
+        // still has Retry / Discard; the broadcast comment stays as well.
+        // Re-insert in timeline order: comments may have arrived meanwhile.
+        if (wsId) appendTimelineEntry(qc, wsId, issueId, optimistic);
+        useFailedCommentsStore.getState().markFailed(optimistic.id, {
           content: vars.content,
           parentId: vars.parentId,
           attachmentIds: vars.attachmentIds,
@@ -239,76 +244,6 @@ export function useToggleCommentReaction(issueId: string) {
           issueId,
           vars.commentId,
           reaction.comment_revision,
-        );
-      }
-    },
-    onSettled: () => {
-      qc.invalidateQueries({ queryKey: issueKeys.timeline(wsId, issueId) });
-    },
-  });
-}
-
-/**
- * Edit an existing comment. Replaces `content` (and optionally
- * `attachment_ids`) on the server and patches the matching TimelineEntry
- * in the timeline cache. Mirrors web `useEditComment` semantics.
- *
- * Server returns the full updated Comment; we map it into the timeline's
- * TimelineEntry shape (`type: "comment"`, the rest of Comment fields flat).
- */
-export function useEditComment(issueId: string) {
-  const qc = useQueryClient();
-  const wsId = useWorkspaceStore((s) => s.currentWorkspaceId);
-
-  return useMutation({
-    mutationFn: ({
-      commentId,
-      content,
-      attachmentIds,
-    }: {
-      commentId: string;
-      content: string;
-      attachmentIds?: string[];
-    }) => {
-      const timeline = qc.getQueryData<TimelineEntry[]>(
-        issueKeys.timeline(wsId, issueId),
-      );
-      return api.updateComment(
-        commentId,
-        content,
-        attachmentIds,
-        commentContentFromTimeline(timeline, commentId),
-      );
-    },
-    onMutate: async ({ commentId, content }) => {
-      const key = issueKeys.timeline(wsId, issueId);
-      await qc.cancelQueries({ queryKey: key });
-      const prev = qc.getQueryData<TimelineEntry[]>(key);
-      qc.setQueryData<TimelineEntry[]>(key, (old) =>
-        old?.map((entry) =>
-          entry.type === "comment" && entry.id === commentId
-            ? {
-                ...entry,
-                content,
-                updated_at: new Date().toISOString(),
-              }
-            : entry,
-        ),
-      );
-      return { prev, key };
-    },
-    onError: (_err, _vars, ctx) => {
-      if (ctx?.prev !== undefined && ctx.key) {
-        qc.setQueryData(ctx.key, ctx.prev);
-      }
-    },
-    onSuccess: (comment) => {
-      if (wsId) {
-        replaceCommentTimelineEntry(
-          qc,
-          wsId,
-          issueId,
-          commentToTimelineEntry(comment),
         );
       }
     },
@@ -435,9 +370,8 @@ export function useResolveComment(issueId: string) {
  * Toggle a reaction on the issue itself. Cache target is the issue detail
  * query — Issue.reactions is an optional array on the Issue object.
  *
- * Mobile reads issue reactions directly off the detail cache (no separate
- * query like web's issueReactionsOptions). Single source of truth, less
- * code, fewer requests.
+ * Mobile reads issue reactions directly off the detail cache, as web does.
+ * Single source of truth, less code, fewer requests.
  */
 export function useToggleIssueReaction(issueId: string) {
   const qc = useQueryClient();
@@ -547,6 +481,8 @@ export function useUpdateIssue(issueId: string) {
           description_base: _descriptionBase,
           title_base: _titleBase,
           expected_revision: _expectedRevision,
+          blocked_by: _blockedBy,
+          remove_blocked_by: _removeBlockedBy,
           ...optimisticPatch
         } = patch;
         qc.setQueryData<Issue>(key, {

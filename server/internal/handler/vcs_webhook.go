@@ -2,10 +2,14 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
+	"strings"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
@@ -136,11 +140,46 @@ func (h *Handler) HandleVCSWebhook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	switch provider.EventKind(r.Header) {
+	systemHook := conn.Provider == string(vcs.KindGitLab) && r.Header.Get("X-Gitlab-Event") == "System Hook"
+	switch provider.EventKind(r.Header, body) {
 	case vcs.EventPullRequest:
 		if pr, err := provider.ParsePullRequest(body); err != nil {
 			slog.Warn("vcs: bad pull_request payload", "provider", conn.Provider, "err", err)
 		} else {
+			// The provider calls below share one budget so the webhook answers
+			// well inside GitLab's default 10-second delivery timeout: under a
+			// system hook, the stats lookup only gets what the access check left.
+			lookupCtx, cancelLookups := context.WithTimeout(r.Context(), vcsWebhookLookupBudget)
+			defer cancelLookups()
+			if systemHook {
+				ws, err := h.Queries.GetWorkspace(r.Context(), conn.WorkspaceID)
+				if err != nil {
+					slog.Warn("vcs: load workspace for system hook failed", "err", err)
+					writeError(w, http.StatusServiceUnavailable, "workspace lookup failed")
+					return
+				}
+				if !gitLabSystemHookRepoAllowed(ws.Repos, conn.InstanceUrl, pr.RepoOwner, pr.RepoName) {
+					break
+				}
+				if checker, ok := provider.(vcs.RepositoryAccessChecker); ok {
+					token, err := h.openVCSSecret(conn.AccessTokenEncrypted)
+					if err != nil || token == "" {
+						slog.Warn("vcs: open access token for system hook failed", "err", err)
+						writeError(w, http.StatusInternalServerError, "access token error")
+						return
+					}
+					readable, err := checker.RepositoryReadable(lookupCtx, conn.InstanceUrl, pr.RepoOwner, pr.RepoName, token)
+					if err != nil {
+						slog.Warn("vcs: system-hook repository access lookup failed", "provider", conn.Provider, "err", err)
+						writeError(w, http.StatusServiceUnavailable, "repository access lookup failed")
+						return
+					}
+					if !readable {
+						break
+					}
+				}
+			}
+			pr = h.fillVCSPullRequestStats(lookupCtx, conn, provider, pr)
 			h.mirrorVCSPullRequest(r.Context(), conn, pr)
 		}
 	case vcs.EventCIStatus:
@@ -153,6 +192,93 @@ func (h *Handler) HandleVCSWebhook(w http.ResponseWriter, r *http.Request) {
 		// Acknowledge unmodelled events so the provider doesn't flag the hook.
 	}
 	w.WriteHeader(http.StatusAccepted)
+}
+
+// vcsWebhookLookupBudget caps the provider calls one pull request event can make
+// (system-hook access check plus diff stats lookup). A variable so tests can
+// time out a stalled provider sooner.
+var vcsWebhookLookupBudget = 5 * time.Second
+
+// fillVCSPullRequestStats looks up diff stats for providers whose webhook
+// payload omits them (GitLab). The lookup is best effort: on failure the event
+// keeps the payload's zeros and the pull request is still mirrored. The upsert
+// then keeps any counts already stored for the same head, so a failed lookup
+// never erases them.
+func (h *Handler) fillVCSPullRequestStats(ctx context.Context, conn db.VcsConnection, provider vcs.Provider, ev vcs.PullRequestEvent) vcs.PullRequestEvent {
+	fetcher, ok := provider.(vcs.PullRequestStatsFetcher)
+	if !ok || ev.Additions != 0 || ev.Deletions != 0 || ev.ChangedFiles != 0 {
+		return ev
+	}
+	if ev.RepoOwner == "" || ev.RepoName == "" || ev.Number == 0 {
+		return ev
+	}
+	token, err := h.openVCSSecret(conn.AccessTokenEncrypted)
+	if err != nil || token == "" {
+		return ev
+	}
+	stats, err := fetcher.PullRequestStats(ctx, conn.InstanceUrl, ev.RepoOwner, ev.RepoName, ev.Number, token)
+	if err != nil {
+		// err holds a fixed category and at most an HTTP status, never
+		// provider response content.
+		slog.Warn("vcs: pull request stats lookup failed", "provider", conn.Provider, "err", err)
+		return ev
+	}
+	ev.Additions, ev.Deletions, ev.ChangedFiles = stats.Additions, stats.Deletions, stats.ChangedFiles
+	return ev
+}
+
+// A system hook covers the entire GitLab instance. Only repositories explicitly
+// configured in this workspace may affect its issues; a similarly named repo
+// on another host or under another namespace must not match.
+func gitLabSystemHookRepoAllowed(raw []byte, instanceURL, owner, name string) bool {
+	var repos []workspaceRepoRef
+	if json.Unmarshal(raw, &repos) != nil || owner == "" || name == "" {
+		return false
+	}
+	instance, err := url.Parse(instanceURL)
+	if err != nil || instance.Host == "" {
+		return false
+	}
+	want := strings.Trim(instance.Path, "/")
+	if want != "" {
+		want += "/"
+	}
+	want += owner + "/" + name
+	for _, repo := range repos {
+		u, err := parseGitLabRepoURL(strings.TrimSpace(repo.URL))
+		if err != nil || !gitLabRepoURLMatchesInstance(u, instance) {
+			continue
+		}
+		path := strings.TrimSuffix(strings.Trim(u.Path, "/"), ".git")
+		if path == want {
+			return true
+		}
+	}
+	return false
+}
+
+func parseGitLabRepoURL(raw string) (*url.URL, error) {
+	if strings.Contains(raw, "://") {
+		return url.Parse(raw)
+	}
+	at := strings.Index(raw, "@")
+	colon := strings.Index(raw, ":")
+	if at <= 0 || colon <= at+1 || colon == len(raw)-1 {
+		return nil, errors.New("invalid scp-style repository URL")
+	}
+	return &url.URL{Scheme: "ssh", Host: raw[at+1 : colon], Path: "/" + raw[colon+1:], User: url.User(raw[:at])}, nil
+}
+func gitLabRepoURLMatchesInstance(repo, instance *url.URL) bool {
+	if repo.RawQuery != "" || repo.Fragment != "" {
+		return false
+	}
+	if repo.Scheme == "ssh" {
+		return strings.EqualFold(repo.Hostname(), instance.Hostname()) && repo.User != nil && repo.User.Username() == "git"
+	}
+	if repo.Scheme == "https" || repo.Scheme == "http" {
+		return repo.Scheme == instance.Scheme && strings.EqualFold(repo.Host, instance.Host) && repo.User == nil
+	}
+	return false
 }
 
 func (h *Handler) mirrorVCSPullRequest(ctx context.Context, conn db.VcsConnection, ev vcs.PullRequestEvent) {
@@ -195,22 +321,11 @@ func (h *Handler) mirrorVCSPullRequest(ctx context.Context, conn db.VcsConnectio
 		ChangedFiles:    ev.ChangedFiles,
 		HeadSha:         ev.HeadSHA,
 	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return // Stale delivery rejected by the upsert.
+	}
 	if err != nil {
 		slog.Warn("vcs: upsert pr failed", "err", err)
-		return
-	}
-
-	// Out-of-order guard for the link write. UpsertVCSPullRequest keeps the
-	// newer persisted row on a stale redelivery, so `pr` may reflect a newer
-	// event than this `ev`. Everything the link pass decides below comes from
-	// `ev`, so acting on a stale event would undo what the newer one already
-	// recorded (e.g. a redelivered older event dropping a link the newer title
-	// carries). If the persisted row is strictly newer than this event, the
-	// newer event already linked and published — stop here. (An event with no
-	// usable timestamp falls back to now(), which is never strictly after the
-	// stored value, so it proceeds.)
-	evUpdatedAt := parseGHTimeRequired(ev.UpdatedAt)
-	if pr.PrUpdatedAt.Valid && evUpdatedAt.Valid && pr.PrUpdatedAt.Time.After(evUpdatedAt.Time) {
 		return
 	}
 

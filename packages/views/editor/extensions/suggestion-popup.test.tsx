@@ -3,10 +3,16 @@ import { EditorContent } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import { Suggestion, type SuggestionProps } from "@tiptap/suggestion";
 import { PluginKey } from "@tiptap/pm/state";
-import { forwardRef, useImperativeHandle } from "react";
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { forwardRef, useImperativeHandle, useState } from "react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { createSuggestionPopupRender } from "./suggestion-popup";
+import { ContextMenu, ContextMenuContent, ContextMenuItem } from "@multica/ui/components/ui/context-menu";
+import { contextMenuOriginRef } from "@multica/ui/lib/context-menu-origin";
+import {
+  createSuggestionPopupRender,
+  usePointerHoverGuard,
+  useScopedSelectionKey,
+} from "./suggestion-popup";
 import { isPickerAcceptKey } from "../../common/picker-keys";
 import { PatchedListItem } from "./list-item";
 
@@ -43,27 +49,6 @@ const TestSuggestionList = forwardRef<TestListRef, TestListProps>(
 );
 
 let editor: Editor | null = null;
-
-beforeAll(() => {
-  const rect = () => new DOMRect(0, 0, 0, 0);
-  const rectList = () => ({ length: 0, item: () => null, [Symbol.iterator]: function* () {} }) as DOMRectList;
-  Object.defineProperty(Range.prototype, "getBoundingClientRect", {
-    configurable: true,
-    value: rect,
-  });
-  Object.defineProperty(Range.prototype, "getClientRects", {
-    configurable: true,
-    value: rectList,
-  });
-  Object.defineProperty(HTMLElement.prototype, "getClientRects", {
-    configurable: true,
-    value: rectList,
-  });
-  Object.defineProperty(Text.prototype, "getClientRects", {
-    configurable: true,
-    value: rectList,
-  });
-});
 
 afterEach(() => {
   act(() => {
@@ -130,6 +115,14 @@ async function expectPopupClosed() {
 }
 
 describe("createSuggestionPopupRender", () => {
+  it("marks its portal with the editor surface owner", async () => {
+    const ed = makeEditor("@");
+    ed.view.dom.parentElement!.setAttribute("data-editor-overlay-owner", "selection-draft");
+    await triggerSuggestion(ed, "@a");
+    expect(screen.getByTestId("suggestion-popup").closest("[data-editor-overlay-owner]"))
+      .toHaveAttribute("data-editor-overlay-owner", "selection-draft");
+  });
+
   it.each(["@", "/"] as const)(
     "closes the %s popup through a real pluginKey on outside pointerdown",
     async (char) => {
@@ -196,6 +189,33 @@ describe("createSuggestionPopupRender", () => {
       });
     },
   );
+
+  it("stays open while a context menu opened in the editor takes focus and runs an item", async () => {
+    const ed = makeEditor("@");
+    await triggerSuggestion(ed, "@a");
+    const paste = vi.fn();
+    function EditMenu() {
+      const [open, setOpen] = useState(true);
+      return (
+        <ContextMenu open={open} onOpenChange={setOpen}>
+          <ContextMenuContent ref={contextMenuOriginRef(ed.view.dom)}>
+            <ContextMenuItem onClick={paste}>Paste</ContextMenuItem>
+          </ContextMenuContent>
+        </ContextMenu>
+      );
+    }
+    render(<EditMenu />);
+
+    const menu = await screen.findByRole("menu");
+    await waitFor(() => expect(menu.contains(document.activeElement)).toBe(true));
+    const item = screen.getByRole("menuitem", { name: "Paste" });
+    fireEvent.pointerDown(item, { button: 0 });
+    fireEvent.click(item);
+
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+    expect(paste).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId("suggestion-popup")).toBeInTheDocument();
+  });
 
   it.each(["@", "/"] as const)(
     "keeps the %s popup open long enough for candidate row clicks to insert",
@@ -413,5 +433,48 @@ describe("suggestion Tab priority over the list-item keymap", () => {
 
     // Shift+Tab is not an accept key, so the suggestion never committed.
     expect(ed.getText()).not.toContain("@Alice");
+  });
+});
+
+describe("useScopedSelectionKey and usePointerHoverGuard", () => {
+  it("reuses state without re-rendering when moving repeatedly inside the same row", () => {
+    let renders = 0;
+
+    function DemoList({ query }: { query: string }) {
+      renders += 1;
+      const [selectedKey, setSelectedKey] = useScopedSelectionKey(query);
+      const handleRowMouseMove = usePointerHoverGuard();
+      const activeKey = selectedKey ?? "a";
+      return (
+        <div>
+          {(["a", "b"] as const).map((id) => (
+            <button
+              key={id}
+              type="button"
+              data-selected={activeKey === id || undefined}
+              onMouseMove={(event) => handleRowMouseMove(event, () => setSelectedKey(id))}
+            >
+              {id}
+            </button>
+          ))}
+        </div>
+      );
+    }
+
+    render(<DemoList query="q" />);
+    const btnB = screen.getByRole("button", { name: "b" });
+    expect(renders).toBe(1);
+
+    // Move pointer into row "b" from outside: triggers exactly one selection re-render.
+    fireEvent.mouseMove(document, { clientX: 10, clientY: 10 });
+    fireEvent.mouseMove(btnB, { clientX: 20, clientY: 10 });
+    expect(btnB).toHaveAttribute("data-selected", "true");
+    expect(renders).toBe(2);
+
+    // 19 subsequent mouse moves inside the already-selected row "b" must cause 0 re-renders.
+    for (let x = 21; x < 40; x += 1) {
+      fireEvent.mouseMove(btnB, { clientX: x, clientY: 10 });
+    }
+    expect(renders).toBe(2);
   });
 });

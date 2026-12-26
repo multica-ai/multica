@@ -1,12 +1,16 @@
 package handler
 
 import (
+	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 func TestBuildSearchQuery_SingleTerm(t *testing.T) {
-	query, args := buildSearchQuery("Hello", []string{"Hello"}, 0, false, false, []string{"done", "cancelled"})
+	query, args := buildSearchQuery("Hello", []string{"Hello"}, 0, false, false, []string{"done", "cancelled"}, pgtype.UUID{})
 
 	// Pattern should be lowercased in Go.
 	if args[0] != "hello" {
@@ -39,13 +43,16 @@ func TestBuildSearchQuery_SingleTerm(t *testing.T) {
 	if !strings.Contains(query, "NOT (i.status = ANY(") {
 		t.Error("query should exclude the expanded terminal status keys when includeClosed=false")
 	}
+	if !strings.Contains(query, "AND EXISTS (SELECT 1 FROM issue i WHERE i.id = c.issue_id") {
+		t.Error("comment_matches should prune terminal-issue comments via EXISTS when includeClosed=false")
+	}
 	if strings.Contains(query, "issue_effective_status") {
 		t.Error("query should not resolve status categories once per issue row")
 	}
 }
 
 func TestBuildSearchQuery_OmitsUnusedExactTotal(t *testing.T) {
-	query, _ := buildSearchQuery("Hello", []string{"Hello"}, 0, false, false, []string{"done", "cancelled"})
+	query, _ := buildSearchQuery("Hello", []string{"Hello"}, 0, false, false, []string{"done", "cancelled"}, pgtype.UUID{})
 
 	if strings.Contains(query, "COUNT(*) OVER()") || strings.Contains(query, "total_count") {
 		t.Fatalf("search query should not calculate an unused exact total:\n%s", query)
@@ -53,7 +60,7 @@ func TestBuildSearchQuery_OmitsUnusedExactTotal(t *testing.T) {
 }
 
 func TestBuildProjectSearchQuery_OmitsUnusedExactTotal(t *testing.T) {
-	query, _ := buildProjectSearchQuery("Hello", []string{"Hello"}, false)
+	query, _ := buildProjectSearchQuery("Hello", []string{"Hello"}, false, false)
 
 	if strings.Contains(query, "COUNT(*) OVER()") || strings.Contains(query, "total_count") {
 		t.Fatalf("project search query should not calculate an unused exact total:\n%s", query)
@@ -69,6 +76,7 @@ func TestBuildSearchQuery_CustomTerminalStatuses(t *testing.T) {
 		false,
 		false,
 		terminalStatusKeys,
+		pgtype.UUID{},
 	)
 
 	if !strings.Contains(query, "NOT (i.status = ANY($5::text[]))") {
@@ -86,7 +94,7 @@ func TestBuildSearchQuery_CustomTerminalStatuses(t *testing.T) {
 }
 
 func TestBuildSearchQuery_MultiTerm(t *testing.T) {
-	query, args := buildSearchQuery("Foo Bar", []string{"Foo", "Bar"}, 0, false, false, []string{"done", "cancelled"})
+	query, args := buildSearchQuery("Foo Bar", []string{"Foo", "Bar"}, 0, false, false, []string{"done", "cancelled"}, pgtype.UUID{})
 
 	// Both phrase and terms should be lowercased.
 	if args[0] != "foo bar" {
@@ -107,7 +115,7 @@ func TestBuildSearchQuery_MultiTerm(t *testing.T) {
 }
 
 func TestBuildSearchQuery_LowersCommentContentOnce(t *testing.T) {
-	query, _ := buildSearchQuery("Foo Bar Baz", []string{"Foo", "Bar", "Baz"}, 0, false, false, []string{"done", "cancelled"})
+	query, _ := buildSearchQuery("Foo Bar Baz", []string{"Foo", "Bar", "Baz"}, 0, false, false, []string{"done", "cancelled"}, pgtype.UUID{})
 
 	if count := strings.Count(query, "LOWER(c.content)"); count != 1 {
 		t.Fatalf("query lowers comment content %d times, want exactly once:\n%s", count, query)
@@ -130,7 +138,7 @@ func TestBuildSearchQuery_LowersCommentContentOnce(t *testing.T) {
 }
 
 func TestBuildSearchQuery_LowersIssueTextOnceAndSkipsDescriptionForTitleMatches(t *testing.T) {
-	query, _ := buildSearchQuery("Foo Bar Baz", []string{"Foo", "Bar", "Baz"}, 0, false, false, []string{"done", "cancelled"})
+	query, _ := buildSearchQuery("Foo Bar Baz", []string{"Foo", "Bar", "Baz"}, 0, false, false, []string{"done", "cancelled"}, pgtype.UUID{})
 	normalizedQuery := strings.Join(strings.Fields(query), " ")
 
 	if count := strings.Count(query, "LOWER(i.title)"); count != 1 {
@@ -155,12 +163,12 @@ func TestBuildSearchQuery_LowersIssueTextOnceAndSkipsDescriptionForTitleMatches(
 	// Conditional description skipping is equivalent only while every complete
 	// title match outranks and takes match-source precedence over description.
 	assertSQLBefore(t, query,
-		"WHEN im.title_phrase THEN 3",
-		"WHEN im.description_phrase THEN 5",
+		"WHEN im.title_phrase THEN 55.0",
+		"WHEN im.description_phrase THEN 32.0",
 	)
 	assertSQLBefore(t, query,
-		"WHEN (im.title_term_0 AND im.title_term_1 AND im.title_term_2) THEN 4",
-		"WHEN im.description_phrase THEN 5",
+		"WHEN (im.title_term_0 AND im.title_term_1 AND im.title_term_2) THEN 48.0",
+		"WHEN im.description_phrase THEN 32.0",
 	)
 	assertSQLBefore(t, query,
 		"WHEN im.title_phrase THEN 'title'",
@@ -182,7 +190,7 @@ func assertSQLBefore(t *testing.T, query, earlier, later string) {
 }
 
 func TestBuildSearchQuery_WithNumber(t *testing.T) {
-	query, args := buildSearchQuery("MUL-42", []string{"MUL-42"}, 42, true, false, []string{"done", "cancelled"})
+	query, args := buildSearchQuery("MUL-42", []string{"MUL-42"}, 42, true, false, []string{"done", "cancelled"}, pgtype.UUID{})
 
 	_ = args
 	// Number match should be in WHERE.
@@ -196,15 +204,18 @@ func TestBuildSearchQuery_WithNumber(t *testing.T) {
 }
 
 func TestBuildSearchQuery_IncludeClosed(t *testing.T) {
-	query, _ := buildSearchQuery("test", []string{"test"}, 0, false, true, nil)
+	query, _ := buildSearchQuery("test", []string{"test"}, 0, false, true, []string{"done", "cancelled"}, pgtype.UUID{})
 
 	if strings.Contains(query, "i.status = ANY(") {
 		t.Error("query should not exclude done/cancelled when includeClosed=true")
 	}
+	if strings.Contains(query, "EXISTS (SELECT 1 FROM issue i") {
+		t.Error("query should not add an issue EXISTS check to comment_matches when includeClosed=true")
+	}
 }
 
 func TestBuildSearchQuery_SpecialChars(t *testing.T) {
-	query, args := buildSearchQuery("100%", []string{"100%"}, 0, false, false, []string{"done", "cancelled"})
+	query, args := buildSearchQuery("100%", []string{"100%"}, 0, false, false, []string{"done", "cancelled"}, pgtype.UUID{})
 
 	_ = query
 	// % should be escaped in the phrase arg.
@@ -216,7 +227,7 @@ func TestBuildSearchQuery_SpecialChars(t *testing.T) {
 // --- Project search tests ---
 
 func TestBuildProjectSearchQuery_SingleTerm(t *testing.T) {
-	query, args := buildProjectSearchQuery("Hello", []string{"Hello"}, false)
+	query, args := buildProjectSearchQuery("Hello", []string{"Hello"}, false, false)
 
 	if args[0] != "hello" {
 		t.Errorf("expected phrase arg to be lowercased, got %q", args[0])
@@ -239,7 +250,7 @@ func TestBuildProjectSearchQuery_SingleTerm(t *testing.T) {
 }
 
 func TestBuildProjectSearchQuery_MultiTerm(t *testing.T) {
-	query, args := buildProjectSearchQuery("Foo Bar", []string{"Foo", "Bar"}, false)
+	query, args := buildProjectSearchQuery("Foo Bar", []string{"Foo", "Bar"}, false, false)
 
 	if args[0] != "foo bar" {
 		t.Errorf("expected phrase arg lowercased, got %q", args[0])
@@ -257,7 +268,7 @@ func TestBuildProjectSearchQuery_MultiTerm(t *testing.T) {
 }
 
 func TestBuildProjectSearchQuery_IncludeClosed(t *testing.T) {
-	query, _ := buildProjectSearchQuery("test", []string{"test"}, true)
+	query, _ := buildProjectSearchQuery("test", []string{"test"}, true, false)
 
 	if strings.Contains(query, "NOT IN ('completed', 'cancelled')") {
 		t.Error("query should not exclude completed/cancelled when includeClosed=true")
@@ -323,55 +334,53 @@ func TestExtractSnippet_CJKContent(t *testing.T) {
 // --- Ranking regression tests ---
 
 func TestBuildSearchQuery_CommentRankTiers(t *testing.T) {
-	query, _ := buildSearchQuery("test phrase", []string{"test", "phrase"}, 0, false, false, []string{"done", "cancelled"})
+	query, _ := buildSearchQuery("test phrase", []string{"test", "phrase"}, 0, false, false, []string{"done", "cancelled"}, pgtype.UUID{})
 
-	// Comment phrase match should be tier 7
-	if !strings.Contains(query, "THEN 7") {
-		t.Error("query should contain tier 7 for comment phrase match")
+	// Comment phrase match should score 22.0
+	if !strings.Contains(query, "WHEN COALESCE(cm.comment_phrase, FALSE) THEN 22.0") {
+		t.Error("query should contain 22.0 score for comment phrase match")
 	}
-	// Comment all-term match should be tier 8
-	if !strings.Contains(query, "THEN 8") {
-		t.Error("query should contain tier 8 for comment all-term match")
+	// Comment all-term match should score 18.0
+	if !strings.Contains(query, "WHEN COALESCE(cm.comment_all_terms, FALSE) THEN 18.0") {
+		t.Error("query should contain 18.0 score for comment all-term match")
 	}
-	// Fallback should be 9, not 7
-	if !strings.Contains(query, "ELSE 9") {
-		t.Error("query fallback should be ELSE 9")
+	// Cross-field fallback should score 14.0
+	if !strings.Contains(query, "ELSE 14.0 END") {
+		t.Error("query fallback should be ELSE 14.0 END")
 	}
 }
 
 func TestBuildSearchQuery_DescriptionRankTiers(t *testing.T) {
-	query, _ := buildSearchQuery("foo bar", []string{"foo", "bar"}, 0, false, false, []string{"done", "cancelled"})
+	query, _ := buildSearchQuery("foo bar", []string{"foo", "bar"}, 0, false, false, []string{"done", "cancelled"}, pgtype.UUID{})
 
-	// Description phrase match should be tier 5
-	if !strings.Contains(query, "THEN 5") {
-		t.Error("query should contain tier 5 for description phrase match")
+	// Description phrase match should score 32.0
+	if !strings.Contains(query, "WHEN im.description_phrase THEN 32.0") {
+		t.Error("query should contain 32.0 score for description phrase match")
 	}
-	// Description all-term match should be tier 6
-	if !strings.Contains(query, "THEN 6") {
-		t.Error("query should contain tier 6 for description all-term match")
+	// Description all-term match should score 28.0
+	if !strings.Contains(query, "THEN 28.0") {
+		t.Error("query should contain 28.0 score for description all-term match")
 	}
 }
 
 func TestBuildSearchQuery_SingleTermNoAllTermTiers(t *testing.T) {
-	query, _ := buildSearchQuery("html", []string{"html"}, 0, false, false, []string{"done", "cancelled"})
+	query, _ := buildSearchQuery("html", []string{"html"}, 0, false, false, []string{"done", "cancelled"}, pgtype.UUID{})
 
-	// Extract the rank CASE expression (ends with "ELSE 9 END") to avoid
-	// false matches against statusRank which also contains THEN 4/6.
-	rankEnd := strings.Index(query, "ELSE 9 END")
-	if rankEnd == -1 {
-		t.Fatal("query should contain rank expression with ELSE 9 END")
+	scoreEnd := strings.Index(query, "ELSE 14.0 END")
+	if scoreEnd == -1 {
+		t.Fatal("query should contain match score expression with ELSE 14.0 END")
 	}
-	rankExpr := query[:rankEnd]
+	matchScoreExpr := query[:scoreEnd]
 
-	// Single-term queries should NOT have tier 4 (title all-terms), 6 (desc all-terms), or 8 (comment all-terms)
-	if strings.Contains(rankExpr, "THEN 4") {
-		t.Error("single-term query should not have tier 4 (title all-terms)")
+	// Single-term queries should NOT have all-term branches (48.0 / 28.0 / 18.0)
+	if strings.Contains(matchScoreExpr, "THEN 48.0") {
+		t.Error("single-term query should not have title all-terms score")
 	}
-	if strings.Contains(rankExpr, "THEN 6") {
-		t.Error("single-term query should not have tier 6 (description all-terms)")
+	if strings.Contains(matchScoreExpr, "THEN 28.0") {
+		t.Error("single-term query should not have description all-terms score")
 	}
-	if strings.Contains(rankExpr, "THEN 8") {
-		t.Error("single-term query should not have tier 8 (comment all-terms)")
+	if strings.Contains(matchScoreExpr, "THEN 18.0") {
+		t.Error("single-term query should not have comment all-terms score")
 	}
 }
 
@@ -384,7 +393,7 @@ func TestBuildSearchQuery_SingleTermNoAllTermTiers(t *testing.T) {
 // $4 is buildSearchQuery's canonical workspace_id placeholder (the
 // caller writes wsUUID into args[3] before executing).
 func TestBuildSearchQuery_CommentSubqueryWorkspaceScope(t *testing.T) {
-	singleQuery, _ := buildSearchQuery("html", []string{"html"}, 0, false, false, []string{"done", "cancelled"})
+	singleQuery, _ := buildSearchQuery("html", []string{"html"}, 0, false, false, []string{"done", "cancelled"}, pgtype.UUID{})
 
 	// Candidate-first search aggregates comments in one workspace-first pass;
 	// it must not grow a second scan for eligibility, ranking, or snippets.
@@ -404,21 +413,21 @@ func TestBuildSearchQuery_CommentSubqueryWorkspaceScope(t *testing.T) {
 	}
 
 	// Adding terms adds boolean aggregates, not extra comment relation scans.
-	multiQuery, _ := buildSearchQuery("foo bar", []string{"foo", "bar"}, 0, false, false, []string{"done", "cancelled"})
+	multiQuery, _ := buildSearchQuery("foo bar", []string{"foo", "bar"}, 0, false, false, []string{"done", "cancelled"}, pgtype.UUID{})
 	fromCountMulti := strings.Count(multiQuery, "FROM comment c")
 	if fromCountMulti != 1 {
 		t.Errorf("multi-term query has %d comment scans, want exactly one:\n%s", fromCountMulti, multiQuery)
 	}
-	if !strings.Contains(multiQuery, "BOOL_OR((lowered_comment.lowered LIKE") || !strings.Contains(multiQuery, "AS comment_all_terms") {
+	if !strings.Contains(multiQuery, "BOOL_OR((comment_rows.term_0 AND comment_rows.term_1)) AS comment_all_terms") {
 		t.Errorf("multi-term query does not retain the same-comment all-terms flag:\n%s", multiQuery)
 	}
-	if !strings.Contains(multiQuery, "ARRAY_AGG(c.id ORDER BY c.created_at DESC, c.id DESC)") {
+	if !strings.Contains(multiQuery, "ARRAY_AGG(comment_rows.id ORDER BY comment_rows.created_at DESC, comment_rows.id DESC)") {
 		t.Errorf("snippet selection has no deterministic comment-ID tie-breaker:\n%s", multiQuery)
 	}
 }
 
 func TestBuildSearchQuery_HydratesOnlyTheSelectedPage(t *testing.T) {
-	query, _ := buildSearchQuery("foo bar", []string{"foo", "bar"}, 0, false, false, []string{"done", "cancelled"})
+	query, _ := buildSearchQuery("foo bar", []string{"foo", "bar"}, 0, false, false, []string{"done", "cancelled"}, pgtype.UUID{})
 
 	if strings.Contains(query, "issue_matches AS MATERIALIZED") {
 		t.Fatalf("issue flag CTE must remain inlineable; forced materialization spills in production:\n%s", query)
@@ -451,27 +460,31 @@ func orderByClause(t *testing.T, query string) string {
 	return query[i+len("ORDER BY "):]
 }
 
-// The cancelled demotion must sort BEFORE the relevance tiers, not after.
-// As a tie-breaker it would be inert: statusRank only orders issues that
-// already landed in the same tier, so an exactly-titled cancelled issue
-// (tier 1) would still beat an in_progress title-contains match (tier 3).
+// The cancelled demotion must sort BEFORE direct hits and blended score,
+// so cancelled work never outranks live work unless directly targeted.
 func TestBuildSearchQuery_CancelledDemotedAheadOfRelevance(t *testing.T) {
 	query := buildSearchQueryForTest(t, "login bug", []string{"login", "bug"}, 0, false, true)
-	if !strings.Contains(query, "CASE WHEN im.status = 'cancelled' AND NOT (im.title_exact) THEN 1 ELSE 0 END AS cancelled_rank") {
+	if !strings.Contains(query, "CASE WHEN (im.status = 'cancelled' OR st.category = 'closed') AND NOT (im.title_exact) THEN 1 ELSE 0 END AS cancelled_rank") {
 		t.Fatalf("ranked candidates have no cancelled demotion:\n%s", query)
+	}
+	if !strings.Contains(query, "LEFT JOIN issue_status st ON st.workspace_id = $4 AND st.key = im.status") {
+		t.Fatalf("ranked candidates do not join issue_status for category resolution:\n%s", query)
 	}
 
 	orderBy := orderByClause(t, query)
-	if !strings.HasPrefix(orderBy, "pc.cancelled_rank, pc.relevance_rank, pc.status_rank") {
-		t.Errorf("cancelled demotion does not sort before relevance and status:\n%s", orderBy)
+	if !strings.HasPrefix(orderBy, "pc.cancelled_rank, pc.direct_rank, pc.search_score DESC") {
+		t.Errorf("cancelled demotion / direct hit / blended score order mismatch:\n%s", orderBy)
 	}
 
-	// The demotion must not replace the existing status ordering.
-	if !strings.Contains(query, "WHEN 'in_progress' THEN 0") {
-		t.Errorf("statusRank was dropped from ranked candidates:\n%s", query)
+	// Category-based status bonus and 14-day recency decay must be present.
+	if !strings.Contains(query, "WHEN 'started' THEN 4.0") {
+		t.Errorf("started category status bonus missing from ranked candidates:\n%s", query)
 	}
-	if !strings.Contains(orderBy, "pc.updated_at DESC") {
-		t.Errorf("recency tie-breaker was dropped from ORDER BY:\n%s", orderBy)
+	if !strings.Contains(query, "1209600.0") {
+		t.Errorf("14-day recency decay missing from ranked candidates:\n%s", query)
+	}
+	if !strings.Contains(orderBy, "pc.activity_at DESC") {
+		t.Errorf("activity_at tie-breaker was dropped from ORDER BY:\n%s", orderBy)
 	}
 	if !strings.Contains(orderBy, "pc.issue_id ASC") {
 		t.Errorf("stable issue ID tie-breaker was dropped from ORDER BY:\n%s", orderBy)
@@ -483,7 +496,7 @@ func TestBuildSearchQuery_CancelledDemotedAheadOfRelevance(t *testing.T) {
 // hide the row they asked for.
 func TestBuildSearchQuery_CancelledDirectHitExempt(t *testing.T) {
 	textOnly := buildSearchQueryForTest(t, "ship it", []string{"ship", "it"}, 0, false, true)
-	if !strings.Contains(textOnly, "im.status = 'cancelled' AND NOT (im.title_exact)") {
+	if !strings.Contains(textOnly, "st.category = 'closed') AND NOT (im.title_exact)") {
 		t.Errorf("exact-title hit is not exempt from the cancelled demotion:\n%s", textOnly)
 	}
 	if strings.Contains(textOnly, "number_exact") {
@@ -502,8 +515,8 @@ func TestBuildSearchQuery_DoneNotDemotedAheadOfRelevance(t *testing.T) {
 	if strings.Contains(query, "CASE WHEN im.status = 'done'") {
 		t.Errorf("done issues were demoted ahead of relevance; only cancelled should be:\n%s", query)
 	}
-	if !strings.Contains(query, "WHEN 'done' THEN 5") {
-		t.Errorf("done status tie-breaker was dropped:\n%s", query)
+	if !strings.Contains(query, "WHEN 'done' THEN 'done'") {
+		t.Errorf("done fallback category mapping missing:\n%s", query)
 	}
 }
 
@@ -511,7 +524,7 @@ func TestBuildSearchQuery_DoneNotDemotedAheadOfRelevance(t *testing.T) {
 // projects above issues — an undemoted cancelled project can be the first row
 // of the entire result list.
 func TestBuildProjectSearchQuery_CancelledDemotedAheadOfRelevance(t *testing.T) {
-	query, _ := buildProjectSearchQuery("platform", []string{"platform"}, true)
+	query, _ := buildProjectSearchQuery("platform", []string{"platform"}, true, false)
 	orderBy := orderByClause(t, query)
 
 	cancelledAt := strings.Index(orderBy, "p.status = 'cancelled'")
@@ -525,7 +538,7 @@ func TestBuildProjectSearchQuery_CancelledDemotedAheadOfRelevance(t *testing.T) 
 	if cancelledAt > relevanceEndsAt {
 		t.Errorf("cancelled projects sort after the relevance tiers:\n%s", orderBy)
 	}
-	if !strings.Contains(orderBy, "LOWER(p.title) <> $1") {
+	if !strings.Contains(orderBy, "CASE WHEN LOWER(p.title) = $1 THEN 0") {
 		t.Errorf("exact-title hit is not exempt from the cancelled demotion:\n%s", orderBy)
 	}
 	if !strings.Contains(orderBy, "p.updated_at DESC") {
@@ -533,10 +546,125 @@ func TestBuildProjectSearchQuery_CancelledDemotedAheadOfRelevance(t *testing.T) 
 	}
 }
 
+// Archived projects are hidden from search unless asked for, and when asked
+// for they sink below cancelled ones (MUL-8861).
+func TestBuildProjectSearchQuery_Archived(t *testing.T) {
+	query, _ := buildProjectSearchQuery("platform", []string{"platform"}, true, false)
+	if !strings.Contains(query, "p.archived_at IS NULL") {
+		t.Errorf("default project search does not exclude archived projects:\n%s", query)
+	}
+
+	query, _ = buildProjectSearchQuery("platform", []string{"platform"}, true, true)
+	if strings.Contains(query, "p.archived_at IS NULL") {
+		t.Errorf("include_archived search still excludes archived projects:\n%s", query)
+	}
+	orderBy := orderByClause(t, query)
+	archivedAt := strings.Index(orderBy, "p.archived_at IS NOT NULL THEN 2")
+	cancelledAt := strings.Index(orderBy, "p.status = 'cancelled' THEN 1")
+	if archivedAt == -1 || cancelledAt == -1 {
+		t.Fatalf("project ORDER BY is missing the archived or cancelled demotion:\n%s", orderBy)
+	}
+	if archivedAt > strings.Index(orderBy, "ELSE 5 END") {
+		t.Errorf("archived demotion sorts after the relevance tiers:\n%s", orderBy)
+	}
+}
+
 // buildSearchQuery mutates the terms slice in place (lowercasing); this wrapper
 // keeps each test's literals independent.
 func buildSearchQueryForTest(t *testing.T, phrase string, terms []string, num int, hasNum bool, includeClosed bool) string {
 	t.Helper()
-	query, _ := buildSearchQuery(phrase, append([]string(nil), terms...), num, hasNum, includeClosed, []string{"done", "cancelled"})
+	query, _ := buildSearchQuery(phrase, append([]string(nil), terms...), num, hasNum, includeClosed, []string{"done", "cancelled"}, pgtype.UUID{})
 	return query
+}
+
+func TestBuildSearchQuery_ProjectFilter(t *testing.T) {
+	unfilteredQuery, _ := buildSearchQuery("deploy", []string{"deploy"}, 0, false, false, []string{"done", "cancelled"}, pgtype.UUID{})
+	if strings.Contains(unfilteredQuery, "i.project_id =") {
+		t.Fatalf("unfiltered query should not contain project_id predicate:\n%s", unfilteredQuery)
+	}
+	if count := strings.Count(unfilteredQuery, "EXISTS (SELECT 1 FROM issue i"); count != 1 {
+		t.Fatalf("unfiltered open-only query should retain one terminal-status comment EXISTS predicate, got %d:\n%s", count, unfilteredQuery)
+	}
+
+	rawProjectID := uuid.MustParse("11111111-2222-3333-4444-555555555555")
+	projectFilter := pgtype.UUID{Bytes: rawProjectID, Valid: true}
+
+	for _, tc := range []struct {
+		name           string
+		phrase         string
+		terms          []string
+		queryNum       int
+		hasNum         bool
+		includeClosed  bool
+		terminalKeys   []string
+		wantProjectIdx int // 1-based SQL placeholder index for projectFilter
+		wantArgCount   int
+	}{
+		{
+			name:           "single term open only",
+			phrase:         "deploy",
+			terms:          []string{"deploy"},
+			terminalKeys:   []string{"done", "cancelled"},
+			wantProjectIdx: 6,
+			wantArgCount:   8,
+		},
+		{
+			name:           "multi term with number and closed included",
+			phrase:         "MUL-42 deploy",
+			terms:          []string{"MUL-42", "deploy"},
+			queryNum:       42,
+			hasNum:         true,
+			includeClosed:  true,
+			wantProjectIdx: 8,
+			wantArgCount:   10,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			filteredQuery, args := buildSearchQuery(
+				tc.phrase,
+				append([]string(nil), tc.terms...),
+				tc.queryNum,
+				tc.hasNum,
+				tc.includeClosed,
+				tc.terminalKeys,
+				projectFilter,
+			)
+			if len(args) != tc.wantArgCount {
+				t.Fatalf("len(args) = %d, want %d (%#v)", len(args), tc.wantArgCount, args)
+			}
+			if args[tc.wantProjectIdx-1] != projectFilter {
+				t.Fatalf("args[%d] = %#v, want projectFilter %#v", tc.wantProjectIdx-1, args[tc.wantProjectIdx-1], projectFilter)
+			}
+			if args[len(args)-2] != nil || args[len(args)-1] != nil {
+				t.Fatalf("trailing pagination placeholders must remain nil, got %#v", args[len(args)-2:])
+			}
+
+			commentCTEStart := strings.Index(filteredQuery, "comment_matches AS MATERIALIZED")
+			if commentCTEStart == -1 {
+				t.Fatalf("missing comment_matches CTE:\n%s", filteredQuery)
+			}
+			issueMatchesSection := filteredQuery[:commentCTEStart]
+			wantIssueWhere := fmt.Sprintf("WHERE i.workspace_id = $4 AND i.project_id = $%d", tc.wantProjectIdx)
+			if !strings.Contains(issueMatchesSection, wantIssueWhere) {
+				t.Fatalf("issue_matches CTE missing %q:\n%s", wantIssueWhere, issueMatchesSection)
+			}
+
+			wantCommentWhere := fmt.Sprintf("i.workspace_id = $4 AND i.project_id = $%d", tc.wantProjectIdx)
+			if !tc.includeClosed && len(tc.terminalKeys) > 0 {
+				wantCommentWhere += fmt.Sprintf(" AND NOT (i.status = ANY($%d::text[]))", tc.wantProjectIdx-1)
+			}
+			wantCommentExists := "AND EXISTS (SELECT 1 FROM issue i WHERE i.id = c.issue_id AND " + wantCommentWhere + ")"
+			if !strings.Contains(filteredQuery[commentCTEStart:], wantCommentExists) {
+				t.Fatalf("comment_matches CTE missing %q:\n%s", wantCommentExists, filteredQuery[commentCTEStart:])
+			}
+			if count := strings.Count(filteredQuery, "EXISTS (SELECT 1 FROM issue i"); count != 1 {
+				t.Fatalf("project and terminal-status filters should share one comment EXISTS predicate, got %d:\n%s", count, filteredQuery)
+			}
+
+			wantLimitOffset := fmt.Sprintf("LIMIT $%d OFFSET $%d", tc.wantProjectIdx+1, tc.wantProjectIdx+2)
+			if !strings.Contains(filteredQuery, wantLimitOffset) {
+				t.Fatalf("page_candidates CTE missing %q:\n%s", wantLimitOffset, filteredQuery)
+			}
+		})
+	}
 }

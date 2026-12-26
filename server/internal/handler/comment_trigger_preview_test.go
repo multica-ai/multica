@@ -43,9 +43,9 @@ func createCommentTriggerPreviewIssue(t *testing.T, title string, assigneeType, 
 	}
 
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID)
+		testPool.Exec(context.Background(), testutil.DeleteTasksWhere(`issue_id = $1`), issueID)
 		testPool.Exec(context.Background(), `DELETE FROM comment WHERE issue_id = $1`, issueID)
-		testPool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1`, issueID)
+		testPool.Exec(context.Background(), testutil.DeleteIssueByID, issueID)
 	})
 
 	return issueID
@@ -126,19 +126,6 @@ func countQueuedCommentTriggerTasks(t *testing.T, issueID, agentID string) int {
 	return n
 }
 
-func countCommentTriggerTasksWithStatus(t *testing.T, issueID, agentID, status string) int {
-	t.Helper()
-
-	var n int
-	if err := testPool.QueryRow(context.Background(), `
-		SELECT count(*) FROM agent_task_queue
-		WHERE issue_id = $1 AND agent_id = $2 AND status = $3
-	`, issueID, agentID, status).Scan(&n); err != nil {
-		t.Fatalf("count %s tasks: %v", status, err)
-	}
-	return n
-}
-
 func createCommentTriggerPreviewSquad(t *testing.T, name, leaderID string) string {
 	t.Helper()
 
@@ -151,7 +138,7 @@ func createCommentTriggerPreviewSquad(t *testing.T, name, leaderID string) strin
 		t.Fatalf("create squad: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM squad WHERE id = $1`, squadID)
+		testPool.Exec(context.Background(), testutil.DeleteSquadByID, squadID)
 	})
 	return squadID
 }
@@ -1089,7 +1076,7 @@ func TestPreviewCommentTriggers_AssignedSquadLeaderAndSuppress(t *testing.T) {
 		t.Fatalf("create squad: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM squad WHERE id = $1`, squadID)
+		testPool.Exec(context.Background(), testutil.DeleteSquadByID, squadID)
 	})
 
 	issueID := createCommentTriggerPreviewIssue(t, "comment trigger squad assignee", "squad", squadID)
@@ -1131,7 +1118,7 @@ func TestPreviewCommentTriggers_MentionedSquadLeaderAndSuppress(t *testing.T) {
 		t.Fatalf("create squad: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM squad WHERE id = $1`, squadID)
+		testPool.Exec(context.Background(), testutil.DeleteSquadByID, squadID)
 	})
 
 	issueID := createCommentTriggerPreviewIssue(t, "comment trigger mentioned squad", "", "")

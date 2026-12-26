@@ -34,4 +34,52 @@ describe("useUserLocaleSyncEnabled", () => {
 
     expect(result.current).toBe(false);
   });
+
+  it.each([
+    "/zh/changelog",
+    "/zh/changelog/",
+    "/zh",
+    "/zh/",
+    "/ja/about",
+    "/ko/download",
+    "/zh/usecases/auto-data-analysis",
+  ])("disables locale synchronization on localized marketing route %s", (pathname) => {
+    route.pathname = pathname;
+
+    const { result } = renderHook(useUserLocaleSyncEnabled);
+
+    expect(result.current).toBe(false);
+  });
+
+  it.each(["/", "/changelog", "/about"])(
+    "disables locale synchronization on unprefixed marketing route %s",
+    (pathname) => {
+      route.pathname = pathname;
+
+      const { result } = renderHook(useUserLocaleSyncEnabled);
+
+      expect(result.current).toBe(false);
+    },
+  );
+
+  it.each(["/onboarding", "/login", "/acme/issues", "/zh/issues"])(
+    "enables locale synchronization on app route %s",
+    (pathname) => {
+      route.pathname = pathname;
+
+      const { result } = renderHook(useUserLocaleSyncEnabled);
+
+      expect(result.current).toBe(true);
+    },
+  );
+
+  it("re-enables locale synchronization when navigating from a marketing page to an app route", () => {
+    route.pathname = "/zh/changelog";
+    const { result, rerender } = renderHook(useUserLocaleSyncEnabled);
+    expect(result.current).toBe(false);
+
+    route.pathname = "/acme/issues";
+    rerender();
+    expect(result.current).toBe(true);
+  });
 });

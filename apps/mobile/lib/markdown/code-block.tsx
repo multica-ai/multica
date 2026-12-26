@@ -104,7 +104,6 @@ export function CodeBlock({ code, lang, selectable = true }: Props) {
           cell instead of sizing to its code. */}
       <ScrollView
         horizontal
-        showsHorizontalScrollIndicator={false}
         style={{ flexGrow: 0 }}
       >
         {lines ? (

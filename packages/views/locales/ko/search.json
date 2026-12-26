@@ -6,6 +6,7 @@
   "breadcrumb_aria": "현재 메뉴",
   "groups": {
     "pages": "페이지",
+    "views": "뷰",
     "commands": "명령어",
     "members": "멤버",
     "agents": "에이전트",
@@ -15,6 +16,8 @@
     "autopilots": "오토파일럿",
     "chats": "채팅",
     "skills": "스킬",
+    "docs": "문서",
+    "settings": "설정",
     "cancelled": "취소됨",
     "recent": "최근 항목",
     "workspaces": "워크스페이스",
@@ -33,16 +36,20 @@
   },
   "commands": {
     "current_theme_aria": "현재 테마",
+    "current_mode_aria": "현재 모드",
     "new_issue": "새 태스크",
     "new_project": "새 프로젝트",
     "new_autopilot": "새 오토파일럿",
     "chat_with_agent": "에이전트와 채팅",
     "change_theme": "테마 변경...",
+    "cycle_page_width": "페이지 너비 전환",
     "send_feedback": "피드백 보내기",
     "copy_issue_link": "태스크 링크 복사",
     "copy_identifier": "식별자 복사 ({{identifier}})",
     "fold_all_comments": "모든 댓글 접기",
-    "unfold_all_comments": "모든 댓글 펼치기"
+    "unfold_all_comments": "모든 댓글 펼치기",
+    "switch_to_classic_layout": "클래식 레이아웃으로 전환",
+    "switch_to_new_layout": "새 레이아웃으로 전환"
   },
   "issue": {
     "change_status": "상태 변경...",
@@ -70,7 +77,7 @@
     "copy_link": "프로젝트 링크 복사"
   },
   "agent": {
-    "chat": "{{name}}와 채팅",
+    "chat": "{{name}}와 새 채팅",
     "assign_issue": "{{name}}에게 태스크 지정...",
     "new_issue": "{{name}}에게 새 태스크",
     "pin_in_chat": "채팅에 고정",
@@ -86,7 +93,8 @@
     "archive": "보관",
     "mark_unread": "읽지 않음으로 표시",
     "mark_all_read": "인박스 모두 읽음으로 표시",
-    "archive_all_read": "읽은 인박스 항목 모두 보관"
+    "archive_all_read": "읽은 인박스 항목 모두 보관",
+    "mark_done_archive": "완료로 표시하고 보관"
   },
   "chat": {
     "link_project": "프로젝트에 연결...",
@@ -103,7 +111,6 @@
     "project": "프로젝트",
     "parent": "상위 태스크",
     "quick_actions": "빠른 작업",
-    "theme": "테마",
     "project_status": "프로젝트 상태",
     "no_project": "프로젝트 없음",
     "current": "현재"
@@ -111,7 +118,8 @@
   "theme": {
     "light": "라이트",
     "dark": "다크",
-    "system": "시스템"
+    "system": "시스템",
+    "browse_store": "테마 스토어 둘러보기..."
   },
   "toast": {
     "link_copied": "링크를 복사했습니다",
@@ -122,9 +130,14 @@
     "unsubscribed": "구독을 취소했습니다",
     "label_added": "라벨 {{name}}을 추가했습니다",
     "label_removed": "라벨 {{name}}을 제거했습니다",
-    "label_failed": "일부 태스크에 라벨 {{name}}을 추가하지 못했습니다",
     "update_failed": "업데이트에 실패했습니다",
     "assigned": "{{identifier}}를 {{name}}에게 지정했습니다"
+  },
+  "search_status": {
+    "comments_incomplete": "댓글을 모두 검색하지 못해 일부 태스크가 빠졌을 수 있습니다.",
+    "no_title_matches": "제목과 설명에 일치하는 결과가 없습니다. 댓글은 모두 검색하지 못했습니다.",
+    "failed": "검색을 완료하지 못했습니다.",
+    "retry": "다시 시도"
   },
   "empty": {
     "no_results": "결과가 없습니다.",
@@ -133,18 +146,12 @@
     "type_to_find_people": "입력해서 멤버와 에이전트 찾기"
   },
   "delegate": {
-    "heading": "에이전트에게 맡기기",
-    "create_and_assign": "새 태스크를 만들어 {{name}}에게 지정",
-    "squad": "스쿼드",
-    "context_aria": "함께 보낼 컨텍스트",
-    "parent": "{{identifier}} 하위",
-    "pick_crumb": "선택",
-    "pick_another": "다른 에이전트나 스쿼드에게 맡기기...",
-    "detected": "지시로 인식"
+    "row": "에이전트에게 맡기기: “{{prompt}}”",
+    "hint": "에이전트로 만들기"
   },
   "best": {
     "assign": "{{subject}}를 {{name}}에게 지정",
-    "chat": "{{name}}와 채팅",
+    "chat": "{{name}}와 새 채팅",
     "new_issue_in": "{{name}}에 새 태스크"
   },
   "types": {
@@ -153,14 +160,15 @@
     "agent": "에이전트",
     "autopilot": "오토파일럿",
     "squad": "스쿼드",
-    "member": "멤버"
+    "member": "멤버",
+    "doc": "문서",
+    "chat": "채팅",
+    "view": "뷰"
   },
   "footer": {
     "navigate": "선택",
     "select": "실행",
     "open_in_new_tab": "새 탭에서 열기",
-    "delegate": "만들어서 {{name}}에게 맡기기",
-    "search_instead": "키워드로 검색",
     "back": "뒤로",
     "prefix_commands": "명령어",
     "prefix_issues": "태스크",
@@ -168,5 +176,6 @@
   },
   "trigger": {
     "label": "검색..."
-  }
+  },
+  "untitled_doc": "제목 없음"
 }

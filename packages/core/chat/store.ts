@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import type { StorageAdapter } from "../types";
 import type { Attachment } from "../types/attachment";
+import type { ChatQuotedMessage } from "../types/chat";
 import { getCurrentSlug, registerForWorkspaceRehydration } from "../platform/workspace-storage";
 import { registerDraftCleanup } from "../drafts/cleanup-registry";
 import {
@@ -43,6 +44,10 @@ const APPLIED_RESTORES_KEY = "multica:chat:applied-draft-restores";
  * they are refetchable, so dropping one loses nothing.
  */
 const PENDING_SEND_RESTORES_KEY = "multica:chat:pending-send-restores";
+/** The message each draft replies to, saved next to the draft's text. */
+const DRAFT_QUOTES_KEY = "multica:chat:draft-quotes";
+/** A draft quote only labels the composer; the server resolves the original. */
+const DRAFT_QUOTE_PREVIEW_CHARS = 200;
 /**
  * Draft slot for a chat that hasn't been created yet. There is exactly one per
  * workspace: the new-chat composer's identity is "the chat I have not created",
@@ -74,6 +79,56 @@ const OPEN_KEY = "multica:chat:isOpen";
  * be turned off from the Settings → Chat tab.
  */
 const FLOATING_KEY = "multica:chat:floatingChatEnabled";
+/**
+ * The agent Ask Multica starts a new chat with, per workspace. Missing key =
+ * no preference: a new chat goes to the agent last chatted with.
+ */
+const QUICK_CHAT_AGENT_KEY = "multica:chat:quickChatAgentId";
+/**
+ * The chats kept as chips in the bottom bar, per workspace:
+ * `{ kept: sessionId[], dismissed: { [sessionId]: activity } }`.
+ *
+ * `kept` is every chat opened in the quick-chat window and not closed from the
+ * bar since, newest first. `dismissed` records the chat's last activity at the
+ * moment its chip was closed, so the chip stays away until the chat moves
+ * again; without it, closing the chip of an unread chat would do nothing.
+ */
+const CHAT_BAR_KEY = "multica:chat:bar";
+/** Chips are a working set, not a history: the oldest fall off. */
+const CHAT_BAR_MAX_KEPT = 12;
+const CHAT_BAR_MAX_DISMISSED = 50;
+
+interface ChatBarSlots {
+  kept: string[];
+  dismissed: Record<string, string>;
+}
+
+function readChatBar(storage: StorageAdapter, key: string): ChatBarSlots {
+  const empty: ChatBarSlots = { kept: [], dismissed: {} };
+  const raw = storage.getItem(key);
+  if (!raw) return empty;
+  try {
+    const parsed = JSON.parse(raw) as { kept?: unknown; dismissed?: unknown };
+    if (typeof parsed !== "object" || parsed === null) return empty;
+    const kept = Array.isArray(parsed.kept)
+      ? parsed.kept.filter((id): id is string => typeof id === "string")
+      : [];
+    const dismissed: Record<string, string> = {};
+    if (typeof parsed.dismissed === "object" && parsed.dismissed !== null) {
+      for (const [id, activity] of Object.entries(parsed.dismissed)) {
+        if (typeof activity === "string") dismissed[id] = activity;
+      }
+    }
+    return { kept, dismissed };
+  } catch {
+    return empty;
+  }
+}
+
+function writeChatBar(storage: StorageAdapter, key: string, slots: ChatBarSlots) {
+  if (slots.kept.length === 0 && Object.keys(slots.dismissed).length === 0) storage.removeItem(key);
+  else storage.setItem(key, JSON.stringify(slots));
+}
 
 function readDrafts(storage: StorageAdapter, key: string): Record<string, string> {
   const raw = storage.getItem(key);
@@ -131,6 +186,31 @@ function readDraftAttachments(storage: StorageAdapter, key: string): Record<stri
   }
 }
 
+function isQuotedMessage(value: unknown): value is ChatQuotedMessage {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    typeof (value as { id?: unknown }).id === "string"
+  );
+}
+
+function readDraftQuotes(storage: StorageAdapter, key: string): Record<string, ChatQuotedMessage> {
+  return Object.fromEntries(
+    Object.entries(readDrafts(storage, key) as Record<string, unknown>).filter(
+      (entry): entry is [string, ChatQuotedMessage] => isQuotedMessage(entry[1]),
+    ),
+  );
+}
+
+function writeDraftQuotes(
+  storage: StorageAdapter,
+  key: string,
+  quotes: Record<string, ChatQuotedMessage>,
+) {
+  if (Object.keys(quotes).length === 0) storage.removeItem(key);
+  else storage.setItem(key, JSON.stringify(quotes));
+}
+
 function readAppliedRestores(storage: StorageAdapter, key: string): string[] {
   const raw = storage.getItem(key);
   if (!raw) return [];
@@ -171,6 +251,7 @@ function readPendingSendRestores(
       const queued = value.filter(isPendingSendRestore).map((r) => ({
         ...r,
         attachments: Array.isArray(r.attachments) ? r.attachments.filter(isAttachmentDraft) : [],
+        quotedMessage: isQuotedMessage(r.quotedMessage) ? r.quotedMessage : undefined,
       }));
       if (queued.length > 0) out[sessionId] = queued;
     }
@@ -296,6 +377,7 @@ export interface PendingSendRestore {
   id: string;
   content: string;
   attachments?: Attachment[];
+  quotedMessage?: ChatQuotedMessage;
   /** The session whose composer this belongs to. Never empty. */
   sessionId: string;
 }
@@ -309,11 +391,21 @@ export interface ChatState {
   /** Project context for the next session. Existing sessions remain bound to
    *  their server-persisted project_id. */
   selectedProjectId: string | null;
+  /** Settings preference: the agent Ask Multica starts a new chat with. */
+  quickChatAgentId: string | null;
+  /** Bumped by `startNewChat`; the window focuses its composer on each bump. */
+  newChatRequest: number;
+  /** Chats kept as chips in the bottom bar, newest first. */
+  chatBarKept: string[];
+  /** Chips closed from the bar: sessionId → the chat's activity at that moment. */
+  chatBarDismissed: Record<string, string>;
   /** Drafts per session: sessionId (or DRAFT_NEW_SESSION) → markdown text. */
   inputDrafts: Record<string, string>;
   /** Attachment rows referenced by each input draft. */
   /** Coordinator-owned uploads per draft slot (placeholders + completed). */
   inputDraftAttachments: Record<string, DraftUpload[]>;
+  /** The message each draft slot replies to. */
+  inputDraftQuotes: Record<string, ChatQuotedMessage>;
   /** Durable draft restores already written into a composer (#5219). */
   appliedDraftRestoreIds: string[];
   /** Server-less restores waiting for their session's composer, per session (#5219). */
@@ -328,6 +420,13 @@ export interface ChatState {
   setActiveSession: (id: string | null) => void;
   setSelectedAgentId: (id: string) => void;
   setSelectedProjectId: (id: string | null) => void;
+  setQuickChatAgentId: (id: string | null) => void;
+  /** Ask Multica: open the window on a new chat with the quick-chat agent and no project. */
+  startNewChat: () => void;
+  /** Give a chat a chip in the bottom bar. No-op when it already has one. */
+  keepChatInBar: (sessionId: string) => void;
+  /** Close a chat's chip until the chat moves past `activity`. */
+  dismissChatFromBar: (sessionId: string, activity: string) => void;
   /** sessionId accepts a real session UUID or DRAFT_NEW_SESSION. */
   setInputDraft: (sessionId: string, draft: string) => void;
   /** Append a markdown fragment to a draft slot's text (upload write-back). */
@@ -343,6 +442,8 @@ export interface ChatState {
   failInputDraftUpload: (sessionId: string, clientUploadId: string, error?: string) => void;
   /** Drop a placeholder (dismiss a failure / interrupted). */
   removeInputDraftUpload: (sessionId: string, clientUploadId: string) => void;
+  /** Set or replace the message a draft replies to; null removes it. */
+  setInputDraftQuote: (sessionId: string, quote: ChatQuotedMessage | null) => void;
   clearInputDraft: (sessionId: string) => void;
   /** Record that a durable restore reached the composer; survives a reload. */
   markDraftRestoreApplied: (restoreId: string) => void;
@@ -388,14 +489,21 @@ export function createChatStore(options: ChatStoreOptions) {
     initialAgentId,
   );
 
+  const initialChatBar = readChatBar(storage, wsKey(CHAT_BAR_KEY));
+
   const store = create<ChatState>((set, get) => ({
     isOpen: initialIsOpen,
     floatingChatEnabled: initialFloatingEnabled,
     activeSessionId: storage.getItem(wsKey(SESSION_STORAGE_KEY)),
     selectedAgentId: initialAgentId,
     selectedProjectId: storage.getItem(wsKey(PROJECT_STORAGE_KEY)),
+    quickChatAgentId: storage.getItem(wsKey(QUICK_CHAT_AGENT_KEY)),
+    newChatRequest: 0,
+    chatBarKept: initialChatBar.kept,
+    chatBarDismissed: initialChatBar.dismissed,
     inputDrafts: initialDraftSlots.inputDrafts,
     inputDraftAttachments: initialDraftSlots.inputDraftAttachments,
+    inputDraftQuotes: readDraftQuotes(storage, wsKey(DRAFT_QUOTES_KEY)),
     appliedDraftRestoreIds: readAppliedRestores(storage, wsKey(APPLIED_RESTORES_KEY)),
     pendingSendRestores: readPendingSendRestores(storage, wsKey(PENDING_SEND_RESTORES_KEY)),
     chatWidth: Number(storage.getItem(CHAT_WIDTH_KEY)) || CHAT_DEFAULT_W,
@@ -439,6 +547,45 @@ export function createChatStore(options: ChatStoreOptions) {
       if (id) storage.setItem(wsKey(PROJECT_STORAGE_KEY), id);
       else storage.removeItem(wsKey(PROJECT_STORAGE_KEY));
       set({ selectedProjectId: id });
+    },
+    setQuickChatAgentId: (id) => {
+      logger.info("setQuickChatAgentId", { from: get().quickChatAgentId, to: id });
+      if (id) storage.setItem(wsKey(QUICK_CHAT_AGENT_KEY), id);
+      else storage.removeItem(wsKey(QUICK_CHAT_AGENT_KEY));
+      set({ quickChatAgentId: id });
+    },
+    startNewChat: () => {
+      const { quickChatAgentId, setSelectedAgentId, setSelectedProjectId, setActiveSession, setOpen } =
+        get();
+      if (quickChatAgentId) setSelectedAgentId(quickChatAgentId);
+      setSelectedProjectId(null);
+      setActiveSession(null);
+      setOpen(true);
+      set((state) => ({ newChatRequest: state.newChatRequest + 1 }));
+    },
+    keepChatInBar: (sessionId) => {
+      const { chatBarKept, chatBarDismissed } = get();
+      const wasDismissed = sessionId in chatBarDismissed;
+      if (chatBarKept.includes(sessionId) && !wasDismissed) return;
+      const kept = [sessionId, ...chatBarKept.filter((id) => id !== sessionId)].slice(
+        0,
+        CHAT_BAR_MAX_KEPT,
+      );
+      const dismissed = { ...chatBarDismissed };
+      delete dismissed[sessionId];
+      writeChatBar(storage, wsKey(CHAT_BAR_KEY), { kept, dismissed });
+      set({ chatBarKept: kept, chatBarDismissed: dismissed });
+    },
+    dismissChatFromBar: (sessionId, activity) => {
+      const { chatBarKept, chatBarDismissed } = get();
+      const kept = chatBarKept.filter((id) => id !== sessionId);
+      // Re-insert so the entry is the newest, then drop the oldest over the cap.
+      const rest = Object.entries(chatBarDismissed).filter(([id]) => id !== sessionId);
+      const dismissed = Object.fromEntries(
+        [...rest, [sessionId, activity] as const].slice(-CHAT_BAR_MAX_DISMISSED),
+      );
+      writeChatBar(storage, wsKey(CHAT_BAR_KEY), { kept, dismissed });
+      set({ chatBarKept: kept, chatBarDismissed: dismissed });
     },
     // Append-only until the server confirms. There is deliberately no capacity
     // cap: every entry in here is an UNconfirmed consume, and evicting one
@@ -584,7 +731,23 @@ export function createChatStore(options: ChatStoreOptions) {
       writeDraftAttachments(storage, wsKey(DRAFT_ATTACHMENTS_KEY), next);
       set({ inputDraftAttachments: next });
     },
+    setInputDraftQuote: (sessionId, quote) => {
+      const next = { ...get().inputDraftQuotes };
+      if (quote) {
+        next[sessionId] = {
+          ...quote,
+          content: quote.content?.slice(0, DRAFT_QUOTE_PREVIEW_CHARS),
+        };
+      } else if (sessionId in next) {
+        delete next[sessionId];
+      } else {
+        return;
+      }
+      writeDraftQuotes(storage, wsKey(DRAFT_QUOTES_KEY), next);
+      set({ inputDraftQuotes: next });
+    },
     clearInputDraft: (sessionId) => {
+      get().setInputDraftQuote(sessionId, null);
       const currentDrafts = get().inputDrafts;
       const currentAttachments = get().inputDraftAttachments;
       if (!(sessionId in currentDrafts) && !(sessionId in currentAttachments)) {
@@ -637,6 +800,11 @@ export function createChatStore(options: ChatStoreOptions) {
     resetInMemory: () => store.setState({ inputDraftAttachments: {} }),
   });
   registerDraftCleanup({
+    storageKey: DRAFT_QUOTES_KEY,
+    workspaceScoped: true,
+    resetInMemory: () => store.setState({ inputDraftQuotes: {} }),
+  });
+  registerDraftCleanup({
     storageKey: APPLIED_RESTORES_KEY,
     workspaceScoped: true,
     resetInMemory: () => store.setState({ appliedDraftRestoreIds: [] }),
@@ -651,6 +819,7 @@ export function createChatStore(options: ChatStoreOptions) {
     const nextSession = storage.getItem(wsKey(SESSION_STORAGE_KEY));
     const nextAgent = storage.getItem(wsKey(AGENT_STORAGE_KEY));
     const nextProject = storage.getItem(wsKey(PROJECT_STORAGE_KEY));
+    const nextChatBar = readChatBar(storage, wsKey(CHAT_BAR_KEY));
     // Drafts are namespaced per workspace, so the workspace being switched TO
     // has its own legacy slots to fold — migrate against that workspace's own
     // persisted agent, not the one we are leaving.
@@ -674,8 +843,12 @@ export function createChatStore(options: ChatStoreOptions) {
       activeSessionId: nextSession,
       selectedAgentId: nextAgent,
       selectedProjectId: nextProject,
+      quickChatAgentId: storage.getItem(wsKey(QUICK_CHAT_AGENT_KEY)),
+      chatBarKept: nextChatBar.kept,
+      chatBarDismissed: nextChatBar.dismissed,
       inputDrafts: nextDrafts,
       inputDraftAttachments: nextDraftAttachments,
+      inputDraftQuotes: readDraftQuotes(storage, wsKey(DRAFT_QUOTES_KEY)),
       appliedDraftRestoreIds: readAppliedRestores(storage, wsKey(APPLIED_RESTORES_KEY)),
       pendingSendRestores: readPendingSendRestores(storage, wsKey(PENDING_SEND_RESTORES_KEY)),
     });

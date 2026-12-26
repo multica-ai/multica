@@ -62,24 +62,31 @@ const (
 	// real work short, so this is 2h.
 	//
 	// Set MULTICA_AGENT_IDLE_WATCHDOG=0 to disable the whole watchdog suite.
-	DefaultAgentIdleWatchdog              = 2 * time.Hour
-	DefaultRuntimeName                    = "Local Agent"
-	DefaultWorkspaceBootstrapSyncInterval = 30 * time.Second
-	DefaultWorkspaceLegacySyncInterval    = 5 * time.Minute
-	DefaultWorkspaceSyncInterval          = 30 * time.Minute
-	DefaultWorkspaceSyncMaxBackoff        = 30 * time.Minute
-	DefaultHealthPort                     = 19514
-	DefaultMaxConcurrentTasks             = 20
-	DefaultGCInterval                     = 2 * time.Hour
-	DefaultGCTTL                          = 24 * time.Hour      // 1 day — AI-coding issues rarely stay open long
-	DefaultGCCompletedTaskTTLCloud        = 14 * 24 * time.Hour // 14 days — Multica Cloud bounds completed issue-task env retention by default; see defaultGCCompletedTaskTTL
-	DefaultGCCompletedTaskTTLSelfHost     = 0                   // disabled — self-host keeps every completed env until its issue goes terminal, unless an operator opts in
-	DefaultGCOrphanTTL                    = 72 * time.Hour      // 3 days — orphans with no meta (crashes, pre-GC leftovers)
-	DefaultGCArtifactTTL                  = 12 * time.Hour      // 12h — drop regenerable artifacts once a task has been completed this long
-	DefaultGCCodexSessionTTL              = 14 * 24 * time.Hour // 14 days — reclaim per-issue Codex session stores untouched this long
-	DefaultGCHermesMemoryTTL              = 90 * 24 * time.Hour // 90 days — reclaim per-agent Hermes memory stores untouched this long (long: reclaiming these is visible amnesia, and they are a few markdown files)
-	DefaultGCHermesSessionTTL             = 14 * 24 * time.Hour // 14 days — reclaim per-conversation Hermes session stores untouched this long (matches Codex: these hold transcripts, and losing an idle one restarts the thread rather than the agent's notes)
-	DefaultGCRepoTTL                      = 30 * 24 * time.Hour // 30 days — evict a bare repo cache no task has checked out this long
+	DefaultAgentIdleWatchdog                    = 2 * time.Hour
+	DefaultRuntimeName                          = "Local Agent"
+	DefaultWorkspaceBootstrapSyncInterval       = 30 * time.Second
+	DefaultWorkspaceLegacySyncInterval          = 5 * time.Minute
+	DefaultWorkspaceSyncInterval                = 30 * time.Minute
+	DefaultWorkspaceSyncMaxBackoff              = 30 * time.Minute
+	DefaultHealthPort                           = 19514
+	DefaultMaxConcurrentTasks                   = 20
+	DefaultGCInterval                           = 2 * time.Hour
+	DefaultGCTTL                                = 24 * time.Hour          // 1 day — AI-coding issues rarely stay open long
+	DefaultGCCompletedTaskTTL                   = 14 * 24 * time.Hour     // 14 days — bound completed issue-task env retention on every server; see the MULTICA_GC_COMPLETED_TASK_TTL comment in LoadConfig
+	DefaultGCUnchangedCheckoutTTL               = 24 * time.Hour          // 1 day — reclaim clean read-only workdir/<repo> checkouts on open issues while keeping logs/output
+	DefaultGCIdleChatCheckoutTTL                = 7 * 24 * time.Hour      // 7 days — reclaim clean workdir/<repo> checkouts on idle active chats while keeping metadata and history
+	DefaultGCOrphanTTL                          = 72 * time.Hour          // 3 days — orphans with no meta (crashes, pre-GC leftovers)
+	DefaultGCArtifactTTL                        = 12 * time.Hour          // 12h — drop regenerable artifacts once a task has been completed this long
+	DefaultGCMaxBytes                     int64 = 50 * 1024 * 1024 * 1024 // 50 GiB — soft disk quota ceiling for WorkspacesRoot triggering tiered LRU eviction (0 disables)
+	DefaultGCGoCacheMaxBytes              int64 = 20 * 1024 * 1024 * 1024 // 20 GiB — size cap of the Go build cache tasks share (0 leaves tasks on the user's own GOCACHE)
+	DefaultGCDiskLowWatermark             int64 = 30 * 1024 * 1024 * 1024 // 30 GiB — free space below which a GC cycle runs at once instead of on the next tick (0 disables)
+	DefaultGCDiskCriticalWatermark        int64 = 5 * 1024 * 1024 * 1024  // 5 GiB — free space below which no new task is claimed (0 disables)
+	DefaultGCCodexSessionTTL                    = 14 * 24 * time.Hour     // 14 days — reclaim per-issue Codex session stores untouched this long
+	DefaultGCHermesMemoryTTL                    = 90 * 24 * time.Hour     // 90 days — reclaim per-agent Hermes memory stores untouched this long (long: reclaiming these is visible amnesia, and they are a few markdown files)
+	DefaultGCHermesSessionTTL                   = 14 * 24 * time.Hour     // 14 days — reclaim per-conversation Hermes session stores untouched this long (matches Codex: these hold transcripts, and losing an idle one restarts the thread rather than the agent's notes)
+	DefaultGCRepoTTL                            = 30 * 24 * time.Hour     // 30 days — evict a bare repo cache no task has checked out this long
+	DefaultGCRepoMaintenancePruneAge            = 7 * 24 * time.Hour      // 7 days — reflog expiry and `git gc --prune` horizon for bare repo maintenance
+	DefaultRepoCachePartialClone                = true                    // enable `--filter=blob:none` partial bare clones with automatic fallback when unsupported
 	// DefaultGCTaskTempLegacyTTL is 0 — disabled. Per-task temp dirs left by a
 	// daemon predating the temp dir execution lock carry no liveness signal at
 	// all, and age cannot supply one: a task may legitimately run for weeks
@@ -93,12 +100,44 @@ const (
 )
 
 // DefaultGCArtifactPatterns lists basename matches that the GC loop treats as
-// regenerable build artifacts. Kept conservative: only directories that are
-// always cheap to recreate (`pnpm install`, `next build`, `turbo build`). Things
-// like `dist/`, `build/`, `.cache/` or `.venv/` may legitimately hold source or
-// release output in some repos and are NOT included by default — set
-// MULTICA_GC_ARTIFACT_PATTERNS to extend the list per deployment.
-var DefaultGCArtifactPatterns = []string{"node_modules", ".next", ".turbo"}
+// regenerable build and dependency caches. Removal always protects Git-tracked
+// files (`git ls-files`), nested Git checkouts, and symlinks/Windows junctions.
+// Generic names (`dist`, `build`, `out`, `target`, `venv`, `coverage`) inside a
+// Git checkout additionally require positive `.gitignore` confirmation
+// (`git check-ignore`) before removal. Set MULTICA_GC_ARTIFACT_PATTERNS to
+// override the list per deployment.
+var DefaultGCArtifactPatterns = []string{
+	// JavaScript / TypeScript / Frontend
+	"node_modules",
+	".next",
+	".turbo",
+	"dist",
+	"build",
+	"out",
+	".vite",
+	".cache",
+	".nuxt",
+	".svelte-kit",
+	"coverage",
+	".parcel-cache",
+	".pnpm-store",
+	// Rust
+	"target",
+	// Python
+	".venv",
+	"venv",
+	"__pycache__",
+	".pytest_cache",
+	".mypy_cache",
+	".ruff_cache",
+	".tox",
+	// Mobile / JVM / Swift / Dart
+	"DerivedData",
+	"Pods",
+	".gradle",
+	".dart_tool",
+	".build",
+}
 
 // Config holds all daemon configuration.
 type Config struct {
@@ -110,21 +149,32 @@ type Config struct {
 	CLIVersion                     string                // multica CLI version (e.g. "0.1.13")
 	CLICommit                      string                // full build revision embedded in the running CLI; empty/unknown if unavailable
 	LaunchedBy                     string                // "desktop" when spawned by the Electron app, empty for standalone
+	HandoffSuccessor               bool                  // started by a daemon that restarted itself; startup then waits out server outages instead of exiting
 	Profile                        string                // profile name (empty = default)
-	Agents                         map[string]AgentEntry // keyed by provider: claude, codebuddy, codex, copilot, opencode, codearts, deveco, openclaw, hermes, pi, cursor, kimi, reasonix, dsh, kiro, antigravity, qoder, qoderclicn, traecli, grok, qwen, qwenpaw, mcode, dim, zeroclaw (plus built-in runtime identities from agent.BuiltinRuntimes, e.g. omp)
+	Agents                         map[string]AgentEntry // keyed by provider: claude, codebuddy, codex, copilot, opencode, codearts, deveco, openclaw, hermes, pi, cursor, kimi, reasonix, dsh, kiro, antigravity, qoder, qoderclicn, traecli, grok, qwen, qwenpaw, droid, amp, mcode, muse, devin, dim, zeroclaw, museapp (plus built-in runtime identities from agent.BuiltinRuntimes, e.g. omp)
 	WorkspacesRoot                 string                // base path for execution envs (default: ~/multica_workspaces)
 	HealthPort                     int                   // local HTTP port for health checks (default: 19514)
 	MaxConcurrentTasks             int                   // max tasks running in parallel (default: 20)
 	GCEnabled                      bool                  // enable periodic workspace garbage collection (default: true)
 	GCInterval                     time.Duration         // how often the GC loop runs (default: 2h)
 	GCTTL                          time.Duration         // clean dirs whose issue is done/cancelled and updated_at < now()-TTL (default: 24h)
-	GCCompletedTaskTTL             time.Duration         // fully clean inactive issue-task envs completed at least this long ago, regardless of parent issue status (default: 14d on Multica Cloud, 0/disabled elsewhere; local_directory envs are never fully removed)
+	GCCompletedTaskTTL             time.Duration         // fully clean inactive issue-task envs; local_directory envs expire only codex-home, preserving daemon logs/output and externally stored sessions (default: 14d; 0 disables)
+	GCUnchangedCheckoutTTL         time.Duration         // reclaim clean read-only workdir/<repo> checkouts on open issues while keeping envRoot logs/output (default: 24h; 0 disables)
+	GCIdleChatCheckoutTTL          time.Duration         // reclaim clean workdir/<repo> checkouts on idle active chats while keeping chat metadata and history (default: 7d; 0 disables)
 	GCOrphanTTL                    time.Duration         // clean orphan dirs with no meta, or dirs whose issue gc-check returns 404, once they exceed this age (default: 72h). The 404 path uses the same TTL — a scoped-down token can't instantly wipe live workspaces.
 	GCArtifactTTL                  time.Duration         // once a task has been completed for at least this long, drop regenerable artifacts: pattern-matched build outputs when the parent record keeps the directory (an open issue), and the exact daemon-managed Codex cache for every task kind (default: 12h, set 0 to disable both)
-	GCArtifactPatterns             []string              // basename patterns whose subtrees are removed during artifact cleanup (default: node_modules, .next, .turbo)
+	GCArtifactPatterns             []string              // basename patterns whose subtrees are removed during artifact cleanup
+	GCMaxBytes                     int64                 // soft disk quota ceiling for WorkspacesRoot triggering tiered LRU eviction (default: 50 GiB; 0 disables)
+	GCGoCacheMaxBytes              int64                 // size cap of the daemon-owned Go build cache that tasks get as GOCACHE; least recently used entries are evicted past it (default: 20 GiB; 0 leaves tasks on the user's own GOCACHE and the daemon touches no Go cache). A GOCACHE the user set, in the environment or with `go env -w`, is always left in charge
+	GCDiskLowWatermark             int64                 // free space on the volume holding WorkspacesRoot below which a GC cycle runs immediately, build cache first and then the workspace quota tightened by the shortfall (default: 30 GiB, capped at 15% of the volume but never below GCDiskCriticalWatermark; 0 disables)
+	GCDiskCriticalWatermark        int64                 // free space below which the daemon stops claiming new tasks until space is back, so a full disk does not fail the tasks already running (default: 5 GiB, capped at 10% of the volume unless GCDiskCriticalWatermarkSet; 0 disables)
+	GCDiskCriticalWatermarkSet     bool                  // GCDiskCriticalWatermark was set by the user, so it applies as is whatever the volume's size
 	GCRepoTTL                      time.Duration         // evict a cached bare repo under .repos once no task has created a worktree from it for this long, it has no worktrees left, and it is no longer attached to any watched workspace (default: 30d, set 0 to disable)
 	GCRepoMaintenanceEnabled       bool                  // run reflog expiry and git gc after stale agent refs are removed (default: true; disable independently as an operational kill switch)
+	GCRepoMaintenancePruneAge      time.Duration         // reflog expiry and `git gc --prune` horizon for bare repo maintenance (default: 7d)
+	RepoCachePartialClone          bool                  // enable `--filter=blob:none` partial bare clones with automatic fallback when unsupported (default: true)
 	GCCodexSessionTTL              time.Duration         // reclaim a per-issue Codex session store (~/.codex/multica-sessions/<agent>/<issue>) untouched for at least this long, so a done/abandoned issue's conversation history does not accumulate forever (default: 14d, set 0 to disable)
+	GCClaudeSessionTTL             time.Duration         // reclaim orphan Claude project transcript dirs (~/.claude/projects/<encoded-cwd>/) whose Multica task workdir no longer exists (default: 14d, set 0 to disable)
 	GCHermesMemoryTTL              time.Duration         // reclaim a per-agent Hermes memory store (<profile dir>/hermes-state/<agent>/<profile>) untouched for at least this long, so a deleted agent's memory does not sit on disk forever (default: 90d, set 0 to disable)
 	GCHermesSessionTTL             time.Duration         // reclaim a per-conversation Hermes session store (<profile dir>/hermes-sessions/<agent>/<profile>/<conversation>) untouched for at least this long, so a done or abandoned conversation's transcript does not accumulate forever (default: 14d, set 0 to disable)
 	GCTaskTempLegacyTTL            time.Duration         // reclaim a per-task temp dir (<temp base>/multica-task-*) that carries no execution lock — i.e. left by a daemon predating the lock — once nothing inside it has been touched for this long. Dirs that DO carry the lock are reclaimed on liveness, never on age, so this knob does not apply to them. Neither does it reclaim a dir holding no task content — an old empty leftover, or a shell left by a daemon that died between creating the dir and publishing its lock — because holding no content is exactly what a dir currently being published looks like (default: 0, disabled — see DefaultGCTaskTempLegacyTTL)
@@ -143,6 +193,8 @@ type Config struct {
 	// for app-servers that are legitimately slow to their first event (GH #3262).
 	CodexFirstTurnNoProgressTimeout time.Duration
 	CodexHandshakeTimeout           time.Duration
+	CodexInheritUserHooks           bool
+	CodexHooksEnvOverride           bool
 	// CodexTurnInterruptTimeout is the bounded grace period after cancellation
 	// for app-server to acknowledge turn/interrupt and emit turn/completed.
 	// Operators can tune it with MULTICA_CODEX_TURN_INTERRUPT_TIMEOUT using the
@@ -156,6 +208,8 @@ type Config struct {
 	CodexArgs                   []string
 	CodebuddyArgs               []string
 	QwenArgs                    []string
+	DroidArgs                   []string
+	AmpArgs                     []string
 	QwenpawArgs                 []string
 
 	// ProfileCommandOverrides maps a custom runtime profile_id -> the absolute
@@ -182,6 +236,7 @@ type Overrides struct {
 	AgentToolWatchdog              *time.Duration
 	CodexSemanticInactivityTimeout time.Duration
 	CodexHandshakeTimeout          time.Duration
+	CodexInheritUserHooks          bool
 	MaxConcurrentTasks             int
 	DaemonID                       string
 	DeviceName                     string
@@ -267,7 +322,7 @@ func LoadConfig(overrides Overrides) (Config, error) {
 	// can re-run the same discovery on a live daemon (MUL-5439).
 	agents := probeAgentCLIs()
 	if len(agents) == 0 && !overrides.AllowNoAgents {
-		return Config{}, fmt.Errorf("no agent CLI found: install claude, codebuddy, codearts, codex, copilot, opencode, deveco, openclaw, hermes, pi, omp, cursor-agent, kimi, reasonix, dsh, kiro-cli, agy, qodercli, qoderclicn, traecli, grok, qwen, qwenpaw, mcode, muse, devin, dim, zeroclaw, or zcode and ensure it is on PATH")
+		return Config{}, fmt.Errorf("no agent CLI found: install claude, codebuddy, codearts, codex, copilot, opencode, deveco, openclaw, hermes, pi, omp, cursor-agent, kimi, reasonix, dsh, kiro-cli, agy, qodercli, qoderclicn, traecli, grok, qwen, qwenpaw, droid, amp, mcode, muse, devin, dim, zeroclaw, or zcode and ensure it is on PATH")
 	}
 
 	claudeArgs, err := shellArgsFromEnv("MULTICA_CLAUDE_ARGS")
@@ -283,6 +338,14 @@ func LoadConfig(overrides Overrides) (Config, error) {
 		return Config{}, err
 	}
 	qwenArgs, err := shellArgsFromEnv("MULTICA_QWEN_ARGS")
+	if err != nil {
+		return Config{}, err
+	}
+	ampArgs, err := shellArgsFromEnv("MULTICA_AMP_ARGS")
+	if err != nil {
+		return Config{}, err
+	}
+	droidArgs, err := shellArgsFromEnv("MULTICA_DROID_ARGS")
 	if err != nil {
 		return Config{}, err
 	}
@@ -403,12 +466,9 @@ func LoadConfig(overrides Overrides) (Config, error) {
 	// built-in default. Disabling the daemon's watchdogs has never disabled this
 	// timer, and quietly turning it into "unbounded" here would be a much larger
 	// change than this one.
-	codexSemanticDefault := agentIdleWatchdog
-	if agentToolWatchdog > codexSemanticDefault {
-		codexSemanticDefault = agentToolWatchdog
-	}
-	if codexSemanticDefault <= 0 {
-		codexSemanticDefault = DefaultCodexSemanticInactivityTimeout
+	codexSemanticDefault := DefaultCodexSemanticInactivityTimeout
+	if agentIdleWatchdog > 0 {
+		codexSemanticDefault = max(agentIdleWatchdog, agentToolWatchdog)
 	}
 	codexSemanticInactivityTimeout, err := durationFromEnv("MULTICA_CODEX_SEMANTIC_INACTIVITY_TIMEOUT", codexSemanticDefault)
 	if err != nil {
@@ -560,7 +620,26 @@ func LoadConfig(overrides Overrides) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
-	gcCompletedTaskTTL, err := durationFromEnv("MULTICA_GC_COMPLETED_TASK_TTL", defaultGCCompletedTaskTTL(serverBaseURL))
+	// Full removal of a completed task environment is irreversible: it takes
+	// the checkout, .git (including work an agent left uncommitted), output/
+	// and logs/ with it. The default is bounded on every server, self-host
+	// included, because unbounded retention fills the disk of any long-lived
+	// daemon whose issues sit open (in review, awaiting response, backlog) and
+	// nobody is watching it. 14d is deliberately generous: past that much idle
+	// time main has usually moved far enough that a fresh checkout beats a
+	// stale worktree. Operators who want the old keep-until-terminal behavior
+	// set MULTICA_GC_COMPLETED_TASK_TTL=0.
+	// Local-directory tasks keep their daemon logs and output; this TTL removes
+	// only their Codex home, and only when session history is stored elsewhere.
+	gcCompletedTaskTTL, err := durationFromEnv("MULTICA_GC_COMPLETED_TASK_TTL", DefaultGCCompletedTaskTTL)
+	if err != nil {
+		return Config{}, err
+	}
+	gcUnchangedCheckoutTTL, err := durationFromEnv("MULTICA_GC_UNCHANGED_CHECKOUT_TTL", DefaultGCUnchangedCheckoutTTL)
+	if err != nil {
+		return Config{}, err
+	}
+	gcIdleChatCheckoutTTL, err := durationFromEnv("MULTICA_GC_IDLE_CHAT_CHECKOUT_TTL", DefaultGCIdleChatCheckoutTTL)
 	if err != nil {
 		return Config{}, err
 	}
@@ -572,7 +651,27 @@ func LoadConfig(overrides Overrides) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
+	gcMaxBytes, err := bytesFromEnv("MULTICA_GC_MAX_BYTES", DefaultGCMaxBytes)
+	if err != nil {
+		return Config{}, err
+	}
+	gcGoCacheMaxBytes, err := bytesFromEnv("MULTICA_GC_GO_CACHE_MAX_BYTES", DefaultGCGoCacheMaxBytes)
+	if err != nil {
+		return Config{}, err
+	}
+	gcDiskLowWatermark, err := bytesFromEnv("MULTICA_GC_DISK_LOW_WATERMARK", DefaultGCDiskLowWatermark)
+	if err != nil {
+		return Config{}, err
+	}
+	gcDiskCriticalWatermark, err := bytesFromEnv("MULTICA_GC_DISK_CRITICAL_WATERMARK", DefaultGCDiskCriticalWatermark)
+	if err != nil {
+		return Config{}, err
+	}
 	gcCodexSessionTTL, err := durationFromEnv("MULTICA_GC_CODEX_SESSION_TTL", DefaultGCCodexSessionTTL)
+	if err != nil {
+		return Config{}, err
+	}
+	gcClaudeSessionTTL, err := durationFromEnv("MULTICA_GC_CLAUDE_SESSION_TTL", DefaultGCClaudeSessionTTL)
 	if err != nil {
 		return Config{}, err
 	}
@@ -593,6 +692,14 @@ func LoadConfig(overrides Overrides) (Config, error) {
 		return Config{}, err
 	}
 	gcRepoMaintenanceEnabled := boolFromEnv("MULTICA_GC_REPO_MAINTENANCE_ENABLED", true)
+	gcRepoMaintenancePruneAge, err := durationFromEnv("MULTICA_GC_REPO_PRUNE_AGE", DefaultGCRepoMaintenancePruneAge)
+	if err != nil {
+		return Config{}, err
+	}
+	if gcRepoMaintenancePruneAge <= 0 {
+		gcRepoMaintenancePruneAge = DefaultGCRepoMaintenancePruneAge
+	}
+	repoCachePartialClone := boolFromEnv("MULTICA_REPO_PARTIAL_CLONE", DefaultRepoCachePartialClone)
 	gcArtifactPatterns := patternsFromEnv("MULTICA_GC_ARTIFACT_PATTERNS", DefaultGCArtifactPatterns)
 
 	// Auto-update config: default -> env override -> CLI override.
@@ -627,6 +734,10 @@ func LoadConfig(overrides Overrides) (Config, error) {
 		autoReloadEnabled = false
 	}
 
+	inheritHooks, hooksOverride := lookupBoolEnv("MULTICA_CODEX_INHERIT_USER_HOOKS")
+	if !hooksOverride {
+		inheritHooks = overrides.CodexInheritUserHooks
+	}
 	return Config{
 		ServerBaseURL:                   serverBaseURL,
 		DaemonID:                        daemonID,
@@ -640,12 +751,22 @@ func LoadConfig(overrides Overrides) (Config, error) {
 		GCInterval:                      gcInterval,
 		GCTTL:                           gcTTL,
 		GCCompletedTaskTTL:              gcCompletedTaskTTL,
+		GCUnchangedCheckoutTTL:          gcUnchangedCheckoutTTL,
+		GCIdleChatCheckoutTTL:           gcIdleChatCheckoutTTL,
 		GCOrphanTTL:                     gcOrphanTTL,
 		GCArtifactTTL:                   gcArtifactTTL,
 		GCArtifactPatterns:              gcArtifactPatterns,
+		GCMaxBytes:                      gcMaxBytes,
+		GCGoCacheMaxBytes:               gcGoCacheMaxBytes,
+		GCDiskLowWatermark:              gcDiskLowWatermark,
+		GCDiskCriticalWatermark:         gcDiskCriticalWatermark,
+		GCDiskCriticalWatermarkSet:      strings.TrimSpace(os.Getenv("MULTICA_GC_DISK_CRITICAL_WATERMARK")) != "",
 		GCRepoTTL:                       gcRepoTTL,
 		GCRepoMaintenanceEnabled:        gcRepoMaintenanceEnabled,
+		GCRepoMaintenancePruneAge:       gcRepoMaintenancePruneAge,
+		RepoCachePartialClone:           repoCachePartialClone,
 		GCCodexSessionTTL:               gcCodexSessionTTL,
+		GCClaudeSessionTTL:              gcClaudeSessionTTL,
 		GCHermesMemoryTTL:               gcHermesMemoryTTL,
 		GCHermesSessionTTL:              gcHermesSessionTTL,
 		GCTaskTempLegacyTTL:             gcTaskTempLegacyTTL,
@@ -654,6 +775,8 @@ func LoadConfig(overrides Overrides) (Config, error) {
 		AutoReloadEnabled:               autoReloadEnabled,
 		HealthPort:                      healthPort,
 		MaxConcurrentTasks:              maxConcurrentTasks,
+		CodexInheritUserHooks:           inheritHooks,
+		CodexHooksEnvOverride:           hooksOverride,
 		PollInterval:                    pollInterval,
 		WSClaimPollInterval:             wsClaimPollInterval,
 		HeartbeatInterval:               heartbeatInterval,
@@ -670,6 +793,8 @@ func LoadConfig(overrides Overrides) (Config, error) {
 		CodexArgs:                       codexArgs,
 		CodebuddyArgs:                   codebuddyArgs,
 		QwenArgs:                        qwenArgs,
+		DroidArgs:                       droidArgs,
+		AmpArgs:                         ampArgs,
 		QwenpawArgs:                     qwenpawArgs,
 		ProfileCommandOverrides:         profileCommandOverrides,
 	}, nil
@@ -686,38 +811,14 @@ const officialCloudHost = "api.multica.ai"
 // infrastructure we operate but not on someone else's: auto-update (cloud
 // users run a server that publishes the matching CLI release, so opt-in
 // self-update is safe, while self-host users may run a fork or pin to an
-// older server) and the completed-task retention TTL (see
-// defaultGCCompletedTaskTTL). Matching is host-only and case-insensitive —
-// port and path are ignored.
+// older server). Matching is host-only and case-insensitive — port and path
+// are ignored.
 func isOfficialCloudServer(baseURL string) bool {
 	u, err := url.Parse(strings.TrimSpace(baseURL))
 	if err != nil {
 		return false
 	}
 	return strings.EqualFold(u.Hostname(), officialCloudHost)
-}
-
-// defaultGCCompletedTaskTTL picks the completed-task retention default from the
-// deployment kind, the same way the auto-update default is picked.
-//
-// Full removal of a completed task environment is irreversible: it takes the
-// checkout, .git (including work an agent left uncommitted), output/ and logs/
-// with it. On Multica Cloud that trade is ours to make — we operate the nodes,
-// a full disk is our incident rather than a user's, and unbounded retention has
-// no operator watching it. On self-host the same default would turn a routine
-// daemon upgrade into a silent deletion of data the operator never agreed to
-// give up, so it stays disabled until they set MULTICA_GC_COMPLETED_TASK_TTL
-// themselves. Either side can override in either direction; cloud disables it
-// again with an explicit 0.
-//
-// Non-production cloud origins (staging, previews) fall to the self-host value
-// along with everything else officialCloudHost excludes, and opt in explicitly
-// if they want the bound.
-func defaultGCCompletedTaskTTL(serverBaseURL string) time.Duration {
-	if isOfficialCloudServer(serverBaseURL) {
-		return DefaultGCCompletedTaskTTLCloud
-	}
-	return DefaultGCCompletedTaskTTLSelfHost
 }
 
 // NormalizeServerBaseURL converts a WebSocket or HTTP URL to a base HTTP URL.
@@ -977,11 +1078,14 @@ func isExecutableFile(path string) bool {
 // doesn't require editing this list by hand.
 var defaultAgentCommandNames = append([]string{
 	"claude", "codex", "opencode", "codearts", "deveco", "openclaw", "hermes",
-	"pi", "cursor-agent", "copilot", "kimi", "reasonix", "dsh", "kiro-cli", "codebuddy", "agy", "qodercli", "qoderclicn", "traecli", "grok", "qwen", "qwenpaw", "mcode", "muse", "devin", "dim", "zeroclaw", "zcode",
+	"pi", "cursor-agent", "copilot", "kimi", "reasonix", "dsh", "kiro-cli", "codebuddy", "agy", "qodercli", "qoderclicn", "traecli", "grok", "qwen", "qwenpaw", "droid", "amp", "mcode", "muse", "devin", "dim", "zeroclaw", "zcode",
 }, agent.BuiltinRuntimeCommands()...)
 
 // zcodeDesktopAppBundlePaths discovers the CLI in default Desktop installs.
 var zcodeDesktopAppBundlePaths = func() []string {
+	if runtime.GOOS == "linux" {
+		return []string{"/opt/ZCode/zcode"}
+	}
 	if runtime.GOOS != "darwin" {
 		return nil
 	}

@@ -12,11 +12,61 @@ import { extendTailwindMerge } from "tailwind-merge"
  *
  * Registering the steps as font-size restores the real conflict groups: size
  * beats size, colour beats colour, and the two coexist. Keep this list in sync
- * with the `--text-*` steps in `packages/ui/styles/tokens.css`.
+ * with the `--text-*` steps in `packages/ui/styles/tokens.css` and the
+ * marketing-site `--text-site-*` steps in `apps/web/app/landing.css`.
  */
 const twMerge = extendTailwindMerge({
   extend: {
+    // Component radii from packages/ui/styles/theme-variables.css.
+    theme: {
+      radius: [
+        "page",
+        "card",
+        "menu",
+        "menu-item",
+        "popover",
+        "dialog",
+        "tooltip",
+        "input",
+        "button",
+        "button-sm",
+        "avatar",
+        "nav-item",
+        "rail-item",
+        "label",
+        "issue-group-header",
+        "board-column",
+        "board-card",
+      ],
+      // Elevation shadows & motion curves from tokens.css / theme-variables.css.
+      shadow: [
+        "surface",
+        "menu",
+        "floating",
+        "tooltip",
+        "page",
+        "board-card",
+      ],
+      ease: [
+        "ui-out",
+        "ui-in",
+      ],
+    },
     classGroups: {
+      // Custom `@utility ring-hairline` in packages/ui/styles/base.css sets
+      // ring width (`--tw-ring-shadow`), not colour. Without registering it
+      // here, tailwind-merge files it under `ring-color` and drops it whenever
+      // a colour utility (`ring-page-border`, `ring-surface-border`) follows.
+      "ring-w": [
+        {
+          ring: ["hairline"],
+        },
+      ],
+      z: [
+        {
+          z: ["sticky", "chrome", "overlay", "popover", "devtools"],
+        },
+      ],
       "font-size": [
         {
           text: [
@@ -30,6 +80,13 @@ const twMerge = extendTailwindMerge({
             "title-lg",
             "display-sm",
             "display",
+            "site-display",
+            "site-heading",
+            "site-title",
+            "site-card",
+            "site-body",
+            "site-small",
+            "site-label",
           ],
         },
       ],

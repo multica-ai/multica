@@ -6,6 +6,7 @@
   "breadcrumb_aria": "Current menu",
   "groups": {
     "pages": "Pages",
+    "views": "Views",
     "commands": "Commands",
     "members": "Members",
     "agents": "Agents",
@@ -15,6 +16,8 @@
     "autopilots": "Autopilots",
     "chats": "Chats",
     "skills": "Skills",
+    "docs": "Docs",
+    "settings": "Settings",
     "cancelled": "Cancelled",
     "recent": "Recent",
     "workspaces": "Workspaces",
@@ -34,16 +37,20 @@
   },
   "commands": {
     "current_theme_aria": "Current theme",
+    "current_mode_aria": "Current mode",
     "new_issue": "New issue",
     "new_project": "New project",
     "new_autopilot": "New autopilot",
     "chat_with_agent": "Chat with an agent",
     "change_theme": "Change theme...",
+    "cycle_page_width": "Cycle page width",
     "send_feedback": "Send feedback",
     "copy_issue_link": "Copy issue link",
     "copy_identifier": "Copy identifier ({{identifier}})",
     "fold_all_comments": "Fold all comments",
-    "unfold_all_comments": "Unfold all comments"
+    "unfold_all_comments": "Unfold all comments",
+    "switch_to_classic_layout": "Switch to classic layout",
+    "switch_to_new_layout": "Switch to new layout"
   },
   "issue": {
     "change_status": "Change status...",
@@ -73,7 +80,7 @@
     "copy_link": "Copy project link"
   },
   "agent": {
-    "chat": "Chat with {{name}}",
+    "chat": "New chat with {{name}}",
     "assign_issue": "Assign an issue to {{name}}...",
     "new_issue": "New issue for {{name}}",
     "pin_in_chat": "Pin in chat",
@@ -89,7 +96,8 @@
     "archive": "Archive",
     "mark_unread": "Mark as unread",
     "mark_all_read": "Mark all inbox items as read",
-    "archive_all_read": "Archive all read inbox items"
+    "archive_all_read": "Archive all read inbox items",
+    "mark_done_archive": "Mark as done & archive"
   },
   "chat": {
     "link_project": "Link to project...",
@@ -106,7 +114,6 @@
     "project": "Project",
     "parent": "Parent issue",
     "quick_actions": "Quick actions",
-    "theme": "Theme",
     "project_status": "Project status",
     "no_project": "No project",
     "current": "Current"
@@ -114,7 +121,8 @@
   "theme": {
     "light": "Light",
     "dark": "Dark",
-    "system": "System"
+    "system": "System",
+    "browse_store": "Browse theme store..."
   },
   "toast": {
     "link_copied": "Link copied",
@@ -125,9 +133,14 @@
     "unsubscribed": "Unsubscribed",
     "label_added": "Added label {{name}}",
     "label_removed": "Removed label {{name}}",
-    "label_failed": "Couldn't add label {{name}} to every issue",
     "update_failed": "Update failed",
     "assigned": "Assigned {{identifier}} to {{name}}"
+  },
+  "search_status": {
+    "comments_incomplete": "Comments weren't fully searched, so some issues may be missing.",
+    "no_title_matches": "No matches in titles or descriptions. Comments weren't fully searched.",
+    "failed": "The search didn't finish.",
+    "retry": "Retry"
   },
   "empty": {
     "no_results": "No results found.",
@@ -136,18 +149,12 @@
     "type_to_find_people": "Type to find people and agents"
   },
   "delegate": {
-    "heading": "Hand to agent",
-    "create_and_assign": "New issue and assign to {{name}}",
-    "squad": "Squad",
-    "context_aria": "Created with",
-    "parent": "Under {{identifier}}",
-    "pick_crumb": "Choose",
-    "pick_another": "Hand to another agent or squad...",
-    "detected": "Instruction"
+    "row": "Hand to agent: “{{prompt}}”",
+    "hint": "Create with agent"
   },
   "best": {
     "assign": "Assign {{subject}} to {{name}}",
-    "chat": "Chat with {{name}}",
+    "chat": "New chat with {{name}}",
     "new_issue_in": "New issue in {{name}}"
   },
   "types": {
@@ -156,14 +163,15 @@
     "agent": "Agent",
     "autopilot": "Autopilot",
     "squad": "Squad",
-    "member": "Member"
+    "member": "Member",
+    "doc": "Doc",
+    "chat": "Chat",
+    "view": "View"
   },
   "footer": {
     "navigate": "Navigate",
     "select": "Select",
     "open_in_new_tab": "Open in new tab",
-    "delegate": "Create and hand to {{name}}",
-    "search_instead": "Search as keywords",
     "back": "Back",
     "prefix_commands": "Commands",
     "prefix_issues": "Issues",
@@ -171,5 +179,6 @@
   },
   "trigger": {
     "label": "Search..."
-  }
+  },
+  "untitled_doc": "Untitled"
 }

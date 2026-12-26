@@ -1,0 +1,28 @@
+{
+  "page": {
+    "breadcrumb": "Minhas tarefas",
+    "workspace_fallback": "Espaço de trabalho",
+    "empty_title": "Nenhuma tarefa ainda",
+    "empty_description": "As tarefas atribuídas a você, criadas por você ou que envolvem seus agentes e squads aparecerão aqui."
+  },
+  "header": {
+    "scope": {
+      "all_label": "Todas",
+      "agents_description": "Tarefas atribuídas aos meus agentes e squads"
+    },
+    "issue_count_one": "{{count}} tarefa",
+    "issue_count_other": "{{count}} tarefas",
+    "grouping": "Agrupamento",
+    "group_status": "Status",
+    "group_assignee": "Responsável",
+    "ordering": "Ordenação",
+    "ascending": "Crescente",
+    "descending": "Decrescente",
+    "view_board": "Visualização em quadro",
+    "view_label": "Visualização",
+    "sort_manual": "Manual"
+  },
+  "errors": {
+    "move_failed": "Falha ao mover a tarefa"
+  }
+}

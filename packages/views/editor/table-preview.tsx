@@ -122,29 +122,35 @@ function sortByCell(rowA: Row<string[]>, rowB: Row<string[]>, columnId: string) 
   );
 }
 
-interface TablePreviewProps {
-  text: string;
-  /** `\t` for TSV. A CSV's delimiter is sniffed — `;` exports are common. */
-  delimiter: "," | "\t";
+export interface TableGridProps {
+  header: string[];
+  rows: string[][];
+  columnCount: number;
+  /** Optional header strip above the table (e.g. workbook sheet tabs). */
+  headerSlot?: React.ReactNode;
+  /** Optional suffix shown after row/column counts in the footer. */
+  footerExtra?: React.ReactNode;
+  testId?: string;
 }
 
-export function TablePreview({ text, delimiter }: TablePreviewProps) {
+export function TableGrid({
+  header,
+  rows,
+  columnCount,
+  headerSlot,
+  footerExtra,
+  testId = "table-preview",
+}: TableGridProps) {
   const { t } = useT("editor");
   const [sorting, setSorting] = useState<SortingState>([]);
 
-  const table = useMemo(() => {
-    const cellDelimiter: CellDelimiter =
-      delimiter === "\t" ? "\t" : sniffDelimiter(text);
-    return toTable(parseDelimited(text, cellDelimiter));
-  }, [text, delimiter]);
-
   const columnInfo = useMemo(
-    () => describeColumns(table.header, table.rows),
-    [table],
+    () => describeColumns(header, rows),
+    [header, rows],
   );
 
   const columns = useMemo<ColumnDef<string[]>[]>(() => {
-    const digits = String(table.rows.length).length;
+    const digits = String(rows.length).length;
     const rowNumber: ColumnDef<string[]> = {
       id: ROW_NUMBER_COLUMN,
       header: "#",
@@ -159,7 +165,7 @@ export function TablePreview({ text, delimiter }: TablePreviewProps) {
     };
     return [
       rowNumber,
-      ...table.header.map<ColumnDef<string[]>>((title, index) => ({
+      ...header.map<ColumnDef<string[]>>((title, index) => ({
         id: `c${index}`,
         // Empty cells read as "no value" so they can sort last.
         accessorFn: (row) => (row[index] === "" ? undefined : row[index]),
@@ -192,10 +198,10 @@ export function TablePreview({ text, delimiter }: TablePreviewProps) {
         sortUndefined: "last",
       })),
     ];
-  }, [table, columnInfo]);
+  }, [header, rows.length, columnInfo]);
 
   const reactTable = useReactTable({
-    data: table.rows,
+    data: rows,
     columns,
     state: { sorting },
     onSortingChange: setSorting,
@@ -205,6 +211,10 @@ export function TablePreview({ text, delimiter }: TablePreviewProps) {
     columnResizeMode: "onChange",
   });
 
+  const maxWidth = headerSlot
+    ? undefined
+    : reactTable.getTotalSize() + SCROLLBAR_SLACK;
+
   return (
     <div className="flex h-full flex-col pb-4">
       {/* As wide as the columns need, up to the stage: a three-column file
@@ -213,9 +223,10 @@ export function TablePreview({ text, delimiter }: TablePreviewProps) {
           sideways scroll on its own. */}
       <div
         className="mx-auto flex min-h-0 w-full flex-1 flex-col overflow-hidden rounded-lg bg-background text-foreground"
-        style={{ maxWidth: reactTable.getTotalSize() + SCROLLBAR_SLACK }}
-        data-testid="table-preview"
+        style={maxWidth !== undefined ? { maxWidth } : undefined}
+        data-testid={testId}
       >
+        {headerSlot}
         <DataTable
           table={reactTable}
           virtualizeRows
@@ -223,12 +234,35 @@ export function TablePreview({ text, delimiter }: TablePreviewProps) {
           emptyMessage={t(($) => $.attachment.table_empty)}
         />
         <p className="shrink-0 border-t border-border px-4 py-1.5 text-caption tabular-nums text-muted-foreground">
-          {t(($) => $.attachment.table_rows, { count: table.rows.length })}
+          {t(($) => $.attachment.table_rows, { count: rows.length })}
           {" · "}
-          {t(($) => $.attachment.table_columns, { count: table.columnCount })}
+          {t(($) => $.attachment.table_columns, { count: columnCount })}
+          {footerExtra}
         </p>
       </div>
     </div>
+  );
+}
+
+interface TablePreviewProps {
+  text: string;
+  /** `\t` for TSV. A CSV's delimiter is sniffed — `;` exports are common. */
+  delimiter: "," | "\t";
+}
+
+export function TablePreview({ text, delimiter }: TablePreviewProps) {
+  const table = useMemo(() => {
+    const cellDelimiter: CellDelimiter =
+      delimiter === "\t" ? "\t" : sniffDelimiter(text);
+    return toTable(parseDelimited(text, cellDelimiter));
+  }, [text, delimiter]);
+
+  return (
+    <TableGrid
+      header={table.header}
+      rows={table.rows}
+      columnCount={table.columnCount}
+    />
   );
 }
 
@@ -245,30 +279,30 @@ export function SortHeader({
 }) {
   const Icon = sorted === "asc" ? ArrowUp : sorted === "desc" ? ArrowDown : ArrowUpDown;
   return (
-    <button
-      type="button"
-      onClick={onToggle}
-      className={cn(
-        // The table header's spreadsheet casing is for labels the app wrote;
-        // these are the file's own column names and show as written.
-        "group/sort flex w-full min-w-0 items-center gap-1 rounded-sm normal-case tracking-normal text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring",
-        numeric && "flex-row-reverse",
-      )}
-    >
-      <TruncatedTooltip content={title}>
+    <TruncatedTooltip content={title}>
+      <button
+        type="button"
+        onClick={onToggle}
+        className={cn(
+          // The table header's spreadsheet casing is for labels the app wrote;
+          // these are the file's own column names and show as written.
+          "group/sort flex w-full min-w-0 items-center gap-1 rounded-sm normal-case tracking-normal text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring",
+          numeric && "flex-row-reverse",
+        )}
+      >
         <span className="truncate font-medium">
           {title}
         </span>
-      </TruncatedTooltip>
-      <Icon
-        aria-hidden
-        className={cn(
-          "size-3.5 shrink-0",
-          sorted
-            ? "text-foreground"
-            : "text-muted-foreground opacity-0 transition-opacity group-hover/sort:opacity-100 group-focus-visible/sort:opacity-100",
-        )}
-      />
-    </button>
+        <Icon
+          aria-hidden
+          className={cn(
+            "size-3.5 shrink-0",
+            sorted
+              ? "text-foreground"
+              : "text-muted-foreground opacity-0 transition-opacity group-hover/sort:opacity-100 group-focus-visible/sort:opacity-100",
+          )}
+        />
+      </button>
+    </TruncatedTooltip>
   );
 }

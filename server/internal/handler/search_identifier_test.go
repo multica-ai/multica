@@ -58,7 +58,16 @@ func TestIssueSearch_OutOfRangeNumbers(t *testing.T) {
 	workspaceID := dbfx.Workspace(t, "Out of range number search", "number-search-"+uuid.NewString())
 	dbfx.Member(t, workspaceID, testUserID, "owner")
 
-	for _, query := range []string{"35185005423742", "MUL-99999999999"} {
+	// Digits-only queries never match comments; the identifier-shaped one still
+	// does because it cannot be a point lookup.
+	for _, tc := range []struct {
+		query        string
+		matchComment bool
+	}{
+		{"35185005423742", false},
+		{"MUL-99999999999", true},
+	} {
+		query := tc.query
 		t.Run(query, func(t *testing.T) {
 			titleID := dbfx.Issue(t, "Notes about "+query, testutil.Cols{"workspace_id": workspaceID})
 			descriptionID := dbfx.Issue(t, "Description match", testutil.Cols{
@@ -78,9 +87,12 @@ func TestIssueSearch_OutOfRangeNumbers(t *testing.T) {
 					Issues []SearchIssueResponse `json:"issues"`
 				}
 				testutil.Call(t, testHandler.SearchIssues, req).Want(http.StatusOK).JSON(&response)
-				want := map[string]string{titleID: "title", descriptionID: "description", commentID: "comment"}
+				want := map[string]string{titleID: "title", descriptionID: "description"}
+				if tc.matchComment {
+					want[commentID] = "comment"
+				}
 				if len(response.Issues) != len(want) {
-					t.Fatalf("global search: got %+v, want title, description and comment matches", response.Issues)
+					t.Fatalf("global search: got %+v, want %v", response.Issues, want)
 				}
 				for _, issue := range response.Issues {
 					if source, ok := want[issue.ID]; !ok || issue.MatchSource != source {
@@ -122,7 +134,10 @@ func TestIssueSearch_DigitPrefix(t *testing.T) {
 	for _, query := range []string{"V2-12", "v2-12", "12"} {
 		t.Run(query, func(t *testing.T) {
 			// The fallback API must retain the exact cancelled hit ahead of live
-			// text matches, even when the result window has only one slot.
+			// text matches, even when the result window has only one slot. A
+			// full identifier is a point lookup, so with closed issues excluded
+			// it finds nothing rather than the live issue mentioning it; a bare
+			// number stays a text search.
 			for _, includeClosed := range []bool{true, false} {
 				path := fmt.Sprintf("/api/issues/search?q=%s&include_closed=%t&limit=1", url.QueryEscape(query), includeClosed)
 				req := newRequest(http.MethodGet, path, nil)
@@ -131,12 +146,15 @@ func TestIssueSearch_DigitPrefix(t *testing.T) {
 					Issues []SearchIssueResponse `json:"issues"`
 				}
 				testutil.Call(t, testHandler.SearchIssues, req).Want(http.StatusOK).JSON(&response)
-				wantID := liveID
-				if includeClosed {
-					wantID = targetID
+				var wantIDs []string
+				switch {
+				case includeClosed:
+					wantIDs = []string{targetID}
+				case query == "12":
+					wantIDs = []string{liveID}
 				}
-				if len(response.Issues) != 1 || response.Issues[0].ID != wantID {
-					t.Fatalf("search include_closed=%t: got %+v, want issue %s", includeClosed, response.Issues, wantID)
+				if gotIDs := searchResultIDs(response.Issues); fmt.Sprint(gotIDs) != fmt.Sprint(wantIDs) {
+					t.Fatalf("search include_closed=%t: got %v, want %v", includeClosed, gotIDs, wantIDs)
 				}
 			}
 

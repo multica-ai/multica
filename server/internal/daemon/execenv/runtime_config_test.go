@@ -67,7 +67,7 @@ func TestSubIssueCreationSectionPresentForIssueRuns(t *testing.T) {
 				// three flags stay discoverable, MUL-3508 follow-up) plus the
 				// skill pointer; the skill side of the contract is asserted in
 				// internal/service (TestPlatformSkillCoversPlatformContracts).
-				"`--status todo` starts an agent-assigned child immediately",
+				"`--status todo` starts an agent-assigned child once everything it waits on",
 				"`--status backlog` parks it",
 				"`--stage <N>` groups children into ordered stages",
 				"read `references/sub-issues.md` in the `multica-platform` skill",
@@ -210,10 +210,12 @@ func TestStatusRuleIsFactJudgmentAtBothMoments(t *testing.T) {
 		"whoever the assignee is",
 		// Delivery lands in in_review and the ceiling keeps `done` human.
 		"`done` stays human",
-		// Assigned deliverables must not be misread as status-neutral
-		// research: stage barriers and parent notifications key off the
-		// delivery write.
-		"stage barriers and parent notifications depend on that signal",
+		// Delivery is in_review, but stage barriers only count done/closed
+		// sub-issues, and so does the parent's child_done wakeup unless its
+		// timing is delivery, so the brief must not claim in_review always
+		// advances either (MUL-10465, MUL-11217).
+		"`in_review` does not start a later stage",
+		"automatic sub-issue wakeup waits for that too, unless the parent wakes once its sub-issues are delivered",
 		// Invariant 1: conversation does not move the board. Ancillary is
 		// defined by OUTPUT (no part of the issue's own deliverable), not by
 		// activity words like "research" that also describe real work.
@@ -357,9 +359,10 @@ func TestCommentHintsCarryNoModality(t *testing.T) {
 	t.Parallel()
 	const issueID = "55555555-6666-7777-8888-999999999999"
 	hints := map[string]string{
-		"cold":    BuildColdCommentsHint(issueID, "trigger-1", "thread-root-1"),
-		"warm":    BuildNewCommentsHint(issueID, "trigger-1", "thread-root-1", "2026-05-28T11:00:00Z", 4),
-		"resumed": BuildResumedCommentsHint(issueID, "trigger-1", "thread-root-1"),
+		"cold":            BuildColdCommentsHint(issueID, "trigger-1", "thread-root-1"),
+		"warm":            BuildNewCommentsHint(issueID, "trigger-1", "thread-root-1", "2026-05-28T11:00:00Z", 4),
+		"resumed":         BuildResumedCommentsHint(issueID, "trigger-1", "thread-root-1"),
+		"resumed-unknown": BuildResumedUnknownDeltaCommentsHint(issueID, "trigger-1", "thread-root-1"),
 	}
 	for name, hint := range hints {
 		if hint == "" {
@@ -389,8 +392,29 @@ func TestCommentHintsCarryNoModality(t *testing.T) {
 	if strings.Contains(hints["warm"], "--roots-only --summary") {
 		t.Errorf("warm hint must not also hand over the scan the delta read answers:\n%s", hints["warm"])
 	}
-	if !strings.Contains(hints["resumed"], "issue-wide delta is empty") {
-		t.Errorf("resumed hint must report the empty delta as the scan's answer:\n%s", hints["resumed"])
+	for _, want := range []string{
+		"Server check complete.",
+		"No other new comments on this issue since your last run",
+		"which answers the scan workflow step 2 requires",
+	} {
+		if !strings.Contains(hints["resumed"], want) {
+			t.Errorf("resumed hint must report the server-checked empty delta as the scan's answer (missing %q):\n%s", want, hints["resumed"])
+		}
+	}
+	if strings.Contains(hints["resumed"], "--roots-only --summary") {
+		t.Errorf("resumed hint must not also hand over the scan the empty delta answers:\n%s", hints["resumed"])
+	}
+	if !strings.Contains(hints["resumed-unknown"], "--roots-only --summary") {
+		t.Errorf("resumed-unknown hint must hand over the scan step 2 requires:\n%s", hints["resumed-unknown"])
+	}
+	for _, banned := range []string{
+		"Server check complete.",
+		"No other new comments on this issue since your last run",
+		"which answers the scan workflow step 2 requires",
+	} {
+		if strings.Contains(hints["resumed-unknown"], banned) {
+			t.Errorf("resumed-unknown hint must not waive the scan (%q):\n%s", banned, hints["resumed-unknown"])
+		}
 	}
 }
 
@@ -419,9 +443,10 @@ func TestResumedCommentsHintSkipsDefaultThreadRead(t *testing.T) {
 
 	for _, want := range []string{
 		"triggering comment is already included above",
+		"Server check complete.",
 		"No other new comments on this issue since your last run",
-		"issue-wide delta is empty",
-		"if resumed memory is not enough",
+		"which answers the scan workflow step 2 requires",
+		"For the triggering thread, if resumed memory is not enough",
 		"multica issue comment list " + issueID + " --thread thread-root-1 --tail 30 --compact --output json",
 	} {
 		if !strings.Contains(hint, want) {
@@ -509,7 +534,7 @@ func TestIssueWorkflowHonorsAgentIdentity(t *testing.T) {
 		// One enumeration, in Instruction Precedence, covering every action
 		// type Agent Identity can forbid. This and workflow step 3 each used to
 		// carry their own list and the two disagreed (MUL-5442).
-		"Never treat this runtime workflow as permission to change issue status, investigate, implement, create issues, update issues, delegate, or otherwise act beyond your Agent Identity.",
+		"The workflow never widens what your Agent Identity allows: when it forbids changing issue status, investigating, implementing, creating issues, updating issues, delegating, or any other action, skip that action.",
 		// MUL-5442 (carried through MUL-6417): the forbids-clause is stated
 		// once on the status-rule header instead of once per status bullet.
 		"skip any status call your Agent Identity forbids",
@@ -527,6 +552,10 @@ func TestIssueWorkflowHonorsAgentIdentity(t *testing.T) {
 	}
 
 	for _, banned := range []string{
+		// Read unconditionally, this denied investigating and implementing
+		// even to agents whose identity forbids neither, against step 3's
+		// "complete the task" (MUL-9092).
+		"Never treat this runtime workflow as permission",
 		"4. Run `multica issue status " + issueID + " in_progress`\n",
 		"5. Follow your Skills and Agent Identity to complete the task (write code, investigate, etc.)",
 		"8. When done, run `multica issue status " + issueID + " in_review`\n",
@@ -628,7 +657,7 @@ func TestInstructionPrecedenceOnlyAppliesToIssueWorkflow(t *testing.T) {
 			for _, banned := range []string{
 				"## Instruction Precedence",
 				"issue workflow below",
-				"Never treat this runtime workflow as permission to change issue status",
+				"The workflow never widens what your Agent Identity allows",
 			} {
 				if strings.Contains(out, banned) {
 					t.Errorf("%s brief must not inherit issue-only precedence text %q\n---\n%s", tc.name, banned, out)
@@ -675,7 +704,18 @@ func TestChatOutputDoesNotRequireIssueComment(t *testing.T) {
 // this rule. Runs both the legacy and slim paths.
 func TestOutputForbidsMidRunProgressComments(t *testing.T) {
 	wantPhrases := []string{
-		"Post exactly ONE comment per run",
+		"Post only your final result, before this turn exits",
+		"one reply per thread when the per-turn message lists several threads",
+		// MUL-11229: fixing a wrong mention link without editing a shared
+		// comment needs one narrow follow-up. A blocked target is not a wrong
+		// link: re-mentioning it retries nothing and, when every mention is
+		// blocked, wakes the squad leader fallback again.
+		"if a mention link in your comment was wrong",
+		"post one follow-up in the same thread with only the corrected mention",
+		// MUL-11391: the edit-in-place path matches the mentions reference,
+		// which says how to tell that nobody else received the comment.
+		"or edit the comment in place only when it provably reached no other agent",
+		"a blocked target is reported with its `reason_code`, never mentioned again",
 		"Do NOT post progress updates",
 	}
 	issueCtxs := map[string]TaskContextForEnv{
@@ -690,6 +730,11 @@ func TestOutputForbidsMidRunProgressComments(t *testing.T) {
 				if !strings.Contains(out, want) {
 					t.Errorf("%s/%s brief missing output rule %q\n---\n%s", label, name, want, out)
 				}
+			}
+			// A multi-thread run is told to post one reply per thread; a
+			// per-run cap of one comment contradicted it (MUL-9092).
+			if strings.Contains(out, "exactly ONE comment per run") {
+				t.Errorf("%s/%s brief still caps a run at one comment\n---\n%s", label, name, out)
 			}
 		}
 		// Chat keeps its own delivery channel; it must not inherit the
@@ -772,13 +817,6 @@ func TestWorkspaceContextRenderedAcrossTaskKinds(t *testing.T) {
 			},
 		},
 		{
-			name: "quick-create",
-			ctx: TaskContextForEnv{
-				QuickCreatePrompt: "create me an issue",
-				WorkspaceContext:  wsContext,
-			},
-		},
-		{
 			name: "autopilot run-only",
 			ctx: TaskContextForEnv{
 				AutopilotRunID:   "run-1",
@@ -806,6 +844,29 @@ func TestWorkspaceContextRenderedAcrossTaskKinds(t *testing.T) {
 				t.Errorf("[%s] `## Workspace Context` must appear above `## Available Commands` (ctx=%d, cmds=%d)", tc.name, ctxIdx, cmdsIdx)
 			}
 		})
+	}
+}
+
+// A resumed session keeps the briefs of earlier runs, so every kind of brief
+// says once, ahead of any per-run list, that only the latest copy counts.
+func TestBriefSupersedesEarlierCopies(t *testing.T) {
+	t.Parallel()
+	const rule = "Follow only the latest copy"
+	for name, ctx := range map[string]TaskContextForEnv{
+		"issue":        {IssueID: "11111111-2222-3333-4444-555555555555"},
+		"chat":         {ChatSessionID: "chat-1"},
+		"autopilot":    {AutopilotRunID: "run-1"},
+		"quick-create": {QuickCreatePrompt: "file a bug"},
+	} {
+		ctx.AgentName = "Lead"
+		ctx.AgentInstructions = "## Squad Roster"
+		out := buildMetaSkillContent("claude", ctx)
+		if strings.Count(out, rule) != 1 || strings.Index(out, rule) > strings.Index(out, "\n## ") {
+			t.Errorf("%s: want %q once, before the first section", name, rule)
+		}
+		if !strings.Contains(out, "What earlier runs did still stands") {
+			t.Errorf("%s: brief must keep earlier runs' work valid", name)
+		}
 	}
 }
 
@@ -842,8 +903,10 @@ func TestWorkspaceContextHeadingSkippedWhenEmpty(t *testing.T) {
 	}
 }
 
-// Connected Apps moved to the per-turn prompt (MUL-5377): the app set is
-// resolved per run from the runtime MCP overlay.
+// Connected Apps moved to the per-turn prompt (MUL-5377) and compacted to a
+// one-line index (MUL-11662): the app set is resolved per run from the runtime
+// MCP overlay, while static protocols live in MCP tool schemas, Available
+// Commands, and `multica-platform` `references/connected-apps.md`.
 func TestConnectedAppsBlockLivesOutsideBrief(t *testing.T) {
 	t.Parallel()
 	apps := []runtimeapps.ConnectedApp{{
@@ -856,8 +919,8 @@ func TestConnectedAppsBlockLivesOutsideBrief(t *testing.T) {
 	block := BuildConnectedAppsBlock(apps)
 	for _, want := range []string{
 		"## Connected Apps",
-		"- Notion (`notion`) via MCP server `composio`",
-		"Use the listed MCP server when the task asks to read or act in one of these apps.",
+		"Use only when the task requires them:",
+		"Notion (`notion`, MCP `composio`)",
 	} {
 		if !strings.Contains(block, want) {
 			t.Fatalf("connected-apps block missing %q\n---\n%s", want, block)
@@ -874,6 +937,223 @@ func TestConnectedAppsBlockLivesOutsideBrief(t *testing.T) {
 	})
 	if strings.Contains(out, "## Connected Apps") {
 		t.Errorf("brief must not carry Connected Apps — it is per-run state (MUL-5377)\n---\n%s", out)
+	}
+	if !strings.Contains(out, "`multica app list` / `multica app feishu <args...>`") {
+		t.Errorf("brief Available Commands must include static multica app command pointer\n---\n%s", out)
+	}
+}
+
+func TestConnectedAppsBlockRemoteAppUsesItsOwnServer(t *testing.T) {
+	t.Parallel()
+	block := BuildConnectedAppsBlock([]runtimeapps.ConnectedApp{{
+		Provider: "multica_remote", ServerName: "mobbin", ToolkitSlug: "mobbin", ToolkitName: "Mobbin",
+		AccountScope: "personal", Level: "read", AccountStatus: "not_connected",
+	}})
+	for _, want := range []string{
+		"Mobbin (`mobbin`, personal, read-only, not connected, MCP `mobbin`)",
+		"If the task requires a not-connected app, call `apps_request_connection` on `multica_apps` and end your turn.",
+	} {
+		if !strings.Contains(block, want) {
+			t.Errorf("missing %q in\n%s", want, block)
+		}
+	}
+	if strings.Contains(block, "apps_run_tool") {
+		t.Errorf("a remote app alone must not point at apps_run_tool:\n%s", block)
+	}
+}
+
+func TestConnectedAppsBlockCLIAppUsesUnifiedCommand(t *testing.T) {
+	t.Parallel()
+	block := BuildConnectedAppsBlock([]runtimeapps.ConnectedApp{{
+		Provider: "multica_cli", ServerName: "lark-cli", ToolkitSlug: "feishu", ToolkitName: "Feishu / Lark",
+		AccountScope: "personal", Level: "write", AccountStatus: "connected",
+		CLIBrand: "feishu", CLIAppID: "cli_abc",
+	}})
+	if !strings.Contains(block, "Feishu / Lark (`feishu`, personal, write, CLI `multica app feishu`)") {
+		t.Errorf("missing unified CLI command entry in\n%s", block)
+	}
+	for _, forbidden := range []string{"LARK_CLI_PATH", "${LARK_CLI_PATH:-lark-cli}", "apps_run_tool"} {
+		if strings.Contains(block, forbidden) {
+			t.Errorf("compact block must not contain %q:\n%s", forbidden, block)
+		}
+	}
+
+	missingBlock := BuildConnectedAppsBlock([]runtimeapps.ConnectedApp{{
+		Provider: "multica_cli", ServerName: "lark-cli", ToolkitSlug: "feishu", ToolkitName: "Feishu / Lark",
+		AccountScope: "personal", Level: "write", AccountStatus: "connected",
+		CLIBrand: "feishu", CLIAppID: "cli_abc", CLIBinaryMissing: true,
+	}})
+	for _, want := range []string{"multica daemon ensure-lark-cli", "MULTICA_LARK_CLI_PATH", "do not run raw `lark-cli` from `PATH`"} {
+		if !strings.Contains(missingBlock, want) {
+			t.Errorf("missing binary guidance absent %q:\n%s", want, missingBlock)
+		}
+	}
+	if strings.Contains(missingBlock, "CLI `multica app feishu`") {
+		t.Errorf("missing binary block must not advertise ready CLI invocation:\n%s", missingBlock)
+	}
+}
+
+func TestConnectedAppsBlockScopesChannelPerApp(t *testing.T) {
+	t.Parallel()
+	gmail := runtimeapps.ConnectedApp{Provider: "multica", ServerName: "multica_apps", ToolkitSlug: "gmail"}
+	notion := runtimeapps.ConnectedApp{Provider: "composio", ServerName: "composio", ToolkitSlug: "notion"}
+	feishu := runtimeapps.ConnectedApp{Provider: "multica_cli", ServerName: "lark-cli", ToolkitSlug: "feishu", AccountStatus: "connected"}
+	cases := []struct {
+		name     string
+		apps     []runtimeapps.ConnectedApp
+		want     []string
+		mustSkip []string
+	}{
+		{"cli only", []runtimeapps.ConnectedApp{feishu}, []string{"CLI `multica app feishu`"}, []string{"MCP `multica_apps`"}},
+		{"mcp only", []runtimeapps.ConnectedApp{gmail}, []string{"MCP `multica_apps`"}, []string{"CLI `multica app"}},
+		{"gateway and cli", []runtimeapps.ConnectedApp{gmail, feishu}, []string{"MCP `multica_apps`", "CLI `multica app feishu`"}, nil},
+		{"plain mcp and cli", []runtimeapps.ConnectedApp{notion, feishu}, []string{"MCP `composio`", "CLI `multica app feishu`"}, nil},
+	}
+	for _, tc := range cases {
+		block := BuildConnectedAppsBlock(tc.apps)
+		for _, want := range tc.want {
+			if !strings.Contains(block, want) {
+				t.Errorf("%s: missing %q in\n%s", tc.name, want, block)
+			}
+		}
+		for _, skip := range tc.mustSkip {
+			if strings.Contains(block, skip) {
+				t.Errorf("%s: unexpected %q in\n%s", tc.name, skip, block)
+			}
+		}
+	}
+}
+
+func TestConnectedAppsBlockCLIAppStates(t *testing.T) {
+	t.Parallel()
+	base := runtimeapps.ConnectedApp{
+		Provider: "multica_cli", ServerName: "lark-cli", ToolkitSlug: "feishu", ToolkitName: "Feishu / Lark",
+		AccountScope: "personal", Level: "write", AccountStatus: "connected", CLIBrand: "feishu", CLIAppID: "cli_abc",
+	}
+	notConnected := base
+	notConnected.AccountStatus, notConnected.CLIAppID = "not_connected", ""
+	proxyDown := base
+	proxyDown.CLIProxyUnavailable = true
+	missing := base
+	missing.CLIBinaryMissing = true
+	cases := []struct {
+		name string
+		app  runtimeapps.ConnectedApp
+		want string
+	}{
+		{"ready", base, "CLI `multica app feishu`"},
+		{"not connected", notConnected, "Feishu / Lark (`feishu`, personal, write, not connected)"},
+		{"proxy unavailable", proxyDown, "CLI proxy unavailable"},
+		{"binary missing", missing, "multica daemon ensure-lark-cli"},
+	}
+	for _, tc := range cases {
+		block := BuildConnectedAppsBlock([]runtimeapps.ConnectedApp{tc.app})
+		if !strings.Contains(block, tc.want) {
+			t.Errorf("%s: missing %q in\n%s", tc.name, tc.want, block)
+		}
+		if tc.name != "ready" && strings.Contains(block, "CLI `multica app feishu`") {
+			t.Errorf("%s: must not print ready CLI invocation when not ready:\n%s", tc.name, block)
+		}
+		hasEndTurn := strings.Contains(block, connectedAppsRequestConnectionLine)
+		if wantEndTurn := tc.name == "not connected"; hasEndTurn != wantEndTurn {
+			t.Errorf("%s: request-connection-and-end-turn line present=%v, want %v:\n%s", tc.name, hasEndTurn, wantEndTurn, block)
+		}
+	}
+}
+
+func TestConnectedAppsBlockWithoutManagedMCP(t *testing.T) {
+	t.Parallel()
+	gmail := runtimeapps.ConnectedApp{Provider: "multica", ServerName: "multica_apps", ToolkitSlug: "gmail", ToolkitName: "Gmail", MCPUnavailable: true}
+	linear := runtimeapps.ConnectedApp{Provider: "multica_remote", ServerName: "linear", ToolkitSlug: "linear", ToolkitName: "Linear", MCPUnavailable: true}
+	feishu := runtimeapps.ConnectedApp{
+		Provider: "multica_cli", ServerName: "lark-cli", ToolkitSlug: "feishu", ToolkitName: "Feishu / Lark",
+		AccountStatus: "connected", MCPUnavailable: true,
+	}
+	notConnected := feishu
+	notConnected.AccountStatus = "not_connected"
+	cases := []struct {
+		name string
+		apps []runtimeapps.ConnectedApp
+		want []string
+	}{
+		{"mcp apps only", []runtimeapps.ConnectedApp{gmail, linear}, []string{
+			"Gmail (`gmail`, unavailable: no managed MCP)",
+			"Linear (`linear`, unavailable: no managed MCP)",
+			"say so in your reply if the task requires one",
+		}},
+		{"mcp and ready cli", []runtimeapps.ConnectedApp{gmail, feishu}, []string{
+			"Gmail (`gmail`, unavailable: no managed MCP)",
+			"CLI `multica app feishu`",
+		}},
+		{"cli not connected", []runtimeapps.ConnectedApp{notConnected}, []string{
+			"not connected — if the task needs it, ask the triggerer to connect it in Multica and end your turn",
+		}},
+	}
+	for _, tc := range cases {
+		block := BuildConnectedAppsBlock(tc.apps)
+		for _, want := range tc.want {
+			if !strings.Contains(block, want) {
+				t.Errorf("%s: missing %q in\n%s", tc.name, want, block)
+			}
+		}
+		for _, skip := range []string{"multica_apps", "apps_request_connection", "apps_run_tool", "MCP `"} {
+			if strings.Contains(block, skip) {
+				t.Errorf("%s: unexpected %q in\n%s", tc.name, skip, block)
+			}
+		}
+	}
+}
+
+func TestConnectedAppsBlockRunsDirectly(t *testing.T) {
+	t.Parallel()
+	for _, level := range []string{"write", "confirm_writes"} {
+		block := BuildConnectedAppsBlock([]runtimeapps.ConnectedApp{{
+			Provider: "multica", ServerName: "multica_apps", ToolkitSlug: "gmail",
+			AccountScope: "personal", Level: level, AccountStatus: "not_connected",
+		}})
+		for _, want := range []string{"write", "not connected", "call `apps_request_connection` on `multica_apps` and end your turn."} {
+			if !strings.Contains(block, want) {
+				t.Errorf("level %s: missing %q in %s", level, want, block)
+			}
+		}
+		if strings.Contains(block, "confirmation") || strings.Contains(block, "submitted") {
+			t.Errorf("level %s: retired approval instructions in %s", level, block)
+		}
+	}
+}
+
+const connectedAppsRequestConnectionLine = "If the task requires a not-connected app, call `apps_request_connection` on `multica_apps` and end your turn."
+
+func TestConnectedAppsDeltaBlock(t *testing.T) {
+	t.Parallel()
+	discord := runtimeapps.ConnectedApp{Provider: "multica", ServerName: "multica_apps", ToolkitSlug: "discord", ToolkitName: "Discord", AccountScope: "personal", Level: "write", AccountStatus: "connected"}
+	feishuOff := runtimeapps.ConnectedApp{Provider: "multica_cli", ServerName: "lark-cli", ToolkitSlug: "feishu", ToolkitName: "Feishu / Lark", AccountScope: "personal", Level: "write", AccountStatus: "not_connected"}
+	feishuOn := feishuOff
+	feishuOn.AccountStatus = "connected"
+
+	if got := BuildConnectedAppsDeltaBlock([]runtimeapps.ConnectedApp{discord, feishuOn}, []runtimeapps.ConnectedApp{discord, feishuOn}); got != "" {
+		t.Fatalf("unchanged apps must emit empty delta, got:\n%s", got)
+	}
+	delta := BuildConnectedAppsDeltaBlock([]runtimeapps.ConnectedApp{discord, feishuOff}, []runtimeapps.ConnectedApp{discord, feishuOn})
+	if !strings.Contains(delta, "Updated: Feishu / Lark (`feishu`, personal, write, CLI `multica app feishu`).") {
+		t.Fatalf("unexpected status-flip delta:\n%s", delta)
+	}
+	if strings.Contains(delta, "Discord") {
+		t.Fatalf("unchanged app must not be repeated in delta:\n%s", delta)
+	}
+	disconnected := BuildConnectedAppsDeltaBlock([]runtimeapps.ConnectedApp{discord, feishuOn}, []runtimeapps.ConnectedApp{discord, feishuOff})
+	for _, want := range []string{"Updated: Feishu / Lark (`feishu`, personal, write, not connected).", connectedAppsRequestConnectionLine} {
+		if !strings.Contains(disconnected, want) {
+			t.Fatalf("CLI-only disconnect delta missing %q:\n%s", want, disconnected)
+		}
+	}
+	removed := BuildConnectedAppsDeltaBlock([]runtimeapps.ConnectedApp{discord, feishuOn}, []runtimeapps.ConnectedApp{discord})
+	if !strings.Contains(removed, "removed `feishu`") {
+		t.Fatalf("unexpected removal delta:\n%s", removed)
+	}
+	cleared := BuildConnectedAppsDeltaBlock([]runtimeapps.ConnectedApp{discord}, nil)
+	if !strings.Contains(cleared, "no external apps are attached to this run") {
+		t.Fatalf("unexpected cleared delta:\n%s", cleared)
 	}
 }
 
@@ -1087,7 +1367,9 @@ func TestInjectRuntimeConfigPreservesUserContent(t *testing.T) {
 		{"devin", "AGENTS.md"},
 		{"zeroclaw", "AGENTS.md"},
 		{"kiro", "AGENTS.md"},
-		{"antigravity", "AGENTS.md"},
+		// antigravity writes split rule files; runtime_config_rules_test.go
+		// covers its repository AGENTS.md.
+		{"museapp", "AGENTS.md"},
 		{"muse", "AGENTS.md"},
 		{"qwen", "QWEN.md"},
 	}
@@ -1480,7 +1762,9 @@ func TestCleanupRuntimeConfigByProvider(t *testing.T) {
 		{"devin", "AGENTS.md"},
 		{"zeroclaw", "AGENTS.md"},
 		{"kiro", "AGENTS.md"},
-		{"antigravity", "AGENTS.md"},
+		// antigravity writes split rule files; runtime_config_rules_test.go
+		// covers its repository AGENTS.md.
+		{"museapp", "AGENTS.md"},
 		{"muse", "AGENTS.md"},
 		{"qwen", "QWEN.md"},
 	}
@@ -1957,8 +2241,10 @@ func TestMultiThreadReplyInstructionsFanOut(t *testing.T) {
 
 	for _, want := range []string{
 		"3 DISTINCT threads",
-		"Post ONE reply per thread",
-		"OVERRIDES",
+		"Post ONE reply per thread — 3 in total.",
+		"Do NOT merge separate threads into one comment or post twice in the same thread",
+		// The one-per-thread cap keeps the corrected-mention exception (MUL-11229).
+		"except the one corrected-mention follow-up `## Output` allows",
 		"--parent c1", "--parent c2", "--parent c3",
 		"OLDEST thread first",
 		// MUL-5825: the posting mechanism is a pointer at the brief's
@@ -1994,6 +2280,18 @@ func TestMultiThreadReplyInstructionsFanOut(t *testing.T) {
 	} {
 		if strings.Contains(out, banned) {
 			t.Errorf("fan-out block re-grew retired cookbook text %q (mechanism lives in ## Comment Formatting — MUL-5825), got:\n%s", banned, out)
+		}
+	}
+
+	// MUL-11245: the brief retired the "post exactly one comment per run" cap
+	// in MUL-9092, so the obsolete override sentence must not return.
+	for _, retired := range []string{
+		"OVERRIDES",
+		"post exactly one comment per run",
+		"multiple replies are required and correct",
+	} {
+		if strings.Contains(out, retired) {
+			t.Errorf("fan-out block re-grew retired override text %q (MUL-11245), got:\n%s", retired, out)
 		}
 	}
 }
@@ -2276,6 +2574,7 @@ func TestBriefByteIdenticalAcrossRunsForEveryKind(t *testing.T) {
 		"chat":         {ChatSessionID: "chat-1", ChatChannelType: ChannelTypeSlack, AgentID: "a-1", AgentName: "Eve"},
 		"quick-create": {QuickCreatePrompt: "make an issue", AgentID: "a-1", AgentName: "Eve"},
 		"autopilot":    {AutopilotRunID: "run-1", AutopilotID: "ap-1", AgentID: "a-1", AgentName: "Eve"},
+		"doc-comment":  {DocID: "doc-1", AgentID: "a-1", AgentName: "Eve"},
 		// WeCom is the channel a real deployment flips the file-delivery
 		// verdict on. The Slack row above catches the same leak today, but only
 		// because the brief's copy is channel-agnostic; scope that copy to
@@ -2381,8 +2680,8 @@ func TestBriefSkillsListIsNamesOnly(t *testing.T) {
 
 // TestBriefCarriesTheWhenToSplitRule pins the two halves of MUL-8441 that live
 // in the cached brief: the default against splitting a feature into sub-issues,
-// and the step-1 hook that makes reading a sub-issue's parent part of reading
-// the issue. Both must hold without the platform skill installed.
+// and the step-1 hook that delegates parent reads to the per-turn block.
+// Both must hold without the platform skill installed.
 func TestBriefCarriesTheWhenToSplitRule(t *testing.T) {
 	t.Parallel()
 
@@ -2391,16 +2690,45 @@ func TestBriefCarriesTheWhenToSplitRule(t *testing.T) {
 		"Default to one issue, one PR.",
 		"slice by user-visible behavior, never by layer",
 		"A PR that is large to review is not a reason to split",
-		"When the per-turn message carries a `[Parent issue]` block, this issue is a sub-issue",
+		"For sub-issues, follow the `[Parent issue]` block for parent reads.",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("brief lost %q:\n%s", want, out)
 		}
 	}
 	rule := strings.Index(out, "Default to one issue, one PR.")
-	flags := strings.Index(out, "`--status todo` starts an agent-assigned child immediately")
+	flags := strings.Index(out, "`--status todo` starts an agent-assigned child once everything it waits on")
 	if rule < 0 || flags < 0 || rule > flags {
 		t.Errorf("the split rule must come before the sub-issue flags it gates:\n%s", out)
+	}
+}
+
+// TestBriefBatchesTheOpeningReads pins MUL-9919: the independent reads of
+// workflow steps 1–2 go out in one turn without truncated output, and the rule
+// sits under step 2 (after both reads it covers, before step 3) for every
+// provider.
+func TestBriefBatchesTheOpeningReads(t *testing.T) {
+	t.Parallel()
+
+	const lead = "The reads that steps 1–2 still require do not depend on each other — the per-turn message names the issue id and any triggering thread — "
+	const rule = "so issue them together in ONE turn, not one read per turn: prefer parallel tool calls, which keep each output whole, and chain them in one shell command only when parallel calls are unavailable. Never cut these reads short with `head -c` or similar"
+	for _, provider := range []string{"claude", "codex"} {
+		out := buildMetaSkillContent(provider, TaskContextForEnv{IssueID: "issue-1", TriggerCommentID: "comment-1"})
+		at := strings.Index(out, rule)
+		step2 := strings.Index(out, "2. Catch up on the comment history")
+		step3 := strings.Index(out, "\n3. ")
+		if at < 0 {
+			t.Errorf("%s brief lost the batched-read rule:\n%s", provider, out)
+			continue
+		}
+		// MUL-10028: assignment runs carry no triggering thread, so the rule
+		// must not promise one.
+		if !strings.Contains(out, lead+rule) {
+			t.Errorf("%s brief: batched-read rule lost its lead-in:\n%s", provider, out)
+		}
+		if step2 < 0 || step3 < 0 || at < step2 || at > step3 {
+			t.Errorf("%s brief: batched-read rule must sit between step 2 and step 3:\n%s", provider, out)
+		}
 	}
 }
 
@@ -2452,7 +2780,7 @@ func TestBriefIssuePointerFollowsTheInstalledSkill(t *testing.T) {
 			// The flags themselves are unconditional: they stay discoverable
 			// with or without a skill to point at.
 			for _, always := range []string{
-				"`--status todo` starts an agent-assigned child immediately",
+				"`--status todo` starts an agent-assigned child once everything it waits on",
 				"`--stage <N>` groups children into ordered stages",
 			} {
 				if !strings.Contains(out, always) {
@@ -2599,6 +2927,26 @@ func TestEveryBriefThatTeachesJSONOutputAlsoWarnsAgainstMergingStderr(t *testing
 		}
 		if !strings.Contains(brief, wantWhy) {
 			t.Errorf("%s brief states %q without %q; a rule with no reason is the first one dropped under pressure", name, wantRule, wantWhy)
+		}
+	}
+}
+
+// A doc discussion run delivers into the discussion, not onto an issue
+// (MUL-9933): its brief must not send the agent to `multica issue comment add`.
+func TestDocCommentBriefDeliversIntoDiscussion(t *testing.T) {
+	t.Parallel()
+
+	brief := buildMetaSkillContentSlim("claude", TaskContextForEnv{DocID: "doc-1", AgentID: "a-1", AgentName: "Eve", DocsEnabled: true})
+	for _, want := range []string{"discussion on a Multica doc", "`multica doc comment add`", "## Mentions"} {
+		if !strings.Contains(brief, want) {
+			t.Fatalf("doc brief missing %q:\n%s", want, brief)
+		}
+	}
+	// "Read the doc and the whole discussion" lives only in the per-turn
+	// message, whose read steps carry the doc and discussion IDs.
+	for _, unwanted := range []string{"Final results MUST be delivered via `multica issue comment add`", "## Sub-issue Creation", "## Comment Formatting", "Read the doc and the whole discussion", "thread reply alone does not restart"} {
+		if strings.Contains(brief, unwanted) {
+			t.Fatalf("doc brief must not contain %q", unwanted)
 		}
 	}
 }

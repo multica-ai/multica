@@ -75,7 +75,7 @@ export default function IssueRunsRoute() {
           {t("runs.title")}
         </Text>
       </View>
-      <ScrollView showsVerticalScrollIndicator={false}>
+      <ScrollView>
         <View className="px-4 gap-3 pb-4">
           {active.length > 0 ? (
             <Section title={t("runs.active")}>

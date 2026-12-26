@@ -4,22 +4,42 @@ import { useCallback, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { IssueView } from "../api/schemas";
 import { pinListOptions } from "../pins/queries";
+import { reorderVisibleIds } from "../navigation/reorder-visible-ids";
 import type { PinnedItem } from "../types";
 import { issueViewEverywhereOptions } from "./queries";
 import { issueViewPreferenceOptions, useUpdateIssueViewPreference } from "./preferences";
 
 /** The views every workspace has without saving anything. */
-export type BuiltinViewKey = "my_issues" | "my_agents" | "all_issues" | "unread";
-export const BUILTIN_VIEW_KEYS: readonly BuiltinViewKey[] = ["my_issues", "my_agents", "all_issues", "unread"];
-
-/**
- * The built-ins starred before the user arranges the list. Unread is opt-in
- * while it overlaps with Inbox.
- */
-const DEFAULT_STARRED_BUILTINS: readonly BuiltinViewKey[] = ["my_issues", "my_agents", "all_issues"];
+export type BuiltinViewKey = "all_issues" | "my_work" | "working" | "subscribed";
+export const BUILTIN_VIEW_KEYS: readonly BuiltinViewKey[] = ["all_issues", "my_work", "working", "subscribed"];
 
 export const builtinViewItemId = (key: BuiltinViewKey) => `builtin:${key}`;
 export const savedViewItemId = (viewId: string) => `view:${viewId}`;
+
+/** Built-ins an order saved before My work replaced My issues and My agents can hold. */
+const LEGACY_MY_WORK_IDS = new Set(["builtin:my_issues", "builtin:my_agents"]);
+const LEGACY_UNREAD_ID = "builtin:unread";
+
+/**
+ * A saved order in today's built-ins: My issues and My agents become My work,
+ * followed by Working and Subscribed, which did not exist then; Unread goes.
+ */
+export function migrateSidebarViewOrder(order: readonly string[]): string[] {
+  if (!order.some((id) => LEGACY_MY_WORK_IDS.has(id) || id === LEGACY_UNREAD_ID)) return [...order];
+  const added = [builtinViewItemId("working"), builtinViewItemId("subscribed")].filter((id) => !order.includes(id));
+  const next: string[] = [];
+  for (const id of order) {
+    if (id === LEGACY_UNREAD_ID) continue;
+    if (!LEGACY_MY_WORK_IDS.has(id)) {
+      next.push(id);
+      continue;
+    }
+    const myWork = builtinViewItemId("my_work");
+    if (next.includes(myWork)) continue;
+    next.push(myWork, ...added);
+  }
+  return [...new Set(next)];
+}
 
 export const SIDEBAR_VIEWS_SCOPE = { scope_type: "sidebar" } as const;
 
@@ -40,7 +60,7 @@ export function defaultSidebarViewOrder(
   userId: string | undefined,
   pinnedViewIds: readonly string[],
 ): string[] {
-  const ids = DEFAULT_STARRED_BUILTINS.map(builtinViewItemId);
+  const ids = BUILTIN_VIEW_KEYS.map(builtinViewItemId);
   for (const view of views) {
     if (view.owner_id === userId) ids.push(savedViewItemId(view.id));
   }
@@ -75,17 +95,6 @@ export function resolveSidebarViewItems(
 }
 
 /**
- * Puts the visible ids, in their new order, back into the slots visible ids
- * held, so starred views that do not resolve yet keep their place.
- */
-export function reorderSidebarViewOrder(order: readonly string[], visibleIds: readonly string[]): string[] {
-  const visible = new Set(visibleIds);
-  const queue = [...visibleIds];
-  const next = [...new Set(order)].map((id) => (visible.has(id) ? queue.shift()! : id));
-  return [...next, ...queue];
-}
-
-/**
  * The user's starred views in sidebar order, with the writes that rearrange
  * them. Until the first write the list is derived, so views the user creates
  * elsewhere still show up.
@@ -102,7 +111,8 @@ export function useSidebarViews(wsId: string, userId: string | undefined) {
   const save = useUpdateIssueViewPreference(wsId, SIDEBAR_VIEWS_SCOPE);
 
   const preference = preferenceQuery.data;
-  const savedOrder = preference && preference.updated_at !== "" ? preference.prefs.order : null;
+  const storedOrder = preference && preference.updated_at !== "" ? preference.prefs.order : null;
+  const savedOrder = useMemo(() => (storedOrder ? migrateSidebarViewOrder(storedOrder) : null), [storedOrder]);
   const order = useMemo(
     () =>
       savedOrder ??
@@ -121,8 +131,8 @@ export function useSidebarViews(wsId: string, userId: string | undefined) {
     preferenceQuery.isSuccess &&
     (savedOrder !== null || (viewsQuery.isSuccess && (!userId || pinsQuery.isSuccess)));
   const write = useCallback(
-    (next: string[]) => {
-      if (ready) save({ hidden: [], order: next });
+    async (next: string[]) => {
+      if (ready) await save({ hidden: [], order: next });
     },
     [ready, save],
   );
@@ -131,12 +141,15 @@ export function useSidebarViews(wsId: string, userId: string | undefined) {
     items,
     /** Saved views are still loading; built-ins render regardless. */
     viewsPending: viewsQuery.isPending,
+    orderLoading: preferenceQuery.isLoading || viewsQuery.isLoading || pinsQuery.isLoading,
     isStarred: useCallback((id: string) => order.includes(id), [order]),
     star: useCallback((id: string) => {
-      if (!order.includes(id)) write([...order, id]);
+      if (!order.includes(id)) void write([...order, id]);
     }, [order, write]),
-    unstar: useCallback((id: string) => write(order.filter((other) => other !== id)), [order, write]),
-    /** Takes the visible items' ids in their new order. */
-    reorder: useCallback((visibleIds: string[]) => write(reorderSidebarViewOrder(order, visibleIds)), [order, write]),
+    unstar: useCallback((id: string) => {
+      void write(order.filter((other) => other !== id));
+    }, [order, write]),
+    /** Takes the visible items' ids in their new order. Resolves once the write has settled. */
+    reorder: useCallback((visibleIds: string[]) => write(reorderVisibleIds(order, visibleIds)), [order, write]),
   };
 }

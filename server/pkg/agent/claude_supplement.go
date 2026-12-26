@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -25,6 +27,8 @@ var claudeSupplementEvents = []string{"UserPromptSubmit", "PreToolUse", "PostToo
 // instead insert context while the provider is waiting at a turn boundary.
 // A Stop hook with pending input continues the same loop; an empty Stop closes
 // admission before releasing Claude. No supplement is ever a new user prompt.
+// The same SDK control session discovers commands without installing hooks when
+// only explicit skills need initialization.
 // Wire contract: anthropics/claude-agent-sdk-python, _internal/query.py.
 type claudeSupplementSession struct {
 	ctx         context.Context
@@ -34,6 +38,7 @@ type claudeSupplementSession struct {
 	ended       bool
 	pending     []*claudeSupplementInput
 	initialized chan error
+	commands    map[string]bool
 }
 
 type claudeSupplementInput struct {
@@ -47,15 +52,17 @@ func newClaudeSupplementSession(ctx context.Context) *claudeSupplementSession {
 	return &claudeSupplementSession{ctx: ctx, initialized: make(chan error, 1)}
 }
 
-func (s *claudeSupplementSession) initialize(w io.Writer, timeout time.Duration) error {
+func (s *claudeSupplementSession) initialize(w io.Writer, timeout time.Duration, installHooks bool) error {
 	if timeout <= 0 {
 		timeout = claudeSupplementHandshakeTimeout
 	}
 	ctx, cancel := context.WithTimeout(s.ctx, timeout)
 	defer cancel()
 	hooks := make(map[string]any, len(claudeSupplementEvents))
-	for _, event := range claudeSupplementEvents {
-		hooks[event] = []any{map[string]any{"hookCallbackIds": []string{"multica-supplement-" + event}}}
+	if installHooks {
+		for _, event := range claudeSupplementEvents {
+			hooks[event] = []any{map[string]any{"hookCallbackIds": []string{"multica-supplement-" + event}}}
+		}
 	}
 	if err := writeClaudeFrame(w, map[string]any{
 		"type": "control_request", "request_id": claudeSupplementInitializeID,
@@ -67,7 +74,7 @@ func (s *claudeSupplementSession) initialize(w io.Writer, timeout time.Duration)
 	case err := <-s.initialized:
 		return err
 	case <-ctx.Done():
-		return fmt.Errorf("claude supplement initialization: %w", ctx.Err())
+		return fmt.Errorf("claude SDK initialization: %w", ctx.Err())
 	}
 }
 
@@ -76,18 +83,41 @@ func (s *claudeSupplementSession) handleResponse(raw json.RawMessage) {
 		RequestID string `json:"request_id"`
 		Subtype   string `json:"subtype"`
 		Error     string `json:"error"`
+		Response  struct {
+			Commands []struct {
+				Name        string `json:"name"`
+				Description string `json:"description"`
+			} `json:"commands"`
+		} `json:"response"`
 	}
 	if json.Unmarshal(raw, &response) != nil || response.RequestID != claudeSupplementInitializeID {
 		return
 	}
 	var err error
 	if response.Subtype != "success" {
-		err = fmt.Errorf("claude supplement initialization rejected: %s", response.Error)
+		err = fmt.Errorf("claude SDK initialization rejected: %s", response.Error)
+	} else {
+		s.mu.Lock()
+		s.commands = make(map[string]bool, len(response.Response.Commands))
+		for _, command := range response.Response.Commands {
+			// Claude resolves personal skills ahead of project skills with the
+			// same name. Only an explicitly project-scoped catalog entry can
+			// authorize native expansion of our installed skill. Unknown scope
+			// (including a changed SDK format) safely falls back to injection.
+			s.commands[command.Name] = strings.HasSuffix(command.Description, " (project)")
+		}
+		s.mu.Unlock()
 	}
 	select {
 	case s.initialized <- err:
 	default:
 	}
+}
+
+func (s *claudeSupplementSession) availableCommands() map[string]bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.commands
 }
 
 func (s *claudeSupplementSession) ready() bool {
@@ -225,15 +255,53 @@ func writeClaudeFrame(w io.Writer, frame any) error {
 	return json.NewEncoder(w).Encode(frame)
 }
 
+// errClaudeInputClosed is returned for a write to stdin after the daemon
+// closed it. The daemon closes stdin on purpose (after a result, on stdout EOF,
+// on shutdown), so such a write is expected to go unanswered and is not a
+// protocol failure. A pipe the child closed still reports its own error.
+var errClaudeInputClosed = errors.New("claude input already closed by the daemon")
+
 // The initial prompt and SDK control replies share stdin. Serialize entire
 // frames, including prompts larger than a pipe's atomic-write limit.
+//
+// The writer also owns closing stdin, so it can tell a write the daemon's own
+// close cut off from a pipe the child broke. Close does not take mu: it must
+// be able to interrupt a write blocked on a full pipe.
 type claudeInputWriter struct {
-	mu sync.Mutex
-	w  io.Writer
+	mu        sync.Mutex
+	w         io.WriteCloser
+	closed    atomic.Bool
+	closeOnce sync.Once
 }
 
 func (w *claudeInputWriter) Write(data []byte) (int, error) {
+	if w.closed.Load() {
+		return 0, errClaudeInputClosed
+	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	return w.w.Write(data)
+	if w.closed.Load() {
+		return 0, errClaudeInputClosed
+	}
+	n, err := w.w.Write(data)
+	if err != nil && w.closed.Load() && errors.Is(err, os.ErrClosed) {
+		return n, errClaudeInputClosed
+	}
+	return n, err
+}
+
+// Close closes stdin once. The closed flag is set first, so a write that the
+// close interrupts already sees it.
+func (w *claudeInputWriter) Close() error {
+	var err error
+	w.closeOnce.Do(func() {
+		w.closed.Store(true)
+		err = w.w.Close()
+	})
+	return err
+}
+
+// Closed reports whether the daemon has closed stdin.
+func (w *claudeInputWriter) Closed() bool {
+	return w.closed.Load()
 }

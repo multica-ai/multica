@@ -1,0 +1,23 @@
+{
+  "chatbotCorpId": "<chatbotCorpId-1>",
+  "chatbotUserId": "<chatbotUserId-1>",
+  "content": {
+    "downloadCode": "<downloadCode-1>",
+    "duration": "2",
+    "videoType": "mp4"
+  },
+  "conversationId": "<conversationId-1>",
+  "conversationType": "1",
+  "createAt": 1796147694782,
+  "isAdmin": true,
+  "isForwardMsg": "1",
+  "msgId": "<msgId-2>",
+  "msgtype": "video",
+  "openThreadId": "<conversationId-1>",
+  "robotCode": "<robotCode-1>",
+  "senderCorpId": "<chatbotCorpId-1>",
+  "senderId": "<senderId-1>",
+  "senderNick": "Alice",
+  "senderPlatform": "Mac",
+  "senderStaffId": "<senderStaffId-1>"
+}

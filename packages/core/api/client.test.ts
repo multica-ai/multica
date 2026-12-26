@@ -3,12 +3,76 @@ import { createAuthStore } from "../auth";
 import { setCurrentWorkspace } from "../platform/workspace-storage";
 import { configStore } from "../config";
 import type { StorageAdapter, User } from "../types";
-import { ApiClient, ApiError, CHAT_DRAFT_RESTORE_CAPABILITY, clientErrorMessage } from "./client";
-import { EMPTY_PLUGIN_PACKAGE_LIST, EMPTY_PLUGIN_PREVIEW, EMPTY_PLUGIN_SURFACE_LAUNCH } from "./schemas";
+import { EMPTY_INBOX_FILTERS } from "../inbox/filters";
+import { AGENT_LIST_SUMMARY_CAPABILITY, ApiClient, ApiError, CHAT_DRAFT_RESTORE_CAPABILITY, WORKSPACE_GUESTS_CAPABILITY, clientErrorMessage } from "./client";
+import { setApiRequestObserver } from "./request-observer";
+import { EMPTY_COMMENT, EMPTY_PLUGIN_PACKAGE_LIST, EMPTY_PLUGIN_PREVIEW, EMPTY_PLUGIN_SURFACE_LAUNCH } from "./schemas";
 
 afterEach(() => {
   configStore.getState().setAgentConversationStartersSupported(false);
   vi.unstubAllGlobals();
+});
+
+it("only opts out of MCP client options when requested", async () => {
+  const fetchMock = vi.fn(async (_url: string) =>
+    Response.json({ logs: [], clients: [], has_more: false }),
+  );
+  vi.stubGlobal("fetch", fetchMock);
+  const client = new ApiClient("https://api.example.test");
+  await client.listMcpCallLogs({ before: "cursor" });
+  await client.listMcpCallLogs({ before: "cursor", include_clients: false });
+  const params = fetchMock.mock.calls.map(([url]) => new URL(url).searchParams);
+  expect(params[0]!.has("include_clients")).toBe(false);
+  expect(params[1]!.get("include_clients")).toBe("false");
+  expect(params[1]!.get("before")).toBe("cursor");
+});
+
+describe("ApiClient agent avatar suggestion", () => {
+  it("uses the server path and lets old or malformed servers default on create", async () => {
+    const url = "/api/agent-avatars/v1/25.png";
+    vi.stubGlobal("fetch", vi.fn()
+      .mockResolvedValueOnce(Response.json({ avatar_url: url }))
+      .mockResolvedValueOnce(Response.json({ avatar_url: 123 }))
+      .mockResolvedValueOnce(Response.json({ avatar_url: "/api/agent-avatars/invalid" }))
+      .mockResolvedValueOnce(new Response("", { status: 404 })));
+    const client = new ApiClient("https://api.example.test");
+    expect(await client.suggestAgentAvatar()).toBe(url);
+    expect(await client.suggestAgentAvatar()).toBeNull();
+    expect(await client.suggestAgentAvatar()).toBeNull();
+    expect(await client.suggestAgentAvatar()).toBeNull();
+  });
+});
+
+describe("ApiClient agent task snapshot", () => {
+  const snapshot = (body: unknown) => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json(body)));
+    return new ApiClient("https://api.example.test").getAgentTaskSnapshot();
+  };
+  const run = (attribution?: unknown) => ({ id: "run", issue_id: "issue-1", status: "running", attribution });
+
+  it("keeps a valid request time", async () => {
+    const [task] = await snapshot([run({ source: "delegation", requested_at: "2026-12-25T05:01:27Z" })]);
+    expect(task?.attribution?.requested_at).toBe("2026-12-25T05:01:27Z");
+  });
+
+  it.each([undefined, null, ["2026-12-25T05:01:27Z"], 1798174887, {}])(
+    "drops a missing or malformed request time, not the run: %j",
+    async (requested_at) => {
+      const [task] = await snapshot([run({ source: "delegation", requested_at })]);
+      expect(task).toMatchObject({ id: "run", status: "running", attribution: { source: "delegation" } });
+      expect(task?.attribution?.requested_at).toBeUndefined();
+    },
+  );
+
+  it.each([undefined, null, "delegation", []])("keeps a run whose attribution is %j", async (attribution) => {
+    const tasks = await snapshot([run(attribution), { ...run(), id: "other" }]);
+    expect(tasks.map((task) => task.id)).toEqual(["run", "other"]);
+    expect(tasks[0]?.attribution).toBeUndefined();
+  });
+
+  it("falls back to no tasks when the response is not a list", async () => {
+    expect(await snapshot({ tasks: [] })).toEqual([]);
+  });
 });
 
 describe("ApiClient status reorder", () => {
@@ -23,6 +87,59 @@ describe("ApiClient status reorder", () => {
       category: "started", ids: ["review", "qa", "progress"], include_system: true,
     });
     expect(result.statuses).toEqual([]);
+  });
+});
+
+describe("ApiClient agent question dismissal", () => {
+  const dismissed = {
+    id: "q-1",
+    issue_id: "issue-1",
+    author_type: "agent",
+    author_id: "agent-1",
+    content: "markdown copy",
+    type: "comment",
+    parent_id: null,
+    created_at: "2026-12-16T08:00:00Z",
+    updated_at: "2026-12-16T08:01:00Z",
+    question: { questions: [{ id: "scope", title: "Which?", options: [{ id: "a", label: "A" }, { id: "b", label: "B" }] }] },
+    question_answered_at: "2026-12-16T08:01:00Z",
+    question_dismissed: true,
+  };
+  const json = (body: unknown) => new Response(JSON.stringify(body), {
+    status: 200, headers: { "Content-Type": "application/json" },
+  });
+
+  it("posts to the dismiss endpoint and reads the closed question", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(json(dismissed));
+    vi.stubGlobal("fetch", fetchMock);
+    const result = await new ApiClient("https://api.example.test").dismissCommentQuestion("q-1");
+    expect(fetchMock.mock.calls[0]?.[0]).toBe("https://api.example.test/api/comments/q-1/question-dismiss");
+    expect(fetchMock.mock.calls[0]?.[1]?.method).toBe("POST");
+    expect(result).toMatchObject({ id: "q-1", question_answered_at: "2026-12-16T08:01:00Z", question_dismissed: true });
+  });
+
+  it("drops only a wrong-typed question field", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json({
+      ...dismissed,
+      question_dismissed: "yes",
+      question_answer_comment_id: 42,
+    })));
+    const result = await new ApiClient("https://api.example.test").dismissCommentQuestion("q-1");
+    expect(result.id).toBe("q-1");
+    expect(result.question_answered_at).toBe("2026-12-16T08:01:00Z");
+    expect(result.question_dismissed).toBeUndefined();
+    expect(result.question_answer_comment_id).toBeUndefined();
+  });
+
+  it("falls back to an empty comment when the whole response is unreadable", async () => {
+    vi.stubGlobal("fetch", vi.fn()
+      .mockResolvedValueOnce(json({ ...dismissed, id: 7 }))
+      .mockResolvedValueOnce(json(null))
+      .mockResolvedValueOnce(json(["not", "a", "comment"])));
+    const client = new ApiClient("https://api.example.test");
+    for (let i = 0; i < 3; i++) {
+      expect(await client.dismissCommentQuestion("q-1")).toEqual(EMPTY_COMMENT);
+    }
   });
 });
 
@@ -158,6 +275,25 @@ describe("ApiClient edit guards", () => {
     expect(parsedLegacy.issues[0]).not.toHaveProperty("revision");
     await expect(client.listIssues()).resolves.toEqual({ issues: [], total: 0 });
   });
+
+  it("sends status category filters so custom statuses count with their phase", async () => {
+    const fetchMock = vi.fn(
+      async (_url: string, _init?: RequestInit) =>
+        new Response(JSON.stringify({ issues: [], total: 0 }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const client = new ApiClient("https://api.example.test");
+
+    await client.listIssues({ status_categories: ["done", "closed"] });
+    await client.listIssues({ status_category: "started" });
+
+    const query = (call: number) => new URL(fetchMock.mock.calls[call]![0]).searchParams;
+    expect(query(0).get("status_categories")).toBe("done,closed");
+    expect(query(1).get("status_category")).toBe("started");
+  });
 });
 
 describe("ApiClient pull-request response schema", () => {
@@ -220,7 +356,7 @@ describe("ApiClient pull-request response schema", () => {
 
     await expect(
       new ApiClient("https://api.example.test").listIssuePullRequests("issue-1"),
-    ).resolves.toEqual({ pull_requests: [], auto_complete: null });
+    ).resolves.toEqual({ pull_requests: [], auto_complete: null, auto_link: null });
   });
 
   function stubPullRequests(body: unknown) {
@@ -258,6 +394,34 @@ describe("ApiClient pull-request response schema", () => {
     expect(result.pull_requests).toHaveLength(1);
   });
 
+  it("parses the auto-link status", async () => {
+    stubPullRequests({
+      pull_requests: [],
+      auto_complete: { state: "none", pull_request_ids: [], issue_disabled: false, workspace_enabled: true },
+      auto_link: { active: false, reason: "no_integration" },
+    });
+    const result = await new ApiClient("https://api.example.test").listIssuePullRequests("issue-1");
+    expect(result.auto_link).toEqual({ active: false, reason: "no_integration" });
+  });
+
+  it("treats a missing auto-link block (older backend) as null", async () => {
+    stubPullRequests({ pull_requests: [validPR] });
+    const result = await new ApiClient("https://api.example.test").listIssuePullRequests("issue-1");
+    expect(result.auto_link).toBeNull();
+  });
+
+  it("keeps the PR list and auto-complete when only the auto-link block is malformed", async () => {
+    stubPullRequests({
+      pull_requests: [validPR],
+      auto_complete: { state: "none", pull_request_ids: [], issue_disabled: false, workspace_enabled: true },
+      auto_link: { active: "maybe" },
+    });
+    const result = await new ApiClient("https://api.example.test").listIssuePullRequests("issue-1");
+    expect(result.auto_link).toBeNull();
+    expect(result.auto_complete?.state).toBe("none");
+    expect(result.pull_requests).toHaveLength(1);
+  });
+
   it("keeps the PR list when only the auto-complete block or link source is malformed", async () => {
     stubPullRequests({
       pull_requests: [{ ...validPR, link_source: "psychic" }],
@@ -267,6 +431,103 @@ describe("ApiClient pull-request response schema", () => {
     expect(result.auto_complete).toBeNull();
     expect(result.pull_requests).toHaveLength(1);
     expect(result.pull_requests[0]?.link_source).toBeUndefined();
+  });
+});
+
+describe("ApiClient issue environments response schema", () => {
+  const validEnvironment = {
+    id: "env-1",
+    issue_id: "issue-1",
+    task_id: "task-1",
+    runtime_id: "rt-1",
+    agent_id: "agent-1",
+    local_key: "config:web",
+    source: "config",
+    kind: "server",
+    name: "web",
+    label: "Web app",
+    url: "http://localhost:41000",
+    port: 41000,
+    state: "running",
+    detail: "",
+    started_at: "2026-11-10T09:00:00Z",
+    expires_at: "2026-11-11T09:00:00Z",
+    last_seen_at: "2026-11-10T09:05:00Z",
+    ended_at: null,
+  };
+
+  function stubEnvironments(body: unknown) {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(JSON.stringify(body), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+      ),
+    );
+  }
+
+  it("parses a valid environment list", async () => {
+    stubEnvironments({ environments: [validEnvironment] });
+    const result = await new ApiClient("https://api.example.test").listIssueEnvironments("issue-1");
+    expect(result.environments).toEqual([{
+      ...validEnvironment,
+      repo: "",
+      excerpt: "",
+      controllable: false,
+      can_control: false,
+      pending_action: null,
+      last_action: null,
+      origin: null,
+    }]);
+  });
+
+  it("drops a malformed environment and keeps the rest", async () => {
+    stubEnvironments({ environments: [{ ...validEnvironment, id: 7 }, { ...validEnvironment, id: "env-2" }] });
+    const result = await new ApiClient("https://api.example.test").listIssueEnvironments("issue-1");
+    expect(result.environments.map((env) => env.id)).toEqual(["env-2"]);
+  });
+
+  it("reads an unknown state from a newer server as unreachable", async () => {
+    stubEnvironments({ environments: [{ ...validEnvironment, state: "hibernating", source: "remote" }] });
+    const result = await new ApiClient("https://api.example.test").listIssueEnvironments("issue-1");
+    expect(result.environments[0]).toMatchObject({ state: "unreachable", source: "detected" });
+  });
+
+  it("keeps a desktop app's kind and the key its daemon knows it by", async () => {
+    stubEnvironments({
+      environments: [{ ...validEnvironment, kind: "app", local_key: "detected:app", url: "", port: null }],
+    });
+    const result = await new ApiClient("https://api.example.test").listIssueEnvironments("issue-1");
+    expect(result.environments[0]).toMatchObject({ kind: "app", local_key: "detected:app" });
+  });
+
+  it("reads an older server's environment, with no kind or key, as a server", async () => {
+    const { kind: _kind, local_key: _key, ...older } = validEnvironment;
+    stubEnvironments({ environments: [older] });
+    const result = await new ApiClient("https://api.example.test").listIssueEnvironments("issue-1");
+    expect(result.environments[0]).toMatchObject({ kind: "server", local_key: "", url: "http://localhost:41000" });
+  });
+
+  it("reads an unknown kind as a server and a malformed key as none", async () => {
+    stubEnvironments({
+      environments: [
+        { ...validEnvironment, kind: "tunnel", local_key: { key: "config:web" } },
+        { ...validEnvironment, id: "env-2", kind: "app", local_key: null },
+      ],
+    });
+    const result = await new ApiClient("https://api.example.test").listIssueEnvironments("issue-1");
+    expect(result.environments).toHaveLength(2);
+    expect(result.environments[0]).toMatchObject({ kind: "server", local_key: "" });
+    expect(result.environments[1]).toMatchObject({ kind: "app", local_key: "" });
+  });
+
+  it("falls back to an empty list when the body is not a list", async () => {
+    stubEnvironments({ environments: "nope" });
+    await expect(
+      new ApiClient("https://api.example.test").listIssueEnvironments("issue-1"),
+    ).resolves.toEqual({ environments: [], configs: [], pending_starts: [], failed_starts: [] });
   });
 });
 
@@ -728,18 +989,82 @@ describe("ApiClient workspace working agents", () => {
     await expect(
       client.getWorkspaceWorkingAgents("issue", undefined, "parent-1"),
     ).resolves.toEqual(payload);
-    // The server rejects parent alongside scope, so a My Issues relation wins
-    // and the parent is dropped rather than sent into a 400.
     await expect(
-      client.getWorkspaceWorkingAgents("issue", "assigned", "parent-1"),
+      client.getWorkspaceWorkingAgents("issue", undefined, undefined, "project-1"),
+    ).resolves.toEqual(payload);
+    // The server rejects parent/project alongside scope or each other, so the
+    // narrower precedence (scope > parent > project) drops extra filters rather
+    // than sending a 400.
+    await expect(
+      client.getWorkspaceWorkingAgents("issue", "assigned", "parent-1", "project-1"),
+    ).resolves.toEqual(payload);
+    await expect(
+      client.getWorkspaceWorkingAgents("issue", undefined, "parent-1", "project-1"),
     ).resolves.toEqual(payload);
     expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
       "https://api.example.test/api/working-agents?type=issue&scope=mine&relation=assigned",
       "https://api.example.test/api/working-agents?type=issue",
       "https://api.example.test/api/working-agents",
       "https://api.example.test/api/working-agents?type=issue&parent=parent-1",
+      "https://api.example.test/api/working-agents?type=issue&project=project-1",
       "https://api.example.test/api/working-agents?type=issue&scope=mine&relation=assigned",
+      "https://api.example.test/api/working-agents?type=issue&parent=parent-1",
     ]);
+  });
+
+  it("degrades malformed working-agents payloads safely", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify([
+            {
+              id: "agent-1",
+              name: "Nova",
+              avatar_url: null,
+              running_task_count: 1,
+              issue_ids: null,
+            },
+            {
+              id: "agent-2",
+              name: "Orion",
+              running_task_count: "bad",
+              issue_ids: ["issue-1", null, 42, ""],
+            },
+          ]),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ unexpected: true }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const client = new ApiClient("https://api.example.test");
+    await expect(
+      client.getWorkspaceWorkingAgents("issue", undefined, undefined, "project-1"),
+    ).resolves.toEqual([
+      {
+        id: "agent-1",
+        name: "Nova",
+        avatar_url: null,
+        running_task_count: 1,
+        issue_ids: [],
+      },
+      {
+        id: "agent-2",
+        name: "Orion",
+        avatar_url: null,
+        running_task_count: 0,
+        issue_ids: ["issue-1"],
+      },
+    ]);
+    await expect(
+      client.getWorkspaceWorkingAgents("issue", undefined, undefined, "project-1"),
+    ).resolves.toEqual([]);
   });
 });
 
@@ -956,9 +1281,55 @@ describe("ApiClient Inbox response schemas", () => {
       new ApiClient("https://api.example.test").listInbox(),
     ).resolves.toEqual([]);
   });
+
+  it("appends fresh=1 when primary consistency is requested for inbox reads", async () => {
+    const urls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation(async (input: string) => {
+        urls.push(input);
+        if (input.includes("/archived/page")) {
+          return new Response(JSON.stringify({ items: [], next_cursor: null, has_more: false }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        return new Response(JSON.stringify([]), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }),
+    );
+
+    const client = new ApiClient("https://api.example.test");
+    await client.listInbox(undefined, { fresh: true });
+    await client.getInboxUnreadSummary(undefined, { fresh: true });
+    await client.listArchivedInboxPage(EMPTY_INBOX_FILTERS, { fresh: true });
+
+    expect(urls).toEqual([
+      "https://api.example.test/api/inbox?fresh=1",
+      "https://api.example.test/api/inbox/unread-summary?fresh=1",
+      "https://api.example.test/api/inbox/archived/page?limit=50&fresh=1",
+    ]);
+  });
 });
 
 describe("ApiClient", () => {
+  it("requests recursive issue history and tolerates malformed issue labels", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify([
+      { id: "child-run", issue_id: "child", issue_identifier: "MUL-2", issue_title: "Child", usage: [{ model: "test", input_tokens: 10 }] },
+      { id: "deep-run", issue_id: "grandchild", issue_identifier: 42, issue_title: { malformed: true } },
+    ]), { status: 200, headers: { "Content-Type": "application/json" } }));
+    vi.stubGlobal("fetch", fetchMock);
+    const client = new ApiClient("https://api.example.test");
+    const tasks = await client.listTasksByIssue("parent", true);
+    expect(fetchMock.mock.calls[0]?.[0]).toBe("https://api.example.test/api/issues/parent/task-runs?scope=subtree");
+    expect(tasks).toHaveLength(2);
+    expect(tasks[0]).toMatchObject({ issue_id: "child", issue_identifier: "MUL-2", issue_title: "Child" });
+    expect(tasks[0]?.usage?.[0]?.input_tokens).toBe(10);
+    expect(tasks[1]?.issue_identifier).toBeUndefined();
+    expect(tasks[1]?.issue_title).toBeUndefined();
+  });
   it("preserves HTTP status on failed requests", async () => {
     vi.stubGlobal(
       "fetch",
@@ -984,6 +1355,20 @@ describe("ApiClient", () => {
         statusText: "Conflict",
       });
     }
+  });
+
+  it("requests the timeline run view without changing full-history requests", async () => {
+    const fetch = vi.fn().mockImplementation(() => Promise.resolve(new Response(JSON.stringify([
+      { id: "task-1", result: { comment: "Inline reply" }, coalesced_comment_ids: "malformed", can_supplement: "malformed" },
+    ]), { status: 200, headers: { "Content-Type": "application/json" } })));
+    vi.stubGlobal("fetch", fetch);
+    const client = new ApiClient("https://api.example.test");
+    const tasks = await client.listTasksByIssue("issue-1", false, { view: "timeline" });
+    expect(String(fetch.mock.calls[0]?.[0])).toContain("/api/issues/issue-1/task-runs?view=timeline");
+    expect(tasks[0]?.result).toEqual({ comment: "Inline reply" });
+    expect(tasks[0]?.coalesced_comment_ids).toBeUndefined();
+    await client.listTasksByIssue("issue-1");
+    expect(String(fetch.mock.calls[1]?.[0])).toBe("https://api.example.test/api/issues/issue-1/task-runs");
   });
 
   it("preserves planned and delivered comment coverage from issue task runs", async () => {
@@ -1155,7 +1540,7 @@ describe("ApiClient", () => {
     expect(nextCursor).toBeNull();
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(fetchMock.mock.calls[0]?.[0]).toBe(
-      "https://api.example.test/api/agents/agent-1/tasks?limit=200",
+      "https://api.example.test/api/agents/agent-1/tasks?limit=50",
     );
   });
 
@@ -1425,6 +1810,24 @@ describe("ApiClient", () => {
       )
       .mockResolvedValueOnce(
         new Response(JSON.stringify({
+          id: "comment-2",
+          issue_id: "issue-1",
+          author_type: "member",
+          author_id: "user-1",
+          content: "hello again",
+          type: "comment",
+          parent_id: null,
+          reactions: [],
+          attachments: [],
+          created_at: "2026-06-05T00:00:30Z",
+          updated_at: "2026-06-05T00:00:30Z",
+        }), {
+          status: 201,
+          headers: { "Content-Type": "application/json" },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({
           id: "comment-1",
           issue_id: "issue-1",
           author_type: "member",
@@ -1453,12 +1856,23 @@ describe("ApiClient", () => {
       ["attachment-1"],
       ["agent-1"],
     );
+    await client.createComment(
+      "issue-1",
+      "hello again",
+      "comment",
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      "comment-idem-1",
+    );
     await client.updateComment("comment-1", "updated", ["attachment-1"], ["agent-1"]);
 
     expect(fetchMock.mock.calls.map(([url, init]) => ({
       url,
       method: init?.method,
       body: init?.body,
+      idempotencyKey: (init?.headers as Record<string, string> | undefined)?.["Idempotency-Key"],
     }))).toMatchObject([
       {
         url: "https://api.example.test/api/issues/issue-1/comments/trigger-preview",
@@ -1477,6 +1891,15 @@ describe("ApiClient", () => {
         }),
       },
       {
+        url: "https://api.example.test/api/issues/issue-1/comments",
+        method: "POST",
+        body: JSON.stringify({
+          content: "hello again",
+          type: "comment",
+        }),
+        idempotencyKey: "comment-idem-1",
+      },
+      {
         url: "https://api.example.test/api/comments/comment-1",
         method: "PUT",
         body: JSON.stringify({
@@ -1486,107 +1909,6 @@ describe("ApiClient", () => {
         }),
       },
     ]);
-  });
-
-  it("uses the Cloud Runtime node API contract", async () => {
-    const node = {
-      id: "node-1",
-      owner_id: "user-1",
-      instance_id: "i-0123456789abcdef0",
-      region: "us-west-2",
-      instance_type: "g5.xlarge",
-      image_id: "ami-1",
-      subnet_id: "subnet-1",
-      name: "gpu-dev-01",
-      status: "launching",
-      tags: {},
-      metadata: {},
-      created_at: "2026-05-21T08:30:00Z",
-      updated_at: "2026-05-21T08:30:00Z",
-    };
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce(
-        new Response(JSON.stringify([]), {
-          status: 200,
-          headers: { "Content-Type": "application/json" },
-        }),
-      )
-      .mockResolvedValueOnce(
-        new Response(JSON.stringify(node), {
-          status: 201,
-          headers: { "Content-Type": "application/json" },
-        }),
-      );
-    vi.stubGlobal("fetch", fetchMock);
-
-    const client = new ApiClient("https://api.example.test");
-    await client.listCloudRuntimeNodes({ limit: 20, offset: 5 });
-    await client.createCloudRuntimeNode(
-      { instance_type: "g5.xlarge", name: "gpu-dev-01" },
-    );
-
-    const listCall = fetchMock.mock.calls[0]!;
-    const createCall = fetchMock.mock.calls[1]!;
-    expect(listCall[0]).toBe(
-      "https://api.example.test/api/cloud-runtime/nodes?limit=20&offset=5",
-    );
-    expect(createCall[0]).toBe(
-      "https://api.example.test/api/cloud-runtime/nodes",
-    );
-    expect(createCall[1]).toMatchObject({
-      method: "POST",
-      body: JSON.stringify({
-        instance_type: "g5.xlarge",
-        name: "gpu-dev-01",
-      }),
-    });
-  });
-
-  it("falls back when Cloud Runtime node responses drift", async () => {
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce(
-        new Response(JSON.stringify([{ id: 123 }]), {
-          status: 200,
-          headers: { "Content-Type": "application/json" },
-        }),
-      )
-      .mockResolvedValueOnce(
-        new Response(JSON.stringify({ id: 123 }), {
-          status: 201,
-          headers: { "Content-Type": "application/json" },
-        }),
-      );
-    vi.stubGlobal("fetch", fetchMock);
-
-    const client = new ApiClient("https://api.example.test");
-
-    await expect(client.listCloudRuntimeNodes()).resolves.toEqual([]);
-    await expect(
-      client.createCloudRuntimeNode({ instance_type: "g5.xlarge" }),
-    ).resolves.toMatchObject({ id: "", status: "" });
-  });
-
-  it("deleteCloudRuntimeNode sends DELETE with JSON body containing instance id", async () => {
-    const fetchMock = vi.fn().mockResolvedValueOnce(
-      new Response(null, { status: 204 }),
-    );
-    vi.stubGlobal("fetch", fetchMock);
-
-    const client = new ApiClient("https://api.example.test");
-    await client.deleteCloudRuntimeNode("i-0123456789abcdef0");
-
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    const [url, opts] = fetchMock.mock.calls[0]!;
-    expect(url).toBe("https://api.example.test/api/cloud-runtime/nodes");
-    expect(opts).toMatchObject({
-      method: "DELETE",
-      body: JSON.stringify({ instance_id: "i-0123456789abcdef0" }),
-    });
-    expect((opts.headers as Record<string, string>)["Content-Type"]).toBe(
-      "application/json",
-    );
   });
 
   describe("getAttachment", () => {
@@ -1671,6 +1993,44 @@ describe("ApiClient", () => {
       // surface a user-facing error instead of opening `undefined`.
       expect(att.id).toBe("");
       expect(att.download_url).toBe("");
+    });
+  });
+
+  describe("attachment dimensions", () => {
+    it.each([
+      [{ width: 3200, height: 2000 }, [3200, 2000]],
+      [{ width: "wide", height: -1 }, [undefined, undefined]],
+      [{ width: null, height: 0.5 }, [undefined, undefined]],
+      [{}, [undefined, undefined]],
+    ])("preserves the attachment with optional metadata %j", async (metadata, expected) => {
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(
+        JSON.stringify({
+          id: "att-1", filename: "shot.png", url: "/uploads/shot.png",
+          download_url: "/uploads/shot.png", ...metadata,
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      )));
+      const att = await new ApiClient("https://api.example.test").getAttachment("att-1");
+      expect(att.id).toBe("att-1");
+      expect([att.width, att.height]).toEqual(expected);
+    });
+
+    it.each([
+      [{ thumbnail_url: "/api/attachments/att-1/thumbnail" }, "/api/attachments/att-1/thumbnail"],
+      [{ thumbnail_url: 42 }, undefined],
+      [{ thumbnail_url: "" }, undefined],
+      [{}, undefined],
+    ])("keeps the attachment and drops an unusable thumbnail %j", async (metadata, expected) => {
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(
+        JSON.stringify({
+          id: "att-1", filename: "shot.png", url: "/uploads/shot.png",
+          download_url: "/uploads/shot.png", ...metadata,
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      )));
+      const att = await new ApiClient("https://api.example.test").getAttachment("att-1");
+      expect(att.id).toBe("att-1");
+      expect(att.thumbnail_url).toBe(expected);
     });
   });
 
@@ -1886,6 +2246,40 @@ describe("ApiClient", () => {
       });
     });
 
+    it("reassignTask posts agent_id and rejects malformed payloads", async () => {
+      const fetchMock = vi.fn().mockResolvedValueOnce(
+        new Response(JSON.stringify({
+          cancelled_task: {
+            ...taskResponse,
+            status: "cancelled",
+            reassigned_to_task_id: "task-2",
+            reassigned_to_agent_id: "agent-2",
+          },
+          task: { ...taskResponse, id: "task-2", agent_id: "agent-2", status: "queued" },
+          coalesced: false,
+          assignee_updated: true,
+        }), { status: 200, headers: { "Content-Type": "application/json" } }),
+      ).mockResolvedValueOnce(
+        new Response(JSON.stringify({ unexpected: true }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+      );
+      vi.stubGlobal("fetch", fetchMock);
+
+      const client = new ApiClient("https://api.example.test");
+      const ok = await client.reassignTask("task-1", "agent-2");
+      expect(fetchMock.mock.calls[0]).toMatchObject([
+        "https://api.example.test/api/tasks/task-1/reassign",
+        { method: "POST", body: JSON.stringify({ agent_id: "agent-2" }) },
+      ]);
+      expect(ok.assignee_updated).toBe(true);
+      expect(ok.task.id).toBe("task-2");
+      expect(ok.cancelled_task.reassigned_to_agent_id).toBe("agent-2");
+
+      await expect(client.reassignTask("task-1", "agent-2")).rejects.toThrow("Invalid task reassignment response");
+    });
+
     it("parses task attribution when the backend enriches it", async () => {
       vi.stubGlobal(
         "fetch",
@@ -1972,6 +2366,26 @@ describe("ApiClient", () => {
         "https://api.example.test/api/tasks/task-1/cancel" +
           "?expected_status=queued&chat_session_id=session-1&queue_action=edit",
       );
+    });
+
+    it("forwards X-Workspace-ID when cancelling a task from another workspace", async () => {
+      const fetchMock = vi.fn().mockResolvedValue(
+        new Response(JSON.stringify(taskResponse), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+      );
+      vi.stubGlobal("fetch", fetchMock);
+
+      const client = new ApiClient("https://api.example.test");
+      await client.cancelTaskById("task-cross-ws", {
+        workspace: { workspaceId: "ws-other" },
+      });
+
+      const init = fetchMock.mock.calls[0]?.[1] as { headers: Record<string, string> };
+      expect(init.headers["X-Workspace-ID"]).toBe("ws-other");
+      expect(init.headers["X-Workspace-Slug"]).toBe("");
+      expect(init.headers["X-Client-Capabilities"]).toBe(CHAT_DRAFT_RESTORE_CAPABILITY);
     });
 
     it("treats a null cancelled chat message as absent", async () => {
@@ -2105,6 +2519,32 @@ describe("ApiClient", () => {
       ).rejects.toMatchObject({ name: "AbortError" });
     });
 
+    it("rejects a refused upload with an ApiError carrying the body's code (MUL-9489)", async () => {
+      const fetchMock = vi.fn().mockResolvedValue(
+        new Response(
+          JSON.stringify({
+            code: "storage_limit_reached",
+            error: "This workspace has reached its attachment storage limit.",
+            used_bytes: 900,
+            limit_bytes: 1000,
+          }),
+          { status: 403, headers: { "Content-Type": "application/json" } },
+        ),
+      );
+      vi.stubGlobal("fetch", fetchMock);
+
+      const client = new ApiClient("https://api.example.test");
+      const file = new File(["hi"], "hi.png", { type: "image/png" });
+      const err = await client.uploadFile(file).catch((e: unknown) => e);
+
+      expect(err).toBeInstanceOf(ApiError);
+      expect(err).toMatchObject({
+        status: 403,
+        message: "This workspace has reached its attachment storage limit.",
+        body: { code: "storage_limit_reached", used_bytes: 900, limit_bytes: 1000 },
+      });
+    });
+
     it("sendChatMessage serialises attachment_ids onto the JSON body when present", async () => {
       const fetchMock = vi.fn().mockResolvedValue(
         new Response(JSON.stringify({ message_id: "m1", task_id: "t1", created_at: "2026-08-01T00:00:00Z" }), {
@@ -2120,6 +2560,7 @@ describe("ApiClient", () => {
       const [, init] = fetchMock.mock.calls[0]!;
       expect(JSON.parse(init?.body as string)).toEqual({
         content: "hello",
+        steer: true,
         attachment_ids: ["att-1", "att-2"],
       });
     });
@@ -2139,8 +2580,44 @@ describe("ApiClient", () => {
       await client.sendChatMessage("session-1", "hello");
       await client.sendChatMessage("session-1", "again", []);
 
-      expect(JSON.parse(fetchMock.mock.calls[0]![1]?.body as string)).toEqual({ content: "hello" });
-      expect(JSON.parse(fetchMock.mock.calls[1]![1]?.body as string)).toEqual({ content: "again" });
+      expect(JSON.parse(fetchMock.mock.calls[0]![1]?.body as string)).toEqual({ content: "hello", steer: true });
+      expect(JSON.parse(fetchMock.mock.calls[1]![1]?.body as string)).toEqual({ content: "again", steer: true });
+    });
+
+    it("sends the ordering intent independently of steering and parses the queue owner", async () => {
+      const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({
+        message_id: "m1", task_id: "t1", created_at: "2026-08-01T00:00:00Z", queue_after_task_id: "head",
+      }), { status: 201 }));
+      vi.stubGlobal("fetch", fetchMock);
+      const sent = await new ApiClient("https://api.example.test").sendChatMessage(
+        "session-1", "later", undefined, { queue: true, preserveOrder: true },
+      );
+      expect(JSON.parse(fetchMock.mock.calls[0]![1]?.body as string)).toEqual({
+        content: "later", steer: false, preserve_order: true,
+      });
+      expect(sent.queue_after_task_id).toBe("head");
+    });
+
+    it("sendChatMessage sends only the id of the quoted message", async () => {
+      const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({
+        message_id: "m2", task_id: "t1", created_at: "2026-08-01T00:00:00Z",
+      }), { status: 201 }));
+      vi.stubGlobal("fetch", fetchMock);
+      await new ApiClient("https://api.example.test").sendChatMessage("session-1", "change this", undefined, {
+        quotedMessage: { id: "m1", role: "assistant", content: "Plan A" },
+      });
+      expect(JSON.parse(fetchMock.mock.calls[0]![1]?.body as string)).toEqual({
+        content: "change this", steer: true, quoted_message_id: "m1",
+      });
+    });
+
+    it("sendChatMessage explicitly opts out of steering for Queue message", async () => {
+      const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({
+        message_id: "m1", task_id: "t1", created_at: "2026-08-01T00:00:00Z",
+      }), { status: 201 }));
+      vi.stubGlobal("fetch", fetchMock);
+      await new ApiClient("https://api.example.test").sendChatMessage("session-1", "next turn", undefined, { queue: true });
+      expect(JSON.parse(fetchMock.mock.calls[0]![1]?.body as string)).toEqual({ content: "next turn", steer: false });
     });
 
     it("sendChatMessage accepts the server's null attachment_ids for text-only sends", async () => {
@@ -2219,6 +2696,80 @@ describe("ApiClient explicit workspace targeting", () => {
       "proxima-centauri",
     );
     expect(slugHeaderOf(fetchMock)).toBe("proxima-centauri");
+  });
+
+  // A chat send that started in one workspace must land there even if the
+  // user switches workspaces while the request is in flight.
+  it("binds chat session creation and sends to the given workspace id", async () => {
+    const createMock = stubOk({ id: "session-1" });
+    await new ApiClient("https://api.example.test").createChatSession(
+      { agent_id: "agent-1" },
+      { workspaceId: "ws-source" },
+    );
+    const createHeaders = createMock.mock.calls[0]?.[1]?.headers as Record<string, string>;
+    expect(createHeaders["X-Workspace-ID"]).toBe("ws-source");
+    expect(createHeaders["X-Workspace-Slug"]).toBe("");
+
+    const sendMock = stubOk({ message_id: "m1", task_id: "t1", created_at: "2026-08-01T00:00:00Z" });
+    await new ApiClient("https://api.example.test").sendChatMessage("session-1", "hello", undefined, {
+      queue: true,
+      workspace: { workspaceId: "ws-source" },
+    });
+    const [, sendInit] = sendMock.mock.calls[0]!;
+    const sendHeaders = sendInit?.headers as Record<string, string>;
+    expect(sendHeaders["X-Workspace-ID"]).toBe("ws-source");
+    expect(sendHeaders["X-Workspace-Slug"]).toBe("");
+    expect(JSON.parse(sendInit?.body as string)).toEqual({ content: "hello", steer: false });
+  });
+
+  // Detail caches are keyed by workspace; a read (or its retry) that goes out
+  // after a workspace switch must still ask the workspace that owns the key.
+  it("binds issue and project detail reads to the given workspace id", async () => {
+    setCurrentWorkspace("workspace-b", "ws-b");
+    try {
+      const issueMock = stubOk({
+        id: "issue-1", workspace_id: "ws-a", number: 1, identifier: "MUL-1", title: "Issue",
+        description: null, status: "todo", priority: "none", assignee_type: null, assignee_id: null,
+        creator_type: "member", creator_id: "user-1", parent_issue_id: null, project_id: null,
+        position: 0, start_date: null, due_date: null,
+        created_at: "2026-08-16T00:00:00Z", updated_at: "2026-08-16T00:00:00Z",
+      });
+      await new ApiClient("https://api.example.test").getIssue("issue-1", { workspace: { workspaceId: "ws-a" } });
+      const issueHeaders = issueMock.mock.calls[0]?.[1]?.headers as Record<string, string>;
+      expect(issueHeaders["X-Workspace-ID"]).toBe("ws-a");
+      expect(issueHeaders["X-Workspace-Slug"]).toBe("");
+
+      const projectMock = stubOk({ id: "project-1", title: "Roadmap" });
+      await new ApiClient("https://api.example.test").getProject("project-1", { workspaceId: "ws-a" });
+      const projectHeaders = projectMock.mock.calls[0]?.[1]?.headers as Record<string, string>;
+      expect(projectHeaders["X-Workspace-ID"]).toBe("ws-a");
+      expect(projectHeaders["X-Workspace-Slug"]).toBe("");
+    } finally {
+      setCurrentWorkspace(null, null);
+    }
+  });
+
+  // The server counts a request against the workspace's rate limit by its id
+  // (MUL-11336), so the ambient workspace sends both, and a per-call slug that
+  // names another workspace does not carry the ambient id along.
+  it("sends the ambient workspace id with its slug, and drops it for another slug", async () => {
+    setCurrentWorkspace("workspace-a", "ws-a");
+    try {
+      const fetchMock = vi.fn().mockImplementation(
+        async () => new Response("[]", { status: 200, headers: { "Content-Type": "application/json" } }),
+      );
+      vi.stubGlobal("fetch", fetchMock);
+      const client = new ApiClient("https://api.example.test");
+      await client.listRuntimes({ workspace_id: "ws-a" });
+      await client.listRuntimes({ workspace_id: "ws-b" }, "workspace-b");
+      const [ambient, other] = fetchMock.mock.calls.map((call) => call[1]?.headers as Record<string, string>);
+      expect(ambient?.["X-Workspace-Slug"]).toBe("workspace-a");
+      expect(ambient?.["X-Workspace-ID"]).toBe("ws-a");
+      expect(other?.["X-Workspace-Slug"]).toBe("workspace-b");
+      expect(other).not.toHaveProperty("X-Workspace-ID");
+    } finally {
+      setCurrentWorkspace(null, null);
+    }
   });
 
   it("omits the header when no slug is given, leaving the ambient one", async () => {
@@ -2773,6 +3324,26 @@ describe("ApiClient workspace MCP servers", () => {
 });
 
 describe("importSkillArchive", () => {
+  it("pins archive upload and CSRF retry headers to the original workspace", async () => {
+    setCurrentWorkspace("workspace-a", "ws-1");
+    const fetchMock = vi.fn()
+      .mockImplementationOnce(async () => {
+        setCurrentWorkspace("workspace-b", "ws-2");
+        return new Response(JSON.stringify({ error: "CSRF validation failed" }), { status: 403 });
+      })
+      .mockResolvedValueOnce(new Response(JSON.stringify({ status: "created", skill: { id: "alpha", workspace_id: "ws-1", name: "alpha" } }), { status: 201 }));
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      const result = await new ApiClient("https://api.example.test").importSkillArchive(
+        new File(["zip"], "alpha.skill"), "fail", { workspaceSlug: "workspace-a" },
+      );
+      expect(result.workspace_id).toBe("ws-1");
+      expect(fetchMock.mock.calls.map((call) => call[1].headers["X-Workspace-Slug"])).toEqual(["workspace-a", "workspace-a"]);
+    } finally {
+      setCurrentWorkspace(null, null);
+    }
+  });
+
   it("POSTs multipart form data without a JSON content-type", async () => {
     const skill = {
       id: "skill-1",
@@ -3229,6 +3800,19 @@ describe("ApiClient shared credential across windows", () => {
     expect(onUnauthorized).not.toHaveBeenCalled();
   });
 
+  it("ignores a late 401 if a bearer session started after the request", async () => {
+    const onUnauthorized = vi.fn();
+    const client = new ApiClient("https://api.example.test", { onUnauthorized });
+    vi.stubGlobal("fetch", vi.fn(async () => {
+      client.setToken("signed-in");
+      return jsonResponse({ error: "unauthorized" }, 401);
+    }));
+
+    await expect(client.markOnboardingComplete()).rejects.toBeInstanceOf(ApiError);
+    expect(onUnauthorized).not.toHaveBeenCalled();
+    expect(client.getToken()).toBe("signed-in");
+  });
+
   // ...but a genuine expiry still ends the session: nothing replaced the
   // credential, so the 401 is about the one still in use.
   it("still ends the session on a 401 for the credential in use", async () => {
@@ -3263,5 +3847,328 @@ describe("ApiClient shared credential across windows", () => {
     await expect(client.markOnboardingComplete()).rejects.toBeInstanceOf(ApiError);
 
     expect(onUnauthorized).toHaveBeenCalledTimes(1);
+  });
+
+  // The access allowlist refuses a valid credential on every request, so it
+  // ends the session like a 401 would instead of leaving the shell up.
+  it("ends the session on a 403 for an account outside the access allowlist", async () => {
+    const onUnauthorized = vi.fn();
+    const client = new ApiClient("https://api.example.test", { onUnauthorized });
+    vi.stubGlobal("fetch", vi.fn(async () => jsonResponse({
+      error: "this account is not allowed to access this instance",
+      code: "access_not_allowed",
+    }, 403)));
+
+    await expect(client.markOnboardingComplete()).rejects.toBeInstanceOf(ApiError);
+
+    expect(onUnauthorized).toHaveBeenCalledExactlyOnceWith("access_not_allowed");
+  });
+
+  it("keeps the session on any other 403", async () => {
+    const onUnauthorized = vi.fn();
+    const client = new ApiClient("https://api.example.test", { onUnauthorized });
+    vi.stubGlobal("fetch", vi.fn(async () => jsonResponse({ error: "not a member", code: "forbidden" }, 403)));
+
+    await expect(client.markOnboardingComplete()).rejects.toBeInstanceOf(ApiError);
+
+    expect(onUnauthorized).not.toHaveBeenCalled();
+  });
+});
+
+describe("ApiClient complete issue deliverables", () => {
+  it("loads a posting comment's thread and validates the comment response", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ invalid: true }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const client = new ApiClient("https://api.example.test");
+    expect(await client.listComments("issue", { thread: "historical/comment" })).toEqual([]);
+    expect(fetchMock.mock.calls[0]?.[0]).toBe("https://api.example.test/api/issues/issue/comments?thread=historical%2Fcomment");
+  });
+
+});
+
+describe("ApiClient issue environments", () => {
+  const env = {
+    id: "env-1", issue_id: "issue-1", task_id: "task-1", source: "config", name: "web",
+    state: "running", started_at: "2026-11-10T00:00:00Z", last_seen_at: "2026-11-10T00:00:00Z",
+  };
+
+  function stub(body: unknown) {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify(body), {
+      status: 200, headers: { "Content-Type": "application/json" },
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+    return fetchMock;
+  }
+
+  it("reads an older server's environments as read-only", async () => {
+    stub({ environments: [env] });
+    const result = await new ApiClient("https://api.example.test").listIssueEnvironments("issue-1");
+    expect(result.configs).toEqual([]);
+    expect(result.pending_starts).toEqual([]);
+    expect(result.failed_starts).toEqual([]);
+    expect(result.environments[0]).toMatchObject({
+      repo: "", excerpt: "", controllable: false, can_control: false, pending_action: null, last_action: null, origin: null,
+    });
+  });
+
+  it("drops an action record it cannot read without losing the environment", async () => {
+    stub({
+      environments: [{ ...env, controllable: true, can_control: true, pending_action: { id: "cmd-1", action: "teleport", created_at: "x" } }],
+      configs: [{ runtime_id: "rt-1", task_id: "task-1", reported_at: "x", environments: [{ repo: "app", name: "web" }] }, { bad: true }],
+      pending_starts: [{ id: "cmd-2", action: "start", status: "queued", created_at: "x" }],
+      failed_starts: [{ id: "cmd-4", action: "start", status: "expired", task_id: "task-1", created_at: "x" }, { id: "cmd-5" }],
+    });
+    const result = await new ApiClient("https://api.example.test").listIssueEnvironments("issue-1");
+    expect(result.environments[0]).toMatchObject({ controllable: true, can_control: true, pending_action: null });
+    expect(result.configs).toEqual([{ runtime_id: "rt-1", task_id: "task-1", reported_at: "x", can_control: false, environments: [{ repo: "app", name: "web", label: "", start: "" }] }]);
+    expect(result.pending_starts[0]).toMatchObject({ id: "cmd-2", status: "failed" });
+    expect(result.failed_starts).toEqual([expect.objectContaining({ id: "cmd-4", status: "expired", task_id: "task-1" })]);
+  });
+
+  it("posts a start with the run and environment it names", async () => {
+    const fetchMock = stub({ id: "cmd-3", action: "start", status: "pending", created_at: "x" });
+    const result = await new ApiClient("https://api.example.test").startIssueEnvironment("issue-1", { task_id: "task-1", repo: "app", name: "web" });
+    expect(String(fetchMock.mock.calls[0]?.[0])).toBe("https://api.example.test/api/issues/issue-1/environments/start");
+    expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))).toEqual({ task_id: "task-1", repo: "app", name: "web" });
+    expect(result).toMatchObject({ id: "cmd-3", status: "pending", output: null });
+  });
+});
+
+describe("created-by filter compatibility", () => {
+  it.each([false, true])("retries literal creator filtering on an old server (POST=%s)", async (post) => {
+    const fetchMock = vi.fn().mockImplementation(async () => new Response(JSON.stringify({ issues: [], total: 0 }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const client = new ApiClient("https://api.example.test");
+    await client.listIssues({ created_by_user_id: "me", ...(post ? { ids: ["issue"] } : {}) });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    if (post) {
+      expect(JSON.parse(fetchMock.mock.calls[1]![1].body)).toMatchObject({ creator_id: "me" });
+    } else {
+      expect(new URL(fetchMock.mock.calls[1]![0]).searchParams.get("creator_id")).toBe("me");
+    }
+  });
+  it("accepts a server acknowledgment without narrowing agent-created results", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ issues: [], total: 0, created_by_user_id: "me" }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    await new ApiClient("https://api.example.test").listIssues({ created_by_user_id: "me" });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(new URL(fetchMock.mock.calls[0]![0]).searchParams.get("created_by_user_id")).toBe("me");
+  });
+});
+
+
+describe("ApiClient request observer", () => {
+  afterEach(() => setApiRequestObserver(null));
+
+  function observe() {
+    const events: unknown[] = [];
+    setApiRequestObserver({
+      onStart: (request) => events.push({ phase: "start", ...request }),
+      onEnd: (result) => events.push({ phase: "end", ...result }),
+    });
+    return events;
+  }
+
+  it("reports each request's start and its status, sharing the X-Request-ID", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response("[]", {
+      status: 200, headers: { "Content-Type": "application/json" },
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+    const events = observe();
+    await new ApiClient("https://api.example.test").listMembers("ws-1");
+
+    const sentId = (fetchMock.mock.calls[0]?.[1]?.headers as Record<string, string>)["X-Request-ID"];
+    expect(events).toEqual([
+      { phase: "start", requestId: sentId, method: "GET", path: "/api/workspaces/ws-1/members", body: null },
+      { phase: "end", requestId: sentId, status: 200, error: null },
+    ]);
+  });
+
+  it("reports the server's error message for a failed request", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({ error: "version conflict" }), {
+      status: 500, headers: { "Content-Type": "application/json" },
+    })));
+    const events = observe();
+    await expect(new ApiClient("https://api.example.test").listMembers("ws-1")).rejects.toThrow();
+    expect(events[1]).toMatchObject({ phase: "end", status: 500, error: "version conflict" });
+  });
+
+  it("reports a request that never got a response", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
+    const events = observe();
+    await expect(new ApiClient("https://api.example.test").listMembers("ws-1")).rejects.toThrow();
+    expect(events[1]).toMatchObject({ phase: "end", status: null, error: "TypeError: Failed to fetch" });
+  });
+});
+
+// The server hides guest rows from member and invitation lists unless the
+// caller declares it can render the guest role; drop the header and the
+// members page silently loses every guest.
+describe("workspace guest lists", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it.each([
+    ["listMembers", (c: ApiClient) => c.listMembers("ws-1")],
+    ["listWorkspaceInvitations", (c: ApiClient) => c.listWorkspaceInvitations("ws-1")],
+  ])("%s advertises the guest capability", async (_name, call) => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response("[]", {
+      status: 200, headers: { "Content-Type": "application/json" },
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await call(new ApiClient("https://api.example.test"));
+
+    const init = fetchMock.mock.calls[0]?.[1] as { headers: Record<string, string> };
+    expect(init.headers["X-Client-Capabilities"]).toBe(WORKSPACE_GUESTS_CAPABILITY);
+  });
+});
+
+describe("agent list", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  // Without the capability the server keeps sending web and desktop the
+  // instructions in every row, as builds that render a row as the agent need.
+  it("tells the server the list may leave out instructions and skill descriptions", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response("[]", {
+      status: 200, headers: { "Content-Type": "application/json" },
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await new ApiClient("https://api.example.test").listAgents({
+      workspace_id: "ws-1",
+      include_archived: true,
+    });
+
+    const [url, init] = fetchMock.mock.calls[0] as [string, { headers: Record<string, string> }];
+    expect(url).toBe("https://api.example.test/api/agents?workspace_id=ws-1&include_archived=true");
+    expect(init.headers["X-Client-Capabilities"]).toBe(AGENT_LIST_SUMMARY_CAPABILITY);
+  });
+
+  it("does not advertise it when reading one agent", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response("{}", {
+      status: 200, headers: { "Content-Type": "application/json" },
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await new ApiClient("https://api.example.test").getAgent("agent-1");
+
+    const init = fetchMock.mock.calls[0]?.[1] as { headers: Record<string, string> };
+    expect(init.headers["X-Client-Capabilities"]).toBeUndefined();
+  });
+});
+
+describe("GitHub star daemon relay client validation", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("rejects non-boolean ok values like string 'false' via Zod parseWithFallback", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ ok: "false" }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const client = new ApiClient("https://api.example.test");
+    const res = await client.starGithubRepoViaDaemon("probe-tok-1");
+    expect(res).toEqual({ ok: false });
+    expect(fetchMock).toHaveBeenCalledWith(
+      "https://api.example.test/api/me/star-prompt/github-star/star",
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({ probe_token: "probe-tok-1" }),
+      }),
+    );
+  });
+
+  it("parses check probe_token and falls back to unavailable on malformed status", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ status: "not_starred", probe_token: "tok-abc" }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ status: "bogus" }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const client = new ApiClient("https://api.example.test");
+    expect(await client.checkGithubStarViaDaemon()).toEqual({
+      status: "not_starred",
+      probe_token: "tok-abc",
+    });
+    expect(await client.checkGithubStarViaDaemon()).toEqual({
+      status: "unavailable",
+    });
+  });
+});
+
+describe("listRecentDesktopClients schema validation", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("parses valid desktop clients and ignores extra fields from newer servers", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          clients: [
+            {
+              os: "macos",
+              version: "0.18.0",
+              last_active_at: "2026-12-25T10:00:00Z",
+              arch: "arm64",
+            },
+          ],
+          extra_server_field: true,
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const client = new ApiClient("https://api.example.test");
+    const res = await client.listRecentDesktopClients();
+    expect(res.clients).toHaveLength(1);
+    expect(res.clients[0]).toMatchObject({
+      os: "macos",
+      version: "0.18.0",
+      last_active_at: "2026-12-25T10:00:00Z",
+    });
+  });
+
+  it("falls back to an empty list via parseWithFallback on malformed responses", async () => {
+    const malformedPayloads: unknown[] = [
+      null,
+      { clients: "not-an-array" },
+      { clients: [{ os: 123, version: "0.18.0", last_active_at: "2026-12-25T10:00:00Z" }] },
+      { clients: [{ os: "macos" }] },
+    ];
+    const fetchMock = vi.fn();
+    for (const payload of malformedPayloads) {
+      fetchMock.mockResolvedValueOnce(
+        new Response(JSON.stringify(payload), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+      );
+    }
+    // Missing `clients` field defaults to `[]` cleanly.
+    fetchMock.mockResolvedValueOnce(
+      new Response(JSON.stringify({}), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const client = new ApiClient("https://api.example.test");
+    for (let i = 0; i < malformedPayloads.length + 1; i++) {
+      expect(await client.listRecentDesktopClients()).toEqual({ clients: [] });
+    }
   });
 });

@@ -1,0 +1,21 @@
+{
+  "chatbotCorpId": "<chatbotCorpId-1>",
+  "chatbotUserId": "<chatbotUserId-1>",
+  "content": {
+    "biz_custom_action_url": "https://alidocs.dingtalk.com/i/nodes/EXAMPLE?corpId=<chatbotCorpId-1>&utm_medium=im_card&iframeQuery=utm_medium%3Dim_card%26utm_source%3Dim&utm_scene=person_space&utm_source=im"
+  },
+  "conversationId": "<conversationId-1>",
+  "conversationType": "1",
+  "createAt": 1796147694955,
+  "isAdmin": true,
+  "isForwardMsg": "1",
+  "msgId": "<msgId-9>",
+  "msgtype": "interactiveCard",
+  "openThreadId": "<conversationId-1>",
+  "robotCode": "<robotCode-1>",
+  "senderCorpId": "<chatbotCorpId-1>",
+  "senderId": "<senderId-1>",
+  "senderNick": "Alice",
+  "senderPlatform": "Mac",
+  "senderStaffId": "<senderStaffId-1>"
+}

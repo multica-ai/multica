@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { setApiInstance } from "../api";
 import type { ApiClient } from "../api/client";
 import { chatKeys } from "../chat/queries";
+import { useV1LayoutOverrideStore } from "../navigation/v1-layout-override";
 import { inboxKeys } from "../inbox/queries";
 import { issueKeys } from "../issues/queries";
 import { notificationPreferenceKeys } from "../notification-preferences/queries";
@@ -256,6 +257,7 @@ describe("applyChatSessionUpdatedToCache", () => {
     });
 
     const row = qc.getQueryData<ChatSession[]>(chatKeys.sessions(WS_ID))![0]!;
+    expect(row.updated_at).toBe("2026-07-10T01:00:00Z");
     expect(row.status).toBe("archived");
     expect(row.unread_count).toBe(0);
     expect(row.has_unread).toBe(false);
@@ -281,6 +283,22 @@ describe("applyChatSessionUpdatedToCache", () => {
     expect(row.status).toBe("active");
     expect(row.unread_count).toBe(0);
     expect(row.has_unread).toBe(false);
+  });
+
+  it("keeps the session timestamp when the first title arrives with an empty timestamp", () => {
+    const qc = createQueryClient();
+    const session = makeSession();
+    qc.setQueryData<ChatSession[]>(chatKeys.sessions(WS_ID), [session]);
+
+    applyChatSessionUpdatedToCache(qc, WS_ID, {
+      chat_session_id: session.id,
+      title: "hello",
+      updated_at: "",
+    });
+
+    const row = qc.getQueryData<ChatSession[]>(chatKeys.sessions(WS_ID))![0]!;
+    expect(row.title).toBe("hello");
+    expect(row.updated_at).toBe(session.updated_at);
   });
 
   // A plain rename carries neither status nor pinned; it must not touch unread
@@ -833,9 +851,9 @@ describe("handleInboxNew", () => {
     // The workspace prefix, which covers both the main list and the archived
     // one: a new notification on an archived issue revives it into the main
     // inbox, so the archived list has to drop it in the same pass (MUL-3736).
-    expect(invalidate).toHaveBeenCalledWith({
-      queryKey: inboxKeys.all("ws-a"),
-    });
+    expect(invalidate).toHaveBeenCalledWith(
+      expect.objectContaining({ queryKey: inboxKeys.all("ws-a") }),
+    );
     expect(showNotification).toHaveBeenCalledWith(
       expect.objectContaining({ slug: "workspace-a" }),
     );
@@ -852,6 +870,55 @@ describe("handleInboxNew", () => {
     await handleInboxNew(qc, inboxItem());
 
     expect(showNotification).not.toHaveBeenCalled();
+  });
+
+  it("skips the banner for a move to in_progress but still refreshes the inbox", async () => {
+    const qc = createQueryClient();
+    qc.setQueryData<Workspace[]>(workspaceKeys.list(), [workspace()]);
+    qc.setQueryData(notificationPreferenceKeys.all("ws-a"), {
+      preferences: { system_notifications: "all" },
+    });
+    const invalidate = vi.spyOn(qc, "invalidateQueries");
+    const showNotification = stubDesktopAPI();
+
+    await handleInboxNew(
+      qc,
+      inboxItem({ type: "status_changed", details: { from: "todo", to: "in_progress" } }),
+    );
+    expect(showNotification).not.toHaveBeenCalled();
+    await vi.waitFor(() =>
+      expect(invalidate).toHaveBeenCalledWith(
+        expect.objectContaining({ queryKey: inboxKeys.all("ws-a") }),
+      ),
+    );
+
+    await handleInboxNew(
+      qc,
+      inboxItem({ type: "status_changed", details: { from: "in_progress", to: "in_review" } }),
+    );
+    expect(showNotification).toHaveBeenCalledTimes(1);
+  });
+
+  it("skips the banner for a report whose request still waits, but only where the Inbox lists waits", async () => {
+    const waiting = inboxItem({ type: "new_comment", details: { squad_result: "true", request_waiting: "true" } });
+    const shown = async (v1: boolean, item: InboxItem) => {
+      const qc = createQueryClient();
+      qc.setQueryData<Workspace[]>(workspaceKeys.list(), [workspace({ feature_flags: { multica_v1: v1 } })]);
+      qc.setQueryData(notificationPreferenceKeys.all("ws-a"), {
+        preferences: { system_notifications: "all" },
+      });
+      const showNotification = stubDesktopAPI();
+      await handleInboxNew(qc, item);
+      return showNotification.mock.calls.length;
+    };
+
+    expect(await shown(true, waiting)).toBe(0);
+    expect(await shown(true, inboxItem({ type: "new_comment", details: { squad_result: "true" } }))).toBe(1);
+    expect(await shown(false, waiting)).toBe(1);
+    // Someone who went back to the classic layout has no Waiting tab either.
+    useV1LayoutOverrideStore.getState().setPreferClassic("member-1", true);
+    expect(await shown(true, waiting)).toBe(1);
+    useV1LayoutOverrideStore.getState().setPreferClassic("member-1", false);
   });
 
   // The tests below exercise the COLD-cache mute path (source preference not
@@ -1276,6 +1343,14 @@ describe("applyChatMessageToCache", () => {
     const rows = qc.getQueryData<ChatMessage[]>(messagesKey);
     expect(rows).toHaveLength(1);
     expect(rows?.[0]).toBe(alreadySent);
+  });
+
+  it("keeps the quote of a message written from another client", () => {
+    const qc = createQueryClient();
+    qc.setQueryData<ChatMessage[]>(messagesKey, [userMessage()]);
+    const quoted_message = { id: "msg-user", role: "user" as const, content: "first prompt" };
+    applyChatMessageToCache(qc, messagePayload({ quoted_message }));
+    expect(qc.getQueryData<ChatMessage[]>(messagesKey)?.at(-1)?.quoted_message).toEqual(quoted_message);
   });
 
   it("leaves assistant turns to chat:done, which carries the richer row", () => {

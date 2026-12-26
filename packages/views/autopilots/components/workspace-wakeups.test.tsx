@@ -1,5 +1,6 @@
 import { beforeEach, expect, it, vi } from "vitest";
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { Toaster, toast } from "sonner";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
@@ -31,6 +32,7 @@ vi.mock("@multica/core/api", () => ({
 
 vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws" }));
 vi.mock("@multica/core/paths", () => ({
+  issueRouteRef: (issue: { id: string; identifier?: string | null }) => issue.identifier || issue.id,
   useWorkspacePaths: () => ({
     issueDetail: (id: string) => `/ws/issues/${id}`,
   }),
@@ -55,6 +57,11 @@ vi.mock("../../navigation", () => ({
     onAuxClick: () => {},
     onMouseEnter: () => {},
   }),
+}));
+vi.mock("./system-wakeup-defaults", () => ({
+  SystemWakeupDefaults: ({ onShowCustomized }: { onShowCustomized: () => void }) => (
+    <button onClick={onShowCustomized}>Issues with their own setting</button>
+  ),
 }));
 vi.mock("../../common/actor-avatar", () => ({ ActorAvatar: () => null }));
 vi.mock("../../common/task-transcript", () => ({
@@ -95,6 +102,7 @@ function mount() {
   );
 }
 beforeEach(() => {
+  toast.dismiss();
   queries = [];
   rowLinks.length = 0;
   rows = ["a", "b"].map((id) => ({
@@ -175,7 +183,7 @@ it("shows consumed running work separately from its off state and keeps transcri
   // A rule that is already off is not part of batch selection.
   expect(within(row).queryByRole("checkbox")).toBeNull();
   fireEvent.click(within(row).getByText("Issue a"));
-  expect(rowLinks).toEqual(["/ws/issues/issue-a"]);
+  expect(rowLinks).toEqual(["/ws/issues/DEV-a"]);
 });
 
 it("confirms batch consequences and retains only failed selections for retry", async () => {
@@ -191,7 +199,7 @@ it("confirms batch consequences and retains only failed selections for retry", a
   );
   fireEvent.click(screen.getByRole("button", { name: "Turn off selected" }));
   expect(
-    screen.getByText(/Dispatched runs will continue/),
+    screen.getByText(/Runs already in progress will continue/),
   ).toBeVisible();
   expect(disable).not.toHaveBeenCalled();
   fireEvent.click(
@@ -221,7 +229,7 @@ it("loads more in bounded pages and resets paging and selection on scope changes
     screen.getByRole("checkbox", { name: "Select DEV-a, Agent a" }),
   );
   // The scope is the header's title; its menu carries the counts.
-  await user.click(screen.getByRole("button", { name: "Waiting or executing" }));
+  await user.click(screen.getByRole("button", { name: "Waiting or running" }));
   await user.click(await screen.findByRole("menuitemradio", { name: /All wakeups\s*60/ }));
   await waitFor(() =>
     expect(queries.at(-1)).toMatchObject({
@@ -264,7 +272,7 @@ it("opens the shared prompt editor from a manageable row without loading all pro
   vi.mocked(api.editIssueWakeupInstruction).mockResolvedValue(undefined);
   second.can_manage = false;
   mount();
-  const buttons = await screen.findAllByRole("button", { name: "Edit prompt" });
+  const buttons = await screen.findAllByRole("button", { name: "Edit instructions" });
   expect(buttons[1]).toBeDisabled();
   expect(api.listIssueWakeups).not.toHaveBeenCalled();
   if (!buttons[0]) throw new Error("Missing edit button");
@@ -309,6 +317,42 @@ it("lists the sub-issue system rule with its source and turns it off per issue",
   await waitFor(() => expect(updateSystem).toHaveBeenCalledWith("parent", "child_done", { enabled: false }));
 });
 
+it("names a system rule that waits for delivery", async () => {
+  rows = [{ ...systemRow(), condition: { type: "children_done", timing: "delivered" } }];
+  mount();
+  expect(await screen.findByRole("row", { name: /Parent issue/ })).toHaveTextContent("When all sub-issues are delivered");
+});
+
+it("shows a system rule save failure after leaving the wakeup list", async () => {
+  let rejectRequest!: (error: Error) => void;
+  updateSystem.mockReset().mockReturnValueOnce(new Promise((_, reject) => { rejectRequest = reject; }));
+  rows = [systemRow()];
+  renderWithI18n(<Toaster />);
+  const view = mount();
+  const row = await screen.findByRole("row", { name: /Parent issue/ });
+  fireEvent.click(within(row).getByRole("switch"));
+  await waitFor(() => expect(updateSystem).toHaveBeenCalled());
+  view.unmount();
+
+  await act(async () => { rejectRequest(new Error("offline")); });
+
+  expect(await screen.findByText("Could not save the system rule.")).toBeVisible();
+});
+
+it("shows a disable failure after leaving the wakeup list", async () => {
+  let rejectRequest!: (error: Error) => void;
+  disable.mockReturnValueOnce(new Promise((_, reject) => { rejectRequest = reject; }));
+  renderWithI18n(<Toaster />);
+  const view = mount();
+  fireEvent.click(await screen.findByRole("switch", { name: "Wakeup for Agent a" }));
+  await waitFor(() => expect(disable).toHaveBeenCalled());
+  view.unmount();
+
+  await act(async () => { rejectRequest(new Error("offline")); });
+
+  expect(await screen.findByText("Could not turn off wakeup")).toBeVisible();
+});
+
 it("shows who created a rule and how often it ran this week", async () => {
   rows[0] = { ...rows[0]!, source: "agent", source_agent_id: "a", source_agent_name: "Emacs", created_by_name: "Jiayuan", runs_7d: 4 };
   mount();
@@ -330,6 +374,15 @@ it("filters by source from the header's filter menu and resets it", async () => 
   await user.click(screen.getByRole("button", { name: "Reset" }));
   await waitFor(() => expect(queries.at(-1)).toMatchObject({ source: "", scope: "active" }));
   expect(screen.queryByRole("button", { name: "Reset" })).toBeNull();
+});
+
+it("shows every system rule, turned-off ones included, from the default's customized count", async () => {
+  mount();
+  await screen.findByRole("row", { name: /Issue a/ });
+  fireEvent.click(screen.getByRole("button", { name: "Issues with their own setting" }));
+  await waitFor(() =>
+    expect(queries.at(-1)).toMatchObject({ scope: "all", kind: "all", source: "system", agent_id: "", offset: 0 }),
+  );
 });
 
 it("starts a new wakeup from the header", async () => {
@@ -413,4 +466,14 @@ it("keeps the empty list when only the current scope has no wakeups", async () =
   mount();
   expect(await screen.findByText("No matching wakeups")).toBeInTheDocument();
   expect(screen.queryByRole("region", { name: "Bring agents back at the right moment" })).toBeNull();
+});
+
+it("shows when a timed rule fires next, but not when a condition is checked next", async () => {
+  rows[0] = { ...rows[0]!, next_fire_at: "2099-01-01T09:00:00Z" };
+  rows[1] = { ...rows[1]!, kind: "every", interval_seconds: 3600, next_fire_at: "2099-01-01T09:00:00Z" };
+  mount();
+  const condition = await screen.findByRole("row", { name: /Issue a/ });
+  const timed = screen.getByRole("row", { name: /Issue b/ });
+  expect(within(timed).getByTitle(/2099/)).toBeVisible();
+  expect(within(condition).queryByTitle(/2099/)).toBeNull();
 });

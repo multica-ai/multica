@@ -34,7 +34,7 @@ func TestSendAttachments_ARevokeInTheDatabaseMidUploadStopsTheFileAndTheNotice(t
 	pool := twoReplicaDB(t)
 
 	// Fixtures delete in reverse creation order, so no teardown chain to keep
-	// in step (AGENTS.md Testing rules).
+	// in step.
 	f := dbfx.New(pool, "", "")
 	tag := uuidStringPub(mustTestUUID(t))[:8]
 	f.WorkspaceID = f.Workspace(t, "revoke "+tag, "revoke-"+tag)

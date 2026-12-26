@@ -115,6 +115,7 @@ describe("issue view defaults", () => {
       project: true,
       childProgress: true,
       labels: false,
+      pullRequests: false,
     });
   });
 
@@ -165,6 +166,58 @@ describe("issue view defaults", () => {
     expect(
       sortOptionsForView("list", "assignee").map((option) => option.value),
     ).not.toContain("position");
+    expect(
+      sortOptionsForView("list", "status", "none").map((option) => option.value),
+    ).not.toContain("position");
+    expect(
+      sortOptionsForView("list", "status", "status").map((option) => option.value),
+    ).toContain("position");
+  });
+
+  it("leaves manual order when list grouping switches to none and restores availability on status", () => {
+    store.getState().setViewMode("list");
+    store.getState().setSortBy("position");
+    expect(store.getState().sortBy).toBe("position");
+
+    store.getState().setListGrouping("none");
+    expect(store.getState().listGrouping).toBe("none");
+    expect(store.getState().sortBy).toBe("updated_at");
+    expect(store.getState().sortDirection).toBe("desc");
+
+    // Manual sort stays rejected while list is ungrouped.
+    store.getState().setSortBy("position");
+    expect(store.getState().sortBy).toBe("updated_at");
+
+    // Switching back to status grouping allows manual sort again.
+    store.getState().setListGrouping("status");
+    store.getState().setSortBy("position");
+    expect(store.getState().sortBy).toBe("position");
+  });
+
+  it("normalizes manual order when switching from board to an ungrouped list and sanitizes persisted listGrouping", () => {
+    store.getState().setListGrouping("none");
+    store.getState().setViewMode("board");
+    store.getState().setSortBy("position");
+    expect(store.getState().sortBy).toBe("position");
+
+    store.getState().setViewMode("list");
+    expect(store.getState().sortBy).toBe("updated_at");
+    expect(store.getState().sortDirection).toBe("desc");
+
+    const defaults = createStore<IssueViewState>()((set) => viewStoreSlice(set)).getState();
+    const invalidPersisted = mergeViewStatePersisted(
+      { viewMode: "list", listGrouping: "bogus" as unknown as "none" },
+      defaults,
+    );
+    expect(invalidPersisted.listGrouping).toBe("status");
+
+    const ungroupedManual = mergeViewStatePersisted(
+      { viewMode: "list", listGrouping: "none", sortBy: "position", sortDirection: "asc" },
+      defaults,
+    );
+    expect(ungroupedManual.listGrouping).toBe("none");
+    expect(ungroupedManual.sortBy).toBe("updated_at");
+    expect(ungroupedManual.sortDirection).toBe("desc");
   });
 });
 

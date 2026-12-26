@@ -10,13 +10,19 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/events"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util/secretbox"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
 func withVCSBox(t *testing.T) *secretbox.Box {
@@ -69,7 +75,7 @@ func cleanupVCS(ctx context.Context, issueID string) {
 	testPool.Exec(ctx, `DELETE FROM vcs_connection WHERE workspace_id = $1`, testWorkspaceID)
 	if issueID != "" {
 		testPool.Exec(ctx, `DELETE FROM activity_log WHERE issue_id = $1`, issueID)
-		testPool.Exec(ctx, `DELETE FROM issue WHERE id = $1`, issueID)
+		testPool.Exec(ctx, testutil.DeleteIssueByID, issueID)
 	}
 }
 
@@ -86,6 +92,24 @@ func newVCSIssue(t *testing.T, title string) IssueResponse {
 	var created IssueResponse
 	json.NewDecoder(w.Body).Decode(&created)
 	return created
+}
+
+// withVCSWebhookLookupBudget shortens the provider lookup budget for a test
+// whose provider stalls, so the lookup times out without the full wait.
+func withVCSWebhookLookupBudget(t *testing.T, budget time.Duration) {
+	t.Helper()
+	previous := vcsWebhookLookupBudget
+	vcsWebhookLookupBudget = budget
+	t.Cleanup(func() { vcsWebhookLookupBudget = previous })
+}
+
+// gitlabWithoutStats stands in for a GitLab instance that has no diff stats
+// for the merge request, so the stats lookup stays off the network.
+func gitlabWithoutStats(t *testing.T) string {
+	t.Helper()
+	srv := httptest.NewServer(http.NotFoundHandler())
+	t.Cleanup(srv.Close)
+	return srv.URL
 }
 
 func vcsWebhookReq(connID string, headers map[string]string, raw []byte) *http.Request {
@@ -392,60 +416,368 @@ func TestVCSWebhook_MergeMovesIssueLinkedEarlier(t *testing.T) {
 	}
 }
 
-// A redelivered older event must not rewrite the link a newer event already
-// set. The PR-upsert monotonic guard protects the PR row; this covers the link.
 func TestVCSWebhook_StaleEventDoesNotRewriteLink(t *testing.T) {
-	ctx := context.Background()
-	box := withVCSBox(t)
-	connID := seedVCSConnection(t, ctx, box, "forgejo", "https://forgejo.test")
-	issue := newVCSIssue(t, "Out-of-order link guard")
-	t.Cleanup(func() { cleanupVCS(ctx, issue.ID) })
+	const mergedAt = "2026-05-02T00:00:00Z"
+	for _, tc := range []struct {
+		name, action, state, updatedAt string
+	}{
+		{"older open", "opened", "open", "2026-05-01T00:00:00Z"},
+		{"same time closed", "closed", "closed", mergedAt},
+		{"same time open", "opened", "open", mergedAt},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			box := withVCSBox(t)
+			connID := seedVCSConnection(t, ctx, box, "forgejo", "https://forgejo.test")
+			issue := newVCSIssue(t, "Out-of-order link guard")
+			t.Cleanup(func() { cleanupVCS(ctx, issue.ID) })
 
-	fire := func(action, state string, merged bool, title, body, updatedAt string) {
-		raw, _ := json.Marshal(map[string]any{
-			"action": action,
-			"pull_request": map[string]any{
-				"number": 7, "html_url": "https://forgejo.test/acme/widget/pulls/7",
-				"title": title, "body": body, "state": state, "merged": merged,
-				"created_at": "2026-05-01T00:00:00Z", "updated_at": updatedAt,
-				"merged_at": "2026-05-02T00:00:00Z",
-				"head":      map[string]any{"ref": "wip", "sha": "abc"},
-				"user":      map[string]any{"username": "octo"},
-			},
-			"repository": map[string]any{"name": "widget", "owner": map[string]any{"username": "acme"}},
+			fire := func(action, state string, merged bool, title, body, updatedAt string) {
+				t.Helper()
+				pr := map[string]any{
+					"number": 7, "html_url": "https://forgejo.test/acme/widget/pulls/7",
+					"title": title, "body": body, "state": state, "merged": merged,
+					"created_at": "2026-05-01T00:00:00Z", "updated_at": updatedAt,
+					"head": map[string]any{"ref": "wip", "sha": "abc"},
+					"user": map[string]any{"username": "octo"},
+				}
+				if state == "closed" {
+					pr["closed_at"] = mergedAt
+				}
+				if merged {
+					pr["merged_at"] = mergedAt
+				}
+				raw, _ := json.Marshal(map[string]any{
+					"action": action, "pull_request": pr,
+					"repository": map[string]any{"name": "widget", "owner": map[string]any{"username": "acme"}},
+				})
+				w := httptest.NewRecorder()
+				testHandler.HandleVCSWebhook(w, vcsWebhookReq(connID, map[string]string{
+					"X-Gitea-Event": "pull_request", "X-Gitea-Signature": giteaSig(raw),
+				}, raw))
+				if w.Code != http.StatusAccepted {
+					t.Fatalf("%s event: %d %s", action, w.Code, w.Body.String())
+				}
+			}
+
+			checkMerged := func(title string) {
+				t.Helper()
+				rows, err := testHandler.Queries.ListVCSPullRequestsByIssue(ctx, parseUUID(issue.ID))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(rows) != 1 || rows[0].State != "merged" || rows[0].Title != title ||
+					!rows[0].MergedAt.Valid || !rows[0].MergedAt.Time.Equal(parseGHTimeRequired(mergedAt).Time) {
+					t.Fatalf("want one linked merged PR titled %q with original merge time, got %+v", title, rows)
+				}
+			}
+
+			claim := "Closes " + issue.Identifier
+			replay := func() {
+				body := "" // An open replay without a claim would unlink the issue.
+				if tc.state == "closed" {
+					body = claim
+				}
+				fire(tc.action, tc.state, false, "WIP", body, tc.updatedAt)
+			}
+
+			// The merge must win in either delivery order, even at the same timestamp.
+			replay()
+			fire("closed", "closed", true, "Fix login", claim, mergedAt)
+			if got := issueStatusForTest(t, issue.ID); got != "done" {
+				t.Fatalf("status after merge = %q, want done", got)
+			}
+			if _, err := testHandler.Queries.UpdateIssueStatus(ctx, db.UpdateIssueStatusParams{
+				ID: parseUUID(issue.ID), Status: "in_progress", WorkspaceID: parseUUID(testWorkspaceID),
+			}); err != nil {
+				t.Fatalf("reopen: %v", err)
+			}
+			replay()
+			checkMerged("Fix login")
+
+			fire("edited", "closed", true, "Fix session login", claim, mergedAt)
+			checkMerged("Fix session login")
+			fire("edited", "closed", true, "Fix expired sessions", claim, "2026-05-03T00:00:00Z")
+			checkMerged("Fix expired sessions")
+			if got := issueStatusForTest(t, issue.ID); got != "in_progress" {
+				t.Errorf("status after merged edits = %q, want in_progress", got)
+			}
 		})
-		w := httptest.NewRecorder()
-		testHandler.HandleVCSWebhook(w, vcsWebhookReq(connID, map[string]string{
-			"X-Gitea-Event": "pull_request", "X-Gitea-Signature": giteaSig(raw),
-		}, raw))
-		if w.Code != http.StatusAccepted {
-			t.Fatalf("%s event: %d %s", action, w.Code, w.Body.String())
+	}
+}
+
+func TestGitLabSystemHookRepoAllowed(t *testing.T) {
+	repos := []byte(`[{"url":"https://gitlab.test/acme/widget.git"},{"url":"git@gitlab.test:group/sub/widget.git"},{"url":"ssh://git@gitlab.test/group/sub/other.git"},{"url":"ssh://git@gitlab.test:2222/group/sub/ported.git"}]`)
+	for _, tc := range []struct {
+		instance, owner, name string
+		want                  bool
+	}{
+		{"https://gitlab.test", "acme", "widget", true},
+		{"https://gitlab.test", "other", "widget", false},
+		{"https://other.test", "acme", "widget", false},
+		{"https://gitlab.test", "acme", "widget-extra", false},
+		{"https://gitlab.test", "group/sub", "widget", true},
+		{"https://gitlab.test", "group/sub", "other", true},
+		{"https://gitlab.test", "group/sub", "ported", true},
+		{"https://gitlab.test:8443", "group/sub", "ported", true},
+		{"https://other.test", "group/sub", "ported", false},
+		{"https://gitlab.test:8443", "acme", "widget", false},
+	} {
+		if got := gitLabSystemHookRepoAllowed(repos, tc.instance, tc.owner, tc.name); got != tc.want {
+			t.Errorf("repo %s/%s on %s: got %v, want %v", tc.owner, tc.name, tc.instance, got, tc.want)
 		}
 	}
-
-	// Newer terminal event: merged with a real claim (Closes).
-	fire("closed", "closed", true, "Fix "+issue.Identifier, "Closes "+issue.Identifier, "2026-05-02T00:00:00Z")
-	// Older redelivered "opened" event: bare body mention, generic title/branch.
-	// Without the guard this would drop the link: an open PR that no longer
-	// claims the issue is unlinked.
-	fire("opened", "open", false, "WIP", "touches "+issue.Identifier, "2026-05-01T00:00:00Z")
-
-	var links int
-	testPool.QueryRow(ctx, `SELECT count(*) FROM issue_vcs_pull_request WHERE issue_id = $1`, issue.ID).Scan(&links)
-	if links != 1 {
-		t.Errorf("stale event rewrote the link: %d links, want 1", links)
+	if gitLabSystemHookRepoAllowed(nil, "https://gitlab.test", "acme", "widget") {
+		t.Error("workspace without configured repos must reject system hook")
 	}
-	// The PR row also stayed at the newer merged state.
-	rows, _ := testHandler.Queries.ListVCSPullRequestsByIssue(ctx, parseUUID(issue.ID))
-	if len(rows) != 1 || rows[0].State != "merged" {
-		t.Errorf("PR row regressed: %+v", rows)
+}
+
+func gitlabSystemHookPayload(t *testing.T, title, repo string) []byte {
+	t.Helper()
+	// Preserve the public GitLab 19.5.3-ee sample's nulls, timestamps and state fields.
+	raw, err := os.ReadFile("../integrations/vcs/testdata/gitlab-system-hook-merge.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		t.Fatal(err)
+	}
+	payload["project"].(map[string]any)["path_with_namespace"] = repo
+	attrs := payload["object_attributes"].(map[string]any)
+	attrs["title"] = title
+	attrs["url"] = "https://gitlab.test/" + repo + "/-/merge_requests/10"
+	raw, err = json.Marshal(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+func configureGitlabSystemHook(t *testing.T, instance, mergeStatus string) {
+	t.Helper()
+	ws, err := testHandler.Queries.GetWorkspace(context.Background(), parseUUID(testWorkspaceID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		dbfx.Exec(t, `UPDATE workspace SET repos = $1, settings = $2 WHERE id = $3`, ws.Repos, ws.Settings, testWorkspaceID)
+	})
+	repos, err := json.Marshal([]map[string]string{{"url": instance + "/acme/widget.git"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dbfx.Exec(t, `UPDATE workspace SET repos = $1, settings = jsonb_set(settings, '{pr_merge_status}', to_jsonb($2::text)) WHERE id = $3`, repos, mergeStatus, testWorkspaceID)
+}
+
+func TestVCSWebhook_SystemHookAuthorizationFailure(t *testing.T) {
+	// System hooks confirm repository access against the stored instance URL.
+	// These tests use an httptest server on loopback; production still rejects
+	// loopback/metadata instance addresses (GH #9439).
+	t.Cleanup(allowLoopbackVCSInstances(t))
+	for _, tc := range []struct {
+		name         string
+		status, want int
+		badToken     bool
+	}{
+		{"unauthorized", http.StatusUnauthorized, http.StatusAccepted, false},
+		{"forbidden", http.StatusForbidden, http.StatusAccepted, false},
+		{"not_found", http.StatusNotFound, http.StatusAccepted, false},
+		{"gitlab_unavailable", http.StatusInternalServerError, http.StatusServiceUnavailable, false},
+		{"gitlab_timeout", 0, http.StatusServiceUnavailable, false},
+		{"invalid_access_token", http.StatusOK, http.StatusInternalServerError, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			box := withVCSBox(t)
+			var lookups atomic.Int32
+			// A stalled GitLab ends the webhook's request once the lookup has
+			// reached it, rather than waiting out the lookup budget: a short
+			// budget would also have to cover the workspace read before the
+			// lookup. The diff stats timeout case covers the budget itself.
+			lookupReached := make(chan struct{})
+			reachLookup := sync.OnceFunc(func() { close(lookupReached) })
+			gitlab := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				lookups.Add(1)
+				if r.URL.EscapedPath() != "/api/v4/projects/acme%2Fwidget" || r.Header.Get("PRIVATE-TOKEN") != "tok" {
+					t.Error("project lookup must use the connection token and exact repository")
+				}
+				if tc.status == 0 {
+					reachLookup()
+					<-r.Context().Done()
+					return
+				}
+				w.WriteHeader(tc.status)
+			}))
+			defer gitlab.Close()
+			connID := seedVCSConnection(t, ctx, box, "gitlab", gitlab.URL)
+			issueID := dbfx.Issue(t, "Denied system hook", testutil.Cols{"status": "in_progress"})
+			t.Cleanup(func() { cleanupVCS(ctx, "") })
+			issue, err := testHandler.Queries.GetIssue(ctx, parseUUID(issueID))
+			if err != nil {
+				t.Fatal(err)
+			}
+			configureGitlabSystemHook(t, gitlab.URL, "done")
+			if tc.badToken {
+				dbfx.Exec(t, `UPDATE vcs_connection SET access_token_encrypted = 'invalid-ciphertext' WHERE id = $1`, connID)
+			}
+			h := *testHandler
+			h.Bus = events.New()
+			broadcasts := 0
+			h.Bus.SubscribeAll(func(events.Event) { broadcasts++ })
+			identifier := issueToResponse(issue, h.getIssuePrefix(ctx, issue.WorkspaceID)).Identifier
+			raw := gitlabSystemHookPayload(t, "Fix "+identifier, "acme/widget")
+			req := vcsWebhookReq(connID, map[string]string{
+				"X-Gitlab-Event": "System Hook", "X-Gitlab-Token": vcsTestSecret,
+			}, raw)
+			webhookCtx, endWebhook := context.WithCancel(req.Context())
+			defer endWebhook()
+			go func() {
+				select {
+				case <-lookupReached:
+					endWebhook()
+				case <-webhookCtx.Done():
+				}
+			}()
+			started := time.Now()
+			testutil.Call(t, h.HandleVCSWebhook, req.WithContext(webhookCtx)).Want(tc.want)
+			if tc.status == 0 && time.Since(started) > 7*time.Second {
+				t.Fatalf("authorization lookup exceeded its five-second budget: %s", time.Since(started))
+			}
+			if !tc.badToken && lookups.Load() != 1 {
+				t.Fatalf("project lookups = %d, want 1", lookups.Load())
+			}
+			if tc.badToken && lookups.Load() != 0 {
+				t.Fatalf("lookup with invalid token: %d", lookups.Load())
+			}
+			var stored, linked int
+			if err := testPool.QueryRow(ctx, `SELECT count(*) FROM vcs_pull_request WHERE connection_id = $1`, connID).Scan(&stored); err != nil {
+				t.Fatal(err)
+			}
+			if err := testPool.QueryRow(ctx, `SELECT count(*) FROM issue_vcs_pull_request WHERE issue_id = $1`, issueID).Scan(&linked); err != nil {
+				t.Fatal(err)
+			}
+			updated, err := testHandler.Queries.GetIssue(ctx, parseUUID(issueID))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if stored != 0 || linked != 0 || updated.Status != "in_progress" || broadcasts != 0 {
+				t.Fatalf("unauthorized side effects: stored=%d linked=%d status=%s broadcasts=%d", stored, linked, updated.Status, broadcasts)
+			}
+		})
+	}
+}
+
+func TestVCSWebhook_ProjectAndSystemHookDuplicateDelivery(t *testing.T) {
+	t.Cleanup(allowLoopbackVCSInstances(t))
+	for _, order := range [][]string{{"Merge Request Hook", "System Hook"}, {"System Hook", "Merge Request Hook"}} {
+		for _, target := range []string{"done", "none"} {
+			t.Run(order[0]+"/"+target, func(t *testing.T) {
+				ctx := context.Background()
+				box := withVCSBox(t)
+				gitlab := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					_, _ = w.Write([]byte(`{"path_with_namespace":"acme/widget"}`))
+				}))
+				defer gitlab.Close()
+				connID := seedVCSConnection(t, ctx, box, "gitlab", gitlab.URL)
+				issueID := dbfx.Issue(t, "Duplicate hook delivery", testutil.Cols{"status": "in_progress"})
+				t.Cleanup(func() { cleanupVCS(ctx, "") })
+				issue, err := testHandler.Queries.GetIssue(ctx, parseUUID(issueID))
+				if err != nil {
+					t.Fatal(err)
+				}
+				configureGitlabSystemHook(t, gitlab.URL, target)
+				h := *testHandler
+				h.Bus = events.New()
+				transitions := 0
+				h.Bus.Subscribe(protocol.EventIssueUpdated, func(e events.Event) {
+					if payload, ok := e.Payload.(map[string]any); ok && payload["status_changed"] == true {
+						transitions++
+					}
+				})
+				identifier := issueToResponse(issue, h.getIssuePrefix(ctx, issue.WorkspaceID)).Identifier
+				raw := gitlabSystemHookPayload(t, "Fix "+identifier, "acme/widget")
+				for _, event := range order {
+					testutil.Call(t, h.HandleVCSWebhook, vcsWebhookReq(connID, map[string]string{
+						"X-Gitlab-Event": event, "X-Gitlab-Token": vcsTestSecret,
+					}, raw)).Want(http.StatusAccepted)
+				}
+				rows, err := h.Queries.ListVCSPullRequestsByIssue(ctx, parseUUID(issueID))
+				if err != nil {
+					t.Fatal(err)
+				}
+				var stored, linked int
+				if err := testPool.QueryRow(ctx, `SELECT count(*) FROM vcs_pull_request WHERE connection_id = $1`, connID).Scan(&stored); err != nil {
+					t.Fatal(err)
+				}
+				if err := testPool.QueryRow(ctx, `SELECT count(*) FROM issue_vcs_pull_request WHERE issue_id = $1`, issueID).Scan(&linked); err != nil {
+					t.Fatal(err)
+				}
+				updated, err := h.Queries.GetIssue(ctx, parseUUID(issueID))
+				if err != nil {
+					t.Fatal(err)
+				}
+				wantStatus, wantTransitions := "done", 1
+				if target == "none" {
+					wantStatus, wantTransitions = "in_progress", 0
+				}
+				if len(rows) != 1 || stored != 1 || linked != 1 || updated.Status != wantStatus || transitions != wantTransitions {
+					t.Fatalf("rows=%+v stored=%d linked=%d status=%s transitions=%d; want one MR/link, status=%s transitions=%d", rows, stored, linked, updated.Status, transitions, wantStatus, wantTransitions)
+				}
+			})
+		}
+	}
+}
+
+func TestVCSWebhook_SystemHookOnlyMirrorsConfiguredRepos(t *testing.T) {
+	t.Cleanup(allowLoopbackVCSInstances(t))
+	ctx := context.Background()
+	box := withVCSBox(t)
+	gitlab := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.EscapedPath() != "/api/v4/projects/acme%2Fwidget" || r.Header.Get("PRIVATE-TOKEN") != "tok" {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		_, _ = w.Write([]byte(`{"path_with_namespace":"acme/widget"}`))
+	}))
+	defer gitlab.Close()
+	connID := seedVCSConnection(t, ctx, box, "gitlab", gitlab.URL)
+	issue := newVCSIssue(t, "System hook test")
+	t.Cleanup(func() { cleanupVCS(ctx, issue.ID) })
+	_, err := testPool.Exec(ctx, `UPDATE workspace SET repos = $1 WHERE id = $2`,
+		`[{"url":"`+gitlab.URL+`/acme/widget.git"}]`, testWorkspaceID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = testPool.Exec(context.Background(), `UPDATE workspace SET repos = '[]' WHERE id = $1`, testWorkspaceID)
+	})
+	for _, repo := range []string{"other/widget", "acme/widget"} {
+		raw := gitlabSystemHookPayload(t, issue.Identifier+" fix", repo)
+		w := httptest.NewRecorder()
+		testHandler.HandleVCSWebhook(w, vcsWebhookReq(connID, map[string]string{
+			"X-Gitlab-Event": "System Hook", "X-Gitlab-Token": vcsTestSecret,
+		}, raw))
+		if w.Code != http.StatusAccepted {
+			t.Fatalf("%s: status %d", repo, w.Code)
+		}
+		rows, err := testHandler.Queries.ListVCSPullRequestsByIssue(ctx, parseUUID(issue.ID))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if repo == "other/widget" && len(rows) != 0 {
+			t.Fatalf("unconfigured repo linked: %+v", rows)
+		}
+		if repo == "acme/widget" && (len(rows) != 1 || rows[0].State != "merged") {
+			t.Fatalf("configured repo not linked: %+v", rows)
+		}
 	}
 }
 
 func TestVCSWebhook_GitlabMergeRequest(t *testing.T) {
 	ctx := context.Background()
 	box := withVCSBox(t)
-	connID := seedVCSConnection(t, ctx, box, "gitlab", "https://gitlab.test")
+	connID := seedVCSConnection(t, ctx, box, "gitlab", gitlabWithoutStats(t))
 	issue := newVCSIssue(t, "GitLab MR test")
 	t.Cleanup(func() { cleanupVCS(ctx, issue.ID) })
 
@@ -482,6 +814,41 @@ func TestVCSWebhook_GitlabMergeRequest(t *testing.T) {
 	updated, _ := testHandler.Queries.GetIssue(ctx, parseUUID(issue.ID))
 	if updated.Status != "done" {
 		t.Errorf("expected issue done, got %q", updated.Status)
+	}
+}
+
+func TestVCSWebhook_GitlabPipelineWithSystemHook(t *testing.T) {
+	ctx := context.Background()
+	box := withVCSBox(t)
+	connID := seedVCSConnection(t, ctx, box, "gitlab", gitlabWithoutStats(t))
+	issueID := dbfx.Issue(t, "GitLab pipeline coexistence")
+	t.Cleanup(func() { cleanupVCS(ctx, "") })
+	issue, err := testHandler.Queries.GetIssue(ctx, parseUUID(issueID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	identifier := issueToResponse(issue, testHandler.getIssuePrefix(ctx, issue.WorkspaceID)).Identifier
+	raw := gitlabSystemHookPayload(t, "Fix "+identifier, "acme/widget")
+	testutil.Call(t, testHandler.HandleVCSWebhook, vcsWebhookReq(connID, map[string]string{
+		"X-Gitlab-Event": "Merge Request Hook", "X-Gitlab-Token": vcsTestSecret,
+	}, raw)).Want(http.StatusAccepted)
+
+	pipeline := []byte(`{"object_kind":"pipeline","object_attributes":{"sha":"2222222222222222222222222222222222222222","status":"success","finished_at":"2026-11-01T09:16:00Z"}}`)
+	for _, event := range []string{"System Hook", "Pipeline Hook"} {
+		testutil.Call(t, testHandler.HandleVCSWebhook, vcsWebhookReq(connID, map[string]string{
+			"X-Gitlab-Event": event, "X-Gitlab-Token": vcsTestSecret,
+		}, pipeline)).Want(http.StatusAccepted)
+		rows, err := testHandler.Queries.ListVCSPullRequestsByIssue(ctx, parseUUID(issueID))
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantChecks := int64(0)
+		if event == "Pipeline Hook" {
+			wantChecks = 1
+		}
+		if len(rows) != 1 || rows[0].ChecksTotal != wantChecks || rows[0].ChecksPassed != wantChecks {
+			t.Fatalf("%s: want %d passed checks, got %+v", event, wantChecks, rows)
+		}
 	}
 }
 

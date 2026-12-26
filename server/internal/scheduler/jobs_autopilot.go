@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"sync"
 	"time"
 
@@ -31,10 +32,10 @@ const ScopeKindAutopilotTrigger = "autopilot_trigger"
 const DefaultAutopilotScheduleTimezone = "UTC"
 
 // maxAutopilotScheduleLateness is the acceptance window for dispatching a
-// cron occurrence after its configured plan_time. Normal scheduler jitter is
-// tens of seconds; anything beyond this is a stale catch-up and should wait
-// for the next configured slot instead of firing at an arbitrary activation
-// time.
+// cron occurrence after it became due: its plan_time plus the trigger's
+// autopilotScheduleOffset. Normal tick lag is tens of seconds; anything beyond
+// this is a stale catch-up and should wait for the next configured slot
+// instead of firing at an arbitrary activation time.
 const maxAutopilotScheduleLateness = 5 * time.Minute
 
 // AutopilotScheduleDispatcher is the narrow contract this job needs
@@ -86,10 +87,15 @@ type AutopilotScheduleDispatcher interface {
 //     attempts < MaxAttempts lets the next tick steal the lease and
 //     re-enter dispatch — DispatchAutopilotForPlan's idempotent lookup
 //     then returns the already-created run rather than duplicating it.
+//
+// jitter spreads triggers that fire at minute 0 or 30: each one is
+// dispatched a fixed offset in [0, jitter) after its plan_time (see
+// autopilotScheduleOffset). Zero dispatches every trigger at its plan_time.
 func AutopilotScheduleDispatchJob(
 	pool *pgxpool.Pool,
 	queries *db.Queries,
 	dispatcher AutopilotScheduleDispatcher,
+	jitter time.Duration,
 ) JobSpec {
 	cache := newAutopilotScheduleCache()
 
@@ -114,19 +120,21 @@ func AutopilotScheduleDispatchJob(
 		// hook to every_plan semantics.
 		MaxPlansPerTick: 5,
 
-		Scopes:        autopilotScopes(pool, queries, cache),
-		PlansForScope: autopilotPlansForScope(cache),
-		Handler:       autopilotHandler(queries, dispatcher),
+		prefilterIdleScopes: true,
+		Scopes:              autopilotScopes(pool, queries, cache),
+		PlansForScope:       autopilotPlansForScope(cache, jitter),
+		Handler:             autopilotHandler(queries, dispatcher),
 	}
 }
 
 // autopilotTriggerConfig is the per-tick view of one trigger that the
 // planner hook needs (cron + timezone + bootstrap floor).
 type autopilotTriggerConfig struct {
-	TriggerID      string
-	CronExpression string
-	Timezone       string
-	CreatedAt      time.Time
+	TriggerID         string
+	CronExpression    string
+	Timezone          string
+	CreatedAt         time.Time
+	ScheduleChangedAt time.Time
 	// LastFiredAt is autopilot_trigger.last_fired_at; zero if the
 	// trigger has never fired (or under no scheduler so far). Used by
 	// the planner hook to anchor cold-start enumeration so that
@@ -134,6 +142,10 @@ type autopilotTriggerConfig struct {
 	// legacy goroutine pre-migration, or by a prior incarnation of
 	// this process pre-restart) are not replayed.
 	LastFiredAt time.Time
+	// QuietHours is the resolved effective quiet-hours window (per-autopilot
+	// override or workspace default). Scheduled occurrences inside quiet hours
+	// are deferred to the end of the quiet window instead of dropped.
+	QuietHours service.CheckinQuietHours
 }
 
 // autopilotScheduleCache holds the per-tick map of trigger configs.
@@ -203,12 +215,20 @@ func autopilotScopes(
 			if r.LastFiredAt.Valid {
 				lastFiredAt = r.LastFiredAt.Time.UTC()
 			}
+			var changedAt time.Time
+			if r.ScheduleChangedAt.Valid {
+				changedAt = r.ScheduleChangedAt.Time.UTC()
+			}
+			wsQuiet := service.ParseWorkspaceAutomationSettings(r.WorkspaceSettings).QuietHours
+			effQuiet, _ := service.ResolveEffectiveQuietHours(r.QuietHours, wsQuiet)
 			next[id] = autopilotTriggerConfig{
-				TriggerID:      id,
-				CronExpression: cron,
-				Timezone:       tz,
-				CreatedAt:      createdAt,
-				LastFiredAt:    lastFiredAt,
+				ScheduleChangedAt: changedAt,
+				TriggerID:         id,
+				CronExpression:    cron,
+				Timezone:          tz,
+				CreatedAt:         createdAt,
+				LastFiredAt:       lastFiredAt,
+				QuietHours:        effQuiet,
 			}
 			scopes = append(scopes, Scope{Kind: ScopeKindAutopilotTrigger, ID: id})
 		}
@@ -232,7 +252,13 @@ func autopilotScopes(
 // past the failed bucket and the occurrence would be lost — the
 // canonical bug from the #4444 review where a claim+crash sequence
 // could leak a scheduled occurrence (MUL-3551 acceptance ③).
-func autopilotPlansForScope(cache *autopilotScheduleCache) func(
+//
+// A trigger with a non-zero autopilotScheduleOffset is planned against a
+// clock that runs offset behind `now`: an occurrence becomes due offset
+// after its plan_time, and the lateness window is measured from then. The
+// returned plan_time is still the cron occurrence itself, so the
+// sys_cron_executions and autopilot_run idempotency keys do not change.
+func autopilotPlansForScope(cache *autopilotScheduleCache, jitter time.Duration) func(
 	ctx context.Context, scope Scope, now time.Time, latest LatestPlanInfo,
 ) ([]time.Time, error) {
 	return func(ctx context.Context, scope Scope, now time.Time, latest LatestPlanInfo) ([]time.Time, error) {
@@ -289,27 +315,82 @@ func autopilotPlansForScope(cache *autopilotScheduleCache) func(
 		default:
 			after = cfg.CreatedAt
 		}
+		// The current cron and timezone cannot create new occurrences before
+		// they took effect. Already claimed retries are handled above.
+		if cfg.ScheduleChangedAt.After(after) {
+			after = cfg.ScheduleChangedAt
+		}
+		dueBy := now.Add(-autopilotScheduleOffset(cfg.TriggerID, cfg.CronExpression, jitter))
 		// Enumerate only dispatchable history so the 1024-entry cap cannot
 		// hide recent occurrences after a long pause. Subtract 1ns because
 		// enumeration excludes `after`, but the lateness bound is inclusive.
-		if floor := now.Add(-maxAutopilotScheduleLateness); after.Before(floor) {
-			after = floor.Add(-time.Nanosecond)
+		windowFloor := dueBy.Add(-maxAutopilotScheduleLateness)
+		rawAfter := after
+		if rawAfter.Before(windowFloor) {
+			rawAfter = windowFloor.Add(-time.Nanosecond)
 		}
 
-		occs, err := service.NextOccurrencesUTC(cfg.CronExpression, cfg.Timezone, after, now)
+		occs, err := service.NextOccurrencesUTC(cfg.CronExpression, cfg.Timezone, rawAfter, dueBy)
 		if err != nil {
 			return nil, fmt.Errorf("autopilot plans: cron eval for trigger %s: %w", scope.ID, err)
 		}
-		if len(occs) == 0 {
-			return nil, nil
+
+		var latestDue time.Time
+		// CatchUpLatestOnly: pick the newest occurrence whose effective run
+		// time (after quiet-hours deferral) is due and strictly after `after`.
+		for i := len(occs) - 1; i >= 0; i-- {
+			eff := cfg.QuietHours.Next(occs[i])
+			if eff.After(dueBy) || !eff.After(after) || isAutopilotSchedulePlanStale(dueBy, eff) {
+				continue
+			}
+			latestDue = eff
+			break
 		}
-		// CatchUpLatestOnly: collapse missed fires to the most recent.
-		latestDue := occs[len(occs)-1]
-		if isAutopilotSchedulePlanStale(now, latestDue) {
+
+		// Quiet-hours deferral: if a quiet window ended within the lateness
+		// window [windowFloor, dueBy] and at least one raw cron occurrence fell
+		// inside that quiet window strictly after `after`, defer that backlog to
+		// a single catch-up run at the quiet window's end timestamp.
+		if cfg.QuietHours.Enabled {
+			if qStart, qEnd, ok := cfg.QuietHours.WindowEndingIn(windowFloor, dueBy); ok {
+				if qEnd.After(after) && !isAutopilotSchedulePlanStale(dueBy, qEnd) && (latestDue.IsZero() || qEnd.After(latestDue)) {
+					searchAfter := qStart.Add(-time.Nanosecond)
+					if after.After(searchAfter) {
+						searchAfter = after
+					}
+					firstOcc, err := service.NextOccurrenceAfterUTC(cfg.CronExpression, cfg.Timezone, searchAfter)
+					if err != nil {
+						return nil, fmt.Errorf("autopilot plans: quiet deferral eval for trigger %s: %w", scope.ID, err)
+					}
+					if !firstOcc.IsZero() && firstOcc.Before(qEnd) {
+						latestDue = qEnd
+					}
+				}
+			}
+		}
+
+		if latestDue.IsZero() {
 			return nil, nil
 		}
 		return []time.Time{latestDue}, nil
 	}
+}
+
+// autopilotScheduleOffset is how long after each cron occurrence a trigger
+// is dispatched (MUL-11402). Schedules are commonly written for minute 0 or 30
+// ("0 9 * * *", "*/30 * * * *"), so dispatching them exactly on time starts
+// all of their runs in the same scheduler tick. A trigger whose cron fires
+// at minute 0 or 30 gets an offset in [0, jitter) derived from its ID —
+// stable across ticks, restarts, and replicas — and every other trigger
+// keeps running on time, which leaves a minute other than 0 or 30 as the way
+// to ask for an exact start.
+func autopilotScheduleOffset(triggerID, cronExpr string, jitter time.Duration) time.Duration {
+	if jitter <= 0 || !service.CronFiresOnHourOrHalfHour(cronExpr) {
+		return 0
+	}
+	h := fnv.New64a()
+	_, _ = h.Write([]byte(triggerID))
+	return time.Duration(h.Sum64() % uint64(jitter))
 }
 
 func isAutopilotSchedulePlanStale(now, planTime time.Time) bool {
@@ -366,6 +447,28 @@ func autopilotHandler(
 			}}, nil
 		}
 
+		// Respect effective quiet hours (per-autopilot override or workspace default)
+		// as a race-condition guard when quiet hours are updated between scope-list
+		// and handler execution. Manual runs and webhook triggers are unaffected.
+		var wsQuiet *service.CheckinQuietHours
+		if ws, wsErr := queries.GetWorkspace(ctx, autopilot.WorkspaceID); wsErr == nil {
+			wsQuiet = service.ParseWorkspaceAutomationSettings(ws.Settings).QuietHours
+		}
+		effQuiet, _ := service.ResolveEffectiveQuietHours(autopilot.QuietHours, wsQuiet)
+		tz := DefaultAutopilotScheduleTimezone
+		if trigger.Timezone.Valid && trigger.Timezone.String != "" {
+			tz = trigger.Timezone.String
+		}
+		if quiet, quietEnd := effQuiet.Boundary(in.PlanTime); quiet {
+			_ = queries.SetTriggerNextRunOnly(ctx, db.SetTriggerNextRunOnlyParams{
+				ID:        trigger.ID,
+				NextRunAt: pgtype.Timestamptz{Time: quietEnd, Valid: !quietEnd.IsZero()},
+			})
+			return HandlerResult{RowsAffected: 0, Result: map[string]any{
+				"skipped_reason": "quiet_hours",
+			}}, nil
+		}
+
 		run, err := dispatcher.DispatchAutopilotForPlan(
 			ctx, autopilot, trigger.ID, "schedule", nil, in.PlanTime,
 		)
@@ -373,25 +476,12 @@ func autopilotHandler(
 			return HandlerResult{}, fmt.Errorf("dispatch for plan: %w", err)
 		}
 
-		// Advance the display-only next_run_at to the upcoming slot and
-		// bump last_fired_at in the same write, so the trigger UI stops
-		// showing a "next run" that has already fired (MUL-3749). The
-		// value stays on the app local clock — consistent with the trigger
-		// create/update display path — but is floored at the plan_time
-		// that just fired (see advancedNextRun), so a lagging app clock can
-		// never recompute the slot we just dispatched. Errors are not
-		// fatal: the canonical record is autopilot_run.created_at and the
-		// next dispatch refreshes the value regardless; on a cron/timezone
-		// parse failure we fall back to the last_fired_at-only bump so the
-		// fire is still recorded.
-		tz := DefaultAutopilotScheduleTimezone
-		if trigger.Timezone.Valid && trigger.Timezone.String != "" {
-			tz = trigger.Timezone.String
-		}
-		if next, ok := advancedNextRun(trigger.CronExpression.String, tz, in.PlanTime, time.Now()); ok {
+		if next, ok := advancedNextRunWithQuietHours(trigger.CronExpression.String, tz, in.PlanTime, time.Now(), effQuiet); ok {
+			// The zero time means the cron has no further occurrence the
+			// library can find; store NULL rather than year 0001.
 			_ = queries.AdvanceTriggerNextRun(ctx, db.AdvanceTriggerNextRunParams{
 				ID:        trigger.ID,
-				NextRunAt: pgtype.Timestamptz{Time: next, Valid: true},
+				NextRunAt: pgtype.Timestamptz{Time: next, Valid: !next.IsZero()},
 			})
 		} else {
 			_ = queries.TouchAutopilotTriggerFiredAt(ctx, trigger.ID)
@@ -423,6 +513,21 @@ func advancedNextRun(cronExpr, timezone string, planTime, now time.Time) (time.T
 		anchor = planTime
 	}
 	next, err := service.NextOccurrenceAfterUTC(cronExpr, timezone, anchor)
+	if err != nil {
+		return time.Time{}, false
+	}
+	return next, true
+}
+
+// advancedNextRunWithQuietHours computes the next effective run time after
+// max(now, planTime) using the same quiet-hours deferral rule as the scheduler
+// (any occurrence inside quiet hours defers to the end of that quiet window).
+func advancedNextRunWithQuietHours(cronExpr, timezone string, planTime, now time.Time, quietHours service.CheckinQuietHours) (time.Time, bool) {
+	anchor := now
+	if planTime.After(anchor) {
+		anchor = planTime
+	}
+	next, err := service.NextAutopilotRunAtUTC(cronExpr, timezone, anchor, quietHours)
 	if err != nil {
 		return time.Time{}, false
 	}

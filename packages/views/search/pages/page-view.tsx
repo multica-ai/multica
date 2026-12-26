@@ -1,6 +1,6 @@
 "use client";
 
-import type { DelegateActor, PalettePage } from "../types";
+import type { PalettePage } from "../types";
 import {
   IssueAssigneePage,
   IssueDueDatePage,
@@ -9,25 +9,17 @@ import {
   IssuePriorityPage,
   IssueProjectPage,
   IssueQuickActionPage,
+  IssueSnoozePage,
   IssueStatusPage,
 } from "./issue-pages";
 import {
   AgentAssignIssuePage,
   ChatProjectPage,
-  DelegateTargetPage,
   ProjectStatusPage,
   ThemePage,
 } from "./other-pages";
 
-export function PageView({
-  page,
-  query,
-  onDelegate,
-}: {
-  page: PalettePage;
-  query: string;
-  onDelegate: (actor: DelegateActor, prompt: string) => void;
-}) {
+export function PageView({ page, query }: { page: PalettePage; query: string }) {
   switch (page.type) {
     case "issue-status":
       return <IssueStatusPage target={page.target} query={query} />;
@@ -45,6 +37,8 @@ export function PageView({
       return <IssueParentPage target={page.target} query={query} />;
     case "issue-quick-action":
       return <IssueQuickActionPage issue={page.issue} query={query} />;
+    case "issue-snooze":
+      return <IssueSnoozePage issue={page.issue} query={query} />;
     case "theme":
       return <ThemePage query={query} />;
     case "project-status":
@@ -53,7 +47,5 @@ export function PageView({
       return <AgentAssignIssuePage agent={page.agent} query={query} />;
     case "chat-project":
       return <ChatProjectPage session={page.session} changeProject={page.changeProject} query={query} />;
-    case "delegate-target":
-      return <DelegateTargetPage query={query} onSubmit={(actor) => onDelegate(actor, page.prompt)} />;
   }
 }

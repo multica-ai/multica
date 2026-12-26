@@ -1,0 +1,1 @@
+DROP INDEX CONCURRENTLY IF EXISTS idx_pinned_item_user;

@@ -18,6 +18,7 @@ const draft = (): AgentDraft => ({
     { label: "Plan a release", prompt: "Plan the next release." },
   ],
   avatarUrl: "🚀",
+  defaultAvatarUrl: "/api/agent-avatars/v1/24.png",
   runtimeId: "runtime-1",
   model: "gpt-5.6-sol",
   thinkingLevel: "high",
@@ -29,6 +30,16 @@ const draft = (): AgentDraft => ({
 });
 
 describe("stored agent draft", () => {
+  it("restores the robot behind a manual override and ignores malformed suggestions", () => {
+    const saved = toStoredAgentDraft(draft(), null);
+    const restored = fromStoredAgentDraft(StoredAgentDraftSchema.parse(saved), "rt");
+    expect(restored.defaultAvatarUrl).toBe(draft().defaultAvatarUrl);
+    expect(restored.avatarUrl).toBe(draft().avatarUrl);
+    const invalid = StoredAgentDraftSchema.parse({ ...saved, default_avatar_url: 42 });
+    expect(invalid.default_avatar_url).toBeUndefined();
+    expect(invalid.name).toBe(saved.name);
+  });
+
   it("round-trips every editable field", () => {
     const original = draft();
     const restored = fromStoredAgentDraft(

@@ -37,6 +37,7 @@ var cursorModelPrices = buildCursorPrices([]struct {
 	{"grok-4.5", 2, 6, 0.5, 0},
 	{"grok-4.5-fast", 4, 18, 1, 0},
 
+	{"claude-opus-5-6", 4, 20, 0.2, 5},
 	{"claude-opus-5-5", 4, 20, 0.2, 5},
 	{"claude-opus-5-5-fast", 8, 40, 0.4, 10},
 	{"claude-opus-5", 5, 25, 0.5, 6.25},
@@ -47,8 +48,10 @@ var cursorModelPrices = buildCursorPrices([]struct {
 	{"claude-opus-4-7-fast", 30, 150, 3, 37.5},
 	{"claude-4.6-opus", 5, 25, 0.5, 6.25},
 	{"claude-4.5-opus", 5, 25, 0.5, 6.25},
+	{"claude-fable-5-2", 8, 40, 0.2, 10},
 	{"claude-fable-5-1", 10, 50, 0.25, 12.5},
 	{"claude-fable-5", 10, 50, 1, 12.5},
+	{"claude-sonnet-5-6", 2, 10, 0.1, 2.5},
 	{"claude-sonnet-5-5", 2, 10, 0.1, 2.5},
 	{"claude-sonnet-5", 2, 10, 0.2, 2.5},
 	{"claude-4.6-sonnet", 3, 15, 0.3, 3.75},
@@ -76,6 +79,8 @@ var cursorModelPrices = buildCursorPrices([]struct {
 	{"gpt-5-fast", 2.5, 20, 0.25, 0},
 	{"gpt-5-mini", 0.25, 2, 0.025, 0},
 	{"gemini-4-argon", 2, 10, 0.1, 0},
+	{"gemini-4-carbon", 4, 20, 0.2, 0},
+	{"gemini-4-hydrogen", 1.5, 7.5, 0.075, 0},
 	{"gemini-3.8-flash", 0.75, 3.75, 0.075, 0},
 	{"gemini-3.7-flash", 0.75, 3.75, 0.075, 0},
 	{"gemini-3.6-flash", 1.5, 7.5, 0.15, 0},
@@ -160,11 +165,15 @@ func priceForCursorModel(model string) (ModelPrice, bool) {
 }
 
 // PriceForRuntimeModel prices usage by the runtime provider that reported it.
-// Cursor bills its catalog at its own rates, so Cursor rows resolve through
-// cursorModelPrices; every other provider uses the vendor table.
+// Cursor rows resolve through cursorModelPrices (its own rates); Antigravity
+// rows go through priceForAntigravityModel (effort-suffixed ids); every other
+// provider uses the vendor table.
 func PriceForRuntimeModel(provider, model string) (ModelPrice, bool) {
 	if strings.EqualFold(strings.TrimSpace(provider), "cursor") {
 		return priceForCursorModel(model)
+	}
+	if strings.EqualFold(strings.TrimSpace(provider), "antigravity") {
+		return priceForAntigravityModel(model)
 	}
 	return PriceForModelAlias(model)
 }

@@ -61,12 +61,13 @@ export function ChatAddMenu({
         <DropdownMenuTrigger
           render={
             <IconButton
+              data-mc="chat-add"
               type="button"
               variant="ghost"
               size="icon-sm"
               disabled={disabled}
               label={t(($) => $.input.add_tooltip)}
-              className="rounded-full text-muted-foreground"
+              className="text-muted-foreground"
             >
               <Plus />
             </IconButton>

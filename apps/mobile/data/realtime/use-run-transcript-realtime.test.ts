@@ -37,7 +37,12 @@ function connect() {
   useRunTranscriptRealtime(issueId, taskId);
   const handlers = new Map<string, (payload: unknown) => void>();
   let reconnect = () => {};
+  const subscriptions = new Map<string, () => void>();
   const ws = {
+    subscribeTask: (id: string, onSubscribed: () => void) => {
+      subscriptions.set(id, onSubscribed);
+      return () => { subscriptions.delete(id); };
+    },
     on: (event: string, handler: (payload: unknown) => void) => {
       handlers.set(event, handler);
       return () => { handlers.delete(event); };
@@ -53,6 +58,7 @@ function connect() {
   return {
     emit: (event: string, payload: unknown) => { handlers.get(event)?.(payload); },
     reconnect: () => reconnect(),
+    subscriptions,
     cleanup,
   };
 }
@@ -98,6 +104,21 @@ describe("run transcript cache lifecycle", () => {
     expect(api.listTaskMessages).not.toHaveBeenCalled();
     observer.setOptions(runTranscriptMessagesOptions(taskId));
     await expectRows([1, 2]);
+  });
+
+  it("subscribes to the run while mounted and backfills once the subscription is confirmed", async () => {
+    const ws = connect();
+    open();
+    await expectRows([1]);
+    expect([...ws.subscriptions.keys()]).toEqual([taskId]);
+
+    // Written before the subscription took effect, so never sent here.
+    vi.mocked(api.listTaskMessages).mockResolvedValue([message(1), message(2)]);
+    ws.subscriptions.get(taskId)!();
+    await expectRows([1, 2]);
+
+    ws.cleanup();
+    expect(ws.subscriptions.size).toBe(0);
   });
 
   it("accepts the final flush after cancellation, in order and without duplicates", async () => {

@@ -1,19 +1,21 @@
-# Importing skills
+# Importing and editing skills
 
 Use this when the user already provided a skill URL, slug, or a clear intent to
-import a specific skill into the current Multica workspace. It does not help you
+import a specific skill into the current Multica workspace, or when you are
+changing the content of a skill that is already there. It does not help you
 decide WHICH skill the user needs — if they only described a capability and no
 URL is known, external search may produce candidates, but importing starts only
 once a URL or concrete target exists.
 
 - [The invariant](#the-invariant)
 - [Supported URL source families](#supported-url-source-families)
-- [Local archive import](#local-archive-import)
+- [Local archive or directory import](#local-archive-or-directory-import)
 - [Direct URL flow](#direct-url-flow)
 - [Additive add vs replace-all set](#additive-add-vs-replace-all-set)
 - [Reserved SKILL.md supporting file](#reserved-skillmd-supporting-file)
 - [Same-name conflicts: --on-conflict](#same-name-conflicts---on-conflict)
 - [Updating an already-imported skill](#updating-an-already-imported-skill)
+- [Editing a skill's content](#editing-a-skills-content)
 - [Reading a skill back](#reading-a-skill-back)
 - [Incorrect to correct](#incorrect-to-correct)
 
@@ -25,8 +27,9 @@ import endpoint. It accepts either a hosted URL or an uploaded local archive
 (`.skill` / `.zip`), driven by this CLI:
 
 ```bash
-multica skill import --url <url> --output json              # hosted source
-multica skill import --file <path-to.skill> --output json   # local archive
+multica skill import --url <url> --output json                # hosted source
+multica skill import --file <path-to.skill> --output json     # local archive
+multica skill import --dir <path-to-skill-dir> --output json  # local directory, packed by the CLI
 ```
 
 The CLI defaults to `--on-conflict fail`. A URL import sends:
@@ -37,9 +40,9 @@ Content-Type: application/json
 body: { "url": "<url>", "on_conflict": "fail" }
 ```
 
-A `--file` import hits the same route as `multipart/form-data` with a `file`
-part (the `.skill` / `.zip` bytes) and an `on_conflict` field. `--url` and
-`--file` are mutually exclusive; exactly one is required.
+A `--file` or `--dir` import hits the same route as `multipart/form-data` with
+a `file` part (the archive bytes) and an `on_conflict` field. Pass exactly one
+of `--url`, `--file`, or `--dir`.
 
 Do not finish with `npx skills add`. That installs into an external/local skill
 environment, not the Multica workspace DB, so Multica cannot manage or bind it.
@@ -68,7 +71,7 @@ supporting-file download to succeed before saving the bundle. A failed refresh
 leaves the existing content, supporting files, and agent-skill bindings unchanged;
 a failed listing is not treated as an empty directory.
 
-## Local archive import
+## Local archive or directory import
 
 `multica skill import --file <path> --output json` imports a skill from a local
 archive instead of a hosted URL. A `.skill` file is a standard zip — the format
@@ -88,8 +91,17 @@ skill folder works too. The server:
 - returns the same structured result envelope and honors the same
   `--on-conflict` strategies as URL imports.
 
-The upload itself is capped at 16 MiB (compressed). Any source that is not a
-local archive still goes through `--url`.
+The upload itself is capped at 16 MiB (compressed).
+
+`multica skill import --dir <path> --output json` imports a local skill
+directory: one with `SKILL.md` at its top level. The CLI packs it into a
+`<dir-name>.skill` archive and uploads it the same way, so everything above
+applies. While packing it skips `.git`, `node_modules`, `__MACOSX`,
+`.DS_Store`, `._*` files, symlinks, and binary or non-UTF-8 files, and it fails
+when `SKILL.md` is missing or the directory has more than 512 supporting files.
+
+Any source that is neither a local archive nor a local directory goes through
+`--url`.
 
 ## Direct URL flow
 
@@ -263,12 +275,42 @@ The success response is the plain skill-with-files shape (same as
 modes to report instead of retrying in a loop:
 
 - `422`: the skill has no refreshable provenance (created manually, imported
-  from a local archive, or copied from a local runtime). Re-import instead.
+  from a local archive or directory, or copied from a local runtime).
+  Re-import instead.
 - `409`: the upstream renamed the skill and another workspace skill already
   uses that name; nothing was changed.
 - `403`: caller is neither the creator nor a workspace admin.
 - `502` / `503` / `504` / `413`: upstream fetch failed (gone, unavailable,
   timed out, or now exceeds import caps); the skill is left untouched.
+
+## Editing a skill's content
+
+`multica skill update --content-file` and `multica skill files upsert` replace
+the whole SKILL.md body or the whole file. Workspace skills are shared, and
+another agent may be editing the same one: an update based on what you read a
+minute ago silently erases whatever they saved in between. Always edit from a
+revision:
+
+```bash
+multica skill get <skill-id> --with-content --output json   # note "revision"
+# edit the content you just read, then:
+multica skill update <skill-id> --content-file ./SKILL.md --base-revision <revision> --output json
+multica skill files upsert <skill-id> --path notes.md --content-file ./notes.md --base-revision <revision> --output json
+multica skill files delete <skill-id> <file-id> --base-revision <revision>
+```
+
+Every successful write to the skill or any of its files moves `revision` up by
+exactly one, so when you make several writes in a row, pass your previous
+`--base-revision` plus one to the next. If someone else saved in between, that
+next write conflicts, as it should. When the skill changed since `--base-revision`, the server
+answers `409` with `"code": "revision_conflict"` and the current
+`actual_revision`, and nothing is written. Run `multica skill get --with-content`
+again, merge your change into the latest content, and retry with the new
+revision. Do not drop `--base-revision` to force the write through: that is the
+overwrite the check exists to stop.
+
+Without `--base-revision` the commands keep their old last-write-wins behavior,
+for scripts written before skill revisions existed.
 
 ## Reading a skill back
 

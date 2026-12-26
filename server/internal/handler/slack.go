@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/multica-ai/multica/server/internal/integrations/slack"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -92,9 +93,10 @@ type RegisterSlackBYORequest struct {
 // RegisterSlackBYO (POST /api/workspaces/{id}/slack/install/byo?agent_id=…)
 // installs a user-supplied ("bring your own") Slack app for an agent, so several
 // agents can each have their own bot identity in the SAME Slack workspace.
-// Admin-only at the router. Unlike the hosted OAuth path this needs only the
-// at-rest key configured (SlackInstall != nil), NOT the hosted OAuth client
-// credentials — BYO is exactly the path for deployments without a hosted app.
+// Authorized per-agent via canManageAgent (the agent's owner OR a workspace
+// owner/admin). Unlike the hosted OAuth path this needs only the at-rest key
+// configured (SlackInstall != nil), NOT the hosted OAuth client credentials —
+// BYO is exactly the path for deployments without a hosted app.
 func (h *Handler) RegisterSlackBYO(w http.ResponseWriter, r *http.Request) {
 	if h.SlackInstall == nil {
 		writeFeatureDisabled(w, "slack_not_configured", "slack integration not enabled")
@@ -117,12 +119,17 @@ func (h *Handler) RegisterSlackBYO(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	// Ownership pre-check at the boundary so a wrong agent_id is a clear 404.
-	if _, err := h.Queries.GetAgentInWorkspace(r.Context(), db.GetAgentInWorkspaceParams{
+	// Resolve and authorize the target agent at the boundary so a wrong agent_id
+	// is a clear 404 and an unrelated member cannot connect a bot to it.
+	agent, err := h.Queries.GetAgentInWorkspace(r.Context(), db.GetAgentInWorkspaceParams{
 		ID:          agentUUID,
 		WorkspaceID: wsUUID,
-	}); err != nil {
+	})
+	if err != nil {
 		writeError(w, http.StatusNotFound, "agent not found in this workspace")
+		return
+	}
+	if !h.canManageAgent(w, r, agent) {
 		return
 	}
 	initiatorUUID, ok := parseUUIDOrBadRequest(w, userID, "user id")
@@ -143,6 +150,10 @@ func (h *Handler) RegisterSlackBYO(w http.ResponseWriter, r *http.Request) {
 	})
 	if err != nil {
 		switch {
+		case errors.Is(err, slack.ErrAgentNotFound):
+			writeError(w, http.StatusNotFound, "agent not found in this workspace")
+		case errors.Is(err, slack.ErrPermissionDenied):
+			writeError(w, http.StatusForbidden, "only the agent owner can manage this agent")
 		case errors.Is(err, slack.ErrInvalidBotToken), errors.Is(err, slack.ErrInvalidAppToken), errors.Is(err, slack.ErrTokenAppMismatch):
 			writeError(w, http.StatusBadRequest, err.Error())
 		case errors.Is(err, slack.ErrTeamOwnedBySameWorkspace):
@@ -177,8 +188,11 @@ func (h *Handler) publishSlackInstallationCreated(row db.ChannelInstallation, ac
 }
 
 // RevokeSlackInstallation (DELETE /api/workspaces/{id}/slack/installations/{installationId})
-// flips status to 'revoked'. Admin-only at the router. The row is preserved for
-// audit; a re-install (re-pasting the app's tokens) flips status back to 'active'.
+// flips status to 'revoked'. Authorized per-agent via canManageAgent (the bound
+// agent's owner OR a workspace owner/admin), falling back to workspace
+// owner/admin when the bound agent has been hard-deleted so orphaned rows remain
+// cleanable. The row is preserved for audit; a re-install (re-pasting the app's
+// tokens) flips status back to 'active'.
 func (h *Handler) RevokeSlackInstallation(w http.ResponseWriter, r *http.Request) {
 	if h.SlackInstall == nil {
 		writeFeatureDisabled(w, "slack_not_configured", "slack integration not configured")
@@ -198,12 +212,28 @@ func (h *Handler) RevokeSlackInstallation(w http.ResponseWriter, r *http.Request
 	}
 	// Workspace-scoped lookup so one workspace cannot revoke another's
 	// installation by guessing the UUID.
-	if _, err := h.SlackInstall.GetInWorkspace(r.Context(), instUUID, wsUUID); err != nil {
+	inst, err := h.SlackInstall.GetInWorkspace(r.Context(), instUUID, wsUUID)
+	if err != nil {
 		if errors.Is(err, slack.ErrInstallationNotFound) {
 			writeError(w, http.StatusNotFound, "slack installation not found")
 			return
 		}
 		writeError(w, http.StatusInternalServerError, "failed to load installation")
+		return
+	}
+	agent, agentErr := h.Queries.GetAgentInWorkspace(r.Context(), db.GetAgentInWorkspaceParams{
+		ID:          inst.AgentID,
+		WorkspaceID: wsUUID,
+	})
+	if agentErr != nil {
+		if !errors.Is(agentErr, pgx.ErrNoRows) {
+			writeError(w, http.StatusInternalServerError, "failed to load agent")
+			return
+		}
+		if _, ok := h.requireWorkspaceRole(w, r, uuidToString(wsUUID), "slack installation not found", "owner", "admin"); !ok {
+			return
+		}
+	} else if !h.canManageAgent(w, r, agent) {
 		return
 	}
 	if err := h.SlackInstall.Revoke(r.Context(), instUUID); err != nil {

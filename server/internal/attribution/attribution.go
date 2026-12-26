@@ -119,6 +119,9 @@ const (
 	// The dedicated chat_session_id column still exists for its own consumers;
 	// this makes the attribution UI's jump-to-evidence path uniform (MUL-4302 §2).
 	EvidenceChat EvidenceKind = "chat"
+	// EvidenceDocComment points at the doc discussion comment that started
+	// the run (MUL-9933).
+	EvidenceDocComment EvidenceKind = "doc_comment"
 )
 
 // TriggerKind enumerates every path that can enqueue a run. Kept as an explicit
@@ -137,6 +140,7 @@ const (
 	KindStageWakeup       TriggerKind = "stage_wakeup"
 	KindQuickCreate       TriggerKind = "quick_create"
 	KindChat              TriggerKind = "chat"
+	KindDocComment        TriggerKind = "doc_comment"
 	KindAutopilotSchedule TriggerKind = "autopilot_schedule"
 	KindAutopilotWebhook  TriggerKind = "autopilot_webhook"
 	KindAutopilotManual   TriggerKind = "autopilot_manual"
@@ -513,6 +517,30 @@ func DelegatedSubscriber(f SubscriptionFacts) (pgtype.UUID, string, bool) {
 	default:
 		return pgtype.UUID{}, "", false
 	}
+}
+
+// RequesterFacts are the already-fetched facts about one run, used to decide
+// whether the human it carries asked for its work (GetDelegatedSubscriptionFacts
+// with through_wakeups).
+type RequesterFacts struct {
+	Originator pgtype.UUID
+	// RootSource is the originator_source of the chain root behind the run.
+	RootSource Source
+	// RootMemberWakeup is true when that root is a wakeup a member registered
+	// themselves. Such a run is labelled trigger_owner like an autopilot's, but
+	// a person asked for it.
+	RootMemberWakeup bool
+}
+
+// HumanRequester resolves the member who asked for the work a run is doing.
+// The originator alone does not say so: an autopilot run carries whoever armed
+// its trigger, who lent authorization and is not waiting for a result
+// (MUL-11905). An unproven root is not a human request.
+func HumanRequester(f RequesterFacts) (pgtype.UUID, bool) {
+	if !f.Originator.Valid || (f.RootSource != SourceDirectHuman && !f.RootMemberWakeup) {
+		return pgtype.UUID{}, false
+	}
+	return f.Originator, true
 }
 
 // OwnerFallback degrades an UNATTRIBUTED result to owner_fallback (MUL-4302 §3.5):

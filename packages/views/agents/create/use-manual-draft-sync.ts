@@ -52,18 +52,25 @@ export function useManualDraftSync(options: {
 
   useEffect(() => {
     if (restored || !ready) return;
-    // Read at apply time rather than subscribing: this runs once, and a
-    // subscription would re-fire it on every keystroke's own write.
-    const persisted = useManualAgentDraftStore.getState().draft.byOwner[owner];
-    if (persisted) {
-      const stored = fromStoredAgentDraft(persisted.draft, persisted.runtimeId);
-      setDraft(
-        runtimeId && runtimeId !== stored.runtimeId
-          ? applyDraftRuntimeChange(stored, runtimeId)
-          : stored,
-      );
-    }
-    setRestored(true);
+    // On a cold load setCurrentWorkspace queues rehydration during render.
+    // A passive effect can still run first and save the empty form over it.
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (cancelled) return;
+      const persisted = useManualAgentDraftStore.getState().draft.byOwner[owner];
+      if (persisted) {
+        const stored = fromStoredAgentDraft(persisted.draft, persisted.runtimeId);
+        setDraft(
+          runtimeId && runtimeId !== stored.runtimeId
+            ? applyDraftRuntimeChange(stored, runtimeId)
+            : stored,
+        );
+      }
+      setRestored(true);
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [owner, ready, restored, runtimeId, setDraft]);
 
   useEffect(() => {

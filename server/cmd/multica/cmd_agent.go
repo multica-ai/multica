@@ -3,11 +3,14 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -26,7 +29,11 @@ var agentCmd = &cobra.Command{
 var agentListCmd = &cobra.Command{
 	Use:   "list",
 	Short: "List agents in the workspace",
-	RunE:  runAgentList,
+	Long: `List agents in the workspace.
+
+Rows leave out each agent's instructions and the descriptions of its skills.
+Use 'multica agent get <id>' to read them.`,
+	RunE: runAgentList,
 }
 
 var agentGetCmd = &cobra.Command{
@@ -66,8 +73,16 @@ var agentRestoreCmd = &cobra.Command{
 var agentTasksCmd = &cobra.Command{
 	Use:   "tasks <id>",
 	Short: "List runs for an agent",
-	Args:  exactArgs(1),
-	RunE:  runAgentTasks,
+	Long: `List an agent's runs, newest first.
+
+Rows do not carry a run's final output: with --output json, "result" is always
+null. For a run on an issue you can access, list that issue's runs with
+"multica issue runs <issue-id> --output json". A run with no issue, such as a
+chat run, has no command that returns its result;
+"multica issue run-messages <run-id>" takes the full run UUID and returns the
+run's messages.`,
+	Args: exactArgs(1),
+	RunE: runAgentTasks,
 }
 
 var agentAvatarCmd = &cobra.Command{
@@ -97,7 +112,7 @@ var agentEnvCmd = &cobra.Command{
 
 var agentEnvGetCmd = &cobra.Command{
 	Use:   "get <agent-id>",
-	Short: "Print an agent's custom_env as a JSON map (agent owner or workspace owner/admin; every call is recorded)",
+	Short: "Print an agent's custom_env as a JSON map, values masked as **** unless --show-values (agent owner or workspace owner/admin; every call is recorded)",
 	Args:  exactArgs(1),
 	RunE:  runAgentEnvGet,
 }
@@ -130,6 +145,13 @@ var agentSkillsAddCmd = &cobra.Command{
 	RunE:  runAgentSkillsAdd,
 }
 
+var agentSkillsRemoveCmd = &cobra.Command{
+	Use:   "remove <agent-id>",
+	Short: "Remove skills from an agent without touching its other assignments",
+	Args:  exactArgs(1),
+	RunE:  runAgentSkillsRemove,
+}
+
 func init() {
 	agentCmd.AddCommand(agentListCmd)
 	agentCmd.AddCommand(agentGetCmd)
@@ -145,6 +167,7 @@ func init() {
 	agentSkillsCmd.AddCommand(agentSkillsListCmd)
 	agentSkillsCmd.AddCommand(agentSkillsSetCmd)
 	agentSkillsCmd.AddCommand(agentSkillsAddCmd)
+	agentSkillsCmd.AddCommand(agentSkillsRemoveCmd)
 
 	agentEnvCmd.AddCommand(agentEnvGetCmd)
 	agentEnvCmd.AddCommand(agentEnvSetCmd)
@@ -160,6 +183,7 @@ func init() {
 	agentCreateCmd.Flags().String("name", "", "Agent name (required)")
 	agentCreateCmd.Flags().String("description", "", "Agent description")
 	agentCreateCmd.Flags().String("instructions", "", "Agent instructions")
+	agentCreateCmd.Flags().String("instructions-file", "", "Read agent instructions from a UTF-8 file (mutually exclusive with --instructions)")
 	agentCreateCmd.Flags().String("conversation-starters", "", "Conversation starters as a JSON array of {\"label\",\"prompt\"} objects (at most 3; label ≤80, prompt ≤4000). Shown above the Chat composer; selecting one fills the composer and does not start a run. Omit to default to none.")
 	agentCreateCmd.Flags().String("runtime-id", "", "Runtime ID (required)")
 	agentCreateCmd.Flags().String("runtime-config", "", "Runtime config as JSON string")
@@ -184,6 +208,7 @@ func init() {
 	agentUpdateCmd.Flags().String("name", "", "New name")
 	agentUpdateCmd.Flags().String("description", "", "New description")
 	agentUpdateCmd.Flags().String("instructions", "", "New instructions")
+	agentUpdateCmd.Flags().String("instructions-file", "", "Read new instructions from a UTF-8 file (mutually exclusive with --instructions)")
 	agentUpdateCmd.Flags().String("conversation-starters", "", "New conversation starters as a JSON array of {\"label\",\"prompt\"} objects (at most 3; label ≤80, prompt ≤4000). Pass '[]' to clear. Omit to leave the stored value unchanged.")
 	agentUpdateCmd.Flags().String("runtime-id", "", "New runtime ID")
 	agentUpdateCmd.Flags().String("runtime-config", "", "New runtime config as JSON string")
@@ -237,8 +262,13 @@ func init() {
 	agentSkillsAddCmd.Flags().StringSlice("skill-ids", nil, "Skill IDs to add (comma-separated)")
 	agentSkillsAddCmd.Flags().String("output", "json", "Output format: table or json")
 
+	// agent skills remove
+	agentSkillsRemoveCmd.Flags().StringSlice("skill-ids", nil, "Skill IDs to remove (comma-separated)")
+	agentSkillsRemoveCmd.Flags().String("output", "json", "Output format: table or json")
+
 	// agent env get
 	agentEnvGetCmd.Flags().String("output", "json", "Output format: json or table")
+	agentEnvGetCmd.Flags().Bool("show-values", false, "Print custom_env values in cleartext (default: mask them)")
 
 	// agent env set. Same three secret-safe input channels as `agent
 	// create` so scripts can keep secrets out of shell history. Mutual
@@ -247,6 +277,7 @@ func init() {
 	agentEnvSetCmd.Flags().Bool("custom-env-stdin", false, "Read the replacement custom_env JSON object from stdin. Keeps secrets out of shell history and 'ps'. Mutually exclusive with --custom-env and --custom-env-file.")
 	agentEnvSetCmd.Flags().String("custom-env-file", "", "Read the replacement custom_env JSON object from a file path (suggested mode: 0600). Mutually exclusive with --custom-env and --custom-env-stdin.")
 	agentEnvSetCmd.Flags().String("output", "json", "Output format: json or table")
+	agentEnvSetCmd.Flags().Bool("show-values", false, "Print custom_env values in cleartext (default: mask them)")
 }
 
 // resolveProfile returns the --profile flag value (empty string means default profile).
@@ -259,14 +290,16 @@ func newAPIClient(cmd *cobra.Command) (*cli.APIClient, error) {
 	taskContext := inDaemonManagedExecutionContext()
 	token := resolveToken(cmd)
 	if taskContext && !strings.HasPrefix(token, "mat_") {
+		if hint := replacedTaskTokenHint(token); hint != "" {
+			return nil, fmt.Errorf("agent execution context requires MULTICA_TOKEN to be a task-scoped mat_ token%s", hint)
+		}
 		// When the ONLY daemon signal is a workdir marker (no MULTICA_AGENT_ID /
-		// MULTICA_TASK_ID / MULTICA_DAEMON_PORT), the likeliest cause outside a
-		// real task is a leftover marker from a crashed daemon task in a
-		// local_directory. Name the exact file so a normal user can recover
-		// instead of hitting an opaque "requires mat_ token" error. Shares its
-		// wording with requireHumanLocalCommand: same cause, same remedy.
-		if markerPath := leftoverDaemonTaskMarkerPath(); markerPath != "" {
-			return nil, fmt.Errorf("agent execution context requires MULTICA_TOKEN to be a task-scoped mat_ token%s", leftoverMarkerSuffix(markerPath))
+		// MULTICA_TASK_ID / MULTICA_DAEMON_PORT), name the exact file and say
+		// whether it can be a leftover, instead of an opaque "requires mat_
+		// token" error. Shares its wording with requireHumanLocalCommand: same
+		// cause, same remedy.
+		if hint := taskMarkerHint(); hint != "" {
+			return nil, fmt.Errorf("agent execution context requires MULTICA_TOKEN to be a task-scoped mat_ token%s", hint)
 		}
 		return nil, fmt.Errorf("agent execution context requires MULTICA_TOKEN to be a task-scoped mat_ token%s", daemonPortOnlyContextHint())
 	}
@@ -401,6 +434,19 @@ func daemonPortOnlyContextHint() string {
 	return "; MULTICA_DAEMON_PORT is set without task identity — if this is a host or container startup shell, remove that variable and retry"
 }
 
+// replacedTaskTokenHint explains a task that holds a personal access token.
+// The daemon always injects a mat_ token next to MULTICA_TASK_ID, and an
+// agent's custom env cannot override MULTICA_*, so a mul_ token here was put
+// back after launch — typically by a secrets manager wrapping the runtime
+// command (`doppler run`) or a shell profile exporting MULTICA_TOKEN (#7666).
+// The hint names the prefix only, never the token.
+func replacedTaskTokenHint(token string) string {
+	if !strings.HasPrefix(token, "mul_") || strings.TrimSpace(os.Getenv("MULTICA_TASK_ID")) == "" {
+		return ""
+	}
+	return "; MULTICA_TOKEN holds a personal access token (mul_) although MULTICA_TASK_ID is set, so something between the daemon and this command replaced the task token — usually a secrets manager in the runtime's launch command or a shell profile exporting MULTICA_TOKEN. Let the daemon's MULTICA_* values win (Doppler: doppler run --preserve-env=MULTICA_TOKEN -- <agent command>); see https://multica.ai/docs/daemon-runtimes#secrets-managers"
+}
+
 // requireTaskLocalConfigRoot prevents daemon-managed subprocesses that lost
 // part of their injected environment from silently resolving Multica state
 // below the daemon owner's HOME. Commands that intentionally support task-local
@@ -415,8 +461,8 @@ func requireTaskLocalConfigRoot() error {
 		// too: a user hitting this one through `config show` or `auth status`
 		// is as stuck as one hitting the others, and "which command did you
 		// happen to run first" must not decide whether the error is actionable.
-		if markerPath := leftoverDaemonTaskMarkerPath(); markerPath != "" {
-			return fmt.Errorf("daemon-managed task requires a task-local Multica config root in %s%s", cli.TaskConfigRootEnv, leftoverMarkerSuffix(markerPath))
+		if hint := taskMarkerHint(); hint != "" {
+			return fmt.Errorf("daemon-managed task requires a task-local Multica config root in %s%s", cli.TaskConfigRootEnv, hint)
 		}
 		return fmt.Errorf("daemon-managed task requires a task-local Multica config root in %s%s", cli.TaskConfigRootEnv, daemonPortOnlyContextHint())
 	}
@@ -437,8 +483,8 @@ func requireHumanLocalCommand(command string) error {
 	// until someone deletes the file by hand (MUL-6132). Name it, so the user
 	// knows which file that is; the bare message below sends them to the source
 	// instead. Mirrors newAPIClient's leftover-marker handling.
-	if markerPath := leftoverDaemonTaskMarkerPath(); markerPath != "" {
-		return fmt.Errorf("%s is not available inside a daemon-managed task%s", command, leftoverMarkerSuffix(markerPath))
+	if hint := taskMarkerHint(); hint != "" {
+		return fmt.Errorf("%s is not available inside a daemon-managed task%s", command, hint)
 	}
 	return fmt.Errorf("%s is not available inside a daemon-managed task", command)
 }
@@ -455,6 +501,11 @@ func daemonTaskContextMarkerPath() string {
 	if err != nil {
 		return ""
 	}
+	return daemonTaskContextMarkerPathFrom(dir)
+}
+
+// daemonTaskContextMarkerPathFrom is daemonTaskContextMarkerPath starting at dir.
+func daemonTaskContextMarkerPathFrom(dir string) string {
 	for {
 		markerPath := filepath.Join(dir, execenv.TaskContextMarkerRelPath)
 		// Only a marker we can read AND whose managed_by matches counts as a
@@ -652,8 +703,10 @@ func runAgentCreate(cmd *cobra.Command, _ []string) error {
 	if v, _ := cmd.Flags().GetString("description"); v != "" {
 		body["description"] = v
 	}
-	if v, _ := cmd.Flags().GetString("instructions"); v != "" {
-		body["instructions"] = v
+	if instructions, ok, err := readInstructionsFlag(cmd); err != nil {
+		return err
+	} else if ok {
+		body["instructions"] = instructions
 	}
 	if err := applyConversationStartersFlag(cmd, body); err != nil {
 		return err
@@ -745,9 +798,10 @@ func runAgentUpdate(cmd *cobra.Command, args []string) error {
 		v, _ := cmd.Flags().GetString("description")
 		body["description"] = v
 	}
-	if cmd.Flags().Changed("instructions") {
-		v, _ := cmd.Flags().GetString("instructions")
-		body["instructions"] = v
+	if instructions, ok, err := readInstructionsFlag(cmd); err != nil {
+		return err
+	} else if ok {
+		body["instructions"] = instructions
 	}
 	if err := applyConversationStartersFlag(cmd, body); err != nil {
 		return err
@@ -1095,6 +1149,59 @@ func runAgentSkillsAdd(cmd *cobra.Command, args []string) error {
 	return printAgentSkillsMutationResult(cmd, args[0], result)
 }
 
+// runAgentSkillsRemove unbinds each given skill through the per-skill DELETE
+// endpoint, so assignments not named on the command line are left alone (unlike
+// `set`, which replaces the whole list). Removing a skill that is not assigned
+// is a no-op on the server. The output is the agent's skill list after the
+// last removal.
+func runAgentSkillsRemove(cmd *cobra.Command, args []string) error {
+	client, err := newAPIClient(cmd)
+	if err != nil {
+		return err
+	}
+
+	if !cmd.Flags().Changed("skill-ids") {
+		return fmt.Errorf("--skill-ids is required (comma-separated skill IDs)")
+	}
+	cleanIDs := cleanSkillIDsFlag(cmd)
+	if len(cleanIDs) == 0 {
+		return fmt.Errorf("--skill-ids must include at least one skill ID")
+	}
+
+	ctx, cancel := cli.APIContext(context.Background())
+	defer cancel()
+
+	var result json.RawMessage
+	for i, skillID := range cleanIDs {
+		path := "/api/agents/" + url.PathEscape(args[0]) + "/skills/" + url.PathEscape(skillID)
+		if err := client.DeleteJSONResponse(ctx, path, &result); err != nil {
+			return agentSkillsRemoveError(args[0], cleanIDs[:i], skillID, err)
+		}
+	}
+
+	return printAgentSkillsMutationResult(cmd, args[0], result)
+}
+
+// agentSkillsRemoveError names the skill that failed and the ones processed
+// before it. Without the user message, FormatError rebuilds the text from the
+// underlying HTTP or network error alone and the user cannot tell where the
+// loop stopped. Unwrap is kept, so the exit code is unchanged.
+//
+// A rejected task token gets no "check and retry" hint: its copy tells the
+// agent to stop (GH #7522), and another request could not succeed anyway.
+func agentSkillsRemoveError(agentID string, processed []string, failed string, err error) error {
+	msg := fmt.Sprintf("remove skill %s from agent: %s", failed, cli.UserMessage(err))
+	if len(processed) > 0 {
+		msg += fmt.Sprintf("\nAlready processed (not rolled back): %s.", strings.Join(processed, ", "))
+	}
+	var httpErr *cli.HTTPError
+	if errors.As(err, &httpErr) && httpErr.TaskScoped && httpErr.StatusCode == http.StatusUnauthorized {
+		return cli.WithUserMessage(msg, err)
+	}
+	msg += fmt.Sprintf("\nCheck the current list with `multica agent skills list %s` before retrying.", agentID)
+	return cli.WithUserMessage(msg, err)
+}
+
 func cleanSkillIDsFlag(cmd *cobra.Command) []string {
 	skillIDs, _ := cmd.Flags().GetStringSlice("skill-ids")
 	cleanIDs := make([]string, 0, len(skillIDs))
@@ -1139,9 +1246,10 @@ func printAgentSkillsMutationResult(cmd *cobra.Command, agentID string, result j
 // Agent env subcommands
 
 // runAgentEnvGet fetches the plaintext custom_env for a single agent
-// via the audited `/env` endpoint. The CLI prints raw JSON in JSON
-// mode and a key/value table otherwise; we never truncate or mask
-// values here — the security gate is on the server, not the printer.
+// via the audited `/env` endpoint. Values are masked in both output modes
+// unless --show-values is given: the secret-safe input channels keep secrets
+// off the command line, and printing them would put them straight back on
+// stdout.
 func runAgentEnvGet(cmd *cobra.Command, args []string) error {
 	client, err := newAPIClient(cmd)
 	if err != nil {
@@ -1157,18 +1265,43 @@ func runAgentEnvGet(cmd *cobra.Command, args []string) error {
 	}
 
 	output, _ := cmd.Flags().GetString("output")
+	reveal, _ := cmd.Flags().GetBool("show-values")
+	result := agentEnvForOutput(resp, reveal)
 	if output == "json" {
-		return cli.PrintJSON(os.Stdout, resp)
+		return cli.PrintJSON(os.Stdout, result)
 	}
 
 	headers := []string{"KEY", "VALUE"}
-	env, _ := resp["custom_env"].(map[string]any)
+	env, _ := result["custom_env"].(map[string]any)
 	rows := make([][]string, 0, len(env))
 	for k, v := range env {
 		rows = append(rows, []string{k, fmt.Sprintf("%v", v)})
 	}
 	cli.PrintTable(os.Stdout, headers, rows)
 	return nil
+}
+
+const agentEnvMaskedValue = "****"
+
+// agentEnvForOutput copies an /env response with every custom_env value
+// replaced by a fixed placeholder. The copy keeps the caller's response
+// intact, since runAgentEnvSet still reads it after printing.
+func agentEnvForOutput(resp map[string]any, reveal bool) map[string]any {
+	if reveal || resp == nil {
+		return resp
+	}
+	result := make(map[string]any, len(resp))
+	for key, value := range resp {
+		result[key] = value
+	}
+	if env, ok := result["custom_env"].(map[string]any); ok {
+		masked := make(map[string]any, len(env))
+		for key := range env {
+			masked[key] = agentEnvMaskedValue
+		}
+		result["custom_env"] = masked
+	}
+	return result
 }
 
 // runAgentEnvSet replaces an agent's custom_env wholesale via the
@@ -1190,6 +1323,7 @@ func runAgentEnvSet(cmd *cobra.Command, args []string) error {
 	if !ok {
 		return fmt.Errorf("specify the new env via --custom-env, --custom-env-stdin, or --custom-env-file (pass '{}' to clear)")
 	}
+	warnAgentEnvMaskedInput(os.Stderr, args[0], ce)
 
 	body := map[string]any{"custom_env": ce}
 
@@ -1202,13 +1336,34 @@ func runAgentEnvSet(cmd *cobra.Command, args []string) error {
 	}
 
 	output, _ := cmd.Flags().GetString("output")
+	reveal, _ := cmd.Flags().GetBool("show-values")
 	if output == "json" {
-		return cli.PrintJSON(os.Stdout, result)
+		return cli.PrintJSON(os.Stdout, agentEnvForOutput(result, reveal))
 	}
 
 	env, _ := result["custom_env"].(map[string]any)
 	fmt.Printf("Env updated for agent %s (%d keys)\n", args[0], len(env))
 	return nil
+}
+
+// warnAgentEnvMaskedInput flags **** values in an `env set` payload. The
+// server keeps the target agent's existing value for such a key and drops
+// the key when the agent has none, so piping masked `env get` output from
+// one agent into another succeeds while copying nothing. Only key names are
+// printed, never values.
+func warnAgentEnvMaskedInput(w io.Writer, agentID string, ce map[string]string) {
+	var keys []string
+	for k, v := range ce {
+		if v == agentEnvMaskedValue {
+			keys = append(keys, k)
+		}
+	}
+	if len(keys) == 0 {
+		return
+	}
+	sort.Strings(keys)
+	fmt.Fprintf(w, "Note: %s set to %s keep agent %s's existing value; keys that agent does not already have are dropped.\n", strings.Join(keys, ", "), agentEnvMaskedValue, agentID)
+	fmt.Fprintln(w, "To copy env from another agent, read it with 'multica agent env get <source-agent-id> --show-values'.")
 }
 
 // Helpers

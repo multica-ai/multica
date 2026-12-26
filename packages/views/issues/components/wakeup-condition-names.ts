@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { useWorkspaceId } from "@multica/core/hooks";
+import { useCurrentWorkspace } from "@multica/core/paths";
 import { labelListOptions } from "@multica/core/labels/queries";
 import { propertyListOptions } from "@multica/core/properties/queries";
 import { useActorName } from "@multica/core/workspace/hooks";
@@ -12,8 +12,9 @@ import { useStatusLabel } from "../utils/status-label";
  * properties and assignees. Reads the workspace catalogs issue pages already
  * load.
  */
-export function useConditionNames() {
-  const wsId = useWorkspaceId();
+export function useConditionNames(workspaceId?: string) {
+  const currentWorkspace = useCurrentWorkspace();
+  const wsId = workspaceId ?? currentWorkspace?.id ?? "";
   // Built-in statuses read in the viewer's language; custom ones by name.
   const statusLabel = useStatusLabel(wsId);
   const { data: labels = [] } = useQuery({ ...labelListOptions(wsId), enabled: !!wsId });

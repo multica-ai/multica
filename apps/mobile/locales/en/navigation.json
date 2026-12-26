@@ -25,14 +25,11 @@
     "mention": "Mention",
     "agents": "Agents",
     "pinned": "Pinned",
-    "switch_workspace": "Switch workspace",
     "new_issue": "New issue",
     "new_project": "New project",
     "edit_issue": "Edit issue",
     "edit_project": "Edit project",
-    "runs": "Runs",
     "execution_record": "Execution record",
-    "add_resource": "Add resource",
     "recent": "Recent"
   }
 }

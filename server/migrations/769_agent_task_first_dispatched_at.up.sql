@@ -1,0 +1,17 @@
+-- first_dispatched_at records when this claim generation was first handed to a
+-- runtime (GH #12028). dispatched_at cannot answer that: stale-dispatch reclaim
+-- refreshes it on every redelivery, because it is also the claim-generation
+-- fence for the finalize / requeue CAS. A task whose claim responses keep
+-- getting lost was therefore redelivered forever and never reached the
+-- dispatch timeout.
+--
+-- Set by ClaimAgentTask (queued -> dispatched) and cleared when a claim is
+-- returned to the queue; redelivery leaves it alone. Reclaim stops
+-- redelivering once it is older than the delivery window, and the sweeper fails
+-- such a task with a reason the user can see.
+--
+-- Nullable, no default: metadata-only ADD COLUMN, no table rewrite. NULL on rows
+-- dispatched before this migration means "unknown", and every reader treats it
+-- as "not capped" so those rows keep the old behavior. No index: the column is
+-- only read off dispatched rows already located by runtime_id + status.
+ALTER TABLE agent_task_queue ADD COLUMN IF NOT EXISTS first_dispatched_at TIMESTAMPTZ;

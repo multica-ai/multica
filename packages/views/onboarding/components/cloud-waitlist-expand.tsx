@@ -113,7 +113,7 @@ export function CloudWaitlistExpand({
 
       <div className="flex items-center justify-end">
         <Button size="lg" disabled={submitted || !canSubmit} onClick={submit}>
-          {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
+          {submitting && <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" />}
           {submitted ? (
             <>
               <Check className="h-4 w-4" />

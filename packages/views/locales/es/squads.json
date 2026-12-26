@@ -12,7 +12,12 @@
     },
     "no_matches": "Ningún squad coincide",
     "row_menu": "Acciones del squad",
-    "archive_action": "Archivar"
+    "archive_action": "Archivar",
+    "create_blank": "Crear squad vacío",
+    "create_blank_desc": "Empieza desde cero con agentes de este espacio de trabajo",
+    "import_action": "Importar squad",
+    "import_action_desc": "Desde un paquete .squad, carpeta o URL de GitHub",
+    "export_action": "Exportar squad"
   },
   "member_type": {
     "agent": "Agente",
@@ -27,13 +32,7 @@
     "success": "Squad archivado"
   },
   "name_editor": {
-    "title": "Renombrar squad",
-    "placeholder": "Nombre del squad",
-    "required": "El nombre es obligatorio",
-    "cancel": "Cancelar",
-    "save": "Guardar",
-    "saved": "Guardado",
-    "save_failed": "No se ha podido guardar"
+    "placeholder": "Nombre del squad"
   },
   "add_member_dialog": {
     "title": "Añadir miembro",
@@ -53,12 +52,9 @@
     "empty": "Añadir rol…",
     "placeholder": "Rol (p. ej., Revisor)"
   },
-  "description_dialog": {
-    "title": "Editar descripción",
-    "placeholder_empty": "Añadir una descripción",
-    "cancel": "Cancelar",
-    "responsibility_placeholder": "¿De qué es responsable este squad?",
-    "save": "Guardar"
+  "description_editor": {
+    "empty": "Añadir una descripción",
+    "placeholder": "¿De qué es responsable este squad?"
   },
   "members_tab": {
     "section_title": "Miembros",
@@ -87,6 +83,21 @@
     "visibility": "Visibilidad",
     "visibility_workspace": "Espacio de trabajo"
   },
+  "handoff": {
+    "section_title": "Colaboración",
+    "mode_leader_title": "El líder asigna",
+    "mode_leader_description": "Cada paso vuelve al líder, {{leader}}, que elige el siguiente. Es lo predeterminado en los squads existentes.",
+    "mode_direct_title": "Los miembros se pasan el trabajo",
+    "mode_direct_description": "El líder asigna el primer paso y atiende las excepciones. Cada miembro elige el siguiente paso; pasar a revisión o consultar a una persona ya no despierta al líder.",
+    "guard_rounds": "Idas y vueltas: hasta {{limit}} rondas",
+    "guard_daily": "Hasta {{limit}} traspasos por tarea al día",
+    "guard_failed": "Ejecución fallida → vuelve al líder",
+    "guard_no_next": "Sin siguiente paso → vuelve al líder",
+    "saved": "Modo de colaboración actualizado",
+    "brief_title": "Lo que reciben los miembros",
+    "brief_hint": "Se añade a cada ejecución en una tarea asignada a este squad",
+    "brief_empty": "Aún no hay agentes miembros"
+  },
   "toasts": {
     "member_added": "Miembro añadido",
     "member_add_failed": "No se ha podido añadir el miembro",
@@ -97,11 +108,12 @@
     "leader_updated": "Líder actualizado",
     "leader_update_failed": "No se ha podido actualizar el líder",
     "archive_failed": "No se ha podido archivar el squad",
-    "instructions_saved": "Instrucciones guardadas"
+    "instructions_saved": "Instrucciones guardadas",
+    "update_failed": "No se ha podido guardar"
   },
   "profile_card": {
     "unavailable": "Squad no disponible",
-    "detail_link": "Detalle →",
+    "detail_link": "Ver detalles →",
     "archived": "Archivado",
     "member_count_one": "{{count}} miembro",
     "member_count_other": "{{count}} miembros",
@@ -110,7 +122,7 @@
     "more_members_other": "+{{count}} más"
   },
   "instructions_tab": {
-    "description": "El líder lee estas instrucciones cada vez que trabaja en una tarea asignada a este squad.",
+    "description": "El líder y cada agente miembro leen estas instrucciones cada vez que trabajan en una tarea asignada a este squad.",
     "unsaved_changes": "Cambios sin guardar",
     "save_button": "Guardar",
     "placeholder": "p. ej., Empieza siempre escribiendo un test que falle. Prefiere commits pequeños y atómicos."
@@ -119,7 +131,6 @@
     "mine": "Mis squads",
     "all": "Todos los squads"
   },
-  "toolbar": {},
   "detail": {
     "assign_work": "Asignar trabajo",
     "copy_link": "Copiar enlace",
@@ -164,5 +175,70 @@
       "role_testing": "Pruebas",
       "role_product": "Producto"
     }
+  },
+  "export_dialog": {
+    "title": "Exportar {{name}}",
+    "description": "Exporta un paquete SQUAD.md portátil con los miembros seleccionados y sus skills vinculados.",
+    "members_label": "Miembros",
+    "selected_count": "{{selected}} / {{total}}",
+    "human_slot_default": "Revisor humano",
+    "human_slot_badge": "Plaza humana",
+    "human_slot_hint": "Exportado como rol",
+    "inaccessible_badge": "Restringido",
+    "skills_label": "Skills vinculados",
+    "skill_origin_link": "URL de origen",
+    "skill_origin_bundled": "Incluido",
+    "review_notice": "Las variables de entorno, configuraciones MCP, runtimes y correos de miembros se excluyen automáticamente. Los prompts, archivos de skill y URL de origen se exportan tal cual: revísalos o desmarca los miembros o skills con información sensible antes de compartir.",
+    "copy_to_workspace": "Copiar al espacio",
+    "copy_menu_hint": "Elige el espacio de destino",
+    "copy_same_workspace": "Duplicar en {{workspace}}",
+    "other_window_fallback": "Ese espacio de trabajo está abierto en otra ventana. Se descargó el paquete .squad para que puedas importarlo allí.",
+    "cancel": "Cancelar",
+    "download": "Descargar .squad",
+    "exporting": "Exportando...",
+    "load_failed": "No se pudo cargar la vista previa de exportación.",
+    "toast_downloaded": "Squad exportado",
+    "toast_failed": "No se pudo exportar el squad"
+  },
+  "import_dialog": {
+    "title": "Importar squad",
+    "description": "Entrega un paquete .squad, una carpeta o una URL de GitHub a un agente para reconstruir y adaptar el squad en este espacio de trabajo.",
+    "source_label": "Origen del squad",
+    "tab_local": "Paquete local",
+    "tab_github": "URL de GitHub",
+    "choose_archive": "Elegir .squad / .zip",
+    "choose_folder": "Elegir carpeta",
+    "packing_folder": "Empaquetando carpeta...",
+    "drop_hint": "Suelta un archivo .squad / .zip o una carpeta de squad aquí",
+    "replace_file": "Reemplazar",
+    "from_workspace": "desde {{workspace}}",
+    "file_count_one": "{{count}} archivo",
+    "file_count_other": "{{count}} archivos",
+    "github_hint": "Pega la URL de un repositorio o subcarpeta pública de GitHub con SQUAD.md.",
+    "agent_label": "Asignar a agente",
+    "agent_hint": "Lee el paquete y crea agentes, skills y el squad",
+    "select_agent": "Selecciona un agente",
+    "agent_online": "En línea",
+    "no_agents": "Aún no hay agentes con un runtime activo en este espacio de trabajo. Conecta un runtime y añade un agente primero.",
+    "no_online_agents": "No hay ningún agente en línea en este momento. Conecta primero un runtime para iniciar la importación.",
+    "connect_runtime_cta": "Abrir runtimes",
+    "customization_label": "Personalización",
+    "customization_hint": "Opcional",
+    "customization_placeholder": "p. ej., Adapta el squad a nuestro repo Go + Next.js, vincula los agentes a mi runtime local de Claude y omite el rol de BD",
+    "footer_hint": "Crea una tarea asignada al agente",
+    "cancel": "Cancelar",
+    "submit": "Iniciar importación",
+    "submitting": "Iniciando...",
+    "issue_title_prefix": "Importar squad",
+    "toast_created": "Tarea de importación creada",
+    "toast_failed": "No se pudo iniciar la importación del squad",
+    "error_missing_squad_md": "La carpeta seleccionada no contiene un archivo SQUAD.md.",
+    "error_empty": "El archivo o carpeta seleccionado está vacío.",
+    "error_too_large": "El paquete de squad supera el límite de 50 MB.",
+    "error_too_many_files": "La carpeta seleccionada contiene demasiados archivos (máximo 500).",
+    "error_invalid_extension": "Elige un paquete .squad o .zip.",
+    "error_unreadable": "No se pudieron leer los archivos seleccionados.",
+    "error_invalid_github_url": "Introduce una URL válida de repositorio de GitHub (p. ej., https://github.com/owner/repo).",
+    "error_github_url_credentials": "Elimina credenciales, tokens, parámetros de consulta o fragmentos de la URL de GitHub antes de importar."
   }
 }

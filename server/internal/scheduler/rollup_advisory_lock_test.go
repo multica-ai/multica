@@ -16,8 +16,8 @@ import (
 // rollback that follows — so a tick killed by a statement timeout, an operator
 // cancel, or pgx cancelling the query when the Go context is done handed its
 // pooled connection back to pgxpool still holding 4246. Every later tick then
-// lost pg_try_advisory_lock and reported "no work", and DeleteWorkspace —
-// which waits on pg_advisory_xact_lock(4246) — blocked forever.
+// lost pg_try_advisory_lock and reported "no work", so usage aggregation
+// stopped for good.
 //
 // The cancel is forced deterministically: another session holds the
 // rollup-state row the function updates first, so the tick blocks there long
@@ -108,12 +108,12 @@ func TestRollupTaskUsageHourlyDoesNotLeakAdvisoryLockOnCancel(t *testing.T) {
 		t.Fatalf("inspect advisory locks: %v", err)
 	}
 	if held {
-		t.Fatal("cancelled rollup tick leaked advisory lock 4246 — every later tick reports no work and DeleteWorkspace blocks forever (MUL-5983)")
+		t.Fatal("cancelled rollup tick leaked advisory lock 4246 — every later tick reports no work (MUL-5983)")
 	}
 
-	// And the lock must become available to the next waiter, which is what the
-	// workspace teardown actually needs. Bounded retry for the same reason as
-	// above: a delete test in the parallel binary may hold 4246 right now.
+	// And the lock must become available to the next waiter: the next tick or
+	// a backfill run. Bounded retry for the same reason as above: a delete
+	// test in the parallel binary may hold 4246 right now.
 	var acquired bool
 	deadline := time.Now().Add(5 * time.Second)
 	for {

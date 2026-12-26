@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"os"
@@ -11,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/multica-ai/multica/server/pkg/httptransport"
 )
 
 // Transfer-stall detection.
@@ -60,8 +63,8 @@ func StallTimeout() time.Duration {
 	if d, ok := durationFromEnv("MULTICA_HTTP_STALL_TIMEOUT"); ok {
 		return d
 	}
-	if _, ok := durationFromEnv("MULTICA_HTTP_TIMEOUT"); ok {
-		return httpTimeout()
+	if d, ok := durationFromEnv("MULTICA_HTTP_TIMEOUT"); ok {
+		return d
 	}
 	return defaultStallTimeout
 }
@@ -77,6 +80,11 @@ func TransferCeiling() time.Duration {
 	return ceiling
 }
 
+// maxTimeoutSeconds is the largest whole number of seconds that fits in a
+// time.Duration. A larger plain-seconds value would overflow and wrap, so it is
+// treated as invalid.
+const maxTimeoutSeconds = int64(math.MaxInt64 / int64(time.Second))
+
 // durationFromEnv parses a duration env var, accepting either a Go duration
 // string ("45s", "2m") or a plain integer number of seconds ("45"), matching
 // httpTimeout. It reports false for unset, empty, invalid, or non-positive
@@ -89,7 +97,7 @@ func durationFromEnv(name string) (time.Duration, bool) {
 	if d, err := time.ParseDuration(v); err == nil && d > 0 {
 		return d, true
 	}
-	if secs, err := strconv.Atoi(v); err == nil && secs > 0 {
+	if secs, err := strconv.ParseInt(v, 10, 64); err == nil && secs > 0 && secs <= maxTimeoutSeconds {
 		return time.Duration(secs) * time.Second, true
 	}
 	return 0, false
@@ -141,6 +149,8 @@ func NewStallAwareHTTPClient() *http.Client {
 		// Covers the phase the body guard cannot see: connected, request
 		// sent, server never replies.
 		ResponseHeaderTimeout: idle,
+		// nil unless MULTICA_CA_BUNDLE / SSL_CERT_FILE add trust roots.
+		TLSClientConfig: httptransport.TLSClientConfig(),
 	}
 	return &http.Client{
 		Transport: &stallGuardTransport{base: base, idle: idle},

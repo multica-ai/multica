@@ -1,14 +1,12 @@
 "use client";
 
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
-import { cn } from "@multica/ui/lib/utils";
 
 import { useState, useCallback, useMemo, useEffect, useRef, memo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   DndContext,
   DragOverlay,
-  PointerSensor,
   useSensor,
   useSensors,
   type DragStartEvent,
@@ -28,7 +26,7 @@ import { useViewStore } from "@multica/core/issues/stores/view-store-context";
 import { propertyIdFromViewKey } from "@multica/core/issues/stores/view-store";
 import { propertyListOptions, useSetIssueProperty, useUnsetIssueProperty } from "@multica/core/properties";
 import { useWorkspaceId } from "@multica/core/hooks";
-import type { IssueGrouping } from "@multica/core/issues/stores/view-store";
+import type { IssueGrouping, StaticSortField } from "@multica/core/issues/stores/view-store";
 import { useActorName } from "@multica/core/workspace/hooks";
 import { BoardColumn, BOARD_CARD_WIDTH, type BoardColumnGroup } from "./board-column";
 import { BoardWorkflowContext, type BoardWorkflowContextValue } from "./board-workflow-context";
@@ -56,9 +54,12 @@ import type {
   IssueGroupBranches,
   IssueGroupPageState,
 } from "../surface/use-issue-group-branches";
+import { SORT_LABEL_KEY } from "../utils/sort-label";
 import { useDragSettle } from "./use-drag-settle";
+import { createIssueDropAnimation, ISSUE_DRAG_OVERLAY_CLASS } from "./drag-drop-animation";
 import { useIssuePeekActions } from "../surface/peek-context";
 import { useBoardDragPan } from "./use-board-drag-pan";
+import { useRestoredScrollRef } from "../../platform";
 import { useT } from "../../i18n";
 import {
   type DragMoveUpdates,
@@ -74,6 +75,7 @@ import {
   getMoveUpdates,
   propertyGroupId,
   projectGroupId,
+  IssueCardPointerSensor,
 } from "../utils/drag-utils";
 import { useStatusLabel } from "../utils/status-label";
 
@@ -276,7 +278,7 @@ function BoardViewImpl({
   projectMap?: Map<string, Project>;
   /** When set, the per-column "+" pre-fills the project on the create form. */
   projectId?: string;
-  onCreateIssue?: (defaults: IssueCreateDefaults) => void;
+  onCreateIssue?: ((defaults: IssueCreateDefaults) => void) | null;
   statusPagination?: IssueStatusPagination;
   groupBranches?: IssueGroupBranches;
 }) {
@@ -335,13 +337,12 @@ function BoardViewImpl({
     },
     [setIssuePropertyMutation, t, unsetIssuePropertyMutation],
   );
-  const sortFieldKey = sortBy === "created_at" ? "created" : sortBy;
   const sortPropertyId = propertyIdFromViewKey(sortBy);
   const sortLabel = sortBy !== "position"
     ? t(($) => $.board.ordered_by, {
         field: sortPropertyId
           ? workspaceProperties.find((p) => p.id === sortPropertyId)?.name ?? ""
-          : t(($) => $.display[`sort_${sortFieldKey}` as keyof typeof $.display]),
+          : t(($) => $.display[SORT_LABEL_KEY[sortBy as StaticSortField]]),
       })
     : null;
   const { getActorName } = useActorName();
@@ -483,6 +484,8 @@ function BoardViewImpl({
 
   // --- Drag state ---
   const [activeIssue, setActiveIssue] = useState<Issue | null>(null);
+  const skipDropAnimationRef = useRef(false);
+  const dropAnimation = useMemo(() => createIssueDropAnimation(skipDropAnimationRef), []);
   const [pendingHandoff, setPendingHandoff] = useState<{
     issue: Issue;
     status: IssueStatus;
@@ -536,27 +539,24 @@ function BoardViewImpl({
     }),
     [activeHandlerLabel, activeIssue?.status, activeProject, activeStatusWorkflow, activeWorkflow, scopeProject, t, workflows],
   );
-  // Shared drag/settle primitive: owns the local column mirror, the
-  // dragging/settling locks, the post-move animation-frame throttle, and the
-  // settle callback. Shared with list-view (and swimlane) so the surfaces
-  // can't drift apart. Local columns follow TQ between drags via the resync
-  // effect below; during a drag/settle they are frozen by the locks.
+  // Shared drag/settle primitive (see use-drag-settle) — derives columns
+  // synchronously from TQ between drags; during a drag/settle they stay
+  // frozen by the locks.
+  const derivedColumns = useMemo(
+    () => buildColumns(groupedIssues, groups, grouping, groupingOptionIds),
+    [groupedIssues, groups, grouping, groupingOptionIds],
+  );
   const {
     columns,
     setColumns,
+    clearColumns,
+    beginDrag,
     columnsRef,
     isDraggingRef,
     isSettlingRef,
     recentlyMovedRef,
-    settleVersion,
     beginSettle,
-  } = useDragSettle(() => buildColumns(groupedIssues, groups, grouping, groupingOptionIds));
-
-  useEffect(() => {
-    if (!isDraggingRef.current && !isSettlingRef.current) {
-      setColumns(buildColumns(groupedIssues, groups, grouping, groupingOptionIds));
-    }
-  }, [groupedIssues, groups, grouping, groupingOptionIds, settleVersion, setColumns, isDraggingRef, isSettlingRef]);
+  } = useDragSettle(derivedColumns);
 
   // --- Issue map ---
   // Frozen during drag so BoardColumn/DraggableBoardCard props stay
@@ -573,7 +573,7 @@ function BoardViewImpl({
   }
 
   const sensors = useSensors(
-    useSensor(PointerSensor, {
+    useSensor(IssueCardPointerSensor, {
       activationConstraint: { distance: 5 },
     })
   );
@@ -588,14 +588,25 @@ function BoardViewImpl({
   // #6700: drag empty board background with the left button to pan horizontally
   // (Trello/Linear). Card drags start on `[data-board-card]` and are ignored.
   const pan = useBoardDragPan<HTMLDivElement>();
+  // Tab-session scroll restoration (MUL-4741) for the horizontal column
+  // strip; each column's own vertical offset is restored by BoardColumn.
+  const restoreScrollRef = useRestoredScrollRef("board");
+  const attachScroller = useCallback(
+    (el: HTMLDivElement | null) => {
+      pan.ref.current = el;
+      restoreScrollRef(el);
+    },
+    [pan.ref, restoreScrollRef],
+  );
 
   const handleDragStart = useCallback(
     (event: DragStartEvent) => {
-      isDraggingRef.current = true;
+      skipDropAnimationRef.current = false;
+      beginDrag();
       const issue = issueMapRef.current.get(event.active.id as string) ?? null;
       setActiveIssue(issue);
     },
-    [isDraggingRef],
+    [beginDrag],
   );
 
   const handleDragOver = useCallback(
@@ -641,8 +652,10 @@ function BoardViewImpl({
       isDraggingRef.current = false;
       setActiveIssue(null);
 
-      const resetColumns = () =>
-        setColumns(buildColumns(groupedIssues, groups, grouping, groupingOptionIds));
+      const resetColumns = () => {
+        skipDropAnimationRef.current = true;
+        clearColumns();
+      };
 
       if (!over) {
         resetColumns();
@@ -812,7 +825,7 @@ function BoardViewImpl({
       );
       applyPropertyGroupValue(finalGroup, activeId);
     },
-    [groupedIssues, groups, grouping, groupingOptionIds, onMoveIssue, groupIds, groupMap, sortBy, beginSettle, columnsRef, isDraggingRef, setColumns, applyPropertyGroupValue, catalog, labelOf, t, workflowOfIssue, statusWorkflowOfIssue],
+    [onMoveIssue, groupIds, groupMap, sortBy, beginSettle, clearColumns, columnsRef, isDraggingRef, setColumns, applyPropertyGroupValue, catalog, labelOf, t, workflowOfIssue, statusWorkflowOfIssue],
   );
 
   // An aborted drag (pointercancel, window resize, tab hide, Escape) fires
@@ -820,10 +833,11 @@ function BoardViewImpl({
   // column mirror resyncing with the cache afterwards — see the same handler in
   // list-view for the touch path that makes this routine (MUL-6240).
   const handleDragCancel = useCallback(() => {
+    skipDropAnimationRef.current = true;
     isDraggingRef.current = false;
     setActiveIssue(null);
-    setColumns(buildColumns(groupedIssues, groups, grouping, groupingOptionIds));
-  }, [groupedIssues, groups, grouping, groupingOptionIds, setColumns, isDraggingRef]);
+    clearColumns();
+  }, [clearColumns, isDraggingRef]);
 
   return (
     <BoardWorkflowContext.Provider value={boardWorkflow}>
@@ -836,19 +850,15 @@ function BoardViewImpl({
       onDragCancel={handleDragCancel}
     >
       <div
-        ref={pan.ref}
+        ref={attachScroller}
         onPointerDown={pan.onPointerDown}
         onPointerMove={pan.onPointerMove}
         onPointerUp={pan.onPointerUp}
         onPointerCancel={pan.onPointerCancel}
         onLostPointerCapture={pan.onLostPointerCapture}
         data-board-scroller=""
-        className={cn(
-          "flex flex-1 min-h-0 gap-4 overflow-x-auto p-2",
-          // While a side peek is open, a trailing spacer as wide as the panel
-          // lets every column scroll clear of it (IssuePeekHost).
-          "group-data-[peek-open]/peek:after:w-(--issue-peek-width) group-data-[peek-open]/peek:after:shrink-0 group-data-[peek-open]/peek:after:content-['']",
-        )}
+        data-tab-scroll-root="board"
+        className="flex flex-1 min-h-0 gap-4 overflow-x-auto p-2"
       >
         {groups.length === 0 ? (
           groupBranches?.isError ? (
@@ -920,9 +930,13 @@ function BoardViewImpl({
         )}
       </div>
 
-      <DragOverlay dropAnimation={null}>
+      <DragOverlay dropAnimation={dropAnimation}>
         {activeIssue ? (
-          <div style={{ width: BOARD_CARD_WIDTH }} className="rotate-1 cursor-grabbing opacity-90 shadow-lg shadow-black/10">
+          <div
+            data-slot="issue-drag-overlay"
+            style={{ width: BOARD_CARD_WIDTH }}
+            className={ISSUE_DRAG_OVERLAY_CLASS}
+          >
             <BoardCardContent
               issue={activeIssue}
               childProgress={childProgressMap.get(activeIssue.id)}
@@ -978,7 +992,7 @@ const ServerPaginatedBoardColumn = memo(function ServerPaginatedBoardColumn({
   projectMap?: Map<string, Project>;
   page?: IssueStatusPageState | IssueGroupPageState;
   projectId?: string;
-  onCreateIssue?: (defaults: IssueCreateDefaults) => void;
+  onCreateIssue?: ((defaults: IssueCreateDefaults) => void) | null;
   sortLabel?: string | null;
 }) {
   const footer = page ? (
@@ -999,6 +1013,7 @@ const ServerPaginatedBoardColumn = memo(function ServerPaginatedBoardColumn({
       childProgressMap={childProgressMap}
       projectMap={projectMap}
       totalCount={page?.total ?? group.totalCount}
+      isLoading={page?.isLoading}
       projectId={projectId}
       onCreateIssue={onCreateIssue}
       sortLabel={sortLabel}

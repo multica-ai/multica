@@ -7,13 +7,16 @@ import (
 	"errors"
 	"fmt"
 	"hash/fnv"
+	"io"
 	"log/slog"
 	"math/rand"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"sort"
 	"strconv"
@@ -29,11 +32,13 @@ import (
 
 	"github.com/multica-ai/multica/server/internal/cli"
 	"github.com/multica-ai/multica/server/internal/daemon/execenv"
+	"github.com/multica-ai/multica/server/internal/daemon/localenv"
 	"github.com/multica-ai/multica/server/internal/daemon/repocache"
 	"github.com/multica-ai/multica/server/internal/selfexec"
 	"github.com/multica-ai/multica/server/internal/util"
 	"github.com/multica-ai/multica/server/pkg/agent"
 	"github.com/multica-ai/multica/server/pkg/awakeclock"
+	"github.com/multica-ai/multica/server/pkg/httptransport"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 	"github.com/multica-ai/multica/server/pkg/redact"
 	"github.com/multica-ai/multica/server/pkg/skillbundle"
@@ -57,6 +62,11 @@ var ErrRepoNotConfigured = errors.New("repo is not configured for this workspace
 // server marks them offline immediately instead of waiting on the 150 s
 // stale-heartbeat sweep.
 var ErrNoRuntimesToRegister = errors.New("no agent runtimes could be registered")
+
+// errCustomRuntimesUnknown accompanies ErrNoRuntimesToRegister when the
+// workspace's custom runtimes could not be fetched, so this host may have a
+// runtime to register after all.
+var errCustomRuntimesUnknown = errors.New("custom runtimes could not be fetched")
 
 // errNoWorkspaceRuntimesRegistered is returned by syncWorkspacesFromAPI when a
 // round left every workspace without a runtime. At startup that is normally
@@ -176,6 +186,38 @@ func taskScopedAuthToken(task Task) (string, error) {
 	return token, nil
 }
 
+// taskMessageFlushInterval bounds how often live transcript chunks are batched
+// to the server. First visible output still flushes immediately. It is the
+// interval every run starts with and keeps against a server that does not set
+// one; a newer server answers each batch with the interval it wants for the
+// run, longer for a run nobody is reading (MUL-11279).
+var taskMessageFlushInterval = 150 * time.Millisecond
+
+const (
+	// The bounds on a server-set interval: a misconfigured server can make a
+	// daemon neither report faster than its own default nor hold a transcript
+	// back for long.
+	minTaskMessageFlushInterval = 150 * time.Millisecond
+	maxTaskMessageFlushInterval = 10 * time.Second
+	// taskMessageFrameMaxBytes seals a text or thinking frame and flushes it
+	// early, so a long interval cannot grow one row or one request without
+	// bound.
+	taskMessageFrameMaxBytes = 32 << 10
+	// taskMessageReportAttempts is how many flushes in a row may fail with a
+	// retryable error before their messages are dropped. Each flush carries
+	// everything the failed ones did, under the same idempotency keys.
+	taskMessageReportAttempts = 3
+)
+
+// clampTaskMessageFlushInterval bounds a server-set interval; a server that
+// sets none (0) leaves the current one in place.
+func clampTaskMessageFlushInterval(next, current time.Duration) time.Duration {
+	if next <= 0 {
+		return current
+	}
+	return min(max(next, minTaskMessageFlushInterval), maxTaskMessageFlushInterval)
+}
+
 func taskMulticaEnvironment(task Task, provider, agentName, token, configRoot, workspacesRoot, serverURL string, healthPort, slot int, tempDir string) map[string]string {
 	env := map[string]string{
 		"MULTICA_TOKEN":        token,
@@ -191,6 +233,12 @@ func taskMulticaEnvironment(task Task, provider, agentName, token, configRoot, w
 		"TMPDIR":               tempDir,
 		"TMP":                  tempDir,
 		"TEMP":                 tempDir,
+	}
+	// The daemon's own API clients trust MULTICA_CA_BUNDLE, but providers strip
+	// inherited MULTICA_* variables from the run, so the CLI the agent calls
+	// would lose it. Forward it explicitly (MUL-10770).
+	if bundle := os.Getenv(httptransport.CABundleEnv); bundle != "" {
+		env[httptransport.CABundleEnv] = bundle
 	}
 	if task.QuickCreatePrompt != "" {
 		assigneeType, assigneeID := "agent", task.AgentID
@@ -272,6 +320,11 @@ type terminalTaskReport struct {
 	workDir        string
 	durableWorkDir string
 	failureReason  string
+	// noToolCallsStarted accompanies a verified Trae prompt failure.
+	noToolCallsStarted bool
+	// processCleanupCheck: this daemon keeps checking the run's leftover
+	// processes after a cleanup_unconfirmed failure.
+	processCleanupCheck bool
 	// sessionRolloutMissing is true when the daemon withheld this task's Codex
 	// session because its rollout was not in the store (MUL-5305). The server
 	// clears the resume pointer and flags the continuity gap for the next claim.
@@ -288,23 +341,76 @@ type terminalReportSendFunc func(context.Context, terminalTaskReport, []time.Dur
 type executionEnvironmentCommand func() ([]string, error)
 
 // cursorSupplementHookCommand returns the hook relay a steerable Cursor run
-// installs in .cursor/hooks.json. That file lands in the workdir, so steering
-// is offered only for daemon-managed workdirs, never inside a user's own
-// directory or worktree, and only when the workdir has no hooks.json of its
-// own. Windows is excluded because Cursor runs hooks there through PowerShell,
-// whose quoting the relay command is not verified against.
+// installs in .cursor/hooks.json. Windows is excluded because Cursor runs hooks
+// there through PowerShell, whose quoting the relay command is not verified
+// against.
 func cursorSupplementHookCommand(env *execenv.Environment) ([]string, bool) {
-	if runtime.GOOS == "windows" || env == nil || env.LocalDirectory || env.LocalWorktree != nil {
+	return workdirSupplementHookCommand(env, agent.CursorHooksInstallable, agent.CursorHookHelperArg)
+}
+
+// antigravitySupplementHookCommand returns the hook relay a steerable
+// Antigravity run installs in .agents/hooks.json. Windows is excluded because
+// agy runs hooks there through cmd /c, whose quoting the relay command is not
+// verified against.
+func antigravitySupplementHookCommand(env *execenv.Environment) ([]string, bool) {
+	return workdirSupplementHookCommand(env, agent.AntigravityHooksInstallable, agent.AntigravityHookHelperArg)
+}
+
+// workdirSupplementHookCommand gates hook-based steering. The provider's hooks
+// file lands in the workdir, so steering is offered for daemon-managed workdirs
+// and for a local worktree run from the worktree root, never inside a user's
+// own directory, and only when the workdir has no hooks file of its own.
+//
+// The worktree is a disposable checkout inside the env root. The hooks file
+// stays out of the agent's commits through the agent's git excludes, and is
+// removed before Finalize commits (removeLocalWorktreeSupplementHooks). A cwd
+// below the worktree root (a resource pointing at a subdirectory) stays
+// excluded: there the CLI may look for project hooks at the repository root.
+func workdirSupplementHookCommand(env *execenv.Environment, installable func(string) error, helperArg string) ([]string, bool) {
+	if runtime.GOOS == "windows" || env == nil || env.LocalDirectory {
 		return nil, false
 	}
-	if agent.CursorHooksInstallable(env.WorkDir) != nil {
+	if wt := env.LocalWorktree; wt != nil && (wt.Path == "" || filepath.Clean(env.WorkDir) != filepath.Clean(wt.Path)) {
+		return nil, false
+	}
+	if installable(env.WorkDir) != nil {
 		return nil, false
 	}
 	executable, err := resolveSelfExecutable()
 	if err != nil {
 		return nil, false
 	}
-	return []string{executable, agent.CursorHookHelperArg}, true
+	return []string{executable, helperArg}, true
+}
+
+// localWorktreeSupplementHooksFile returns the managed hooks file, relative to
+// the worktree root, that a steerable run installs in a local worktree, or ""
+// when the run installs none there. workdirSupplementHookCommand guarantees the
+// run's cwd is the worktree root.
+func localWorktreeSupplementHooksFile(provider string, env *execenv.Environment, hookCommand []string) string {
+	if len(hookCommand) == 0 || env == nil || env.LocalWorktree == nil {
+		return ""
+	}
+	switch provider {
+	case "cursor":
+		return agent.CursorHooksFile
+	case "antigravity":
+		return agent.AntigravityHooksFile
+	}
+	return ""
+}
+
+// removeLocalWorktreeSupplementHooks deletes the managed hooks file before
+// Finalize commits the worktree. The provider removes it when its process
+// exits, but a run whose provider has not returned by the drain deadline
+// reaches Finalize first, and Finalize's `git add -A` does not use the agent's
+// excludes. The gate refused any hooks file of the repository's own, so the
+// file at this path is the run's.
+func removeLocalWorktreeSupplementHooks(workDir, hooksFile string) error {
+	if err := os.Remove(filepath.Join(workDir, filepath.FromSlash(hooksFile))); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
 }
 
 func defaultExecutionEnvironmentCommand() ([]string, error) {
@@ -333,6 +439,10 @@ var (
 	// shelling out to a real CLI. Mirrors the detectAgentVersion hook above.
 	listModels = agent.ListModels
 
+	// probeRateLimits is an indirection over agent.ProbeRateLimits so tests
+	// can exercise periodic runtime quota probing without spawning CLIs.
+	probeRateLimits = agent.ProbeRateLimits
+
 	// lookPath is an indirection over exec.LookPath so registration tests can
 	// resolve custom runtime-profile commands without manipulating the
 	// process PATH. Mirrors the detectAgentVersion hook above.
@@ -360,14 +470,16 @@ var (
 // surfaced each project repo so two projects using the same URL don't leak refs
 // into each other.
 type workspaceState struct {
-	workspaceID     string
-	runtimeIDs      []string
-	reposVersion    string // stored for future use: skip refresh when version unchanged
-	allowedRepoURLs map[string]struct{}
-	taskRepoURLs    map[string]struct{}
-	taskRepoRefs    map[string]map[string]string // taskID -> repo URL -> checkout ref
-	settings        json.RawMessage              // workspace settings (JSONB)
-	repoRefreshMu   contextLock
+	workspaceID              string
+	runtimeIDs               []string
+	reposVersion             string // stored for future use: skip refresh when version unchanged
+	allowedRepoURLs          map[string]struct{}
+	workspaceRepoSparsePaths map[string][]string // repo URL -> workspace default sparse paths
+	taskRepoURLs             map[string]struct{}
+	taskRepoRefs             map[string]map[string]string   // taskID -> repo URL -> checkout ref
+	taskRepoSparsePaths      map[string]map[string][]string // taskID -> repo URL -> sparse paths
+	settings                 json.RawMessage                // workspace settings (JSONB)
+	repoRefreshMu            contextLock
 	// coAuthorPublishMu serializes publication of the Co-authored-by verdict
 	// for this workspace. Unlike the fields above it is NOT guarded by
 	// Daemon.mu: it exists precisely so the verdict can be read and written as
@@ -395,6 +507,21 @@ type workspaceState struct {
 	// revisits it. A failed register records nothing, so the workspace stays
 	// behind and is retried. Guarded by Daemon.mu.
 	builtinVersions map[string]string
+	// reconciledConfigVersion and reconciledProfilesVersion are the server's
+	// ConfigVersion / RuntimeProfilesVersion as listed just before a reconnect
+	// reconcile last re-read this workspace's repos+settings / runtime profiles
+	// successfully. A later reconcile that lists the same version skips that
+	// re-read (MUL-11124). Only a successful re-read records one, so a failed
+	// fetch is retried on the next reconcile. Empty means "never reconciled".
+	//
+	// reconciledProfileSig is profileSetSig as of that profile re-read. The
+	// profiles version can return to an earlier value — deleting the profile
+	// added since restores the old set — so the skip also requires that no
+	// other path (a change notification) moved the daemon's profile set since.
+	// Guarded by Daemon.mu.
+	reconciledConfigVersion   string
+	reconciledProfilesVersion string
+	reconciledProfileSig      string
 }
 
 // contextLock is a zero-value-ready mutex whose wait can be cancelled. Repo
@@ -439,11 +566,23 @@ type repoCacheBackend interface {
 
 // Daemon is the local agent runtime that polls for and executes tasks.
 type Daemon struct {
-	cfg        Config
-	client     *Client
-	repoCache  repoCacheBackend
-	skillCache *SkillBundleCache
-	logger     *slog.Logger
+	cfg                    Config
+	client                 *Client
+	repoCache              repoCacheBackend
+	skillCache             *SkillBundleCache
+	warmPool               *agent.WarmSessionPool
+	sessionMCPProxyMu      sync.Mutex
+	sessionMCPProxy        *daemonSessionMCPProxy
+	larkProxyMu            sync.Mutex
+	larkProxy              *daemonLarkProxy
+	sessionContextLedgerMu sync.Mutex
+	sessionContextLedger   *sessionContextLedger
+	larkCLIInstaller       *larkCLIInstaller
+	githubStarMu           sync.Mutex
+	githubStar             *githubStarService
+	githubStarClaiming     map[string]bool
+	githubStarClaimAgain   map[string]bool
+	logger                 *slog.Logger
 
 	// gitCALastErr is the last applyGitCACerts failure, so a persistent one
 	// (e.g. on Windows) is logged once rather than on every repo refresh.
@@ -510,12 +649,29 @@ type Daemon struct {
 	versionsMu    sync.RWMutex      // guards agentVersions
 	agentVersions map[string]string // provider -> detected CLI version (set during registration)
 
+	// rateLimitMu guards rateLimitLastPosted, shared between task-time rate-limit
+	// reporting and periodic daemon probing so a partial task snapshot cannot be
+	// masked by stale probe deduplication state.
+	rateLimitMu         sync.Mutex
+	rateLimitLastPosted map[string]agent.RateLimitSnapshot
+
 	// registerSerial holds one mutex per workspace (workspace_id ->
 	// *sync.Mutex), serializing the "send Register, record what it carried"
 	// critical section (workspaceRegisterLock). Entries are never deleted — a
 	// daemon tracks a handful of workspaces, and a mutex for a workspace that
 	// went away is a few bytes, not a leak worth a lifecycle.
 	registerSerial sync.Map
+
+	// Unowned directories remain untouched; warn once per path per daemon.
+	gcUnownedWarnings sync.Map
+
+	// trash stages deleted task/artifact directories via O(1) same-volume
+	// rename into .gc-trash/ and removes them serially in the background.
+	trash *trashManager
+
+	// storageCache caches local /disk-usage snapshots briefly so repeated UI
+	// queries do not rescan WorkspacesRoot back-to-back.
+	storageCache storageReportCache
 
 	// agentsAvailable holds the current built-in agent CLI availability set —
 	// the same shape as cfg.Agents, which it supersedes as the read path.
@@ -642,14 +798,38 @@ type Daemon struct {
 	pendingWorkInflight map[string]struct{}  // runtime_id -> hint-driven heartbeat in flight
 	pendingWorkLastRun  map[string]time.Time // runtime_id -> when the last hint-driven heartbeat started
 
+	// forceRecheckMu guards forceRecheckRuntimes, the set of runtimes woken by a
+	// targeted `task_available` since the last batch claim (#7452). The next
+	// claim carries them so the server bypasses their cached "empty" verdict,
+	// repairing a stale verdict left by a lost EmptyClaim.Bump instead of
+	// stalling the queued task until the 3-minute TTL.
+	forceRecheckMu       sync.Mutex
+	forceRecheckRuntimes map[string]struct{} // runtime_id -> woken since last claim
+
+	// claimRecoveryMu guards heldTasks and claimRecoveryPending (GH #12028).
+	// heldTasks is every task the poller handed to handleTask that has not
+	// returned yet. claimRecoveryPending is set when a claim may have committed
+	// tasks whose response the daemon never processed; the next claim then
+	// carries the held list so the server redelivers the rest immediately.
+	claimRecoveryMu      sync.Mutex
+	heldTasks            map[string]struct{}
+	claimRecoveryPending bool
+
 	cancelFunc context.CancelFunc // set by Run(); called by triggerRestart
 	rootCtx    context.Context    // set by Run(); used by long-running recoveries that must survive per-runtime ctx cancellation
 	// restartMu guards restartBinary. Two goroutines can reach triggerRestart —
 	// the server-triggered handleUpdate and the autoUpdateLoop — and
 	// trySelfReload reads RestartBinary() from the latter to avoid racing the
 	// former into a second handoff.
-	restartMu     sync.Mutex
-	restartBinary string // non-empty after a successful update; path to the new binary
+	restartMu             sync.Mutex
+	bootID                string
+	restartPreflight      func(context.Context, string) error
+	previousRestart       *RestartHandoff
+	restartHandoff        *RestartHandoff               // guarded by restartMu
+	restartRegistration   *protocol.RestartRegistration // guarded by mu
+	fallbackCounts        map[string]int                // guarded by mu
+	waitingRestartRuntime string                        // guarded by queuedUpdateMu
+	restartBinary         string                        // non-empty after a committed handoff
 	// brewTargetOnce caches the brew half of restartTargetBinary. The install
 	// method and brew prefix cannot change for the lifetime of the process, and
 	// trySelfReload now calls restartTargetBinary every check tick — without
@@ -658,6 +838,10 @@ type Daemon struct {
 	brewInstall    bool        // resolved once: was this binary installed via brew?
 	brewPrefix     string      // Homebrew prefix when brewInstall and it resolved; the stable path is derived per call by cli.StableExecutablePath
 	updating       atomic.Bool // prevents concurrent update attempts
+	// queuedUpdate is a deferrable update held until the daemon is idle; see
+	// queued_update.go. Guarded by queuedUpdateMu.
+	queuedUpdateMu sync.Mutex
+	queuedUpdate   *queuedServerUpdate
 	// activeTasks is the ownership-safe count of tasks currently in handleTask.
 	// It deliberately includes preparation and local-directory waiters because
 	// restart/update barriers must not kill any claimed task.
@@ -665,6 +849,9 @@ type Daemon struct {
 	// Sticky for this process: a finished task can leave independent processes
 	// behind even after activeTasks reaches zero.
 	cleanupUnconfirmed atomic.Bool
+	// processCleanups follows cleanup_unconfirmed Pi/omp runs until their
+	// leftover processes are proven gone, and holds that agent's later runs.
+	processCleanups *processCleanupLedger
 	// runningTasks counts live provider execution sessions, beginning only after
 	// backend.Execute returns. It can briefly lag the server-side running state,
 	// which starts during preparation before provider launch. resourceWaitTasks
@@ -672,7 +859,12 @@ type Daemon struct {
 	// /health dimensions and must never replace activeTasks in safety barriers.
 	runningTasks      atomic.Int64
 	resourceWaitTasks atomic.Int64
-	ready             atomic.Bool // false until preflight completes; gates /health status (starting -> running)
+	// taskSummariesMu guards activeTaskSummaries and recentTaskSummaries so
+	// /health can snapshot sanitized task metadata without contending with d.mu.
+	taskSummariesMu     sync.RWMutex
+	activeTaskSummaries map[string]HealthTaskSummary
+	recentTaskSummaries []HealthTaskSummary
+	ready               atomic.Bool // false until preflight completes; gates /health status (starting -> running)
 	// reloadPendingReason explains why a confirmed multica version change hasn't
 	// restarted the daemon yet (a task was running at the barrier check). Set
 	// and cleared by trySelfReload, read by /health. Diagnostic only.
@@ -694,10 +886,18 @@ type Daemon struct {
 	pauseClaims    bool // when true, the batch poller skips claiming
 	claimsInFlight int  // pollers that have decided to claim but haven't yet handed the task off to handleTask
 
-	activeEnvRootsMu   sync.Mutex
-	activeEnvRootsCond *sync.Cond      // signalled when an in-flight env-root GC mutation finishes
-	activeEnvRoots     map[string]int  // env root path -> reference count (handles reuse paths marked twice)
-	deletingEnvRoots   map[string]bool // env roots reserved by GC; new tasks wait until the mutation finishes
+	activeEnvRootsMu    sync.Mutex
+	activeEnvRootsCond  *sync.Cond      // signalled when an in-flight env-root GC mutation finishes
+	activeEnvRoots      map[string]int  // env root guard key -> reference count (handles reuse paths marked twice)
+	deletingEnvRoots    map[string]bool // env roots reserved by GC; new tasks wait until the mutation finishes
+	pendingEnvRootMarks atomic.Int64    // tasks dispatched via poller that have not yet registered their env root in activeEnvRoots
+	gcMu                sync.Mutex      // serializes background GC cycles and manual `daemon gc` runs
+	goCacheDir          string          // daemon-owned Go build cache handed to tasks as GOCACHE; empty leaves GOCACHE alone
+	// diskSpaceProbe reports free and total bytes of the volume holding a path;
+	// nil uses the real filesystem. diskClaimPause holds why claiming is paused
+	// for lack of disk space, nil while it is not.
+	diskSpaceProbe func(path string) (free, total int64, err error)
+	diskClaimPause atomic.Pointer[string]
 
 	activeStoresMu   sync.Mutex
 	activeStoresCond *sync.Cond      // signalled when an in-flight store deletion finishes, so a blocked markActive can proceed
@@ -710,6 +910,24 @@ type Daemon struct {
 	// come from this registry.
 	repoCheckoutTasksMu sync.RWMutex
 	repoCheckoutTasks   map[string]activeRepoCheckoutTask
+
+	// ghTokenCache caches per-task, per-repository GitHub App installation tokens
+	// minted on demand for the task `gh` proxy (45m TTL inside GitHub's 60m window).
+	ghTokenCacheMu sync.Mutex
+	ghTokenCache   map[string]cachedGHToken
+
+	// localPRPollCursor tracks per-workspace keyset pagination for local `gh` PR
+	// polling so persistently failing PRs yield to the rest of the queue.
+	// localPRPollIdle backs off workspaces whose local-prs list keeps coming
+	// back empty (MUL-11804).
+	localPRPollMu     sync.Mutex
+	localPRPollCursor map[string]localPRCursor
+	localPRPollIdle   map[string]localPRIdleBackoff
+
+	// environments supervises what tasks start with `multica env start` and
+	// reports it, with the servers detected in task directories, to each
+	// task's issue. Nil when the daemon has no workspaces root.
+	environments *environmentService
 
 	// localPathLocks serialises agent tasks whose project resource is a
 	// local_directory pinned to this daemon. Two tasks targeting the same
@@ -727,6 +945,11 @@ type Daemon struct {
 
 	runner             taskRunner    // executes agent tasks; set to d.runTask by New(), overridable in tests
 	cancelPollInterval time.Duration // how often handleTask polls for server-side cancellation; overridable in tests
+	// hintedCancelPollInterval replaces cancelPollInterval while the server
+	// pushes daemon:task_terminal over a live WebSocket; taskTerminalSignals
+	// routes those hints to the task's watchers. Zero uses the default.
+	hintedCancelPollInterval time.Duration
+	taskTerminalSignals      taskTerminalSignals
 	// taskSlotWait is the brief semaphore wait before the capacity backoff.
 	// New sets the production default; tests shorten it to reach that branch.
 	taskSlotWait time.Duration
@@ -736,6 +959,9 @@ type Daemon struct {
 	taskSupplementSignals       taskSupplementSignals
 	taskSupplementPollInterval  time.Duration
 	taskSupplementReadyInterval time.Duration
+	// hintedTaskSupplementPollInterval replaces taskSupplementPollInterval
+	// while a WebSocket is attached. Zero uses the default.
+	hintedTaskSupplementPollInterval time.Duration
 	// envRootBusyWait is how long a task that is entitled to a prior env root
 	// waits for the previous run to let go of it before giving up and preparing
 	// a fresh one. New() sets it; the zero value means "do not wait", which is
@@ -772,13 +998,18 @@ func New(cfg Config, logger *slog.Logger) *Daemon {
 	// Tag every daemon HTTP request with the daemon's CLI version so the
 	// server can split logs/metrics by client version (parallel to the CLI).
 	client.SetVersion(cfg.CLIVersion)
+	repoCache := repocache.New(cacheRoot, logger)
+	repoCache.SetPartialClone(cfg.RepoCachePartialClone)
 	d := &Daemon{
 		cfg:                         cfg,
 		client:                      client,
-		repoCache:                   repocache.New(cacheRoot, logger),
+		repoCache:                   repoCache,
 		skillCache:                  NewSkillBundleCache(skillCacheRoot),
+		warmPool:                    agent.NewWarmSessionPoolFromEnv(logger),
+		sessionMCPProxy:             newDaemonSessionMCPProxy(true, logger),
 		logger:                      logger,
 		terminalReports:             newTerminalReportStore(cfg),
+		processCleanups:             newProcessCleanupLedger(cfg, client, logger),
 		terminalReportWakeup:        make(chan struct{}, 1),
 		terminalReportNow:           time.Now,
 		terminalReportFlight:        make(map[string]struct{}),
@@ -796,6 +1027,8 @@ func New(cfg Config, logger *slog.Logger) *Daemon {
 		activeStores:                make(map[string]int),
 		deletingStores:              make(map[string]bool),
 		localPathLocks:              NewLocalPathLocker(),
+		trash:                       newTrashManager(cfg.WorkspacesRoot, logger),
+		goCacheDir:                  resolveTaskGoCacheDir(cfg, logger),
 		runtimeGoneInflight:         make(map[string]struct{}),
 		pendingWorkInflight:         make(map[string]struct{}),
 		pendingWorkLastRun:          make(map[string]time.Time),
@@ -811,9 +1044,16 @@ func New(cfg Config, logger *slog.Logger) *Daemon {
 		reconcile:                   newReconcileBroadcaster(),
 		workspaceChanges:            newWorkspaceChangeSignal(),
 		wsRPC:                       newWSRPCClient(wsRPCResponseGrace),
+		environments:                newEnvironmentService(cfg, client, environmentIgnoreCommands(cfg.Agents), logger),
 	}
 	d.activeEnvRootsCond = sync.NewCond(&d.activeEnvRootsMu)
 	d.activeStoresCond = sync.NewCond(&d.activeStoresMu)
+	if d.warmPool != nil && d.sessionMCPProxy != nil {
+		proxy := d.sessionMCPProxy
+		d.warmPool.SetOnEvict(func(provider, sessionID string) {
+			proxy.DetachSession(provider, sessionID)
+		})
+	}
 	// Seed the copy-on-write availability set from the startup probe. Callers
 	// must go through d.agents() from here on; cfg.Agents is the initial value
 	// only and does not track later refreshes.
@@ -826,6 +1066,21 @@ func New(cfg Config, logger *slog.Logger) *Daemon {
 	d.runner = taskRunnerFunc(d.runTask)
 	d.runUpdateFn = d.runUpdate
 	return d
+}
+
+// SetClientToken configures the HTTP client token for standalone CLI helpers
+// (such as offline/stopped-daemon `multica daemon gc`). Passing an empty token
+// disables server gc-check requests so local-only cleanup never stalls on
+// unauthenticated network calls.
+func (d *Daemon) SetClientToken(token string) {
+	token = strings.TrimSpace(token)
+	if token == "" {
+		d.client = nil
+		return
+	}
+	if d.client != nil {
+		d.client.SetToken(token)
+	}
 }
 
 // setAgentVersion records the detected CLI version for an agent provider so
@@ -1223,7 +1478,7 @@ func (d *Daemon) adoptAgentPath(ctx context.Context, provider, command, newPath,
 	// older or broken install must not be launched under the daemon's stale
 	// version policy, and must not slip past the minimum-version gate that the
 	// registration path applies (MUL-4486 review).
-	version, err := detectAgentVersion(ctx, agent.Command{Path: newPath})
+	version, err := detectAgentVersion(ctx, agent.Command{Path: newPath}.ForVersionProbe(provider))
 	if err != nil {
 		d.logger.Warn("re-resolved agent executable failed version detection; keeping pinned path",
 			"provider", provider, "command", command, "new_path", newPath, "error", err)
@@ -1306,10 +1561,10 @@ const reregisterFailureBackoff = 60 * time.Second
 // flood with a daemon-side register flood. workspaceSyncLoop will retry
 // independently every DefaultWorkspaceSyncInterval as a safety net.
 //
-// The recovery HTTP call uses the daemon root context, not the caller's. The
-// heartbeat path's per-runtime ctx is cancelled by notifyRuntimeSetChanged the
-// moment we prune the dead UUID, and if we forwarded that ctx the in-flight
-// register would self-cancel mid-flight.
+// The recovery HTTP call uses the daemon root context, not the caller's: a
+// caller's ctx may be scoped to the runtime set or connection that is being
+// torn down the moment we prune the dead UUID, and if we forwarded that ctx
+// the in-flight register would self-cancel mid-flight.
 func (d *Daemon) handleRuntimeGone(runtimeID string) {
 	if runtimeID == "" {
 		return
@@ -1553,11 +1808,12 @@ func (d *Daemon) applyRegisterResponseInPlace(workspaceID string, resp *Register
 	// Response is authoritative — replace, do not append. Replacing also
 	// catches the rare case where UpsertAgentRuntime returns a different ID
 	// for a surviving provider (e.g. schema change); the daemon converges on
-	// what the server says without leaving stale heartbeat goroutines.
+	// what the server says without heartbeating stale runtime IDs.
 	ws.runtimeIDs = kept
 	if resp.ReposVersion != "" {
 		ws.reposVersion = resp.ReposVersion
 		ws.allowedRepoURLs = repoAllowlist(resp.Repos)
+		ws.workspaceRepoSparsePaths = repoSparsePathsMap(resp.Repos)
 	}
 	if len(resp.Settings) > 0 {
 		ws.settings = resp.Settings
@@ -1659,6 +1915,7 @@ func (d *Daemon) mergeBuiltinRegisterResponse(workspaceID string, resp *Register
 	if resp.ReposVersion != "" {
 		ws.reposVersion = resp.ReposVersion
 		ws.allowedRepoURLs = repoAllowlist(resp.Repos)
+		ws.workspaceRepoSparsePaths = repoSparsePathsMap(resp.Repos)
 	}
 	if len(resp.Settings) > 0 {
 		ws.settings = resp.Settings
@@ -2086,6 +2343,13 @@ func (d *Daemon) run(ctx context.Context, healthLn net.Listener) error {
 		}
 	}
 	defer healthLn.Close()
+	defer func() {
+		if d.warmPool != nil && !d.warmPool.Close() {
+			d.cleanupUnconfirmed.Store(true)
+		}
+		d.closeSessionMCPProxy()
+		d.closeLarkProxy()
+	}()
 
 	agentNames := make([]string, 0, len(d.agents()))
 	for name := range d.agents() {
@@ -2096,11 +2360,19 @@ func (d *Daemon) run(ctx context.Context, healthLn net.Listener) error {
 		logFields = append(logFields, "profile", d.cfg.Profile)
 	}
 	d.logger.Info("starting daemon", logFields...)
+	if d.cfg.CodexInheritUserHooks {
+		d.logger.Info("Codex user hook inheritance enabled for all Codex tasks; scripts and dependencies must be accessible to the daemon, hooks/ is not copied")
+	}
 	// Sweep orphaned ZCode provider credential snapshots left by a prior
 	// crash/SIGKILL (prepareZcodeRuntimeEnv writes 0600 files under
 	// $TMPDIR/multica-zcode-providers-*; normal exits remove them in defer).
 	if n := agent.CleanupStaleZcodeProviderSnapshots(); n > 0 {
 		d.logger.Info("removed stale ZCode provider credential snapshots", "count", n)
+	}
+	// Same for Antigravity's run-scoped MCP directories (multica-agy-mcp-*),
+	// whose mcp_config.json can hold MCP credentials.
+	if n := agent.CleanupStaleAntigravityMcpDirs(); n > 0 {
+		d.logger.Info("removed stale Antigravity MCP directories", "count", n)
 	}
 	d.logger.Debug("daemon config resolved",
 		"daemon_id", d.cfg.DaemonID,
@@ -2126,16 +2398,6 @@ func (d *Daemon) run(ctx context.Context, healthLn net.Listener) error {
 		"launched_by", d.cfg.LaunchedBy,
 	)
 
-	// Mark the daemon-owned workspaces tree before any task runs. A sandbox
-	// fault can strip every MULTICA_* env var from an agent subprocess; the
-	// per-workdir marker then only protects cwds inside the workdir, and a
-	// subprocess that escaped to the workdir's parent would fall back to the
-	// user's config PAT. The root marker makes the CLI fail closed anywhere
-	// under the tree. Non-fatal: Prepare re-ensures it per task.
-	if err := execenv.EnsureWorkspacesRootMarker(d.cfg.WorkspacesRoot); err != nil {
-		d.logger.Warn("workspaces root marker not written; CLI fail-closed guard limited to task workdirs", "error", err)
-	}
-
 	// Load auth token from CLI config.
 	if err := d.resolveAuth(); err != nil {
 		return err
@@ -2152,6 +2414,11 @@ func (d *Daemon) run(ctx context.Context, healthLn net.Listener) error {
 	// already run, so a missing token still fails fast before we begin serving.
 	go d.serveHealth(ctx, healthLn, time.Now())
 
+	// Before the workspace sync below has the server retry the tasks of an
+	// earlier daemon.
+	d.stopLeftoverAgents(ctx)
+	defer d.recordRunningAgents()()
+
 	// Renew the PAT before the first API call, then do the initial
 	// workspace sync. Both steps live in preflightAuth so the ordering
 	// invariant (renew first) is enforced at one site instead of
@@ -2164,9 +2431,24 @@ func (d *Daemon) run(ctx context.Context, healthLn net.Listener) error {
 	// Deregister runtimes on shutdown (uses a fresh context since ctx will be cancelled).
 	defer d.deregisterRuntimes()
 
+	// Mark the daemon-owned workspaces tree before any task runs. A sandbox
+	// fault can strip every MULTICA_* env var from an agent subprocess; the
+	// per-workdir marker then only protects cwds inside the workdir, and a
+	// subprocess that escaped to the workdir's parent would fall back to the
+	// user's config PAT. The root marker makes the CLI fail closed anywhere
+	// under the tree. Non-fatal: Prepare re-ensures it per task.
+	//
+	// Only after preflight: the root may be a directory the user works in, and
+	// a failed start must not leave their own commands refused there (#13819).
+	if err := execenv.EnsureWorkspacesRootMarker(d.cfg.WorkspacesRoot); err != nil {
+		d.logger.Warn("workspaces root marker not written; CLI fail-closed guard limited to task workdirs", "error", err)
+	}
+
 	// Start workspace sync loop to discover newly created workspaces.
 	go d.workspaceSyncLoop(ctx)
 	go d.terminalReportReplayLoop(ctx)
+	// Before the first claim, so a resumed check holds that agent's runs.
+	d.processCleanups.start(ctx)
 
 	// Discover agent CLIs installed after startup (MUL-5439). Separate from the
 	// workspace sync loop because that one runs on a thirty-minute consistency
@@ -2175,10 +2457,16 @@ func (d *Daemon) run(ctx context.Context, healthLn net.Listener) error {
 
 	taskWakeups := make(chan taskWakeup, 256)
 	go d.taskWakeupLoop(ctx, taskWakeups)
+	go d.taskCheckLoop(ctx)
 	go d.heartbeatLoop(ctx)
+	go d.rateLimitProbeLoop(ctx)
+	go d.trash.Start(ctx)
 	go d.gcLoop(ctx)
+	go d.diskPressureLoop(ctx)
 	go d.autoUpdateLoop(ctx)
 	go d.tokenRenewalLoop(ctx)
+	go d.environments.run(ctx)
+	go d.runLocalGHPRSyncLoop(ctx)
 
 	// Preflight succeeded and the background loops are up: the daemon has
 	// registered its runtimes and can now claim and run tasks. Flip /health
@@ -2186,6 +2474,9 @@ func (d *Daemon) run(ctx context.Context, healthLn net.Listener) error {
 	// readiness wait blocks on, so success is reported only after startup
 	// actually completed, not merely because the health port came up.
 	d.ready.Store(true)
+	if d.previousRestart != nil {
+		go d.confirmRestart(ctx)
+	}
 	d.logger.Debug("background loops launched (workspace-sync, terminal-report-replay, task-wakeup, heartbeat, gc, auto-update, token-renewal); health now reporting ready")
 	err = d.pollLoop(ctx, taskWakeups)
 	d.logger.Debug("daemon main loop returning", "error", err)
@@ -2369,6 +2660,11 @@ const (
 	builtinProbeOK builtinProbeVerdict = iota
 	builtinProbeUnavailable
 	builtinProbeBelowMinimum
+	// builtinProbeProtocolSkew: the backend and its remote counterpart
+	// (e.g. the museapp receptionist) speak different protocol versions.
+	// Deterministic like below-minimum: retrying won't fix it, and an
+	// already-registered runtime must be demoted so it stops taking tasks.
+	builtinProbeProtocolSkew
 	// builtinProbeNotExecutable: the file resolved, but the OS rejected it as
 	// not a runnable program (an npm placeholder stub whose postinstall was
 	// blocked is the case in the field — MUL-6164). Deterministic in the same
@@ -2414,7 +2710,7 @@ const (
 // learned this round.
 func demotableBuiltinProbeVerdict(verdict builtinProbeVerdict) bool {
 	switch verdict {
-	case builtinProbeBelowMinimum, builtinProbeNotExecutable, builtinProbeMissingProfile, builtinProbeProfileMigration:
+	case builtinProbeBelowMinimum, builtinProbeProtocolSkew, builtinProbeNotExecutable, builtinProbeMissingProfile, builtinProbeProfileMigration:
 		return true
 	}
 	return false
@@ -2427,10 +2723,11 @@ func demotableBuiltinProbeVerdict(verdict builtinProbeVerdict) bool {
 // string this round already parsed, so a second look reaches the same
 // conclusion. The other demotable verdicts describe deterministic states but
 // rest on an observation that is not — an installer overwriting the bin entry in
-// place (the very repair we tell users to run) or a DSH upgrade moving the
-// profile under a probe. Requiring a second sighting a window later makes those
-// windows impossible to mistake for a verdict, and costs a genuinely broken
-// provider one extra round.
+// place (the very repair we tell users to run), a DSH upgrade moving the
+// profile under a probe, or a museapp receptionist mid-upgrade answering one
+// /v1/health with another protocol version. Requiring a second sighting a
+// window later makes those windows impossible to mistake for a verdict, and
+// costs a genuinely broken provider one extra round.
 func builtinProbeNeedsConfirmation(verdict builtinProbeVerdict) bool {
 	return verdict != builtinProbeBelowMinimum
 }
@@ -2489,7 +2786,8 @@ type runtimeVerdict struct {
 // a file the OS refuses to execute is present, so the self-heal that would have
 // re-resolved a vanished path never runs, and the probe failed on this exact
 // file.
-func newRuntimeVerdict(verdict builtinProbeVerdict, reason, execPath string, installing bool) runtimeVerdict {
+func newRuntimeVerdict(probe builtinProbeResult, execPath string, installing bool) runtimeVerdict {
+	verdict, reason := probe.verdict, probe.reason
 	switch verdict {
 	case builtinProbeNotExecutable:
 		offline := &RuntimeOfflineReason{Code: RuntimeOfflineCodeNotExecutable, Detail: reason}
@@ -2505,9 +2803,13 @@ func newRuntimeVerdict(verdict builtinProbeVerdict, reason, execPath string, ins
 		// running right now, which is stated explicitly instead of being
 		// implied by an absent reason — and withdrawn by
 		// withdrawDshInstallWait if that install gives up.
+		detail := reason
+		if probe.offlineDetail != "" {
+			detail = probe.offlineDetail
+		}
 		offline := &RuntimeOfflineReason{
 			Code:       RuntimeOfflineCodeDshProfile,
-			Detail:     reason,
+			Detail:     detail,
 			Installing: installing && verdict != builtinProbeProfileMigration,
 		}
 		repair := dshProfileRepair()
@@ -2515,6 +2817,15 @@ func newRuntimeVerdict(verdict builtinProbeVerdict, reason, execPath string, ins
 		return runtimeVerdict{reason: reason, offline: offline}
 	}
 	return runtimeVerdict{reason: reason}
+}
+
+// builtinProbeResult keeps local diagnostics separate from durable repair data.
+// offlineDetail contains only a constructed repair summary, never provider output.
+type builtinProbeResult struct {
+	version       string
+	reason        string
+	verdict       builtinProbeVerdict
+	offlineDetail string
 }
 
 // probeBuiltinRuntime resolves and version-detects one built-in provider,
@@ -2526,11 +2837,18 @@ func newRuntimeVerdict(verdict builtinProbeVerdict, reason, execPath string, ins
 // the same way, for a CLI that runs but whose backend has no runtime profile
 // installed. See builtinProbeVerdict.
 //
-// The second return value is a short human-readable reason when the verdict is
-// not OK. It is surfaced on /health as skipped_agents so a user can tell "CLI
+// The result carries a short human-readable reason when the verdict is not OK.
+// It is surfaced on /health as skipped_agents so a user can tell "CLI
 // not installed" apart from "CLI installed but dropped at registration", which
 // was previously only visible in the daemon log (MUL-5439).
-func (d *Daemon) probeBuiltinRuntime(ctx context.Context, name string, entry AgentEntry) (string, string, builtinProbeVerdict) {
+func (d *Daemon) probeBuiltinRuntime(ctx context.Context, name string, entry AgentEntry) builtinProbeResult {
+	// museapp has no local binary: version detection runs against the remote
+	// receptionist instead. This must come before any path resolution — an
+	// empty entry.Path is expected here, not a missing CLI.
+	if name == "museapp" {
+		version, reason, verdict := d.probeMuseAppReceptionist(ctx)
+		return builtinProbeResult{version: version, reason: reason, verdict: verdict}
+	}
 	var (
 		lastErr  error
 		attempts int
@@ -2597,9 +2915,9 @@ probeLoop:
 			}
 			d.logger.Warn("skip registering runtime: re-resolved version too old",
 				"name", name, "version", heal.rejected.Detected, "error", heal.rejected.Error())
-			return heal.rejected.Detected, heal.rejected.Error(), builtinProbeBelowMinimum
+			return builtinProbeResult{version: heal.rejected.Detected, reason: heal.rejected.Error(), verdict: builtinProbeBelowMinimum}
 		}
-		version, err := detectAgentVersion(ctx, agent.Command{Path: resolved.Path})
+		version, err := detectAgentVersion(ctx, agent.Command{Path: resolved.Path}.ForVersionProbe(name))
 		if err != nil {
 			lastErr = err
 			if time.Since(startedAt) >= runtimeVersionProbeRetryWindow {
@@ -2618,7 +2936,7 @@ probeLoop:
 				d.logger.Warn("skip registering runtime: version too old", "name", name, "version", version, "error", err)
 				// The version is returned even though the provider is dropped: the
 				// caller needs it to report what it demoted.
-				return version, err.Error(), builtinProbeBelowMinimum
+				return builtinProbeResult{version: version, reason: err.Error(), verdict: builtinProbeBelowMinimum}
 			}
 			// The CLI ran but printed something (or nothing) the gate could not
 			// parse. That is "we didn't learn a version", not "we verified it is
@@ -2665,12 +2983,19 @@ probeLoop:
 			// daemon may be the stale side of the skew. A probe that merely
 			// failed is transient, on the same rule every other provider's
 			// version probe gets.
-			switch probeDshMulticaProfile(ctx, resolved.Path) {
+			profileProbe := probeDshMulticaProfile(ctx, resolved.Path)
+			switch profileProbe.verdict {
 			case dshProbeOK:
 			case dshProbeNeedsMigration:
+				reason := dshProfileMigrationReason
+				offlineDetail := reason
+				if profileProbe.detail != "" {
+					reason = fmt.Sprintf("DSH %s: %s", dshDiagnosticOutput([]byte(version)), profileProbe.detail)
+					offlineDetail = fmt.Sprintf("DSH %s: %s", dshDiagnosticOutput([]byte(version)), profileProbe.repairSummary)
+				}
 				d.logger.Warn("skip registering runtime: DSH Multica runtime profile needs manual migration",
-					"name", name, "path", resolved.Path)
-				return "", dshProfileMigrationReason, builtinProbeProfileMigration
+					"name", name, "path", resolved.Path, "error", reason)
+				return builtinProbeResult{version: "", reason: reason, verdict: builtinProbeProfileMigration, offlineDetail: offlineDetail}
 			case dshProbeMissingProfile:
 				d.logger.Warn("skip registering runtime: DSH Multica runtime profile is not installed",
 					"name", name, "path", resolved.Path)
@@ -2678,19 +3003,22 @@ probeLoop:
 				if d.startDshProfileProvision(resolved.Path) {
 					reason = dshProfileInstallStartedReason
 				}
-				return "", reason, builtinProbeMissingProfile
+				return builtinProbeResult{version: "", reason: reason, verdict: builtinProbeMissingProfile}
 			case dshProbeIncompatible:
 				d.logger.Warn("skip registering runtime: DSH Multica runtime profile speaks another protocol",
 					"name", name, "path", resolved.Path)
-				return "", dshIncompatibleProfileReason, builtinProbeIncompatibleProfile
+				return builtinProbeResult{version: "", reason: dshIncompatibleProfileReason, verdict: builtinProbeIncompatibleProfile}
 			default:
 				// Transient. Retry inside this round's budget, then leave the
 				// loop for the tail, which reports it as the transient drop it
 				// is. The labelled break matters: a bare one would leave only
 				// the switch and fall through to registering a runtime whose
 				// profile answered nothing.
-				lastErr = errors.New(dshProbeFailedReason)
-				transientReason = dshProbeFailedReason
+				transientReason = fmt.Sprintf("%s (DSH %s; profile %q)", dshProbeFailedReason, dshDiagnosticOutput([]byte(version)), dshMulticaProfileManifestPath())
+				if profileProbe.detail != "" {
+					transientReason += ": " + profileProbe.detail
+				}
+				lastErr = errors.New(transientReason)
 				if time.Since(startedAt) >= runtimeVersionProbeRetryWindow {
 					break probeLoop
 				}
@@ -2713,7 +3041,7 @@ probeLoop:
 			version = d.agentVersion(name)
 		}
 		d.logger.Debug("agent version detected", "name", name, "version", version, "path", resolved.Path)
-		return version, "", builtinProbeOK
+		return builtinProbeResult{version: version, reason: "", verdict: builtinProbeOK}
 	}
 	// The OS refusing to execute the file is not a failed probe, it is a
 	// finding: the CLI is installed, resolvable, and unrunnable. Report it as
@@ -2724,7 +3052,7 @@ probeLoop:
 	if agent.IsExecFormatError(lastErr) {
 		d.logger.Warn("skip registering runtime: agent CLI is not executable on this machine",
 			"name", name, "attempts", attempts, "error", lastErr)
-		return "", fmt.Sprintf("agent CLI is not executable: %v", lastErr), builtinProbeNotExecutable
+		return builtinProbeResult{version: "", reason: fmt.Sprintf("agent CLI is not executable: %v", lastErr), verdict: builtinProbeNotExecutable}
 	}
 
 	d.logger.Warn("skip registering runtime", "name", name, "attempts", attempts, "error", lastErr)
@@ -2735,7 +3063,38 @@ probeLoop:
 	if transientReason != "" {
 		reason = transientReason
 	}
-	return "", reason, builtinProbeUnavailable
+	return builtinProbeResult{version: "", reason: reason, verdict: builtinProbeUnavailable}
+}
+
+// probeMuseAppReceptionist is the museapp equivalent of CLI version detection.
+// There is no local binary to --version, so reachability and the wire
+// protocol version come from the receptionist's /v1/health endpoint.
+// A protocol-skewed receptionist is builtinProbeProtocolSkew (demotable):
+// the version mismatch is deterministic, so an already-registered runtime
+// must stop taking tasks instead of failing them mid-run. Skew goes
+// through confirmation (builtinProbeNeedsConfirmation) since the verdict
+// rests on a live HTTP response, not a locally parsed string.
+// An unreachable receptionist is builtinProbeUnavailable (transient):
+// the runtime stays unregistered without demoting anything,
+// and a later probe round recovers it — the same rule a CLI whose
+// --version fails gets. A missing MULTICA_MUSEAPP_ENDPOINT simply never reaches
+// here (probeAgentCLIs only advertises museapp when it is set); the guard stays
+// as defense for callers that bypass discovery.
+func (d *Daemon) probeMuseAppReceptionist(ctx context.Context) (string, string, builtinProbeVerdict) {
+	endpoint := strings.TrimSpace(os.Getenv("MULTICA_MUSEAPP_ENDPOINT"))
+	if endpoint == "" {
+		return "", "MULTICA_MUSEAPP_ENDPOINT is not set", builtinProbeUnavailable
+	}
+	version, err := agent.ProbeMuseAppReceptionist(ctx, endpoint, strings.TrimSpace(os.Getenv("MULTICA_MUSEAPP_TOKEN")))
+	if err != nil {
+		d.logger.Warn("skip registering runtime: museapp receptionist probe failed", "error", err)
+		if errors.Is(err, agent.ErrMuseAppProtocolSkew) {
+			return "", err.Error(), builtinProbeProtocolSkew
+		}
+		return "", err.Error(), builtinProbeUnavailable
+	}
+	d.setAgentVersion("museapp", version)
+	return version, "", builtinProbeOK
 }
 
 // detectBuiltinRuntimes probes configured CLIs with bounded concurrency and
@@ -2767,7 +3126,8 @@ func (d *Daemon) detectBuiltinRuntimes(ctx context.Context) ([]map[string]string
 	for name, entry := range d.agents() {
 		name, entry := name, entry
 		g.Go(func() error {
-			version, reason, verdict := d.probeBuiltinRuntime(ctx, name, entry)
+			probe := d.probeBuiltinRuntime(ctx, name, entry)
+			version, reason, verdict := probe.version, probe.reason, probe.verdict
 			if verdict != builtinProbeOK {
 				demote := demotableBuiltinProbeVerdict(verdict) &&
 					(!builtinProbeNeedsConfirmation(verdict) ||
@@ -2775,7 +3135,7 @@ func (d *Daemon) detectBuiltinRuntimes(ctx context.Context) ([]map[string]string
 				mu.Lock()
 				skipped[name] = reason
 				if demote {
-					demotable[name] = newRuntimeVerdict(verdict, reason, entry.Path, d.dshInstallInFlight.Load())
+					demotable[name] = newRuntimeVerdict(probe, entry.Path, d.dshInstallInFlight.Load())
 				} else {
 					unavailable[name] = reason
 				}
@@ -2942,7 +3302,9 @@ func (d *Daemon) registerRuntimesForWorkspaceBatchLocked(ctx context.Context, wo
 	// the effective profile set is already current (MUL-3332). An empty string
 	// means the fetch failed and the caller must keep whatever signature was
 	// previously cached on the workspaceState.
-	profileSig := d.appendProfileRuntimes(ctx, workspaceID, &runtimes, &failedProfiles)
+	registration := protocol.RestartRegistration{Incomplete: true}
+	defer func() { d.recordRestartRegistration(workspaceID, registration) }()
+	profileSig, profileErr := d.appendProfileRuntimes(ctx, workspaceID, &runtimes, &failedProfiles, &registration)
 
 	if len(runtimes) == 0 && len(failedProfiles) == 0 {
 		// profileSig is still meaningful even when nothing resolves: the
@@ -2950,6 +3312,14 @@ func (d *Daemon) registerRuntimesForWorkspaceBatchLocked(ctx context.Context, wo
 		// disabled-everywhere state" so duplicate change notifications are a
 		// no-op instead of a re-empty-register loop. Initial-registration
 		// callers that don't care about the sig discard it via _.
+		// Only a server old enough to need the legacy workspace endpoint can
+		// lack custom runtimes. From any other, a 404 is a failure to answer.
+		var response *requestError
+		unsupported := errors.As(profileErr, &response) && response.StatusCode == http.StatusNotFound &&
+			d.client.usesLegacyWorkspaceEndpoint()
+		if profileErr != nil && !unsupported {
+			return nil, profileSig, fmt.Errorf("%w: %w: %w", ErrNoRuntimesToRegister, errCustomRuntimesUnknown, profileErr)
+		}
 		return nil, profileSig, ErrNoRuntimesToRegister
 	}
 
@@ -2960,6 +3330,7 @@ func (d *Daemon) registerRuntimesForWorkspaceBatchLocked(ctx context.Context, wo
 		"device_name":       d.cfg.DeviceName,
 		"cli_version":       d.cfg.CLIVersion,
 		"launched_by":       d.cfg.LaunchedBy,
+		"cli_tools":         d.snapshotCLITools(ctx),
 		"runtimes":          runtimes,
 		"failed_profiles":   failedProfiles,
 	}
@@ -2972,6 +3343,8 @@ func (d *Daemon) registerRuntimesForWorkspaceBatchLocked(ctx context.Context, wo
 		return nil, "", fmt.Errorf("register runtimes: empty response")
 	}
 	d.logger.Debug("register response", "workspace_id", workspaceID, "runtimes", len(resp.Runtimes), "repos", len(resp.Repos), "repos_version", resp.ReposVersion)
+	registration.Registered = len(resp.Runtimes)
+	registration.Incomplete = profileSig == "" || len(resp.Runtimes) < len(runtimes)
 	d.recordBuiltinVersionsSent(workspaceID, runtimes)
 	return resp, profileSig, nil
 }
@@ -3005,6 +3378,7 @@ func (d *Daemon) registerBuiltinRuntimesForWorkspaceLocked(ctx context.Context, 
 		"device_name":       d.cfg.DeviceName,
 		"cli_version":       d.cfg.CLIVersion,
 		"launched_by":       d.cfg.LaunchedBy,
+		"cli_tools":         d.snapshotCLITools(ctx),
 		"runtimes":          runtimes,
 		// Deliberately empty: this call carries no profiles, so it must not
 		// report profile failures either.
@@ -3045,25 +3419,27 @@ func (d *Daemon) registerBuiltinRuntimesForWorkspaceLocked(ctx context.Context, 
 // restart. Returns the empty string when the fetch failed — callers must treat
 // that as "unknown, do not overwrite a previously-stored signature" (otherwise
 // a transient 5xx would silently flip the daemon into thinking the workspace
-// has zero profiles).
-func (d *Daemon) appendProfileRuntimes(ctx context.Context, workspaceID string, runtimes *[]map[string]string, failedProfiles *[]map[string]string) string {
-	resp, err := d.client.GetRuntimeProfiles(ctx, workspaceID)
+// has zero profiles). The fetch error is returned alongside so the caller can
+// report it when nothing else was collected; it does not fail registration.
+func (d *Daemon) appendProfileRuntimes(ctx context.Context, workspaceID string, runtimes *[]map[string]string, failedProfiles *[]map[string]string, registration *protocol.RestartRegistration) (string, error) {
+	resp, err := d.client.GetRuntimeProfiles(ctx, workspaceID, d.cfg.DaemonID)
 	if err != nil {
 		// Best-effort: never fail registration because profiles couldn't be
 		// fetched. An older server with no profiles route returns 404.
 		d.logger.Info("skip custom runtime profiles: fetch failed (continuing with built-in runtimes)",
 			"workspace_id", workspaceID, "error", err)
-		return ""
+		return "", err
 	}
 	if resp == nil {
 		// Empty payload — same shape as "server has zero profiles". Return
 		// the digest of an empty list so the sync loop can still detect a
 		// later transition (zero → first profile added).
-		return profileSetSignature(nil)
+		return profileSetSignature(nil), nil
 	}
 	for _, profile := range resp.RuntimeProfiles {
 		runtimeType := agent.ProfileRuntimeType(profile.RuntimeType, profile.ProtocolFamily)
 		if profile.CommandName == "" || profile.ProtocolFamily == "" {
+			registration.Failed = append(registration.Failed, profile.DisplayName)
 			d.logger.Warn("skip custom runtime profile: missing command_name or protocol_family",
 				"workspace_id", workspaceID, "profile_id", profile.ID, "display_name", profile.DisplayName)
 			continue
@@ -3073,6 +3449,7 @@ func (d *Daemon) appendProfileRuntimes(ctx context.Context, workspaceID string, 
 			d.logger.Warn("skip custom runtime profile: unsupported runtime_type",
 				"workspace_id", workspaceID, "profile_id", profile.ID,
 				"display_name", profile.DisplayName, "protocol_family", profile.ProtocolFamily)
+			registration.Failed = append(registration.Failed, profile.DisplayName)
 			*failedProfiles = append(*failedProfiles, map[string]string{
 				"profile_id":   profile.ID,
 				"command_name": profile.CommandName,
@@ -3124,6 +3501,7 @@ func (d *Daemon) appendProfileRuntimes(ctx context.Context, workspaceID string, 
 						failureReason += "; "
 					}
 					failureReason += "command not found on PATH or provider discovery: " + profile.CommandName
+					registration.Failed = append(registration.Failed, profile.DisplayName)
 					*failedProfiles = append(*failedProfiles, map[string]string{
 						"profile_id":   profile.ID,
 						"command_name": profile.CommandName,
@@ -3135,6 +3513,9 @@ func (d *Daemon) appendProfileRuntimes(ctx context.Context, workspaceID string, 
 				resolved = r
 			}
 		}
+		if failureReason != "" {
+			registration.Fallback = append(registration.Fallback, profile.DisplayName)
+		}
 		// Best-effort version detection; an empty version is acceptable. The
 		// probe carries the profile's fixed_args so a wrapper reports the
 		// version of the CLI it execs rather than its own: `ccms start q36
@@ -3142,7 +3523,7 @@ func (d *Daemon) appendProfileRuntimes(ctx context.Context, workspaceID string, 
 		// wrapper's, and only the former means anything to the min-version
 		// gate (GH #7046).
 		version, verErr := detectAgentVersion(ctx, agent.NewCommand(resolved,
-			agent.FilterLaunchPrefix(runtimeType, profile.FixedArgs, d.logger)))
+			agent.FilterLaunchPrefix(runtimeType, profile.FixedArgs, d.logger)).ForVersionProbe(runtimeType))
 		if verErr != nil {
 			d.logger.Debug("custom runtime profile: version probe failed (registering with empty version)",
 				"workspace_id", workspaceID, "profile_id", profile.ID, "path", resolved, "error", verErr)
@@ -3164,7 +3545,7 @@ func (d *Daemon) appendProfileRuntimes(ctx context.Context, workspaceID string, 
 			"profile_id": profile.ID,
 		})
 	}
-	return profileSetSignature(resp.RuntimeProfiles)
+	return profileSetSignature(resp.RuntimeProfiles), nil
 }
 
 // profileSetSignature is a stable content hash of the workspace's custom
@@ -3207,11 +3588,12 @@ func profileSetSignature(profiles []RuntimeProfile) string {
 
 func newWorkspaceState(workspaceID string, runtimeIDs []string, reposVersion string, repos []RepoData, settings json.RawMessage) *workspaceState {
 	return &workspaceState{
-		workspaceID:     workspaceID,
-		runtimeIDs:      runtimeIDs,
-		reposVersion:    reposVersion,
-		allowedRepoURLs: repoAllowlist(repos),
-		settings:        settings,
+		workspaceID:              workspaceID,
+		runtimeIDs:               runtimeIDs,
+		reposVersion:             reposVersion,
+		allowedRepoURLs:          repoAllowlist(repos),
+		workspaceRepoSparsePaths: repoSparsePathsMap(repos),
+		settings:                 settings,
 	}
 }
 
@@ -3226,20 +3608,114 @@ func repoAllowlist(repos []RepoData) map[string]struct{} {
 	return allowed
 }
 
-func (d *Daemon) workspaceRepoAllowed(workspaceID, repoURL string) bool {
+func repoSparsePathsMap(repos []RepoData) map[string][]string {
+	var sparse map[string][]string
+	for _, repo := range repos {
+		url := strings.TrimSpace(repo.URL)
+		if url == "" || len(repo.SparsePaths) == 0 {
+			continue
+		}
+		norm, err := repocache.NormalizeSparsePaths(repo.SparsePaths)
+		if err != nil || len(norm) == 0 {
+			continue
+		}
+		if sparse == nil {
+			sparse = make(map[string][]string)
+		}
+		sparse[url] = norm
+	}
+	return sparse
+}
+
+// defaultGitPorts are the ports implied when a URL form omits one. A port
+// that differs from the scheme default can name a different server, so it
+// stays part of the identity.
+var defaultGitPorts = map[string]string{
+	"http": "80", "https": "443", "ssh": "22", "git": "9418",
+}
+
+// repoIdentity is the protocol-agnostic host+path identity of a clone URL,
+// so http, ssh, and scp-shorthand forms of the same repository compare
+// equal. Hosts are case-insensitive; repository paths are not guaranteed to
+// be, so path casing is preserved. It mirrors repositoryIdentity in
+// packages/views/settings/components/repositories-section.tsx — the two must
+// not drift, or a repo the UI refuses to add as a duplicate could still
+// bypass (or be rejected by) the daemon allowlist. An unparseable URL keeps
+// no identity and only ever matches by exact string.
+func repoIdentity(rawURL string) string {
+	value := strings.TrimSpace(rawURL)
+	if value == "" {
+		return ""
+	}
+
+	host := ""
+	path := ""
+	if !strings.Contains(value, "://") {
+		if m := scpLikeURL.FindStringSubmatch(value); m != nil {
+			host = m[1]
+			path = m[2]
+		}
+	}
+	if host == "" {
+		parsed, err := url.Parse(value)
+		if err != nil || parsed.Hostname() == "" {
+			return ""
+		}
+		host = parsed.Hostname()
+		if port := parsed.Port(); port != "" && port != defaultGitPorts[parsed.Scheme] {
+			host = host + ":" + port
+		}
+		path = parsed.Path
+	}
+
+	normalizedPath := strings.Trim(path, "/")
+	if len(normalizedPath) > 4 && strings.EqualFold(normalizedPath[len(normalizedPath)-4:], ".git") {
+		normalizedPath = normalizedPath[:len(normalizedPath)-4]
+	}
+	if normalizedPath == "" {
+		return ""
+	}
+	return strings.ToLower(host) + "/" + normalizedPath
+}
+
+var scpLikeURL = regexp.MustCompile(`^(?:[^@\s/]+@)?([^:\s/]+):(.+)$`)
+
+// resolveWorkspaceRepoURL returns the registered URL to use for cache and
+// checkout operations. Exact matches take precedence across both sources;
+// aliases prefer workspace bindings, then task repositories.
+func (d *Daemon) resolveWorkspaceRepoURL(workspaceID, repoURL string) string {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	ws, ok := d.workspaces[workspaceID]
 	if !ok {
-		return false
+		return ""
 	}
 	if _, allowed := ws.allowedRepoURLs[repoURL]; allowed {
-		return true
+		return repoURL
 	}
 	if _, allowed := ws.taskRepoURLs[repoURL]; allowed {
-		return true
+		return repoURL
 	}
-	return false
+	identity := repoIdentity(repoURL)
+	if registeredURL := repoURLForIdentity(ws.allowedRepoURLs, identity); registeredURL != "" {
+		return registeredURL
+	}
+	return repoURLForIdentity(ws.taskRepoURLs, identity)
+}
+
+// Legacy bindings and task repositories can contain equivalent URLs. Choose
+// lexically within a source so map iteration cannot change the remote or ref.
+func repoURLForIdentity[V any](repos map[string]V, identity string) string {
+	if identity == "" {
+		return ""
+	}
+	match := ""
+	for url := range repos {
+		if repoIdentity(url) == identity && (match == "" || url < match) {
+			match = url
+		}
+	}
+	return match
 }
 
 // repoBarePathIsLive reports whether some watched workspace still claims the
@@ -3250,7 +3726,7 @@ func (d *Daemon) workspaceRepoAllowed(workspaceID, repoURL string) bool {
 // stale while the caller runs git and filesystem work on each repo in turn,
 // which is exactly the window in which a workspace can re-attach one.
 //
-// It mirrors workspaceRepoAllowed by unioning both sources: allowedRepoURLs
+// It mirrors resolveWorkspaceRepoURL by unioning both sources: allowedRepoURLs
 // (workspace-level bindings) and taskRepoURLs (project repos the server
 // surfaced through a task claim, which never appear in GetWorkspaceRepos).
 // Missing the second set would make the GC evict repos that tasks actively
@@ -3267,18 +3743,44 @@ func (d *Daemon) repoBarePathIsLive(barePath string) bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	for workspaceID, ws := range d.workspaces {
+		matches := func(url string) bool {
+			path := d.repoCache.BarePath(workspaceID, url)
+			return filepath.Dir(path) == filepath.Dir(barePath) &&
+				repocache.BareDirMatchesURL(filepath.Base(barePath), url)
+		}
 		for url := range ws.allowedRepoURLs {
-			if d.repoCache.BarePath(workspaceID, url) == barePath {
+			if matches(url) {
 				return true
 			}
 		}
 		for url := range ws.taskRepoURLs {
-			if d.repoCache.BarePath(workspaceID, url) == barePath {
+			if matches(url) {
 				return true
 			}
 		}
 	}
 	return false
+}
+
+// workspaceGitHubEnabled reports whether the workspace's master GitHub switch
+// (`github_enabled`) is active. Defaults to true when absent or malformed.
+func (d *Daemon) workspaceGitHubEnabled(workspaceID string) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	ws, ok := d.workspaces[workspaceID]
+	if !ok || len(ws.settings) == 0 {
+		return true
+	}
+	var s struct {
+		GitHubEnabled *bool `json:"github_enabled"`
+	}
+	if err := json.Unmarshal(ws.settings, &s); err != nil {
+		return true
+	}
+	if s.GitHubEnabled != nil && !*s.GitHubEnabled {
+		return false
+	}
+	return true
 }
 
 // workspaceCoAuthoredByEnabled returns whether the Co-authored-by hook should
@@ -3312,6 +3814,124 @@ func (d *Daemon) workspaceCoAuthoredByEnabled(workspaceID string) bool {
 	return *s.CoAuthoredByEnabled
 }
 
+// workspaceConfiguredGitIdentityMode returns the workspace's configured agent
+// Git identity choice ("bot" or "host") independent of whether GitHub features
+// are paused. Pausing GitHub must not downgrade Managed Bot isolation or permit
+// cross-user/cloud/unattended tasks to borrow host credentials.
+func (d *Daemon) workspaceConfiguredGitIdentityMode(workspaceID string) string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	ws, ok := d.workspaces[workspaceID]
+	if !ok || len(ws.settings) == 0 {
+		return "host"
+	}
+	var s struct {
+		AgentGitIdentityMode string `json:"agent_git_identity_mode"`
+	}
+	if err := json.Unmarshal(ws.settings, &s); err != nil {
+		return "host"
+	}
+	if s.AgentGitIdentityMode == "bot" {
+		return "bot"
+	}
+	return "host"
+}
+
+func (d *Daemon) taskConfiguredGitIdentityMode(task Task) string {
+	mode := d.workspaceConfiguredGitIdentityMode(task.WorkspaceID)
+	if mode != "bot" && task.AgentGitIdentityMode == "bot" {
+		d.mu.Lock()
+		ws := d.workspaces[task.WorkspaceID]
+		hasSettings := ws != nil && len(ws.settings) > 0
+		d.mu.Unlock()
+		if !hasSettings {
+			mode = "bot"
+		}
+	}
+	return mode
+}
+
+// workspaceAgentGitIdentityMode returns "bot" when the workspace opted into
+// Managed Bot Git identity AND GitHub features are enabled, and "host"
+// otherwise.
+func (d *Daemon) workspaceAgentGitIdentityMode(workspaceID string) string {
+	if !d.workspaceGitHubEnabled(workspaceID) {
+		return "host"
+	}
+	return d.workspaceConfiguredGitIdentityMode(workspaceID)
+}
+
+func (d *Daemon) isTaskBotGitIdentityMode(task Task) bool {
+	mode := d.workspaceAgentGitIdentityMode(task.WorkspaceID)
+	if mode != "bot" && task.AgentGitIdentityMode == "bot" {
+		d.mu.Lock()
+		ws := d.workspaces[task.WorkspaceID]
+		hasSettings := ws != nil && len(ws.settings) > 0
+		d.mu.Unlock()
+		if !hasSettings {
+			mode = "bot"
+		}
+	}
+	return mode == "bot"
+}
+
+// resolveTaskManagedGitHubToken mints a short-lived Bot GH_TOKEN for the agent
+// process when the workspace uses Managed Bot Git identity. Used only when the
+// localhost gh proxy shim is unavailable (e.g. health port disabled).
+func (d *Daemon) resolveTaskManagedGitHubToken(ctx context.Context, task Task) (string, bool) {
+	if !d.isTaskBotGitIdentityMode(task) {
+		return "", false
+	}
+	if d.client == nil {
+		return "", true
+	}
+	seen := make(map[string]struct{})
+	var candidates []string
+	collect := func(urls []string) {
+		for _, raw := range urls {
+			u := strings.TrimSpace(raw)
+			if u == "" {
+				continue
+			}
+			lower := strings.ToLower(u)
+			if !strings.Contains(lower, "github.com") {
+				continue
+			}
+			if _, ok := seen[lower]; ok {
+				continue
+			}
+			seen[lower] = struct{}{}
+			candidates = append(candidates, u)
+		}
+	}
+	var taskURLs []string
+	for _, r := range task.Repos {
+		taskURLs = append(taskURLs, r.URL)
+	}
+	collect(taskURLs)
+	if len(candidates) == 0 {
+		d.mu.Lock()
+		if ws := d.workspaces[task.WorkspaceID]; ws != nil {
+			var wsURLs []string
+			for u := range ws.allowedRepoURLs {
+				wsURLs = append(wsURLs, u)
+			}
+			collect(wsURLs)
+		}
+		d.mu.Unlock()
+	}
+	if len(candidates) == 0 {
+		return "", true
+	}
+	tokCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	resp, err := d.client.IssueGitHubReposToken(tokCtx, task.WorkspaceID, candidates)
+	if err != nil || resp == nil || !resp.Managed {
+		return "", true
+	}
+	return resp.Token, true
+}
+
 // registerTaskRepos merges task-scoped repos (e.g. project github_repo
 // resources lifted into resp.Repos by the claim handler) into the workspace's
 // allowlist and kicks off a cache sync for any URLs that aren't yet cached.
@@ -3342,6 +3962,9 @@ func (d *Daemon) registerTaskRepos(workspaceID, taskID string, repos []RepoData)
 	if taskID != "" && ws.taskRepoRefs == nil {
 		ws.taskRepoRefs = make(map[string]map[string]string)
 	}
+	if taskID != "" && ws.taskRepoSparsePaths == nil {
+		ws.taskRepoSparsePaths = make(map[string]map[string][]string)
+	}
 	candidates := make([]repoCandidate, 0, len(repos))
 	for _, repo := range repos {
 		url := strings.TrimSpace(repo.URL)
@@ -3359,6 +3982,16 @@ func (d *Daemon) registerTaskRepos(workspaceID, taskID string, repos []RepoData)
 			}
 			if _, exists := ws.taskRepoRefs[taskID][url]; !exists {
 				ws.taskRepoRefs[taskID][url] = strings.TrimSpace(repo.Ref)
+			}
+			if len(repo.SparsePaths) > 0 {
+				if norm, err := repocache.NormalizeSparsePaths(repo.SparsePaths); err == nil && len(norm) > 0 {
+					if ws.taskRepoSparsePaths[taskID] == nil {
+						ws.taskRepoSparsePaths[taskID] = make(map[string][]string, len(repos))
+					}
+					if _, exists := ws.taskRepoSparsePaths[taskID][url]; !exists {
+						ws.taskRepoSparsePaths[taskID][url] = norm
+					}
+				}
 			}
 		}
 		candidates = append(candidates, repoCandidate{
@@ -3401,7 +4034,49 @@ func (d *Daemon) taskRepoDefaultRef(workspaceID, taskID, repoURL string) string 
 	if !ok || ws.taskRepoRefs == nil {
 		return ""
 	}
-	return strings.TrimSpace(ws.taskRepoRefs[taskID][repoURL])
+	refs := ws.taskRepoRefs[taskID]
+	if ref, ok := refs[repoURL]; ok {
+		return strings.TrimSpace(ref)
+	}
+	// A workspace binding and the current task can name the same repository
+	// differently. Resolving the cache URL must not lose the task's ref.
+	return strings.TrimSpace(refs[repoURLForIdentity(refs, repoIdentity(repoURL))])
+}
+
+func (d *Daemon) taskRepoDefaultSparsePaths(workspaceID, taskID, repoURL string) []string {
+	repoURL = strings.TrimSpace(repoURL)
+	if repoURL == "" {
+		return nil
+	}
+	taskID = strings.TrimSpace(taskID)
+	identity := repoIdentity(repoURL)
+
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	ws, ok := d.workspaces[workspaceID]
+	if !ok {
+		return nil
+	}
+	lookup := func(m map[string][]string) []string {
+		if len(m) == 0 {
+			return nil
+		}
+		if paths, ok := m[repoURL]; ok && len(paths) > 0 {
+			return append([]string(nil), paths...)
+		}
+		if key := repoURLForIdentity(m, identity); key != "" && len(m[key]) > 0 {
+			return append([]string(nil), m[key]...)
+		}
+		return nil
+	}
+	// Task-scoped defaults (e.g. project github_repo resource) take precedence
+	// over workspace-level repo defaults.
+	if taskID != "" && ws.taskRepoSparsePaths != nil {
+		if paths := lookup(ws.taskRepoSparsePaths[taskID]); len(paths) > 0 {
+			return paths
+		}
+	}
+	return lookup(ws.workspaceRepoSparsePaths)
 }
 
 func (d *Daemon) clearTaskRepoRefs(workspaceID, taskID string) {
@@ -3411,8 +4086,13 @@ func (d *Daemon) clearTaskRepoRefs(workspaceID, taskID string) {
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if ws, ok := d.workspaces[workspaceID]; ok && ws.taskRepoRefs != nil {
-		delete(ws.taskRepoRefs, taskID)
+	if ws, ok := d.workspaces[workspaceID]; ok {
+		if ws.taskRepoRefs != nil {
+			delete(ws.taskRepoRefs, taskID)
+		}
+		if ws.taskRepoSparsePaths != nil {
+			delete(ws.taskRepoSparsePaths, taskID)
+		}
 	}
 }
 
@@ -3465,6 +4145,7 @@ func (d *Daemon) refreshWorkspaceRepos(ctx context.Context, workspaceID string) 
 	if ws, ok := d.workspaces[workspaceID]; ok {
 		ws.reposVersion = resp.ReposVersion
 		ws.allowedRepoURLs = repoAllowlist(resp.Repos)
+		ws.workspaceRepoSparsePaths = repoSparsePathsMap(resp.Repos)
 		// Keep the cached settings in sync with the server. The daemon's
 		// feature gates (e.g. workspaceCoAuthoredByEnabled) read directly from
 		// this field, so toggling a Setting in the web UI must update it here
@@ -3491,6 +4172,14 @@ type coAuthoredByPublisher interface {
 	WriteCoAuthoredByState(workspaceID string, enabled bool) error
 	ReconcileCoAuthoredByHooks(workspaceID string, enabled bool) error
 	ReconcileCoAuthoredByHookInCheckout(checkoutPath, workspaceID string, enabled bool) error
+}
+
+// gitHubEnabledStatePublisher is the optional companion to coAuthoredByPublisher
+// that publishes the workspace's master `github_enabled` pause switch separately
+// from `co_authored_by_enabled`, so pausing GitHub stops Managed Bot triggerer
+// attribution too while toggling off non-managed branding alone does not (MUL-11664).
+type gitHubEnabledStatePublisher interface {
+	WriteGitHubEnabledState(workspaceID string, enabled bool) error
 }
 
 // persistCoAuthoredByState records the workspace's current Co-authored-by
@@ -3533,7 +4222,13 @@ func (d *Daemon) publishCoAuthoredByState(workspaceID string, verdict func(strin
 	ws.coAuthorPublishMu.Lock()
 	defer ws.coAuthorPublishMu.Unlock()
 
+	githubEnabled := d.workspaceGitHubEnabled(workspaceID)
 	enabled := verdict(workspaceID)
+	if ghPub, ok := d.repoCache.(gitHubEnabledStatePublisher); ok {
+		if err := ghPub.WriteGitHubEnabledState(workspaceID, githubEnabled); err != nil {
+			d.logger.Warn("record github enabled state failed", "workspace_id", workspaceID, "error", err)
+		}
+	}
 	if err := cache.WriteCoAuthoredByState(workspaceID, enabled); err != nil {
 		d.logger.Warn("record co-authored-by state failed", "workspace_id", workspaceID, "error", err)
 	}
@@ -3698,16 +4393,72 @@ func (d *Daemon) refreshTrackedWorkspaceSettings(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
-		// Share ensureRepoReady's lock so a checkout in flight and this
-		// refresh cannot interleave their writes to the same workspace.
-		if err := ws.repoRefreshMu.Lock(ctx); err != nil {
-			return
-		}
-		_, err := d.refreshWorkspaceRepos(ctx, id)
-		ws.repoRefreshMu.Unlock()
-		if err != nil {
+		if err := d.refreshTrackedWorkspaceRepos(ctx, id, ws); err != nil {
 			d.logger.Debug("workspace settings refresh failed", "workspace_id", id, "error", err)
 		}
+	}
+}
+
+// refreshTrackedWorkspaceRepos re-reads repos and settings for one tracked
+// workspace. It shares ensureRepoReady's lock so a checkout in flight and this
+// refresh cannot interleave their writes to the same workspace.
+func (d *Daemon) refreshTrackedWorkspaceRepos(ctx context.Context, id string, ws *workspaceState) error {
+	if err := ws.repoRefreshMu.Lock(ctx); err != nil {
+		return err
+	}
+	defer ws.repoRefreshMu.Unlock()
+	_, err := d.refreshWorkspaceRepos(ctx, id)
+	return err
+}
+
+// reconcileTrackedWorkspace is the reconnect catch-up for one tracked
+// workspace: a settings or runtime-profile edit made while the websocket was
+// down produced a hint nobody received (MUL-6921, MUL-3332). Each half is
+// re-read only when the server lists a version other than the one this daemon
+// last reconciled, or lists none (older server). The version is read by the
+// listing that precedes this call, so recording it after a successful re-read
+// can only under-claim what the daemon holds — a change racing the re-read
+// shows up as a new version on the next reconcile.
+func (d *Daemon) reconcileTrackedWorkspace(ctx, settingsCtx context.Context, info WorkspaceInfo) {
+	d.mu.Lock()
+	ws := d.workspaces[info.ID]
+	var configCurrent, profilesCurrent bool
+	if ws != nil {
+		configCurrent = info.ConfigVersion != "" && info.ConfigVersion == ws.reconciledConfigVersion
+		profilesCurrent = info.RuntimeProfilesVersion != "" && info.RuntimeProfilesVersion == ws.reconciledProfilesVersion &&
+			ws.profileSetSig == ws.reconciledProfileSig
+	}
+	d.mu.Unlock()
+	if ws == nil {
+		return
+	}
+
+	if !configCurrent {
+		if err := d.refreshTrackedWorkspaceRepos(settingsCtx, info.ID, ws); err != nil {
+			d.logger.Debug("workspace reconcile: settings refresh failed", "workspace_id", info.ID, "error", err)
+		} else {
+			d.mu.Lock()
+			ws.reconciledConfigVersion = info.ConfigVersion
+			d.mu.Unlock()
+		}
+	}
+
+	if !profilesCurrent {
+		live, err := d.refreshWorkspaceRuntimeProfilesSig(ctx, info.ID)
+		if err != nil {
+			d.logger.Debug("workspace reconcile: profile refresh failed", "workspace_id", info.ID, "error", err)
+			return
+		}
+		// A drift re-register can succeed while its own profile fetch failed:
+		// it then keeps the previous profileSetSig so the next refresh retries.
+		// Record the version only once the daemon holds the set it was
+		// listed for, or that retry would be skipped.
+		d.mu.Lock()
+		if ws.profileSetSig == live {
+			ws.reconciledProfilesVersion = info.RuntimeProfilesVersion
+			ws.reconciledProfileSig = live
+		}
+		d.mu.Unlock()
 	}
 }
 
@@ -3743,14 +4494,21 @@ func (d *Daemon) refreshTrackedWorkspaceSettings(ctx context.Context) {
 // The workspaceState pointer is never replaced (matches the invariant
 // documented on syncWorkspacesFromAPI and reregisterWorkspaceAfterRuntimeGone).
 func (d *Daemon) refreshWorkspaceRuntimeProfiles(ctx context.Context, workspaceID string) error {
+	_, err := d.refreshWorkspaceRuntimeProfilesSig(ctx, workspaceID)
+	return err
+}
+
+// refreshWorkspaceRuntimeProfilesSig is refreshWorkspaceRuntimeProfiles that
+// also returns the signature of the profile list it fetched.
+func (d *Daemon) refreshWorkspaceRuntimeProfilesSig(ctx context.Context, workspaceID string) (string, error) {
 	refreshCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 
-	resp, err := d.client.GetRuntimeProfiles(refreshCtx, workspaceID)
+	resp, err := d.client.GetRuntimeProfiles(refreshCtx, workspaceID, d.cfg.DaemonID)
 	if err != nil {
 		// Older server (no profiles route) returns 404; let the on-demand caller
 		// log the failure at debug level.
-		return err
+		return "", err
 	}
 	var profiles []RuntimeProfile
 	if resp != nil {
@@ -3763,13 +4521,13 @@ func (d *Daemon) refreshWorkspaceRuntimeProfiles(ctx context.Context, workspaceI
 	if !ok {
 		d.mu.Unlock()
 		// Workspace was removed while the refresh was in flight — nothing to do.
-		return nil
+		return live, nil
 	}
 	cached := ws.profileSetSig
 	d.mu.Unlock()
 
 	if cached == live {
-		return nil
+		return live, nil
 	}
 
 	d.logger.Info("custom runtime profile set changed; refreshing workspace runtimes",
@@ -3777,7 +4535,7 @@ func (d *Daemon) refreshWorkspaceRuntimeProfiles(ctx context.Context, workspaceI
 		"profile_count", len(profiles))
 
 	// Send, apply and clean up as one ordered step — see workspaceRegisterLock.
-	return d.withWorkspaceRegisterLock(workspaceID, func() error {
+	return live, d.withWorkspaceRegisterLock(workspaceID, func() error {
 		return d.applyProfileDriftRegistration(ctx, workspaceID)
 	})
 }
@@ -3895,9 +4653,11 @@ func (d *Daemon) convergeWorkspaceRuntimesToZero(ctx context.Context, workspaceI
 	return nil
 }
 
-func (d *Daemon) ensureRepoReady(ctx context.Context, workspaceID, repoURL string) error {
+// ensureRepoReady returns the registered URL after refreshing authorization
+// and preparing its cache. Callers must carry that URL through the checkout.
+func (d *Daemon) ensureRepoReady(ctx context.Context, workspaceID, repoURL string) (string, error) {
 	if d.repoCache == nil {
-		return fmt.Errorf("repo cache not initialized")
+		return "", fmt.Errorf("repo cache not initialized")
 	}
 
 	repoURL = strings.TrimSpace(repoURL)
@@ -3906,7 +4666,7 @@ func (d *Daemon) ensureRepoReady(ctx context.Context, workspaceID, repoURL strin
 	ws, ok := d.workspaces[workspaceID]
 	d.mu.Unlock()
 	if !ok {
-		return fmt.Errorf("workspace is not watched by this daemon: %s", workspaceID)
+		return "", fmt.Errorf("workspace is not watched by this daemon: %s", workspaceID)
 	}
 
 	// Record whether the cache already had this repo before we took the
@@ -3923,44 +4683,47 @@ func (d *Daemon) ensureRepoReady(ctx context.Context, workspaceID, repoURL strin
 	//     a sibling goroutine on a concurrent cold-miss already refreshed
 	//     and populated the cache. We can skip the duplicate refresh — the
 	//     sibling's refresh is fresh enough for our gate read.
-	cacheHitOnEntry := d.workspaceRepoAllowed(workspaceID, repoURL) && d.repoCache.Lookup(workspaceID, repoURL) != ""
+	registeredURL := d.resolveWorkspaceRepoURL(workspaceID, repoURL)
+	cacheHitOnEntry := registeredURL != "" && d.repoCache.Lookup(workspaceID, registeredURL) != ""
 
 	if err := ws.repoRefreshMu.Lock(ctx); err != nil {
-		return err
+		return "", err
 	}
 	defer ws.repoRefreshMu.Unlock()
 
-	if !cacheHitOnEntry && d.workspaceRepoAllowed(workspaceID, repoURL) && d.repoCache.Lookup(workspaceID, repoURL) != "" {
-		return nil
+	registeredURL = d.resolveWorkspaceRepoURL(workspaceID, repoURL)
+	if !cacheHitOnEntry && registeredURL != "" && d.repoCache.Lookup(workspaceID, registeredURL) != "" {
+		return registeredURL, nil
 	}
 
 	resp, err := d.refreshWorkspaceRepos(ctx, workspaceID)
 	if err != nil {
-		return fmt.Errorf("refresh workspace repos: %w", err)
+		return "", fmt.Errorf("refresh workspace repos: %w", err)
 	}
 
-	if !d.workspaceRepoAllowed(workspaceID, repoURL) {
-		return ErrRepoNotConfigured
+	registeredURL = d.resolveWorkspaceRepoURL(workspaceID, repoURL)
+	if registeredURL == "" {
+		return "", ErrRepoNotConfigured
 	}
 
-	if d.repoCache.Lookup(workspaceID, repoURL) != "" {
-		return nil
+	if d.repoCache.Lookup(workspaceID, registeredURL) != "" {
+		return registeredURL, nil
 	}
 
 	syncErr := d.syncWorkspaceReposContext(ctx, workspaceID, resp.Repos)
 	if err := ctx.Err(); err != nil {
-		return context.Cause(ctx)
+		return "", context.Cause(ctx)
 	}
 
-	if d.repoCache.Lookup(workspaceID, repoURL) != "" {
-		return nil
+	if d.repoCache.Lookup(workspaceID, registeredURL) != "" {
+		return registeredURL, nil
 	}
 
 	if syncErr != nil {
-		return fmt.Errorf("repo is configured but not synced: %w", syncErr)
+		return "", fmt.Errorf("repo is configured but not synced: %w", syncErr)
 	}
 
-	return fmt.Errorf("repo is configured but not synced")
+	return "", fmt.Errorf("repo is configured but not synced")
 }
 
 // DefaultTokenRenewalInterval is how often the daemon asks the server to
@@ -3969,6 +4732,44 @@ func (d *Daemon) ensureRepoReady(ctx context.Context, workspaceID, repoURL strin
 // window closes, so a single failed call (network blip, server restart) does
 // not push the token out of the renewal window.
 const DefaultTokenRenewalInterval = 3 * 24 * time.Hour
+
+// listStartupWorkspaces retries transient workspace reads inside the same
+// startup request budget. Registration still runs only once after the read.
+func (d *Daemon) listStartupWorkspaces(ctx context.Context) ([]WorkspaceInfo, error) {
+	const maxRetries = 3
+	var lastErr error
+	for attempt := 0; ; attempt++ {
+		workspaces, err := d.client.ListWorkspaces(ctx)
+		if err == nil || attempt == maxRetries || ctx.Err() != nil || !isStartupWorkspaceRetryable(err) {
+			return workspaces, startupWorkspaceError(ctx, err, lastErr)
+		}
+		lastErr = err
+		d.logger.Debug("retrying startup workspace list", "attempt", attempt+2)
+		if err := retrySleep(ctx, time.Second<<attempt); err != nil {
+			return nil, startupWorkspaceError(ctx, err, lastErr)
+		}
+	}
+}
+
+// startupWorkspaceError keeps the previous attempt's failure when the startup
+// budget runs out mid-retry, so a diagnosable cause such as a TLS handshake
+// timeout is not replaced by a bare deadline. Shutdown stays a cancellation.
+func startupWorkspaceError(ctx context.Context, err, lastErr error) error {
+	if err != nil && lastErr != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return lastErr
+	}
+	return err
+}
+
+func isStartupWorkspaceRetryable(err error) bool {
+	var response *requestError
+	if errors.As(err, &response) {
+		return response.StatusCode >= 500 ||
+			(response.Path == "/api/daemon/workspaces" && response.StatusCode == http.StatusForbidden && response.Body == "")
+	}
+	var transportError *url.Error
+	return errors.As(err, &transportError)
+}
 
 // preflightAuth runs the two auth-sensitive startup steps in their
 // required order: a synchronous PAT renewal first, then the initial
@@ -3989,14 +4790,46 @@ const DefaultTokenRenewalInterval = 3 * 24 * time.Hour
 // register runtimes once one appears.
 func (d *Daemon) preflightAuth(ctx context.Context) error {
 	d.tryRenewToken(ctx)
-	err := d.syncWorkspacesFromAPI(ctx, false)
-	if d.startupMayProceedWithoutRuntimes(err) {
-		d.logger.Warn("starting with no runtimes registered: an automatic DSH runtime profile install is still running; " +
-			"the runtime registers when it finishes")
-		return nil
+	for backoff := handoffRetryMin; ; backoff = min(backoff*2, handoffRetryMax) {
+		err := d.syncWorkspaces(ctx, false, d.listStartupWorkspaces)
+		if d.startupMayProceedWithoutRuntimes(err) {
+			d.logger.Warn("starting with no runtimes registered: an automatic DSH runtime profile install is still running; " +
+				"the runtime registers when it finishes")
+			return nil
+		}
+		if err == nil || ctx.Err() != nil || !d.cfg.HandoffSuccessor || isStartupRefusal(err) {
+			return err
+		}
+		// Wait up to a fifth less than the backoff, so machines that restarted
+		// together do not retry together.
+		wait := backoff - time.Duration(rand.Int63n(int64(backoff/5)))
+		d.logger.Warn("startup after restart failed; retrying", "error", err, "retry_in", wait)
+		if sleepErr := retrySleep(ctx, wait); sleepErr != nil {
+			return sleepErr
+		}
 	}
-	return err
 }
+
+// isStartupRefusal reports whether a failed startup got a definite answer: a
+// rejected token, a 403 that says why, or no agent tools on this machine.
+// Anything else may be an outage. A proxy in front of a stopped server can
+// answer with a 404, a 429 or an HTML page just as well as with a 502.
+func isStartupRefusal(err error) bool {
+	var response *requestError
+	if errors.As(err, &response) {
+		return response.StatusCode == http.StatusUnauthorized ||
+			(response.StatusCode == http.StatusForbidden && response.Body != "")
+	}
+	return errors.Is(err, ErrNoRuntimesToRegister) && !errors.Is(err, errCustomRuntimesUnknown)
+}
+
+// Backoff between startup attempts of a handoff successor. Its predecessor has
+// already exited and nobody is watching the start, so exiting on an outage
+// would leave the machine offline until someone starts the daemon by hand.
+const (
+	handoffRetryMin = 5 * time.Second
+	handoffRetryMax = 30 * time.Second
+)
 
 // startupMayProceedWithoutRuntimes reports whether a startup that registered
 // nothing may continue anyway.
@@ -4011,7 +4844,8 @@ func (d *Daemon) preflightAuth(ctx context.Context) error {
 //
 // Nothing else is forgiven. An unreachable server, a rejected token, and a
 // genuinely empty machine all still fail startup, because for those the daemon
-// has no reason to believe the answer is coming.
+// has no reason to believe the answer is coming. A handoff successor instead
+// waits unless it was refused; see isStartupRefusal.
 func (d *Daemon) startupMayProceedWithoutRuntimes(err error) bool {
 	return errors.Is(err, errNoWorkspaceRuntimesRegistered) && d.dshInstallInFlight.Load()
 }
@@ -4103,8 +4937,8 @@ func (d *Daemon) tryRenewToken(ctx context.Context) {
 // consistency check; daemons talking to older servers retain a five-minute
 // fallback. Bootstrap daemons without runtimes keep the shorter interval needed
 // to discover their first workspace. Account-scoped WS hints trigger an
-// immediate minimal sync, while a WS reconnect also reconciles runtime profiles
-// changed during the connection gap.
+// immediate minimal sync, while a WS reconnect also reconciles settings and
+// runtime profiles changed during the connection gap.
 func (d *Daemon) workspaceSyncLoop(ctx context.Context) {
 	timer := time.NewTimer(jitterDuration(d.workspaceSyncBaseInterval()))
 	defer timer.Stop()
@@ -4130,12 +4964,20 @@ func (d *Daemon) workspaceSyncLoop(ctx context.Context) {
 		timer.Reset(jitterDuration(interval))
 	}
 
-	syncNow := func(reconcileProfiles bool) {
-		if err := d.syncWorkspacesFromAPI(ctx, reconcileProfiles); err != nil {
+	// A reconnect reconcile whose workspace listing fails never reaches the
+	// tracked workspaces, so it stays owed: the next sync, whatever triggers
+	// it, runs as a reconcile and the catch-up for the connection gap is not
+	// lost.
+	reconcileOwed := false
+	syncNow := func(reconcile bool) {
+		reconcile = reconcile || reconcileOwed
+		if err := d.syncWorkspacesFromAPI(ctx, reconcile); err != nil {
 			consecutiveFailures++
+			reconcileOwed = reconcile && !errors.Is(err, errNoWorkspaceRuntimesRegistered)
 			d.logger.Debug("workspace sync failed", "error", err)
 		} else {
 			consecutiveFailures = 0
+			reconcileOwed = false
 		}
 		resetTimer()
 	}
@@ -4148,11 +4990,9 @@ func (d *Daemon) workspaceSyncLoop(ctx context.Context) {
 			if d.reconcile != nil {
 				reconcileCh = d.reconcile.notify()
 			}
-			// A settings edit made while the websocket was down produced a
-			// workspaces-changed hint nobody received. Reconnecting is the
-			// daemon's chance to catch up on it: without this the stale
-			// verdict would just get republished by the sync below.
-			d.refreshTrackedWorkspaceSettings(ctx)
+			// A settings or profile edit made while the websocket was down
+			// produced a hint nobody received. Reconnecting is the daemon's
+			// chance to catch up on it; the sync re-reads what changed.
 			syncNow(true)
 		case <-workspaceChangesCh:
 			// The hint fires for membership changes AND for workspace edits,
@@ -4195,28 +5035,32 @@ func workspaceSyncBackoff(base time.Duration, consecutiveFailures int) time.Dura
 }
 
 // syncWorkspacesFromAPI fetches all workspaces the user belongs to and
-// registers runtimes for any that aren't already tracked. When
-// reconcileProfiles is true (after a daemon WS connect/reconnect), tracked
-// workspaces reconcile custom runtime profiles once so a change made while the
-// WS was unavailable is not lost. Normal timers and workspace-change hints
-// pass false and make no runtime-profile requests. Workspaces the user has
-// left are cleaned up.
-func (d *Daemon) syncWorkspacesFromAPI(ctx context.Context, reconcileProfiles bool) error {
+// registers runtimes for any that aren't already tracked. When reconcile is
+// true (after a daemon WS connect/reconnect), tracked workspaces re-read the
+// repos+settings and custom runtime profiles the server reports changed (see
+// reconcileTrackedWorkspace) so a change made while the WS was unavailable is
+// not lost. Normal timers and workspace-change hints pass false and make no
+// runtime-profile requests. Workspaces the user has left are cleaned up.
+func (d *Daemon) syncWorkspacesFromAPI(ctx context.Context, reconcile bool) error {
+	return d.syncWorkspaces(ctx, reconcile, d.client.ListWorkspaces)
+}
+
+func (d *Daemon) syncWorkspaces(ctx context.Context, reconcile bool, listWorkspaces func(context.Context) ([]WorkspaceInfo, error)) error {
 	d.reloading.Lock()
 	defer d.reloading.Unlock()
 
 	apiCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 
-	workspaces, err := d.client.ListWorkspaces(apiCtx)
+	workspaces, err := listWorkspaces(apiCtx)
 	if err != nil {
 		return fmt.Errorf("list workspaces: %w", err)
 	}
 	d.logger.Debug("workspace sync: fetched workspaces", "count", len(workspaces))
 
-	apiIDs := make(map[string]string, len(workspaces)) // id -> name
+	apiIDs := make(map[string]WorkspaceInfo, len(workspaces))
 	for _, ws := range workspaces {
-		apiIDs[ws.ID] = ws.Name
+		apiIDs[ws.ID] = ws
 	}
 
 	d.mu.Lock()
@@ -4243,15 +5087,28 @@ func (d *Daemon) syncWorkspacesFromAPI(ctx context.Context, reconcileProfiles bo
 		return builtins
 	}
 
+	if reconcile {
+		// The settings half shares one bound across workspaces, as
+		// refreshTrackedWorkspaceSettings does: a workspace it does not reach
+		// keeps its cached settings and is retried on the next reconcile.
+		settingsCtx, cancelSettings := context.WithTimeout(ctx, trackedSettingsRefreshTimeout)
+		for id, info := range apiIDs {
+			if currentIDs[id] {
+				d.reconcileTrackedWorkspace(ctx, settingsCtx, info)
+			}
+		}
+		cancelSettings()
+	}
+
 	var registered int
 	var removed int
-	for id, name := range apiIDs {
+	// registerErr is a failure from this round's registrations, preferring one
+	// that is not a refusal, so a round that registered nothing can tell an
+	// outage from a refusal.
+	var registerErr error
+	for id, info := range apiIDs {
+		name := info.Name
 		if currentIDs[id] {
-			if reconcileProfiles {
-				if err := d.refreshWorkspaceRuntimeProfiles(ctx, id); err != nil {
-					d.logger.Debug("workspace reconcile: profile refresh failed", "workspace_id", id, "error", err)
-				}
-			}
 			// Only intervene further if the workspace lost all of its
 			// runtimes (most commonly because handleRuntimeGone pruned them
 			// and its inline re-register failed). The pointer is not replaced
@@ -4337,6 +5194,9 @@ func (d *Daemon) syncWorkspacesFromAPI(ctx context.Context, reconcileProfiles bo
 		})
 		if err != nil {
 			d.logger.Error("failed to register runtimes", "workspace_id", id, "name", name, "error", err)
+			if registerErr == nil || !isStartupRefusal(err) {
+				registerErr = err
+			}
 			continue
 		}
 
@@ -4387,7 +5247,11 @@ func (d *Daemon) syncWorkspacesFromAPI(ctx context.Context, reconcileProfiles bo
 	d.publishTrackedCoAuthoredByState()
 
 	if len(d.allRuntimeIDs()) == 0 && registered == 0 && len(workspaces) > 0 {
-		return fmt.Errorf("%w for any of the %d workspace(s)", errNoWorkspaceRuntimesRegistered, len(workspaces))
+		err := fmt.Errorf("%w for any of the %d workspace(s)", errNoWorkspaceRuntimesRegistered, len(workspaces))
+		if registerErr != nil {
+			err = fmt.Errorf("%w: %w", err, registerErr)
+		}
+		return err
 	}
 	if registered > 0 || removed > 0 {
 		d.logger.Debug("workspace sync done", "registered", registered, "removed", removed, "tracked", len(apiIDs))
@@ -4395,121 +5259,183 @@ func (d *Daemon) syncWorkspacesFromAPI(ctx context.Context, reconcileProfiles bo
 	return nil
 }
 
-// heartbeatLoop supervises per-runtime HTTP heartbeat goroutines. Each runtime
-// gets an independent ticker so a slow heartbeat for one runtime cannot block
-// heartbeats for any other runtime — this matters when a single daemon serves
-// multiple workspaces, because the previous shared loop would serialize an
-// up-to-30s HTTP timeout across every runtime in the set.
-func (d *Daemon) heartbeatLoop(ctx context.Context) {
-	runtimeSetCh, unsub := d.runtimeSet.Subscribe()
-	defer unsub()
+// The HTTP heartbeat round (MUL-11328) is the fallback for runtimes whose
+// WebSocket heartbeat is not being acknowledged. It used to be one request per
+// runtime every HeartbeatInterval, so a machine that could not keep its
+// WebSocket multiplied its server load by its runtime count. Each round is now
+// one request for all of them, and the server sets the wait until the next.
+var (
+	// minHTTPHeartbeatInterval and maxHTTPHeartbeatInterval bound the
+	// server's next_heartbeat_ms. The floor is the default HeartbeatInterval;
+	// the ceiling keeps a beat well inside the server's 90s liveness TTL.
+	minHTTPHeartbeatInterval = 15 * time.Second
+	maxHTTPHeartbeatInterval = 60 * time.Second
+	// heartbeatBatchReprobeInterval is how long the daemon keeps sending one
+	// request per runtime after a server rejected the batch form, before
+	// trying it again: the server can be upgraded under a running daemon.
+	heartbeatBatchReprobeInterval = 10 * time.Minute
+)
 
-	cancels := make(map[string]context.CancelFunc)
-	defer func() {
-		for _, cancel := range cancels {
-			cancel()
-		}
-	}()
-
-	sync := func() {
-		want := make(map[string]struct{})
-		for _, rid := range d.allRuntimeIDs() {
-			want[rid] = struct{}{}
-		}
-		for rid, cancel := range cancels {
-			if _, ok := want[rid]; !ok {
-				cancel()
-				delete(cancels, rid)
-			}
-		}
-		for rid := range want {
-			if _, ok := cancels[rid]; ok {
-				continue
-			}
-			rctx, rcancel := context.WithCancel(ctx)
-			cancels[rid] = rcancel
-			go d.runRuntimeHeartbeat(rctx, rid)
-		}
+// clampHTTPHeartbeatInterval reads a server-set next_heartbeat_ms, bounded to
+// [minHTTPHeartbeatInterval, maxHTTPHeartbeatInterval]. It never shortens the
+// configured interval (MULTICA_DAEMON_HEARTBEAT_INTERVAL): the server says how
+// long to wait at least. A response without the field keeps configured.
+func clampHTTPHeartbeatInterval(nextMs int64, configured time.Duration) time.Duration {
+	if nextMs <= 0 {
+		return configured
 	}
-
-	sync()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-runtimeSetCh:
-			sync()
-		}
-	}
+	next := min(max(time.Duration(nextMs)*time.Millisecond, minHTTPHeartbeatInterval), maxHTTPHeartbeatInterval)
+	return max(next, configured)
 }
 
-// runRuntimeHeartbeat owns the HTTP heartbeat schedule for a single runtime.
-// The first tick fires after a small jittered delay (up to one full interval)
-// to avoid a thundering herd when the daemon registers many runtimes at once.
-func (d *Daemon) runRuntimeHeartbeat(ctx context.Context, rid string) {
+// heartbeatLoop runs the HTTP heartbeat rounds. The first round waits a
+// jittered delay (up to one interval) so daemons that start together do not
+// beat together; each later round waits what the previous one decided.
+func (d *Daemon) heartbeatLoop(ctx context.Context) {
 	interval := d.cfg.HeartbeatInterval
 	if interval <= 0 {
 		interval = 15 * time.Second
 	}
-	// Jittered initial delay; cap at the interval so the first beat still
-	// happens within one period.
-	if jitter := time.Duration(rand.Int63n(int64(interval))); jitter > 0 {
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(jitter):
-		}
-	}
+	state := &heartbeatRoundState{interval: interval}
+	timer := time.NewTimer(time.Duration(rand.Int63n(int64(interval))))
+	defer timer.Stop()
 
 	consecutiveTransientFailures := 0
-	tick := func() {
-		if d.runHeartbeatTick(ctx, rid) {
-			consecutiveTransientFailures++
-			if consecutiveTransientFailures == 2 {
-				d.client.CloseIdleConnections()
-			}
-			return
-		}
-		consecutiveTransientFailures = 0
-	}
-
-	tick()
-
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-ticker.C:
-			tick()
+		case <-timer.C:
+		}
+		next, transient := d.runHeartbeatRound(ctx, state)
+		if transient {
+			consecutiveTransientFailures++
+			if consecutiveTransientFailures == 2 {
+				d.client.CloseIdleConnections()
+			}
+		} else {
+			consecutiveTransientFailures = 0
+		}
+		timer.Reset(next)
+	}
+}
+
+// heartbeatRoundState is what heartbeatLoop carries between rounds.
+type heartbeatRoundState struct {
+	// interval is the wait between rounds when the server sets none.
+	interval time.Duration
+	// batchUnsupportedUntil: the server rejected the batch form, so rounds
+	// send one request per runtime until then.
+	batchUnsupportedUntil time.Time
+}
+
+// runHeartbeatRound sends the HTTP heartbeat for every runtime without a
+// fresh WebSocket heartbeat ack, as one request per
+// protocol.DaemonHeartbeatMaxBatchRuntimes runtimes. It returns the wait
+// before the next round, and whether a request failed transiently.
+func (d *Daemon) runHeartbeatRound(ctx context.Context, state *heartbeatRoundState) (time.Duration, bool) {
+	// Runtimes with a recent WebSocket ack are skipped: the WS path keeps
+	// last_seen_at fresh and delivers actions, so the HTTP write would be a
+	// duplicate. If the WS heartbeat goes silent the freshness window expires
+	// and the runtime rejoins the next round — that is the fallback the WS
+	// path relies on.
+	//
+	// No log line for an all-fresh round on purpose. It is the steady state of
+	// a healthy daemon, taken every interval forever, even when idle; logging
+	// it once dominated daemon.log (~97% of its bytes) for a condition that
+	// needs no attention. The transition that matters — the WS heartbeat
+	// going quiet and HTTP taking over — is logged below.
+	var stale []string
+	for _, rid := range d.allRuntimeIDs() {
+		if !d.wsHeartbeatRecentlyAcked(rid) {
+			stale = append(stale, rid)
+		}
+	}
+	if len(stale) == 0 {
+		return state.interval, false
+	}
+	reason := protocol.HeartbeatReasonWSAckStale
+	if !d.wsRPC.connected() {
+		reason = protocol.HeartbeatReasonWSDisconnected
+	}
+	d.logger.Debug("heartbeat: HTTP round", "runtimes", len(stale), "reason", reason)
+
+	if time.Now().Before(state.batchUnsupportedUntil) {
+		return state.interval, d.sendRuntimeHeartbeats(ctx, stale, reason)
+	}
+	next := state.interval
+	transient := false
+	for len(stale) > 0 {
+		batch := stale[:min(len(stale), protocol.DaemonHeartbeatMaxBatchRuntimes)]
+		resp, err := d.client.SendHeartbeatBatch(ctx, batch, reason)
+		if errors.Is(err, errHeartbeatBatchUnsupported) {
+			state.batchUnsupportedUntil = time.Now().Add(heartbeatBatchReprobeInterval)
+			d.logger.Info("heartbeat: server does not accept batch heartbeats; sending one request per runtime")
+			return state.interval, d.sendRuntimeHeartbeats(ctx, stale, reason) || transient
+		}
+		stale = stale[len(batch):]
+		if err != nil {
+			if ctx.Err() == nil {
+				d.logger.Warn("heartbeat failed", "runtimes", len(batch), "error", err)
+				transient = transient || isTransientError(err)
+			}
+			continue
+		}
+		next = clampHTTPHeartbeatInterval(resp.NextHeartbeatMs, state.interval)
+		d.handleHeartbeatBatchResponse(ctx, resp)
+	}
+	return next, transient
+}
+
+// handleHeartbeatBatchResponse applies each runtime's answer in a batch
+// heartbeat response the way a single-runtime answer is applied.
+func (d *Daemon) handleHeartbeatBatchResponse(ctx context.Context, resp *HeartbeatBatchResponse) {
+	for i := range resp.Runtimes {
+		ack := &resp.Runtimes[i]
+		switch {
+		case ack.RuntimeID == "":
+		case ack.RuntimeGone:
+			// The server no longer has this runtime (or it is not ours):
+			// recover instead of beating the dead UUID. handleRuntimeGone
+			// coalesces callers and uses the daemon root context.
+			go d.handleRuntimeGone(ack.RuntimeID)
+		case ack.Status == "ok":
+			d.handleHeartbeatActions(ctx, ack.RuntimeID, ack)
+		default:
+			d.logger.Warn("heartbeat refused", "runtime_id", ack.RuntimeID, "status", ack.Status)
 		}
 	}
 }
 
-// runHeartbeatTick returns true when the HTTP heartbeat hit a transient
-// failure that should count toward stale idle-connection cleanup.
-func (d *Daemon) runHeartbeatTick(ctx context.Context, rid string) bool {
-	// Skip HTTP heartbeat for runtimes that successfully acked a recent
-	// WebSocket heartbeat. The WS path keeps last_seen_at fresh and delivers
-	// actions, so the HTTP write would be a duplicate DB update. If the WS
-	// heartbeat goes silent the freshness window expires and HTTP resumes
-	// automatically on the next tick — that is the fallback the WS path
-	// relies on.
-	if d.wsHeartbeatRecentlyAcked(rid) {
-		d.logger.Debug("heartbeat: skipping HTTP tick, WS recently acked", "runtime_id", rid)
-		return false
+// sendRuntimeHeartbeats is the round for a server without the batch form:
+// one request per runtime, sent concurrently so a slow one does not hold the
+// others back. It reports whether any failed transiently.
+func (d *Daemon) sendRuntimeHeartbeats(ctx context.Context, runtimeIDs []string, reason string) bool {
+	var wg sync.WaitGroup
+	var transient atomic.Bool
+	for _, rid := range runtimeIDs {
+		wg.Go(func() {
+			if d.sendRuntimeHeartbeat(ctx, rid, reason) {
+				transient.Store(true)
+			}
+		})
 	}
-	d.logger.Debug("heartbeat: HTTP tick", "runtime_id", rid)
-	resp, err := d.client.SendHeartbeat(ctx, rid)
+	wg.Wait()
+	return transient.Load()
+}
+
+// sendRuntimeHeartbeat sends the single-runtime HTTP heartbeat and applies
+// its answer. It returns true when the request hit a transient failure that
+// should count toward stale idle-connection cleanup.
+func (d *Daemon) sendRuntimeHeartbeat(ctx context.Context, rid, reason string) bool {
+	resp, err := d.client.SendHeartbeat(ctx, rid, reason)
 	if err != nil {
 		if ctx.Err() == nil {
 			if isRuntimeNotFoundError(err) {
 				// Server says this runtime is gone — recover instead of
 				// looping on the dead UUID. handleRuntimeGone coalesces
 				// concurrent callers and runs the recovery HTTP call under
-				// the daemon root context so notifyRuntimeSetChanged
-				// tearing down this heartbeat goroutine cannot abort it.
+				// the daemon root context.
 				go d.handleRuntimeGone(rid)
 				return false
 			}
@@ -4536,14 +5462,18 @@ func (d *Daemon) handleHeartbeatActions(ctx context.Context, runtimeID string, r
 	if resp == nil {
 		return
 	}
-	if resp.PendingUpdate != nil || resp.PendingModelList != nil || resp.PendingLocalSkills != nil || resp.PendingLocalSkillImport != nil {
+	if resp.PendingRestart != nil || resp.PendingUpdate != nil || resp.PendingModelList != nil || resp.PendingLocalSkills != nil || resp.PendingLocalSkillImport != nil {
 		d.logger.Debug("heartbeat: pending actions",
 			"runtime_id", runtimeID,
+			"restart", resp.PendingRestart != nil,
 			"update", resp.PendingUpdate != nil,
 			"model_list", resp.PendingModelList != nil,
 			"local_skills", resp.PendingLocalSkills != nil,
 			"local_skill_import", resp.PendingLocalSkillImport != nil,
 		)
+	}
+	if resp.PendingRestart != nil {
+		go d.handleRestart(runtimeID, *resp.PendingRestart)
 	}
 	if resp.PendingUpdate != nil {
 		go d.handleUpdate(ctx, runtimeID, resp.PendingUpdate)
@@ -4598,6 +5528,26 @@ func (d *Daemon) handlePendingWorkHint(runtimeID, kind string) {
 		// Not one of ours (stale relay fanout, or the runtime was just pruned).
 		return
 	}
+	// Environment commands have their own claim, and are answered by a member
+	// waiting in the sidebar, so they skip the heartbeat and its rate limit.
+	if kind == protocol.PendingWorkKindEnvironmentCommand {
+		if ctx := d.recoveryContext(); ctx.Err() == nil {
+			d.environments.claimCommands(ctx, runtimeID)
+		}
+		return
+	}
+	if kind == protocol.PendingWorkKindLarkCLIEnsure {
+		if ctx := d.recoveryContext(); ctx.Err() == nil {
+			go d.ensureLarkCLIAndReport(ctx, runtimeID)
+		}
+		return
+	}
+	if kind == protocol.PendingWorkKindGithubStar {
+		if ctx := d.recoveryContext(); ctx.Err() == nil {
+			go d.handleGithubStarPendingWork(ctx, runtimeID)
+		}
+		return
+	}
 
 	d.pendingWorkMu.Lock()
 	if d.pendingWorkInflight == nil {
@@ -4646,7 +5596,7 @@ func (d *Daemon) handlePendingWorkHint(runtimeID, kind string) {
 		return
 	}
 	hbCtx, cancel := context.WithTimeout(ctx, pendingWorkHeartbeatTimeout)
-	resp, err := d.client.SendHeartbeat(hbCtx, runtimeID)
+	resp, err := d.client.SendHeartbeat(hbCtx, runtimeID, protocol.HeartbeatReasonPendingWorkHint)
 	cancel()
 	if err != nil {
 		if isRuntimeNotFoundError(err) {
@@ -4712,7 +5662,8 @@ func (d *Daemon) handleModelList(ctx context.Context, rt Runtime, requestID stri
 		return
 	}
 
-	catalog, err := listModels(ctx, rt.Provider, agent.NewCommand(execPath, fixedArgs))
+	discoveryCtx := agent.WithModelDiscoveryLifecycle(ctx, d.daemonLifecycleCtx())
+	catalog, err := listModels(discoveryCtx, rt.Provider, agent.NewCommand(execPath, fixedArgs))
 	if err != nil {
 		d.reportModelListResult(ctx, rt, requestID, map[string]any{
 			"status": "failed",
@@ -4722,7 +5673,7 @@ func (d *Daemon) handleModelList(ctx context.Context, rt Runtime, requestID stri
 	}
 	models := catalog.Models
 	if catalog.Fallback {
-		d.logger.Warn("model discovery fell back to a static catalog; reporting it as non-authoritative",
+		d.logger.Warn("model discovery incomplete; reporting the catalog as non-authoritative",
 			"runtime_id", rt.ID, "provider", rt.Provider, "path", execPath, "count", len(models))
 	}
 	if rt.Provider == "codearts" && len(models) == 0 {
@@ -4827,7 +5778,8 @@ func (d *Daemon) handleModelList(ctx context.Context, rt Runtime, requestID stri
 		// Additive field: the models are still worth rendering, but the server
 		// must not persist them as this runtime's real catalog (MUL-5549).
 		// Older servers ignore it and keep the previous behaviour.
-		"fallback": catalog.Fallback,
+		"fallback":                    catalog.Fallback,
+		"effort_discovery_incomplete": catalog.EffortDiscoveryIncomplete,
 	})
 }
 
@@ -4842,7 +5794,15 @@ func (d *Daemon) handleLocalSkillList(ctx context.Context, rt Runtime, requestID
 		})
 		return
 	}
-	mcpServers, mcpSupported, err := listRuntimeLocalMcpServers(rt.Provider)
+	var cliVersion string
+	if rt.Provider == "opencode" {
+		if spec, ok := d.customProfileLaunchForRuntime(rt.ID); ok {
+			cliVersion = spec.version
+		} else if rt.ProfileID == "" {
+			cliVersion = d.agentVersion(rt.Provider)
+		}
+	}
+	mcpServers, mcpSupported, err := listRuntimeLocalMcpServers(rt.Provider, cliVersion)
 	if err != nil {
 		d.logger.Warn("runtime local MCP discovery failed", "runtime_id", rt.ID, "provider", rt.Provider, "error", err)
 		mcpServers = []runtimeLocalMcpServerSummary{}
@@ -4986,6 +5946,10 @@ func (d *Daemon) handleUpdate(ctx context.Context, runtimeID string, update *Pen
 		})
 		return
 	}
+	if update.Deferrable {
+		d.handleQueuedUpdate(ctx, runtimeID, update)
+		return
+	}
 
 	switch d.tryBeginServerUpdate(ctx) {
 	case serverUpdateAlreadyRunning:
@@ -5003,6 +5967,16 @@ func (d *Daemon) handleUpdate(ctx context.Context, runtimeID string, update *Pen
 		})
 		return
 	}
+	d.logger.Info("CLI update requested", "runtime_id", runtimeID, "update_id", update.ID, "target_version", update.TargetVersion)
+	d.reportUpdateResult(ctx, runtimeID, update.ID, map[string]any{
+		"status": "running",
+	})
+	d.runAcquiredServerUpdate(ctx, runtimeID, update.ID, update.TargetVersion)
+}
+
+// runAcquiredServerUpdate installs targetVersion and restarts. The caller has
+// won tryBeginServerUpdate and already reported "running".
+func (d *Daemon) runAcquiredServerUpdate(ctx context.Context, runtimeID, updateID, targetVersion string) {
 	restarting := false
 	defer func() {
 		if !restarting {
@@ -5011,17 +5985,10 @@ func (d *Daemon) handleUpdate(ctx context.Context, runtimeID string, update *Pen
 		}
 	}()
 
-	d.logger.Info("CLI update requested", "runtime_id", runtimeID, "update_id", update.ID, "target_version", update.TargetVersion)
-
-	// Report running status.
-	d.reportUpdateResult(ctx, runtimeID, update.ID, map[string]any{
-		"status": "running",
-	})
-
-	output, err := d.runUpdateFn(update.TargetVersion)
+	output, err := d.runUpdateFn(targetVersion)
 	if err != nil {
 		d.logger.Error("CLI update failed", "error", err, "output", output)
-		d.reportUpdateResult(ctx, runtimeID, update.ID, map[string]any{
+		d.reportUpdateResult(ctx, runtimeID, updateID, map[string]any{
 			"status": "failed",
 			"error":  err.Error(),
 		})
@@ -5029,9 +5996,9 @@ func (d *Daemon) handleUpdate(ctx context.Context, runtimeID string, update *Pen
 	}
 
 	d.logger.Info("CLI update completed successfully", "output", output)
-	d.reportUpdateResult(ctx, runtimeID, update.ID, map[string]any{
+	d.reportUpdateResult(ctx, runtimeID, updateID, map[string]any{
 		"status": "completed",
-		"output": fmt.Sprintf("Updated to %s", update.TargetVersion),
+		"output": fmt.Sprintf("Updated to %s", targetVersion),
 	})
 
 	// Trigger daemon restart with the new binary.
@@ -5123,13 +6090,15 @@ func (d *Daemon) runUpdate(targetVersion string) (string, error) {
 // Overridable for tests to avoid real sleeps.
 var updateReportBackoffs = []time.Duration{0, 500 * time.Millisecond, 2 * time.Second, 4 * time.Second}
 
-func (d *Daemon) reportUpdateResult(ctx context.Context, runtimeID, updateID string, payload map[string]any) {
-	d.reportUpdateResultWithRetry(ctx, runtimeID, updateID, func(ctx context.Context) error {
+func (d *Daemon) reportUpdateResult(ctx context.Context, runtimeID, updateID string, payload map[string]any) error {
+	return d.reportUpdateResultWithRetry(ctx, runtimeID, updateID, func(ctx context.Context) error {
 		return d.client.ReportUpdateResult(ctx, runtimeID, updateID, payload)
 	})
 }
 
-func (d *Daemon) reportUpdateResultWithRetry(ctx context.Context, runtimeID, updateID string, fn func(context.Context) error) {
+// reportUpdateResultWithRetry returns nil once a report is accepted, or the
+// last error.
+func (d *Daemon) reportUpdateResultWithRetry(ctx context.Context, runtimeID, updateID string, fn func(context.Context) error) error {
 	var lastErr error
 	for attempt, wait := range updateReportBackoffs {
 		if wait > 0 {
@@ -5138,7 +6107,7 @@ func (d *Daemon) reportUpdateResultWithRetry(ctx context.Context, runtimeID, upd
 				d.logger.Error("CLI update report cancelled",
 					"runtime_id", runtimeID, "update_id", updateID,
 					"attempt", attempt, "error", ctx.Err())
-				return
+				return ctx.Err()
 			case <-time.After(wait):
 			}
 		}
@@ -5150,7 +6119,7 @@ func (d *Daemon) reportUpdateResultWithRetry(ctx context.Context, runtimeID, upd
 					"runtime_id", runtimeID, "update_id", updateID,
 					"attempt", attempt+1)
 			}
-			return
+			return nil
 		}
 		lastErr = err
 
@@ -5159,7 +6128,7 @@ func (d *Daemon) reportUpdateResultWithRetry(ctx context.Context, runtimeID, upd
 			d.logger.Error("CLI update report rejected — not retrying",
 				"runtime_id", runtimeID, "update_id", updateID,
 				"status", reqErr.StatusCode, "error", err)
-			return
+			return err
 		}
 
 		d.logger.Warn("CLI update report failed — will retry",
@@ -5168,6 +6137,7 @@ func (d *Daemon) reportUpdateResultWithRetry(ctx context.Context, runtimeID, upd
 	}
 	d.logger.Error("CLI update report exhausted retries",
 		"runtime_id", runtimeID, "update_id", updateID, "error", lastErr)
+	return lastErr
 }
 
 // tryEnterClaim records the intent to call ClaimTask. Returns true if the
@@ -5246,7 +6216,21 @@ func (d *Daemon) triggerRestart() bool {
 		return false
 	}
 
+	return d.scheduleRestartLocked(newBin, nil)
+}
+
+func (d *Daemon) scheduleRestart(target string, handoff *RestartHandoff) bool {
+	d.restartMu.Lock()
+	defer d.restartMu.Unlock()
+	if d.restartBinary != "" {
+		return false
+	}
+	return d.scheduleRestartLocked(target, handoff)
+}
+
+func (d *Daemon) scheduleRestartLocked(newBin string, handoff *RestartHandoff) bool {
 	d.logger.Info("scheduling daemon restart", "new_binary", newBin)
+	d.restartHandoff = handoff
 	d.restartBinary = newBin
 
 	// Cancel the main context to trigger graceful shutdown.
@@ -5343,14 +6327,23 @@ func (d *Daemon) pollLoop(ctx context.Context, taskWakeups <-chan taskWakeup) er
 			// taskWG.Wait at a zero counter.
 			<-pollerDone
 			d.waitForTaskCleanup(&taskWG, 30*time.Second)
+			if d.warmPool != nil && !d.warmPool.Close() {
+				d.cleanupUnconfirmed.Store(true)
+			}
+			d.closeSessionMCPProxy()
+			d.closeLarkProxy()
 			return ctx.Err()
 		case <-runtimeSetCh:
 			// The batch poller re-derives allRuntimeIDs() each cycle; nudge it to
 			// pick up a registered/removed runtime promptly.
 			nudge()
-		case <-taskWakeups:
+		case wk := <-taskWakeups:
 			// Targeted-runtime and catch-up wakeups both trigger one batch claim
-			// across the whole runtime set.
+			// across the whole runtime set. A targeted wakeup also records its
+			// runtime so the next claim forces a server-side re-check that bypasses
+			// a stale cached "empty" verdict (#7452); a catch-up wakeup has no
+			// runtime id and only nudges.
+			d.noteWokenRuntime(wk.runtimeID)
 			nudge()
 		}
 	}
@@ -5358,8 +6351,8 @@ func (d *Daemon) pollLoop(ctx context.Context, taskWakeups <-chan taskWakeup) er
 
 // runBatchPoller is the single machine-level claim+dispatch loop. Each cycle it
 // acquires whatever execution slots are free (slot-before-claim, so a claimed
-// task never sits server-side `dispatched` without local capacity to run it and
-// race the dispatch-timeout sweeper), asks the server for up to that many tasks
+// newly claimed task has startup capacity rather than waiting server-side as
+// `dispatched` and racing the timeout sweeper), asks for up to that many tasks
 // across all of the daemon's runtimes in one call, and dispatches each returned
 // task — routed to its runtime by handleTask — into a slot.
 //
@@ -5380,6 +6373,15 @@ func (d *Daemon) runBatchPoller(pollerCtx, parentCtx context.Context, sem chan i
 
 		runtimeIDs := d.allRuntimeIDs()
 		if len(runtimeIDs) == 0 {
+			if err := sleepWithContextOrWakeup(pollerCtx, d.cfg.PollInterval, wakeup); err != nil {
+				return
+			}
+			continue
+		}
+
+		// A nearly full disk fails whatever starts next and can cost the tasks
+		// already running their work, so nothing is claimed until space is back.
+		if d.claimsPausedForDisk() != "" {
 			if err := sleepWithContextOrWakeup(pollerCtx, d.cfg.PollInterval, wakeup); err != nil {
 				return
 			}
@@ -5417,10 +6419,22 @@ func (d *Daemon) runBatchPoller(pollerCtx, parentCtx context.Context, sem chan i
 			continue
 		}
 
-		claimResult, err := d.claimTasksWSFirst(pollerCtx, d.cfg.DaemonID, runtimeIDs, len(slots))
+		// Drain the runtimes woken since the last claim and force a server-side
+		// re-check for them so a stale cached "empty" verdict cannot strand their
+		// queued task until the TTL (#7452). Intersect with the live runtime set
+		// so a runtime deleted since it was woken (#7969) is never force-rechecked.
+		forceRecheck := d.filterLiveRuntimes(d.drainWokenRuntimes())
+		claimResult, err := d.claimTasksWSFirst(pollerCtx, d.cfg.DaemonID, runtimeIDs, len(slots), forceRecheck...)
 		if err != nil {
 			d.exitClaim()
 			releaseSlots(slots)
+			// Preserve the force signal across a transient claim failure so the
+			// woken runtime is still re-checked on the next cycle. Re-filter
+			// against the live set so a runtime deleted during the in-flight claim
+			// is dropped instead of re-forced.
+			for _, rid := range d.filterLiveRuntimes(forceRecheck) {
+				d.noteWokenRuntime(rid)
+			}
 			if pollerCtx.Err() == nil {
 				d.logger.Warn("batch claim failed", "error", err)
 			}
@@ -5430,6 +6444,10 @@ func (d *Daemon) runBatchPoller(pollerCtx, parentCtx context.Context, sem chan i
 			continue
 		}
 		tasks := claimResult.Tasks
+
+		// Re-filter before consuming so a runtime deleted during the in-flight
+		// claim is dropped from the re-note rather than re-forced next cycle.
+		d.consumeForceRecheckHints(d.filterLiveRuntimes(forceRecheck), claimResult.ForceRecheckedRuntimeIDs)
 
 		// Dispatch each claimed task into a slot. activeTasks is incremented for
 		// every dispatched task BEFORE exitClaim so the auto-update barrier never
@@ -5445,9 +6463,23 @@ func (d *Daemon) runBatchPoller(pollerCtx, parentCtx context.Context, sem chan i
 			if taskTarget == "" && t.ChatSessionID != "" {
 				taskTarget = "chat:" + t.ChatSessionID
 			}
+			if taskTarget == "" && t.DocID != "" {
+				taskTarget = "doc:" + t.DocID
+			}
 			d.logger.Info("task received", "task", t.ID, "target", taskTarget)
+			// Held before the next claim can run, so a recovery claim never
+			// asks the server to redeliver a task this process already has.
+			d.holdTask(t.ID)
 			taskWG.Add(1)
 			d.activeTasks.Add(1)
+			// Mark this task as pending its env-root registration BEFORE
+			// cancelling in-flight repo maintenance so GC cannot start a new
+			// `git gc` in the window between CancelMaintenance and handleTask's
+			// markActiveEnvRoot.
+			d.pendingEnvRootMarks.Add(1)
+			releasePendingEnvMark := sync.OnceFunc(func() {
+				d.pendingEnvRootMarks.Add(-1)
+			})
 			if cache, ok := d.repoCache.(interface{ CancelMaintenance() }); ok {
 				// A task can reuse an existing worktree and never enter the
 				// checkout path that normally preempts repository maintenance.
@@ -5456,18 +6488,13 @@ func (d *Daemon) runBatchPoller(pollerCtx, parentCtx context.Context, sem chan i
 				cache.CancelMaintenance()
 			}
 			go func(t Task, slot int) {
+				defer releasePendingEnvMark()
+				defer d.releaseHeldTask(t.ID)
 				defer taskWG.Done()
-				defer d.activeTasks.Add(-1)
-				defer func() {
-					// Release local capacity before waking the poller. The task's
-					// terminal callback and local cleanup have both finished at this
-					// point, so a successor that was previously blocked by agent
-					// capacity or per-(issue, agent) serialization can be claimed
-					// immediately instead of waiting for PollInterval.
-					sem <- slot
-					signalPollerWakeup(wakeup)
-				}()
-				d.handleTask(parentCtx, t, slot)
+				defer d.finishActiveTask()
+				executionSlot := newTaskSlotLease(sem, slot, wakeup)
+				defer executionSlot.release()
+				d.handleTaskWithPendingEnvMark(parentCtx, t, executionSlot, releasePendingEnvMark)
 			}(t, slot)
 			dispatched++
 		}
@@ -5490,6 +6517,107 @@ func (d *Daemon) runBatchPoller(pollerCtx, parentCtx context.Context, sem chan i
 	}
 }
 
+// noteWokenRuntime records a runtime woken by a targeted `task_available` so the
+// next batch claim forces a server-side re-check that bypasses its cached
+// "empty" verdict (#7452). A catch-up wakeup carries no runtime id and is a
+// no-op here — it still nudges the poller, which polls the whole set normally.
+func (d *Daemon) noteWokenRuntime(runtimeID string) {
+	if runtimeID == "" {
+		return
+	}
+	d.forceRecheckMu.Lock()
+	if d.forceRecheckRuntimes == nil {
+		d.forceRecheckRuntimes = make(map[string]struct{})
+	}
+	d.forceRecheckRuntimes[runtimeID] = struct{}{}
+	d.forceRecheckMu.Unlock()
+}
+
+// consumeForceRecheckHints decides which drained force-recheck runtimes stay
+// forced after a claim (#7452). acknowledged is the server's
+// force_rechecked_runtime_ids, as a pointer so absence is distinguishable from
+// emptiness:
+//   - acknowledged == nil: the server never returned the field, so it is older
+//     than #7452 and can never act on the hint. Drop the drained hints (the
+//     pre-#7452 behaviour) rather than re-forcing forever; the empty-claim TTL
+//     remains the outer bound.
+//   - acknowledged non-nil: an upgraded server spoke. It lists only the forced
+//     runtimes it observed genuinely idle (a zero-candidate scan, cache
+//     re-armed). Every other drained runtime is re-noted and forced again next
+//     cycle, including when the list is empty. A forced runtime whose scan found
+//     candidates is deliberately in that group: it keeps its stale cached
+//     verdict until a scan comes back empty, so the fix never depends on a
+//     Redis repair write succeeding.
+//
+// The caller passes a set already intersected with the live runtime set
+// (filterLiveRuntimes), so a runtime deleted since it was woken is never
+// re-forced here — see runBatchPoller.
+func (d *Daemon) consumeForceRecheckHints(drained []string, acknowledged *[]string) {
+	if len(drained) == 0 || acknowledged == nil {
+		return
+	}
+	acked := make(map[string]struct{}, len(*acknowledged))
+	for _, rid := range *acknowledged {
+		acked[rid] = struct{}{}
+	}
+	for _, rid := range drained {
+		if _, ok := acked[rid]; !ok {
+			d.noteWokenRuntime(rid)
+		}
+	}
+}
+
+// drainWokenRuntimes returns and clears the runtimes woken since the last claim.
+// The poller calls it immediately before issuing a claim; on a claim error the
+// caller re-notes them so a transient failure does not drop the force signal.
+func (d *Daemon) drainWokenRuntimes() []string {
+	d.forceRecheckMu.Lock()
+	defer d.forceRecheckMu.Unlock()
+	if len(d.forceRecheckRuntimes) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(d.forceRecheckRuntimes))
+	for id := range d.forceRecheckRuntimes {
+		out = append(out, id)
+	}
+	d.forceRecheckRuntimes = nil
+	return out
+}
+
+// filterLiveRuntimes intersects ids with the daemon's current live runtime set
+// (#7452, #7969). A runtime deleted after being woken can never appear in the
+// server's force_rechecked_runtime_ids ack — the server filters the request down
+// to authorized runtimes — so without this intersection its id would be re-noted
+// and re-sent on every cycle forever. The poller re-derives liveness at each use
+// (drain-before-claim, error re-note, consume), so a deletion that races an
+// in-flight claim is dropped on the very next use rather than persisting.
+func (d *Daemon) filterLiveRuntimes(ids []string) []string {
+	if len(ids) == 0 {
+		return ids
+	}
+	live := make(map[string]struct{})
+	for _, id := range d.allRuntimeIDs() {
+		live[id] = struct{}{}
+	}
+	out := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if _, ok := live[id]; ok {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+// hasPendingForceRecheck reports whether any runtime is still awaiting a forced
+// server-side re-check (#7452). taskClaimPollInterval consults it after a claim
+// that took work, so a woken runtime's remaining same-agent task is not left
+// behind the ~3-minute WS safety interval.
+func (d *Daemon) hasPendingForceRecheck() bool {
+	d.forceRecheckMu.Lock()
+	defer d.forceRecheckMu.Unlock()
+	return len(d.forceRecheckRuntimes) > 0
+}
+
 // taskClaimPollInterval returns the next missed-event safety poll. The longer
 // cadence is only safe when this exact claim response came from a server that
 // opted into scheduling hints; a missing hint covers old servers and uncertain
@@ -5497,11 +6625,37 @@ func (d *Daemon) runBatchPoller(pollerCtx, parentCtx context.Context, sem chan i
 // jitter keeps the default below the server's 3-minute empty-claim cache TTL
 // while preventing an idle fleet from polling in lockstep.
 func (d *Daemon) taskClaimPollInterval(result claimTasksResult) time.Duration {
-	if !d.wsRPC.supportsRPCV1() || !result.ClaimedOverWS || !result.ClaimPollHintSupported {
-		if d.cfg.PollInterval > 0 {
-			return d.cfg.PollInterval
+	interval := d.baseTaskClaimPollInterval(result)
+	// A forced claim that claimed work while a force-recheck hint is still
+	// pending (#7452) must not wait out the long WS safety interval: the
+	// server keeps a runtime forced while it still has candidates, and the
+	// one-attempt-per-agent rule can leave a second same-agent task queued
+	// behind the stale cached verdict. Cap the wait at the normal poll so the
+	// next forced claim takes it. The cap applies only while claims make
+	// progress: a runtime whose remaining candidates are blocked (agent or
+	// runtime capacity, per-(issue, agent) serialization, a stale heartbeat, a
+	// locked row) stays forced but goes back to the normal cadence, and the
+	// terminal transition that clears a capacity or serialization barrier sends
+	// its own targeted wakeup. Capping instead of returning keeps a sooner
+	// deferred-task deadline.
+	if len(result.Tasks) > 0 && d.hasPendingForceRecheck() {
+		if poll := d.normalTaskClaimPollInterval(); interval > poll {
+			interval = poll
 		}
-		return DefaultPollInterval
+	}
+	return interval
+}
+
+func (d *Daemon) normalTaskClaimPollInterval() time.Duration {
+	if d.cfg.PollInterval > 0 {
+		return d.cfg.PollInterval
+	}
+	return DefaultPollInterval
+}
+
+func (d *Daemon) baseTaskClaimPollInterval(result claimTasksResult) time.Duration {
+	if !d.wsRPC.supportsRPCV1() || !result.ClaimedOverWS || !result.ClaimPollHintSupported {
+		return d.normalTaskClaimPollInterval()
 	}
 	upperBound := d.cfg.WSClaimPollInterval
 	if upperBound <= 0 {
@@ -5631,22 +6785,39 @@ func shouldInterruptAgent(status string, err error) bool {
 // interval and returns a channel that is closed when the running agent
 // should be interrupted. The polling goroutine stops when ctx is cancelled,
 // so callers should pass the runCtx that was set up around the agent run.
+//
+// While the WebSocket is attached and its server pushes daemon:task_terminal,
+// the hint triggers the check and a tick only polls once the hinted interval
+// has passed since the last answered check, and not at all while tasks.check
+// covers the task. Ticks keep the base cadence, so when the connection drops,
+// or a check fails, the watcher polls again within one tick.
 func (d *Daemon) watchTaskCancellation(ctx context.Context, taskID string, pollInterval time.Duration, taskLog *slog.Logger) <-chan struct{} {
 	cancelled := make(chan struct{})
-	// Subscribe to the reconcile broadcaster before launching the inner
-	// goroutine. A WS reconnect that fires between the goroutine starting
-	// and its first notify() call would otherwise be dropped; the ticker
-	// still bounds the worst case, but the whole point of the broadcast is
-	// to avoid waiting on that ticker.
+	// Subscribe to the reconcile broadcaster and the task's terminal hints
+	// before launching the inner goroutine. A WS reconnect or hint that fires
+	// between the goroutine starting and its first select would otherwise be
+	// dropped; the ticker still bounds the worst case, but the whole point of
+	// both signals is to avoid waiting on that ticker.
 	var reconcileCh <-chan struct{}
 	if d.reconcile != nil {
 		reconcileCh = d.reconcile.notify()
 	}
+	terminalCh, unsubscribeTerminal := d.taskTerminalSignals.subscribe(taskID)
 	go func() {
+		defer unsubscribeTerminal()
+		lastCheck := time.Now()
 		ticker := time.NewTicker(pollInterval)
 		defer ticker.Stop()
 		check := func() bool {
+			startedAt := time.Now()
 			status, err := d.client.GetTaskStatus(ctx, taskID)
+			if err == nil {
+				lastCheck = startedAt
+			} else {
+				// A failed check may have consumed the hint: retry on the
+				// next base tick instead of waiting out the hinted interval.
+				lastCheck = time.Time{}
+			}
 			if !shouldInterruptAgent(status, err) {
 				return false
 			}
@@ -5662,6 +6833,10 @@ func (d *Daemon) watchTaskCancellation(ctx context.Context, taskID string, pollI
 			select {
 			case <-ctx.Done():
 				return
+			case <-terminalCh:
+				if check() {
+					return
+				}
 			case <-reconcileCh:
 				// Refresh the subscription before issuing the request so a
 				// second broadcast that overlaps GetTaskStatus is not lost.
@@ -5672,6 +6847,12 @@ func (d *Daemon) watchTaskCancellation(ctx context.Context, taskID string, pollI
 					return
 				}
 			case <-ticker.C:
+				// A failed check (zero lastCheck) is always retried: it may
+				// have consumed a hint.
+				if d.wsRPC.supportsTaskTerminalHints() && !lastCheck.IsZero() &&
+					(d.wsRPC.tasksChecked() || !hintedPollDue(time.Since(lastCheck), pollInterval, d.effectiveHintedCancelPollInterval())) {
+					continue
+				}
 				if check() {
 					return
 				}
@@ -5681,7 +6862,11 @@ func (d *Daemon) watchTaskCancellation(ctx context.Context, taskID string, pollI
 	return cancelled
 }
 
-func (d *Daemon) handleTask(ctx context.Context, task Task, slot int) {
+func (d *Daemon) handleTask(ctx context.Context, task Task, slot *taskSlotLease) {
+	d.handleTaskWithPendingEnvMark(ctx, task, slot, nil)
+}
+
+func (d *Daemon) handleTaskWithPendingEnvMark(ctx context.Context, task Task, slot *taskSlotLease, releasePendingEnvMark func()) {
 	d.mu.Lock()
 	rt, tracked := d.runtimeIndex[task.RuntimeID]
 	d.mu.Unlock()
@@ -5718,6 +6903,11 @@ func (d *Daemon) handleTask(ctx context.Context, task Task, slot int) {
 	ctx = withTaskPhaseRecorder(ctx, phaseRecorder)
 	phaseRecorder.Mark(taskPhaseClaimed)
 	defer phaseRecorder.Mark(taskPhaseFinished)
+	d.beginActiveTaskSummary(task, provider)
+	terminalSummaryPhase := "completed"
+	defer func() {
+		d.finishActiveTaskSummary(task.ID, terminalSummaryPhase)
+	}()
 	agentName := "agent"
 	if task.Agent != nil {
 		agentName = task.Agent.Name
@@ -5750,8 +6940,9 @@ func (d *Daemon) handleTask(ctx context.Context, task Task, slot int) {
 	// fires only after execenv.Prepare/Reuse has put env.WorkDir on disk,
 	// so consumers that read status==running can resolve the workdir path
 	// without racing the daemon's os.MkdirAll.
-	localRelease, abort := d.acquireLocalDirectoryLockIfNeeded(ctx, task, taskLog)
+	localRelease, abort := d.acquireLocalDirectoryLockIfNeeded(ctx, task, taskLog, slot)
 	if abort {
+		terminalSummaryPhase = "cancelled"
 		return
 	}
 	if localRelease != nil {
@@ -5772,14 +6963,15 @@ func (d *Daemon) handleTask(ctx context.Context, task Task, slot int) {
 		taskLog.Error("resolve stable task env root", "error", resolveRootErr)
 	}
 	if resolvedEnvRoot != "" {
-		d.markActiveEnvRoot(resolvedEnvRoot)
-		defer d.unmarkActiveEnvRoot(resolvedEnvRoot)
+		defer d.markActiveEnvRoot(resolvedEnvRoot)()
 	}
 	if task.PriorWorkDir != "" {
-		if priorRoot := filepath.Dir(task.PriorWorkDir); priorRoot != "" && priorRoot != resolvedEnvRoot {
-			d.markActiveEnvRoot(priorRoot)
-			defer d.unmarkActiveEnvRoot(priorRoot)
+		if priorRoot := priorEnvRootForGuard(d.cfg.WorkspacesRoot, task.PriorWorkDir); priorRoot != "" && priorRoot != resolvedEnvRoot {
+			defer d.markActiveEnvRoot(priorRoot)()
 		}
+	}
+	if releasePendingEnvMark != nil {
+		releasePendingEnvMark()
 	}
 
 	// Create a cancellable context so we can interrupt the running agent
@@ -5790,13 +6982,16 @@ func (d *Daemon) handleTask(ctx context.Context, task Task, slot int) {
 	defer runCancel()
 
 	// Poll interval is d.cancelPollInterval (5s in production, reduced in tests
-	// via direct field override). Guard against zero so a misconfigured daemon
-	// doesn't panic time.NewTicker.
+	// via direct field override; watchTaskCancellation stretches it while the
+	// server pushes terminal hints). Guard against zero so a misconfigured
+	// daemon doesn't panic time.NewTicker.
 	pollInterval := d.cancelPollInterval
 	if pollInterval == 0 {
 		pollInterval = 5 * time.Second
 	}
-	cancelledByPoll := d.watchTaskCancellation(runCtx, task.ID, pollInterval, taskLog)
+	watchCtx, stopWatch := context.WithCancel(runCtx)
+	defer stopWatch()
+	cancelledByPoll := d.watchTaskCancellation(watchCtx, task.ID, pollInterval, taskLog)
 	go func() {
 		select {
 		case <-cancelledByPoll:
@@ -5805,16 +7000,28 @@ func (d *Daemon) handleTask(ctx context.Context, task Task, slot int) {
 		}
 	}()
 
-	result, err := d.runner.run(runCtx, task, provider, slot, taskLog)
+	cleanupEvidence := &processCleanupEvidence{}
+	result, err := d.runner.run(withProcessCleanupEvidence(withTaskSlotLease(runCtx, slot), cleanupEvidence), task, provider, slot.index, taskLog)
+	// The run is over. The pre-completion status check below covers the rest
+	// of this function, and a live watcher would only answer the server's
+	// terminal hint for this daemon's own completion report with a redundant
+	// status request.
+	stopWatch()
 	if errors.Is(err, errStartClaimRejected) {
 		// The row belongs to another claim (or is terminal). A task-id-only
 		// failure callback from this stale delivery could kill its new owner.
 		taskLog.Info("discarding rejected start claim", "error", err)
+		terminalSummaryPhase = ""
 		return
 	}
 	if result.FailureReason == taskfailure.ReasonProcessCleanupUnconfirmed.String() && err != nil {
 		result.Comment += "; " + err.Error()
 		err = nil // Cleanup uncertainty must outrank worktree-finalization errors.
+	}
+	if (provider == "pi" || provider == "omp") && result.FailureReason == taskfailure.ReasonProcessCleanupUnconfirmed.String() {
+		// The terminal report below tells the server to hold later work for
+		// this check. A confirmation that overtakes the report is retried.
+		result.ProcessCleanupCheck = d.processCleanups.arm(task, cleanupEvidence, taskLog)
 	}
 
 	// Shutdown cancels ctx before the runner returns. Keep the final usage,
@@ -5855,11 +7062,13 @@ func (d *Daemon) handleTask(ctx context.Context, task Task, slot int) {
 		if ackErr := d.client.AckTaskCancelled(finalCtx, task.ID, ack); ackErr != nil {
 			taskLog.Warn("cancel ack failed; server sweeper will finalize", "error", ackErr)
 		}
+		terminalSummaryPhase = "cancelled"
 		return
 	default:
 	}
 
 	if err != nil {
+		terminalSummaryPhase = "failed"
 		taskLog.Error("task failed", "error", err)
 		// runTask may have reached worktree finalization before returning the
 		// error. Preserve any delivery metadata that defer attached to the named
@@ -5883,8 +7092,6 @@ func (d *Daemon) handleTask(ctx context.Context, task Task, slot int) {
 		return
 	}
 
-	_ = d.client.ReportProgress(finalCtx, task.ID, "Finishing task", 2, 2)
-
 	// Final pre-completion check: if the server already moved the task to a
 	// terminal state (completed/failed/cancelled) or deleted the row
 	// outright, skip reporting — the complete/fail callbacks would fail
@@ -5905,6 +7112,7 @@ func (d *Daemon) handleTask(ctx context.Context, task Task, slot int) {
 		if ackErr := d.client.AckTaskCancelled(finalCtx, task.ID, taskCancelAcknowledgement(result, nil, provider)); ackErr != nil {
 			taskLog.Warn("cancel ack failed; server sweeper will finalize", "error", ackErr)
 		}
+		terminalSummaryPhase = "cancelled"
 		return
 	}
 
@@ -5916,6 +7124,11 @@ func (d *Daemon) handleTask(ctx context.Context, task Task, slot int) {
 	if result.Status == "cancelled" && result.FailureReason == "" && errors.Is(ctx.Err(), context.Canceled) {
 		result.FailureReason = taskfailure.ReasonRuntimeRecovery.String()
 		result.Comment = "daemon shut down while task was in flight"
+	}
+	if result.Status == "failed" {
+		terminalSummaryPhase = "failed"
+	} else if result.Status == "cancelled" {
+		terminalSummaryPhase = "cancelled"
 	}
 
 	d.reportTaskResult(ctx, task.ID, result, taskLog)
@@ -5945,6 +7158,9 @@ func (d *Daemon) handleTask(ctx context.Context, task Task, slot int) {
 			}
 			if err := execenv.WriteGCMeta(result.EnvRoot, meta, taskLog); err != nil {
 				taskLog.Warn("write gc meta failed (non-fatal)", "error", err)
+			}
+			if meta.Kind == execenv.GCKindIssue && !meta.LocalDirectory {
+				d.environments.reportDeclared(ctx, task.ID, result.EnvRoot)
 			}
 		}
 	}
@@ -5994,7 +7210,7 @@ func taskCancelAcknowledgement(result TaskResult, runErr error, provider string)
 		ack.FailureReason = "local_directory_error"
 	}
 	confirmed := result.FailureReason != taskfailure.ReasonProcessCleanupUnconfirmed.String()
-	if provider == "pi" || provider == "omp" {
+	if provider == "pi" || provider == "omp" || provider == "museapp" {
 		ack.ProcessCleanupConfirmed = &confirmed
 	}
 	if !confirmed {
@@ -6003,6 +7219,7 @@ func taskCancelAcknowledgement(result TaskResult, runErr error, provider string)
 			ack.ErrorMessage += "; " + preserved.Error()
 		}
 		ack.FailureReason = result.FailureReason
+		ack.ProcessCleanupCheck = result.ProcessCleanupCheck
 	}
 	return ack
 }
@@ -6099,13 +7316,15 @@ func withoutWorktreePreserved(err error) error {
 //
 //  1. The project_resource JSON is structurally broken — fail the task fast.
 //  2. The path fails validation (missing, not a directory, no R/W, system
-//     blacklist) — fail the task fast with a user-facing reason.
+//     blacklist) — fail the task fast with a user-facing reason; a missing
+//     directory gets its own local_directory_missing reason.
 //  3. The mutex is held by another task — call MarkTaskWaitingLocalDirectory
 //     so the row flips to waiting_local_directory while we block on the
-//     lock, then return the release callback once we win.
+//     lock, returning execution capacity during the wait. Reacquire capacity
+//     before returning the path release callback.
 //  4. The blocking wait is cancelled (daemon shutdown, server-side cancel)
 //     — fail the task with the ctx error.
-func (d *Daemon) acquireLocalDirectoryLockIfNeeded(ctx context.Context, task Task, taskLog *slog.Logger) (release func(), abort bool) {
+func (d *Daemon) acquireLocalDirectoryLockIfNeeded(ctx context.Context, task Task, taskLog *slog.Logger, slot *taskSlotLease) (release func(), abort bool) {
 	if len(task.ProjectResources) == 0 || d.cfg.DaemonID == "" {
 		return nil, false
 	}
@@ -6141,16 +7360,23 @@ func (d *Daemon) acquireLocalDirectoryLockIfNeeded(ctx context.Context, task Tas
 		}
 		return nil, true
 	}
-	if err := validateLocalPath(assignment.AbsPath); err != nil {
+	reportInvalidPath := func(err error) {
 		taskLog.Error("local_directory: path validation failed", "error", err)
+		failureReason := "local_directory_error"
+		if errors.Is(err, errLocalDirectoryMissing) {
+			failureReason = taskfailure.ReasonLocalDirectoryMissing.String()
+		}
 		if failErr := d.reportTerminalTask(ctx, terminalTaskReport{
 			kind:          terminalTaskReportFail,
 			taskID:        task.ID,
 			errorMessage:  err.Error(),
-			failureReason: "local_directory_error",
+			failureReason: failureReason,
 		}); failErr != nil {
 			taskLog.Error("fail task after local_directory validation error", "error", failErr)
 		}
+	}
+	if err := validateLocalPath(assignment.AbsPath); err != nil {
+		reportInvalidPath(err)
 		return nil, true
 	}
 
@@ -6200,6 +7426,7 @@ func (d *Daemon) acquireLocalDirectoryLockIfNeeded(ctx context.Context, task Tas
 	defer func() {
 		if waitCounted {
 			d.resourceWaitTasks.Add(-1)
+			d.setActiveTaskPhase(task.ID, healthTaskPhaseRunning)
 		}
 	}()
 	defer func() {
@@ -6209,11 +7436,16 @@ func (d *Daemon) acquireLocalDirectoryLockIfNeeded(ctx context.Context, task Tas
 	}()
 
 	onWait := func(holder string) {
-		// LocalPathLocker invokes onWait synchronously and at most once for an
-		// Acquire call. Count the actual mutex wait even if the best-effort
-		// server status update below fails.
+		// Retrying the path after capacity becomes available can contend again.
+		// Keep one wait lifecycle while returning the slot on every conflict.
+		if waitCounted {
+			slot.release()
+			return
+		}
 		d.resourceWaitTasks.Add(1)
+		d.setActiveTaskPhase(task.ID, healthTaskPhaseWaitingDir)
 		waitCounted = true
+		slot.release()
 		// Rendered to the user, so it names the directory rather than its path
 		// (see localDirectoryAssignment.DisplayName). The absolute path stays in
 		// the daemon's own logs, which is where an operator debugging a wedged
@@ -6253,7 +7485,30 @@ func (d *Daemon) acquireLocalDirectoryLockIfNeeded(ctx context.Context, task Tas
 			}()
 		})
 	}
-	release, err = d.localPathLocks.Acquire(waitCtx, assignment.RealPath, task.ID, onWait)
+	for {
+		release, err = d.localPathLocks.Acquire(waitCtx, assignment.RealPath, task.ID, onWait)
+		if err != nil {
+			break
+		}
+		acquired, acquireErr := slot.tryAcquire(waitCtx)
+		if acquireErr != nil {
+			release()
+			release = nil
+			err = acquireErr
+			break
+		}
+		if acquired {
+			break
+		}
+		// Worktree snapshot preparation takes the same path mutex while owning
+		// its execution slot. Never hold the path while blocking on capacity.
+		release()
+		release = nil
+		taskLog.Debug("local_directory: waiting for execution capacity")
+		if err = slot.acquire(waitCtx); err != nil {
+			break
+		}
+	}
 	if err != nil {
 		// If the wait was cut short because the server finalized the task
 		// (terminal state) or deleted the row, the row is already in a
@@ -6295,6 +7550,15 @@ func (d *Daemon) acquireLocalDirectoryLockIfNeeded(ctx context.Context, task Tas
 			taskLog.Error("fail task after local_directory lock cancel", "error", failErr)
 		}
 		return nil, true
+	}
+	// The linked directory can move while this task is queued. Check again
+	// before execution setup creates context files at the old path.
+	if waitCounted {
+		if err := validateLocalPath(assignment.AbsPath); err != nil {
+			release()
+			reportInvalidPath(err)
+			return nil, true
+		}
 	}
 	taskLog.Info("local_directory: lock acquired")
 	return release, false
@@ -6366,6 +7630,8 @@ func (d *Daemon) reportTaskResult(ctx context.Context, taskID string, result Tas
 			// they want to see how far it got.
 			branchName:            result.BranchName,
 			failureReason:         failureReason,
+			noToolCallsStarted:    result.NoToolCallsStarted,
+			processCleanupCheck:   result.ProcessCleanupCheck,
 			sessionRolloutMissing: result.SessionRolloutMissing,
 			retiredSessionID:      result.RetiredSessionID,
 		}); err != nil {
@@ -6469,7 +7735,7 @@ func (d *Daemon) sendTerminalTaskReport(ctx context.Context, report terminalTask
 	case terminalTaskReportComplete:
 		return d.client.completeTaskWithRetrySchedule(ctx, report.taskID, report.output, report.branchName, report.sessionID, report.workDir, report.sessionRolloutMissing, report.retiredSessionID, report.durableWorkDir, schedule)
 	case terminalTaskReportFail:
-		return d.client.failTaskWithRetrySchedule(ctx, report.taskID, report.errorMessage, report.sessionID, report.workDir, report.branchName, report.failureReason, report.sessionRolloutMissing, report.retiredSessionID, report.durableWorkDir, schedule)
+		return d.client.failTaskWithRetrySchedule(ctx, report, schedule)
 	default:
 		return fmt.Errorf("unsupported terminal task report kind %d", report.kind)
 	}
@@ -6492,6 +7758,9 @@ func gcMetaForTask(task Task) (execenv.GCMeta, bool) {
 	case task.AutopilotRunID != "":
 		meta.Kind = execenv.GCKindAutopilotRun
 		meta.AutopilotRunID = task.AutopilotRunID
+	case task.DocID != "":
+		meta.Kind = execenv.GCKindDoc
+		meta.DocID = task.DocID
 	case task.IssueID != "":
 		meta.Kind = execenv.GCKindIssue
 		meta.IssueID = task.IssueID
@@ -6534,6 +7803,7 @@ var runtimeDisplayNameOverrides = map[string]string{
 	"qwenpaw":    "QwenPaw",
 	"mcode":      "MiniMax Code",
 	"muse":       "Muse Code",
+	"museapp":    "Muse app",
 	"zcode":      "ZCode",
 	"zeroclaw":   "ZeroClaw",
 }
@@ -6576,6 +7846,14 @@ func providerDisplayName(name string) string {
 // hermes 0.18.2 over ACP (AGENTS.md). MCode 0.1.2 also loads AGENTS.md by its
 // native runtime contract. kiro was confirmed earlier by a kiro-cli
 // 2.13.0 ACP smoke — see the call site. Still unprobed: grok, qoder, codebuddy.
+//
+// Pi 1.5.2 evidence (GitHub #10713): the author reports an in-band run following
+// AGENTS.md-only instructions, notably the MULTICA_CLI_PATH contract; no run
+// transcript is attached. Separately, upstream v1.5.2 documents context-file
+// discovery from the working directory without project trust:
+// https://github.com/earendil-works/pi/blob/v1.5.2/packages/coding-agent/docs/configuration.md
+// That is the loader contract, not a canary result. No fresh MUL-5392 canary
+// was run for 1.5.2.
 func providerNeedsInlineSystemPrompt(provider string) bool {
 	switch provider {
 	case "openclaw", "kimi", "traecli", "qwenpaw":
@@ -6583,6 +7861,31 @@ func providerNeedsInlineSystemPrompt(provider string) bool {
 	default:
 		return false
 	}
+}
+
+// windowsFirstTurnArgvBudget bounds a turn that carries the server's
+// first-turn issue record on Windows. Several runtimes take the turn as one
+// command-line argument (openclaw with the runtime brief prepended), and
+// CreateProcess refuses a whole command line past 32,767 characters; the rest
+// of the budget is left for the executable path and the other arguments.
+const windowsFirstTurnArgvBudget = 24 << 10
+
+// firstTurnIssueFitsCommandLine reports whether a turn carrying the first-turn
+// issue record stays within windowsFirstTurnArgvBudget once quoted for the
+// Windows command line, which escapes every double quote and can double the
+// backslashes before one. Other platforms allow far longer arguments. Runtimes
+// that read the turn from stdin are measured the same way: a dropped record
+// only costs the agent the reads it made before the record existed.
+func firstTurnIssueFitsCommandLine(goos, provider, runtimeBrief, prompt string) bool {
+	if goos != "windows" {
+		return true
+	}
+	quoted := func(s string) int { return len(s) + strings.Count(s, `"`) + strings.Count(s, `\`) }
+	size := quoted(prompt)
+	if providerNeedsInlineSystemPrompt(provider) {
+		size += quoted(runtimeBrief)
+	}
+	return size <= windowsFirstTurnArgvBudget
 }
 
 // gateResumeToReachableSession clears the task's prior session unless this run
@@ -6608,13 +7911,24 @@ func providerNeedsInlineSystemPrompt(provider string) bool {
 // Requiring the prior cwd as well would discard reachable history whenever a
 // local_directory task gets a new worktree (#9062). An empty or unavailable
 // store must still drop the resume, even when the cwd matches (#6806).
+// Antigravity keeps every conversation under its global app data directory
+// (<app data dir>/brain/<conversation id>), so the session id itself remains
+// loadable after a worktree change (#11316). Its command runner does not:
+// run_command stays bound to the conversation's original workspace, and
+// neither process cwd nor --add-dir re-anchors it. Resuming in a replacement
+// worktree then fails with "no such directory" for the finalized prior path
+// (#12153). The gate therefore requires the same existing directory; the
+// usual continuity notice covers a dropped resume. If agy cannot load a
+// same-cwd id after all, the run reports no session and the fresh-session
+// retry covers it.
 // Codex also has a conversation-scoped store for local_directory tasks. A
 // continued worktree may use a new cwd while retaining its branch and rollout.
 // Managed Codex tasks still require the same existing directory.
-// Claude is cwd-keyed and has no conversation-scoped store, but a continued
-// worktree can bring the prior transcript with it: when the transcript has
-// been migrated into this run's encoded projects directory (#9731), the same
-// relaxed rule applies. Everywhere else Claude keeps the strict rule.
+// Claude and native Qoder are cwd-keyed and have no conversation-scoped store,
+// but a continued worktree can bring the prior transcript with it: when
+// migrateWorktreeTranscript has put it into this run's encoded projects
+// directory (#9731, #11816), the same relaxed rule applies. Everywhere else
+// they keep the strict rule.
 // sameExistingDir reports whether two paths name the same existing directory.
 // False when either cannot be stat'd, which is the safe answer for cwd-keyed
 // providers: an absent prior workdir means there is nothing to resume from.
@@ -6641,14 +7955,28 @@ func codexWorktreeResumeEligible(env *execenv.Environment, store string) bool {
 	return env != nil && env.LocalWorktree != nil && env.LocalWorktree.Continued && env.CodexHome != "" && store != ""
 }
 
-// encodeClaudeCwd mirrors Claude Code's on-disk projects directory naming: it
-// flattens the task's cwd by replacing every non-alphanumeric character with a
-// dash, so /home/u/repo resolves to ~/.claude/projects/-home-u-repo. The
-// mapping is lossy (two cwds can flatten to the same name), which is fine —
-// the CLI resolves sessions through the same mapping.
+// piWorktreeResumeEligible permits the backend to move a native Pi session's
+// recorded cwd to this conversation's prepared worktree. The server's session
+// policy has already selected the prior session; unlike Codex, Pi's history is
+// in an independent file and does not require a branch to find its conversation.
+func piWorktreeResumeEligible(provider string, builtin bool, env *execenv.Environment, sessionID string, taskCtx execenv.TaskContextForEnv) bool {
+	if provider != "pi" || !builtin || env == nil || env.LocalWorktree == nil ||
+		(taskCtx.IssueID == "" && taskCtx.ChatSessionID == "") || !agent.IsManagedPiSessionPath(sessionID) {
+		return false
+	}
+	cwd, hasHeader := piSessionRecordedCwd(sessionID)
+	return hasHeader && cwd != ""
+}
+
+// encodeTranscriptCwd mirrors the projects directory naming Claude Code and
+// Qoder share: it flattens the task's cwd by replacing every non-alphanumeric
+// character with a dash, so /home/u/repo resolves to
+// <config-dir>/projects/-home-u-repo. The mapping is lossy (two cwds can
+// flatten to the same name), which is fine — the CLI resolves sessions
+// through the same mapping.
 // Long-path truncation/hashing and Windows drive-letter normalization are not
 // modeled here; paths requiring them may fall back to a fresh session.
-func encodeClaudeCwd(cwd string) string {
+func encodeTranscriptCwd(cwd string) string {
 	return strings.Map(func(r rune) rune {
 		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' {
 			return r
@@ -6657,59 +7985,103 @@ func encodeClaudeCwd(cwd string) string {
 	}, cwd)
 }
 
-// migrateClaudeWorktreeTranscript copies the prior session's transcript into
-// this run's encoded projects directory so Claude Code can resolve it from the
-// continued worktree's new cwd (#9731). Claude Code looks sessions up under
-// <config-dir>/projects/<encoded-cwd>/ and only falls back to a global search
-// when the local directory misses; copying the transcript in makes the resume
-// take the primary path instead of depending on that fallback. Idempotent: a
-// transcript already present from an earlier migration is left as-is. Reports
-// whether this run's directory now holds the transcript — anything else
-// (changed cwd outside a continued worktree, missing source, unwritable
-// destination) reports false and the gate keeps the strict same-directory
-// rule. The copy left behind in the prior task's directory is orphaned until
-// the operator or a future GC pass reclaims it.
-func migrateClaudeWorktreeTranscript(env *execenv.Environment, sessionID, envWorkDir, priorWorkDir string, childEnv map[string]string, taskLog *slog.Logger) bool {
+// cwdTranscriptStore locates a CLI's cwd-keyed session transcripts at
+// <configDir(cwd)>/projects/<encodeTranscriptCwd(cwd)>/<session id>.jsonl.
+// The config directory is resolved per cwd because a relative override
+// resolves against each worktree.
+type cwdTranscriptStore struct {
+	provider  string
+	configDir func(cwd string) (string, error)
+}
+
+// worktreeTranscriptStore reports where a provider keeps cwd-keyed
+// transcripts that a continued worktree can carry over. Claude Code (#9731)
+// and the built-in Qoder CLI (#11816) qualify; Qoder CN and custom Qoder
+// commands are not known to share that layout and keep the strict rule.
+// childEnv and customArgs must be what the CLI will launch with, so the
+// migration and the CLI agree on the config directory.
+func worktreeTranscriptStore(provider string, builtin bool, childEnv map[string]string, customArgs []string) (cwdTranscriptStore, bool) {
+	switch {
+	case provider == "claude":
+		return cwdTranscriptStore{provider: provider, configDir: func(cwd string) (string, error) {
+			return agent.ClaudeConfigDir(childEnv, cwd)
+		}}, true
+	case provider == "qoder" && builtin:
+		return cwdTranscriptStore{provider: provider, configDir: func(cwd string) (string, error) {
+			return agent.QoderConfigDir(childEnv, customArgs, cwd)
+		}}, true
+	default:
+		return cwdTranscriptStore{}, false
+	}
+}
+
+// migrateWorktreeTranscript copies the prior session's transcript into this
+// run's encoded projects directory so the CLI can resolve it from the
+// continued worktree's new cwd. Claude Code would otherwise depend on a global
+// search fallback, and Qoder has none.
+//
+// It reports whether this run's directory now holds a non-empty transcript.
+// Anything else — changed cwd outside a continued worktree, a missing or empty
+// source, an unwritable destination — reports false and the gate keeps the
+// strict same-directory rule, which starts a fresh session with the
+// continuity notice rather than resuming an empty conversation. An existing
+// destination is never overwritten: a non-empty one comes from an earlier
+// migration and is reused, an empty one is left alone and reported false.
+// The copy is staged in a temporary file and renamed into place, so an
+// interrupted migration cannot leave a truncated transcript that a later run
+// would resume. The copy left behind in the prior task's directory is orphaned
+// until the operator or a future GC pass reclaims it.
+func migrateWorktreeTranscript(store cwdTranscriptStore, env *execenv.Environment, sessionID, envWorkDir, priorWorkDir string, taskLog *slog.Logger) bool {
 	if env == nil || env.LocalWorktree == nil || !env.LocalWorktree.Continued {
 		return false
 	}
-	if sessionID == "" || priorWorkDir == "" || envWorkDir == "" || priorWorkDir == envWorkDir {
+	// The same directory needs no migration; the gate's strict rule resumes it.
+	if sessionID == "" || priorWorkDir == "" || envWorkDir == "" || sameExistingDir(priorWorkDir, envWorkDir) {
 		return false
 	}
 	if sessionID == "." || sessionID == ".." || strings.ContainsAny(sessionID, "/\\:\x00") {
-		taskLog.Debug("claude: invalid session id for transcript migration")
+		taskLog.Debug(store.provider + ": invalid session id for transcript migration")
 		return false
 	}
-	priorConfigDir, err := agent.ClaudeConfigDir(childEnv, priorWorkDir)
+	priorConfigDir, err := store.configDir(priorWorkDir)
 	if err != nil {
-		taskLog.Debug("claude: cannot resolve prior transcript config directory", "error", err)
+		taskLog.Debug(store.provider+": cannot resolve prior transcript config directory", "error", err)
 		return false
 	}
-	configDir, err := agent.ClaudeConfigDir(childEnv, envWorkDir)
+	configDir, err := store.configDir(envWorkDir)
 	if err != nil {
-		taskLog.Debug("claude: cannot resolve transcript config directory", "error", err)
+		taskLog.Debug(store.provider+": cannot resolve transcript config directory", "error", err)
 		return false
 	}
-	src := filepath.Join(priorConfigDir, "projects", encodeClaudeCwd(priorWorkDir), sessionID+".jsonl")
-	dstDir := filepath.Join(configDir, "projects", encodeClaudeCwd(envWorkDir))
+	src := filepath.Join(priorConfigDir, "projects", encodeTranscriptCwd(priorWorkDir), sessionID+".jsonl")
+	dstDir := filepath.Join(configDir, "projects", encodeTranscriptCwd(envWorkDir))
 	dst := filepath.Join(dstDir, sessionID+".jsonl")
-	if info, err := os.Stat(dst); err == nil && info.Mode().IsRegular() {
-		return true
+	if info, err := os.Stat(dst); err == nil {
+		if info.Mode().IsRegular() && info.Size() > 0 {
+			return true
+		}
+		taskLog.Debug(store.provider+": existing transcript is empty or not a regular file", "path", dst)
+		return false
 	}
-	data, err := os.ReadFile(src)
+	in, err := os.Open(src)
 	if err != nil {
-		taskLog.Debug("claude: cannot read prior session transcript", "path", src, "error", err)
+		taskLog.Debug(store.provider+": cannot read prior session transcript", "path", src, "error", err)
+		return false
+	}
+	defer in.Close()
+	if info, err := in.Stat(); err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
+		taskLog.Debug(store.provider+": prior session transcript is empty or unreadable", "path", src, "error", err)
 		return false
 	}
 	if err := os.MkdirAll(dstDir, 0o755); err != nil {
-		taskLog.Debug("claude: cannot create transcript directory", "path", dstDir, "error", err)
+		taskLog.Debug(store.provider+": cannot create transcript directory", "path", dstDir, "error", err)
 		return false
 	}
-	if err := os.WriteFile(dst, data, 0o600); err != nil {
-		taskLog.Debug("claude: cannot write migrated transcript", "path", dst, "error", err)
+	if err := copyFileAtomically(dst, in); err != nil {
+		taskLog.Debug(store.provider+": cannot write migrated transcript", "path", dst, "error", err)
 		return false
 	}
-	taskLog.Info("claude: migrated prior session transcript into the continued worktree cwd",
+	taskLog.Info(store.provider+": migrated prior session transcript into the continued worktree cwd",
 		"session_id", sessionID,
 		"prior_workdir", priorWorkDir,
 		"workdir", envWorkDir,
@@ -6717,15 +8089,41 @@ func migrateClaudeWorktreeTranscript(env *execenv.Environment, sessionID, envWor
 	return true
 }
 
-func gateResumeToReachableSession(task *Task, taskCtx *execenv.TaskContextForEnv, provider, envWorkDir string, sessionHomeReachable, refusesMissingSessionCwd, codexWorktreeResumeEligible, claudeResumeReady bool, taskLog *slog.Logger) bool {
+// copyFileAtomically streams r into a 0600 temporary file beside dst and
+// renames it into place once it is fully written and synced, so dst is either
+// absent or complete.
+func copyFileAtomically(dst string, r io.Reader) error {
+	tmp, err := os.CreateTemp(filepath.Dir(dst), "."+filepath.Base(dst)+".*.tmp")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	if _, err := io.Copy(tmp, r); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), dst)
+}
+
+func gateResumeToReachableSession(task *Task, taskCtx *execenv.TaskContextForEnv, provider, envWorkDir string, sessionHomeReachable, refusesMissingSessionCwd, codexWorktreeResumeEligible, transcriptMigrated bool, taskLog *slog.Logger) bool {
 	var reachable bool
 	if providerUsesPiSessionFile(provider) {
 		reachable = piSessionResumable(task.PriorSessionID, refusesMissingSessionCwd)
 	} else if provider == "hermes" {
 		reachable = sessionHomeReachable
+	} else if provider == "antigravity" {
+		// Session metadata is global, but tools keep the original workspace.
+		reachable = sessionHomeReachable && sameExistingDir(envWorkDir, task.PriorWorkDir)
 	} else if provider == "codex" && codexWorktreeResumeEligible {
 		reachable = sessionHomeReachable
-	} else if provider == "claude" && claudeResumeReady {
+	} else if transcriptMigrated {
 		reachable = sessionHomeReachable
 	} else {
 		// Compare the directories, not the spelling. Reuse runs in the canonical
@@ -6851,8 +8249,8 @@ func piSessionFilePresent(sessionID string) bool {
 // Note this says nothing about WHICH directory the resumed run will use. Pi
 // adopts the recorded cwd, so a session whose recorded cwd still exists but is
 // not this task's workdir resumes into the older directory. That is a separate
-// defect with a separate fix; this predicate deliberately keeps the existing
-// behaviour there rather than widening a crash fix into a semantic change.
+// case handled by managed worktree relocation before launching native Pi.
+// Other session sources retain this existence-only predicate.
 func piSessionCwdPresent(sessionID string) bool {
 	cwd, ok := piSessionRecordedCwd(sessionID)
 	if !ok || cwd == "" {
@@ -6981,7 +8379,7 @@ func shouldReusePriorWorkdir(task Task, localAssignment *localDirectoryAssignmen
 	if len(parts) != 3 || parts[0] == "" || parts[1] == "" || parts[2] != "workdir" {
 		return "", false
 	}
-	if task.AgentID == "" || (task.IssueID == "" && task.ChatSessionID == "") {
+	if task.AgentID == "" || (task.IssueID == "" && task.ChatSessionID == "" && task.DocID == "") {
 		return "", false
 	}
 	// Managed-env provenance is written only for non-local resumable envs, so
@@ -6990,7 +8388,8 @@ func shouldReusePriorWorkdir(task Task, localAssignment *localDirectoryAssignmen
 	prov, err := execenv.ReadManagedEnvProvenance(filepath.Dir(workdir))
 	if err != nil || prov.ManagedBy != execenv.ManagedEnvProvenanceManagedBy ||
 		prov.WorkspaceID != task.WorkspaceID ||
-		prov.AgentID != task.AgentID {
+		prov.AgentID != task.AgentID ||
+		prov.LocalWorktreeSource != "" {
 		return "", false
 	}
 
@@ -7003,6 +8402,7 @@ func shouldReusePriorWorkdir(task Task, localAssignment *localDirectoryAssignmen
 		AgentID       string `json:"agent_id"`
 		IssueID       string `json:"issue_id"`
 		ChatSessionID string `json:"chat_session_id"`
+		DocID         string `json:"doc_id"`
 	}
 	if json.Unmarshal(data, &marker) != nil {
 		return "", false
@@ -7016,10 +8416,192 @@ func shouldReusePriorWorkdir(task Task, localAssignment *localDirectoryAssignmen
 		}
 		return workdir, true
 	}
+	if task.DocID != "" {
+		if prov.DocID != task.DocID || marker.DocID != task.DocID {
+			return "", false
+		}
+		return workdir, true
+	}
 	if prov.ChatSessionID != task.ChatSessionID || marker.ChatSessionID != task.ChatSessionID {
 		return "", false
 	}
 	return workdir, true
+}
+
+// priorEnvRootForGuard derives the env root directory to pin in activeEnvRoots
+// from task.PriorWorkDir. Managed tasks run in <ws>/<task>/workdir while
+// local_directory worktree tasks run in <ws>/<task>/worktree (or a subdirectory
+// beneath it). Walking from workspacesRoot finds the <ws>/<task> root for both.
+func priorEnvRootForGuard(workspacesRoot, priorWorkDir string) string {
+	if priorWorkDir == "" {
+		return ""
+	}
+	if workspacesRoot != "" {
+		// Spell the root through the configured workspaces root, the same way
+		// the GC scan reaches it, so both sides derive one envRootGuardKey. The
+		// canonical root can differ in spelling (a Windows 8.3 short name in
+		// the configured root expands to its long form) and would then leave
+		// the root unguarded.
+		if _, relRoot, ok := resolveWorktreePriorEnvRoot(workspacesRoot, priorWorkDir); ok {
+			return filepath.Join(workspacesRoot, relRoot)
+		}
+	}
+	return filepath.Dir(priorWorkDir)
+}
+
+// resolveWorktreePriorEnvRoot parses a prior local_directory worktree WorkDir
+// (<workspacesRoot>/<ws>/<task>/worktree[/<subdir>]) into its canonical
+// <ws>/<task> env root and two-segment path relative to workspacesRoot.
+// Uses ResolveSymlinksBestEffort on priorWorkDir because Finalize removes the
+// trailing worktree directory after each run while keeping the env root on disk.
+func resolveWorktreePriorEnvRoot(workspacesRoot, priorWorkDir string) (canonicalRoot, relRoot string, ok bool) {
+	if workspacesRoot == "" || priorWorkDir == "" {
+		return "", "", false
+	}
+	canonicalWorkspacesRoot, err := util.ResolveSymlinks(workspacesRoot)
+	if err != nil {
+		return "", "", false
+	}
+	resolvedPrior, err := resolveWithCanonicalExistingPrefix(priorWorkDir)
+	if err != nil {
+		return "", "", false
+	}
+	rel, err := filepath.Rel(canonicalWorkspacesRoot, resolvedPrior)
+	if err != nil || !filepath.IsLocal(rel) {
+		return "", "", false
+	}
+	parts := strings.Split(rel, string(filepath.Separator))
+	if len(parts) < 3 || parts[0] == "" || parts[1] == "" || parts[2] != execenv.LocalWorktreeDirName {
+		return "", "", false
+	}
+	relRoot = filepath.Join(parts[0], parts[1])
+	return filepath.Join(canonicalWorkspacesRoot, relRoot), relRoot, true
+}
+
+// resolveWithCanonicalExistingPrefix resolves p the way ResolveSymlinks
+// would, except that a missing tail is allowed: the longest existing prefix is
+// resolved with util.ResolveSymlinks and the missing components are
+// re-attached. ResolveSymlinksBestEffort alone keeps the existing prefix in
+// its input spelling, so on Windows a workspaces root reached through an 8.3
+// short name would not be relative to the canonical (long-name) workspaces
+// root and the prior env root would be rejected.
+func resolveWithCanonicalExistingPrefix(p string) (string, error) {
+	resolved, err := util.ResolveSymlinksBestEffort(p)
+	if err != nil {
+		return "", err
+	}
+	prefix, tail := resolved, ""
+	for {
+		if _, statErr := os.Lstat(prefix); statErr == nil {
+			break
+		}
+		parent := filepath.Dir(prefix)
+		if parent == prefix {
+			return resolved, nil
+		}
+		tail = filepath.Join(filepath.Base(prefix), tail)
+		prefix = parent
+	}
+	canonicalPrefix, err := util.ResolveSymlinks(prefix)
+	if err != nil {
+		return "", err
+	}
+	if tail == "" {
+		return canonicalPrefix, nil
+	}
+	return filepath.Join(canonicalPrefix, tail), nil
+}
+
+func sameLocalWorktreeSourcePath(a, b string) bool {
+	a = filepath.Clean(a)
+	b = filepath.Clean(b)
+	if runtime.GOOS == "windows" {
+		return strings.EqualFold(a, b)
+	}
+	return a == b
+}
+
+// shouldReusePriorLocalWorktreeRoot reports whether a worktree-mode
+// local_directory task may reuse the env root of a prior run on the same
+// conversation so its git worktree is recreated at the exact same directory
+// path (issue #12301). Reusing the env root keeps prior_workdir == workdir so
+// cwd-keyed CLI sessions resume cleanly and avoids creating a new task
+// directory per turn.
+//
+// Eligibility requires:
+//   - a prior workdir shaped <workspacesRoot>/<ws>/<task>/worktree[/<subdir>],
+//   - an existing env root strictly two levels below workspacesRoot (no symlink
+//     escape),
+//   - Prepare-time .managed_env.json provenance matching workspace, agent,
+//     conversation scope (issue/chat/doc), and the canonical local_directory
+//     source path.
+//
+// Absence of the trailing worktree directory is checked separately under the
+// env-root lock in lockReusablePriorLocalWorktreeRoot, so a follow-up that
+// arrives while the previous run is still finalizing waits for the lock rather
+// than declining immediately, while a preserved worktree left behind by a
+// failed Finalize is never overwritten.
+func shouldReusePriorLocalWorktreeRoot(task Task, localAssignment *localDirectoryAssignment, workspacesRoot string) (string, string, bool) {
+	if task.PriorWorkDir == "" || !localAssignment.UsesWorktree() {
+		return "", "", false
+	}
+	if task.AgentID == "" || (task.IssueID == "" && task.ChatSessionID == "" && task.DocID == "") {
+		return "", "", false
+	}
+	canonicalRoot, _, ok := resolveWorktreePriorEnvRoot(workspacesRoot, task.PriorWorkDir)
+	if !ok {
+		return "", "", false
+	}
+	canonicalWorkspacesRoot, err := util.ResolveSymlinks(workspacesRoot)
+	if err != nil {
+		return "", "", false
+	}
+	resolvedRoot, err := util.ResolveSymlinks(canonicalRoot)
+	if err != nil {
+		return "", "", false
+	}
+	verifiedRel, err := filepath.Rel(canonicalWorkspacesRoot, resolvedRoot)
+	if err != nil || !filepath.IsLocal(verifiedRel) {
+		return "", "", false
+	}
+	verifiedParts := strings.Split(verifiedRel, string(filepath.Separator))
+	if len(verifiedParts) != 2 || verifiedParts[0] == "" || verifiedParts[1] == "" {
+		return "", "", false
+	}
+	info, err := os.Stat(resolvedRoot)
+	if err != nil || !info.IsDir() {
+		return "", "", false
+	}
+	prov, err := execenv.ReadManagedEnvProvenance(resolvedRoot)
+	if err != nil || prov.ManagedBy != execenv.ManagedEnvProvenanceManagedBy ||
+		prov.WorkspaceID != task.WorkspaceID ||
+		prov.AgentID != task.AgentID ||
+		prov.LocalWorktreeSource == "" {
+		return "", "", false
+	}
+	wantSource := localAssignment.RealPath
+	if resolved, err := util.ResolveSymlinks(localAssignment.AbsPath); err == nil {
+		wantSource = resolved
+	}
+	if !sameLocalWorktreeSourcePath(prov.LocalWorktreeSource, wantSource) {
+		return "", "", false
+	}
+	if task.IssueID != "" {
+		if prov.IssueID != task.IssueID {
+			return "", "", false
+		}
+		return resolvedRoot, verifiedRel, true
+	}
+	if task.DocID != "" {
+		if prov.DocID != task.DocID {
+			return "", "", false
+		}
+		return resolvedRoot, verifiedRel, true
+	}
+	if prov.ChatSessionID != task.ChatSessionID {
+		return "", "", false
+	}
+	return resolvedRoot, verifiedRel, true
 }
 
 // gateCodexResumeToRolloutPresence drops the prior Codex session when its
@@ -7175,6 +8757,9 @@ func (d *Daemon) ensureTaskSkillBundles(ctx context.Context, task *Task) error {
 		if !ok {
 			return fmt.Errorf("skill bundle missing after resolve: skill_id=%s source=%s hash=%s", ref.ID, ref.Source, ref.Hash)
 		}
+		// The cached bundle is shared across tasks; whether it is mounted
+		// ephemerally is a fact of this claim's ref only.
+		bundle.Ephemeral = ref.Ephemeral
 		skills = append(skills, bundle)
 	}
 	task.Agent.Skills = skills
@@ -7301,7 +8886,8 @@ func formatBytes(n int64) string {
 		return "unknown size"
 	case n < 1024:
 		return fmt.Sprintf("%d B", n)
-	case n < 1024*1024:
+	case n < 1024*1024-512:
+		// Sizes from 1023.5 KB up round to "1024 KB", so they print in MB.
 		return fmt.Sprintf("%.0f KB", float64(n)/1024)
 	default:
 		return fmt.Sprintf("%.2f MB", float64(n)/(1024*1024))
@@ -7496,6 +9082,92 @@ func (d *Daemon) lockReusablePriorEnvRoot(ctx context.Context, task Task, localA
 	return claim, workDir, lockedInfo, true, nil
 }
 
+// lockReusablePriorLocalWorktreeRoot validates and takes the exclusion lock on
+// a prior worktree-mode local_directory env root, mirroring the TOCTOU-safe
+// pinned-Root locking discipline of lockReusablePriorEnvRoot.
+//
+// Once the lock is held, it verifies that the trailing worktree directory is
+// absent: a normal Finalize removes it, whereas an existing worktree directory
+// indicates a preserved recovery worktree from a failed Finalize that must not
+// be overwritten.
+//
+// When eligible, it returns the env root spelled through d.cfg.WorkspacesRoot
+// (verified via os.SameFile against lockedInfo) so consecutive turns launch
+// CLIs with a character-for-character identical cwd even when WorkspacesRoot
+// contains a symlink (such as /var -> /private/var on macOS).
+func (d *Daemon) lockReusablePriorLocalWorktreeRoot(ctx context.Context, task Task, localAssignment *localDirectoryAssignment) (*execenv.EnvRootClaim, string, os.FileInfo, bool, error) {
+	wsRoot, err := os.OpenRoot(d.cfg.WorkspacesRoot)
+	if err != nil {
+		return nil, "", nil, false, nil
+	}
+	defer wsRoot.Close()
+
+	priorRoot, rel, ok := shouldReusePriorLocalWorktreeRoot(task, localAssignment, d.cfg.WorkspacesRoot)
+	if !ok {
+		return nil, "", nil, false, nil
+	}
+
+	validatedInfo, err := os.Stat(priorRoot)
+	if err != nil {
+		return nil, "", nil, false, nil
+	}
+
+	if reuseLockTestHook != nil {
+		reuseLockTestHook()
+	}
+
+	lockStartedAt := time.Now()
+	claim, lockedInfo, err := d.lockEnvRootForReuseWaitingOutTheBusyWindow(ctx, wsRoot, rel, priorRoot, task)
+	switch {
+	case errors.Is(err, errPriorEnvRootWaitAborted):
+		return nil, "", nil, false, context.Cause(ctx)
+	case errors.Is(err, execenv.ErrEnvRootBusy):
+		d.logger.Info("prior worktree env root is still in use after waiting for it; starting a fresh environment",
+			"task", task.ID, "prior_root", filepath.Base(priorRoot),
+			"waited", time.Since(lockStartedAt).Round(time.Millisecond), "budget", d.envRootBusyWait)
+		return nil, "", nil, false, nil
+	case err != nil:
+		d.logger.Warn("could not lock prior worktree env root; starting a fresh environment",
+			"task", task.ID, "error", err)
+		return nil, "", nil, false, nil
+	case claim == nil:
+		return nil, "", nil, false, nil
+	}
+
+	if !os.SameFile(validatedInfo, lockedInfo) {
+		d.logger.Info("prior worktree env root changed identity before it could be claimed; starting a fresh environment",
+			"task", task.ID)
+		claim.Release()
+		return nil, "", nil, false, nil
+	}
+
+	recheckedRoot, recheckedRel, stillOK := shouldReusePriorLocalWorktreeRoot(task, localAssignment, d.cfg.WorkspacesRoot)
+	if !stillOK || recheckedRoot != priorRoot {
+		claim.Release()
+		return nil, "", nil, false, nil
+	}
+	currentInfo, err := os.Stat(recheckedRoot)
+	if err != nil || !os.SameFile(lockedInfo, currentInfo) {
+		d.logger.Info("prior worktree env root changed identity while being claimed; starting a fresh environment",
+			"task", task.ID)
+		claim.Release()
+		return nil, "", nil, false, nil
+	}
+
+	if _, wtStatErr := wsRoot.Lstat(filepath.Join(recheckedRel, execenv.LocalWorktreeDirName)); !errors.Is(wtStatErr, os.ErrNotExist) {
+		d.logger.Info("prior worktree directory still exists (preserved recovery worktree?); starting a fresh environment",
+			"task", task.ID, "prior_root", filepath.Base(priorRoot))
+		claim.Release()
+		return nil, "", nil, false, nil
+	}
+
+	useRoot := filepath.Join(d.cfg.WorkspacesRoot, recheckedRel)
+	if useInfo, statErr := os.Stat(useRoot); statErr != nil || !os.SameFile(lockedInfo, useInfo) {
+		useRoot = recheckedRoot
+	}
+	return claim, useRoot, lockedInfo, true, nil
+}
+
 // envRootBusyRetryInterval is how often the wait below re-tries the lock. The
 // window it is covering is seconds long, so this only has to be small relative
 // to that, not tight.
@@ -7581,28 +9253,28 @@ var reuseLockTestHook func()
 // Reuse resolves that path by name. Nil outside tests.
 var reuseBeforeUseTestHook func()
 
-func (d *Daemon) prepareExecutionEnvironment(ctx context.Context, params execenv.PrepareParams) (*execenv.Environment, error) {
+func (d *Daemon) prepareExecutionEnvironment(ctx context.Context, params execenv.PrepareParams, taskLog *slog.Logger) (*execenv.Environment, error) {
 	if d.executionEnvironmentCommand == nil {
 		// Focused runTask tests construct a zero-valued Daemon and keep setup
 		// in-process. Production Daemons created by New always use isolation.
-		return execenv.Prepare(params, d.logger)
+		return execenv.Prepare(params, taskLog)
 	}
 	command, err := d.executionEnvironmentCommand()
 	if err != nil {
 		return nil, err
 	}
-	return execenv.PrepareIsolated(ctx, command, params, d.logger)
+	return execenv.PrepareIsolated(ctx, command, params, taskLog)
 }
 
-func (d *Daemon) reuseExecutionEnvironment(ctx context.Context, params execenv.ReuseParams) (*execenv.Environment, error) {
+func (d *Daemon) reuseExecutionEnvironment(ctx context.Context, params execenv.ReuseParams, taskLog *slog.Logger) (*execenv.Environment, error) {
 	if d.executionEnvironmentCommand == nil {
-		return execenv.Reuse(params, d.logger), nil
+		return execenv.Reuse(params, taskLog), nil
 	}
 	command, err := d.executionEnvironmentCommand()
 	if err != nil {
 		return nil, err
 	}
-	return execenv.ReuseIsolated(ctx, command, params, d.logger)
+	return execenv.ReuseIsolated(ctx, command, params, taskLog)
 }
 
 func (d *Daemon) effectiveTaskPrepareTimeout() time.Duration {
@@ -7764,19 +9436,24 @@ func resolveTaskModelSelection(
 }
 
 func (d *Daemon) reportThinkingLevelWarning(ctx context.Context, taskID, warning string, msgSeq *atomic.Int32, taskLog *slog.Logger) {
-	if warning == "" {
+	d.reportTaskNotice(ctx, taskID, warning, msgSeq, taskLog)
+}
+
+// reportTaskNotice writes a daemon-authored text row into the run transcript.
+func (d *Daemon) reportTaskNotice(ctx context.Context, taskID, notice string, msgSeq *atomic.Int32, taskLog *slog.Logger) {
+	if notice == "" {
 		return
 	}
 	message := TaskMessageData{
 		Seq:       int(msgSeq.Add(1)),
 		Type:      "text",
-		Content:   redact.Text(warning) + "\n\n",
+		Content:   redact.Text(notice) + "\n\n",
 		CreatedAt: time.Now(),
 	}
 	reportCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	if err := d.client.ReportTaskMessages(reportCtx, taskID, []TaskMessageData{message}); err != nil {
-		taskLog.Warn("failed to report thinking-level warning", "error", err)
+	if _, err := d.client.ReportTaskMessages(reportCtx, taskID, []TaskMessageData{message}, 0); err != nil {
+		taskLog.Warn("failed to report task notice", "error", err)
 	}
 }
 
@@ -7921,11 +9598,36 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		return TaskResult{}, fmt.Errorf("no agent configured for provider %q", provider)
 	}
 
-	stopPrepareLease := d.startTaskPrepareLeaseExtender(prepareCtx, task, taskLog)
-	defer stopPrepareLease()
+	// Multica's own MCP servers (Connected Apps, plugin hooks) go only to a
+	// runtime that can load them; see managed_mcp.go. Decided here, before the
+	// brief is written, with the launch facts the backend itself decides on.
+	var mcpProbeEnv map[string]string
+	var mcpProbeArgs []string
+	if task.Agent != nil {
+		mcpProbeEnv = sanitizeAgentEnv(task.Agent.CustomEnv)
+		mcpProbeArgs = task.Agent.CustomArgs
+	}
+	loadsManagedMcp := agent.LoadsManagedMcp(provider, agent.Config{
+		ExecutablePath: entry.Path,
+		LaunchPrefix:   profileFixedArgs,
+		CLIVersion:     resolvedVersion,
+		Env:            mcpProbeEnv,
+		BuiltinRuntime: !usesCustomProfileCommand,
+	}, agent.ExecOptions{CustomArgs: mcpProbeArgs})
+	if !loadsManagedMcp {
+		task.ConnectedApps = markAppsWithoutManagedMcp(task.ConnectedApps)
+	}
 
-	if err := d.ensureTaskSkillBundles(prepareCtx, &task); err != nil {
-		return TaskResult{}, err
+	stopPrepareLease := d.startTaskPrepareLeaseExtender(prepareCtx, task, taskLog)
+	defer func() {
+		stopPrepareLease()
+	}()
+
+	isQuickCreate := task.QuickCreatePrompt != "" && task.IssueID == "" && task.ChatSessionID == "" && task.DocID == ""
+	if !isQuickCreate {
+		if err := d.ensureTaskSkillBundles(prepareCtx, &task); err != nil {
+			return TaskResult{}, err
+		}
 	}
 	phaseRecorder.Mark(taskPhaseSkillsReady)
 
@@ -7933,12 +9635,16 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	var skills []SkillData
 	var instructions string
 	agentName = task.Agent.Name
-	skills = task.Agent.Skills
-	instructions = task.Agent.Instructions
+	if !isQuickCreate {
+		skills = task.Agent.Skills
+		instructions = task.Agent.Instructions
+	}
 
 	// Prepare isolated execution environment.
 	// Repos are passed as metadata only — the agent checks them out on demand
-	// via `multica repo checkout <url>`.
+	// via `multica repo checkout <url>`. Quick-create tasks deliberately strip
+	// execution-time context (instructions, skills, workspace/project context,
+	// repos, connected apps) so filing stays fast and faithful (MUL-11485).
 	taskCtx := execenv.TaskContextForEnv{
 		IssueID:             task.IssueID,
 		TriggerCommentID:    task.TriggerCommentID,
@@ -7951,39 +9657,49 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		// withheld (rollout missing) and PriorSessionID is an older fallback (or
 		// absent). Seed the brief's continuity disclosure from it; the local
 		// resume gates below only ever OR it to true, so the signal is monotonic.
-		PriorSessionResumeUnavailable:    task.PriorSessionResumeUnavailable,
-		AgentID:                          task.AgentID,
-		AgentName:                        agentName,
-		AgentInstructions:                instructions,
-		AgentSkills:                      convertSkillsForEnv(skills),
-		DisabledRuntimeSkills:            convertDisabledRuntimeSkillsForEnv(task.Agent, task.RuntimeID, provider),
-		Repos:                            convertReposForEnv(task.Repos),
-		ProjectID:                        task.ProjectID,
-		ProjectTitle:                     task.ProjectTitle,
-		ProjectDescription:               task.ProjectDescription,
-		ProjectResources:                 convertProjectResourcesForEnv(task.ProjectResources),
-		ChatSessionID:                    task.ChatSessionID,
-		ChatChannelType:                  task.ChatChannelType,
-		ChatChannelDeliversFiles:         task.ChatChannelDeliversFiles,
-		AutopilotRunID:                   task.AutopilotRunID,
-		AutopilotID:                      task.AutopilotID,
-		AutopilotTitle:                   task.AutopilotTitle,
-		AutopilotDescription:             task.AutopilotDescription,
-		AutopilotSource:                  task.AutopilotSource,
-		AutopilotTriggerPayload:          strings.TrimSpace(string(task.AutopilotTriggerPayload)),
-		QuickCreatePrompt:                task.QuickCreatePrompt,
-		IsSquadLeader:                    taskIsSquadLeader(task),
-		RequestingUserName:               task.RequestingUserName,
-		RequestingUserProfileDescription: task.RequestingUserProfileDescription,
-		InitiatorType:                    task.InitiatorType,
-		InitiatorID:                      task.InitiatorID,
-		InitiatorName:                    task.InitiatorName,
-		InitiatorEmail:                   task.InitiatorEmail,
-		WorkspaceContext:                 task.WorkspaceContext,
-		IssueStatuses:                    convertIssueStatusesForEnv(task.IssueStatuses),
-		IssueStatusesOmitted:             task.IssueStatusesOmitted,
-		HasProjectWorkflow:               taskHasProjectWorkflow(task),
-		ConnectedApps:                    task.ConnectedApps,
+		PriorSessionResumeUnavailable: task.PriorSessionResumeUnavailable,
+		AgentID:                       task.AgentID,
+		AgentName:                     agentName,
+		AgentInstructions:             instructions,
+		AgentSkills:                   convertSkillsForEnv(skills),
+		DisabledRuntimeSkills:         convertDisabledRuntimeSkillsForEnv(task.Agent, task.RuntimeID, provider),
+		ChatSessionID:                 task.ChatSessionID,
+		IsProjectMainChat:             task.IsProjectMainChat,
+		DocID:                         task.DocID,
+		ChatChannelType:               task.ChatChannelType,
+		ChatChannelDeliversFiles:      task.ChatChannelDeliversFiles,
+		DocsEnabled:                   task.DocsEnabled,
+		AgentQuestionsEnabled:         task.AgentQuestionsEnabled,
+		ReplyActionsEnabled:           task.ReplyActionsEnabled,
+		AutopilotRunID:                task.AutopilotRunID,
+		AutopilotID:                   task.AutopilotID,
+		AutopilotTitle:                task.AutopilotTitle,
+		AutopilotDescription:          task.AutopilotDescription,
+		AutopilotSource:               task.AutopilotSource,
+		AutopilotTriggerPayload:       strings.TrimSpace(string(task.AutopilotTriggerPayload)),
+		QuickCreatePrompt:             task.QuickCreatePrompt,
+		IsSquadLeader:                 !isQuickCreate && taskIsSquadLeader(task),
+		InitiatorType:                 task.InitiatorType,
+		InitiatorID:                   task.InitiatorID,
+		InitiatorName:                 task.InitiatorName,
+		InitiatorEmail:                task.InitiatorEmail,
+		IssueStatuses:                 convertIssueStatusesForEnv(task.IssueStatuses),
+		IssueStatusesOmitted:          task.IssueStatusesOmitted,
+		ParkedStatusKeys:              task.ParkedStatusKeys,
+		HasProjectWorkflow:            taskHasProjectWorkflow(task),
+		ProjectWorkflowStatusMap:      taskHasProjectWorkflow(task) && task.ProjectWorkflow.StatusMap,
+	}
+	if !isQuickCreate {
+		taskCtx.Repos = convertReposForEnv(task.Repos)
+		taskCtx.ProjectID = task.ProjectID
+		taskCtx.ProjectTitle = task.ProjectTitle
+		taskCtx.ProjectDescription = task.ProjectDescription
+		taskCtx.ProjectArchived = task.ProjectArchived
+		taskCtx.ProjectResources = convertProjectResourcesForEnv(task.ProjectResources)
+		taskCtx.RequestingUserName = task.RequestingUserName
+		taskCtx.RequestingUserProfileDescription = task.RequestingUserProfileDescription
+		taskCtx.WorkspaceContext = task.WorkspaceContext
+		taskCtx.ConnectedApps = task.ConnectedApps
 	}
 
 	// A local_directory task gets a fresh CODEX_HOME but mounts the same
@@ -8033,18 +9749,23 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	if err != nil {
 		return TaskResult{}, fmt.Errorf("resolve stable task env root: %w", err)
 	}
-	d.markActiveEnvRoot(resolvedRoot)
-	defer d.unmarkActiveEnvRoot(resolvedRoot)
+	defer d.markActiveEnvRoot(resolvedRoot)()
 	if task.PriorWorkDir != "" {
-		priorRoot := filepath.Dir(task.PriorWorkDir)
-		if priorRoot != resolvedRoot {
-			d.markActiveEnvRoot(priorRoot)
-			defer d.unmarkActiveEnvRoot(priorRoot)
+		priorRoot := priorEnvRootForGuard(d.cfg.WorkspacesRoot, task.PriorWorkDir)
+		if priorRoot != "" && priorRoot != resolvedRoot {
+			defer d.markActiveEnvRoot(priorRoot)()
 		}
 	}
 
+	// Resolve any local_directory assignment here so runTask knows whether
+	// this run uses worktree mode (which may reuse a prior conversation env
+	// root without creating an empty task directory under resolvedRoot).
+	// handleTask already validated + locked the path for worker tasks; leader
+	// tasks intentionally skip the assignment.
+	localAssignment, _ := localDirectoryAssignmentForTask(task, d.cfg.DaemonID)
+
 	// Claim the env root HERE, in the daemon parent, and hold it for the whole
-	// task run — the same lifetime as unmarkActiveEnvRoot above.
+	// task run, for the same lifetime as the active guard above.
 	//
 	// It cannot be claimed inside preparation: production preparation runs in a
 	// short-lived helper process (prepareExecutionEnvironment ->
@@ -8052,11 +9773,19 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	// *os.File cannot cross its JSON response back to us. Claiming there would
 	// leave the agent running with no protection at all — which is exactly the
 	// re-dispatch window this guards.
-	envClaim, err := execenv.ClaimEnvRoot(taskRootDirParams(d.cfg.WorkspacesRoot, task))
-	if err != nil {
-		return TaskResult{}, fmt.Errorf("claim execution environment: %w", err)
+	//
+	// Worktree-mode local_directory tasks defer ClaimEnvRoot until after they
+	// check whether the prior conversation's env root can be reused, so
+	// consecutive turns on the same issue reuse one directory without creating
+	// an empty <issue>-<task_id> directory per turn (issue #12301).
+	var envClaim *execenv.EnvRootClaim
+	if !localAssignment.UsesWorktree() {
+		envClaim, err = execenv.ClaimEnvRoot(taskRootDirParams(d.cfg.WorkspacesRoot, task))
+		if err != nil {
+			return TaskResult{}, fmt.Errorf("claim execution environment: %w", err)
+		}
+		defer envClaim.Release()
 	}
-	defer envClaim.Release()
 
 	// Try to reuse the workdir from a previous task on the same (agent, issue) pair.
 	var env *execenv.Environment
@@ -8074,84 +9803,200 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	if provider == "openclaw" {
 		openclawBin = entry.Path
 	}
-	// Resolve any local_directory assignment again here so runTask can plumb
-	// LocalWorkDir into execenv. handleTask already validated + locked the
-	// path for worker tasks; leader tasks intentionally skip the assignment.
-	localAssignment, _ := localDirectoryAssignmentForTask(task, d.cfg.DaemonID)
-	// Reuse intentionally skipped for local_directory tasks: the prior
-	// WorkDir is the user's own path (always present) but the reuse path
-	// loses the envRoot association the GC loop needs, and re-running
-	// Prepare against a stable user path is cheap (no clone, no copy).
+	// In-place local_directory tasks skip Reuse intentionally: the prior
+	// WorkDir is already the user's stable directory, and re-running Prepare
+	// against it is cheap (no clone, no copy). Worktree-mode local_directory
+	// tasks reuse the prior conversation's env root below so the recreated
+	// worktree lands at the exact same directory path.
 	// Leader tasks have no localAssignment; shouldReusePriorWorkdir separately
 	// requires Prepare-time managed-env provenance and a daemon-owned marker
 	// before allowing reuse, so a pre-fix leader session recorded against
 	// local_directory still fails closed.
 	var agentMcpConfig json.RawMessage
 	var effectiveMcpConfig json.RawMessage
+	var claudeMcpOverlayOnly bool
+	var codexMcpAuthHome string
+	if provider == "codex" {
+		codexMcpAuthHome = execenv.CodexMcpAuthHome(d.cfg.WorkspacesRoot, task.AgentID)
+	}
 	var cursorMcpAuthSource string
-	remoteMCPConfig, remoteMCPDiagnostics, remoteMCPBrokers, remoteMCPErr := startTaskRemoteMCPBrokers(
-		prepareCtx, ctx, task.ID, provider, task.RemoteMCPConnections,
-		func(resolveCtx context.Context, contributionID string) (http.Header, error) {
-			return d.client.ResolveRemoteMCPCredential(resolveCtx, task.RemoteMCPDaemonToken, task.ID, contributionID)
-		},
-		taskLog,
-	)
-	if remoteMCPErr != nil {
-		return TaskResult{}, fmt.Errorf("prepare Remote MCP broker: %w", remoteMCPErr)
-	}
-	if remoteMCPBrokers != nil {
-		defer remoteMCPBrokers.Close()
-	}
-	for _, diagnostic := range remoteMCPDiagnostics {
-		taskLog.Warn("Remote MCP degraded", "reason", diagnostic)
-	}
+	var cursorMcpAuthStore string
+	var cursorUserDataDir string
+	var sessionProxy *daemonSessionMCPProxy
+	var unbindSessionMCP func()
+	var activeMCPSlotToken string
+	var buildSessionMCPConfig func(proxyAddr, slotToken string) (json.RawMessage, map[string]sessionMCPRoute, error)
+	usesDeferredSessionMCP := provider == "claude" || provider == "codex"
+	if isQuickCreate {
+		// Pin an explicitly empty managed MCP set for runtimes with strict
+		// empty-set isolation so personal MCP servers (e.g. ~/.codex/config.toml,
+		// -c mcp_servers.* overrides, ~/.claude.json) never leak into
+		// quick-create runs (MUL-11485).
+		if provider == "codex" || provider == "claude" {
+			effectiveMcpConfig = json.RawMessage(`{"mcpServers":{}}`)
+		}
+	} else {
+		sessionProxy = d.ensureSessionMCPProxy()
+		remoteMCPHandlers, remoteMCPDiagnostics, remoteMCPErr := prepareTaskRemoteMCPHandlers(
+			prepareCtx, task.ID, provider, task.RemoteMCPConnections,
+			func(resolveCtx context.Context, contributionID string) (http.Header, error) {
+				return d.client.ResolveRemoteMCPCredential(resolveCtx, task.RemoteMCPDaemonToken, task.ID, contributionID)
+			},
+			sessionProxy.discoveryCache,
+			taskLog,
+		)
+		if remoteMCPErr != nil {
+			return TaskResult{}, fmt.Errorf("prepare Remote MCP broker: %w", remoteMCPErr)
+		}
+		for _, diagnostic := range remoteMCPDiagnostics {
+			taskLog.Warn("Remote MCP degraded", "reason", diagnostic)
+		}
 
-	// Agent-trigger plugin hooks, as a second local MCP server beside the
-	// broker. A failure to start it degrades to no plugin tools rather than
-	// failing the task: an agent that cannot reach a plugin should still work
-	// on the issue, which is the same rule that makes a failing tool call a
-	// tool error rather than a task error.
-	pluginHookConfig, pluginHookServer, pluginHookErr := startTaskPluginHookMCP(
-		ctx, task.ID, task.PluginHookTools,
-		func(callCtx context.Context, taskID, installationID, hookKey string, input json.RawMessage) (json.RawMessage, error) {
-			return d.client.InvokeAgentPluginHook(callCtx, task.RemoteMCPDaemonToken, taskID, installationID, hookKey, input)
-		},
-		taskLog,
-	)
-	if pluginHookErr != nil {
-		taskLog.Warn("plugin hook tools unavailable", "error", pluginHookErr)
-	}
-	if pluginHookServer != nil {
-		defer pluginHookServer.Close()
-	}
-	if len(pluginHookConfig) > 0 {
-		merged, mergeErr := mergeTaskRemoteMCPConfig(remoteMCPConfig, pluginHookConfig)
-		if mergeErr != nil {
-			taskLog.Warn("could not merge plugin hook MCP config", "error", mergeErr)
-		} else {
-			remoteMCPConfig = merged
+		// Agent-trigger plugin hooks, as a second local MCP server beside the
+		// broker. A failure to start it degrades to no plugin tools rather than
+		// failing the task: an agent that cannot reach a plugin should still work
+		// on the issue, which is the same rule that makes a failing tool call a
+		// tool error rather than a task error.
+		pluginHookTools := task.PluginHookTools
+		if !loadsManagedMcp && len(pluginHookTools) > 0 {
+			taskLog.Info("plugin hook tools skipped: runtime cannot load Multica-managed MCP", "provider", provider)
+			pluginHookTools = nil
 		}
-	}
-	if task.Agent != nil {
-		agentMcpConfig = task.Agent.McpConfig
-		effectiveMcpConfig = agentMcpConfig
-		if merged, mergeErr := mergeRuntimeAndAgentMcpConfig(provider, agentMcpConfig); mergeErr != nil {
-			taskLog.Warn("mcp_config: runtime merge failed; using agent configuration only",
-				"provider", provider,
-				"error", mergeErr,
-			)
-		} else {
-			effectiveMcpConfig = merged
-		}
-		if len(remoteMCPConfig) > 0 {
-			merged, mergeErr := mergeTaskRemoteMCPConfig(effectiveMcpConfig, remoteMCPConfig)
-			if mergeErr != nil {
-				return TaskResult{}, fmt.Errorf("merge Remote MCP broker configuration: %w", mergeErr)
+		pluginHookHandler, acceptedPluginHookTools := newPluginHookMCPHandler(
+			task.ID, pluginHookTools,
+			func(callCtx context.Context, taskID, installationID, hookKey string, input json.RawMessage) (json.RawMessage, error) {
+				return d.client.InvokeAgentPluginHook(callCtx, task.RemoteMCPDaemonToken, taskID, installationID, hookKey, input)
+			},
+			taskLog,
+		)
+		hasExtraLocalMCP := len(remoteMCPHandlers) > 0 || pluginHookHandler != nil
+		if task.Agent != nil {
+			agentMcpConfig = task.Agent.McpConfig
+			if !loadsManagedMcp && task.Agent.AppsOverlayMerged {
+				// Before the runtime merge: with nothing of the user's left, the
+				// run must inherit the runtime's own configuration untouched.
+				agentMcpConfig = task.Agent.McpConfigWithoutApps
+				taskLog.Info("mcp_config: left out the Connected Apps servers; the runtime cannot load them", "provider", provider)
 			}
-			effectiveMcpConfig = merged
-		}
-		if provider == "cursor" {
-			cursorMcpAuthSource = strings.TrimSpace(task.Agent.CustomEnv[execenv.CursorMcpAuthSourceEnv])
+			effectiveMcpConfig = agentMcpConfig
+			if provider == "claude" && task.Agent.AppsOverlayMerged &&
+				inheritsRuntimeMcpConfig(task.Agent.McpConfigWithoutApps) && !hasExtraLocalMCP {
+				// Let Claude load its own servers and account connectors alongside
+				// Apps. Workspace bindings are already in the pre-Apps config, and
+				// remote servers and plugin hooks still require the managed path.
+				claudeMcpOverlayOnly = true
+			} else if merged, mergeErr := mergeRuntimeAndAgentMcpConfig(provider, resolvedVersion, agentMcpConfig, sanitizeAgentEnv(task.Agent.CustomEnv)); mergeErr != nil {
+				taskLog.Warn("mcp_config: runtime merge failed; using agent configuration only",
+					"provider", provider,
+					"error", mergeErr,
+				)
+			} else {
+				effectiveMcpConfig = merged
+			}
+			needsAppsSessionProxy := loadsManagedMcp && task.Agent.AppsOverlayMerged &&
+				hasAppsOverlayHTTPServers(effectiveMcpConfig, true, task.ConnectedApps, d.cfg.ServerBaseURL)
+			if hasExtraLocalMCP || needsAppsSessionProxy {
+				baseMcpConfig := append(json.RawMessage(nil), effectiveMcpConfig...)
+				buildSessionMCPConfig = func(proxyAddr, slotToken string) (json.RawMessage, map[string]sessionMCPRoute, error) {
+					cfg := append(json.RawMessage(nil), baseMcpConfig...)
+					routes := make(map[string]sessionMCPRoute)
+					localServers := make(map[string]any)
+					for _, item := range remoteMCPHandlers {
+						routePath := "rmcp/" + url.PathEscape(item.serverName) + "/" + remoteMCPConnectionDigest(item.connection)
+						routes[routePath] = sessionMCPRoute{
+							kind:       sessionMCPRouteHandler,
+							serverName: item.serverName,
+							handler:    item.proxy,
+						}
+						localServers[item.serverName] = map[string]any{
+							"type": "http",
+							"url":  "http://" + proxyAddr + "/s/" + slotToken + "/" + routePath,
+						}
+					}
+					if pluginHookHandler != nil {
+						routePath := "plugins/" + pluginHookToolsDigest(acceptedPluginHookTools)
+						routes[routePath] = sessionMCPRoute{
+							kind:       sessionMCPRouteHandler,
+							serverName: "multica-plugins",
+							handler:    pluginHookHandler,
+						}
+						localServers["multica-plugins"] = map[string]any{
+							"type": "http",
+							"url":  "http://" + proxyAddr + "/s/" + slotToken + "/" + routePath,
+						}
+					}
+					if len(localServers) > 0 {
+						localOverlay, marshalErr := json.Marshal(map[string]any{"mcpServers": localServers})
+						if marshalErr != nil {
+							return nil, nil, fmt.Errorf("marshal local MCP proxy config: %w", marshalErr)
+						}
+						merged, mergeErr := mergeTaskRemoteMCPConfig(cfg, localOverlay)
+						if mergeErr != nil {
+							return nil, nil, fmt.Errorf("merge local MCP proxy configuration: %w", mergeErr)
+						}
+						cfg = merged
+					}
+					if needsAppsSessionProxy {
+						rewritten, _, rewriteErr := extractAppsOverlayProxyRoutes(
+							cfg, true, task.ConnectedApps, task.InitiatorID, d.cfg.ServerBaseURL, proxyAddr, slotToken, routes,
+						)
+						if rewriteErr != nil {
+							return nil, nil, fmt.Errorf("rewrite apps overlay for session proxy: %w", rewriteErr)
+						}
+						cfg = rewritten
+					}
+					return cfg, routes, nil
+				}
+				if usesDeferredSessionMCP {
+					// Claude and Codex consume McpConfig at process-selection time
+					// via ExecOptions.PrepareSessionMCP. Do NOT allocate or bind a
+					// live slot yet: build a secret-free tentative config here so
+					// pre-launch consumers (sandbox arg scan, context receipt) see
+					// the server names without ever exposing credentials to a parked
+					// process that might miss the warm pool.
+					proxyAddr, _, _, peekErr := sessionProxy.PeekParkedSlot(provider, "")
+					if peekErr != nil {
+						return TaskResult{}, fmt.Errorf("prepare daemon session MCP proxy: %w", peekErr)
+					}
+					tentativeCfg, _, buildErr := buildSessionMCPConfig(proxyAddr, "pending")
+					if buildErr != nil {
+						return TaskResult{}, buildErr
+					}
+					effectiveMcpConfig = tentativeCfg
+				} else {
+					proxyAddr, slotToken, slotErr := sessionProxy.AcquireFreshSlot()
+					if slotErr != nil {
+						return TaskResult{}, fmt.Errorf("prepare daemon session MCP proxy: %w", slotErr)
+					}
+					cfg, routes, buildErr := buildSessionMCPConfig(proxyAddr, slotToken)
+					if buildErr != nil {
+						sessionProxy.ReleaseSlot(slotToken)
+						return TaskResult{}, buildErr
+					}
+					unbind, bindErr := sessionProxy.BindTurn(ctx, slotToken, task.ID, routes)
+					if bindErr != nil {
+						sessionProxy.ReleaseSlot(slotToken)
+						return TaskResult{}, fmt.Errorf("bind session MCP proxy turn: %w", bindErr)
+					}
+					effectiveMcpConfig = cfg
+					activeMCPSlotToken = slotToken
+					unbindSessionMCP = unbind
+					defer func() {
+						if unbindSessionMCP != nil {
+							unbindSessionMCP()
+						}
+						if activeMCPSlotToken != "" {
+							sessionProxy.ReleaseSlot(activeMCPSlotToken)
+							activeMCPSlotToken = ""
+						}
+					}()
+				}
+			}
+			if provider == "cursor" {
+				cursorMcpAuthSource = strings.TrimSpace(task.Agent.CustomEnv[execenv.CursorMcpAuthSourceEnv])
+				cursorMcpAuthStore = execenv.CursorMcpAuthStorePath(d.cfg.Profile, task.AgentID)
+				cursorUserDataDir = execenv.CursorUserDataDir()
+			}
 		}
 	}
 	// Decode openclaw-specific runtime_config knobs once so reuse / prepare /
@@ -8244,10 +10089,16 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		// the resolved source home so switching an agent's profile switches its
 		// memory line, matching Hermes' own "a profile is an isolated instance"
 		// model. Guarded from the GC for the whole task, as the Codex store below.
-		if store := execenv.HermesMemoryStorePath(d.cfg.Profile, task.AgentID, res.SourceHome); store != "" {
-			hermesMemoryStore = store
-			d.markActiveStore(store)
-			defer d.unmarkActiveStore(store)
+		// Project Workbench V0 cross-project isolation guardrail (MUL-11612):
+		// Hermes local memory is agent-wide across projects; keep Project main
+		// chats task-local so context lives strictly in the Project Overview and
+		// chat history rather than leaking across Projects.
+		if !task.IsProjectMainChat {
+			if store := execenv.HermesMemoryStorePath(d.cfg.Profile, task.AgentID, res.SourceHome); store != "" {
+				hermesMemoryStore = store
+				d.markActiveStore(store)
+				defer d.unmarkActiveStore(store)
+			}
 		}
 		// The conversation store is the isolated home, so its ordinary state.db
 		// survives the task and a follow-up turn can actually resume it
@@ -8272,67 +10123,92 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		reasonixEnv = sanitizeAgentEnv(agentEnvOverrides)
 	}
 	envReused := false
-	priorClaim, priorWorkDir, lockedPriorInfo, reusable, reuseErr := d.lockReusablePriorEnvRoot(ctx, task, localAssignment, envClaim.RootDir())
-	if reuseErr != nil {
-		// Cancelled while waiting for the previous run to let go of its
-		// directory. Ending here IS the behaviour: falling through would
-		// prepare a whole environment — repo checkout included — for a task
-		// nobody is waiting for any more.
-		return TaskResult{}, reuseErr
-	}
-	if reusable {
-		defer priorClaim.Release()
-		// Deterministic seam for the last-window regression: tests swap the
-		// directory here, after the claim is settled and before Reuse resolves
-		// the path by name.
-		if reuseBeforeUseTestHook != nil {
-			reuseBeforeUseTestHook()
+	var (
+		priorWorktreeClaim      *execenv.EnvRootClaim
+		priorWorktreeRoot       string
+		lockedPriorWorktreeInfo os.FileInfo
+		reuseLocalWorktree      bool
+	)
+	if localAssignment.UsesWorktree() {
+		var reuseErr error
+		priorWorktreeClaim, priorWorktreeRoot, lockedPriorWorktreeInfo, reuseLocalWorktree, reuseErr = d.lockReusablePriorLocalWorktreeRoot(ctx, task, localAssignment)
+		if reuseErr != nil {
+			return TaskResult{}, reuseErr
 		}
-		var err error
-		env, err = d.reuseExecutionEnvironment(prepareCtx, execenv.ReuseParams{
-			WorkspacesRoot: d.cfg.WorkspacesRoot,
-			Profile:        d.cfg.Profile,
-			// The canonical path the lock was taken on. Handing Reuse the raw
-			// PriorWorkDir instead would re-resolve it, so the directory we
-			// locked and the directory we use could differ.
-			WorkDir:               priorWorkDir,
-			Provider:              provider,
-			CodexVersion:          codexVersion,
-			ResumeSessionID:       task.PriorSessionID,
-			OpenclawBin:           openclawBin,
-			McpConfig:             effectiveMcpConfig,
-			CursorMcpAuthSource:   cursorMcpAuthSource,
-			OpenclawGateway:       openclawGateway,
-			HermesSourceHome:      hermesSourceHome,
-			HermesSourceMustExist: hermesSourceMustExist,
-			HermesEnv:             hermesEnv,
-			HermesMemoryStore:     hermesMemoryStore,
-			HermesSessionStore:    hermesSessionStore,
-			ReasonixEnv:           reasonixEnv,
-			CodexCustomArgs:       codexSandboxArgs,
-			Task:                  taskCtx,
-		})
-		if err != nil {
-			return TaskResult{}, asEnvironmentSetupFailure(fmt.Errorf("reuse execution environment: %w", err))
+		if reuseLocalWorktree {
+			defer func() {
+				if priorWorktreeClaim != nil {
+					priorWorktreeClaim.Release()
+				}
+			}()
 		}
-		// Reuse resolves priorWorkDir by name, so confirm what it actually
-		// opened is still the directory we hold the lock on. An fd cannot cross
-		// into the preparation helper process, so the name is the only thing
-		// that can be handed over; this turns "silently ran somewhere else"
-		// into "declined and started clean". See lockReusablePriorEnvRoot for
-		// what remains uncovered.
-		if env != nil && lockedPriorInfo != nil {
-			usedInfo, statErr := os.Stat(filepath.Dir(env.WorkDir))
-			if statErr != nil || !os.SameFile(lockedPriorInfo, usedInfo) {
-				// No "task" field here: taskLog already carries the full id.
-				taskLog.Info("reused workdir is not the directory that was claimed; starting a fresh environment")
-				env = nil
+	} else {
+		priorClaim, priorWorkDir, lockedPriorInfo, reusable, reuseErr := d.lockReusablePriorEnvRoot(ctx, task, localAssignment, envClaim.RootDir())
+		if reuseErr != nil {
+			// Cancelled while waiting for the previous run to let go of its
+			// directory. Ending here IS the behaviour: falling through would
+			// prepare a whole environment — repo checkout included — for a task
+			// nobody is waiting for any more.
+			return TaskResult{}, reuseErr
+		}
+		if reusable {
+			defer priorClaim.Release()
+			// Deterministic seam for the last-window regression: tests swap the
+			// directory here, after the claim is settled and before Reuse resolves
+			// the path by name.
+			if reuseBeforeUseTestHook != nil {
+				reuseBeforeUseTestHook()
 			}
+			var err error
+			env, err = d.reuseExecutionEnvironment(prepareCtx, execenv.ReuseParams{
+				WorkspacesRoot: d.cfg.WorkspacesRoot,
+				Profile:        d.cfg.Profile,
+				// The canonical path the lock was taken on. Handing Reuse the raw
+				// PriorWorkDir instead would re-resolve it, so the directory we
+				// locked and the directory we use could differ.
+				WorkDir:               priorWorkDir,
+				Provider:              provider,
+				CodexVersion:          codexVersion,
+				CodexInheritUserHooks: d.cfg.CodexInheritUserHooks,
+				ResumeSessionID:       task.PriorSessionID,
+				OpenclawBin:           openclawBin,
+				McpConfig:             effectiveMcpConfig,
+				CodexMcpAuthHome:      codexMcpAuthHome,
+				CursorMcpAuthSource:   cursorMcpAuthSource,
+				CursorMcpAuthStore:    cursorMcpAuthStore,
+				CursorUserDataDir:     cursorUserDataDir,
+				OpenclawGateway:       openclawGateway,
+				HermesSourceHome:      hermesSourceHome,
+				HermesSourceMustExist: hermesSourceMustExist,
+				HermesEnv:             hermesEnv,
+				HermesMemoryStore:     hermesMemoryStore,
+				HermesSessionStore:    hermesSessionStore,
+				ReasonixEnv:           reasonixEnv,
+				CodexCustomArgs:       codexSandboxArgs,
+				Task:                  taskCtx,
+			}, taskLog)
+			if err != nil {
+				return TaskResult{}, asEnvironmentSetupFailure(fmt.Errorf("reuse execution environment: %w", err))
+			}
+			// Reuse resolves priorWorkDir by name, so confirm what it actually
+			// opened is still the directory we hold the lock on. An fd cannot cross
+			// into the preparation helper process, so the name is the only thing
+			// that can be handed over; this turns "silently ran somewhere else"
+			// into "declined and started clean". See lockReusablePriorEnvRoot for
+			// what remains uncovered.
+			if env != nil && lockedPriorInfo != nil {
+				usedInfo, statErr := os.Stat(filepath.Dir(env.WorkDir))
+				if statErr != nil || !os.SameFile(lockedPriorInfo, usedInfo) {
+					// No "task" field here: taskLog already carries the full id.
+					taskLog.Info("reused workdir is not the directory that was claimed; starting a fresh environment")
+					env = nil
+				}
+			}
+			// Reuse can decline (nil) and fall through to a fresh Prepare below.
+			// Whether it did decides whether an env-root-scoped session store — the
+			// Hermes overlay's task-local state.db — carried over from the prior task.
+			envReused = env != nil
 		}
-		// Reuse can decline (nil) and fall through to a fresh Prepare below.
-		// Whether it did decides whether an env-root-scoped session store — the
-		// Hermes overlay's task-local state.db — carried over from the prior task.
-		envReused = env != nil
 	}
 	if env == nil {
 		var err error
@@ -8344,14 +10220,18 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			TaskID:          task.ID,
 			IssueIdentifier: task.IssueIdentifier,
 			AgentName:       agentName,
-			// This run already holds the claim (envClaim above) and the reset
-			// it implies; preparation must not try to take it again.
+			// This run already holds the claim (envClaim or priorWorktreeClaim)
+			// and any reset it implies; preparation must not try to take it again.
 			EnvRootPreclaimed:     true,
 			Provider:              provider,
 			CodexVersion:          codexVersion,
+			CodexInheritUserHooks: d.cfg.CodexInheritUserHooks,
 			OpenclawBin:           openclawBin,
 			McpConfig:             effectiveMcpConfig,
+			CodexMcpAuthHome:      codexMcpAuthHome,
 			CursorMcpAuthSource:   cursorMcpAuthSource,
+			CursorMcpAuthStore:    cursorMcpAuthStore,
+			CursorUserDataDir:     cursorUserDataDir,
 			OpenclawGateway:       openclawGateway,
 			HermesSourceHome:      hermesSourceHome,
 			HermesSourceMustExist: hermesSourceMustExist,
@@ -8364,76 +10244,196 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		}
 		if localAssignment.UsesWorktree() {
 			prepParams.LocalWorktree = &execenv.LocalWorktreeParams{LocalPath: localAssignment.AbsPath}
-			// Take the per-path mutex for the snapshot alone, then hand it
-			// straight back — long enough to read a consistent tree, short
-			// enough that worktree tasks still overlap for the run itself.
-			//
-			// A worktree task skips this lock for its execution, but the
-			// snapshot is the one moment it READS the user's directory, and the
-			// same real path can be attached to another project as an in_place
-			// resource (each project may attach it once, so several can).
-			// Snapshotting underneath a running in_place task would capture a
-			// half-written tree plus that task's in-flight sidecars.
-			//
-			// The wait gets the same visibility plumbing as the in-place
-			// acquire in acquireLocalDirectoryLockIfNeeded, because the holder
-			// can be an in-place task that runs for hours: without the status
-			// update the user sees a bare "preparing" with no hint the task is
-			// queued behind the directory, and without the poller a task the
-			// user cancels keeps its daemon slot pinned until the prepare
-			// timeout — the run-phase cancellation watcher only starts after
-			// launch. The prepare-lease extender is already running for this
-			// whole phase, so only status, accounting, and cancellation are
-			// mirrored here.
-			waitCtx, waitCancel := context.WithCancel(prepareCtx)
-			defer waitCancel()
-			pollInterval := d.cancelPollInterval
-			if pollInterval == 0 {
-				pollInterval = 5 * time.Second
-			}
-			// LocalPathLocker invokes onWait synchronously, in this goroutine,
-			// at most once per Acquire — see the in-place call site.
-			waitCounted := false
-			release, lockErr := d.localPathLocks.Acquire(waitCtx, localAssignment.RealPath, task.ID, func(holder string) {
-				d.resourceWaitTasks.Add(1)
-				waitCounted = true
-				reason := fmt.Sprintf("local_directory %s", localAssignment.AbsPath)
-				if holder != "" {
-					reason = fmt.Sprintf("%s (held by task %s)", reason, shortID(holder))
+			var freshPrepareCancels []context.CancelFunc
+			defer func() {
+				for _, cancel := range freshPrepareCancels {
+					cancel()
 				}
-				taskLog.Info("local_directory: worktree snapshot waiting for holder",
-					"holder", holder)
-				if waitErr := d.client.MarkTaskWaitingLocalDirectory(waitCtx, task.ID, reason); waitErr != nil {
-					// Non-fatal: the wait still happens, the UI just won't
-					// show the explicit "waiting" badge.
-					taskLog.Warn("local_directory: mark waiting status failed", "error", waitErr)
+			}()
+			prepareWorktree := func(params execenv.PrepareParams) (*execenv.Environment, error) {
+				if err := prepareCtx.Err(); err != nil {
+					return nil, err
 				}
-				cancelled := d.watchTaskCancellation(waitCtx, task.ID, pollInterval, taskLog)
-				go func() {
-					select {
-					case <-cancelled:
-						waitCancel()
-					case <-waitCtx.Done():
+				// Take the per-path mutex for the snapshot alone, then hand it
+				// straight back — long enough to read a consistent tree, short
+				// enough that worktree tasks still overlap for the run itself.
+				//
+				// A worktree task skips this lock for its execution, but the
+				// snapshot is the one moment it READS the user's directory, and the
+				// same real path can be attached to another project as an in_place
+				// resource (each project may attach it once, so several can).
+				// Snapshotting underneath a running in_place task would capture a
+				// half-written tree plus that task's in-flight sidecars.
+				//
+				// Because an in_place holder can run for tens of minutes, waiting
+				// inside prepareCtx would fail the worktree task at
+				// taskPrepareTimeout (5m) and burn its retries while holding an
+				// execution slot. Park outside prepareCtx instead: disarm the
+				// pre-wait prepare deadline on contention, release the execution
+				// slot while parked, keep the server-side prepare lease alive only
+				// while parked, and start a fresh prepare deadline and lease
+				// extender once the snapshot lock and execution slot are held.
+				//
+				// Cancellation reuses ctx directly — handleTask already runs
+				// watchTaskCancellation on runCtx before invoking runTask, so
+				// starting a second watcher here would keep polling alongside it
+				// and race on server-side cancellation.
+				slotLease := taskSlotLeaseFromContext(ctx)
+				var (
+					waitCounted   bool
+					stopWaitLease func()
+					release       func()
+					lockErr       error
+				)
+				defer func() {
+					if stopWaitLease != nil {
+						stopWaitLease()
 					}
 				}()
-			})
-			if waitCounted {
-				d.resourceWaitTasks.Add(-1)
+				onWait := func(holder string) {
+					// Retrying the path after capacity becomes available can
+					// contend again. Keep one wait lifecycle while returning the
+					// slot on every conflict.
+					if waitCounted {
+						if slotLease != nil {
+							slotLease.release()
+						}
+						return
+					}
+					// Extend the prepare lease for the parked wait before disarming
+					// the pre-wait prepare deadline so there is no gap in lease
+					// renewal while parked, while ordinary unparked prepare steps
+					// still stop renewing at taskPrepareTimeout.
+					stopWaitLease = d.startTaskPrepareLeaseExtender(ctx, task, taskLog)
+					cancelPrepare()
+					stopPrepareLease()
+					d.resourceWaitTasks.Add(1)
+					d.setActiveTaskPhase(task.ID, healthTaskPhaseWaitingDir)
+					waitCounted = true
+					if slotLease != nil {
+						slotLease.release()
+					}
+					reason := fmt.Sprintf("local_directory %s", localAssignment.AbsPath)
+					if holder != "" {
+						reason = fmt.Sprintf("%s (held by task %s)", reason, shortID(holder))
+					}
+					taskLog.Info("local_directory: worktree snapshot waiting for holder",
+						"holder", holder)
+					if waitErr := d.client.MarkTaskWaitingLocalDirectory(ctx, task.ID, reason); waitErr != nil {
+						// Non-fatal: the wait still happens, the UI just won't
+						// show the explicit "waiting" badge.
+						taskLog.Warn("local_directory: mark waiting status failed", "error", waitErr)
+					}
+				}
+				for {
+					release, lockErr = d.localPathLocks.Acquire(ctx, localAssignment.RealPath, task.ID, onWait)
+					if lockErr != nil {
+						break
+					}
+					if slotLease == nil {
+						break
+					}
+					acquired, acquireErr := slotLease.tryAcquire(ctx)
+					if acquireErr != nil {
+						release()
+						release = nil
+						lockErr = acquireErr
+						break
+					}
+					if acquired {
+						slot = slotLease.index
+						break
+					}
+					// Never hold the path lock while blocking on execution capacity.
+					release()
+					release = nil
+					taskLog.Debug("local_directory: worktree snapshot waiting for execution capacity")
+					if lockErr = slotLease.acquire(ctx); lockErr != nil {
+						break
+					}
+				}
+				if waitCounted {
+					d.resourceWaitTasks.Add(-1)
+					d.setActiveTaskPhase(task.ID, healthTaskPhaseRunning)
+				}
+				if lockErr != nil {
+					if stopWaitLease != nil {
+						stopWaitLease()
+					}
+					return nil, fmt.Errorf("local_directory worktree: wait for a consistent snapshot of %s: %w",
+						localAssignment.AbsPath, lockErr)
+				}
+				if waitCounted {
+					// Start a fresh prepare budget and prepare-scoped lease
+					// extender now that the snapshot lock and execution capacity
+					// are actually held, then stop the parked-wait lease extender.
+					var freshCancel context.CancelFunc
+					prepareCtx, freshCancel = context.WithTimeoutCause(ctx, prepareTimeout, errTaskPrepareTimeout)
+					freshPrepareCancels = append(freshPrepareCancels, freshCancel)
+					cancelPrepare = freshCancel
+					stopPrepareLease = d.startTaskPrepareLeaseExtender(prepareCtx, task, taskLog)
+					if stopWaitLease != nil {
+						stopWaitLease()
+						stopWaitLease = nil
+					}
+				}
+				prepared, prepErr := d.prepareExecutionEnvironment(prepareCtx, params, taskLog)
+				release()
+				if prepErr != nil {
+					if params.ReuseEnvRoot != "" && errors.Is(prepErr, execenv.ErrReuseEnvRootUnavailable) {
+						return nil, prepErr
+					}
+					return nil, asEnvironmentSetupFailure(fmt.Errorf("prepare execution environment: %w", prepErr))
+				}
+				return prepared, nil
 			}
-			if lockErr != nil {
-				return TaskResult{}, fmt.Errorf("local_directory worktree: wait for a consistent snapshot of %s: %w",
-					localAssignment.AbsPath, lockErr)
+			if reuseLocalWorktree {
+				if reuseBeforeUseTestHook != nil {
+					reuseBeforeUseTestHook()
+				}
+				reuseParams := prepParams
+				reuseParams.ReuseEnvRoot = priorWorktreeRoot
+				env, err = prepareWorktree(reuseParams)
+				if err != nil {
+					if errors.Is(err, execenv.ErrReuseEnvRootUnavailable) {
+						taskLog.Info("prior worktree env root became unavailable; starting a fresh environment")
+						priorWorktreeClaim.Release()
+						priorWorktreeClaim = nil
+						env = nil
+					} else {
+						return TaskResult{}, err
+					}
+				} else if env != nil && lockedPriorWorktreeInfo != nil {
+					usedInfo, statErr := os.Stat(env.RootDir)
+					if statErr != nil || !os.SameFile(lockedPriorWorktreeInfo, usedInfo) {
+						taskLog.Info("reused worktree env root is not the directory that was claimed; starting a fresh environment")
+						env.LocalWorktree.Discard(taskLog)
+						priorWorktreeClaim.Release()
+						priorWorktreeClaim = nil
+						env = nil
+					} else {
+						envReused = true
+						taskLog.Info("local_directory: reusing stable worktree path",
+							"workdir", env.WorkDir, "env_root", env.RootDir)
+					}
+				}
 			}
-			env, err = d.prepareExecutionEnvironment(prepareCtx, prepParams)
-			release()
-			if err != nil {
-				return TaskResult{}, asEnvironmentSetupFailure(fmt.Errorf("prepare execution environment: %w", err))
+			if env == nil {
+				envClaim, err = execenv.ClaimEnvRoot(taskRootDirParams(d.cfg.WorkspacesRoot, task))
+				if err != nil {
+					return TaskResult{}, fmt.Errorf("claim execution environment: %w", err)
+				}
+				defer envClaim.Release()
+				env, err = prepareWorktree(prepParams)
+				if err != nil {
+					return TaskResult{}, err
+				}
 			}
 		} else {
 			if localAssignment != nil {
 				prepParams.LocalWorkDir = localAssignment.AbsPath
 			}
-			env, err = d.prepareExecutionEnvironment(prepareCtx, prepParams)
+			env, err = d.prepareExecutionEnvironment(prepareCtx, prepParams, taskLog)
 			if err != nil {
 				return TaskResult{}, asEnvironmentSetupFailure(fmt.Errorf("prepare execution environment: %w", err))
 			}
@@ -8443,8 +10443,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	// Belt-and-suspenders: also mark whatever root we ended up with, in case
 	// future changes diverge from ResolveRootDir.
 	if env.RootDir != resolvedRoot && env.RootDir != "" {
-		d.markActiveEnvRoot(env.RootDir)
-		defer d.unmarkActiveEnvRoot(env.RootDir)
+		defer d.markActiveEnvRoot(env.RootDir)()
 	}
 	// Finalize the worktree on EVERY exit path, success or failure: commit
 	// whatever the agent left uncommitted, then unregister the worktree from
@@ -8457,6 +10456,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	// already durable, so DurableWorkDir deliberately stays absent instead of
 	// duplicating the same path under two lifecycle meanings.
 	if env.LocalWorktree != nil {
+		env.LocalWorktree.TrashPath = d.trash.entryPathFor
 		defer func() {
 			if taskResult.WorkDir == "" {
 				taskResult.WorkDir = env.WorkDir
@@ -8531,6 +10531,11 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	// in place, leave them behind in the user's tree.
 	if env.LocalDirectory || env.LocalWorktree != nil {
 		defer func() {
+			if err := env.LocalWorktree.RestoreRuntimeConfigTracking(); err != nil {
+				env.LocalWorktree.AbortWithReason(err)
+				d.logger.Warn("execenv: restore runtime config tracking failed", "error", err)
+				return
+			}
 			if taskResult.FailureReason == taskfailure.ReasonProcessCleanupUnconfirmed.String() {
 				return // Preserve files that an unconfirmed process may still use.
 			}
@@ -8570,7 +10575,11 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	}
 	taskTempDir, taskTempLock, err := ensureTaskTempDir(env.RootDir, task.WorkspaceID, task.ID)
 	if err != nil {
-		return TaskResult{}, fmt.Errorf("prepare task temp dir: %w", err)
+		// Same phase as execenv.Prepare: the agent process was never launched,
+		// so the OS error (a full /tmp, a quota, a denied permission) must not
+		// reach taskfailure.Classify. "disk quota exceeded" contains "quota"
+		// and would otherwise be filed as a model-account billing limit.
+		return TaskResult{}, asEnvironmentSetupFailure(fmt.Errorf("prepare task temp dir: %w", err))
 	}
 	defer func() {
 		// Drop the execution lock before removing the directory: while it is
@@ -8604,49 +10613,104 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	if provider == "pi" || provider == "omp" {
 		taskCapabilities = append(taskCapabilities, protocol.DaemonCapabilityPiProcessCleanupV1)
 	}
-	var cursorHookCommand []string
-	supplementSupported := agent.SupportsTaskSupplement(provider, resolvedVersion) && task.IssueID != ""
-	if supplementSupported && provider == "cursor" {
-		cursorHookCommand, supplementSupported = cursorSupplementHookCommand(env)
+	if provider == "museapp" {
+		taskCapabilities = append(taskCapabilities, protocol.DaemonCapabilityMuseAppProcessCleanupV1)
+	}
+	var supplementHookCommand []string
+	supplementSupported := agent.SupportsTaskSupplement(provider, resolvedVersion) && (task.IssueID != "" || task.ChatSessionID != "")
+	if supplementSupported {
+		switch provider {
+		case "hermes":
+			// The version floor describes Hermes Agent. Other CLIs speaking
+			// the Hermes protocol family, such as jcode, have no `/steer`.
+			supplementSupported = !usesCustomProfileCommand
+		case "cursor":
+			supplementHookCommand, supplementSupported = cursorSupplementHookCommand(env)
+		case "antigravity":
+			supplementHookCommand, supplementSupported = antigravitySupplementHookCommand(env)
+		case "opencode":
+			// Decide with the same launch facts as the managed MCP probe above,
+			// so steering is negotiated only for runs the backend starts on ACP.
+			supplementSupported = agent.OpenCodeSupportsTaskSupplement(agent.Config{
+				ExecutablePath: entry.Path,
+				LaunchPrefix:   profileFixedArgs,
+				CLIVersion:     resolvedVersion,
+				Env:            mcpProbeEnv,
+				BuiltinRuntime: !usesCustomProfileCommand,
+			}, agent.ExecOptions{CustomArgs: mcpProbeArgs})
+		}
+	}
+	localWorktreeHooksFile := localWorktreeSupplementHooksFile(provider, env, supplementHookCommand)
+	if localWorktreeHooksFile != "" {
+		// Registered after the Finalize defer, so LIFO removes the hooks file
+		// before Finalize commits. A failure aborts the delivery like a failed
+		// sidecar cleanup does.
+		defer func() {
+			if err := removeLocalWorktreeSupplementHooks(env.WorkDir, localWorktreeHooksFile); err != nil {
+				d.logger.Warn("execenv: remove steering hooks file failed", "error", err)
+				env.LocalWorktree.AbortWithReason(fmt.Errorf(
+					"could not remove the steering hooks file from the worktree before committing: %w", err))
+			}
+		}()
 	}
 	if supplementSupported {
 		taskCapabilities = append(taskCapabilities, protocol.DaemonCapabilityTaskSupplementV1)
 	}
-	taskSupplementNegotiated, err := d.client.StartTask(prepareCtx, task, taskCapabilities...)
+	started, err := d.client.StartTask(prepareCtx, task, taskCapabilities...)
 	if err != nil {
 		stopPrepareLease()
 		return TaskResult{}, fmt.Errorf("start task failed: %w", err)
 	}
-	if taskSupplementNegotiated {
+	if started.SupplementNegotiated {
 		// Register before provider launch so a hint cannot arrive in the gap
 		// between the committed server transition and turn/started. The row is
-		// durable, so a coalesced hint is sufficient; the five-second fallback
-		// covers a notification sent before this start response arrived.
+		// durable, so a coalesced hint is sufficient; the loop's first claim
+		// once the turn is live covers a notification sent before this start
+		// response arrived.
 		_, unsubscribeSupplements := d.taskSupplementSignals.subscribe(task.ID)
 		defer unsubscribeSupplements()
 	}
 	stopPrepareLease()
 	prepareComplete = true
 	cancelPrepare()
-	_ = d.client.ReportProgress(ctx, task.ID, fmt.Sprintf("Launching %s", provider), 1, 2)
+	// Run best-effort pre-launch progress and context-receipt HTTP reports off
+	// the critical launch path so the provider process starts immediately
+	// without waiting for two synchronous API round trips (~1-1.5s). Wait for
+	// them to drain before runTask returns so they never outlive the task.
+	var preLaunchWG sync.WaitGroup
+	defer preLaunchWG.Wait()
+	if !started.ProgressPublished {
+		// An older server announces the launch to chat channels only when the
+		// daemon reports it.
+		preLaunchWG.Add(1)
+		go func(reqCtx context.Context) {
+			defer preLaunchWG.Done()
+			progressCtx, progressCancel := context.WithTimeout(reqCtx, 5*time.Second)
+			defer progressCancel()
+			_ = d.client.ReportProgress(progressCtx, task.ID, fmt.Sprintf("Launching %s", provider), 1, 2)
+		}(ctx)
+	}
 
 	taskCtx = execenv.ApplyPreparedSkillNames(taskCtx, env.PreparedSkillNames)
 	// usesCustomProfileCommand is the same provenance the backend receives as
 	// agent.Config.BuiltinRuntime: it separates the provider's own discovered
 	// binary from an arbitrary command speaking its protocol. Reused here so
 	// the gate and the backend cannot disagree about which one is running.
-	// Claude's config lookup needs only the inherited environment plus allowed
-	// custom_env; taskMulticaEnvironment below does not override its config or
-	// home variables. Apply the same blocklist as the eventual child env.
-	claudeResumeReady := provider == "claude" && migrateClaudeWorktreeTranscript(
-		env, task.PriorSessionID, env.WorkDir, task.PriorWorkDir, sanitizeAgentEnv(agentEnvOverrides), taskLog,
-	)
+	// The transcript config lookup needs only the inherited environment plus
+	// allowed custom_env (and Qoder's custom_args); taskMulticaEnvironment below
+	// does not override config or home variables. Apply the same blocklist as
+	// the eventual child env.
+	transcriptMigrated := false
+	if store, ok := worktreeTranscriptStore(provider, !usesCustomProfileCommand, sanitizeAgentEnv(agentEnvOverrides), agentCustomArgs); ok {
+		transcriptMigrated = migrateWorktreeTranscript(store, env, task.PriorSessionID, env.WorkDir, task.PriorWorkDir, taskLog)
+	}
+	piResumeRelocation := piWorktreeResumeEligible(provider, !usesCustomProfileCommand, env, task.PriorSessionID, taskCtx)
 	resumeReachable := gateResumeToReachableSession(
 		&task, &taskCtx, provider, env.WorkDir,
 		sessionHomeReachable(provider, env, envReused),
-		providerRefusesMissingSessionCwd(provider, !usesCustomProfileCommand),
+		providerRefusesMissingSessionCwd(provider, !usesCustomProfileCommand) && !piResumeRelocation,
 		provider == "codex" && codexWorktreeResumeEligible(env, execenv.CodexSessionStorePath(d.cfg.Profile, taskCtx)),
-		claudeResumeReady,
+		transcriptMigrated,
 		taskLog,
 	)
 	// A reachable workdir or continued local worktree is not sufficient for a
@@ -8661,16 +10725,34 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	// Build the runtime brief and inject it into the provider-specific
 	// instruction file when supported.
 	runtimeBrief, err := execenv.InjectRuntimeConfig(env.WorkDir, provider, taskCtx)
+	runtimeBriefWritten := err == nil
 	if err != nil {
+		if execenv.RuntimeBriefInRuleFiles(provider) {
+			return TaskResult{}, fmt.Errorf("write runtime brief rule files: %w", err)
+		}
 		d.logger.Warn("execenv: inject runtime config failed (non-fatal)", "error", err)
+	}
+	if env.LocalWorktree != nil {
+		if err := env.LocalWorktree.ProtectRuntimeConfig(provider); err != nil {
+			return TaskResult{}, fmt.Errorf("protect worktree runtime config: %w", err)
+		}
 	}
 	// An exempt turn runs in the user's directory without having queued for it,
 	// so a sibling coding task may be writing to the same tree right now. That
 	// is the one thing it cannot work out from its own context — tell it.
 	// Worktree mode is excluded: there the tree is this task's private checkout.
 	var promptOptions []PromptOption
-	if localAssignment != nil && !localAssignment.UsesWorktree() && localDirectoryLockExempt(task) {
-		promptOptions = append(promptOptions, WithSharedLocalDirectory())
+	if localAssignment == nil && env.WorkDir == filepath.Join(env.RootDir, "workdir") && task.PriorWorkDir == "" {
+		if draft := stageQuickCreateRequest(env.WorkDir, task); draft != "" {
+			defer os.Remove(filepath.Join(env.WorkDir, draft))
+			promptOptions = append(promptOptions, func(o *promptOpts) { o.requestDraft = draft })
+		}
+	}
+	if localAssignment != nil && !localAssignment.UsesWorktree() {
+		promptOptions = append(promptOptions, WithInPlaceLocalDirectory())
+		if localDirectoryLockExempt(task) {
+			promptOptions = append(promptOptions, WithSharedLocalDirectory())
+		}
 	}
 	// Worktree mode hands this turn a tree that is mid-merge when the user's
 	// edits since the previous turn collided with the branch's own work. The
@@ -8691,10 +10773,12 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			promptOptions = append(promptOptions, WithWorktreeCommitsAllLeftovers())
 		}
 	}
-	prompt := BuildPrompt(task, provider, promptOptions...)
-
 	// Pass task-scoped auth credentials and context so the spawned agent CLI
 	// can call the Multica API and the local daemon (e.g. `multica repo checkout`).
+	// Assemble the task environment (including Managed Bot GitHub CLI auth and
+	// custom_env layering) before rendering the per-turn prompt so the Managed
+	// Git Identity instructions match the exact `gh` entrypoint wired into the
+	// child process.
 	// MULTICA_TASK_SLOT is allocated from the daemon-wide concurrency pool, not
 	// per-agent. When one daemon hosts multiple agents, slots index shared
 	// daemon-level resources such as GPUs.
@@ -8707,6 +10791,11 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		return TaskResult{}, err
 	}
 	agentEnv := taskMulticaEnvironment(task, provider, agentName, agentToken, env.MulticaConfigRoot, d.cfg.WorkspacesRoot, d.cfg.ServerBaseURL, d.cfg.HealthPort, slot, taskTempDir)
+	if d.goCacheDir != "" {
+		// custom_env is layered on later, so an agent that sets its own
+		// GOCACHE keeps it.
+		agentEnv["GOCACHE"] = d.goCacheDir
+	}
 	if checkoutMode := repoCheckoutModeFor(provider, runtime.GOOS); checkoutMode != "" {
 		agentEnv[repoCheckoutModeEnv] = checkoutMode
 	}
@@ -8715,6 +10804,43 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	}
 	if task.AutopilotID != "" {
 		agentEnv["MULTICA_AUTOPILOT_ID"] = task.AutopilotID
+	}
+	var daemonManagedEnvKeys []string
+	configuredBotMode := d.taskConfiguredGitIdentityMode(task) == "bot"
+	githubEnabled := d.workspaceGitHubEnabled(task.WorkspaceID)
+	personalLocalFallback := canUsePersonalLocalFallback(activeRepoCheckoutTask{
+		RuntimeMode:    task.RuntimeMode,
+		RuntimeOwnerID: task.RuntimeOwnerID,
+		InitiatorID:    task.InitiatorID,
+	})
+	var agentCustomEnv map[string]string
+	if task.Agent != nil {
+		agentCustomEnv = task.Agent.CustomEnv
+	}
+	customSetsGHToken := customEnvHasNonEmptyKey(agentCustomEnv, "GH_TOKEN")
+	customHasGHCred := customEnvHasExplicitGHCredential(agentCustomEnv)
+	customSetsGHConfigDir := customEnvHasNonEmptyKey(agentCustomEnv, "GH_CONFIG_DIR")
+
+	var ghShimDir, ghShimPath, realGHPath string
+	ghShimReady := false
+	if d.cfg.HealthPort > 0 && !customHasGHCred {
+		var shimErr error
+		ghShimDir, ghShimPath, realGHPath, shimErr = d.ensureGHShim()
+		if shimErr != nil {
+			taskLog.Warn("gh proxy shim setup failed; falling back to static token path", "error", shimErr)
+		} else if ghShimDir != "" && ghShimPath != "" && realGHPath != "" {
+			ghShimReady = true
+		}
+	}
+	var managedGHToken string
+	var botMode bool
+	if !ghShimReady && (d.cfg.HealthPort == 0 || !customHasGHCred) {
+		managedGHToken, botMode = d.resolveTaskManagedGitHubToken(ctx, task)
+		if managedGHToken != "" {
+			agentEnv["GH_TOKEN"] = managedGHToken
+		}
+	} else {
+		botMode = configuredBotMode && githubEnabled
 	}
 	// Quick-create marker — when set, the multica CLI's `issue create`
 	// command stamps the new issue with origin_type=quick_create +
@@ -8774,11 +10900,97 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	// Bedrock). These are set per-agent via the agent settings UI.
 	// Critical internal variables are blocklisted to prevent accidental or
 	// malicious override of daemon-set values.
-	var agentCustomEnv map[string]string
-	if task.Agent != nil {
-		agentCustomEnv = task.Agent.CustomEnv
-	}
 	layerCustomEnvAndHermesHome(agentEnv, agentCustomEnv, env.HermesHome, d.logger)
+	managedGHActive := !ghShimReady && managedGHToken != "" && !customSetsGHToken && agentEnv["GH_TOKEN"] == managedGHToken
+	gitHubCLIAuthMode := execenv.GitHubCLIAuthDefault
+
+	isolateConstantGHConfig := func() {
+		if emptyGHConfig := d.ensureEmptyGHConfigDir(taskTempDir); emptyGHConfig != "" {
+			if origHostGHConfig := strings.TrimSpace(os.Getenv("GH_CONFIG_DIR")); origHostGHConfig != "" && origHostGHConfig != emptyGHConfig {
+				agentEnv["MULTICA_HOST_GH_CONFIG_DIR"] = origHostGHConfig
+			}
+			agentEnv["MULTICA_ISOLATED_GH_CONFIG_DIR"] = emptyGHConfig
+			agentEnv["GH_CONFIG_DIR"] = emptyGHConfig
+		}
+	}
+
+	switch {
+	case ghShimReady:
+		// Unified dynamic per-repo `gh` proxy for both cold and warm-pooled
+		// sessions: keeps PATH, MULTICA_GH_PATH, and GH_CONFIG_DIR constant
+		// across tasks so warm sessions reuse cleanly while every `gh` call
+		// authenticates per repository via POST /repo/gh-auth using the active
+		// turn's MULTICA_TOKEN (overlaid via MULTICA_TASK_ENV_FILE on warm runs)
+		// and syncs non-App PR mutations via POST /repo/gh-sync-pr.
+		agentEnv[agent.ManagedGHProxyEnv] = "1"
+		agentEnv["MULTICA_REAL_GH_PATH"] = realGHPath
+		agentEnv[agent.ManagedGHRealBinEnv] = realGHPath
+		agentEnv[agent.ManagedGHPathEnv] = ghShimPath
+		cur := agentEnv["PATH"]
+		if cur == "" {
+			cur = os.Getenv("PATH")
+		}
+		if cur != "" {
+			agentEnv["PATH"] = ghShimDir + string(os.PathListSeparator) + cur
+		} else {
+			agentEnv["PATH"] = ghShimDir
+		}
+		if configuredBotMode {
+			// In Managed Bot mode (even when GitHub features are paused),
+			// strip all inherited host GitHub tokens and pin GH_CONFIG_DIR to
+			// a constant read-only empty directory. Personal local fallback
+			// explicitly unsets this isolated dir inside `multica repo gh-proxy`.
+			agentEnv[agent.IsolateHostGHEnv] = "1"
+			isolateConstantGHConfig()
+			if !githubEnabled && !personalLocalFallback {
+				gitHubCLIAuthMode = execenv.GitHubCLIAuthUnavailable
+			} else {
+				gitHubCLIAuthMode = execenv.GitHubCLIAuthManagedProxy
+			}
+		}
+	case (botMode || configuredBotMode) && customHasGHCred:
+		// Preserve the agent's explicit custom_env GitHub credentials without
+		// installing or advertising the managed proxy/relay. Still strip
+		// ambient host GitHub credentials and isolate ~/.config/gh unless
+		// custom_env explicitly configured GH_CONFIG_DIR.
+		agentEnv[agent.IsolateHostGHEnv] = "1"
+		if !customSetsGHConfigDir {
+			isolateConstantGHConfig()
+		}
+		gitHubCLIAuthMode = execenv.GitHubCLIAuthCustomEnv
+	case managedGHActive:
+		// Static-token Managed Bot relay fallback (when daemon health server is
+		// disabled or host `gh` shim setup is unavailable).
+		agentEnv[agent.ManagedGHAuthEnv] = "1"
+		agentEnv[agent.IsolateHostGHEnv] = "1"
+		daemonManagedEnvKeys = append(daemonManagedEnvKeys, "GH_TOKEN")
+		gitHubCLIAuthMode = execenv.GitHubCLIAuthManagedRelay
+	case (botMode || configuredBotMode) && !personalLocalFallback:
+		// Decouple host GitHub credential isolation from whether the dynamic
+		// proxy is active or Bot token minting succeeded: any Managed Bot run
+		// that is NOT a confirmed direct personal local run (cross-user,
+		// unattended/autopilot, ownerless runtime, cloud runtime, or unknown
+		// runtime mode — whether GitHub is enabled or paused) MUST strip
+		// inherited host tokens, isolate GH_CONFIG_DIR, and reject `gh`
+		// fail-closed.
+		agentEnv[agent.IsolateHostGHEnv] = "1"
+		gitHubCLIAuthMode = execenv.GitHubCLIAuthUnavailable
+	}
+	// In the user's repository, keep the runtime brief's rule files and the
+	// steering hooks file out of the agent's own `git add -A`. After custom
+	// env, which may carry its own GIT_CONFIG_* entries.
+	var agentGitExcludes []string
+	if execenv.RuntimeBriefInRuleFiles(provider) && (env.LocalDirectory || env.LocalWorktree != nil) {
+		agentGitExcludes = append(agentGitExcludes, execenv.AntigravityRuleFilesGitExcludePattern)
+	}
+	if localWorktreeHooksFile != "" {
+		agentGitExcludes = append(agentGitExcludes, "/"+localWorktreeHooksFile)
+	}
+	if len(agentGitExcludes) > 0 {
+		if err := execenv.ExcludeRuntimeFilesFromGit(agentEnv, env.WorkDir, env.RootDir, agentGitExcludes...); err != nil {
+			return TaskResult{}, fmt.Errorf("exclude runtime files from git: %w", err)
+		}
+	}
 	if provider == "reasonix" {
 		reasonixStateHome, err := prepareReasonixTaskStateHome(d.cfg.Profile, task.RuntimeID, task.AgentID)
 		if err != nil {
@@ -8794,8 +11006,61 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		agentEnv["MULTICA_DSH_SESSION_ROOT"] = dshSessionRoot
 		agentEnv["DSH_TELEMETRY_DISABLED"] = "1"
 	}
-	if err := configureCodexTaskShellEnvironment(provider, env.CodexHome, os.Environ(), agentEnv, agentCustomEnv, d.logger); err != nil {
+	taskWarmPool := selectTaskWarmPool(d.warmPool, provider, usesCustomProfileCommand, env.LocalWorktree != nil)
+	if taskWarmPool == nil && agentEnv[agent.ManagedGHProxyEnv] != "1" && (agentEnv[agent.ManagedGHAuthEnv] == "1" || agentEnv[agent.IsolateHostGHEnv] == "1") {
+		if err := agent.PrepareColdManagedGHEnv(taskTempDir, agentEnv); err != nil {
+			return TaskResult{}, fmt.Errorf("prepare managed gh environment: %w", err)
+		}
+	}
+	codexShellEnv := agentEnv
+	if provider == "codex" && (taskWarmPool != nil || agentEnv[agent.ManagedGHProxyEnv] == "1" || agentEnv[agent.ManagedGHAuthEnv] == "1" || agentEnv[agent.IsolateHostGHEnv] == "1") {
+		// Ensure Codex's managed shell_environment_policy allowlist permits
+		// MULTICA_TASK_ENV_FILE and managed GH proxy/isolation variables so
+		// warm pooled sessions and PATH-independent managed `gh` calls work cleanly.
+		codexShellEnv = make(map[string]string, len(agentEnv)+9)
+		for k, v := range agentEnv {
+			codexShellEnv[k] = v
+		}
+		if taskWarmPool != nil {
+			codexShellEnv[agent.TaskEnvFileEnv] = "1"
+		}
+		if agentEnv[agent.ManagedGHProxyEnv] == "1" || agentEnv[agent.ManagedGHAuthEnv] == "1" || agentEnv[agent.IsolateHostGHEnv] == "1" {
+			codexShellEnv["GH_CONFIG_DIR"] = "1"
+			codexShellEnv[agent.ManagedGHPathEnv] = "1"
+			codexShellEnv[agent.ManagedGHRealBinEnv] = "1"
+			codexShellEnv[agent.ManagedGHProxyEnv] = "1"
+			codexShellEnv["MULTICA_REAL_GH_PATH"] = "1"
+			codexShellEnv["MULTICA_ISOLATED_GH_CONFIG_DIR"] = "1"
+			codexShellEnv["MULTICA_HOST_GH_CONFIG_DIR"] = "1"
+		}
+	}
+	if err := configureCodexTaskShellEnvironment(provider, env.CodexHome, os.Environ(), codexShellEnv, agentCustomEnv, d.logger, daemonManagedEnvKeys...); err != nil {
 		return TaskResult{}, err
+	}
+
+	if gitHubCLIAuthMode != execenv.GitHubCLIAuthDefault {
+		promptOptions = append(promptOptions, WithGitHubCLIAuthMode(gitHubCLIAuthMode))
+	}
+	curContextSnap := buildSessionContextSnapshot(task, gitHubCLIAuthMode)
+	basePromptOptions := append([]PromptOption(nil), promptOptions...)
+	priorContextUsed := false
+	if task.PriorSessionID != "" && !task.PriorSessionResumeUnavailable {
+		if prevSnap, ok := d.contextLedger().Get(provider, task.PriorSessionID); ok {
+			promptOptions = append(promptOptions, WithPriorContextSnapshot(&prevSnap))
+			priorContextUsed = true
+		}
+	}
+	prompt, skillInvocation := buildRuntimePrompt(task, provider, env.SkillDirectories, promptOptions...)
+	if len(task.FirstTurnIssue) > 0 && !firstTurnIssueFitsCommandLine(runtime.GOOS, provider, runtimeBrief, prompt) {
+		// Too long for this runtime's command line: open with the reads instead.
+		taskLog.Info("first-turn issue record dropped: turn too long for the command line", "bytes", len(prompt))
+		task.FirstTurnIssue = nil
+		prompt, skillInvocation = buildRuntimePrompt(task, provider, env.SkillDirectories, promptOptions...)
+	}
+	var freshFallbackPrompt string
+	if priorContextUsed || task.PriorSessionID != "" {
+		freshFallbackOpts := append(append([]PromptOption(nil), basePromptOptions...), WithFreshFallbackContext())
+		freshFallbackPrompt, _ = buildRuntimePrompt(task, provider, env.SkillDirectories, freshFallbackOpts...)
 	}
 	// The overlay is authoritative once built, so nothing on the command line
 	// may re-point HERMES_HOME out of it. Both argv regions are stripped
@@ -8828,6 +11093,9 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		DaemonVersion:  d.cfg.CLIVersion,
 		CodexVersion:   codexVersion,
 		BuiltinRuntime: !usesCustomProfileCommand,
+		WarmPool:       taskWarmPool,
+
+		CodexInheritUserHooks: d.cfg.CodexInheritUserHooks && env.CodexHooksFallback == "",
 	}
 	if hermesOverlayActive {
 		// Retire an owner left by a crashed/interrupted daemon before it can
@@ -8835,6 +11103,11 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		if err := agent.StopHermesTaskGateway(backendConfig, env.HermesHome); err != nil {
 			return TaskResult{}, err
 		}
+		stopGateway, err := agent.StartHermesTaskGateway(ctx, backendConfig, env.HermesHome)
+		if err != nil {
+			return TaskResult{}, err
+		}
+		defer stopGateway()
 		defer func() {
 			if err := agent.StopHermesTaskGateway(backendConfig, env.HermesHome); err != nil {
 				d.logger.Warn("failed to stop task Hermes gateway", "home", env.HermesHome, "error", err)
@@ -8857,8 +11130,10 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			return TaskResult{}, fmt.Errorf("prepare fresh OpenCode session after clock check: %w", briefErr)
 		} else {
 			runtimeBrief = freshBrief
+			runtimeBriefWritten = true
 		}
-		prompt = BuildPrompt(task, provider, promptOptions...)
+		prompt, skillInvocation = buildRuntimePrompt(task, provider, env.SkillDirectories, promptOptions...)
+		freshFallbackPrompt = ""
 	}
 	backend, err := agent.ResolveBackend(provider, backendConfig)
 	if err != nil {
@@ -8907,8 +11182,72 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	// floor or spliced in behind `-p` (GH #7046).
 	extraArgs := defaultArgsForProvider(d.cfg, provider)
 	var mcpConfig json.RawMessage
+	var prepareSessionMCP func(warmHit bool) (*agent.SessionMCPBinding, error)
 	if task.Agent != nil {
 		customArgs = task.Agent.CustomArgs
+		if usesDeferredSessionMCP && buildSessionMCPConfig != nil && sessionProxy != nil {
+			// Peek the parked slot ONLY to construct a fingerprint-matching
+			// tentative McpConfig — NEVER activate or bind credentials yet!
+			// Actual binding happens strictly inside PrepareSessionMCP once
+			// Claude/Codex confirms whether WarmSessionPool.Acquire hit or
+			// whether a fresh process (or internal retry) is being spawned.
+			var (
+				peekedAddr string
+				peekedTok  string
+			)
+			if taskWarmPool != nil && task.PriorSessionID != "" && !task.PriorSessionResumeUnavailable {
+				if addr, tok, ok, peekErr := sessionProxy.PeekParkedSlot(provider, task.PriorSessionID); peekErr == nil && ok {
+					peekedAddr, peekedTok = addr, tok
+					if cfg, _, buildErr := buildSessionMCPConfig(addr, tok); buildErr == nil {
+						effectiveMcpConfig = cfg
+					}
+				}
+			}
+			prepareSessionMCP = func(warmHit bool) (*agent.SessionMCPBinding, error) {
+				var (
+					slotAddr  string
+					slotToken string
+				)
+				if warmHit {
+					if peekedAddr == "" || peekedTok == "" {
+						return nil, errors.New("session MCP proxy: no parked slot for warm hit")
+					}
+					slotAddr, slotToken = peekedAddr, peekedTok
+				} else {
+					var slotErr error
+					slotAddr, slotToken, slotErr = sessionProxy.AcquireFreshSlot()
+					if slotErr != nil {
+						return nil, fmt.Errorf("prepare daemon session MCP proxy: %w", slotErr)
+					}
+				}
+				cfg, routes, buildErr := buildSessionMCPConfig(slotAddr, slotToken)
+				if buildErr != nil {
+					if !warmHit {
+						sessionProxy.ReleaseSlot(slotToken)
+					}
+					return nil, buildErr
+				}
+				unbind, bindErr := sessionProxy.BindTurn(ctx, slotToken, task.ID, routes)
+				if bindErr != nil {
+					if !warmHit {
+						sessionProxy.ReleaseSlot(slotToken)
+					}
+					return nil, fmt.Errorf("bind session MCP proxy turn: %w", bindErr)
+				}
+				tok := slotToken
+				return &agent.SessionMCPBinding{
+					McpConfig: cfg,
+					Unbind:    unbind,
+					Finish: func(parked bool, sessionID string) {
+						if parked && sessionID != "" {
+							sessionProxy.AttachParkedSession(tok, provider, sessionID)
+						} else {
+							sessionProxy.ReleaseSlot(tok)
+						}
+					},
+				}, nil
+			}
+		}
 		mcpConfig = effectiveMcpConfig
 	}
 	if hermesOverlayActive {
@@ -8922,7 +11261,8 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		thinkingLevel = task.Agent.ThinkingLevel
 		serviceTier = task.Agent.ServiceTier
 	}
-	selection := resolveTaskModelSelection(ctx, provider, agent.NewCommand(entry.Path, profileFixedArgs),
+	discoveryCtx := agent.WithModelDiscoveryLifecycle(ctx, d.daemonLifecycleCtx())
+	selection := resolveTaskModelSelection(discoveryCtx, provider, agent.NewCommand(entry.Path, profileFixedArgs),
 		taskModelSelection{Model: model, ThinkingLevel: thinkingLevel, ServiceTier: serviceTier}, taskLog)
 	model, thinkingLevel, serviceTier = selection.Model, selection.ThinkingLevel, selection.ServiceTier
 
@@ -8931,8 +11271,9 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		idleWatchdogTimeout = d.cfg.OpenCodeIdleWatchdog
 	}
 	execOpts := agent.ExecOptions{
-		EnableTaskSupplement:       taskSupplementNegotiated,
-		CursorHookCommand:          cursorHookCommand,
+		SkillInvocation:            skillInvocation,
+		EnableTaskSupplement:       started.SupplementNegotiated,
+		SupplementHookCommand:      supplementHookCommand,
 		Cwd:                        env.WorkDir,
 		PiSkillPaths:               env.PiSkillPaths,
 		Model:                      model,
@@ -8945,6 +11286,8 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		TurnInterruptTimeout:       d.cfg.CodexTurnInterruptTimeout,
 		ThreadHandshakeTimeout:     d.cfg.CodexThreadHandshakeTimeout,
 		ResumeSessionID:            task.PriorSessionID,
+		ConversationKey:            execenv.ConversationKey(d.cfg.Profile, taskCtx),
+		RelocatePiSessionCwd:       piResumeRelocation,
 		// Post-gate intent: PriorSessionID here already reflects the pre-flight
 		// resume gates (a dropped resume is surfaced via the prompt instead). If it
 		// survived to here, the backend must disclose the loss when the live
@@ -8958,15 +11301,22 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		// can never pay for it twice (MUL-5722).
 		ResumeExpected:         task.PriorSessionID != "",
 		ResumeContinuityNotice: backendResumeContinuityNotice(task),
+		FreshFallbackPrompt:    freshFallbackPrompt,
+		PrepareSessionMCP:      prepareSessionMCP,
+		TaskToken:              agentToken,
+		MulticaServerURL:       d.cfg.ServerBaseURL,
+		MulticaWorkspaceID:     task.WorkspaceID,
 		ExtraArgs:              extraArgs,
 		CustomArgs:             customArgs,
 		McpConfig:              mcpConfig,
+		ClaudeMcpOverlayOnly:   claudeMcpOverlayOnly,
 		ThinkingLevel:          thinkingLevel,
 		ServiceTier:            serviceTier,
 		OpenclawMode:           openclawMode,
 		OpenclawModelOverride:  openclawModelOverride,
 		ClaudeSettingsPath:     env.ClaudeSettingsPath,
 		QwenpawWorkspace:       env.QwenpawWorkspace,
+		WarmPoolBriefHash:      agent.HashWarmBrief(runtimeBrief),
 	}
 	// Some providers do not reliably load the per-task runtime config files we
 	// write into the task workdir:
@@ -9015,13 +11365,32 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	// fields or ambient process environment. Register only for the provider
 	// execution window and always remove the credential afterwards.
 	d.registerActiveRepoCheckoutTask(agentToken, activeRepoCheckoutTask{
-		WorkspaceID: task.WorkspaceID,
-		TaskID:      task.ID,
-		AgentID:     task.AgentID,
-		AgentName:   task.Agent.Name,
-		WorkDir:     env.WorkDir,
+		WorkspaceID:          task.WorkspaceID,
+		TaskID:               task.ID,
+		IssueID:              task.IssueID,
+		AgentID:              task.AgentID,
+		AgentName:            task.Agent.Name,
+		WorkDir:              env.WorkDir,
+		RuntimeMode:          task.RuntimeMode,
+		RuntimeOwnerID:       task.RuntimeOwnerID,
+		AccountableUserID:    task.AccountableUserID,
+		InitiatorID:          task.InitiatorID,
+		InitiatorName:        task.InitiatorName,
+		InitiatorGitHubLogin: task.InitiatorGitHubLogin,
+		InitiatorGitName:     task.InitiatorGitName,
+		InitiatorGitEmail:    task.InitiatorGitEmail,
+		AgentGitIdentityMode: task.AgentGitIdentityMode,
+		GitHubBotName:        task.GitHubBotName,
+		GitHubBotEmail:       task.GitHubBotEmail,
+		RuntimeID:            task.RuntimeID,
+		ConnectedApps:        task.ConnectedApps,
+		AppsGatewayToken:     task.AppsGatewayToken,
+		TaskCtx:              ctx,
 	})
 	defer d.clearActiveRepoCheckoutTask(agentToken)
+	defer d.environments.trackTask(env.RootDir, localenv.Task{
+		TaskID: task.ID, IssueID: task.IssueID, WorkspaceID: task.WorkspaceID,
+	})()
 
 	taskLog.Debug("invoking backend",
 		"provider", provider,
@@ -9033,13 +11402,69 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		"inline_system_prompt", execOpts.SystemPrompt != "",
 		"resume_session", execOpts.ResumeSessionID != "",
 		"timeout", execOpts.Timeout,
-		"idle_watchdog", execOpts.IdleWatchdogTimeout,
+		"idle_watchdog_override", execOpts.IdleWatchdogTimeout,
 	)
+
+	// MUL-9013: record what this run is being handed, before it starts, so a
+	// run that dies early still has a receipt. Rebuilt for the cold retry.
+	receiptInput := contextReceiptInput{
+		Provider:             provider,
+		RuntimeVersion:       resolvedVersion,
+		CustomRuntime:        usesCustomProfileCommand,
+		Model:                model,
+		WorkDir:              env.WorkDir,
+		Prompt:               prompt,
+		RuntimeBrief:         runtimeBrief,
+		InlineBrief:          execOpts.SystemPrompt != "",
+		BriefWritten:         runtimeBriefWritten,
+		ResumedSession:       execOpts.ResumeSessionID != "",
+		MCPConfig:            mcpConfig,
+		TaskCtx:              taskCtx,
+		Skills:               env.SkillReceipts(provider, taskCtx.AgentSkills),
+		ExistingInstructions: execenv.ExistingRuntimeConfigContent(env.WorkDir, provider),
+	}
+	initialReceipt := buildContextReceipt(receiptInput)
+	preLaunchWG.Add(1)
+	go func(reqCtx context.Context) {
+		defer preLaunchWG.Done()
+		receiptCtx, receiptCancel := context.WithTimeout(reqCtx, 5*time.Second)
+		defer receiptCancel()
+		d.reportContextReceipt(receiptCtx, task.ID, initialReceipt, taskLog)
+	}(ctx)
 
 	// Shared across the resume-retry below so the retry's transcript rows
 	// keep ascending seq values for the same task.
 	var msgSeq atomic.Int32
 	d.reportThinkingLevelWarning(ctx, task.ID, selection.ThinkingLevelWarning, &msgSeq, taskLog)
+	if env.CodexHooksFallback != "" {
+		// Successful isolated preparation does not forward helper stderr.
+		taskLog.Warn(env.CodexHooksFallback)
+		d.reportTaskNotice(ctx, task.ID, "Multica: This run continued without inherited Codex hooks. The runtime owner can check the daemon log. The next run will retry inheritance.", &msgSeq, taskLog)
+	}
+	var pendingCursorLoginCheck *cursorMcpLoginCheck
+	if provider == "cursor" && (env.CursorDataDir != "" || env.CursorUserDataDir != "") {
+		check := cursorMcpLoginCheck{
+			TaskWorkDir:       env.WorkDir,
+			TaskCursorDataDir: env.CursorDataDir,
+			AuthSource:        cursorMcpAuthSource,
+			AuthStore:         cursorMcpAuthStore,
+			McpConfig:         effectiveMcpConfig,
+			Host:              d.cfg.DeviceName,
+			GOOS:              runtime.GOOS,
+		}
+		if env.CursorDataDir == "" {
+			check.TaskCursorDataDir = env.CursorUserDataDir
+			check.UserDataDir = true
+		}
+		if !usesCustomProfileCommand {
+			check.Executable = entry.Path
+		}
+		if !d.reportCursorMcpLoginNotice(ctx, task.ID, check, &msgSeq, taskLog) {
+			pendingCursorLoginCheck = &check
+		}
+	}
+	stopCursorMcpAuthMirror := startCursorMcpAuthMirror(env.CursorMcpAuthMirror, cursorMcpAuthSyncInterval, taskLog)
+	defer stopCursorMcpAuthMirror()
 	outputObserver := &taskOutputObserver{}
 	ctx = withTaskOutputObserver(ctx, outputObserver)
 	// STOE-30: mirror the agent's cumulative token counters into task_usage
@@ -9055,6 +11480,31 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	}
 	stopUsageFlush := d.startUsageFlush(ctx, task.ID, &liveUsage, taskLog)
 	defer stopUsageFlush()
+	// MUL-9427: forward the account's rate-limit state the CLI reports, so the
+	// runtime pages show how much of the plan's windows is left.
+	observeRateLimits, stopRateLimitFlush := d.startRateLimitFlush(ctx, task.ID, task.RuntimeID, taskLog)
+	execOpts.OnRateLimits = observeRateLimits
+	defer stopRateLimitFlush()
+	if provider == "codex" {
+		login := codexMcpLogin{
+			TaskCodexHome: env.CodexHome,
+			AuthHome:      codexMcpAuthHome,
+			Host:          d.cfg.DeviceName,
+			GOOS:          runtime.GOOS,
+			Log:           taskLog,
+		}
+		if !usesCustomProfileCommand {
+			login.Executable = entry.Path
+		}
+		execOpts.McpLoginNotice = login.notice
+	}
+	initialPriorSessionID := task.PriorSessionID
+	ledgerSettled := false
+	defer func() {
+		if !ledgerSettled && initialPriorSessionID != "" {
+			d.contextLedger().Delete(provider, initialPriorSessionID)
+		}
+	}()
 	result, tools, err := d.executeAndDrain(ctx, backend, prompt, execOpts, taskLog, task.ID, env.CodexHome, &msgSeq)
 	if err != nil {
 		return TaskResult{}, err
@@ -9065,7 +11515,10 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		}
 	}
 
+	// A later repair or fresh-session turn cannot certify the original prompt.
+	noToolCallsStarted := result.NoToolCallsStarted && tools == 0
 	if shouldRetryWithFreshSession(result, task.PriorSessionID, tools, provider) {
+		noToolCallsStarted = false
 		firstResult := result
 		firstUsage := result.Usage
 		firstTools := tools
@@ -9092,20 +11545,54 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		//     paragraph twice.
 		// task and taskCtx are local (runTask takes task by value), so these
 		// mutations only affect the retry.
+		if taskWarmPool != nil && task.PriorSessionID != "" {
+			taskWarmPool.Evict(provider, task.PriorSessionID)
+		}
 		execOpts.ResumeSessionID = ""
 		task.PriorSessionID = ""
 		task.PriorSessionResumeUnavailable = true
 		execOpts.ResumeContinuityNotice = ""
+		execOpts.FreshFallbackPrompt = ""
 		taskCtx.PriorSessionResumed = false
-		if freshBrief, briefErr := execenv.InjectRuntimeConfig(env.WorkDir, provider, taskCtx); briefErr != nil {
+		runtimeBriefWritten = false
+		freshBrief, briefErr := execenv.InjectRuntimeConfig(env.WorkDir, provider, taskCtx)
+		if briefErr != nil && execenv.RuntimeBriefInRuleFiles(provider) {
+			return TaskResult{}, fmt.Errorf("rewrite runtime brief rule files for fresh retry: %w", briefErr)
+		}
+		if briefErr != nil {
 			taskLog.Warn("execenv: re-inject cold runtime config for fresh retry failed (non-fatal)", "error", briefErr)
 		} else {
 			runtimeBrief = freshBrief
+			runtimeBriefWritten = true
 			if providerNeedsInlineSystemPrompt(provider) {
 				execOpts.SystemPrompt = runtimeBrief
 			}
 		}
-		freshPrompt := BuildPrompt(task, provider, promptOptions...)
+		freshPrompt, freshSkills := buildRuntimePrompt(task, provider, env.SkillDirectories, promptOptions...)
+		execOpts.SkillInvocation = freshSkills
+		execOpts.WarmPoolBriefHash = agent.HashWarmBrief(runtimeBrief)
+
+		receiptInput.Prompt = freshPrompt
+		receiptInput.RuntimeBrief = freshBrief
+		receiptInput.InlineBrief = execOpts.SystemPrompt != ""
+		if receiptInput.InlineBrief {
+			// A failed file rewrite leaves the prior inline payload in use.
+			receiptInput.RuntimeBrief = execOpts.SystemPrompt
+		}
+		receiptInput.BriefWritten = runtimeBriefWritten
+		receiptInput.ResumedSession = false
+		receiptInput.FreshRetry = true
+		receiptInput.TaskCtx = taskCtx
+		receiptInput.Skills = env.SkillReceipts(provider, taskCtx.AgentSkills)
+		receiptInput.ExistingInstructions = execenv.ExistingRuntimeConfigContent(env.WorkDir, provider)
+		retryReceipt := buildContextReceipt(receiptInput)
+		preLaunchWG.Add(1)
+		go func(reqCtx context.Context) {
+			defer preLaunchWG.Done()
+			receiptCtx, receiptCancel := context.WithTimeout(reqCtx, 5*time.Second)
+			defer receiptCancel()
+			d.reportContextReceipt(receiptCtx, task.ID, retryReceipt, taskLog)
+		}(ctx)
 
 		retryResult, retryTools, retryErr := d.executeAndDrain(ctx, backend, freshPrompt, withPriorTaskUsage(execOpts, firstUsage), taskLog, task.ID, env.CodexHome, &msgSeq)
 		if retryErr != nil {
@@ -9135,7 +11622,21 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			result, tools = d.repairWorktreeDelivery(ctx, backend, execOpts, result, tools, problem, env, taskLog, task.ID, &msgSeq)
 		}
 	}
+	if unbindSessionMCP != nil {
+		unbindSessionMCP()
+	}
+	if activeMCPSlotToken != "" && sessionProxy != nil {
+		sessionProxy.ReleaseSlot(activeMCPSlotToken)
+		activeMCPSlotToken = ""
+	}
 	phaseRecorder.Mark(taskPhaseTurnCompleted)
+
+	stopCursorMcpAuthMirror()
+	// Cursor records a server's OAuth challenge only after connecting to it, so
+	// an agent's first run can only learn about a missing login here.
+	if pendingCursorLoginCheck != nil {
+		d.reportCursorMcpLoginNotice(ctx, task.ID, *pendingCursorLoginCheck, &msgSeq, taskLog)
+	}
 
 	// MUL-8188: a resumed run that was cancelled after minutes of total
 	// silence resumed a session the runtime cannot drive. Retire it so the
@@ -9152,6 +11653,9 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		}
 	}
 
+	if retiredSessionID != "" {
+		d.contextLedger().Delete(provider, retiredSessionID)
+	}
 	elapsed := time.Since(taskStart).Round(time.Second)
 	taskLog.Info("agent finished",
 		"status", result.Status,
@@ -9191,6 +11695,28 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	// returns (SessionID is already blanked above); reportTaskResult forwards it
 	// as session_rollout_missing on the terminal callback (MUL-5305).
 	defer func() { taskResult.SessionRolloutMissing = sessionRolloutMissing }()
+
+	_, poisonedCompleted := classifyPoisonedOutput(result.Output)
+	cleanCompletion := result.Status == "completed" && !poisonedCompleted && !result.ContextCompacted &&
+		result.SessionID != "" && result.SessionID != retiredSessionID
+	if cleanCompletion {
+		if initialPriorSessionID != "" && initialPriorSessionID != result.SessionID {
+			d.contextLedger().Delete(provider, initialPriorSessionID)
+		}
+		d.contextLedger().Record(provider, result.SessionID, curContextSnap)
+	} else {
+		// Any failed, cancelled, timed-out, poisoned, compacted, or rollout-missing
+		// turn may have delivered partial context changes or dropped earlier
+		// baseline blocks. Invalidate any prior ledger entry so the next turn
+		// re-establishes an authoritative baseline.
+		if initialPriorSessionID != "" {
+			d.contextLedger().Delete(provider, initialPriorSessionID)
+		}
+		if result.SessionID != "" {
+			d.contextLedger().Delete(provider, result.SessionID)
+		}
+	}
+	ledgerSettled = true
 
 	switch result.Status {
 	case "cleanup_unconfirmed":
@@ -9377,18 +11903,30 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		// ordering is not what makes it safe — but it keeps the machine
 		// decisions reading exactly what the runtime reported, and leaves the
 		// annotations on the outside where a future edit is visibly a change
-		// to human-facing text rather than to classifier input. They are
-		// mutually exclusive by provider, so they cannot stack.
+		// to human-facing text rather than to classifier input.
 		errMsg = annotateHermesProviderUnconfigured(errMsg, provider, env.HermesHome != "")
+		if provider == "hermes" && env.HermesHome != "" {
+			// Once a tool has run the login worked, and the reply is the agent's
+			// own text rather than Hermes reporting why the turn never started.
+			var reply string
+			if tools == 0 {
+				reply = result.Output
+			}
+			errMsg = annotateHermesProfileLogin(errMsg, reply, execenv.HermesProfileName(hermesSourceHome))
+		}
 		errMsg = annotateCodexRetiredCompaction(errMsg, provider)
+		if result.QuotaRefusedModel != "" && len(usageEntries) == 0 && tools == 0 && failureReason == taskfailure.ReasonAgentProviderQuotaLimit.String() {
+			usageEntries = []TaskUsageEntry{{Provider: provider, Model: result.QuotaRefusedModel, QuotaRefused: true}}
+		}
 		return TaskResult{
-			Status:        "blocked",
-			Comment:       errMsg,
-			SessionID:     result.SessionID,
-			WorkDir:       env.WorkDir,
-			EnvRoot:       env.RootDir,
-			Usage:         usageEntries,
-			FailureReason: failureReason,
+			Status:             "blocked",
+			Comment:            errMsg,
+			SessionID:          result.SessionID,
+			WorkDir:            env.WorkDir,
+			EnvRoot:            env.RootDir,
+			Usage:              usageEntries,
+			FailureReason:      failureReason,
+			NoToolCallsStarted: noToolCallsStarted,
 		}, nil
 	}
 }
@@ -9498,7 +12036,7 @@ func shouldRetryWithFreshSession(result agent.Result, priorSessionID string, too
 	if !agent.ResumeRejectionUndetectable(provider) {
 		return false
 	}
-	// antigravity, codearts, copilot, cursor, deveco and opencode scrape SessionID out
+	// antigravity, codearts, copilot, cursor, deveco, droid and opencode scrape SessionID out
 	// of stream output and have no rejection string captured anywhere, so an
 	// empty SessionID is the only thing they can offer. It proves no session
 	// was established this run, which is exactly what the gate relied on for
@@ -9558,6 +12096,8 @@ func (d *Daemon) repairWorktreeDelivery(ctx context.Context, backend agent.Backe
 	// ends, so its receipt honestly reads "run ended before delivery" and the
 	// author can resend it (MUL-8139 review).
 	opts.EnableTaskSupplement = false
+	// A skill invocation can replace the repair prompt with the original task.
+	opts.SkillInvocation = nil
 	if opts.Timeout <= 0 || opts.Timeout > worktreeRepairTimeout {
 		opts.Timeout = worktreeRepairTimeout
 	}
@@ -9590,6 +12130,9 @@ func mergeWorktreeRepairResult(original agent.Result, originalTools int32, repai
 }
 
 func reconcileFreshRetryResult(first agent.Result, firstUsage map[string]agent.TokenUsage, firstTools int32, retry agent.Result, retryTools int32, retryErr error) (agent.Result, int32) {
+	// Evidence from one attempt cannot establish zero usage for the whole run.
+	first.QuotaRefusedModel = ""
+	retry.QuotaRefusedModel = ""
 	switch {
 	case retryErr != nil:
 		first.Usage = firstUsage
@@ -9609,7 +12152,8 @@ func reconcileFreshRetryResult(first agent.Result, firstUsage map[string]agent.T
 // freshSessionMayHelp reports whether restarting the conversation could
 // plausibly fix errText. It answers "is this failure about the session at
 // all?", so every reason with a defined non-session remedy — wait, back off,
-// top up, re-auth, fix the config, install the binary — is excluded. Those
+// top up, re-auth, fix the config, install the binary, change the request — is
+// excluded. Those
 // keep the session pointer so the platform's own retry can resume the
 // truncated conversation.
 //
@@ -9621,6 +12165,7 @@ func reconcileFreshRetryResult(first agent.Result, firstUsage map[string]agent.T
 func freshSessionMayHelp(errText string) bool {
 	switch taskfailure.Classify(errText) {
 	case taskfailure.ReasonAgentProviderNetwork,
+		taskfailure.ReasonAgentProviderContentFilter,
 		taskfailure.ReasonAgentProviderCapacityOrRateLimit,
 		taskfailure.ReasonAgentProviderQuotaLimit,
 		taskfailure.ReasonAgentProviderServerError,
@@ -9759,6 +12304,9 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 	agentCtx, agentCancel := context.WithCancel(ctx)
 	defer agentCancel()
 
+	// Some backends (Antigravity and ZCode) look up models during Execute,
+	// including on retries that bypass the initial model selection.
+	agentCtx = agent.WithModelDiscoveryLifecycle(agentCtx, d.daemonLifecycleCtx())
 	session, err := backend.Execute(agentCtx, prompt, opts)
 	if err != nil {
 		// One provider-agnostic boundary for launches: every backend's
@@ -9769,6 +12317,20 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 		taskLog.Debug("backend execute returned error", "error", err)
 		return agent.Result{}, 0, err
 	}
+	// An unconfirmed cleanup is not necessarily final: record what a later
+	// check can still settle (process_cleanup_watch.go). When the result was
+	// never handed over, the backend's own cleanup may still conclude on it.
+	resultHandedOver := false
+	defer func() {
+		if finalResult.Status != "cleanup_unconfirmed" {
+			return
+		}
+		var late <-chan agent.Result
+		if !resultHandedOver {
+			late = session.Result
+		}
+		processCleanupEvidenceFromContext(ctx).record(finalResult, late)
+	}()
 	// This counter intentionally starts at the narrower provider-session
 	// boundary, not at the earlier server-side StartTask transition.
 	d.runningTasks.Add(1)
@@ -9846,12 +12408,7 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 	if session.ToolActivity != nil {
 		watchdogToolCount = func() int32 {
 			count, at := session.ToolActivity()
-			for {
-				previous := lastActivityAt.Load()
-				if int64(at) <= previous || lastActivityAt.CompareAndSwap(previous, int64(at)) {
-					break
-				}
-			}
+			advanceActivity(&lastActivityAt, at)
 			return count
 		}
 	}
@@ -9871,7 +12428,8 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 	watchdogCtx, stopWatchdog := context.WithCancel(agentCtx)
 	defer stopWatchdog()
 	if idleWindow > 0 {
-		go d.runIdleWatchdog(watchdogCtx, idleWindow, d.cfg.AgentToolWatchdog, &lastActivityAt, watchdogToolCount, &idleWatchdogFired, &idleWatchdogThreshold, agentCancel, session.Messages, session.InterruptBackgroundTools, terminalObserved, taskLog)
+		taskLog.Debug("idle watchdog armed", "window", idleWindow)
+		go d.runIdleWatchdog(watchdogCtx, idleWindow, d.cfg.AgentToolWatchdog, &lastActivityAt, session.SleepActivity, watchdogToolCount, &idleWatchdogFired, &idleWatchdogThreshold, agentCancel, session.Messages, session.InterruptBackgroundTools, terminalObserved, taskLog)
 	}
 
 	// drainFinished closes after the drain goroutine has flushed the last
@@ -9922,6 +12480,17 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 			pendingAt = time.Time{}
 		}
 
+		// flushSoon asks the reporter for a flush ahead of the next tick. It is
+		// buffered and never blocks, so the drain loop keeps going while the
+		// reporter is busy; requests made meanwhile collapse into one flush.
+		flushSoon := make(chan struct{}, 1)
+		requestFlush := func() {
+			select {
+			case flushSoon <- struct{}{}:
+			default:
+			}
+		}
+
 		appendPending := func(messageType, content string, observedAt time.Time) {
 			if content == "" {
 				return
@@ -9936,54 +12505,87 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 				pendingAt = observedAt
 			}
 			pendingContent.WriteString(content)
+			if pendingContent.Len() >= taskMessageFrameMaxBytes {
+				sealPendingLocked()
+				requestFlush()
+			}
 		}
 
+		// Only one flush runs at a time: the reporter goroutine below runs
+		// them until done, and the final one waits for it to exit. So these
+		// need no lock.
+		flushInterval := taskMessageFlushInterval
+		failedFlushes := 0
 		flush := func() {
 			mu.Lock()
 			sealPendingLocked()
 			toSend := batch
 			batch = nil
 			mu.Unlock()
-
-			if len(toSend) > 0 {
-				sendCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-				if err := d.client.ReportTaskMessages(sendCtx, taskID, toSend); err != nil {
-					taskLog.Debug("failed to report task messages", "error", err)
-				} else {
-					taskLog.Debug("reported task messages", "count", len(toSend), "last_seq", toSend[len(toSend)-1].Seq)
-				}
-				cancel()
+			if len(toSend) == 0 {
+				return
 			}
+			for i := range toSend {
+				if toSend[i].IdempotencyKey == "" {
+					// UUIDv7, so the server's ids for these rows stay time
+					// ordered.
+					toSend[i].IdempotencyKey = uuid.Must(uuid.NewV7()).String()
+				}
+			}
+
+			sendCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			next, err := d.client.ReportTaskMessages(sendCtx, taskID, toSend, flushInterval)
+			cancel()
+			if err != nil {
+				failedFlushes++
+				if isTransientError(err) && failedFlushes < taskMessageReportAttempts {
+					// Put them back ahead of anything sealed since: their seqs
+					// are lower, and their keys keep a batch the server did
+					// commit from being stored twice.
+					mu.Lock()
+					batch = append(toSend, batch...)
+					mu.Unlock()
+					taskLog.Debug("failed to report task messages; retrying with the next flush", "error", err, "count", len(toSend))
+					return
+				}
+				failedFlushes = 0
+				taskLog.Warn("dropped task messages the server did not accept", "error", err, "count", len(toSend))
+				return
+			}
+			failedFlushes = 0
+			flushInterval = clampTaskMessageFlushInterval(next, flushInterval)
+			taskLog.Debug("reported task messages", "count", len(toSend), "last_seq", toSend[len(toSend)-1].Seq)
 		}
 
-		ticker := time.NewTicker(500 * time.Millisecond)
+		ticker := time.NewTicker(flushInterval)
 		defer ticker.Stop()
 
 		done := make(chan struct{})
 		tickerDone := make(chan struct{})
-		firstVisible := make(chan struct{}, 1)
 		go func() {
 			defer close(tickerDone)
+			current := flushInterval
 			for {
 				select {
 				case <-ticker.C:
-					flush()
-				case <-firstVisible:
-					flush()
+				case <-flushSoon:
 				case <-done:
 					return
+				}
+				flush()
+				if flushInterval != current {
+					current = flushInterval
+					ticker.Reset(current)
+					taskLog.Debug("task message flush interval changed", "interval", current)
 				}
 			}
 		}()
 		// The periodic flush bounds request rate for the rest of the transcript,
-		// but making the first visible event wait for its next 500 ms edge adds
-		// pure presentation latency. Signal at most once per execution; a buffered
-		// channel keeps the drain loop non-blocking while the reporter is busy.
+		// but making the first visible event wait for its next tick adds pure
+		// presentation latency. Signal at most once per execution.
 		var firstVisibleOnce sync.Once
 		flushFirstVisible := func() {
-			firstVisibleOnce.Do(func() {
-				firstVisible <- struct{}{}
-			})
+			firstVisibleOnce.Do(requestFlush)
 		}
 
 		var sessionPinned atomic.Bool
@@ -9992,6 +12594,14 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 			case msg, ok := <-session.Messages:
 				if !ok {
 					goto drainDone
+				}
+				// A runtime notice is not model output or evidence of progress.
+				if msg.Type == agent.MessageNotice {
+					mu.Lock()
+					sealPendingLocked()
+					batch = append(batch, TaskMessageData{Seq: int(msgSeq.Add(1)), Type: "text", Content: msg.Content + "\n\n", CreatedAt: time.Now().UTC()})
+					mu.Unlock()
+					continue
 				}
 				if isTaskOutputReceived(msg) {
 					phaseRecorder.Mark(taskPhaseFirstOutputReceived)
@@ -10147,6 +12757,13 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 		// signalled that the transcript tail was persisted.
 		<-tickerDone
 		flush()
+		mu.Lock()
+		if len(batch) > 0 {
+			// The last flush failed with a retryable error and nothing
+			// follows it.
+			taskLog.Warn("dropped task messages the server did not accept before the run ended", "count", len(batch))
+		}
+		mu.Unlock()
 	}()
 
 	// waitForDrain blocks until the drain goroutine has flushed the transcript
@@ -10197,6 +12814,7 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 		defer timer.Stop()
 		select {
 		case result, ok := <-session.Result:
+			resultHandedOver = true
 			if !ok {
 				return agent.Result{}, false, false
 			}
@@ -10222,6 +12840,7 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 
 	select {
 	case result, ok := <-session.Result:
+		resultHandedOver = true
 		stopWatchdog()
 		waitForDrain()
 		if !ok && session.CleanupRequired {
@@ -10369,6 +12988,15 @@ func idleWatchdogTickInterval(window time.Duration) time.Duration {
 	return interval
 }
 
+func advanceActivity(last *atomic.Int64, at time.Duration) {
+	for {
+		previous := last.Load()
+		if int64(at) <= previous || last.CompareAndSwap(previous, int64(at)) {
+			return
+		}
+	}
+}
+
 // runIdleWatchdog ticks until either agentCtx is cancelled or the backend has
 // been silent past the applicable budget. On firing, it records the tripped
 // threshold, sets fired, and calls cancel, which propagates to the agent
@@ -10390,32 +13018,56 @@ func idleWatchdogTickInterval(window time.Duration) time.Duration {
 // empty — a buffered-but-undrained message means the drain loop is behind, not
 // the backend.
 //
-// Polling rate comes from idleWatchdogTickInterval, so a run is force-stopped
-// somewhere between its budget and budget + tick, never earlier.
+// Periodic polling uses idleWatchdogTickInterval so long windows stay bounded
+// and native tool activity is refreshed. Once the remaining silence is less
+// than one tick, the next wake is scheduled for that remainder, so a run is
+// force-stopped at the budget rather than waiting out another full tick
+// (GitHub #11613).
 //
 // Budgets are measured on awakeclock, so they count only time the host was
 // awake. lastActivityAt and every native tool timestamp are awakeclock
 // readings. A laptop that sleeps through a run resumes with its silence
 // exactly where it was before the lid closed (GitHub #9024).
-func (d *Daemon) runIdleWatchdog(agentCtx context.Context, window, toolWindow time.Duration, lastActivityAt *atomic.Int64, inFlightTools func() int32, fired *atomic.Bool, firedThreshold *atomic.Int64, cancel context.CancelFunc, messages <-chan agent.Message, interruptBackground func() bool, terminalObserved func() bool, taskLog *slog.Logger) {
-	d.runIdleWatchdogWithClock(agentCtx, window, toolWindow, lastActivityAt, inFlightTools, fired, firedThreshold, cancel, messages, interruptBackground, terminalObserved, taskLog, awakeclock.Now)
+func (d *Daemon) runIdleWatchdog(agentCtx context.Context, window, toolWindow time.Duration, lastActivityAt *atomic.Int64, sleepActivity func() (time.Duration, time.Duration, bool), inFlightTools func() int32, fired *atomic.Bool, firedThreshold *atomic.Int64, cancel context.CancelFunc, messages <-chan agent.Message, interruptBackground func() bool, terminalObserved func() bool, taskLog *slog.Logger) {
+	d.runIdleWatchdogWithClock(agentCtx, window, toolWindow, lastActivityAt, sleepActivity, inFlightTools, fired, firedThreshold, cancel, messages, interruptBackground, terminalObserved, taskLog, awakeclock.Now)
 }
 
 // runIdleWatchdogWithClock is runIdleWatchdog with the awake clock injected,
 // so tests can simulate a host suspend: wall time that passes while the
 // awake reading stands still.
-func (d *Daemon) runIdleWatchdogWithClock(agentCtx context.Context, window, toolWindow time.Duration, lastActivityAt *atomic.Int64, inFlightTools func() int32, fired *atomic.Bool, firedThreshold *atomic.Int64, cancel context.CancelFunc, messages <-chan agent.Message, interruptBackground func() bool, terminalObserved func() bool, taskLog *slog.Logger, awakeNow func() time.Duration) {
+func (d *Daemon) runIdleWatchdogWithClock(agentCtx context.Context, window, toolWindow time.Duration, lastActivityAt *atomic.Int64, sleepActivity func() (time.Duration, time.Duration, bool), inFlightTools func() int32, fired *atomic.Bool, firedThreshold *atomic.Int64, cancel context.CancelFunc, messages <-chan agent.Message, interruptBackground func() bool, terminalObserved func() bool, taskLog *slog.Logger, awakeNow func() time.Duration) {
+	// Persist only real transitions. A projected deadline must not mask
+	// an early wake, and a missing completion gets just one extra window.
+	effectiveLast := func(now time.Duration) time.Duration {
+		if sleepActivity != nil {
+			changed, deadline, active := sleepActivity()
+			advanceActivity(lastActivityAt, changed)
+			if active {
+				return max(time.Duration(lastActivityAt.Load()), min(now, deadline))
+			}
+		}
+		return time.Duration(lastActivityAt.Load())
+	}
 	tickWindow := window
 	if toolWindow > 0 && toolWindow < tickWindow {
 		tickWindow = toolWindow
 	}
-	ticker := time.NewTicker(idleWatchdogTickInterval(tickWindow))
-	defer ticker.Stop()
+	interval := idleWatchdogTickInterval(tickWindow)
+	timer := time.NewTimer(interval)
+	defer timer.Stop()
+	// reschedule arms the next wake. After receiving from timer.C the
+	// timer is already drained, so Reset is safe without Stop.
+	reschedule := func(delay time.Duration) {
+		if delay <= 0 {
+			delay = time.Nanosecond
+		}
+		timer.Reset(delay)
+	}
 	for {
 		select {
 		case <-agentCtx.Done():
 			return
-		case <-ticker.C:
+		case <-timer.C:
 			// Pick the silence budget. A tool in flight is expected to be
 			// silent (a long build/install/test emits nothing between
 			// tool_use and tool_result), so it gets the larger toolWindow;
@@ -10424,19 +13076,23 @@ func (d *Daemon) runIdleWatchdogWithClock(agentCtx context.Context, window, tool
 			toolInFlight := inFlightTools() > 0
 			if toolInFlight {
 				if toolWindow <= 0 {
+					reschedule(interval)
 					continue
 				}
 				threshold = toolWindow
 			}
-			last := lastActivityAt.Load()
-			idleFor := awakeNow() - time.Duration(last)
+			now := awakeNow()
+			last := effectiveLast(now)
+			idleFor := now - last
 			if idleFor < threshold {
+				reschedule(idleWatchdogRemainingDelay(threshold-idleFor, interval))
 				continue
 			}
 			// A buffered-but-undrained message means the drain loop is
 			// behind, not the backend. Wait one more tick rather than
 			// killing a backend that is still producing output.
 			if len(messages) > 0 {
+				reschedule(interval)
 				continue
 			}
 			// Cursor can stop its owned background tools without aborting the
@@ -10451,6 +13107,7 @@ func (d *Daemon) runIdleWatchdogWithClock(agentCtx context.Context, window, tool
 			if toolInFlight && interruptBackground != nil && interruptBackground() {
 				lastActivityAt.Store(int64(awakeNow()))
 				taskLog.Info("tool watchdog stopped background tools; waiting for agent result")
+				reschedule(interval)
 				continue
 			}
 			// A natural tool completion may race the callback or the tick.
@@ -10460,9 +13117,10 @@ func (d *Daemon) runIdleWatchdogWithClock(agentCtx context.Context, window, tool
 			// Refresh native tool activity BEFORE reading its timestamp. The
 			// callback may publish newer activity without changing the count.
 			currentToolInFlight := inFlightTools() > 0
-			currentActivity := lastActivityAt.Load()
+			currentActivity := effectiveLast(now)
 			if currentActivity != last ||
 				currentToolInFlight != toolInFlight || len(messages) > 0 {
+				reschedule(interval)
 				continue
 			}
 			if agentCtx.Err() != nil {
@@ -10486,6 +13144,20 @@ func (d *Daemon) runIdleWatchdogWithClock(agentCtx context.Context, window, tool
 			return
 		}
 	}
+}
+
+// idleWatchdogRemainingDelay is the wait until the next re-check when the
+// silence budget has not yet elapsed. Periodic ticks stay at interval so
+// native tool activity is still refreshed; the final wait shrinks to the
+// remainder so early activity cannot push the firing past a full extra tick.
+func idleWatchdogRemainingDelay(remaining, interval time.Duration) time.Duration {
+	if remaining <= 0 {
+		return time.Nanosecond
+	}
+	if remaining < interval {
+		return remaining
+	}
+	return interval
 }
 
 func mergeUsage(a, b map[string]agent.TokenUsage) map[string]agent.TokenUsage {
@@ -10526,7 +13198,7 @@ func convertIssueStatusesForEnv(statuses []IssueStatusData) []execenv.IssueStatu
 	}
 	result := make([]execenv.IssueStatusForEnv, len(statuses))
 	for i, s := range statuses {
-		result[i] = execenv.IssueStatusForEnv{Key: s.Key, Name: s.Name, Category: s.Category, Description: s.Description}
+		result[i] = execenv.IssueStatusForEnv{Key: s.Key, Name: s.Name, Category: s.Category, Description: s.Description, ParksAgent: s.ParksAgent}
 	}
 	return result
 }
@@ -10537,7 +13209,12 @@ func convertReposForEnv(repos []RepoData) []execenv.RepoContextForEnv {
 	}
 	result := make([]execenv.RepoContextForEnv, len(repos))
 	for i, r := range repos {
-		result[i] = execenv.RepoContextForEnv{URL: r.URL, Description: r.Description, Ref: r.Ref}
+		result[i] = execenv.RepoContextForEnv{
+			URL:         r.URL,
+			Description: r.Description,
+			Ref:         r.Ref,
+			SparsePaths: append([]string(nil), r.SparsePaths...),
+		}
 	}
 	return result
 }
@@ -10558,42 +13235,73 @@ func convertProjectResourcesForEnv(resources []ProjectResourceData) []execenv.Pr
 	return result
 }
 
-// markActiveEnvRoot records that a task is currently using the given env root,
-// so the GC loop won't reclaim its artifacts mid-execution. Calls are
-// reference-counted so a reuse path marked twice (predicted + prior) only
-// becomes inactive after both unmark calls.
-func (d *Daemon) markActiveEnvRoot(envRoot string) {
-	if envRoot == "" {
-		return
+// envRootGuardKey gives a reused root and the path GC scans through the
+// configured workspaces root the same identity, even before a new task root
+// has been created. The key is used only for locking, never as a deletion path.
+func envRootGuardKey(envRoot string) (string, error) {
+	key, err := util.ResolveSymlinksBestEffort(envRoot)
+	if runtime.GOOS == "windows" {
+		// A junction can spell the target with different casing.
+		key = strings.ToLower(key)
 	}
-	d.activeEnvRootsMu.Lock()
-	defer d.activeEnvRootsMu.Unlock()
-	d.ensureActiveEnvRootStateLocked()
-	for d.deletingEnvRoots[envRoot] {
-		d.activeEnvRootsCond.Wait()
-	}
-	d.activeEnvRoots[envRoot]++
+	return key, err
 }
 
-func (d *Daemon) unmarkActiveEnvRoot(envRoot string) {
-	if envRoot == "" {
-		return
+// markActiveEnvRoot protects a root until the returned function is called.
+// The release uses the original key even if a link is moved in the meantime.
+func (d *Daemon) markActiveEnvRoot(envRoot string) (release func()) {
+	key, err := envRootGuardKey(envRoot)
+	if err != nil {
+		// Keep the original guard for this path. GC skips paths whose
+		// identity it cannot resolve.
+		key = filepath.Clean(envRoot)
+	}
+	if key == "" {
+		return func() {}
 	}
 	d.activeEnvRootsMu.Lock()
 	defer d.activeEnvRootsMu.Unlock()
 	d.ensureActiveEnvRootStateLocked()
-	if d.activeEnvRoots[envRoot] <= 1 {
-		delete(d.activeEnvRoots, envRoot)
-		return
+	for d.deletingEnvRoots[key] {
+		d.activeEnvRootsCond.Wait()
 	}
-	d.activeEnvRoots[envRoot]--
+	d.activeEnvRoots[key]++
+
+	return func() {
+		d.activeEnvRootsMu.Lock()
+		defer d.activeEnvRootsMu.Unlock()
+		if d.activeEnvRoots[key] <= 1 {
+			delete(d.activeEnvRoots, key)
+			return
+		}
+		d.activeEnvRoots[key]--
+	}
 }
 
 func (d *Daemon) isActiveEnvRoot(envRoot string) bool {
+	key, err := envRootGuardKey(envRoot)
+	if err != nil {
+		return true
+	}
 	d.activeEnvRootsMu.Lock()
 	defer d.activeEnvRootsMu.Unlock()
 	d.ensureActiveEnvRootStateLocked()
-	return d.activeEnvRoots[envRoot] > 0
+	return d.activeEnvRoots[key] > 0
+}
+
+func (d *Daemon) snapshotActiveEnvRoots() []string {
+	d.activeEnvRootsMu.Lock()
+	defer d.activeEnvRootsMu.Unlock()
+	if len(d.activeEnvRoots) == 0 {
+		return nil
+	}
+	roots := make([]string, 0, len(d.activeEnvRoots))
+	for key, count := range d.activeEnvRoots {
+		if count > 0 {
+			roots = append(roots, key)
+		}
+	}
+	return roots
 }
 
 func (d *Daemon) ensureActiveEnvRootStateLocked() {
@@ -10614,19 +13322,20 @@ func (d *Daemon) ensureActiveEnvRootStateLocked() {
 // the active task and skips, or task startup waits for the mutation to finish
 // and recreates/uses the post-GC environment.
 func (d *Daemon) reserveEnvRootForGC(envRoot string) (release func(), ok bool) {
-	if envRoot == "" {
+	key, err := envRootGuardKey(envRoot)
+	if err != nil || key == "" {
 		return nil, false
 	}
 	d.activeEnvRootsMu.Lock()
 	defer d.activeEnvRootsMu.Unlock()
 	d.ensureActiveEnvRootStateLocked()
-	if d.activeEnvRoots[envRoot] > 0 || d.deletingEnvRoots[envRoot] {
+	if d.activeEnvRoots[key] > 0 || d.deletingEnvRoots[key] {
 		return nil, false
 	}
-	d.deletingEnvRoots[envRoot] = true
+	d.deletingEnvRoots[key] = true
 	return func() {
 		d.activeEnvRootsMu.Lock()
-		delete(d.deletingEnvRoots, envRoot)
+		delete(d.deletingEnvRoots, key)
 		d.activeEnvRootsCond.Broadcast()
 		d.activeEnvRootsMu.Unlock()
 	}, true
@@ -10718,9 +13427,11 @@ func convertSkillsForEnv(skills []SkillData) []execenv.SkillContextForEnv {
 	result := make([]execenv.SkillContextForEnv, len(skills))
 	for i, s := range skills {
 		result[i] = execenv.SkillContextForEnv{
+			ID:          s.ID,
 			Name:        s.Name,
 			Description: s.Description,
 			Content:     s.Content,
+			Ephemeral:   s.Ephemeral,
 		}
 		// Legacy full-skill responses omit Source and give only workspace
 		// skills an ID, matching the server's bundle source classification.
@@ -10834,13 +13545,14 @@ func ensureTaskTempDir(envRoot string, workspaceID string, taskID string) (strin
 // dirs on Linux and macOS. The daemon operator can relocate it with
 // MULTICA_AGENT_TEMP_BASE, which must be an absolute path to an existing,
 // writable directory; an invalid value fails task startup instead of silently
-// falling back. Windows ignores the variable. Unset keeps the platform default
-// exactly as before, down to the syscalls made.
+// falling back. Windows ignores the variable and uses the canonical spelling
+// of the host temp dir (see util.CanonicalTempDir). Elsewhere, unset keeps the
+// platform default exactly as before, down to the syscalls made.
 // Operators should pick a short path: child tools may bind AF_UNIX sockets
 // under $TMPDIR (sun_path is 108 bytes on Linux, 104 on macOS).
 func taskTempBaseDir() (string, bool, error) {
 	if runtime.GOOS == "windows" {
-		return socketSafeTempBaseDir(), false, nil
+		return util.CanonicalTempDir(), false, nil
 	}
 	base := strings.TrimSpace(os.Getenv("MULTICA_AGENT_TEMP_BASE"))
 	if base == "" {
@@ -10945,6 +13657,42 @@ func annotateHermesProviderUnconfigured(errMsg, provider string, overlayActive b
 	return errMsg + hermesProviderUnconfiguredHint
 }
 
+// hermesLoginCommandRe matches the login command Hermes prints when it finds no
+// usable login, in the form that carries no profile selector.
+var hermesLoginCommandRe = regexp.MustCompile(`hermes (auth add [a-z0-9][a-z0-9:_-]*(?: --type [a-z_]+)?)`)
+
+// annotateHermesProfileLogin corrects the login command for a task that runs on
+// a named Hermes profile.
+//
+// Started directly, a named profile borrows the default profile's logins, and
+// Hermes prints its login command with `-p <name>`. Both depend on the home
+// sitting at <root>/profiles/<name>. The per-task overlay sits elsewhere, so
+// Hermes borrows nothing and prints a command that signs in the default profile,
+// which this task never reads (GH #13515).
+//
+// Gateway-backed Hermes sends that command as reply text and fails the turn with
+// a bare "admitted_turn_failed", so both texts are searched.
+//
+// The profile and provider names are user-controlled and this text is persisted
+// where the resume guards re-scan it, so the hint is dropped if it would change
+// their verdict; see annotateHermesProviderUnconfigured.
+func annotateHermesProfileLogin(errMsg, reply, profile string) string {
+	if profile == "" {
+		return errMsg
+	}
+	login := hermesLoginCommandRe.FindStringSubmatch(errMsg + "\n" + reply)
+	if login == nil {
+		return errMsg
+	}
+	annotated := fmt.Sprintf("%s [multica] this task uses the Hermes profile %q, and Multica sessions do not "+
+		"use logins stored only in the default profile. Sign in to this profile instead: `hermes -p %s %s`",
+		errMsg, profile, profile, login[1])
+	if taskfailure.InvalidRequestReason(annotated) != taskfailure.InvalidRequestReason(errMsg) {
+		return errMsg
+	}
+	return annotated
+}
+
 // codexRetiredCompactionHint is appended verbatim to a Codex compaction
 // failure against the retired route. Like hermesProviderUnconfiguredHint
 // above it is a CONSTANT, for the same correctness reason — see
@@ -11020,6 +13768,31 @@ func layerCustomEnvAndHermesHome(agentEnv, customEnv map[string]string, overlayH
 	if overlayHome != "" {
 		agentEnv["HERMES_HOME"] = overlayHome
 	}
+}
+
+func customEnvHasNonEmptyKey(customEnv map[string]string, targetUpper string) bool {
+	for k, v := range customEnv {
+		if isBlockedEnvKey(k) {
+			continue
+		}
+		if strings.ToUpper(k) == targetUpper && strings.TrimSpace(v) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+func customEnvHasExplicitGHCredential(customEnv map[string]string) bool {
+	for k, v := range customEnv {
+		if isBlockedEnvKey(k) || strings.TrimSpace(v) == "" {
+			continue
+		}
+		switch strings.ToUpper(k) {
+		case "GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN":
+			return true
+		}
+	}
+	return false
 }
 
 // prepareReasonixTaskStateHome isolates persisted transcripts and leases per
@@ -11106,6 +13879,33 @@ func codexShellAuthorizedCustomEnvNames(customEnv map[string]string) []string {
 	return names
 }
 
+// selectTaskWarmPool returns the daemon's warm session pool only for built-in
+// runtimes on durable workdirs. Custom runtime profile commands (wrappers,
+// version-pinned shims, sandbox launchers) always launch cold so startup
+// wrappers can read per-task variables such as MULTICA_TOKEN and
+// MULTICA_TASK_ID directly from the process environment.
+//
+// Worktree-mode local_directory tasks never pool either, and not only because
+// the reuse is impossible: every turn prepares a fresh env root, so the
+// worktree path in the warm fingerprint never matches a continuation turn and
+// the parked process would never be re-acquired anyway. What the parking does
+// do is keep the provider process alive — app-server and MCP subprocesses
+// included — with its working directory inside the worktree that Finalize is
+// about to remove. Unix tolerates removing a tree underneath a process;
+// Windows does not: the unlink of the process's cwd fails with a sharing
+// violation, `git worktree remove --force` errors out, the removal fallback
+// fails too, and the task is failed after its delivery already succeeded.
+//
+// CLI-backed apps (e.g. Feishu / Lark) activate lazily via `multica app` and
+// the daemon-level shared proxy rather than per-task env sidecars, so agents
+// bound to Feishu remain fully eligible for warm session pooling.
+func selectTaskWarmPool(pool *agent.WarmSessionPool, provider string, usesCustomProfileCommand, worktreeMode bool) *agent.WarmSessionPool {
+	if pool == nil || !agent.SupportsWarmPool(provider) || usesCustomProfileCommand || worktreeMode {
+		return nil
+	}
+	return pool
+}
+
 // configureCodexTaskShellEnvironment writes the managed shell policy only
 // after the task and agent custom environment are fully assembled. This makes
 // the allowlist reflect the child environment that will actually be launched,
@@ -11113,14 +13913,14 @@ func codexShellAuthorizedCustomEnvNames(customEnv map[string]string) []string {
 // credentials.
 // Failure is fatal: launching with an unowned or malformed policy could either
 // drop the task-scoped token again or expose inherited daemon credentials.
-func configureCodexTaskShellEnvironment(provider, codexHome string, inherited []string, agentEnv, agentCustomEnv map[string]string, logger *slog.Logger) error {
+func configureCodexTaskShellEnvironment(provider, codexHome string, inherited []string, agentEnv, agentCustomEnv map[string]string, logger *slog.Logger, extraAuthorizedExplicit ...string) error {
 	if provider != "codex" {
 		return nil
 	}
 	if strings.TrimSpace(codexHome) == "" {
 		return errors.New("configure Codex shell environment: task CODEX_HOME is missing")
 	}
-	authorizedExplicit := codexShellAuthorizedCustomEnvNames(agentCustomEnv)
+	authorizedExplicit := append(codexShellAuthorizedCustomEnvNames(agentCustomEnv), extraAuthorizedExplicit...)
 	includeOnly := execenv.CodexShellEnvAllowlist(inherited, agentEnv, authorizedExplicit)
 	configPath := filepath.Join(codexHome, "config.toml")
 	if err := execenv.EnsureCodexShellEnvPolicyConfig(configPath, includeOnly, logger); err != nil {
@@ -11140,6 +13940,10 @@ func defaultArgsForProvider(cfg Config, provider string) []string {
 		args = cfg.CodebuddyArgs
 	case "qwen":
 		args = cfg.QwenArgs
+	case "droid":
+		args = cfg.DroidArgs
+	case "amp":
+		args = cfg.AmpArgs
 	case "qwenpaw":
 		args = cfg.QwenpawArgs
 	default:

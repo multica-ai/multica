@@ -1,30 +1,37 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { AlertCircle, MoreHorizontal, Pencil, Plus, Server } from "@multica/ui/icons";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useMemo, useState } from "react";
+import {
+  AlertCircle,
+  MoreHorizontal,
+  Pencil,
+  Plus,
+  Server,
+  Trash2,
+} from "@multica/ui/icons";
+import { useQuery } from "@tanstack/react-query";
+import { toast } from "sonner";
 import { useAuthStore } from "@multica/core/auth";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useWorkspacePaths } from "@multica/core/paths";
 import { agentTaskSnapshotOptions } from "@multica/core/agents";
 import { runtimeProfileListOptions } from "@multica/core/runtimes";
-import { runtimeKeys, runtimeListOptions } from "@multica/core/runtimes/queries";
-import { useWSEvent } from "@multica/core/realtime";
+import { runtimeListOptions } from "@multica/core/runtimes/queries";
 import {
   agentListOptions,
   memberListOptions,
 } from "@multica/core/workspace/queries";
-import type { MemberWithUser } from "@multica/core/types";
+import type { AgentRuntime, MemberWithUser } from "@multica/core/types";
 import { Button } from "@multica/ui/components/ui/button";
 import { IconButton } from "@multica/ui/components/common/icon-button";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@multica/ui/components/ui/dropdown-menu";
 import { Skeleton } from "@multica/ui/components/ui/skeleton";
-import { cn } from "@multica/ui/lib/utils";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { CollectionPageState } from "../../layout/collection-page";
 import {
@@ -39,16 +46,19 @@ import {
   ObjectSectionCard,
   ObjectSectionEmpty,
 } from "../../layout/object-page";
-import { AppLink } from "../../navigation";
+import { AppLink, useNavigation } from "../../navigation";
 import { buildWorkloadIndex, RuntimeList } from "./runtime-list";
 import {
   buildRuntimeMachines,
   sharedCustomName,
   type RuntimeMachine,
 } from "./runtime-machines";
+import { DeleteRuntimeDialog } from "./delete-runtime-dialog";
+import { CliRestartSection, cliRestartRuntime } from "./cli-restart-section";
 import { RenameMachineDialog } from "./rename-machine-dialog";
 import { RuntimeProfilesDialog } from "./runtime-profiles-dialog";
 import { pendingRuntimesForProfiles } from "./pending-runtime";
+import { canDeleteRuntime } from "./runtime-permissions";
 import {
   MachineCliSection,
   machineHasCliInfo,
@@ -73,6 +83,8 @@ export interface RuntimeDetailPageProps {
   localMachineName?: string | null;
   localMachineActions?: React.ReactNode;
   hasLocalMachine?: boolean;
+  /** Desktop is matching the local device to its registered runtimes. */
+  identityLoading?: boolean;
   bootstrapping?: boolean;
 }
 
@@ -120,12 +132,13 @@ export function RuntimeDetailPage({
   localMachineName,
   localMachineActions,
   hasLocalMachine,
+  identityLoading,
   bootstrapping,
 }: RuntimeDetailPageProps) {
   const { t } = useT("runtimes");
   const wsId = useWorkspaceId();
   const paths = useWorkspacePaths();
-  const qc = useQueryClient();
+  const navigation = useNavigation();
   const healthLabel = useHealthLabel();
   const currentUserId = useAuthStore((state) => state.user?.id);
   const { data: runtimes = [], isLoading } = useQuery(runtimeListOptions(wsId));
@@ -139,6 +152,12 @@ export function RuntimeDetailPage({
   const machineLocator = decodeRouteParam(runtimeId);
   const [renameOpen, setRenameOpen] = useState(false);
   const [createProfileOpen, setCreateProfileOpen] = useState(false);
+  // Holds the runtime being confirmed so a refetch that changes the machine's
+  // runtime count cannot unmount the dialog mid-confirmation or mid-exit.
+  const [deletingRuntime, setDeletingRuntime] = useState<AgentRuntime | null>(
+    null,
+  );
+  const [deleteOpen, setDeleteOpen] = useState(false);
   const workloadIndex = useMemo(
     () => buildWorkloadIndex(agents, tasks),
     [agents, tasks],
@@ -187,10 +206,6 @@ export function RuntimeDetailPage({
     });
   }, [baseMachine, profileRows]);
   const machine = baseMachine;
-  const handleDaemonEvent = useCallback(() => {
-    qc.invalidateQueries({ queryKey: runtimeKeys.all(wsId) });
-  }, [qc, wsId]);
-  useWSEvent("daemon:register", handleDaemonEvent);
 
   const currentMember = currentUserId
     ? members.find((member) => member.user_id === currentUserId)
@@ -210,6 +225,21 @@ export function RuntimeDetailPage({
       currentName: sharedCustomName(machine.runtimes) ?? "",
     };
   }, [machine, isAdmin, currentUserId]);
+  // Mirrors the row's Delete only when it is unambiguous: one listed runtime,
+  // and not one started from a custom profile, whose row action deletes the
+  // workspace-wide profile instead.
+  const soleRuntime = machineRuntimes.length === 1 ? machineRuntimes[0]! : null;
+  const deleteTarget =
+    soleRuntime &&
+    !soleRuntime.profile_id &&
+    canDeleteRuntime({
+      runtime: soleRuntime,
+      profile: null,
+      isAdmin,
+      userId: currentUserId,
+    })
+      ? soleRuntime
+      : null;
 
   if (
     isQoderLocator(machineLocator, runtimes) ||
@@ -221,9 +251,10 @@ export function RuntimeDetailPage({
 
   const segments = [{ href: paths.runtimes(), label: t(($) => $.page.title) }];
 
-  if (isLoading) {
+  if (isLoading || identityLoading) {
     return (
       <ObjectPage
+        type="runtime"
         layoutId={LAYOUT_ID}
         segments={segments}
         leaf={<Skeleton className="h-4 w-40" />}
@@ -237,6 +268,7 @@ export function RuntimeDetailPage({
   if (!machine) {
     return (
       <ObjectPage
+        type="runtime"
         layoutId={LAYOUT_ID}
         segments={segments}
         leaf={
@@ -269,6 +301,14 @@ export function RuntimeDetailPage({
   const updateRuntime = machineUpdateRuntime(machine, currentUserId, isAdmin);
   const daemonActions = machine.isCurrent ? localMachineActions : null;
   const hasCliInfo = machineHasCliInfo(machine, updateRuntime);
+  const cliRuntime = cliRestartRuntime(machine, currentUserId);
+  const cliInfo = hasCliInfo && (
+    <MachineCliSection
+      machine={machine}
+      currentUserId={currentUserId}
+      canManagePublicRuntimes={isAdmin}
+    />
+  );
   const summary = [
     machine.subtitle,
     machine.cliVersion ? `CLI ${machine.cliVersion}` : null,
@@ -280,6 +320,7 @@ export function RuntimeDetailPage({
   return (
     <>
       <ObjectPage
+        type="runtime"
         layoutId={LAYOUT_ID}
         segments={segments}
         leaf={
@@ -289,13 +330,23 @@ export function RuntimeDetailPage({
           </span>
         }
         actions={
-          renameTarget ? (
-            <MachineActionsMenu onRename={() => setRenameOpen(true)} />
+          renameTarget || deleteTarget ? (
+            <MachineActionsMenu
+              onRename={renameTarget ? () => setRenameOpen(true) : undefined}
+              onDelete={
+                deleteTarget
+                  ? () => {
+                      setDeletingRuntime(deleteTarget);
+                      setDeleteOpen(true);
+                    }
+                  : undefined
+              }
+            />
           ) : undefined
         }
         panel={<MachineProperties machine={machine} members={members} />}
       >
-        <div className={cn(OBJECT_PAGE_BODY, "space-y-8")}>
+        <div className={OBJECT_PAGE_BODY}>
           <ObjectIdentity
             media={<ObjectIconMark icon={Icon} />}
             title={machine.title}
@@ -309,19 +360,22 @@ export function RuntimeDetailPage({
             description={summary}
           />
 
-          {(hasCliInfo || daemonActions) && (
+          {cliRuntime ? (
+            <CliRestartSection
+              key={wsId + ":" + currentUserId + ":" + machine.id}
+              runtime={cliRuntime}
+              name={machine.title}
+              localActions={daemonActions}
+            >
+              {cliInfo}
+            </CliRestartSection>
+          ) : (hasCliInfo || daemonActions) && (
             <ObjectSection
               title={t(($) => $.machine.daemon_title)}
               action={daemonActions}
             >
               {hasCliInfo && (
-                <ObjectSectionCard className="px-3 py-2.5 text-caption">
-                  <MachineCliSection
-                    machine={machine}
-                    currentUserId={currentUserId}
-                    canManagePublicRuntimes={isAdmin}
-                  />
-                </ObjectSectionCard>
+                <ObjectSectionCard className="p-3 text-caption">{cliInfo}</ObjectSectionCard>
               )}
             </ObjectSection>
           )}
@@ -379,10 +433,24 @@ export function RuntimeDetailPage({
           currentName={renameTarget.currentName}
         />
       )}
+      {deletingRuntime && (
+        <DeleteRuntimeDialog
+          open={deleteOpen}
+          onOpenChange={setDeleteOpen}
+          runtime={deletingRuntime}
+          wsId={wsId}
+          onDeleted={() => {
+            setDeleteOpen(false);
+            navigation.replace(paths.runtimes());
+            toast.success(t(($) => $.detail.toast_deleted));
+          }}
+        />
+      )}
       {canAddRuntime && createProfileOpen && (
         <RuntimeProfilesDialog
           wsId={wsId}
           intent="create"
+          daemonId={machine.daemonId ?? undefined}
           machineName={machine.title}
           onClose={() => setCreateProfileOpen(false)}
         />
@@ -391,7 +459,13 @@ export function RuntimeDetailPage({
   );
 }
 
-function MachineActionsMenu({ onRename }: { onRename: () => void }) {
+function MachineActionsMenu({
+  onRename,
+  onDelete,
+}: {
+  onRename?: () => void;
+  onDelete?: () => void;
+}) {
   const { t } = useT("runtimes");
   const { t: tCommon } = useT("common");
   return (
@@ -408,10 +482,19 @@ function MachineActionsMenu({ onRename }: { onRename: () => void }) {
         }
       />
       <DropdownMenuContent align="end" className="w-auto">
-        <DropdownMenuItem onClick={onRename}>
-          <Pencil className="size-3.5" />
-          {t(($) => $.machine.rename)}
-        </DropdownMenuItem>
+        {onRename && (
+          <DropdownMenuItem onClick={onRename}>
+            <Pencil className="size-3.5" />
+            {t(($) => $.machine.rename)}
+          </DropdownMenuItem>
+        )}
+        {onRename && onDelete && <DropdownMenuSeparator />}
+        {onDelete && (
+          <DropdownMenuItem variant="destructive" onClick={onDelete}>
+            <Trash2 className="size-3.5" />
+            {t(($) => $.detail.delete_button)}
+          </DropdownMenuItem>
+        )}
       </DropdownMenuContent>
     </DropdownMenu>
   );
@@ -505,7 +588,7 @@ function PropertiesSkeleton() {
 
 function MachineBodySkeleton() {
   return (
-    <div className={cn(OBJECT_PAGE_BODY, "space-y-8")}>
+    <div className={OBJECT_PAGE_BODY}>
       <div className="flex items-center gap-3">
         <Skeleton className="size-12 rounded-xl" />
         <div className="flex-1 space-y-2">

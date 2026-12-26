@@ -24,7 +24,8 @@ export type FeatureDocsSlug =
   | "autopilots"
   | "agents"
   | "daemon-runtimes"
-  | "issue-wakeups";
+  | "issue-wakeups"
+  | "workspace-docs";
 
 export function featureDocsHref(slug: FeatureDocsSlug, language?: string): string {
   return `https://multica.ai/docs${docsLocalePrefix(language)}/${slug}`;
@@ -206,7 +207,8 @@ export function FeatureIntroCarousel({
       className="w-full max-w-[22.5rem]"
     >
       <div
-        className="flex gap-6 transition-transform duration-300 ease-out motion-reduce:transition-none"
+        // The translated track can overlap the intro actions; only slides receive pointer events.
+        className="pointer-events-none flex gap-6 transition-transform duration-200 ease-ui-out motion-reduce:transition-none"
         style={{ transform: `translateX(calc(${-index} * (100% + 1.5rem)))` }}
       >
         {slides.map((slide, i) => {
@@ -223,11 +225,11 @@ export function FeatureIntroCarousel({
               aria-hidden={!active}
               inert={!active}
               className={cn(
-                "w-full shrink-0 transition-opacity duration-300 motion-reduce:transition-none",
+                "pointer-events-auto w-full shrink-0 transition-opacity duration-200 ease-ui-out motion-reduce:transition-none",
                 active ? "opacity-100" : i === index + 1 ? "opacity-40" : "opacity-0",
               )}
             >
-              <div className="h-full overflow-hidden rounded-xl bg-surface shadow-[var(--menu-shadow)] ring-1 ring-surface-border">
+              <div className="h-full overflow-hidden rounded-xl bg-surface shadow-menu ring-1 ring-surface-border">
                 <div
                   aria-hidden="true"
                   className="flex h-64 items-center justify-center overflow-hidden border-b bg-brand/5 bg-[radial-gradient(var(--border)_1px,transparent_1px)] [background-size:16px_16px] px-5 py-4"
@@ -256,6 +258,7 @@ export function FeatureIntroCarousel({
                 aria-current={i === index ? "true" : undefined}
                 onClick={() => go(i)}
                 className={cn(
+                  // eslint-disable-next-line no-restricted-syntax -- carousel page dots
                   "h-1.5 rounded-full transition-all motion-reduce:transition-none",
                   i === index ? "w-4 bg-foreground" : "w-1.5 bg-muted-foreground/30 hover:bg-muted-foreground/60",
                 )}
@@ -303,7 +306,7 @@ export function IntroArtCard({
   return (
     <div
       className={cn(
-        "w-full rounded-lg bg-surface p-2.5 text-caption shadow-[var(--menu-shadow)] ring-1",
+        "w-full rounded-lg bg-surface p-3 text-caption shadow-menu ring-1",
         highlighted ? "ring-brand" : "ring-surface-border",
         className,
       )}

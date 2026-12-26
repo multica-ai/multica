@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { Plus, Workflow } from "@multica/ui/icons";
 import { useWorkspaceId } from "@multica/core/hooks";
+import { useIssueStatuses } from "@multica/core/issue-statuses";
 import { statusAcceptsHandoff, workflowStep } from "@multica/core/issue-workflows";
 import { useActorName } from "@multica/core/workspace/hooks";
 import type { IssueWorkflow, Project } from "@multica/core/types";
@@ -30,6 +31,7 @@ export function ColumnHandoff({
 }) {
   const { t } = useT("issues");
   const wsId = useWorkspaceId();
+  const catalog = useIssueStatuses(wsId);
   const labelOf = useStatusLabel(wsId);
   const handlerLabel = useStepHandlerLabel(project);
   const { getActorName } = useActorName();
@@ -37,7 +39,7 @@ export function ColumnHandoff({
   const [open, setOpen] = useState(false);
   const sharing = useWorkflowSharing(workflow, project.id);
   const step = workflowStep(workflow, status);
-  if (!step || !statusAcceptsHandoff(status)) return null;
+  if (!step || !statusAcceptsHandoff(status, catalog)) return null;
   const label = handlerLabel(step);
   if (!label && !canEdit) return null;
   const actor = stepHandlerActor(step, project);
@@ -49,7 +51,7 @@ export function ColumnHandoff({
           label ? (
             <button
               type="button"
-              className="inline-flex min-w-0 max-w-32 items-center gap-1 rounded-full border border-surface-border bg-background/70 py-0.5 pl-0.5 pr-2 text-caption transition-colors hover:bg-accent"
+              className="inline-flex min-w-0 max-w-32 items-center gap-1 rounded-md border border-surface-border bg-background/70 py-0.5 pl-0.5 pr-2 text-caption transition-colors hover:bg-accent"
               aria-label={t(($) => $.workflows.hands_off_to, { name: label })}
               title={t(($) => $.workflows.hands_off_to, { name: label })}
             >
@@ -59,7 +61,7 @@ export function ColumnHandoff({
           ) : (
             <button
               type="button"
-              className="inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-caption text-muted-foreground opacity-0 transition-opacity hover:bg-accent hover:text-foreground focus-visible:opacity-100 group-hover/column:opacity-100 data-popup-open:opacity-100"
+              className="inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-caption text-muted-foreground opacity-0 transition-opacity hover:bg-accent hover:text-foreground focus-visible:opacity-100 group-hover/column:opacity-100 data-popup-open:opacity-100"
             >
               <Plus aria-hidden className="size-3" />
               {t(($) => $.workflows.handoff.add)}

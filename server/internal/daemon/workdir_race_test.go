@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/multica-ai/multica/server/internal/daemon/execenv"
+	"github.com/multica-ai/multica/server/internal/util"
 )
 
 // TestHandleTask_DoesNotCallStartTaskItself is the regression guard for
@@ -72,7 +73,7 @@ func TestHandleTask_DoesNotCallStartTaskItself(t *testing.T) {
 		Agent:       &AgentData{Name: "test-agent"},
 	}
 
-	d.handleTask(context.Background(), task, 0)
+	d.handleTask(context.Background(), task, newTestTaskSlot(0))
 
 	if !runnerCalled.Load() {
 		t.Fatal("fake runner was never invoked — handleTask aborted before runner.run, can't assert ordering")
@@ -286,9 +287,10 @@ func TestTaskTempBaseDir(t *testing.T) {
 		if configured {
 			t.Fatal("taskTempBaseDir() marked Windows override as configured")
 		}
-		if got != socketSafeTempBaseDir() {
-			t.Fatalf("taskTempBaseDir() = %q, want platform default %q", got, socketSafeTempBaseDir())
+		if want := util.CanonicalTempDir(); got != want {
+			t.Fatalf("taskTempBaseDir() = %q, want canonical platform default %q", got, want)
 		}
+		t.Run("short-name host temp yields long-name task dir", testTaskTempDirUsesLongNameForShortNameHostTemp)
 		return
 	}
 
@@ -794,7 +796,7 @@ func prepareTimeoutStopsLeaseDuringBlockedStart(t *testing.T, budget time.Durati
 
 // TestHandleTask_KeepsEnvRootActiveAcrossCompletion is the regression guard
 // for issue #3999 race B. After runner.run returns, the in-process active
-// guard installed inside runTask (defer unmarkActiveEnvRoot at the
+// guard installed inside runTask (deferred release at the
 // goroutine's exit) has already fired by the time handleTask calls
 // reportTaskResult and execenv.WriteGCMeta. Without an outer guard at the
 // handleTask level, the GC loop sees a window where the directory has
@@ -848,8 +850,7 @@ func TestHandleTask_KeepsEnvRootActiveAcrossCompletion(t *testing.T) {
 	// isActiveEnvRoot back to false before reportTaskResult fires.
 	d.runner = taskRunnerFunc(func(_ context.Context, tk Task, _ string, _ int, _ *slog.Logger) (TaskResult, error) {
 		predicted := execenv.PredictRootDir(taskRootDirParams(d.cfg.WorkspacesRoot, tk))
-		d.markActiveEnvRoot(predicted)
-		defer d.unmarkActiveEnvRoot(predicted)
+		defer d.markActiveEnvRoot(predicted)()
 		return TaskResult{
 			Status:  "completed",
 			EnvRoot: predicted,
@@ -864,7 +865,7 @@ func TestHandleTask_KeepsEnvRootActiveAcrossCompletion(t *testing.T) {
 		Agent:       &AgentData{Name: "test-agent"},
 	}
 
-	d.handleTask(context.Background(), task, 0)
+	d.handleTask(context.Background(), task, newTestTaskSlot(0))
 
 	if !completeCalled.Load() {
 		t.Fatal("/complete was never hit — handleTask did not reach reportTaskResult")

@@ -2,7 +2,7 @@
   "list": {
     "title": "專案",
     "empty": "還沒有專案",
-    "search_placeholder": "搜尋專案..."
+    "search_placeholder": "搜尋專案…"
   },
   "status": {
     "planned": "計劃中",
@@ -24,7 +24,9 @@
     "resources": "資源",
     "lead": "負責人",
     "no_resources": "尚未新增資源。",
-    "add_resource": "新增資源"
+    "add_resource": "新增資源",
+    "add_description": "新增描述",
+    "progress": "進度"
   },
   "form": {
     "icon_emoji": "圖示（emoji）",
@@ -42,8 +44,8 @@
     "load_failed": "專案載入失敗：{{message}}"
   },
   "actions": {
-    "creating": "建立中...",
-    "saving": "儲存中..."
+    "creating": "建立中…",
+    "saving": "儲存中…"
   },
   "menu": {
     "pin": "固定",
@@ -60,7 +62,28 @@
     "status": "狀態",
     "priority": "優先順序",
     "lead": "負責人",
+    "lead_agent": "對話 Lead Agent",
     "unassigned": "未分配"
+  },
+  "chat": {
+    "tab_chat": "對話",
+    "tab_details": "詳情",
+    "lead_agent": "Lead Agent",
+    "activate_title": "開啟專案對話",
+    "activate_description": "選擇一位 Lead Agent，開啟此專案的專屬 1:1 私密對話。",
+    "activate_picker_title": "選擇 Lead Agent",
+    "swap_picker_title": "切換 Lead Agent",
+    "swap_picker_hint": "切換後歷史對話與專案概覽會完整保留。",
+    "private_note": "此對話僅你本人可見。",
+    "archived_readonly": "專案已封存，對話僅供檢視",
+    "origin_with_lead": "你與 {{name}} 的專屬專案對話。",
+    "starter_plan": "幫我梳理這個專案的目標和下一步計畫",
+    "starter_review": "總結一下目前專案進展和主要卡點",
+    "swap_failed": "切換 Lead Agent 失敗",
+    "swap_blocked_title": "暫時無法切換 Lead Agent",
+    "swap_blocked_unbound_pending": "該 Agent 未綁定執行環境。目前有進行中或排隊中的訊息，請等待完成或停止後再切換，避免未送出的訊息與附件遺失。",
+    "swap_blocked_unbound_unverified": "該 Agent 未綁定執行環境，且暫時無法確認目前是否有排隊中的訊息。請重試同步後再切換，避免未送出的訊息與附件遺失。",
+    "activate_failed": "開啟專案對話失敗"
   },
   "resources": {
     "title": "資源",
@@ -72,7 +95,5 @@
   "runs": {
     "working": "處理中",
     "count": "執行 · {{count}}"
-  },
-  "status.planned": "計劃中",
-  "form.description_placeholder": "這個專案是做什麼的？"
+  }
 }

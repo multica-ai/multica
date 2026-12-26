@@ -79,12 +79,6 @@ VALUES ($1, $2, $3, $4, $5);
 SELECT * FROM plugin_package_file
 WHERE version_id = $1 AND path = $2;
 
--- name: ListPluginPackageFilePaths :many
--- Paths and sizes only: the publisher's file list never needs the bytes.
-SELECT path, size_bytes, sha256 FROM plugin_package_file
-WHERE version_id = $1
-ORDER BY path ASC;
-
 -- name: DeletePluginPackageFilesByPackage :exec
 DELETE FROM plugin_package_file
 WHERE version_id IN (SELECT id FROM plugin_package_version WHERE package_id = $1);
@@ -318,8 +312,11 @@ DELETE FROM plugin_invocation WHERE created_at < $1;
 -- important half: it refuses to overwrite a skill a PERSON created, or one
 -- another installation owns. A plugin claiming a name someone already used must
 -- fail the install loudly, not silently replace their work.
+--
+-- Takes the workspace write fence (see LockWorkspaceForDelete).
 INSERT INTO skill (workspace_id, name, description, content, config, created_by, plugin_installation_id)
-VALUES ($1, $2, $3, $4, '{}'::jsonb, sqlc.narg(created_by), $5)
+SELECT $1, $2, $3, $4, '{}'::jsonb, sqlc.narg(created_by), $5
+WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
 ON CONFLICT (workspace_id, name) DO UPDATE SET
     description = EXCLUDED.description,
     content = EXCLUDED.content,
@@ -327,17 +324,26 @@ ON CONFLICT (workspace_id, name) DO UPDATE SET
 WHERE skill.plugin_installation_id = EXCLUDED.plugin_installation_id
 RETURNING *;
 
--- name: ListPluginSkills :many
-SELECT * FROM skill WHERE plugin_installation_id = $1 ORDER BY name ASC;
+-- name: DeletePluginSkillsByInstallation :many
+-- Returns the deleted ids for DeleteSkillDependents (MUL-11572).
+-- skill has no index on plugin_installation_id. UpsertPluginSkill writes these
+-- rows into the installation's own workspace, so workspace_id reaches them
+-- through skill_workspace_id_name_key instead of a read of every workspace's
+-- skills (MUL-11712).
+DELETE FROM skill
+WHERE workspace_id = @workspace_id AND plugin_installation_id = @plugin_installation_id
+RETURNING id;
 
--- name: DeletePluginSkillsByInstallation :exec
-DELETE FROM skill WHERE plugin_installation_id = $1;
-
--- name: DeletePluginSkillsNotIn :exec
+-- name: DeletePluginSkillsNotIn :many
 -- Upgrade pruning: a skill this installation used to contribute but no longer
 -- declares must go, or a renamed skill leaves its predecessor behind forever.
+-- Returns the deleted ids for DeleteSkillDependents (MUL-11572). Scoped by
+-- workspace_id for the reason given on DeletePluginSkillsByInstallation.
 DELETE FROM skill
-WHERE plugin_installation_id = $1 AND name <> ALL(@keep_names::text[]);
+WHERE workspace_id = @workspace_id
+  AND plugin_installation_id = @plugin_installation_id
+  AND name <> ALL(@keep_names::text[])
+RETURNING id;
 
 -- name: SetPluginMCPApprovals :one
 UPDATE plugin_installation

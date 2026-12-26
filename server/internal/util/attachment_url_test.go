@@ -31,3 +31,37 @@ func TestAttachmentIDFromDownloadURL(t *testing.T) {
 		})
 	}
 }
+
+func TestContentReferencesAttachment(t *testing.T) {
+	const (
+		id    = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
+		other = "11111111-2222-4333-8444-555555555555"
+		ws    = "99999999-8888-4777-8666-555555555555"
+	)
+	object := "/workspaces/" + ws + "/" + id + ".png"
+	tests := []struct {
+		name    string
+		content string
+		urls    []string
+		want    bool
+	}{
+		{name: "relative download path", content: "![a](" + AttachmentDownloadPath(id) + ")", want: true},
+		{name: "absolute download path", content: "!file[a](https://api.example.test" + AttachmentDownloadPath(id) + ")", want: true},
+		{name: "storage address", content: "![a](https://cdn.example.test" + object + ")", want: true},
+		{name: "signed storage address", content: "![a](https://cdn.example.test" + object + "?Signature=old)", want: true},
+		{name: "local upload path", content: "![a](/uploads" + object + ")", want: true},
+		{name: "address not named after the id", content: "![a](https://cdn.example.test/legacy/a.png)", urls: []string{"", "https://cdn.example.test/legacy/a.png"}, want: true},
+		{name: "older signature of a known address", content: "![a](https://cdn.example.test/a.png?Signature=old)", urls: []string{"https://cdn.example.test/a.png?Signature=new"}, want: true},
+		{name: "another attachment", content: "![a](" + AttachmentDownloadPath(other) + ") ![b](/uploads/workspaces/" + ws + "/" + other + ".png)", urls: []string{"https://cdn.example.test" + object}},
+		{name: "id only mentioned", content: "see " + id},
+		{name: "unknown addresses", content: "plain text", urls: []string{"", "?Signature=x"}},
+		{name: "empty body", urls: []string{"https://cdn.example.test/a.png"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := ContentReferencesAttachment(tt.content, id, tt.urls...); got != tt.want {
+				t.Fatalf("ContentReferencesAttachment(%q, %v) = %v, want %v", tt.content, tt.urls, got, tt.want)
+			}
+		})
+	}
+}

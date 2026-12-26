@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/multica-ai/multica/server/internal/events"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -83,13 +84,13 @@ func batchClaimFixture(t *testing.T, ctx context.Context, pool *pgxpool.Pool) (r
 
 	t.Cleanup(func() {
 		c := context.Background()
-		pool.Exec(c, `DELETE FROM agent_task_queue WHERE agent_id IN ($1,$2)`, agent1, agent2)
-		pool.Exec(c, `DELETE FROM issue WHERE workspace_id = $1`, workspaceID)
-		pool.Exec(c, `DELETE FROM agent WHERE id IN ($1,$2)`, agent1, agent2)
-		pool.Exec(c, `DELETE FROM agent_runtime WHERE id IN ($1,$2)`, rt1, rt2)
+		pool.Exec(c, testutil.DeleteTasksWhere(`agent_id IN ($1,$2)`), agent1, agent2)
+		pool.Exec(c, testutil.DeleteIssuesWhere(`workspace_id = $1`), workspaceID)
+		pool.Exec(c, testutil.DeleteAgentsWhere("id IN ($1,$2)"), agent1, agent2)
+		pool.Exec(c, testutil.DeleteRuntimesWhere(`id IN ($1,$2)`), rt1, rt2)
 		pool.Exec(c, `DELETE FROM member WHERE workspace_id = $1 AND user_id = $2`, workspaceID, userID)
-		pool.Exec(c, `DELETE FROM workspace WHERE id = $1`, workspaceID)
-		pool.Exec(c, `DELETE FROM "user" WHERE id = $1`, userID)
+		pool.Exec(c, testutil.DeleteWorkspaceByID, workspaceID)
+		pool.Exec(c, testutil.DeleteUserByID, userID)
 	})
 	return rt1, rt2
 }
@@ -108,7 +109,7 @@ func TestClaimTasksForRuntimes_MultiRuntimeDrain(t *testing.T) {
 	ids := []pgtype.UUID{util.MustParseUUID(rt1), util.MustParseUUID(rt2)}
 
 	// Call 1: one task per agent (agent1→rt1, agent2→rt2) => 2 tasks, one per runtime.
-	got1, err := svc.ClaimTasksForRuntimes(ctx, ids, 5)
+	got1, _, err := svc.ClaimTasksForRuntimes(ctx, ids, 5)
 	if err != nil {
 		t.Fatalf("call1: %v", err)
 	}
@@ -125,7 +126,7 @@ func TestClaimTasksForRuntimes_MultiRuntimeDrain(t *testing.T) {
 
 	// Call 2: agent1 still has a second queued task (different issue, capacity 5);
 	// agent2 is drained => exactly 1 task, on rt1.
-	got2, err := svc.ClaimTasksForRuntimes(ctx, ids, 5)
+	got2, _, err := svc.ClaimTasksForRuntimes(ctx, ids, 5)
 	if err != nil {
 		t.Fatalf("call2: %v", err)
 	}
@@ -137,7 +138,7 @@ func TestClaimTasksForRuntimes_MultiRuntimeDrain(t *testing.T) {
 	}
 
 	// Call 3: everything dispatched => empty.
-	got3, err := svc.ClaimTasksForRuntimes(ctx, ids, 5)
+	got3, _, err := svc.ClaimTasksForRuntimes(ctx, ids, 5)
 	if err != nil {
 		t.Fatalf("call3: %v", err)
 	}
@@ -156,7 +157,7 @@ func TestClaimTasksForRuntimes_MaxTasksCap(t *testing.T) {
 	rt1, rt2 := batchClaimFixture(t, ctx, pool)
 	ids := []pgtype.UUID{util.MustParseUUID(rt1), util.MustParseUUID(rt2)}
 
-	got, err := svc.ClaimTasksForRuntimes(ctx, ids, 1)
+	got, _, err := svc.ClaimTasksForRuntimes(ctx, ids, 1)
 	if err != nil {
 		t.Fatalf("claim: %v", err)
 	}
@@ -211,7 +212,7 @@ func TestClaimTasksForRuntimes_AnyDueRuntimeChecksTheCompleteSet(t *testing.T) {
 		t.Fatalf("precondition due runtimes = %v, want [%s]", due, rt1)
 	}
 
-	claimed, err := svc.ClaimTasksForRuntimes(ctx, ids, 5)
+	claimed, _, err := svc.ClaimTasksForRuntimes(ctx, ids, 5)
 	if err != nil {
 		t.Fatalf("batch claim: %v", err)
 	}
@@ -225,8 +226,8 @@ func TestClaimTasksForRuntimes_AnyDueRuntimeChecksTheCompleteSet(t *testing.T) {
 
 // TestClaimTasksForRuntimes_EmptyReclaimDefersHintForRetry covers the recovery
 // hole where the task hint was previously made inert after one empty UPDATE.
-// A temporarily stale runtime heartbeat is intentionally correlated with a
-// lost claim response: the task remains dispatched, and its hint must become
+// A temporarily offline runtime is intentionally correlated with a lost claim
+// response: the task remains dispatched, and its hint must become
 // due again after the short retry rather than waiting for the 90-second
 // backstop.
 func TestClaimTasksForRuntimes_EmptyReclaimDefersHintForRetry(t *testing.T) {
@@ -257,7 +258,7 @@ func TestClaimTasksForRuntimes_EmptyReclaimDefersHintForRetry(t *testing.T) {
 	}
 	if _, err := pool.Exec(ctx, `
 		UPDATE agent_runtime
-		SET status = 'online', last_seen_at = now() - interval '10 minutes'
+		SET status = 'offline'
 		WHERE id = $1
 	`, rt1); err != nil {
 		t.Fatalf("make runtime temporarily ineligible: %v", err)
@@ -270,10 +271,10 @@ func TestClaimTasksForRuntimes_EmptyReclaimDefersHintForRetry(t *testing.T) {
 		t.Fatalf("precondition due runtimes = %v, want [%s]", due, rt1)
 	}
 
-	if claimed, err := svc.ClaimTasksForRuntimes(ctx, []pgtype.UUID{runtimeID}, 5); err != nil {
+	if claimed, _, err := svc.ClaimTasksForRuntimes(ctx, []pgtype.UUID{runtimeID}, 5); err != nil {
 		t.Fatalf("batch claim: %v", err)
 	} else if len(claimed) != 0 {
-		t.Fatalf("claimed tasks with stale runtime heartbeat: %v", claimed)
+		t.Fatalf("claimed tasks with offline runtime: %v", claimed)
 	}
 	var status string
 	if err := pool.QueryRow(ctx, `SELECT status FROM agent_task_queue WHERE id = $1`, taskID).Scan(&status); err != nil {
@@ -288,8 +289,12 @@ func TestClaimTasksForRuntimes_EmptyReclaimDefersHintForRetry(t *testing.T) {
 		t.Fatalf("read deferred hint: %v", err)
 	}
 	retryAt := time.UnixMilli(int64(score))
-	if retryAt.Before(now.Add(ReclaimCheckRetryInterval)) || retryAt.After(time.Now().Add(ReclaimCheckRetryInterval+time.Second)) {
-		t.Fatalf("retry hint = %v, want approximately one retry interval after the check", retryAt)
+	// MarkChecked stores Unix milliseconds. A fast reclaim can complete in
+	// the same millisecond as now, losing its sub-millisecond fraction.
+	earliest := now.Add(ReclaimCheckRetryInterval).Truncate(time.Millisecond)
+	latest := time.Now().Add(ReclaimCheckRetryInterval + time.Second).Truncate(time.Millisecond)
+	if retryAt.Before(earliest) || retryAt.After(latest) {
+		t.Fatalf("retry hint = %v, want between %v and %v", retryAt, earliest, latest)
 	}
 	if due := svc.ReclaimCheck.DueRuntimeIDs(ctx, []string{rt1}, retryAt.Add(-time.Millisecond)); len(due) != 0 {
 		t.Fatalf("hint retriggered before retry deadline: %v", due)
@@ -305,11 +310,11 @@ func TestClaimTasksForRuntimes_EmptyInputs(t *testing.T) {
 	pool := newTaskClaimRacePool(t)
 	svc := NewTaskService(db.New(pool), pool, nil, events.New())
 
-	if got, err := svc.ClaimTasksForRuntimes(ctx, nil, 5); err != nil || got != nil {
+	if got, _, err := svc.ClaimTasksForRuntimes(ctx, nil, 5); err != nil || got != nil {
 		t.Fatalf("nil runtimes: got=%v err=%v, want nil,nil", got, err)
 	}
 	rt1, _ := batchClaimFixture(t, ctx, pool)
-	if got, err := svc.ClaimTasksForRuntimes(ctx, []pgtype.UUID{util.MustParseUUID(rt1)}, 0); err != nil || got != nil {
+	if got, _, err := svc.ClaimTasksForRuntimes(ctx, []pgtype.UUID{util.MustParseUUID(rt1)}, 0); err != nil || got != nil {
 		t.Fatalf("maxTasks=0: got=%v err=%v, want nil,nil", got, err)
 	}
 }

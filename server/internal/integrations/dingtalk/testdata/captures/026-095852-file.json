@@ -1,0 +1,23 @@
+{
+  "chatbotCorpId": "<chatbotCorpId-1>",
+  "chatbotUserId": "<chatbotUserId-1>",
+  "content": {
+    "downloadCode": "<downloadCode-15>",
+    "fileId": "<fileId-3>",
+    "fileName": "speech.mp3",
+    "spaceId": "<spaceId-1>"
+  },
+  "conversationId": "<conversationId-1>",
+  "conversationType": "1",
+  "createAt": 1796147932163,
+  "isAdmin": true,
+  "msgId": "<msgId-28>",
+  "msgtype": "file",
+  "openThreadId": "<conversationId-1>",
+  "robotCode": "<robotCode-1>",
+  "senderCorpId": "<chatbotCorpId-1>",
+  "senderId": "<senderId-1>",
+  "senderNick": "Alice",
+  "senderPlatform": "Mac",
+  "senderStaffId": "<senderStaffId-1>"
+}

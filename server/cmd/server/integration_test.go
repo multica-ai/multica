@@ -10,17 +10,21 @@ import (
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/gorilla/websocket"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/redis/go-redis/v9"
 
 	"github.com/multica-ai/multica/server/internal/analytics"
 	"github.com/multica-ai/multica/server/internal/auth"
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/realtime"
+	"github.com/multica-ai/multica/server/internal/service"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -30,7 +34,21 @@ var (
 	testToken       string
 	testUserID      string
 	testWorkspaceID string
+
+	integrationSentCodesMu sync.Mutex
+	integrationSentCodes   = map[string]string{}
 )
+
+func lastIntegrationSentCode(t *testing.T, email string) string {
+	t.Helper()
+	integrationSentCodesMu.Lock()
+	code := integrationSentCodes[strings.ToLower(strings.TrimSpace(email))]
+	integrationSentCodesMu.Unlock()
+	if code == "" {
+		t.Fatalf("no verification code captured for %s", email)
+	}
+	return code
+}
 
 // jwtSecret is resolved at runtime via auth.JWTSecret() so it respects
 // the JWT_SECRET env var (set in .env) and stays in sync with the server.
@@ -74,7 +92,16 @@ func TestMain(m *testing.M) {
 	registerListeners(bus, hub)
 	// Same wiring as main.go: HTTP writes through the test server log activity.
 	registerActivityListeners(bus, db.New(pool))
-	router := NewRouter(pool, hub, bus, analytics.NoopClient{}, nil)
+	emailSvc := service.NewEmailService()
+	emailSvc.SetVerificationCodeSender(func(to, code string) error {
+		integrationSentCodesMu.Lock()
+		integrationSentCodes[strings.ToLower(strings.TrimSpace(to))] = code
+		integrationSentCodesMu.Unlock()
+		return nil
+	})
+	router, _ := NewRouterWithOptions(pool, hub, bus, analytics.NoopClient{}, nil, RouterOptions{
+		EmailService: emailSvc,
+	})
 	testServer = httptest.NewServer(router)
 
 	// Generate a JWT token directly for the test user
@@ -158,10 +185,10 @@ func setupIntegrationTestFixture(ctx context.Context, pool *pgxpool.Pool) (strin
 }
 
 func cleanupIntegrationTestFixture(ctx context.Context, pool *pgxpool.Pool) error {
-	if _, err := pool.Exec(ctx, `DELETE FROM workspace WHERE slug = $1`, integrationTestWorkspaceSlug); err != nil {
+	if _, err := pool.Exec(ctx, testutil.DeleteWorkspaceBySlug, integrationTestWorkspaceSlug); err != nil {
 		return err
 	}
-	if _, err := pool.Exec(ctx, `DELETE FROM "user" WHERE email = $1`, integrationTestEmail); err != nil {
+	if _, err := pool.Exec(ctx, testutil.DeleteUserByEmail, integrationTestEmail); err != nil {
 		return err
 	}
 	return nil
@@ -298,12 +325,12 @@ func TestSendCodeAndVerify(t *testing.T) {
 				for rows.Next() {
 					var wsID string
 					if rows.Scan(&wsID) == nil {
-						testPool.Exec(ctx, `DELETE FROM workspace WHERE id = $1`, wsID)
+						testPool.Exec(ctx, testutil.DeleteWorkspaceByID, wsID)
 					}
 				}
 			}
 		}
-		testPool.Exec(ctx, `DELETE FROM "user" WHERE email = $1`, email)
+		testPool.Exec(ctx, testutil.DeleteUserByEmail, email)
 	})
 
 	// Step 1: Send code
@@ -317,12 +344,19 @@ func TestSendCodeAndVerify(t *testing.T) {
 	}
 	resp.Body.Close()
 
-	// Read code from DB
-	var code string
-	err = testPool.QueryRow(ctx, `SELECT code FROM verification_code WHERE email = $1 ORDER BY created_at DESC LIMIT 1`, email).Scan(&code)
+	// Confirm plaintext code is not stored in DB and read delivered code from email hook.
+	var storedCode, storedHash string
+	err = testPool.QueryRow(ctx, `SELECT code, code_hash FROM verification_code WHERE email = $1 ORDER BY created_at DESC LIMIT 1`, email).Scan(&storedCode, &storedHash)
 	if err != nil {
-		t.Fatalf("failed to read code from DB: %v", err)
+		t.Fatalf("failed to read code row from DB: %v", err)
 	}
+	if storedCode != "" {
+		t.Fatalf("expected empty plaintext code column in DB, got %q", storedCode)
+	}
+	if storedHash == "" {
+		t.Fatal("expected non-empty code_hash in DB")
+	}
+	code := lastIntegrationSentCode(t, email)
 
 	// Step 2: Verify code
 	body, _ = json.Marshal(map[string]string{"email": email, "code": code})
@@ -370,10 +404,10 @@ func TestVerifyCodeNewUserHasNoWorkspace(t *testing.T) {
 
 	t.Cleanup(func() {
 		testPool.Exec(ctx, `DELETE FROM verification_code WHERE email = $1`, email)
-		testPool.Exec(ctx, `DELETE FROM "user" WHERE email = $1`, email)
+		testPool.Exec(ctx, testutil.DeleteUserByEmail, email)
 	})
 
-	testPool.Exec(ctx, `DELETE FROM "user" WHERE email = $1`, email)
+	testPool.Exec(ctx, testutil.DeleteUserByEmail, email)
 
 	// Send code
 	body, _ := json.Marshal(map[string]string{"email": email})
@@ -383,12 +417,19 @@ func TestVerifyCodeNewUserHasNoWorkspace(t *testing.T) {
 	}
 	resp.Body.Close()
 
-	// Read code from DB
-	var code string
-	err = testPool.QueryRow(ctx, `SELECT code FROM verification_code WHERE email = $1 ORDER BY created_at DESC LIMIT 1`, email).Scan(&code)
+	// Confirm plaintext code is not stored in DB and read delivered code from email hook.
+	var storedCode, storedHash string
+	err = testPool.QueryRow(ctx, `SELECT code, code_hash FROM verification_code WHERE email = $1 ORDER BY created_at DESC LIMIT 1`, email).Scan(&storedCode, &storedHash)
 	if err != nil {
-		t.Fatalf("failed to read code from DB: %v", err)
+		t.Fatalf("failed to read code row from DB: %v", err)
 	}
+	if storedCode != "" {
+		t.Fatalf("expected empty plaintext code column in DB, got %q", storedCode)
+	}
+	if storedHash == "" {
+		t.Fatal("expected non-empty code_hash in DB")
+	}
+	code := lastIntegrationSentCode(t, email)
 
 	// Verify code
 	body, _ = json.Marshal(map[string]string{"email": email, "code": code})
@@ -426,6 +467,49 @@ func TestVerifyCodeNewUserHasNoWorkspace(t *testing.T) {
 
 	if len(workspaces) != 0 {
 		t.Fatalf("expected 0 workspaces for new user, got %d", len(workspaces))
+	}
+}
+
+func TestAuthRoutesFailClosedWhenRedisUnavailable(t *testing.T) {
+	brokenRedis := redis.NewClient(&redis.Options{
+		Addr:        "127.0.0.1:1",
+		DialTimeout: 50 * time.Millisecond,
+		ReadTimeout: 50 * time.Millisecond,
+		MaxRetries:  0,
+	})
+	defer brokenRedis.Close()
+
+	hub := realtime.NewHub()
+	go hub.Run()
+	bus := events.New()
+	emailSvc := service.NewEmailService()
+	emailSvc.SetVerificationCodeSender(func(to, code string) error { return nil })
+
+	router, _ := NewRouterWithOptions(testPool, hub, bus, analytics.NoopClient{}, brokenRedis, RouterOptions{
+		EmailService: emailSvc,
+	})
+	srv := httptest.NewServer(router)
+	defer srv.Close()
+
+	for _, tc := range []struct {
+		path    string
+		payload map[string]string
+	}{
+		{"/auth/send-code", map[string]string{"email": "redis-down@multica.ai"}},
+		{"/auth/verify-code", map[string]string{"email": "redis-down@multica.ai", "code": "123456"}},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			body, _ := json.Marshal(tc.payload)
+			resp, err := http.Post(srv.URL+tc.path, "application/json", bytes.NewReader(body))
+			if err != nil {
+				t.Fatalf("POST %s failed: %v", tc.path, err)
+			}
+			defer resp.Body.Close()
+			if resp.StatusCode != http.StatusServiceUnavailable {
+				respBody, _ := io.ReadAll(resp.Body)
+				t.Fatalf("POST %s with unavailable Redis: expected 503, got %d: %s", tc.path, resp.StatusCode, respBody)
+			}
+		})
 	}
 }
 
@@ -739,7 +823,7 @@ func TestDeleteWorkspaceRequiresOwner(t *testing.T) {
 
 	const slug = "integration-tests-delete-403"
 	// Best-effort cleanup from any prior run.
-	_, _ = testPool.Exec(ctx, `DELETE FROM workspace WHERE slug = $1`, slug)
+	_, _ = testPool.Exec(ctx, testutil.DeleteWorkspaceBySlug, slug)
 
 	var wsID string
 	if err := testPool.QueryRow(ctx, `
@@ -750,7 +834,7 @@ func TestDeleteWorkspaceRequiresOwner(t *testing.T) {
 		t.Fatalf("create workspace: %v", err)
 	}
 	t.Cleanup(func() {
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM workspace WHERE id = $1`, wsID)
+		_, _ = testPool.Exec(context.Background(), testutil.DeleteWorkspaceByID, wsID)
 	})
 
 	if _, err := testPool.Exec(ctx, `
@@ -834,7 +918,7 @@ INSERT INTO member (workspace_id, user_id, role) VALUES ($1, $2, 'member')
 	}
 	t.Cleanup(func() {
 		_, _ = testPool.Exec(context.Background(), `DELETE FROM member WHERE workspace_id = $1 AND user_id = $2`, testWorkspaceID, memberUserID)
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM "user" WHERE id = $1`, memberUserID)
+		_, _ = testPool.Exec(context.Background(), testutil.DeleteUserByID, memberUserID)
 	})
 	memberToken, err := generateTestJWT(memberUserID, "dingtalk-groups-member@example.test", "DingTalk group member")
 	if err != nil {
@@ -959,7 +1043,7 @@ RETURNING id
 		t.Fatalf("create private Agent: %v", err)
 	}
 	t.Cleanup(func() {
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM agent WHERE id = $1`, privateAgentID)
+		_, _ = testPool.Exec(context.Background(), testutil.DeleteAgentByID, privateAgentID)
 	})
 	req, err = http.NewRequest(http.MethodGet, testServer.URL+"/api/agents/"+privateAgentID+"/dingtalk/groups", nil)
 	if err != nil {
@@ -1087,7 +1171,7 @@ func seedArchivedFixtureIssue(t *testing.T, title string) string {
 		t.Fatalf("failed to seed issue: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1`, issueID)
+		testPool.Exec(context.Background(), testutil.DeleteIssueByID, issueID)
 	})
 	return issueID
 }
@@ -1391,7 +1475,7 @@ func TestInboxUnreadSummaryDedupesByIssue(t *testing.T) {
 	}
 	// Deleting the issue cascades to its inbox_item rows (FK ON DELETE CASCADE).
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1`, issueID)
+		testPool.Exec(context.Background(), testutil.DeleteIssueByID, issueID)
 	})
 
 	// Older sibling stays unread; newer sibling is read (the one "opening the

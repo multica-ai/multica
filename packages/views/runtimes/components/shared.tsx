@@ -7,19 +7,11 @@ import {
   WifiOff,
   type IconComponent,
 } from "@multica/ui/icons";
-import { Badge } from "@multica/ui/components/ui/badge";
+import { Badge, type BadgeProps } from "@multica/ui/components/ui/badge";
 import type { RuntimeHealth } from "@multica/core/runtimes";
 import { ProviderLogo } from "./provider-logo";
 import type { RuntimeMachine } from "./runtime-machines";
 import { useT } from "../../i18n";
-
-export function RuntimeModeIcon({ mode }: { mode: string }) {
-  return mode === "cloud" ? (
-    <Cloud className="h-3.5 w-3.5" />
-  ) : (
-    <Monitor className="h-3.5 w-3.5" />
-  );
-}
 
 export function machineIcon(
   machine: Pick<RuntimeMachine, "isCurrent" | "section">,
@@ -57,27 +49,19 @@ export function ProviderIconStack({ providers }: { providers: string[] }) {
   );
 }
 
-// Compact provider tag: small logo square + provider name. Used in dense
-// list rows to identify which CLI / model provider a runtime is wired to.
-export function ProviderChip({ provider }: { provider: string }) {
-  return (
-    <span className="inline-flex items-center gap-1 rounded-md border bg-muted/40 px-1.5 py-0.5 text-caption font-medium text-muted-foreground">
-      <ProviderLogo provider={provider} className="h-3 w-3" />
-      <span className="capitalize">{provider}</span>
-    </span>
-  );
-}
-
 // Maps each derived 4-state runtime health to a semantic colour class.
 // The mapping intentionally reuses our existing tokens (success/warning/
 // muted-foreground/destructive) instead of introducing runtime-specific
 // colours — keeps the palette small and consistent with Skills.
 // Labels flow through useT — see useHealthLabel below.
-const HEALTH_VISUAL: Record<RuntimeHealth, { dot: string; tone: string }> = {
-  online: { dot: "bg-success", tone: "bg-success/10 text-success" },
-  recently_lost: { dot: "bg-warning", tone: "bg-warning/10 text-warning" },
-  offline: { dot: "bg-muted-foreground/40", tone: "bg-muted text-muted-foreground" },
-  long_offline: { dot: "bg-destructive", tone: "bg-destructive/10 text-destructive" },
+const HEALTH_VISUAL: Record<
+  RuntimeHealth,
+  { dot: string; badgeVariant: BadgeProps["variant"] }
+> = {
+  online: { dot: "bg-success", badgeVariant: "success" },
+  recently_lost: { dot: "bg-warning", badgeVariant: "warning" },
+  offline: { dot: "bg-muted-foreground/40", badgeVariant: "neutral" },
+  long_offline: { dot: "bg-destructive", badgeVariant: "destructive" },
 };
 
 export function HealthDot({
@@ -166,48 +150,12 @@ export function HealthBadge({
 }) {
   const labelOf = useHealthLabel();
   if (health === "loading") {
-    return (
-      <Badge variant="secondary" className="bg-muted text-muted-foreground">
-        —
-      </Badge>
-    );
+    return <Badge variant="neutral">—</Badge>;
   }
-  const v = HEALTH_VISUAL[health];
   return (
-    <Badge variant="secondary" className={v.tone}>
-      <span className={`h-1.5 w-1.5 rounded-full ${v.dot}`} />
+    <Badge variant={HEALTH_VISUAL[health].badgeVariant} dot>
       {labelOf(health)}
     </Badge>
-  );
-}
-
-export function InfoField({
-  label,
-  value,
-  mono,
-}: {
-  label: string;
-  value: string;
-  mono?: boolean;
-}) {
-  return (
-    <div>
-      <div className="text-caption text-muted-foreground">{label}</div>
-      <div
-        className={`mt-0.5 text-body truncate ${mono ? "font-mono text-caption" : ""}`}
-      >
-        {value}
-      </div>
-    </div>
-  );
-}
-
-export function TokenCard({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="rounded-lg border px-3 py-2">
-      <div className="text-caption text-muted-foreground">{label}</div>
-      <div className="mt-0.5 text-body font-semibold tabular-nums">{value}</div>
-    </div>
   );
 }
 

@@ -9,6 +9,8 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+
+	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
 // TestLabelCRUD exercises label create/list/get/update/delete.
@@ -662,7 +664,7 @@ func createOtherTestWorkspace(t *testing.T) string {
 		t.Fatalf("add member to other workspace: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM workspace WHERE id = $1`, wsID)
+		testPool.Exec(context.Background(), testutil.DeleteWorkspaceByID, wsID)
 	})
 	return wsID
 }

@@ -14,7 +14,7 @@
  * to derive a scalar count — re-rendering the tab layout only when the
  * number actually changes (TQ compares select output with Object.is).
  *
- * Behavioral parity (apps/mobile/CLAUDE.md "Counts and visibility must agree"):
+ * Behavioral parity:
  * the N rendered here MUST equal the N web shows for the same user/workspace.
  */
 import { useQuery } from "@tanstack/react-query";
@@ -35,9 +35,8 @@ import { chatSessionsOptions } from "@/data/queries/chat";
  *
  * The lookup mirrors `unreadCountForWorkspace` in
  * packages/core/inbox/queries.ts rather than importing it — that module pulls
- * in core's API client, which mobile does not use (same reason
- * `deduplicateInboxItems` is mirrored into lib/inbox-display.ts). A workspace
- * with nothing unread is absent from the response, so a missing entry is zero.
+ * in core's API client, which mobile does not use. A workspace with nothing
+ * unread is absent from the response, so a missing entry is zero.
  */
 export function useInboxUnreadCount(wsId: string | null | undefined): number {
   const { data } = useQuery({

@@ -1,6 +1,7 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, act, waitFor } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, QueryObserver } from "@tanstack/react-query";
+import { childIssuesOptions, issueKeys } from "@multica/core/issues/queries";
 import { SwimLaneView } from "./swimlane-view";
 import { IssueContextMenuProvider } from "../actions";
 import { ScrollRestorationProvider } from "../../platform";
@@ -15,6 +16,9 @@ import enIssues from "../../locales/en/issues.json";
 
 const TEST_RESOURCES = { en: { common: enCommon, issues: enIssues } };
 
+const mockToastInfo = vi.hoisted(() => vi.fn());
+vi.mock("sonner", () => ({ toast: { info: mockToastInfo } }));
+
 // Mock hooks
 vi.mock("@multica/core/hooks", () => ({
   useWorkspaceId: () => "ws-1",
@@ -25,16 +29,19 @@ vi.mock("@multica/core/hooks", () => ({
 const mockListChildrenByParents = vi.hoisted(() =>
   vi.fn().mockResolvedValue({ issues: [] }),
 );
+const mockListChildIssues = vi.hoisted(() => vi.fn());
 const mockGetAgentTaskSnapshot = vi.hoisted(() =>
   vi.fn().mockResolvedValue([]),
 );
 vi.mock("@multica/core/api", () => ({
   api: {
     listChildrenByParents: mockListChildrenByParents,
+    listChildIssues: mockListChildIssues,
     getAgentTaskSnapshot: mockGetAgentTaskSnapshot,
   },
   getApi: () => ({
     listChildrenByParents: mockListChildrenByParents,
+    listChildIssues: mockListChildIssues,
     getAgentTaskSnapshot: mockGetAgentTaskSnapshot,
   }),
   setApiInstance: vi.fn(),
@@ -112,8 +119,8 @@ type SwimlaneGroupingMock = "parent" | "project" | "assignee";
 // flip grouping must set both `swimlaneGrouping` and the matching slice
 // in `swimlaneOrders` / `collapsedSwimlanes`.
 const mockViewState: {
-  sortBy: "position";
-  sortDirection: "asc";
+  sortBy: "position" | "updated_at";
+  sortDirection: "asc" | "desc";
   cardProperties: Record<string, boolean>;
   swimlaneGrouping: SwimlaneGroupingMock;
   swimlaneOrders: Record<SwimlaneGroupingMock, string[]>;
@@ -225,15 +232,19 @@ vi.mock("@dnd-kit/utilities", () => ({
 // nothing (and throws on its resize plumbing). Render every lane inline so the
 // virtualized swimlane exposes its lanes/cells/cards to the DOM, matching the
 // non-virtualized behavior these tests assert.
+const mockVirtuosoLocation = vi.hoisted(() => vi.fn());
 vi.mock("react-virtuoso", () => ({
-  Virtuoso: ({ data, itemContent, components }: any) => (
-    <div data-testid="virtuoso-mock">
-      {(data ?? []).map((item: any, i: number) => (
-        <div key={i}>{itemContent(i, item)}</div>
-      ))}
-      {components?.Footer ? <components.Footer /> : null}
-    </div>
-  ),
+  Virtuoso: ({ data, itemContent, components, initialTopMostItemIndex }: any) => {
+    mockVirtuosoLocation(initialTopMostItemIndex);
+    return (
+      <div data-testid="virtuoso-mock">
+        {(data ?? []).map((item: any, i: number) => (
+          <div key={i}>{itemContent(i, item)}</div>
+        ))}
+        {components?.Footer ? <components.Footer /> : null}
+      </div>
+    );
+  },
 }));
 
 const mockIssues: Issue[] = [
@@ -344,6 +355,7 @@ function makeServerBranches(
     total: issues.length,
     isLoading: false,
     isRefreshing: false,
+    isTotalKnown: true,
     isError: false,
     hasMoreGroups: false,
     isLoadingMoreGroups: false,
@@ -352,10 +364,12 @@ function makeServerBranches(
   };
 }
 
-function renderWithI18n(ui: React.ReactNode) {
-  const qc = new QueryClient({
+function renderWithI18n(
+  ui: React.ReactNode,
+  qc = new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: 0 } },
-  });
+  }),
+) {
   return render(
     <QueryClientProvider client={qc}>
       <I18nProvider resources={TEST_RESOURCES} locale="en">
@@ -790,7 +804,7 @@ describe("SwimLaneView", () => {
 
     const links = screen.getAllByRole("link", { name: "Open parent issue" });
     expect(links).toHaveLength(1);
-    expect(links[0]).toHaveAttribute("href", expect.stringContaining("parent-1"));
+    expect(links[0]).toHaveAttribute("href", "/acme/issues/PROJ-1");
   });
 
   it("calls onMoveIssue on drag-and-drop end", () => {
@@ -876,6 +890,58 @@ describe("SwimLaneView", () => {
     );
     // Moving lanes within Unstarted must preserve the concrete Backlog key.
     expect(mockOnMoveIssue.mock.calls[0]![1]).toHaveProperty("status", "todo");
+  });
+
+  describe("when cells are not in manual order", () => {
+    // Shown newest first, so the in-progress cell reads a, b: positions 20, 10.
+    const sortedIssues: Issue[] = [
+      { id: "a", status: "in_progress", position: 20, updated_at: "2026-01-04T00:00:00Z" },
+      { id: "b", status: "in_progress", position: 10, updated_at: "2026-01-03T00:00:00Z" },
+      { id: "moved", status: "todo", position: 15, updated_at: "2026-01-02T00:00:00Z" },
+      { id: "todo-2", status: "todo", position: 5, updated_at: "2026-01-01T00:00:00Z" },
+    ].map((fields) => ({ ...mockIssues[2]!, ...fields }) as Issue);
+
+    beforeEach(() => {
+      mockViewState.sortBy = "updated_at";
+      mockViewState.sortDirection = "desc";
+    });
+    afterEach(() => {
+      mockViewState.sortBy = "position";
+      mockViewState.sortDirection = "asc";
+    });
+
+    it("leaves the manual order alone when a card is dropped in its own cell", () => {
+      const mockOnMoveIssue = vi.fn();
+      renderWithI18n(<SwimLaneView issues={sortedIssues} onMoveIssue={mockOnMoveIssue} />);
+
+      act(() => lastOnDragEnd({ active: { id: "moved" }, over: { id: "todo-2" } }));
+
+      expect(mockOnMoveIssue).not.toHaveBeenCalled();
+      expect(mockToastInfo).toHaveBeenCalledWith(
+        enIssues.board.manual_reorder_hint,
+        expect.anything(),
+      );
+    });
+
+    it("changes the status and keeps the position, with anchors in manual order", () => {
+      const mockOnMoveIssue = vi.fn();
+      renderWithI18n(<SwimLaneView issues={sortedIssues} onMoveIssue={mockOnMoveIssue} />);
+
+      // Between a (20) and b (10) the anchors run backwards, and the server
+      // rejects the whole move.
+      act(() => lastOnDragOver({ active: { id: "moved" }, over: { id: "b" } }));
+      act(() =>
+        lastOnDragEnd({ active: { id: "moved" }, over: { id: "swim:parent:none:in_progress" } }),
+      );
+
+      expect(mockOnMoveIssue).toHaveBeenCalledTimes(1);
+      expect(mockOnMoveIssue.mock.calls[0]![1]).toMatchObject({
+        status: "in_progress",
+        position: 15,
+        before_id: null,
+        after_id: "a",
+      });
+    });
   });
 
   const multiParentIssues: Issue[] = [
@@ -1390,6 +1456,23 @@ describe("SwimLaneView", () => {
     expect(calledIds.sort()).toEqual(["parent-1", "parent-2"].sort());
   });
 
+  it("keeps the sub-issues of a parent open in a peek when its list is refetched", async () => {
+    const children = multiParentIssues.filter((issue) => issue.parent_issue_id === "parent-1");
+    mockListChildIssues.mockResolvedValue({ issues: children });
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const peek = new QueryObserver(qc, childIssuesOptions("ws-1", "parent-1"));
+    const close = peek.subscribe(() => {});
+    renderWithI18n(<SwimLaneView issues={multiParentIssues} onMoveIssue={vi.fn()} />, qc);
+    await waitFor(() => expect(peek.getCurrentResult().data).toEqual(children));
+
+    await act(() => qc.invalidateQueries({ queryKey: issueKeys.children("ws-1", "parent-1") }));
+
+    expect(children).not.toHaveLength(0);
+    expect(mockListChildIssues).toHaveBeenCalledTimes(2);
+    expect(peek.getCurrentResult().data).toEqual(children);
+    close();
+  });
+
   it("does not fire listChildrenByParents when there are no parent lanes", async () => {
     // All issues are top-level — no parent lanes, no batch request.
     const flatIssues = mockIssues.filter((i) => i.parent_issue_id === null);
@@ -1657,7 +1740,7 @@ describe("SwimLaneView", () => {
     });
   });
 
-  it("filters batch-fetched children using API-derived running issue ids", async () => {
+  it.each([false, true])("filters batch-fetched children by agent activity (idle=%s)", async (idle) => {
     mockViewState.swimlaneGrouping = "parent";
 
     const grandparent: Issue = {
@@ -1733,7 +1816,9 @@ describe("SwimLaneView", () => {
           priorityFilters: [],
           assigneeFilters: [],
           includeNoAssignee: false,
-          agentRunningFilter: true,
+          agentRunningFilter: !idle,
+          agentIdleFilter: idle,
+          activeIssueIds: new Set(["gc-running"]),
           runningIssueIds: new Set(["gc-running"]),
           creatorFilters: [],
           projectFilters: [],
@@ -1750,8 +1835,8 @@ describe("SwimLaneView", () => {
     });
 
     await waitFor(() => {
-      expect(screen.getByText("Running Child")).toBeInTheDocument();
-      expect(screen.queryByText("Non-running Child")).toBeNull();
+      expect(screen.getByText(idle ? "Non-running Child" : "Running Child")).toBeInTheDocument();
+      expect(screen.queryByText(idle ? "Running Child" : "Non-running Child")).toBeNull();
     });
   });
 
@@ -1886,6 +1971,16 @@ describe("SwimLaneView", () => {
 
 describe("SwimLaneView tab-session scroll restoration (MUL-4741)", () => {
   it("registers the outer scroller for memento capture and restores the saved offset at attach", () => {
+    const rect = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect");
+    rect.mockImplementation(function (this: HTMLElement) {
+      const scroller = this.closest<HTMLElement>('[data-tab-scroll-root="swimlane"]');
+      return {
+        top: scroller && this !== scroller ? 176 - scroller.scrollTop : 100,
+        left: 0, right: 800, bottom: 800, width: 800, height: 700,
+        x: 0, y: 100, toJSON: () => ({}),
+      };
+    });
+    mockVirtuosoLocation.mockClear();
     const adapter = {
       get: (key: string) =>
         key === "swimlane" ? { top: 240, height: 2000 } : undefined,
@@ -1914,5 +2009,9 @@ describe("SwimLaneView tab-session scroll restoration (MUL-4741)", () => {
     // Restore side: the ref-attach assignment applies the saved offset
     // before first paint (jsdom has no layout, so no clamping applies).
     expect(scroller!.scrollTop).toBe(240);
+    // The virtualizer's item offset excludes the 76px of padding/header
+    // above its list, so the outer scroller also lands at 240 in Chromium.
+    expect(mockVirtuosoLocation).toHaveBeenLastCalledWith({ index: 0, offset: 164 });
+    rect.mockRestore();
   });
 });

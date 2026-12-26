@@ -1,0 +1,5 @@
+ALTER TABLE "user"
+    ADD COLUMN IF NOT EXISTS github_user_id BIGINT,
+    ADD COLUMN IF NOT EXISTS github_login TEXT,
+    ADD COLUMN IF NOT EXISTS git_name TEXT,
+    ADD COLUMN IF NOT EXISTS git_email TEXT;

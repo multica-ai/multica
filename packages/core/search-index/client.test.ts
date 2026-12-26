@@ -80,6 +80,12 @@ describe("LocalSearchIndexClient", () => {
     expect(request).toMatchObject({ type: "search", kind: "issues", params: { q: "needle", limit: 5, include_closed: true } });
     worker.deliver({ type: "search-result", id: (request as { id: number }).id, result: { issues: [] } });
     expect(await pending).toEqual({ issues: [] });
+
+    const litePending = client.searchIssuesLite({ q: "needle", limit: 5, include_closed: true });
+    const liteReq = worker.posted.at(-1);
+    expect(liteReq).toMatchObject({ type: "search", kind: "issues-lite", params: { q: "needle", limit: 5, include_closed: true } });
+    worker.deliver({ type: "search-result", id: (liteReq as { id: number }).id, result: { issues: [] } });
+    expect(await litePending).toEqual({ issues: [] });
   });
 
   it("gives up on a slow search so the caller can ask the server", async () => {
@@ -108,6 +114,31 @@ describe("LocalSearchIndexClient", () => {
     expect(client.isServing()).toBe(false);
   });
 
+  it("tells the worker when the workspace's issue prefix changes", () => {
+    const worker = fakeChannel();
+    const client = new LocalSearchIndexClient(fakeApi, () => worker.channel);
+    client.attach({ ...target, issuePrefix: "LRO" });
+    client.attach({ ...target, issuePrefix: "LRO" });
+    client.attach({ ...target, issuePrefix: "AIWORK" });
+    expect(worker.posted).toEqual([
+      { type: "attach", target: { ...target, issuePrefix: "LRO" } },
+      { type: "attach", target: { ...target, issuePrefix: "AIWORK" } },
+    ]);
+  });
+
+  it("reports the page state it was given before the worker started, and every later one", () => {
+    const worker = fakeChannel();
+    const client = new LocalSearchIndexClient(fakeApi, () => worker.channel);
+    client.setPageState({ visible: false, live: false });
+    client.attach(target);
+    client.setPageState({ visible: false, live: true });
+    expect(worker.posted).toEqual([
+      { type: "attach", target },
+      { type: "page-state", state: { visible: false, live: false } },
+      { type: "page-state", state: { visible: false, live: true } },
+    ]);
+  });
+
   it("runs the worker's requests through the API with the workspace slug", async () => {
     const api = fakeApi();
     const worker = fakeChannel();
@@ -123,6 +154,22 @@ describe("LocalSearchIndexClient", () => {
     const results = worker.posted.filter((m) => m.type === "fetch-result");
     expect(results).toContainEqual(expect.objectContaining({ id: 1, ok: true }));
     expect(results).toContainEqual(expect.objectContaining({ id: 2, ok: false, status: 404 }));
+  });
+
+  it("passes the error code of a failed request to the worker", async () => {
+    const api = fakeApi();
+    vi.mocked(api.getSearchIndexManifest).mockRejectedValueOnce(
+      new ApiError("too large", 404, "Not Found", { error: "too large", code: "search_index_too_large" }),
+    );
+    const worker = fakeChannel();
+    const client = new LocalSearchIndexClient(() => api, () => worker.channel);
+    client.attach(target);
+
+    worker.deliver({ type: "fetch", id: 1, op: "manifest", workspaceSlug: "acme", params: {} });
+    await vi.waitFor(() => expect(worker.posted.filter((m) => m.type === "fetch-result")).toHaveLength(1));
+    expect(worker.posted).toContainEqual(
+      expect.objectContaining({ id: 1, ok: false, status: 404, code: "search_index_too_large" }),
+    );
   });
 
   it("stops using a worker that failed", async () => {

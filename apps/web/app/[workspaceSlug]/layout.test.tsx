@@ -9,6 +9,8 @@ const state = vi.hoisted(() => ({
     onboarded_at: "2026-01-01T00:00:00Z",
   } as { id: string; onboarded_at: string | null } | null,
   isAuthLoading: false,
+  loggedOut: false,
+  accessNotAllowed: false,
   workspace: null as { id: string; slug: string } | null,
   workspacesBySlug: {} as Record<string, { id: string; slug: string } | null>,
   workspaceError: false,
@@ -27,8 +29,22 @@ vi.mock("@multica/core/auth", () => ({
     selector: (auth: {
       user: typeof state.user;
       isLoading: boolean;
+      loggedOut: boolean;
+      accessNotAllowed: boolean;
     }) => unknown,
-  ) => selector({ user: state.user, isLoading: state.isAuthLoading }),
+  ) =>
+    selector({
+      user: state.user,
+      isLoading: state.isAuthLoading,
+      loggedOut: state.loggedOut,
+      accessNotAllowed: state.accessNotAllowed,
+    }),
+}));
+
+vi.mock("@/platform/desktop-handoff", () => ({
+  buildCleanReturnPath: (routedPathname: string) => routedPathname,
+  tryUnauthenticatedDesktopHandoff: () => false,
+  useAuthenticatedDesktopAutoHandoff: () => {},
 }));
 
 vi.mock("@multica/core/workspace", () => ({
@@ -64,8 +80,8 @@ vi.mock("@multica/views/workspace/use-workspace-seen", () => ({
   useWorkspaceSeen: () => state.hasBeenSeen,
 }));
 
-vi.mock("@multica/ui/components/common/multica-icon", () => ({
-  MulticaIcon: () => <div data-testid="workspace-loading" />,
+vi.mock("@multica/views/layout", () => ({
+  AppShellSkeleton: () => <div data-testid="workspace-loading" />,
 }));
 
 import { setCurrentWorkspace } from "@multica/core/platform";
@@ -109,6 +125,8 @@ beforeEach(() => {
     onboarded_at: "2026-01-01T00:00:00Z",
   };
   state.isAuthLoading = false;
+  state.loggedOut = false;
+  state.accessNotAllowed = false;
   state.workspace = null;
   state.workspacesBySlug = {};
   state.workspaceError = false;

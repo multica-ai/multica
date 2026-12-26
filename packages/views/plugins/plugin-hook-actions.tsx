@@ -144,7 +144,7 @@ export function PluginHookMenuItems({ issueId, Item, Separator }: PluginHookMenu
         const isRunning = running === key;
         return (
           <Item key={key} disabled={isRunning} onClick={() => void run(action, issueId)}>
-            {isRunning ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Plug className="h-3.5 w-3.5" />}
+            {isRunning ? <Loader2 className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" /> : <Plug className="h-3.5 w-3.5" />}
             {/* The plugin's name, not just the action's: two installed plugins
                 may both contribute "Summarize", and a menu showing the same
                 word twice is a menu nobody can choose from. */}

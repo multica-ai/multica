@@ -164,10 +164,7 @@ func (b *recentContextBuffer) evictOldestLocked() {
 // loop drops those before recording, and the bot's own replies never arrive
 // through getUpdates anyway.
 func recentEntryFromMessage(m *Message) recentEntry {
-	text := m.Text
-	if text == "" {
-		text = m.Caption
-	}
+	text := messageText(m)
 	if media := mediaFromMessage(m); media != nil {
 		text = leadWithPlaceholder(media.Placeholder, text)
 	} else if strings.TrimSpace(text) == "" {

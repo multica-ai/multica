@@ -1,6 +1,7 @@
 package main
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -33,6 +34,8 @@ func newProjectResourceUpdateTestCmd() *cobra.Command {
 	c := &cobra.Command{Use: "update"}
 	c.Flags().String("url", "", "")
 	c.Flags().String("default-branch-hint", "", "")
+	c.Flags().StringSlice("sparse-paths", nil, "")
+	c.Flags().Bool("clear-sparse-paths", false, "")
 	c.Flags().String("local-path", "", "")
 	c.Flags().String("daemon-id", "", "")
 	c.Flags().String("ref-label", "", "")
@@ -111,6 +114,90 @@ func TestBuildResourceRefFromFlagsGithubMergesHint(t *testing.T) {
 		}
 		if ref["default_branch_hint"] != "main" {
 			t.Errorf("expected merged hint to persist, got %v", ref["default_branch_hint"])
+		}
+	})
+
+	t.Run("partial edit preserves existing sparse_paths", func(t *testing.T) {
+		cmd := newProjectResourceUpdateTestCmd()
+		_ = cmd.Flags().Set("ref", "release/v2")
+		existing := map[string]any{
+			"url":          "https://github.com/multica-ai/monorepo",
+			"sparse_paths": []any{"services/api", "packages/shared"},
+		}
+		ref, has, err := buildResourceRefFromFlags(cmd, "github_repo", existing)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if !has {
+			t.Fatalf("expected has=true")
+		}
+		if ref["ref"] != "release/v2" {
+			t.Fatalf("ref = %v, want release/v2", ref["ref"])
+		}
+		gotSparse, ok := ref["sparse_paths"].([]string)
+		if !ok || !slices.Equal(gotSparse, []string{"services/api", "packages/shared"}) {
+			t.Fatalf("sparse_paths = %#v, want [services/api packages/shared]", ref["sparse_paths"])
+		}
+	})
+
+	t.Run("sparse-paths shortcut sets and normalizes while preserving ref", func(t *testing.T) {
+		cmd := newProjectResourceUpdateTestCmd()
+		_ = cmd.Flags().Set("sparse-paths", "services/billing/,packages/shared,services/billing")
+		existing := map[string]any{
+			"url": "https://github.com/multica-ai/monorepo",
+			"ref": "release/v2",
+		}
+		ref, has, err := buildResourceRefFromFlags(cmd, "github_repo", existing)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if !has {
+			t.Fatalf("expected has=true")
+		}
+		if ref["ref"] != "release/v2" {
+			t.Fatalf("ref = %v, want release/v2", ref["ref"])
+		}
+		gotSparse, ok := ref["sparse_paths"].([]string)
+		if !ok || !slices.Equal(gotSparse, []string{"services/billing", "packages/shared"}) {
+			t.Fatalf("sparse_paths = %#v, want [services/billing packages/shared]", ref["sparse_paths"])
+		}
+	})
+
+	t.Run("clear-sparse-paths removes sparse_paths while preserving url and ref", func(t *testing.T) {
+		cmd := newProjectResourceUpdateTestCmd()
+		_ = cmd.Flags().Set("clear-sparse-paths", "true")
+		existing := map[string]any{
+			"url":          "https://github.com/multica-ai/monorepo",
+			"ref":          "release/v2",
+			"sparse_paths": []any{"services/api"},
+		}
+		ref, has, err := buildResourceRefFromFlags(cmd, "github_repo", existing)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if !has {
+			t.Fatalf("expected has=true")
+		}
+		if ref["url"] != "https://github.com/multica-ai/monorepo" || ref["ref"] != "release/v2" {
+			t.Fatalf("expected url and ref to survive clear-sparse-paths, got %v", ref)
+		}
+		if _, ok := ref["sparse_paths"]; ok {
+			t.Fatalf("expected sparse_paths to be cleared, got %v", ref["sparse_paths"])
+		}
+	})
+
+	t.Run("sparse-paths rejects empty and conflicting flags", func(t *testing.T) {
+		cmd := newProjectResourceUpdateTestCmd()
+		_ = cmd.Flags().Set("sparse-paths", "")
+		if _, _, err := buildResourceRefFromFlags(cmd, "github_repo", map[string]any{"url": "https://github.com/multica-ai/monorepo"}); err == nil || !strings.Contains(err.Error(), "--sparse-paths requires at least one directory") {
+			t.Fatalf("expected empty sparse-paths error, got %v", err)
+		}
+
+		conflict := newProjectResourceUpdateTestCmd()
+		_ = conflict.Flags().Set("sparse-paths", "services/api")
+		_ = conflict.Flags().Set("clear-sparse-paths", "true")
+		if _, _, err := buildResourceRefFromFlags(conflict, "github_repo", map[string]any{"url": "https://github.com/multica-ai/monorepo"}); err == nil || !strings.Contains(err.Error(), "cannot be combined") {
+			t.Fatalf("expected conflicting flags error, got %v", err)
 		}
 	})
 

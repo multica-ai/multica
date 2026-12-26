@@ -1,6 +1,11 @@
-import { queryOptions, type QueryClient } from "@tanstack/react-query";
+import {
+  focusManager,
+  onlineManager,
+  queryOptions,
+  type QueryClient,
+} from "@tanstack/react-query";
 import { api } from "../api";
-import type { Agent, Squad, Workspace } from "../types";
+import type { Agent, AgentDetail, Squad, Workspace } from "../types";
 
 export const workspaceKeys = {
   all: (wsId: string) => ["workspaces", wsId] as const,
@@ -13,13 +18,16 @@ export const workspaceKeys = {
   agent: (wsId: string, agentId: string) =>
     ["workspaces", wsId, "agents", "detail", agentId] as const,
   squads: (wsId: string) => ["workspaces", wsId, "squads"] as const,
+  /** Under `squads` so membership changes refetch it. */
+  involvedSquads: (wsId: string) => ["workspaces", wsId, "squads", "involved"] as const,
   // Per-squad member status. Lives under the workspace key tree so
   // workspace switches naturally drop the cache, and so a broad
   // `["workspaces", wsId, "squads"]` invalidation covers it.
   squadMemberStatus: (wsId: string, squadId: string) =>
     ["workspaces", wsId, "squads", squadId, "members-status"] as const,
+  squadBriefs: (wsId: string, squadId: string) =>
+    ["workspaces", wsId, "squads", squadId, "briefs"] as const,
   skills: (wsId: string) => ["workspaces", wsId, "skills"] as const,
-  assigneeFrequency: (wsId: string) => ["workspaces", wsId, "assignee-frequency"] as const,
   mcpServers: (wsId: string) => ["workspaces", wsId, "mcp-servers"] as const,
 };
 
@@ -45,23 +53,76 @@ export function memberListOptions(wsId: string) {
   });
 }
 
+export const AGENT_AVAILABILITY_POLL_MS = 30_000;
+
 export function agentListOptions(wsId: string) {
   return queryOptions({
     queryKey: workspaceKeys.agents(wsId),
     queryFn: () =>
       api.listAgents({ workspace_id: wsId, include_archived: true }),
-    // Projected unstable can age offline without an event; polling online also
-    // covers a missed demotion. Offline recovery is event/reconnect-driven.
-    refetchInterval: (query) =>
-      query.state.data?.some(
+    // Projected unstable ages offline without an event, so poll only then.
+    // Every other transition is covered by daemon:register and reconnect.
+    // Compute the remaining delay from the last server attempt so in-place
+    // status patches (which preserve dataUpdatedAt) do not postpone the poll.
+    refetchInterval: (query) => {
+      const shouldPoll = query.state.data?.some(
         (agent) =>
-          !agent.archived_at &&
-          (agent.runtime_availability === "online" ||
-            agent.runtime_availability === "unstable"),
-      )
-        ? 30_000
-        : false,
+          !agent.archived_at && agent.runtime_availability === "unstable",
+      );
+      if (!shouldPoll) return false;
+
+      if (query.state.fetchStatus && query.state.fetchStatus !== "idle") {
+        return AGENT_AVAILABILITY_POLL_MS;
+      }
+
+      const lastServerAttemptAt = Math.max(
+        query.state.dataUpdatedAt ?? 0,
+        query.state.errorUpdatedAt ?? 0,
+      );
+      if (lastServerAttemptAt <= 0) {
+        return AGENT_AVAILABILITY_POLL_MS;
+      }
+
+      const elapsed = Date.now() - lastServerAttemptAt;
+      if (elapsed <= 0) {
+        return AGENT_AVAILABILITY_POLL_MS;
+      }
+
+      const remaining = AGENT_AVAILABILITY_POLL_MS - elapsed;
+      if (!focusManager.isFocused() || !onlineManager.isOnline()) {
+        return AGENT_AVAILABILITY_POLL_MS;
+      }
+      return Math.max(1, remaining);
+    },
   });
+}
+
+/**
+ * TanStack Query recomputes refetchInterval only when the query updates or
+ * observer options change, not when the tab loses focus or goes offline. A
+ * short catch-up interval armed while focused would otherwise keep ticking
+ * (and skipping the fetch) in a background tab. Re-applying each observer's
+ * own options on focus and connectivity changes recomputes the interval:
+ * hidden or offline gets the full 30s, focus gets the remaining delay.
+ */
+export function subscribeAgentListPollResync(
+  qc: QueryClient,
+  wsId: string,
+): () => void {
+  const resync = () => {
+    const query = qc
+      .getQueryCache()
+      .find({ queryKey: workspaceKeys.agents(wsId), exact: true });
+    for (const observer of query?.observers ?? []) {
+      observer.setOptions(observer.options);
+    }
+  };
+  const unsubscribeFocus = focusManager.subscribe(resync);
+  const unsubscribeOnline = onlineManager.subscribe(resync);
+  return () => {
+    unsubscribeFocus();
+    unsubscribeOnline();
+  };
 }
 
 export function agentDetailOptions(wsId: string, agentId: string) {
@@ -81,7 +142,7 @@ export function agentDetailOptions(wsId: string, agentId: string) {
 export function cacheAgentResponse(
   queryClient: QueryClient,
   wsId: string,
-  agent: Agent,
+  agent: AgentDetail,
   options: { insertIntoList?: boolean } = {},
 ) {
   queryClient.setQueryData(workspaceKeys.agent(wsId, agent.id), agent);
@@ -105,6 +166,18 @@ export function squadListOptions(wsId: string) {
   });
 }
 
+/**
+ * The squads behind the viewer's "my agents" relation, for evaluating it on
+ * rows the client filters itself.
+ */
+export function involvedSquadIdsOptions(wsId: string) {
+  return queryOptions({
+    queryKey: workspaceKeys.involvedSquads(wsId),
+    queryFn: () => api.listInvolvedSquadIds(),
+    enabled: !!wsId,
+  });
+}
+
 // Per-squad members status snapshot. The freshness signal is the WS task /
 // agent / runtime invalidation wired in use-realtime-sync (which broadly
 // invalidates `["workspaces", wsId, "squads"]`); the staleTime is a
@@ -116,6 +189,14 @@ export function squadMemberStatusOptions(wsId: string, squadId: string) {
     enabled: !!wsId && !!squadId,
     staleTime: 30 * 1000,
     refetchOnWindowFocus: true,
+  });
+}
+
+export function squadBriefsOptions(wsId: string, squadId: string) {
+  return queryOptions({
+    queryKey: workspaceKeys.squadBriefs(wsId, squadId),
+    queryFn: () => api.getSquadBriefs(squadId),
+    enabled: !!wsId && !!squadId,
   });
 }
 
@@ -205,13 +286,9 @@ export function myInvitationListOptions() {
   return queryOptions({
     queryKey: workspaceKeys.myInvitations(),
     queryFn: () => api.listMyInvitations(),
-  });
-}
-
-export function assigneeFrequencyOptions(wsId: string) {
-  return queryOptions({
-    queryKey: workspaceKeys.assigneeFrequency(wsId),
-    queryFn: () => api.getAssigneeFrequency(),
+    // Recover missed realtime events without refetching on every tab switch.
+    staleTime: 30 * 1000,
+    refetchOnWindowFocus: true,
   });
 }
 

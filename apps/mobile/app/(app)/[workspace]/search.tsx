@@ -33,6 +33,7 @@ import type {
   SearchIssueResult,
   SearchProjectResult,
 } from "@multica/core/types";
+import { Button } from "@/components/ui/button";
 import { Text } from "@/components/ui/text";
 import { StatusIcon } from "@/components/ui/status-icon";
 import { PriorityIcon } from "@/components/ui/priority-icon";
@@ -107,7 +108,7 @@ function HighlightText({
         p.hit ? (
           // Inline hex (yellow-200) instead of a Tailwind class because the
           // mobile tailwind.config.js intentionally curates its own palette
-          // (no `yellow-*`) — see apps/mobile/CLAUDE.md "Visual tokens".
+          // (no `yellow-*`).
           <Text
             key={i}
             className="text-foreground"
@@ -305,9 +306,18 @@ function RecentRow({ item, slug }: RecentRowProps) {
 interface SearchResultsState {
   issues: SearchIssueResult[];
   projects: SearchProjectResult[];
+  /** Comments were not fully searched: an issue that matches in one may be missing. */
+  commentsIncomplete: boolean;
+  /** The search did not complete, so the empty rows say nothing about what exists. */
+  failed: boolean;
 }
 
-const EMPTY_RESULTS: SearchResultsState = { issues: [], projects: [] };
+const EMPTY_RESULTS: SearchResultsState = {
+  issues: [],
+  projects: [],
+  commentsIncomplete: false,
+  failed: false,
+};
 
 export default function SearchModal() {
   const wsId = useWorkspaceStore((s) => s.currentWorkspaceId);
@@ -370,7 +380,7 @@ export default function SearchModal() {
       try {
         const [issueRes, projectRes] = await Promise.all([
           api.searchIssues(
-            { q: q.trim(), limit: ISSUE_LIMIT, include_closed: true },
+            { q: q.trim(), limit: ISSUE_LIMIT, include_closed: true, allow_partial: true },
             { signal: controller.signal },
           ),
           api.searchProjects(
@@ -379,14 +389,23 @@ export default function SearchModal() {
           ),
         ]);
         if (!controller.signal.aborted) {
-          setResults({ issues: issueRes.issues, projects: projectRes.projects });
+          setResults({
+            issues: issueRes.issues,
+            projects: projectRes.projects,
+            commentsIncomplete: issueRes.comments_incomplete === true,
+            failed: false,
+          });
           setIsLoading(false);
         }
       } catch {
         // Abort throws here too; ignore — a newer request is in flight, or
         // the user dismissed the modal. Drift / network errors are already
-        // logged inside parseWithFallback + the api logger.
-        if (!controller.signal.aborted) setIsLoading(false);
+        // logged inside parseWithFallback + the api logger. Drop the previous
+        // query's rows: the ones that would have replaced them never came.
+        if (!controller.signal.aborted) {
+          setResults({ ...EMPTY_RESULTS, failed: true });
+          setIsLoading(false);
+        }
       }
     }, DEBOUNCE_MS);
   }, []);
@@ -468,15 +487,33 @@ export default function SearchModal() {
           keyExtractor={(item) => item.key}
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"
+          ListHeaderComponent={
+            results.commentsIncomplete && hasResults ? (
+              <Text className="px-4 pt-3 text-xs text-muted-foreground">
+                {t("list.search_comments_incomplete")}
+              </Text>
+            ) : null
+          }
           ListEmptyComponent={
             isLoading ? (
               <View className="items-center justify-center py-12">
                 <ActivityIndicator color="#71717a" />
               </View>
+            ) : trimmedQuery && results.failed ? (
+              <View className="items-center justify-center gap-3 py-12 px-6">
+                <Text className="text-sm text-muted-foreground text-center">
+                  {t("list.search_failed")}
+                </Text>
+                <Button variant="outline" onPress={() => runSearch(query)}>
+                  <Text>{t("common:actions.retry")}</Text>
+                </Button>
+              </View>
             ) : trimmedQuery && !hasResults ? (
               <View className="items-center justify-center py-12 px-6">
                 <Text className="text-sm text-muted-foreground text-center">
-                  No results for &ldquo;{trimmedQuery}&rdquo;
+                  {results.commentsIncomplete
+                    ? t("list.search_no_title_matches")
+                    : t("list.search_no_results", { query: trimmedQuery })}
                 </Text>
               </View>
             ) : null

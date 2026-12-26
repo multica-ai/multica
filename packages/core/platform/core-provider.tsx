@@ -87,8 +87,8 @@ function initCore({
     //
     // `authStore` is assigned a few lines below, synchronously, and this
     // callback can only run from a request — never before boot finishes.
-    onUnauthorized: () => {
-      authStore.getState().sessionExpired();
+    onUnauthorized: (reason) => {
+      authStore.getState().sessionExpired(reason);
     },
     // Token mode only. Desktop runs one ApiClient per window over one shared
     // localStorage, so the credential has to be read through to storage rather
@@ -193,8 +193,8 @@ export function CoreProvider({
   }, []);
 
   // I18nProvider wraps everything else: server and client must use the same
-  // (locale, resources) to avoid hydration mismatch. Language switching goes
-  // through window.location.reload(), never client-side changeLanguage.
+  // (locale, resources) to avoid hydration mismatch. Explicit changes can load additional bundles
+  // after hydration without remounting the provider.
   const tree = (
     <QueryProvider>
       <AuthInitializer

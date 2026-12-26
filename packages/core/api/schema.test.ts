@@ -1,7 +1,9 @@
+// @vitest-environment node
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { ApiClient, ApiError } from "./client";
 import { parseWithFallback } from "./schema";
+import { CreateIssueResponseSchema } from "./schemas";
 
 // Helper: stub fetch with a single JSON response. Status defaults to 200.
 function stubFetchJson(body: unknown, status = 200) {
@@ -24,7 +26,30 @@ afterEach(() => {
 // app in past incidents. The contract is: a malformed response degrades to
 // an empty/safe shape, never throws into React.
 describe("ApiClient schema fallback", () => {
+  describe("workspace pin responses", () => {
+    it("defaults missing or malformed pinned_at to null and falls back on malformed lists", async () => {
+      const ws = { id: "ws-1", name: "One", slug: "one", description: null, context: null, settings: {}, repos: [], issue_prefix: "ONE", avatar_url: null, created_at: "2026-01-01", updated_at: "2026-01-01" };
+      const client = new ApiClient("https://api.example.test");
+      stubFetchJson([ws, { ...ws, id: "ws-2", pinned_at: 123 }]);
+      expect((await client.listWorkspaces()).map((item) => item.pinned_at)).toEqual([null, null]);
+      stubFetchJson({ invalid: true });
+      await expect(client.listWorkspaces()).resolves.toEqual([]);
+      stubFetchJson({ pinned_at: 123 });
+      await expect(client.setWorkspacePinned("ws-1", true)).resolves.toEqual({ pinned_at: null });
+      expect(vi.mocked(fetch).mock.calls[0]?.[1]).toMatchObject({ method: "PUT", body: JSON.stringify({ pinned: true }) });
+    });
+  });
+
   describe("GitHub repository import", () => {
+    it("accepts attributed connections alongside legacy rows without a connector name", async () => {
+      const installation = { id: "inst-1", workspace_id: "ws-1", account_login: "alice", account_type: "User", account_avatar_url: null, created_at: "2026-11-17T00:00:00Z" };
+      stubFetchJson({ installations: [installation, { ...installation, id: "inst-2", account_login: "acme-org", connected_by: "Ada" }], can_manage: false });
+      const response = await new ApiClient("https://api.example.test").listGitHubInstallations("ws-1");
+      expect(response.installations).toEqual([installation, { ...installation, id: "inst-2", account_login: "acme-org", connected_by: "Ada" }]);
+      expect(response.can_manage).toBe(false);
+      expect(response.installations.every((row) => row.installation_id === undefined)).toBe(true);
+    });
+
     it("falls back safely when installation or repository responses are malformed", async () => {
       stubFetchJson({ installations: "not-an-array", configured: true });
       const client = new ApiClient("https://api.example.test");
@@ -45,18 +70,34 @@ describe("ApiClient schema fallback", () => {
       });
     });
 
-    it("adds the allowlisted repository return target to the connect request", async () => {
+    it.each([undefined, "all", "selected", "future-selection", 42])("handles repository selection metadata safely (%s)", async (selection) => {
+      stubFetchJson({ repositories: [], total_count: 0, next_page: null, repository_selection: selection });
+      const client = new ApiClient("https://api.example.test");
+      const response = await client.listGitHubInstallationRepositories("ws-1", "install-1");
+      expect(response.repository_selection).toBe(selection === undefined ? undefined : selection === "all" || selection === "selected" ? selection : "unknown");
+    });
+
+    it.each([undefined, "desktop-nonce", 42])("accepts missing or malformed connect correlation metadata (%s)", async (connectionID) => {
+      stubFetchJson({ configured: true, url: "https://github.com/apps/test/installations/new", connection_id: connectionID });
+      const client = new ApiClient("https://api.example.test");
+      const response = await client.getGitHubConnectURL("ws-1", { desktop: true });
+      expect(response.configured).toBe(true);
+      expect(response.connection_id).toBe(typeof connectionID === "string" ? connectionID : undefined);
+      expect(vi.mocked(fetch).mock.calls[0]?.[0]).toBe("https://api.example.test/api/workspaces/ws-1/github/connect?desktop=1");
+    });
+
+    it("uses the unified GitHub connect endpoint", async () => {
       stubFetchJson({
         configured: true,
         url: "https://github.com/apps/multica/installations/new",
       });
       const client = new ApiClient("https://api.example.test");
 
-      await client.getGitHubConnectURL("ws-1", "repositories");
+      await client.getGitHubConnectURL("ws-1");
 
       const fetchMock = vi.mocked(fetch);
       expect(fetchMock).toHaveBeenCalledWith(
-        "https://api.example.test/api/workspaces/ws-1/github/connect?return_to=repositories",
+        "https://api.example.test/api/workspaces/ws-1/github/connect",
         expect.any(Object),
       );
     });
@@ -157,6 +198,32 @@ describe("ApiClient schema fallback", () => {
       expect(res).toEqual([]);
     });
 
+    it.each([{ body: { skills: [] } }, { body: null }, { body: [{ id: "missing-identity" }] }])(
+      "rejects malformed skill lists for absence checks while preserving rendering fallback: %j",
+      async ({ body }) => {
+        stubFetchJson(body);
+        const client = new ApiClient("https://api.example.test");
+        await expect(client.listSkills()).resolves.toEqual([]);
+        stubFetchJson(body);
+        await expect(client.listSkills({ requireValidResponse: true })).rejects.toThrow("Invalid skill list response");
+      },
+    );
+
+    it("does not accept a defaulted 204 response as proof of absence", async () => {
+      vi.stubGlobal("fetch", vi.fn().mockImplementation(async () => new Response(null, { status: 204 })));
+      const client = new ApiClient("https://api.example.test");
+      await expect(client.listSkills()).resolves.toEqual([]);
+      await expect(client.listSkills({ requireValidResponse: true })).rejects.toThrow("Invalid skill list response");
+    });
+
+    it("accepts a verified empty list and older valid rows for absence checks", async () => {
+      const client = new ApiClient("https://api.example.test");
+      stubFetchJson([]);
+      await expect(client.listSkills({ requireValidResponse: true })).resolves.toEqual([]);
+      stubFetchJson([baseSkill]);
+      await expect(client.listSkills({ requireValidResponse: true })).resolves.toMatchObject([{ id: "skill-1", name: "review-helper" }]);
+    });
+
     it("treats a missing labels field as an empty array (older backends)", async () => {
       stubFetchJson([baseSkill]);
       const client = new ApiClient("https://api.example.test");
@@ -177,6 +244,26 @@ describe("ApiClient schema fallback", () => {
       expect(res[0]?.labels?.[0]?.resource_type).toBe("skill");
     });
 
+    it("defaults visibility to the whole workspace when an older server omits it", async () => {
+      stubFetchJson([baseSkill]);
+      const [skill] = await new ApiClient("https://api.example.test").listSkills();
+      expect(skill).toMatchObject({ visibility: "workspace", visible_to: [] });
+    });
+
+    it("keeps a member list and reads malformed visibility fields as the defaults", async () => {
+      stubFetchJson([
+        { ...baseSkill, visibility: "members", visible_to: ["user-2"] },
+        { ...baseSkill, id: "skill-2", visibility: "team-only", visible_to: "user-2" },
+        { ...baseSkill, id: "skill-3", visibility: null, visible_to: null },
+      ]);
+      const skills = await new ApiClient("https://api.example.test").listSkills();
+      expect(skills.map((s) => [s.id, s.visibility, s.visible_to])).toEqual([
+        ["skill-1", "members", ["user-2"]],
+        ["skill-2", "workspace", []],
+        ["skill-3", "workspace", []],
+      ]);
+    });
+
     it("catches malformed labels to [] without dropping the skill", async () => {
       stubFetchJson([{ ...baseSkill, labels: [{ nope: true }] }]);
       const client = new ApiClient("https://api.example.test");
@@ -184,6 +271,46 @@ describe("ApiClient schema fallback", () => {
       expect(res).toHaveLength(1);
       expect(res[0]?.id).toBe("skill-1");
       expect(res[0]?.labels).toEqual([]);
+    });
+  });
+
+  describe("getSkill / updateSkill", () => {
+    const skill = {
+      id: "skill-1",
+      workspace_id: "ws-1",
+      name: "review-helper",
+      content: "# Review",
+      files: [],
+    };
+
+    it("defaults the fields older servers omit", async () => {
+      stubFetchJson(skill);
+      await expect(new ApiClient("https://api.example.test").getSkill("skill-1")).resolves.toMatchObject({
+        id: "skill-1",
+        visibility: "workspace",
+        visible_to: [],
+      });
+    });
+
+    it("sends the access change and reads the saved member list back", async () => {
+      stubFetchJson({ ...skill, visibility: "members", visible_to: ["user-2"] });
+      const saved = await new ApiClient("https://api.example.test").updateSkill("skill-1", {
+        visibility: "members",
+        visible_to: ["user-2"],
+      });
+      expect(saved).toMatchObject({ visibility: "members", visible_to: ["user-2"] });
+      expect(vi.mocked(fetch).mock.calls[0]?.[1]).toMatchObject({
+        method: "PUT",
+        body: JSON.stringify({ visibility: "members", visible_to: ["user-2"] }),
+      });
+    });
+
+    it("fails instead of inventing an id-less skill from a malformed response", async () => {
+      const client = new ApiClient("https://api.example.test");
+      stubFetchJson({ name: "no-id" });
+      await expect(client.getSkill("skill-1")).rejects.toThrow("malformed skill");
+      stubFetchJson({ name: "no-id" });
+      await expect(client.updateSkill("skill-1", { name: "x" })).rejects.toThrow("malformed skill");
     });
   });
 
@@ -300,6 +427,11 @@ describe("ApiClient schema fallback", () => {
       const issue = await client.createIssue({ title: "Created" });
       expect(issue.id).toBe("issue-1");
       expect(issue.labels).toBeUndefined();
+    });
+
+    it.each([true, false, undefined, null, "off"])("validates the create PR override %s without breaking older responses", (value) => {
+      const parsed = CreateIssueResponseSchema.parse({ ...validIssue, pr_auto_complete_disabled: value });
+      expect(parsed.pr_auto_complete_disabled).toBe(typeof value === "boolean" ? value : undefined);
     });
 
     it("validates a well-formed labels array", async () => {
@@ -514,6 +646,27 @@ describe("ApiClient schema fallback", () => {
       const res = await client.searchIssues({ q: "bug" });
       expect(res).toEqual({ issues: [] });
     });
+
+    it.each([
+      [true, true],
+      ["yes", undefined],
+      [null, undefined],
+    ])("reads comments_incomplete %j as %j", async (raw, want) => {
+      stubFetchJson({ issues: [], comments_incomplete: raw });
+      const client = new ApiClient("https://api.example.test");
+      const res = await client.searchIssues({ q: "bug", allow_partial: true });
+      expect(res.comments_incomplete).toBe(want);
+    });
+
+    it("asks for partial results only when the caller accepts them", async () => {
+      const fetchMock = vi.fn(async (_url: string) => Response.json({ issues: [] }));
+      vi.stubGlobal("fetch", fetchMock);
+      const client = new ApiClient("https://api.example.test");
+      await client.searchIssues({ q: "bug" });
+      await client.searchIssues({ q: "bug", allow_partial: true });
+      const params = fetchMock.mock.calls.map(([url]) => new URL(url).searchParams.get("allow_partial"));
+      expect(params).toEqual([null, "true"]);
+    });
   });
 
   describe("searchProjects", () => {
@@ -632,6 +785,7 @@ describe("ApiClient schema fallback", () => {
             trigger_kinds: ["schedule", "some_future_kind"],
             next_run_at: "2026-06-13T09:00:00Z",
             last_run_status: "some_future_status",
+            schedules: [{ cron_expression: "0 9 * * *", timezone: "Asia/Shanghai" }, { cron_expression: "0 1 * * *" }],
           },
         ],
         total: 1,
@@ -644,6 +798,18 @@ describe("ApiClient schema fallback", () => {
       ]);
       expect(res.autopilots[0]?.next_run_at).toBe("2026-06-13T09:00:00Z");
       expect(res.autopilots[0]?.last_run_status).toBe("some_future_status");
+      expect(res.autopilots[0]?.schedules).toEqual([
+        { cron_expression: "0 9 * * *", timezone: "Asia/Shanghai" },
+        { cron_expression: "0 1 * * *", timezone: "UTC" },
+      ]);
+    });
+
+    it("keeps the row when its schedules are malformed", async () => {
+      stubFetchJson({ autopilots: [{ ...baseAutopilot, schedules: [{ cron: 5 }] }], total: 1 });
+      const client = new ApiClient("https://api.example.test");
+      const res = await client.listAutopilots();
+      expect(res.autopilots).toHaveLength(1);
+      expect(res.autopilots[0]?.schedules).toBeUndefined();
     });
   });
 
@@ -993,14 +1159,15 @@ describe("ApiClient schema fallback", () => {
       expect(config.daemon_app_url).toBeUndefined();
       expect(config.feature_flags?.composio_mcp_apps).toBe(true);
     });
-  });
 
-  describe("listGroupedIssues", () => {
-    it("falls back to empty groups when the response is malformed", async () => {
-      stubFetchJson({ groups: "not-an-array" });
-      const client = new ApiClient("https://api.example.test");
-      const res = await client.listGroupedIssues({ group_by: "assignee" });
-      expect(res).toEqual({ groups: [] });
+    it.each([
+      ["an older server that does not say", {}, false],
+      ["a server that says something else", { passkey_sign_in_available: "yes" }, false],
+      ["a server that has it on", { passkey_sign_in_available: true }, true],
+    ])("offers passkey sign-in only when the server says so: %s", async (_name, body, want) => {
+      stubFetchJson({ cdn_domain: "", ...body });
+      const config = await new ApiClient("https://api.example.test").getConfig();
+      expect(config.passkey_sign_in_available).toBe(want);
     });
   });
 
@@ -1029,6 +1196,36 @@ describe("ApiClient schema fallback", () => {
       const subs = await client.listIssueSubscribers("issue-1");
       expect(subs).toEqual([]);
     });
+
+    const subscriber = (delivery?: unknown) => ({
+      issue_id: "issue-1",
+      user_type: "member",
+      user_id: "user-1",
+      reason: "commenter",
+      created_at: "2026-01-01T00:00:00Z",
+      ...(delivery === undefined ? {} : { delivery }),
+    });
+
+    it("keeps each valid delivery tier", async () => {
+      stubFetchJson(["all", "key_updates", "delegated"].map(subscriber));
+      const client = new ApiClient("https://api.example.test");
+      const subs = await client.listIssueSubscribers("issue-1");
+      expect(subs.map((s) => s.delivery)).toEqual(["all", "key_updates", "delegated"]);
+    });
+
+    it.each([
+      { name: "missing", delivery: undefined },
+      { name: "unknown", delivery: "muted" },
+      { name: "malformed", delivery: 42 },
+      { name: "null", delivery: null },
+    ])("keeps the row without a tier when delivery is $name", async ({ delivery }) => {
+      stubFetchJson([subscriber(delivery)]);
+      const client = new ApiClient("https://api.example.test");
+      const subs = await client.listIssueSubscribers("issue-1");
+      expect(subs).toHaveLength(1);
+      expect(subs[0]).toMatchObject({ user_id: "user-1", reason: "commenter" });
+      expect(subs[0]!.delivery).toBeUndefined();
+    });
   });
 
   describe("listChildIssues", () => {
@@ -1037,6 +1234,45 @@ describe("ApiClient schema fallback", () => {
       const client = new ApiClient("https://api.example.test");
       const res = await client.listChildIssues("issue-1");
       expect(res).toEqual({ issues: [] });
+    });
+  });
+
+  describe("getIssueTree", () => {
+    it("parses valid tree payload with lenient optional node defaults", async () => {
+      stubFetchJson({
+        root_id: "root-1",
+        current_id: "cur-1",
+        nodes: [
+          {
+            id: "root-1",
+            workspace_id: "ws-1",
+            number: 1,
+            identifier: "TES-1",
+            title: "Root",
+            status: "in_progress",
+            future_field: "ignored",
+          },
+        ],
+      });
+      const client = new ApiClient("https://api.example.test");
+      const res = await client.getIssueTree("cur-1");
+      expect(res).toMatchObject({
+        root_id: "root-1",
+        current_id: "cur-1",
+        truncated: false,
+      });
+      expect(res.nodes[0]).toMatchObject({
+        id: "root-1",
+        identifier: "TES-1",
+        parent_issue_id: null,
+        priority: "none",
+      });
+    });
+
+    it("throws on malformed tree response missing root_id or current_id", async () => {
+      stubFetchJson({ nodes: [] });
+      const client = new ApiClient("https://api.example.test");
+      await expect(client.getIssueTree("cur-1")).rejects.toThrow("malformed");
     });
   });
 
@@ -1063,6 +1299,51 @@ describe("ApiClient schema fallback", () => {
 
       await expect(client.getChildIssueProgress()).resolves.toEqual({
         progress: [],
+      });
+    });
+  });
+
+  describe("listIssuePullRequestSummaries", () => {
+    it("drops a malformed row instead of blanking every card's PR chips", async () => {
+      stubFetchJson({
+        pull_requests: [
+          {
+            issue_id: "issue-1",
+            id: "pr-1",
+            repo_owner: "acme",
+            repo_name: "widget",
+            number: 1,
+            state: "merged",
+            html_url: "https://github.com/acme/widget/pull/1",
+          },
+          { issue_id: "issue-1", id: "pr-2", number: "two" },
+        ],
+      });
+      const client = new ApiClient("https://api.example.test");
+
+      await expect(client.listIssuePullRequestSummaries()).resolves.toEqual({
+        pull_requests: [
+          {
+            issue_id: "issue-1",
+            id: "pr-1",
+            provider: "github",
+            repo_owner: "acme",
+            repo_name: "widget",
+            number: 1,
+            title: "",
+            state: "merged",
+            html_url: "https://github.com/acme/widget/pull/1",
+          },
+        ],
+      });
+    });
+
+    it("falls back to no PRs when the list is not an array", async () => {
+      stubFetchJson({ pull_requests: "invalid" });
+      const client = new ApiClient("https://api.example.test");
+
+      await expect(client.listIssuePullRequestSummaries()).resolves.toEqual({
+        pull_requests: [],
       });
     });
   });
@@ -1315,8 +1596,10 @@ describe("ApiClient schema fallback", () => {
 
       await expect(
         client.createWorkspaceSubscriptionCheckout({
+          plan: "business",
           interval: "year",
           idempotencyKey: "checkout-intent-1",
+          expectedStorageBytes: 200_000_000_000,
         }),
       ).resolves.toEqual({
         requestId: "request-1",
@@ -1330,8 +1613,10 @@ describe("ApiClient schema fallback", () => {
       };
       expect(init.headers["Idempotency-Key"]).toBe("checkout-intent-1");
       expect(JSON.parse(String(init.body))).toEqual({
+        plan: "business",
         interval: "year",
         idempotency_key: "checkout-intent-1",
+        expected_storage_bytes: 200_000_000_000,
       });
     });
 
@@ -1348,6 +1633,7 @@ describe("ApiClient schema fallback", () => {
 
       await expect(
         client.createWorkspaceSubscriptionCheckout({
+          plan: "pro",
           interval: "month",
           idempotencyKey: "checkout-intent-1",
         }),
@@ -1415,35 +1701,12 @@ describe("workspace subscription contract", () => {
     status: "active",
     seats: 3,
     limits: {
-      issue_count: { mode: "unlimited" },
       autopilot_runs: { mode: "unlimited" },
     },
     current_period_end: "2026-09-01T00:00:00Z",
     snapshot_expires_at: null,
     version: 7,
   };
-
-  it("maps limited issue usage and accepts a no-content unlimited response", async () => {
-    stubFetchJson({
-      used: 11,
-      limit: 17,
-    });
-    const client = new ApiClient("https://api.example.test");
-
-    await expect(client.getIssueLimitUsage()).resolves.toEqual({
-      used: 11,
-      limit: 17,
-    });
-
-    stubFetchJson({ used: 11 });
-    await expect(client.getIssueLimitUsage()).resolves.toBeNull();
-
-    vi.stubGlobal(
-      "fetch",
-      vi.fn().mockResolvedValue(new Response(null, { status: 204 })),
-    );
-    await expect(client.getIssueLimitUsage()).resolves.toBeNull();
-  });
 
   it("maps a full summary to camelCase without inventing values", async () => {
     stubFetchJson({
@@ -1471,6 +1734,7 @@ describe("workspace subscription contract", () => {
         checkout: false,
         portal: true,
         purchase_seats: false,
+        change_plan: true,
       },
     });
     const client = new ApiClient("https://api.example.test");
@@ -1500,7 +1764,330 @@ describe("workspace subscription contract", () => {
       checkout: false,
       portal: true,
       purchaseSeats: false,
+      changePlan: true,
+      checkPlanChange: false,
+      cancelScheduledPlanChange: false,
+      // An older cloud sends no add-on action and no add-on summary.
+      purchaseAutopilotRuns: false,
+      startTrial: false,
     });
+    expect(summary?.autopilotAddon).toBeNull();
+    expect(summary?.planChange).toBeNull();
+    expect(summary?.scheduledPlanChange).toBeNull();
+    expect(summary?.trial).toBeNull();
+  });
+
+  it("reads the storage limit when Cloud sends one, and nothing when it is missing or malformed (MUL-9489)", async () => {
+    const client = new ApiClient("https://api.example.test");
+    const read = async (storage: unknown) => {
+      stubFetchJson({
+        entitlement: { ...entitlement, limits: { ...entitlement.limits, ...(storage === undefined ? {} : { storage_bytes: storage }) } },
+        billing_interval: null,
+        human_members: 3,
+        seat_capacity: null,
+        cancel_at_period_end: false,
+        grace_until: null,
+        has_stripe_customer: false,
+        available_actions: { checkout: true, portal: false, purchase_seats: false, change_plan: false },
+      });
+      return (await client.getWorkspaceSubscriptionSummary())?.entitlement;
+    };
+
+    expect((await read({ mode: "limited", limit: 30_000_000_000 }))?.limits.storageBytes).toEqual({
+      mode: "limited",
+      limit: 30_000_000_000,
+    });
+    expect((await read(undefined))?.limits.storageBytes).toBeNull();
+    const malformed = await read({ mode: "limited", limit: "lots" });
+    expect(malformed?.limits.storageBytes).toBeNull();
+    expect(malformed?.plan).toBe("pro");
+  });
+
+  it("reads the autopilot add-on action and this month's add-ons", async () => {
+    const base = {
+      entitlement,
+      billing_interval: "month",
+      human_members: 3,
+      seat_capacity: null,
+      cancel_at_period_end: false,
+      grace_until: null,
+      has_stripe_customer: true,
+    };
+    stubFetchJson({
+      ...base,
+      available_actions: {
+        checkout: false,
+        portal: true,
+        purchase_seats: true,
+        purchase_autopilot_runs: true,
+      },
+      autopilot_addon: {
+        purchased_runs: 3000,
+        period_start: "2026-11-01T00:00:00Z",
+        period_end: "2026-12-01T00:00:00Z",
+      },
+    });
+    const client = new ApiClient("https://api.example.test");
+    const summary = await client.getWorkspaceSubscriptionSummary();
+    expect(summary?.availableActions.purchaseAutopilotRuns).toBe(true);
+    expect(summary?.autopilotAddon).toEqual({
+      purchasedRuns: 3000,
+      periodStart: "2026-11-01T00:00:00Z",
+      periodEnd: "2026-12-01T00:00:00Z",
+    });
+
+    // Malformed add-on fields never take the summary down: no add-on offered.
+    stubFetchJson({
+      ...base,
+      available_actions: {
+        checkout: false,
+        portal: true,
+        purchase_seats: true,
+        purchase_autopilot_runs: "yes",
+      },
+      autopilot_addon: { purchased_runs: -1 },
+    });
+    const malformed = await client.getWorkspaceSubscriptionSummary();
+    expect(malformed).not.toBeNull();
+    expect(malformed?.availableActions.purchaseAutopilotRuns).toBe(false);
+    expect(malformed?.autopilotAddon).toBeNull();
+  });
+
+  it("reads the trial's autopilot run limit, or none from an older or malformed summary", async () => {
+    const client = new ApiClient("https://api.example.test");
+    const base = {
+      entitlement, billing_interval: null, human_members: 2, seat_capacity: null,
+      cancel_at_period_end: false, grace_until: null, has_stripe_customer: false,
+      available_actions: { checkout: true, portal: false, purchase_seats: false, start_trial: true },
+    };
+    for (const [sent, expected] of [[40, 40], [undefined, null], ["many", null], [-1, null]]) {
+      stubFetchJson({ ...base, autopilot_trial_runs: sent });
+      const summary = await client.getWorkspaceSubscriptionSummary();
+      expect(summary).not.toBeNull();
+      expect(summary?.autopilotTrialRuns ?? null).toBe(expected);
+    }
+  });
+
+  it("reads when the counted autopilot usage began, or nothing from an older or malformed summary", async () => {
+    const client = new ApiClient("https://api.example.test");
+    const base = {
+      entitlement, billing_interval: null, human_members: 2, seat_capacity: null,
+      cancel_at_period_end: false, grace_until: null, has_stripe_customer: false,
+      available_actions: { checkout: true, portal: false, purchase_seats: false },
+    };
+    const start = "2026-11-10T12:30:00.5Z";
+    for (const [sent, expected] of [[start, start], [undefined, null], [7, null]]) {
+      stubFetchJson({ ...base, autopilot_period_start: sent });
+      const summary = await client.getWorkspaceSubscriptionSummary();
+      expect(summary).not.toBeNull();
+      expect(summary?.autopilotPeriodStart ?? null).toBe(expected);
+    }
+  });
+
+  it("reads optional upgrade capacities without invalidating older or malformed summaries", async () => {
+    const client = new ApiClient("https://api.example.test");
+    const base = {
+      entitlement, billing_interval: null, human_members: 2, seat_capacity: null,
+      cancel_at_period_end: false, grace_until: null, has_stripe_customer: false,
+      available_actions: { checkout: true, portal: false, purchase_seats: false },
+    };
+    const limits = { seats: 3, pro_bytes: 30, business_bytes: 300, trial_bytes: 200 };
+    stubFetchJson({ ...base, storage_upgrade: limits });
+    expect((await client.getWorkspaceSubscriptionSummary())?.storageUpgrade).toEqual({
+      seats: 3, proBytes: 30, businessBytes: 300, trialBytes: 200,
+    });
+    for (const upgrade of [undefined, { ...limits, seats: 0 }, { ...limits, pro_bytes: "30" }]) {
+      stubFetchJson({ ...base, storage_upgrade: upgrade });
+      expect((await client.getWorkspaceSubscriptionSummary())?.storageUpgrade).toBeNull();
+    }
+  });
+
+  it("reads the start-trial action and starts the trial", async () => {
+    const base = {
+      entitlement,
+      billing_interval: null,
+      human_members: 3,
+      seat_capacity: null,
+      cancel_at_period_end: false,
+      grace_until: null,
+      has_stripe_customer: false,
+    };
+    const actions = { checkout: true, portal: false, purchase_seats: false };
+    const client = new ApiClient("https://api.example.test");
+
+    stubFetchJson({ ...base, available_actions: { ...actions, start_trial: true } });
+    expect((await client.getWorkspaceSubscriptionSummary())?.availableActions.startTrial).toBe(true);
+    // An older cloud sends nothing, and a malformed value offers no trial.
+    for (const startTrial of [undefined, "yes"]) {
+      stubFetchJson({ ...base, available_actions: { ...actions, start_trial: startTrial } });
+      const summary = await client.getWorkspaceSubscriptionSummary();
+      expect(summary).not.toBeNull();
+      expect(summary?.availableActions.startTrial).toBe(false);
+    }
+
+    stubFetchJson({
+      ...base,
+      available_actions: { ...actions, start_trial: false },
+      trial: {
+        plan: "business",
+        state: "active",
+        started_at: "2026-12-02T00:00:00Z",
+        ends_at: "2026-12-16T00:00:00Z",
+      },
+    }, 201);
+    const started = await client.startWorkspaceTrial();
+    expect(started?.trial).toEqual({
+      plan: "business",
+      state: "active",
+      startedAt: "2026-12-02T00:00:00Z",
+      endsAt: "2026-12-16T00:00:00Z",
+    });
+    expect(vi.mocked(fetch)).toHaveBeenLastCalledWith(
+      "https://api.example.test/api/cloud-subscriptions/trial",
+      expect.objectContaining({ method: "POST" }),
+    );
+
+    stubFetchJson({ ...base, available_actions: { ...actions, start_trial: false } }, 201);
+    await client.startWorkspaceTrial("member_limit");
+    expect(vi.mocked(fetch)).toHaveBeenLastCalledWith(
+      "https://api.example.test/api/cloud-subscriptions/trial?trigger_source=member_limit",
+      expect.objectContaining({ method: "POST" }),
+    );
+
+    stubFetchJson({ error: "this workspace cannot start a trial", code: "trial_unavailable" }, 409);
+    const err = await client.startWorkspaceTrial().catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ApiError);
+    expect((err as ApiError).status).toBe(409);
+  });
+
+  it("reads a plan change that still holds the subscription", async () => {
+    stubFetchJson({
+      entitlement,
+      billing_interval: "month",
+      human_members: 3,
+      seat_capacity: null,
+      cancel_at_period_end: false,
+      grace_until: null,
+      has_stripe_customer: true,
+      available_actions: {
+        checkout: false,
+        portal: true,
+        purchase_seats: false,
+        change_plan: false,
+        check_plan_change: true,
+      },
+      plan_change: {
+        target_plan: "business",
+        state: "confirming",
+        since: "2026-11-18T08:00:00Z",
+      },
+    });
+    const client = new ApiClient("https://api.example.test");
+    const summary = await client.getWorkspaceSubscriptionSummary();
+
+    expect(summary?.availableActions.checkPlanChange).toBe(true);
+    expect(summary?.planChange).toEqual({
+      targetPlan: "business",
+      state: "confirming",
+      since: "2026-11-18T08:00:00Z",
+    });
+  });
+
+  it.each([
+    ["an unknown state", { target_plan: "business", state: "settling", since: "2026-11-18T08:00:00Z" }, "confirming"],
+    ["a malformed hold", { state: "unresolved" }, null],
+  ])("tolerates %s in plan_change", async (_name, planChange, expected) => {
+    stubFetchJson({
+      entitlement,
+      billing_interval: "month",
+      human_members: 3,
+      seat_capacity: null,
+      cancel_at_period_end: false,
+      grace_until: null,
+      has_stripe_customer: true,
+      available_actions: { checkout: false, portal: true, purchase_seats: false },
+      plan_change: planChange,
+    });
+    const client = new ApiClient("https://api.example.test");
+    const summary = await client.getWorkspaceSubscriptionSummary();
+
+    expect(summary).not.toBeNull();
+    expect(summary?.planChange?.state ?? null).toBe(expected);
+  });
+
+  it("reads a no-card trial", async () => {
+    stubFetchJson({
+      entitlement: {
+        ...entitlement,
+        plan: "business",
+        status: "trialing",
+        current_period_end: "2026-12-19T08:00:00Z",
+      },
+      billing_interval: null,
+      human_members: 7,
+      seat_capacity: null,
+      cancel_at_period_end: false,
+      grace_until: null,
+      has_stripe_customer: false,
+      available_actions: { checkout: true, portal: false, purchase_seats: false },
+      trial: {
+        plan: "business",
+        state: "active",
+        started_at: "2026-12-05T08:00:00Z",
+        ends_at: "2026-12-19T08:00:00Z",
+      },
+    });
+    const client = new ApiClient("https://api.example.test");
+    const summary = await client.getWorkspaceSubscriptionSummary();
+
+    expect(summary?.entitlement.status).toBe("trialing");
+    expect(summary?.trial).toEqual({
+      plan: "business",
+      state: "active",
+      startedAt: "2026-12-05T08:00:00Z",
+      endsAt: "2026-12-19T08:00:00Z",
+    });
+  });
+
+  it.each([
+    ["absent (an older cloud)", undefined],
+    ["an unknown state", { plan: "business", state: "paused", started_at: "2026-12-05T08:00:00Z", ends_at: "2026-12-19T08:00:00Z" }],
+    ["an unparseable end", { plan: "business", state: "active", started_at: "2026-12-05T08:00:00Z", ends_at: "soon" }],
+    ["a missing plan", { state: "active", started_at: "2026-12-05T08:00:00Z", ends_at: "2026-12-19T08:00:00Z" }],
+  ])("reads %s trial as no trial without failing the summary", async (_name, trial) => {
+    stubFetchJson({
+      entitlement,
+      billing_interval: "month",
+      human_members: 3,
+      seat_capacity: null,
+      cancel_at_period_end: false,
+      grace_until: null,
+      has_stripe_customer: true,
+      available_actions: { checkout: false, portal: true, purchase_seats: false },
+      ...(trial === undefined ? {} : { trial }),
+    });
+    const client = new ApiClient("https://api.example.test");
+    const summary = await client.getWorkspaceSubscriptionSummary();
+
+    expect(summary).not.toBeNull();
+    expect(summary?.trial).toBeNull();
+  });
+
+  it("offers no plan switch when cloud does not report change_plan", async () => {
+    stubFetchJson({
+      entitlement,
+      billing_interval: "month",
+      human_members: 3,
+      seat_capacity: null,
+      cancel_at_period_end: false,
+      grace_until: null,
+      has_stripe_customer: true,
+      available_actions: { checkout: false, portal: true, purchase_seats: false },
+    });
+    const client = new ApiClient("https://api.example.test");
+    const summary = await client.getWorkspaceSubscriptionSummary();
+
+    expect(summary?.availableActions.changePlan).toBe(false);
   });
 
   it("represents canceled subscriptions without current seat capacity", async () => {
@@ -1598,21 +2185,155 @@ describe("workspace subscription contract", () => {
     ).toBe("pro");
   });
 
-  it("maps validated prices and rejects a non-positive amount", async () => {
-    stubFetchJson({
-      month: { currency: "usd", unit_amount: 2000, interval: "month", interval_count: 1 },
-      year: { currency: "usd", unit_amount: 20000, interval: "year", interval_count: 1 },
-    });
+  const planPrices = (monthAmount: number, yearAmount: number) => ({
+    month: { currency: "usd", unit_amount: monthAmount, interval: "month", interval_count: 1 },
+    year: { currency: "usd", unit_amount: yearAmount, interval: "year", interval_count: 1 },
+  });
+
+  it("maps validated per-plan prices and rejects a non-positive amount", async () => {
+    stubFetchJson({ pro: planPrices(1500, 14400), business: planPrices(3000, 28800) });
     const client = new ApiClient("https://api.example.test");
     const prices = await client.getWorkspaceSubscriptionPrices();
-    expect(prices?.month.unitAmount).toBe(2000);
-    expect(prices?.year.interval).toBe("year");
+    expect(prices?.pro.month.unitAmount).toBe(1500);
+    expect(prices?.pro.year.interval).toBe("year");
+    expect(prices?.business.month.unitAmount).toBe(3000);
+    expect(prices?.business.year.unitAmount).toBe(28800);
+    // An older cloud sells no add-on pack.
+    expect(prices?.autopilotAddon).toBeNull();
 
     // A zero or missing amount must not be rendered next to a purchase button.
+    stubFetchJson({ pro: planPrices(0, 14400), business: planPrices(3000, 28800) });
+    expect(await client.getWorkspaceSubscriptionPrices()).toBeNull();
+  });
+
+  it("reads the add-on pack price on its own", async () => {
+    const client = new ApiClient("https://api.example.test");
     stubFetchJson({
-      month: { currency: "usd", unit_amount: 0, interval: "month", interval_count: 1 },
-      year: { currency: "usd", unit_amount: 20000, interval: "year", interval_count: 1 },
+      pro: planPrices(1500, 14400),
+      business: planPrices(3000, 28800),
+      autopilot_addon: { currency: "usd", unit_amount: 1000, runs_per_pack: 1000 },
     });
+    expect((await client.getWorkspaceSubscriptionPrices())?.autopilotAddon).toEqual({
+      currency: "usd",
+      unitAmount: 1000,
+      runsPerPack: 1000,
+    });
+
+    // A malformed pack price hides the add-on but keeps the plan prices.
+    for (const malformed of [
+      { currency: "usd", unit_amount: 0, runs_per_pack: 1000 },
+      { currency: "USD", unit_amount: 1000, runs_per_pack: 1000 },
+      { currency: "usd", unit_amount: 1000 },
+      "1000",
+    ]) {
+      stubFetchJson({
+        pro: planPrices(1500, 14400),
+        business: planPrices(3000, 28800),
+        autopilot_addon: malformed,
+      });
+      const prices = await client.getWorkspaceSubscriptionPrices();
+      expect(prices?.pro.month.unitAmount).toBe(1500);
+      expect(prices?.autopilotAddon).toBeNull();
+    }
+  });
+
+  it("reads the launch discount on its own", async () => {
+    const client = new ApiClient("https://api.example.test");
+    const discount = {
+      interval: "year",
+      percent_off: 20,
+      duration: "repeating",
+      duration_in_months: 6,
+      ends_at: "2031-01-01T00:00:00Z",
+    };
+    stubFetchJson({ pro: planPrices(1500, 14400), business: planPrices(3000, 28800), launch_discount: discount });
+    expect((await client.getWorkspaceSubscriptionPrices())?.launchDiscount).toEqual({
+      interval: "year",
+      percentOff: 20,
+      duration: "repeating",
+      durationInMonths: 6,
+      endsAt: "2031-01-01T00:00:00Z",
+    });
+
+    // None, an older cloud, or one the client cannot describe: no discount
+    // shown, plan prices kept.
+    for (const launchDiscount of [
+      null,
+      undefined,
+      { ...discount, percent_off: 0 },
+      { ...discount, interval: "month" },
+      { ...discount, ends_at: "soon" },
+      "20%",
+    ]) {
+      stubFetchJson({
+        pro: planPrices(1500, 14400),
+        business: planPrices(3000, 28800),
+        launch_discount: launchDiscount,
+      });
+      const prices = await client.getWorkspaceSubscriptionPrices();
+      expect(prices?.pro.year.unitAmount).toBe(14400);
+      expect(prices?.launchDiscount).toBeNull();
+    }
+  });
+
+  it("starts an add-on Checkout with the accepted price and reads the session back", async () => {
+    const client = new ApiClient("https://api.example.test");
+    stubFetchJson({ session_id: "cs_test_1", url: "https://checkout.stripe.com/c/pay/cs_test_1" });
+    await expect(
+      client.createWorkspaceAutopilotAddonCheckout({
+        packs: 3,
+        expectedUnitAmount: 1000,
+        currency: "usd",
+        idempotencyKey: "addon-1",
+      }),
+    ).resolves.toEqual({ sessionId: "cs_test_1", url: "https://checkout.stripe.com/c/pay/cs_test_1" });
+    expect(vi.mocked(fetch)).toHaveBeenLastCalledWith(
+      "https://api.example.test/api/cloud-subscriptions/autopilot-addon/checkout-sessions",
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({
+          packs: 3,
+          expected_unit_amount: 1000,
+          currency: "usd",
+          idempotency_key: "addon-1",
+        }),
+      }),
+    );
+    // A Checkout URL that is not Stripe's HTTPS page is never followed.
+    stubFetchJson({ session_id: "cs_test_1", url: "javascript:alert(1)" });
+    expect(
+      await client.createWorkspaceAutopilotAddonCheckout({
+        packs: 1,
+        expectedUnitAmount: 1000,
+        currency: "usd",
+        idempotencyKey: "addon-2",
+      }),
+    ).toBeNull();
+
+    // An unknown status keeps waiting instead of claiming an outcome.
+    for (const [status, expected] of [
+      ["paid", "paid"],
+      ["expired", "expired"],
+      ["complete", "open"],
+    ] as const) {
+      stubFetchJson({ session_id: "cs_test_1", status, packs: 1, runs: 1000, currency: "usd", amount: 1000 });
+      expect((await client.getWorkspaceAutopilotAddonCheckout("cs_test_1"))?.status).toBe(expected);
+    }
+    expect(vi.mocked(fetch)).toHaveBeenLastCalledWith(
+      "https://api.example.test/api/cloud-subscriptions/autopilot-addon/checkout-sessions/cs_test_1",
+      expect.anything(),
+    );
+    stubFetchJson({ session_id: "cs_test_1", status: "paid", packs: 0, runs: 1000, currency: "usd", amount: 1000 });
+    expect(await client.getWorkspaceAutopilotAddonCheckout("cs_test_1")).toBeNull();
+  });
+
+  it("rejects prices that omit a paid plan or use the retired flat shape", async () => {
+    const client = new ApiClient("https://api.example.test");
+
+    stubFetchJson({ pro: planPrices(1500, 14400) });
+    expect(await client.getWorkspaceSubscriptionPrices()).toBeNull();
+
+    stubFetchJson(planPrices(1500, 14400));
     expect(await client.getWorkspaceSubscriptionPrices()).toBeNull();
   });
 
@@ -1621,28 +2342,264 @@ describe("workspace subscription contract", () => {
 
     // An interval outside the contract.
     stubFetchJson({
-      month: { currency: "usd", unit_amount: 2000, interval: "month", interval_count: 1 },
-      year: { currency: "usd", unit_amount: 20000, interval: "week", interval_count: 1 },
+      pro: {
+        month: { currency: "usd", unit_amount: 1500, interval: "month", interval_count: 1 },
+        year: { currency: "usd", unit_amount: 14400, interval: "week", interval_count: 1 },
+      },
+      business: planPrices(3000, 28800),
     });
     expect(await client.getWorkspaceSubscriptionPrices()).toBeNull();
 
     // Valid intervals in the wrong slots. Accepting this would let the UI quote
     // a yearly amount as the monthly price.
     stubFetchJson({
-      month: { currency: "usd", unit_amount: 20000, interval: "year", interval_count: 1 },
-      year: { currency: "usd", unit_amount: 2000, interval: "month", interval_count: 1 },
+      pro: planPrices(1500, 14400),
+      business: {
+        month: { currency: "usd", unit_amount: 28800, interval: "year", interval_count: 1 },
+        year: { currency: "usd", unit_amount: 3000, interval: "month", interval_count: 1 },
+      },
     });
     expect(await client.getWorkspaceSubscriptionPrices()).toBeNull();
   });
 
   it("rejects a prices response whose interval count is not one", async () => {
     stubFetchJson({
-      month: { currency: "usd", unit_amount: 2000, interval: "month", interval_count: 3 },
-      year: { currency: "usd", unit_amount: 20000, interval: "year", interval_count: 1 },
+      pro: {
+        month: { currency: "usd", unit_amount: 1500, interval: "month", interval_count: 3 },
+        year: { currency: "usd", unit_amount: 14400, interval: "year", interval_count: 1 },
+      },
+      business: planPrices(3000, 28800),
     });
     const client = new ApiClient("https://api.example.test");
 
     expect(await client.getWorkspaceSubscriptionPrices()).toBeNull();
+  });
+
+  it("maps plan change previews, including a downgrade credit", async () => {
+    stubFetchJson({
+      current_plan: "business",
+      target_plan: "pro",
+      interval: "year",
+      seats: 4,
+      subscription_version: 7,
+      currency: "usd",
+      proration_amount: -28800,
+      next_invoice_amount: 57600,
+      invoice_now: false,
+      quoted_at: "2026-11-18T08:00:00Z",
+    });
+    const client = new ApiClient("https://api.example.test");
+    await expect(
+      client.previewWorkspacePlanChange({ plan: "pro" }),
+    ).resolves.toEqual({
+      currentPlan: "business",
+      targetPlan: "pro",
+      interval: "year",
+      seats: 4,
+      subscriptionVersion: 7,
+      currency: "usd",
+      prorationAmount: -28800,
+      nextInvoiceAmount: 57600,
+      invoiceNow: false,
+      quotedAt: "2026-11-18T08:00:00Z",
+      effectiveAt: null,
+      autopilotRunsLimitAfter: null,
+    });
+    expect(vi.mocked(fetch)).toHaveBeenLastCalledWith(
+      "https://api.example.test/api/cloud-subscriptions/plan-changes/preview",
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({ plan: "pro", accept_period_end: true }),
+      }),
+    );
+  });
+
+  it("quotes, confirms and cancels a downgrade for the end of the period", async () => {
+    const client = new ApiClient("https://api.example.test");
+    const quote = {
+      current_plan: "scale",
+      target_plan: "pro",
+      interval: "month",
+      seats: 2,
+      subscription_version: 7,
+      currency: "usd",
+      proration_amount: 0,
+      next_invoice_amount: 3000,
+      invoice_now: false,
+      quoted_at: "2026-11-18T08:00:00Z",
+      effective_at: "2026-12-01T00:00:00Z",
+    };
+    stubFetchJson(quote);
+    const preview = await client.previewWorkspacePlanChange({ plan: "pro" });
+    expect(preview?.effectiveAt).toBe("2026-12-01T00:00:00Z");
+
+    stubFetchJson({
+      plan: "pro",
+      previous_plan: "scale",
+      interval: "month",
+      seats: 2,
+      currency: "usd",
+      proration_amount: 0,
+      invoice_now: false,
+      effective_at: "2026-12-01T00:00:00Z",
+    });
+    const response = await client.changeWorkspacePlan({
+      plan: "pro",
+      expectedSubscriptionVersion: 7,
+      quotedAt: "2026-11-18T08:00:00Z",
+      acceptedProrationAmount: 0,
+      currency: "usd",
+      idempotencyKey: "plan-change-3",
+      effectiveAt: "2026-12-01T00:00:00Z",
+    });
+    expect(response?.effectiveAt).toBe("2026-12-01T00:00:00Z");
+    expect(
+      JSON.parse(String(vi.mocked(fetch).mock.lastCall?.[1]?.body)),
+    ).toMatchObject({
+      accepted_proration_amount: 0,
+      effective_at: "2026-12-01T00:00:00Z",
+    });
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(new Response(null, { status: 204 })),
+    );
+    await expect(
+      client.cancelScheduledWorkspacePlanChange(),
+    ).resolves.toBeUndefined();
+    expect(vi.mocked(fetch)).toHaveBeenLastCalledWith(
+      "https://api.example.test/api/cloud-subscriptions/plan-changes/scheduled",
+      expect.objectContaining({ method: "DELETE" }),
+    );
+  });
+
+  it.each([
+    [
+      "a scheduled change",
+      { target_plan: "pro", effective_at: "2026-12-01T00:00:00Z", seats: 30 },
+      { targetPlan: "pro", effectiveAt: "2026-12-01T00:00:00Z", seats: 30 },
+    ],
+    [
+      "malformed seats",
+      { target_plan: "pro", effective_at: "2026-12-01T00:00:00Z", seats: "many" },
+      { targetPlan: "pro", effectiveAt: "2026-12-01T00:00:00Z", seats: null },
+    ],
+    ["none", null, null],
+    ["a malformed date", { target_plan: "pro", effective_at: "soon" }, null],
+  ])("reads %s in scheduled_plan_change", async (_name, scheduled, expected) => {
+    stubFetchJson({
+      entitlement,
+      billing_interval: "month",
+      human_members: 3,
+      seat_capacity: null,
+      cancel_at_period_end: false,
+      grace_until: null,
+      has_stripe_customer: true,
+      available_actions: {
+        checkout: false,
+        portal: true,
+        purchase_seats: false,
+        change_plan: true,
+        cancel_scheduled_plan_change: true,
+      },
+      scheduled_plan_change: scheduled,
+    });
+    const summary = await new ApiClient(
+      "https://api.example.test",
+    ).getWorkspaceSubscriptionSummary();
+    expect(summary?.availableActions.cancelScheduledPlanChange).toBe(true);
+    expect(summary?.scheduledPlanChange).toEqual(expected);
+  });
+
+  it("returns null for a malformed plan change preview", async () => {
+    const client = new ApiClient("https://api.example.test");
+    const valid = {
+      current_plan: "pro",
+      target_plan: "business",
+      interval: "month",
+      seats: 3,
+      subscription_version: 7,
+      currency: "usd",
+      proration_amount: 4500,
+      next_invoice_amount: 9000,
+      invoice_now: true,
+      quoted_at: "2026-11-18T08:00:00Z",
+    };
+
+    for (const malformed of [
+      { ...valid, target_plan: "enterprise" },
+      { ...valid, effective_at: "soon" },
+      { ...valid, target_plan: "pro" },
+      { ...valid, proration_amount: 45.5 },
+      { ...valid, invoice_now: undefined },
+      { ...valid, currency: "USD" },
+    ]) {
+      stubFetchJson(malformed);
+      expect(
+        await client.previewWorkspacePlanChange({ plan: "business" }),
+      ).toBeNull();
+    }
+  });
+
+  it("confirms a plan change with the accepted quote and idempotency key", async () => {
+    stubFetchJson({
+      plan: "business",
+      previous_plan: "pro",
+      interval: "month",
+      seats: 3,
+      currency: "usd",
+      proration_amount: 4500,
+      invoice_now: true,
+    });
+    const client = new ApiClient("https://api.example.test");
+    await expect(
+      client.changeWorkspacePlan({
+        plan: "business",
+        expectedSubscriptionVersion: 7,
+        quotedAt: "2026-11-18T08:00:00Z",
+        acceptedProrationAmount: 4500,
+        currency: "usd",
+        idempotencyKey: "plan-change-1",
+        effectiveAt: null,
+      }),
+    ).resolves.toEqual({
+      plan: "business",
+      previousPlan: "pro",
+      interval: "month",
+      seats: 3,
+      currency: "usd",
+      prorationAmount: 4500,
+      invoiceNow: true,
+      effectiveAt: null,
+    });
+    expect(vi.mocked(fetch)).toHaveBeenLastCalledWith(
+      "https://api.example.test/api/cloud-subscriptions/plan-changes",
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({
+          plan: "business",
+          expected_subscription_version: 7,
+          quoted_at: "2026-11-18T08:00:00Z",
+          accepted_proration_amount: 4500,
+          currency: "usd",
+          idempotency_key: "plan-change-1",
+        }),
+        headers: expect.objectContaining({ "Idempotency-Key": "plan-change-1" }),
+      }),
+    );
+
+    stubFetchJson({ plan: "free", previous_plan: "pro" });
+    await expect(
+      client.changeWorkspacePlan({
+        plan: "business",
+        expectedSubscriptionVersion: 7,
+        quotedAt: "2026-11-18T08:00:00Z",
+        acceptedProrationAmount: 4500,
+        currency: "usd",
+        idempotencyKey: "plan-change-2",
+        effectiveAt: null,
+      }),
+    ).resolves.toBeNull();
   });
 
   it("maps seat purchase previews and confirmations without trusting client totals", async () => {
@@ -1712,5 +2669,238 @@ describe("workspace subscription contract", () => {
         headers: expect.objectContaining({ "Idempotency-Key": "seat-request-1" }),
       }),
     );
+  });
+});
+
+describe("dashboard history limit (MUL-9490)", () => {
+  const planPrices = (monthAmount: number, yearAmount: number) => ({
+    month: { currency: "usd", unit_amount: monthAmount, interval: "month", interval_count: 1 },
+    year: { currency: "usd", unit_amount: yearAmount, interval: "year", interval_count: 1 },
+  });
+  const prices = { pro: planPrices(1500, 14400), business: planPrices(3000, 28800) };
+
+  it("reads plan limits from prices, and drops them alone when malformed", async () => {
+    const client = new ApiClient("https://api.example.test");
+    stubFetchJson({
+      ...prices,
+      plan_limits: {
+        free: { dashboard_history_days: 30 },
+        pro: { dashboard_history_days: 90 },
+        business: { dashboard_history_days: 365 },
+      },
+    });
+    expect((await client.getWorkspaceSubscriptionPrices())?.planLimits).toEqual({
+      free: { dashboardHistoryDays: 30 },
+      pro: { dashboardHistoryDays: 90 },
+      business: { dashboardHistoryDays: 365 },
+    });
+
+    // An older Cloud sends none; the prices themselves stay usable.
+    stubFetchJson(prices);
+    const older = await client.getWorkspaceSubscriptionPrices();
+    expect(older?.pro.month.unitAmount).toBe(1500);
+    expect(older?.planLimits).toBeNull();
+
+    // A malformed block, or a missing plan, reads as no plan limits.
+    for (const planLimits of [
+      "30",
+      { free: { dashboard_history_days: 30 }, pro: { dashboard_history_days: 90 } },
+    ]) {
+      stubFetchJson({ ...prices, plan_limits: planLimits });
+      const parsed = await client.getWorkspaceSubscriptionPrices();
+      expect(parsed?.business.month.unitAmount).toBe(3000);
+      expect(parsed?.planLimits).toBeNull();
+    }
+
+    // A malformed day count is unknown for that plan only.
+    stubFetchJson({
+      ...prices,
+      plan_limits: {
+        free: { dashboard_history_days: "30" },
+        pro: { dashboard_history_days: 0 },
+        business: { dashboard_history_days: 365 },
+      },
+    });
+    expect((await client.getWorkspaceSubscriptionPrices())?.planLimits).toEqual({
+      free: { dashboardHistoryDays: null },
+      pro: { dashboardHistoryDays: null },
+      business: { dashboardHistoryDays: 365 },
+    });
+  });
+
+  it("reads the features limit and treats a missing or malformed one as none", async () => {
+    const client = new ApiClient("https://api.example.test");
+    const ws = "11111111-1111-1111-1111-111111111111";
+    stubFetchJson({ features: {}, limits: { dashboard_history_days: 30 } });
+    expect((await client.getWorkspaceFeatures(ws)).limits).toEqual({ dashboardHistoryDays: 30 });
+
+    for (const body of [
+      { features: {} },
+      { features: {}, limits: null },
+      { features: {}, limits: { dashboard_history_days: null } },
+      { features: {}, limits: { dashboard_history_days: "30" } },
+      { features: {}, limits: { dashboard_history_days: -1 } },
+      { features: {}, limits: [] },
+    ]) {
+      stubFetchJson(body);
+      expect((await client.getWorkspaceFeatures(ws)).limits).toEqual({ dashboardHistoryDays: null });
+    }
+  });
+
+  it("reads the entitlement's history range when Cloud sends it", async () => {
+    const client = new ApiClient("https://api.example.test");
+    const summary = (limits: Record<string, unknown>) => ({
+      entitlement: {
+        workspace_id: "11111111-1111-1111-1111-111111111111",
+        plan: "free",
+        status: "active",
+        seats: 1,
+        limits: { autopilot_runs: { mode: "limited", limit: 200 }, ...limits },
+        current_period_end: null,
+        snapshot_expires_at: null,
+        version: 1,
+      },
+      billing_interval: null,
+      human_members: 1,
+      seat_capacity: null,
+      cancel_at_period_end: false,
+      grace_until: null,
+      has_stripe_customer: false,
+      available_actions: { checkout: true, portal: false, purchase_seats: false },
+    });
+    stubFetchJson(summary({ dashboard_history_days: { mode: "limited", limit: 30 } }));
+    expect((await client.getWorkspaceSubscriptionSummary())?.entitlement.limits.dashboardHistoryDays).toEqual({
+      mode: "limited",
+      limit: 30,
+    });
+    stubFetchJson(summary({}));
+    const older = await client.getWorkspaceSubscriptionSummary();
+    expect(older?.entitlement.limits.autopilotRuns).toEqual({ mode: "limited", limit: 200 });
+    expect(older?.entitlement.limits.dashboardHistoryDays).toBeNull();
+    stubFetchJson(summary({ dashboard_history_days: { mode: "limited", limit: "30" } }));
+    expect((await client.getWorkspaceSubscriptionSummary())?.entitlement.limits.dashboardHistoryDays).toBeNull();
+  });
+
+  it("reports the limit header every dashboard endpoint was served under", async () => {
+    const client = new ApiClient("https://api.example.test");
+    const calls = [
+      client.getDashboardUsageDaily.bind(client),
+      client.getDashboardUsageByAgent.bind(client),
+      client.getDashboardAgentRunTime.bind(client),
+      client.getDashboardRunTimeDaily.bind(client),
+      client.getDashboardFailuresDaily.bind(client),
+      client.getDashboardFailuresByAgent.bind(client),
+    ];
+    for (const call of calls) {
+      for (const [header, want] of [
+        ["30", 30],
+        [null, null],
+        ["", null],
+        ["abc", null],
+        ["0", null],
+        ["-5", null],
+      ] as const) {
+        const headers: Record<string, string> = { "Content-Type": "application/json" };
+        if (header !== null) headers["X-Dashboard-History-Limit-Days"] = header;
+        const fetchMock = vi.fn().mockResolvedValue(new Response("[]", { status: 200, headers }));
+        vi.stubGlobal("fetch", fetchMock);
+        const seen: (number | null)[] = [];
+        const rows = await call({ days: 371, tz: "UTC", onHistoryLimit: (v) => seen.push(v) });
+        expect(rows).toEqual([]);
+        expect(seen).toEqual([want]);
+        expect(String(fetchMock.mock.calls[0]?.[0])).toContain("days=371");
+      }
+    }
+  });
+});
+
+describe("Scale plan schema compatibility (MUL-11768)", () => {
+  const planPrices = (monthAmount: number, yearAmount: number) => ({
+    month: { currency: "usd", unit_amount: monthAmount, interval: "month", interval_count: 1 },
+    year: { currency: "usd", unit_amount: yearAmount, interval: "year", interval_count: 1 },
+  });
+
+  it("parses Scale prices and plan_limits.scale when present and stays compatible when absent", async () => {
+    const client = new ApiClient("https://api.example.test");
+    const base = { pro: planPrices(1500, 14400), business: planPrices(3000, 28800) };
+
+    stubFetchJson({
+      ...base,
+      scale: planPrices(18000, 144000),
+      plan_limits: {
+        free: { dashboard_history_days: 30 },
+        pro: { dashboard_history_days: 90 },
+        business: { dashboard_history_days: 365 },
+        scale: {
+          dashboard_history_days: 365,
+          autopilot_runs: 10000,
+          app_tool_calls: 5000,
+          storage_bytes: 500000000000,
+        },
+      },
+    });
+    const withScale = await client.getWorkspaceSubscriptionPrices();
+    expect(withScale?.scale?.year.unitAmount).toBe(144000);
+    expect(withScale?.scale?.month.unitAmount).toBe(18000);
+    expect(withScale?.planLimits?.scale).toEqual({
+      dashboardHistoryDays: 365,
+      autopilotRuns: 10000,
+      appToolCalls: 5000,
+      storageBytes: 500000000000,
+    });
+
+    // Cloud before Scale Stripe prices are configured omits scale.
+    stubFetchJson(base);
+    const withoutScale = await client.getWorkspaceSubscriptionPrices();
+    expect(withoutScale?.scale).toBeNull();
+    expect(withoutScale?.pro.year.unitAmount).toBe(14400);
+  });
+
+  it("parses Scale summary with null seat_capacity and optional storage_upgrade.scale_bytes", async () => {
+    const client = new ApiClient("https://api.example.test");
+    stubFetchJson({
+      entitlement: {
+        workspace_id: "11111111-1111-1111-1111-111111111111",
+        plan: "scale",
+        status: "active",
+        seats: 1,
+        limits: {
+          autopilot_runs: { mode: "limited", limit: 10000 },
+          storage_bytes: { mode: "limited", limit: 500000000000 },
+          dashboard_history_days: { mode: "limited", limit: 365 },
+          app_tool_calls: { mode: "limited", limit: 5000 },
+        },
+        current_period_end: "2027-12-21T00:00:00Z",
+        snapshot_expires_at: "2026-12-22T00:00:00Z",
+        version: 4,
+      },
+      billing_interval: "year",
+      human_members: 10,
+      seat_capacity: null,
+      cancel_at_period_end: false,
+      grace_until: null,
+      has_stripe_customer: true,
+      storage_upgrade: {
+        seats: 10,
+        pro_bytes: 100000000000,
+        business_bytes: 1000000000000,
+        scale_bytes: 500000000000,
+        trial_bytes: null,
+      },
+      available_actions: {
+        checkout: false,
+        portal: true,
+        purchase_seats: false,
+        change_plan: true,
+        purchase_autopilot_runs: true,
+      },
+    });
+    const summary = await client.getWorkspaceSubscriptionSummary();
+    expect(summary?.entitlement.plan).toBe("scale");
+    expect(summary?.seatCapacity).toBeNull();
+    expect(summary?.availableActions.purchaseSeats).toBe(false);
+    expect(summary?.availableActions.changePlan).toBe(true);
+    expect(summary?.availableActions.purchaseAutopilotRuns).toBe(true);
+    expect(summary?.storageUpgrade?.scaleBytes).toBe(500000000000);
   });
 });

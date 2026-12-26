@@ -3,20 +3,9 @@ description: Shared UI checks using the caller's installed dependencies
 runs:
   using: composite
   steps:
-    - name: Check packages/ui wildcard exports
+    # Runs every read-only quality check (script tests, UI token/AST guards,
+    # test cache input check, dependency catalog check, and knip) in parallel
+    # with buffered per-check output so all failures are reported together.
+    - name: Run frontend quality checks in parallel
       shell: bash
-      run: |
-        bash scripts/check-ui-wildcard-exports.test.sh
-        node scripts/check-ui-wildcard-exports.mjs
-
-    - name: Check UI radius tokens
-      shell: bash
-      run: |
-        node --test scripts/check-ui-radius-tokens.test.mjs
-        node scripts/check-ui-radius-tokens.mjs
-
-    # Keep existing knip findings advisory in either caller.
-    - name: Check for dead code and phantom dependencies (knip)
-      continue-on-error: true
-      shell: bash
-      run: pnpm knip
+      run: node scripts/run-frontend-quality.mjs

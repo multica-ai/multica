@@ -9,9 +9,15 @@ import { Button } from "@multica/ui/components/ui/button";
 import { Skeleton } from "@multica/ui/components/ui/skeleton";
 import { cn } from "@multica/ui/lib/utils";
 import { useWorkspaceId } from "@multica/core/hooks";
+import { useRecentVisitsStore } from "@multica/core/command-bar";
+import { useWorkspacePaths, issueRouteRef } from "@multica/core/paths";
 import { useModalStore } from "@multica/core/modals";
-import { useQuery } from "@tanstack/react-query";
-import { workspaceWakeupSummariesOptions } from "@multica/core/issues/wakeups";
+import { useCurrentMember } from "@multica/core/permissions";
+import { hashKey, useQuery } from "@tanstack/react-query";
+import {
+  workspaceWaitingSummariesOptions,
+  workspaceWakeupSummariesOptions,
+} from "@multica/core/issues/wakeups";
 import {
   useViewStore,
   ViewStoreProvider,
@@ -21,7 +27,10 @@ import {
   seedIssueSurfaceViewState,
 } from "@multica/core/issues/stores/surface-view-store";
 import { useActiveIssueView } from "@multica/core/issue-views/use-active-view";
-import { UNREAD_VIEW_BASELINE, isUnreadView } from "@multica/core/issue-views/unread-view";
+import {
+  filteredBuiltinBaseline,
+  isFilteredBuiltinViewKey,
+} from "@multica/core/issue-views/builtin-issue-views";
 import {
   issueViewDefinitionFromState,
   issueViewSeedDefinition,
@@ -45,9 +54,11 @@ import { SwimLaneView } from "../components/swimlane-view";
 import { TableView } from "../components/table-view";
 import { useT } from "../../i18n";
 import { CollectionPageState } from "../../layout/collection-page";
+import { useWarmRoute } from "../../navigation";
 import { IssueContextMenuProvider } from "../actions";
 import { IssueSurfaceActionsProvider } from "./actions-context";
 import { IssuePeekHost } from "../components/issue-peek";
+import { IssueCursorProvider } from "./issue-cursor";
 import { IssueSurfaceSelectionProvider } from "./selection-context";
 import { ColumnStatusesProvider } from "./column-statuses-context";
 import type { IssueCreateDefaults, IssueSurfaceProps } from "./types";
@@ -60,6 +71,8 @@ import {
 export interface IssueSurfaceRenderContext {
   controller: IssueSurfaceController;
   issues: Issue[];
+  /** Whether the viewer may create issues here; false for a guest (MUL-9420). */
+  canCreate: boolean;
 }
 
 interface IssueSurfaceComponentProps extends IssueSurfaceProps {
@@ -70,6 +83,14 @@ interface IssueSurfaceComponentProps extends IssueSurfaceProps {
   showClientEmpty?: (context: IssueSurfaceRenderContext) => boolean;
   batchToolbar?: "always" | "list" | "never";
   contentClassName?: string;
+  /** Compact right-pane density for ListView / ListRow (hides secondary columns
+   *  and hides empty status groups). */
+  compact?: boolean;
+  /** Skip mounting an inner IssuePeekHost so an enclosing host (such as
+   *  ProjectWorkbench) owns in-place issue peek without context shadowing. */
+  externalPeekHost?: boolean;
+  /** Fired when the surface's own IssuePeekHost opens a side peek. */
+  onPeekOpen?: () => void;
 }
 
 /** An explicit, caller-owned store bypasses saved views and persisted surfaces. */
@@ -86,10 +107,12 @@ export function IssueSurfaceWithStore({ store, baseline, ...props }: Omit<IssueS
 }
 
 export function IssueSurface({
+  overrideStore,
   scope,
   modes,
   surfaceKey,
   createDefaults,
+  allowCreate = true,
   search,
   renderHeader,
   renderEmpty,
@@ -98,7 +121,10 @@ export function IssueSurface({
   showClientEmpty,
   batchToolbar = "always",
   contentClassName,
-}: IssueSurfaceComponentProps) {
+  compact = false,
+  externalPeekHost = false,
+  onPeekOpen,
+}: IssueSurfaceComponentProps & { overrideStore?: StoreApi<IssueViewState> }) {
   const wsId = useWorkspaceId();
   // Saved views exist on workspace / my / project surfaces only.
   const viewScope: IssueViewScope | null =
@@ -110,6 +136,12 @@ export function IssueSurface({
           ? { scope_type: "project", scope_id: scope.projectId }
           : null;
   const { activeView } = useActiveIssueView(wsId, viewScope);
+  const savedViewId =
+    activeView && !isFilteredBuiltinViewKey(activeView.id) ? activeView.id : null;
+  useEffect(() => {
+    if (!wsId || !savedViewId) return;
+    useRecentVisitsStore.getState().recordVisit(wsId, { type: "view", id: savedViewId });
+  }, [wsId, savedViewId]);
 
   // An open saved view swaps the surface onto its own view-preference key:
   // display/extra-filter adjustments persist per user per view, and the
@@ -118,21 +150,23 @@ export function IssueSurface({
     ? `view:${activeView.id}`
     : (surfaceKey ?? issueScopeKey(scope));
   const seedDefinition = activeView
-    ? { ...activeView.query, ...activeView.display }
+    ? {
+        ...activeView.query,
+        ...activeView.display,
+        ...(scope.type === "workspace" || scope.type === "project"
+          ? { assigneeTypeFilter: actorKindForViewVariant(activeView.scope_variant) }
+          : {}),
+      }
     : null;
-  // While a view is open, the scope axis the view captured belongs to the
-  // VIEW, not to whichever tab the user stood on: workspace/project views
-  // carry an assignee-type variant, my views a relation variant. The user's
-  // own tab state is never touched — it is exactly where they left it when
-  // the view closes (or vanishes). A variant-free view resolves to the
-  // unrestricted axis value.
+  // While a view is open, my views carry a relation variant that belongs to
+  // the VIEW rather than the user's own tab state. Workspace/project views
+  // carry their assignee-type variant in `assigneeTypeFilter` inside the view's
+  // own `view:<id>` store, so changing it never swaps stores or remounts.
   const effectiveScope: IssueScope =
-    activeView && (scope.type === "workspace" || scope.type === "project")
-      ? { ...scope, actorKind: actorKindForViewVariant(activeView.scope_variant) }
-      : activeView && scope.type === "my"
-        ? { ...scope, relation: myRelationForViewVariant(activeView.scope_variant) }
-        : scope;
-  const viewBaseline = isUnreadView(activeView) ? UNREAD_VIEW_BASELINE : null;
+    activeView && scope.type === "my"
+      ? { ...scope, relation: myRelationForViewVariant(activeView.scope_variant) }
+      : scope;
+  const viewBaseline = filteredBuiltinBaseline(activeView);
   const store = useMemo(() => {
     // First-open seeding happens HERE, at store-creation time for this key:
     // no React component has subscribed to the new key's store yet, so the
@@ -141,18 +175,19 @@ export function IssueSurface({
     if (seedDefinition) {
       seedIssueSurfaceViewState(resolvedSurfaceKey, seedDefinition);
     }
+    if (overrideStore && !seedDefinition) return overrideStore;
     const viewStore = getIssueSurfaceViewStore(resolvedSurfaceKey);
-    if (viewBaseline?.unread) keepUnreadFilter(viewStore);
+    if (viewBaseline) keepFixedFilters(viewStore, viewBaseline);
     return viewStore;
     // eslint-disable-next-line react-hooks/exhaustive-deps -- seed identity follows the key
-  }, [resolvedSurfaceKey]);
+  }, [resolvedSurfaceKey, overrideStore]);
   // Seeding happens once per key, but the stored state can be replaced later:
   // a workspace switch reloads it from that workspace's preferences, which may
   // never have held the condition. Re-apply it whenever it goes missing.
   useEffect(() => {
-    if (!viewBaseline?.unread) return;
-    keepUnreadFilter(store);
-    return store.subscribe(() => keepUnreadFilter(store));
+    if (!viewBaseline) return;
+    keepFixedFilters(store, viewBaseline);
+    return store.subscribe(() => keepFixedFilters(store, viewBaseline));
   }, [store, viewBaseline]);
 
   // Every change of this key tears down and remounts the ENTIRE surface
@@ -186,6 +221,7 @@ export function IssueSurface({
           scope={effectiveScope}
           modes={modes}
           createDefaults={createDefaults}
+          allowCreate={allowCreate}
           search={search}
           renderHeader={renderHeader}
           renderEmpty={renderEmpty}
@@ -194,20 +230,46 @@ export function IssueSurface({
           showClientEmpty={showClientEmpty}
           batchToolbar={batchToolbar}
           contentClassName={contentClassName}
+          compact={compact}
+          externalPeekHost={externalPeekHost}
+          onPeekOpen={onPeekOpen}
         />
       </ViewBaselineProvider>
     </ViewStoreProvider>
   );
 }
 
-function keepUnreadFilter(store: StoreApi<IssueViewState>) {
-  if (!store.getState().unreadFilter) store.setState({ unreadFilter: true });
+/**
+ * Holds a built-in view to its condition: exactly the relations and agent
+ * filter it is defined by. Other dimensions narrow it; these would widen it,
+ * since a dimension's values are ORed (Subscribed + Assigned is "subscribed
+ * or assigned").
+ */
+function keepFixedFilters(store: StoreApi<IssueViewState>, baseline: IssueViewBaseline) {
+  const state = store.getState();
+  const patch: Partial<IssueViewState> = {};
+  if (baseline.agentRunning && (!state.agentRunningFilter || state.agentIdleFilter)) {
+    Object.assign(patch, { agentRunningFilter: true, agentIdleFilter: false });
+  }
+  const relations = baseline.raw.relationFilters;
+  if (
+    relations.length > 0 &&
+    (relations.length !== state.relationFilters.length ||
+      relations.some((relation) => !state.relationFilters.includes(relation)))
+  ) {
+    patch.relationFilters = [...relations];
+  }
+  if (relations.length > 0 && state.negatedFilters.includes("relation")) {
+    patch.negatedFilters = state.negatedFilters.filter((dimension) => dimension !== "relation");
+  }
+  if (Object.keys(patch).length > 0) store.setState(patch);
 }
 
 function IssueSurfaceContent({
   scope,
   modes,
   createDefaults,
+  allowCreate = true,
   search,
   renderHeader,
   renderEmpty,
@@ -216,17 +278,27 @@ function IssueSurfaceContent({
   showClientEmpty,
   batchToolbar,
   contentClassName,
+  compact = false,
+  externalPeekHost = false,
+  onPeekOpen,
 }: Omit<IssueSurfaceComponentProps, "surfaceKey">) {
   const workspaceId = useWorkspaceId();
-  // One polling owner for the whole surface; individual cards only select cache data.
-  useQuery({ ...workspaceWakeupSummariesOptions(workspaceId), refetchInterval: 10_000 });
+  // A guest (MUL-9420) cannot create issues anywhere, sub-issues included.
+  const { role, isLoading: roleLoading } = useCurrentMember(workspaceId);
+  const guest = role === "guest";
+  const canCreate = allowCreate && !guest && !roleLoading;
+  // One owner for the whole surface; individual cards only select cache data.
+  useQuery(workspaceWakeupSummariesOptions(workspaceId));
+  useQuery(workspaceWaitingSummariesOptions(workspaceId));
   const { t } = useT("projects");
+  const paths = useWorkspacePaths();
   const controller = useIssueSurfaceController({
     scope,
     modes,
     createDefaults,
     search,
   });
+  const listGrouping = useViewStore((s) => s.listGrouping ?? "status");
   const [tableLoadedIssues, setTableLoadedIssues] = useState<Issue[]>([]);
   const handleTableLoadedIssuesChange = useCallback((next: Issue[]) => {
     setTableLoadedIssues((current) =>
@@ -246,6 +318,8 @@ function IssueSurfaceContent({
         : controller.issues,
     [clientFilter, controller.issues],
   );
+  const firstIssue = issues[0] ?? tableLoadedIssues[0];
+  useWarmRoute("issue", firstIssue ? paths.issueDetail(issueRouteRef(firstIssue)) : null);
   const swimlaneIssues = useMemo(
     () =>
       clientFilter
@@ -254,8 +328,12 @@ function IssueSurfaceContent({
     [clientFilter, controller.swimlaneIssues],
   );
   const renderContext = useMemo(
-    () => ({ controller, issues }),
-    [controller, issues],
+    () => ({ controller, issues, canCreate }),
+    [controller, issues, canCreate],
+  );
+  const listQuerySignature = useMemo(
+    () => hashKey([controller.tableQuerySpec]),
+    [controller.tableQuerySpec],
   );
   const openCreateIssue = useCallback(
     (defaults?: IssueCreateDefaults) => {
@@ -273,24 +351,8 @@ function IssueSurfaceContent({
       controller.viewMode === "list" ||
       controller.viewMode === "table");
 
-  return (
-    <IssueSurfaceActionsProvider actions={controller.actions}>
-      {/* One shared right-click menu for every card/row this surface renders
-          — see IssueContextMenuProvider. Inside the actions provider so the
-          singleton's useIssueActions routes updates through surface
-          actions. */}
-      <IssueContextMenuProvider>
-      <IssueSurfaceSelectionProvider selection={controller.selection}>
-      <ColumnStatusesProvider statuses={controller.columnStatuses}>
-        {renderHeader?.(renderContext)}
-        {/* Every view opens the side peek on Shift+Click. The host wraps the
-            loading and empty states too, so a view switch that briefly shows
-            a skeleton keeps the peek open. */}
-        <IssuePeekHost>
-        {/* A failed filter dependency precedes loading/empty/content on
-            purpose. Row fetching is suspended while it is down, so every
-            branch below would render an unexplained empty surface with no way
-            out. */}
+  const surfaceBody = (
+    <>
         {controller.filterDependencyError ? (
           <FilterDependencyErrorState
             kind={controller.filterDependencyError.kind}
@@ -300,7 +362,7 @@ function IssueSurfaceContent({
           renderLoading ? (
             renderLoading(renderContext)
           ) : (
-            <IssueSurfaceSkeleton mode={controller.viewMode} />
+            <IssueSurfaceSkeleton mode={controller.viewMode} listGrouped={listGrouping !== "none"} />
           )
         ) : controller.isEmpty || shouldShowClientEmpty ? (
           // A filtered-empty surface is NOT an empty surface. Claiming "no
@@ -319,7 +381,7 @@ function IssueSurfaceContent({
               title={t(($) => $.detail.empty_issues_title)}
               description={t(($) => $.detail.empty_issues_hint)}
               actions={
-                <>
+                canCreate && <>
                   <Button size="sm" onClick={() => controller.openCreateIssue()}>
                     <Plus aria-hidden="true" />
                     {t(($) => $.detail.empty_issues_new_button)}
@@ -342,6 +404,11 @@ function IssueSurfaceContent({
             />
           )
         ) : (
+          <IssueCursorProvider
+            issues={controller.viewMode === "table" ? tableLoadedIssues : issues}
+            selectable={shouldShowBatchToolbar && controller.viewMode !== "board"}
+            enabled={controller.viewMode === "list" || controller.viewMode === "table" || controller.viewMode === "board"}
+          >
           <div className={cn("flex flex-col flex-1 min-h-0", contentClassName)}>
             {controller.viewMode === "board" && (
               <BoardView
@@ -351,7 +418,7 @@ function IssueSurfaceContent({
                 childProgressMap={controller.childProgressMap}
                 projectMap={controller.projectMap}
                 projectId={controller.projectId}
-                onCreateIssue={openCreateIssue}
+                onCreateIssue={allowCreate && roleLoading ? null : canCreate ? openCreateIssue : undefined}
                 statusPagination={controller.statusPagination}
                 groupBranches={controller.groupBranches}
               />
@@ -363,9 +430,13 @@ function IssueSurfaceContent({
                 childProgressMap={controller.childProgressMap}
                 projectMap={controller.projectMap}
                 projectId={controller.projectId}
+                compact={compact}
+                querySignature={listQuerySignature}
+                isRefreshing={controller.isRefreshing}
                 onMoveIssue={controller.moveIssue}
-                onCreateIssue={openCreateIssue}
-                statusPagination={controller.statusPagination!}
+                onCreateIssue={canCreate ? openCreateIssue : undefined}
+                statusPagination={controller.statusPagination}
+                flatPagination={controller.flatPagination}
               />
             )}
             {controller.viewMode === "table" && (
@@ -375,7 +446,7 @@ function IssueSurfaceContent({
                 search={controller.tableSearch}
                 onSearchChange={controller.setTableSearch}
                 onLoadedIssuesChange={handleTableLoadedIssuesChange}
-                onCreateIssue={openCreateIssue}
+                onCreateIssue={guest || roleLoading ? undefined : openCreateIssue}
                 exportIssues={controller.exportTableIssues}
                 resolveExportLookups={controller.resolveTableExportLookups}
               />
@@ -393,20 +464,40 @@ function IssueSurfaceContent({
                 childProgressMap={controller.childProgressMap}
                 projectMap={controller.projectMap}
                 projectId={controller.projectId}
-                onCreateIssue={openCreateIssue}
+                onCreateIssue={canCreate ? openCreateIssue : undefined}
                 groupBranches={controller.groupBranches}
               />
             )}
           </div>
+          </IssueCursorProvider>
         )}
-        </IssuePeekHost>
+    </>
+  );
+
+  return (
+    <IssueSurfaceActionsProvider actions={controller.actions}>
+      {/* One shared right-click menu for every card/row this surface renders
+          — see IssueContextMenuProvider. Inside the actions provider so the
+          singleton's useIssueActions routes updates through surface
+          actions. */}
+      <IssueContextMenuProvider>
+      <IssueSurfaceSelectionProvider selection={controller.selection}>
+      <ColumnStatusesProvider statuses={controller.columnStatuses}>
+        <div className="relative flex min-h-0 flex-1 flex-col">
+        {renderHeader?.(renderContext)}
+        {/* Every view opens the side peek on Shift+Click. The host wraps the
+            loading and empty states too, so a view switch that briefly shows
+            a skeleton keeps the peek open. */}
+        {externalPeekHost ? surfaceBody : <IssuePeekHost onPeekOpen={onPeekOpen}>{surfaceBody}</IssuePeekHost>}
         {shouldShowBatchToolbar && (
           <BatchActionToolbar
+            compact={compact}
             issues={
               controller.viewMode === "table" ? tableLoadedIssues : issues
             }
           />
         )}
+        </div>
       </ColumnStatusesProvider>
       </IssueSurfaceSelectionProvider>
       </IssueContextMenuProvider>
@@ -463,16 +554,18 @@ function FilteredEmptyState() {
   // Inside a saved view "clear" returns to the view's own conditions — the
   // baseline is not clearable from here (only the edit dialog changes it).
   const baseline = useViewBaseline();
-  const handleClear = baseline
-    ? () => resetFiltersTo(baseline.raw)
-    : clearFilters;
+  const handleClear = baseline ? () => resetFiltersTo(baseline.raw) : clearFilters;
   const baselineQuery = useMemo(
     () => (baseline ? issueViewSeedDefinition({ query: { ...baseline.raw }, display: {} }).query : null),
     [baseline],
   );
   // Only the view's own conditions are on, so there is nothing to clear.
   const atBaseline = useViewStore(
-    (s) => !!baselineQuery && sameFilterMeaning(baselineQuery, issueViewDefinitionFromState(s).query),
+    (s) =>
+      !!baseline &&
+      !!baselineQuery &&
+      s.assigneeTypeFilter === baseline.raw.assigneeTypeFilter &&
+      sameFilterMeaning(baselineQuery, issueViewDefinitionFromState(s).query),
   );
 
   return (
@@ -502,26 +595,46 @@ function FilteredEmptyState() {
 // reason list and board are drawn box-for-box with `ListView` (40px group
 // header, issue-row-height rows) and `BoardView` (fixed-width columns, plain
 // one-line cards).
-function IssueSurfaceSkeleton({ mode }: { mode: string }) {
+function IssueSurfaceSkeleton({ mode, listGrouped = true }: { mode: string; listGrouped?: boolean }) {
   if (mode === "list") {
+    if (!listGrouped) {
+      return (
+        <div data-slot="issue-surface-skeleton" data-mode="list" className="flex-1 min-h-0 overflow-hidden px-[var(--page-padding-x,var(--space-md,1rem))] pt-2 pb-4">
+          {Array.from({ length: 8 }).map((_, i) => (
+            <div key={i} className="flex h-[var(--issue-row-height)] items-center gap-2 rounded-md px-2.5">
+              <span className="size-4 shrink-0" aria-hidden />
+              <Skeleton className="size-3.5 shrink-0 rounded-full" />
+              <span className="min-w-[8.5ch] shrink-0">
+                <Skeleton className="h-3 w-12" />
+              </span>
+              <Skeleton className="h-3.5 w-full max-w-80" />
+            </div>
+          ))}
+        </div>
+      );
+    }
     return (
-      <div className="flex-1 min-h-0 overflow-hidden p-2 pt-0">
-        <div className="space-y-1">
+      <div data-slot="issue-surface-skeleton" data-mode="list" className="flex-1 min-h-0 overflow-hidden px-[var(--page-padding-x,var(--space-md,1rem))] pt-2 pb-4">
+        <div className="space-y-3">
           {[4, 3].map((rows, g) => (
             <div key={g}>
-              <div className="flex h-10 items-center gap-2 rounded-lg bg-muted px-3">
+              <div className="flex h-[var(--issue-group-header-height,2.125rem)] items-center gap-2 rounded-issue-group-header bg-issue-group-header px-2.5">
+                <span className="size-4 shrink-0" aria-hidden />
                 <Skeleton className="size-3.5 rounded-full" />
                 <Skeleton className="h-3.5 w-20" />
               </div>
-              {Array.from({ length: rows }).map((_, i) => (
-                <div key={i} className="flex h-[var(--issue-row-height)] items-center gap-2 px-4">
-                  <Skeleton className="size-4 shrink-0 rounded-full" />
-                  <span className="min-w-16 shrink-0">
-                    <Skeleton className="h-3 w-12" />
-                  </span>
-                  <Skeleton className="h-3.5 w-full max-w-80" />
-                </div>
-              ))}
+              <div className="pt-0.5">
+                {Array.from({ length: rows }).map((_, i) => (
+                  <div key={i} className="flex h-[var(--issue-row-height)] items-center gap-2 rounded-md px-2.5">
+                    <span className="size-4 shrink-0" aria-hidden />
+                    <Skeleton className="size-3.5 shrink-0 rounded-full" />
+                    <span className="min-w-[8.5ch] shrink-0">
+                      <Skeleton className="h-3 w-12" />
+                    </span>
+                    <Skeleton className="h-3.5 w-full max-w-80" />
+                  </div>
+                ))}
+              </div>
             </div>
           ))}
         </div>
@@ -529,8 +642,80 @@ function IssueSurfaceSkeleton({ mode }: { mode: string }) {
     );
   }
 
+  if (mode === "gantt") {
+    return (
+      <div data-slot="issue-surface-skeleton" data-mode="gantt" className="flex flex-1 min-h-0 overflow-hidden">
+        <div className="flex w-64 shrink-0 flex-col border-r">
+          <div className="flex h-10 items-center border-b px-3">
+            <Skeleton className="h-3.5 w-24" />
+          </div>
+          <div className="space-y-1 p-2">
+            {Array.from({ length: 6 }).map((_, i) => (
+              <div key={i} className="flex h-[var(--issue-row-height)] items-center gap-2 px-2">
+                <Skeleton className="size-3.5 shrink-0 rounded-full" />
+                <Skeleton className="h-3.5 w-36" />
+              </div>
+            ))}
+          </div>
+        </div>
+        <div className="flex flex-1 min-w-0 flex-col overflow-hidden">
+          <div className="flex h-10 items-center gap-8 border-b px-4">
+            {Array.from({ length: 6 }).map((_, i) => (
+              <Skeleton key={i} className="h-3 w-12 shrink-0" />
+            ))}
+          </div>
+          <div className="space-y-1 p-2">
+            {[
+              { offset: "ml-[6%]", width: "w-36" },
+              { offset: "ml-[18%]", width: "w-48" },
+              { offset: "ml-[12%]", width: "w-28" },
+              { offset: "ml-[30%]", width: "w-44" },
+              { offset: "ml-[22%]", width: "w-32" },
+              { offset: "ml-[40%]", width: "w-40" },
+            ].map((bar, i) => (
+              <div key={i} className="flex h-[var(--issue-row-height)] items-center px-2">
+                <Skeleton className={`h-5 rounded-md ${bar.offset} ${bar.width}`} />
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (mode === "swimlane") {
+    return (
+      <div data-slot="issue-surface-skeleton" data-mode="swimlane" className="flex-1 min-h-0 space-y-3 overflow-hidden p-2">
+        {[3, 2].map((cols, lane) => (
+          <div key={lane} className="rounded-xl border border-surface-border/60 bg-muted/20 p-2">
+            <div className="mb-2 flex h-8 items-center gap-2 px-1.5">
+              <Skeleton className="size-5 rounded-full" />
+              <Skeleton className="h-3.5 w-28" />
+            </div>
+            <div className="flex gap-3 overflow-hidden">
+              {Array.from({ length: cols }).map((_, c) => (
+                <div
+                  key={c}
+                  style={{ width: BOARD_COL_WIDTH }}
+                  className="shrink-0 rounded-lg border-[0.5px] border-surface-border bg-surface px-2.5 py-3"
+                >
+                  <div className="flex h-4 items-center">
+                    <Skeleton className="h-3 w-14" />
+                  </div>
+                  <div className="mt-1 flex h-5 items-center">
+                    <Skeleton className="h-3.5 w-4/5" />
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        ))}
+      </div>
+    );
+  }
+
   return (
-    <div className="flex flex-1 min-h-0 gap-4 overflow-hidden p-2">
+    <div data-slot="issue-surface-skeleton" data-mode="board" className="flex flex-1 min-h-0 gap-4 overflow-hidden p-2">
       {[3, 2, 2, 1, 1].map((cards, c) => (
         <div
           key={c}

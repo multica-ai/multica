@@ -4,7 +4,6 @@ import { useId, useState } from "react";
 import { toast } from "sonner";
 import type { AgentTask, IssueWakeup } from "@multica/core/types";
 import { Switch } from "@multica/ui/components/ui/switch";
-import { Input } from "@multica/ui/components/ui/input";
 import {
   Dialog,
   DialogContent,
@@ -15,6 +14,7 @@ import { Button } from "@multica/ui/components/ui/button";
 import { cn } from "@multica/ui/lib/utils";
 import { useT } from "../../i18n";
 import { isActiveWakeupRun, useWakeupText } from "./wakeup-presentation";
+import { WakeupCustomTimeInput } from "./wakeup-custom-time-input";
 
 export function WakeupControl({
   wakeup,
@@ -186,16 +186,17 @@ function RescheduleWakeup({
               timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
             })}
           </label>
-          <Input
+          <WakeupCustomTimeInput
             id={id}
-            type="datetime-local"
-            required
             value={value}
             disabled={pending}
-            aria-invalid={!!error}
-            aria-describedby={error ? `${id}-error` : undefined}
-            onChange={(event) => {
-              setValue(event.target.value);
+            ariaLabel={t(($) => $.wakeups.local_time, {
+              timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+            })}
+            ariaInvalid={!!error}
+            ariaDescribedBy={error ? `${id}-error` : undefined}
+            onChange={(next) => {
+              setValue(next);
               setError("");
             }}
           />

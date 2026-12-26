@@ -42,7 +42,7 @@ const HOVER_CARD_ROOM_PX = 298;
 const TIME_TAG_HALF_PX = 48;
 
 function laneTone(run: TimelineRun, isPeak: boolean): string {
-  if (run.active) return "bg-info animate-pulse";
+  if (run.active) return "bg-info animate-pulse motion-reduce:animate-none";
   if (run.task.status === "failed") return "bg-destructive";
   if (run.task.status === "cancelled") return "bg-faint-foreground";
   return isPeak ? "bg-chart-1" : "bg-chart-2";
@@ -307,7 +307,7 @@ export function RunCumulativeChart({
               <div
                 aria-hidden
                 data-hover-card
-                className="pointer-events-none absolute z-20 w-max max-w-72 rounded-lg border bg-popover px-2.5 py-1.5 text-caption text-popover-foreground shadow-[var(--menu-shadow)]"
+                className="pointer-events-none absolute z-20 w-max max-w-72 rounded-lg border bg-popover px-2.5 py-1.5 text-caption text-popover-foreground shadow-menu"
                 style={{
                   left: `${hoverX}%`,
                   top: cardTop,
@@ -402,7 +402,7 @@ function PeakLabel({
     >
       <span className="font-medium text-foreground">+{formatUsd(run.usage?.cost ?? 0)}</span>
       <RunTriggerLabel task={run.task} fallback={trigger}>
-        {(label) => <span className="truncate text-muted-foreground">{label}</span>}
+        {(label) => <span className="truncate text-muted-foreground">{[run.task.issue_identifier, label].filter(Boolean).join(" · ")}</span>}
       </RunTriggerLabel>
     </span>
   );
@@ -430,7 +430,7 @@ function CumulativeRunCard({ run }: { run: TimelineRun }) {
   return (
     <div className="flex min-w-0 flex-col gap-1">
       <RunTriggerLabel task={run.task} fallback={trigger}>
-        {(label) => <span className="truncate font-medium">{label}</span>}
+        {(label) => <span className="truncate font-medium">{[run.task.issue_identifier, label].filter(Boolean).join(" · ")}</span>}
       </RunTriggerLabel>
       <span className="flex min-w-0 items-center gap-1.5 text-micro text-muted-foreground">
         <ActorAvatar actorType="agent" actorId={run.task.agent_id} size="xs" />

@@ -45,6 +45,7 @@ export function parseMarkdownChunked(
   const codeRanges = findBlockCodeRanges(markdown);
   let rangeIndex = 0;
   let offset = 0;
+  let detailsDepth = 0;
 
   for (const line of lines) {
     // Use the same fence boundaries as link preprocessing; shorter or mixed
@@ -58,9 +59,19 @@ export function parseMarkdownChunked(
     current.push(line);
     currentLen += line.length + 1;
 
-    // Cut only at a paragraph boundary (blank line) outside a fence, once the
-    // accumulated chunk is large enough.
-    if (currentLen >= chunkSize && !inFence && line.trim() === "") {
+    if (!inFence) {
+      for (const match of line.matchAll(/<(\/?)details(?:\s[^>]*)?>/gi)) {
+        if (match[1] === "/") {
+          detailsDepth = Math.max(0, detailsDepth - 1);
+        } else {
+          detailsDepth += 1;
+        }
+      }
+    }
+
+    // Cut only at a paragraph boundary (blank line) outside a fence and outside
+    // `<details>` blocks, once the accumulated chunk is large enough.
+    if (currentLen >= chunkSize && !inFence && detailsDepth === 0 && line.trim() === "") {
       chunks.push(current.join("\n"));
       current = [];
       currentLen = 0;

@@ -97,7 +97,7 @@ function DescribeArt() {
         {t(($) => $.intro.art.prompt)}
         <span className="ml-px inline-block h-3 w-px translate-y-0.5 bg-brand" />
       </div>
-      <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+      <div className="mt-3 flex flex-wrap items-center gap-1.5">
         <IntroArtTag>
           <Laptop className="size-3" />
           {MACHINE}

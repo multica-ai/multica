@@ -50,9 +50,44 @@ Desktop enregistre les onglets par espace de travail. Par exemple, si vous ouvre
 
 <DesktopTabsDemo />
 
-Une même ressource ne s'ouvre qu'une seule fois dans l'espace de travail courant. Les onglets peuvent être réordonnés, épinglés et fermés, et chacun conserve son propre historique de navigation avant/arrière et sa position de défilement. Les onglets épinglés se placent à gauche et n'ont pas de bouton de fermeture ; désépinglez un onglet pour le fermer. Ouvrir une autre page depuis un onglet épinglé crée un nouvel onglet, et l'onglet épinglé reste sur sa page. Cliquer sur un lien de l'application pour ce déploiement, ou le coller, l'ouvre directement dans un onglet au lieu de basculer vers le navigateur.
+Par défaut, la navigation habituelle n'ouvre une même ressource qu'une seule fois dans l'espace de travail courant ; toutefois, choisir explicitement **Ouvrir dans un nouvel onglet** depuis le menu d'un document ou le menu contextuel de son onglet crée et active un nouvel onglet pour ce document (tandis que **Ouvrir dans une nouvelle fenêtre** réactive la fenêtre dédiée déjà ouverte pour ce document). Les onglets peuvent être réordonnés, épinglés et fermés, et chacun conserve son propre historique de navigation avant/arrière et sa position de défilement. Les onglets épinglés se placent à gauche et n'ont pas de bouton de fermeture ; désépinglez un onglet pour le fermer. Ouvrir une autre page depuis un onglet épinglé crée un nouvel onglet, et l'onglet épinglé reste sur sa page. Cliquer sur un lien de l'application pour ce déploiement, ou le coller, l'ouvre directement dans un onglet au lieu de basculer vers le navigateur. Utilisez `⌘T` (`Ctrl+T`) pour ouvrir un nouvel onglet, `⇧⌘T` (`Ctrl+Shift+T`) pour rouvrir le dernier onglet fermé dans l'espace de travail courant et `⇧⌘N` (`Ctrl+Shift+N`) pour ouvrir une nouvelle fenêtre d'espace ; le menu natif de l'application donne aussi accès à ces actions, à la navigation, aux paramètres, aux mises à jour et au moniteur du daemon local.
+
+Par défaut, cliquez sur **+** ou ouvrez un nouvel onglet depuis le menu pour rédiger une tâche. Chaque onglet conserve son brouillon et ses pièces jointes. Choisissez **Ajouter un titre** pour la nommer. La tâche créée s’ouvre dans le même onglet. Pour conserver le projet, le statut et le responsable pour la tâche suivante, activez la création en série dans **…**.
+
+Pour ouvrir **Toutes les tâches**, allez dans **Paramètres → Préférences → Tickets → À l’ouverture d’un onglet**. Ce choix vaut pour les prochains onglets de tous les espaces de travail sur cet appareil. Les brouillons ouverts sont conservés.
+
+Quand vous passez d’une disposition à l’autre dans un onglet (Tableau, Liste, Grille, Couloirs ou Gantt), chacune conserve sa position de défilement. Dans le tableau, vous retrouvez aussi la même colonne à l’écran et la même position dans chaque colonne.
 
 La déconnexion efface tous les onglets enregistrés sur la machine : la personne suivante qui se connecte ne voit jamais les pages laissées par le compte précédent.
+
+## Ouvrir les liens dans Desktop
+
+Lorsque vous ouvrez un lien Multica partagé (ticket, discussion, projet ou document) depuis l'extérieur du navigateur (par exemple depuis une messagerie), la page web le transmet automatiquement à Multica Desktop en conservant l'ancre de commentaire, si vous avez utilisé une version compatible de Desktop sur le même système au cours des 30 derniers jours. La page web continue de se charger normalement et affiche en bas à droite la carte **Ouverture dans l’application de bureau** avec les actions **Réessayer** et **Ne plus ouvrir automatiquement**.
+
+- **Activer ou désactiver l'ouverture automatique** : ouvrez **Paramètres → Préférences** dans l'application web et basculez **Ouvrir automatiquement les liens dans l’application** (enregistré par navigateur et conservé après déconnexion).
+- **Ouvrir manuellement à tout moment** : le menu **⋯** de chaque ticket, discussion, projet et document propose **Ouvrir dans l’application de bureau**.
+- **Sans session web active** : sur un navigateur de bureau, la page de connexion affiche un lien pour ouvrir directement l'élément dans Desktop sans vous connecter d'abord sur le web ; une fois l'application confirmée sur ce navigateur, les liens suivants s'ouvrent automatiquement pendant 30 jours. Si vous vous connectez sur le web, vous revenez directement à la page demandée sans redirection vers Desktop.
+- **Safari, Firefox et navigateurs intégrés** : pour éviter une page d'erreur ou une alerte système si Desktop n'est pas installé, la première ouverture d'un lien externe dans Safari, Firefox ou un navigateur intégré comme Feishu/Lark affiche la carte **Ouvrir dans l’application de bureau ?** en bas à droite au lieu de lancer l'application immédiatement ; un clic sur **Ouvrir dans l’application de bureau** (ou une connexion web initiée depuis Desktop) confirme ce navigateur pour les ouvertures automatiques suivantes, et **Ne plus demander** désactive l'ouverture automatique sur ce navigateur.
+
+## Saisie vocale
+
+Desktop peut transcrire votre voix sur cet ordinateur pour remplir les chats, commentaires, réponses et descriptions lors de la création de tâches. La saisie vocale est **désactivée par défaut** et n'est pas disponible dans l'application web.
+
+1. Ouvrez **Paramètres → Saisie vocale** et activez **Saisie vocale**.
+2. Téléchargez un modèle vocal adapté aux langues que vous utilisez. Le téléchargement nécessite une connexion Internet ; une fois le modèle installé, la transcription s'effectue localement. Si la page indique que la transcription sur l'appareil est indisponible, cette version de l'application n'a pas de moteur vocal utilisable sur cet ordinateur.
+3. Autorisez l'accès au micro lorsque la demande apparaît. Vous pouvez aussi choisir et tester le micro sur cette page.
+
+Le mode par défaut **Appui ou maintien** permet de cliquer sur le micro pour commencer, puis sur la coche pour insérer le texte, ou de maintenir le micro enfoncé pour parler et de le relâcher pour insérer. Le texte reste dans l'éditeur pour que vous puissiez le relire. Dans les chats et les commentaires, le bouton d'envoi de la barre d'enregistrement, ou `Enter` pendant l'enregistrement dans cette barre, transcrit puis envoie. `Esc` annule.
+
+Le raccourci vocal est **non défini par défaut**. Attribuez-le dans **Paramètres → Raccourcis** ; il fonctionne dès qu'un éditeur compatible est visible, même sans le focus. La page **Saisie vocale** permet aussi de choisir une activation par appui seul ou maintien seul.
+
+### Enregistrements et historique
+
+La transcription s'effectue sur cet ordinateur, sans envoyer l'audio à un service de transcription. Le texte que vous envoyez est soumis comme un message de chat ou un commentaire ordinaire.
+
+Les enregistrements et transcriptions sont conservés localement **30 jours par défaut**. Dans **Paramètres → Saisie vocale → Historique**, vous pouvez écouter les enregistrements, copier le texte, relancer la transcription, supprimer une entrée ou tout effacer. **Conserver l'historique** propose de ne rien conserver, ou de conserver les entrées 1 jour, 7 jours, 30 jours ou toujours.
+
+Désactiver **Saisie vocale** masque le micro et désactive son raccourci. Les enregistrements déjà sauvegardés ne sont pas supprimés ; l'historique reste accessible sur la même page.
 
 ## Daemon intégré
 
@@ -66,9 +101,21 @@ Il ne lit ni n'écrase jamais le profil par défaut que vous utilisez dans le te
 
 Vous pouvez consulter l'état et les journaux du runtime dans les paramètres de Desktop. Si un outil n'est pas détecté, vérifiez d'abord qu'il fonctionne dans un terminal ordinaire et qu'il est connecté, puis redémarrez le daemon de Desktop.
 
+Desktop affiche également une icône de daemon local dans la barre de menus macOS ainsi que dans la zone de notification de Windows et Linux. Sur macOS, l'affichage du nombre de tâches locales actives à côté de l'icône est désactivé par défaut et peut être activé dans **Paramètres → Daemon** ; un clic sur l'icône ouvre un menu natif macOS affichant les tâches actives en direct (identifiant, titre, agent, runtime, ouverture directe), un sous-menu **Exécutions récentes**, des raccourcis rapides (Ouvrir Multica, Nouveau ticket, boîte de réception non lue, Nouvelle fenêtre d'espace), l'accès direct aux journaux et paramètres du daemon, ainsi que le contrôle démarrer/redémarrer/arrêter avec confirmation native lorsque des tâches sont en cours. Sous Windows et Linux, un clic sur l'icône ramène Multica au premier plan et un clic droit ouvre le menu des tâches actives et du daemon local (en respectant les daemons gérés en externe comme WSL2).
+
+Desktop demande confirmation avant de quitter, y compris à la fermeture de la dernière fenêtre sous Windows et Linux. Par défaut, le démon reste actif. Son arrêt automatique interrompt les exécutions et suspend la gestion des environnements. Les services peuvent rester actifs. Lorsque l’appareil est inactif, vous pouvez choisir de ne plus afficher cette confirmation en cas d’inactivité. Si des exécutions ou environnements sont actifs ou si leur état est inconnu, Desktop demande toujours confirmation et reporte l’installation automatique sous Windows.
+
+### Stockage local
+
+Ouvrez **Paramètres → Stockage** pour consulter l'espace disque utilisé par les répertoires de travail locaux sur cet appareil ainsi que le quota de nettoyage automatique. Cliquez sur **Free up space** pour prévisualiser les suppressions prévues par les [règles de nettoyage du daemon](/daemon-runtimes#cleanup). Les exécutions en cours sont épargnées, mais les répertoires expirés peuvent encore contenir des modifications non validées ou des commits non poussés. Sauvegardez-les avant de confirmer.
+
+Sous **Local workspaces**, basculez entre **Tout** et **Nettoyable** pour examiner les répertoires, les ouvrir dans le gestionnaire de fichiers ou les supprimer individuellement. Une suppression individuelle demande une confirmation supplémentaire en cas de modifications non validées, de commits non poussés ou d'état Git inconnu. Lorsque le daemon local est arrêté, le panneau reste consultable en lecture seule et demande de démarrer le daemon avant de nettoyer.
+
 ## Mettre à jour Desktop
 
-La mise à jour automatique est activée par défaut. L'application recherche et télécharge les nouvelles versions en arrière-plan ; une fois une version téléchargée, vous pouvez redémarrer pour l'installer immédiatement ou la laisser s'installer à la prochaine fermeture. Vous pouvez aussi désactiver les vérifications automatiques ou rechercher manuellement de nouvelles versions dans **Paramètres → Mises à jour**.
+La mise à jour automatique est activée par défaut. L'application recherche et télécharge les nouvelles versions en arrière-plan ; une fois le téléchargement terminé, Desktop affiche une seule fois par version une carte de mise à jour en bas à droite de la fenêtre active lors d'un moment calme (avec **Redémarrer maintenant**, **Plus tard** et **Voir le journal des modifications**). Si vous choisissez **Plus tard**, fermez la carte ou cliquez à l'extérieur (dans une fenêtre large), elle se replie dans l'indicateur de mise à jour en bas de la barre latérale d'application sur toutes les fenêtres ouvertes (dans les fenêtres étroites, dans la barre du tiroir de navigation avec un point vert sur le bouton de barre latérale) afin que vous puissiez cliquer dessus pour rouvrir l'invite juste à côté à tout moment, ou laisser la mise à jour s'installer à la prochaine fermeture. Dans **Paramètres → Mises à jour**, vous pouvez désactiver les vérifications automatiques, rechercher manuellement de nouvelles versions ou cliquer directement sur **Redémarrer maintenant** une fois le téléchargement prêt.
+
+Si une vérification manuelle ou un téléchargement échoue, les réglages affichent un court message et un bouton **Réessayer**. Vous pouvez continuer à utiliser la version actuelle pendant ce temps.
 
 Les mises à jour sont distribuées par système d'exploitation et par architecture de processeur :
 

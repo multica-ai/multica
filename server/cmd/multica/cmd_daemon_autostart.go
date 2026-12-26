@@ -76,14 +76,29 @@ const (
 	autostartPlistMarkerValue = "multica-daemon-autostart"
 )
 
-// daemonSystemdHandoffExitStatus is what the foreground daemon exits with
-// when it hands a binary-update restart over to OUR OWN systemd unit
-// instead of spawning a successor (see runDaemonForeground). The generated
-// unit carries RestartForceExitStatus=<this> so systemd restarts the new
-// binary; spawning + exit 0 under Type=simple would let cgroup cleanup kill
-// the successor and leave the runtime offline. The two sites MUST agree —
+// daemonHandoffExitStatus is what the foreground daemon exits with when it
+// hands a binary-update restart over to OUR OWN LaunchAgent instead of spawning
+// a successor (see runDaemonForeground). launchd then starts the new binary
+// from the stable path it was registered with.
+//
+//   - launchd: the LaunchAgent carries KeepAlive{SuccessfulExit=false}, so
+//     any non-zero exit restarts it; spawning from a binary `brew cleanup`
+//     just deleted can leave a successor macOS kills before it runs, while
+//     the parent's exit 0 tells launchd nothing went wrong.
+//   - systemd: the daemon replaces itself in place (replaceDaemonInPlace) and
+//     no longer exits. Daemons from older CLIs still exit with this status
+//     under our unit, so it keeps RestartForceExitStatus=<this>.
+//
 // systemdUnitContent renders this constant into the unit.
-const daemonSystemdHandoffExitStatus = 42
+const daemonHandoffExitStatus = 42
+
+// launchAgentJobEnv is set by every LaunchAgent Multica renders with
+// KeepAlive, carrying the job's label. launchd hands a job the environment
+// of the plist it LOADED, so this tells the daemon that the job supervising
+// it right now restarts it on a non-zero exit. A plist on disk proves
+// nothing: a refresh only takes effect at the next login, and a job loaded
+// from an older plist (no KeepAlive) would leave an exit-42 handoff offline.
+const launchAgentJobEnv = "MULTICA_DAEMON_LAUNCHD_JOB"
 
 // autostartState is the platform-agnostic view of one profile's boot
 // autostart entry: whether it is registered, under which mechanism, where the
@@ -133,12 +148,13 @@ type autostartSpec struct {
 // without touching the developer's real registry, LaunchAgents, or systemd
 // user directory.
 var (
-	autostartSupported        = platformAutostartSupported
-	writeAutostart            = platformWriteAutostart
-	removeAutostart           = platformRemoveAutostart
-	readAutostart             = platformReadAutostart
-	autostartRefreshAllowed   = platformAutostartRefreshAllowed
-	daemonUnderOwnSystemdUnit = platformDaemonUnderOwnSystemdUnit
+	autostartSupported       = platformAutostartSupported
+	writeAutostart           = platformWriteAutostart
+	removeAutostart          = platformRemoveAutostart
+	readAutostart            = platformReadAutostart
+	autostartRefreshAllowed  = platformAutostartRefreshAllowed
+	daemonUnderOwnSupervisor = platformDaemonUnderOwnSupervisor
+	preventSupervisorRestart = platformPreventSupervisorRestart
 )
 
 // syncDaemonAutostart is the `daemon start` hook: hint when nothing is
@@ -262,12 +278,11 @@ func runDaemonAutostartEnable(cmd *cobra.Command, _ []string) error {
 	if state.Location != "" {
 		fmt.Fprintf(os.Stderr, "Location: %s\n", state.Location)
 	}
-	// The login session only inherits what the entry itself carries. Spell
-	// out the consequence — and where the rest has to live — at the moment
-	// of registration, not as a surprise after a reboot.
-	fmt.Fprintln(os.Stderr, "Note: only PATH is carried into the login session; shell-exported variables "+
-		"(API keys, HTTPS_PROXY, ...) are not. Persist daemon settings with 'multica config set' and put "+
-		"other variables in your user environment.")
+	pathNote := "only PATH is carried into the login session; shell-exported variables (API keys, HTTPS_PROXY, ...) are not."
+	if state.Mechanism == autostartMechanismWindowsRun {
+		pathNote = "The daemon inherits PATH from your Windows sign-in environment. Add agent CLI directories to your Windows user PATH."
+	}
+	fmt.Fprintf(os.Stderr, "Note: %s Persist daemon settings with 'multica config set' and put other variables in your user environment.\n", pathNote)
 	if state.Note != "" {
 		fmt.Fprintf(os.Stderr, "Note: %s\n", state.Note)
 	}
@@ -581,9 +596,11 @@ func launchAgentLabel(profile string) string {
 }
 
 // launchAgentPlistContent renders the LaunchAgent. RunAtLoad starts it at
-// login; there is deliberately no KeepAlive — `multica daemon stop` and
-// logout must stay authoritative, and launchd would otherwise fight them by
-// restarting the daemon forever.
+// login. KeepAlive{SuccessfulExit=false} restarts it after a non-zero exit —
+// the binary-update handoff (daemonHandoffExitStatus) and crashes, throttled
+// by launchd — mirroring the systemd unit's Restart=on-failure. A clean exit
+// stays down, so `multica daemon stop` and logout remain authoritative; a
+// forced stop boots the job out first (platformPreventSupervisorRestart).
 func launchAgentPlistContent(spec autostartSpec, label string) string {
 	var b strings.Builder
 	b.WriteString("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n")
@@ -598,15 +615,18 @@ func launchAgentPlistContent(spec autostartSpec, label string) string {
 		fmt.Fprintf(&b, "\t\t<string>%s</string>\n", xmlEscape(arg))
 	}
 	b.WriteString("\t</array>\n")
-	// The login session's PATH is the only environment launchd does not
-	// provide; embed the snapshot the registering shell handed us so agent
-	// CLIs outside the system directories stay discoverable.
+	// launchAgentJobEnv tells the daemon the loaded job carries the KeepAlive
+	// below. The login session's PATH is the only environment launchd does
+	// not provide; embed the snapshot the registering shell handed us so
+	// agent CLIs outside the system directories stay discoverable.
+	b.WriteString("\t<key>EnvironmentVariables</key>\n\t<dict>\n")
+	writePlistEntry(&b, launchAgentJobEnv, label)
 	if spec.PathEnv != "" {
-		b.WriteString("\t<key>EnvironmentVariables</key>\n\t<dict>\n")
 		writePlistEntry(&b, "PATH", spec.PathEnv)
-		b.WriteString("\t</dict>\n")
 	}
+	b.WriteString("\t</dict>\n")
 	b.WriteString("\t<key>RunAtLoad</key>\n\t<true/>\n")
+	b.WriteString("\t<key>KeepAlive</key>\n\t<dict>\n\t\t<key>SuccessfulExit</key>\n\t\t<false/>\n\t</dict>\n")
 	// Background process type: a poll/websocket daemon wants neither App Nap
 	// nor full user-interactive QoS.
 	b.WriteString("\t<key>ProcessType</key>\n\t<string>Background</string>\n")
@@ -744,11 +764,10 @@ func systemdExecArg(s string) string {
 // stops after StartLimitBurst attempts instead of spinning forever.
 // `multica daemon stop` exits 0, so the restart policy never undoes it.
 //
-// RestartForceExitStatus pairs with daemonSystemdHandoffExitStatus: a
-// binary-update restart under this unit exits with that status instead of
-// spawning a successor and exiting 0 (which would let systemd's cgroup
-// cleanup kill the successor), and this directive makes systemd restart the
-// new binary — even if a user edited Restart= away from on-failure.
+// RestartForceExitStatus pairs with daemonHandoffExitStatus: a daemon from an
+// older CLI hands its binary-update restart to this unit by exiting with that
+// status, and this directive makes systemd restart the new binary — even if a
+// user edited Restart= away from on-failure.
 func systemdUnitContent(spec autostartSpec) string {
 	exec := make([]string, 0, len(spec.Args)+1)
 	exec = append(exec, systemdExecArg(spec.Exe))
@@ -770,7 +789,7 @@ func systemdUnitContent(spec autostartSpec) string {
 	}
 	b.WriteString("Restart=on-failure\n")
 	b.WriteString("RestartSec=10\n")
-	b.WriteString(fmt.Sprintf("RestartForceExitStatus=%d\n", daemonSystemdHandoffExitStatus))
+	b.WriteString(fmt.Sprintf("RestartForceExitStatus=%d\n", daemonHandoffExitStatus))
 	b.WriteString("\n[Install]\n")
 	b.WriteString("WantedBy=default.target\n")
 	return b.String()

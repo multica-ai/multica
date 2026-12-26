@@ -2,8 +2,7 @@
  * A WeCom smart-bot ("智能机器人" / aibot) installation bound to a single
  * Multica agent. Wire shape mirrors `WecomInstallationResponse` in
  * `server/internal/handler/wecom_web.go`. Any new field the backend adds MUST
- * default to optional so older desktop builds keep parsing the response — see
- * CLAUDE.md → API Compatibility.
+ * default to optional so older desktop builds keep parsing the response.
  */
 export interface WecomInstallation {
   id: string;
@@ -11,15 +10,15 @@ export interface WecomInstallation {
   agent_id: string;
   /** The smart-bot identifier assigned by the WeCom admin console. */
   bot_id: string;
+  /** Chat display name; absent on older backends. */
+  bot_name?: string;
   installer_user_id: string;
   status: "active" | "revoked" | string;
 }
 
 export interface ListWecomInstallationsResponse {
   installations: WecomInstallation[];
-  /** Whether MULTICA_WECOM_SECRET_KEY is set on this deployment. When false the
-   * BYO Connect button is hidden and the panel renders an "ask the operator"
-   * state. */
+  /** Whether this deployment has enabled the WeCom integration. */
   configured: boolean;
   /** Whether the install path is available (true whenever configured). Kept as
    * a separate flag for parity with Slack / Lark; optional so a desktop build

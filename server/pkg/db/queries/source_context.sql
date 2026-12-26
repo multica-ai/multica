@@ -57,11 +57,6 @@ WHERE workspace_id = sqlc.arg(workspace_id)
   AND state = 'attached'
 RETURNING *;
 
--- name: ListIssueSourceContextsForWorkspace :many
-SELECT * FROM issue_source_context
-WHERE workspace_id = sqlc.arg(workspace_id)
-ORDER BY captured_at ASC;
-
 -- name: DeleteIssueSourceContextsForWorkspace :many
 DELETE FROM issue_source_context
 WHERE workspace_id = sqlc.arg(workspace_id)
@@ -182,7 +177,3 @@ SELECT object_url
 FROM issue_source_context_object_intent
 WHERE workspace_id = sqlc.arg(workspace_id)
 ORDER BY storage_key;
-
--- name: DeleteSourceContextObjectIntentsByWorkspace :exec
-DELETE FROM issue_source_context_object_intent
-WHERE workspace_id = sqlc.arg(workspace_id);

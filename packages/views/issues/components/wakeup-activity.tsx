@@ -1,6 +1,6 @@
 "use client";
 
-import { Bell, Clock3, Hourglass, ListChecks, RefreshCw, TriangleAlert } from "@multica/ui/icons";
+import { Bell, BellOff, Clock3, Hourglass, ListChecks, RefreshCw, Trash2, TriangleAlert } from "@multica/ui/icons";
 import type { TimelineEntry, WakeupCondition, WakeupPreview } from "@multica/core/types";
 import { useT } from "../../i18n";
 import type { useWakeupText } from "./wakeup-presentation";
@@ -13,10 +13,14 @@ type ActorName = (type: string, id: string) => string;
 /** Timeline entries the wakeup service and the child-done rule write. */
 export const WAKEUP_ACTIVITY_ACTIONS = new Set([
   "wakeup_created",
+  "wakeup_enabled",
+  "wakeup_disabled",
+  "wakeup_deleted",
   "wakeup_triggered",
   "wakeup_timed_out",
   "wakeup_paused",
   "wakeup_checkin",
+  "wakeup_instruction_updated",
 ]);
 
 interface StoredPreview {
@@ -39,7 +43,10 @@ interface StoredPreview {
 
 interface WakeupDetails {
   wakeup?: StoredPreview;
-  rule?: "child_done";
+  rule?: "child_done" | "blockers_done";
+  /** Set when a finished round of deliveries caused the wake. */
+  timing?: string;
+  undelivered?: number;
   stage?: number;
   total?: number;
   target_type?: string;
@@ -52,6 +59,8 @@ interface WakeupDetails {
   events?: string[];
   actor_type?: string;
   actor_id?: string;
+  triggered_by_type?: string;
+  triggered_by_id?: string;
   woke?: boolean;
   reason?: "max_fires" | "loop" | "rate";
   limit?: number;
@@ -88,6 +97,30 @@ function previewOf(stored: StoredPreview, getActorName: ActorName): WakeupPrevie
   };
 }
 
+/** What the sub-issues did that made the platform's rule fire. */
+function subIssuesText(details: WakeupDetails, t: IssuesT): string {
+  const { stage, undelivered } = details;
+  const count = details.total ?? 1;
+  if (details.timing === "delivered") {
+    if (undelivered) {
+      return count === 1
+        ? t(($) => $.activity.wakeup_child_done_stopped_single)
+        : t(($) => $.activity.wakeup_child_done_stopped, { count, undelivered });
+    }
+    return count === 1
+      ? t(($) => $.activity.wakeup_child_done_delivered_single)
+      : t(($) => $.activity.wakeup_child_done_delivered, { count });
+  }
+  if (stage) {
+    return count === 1
+      ? t(($) => $.activity.wakeup_child_done_stage_single, { stage })
+      : t(($) => $.activity.wakeup_child_done_stage, { stage, count });
+  }
+  return count === 1
+    ? t(($) => $.activity.wakeup_child_done_all_single)
+    : t(($) => $.activity.wakeup_child_done_all, { count });
+}
+
 export function formatWakeupActivity(
   entry: TimelineEntry,
   t: IssuesT,
@@ -105,12 +138,21 @@ export function formatWakeupActivity(
       return preview && !preview.condition && preview.kind !== "event"
         ? t(($) => $.activity.wakeup_created_scheduled, { condition, agent })
         : t(($) => $.activity.wakeup_created, { condition, agent });
+    case "wakeup_enabled":
+      return preview && !preview.condition && preview.kind !== "event"
+        ? t(($) => $.activity.wakeup_enabled_scheduled, { condition, agent })
+        : t(($) => $.activity.wakeup_enabled, { condition, agent });
+    case "wakeup_disabled":
+      return preview && !preview.condition && preview.kind !== "event"
+        ? t(($) => $.activity.wakeup_disabled_scheduled, { condition, agent })
+        : t(($) => $.activity.wakeup_disabled, { condition, agent });
+    case "wakeup_deleted":
+      return preview && !preview.condition && preview.kind !== "event"
+        ? t(($) => $.activity.wakeup_deleted_scheduled, { condition, agent })
+        : t(($) => $.activity.wakeup_deleted, { condition, agent });
     case "wakeup_triggered": {
-      if (details.rule === "child_done") {
-        const count = details.total ?? 1;
-        const closed = details.stage
-          ? t(($) => $.activity.wakeup_child_done_stage, { stage: details.stage, count })
-          : t(($) => $.activity.wakeup_child_done_all, { count });
+      if (details.rule === "child_done" || details.rule === "blockers_done") {
+        const happened = details.rule === "blockers_done" ? t(($) => $.waiting.ended) : subIssuesText(details, t);
         // The squad's leader ran, but the entry names the assignee people see.
         const name =
           details.target_type && details.target_id
@@ -119,15 +161,20 @@ export function formatWakeupActivity(
         const outcome = details.outcome ?? (details.target_type ? "woke" : "none");
         switch (outcome) {
           case "woke":
-            return closed + t(($) => $.activity.wakeup_child_done_woke, { name });
+            return happened + t(($) => $.activity.wakeup_child_done_woke, { name });
           case "notified":
-            return closed + t(($) => $.activity.wakeup_child_done_notified, { name });
+            // The assignee is an agent that whoever satisfied the rule may not run.
+            return entry.details?.reason === "invocation_not_allowed"
+              ? happened + t(($) => $.activity.wakeup_child_done_notified_instead, { name })
+              : happened + t(($) => $.activity.wakeup_child_done_notified, { name });
           case "merged":
-            return closed + t(($) => $.activity.wakeup_child_done_merged, { name });
+            return happened + t(($) => $.activity.wakeup_child_done_merged, { name });
           case "acknowledged":
-            return closed + t(($) => $.activity.wakeup_child_done_acknowledged, { name });
+            return happened + t(($) => $.activity.wakeup_child_done_acknowledged, { name });
           default:
-            return closed;
+            return entry.details?.reason === "project_access_blocked"
+              ? happened + t(($) => $.activity.wakeup_child_done_blocked, { name })
+              : happened;
         }
       }
       if (details.events?.length === 1 && details.events[0] === "wakeup.manual" && details.actor_id) {
@@ -143,6 +190,8 @@ export function formatWakeupActivity(
         : t(($) => $.activity.wakeup_timed_out_end, { condition });
     case "wakeup_paused":
       return text.paused({ paused_reason: details.reason ?? "rate", max_fires: details.limit ?? null, fire_count: details.limit ?? 0 }) ?? "";
+    case "wakeup_instruction_updated":
+      return t(($) => $.activity.wakeup_instruction_updated);
     case "wakeup_checkin": {
       const count = entry.coalesced_count ?? 1;
       const note = details.note ?? "";
@@ -166,9 +215,24 @@ export function wakeupActivityChip(
   getActorName: ActorName,
 ): string | null {
   const details = detailsOf(entry);
-  if (details.rule === "child_done") return t(($) => $.activity.wakeup_chip_system);
-  if (entry.action === "wakeup_created" || !details.wakeup) return null;
-  if (entry.action === "wakeup_checkin") return text.trigger(previewOf(details.wakeup, getActorName));
+  if (details.rule === "child_done" || details.rule === "blockers_done") return t(($) => $.activity.wakeup_chip_system);
+  if (
+    entry.action === "wakeup_created" ||
+    entry.action === "wakeup_enabled" ||
+    entry.action === "wakeup_disabled" ||
+    entry.action === "wakeup_deleted" ||
+    !details.wakeup
+  ) {
+    return null;
+  }
+  if (entry.action === "wakeup_checkin") {
+    const condition = text.trigger(previewOf(details.wakeup, getActorName));
+    if (details.triggered_by_id) {
+      const name = getActorName(details.triggered_by_type || "member", details.triggered_by_id);
+      return t(($) => $.activity.wakeup_chip_manual, { name, condition });
+    }
+    return condition;
+  }
   const creator = details.wakeup.created_by_agent_id
     ? getActorName("agent", details.wakeup.created_by_agent_id)
     : details.wakeup.created_by
@@ -180,8 +244,12 @@ export function wakeupActivityChip(
 export function WakeupActivityIcon({ entry }: { entry: TimelineEntry }) {
   const details = detailsOf(entry);
   const className = "h-4 w-4 shrink-0 text-muted-foreground";
-  if (details.rule === "child_done") return <ListChecks className={className} aria-hidden="true" />;
+  if (details.rule === "child_done" || details.rule === "blockers_done") return <ListChecks className={className} aria-hidden="true" />;
   switch (entry.action) {
+    case "wakeup_disabled":
+      return <BellOff className={className} aria-hidden="true" />;
+    case "wakeup_deleted":
+      return <Trash2 className={className} aria-hidden="true" />;
     case "wakeup_timed_out":
       return <Hourglass className={className} aria-hidden="true" />;
     case "wakeup_paused":

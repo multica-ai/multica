@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { useUpdateRuntime } from "@multica/core/runtimes/mutations";
+import { isImeComposing } from "@multica/core/utils";
 import {
   AlertDialog,
   AlertDialogContent,
@@ -83,7 +84,7 @@ export function RenameMachineDialog({
   return (
     <AlertDialog open={open} onOpenChange={handleOpenChange}>
       <AlertDialogContent
-        className="w-[calc(100vw-2rem)] !max-w-[440px] gap-0 overflow-hidden p-0"
+        className="w-[calc(100%-2rem)] !max-w-[440px] gap-0 overflow-hidden p-0"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="px-5 pb-4 pt-5">
@@ -102,6 +103,7 @@ export function RenameMachineDialog({
             placeholder={t(($) => $.machine.rename_dialog.placeholder)}
             onChange={(e) => setValue(e.target.value)}
             onKeyDown={(e) => {
+              if (isImeComposing(e)) return;
               if (e.key === "Enter" && !submitting) {
                 e.preventDefault();
                 handleSave();

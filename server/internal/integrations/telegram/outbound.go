@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -17,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/multica-ai/multica/server/internal/events"
+	"github.com/multica-ai/multica/server/internal/integrations/channel"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
@@ -29,8 +31,9 @@ import (
 // Streaming: Telegram has no stream-update protocol, so the "stream 帧" UX is
 // simulated with the platform's canonical pattern — post one placeholder
 // message on the first partial, then throttled editMessageText calls as the
-// agent's transcript grows (EventTaskMessage text frames), and a final edit /
-// send on EventChatDone. Edits are throttled per chat to stay inside
+// agent's transcript grows (EventTaskMessage text frames, with the tool calls
+// in between shown as steps under the text — outbound_progress.go), and a
+// final edit / send on EventChatDone. Edits are throttled per chat to stay inside
 // Telegram's editMessageText rate budget; on a 429 the streamer backs off and
 // the final content always lands via the EventChatDone path.
 type Outbound struct {
@@ -51,6 +54,20 @@ type Outbound struct {
 	botFallbackBackoff map[string]time.Time
 	now                func() time.Time
 	wait               func(context.Context, time.Duration) error
+
+	// progress is how much of a run's tool calls a chat is shown. Set before
+	// Register and not changed after.
+	progress ProgressMode
+	// appURL is the web app address references in a reply link to.
+	appURL string
+	// heartbeat is how long to wait before moving the clock under a list of
+	// steps. A field so a test need not wait out the real cadence.
+	heartbeat func(chatID int64, quiet time.Duration) time.Duration
+
+	// flushCtx is the worker context from Start. Deferred pushes of held-back
+	// stream text run on it; nil until Start, and then nothing is deferred.
+	// Protected by mu.
+	flushCtx context.Context
 
 	terminalMu               sync.Mutex
 	terminalSessions         map[string]*terminalSession
@@ -79,6 +96,8 @@ type Outbound struct {
 type outboundQueries interface {
 	GetChannelTaskDelivery(ctx context.Context, taskID pgtype.UUID) (db.ChannelTaskDelivery, error)
 	GetChannelInstallation(ctx context.Context, arg db.GetChannelInstallationParams) (db.ChannelInstallation, error)
+	GetWorkspace(ctx context.Context, id pgtype.UUID) (db.Workspace, error)
+	ListTaskReplyFragments(ctx context.Context, taskID pgtype.UUID) ([]db.ListTaskReplyFragmentsRow, error)
 	// ListAttachmentsByChatMessage is the files the agent bound to its reply,
 	// read by the attachment hop (outbound_media.go).
 	ListAttachmentsByChatMessage(ctx context.Context, arg db.ListAttachmentsByChatMessageParams) ([]db.Attachment, error)
@@ -115,6 +134,26 @@ type streamState struct {
 	lastFrameAt time.Time
 	accumulated string
 	schedule    *chatSchedule
+	// target is where the reply goes, resolved by the frame that opened the
+	// stream and reused by every later one.
+	target *replyTarget
+	// steps is what the agent is doing right now, shown under the text.
+	steps stepFeed
+	// startedAt is when this process first saw the run; the clock under the
+	// steps counts from it.
+	startedAt time.Time
+	// lastPushed is the body the chat shows, so a push that would change
+	// nothing is not sent.
+	lastPushed string
+	// ended is set when the run is over and the stream is released, for a
+	// request that was with Telegram at that moment.
+	ended bool
+	// flushAt is when the stream's deferred push is due; zero when none is
+	// armed. One per stream: held-back frames and the clock share it.
+	// flushGen names the timer that is current.
+	flushAt    time.Time
+	flushTimer *time.Timer
+	flushGen   uint64
 }
 
 // chatSchedule serializes Telegram delivery and owns rate-limit state shared
@@ -148,18 +187,20 @@ type terminalReply struct {
 	initialized       bool
 	target            *replyTarget
 	schedule          *chatSchedule
-	chunks            []string
+	parts             []replyPart
 	chunkIndex        int
 	streamedMessageID int64
 	placeholderEdited bool
 	fallbackFreshSend bool
 	plainTextFallback bool
 	plainTextEdit     bool
-	kind            terminalKind
-	settleReason    string
-	turn            replyTurn
-	turnResolved    bool
-	lease           *deliveryLease
+	kind              terminalKind
+	settleReason      string
+	turn              replyTurn
+	turnResolved      bool
+	lease             *deliveryLease
+	// remnant is the steps a turn that ends without an answer left on screen.
+	remnant         *streamRemnant
 	acquireAttempts int
 	editAttempts    int
 	cleanupOnce     sync.Once
@@ -210,13 +251,28 @@ func (h *terminalRetryHeap) Pop() any {
 	return x
 }
 
-// editInterval is the minimum spacing between editMessageText calls per chat.
-// Telegram tolerates roughly one edit per second per chat, with a much
-// stricter per-group budget (~20 messages/min); 2.5s keeps a long generation
-// well inside both without feeling static.
-const editInterval = 2500 * time.Millisecond
+// The minimum spacing between two requests to one chat, edits included:
+// Telegram counts an editMessageText against the same allowance as a
+// sendMessage. It allows a chat about one message a second and a group 20 a
+// minute, so each kind of chat is paced at its own limit. One spacing for both
+// either stalls a group on a 429 or makes a private chat update in jumps.
+const (
+	privateEditInterval = time.Second
+	groupEditInterval   = 3 * time.Second
+)
 
-// placeholderSettleRetry re-checks a stream whose placeholder sendMessage is
+// editIntervalFor picks the spacing from the chat id: Telegram gives users
+// positive ids and groups, supergroups and channels negative ones.
+func editIntervalFor(chatID int64) time.Duration {
+	if chatID < 0 {
+		return groupEditInterval
+	}
+	return privateEditInterval
+}
+
+func (s *chatSchedule) editInterval() time.Duration { return editIntervalFor(s.key.chatID) }
+
+// placeholderSettleRetry re-checks a stream whose placeholder send is
 // still in flight. A check costs one map lookup — the delivery target is
 // resolved once and cached — so the spacing only trades added latency against
 // wasted wakeups: 250ms is shorter than a typical Telegram round trip, so a
@@ -289,6 +345,8 @@ func NewOutbound(q outboundQueries, decrypt Decrypter, apiBase string, client *h
 		botFallbackBackoff: make(map[string]time.Time),
 		now:                time.Now,
 		wait:               waitForOutbound,
+		progress:           ProgressAuto,
+		heartbeat:          heartbeatInterval,
 		terminalSessions:   make(map[string]*terminalSession),
 		terminalWake:       make(chan struct{}, 1),
 		terminalWork:       make(chan terminalWork, terminalWorkerCount),
@@ -301,6 +359,9 @@ func NewOutbound(q outboundQueries, decrypt Decrypter, apiBase string, client *h
 // Register subscribes to the transcript / completion / failure events.
 func (o *Outbound) Register(bus *events.Bus) {
 	bus.Subscribe(protocol.EventTaskMessage, o.handleTaskMessage)
+	if o.progress != ProgressOff {
+		bus.Subscribe(protocol.EventTaskProgress, o.handleTaskProgress)
+	}
 	bus.Subscribe(protocol.EventChatDone, o.enqueueTerminalReply)
 	bus.Subscribe(protocol.EventTaskFailed, o.handleTaskFailed)
 	bus.Subscribe(protocol.EventTaskCancelled, o.handleTaskCancelled)
@@ -311,6 +372,9 @@ func (o *Outbound) Register(bus *events.Bus) {
 // Telegram rate limits and network latency must never delay realtime fanout.
 func (o *Outbound) Start(ctx context.Context) {
 	o.workerOnce.Do(func() {
+		o.mu.Lock()
+		o.flushCtx = ctx
+		o.mu.Unlock()
 		o.workerWG.Add(2)
 		go o.runStreamSweeper(ctx)
 		o.terminalWorkerWG.Add(terminalWorkerCount)
@@ -338,38 +402,100 @@ func (o *Outbound) WaitWithTimeout(timeout time.Duration) bool {
 	}
 }
 
-// handleTaskMessage streams a partial: on each agent text frame, update the
-// placeholder message (throttled). Bus delivery is synchronous, so all work
-// runs under a tight timeout and never propagates errors.
+// handleTaskMessage streams a partial: each agent text frame grows the reply,
+// and each tool call or error is a step shown under it. Bus delivery is
+// synchronous, so all work runs under a tight timeout and never propagates
+// errors.
 func (o *Outbound) handleTaskMessage(e events.Event) {
 	payload, ok := e.Payload.(protocol.TaskMessagePayload)
-	if !ok || payload.Type != "text" || payload.Content == "" {
+	if !ok || !isChatRun(e) {
+		return
+	}
+	// A chat is not one of the people the agent shows its tool details to,
+	// whoever is in it: a step names the tool and nothing it was given.
+	if e.ToolDetailsRestricted {
+		payload = payload.WithoutToolDetails()
+	}
+	switch payload.Type {
+	case "text":
+		if payload.Content == "" {
+			return
+		}
+	case "tool_use", "error":
+		if o.progress == ProgressOff {
+			return
+		}
+	default:
+		// A tool's output above all: it is most of the event's volume and none
+		// of it belongs in the chat.
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	target, err := o.resolveTarget(ctx, e, true)
-	if err != nil || target == nil {
+	target, turn, ok := o.streamTarget(ctx, e)
+	if !ok {
 		return
 	}
-
-	o.mu.Lock()
-	st, exists := o.streams[target.streamKey]
-	turn := replyTurn{}
-	if exists {
-		turn = st.turn
-	}
-	o.mu.Unlock()
-	if !turn.id.Valid {
-		resolved, err := o.turnFor(ctx, target.taskID)
-		if err != nil {
-			// Treating the task as its own turn here would open a second reply
-			// beside the one a previous attempt is still holding.
-			o.logger.WarnContext(ctx, "telegram outbound: skipping stream frame; reply turn unresolved", "error", err)
+	frame := streamFrame{text: payload.Content}
+	if payload.Type != "text" {
+		step, ok := o.stepFor(target, payload)
+		if !ok {
 			return
 		}
-		turn = resolved
+		frame = streamFrame{step: &step}
 	}
+	o.advanceStream(ctx, target, turn, frame)
+}
+
+// streamTarget is where a frame's reply goes and which turn it belongs to.
+// Both are fixed for a run, so a reply already streaming answers from memory:
+// frames arrive several a second on the synchronous bus, and resolving each
+// one cost two database reads.
+func (o *Outbound) streamTarget(ctx context.Context, e events.Event) (*replyTarget, replyTurn, bool) {
+	if taskID, ok := eventTaskID(e); ok {
+		o.mu.Lock()
+		st := o.streams[util.UUIDToString(taskID)]
+		o.mu.Unlock()
+		if st != nil && st.target != nil {
+			return st.target, st.turn, true
+		}
+	}
+	target, err := o.resolveTarget(ctx, e, true)
+	if err != nil || target == nil {
+		return nil, replyTurn{}, false
+	}
+	turn, err := o.turnFor(ctx, target.taskID)
+	if err != nil {
+		// Treating the task as its own turn here would open a second reply
+		// beside the one a previous attempt is still holding.
+		o.logger.WarnContext(ctx, "telegram outbound: skipping stream frame; reply turn unresolved", "error", err)
+		return nil, replyTurn{}, false
+	}
+	return target, turn, true
+}
+
+// advanceStream adds a frame to the task's streamed reply and pushes the
+// result to Telegram. An empty frame is the deferred push: it sends what an
+// earlier frame left behind, or moves the clock, and never opens a stream.
+func (o *Outbound) advanceStream(ctx context.Context, target *replyTarget, turn replyTurn, frame streamFrame) {
+	// Keep the frame before asking for the turn. The deferred push holds the
+	// turn while it talks to Telegram, and a frame that arrives meanwhile must
+	// not leave a hole in what the next push shows.
+	o.mu.Lock()
+	st := o.streams[target.streamKey]
+	if st != nil && !frame.empty() {
+		now := o.now()
+		st.absorb(frame, now)
+		frame = streamFrame{}
+		if !st.flushAt.IsZero() && st.flushAt.Sub(now) <= st.schedule.editInterval() {
+			// A push is already waiting for the chat's next slot and carries
+			// this frame with it. A burst of tool calls costs one edit and no
+			// database round trip per call.
+			o.mu.Unlock()
+			return
+		}
+	}
+	o.mu.Unlock()
 
 	// Hold the turn for as long as this frame is talking to Telegram. A frame
 	// that checked the state and then sent would still race the final answer
@@ -385,12 +511,16 @@ func (o *Outbound) handleTaskMessage(e events.Event) {
 		// reach into this process to tidy up. Release the local stream and its
 		// chat-scheduler reference here, or they are held for good and the
 		// schedule table eventually refuses new chats.
-		o.clearStream(e)
+		o.clearStreamKey(target.streamKey)
 		return
 	}
 	if status != deliveryAcquired {
 		// Another path owns the turn right now. A stream frame is decoration —
-		// the answer still lands — so it steps aside.
+		// the answer still lands — so it steps aside. What it has already kept
+		// is pushed once the turn is free again.
+		if st != nil {
+			o.armFlush(target, st, o.now().Add(deliveryBusyRetry))
+		}
 		return
 	}
 	defer o.releaseDelivery(ctx, lease)
@@ -400,8 +530,13 @@ func (o *Outbound) handleTaskMessage(e events.Event) {
 	}
 
 	o.mu.Lock()
-	st, exists = o.streams[target.streamKey]
+	st, exists := o.streams[target.streamKey]
+	now := o.now()
 	if !exists {
+		if frame.empty() {
+			o.mu.Unlock()
+			return
+		}
 		schedule := o.retainChatLocked(target.botKey, target.chatID)
 		if schedule == nil {
 			o.mu.Unlock()
@@ -409,11 +544,10 @@ func (o *Outbound) handleTaskMessage(e events.Event) {
 		}
 		st = &streamState{
 			chatID: target.chatID, threadID: target.threadID, replyTo: target.replyTo,
-			turn: turn, schedule: schedule,
+			target: target, turn: turn, schedule: schedule, startedAt: now, lastFrameAt: now,
 		}
 		o.streams[target.streamKey] = st
 	}
-	st.lastFrameAt = o.now()
 	// A reply this process did not start — the placeholder came from another
 	// replica, or from the attempt this automatic retry inherited — still
 	// edits that message instead of opening a second one. Its text is whatever
@@ -421,41 +555,143 @@ func (o *Outbound) handleTaskMessage(e events.Event) {
 	if msgID := lease.messageID(); msgID != 0 {
 		st.messageID = msgID
 	}
-	st.accumulated += payload.Content
-	snapshot := st.accumulated
-	msgID := st.messageID
+	st.absorb(frame, now)
+	body := st.render(now)
+	unchanged := st.messageID != 0 && body == st.lastPushed
 	o.mu.Unlock()
 
-	o.pushPartial(ctx, target, st, lease, msgID, snapshot)
+	if unchanged {
+		// The chat already shows exactly this. Not asking Telegram to confirm
+		// it keeps the request for an edit that changes something.
+		o.armHeartbeat(target, st)
+		return
+	}
+	pushed, retryAt := o.pushPartial(ctx, target, st, lease, body)
+	if pushed {
+		o.mu.Lock()
+		var remnant *streamRemnant
+		if st.ended {
+			// The run was cancelled while this request was with Telegram, so
+			// what it put in the chat was not there to be tidied. This frame
+			// still holds the turn: tidy it now.
+			remnant = o.remnantLocked(st)
+		}
+		o.mu.Unlock()
+		if remnant != nil {
+			o.tidyRemnant(ctx, remnant)
+			return
+		}
+	}
+	switch {
+	case !retryAt.IsZero():
+		o.armFlush(target, st, retryAt)
+	case pushed:
+		o.armHeartbeat(target, st)
+	}
 }
 
-// pushPartial sends the placeholder on the first flush and edits it after. It
-// runs under the turn's lease, so the final answer cannot take the reply over
-// between the decision made here and the call that acts on it.
-func (o *Outbound) pushPartial(ctx context.Context, target *replyTarget, st *streamState, lease *deliveryLease, msgID int64, snapshot string) {
-	if !st.schedule.mu.TryLock() {
-		return
-	}
-	defer st.schedule.mu.Unlock()
-	now := o.now()
-	if o.terminalAvailableAt(st.schedule, target.botKey, now).After(now) {
-		return
-	}
-
-	api := newBotAPI(o.apiBase, target.botToken, o.client)
-	text := snapshot
-	if utf16Units(text) > maxMessageUnits {
-		// Mid-stream overflow: freeze the streamed message at the cap; the full
-		// reply is delivered in chunks by the final EventChatDone send.
-		text = chunkMessage(text, maxMessageUnits)[0]
-	}
+// armFlush arms the stream's one deferred push, for what a frame could not
+// send yet. Without it that waits for the next frame, and an agent that writes
+// a sentence and then works in tools for minutes sends none: the chat shows
+// the first word until the final answer.
+//
+// A push already armed for an earlier moment stands; a later one gives way.
+// It needs the worker context from Start, so the timer ends with the process.
+func (o *Outbound) armFlush(target *replyTarget, st *streamState, at time.Time) {
 	o.mu.Lock()
-	if o.streams[target.streamKey] != st {
+	defer o.mu.Unlock()
+	if o.flushCtx == nil || o.streams[target.streamKey] != st {
+		return
+	}
+	if !st.flushAt.IsZero() && !st.flushAt.After(at) {
+		return
+	}
+	if st.flushTimer != nil {
+		st.flushTimer.Stop()
+	}
+	st.flushGen++
+	gen := st.flushGen
+	st.flushAt = at
+	st.flushTimer = time.AfterFunc(max(at.Sub(o.now()), 0), func() { o.flushStream(target, st, gen) })
+}
+
+// armHeartbeat keeps the clock under a list of steps moving while the agent
+// is quiet. A tool can run for minutes without a frame, and a message that
+// does not change for that long is indistinguishable from a run that hung.
+func (o *Outbound) armHeartbeat(target *replyTarget, st *streamState) {
+	o.mu.Lock()
+	now := o.now()
+	wait := time.Duration(0)
+	if len(st.steps.lines) > 0 {
+		wait = o.heartbeat(st.chatID, now.Sub(st.lastFrameAt))
+	}
+	o.mu.Unlock()
+	if wait > 0 {
+		o.armFlush(target, st, now.Add(wait))
+	}
+}
+
+// flushStream is the deferred push. The stream may be gone by now — finished,
+// cancelled, or taken over by the final answer — and then there is nothing to
+// do. gen tells a timer that was replaced after it fired from the current one.
+func (o *Outbound) flushStream(target *replyTarget, st *streamState, gen uint64) {
+	o.mu.Lock()
+	if st.flushGen != gen {
 		o.mu.Unlock()
 		return
 	}
-	msgID = st.messageID
+	st.flushAt = time.Time{}
+	st.flushTimer = nil
+	live := o.streams[target.streamKey] == st
+	turn := st.turn
+	flushCtx := o.flushCtx
 	o.mu.Unlock()
+	if !live || flushCtx.Err() != nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(flushCtx, 10*time.Second)
+	defer cancel()
+	o.advanceStream(ctx, target, turn, streamFrame{})
+}
+
+// pushPartial sends the placeholder on the first push and edits it after. It
+// runs under the turn's lease, so the final answer cannot take the reply over
+// between the decision made here and the call that acts on it.
+//
+// It reports whether the chat now shows body. A non-zero time is when the
+// chat can next take an edit: body was held back, and the caller arranges for
+// the stream to be pushed then.
+func (o *Outbound) pushPartial(ctx context.Context, target *replyTarget, st *streamState, lease *deliveryLease, body string) (bool, time.Time) {
+	if !st.schedule.mu.TryLock() {
+		// A request to this chat is in flight, so its next slot is one
+		// interval away.
+		return false, o.now().Add(st.schedule.editInterval())
+	}
+	defer st.schedule.mu.Unlock()
+	now := o.now()
+	if available := o.terminalAvailableAt(st.schedule, target.botKey, now); available.After(now) {
+		return false, available
+	}
+
+	o.mu.Lock()
+	if o.streams[target.streamKey] != st {
+		o.mu.Unlock()
+		return false, time.Time{}
+	}
+	msgID := st.messageID
+	o.mu.Unlock()
+	// Routing is immutable, but installation status and credentials are not.
+	// Revalidate at the actual send slot, including deferred/heartbeat pushes.
+	token, err := o.activeBotToken(ctx, target.installationID)
+	if err != nil {
+		o.logger.WarnContext(ctx, "telegram outbound: cannot revalidate stream installation", "error", err)
+		return false, time.Time{}
+	}
+	if token == "" {
+		o.clearStreamKey(target.streamKey)
+		return false, time.Time{}
+	}
+	api := newBotAPI(o.apiBase, token, o.client)
 
 	if msgID != 0 {
 		// Re-prove the turn immediately before the edit. Acquiring it and then
@@ -463,29 +699,30 @@ func (o *Outbound) pushPartial(ctx context.Context, target *replyTarget, st *str
 		// lease, and an edit made afterwards overwrites whatever the process
 		// that took over has already published as the final answer.
 		if !o.renewDelivery(ctx, lease) {
-			return
+			return false, time.Time{}
 		}
 		ctx, cancel := o.callContext(ctx)
 		defer cancel()
 		err := api.EditMessageText(ctx, editMessageTextParams{
-			ChatID:    st.chatID,
-			MessageID: msgID,
-			Text:      formatHTML(text),
-			ParseMode: "HTML",
+			ChatID:      st.chatID,
+			MessageID:   msgID,
+			RichMessage: &inputRichMessage{HTML: body},
 		})
 		if err != nil && !isNotModified(err) {
-			o.noteEditFailure(st.schedule, err)
-			return
+			return false, o.noteEditFailure(st.schedule, err)
 		}
 		st.schedule.lastEdit = o.now()
-		return
+		o.mu.Lock()
+		st.lastPushed = body
+		o.mu.Unlock()
+		return true, time.Time{}
 	}
 
 	// Exactly one placeholder per turn, published before the call goes out so
 	// that any other process reads "a send is outstanding" rather than
 	// "nothing has been sent".
 	if !o.claimSend(ctx, lease) {
-		return
+		return false, time.Time{}
 	}
 	ctx, cancel := o.callContext(ctx)
 	defer cancel()
@@ -493,34 +730,37 @@ func (o *Outbound) pushPartial(ctx context.Context, target *replyTarget, st *str
 	if st.replyTo != 0 {
 		reply = &replyParameters{MessageID: st.replyTo, AllowSendingWithoutReply: true}
 	}
-	m, err := api.SendMessage(ctx, sendMessageParams{
+	m, err := api.SendRichMessage(ctx, sendRichMessageParams{
 		ChatID:          st.chatID,
-		Text:            firstNonEmpty(formatHTML(text), streamPlaceholder),
-		ParseMode:       "HTML",
+		RichMessage:     inputRichMessage{HTML: firstNonEmpty(body, formatHTML(streamPlaceholder))},
 		MessageThreadID: st.threadID,
 		ReplyParameters: reply,
 	})
 	if o.recordSend(ctx, lease, true, m.MessageID, 0, err) != deliveryAccepted {
 		if err != nil {
-			o.noteEditFailure(st.schedule, err)
+			return false, o.noteEditFailure(st.schedule, err)
 		}
-		return
+		return false, time.Time{}
 	}
 	st.schedule.lastEdit = o.now()
 	o.mu.Lock()
 	st.messageID = m.MessageID
+	st.lastPushed = body
 	o.mu.Unlock()
+	return true, time.Time{}
 }
 
-// noteEditFailure applies the 429-mandated backoff to the stream; other
-// failures are logged and the stream simply stops editing (the final content
-// still lands via EventChatDone).
-func (o *Outbound) noteEditFailure(schedule *chatSchedule, err error) {
+// noteEditFailure applies the 429-mandated backoff to the stream and returns
+// when it ends; other failures are logged and the stream simply stops editing
+// (the final content still lands via EventChatDone).
+func (o *Outbound) noteEditFailure(schedule *chatSchedule, err error) time.Time {
 	if wait, ok := retryAfter(err); ok {
-		schedule.setBackoffTill(o.now().Add(wait))
-		return
+		till := o.now().Add(wait)
+		schedule.setBackoffTill(till)
+		return till
 	}
 	o.logger.Warn("telegram outbound: stream edit failed", "error", err)
+	return time.Time{}
 }
 
 // enqueueTerminalReply only appends to a bounded keyed FIFO. events.Bus is synchronous;
@@ -533,17 +773,18 @@ func (o *Outbound) enqueueTerminalReply(e events.Event) {
 	// close itself is a database write and belongs on a worker, not on the
 	// synchronous bus.
 	if settleOnly := chatDoneContent(e.Payload) == ""; settleOnly {
-		o.clearStream(e)
-		o.enqueueTerminal(e, terminalKindClose, "empty_reply")
+		o.enqueueTerminal(e, terminalKindClose, "empty_reply", o.takeStream(e))
 		return
 	}
-	o.enqueueTerminal(e, terminalKindAnswer, "")
+	o.enqueueTerminal(e, terminalKindAnswer, "", nil)
 }
 
 // enqueueTerminal appends to a bounded keyed FIFO. events.Bus is synchronous,
 // so nothing here may touch Telegram or the database — that work belongs to
 // the terminal workers.
-func (o *Outbound) enqueueTerminal(e events.Event, kind terminalKind, settleReason string) {
+//
+// remnant is what a turn ending without an answer left in the chat to tidy.
+func (o *Outbound) enqueueTerminal(e events.Event, kind terminalKind, settleReason string, remnant *streamRemnant) {
 	_, hasTaskID := eventTaskID(e)
 	sessionID, sessionErr := util.ParseUUID(e.ChatSessionID)
 	if !hasTaskID || sessionErr != nil || !sessionID.Valid {
@@ -584,7 +825,7 @@ func (o *Outbound) enqueueTerminal(e events.Event, kind terminalKind, settleReas
 		return
 	}
 	session.queue = append(session.queue, &terminalReply{
-		event: e, byteSize: replyBytes, kind: kind, settleReason: settleReason,
+		event: e, byteSize: replyBytes, kind: kind, settleReason: settleReason, remnant: remnant,
 	})
 	o.queuedTerminalReplyCount++
 	o.queuedTerminalReplyBytes += replyBytes
@@ -848,6 +1089,14 @@ func (o *Outbound) initializeTerminalReply(ctx context.Context, reply *terminalR
 			// automatic retry has superseded, finds the turn closed already.
 			o.deliverAttachments(ctx, reply)
 		}
+		remnant, err := o.recoverStreamRemnant(ctx, target, reply.turn, reply.settleReason, reply.remnant)
+		if err != nil {
+			if retryAt, ok := o.retryDeliveryAcquire(reply, maxDeliveryClaimErrorAttempts); ok {
+				return terminalRequestResult{retryAt: retryAt}
+			}
+			return terminalRequestResult{done: true, err: err}
+		}
+		o.tidyRemnant(ctx, remnant)
 		return terminalRequestResult{done: true}
 	}
 
@@ -902,6 +1151,9 @@ func (o *Outbound) initializeTerminalReply(ctx context.Context, reply *terminalR
 			return terminalRequestResult{retryAt: o.now().Add(chatCapacityRetry)}
 		}
 	}
+	if st := o.streams[target.streamKey]; st != nil && st.flushTimer != nil {
+		st.flushTimer.Stop()
+	}
 	delete(o.streams, target.streamKey)
 	o.mu.Unlock()
 
@@ -911,8 +1163,8 @@ func (o *Outbound) initializeTerminalReply(ctx context.Context, reply *terminalR
 	if reply.kind == terminalKindNotice {
 		return terminalRequestResult{retryAt: o.now()}
 	}
-	reply.chunks = chunkMessage(chatDoneContent(reply.event.Payload), maxMessageUnits)
-	if len(reply.chunks) == 0 {
+	reply.parts = o.replyParts(ctx, reply.event.WorkspaceID, chatDoneContent(reply.event.Payload))
+	if len(reply.parts) == 0 {
 		o.settleDelivery(ctx, lease, "empty_reply")
 		return terminalRequestResult{done: true}
 	}
@@ -920,8 +1172,8 @@ func (o *Outbound) initializeTerminalReply(ctx context.Context, reply *terminalR
 	// gives the turn something to edit and delivers none of the final answer.
 	if sent := lease.chunksSent(); sent > 0 {
 		reply.placeholderEdited = reply.streamedMessageID != 0
-		reply.chunkIndex = min(sent, len(reply.chunks))
-		if reply.chunkIndex == len(reply.chunks) {
+		reply.chunkIndex = min(sent, len(reply.parts))
+		if reply.chunkIndex == len(reply.parts) {
 			o.settleDelivery(ctx, lease, "delivered")
 			return terminalRequestResult{done: true}
 		}
@@ -947,11 +1199,11 @@ func (o *Outbound) retryDeliveryAcquire(reply *terminalReply, budget int) (time.
 func (o *Outbound) editStreamedReply(ctx context.Context, api *botAPI, reply *terminalReply, schedule *chatSchedule) terminalRequestResult {
 	params := editMessageTextParams{
 		ChatID: reply.target.chatID, MessageID: reply.streamedMessageID,
-		Text: formatHTML(reply.chunks[0]), ParseMode: "HTML",
 	}
-	if reply.plainTextEdit {
-		params.Text = reply.chunks[0]
-		params.ParseMode = ""
+	if part := reply.parts[0]; reply.plainTextEdit || part.html == "" {
+		params.Text = part.plain
+	} else {
+		params.RichMessage = &inputRichMessage{HTML: part.html}
 	}
 	err := api.EditMessageText(ctx, params)
 	if retry, ok := retryAfter(err); ok {
@@ -961,7 +1213,7 @@ func (o *Outbound) editStreamedReply(ctx context.Context, api *botAPI, reply *te
 	}
 	switch {
 	case err == nil || isNotModified(err):
-	case isHTMLParseError(err) && !reply.plainTextEdit:
+	case isFormatRejected(err) && !reply.plainTextEdit:
 		// Telegram refused the markup, not the message: same target, plain.
 		reply.plainTextEdit = true
 		return terminalRequestResult{retryAt: o.now()}
@@ -996,12 +1248,12 @@ func (o *Outbound) editStreamedReply(ctx context.Context, api *botAPI, reply *te
 	schedule.lastEdit = o.now()
 	schedule.setBackoffTill(time.Time{})
 	o.recordSend(ctx, reply.lease, false, reply.streamedMessageID, reply.chunkIndex, nil)
-	if reply.chunkIndex == len(reply.chunks) {
+	if reply.chunkIndex == len(reply.parts) {
 		o.settleDelivery(ctx, reply.lease, "delivered")
 		o.deliverAttachments(ctx, reply)
 		return terminalRequestResult{done: true}
 	}
-	return terminalRequestResult{retryAt: schedule.lastEdit.Add(editInterval)}
+	return terminalRequestResult{retryAt: schedule.lastEdit.Add(schedule.editInterval())}
 }
 
 // sendReplyChunk posts one part of the final answer. The send is published
@@ -1009,24 +1261,29 @@ func (o *Outbound) editStreamedReply(ctx context.Context, api *botAPI, reply *te
 // another process continues after this part rather than repeating it — and a
 // part whose result was lost stops delivery instead of being sent twice.
 func (o *Outbound) sendReplyChunk(ctx context.Context, api *botAPI, reply *terminalReply, schedule *chatSchedule) terminalRequestResult {
-	chunk := reply.chunks[reply.chunkIndex]
-	params := sendMessageParams{
-		ChatID: reply.target.chatID, Text: formatHTML(chunk), ParseMode: "HTML",
-		MessageThreadID: reply.target.threadID,
-	}
+	part := reply.parts[reply.chunkIndex]
+	var replyTo *replyParameters
 	if reply.chunkIndex == 0 {
-		params.ReplyParameters = optionalReplyParameters(reply.target.replyTo)
-	}
-	if reply.plainTextFallback {
-		params.Text = chunk
-		params.ParseMode = ""
+		replyTo = optionalReplyParameters(reply.target.replyTo)
 	}
 	if !o.claimSend(ctx, reply.lease) {
 		// Either the turn moved on, or an earlier send is still unaccounted
 		// for. Neither is a reason to put another message in the chat.
 		return terminalRequestResult{done: true}
 	}
-	sent, err := api.SendMessage(ctx, params)
+	var sent Message
+	var err error
+	if reply.plainTextFallback || part.html == "" {
+		sent, err = api.SendMessage(ctx, sendMessageParams{
+			ChatID: reply.target.chatID, Text: part.plain,
+			MessageThreadID: reply.target.threadID, ReplyParameters: replyTo,
+		})
+	} else {
+		sent, err = api.SendRichMessage(ctx, sendRichMessageParams{
+			ChatID: reply.target.chatID, RichMessage: inputRichMessage{HTML: part.html},
+			MessageThreadID: reply.target.threadID, ReplyParameters: replyTo,
+		})
+	}
 	if o.recordSend(ctx, reply.lease, false, sent.MessageID, reply.chunkIndex+1, err) == deliveryUnknown {
 		// Report it rather than ending quietly: nobody can tell from the chat
 		// whether this part arrived, so the failure has to be visible to the
@@ -1039,7 +1296,7 @@ func (o *Outbound) sendReplyChunk(ctx context.Context, api *botAPI, reply *termi
 		schedule.setBackoffTill(retryAt)
 		return terminalRequestResult{retryAt: retryAt}
 	}
-	if err != nil && !reply.plainTextFallback && isHTMLParseError(err) {
+	if err != nil && !reply.plainTextFallback && isFormatRejected(err) {
 		reply.plainTextFallback = true
 		return terminalRequestResult{retryAt: o.now()}
 	}
@@ -1051,14 +1308,14 @@ func (o *Outbound) sendReplyChunk(ctx context.Context, api *botAPI, reply *termi
 	reply.plainTextFallback = false
 	schedule.lastEdit = o.now()
 	schedule.setBackoffTill(time.Time{})
-	if reply.chunkIndex == len(reply.chunks) {
+	if reply.chunkIndex == len(reply.parts) {
 		o.settleDelivery(ctx, reply.lease, "delivered")
 		// The text is in the chat; the files the agent bound to it follow as
 		// their own messages, off this worker.
 		o.deliverAttachments(ctx, reply)
 		return terminalRequestResult{done: true}
 	}
-	return terminalRequestResult{retryAt: schedule.lastEdit.Add(editInterval)}
+	return terminalRequestResult{retryAt: schedule.lastEdit.Add(schedule.editInterval())}
 }
 
 func (o *Outbound) cleanupTerminalReply(reply *terminalReply) {
@@ -1082,6 +1339,9 @@ func (o *Outbound) cleanupTerminalReply(reply *terminalReply) {
 // Telegram, often on another replica — held the turn at that instant, leaving
 // the placeholder as the last thing the user ever saw.
 func (o *Outbound) handleTaskFailed(e events.Event) {
+	if !isChatRun(e) {
+		return
+	}
 	if taskFailureRetryPending(e.Payload) {
 		// The platform runs this turn again under a new task id. Nothing to
 		// close and nothing to say: the turn keeps its placeholder, and the
@@ -1090,7 +1350,7 @@ func (o *Outbound) handleTaskFailed(e events.Event) {
 		o.clearStream(e)
 		return
 	}
-	o.enqueueTerminal(e, terminalKindNotice, "failure_notice")
+	o.enqueueTerminal(e, terminalKindNotice, "failure_notice", nil)
 }
 
 // deliverFailureNotice posts the run-failed notice, one Telegram call per
@@ -1196,8 +1456,10 @@ func (o *Outbound) editNoticeOntoPlaceholder(ctx context.Context, api *botAPI, r
 // synthetic notice is worse than keeping it — but closes the reply so a text
 // frame still in flight cannot open a second message beside it.
 func (o *Outbound) handleTaskCancelled(e events.Event) {
-	o.clearStream(e)
-	o.enqueueTerminal(e, terminalKindClose, "cancelled")
+	if !isChatRun(e) {
+		return
+	}
+	o.enqueueTerminal(e, terminalKindClose, "cancelled", o.takeStream(e))
 }
 
 func taskFailureRetryPending(payload any) bool {
@@ -1214,11 +1476,17 @@ func (o *Outbound) clearStream(e events.Event) {
 	if !ok {
 		return
 	}
-	key := util.UUIDToString(taskID)
+	o.clearStreamKey(util.UUIDToString(taskID))
+}
+
+func (o *Outbound) clearStreamKey(key string) {
 	o.mu.Lock()
 	st := o.streams[key]
 	delete(o.streams, key)
 	if st != nil {
+		if st.flushTimer != nil {
+			st.flushTimer.Stop()
+		}
 		o.releaseChatLocked(st.schedule, st.chatID)
 	}
 	o.mu.Unlock()
@@ -1302,6 +1570,9 @@ func (o *Outbound) sweepSettledStreams(ctx context.Context) {
 		// Re-check under the lock: a frame may have arrived while we were
 		// asking, which both revives the stream and makes the answer stale.
 		if current, ok := o.streams[c.key]; ok && current == c.stream && current.lastFrameAt.Equal(c.seenAt) {
+			if current.flushTimer != nil {
+				current.flushTimer.Stop()
+			}
 			delete(o.streams, c.key)
 			o.releaseChatLocked(current.schedule, current.chatID)
 			o.logger.Info("telegram outbound: released local state for a turn that ended elsewhere",
@@ -1351,7 +1622,7 @@ func (o *Outbound) makeChatScheduleRoomLocked(now time.Time) bool {
 	var inactive *chatSchedule
 	for key, schedule := range o.chats {
 		if schedule.refs != 0 || schedule.idleSince.IsZero() ||
-			now.Sub(schedule.idleSince) < editInterval || schedule.hasActiveBackoff(now) {
+			now.Sub(schedule.idleSince) < schedule.editInterval() || schedule.hasActiveBackoff(now) {
 			continue
 		}
 		if inactive == nil || schedule.idleSince.Before(inactive.idleSince) {
@@ -1367,7 +1638,7 @@ func (o *Outbound) makeChatScheduleRoomLocked(now time.Time) bool {
 	var active *chatSchedule
 	for key, schedule := range o.chats {
 		if schedule.refs != 0 || schedule.idleSince.IsZero() ||
-			now.Sub(schedule.idleSince) < editInterval || !schedule.hasActiveBackoff(now) {
+			now.Sub(schedule.idleSince) < schedule.editInterval() || !schedule.hasActiveBackoff(now) {
 			continue
 		}
 		if !o.canMergeBotFallbackLocked(schedule.key.botKey, now) {
@@ -1417,7 +1688,7 @@ func (o *Outbound) botFallbackTill(botKey string, now time.Time) time.Time {
 
 func (o *Outbound) terminalAvailableAt(schedule *chatSchedule, botKey string, now time.Time) time.Time {
 	available := schedule.backoffTill
-	if editAvailable := schedule.lastEdit.Add(editInterval); editAvailable.After(available) {
+	if editAvailable := schedule.lastEdit.Add(schedule.editInterval()); editAvailable.After(available) {
 		available = editAvailable
 	}
 	if fallback := o.botFallbackTill(botKey, now); fallback.After(available) {
@@ -1451,31 +1722,6 @@ func (s *chatSchedule) backoffSnapshot() time.Time {
 	return time.Unix(0, nanos)
 }
 
-// runScheduled waits for the chat's edit interval and any Telegram 429
-// retry_after window. Terminal delivery retries 429 responses until the event
-// context expires; other errors remain non-retriable to avoid duplicates.
-func (o *Outbound) runScheduled(ctx context.Context, schedule *chatSchedule, operation func() error) error {
-	for {
-		now := o.now()
-		available := o.terminalAvailableAt(schedule, schedule.key.botKey, now)
-		if delay := available.Sub(now); delay > 0 {
-			if err := o.wait(ctx, delay); err != nil {
-				return err
-			}
-		}
-		err := operation()
-		if retry, ok := retryAfter(err); ok {
-			schedule.setBackoffTill(o.now().Add(retry))
-			continue
-		}
-		if err == nil {
-			schedule.lastEdit = o.now()
-			schedule.setBackoffTill(time.Time{})
-		}
-		return err
-	}
-}
-
 func waitForOutbound(ctx context.Context, delay time.Duration) error {
 	if sleepCtx(ctx, delay) {
 		return nil
@@ -1491,6 +1737,8 @@ type replyTarget struct {
 	threadID  int64
 	replyTo   int64
 	botToken  string
+	// private is a one-to-one chat with the person the run belongs to.
+	private bool
 
 	// Identity of the reply this target belongs to, for the ownership row.
 	taskID         pgtype.UUID
@@ -1519,33 +1767,44 @@ func (o *Outbound) resolveTarget(ctx context.Context, e events.Event, _ bool) (*
 		return nil, nil
 	}
 	binding := telegramBindingFromTaskDelivery(delivery)
-	inst, err := o.q.GetChannelInstallation(ctx, db.GetChannelInstallationParams{
-		ID:          binding.InstallationID,
-		ChannelType: string(TypeTelegram),
-	})
+	token, err := o.activeBotToken(ctx, binding.InstallationID)
 	if err != nil {
-		return nil, fmt.Errorf("load telegram installation: %w", err)
+		return nil, err
 	}
-	if inst.Status != "active" {
+	if token == "" {
 		return nil, nil // revoked between trigger and reply
-	}
-	creds, err := decodeCredentials(inst.Config, o.decrypt)
-	if err != nil {
-		return nil, fmt.Errorf("decode telegram credentials: %w", err)
 	}
 	chatID, threadID, replyTo := outboundTarget(binding)
 	return &replyTarget{
 		streamKey:      util.UUIDToString(taskID),
-		botKey:         util.UUIDToString(inst.ID),
+		botKey:         util.UUIDToString(binding.InstallationID),
 		chatID:         chatID,
 		threadID:       threadID,
 		replyTo:        replyTo,
-		botToken:       creds.BotToken,
+		botToken:       token,
+		private:        delivery.ChatType == string(channel.ChatTypeP2P),
 		taskID:         taskID,
 		bindingID:      delivery.BindingID,
-		installationID: inst.ID,
+		installationID: binding.InstallationID,
 		channelChatID:  delivery.ChannelChatID,
 	}, nil
+}
+
+func (o *Outbound) activeBotToken(ctx context.Context, installationID pgtype.UUID) (string, error) {
+	inst, err := o.q.GetChannelInstallation(ctx, db.GetChannelInstallationParams{
+		ID: installationID, ChannelType: string(TypeTelegram),
+	})
+	if err != nil {
+		return "", fmt.Errorf("load telegram installation: %w", err)
+	}
+	if inst.Status != "active" {
+		return "", nil
+	}
+	creds, err := decodeCredentials(inst.Config, o.decrypt)
+	if err != nil {
+		return "", fmt.Errorf("decode telegram credentials: %w", err)
+	}
+	return creds.BotToken, nil
 }
 
 func telegramBindingFromTaskDelivery(delivery db.ChannelTaskDelivery) db.ChannelChatSessionBinding {
@@ -1572,7 +1831,9 @@ func outboundTarget(b db.ChannelChatSessionBinding) (chatID, threadID, replyTo i
 	if b.LastThreadID.Valid {
 		threadID, _ = strconv.ParseInt(b.LastThreadID.String, 10, 64)
 	}
-	if b.LastMessageID.Valid {
+	// A trigger from before the chat changed its id names some other message,
+	// or none, in the chat the reply goes to.
+	if chat, _, keyed := strings.Cut(b.LastMessageID.String, ":"); b.LastMessageID.Valid && (!keyed || chat == raw) {
 		replyTo = parseMessageRef(b.LastMessageID.String)
 	}
 	return chatID, threadID, replyTo
@@ -1584,6 +1845,12 @@ func optionalReplyParameters(messageID int64) *replyParameters {
 	}
 	return &replyParameters{MessageID: messageID, AllowSendingWithoutReply: true}
 }
+
+// isChatRun reports whether the run an event is about belongs to a Chat. The
+// bus carries every run on the server, and one that works on an issue never
+// answers a Telegram message. EventTaskProgress does not name the Chat, so it
+// cannot be asked this.
+func isChatRun(e events.Event) bool { return e.ChatSessionID != "" }
 
 // eventTaskID extracts the task id from the event envelope or payload.
 func eventTaskID(e events.Event) (pgtype.UUID, bool) {

@@ -1,6 +1,7 @@
 package realtime
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -18,6 +19,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/gorilla/websocket"
 	"github.com/multica-ai/multica/server/internal/auth"
+	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
 // MembershipChecker verifies a user belongs to a workspace.
@@ -39,6 +41,12 @@ type PATResolver interface {
 	ResolveToken(ctx context.Context, token string) (userID string, ok bool)
 }
 
+// WorkspaceScopedPATResolver optionally enforces workspace binding on Personal
+// Access Tokens when opening a workspace-scoped WebSocket connection.
+type WorkspaceScopedPATResolver interface {
+	ResolveTokenForWorkspace(ctx context.Context, token, workspaceID string) (userID string, ok bool)
+}
+
 // ScopeAuthorizer decides whether a connection (identified by userID +
 // workspaceID) is allowed to subscribe to a given scope. Implementations
 // typically perform a DB lookup on the underlying resource (task / chat
@@ -56,11 +64,12 @@ func init() {
 	trustedProxies.Store(loadTrustedProxies())
 }
 
+// loadAllowedOrigins mirrors the router's CORS allowlist (CORS_ALLOWED_ORIGINS,
+// then FRONTEND_ORIGIN). The router overrides it at startup via
+// SetAllowedOrigins so HTTP CORS and the WebSocket origin check share one list;
+// this only seeds a value so checkOrigin never loads an empty atomic.Value.
 func loadAllowedOrigins() []string {
-	raw := strings.TrimSpace(os.Getenv("ALLOWED_ORIGINS"))
-	if raw == "" {
-		raw = strings.TrimSpace(os.Getenv("CORS_ALLOWED_ORIGINS"))
-	}
+	raw := strings.TrimSpace(os.Getenv("CORS_ALLOWED_ORIGINS"))
 	if raw == "" {
 		raw = strings.TrimSpace(os.Getenv("FRONTEND_ORIGIN"))
 	}
@@ -244,6 +253,12 @@ type Client struct {
 	// subscriptions is guarded by hub.mu. Tracks the scopes this client is
 	// currently in. Used to clean up rooms on disconnect.
 	subscriptions map[scopeKey]bool
+
+	// subscribedTaskMessages is set for a client that asked, at connect time,
+	// to receive an issue run's task:message frames only while it is
+	// subscribed to that run's task scope (MUL-11279). Every other client
+	// keeps receiving them wherever the event is routed.
+	subscribedTaskMessages bool
 
 	// lastSeenEventIDs is used by the dual-write broadcaster (and any
 	// future deliverer) to dedup messages that arrived first via the local
@@ -486,6 +501,13 @@ func (h *Hub) HasLocalSubscribers(scopeType, scopeID string) bool {
 	return ok
 }
 
+// HasLocalClients reports whether at least one local client is connected.
+func (h *Hub) HasLocalClients() bool {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return len(h.clients) > 0
+}
+
 // LocalScopes returns the set of scopes currently active on this node.
 // Snapshot only — callers must not assume thread-stability.
 func (h *Hub) LocalScopes() []scopeKey {
@@ -526,9 +548,20 @@ func (h *Hub) broadcastToScope(scopeType, scopeID string, message []byte, eventI
 	clients := h.rooms[key]
 	var slow []*Client
 	var sent int64
+	// Read lazily: only a client that asked for subscription filtering needs
+	// to know which run the frame streams.
+	frameTask, frameTaskRead := "", false
 	for client := range clients {
 		if excludeUserID != "" && client.userID == excludeUserID {
 			continue
+		}
+		if client.subscribedTaskMessages {
+			if !frameTaskRead {
+				frameTask, frameTaskRead = issueTaskMessageTask(message), true
+			}
+			if frameTask != "" && !client.subscriptions[sk(ScopeTask, frameTask)] {
+				continue
+			}
 		}
 		if !client.markSeen(eventID) {
 			continue
@@ -547,6 +580,31 @@ func (h *Hub) broadcastToScope(scopeType, scopeID string, message []byte, eventI
 	if len(slow) > 0 {
 		h.evictSlow(slow)
 	}
+}
+
+// taskMessageMarker prefilters frames before issueTaskMessageTask parses
+// them. Inside a JSON string the quotes would be escaped, so this exact byte
+// sequence appears only as JSON structure.
+var taskMessageMarker = []byte(`"type":"` + protocol.EventTaskMessage + `"`)
+
+// issueTaskMessageTask returns the run an issue run's task:message frame
+// streams, or "" for any other frame. A chat run's transcript is not
+// filtered: it already reaches only the chat's creator.
+func issueTaskMessageTask(message []byte) string {
+	if !bytes.Contains(message, taskMessageMarker) {
+		return ""
+	}
+	var probe struct {
+		Type    string `json:"type"`
+		Payload struct {
+			TaskID  string `json:"task_id"`
+			IssueID string `json:"issue_id"`
+		} `json:"payload"`
+	}
+	if json.Unmarshal(message, &probe) != nil || probe.Type != protocol.EventTaskMessage || probe.Payload.IssueID == "" {
+		return ""
+	}
+	return probe.Payload.TaskID
 }
 
 // fanoutAll delivers message to every connected client. If excludeWorkspace
@@ -607,6 +665,10 @@ func (h *Hub) Broadcast(message []byte) {
 // fanoutUser delivers a message to all clients in the user scope, optionally
 // excluding clients in excludeWorkspace and deduping against eventID.
 func (h *Hub) fanoutUser(userID string, message []byte, excludeWorkspace, eventID string) {
+	if isAccountDeletedFrame(userID, message) {
+		h.DisconnectUser(userID, message)
+		return
+	}
 	key := sk(ScopeUser, userID)
 	h.mu.RLock()
 	clients := h.rooms[key]
@@ -699,17 +761,29 @@ func (h *Hub) Snapshot() map[string]any {
 }
 
 // authenticateToken validates a JWT or PAT string and returns the user ID.
-func authenticateToken(tokenStr string, pr PATResolver, ctx context.Context) (string, string) {
+func authenticateToken(tokenStr, workspaceID string, pr PATResolver, ctx context.Context) (string, string) {
 	if strings.HasPrefix(tokenStr, "mul_") {
 		if pr == nil {
 			return "", `{"error":"invalid token"}`
 		}
-		uid, ok := pr.ResolveToken(ctx, tokenStr)
+		var uid string
+		var ok bool
+		if wsPR, hasWS := pr.(WorkspaceScopedPATResolver); hasWS {
+			uid, ok = wsPR.ResolveTokenForWorkspace(ctx, tokenStr, workspaceID)
+		} else {
+			uid, ok = pr.ResolveToken(ctx, tokenStr)
+		}
 		if !ok {
 			return "", `{"error":"invalid token"}`
 		}
+		if msg := accountDeletedMessage(ctx, uid); msg != "" {
+			return "", msg
+		}
 		if auth.IsTemporarilyDisabledUserID(uid) {
-			return "", `{"error":"account disabled"}`
+			return "", wsAccountDisabledMessage
+		}
+		if msg := accessDeniedMessage(ctx, uid, ""); msg != "" {
+			return "", msg
 		}
 		return uid, ""
 	}
@@ -734,10 +808,63 @@ func authenticateToken(tokenStr string, pr PATResolver, ctx context.Context) (st
 		return "", `{"error":"invalid claims"}`
 	}
 	email, _ := claims["email"].(string)
+	if msg := accountDeletedMessage(ctx, uid); msg != "" {
+		return "", msg
+	}
 	if auth.IsTemporarilyDisabledUser(uid, email) {
-		return "", `{"error":"account disabled"}`
+		return "", wsAccountDisabledMessage
+	}
+	if msg := accessDeniedMessage(ctx, uid, email); msg != "" {
+		return "", msg
 	}
 	return uid, ""
+}
+
+const (
+	wsAccountDisabledMessage   = `{"error":"account disabled"}`
+	wsAccessCheckFailedMessage = `{"error":"failed to verify account access"}`
+)
+
+// accountDeletedMessage refuses a WebSocket caller whose account has been
+// deleted (MUL-10578).
+func accountDeletedMessage(ctx context.Context, userID string) string {
+	err := auth.CheckAccountNotDeleted(ctx, userID)
+	switch {
+	case err == nil:
+		return ""
+	case errors.Is(err, auth.ErrAccountDeleted):
+		return auth.AccountDeletedBody
+	default:
+		slog.Error("realtime: account state check failed", "user_id", userID, "error", err)
+		return wsAccessCheckFailedMessage
+	}
+}
+
+// accessDeniedMessage applies ACCESS_ALLOWED_EMAILS to a WebSocket caller.
+func accessDeniedMessage(ctx context.Context, userID, email string) string {
+	err := auth.CheckUserAccess(ctx, userID, email)
+	switch {
+	case err == nil:
+		return ""
+	case errors.Is(err, auth.ErrAccessNotAllowed):
+		return auth.AccessNotAllowedBody
+	default:
+		slog.Error("realtime: access allowlist check failed", "user_id", userID, "error", err)
+		return wsAccessCheckFailedMessage
+	}
+}
+
+// handshakeAuthStatus maps an authenticateToken error to the HTTP status of
+// a cookie-authenticated handshake: a valid credential the instance refuses
+// is 403, a failed access check is retryable 503, anything else is 401.
+func handshakeAuthStatus(errMsg string) int {
+	switch errMsg {
+	case wsAccountDisabledMessage, auth.AccessNotAllowedBody:
+		return http.StatusForbidden
+	case wsAccessCheckFailedMessage:
+		return http.StatusServiceUnavailable
+	}
+	return http.StatusUnauthorized
 }
 
 // firstMessageAuth reads the first WebSocket message expecting an auth payload.
@@ -814,13 +941,9 @@ func HandleWebSocket(hub *Hub, mc MembershipChecker, pr PATResolver, resolveSlug
 
 	var userID string
 	if cookie, err := r.Cookie(auth.AuthCookieName); err == nil && cookie.Value != "" {
-		uid, errMsg := authenticateToken(cookie.Value, pr, r.Context())
+		uid, errMsg := authenticateToken(cookie.Value, workspaceID, pr, r.Context())
 		if errMsg != "" {
-			status := http.StatusUnauthorized
-			if errMsg == `{"error":"account disabled"}` {
-				status = http.StatusForbidden
-			}
-			http.Error(w, errMsg, status)
+			http.Error(w, errMsg, handshakeAuthStatus(errMsg))
 			return
 		}
 		member, lookupErr := checkMembership(mc, uid, workspaceID)
@@ -855,7 +978,7 @@ func HandleWebSocket(hub *Hub, mc MembershipChecker, pr PATResolver, resolveSlug
 			writeWSAuthErrorAndClose(conn, []byte(errMsg), "workspace_id", workspaceID)
 			return
 		}
-		uid, errMsg := authenticateToken(tokenStr, pr, r.Context())
+		uid, errMsg := authenticateToken(tokenStr, workspaceID, pr, r.Context())
 		if errMsg != "" {
 			writeWSAuthErrorAndClose(conn, []byte(errMsg), "workspace_id", workspaceID)
 			return
@@ -909,8 +1032,13 @@ func HandleWebSocket(hub *Hub, mc MembershipChecker, pr PATResolver, resolveSlug
 		send:        make(chan []byte, 256),
 		userID:      userID,
 		workspaceID: workspaceID,
+		// Older clients never subscribe, so they keep the workspace stream.
+		subscribedTaskMessages: r.URL.Query().Get("task_messages") == "subscribed",
 	}
-	hub.register <- client
+	// Registered here rather than through the Run loop, so the client is in
+	// the hub before readPump can handle its first subscribe frame; a frame
+	// handled earlier would be acknowledged without taking effect.
+	hub.registerClient(client)
 
 	go client.writePump()
 	go client.readPump()
@@ -995,6 +1123,10 @@ func (c *Client) handleFrame(raw []byte) {
 	}
 }
 
+// scopeAuthorizeTimeout bounds a subscribe frame's authorization lookup. A
+// lookup that runs out replies lookup_failed, which clients retry.
+const scopeAuthorizeTimeout = membershipLookupTimeout
+
 func (c *Client) handleSubscribe(scope, id string) {
 	switch scope {
 	case ScopeWorkspace, ScopeUser:
@@ -1016,7 +1148,11 @@ func (c *Client) handleSubscribe(scope, id string) {
 	case ScopeTask, ScopeChat:
 		auth := c.hub.authorizer
 		if auth != nil {
-			ok, err := auth.AuthorizeScope(context.Background(), c.userID, c.workspaceID, scope, id)
+			// Bounded like the membership check: this runs on readPump, so a
+			// stalled database would otherwise stop the connection's pings too.
+			ctx, cancel := context.WithTimeout(context.Background(), scopeAuthorizeTimeout)
+			ok, err := auth.AuthorizeScope(ctx, c.userID, c.workspaceID, scope, id)
+			cancel()
 			if err != nil || !ok {
 				M.SubscribeDeniedTotal(scope).Add(1)
 				reason := "forbidden"

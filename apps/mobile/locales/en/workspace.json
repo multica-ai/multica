@@ -14,8 +14,7 @@
   "agent": {
     "coming_soon": "Agents coming soon.",
     "title": "Agents",
-    "empty": "No agents yet",
-    "search_placeholder": "Search agents..."
+    "empty": "No agents yet"
   },
   "actions": {
     "retry": "Retry",

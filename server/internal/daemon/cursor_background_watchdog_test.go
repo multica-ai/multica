@@ -135,7 +135,7 @@ func TestBackgroundToolWatchdogShortOverride(t *testing.T) {
 		last.Store(int64(awakeclock.Now()))
 		tools.Store(1)
 		calls := 0
-		go new(Daemon).runIdleWatchdog(ctx, 10*time.Minute, time.Minute, &last, tools.Load, &fired, &threshold, cancel, make(chan agent.Message), func() bool { calls++; cancel(); return true }, nil, slog.Default())
+		go new(Daemon).runIdleWatchdog(ctx, 10*time.Minute, time.Minute, &last, nil, tools.Load, &fired, &threshold, cancel, make(chan agent.Message), func() bool { calls++; cancel(); return true }, nil, slog.Default())
 		synctest.Wait()
 		time.Sleep(time.Minute)
 		synctest.Wait()
@@ -154,7 +154,7 @@ func TestBackgroundToolWatchdogNaturalExitRace(t *testing.T) {
 		var fired atomic.Bool
 		last.Store(int64(awakeclock.Now()))
 		tools.Store(1)
-		go new(Daemon).runIdleWatchdog(ctx, time.Minute, time.Minute, &last, tools.Load, &fired, &threshold, cancel, make(chan agent.Message), func() bool {
+		go new(Daemon).runIdleWatchdog(ctx, time.Minute, time.Minute, &last, nil, tools.Load, &fired, &threshold, cancel, make(chan agent.Message), func() bool {
 			tools.Store(0)
 			last.Store(int64(awakeclock.Now()))
 			return false
@@ -185,7 +185,7 @@ func TestBackgroundToolWatchdogFreshActivityDuringRevalidation(t *testing.T) {
 			}
 			return 1
 		}
-		go new(Daemon).runIdleWatchdog(ctx, time.Minute, time.Minute, &last, toolState, &fired, &threshold, cancel, make(chan agent.Message), func() bool {
+		go new(Daemon).runIdleWatchdog(ctx, time.Minute, time.Minute, &last, nil, toolState, &fired, &threshold, cancel, make(chan agent.Message), func() bool {
 			refreshAtBoundary = true
 			return false
 		}, nil, slog.Default())

@@ -16,8 +16,14 @@
 -- Returns rows affected so the caller only broadcasts subscriber:added when an
 -- active subscription actually changed. Publishing unconditionally made the
 -- frontend insert a subscriber the DB had refused to write.
+--
+-- Every insert into issue_subscriber takes the FOR KEY SHARE lock on the issue
+-- that the issue_subscriber.issue_id foreign key used to take (MUL-11573): a
+-- subscription written while the issue is being deleted waits for the delete
+-- and then writes nothing.
 INSERT INTO issue_subscriber (issue_id, user_type, user_id, reason)
-VALUES ($1, $2, $3, $4)
+SELECT $1, $2, $3, $4
+WHERE EXISTS (SELECT 1 FROM issue WHERE issue.id = $1 FOR KEY SHARE)
 ON CONFLICT (issue_id, user_type, user_id) DO UPDATE
 SET reason = EXCLUDED.reason
 WHERE issue_subscriber.unsubscribed_at IS NULL
@@ -82,10 +88,12 @@ SELECT pg_advisory_xact_lock(
 -- ON CONFLICT keeps AddIssueSubscriber's two rules: never resurrect a
 -- tombstone, and upgrade an active 'delegated' row when the user becomes
 -- directly involved.
-WITH RECURSIVE ancestors(node_id, parent_id, depth) AS (
-    SELECT root.id, root.parent_issue_id, 0 FROM issue root WHERE root.id = $1
-    UNION ALL
-    SELECT i.id, i.parent_issue_id, a.depth + 1
+-- UNION drops repeated rows, so a parent loop an older server stored still
+-- ends the walk.
+WITH RECURSIVE ancestors(node_id, parent_id, is_root) AS (
+    SELECT root.id, root.parent_issue_id, true FROM issue root WHERE root.id = $1
+    UNION
+    SELECT i.id, i.parent_issue_id, false
     FROM issue i JOIN ancestors a ON i.id = a.parent_id
 ),
 active_member AS (
@@ -102,8 +110,9 @@ WHERE NOT EXISTS (
     JOIN ancestors a ON a.node_id = s.issue_id
     WHERE s.user_type = 'member' AND s.user_id = $2
       AND s.unsubscribed_at IS NOT NULL
-      AND (a.depth = 0 OR s.opt_out_scope = 'subtree')
+      AND (a.is_root OR s.opt_out_scope = 'subtree')
 )
+  AND EXISTS (SELECT 1 FROM issue WHERE issue.id = $1 FOR KEY SHARE)
 ON CONFLICT (issue_id, user_type, user_id) DO UPDATE
 SET reason = EXCLUDED.reason
 WHERE issue_subscriber.unsubscribed_at IS NULL
@@ -151,7 +160,8 @@ WHERE s.issue_id = i.id
 -- their own earlier unsubscribe, which is the one thing that should bring them
 -- back.
 INSERT INTO issue_subscriber (issue_id, user_type, user_id, reason)
-VALUES ($1, $2, $3, $4)
+SELECT $1, $2, $3, $4
+WHERE EXISTS (SELECT 1 FROM issue WHERE issue.id = $1 FOR KEY SHARE)
 ON CONFLICT (issue_id, user_type, user_id)
 DO UPDATE SET unsubscribed_at = NULL, opt_out_scope = NULL, reason = EXCLUDED.reason;
 
@@ -160,9 +170,75 @@ DO UPDATE SET unsubscribed_at = NULL, opt_out_scope = NULL, reason = EXCLUDED.re
 -- can tell "never subscribed" (no row) from "chose to leave" (row with
 -- unsubscribed_at). scope='issue' keeps the opt-out from reaching descendants:
 -- future children of this issue are still allowed to subscribe the user.
-UPDATE issue_subscriber
-SET unsubscribed_at = now(), opt_out_scope = 'issue'
-WHERE issue_id = $1 AND user_type = $2 AND user_id = $3 AND unsubscribed_at IS NULL;
+--
+-- A member watching the issue's project has no row to retire, yet still hears
+-- about the issue, so the opt-out is inserted for them. An existing tombstone
+-- is left as it is: a 'subtree' opt-out must not be narrowed to 'issue'.
+-- Members with neither a row nor a project subscription get nothing, so
+-- leaving an issue you never watched does not block later auto-subscribes.
+WITH retired AS (
+    UPDATE issue_subscriber
+    SET unsubscribed_at = now(), opt_out_scope = 'issue'
+    WHERE issue_subscriber.issue_id = sqlc.arg(issue_id)
+      AND issue_subscriber.user_type = sqlc.arg(user_type)
+      AND issue_subscriber.user_id = sqlc.arg(user_id)
+      AND issue_subscriber.unsubscribed_at IS NULL
+    RETURNING issue_subscriber.issue_id
+)
+INSERT INTO issue_subscriber (issue_id, user_type, user_id, reason, unsubscribed_at, opt_out_scope)
+SELECT i.id, 'member', ps.user_id, 'manual', now(), 'issue'
+FROM issue i
+JOIN project_subscriber ps
+  ON ps.project_id = i.project_id AND ps.workspace_id = i.workspace_id
+WHERE i.id = sqlc.arg(issue_id)
+  AND sqlc.arg(user_type)::text = 'member'
+  AND ps.user_id = sqlc.arg(user_id)
+  AND NOT EXISTS (SELECT 1 FROM retired)
+  AND EXISTS (SELECT 1 FROM issue locked WHERE locked.id = sqlc.arg(issue_id) FOR KEY SHARE)
+ON CONFLICT (issue_id, user_type, user_id) DO NOTHING;
+
+-- name: UndoIssueUnsubscribe :one
+-- Reverse an issue-scope opt-out, putting the subscription back exactly as it
+-- was instead of subscribing again (which would rewrite the reason to manual
+-- and lift the member out of the delegated and bystander tiers):
+--
+--   * a retired row keeps its reason (creator, commenter, delegated, ...), so
+--     it is reactivated as it stands;
+--   * a tombstone the opt-out itself inserted for a project watcher has no
+--     subscription behind it, so it is deleted and the project covers the
+--     issue again. RemoveIssueSubscriber writes such a row in one statement,
+--     which is why its created_at equals its unsubscribed_at; a retired row
+--     was created before it was retired.
+--
+-- Subtree opt-outs are not undone here: they cover descendants and future
+-- children, which one issue's row cannot restore.
+WITH target AS (
+    SELECT s.issue_id, s.user_type, s.user_id, s.created_at = s.unsubscribed_at AS synthetic
+    FROM issue_subscriber s
+    WHERE s.issue_id = sqlc.arg(issue_id)
+      AND s.user_type = sqlc.arg(user_type)
+      AND s.user_id = sqlc.arg(user_id)
+      AND s.unsubscribed_at IS NOT NULL
+      AND s.opt_out_scope = 'issue'
+),
+dropped AS (
+    DELETE FROM issue_subscriber s
+    USING target t
+    WHERE t.synthetic
+      AND s.issue_id = t.issue_id AND s.user_type = t.user_type AND s.user_id = t.user_id
+    RETURNING s.issue_id
+),
+revived AS (
+    UPDATE issue_subscriber s
+    SET unsubscribed_at = NULL, opt_out_scope = NULL
+    FROM target t
+    WHERE NOT t.synthetic
+      AND s.issue_id = t.issue_id AND s.user_type = t.user_type AND s.user_id = t.user_id
+    RETURNING s.reason
+)
+SELECT
+    COALESCE((SELECT reason FROM revived), '')::text AS revived_reason,
+    EXISTS (SELECT 1 FROM dropped) AS dropped_opt_out;
 
 -- name: UnsubscribeFromIssueSubtree :many
 -- Leave an issue AND every descendant in one action. An agent-built tree is
@@ -179,9 +255,11 @@ WHERE issue_id = $1 AND user_type = $2 AND user_id = $3 AND unsubscribed_at IS N
 -- Returns every issue id it actually tombstoned so the caller can broadcast one
 -- subscriber:removed per issue; publishing only the root left other open tabs
 -- showing a stale subscription on the children.
+-- UNION drops repeated rows, so a parent loop an older server stored still
+-- ends the walk.
 WITH RECURSIVE subtree(node_id) AS (
     SELECT root.id FROM issue root WHERE root.id = $1
-    UNION ALL
+    UNION
     SELECT i.id FROM issue i JOIN subtree s ON i.parent_issue_id = s.node_id
 ),
 retire_descendants AS (
@@ -194,7 +272,8 @@ retire_descendants AS (
 ),
 retire_root AS (
     INSERT INTO issue_subscriber (issue_id, user_type, user_id, reason, unsubscribed_at, opt_out_scope)
-    VALUES ($1, $2, $3, 'manual', now(), 'subtree')
+    SELECT $1, $2, $3, 'manual', now(), 'subtree'
+    WHERE EXISTS (SELECT 1 FROM issue WHERE issue.id = $1 FOR KEY SHARE)
     ON CONFLICT (issue_id, user_type, user_id)
     DO UPDATE SET unsubscribed_at = now(), opt_out_scope = 'subtree'
     RETURNING issue_id
@@ -215,10 +294,12 @@ SELECT issue_id FROM retire_root;
 --
 -- An 'issue'-scoped tombstone on an ancestor deliberately does NOT match: the
 -- user declined that one issue, not everything the agent files beneath it.
-WITH RECURSIVE ancestors(node_id, parent_id, depth) AS (
-    SELECT root.id, root.parent_issue_id, 0 FROM issue root WHERE root.id = $1
-    UNION ALL
-    SELECT i.id, i.parent_issue_id, a.depth + 1 FROM issue i JOIN ancestors a ON i.id = a.parent_id
+-- UNION drops repeated rows, so a parent loop an older server stored still
+-- ends the walk.
+WITH RECURSIVE ancestors(node_id, parent_id, is_root) AS (
+    SELECT root.id, root.parent_issue_id, true FROM issue root WHERE root.id = $1
+    UNION
+    SELECT i.id, i.parent_issue_id, false FROM issue i JOIN ancestors a ON i.id = a.parent_id
 )
 SELECT EXISTS(
     SELECT 1
@@ -226,7 +307,7 @@ SELECT EXISTS(
     JOIN ancestors a ON a.node_id = s.issue_id
     WHERE s.user_type = $2 AND s.user_id = $3
       AND s.unsubscribed_at IS NOT NULL
-      AND (a.depth = 0 OR s.opt_out_scope = 'subtree')
+      AND (a.is_root OR s.opt_out_scope = 'subtree')
 ) AS opted_out;
 
 -- name: ListIssueSubscribers :many
@@ -243,7 +324,9 @@ JOIN issue i ON i.id = s.issue_id
 WHERE i.workspace_id = sqlc.arg(workspace_id)
   AND s.user_type = 'member'
   AND s.user_id = sqlc.arg(user_id)
-  AND s.unsubscribed_at IS NULL;
+  AND s.unsubscribed_at IS NULL
+  -- MUL-8472: private projects the caller cannot see.
+  AND (sqlc.narg('hidden_project_ids')::uuid[] IS NULL OR NOT (COALESCE(i.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY(sqlc.narg('hidden_project_ids')::uuid[])));
 
 -- name: IsIssueSubscriber :one
 SELECT EXISTS(
@@ -291,8 +374,24 @@ SELECT EXISTS(
 -- A lineage truncated by a deleted ancestor, or by that limit, reports the hop
 -- label it stopped on, never a root label, so the caller reads it as "not
 -- proven" instead of assuming a human asked.
+--
+-- ISSUE WAKEUPS (MUL-11905). A run started by a wakeup somebody registered is
+-- labelled trigger_owner like an autopilot's, and its delegated_from_task_id is
+-- the run that registered the wakeup, or NULL when a member did it directly.
+-- through_wakeups continues the walk past such a run; without it the walk stops
+-- there and reports trigger_owner. root_member_wakeup is true when the root is a
+-- wakeup a member registered. A platform rule (child_done, blockers_done) also
+-- writes issue_wakeup evidence, but its label comes from the issue's own
+-- provenance: on an autopilot's issue that is a real trigger_owner, told apart
+-- only by context.wakeup_system.
+-- An agent that sets its next wakeup every time it wakes adds a hop per wake, so
+-- hourly polling outgrows 32 within two days; this walk stops at 1000 instead.
 WITH RECURSIVE lineage AS (
-    SELECT atq.id, atq.originator_user_id, atq.originator_source, atq.delegated_from_task_id, 0 AS depth
+    SELECT atq.id, atq.originator_user_id, atq.originator_source, atq.delegated_from_task_id,
+           (atq.originator_source = 'trigger_owner'
+            AND atq.trigger_evidence_kind = 'issue_wakeup'
+            AND atq.context->>'wakeup_system' IS NULL) AS registered_wakeup,
+           0 AS depth
     FROM agent_task_queue atq
     JOIN agent a ON a.id = atq.agent_id
     WHERE atq.id = sqlc.arg(origin_task_id) AND a.workspace_id = sqlc.arg(workspace_id)
@@ -300,18 +399,25 @@ WITH RECURSIVE lineage AS (
     UNION ALL
 
     SELECT parent.id, parent.originator_user_id, parent.originator_source,
-           parent.delegated_from_task_id, child.depth + 1
+           parent.delegated_from_task_id,
+           (parent.originator_source = 'trigger_owner'
+            AND parent.trigger_evidence_kind = 'issue_wakeup'
+            AND parent.context->>'wakeup_system' IS NULL),
+           child.depth + 1
     FROM lineage child
     JOIN agent_task_queue parent ON parent.id = child.delegated_from_task_id
     JOIN agent parent_agent ON parent_agent.id = parent.agent_id
-    WHERE child.originator_source IN ('delegation', 'comment_source')
+    WHERE (child.originator_source IN ('delegation', 'comment_source')
+           OR (sqlc.arg(through_wakeups)::bool AND child.registered_wakeup))
       AND parent_agent.workspace_id = sqlc.arg(workspace_id)
-      AND child.depth < 32
+      AND child.depth < CASE WHEN sqlc.arg(through_wakeups)::bool THEN 1000 ELSE 32 END
 ),
 chain_root AS (
-    SELECT originator_source FROM lineage ORDER BY depth DESC LIMIT 1
+    SELECT originator_source, registered_wakeup, delegated_from_task_id
+    FROM lineage ORDER BY depth DESC LIMIT 1
 )
-SELECT origin.originator_user_id, chain_root.originator_source AS root_source
+SELECT origin.originator_user_id, chain_root.originator_source AS root_source,
+       COALESCE(chain_root.registered_wakeup AND chain_root.delegated_from_task_id IS NULL, false)::bool AS root_member_wakeup
 FROM lineage origin
 CROSS JOIN chain_root
 WHERE origin.depth = 0;

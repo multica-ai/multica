@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
   AgentTaskSchema,
+  AnswerCommentQuestionResponseSchema,
+  EMPTY_ANSWER_COMMENT_QUESTION_RESPONSE,
+  GitHubInstallationSchema,
+  IssueSchema,
+  IssueWaitingSummaryRowSchema,
   AppConfigSchema,
   WecomInstallationSchema,
   ListWecomInstallationsResponseSchema,
@@ -15,6 +20,7 @@ import {
   EMPTY_LIST_TELEGRAM_INSTALLATIONS_RESPONSE,
   EMPTY_REDEEM_TELEGRAM_BINDING_TOKEN_RESPONSE,
   AgentTaskListSchema,
+  ReassignTaskResponseSchema,
   AgentActivityBucketListSchema,
   TaskMessageListSchema,
   AutopilotQuotaUsageSchema,
@@ -28,37 +34,49 @@ import {
   DashboardUsageByAgentListSchema,
   DashboardUsageDailyListSchema,
   ChatDraftRestoresResponseSchema,
+  ChatMessageSchema,
   ChatPendingTaskSchema,
+  ChatQueuedTaskSchema,
   ChatSessionListSchema,
   ChatSessionSchema,
   PrioritizeQueuedChatTaskResponseSchema,
+  ReorderQueuedChatTasksResponseSchema,
   CreateFeedbackResponseSchema,
   DuplicateIssueErrorBodySchema,
   EMPTY_CHAT_DRAFT_RESTORES,
   EMPTY_CHAT_PENDING_TASK,
+  EMPTY_CHAT_QUEUED_TASK,
   EMPTY_CHAT_SESSION,
   EMPTY_PRIORITIZE_QUEUED_CHAT_TASK_RESPONSE,
+  EMPTY_REORDER_QUEUED_CHAT_TASKS_RESPONSE,
   EMPTY_CREATE_FEEDBACK_RESPONSE,
   EMPTY_INBOX_ITEMS,
   EMPTY_INBOX_UNREAD_SUMMARY,
+  EMPTY_SNOOZED_INBOX,
   EMPTY_SEARCH_PROJECTS_RESPONSE,
   EMPTY_USER,
   InboxItemListSchema,
   InboxUnreadSummarySchema,
+  SnoozedInboxListSchema,
+  SnoozeInboxIssueSchema,
+  UnsnoozeInboxItemSchema,
+  UnsnoozeInboxIssueSchema,
   IssueTriggerPreviewSchema,
   ListIssuesResponseSchema,
   ListPropertiesResponseSchema,
   MALFORMED_RUNTIME_MODEL_LIST_REQUEST,
   RuntimeModelListRequestSchema,
   SearchProjectsResponseSchema,
-  RuntimeHourlyActivityListSchema,
   RuntimeUsageByAgentListSchema,
-  RuntimeUsageByHourListSchema,
   RuntimeUsageListSchema,
   SendChatMessageResponseSchema,
+  SquadBriefsResponseSchema,
+  SquadExportPreviewSchema,
   SquadListSchema,
   SquadSchema,
   SourceContextPreviewSchema,
+  EMPTY_SQUAD_BRIEFS,
+  EMPTY_SQUAD_EXPORT_PREVIEW,
   TimelineEntriesSchema,
   UserSchema,
   PluginInstallationSchema,
@@ -207,6 +225,34 @@ describe("ChatSessionSchema", () => {
   });
 });
 describe("IssueSchema (via ListIssuesResponseSchema)", () => {
+  it("keeps older and malformed blocker projections from breaking an issue list", () => {
+    for (const fields of [{}, { blocked_count: "one", blocked_by: "bad" }, { blocked_count: -1, blocked_by: [{}] }]) {
+      const parsed = ListIssuesResponseSchema.parse({ issues: [{ ...baseIssue, ...fields }], total: 1 });
+      expect(parsed.issues[0]?.id).toBe(baseIssue.id);
+      expect(parsed.issues[0]?.blocked_count).toBeUndefined();
+      expect(parsed.issues[0]?.blocked_by).toBeUndefined();
+    }
+  });
+  it("reads blocking from a detail response and tolerates it missing or malformed", () => {
+    const dependent = { id: "d", identifier: "MUL-3", title: "Dashboard", status: "todo", via: "manual", closed: false };
+    const parsed = ListIssuesResponseSchema.parse({
+      issues: [{ ...baseIssue, blocking: [dependent] }, { ...baseIssue, blocking: "bad" }, baseIssue],
+      total: 3,
+    });
+    expect(parsed.issues.map((issue) => issue.blocking)).toEqual([[dependent], undefined, undefined]);
+  });
+  it("reads a list row that carries no description", () => {
+    const { description: _omitted, ...withoutDescription } = baseIssue;
+    const parsed = ListIssuesResponseSchema.parse({ issues: [baseIssue, withoutDescription], total: 2 });
+    expect(parsed.issues.map((issue) => issue.description)).toEqual([null, null]);
+  });
+  it("carries manual and stage blockers independently of status", () => {
+    const blocker = { id: "b", identifier: "MUL-2", title: "Contract", status: "done", via: "stage", closed: true };
+    const parsed = ListIssuesResponseSchema.parse({ issues: [{ ...baseIssue, blocked_by: [blocker], blocked_count: 0 }], total: 1 });
+    expect(parsed.issues[0]?.blocked_by).toEqual([blocker]);
+    expect(parsed.issues[0]?.status).toBe(baseIssue.status);
+  });
+
   // A custom status key can be derived rather than readable — "客户确认" becomes
   // `in_review_2` — so the display name travels with it. The field has to
   // survive a server that predates it, since an issue that fails validation
@@ -236,6 +282,16 @@ describe("IssueSchema (via ListIssuesResponseSchema)", () => {
     expect(parsed.issues[0]?.id).toBe(baseIssue.id);
     expect(parsed.issues[0]?.status_name).toBeUndefined();
   });
+  it("drops a malformed sub-issue layout hint without losing the issue", () => {
+    const layout = (value: unknown) =>
+      ListIssuesResponseSchema.parse({ issues: [{ ...baseIssue, sub_issue_layout: value }], total: 1 }).issues[0];
+    expect(layout({ total: 5, groups: 2 })).toMatchObject({ sub_issue_layout: { total: 5, groups: 2 } });
+    for (const bad of [null, { total: -1, groups: 0 }, { total: "5" }]) {
+      expect(layout(bad)?.id).toBe(baseIssue.id);
+      expect(layout(bad)?.sub_issue_layout).toBeUndefined();
+    }
+  });
+
   it("keeps the issue while independently dropping a malformed source context", () => {
     const parsed = ListIssuesResponseSchema.parse({
       issues: [{ ...baseIssue, source_context: { snapshot: "bad" } }],
@@ -308,6 +364,41 @@ describe("IssueSchema (via ListIssuesResponseSchema)", () => {
       total: 1,
     });
     expect(malformed.issues[0]?.source_context).toBeUndefined();
+  });
+
+  it("parses detail-only autopilot_origin and drops malformed payloads safely", () => {
+    const valid = ListIssuesResponseSchema.parse({
+      issues: [{
+        ...baseIssue,
+        autopilot_origin: {
+          autopilot_id: "ap-1",
+          autopilot_title: "PR risk patrol",
+          trigger_source: "webhook",
+          triggered_at: "2026-12-09T09:00:00Z",
+          webhook_event: "pull_request.opened",
+        },
+      }],
+      total: 1,
+    });
+    expect(valid.issues[0]?.autopilot_origin).toEqual({
+      autopilot_id: "ap-1",
+      autopilot_title: "PR risk patrol",
+      trigger_source: "webhook",
+      triggered_at: "2026-12-09T09:00:00Z",
+      webhook_event: "pull_request.opened",
+    });
+
+    const absent = ListIssuesResponseSchema.parse({
+      issues: [baseIssue],
+      total: 1,
+    });
+    expect("autopilot_origin" in (absent.issues[0] ?? {})).toBe(false);
+
+    const malformed = ListIssuesResponseSchema.parse({
+      issues: [{ ...baseIssue, autopilot_origin: { autopilot_id: 123 } }],
+      total: 1,
+    });
+    expect(malformed.issues[0]?.autopilot_origin).toBeUndefined();
   });
   it("accepts null activity during backfill and rejects malformed activity", () => {
     const parsed = ListIssuesResponseSchema.parse({
@@ -580,6 +671,194 @@ describe("IssueTriggerPreviewSchema", () => {
 });
 
 describe("TimelineEntriesSchema", () => {
+  const base = {
+    type: "comment",
+    actor_type: "agent",
+    actor_id: "agent-1",
+    created_at: "2026-01-01T00:00:00Z",
+    content: "markdown copy",
+  };
+
+  it("reads an agent question and fills its defaults (MUL-7067)", () => {
+    const parsed = TimelineEntriesSchema.parse([{
+      ...base,
+      id: "q-1",
+      question: { text: "why", questions: [{ id: "scope", title: "Which?", options: [{ id: "a", label: "A" }, { id: "b", label: "B" }] }] },
+      question_answered_at: "2026-01-01T00:01:00Z",
+    }]);
+    expect(parsed[0]?.question?.questions[0]).toMatchObject({ type: "single", allow_other: true });
+    expect(parsed[0]?.question_answered_at).toBe("2026-01-01T00:01:00Z");
+  });
+
+  it("drops an unreadable question instead of the timeline", () => {
+    const parsed = TimelineEntriesSchema.parse([
+      { ...base, id: "q-1", question: { questions: [{ id: "scope", title: "Which?", options: "not-a-list" }] } },
+      { ...base, id: "q-2", question: { questions: [] } },
+      { ...base, id: "c-1" },
+    ]);
+    expect(parsed.map((e) => e.id)).toEqual(["q-1", "q-2", "c-1"]);
+    expect(parsed[0]?.question).toBeUndefined();
+    expect(parsed[1]?.question).toBeUndefined();
+  });
+
+  it("keeps an answer's annotations and drops only a malformed list (MUL-12053)", () => {
+    const answers = [{ question_id: "scope", option_ids: ["filtered"] }];
+    const annotations = [{ quote: "send an email", note: "Use the inbox" }];
+    const parsed = TimelineEntriesSchema.parse([
+      { ...base, id: "a-1", question_answer: { question_comment_id: "q-1", answers, annotations } },
+      { ...base, id: "a-2", question_answer: { question_comment_id: "q-1", answers, annotations: "nope" } },
+    ]);
+    expect(parsed[0]?.question_answer).toEqual({ question_comment_id: "q-1", answers, annotations });
+    expect(parsed[1]?.question_answer).toEqual({ question_comment_id: "q-1", answers });
+  });
+
+  it("preserves question_answer.note when valid and drops only malformed note without losing answers (MUL-11998)", () => {
+    const answers = [
+      { question_id: "scope", option_ids: ["filtered"] },
+      { question_id: "fields", option_ids: ["items"], other: "province" },
+    ];
+    const parsed = TimelineEntriesSchema.parse([
+      {
+        ...base,
+        id: "a-valid",
+        question_answer: {
+          question_comment_id: "q-1",
+          answers,
+          note: "Keep legacy projects untouched.",
+        },
+      },
+      {
+        ...base,
+        id: "a-missing",
+        question_answer: {
+          question_comment_id: "q-1",
+          answers,
+        },
+      },
+      {
+        ...base,
+        id: "a-malformed-number",
+        question_answer: {
+          question_comment_id: "q-1",
+          answers,
+          note: 42,
+        },
+      },
+      {
+        ...base,
+        id: "a-malformed-object",
+        question_answer: {
+          question_comment_id: "q-1",
+          answers,
+          note: { text: "bad" },
+        },
+      },
+    ]);
+
+    expect(parsed.map((e) => e.id)).toEqual(["a-valid", "a-missing", "a-malformed-number", "a-malformed-object"]);
+    expect(parsed[0]?.question_answer).toEqual({
+      question_comment_id: "q-1",
+      answers,
+      note: "Keep legacy projects untouched.",
+    });
+    for (const entry of parsed.slice(1)) {
+      expect(entry.question_answer).toEqual({
+        question_comment_id: "q-1",
+        answers,
+        note: undefined,
+      });
+    }
+  });
+
+  it("parses AnswerCommentQuestionResponseSchema with valid, missing, or wrong-type note without dropping comment ids or answers (MUL-11998)", () => {
+    const baseComment = {
+      id: "q-1",
+      issue_id: "issue-1",
+      author_type: "agent",
+      author_id: "agent-1",
+      content: "question",
+      type: "comment",
+      parent_id: null,
+      reactions: [],
+      attachments: [],
+      created_at: "2026-01-01T00:00:00Z",
+      updated_at: "2026-01-01T00:00:00Z",
+      resolved_at: null,
+      resolved_by_type: null,
+      resolved_by_id: null,
+    };
+    const answers = [{ question_id: "scope", option_ids: ["filtered"] }];
+    const cases: Array<{ inputNote: unknown; expectedNote: string | undefined }> = [
+      { inputNote: "Skip mobile for now.", expectedNote: "Skip mobile for now." },
+      { inputNote: undefined, expectedNote: undefined },
+      { inputNote: 123, expectedNote: undefined },
+      { inputNote: null, expectedNote: undefined },
+      { inputNote: ["unexpected"], expectedNote: undefined },
+    ];
+
+    for (const { inputNote, expectedNote } of cases) {
+      const questionAnswer: Record<string, unknown> = {
+        question_comment_id: "q-1",
+        answers,
+      };
+      if (inputNote !== undefined) questionAnswer.note = inputNote;
+
+      const parsed = parseWithFallback(
+        {
+          question: {
+            ...baseComment,
+            question_answered_at: "2026-01-01T00:01:00Z",
+            question_answer_comment_id: "a-1",
+          },
+          answer: {
+            ...baseComment,
+            id: "a-1",
+            author_type: "member",
+            author_id: "user-1",
+            parent_id: "q-1",
+            question_answer: questionAnswer,
+          },
+          agent_started: true,
+        },
+        AnswerCommentQuestionResponseSchema,
+        EMPTY_ANSWER_COMMENT_QUESTION_RESPONSE,
+        { endpoint: "POST /api/comments/:id/question-answer" },
+      );
+
+      expect(parsed.question.id).toBe("q-1");
+      expect(parsed.question.question_answer_comment_id).toBe("a-1");
+      expect(parsed.answer.id).toBe("a-1");
+      expect(parsed.agent_started).toBe(true);
+      expect(parsed.answer.question_answer).toEqual({
+        question_comment_id: "q-1",
+        answers,
+        note: expectedNote,
+      });
+    }
+  });
+
+  it("reads built-in reply_actions and drops unknown future action types gracefully (MUL-11939)", () => {
+    const parsed = TimelineEntriesSchema.parse([
+      {
+        ...base,
+        id: "ra-1",
+        reply_actions: [
+          { type: "set_status", status: "done" },
+          { type: "mark_duplicate", duplicate_of_issue_id: "issue-orig", duplicate_of_identifier: "MUL-842" },
+          { type: "future_action_v2", payload: { x: 1 } },
+        ],
+        reply_actions_text: "Ready.",
+      },
+      { ...base, id: "ra-bad", reply_actions: "not-an-array" },
+    ]);
+    expect(parsed[0]?.reply_actions).toEqual([
+      { type: "set_status", status: "done" },
+      { type: "mark_duplicate", duplicate_of_issue_id: "issue-orig", duplicate_of_identifier: "MUL-842" },
+    ]);
+    expect(parsed[0]?.reply_actions_text).toBe("Ready.");
+    expect(parsed[1]?.reply_actions).toBeUndefined();
+  });
+
   it("preserves run-bound supplement delivery receipts", () => {
     const parsed = TimelineEntriesSchema.parse([{
       type: "comment",
@@ -689,6 +968,32 @@ describe("AgentTaskListSchema", () => {
     const parsed = AgentTaskListSchema.parse([{ id: "run", cancelled_by_comment_change: value }]);
     expect(parsed).toHaveLength(1);
     expect(parsed[0]?.cancelled_by_comment_change).toBe(typeof value === "boolean" ? value : undefined);
+  });
+
+  it("parses task reassignment metadata and response envelopes safely", () => {
+    const valid = ReassignTaskResponseSchema.parse({
+      cancelled_task: {
+        id: "old-task",
+        status: "cancelled",
+        reassigned_to_task_id: "new-task",
+        reassigned_to_agent_id: "agent-2",
+      },
+      task: { id: "new-task", agent_id: "agent-2", status: "queued" },
+      coalesced: true,
+      assignee_updated: false,
+    });
+    expect(valid.cancelled_task.reassigned_to_task_id).toBe("new-task");
+    expect(valid.cancelled_task.reassigned_to_agent_id).toBe("agent-2");
+    expect(valid.coalesced).toBe(true);
+    expect(valid.assignee_updated).toBe(false);
+
+    const degraded = AgentTaskListSchema.parse([
+      { id: "bad", reassigned_to_task_id: 123, reassigned_to_agent_id: null },
+    ]);
+    expect(degraded[0]?.reassigned_to_task_id).toBeUndefined();
+    expect(degraded[0]?.reassigned_to_agent_id).toBeUndefined();
+
+    expect(ReassignTaskResponseSchema.safeParse({ task: { id: "only-one" } }).success).toBe(false);
   });
 
   it("parses cancellation actor metadata without making it required", () => {
@@ -854,6 +1159,28 @@ describe("ChatDraftRestoresResponseSchema", () => {
   });
 });
 
+describe("quoted chat messages", () => {
+  const message = { id: "m2", chat_session_id: "s1", role: "user", content: "change this" };
+
+  it("reads the quote wherever a message can carry one", () => {
+    const quoted_message = { id: "m1", role: "assistant", content: "Plan A" };
+    expect(ChatMessageSchema.parse({ ...message, quoted_message }).quoted_message).toEqual(quoted_message);
+    expect(ChatQueuedTaskSchema.parse({ task_id: "t1", quoted_message }).quoted_message).toEqual(quoted_message);
+    expect(ChatDraftRestoresResponseSchema.parse({ restores: [{ ...message, quoted_message }] })
+      .restores[0]?.quoted_message).toEqual(quoted_message);
+  });
+
+  it("drops a malformed quote, not the message", () => {
+    for (const quoted_message of [null, "m1", {}, { id: 7 }]) {
+      const parsed = ChatMessageSchema.parse({ ...message, quoted_message });
+      expect(parsed.quoted_message).toBeUndefined();
+      expect(parsed.content).toBe("change this");
+    }
+    expect(ChatMessageSchema.parse({ ...message, quoted_message: { id: "m1", role: "robot" } }).quoted_message)
+      .toEqual({ id: "m1" });
+  });
+});
+
 describe("ChatPendingTaskSchema", () => {
   const ENDPOINT = { endpoint: "GET /api/chat/sessions/:id/pending-task" };
 
@@ -874,6 +1201,13 @@ describe("ChatPendingTaskSchema", () => {
       status: "running",
     });
     expect(parsed.queued_tasks).toBeUndefined();
+    expect(parsed.can_supplement).toBeUndefined();
+  });
+
+  it("accepts explicit steering capability and ignores malformed values", () => {
+    expect(ChatPendingTaskSchema.parse({ can_supplement: true }).can_supplement).toBe(true);
+    expect(ChatPendingTaskSchema.parse({ can_supplement: false }).can_supplement).toBe(false);
+    expect(ChatPendingTaskSchema.parse({ can_supplement: "yes" }).can_supplement).toBeUndefined();
   });
 
   it("parses queued task summaries", () => {
@@ -883,6 +1217,7 @@ describe("ChatPendingTaskSchema", () => {
       queued_tasks: [
         {
           task_id: "task-queued",
+          queue_after_task_id: "task-active",
           status: "queued",
           content: "Follow up after the current task",
           created_at: "2026-07-01T00:01:00Z",
@@ -893,6 +1228,7 @@ describe("ChatPendingTaskSchema", () => {
     expect(parsed.queued_tasks).toEqual([
       expect.objectContaining({
         task_id: "task-queued",
+        queue_after_task_id: "task-active",
         content: "Follow up after the current task",
       }),
     ]);
@@ -927,8 +1263,24 @@ describe("SendChatMessageResponseSchema", () => {
     expect(SendChatMessageResponseSchema.parse({ ...base, queued: false }).queued).toBe(false);
   });
 
+  it("keeps the ordering head only when valid", () => {
+    const parse = (id: unknown) => SendChatMessageResponseSchema.parse({
+      ...base, queued: true, queue_after_task_id: id,
+    });
+    expect(parse("active").queue_after_task_id).toBe("active");
+    expect(parse(42)).toMatchObject({ ...base, queued: true, queue_after_task_id: undefined });
+  });
+
   it("ignores a malformed additive queue position without losing the accepted send", () => {
     expect(SendChatMessageResponseSchema.parse({ ...base, queued: "no" }).queued).toBeUndefined();
+  });
+
+  it("preserves steering acceptance and tolerates older or malformed metadata", () => {
+    expect(SendChatMessageResponseSchema.parse({ ...base, steered: true }).steered).toBe(true);
+    expect(SendChatMessageResponseSchema.parse({ ...base, steered: true, message_task_id: "root-task" }).message_task_id).toBe("root-task");
+    expect(SendChatMessageResponseSchema.parse(base).steered).toBeUndefined();
+    expect(SendChatMessageResponseSchema.parse({ ...base, steered: "yes", message_created_at: 42, message_task_id: 42 }))
+      .toMatchObject({ ...base, steered: undefined, message_created_at: undefined, message_task_id: undefined });
   });
 });
 
@@ -958,6 +1310,60 @@ describe("PrioritizeQueuedChatTaskResponseSchema", () => {
         ENDPOINT,
       ),
     ).toBe(EMPTY_PRIORITIZE_QUEUED_CHAT_TASK_RESPONSE);
+  });
+});
+
+describe("ReorderQueuedChatTasksResponseSchema & ChatQueuedTaskSchema", () => {
+  it("parses reordered queued tasks and falls back on malformed payload", () => {
+    expect(
+      ReorderQueuedChatTasksResponseSchema.parse({
+        queued_tasks: [
+          { task_id: "q2", status: "queued", content: "Second", created_at: "2026-07-01T00:00:01Z" },
+          { task_id: "q1", status: "queued", content: "First", created_at: "2026-07-01T00:00:02Z" },
+        ],
+      }),
+    ).toEqual({
+      queued_tasks: [
+        { task_id: "q2", status: "queued", content: "Second", created_at: "2026-07-01T00:00:01Z" },
+        { task_id: "q1", status: "queued", content: "First", created_at: "2026-07-01T00:00:02Z" },
+      ],
+    });
+    expect(
+      parseWithFallback(
+        { queued_tasks: "bad" },
+        ReorderQueuedChatTasksResponseSchema,
+        EMPTY_REORDER_QUEUED_CHAT_TASKS_RESPONSE,
+        { endpoint: "POST /api/chat/sessions/:id/queued-tasks/reorder" },
+      ),
+    ).toBe(EMPTY_REORDER_QUEUED_CHAT_TASKS_RESPONSE);
+  });
+
+  it("parses an updated queued task and falls back on malformed payload", () => {
+    expect(
+      ChatQueuedTaskSchema.parse({
+        task_id: "q1",
+        status: "queued",
+        message_id: "m1",
+        message_kind: "message",
+        content: "Revised",
+        created_at: "2026-07-01T00:00:01Z",
+      }),
+    ).toEqual({
+      task_id: "q1",
+      status: "queued",
+      message_id: "m1",
+      message_kind: "message",
+      content: "Revised",
+      created_at: "2026-07-01T00:00:01Z",
+    });
+    expect(
+      parseWithFallback(
+        { task_id: 99 },
+        ChatQueuedTaskSchema,
+        EMPTY_CHAT_QUEUED_TASK,
+        { endpoint: "PATCH /api/chat/sessions/:id/queued-tasks/:taskId" },
+      ),
+    ).toBe(EMPTY_CHAT_QUEUED_TASK);
   });
 });
 
@@ -1114,6 +1520,30 @@ describe("UserSchema whats_new_seen_version drift", () => {
   });
 });
 
+describe("UserSchema star prompt drift", () => {
+  const base = {
+    id: "11111111-1111-1111-1111-111111111111",
+    name: "Ada",
+    email: "ada@example.com",
+  };
+
+  it("leaves the showing count undefined when an older server omits it", () => {
+    expect(UserSchema.parse(base).star_prompt_shown_count).toBeUndefined();
+  });
+
+  it("degrades wrong-type values to undefined without discarding the user", () => {
+    const parsed = parseWithFallback(
+      { ...base, star_prompt_shown_count: "2", star_prompt_starred_at: 1 },
+      UserSchema,
+      EMPTY_USER,
+      { endpoint: "GET /api/me" },
+    );
+    expect(parsed.email).toBe("ada@example.com");
+    expect(parsed.star_prompt_shown_count).toBeUndefined();
+    expect(parsed.star_prompt_starred_at).toBeUndefined();
+  });
+});
+
 describe("SquadListSchema member preview drift", () => {
   const baseSquad = {
     id: "squad-1",
@@ -1156,6 +1586,34 @@ describe("SquadListSchema member preview drift", () => {
     expect(parsed[0]?.member_count).toBe(2);
     expect(parsed[0]?.member_preview).toHaveLength(2);
     expect(parsed[0]?.member_preview?.[0]?.role).toBe("leader");
+  });
+
+  it("treats a squad from an older backend as leader handoff", () => {
+    expect(SquadSchema.parse(baseSquad).handoff_mode).toBe("leader");
+  });
+
+  it("falls back to leader handoff for an unknown mode", () => {
+    expect(SquadSchema.parse({ ...baseSquad, handoff_mode: "round_robin" }).handoff_mode).toBe("leader");
+    expect(SquadSchema.parse({ ...baseSquad, handoff_mode: "direct" }).handoff_mode).toBe("direct");
+  });
+});
+
+describe("SquadBriefsResponseSchema drift", () => {
+  it("defaults missing fields instead of dropping the briefs", () => {
+    const parsed = SquadBriefsResponseSchema.parse({
+      briefs: [{ member_type: "agent", member_id: "agent-2" }],
+    });
+    expect(parsed.handoff_mode).toBe("leader");
+    expect(parsed.briefs).toEqual([{ member_type: "agent", member_id: "agent-2", is_leader: false, brief: "" }]);
+  });
+
+  it("returns the empty fallback for a malformed body", () => {
+    expect(
+      parseWithFallback({ briefs: "nope" }, SquadBriefsResponseSchema, EMPTY_SQUAD_BRIEFS, {
+        endpoint: "GET /api/squads/:id/briefs",
+      }),
+    ).toEqual(EMPTY_SQUAD_BRIEFS);
+    expect(SquadBriefsResponseSchema.parse({}).briefs).toEqual([]);
   });
 });
 
@@ -1246,9 +1704,7 @@ describe("dashboard + runtime usage schema drift", () => {
 
   it("coerces missing fields on every runtime usage schema", () => {
     expect(RuntimeUsageListSchema.parse([{ date: "2026-05-19" }])[0]?.input_tokens).toBe(0);
-    expect(RuntimeHourlyActivityListSchema.parse([{ hour: 9 }])[0]?.count).toBe(0);
     expect(RuntimeUsageByAgentListSchema.parse([{ model: "x" }])[0]?.agent_id).toBe("");
-    expect(RuntimeUsageByHourListSchema.parse([{ hour: 9 }])[0]?.model).toBe("");
   });
 
   it("defaults a missing provider to \"\" so an older server's rows still price by bare model", () => {
@@ -1401,6 +1857,30 @@ describe("AppConfigSchema issue_create_properties_supported drift", () => {
   });
 });
 
+describe("AppConfigSchema issue_auto_title flags drift", () => {
+  it("defaults both flags to false when omitted", () => {
+    const parsed = AppConfigSchema.parse({});
+    expect(parsed.issue_auto_title_supported).toBe(false);
+    expect(parsed.issue_auto_title_llm_enabled).toBe(false);
+  });
+
+  it("coerces malformed values to false and preserves booleans", () => {
+    const bad = AppConfigSchema.parse({
+      issue_auto_title_supported: "yes",
+      issue_auto_title_llm_enabled: 1,
+    });
+    expect(bad.issue_auto_title_supported).toBe(false);
+    expect(bad.issue_auto_title_llm_enabled).toBe(false);
+
+    const good = AppConfigSchema.parse({
+      issue_auto_title_supported: true,
+      issue_auto_title_llm_enabled: true,
+    });
+    expect(good.issue_auto_title_supported).toBe(true);
+    expect(good.issue_auto_title_llm_enabled).toBe(true);
+  });
+});
+
 describe("AppConfigSchema cdn_signed drift", () => {
   it("defaults cdn_signed to false when the server omits it (pre-MUL-3254 servers)", () => {
     const parsed = AppConfigSchema.parse({ cdn_domain: "cdn.example.com" });
@@ -1485,6 +1965,180 @@ describe("InboxUnreadSummarySchema", () => {
   });
 });
 
+describe("SnoozedInboxListSchema", () => {
+  const ENDPOINT = { endpoint: "GET /api/inbox/snoozed" };
+  const row = (overrides: Record<string, unknown> = {}) => ({
+    issue_id: "issue-1",
+    item_id: "inbox-1",
+    snoozed_until: "2026-06-16T08:00:00Z",
+    snoozed_at: "2026-06-15T08:00:00Z",
+    updates: 0,
+    ...overrides,
+  });
+
+  it("keeps a row whose issue identifier is missing or unusable", () => {
+    const parsed = parseWithFallback(
+      [row(), row({ issue_id: "issue-2", issue_identifier: 7 }), row({ issue_id: "issue-3", issue_identifier: "MUL-3" })],
+      SnoozedInboxListSchema,
+      EMPTY_SNOOZED_INBOX,
+      ENDPOINT,
+    );
+    expect(parsed.map((item) => item.issue_identifier)).toEqual([undefined, null, "MUL-3"]);
+  });
+
+  it("keeps a row whose issue title or status is missing or unusable", () => {
+    const parsed = parseWithFallback(
+      [
+        row(),
+        row({ issue_id: "issue-2", issue_title: 7, issue_status: "" }),
+        row({ issue_id: "issue-3", issue_title: "Fix login", issue_status: "in_review" }),
+      ],
+      SnoozedInboxListSchema,
+      EMPTY_SNOOZED_INBOX,
+      ENDPOINT,
+    );
+    expect(parsed.map((item) => [item.issue_title, item.issue_status])).toEqual([
+      [undefined, undefined],
+      [null, null],
+      ["Fix login", "in_review"],
+    ]);
+  });
+});
+
+describe("SnoozeInboxIssueSchema", () => {
+  const ENDPOINT = { endpoint: "POST /api/inbox/issues/{issueId}/snooze" };
+  const fallback = {
+    issue_id: "issue-1",
+    item_id: "",
+    snoozed_until: "2026-06-16T08:00:00Z",
+    count: 0,
+    created: false,
+  };
+
+  it("parses a valid standalone snooze response and tolerates extra fields", () => {
+    const parsed = parseWithFallback(
+      {
+        issue_id: "issue-1",
+        item_id: "inbox-9",
+        snoozed_until: "2026-06-16T08:00:00Z",
+        count: 1,
+        created: true,
+        extra_field: "ignored",
+      },
+      SnoozeInboxIssueSchema,
+      fallback,
+      ENDPOINT,
+    );
+    expect(parsed).toMatchObject({
+      issue_id: "issue-1",
+      item_id: "inbox-9",
+      count: 1,
+      created: true,
+    });
+  });
+
+  it("falls back to created=false when created is missing or non-boolean so Undo never discards by mistake", () => {
+    const missingCreated = parseWithFallback(
+      {
+        issue_id: "issue-1",
+        item_id: "inbox-9",
+        snoozed_until: "2026-06-16T08:00:00Z",
+        count: 1,
+      },
+      SnoozeInboxIssueSchema,
+      fallback,
+      ENDPOINT,
+    );
+    expect(missingCreated).toBe(fallback);
+    expect(missingCreated.created).toBe(false);
+
+    const wrongCreatedType = parseWithFallback(
+      {
+        issue_id: "issue-1",
+        item_id: "inbox-9",
+        snoozed_until: "2026-06-16T08:00:00Z",
+        count: 1,
+        created: "true",
+      },
+      SnoozeInboxIssueSchema,
+      fallback,
+      ENDPOINT,
+    );
+    expect(wrongCreatedType).toBe(fallback);
+    expect(wrongCreatedType.created).toBe(false);
+  });
+});
+
+describe("UnsnoozeInboxItemSchema", () => {
+  const ENDPOINT = { endpoint: "POST /api/inbox/{id}/unsnooze" };
+  const fallback = { issue_id: "", count: 0, discarded: 0 };
+
+  it("parses valid item unsnooze counts and tolerates older servers that omit counts", () => {
+    expect(
+      parseWithFallback(
+        { issue_id: "issue-1", count: 1, discarded: 0 },
+        UnsnoozeInboxItemSchema,
+        fallback,
+        ENDPOINT,
+      ),
+    ).toEqual({ issue_id: "issue-1", count: 1, discarded: 0 });
+
+    expect(
+      parseWithFallback(
+        { issue_id: "issue-1" },
+        UnsnoozeInboxItemSchema,
+        fallback,
+        ENDPOINT,
+      ),
+    ).toEqual({ issue_id: "issue-1" });
+  });
+
+  it("falls back to zero counts when count or discarded is non-numeric or issue_id is missing", () => {
+    expect(
+      parseWithFallback(
+        { count: "0", discarded: 0 },
+        UnsnoozeInboxItemSchema,
+        fallback,
+        ENDPOINT,
+      ),
+    ).toBe(fallback);
+
+    expect(
+      parseWithFallback(
+        { issue_id: "issue-1", count: "0", discarded: 0 },
+        UnsnoozeInboxItemSchema,
+        fallback,
+        ENDPOINT,
+      ),
+    ).toBe(fallback);
+  });
+});
+
+describe("UnsnoozeInboxIssueSchema", () => {
+  const ENDPOINT = { endpoint: "POST /api/inbox/issues/{issueId}/unsnooze" };
+  const fallback = { issue_id: "issue-1", count: 0, discarded: 0 };
+
+  it("parses valid counts and falls back to zero counts on malformed payloads", () => {
+    expect(
+      parseWithFallback(
+        { issue_id: "issue-1", count: 0, discarded: 1 },
+        UnsnoozeInboxIssueSchema,
+        fallback,
+        ENDPOINT,
+      ),
+    ).toEqual({ issue_id: "issue-1", count: 0, discarded: 1 });
+
+    expect(
+      parseWithFallback(
+        { issue_id: "issue-1", count: "bad", discarded: 1 },
+        UnsnoozeInboxIssueSchema,
+        fallback,
+        ENDPOINT,
+      ),
+    ).toBe(fallback);
+  });
+});
+
 describe("InboxItemListSchema", () => {
   const ENDPOINT = { endpoint: "GET /api/inbox/archived" };
 
@@ -1502,6 +2156,27 @@ describe("InboxItemListSchema", () => {
     archived: true,
     created_at: "2026-06-15T08:00:00Z",
     ...overrides,
+  });
+
+  it("reads a malformed or missing borrowed-comment mark as not borrowed", () => {
+    const parsed = parseWithFallback(
+      [row(), row({ comment_id_borrowed: true }), row({ comment_id_borrowed: "yes" }), row({ comment_id_borrowed: null })],
+      InboxItemListSchema,
+      EMPTY_INBOX_ITEMS,
+      ENDPOINT,
+    );
+    expect(parsed.map((item) => item.comment_id_borrowed)).toEqual([undefined, true, undefined, undefined]);
+  });
+
+  it.each(["settled_at", "result_at"] as const)("reads an unusable %s as none, without losing the list", (field) => {
+    const time = "2026-06-15T10:00:00.123456Z";
+    const parsed = parseWithFallback(
+      [row(), row({ [field]: time }), row({ [field]: 7 }), row({ [field]: null })],
+      InboxItemListSchema,
+      EMPTY_INBOX_ITEMS,
+      ENDPOINT,
+    );
+    expect(parsed.map((item) => item[field])).toEqual([undefined, time, null, null]);
   });
 
   it("parses a well-formed archived list and tolerates extra fields", () => {
@@ -1544,6 +2219,16 @@ describe("InboxItemListSchema", () => {
     expect(
       parseWithFallback([withoutOptionals], InboxItemListSchema, EMPTY_INBOX_ITEMS, ENDPOINT),
     ).toHaveLength(1);
+  });
+
+  it("keeps the row when the issue identifier is unusable", () => {
+    const parsed = parseWithFallback(
+      [row({ issue_identifier: 7 }), row({ id: "inbox-2", issue_identifier: "MUL-7" })],
+      InboxItemListSchema,
+      EMPTY_INBOX_ITEMS,
+      ENDPOINT,
+    );
+    expect(parsed.map((item) => item.issue_identifier)).toEqual([null, "MUL-7"]);
   });
 
   it("returns the empty fallback when an issue projection is wrong-typed", () => {
@@ -2047,6 +2732,11 @@ describe("SidebarProjectPrefsDocSchema", () => {
 // dialog, the "ask your operator" state, the revoked-vs-active badge), so a
 // malformed response must degrade to the safe state rather than a broken one.
 describe("WeCom installation schemas", () => {
+  it("accepts the bot display name while remaining compatible with older servers", () => {
+    expect(WecomInstallationSchema.parse({ id: "i1", bot_name: "Support Bot" }).bot_name).toBe("Support Bot");
+    expect(WecomInstallationSchema.parse({ id: "i1" }).bot_name).toBeUndefined();
+    expect(WecomInstallationSchema.safeParse({ id: "i1", bot_name: 42 }).success).toBe(false);
+  });
   it("parses a well-formed installation", () => {
     const parsed = WecomInstallationSchema.parse({
       id: "i1",
@@ -2447,6 +3137,20 @@ describe("TaskMessageListSchema", () => {
     const parsed = TaskMessageListSchema.parse([{ ...row, type: "video" }]);
     expect(parsed[0]?.type).toBe("text");
   });
+
+  it("keeps the mark on a tool call whose details were withheld", () => {
+    const parsed = TaskMessageListSchema.parse([
+      { ...row, seq: 1, type: "tool_use", tool: "Bash", output: undefined, details_hidden: true },
+      { ...row, seq: 2 },
+    ]);
+    expect(parsed.map((m) => m.details_hidden)).toEqual([true, undefined]);
+  });
+
+  it("keeps the row and forgets a malformed withheld mark", () => {
+    const parsed = TaskMessageListSchema.parse([{ ...row, details_hidden: "yes" }]);
+    expect(parsed).toHaveLength(1);
+    expect(parsed[0]?.details_hidden).toBeUndefined();
+  });
 });
 
 
@@ -2491,5 +3195,172 @@ describe("task usage credits", () => {
     });
     expect(parsed.usage).toHaveLength(1);
     expect(parsed.usage?.[0]?.credits_micros).toBeUndefined();
+  });
+});
+
+
+describe("Issue requester compatibility", () => {
+  it("preserves known null versus unknown legacy or malformed values", () => {
+    expect(IssueSchema.parse(baseIssue).requester_id).toBeUndefined();
+    expect(IssueSchema.parse({ ...baseIssue, requester_id: null }).requester_id).toBeNull();
+    expect(IssueSchema.parse({ ...baseIssue, requester_id: "member" }).requester_id).toBe("member");
+    expect(IssueSchema.parse({ ...baseIssue, requester_id: 42 }).requester_id).toBeUndefined();
+  });
+});
+
+describe("GitHubInstallationSchema permission health compatibility", () => {
+  const baseInstall = {
+    id: "inst-1",
+    workspace_id: "ws-1",
+    account_login: "multica-ai",
+    account_type: "Organization",
+    account_avatar_url: null,
+    created_at: "2026-12-20T00:00:00Z",
+  };
+
+  it("keeps valid permission fields and drops malformed values without throwing", () => {
+    const valid = GitHubInstallationSchema.parse({
+      ...baseInstall,
+      missing_permissions: ["workflows"],
+      permissions_url: "https://github.com/organizations/multica-ai/settings/installations/1",
+    });
+    expect(valid.missing_permissions).toEqual(["workflows"]);
+    expect(valid.permissions_url).toBe("https://github.com/organizations/multica-ai/settings/installations/1");
+
+    const malformed = GitHubInstallationSchema.parse({
+      ...baseInstall,
+      missing_permissions: "workflows",
+      permissions_url: 42,
+    });
+    expect(malformed.missing_permissions).toBeUndefined();
+    expect(malformed.permissions_url).toBeUndefined();
+  });
+});
+
+describe("SquadExportPreviewSchema", () => {
+  const endpoint = "GET /api/squads/sq-1/export-preview";
+
+  it("parses a full export preview payload and defaults omitted fields", () => {
+    const parsed = parseWithFallback(
+      {
+        squad: { id: "sq-1", name: "JSquad", handoff_mode: "direct" },
+        members: [
+          {
+            key: "agent:a-1",
+            member_type: "agent",
+            member_id: "a-1",
+            name: "Lambda",
+            is_leader: true,
+            accessible: true,
+          },
+        ],
+        skills: [
+          {
+            id: "sk-1",
+            name: "pr-review",
+            origin_type: "github",
+            source_url: "https://github.com/org/skills",
+            agent_ids: ["a-1"],
+          },
+        ],
+      },
+      SquadExportPreviewSchema,
+      EMPTY_SQUAD_EXPORT_PREVIEW,
+      { endpoint },
+    );
+
+    expect(parsed.squad.handoff_mode).toBe("direct");
+    expect(parsed.squad.description).toBe("");
+    expect(parsed.members).toHaveLength(1);
+    expect(parsed.members[0]?.role).toBe("");
+    expect(parsed.members[0]?.skill_ids).toEqual([]);
+    expect(parsed.skills[0]?.description).toBe("");
+  });
+
+  it("falls back to EMPTY_SQUAD_EXPORT_PREVIEW on malformed payloads", () => {
+    expect(
+      parseWithFallback(null, SquadExportPreviewSchema, EMPTY_SQUAD_EXPORT_PREVIEW, { endpoint }),
+    ).toEqual(EMPTY_SQUAD_EXPORT_PREVIEW);
+    expect(
+      parseWithFallback({ squad: "bad" }, SquadExportPreviewSchema, EMPTY_SQUAD_EXPORT_PREVIEW, {
+        endpoint,
+      }),
+    ).toEqual(EMPTY_SQUAD_EXPORT_PREVIEW);
+  });
+});
+
+describe("IssueWaitingSummaryRowSchema", () => {
+  const baseRow = {
+    id: "w-1",
+    issue_id: "issue-1",
+    waiting_source: "self",
+    agent_id: "agent-1",
+    agent_name: "Agent A",
+    kind: "event",
+    mode: "once",
+    event_types: [],
+    filter_task_id: null,
+    filter_agent_name: null,
+    interval_seconds: null,
+    cron_expression: null,
+    timezone: "UTC",
+    next_fire_at: null,
+    expires_at: null,
+    condition: { type: "pull_request", event: "checks_finished" },
+    created_by_agent: true,
+    created_at: "2026-12-20T00:00:00Z",
+  };
+
+  it("accepts self, child_done, and blockers_done rows including null agent_id and system condition shapes", () => {
+    const selfRow = IssueWaitingSummaryRowSchema.parse({
+      ...baseRow,
+      waiting_until: "2026-12-20T02:00:00Z",
+      issue_title: "Wait for CI",
+      issue_identifier: "MUL-42",
+      issue_status: "in_review",
+    });
+    expect(selfRow.waiting_source).toBe("self");
+    expect(selfRow.agent_id).toBe("agent-1");
+    expect(selfRow.waiting_until).toBe("2026-12-20T02:00:00Z");
+    expect(selfRow.issue_title).toBe("Wait for CI");
+    expect(selfRow.issue_identifier).toBe("MUL-42");
+    expect(selfRow.issue_status).toBe("in_review");
+
+    const unboundedRow = IssueWaitingSummaryRowSchema.parse({
+      ...baseRow,
+      waiting_until: null,
+    });
+    expect(unboundedRow.waiting_until).toBeNull();
+
+    const legacyRow = IssueWaitingSummaryRowSchema.parse(baseRow);
+    expect(legacyRow.waiting_until).toBeUndefined();
+    expect(legacyRow.issue_title).toBeUndefined();
+    expect(legacyRow.issue_identifier).toBeUndefined();
+    expect(legacyRow.issue_status).toBeUndefined();
+
+    const childRow = IssueWaitingSummaryRowSchema.parse({
+      ...baseRow,
+      waiting_source: "child_done",
+      agent_id: null,
+      agent_name: "",
+      mode: "continuous",
+      condition: { type: "children_done" },
+    });
+    expect(childRow.waiting_source).toBe("child_done");
+    expect(childRow.agent_id).toBe("");
+    expect(childRow.condition).toEqual({ type: "children_done" });
+
+    const blockerRow = IssueWaitingSummaryRowSchema.parse({
+      ...baseRow,
+      waiting_source: "blockers_done",
+      agent_id: null,
+      agent_name: "",
+      mode: "continuous",
+      condition: { type: "blockers_done" },
+    });
+    expect(blockerRow.waiting_source).toBe("blockers_done");
+    expect(blockerRow.agent_id).toBe("");
+    // Unknown/system-only condition shapes catch cleanly to null while waiting_source drives the badge label.
+    expect(blockerRow.condition).toBeNull();
   });
 });

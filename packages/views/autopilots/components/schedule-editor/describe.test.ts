@@ -1,9 +1,11 @@
+// @vitest-environment node
+
 import { describe, expect, it } from "vitest";
 import type { TFunction } from "i18next";
 import { createI18n } from "@multica/core/i18n/react";
 import enAutopilots from "../../../locales/en/autopilots.json";
 import zhAutopilots from "../../../locales/zh-Hans/autopilots.json";
-import { describeSchedule } from "./describe";
+import { describeSchedule, describeScheduleCompact } from "./describe";
 import { parseCron } from "./cron-mapping";
 import { getDefaultScheduleConfig } from "./model";
 
@@ -65,5 +67,28 @@ describe("describeSchedule (zh-Hans)", () => {
     ["30 10 15 * *", "10:30 · 每月 15 日"],
   ])("%s → %s", (expr, expected) => {
     expect(describeExpr(expr)).toBe(expected);
+  });
+});
+
+describe("describeScheduleCompact", () => {
+  const en = fixedT("en", enAutopilots);
+  const zh = fixedT("zh-Hans", zhAutopilots);
+
+  // One line of a list row: days lead, and what every schedule has is left out.
+  it.each([
+    ["0 9 * * *", "Every day at 09:00"],
+    ["30 18 * * 1-5", "Mon–Fri at 18:30"],
+    ["0 */2 * * *", "Every 2 hours"],
+  ])("puts %s as %s", (expr, text) => {
+    expect(describeScheduleCompact(en, parseCron(expr, TZ))).toBe(text);
+  });
+
+  it("reads naturally in Chinese", () => {
+    expect(describeScheduleCompact(zh, parseCron("0 2 * * *", TZ))).toBe("每天 02:00");
+    expect(describeScheduleCompact(zh, parseCron("0 */2 * * *", TZ))).toBe("每 2 小时");
+  });
+
+  it("has no words for an advanced expression", () => {
+    expect(describeScheduleCompact(en, parseCron("0 9 1-3 2 *", TZ))).toBeNull();
   });
 });

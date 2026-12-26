@@ -9,6 +9,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/multica-ai/multica/server/internal/analytics"
 	"github.com/multica-ai/multica/server/internal/testutil"
@@ -98,6 +99,51 @@ func TestDaemonDeregisterMixedRuntimeIDs(t *testing.T) {
 	if got := runtimeStatus(t, upperOnly); got != "offline" {
 		t.Errorf("uppercase-only-requested runtime status = %q, want offline (canonical UUID map key must resolve it)", got)
 	}
+}
+
+// TestRuntimeOfflineTransitionsStampLastSeenAt pins MUL-10946: reconnect grace
+// and runtime GC age an offline row by last_seen_at, and an online row's
+// last_seen_at is not a heartbeat clock. Every explicit offline transition
+// (daemon deregister, membership revocation) therefore stamps last_seen_at,
+// otherwise a runtime that was online for days would skip its reconnect grace
+// and become GC-eligible the moment it went offline.
+func TestRuntimeOfflineTransitionsStampLastSeenAt(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	longAgo := testutil.Cols{"status": "online", "last_seen_at": testutil.Raw("now() - interval '10 days'")}
+	stampedRecently := func(t *testing.T, runtimeID string) {
+		t.Helper()
+		var status string
+		var recent bool
+		dbfx.QueryRow(t, `SELECT status, last_seen_at > now() - interval '1 minute' FROM agent_runtime WHERE id = $1`, runtimeID).Scan(&status, &recent)
+		if status != "offline" || !recent {
+			t.Fatalf("runtime status = %q, last_seen_at stamped recently = %v; want offline and true", status, recent)
+		}
+	}
+
+	t.Run("daemon deregister", func(t *testing.T) {
+		runtimeID := dbfx.Runtime(t, "deregister stamps last_seen", longAgo)
+		req := newRequest("POST", "/api/daemon/deregister", map[string]any{"runtime_ids": []string{runtimeID}})
+		testutil.Call(t, testHandler.DaemonDeregister, req).Want(http.StatusOK)
+		stampedRecently(t, runtimeID)
+	})
+
+	t.Run("daemon deregister with reason", func(t *testing.T) {
+		runtimeID := dbfx.Runtime(t, "deregister reason stamps last_seen", longAgo)
+		if err := testHandler.setRuntimeOffline(t.Context(), parseUUID(runtimeID), []byte(`{"code":"test"}`)); err != nil {
+			t.Fatalf("setRuntimeOffline: %v", err)
+		}
+		stampedRecently(t, runtimeID)
+	})
+
+	t.Run("forced offline", func(t *testing.T) {
+		runtimeID := dbfx.Runtime(t, "force offline stamps last_seen", longAgo)
+		if _, err := testHandler.Queries.ForceOfflineRuntimesByIDs(t.Context(), []pgtype.UUID{parseUUID(runtimeID)}); err != nil {
+			t.Fatalf("ForceOfflineRuntimesByIDs: %v", err)
+		}
+		stampedRecently(t, runtimeID)
+	})
 }
 
 // TestDaemonDeregisterBatchReadErrorFailsClosed pins the core review fix: when

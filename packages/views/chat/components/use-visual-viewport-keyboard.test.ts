@@ -87,6 +87,49 @@ describe("useVisualViewportKeyboard", () => {
     expect(result.current).toBeNull();
   });
 
+  describe("measured from an overlay's containing block", () => {
+    // The app shell keeps its content inside the safe area, so the box a
+    // chat panel is positioned in can end above the layout viewport's
+    // bottom edge (Android's navigation bar, the iPhone home indicator) and
+    // start below its top edge (status bar).
+    function overlayIn(box: { top: number; bottom: number }) {
+      const parent = document.createElement("div");
+      parent.getBoundingClientRect = () => new DOMRect(0, box.top, 400, box.bottom - box.top);
+      const overlay = document.createElement("div");
+      Object.defineProperty(overlay, "offsetParent", { configurable: true, value: parent });
+      return { current: overlay };
+    }
+
+    it("glues the overlay to the keyboard when its box ends above the layout bottom", () => {
+      const ref = overlayIn({ top: 0, bottom: 752 });
+      const { result } = renderHook(() => useVisualViewportKeyboard(ref));
+      act(() => vv.resize({ height: 500 }));
+      expect(result.current).toEqual({ occludedBottom: 252, viewportHeight: 500 });
+    });
+
+    it("keeps the overlay below its box's top edge", () => {
+      const ref = overlayIn({ top: 47, bottom: 800 });
+      const { result } = renderHook(() => useVisualViewportKeyboard(ref));
+      act(() => vv.resize({ height: 500 }));
+      expect(result.current).toEqual({ occludedBottom: 300, viewportHeight: 453 });
+    });
+
+    it("tracks a pan against the box", () => {
+      const ref = overlayIn({ top: 47, bottom: 752 });
+      const { result } = renderHook(() => useVisualViewportKeyboard(ref));
+      act(() => vv.resize({ height: 500, offsetTop: 120 }));
+      expect(result.current).toEqual({ occludedBottom: 132, viewportHeight: 500 });
+    });
+
+    it("falls back to the layout viewport while the overlay has no containing block", () => {
+      const { result } = renderHook(() =>
+        useVisualViewportKeyboard({ current: document.createElement("div") }),
+      );
+      act(() => vv.resize({ height: 500 }));
+      expect(result.current).toEqual({ occludedBottom: 300, viewportHeight: 500 });
+    });
+  });
+
   it("supports browsers without visualViewport", () => {
     Reflect.deleteProperty(window, "visualViewport");
     const { result } = renderHook(() => useVisualViewportKeyboard());

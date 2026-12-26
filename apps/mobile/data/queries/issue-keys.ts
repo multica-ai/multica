@@ -4,8 +4,7 @@
  * Prefix shape mirrors web's `packages/core/issues/queries.ts` so the same
  * WS invalidation surface (e.g. `invalidateQueries({ queryKey: issueKeys.myAll(wsId) })`)
  * eventually drives both clients. Keys are workspace-scoped — switching
- * workspace flips wsId and the cache moves automatically (root CLAUDE.md
- * "Workspace-scoped queries must key on wsId").
+ * workspace flips wsId and the cache moves automatically.
  */
 import type { ListIssuesParams } from "@multica/core/types";
 
@@ -13,7 +12,7 @@ export type MyIssuesScope = "assigned" | "created" | "agents";
 
 export type MyIssuesFilter = Pick<
   ListIssuesParams,
-  "assignee_id" | "assignee_ids" | "creator_id" | "involves_user_id"
+  "assignee_id" | "assignee_ids" | "creator_id" | "created_by_user_id" | "involves_user_id"
 >;
 
 export const issueKeys = {

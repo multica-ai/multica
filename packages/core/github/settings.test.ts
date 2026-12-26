@@ -13,6 +13,7 @@ describe("deriveGitHubSettings", () => {
       prSidebar: true,
       coAuthor: true,
       autoLinkPRs: true,
+      agentGitIdentityMode: "host",
     });
   });
 
@@ -22,6 +23,7 @@ describe("deriveGitHubSettings", () => {
       prSidebar: true,
       coAuthor: true,
       autoLinkPRs: true,
+      agentGitIdentityMode: "host",
     });
   });
 
@@ -39,6 +41,7 @@ describe("deriveGitHubSettings", () => {
       prSidebar: false,
       coAuthor: false,
       autoLinkPRs: false,
+      agentGitIdentityMode: "host",
     });
   });
 
@@ -62,6 +65,13 @@ describe("deriveGitHubSettings", () => {
         ws({ github_enabled: true, github_pr_sidebar_enabled: null }),
       ),
     ).toMatchObject({ enabled: true, prSidebar: true });
+  });
+
+  it("derives agentGitIdentityMode with host fallback for existing workspaces", () => {
+    expect(deriveGitHubSettings(ws({ agent_git_identity_mode: "bot" })).agentGitIdentityMode).toBe("bot");
+    expect(deriveGitHubSettings(ws({ agent_git_identity_mode: "host" })).agentGitIdentityMode).toBe("host");
+    expect(deriveGitHubSettings(ws({ agent_git_identity_mode: "unknown" })).agentGitIdentityMode).toBe("host");
+    expect(deriveGitHubSettings(ws({})).agentGitIdentityMode).toBe("host");
   });
 });
 
