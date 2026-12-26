@@ -9557,6 +9557,14 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		return TaskResult{}, fmt.Errorf("refusing to spawn agent: task has no workspace_id (task_id=%s)", task.ID)
 	}
 
+	// Telepathy markers in the run's output are read by every execution of
+	// this task, so a retry never sends the same message twice. Sends still
+	// in flight when the run ends get a short grace before the task settles.
+	if telepathyMarkers := newTaskTelepathyMarkers(task, d.client, taskLog); telepathyMarkers != nil {
+		ctx = withTelepathyMarkers(ctx, telepathyMarkers)
+		defer telepathyMarkers.Wait(10 * time.Second)
+	}
+
 	prepareTimeout := d.effectiveTaskPrepareTimeout()
 	prepareCtx, cancelPrepare := context.WithTimeoutCause(ctx, prepareTimeout, errTaskPrepareTimeout)
 	prepareComplete := false
@@ -9701,6 +9709,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		DocsEnabled:                   task.DocsEnabled,
 		AgentQuestionsEnabled:         task.AgentQuestionsEnabled,
 		ReplyActionsEnabled:           task.ReplyActionsEnabled,
+		TelepathyEnabled:              task.TelepathyEnabled,
 		AutopilotRunID:                task.AutopilotRunID,
 		AutopilotID:                   task.AutopilotID,
 		AutopilotTitle:                task.AutopilotTitle,
@@ -9919,11 +9928,23 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 				injectedMcpServers = append(injectedMcpServers, pluginHookMCPServerName)
 			}
 			effectiveMcpConfig = agentMcpConfig
-			if provider == "claude" && task.Agent.AppsOverlayMerged &&
-				inheritsRuntimeMcpConfig(task.Agent.McpConfigWithoutApps) && !hasExtraLocalMCP {
+			// Telepathy tools: a run can message the person it works for and keep
+			// going. They never cost a run its own MCP servers: where adding them
+			// would, the run still has the CLI and the output marker.
+			telepathyHandler := newTelepathyMCPHandler(task, d.client, taskLog)
+			if !loadsManagedMcp || !telepathyToolsFit(provider, agentMcpConfig, hasExtraLocalMCP) {
+				telepathyHandler = nil
+			}
+			ownMcpConfig := agentMcpConfig
+			if task.Agent.AppsOverlayMerged {
+				ownMcpConfig = task.Agent.McpConfigWithoutApps
+			}
+			if provider == "claude" && (task.Agent.AppsOverlayMerged || telepathyHandler != nil) &&
+				inheritsRuntimeMcpConfig(ownMcpConfig) && !hasExtraLocalMCP {
 				// Let Claude load its own servers and account connectors alongside
-				// Apps. Workspace bindings are already in the pre-Apps config, and
-				// remote servers and plugin hooks still require the managed path.
+				// Apps and Telepathy. Workspace bindings are already in the pre-Apps
+				// config, and remote servers and plugin hooks still require the
+				// managed path.
 				claudeMcpOverlayOnly = true
 			} else if merged, mergeErr := mergeRuntimeAndAgentMcpConfig(provider, resolvedVersion, agentMcpConfig, sanitizeAgentEnv(task.Agent.CustomEnv)); mergeErr != nil {
 				taskLog.Warn("mcp_config: runtime merge failed; using agent configuration only",
@@ -9935,7 +9956,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			}
 			needsAppsSessionProxy := loadsManagedMcp && task.Agent.AppsOverlayMerged &&
 				hasAppsOverlayHTTPServers(effectiveMcpConfig, true, task.ConnectedApps, d.cfg.ServerBaseURL)
-			if hasExtraLocalMCP || needsAppsSessionProxy {
+			if hasExtraLocalMCP || needsAppsSessionProxy || telepathyHandler != nil {
 				baseMcpConfig := append(json.RawMessage(nil), effectiveMcpConfig...)
 				buildSessionMCPConfig = func(proxyAddr, slotToken string) (json.RawMessage, map[string]sessionMCPRoute, error) {
 					cfg := append(json.RawMessage(nil), baseMcpConfig...)
@@ -9963,6 +9984,17 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 						localServers[pluginHookMCPServerName] = map[string]any{
 							"type": "http",
 							"url":  "http://" + proxyAddr + "/s/" + slotToken + "/" + routePath,
+						}
+					}
+					if telepathyHandler != nil {
+						routes[telepathyMCPRoutePath] = sessionMCPRoute{
+							kind:       sessionMCPRouteHandler,
+							serverName: telepathyMCPServerName,
+							handler:    telepathyHandler,
+						}
+						localServers[telepathyMCPServerName] = map[string]any{
+							"type": "http",
+							"url":  "http://" + proxyAddr + "/s/" + slotToken + "/" + telepathyMCPRoutePath,
 						}
 					}
 					if len(localServers) > 0 {
@@ -12362,6 +12394,7 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 		}
 	}()
 	phaseRecorder := taskPhaseRecorderFromContext(ctx)
+	telepathyMarkers := telepathyMarkersFromContext(ctx)
 	// Wrap the caller's ctx so the idle watchdog (below) can interrupt both
 	// the agent subprocess (via the ctx passed to backend.Execute) AND the
 	// drain loop with a single cancel. Without this layer the backend would
@@ -12721,6 +12754,7 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 					n := toolCount.Add(1)
 					inFlightTools.Add(1)
 					taskLog.Info(fmt.Sprintf("tool #%d: %s", n, msg.Tool))
+					telepathyMarkers.Seal()
 					mu.Lock()
 					sealPendingLocked()
 					if msg.CallID != "" {
@@ -12786,6 +12820,7 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 					mu.Unlock()
 					flushFirstVisible()
 				case agent.MessageThinking:
+					telepathyMarkers.Feed("thinking", msg.Content)
 					appendPending("thinking", msg.Content, observedAt)
 					if msg.Content != "" {
 						flushFirstVisible()
@@ -12794,6 +12829,7 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 					if msg.Content != "" {
 						taskLog.Debug("agent", "text", truncateLog(msg.Content, 200))
 					}
+					telepathyMarkers.Feed("text", msg.Content)
 					appendPending("text", msg.Content, observedAt)
 					if msg.Content != "" {
 						flushFirstVisible()
@@ -12817,6 +12853,7 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 			}
 		}
 	drainDone:
+		telepathyMarkers.Seal()
 		close(done)
 		// Let any tick-driven flush finish before the final one: a flush still
 		// in flight would otherwise keep posting batches after this goroutine
