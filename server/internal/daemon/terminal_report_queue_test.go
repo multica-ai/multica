@@ -350,6 +350,53 @@ func TestTerminalReportPermanentRejectionQuarantinesOriginalAndStopsReplay(t *te
 	}
 }
 
+func TestTerminalReportRuntimeOfflineConflictRetainsCompletion(t *testing.T) {
+	var completeCalls, fallbackCalls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if strings.HasSuffix(req.URL.Path, "/fail") {
+			fallbackCalls.Add(1)
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		completeCalls.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusConflict)
+		_, _ = io.WriteString(w, `{"code":"task_completion_runtime_offline","error":"task already failed while runtime was offline"}`)
+	}))
+	t.Cleanup(srv.Close)
+	d := New(Config{ServerBaseURL: srv.URL, WorkspacesRoot: t.TempDir(), DaemonID: "daemon-late-completion"}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	report := terminalTaskReport{kind: terminalTaskReportComplete, taskID: "task-late-completion", output: "successful result captured during outage"}
+	start := time.Date(2026, time.September, 18, 0, 0, 0, 0, time.UTC)
+	now := start
+	d.terminalReportNow = func() time.Time { return now }
+	if err := d.reportTerminalTask(t.Context(), report); err == nil {
+		t.Fatal("rejected completion was acknowledged")
+	}
+	now = start.Add(terminalReportPermanentRejectionAge / 2)
+	if pending, delivered := d.replayPendingTerminalReports(t.Context()); pending != 1 || delivered != 0 {
+		t.Fatalf("early replay = pending:%d delivered:%d, want 1/0", pending, delivered)
+	}
+	now = start.Add(terminalReportPermanentRejectionAge)
+	if pending, delivered := d.replayPendingTerminalReports(t.Context()); pending != 0 || delivered != 0 {
+		t.Fatalf("quarantine replay = pending:%d delivered:%d, want 0/0", pending, delivered)
+	}
+	if completeCalls.Load() != terminalReportPermanentRejectionLimit || fallbackCalls.Load() != 0 {
+		t.Fatalf("HTTP requests = complete:%d fail:%d, want %d/0", completeCalls.Load(), fallbackCalls.Load(), terminalReportPermanentRejectionLimit)
+	}
+
+	body, err := os.ReadFile(filepath.Join(d.terminalReports.failedDir(), terminalReportFileName(report.taskID)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	record, err := decodePersistedTerminalReport(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := record.terminalReport(); err != nil || got != report {
+		t.Fatalf("retained report = %+v, %v, want original %+v", got, err, report)
+	}
+}
+
 func TestTerminalReportPermanentRejectionClassification(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -364,18 +411,27 @@ func TestTerminalReportPermanentRejectionClassification(t *testing.T) {
 		{"expired auth", &requestError{StatusCode: http.StatusUnauthorized}, false},
 		{"rate limited", &requestError{StatusCode: http.StatusTooManyRequests}, false},
 		{"conflict", &requestError{StatusCode: http.StatusConflict}, false},
+		{"different conflict code", &requestError{StatusCode: http.StatusConflict, Body: `{"code":"claim_conflict"}`}, false},
+		{"conflict code in message only", &requestError{StatusCode: http.StatusConflict, Body: `{"error":"task_completion_runtime_offline"}`}, false},
+		{"runtime offline completion conflict", &requestError{StatusCode: http.StatusConflict, Body: `{"code":"task_completion_runtime_offline"}`}, true},
 		{"server failure", &requestError{StatusCode: http.StatusBadGateway}, false},
 		{"transport", errors.New("connection reset"), false},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			_, got := terminalReportPermanentRejection(tc.err)
+			_, got := terminalReportPermanentRejection(terminalTaskReportComplete, tc.err)
 			if got != tc.want {
 				t.Fatalf("classification = %t, want %t", got, tc.want)
 			}
 		})
 	}
+	t.Run("failed report with completion conflict", func(t *testing.T) {
+		err := &requestError{StatusCode: http.StatusConflict, Body: `{"code":"task_completion_runtime_offline"}`}
+		if _, permanent := terminalReportPermanentRejection(terminalTaskReportFail, err); permanent {
+			t.Fatal("completion conflict must not quarantine a failure report")
+		}
+	})
 }
 
 func TestTerminalReportForegroundAndReplayDoNotSendConcurrently(t *testing.T) {
