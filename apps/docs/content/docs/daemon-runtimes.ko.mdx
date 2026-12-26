@@ -354,6 +354,8 @@ Multica는 데몬 사용자의 `hooks.json`(최대 32 MiB)을 작업별 `CODEX_H
 | `TMPDIR` | 실행 중인 작업의 비공개 임시 디렉터리. `TMP`와 `TEMP`로도 제공하지만, Windows에서는 Git Bash의 공유 `/tmp`를 위해 작업이 사용자 temp 경로를 상속합니다. Windows Claude Code는 `CLAUDE_CODE_TMPDIR`의 기본값을 작업 임시 디렉터리로 지정 | 참고 정보 |
 | `GOCACHE` | 이 데몬의 실행들이 함께 쓰는 Go 빌드 캐시. 데몬이 용량 상한 안으로 유지하며, 에이전트의 사용자 지정 환경 변수로 덮어쓸 수 있습니다. Go 빌드 캐시를 직접 지정했거나 `MULTICA_GC_GO_CACHE_MAX_BYTES=0`이면 설정하지 않음 | 참고 정보 |
 
+공유 저장소 캐시에 접근할 수 없는 샌드박스 런타임은 `multica repo checkout <url> --isolated`로 작업별 Git 메타데이터를 요청할 수 있습니다. 이 공개 CLI 옵션은 제공자와 플랫폼에 종속되지 않으며, 활성 작업의 인증 정보와 저장소 접근 권한 검사는 그대로 적용됩니다. 내부 힌트인 `MULTICA_REPO_CHECKOUT_MODE`가 안정적인 연동 변수로 바뀌는 것은 아닙니다.
+
 `MULTICA_TOKEN`을 사용하는 요청의 작성자는 서버가 결정하며, 태스크 댓글 같은 쓰기는 할당된 에이전트와 실행 중인 작업에 귀속됩니다. 자격 증명의 전체 바인딩, 권한, 귀속, 최대 24시간의 유효 기간 및 정리 동작은 [에이전트 실행용 임시 토큰](/auth-tokens#에이전트-실행용-임시-토큰)을 참고하세요.
 
 <Callout type="info">

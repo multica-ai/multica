@@ -618,7 +618,7 @@ CSV 形式からの移行: 2 つのファイルを添付する場合は `--attac
 | `workspace` | `list/get/create/update/switch` | ワークスペースを管理。`switch` は現在のプロファイルのデフォルトワークスペースを設定。エージェントの実行では `list` は自身のワークスペースのみ | `create`: `--name`、`--slug`（いずれも必須）、`--issue-prefix`、`--description`、`--context` / `--context-stdin`；`update` は slug 以外の同じ項目を変更 |
 | | `mcp list/add/update/remove` | ワークスペースの MCP サーバーライブラリを管理 | 書き込みは owner/admin のみ。ここに追加したサーバーはどのエージェントにも割り当てられません — `multica agent mcp add` で割り当てます。`list` は名前と transport のみを表示し、保存されたエントリは書き込み専用でどのロールにも返りません。`--server-config-file` / `--server-config-stdin` はトークンをシェル履歴から守ります |
 | | `member list/invite <email>` | メンバーの表示と招待 | `invite`: `--role`（member または admin。デフォルトは member） |
-| `repo` | `list/add/remove/checkout` | ワークスペースのリポジトリを管理。`checkout <url>` はエージェントの実行中のみ使用可能 | `add` / `remove` では `--url` を複数指定可能。URL が 1 件なら `add` で `--description` と `--sparse-paths` または `--clear-sparse-paths` も使用可能。`checkout` のオプションは `--ref`、`--fresh`、`--sparse-paths`、`--no-sparse` |
+| `repo` | `list/add/remove/checkout` | ワークスペースのリポジトリを管理。`checkout <url>` はエージェントの実行中のみ使用可能 | `add` / `remove` では `--url` を複数指定可能。URL が 1 件なら `add` で `--description` と `--sparse-paths` または `--clear-sparse-paths` も使用可能。`checkout` のオプションは `--ref`、`--fresh`、`--isolated`、`--sparse-paths`、`--no-sparse` |
 | `skill` | `list/get/create/update/delete` | スキルを管理 | `get`: `--with-content`（既定はメタデータと `revision` のみ）；`update`: `--base-revision`（`skill get` の値；更新済みなら HTTP 409 で上書きを拒否） |
 | | `import` | URL、ローカルファイル、またはディレクトリからスキルをインポート | `--url` / `--file` / `--dir`、`--on-conflict`（`fail`、`overwrite`、`rename`、`skip`。デフォルトは `fail`） |
 | | `search <query>` | スキルを検索 | |

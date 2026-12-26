@@ -53,10 +53,13 @@ var repoRemoveCmd = &cobra.Command{
 var repoCheckoutCmd = &cobra.Command{
 	Use:   "checkout <url>",
 	Short: "Check out a repository into the working directory",
-	Long: "Creates a git worktree from the daemon's bare clone cache. Used by agents to check out repos on demand.\n\n" +
+	Long: "Checks out a repository from the daemon's clone cache. Used by agents to check out repos on demand.\n\n" +
 		"The checkout goes in a subdirectory of the current directory named after the repository. Run from inside " +
 		"an existing checkout of the same repository, it targets that checkout instead of nesting a second one in it; " +
 		"a different repository is still placed inside the current directory.\n\n" +
+		"Pass --isolated to keep Git metadata inside the checkout instead of linking to the daemon's shared cache. " +
+		"Use this when a sandbox cannot access the cache. It does not imply --fresh: " +
+		"an existing linked checkout protected by the normal preservation rules can remain linked.\n\n" +
 		"Running it again where the repository is already checked out never silently discards work: a checkout " +
 		"that has uncommitted changes, untracked files, or unpushed commits, or is already on this task's branch, " +
 		"is kept as it is and only its remote refs are fetched. Pass --fresh to discard its uncommitted changes and " +
@@ -85,6 +88,7 @@ func init() {
 	repoRemoveCmd.Flags().String("output", "json", "Output format: table or json")
 
 	repoCheckoutCmd.Flags().StringVar(&repoCheckoutRef, "ref", "", "branch, tag, or commit to check out instead of the remote default branch")
+	repoCheckoutCmd.Flags().Bool("isolated", false, "keep Git metadata inside the checkout for runtimes that cannot access the daemon cache")
 	repoCheckoutCmd.Flags().BoolVar(&repoCheckoutFresh, "fresh", false, "discard an existing checkout's uncommitted changes and untracked files and start over on a new branch from the latest default branch (or --ref); commits stay on the old branch")
 	repoCheckoutCmd.Flags().StringSliceVar(&repoCheckoutSparsePaths, "sparse-paths", nil, "repository-relative directories to materialize with cone-mode sparse checkout (comma-separated or repeated)")
 	repoCheckoutCmd.Flags().BoolVar(&repoCheckoutNoSparse, "no-sparse", false, "force a full checkout, ignoring any project or workspace default sparse paths")
@@ -437,6 +441,11 @@ func runRepoCheckout(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("get working directory: %w", err)
 	}
 
+	checkoutMode := strings.TrimSpace(os.Getenv("MULTICA_REPO_CHECKOUT_MODE"))
+	if isolated, _ := cmd.Flags().GetBool("isolated"); isolated {
+		checkoutMode = "isolated"
+	}
+
 	reqBody := map[string]any{
 		"url":           repoURL,
 		"workspace_id":  workspaceID,
@@ -444,7 +453,7 @@ func runRepoCheckout(cmd *cobra.Command, args []string) error {
 		"ref":           repoCheckoutRef,
 		"agent_name":    agentName,
 		"task_id":       taskID,
-		"checkout_mode": strings.TrimSpace(os.Getenv("MULTICA_REPO_CHECKOUT_MODE")),
+		"checkout_mode": checkoutMode,
 		"retry_busy":    true,
 		"fresh":         repoCheckoutFresh,
 	}
