@@ -37,7 +37,6 @@ function makeAgent(id: string, name: string): Agent {
     runtime_id: "rt-1",
     name,
     description: "",
-    instructions: "",
     avatar_url: null,
     runtime_mode: "cloud",
     runtime_config: {},
