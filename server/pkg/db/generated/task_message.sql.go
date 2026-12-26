@@ -499,6 +499,66 @@ func (q *Queries) ListTaskReplyFragments(ctx context.Context, taskID pgtype.UUID
 	return items, nil
 }
 
+const listTaskReplyPartsSince = `-- name: ListTaskReplyPartsSince :many
+SELECT m.seq, m.type, m.tool, m.content, m.input,
+    (COALESCE(a.tool_details_visibility, 'restricted') = 'restricted')::boolean AS tool_details_restricted
+FROM agent_task_queue AS t
+LEFT JOIN agent AS a ON a.id = t.agent_id
+LEFT JOIN task_message AS m ON m.task_id = t.id
+    AND m.seq > $1
+    AND m.type IN ('text', 'tool_use', 'error')
+WHERE t.id = $2
+ORDER BY m.seq ASC
+`
+
+type ListTaskReplyPartsSinceParams struct {
+	AfterSeq int32       `json:"after_seq"`
+	TaskID   pgtype.UUID `json:"task_id"`
+}
+
+type ListTaskReplyPartsSinceRow struct {
+	Seq                   pgtype.Int4 `json:"seq"`
+	Type                  pgtype.Text `json:"type"`
+	Tool                  pgtype.Text `json:"tool"`
+	Content               pgtype.Text `json:"content"`
+	Input                 []byte      `json:"input"`
+	ToolDetailsRestricted bool        `json:"tool_details_restricted"`
+}
+
+// What a run added to its Telegram reply past the last row a replica holds:
+// prose, tool calls and errors. Each replica of a deployment is told about the
+// part of a run that was reported to it, and reads the rest here. Not output:
+// a tool's result is never shown and is routinely the largest column.
+// Whether the agent hides its tool details now is read along, because a report
+// says it only for itself and the replica may hold steps from before. So a run
+// with nothing new is one row without a seq. A missing agent hides them.
+func (q *Queries) ListTaskReplyPartsSince(ctx context.Context, arg ListTaskReplyPartsSinceParams) ([]ListTaskReplyPartsSinceRow, error) {
+	rows, err := q.db.Query(ctx, listTaskReplyPartsSince, arg.AfterSeq, arg.TaskID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListTaskReplyPartsSinceRow{}
+	for rows.Next() {
+		var i ListTaskReplyPartsSinceRow
+		if err := rows.Scan(
+			&i.Seq,
+			&i.Type,
+			&i.Tool,
+			&i.Content,
+			&i.Input,
+			&i.ToolDetailsRestricted,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const markTaskTranscriptPurged = `-- name: MarkTaskTranscriptPurged :one
 UPDATE agent_task_queue
 SET transcript_purged_at = COALESCE(transcript_purged_at, now()),

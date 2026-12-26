@@ -2,6 +2,7 @@ package telegram
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"html"
@@ -16,6 +17,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/integrations/wecom"
 	"github.com/multica-ai/multica/server/internal/util"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
@@ -92,6 +94,8 @@ var stepIcons = map[wecom.StepKind]string{
 type stepLine struct {
 	icon string
 	text string
+	// plain is the text without anything the tool was given.
+	plain string
 	// count is how many times in a row the step was taken.
 	count int
 	// transient marks a line that stands in until the first real step.
@@ -123,6 +127,21 @@ func (f *stepFeed) add(line stepLine) {
 	if len(f.lines) > maxStepLines {
 		f.lines = append(f.lines[:0], f.lines[len(f.lines)-maxStepLines:]...)
 	}
+}
+
+// hideDetails leaves out what the tools of the kept steps were given. Steps
+// that then read the same become one line, as they do in add.
+func (f *stepFeed) hideDetails() {
+	lines := f.lines[:0]
+	for _, line := range f.lines {
+		line.text = line.plain
+		if n := len(lines); n > 0 && lines[n-1].icon == line.icon && lines[n-1].text == line.text {
+			lines[n-1].count += line.count
+			continue
+		}
+		lines = append(lines, line)
+	}
+	f.lines = lines
 }
 
 // render is the quote block, or nothing when no step is showing. elapsed is
@@ -167,16 +186,40 @@ func (f *stepFeed) render(elapsed time.Duration) string {
 type streamFrame struct {
 	text string
 	step *stepLine
+	// seq is the transcript row the frame is; 0 for one that is not a row.
+	seq int32
 }
 
 func (f streamFrame) empty() bool { return f.text == "" && f.step == nil }
 
-// absorb keeps a frame in the stream. Caller holds Outbound.mu.
+// absorb keeps a frame this process was told about. Caller holds Outbound.mu.
 func (st *streamState) absorb(frame streamFrame, now time.Time) {
-	if frame.empty() {
+	st.lastFrameAt = now
+	if frame.step != nil && frame.step.transient && (st.accumulated != "" || len(st.steps.lines) > 0) {
+		// The launch is reported beside the transcript and can come after the
+		// run's first rows. It stands in for them, not next to them.
 		return
 	}
-	st.lastFrameAt = now
+	if frame.seq != 0 {
+		st.heard = max(st.heard, frame.seq)
+		if frame.seq != st.seq+1 {
+			// A row before it went to another replica, or the transcript has
+			// already given this one. Either way it is not next: catchUp reads
+			// what is missing, in order.
+			return
+		}
+	}
+	st.add(frame)
+}
+
+// add puts the next frame into the reply. Caller holds Outbound.mu.
+func (st *streamState) add(frame streamFrame) {
+	if frame.seq != 0 {
+		st.seq = frame.seq
+		if !frame.empty() {
+			st.shown = frame.seq
+		}
+	}
 	if frame.text != "" {
 		if len(st.steps.lines) > 0 {
 			// The agent is writing again: what it was doing is over. Text on
@@ -197,6 +240,10 @@ func (st *streamState) absorb(frame streamFrame, now time.Time) {
 // render is the message body for what the stream holds now: the text, then the
 // steps. Empty when there is neither. Caller holds Outbound.mu.
 func (st *streamState) render(now time.Time) string {
+	if st.restricted {
+		// A step may have been kept before the agent began to hide them.
+		st.steps.hideDetails()
+	}
 	block := st.steps.render(now.Sub(st.startedAt))
 	budget := maxMessageUnits - utf16Units(block)
 	text := st.accumulated
@@ -214,6 +261,92 @@ func (st *streamState) render(now time.Time) string {
 	return body + block
 }
 
+// passOver notes a transcript row the chat is not shown, so the row after it
+// does not look as if this one had been reported to another replica.
+func (o *Outbound) passOver(e events.Event, seq int) {
+	taskID, ok := eventTaskID(e)
+	if !ok {
+		return
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if st := o.streams[util.UUIDToString(taskID)]; st != nil && int32(seq) == st.seq+1 {
+		st.seq++
+	}
+}
+
+// behind reports whether the stream holds a row this process was not told
+// about. Whichever process was told about it shows the whole run up to there
+// and keeps the clock, so this one leaves the message alone. Caller holds
+// Outbound.mu.
+func (st *streamState) behind() bool { return st.heard < st.shown }
+
+// catchUp completes the stream from the transcript before it is shown. A run's
+// reports land on whichever replica the load balancer picks, so a process that
+// shows only what it was told puts its part of the run over everyone else's.
+// Nothing this process holds says whether another one has gone further, so it
+// asks before every edit.
+//
+// It reports whether this process should show the stream. Rows it was not told
+// about are kept all the same: a report is stored whole and then told row by
+// row, and this way it is read once. The caller holds the turn's lease, so no
+// other replica edits the message between this check and the push.
+func (o *Outbound) catchUp(ctx context.Context, target *replyTarget, st *streamState) (bool, error) {
+	o.mu.Lock()
+	after := st.seq
+	o.mu.Unlock()
+	rows, err := o.q.ListTaskReplyPartsSince(ctx, db.ListTaskReplyPartsSinceParams{TaskID: target.taskID, AfterSeq: after})
+	if err != nil {
+		return false, err
+	}
+	// No row at all is a run that is gone, and nobody to ask.
+	restricted := len(rows) == 0 || rows[0].ToolDetailsRestricted
+	frames := make([]streamFrame, 0, len(rows))
+	for _, row := range rows {
+		if !row.Seq.Valid {
+			continue
+		}
+		payload := protocol.TaskMessagePayload{
+			Seq: int(row.Seq.Int32), Type: row.Type.String, Tool: row.Tool.String, Content: row.Content.String,
+		}
+		if len(row.Input) > 0 {
+			_ = json.Unmarshal(row.Input, &payload.Input)
+		}
+		frames = append(frames, o.frameFor(target, payload, restricted))
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	st.readFailures, st.restricted = 0, restricted
+	for _, frame := range frames {
+		// A batch the daemon sent again is in the transcript twice.
+		if frame.seq > st.seq {
+			st.add(frame)
+			// Another replica may have edited the message since this one did.
+			st.lastPushed = ""
+		}
+	}
+	return !st.behind(), nil
+}
+
+// frameFor is a transcript row as the chat it goes to is shown it; empty when
+// it is not shown.
+func (o *Outbound) frameFor(target *replyTarget, payload protocol.TaskMessagePayload, restricted bool) streamFrame {
+	frame := streamFrame{seq: int32(payload.Seq)}
+	// A chat is not one of the people the agent shows its tool details to,
+	// whoever is in it: a step names the tool and nothing it was given.
+	if restricted {
+		payload = payload.WithoutToolDetails()
+	}
+	if payload.Type == "text" {
+		frame.text = payload.Content
+	} else if o.progress != ProgressOff {
+		if step, ok := o.stepFor(target, payload); ok {
+			frame.step = &step
+		}
+	}
+	return frame
+}
+
 // stepFor words a tool call or an error as a line of the list, for the chat it
 // is going to.
 func (o *Outbound) stepFor(target *replyTarget, payload protocol.TaskMessagePayload) (stepLine, bool) {
@@ -225,7 +358,11 @@ func (o *Outbound) stepFor(target *replyTarget, payload protocol.TaskMessagePayl
 	if !ok {
 		return stepLine{}, false
 	}
-	return stepLine{icon: stepIcons[step.Kind], text: clipMiddle(step.Text, maxStepRunes)}, true
+	// Without its details a step is still the same kind of step.
+	plain, _ := wecom.DescribeStep(payload.WithoutToolDetails(), wecom.LocaleEn, detail)
+	return stepLine{
+		icon: stepIcons[step.Kind], text: clipMiddle(step.Text, maxStepRunes), plain: clipMiddle(plain.Text, maxStepRunes),
+	}, true
 }
 
 // shellWrapper matches a command handed to a shell to run: `bash -lc "…"`,
@@ -363,7 +500,7 @@ func (o *Outbound) handleTaskProgress(e events.Event) {
 	}
 	starting := wecom.StartingStep(wecom.LocaleEn)
 	o.advanceStream(ctx, target, turn, streamFrame{step: &stepLine{
-		icon: stepIcons[starting.Kind], text: starting.Text, transient: true,
+		icon: stepIcons[starting.Kind], text: starting.Text, plain: starting.Text, transient: true,
 	}})
 }
 

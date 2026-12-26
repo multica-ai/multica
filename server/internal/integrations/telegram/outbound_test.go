@@ -67,6 +67,16 @@ func (f *fakeTelegramOutboundQueries) GetChannelTaskDelivery(_ context.Context, 
 	}, nil
 }
 
+// ListTaskReplyPartsSince stands in for the task most cases do not store: one
+// with an empty transcript, of an agent that shows its tool details.
+func (f *fakeTelegramOutboundQueries) ListTaskReplyPartsSince(ctx context.Context, arg db.ListTaskReplyPartsSinceParams) ([]db.ListTaskReplyPartsSinceRow, error) {
+	rows, err := f.Queries.ListTaskReplyPartsSince(ctx, arg)
+	if err == nil && len(rows) == 0 {
+		rows = []db.ListTaskReplyPartsSinceRow{{}}
+	}
+	return rows, err
+}
+
 func (f *fakeTelegramOutboundQueries) GetChannelInstallation(context.Context, db.GetChannelInstallationParams) (db.ChannelInstallation, error) {
 	return f.installation, nil
 }
