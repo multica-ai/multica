@@ -216,8 +216,7 @@ func (r *LarkOutcomeReplier) Reply(ctx context.Context, inst Installation, msg I
 	case OutcomeIngested:
 		// The agent's chat reply itself goes through the Patcher. An /issue
 		// command gets an immediate product result: either the newly created
-		// issue or the active duplicate that blocked it. Gate on IssueID.Valid
-		// so a plain chat message stays silent here.
+		// issue or the active duplicate that blocked it.
 		if res.IssueID.Valid {
 			if err := r.sendIssueOutcome(ctx, inst, msg, res); err != nil {
 				r.log.Warn("lark outcome replier: issue outcome reply failed",
@@ -226,6 +225,10 @@ func (r *LarkOutcomeReplier) Reply(ctx context.Context, inst Installation, msg I
 					"issue_id", uuidString(res.IssueID),
 					"err", err.Error(),
 				)
+			}
+		} else if msg.ScreenshotUnavailable {
+			if err := r.sendChatNotice(ctx, inst, msg, screenshotNotice); err != nil {
+				r.log.Warn("lark outcome replier: screenshot notice failed", "message_id", msg.MessageID, "err", err)
 			}
 		}
 	case OutcomeDropped:
@@ -292,6 +295,8 @@ func (r *LarkOutcomeReplier) sendIssueOutcome(ctx context.Context, inst Installa
 	text := issueCreatedText(res, r.appURL)
 	if res.IssueDuplicate {
 		text = issueDuplicateText(res, r.appURL)
+	} else if msg.ScreenshotUnavailable {
+		text += "\n" + screenshotNotice
 	}
 	// Share the Patcher's classified fallback: a thread reply that
 	// fails because the topic cannot receive it (recalled trigger,

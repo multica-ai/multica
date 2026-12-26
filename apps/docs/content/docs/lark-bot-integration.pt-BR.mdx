@@ -78,6 +78,8 @@ Safari stays on the login page after a successful sign-in.
 
 A primeira linha vira o título e o restante vira a descrição. Enviar `/issue` sozinho não cria nada; em vez disso, o bot responde com o formato obrigatório.
 
+Ao responder a um relato em texto no grupo e mencionar o bot, você inclui automaticamente até cinco imagens enviadas em sequência pela mesma pessoa nos dois minutos antes ou depois do relato. Isso funciona no chat e com `/issue`. O bot consulta apenas o histórico recente do mesmo grupo ou tópico anterior ao pedido e para ao encontrar outro remetente ou uma mensagem que não seja uma imagem. Se não conseguir acessar o histórico ou baixar uma imagem selecionada, o bot avisa e continua o processamento. Você também pode responder diretamente a uma imagem. Se outra pessoa intervier, imagens enviadas em resposta direta ao relato ainda podem ser incluídas.
+
 ## Imagens e arquivos enviados pelo agente
 
 Quando a entrega de arquivos está ativada, o texto da resposta e as imagens compatíveis geralmente aparecem na mesma mensagem do Feishu. As imagens são adicionadas à mensagem à medida que o carregamento termina. Os arquivos chegam separadamente na mesma conversa.
