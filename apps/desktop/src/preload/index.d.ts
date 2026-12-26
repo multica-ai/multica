@@ -7,6 +7,10 @@ import type { FreezeBreadcrumb } from "../shared/freeze-breadcrumb";
 import type { AppConnectDeepLink } from "../shared/app-connect-deep-link";
 import type { DesktopAuthCallbackRejection } from "../shared/auth-session";
 import type {
+  ListLocalFileOpenersResult,
+  OpenLocalFileResult,
+} from "../shared/open-local-file";
+import type {
   DesktopWindowContext,
   EntityWindowRequest,
   IssueWindowRequest,
@@ -181,6 +185,15 @@ interface DesktopAPI {
   checkGithubStar: () => Promise<GithubStarCheckResult>;
   /** Star Multica directly through the user's local gh CLI. */
   starGithubRepo: () => Promise<GithubStarActionResult>;
+  /** Installed editors plus the OS file manager on this machine. */
+  listLocalFileOpeners: () => Promise<ListLocalFileOpenersResult>;
+  /** Return the subset of absolute paths that exist as a file or directory. */
+  resolveLocalFiles: (paths: string[]) => Promise<string[]>;
+  /** Open a validated local path with a detected editor or the file manager. */
+  openLocalFile: (
+    path: string,
+    openerId: string,
+  ) => Promise<OpenLocalFileResult>;
   /** Read every theme in the themes folder in user data, and start watching it. */
   readThemeFolder: () => Promise<ThemeFolderSnapshot>;
   /** Called once a change in the themes folder settles. Returns an unsubscribe function. */

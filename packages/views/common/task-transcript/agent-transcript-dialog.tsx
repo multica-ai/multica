@@ -17,8 +17,9 @@ import { prefersReducedMotion } from "@multica/core/appearance";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { UI_EASE_OUT_CSS } from "@multica/ui/lib/motion";
 import { useTraceIssueLabels } from "./use-trace-issue-labels";
-import { Virtuoso, type VirtuosoHandle, type Components } from "react-virtuoso";
+import { Virtuoso, type VirtuosoHandle, type Components, type StateSnapshot } from "react-virtuoso";
 import {
+  AlertTriangle,
   ArrowDownNarrowWide,
   ArrowUpNarrowWide,
   ArrowUpRight,
@@ -29,6 +30,7 @@ import {
   CircleAlert,
   FilePen,
   FileText,
+  FileX,
   Filter,
   GitBranch,
   Info,
@@ -43,7 +45,7 @@ import {
   X,
   XCircle,
 } from "@multica/ui/icons";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import {
   AlertDialog,
@@ -77,6 +79,8 @@ import {
   DropdownMenuItem,
 } from "@multica/ui/components/ui/dropdown-menu";
 import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@multica/ui/components/ui/tooltip";
+import { useIsMobile } from "@multica/ui/hooks/use-mobile";
 import { ActorAvatar } from "../actor-avatar";
 import { PanelDisclosure } from "../../layout/panel-nav";
 import { AttributionBadge } from "../../issues/components/attribution-badge";
@@ -122,6 +126,17 @@ import {
   type TranscriptStep,
 } from "./transcript-steers";
 import { buildRunOutcome } from "./run-outcome";
+import { RunFileDiffView } from "./run-file-diff-view";
+import { fileChangeBodyKey, fileChangesOptions, fileChangesStatus } from "@multica/core/agents/file-changes";
+import type { ReplyAnnotation } from "@multica/core/drafts/reply-annotation";
+import {
+  RunAnnotationBar,
+  RunAnnotationsScope,
+  useRunAnnotationTarget,
+  useViewReply,
+} from "./run-diff-annotations";
+import { diffSourceUnchanged } from "./run-file-line-annotations";
+import { composerFocusFor, replyFocusFor } from "../../issues/components/composer-focus";
 import {
   buildWaterfallWindow,
   computeGroupSpan,
@@ -439,7 +454,120 @@ export function AgentTranscriptDialog({
   const [copied, showCopied] = useCopyFeedback();
   const [copiedWorkdir, showCopiedWorkdir] = useCopyFeedback();
   const [copiedBranch, showCopiedBranch] = useCopyFeedback();
+  const [filesOpen, setFilesOpen] = useState(false);
+  const fileChipRef = useRef<HTMLButtonElement>(null);
+  const dismissActiveComposerRef = useRef<(() => boolean) | null>(null);
+  const isMobile = useIsMobile();
+  // Shares the RunFileDiffView cache, so opening the panel costs no extra
+  // request. The file-changes entry is state semantics, not a constant button:
+  // it hides while loading (no flash) and for a run that truly changed
+  // nothing, weakens for an unavailable snapshot, and goes solid for
+  // collecting / partial / ready-with-files.
+  const fileChangesQuery = useInfiniteQuery(
+    fileChangesOptions(wsId, task.id, open),
+  );
+  const firstChangesPage = fileChangesQuery.data?.pages[0];
+  let fileEntry: FileEntryState = { variant: "hidden" };
+  if (fileChangesQuery.isPending || purge) {
+    // Clearing the log deleted the run's file changes with it.
+    fileEntry = { variant: "hidden" };
+  } else if (fileChangesQuery.isError) {
+    fileEntry = {
+      variant: "muted",
+      label: t(($) => $.transcript.net_chip_unavailable),
+      tooltip: t(($) => $.transcript.net_error),
+    };
+  } else if (firstChangesPage !== undefined) {
+    const status = fileChangesStatus(firstChangesPage);
+    if (firstChangesPage.reason === "log_cleared") {
+      fileEntry = { variant: "hidden" };
+    } else if (
+      firstChangesPage.detailsHidden &&
+      status !== "unavailable" &&
+      firstChangesPage.filesTotal > 0
+    ) {
+      fileEntry = { variant: "locked", filesCount: firstChangesPage.filesTotal };
+    } else if (status === "unavailable") {
+      fileEntry =
+        firstChangesPage.reason === "legacy_no_baseline"
+          ? {
+              variant: "muted",
+              label: t(($) => $.transcript.net_chip_legacy),
+              tooltip: t(($) => $.transcript.net_legacy),
+            }
+          : firstChangesPage.reason === "interrupted"
+            ? {
+                variant: "muted",
+                label: t(($) => $.transcript.net_chip_interrupted),
+                tooltip: t(($) => $.transcript.net_interrupted),
+              }
+            : {
+                variant: "muted",
+                label: t(($) => $.transcript.net_chip_unavailable),
+                tooltip: t(($) => $.transcript.net_unavailable),
+              };
+    } else if (status === "ready" && firstChangesPage.filesTotal === 0) {
+      fileEntry = { variant: "hidden" };
+    } else {
+      const stats =
+        status === "ready" &&
+        firstChangesPage.filesTotal > 0 &&
+        firstChangesPage.statsComplete === true &&
+        firstChangesPage.insertionsTotal !== undefined &&
+        firstChangesPage.deletionsTotal !== undefined
+          ? {
+              added: firstChangesPage.insertionsTotal,
+              removed: firstChangesPage.deletionsTotal,
+            }
+          : undefined;
+      fileEntry = {
+        variant: "solid",
+        collecting: status === "collecting",
+        partial: status === "partial",
+        filesCount: firstChangesPage.filesTotal,
+        stats,
+      };
+    }
+  }
   const [agentInfo, setAgentInfo] = useState<Agent | null>(null);
+  // Notes on changed lines join the reply draft of the run's thread. No
+  // target — a run with no issue, a viewer who cannot comment, hidden or
+  // cleared file changes — means no line affordance at all.
+  const displayAgentName = agentName || agentInfo?.name || "";
+  const annotationTarget = useRunAnnotationTarget(
+    task,
+    displayAgentName,
+    open && !purge && firstChangesPage !== undefined && !firstChangesPage.detailsHidden &&
+      firstChangesPage.reason !== "log_cleared",
+  );
+  const closeForIssue = useCallback(() => {
+    setFilesOpen(false);
+    onOpenChange(false);
+  }, [onOpenChange]);
+  const viewReply = useViewReply(task.issue_id, closeForIssue);
+  const annotationSourceChanged = (annotation: ReplyAnnotation) => {
+    const anchor = annotation.diff;
+    if (!anchor) return false;
+    const collectionId = firstChangesPage?.collectionId ?? null;
+    const file = fileChangesQuery.data?.pages
+      .flatMap((page) => page.files)
+      .find((candidate) => candidate.id === anchor.fileId);
+    if (!diffSourceUnchanged(annotation, file, collectionId)) return true;
+    return queryClient.getQueryState(fileChangeBodyKey(wsId, task.id, collectionId, anchor.fileId))?.status === "error";
+  };
+  const goToReply = () => {
+    if (!annotationTarget) return;
+    const { draftKey, issueId, replyCommentId } = annotationTarget;
+    const focus = replyFocusFor(draftKey) ?? (draftKey.startsWith("new:") ? composerFocusFor(issueId) : null);
+    if (!focus && replyCommentId && viewReply) {
+      // The thread's reply box is not mounted (scrolled away, or another
+      // page): open the thread on the issue instead.
+      viewReply(replyCommentId);
+      return;
+    }
+    closeForIssue();
+    if (focus) setTimeout(focus, 0);
+  };
   const [runtimeInfo, setRuntimeInfo] = useState<AgentRuntime | null>(null);
   const workdirCopyTarget = useMemo(
     () => resolveWorkdirCopyTarget([task]),
@@ -451,8 +579,22 @@ export function AgentTranscriptDialog({
   const toggleFilterKey = useTranscriptViewStore((s) => s.toggleFilterKey);
   const clearFilters = useTranscriptViewStore((s) => s.clearFilterKeys);
   const virtuosoRef = useRef<VirtuosoHandle>(null);
+  const scrollerElRef = useRef<HTMLElement | null>(null);
+  const savedWaterfallStateRef = useRef<{
+    epoch: string;
+    snapshot?: StateSnapshot;
+    scrollTop: number;
+  } | null>(null);
   const rowTriggerRefs = useRef(new Map<number, HTMLButtonElement>());
-  const [jumpRequest, setJumpRequest] = useState<{ seq: number; nonce: number } | null>(null);
+  const [jumpRequest, setJumpRequest] = useState<{
+    seq: number;
+    nonce: number;
+    behavior?: "auto" | "smooth";
+  } | null>(null);
+  const [collapseFocusRequest, setCollapseFocusRequest] = useState<{
+    seq: number;
+    nonce: number;
+  } | null>(null);
   const jumpFrameRef = useRef<number | null>(null);
   const followCtl = useMemo(() => createLiveEndFollow(), []);
   const detachScrollerRef = useRef<(() => void) | null>(null);
@@ -466,7 +608,9 @@ export function AgentTranscriptDialog({
     (el: HTMLElement | Window | null) => {
       detachScrollerRef.current?.();
       detachScrollerRef.current = null;
+      scrollerElRef.current = null;
       if (!(el instanceof HTMLElement)) return;
+      scrollerElRef.current = el;
       let inputFrame: number | null = null;
       const stageInput = (delta: number) => {
         followCtl.input(delta);
@@ -533,6 +677,7 @@ export function AgentTranscriptDialog({
       window.addEventListener("mouseup", onPointerUp, { capture: true });
       el.addEventListener("scroll", onScroll, { passive: true });
       detachScrollerRef.current = () => {
+        if (scrollerElRef.current === el) scrollerElRef.current = null;
         if (inputFrame !== null) cancelAnimationFrame(inputFrame);
         followCtl.endInputFrame();
         el.removeEventListener("wheel", onWheel);
@@ -560,10 +705,21 @@ export function AgentTranscriptDialog({
   );
 
   useEffect(() => {
+    savedWaterfallStateRef.current = null;
     setSelectedSeq(null);
     setExpandedGroups(new Set());
     setJumpRequest(null);
+    setCollapseFocusRequest(null);
+    setFilesOpen(false);
   }, [task.id]);
+
+  useEffect(() => {
+    if (!open || purge) {
+      savedWaterfallStateRef.current = null;
+      setCollapseFocusRequest(null);
+      setFilesOpen(false);
+    }
+  }, [open, purge]);
 
   const { data: fetchedSteers = NO_STEERS } = useQuery({
     ...issueTimelineOptions(task.issue_id),
@@ -720,6 +876,8 @@ export function AgentTranscriptDialog({
   const handleSortDirectionChange = useCallback(
     (dir: TranscriptSortDirection) => {
       if (dir === sortDirection) return;
+      savedWaterfallStateRef.current = null;
+      setCollapseFocusRequest(null);
       setSortDirection(dir);
       virtuosoRef.current?.scrollTo({ top: 0 });
     },
@@ -793,58 +951,338 @@ export function AgentTranscriptDialog({
     return () => clearInterval(interval);
   }, [isLive, task.started_at, task.dispatched_at]);
 
-  const scrollToStep = useCallback(
-    (seq: number) => {
-      const index = displayRows.findIndex(
-        (row) => row.kind !== "steer" && (row.seq === seq || rowCalls(row).some((c) => c.seq === seq)),
-      );
-      if (index < 0) return false;
-      if (index > 0) followCtl.disengage();
-      virtuosoRef.current?.scrollToIndex({
-        index,
-        align: "center",
-        behavior: prefersReducedMotion() ? "auto" : "smooth",
-      });
-      return true;
-    },
-    [displayRows, followCtl],
-  );
+  const jumpTargetIndex = useMemo(() => {
+    if (!jumpRequest) return -1;
+    const { seq } = jumpRequest;
+    const index = displayRows.findIndex(
+      (row) => row.kind !== "steer" && (row.seq === seq || rowCalls(row).some((c) => c.seq === seq)),
+    );
+    if (index < 0) return -1;
+    const targetRow = displayRows[index]!;
+    if (targetRow.kind === "group" && !expandedGroups.has(targetRow.seq)) return -1;
+    return index;
+  }, [jumpRequest, displayRows, expandedGroups]);
+
+  const collapseTargetIndex = useMemo(() => {
+    if (!collapseFocusRequest) return -1;
+    const { seq } = collapseFocusRequest;
+    const index = displayRows.findIndex(
+      (row) => row.kind !== "steer" && (row.seq === seq || rowCalls(row).some((c) => c.seq === seq)),
+    );
+    if (index < 0) return -1;
+    const targetRow = displayRows[index]!;
+    if (targetRow.kind === "group" && !expandedGroups.has(targetRow.seq)) return -1;
+    return index;
+  }, [collapseFocusRequest, displayRows, expandedGroups]);
 
   // Execute a jump once the target row is rendered and its enclosing group is open.
   useEffect(() => {
-    if (!jumpRequest) return;
-    const { seq } = jumpRequest;
-    const targetRow = displayRows.find(
-      (row) => row.kind !== "steer" && (row.seq === seq || rowCalls(row).some((c) => c.seq === seq)),
-    );
-    if (!targetRow) return;
-    if (targetRow.kind === "group" && !expandedGroups.has(targetRow.seq)) return;
+    if (!jumpRequest || filesOpen || jumpTargetIndex < 0) return;
+    const { seq, behavior } = jumpRequest;
+    const effectiveBehavior: "auto" | "smooth" =
+      behavior ?? (prefersReducedMotion() ? "auto" : "smooth");
+    if (jumpTargetIndex > 0) followCtl.disengage();
 
-    scrollToStep(seq);
-    setJumpRequest(null);
-
-    const focusAndReveal = () => {
-      const trigger = rowTriggerRefs.current.get(seq);
-      if (!trigger) return false;
-      trigger.scrollIntoView?.({
-        block: "nearest",
-        behavior: prefersReducedMotion() ? "auto" : "smooth",
+    const immediateTrigger = rowTriggerRefs.current.get(seq);
+    let issuedScroll = false;
+    let scrolledIntoView = false;
+    if (immediateTrigger) {
+      const immediateScroller = scrollerElRef.current;
+      const noLayout =
+        !immediateScroller ||
+        (immediateScroller.getBoundingClientRect().height === 0 &&
+          immediateTrigger.getBoundingClientRect().height === 0);
+      virtuosoRef.current?.scrollToIndex({
+        index: jumpTargetIndex,
+        align: "center",
+        behavior: effectiveBehavior,
       });
-      trigger.focus({ preventScroll: true });
-      return true;
+      immediateTrigger.scrollIntoView?.({
+        block: "nearest",
+        behavior: effectiveBehavior,
+      });
+      immediateTrigger.focus({ preventScroll: true });
+      if (noLayout) {
+        setJumpRequest(null);
+        return;
+      }
+      issuedScroll = true;
+      scrolledIntoView = true;
+    }
+
+    const requiredStableFrames = prefersReducedMotion() ? 1 : 6;
+    let cancelled = false;
+    let frames = 0;
+    let fellBackToAuto = false;
+    let idleFrames = 0;
+    let stableFrames = 0;
+    let lastScrollTop = scrollerElRef.current?.scrollTop ?? 0;
+    let lastStableScrollTop = lastScrollTop;
+    let lastTriggerTop: number | null = null;
+    let abortScroller: HTMLElement | null = null;
+
+    const cleanup = () => {
+      cancelled = true;
+      if (jumpFrameRef.current !== null) {
+        cancelAnimationFrame(jumpFrameRef.current);
+        jumpFrameRef.current = null;
+      }
+      window.removeEventListener("keydown", handleUserScroll, true);
+      if (abortScroller) {
+        abortScroller.removeEventListener("wheel", handleUserScroll);
+        abortScroller.removeEventListener("touchstart", handleUserScroll);
+        abortScroller.removeEventListener("pointerdown", handleUserScroll);
+        abortScroller = null;
+      }
     };
 
-    if (jumpFrameRef.current !== null) {
-      cancelAnimationFrame(jumpFrameRef.current);
+    const handleUserScroll = () => {
+      cleanup();
+      setJumpRequest(null);
+    };
+
+    const attachUserListeners = () => {
+      const el = scrollerElRef.current;
+      if (!el || abortScroller === el) return;
+      if (abortScroller) {
+        abortScroller.removeEventListener("wheel", handleUserScroll);
+        abortScroller.removeEventListener("touchstart", handleUserScroll);
+        abortScroller.removeEventListener("pointerdown", handleUserScroll);
+      }
+      abortScroller = el;
+      el.addEventListener("wheel", handleUserScroll, { passive: true, once: true });
+      el.addEventListener("touchstart", handleUserScroll, { passive: true, once: true });
+      el.addEventListener("pointerdown", handleUserScroll, { passive: true, once: true });
+    };
+
+    const step = () => {
       jumpFrameRef.current = null;
-    }
-    if (!focusAndReveal()) {
-      jumpFrameRef.current = requestAnimationFrame(() => {
-        jumpFrameRef.current = null;
-        focusAndReveal();
-      });
-    }
-  }, [jumpRequest, displayRows, expandedGroups, scrollToStep]);
+      if (cancelled) return;
+      attachUserListeners();
+      const currentScroller = scrollerElRef.current;
+      const trigger = rowTriggerRefs.current.get(seq);
+      if (trigger && trigger.isConnected) {
+        // react-virtuoso keeps rows visibility:hidden until initialItemFinalLocationReached;
+        // focus() is a silent no-op until the list becomes visible.
+        if (document.activeElement !== trigger) {
+          trigger.focus({ preventScroll: true });
+        }
+        if (document.activeElement === trigger) {
+          if (!scrolledIntoView) {
+            scrolledIntoView = true;
+            trigger.scrollIntoView?.({
+              block: "nearest",
+              behavior: fellBackToAuto ? "auto" : effectiveBehavior,
+            });
+          }
+          const noLayout =
+            !currentScroller ||
+            (currentScroller.getBoundingClientRect().height === 0 &&
+              trigger.getBoundingClientRect().height === 0);
+          if (noLayout) {
+            cleanup();
+            setJumpRequest(null);
+            return;
+          }
+          const scrollTop = currentScroller.scrollTop;
+          const triggerTop = trigger.getBoundingClientRect().top;
+          const layoutStable =
+            Math.abs(scrollTop - lastStableScrollTop) < 0.5 &&
+            lastTriggerTop !== null &&
+            Math.abs(triggerTop - lastTriggerTop) < 0.5;
+          lastStableScrollTop = scrollTop;
+          lastTriggerTop = triggerTop;
+          if (layoutStable) {
+            stableFrames += 1;
+            if (stableFrames >= requiredStableFrames) {
+              cleanup();
+              setJumpRequest(null);
+              return;
+            }
+          } else {
+            stableFrames = 0;
+          }
+        } else {
+          stableFrames = 0;
+        }
+      } else {
+        stableFrames = 0;
+        lastTriggerTop = null;
+        scrolledIntoView = false;
+        const hasLayout = !currentScroller || currentScroller.clientHeight > 0;
+        if (!issuedScroll && hasLayout && virtuosoRef.current) {
+          issuedScroll = true;
+          lastScrollTop = currentScroller?.scrollTop ?? 0;
+          virtuosoRef.current.scrollToIndex({
+            index: jumpTargetIndex,
+            align: "center",
+            behavior: effectiveBehavior,
+          });
+        } else if (issuedScroll && hasLayout) {
+          const top = currentScroller?.scrollTop ?? lastScrollTop;
+          if (Math.abs(top - lastScrollTop) < 1) {
+            idleFrames += 1;
+          } else {
+            idleFrames = 0;
+            lastScrollTop = top;
+          }
+          if (idleFrames >= 6) {
+            idleFrames = 0;
+            fellBackToAuto = true;
+            virtuosoRef.current?.scrollToIndex({
+              index: jumpTargetIndex,
+              align: "center",
+              behavior: "auto",
+            });
+          }
+        }
+      }
+
+      if (++frames < 120) {
+        jumpFrameRef.current = requestAnimationFrame(step);
+      } else {
+        cleanup();
+        setJumpRequest(null);
+      }
+    };
+
+    window.addEventListener("keydown", handleUserScroll, true);
+    attachUserListeners();
+    jumpFrameRef.current = requestAnimationFrame(step);
+    return cleanup;
+  }, [jumpRequest, filesOpen, jumpTargetIndex, followCtl]);
+
+  // Keep the collapsed step scrolled into view and focused while PanelDisclosure
+  // exits and react-virtuoso re-measures surrounding row heights.
+  useEffect(() => {
+    if (!collapseFocusRequest || filesOpen || collapseTargetIndex < 0) return;
+    const { seq } = collapseFocusRequest;
+    const requiredStableFrames = prefersReducedMotion() ? 2 : 8;
+    let cancelled = false;
+    let frameId: number | null = null;
+    let frames = 0;
+    let lastScrollFrame = -4;
+    let stableFrames = 0;
+    let lastScrollTop = scrollerElRef.current?.scrollTop ?? 0;
+    let lastTriggerTop: number | null = null;
+    let abortScroller: HTMLElement | null = null;
+
+    const cleanup = () => {
+      cancelled = true;
+      if (frameId !== null) {
+        cancelAnimationFrame(frameId);
+        frameId = null;
+      }
+      window.removeEventListener("keydown", handleUserIntent, true);
+      if (abortScroller) {
+        abortScroller.removeEventListener("wheel", handleUserIntent);
+        abortScroller.removeEventListener("touchstart", handleUserIntent);
+        abortScroller.removeEventListener("pointerdown", handleUserIntent);
+        abortScroller = null;
+      }
+    };
+
+    const handleUserIntent = () => {
+      cleanup();
+      setCollapseFocusRequest(null);
+    };
+
+    const attachUserListeners = () => {
+      const el = scrollerElRef.current;
+      if (!el || abortScroller === el) return;
+      if (abortScroller) {
+        abortScroller.removeEventListener("wheel", handleUserIntent);
+        abortScroller.removeEventListener("touchstart", handleUserIntent);
+        abortScroller.removeEventListener("pointerdown", handleUserIntent);
+      }
+      abortScroller = el;
+      el.addEventListener("wheel", handleUserIntent, { passive: true, once: true });
+      el.addEventListener("touchstart", handleUserIntent, { passive: true, once: true });
+      el.addEventListener("pointerdown", handleUserIntent, { passive: true, once: true });
+    };
+
+    const isTriggerInScroller = (trigger: HTMLButtonElement) => {
+      const scroller = scrollerElRef.current;
+      if (!scroller) return true;
+      const sRect = scroller.getBoundingClientRect();
+      const tRect = trigger.getBoundingClientRect();
+      if (sRect.height === 0 && tRect.height === 0) return true;
+      return tRect.top >= sRect.top - 1 && tRect.bottom <= sRect.bottom + 1;
+    };
+
+    const hasExitingDetails = (trigger: HTMLButtonElement) => {
+      const rowEl = trigger.closest(`[data-step-row="${seq}"]`);
+      return !!rowEl && rowEl.childElementCount > 1;
+    };
+
+    const step = () => {
+      frameId = null;
+      if (cancelled) return;
+      attachUserListeners();
+
+      const trigger = rowTriggerRefs.current.get(seq);
+      const canScrollNow = frames - lastScrollFrame >= 4;
+      if (!trigger || !trigger.isConnected) {
+        stableFrames = 0;
+        lastTriggerTop = null;
+        if (canScrollNow) {
+          lastScrollFrame = frames;
+          if (collapseTargetIndex > 0) followCtl.disengage();
+          virtuosoRef.current?.scrollToIndex({
+            index: collapseTargetIndex,
+            align: "center",
+            behavior: "auto",
+          });
+        }
+      } else {
+        const inView = isTriggerInScroller(trigger);
+        if (!inView && canScrollNow) {
+          stableFrames = 0;
+          lastScrollFrame = frames;
+          if (collapseTargetIndex > 0) followCtl.disengage();
+          virtuosoRef.current?.scrollToIndex({
+            index: collapseTargetIndex,
+            align: "center",
+            behavior: "auto",
+          });
+          trigger.scrollIntoView?.({ block: "nearest", behavior: "auto" });
+        }
+        if (document.activeElement !== trigger) {
+          trigger.focus({ preventScroll: true });
+        }
+        const scrollTop = scrollerElRef.current?.scrollTop ?? 0;
+        const triggerTop = trigger.getBoundingClientRect().top;
+        const layoutStable =
+          Math.abs(scrollTop - lastScrollTop) < 0.5 &&
+          (lastTriggerTop === null || Math.abs(triggerTop - lastTriggerTop) < 0.5);
+        lastScrollTop = scrollTop;
+        lastTriggerTop = triggerTop;
+
+        if (document.activeElement === trigger && inView && !hasExitingDetails(trigger) && layoutStable) {
+          stableFrames += 1;
+          if (stableFrames >= requiredStableFrames) {
+            cleanup();
+            setCollapseFocusRequest(null);
+            return;
+          }
+        } else {
+          stableFrames = 0;
+        }
+      }
+
+      if (++frames < 90) {
+        frameId = requestAnimationFrame(step);
+      } else {
+        cleanup();
+        setCollapseFocusRequest(null);
+      }
+    };
+
+    window.addEventListener("keydown", handleUserIntent, true);
+    attachUserListeners();
+    frameId = requestAnimationFrame(step);
+    return cleanup;
+  }, [collapseFocusRequest, filesOpen, collapseTargetIndex, followCtl]);
 
   const handleJumpToSlowest = useCallback(() => {
     if (!slowestMatch) return;
@@ -869,8 +1307,16 @@ export function AgentTranscriptDialog({
         return next;
       });
     }
+    savedWaterfallStateRef.current = null;
+    setCollapseFocusRequest(null);
+    const comingFromFiles = filesOpen;
+    setFilesOpen(false);
     setSelectedSeq(targetSeq);
-    setJumpRequest((prev) => ({ seq: targetSeq, nonce: (prev?.nonce ?? 0) + 1 }));
+    setJumpRequest((prev) => ({
+      seq: targetSeq,
+      nonce: (prev?.nonce ?? 0) + 1,
+      behavior: comingFromFiles ? "auto" : undefined,
+    }));
   }, [
     slowestMatch,
     filteredSteps,
@@ -879,34 +1325,78 @@ export function AgentTranscriptDialog({
     activeFilterKeys,
     clearFilters,
     transcriptSteps,
+    filesOpen,
   ]);
 
   const handleToggleSelect = useCallback((seq: number) => {
+    setCollapseFocusRequest(null);
     setSelectedSeq((prev) => (prev === seq ? null : seq));
   }, []);
 
+  const captureWaterfallScroll = useCallback(() => {
+    const entry: { epoch: string; snapshot?: StateSnapshot; scrollTop: number } = {
+      epoch: listEpoch,
+      scrollTop: scrollerElRef.current?.scrollTop ?? 0,
+    };
+    savedWaterfallStateRef.current = entry;
+    virtuosoRef.current?.getState((state) => {
+      entry.snapshot = state;
+    });
+  }, [listEpoch]);
+
+  const handleCloseFiles = useCallback(() => {
+    setFilesOpen(false);
+    fileChipRef.current?.focus();
+  }, []);
+
+  const handleToggleFiles = useCallback(() => {
+    if (filesOpen) {
+      handleCloseFiles();
+      return;
+    }
+    captureWaterfallScroll();
+    setJumpRequest(null);
+    setCollapseFocusRequest(null);
+    setFilesOpen(true);
+  }, [filesOpen, handleCloseFiles, captureWaterfallScroll]);
+
   const handleCloseInlineDetails = useCallback((seq: number) => {
+    savedWaterfallStateRef.current = null;
     setSelectedSeq(null);
-    rowTriggerRefs.current.get(seq)?.focus();
+    const trigger = rowTriggerRefs.current.get(seq);
+    if (trigger) {
+      trigger.focus({ preventScroll: true });
+    }
+    setCollapseFocusRequest((prev) => ({
+      seq,
+      nonce: (prev?.nonce ?? 0) + 1,
+    }));
   }, []);
 
   const handleDialogOpenChange = useCallback<
     NonNullable<ComponentProps<typeof Dialog>["onOpenChange"]>
   >(
     (nextOpen, details) => {
-      if (
-        !nextOpen &&
-        details.reason === "escape-key" &&
-        selectedSeq !== null &&
-        !confirmPurge
-      ) {
-        details.cancel();
-        handleCloseInlineDetails(selectedSeq);
-        return;
+      if (!nextOpen && details.reason === "escape-key" && !confirmPurge) {
+        if (filesOpen && dismissActiveComposerRef.current?.()) {
+          details.cancel();
+          return;
+        }
+        if (filesOpen) {
+          details.cancel();
+          handleCloseFiles();
+          return;
+        }
+        if (selectedSeq !== null) {
+          details.cancel();
+          handleCloseInlineDetails(selectedSeq);
+          return;
+        }
       }
+      if (!nextOpen) setFilesOpen(false);
       onOpenChange(nextOpen);
     },
-    [selectedSeq, confirmPurge, handleCloseInlineDetails, onOpenChange],
+    [filesOpen, selectedSeq, confirmPurge, handleCloseFiles, handleCloseInlineDetails, onOpenChange],
   );
 
   const handleCopyWorkdir = useCallback(() => {
@@ -1158,8 +1648,10 @@ export function AgentTranscriptDialog({
     !!completedLabel ||
     !!usage;
 
+  const activeFileEntry = fileEntry.variant === "hidden" ? null : fileEntry;
+  const showFileCell = activeFileEntry !== null;
   const hasInlineOutcome =
-    !toolDetailsHidden && (Boolean(outcome) || Boolean(task.branch_name));
+    (!toolDetailsHidden && outcome.commandCount > 0) || Boolean(task.branch_name);
 
   const waterfallVars = {
     "--twf-offset": `${offsetChars}ch`,
@@ -1372,10 +1864,25 @@ export function AgentTranscriptDialog({
           </div>
         </header>
 
-        {/* ── Layer 2: 3-cell summary stats strip ─────────────────────── */}
-        <dl className="grid shrink-0 grid-cols-1 divide-y divide-border border-b border-border sm:grid-cols-[1fr_1.15fr_1.35fr] sm:divide-x sm:divide-y-0">
+        {/* ── Layer 2: Summary stats strip (3 cells, or 4 with file changes) ─ */}
+        <dl
+          data-testid="transcript-summary-strip"
+          className={cn(
+            "grid shrink-0 border-b border-border",
+            showFileCell
+              ? "grid-cols-2 lg:grid-cols-[1fr_1.1fr_1.25fr_minmax(11rem,0.95fr)]"
+              : "grid-cols-1 divide-y divide-border sm:grid-cols-[1fr_1.15fr_1.35fr] sm:divide-x sm:divide-y-0",
+          )}
+        >
           {/* Cell 1: Duration + model/tools split */}
-          <div className="min-w-0 px-4 py-3 sm:px-5">
+          <div
+            className={cn(
+              "min-w-0",
+              showFileCell
+                ? "border-b border-r border-border px-3 py-2 sm:px-4 sm:py-3 lg:border-b-0 lg:px-5"
+                : "px-4 py-3 sm:px-5",
+            )}
+          >
             <dt className="text-micro font-medium text-muted-foreground">
               {t(($) => $.transcript.stat_duration)}
             </dt>
@@ -1399,7 +1906,12 @@ export function AgentTranscriptDialog({
 
           {/* Cell 2: Cost & tokens */}
           <div
-            className="min-w-0 px-4 py-3 sm:px-5"
+            className={cn(
+              "min-w-0",
+              showFileCell
+                ? "border-b border-border px-3 py-2 sm:px-4 sm:py-3 lg:border-b-0 lg:border-r lg:px-5"
+                : "px-4 py-3 sm:px-5",
+            )}
             title={usage ? t(($) => $.transcript.usage_chip_title) : undefined}
           >
             <dt className="text-micro font-medium text-muted-foreground">
@@ -1431,7 +1943,14 @@ export function AgentTranscriptDialog({
           </div>
 
           {/* Cell 3: Slowest step (one-click jump & expand) */}
-          <div className="min-w-0 px-4 py-3 sm:px-5">
+          <div
+            className={cn(
+              "min-w-0",
+              showFileCell
+                ? "border-r border-border px-3 py-2 sm:px-4 sm:py-3 lg:px-5"
+                : "px-4 py-3 sm:px-5",
+            )}
+          >
             <dt className="text-micro font-medium text-muted-foreground">
               {t(($) => $.transcript.stat_slowest)}
             </dt>
@@ -1459,8 +1978,146 @@ export function AgentTranscriptDialog({
               )}
             </dd>
           </div>
+
+          {/* Cell 4: File changes entry (visible on all viewports) */}
+          {activeFileEntry && (
+            <div
+              data-testid="transcript-file-changes-cell"
+              className="min-w-0 px-3 py-2 sm:px-4 sm:py-3 lg:px-5"
+            >
+              <dt className="text-micro font-medium text-muted-foreground">
+                {t(($) => $.transcript.stat_files)}
+              </dt>
+              <dd className="mt-0.5 flex min-w-0 items-center">
+                <Tooltip
+                  onOpenChange={(_open, details) => {
+                    if (details.reason === "escape-key") details.allowPropagation();
+                  }}
+                >
+                  <TooltipTrigger
+                    render={
+                      <button
+                        ref={fileChipRef}
+                        type="button"
+                        data-testid="transcript-file-changes-chip"
+                        className={cn(
+                          "inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-md border bg-surface px-2 py-0.5 text-caption transition-colors outline-none hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-ring",
+                          activeFileEntry.variant === "muted" &&
+                            "border-transparent bg-transparent px-1 font-normal text-muted-foreground hover:bg-muted/60",
+                          activeFileEntry.variant === "locked" && "text-muted-foreground",
+                          filesOpen &&
+                            "border-brand bg-brand/10 text-foreground hover:bg-brand/15",
+                        )}
+                        aria-pressed={filesOpen}
+                        onClick={handleToggleFiles}
+                      >
+                        {activeFileEntry.variant === "locked" ? (
+                          <Lock aria-hidden className="h-3 w-3 shrink-0" />
+                        ) : activeFileEntry.variant === "solid" ? (
+                          activeFileEntry.collecting ? (
+                            <Loader2
+                              aria-hidden
+                              data-testid="file-entry-collecting-spinner"
+                              className="h-3 w-3 shrink-0 animate-spin motion-reduce:animate-none text-muted-foreground"
+                            />
+                          ) : (
+                            <FilePen
+                              aria-hidden
+                              className="h-3 w-3 shrink-0 text-muted-foreground"
+                            />
+                          )
+                        ) : (
+                          <FileX aria-hidden className="h-3 w-3 shrink-0" />
+                        )}
+                        {activeFileEntry.variant === "locked" ? (
+                          <span className="min-w-0 truncate">
+                            {t(($) => $.transcript.outcome_files, { count: activeFileEntry.filesCount })}
+                            {" · "}
+                            {t(($) => $.transcript.tool_details_hidden_value)}
+                          </span>
+                        ) : activeFileEntry.variant === "muted" ? (
+                          <span className="min-w-0 truncate">{activeFileEntry.label}</span>
+                        ) : activeFileEntry.collecting || activeFileEntry.partial ? (
+                          <span className="min-w-0 truncate font-medium">
+                            {t(($) => $.transcript.files_title)}
+                          </span>
+                        ) : (
+                          <>
+                            <span className="min-w-0 truncate font-medium">
+                              {t(($) => $.transcript.outcome_files, {
+                                count: activeFileEntry.filesCount,
+                              })}
+                            </span>
+                            {activeFileEntry.stats && activeFileEntry.stats.added > 0 && (
+                              <span className="shrink-0 tabular-nums text-success">
+                                +{activeFileEntry.stats.added}
+                              </span>
+                            )}
+                            {activeFileEntry.stats && activeFileEntry.stats.removed > 0 && (
+                              <span className="shrink-0 tabular-nums text-destructive">
+                                −{activeFileEntry.stats.removed}
+                              </span>
+                            )}
+                          </>
+                        )}
+                        {activeFileEntry.variant === "solid" && activeFileEntry.partial && (
+                          <AlertTriangle
+                            aria-hidden
+                            data-testid="file-entry-partial-badge"
+                            className="h-3 w-3 shrink-0 text-warning"
+                          />
+                        )}
+                      </button>
+                    }
+                  />
+                  <TooltipContent>
+                    {activeFileEntry.variant === "locked"
+                      ? t(($) => $.transcript.files_hidden_body, {
+                          agent: agentName || agentInfo?.name || "",
+                        })
+                      : activeFileEntry.variant === "muted"
+                        ? activeFileEntry.tooltip
+                        : activeFileEntry.collecting
+                          ? t(($) => $.transcript.net_collecting)
+                          : activeFileEntry.partial
+                            ? t(($) => $.transcript.net_partial)
+                            : filesOpen
+                              ? t(($) => $.transcript.files_chip_close)
+                              : t(($) => $.transcript.files_chip_open)}
+                  </TooltipContent>
+                </Tooltip>
+              </dd>
+            </div>
+          )}
         </dl>
 
+        {filesOpen ? (
+          <RunAnnotationsScope
+            target={annotationTarget}
+            multiRoot={(firstChangesPage?.roots.length ?? 0) > 1}
+            onViewReply={viewReply}
+            dismissComposerRef={dismissActiveComposerRef}
+          >
+          {(annotationsValue) => (<>
+          <RunFileDiffView
+            taskId={task.id}
+            agentName={displayAgentName}
+            workdir={workdirCopyTarget?.path}
+            runtime={runtimeInfo?.id === task.runtime_id ? runtimeInfo : null}
+            onBack={handleCloseFiles}
+          />
+          {annotationsValue ? (
+            <RunAnnotationBar
+              value={annotationsValue}
+              narrow={isMobile}
+              sourceChanged={annotationSourceChanged}
+              onGoToReply={goToReply}
+            />
+          ) : null}
+          </>)}
+          </RunAnnotationsScope>
+        ) : (
+        <>
         {/* ── Optional header slot (e.g. webhook payload preview) ──────── */}
         {headerSlot && (
           <div className="shrink-0 border-b border-border bg-muted/20 px-4 py-3">
@@ -1483,35 +2140,17 @@ export function AgentTranscriptDialog({
 
           {hasInlineOutcome && (
             <div className="hidden min-w-0 flex-1 items-center gap-2 overflow-hidden text-caption text-muted-foreground md:flex">
-              {outcome && outcome.paths.length > 0 && (
-                <span
-                  className="inline-flex shrink-0 items-center gap-1.5"
-                  title={outcome.paths.join("\n")}
-                >
-                  <FilePen aria-hidden className="h-3 w-3 text-faint-foreground" />
-                  <span>{t(($) => $.transcript.outcome_files, { count: outcome.paths.length })}</span>
-                  {outcome.addedLines > 0 && (
-                    <span className="tabular-nums text-success">+{outcome.addedLines}</span>
-                  )}
-                  {outcome.removedLines > 0 && (
-                    <span className="tabular-nums text-destructive">−{outcome.removedLines}</span>
-                  )}
-                </span>
-              )}
-              {outcome && outcome.commandCount > 0 && (
-                <>
-                  {outcome.paths.length > 0 && <FactDot />}
-                  <span className="inline-flex shrink-0 items-center gap-1">
-                    <Terminal aria-hidden className="h-3 w-3 text-faint-foreground" />
-                    <span>
-                      {t(($) => $.transcript.outcome_commands, { count: outcome.commandCount })}
-                    </span>
+              {!toolDetailsHidden && outcome.commandCount > 0 && (
+                <span className="inline-flex shrink-0 items-center gap-1">
+                  <Terminal aria-hidden className="h-3 w-3 text-faint-foreground" />
+                  <span>
+                    {t(($) => $.transcript.outcome_commands, { count: outcome.commandCount })}
                   </span>
-                </>
+                </span>
               )}
               {task.branch_name && (
                 <>
-                  {outcome && <FactDot />}
+                  {!toolDetailsHidden && outcome.commandCount > 0 && <FactDot />}
                   <span className="inline-flex min-w-0 items-center gap-1" title={task.branch_name}>
                     <GitBranch aria-hidden className="h-3 w-3 shrink-0 text-faint-foreground" />
                     <span className="truncate font-mono text-micro">{task.branch_name}</span>
@@ -1714,17 +2353,34 @@ export function AgentTranscriptDialog({
                 )}
               </div>
             ) : (
+              (() => {
+                const restorableWaterfallState =
+                  jumpTargetIndex < 0 && savedWaterfallStateRef.current?.epoch === listEpoch
+                    ? savedWaterfallStateRef.current
+                    : null;
+                const virtuosoInitialProps = restorableWaterfallState?.snapshot
+                  ? { restoreStateFrom: restorableWaterfallState.snapshot }
+                  : restorableWaterfallState && restorableWaterfallState.scrollTop > 0
+                    ? {
+                        initialScrollTop: restorableWaterfallState.scrollTop,
+                        initialTopMostItemIndex: 0 as const,
+                      }
+                    : {
+                        initialTopMostItemIndex:
+                          jumpTargetIndex >= 0
+                            ? { index: jumpTargetIndex, align: "center" as const }
+                            : isLive && sortDirection !== "newest_first"
+                              ? { index: "LAST" as const, align: "end" as const }
+                              : (0 as const),
+                      };
+                return (
               <Virtuoso
                 key={listEpoch}
                 ref={virtuosoRef}
                 style={{ height: "100%" }}
                 data={displayRows}
                 firstItemIndex={firstItemIndex}
-                initialTopMostItemIndex={
-                  isLive && sortDirection !== "newest_first"
-                    ? { index: "LAST", align: "end" }
-                    : 0
-                }
+                {...virtuosoInitialProps}
                 followOutput={transcriptFollowOutput}
                 atBottomThreshold={FOLLOW_EDGE_THRESHOLD}
                 atBottomStateChange={setChronoAtBottom}
@@ -1754,9 +2410,13 @@ export function AgentTranscriptDialog({
                   />
                 )}
               />
+                );
+              })()
             )}
           </div>
         </div>
+        </>
+        )}
 
         <AlertDialog open={confirmPurge} onOpenChange={(next) => !purging && setConfirmPurge(next)}>
           <AlertDialogContent className="sm:max-w-md">
@@ -1786,6 +2446,18 @@ const TRANSCRIPT_PROVIDER_LABELS: Record<string, string> = {
 function transcriptProviderLabel(provider: string): string {
   return TRANSCRIPT_PROVIDER_LABELS[provider.toLowerCase()] ?? providerDisplayName(provider);
 }
+
+type FileEntryState =
+  | { variant: "hidden" }
+  | { variant: "locked"; filesCount: number }
+  | {
+      variant: "solid";
+      collecting: boolean;
+      partial: boolean;
+      filesCount: number;
+      stats?: { added: number; removed: number };
+    }
+  | { variant: "muted"; label: ReactNode; tooltip: ReactNode };
 
 function FactDot() {
   return (

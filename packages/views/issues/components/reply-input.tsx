@@ -42,6 +42,8 @@ import { useCommentUploads } from "./use-comment-uploads";
 import { useIsGuest } from "@multica/core/permissions";
 import { useCurrentWorkspace } from "@multica/core/paths";
 import { useQuickActionMenu } from "../hooks/use-quick-action-menu";
+import { registerReplyFocus } from "./composer-focus";
+import { useDraftSentElsewhere } from "./use-draft-sent-elsewhere";
 
 // Types
 
@@ -156,6 +158,12 @@ function ReplyInput({
     steerByDefault,
     resetKey: `${issueId}:${previewParentId}`,
   });
+  useDraftSentElsewhere(draftKey, editorRef, () => {
+    editorRef.current?.clearContent();
+    setContent("");
+    setIsEmpty(true);
+    resetRecipients();
+  });
   const stopRunsBeforeSend = useStopRunsBeforeSend(issueId);
   // A pending annotation note previews recipients while the reply itself is
   // still empty, so the chip row can render under the one-line placeholder.
@@ -198,6 +206,10 @@ function ReplyInput({
     previewContent,
   });
   useImperativeHandle(handleRef, () => ({ focus: () => lazy.activate() }), [lazy]);
+  useEffect(() => (draftKey ? registerReplyFocus(draftKey, () => {
+    activateRef.current();
+    composerRef.current?.scrollIntoView({ block: "center" });
+  }) : undefined), [draftKey]);
   const { isDragOver, dropZoneProps } = useFileDropZone({
     onDrop: lazy.uploadOrQueue,
   });

@@ -41,6 +41,14 @@ describe("plainTriggerSummary", () => {
     );
   });
 
+  it("reads an annotated reply's location line as plain text", () => {
+    expect(
+      plainTriggerSummary("**src/api/client&#46;ts** · lines 6–7 &#40;after&#41; · run 3f35e5f2\n\n> const res &#61; await", IMAGE),
+    ).toBe("src/api/client.ts · lines 6–7 (after) · run 3f35e5f2 > const res = await");
+    expect(plainTriggerSummary("a&#x2E;b and &#0; and &#xD800; stay", IMAGE)).toBe("a.b and &#0; and &#xD800; stay");
+    expect(plainTriggerSummary("2 * 3 * 4 and snake_case_name", IMAGE)).toBe("2 * 3 * 4 and snake_case_name");
+  });
+
   it("collapses whitespace into one line", () => {
     expect(plainTriggerSummary("  first   line\n\nsecond ", IMAGE)).toBe("first line second");
   });
