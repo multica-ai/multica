@@ -1,17 +1,17 @@
 "use client";
 
-import { useCallback } from "react";
-import { useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { useCallback, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { errorCode } from "@multica/core/api";
-import {
-  NO_PROJECT_ORDER_ID,
-  NO_PROJECT_SIDEBAR_SOURCE,
-  projectSidebarSource,
-} from "@multica/core/issues/sidebar-list";
-import { issueKeys } from "@multica/core/issues/queries";
+import { NO_PROJECT_ORDER_ID } from "@multica/core/issues/sidebar-list";
 import { useUpdateIssue, type UpdateIssueMutationInput } from "@multica/core/issues/mutations";
-import type { Issue, ListIssuesResponse } from "@multica/core/types";
+import {
+  projectMoveMayHandOff,
+  resolveProjectWorkflow,
+  useIssueWorkflows,
+} from "@multica/core/issue-workflows";
+import type { Issue, Project } from "@multica/core/types";
 import { useT } from "../../i18n";
 import {
   captureSingleIssueUndoSnapshot,
@@ -51,33 +51,6 @@ export function parseSidebarIssueTargetId(id: string): string | null | undefined
   return key === NO_PROJECT_ORDER_ID ? null : key;
 }
 
-/** A candidate drop target's measured sidebar rectangle. */
-export interface SidebarIssueTargetZone {
-  id: string;
-  top: number;
-  bottom: number;
-}
-
-/**
- * Which target owns the sidebar's vertical space at `y`. A target's zone
- * runs from its row's top edge to the next target's top edge, so hovering
- * over a project's own issue rows or the gaps below its row still files
- * into that project — not only the row itself. The last target owns just
- * its row. `null` above the first or below the last target, where nothing
- * is under the pointer.
- */
-export function sidebarIssueTargetZoneAt(y: number, zones: SidebarIssueTargetZone[]): string | null {
-  const sorted = [...zones].sort((a, b) => a.top - b.top);
-  for (let i = 0; i < sorted.length; i++) {
-    const zone = sorted[i];
-    if (!zone) continue;
-    const next = sorted[i + 1];
-    const zoneEnd = next ? next.top : zone.bottom;
-    if (y >= zone.top && y < zoneEnd) return zone.id;
-  }
-  return null;
-}
-
 /**
  * The issue and target project a drop within the projects section resolves
  * to. `null` when the drop is not a sidebar issue landing on another
@@ -97,54 +70,46 @@ export function resolveSidebarIssueDrop(
   return { issue, targetProjectId };
 }
 
-/**
- * The issue to anchor an "append at the end" move to: the highest-positioned
- * loaded issue of the target sidebar source, excluding the moved one. The
- * sidebar loads a first page, so this is the end of what the viewer sees; a
- * target with nothing loaded yields `null`, and the move then keeps the
- * issue's position (the server derives none without anchors).
- */
-export function lastVisibleSidebarIssueId(
-  qc: QueryClient,
-  wsId: string,
-  source: string,
-  excludeIssueId: string,
-): string | null {
-  const prefix = issueKeys.sidebarAll(wsId);
-  let best: { id: string; position: number } | null = null;
-  for (const [key, data] of qc.getQueriesData<ListIssuesResponse>({ queryKey: prefix })) {
-    if (key[prefix.length] !== source) continue;
-    for (const issue of data?.issues ?? []) {
-      if (issue.id === excludeIssueId) continue;
-      if (!best || issue.position > best.position) best = { id: issue.id, position: issue.position };
-    }
-  }
-  return best?.id ?? null;
+/** The handoff a drop must confirm before it writes: the target project's
+ *  workflow hands off the column the issue lands on, like a status change
+ *  would. `cancel` writes nothing; `confirm` moves through the regular issue
+ *  update, entering the target column. */
+export interface SidebarIssueHandoff {
+  issue: Issue;
+  project: Project;
+  confirm: (options: { stopPreviousRuns: boolean }) => void;
+  cancel: () => void;
 }
 
 /**
  * File an issue into another project from the sidebar tree: the same write,
- * undo entry and error toasts a board drag's move goes through. The issue
- * appends after the target's last visible issue; with nothing loaded the
- * project change alone is the move.
+ * undo entry and error toasts a board drag's move goes through. The update
+ * changes only the project — no positional anchor, so the issue keeps its
+ * manual order — except a confirmed workflow handoff, which enters the
+ * target's column. When the target's workflow hands off, the caller shows
+ * the same confirmation dialog the issue page's project picker does.
  */
-export function useMoveIssueToProject(wsId: string) {
+export function useMoveIssueToProject(wsId: string, projects: readonly Project[]) {
   const qc = useQueryClient();
   const updateIssue = useUpdateIssue();
-  const { t } = useT("issues");
-  return useCallback(
-    (issue: Issue, targetProjectId: string | null) => {
-      const source =
-        targetProjectId === null ? NO_PROJECT_SIDEBAR_SOURCE : projectSidebarSource(targetProjectId);
+  const { t: tIssues } = useT("issues");
+  const { t: tProjects } = useT("projects");
+  const { workflows } = useIssueWorkflows(wsId);
+  const [pending, setPending] = useState<{ issue: Issue; project: Project } | null>(null);
+
+  const perform = useCallback(
+    (
+      issue: Issue,
+      targetProjectId: string | null,
+      options: { enterWorkflowStep?: boolean; stopPreviousRuns?: boolean } = {},
+    ) => {
       const input: UpdateIssueMutationInput = {
         id: issue.id,
         project_id: targetProjectId,
-        move_intent: {
-          before_id: lastVisibleSidebarIssueId(qc, wsId, source, issue.id),
-          after_id: null,
-        },
+        ...(options.enterWorkflowStep ? { enter_workflow_step: true } : {}),
+        ...(options.stopPreviousRuns ? { stop_previous_assignee_runs: true } : {}),
       };
-      const { id: _id, move_intent: _moveIntent, ...undoUpdates } = input;
+      const { id: _id, ...undoUpdates } = input;
       const undoSnapshot = captureSingleIssueUndoSnapshot(qc, wsId, issue.id, undoUpdates, {
         isMove: true,
         fallbackIssue: issue,
@@ -158,23 +123,47 @@ export function useMoveIssueToProject(wsId: string) {
                 qc,
                 wsId,
                 snapshot: undoSnapshot,
-                message: t(($) => $.undo.issue_moved),
-                undoLabel: t(($) => $.undo.action),
-                undoFailedMessage: t(($) => $.undo.failed),
+                message: tIssues(($) => $.undo.issue_moved),
+                undoLabel: tIssues(($) => $.undo.action),
+                undoFailedMessage: tIssues(($) => $.undo.failed),
               });
             }
           },
           (err: unknown) => {
             toast.error(
               errorCode(err) === "revision_conflict"
-                ? t(($) => $.revision.conflict)
+                ? tIssues(($) => $.revision.conflict)
                 : err instanceof Error && err.message
                   ? err.message
-                  : t(($) => $.detail.move_issue_failed),
+                  : tProjects(($) => $.detail.toast_move_issue_failed),
             );
           },
         );
     },
-    [qc, updateIssue, t, wsId],
+    [qc, updateIssue, tIssues, tProjects, wsId],
   );
+
+  const move = useCallback(
+    (issue: Issue, targetProjectId: string | null) => {
+      const target = targetProjectId ? projects.find((p) => p.id === targetProjectId) : undefined;
+      if (target && projectMoveMayHandOff(resolveProjectWorkflow(workflows, target), issue.status)) {
+        setPending({ issue, project: target });
+        return;
+      }
+      perform(issue, targetProjectId);
+    },
+    [projects, workflows, perform],
+  );
+
+  const confirmHandoff = useCallback(
+    ({ stopPreviousRuns }: { stopPreviousRuns: boolean }) => {
+      const next = pending;
+      setPending(null);
+      if (next) perform(next.issue, next.project.id, { enterWorkflowStep: true, stopPreviousRuns });
+    },
+    [pending, perform],
+  );
+  const cancelHandoff = useCallback(() => setPending(null), []);
+
+  return { move, pendingHandoff: pending, confirmHandoff, cancelHandoff };
 }

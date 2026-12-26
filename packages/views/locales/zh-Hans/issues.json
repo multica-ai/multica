@@ -686,8 +686,7 @@
     "task_tree_summary": "共 {{nodes}} · {{levels}}",
     "task_tree_loaded_announcement_other": "任务树已加载，共 {{count}} 个任务",
     "task_tree_collapse_other": "折叠 {{identifier}} 的 {{count}} 个子任务",
-    "task_tree_expand_other": "展开 {{identifier}} 的 {{count}} 个子任务",
-    "move_issue_failed": "无法移动任务"
+    "task_tree_expand_other": "展开 {{identifier}} 的 {{count}} 个子任务"
   },
   "timeline": {
     "loading": "加载中...",

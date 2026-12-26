@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { QueryClient, QueryClientProvider, QueryObserver } from "@tanstack/react-query";
 import { act, fireEvent, renderHook, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DragEndEvent } from "@dnd-kit/core";
 import type { IssueViewPreference } from "@multica/core/api/schemas";
@@ -24,6 +25,7 @@ import type { SidebarFolder } from "@multica/core/projects/folder-tree";
 import type { Project } from "@multica/core/types";
 import { DropdownMenuItem } from "@multica/ui/components/ui/dropdown-menu";
 import { renderWithI18n } from "../../test/i18n";
+import { IssueContextMenuProvider } from "../../issues/actions";
 import { registerProjectFoldersExtension, type ProjectFolders } from "../../extensions";
 import { issueKeys } from "@multica/core/issues/queries";
 import { useSidebarKeptStore } from "@multica/core/issues/stores/sidebar-kept-store";
@@ -50,6 +52,74 @@ vi.mock("@dnd-kit/core", async (importOriginal) => {
     DndContext: (props: React.ComponentProps<typeof actual.DndContext>) => {
       dnd.onDragEnd = props.onDragEnd;
       return <actual.DndContext {...props} />;
+    },
+  };
+});
+
+const updateIssueMutate = vi.hoisted(() => vi.fn(async () => ({})));
+vi.mock("@multica/core/issues/mutations", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@multica/core/issues/mutations")>()),
+  useUpdateIssue: () => ({ mutateAsync: updateIssueMutate }),
+}));
+
+const workflowState = vi.hoisted(() => ({ workflows: [] as never[] }));
+vi.mock("@multica/core/issue-workflows", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@multica/core/issue-workflows")>()),
+  useIssueWorkflows: () => ({ workflows: workflowState.workflows }),
+}));
+
+vi.mock("../../workflows/handoff-confirm-dialog", () => ({
+  WorkflowHandoffConfirmDialog: ({
+    issue,
+    onCancel,
+    onConfirm,
+  }: {
+    issue: { identifier: string } | null;
+    onCancel: () => void;
+    onConfirm: (options: { stopPreviousRuns: boolean }) => void;
+  }) =>
+    issue ? (
+      <div role="dialog">
+        <span>{issue.identifier}</span>
+        <button type="button" onClick={onCancel}>
+          Cancel handoff
+        </button>
+        <button type="button" onClick={() => onConfirm({ stopPreviousRuns: false })}>
+          Confirm handoff
+        </button>
+      </div>
+    ) : null,
+}));
+
+const dragIssueState = vi.hoisted(() => ({ issue: null as import("@multica/core/types").Issue | null }));
+
+vi.mock("./sidebar-tree", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./sidebar-tree")>();
+  return {
+    ...actual,
+    // The pointer-pipeline tests need a draggable issue row inside the
+    // projects tree without wiring the sidebar issue queries; one row under
+    // each project's disclosed list is enough to exercise the drag. Without
+    // a staged issue the sidebar's list mounts as its bare shell, which is
+    // all the other tests look at.
+    SidebarIssueList: (props: { source: string }) => {
+      const issue = dragIssueState.issue;
+      if (!issue) return <ul data-sidebar-list={props.source} />;
+      return (
+        <ul data-sidebar-list={props.source}>
+          <actual.SidebarDraggableIssueRow
+            wsId="ws-1"
+            issue={issue}
+            href="#"
+            active={false}
+            locating={false}
+            statusColor={null}
+            statusIcon={null}
+            statusLabel="Todo"
+            onKeyDown={() => {}}
+          />
+        </ul>
+      );
     },
   };
 });
@@ -138,7 +208,7 @@ function renderSection(
   projects = PROJECTS,
   projectSettings: Partial<SidebarProjectSettings> = {},
   order: string[] = ["p9"],
-) {
+): QueryClient {
   const qc = new QueryClient({ defaultOptions: { queries: { enabled: false, retry: false } } });
   qc.setQueryData(issueTableFacetsOptions("ws-1", noProjectCountRequest([])).queryKey, {
     query_fingerprint: "",
@@ -155,19 +225,22 @@ function renderSection(
   );
   renderWithI18n(
     <QueryClientProvider client={qc}>
-      <ProjectsSection
-        wsId="ws-1"
-        userId="u1"
-        pathname="/acme/issues"
-        projects={projects}
-        totalProjects={4}
-        plainRowsLit
-        activeIssueId={null}
-        litSource={null}
-        locatedSource={null}
-      />
+      <IssueContextMenuProvider variant="sidebar">
+        <ProjectsSection
+          wsId="ws-1"
+          userId="u1"
+          pathname="/acme/issues"
+          projects={projects}
+          totalProjects={4}
+          plainRowsLit
+          activeIssueId={null}
+          litSource={null}
+          locatedSource={null}
+        />
+      </IssueContextMenuProvider>
     </QueryClientProvider>,
   );
+  return qc;
 }
 
 const rowNames = () =>
@@ -425,6 +498,186 @@ describe("ProjectsSection", () => {
     renderSection();
     fireEvent.click(screen.getByRole("button", { name: "Projects" }));
     expect(useSidebarTreeStore.getState().projectsCollapsed).toBe(true);
+  });
+
+  // The regression runs the real pointer pipeline: a pointerdown on the
+  // staged issue row, a pointermove past dnd-kit's activation distance, and
+  // a release — the collision detector's answer decides whether the move
+  // request is sent.
+  describe("sidebar issue drag", () => {
+    const dragIssue = (projectId: string | null): Issue =>
+      ({
+        id: "i7",
+        workspace_id: "ws-1",
+        number: 7,
+        identifier: "MUL-7",
+        title: "Drag me",
+        description: null,
+        status: "todo",
+        priority: "none",
+        assignee_type: null,
+        assignee_id: null,
+        creator_type: "member",
+        creator_id: "user-1",
+        parent_issue_id: null,
+        project_id: projectId,
+        position: 1,
+        stage: null,
+        start_date: null,
+        due_date: null,
+        metadata: {},
+        properties: {},
+        labels: [],
+        created_at: "2026-01-01T00:00:00Z",
+        updated_at: "2026-01-01T00:00:00Z",
+      }) as Issue;
+
+    const rect = (y: number, height: number): DOMRect =>
+      ({
+        x: 0,
+        y,
+        width: 220,
+        height,
+        top: y,
+        left: 0,
+        right: 220,
+        bottom: y + height,
+        toJSON: () => ({}),
+      }) as DOMRect;
+
+    /** Desktop spans [0,100), Mobile [100,200), Web [200,300); the staged
+     *  issue row sits at y=150 inside Mobile. Blocks are told apart by the
+     *  project link they contain, so the row inside a block never blurs
+     *  into its block. */
+    const measureBlocks = () =>
+      vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+        const isRow = this.tagName === "LI" && this.textContent?.includes("Drag me") && !this.querySelector('a[href*="/projects/"]');
+        if (isRow) return rect(150, 28);
+        if (this.querySelector?.('a[href*="/projects/p1"]')) return rect(0, 100);
+        if (this.querySelector?.('a[href*="/projects/p2"]')) return rect(100, 100);
+        if (this.querySelector?.('a[href*="/projects/p3"]')) return rect(200, 100);
+        return rect(0, 0);
+      });
+
+    const dragFromTo = async (fromY: number, toY: number) => {
+      const row = screen.getByText("Drag me").closest("li")!;
+      const pointer = { isPrimary: true, button: 0, clientX: 30, clientY: fromY };
+      fireEvent.pointerDown(row, pointer);
+      fireEvent.pointerMove(document, { ...pointer, clientY: fromY + 10 });
+      fireEvent.pointerMove(document, { ...pointer, clientY: toY });
+      fireEvent.pointerUp(document, { ...pointer, clientY: toY });
+      await act(async () => {});
+    };
+
+    beforeEach(() => {
+      updateIssueMutate.mockReset().mockResolvedValue({});
+      dragIssueState.issue = dragIssue("p2");
+      // The staged row lives under Mobile's disclosed list.
+      useSidebarTreeStore.setState({ expanded: ["project:p2"], projectsCollapsed: false });
+    });
+
+    afterEach(() => {
+      dragIssueState.issue = null;
+      vi.restoreAllMocks();
+    });
+
+    it("keeps a small drag inside the issue's own project from sending a request", async () => {
+      renderSection(PROJECTS, {}, []);
+      const spy = measureBlocks();
+      await dragFromTo(150, 160);
+      expect(updateIssueMutate).not.toHaveBeenCalled();
+      spy.mockRestore();
+    });
+
+    it("files the issue into the project whose block the pointer released over", async () => {
+      renderSection(PROJECTS, {}, []);
+      const spy = measureBlocks();
+      await dragFromTo(150, 250);
+      expect(updateIssueMutate).toHaveBeenCalledWith(
+        expect.objectContaining({ id: "i7", project_id: "p3" }),
+      );
+      spy.mockRestore();
+    });
+
+    it("confirms a workflow handoff before the move writes", async () => {
+      const user = userEvent.setup();
+      // Both inputs are set up before the first render: the move callback
+      // captures the projects and workflows it was last rendered with.
+      workflowState.workflows = [
+        {
+          id: "wf-1",
+          workspace_id: "ws-1",
+          name: "Handoff",
+          description: "",
+          is_default: false,
+          owner_id: null,
+          steps: [{ status_key: "todo", handler: { type: "member" }, instructions: "" }],
+          project_ids: ["p3"],
+          created_at: "2026-01-01T00:00:00Z",
+          updated_at: "2026-01-01T00:00:00Z",
+        },
+      ] as never[];
+      renderSection(
+        PROJECTS.map((p) => (p.id === "p3" ? { ...p, workflow_id: "wf-1" } : p)),
+        {},
+        [],
+      );
+      const spy = measureBlocks();
+      await dragFromTo(150, 250);
+      // The dialog asks first; nothing has been written yet.
+      expect(screen.getByRole("dialog")).toHaveTextContent("MUL-7");
+      expect(updateIssueMutate).not.toHaveBeenCalled();
+      await user.click(screen.getByRole("button", { name: "Confirm handoff" }));
+      expect(updateIssueMutate).toHaveBeenCalledWith(
+        expect.objectContaining({ id: "i7", project_id: "p3", enter_workflow_step: true }),
+      );
+      spy.mockRestore();
+    });
+
+    it("writes nothing when the handoff confirmation is cancelled", async () => {
+      const user = userEvent.setup();
+      // Both inputs are set up before the first render: the move callback
+      // captures the projects and workflows it was last rendered with.
+      workflowState.workflows = [
+        {
+          id: "wf-1",
+          workspace_id: "ws-1",
+          name: "Handoff",
+          description: "",
+          is_default: false,
+          owner_id: null,
+          steps: [{ status_key: "todo", handler: { type: "member" }, instructions: "" }],
+          project_ids: ["p3"],
+          created_at: "2026-01-01T00:00:00Z",
+          updated_at: "2026-01-01T00:00:00Z",
+        },
+      ] as never[];
+      renderSection(
+        PROJECTS.map((p) => (p.id === "p3" ? { ...p, workflow_id: "wf-1" } : p)),
+        {},
+        [],
+      );
+      const spy = measureBlocks();
+      await dragFromTo(150, 250);
+      await user.click(screen.getByRole("button", { name: "Cancel handoff" }));
+      expect(updateIssueMutate).not.toHaveBeenCalled();
+      expect(screen.queryByRole("dialog")).toBeNull();
+      spy.mockRestore();
+    });
+
+    it("keeps the dragged row's li out of the tab order", async () => {
+      const user = userEvent.setup();
+      renderSection(PROJECTS, {}, []);
+      const row = screen.getByText("Drag me").closest("li")!;
+      // useDraggable's attributes used to make the li a focusable button
+      // around the link and status button while only a pointer sensor exists.
+      expect(row).not.toHaveAttribute("tabindex");
+      expect(row).not.toHaveAttribute("role");
+      for (let i = 0; i < 10; i++) {
+        await user.tab();
+        expect(document.activeElement?.tagName).not.toBe("LI");
+      }
+    });
   });
 });
 

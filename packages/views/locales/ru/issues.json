@@ -733,8 +733,7 @@
     "task_tree_expand_one": "Развернуть {{identifier}} ({{count}} подзадача)",
     "task_tree_expand_few": "Развернуть {{identifier}} ({{count}} подзадачи)",
     "task_tree_expand_many": "Развернуть {{identifier}} ({{count}} подзадач)",
-    "task_tree_expand_other": "Развернуть {{identifier}} ({{count}} подзадач)",
-    "move_issue_failed": "Не удалось переместить задачу"
+    "task_tree_expand_other": "Развернуть {{identifier}} ({{count}} подзадач)"
   },
   "timeline": {
     "loading": "Загрузка...",

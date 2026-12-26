@@ -680,8 +680,7 @@
     "task_tree_collapse_one": "Contraer {{identifier}} ({{count}} subtarea)",
     "task_tree_collapse_other": "Contraer {{identifier}} ({{count}} subtareas)",
     "task_tree_expand_one": "Expandir {{identifier}} ({{count}} subtarea)",
-    "task_tree_expand_other": "Expandir {{identifier}} ({{count}} subtareas)",
-    "move_issue_failed": "No se pudo mover la tarea"
+    "task_tree_expand_other": "Expandir {{identifier}} ({{count}} subtareas)"
   },
   "timeline": {
     "loading": "Cargando...",

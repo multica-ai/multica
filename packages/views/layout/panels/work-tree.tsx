@@ -78,11 +78,11 @@ import {
   isSidebarIssueDrag,
   SIDEBAR_ISSUE_TARGET_PREFIX,
   resolveSidebarIssueDrop,
+  parseSidebarIssueTargetId,
   sidebarIssueTargetId,
-  sidebarIssueTargetZoneAt,
   useMoveIssueToProject,
-  type SidebarIssueDragData,
 } from "./sidebar-issue-drag";
+import { WorkflowHandoffConfirmDialog } from "../../workflows/handoff-confirm-dialog";
 
 const DRAG_MODIFIERS = [restrictToVerticalAxis, restrictToFirstScrollableAncestor];
 
@@ -240,7 +240,12 @@ export function ProjectsSection({
   }, [locate, rows, setExpanded]);
 
   const { canFile, moveProject } = folders;
-  const moveIssueToProject = useMoveIssueToProject(wsId);
+  const {
+    move: moveIssueToProject,
+    pendingHandoff,
+    confirmHandoff,
+    cancelHandoff,
+  } = useMoveIssueToProject(wsId, projects);
 
   const onDragEnd = useCallback(
     ({ active, over }: DragEndEvent) => {
@@ -381,6 +386,20 @@ export function ProjectsSection({
             )}
           </PanelList>
         </SortableContext>
+        <WorkflowHandoffConfirmDialog
+          issue={
+            pendingHandoff
+              ? {
+                  id: pendingHandoff.issue.id,
+                  identifier: pendingHandoff.issue.identifier,
+                }
+              : null
+          }
+          toStatus=""
+          toProject={pendingHandoff?.project ?? null}
+          onCancel={cancelHandoff}
+          onConfirm={confirmHandoff}
+        />
       </DndContext>
       <PanelList className="mt-px">
         {totalProjects === 0 ? (
@@ -482,29 +501,20 @@ const projectCollisionDetection = (
   canFile: boolean,
 ): CollisionDetection => (args) => {
   if (isSidebarIssueDrag(String(args.active.id))) {
-    // A project's whole block is its drop zone: hovering over its rows or
-    // the space below its row files the issue into it, not only the row
-    // itself. The issue's own project is a no-op, so it is not a candidate.
-    const dragData = args.active.data.current as SidebarIssueDragData | undefined;
-    const ownTarget = sidebarIssueTargetId(dragData?.issue.project_id ?? null);
-    const candidates = args.droppableContainers.filter(
-      (container) =>
-        String(container.id).startsWith(SIDEBAR_ISSUE_TARGET_PREFIX) &&
-        String(container.id) !== ownTarget,
+    // A project's whole block is its drop zone: hit-test the pointer against
+    // every target block's rect — the issue's own project included, so a
+    // small drag inside the own project answers itself (a no-op) instead of
+    // handing its space to the block above. Rows between blocks that are no
+    // targets, like folder rows, fall outside every rect and hit nothing.
+    const candidates = args.droppableContainers.filter((container) =>
+      String(container.id).startsWith(SIDEBAR_ISSUE_TARGET_PREFIX),
     );
-    const y =
-      args.pointerCoordinates?.y ?? args.collisionRect.top + args.collisionRect.height / 2;
-    const zones = candidates.flatMap((container) => {
-      const rect = args.droppableRects.get(container.id);
-      // Unrendered targets (e.g. projects behind a "show all" fold) measure
-      // as empty rects; dropping them into the sort would scramble zones.
-      return rect && rect.height > 0
-        ? [{ id: String(container.id), top: rect.top, bottom: rect.bottom }]
-        : [];
-    });
-    const hitId = sidebarIssueTargetZoneAt(y, zones);
-    if (!hitId) return [];
-    const container = candidates.find((c) => String(c.id) === hitId);
+    const within = pointerWithin({ ...args, droppableContainers: candidates });
+    const hit = within.find(
+      (collision) => parseSidebarIssueTargetId(String(collision.id)) !== undefined,
+    );
+    if (!hit) return [];
+    const container = candidates.find((c) => String(c.id) === hit.id);
     if (!container) return [];
     return [{ id: container.id, data: { droppableContainer: container, value: 0 } }];
   }

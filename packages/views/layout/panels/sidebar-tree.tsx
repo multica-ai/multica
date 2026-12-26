@@ -736,7 +736,11 @@ export function SidebarDraggableIssueRow(props: {
   statusLabel: string;
   onKeyDown: (event: React.KeyboardEvent) => void;
 }) {
-  const { attributes, listeners, setNodeRef, transform, isDragging } = useDraggable({
+  // The pointer listeners ride the li; useDraggable's attributes stay off —
+  // they make the row a focusable button around its link and status button
+  // while only a pointer sensor is registered, so keyboard focus would land
+  // on a control that can do nothing.
+  const { listeners, setNodeRef, transform, isDragging } = useDraggable({
     id: sidebarIssueDragId(props.issue.id),
     data: { issue: props.issue } satisfies SidebarIssueDragData,
   });
@@ -745,7 +749,6 @@ export function SidebarDraggableIssueRow(props: {
       ref={setNodeRef}
       style={{ transform: CSS.Translate.toString(transform) }}
       className={cn(isDragging && "opacity-30")}
-      {...attributes}
       {...listeners}
     >
       <SidebarIssueRow {...props} />

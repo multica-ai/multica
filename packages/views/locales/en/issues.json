@@ -702,8 +702,7 @@
     "task_tree_collapse_one": "Collapse {{identifier}} ({{count}} sub-issue)",
     "task_tree_collapse_other": "Collapse {{identifier}} ({{count}} sub-issues)",
     "task_tree_expand_one": "Expand {{identifier}} ({{count}} sub-issue)",
-    "task_tree_expand_other": "Expand {{identifier}} ({{count}} sub-issues)",
-    "move_issue_failed": "Couldn't move the issue"
+    "task_tree_expand_other": "Expand {{identifier}} ({{count}} sub-issues)"
   },
   "timeline": {
     "loading": "Loading...",

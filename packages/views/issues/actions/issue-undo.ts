@@ -126,6 +126,12 @@ export function captureSingleIssueUndoSnapshot(
     ) {
       previousPatch.position = current.position;
     }
+    // A cross-project move can remap the status onto the target project's
+    // workflow, so the undo sends the pre-move status back with the project.
+    // Writing an unchanged status back is harmless.
+    if (hasOwn(updates, "project_id")) {
+      previousPatch.status = current.status;
+    }
   }
 
   if (Object.keys(previousPatch).length === 0) return null;

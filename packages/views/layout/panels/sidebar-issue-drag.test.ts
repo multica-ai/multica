@@ -1,21 +1,16 @@
 // @vitest-environment node
 
 import { describe, expect, it } from "vitest";
-import { QueryClient } from "@tanstack/react-query";
 import type { Issue } from "@multica/core/types";
-import { sidebarIssuesOptions } from "@multica/core/issues/queries";
 import { NO_PROJECT_ORDER_ID } from "@multica/core/issues/sidebar-list";
 import {
   SIDEBAR_ISSUE_DRAG_PREFIX,
   SIDEBAR_ISSUE_TARGET_PREFIX,
   isSidebarIssueDrag,
-  lastVisibleSidebarIssueId,
   parseSidebarIssueTargetId,
   resolveSidebarIssueDrop,
   sidebarIssueDragId,
   sidebarIssueTargetId,
-  sidebarIssueTargetZoneAt,
-  type SidebarIssueTargetZone,
 } from "./sidebar-issue-drag";
 
 function mk(id: string, projectId: string | null, position = 1): Issue {
@@ -96,69 +91,4 @@ describe("resolveSidebarIssueDrop", () => {
   });
 });
 
-describe("lastVisibleSidebarIssueId", () => {
-  it("returns the highest-positioned loaded issue of the source, excluding the moved one", () => {
-    const qc = new QueryClient();
-    const wsId = "ws-1";
-    const source = "project:p2";
-    const request = sidebarIssuesOptions(wsId, source, { table: { scope: { kind: "workspace" }, filters: {}, sort: { field: "position", direction: "asc" } } }, 10)
-      .queryKey;
-    qc.setQueryData(request, { issues: [mk("a", "p2", 1), mk("b", "p2", 5)], total: 2 });
-    expect(lastVisibleSidebarIssueId(qc, wsId, source, "c")).toBe("b");
-    expect(lastVisibleSidebarIssueId(qc, wsId, source, "b")).toBe("a");
-  });
 
-  it("merges entries of the same source and ignores other sources", () => {
-    const qc = new QueryClient();
-    const wsId = "ws-1";
-    const request = (source: string, limit: number) =>
-      sidebarIssuesOptions(
-        wsId,
-        source,
-        { table: { scope: { kind: "workspace" }, filters: {}, sort: { field: "position", direction: "asc" } } },
-        limit,
-      ).queryKey;
-    qc.setQueryData(request("project:p2", 10), { issues: [mk("a", "p2", 1)], total: 3 });
-    qc.setQueryData(request("project:p2", 30), { issues: [mk("a", "p2", 1), mk("b", "p2", 9)], total: 3 });
-    qc.setQueryData(request("project:p3", 10), { issues: [mk("z", "p3", 100)], total: 1 });
-    expect(lastVisibleSidebarIssueId(qc, wsId, "project:p2", "c")).toBe("b");
-    expect(lastVisibleSidebarIssueId(qc, wsId, "project:p9", "c")).toBeNull();
-  });
-});
-
-describe("sidebarIssueTargetZoneAt", () => {
-  // Two project rows with the sidebar's usual gap between them: the space
-  // between the rows belongs to the row above, not to nothing.
-  const p2: SidebarIssueTargetZone = { id: "issue-target:p2", top: 100, bottom: 130 };
-  const p3: SidebarIssueTargetZone = { id: "issue-target:p3", top: 160, bottom: 190 };
-  const zones: SidebarIssueTargetZone[] = [p2, p3];
-
-  it("keeps a project's zone open past its row: rows and gaps below it file into it", () => {
-    expect(sidebarIssueTargetZoneAt(110, zones)).toBe("issue-target:p2"); // on the row
-    expect(sidebarIssueTargetZoneAt(129, zones)).toBe("issue-target:p2"); // row's last pixel
-    expect(sidebarIssueTargetZoneAt(145, zones)).toBe("issue-target:p2"); // below the row
-  });
-
-  it("hands the next target's top edge to the next target", () => {
-    expect(sidebarIssueTargetZoneAt(160, zones)).toBe("issue-target:p3");
-    expect(sidebarIssueTargetZoneAt(175, zones)).toBe("issue-target:p3");
-  });
-
-  it("answers null above the first and below the last target", () => {
-    expect(sidebarIssueTargetZoneAt(99, zones)).toBeNull();
-    expect(sidebarIssueTargetZoneAt(200, zones)).toBeNull();
-  });
-
-  it("sorts unordered zones by their top edge", () => {
-    expect(sidebarIssueTargetZoneAt(145, [p3, p2])).toBe("issue-target:p2");
-  });
-
-  it("owns only its own row when it is the last target", () => {
-    expect(sidebarIssueTargetZoneAt(110, [p2])).toBe("issue-target:p2");
-    expect(sidebarIssueTargetZoneAt(135, [p2])).toBeNull();
-  });
-
-  it("answers null for no zones", () => {
-    expect(sidebarIssueTargetZoneAt(110, [])).toBeNull();
-  });
-});
