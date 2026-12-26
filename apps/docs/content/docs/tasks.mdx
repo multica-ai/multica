@@ -139,6 +139,7 @@ The `agent_error.` prefix is omitted in this table.
 | `runtime_version_unsupported` | The AI coding tool version is too old | Upgrade the tool |
 | `process_failure` | The tool process exited abnormally | Check the run record to locate the cause, then retry |
 | `empty_or_unparseable_output` | The tool produced no output, or output that could not be parsed | Retry; check the tool installation if it recurs |
+| `malformed_tool_json` | Invalid JSON in tool arguments | Check which actions ran before retrying manually |
 | `agent_timeout` | The tool was terminated after going unresponsive for too long | Retry or narrow the issue scope |
 | `unknown` | Unclassified failure | Check the raw error in the run record |
 
@@ -214,6 +215,7 @@ Automatic retry covers only the transient faults below, and only applies to runs
 | Codex stalled with no meaningful output | 2 by default |
 | Skill bundle download failure | 2 by default (the agent process has not started at this point; already-downloaded bundles come from the local cache) |
 | Tool network interruption | Up to 3; the final attempt starts after a delay of about 5 seconds |
+| DeepSeek Harness (DSH) — Invalid JSON in tool arguments | At most one retry if enabled, only when the daemon confirms from the complete history of a new session that no tool started on the first attempt. Each DSH event must be at most 4096 bytes, including any echoed arguments. |
 
 All other failure reasons (auth, quota, configuration, model, and so on) never retry automatically; fix the cause first, then retry manually.
 

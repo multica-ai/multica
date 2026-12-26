@@ -139,6 +139,7 @@ Le préfixe `agent_error.` est omis dans ce tableau.
 | `runtime_version_unsupported` | La version de l'outil de codage IA est trop ancienne | Mettez l'outil à jour |
 | `process_failure` | Le processus de l'outil s'est terminé anormalement | Consultez l'enregistrement de l'exécution pour localiser la cause, puis relancez |
 | `empty_or_unparseable_output` | L'outil n'a produit aucune sortie, ou une sortie impossible à analyser | Relancez ; vérifiez l'installation de l'outil si le problème se reproduit |
+| `malformed_tool_json` | JSON non valide dans les arguments de l’outil | Vérifiez les actions déjà effectuées avant de relancer manuellement |
 | `agent_timeout` | L'outil a été arrêté après être resté trop longtemps sans réponse | Relancez ou réduisez le périmètre de la tâche |
 | `unknown` | Échec non classé | Consultez l'erreur brute dans l'enregistrement de l'exécution |
 
@@ -214,6 +215,7 @@ La relance automatique ne couvre que les défaillances transitoires ci-dessous, 
 | Codex bloqué sans sortie utile | 2 par défaut |
 | Échec du téléchargement du bundle de skills | 2 par défaut (le processus de l'agent n'a pas encore démarré à ce stade ; les bundles déjà téléchargés proviennent du cache local) |
 | Interruption réseau de l'outil | Jusqu'à 3 ; la dernière tentative démarre après un délai d'environ 5 secondes |
+| DeepSeek Harness (DSH) — JSON non valide dans les arguments de l’outil | Une seule relance si elle est activée et si le daemon confirme, à partir de l’historique complet d’une nouvelle session, qu’aucun outil n’a démarré à la première tentative. Chaque événement DSH est limité à 4096 octets, y compris les arguments reproduits dans le message d’erreur. |
 
 Tous les autres motifs d'échec (authentification, quota, configuration, modèle, etc.) ne sont jamais relancés automatiquement ; corrigez d'abord la cause, puis relancez manuellement.
 

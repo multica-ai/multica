@@ -410,6 +410,7 @@
       "agent_error_provider_content_filter": "内容被拦截",
       "agent_error_process_failure": "进程崩溃",
       "agent_error_empty_or_unparseable_output": "无可用输出",
+      "agent_error_malformed_tool_json": "工具参数的 JSON 格式有误",
       "agent_error_agent_timeout": "智能体超时",
       "agent_error_context_overflow": "上下文超限",
       "agent_error_missing_config": "缺少配置",

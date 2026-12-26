@@ -47,6 +47,7 @@ export type ChatFailureCopyKey =
   | "provider_capacity_or_rate_limit"
   | "provider_server_error"
   | "process_failure"
+  | "malformed_tool_json"
   | "empty_or_unparseable_output"
   | "agent_timeout"
   | "context_overflow"
@@ -102,6 +103,7 @@ const REASON_TO_COPY_KEY: Record<string, ChatFailureCopyKey> = {
   "agent_error.provider_capacity_or_rate_limit": "provider_capacity_or_rate_limit",
   "agent_error.provider_server_error": "provider_server_error",
   "agent_error.process_failure": "process_failure",
+  "agent_error.malformed_tool_json": "malformed_tool_json",
   "agent_error.empty_or_unparseable_output": "empty_or_unparseable_output",
   "agent_error.agent_timeout": "agent_timeout",
   "agent_error.context_overflow": "context_overflow",

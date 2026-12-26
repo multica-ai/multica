@@ -139,6 +139,7 @@ O prefixo `agent_error.` é omitido nesta tabela.
 | `runtime_version_unsupported` | A versão da ferramenta de código com IA está antiga demais | Atualize a ferramenta |
 | `process_failure` | O processo da ferramenta encerrou de forma anormal | Verifique o registro da execução para localizar a causa e tente novamente |
 | `empty_or_unparseable_output` | A ferramenta não produziu saída ou produziu saída impossível de analisar | Tente novamente; verifique a instalação da ferramenta se o erro voltar a ocorrer |
+| `malformed_tool_json` | JSON inválido nos argumentos da ferramenta | Confira as ações já realizadas antes de tentar de novo manualmente |
 | `agent_timeout` | A ferramenta foi encerrada após ficar tempo demais sem responder | Tente novamente ou reduza o escopo da tarefa |
 | `unknown` | Falha não classificada | Verifique o erro bruto no registro da execução |
 
@@ -214,6 +215,7 @@ A nova tentativa automática cobre apenas as falhas transitórias abaixo e se ap
 | Codex travado sem saída útil | 2 por padrão |
 | Falha ao baixar o pacote de skill | 2 por padrão (o processo do agente ainda não começou nesse ponto; pacotes já baixados vêm do cache local) |
 | Interrupção de rede da ferramenta | Até 3; a última tentativa começa após um intervalo de cerca de 5 segundos |
+| DeepSeek Harness (DSH) — JSON inválido nos argumentos da ferramenta | Uma nova tentativa se a repetição estiver habilitada e o daemon confirmar pelo histórico completo de uma nova sessão que nenhuma ferramenta foi iniciada na primeira execução. Cada evento do DSH deve ter no máximo 4096 bytes, incluindo os argumentos reproduzidos na mensagem de erro. |
 
 Todos os demais motivos de falha (autenticação, cota, configuração, modelo e assim por diante) nunca são repetidos automaticamente; corrija a causa primeiro e tente novamente manualmente.
 

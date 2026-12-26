@@ -868,6 +868,7 @@
       "agent_error_provider_content_filter": "공급자 콘텐츠 필터에 의해 차단됨",
       "agent_error_process_failure": "에이전트 프로세스 충돌",
       "agent_error_empty_or_unparseable_output": "에이전트가 사용 가능한 출력을 반환하지 않음",
+      "agent_error_malformed_tool_json": "도구 인수의 JSON 형식 오류",
       "agent_error_agent_timeout": "에이전트 시간 초과",
       "agent_error_context_overflow": "컨텍스트 창 한도 초과",
       "agent_error_missing_config": "API 키 또는 설정 누락",

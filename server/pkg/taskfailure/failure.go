@@ -268,6 +268,10 @@ const (
 	// protocol. Wrapper / protocol robustness issue.
 	ReasonAgentEmptyOrUnparseableOutput Reason = "agent_error.empty_or_unparseable_output"
 
+	// ReasonAgentMalformedToolJSON identifies a rejected tool argument payload.
+	// Only the live failure report can establish whether any tool started.
+	ReasonAgentMalformedToolJSON Reason = "agent_error.malformed_tool_json"
+
 	// ReasonAgentTimeout: the agent subprocess hit its hard timeout
 	// (e.g. 2h) — distinct from ReasonTimeout, which is a
 	// platform-side sweeper timeout.
@@ -346,6 +350,7 @@ var allReasons = []Reason{
 	// Agent process side: agent / runner errors.
 	ReasonAgentProcessFailure,
 	ReasonAgentEmptyOrUnparseableOutput,
+	ReasonAgentMalformedToolJSON,
 	ReasonAgentTimeout,
 	ReasonAgentContextOverflow,
 	ReasonAgentMissingConfig,

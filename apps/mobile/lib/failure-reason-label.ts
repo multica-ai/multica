@@ -51,6 +51,7 @@ export const REASONS = new Set([
 
   // Agent process side — agent / runner.
   "agent_error.process_failure",
+  "agent_error.malformed_tool_json",
   "agent_error.empty_or_unparseable_output",
   "agent_error.agent_timeout",
   "agent_error.context_overflow",

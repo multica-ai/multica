@@ -1042,6 +1042,7 @@
       "agent_error_provider_content_filter": "Blocked by provider content filter",
       "agent_error_process_failure": "Agent process crashed",
       "agent_error_empty_or_unparseable_output": "Agent returned no usable output",
+      "agent_error_malformed_tool_json": "Invalid JSON in tool arguments",
       "agent_error_agent_timeout": "Agent timed out",
       "agent_error_context_overflow": "Context window exceeded",
       "agent_error_missing_config": "Missing API key or configuration",

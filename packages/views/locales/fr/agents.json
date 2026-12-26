@@ -1042,6 +1042,7 @@
       "agent_error_provider_content_filter": "Bloqué par le filtre de contenu du fournisseur",
       "agent_error_process_failure": "Le processus de l'agent a planté",
       "agent_error_empty_or_unparseable_output": "L'agent n'a renvoyé aucun résultat exploitable",
+      "agent_error_malformed_tool_json": "JSON non valide dans les arguments de l’outil",
       "agent_error_agent_timeout": "Délai de l'agent dépassé",
       "agent_error_context_overflow": "Fenêtre de contexte dépassée",
       "agent_error_missing_config": "Clé API ou configuration manquante",

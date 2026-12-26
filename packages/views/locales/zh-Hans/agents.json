@@ -1011,6 +1011,7 @@
       "agent_error_provider_content_filter": "被提供方内容过滤拦截",
       "agent_error_process_failure": "智能体进程崩溃",
       "agent_error_empty_or_unparseable_output": "智能体未返回可用输出",
+      "agent_error_malformed_tool_json": "工具参数的 JSON 格式有误",
       "agent_error_agent_timeout": "智能体运行超时",
       "agent_error_context_overflow": "上下文窗口已超限",
       "agent_error_missing_config": "缺少 API 密钥或配置",

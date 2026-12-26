@@ -419,6 +419,7 @@
       "agent_error_provider_content_filter": "Content filtered",
       "agent_error_process_failure": "Process crashed",
       "agent_error_empty_or_unparseable_output": "No usable output",
+      "agent_error_malformed_tool_json": "Invalid JSON in tool arguments",
       "agent_error_agent_timeout": "Agent timeout",
       "agent_error_context_overflow": "Context overflow",
       "agent_error_missing_config": "Config missing",

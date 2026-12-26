@@ -44,6 +44,7 @@ export const FAILURE_BADGE_REASONS = new Set([
   "agent_error.provider_network",
   "agent_error.provider_content_filter",
   "agent_error.process_failure",
+  "agent_error.malformed_tool_json",
   "agent_error.empty_or_unparseable_output",
   "agent_error.agent_timeout",
   "agent_error.context_overflow",

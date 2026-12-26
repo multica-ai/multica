@@ -139,6 +139,7 @@ import { RunLifecycleDemo } from "@/components/demos/run-lifecycle-demo";
 | `runtime_version_unsupported` | AI 编程工具版本过旧 | 升级该工具 |
 | `process_failure` | 工具进程异常退出 | 查看执行日志定位后重试 |
 | `empty_or_unparseable_output` | 工具无输出或输出无法解析 | 重试；反复出现时检查工具安装 |
+| `malformed_tool_json` | 工具参数的 JSON 格式有误 | 手动重试前请检查已执行的操作 |
 | `agent_timeout` | 工具长时间无响应被终止 | 重试或缩小任务范围 |
 | `unknown` | 未能归类的失败 | 查看执行日志中的原始报错 |
 
@@ -214,6 +215,7 @@ Antigravity 返回 `NOT_FOUND (code 404)` 时，只有本轮已经有工具调�
 | Codex 长时间无有效输出 | 默认 2 次 |
 | Skill 包下载失败 | 默认 2 次（此时智能体进程尚未启动，已下载的包走本地缓存） |
 | 工具网络中断 | 最多 3 次，最后一次延迟约 5 秒发起 |
+| DeepSeek Harness (DSH) — 工具参数的 JSON 格式有误 | 启用重试后，只有守护进程能从新会话的完整记录确认首次运行没有启动任何工具时，才会自动重试一次。每条 DSH 事件连同回显的参数不得超过 4096 字节。 |
 
 其余失败原因（鉴权、额度、配置、模型等）都不会自动重试，需要先处理原因再手动重试。
 

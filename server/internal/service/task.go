@@ -6055,6 +6055,9 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 	if failureReason == "" {
 		failureReason = taskfailure.Classify(errMsg).String()
 	}
+	// Classify isolates DSH argument echoes. Discard them before legacy
+	// normalization and retry checks can mistake model text for a failure.
+	diagnostic, sensitive := taskfailure.ToolFailureDiagnostic(errMsg)
 	// MUL-5370: daemons upgrade on their own cadence, so a fix that depends on
 	// a new daemon-side label only reaches hosts that happened to update. An
 	// older daemon reports a *non-empty* catchall for a failed skill-bundle
@@ -6063,11 +6066,7 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 	// Runs after the empty-reason branch so a legacy reason synthesised there
 	// is normalised too, and before the retry pre-compute below so the upgraded
 	// reason is what decides retry eligibility.
-	failureReason = taskfailure.NormalizeDaemonReason(failureReason, errMsg).String()
-	// The retry and resume decisions below read the diagnostic as reported.
-	// Every copy that is stored, logged or broadcast is errMsg, filtered.
-	diagnostic := errMsg
-	errMsg = redact.Text(errMsg)
+	failureReason = taskfailure.NormalizeDaemonReason(failureReason, diagnostic).String()
 
 	// Pre-compute the auto-retry so the retry child can be created inside the
 	// SAME transaction as the fail (MUL-4351). Doing it atomically closes the
@@ -6082,13 +6081,30 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 		retryFireAt      pgtype.Timestamptz
 		retryMaxAttempts pgtype.Int4
 	)
-	// Restoring a Trae session replays history, but the next prompt can still
-	// execute the same tool again. Older reporters cannot certify this turn.
-	if retryableReasons[failureReason] && (report.NoToolCallsStarted || !taskfailure.IsTraePromptStreamDisconnect(diagnostic)) {
+	// Only the original daemon callback carries native history. Never let
+	// legacy parser text (including echoed arguments) enter the generic
+	// network/timeout retry path or persist that text in comments or logs.
+	retryable := retryableReasons[failureReason] && (report.NoToolCallsStarted || !taskfailure.IsTraePromptStreamDisconnect(diagnostic))
+	if sensitive || failureReason == taskfailure.ReasonAgentMalformedToolJSON.String() {
+		retryable = failureReason == taskfailure.ReasonAgentMalformedToolJSON.String() && report.FailureReason == failureReason &&
+			report.Error == taskfailure.MalformedToolJSONMessage && report.NoToolCallsStarted &&
+			strings.TrimSpace(report.SessionID) != "" && !report.SessionRolloutMissing && report.RetiredSessionID == "" &&
+			report.BranchName == "" && !report.ProcessCleanupCheck
+		if retryableReasons[failureReason] {
+			failureReason = taskfailure.ReasonAgentUnknown.String()
+		}
+		if !sensitive {
+			diagnostic = "Unverified tool argument failure. Check the run before retrying."
+		}
+	}
+	// Retry and resume use the diagnostic without tool argument echoes.
+	// Filter every copy that is stored, logged or broadcast.
+	errMsg = redact.Text(diagnostic)
+	if retryable {
 		if parent, perr := s.Queries.GetAgentTask(ctx, taskID); perr != nil {
 			slog.Warn("fail task auto-retry: load parent failed",
 				"task_id", util.UUIDToString(taskID), "error", perr)
-		} else if retryEligible(failureReason, parent) {
+		} else if s.canRetryFailure(ctx, failureReason, parent, report.SessionID) {
 			wantRetry = true
 			// Persist the reason-aware effective budget into the child so the
 			// retry chain self-describes (e.g. provider_network → max_attempts=3),
@@ -6276,6 +6292,13 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 		// can never abort this transaction — which also carries the parent's
 		// failed status.
 		createRetry := wantRetry
+		if createRetry && failureReason == taskfailure.ReasonAgentMalformedToolJSON.String() {
+			// Recheck the budget and any evidence of work on the row we updated.
+			createRetry, err = toolJSONRetryConsistent(ctx, qtx, t)
+			if err != nil {
+				return err
+			}
+		}
 		if createRetry && t.ChatSessionID.Valid {
 			allow, rerr := s.chatSessionAllowsAgentRetry(ctx, qtx, t)
 			if rerr != nil {
@@ -6584,18 +6607,16 @@ var retryableReasons = map[string]bool{
 // Transient provider stream cuts (provider_network) get a bespoke three-tier
 // schedule (MUL-4910): first run + immediate retry + one retry deferred ~5s.
 // A blip that survives the immediate retry gets a short cooldown before the
-// final attempt instead of firing back-to-back. Every other retryable reason
-// keeps the task's generic max_attempts ceiling and retries immediately.
+// final attempt instead of firing back-to-back. Tool JSON recovery allows
+// only one immediate retry. Other reasons keep the ordinary task budget.
 const (
 	runtimeOfflineRetryDeferral   = time.Second
 	providerNetworkMaxAttempts    = 3
 	providerNetworkFinalRetryWait = 5 * time.Second
 )
 
-// retryAttemptCeiling reports how many attempts the auto-retry path allows for
-// a failure reason. It only ever WIDENS the task's generic max_attempts, and
-// only for reasons with a bespoke schedule; everything else keeps the column's
-// value (default 2 = first run + one retry).
+// retryAttemptCeiling applies a reason's schedule to the task budget.
+// A tool JSON failure can only retry the initial run, even with a larger budget.
 //
 // max_attempts <= 1 explicitly disables auto-retry (055_task_lease_and_retry.up
 // .sql: "1 disables retry"), so it is never overridden — a disabled task must
@@ -6606,6 +6627,9 @@ const (
 func retryAttemptCeiling(reason string, taskMaxAttempts int32) int32 {
 	if taskMaxAttempts <= 1 {
 		return taskMaxAttempts
+	}
+	if reason == taskfailure.ReasonAgentMalformedToolJSON.String() {
+		return 2
 	}
 	if reason == string(taskfailure.ReasonAgentProviderNetwork) && taskMaxAttempts < providerNetworkMaxAttempts {
 		return providerNetworkMaxAttempts
@@ -6686,16 +6710,6 @@ func ResumeUnsafeFailure(failureReason, errorText string) bool {
 	return taskfailure.AuthMethodUnresolved(errorText)
 }
 
-// retryEligible reports whether a failed task qualifies for an automatic retry
-// attempt: an infrastructure-shaped failure_reason, remaining attempt budget,
-// not an autopilot run, not a Triage run, and linked to an issue, chat
-// session or doc discussion. Shared by FailTask's in-transaction retry and the orphan sweeper's
-// MaybeRetryFailedTask so both agree on which failures re-run.
-//
-// A Triage run is excluded for the reason autopilot runs are (MUL-7189 §5.6):
-// it has its own recovery. Re-triaging reads the entry as it stands now, which
-// a human may have edited in the meantime, so replaying the failed attempt is
-// never what the workspace wants.
 // IsProjectKickoffTask reports whether a task is a proactive Project Lead Agent
 // opening turn. Kickoff tasks never auto-retry (to avoid stale delayed greetings)
 // and degrade silently on failure without writing a failure bubble.
@@ -6709,8 +6723,60 @@ func IsProjectKickoffTask(t db.AgentTaskQueue) bool {
 	return json.Unmarshal(t.Context, &meta) == nil && meta.ProjectKickoff
 }
 
+// The certified DSH transcript has no display messages or tool actions.
+// Stored activity can contradict the proof, never substitute for it.
+func toolJSONRetryConsistent(ctx context.Context, q *db.Queries, t db.AgentTaskQueue) (bool, error) {
+	if t.Attempt != 1 || t.MaxAttempts <= 1 || t.BranchName.Valid || t.TranscriptPurgedAt.Valid {
+		return false, nil
+	}
+	active, err := q.HasTaskMessages(ctx, t.ID)
+	if err != nil || active {
+		return false, err
+	}
+	if t.IssueID.Valid {
+		commented, err := q.HasRunCommented(ctx, db.HasRunCommentedParams{
+			IssueID: t.IssueID, AuthorID: t.AgentID, TaskID: t.ID, Since: t.CreatedAt,
+		})
+		if err != nil || commented {
+			return false, err
+		}
+	}
+	return true, nil
+}
+
+// canRetryFailure applies the checks that need more than the current row.
+func (s *TaskService) canRetryFailure(ctx context.Context, reason string, t db.AgentTaskQueue, sessionID string) bool {
+	if !retryEligible(reason, t) {
+		return false
+	}
+	switch reason {
+	case taskfailure.ReasonAgentMalformedToolJSON.String():
+		// Native history only certifies this DSH session.
+		if sessionID == "" || (t.SessionID.Valid && t.SessionID.String != sessionID) {
+			return false
+		}
+		runtime, err := s.runtimeLookup().Get(ctx, t.RuntimeID)
+		return err == nil && runtime.Provider == "dsh"
+	case taskfailure.ReasonAgentProviderNetwork.String():
+		// Only network recovery can widen an exhausted budget. Never extend
+		// the single tool JSON retry if that attempt ends in a disconnect.
+		if t.Attempt >= t.MaxAttempts && t.RetryOfTaskID.Valid {
+			prior, err := s.Queries.GetAgentTask(ctx, t.RetryOfTaskID)
+			return err == nil && prior.FailureReason.String != taskfailure.ReasonAgentMalformedToolJSON.String()
+		}
+	}
+	return true
+}
+
+// retryEligible checks the task's own budget, target and recovery policy.
+// Triage and autopilot have their own recovery. Re-triaging could replay a
+// failed attempt against a human edit (MUL-7189 §5.6).
 func retryEligible(failureReason string, t db.AgentTaskQueue) bool {
-	return retryableReasons[failureReason] &&
+	// This exception is deliberately absent from retryableReasons. The
+	// sweeper only has a failed row, never the proof in the live report.
+	initialToolFailure := failureReason == taskfailure.ReasonAgentMalformedToolJSON.String() &&
+		t.Status == "running" && t.Attempt == 1 && !t.RetryOfTaskID.Valid && !t.ParentTaskID.Valid
+	return (retryableReasons[failureReason] || initialToolFailure) &&
 		t.Attempt < retryAttemptCeiling(failureReason, t.MaxAttempts) &&
 		!t.AutopilotRunID.Valid &&
 		!IsTriageTask(t) &&
@@ -6775,6 +6841,11 @@ func (s *TaskService) MaybeRetryFailedTask(ctx context.Context, parent db.AgentT
 	if !retryableReasons[reason] {
 		return nil, nil
 	}
+	// An older daemon may have mistaken echoed tool arguments for a network
+	// error. A stored row cannot certify that the tool never started.
+	if _, sensitive := taskfailure.ToolFailureDiagnostic(parent.Error.String); sensitive {
+		return nil, nil
+	}
 	// Use the reason-aware ceiling, not the raw max_attempts column, so an
 	// orphaned provider_network task recovered on its 2nd attempt is still
 	// allowed its deferred 3rd attempt (retryAttemptCeiling raises the ceiling
@@ -6792,7 +6863,7 @@ func (s *TaskService) MaybeRetryFailedTask(ctx context.Context, parent db.AgentT
 	// Autopilot has its own retry semantics (don't double-trigger) and a task
 	// with no issue/chat link has nowhere to report its retry — retryEligible
 	// covers both, keeping this sweeper path in sync with FailTask's in-tx retry.
-	if !retryEligible(reason, parent) {
+	if !s.canRetryFailure(ctx, reason, parent, "") {
 		return nil, nil
 	}
 
