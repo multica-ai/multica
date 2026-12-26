@@ -381,7 +381,7 @@ func prepareHermesHomeTracked(hermesHome, sourceHome string, sourceMustExist boo
 	if err := os.Chmod(hermesHome, 0o700); err != nil {
 		return hermesSessionMount{}, fmt.Errorf("chmod hermes-home dir: %w", err)
 	}
-	if err := prepareHermesInstalls(sharedHome, hermesHome); err != nil {
+	if err := prepareHermesInstalls(sharedHome, hermesHome, logger); err != nil {
 		return hermesSessionMount{}, fmt.Errorf("prepare hermes installs: %w", err)
 	}
 	if err := prepareHermesTaskLocalState(hermesHome); err != nil {
@@ -418,7 +418,7 @@ func prepareHermesHomeTracked(hermesHome, sourceHome string, sourceMustExist boo
 
 // Reuse the source environment when available, including links created by older
 // daemons. Without one, preserve PM's local environment across preparation.
-func prepareHermesInstalls(sharedHome, hermesHome string) error {
+func prepareHermesInstalls(sharedHome, hermesHome string, logger *slog.Logger) error {
 	src := filepath.Join(sharedHome, "installs")
 	dst := filepath.Join(hermesHome, "installs")
 	if fi, err := os.Stat(src); err == nil {
@@ -428,7 +428,7 @@ func prepareHermesInstalls(sharedHome, hermesHome string) error {
 		// Source dependencies take precedence even if PM initialized a local
 		// directory first. The linking helper intentionally removes that local
 		// directory before replacing it with a link to the source environment.
-		return linkSharedHermesEntry(src, dst)
+		return linkSharedHermesEntry(src, dst, logger)
 	} else if !os.IsNotExist(err) {
 		return fmt.Errorf("stat source installs: %w", err)
 	}
@@ -553,7 +553,7 @@ func mirrorSharedHermesHome(sharedHome, hermesHome string, logger *slog.Logger) 
 		}
 		src := filepath.Join(sharedHome, name)
 		dst := filepath.Join(hermesHome, name)
-		if err := linkSharedHermesEntry(src, dst); err != nil {
+		if err := linkSharedHermesEntry(src, dst, logger); err != nil {
 			return fmt.Errorf("mirror %s: %w", name, err)
 		}
 		mirrored[name] = struct{}{}
@@ -617,13 +617,13 @@ func prepareHermesTaskLocalState(hermesHome string) error {
 	return writeFileAtomic(marker, []byte("task-local Hermes state\n"), 0o600)
 }
 
-// linkSharedHermesEntry symlinks dst → src, idempotent across Reuse: an existing
+// linkSharedHermesEntry links dst → src, idempotent across Reuse: an existing
 // link already pointing at src is left alone; anything else is removed and
 // recreated so the overlay never drifts from the shared home. A dangling source
 // (a broken symlink in the user's home) is skipped, not failed. Directories use
-// createDirLink and files createFileLink so the Windows copy fallbacks match the
-// entry kind.
-func linkSharedHermesEntry(src, dst string) error {
+// createDirLink and files createFileLink so the Windows fallbacks (junction,
+// hard link, copy) match the entry kind.
+func linkSharedHermesEntry(src, dst string, logger *slog.Logger) error {
 	if fi, err := os.Lstat(dst); err == nil {
 		if fi.Mode()&os.ModeSymlink != 0 {
 			if target, err := os.Readlink(dst); err == nil && target == src {
@@ -645,7 +645,7 @@ func linkSharedHermesEntry(src, dst string) error {
 	if info.IsDir() {
 		return createDirLink(src, dst)
 	}
-	return createFileLink(src, dst)
+	return createFileLink(src, dst, logger)
 }
 
 // writeDerivedHermesConfig writes the task-local config.yaml: the user's config
