@@ -592,6 +592,16 @@ func TestPruneHermesMemoryStores(t *testing.T) {
 }
 
 func TestPruneHermesMemoryStoresRefreshedBeforeReservation(t *testing.T) {
+	t.Run("directory", func(t *testing.T) {
+		testHermesMemoryRefresh(t, ".")
+	})
+	t.Run("file only", func(t *testing.T) {
+		testHermesMemoryRefresh(t, "MEMORY.md")
+	})
+}
+
+func testHermesMemoryRefresh(t *testing.T, entry string) {
+	t.Helper()
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
@@ -599,7 +609,7 @@ func TestPruneHermesMemoryStoresRefreshedBeforeReservation(t *testing.T) {
 	store := HermesMemoryStorePath("", "agent-1", "")
 	memory := filepath.Join(store, "MEMORY.md")
 	mustWrite(t, memory, "remembered")
-	now := time.Now()
+	now := time.Unix(1700000000, 0)
 	old := now.Add(-48 * time.Hour)
 	for _, path := range []string{memory, store} {
 		if err := os.Chtimes(path, old, old); err != nil {
@@ -609,9 +619,11 @@ func TestPruneHermesMemoryStoresRefreshedBeforeReservation(t *testing.T) {
 
 	releases := 0
 	reserve := func(dir string) (func(), bool) {
-		// A task mounted the store and finished between the idle scan and
-		// the reservation, so there is no active task left to block GC.
-		touchHermesMemoryStore(dir, testLogger())
+		// A task finished between the idle scan and the reservation.
+		// Updating a file in place leaves the directory timestamp stale.
+		if err := os.Chtimes(filepath.Join(dir, entry), now, now); err != nil {
+			t.Fatal(err)
+		}
 		return func() { releases++ }, true
 	}
 	removed, freed := PruneHermesMemoryStores("", 24*time.Hour, now, reserve, testLogger())
