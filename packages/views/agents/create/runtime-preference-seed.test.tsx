@@ -13,7 +13,7 @@ import {
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { EMPTY_AGENT_DRAFT } from "@multica/core/agents";
 import type {
-  Agent,
+  AgentDetail,
   MemberWithUser,
   RuntimeDevice,
   RuntimeModelListRequest,
@@ -37,6 +37,7 @@ const apiMocks = vi.hoisted(() => ({
   listMembers: vi.fn(),
   listSkills: vi.fn(),
   listAgents: vi.fn(),
+  getAgent: vi.fn(),
   getQoderConnection: vi.fn(),
   listAgentBuilderSessions: vi.fn(),
   getWorkspaceFeatures: vi.fn(),
@@ -430,6 +431,7 @@ describe("ChooseRuntimePage & ManualCreateAgentPage runtime preference integrati
     apiMocks.listMembers.mockResolvedValue([MEMBER]);
     apiMocks.listSkills.mockResolvedValue([]);
     apiMocks.listAgents.mockResolvedValue([]);
+    apiMocks.getAgent.mockResolvedValue(null);
     apiMocks.getQoderConnection.mockResolvedValue({
       available: false,
       configured: false,
@@ -699,9 +701,10 @@ describe("ChooseRuntimePage & ManualCreateAgentPage runtime preference integrati
       updated_at: "2026-12-16T00:00:00Z",
       archived_at: null,
       archived_by: null,
-    } as unknown as Agent;
+    } as unknown as AgentDetail;
 
     apiMocks.listAgents.mockResolvedValue([sourceAgent]);
+    apiMocks.getAgent.mockResolvedValue(sourceAgent);
     apiMocks.getUserRuntimePreference.mockResolvedValue({
       ...BASE_PREF,
       persisted: true,
