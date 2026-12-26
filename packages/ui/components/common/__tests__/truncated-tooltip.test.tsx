@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -108,6 +108,68 @@ describe("TruncatedTooltip", () => {
       button.focus();
     });
     expect(tooltipPopup()).toBeNull();
+  });
+
+  it("does not open when a popover opened by mouse focuses the trigger, but does when a key opened it", async () => {
+    const user = userEvent.setup();
+    function Popover() {
+      const [open, setOpen] = useState(false);
+      const rowRef = useRef<HTMLDivElement>(null);
+      useEffect(() => {
+        if (!open) return;
+        const row = rowRef.current!;
+        setBox(row.querySelector("[data-testid=label]")!, { scrollWidth: 240, clientWidth: 120 });
+        row.querySelector("button")!.focus();
+      }, [open]);
+      return (
+        <>
+          <button type="button" onClick={() => setOpen(!open)}>
+            Toggle
+          </button>
+          {open && (
+            <div ref={rowRef}>
+              <Row label="A very long project name" />
+            </div>
+          )}
+        </>
+      );
+    }
+    renderWithTooltips(<Popover />);
+    const toggle = screen.getByRole("button", { name: "Toggle" });
+
+    await user.click(toggle);
+    expect(screen.getByRole("button", { name: "A very long project name" })).toHaveFocus();
+    expect(tooltipPopup()).toBeNull();
+
+    await user.click(toggle);
+    await user.keyboard("{Enter}");
+    expect(screen.getByRole("button", { name: "A very long project name" })).toHaveFocus();
+    expect(tooltipPopup()).toHaveTextContent("A very long project name");
+  });
+
+  it("measures only the label when the trigger holds other text", async () => {
+    renderWithTooltips(
+      <TruncatedTooltip content="laptop" labelSelector="[data-label]">
+        <button type="button">
+          <span data-label="" data-testid="label" style={{ overflowX: "hidden" }}>
+            laptop
+          </span>
+          <span data-testid="owner" style={{ overflowX: "hidden" }}>
+            A very long owner name
+          </span>
+        </button>
+      </TruncatedTooltip>,
+    );
+    setBox(screen.getByTestId("label"), { scrollWidth: 40, clientWidth: 120 });
+    setBox(screen.getByTestId("owner"), { scrollWidth: 240, clientWidth: 120 });
+
+    await hover(screen.getByRole("button"));
+    expect(tooltipPopup()).toBeNull();
+
+    setBox(screen.getByTestId("label"), { scrollWidth: 240, clientWidth: 120 });
+    fireEvent.pointerLeave(screen.getByRole("button"));
+    await hover(screen.getByRole("button"));
+    expect(tooltipPopup()).toHaveTextContent("laptop");
   });
 
   it("lets a long unbroken value wrap inside the bubble", async () => {

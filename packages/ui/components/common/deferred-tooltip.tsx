@@ -16,16 +16,24 @@ import {
   isTooltipInstantPhase,
 } from "@multica/ui/components/ui/tooltip";
 
-// Counts key presses page-wide, so a focus can tell whether a key moved it.
+// Page-wide input history, so a focus can tell whether a key moved it. It
+// listens from load: the press that opens a popover comes before the popover's
+// own triggers mount.
 let keyPresses = 0;
-let keyListenerInstalled = false;
-function watchKeyPresses() {
-  if (keyListenerInstalled) return;
-  keyListenerInstalled = true;
+let lastInputWasPointer = false;
+if (typeof document !== "undefined") {
   document.addEventListener(
     "keydown",
     () => {
       keyPresses += 1;
+      lastInputWasPointer = false;
+    },
+    true,
+  );
+  document.addEventListener(
+    "pointerdown",
+    () => {
+      lastInputWasPointer = true;
     },
     true,
   );
@@ -64,8 +72,9 @@ export function DeferredTooltip({
    *  tooltip stays closed when it returns false. */
   shouldOpen?: (el: HTMLElement) => boolean;
   /** Also open on keyboard focus (and close on blur), gated by the same
-   *  checks as hover. Focus that follows a pointer press stays closed, and
-   *  focus under a hovering pointer leaves the open to the hover delay. */
+   *  checks as hover. Focus that follows a pointer press stays closed, on
+   *  the trigger or on whatever opened its popover, and focus under a
+   *  hovering pointer leaves the open to the hover delay. */
   openOnFocus?: boolean;
   contentClassName?: string;
 }) {
@@ -73,8 +82,6 @@ export function DeferredTooltip({
   const [warm, setWarm] = useState(false);
   const [open, setOpen] = useState(false);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  // Set by a pointer press so the focus it causes is not treated as keyboard focus.
-  const pointerFocusRef = useRef(false);
   // Menus move focus to the item under the pointer. Focus that arrives while
   // hovering with no key pressed since the pointer entered waits for the
   // hover delay; a Tab under a resting pointer still opens at once.
@@ -126,7 +133,6 @@ export function DeferredTooltip({
     },
     onPointerEnter: (e: React.PointerEvent) => {
       (trigger.props.onPointerEnter as ((e: React.PointerEvent) => void) | undefined)?.(e);
-      if (openOnFocus) watchKeyPresses();
       hoveringRef.current = true;
       keyPressesAtHoverRef.current = keyPresses;
       setWarm(true);
@@ -154,12 +160,6 @@ export function DeferredTooltip({
     },
     onPointerDown: (e: React.PointerEvent) => {
       (trigger.props.onPointerDown as ((e: React.PointerEvent) => void) | undefined)?.(e);
-      // The press focuses the trigger in this same task; reset afterwards so
-      // a press that moves no focus can't swallow later keyboard focus.
-      pointerFocusRef.current = true;
-      setTimeout(() => {
-        pointerFocusRef.current = false;
-      }, 0);
       clearTimer();
       setOpen(false);
     },
@@ -167,18 +167,15 @@ export function DeferredTooltip({
       ? {
           onFocus: (e: React.FocusEvent) => {
             (trigger.props.onFocus as ((e: React.FocusEvent) => void) | undefined)?.(e);
-            const fromPointer = pointerFocusRef.current;
-            pointerFocusRef.current = false;
             const fromHover =
               hoveringRef.current && keyPresses === keyPressesAtHoverRef.current;
-            if (fromPointer || fromHover) return;
+            if (lastInputWasPointer || fromHover) return;
             setWarm(true);
             clearTimer();
             if (canOpen()) setOpen(true);
           },
           onBlur: (e: React.FocusEvent) => {
             (trigger.props.onBlur as ((e: React.FocusEvent) => void) | undefined)?.(e);
-            pointerFocusRef.current = false;
             clearTimer();
             setOpen(false);
           },
