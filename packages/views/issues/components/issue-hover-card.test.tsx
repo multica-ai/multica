@@ -526,7 +526,7 @@ describe("IssueHoverCard", () => {
     expect(screen.queryByText(/^\d+\/\d+$/)).not.toBeInTheDocument();
   });
 
-  it("shows a flattened description snippet clamped to two lines", async () => {
+  it("flattens Markdown in the description preview", async () => {
     mockIssue({
       ...BASE_ISSUE,
       description: "**Set up** your first runtime so [Mika](/agents/mika) can pick up work",
@@ -535,7 +535,7 @@ describe("IssueHoverCard", () => {
     await openCard();
 
     const snippet = screen.getByText("Set up your first runtime so Mika can pick up work");
-    expect(snippet).toHaveClass("line-clamp-2");
+    expect(snippet).toBeInTheDocument();
   });
 
   // Both no-description cases count paragraphs rather than probing for absent

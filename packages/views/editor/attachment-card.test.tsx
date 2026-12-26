@@ -22,7 +22,7 @@ beforeEach(() => vi.clearAllMocks());
 afterEach(() => vi.restoreAllMocks());
 
 describe("AttachmentCard — chrome row", () => {
-  it("renders chrome only and never an inline iframe", () => {
+  it("offers preview without embedding an iframe for an HTML attachment", () => {
     render(
       <AttachmentCard
         filename="report.html"
@@ -35,6 +35,7 @@ describe("AttachmentCard — chrome row", () => {
     );
     expect(screen.getByText("report.html")).toBeTruthy();
     expect(document.querySelector("iframe")).toBeNull();
+    expect(screen.getByRole("button", { name: "Preview" })).toBeTruthy();
   });
 
   it("hides the Eye button for an html URL-only source (the modal's /content proxy is ID-keyed)", () => {
@@ -53,20 +54,6 @@ describe("AttachmentCard — chrome row", () => {
     expect(screen.queryByRole("button", { name: "Preview" })).toBeNull();
     // Download stays available — the underlying URL is still reachable.
     expect(screen.getByRole("button", { name: "Download" })).toBeTruthy();
-  });
-
-  it("shows the Eye button for an html source when an attachmentId is available", () => {
-    render(
-      <AttachmentCard
-        filename="report.html"
-        contentType="text/html"
-        attachmentId="att-1"
-        href="https://cdn.example/report.html"
-        onPreview={() => {}}
-        onDownload={() => {}}
-      />,
-    );
-    expect(screen.getByRole("button", { name: "Preview" })).toBeTruthy();
   });
 
   it("shows the Eye button for a URL-only pdf source (modal renders pdfs directly from URL)", () => {

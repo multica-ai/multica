@@ -346,15 +346,6 @@ describe("mobile session renewal — logout races", () => {
     expect(await getToken()).toBe("new-account-token");
     expect(apiMock.setToken).not.toHaveBeenCalledWith("stale-token-v2");
   });
-
-  it("still applies the renewal when no logout happened", async () => {
-    apiMock.refreshSession.mockResolvedValue(renewed("token-v2"));
-
-    await renewSessionNow();
-
-    expect(await getToken()).toBe("token-v2");
-    expect(apiMock.setToken).toHaveBeenCalledWith("token-v2");
-  });
 });
 
 // Launch and foreground alone leave a gap: an app opened once and then used

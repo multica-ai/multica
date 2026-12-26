@@ -195,8 +195,7 @@ func TestDaemonForegroundLogSinks(t *testing.T) {
 		wantFile         bool
 	}{
 		{"shell the user typed into shares the console", true, false, true, false},
-		{"hidden console created for a Run-key or scheduled launch", true, true, true, true},
-		{"Windows Terminal tab opened straight on the daemon", true, true, true, true},
+		{"unshared console for autostart or a dedicated terminal tab", true, true, true, true},
 		{"stderr redirected by the background launcher", false, false, false, true},
 		{"console allocated hidden with stderr redirected", false, true, false, true},
 	}

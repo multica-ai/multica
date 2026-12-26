@@ -241,14 +241,6 @@ describe("DesktopShell workspace gating", () => {
     expect(queryByTestId("tab-content")).not.toBeNull();
   });
 
-  it("keeps TabContent mounted with no workspace so the tab router can still resolve one", () => {
-    state.wsList = [];
-
-    const { queryByTestId } = renderShell();
-
-    expect(queryByTestId("tab-content")).not.toBeNull();
-  });
-
   // The shell had no navigation feedback at all before MUL-6404 — the bar
   // only ever shipped inside web's DashboardLayout. It sits beside TabContent
   // in the canvas and, like it, is not workspace-gated: a cold workspace

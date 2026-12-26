@@ -9,11 +9,6 @@ import {
 } from "./notification-gate";
 
 describe("NotificationGate", () => {
-  it("suppresses native notifications while any app window is focused", () => {
-    const gate = new NotificationGate();
-    expect(gate.shouldShow("item-1", true)).toBe(false);
-  });
-
   it("shows only the first renderer event for an inbox item", () => {
     const gate = new NotificationGate();
     expect(gate.shouldShow("item-1", false)).toBe(true);

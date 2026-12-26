@@ -60,7 +60,6 @@ func TestAttachmentURLMode_DefaultsToSignedWithoutCapability(t *testing.T) {
 		{"no header at all", ""},
 		{"unrelated capabilities", "chat_draft_restore,something_else"},
 		{"near-miss token", "stable_attachment_url"},
-		{"empty header", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := attachmentURLModeFromRequest(requestWithCapabilities(tc.caps)); got != attachmentURLModeSigned {

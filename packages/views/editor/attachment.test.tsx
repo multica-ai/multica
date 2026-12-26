@@ -549,7 +549,7 @@ describe("Attachment — image dispatch", () => {
     expect(getAttachmentMock).toHaveBeenCalledWith(id);
   });
 
-  it("re-signs URL-only inline media when no resolver record is available (MUL-3254)", async () => {
+  it("re-signs URL-only inline media without a second byte fetch (MUL-3254, MUL-5445)", async () => {
     // If the markdown parser has only the durable API URL, the attachment id
     // is still recoverable from the URL itself. Token-mode clients must not
     // depend on the context resolver having a hydrated record before they can
@@ -577,6 +577,7 @@ describe("Attachment — image dispatch", () => {
       expect(document.querySelector("img")?.getAttribute("src")).toBe(signed);
     });
     expect(getAttachmentMock).toHaveBeenCalledWith(id);
+    expect(getAttachmentBlobMock).not.toHaveBeenCalled();
   });
 
   it("falls back to an authenticated byte fetch when the deployment has no signed URL (MUL-5445)", async () => {
@@ -710,34 +711,6 @@ describe("Attachment — image dispatch", () => {
     );
 
     await waitFor(() => expect(getAttachmentMock).toHaveBeenCalledWith(id));
-    expect(getAttachmentBlobMock).not.toHaveBeenCalled();
-  });
-
-  it("prefers the signed URL over a byte fetch when the server can presign (MUL-5445)", async () => {
-    // Presign / CloudFront deployments already hand back a natively-loadable
-    // URL. Pulling the bytes as well would double every image download.
-    getBaseUrlMock.mockReturnValue("https://multica-api.copilothub.ai");
-    configStore.setState({ cdnDomain: "cdn.example.test", cdnSigned: true });
-    const id = "11111111-2222-3333-4444-555555555555";
-    const markdownUrl = `https://multica-api.copilothub.ai/api/attachments/${id}/download`;
-    const signed =
-      "https://cdn.example.test/uploads/ws/shot.png?Signature=fresh&Key-Pair-Id=K";
-    getAttachmentMock.mockResolvedValue(makeRecord({ id, download_url: signed }));
-
-    renderWithQuery(
-      <Attachment
-        attachment={{
-          kind: "url",
-          url: markdownUrl,
-          filename: "shot.png",
-          forceKind: "image",
-        }}
-      />,
-    );
-
-    await waitFor(() => {
-      expect(document.querySelector("img")?.getAttribute("src")).toBe(signed);
-    });
     expect(getAttachmentBlobMock).not.toHaveBeenCalled();
   });
 
