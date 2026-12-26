@@ -13,6 +13,7 @@ export const QODER_REGIONS = {
   cn: "https://api.qoder.com.cn/api/v1/cloud",
 } as const;
 export type QoderRegion = keyof typeof QODER_REGIONS;
+export type QoderRegionSelection = QoderRegion | "custom";
 
 const schema = z
   .object({
@@ -20,6 +21,7 @@ const schema = z
     available: z.boolean().catch(false),
     name: z.string().catch(""),
     base_url: z.string().catch(""),
+    custom_base_urls: z.array(z.string().min(1)).catch([]),
     environment_id: z.string().catch(""),
     has_token: z.boolean().catch(false),
     repositories: z.array(z.string()).catch([]),
@@ -36,6 +38,7 @@ const schema = z
     available: v.available,
     name: v.name,
     baseUrl: v.base_url,
+    customBaseUrls: v.custom_base_urls,
     environmentId: v.environment_id,
     hasToken: v.has_token,
     repositories: v.repositories,
@@ -68,6 +71,7 @@ export function parseQoderConnection(data: unknown): QoderConnection {
       available: false,
       name: "",
       baseUrl: "",
+      customBaseUrls: [],
       environmentId: "",
       hasToken: false,
       repositories: [],

@@ -69,7 +69,13 @@ import {
 import { cn } from "@multica/ui/lib/utils";
 import { openExternal } from "../../platform";
 import { useT } from "../../i18n";
-import { regionOf, RegionToggle } from "./qoder-connect-form";
+import {
+  CustomEndpointField,
+  customEndpointHost,
+  normalizeQoderBaseUrl,
+  regionOf,
+  RegionToggle,
+} from "./qoder-connect-form";
 
 /**
  * The saved connection as a save payload. A blank token and omitted
@@ -199,10 +205,13 @@ export function QoderConnectionCard({
   const environmentName =
     environments.data?.find((item) => item.id === data.environmentId)?.name ??
     data.environmentId;
+  const currentRegion = regionOf(data.baseUrl);
   const region =
-    regionOf(data.baseUrl) === "cn"
+    currentRegion === "cn"
       ? t(($) => $.qoder.region_cn)
-      : t(($) => $.qoder.region_global);
+      : currentRegion === "custom"
+        ? customEndpointHost(data.baseUrl) || t(($) => $.qoder.region_custom)
+        : t(($) => $.qoder.region_global);
 
   const test = () =>
     check.mutate(savedQoderInput(data, t(($) => $.qoder.cloud_title)), {
@@ -300,19 +309,35 @@ function EditConnectionDialog({
   const check = useCheckQoder(wsId);
   const environments = useQoderEnvironments(wsId);
   const { mutate: loadEnvironments, reset: resetEnvironments } = environments;
-  const savedRegion = regionOf(data.baseUrl);
+  const savedBaseUrl = normalizeQoderBaseUrl(
+    data.baseUrl || QODER_REGIONS.global,
+  );
+  const savedRegion = regionOf(savedBaseUrl);
+  const allowCustom =
+    data.customBaseUrls.length > 0 || savedRegion === "custom";
   const [name, setName] = useState(
     data.name || t(($) => $.qoder.cloud_title),
   );
   const [region, setRegion] = useState(savedRegion);
+  const [customBaseUrl, setCustomBaseUrl] = useState(() =>
+    savedRegion === "custom"
+      ? savedBaseUrl
+      : data.customBaseUrls.length === 1
+        ? data.customBaseUrls[0]!
+        : "",
+  );
   const [token, setToken] = useState("");
   const [environmentId, setEnvironmentId] = useState(data.environmentId);
 
-  const baseUrl = QODER_REGIONS[region];
+  const baseUrl =
+    region === "custom"
+      ? normalizeQoderBaseUrl(customBaseUrl)
+      : QODER_REGIONS[region];
   const trimmedToken = token.trim();
+  const endpointChanged = baseUrl !== savedBaseUrl;
   // A token only works on the site that issued it.
-  const needsToken = region !== savedRegion || !data.hasToken;
-  const canLoad = !!trimmedToken || !needsToken;
+  const needsToken = endpointChanged || !data.hasToken;
+  const canLoad = !!baseUrl && (!!trimmedToken || !needsToken);
   const busy = save.isPending || check.isPending;
 
   const load = useCallback(
@@ -413,6 +438,7 @@ function EditConnectionDialog({
             </p>
             <RegionToggle
               value={region}
+              allowCustom={allowCustom}
               onChange={(next) => {
                 setRegion(next);
                 check.reset();
@@ -422,6 +448,18 @@ function EditConnectionDialog({
               labelledBy="qoder-edit-region"
             />
           </div>
+          {region === "custom" && (
+            <CustomEndpointField
+              value={customBaseUrl}
+              options={data.customBaseUrls}
+              disabled={busy}
+              onChange={(next) => {
+                setCustomBaseUrl(next);
+                check.reset();
+                save.reset();
+              }}
+            />
+          )}
           <label className="block space-y-1.5">
             <span className="block text-caption font-medium">
               {t(($) => $.qoder.connect.token)}
@@ -443,7 +481,7 @@ function EditConnectionDialog({
                 save.reset();
               }}
             />
-            {region !== savedRegion && (
+            {endpointChanged && (
               <span className="block text-caption text-muted-foreground">
                 {t(($) => $.qoder.region_hint)}
               </span>

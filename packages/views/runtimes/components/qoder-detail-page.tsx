@@ -12,7 +12,6 @@ import { useWorkspacePresenceMap } from "@multica/core/agents";
 import { isRuntimeUsableForUser } from "@multica/core/runtimes";
 import { runtimeListOptions } from "@multica/core/runtimes/queries";
 import {
-  QODER_REGIONS,
   qoderOptions,
   useDisconnectQoder,
   useResumeQoder,
@@ -48,6 +47,7 @@ import { createPathWithParams } from "../../agents/create/squad-param";
 import { useT } from "../../i18n";
 import { ProviderLogo } from "./provider-logo";
 import { QoderConfiguration } from "./qoder-configuration";
+import { customEndpointHost, regionOf } from "./qoder-connect-form";
 import {
   QoderConnectionCard,
   QoderLimitsCard,
@@ -282,10 +282,13 @@ function QoderSummary({
   agentCount: number;
 }) {
   const { t } = useT("runtimes");
+  const currentRegion = regionOf(data.baseUrl);
   const region =
-    data.baseUrl === QODER_REGIONS.cn
+    currentRegion === "cn"
       ? t(($) => $.qoder.region_cn)
-      : t(($) => $.qoder.region_global);
+      : currentRegion === "custom"
+        ? customEndpointHost(data.baseUrl) || t(($) => $.qoder.region_custom)
+        : t(($) => $.qoder.region_global);
   return (
     <span className="flex flex-wrap items-center gap-x-1.5">
       <span>{region}</span>
