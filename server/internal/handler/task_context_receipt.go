@@ -10,7 +10,7 @@ import (
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
-// Context receipt (MUL-9013). The daemon reports, once per run, which context
+// Context receipt (MUL-9013). The daemon reports which context
 // sources it handed the agent — sizes, short hashes, delivery and load
 // evidence, never content. Members read it from the run's transcript dialog.
 
@@ -46,6 +46,7 @@ type contextReceiptSource struct {
 	Delivery        string `json:"delivery"`
 	Path            string `json:"path,omitempty"`
 	Load            string `json:"load"`
+	Discovery       string `json:"discovery,omitempty"`
 	VerifiedVersion string `json:"verified_version,omitempty"`
 	Parent          string `json:"parent,omitempty"`
 }
@@ -74,7 +75,7 @@ func (c *contextReceipt) valid() bool {
 		if src.Kind == "" || src.Bytes < 0 {
 			return false
 		}
-		for _, s := range []string{src.Kind, src.Name, src.SHA256, src.Delivery, src.Path, src.Load, src.VerifiedVersion, src.Parent} {
+		for _, s := range []string{src.Kind, src.Name, src.SHA256, src.Delivery, src.Path, src.Load, src.Discovery, src.VerifiedVersion, src.Parent} {
 			if len(s) > maxContextReceiptString {
 				return false
 			}
