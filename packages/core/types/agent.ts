@@ -327,7 +327,30 @@ export interface TaskCancellationActor {
   name?: string;
 }
 
+export interface RunHealth {
+  reasons: ("sleep_loop" | "repeated_output" | "argument_errors" | "transport_errors" | "push_rejections" | "low_diversity" | "waiting_for_result")[];
+  checked_at: string;
+  last_event_at: string;
+  inferred_success_at?: string;
+  pending_since?: string;
+  truncated: boolean;
+  pending_tool?: "shell" | "read" | "search";
+  pending_calls: number;
+  events: number;
+  consecutive_sleeps: number;
+  recent_results: number;
+  eligible_outputs: number;
+  most_frequent: number;
+  distinct_outputs: number;
+  sample_outputs: number;
+  argument_errors: number;
+  transport_errors: number;
+  push_rejections: number;
+}
+
 export interface AgentTask {
+  health?: RunHealth;
+  restricted?: boolean;
   /** Owning issue labels supplied by subtree execution-history reads. */
   issue_identifier?: string;
   issue_title?: string;

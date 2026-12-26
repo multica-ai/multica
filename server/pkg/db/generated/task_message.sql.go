@@ -330,6 +330,89 @@ func (q *Queries) GetTaskMessageReportTarget(ctx context.Context, id pgtype.UUID
 	return i, err
 }
 
+const listRunHealthEvents = `-- name: ListRunHealthEvents :many
+SELECT t.id AS task_id, m.seq, m.created_at,
+       left(m.type, 32)::text AS type,
+       CASE WHEN octet_length(m.tool) <= 128 THEN m.tool ELSE '' END::text AS tool,
+       CASE WHEN octet_length(m.call_id) <= 512 THEN m.call_id ELSE '' END::text AS call_id,
+       CASE m.type
+            WHEN 'tool_result' THEN left(COALESCE(m.output, ''), 2048)
+            WHEN 'error' THEN left(COALESCE(m.content, ''), 2048)
+            ELSE ''
+       END::text AS preview
+FROM agent_task_queue t
+JOIN agent a ON a.id = t.agent_id
+JOIN issue i ON i.id = t.issue_id AND i.workspace_id = a.workspace_id
+CROSS JOIN LATERAL (
+    SELECT msg.seq, msg.created_at, msg.type, msg.tool, msg.call_id, msg.output, msg.content
+    FROM task_message msg WHERE msg.task_id = t.id
+    ORDER BY msg.seq DESC
+    LIMIT $1::int
+) m
+WHERE t.id = ANY($2::uuid[])
+  AND a.workspace_id = $3
+  AND t.status = 'running' AND t.transcript_purged_at IS NULL
+  AND t.chat_session_id IS NULL AND t.doc_id IS NULL
+  AND (a.tool_details_visibility = 'everyone'
+       OR a.owner_id = $4::uuid
+       OR EXISTS (SELECT 1 FROM member admin WHERE admin.workspace_id = a.workspace_id
+                  AND admin.user_id = $4::uuid AND admin.role IN ('owner', 'admin')))
+`
+
+type ListRunHealthEventsParams struct {
+	EventLimit  int32         `json:"event_limit"`
+	TaskIds     []pgtype.UUID `json:"task_ids"`
+	WorkspaceID pgtype.UUID   `json:"workspace_id"`
+	ReaderID    pgtype.UUID   `json:"reader_id"`
+}
+
+type ListRunHealthEventsRow struct {
+	TaskID    pgtype.UUID        `json:"task_id"`
+	Seq       int32              `json:"seq"`
+	CreatedAt pgtype.Timestamptz `json:"created_at"`
+	Type      string             `json:"type"`
+	Tool      string             `json:"tool"`
+	CallID    string             `json:"call_id"`
+	Preview   string             `json:"preview"`
+}
+
+// Only issue runs already visible to the reader. Recheck liveness, purge and
+// the GetAgentToolDetailsReaders audience on primary before reading previews.
+// Limit by (task_id, seq) BEFORE filtering message types or reading text: a
+// long stream of reasoning must cost no more rows than a busy tool loop.
+func (q *Queries) ListRunHealthEvents(ctx context.Context, arg ListRunHealthEventsParams) ([]ListRunHealthEventsRow, error) {
+	rows, err := q.db.Query(ctx, listRunHealthEvents,
+		arg.EventLimit,
+		arg.TaskIds,
+		arg.WorkspaceID,
+		arg.ReaderID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListRunHealthEventsRow{}
+	for rows.Next() {
+		var i ListRunHealthEventsRow
+		if err := rows.Scan(
+			&i.TaskID,
+			&i.Seq,
+			&i.CreatedAt,
+			&i.Type,
+			&i.Tool,
+			&i.CallID,
+			&i.Preview,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listTaskMessages = `-- name: ListTaskMessages :many
 SELECT id, task_id, seq, type, tool, content, input, output, created_at, output_truncated, call_id FROM task_message
 WHERE task_id = $1

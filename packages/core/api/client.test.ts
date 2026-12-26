@@ -1357,6 +1357,28 @@ describe("ApiClient", () => {
     }
   });
 
+  it("reads active health in one timeline request and drops malformed evidence without losing runs", async () => {
+    const health = {
+      checked_at: "2026-09-27T18:00:00Z", last_event_at: "2026-09-27T17:41:00Z",
+      reasons: ["waiting_for_result"], pending_calls: 1, pending_since: "2026-09-27T17:41:00Z",
+      events: 1, truncated: false, recent_results: 0, eligible_outputs: 0, most_frequent: 0,
+      distinct_outputs: 0, sample_outputs: 0, consecutive_sleeps: 0,
+      argument_errors: 0, transport_errors: 0, push_rejections: 0,
+    };
+    const fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify([
+      { id: "active", health: { ...health, private: "ignored" } },
+      { id: "legacy" },
+      { id: "future", health: { ...health, reasons: ["new_reason"] } },
+      { id: "bad", health: { ...health, checked_at: "invalid" } },
+    ])));
+    vi.stubGlobal("fetch", fetch);
+    const tasks = await new ApiClient("https://api.example.test").listTasksByIssue("parent", true, {
+      view: "timeline", activeHealth: true,
+    });
+    expect(fetch.mock.calls[0]?.[0]).toBe("https://api.example.test/api/issues/parent/task-runs?scope=subtree&view=timeline&active=true&health=true");
+    expect(tasks.map((task) => task.health)).toEqual([health, undefined, undefined, undefined]);
+  });
+
   it("requests the timeline run view without changing full-history requests", async () => {
     const fetch = vi.fn().mockImplementation(() => Promise.resolve(new Response(JSON.stringify([
       { id: "task-1", result: { comment: "Inline reply" }, coalesced_comment_ids: "malformed", can_supplement: "malformed" },

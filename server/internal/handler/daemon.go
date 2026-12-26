@@ -7646,6 +7646,11 @@ func (h *Handler) ListTasksByIssue(w http.ResponseWriter, r *http.Request) {
 		for i := range resp {
 			resp[i] = issueTimelineTaskResponse(resp[i])
 		}
+		// Only the open Runs dialog requests diagnostics. Keep coordination
+		// reads, history and the frequently refreshed sidebar index cheap.
+		if activeOnly && r.URL.Query().Get("health") == "true" {
+			h.hydrateRunHealth(r, issue.WorkspaceID, tasks, resp)
+		}
 	}
 
 	writeJSON(w, http.StatusOK, resp)

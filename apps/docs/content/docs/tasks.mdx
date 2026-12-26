@@ -86,6 +86,10 @@ Changing an issue's assignee or status does not stop a run that has already star
 
 The execution log's header shows what the issue has spent so far. **Open timeline** opens the **Runs** dialog, which totals **Spent**, **Tokens**, and **Agent time**, charts cost per run or cumulatively, splits it by agent and by model, and counts failed and cancelled runs. Costs are estimates; see [Analytics](/analytics#issue-cost) for how they are calculated and for workspace-wide usage.
 
+Expand a working run in **Runs** to check tool activity. A warning can indicate repeated sleeps or output, little variety in a long run, recurring argument, connection or push errors, or a call without a matching result after ten quiet minutes. A build may still be working. Only reported events are visible, so missing results cannot confirm a stuck process. Warnings never stop a run.
+
+While open, the dialog checks up to 64 running runs each minute. Readers with tool access see counts from up to 128 recorded events per run. Repetition compares usable output previews among the last 30 results in that sample. Empty, timestamp-only and placeholder outputs are excluded. The last success is estimated from substantive results without a recognized error. Older activity and errors reported only locally may be absent.
+
 When an agent has **Restrict tool details** turned on (under the agent's **Settings → Access → Run logs**), only the agent owner and workspace `owner`s and `admin`s see tool inputs and outputs in its transcripts and inline comment run activity (**View activity**) (noted in the transcript toolbar as **Tool details visible to owner and admins only**). Everyone else — including other members and agents using task tokens or machine credentials — still sees the agent's thinking, replies, which tools ran, and how long they took, while tool inputs and outputs are stripped by the server and shown as **Hidden** in both the transcript and inline activity (and the **Produced** summary derived from tool inputs is omitted). See [Permissions and Access](/agents#permissions-and-access).
 
 ## Failures and automatic retries

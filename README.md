@@ -208,7 +208,8 @@ For help drafting the configuration, click **Let AI write it** before creating t
 **3. Assign it something.** Create an issue in **Todo** and assign it to the agent to start a run
 on your machine. **Backlog** also starts runs by default in new workspaces. If **Auto-start** is off
 for Backlog under **Settings → Workflows → Status library**, move the issue to **Todo** when you're ready.
-Follow progress in the issue's **Execution log**. By default, the agent posts the result in a comment
+Follow progress in the issue's **Execution log**. Open **Runs** and expand a working run to check
+for repeated output, retries or missing tool results. By default, the agent posts the result in a comment
 and moves the issue to **In Review** when it delivers.
 
 Full walkthrough: [Quickstart](https://multica.ai/docs/cloud-quickstart) · [Tutorial](https://multica.ai/docs/tutorial)

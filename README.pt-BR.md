@@ -213,7 +213,8 @@ Para gerar um rascunho da configuração, clique em **Deixar a IA escrever** ant
 a execução na sua máquina. Em novos espaços de trabalho, o **Backlog** também inicia execuções por
 padrão. Se **Início auto** estiver desativado para o Backlog em **Configurações → Fluxos de trabalho →
 Biblioteca de status**, mova a tarefa para **A fazer** quando quiser começar.
-Acompanhe o progresso no **Log de execução** da tarefa. Por padrão, o agente publica o resultado
+Acompanhe o progresso no **Log de execução** da tarefa. Em **Execuções**, expanda uma execução ativa
+para verificar saídas repetidas, novas tentativas ou chamadas sem resposta. Por padrão, o agente publica o resultado
 em um comentário e move a tarefa para **Em revisão** ao concluir a entrega.
 
 Passo a passo completo: [Início rápido](https://multica.ai/docs/pt-BR/cloud-quickstart) · [Tutorial](https://multica.ai/docs/pt-BR/tutorial)

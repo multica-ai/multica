@@ -1187,6 +1187,27 @@
     "queued_count_one": "{{count}} queued",
     "queued_count_other": "{{count}} queued"
   },
+  "run_health": {
+    "low_diversity": "Low output diversity",
+    "limited": "Only reported events are visible. A missing result does not confirm a blocked tool.",
+    "title": "Tool activity",
+    "warning": "Possible stall",
+    "event": "Last event",
+    "success": "Last success (estimated)",
+    "unknown": "Not observed",
+    "repeated": "Most frequent / eligible outputs ({{results}} results)",
+    "distinct": "Distinct / eligible in sample",
+    "sleeps": "Consecutive sleeps",
+    "argument_errors": "Argument errors",
+    "transport_errors": "Transport failures",
+    "push_rejections": "Rejected pushes",
+    "sleep_loop": "Repeated sleep calls",
+    "repeated_output": "Repeated output",
+    "waiting_for_result": "No recent events or matching result",
+    "pending": "Unmatched calls {{calls}} · Oldest started {{time}} ({{duration}})",
+    "sample": "{{events}} recorded events · Checked {{time}}",
+    "tail": "Latest {{events}} events only · Checked {{time}}"
+  },
   "runs_timeline": {
     "title": "Runs",
     "stat_spent": "Spent",

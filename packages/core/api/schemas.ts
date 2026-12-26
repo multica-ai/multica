@@ -2848,7 +2848,30 @@ export const TaskUsageResponseSchema = z.object({
   usage: z.array(TaskUsageSchema).catch([]),
 }).loose();
 
+const RunHealthSchema = z.object({
+  reasons: z.array(z.enum(["sleep_loop", "repeated_output", "argument_errors", "transport_errors", "push_rejections", "low_diversity", "waiting_for_result"])),
+  checked_at: z.iso.datetime({ offset: true }),
+  last_event_at: z.iso.datetime({ offset: true }),
+  inferred_success_at: z.iso.datetime({ offset: true }).optional(),
+  pending_since: z.iso.datetime({ offset: true }).optional(),
+  truncated: z.boolean(),
+  pending_tool: z.enum(["shell", "read", "search"]).optional().catch(undefined),
+  pending_calls: z.number().int().nonnegative(),
+  events: z.number().int().nonnegative(),
+  consecutive_sleeps: z.number().int().nonnegative(),
+  recent_results: z.number().int().nonnegative(),
+  eligible_outputs: z.number().int().nonnegative(),
+  most_frequent: z.number().int().nonnegative(),
+  distinct_outputs: z.number().int().nonnegative(),
+  sample_outputs: z.number().int().nonnegative(),
+  argument_errors: z.number().int().nonnegative(),
+  transport_errors: z.number().int().nonnegative(),
+  push_rejections: z.number().int().nonnegative(),
+});
+
 export const AgentTaskSchema = z.object({
+  health: RunHealthSchema.optional().catch(undefined),
+  restricted: z.boolean().optional().catch(undefined),
   wakeup_id: z.string().optional().catch(undefined),
   cancelled_by_comment_change: z.boolean().optional().catch(undefined),
   reassigned_to_task_id: z.string().optional().catch(undefined),

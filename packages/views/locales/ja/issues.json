@@ -1131,6 +1131,27 @@
     "more_runs_other": "残り {{count}} 件を表示",
     "queued_count_other": "{{count}} 件待機中"
   },
+  "run_health": {
+    "low_diversity": "異なる出力の割合が低い",
+    "limited": "報告されたイベントだけが表示されます。結果がなくてもツールの停止は確認できません。",
+    "title": "ツールの動作",
+    "warning": "停滞の可能性",
+    "event": "最新のイベント",
+    "success": "直近の成功（推定）",
+    "unknown": "未確認",
+    "repeated": "最多出力の回数 / 有効な出力（結果 {{results}} 件）",
+    "distinct": "異なる出力 / サンプル内の有効な出力",
+    "sleeps": "連続スリープ回数",
+    "argument_errors": "引数の解析エラー",
+    "transport_errors": "通信エラー",
+    "push_rejections": "プッシュ拒否",
+    "sleep_loop": "スリープの繰り返し",
+    "repeated_output": "出力の繰り返し",
+    "waiting_for_result": "新しいイベントも結果もありません",
+    "pending": "結果待ち {{calls}} 件 · 最も早い開始時刻 {{time}}（{{duration}}）",
+    "sample": "記録されたイベント {{events}} 件 · 確認 {{time}}",
+    "tail": "直近のイベント {{events}} 件のみ · 確認 {{time}}"
+  },
   "runs_timeline": {
     "title": "実行履歴",
     "stat_spent": "費用",
