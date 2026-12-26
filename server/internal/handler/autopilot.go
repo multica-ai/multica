@@ -33,17 +33,30 @@ func computeNextRun(cronExpr, timezone string) (time.Time, error) {
 	return service.ComputeNextRun(cronExpr, timezone)
 }
 
+// normalizeTriggerCalendar maps a stored calendar value onto the wire enum.
+// Legacy rows or empty values read as "none".
+func normalizeTriggerCalendar(calendar string) string {
+	if service.IsValidCalendarKind(calendar) && calendar != "" {
+		return calendar
+	}
+	return service.CalendarNone
+}
+
 // nextRunTimestamp maps a computed next run onto the nullable next_run_at
 // column. A cron that parses but never fires ("0 0 30 2 *") is saveable, and
 // the cron library reports "no next occurrence" as the zero time: that is
 // stored as NULL, not as a next run in year 0001.
-func (h *Handler) computeNextRunForAutopilot(ctx context.Context, ap db.Autopilot, cronExpr, tz string) (time.Time, error) {
+func (h *Handler) computeNextRunForAutopilot(ctx context.Context, ap db.Autopilot, cronExpr, tz string, calendar string, exclusions ...service.WeeklyExclusions) (time.Time, error) {
 	var wsQuiet *service.CheckinQuietHours
 	if ws, err := h.Queries.GetWorkspace(ctx, ap.WorkspaceID); err == nil {
 		wsQuiet = service.ParseWorkspaceAutomationSettings(ws.Settings).QuietHours
 	}
 	effQuiet, _ := service.ResolveEffectiveQuietHours(ap.QuietHours, wsQuiet)
-	return service.NextAutopilotRunAtUTC(cronExpr, tz, time.Now(), effQuiet)
+	next, err := computeNextRunForTrigger(cronExpr, tz, calendar, exclusions...)
+	if err != nil || next.IsZero() || !effQuiet.Enabled {
+		return next, err
+	}
+	return effQuiet.Next(next), nil
 }
 
 func nextRunTimestamp(t time.Time) pgtype.Timestamptz {
@@ -68,7 +81,23 @@ func refreshAutopilotsNextRun(ctx context.Context, q *db.Queries, autopilotIDs [
 		for batch := range slices.Chunk(triggers, quietHoursRefreshBatch) {
 			var params db.RefreshTriggersNextRunParams
 			for _, trig := range batch {
-				next, err := service.NextAutopilotRunAtUTC(trig.CronExpression, trig.Timezone, now, quietHours)
+				cal := normalizeTriggerCalendar(trig.Calendar)
+				excl := service.WeeklyExclusions{
+					ExcludeHolidays:     trig.ExcludeHolidays,
+					ExcludeSwapWorkdays: trig.ExcludeSwapWorkdays,
+				}
+				var (
+					next time.Time
+					err  error
+				)
+				if cal != service.CalendarNone || excl.Enabled() {
+					next, err = service.NextOccurrenceWithCalendar(trig.CronExpression, trig.Timezone, cal, now, excl)
+					if err == nil && !next.IsZero() && quietHours.Enabled {
+						next = quietHours.Next(next)
+					}
+				} else {
+					next, err = service.NextAutopilotRunAtUTC(trig.CronExpression, trig.Timezone, now, quietHours)
+				}
 				if err != nil {
 					continue // An unreadable schedule keeps the time it shows.
 				}
@@ -84,6 +113,18 @@ func refreshAutopilotsNextRun(ctx context.Context, q *db.Queries, autopilotIDs [
 		}
 	}
 	return nil
+}
+
+// computeNextRunForTrigger is the calendar-aware variant used by the schedule
+// trigger write paths: with a non-none calendar the next occurrence is the
+// next one the dispatcher would actually fire, not just the next cron hit. A
+// zero result (the holiday kind past coverage never runs again) keeps the
+// column empty — there is no upcoming run to display.
+func computeNextRunForTrigger(cronExpr, timezone, calendar string, exclusions ...service.WeeklyExclusions) (time.Time, error) {
+	if calendar == service.CalendarNone && (len(exclusions) == 0 || !exclusions[0].Enabled()) {
+		return computeNextRun(cronExpr, timezone)
+	}
+	return service.NextOccurrenceWithCalendar(cronExpr, timezone, calendar, time.Now(), exclusions...)
 }
 
 // ── Response types ──────────────────────────────────────────────────────────
@@ -191,8 +232,15 @@ type AutopilotTriggerResponse struct {
 	Enabled        bool    `json:"enabled"`
 	CronExpression *string `json:"cron_expression"`
 	Timezone       *string `json:"timezone"`
-	NextRunAt      *string `json:"next_run_at"`
-	WebhookToken   *string `json:"webhook_token"`
+	// Calendar is the holiday-arrangement day filter applied on top of the
+	// cron expression: "none", "workday" or "holiday". Always present;
+	// empty/unknown DB values read as "none" so a drifted row cannot make a
+	// client fall off the enum.
+	Calendar            string  `json:"calendar"`
+	ExcludeHolidays     bool    `json:"exclude_holidays"`
+	ExcludeSwapWorkdays bool    `json:"exclude_swap_workdays"`
+	NextRunAt           *string `json:"next_run_at"`
+	WebhookToken        *string `json:"webhook_token"`
 	// WebhookPath is computed from webhook_token. Always present for webhook
 	// triggers; nil for schedule/api. Not stored — see triggerToResponse.
 	WebhookPath *string `json:"webhook_path"`
@@ -293,9 +341,12 @@ func (h *Handler) triggerToResponse(t db.AutopilotTrigger) AutopilotTriggerRespo
 		AutopilotID:    uuidToString(t.AutopilotID),
 		Kind:           t.Kind,
 		Enabled:        t.Enabled,
-		CronExpression: textToPtr(t.CronExpression),
-		Timezone:       textToPtr(t.Timezone),
-		NextRunAt:      timestampToPtr(t.NextRunAt),
+		CronExpression:      textToPtr(t.CronExpression),
+		Timezone:            textToPtr(t.Timezone),
+		Calendar:            normalizeTriggerCalendar(t.Calendar),
+		ExcludeHolidays:     t.ExcludeHolidays,
+		ExcludeSwapWorkdays: t.ExcludeSwapWorkdays,
+		NextRunAt:           timestampToPtr(t.NextRunAt),
 		WebhookToken:   textToPtr(t.WebhookToken),
 		Label:          textToPtr(t.Label),
 		LastFiredAt:    timestampToPtr(t.LastFiredAt),
@@ -468,13 +519,19 @@ type SubscriberInput struct {
 
 type CreateAutopilotTriggerRequest struct {
 	Kind           string  `json:"kind"`
-	CronExpression *string `json:"cron_expression"`
-	Timezone       *string `json:"timezone"`
-	Label          *string `json:"label"`
+	CronExpression      *string `json:"cron_expression"`
+	Timezone            *string `json:"timezone"`
+	// Calendar selects the holiday-arrangement day filter for schedule
+	// triggers: "none" (default), "workday" or "holiday". With a non-none
+	// value the cron's day-of-week text is documentation — see
+	// service.ValidateCalendarCron for the canonical forms it requires.
+	Calendar            *string `json:"calendar"`
+	ExcludeHolidays     *bool   `json:"exclude_holidays"`
+	ExcludeSwapWorkdays *bool   `json:"exclude_swap_workdays"`
+	Label               *string `json:"label"`
 	// Provider is currently only meaningful for kind=webhook. Allowed
 	// values: "generic" (default) or "github". Unset → "generic".
 	Provider *string `json:"provider"`
-	// EventFilters is an optional list of {event, actions?} scopes. Only
 	// meaningful for webhook triggers. nil/empty means "accept all events".
 	EventFilters []WebhookEventFilter `json:"event_filters,omitempty"`
 }
@@ -496,7 +553,13 @@ type UpdateAutopilotTriggerRequest struct {
 	Enabled        *bool   `json:"enabled"`
 	CronExpression *string `json:"cron_expression"`
 	Timezone       *string `json:"timezone"`
-	Label          *string `json:"label"`
+	// Calendar follows tri-state PATCH semantics: omitted / null leaves the
+	// current value untouched, "" or "none" clears it, "workday" / "holiday"
+	// set it. Only valid on schedule triggers.
+	Calendar            *string `json:"calendar"`
+	ExcludeHolidays     *bool   `json:"exclude_holidays"`
+	ExcludeSwapWorkdays *bool   `json:"exclude_swap_workdays"`
+	Label               *string `json:"label"`
 	// EventFilters is the desired event-filter set with tri-state PATCH
 	// semantics:
 	//
@@ -1974,23 +2037,54 @@ func (h *Handler) CreateAutopilotTrigger(w http.ResponseWriter, r *http.Request)
 		}
 	}
 
+	// Calendar normalization for the create body: "" and "none" both mean
+	// none, any other value must be a known kind. The schedule-specific
+	// cron compatibility check runs inside the kind switch below, where the
+	// cron expression is already at hand.
+	reqCalendar := service.CalendarNone
+	if req.Calendar != nil && *req.Calendar != "" {
+		if !service.IsValidCalendarKind(*req.Calendar) {
+			writeError(w, http.StatusBadRequest, "calendar must be none, workday or holiday")
+			return
+		}
+		reqCalendar = *req.Calendar
+	}
+	if req.Kind != "schedule" && reqCalendar != service.CalendarNone {
+		writeError(w, http.StatusBadRequest, "calendar is only valid for schedule triggers")
+		return
+	}
+
+	filter := mergeWeeklyExclusions(service.WeeklyExclusions{}, req.ExcludeHolidays, req.ExcludeSwapWorkdays)
+	if req.Kind != "schedule" && filter.Enabled() {
+		writeError(w, http.StatusBadRequest, "weekly exclusions require schedule triggers")
+		return
+	}
+
 	// kind-specific normalization. Webhook triggers ignore cron/timezone/
 	// next_run_at — they're fired on demand.
 	var (
 		nextRunAt    pgtype.Timestamptz
 		cronText     pgtype.Text
 		tzText       pgtype.Text
+		calendarText pgtype.Text
 		webhookToken pgtype.Text
 	)
 	switch req.Kind {
 	case "schedule":
 		cronText = ptrToText(req.CronExpression)
 		tzText = ptrToText(req.Timezone)
+		calendarText = pgtype.Text{String: reqCalendar, Valid: true}
 		tz := "UTC"
 		if req.Timezone != nil && *req.Timezone != "" {
 			tz = *req.Timezone
 		}
-		t, err := h.computeNextRunForAutopilot(r.Context(), ap, *req.CronExpression, tz)
+		if reqCalendar != service.CalendarNone {
+			if err := service.ValidateCalendarCron(*req.CronExpression, reqCalendar); err != nil {
+				writeError(w, http.StatusBadRequest, err.Error())
+				return
+			}
+		}
+		t, err := h.computeNextRunForAutopilot(r.Context(), ap, *req.CronExpression, tz, reqCalendar, filter)
 		if err != nil {
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
@@ -2032,12 +2126,15 @@ func (h *Handler) CreateAutopilotTrigger(w http.ResponseWriter, r *http.Request)
 	qtx := h.Queries.WithTx(tx)
 
 	trigger, err := qtx.CreateAutopilotTrigger(r.Context(), db.CreateAutopilotTriggerParams{
-		AutopilotID:    ap.ID,
-		Kind:           req.Kind,
-		Enabled:        true,
-		CronExpression: cronText,
-		Timezone:       tzText,
-		NextRunAt:      nextRunAt,
+		AutopilotID:         ap.ID,
+		Kind:                req.Kind,
+		Enabled:             true,
+		CronExpression:      cronText,
+		Timezone:            tzText,
+		Calendar:            calendarText,
+		ExcludeHolidays:     pgtype.Bool{Bool: filter.ExcludeHolidays, Valid: true},
+		ExcludeSwapWorkdays: pgtype.Bool{Bool: filter.ExcludeSwapWorkdays, Valid: true},
+		NextRunAt:           nextRunAt,
 		Label:          ptrToText(req.Label),
 		WebhookToken:   webhookToken,
 		// published_by records who is currently responsible for this trigger's
@@ -2306,14 +2403,36 @@ func (h *Handler) UpdateAutopilotTrigger(w http.ResponseWriter, r *http.Request)
 			writeError(w, http.StatusBadRequest, "timezone is only valid for schedule triggers")
 			return
 		}
+		if req.Calendar != nil && normalizeTriggerCalendar(*req.Calendar) != service.CalendarNone {
+			writeError(w, http.StatusBadRequest, "calendar is only valid for schedule triggers")
+			return
+		}
+	}
+	filter := mergeWeeklyExclusions(service.WeeklyExclusions{ExcludeHolidays: prev.ExcludeHolidays, ExcludeSwapWorkdays: prev.ExcludeSwapWorkdays}, req.ExcludeHolidays, req.ExcludeSwapWorkdays)
+	if prev.Kind != "schedule" && (req.ExcludeHolidays != nil || req.ExcludeSwapWorkdays != nil) {
+		writeError(w, http.StatusBadRequest, "weekly exclusions require schedule triggers")
+		return
+	}
+	// An older editor may rewrite the schedule without understanding exclusions.
+	// Require an explicit acknowledgement of both flags for schedule edits.
+	if (prev.ExcludeHolidays || prev.ExcludeSwapWorkdays) && (req.CronExpression != nil || req.Timezone != nil || req.Calendar != nil) && (req.ExcludeHolidays == nil || req.ExcludeSwapWorkdays == nil) {
+		writeError(w, http.StatusConflict, "schedule has weekly exclusions; send both exclusion fields to edit it")
+		return
+	}
+	if req.Calendar != nil && *req.Calendar != "" && !service.IsValidCalendarKind(*req.Calendar) {
+		writeError(w, http.StatusBadRequest, "invalid calendar")
+		return
 	}
 
 	params := db.UpdateAutopilotTriggerParams{
-		ID:             prev.ID,
-		CronExpression: prev.CronExpression,
-		Timezone:       prev.Timezone,
-		NextRunAt:      prev.NextRunAt,
-		Label:          prev.Label,
+		ID:                  prev.ID,
+		CronExpression:      prev.CronExpression,
+		Timezone:            prev.Timezone,
+		Calendar:            pgtype.Text{String: normalizeTriggerCalendar(prev.Calendar), Valid: true},
+		ExcludeHolidays:     pgtype.Bool{Bool: filter.ExcludeHolidays, Valid: true},
+		ExcludeSwapWorkdays: pgtype.Bool{Bool: filter.ExcludeSwapWorkdays, Valid: true},
+		NextRunAt:           prev.NextRunAt,
+		Label:               prev.Label,
 	}
 	if req.Enabled != nil {
 		params.Enabled = pgtype.Bool{Bool: *req.Enabled, Valid: true}
@@ -2324,6 +2443,12 @@ func (h *Handler) UpdateAutopilotTrigger(w http.ResponseWriter, r *http.Request)
 			return
 		}
 		params.CronExpression = pgtype.Text{String: *req.CronExpression, Valid: true}
+	}
+	// Tri-state PATCH for calendar: omitted/null keeps the current value,
+	// "" or "none" clears it, a known kind sets it.
+	if req.Calendar != nil {
+		cal := normalizeTriggerCalendar(*req.Calendar)
+		params.Calendar = pgtype.Text{String: cal, Valid: true}
 	}
 	if req.Timezone != nil {
 		if *req.Timezone != "" {
@@ -2360,7 +2485,7 @@ func (h *Handler) UpdateAutopilotTrigger(w http.ResponseWriter, r *http.Request)
 		params.EventFilters = encoded
 	}
 
-	// Recompute next_run_at if cron or timezone changed.
+	// Recompute next_run_at if cron, timezone or calendar changed.
 	cronExpr := prev.CronExpression.String
 	if req.CronExpression != nil {
 		cronExpr = *req.CronExpression
@@ -2372,8 +2497,18 @@ func (h *Handler) UpdateAutopilotTrigger(w http.ResponseWriter, r *http.Request)
 	if req.Timezone != nil {
 		tz = *req.Timezone
 	}
+	calendar := normalizeTriggerCalendar(prev.Calendar)
+	if req.Calendar != nil {
+		calendar = normalizeTriggerCalendar(*req.Calendar)
+	}
 	if prev.Kind == "schedule" && cronExpr != "" {
-		t, err := h.computeNextRunForAutopilot(r.Context(), ap, cronExpr, tz)
+		if calendar != service.CalendarNone {
+			if err := service.ValidateCalendarCron(cronExpr, calendar); err != nil {
+				writeError(w, http.StatusBadRequest, err.Error())
+				return
+			}
+		}
+		t, err := h.computeNextRunForAutopilot(r.Context(), ap, cronExpr, tz, calendar, filter)
 		if err != nil {
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
@@ -2399,6 +2534,9 @@ func (h *Handler) UpdateAutopilotTrigger(w http.ResponseWriter, r *http.Request)
 	triggerSubstantiveChange := prev.Enabled != trigger.Enabled ||
 		prev.CronExpression != trigger.CronExpression ||
 		prev.Timezone != trigger.Timezone ||
+		prev.Calendar != trigger.Calendar ||
+		prev.ExcludeHolidays != trigger.ExcludeHolidays ||
+		prev.ExcludeSwapWorkdays != trigger.ExcludeSwapWorkdays ||
 		!bytes.Equal(prev.EventFilters, trigger.EventFilters)
 	if triggerSubstantiveChange {
 		if err := h.recordAutopilotRuleVersion(r.Context(), qtx, ap, "member", actor.UserID); err != nil {
@@ -2878,4 +3016,14 @@ func (h *Handler) GetAutopilotQuotaUsage(w http.ResponseWriter, r *http.Request)
 		}
 	}
 	writeJSON(w, http.StatusOK, resp)
+}
+
+func mergeWeeklyExclusions(base service.WeeklyExclusions, holidays, swaps *bool) service.WeeklyExclusions {
+	if holidays != nil {
+		base.ExcludeHolidays = *holidays
+	}
+	if swaps != nil {
+		base.ExcludeSwapWorkdays = *swaps
+	}
+	return base
 }

@@ -46,7 +46,7 @@ const wakeupActivityInstructionUpdated = "wakeup_instruction_updated"
 func wakeupPreview(w db.IssueWakeup) map[string]any {
 	preview := map[string]any{
 		"id": util.UUIDToString(w.ID), "kind": w.Kind, "mode": w.Mode, "event_types": w.EventTypes,
-		"agent_id": util.UUIDToString(w.AgentID), "timezone": w.Timezone,
+		"agent_id": util.UUIDToString(w.AgentID), "timezone": w.Timezone, "calendar": w.Calendar,
 	}
 	if len(w.Condition) > 0 {
 		preview["condition"] = PublicWakeupCondition(w)

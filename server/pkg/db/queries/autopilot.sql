@@ -228,13 +228,16 @@ WHERE t.id = $1 AND t.autopilot_id = $2 AND a.workspace_id = $3;
 -- LockWorkspaceAutopilotsForDelete). An autopilot deleted meanwhile
 -- writes no row (pgx.ErrNoRows).
 INSERT INTO autopilot_trigger (
-    autopilot_id, kind, enabled, cron_expression, timezone,
+    autopilot_id, kind, enabled, cron_expression, timezone, calendar, exclude_holidays, exclude_swap_workdays,
     next_run_at, webhook_token, label, provider, event_filters,
     published_by_type, published_by_id,
     created_by_type, created_by_id
 )
 SELECT
     $1, $2, $3, sqlc.narg('cron_expression'), sqlc.narg('timezone'),
+    COALESCE(sqlc.narg('calendar')::text, 'none'),
+    COALESCE(sqlc.narg('exclude_holidays')::boolean, false),
+    COALESCE(sqlc.narg('exclude_swap_workdays')::boolean, false),
     sqlc.narg('next_run_at'), sqlc.narg('webhook_token'), sqlc.narg('label'),
     COALESCE(sqlc.narg('provider')::text, 'generic'),
     sqlc.narg('event_filters'),
@@ -288,6 +291,9 @@ UPDATE autopilot_trigger SET
     enabled = COALESCE(sqlc.narg('enabled')::boolean, enabled),
     cron_expression = COALESCE(sqlc.narg('cron_expression'), cron_expression),
     timezone = COALESCE(sqlc.narg('timezone'), timezone),
+    calendar = COALESCE(sqlc.narg('calendar'), calendar),
+    exclude_holidays = COALESCE(sqlc.narg('exclude_holidays'), exclude_holidays),
+    exclude_swap_workdays = COALESCE(sqlc.narg('exclude_swap_workdays'), exclude_swap_workdays),
     -- Only schedule edits invalidate history. Renames, publisher changes
     -- and the scheduler's own next_run_at writes must allow normal catch-up.
     -- A timezone change counts only while the column is the effective zone:
@@ -298,6 +304,9 @@ UPDATE autopilot_trigger SET
     schedule_changed_at = CASE
       WHEN kind = 'schedule' AND (
         cron_expression IS DISTINCT FROM COALESCE(sqlc.narg('cron_expression'), cron_expression)
+        OR calendar IS DISTINCT FROM COALESCE(sqlc.narg('calendar'), calendar)
+        OR exclude_holidays IS DISTINCT FROM COALESCE(sqlc.narg('exclude_holidays'), exclude_holidays)
+        OR exclude_swap_workdays IS DISTINCT FROM COALESCE(sqlc.narg('exclude_swap_workdays'), exclude_swap_workdays)
         OR (
           (COALESCE(cron_expression, '') !~ '^(CRON_)?TZ='
             OR COALESCE(cron_expression, '') ~ '^(CRON_)?TZ=Local ')
@@ -384,7 +393,7 @@ WHERE workspace_id = $1
 -- Schedule triggers whose next_run_at depends on their autopilot's quiet hours.
 -- idx_autopilot_trigger_autopilot supports ANY($1). In id order, the order
 -- RefreshTriggersNextRun needs across batches.
-SELECT id, cron_expression::text AS cron_expression, COALESCE(NULLIF(timezone, ''), 'UTC')::text AS timezone
+SELECT id, cron_expression::text AS cron_expression, COALESCE(NULLIF(timezone, ''), 'UTC')::text AS timezone, calendar, exclude_holidays, exclude_swap_workdays
 FROM autopilot_trigger
 WHERE autopilot_id = ANY(@autopilot_ids::uuid[])
   AND kind = 'schedule'
@@ -788,7 +797,7 @@ SELECT * FROM updated_run;
 -- Filters out webhook / api triggers, disabled triggers, paused/archived
 -- autopilots, and any trigger missing its cron expression. ORDER BY id
 -- keeps the per-tick scope list stable across replicas.
-SELECT t.id, t.autopilot_id, t.cron_expression, t.timezone, t.created_at, t.last_fired_at, t.schedule_changed_at, a.quiet_hours, w.settings AS workspace_settings
+SELECT t.id, t.autopilot_id, t.cron_expression, t.timezone, t.calendar, t.exclude_holidays, t.exclude_swap_workdays, t.created_at, t.last_fired_at, t.schedule_changed_at, a.quiet_hours, w.settings AS workspace_settings
 FROM autopilot_trigger t
 JOIN autopilot a ON a.id = t.autopilot_id
 JOIN workspace w ON w.id = a.workspace_id

@@ -26,6 +26,17 @@ var ErrWakeupInput = errors.New("invalid wakeup")
 var ErrWakeupConflict = errors.New("wakeup changed; refresh and retry")
 var ErrWakeupForbidden = errors.New("wakeup permission denied")
 
+// ErrWakeupCalendarUnavailable rejects a holiday-calendar cron whose coverage
+// holds no future occurrence because the next year's holiday arrangement is
+// not published yet. The handler surfaces it as wakeup_calendar_unavailable so
+// the UI can point at the calendar status row.
+var ErrWakeupCalendarUnavailable = errors.New("wakeup calendar has no covered occurrence; the next year's holiday arrangement is not published")
+
+// wakeupCalendarStallNote parks a holiday rule whose coverage ended mid-life:
+// the rule stays enabled with no next fire and this note in last_error until a
+// re-enable or refreshed arrangement data recomputes the schedule.
+const wakeupCalendarStallNote = "Holiday calendar coverage ended; rule paused until the next year's holiday arrangement is published. Re-enable after the server data updates to recompute."
+
 // ErrWakeupAgentNotInvocable is the ErrWakeupForbidden case where the rule's
 // agent is missing, archived, has no runtime, or may not be run by the member,
 // so a client can point the user at the agent instead of at the rule.
@@ -49,8 +60,13 @@ type WakeupInput struct {
 	AfterSeconds    int64      `json:"after_seconds"`
 	At              *time.Time `json:"at"`
 	IntervalSeconds int64      `json:"interval_seconds"`
-	CronExpression  string     `json:"cron_expression"`
-	Timezone        string     `json:"timezone"`
+	CronExpression string `json:"cron_expression"`
+	Timezone       string `json:"timezone"`
+	// Calendar is the holiday-arrangement day filter on a cron rule
+	// ("none" / "workday" / "holiday"), mirroring autopilot_trigger.calendar.
+	// Only valid with kind cron; day selection moves from the cron's
+	// day-of-week text to this filter.
+	Calendar string `json:"calendar"`
 	// A wakeup ends at an absolute deadline (expires_at) or after a relative
 	// wait (expires_in_seconds) that restarts whenever the rule is re-enabled.
 	// on_timeout is "end" (default) or, for event rules, "wake": run the target
@@ -128,6 +144,13 @@ func (s *IssueWakeupService) Validate(in *WakeupInput, now time.Time) (pgtype.Ti
 	}
 	if _, err := time.LoadLocation(in.Timezone); err != nil {
 		return bad("invalid timezone")
+	}
+	if in.Calendar != "" && !IsValidCalendarKind(in.Calendar) {
+		return bad("calendar must be none, workday or holiday")
+	}
+	in.Calendar = NormalizeCalendarKind(in.Calendar)
+	if in.Calendar != CalendarNone && in.Kind != "cron" {
+		return bad("calendar filters apply to cron wakeups")
 	}
 	if in.Mode == "" {
 		if in.Kind == "every" || in.Kind == "cron" {
@@ -227,6 +250,21 @@ func (s *IssueWakeupService) Validate(in *WakeupInput, now time.Time) (pgtype.Ti
 	case "cron":
 		if in.Mode != "continuous" || in.At != nil || in.AfterSeconds != 0 || in.IntervalSeconds != 0 {
 			return bad("cron requires continuous mode without other schedule fields")
+		}
+		if in.Calendar != CalendarNone {
+			// Day selection belongs to the calendar: pin the expression to the
+			// canonical skeleton and enumerate through the holiday arrangement.
+			if err := ValidateCalendarCron(in.CronExpression, in.Calendar); err != nil {
+				return bad(err.Error())
+			}
+			t, err := NextOccurrenceWithCalendar(in.CronExpression, in.Timezone, in.Calendar, now)
+			if err != nil {
+				return bad(err.Error())
+			}
+			if t.IsZero() {
+				return pgtype.Timestamptz{}, ErrWakeupCalendarUnavailable
+			}
+			return pgtype.Timestamptz{Time: t, Valid: true}, nil
 		}
 		t, err := NextOccurrenceAfterUTC(in.CronExpression, in.Timezone, now)
 		if err != nil || t.IsZero() {
@@ -418,7 +456,7 @@ func (s *IssueWakeupService) save(ctx context.Context, issueID, member, source, 
 			}
 			return ""
 		}
-		in = WakeupInput{AgentID: optionalID(old.AgentID), Instruction: old.Instruction, Kind: old.Kind, Mode: old.Mode, EventTypes: old.EventTypes, FilterAgentID: optionalID(old.FilterAgentID), FilterTaskID: optionalID(old.FilterTaskID), FilterActorType: old.FilterActorType.String, FilterActorID: optionalID(old.FilterActorID), ParentCommentID: optionalID(old.ParentCommentID), IntervalSeconds: old.IntervalSeconds.Int64, CronExpression: old.CronExpression.String, Timezone: old.Timezone, OnTimeout: old.OnTimeout.String}
+		in = WakeupInput{AgentID: optionalID(old.AgentID), Instruction: old.Instruction, Kind: old.Kind, Mode: old.Mode, EventTypes: old.EventTypes, FilterAgentID: optionalID(old.FilterAgentID), FilterTaskID: optionalID(old.FilterTaskID), FilterActorType: old.FilterActorType.String, FilterActorID: optionalID(old.FilterActorID), ParentCommentID: optionalID(old.ParentCommentID), IntervalSeconds: old.IntervalSeconds.Int64, CronExpression: old.CronExpression.String, Timezone: old.Timezone, Calendar: old.Calendar, OnTimeout: old.OnTimeout.String}
 		// A relative wait restarts from now; an absolute deadline is kept and
 		// must still be in the future.
 		if len(old.Condition) > 0 {
@@ -584,9 +622,9 @@ func (s *IssueWakeupService) save(ctx context.Context, issueID, member, source, 
 			return out, fmt.Errorf("%w: run and agent filters disagree", ErrWakeupInput)
 		}
 	}
-	params := db.CreateIssueWakeupParams{ID: dbid.NewV7(), WorkspaceID: issue.WorkspaceID, IssueID: issue.ID, AgentID: agent.ID, CreatedBy: member, SourceTaskID: source, ParentCommentID: parent, Instruction: in.Instruction, Kind: in.Kind, Mode: in.Mode, EventTypes: append([]string{}, in.EventTypes...), FilterAgentID: filterAgent, FilterTaskID: filterTask, FilterActorType: pgtype.Text{String: in.FilterActorType, Valid: in.FilterActorType != ""}, FilterActorID: filterActor, IntervalSeconds: pgtype.Int8{Int64: in.IntervalSeconds, Valid: in.IntervalSeconds > 0}, CronExpression: pgtype.Text{String: in.CronExpression, Valid: in.CronExpression != ""}, Timezone: in.Timezone, NextFireAt: next, ExpiresAt: expiresAt, ExpirySeconds: expirySeconds, OnTimeout: onTimeout, Condition: condition, MaxFires: maxFires}
+	params := db.CreateIssueWakeupParams{ID: dbid.NewV7(), WorkspaceID: issue.WorkspaceID, IssueID: issue.ID, AgentID: agent.ID, CreatedBy: member, SourceTaskID: source, ParentCommentID: parent, Instruction: in.Instruction, Kind: in.Kind, Mode: in.Mode, EventTypes: append([]string{}, in.EventTypes...), FilterAgentID: filterAgent, FilterTaskID: filterTask, FilterActorType: pgtype.Text{String: in.FilterActorType, Valid: in.FilterActorType != ""}, FilterActorID: filterActor, IntervalSeconds: pgtype.Int8{Int64: in.IntervalSeconds, Valid: in.IntervalSeconds > 0}, CronExpression: pgtype.Text{String: in.CronExpression, Valid: in.CronExpression != ""}, Timezone: in.Timezone, Calendar: in.Calendar, NextFireAt: next, ExpiresAt: expiresAt, ExpirySeconds: expirySeconds, OnTimeout: onTimeout, Condition: condition, MaxFires: maxFires}
 	if existingID.Valid {
-		_, err = tx.Exec(ctx, `UPDATE issue_wakeup SET agent_id=$2,created_by=$3,source_task_id=$4,parent_comment_id=$5,instruction=$6,kind=$7,mode=$8,event_types=$9,filter_agent_id=$10,filter_task_id=$11,interval_seconds=$12,cron_expression=$13,timezone=$14,next_fire_at=$15,filter_actor_type=$16,filter_actor_id=$17,expires_at=$18,expiry_seconds=$19,on_timeout=$20,timed_out_at=NULL,condition=$21,max_fires=$22,condition_state='',fire_count=0,paused_reason=NULL,enabled=true,disabled_at=NULL,revision=revision+1,last_task_id=NULL,last_error=NULL,updated_at=now() WHERE id=$1`, existingID, params.AgentID, member, source, parent, in.Instruction, in.Kind, in.Mode, params.EventTypes, filterAgent, filterTask, params.IntervalSeconds, params.CronExpression, in.Timezone, next, params.FilterActorType, filterActor, expiresAt, expirySeconds, onTimeout, condition, maxFires)
+		_, err = tx.Exec(ctx, `UPDATE issue_wakeup SET agent_id=$2,created_by=$3,source_task_id=$4,parent_comment_id=$5,instruction=$6,kind=$7,mode=$8,event_types=$9,filter_agent_id=$10,filter_task_id=$11,interval_seconds=$12,cron_expression=$13,timezone=$14,calendar=$15,next_fire_at=$16,filter_actor_type=$17,filter_actor_id=$18,expires_at=$19,expiry_seconds=$20,on_timeout=$21,timed_out_at=NULL,condition=$22,max_fires=$23,condition_state='',fire_count=0,paused_reason=NULL,enabled=true,disabled_at=NULL,revision=revision+1,last_task_id=NULL,last_error=NULL,updated_at=now() WHERE id=$1`, existingID, params.AgentID, member, source, parent, in.Instruction, in.Kind, in.Mode, params.EventTypes, filterAgent, filterTask, params.IntervalSeconds, params.CronExpression, in.Timezone, in.Calendar, next, params.FilterActorType, filterActor, expiresAt, expirySeconds, onTimeout, condition, maxFires)
 		if err == nil {
 			out, err = q.LockIssueWakeup(ctx, existingID)
 		}
@@ -1169,6 +1207,16 @@ func (s *IssueWakeupService) dispatch(ctx context.Context, prev db.IssueWakeup) 
 		}
 		return tx.Commit(ctx)
 	}
+	// A holiday-calendar rule past its coverage has no next occurrence. Park
+	// it visibly (next_fire_at=NULL while enabled stays true) with
+	// wakeupCalendarStallNote in last_error until re-enabled or refreshed.
+	var stallNote string
+	lastErrorFor := func(waiting pgtype.Text) pgtype.Text {
+		if stallNote != "" {
+			return pgtype.Text{String: stallNote, Valid: true}
+		}
+		return waiting
+	}
 	// Timeline entries are written with the rule's changes and published only
 	// once they commit.
 	var activities []wakeupActivity
@@ -1225,13 +1273,18 @@ func (s *IssueWakeupService) dispatch(ctx context.Context, prev db.IssueWakeup) 
 			planned = planned.Add(now.Sub(planned) / step * step)
 			next.Time = planned.Add(step)
 		case "cron":
-			next.Time, err = NextOccurrenceAfterUTC(w.CronExpression.String, w.Timezone, now)
+			var stalled bool
+			next.Time, stalled, err = advanceCronNext(w.CronExpression.String, w.Timezone, w.Calendar, now)
 			if err != nil {
 				return err
 			}
 			if next.Time.IsZero() {
-				enabled = false
 				next.Valid = false
+				if stalled {
+					stallNote = wakeupCalendarStallNote
+				} else {
+					enabled = false
+				}
 			}
 		}
 		payload, _ := json.Marshal(map[string]any{"planned_at": planned.UTC().Format(time.RFC3339), "kind": w.Kind})
@@ -1255,7 +1308,7 @@ func (s *IssueWakeupService) dispatch(ctx context.Context, prev db.IssueWakeup) 
 		}
 		// Persist timer progress even while waiting; do not regenerate each
 		// elapsed tick. Keep once enabled until its pending input is assigned.
-		if err := q.AdvanceIssueWakeup(ctx, db.AdvanceIssueWakeupParams{ID: w.ID, Enabled: w.Enabled, NextFireAt: next, LastError: waiting}); err != nil {
+		if err := q.AdvanceIssueWakeup(ctx, db.AdvanceIssueWakeupParams{ID: w.ID, Enabled: w.Enabled, NextFireAt: next, LastError: lastErrorFor(waiting)}); err != nil {
 			return err
 		}
 		if timedOut {
@@ -1315,7 +1368,7 @@ func (s *IssueWakeupService) dispatch(ctx context.Context, prev db.IssueWakeup) 
 			if err = q.DiscardWakeupReceipts(ctx, w.ID); err != nil {
 				return err
 			}
-			if err = q.AdvanceIssueWakeup(ctx, db.AdvanceIssueWakeupParams{ID: w.ID, Enabled: w.Enabled, NextFireAt: next, LastTaskID: w.LastTaskID}); err != nil {
+			if err = q.AdvanceIssueWakeup(ctx, db.AdvanceIssueWakeupParams{ID: w.ID, Enabled: w.Enabled, NextFireAt: next, LastTaskID: w.LastTaskID, LastError: lastErrorFor(pgtype.Text{})}); err != nil {
 				return err
 			}
 			if err = q.PauseIssueWakeup(ctx, db.PauseIssueWakeupParams{ID: w.ID, PausedReason: pgtype.Text{String: wakeupPausedMaxFires, Valid: true}, BlockRuns: false}); err != nil {
@@ -1326,7 +1379,7 @@ func (s *IssueWakeupService) dispatch(ctx context.Context, prev db.IssueWakeup) 
 			}
 			return commit()
 		}
-		if err = q.AdvanceIssueWakeup(ctx, db.AdvanceIssueWakeupParams{ID: w.ID, Enabled: w.Enabled, NextFireAt: next, LastTaskID: w.LastTaskID}); err != nil {
+		if err = q.AdvanceIssueWakeup(ctx, db.AdvanceIssueWakeupParams{ID: w.ID, Enabled: w.Enabled, NextFireAt: next, LastTaskID: w.LastTaskID, LastError: lastErrorFor(pgtype.Text{})}); err != nil {
 			return err
 		}
 	}
@@ -1365,7 +1418,7 @@ func (s *IssueWakeupService) dispatch(ctx context.Context, prev db.IssueWakeup) 
 			if err = q.ConsumeWakeupReceipts(ctx, db.ConsumeWakeupReceiptsParams{Ids: ids}); err != nil {
 				return err
 			}
-			if err = q.AdvanceIssueWakeup(ctx, db.AdvanceIssueWakeupParams{ID: w.ID, Enabled: enabled, NextFireAt: next}); err != nil {
+			if err = q.AdvanceIssueWakeup(ctx, db.AdvanceIssueWakeupParams{ID: w.ID, Enabled: enabled, NextFireAt: next, LastError: lastErrorFor(pgtype.Text{})}); err != nil {
 				return err
 			}
 			if timedOut {
@@ -1388,7 +1441,7 @@ func (s *IssueWakeupService) dispatch(ctx context.Context, prev db.IssueWakeup) 
 		if waiting {
 			// As while its own run is claimed: timers advance, inputs stay,
 			// and a once rule stays on until its input is handed over.
-			if err = q.AdvanceIssueWakeup(ctx, db.AdvanceIssueWakeupParams{ID: w.ID, Enabled: w.Enabled, NextFireAt: next}); err != nil {
+			if err = q.AdvanceIssueWakeup(ctx, db.AdvanceIssueWakeupParams{ID: w.ID, Enabled: w.Enabled, NextFireAt: next, LastError: lastErrorFor(pgtype.Text{})}); err != nil {
 				return err
 			}
 			if timedOut {
@@ -1474,7 +1527,7 @@ func (s *IssueWakeupService) dispatch(ctx context.Context, prev db.IssueWakeup) 
 	if err = q.ConsumeWakeupReceipts(ctx, db.ConsumeWakeupReceiptsParams{Ids: ids, TaskID: task.ID}); err != nil {
 		return err
 	}
-	if err = q.AdvanceIssueWakeup(ctx, db.AdvanceIssueWakeupParams{ID: w.ID, Enabled: enabled, NextFireAt: next, LastTaskID: task.ID}); err != nil {
+	if err = q.AdvanceIssueWakeup(ctx, db.AdvanceIssueWakeupParams{ID: w.ID, Enabled: enabled, NextFireAt: next, LastTaskID: task.ID, LastError: lastErrorFor(pgtype.Text{})}); err != nil {
 		return err
 	}
 	if timedOut {

@@ -26,6 +26,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/auth"
 	"github.com/multica-ai/multica/server/internal/logger"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
+	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -82,7 +83,9 @@ type UserResponse struct {
 	AvatarURL *string `json:"avatar_url"`
 	Language  *string `json:"language"`
 	// Pinned IANA tz; nil = no preference (use browser-detected tz).
-	Timezone                *string         `json:"timezone"`
+	Timezone *string `json:"timezone"`
+	// Chinese statutory holiday calendar opt-in; nil = unset (defaults to off).
+	ChineseHolidayCalendar  *bool           `json:"chinese_holiday_calendar"`
 	OnboardedAt             *string         `json:"onboarded_at"`
 	OnboardingQuestionnaire json.RawMessage `json:"onboarding_questionnaire"`
 	ProfileDescription      string          `json:"profile_description"`
@@ -126,6 +129,7 @@ func (h *Handler) userToResponse(u db.User) UserResponse {
 		AvatarURL:               h.resolveAvatarURLPtr(textToPtr(u.AvatarUrl)),
 		Language:                textToPtr(u.Language),
 		Timezone:                textToPtr(u.Timezone),
+		ChineseHolidayCalendar:  util.BoolToPtr(u.ChineseHolidayCalendar),
 		OnboardedAt:             timestampToPtr(u.OnboardedAt),
 		OnboardingQuestionnaire: json.RawMessage(q),
 		ProfileDescription:      u.ProfileDescription,
@@ -666,6 +670,8 @@ type UpdateMeRequest struct {
 	ProfileDescription *string `json:"profile_description"`
 	// IANA tz to pin; "" clears back to NULL; nil leaves untouched.
 	Timezone *string `json:"timezone"`
+	// Opt-in for Chinese statutory holiday calendar options; nil leaves untouched.
+	ChineseHolidayCalendar *bool `json:"chinese_holiday_calendar"`
 	// Optional Git co-author identity overrides; "" clears back to NULL; nil leaves untouched.
 	GitName  *string `json:"git_name"`
 	GitEmail *string `json:"git_email"`
@@ -1043,6 +1049,9 @@ func (h *Handler) UpdateMe(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		params.GitEmail = pgtype.Text{String: gitEmail, Valid: true}
+	}
+	if req.ChineseHolidayCalendar != nil {
+		params.ChineseHolidayCalendar = pgtype.Bool{Bool: *req.ChineseHolidayCalendar, Valid: true}
 	}
 
 	updatedUser, err := h.Queries.UpdateUser(r.Context(), params)
