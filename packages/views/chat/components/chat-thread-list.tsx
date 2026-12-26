@@ -6,16 +6,16 @@ import {
   AlarmClock,
   Archive,
   ArchiveRestore,
-  ChevronLeft,
-  ChevronRight,
   Clock,
   Link2,
   Monitor,
   Pencil,
+  RefreshCw,
   Square,
   Trash2,
 } from "@multica/ui/icons";
 import { PinToggleIcon } from "@multica/ui/components/common/toggle-icons";
+import { Button } from "@multica/ui/components/ui/button";
 import { cn } from "@multica/ui/lib/utils";
 import { Spinner } from "@multica/ui/components/ui/spinner";
 import { copyText } from "@multica/ui/lib/clipboard";
@@ -24,6 +24,13 @@ import { useWorkspaceId } from "@multica/core/hooks";
 import { paths, useWorkspaceSlug } from "@multica/core/paths";
 import { useWorkspacePresenceMap } from "@multica/core/agents";
 import { api } from "@multica/core/api";
+import {
+  computeChatFilterFacets,
+  filterChatSessions,
+  hasActiveChatFilters,
+  type ChatTab,
+} from "@multica/core/chat/filters";
+import { useChatFilterStore, useChatFilters } from "@multica/core/chat/filter-store";
 import {
   pendingChatTasksOptions,
   chatKeys,
@@ -54,6 +61,10 @@ import { useLocale, useT } from "../../i18n";
 import { useAppShell } from "../../layout/app-shell-context";
 import { V1_UNREAD_BADGE_CLASS } from "../../layout/rail-styles";
 import { resolveChatFailureMeta } from "../lib/chat-failure";
+import { ChatFilterMenu } from "./chat-filter-menu";
+import { ChatFilterChipsBar } from "./chat-filter-options";
+import { ChatListActions } from "./chat-list-actions";
+import { ChatTabs } from "./chat-tabs";
 import { SessionHistoryList } from "./session-history-list";
 import { SessionRenameInput } from "./session-rename-input";
 
@@ -99,14 +110,21 @@ function toPreview(content: string): string {
  */
 export function ChatThreadList({
   sessions,
+  sessionsLoading = false,
+  sessionsError = false,
+  onRetrySessions,
   agents,
   agentsLoading,
   activeSessionId,
   onSelectSession,
   onArchive,
+  onBatchArchived,
   onPrefetchSession,
 }: {
   sessions: ChatSession[];
+  sessionsLoading?: boolean;
+  sessionsError?: boolean;
+  onRetrySessions?: () => void;
   agents: Agent[];
   agentsLoading?: boolean;
   activeSessionId: string | null;
@@ -115,6 +133,7 @@ export function ChatThreadList({
   // aware (desktop advances to the next chat; mobile drops back to the list)
   // and routes through the shared controller — see ChatPage.handleArchive.
   onArchive: (session: ChatSession) => void;
+  onBatchArchived?: (archivedIds: string[]) => void;
   /** Warm a session's messages and context on pointer hover or keyboard focus. */
   onPrefetchSession?: (sessionId: string) => void;
 }) {
@@ -151,13 +170,7 @@ export function ChatThreadList({
     [sessions],
   );
 
-  // Which view is showing. Falls back to history when the archived list drains
-  // (last chat unarchived / deleted) so we never strand the user on an empty
-  // archive.
-  const [view, setView] = useState<"history" | "archived">("history");
-  useEffect(() => {
-    if (view === "archived" && archivedSessions.length === 0) setView("history");
-  }, [view, archivedSessions.length]);
+  const [tab, setTab] = useState<ChatTab>("chats");
 
   const [confirmingDeleteId, setConfirmingDeleteId] = useState<string | null>(null);
   const [confirmingStopId, setConfirmingStopId] = useState<string | null>(null);
@@ -176,16 +189,58 @@ export function ChatThreadList({
   const setActiveSession = useChatStore((s) => s.setActiveSession);
   const queryClient = useQueryClient();
 
-  const { data: pending } = useQuery(pendingChatTasksOptions(wsId));
-  const { data: myWakeups } = useQuery(myChatWakeupsOptions(wsId));
+  const pendingQuery = useQuery(pendingChatTasksOptions(wsId));
+  const wakeupsQuery = useQuery(myChatWakeupsOptions(wsId));
+  const pending = pendingQuery.data;
+  const myWakeups = wakeupsQuery.data;
+  const hasMalformedPendingData =
+    pending !== undefined && !Array.isArray(pending?.tasks);
+  const hasMalformedWakeupData =
+    myWakeups !== undefined && !Array.isArray(myWakeups);
+  const archiveGuardStatus: "ready" | "loading" | "error" =
+    pendingQuery.isFetching ||
+    wakeupsQuery.isFetching ||
+    pendingQuery.isPending ||
+    wakeupsQuery.isPending
+      ? "loading"
+      : pendingQuery.isError ||
+          wakeupsQuery.isError ||
+          hasMalformedPendingData ||
+          hasMalformedWakeupData
+        ? "error"
+        : pending === undefined || myWakeups === undefined
+          ? "loading"
+          : "ready";
+  const safeMyWakeups = Array.isArray(myWakeups) ? myWakeups : [];
+  const safePendingTasks = Array.isArray(pending?.tasks) ? pending.tasks : [];
   const waitingSessionIds = useMemo(
-    () => new Set((myWakeups ?? []).filter((w) => w.status === "active").map((w) => w.chat_session_id)),
-    [myWakeups],
+    () => new Set(safeMyWakeups.filter((w) => w.status === "active").map((w) => w.chat_session_id)),
+    [safeMyWakeups],
   );
   const pendingTaskBySessionId = useMemo(
-    () => new Map((pending?.tasks ?? []).map((task) => [task.chat_session_id, task])),
-    [pending],
+    () => new Map(safePendingTasks.map((task) => [task.chat_session_id, task])),
+    [safePendingTasks],
   );
+  const runningSessionIds = useMemo(
+    () => new Set(safePendingTasks.map((task) => task.chat_session_id)),
+    [safePendingTasks],
+  );
+  const filters = useChatFilters(wsId);
+  const clearTabFilters = useChatFilterStore((s) => s.clearTabFilters);
+  const tabSessions = tab === "chats" ? historySessions : archivedSessions;
+  const filterCtx = useMemo(
+    () => ({ tab, runningSessionIds, waitingSessionIds }),
+    [tab, runningSessionIds, waitingSessionIds],
+  );
+  const facets = useMemo(
+    () => computeChatFilterFacets(tabSessions, filters, filterCtx),
+    [tabSessions, filters, filterCtx],
+  );
+  const visibleSessions = useMemo(
+    () => filterChatSessions(tabSessions, filters, filterCtx),
+    [tabSessions, filters, filterCtx],
+  );
+  const hasFilters = hasActiveChatFilters(filters, tab);
 
   // Per-agent presence, so a pending task on an OFFLINE agent shows "waiting"
   // rather than a misleading "typing…" (the task is queued until the agent is
@@ -249,7 +304,7 @@ export function ChatThreadList({
   // The archived view is the only place hard-delete lives; the history view
   // offers the reversible archive instead.
   const rowActionsFor = (session: ChatSession): RowActionItem[] =>
-    view === "archived"
+    tab === "archived"
       ? [
           {
             key: "unarchive",
@@ -295,7 +350,7 @@ export function ChatThreadList({
   // Menu-only entries: the touch and right-click menus have room for them,
   // the hover strip keeps its two quick actions.
   const menuActionsFor = (session: ChatSession): RowActionItem[] => {
-    if (view === "archived") return [];
+    if (tab === "archived") return [];
     const href = sessionHref(session.id);
     return [
       {
@@ -660,73 +715,121 @@ export function ChatThreadList({
     />
   );
 
-  // Archived view: a back header, then the archived rows. Delete lives only
-  // here (via each row's hover actions).
-  if (view === "archived") {
-    return (
-      <div className="flex h-full min-h-0 flex-col">
-        <button
-          type="button"
-          onClick={() => setView("history")}
-          className="flex w-full shrink-0 items-center gap-1.5 rounded-md px-2 py-2 text-left text-caption font-medium text-muted-foreground outline-none transition-colors hover:bg-accent/50 hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring"
+  const renderEmptyState = () => {
+    if (sessionsError && sessions.length === 0) {
+      return (
+        <div className="flex flex-col items-center justify-center px-4 py-8 text-center">
+          <p className="text-body font-medium text-foreground">
+            {t(($) => $.list.load_failed_title)}
+          </p>
+          <p className="mt-1 text-caption text-muted-foreground">
+            {t(($) => $.list.load_failed_hint)}
+          </p>
+          {onRetrySessions && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={onRetrySessions}
+              className="mt-3 h-7 px-2.5 text-caption"
+            >
+              <RefreshCw aria-hidden="true" />
+              {t(($) => $.list.retry)}
+            </Button>
+          )}
+        </div>
+      );
+    }
+    if (sessionsLoading && sessions.length === 0) {
+      return (
+        <div
+          className="flex items-center justify-center py-8"
+          aria-busy="true"
         >
-          <ChevronLeft className="size-4 shrink-0" />
-          <span className="truncate">{t(($) => $.list.archived_title)}</span>
-          <span className="ml-auto shrink-0 tabular-nums text-muted-foreground">
-            {archivedSessions.length}
-          </span>
-        </button>
-        <div className="min-h-0 flex-1">
+          <Spinner className="size-4 text-muted-foreground" />
+        </div>
+      );
+    }
+    if (hasFilters) {
+      return (
+        <div className="flex flex-col items-center justify-center px-4 py-8 text-center">
+          <p className="text-body font-medium text-foreground">
+            {t(($) => $.filters.empty_title)}
+          </p>
+          <p className="mt-1 text-caption text-muted-foreground">
+            {t(($) => $.filters.empty_hint)}
+          </p>
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => clearTabFilters(wsId, tab)}
+            className="mt-3 h-7 px-2.5 text-caption"
+          >
+            {t(($) => $.filters.clear_all)}
+          </Button>
+        </div>
+      );
+    }
+    if (tab === "archived") {
+      return (
+        <div className="flex flex-col items-center justify-center px-4 py-8 text-center">
+          <p className="text-body font-medium text-foreground">
+            {t(($) => $.filters.archived_empty_title)}
+          </p>
+          <p className="mt-1 text-caption text-muted-foreground">
+            {t(($) => $.filters.archived_empty_hint)}
+          </p>
+        </div>
+      );
+    }
+    return (
+      <div className="px-3 py-1.5 text-caption text-muted-foreground">
+        {t(($) => $.window.no_previous)}
+      </div>
+    );
+  };
+
+  return (
+    <div className="flex h-full min-h-0 flex-col">
+      <div className="mb-1 flex shrink-0 items-center justify-between gap-1 border-b border-border/50 px-1 pb-1.5">
+        <ChatTabs tab={tab} onTabChange={setTab} />
+        <div className="flex shrink-0 items-center gap-0.5">
+          <ChatFilterMenu
+            tab={tab}
+            filters={filters}
+            facets={facets}
+            agents={agents}
+          />
+          <ChatListActions
+            tab={tab}
+            sessions={sessions}
+            runningSessionIds={runningSessionIds}
+            waitingSessionIds={waitingSessionIds}
+            archiveGuardStatus={archiveGuardStatus}
+            onRetryArchiveGuard={() => {
+              void pendingQuery.refetch?.();
+              void wakeupsQuery.refetch?.();
+            }}
+            onBatchArchived={onBatchArchived}
+          />
+        </div>
+      </div>
+
+      <ChatFilterChipsBar tab={tab} filters={filters} agents={agents} />
+
+      <div className="min-h-0 flex-1">
+        {visibleSessions.length === 0 ? (
+          renderEmptyState()
+        ) : (
           <SessionHistoryList
-            key="archived"
-            sessions={archivedSessions}
+            key={tab}
+            sessions={visibleSessions}
             renderRow={renderRow}
             animateExit
           />
-        </div>
-        {rowContextMenu}
+        )}
       </div>
-    );
-  }
-
-  // History (default) view: active rows + a footer entry into the archive.
-  const archivedEntry = archivedSessions.length > 0 && (
-    <button
-      type="button"
-      onClick={() => setView("archived")}
-      className="mt-1 flex h-10 w-full items-center gap-2 rounded-md px-2 text-left text-caption text-muted-foreground outline-none transition-colors hover:bg-accent/50 hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring"
-    >
-      <span className="flex size-9 shrink-0 items-center justify-center">
-        <Archive className="size-4" />
-      </span>
-      <span className="min-w-0 flex-1 truncate font-medium">{t(($) => $.list.archived_title)}</span>
-      <span className="shrink-0 tabular-nums text-muted-foreground">{archivedSessions.length}</span>
-      <ChevronRight className="size-4 shrink-0 text-faint-foreground" />
-    </button>
-  );
-
-  if (historySessions.length === 0) {
-    return (
-      <>
-        <div className="px-3 py-1.5 text-caption text-muted-foreground">
-          {t(($) => $.window.no_previous)}
-        </div>
-        {archivedEntry}
-      </>
-    );
-  }
-
-  return (
-    <>
-      <SessionHistoryList
-        key="history"
-        sessions={historySessions}
-        renderRow={renderRow}
-        footer={archivedEntry}
-        animateExit
-      />
       {rowContextMenu}
-    </>
+    </div>
   );
 }
 
