@@ -372,6 +372,7 @@ multica runtime list
 multica runtime rename <runtime-id> "Office Mac"
 multica runtime usage <runtime-id>
 multica runtime activity <runtime-id>
+multica runtime mcp list <runtime-id>
 ```
 
 ```bash
@@ -385,6 +386,8 @@ multica runtime profile create --display-name "Internal Claude wrapper" \
 [Reinicie o daemon da CLI](/daemon-runtimes#restarting-cli) para reler a configuração local e conferir o registro.
 
 `daemon autostart` registra o perfil atual para iniciar no login; veja [Iniciar no login](/daemon-runtimes#autostart) para detalhes por plataforma. `runtime usage` cobre 90 dias por padrão, e `--days` vai até 365. `runtime update` pede ao daemon daquele computador para atualizar sua CLI para a versão informada. Diferente de clicar em **Atualizar** na página **Runtimes** (que [entra na fila enquanto ocupado](/daemon-runtimes#updating-cli)), esta solicitação não é enfileirada: se a máquina estiver executando tarefas, a atualização falha em vez de aguardar. `--wait` espera a conclusão e sai com código diferente de zero se a atualização falhar ou der timeout, ou se a própria espera der timeout. `runtime profile create` recebe a ferramenta compatível em `--runtime-type` (o antigo `--protocol-family` ainda funciona). `--command-name` recebe apenas o executável; defina os argumentos fixos com `--fixed-args`, um array JSON de strings como em `--custom-args`. No `update`, cada flag altera apenas o próprio campo: mudar `--command-name` mantém os argumentos fixos existentes, e `--fixed-args '[]'` os remove. `runtime profile create` vincula o perfil a esta máquina por padrão; use `--daemon-id <id>` para selecionar outra máquina local registrada. Vincule um perfil antigo sem escopo com `multica runtime profile update <profile-id> --daemon-id <id>`.
+
+`runtime mcp list` mostra os servidores MCP que um runtime herda da configuração do seu CLI de agente, como em **Herdadas do runtime** na aba MCP de um agente. `agent mcp list` também os mostra, depois dos servidores atribuídos ao agente.
 
 Excluir um runtime que ainda tem agentes ativos vinculados é recusado por padrão. `multica runtime delete <id> --cascade` desvincula esses agentes, preserva a configuração e o histórico deles e cancela suas execuções ativas.
 

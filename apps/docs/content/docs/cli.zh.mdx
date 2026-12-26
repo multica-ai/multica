@@ -372,7 +372,10 @@ multica runtime list
 multica runtime rename <runtime-id> "Office Mac"
 multica runtime usage <runtime-id>
 multica runtime activity <runtime-id>
+multica runtime mcp list <runtime-id>
 ```
+
+`runtime mcp list` 显示运行时从其智能体 CLI 配置继承的 MCP 服务器，与智能体 MCP 标签页中 **从运行时继承** 的列表相同。`agent mcp list` 也会在分配给智能体的服务器之后列出它们。
 
 ```bash
 multica daemon autostart enable
