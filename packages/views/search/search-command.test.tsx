@@ -47,7 +47,7 @@ import zhHansProjects from "../locales/zh-Hans/projects.json";
 import zhHansSearch from "../locales/zh-Hans/search.json";
 import { registerComposerFocus } from "../issues/components/composer-focus";
 import { SearchCommand } from "./search-command";
-import { DOC_SEARCH_DEBOUNCE_MS } from "./use-doc-search";
+import { SEARCH_DEBOUNCE_MS } from "./use-debounced-search";
 
 vi.mock("@multica/core/issue-statuses/hooks", () => ({
   useIssueStatuses: () => buildIssueStatusCatalog([]),
@@ -406,6 +406,7 @@ describe("SearchCommand", () => {
     apiFns.set("searchIssues", vi.fn(() => Promise.resolve({ issues: [], total: 0 })));
     apiFns.set("searchProjects", vi.fn(() => Promise.resolve({ projects: [], total: 0 })));
     apiFns.set("searchDocs", vi.fn(() => Promise.resolve({ docs: [] })));
+    apiFns.set("searchChatSessions", vi.fn(() => Promise.resolve({ chats: [] })));
     workbench.enabled = false;
     mockPush.mockReset();
     mockPathname.current = "/ws-test/issues";
@@ -548,9 +549,10 @@ describe("SearchCommand", () => {
 
         // Past the doc search debounce, so a request would have gone out.
         await act(async () => {
-          vi.advanceTimersByTime(DOC_SEARCH_DEBOUNCE_MS + 100);
+          vi.advanceTimersByTime(SEARCH_DEBOUNCE_MS + 100);
         });
         expect(api("searchDocs")).not.toHaveBeenCalled();
+        expect(api("searchChatSessions")).not.toHaveBeenCalled();
 
         expect(requestedKeys).toContain(JSON.stringify(agentListOptions("ws-test").queryKey));
         expect(requestedKeys).not.toContain(JSON.stringify(autopilotListOptions("ws-test").queryKey));
@@ -894,6 +896,49 @@ describe("SearchCommand", () => {
       expect(rows[0]).toHaveTextContent("Release runbookEngineering");
       fireEvent.click(rows[0]!);
       expect(mockPush).toHaveBeenCalledWith("/ws-test/docs/doc-runbook");
+    });
+
+    it("keeps instant chat titles first, adds excerpts once and opens archived body hits", async () => {
+      const active = { id: "live", title: "Rotation plan", status: "active" };
+      const archived = { id: "old", title: "Release notes", status: "archived" };
+      seed(chatSessionsOptions("ws-test"), [active, archived, { ...archived, id: "title-only", title: "Rotation" }]);
+      api("searchChatSessions").mockResolvedValue({
+        chats: [
+          { ...archived, matched_snippet: "See [rotation](mention://doc/guide) steps" },
+          { ...active, matched_snippet: "Key rotation on Friday" },
+        ],
+      });
+      renderSearch();
+      fireEvent.change(input(), { target: { value: "rotation" } });
+      const chats = within(screen.getByRole("group", { name: "Chats" }));
+      expect(chats.getAllByRole("option")).toHaveLength(1);
+      expect(api("searchChatSessions")).not.toHaveBeenCalled();
+      await waitFor(() => expect(chats.getAllByRole("option")).toHaveLength(2));
+      const rows = chats.getAllByRole("option");
+      expect(rows[0]).toHaveTextContent("Rotation planKey rotation on Friday");
+      expect(rows[1]).toHaveTextContent("Release notesSee rotation steps");
+      fireEvent.click(rows[1]!);
+      expect(mockPush).toHaveBeenCalledWith("/ws-test/chat?session=old");
+    });
+
+    it("disables old chat results and withholds old excerpts from new title hits", async () => {
+      const active = { id: "live", title: "Rotation plan", status: "active" };
+      seed(chatSessionsOptions("ws-test"), [active]);
+      api("searchChatSessions").mockResolvedValueOnce({
+        chats: [
+          { ...active, matched_snippet: "Old excerpt" },
+          { id: "old", title: "Notes", matched_snippet: "Old body" },
+        ],
+      });
+      renderSearch();
+      fireEvent.change(input(), { target: { value: "rota" } });
+      await screen.findByText("Old excerpt");
+      fireEvent.change(input(), { target: { value: "rotation" } });
+      expect(screen.queryByText("Old excerpt")).not.toBeInTheDocument();
+      const old = screen.getByText("Old body").closest('[role="option"]')!;
+      expect(old).toHaveAttribute("aria-disabled", "true");
+      fireEvent.click(old);
+      expect(mockPush).not.toHaveBeenCalled();
     });
 
     it("adds server content hits under Docs with an excerpt, without repeating title hits", async () => {
@@ -2855,6 +2900,16 @@ describe("SearchCommand", () => {
       await waitFor(() => expect(renderedValues()).toContain("issue-desc-peek"), { timeout: 2000 });
       expect(renderedValues()).toContain("setting:preferences#issue-opening");
       expect(selectedValue()).toBe("issue-desc-peek");
+    });
+
+    it("keeps a chat excerpt ahead of a description-only setting at the same score", async () => {
+      api("searchChatSessions").mockResolvedValue({
+        chats: [{ id: "layout", title: "Layout review", matched_snippet: "Use side preview" }],
+      });
+      renderSearch();
+      fireEvent.change(input(), { target: { value: "side preview" } });
+      await waitFor(() => expect(selectedValue()).toBe("chat:layout"));
+      expect(renderedValues()).toContain("setting:preferences#issue-opening");
     });
 
     it("ranks title-matched Settings ahead of description-only server issue hits", async () => {

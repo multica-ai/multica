@@ -77,6 +77,7 @@ function payloadFor(path: string, workspace: string): unknown {
   if (path === "/api/issues/search") return { issues: [issue(workspace === "synthetic-b" ? "b" : "a")] };
   if (path === "/api/projects/search" || path === "/api/projects") return { projects: [], total: 0 };
   if (path === "/api/docs/search") return { docs: [] };
+  if (path === "/api/chat/sessions/search") return { chats: [] };
   if (path === "/api/docs") return { folders: [], docs: [] };
   if (path === "/api/issues") return { issues: [], total: 0 };
   if (path === "/api/issue-statuses") return { statuses: [] };
@@ -222,9 +223,9 @@ it("cancels an in-flight search when the production router switches workspace", 
   await openSearch();
   holdQuery = "alpha held";
   fireEvent.change(input(), { target: { value: holdQuery } });
-  // Issues, projects and docs: one held search request each. Docs search runs
-  // on its own debounce, so waiting for only the first two raced its arrival.
-  await waitFor(() => expect(held.length).toBe(3), NETWORK_WAIT);
+  // Docs and chats debounce independently of issues and projects. Hold all
+  // four requests before switching workspaces so none can race the switch.
+  await waitFor(() => expect(held.length).toBe(4), NETWORK_WAIT);
   await notify("synthetic-b");
   await act(async () => {
     for (const { response, payload } of held.splice(0)) response.end(JSON.stringify(payload));

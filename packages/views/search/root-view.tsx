@@ -316,15 +316,17 @@ export function RootView({ model, rawQuery }: { model: RootModel; rawQuery: stri
     groups.push({
       key: "chats",
       type: "chats",
-      score: objects.chats[0]!.score,
+      score: objects.chats.slice(0, 3).reduce((max, entry) => Math.max(max, entry.score), 0),
       node: (
         <PaletteGroup key="chats" heading={t(($) => $.groups.chats)}>
-          {objects.chats.map(({ item: session }) => (
+          {objects.chats.map(({ item: { session, snippet, stale } }) => (
             <ObjectRow
               key={session.id}
+              disabled={stale}
               value={`chat:${session.id}`}
               icon={<MessageSquare className={ROW_ICON_CLASS} />}
               title={session.title}
+              detail={snippet ? stripMentionMarkdown(snippet) : undefined}
               query={query}
               onSelect={() => palette.navigate(p.chatSession(session.id))}
             />
