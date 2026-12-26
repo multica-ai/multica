@@ -59,7 +59,6 @@
       "@xmldom/xmldom": "^0.8.13",
       "postcss": "8.5.26",
       "uuid": "11.1.1",
-      "shell-quote": "1.9.0",
       "minimatch@3>brace-expansion": "1.1.18",
       "minimatch@5>brace-expansion": "2.1.4",
       "minimatch@9>brace-expansion": "2.1.4",
@@ -81,7 +80,7 @@
     "knip": "^6.32.2",
     "pg": "^8.20.0",
     "postcss": "catalog:",
-    "turbo": "^2.5.4",
+    "turbo": "^2.9.14",
     "typescript": "catalog:",
     "yaml": "catalog:"
   }

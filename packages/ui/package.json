@@ -86,7 +86,7 @@
     "@types/react-dom": "catalog:",
     "@typescript/native": "catalog:",
     "@vitejs/plugin-react": "catalog:",
-    "esbuild": "^0.25.12",
+    "esbuild": "^0.28.0",
     "jsdom": "catalog:",
     "typescript": "catalog:",
     "vitest": "catalog:"
