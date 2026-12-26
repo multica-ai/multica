@@ -100,6 +100,19 @@
     "show_less": "Show top {{count}}",
     "by_squad": "Errors by squad"
   },
+  "unreported": {
+    "title": "{{name}} · Runs without usage",
+    "explanation": "These runs have start and end times but no usage record. A zero or partial report counts as reported, even while totals are pending. The run outcome alone cannot tell us whether the model was called.",
+    "unavailable": "Run details are unavailable.",
+    "empty": "No runs are missing usage now.",
+    "reasons": {
+      "cancelled": "Cancelled",
+      "failed_before_launch": "Failed before agent launch",
+      "failed": "Failed without a usage report",
+      "completed": "Completed without a usage report",
+      "unknown": "Unknown reason"
+    }
+  },
   "leaderboard": {
     "title": "Leaderboard",
     "caption": "{{count}} agents",

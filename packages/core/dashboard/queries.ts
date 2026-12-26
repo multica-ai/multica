@@ -1,4 +1,4 @@
-import { keepPreviousData, queryOptions, type QueryClient } from "@tanstack/react-query";
+import { infiniteQueryOptions, keepPreviousData, queryOptions, type QueryClient } from "@tanstack/react-query";
 import { api } from "../api";
 import { defaultQueryRetry } from "../query-client";
 import type { DashboardRequestParams } from "../api/client";
@@ -21,6 +21,7 @@ type DashboardKeyPart =
   | "daily"
   | "by-agent"
   | "by-squad"
+  | "unreported"
   | "agent-runtime"
   | "squad-runtime"
   | "runtime-daily"
@@ -140,6 +141,59 @@ function isSameDashboardScope(
   );
 }
 
+export type DashboardScope = {
+  wsId: string;
+  days: number;
+  projectId: string | null;
+  tz: string;
+  historyLimit: DashboardHistoryLimitParam;
+  squadId: string | null;
+};
+
+async function fetchDashboard<T>(
+  client: QueryClient,
+  fetcher: (params: DashboardRequestParams) => Promise<T>,
+  { wsId, days, projectId, tz, historyLimit, squadId }: DashboardScope,
+) {
+  const requestedUnder = historyLimit ?? null;
+  let served: number | null | undefined;
+  const rows = await fetcher({
+    days,
+    project_id: projectId ?? undefined,
+    squad_id: squadId ?? undefined,
+    tz,
+    onHistoryLimit: (limit) => {
+      served = limit;
+    },
+  });
+  if (served !== undefined) {
+    reportDashboardHistoryLimit(client, wsId, requestedUnder, served);
+    // Rows cut to a stricter limit than this key promises must not be
+    // cached under it, or restoring the looser limit would show them.
+    if (served !== null && isStricterHistoryLimit(served, requestedUnder)) {
+      throw new DashboardHistoryLimitTightenedError(requestedUnder, served);
+    }
+  }
+  return rows;
+}
+
+export function dashboardUnreportedRunsOptions(scope: DashboardScope, agentId: string) {
+  const { wsId, days, projectId, tz, historyLimit, squadId } = scope;
+  return infiniteQueryOptions({
+    queryKey: [...dashboardKey(wsId, "unreported", days, projectId, tz, historyLimit, squadId), agentId],
+    enabled: !!wsId && !!agentId && historyLimit !== undefined,
+    initialPageParam: "",
+    queryFn: ({ client, pageParam }) => fetchDashboard(
+      client,
+      (params) => api.getDashboardUnreportedRuns({ ...params, agent_id: agentId, before: pageParam }),
+      scope,
+    ),
+    getNextPageParam: (page) => page.next_cursor || undefined,
+    retry: false,
+    gcTime: 0,
+  });
+}
+
 type DashboardFetcher<T> = (params: DashboardRequestParams) => Promise<T[]>;
 
 // `tz` participates in every dashboard key so a Preferences change
@@ -167,28 +221,7 @@ function dashboardOptions<T>(
   const queryKey = dashboardKey(wsId, part, days, projectId, tz, historyLimit, squadId);
   return queryOptions({
     queryKey,
-    queryFn: async ({ client }: { client: QueryClient }) => {
-      const requestedUnder = historyLimit ?? null;
-      let served: number | null | undefined;
-      const rows = await fetcher({
-        days,
-        project_id: projectId ?? undefined,
-        squad_id: squadId ?? undefined,
-        tz,
-        onHistoryLimit: (limit) => {
-          served = limit;
-        },
-      });
-      if (served !== undefined) {
-        reportDashboardHistoryLimit(client, wsId, requestedUnder, served);
-        // Rows cut to a stricter limit than this key promises must not be
-        // cached under it, or restoring the looser limit would show them.
-        if (served !== null && isStricterHistoryLimit(served, requestedUnder)) {
-          throw new DashboardHistoryLimitTightenedError(requestedUnder, served);
-        }
-      }
-      return rows;
-    },
+    queryFn: ({ client }) => fetchDashboard(client, fetcher, { wsId, days, projectId, tz, historyLimit, squadId }),
     enabled: !!wsId && historyLimit !== undefined,
     // The app default retries once; a tightened limit is not transient, and
     // the page re-queries under the stricter key on its own.

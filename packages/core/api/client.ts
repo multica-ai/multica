@@ -408,6 +408,8 @@ import {
   EMPTY_AGENT_BUILDER_SESSION_LIST,
   agentBuilderRuntimeSwitchFallback,
   DashboardAgentRunTimeListSchema,
+  DashboardUnreportedRunsSchema,
+  type DashboardUnreportedRuns,
   DashboardSquadRunTimeListSchema,
   DashboardRunTimeDailyListSchema,
   DashboardFailureDailyListSchema,
@@ -4007,24 +4009,45 @@ export class ApiClient {
   // `onHistoryLimit` receives the plan's enforced history limit the response
   // was served under (X-Dashboard-History-Limit-Days), or null for none, so a
   // page open across a plan change notices it (MUL-9490).
-  private async fetchDashboardRows<T>(
+  private async fetchDashboardData(
     path: string,
-    params: DashboardRequestParams,
-    schema: ZodType,
-    endpoint: string,
-  ): Promise<T[]> {
+    params: DashboardRequestParams & { agent_id?: string; before?: string },
+  ): Promise<unknown> {
     const search = new URLSearchParams();
     if (params.days) search.set("days", String(params.days));
     if (params.project_id) search.set("project_id", params.project_id);
     if (params.squad_id) search.set("squad_id", params.squad_id);
     if (params.tz) search.set("tz", params.tz);
+    if (params.agent_id) search.set("agent_id", params.agent_id);
+    if (params.before) search.set("before", params.before);
     const res = await this.fetchRaw(`${path}?${search}`, {
       extraHeaders: { "Content-Type": "application/json" },
     });
     params.onHistoryLimit?.(
       parseDashboardHistoryLimit(res.headers.get(DASHBOARD_HISTORY_LIMIT_HEADER)),
     );
-    const raw: unknown = await res.json();
+    return res.json();
+  }
+
+  async getDashboardUnreportedRuns(
+    params: DashboardRequestParams & { agent_id: string; before?: string },
+  ): Promise<DashboardUnreportedRuns> {
+    const path = "/api/dashboard/usage/unreported";
+    const raw = await this.fetchDashboardData(path, params);
+    const page = parseWithFallback<DashboardUnreportedRuns | null>(
+      raw, DashboardUnreportedRunsSchema, null, { endpoint: `GET ${path}` },
+    );
+    if (!page) throw new Error("Malformed unreported runs response");
+    return page;
+  }
+
+  private async fetchDashboardRows<T>(
+    path: string,
+    params: DashboardRequestParams,
+    schema: ZodType,
+    endpoint: string,
+  ): Promise<T[]> {
+    const raw = await this.fetchDashboardData(path, params);
     return parseWithFallback<T[]>(raw, schema, [], { endpoint });
   }
 

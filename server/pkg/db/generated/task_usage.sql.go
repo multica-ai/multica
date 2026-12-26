@@ -669,6 +669,85 @@ func (q *Queries) ListDashboardSquadRunTime(ctx context.Context, arg ListDashboa
 	return items, nil
 }
 
+const listDashboardUnreportedRuns = `-- name: ListDashboardUnreportedRuns :many
+SELECT atq.id, atq.completed_at, atq.status, atq.failure_reason
+FROM agent_task_queue atq
+JOIN agent a ON a.id = atq.agent_id
+LEFT JOIN issue i ON i.id = atq.issue_id
+WHERE a.workspace_id = $1
+  AND atq.status IN ('completed', 'failed', 'cancelled')
+  AND atq.started_at IS NOT NULL
+  AND atq.completed_at IS NOT NULL
+  AND atq.completed_at >= $2::timestamptz
+  AND ($3::uuid IS NULL OR i.project_id = $3)
+  AND (
+      $4::text = ''
+      OR ($4::text = 'standalone' AND COALESCE(atq.usage_squad_id, atq.squad_id) IS NULL)
+      OR ($4::text = 'squad' AND COALESCE(atq.usage_squad_id, atq.squad_id) = $5::uuid)
+  )
+  AND atq.agent_id = $6::uuid
+  AND NOT EXISTS (SELECT 1 FROM task_usage tu WHERE tu.task_id = atq.id)
+  AND (atq.completed_at, atq.id) < ($7::timestamptz, $8::uuid)
+ORDER BY atq.completed_at DESC, atq.id DESC
+LIMIT $9
+`
+
+type ListDashboardUnreportedRunsParams struct {
+	WorkspaceID       pgtype.UUID        `json:"workspace_id"`
+	Since             pgtype.Timestamptz `json:"since"`
+	ProjectID         pgtype.UUID        `json:"project_id"`
+	SquadScope        string             `json:"squad_scope"`
+	SquadID           pgtype.UUID        `json:"squad_id"`
+	AgentID           pgtype.UUID        `json:"agent_id"`
+	BeforeCompletedAt pgtype.Timestamptz `json:"before_completed_at"`
+	BeforeID          pgtype.UUID        `json:"before_id"`
+	PageLimit         int32              `json:"page_limit"`
+}
+
+type ListDashboardUnreportedRunsRow struct {
+	ID            pgtype.UUID        `json:"id"`
+	CompletedAt   pgtype.Timestamptz `json:"completed_at"`
+	Status        string             `json:"status"`
+	FailureReason pgtype.Text        `json:"failure_reason"`
+}
+
+// Keep the window and attribution identical to ListDashboardAgentRunTime.
+// Only return metadata retained even by restrictedTaskResponse.
+func (q *Queries) ListDashboardUnreportedRuns(ctx context.Context, arg ListDashboardUnreportedRunsParams) ([]ListDashboardUnreportedRunsRow, error) {
+	rows, err := q.db.Query(ctx, listDashboardUnreportedRuns,
+		arg.WorkspaceID,
+		arg.Since,
+		arg.ProjectID,
+		arg.SquadScope,
+		arg.SquadID,
+		arg.AgentID,
+		arg.BeforeCompletedAt,
+		arg.BeforeID,
+		arg.PageLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListDashboardUnreportedRunsRow{}
+	for rows.Next() {
+		var i ListDashboardUnreportedRunsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.CompletedAt,
+			&i.Status,
+			&i.FailureReason,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listDashboardUsageByAgent = `-- name: ListDashboardUsageByAgent :many
 SELECT
     agent_id,

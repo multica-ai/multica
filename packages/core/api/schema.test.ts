@@ -2781,6 +2781,22 @@ describe("dashboard history limit (MUL-9490)", () => {
     expect((await client.getWorkspaceSubscriptionSummary())?.entitlement.limits.dashboardHistoryDays).toBeNull();
   });
 
+  it("scopes unreported runs, maps future reasons to unknown and rejects malformed pages", async () => {
+    const client = new ApiClient("https://api.example.test");
+    const run = { task_id: "run-1", completed_at: "2026-01-02T00:00:00Z" };
+    stubFetchJson({ runs: [{ ...run, reason: "future", error: "private" }] });
+    const params = { agent_id: "agent", project_id: "project", squad_id: "squad", days: 7, tz: "Asia/Tokyo", before: "time|id" };
+    expect(await client.getDashboardUnreportedRuns(params)).toEqual({
+      runs: [{ ...run, reason: "unknown" }],
+    });
+    const url = new URL(String(vi.mocked(fetch).mock.calls[0]?.[0]));
+    expect(url.pathname).toBe("/api/dashboard/usage/unreported");
+    expect(Object.fromEntries(url.searchParams)).toEqual({ ...params, days: "7" });
+
+    stubFetchJson({ runs: [{ ...run, completed_at: "bad" }] });
+    await expect(client.getDashboardUnreportedRuns(params)).rejects.toThrow("Malformed");
+  });
+
   it("reports the limit header every dashboard endpoint was served under", async () => {
     const client = new ApiClient("https://api.example.test");
     const calls = [
