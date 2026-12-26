@@ -15,7 +15,7 @@ import { AgentTranscriptDialog } from "./agent-transcript-dialog";
 import type { DeliveredSteer } from "@multica/core/issues/run-steering";
 import { issueKeys } from "@multica/core/issues/queries";
 import type { TimelineEntry } from "@multica/core/types";
-import type { TimelineItem } from "./build-timeline";
+import { buildTimeline, type TimelineItem } from "./build-timeline";
 
 vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "workspace" }));
 vi.mock("./use-trace-issue-labels", () => ({
@@ -336,6 +336,33 @@ function codeBlock(text: string) {
 }
 
 describe("AgentTranscriptDialog", () => {
+  it("keeps interleaved subagent messages and tools under their own disclosure", async () => {
+    const root = { task_id: "run", issue_id: "issue" };
+    const a = { session_id: "a", parent_session_id: "root", title: "Scout", state: "running" };
+    const b = { session_id: "b", parent_session_id: "a", title: "Reader", state: "unknown" };
+    renderDialog(buildTimeline([
+      { ...root, seq: 1, type: "subagent", subagent: { ...a, event: "state" } },
+      { ...root, seq: 2, type: "text", content: "Child notes", subagent: a },
+      { ...root, seq: 3, type: "text", content: "Parent answer" },
+      { ...root, seq: 4, type: "text", content: "Nested notes", subagent: b },
+      { ...root, seq: 5, type: "tool_use", tool: "Read", call_id: "t", subagent: a },
+      { ...root, seq: 6, type: "subagent", content: "Check examples", subagent: { ...a, event: "plan" } },
+      { ...root, seq: 7, type: "subagent", subagent: { ...a, event: "state", state: "idle", stop_reason: "cancelled" } },
+    ]));
+    expect(screen.getByText("Parent answer")).toBeInTheDocument();
+    expect(screen.queryByText("Child notes")).not.toBeInTheDocument();
+    const toggle = screen.getByRole("button", { name: /Subagent Scout Cancelled/ });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(toggle);
+    expect(await screen.findByText("Child notes")).toBeInTheDocument();
+    expect(screen.getByText("Check examples")).toBeInTheDocument();
+    expect(screen.getByText("Plan")).toBeInTheDocument();
+    expect(screen.queryByText("Nested notes")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Reader Unconfirmed/ })).toBeInTheDocument();
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+  });
+
   it.each([
     { type: "thinking", label: "Thinking", icon: ".icon-brain" },
     { type: "error", label: "Error", icon: ".icon-circle-alert" },

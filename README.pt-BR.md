@@ -246,6 +246,8 @@ trabalho podem usar CLIs diferentes.
 | Amp | `amp` | Factory Droid | `droid` |
 | ZCode | `zcode` / ZCode Desktop | | |
 
+Quando o runtime do Hermes informa sessões filhas via ACP v1, o registro da execução agrupa a atividade por subagente.
+
 A Gemini CLI não é suportada; ela foi removida das ferramentas integradas.
 
 As diferenças entre elas — modelos, MCP, retomada de sessão, direcionamento e skills — estão em

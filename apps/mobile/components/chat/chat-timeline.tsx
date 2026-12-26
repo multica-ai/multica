@@ -39,7 +39,7 @@ interface Props {
 }
 
 export function ChatTimeline({ items, isStreaming = false }: Props) {
-  const processSteps = items.filter((i) => i.type !== "text");
+  const processSteps = items.filter((i) => !i.subagent && i.type !== "subagent" && i.type !== "text");
   const { t } = useT("chat");
   if (processSteps.length === 0) return null;
 

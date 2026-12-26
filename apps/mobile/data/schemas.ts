@@ -38,7 +38,7 @@ import type {
   User,
   Workspace,
 } from "@multica/core/types";
-import { IssueSchema } from "@multica/core/api/schemas";
+import { IssueSchema, TaskMessagePayloadSchema as CoreTaskMessageSchema } from "@multica/core/api/schemas";
 
 /** Upload response. Only fields mobile actually consumes — `url` to put
  *  into the markdown link, `filename` for the `[📎 name](url)` form, `id`
@@ -339,6 +339,7 @@ export const SendChatMessageResponseSchema: z.ZodType<SendChatMessageResponse> =
 // error). Mirrors web's TaskMessagePayload type and the WS `task:message`
 // payload so the mobile cache shape stays interchangeable with web's.
 export const TaskMessagePayloadSchema: z.ZodType<TaskMessagePayload> = z.object({
+  subagent: CoreTaskMessageSchema.shape.subagent,
   call_id: z.string().optional().catch(undefined),
   task_id: z.string().default("").catch(""),
   issue_id: z.string().default("").catch(""),
@@ -348,7 +349,7 @@ export const TaskMessagePayloadSchema: z.ZodType<TaskMessagePayload> = z.object(
   // the row still renders (as a plain markdown chunk) instead of crashing
   // the timeline.
   type: z
-    .enum(["text", "thinking", "tool_use", "tool_result", "error"])
+    .enum(["text", "thinking", "tool_use", "tool_result", "error", "subagent"])
     .catch("text"),
   tool: z.string().optional().catch(undefined),
   content: z.string().optional().catch(undefined),

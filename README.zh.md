@@ -225,6 +225,8 @@ Multica 不自带模型。它驱动的是你本来就装好、登录好的那些
 | Amp | `amp` | Factory Droid | `droid` |
 | ZCode | `zcode` / ZCode Desktop | | |
 
+如果 Hermes 运行时通过 ACP v1 上报子会话，执行日志会按子智能体分组。
+
 不支持 Gemini CLI，它已从内置工具中移除。
 
 各工具在模型、MCP、会话恢复、插话和 Skills 上的差异见[支持的 AI 编程工具](https://multica.ai/docs/zh/providers)。

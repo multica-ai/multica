@@ -1,9 +1,11 @@
+import { sameSubagentStream, transcriptMessages } from "@multica/core/agents/transcript";
 import type { TaskMessagePayload } from "@multica/core/types/events";
 import { redactSecrets } from "./redact";
 
 /** A unified timeline entry: tool calls, thinking, text, and errors in chronological order. */
 export interface TimelineItem {
   seq: number;
+  subagent?: TaskMessagePayload["subagent"];
   type: "tool_use" | "tool_result" | "thinking" | "text" | "error";
   tool?: string;
   /** Opaque identity for pairing tool events within a backend execution. */
@@ -22,8 +24,9 @@ export interface TimelineItem {
   detailsHidden?: boolean;
 }
 
-function canMergeStreamingText(prev: TimelineItem, next: TimelineItem): boolean {
-  return (prev.type === "thinking" || prev.type === "text") && prev.type === next.type;
+function canMergeStreamingText(prev: TimelineItem | TaskMessagePayload, next: TimelineItem | TaskMessagePayload): boolean {
+  return (prev.type === "thinking" || prev.type === "text") && prev.type === next.type &&
+    sameSubagentStream(prev.subagent, next.subagent);
 }
 
 /** Merge adjacent text/thinking fragments that were split only by daemon flush timing. */
@@ -114,7 +117,10 @@ function mergeRun(run: readonly TaskMessagePayload[]): TimelineItem {
   }
   return {
     seq: first.seq,
-    type: first.type,
+    type: first.type === "subagent"
+      ? first.subagent?.event === "state" && content ? "error" : "text"
+      : first.type,
+    ...(first.subagent && { subagent: first.subagent }),
     tool: first.tool,
     callId: first.call_id,
     content,
@@ -136,7 +142,7 @@ function buildRun(run: readonly TaskMessagePayload[]): TimelineItem {
 
 /** Build a chronologically ordered timeline from raw task messages. */
 export function buildTimeline(msgs: TaskMessagePayload[]): TimelineItem[] {
-  const sorted = [...msgs].sort((a, b) => a.seq - b.seq);
+  const sorted = transcriptMessages(msgs);
   const out: TimelineItem[] = [];
   let run: TaskMessagePayload[] = [];
 
@@ -144,7 +150,7 @@ export function buildTimeline(msgs: TaskMessagePayload[]): TimelineItem[] {
     const previous = run[run.length - 1];
     // Same rule as `canMergeStreamingText`, read off the messages: a run's type
     // is its first message's, and every member shares it.
-    if (previous && (previous.type === "text" || previous.type === "thinking") && previous.type === msg.type) {
+    if (previous && previous.task_id === msg.task_id && canMergeStreamingText(previous, msg)) {
       run.push(msg);
       continue;
     }

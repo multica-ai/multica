@@ -3061,6 +3061,14 @@ describe("issue status catalog schemas", () => {
 });
 
 describe("TaskMessageListSchema", () => {
+  it("retains child provenance when optional display metadata is malformed", () => {
+    const messages = TaskMessageListSchema.parse([{
+      type: "subagent", subagent: { session_id: "a", parent_session_id: "parent", title: 42, state: "idle" },
+    }]);
+    expect(messages[0]?.type).toBe("subagent");
+    expect(messages[0]?.subagent).toEqual({ session_id: "a", parent_session_id: "parent", state: "idle" });
+  });
+
   it("preserves call IDs and tolerates old or malformed optional identity", () => {
     const base = { task_id: "task-1", seq: 1, type: "tool_result", output: "ok" };
     const parsed = parseWithFallback<{ call_id?: string; output?: string }[]>(

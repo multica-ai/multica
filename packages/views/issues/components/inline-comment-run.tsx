@@ -94,7 +94,7 @@ function ReplyRunPendingCall({ task }: { task: AgentTask }) {
   const { data } = useTaskMessages(task, true);
   const items = useMemo(() => buildTimeline(data ?? []), [data]);
   const formatText = useTraceIssueLabels(useWorkspaceId(), task.issue_id, items, true);
-  const pending = useMemo(() => lastPendingCall(buildSteps(items)), [items]);
+  const pending = useMemo(() => lastPendingCall(buildSteps(items.filter((item) => !item.subagent))), [items]);
   const waiting = pending !== undefined;
   // Only a pending call has a wait to count; a settled run stays idle.
   useEffect(() => {
@@ -249,7 +249,7 @@ function InlineCommentRunBody({ run, className, viewState, showIdentity = false,
   const { data, isPending, isError, refetch } = useTaskMessages(task, active, loadTranscript);
   const items = useMemo(() => buildTimeline(data ?? []), [data]);
   const formatText = useTraceIssueLabels(useWorkspaceId(), task.issue_id, items, loadTranscript);
-  const steps = useMemo(() => buildSteps(items), [items]);
+  const steps = useMemo(() => buildSteps(items.filter((item) => !item.subagent)), [items]);
   const rows = useMemo(() => groupSteps(steps), [steps]);
   // Messages that steered this turn, placed in its step list where it read them.
   const steers = run.steers ?? NO_STEERS;

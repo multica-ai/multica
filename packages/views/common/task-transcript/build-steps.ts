@@ -99,7 +99,8 @@ export function buildSteps(items: TimelineItem[]): TraceStep[] {
   const open = new Map<string, TraceCallStep[]>();
 
   for (const item of items) {
-    const pairingKey = item.callId ? `id:${item.callId}` : `tool:${item.tool ?? ""}`;
+    const identity = item.callId ? `id:${item.callId}` : `tool:${item.tool ?? ""}`;
+    const pairingKey = item.subagent ? JSON.stringify([item.subagent.session_id, identity]) : identity;
     if (item.type === "tool_use") {
       const tool = item.tool ?? "";
       const step: TraceCallStep = {

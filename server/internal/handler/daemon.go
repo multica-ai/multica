@@ -6813,6 +6813,7 @@ func (h *Handler) failTask(w http.ResponseWriter, r *http.Request, taskID, works
 // Task Messages (live agent output)
 
 type TaskMessageRequest struct {
+	Subagent *protocol.TaskSubagent `json:"subagent,omitempty"`
 	// CallID is an opaque tool-call identity scoped to one backend execution.
 	CallID  string         `json:"call_id,omitempty"`
 	Seq     int            `json:"seq"`
@@ -6907,15 +6908,16 @@ func (h *Handler) ReportTaskMessages(w http.ResponseWriter, r *http.Request) {
 	// string means SQL NULL, applied by the query's NULLIF.
 	n := len(req.Messages)
 	params := db.CreateTaskMessagesParams{
-		TaskID:   task.ID,
-		Ids:      make([]pgtype.UUID, 0, n),
-		Seqs:     make([]int32, 0, n),
-		Types:    make([]string, 0, n),
-		Tools:    make([]string, 0, n),
-		CallIds:  make([]string, 0, n),
-		Contents: make([]string, 0, n),
-		Inputs:   make([]string, 0, n),
-		Outputs:  make([]string, 0, n),
+		TaskID:    task.ID,
+		Ids:       make([]pgtype.UUID, 0, n),
+		Seqs:      make([]int32, 0, n),
+		Types:     make([]string, 0, n),
+		Tools:     make([]string, 0, n),
+		CallIds:   make([]string, 0, n),
+		Subagents: make([]string, 0, n),
+		Contents:  make([]string, 0, n),
+		Inputs:    make([]string, 0, n),
+		Outputs:   make([]string, 0, n),
 		// Optional for mixed-version rollout. Older daemons omit the event
 		// timestamp, and one missing or implausible value makes the whole batch
 		// use database time so paired events never mix clocks.
@@ -6987,6 +6989,21 @@ func (h *Handler) ReportTaskMessages(w http.ResponseWriter, r *http.Request) {
 		params.Types = append(params.Types, msg.Type)
 		params.Tools = append(params.Tools, msg.Tool)
 		params.CallIds = append(params.CallIds, msg.CallID)
+		var subagent string
+		if child := msg.Subagent; child != nil {
+			// Only display metadata belongs here. Keep tool arguments and
+			// results on their existing, audience-restricted fields.
+			child.SessionID = util.SanitizeTextForPostgres(redact.Text(child.SessionID))
+			child.ParentSessionID = util.SanitizeTextForPostgres(redact.Text(child.ParentSessionID))
+			child.Title = util.SanitizeTextForPostgres(redact.Text(child.Title))
+			child.State = util.SanitizeTextForPostgres(redact.Text(child.State))
+			child.StopReason = util.SanitizeTextForPostgres(redact.Text(child.StopReason))
+			child.Event = util.SanitizeTextForPostgres(redact.Text(child.Event))
+			child.MessageID = util.SanitizeTextForPostgres(redact.Text(child.MessageID))
+			encoded, _ := json.Marshal(child)
+			subagent = string(encoded)
+		}
+		params.Subagents = append(params.Subagents, subagent)
 		params.Contents = append(params.Contents, msg.Content)
 		params.Inputs = append(params.Inputs, inputJSON)
 		params.Outputs = append(params.Outputs, msg.Output)
@@ -7209,7 +7226,12 @@ func taskMessageToPayload(m db.TaskMessage, taskID, issueID string) protocol.Tas
 	if m.CreatedAt.Valid {
 		createdAt = m.CreatedAt.Time.UTC().Format(time.RFC3339Nano)
 	}
+	var subagent *protocol.TaskSubagent
+	if m.Subagent != nil {
+		_ = json.Unmarshal(m.Subagent, &subagent)
+	}
 	return protocol.TaskMessagePayload{
+		Subagent:        subagent,
 		TaskID:          taskID,
 		IssueID:         issueID,
 		Seq:             int(m.Seq),

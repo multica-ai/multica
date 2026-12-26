@@ -13,6 +13,7 @@ import {
   type CSSProperties,
   type ReactNode,
 } from "react";
+import { subagentStatus } from "@multica/core/agents/transcript";
 import { prefersReducedMotion } from "@multica/core/appearance";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { UI_EASE_OUT_CSS } from "@multica/ui/lib/motion";
@@ -117,6 +118,8 @@ import {
   groupTranscriptSteps,
   interleaveTranscriptSteers,
   transcriptRowKey,
+  stepChild,
+  type SubagentRow,
   type TranscriptDisplayRow,
   type TranscriptSteerStep,
   type TranscriptStep,
@@ -583,6 +586,14 @@ export function AgentTranscriptDialog({
     }
     return latest?.type === "text" ? latest.seq : null;
   }, [isLive, items]);
+  // Keep the latest label and state even when a filter hides the patch.
+  const sessions = useMemo(() => {
+    const latest = new Map<string, NonNullable<TimelineItem["subagent"]>>();
+    for (const item of items) {
+      if (item.subagent) latest.set(item.subagent.session_id, item.subagent);
+    }
+    return latest;
+  }, [items]);
   const transcriptSteps = useMemo(() => interleaveTranscriptSteers(steps, steers), [steps, steers]);
 
   const filterOptions = useMemo(() => {
@@ -623,14 +634,16 @@ export function AgentTranscriptDialog({
       if (activeFilterSet.size > 0 && !activeFilterSet.has(stepFilterKey(step))) return false;
       if (trimmedQuery.length > 0) {
         const author = step.kind === "steer" ? getActorName(step.steer.actorType, step.steer.actorId) : "";
-        const raw = `${stepHaystack(step)} ${author.toLowerCase()}`;
+        const child = step.kind !== "steer" ? stepChild(step) : undefined;
+        const title = child && sessions.get(child.session_id)?.title;
+        const raw = `${stepHaystack(step)} ${author.toLowerCase()} ${title?.toLowerCase() ?? ""}`;
         if (!raw.includes(trimmedQuery) && !formatText(raw).toLowerCase().includes(trimmedQuery)) return false;
       }
       return true;
     });
-  }, [transcriptSteps, activeFilterSet, trimmedQuery, formatText, getActorName]);
+  }, [transcriptSteps, activeFilterSet, trimmedQuery, formatText, getActorName, sessions]);
 
-  const rows = useMemo(() => groupTranscriptSteps(filteredSteps), [filteredSteps]);
+  const rows = useMemo(() => groupTranscriptSteps(filteredSteps, sessions), [filteredSteps, sessions]);
 
   const displayRows = useMemo(
     () => (sortDirection === "newest_first" ? [...rows].reverse() : rows),
@@ -796,7 +809,7 @@ export function AgentTranscriptDialog({
   const scrollToStep = useCallback(
     (seq: number) => {
       const index = displayRows.findIndex(
-        (row) => row.kind !== "steer" && (row.seq === seq || rowCalls(row).some((c) => c.seq === seq)),
+        (row) => row.kind !== "steer" && (row.seq === seq || (row.kind === "subagent" ? row.steps : rowCalls(row)).some((c) => c.seq === seq)),
       );
       if (index < 0) return false;
       if (index > 0) followCtl.disengage();
@@ -815,10 +828,10 @@ export function AgentTranscriptDialog({
     if (!jumpRequest) return;
     const { seq } = jumpRequest;
     const targetRow = displayRows.find(
-      (row) => row.kind !== "steer" && (row.seq === seq || rowCalls(row).some((c) => c.seq === seq)),
+      (row) => row.kind !== "steer" && (row.seq === seq || (row.kind === "subagent" ? row.steps : rowCalls(row)).some((c) => c.seq === seq)),
     );
     if (!targetRow) return;
-    if (targetRow.kind === "group" && !expandedGroups.has(targetRow.seq)) return;
+    if ((targetRow.kind === "group" || targetRow.kind === "subagent") && !expandedGroups.has(targetRow.seq)) return;
 
     scrollToStep(seq);
     setJumpRequest(null);
@@ -858,8 +871,8 @@ export function AgentTranscriptDialog({
     }
     const targetGroupedRows = isVisibleInFiltered ? rows : groupTranscriptSteps(transcriptSteps);
     const parentGroup = targetGroupedRows.find(
-      (row): row is TraceGroupRow =>
-        row.kind === "group" && row.steps.some((call) => call.seq === targetSeq),
+      (row): row is TraceGroupRow | SubagentRow =>
+        (row.kind === "group" || row.kind === "subagent") && row.steps.some((call) => call.seq === targetSeq),
     );
     if (parentGroup) {
       setExpandedGroups((prev) => {
@@ -927,7 +940,8 @@ export function AgentTranscriptDialog({
 
   const handleCopyAll = useCallback(() => {
     const parts: string[] = [];
-    const appendEvent = (event: TimelineItem) => parts.push(redactSecrets(traceEventCopyText(event)));
+    const appendEvent = (event: TimelineItem, prefix = "") =>
+      parts.push(redactSecrets(prefix + traceEventCopyText(event)));
     for (const row of displayRows) {
       if (row.kind === "steer") {
         const name = getActorName(row.steer.actorType, row.steer.actorId);
@@ -937,10 +951,17 @@ export function AgentTranscriptDialog({
         parts.push(redactSecrets(`${timestamp}[${label}] ${row.steer.content}`));
         continue;
       }
-      if (row.kind === "group") {
-        for (const call of row.steps) {
-          if (call.call) appendEvent(call.call);
-          if (call.result) appendEvent(call.result);
+      if (row.kind === "group" || row.kind === "subagent") {
+        const prefix = row.kind === "subagent"
+          ? `[${t(($) => $.transcript.subagent)} · ${row.child.title || row.child.session_id}] `
+          : "";
+        for (const step of row.steps) {
+          if (step.kind !== "call") {
+            appendEvent(step.item, prefix);
+            continue;
+          }
+          if (step.call) appendEvent(step.call, prefix);
+          if (step.result) appendEvent(step.result, prefix);
         }
         continue;
       }
@@ -956,7 +977,7 @@ export function AgentTranscriptDialog({
       if (!ok) return;
       showCopied();
     });
-  }, [displayRows, showCopied, getActorName, tIssues]);
+  }, [displayRows, showCopied, getActorName, tIssues, t]);
 
   const handlePurge = useCallback(() => {
     setPurging(true);
@@ -1746,7 +1767,7 @@ export function AgentTranscriptDialog({
                     streamingProseSeq={streamingProseSeq}
                     entering={isLive && enteringKeys.has(transcriptRowKey(row))}
                     selectedSeq={selectedSeq}
-                    expanded={row.kind === "group" && expandedGroups.has(row.seq)}
+                    expanded={(row.kind === "group" || row.kind === "subagent") && expandedGroups.has(row.seq)}
                     onToggleGroup={handleToggleGroup}
                     onToggleSelect={handleToggleSelect}
                     onCloseInlineDetails={handleCloseInlineDetails}
@@ -1835,6 +1856,8 @@ function TranscriptRow(props: TranscriptRowProps) {
   const content =
     row.kind === "steer" ? (
       <SteerRow {...props} row={row} />
+    ) : row.kind === "subagent" ? (
+      <SubagentGroup {...props} row={row} />
     ) : isGroupRow(row) ? (
       <GroupRow {...props} row={row} />
     ) : !isCallStep(row) && row.kind === "text" ? (
@@ -2068,7 +2091,8 @@ function StepRow({
   const pending = call !== null && isLive && !call.result;
   const selected = selectedSeq === row.seq;
   const isSlowest = slowestSeq !== null && slowestSeq === row.seq;
-  const span = stepSpans.get(row.seq);
+  // Unfinished calls on a disconnected or unconfirmed child are history.
+  const span = call?.call?.subagent && !call.result && !isLive ? undefined : stepSpans.get(row.seq);
 
   return (
     <div data-step-row={row.seq}>
@@ -2167,6 +2191,57 @@ function StepRow({
 }
 
 /** Consecutive same-tool calls, folded to one row with tree expansion. */
+function SubagentGroup(props: TranscriptRowProps & { row: SubagentRow }) {
+  const { row, expanded, onToggleGroup, runStartMs, offsetChars, isLive } = props;
+  const { t } = useT("agents");
+  const id = useId();
+  const { child, parent } = row;
+  const name = child.title || child.session_id;
+  const owner = parent && (parent.title || parent.session_id);
+  const status = subagentStatus(child, isLive);
+  const active = status === "subagent_running" || status === "subagent_action";
+  const state = t(($) => $.transcript[status]);
+  return (
+    <div data-subagent-row={row.seq}>
+      <button
+        type="button"
+        aria-expanded={expanded}
+        aria-controls={expanded ? id : undefined}
+        aria-label={[t(($) => $.transcript.subagent), owner, name, state].filter(Boolean).join(" ")}
+        onClick={() => onToggleGroup(row.seq)}
+        className="flex h-[34px] w-full items-center gap-2 px-4 text-left text-caption transition-colors hover:bg-surface-hover/65 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+      >
+        <ChevronRight className={cn("size-3 shrink-0 text-muted-foreground transition-transform duration-150 ease-ui-out motion-reduce:transition-none", expanded && "rotate-90")} />
+        <Bot className="size-3.5 shrink-0 text-muted-foreground" />
+        <span className="shrink-0 text-muted-foreground">{t(($) => $.transcript.subagent)}</span>
+        <span className="min-w-0 flex-1 truncate font-medium">
+          {owner && <span className="text-muted-foreground">{owner} / </span>}
+          {name}
+        </span>
+        <span className={cn("shrink-0 text-micro text-muted-foreground", active && "text-brand", child.stop_reason === "error" && "text-destructive")}>{state}</span>
+        <OffsetCell startedAt={row.startedAt} runStartMs={runStartMs} chars={offsetChars} />
+      </button>
+      <PanelDisclosure open={expanded} id={id}>
+        <div className="ml-5 divide-y divide-border/40 border-l border-border">
+          {row.steps.length === 0 && <div className="px-4 py-2 text-caption text-muted-foreground">{t(($) => $.transcript.subagent_empty)}</div>}
+          {row.steps.map((step) => step.kind === "text" ? (
+            <div key={step.seq}>
+              {step.item.subagent?.event && (
+                <div className="px-4 pt-2 text-micro text-muted-foreground">
+                  {step.item.subagent.event === "plan" ? t(($) => $.transcript.subagent_plan) : t(($) => $.transcript.subagent_message)}
+                </div>
+              )}
+              <ProseRow {...props} row={step} />
+            </div>
+          ) : (
+            <StepRow key={step.seq} {...props} isLive={active} row={step} depth={1} />
+          ))}
+        </div>
+      </PanelDisclosure>
+    </div>
+  );
+}
+
 function GroupRow(props: TranscriptRowProps & { row: TraceGroupRow }) {
   const {
     row,

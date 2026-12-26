@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { FlatList, Pressable, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useColorScheme } from "nativewind";
+import { subagentStatus } from "@multica/core/agents/transcript";
 import type { AgentTask, TaskMessagePayload } from "@multica/core/types";
 import { redactSecrets } from "@multica/core/security/redact-secrets";
 import { Text } from "@/components/ui/text";
@@ -37,7 +38,7 @@ export function RunTranscript({
       contentContainerClassName="px-4 py-4"
       data={timeline}
       keyExtractor={(item, index) => `${item.task_id}-${item.seq}-${index}`}
-      renderItem={({ item }) => <TranscriptEntry item={item} />}
+      renderItem={({ item }) => <TranscriptEntry item={item} isLive={task.status === "running"} />}
       ItemSeparatorComponent={EntrySeparator}
       ListHeaderComponent={
         <View className="mb-4 gap-4">
@@ -82,10 +83,31 @@ function EntrySeparator() {
   return <View className="h-2" />;
 }
 
-function TranscriptEntry({ item: entry }: { item: RunTranscriptEntry }) {
+function TranscriptEntry({ item: entry, isLive }: { item: RunTranscriptEntry; isLive: boolean }) {
+  const { t } = useT("issues");
+  if (entry.kind === "subagent") {
+    const name = entry.child.title || entry.child.session_id;
+    const status = t(`runs.transcript.${subagentStatus(entry.child, isLive)}`);
+    return (
+      <EntryCard icon="git-branch-outline" labelKey="subagent" detail={`${name} · ${status}`} collapsible>
+        <View className="gap-2">
+          {entry.entries.length === 0 && (
+            <Text className="text-xs text-muted-foreground">{t("runs.transcript.subagent_empty")}</Text>
+          )}
+          {entry.entries.map((item) => <TranscriptEntry key={item.seq} item={item} isLive={isLive} />)}
+        </View>
+      </EntryCard>
+    );
+  }
   if (entry.kind === "tool") return <ToolEntry call={entry.call} result={entry.result} />;
   const item = entry.message;
   switch (item.type) {
+    case "subagent":
+      return (
+        <EntryCard icon="document-text-outline" labelKey={item.subagent?.event === "state" ? "error" : item.subagent?.event === "plan" ? "plan" : "session_message"}>
+          <Text selectable className="text-sm text-foreground">{item.content}</Text>
+        </EntryCard>
+      );
     case "thinking":
       return (
         <EntryCard icon="bulb-outline" labelKey="thinking" collapsible>
@@ -194,7 +216,7 @@ function EntryCard({
   children,
 }: {
   icon: React.ComponentProps<typeof Ionicons>["name"];
-  labelKey: "thinking" | "error" | "output" | "tool_call" | "tool_output";
+  labelKey: "subagent" | "session_message" | "plan" | "thinking" | "error" | "output" | "tool_call" | "tool_output";
   detail?: string;
   destructive?: boolean;
   collapsible?: boolean;

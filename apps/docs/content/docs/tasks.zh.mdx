@@ -80,6 +80,8 @@ import { RunLifecycleDemo } from "@/components/demos/run-lifecycle-demo";
 
 ![执行记录：状态时间轴、智能体总结与逐条工具调用](/images/docs/task-transcript.webp)
 
+如果 Hermes 运行时通过 ACP v1 上报子会话，执行日志会按子智能体分组。 在运行记录中展开子智能体，即可查看它的消息、计划和工具调用。这些记录属于本次运行，不会创建新任务，也不会混入父智能体的回复。
+
 <Callout type="warning">
 修改任务的负责人或状态不会停止已经开始的运行，要中断就在执行日志中停止对应的运行。删除任务时，关联的活动运行会一并取消。
 </Callout>

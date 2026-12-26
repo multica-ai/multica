@@ -53,6 +53,8 @@ Install steps are in [Install AI coding tools](/install-agent-runtime).
 | ZeroClaw | `zeroclaw` | ✓ | — | — | — |
 | ZCode | `zcode` / ZCode Desktop | ✓ | ✓ | ✓ | `.zcode/skills/` |
 
+When a Hermes runtime reports child sessions over ACP v1, the run log groups each subagent’s activity separately. The parent can answer while a child is still working. Multica waits up to two minutes for the children to report idle, subject to the run timeout. An unconfirmed child gets a short grace period. If observation ends early, the run reports incomplete tracking and the child’s outcome stays unconfirmed.
+
 <Callout type="info">
 Gemini CLI is not supported. It was removed from the built-in tools, so a page that lists Gemini among the tools Multica runs is out of date.
 </Callout>
