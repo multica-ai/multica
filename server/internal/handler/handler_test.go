@@ -299,6 +299,17 @@ func createHandlerTestAgent(t *testing.T, name string, mcpConfig []byte) string 
 	return agentID
 }
 
+func fetchAgentQueuedTTLSeconds(t *testing.T, agentID string) pgtype.Float8 {
+	t.Helper()
+
+	var queuedTTL pgtype.Float8
+	if err := testPool.QueryRow(context.Background(), `SELECT queued_ttl_seconds FROM agent WHERE id = $1`, agentID).Scan(&queuedTTL); err != nil {
+		t.Fatalf("failed to load agent queued_ttl_seconds: %v", err)
+	}
+
+	return queuedTTL
+}
+
 // createHandlerTestTaskForAgent seeds a running agent_task_queue row for the
 // given agent (with no associated issue) and returns the task UUID. Used by
 // tests that need to set X-Task-ID alongside X-Agent-ID — resolveActor now

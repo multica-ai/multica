@@ -73,7 +73,7 @@ INSERT INTO agent (
     instructions, custom_env, custom_args, mcp_config, model, thinking_level,
     service_tier, conversation_starters,
     composio_toolkit_allowlist, permission_mode,
-    custom_env_sealed, custom_args_sealed, mcp_config_sealed
+    custom_env_sealed, custom_args_sealed, mcp_config_sealed, queued_ttl_seconds
 )
 SELECT
     $1, $2, $3, $4, $5,
@@ -82,7 +82,8 @@ SELECT
     $17, COALESCE(sqlc.narg('conversation_starters')::jsonb, '[]'::jsonb),
     sqlc.narg('composio_toolkit_allowlist')::text[],
     COALESCE(sqlc.narg('permission_mode')::text, 'private'),
-    sqlc.narg('custom_env_sealed')::bytea, sqlc.narg('custom_args_sealed')::bytea, sqlc.narg('mcp_config_sealed')::bytea
+    sqlc.narg('custom_env_sealed')::bytea, sqlc.narg('custom_args_sealed')::bytea, sqlc.narg('mcp_config_sealed')::bytea,
+    sqlc.narg('queued_ttl_seconds')::double precision
 WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
 RETURNING *;
 
@@ -241,6 +242,7 @@ UPDATE agent SET
     conversation_starters = COALESCE(sqlc.narg('conversation_starters'), conversation_starters),
     composio_toolkit_allowlist = COALESCE(sqlc.narg('composio_toolkit_allowlist')::text[], composio_toolkit_allowlist),
     tool_details_visibility = COALESCE(sqlc.narg('tool_details_visibility'), tool_details_visibility),
+    queued_ttl_seconds = COALESCE(sqlc.narg('queued_ttl_seconds'), queued_ttl_seconds),
     updated_at = now()
 WHERE id = $1
 RETURNING *;
@@ -292,6 +294,11 @@ RETURNING *;
 
 -- name: ClearAgentMcpConfig :one
 UPDATE agent SET mcp_config = NULL, mcp_config_sealed = NULL, updated_at = now()
+WHERE id = $1
+RETURNING *;
+
+-- name: ClearAgentQueuedTTLSeconds :one
+UPDATE agent SET queued_ttl_seconds = NULL, updated_at = now()
 WHERE id = $1
 RETURNING *;
 
@@ -2042,17 +2049,30 @@ RETURNING *;
 -- Select bounded victims with SKIP LOCKED, then re-check status and liveness in
 -- the update so concurrent claims cannot be overwritten.
 WITH victims AS (
-    SELECT id FROM agent_task_queue
-    WHERE status = 'queued' AND context->>'wakeup_id' IS NULL
-      AND created_at < now() - make_interval(secs => @reconnect_grace_secs::double precision)
+    SELECT t.id, t.agent_id
+    FROM agent_task_queue t
+    JOIN agent a ON a.id = t.agent_id
+    WHERE t.status = 'queued'
+      AND t.context->>'wakeup_id' IS NULL
+      AND t.created_at < now() - make_interval(
+          secs => COALESCE(
+              CASE
+                  WHEN a.queued_ttl_seconds > 0
+                      AND a.queued_ttl_seconds::text <> 'NaN'
+                      AND a.queued_ttl_seconds NOT IN ('Infinity'::double precision, '-Infinity'::double precision)
+                  THEN a.queued_ttl_seconds
+              END,
+              @reconnect_grace_secs::double precision
+          )
+      )
       AND (
-          runtime_id IS NULL
+          t.runtime_id IS NULL
           OR NOT EXISTS (
-              SELECT 1 FROM agent_runtime r WHERE r.id = agent_task_queue.runtime_id
+              SELECT 1 FROM agent_runtime r WHERE r.id = t.runtime_id
           )
           OR EXISTS (
               SELECT 1 FROM agent_runtime r
-              WHERE r.id = agent_task_queue.runtime_id
+              WHERE r.id = t.runtime_id
                 AND r.status <> 'online'
                 AND COALESCE(r.last_seen_at, r.updated_at) <
                     now() - make_interval(secs => @reconnect_grace_secs::double precision)
@@ -2060,12 +2080,12 @@ WITH victims AS (
       )
       AND NOT EXISTS (
           SELECT 1 FROM agent_task_queue retry_parent
-          WHERE retry_parent.id = agent_task_queue.parent_task_id
+          WHERE retry_parent.id = t.parent_task_id
             AND retry_parent.failure_reason = 'runtime_offline'
       )
-    ORDER BY created_at ASC
+    ORDER BY t.created_at ASC
     LIMIT @max_per_tick::int
-    FOR UPDATE SKIP LOCKED
+    FOR UPDATE OF t SKIP LOCKED
 )
 UPDATE agent_task_queue t
 SET status = 'failed',
@@ -2074,9 +2094,20 @@ SET status = 'failed',
     failure_reason = 'queued_expired',
     prepare_lease_expires_at = NULL
 FROM victims v
+JOIN agent a ON a.id = v.agent_id
 WHERE t.id = v.id
   AND t.status = 'queued'
-  AND t.created_at < now() - make_interval(secs => @reconnect_grace_secs::double precision)
+  AND t.created_at < now() - make_interval(
+      secs => COALESCE(
+          CASE
+              WHEN a.queued_ttl_seconds > 0
+                  AND a.queued_ttl_seconds::text <> 'NaN'
+                  AND a.queued_ttl_seconds NOT IN ('Infinity'::double precision, '-Infinity'::double precision)
+              THEN a.queued_ttl_seconds
+          END,
+          @reconnect_grace_secs::double precision
+      )
+  )
   AND (
       t.runtime_id IS NULL
       OR NOT EXISTS (SELECT 1 FROM agent_runtime r WHERE r.id = t.runtime_id)

@@ -90,6 +90,7 @@ type AgentResponse struct {
 	// prompt, filled from the server binary. Empty for ordinary agents.
 	SystemInstructions string          `json:"system_instructions,omitempty"`
 	AvatarURL          *string         `json:"avatar_url"`
+	QueuedTTLSeconds   *float64        `json:"queued_ttl_seconds"`
 	RuntimeMode        string          `json:"runtime_mode"`
 	RuntimeConfig      any             `json:"runtime_config"`
 	CustomArgs         []string        `json:"custom_args"`
@@ -218,6 +219,7 @@ func (h *Handler) agentToResponse(a db.Agent) AgentResponse {
 		SystemKey:                a.SystemKey.String,
 		SystemInstructions:       systemInstructionsFor(a),
 		AvatarURL:                h.resolveAvatarURLPtr(textToPtr(a.AvatarUrl)),
+		QueuedTTLSeconds:         float8ToPtr(a.QueuedTtlSeconds),
 		RuntimeMode:              a.RuntimeMode,
 		RuntimeConfig:            rc,
 		CustomArgs:               customArgs,
@@ -1560,6 +1562,7 @@ type CreateAgentRequest struct {
 	PermissionMode     *string                    `json:"permission_mode"`
 	InvocationTargets  []AgentInvocationTargetDTO `json:"invocation_targets"`
 	MaxConcurrentTasks int32                      `json:"max_concurrent_tasks"`
+	QueuedTTLSeconds   float64                    `json:"queued_ttl_seconds"`
 	Model              string                     `json:"model"`
 	ThinkingLevel      string                     `json:"thinking_level"`
 	ServiceTier        string                     `json:"service_tier"`
@@ -1828,6 +1831,17 @@ func (h *Handler) CreateAgent(w http.ResponseWriter, r *http.Request) {
 		allowlist = nil
 	}
 
+	queuedTTLSeconds := pgtype.Float8{}
+	if rawQueuedTTLSeconds, ok := rawFields["queued_ttl_seconds"]; ok && !bytes.Equal(bytes.TrimSpace(rawQueuedTTLSeconds), []byte("null")) {
+		if req.QueuedTTLSeconds < 0 {
+			writeError(w, http.StatusBadRequest, "queued_ttl_seconds must be 0 or greater")
+			return
+		}
+		if req.QueuedTTLSeconds > 0 {
+			queuedTTLSeconds = pgtype.Float8{Float64: req.QueuedTTLSeconds, Valid: true}
+		}
+	}
+
 	skillUUIDs, ok := parseUUIDSliceOrBadRequest(w, req.SkillIDs, "skill_ids")
 	if !ok {
 		return
@@ -1917,6 +1931,7 @@ func (h *Handler) CreateAgent(w http.ResponseWriter, r *http.Request) {
 		ServiceTier:              pgtype.Text{String: req.ServiceTier, Valid: req.ServiceTier != ""},
 		ConversationStarters:     sp,
 		ComposioToolkitAllowlist: allowlist,
+		QueuedTtlSeconds:         queuedTTLSeconds,
 	})
 	if err != nil {
 		// Active agent names are unique per workspace — return a clear conflict
@@ -2018,6 +2033,7 @@ type UpdateAgentRequest struct {
 	InvocationTargets  *[]AgentInvocationTargetDTO `json:"invocation_targets"`
 	Status             *string                     `json:"status"`
 	MaxConcurrentTasks *int32                      `json:"max_concurrent_tasks"`
+	QueuedTTLSeconds   float64                     `json:"queued_ttl_seconds"`
 	Model              *string                     `json:"model"`
 	// ThinkingLevel is treated as a tri-state per-MUL-2339:
 	//   - field omitted → no change (leave existing value alone)
@@ -2550,6 +2566,20 @@ func (h *Handler) UpdateAgent(w http.ResponseWriter, r *http.Request) {
 		}
 		params.MaxConcurrentTasks = pgtype.Int4{Int32: *req.MaxConcurrentTasks, Valid: true}
 	}
+
+	rawQueuedTTLSeconds, hasQueuedTTLSeconds := rawFields["queued_ttl_seconds"]
+	shouldClearQueuedTTLSeconds := hasQueuedTTLSeconds && bytes.Equal(bytes.TrimSpace(rawQueuedTTLSeconds), []byte("null"))
+	if hasQueuedTTLSeconds && !shouldClearQueuedTTLSeconds {
+		if req.QueuedTTLSeconds < 0 {
+			writeError(w, http.StatusBadRequest, "queued_ttl_seconds must be 0 or greater")
+			return
+		}
+		if req.QueuedTTLSeconds == 0 {
+			shouldClearQueuedTTLSeconds = true
+		} else {
+			params.QueuedTtlSeconds = pgtype.Float8{Float64: req.QueuedTTLSeconds, Valid: true}
+		}
+	}
 	if req.Model != nil {
 		params.Model = pgtype.Text{String: *req.Model, Valid: true}
 	} else if req.RuntimeID != nil && existing.Model.Valid && agent.ModelKnownIncompatibleWithProvider(targetProvider, existing.Model.String) {
@@ -2846,7 +2876,7 @@ func (h *Handler) UpdateAgent(w http.ResponseWriter, r *http.Request) {
 
 	// Nullable runtime overrides: null/empty in the request means explicitly
 	// clear the field. COALESCE in UpdateAgent cannot set a column to NULL, so
-	// mcp_config, thinking_level, and service_tier use dedicated clear queries.
+	// mcp_config, thinking_level, service_tier, and queued_ttl_seconds use dedicated clear queries.
 	if shouldClearMcpConfig {
 		updated, err = h.Queries.ClearAgentMcpConfig(r.Context(), updated.ID)
 		if err != nil {
@@ -2868,6 +2898,14 @@ func (h *Handler) UpdateAgent(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			slog.Warn("clear agent service_tier failed", append(logger.RequestAttrs(r), "error", err, "agent_id", id)...)
 			writeError(w, http.StatusInternalServerError, "failed to clear service_tier")
+			return
+		}
+	}
+	if shouldClearQueuedTTLSeconds {
+		updated, err = h.Queries.ClearAgentQueuedTTLSeconds(r.Context(), updated.ID)
+		if err != nil {
+			slog.Warn("clear agent queued_ttl_seconds failed", append(logger.RequestAttrs(r), "error", err, "agent_id", id)...)
+			writeError(w, http.StatusInternalServerError, "failed to clear queued_ttl_seconds")
 			return
 		}
 	}
