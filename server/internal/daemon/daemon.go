@@ -2419,14 +2419,12 @@ func (d *Daemon) run(ctx context.Context, healthLn net.Listener) error {
 	d.stopLeftoverAgents(ctx)
 	defer d.recordRunningAgents()()
 
-	// Renew the PAT before the first API call, then do the initial
-	// workspace sync. Both steps live in preflightAuth so the ordering
-	// invariant (renew first) is enforced at one site instead of
-	// scattered into Run, and tests can exercise the failure paths
-	// without the full Run setup.
-	if err := d.preflightAuth(ctx); err != nil {
+	ownership, err := d.preflightAuth(ctx)
+	if err != nil {
 		return err
 	}
+	// Keep the runtime lock through shutdown, including deregistration.
+	defer ownership.Close()
 
 	// Deregister runtimes on shutdown (uses a fresh context since ctx will be cancelled).
 	defer d.deregisterRuntimes()
@@ -4771,32 +4769,38 @@ func isStartupWorkspaceRetryable(err error) bool {
 	return errors.As(err, &transportError)
 }
 
-// preflightAuth runs the two auth-sensitive startup steps in their
-// required order: a synchronous PAT renewal first, then the initial
-// workspace sync. The order matters — running tryRenewToken before any
-// other API call is what surfaces a user-actionable "run multica login"
-// WARN when the PAT is already revoked or expired. If we let the
-// workspace sync go first, its 401 would short-circuit Run before the
-// renewal loop's first tick ever fires, and the operator would see only
-// a generic auth failure in the workspace-sync log with no hint that
-// re-login is the fix.
-//
-// The renewal is best-effort: tryRenewToken logs and returns, never
-// propagating errors. preflightAuth's exit status is driven entirely by
-// the workspace sync — so a transient renewal failure (network blip,
-// 500) does not by itself block startup. A successful sync with zero
-// workspaces is fine: a newly-signed-up user may start the daemon
-// before creating their first workspace, and workspaceSyncLoop will
-// register runtimes once one appears.
-func (d *Daemon) preflightAuth(ctx context.Context) error {
+// preflightAuth renews the PAT before checking the account and registering
+// runtimes. Renewal is best-effort and still logs an actionable re-login hint
+// before an expired token stops startup. An account with no workspaces can
+// start and register runtimes later when the workspace sync discovers one.
+func (d *Daemon) preflightAuth(ctx context.Context) (*os.File, error) {
 	d.tryRenewToken(ctx)
-	for backoff := handoffRetryMin; ; backoff = min(backoff*2, handoffRetryMax) {
+	ownership, err := d.acquireRuntimeOwnership(ctx)
+	if err != nil {
+		return nil, err
+	}
+	// Keep ownership across registration retries, even during a server outage.
+	err = d.retryHandoffStartup(ctx, func() error {
 		err := d.syncWorkspaces(ctx, false, d.listStartupWorkspaces)
 		if d.startupMayProceedWithoutRuntimes(err) {
 			d.logger.Warn("starting with no runtimes registered: an automatic DSH runtime profile install is still running; " +
 				"the runtime registers when it finishes")
 			return nil
 		}
+		return err
+	})
+	if err != nil {
+		ownership.Close()
+		return nil, err
+	}
+	return ownership, nil
+}
+
+// retryHandoffStartup retries server calls during a restart. Local lock
+// failures, including ownership by another profile, must surface immediately.
+func (d *Daemon) retryHandoffStartup(ctx context.Context, attempt func() error) error {
+	for backoff := handoffRetryMin; ; backoff = min(backoff*2, handoffRetryMax) {
+		err := attempt()
 		if err == nil || ctx.Err() != nil || !d.cfg.HandoffSuccessor || isStartupRefusal(err) {
 			return err
 		}
