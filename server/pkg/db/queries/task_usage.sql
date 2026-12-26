@@ -150,8 +150,8 @@ SELECT
     SUM(COALESCE(uncosted_cache_read_tokens, cache_read_tokens))::bigint AS uncosted_cache_read_tokens,
     SUM(COALESCE(uncosted_cache_write_tokens, cache_write_tokens))::bigint AS uncosted_cache_write_tokens,
     SUM(task_count)::int             AS task_count
-FROM task_usage_hourly
-WHERE workspace_id = $1
+FROM usage_calendar_rows(sqlc.arg('since')::timestamptz, sqlc.arg('tz')::text, @workspace_id::uuid, NULL)
+WHERE workspace_id = @workspace_id::uuid
   AND bucket_hour >= sqlc.arg('since')::timestamptz
   AND (sqlc.narg('project_id')::uuid IS NULL OR project_id = sqlc.narg('project_id'))
   AND (
@@ -191,8 +191,8 @@ SELECT
     SUM(COALESCE(uncosted_cache_read_tokens, cache_read_tokens))::bigint AS uncosted_cache_read_tokens,
     SUM(COALESCE(uncosted_cache_write_tokens, cache_write_tokens))::bigint AS uncosted_cache_write_tokens,
     SUM(task_count)::int             AS task_count
-FROM task_usage_hourly
-WHERE workspace_id = $1
+FROM usage_calendar_rows(@since::timestamptz, NULL, @workspace_id::uuid, NULL)
+WHERE workspace_id = @workspace_id::uuid
   AND bucket_hour >= @since::timestamptz
   AND (sqlc.narg('project_id')::uuid IS NULL OR project_id = sqlc.narg('project_id'))
   AND (
@@ -223,8 +223,8 @@ SELECT
     SUM(COALESCE(uncosted_cache_read_tokens, cache_read_tokens))::bigint AS uncosted_cache_read_tokens,
     SUM(COALESCE(uncosted_cache_write_tokens, cache_write_tokens))::bigint AS uncosted_cache_write_tokens,
     SUM(task_count)::int             AS task_count
-FROM task_usage_hourly
-WHERE workspace_id = $1
+FROM usage_calendar_rows(@since::timestamptz, NULL, @workspace_id::uuid, NULL)
+WHERE workspace_id = @workspace_id::uuid
   AND bucket_hour >= @since::timestamptz
   AND (sqlc.narg('project_id')::uuid IS NULL OR project_id = sqlc.narg('project_id'))
   AND (

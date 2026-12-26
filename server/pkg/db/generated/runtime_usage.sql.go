@@ -139,7 +139,7 @@ func (q *Queries) GetRuntimeUsageByHour(ctx context.Context, arg GetRuntimeUsage
 
 const listRuntimeUsage = `-- name: ListRuntimeUsage :many
 SELECT
-    DATE(bucket_hour AT TIME ZONE $2::text) AS date,
+    DATE(bucket_hour AT TIME ZONE $1::text) AS date,
     LOWER(provider) AS provider,
     model,
     SUM(input_tokens)::bigint        AS input_tokens,
@@ -151,17 +151,17 @@ SELECT
     SUM(COALESCE(uncosted_output_tokens, output_tokens))::bigint         AS uncosted_output_tokens,
     SUM(COALESCE(uncosted_cache_read_tokens, cache_read_tokens))::bigint AS uncosted_cache_read_tokens,
     SUM(COALESCE(uncosted_cache_write_tokens, cache_write_tokens))::bigint AS uncosted_cache_write_tokens
-FROM task_usage_hourly
-WHERE runtime_id = $1
-  AND bucket_hour >= $3::timestamptz
-GROUP BY DATE(bucket_hour AT TIME ZONE $2::text), LOWER(provider), model
-ORDER BY DATE(bucket_hour AT TIME ZONE $2::text) DESC, LOWER(provider), model
+FROM usage_calendar_rows($2::timestamptz, $1::text, NULL, $3::uuid)
+WHERE runtime_id = $3::uuid
+  AND bucket_hour >= $2::timestamptz
+GROUP BY DATE(bucket_hour AT TIME ZONE $1::text), LOWER(provider), model
+ORDER BY DATE(bucket_hour AT TIME ZONE $1::text) DESC, LOWER(provider), model
 `
 
 type ListRuntimeUsageParams struct {
-	RuntimeID pgtype.UUID        `json:"runtime_id"`
 	Tz        string             `json:"tz"`
 	Since     pgtype.Timestamptz `json:"since"`
+	RuntimeID pgtype.UUID        `json:"runtime_id"`
 }
 
 type ListRuntimeUsageRow struct {
@@ -191,7 +191,7 @@ type ListRuntimeUsageRow struct {
 // provider is LOWER()-normalized so mixed-case historical rows merge
 // (same reason as ListRuntimeUsageByAgent below).
 func (q *Queries) ListRuntimeUsage(ctx context.Context, arg ListRuntimeUsageParams) ([]ListRuntimeUsageRow, error) {
-	rows, err := q.db.Query(ctx, listRuntimeUsage, arg.RuntimeID, arg.Tz, arg.Since)
+	rows, err := q.db.Query(ctx, listRuntimeUsage, arg.Tz, arg.Since, arg.RuntimeID)
 	if err != nil {
 		return nil, err
 	}
