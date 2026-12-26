@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { forwardRef, useImperativeHandle, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -243,6 +243,47 @@ describe("annotating a run's changed lines", () => {
     const form = await screen.findByTestId("run-diff-annotation-composer");
     fireEvent.change(within(form).getByLabelText("Comment"), { target: { value: "And this." } });
     expect(within(form).getByRole("button", { name: "Send all 2" })).toBeEnabled();
+  });
+
+  it("sends the edited note with ⌘/Ctrl+Enter while editing a saved one", async () => {
+    vi.mocked(api.createComment).mockResolvedValue({ id: "posted" } as never);
+    useCommentDraftStore.getState().addAnnotation(draftKey, savedNote());
+    renderPanel();
+    await openFile();
+    const card = await screen.findByTestId("run-diff-annotation-card");
+    fireEvent.click(within(card).getByRole("button", { name: "Annotation 1 actions" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Edit" }));
+    const editor = within(await screen.findByTestId("run-diff-annotation-composer")).getByLabelText("Comment");
+    fireEvent.change(editor, { target: { value: "Updated note" } });
+    fireEvent.keyDown(editor, { key: "Enter", ctrlKey: true });
+
+    await waitFor(() => expect(api.createComment).toHaveBeenCalled());
+    expect(vi.mocked(api.createComment).mock.calls[0]![1]).toContain("Updated note");
+    await waitFor(() => expect(screen.queryByTestId("run-diff-annotation-composer")).not.toBeInTheDocument());
+    expect(screen.queryByText(/Pending/)).not.toBeInTheDocument();
+  });
+
+  it("closes the form once its inline Send succeeds, and keeps it when the send fails", async () => {
+    vi.mocked(api.createComment).mockRejectedValueOnce(new ApiError("boom", 500, "Internal Server Error"));
+    renderPanel();
+    await openFile();
+    fireEvent.pointerDown(await screen.findByRole("button", { name: "Annotate new line 1" }), { button: 0 });
+    fireEvent.pointerUp(document);
+    const form = await screen.findByTestId("run-diff-annotation-composer");
+    fireEvent.change(within(form).getByLabelText("Comment"), { target: { value: "Send this note" } });
+    fireEvent.click(within(form).getByRole("button", { name: "Send" }));
+
+    // Failure: the note is kept in the draft and the form stays open to retry.
+    await waitFor(() => expect(toast.error).toHaveBeenCalled());
+    expect(screen.getByTestId("run-diff-annotation-composer")).toBeInTheDocument();
+    expect(useCommentDraftStore.getState().getAnnotations(draftKey)).toHaveLength(1);
+
+    // Retry from the toast succeeds: the open form goes with the sent note.
+    vi.mocked(api.createComment).mockResolvedValueOnce({ id: "posted" } as never);
+    act(() => (toast.error.mock.calls[0]![1] as { action: { onClick: () => void } }).action.onClick());
+    await waitFor(() => expect(useCommentDraftStore.getState().getAnnotations(draftKey)).toHaveLength(0));
+    await waitFor(() => expect(screen.queryByTestId("run-diff-annotation-composer")).not.toBeInTheDocument());
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Annotate new line 1" })));
   });
 
   it("cancels with Esc and keeps the draft untouched", async () => {
