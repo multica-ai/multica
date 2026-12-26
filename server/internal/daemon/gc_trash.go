@@ -217,7 +217,11 @@ func (tm *trashManager) Stats() (count int, bytes int64) {
 }
 
 func measureTrashDir(trashDir string) (count int, bytes int64) {
-	if trashDir == "" {
+	return measureTrashDirContext(context.Background(), trashDir)
+}
+
+func measureTrashDirContext(ctx context.Context, trashDir string) (count int, bytes int64) {
+	if trashDir == "" || ctx.Err() != nil {
 		return 0, 0
 	}
 	tInfo, err := os.Lstat(trashDir)
@@ -229,11 +233,14 @@ func measureTrashDir(trashDir string) (count int, bytes int64) {
 		return 0, 0
 	}
 	for _, e := range entries {
+		if ctx.Err() != nil {
+			break
+		}
 		if !strings.HasPrefix(e.Name(), gcTrashEntryPrefix) {
 			continue
 		}
 		count++
-		bytes += physicalReclaimableDirBytes(filepath.Join(trashDir, e.Name()))
+		bytes += physicalReclaimableDirBytesContext(ctx, filepath.Join(trashDir, e.Name()))
 	}
 	return count, bytes
 }
